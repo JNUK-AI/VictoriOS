@@ -1,0 +1,74 @@
+.Dd December 19, 2026
+.Dt M4 1
+.Os VictoriOS
+.Sh NAME
+.Nm m4
+.Nd macro processor
+.Sh SYNOPSIS
+.Nm
+.Op Fl s
+.Op Fl D Ar name Ns Op = Ns Ar val
+.Op Fl U Ar name
+.Op Ar file ...
+.Sh DESCRIPTION
+The
+.Nm
+utility reads macro definitions and text from input files or standard input,
+expands macros and built-ins, and writes the result to standard output.
+.Bl -tag -width indent
+.It Fl D Ar name Ns Op = Ns Ar val
+Predefine macro
+.Ar name
+with optional value
+.Ar val .
+.It Fl s
+Enable line synchronization output mode.
+.It Fl U Ar name
+Undefine macro
+.Ar name .
+.El
+.Pp
+Supported built-ins are
+.Ic define ,
+.Ic undefine ,
+.Ic ifdef ,
+.Ic ifelse ,
+.Ic include ,
+.Ic sinclude ,
+.Ic divert ,
+.Ic undivert ,
+.Ic eval ,
+.Ic dnl ,
+.Ic changequote ,
+.Ic changecom ,
+.Ic decr ,
+.Ic incr ,
+.Ic index ,
+.Ic len ,
+.Ic shift ,
+.Ic substr ,
+.Ic translit ,
+and
+.Ic m4wrap .
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf 'define(X, 2)eval(X * 21)\n' | m4
+.Ed
+.Sh SEE ALSO
+.Xr pax 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic m4 .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

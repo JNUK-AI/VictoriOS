@@ -1,0 +1,48 @@
+.Dd December 20, 2026
+.Dt TEE 1
+.Os VictoriOS
+.Sh NAME
+.Nm tee
+.Nd duplicate standard input
+.Sh SYNOPSIS
+.Nm
+.Op Fl ai
+.Op Ar file ...
+.Sh DESCRIPTION
+Copy standard input to standard output and simultaneously to each named file.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl a
+Append to output files instead of truncating.
+.It Fl i
+Ignore SIGINT signals.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+echo log | tee out.txt
+.Ed
+.Sh SEE ALSO
+.Xr cat 1 ,
+.Xr sh 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic tee .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

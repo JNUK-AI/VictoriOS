@@ -1,0 +1,67 @@
+.Dd December 20, 2026
+.Dt LS 1
+.Os VictoriOS
+.Sh NAME
+.Nm ls
+.Nd list directory contents
+.Sh SYNOPSIS
+.Nm
+.Op Fl aAdFlnrRSt1
+.Op Ar file ...
+.Sh DESCRIPTION
+List directory entries and file metadata sorted by name, size, or modification time.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl a
+Include entries starting with a period.
+.It Fl A
+Include hidden entries except . and ..
+.It Fl d
+List directory names instead of contents.
+.It Fl F
+Append type indicator characters.
+.It Fl l
+Use long metadata listing format.
+.It Fl n
+Use numeric UID and GID in long format.
+.It Fl r
+Reverse sort order.
+.It Fl R
+List subdirectories recursively.
+.It Fl S
+Sort by file size.
+.It Fl t
+Sort by modification time.
+.It Fl 1
+Write one entry per line.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for sorting and formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+ls -la /etc
+.Ed
+.Sh SEE ALSO
+.Xr find 1 ,
+.Xr chmod 1 ,
+.Xr file 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic ls .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

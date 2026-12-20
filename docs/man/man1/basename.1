@@ -1,0 +1,44 @@
+.Dd December 20, 2026
+.Dt BASENAME 1
+.Os VictoriOS
+.Sh NAME
+.Nm basename
+.Nd return non-directory portion of a pathname
+.Sh SYNOPSIS
+.Nm
+.Ar string
+.Op Ar suffix
+.Sh DESCRIPTION
+Strip directory prefixes and trailing slashes from
+.Ar string
+and optionally remove a matching trailing
+.Ar suffix .
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+basename /usr/bin/foo.c .c
+.Ed
+.Sh SEE ALSO
+.Xr dirname 1 ,
+.Xr realpath 1 ,
+.Xr pathchk 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic basename .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,67 @@
+.Dd December 20, 2026
+.Dt SH 1
+.Os VictoriOS
+.Sh NAME
+.Nm sh
+.Nd command language interpreter
+.Sh SYNOPSIS
+.Nm
+.Op Fl eiuxf
+.Op Fl o Ar pipefail
+.Op Fl c Ar command_string | Ar file Op Ar argument ...
+.Sh DESCRIPTION
+Provide the sovereign POSIX.1-2024 (Issue 8) command interpreter shell.
+Supports pipelines, redirections, Issue 8 $'...' quoting, set -o pipefail, read -d, parameter and arithmetic expansion, command substitution, globs, functions, and POSIX built-ins.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl c Ar command_string
+Execute commands read from command_string.
+.It Fl i
+Run in interactive prompt mode.
+.It Fl e
+Exit immediately on non-zero simple command status.
+.It Fl u
+Treat unset variables as errors.
+.It Fl x
+Trace commands before execution.
+.It Fl o Ar pipefail
+Fail a pipeline when any stage exits non-zero.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev PATH
+Search path for external utilities.
+.It Ev HOME
+Default directory for cd and tilde expansion.
+.It Ev PS1
+Primary interactive prompt string.
+.It Ev PWD
+Current working directory path.
+.El
+.Sh EXIT STATUS
+Exit status is that of the last executed command, 126 if non-executable, or 127 if not found.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+sh -c 'set -o pipefail; false | true'
+echo $'a\nb' | wc -l
+.Ed
+.Sh SEE ALSO
+.Xr test 1 ,
+.Xr echo 1 ,
+.Xr printf 1 ,
+.Xr env 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic Sec. 2 / sh .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

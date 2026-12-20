@@ -1,0 +1,54 @@
+.Dd December 20, 2026
+.Dt XARGS 1
+.Os VictoriOS
+.Sh NAME
+.Nm xargs
+.Nd construct argument lists and invoke utility
+.Sh SYNOPSIS
+.Nm
+.Op Fl 0t
+.Op Fl n Ar number
+.Op Ar utility Op Ar argument ...
+.Sh DESCRIPTION
+Read delimited items from standard input and execute
+.Ar utility
+with batched argument vectors.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl 0
+Treat null bytes as input item delimiters.
+.It Fl n Ar number
+Pass at most number items per command invocation.
+.It Fl t
+Trace each command line before execution.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev PATH
+Used to locate the requested utility.
+.El
+.Sh EXIT STATUS
+Exit status is 0 on success, 123 on child failure, 126 if not executable, or 127 if not found.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+echo 'a b c' | xargs -n 1 echo
+.Ed
+.Sh SEE ALSO
+.Xr find 1 ,
+.Xr sh 1 ,
+.Xr env 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic xargs .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,40 @@
+.Dd December 20, 2026
+.Dt CKSUM 1
+.Os VictoriOS
+.Sh NAME
+.Nm cksum
+.Nd write file checksums and sizes
+.Sh SYNOPSIS
+.Nm
+.Op Ar file ...
+.Sh DESCRIPTION
+Compute the IEEE Std 1003.1 CRC-32 checksum and octet count for each input file or standard input.
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf '123456789' | cksum
+.Ed
+.Sh SEE ALSO
+.Xr cmp 1 ,
+.Xr wc 1 ,
+.Xr od 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic cksum .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

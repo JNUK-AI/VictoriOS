@@ -1,0 +1,40 @@
+.Dd December 20, 2026
+.Dt EXPR 1
+.Os VictoriOS
+.Sh NAME
+.Nm expr
+.Nd evaluate arguments as an expression
+.Sh SYNOPSIS
+.Nm
+.Ar operand ...
+.Sh DESCRIPTION
+Evaluate arithmetic, comparison, and logical expressions passed as separate arguments.
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+Exit status is 0 if result is non-null and non-zero, 1 if null or zero, and >1 on error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+expr 6 + 7
+.Ed
+.Sh SEE ALSO
+.Xr test 1 ,
+.Xr bc 1 ,
+.Xr sh 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic expr .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

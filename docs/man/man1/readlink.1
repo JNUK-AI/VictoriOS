@@ -1,0 +1,49 @@
+.Dd December 20, 2026
+.Dt READLINK 1
+.Os VictoriOS
+.Sh NAME
+.Nm readlink
+.Nd display target of a symbolic link
+.Sh SYNOPSIS
+.Nm
+.Op Fl fn
+.Ar file
+.Sh DESCRIPTION
+Print the target pathname stored in a symbolic link or canonicalize it with -f.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl f
+Canonicalize path via realpath.
+.It Fl n
+Do not emit a trailing newline.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+readlink sym.txt
+.Ed
+.Sh SEE ALSO
+.Xr ln 1 ,
+.Xr realpath 1 ,
+.Xr ls 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic readlink .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

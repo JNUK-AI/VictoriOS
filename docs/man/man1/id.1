@@ -1,0 +1,55 @@
+.Dd December 20, 2026
+.Dt ID 1
+.Os VictoriOS
+.Sh NAME
+.Nm id
+.Nd return user identity
+.Sh SYNOPSIS
+.Nm
+.Op Fl ugGnr
+.Sh DESCRIPTION
+Write real or effective user and group identifiers and names to standard output.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl u
+Write only the user ID.
+.It Fl g
+Write only the effective group ID.
+.It Fl G
+Write all group IDs.
+.It Fl n
+Write name instead of numeric ID.
+.It Fl r
+Report real instead of effective ID.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+id -u
+id
+.Ed
+.Sh SEE ALSO
+.Xr logname 1 ,
+.Xr who 1 ,
+.Xr chown 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic id .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

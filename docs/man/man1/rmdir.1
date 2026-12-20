@@ -1,0 +1,47 @@
+.Dd December 20, 2026
+.Dt RMDIR 1
+.Os VictoriOS
+.Sh NAME
+.Nm rmdir
+.Nd remove directories
+.Sh SYNOPSIS
+.Nm
+.Op Fl p
+.Ar dir ...
+.Sh DESCRIPTION
+Remove empty directories specified as operands.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl p
+Remove empty parent directories along each path.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+rmdir -p /tmp/a/b
+.Ed
+.Sh SEE ALSO
+.Xr rm 1 ,
+.Xr mkdir 1 ,
+.Xr unlink 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic rmdir .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

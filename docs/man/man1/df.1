@@ -1,0 +1,51 @@
+.Dd December 20, 2026
+.Dt DF 1
+.Os VictoriOS
+.Sh NAME
+.Nm df
+.Nd report free disk space
+.Sh SYNOPSIS
+.Nm
+.Op Fl kPt
+.Op Ar file ...
+.Sh DESCRIPTION
+Query mounted filesystem statistics and display total, used, and available block counts.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl k
+Use 1024-byte blocks instead of 512-byte blocks.
+.It Fl P
+Use portable single-line output format.
+.It Fl t
+Include total summary line.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+df -k /
+.Ed
+.Sh SEE ALSO
+.Xr du 1 ,
+.Xr ls 1 ,
+.Xr pwd 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic df .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

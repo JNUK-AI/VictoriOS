@@ -1,0 +1,51 @@
+.Dd December 20, 2026
+.Dt LN 1
+.Os VictoriOS
+.Sh NAME
+.Nm ln
+.Nd link files
+.Sh SYNOPSIS
+.Nm
+.Op Fl fs
+.Ar target
+.Ar link_name
+.Sh DESCRIPTION
+Create hard links or symbolic links between files.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl f
+Remove existing destination file before linking.
+.It Fl s
+Create a symbolic link instead of a hard link.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+ln -s target.txt link.txt
+.Ed
+.Sh SEE ALSO
+.Xr link 1 ,
+.Xr unlink 1 ,
+.Xr readlink 1 ,
+.Xr cp 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic ln .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

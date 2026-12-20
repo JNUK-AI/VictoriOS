@@ -1,0 +1,53 @@
+.Dd December 20, 2026
+.Dt OD 1
+.Os VictoriOS
+.Sh NAME
+.Nm od
+.Nd dump files in various formats
+.Sh SYNOPSIS
+.Nm
+.Op Fl v
+.Op Fl A Ar base
+.Op Fl t Ar type
+.Op Ar file ...
+.Sh DESCRIPTION
+Write an unambiguous byte representation of input files in octal, hexadecimal, decimal, or character format.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl A Ar base
+Set address radix (d, o, x, or n).
+.It Fl t Ar type
+Set output format (o, x, d, u, or c).
+.It Fl v
+Write all input lines without suppression.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf 'ABC' | od -A x -t x
+.Ed
+.Sh SEE ALSO
+.Xr cksum 1 ,
+.Xr cat 1 ,
+.Xr file 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic od .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

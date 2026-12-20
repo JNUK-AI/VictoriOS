@@ -1,0 +1,518 @@
+#include "../ipc/IpcClient.hpp"
+#include "victorios/elf/LoaderOps.hpp"
+#include "victorios/libc/StringOps.hpp"
+
+#include <dlfcn.h>
+#include <errno.h>
+#include <fmtmsg.h>
+#include <locale.h>
+#include <monetary.h>
+#include <nl_types.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <utmpx.h>
+
+namespace {
+
+/// @brief Maximum in-memory utmpx records.
+constexpr size_t kMaxUtmpx = 32U;
+
+/// @brief In-memory utmpx database.
+struct utmpx g_utmpxDb[kMaxUtmpx] { };
+
+/// @brief Current utmpx cursor.
+size_t g_utmpxCursor = 0U;
+
+/// @brief Maximum open message catalog slots.
+constexpr size_t kMaxCatalogs = 8U;
+
+/// @brief Maximum parsed entries per message catalog.
+constexpr size_t kMaxCatalogEntries = 32U;
+
+/// @brief Maximum byte length of a message catalog string.
+constexpr size_t kMaxCatalogText = 128U;
+
+/// @brief One parsed message entry from a catalog file.
+struct CatalogEntry {
+    /// @brief Message set identifier.
+    int setId { 0 };
+    /// @brief Message identifier within the set.
+    int msgId { 0 };
+    /// @brief Null-terminated message text.
+    char text[kMaxCatalogText] { };
+};
+
+/// @brief Slot holding parsed entries for one open message catalog.
+struct CatalogSlot {
+    /// @brief True when this slot is in use.
+    bool used { false };
+    /// @brief Number of valid entries in `entries`.
+    size_t count { 0U };
+    /// @brief Parsed message entries.
+    CatalogEntry entries[kMaxCatalogEntries] { };
+};
+
+/// @brief Process-local open message catalog table.
+CatalogSlot g_catalogs[kMaxCatalogs] { };
+
+/// @brief Last `dlerror` message storage, empty when no error is pending.
+char g_dlError[96] = "";
+
+/// @brief Return storage for one `dlerror` result message.
+char g_dlErrorReturn[96] = "";
+
+} // namespace
+
+namespace victorios::libc::loader {
+
+/// @brief Weak runtime linker activity query; null when statically linked.
+__attribute__((weak)) bool isActive() noexcept;
+
+/// @brief Weak runtime linker handle open; null when statically linked.
+__attribute__((weak)) int32_t openObject(const char* path, bool promoteGlobal = true) noexcept;
+
+/// @brief Weak runtime linker symbol lookup; null when statically linked.
+__attribute__((weak)) victorios::elf::LoaderError lookupSymbol(int32_t tableIndex, const char* name,
+    uint64_t& outAddress) noexcept;
+
+/// @brief Weak runtime linker handle release; null when statically linked.
+__attribute__((weak)) bool closeObject(int32_t tableIndex) noexcept;
+
+} // namespace victorios::libc::loader
+
+extern "C" {
+
+/// @brief Format a monetary value per the current locale.
+/// @param s Destination buffer.
+/// @param max Maximum bytes to write.
+/// @param format Format containing `%n` or `%i`.
+/// @param ... `double` monetary value.
+/// @return Bytes written excluding null, or `-1`.
+ssize_t strfmon(char* s, size_t max, const char* format, ...)
+{
+    if (s == nullptr || max == 0U || format == nullptr) {
+        errno = EINVAL;
+        return -1;
+    }
+    va_list ap;
+    va_start(ap, format);
+    const double value = va_arg(ap, double);
+    va_end(ap);
+    struct lconv* lc = localeconv();
+    const char* symbol = lc != nullptr && lc->currency_symbol != nullptr && lc->currency_symbol[0] != '\0'
+        ? lc->currency_symbol
+        : "$";
+    const char* decPoint = lc != nullptr && lc->mon_decimal_point != nullptr
+            && lc->mon_decimal_point[0] != '\0'
+        ? lc->mon_decimal_point
+        : ".";
+
+    size_t pos = 0U;
+    for (size_t i = 0U; format[i] != '\0'; ++i) {
+        if (format[i] != '%') {
+            if (pos + 1U >= max)
+                return -1;
+            s[pos++] = format[i];
+            continue;
+        }
+        ++i;
+        if (format[i] == '\0')
+            break;
+        if (format[i] == 'n' || format[i] == 'i') {
+            const bool intl = format[i] == 'i';
+            const char* cur = intl
+                ? (lc != nullptr && lc->int_curr_symbol != nullptr ? lc->int_curr_symbol : "USD ")
+                : symbol;
+            if (intl) {
+                for (size_t k = 0U; cur[k] != '\0'; ++k) {
+                    if (pos + 1U >= max)
+                        return -1;
+                    s[pos++] = cur[k];
+                }
+                if (pos + 1U >= max)
+                    return -1;
+                s[pos++] = ' ';
+            }
+            // Format the absolute value with two fraction digits.
+            double mag = value < 0.0 ? -value : value;
+            uint64_t cents = static_cast<uint64_t>(mag * 100.0 + 0.5);
+            char digits[32] { };
+            int dlen = 0;
+            if (cents == 0ULL)
+                digits[dlen++] = '0';
+            while (cents > 0ULL && dlen < 32) {
+                digits[dlen++] = static_cast<char>('0' + (cents % 10ULL));
+                cents /= 10ULL;
+            }
+            const bool neg = value < 0.0;
+            if (neg && pos + 1U < max)
+                s[pos++] = '-';
+            else if (!intl && cur[0] != '\0' && pos + 1U < max)
+                s[pos++] = cur[0];
+            // integer part: all but last two digits
+            int intDigits = dlen - 2;
+            if (intDigits < 0)
+                intDigits = 0;
+            if (intDigits == 0 && pos + 1U < max)
+                s[pos++] = '0';
+            for (int k = dlen - 1; k >= 2 && pos + 1U < max; --k)
+                s[pos++] = digits[k];
+            if (pos + 1U < max)
+                s[pos++] = decPoint[0];
+            for (int k = 1; k >= 0 && pos + 1U < max; --k)
+                s[pos++] = dlen > k ? digits[k] : '0';
+            continue;
+        }
+        if (pos + 2U >= max)
+            return -1;
+        s[pos++] = '%';
+        s[pos++] = format[i];
+    }
+    s[pos] = '\0';
+    return static_cast<ssize_t>(pos);
+}
+
+/// @brief Format and print a classified error message.
+/// @param classification `MM_*` class/severity labels.
+/// @param label Label string.
+/// @param severity Severity code.
+/// @param text Message text.
+/// @param action Suggested action.
+/// @param tag Unique tag.
+/// @return `MM_OK` when printed, `MM_NOTOK` on bad arguments.
+int fmtmsg(long classification, const char* label, int severity, const char* text,
+    const char* action, const char* tag)
+{
+    if (text == nullptr || (classification & 0xFF) == 0U)
+        return MM_NOTOK;
+    (void)label;
+    (void)severity;
+    (void)action;
+    (void)tag;
+    (void)fprintf(stderr, "%s\n", text);
+    return MM_OK;
+}
+
+/// @brief Open a message catalog file or return a built-in empty handle.
+/// @param name Catalog name or file path.
+/// @param oflag Flags (ignored).
+/// @return Catalog descriptor, or `-1`.
+nl_catd nl_catopen(const char* name, int oflag)
+{
+    (void)oflag;
+    if (name == nullptr)
+        return -1;
+    FILE* f = fopen(name, "r");
+    if (f == nullptr)
+        return 1;
+    size_t idx = kMaxCatalogs;
+    for (size_t i = 0U; i < kMaxCatalogs; ++i) {
+        if (!g_catalogs[i].used) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == kMaxCatalogs) {
+        (void)fclose(f);
+        return -1;
+    }
+    CatalogSlot& slot = g_catalogs[idx];
+    slot.used = true;
+    slot.count = 0U;
+    int curSet = 0;
+    char line[256] { };
+    while (fgets(line, static_cast<int>(sizeof(line)), f) != nullptr) {
+        size_t len = strlen(line);
+        while (len > 0U && (line[len - 1U] == '\n' || line[len - 1U] == '\r'))
+            line[--len] = '\0';
+        if (strncmp(line, "$set ", 5U) == 0) {
+            curSet = atoi(line + 5U);
+            continue;
+        }
+        if (line[0] >= '0' && line[0] <= '9' && slot.count < kMaxCatalogEntries) {
+            int msgId = 0;
+            size_t pos = 0U;
+            while (line[pos] >= '0' && line[pos] <= '9') {
+                msgId = msgId * 10 + (line[pos] - '0');
+                ++pos;
+            }
+            while (line[pos] == ' ' || line[pos] == '\t')
+                ++pos;
+            CatalogEntry& entry = slot.entries[slot.count++];
+            entry.setId = curSet;
+            entry.msgId = msgId;
+            (void)strncpy(entry.text, line + pos, kMaxCatalogText - 1U);
+            entry.text[kMaxCatalogText - 1U] = '\0';
+        }
+    }
+    (void)fclose(f);
+    return static_cast<nl_catd>(idx + 2U);
+}
+
+/// @brief Retrieve a message string; falls back to the default string.
+/// @param catalog Catalog descriptor.
+/// @param set Message set.
+/// @param msg Message number.
+/// @param s Default string.
+/// @return Matching catalog text, or default string `s`.
+const char* nl_catgets(nl_catd catalog, int set, int msg, const char* s)
+{
+    if (catalog >= 2 && static_cast<size_t>(catalog - 2) < kMaxCatalogs) {
+        const CatalogSlot& slot = g_catalogs[static_cast<size_t>(catalog - 2)];
+        if (slot.used) {
+            for (size_t i = 0U; i < slot.count; ++i) {
+                if (slot.entries[i].setId == set && slot.entries[i].msgId == msg)
+                    return slot.entries[i].text;
+            }
+        }
+    }
+    return s != nullptr ? s : "";
+}
+
+/// @brief Close a message catalog.
+/// @param catalog Catalog descriptor.
+/// @return Zero on success.
+int nl_catclose(nl_catd catalog)
+{
+    if (catalog >= 2 && static_cast<size_t>(catalog - 2) < kMaxCatalogs) {
+        CatalogSlot& slot = g_catalogs[static_cast<size_t>(catalog - 2)];
+        slot.used = false;
+        slot.count = 0U;
+    }
+    return 0;
+}
+
+/// @brief Open a message catalog in the `C` locale (built-in handle).
+/// @param name Catalog name.
+/// @param oflag Flags (ignored).
+/// @return Catalog descriptor, or `-1`.
+nl_catd catopen(const char* name, int oflag)
+{
+    return nl_catopen(name, oflag);
+}
+
+/// @brief Retrieve a message string from the `C` locale catalog.
+/// @param catalog Catalog descriptor.
+/// @param set_id Message set identifier.
+/// @param msg_id Message identifier.
+/// @param s Default string.
+/// @return The default string `s`.
+char* catgets(nl_catd catalog, int set_id, int msg_id, const char* s)
+{
+    return const_cast<char*>(nl_catgets(catalog, set_id, msg_id, s));
+}
+
+/// @brief Close a `C`-locale message catalog.
+/// @param catalog Catalog descriptor.
+/// @return Zero on success.
+int catclose(nl_catd catalog)
+{
+    return nl_catclose(catalog);
+}
+
+/// @brief Rewind the utmpx database cursor.
+void setutxent(void)
+{
+    g_utmpxCursor = 0U;
+}
+
+/// @brief Return the next utmpx entry.
+/// @return Pointer to the static next entry, or `NULL` at end.
+struct utmpx* getutxent(void)
+{
+    while (g_utmpxCursor < kMaxUtmpx && g_utmpxDb[g_utmpxCursor].ut_type == EMPTY)
+        ++g_utmpxCursor;
+    if (g_utmpxCursor >= kMaxUtmpx)
+        return nullptr;
+    return &g_utmpxDb[g_utmpxCursor++];
+}
+
+/// @brief Find the next entry matching `ut` by id.
+/// @param ut Template entry.
+/// @return Matching entry, or `NULL`.
+struct utmpx* getutxid(const struct utmpx* ut)
+{
+    if (ut == nullptr)
+        return nullptr;
+    for (size_t i = 0U; i < kMaxUtmpx; ++i) {
+        if (g_utmpxDb[i].ut_type != EMPTY
+            && memcmp(g_utmpxDb[i].ut_id, ut->ut_id, sizeof(ut->ut_id)) == 0)
+            return &g_utmpxDb[i];
+    }
+    return nullptr;
+}
+
+/// @brief Find the next entry matching `ut` by line.
+/// @param ut Template entry.
+/// @return Matching entry, or `NULL`.
+struct utmpx* getutxline(const struct utmpx* ut)
+{
+    if (ut == nullptr)
+        return nullptr;
+    for (size_t i = 0U; i < kMaxUtmpx; ++i) {
+        if (g_utmpxDb[i].ut_type != EMPTY
+            && strncmp(g_utmpxDb[i].ut_line, ut->ut_line, UT_LINESIZE) == 0)
+            return &g_utmpxDb[i];
+    }
+    return nullptr;
+}
+
+/// @brief Append an entry to the utmpx database.
+/// @param ut Entry to write.
+/// @return Pointer to the written entry, or `NULL` when full.
+struct utmpx* pututxline(const struct utmpx* ut)
+{
+    if (ut == nullptr)
+        return nullptr;
+    for (size_t i = 0U; i < kMaxUtmpx; ++i) {
+        if (g_utmpxDb[i].ut_type == EMPTY) {
+            g_utmpxDb[i] = *ut;
+            return &g_utmpxDb[i];
+        }
+    }
+    return nullptr;
+}
+
+/// @brief Close the utmpx database.
+void endutxent(void)
+{
+    g_utmpxCursor = 0U;
+}
+
+/// @brief Change the database file (no-op for the in-memory database).
+/// @param file Ignored path.
+/// @return Zero on success.
+int utmpxname(const char* file)
+{
+    (void)file;
+    return 0;
+}
+
+/// @brief Open a shared object handle through the runtime linker.
+/// @param file Shared object path or soname, or `NULL` for the main program.
+/// @param mode `RTLD_*` flags.
+/// @return Opaque handle, or `NULL` with `dlerror` set.
+void* dlopen(const char* file, int mode)
+{
+    if (victorios::libc::loader::isActive == nullptr || !victorios::libc::loader::isActive()) {
+        if (file == nullptr) {
+            g_dlError[0] = '\0';
+            return reinterpret_cast<void*>(static_cast<uintptr_t>(1U));
+        }
+        (void)victorios::libc::strCpy(g_dlError, "dynamic loading unsupported in static binaries");
+        return nullptr;
+    }
+    const bool promoteGlobal = (mode & RTLD_GLOBAL) != 0;
+    const int32_t index = victorios::libc::loader::openObject(file, promoteGlobal);
+    if (index < 0) {
+        (void)victorios::libc::strCpy(g_dlError, "dlopen failed to load the requested object");
+        return nullptr;
+    }
+    g_dlError[0] = '\0';
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(index) + 1U);
+}
+
+/// @brief Look up a symbol in a handle object and its dependencies.
+/// @param handle Handle from `dlopen`, `RTLD_DEFAULT`, or `RTLD_NEXT`.
+/// @param name Symbol name.
+/// @return Symbol address, or `NULL` with `dlerror` set.
+void* dlsym(void* handle, const char* name)
+{
+    if (name == nullptr) {
+        (void)victorios::libc::strCpy(g_dlError, "dlsym received a null symbol name");
+        return nullptr;
+    }
+    if (victorios::libc::loader::isActive == nullptr || !victorios::libc::loader::isActive()) {
+        (void)victorios::libc::strCpy(g_dlError, "symbol lookup unsupported in static binaries");
+        return nullptr;
+    }
+    int32_t tableIndex = -1;
+    if (handle != nullptr && handle != RTLD_NEXT)
+        tableIndex = static_cast<int32_t>(reinterpret_cast<uintptr_t>(handle)) - 1;
+    uint64_t address = 0ULL;
+    if (victorios::libc::loader::lookupSymbol(tableIndex, name, address) != victorios::elf::LoaderError::Ok) {
+        (void)victorios::libc::strCpy(g_dlError, "dlsym could not resolve the requested symbol");
+        return nullptr;
+    }
+    return reinterpret_cast<void*>(address);
+}
+
+/// @brief Release a handle and unload the object when unreferenced.
+/// @param handle Handle from `dlopen`.
+/// @return Zero on success, or non-zero on error.
+int dlclose(void* handle)
+{
+    if (handle == nullptr || handle == RTLD_NEXT) {
+        (void)victorios::libc::strCpy(g_dlError, "dlclose received an invalid handle");
+        return -1;
+    }
+    if (victorios::libc::loader::isActive == nullptr || !victorios::libc::loader::isActive()) {
+        if (handle == reinterpret_cast<void*>(static_cast<uintptr_t>(1U)))
+            return 0;
+        (void)victorios::libc::strCpy(g_dlError, "dlclose received an invalid handle");
+        return -1;
+    }
+    const int32_t tableIndex = static_cast<int32_t>(reinterpret_cast<uintptr_t>(handle)) - 1;
+    if (!victorios::libc::loader::closeObject(tableIndex)) {
+        (void)victorios::libc::strCpy(g_dlError, "dlclose could not release the handle");
+        return -1;
+    }
+    return 0;
+}
+
+/// @brief Return and clear the last dynamic-linking error message.
+/// @return Static error string, or `NULL` when no error is pending.
+char* dlerror(void)
+{
+    if (g_dlError[0] == '\0')
+        return nullptr;
+    (void)victorios::libc::strCpy(g_dlErrorReturn, g_dlError);
+    g_dlError[0] = '\0';
+    return g_dlErrorReturn;
+}
+
+/// @brief Translate `addr` to the enclosing shared object and nearest symbol.
+/// @param addr Code or data address to look up.
+/// @param info Output `Dl_info` record.
+/// @return Non-zero on match, or `0` when unresolved.
+int dladdr(const void* addr, Dl_info* info)
+{
+    (void)addr;
+    if (info == nullptr)
+        return 0;
+    info->dli_fname = nullptr;
+    info->dli_fbase = nullptr;
+    info->dli_sname = nullptr;
+    info->dli_saddr = nullptr;
+    return 0;
+}
+
+/// @brief Fill `buffer` with up to `256` random bytes from the kernel entropy pool.
+/// @param buffer Destination buffer pointer.
+/// @param length Requested byte count (maximum `256`).
+/// @return Zero on success, or `-1` with `errno` set.
+int getentropy(void* buffer, size_t length)
+{
+    if (length > 256U) {
+        errno = EIO;
+        return -1;
+    }
+    if (length == 0U)
+        return 0;
+    if (buffer == nullptr) {
+        errno = EFAULT;
+        return -1;
+    }
+    const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy),
+        reinterpret_cast<uint64_t>(buffer), static_cast<uint64_t>(length), 0ULL);
+    if (rc < 0LL) {
+        errno = victorios::libc::toErrno(rc);
+        return -1;
+    }
+    return 0;
+}
+
+} // namespace

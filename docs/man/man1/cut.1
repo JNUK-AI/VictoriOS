@@ -1,0 +1,57 @@
+.Dd December 20, 2026
+.Dt CUT 1
+.Os VictoriOS
+.Sh NAME
+.Nm cut
+.Nd cut out selected fields of each line
+.Sh SYNOPSIS
+.Nm
+.Fl b | c | f Ar list
+.Op Fl d Ar delim
+.Op Fl s
+.Op Ar file ...
+.Sh DESCRIPTION
+Extract selected byte, character, or delimited field ranges from each input line.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl b Ar list
+Select byte ranges.
+.It Fl c Ar list
+Select character ranges.
+.It Fl f Ar list
+Select delimited field ranges.
+.It Fl d Ar delim
+Set field delimiter character (default tab).
+.It Fl s
+Suppress lines that do not contain the delimiter.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+echo 'a:b:c' | cut -d: -f2
+.Ed
+.Sh SEE ALSO
+.Xr paste 1 ,
+.Xr join 1 ,
+.Xr awk 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic cut .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

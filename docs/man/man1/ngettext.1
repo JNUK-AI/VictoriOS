@@ -1,0 +1,60 @@
+.Dd December 19, 2026
+.Dt NGETTEXT 1
+.Os VictoriOS
+.Sh NAME
+.Nm ngettext
+.Nd retrieve a singular or plural text string from a message catalog
+.Sh SYNOPSIS
+.Nm
+.Op Fl d Ar domain
+.Op Fl e
+.Op Ar textdomain
+.Ar msgid
+.Ar msgid-plural
+.Ar count
+.Sh DESCRIPTION
+The
+.Nm
+utility selects the singular form
+.Ar msgid
+when
+.Ar count
+equals 1, or the plural form
+.Ar msgid-plural
+otherwise, and writes the result to standard output.
+.Bl -tag -width indent
+.It Fl d Ar domain
+Select the message domain.
+.It Fl e
+Expand backslash escape sequences in the selected string.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LANG , Ev LC_ALL , Ev LC_MESSAGES
+Select the active locale.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+ngettext "file" "files" 1
+ngettext "file" "files" 3
+.Ed
+.Sh SEE ALSO
+.Xr gettext 1 ,
+.Xr gencat 1 ,
+.Xr locale 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic ngettext .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

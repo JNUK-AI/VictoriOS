@@ -1,0 +1,43 @@
+.Dd December 20, 2026
+.Dt NOHUP 1
+.Os VictoriOS
+.Sh NAME
+.Nm nohup
+.Nd invoke a utility immune to hangups
+.Sh SYNOPSIS
+.Nm
+.Ar utility
+.Op Ar argument ...
+.Sh DESCRIPTION
+Ignore SIGHUP and invoke
+.Ar utility ,
+redirecting terminal output to nohup.out when appropriate.
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev PATH
+Used to locate the requested utility.
+.El
+.Sh EXIT STATUS
+Exit status is 126 if not executable, 127 if not found or internal error, or the utility exit status.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+nohup sleep 1
+.Ed
+.Sh SEE ALSO
+.Xr env 1 ,
+.Xr kill 1 ,
+.Xr time 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic nohup .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

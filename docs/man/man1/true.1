@@ -1,0 +1,36 @@
+.Dd December 20, 2026
+.Dt TRUE 1
+.Os VictoriOS
+.Sh NAME
+.Nm true
+.Nd return true value
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+Perform no action and exit unconditionally with status zero.
+.Sh ENVIRONMENT
+Not affected by environment variables beyond standard locale defaults.
+.Sh EXIT STATUS
+Always exits with status 0.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+true && echo ok
+.Ed
+.Sh SEE ALSO
+.Xr false 1 ,
+.Xr test 1 ,
+.Xr sh 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic true .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,48 @@
+.Dd December 20, 2026
+.Dt PWD 1
+.Os VictoriOS
+.Sh NAME
+.Nm pwd
+.Nd return working directory name
+.Sh SYNOPSIS
+.Nm
+.Op Fl L | P
+.Sh DESCRIPTION
+Write the absolute pathname of the current working directory to standard output.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl L
+Use logical PWD environment path when valid.
+.It Fl P
+Resolve physical pathname without symbolic links.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev PWD
+Logical current working directory pathname.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+pwd -P
+.Ed
+.Sh SEE ALSO
+.Xr ls 1 ,
+.Xr realpath 1 ,
+.Xr sh 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic pwd .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

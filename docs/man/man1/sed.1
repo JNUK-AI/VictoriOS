@@ -1,0 +1,53 @@
+.Dd December 20, 2026
+.Dt SED 1
+.Os VictoriOS
+.Sh NAME
+.Nm sed
+.Nd stream editor
+.Sh SYNOPSIS
+.Nm
+.Op Fl nE
+.Op Fl e Ar script
+.Op Ar script
+.Op Ar file ...
+.Sh DESCRIPTION
+Transform input streams using addressed editing commands including p, d, s, q, and =.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl n
+Suppress default printing of the pattern space.
+.It Fl e Ar script
+Specify editing script command.
+.It Fl E
+Enable extended regular expressions.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for character matching.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+echo 'foo bar' | sed 's/foo/baz/'
+.Ed
+.Sh SEE ALSO
+.Xr grep 1 ,
+.Xr awk 1 ,
+.Xr ed 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic sed .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

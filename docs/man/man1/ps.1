@@ -1,0 +1,52 @@
+.Dd December 20, 2026
+.Dt PS 1
+.Os VictoriOS
+.Sh NAME
+.Nm ps
+.Nd report process status
+.Sh SYNOPSIS
+.Nm
+.Op Fl Aefl
+.Sh DESCRIPTION
+Display a snapshot of active processes read from /proc.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl A
+Display all active processes.
+.It Fl e
+Alias for -A.
+.It Fl f
+Display full listing format.
+.It Fl l
+Display long listing format.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+ps -ef
+.Ed
+.Sh SEE ALSO
+.Xr kill 1 ,
+.Xr who 1 ,
+.Xr id 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic ps .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

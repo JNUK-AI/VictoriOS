@@ -1,0 +1,52 @@
+.Dd December 20, 2026
+.Dt SPLIT 1
+.Os VictoriOS
+.Sh NAME
+.Nm split
+.Nd split a file into pieces
+.Sh SYNOPSIS
+.Nm
+.Op Fl l Ar lines | Fl b Ar bytes
+.Op Fl a Ar suffix_len
+.Op Ar file Op Ar prefix
+.Sh DESCRIPTION
+Divide an input file or standard input into sequential chunk files.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl l Ar lines
+Put at most lines per output file (default 1000).
+.It Fl b Ar bytes
+Put at most bytes per output file.
+.It Fl a Ar suffix_len
+Set generated suffix length.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf '1\n2\n' | split -l 1 - part_
+.Ed
+.Sh SEE ALSO
+.Xr cat 1 ,
+.Xr head 1 ,
+.Xr tail 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic split .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

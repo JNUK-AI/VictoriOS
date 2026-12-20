@@ -1,0 +1,63 @@
+.Dd December 19, 2026
+.Dt GETCONF 1
+.Os VictoriOS
+.Sh NAME
+.Nm getconf
+.Nd write configuration values to standard output
+.Sh SYNOPSIS
+.Nm
+.Op Fl v Ar specification
+.Ar system_var
+.Nm
+.Op Fl v Ar specification
+.Ar path_var
+.Ar pathname
+.Sh DESCRIPTION
+The
+.Nm
+utility queries system and pathname configuration values through
+.Xr sysconf 3 ,
+.Xr confstr 3 ,
+and
+.Xr pathconf 3
+and writes the result to standard output.
+.Pp
+The following option is supported:
+.Bl -tag -width indent
+.It Fl v Ar specification
+Select the compilation environment specification.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev PATH
+Returned when querying
+.Cm PATH
+if set, otherwise
+.Pa /bin:/usr/bin .
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Query the POSIX version and page size:
+.Bd -literal -offset indent
+getconf _SC_VERSION
+getconf PAGESIZE
+getconf PATH_MAX /tmp
+.Ed
+.Sh SEE ALSO
+.Xr locale 1 ,
+.Xr pathchk 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic getconf .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

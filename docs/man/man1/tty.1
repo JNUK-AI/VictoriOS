@@ -1,0 +1,45 @@
+.Dd December 20, 2026
+.Dt TTY 1
+.Os VictoriOS
+.Sh NAME
+.Nm tty
+.Nd return user's terminal name
+.Sh SYNOPSIS
+.Nm
+.Op Fl s
+.Sh DESCRIPTION
+Write the pathname of the terminal attached to standard input.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl s
+Silent mode; report result via exit status only.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+Exit status is 0 if stdin is a terminal, 1 if not, and >1 on error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+tty -s || echo 'not a tty'
+.Ed
+.Sh SEE ALSO
+.Xr stty 1 ,
+.Xr who 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic tty .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

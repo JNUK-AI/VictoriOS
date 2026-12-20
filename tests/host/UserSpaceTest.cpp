@@ -1,0 +1,846 @@
+#include "victorios/mm/UserSpace.hpp"
+
+#include <array>
+#include <cstring>
+#include <gtest/gtest.h>
+#include <vector>
+
+namespace {
+
+using namespace victorios::mm;
+using victorios::elf::Elf64Header;
+using victorios::elf::Elf64ProgramHeader;
+using victorios::elf::kElfClass64;
+using victorios::elf::kElfDataLittleEndian;
+using victorios::elf::kElfMachineX86_64;
+using victorios::elf::kElfMagic0;
+using victorios::elf::kElfMagic1;
+using victorios::elf::kElfMagic2;
+using victorios::elf::kElfMagic3;
+using victorios::elf::kProgramTypeLoad;
+using victorios::elf::kSegmentFlagExec;
+using victorios::elf::kSegmentFlagRead;
+using victorios::elf::kSegmentFlagWrite;
+
+struct MockUserPageBackend {
+    static constexpr size_t kMaxFrames = 64U;
+    std::vector<std::array<uint8_t, kPageSize4K>> frames { kMaxFrames };
+    std::vector<bool> used { std::vector<bool>(kMaxFrames, false) };
+    size_t nextIndex { 1U };
+    size_t allocLimit { kMaxFrames };
+    size_t liveFrames { 0U };
+
+    uint64_t allocateZeroedFrame() noexcept
+    {
+        for (size_t i = 1U; i < allocLimit; ++i) {
+            if (!used[i]) {
+                frames[i].fill(0U);
+                used[i] = true;
+                ++liveFrames;
+                if (i >= nextIndex)
+                    nextIndex = i + 1U;
+                return static_cast<uint64_t>(i) * kPageSize4K;
+            }
+        }
+        return 0ULL;
+    }
+
+    bool freeFrame(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / kPageSize4K);
+        if (idx == 0U || idx >= frames.size() || !used[idx])
+            return false;
+        used[idx] = false;
+        --liveFrames;
+        return true;
+    }
+
+    void* physToVirt(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / kPageSize4K);
+        if (idx >= frames.size())
+            return nullptr;
+        return frames[idx].data();
+    }
+};
+
+static_assert(PageFrameBackend<MockUserPageBackend>);
+
+} // namespace
+
+TEST(UserSpaceTest, ClonesUpperHalfAndMapsUserCodeAndGuardedStack)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    auto* kernelRoot = static_cast<uint64_t*>(backend.physToVirt(kernelPml4));
+    kernelRoot[0] = 0x100000ULL | kFlagPresent;
+    kernelRoot[511] = 0x200000ULL | kFlagPresent | kFlagWritable;
+
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    const auto* userRoot = static_cast<const uint64_t*>(backend.physToVirt(userPml4));
+    EXPECT_EQ(userRoot[0], 0ULL);
+    EXPECT_EQ(userRoot[511], kernelRoot[511]);
+
+    const uint8_t codeBytes[] = { 0x48U, 0x31U, 0xC0U, 0x0FU, 0x05U };
+    ASSERT_TRUE(space.mapUserCode(userPml4, kUserCodeBase, codeBytes));
+    ASSERT_TRUE(space.mapUserStack(userPml4, kUserStackTop, 2U));
+
+    PageTableMapper<MockUserPageBackend> mapper(backend);
+    uint64_t phys = 0ULL;
+    uint64_t flags = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, kUserCodeBase, phys, flags));
+    EXPECT_NE(flags & kFlagPresent, 0ULL);
+    EXPECT_NE(flags & kFlagUser, 0ULL);
+    EXPECT_EQ(flags & kFlagWritable, 0ULL);
+    EXPECT_EQ(flags & kFlagNoExecute, 0ULL);
+
+    const auto* mappedCode = static_cast<const uint8_t*>(backend.physToVirt(phys));
+    EXPECT_EQ(mappedCode[0], 0x48U);
+    EXPECT_EQ(mappedCode[4], 0x05U);
+
+    ASSERT_TRUE(mapper.translate(userPml4, kUserStackTop - kPageSize4K, phys, flags));
+    EXPECT_NE(flags & kFlagPresent, 0ULL);
+    EXPECT_NE(flags & kFlagWritable, 0ULL);
+    EXPECT_NE(flags & kFlagUser, 0ULL);
+    EXPECT_NE(flags & kFlagNoExecute, 0ULL);
+
+    // Guard page immediately below the mapped 2-page stack must remain unmapped.
+    EXPECT_FALSE(mapper.translate(userPml4, kUserStackTop - (3U * kPageSize4K), phys, flags));
+}
+
+TEST(UserSpaceTest, RejectsInvalidInputsAndAllocationExhaustion)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    const uint8_t codeBytes[] = { 0x90U };
+    EXPECT_EQ(space.create(0ULL), 0ULL);
+    EXPECT_FALSE(space.mapUserCode(0ULL, kUserCodeBase, codeBytes));
+    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase, { }));
+    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase + 1ULL, codeBytes));
+    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCanonicalLimit, codeBytes));
+
+    EXPECT_FALSE(space.mapUserStack(0ULL, kUserStackTop, 1U));
+    EXPECT_FALSE(space.mapUserStack(userPml4, kUserStackTop, 0U));
+    EXPECT_FALSE(space.mapUserStack(userPml4, kUserStackTop + 1ULL, 1U));
+    EXPECT_FALSE(space.mapUserStack(userPml4, kUserCanonicalLimit + kPageSize4K, 1U));
+    EXPECT_FALSE(space.mapUserStack(userPml4, kPageSize4K, 1U));
+
+    backend.allocLimit = backend.nextIndex;
+    EXPECT_EQ(space.create(kernelPml4), 0ULL);
+    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase, codeBytes));
+    EXPECT_FALSE(space.mapUserStack(userPml4, kUserStackTop, 1U));
+}
+
+namespace {
+
+std::vector<uint8_t> buildSyntheticElf(uint64_t entry, uint64_t codeVaddr, uint32_t codeFlags,
+    uint64_t dataVaddr, uint32_t dataFlags)
+{
+    std::vector<uint8_t> image(256U, 0U);
+
+    Elf64Header hdr { };
+    hdr.ident[0] = kElfMagic0;
+    hdr.ident[1] = kElfMagic1;
+    hdr.ident[2] = kElfMagic2;
+    hdr.ident[3] = kElfMagic3;
+    hdr.ident[4] = kElfClass64;
+    hdr.ident[5] = kElfDataLittleEndian;
+    hdr.ident[6] = 1U;
+    hdr.type = 2U;
+    hdr.machine = kElfMachineX86_64;
+    hdr.version = 1U;
+    hdr.entry = entry;
+    hdr.phoff = sizeof(Elf64Header);
+    hdr.ehsize = sizeof(Elf64Header);
+    hdr.phentsize = sizeof(Elf64ProgramHeader);
+    hdr.phnum = 2U;
+
+    const size_t codeOffset = sizeof(Elf64Header) + (2U * sizeof(Elf64ProgramHeader));
+    const size_t dataOffset = codeOffset + 8U;
+    image[codeOffset + 0U] = 0x48U;
+    image[codeOffset + 1U] = 0xC7U;
+    image[dataOffset + 0U] = 0xAAU;
+    image[dataOffset + 1U] = 0x55U;
+
+    Elf64ProgramHeader phCode { };
+    phCode.type = kProgramTypeLoad;
+    phCode.flags = codeFlags;
+    phCode.offset = codeOffset;
+    phCode.vaddr = codeVaddr;
+    phCode.paddr = codeVaddr;
+    phCode.filesz = 2U;
+    phCode.memsz = 2U;
+    phCode.align = kPageSize4K;
+
+    Elf64ProgramHeader phData { };
+    phData.type = kProgramTypeLoad;
+    phData.flags = dataFlags;
+    phData.offset = dataOffset;
+    phData.vaddr = dataVaddr;
+    phData.paddr = dataVaddr;
+    phData.filesz = 2U;
+    phData.memsz = 128U; // Exercises zeroed BSS tail.
+    phData.align = kPageSize4K;
+
+    std::memcpy(image.data(), &hdr, sizeof(hdr));
+    std::memcpy(image.data() + sizeof(hdr), &phCode, sizeof(phCode));
+    std::memcpy(image.data() + sizeof(hdr) + sizeof(phCode), &phData, sizeof(phData));
+    return image;
+}
+
+} // namespace
+
+TEST(UserSpaceTest, LoadsValidElf64SegmentsWithWxEnforcementAndRejectsInvalidImages)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    const auto elf = buildSyntheticElf(0x400000ULL, 0x400000ULL, kSegmentFlagRead | kSegmentFlagExec,
+        0x401000ULL, kSegmentFlagRead | kSegmentFlagWrite);
+    uint64_t entry = 0ULL;
+    ASSERT_TRUE(space.loadElf64(userPml4, elf, entry));
+    EXPECT_EQ(entry, 0x400000ULL);
+
+    PageTableMapper<MockUserPageBackend> mapper(backend);
+    uint64_t phys = 0ULL;
+    uint64_t flags = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, 0x400000ULL, phys, flags));
+    EXPECT_NE(flags & kFlagUser, 0ULL);
+    EXPECT_EQ(flags & kFlagWritable, 0ULL);
+    EXPECT_EQ(flags & kFlagNoExecute, 0ULL);
+    EXPECT_EQ(static_cast<const uint8_t*>(backend.physToVirt(phys))[0], 0x48U);
+
+    ASSERT_TRUE(mapper.translate(userPml4, 0x401000ULL, phys, flags));
+    EXPECT_NE(flags & kFlagUser, 0ULL);
+    EXPECT_NE(flags & kFlagWritable, 0ULL);
+    EXPECT_NE(flags & kFlagNoExecute, 0ULL);
+    const auto* dataPage = static_cast<const uint8_t*>(backend.physToVirt(phys));
+    EXPECT_EQ(dataPage[0], 0xAAU);
+    EXPECT_EQ(dataPage[64], 0x00U);
+
+    // Reject W^X executable+writable segment, kernel-half segment, bad ELF, and exhaustion.
+    const auto wxElf = buildSyntheticElf(0x400000ULL, 0x400000ULL,
+        kSegmentFlagRead | kSegmentFlagWrite | kSegmentFlagExec, 0x401000ULL, kSegmentFlagRead);
+    EXPECT_FALSE(space.loadElf64(userPml4, wxElf, entry));
+
+    const auto highElf = buildSyntheticElf(0x400000ULL, 0x400000ULL, kSegmentFlagExec,
+        kUserCanonicalLimit, kSegmentFlagWrite);
+    EXPECT_FALSE(space.loadElf64(userPml4, highElf, entry));
+
+    const auto badEntryElf = buildSyntheticElf(0ULL, 0x400000ULL, kSegmentFlagExec,
+        0x401000ULL, kSegmentFlagWrite);
+    EXPECT_FALSE(space.loadElf64(userPml4, badEntryElf, entry));
+
+    EXPECT_FALSE(space.loadElf64(0ULL, elf, entry));
+    EXPECT_FALSE(space.loadElf64(userPml4, { }, entry));
+
+    backend.allocLimit = backend.nextIndex;
+    EXPECT_FALSE(space.loadElf64(userPml4, elf, entry));
+}
+
+TEST(UserSpaceTest, MapsAndUnmapsSharedFramesWithWindowAndNxChecks)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    const uint64_t sharedPhys = backend.allocateZeroedFrame();
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    ASSERT_TRUE(space.mapSharedFrame(userPml4, kUserIpcBufferBase, sharedPhys, true));
+    PageTableMapper<MockUserPageBackend> mapper(backend);
+    uint64_t phys = 0ULL;
+    uint64_t flags = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, kUserIpcBufferBase, phys, flags));
+    EXPECT_EQ(phys, sharedPhys);
+    EXPECT_NE(flags & kFlagUser, 0ULL);
+    EXPECT_NE(flags & kFlagWritable, 0ULL);
+    EXPECT_NE(flags & kFlagNoExecute, 0ULL);
+
+    ASSERT_TRUE(space.mapSharedFrame(userPml4, kUserIpcBufferBase + kPageSize4K, sharedPhys, false));
+    ASSERT_TRUE(mapper.translate(userPml4, kUserIpcBufferBase + kPageSize4K, phys, flags));
+    EXPECT_EQ(flags & kFlagWritable, 0ULL);
+    EXPECT_NE(flags & kFlagNoExecute, 0ULL);
+
+    EXPECT_TRUE(space.unmapSharedFrame(userPml4, kUserIpcBufferBase));
+    EXPECT_FALSE(mapper.translate(userPml4, kUserIpcBufferBase, phys, flags));
+
+    EXPECT_FALSE(space.mapSharedFrame(0ULL, kUserIpcBufferBase, sharedPhys, true));
+    EXPECT_FALSE(space.mapSharedFrame(userPml4, kUserIpcBufferBase, 0ULL, true));
+    EXPECT_FALSE(space.mapSharedFrame(userPml4, kUserIpcBufferBase + 1ULL, sharedPhys, true));
+    EXPECT_FALSE(space.mapSharedFrame(userPml4, kUserIpcBufferBase, sharedPhys + 1ULL, true));
+    EXPECT_FALSE(space.mapSharedFrame(userPml4, kUserCodeBase, sharedPhys, true));
+    EXPECT_FALSE(space.mapSharedFrame(userPml4, kUserIpcBufferLimit, sharedPhys, true));
+
+    EXPECT_FALSE(space.unmapSharedFrame(0ULL, kUserIpcBufferBase));
+    EXPECT_FALSE(space.unmapSharedFrame(userPml4, kUserIpcBufferBase + 1ULL));
+    EXPECT_FALSE(space.unmapSharedFrame(userPml4, kUserCodeBase));
+    EXPECT_FALSE(space.unmapSharedFrame(userPml4, kUserIpcBufferLimit));
+}
+
+TEST(UserSpaceTest, MapsMultiPageRegionsAnonymousMmapAndClonesUserSpace)
+{
+    MockUserPageBackend backend;
+    backend.frames.resize(128U);
+    backend.used.assign(128U, false);
+    backend.allocLimit = 128U;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    auto* kRoot = static_cast<uint64_t*>(backend.physToVirt(kernelPml4));
+    kRoot[511] = 0x300000ULL | kFlagPresent | kFlagWritable;
+
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t parentPml4 = space.create(kernelPml4);
+    ASSERT_NE(parentPml4, 0ULL);
+
+    const uint64_t sharedPhys = backend.allocateZeroedFrame();
+    const uint64_t sharedPhys2 = backend.allocateZeroedFrame();
+    ASSERT_EQ(sharedPhys2, sharedPhys + kPageSize4K);
+    ASSERT_TRUE(space.mapSharedRegion(parentPml4, kUserIpcBufferBase, sharedPhys, 5000ULL, true));
+    ASSERT_TRUE(space.mapSharedRegion(
+        parentPml4, kUserIpcBufferBase + 0x10000ULL, sharedPhys, kPageSize4K, true, true));
+    EXPECT_FALSE(space.mapSharedRegion(parentPml4, kUserCodeBase, sharedPhys, 4096ULL, true));
+    EXPECT_FALSE(space.mapSharedRegion(parentPml4, kUserIpcBufferBase, 0ULL, 4096ULL, true));
+    EXPECT_FALSE(space.mapSharedRegion(parentPml4, kUserIpcBufferBase + 1ULL, sharedPhys, 4096ULL, true));
+
+    ASSERT_TRUE(space.mapAnonymousRegion(parentPml4, kUserMmapBase, 8192ULL, true, false));
+    EXPECT_FALSE(space.mapAnonymousRegion(parentPml4, kUserMmapBase, 4096ULL, true, true));
+    EXPECT_FALSE(space.mapAnonymousRegion(parentPml4, kUserCodeBase, 4096ULL, true, false));
+    EXPECT_FALSE(space.mapAnonymousRegion(parentPml4, kUserMmapBase + 1ULL, 4096ULL, true, false));
+
+    PageTableMapper<MockUserPageBackend> mapper(backend);
+    uint64_t mmioPhys = 0ULL;
+    uint64_t mmioFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(parentPml4, kUserIpcBufferBase + 0x10000ULL, mmioPhys, mmioFlags));
+    EXPECT_NE(mmioFlags & kFlagCacheDisable, 0ULL);
+    EXPECT_NE(mmioFlags & kFlagWriteThrough, 0ULL);
+    uint64_t anonPhys = 0ULL;
+    uint64_t anonFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(parentPml4, kUserMmapBase, anonPhys, anonFlags));
+    auto* anonPtr = static_cast<uint8_t*>(backend.physToVirt(anonPhys));
+    anonPtr[0] = 0x42U;
+    anonPtr[7] = 0x99U;
+
+    const uint64_t childPml4 = space.cloneUserSpace(parentPml4, kernelPml4, kUserIpcBufferBase);
+    ASSERT_NE(childPml4, 0ULL);
+
+    uint64_t childPhys = 0ULL;
+    uint64_t childFlags = 0ULL;
+    EXPECT_FALSE(mapper.translate(childPml4, kUserIpcBufferBase, childPhys, childFlags));
+    ASSERT_TRUE(mapper.translate(childPml4, kUserMmapBase, childPhys, childFlags));
+    EXPECT_NE(childPhys, anonPhys);
+    const auto* childPtr = static_cast<const uint8_t*>(backend.physToVirt(childPhys));
+    EXPECT_EQ(childPtr[0], 0x42U);
+    EXPECT_EQ(childPtr[7], 0x99U);
+
+    EXPECT_TRUE(space.unmapAnonymousRegion(parentPml4, kUserMmapBase, 8192ULL));
+    EXPECT_FALSE(space.unmapAnonymousRegion(parentPml4, kUserCodeBase, 4096ULL));
+    EXPECT_FALSE(space.unmapAnonymousRegion(parentPml4, kUserMmapBase, 8192ULL));
+    EXPECT_EQ(space.cloneUserSpace(0ULL, kernelPml4, 0ULL), 0ULL);
+
+    EXPECT_TRUE(space.destroyUserSpace(childPml4));
+    EXPECT_TRUE(space.destroyUserSpace(parentPml4));
+    EXPECT_TRUE(backend.freeFrame(sharedPhys));
+    EXPECT_TRUE(backend.freeFrame(sharedPhys2));
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+    EXPECT_FALSE(space.destroyUserSpace(0ULL));
+}
+
+namespace {
+
+struct MockCowUserPageBackend {
+    static constexpr size_t kMaxFrames = 128U;
+    std::vector<std::array<uint8_t, kPageSize4K>> frames { kMaxFrames };
+    std::vector<uint16_t> refs { std::vector<uint16_t>(kMaxFrames, 0U) };
+    size_t allocLimit { kMaxFrames };
+    size_t liveFrames { 0U };
+
+    uint64_t allocateZeroedFrame() noexcept
+    {
+        for (size_t i = 1U; i < allocLimit; ++i) {
+            if (refs[i] == 0U) {
+                frames[i].fill(0U);
+                refs[i] = 1U;
+                ++liveFrames;
+                return static_cast<uint64_t>(i) * kPageSize4K;
+            }
+        }
+        return 0ULL;
+    }
+
+    bool retainFrame(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / kPageSize4K);
+        if (idx == 0U || idx >= frames.size() || refs[idx] == 0U || refs[idx] == 0xFFFFU)
+            return false;
+        ++refs[idx];
+        return true;
+    }
+
+    uint16_t frameRefCount(uint64_t phys) const noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / kPageSize4K);
+        if (idx == 0U || idx >= frames.size())
+            return 0U;
+        return refs[idx];
+    }
+
+    bool freeFrame(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / kPageSize4K);
+        if (idx == 0U || idx >= frames.size() || refs[idx] == 0U)
+            return false;
+        if (refs[idx] > 1U) {
+            --refs[idx];
+            return true;
+        }
+        refs[idx] = 0U;
+        --liveFrames;
+        return true;
+    }
+
+    void* physToVirt(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / kPageSize4K);
+        if (idx >= frames.size())
+            return nullptr;
+        return frames[idx].data();
+    }
+};
+
+static_assert(CowPageFrameBackend<MockCowUserPageBackend>);
+
+} // namespace
+
+TEST(UserSpaceTest, ClonesAndResolvesCopyOnWritePagesWithZeroLeaks)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    auto* kRoot = static_cast<uint64_t*>(backend.physToVirt(kernelPml4));
+    kRoot[511] = 0x300000ULL | kFlagPresent | kFlagWritable;
+
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t parentPml4 = space.create(kernelPml4);
+    ASSERT_NE(parentPml4, 0ULL);
+
+    const uint8_t roCode[] = { 0x90U, 0xC3U };
+    ASSERT_TRUE(space.mapUserCode(parentPml4, kUserCodeBase, roCode));
+    ASSERT_TRUE(space.mapUserStack(parentPml4, kUserStackTop, 2U));
+    ASSERT_TRUE(space.mapAnonymousRegion(parentPml4, kUserMmapBase, kPageSize4K, true, false));
+    const uint64_t sharedIpcPhys = backend.allocateZeroedFrame();
+    ASSERT_TRUE(space.mapSharedFrame(parentPml4, kUserIpcBufferBase, sharedIpcPhys, true));
+
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t mmapPhys = 0ULL;
+    uint64_t mmapFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(parentPml4, kUserMmapBase, mmapPhys, mmapFlags));
+    auto* mmapPtr = static_cast<uint8_t*>(backend.physToVirt(mmapPhys));
+    mmapPtr[0] = 0xAAU;
+    mmapPtr[17] = 0x55U;
+
+    uint64_t codePhys = 0ULL;
+    uint64_t codeFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(parentPml4, kUserCodeBase, codePhys, codeFlags));
+
+    const uint64_t childPml4 = space.cloneUserSpaceCow(parentPml4, kernelPml4, kUserIpcBufferBase);
+    ASSERT_NE(childPml4, 0ULL);
+
+    // Code stays read-only non-CoW and shared; writable data/stack become read-only CoW and shared.
+    uint64_t childCodePhys = 0ULL;
+    uint64_t childCodeFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(childPml4, kUserCodeBase, childCodePhys, childCodeFlags));
+    EXPECT_EQ(childCodePhys, codePhys);
+    EXPECT_EQ(childCodeFlags & kFlagCow, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(codePhys), 2U);
+
+    uint64_t childMmapPhys = 0ULL;
+    uint64_t childMmapFlags = 0ULL;
+    uint64_t parentMmapPhysAfter = 0ULL;
+    uint64_t parentMmapFlagsAfter = 0ULL;
+    ASSERT_TRUE(mapper.translate(childPml4, kUserMmapBase, childMmapPhys, childMmapFlags));
+    ASSERT_TRUE(mapper.translate(parentPml4, kUserMmapBase, parentMmapPhysAfter, parentMmapFlagsAfter));
+    EXPECT_EQ(childMmapPhys, mmapPhys);
+    EXPECT_EQ(parentMmapPhysAfter, mmapPhys);
+    EXPECT_NE(childMmapFlags & kFlagCow, 0ULL);
+    EXPECT_EQ(childMmapFlags & kFlagWritable, 0ULL);
+    EXPECT_NE(parentMmapFlagsAfter & kFlagCow, 0ULL);
+    EXPECT_EQ(parentMmapFlagsAfter & kFlagWritable, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(mmapPhys), 2U);
+
+    // Clone child again to verify 3-way refcounting.
+    const uint64_t grandChildPml4 = space.cloneUserSpaceCow(childPml4, kernelPml4, kUserIpcBufferBase);
+    ASSERT_NE(grandChildPml4, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(mmapPhys), 3U);
+
+    // Writing to child splits a private copy while keeping parent + grandchild on original refCount == 2.
+    ASSERT_TRUE(space.resolveCowFault(childPml4, kUserMmapBase + 17ULL));
+    uint64_t splitPhys = 0ULL;
+    uint64_t splitFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(childPml4, kUserMmapBase, splitPhys, splitFlags));
+    EXPECT_NE(splitPhys, mmapPhys);
+    EXPECT_NE(splitFlags & kFlagWritable, 0ULL);
+    EXPECT_EQ(splitFlags & kFlagCow, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(splitPhys), 1U);
+    EXPECT_EQ(backend.frameRefCount(mmapPhys), 2U);
+
+    auto* splitPtr = static_cast<uint8_t*>(backend.physToVirt(splitPhys));
+    EXPECT_EQ(splitPtr[0], 0xAAU);
+    EXPECT_EQ(splitPtr[17], 0x55U);
+    splitPtr[17] = 0x77U;
+    EXPECT_EQ(mmapPtr[17], 0x55U);
+
+    // Destroy child & grandchild first: parent now holds the last reference (refCount == 1) and upgrades in place.
+    EXPECT_TRUE(space.destroyUserSpace(childPml4));
+    EXPECT_TRUE(space.destroyUserSpace(grandChildPml4));
+    EXPECT_EQ(backend.frameRefCount(mmapPhys), 1U);
+
+    const size_t liveBeforeInPlace = backend.liveFrames;
+    ASSERT_TRUE(space.resolveCowFault(parentPml4, kUserMmapBase));
+    EXPECT_EQ(backend.liveFrames, liveBeforeInPlace);
+    ASSERT_TRUE(mapper.translate(parentPml4, kUserMmapBase, parentMmapPhysAfter, parentMmapFlagsAfter));
+    EXPECT_EQ(parentMmapPhysAfter, mmapPhys);
+    EXPECT_NE(parentMmapFlagsAfter & kFlagWritable, 0ULL);
+    EXPECT_EQ(parentMmapFlagsAfter & kFlagCow, 0ULL);
+
+    // Genuine read-only fault on .text or unmapped/kernel address returns false.
+    EXPECT_FALSE(space.resolveCowFault(parentPml4, kUserCodeBase));
+    EXPECT_FALSE(space.resolveCowFault(parentPml4, kUserCanonicalLimit));
+    EXPECT_FALSE(space.resolveCowFault(parentPml4, 0x1000ULL));
+    EXPECT_FALSE(space.resolveCowFault(0ULL, kUserMmapBase));
+    EXPECT_EQ(space.cloneUserSpaceCow(0ULL, kernelPml4, 0ULL), 0ULL);
+
+    // Out-of-memory during resolveCowFault preserves CoW mapping when refCount == 2.
+    const uint64_t oomChild = space.cloneUserSpaceCow(parentPml4, kernelPml4, kUserIpcBufferBase);
+    ASSERT_NE(oomChild, 0ULL);
+    const size_t savedLimit = backend.allocLimit;
+    backend.allocLimit = 1U;
+    EXPECT_FALSE(space.resolveCowFault(oomChild, kUserMmapBase));
+    backend.allocLimit = savedLimit;
+    EXPECT_TRUE(space.destroyUserSpace(oomChild));
+
+    EXPECT_TRUE(space.destroyUserSpace(parentPml4));
+    EXPECT_TRUE(backend.freeFrame(sharedIpcPhys));
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, ReleasesAllocatedFramesWhenMidOperationMappingExhaustsPool)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    ASSERT_NE(kernelPml4, 0ULL);
+
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    // Trigger exhaustion after allocating the code/stack frame but before page-table child frames finish.
+    const size_t baselineLive = backend.liveFrames;
+    const uint8_t codeBytes[] = { 0x90U, 0xC3U };
+    backend.allocLimit = baselineLive + 2U;
+    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase, codeBytes));
+
+    backend.allocLimit = baselineLive + 2U;
+    EXPECT_FALSE(space.mapUserStack(userPml4, kUserStackTop, 2U));
+
+    backend.allocLimit = baselineLive + 2U;
+    EXPECT_FALSE(space.mapAnonymousRegion(userPml4, kUserMmapBase, kPageSize4K, true, false));
+
+    // Build a minimal valid ELF64 payload spanning 1 PT_LOAD page.
+    std::vector<uint8_t> elfImage(sizeof(Elf64Header) + sizeof(Elf64ProgramHeader) + 64U, 0U);
+    auto* eh = reinterpret_cast<Elf64Header*>(elfImage.data());
+    eh->ident[0] = kElfMagic0;
+    eh->ident[1] = kElfMagic1;
+    eh->ident[2] = kElfMagic2;
+    eh->ident[3] = kElfMagic3;
+    eh->ident[4] = kElfClass64;
+    eh->ident[5] = kElfDataLittleEndian;
+    eh->type = 2U;
+    eh->machine = kElfMachineX86_64;
+    eh->version = 1U;
+    eh->entry = kUserCodeBase + 0x100000ULL;
+    eh->phoff = sizeof(Elf64Header);
+    eh->ehsize = sizeof(Elf64Header);
+    eh->phentsize = sizeof(Elf64ProgramHeader);
+    eh->phnum = 1U;
+    auto* ph = reinterpret_cast<Elf64ProgramHeader*>(elfImage.data() + sizeof(Elf64Header));
+    ph->type = kProgramTypeLoad;
+    ph->flags = kSegmentFlagRead | kSegmentFlagExec;
+    ph->offset = sizeof(Elf64Header) + sizeof(Elf64ProgramHeader);
+    ph->vaddr = eh->entry;
+    ph->filesz = 64U;
+    ph->memsz = 64U;
+
+    ElfLoadInfo info { };
+    backend.allocLimit = backend.liveFrames + 2U;
+    EXPECT_FALSE(space.loadElf64WithInfo(userPml4, victorios::types::Span<const uint8_t>(elfImage), info));
+
+    backend.allocLimit = MockUserPageBackend::kMaxFrames;
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, ProtectRegionUpdatesLeafFlagsAndBreaksCowOnWrite)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+    ASSERT_TRUE(space.mapAnonymousRegion(userPml4, kUserMmapBase, 2U * kPageSize4K, true, false));
+
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t phys = 0ULL;
+    uint64_t flags = 0ULL;
+
+    // PROT_READ clears the writable bit and keeps the page present and NX.
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 1U));
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_NE(flags & kFlagPresent, 0ULL);
+    EXPECT_EQ(flags & kFlagWritable, 0ULL);
+    EXPECT_NE(flags & kFlagNoExecute, 0ULL);
+
+    // PROT_NONE drops the present bit so accesses fault and translate fails.
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 0U));
+    EXPECT_FALSE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+
+    // PROT_READ|PROT_WRITE restores presence and writability, still NX.
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U));
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_NE(flags & kFlagPresent, 0ULL);
+    EXPECT_NE(flags & kFlagWritable, 0ULL);
+    EXPECT_NE(flags & kFlagNoExecute, 0ULL);
+
+    // PROT_EXEC clears write and NX.
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 4U));
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_EQ(flags & kFlagWritable, 0ULL);
+    EXPECT_EQ(flags & kFlagNoExecute, 0ULL);
+
+    // Out-of-window and unmapped ranges fail.
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserCodeBase, kPageSize4K, 3U));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase + 8U * kPageSize4K, kPageSize4K, 3U));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase + kPageSize4K, 0U, 3U));
+
+    // CoW pages break into a private writable copy when write access is granted.
+    const uint64_t childPml4 = space.cloneUserSpaceCow(userPml4, kernelPml4, 0ULL);
+    ASSERT_NE(childPml4, 0ULL);
+    ASSERT_TRUE(space.protectRegion(childPml4, kUserMmapBase + kPageSize4K, kPageSize4K, 3U));
+    uint64_t childPhys = 0ULL;
+    uint64_t parentPhys = 0ULL;
+    uint64_t childFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(childPml4, kUserMmapBase + kPageSize4K, childPhys, childFlags));
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase + kPageSize4K, parentPhys, flags));
+    EXPECT_NE(childPhys, parentPhys);
+    EXPECT_NE(childFlags & kFlagWritable, 0ULL);
+    EXPECT_EQ(childFlags & kFlagCow, 0ULL);
+
+    EXPECT_TRUE(space.destroyUserSpace(childPml4));
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+}
+
+TEST(UserSpaceTest, SharedPagesStaySharedAcrossCowForkAndUnmap)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    // Backing frames for a MAP_SHARED region.
+    const uint64_t shmPhys = backend.allocateZeroedFrame();
+    ASSERT_NE(shmPhys, 0ULL);
+    ASSERT_TRUE(space.mapSharedPhysRegion(userPml4, kUserMmapBase, shmPhys, kPageSize4K));
+
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t phys = 0ULL;
+    uint64_t flags = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_EQ(phys, shmPhys);
+    EXPECT_NE(flags & kFlagShared, 0ULL);
+    EXPECT_NE(flags & kFlagWritable, 0ULL);
+    EXPECT_EQ(flags & kFlagCow, 0ULL);
+
+    // fork keeps the shared page identical in the child: same phys, still writable, no CoW.
+    const uint64_t childPml4 = space.cloneUserSpaceCow(userPml4, kernelPml4, 0ULL);
+    ASSERT_NE(childPml4, 0ULL);
+    uint64_t childPhys = 0ULL;
+    uint64_t childFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(childPml4, kUserMmapBase, childPhys, childFlags));
+    EXPECT_EQ(childPhys, shmPhys);
+    EXPECT_NE(childFlags & kFlagShared, 0ULL);
+    EXPECT_NE(childFlags & kFlagWritable, 0ULL);
+    EXPECT_EQ(childFlags & kFlagCow, 0ULL);
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_EQ(flags & kFlagCow, 0ULL);
+
+    // munmap unmaps shared pages but does not free the shared frame.
+    ASSERT_TRUE(space.unmapAnonymousRegion(childPml4, kUserMmapBase, kPageSize4K));
+    EXPECT_FALSE(mapper.translate(childPml4, kUserMmapBase, childPhys, childFlags));
+    EXPECT_NE(backend.frameRefCount(shmPhys), 0U);
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+
+    // Invalid shared mappings are rejected.
+    EXPECT_FALSE(space.mapSharedPhysRegion(userPml4, kUserCodeBase, shmPhys, kPageSize4K));
+    EXPECT_FALSE(space.mapSharedPhysRegion(userPml4, kUserMmapBase + kPageSize4K, 0ULL, kPageSize4K));
+
+    EXPECT_TRUE(space.destroyUserSpace(childPml4));
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    EXPECT_TRUE(backend.freeFrame(shmPhys));
+}
+
+namespace {
+
+// Build a minimal valid ET_DYN image whose single PT_LOAD covers the whole file at vaddr 0x1000.
+std::vector<uint8_t> makeBiasElf()
+{
+    std::vector<uint8_t> image(256U, 0U);
+    Elf64Header hdr { };
+    hdr.ident[0] = kElfMagic0;
+    hdr.ident[1] = kElfMagic1;
+    hdr.ident[2] = kElfMagic2;
+    hdr.ident[3] = kElfMagic3;
+    hdr.ident[4] = kElfClass64;
+    hdr.ident[5] = kElfDataLittleEndian;
+    hdr.type = victorios::elf::kObjectTypeDyn;
+    hdr.machine = kElfMachineX86_64;
+    hdr.version = 1U;
+    hdr.entry = 0x1100ULL;
+    hdr.phoff = sizeof(Elf64Header);
+    hdr.ehsize = sizeof(Elf64Header);
+    hdr.phentsize = sizeof(Elf64ProgramHeader);
+    hdr.phnum = 1U;
+    std::memcpy(image.data(), &hdr, sizeof(hdr));
+
+    Elf64ProgramHeader load { };
+    load.type = kProgramTypeLoad;
+    load.flags = kSegmentFlagRead | kSegmentFlagExec;
+    load.offset = 0U;
+    load.vaddr = 0x1000ULL;
+    load.paddr = 0x1000ULL;
+    load.filesz = 256U;
+    load.memsz = 256U;
+    load.align = 4096ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header), &load, sizeof(load));
+    return image;
+}
+
+} // namespace
+
+TEST(UserSpaceTest, LoadsElfAtLoadBiasAndReportsBiasedGeometry)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    ASSERT_NE(kernelPml4, 0ULL);
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    const auto elfImage = makeBiasElf();
+    const uint64_t bias = kUserMmapBase;
+    ElfLoadInfo info { };
+    ASSERT_TRUE(
+        space.loadElf64WithInfo(userPml4, victorios::types::Span<const uint8_t>(elfImage), info, bias));
+    EXPECT_EQ(info.loadBias, bias);
+    EXPECT_EQ(info.entryAddress, 0x1100ULL + bias);
+    EXPECT_EQ(info.phdrVaddr, 0x1040ULL + bias);
+    EXPECT_EQ(info.spanSize, 0x1000ULL);
+    EXPECT_EQ(info.phnum, 1U);
+
+    PageTableMapper<MockUserPageBackend> mapper(backend);
+    uint64_t phys = 0ULL;
+    uint64_t flags = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, bias + 0x1000ULL, phys, flags));
+    const auto* mapped = static_cast<const uint8_t*>(backend.physToVirt(phys));
+    EXPECT_EQ(mapped[0], kElfMagic0);
+    EXPECT_EQ(mapped[1], kElfMagic1);
+
+    // The unbiased virtual address must stay unmapped.
+    EXPECT_FALSE(mapper.translate(userPml4, 0x1000ULL, phys, flags));
+}
+
+TEST(UserSpaceTest, RejectsMisalignedAndExcessiveLoadBias)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    ASSERT_NE(kernelPml4, 0ULL);
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    const auto elfImage = makeBiasElf();
+    ElfLoadInfo info { };
+    EXPECT_FALSE(
+        space.loadElf64WithInfo(userPml4, victorios::types::Span<const uint8_t>(elfImage), info, 0x123ULL));
+    EXPECT_FALSE(space.loadElf64WithInfo(
+        userPml4, victorios::types::Span<const uint8_t>(elfImage), info, kUserCanonicalLimit));
+    EXPECT_FALSE(space.loadElf64WithInfo(
+        userPml4, victorios::types::Span<const uint8_t>(elfImage), info, kUserCanonicalLimit - 0x1000ULL));
+}
+
+TEST(UserSpaceTest, MapSharedPhysArrayRetainsFramesAcrossDestroy)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    const uint64_t sharedFrame = backend.allocateZeroedFrame();
+    ASSERT_NE(kernelPml4, 0ULL);
+    ASSERT_NE(sharedFrame, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(sharedFrame), 1U);
+
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    const uint64_t physPages[] = { sharedFrame };
+    ASSERT_TRUE(space.mapSharedPhysArray(userPml4, kUserMmapBase, physPages, 1U, 1U, true));
+    EXPECT_EQ(backend.frameRefCount(sharedFrame), 2U);
+
+    // Server dropping its reference leaves the client mapping alive.
+    EXPECT_TRUE(backend.freeFrame(sharedFrame));
+    EXPECT_EQ(backend.frameRefCount(sharedFrame), 1U);
+
+    // Destroying the client address space releases the final reference cleanly.
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    EXPECT_EQ(backend.frameRefCount(sharedFrame), 0U);
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, MapSharedPhysArrayUnmapReleasesRefCount)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    const uint64_t shmPhys = backend.allocateZeroedFrame();
+    ASSERT_NE(kernelPml4, 0ULL);
+    ASSERT_NE(shmPhys, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(shmPhys), 1U);
+
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    const uint64_t physPages[] = { shmPhys };
+    for (int i = 0; i < 100; ++i) {
+        ASSERT_TRUE(space.mapSharedPhysArray(userPml4, kUserMmapBase, physPages, 1U, 1U, true));
+        EXPECT_EQ(backend.frameRefCount(shmPhys), 2U);
+        ASSERT_TRUE(space.unmapAnonymousRegion(userPml4, kUserMmapBase, kPageSize4K));
+        EXPECT_EQ(backend.frameRefCount(shmPhys), 1U);
+    }
+
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    EXPECT_TRUE(backend.freeFrame(shmPhys));
+    EXPECT_EQ(backend.frameRefCount(shmPhys), 0U);
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}

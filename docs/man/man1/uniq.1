@@ -1,0 +1,51 @@
+.Dd December 20, 2026
+.Dt UNIQ 1
+.Os VictoriOS
+.Sh NAME
+.Nm uniq
+.Nd report or filter out repeated lines in a file
+.Sh SYNOPSIS
+.Nm
+.Op Fl cdu
+.Op Ar input_file Op Ar output_file
+.Sh DESCRIPTION
+Filter adjacent duplicate lines from input, optionally prefixing occurrence counts.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl c
+Prefix each output line with its occurrence count.
+.It Fl d
+Write only repeated lines.
+.It Fl u
+Write only non-repeated lines.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for line comparison.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf 'a\na\nb\n' | uniq -c
+.Ed
+.Sh SEE ALSO
+.Xr sort 1 ,
+.Xr comm 1 ,
+.Xr wc 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic uniq .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

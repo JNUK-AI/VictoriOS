@@ -1,0 +1,86 @@
+.Dd December 19, 2026
+.Dt PAX 1
+.Os VictoriOS
+.Sh NAME
+.Nm pax
+.Nd read and write portable archive files and copy directory hierarchies
+.Sh SYNOPSIS
+.Nm
+.Op Fl v
+.Op Fl f Ar archive
+.Op Fl s Ar /old/new/ Ns Op g
+.Op Ar pattern ...
+.Nm
+.Fl r
+.Op Fl v
+.Op Fl f Ar archive
+.Op Fl p Ar string
+.Op Fl s Ar /old/new/ Ns Op g
+.Nm
+.Fl w
+.Op Fl v
+.Op Fl f Ar archive
+.Op Fl x Ar ustar | pax
+.Op Fl s Ar /old/new/ Ns Op g
+.Ar file ...
+.Nm
+.Fl r Fl w
+.Op Fl v
+.Op Fl p Ar string
+.Ar file ...
+.Ar directory
+.Sh DESCRIPTION
+The
+.Nm
+utility reads, writes, lists, and copies files using the
+.Dv USTAR
+or
+.Dv PAX
+interchange archive format.
+.Bl -tag -width indent
+.It Fl f Ar archive
+Read from or write to
+.Ar archive
+instead of standard input or standard output.
+.It Fl p Ar string
+Specify file characteristic preservation options.
+.It Fl r
+Read an archive and extract files.
+.It Fl s Ar /old/new/ Ns Op g
+Substitute literal substring
+.Ar old
+with
+.Ar new
+in archive pathnames.
+.It Fl v
+Write verbose progress information to standard output.
+.It Fl w
+Write input files to an archive.
+.It Fl x Ar format
+Select output archive format
+.Pq Cm ustar No or Cm pax .
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+pax -w -x pax -f /tmp/out.pax /tmp/hello.txt
+pax -f /tmp/out.pax
+pax -r -f /tmp/out.pax
+.Ed
+.Sh SEE ALSO
+.Xr m4 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic pax .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

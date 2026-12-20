@@ -1,0 +1,80 @@
+.Dd December 19, 2026
+.Dt PR 1
+.Os VictoriOS
+.Sh NAME
+.Nm pr
+.Nd print files with pagination and headers
+.Sh SYNOPSIS
+.Nm
+.Op Cm + Ar page
+.Op Fl Ar columns
+.Op Fl admt
+.Op Fl h Ar header
+.Op Fl l Ar lines
+.Op Fl n Ns Op Ar sep Ns Op Ar width
+.Op Fl o Ar offset
+.Op Fl s Ns Op Ar char
+.Op Fl w Ar width
+.Op Ar file ...
+.Sh DESCRIPTION
+The
+.Nm
+utility formats text files for printing with optional headers, line numbering,
+double spacing, indentation, and side-by-side merging to standard output.
+.Bl -tag -width indent
+.It Fl a
+Format columns across the page.
+.It Fl d
+Double-space output lines.
+.It Fl h Ar header
+Use
+.Ar header
+as the page header text.
+.It Fl l Ar lines
+Set the page length to
+.Ar lines
+lines (default 66).
+.It Fl m
+Merge all input files in parallel columns.
+.It Fl n Ns Op Ar sep Ns Op Ar width
+Prepend line numbers using separator
+.Ar sep
+and field width
+.Ar width .
+.It Fl o Ar offset
+Indent each output line by
+.Ar offset
+spaces.
+.It Fl s Ns Op Ar char
+Separate merged columns using
+.Ar char
+(default tab).
+.It Fl t
+Suppress page headers and trailers.
+.It Fl w Ar width
+Set output page width.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+pr -t -n:1 /tmp/input.txt
+pr -m -s, /tmp/a.txt /tmp/b.txt
+.Ed
+.Sh SEE ALSO
+.Xr lp 1 ,
+.Xr join 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic pr .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

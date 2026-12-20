@@ -1,0 +1,51 @@
+.Dd December 20, 2026
+.Dt DU 1
+.Os VictoriOS
+.Sh NAME
+.Nm du
+.Nd estimate file space usage
+.Sh SYNOPSIS
+.Nm
+.Op Fl aks
+.Op Ar file ...
+.Sh DESCRIPTION
+Accumulate and display disk space usage recursively for each file or directory operand.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl a
+Report space for files as well as directories.
+.It Fl k
+Report sizes in 1024-byte units.
+.It Fl s
+Display only a total for each operand.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+du -s /tmp
+.Ed
+.Sh SEE ALSO
+.Xr df 1 ,
+.Xr ls 1 ,
+.Xr find 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic du .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

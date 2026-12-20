@@ -1,0 +1,273 @@
+#include "../ipc/IpcClient.hpp"
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+extern "C" {
+
+/// @brief Weak legacy `.fini` hook emitted by `crti.S` and `crtn.S`.
+__attribute__((weak)) void _fini(void);
+
+/// @brief Destructor function pointer type stored in `.fini_array`.
+using FiniArrayFn = void (*)(void);
+
+/// @brief Start symbol of the ELF `.fini_array` table.
+__attribute__((weak)) extern FiniArrayFn __fini_array_start[];
+
+/// @brief End symbol of the ELF `.fini_array` table.
+__attribute__((weak)) extern FiniArrayFn __fini_array_end[];
+
+/// @brief Weak hook flushing all open `stdio` streams before process exit.
+__attribute__((weak)) void __victorios_stdio_flush_all(void);
+
+/// @brief Null-terminated process environment array.
+char** environ = nullptr;
+
+/// @brief Shared object handle symbol referenced by compiler-generated `__cxa_atexit` calls.
+__attribute__((weak)) void* __dso_handle = nullptr;
+
+} // extern "C"
+
+namespace victorios::libc::detail {
+
+namespace {
+
+    /// @brief Primary thread `ThreadControlBlock` instance.
+    ThreadControlBlock g_mainTcb { };
+
+    /// @brief Process-wide `atexit` and `__cxa_atexit` callback registry.
+    AtExitRegistry g_atExitRegistry { };
+
+    /// @brief Atomic guard preventing recursive `exit()` invocations.
+    int g_exiting = 0;
+
+    /// @brief Static executable `PT_TLS` descriptor when no dynamic linker is active.
+    victorios::elf::TlsSegmentInfo g_staticTlsInfo { };
+
+    /// @brief Static executable Variant 2 layout when no dynamic linker is active.
+    victorios::elf::TlsStaticLayout g_staticTlsLayout { };
+
+    /// @brief Runtime load bias of the static executable.
+    uint64_t g_staticTlsLoadBias { 0ULL };
+
+} // namespace
+
+} // namespace victorios::libc::detail
+
+/// @brief Weak hook overridden by the dynamic loader to allocate a `TCB` with static `TLS`.
+/// @return Pointer to the allocated `ThreadControlBlock`, or `nullptr` in static binaries.
+extern "C" __attribute__((weak)) victorios::libc::ThreadControlBlock* __victorios_loader_allocate_tcb(void)
+{
+    return nullptr;
+}
+
+/// @brief Weak fallback for general-dynamic `TLS` lookup in static binaries.
+/// @param rawTi Pointer to the `tls_index` pair.
+/// @return `nullptr` when no dynamic linker is active.
+extern "C" __attribute__((weak)) void* __tls_get_addr(void* rawTi)
+{
+    (void)rawTi;
+    return nullptr;
+}
+
+namespace victorios::libc::detail {
+
+/// @brief Return the primary thread `ThreadControlBlock` singleton.
+/// @return Reference to the main thread control block.
+ThreadControlBlock& mainTcb() noexcept
+{
+    return g_mainTcb;
+}
+
+/// @brief Return the process-wide `AtExitRegistry` singleton.
+/// @return Reference to the exit handler registry.
+AtExitRegistry& atExitRegistry() noexcept
+{
+    return g_atExitRegistry;
+}
+
+/// @brief Record the static `PT_TLS` segment for a non-dynamic executable.
+void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t loadBias) noexcept
+{
+    g_staticTlsInfo = info;
+    g_staticTlsLoadBias = loadBias;
+    const victorios::types::Span<const victorios::elf::TlsSegmentInfo> mods(&g_staticTlsInfo, 1U);
+    (void)victorios::elf::TlsOps::computeStaticLayout(mods, g_staticTlsLayout);
+}
+
+/// @brief Allocate and initialize a `ThreadControlBlock` with static `TLS` storage.
+ThreadControlBlock* allocateTlsTcbBlock(const victorios::elf::TlsSegmentInfo* mods, const uint64_t* offsets,
+    const uint64_t* loadBiases, size_t count, uint64_t totalSize, uint64_t maxAlign) noexcept
+{
+    const uint64_t safeAlign = maxAlign >= 16ULL ? maxAlign : 16ULL;
+    const size_t totalBytes = static_cast<size_t>(totalSize) + sizeof(ThreadControlBlock);
+    uint8_t* base = nullptr;
+    int mapped = 0;
+    if (safeAlign >= 4096ULL) {
+        const size_t pageMask = 4095U;
+        const size_t mapBytes = (totalBytes + pageMask) & ~pageMask;
+        auto& transport = syscallTransport();
+        const int64_t addr = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap), 0ULL,
+            static_cast<uint64_t>(mapBytes), 3ULL);
+        if (addr < 0LL)
+            return nullptr;
+        base = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(addr));
+        mapped = 1;
+    } else {
+        base = static_cast<uint8_t*>(aligned_alloc(static_cast<size_t>(safeAlign), totalBytes));
+        if (base == nullptr)
+            return nullptr;
+        for (size_t i = 0U; i < totalBytes; ++i)
+            base[i] = 0U;
+    }
+
+    auto* tcb = reinterpret_cast<ThreadControlBlock*>(base + totalSize);
+    *tcb = ThreadControlBlock { };
+    tcb->self = tcb;
+    tcb->tlsAllocBase = base;
+    tcb->tlsAllocSize = mapped != 0 ? ((totalBytes + 4095U) & ~static_cast<size_t>(4095U)) : totalBytes;
+    tcb->tlsAllocMapped = mapped;
+
+    for (size_t i = 0U; i < count; ++i) {
+        if (!mods[i].present || mods[i].memsz == 0ULL || offsets[i] == 0ULL)
+            continue;
+        uint8_t* dst = reinterpret_cast<uint8_t*>(tcb) - offsets[i];
+        const uint8_t* src = reinterpret_cast<const uint8_t*>(loadBiases[i] + mods[i].vaddr);
+        for (size_t b = 0U; b < mods[i].filesz; ++b)
+            dst[b] = src[b];
+        for (size_t b = mods[i].filesz; b < mods[i].memsz; ++b)
+            dst[b] = 0U;
+    }
+    return tcb;
+}
+
+/// @brief Allocate a `ThreadControlBlock` and static `TLS` block for a new thread.
+ThreadControlBlock* allocateThreadTcb() noexcept
+{
+    if (ThreadControlBlock* loaderTcb = __victorios_loader_allocate_tcb(); loaderTcb != nullptr)
+        return loaderTcb;
+    return allocateTlsTcbBlock(&g_staticTlsInfo, g_staticTlsLayout.moduleOffsets, &g_staticTlsLoadBias, 1U,
+        g_staticTlsLayout.totalSize, g_staticTlsLayout.maxAlign);
+}
+
+/// @brief Release a `ThreadControlBlock`, its `DTV` entries, and its static `TLS` block.
+void freeThreadTcb(ThreadControlBlock* tcb) noexcept
+{
+    if (tcb == nullptr)
+        return;
+    if (tcb->dtv != nullptr) {
+        auto* entries = static_cast<victorios::elf::DtvEntry*>(tcb->dtv);
+        for (size_t i = 0U; i < tcb->dtvCapacity; ++i) {
+            if (entries[i].pointer != 0ULL)
+                free(reinterpret_cast<void*>(entries[i].pointer));
+        }
+        free(tcb->dtv);
+        tcb->dtv = nullptr;
+        tcb->dtvCapacity = 0U;
+    }
+    if (tcb->tlsAllocBase != nullptr) {
+        void* base = tcb->tlsAllocBase;
+        const size_t size = tcb->tlsAllocSize;
+        const int mapped = tcb->tlsAllocMapped;
+        if (mapped != 0) {
+            auto& transport = syscallTransport();
+            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
+                reinterpret_cast<uint64_t>(base), static_cast<uint64_t>(size), 0ULL);
+        } else {
+            free(base);
+        }
+        return;
+    }
+    free(tcb);
+}
+
+} // namespace victorios::libc::detail
+
+/// @brief Return a pointer to the calling thread `errno` slot via `%fs:0`.
+/// @return Pointer to thread-local `errno` integer.
+extern "C" int* __errno_location(void)
+{
+    victorios::libc::ThreadControlBlock* tcb = nullptr;
+    asm volatile("mov %%fs:0, %0" : "=r"(tcb));
+    if (tcb != nullptr)
+        return &tcb->errNo;
+    return &victorios::libc::detail::mainTcb().errNo;
+}
+
+/// @brief Register a zero-argument function called at normal process exit.
+/// @param func Callback function pointer.
+/// @return Zero on success, or `-1` on registration failure.
+extern "C" int atexit(void (*func)(void))
+{
+    return victorios::libc::detail::atExitRegistry().registerSimple(func) ? 0 : -1;
+}
+
+/// @brief Register a parameterized destructor callback called at process exit.
+/// @param func Destructor callback pointer.
+/// @param arg Opaque object pointer forwarded to `func`.
+/// @param dsoHandle Shared object token.
+/// @return Zero on success, or `-1` on registration failure.
+extern "C" int __cxa_atexit(void (*func)(void*), void* arg, void* dsoHandle)
+{
+    return victorios::libc::detail::atExitRegistry().registerCxa(func, arg, dsoHandle) ? 0 : -1;
+}
+
+/// @brief Stop the calling process immediately without running exit handlers.
+/// @param status Process exit status code.
+extern "C" void _exit(int status)
+{
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::libc::detail::ipcClient().exitProcess(status);
+    for (;;) {
+    }
+}
+
+/// @brief Stop the calling process immediately without running `atexit` handlers.
+/// @param status Process exit status code.
+extern "C" void _Exit(int status)
+{
+    _exit(status);
+}
+
+/// @brief Run registered exit handlers and stop the calling process cleanly.
+/// @param status Process exit status code.
+extern "C" void exit(int status)
+{
+    if (__atomic_exchange_n(&victorios::libc::detail::g_exiting, 1, __ATOMIC_ACQ_REL) == 0) {
+        victorios::libc::detail::atExitRegistry().runAll();
+        if (__fini_array_start != nullptr && __fini_array_end != nullptr) {
+            for (FiniArrayFn* fn = __fini_array_end; fn > __fini_array_start;) {
+                --fn;
+                if (*fn != nullptr)
+                    (*fn)();
+            }
+        }
+        if (_fini != nullptr)
+            _fini();
+        if (__victorios_stdio_flush_all != nullptr)
+            __victorios_stdio_flush_all();
+    }
+    _exit(status);
+}
+
+/// @brief Stop the calling process abnormally with signal `SIGABRT` exit status.
+extern "C" void abort(void)
+{
+    _exit(134);
+}
+
+/// @brief Weak thread entry trampoline invoked by `thread_entry.S` until Phase 5 threading lands.
+/// @param fn Thread start routine pointer.
+/// @param arg Opaque thread argument.
+/// @param tcb Thread control block pointer.
+extern "C" __attribute__((weak)) void __victorios_thread_trampoline(void* fn, void* arg, void* tcb)
+{
+    (void)fn;
+    (void)arg;
+    (void)tcb;
+    auto& transport = victorios::libc::detail::syscallTransport();
+    (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ThreadExit), 0ULL, 0ULL, 0ULL);
+    for (;;) {
+    }
+}

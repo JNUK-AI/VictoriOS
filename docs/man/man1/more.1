@@ -1,0 +1,40 @@
+.Dd December 20, 2026
+.Dt MORE 1
+.Os VictoriOS
+.Sh NAME
+.Nm more
+.Nd display files on a page-by-page basis
+.Sh SYNOPSIS
+.Nm
+.Op Ar file ...
+.Sh DESCRIPTION
+Read input files or standard input and write content cleanly to standard output for viewing.
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+more /etc/motd
+.Ed
+.Sh SEE ALSO
+.Xr cat 1 ,
+.Xr man 1 ,
+.Xr head 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic more .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,47 @@
+.Dd December 20, 2026
+.Dt ECHO 1
+.Os VictoriOS
+.Sh NAME
+.Nm echo
+.Nd write arguments to standard output
+.Sh SYNOPSIS
+.Nm
+.Op Fl n
+.Op Ar string ...
+.Sh DESCRIPTION
+Write space-separated string operands followed by a trailing newline to standard output.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl n
+Do not emit the trailing newline.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+echo hello world
+.Ed
+.Sh SEE ALSO
+.Xr printf 1 ,
+.Xr cat 1 ,
+.Xr sh 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic echo .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

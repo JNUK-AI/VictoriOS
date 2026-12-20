@@ -1,0 +1,66 @@
+.Dd December 20, 2026
+.Dt SORT 1
+.Os VictoriOS
+.Sh NAME
+.Nm sort
+.Nd sort, merge, or sequence check text files
+.Sh SYNOPSIS
+.Nm
+.Op Fl bcfmnru
+.Op Fl k Ar keydef
+.Op Fl t Ar sep
+.Op Fl o Ar output
+.Op Ar file ...
+.Sh DESCRIPTION
+Sort input lines lexicographically or numerically, optionally removing duplicates or checking order.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl b
+Ignore leading blanks.
+.It Fl c
+Check whether input is sorted without writing output.
+.It Fl f
+Fold lowercase letters to uppercase.
+.It Fl k Ar keydef
+Select 1-based sort key field.
+.It Fl n
+Compare lines numerically.
+.It Fl o Ar output
+Write sorted output to file.
+.It Fl r
+Reverse comparison order.
+.It Fl t Ar sep
+Set field separator character.
+.It Fl u
+Suppress duplicate output lines.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for collation.
+.El
+.Sh EXIT STATUS
+Exit status is 0 on success or sorted input, 1 if unsorted under -c, and >1 on error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf 'b\na\na\n' | sort -u
+.Ed
+.Sh SEE ALSO
+.Xr uniq 1 ,
+.Xr comm 1 ,
+.Xr join 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic sort .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

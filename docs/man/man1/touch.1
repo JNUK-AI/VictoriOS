@@ -1,0 +1,59 @@
+.Dd December 20, 2026
+.Dt TOUCH 1
+.Os VictoriOS
+.Sh NAME
+.Nm touch
+.Nd change file access and modification times
+.Sh SYNOPSIS
+.Nm
+.Op Fl acm
+.Op Fl r Ar ref_file
+.Op Fl t Ar time
+.Ar file ...
+.Sh DESCRIPTION
+Update file timestamps via
+.Xr utimensat 2
+and create missing files unless -c is specified.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl a
+Change only the access time.
+.It Fl c
+Do not create missing files.
+.It Fl m
+Change only the modification time.
+.It Fl r Ar ref_file
+Copy timestamps from ref_file.
+.It Fl t Ar time
+Specify explicit timestamp.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+touch /tmp/stamp.txt
+.Ed
+.Sh SEE ALSO
+.Xr ls 1 ,
+.Xr chmod 1 ,
+.Xr rm 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic touch .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

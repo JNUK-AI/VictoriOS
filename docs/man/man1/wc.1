@@ -1,0 +1,53 @@
+.Dd December 20, 2026
+.Dt WC 1
+.Os VictoriOS
+.Sh NAME
+.Nm wc
+.Nd word, line, and byte or character count
+.Sh SYNOPSIS
+.Nm
+.Op Fl clmw
+.Op Ar file ...
+.Sh DESCRIPTION
+Count newlines, words, and bytes for each input file or standard input.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl c
+Write byte counts.
+.It Fl l
+Write newline counts.
+.It Fl m
+Write character counts.
+.It Fl w
+Write word counts.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for word boundaries.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+wc -l /etc/passwd
+.Ed
+.Sh SEE ALSO
+.Xr cat 1 ,
+.Xr head 1 ,
+.Xr tail 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic wc .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,57 @@
+.Dd December 20, 2026
+.Dt DIFF 1
+.Os VictoriOS
+.Sh NAME
+.Nm diff
+.Nd compare two files line by line
+.Sh SYNOPSIS
+.Nm
+.Op Fl uibq
+.Op Fl U Ar lines
+.Ar file1
+.Ar file2
+.Sh DESCRIPTION
+Compare two text files line by line and write differences in normal or unified format.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl u
+Emit unified diff output.
+.It Fl U Ar lines
+Set unified context line count.
+.It Fl i
+Ignore letter case differences.
+.It Fl b
+Ignore blank-space amount changes.
+.It Fl q
+Report only whether files differ.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+Exit status is 0 if files are identical, 1 if differences exist, and >1 on error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+diff -u old.txt new.txt
+.Ed
+.Sh SEE ALSO
+.Xr patch 1 ,
+.Xr cmp 1 ,
+.Xr comm 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic diff .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

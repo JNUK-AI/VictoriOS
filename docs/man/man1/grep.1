@@ -1,0 +1,65 @@
+.Dd December 20, 2026
+.Dt GREP 1
+.Os VictoriOS
+.Sh NAME
+.Nm grep
+.Nd search a file for a pattern
+.Sh SYNOPSIS
+.Nm
+.Op Fl EFcilnqsv
+.Op Fl e Ar pattern
+.Op Ar pattern
+.Op Ar file ...
+.Sh DESCRIPTION
+Search input files or standard input for lines matching a regular expression or fixed string.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl E
+Interpret pattern as an extended regular expression.
+.It Fl F
+Interpret pattern as a fixed literal string.
+.It Fl c
+Write only a count of matching lines.
+.It Fl i
+Perform case-insensitive matching.
+.It Fl l
+Write only names of matching files.
+.It Fl n
+Prefix output lines with 1-based line numbers.
+.It Fl q
+Suppress output and exit on first match.
+.It Fl s
+Suppress error messages for missing files.
+.It Fl v
+Invert match to select non-matching lines.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for character classes and collation.
+.El
+.Sh EXIT STATUS
+Exit status is 0 if a match is found, 1 if no match is found, and >1 on error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+grep -E 'wor.d' notes.txt
+.Ed
+.Sh SEE ALSO
+.Xr sed 1 ,
+.Xr awk 1 ,
+.Xr find 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic grep .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

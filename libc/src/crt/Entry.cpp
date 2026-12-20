@@ -1,0 +1,129 @@
+#include "../ipc/IpcClient.hpp"
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+extern "C" {
+
+/// @brief Weak legacy `.init` hook emitted by `crti.S` and `crtn.S`.
+__attribute__((weak)) void _init(void);
+
+/// @brief Constructor function pointer type stored in `.init_array`.
+using InitArrayFn = void (*)(void);
+
+/// @brief Start symbol of the ELF `.init_array` table.
+__attribute__((weak)) extern InitArrayFn __init_array_start[];
+
+/// @brief End symbol of the ELF `.init_array` table.
+__attribute__((weak)) extern InitArrayFn __init_array_end[];
+
+} // extern "C"
+
+namespace {
+
+/// @brief Parsed startup stack information captured by earlyInit.
+victorios::libc::StartupStackInfo g_startupInfo { };
+
+/// @brief Raw initial stack pointer captured by earlyInit.
+uintptr_t* g_initialStack = nullptr;
+
+} // namespace
+
+namespace victorios::libc::detail {
+
+/// @brief Initialize early C runtime state for the calling thread and capture the startup stack.
+namespace {
+
+    /// @brief Initialize early C runtime state for the calling thread and capture the startup stack.
+    /// @param entryStack Raw initial stack pointer at process entry.
+    /// @param checkExistingTls True when called from `__victorios_libc_start` after possible loader setup.
+    void earlyInitImpl(uintptr_t* entryStack, bool checkExistingTls) noexcept
+    {
+        auto& client = ipcClient();
+        (void)client.mapClientFrame();
+        const int64_t tid = client.registerTid();
+        const uint64_t safeTid = tid > 0LL ? static_cast<uint64_t>(tid) : 1ULL;
+
+        g_startupInfo = parseStartupStack(entryStack);
+        g_initialStack = entryStack;
+        environ = g_startupInfo.envp;
+
+        uint64_t atBase = 0ULL;
+        if (checkExistingTls && g_startupInfo.findAuxv(7ULL, atBase) && atBase != 0ULL) {
+            // Preserve an active TLS+TCB block already configured by ld-victorios.so.
+            ThreadControlBlock* existingTcb = nullptr;
+            asm volatile("mov %%fs:0, %0" : "=r"(existingTcb));
+            if (existingTcb != nullptr && existingTcb->tlsAllocBase != nullptr) {
+                existingTcb->tid = safeTid;
+                existingTcb->tidReady = 1;
+                return;
+            }
+        }
+
+        auto& tcb = mainTcb();
+        initMainTcb(tcb, safeTid);
+        (void)client.setFsBase(&tcb);
+
+        uint64_t phdrAddr = 0ULL;
+        uint64_t phnum = 0ULL;
+        if (g_startupInfo.findAuxv(3ULL, phdrAddr) && g_startupInfo.findAuxv(5ULL, phnum) && phdrAddr != 0ULL
+            && phnum != 0ULL) {
+            const auto* phdrs = reinterpret_cast<const victorios::elf::Elf64ProgramHeader*>(phdrAddr);
+            const victorios::types::Span<const victorios::elf::Elf64ProgramHeader> phSpan(
+                phdrs, static_cast<size_t>(phnum));
+            victorios::elf::TlsSegmentInfo tlsInfo { };
+            if (victorios::elf::TlsOps::parseTlsSegmentPhdrs(phSpan, tlsInfo) == victorios::elf::TlsError::Ok
+                && tlsInfo.present && tlsInfo.memsz > 0ULL) {
+                setStaticTlsSegment(tlsInfo, 0ULL);
+                if (ThreadControlBlock* tlsTcb = allocateThreadTcb(); tlsTcb != nullptr) {
+                    tlsTcb->tid = safeTid;
+                    tlsTcb->tidReady = 1;
+                    (void)client.setFsBase(tlsTcb);
+                }
+            }
+        }
+    }
+
+} // namespace
+
+/// @brief Initialize early C runtime state for the calling thread and capture the startup stack.
+void earlyInit(uintptr_t* entryStack) noexcept
+{
+    earlyInitImpl(entryStack, false);
+}
+
+/// @brief Return the startup stack info captured by earlyInit.
+const StartupStackInfo& startupInfo() noexcept
+{
+    return g_startupInfo;
+}
+
+/// @brief Return the raw initial stack pointer captured by earlyInit.
+uintptr_t* initialStack() noexcept
+{
+    return g_initialStack;
+}
+
+} // namespace victorios::libc::detail
+
+/// @brief Primary C runtime (`CRT`) entry point invoked by `crt0.S` before `main()`.
+/// @param entryStack Initial System V stack pointer holding `argc`, `argv`, `envp`, and `auxv`.
+/// @param mainFn Application `main(argc, argv, envp)` entry pointer.
+extern "C" void __victorios_libc_start(uintptr_t* entryStack, int (*mainFn)(int, char**, char**))
+{
+    victorios::libc::detail::earlyInitImpl(entryStack, true);
+
+    if (_init != nullptr)
+        _init();
+
+    if (__init_array_start != nullptr && __init_array_end != nullptr) {
+        for (InitArrayFn* fn = __init_array_start; fn < __init_array_end; ++fn) {
+            if (*fn != nullptr)
+                (*fn)();
+        }
+    }
+
+    const int status = mainFn(g_startupInfo.argc, g_startupInfo.argv, environ);
+    exit(status);
+}

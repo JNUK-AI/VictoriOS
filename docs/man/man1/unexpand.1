@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt UNEXPAND 1
+.Os VictoriOS
+.Sh NAME
+.Nm unexpand
+.Nd convert spaces to tabs
+.Sh SYNOPSIS
+.Nm
+.Op Fl a
+.Op Fl t Ar tablist
+.Op Ar file ...
+.Sh DESCRIPTION
+Convert runs of leading spaces (or all space runs with -a) into horizontal tabs aligned to tab stops.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl a
+Convert all eligible space runs, not only leading blanks.
+.It Fl t Ar tablist
+Set tab stop interval (default 8).
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf 'a   b\n' | unexpand -a -t 4
+.Ed
+.Sh SEE ALSO
+.Xr expand 1 ,
+.Xr fold 1 ,
+.Xr pr 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic unexpand .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,76 @@
+#include "victorios/fs/Pipe.hpp"
+#include "victorios/ipc/ServiceProtocol.hpp"
+#include "victorios/sys/Credentials.hpp"
+
+#include <assert.h>
+#include <stdint.h>
+
+extern "C" uint8_t __VERIFIER_nondet_uchar(void);
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
+
+using victorios::abi::kErrBadCap;
+using victorios::abi::kErrPipe;
+using victorios::fs::PipeBuffer;
+using victorios::sys::checkFileAccess;
+using victorios::sys::kAccessExec;
+using victorios::sys::kAccessRead;
+using victorios::sys::kAccessWrite;
+using victorios::sys::kRootCreds;
+using victorios::sys::ProcessCredentials;
+using victorios::types::Span;
+
+int main()
+{
+    // 1. DAC permission checks across root, owner, and other callers.
+    const uint32_t mode = __VERIFIER_nondet_uint() & 07777U;
+    const uint32_t mask = __VERIFIER_nondet_uint() & 7U;
+    assert(checkFileAccess(kRootCreds, mode, 1000U, 1000U, 0U));
+    if (mask == (kAccessRead | kAccessWrite))
+        assert(checkFileAccess(kRootCreds, mode, 1000U, 1000U, mask));
+    assert(checkFileAccess(kRootCreds, mode, 1000U, 1000U, kAccessExec) == ((mode & 0111U) != 0U));
+
+    ProcessCredentials user { };
+    user.uid = 1000U;
+    user.euid = 1000U;
+    user.suid = 1000U;
+    user.gid = 1000U;
+    user.egid = 1000U;
+    user.sgid = 1000U;
+    const uint32_t ownerBits = (mode >> 6U) & 7U;
+    assert(checkFileAccess(user, mode, 1000U, 2000U, mask) == ((mask & ~ownerBits) == 0U));
+
+    const uint32_t otherBits = mode & 7U;
+    assert(checkFileAccess(user, mode, 2000U, 2000U, mask) == ((mask & ~otherBits) == 0U));
+
+    // 2. PipeBuffer lifecycle and FIFO byte ordering.
+    PipeBuffer pipe;
+    uint8_t inData[4] {
+        __VERIFIER_nondet_uchar(),
+        __VERIFIER_nondet_uchar(),
+        __VERIFIER_nondet_uchar(),
+        __VERIFIER_nondet_uchar(),
+    };
+    uint8_t outData[4] { };
+    assert(!pipe.isActive());
+    assert(pipe.write(Span<const uint8_t>(inData, 4U)) == kErrBadCap);
+    assert(pipe.read(Span<uint8_t>(outData, 4U)) == kErrBadCap);
+
+    pipe.openPair();
+    assert(pipe.isActive());
+    assert(pipe.write(Span<const uint8_t>(inData, 4U)) == 4LL);
+    assert(pipe.available() == 4U);
+    assert(pipe.read(Span<uint8_t>(outData, 4U)) == 4LL);
+    assert(pipe.available() == 0U);
+    for (size_t i = 0U; i < 4U; ++i)
+        assert(outData[i] == inData[i]);
+
+    pipe.closeReader();
+    assert(pipe.write(Span<const uint8_t>(inData, 4U)) == kErrPipe);
+    pipe.closeWriter();
+    assert(!pipe.isActive());
+
+#ifdef VICTORIOS_BMC_VACUITY_PROBE
+    assert(false);
+#endif
+    return 0;
+}

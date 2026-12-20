@@ -1,0 +1,48 @@
+.Dd December 19, 2026
+.Dt PATHCHK 1
+.Os VictoriOS
+.Sh NAME
+.Nm pathchk
+.Nd check pathnames for validity and portability
+.Sh SYNOPSIS
+.Nm
+.Op Fl p
+.Op Fl P
+.Ar pathname ...
+.Sh DESCRIPTION
+The
+.Nm
+utility validates each
+.Ar pathname
+against filesystem length limits and optional portability rules.
+Diagnostic messages are written to standard error.
+.Bl -tag -width indent
+.It Fl p
+Require every component to contain only characters from the portable filename
+character set and enforce 14-byte component and 256-byte pathname limits.
+.It Fl P
+Reject empty pathnames and pathnames with any component starting with
+.Sq - .
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+pathchk -p -P dir/file_1.txt
+.Ed
+.Sh SEE ALSO
+.Xr getconf 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic pathchk .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

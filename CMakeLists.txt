@@ -1,0 +1,1370 @@
+cmake_minimum_required(VERSION 3.25)
+project(victorios LANGUAGES CXX ASM)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+find_package(GTest REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(DOXYGEN_EXECUTABLE doxygen REQUIRED)
+
+configure_file(
+    "${CMAKE_SOURCE_DIR}/Doxyfile.in"
+    "${CMAKE_BINARY_DIR}/Doxyfile"
+    @ONLY
+)
+
+add_custom_target(
+    doxygen_docs
+    COMMAND "${DOXYGEN_EXECUTABLE}" "${CMAKE_BINARY_DIR}/Doxyfile"
+    COMMENT "Generating Doxygen HTML and XML documentation"
+    VERBATIM
+)
+
+set(CLANG_CXX "/usr/bin/clang++")
+set(LLD_LINK "/usr/bin/lld-link")
+set(LD_LLD "/usr/bin/ld.lld")
+
+# ---------------------------------------------------------------------------
+# Host Unit Tests (Tier 1 TDD)
+# ---------------------------------------------------------------------------
+add_executable(victorios_host_tests
+    tests/host/AcpiIoApicTest.cpp
+    tests/host/AhciBlockTest.cpp
+    tests/host/BootInfoTest.cpp
+    tests/host/CapabilityTest.cpp
+    tests/host/CmosRtcTest.cpp
+    tests/host/CredentialsTest.cpp
+    tests/host/DescriptorsTest.cpp
+    tests/host/DynamicLinkTest.cpp
+    tests/host/E1000NicTest.cpp
+    tests/host/Elf64Test.cpp
+    tests/host/EndpointTest.cpp
+    tests/host/Ext2FsTest.cpp
+    tests/host/FileLockTableTest.cpp
+    tests/host/FtwOpsTest.cpp
+    tests/host/IconvFenvTest.cpp
+    tests/host/PosixMqTableTest.cpp
+    tests/host/SearchOpsTest.cpp
+    tests/host/SpawnOpsTest.cpp
+    tests/host/FreestandingTypesTest.cpp
+    tests/host/KernelHeapTest.cpp
+    tests/host/LibcAllocatorStdlibTest.cpp
+    tests/host/LibcPhase1Test.cpp
+    tests/host/LibcPhase4Test.cpp
+    tests/host/LibcPhase5Test.cpp
+    tests/host/LibcPosixTest.cpp
+    tests/host/LibcStdioTest.cpp
+    tests/host/LibcStringTest.cpp
+    tests/host/XcuCoreTest.cpp
+    tests/host/XcuParsersTest.cpp
+    tests/host/LinkMapTest.cpp
+    tests/host/LoaderOpsTest.cpp
+    tests/host/LocalApicTest.cpp
+    tests/host/LoopbackSocketTest.cpp
+    tests/host/NetProtocolsTest.cpp
+    tests/host/NetStackTest.cpp
+    tests/host/ObjectTableTest.cpp
+    tests/host/OwnershipTest.cpp
+    tests/host/PageTableTest.cpp
+    tests/host/PciTest.cpp
+    tests/host/PhysicalAllocatorTest.cpp
+    tests/host/PipeTest.cpp
+    tests/host/PosixCoreTest.cpp
+    tests/host/ProcFsTest.cpp
+    tests/host/PtyTest.cpp
+    tests/host/SchedulerTest.cpp
+    tests/host/SerialConsoleTest.cpp
+    tests/host/SignalTest.cpp
+    tests/host/SmpPrimitivesTest.cpp
+    tests/host/SyscallTest.cpp
+    tests/host/SyslogOpsTest.cpp
+    tests/host/SysvIpcTest.cpp
+    tests/host/TarArchiveTest.cpp
+    tests/host/UserSpaceTest.cpp
+    tests/host/UserStackTest.cpp
+    tests/host/VfsTest.cpp
+)
+target_include_directories(victorios_host_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_options(victorios_host_tests PRIVATE -Wall -Wextra -Werror -Wpedantic)
+target_link_libraries(victorios_host_tests PRIVATE GTest::gtest_main)
+
+# ---------------------------------------------------------------------------
+# Custom UEFI x86_64 Bootloader (BOOTX64.EFI)
+# ---------------------------------------------------------------------------
+set(UEFI_OBJ "${CMAKE_BINARY_DIR}/uefi_main.obj")
+set(BOOTX64_EFI "${CMAKE_BINARY_DIR}/BOOTX64.EFI")
+
+add_custom_command(
+    OUTPUT "${UEFI_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-windows
+        -std=c++23
+        -ffreestanding
+        -fno-exceptions
+        -fno-rtti
+        -fno-stack-protector
+        -mno-stack-arg-probe
+        -fshort-wchar
+        -mno-red-zone
+        -Wall -Wextra -Werror -Wpedantic
+        -I "${CMAKE_SOURCE_DIR}/include"
+        -I "${CMAKE_SOURCE_DIR}/boot/uefi"
+        -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiMain.cpp"
+        -o "${UEFI_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/boot/uefi/EfiMain.cpp"
+        "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
+    COMMENT "Compiling x86_64 UEFI bootloader EfiMain.cpp"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${BOOTX64_EFI}"
+    COMMAND "${LLD_LINK}"
+        /subsystem:efi_application
+        /entry:efiMain
+        /nodefaultlib
+        /out:${BOOTX64_EFI}
+        "${UEFI_OBJ}"
+    DEPENDS "${UEFI_OBJ}"
+    COMMENT "Linking BOOTX64.EFI"
+    VERBATIM
+)
+
+add_custom_target(uefi_bootloader ALL DEPENDS "${BOOTX64_EFI}")
+
+# ---------------------------------------------------------------------------
+# Freestanding x86_64 Microkernel (kernel.elf)
+# ---------------------------------------------------------------------------
+set(KERNEL_START_OBJ "${CMAKE_BINARY_DIR}/kernel_start.o")
+set(KERNEL_INT_OBJ "${CMAKE_BINARY_DIR}/kernel_interrupts.o")
+set(KERNEL_CTX_OBJ "${CMAKE_BINARY_DIR}/kernel_context.o")
+set(KERNEL_USER_OBJ "${CMAKE_BINARY_DIR}/kernel_userentry.o")
+set(KERNEL_SYS_OBJ "${CMAKE_BINARY_DIR}/kernel_syscall.o")
+set(KERNEL_SMOKE_OBJ "${CMAKE_BINARY_DIR}/kernel_usersmoke.o")
+set(KERNEL_AP_TRAMP_OBJ "${CMAKE_BINARY_DIR}/kernel_ap_trampoline.o")
+set(KERNEL_MEMOPS_OBJ "${CMAKE_BINARY_DIR}/kernel_memops.o")
+set(KERNEL_MAIN_OBJ "${CMAKE_BINARY_DIR}/kernel_main.o")
+set(KERNEL_ELF "${CMAKE_BINARY_DIR}/kernel.elf")
+
+set(KERNEL_COMMON_FLAGS
+    --target=x86_64-unknown-none-elf
+    -ffreestanding
+    -fno-exceptions
+    -fno-rtti
+    -fno-stack-protector
+    -mno-red-zone
+    -mno-mmx
+    -mno-sse
+    -mno-sse2
+    -mcmodel=kernel
+    -Wall -Wextra -Werror -Wpedantic
+    -I "${CMAKE_SOURCE_DIR}/include"
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_START_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-none-elf
+        -c "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/Start.S"
+        -o "${KERNEL_START_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/Start.S"
+    COMMENT "Assembling kernel Start.S"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_INT_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-none-elf
+        -c "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/Interrupts.S"
+        -o "${KERNEL_INT_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/Interrupts.S"
+    COMMENT "Assembling kernel Interrupts.S"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_CTX_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-none-elf
+        -c "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/ContextSwitch.S"
+        -o "${KERNEL_CTX_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/ContextSwitch.S"
+    COMMENT "Assembling kernel ContextSwitch.S"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_USER_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-none-elf
+        -c "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/UserEntry.S"
+        -o "${KERNEL_USER_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/UserEntry.S"
+    COMMENT "Assembling kernel UserEntry.S"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_SYS_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-none-elf
+        -c "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/Syscall.S"
+        -o "${KERNEL_SYS_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/Syscall.S"
+    COMMENT "Assembling kernel Syscall.S"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_SMOKE_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-none-elf
+        -c "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/UserSmokeTest.S"
+        -o "${KERNEL_SMOKE_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/UserSmokeTest.S"
+    COMMENT "Assembling kernel UserSmokeTest.S"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_AP_TRAMP_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-none-elf
+        -c "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/ApTrampoline.S"
+        -o "${KERNEL_AP_TRAMP_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/ApTrampoline.S"
+    COMMENT "Assembling kernel ApTrampoline.S"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_MEMOPS_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        -std=c++23
+        ${KERNEL_COMMON_FLAGS}
+        -c "${CMAKE_SOURCE_DIR}/kernel/MemoryOps.cpp"
+        -o "${KERNEL_MEMOPS_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/kernel/MemoryOps.cpp"
+    COMMENT "Compiling kernel MemoryOps.cpp"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_MAIN_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        -std=c++23
+        ${KERNEL_COMMON_FLAGS}
+        -c "${CMAKE_SOURCE_DIR}/kernel/KernelMain.cpp"
+        -o "${KERNEL_MAIN_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/kernel/KernelMain.cpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/hal/CmosRtc.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/hal/Pci.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/hal/SerialConsole.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ObjectTable.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/mm/KernelHeap.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/mm/PhysicalAllocator.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/mm/Zeroize.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/sched/Scheduler.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/smp/SpinLock.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/smp/TlbShootdown.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/sys/SignalState.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
+    COMMENT "Compiling kernel KernelMain.cpp"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${KERNEL_ELF}"
+    COMMAND "${LD_LLD}"
+        -nostdlib
+        -z max-page-size=0x1000
+        -T "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/linker.ld"
+        -o "${KERNEL_ELF}"
+        "${KERNEL_START_OBJ}"
+        "${KERNEL_INT_OBJ}"
+        "${KERNEL_CTX_OBJ}"
+        "${KERNEL_USER_OBJ}"
+        "${KERNEL_SYS_OBJ}"
+        "${KERNEL_SMOKE_OBJ}"
+        "${KERNEL_AP_TRAMP_OBJ}"
+        "${KERNEL_MEMOPS_OBJ}"
+        "${KERNEL_MAIN_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/linker.ld"
+        "${KERNEL_START_OBJ}"
+        "${KERNEL_INT_OBJ}"
+        "${KERNEL_CTX_OBJ}"
+        "${KERNEL_USER_OBJ}"
+        "${KERNEL_SYS_OBJ}"
+        "${KERNEL_SMOKE_OBJ}"
+        "${KERNEL_AP_TRAMP_OBJ}"
+        "${KERNEL_MEMOPS_OBJ}"
+        "${KERNEL_MAIN_OBJ}"
+    COMMENT "Linking microkernel kernel.elf"
+    VERBATIM
+)
+
+add_custom_target(microkernel ALL DEPENDS "${KERNEL_ELF}")
+
+# ---------------------------------------------------------------------------
+# Freestanding Ring-3 Userspace ELFs (init.elf, client.elf)
+# ---------------------------------------------------------------------------
+set(USER_INIT_OBJ "${CMAKE_BINARY_DIR}/user_init.o")
+set(USER_CLIENT_OBJ "${CMAKE_BINARY_DIR}/user_client.o")
+set(INIT_ELF "${CMAKE_BINARY_DIR}/init.elf")
+set(CLIENT_ELF "${CMAKE_BINARY_DIR}/client.elf")
+
+set(USER_COMMON_FLAGS
+    --target=x86_64-unknown-none-elf
+    -std=c++23
+    -ffreestanding
+    -fno-exceptions
+    -fno-rtti
+    -fno-stack-protector
+    -mno-red-zone
+    -mno-mmx
+    -mno-sse
+    -mno-sse2
+    -fno-pie
+    -Wall -Wextra -Werror -Wpedantic
+    -I "${CMAKE_SOURCE_DIR}/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/lib"
+)
+
+add_custom_command(
+    OUTPUT "${USER_INIT_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        ${USER_COMMON_FLAGS}
+        -c "${CMAKE_SOURCE_DIR}/userspace/init/InitMain.cpp"
+        -o "${USER_INIT_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/userspace/init/InitMain.cpp"
+        "${CMAKE_SOURCE_DIR}/userspace/lib/SyscallStubs.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
+    COMMENT "Compiling Ring-3 init server InitMain.cpp"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${INIT_ELF}"
+    COMMAND "${LD_LLD}"
+        -nostdlib
+        -z max-page-size=0x1000
+        -T "${CMAKE_SOURCE_DIR}/userspace/user.ld"
+        -e initServerEntry
+        -o "${INIT_ELF}"
+        "${USER_INIT_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/userspace/user.ld" "${USER_INIT_OBJ}"
+    COMMENT "Linking Ring-3 init.elf"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${USER_CLIENT_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        ${USER_COMMON_FLAGS}
+        -c "${CMAKE_SOURCE_DIR}/tests/userland/ClientMain.cpp"
+        -o "${USER_CLIENT_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tests/userland/ClientMain.cpp"
+        "${CMAKE_SOURCE_DIR}/userspace/lib/SyscallStubs.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
+    COMMENT "Compiling Ring-3 client test ClientMain.cpp"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${CLIENT_ELF}"
+    COMMAND "${LD_LLD}"
+        -nostdlib
+        -z max-page-size=0x1000
+        -T "${CMAKE_SOURCE_DIR}/userspace/user.ld"
+        -e ipcClientEntry
+        -o "${CLIENT_ELF}"
+        "${USER_CLIENT_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/userspace/user.ld" "${USER_CLIENT_OBJ}"
+    COMMENT "Linking Ring-3 client.elf"
+    VERBATIM
+)
+
+add_custom_target(userspace_modules ALL DEPENDS "${INIT_ELF}" "${CLIENT_ELF}")
+
+# ---------------------------------------------------------------------------
+# Milestone 5 Userspace ELFs (drv.elf, vfs.elf, posix.elf, m5client.elf) and ramdisk.tar
+# ---------------------------------------------------------------------------
+set(USER_MEMOPS_OBJ "${CMAKE_BINARY_DIR}/user_memops.o")
+
+add_custom_command(
+    OUTPUT "${USER_MEMOPS_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        ${USER_COMMON_FLAGS}
+        -c "${CMAKE_SOURCE_DIR}/userspace/lib/MemoryOps.cpp"
+        -o "${USER_MEMOPS_OBJ}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/userspace/lib/MemoryOps.cpp"
+    COMMENT "Compiling Ring-3 MemoryOps.cpp"
+    VERBATIM
+)
+
+function(add_user_elf TARGET_VAR OUT_PATH ENTRY_SYM SRC_PATH)
+    set(OBJ_PATH "${CMAKE_BINARY_DIR}/user_${TARGET_VAR}.o")
+    add_custom_command(
+        OUTPUT "${OBJ_PATH}"
+        COMMAND "${CLANG_CXX}"
+            ${USER_COMMON_FLAGS}
+            -c "${SRC_PATH}"
+            -o "${OBJ_PATH}"
+        DEPENDS
+            "${SRC_PATH}"
+            "${CMAKE_SOURCE_DIR}/userspace/lib/SyscallStubs.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/fs/TarArchive.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/fs/Ext2Fs.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/fs/Pipe.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/fs/VfsCore.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/sys/FdTable.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/sys/LoopbackSocket.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/sys/ProcessTable.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/sys/Pty.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/sys/SysvIpc.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/hal/AhciBlock.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/hal/CmosRtc.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/net/NetProtocols.hpp"
+            "${CMAKE_SOURCE_DIR}/include/victorios/net/NetStack.hpp"
+        COMMENT "Compiling Ring-3 ${TARGET_VAR}"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${OUT_PATH}"
+        COMMAND "${LD_LLD}"
+            -nostdlib
+            -z max-page-size=0x1000
+            -T "${CMAKE_SOURCE_DIR}/userspace/user.ld"
+            -e "${ENTRY_SYM}"
+            -o "${OUT_PATH}"
+            "${OBJ_PATH}"
+            "${USER_MEMOPS_OBJ}"
+        DEPENDS "${CMAKE_SOURCE_DIR}/userspace/user.ld" "${OBJ_PATH}" "${USER_MEMOPS_OBJ}"
+        COMMENT "Linking Ring-3 ${OUT_PATH}"
+        VERBATIM
+    )
+endfunction()
+
+set(DRV_ELF "${CMAKE_BINARY_DIR}/drv.elf")
+set(BLK_ELF "${CMAKE_BINARY_DIR}/blk.elf")
+set(VFS_ELF "${CMAKE_BINARY_DIR}/vfs.elf")
+set(NET_ELF "${CMAKE_BINARY_DIR}/net.elf")
+set(POSIX_ELF "${CMAKE_BINARY_DIR}/posix.elf")
+set(M5CLIENT_ELF "${CMAKE_BINARY_DIR}/m5client.elf")
+set(RAMDISK_TAR "${CMAKE_BINARY_DIR}/ramdisk.tar")
+
+add_user_elf(drv "${DRV_ELF}" driverServerEntry "${CMAKE_SOURCE_DIR}/userspace/drv/DriverMain.cpp")
+add_user_elf(blk "${BLK_ELF}" blkServerEntry "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp")
+add_user_elf(vfs "${VFS_ELF}" vfsServerEntry "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMain.cpp")
+add_user_elf(net "${NET_ELF}" netServerEntry "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp")
+add_user_elf(posix "${POSIX_ELF}" posixServerEntry "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp")
+add_user_elf(m5client "${M5CLIENT_ELF}" m5ClientEntry "${CMAKE_SOURCE_DIR}/tests/userland/M5ClientMain.cpp")
+
+set(HELLO_LIBC_ELF "${CMAKE_BINARY_DIR}/hello_libc.elf")
+set(XCU_ELF "${CMAKE_BINARY_DIR}/xcu.elf")
+
+# ---------------------------------------------------------------------------
+# In-Tree Freestanding C++23 libc
+# ---------------------------------------------------------------------------
+set(LLVM_AR "/usr/bin/ar")
+set(CLANG_C "/usr/bin/clang")
+execute_process(
+    COMMAND "${CLANG_CXX}" -print-resource-dir
+    OUTPUT_VARIABLE CLANG_RESOURCE_DIR
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+
+set(LIBC_OUT_DIR "${CMAKE_BINARY_DIR}/libc")
+file(MAKE_DIRECTORY "${LIBC_OUT_DIR}")
+
+set(NATIVE_CRT0_O "${LIBC_OUT_DIR}/crt0.o")
+set(NATIVE_CRTI_O "${LIBC_OUT_DIR}/crti.o")
+set(NATIVE_CRTN_O "${LIBC_OUT_DIR}/crtn.o")
+set(NATIVE_SIGRESTORER_O "${LIBC_OUT_DIR}/sigrestorer.o")
+set(NATIVE_THREAD_ENTRY_O "${LIBC_OUT_DIR}/thread_entry.o")
+set(NATIVE_SETJMP_O "${LIBC_OUT_DIR}/setjmp.o")
+set(NATIVE_IPC_CLIENT_O "${LIBC_OUT_DIR}/ipc_client.o")
+set(NATIVE_CRT_ENTRY_O "${LIBC_OUT_DIR}/crt_entry.o")
+set(NATIVE_CRT_RUNTIME_O "${LIBC_OUT_DIR}/crt_runtime.o")
+set(NATIVE_STRING_O "${LIBC_OUT_DIR}/string.o")
+set(NATIVE_MALLOC_O "${LIBC_OUT_DIR}/malloc.o")
+set(NATIVE_STDLIB_O "${LIBC_OUT_DIR}/stdlib.o")
+set(NATIVE_STDIO_O "${LIBC_OUT_DIR}/stdio.o")
+set(NATIVE_POSIX_FS_O "${LIBC_OUT_DIR}/posix_fs.o")
+set(NATIVE_POSIX_PROCESS_O "${LIBC_OUT_DIR}/posix_process.o")
+set(NATIVE_POSIX_SIGNAL_O "${LIBC_OUT_DIR}/posix_signal.o")
+set(NATIVE_POSIX_TTYPTY_O "${LIBC_OUT_DIR}/posix_ttypty.o")
+set(NATIVE_POSIX_TIMESYSV_O "${LIBC_OUT_DIR}/posix_timesysv.o")
+set(NATIVE_POSIX_UTILS_O "${LIBC_OUT_DIR}/posix_utils.o")
+set(NATIVE_NET_SOCKET_O "${LIBC_OUT_DIR}/net_socket.o")
+set(NATIVE_NET_RESOLVER_O "${LIBC_OUT_DIR}/net_resolver.o")
+set(NATIVE_THREAD_PTHREAD_O "${LIBC_OUT_DIR}/thread_pthread.o")
+set(NATIVE_THREAD_AIO_O "${LIBC_OUT_DIR}/thread_aio.o")
+set(NATIVE_LOCALE_O "${LIBC_OUT_DIR}/locale.o")
+set(NATIVE_LOCALE_ICONV_O "${LIBC_OUT_DIR}/locale_iconv.o")
+set(NATIVE_MATH_O "${LIBC_OUT_DIR}/math.o")
+set(NATIVE_MATH_FENV_O "${LIBC_OUT_DIR}/math_fenv.o")
+set(NATIVE_POSIX_MQ_O "${LIBC_OUT_DIR}/posix_mq.o")
+set(NATIVE_POSIX_MNTENT_O "${LIBC_OUT_DIR}/posix_mntent.o")
+set(NATIVE_POSIX_SPAWN_O "${LIBC_OUT_DIR}/posix_spawn.o")
+set(NATIVE_POSIX_SEARCH_O "${LIBC_OUT_DIR}/posix_search.o")
+set(NATIVE_POSIX_FTW_O "${LIBC_OUT_DIR}/posix_ftw.o")
+set(NATIVE_POSIX_WORDEXP_O "${LIBC_OUT_DIR}/posix_wordexp.o")
+set(NATIVE_POSIX_MISC_O "${LIBC_OUT_DIR}/posix_misc.o")
+set(NATIVE_POSIX_SYSLOG_O "${LIBC_OUT_DIR}/posix_syslog.o")
+set(NATIVE_LIBC_A "${LIBC_OUT_DIR}/libc.a")
+set(NATIVE_LIBM_A "${LIBC_OUT_DIR}/libm.a")
+set(NATIVE_LIBC_SMOKE_O "${LIBC_OUT_DIR}/native_libc_smoke.o")
+set(NATIVE_LIBC_SMOKE_ELF "${CMAKE_BINARY_DIR}/native_libc_smoke.elf")
+
+set(LIBC_ASM_FLAGS
+    --target=x86_64-unknown-none-elf
+    -c
+)
+
+set(LIBC_CXX_FLAGS
+    --target=x86_64-unknown-none-elf
+    -std=c++23
+    -ffreestanding
+    -fno-exceptions
+    -fno-rtti
+    -fno-stack-protector
+    -mno-red-zone
+    -fno-pie
+    -fno-pic
+    -ffunction-sections
+    -fdata-sections
+    -nostdlibinc
+    -Wall -Wextra -Werror -Wpedantic
+    -I "${CMAKE_SOURCE_DIR}/libc/include"
+    -I "${CMAKE_SOURCE_DIR}/include"
+    -isystem "${CLANG_RESOURCE_DIR}/include"
+)
+
+function(add_libc_asm OUT_OBJ SRC_FILE)
+    add_custom_command(
+        OUTPUT "${OUT_OBJ}"
+        COMMAND "${CLANG_C}" ${LIBC_ASM_FLAGS} "${SRC_FILE}" -o "${OUT_OBJ}"
+        DEPENDS "${SRC_FILE}"
+        COMMENT "Assembling in-tree libc ${SRC_FILE}"
+        VERBATIM
+    )
+endfunction()
+
+set(LIBC_PUBLIC_HEADERS
+    "${CMAKE_SOURCE_DIR}/include/victorios/libc/Runtime.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/libc/TimeAndPath.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/libc/MathOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/libc/PatternOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/AuxVector.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/DynamicSection.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/LinkMap.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/LoaderOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/RelocateOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/SymbolHash.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/TlsOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
+    "${CMAKE_SOURCE_DIR}/libc/include/stdlib.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/unistd.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/dlfcn.h"
+    "${CMAKE_SOURCE_DIR}/libc/src/ipc/IpcClient.hpp"
+)
+
+function(add_libc_cxx OUT_OBJ SRC_FILE)
+    add_custom_command(
+        OUTPUT "${OUT_OBJ}"
+        COMMAND "${CLANG_CXX}" ${LIBC_CXX_FLAGS} -c "${SRC_FILE}" -o "${OUT_OBJ}"
+        DEPENDS
+            "${SRC_FILE}"
+            ${LIBC_PUBLIC_HEADERS}
+        COMMENT "Compiling in-tree libc ${SRC_FILE}"
+        VERBATIM
+    )
+endfunction()
+
+add_libc_asm("${NATIVE_CRT0_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/crt0.S")
+add_libc_asm("${NATIVE_CRTI_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/crti.S")
+add_libc_asm("${NATIVE_CRTN_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/crtn.S")
+add_libc_asm("${NATIVE_SIGRESTORER_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/sigrestorer.S")
+add_libc_asm("${NATIVE_THREAD_ENTRY_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/thread_entry.S")
+add_libc_asm("${NATIVE_SETJMP_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/setjmp.S")
+
+add_libc_cxx("${NATIVE_IPC_CLIENT_O}" "${CMAKE_SOURCE_DIR}/libc/src/ipc/IpcClient.cpp")
+add_libc_cxx("${NATIVE_CRT_ENTRY_O}" "${CMAKE_SOURCE_DIR}/libc/src/crt/Entry.cpp")
+add_libc_cxx("${NATIVE_CRT_RUNTIME_O}" "${CMAKE_SOURCE_DIR}/libc/src/crt/Runtime.cpp")
+add_libc_cxx("${NATIVE_STRING_O}" "${CMAKE_SOURCE_DIR}/libc/src/string/String.cpp")
+add_libc_cxx("${NATIVE_MALLOC_O}" "${CMAKE_SOURCE_DIR}/libc/src/stdlib/Malloc.cpp")
+add_libc_cxx("${NATIVE_STDLIB_O}" "${CMAKE_SOURCE_DIR}/libc/src/stdlib/Stdlib.cpp")
+add_libc_cxx("${NATIVE_STDIO_O}" "${CMAKE_SOURCE_DIR}/libc/src/stdio/Stdio.cpp")
+add_libc_cxx("${NATIVE_POSIX_FS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Fs.cpp")
+add_libc_cxx("${NATIVE_POSIX_PROCESS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Process.cpp")
+add_libc_cxx("${NATIVE_POSIX_SIGNAL_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Signal.cpp")
+add_libc_cxx("${NATIVE_POSIX_TTYPTY_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/TtyPty.cpp")
+add_libc_cxx("${NATIVE_POSIX_TIMESYSV_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/TimeSysv.cpp")
+add_libc_cxx("${NATIVE_POSIX_UTILS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Utils.cpp")
+add_libc_cxx("${NATIVE_NET_SOCKET_O}" "${CMAKE_SOURCE_DIR}/libc/src/net/Socket.cpp")
+add_libc_cxx("${NATIVE_NET_RESOLVER_O}" "${CMAKE_SOURCE_DIR}/libc/src/net/Resolver.cpp")
+add_libc_cxx("${NATIVE_THREAD_PTHREAD_O}" "${CMAKE_SOURCE_DIR}/libc/src/thread/Pthread.cpp")
+add_libc_cxx("${NATIVE_THREAD_AIO_O}" "${CMAKE_SOURCE_DIR}/libc/src/thread/Aio.cpp")
+add_libc_cxx("${NATIVE_LOCALE_O}" "${CMAKE_SOURCE_DIR}/libc/src/locale/Locale.cpp")
+add_libc_cxx("${NATIVE_LOCALE_ICONV_O}" "${CMAKE_SOURCE_DIR}/libc/src/locale/Iconv.cpp")
+add_libc_cxx("${NATIVE_MATH_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/Math.cpp")
+add_libc_cxx("${NATIVE_MATH_FENV_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/Fenv.cpp")
+add_libc_cxx("${NATIVE_POSIX_MQ_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Mq.cpp")
+add_libc_cxx("${NATIVE_POSIX_MNTENT_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Mntent.cpp")
+add_libc_cxx("${NATIVE_POSIX_SPAWN_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Spawn.cpp")
+add_libc_cxx("${NATIVE_POSIX_SEARCH_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Search.cpp")
+add_libc_cxx("${NATIVE_POSIX_FTW_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Ftw.cpp")
+add_libc_cxx("${NATIVE_POSIX_WORDEXP_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Wordexp.cpp")
+add_libc_cxx("${NATIVE_POSIX_MISC_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Misc.cpp")
+add_libc_cxx("${NATIVE_POSIX_SYSLOG_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Syslog.cpp")
+
+add_custom_command(
+    OUTPUT "${NATIVE_LIBC_A}"
+    COMMAND ${CMAKE_COMMAND} -E remove -f "${NATIVE_LIBC_A}"
+    COMMAND "${LLVM_AR}" rcs "${NATIVE_LIBC_A}"
+        "${NATIVE_SIGRESTORER_O}"
+        "${NATIVE_THREAD_ENTRY_O}"
+        "${NATIVE_SETJMP_O}"
+        "${NATIVE_IPC_CLIENT_O}"
+        "${NATIVE_CRT_ENTRY_O}"
+        "${NATIVE_CRT_RUNTIME_O}"
+        "${NATIVE_STRING_O}"
+        "${NATIVE_MALLOC_O}"
+        "${NATIVE_STDLIB_O}"
+        "${NATIVE_STDIO_O}"
+        "${NATIVE_POSIX_FS_O}"
+        "${NATIVE_POSIX_PROCESS_O}"
+        "${NATIVE_POSIX_SIGNAL_O}"
+        "${NATIVE_POSIX_TTYPTY_O}"
+        "${NATIVE_POSIX_TIMESYSV_O}"
+        "${NATIVE_POSIX_UTILS_O}"
+        "${NATIVE_NET_SOCKET_O}"
+        "${NATIVE_NET_RESOLVER_O}"
+        "${NATIVE_THREAD_PTHREAD_O}"
+        "${NATIVE_THREAD_AIO_O}"
+        "${NATIVE_LOCALE_O}"
+        "${NATIVE_LOCALE_ICONV_O}"
+        "${NATIVE_MATH_FENV_O}"
+        "${NATIVE_POSIX_MQ_O}"
+        "${NATIVE_POSIX_MNTENT_O}"
+        "${NATIVE_POSIX_SPAWN_O}"
+        "${NATIVE_POSIX_SEARCH_O}"
+        "${NATIVE_POSIX_FTW_O}"
+        "${NATIVE_POSIX_WORDEXP_O}"
+        "${NATIVE_POSIX_MISC_O}"
+        "${NATIVE_POSIX_SYSLOG_O}"
+    DEPENDS
+        "${NATIVE_SIGRESTORER_O}"
+        "${NATIVE_THREAD_ENTRY_O}"
+        "${NATIVE_SETJMP_O}"
+        "${NATIVE_IPC_CLIENT_O}"
+        "${NATIVE_CRT_ENTRY_O}"
+        "${NATIVE_CRT_RUNTIME_O}"
+        "${NATIVE_STRING_O}"
+        "${NATIVE_MALLOC_O}"
+        "${NATIVE_STDLIB_O}"
+        "${NATIVE_STDIO_O}"
+        "${NATIVE_POSIX_FS_O}"
+        "${NATIVE_POSIX_PROCESS_O}"
+        "${NATIVE_POSIX_SIGNAL_O}"
+        "${NATIVE_POSIX_TTYPTY_O}"
+        "${NATIVE_POSIX_TIMESYSV_O}"
+        "${NATIVE_POSIX_UTILS_O}"
+        "${NATIVE_NET_SOCKET_O}"
+        "${NATIVE_NET_RESOLVER_O}"
+        "${NATIVE_THREAD_PTHREAD_O}"
+        "${NATIVE_THREAD_AIO_O}"
+        "${NATIVE_LOCALE_O}"
+        "${NATIVE_LOCALE_ICONV_O}"
+        "${NATIVE_MATH_FENV_O}"
+        "${NATIVE_POSIX_MQ_O}"
+        "${NATIVE_POSIX_MNTENT_O}"
+        "${NATIVE_POSIX_SPAWN_O}"
+        "${NATIVE_POSIX_SEARCH_O}"
+        "${NATIVE_POSIX_FTW_O}"
+        "${NATIVE_POSIX_WORDEXP_O}"
+        "${NATIVE_POSIX_MISC_O}"
+        "${NATIVE_POSIX_SYSLOG_O}"
+    COMMENT "Archiving in-tree libc.a"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${NATIVE_LIBM_A}"
+    COMMAND ${CMAKE_COMMAND} -E remove -f "${NATIVE_LIBM_A}"
+    COMMAND "${LLVM_AR}" rcs "${NATIVE_LIBM_A}" "${NATIVE_MATH_O}"
+    DEPENDS "${NATIVE_MATH_O}"
+    COMMENT "Archiving in-tree libm.a"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${NATIVE_LIBC_SMOKE_O}"
+    COMMAND "${CLANG_C}"
+        --target=x86_64-unknown-none-elf
+        -mno-red-zone
+        -fno-pie
+        -fno-pic
+        -fno-stack-protector
+        -O2
+        -Wall -Wextra -Werror
+        -nostdlibinc
+        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+        -isystem "${CLANG_RESOURCE_DIR}/include"
+        -c "${CMAKE_SOURCE_DIR}/tests/userland/native_libc_smoke.c"
+        -o "${NATIVE_LIBC_SMOKE_O}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tests/userland/native_libc_smoke.c"
+        "${CMAKE_SOURCE_DIR}/libc/include/errno.h"
+        "${CMAKE_SOURCE_DIR}/libc/include/setjmp.h"
+        "${CMAKE_SOURCE_DIR}/libc/include/stdlib.h"
+        "${CMAKE_SOURCE_DIR}/libc/include/unistd.h"
+    COMMENT "Compiling native_libc_smoke.c"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${NATIVE_LIBC_SMOKE_ELF}"
+    COMMAND "${LD_LLD}"
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --gc-sections
+        -s
+        -o "${NATIVE_LIBC_SMOKE_ELF}"
+        "${NATIVE_CRTI_O}"
+        "${NATIVE_CRT0_O}"
+        "${NATIVE_LIBC_SMOKE_O}"
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+        "${NATIVE_CRTN_O}"
+    DEPENDS
+        "${NATIVE_CRTI_O}"
+        "${NATIVE_CRT0_O}"
+        "${NATIVE_LIBC_SMOKE_O}"
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+        "${NATIVE_CRTN_O}"
+    COMMENT "Linking native_libc_smoke.elf"
+    VERBATIM
+)
+
+set(HELLO_LIBC_O "${LIBC_OUT_DIR}/hello_libc.o")
+add_custom_command(
+    OUTPUT "${HELLO_LIBC_O}"
+    COMMAND "${CLANG_C}"
+        --target=x86_64-unknown-none-elf
+        -mno-red-zone
+        -fno-pie
+        -fno-pic
+        -fno-stack-protector
+        -O2
+        -Wall -Wextra -Werror
+        -nostdlibinc
+        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+        -isystem "${CLANG_RESOURCE_DIR}/include"
+        -c "${CMAKE_SOURCE_DIR}/tests/userland/hello_libc.c"
+        -o "${HELLO_LIBC_O}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tests/userland/hello_libc.c"
+        "${CMAKE_SOURCE_DIR}/libc/include/stdio.h"
+        "${CMAKE_SOURCE_DIR}/libc/include/sys/socket.h"
+    COMMENT "Compiling hello_libc.c against native libc"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${HELLO_LIBC_ELF}"
+    COMMAND "${LD_LLD}"
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --gc-sections
+        -s
+        -o "${HELLO_LIBC_ELF}"
+        "${NATIVE_CRTI_O}"
+        "${NATIVE_CRT0_O}"
+        "${HELLO_LIBC_O}"
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+        "${NATIVE_CRTN_O}"
+    DEPENDS
+        "${NATIVE_CRTI_O}"
+        "${NATIVE_CRT0_O}"
+        "${HELLO_LIBC_O}"
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+        "${NATIVE_CRTN_O}"
+    COMMENT "Linking hello_libc.elf against native libc"
+    VERBATIM
+)
+
+# --- Phase 10 dynamic loading: runtime linker and static-PIE test binary ---
+set(LOADER_ENTRY_O "${LIBC_OUT_DIR}/loader_entry.o")
+add_libc_asm("${LOADER_ENTRY_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/loader_entry.S")
+set(CRT0_PIC_O "${LIBC_OUT_DIR}/crt0_pic.o")
+add_libc_asm("${CRT0_PIC_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/crt0_pic.S")
+set(LOADER_CORE_O "${LIBC_OUT_DIR}/loader_core.o")
+add_libc_cxx("${LOADER_CORE_O}" "${CMAKE_SOURCE_DIR}/libc/src/loader/LoaderCore.cpp")
+
+set(LD_SO "${CMAKE_BINARY_DIR}/ld-victorios.so")
+add_custom_command(
+    OUTPUT "${LD_SO}"
+    COMMAND "${LD_LLD}"
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --gc-sections
+        -Ttext=0x10000000
+        -o "${LD_SO}"
+        "${LOADER_ENTRY_O}"
+        "${LOADER_CORE_O}"
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+    DEPENDS
+        "${LOADER_ENTRY_O}"
+        "${LOADER_CORE_O}"
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+    COMMENT "Linking ld-victorios.so runtime linker"
+    VERBATIM
+)
+
+# Position-independent libc objects for static-PIE and shared linking
+set(LIBC_PIC_CXX_FLAGS ${LIBC_CXX_FLAGS})
+list(REMOVE_ITEM LIBC_PIC_CXX_FLAGS -fno-pie -fno-pic)
+list(APPEND LIBC_PIC_CXX_FLAGS -fPIC)
+
+set(LIBC_PIC_SOURCES
+    "ipc/IpcClient.cpp"
+    "crt/Entry.cpp"
+    "crt/Runtime.cpp"
+    "string/String.cpp"
+    "stdlib/Malloc.cpp"
+    "stdlib/Stdlib.cpp"
+    "stdio/Stdio.cpp"
+    "posix/Fs.cpp"
+    "posix/Process.cpp"
+    "posix/Signal.cpp"
+    "posix/TtyPty.cpp"
+    "posix/TimeSysv.cpp"
+    "posix/Utils.cpp"
+    "net/Socket.cpp"
+    "net/Resolver.cpp"
+    "thread/Pthread.cpp"
+    "thread/Aio.cpp"
+    "locale/Locale.cpp"
+    "locale/Iconv.cpp"
+    "math/Math.cpp"
+    "math/Fenv.cpp"
+    "posix/Mq.cpp"
+    "posix/Mntent.cpp"
+    "posix/Spawn.cpp"
+    "posix/Search.cpp"
+    "posix/Ftw.cpp"
+    "posix/Wordexp.cpp"
+    "posix/Misc.cpp"
+    "posix/Syslog.cpp"
+    "loader/LoaderCore.cpp"
+    "loader/LoaderAdopt.cpp"
+)
+set(LIBC_PIC_OBJS)
+foreach(rel IN LISTS LIBC_PIC_SOURCES)
+    get_filename_component(pic_we "${rel}" NAME_WE)
+    set(pic_obj "${LIBC_OUT_DIR}/pic_${pic_we}.o")
+    add_custom_command(
+        OUTPUT "${pic_obj}"
+        COMMAND "${CLANG_CXX}" ${LIBC_PIC_CXX_FLAGS} -c "${CMAKE_SOURCE_DIR}/libc/src/${rel}" -o "${pic_obj}"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/libc/src/${rel}"
+            ${LIBC_PUBLIC_HEADERS}
+        COMMENT "Compiling position-independent libc ${rel}"
+        VERBATIM
+    )
+    list(APPEND LIBC_PIC_OBJS "${pic_obj}")
+endforeach()
+set(NATIVE_LIBC_PIC_A "${LIBC_OUT_DIR}/libc_pic.a")
+add_custom_command(
+    OUTPUT "${NATIVE_LIBC_PIC_A}"
+    COMMAND ${CMAKE_COMMAND} -E remove -f "${NATIVE_LIBC_PIC_A}"
+    COMMAND "${LLVM_AR}" rcs "${NATIVE_LIBC_PIC_A}" ${LIBC_PIC_OBJS}
+    DEPENDS ${LIBC_PIC_OBJS}
+    COMMENT "Archiving position-independent libc"
+    VERBATIM
+)
+
+set(HELLO_DYN_O "${LIBC_OUT_DIR}/hello_dynamic.o")
+add_custom_command(
+    OUTPUT "${HELLO_DYN_O}"
+    COMMAND "${CLANG_C}"
+        --target=x86_64-unknown-none-elf
+        -mno-red-zone
+        -fPIC
+        -fno-stack-protector
+        -O2
+        -Wall -Wextra -Werror
+        -nostdlibinc
+        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+        -isystem "${CLANG_RESOURCE_DIR}/include"
+        -c "${CMAKE_SOURCE_DIR}/tests/userland/hello_dynamic.c"
+        -o "${HELLO_DYN_O}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/tests/userland/hello_dynamic.c"
+    COMMENT "Compiling hello_dynamic.c as position-independent code"
+    VERBATIM
+)
+
+set(HELLO_DYNAMIC_ELF "${CMAKE_BINARY_DIR}/hello_dynamic.elf")
+add_custom_command(
+    OUTPUT "${HELLO_DYNAMIC_ELF}"
+    COMMAND "${LD_LLD}"
+        -pie
+        --dynamic-linker=/lib/ld-victorios.so.1
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --gc-sections
+        -s
+        -o "${HELLO_DYNAMIC_ELF}"
+        "${CRT0_PIC_O}"
+        "${HELLO_DYN_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_LIBM_A}"
+    DEPENDS
+        "${CRT0_PIC_O}"
+        "${HELLO_DYN_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_LIBM_A}"
+    COMMENT "Linking hello_dynamic.elf as static PIE with runtime linker"
+    VERBATIM
+)
+
+set(LIBC_SO "${CMAKE_BINARY_DIR}/libc.so")
+add_custom_command(
+    OUTPUT "${LIBC_SO}"
+    COMMAND "${LD_LLD}"
+        -shared
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --hash-style=sysv
+        -soname libc.so
+        --gc-sections
+        -o "${LIBC_SO}"
+        ${LIBC_PIC_OBJS}
+        "${LOADER_ENTRY_O}"
+        "${NATIVE_SIGRESTORER_O}"
+        "${NATIVE_THREAD_ENTRY_O}"
+        "${NATIVE_SETJMP_O}"
+    DEPENDS
+        ${LIBC_PIC_OBJS}
+        "${LOADER_ENTRY_O}"
+        "${NATIVE_SIGRESTORER_O}"
+        "${NATIVE_THREAD_ENTRY_O}"
+        "${NATIVE_SETJMP_O}"
+    COMMENT "Linking libc.so shared library"
+    VERBATIM
+)
+
+set(HELLO_SHARED_ELF "${CMAKE_BINARY_DIR}/hello_shared.elf")
+add_custom_command(
+    OUTPUT "${HELLO_SHARED_ELF}"
+    COMMAND "${LD_LLD}"
+        -pie
+        --dynamic-linker=/lib/ld-victorios.so.1
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --gc-sections
+        -s
+        -o "${HELLO_SHARED_ELF}"
+        "${CRT0_PIC_O}"
+        "${HELLO_DYN_O}"
+        "${LIBC_SO}"
+    DEPENDS
+        "${CRT0_PIC_O}"
+        "${HELLO_DYN_O}"
+        "${LIBC_SO}"
+    COMMENT "Linking hello_shared.elf against libc.so"
+    VERBATIM
+)
+
+set(HELLO_PLUGIN_O "${LIBC_OUT_DIR}/hello_plugin.o")
+add_custom_command(
+    OUTPUT "${HELLO_PLUGIN_O}"
+    COMMAND "${CLANG_C}"
+        --target=x86_64-unknown-none-elf
+        -mno-red-zone
+        -fPIC
+        -fno-stack-protector
+        -O2
+        -Wall -Wextra -Werror
+        -nostdlibinc
+        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+        -isystem "${CLANG_RESOURCE_DIR}/include"
+        -c "${CMAKE_SOURCE_DIR}/tests/userland/hello_plugin.c"
+        -o "${HELLO_PLUGIN_O}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/tests/userland/hello_plugin.c"
+    COMMENT "Compiling hello_plugin.c as position-independent code"
+    VERBATIM
+)
+
+set(LIBHELLO_SO "${CMAKE_BINARY_DIR}/libhello.so")
+add_custom_command(
+    OUTPUT "${LIBHELLO_SO}"
+    COMMAND "${LD_LLD}"
+        -shared
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --hash-style=sysv
+        -soname libhello.so
+        --gc-sections
+        -o "${LIBHELLO_SO}"
+        "${HELLO_PLUGIN_O}"
+    DEPENDS "${HELLO_PLUGIN_O}"
+    COMMENT "Linking libhello.so dlfcn test plugin"
+    VERBATIM
+)
+
+set(HELLO_DLFCN_O "${LIBC_OUT_DIR}/hello_dlfcn.o")
+add_custom_command(
+    OUTPUT "${HELLO_DLFCN_O}"
+    COMMAND "${CLANG_C}"
+        --target=x86_64-unknown-none-elf
+        -mno-red-zone
+        -fPIC
+        -fno-stack-protector
+        -O2
+        -Wall -Wextra -Werror
+        -nostdlibinc
+        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+        -isystem "${CLANG_RESOURCE_DIR}/include"
+        -c "${CMAKE_SOURCE_DIR}/tests/userland/hello_dlfcn.c"
+        -o "${HELLO_DLFCN_O}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/tests/userland/hello_dlfcn.c"
+    COMMENT "Compiling hello_dlfcn.c as position-independent code"
+    VERBATIM
+)
+
+set(HELLO_DLFCN_ELF "${CMAKE_BINARY_DIR}/hello_dlfcn.elf")
+add_custom_command(
+    OUTPUT "${HELLO_DLFCN_ELF}"
+    COMMAND "${LD_LLD}"
+        -pie
+        --dynamic-linker=/lib/ld-victorios.so.1
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --gc-sections
+        -s
+        -o "${HELLO_DLFCN_ELF}"
+        "${CRT0_PIC_O}"
+        "${HELLO_DLFCN_O}"
+        "${LIBC_SO}"
+    DEPENDS
+        "${CRT0_PIC_O}"
+        "${HELLO_DLFCN_O}"
+        "${LIBC_SO}"
+    COMMENT "Linking hello_dlfcn.elf against libc.so"
+    VERBATIM
+)
+
+add_custom_target(dynamic_loader ALL
+    DEPENDS "${LD_SO}" "${HELLO_DYNAMIC_ELF}" "${LIBC_SO}" "${HELLO_SHARED_ELF}" "${LIBHELLO_SO}" "${HELLO_DLFCN_ELF}"
+)
+
+# --- Sovereign multi-call POSIX.1-2024 base XCU binary (xcu.elf) ---
+set(XCU_CORE_SRCS
+    xcu_main xcu_sh xcu_fs xcu_text xcu_search xcu_prog xcu_sys
+)
+set(XCU_SINGLE_SRCS
+    gencat getconf gettext ngettext iconv locale localedef
+    join pathchk pr logger lp m4 pax nroff
+)
+set(XCU_ALL_OBJS "")
+
+foreach(MOD ${XCU_CORE_SRCS})
+    set(MOD_O "${LIBC_OUT_DIR}/${MOD}.o")
+    list(APPEND XCU_ALL_OBJS "${MOD_O}")
+    add_custom_command(
+        OUTPUT "${MOD_O}"
+        COMMAND "${CLANG_C}"
+            --target=x86_64-unknown-none-elf
+            -mno-red-zone
+            -fno-pie
+            -fno-pic
+            -fno-stack-protector
+            -O2
+            -Wall -Wextra -Werror
+            -Wno-unused-function
+            -nostdlibinc
+            -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+            -isystem "${CLANG_RESOURCE_DIR}/include"
+            -I "${CMAKE_SOURCE_DIR}/ports/xcu"
+            -c "${CMAKE_SOURCE_DIR}/ports/xcu/${MOD}.c"
+            -o "${MOD_O}"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/ports/xcu/${MOD}.c"
+            "${CMAKE_SOURCE_DIR}/ports/xcu/xcu.h"
+        COMMENT "Compiling sovereign XCU module ${MOD}.c"
+        VERBATIM
+    )
+endforeach()
+
+foreach(UTIL ${XCU_SINGLE_SRCS})
+    set(UTIL_O "${LIBC_OUT_DIR}/xcu_${UTIL}.o")
+    list(APPEND XCU_ALL_OBJS "${UTIL_O}")
+    add_custom_command(
+        OUTPUT "${UTIL_O}"
+        COMMAND "${CLANG_C}"
+            --target=x86_64-unknown-none-elf
+            -mno-red-zone
+            -fno-pie
+            -fno-pic
+            -fno-stack-protector
+            -O2
+            -Wall -Wextra -Werror
+            -Dmain=xcu_${UTIL}
+            -nostdlibinc
+            -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+            -isystem "${CLANG_RESOURCE_DIR}/include"
+            -c "${CMAKE_SOURCE_DIR}/ports/xcu/${UTIL}.c"
+            -o "${UTIL_O}"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/ports/xcu/${UTIL}.c"
+        COMMENT "Compiling sovereign XCU utility ${UTIL}.c"
+        VERBATIM
+    )
+endforeach()
+
+add_custom_command(
+    OUTPUT "${XCU_ELF}"
+    COMMAND "${LD_LLD}"
+        -z max-page-size=0x1000
+        -z separate-code
+        -z norelro
+        --gc-sections
+        -s
+        -o "${XCU_ELF}"
+        "${NATIVE_CRTI_O}"
+        "${NATIVE_CRT0_O}"
+        ${XCU_ALL_OBJS}
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+        "${NATIVE_CRTN_O}"
+    DEPENDS
+        "${NATIVE_CRTI_O}"
+        "${NATIVE_CRT0_O}"
+        ${XCU_ALL_OBJS}
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+        "${NATIVE_CRTN_O}"
+    COMMENT "Linking sovereign multi-call xcu.elf against native libc"
+    VERBATIM
+)
+
+add_custom_target(xcu_utils ALL
+    DEPENDS "${XCU_ELF}"
+)
+
+add_custom_target(victorios_libc ALL
+    DEPENDS
+        "${NATIVE_LIBC_A}"
+        "${NATIVE_LIBM_A}"
+        "${NATIVE_CRT0_O}"
+        "${NATIVE_CRTI_O}"
+        "${NATIVE_CRTN_O}"
+        "${NATIVE_LIBC_SMOKE_ELF}"
+)
+
+add_custom_command(
+    OUTPUT "${RAMDISK_TAR}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
+        "${RAMDISK_TAR}"
+        --hello "${HELLO_LIBC_ELF}"
+        --xcu "${XCU_ELF}"
+        --native-smoke "${NATIVE_LIBC_SMOKE_ELF}"
+        --man-dir "${CMAKE_SOURCE_DIR}/docs/man/man1"
+        --ld-so "${LD_SO}"
+        --hello-dynamic "${HELLO_DYNAMIC_ELF}"
+        --libc-so "${LIBC_SO}"
+        --hello-shared "${HELLO_SHARED_ELF}"
+        --libhello-so "${LIBHELLO_SO}"
+        --hello-dlfcn "${HELLO_DLFCN_ELF}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
+        "${HELLO_LIBC_ELF}"
+        "${XCU_ELF}"
+        "${NATIVE_LIBC_SMOKE_ELF}"
+        "${LD_SO}"
+        "${HELLO_DYNAMIC_ELF}"
+        "${LIBC_SO}"
+        "${HELLO_SHARED_ELF}"
+        "${LIBHELLO_SO}"
+        "${HELLO_DLFCN_ELF}"
+        "${CMAKE_SOURCE_DIR}/docs/man/man1/sh.1"
+    COMMENT "Generating USTAR ramdisk.tar"
+    VERBATIM
+)
+
+add_custom_target(m5_userspace_modules ALL
+    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}"
+)
+
+# ---------------------------------------------------------------------------
+# Persistent ext2 Disk Image (victorios-disk.img)
+# ---------------------------------------------------------------------------
+set(DISK_IMG "${CMAKE_BINARY_DIR}/victorios-disk.img")
+
+add_custom_command(
+    OUTPUT "${DISK_IMG}"
+    COMMAND ${CMAKE_COMMAND} -E remove -f "${DISK_IMG}"
+    COMMAND truncate -s 4M "${DISK_IMG}"
+    COMMAND mkfs.ext2 -b 1024 -F -q "${DISK_IMG}"
+    COMMENT "Creating 4 MiB ext2 disk image victorios-disk.img"
+    VERBATIM
+)
+
+add_custom_target(disk_image ALL DEPENDS "${DISK_IMG}")
+
+# ---------------------------------------------------------------------------
+# FAT32 EFI System Partition Image (victorios-esp.img)
+# ---------------------------------------------------------------------------
+set(ESP_IMG "${CMAKE_BINARY_DIR}/victorios-esp.img")
+
+add_custom_command(
+    OUTPUT "${ESP_IMG}"
+    COMMAND ${CMAKE_COMMAND} -E remove -f "${ESP_IMG}"
+    COMMAND truncate -s 64M "${ESP_IMG}"
+    COMMAND mkfs.fat -F 32 "${ESP_IMG}"
+    COMMAND mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/EFI/VICTORIOS
+    COMMAND mcopy -i "${ESP_IMG}" "${BOOTX64_EFI}" ::/EFI/BOOT/BOOTX64.EFI
+    COMMAND mcopy -i "${ESP_IMG}" "${KERNEL_ELF}" ::/EFI/VICTORIOS/kernel.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${INIT_ELF}" ::/EFI/VICTORIOS/init.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${CLIENT_ELF}" ::/EFI/VICTORIOS/client.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${DRV_ELF}" ::/EFI/VICTORIOS/drv.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${BLK_ELF}" ::/EFI/VICTORIOS/blk.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${VFS_ELF}" ::/EFI/VICTORIOS/vfs.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${NET_ELF}" ::/EFI/VICTORIOS/net.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${POSIX_ELF}" ::/EFI/VICTORIOS/posix.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${M5CLIENT_ELF}" ::/EFI/VICTORIOS/m5client.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${RAMDISK_TAR}" ::/EFI/VICTORIOS/ramdisk.tar
+    DEPENDS
+        "${BOOTX64_EFI}"
+        "${KERNEL_ELF}"
+        "${INIT_ELF}"
+        "${CLIENT_ELF}"
+        "${DRV_ELF}"
+        "${BLK_ELF}"
+        "${VFS_ELF}"
+        "${NET_ELF}"
+        "${POSIX_ELF}"
+        "${M5CLIENT_ELF}"
+        "${RAMDISK_TAR}"
+    COMMENT "Building FAT32 ESP image victorios-esp.img"
+    VERBATIM
+)
+
+add_custom_target(esp_image ALL DEPENDS "${ESP_IMG}")
+
+# ---------------------------------------------------------------------------
+# CTest Registration
+# ---------------------------------------------------------------------------
+enable_testing()
+
+add_test(NAME host_unit_tests COMMAND victorios_host_tests)
+
+add_test(
+    NAME qemu_uefi_boot_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_boot.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME qemu_smp4_boot_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_smp_boot.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME qemu_xcu_utilities_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_xcu_utilities.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME webkit_format_check
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_format.py" "${CMAKE_SOURCE_DIR}"
+)
+
+add_test(
+    NAME doxygen_coverage_check
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_doxygen.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME ste100_style_check
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_ste100.py" "${CMAKE_SOURCE_DIR}"
+)
+
+add_custom_target(
+    verify_all
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/sysml_verify.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+    COMMENT "Running SysML v2 validation and formal verification proofs"
+    VERBATIM
+)
+
+add_test(
+    NAME host_coverage_check
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_coverage.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME sysml_verify
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/sysml_verify.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME host_sanitizers_and_fuzz_check
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/run_sanitizers_and_fuzz.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+)

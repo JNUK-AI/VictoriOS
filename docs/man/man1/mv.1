@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt MV 1
+.Os VictoriOS
+.Sh NAME
+.Nm mv
+.Nd move files
+.Sh SYNOPSIS
+.Nm
+.Op Fl fi
+.Ar source ...
+.Ar target
+.Sh DESCRIPTION
+Rename or move files and directories, falling back to copy-and-remove across filesystems.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl f
+Do not prompt before overwriting.
+.It Fl i
+Prompt before overwriting existing destination.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+mv old.txt new.txt
+.Ed
+.Sh SEE ALSO
+.Xr cp 1 ,
+.Xr rm 1 ,
+.Xr ln 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic mv .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

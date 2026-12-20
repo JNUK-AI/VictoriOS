@@ -1,0 +1,53 @@
+.Dd December 20, 2026
+.Dt COMM 1
+.Os VictoriOS
+.Sh NAME
+.Nm comm
+.Nd select or reject lines common to two files
+.Sh SYNOPSIS
+.Nm
+.Op Fl 123
+.Ar file1
+.Ar file2
+.Sh DESCRIPTION
+Read two sorted text files and write lines unique to file1, unique to file2, and common to both.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl 1
+Suppress lines unique to file1.
+.It Fl 2
+Suppress lines unique to file2.
+.It Fl 3
+Suppress lines common to both files.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for collation and diagnostics.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+comm -12 s1 s2
+.Ed
+.Sh SEE ALSO
+.Xr cmp 1 ,
+.Xr diff 1 ,
+.Xr join 1 ,
+.Xr sort 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic comm .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

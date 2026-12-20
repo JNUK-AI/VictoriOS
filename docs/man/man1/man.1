@@ -1,0 +1,49 @@
+.Dd December 20, 2026
+.Dt MAN 1
+.Os VictoriOS
+.Sh NAME
+.Nm man
+.Nd display system documentation
+.Sh SYNOPSIS
+.Nm
+.Op Fl k
+.Op Ar section
+.Ar name
+.Sh DESCRIPTION
+Locate, format, and display FreeBSD mdoc(7) manual pages from /usr/share/man/man1 using
+.Xr nroff 1 .
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl k
+List available manual page names.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev MANPATH
+Override default manual page search directory.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+man gencat
+man sh
+.Ed
+.Sh SEE ALSO
+.Xr nroff 1 ,
+.Xr more 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic man .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

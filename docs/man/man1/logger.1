@@ -1,0 +1,64 @@
+.Dd December 19, 2026
+.Dt LOGGER 1
+.Os VictoriOS
+.Sh NAME
+.Nm logger
+.Nd log messages to the system log
+.Sh SYNOPSIS
+.Nm
+.Op Fl is
+.Op Fl p Ar priority
+.Op Fl t Ar tag
+.Op Ar message ...
+.Sh DESCRIPTION
+The
+.Nm
+utility records a message via
+.Xr syslog 3
+and appends it to
+.Pa /var/log/messages .
+When no
+.Ar message
+operands are given, it reads one line from standard input.
+.Bl -tag -width indent
+.It Fl i
+Include the process ID in each logged message.
+.It Fl p Ar priority
+Specify the message priority (for example
+.Cm user.notice
+or
+.Cm user.err ) .
+.It Fl s
+Also write the formatted message to standard error.
+.It Fl t Ar tag
+Prefix each logged line with
+.Ar tag .
+.El
+.Sh FILES
+.Bl -tag -width indent
+.It Pa /var/log/messages
+System message log file appended by
+.Nm .
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+logger -t boot -p user.info -i "system ready"
+.Ed
+.Sh SEE ALSO
+.Xr lp 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic logger .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

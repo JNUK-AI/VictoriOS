@@ -1,0 +1,49 @@
+.Dd December 20, 2026
+.Dt TAIL 1
+.Os VictoriOS
+.Sh NAME
+.Nm tail
+.Nd copy the last part of a file
+.Sh SYNOPSIS
+.Nm
+.Op Fl n Ar number | Fl c Ar bytes
+.Op Ar file
+.Sh DESCRIPTION
+Copy the trailing lines or bytes (or starting at +N) of an input file to standard output.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl n Ar number
+Copy last number lines (prefix + to start from line number).
+.It Fl c Ar bytes
+Copy last bytes octets.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+tail -n 5 /etc/passwd
+.Ed
+.Sh SEE ALSO
+.Xr head 1 ,
+.Xr cat 1 ,
+.Xr more 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic tail .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

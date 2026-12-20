@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt KILL 1
+.Os VictoriOS
+.Sh NAME
+.Nm kill
+.Nd terminate or signal processes
+.Sh SYNOPSIS
+.Nm
+.Op Fl s Ar signal | Fl l
+.Ar pid ...
+.Sh DESCRIPTION
+Send a signal to one or more processes or list supported signal names.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl s Ar signal
+Specify signal name or number to send.
+.It Fl l
+List supported signal names.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+kill -l
+kill -s TERM 123
+.Ed
+.Sh SEE ALSO
+.Xr ps 1 ,
+.Xr sh 1 ,
+.Xr nohup 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic kill .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

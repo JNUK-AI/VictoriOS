@@ -1,0 +1,47 @@
+.Dd December 20, 2026
+.Dt EXPAND 1
+.Os VictoriOS
+.Sh NAME
+.Nm expand
+.Nd convert tabs to spaces
+.Sh SYNOPSIS
+.Nm
+.Op Fl t Ar tablist
+.Op Ar file ...
+.Sh DESCRIPTION
+Replace horizontal tab characters with spaces aligned to configured tab stops.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl t Ar tablist
+Set tab stop interval (default 8).
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf 'a\tb\n' | expand -t 4
+.Ed
+.Sh SEE ALSO
+.Xr unexpand 1 ,
+.Xr fold 1 ,
+.Xr pr 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic expand .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

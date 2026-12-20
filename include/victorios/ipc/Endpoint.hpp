@@ -1,0 +1,306 @@
+#pragma once
+
+#include "victorios/ipc/CNode.hpp"
+#include "victorios/sched/Scheduler.hpp"
+#include "victorios/sched/Thread.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace victorios::ipc {
+
+/// @brief Number of inline 64-bit payload registers carried inside one IpcMessage.
+inline constexpr size_t kIpcRegisterCount = 4U;
+
+/// @brief Maximum concurrent blocked senders or receivers queued on one Endpoint.
+inline constexpr size_t kEndpointQueueCapacity = 16U;
+
+/// @brief Register-carried synchronous Inter-Process Communication (IPC) payload.
+struct IpcMessage {
+    /// @brief Operation tag or protocol opcode defined by user servers.
+    uint64_t label { 0ULL };
+    /// @brief Kernel-stamped capability badge identifying the sending client.
+    uint64_t badge { 0ULL };
+    /// @brief Inline 64-bit message argument or return registers.
+    uint64_t regs[kIpcRegisterCount] { };
+    /// @brief Optional source capability slot in the sender CNode to delegate.
+    uint32_t transferCapSlot { kInvalidCapSlot };
+    /// @brief Destination capability slot in the receiver CNode when delegating a handle.
+    uint32_t recvCapSlot { kInvalidCapSlot };
+};
+
+static_assert(sizeof(IpcMessage) == 56U, "IpcMessage ABI size mismatch");
+
+/// @brief Status code returned by kernel Endpoint rendezvous operations.
+enum class IpcResult : uint8_t {
+    /// @brief Message transfer succeeded immediately without blocking the caller.
+    Delivered = 0U,
+    /// @brief Calling thread blocked in a wait queue until a peer rendezvous occurs.
+    Blocked = 1U,
+    /// @brief Null pointer or malformed capability slot parameter was rejected.
+    InvalidArg = 2U,
+    /// @brief Capability lacked required permission bits such as Grant.
+    PermissionDenied = 3U,
+    /// @brief Endpoint sender or receiver queue reached kEndpointQueueCapacity.
+    QueueFull = 4U,
+    /// @brief Responder attempted a reply with no active blocked caller.
+    NoWaiter = 5U
+};
+
+/// @brief Synchronous IPC rendezvous channel coordinating threads and CNode capability grants.
+class Endpoint {
+public:
+    /// @brief Construct an unassigned Endpoint with object identifier zero.
+    constexpr Endpoint() noexcept = default;
+
+    /// @brief Construct an empty Endpoint assigned to a unique kernel object identifier.
+    /// @param objectId Non-zero kernel object identifier matching Capability::objectId.
+    explicit constexpr Endpoint(uint64_t objectId) noexcept
+        : m_id(objectId)
+    {
+    }
+
+    /// @brief Return the kernel object identifier bound to this Endpoint.
+    /// @return Endpoint object identifier.
+    constexpr uint64_t id() const noexcept { return m_id; }
+
+    /// @brief Return the count of blocked threads waiting in the send queue.
+    /// @return Active sender waiter count.
+    constexpr size_t sendWaiterCount() const noexcept { return m_sendQueue.count; }
+
+    /// @brief Return the count of blocked threads waiting in the receive queue.
+    /// @return Active receiver waiter count.
+    constexpr size_t receiveWaiterCount() const noexcept { return m_recvQueue.count; }
+
+    /// @brief Send a message synchronously to a waiting receiver or block the sender.
+    /// @param sender Calling ThreadControlBlock sending msg.
+    /// @param msg Outgoing payload buffered or copied directly to a peer.
+    /// @param senderBadge Kernel badge stamped onto the delivered message.
+    /// @param canGrant True when the sender capability includes kRightGrant.
+    /// @param scheduler Active scheduler updated on block or wake transitions.
+    /// @return Delivered, Blocked, or an error IpcResult code.
+    IpcResult send(victorios::sched::ThreadControlBlock* sender, const IpcMessage& msg,
+        uint64_t senderBadge, bool canGrant, victorios::sched::Scheduler& scheduler) noexcept
+    {
+        const IpcResult preCheck = validateSendRequest(sender, msg, canGrant);
+        if (preCheck != IpcResult::Delivered)
+            return preCheck;
+
+        if (!m_recvQueue.empty()) {
+            victorios::sched::ThreadControlBlock* receiver = m_recvQueue.pop();
+            const IpcResult xfer = deliverMessage(sender, msg, senderBadge, canGrant,
+                receiver, *receiver->pendingIpc);
+            receiver->pendingIpc = nullptr;
+            scheduler.wakeThread(receiver->tid);
+            return xfer;
+        }
+
+        if (m_sendQueue.full())
+            return IpcResult::QueueFull;
+
+        sender->pendingSend = &msg;
+        sender->pendingSendBadge = senderBadge;
+        sender->pendingSendCanGrant = canGrant;
+        sender->waitingForReply = false;
+        m_sendQueue.push(sender);
+        scheduler.blockCurrent();
+        return IpcResult::Blocked;
+    }
+
+    /// @brief Receive a message synchronously from a queued sender or block until one arrives.
+    /// @param receiver Calling ThreadControlBlock receiving into outMsg.
+    /// @param outMsg Destination buffer filled when a sender delivers a payload.
+    /// @param scheduler Active scheduler updated on block or wake transitions.
+    /// @return Delivered, Blocked, or an error IpcResult code.
+    IpcResult receive(victorios::sched::ThreadControlBlock* receiver, IpcMessage& outMsg,
+        victorios::sched::Scheduler& scheduler) noexcept
+    {
+        if (receiver == nullptr || receiver->tid == victorios::sched::kInvalidTid)
+            return IpcResult::InvalidArg;
+
+        if (!m_sendQueue.empty()) {
+            victorios::sched::ThreadControlBlock* sender = m_sendQueue.pop();
+            const IpcMessage& queuedMsg = *sender->pendingSend;
+            const IpcResult xfer = deliverMessage(sender, queuedMsg, sender->pendingSendBadge,
+                sender->pendingSendCanGrant, receiver, outMsg);
+            sender->pendingSend = nullptr;
+            if (xfer == IpcResult::Delivered && sender->waitingForReply) {
+                receiver->replyTargetTid = sender->tid;
+            } else {
+                sender->waitingForReply = false;
+                sender->pendingIpc = nullptr;
+                scheduler.wakeThread(sender->tid);
+            }
+            return xfer;
+        }
+
+        if (m_recvQueue.full())
+            return IpcResult::QueueFull;
+
+        receiver->pendingIpc = &outMsg;
+        m_recvQueue.push(receiver);
+        scheduler.blockCurrent();
+        return IpcResult::Blocked;
+    }
+
+    /// @brief Perform an atomic send-and-wait-for-reply request over this Endpoint.
+    /// @param caller Calling ThreadControlBlock blocked until reply() completes.
+    /// @param reqMsg Request payload sent to the receiving server thread.
+    /// @param replyOut Destination buffer populated when the server calls reply().
+    /// @param senderBadge Kernel badge stamped onto reqMsg for server verification.
+    /// @param canGrant True when the caller capability includes kRightGrant.
+    /// @param scheduler Active scheduler updated on block or wake transitions.
+    /// @return Blocked when queued or delivered, or an error IpcResult code.
+    IpcResult call(victorios::sched::ThreadControlBlock* caller, const IpcMessage& reqMsg,
+        IpcMessage& replyOut, uint64_t senderBadge, bool canGrant,
+        victorios::sched::Scheduler& scheduler) noexcept
+    {
+        const IpcResult preCheck = validateSendRequest(caller, reqMsg, canGrant);
+        if (preCheck != IpcResult::Delivered)
+            return preCheck;
+
+        if (!m_recvQueue.empty()) {
+            victorios::sched::ThreadControlBlock* receiver = m_recvQueue.pop();
+            const IpcResult xfer = deliverMessage(caller, reqMsg, senderBadge, canGrant,
+                receiver, *receiver->pendingIpc);
+            receiver->pendingIpc = nullptr;
+            if (xfer != IpcResult::Delivered) {
+                scheduler.wakeThread(receiver->tid);
+                return xfer;
+            }
+            receiver->replyTargetTid = caller->tid;
+            caller->pendingIpc = &replyOut;
+            caller->waitingForReply = true;
+            scheduler.wakeThread(receiver->tid);
+            scheduler.blockCurrent();
+            return IpcResult::Blocked;
+        }
+
+        if (m_sendQueue.full())
+            return IpcResult::QueueFull;
+
+        caller->pendingSend = &reqMsg;
+        caller->pendingIpc = &replyOut;
+        caller->pendingSendBadge = senderBadge;
+        caller->pendingSendCanGrant = canGrant;
+        caller->waitingForReply = true;
+        m_sendQueue.push(caller);
+        scheduler.blockCurrent();
+        return IpcResult::Blocked;
+    }
+
+    /// @brief Complete a blocked caller request by writing replyMsg and waking the caller thread.
+    /// @param responder Server ThreadControlBlock holding an active replyTargetTid.
+    /// @param replyMsg Reply payload copied into the caller reply buffer.
+    /// @param scheduler Active scheduler used to look up and wake the caller thread.
+    /// @return Delivered on success, or NoWaiter when no valid blocked caller exists.
+    static IpcResult reply(victorios::sched::ThreadControlBlock* responder, const IpcMessage& replyMsg,
+        victorios::sched::Scheduler& scheduler) noexcept
+    {
+        if (responder == nullptr || responder->replyTargetTid == victorios::sched::kInvalidTid)
+            return IpcResult::NoWaiter;
+
+        victorios::sched::ThreadControlBlock* caller = scheduler.findThread(responder->replyTargetTid);
+        responder->replyTargetTid = victorios::sched::kInvalidTid;
+        if (caller == nullptr || !caller->waitingForReply || caller->pendingIpc == nullptr)
+            return IpcResult::NoWaiter;
+
+        *caller->pendingIpc = replyMsg;
+        caller->waitingForReply = false;
+        caller->pendingIpc = nullptr;
+        scheduler.wakeThread(caller->tid);
+        return IpcResult::Delivered;
+    }
+
+private:
+    /// @brief Bounded First-In, First-Out (FIFO) wait queue of blocked ThreadControlBlock pointers.
+    struct ThreadQueue {
+        /// @brief Circular array storing queued waiter pointers.
+        victorios::sched::ThreadControlBlock* slots[kEndpointQueueCapacity] { };
+        /// @brief Index of the next waiter returned by pop().
+        size_t head { 0U };
+        /// @brief Current count of queued waiter pointers.
+        size_t count { 0U };
+
+        /// @brief Check whether zero waiters are queued.
+        /// @return True when count is zero.
+        constexpr bool empty() const noexcept { return count == 0U; }
+
+        /// @brief Check whether this queue reached kEndpointQueueCapacity.
+        /// @return True when count is greater than or equal to kEndpointQueueCapacity.
+        constexpr bool full() const noexcept { return count >= kEndpointQueueCapacity; }
+
+        /// @brief Append a waiter pointer at the tail of the FIFO queue.
+        /// @param thread Non-null ThreadControlBlock to enqueue.
+        constexpr void push(victorios::sched::ThreadControlBlock* thread) noexcept
+        {
+            const size_t tail = (head + count) % kEndpointQueueCapacity;
+            slots[tail] = thread;
+            ++count;
+        }
+
+        /// @brief Remove and return the oldest waiter pointer at head.
+        /// @return Front ThreadControlBlock pointer.
+        constexpr victorios::sched::ThreadControlBlock* pop() noexcept
+        {
+            victorios::sched::ThreadControlBlock* front = slots[head];
+            slots[head] = nullptr;
+            head = (head + 1U) % kEndpointQueueCapacity;
+            --count;
+            return front;
+        }
+    };
+
+    /// @brief Validate sender pointer and any requested capability grant before queuing or delivery.
+    /// @param sender Calling ThreadControlBlock.
+    /// @param msg Outgoing message checked for transferCapSlot validity.
+    /// @param canGrant True when sender capability includes kRightGrant.
+    /// @return Delivered when valid, or an error IpcResult code.
+    static IpcResult validateSendRequest(const victorios::sched::ThreadControlBlock* sender,
+        const IpcMessage& msg, bool canGrant) noexcept
+    {
+        if (sender == nullptr || sender->tid == victorios::sched::kInvalidTid)
+            return IpcResult::InvalidArg;
+        if (msg.transferCapSlot == kInvalidCapSlot)
+            return IpcResult::Delivered;
+        if (!canGrant)
+            return IpcResult::PermissionDenied;
+        if (sender->rootCNode == nullptr || sender->rootCNode->lookup(msg.transferCapSlot) == nullptr
+            || msg.recvCapSlot == kInvalidCapSlot)
+            return IpcResult::InvalidArg;
+        return IpcResult::Delivered;
+    }
+
+    /// @brief Copy message registers, stamp senderBadge, and optionally grant one capability slot.
+    /// @param sender Sending ThreadControlBlock.
+    /// @param src Source message buffer.
+    /// @param senderBadge Kernel badge stamped onto dst.badge.
+    /// @param canGrant True when sender holds kRightGrant.
+    /// @param receiver Receiving ThreadControlBlock.
+    /// @param dst Destination message buffer.
+    /// @return Delivered on success, or PermissionDenied/InvalidArg on capability transfer failure.
+    static IpcResult deliverMessage(const victorios::sched::ThreadControlBlock* sender,
+        const IpcMessage& src, uint64_t senderBadge, bool canGrant,
+        const victorios::sched::ThreadControlBlock* receiver, IpcMessage& dst) noexcept
+    {
+        dst = src;
+        dst.badge = senderBadge;
+        if (src.transferCapSlot != kInvalidCapSlot) {
+            if (!canGrant)
+                return IpcResult::PermissionDenied;
+            if (sender->rootCNode == nullptr || receiver->rootCNode == nullptr
+                || !receiver->rootCNode->copy(src.recvCapSlot, *sender->rootCNode, src.transferCapSlot))
+                return IpcResult::InvalidArg;
+        }
+        return IpcResult::Delivered;
+    }
+
+    /// @brief Kernel object identifier of this Endpoint.
+    uint64_t m_id { 0ULL };
+    /// @brief FIFO queue of threads blocked in send() or call().
+    ThreadQueue m_sendQueue { };
+    /// @brief FIFO queue of threads blocked in receive().
+    ThreadQueue m_recvQueue { };
+};
+
+} // namespace victorios::ipc

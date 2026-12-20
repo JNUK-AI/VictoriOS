@@ -1,0 +1,46 @@
+#include "victorios/libc/StdlibOps.hpp"
+
+#include <assert.h>
+#include <stdint.h>
+
+extern "C" size_t __VERIFIER_nondet_ulong(void);
+extern "C" int __VERIFIER_nondet_int(void);
+
+static int cmpIntAsc(const void* lhs, const void* rhs, void*) noexcept
+{
+    const int a = *static_cast<const int*>(lhs);
+    const int b = *static_cast<const int*>(rhs);
+    return (a > b) - (a < b);
+}
+
+int main()
+{
+    // 1. checkedMulSize prevents size_t multiplication wraparound.
+    const size_t nmemb = __VERIFIER_nondet_ulong();
+    const size_t elemSize = __VERIFIER_nondet_ulong();
+    size_t product = 0U;
+    if (victorios::libc::checkedMulSize(nmemb, elemSize, product)) {
+        if (elemSize != 0U)
+            assert(nmemb <= SIZE_MAX / elemSize);
+        assert(product == nmemb * elemSize);
+    } else {
+        assert(elemSize != 0U && nmemb > SIZE_MAX / elemSize);
+    }
+
+    // 2. quickSortWithArg produces non-decreasing output for 4 symbolic ints.
+    int vals[4] {
+        __VERIFIER_nondet_int(),
+        __VERIFIER_nondet_int(),
+        __VERIFIER_nondet_int(),
+        __VERIFIER_nondet_int(),
+    };
+    victorios::libc::quickSortWithArg(vals, 4U, sizeof(int), cmpIntAsc, nullptr);
+    assert(vals[0] <= vals[1]);
+    assert(vals[1] <= vals[2]);
+    assert(vals[2] <= vals[3]);
+
+#ifdef VICTORIOS_BMC_VACUITY_PROBE
+    assert(false);
+#endif
+    return 0;
+}

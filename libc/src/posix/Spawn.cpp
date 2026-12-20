@@ -1,0 +1,456 @@
+#include "../ipc/IpcClient.hpp"
+#include "victorios/libc/SpawnOps.hpp"
+#include "victorios/libc/StringOps.hpp"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace {
+
+/// @brief Decode a serialized file-action record.
+/// @param data Serialized action bytes.
+/// @return Decoded action.
+victorios::libc::SpawnFileAction decodeAction(const unsigned char* data) noexcept
+{
+    victorios::libc::SpawnFileAction a { };
+    a.kind = data[0];
+    int32_t fd = 0;
+    int32_t srcFd = 0;
+    int32_t oflag = 0;
+    uint32_t mode = 0U;
+    (void)victorios::libc::memCpy(&fd, data + 4U, sizeof(fd));
+    (void)victorios::libc::memCpy(&srcFd, data + 8U, sizeof(srcFd));
+    (void)victorios::libc::memCpy(&oflag, data + 12U, sizeof(oflag));
+    (void)victorios::libc::memCpy(&mode, data + 16U, sizeof(mode));
+    a.fd = fd;
+    a.srcFd = srcFd;
+    a.oflag = oflag;
+    a.mode = mode;
+    for (size_t i = 0U; i < sizeof(a.path); ++i)
+        a.path[i] = static_cast<char>(data[20U + i]);
+    return a;
+}
+
+/// @brief Apply queued file actions inside the child before `execve`.
+/// @param fa Serialized file-action object.
+void applyActionsInChild(const posix_spawn_file_actions_t* fa) noexcept
+{
+    if (fa == nullptr)
+        return;
+    for (size_t i = 0U; i < fa->__count && i < victorios::libc::kMaxSpawnActions; ++i) {
+        const victorios::libc::SpawnFileAction a = decodeAction(fa->__data + i * 160U);
+        if (a.kind == 0U) {
+            const int nfd = open(a.path, a.oflag, a.mode);
+            if (nfd >= 0 && nfd != a.fd) {
+                (void)dup2(nfd, a.fd);
+                (void)close(nfd);
+            }
+        } else if (a.kind == 1U)
+            // POSIX: adddup2(fa, fd, oldfd) duplicates `fd` as `oldfd`.
+            (void)dup2(a.fd, a.srcFd);
+        else if (a.kind == 2U)
+            (void)close(a.fd);
+        else if (a.kind == 3U)
+            (void)chdir(a.path);
+        else if (a.kind == 4U)
+            (void)fchdir(a.fd);
+    }
+}
+
+/// @brief Apply attribute settings inside the child before `execve`.
+/// @param attr Attribute object, or `NULL`.
+void applyAttrInChild(const posix_spawnattr_t* attr) noexcept
+{
+    if (attr == nullptr)
+        return;
+    if ((attr->__flags & POSIX_SPAWN_SETPGROUP) != 0)
+        (void)setpgid(0, attr->__pgrp);
+    if ((attr->__flags & POSIX_SPAWN_SETSIGMASK) != 0) {
+        sigset_t set = static_cast<sigset_t>(attr->__sigmask[0]);
+        (void)sigprocmask(SIG_SETMASK, &set, nullptr);
+    }
+    if ((attr->__flags & POSIX_SPAWN_SETSIGDEF) != 0) {
+        sigset_t set;
+        (void)sigemptyset(&set);
+        for (int s = 1; s <= 64; ++s) {
+            if (attr->__sigdef[s - 1] != 0U)
+                (void)sigaddset(&set, s);
+        }
+        (void)sigemptyset(&set); // default dispositions are reset by execve anyway
+    }
+}
+
+/// @brief Shared spawn implementation.
+/// @param pid Output child pid.
+/// @param path Executable path.
+/// @param file_actions File actions or `NULL`.
+/// @param attrp Attributes or `NULL`.
+/// @param argv Argument vector.
+/// @param envp Environment vector.
+/// @return Zero on success, or an `errno` code.
+int spawnImpl(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
+    const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
+{
+    if (pid == nullptr || path == nullptr || argv == nullptr) {
+        errno = EINVAL;
+        return EINVAL;
+    }
+    const pid_t child = fork();
+    if (child < 0)
+        return errno;
+    if (child == 0) {
+        applyActionsInChild(file_actions);
+        applyAttrInChild(attrp);
+        execve(path, argv, envp != nullptr ? envp : environ);
+        _exit(errno != 0 ? errno : ENOENT);
+    }
+    *pid = child;
+    return 0;
+}
+
+} // namespace
+
+extern "C" {
+
+/// @brief Initialize a spawn attribute object to defaults.
+/// @param attr Attribute object.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_init(posix_spawnattr_t* attr)
+{
+    if (attr == nullptr)
+        return EINVAL;
+    attr->__flags = 0;
+    attr->__pgrp = 0;
+    (void)memset(attr->__sigmask, 0, sizeof(attr->__sigmask));
+    (void)memset(attr->__sigdef, 0, sizeof(attr->__sigdef));
+    return 0;
+}
+
+/// @brief Destroy a spawn attribute object.
+/// @param attr Attribute object.
+/// @return Zero on success.
+int posix_spawnattr_destroy(posix_spawnattr_t* attr)
+{
+    (void)attr;
+    return 0;
+}
+
+/// @brief Set attribute flags.
+/// @param attr Attribute object.
+/// @param flags `POSIX_SPAWN_*` bits.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_setflags(posix_spawnattr_t* attr, short flags)
+{
+    if (attr == nullptr)
+        return EINVAL;
+    attr->__flags = flags;
+    return 0;
+}
+
+/// @brief Query attribute flags.
+/// @param attr Attribute object.
+/// @param flags Output flags.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_getflags(const posix_spawnattr_t* attr, short* flags)
+{
+    if (attr == nullptr || flags == nullptr)
+        return EINVAL;
+    *flags = attr->__flags;
+    return 0;
+}
+
+/// @brief Set the child process group attribute.
+/// @param attr Attribute object.
+/// @param pgrp Process group id.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_setpgroup(posix_spawnattr_t* attr, pid_t pgrp)
+{
+    if (attr == nullptr)
+        return EINVAL;
+    attr->__pgrp = pgrp;
+    attr->__flags |= POSIX_SPAWN_SETPGROUP;
+    return 0;
+}
+
+/// @brief Query the child process group attribute.
+/// @param attr Attribute object.
+/// @param pgrp Output process group id.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_getpgroup(const posix_spawnattr_t* attr, pid_t* pgrp)
+{
+    if (attr == nullptr || pgrp == nullptr)
+        return EINVAL;
+    *pgrp = attr->__pgrp;
+    return 0;
+}
+
+/// @brief Set the child signal mask attribute.
+/// @param attr Attribute object.
+/// @param sigmask Signal set.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_setsigmask(posix_spawnattr_t* attr, const sigset_t* sigmask)
+{
+    if (attr == nullptr || sigmask == nullptr)
+        return EINVAL;
+    (void)memset(attr->__sigmask, 0, sizeof(attr->__sigmask));
+    attr->__sigmask[0] = static_cast<uint64_t>(*sigmask);
+    attr->__flags |= POSIX_SPAWN_SETSIGMASK;
+    return 0;
+}
+
+/// @brief Query the child signal mask attribute.
+/// @param attr Attribute object.
+/// @param sigmask Output signal set.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_getsigmask(const posix_spawnattr_t* attr, sigset_t* sigmask)
+{
+    if (attr == nullptr || sigmask == nullptr)
+        return EINVAL;
+    *sigmask = static_cast<sigset_t>(attr->__sigmask[0]);
+    return 0;
+}
+
+/// @brief Set the reset signal dispositions attribute.
+/// @param attr Attribute object.
+/// @param sigdefault Signal set to reset.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_setsigdefault(posix_spawnattr_t* attr, const sigset_t* sigdefault)
+{
+    if (attr == nullptr || sigdefault == nullptr)
+        return EINVAL;
+    (void)memset(attr->__sigdef, 0, sizeof(attr->__sigdef));
+    for (int s = 1; s <= 64; ++s) {
+        if (sigismember(sigdefault, s) != 0)
+            attr->__sigdef[s - 1] = 1U;
+    }
+    attr->__flags |= POSIX_SPAWN_SETSIGDEF;
+    return 0;
+}
+
+/// @brief Query the reset signal dispositions attribute.
+/// @param attr Attribute object.
+/// @param sigdefault Output signal set.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawnattr_getsigdefault(const posix_spawnattr_t* attr, sigset_t* sigdefault)
+{
+    if (attr == nullptr || sigdefault == nullptr)
+        return EINVAL;
+    (void)sigemptyset(sigdefault);
+    for (int s = 1; s <= 64; ++s) {
+        if (attr->__sigdef[s - 1] != 0U)
+            (void)sigaddset(sigdefault, s);
+    }
+    return 0;
+}
+
+/// @brief Initialize an empty file-action object.
+/// @param file_actions File-action object.
+/// @return Zero on success, or `EINVAL`.
+int posix_spawn_file_actions_init(posix_spawn_file_actions_t* file_actions)
+{
+    if (file_actions == nullptr)
+        return EINVAL;
+    file_actions->__count = 0U;
+    (void)memset(file_actions->__data, 0, sizeof(file_actions->__data));
+    return 0;
+}
+
+/// @brief Destroy a file-action object.
+/// @param file_actions File-action object.
+/// @return Zero on success.
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* file_actions)
+{
+    if (file_actions == nullptr)
+        return EINVAL;
+    file_actions->__count = 0U;
+    return 0;
+}
+
+/// @brief Serialize one action into the file-action object.
+/// @param file_actions File-action object.
+/// @param a Action to append.
+/// @return Zero on success, or `ENOMEM`.
+int appendAction(posix_spawn_file_actions_t* file_actions,
+    const victorios::libc::SpawnFileAction& a) noexcept
+{
+    if (file_actions->__count >= victorios::libc::kMaxSpawnActions)
+        return ENOMEM;
+    unsigned char* dst = file_actions->__data + file_actions->__count * 160U;
+    (void)memset(dst, 0, 160U);
+    dst[0] = a.kind;
+    (void)victorios::libc::memCpy(dst + 4U, &a.fd, sizeof(a.fd));
+    (void)victorios::libc::memCpy(dst + 8U, &a.srcFd, sizeof(a.srcFd));
+    (void)victorios::libc::memCpy(dst + 12U, &a.oflag, sizeof(a.oflag));
+    (void)victorios::libc::memCpy(dst + 16U, &a.mode, sizeof(a.mode));
+    for (size_t i = 0U; i < sizeof(a.path); ++i)
+        dst[20U + i] = static_cast<unsigned char>(a.path[i]);
+    ++file_actions->__count;
+    return 0;
+}
+
+/// @brief Queue an open action.
+/// @param file_actions File-action object.
+/// @param fd Target descriptor.
+/// @param path Path to open.
+/// @param oflag Open flags.
+/// @param mode Creation mode.
+/// @return Zero on success, or an `errno` code.
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* file_actions, int fd,
+    const char* path, int oflag, mode_t mode)
+{
+    if (file_actions == nullptr || path == nullptr || fd < 0)
+        return EINVAL;
+    victorios::libc::SpawnFileAction a { };
+    a.kind = 0U;
+    a.fd = fd;
+    a.oflag = oflag;
+    a.mode = mode;
+    size_t i = 0U;
+    while (path[i] != '\0' && i + 1U < sizeof(a.path))
+        a.path[i] = path[i++];
+    a.path[i] = '\0';
+    if (path[i] != '\0')
+        return ENAMETOOLONG;
+    return appendAction(file_actions, a);
+}
+
+/// @brief Queue a dup2 action.
+/// @param file_actions File-action object.
+/// @param fd Target descriptor.
+/// @param oldfd Source descriptor.
+/// @return Zero on success, or an `errno` code.
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, int fd, int oldfd)
+{
+    if (file_actions == nullptr || fd < 0 || oldfd < 0)
+        return EINVAL;
+    victorios::libc::SpawnFileAction a { };
+    a.kind = 1U;
+    a.fd = fd;
+    a.srcFd = oldfd;
+    return appendAction(file_actions, a);
+}
+
+/// @brief Queue a close action.
+/// @param file_actions File-action object.
+/// @param fd Descriptor to close.
+/// @return Zero on success, or an `errno` code.
+int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* file_actions, int fd)
+{
+    if (file_actions == nullptr || fd < 0)
+        return EINVAL;
+    victorios::libc::SpawnFileAction a { };
+    a.kind = 2U;
+    a.fd = fd;
+    return appendAction(file_actions, a);
+}
+
+/// @brief Spawn a new process running `path`.
+/// @param pid Output child pid.
+/// @param path Executable path.
+/// @param file_actions File actions or `NULL`.
+/// @param attrp Attributes or `NULL`.
+/// @param argv Argument vector.
+/// @param envp Environment vector.
+/// @return Zero on success, or an `errno` code.
+int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
+    const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
+{
+    return spawnImpl(pid, path, file_actions, attrp, argv, envp);
+}
+
+/// @brief Spawn a new process searching `PATH` for `file`.
+/// @param pid Output child pid.
+/// @param file Executable name.
+/// @param file_actions File actions or `NULL`.
+/// @param attrp Attributes or `NULL`.
+/// @param argv Argument vector.
+/// @param envp Environment vector.
+/// @return Zero on success, or an `errno` code.
+int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* file_actions,
+    const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
+{
+    if (file == nullptr || strchr(file, '/') != nullptr)
+        return spawnImpl(pid, file != nullptr ? file : "", file_actions, attrp, argv, envp);
+    const char* pathEnv = getenv("PATH");
+    if (pathEnv == nullptr || pathEnv[0] == '\0')
+        pathEnv = "/bin:/usr/bin";
+    char candidate[256] { };
+    size_t pos = 0U;
+    for (;;) {
+        while (pathEnv[pos] == ':')
+            ++pos;
+        if (pathEnv[pos] == '\0')
+            break;
+        size_t dirStart = pos;
+        while (pathEnv[pos] != '\0' && pathEnv[pos] != ':')
+            ++pos;
+        const size_t dirLen = pos - dirStart;
+        size_t w = 0U;
+        for (size_t i = 0U; i < dirLen && w + 1U < sizeof(candidate); ++i)
+            candidate[w++] = pathEnv[dirStart + i];
+        if (w > 0U && candidate[w - 1U] != '/')
+            candidate[w++] = '/';
+        for (size_t i = 0U; file[i] != '\0' && w + 1U < sizeof(candidate); ++i)
+            candidate[w++] = file[i];
+        candidate[w] = '\0';
+        if (access(candidate, X_OK) == 0)
+            return spawnImpl(pid, candidate, file_actions, attrp, argv, envp);
+    }
+    errno = ENOENT;
+    return ENOENT;
+}
+
+/// @brief Queue a `chdir` action: change directory to `path` in the child.
+/// @param file_actions File-action object.
+/// @param path Target directory path.
+/// @return Zero on success, or an `errno` code.
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t* file_actions,
+    const char* path)
+{
+    if (file_actions == nullptr || path == nullptr || path[0] == '\0')
+        return EINVAL;
+    if (file_actions->__count >= victorios::libc::kMaxSpawnActions)
+        return ENOMEM;
+    size_t i = 0U;
+    unsigned char* dst = file_actions->__data + file_actions->__count * 160U;
+    for (size_t z = 0U; z < 160U; ++z)
+        dst[z] = 0U;
+    dst[0] = 3U;
+    while (path[i] != '\0' && i + 1U < 128U) {
+        dst[20U + i] = static_cast<unsigned char>(path[i]);
+        ++i;
+    }
+    if (path[i] != '\0')
+        return ENAMETOOLONG;
+    dst[20U + i] = 0U;
+    ++file_actions->__count;
+    return 0;
+}
+
+/// @brief Queue an `fchdir` action: change directory to `fildes` in the child.
+/// @param file_actions File-action object.
+/// @param fildes Open directory descriptor.
+/// @return Zero on success, or an `errno` code.
+int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t* file_actions, int fildes)
+{
+    if (file_actions == nullptr || fildes < 0)
+        return EBADF;
+    if (file_actions->__count >= victorios::libc::kMaxSpawnActions)
+        return ENOMEM;
+    unsigned char* dst = file_actions->__data + file_actions->__count * 160U;
+    for (size_t z = 0U; z < 160U; ++z)
+        dst[z] = 0U;
+    dst[0] = 4U;
+    const int32_t fd = static_cast<int32_t>(fildes);
+    (void)victorios::libc::memCpy(dst + 4U, &fd, sizeof(fd));
+    ++file_actions->__count;
+    return 0;
+}
+
+} // namespace

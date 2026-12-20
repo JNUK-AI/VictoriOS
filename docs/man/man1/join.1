@@ -1,0 +1,73 @@
+.Dd December 19, 2026
+.Dt JOIN 1
+.Os VictoriOS
+.Sh NAME
+.Nm join
+.Nd relational database operator
+.Sh SYNOPSIS
+.Nm
+.Op Fl a Ar file_number | Fl v Ar file_number
+.Op Fl e Ar string
+.Op Fl o Ar list
+.Op Fl t Ar char
+.Op Fl 1 Ar field
+.Op Fl 2 Ar field
+.Ar file1
+.Ar file2
+.Sh DESCRIPTION
+The
+.Nm
+utility joins lines from two sorted text files on a common key field and writes
+the combined lines to standard output.
+.Bl -tag -width indent
+.It Fl a Ar file_number
+Emit unpairable lines from file 1 or 2 in addition to joined lines.
+.It Fl e Ar string
+Replace empty or missing output fields with
+.Ar string .
+.It Fl o Ar list
+Format output using comma- or blank-separated
+.Cm 0 ,
+.Cm 1.field ,
+or
+.Cm 2.field
+tokens.
+.It Fl t Ar char
+Use
+.Ar char
+as both input and output field separator.
+.It Fl v Ar file_number
+Emit only unpairable lines from file 1 or 2.
+.It Fl 1 Ar field
+Join on 1-based field
+.Ar field
+of
+.Ar file1 .
+.It Fl 2 Ar field
+Join on 1-based field
+.Ar field
+of
+.Ar file2 .
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+join -t : -1 1 -2 1 -o 0,1.2,2.2 /tmp/a.txt /tmp/b.txt
+.Ed
+.Sh SEE ALSO
+.Xr pr 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic join .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

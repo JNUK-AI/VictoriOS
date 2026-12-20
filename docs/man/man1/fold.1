@@ -1,0 +1,52 @@
+.Dd December 20, 2026
+.Dt FOLD 1
+.Os VictoriOS
+.Sh NAME
+.Nm fold
+.Nd filter for folding lines
+.Sh SYNOPSIS
+.Nm
+.Op Fl bs
+.Op Fl w Ar width
+.Op Ar file ...
+.Sh DESCRIPTION
+Wrap input lines so no output line exceeds the specified column width.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl b
+Count width in bytes.
+.It Fl s
+Break lines at the last blank within width.
+.It Fl w Ar width
+Set maximum line width (default 80).
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+echo 'abcdefgh' | fold -w 4
+.Ed
+.Sh SEE ALSO
+.Xr expand 1 ,
+.Xr pr 1 ,
+.Xr cut 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic fold .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

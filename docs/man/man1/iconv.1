@@ -1,0 +1,64 @@
+.Dd December 19, 2026
+.Dt ICONV 1
+.Os VictoriOS
+.Sh NAME
+.Nm iconv
+.Nd codeset conversion utility
+.Sh SYNOPSIS
+.Nm
+.Op Fl c
+.Op Fl s
+.Op Fl f Ar fromcode
+.Op Fl t Ar tocode
+.Op Ar file ...
+.Nm
+.Fl l
+.Sh DESCRIPTION
+The
+.Nm
+utility converts character encodings from
+.Ar fromcode
+to
+.Ar tocode
+using
+.Xr iconv 3
+and writes the converted bytes to standard output.
+When no files are specified or a file operand is
+.Sq - ,
+it reads from standard input.
+.Bl -tag -width indent
+.It Fl c
+Omit characters that cannot be converted from the output.
+.It Fl f Ar fromcode
+Specify the input codeset.
+.It Fl l
+List supported codeset names to standard output.
+.It Fl s
+Suppress diagnostic messages written to standard error.
+.It Fl t Ar tocode
+Specify the output codeset.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+iconv -l
+printf "hello\n" | iconv -f UTF-8 -t ASCII
+.Ed
+.Sh SEE ALSO
+.Xr locale 1 ,
+.Xr localedef 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic iconv .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

@@ -1,0 +1,56 @@
+.Dd December 20, 2026
+.Dt UNAME 1
+.Os VictoriOS
+.Sh NAME
+.Nm uname
+.Nd return system name
+.Sh SYNOPSIS
+.Nm
+.Op Fl amnrsv
+.Sh DESCRIPTION
+Write selected system identification fields obtained from
+.Xr uname 2 .
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl a
+Write all fields.
+.It Fl m
+Write machine hardware name.
+.It Fl n
+Write network node name.
+.It Fl r
+Write operating system release.
+.It Fl s
+Write operating system name (default).
+.It Fl v
+Write operating system version.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+uname -s -m
+.Ed
+.Sh SEE ALSO
+.Xr getconf 1 ,
+.Xr id 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic uname .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

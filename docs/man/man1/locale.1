@@ -1,0 +1,58 @@
+.Dd December 19, 2026
+.Dt LOCALE 1
+.Os VictoriOS
+.Sh NAME
+.Nm locale
+.Nd get locale-specific information
+.Sh SYNOPSIS
+.Nm
+.Op Fl a | Fl m
+.Nm
+.Op Fl ck
+.Ar name ...
+.Sh DESCRIPTION
+The
+.Nm
+utility writes information about the current locale or all installed locales
+and charmaps to standard output.
+.Bl -tag -width indent
+.It Fl a
+Write the names of all available public locales.
+.It Fl c
+Write the category name before each keyword value.
+.It Fl k
+Write each keyword name together with its quoted value.
+.It Fl m
+Write the names of available charmaps.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LANG , Ev LC_ALL
+Select the active locale name.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+locale -a
+locale -m
+locale -ck charmap
+.Ed
+.Sh SEE ALSO
+.Xr localedef 1 ,
+.Xr iconv 1 ,
+.Xr getconf 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic locale .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

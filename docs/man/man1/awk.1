@@ -1,0 +1,52 @@
+.Dd December 20, 2026
+.Dt AWK 1
+.Os VictoriOS
+.Sh NAME
+.Nm awk
+.Nd pattern scanning and processing language
+.Sh SYNOPSIS
+.Nm
+.Op Fl F Ar sep
+.Op Fl v Ar var=val
+.Ar program
+.Op Ar file ...
+.Sh DESCRIPTION
+Execute pattern-action programs over input lines split into fields.
+Reads standard input when no file operands are given.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl F Ar sep
+Set the input field separator character.
+.It Fl v Ar var=val
+Assign a variable before program execution.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for character classification.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+echo 'a:b:c' | awk -F: '{print $2}'
+.Ed
+.Sh SEE ALSO
+.Xr cut 1 ,
+.Xr sed 1 ,
+.Xr grep 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic awk .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

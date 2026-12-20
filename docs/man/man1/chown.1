@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt CHOWN 1
+.Os VictoriOS
+.Sh NAME
+.Nm chown
+.Nd change the file ownership
+.Sh SYNOPSIS
+.Nm
+.Op Fl hR
+.Ar owner Ns Op : Ns Ar group
+.Ar file ...
+.Sh DESCRIPTION
+Change the user and optional group ownership of each file operand.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl h
+Modify symbolic links instead of their targets.
+.It Fl R
+Traverse directories recursively.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+chown 0:0 /tmp/sample.txt
+.Ed
+.Sh SEE ALSO
+.Xr chgrp 1 ,
+.Xr chmod 1 ,
+.Xr id 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic chown .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

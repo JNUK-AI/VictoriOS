@@ -1,0 +1,58 @@
+.Dd December 20, 2026
+.Dt PATCH 1
+.Os VictoriOS
+.Sh NAME
+.Nm patch
+.Nd apply changes to files
+.Sh SYNOPSIS
+.Nm
+.Op Fl NR
+.Op Fl p Ar num
+.Op Fl i Ar patchfile
+.Op Fl o Ar outfile
+.Ar target
+.Sh DESCRIPTION
+Apply unified diff hunks to a target text file and write the patched result.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl p Ar num
+Strip leading pathname components.
+.It Fl i Ar patchfile
+Read patch hunks from patchfile.
+.It Fl o Ar outfile
+Write patched output to outfile.
+.It Fl R
+Reverse patch mode.
+.It Fl N
+Ignore already applied hunks.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+Exit status is 0 when all hunks apply, 1 on rejected hunks, and >1 on fatal error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+patch -i change.diff target.txt
+.Ed
+.Sh SEE ALSO
+.Xr diff 1 ,
+.Xr ed 1 ,
+.Xr sed 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic patch .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,119 @@
+#include "victorios/ipc/CNode.hpp"
+#include "victorios/ipc/Endpoint.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+extern "C" {
+/// @brief Symbolic unsigned 32-bit integer supplied by the model checker.
+/// @return Nondeterministic 32-bit value.
+uint32_t __VERIFIER_nondet_uint(void);
+
+/// @brief Symbolic unsigned 64-bit integer supplied by the model checker.
+/// @return Nondeterministic 64-bit value.
+uint64_t __VERIFIER_nondet_ulong(void);
+}
+
+#if defined(__ESBMC__)
+extern "C" void __VERIFIER_assert(int condition);
+/// @brief Assert that condition holds on every feasible execution path.
+#define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
+#elif defined(CPROVER)
+/// @brief Assert that condition holds on every feasible execution path.
+#define VICTORIOS_VERIFY_ASSERT(condition) __CPROVER_assert((condition), #condition)
+#else
+#include <assert.h>
+/// @brief Assert that condition holds on every feasible execution path.
+#define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
+#endif
+
+/// @brief Verify Endpoint synchronous send/receive and call/receive/reply rendezvous.
+static void verifyEndpoint()
+{
+    victorios::sched::Scheduler sched;
+    victorios::sched::ThreadControlBlock idle;
+    idle.tid = 1ULL;
+    victorios::sched::ThreadControlBlock server;
+    server.tid = 2ULL;
+    victorios::sched::ThreadControlBlock client;
+    client.tid = 3ULL;
+    VICTORIOS_VERIFY_ASSERT(sched.initialize(&idle));
+    VICTORIOS_VERIFY_ASSERT(sched.addThread(&server));
+    VICTORIOS_VERIFY_ASSERT(sched.addThread(&client));
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &server);
+
+    victorios::ipc::Endpoint ep(10ULL);
+    const victorios::ipc::IpcMessage invalidGrant {
+        .label = 1ULL,
+        .badge = 0ULL,
+        .regs = { 0ULL, 0ULL, 0ULL, 0ULL },
+        .transferCapSlot = 1U,
+        .recvCapSlot = 1U,
+    };
+    VICTORIOS_VERIFY_ASSERT(
+        ep.send(nullptr, invalidGrant, 0ULL, false, sched) == victorios::ipc::IpcResult::InvalidArg);
+    VICTORIOS_VERIFY_ASSERT(
+        ep.send(&client, invalidGrant, 0ULL, false, sched) == victorios::ipc::IpcResult::PermissionDenied);
+
+    // Server receives first and blocks, then client sends and delivers immediately.
+    victorios::ipc::IpcMessage recvMsg { };
+    VICTORIOS_VERIFY_ASSERT(
+        ep.receive(&server, recvMsg, sched) == victorios::ipc::IpcResult::Blocked);
+    VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 1U);
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &client);
+
+    const uint64_t label = __VERIFIER_nondet_ulong();
+    const uint64_t arg0 = __VERIFIER_nondet_ulong();
+    const uint64_t badge = __VERIFIER_nondet_ulong();
+    const victorios::ipc::IpcMessage sendMsg {
+        .label = label,
+        .badge = 0ULL,
+        .regs = { arg0, 2ULL, 3ULL, 4ULL },
+        .transferCapSlot = victorios::ipc::kInvalidCapSlot,
+        .recvCapSlot = victorios::ipc::kInvalidCapSlot,
+    };
+    VICTORIOS_VERIFY_ASSERT(
+        ep.send(&client, sendMsg, badge, false, sched) == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 0U);
+    VICTORIOS_VERIFY_ASSERT(recvMsg.label == label);
+    VICTORIOS_VERIFY_ASSERT(recvMsg.badge == badge);
+    VICTORIOS_VERIFY_ASSERT(recvMsg.regs[0] == arg0);
+
+    // Call -> Receive -> Reply rendezvous.
+    victorios::ipc::IpcMessage replyBuf { };
+    VICTORIOS_VERIFY_ASSERT(
+        ep.call(&client, sendMsg, replyBuf, badge, false, sched) == victorios::ipc::IpcResult::Blocked);
+    VICTORIOS_VERIFY_ASSERT(ep.sendWaiterCount() == 1U);
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &server);
+
+    victorios::ipc::IpcMessage serverReq { };
+    VICTORIOS_VERIFY_ASSERT(
+        ep.receive(&server, serverReq, sched) == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == client.tid);
+
+    const victorios::ipc::IpcMessage replyMsg {
+        .label = 0x99ULL,
+        .badge = 0ULL,
+        .regs = { 42ULL, 0ULL, 0ULL, 0ULL },
+        .transferCapSlot = victorios::ipc::kInvalidCapSlot,
+        .recvCapSlot = victorios::ipc::kInvalidCapSlot,
+    };
+    VICTORIOS_VERIFY_ASSERT(
+        ep.reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(replyBuf.label == 0x99ULL);
+    VICTORIOS_VERIFY_ASSERT(replyBuf.regs[0] == 42ULL);
+    VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == victorios::sched::kInvalidTid);
+}
+
+/// @brief Bounded model checking entry point for Endpoint.hpp and CNode.hpp.
+/// @return Zero when every assertion holds.
+int main()
+{
+    verifyEndpoint();
+
+#ifdef VICTORIOS_BMC_VACUITY_PROBE
+    VICTORIOS_VERIFY_ASSERT(false);
+#endif
+
+    return 0;
+}

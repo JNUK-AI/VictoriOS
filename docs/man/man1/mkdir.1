@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt MKDIR 1
+.Os VictoriOS
+.Sh NAME
+.Nm mkdir
+.Nd make directories
+.Sh SYNOPSIS
+.Nm
+.Op Fl p
+.Op Fl m Ar mode
+.Ar dir ...
+.Sh DESCRIPTION
+Create one or more directories with optional intermediate parent directories and permissions.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl p
+Create missing parent directories without error if target exists.
+.It Fl m Ar mode
+Set created directory permission bits.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+mkdir -p /tmp/a/b
+.Ed
+.Sh SEE ALSO
+.Xr rmdir 1 ,
+.Xr chmod 1 ,
+.Xr ls 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic mkdir .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

@@ -1,0 +1,81 @@
+# Agent Engineering Guide
+
+This guide defines mandatory rules for contributors and automated agents working on **VictoriOS**. The project is a formally verified, base `POSIX.1-2024` compliant (not certified) `x86_64` SMP reference microkernel OS driven by `SysML` v2. See [ARCHITECTURE.md](ARCHITECTURE.md) and [README.md](README.md).
+
+## Mandatory Engineering Rules
+
+- **SysML v2 First:** Update models in `models/sysml/` before adding or changing any subsystem. Add a `doc /* ... */` block to every `package` and `def`. Wire every `part`, `port`, and `action` definition to a usage.
+- **Normative Citations:** Tag every `SysML` v2 `requirement` with `@NormativeRef` (`standard`, `volume`, `clause`, `normType`). `tools/sysml_verify.py` rejects uncited requirements.
+- **Formal Verification:** Pair each kernel, server, and `libc` module with `ESBMC`/`CBMC` harnesses and `Z3` or `TLA+` proofs.
+- **External Userspace Components:** Place every driver, library, or program outside the core OS in its own folder under `userspace/` (`drivers/`, `libs/`, or `programs/`). Model each component first in its local `models/sysml/` folder using `SysML` v2 with `@NormativeRef` and `@VerificationTrace`. Pair its code with local formal proofs (`verification/bmc/`, `verification/smt/`, or `verification/tla/`), optional `TCB` assumptions, and host `GTest` tests. Follow the same zero-orphan-code and formal verification process as the base OS.
+- **TCB Documentation:** Record hardware, assembly, and UEFI assumptions in `verification/tcb_assumptions.md` and `models/sysml/verification/assumptions.sysml`.
+- **Verifiable C++23 Subset:** Write pure, modular state transitions with bounded loops, explicit invariants, and zero UB.
+- **Hardware Isolation:** Keep assembly and MMIO access separate from verifiable state-transition logic.
+- **SMP Safety and Lock Hierarchy:** Protect shared kernel state with typed `IrqSpinLock` or `SpinLock` in documented lock order. Isolate per-CPU state via `GS`, use explicit atomic memory ordering, and keep QEMU `-smp 4` tests green.
+- **Security and Zeroization:** Enforce `W^X`, `SMEP`, `SMAP`, and `copyFromUser`/`copyToUser`. Zero recycled memory and `FPU`/`SSE` state before reuse.
+- **Fail-Closed and Bounded Ring-0 Code:** Prove rollback on allocation failure with zero leaks. Bound every Ring-0 loop statically.
+- **Proof Integrity and Toolchain Pinning:** Keep `verification/toolchain.lock` current. Keep `tools/sysml_verify.py` vacuity checks, host sanitizers, and `libFuzzer` targets green.
+- **TDD:** Write host GoogleTest (`GTest`) unit tests alongside freestanding code. Keep `gcov` at `>= 90%` lines and `>= 95%` functions under `include/victorios/`.
+- **Zero Host STL:** Never include host C++ STL headers in `include/victorios/`, `boot/`, `kernel/`, or `userspace/`. Use `<stdint.h>`, `<stddef.h>`, and `victorios::types`.
+- **WebKit Formatting:** Format all `.hpp`, `.cpp`, `.h`, and `.c` files with `clang-format -i` using `.clang-format`.
+- **Doxygen Documentation:** Add `///` Doxygen comments to every namespace, struct, class, enum, field, method, function, concept, type alias, and constant.
+- **Simplified Technical English (`ASD-STE100`):** Write active sentences of `<= 25` words (`<= 20` words for procedural steps). Expand specialized acronyms on first use; acronyms in [docs/acronym-allowlist.json](docs/acronym-allowlist.json) need no expansion.
+
+## Build and Verification Commands
+
+Configure the project with Clang, CMake, and Ninja:
+
+```bash
+cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
+```
+
+Build all targets:
+
+```bash
+cmake --build build
+```
+
+Run the sovereign interactive `/bin/sh` shell in QEMU:
+
+```bash
+python3 tools/run_qemu.py
+```
+
+Run all CMake Test (`CTest`) quality gates after every change:
+
+```bash
+ctest --test-dir build --output-on-failure -V
+```
+
+Never run two QEMU suites at once. A killed run can leave a stale `qemu-system-x86_64` process holding the lock on `build/posix_compliance/compliance-esp.img`. Check with `pgrep -f "qemu-system-x86_64 -machine"` and kill stale processes first.
+
+## Quality Gates
+
+All existing gates must pass before finishing a task:
+
+1. `host_unit_tests` runs the host `GTest` suite.
+2. `qemu_uefi_boot_test` boots `BOOTX64.EFI` and `kernel.elf` in QEMU with OVMF.
+3. `qemu_xcu_utilities_test` checks all 89 sovereign `XCU` utilities, `sh`, and `man` in QEMU.
+4. `webkit_format_check` verifies WebKit formatting across all C and C++ files.
+5. `doxygen_coverage_check` runs `doxygen` (`WARN_AS_ERROR`) and checks AST comment coverage.
+6. `ste100_style_check` checks `ASD-STE100` rules across Markdown and `///` comments.
+7. `host_coverage_check` verifies `gcov` line, function, and branch coverage under `include/victorios/`.
+8. `sysml_verify` runs `SysML` v2 validation, `@NormativeRef`, zero-orphan-code, man-page coverage, `Z3`, `TLC`, and `ESBMC` proofs.
+9. `qemu_smp4_boot_test` boots with `-smp 4` and checks AP startup and `TLB` shootdowns.
+10. `host_sanitizers_and_fuzz_check` runs `ASan`/`UBSan` host tests and bounded `libFuzzer` smoke checks.
+
+## Repository Layout
+
+| Directory | Purpose | Status |
+| :--- | :--- | :--- |
+| `models/sysml/` | `SysML` v2 requirements, architecture, behavior, and verification cases | Active |
+| `verification/` | `TLA+`, `Z3` SMT, `ESBMC`/`CBMC` harnesses, and `tcb_assumptions.md` | Active |
+| `docs/` | Acronym allowlist and project documentation | Active |
+| `include/victorios/` | Shared freestanding C++23 core headers and HAL | Active |
+| `boot/uefi/` | Custom PE/COFF UEFI bootloader | Active |
+| `kernel/` | Freestanding ELF64 microkernel and `x86_64` assembly | Active |
+| `userspace/` | Core Ring-3 servers (`init`, `drv`, `blk`, `vfs`, `net`, `posix`) and external `drivers/`, `libs/`, and `programs/` with local `models/sysml/` and `verification/` | Active |
+| `libc/` | In-tree freestanding C++23 `libc.a`, `libm.a`, and C headers | Active |
+| `ports/` | Sovereign `POSIX.1-2024` `XCU` utilities (`ports/xcu/`) | Active |
+| `tests/` | Host `GTest` unit tests, userland smoke apps (`tests/userland/`), and QEMU tests | Active |
+| `tools/` | CI checkers, cross-build scripts, conformance runners, and `run_qemu.py` | Active |

@@ -1,0 +1,49 @@
+.Dd December 20, 2026
+.Dt DATE 1
+.Os VictoriOS
+.Sh NAME
+.Nm date
+.Nd write the date and time
+.Sh SYNOPSIS
+.Nm
+.Op Fl u
+.Op Cm + Ns Ar format
+.Sh DESCRIPTION
+Display the current system date and time using the default format or an explicit
+.Xr strftime 3
+format string.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl u
+Display Coordinated Universal Time (UTC).
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev TZ
+Select the time zone when -u is not given.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+date -u +%Y-%m-%d
+.Ed
+.Sh SEE ALSO
+.Xr sleep 1 ,
+.Xr time 1 ,
+.Xr printf 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic date .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

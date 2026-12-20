@@ -1,0 +1,291 @@
+#pragma once
+
+#include "victorios/abi/Syscall.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief POSIX advisory byte-range record locks keyed by file and process.
+namespace victorios::sys {
+
+/// @brief Maximum concurrent advisory record locks tracked across all processes.
+inline constexpr size_t kMaxFileLocks = 64U;
+
+/// @brief Advisory lock type matching `F_RDLCK`, `F_WRLCK`, and `F_UNLCK`.
+enum class FileLockType : int16_t {
+    /// @brief Read lock (`F_RDLCK`).
+    Read = 0,
+    /// @brief Write lock (`F_WRLCK`).
+    Write = 1,
+    /// @brief Unlock marker (`F_UNLCK`).
+    Unlock = 2
+};
+
+/// @brief One advisory byte-range lock record.
+struct FileLock {
+    /// @brief True when this slot holds an active lock.
+    bool used { false };
+    /// @brief Device identifier (`st_dev`) of the locked file.
+    uint64_t dev { 0ULL };
+    /// @brief Inode number (`st_ino`) of the locked file.
+    uint64_t ino { 0ULL };
+    /// @brief Process identifier owning the lock.
+    int32_t pid { 0 };
+    /// @brief Lock type (`FileLockType`).
+    int16_t type { static_cast<int16_t>(FileLockType::Unlock) };
+    /// @brief First locked byte offset (`SEEK_SET` absolute).
+    int64_t start { 0LL };
+    /// @brief Locked byte count, or zero for "through end of file".
+    int64_t len { 0LL };
+};
+
+/// @brief Fixed-capacity advisory record lock table with range split and merge.
+class FileLockTable {
+public:
+    /// @brief Construct an empty lock table.
+    constexpr FileLockTable() noexcept = default;
+
+    /// @brief Compute the exclusive end offset of a lock range.
+    /// @param start First locked byte offset.
+    /// @param len Locked byte count, or zero for "through end of file".
+    /// @return Exclusive end offset, clamped to a large sentinel for open-ended ranges.
+    static constexpr int64_t rangeEnd(int64_t start, int64_t len) noexcept
+    {
+        if (len <= 0LL)
+            return kRangeInf;
+        if (start > kRangeInf - len)
+            return kRangeInf;
+        return start + len;
+    }
+
+    /// @brief Test whether two byte ranges overlap.
+    /// @param s1 First range start.
+    /// @param l1 First range length (zero means open-ended).
+    /// @param s2 Second range start.
+    /// @param l2 Second range length (zero means open-ended).
+    /// @return True when the ranges share at least one byte.
+    static constexpr bool rangesOverlap(int64_t s1, int64_t l1, int64_t s2, int64_t l2) noexcept
+    {
+        return s1 < rangeEnd(s2, l2) && s2 < rangeEnd(s1, l1);
+    }
+
+    /// @brief Test whether two locks conflict under `POSIX` advisory rules.
+    /// @param a First lock candidate.
+    /// @param b Existing lock.
+    /// @return True when different processes hold incompatible overlapping locks.
+    static constexpr bool locksConflict(const FileLock& a, const FileLock& b) noexcept
+    {
+        if (a.dev != b.dev || a.ino != b.ino || a.pid == b.pid)
+            return false;
+        if (!rangesOverlap(a.start, a.len, b.start, b.len))
+            return false;
+        const bool aWrite = a.type == static_cast<int16_t>(FileLockType::Write);
+        const bool bWrite = b.type == static_cast<int16_t>(FileLockType::Write);
+        return aWrite || bWrite;
+    }
+
+    /// @brief Find the first existing lock conflicting with a candidate.
+    /// @param cand Candidate lock (pid and type set).
+    /// @param outConflict Output conflicting lock record.
+    /// @return True when a conflict exists and outConflict was filled.
+    bool findConflict(const FileLock& cand, FileLock& outConflict) const noexcept
+    {
+        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
+            const FileLock& l = m_locks[i];
+            if (!l.used)
+                continue;
+            if (locksConflict(cand, l)) {
+                outConflict = l;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// @brief Allocate a free lock slot.
+    /// @return Pointer to a zeroed slot, or nullptr when the table is full.
+    FileLock* allocSlot() noexcept
+    {
+        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
+            if (!m_locks[i].used) {
+                m_locks[i] = FileLock { };
+                return &m_locks[i];
+            }
+        }
+        return nullptr;
+    }
+
+    /// @brief Handle `F_SETLK` or `F_SETLKW` for one process on one byte range.
+    /// @param dev Device identifier of the file.
+    /// @param ino Inode number of the file.
+    /// @param pid Owning process identifier.
+    /// @param type Requested lock type (`F_RDLCK`, `F_WRLCK`, or `F_UNLCK`).
+    /// @param start Absolute start offset.
+    /// @param len Byte count, or zero for through end of file.
+    /// @param blocking True for `F_SETLKW` semantics (self-cycle gives `EDEADLK`).
+    /// @param outConflict Output conflicting lock when the call fails.
+    /// @return Zero on success, `kErrAgain` on conflict, `kErrDeadlk` on self-cycle, or `kErrInvalidArg`/`kErrNoMem`.
+    int64_t setLock(uint64_t dev, uint64_t ino, int32_t pid, int16_t type, int64_t start,
+        int64_t len, bool blocking, FileLock& outConflict) noexcept
+    {
+        if (start < 0LL || len < 0LL)
+            return victorios::abi::kErrInvalidArg;
+        if (type == static_cast<int16_t>(FileLockType::Unlock))
+            return unlock(dev, ino, pid, start, len);
+
+        FileLock cand { };
+        cand.dev = dev;
+        cand.ino = ino;
+        cand.pid = pid;
+        cand.type = type;
+        cand.start = start;
+        cand.len = len;
+
+        FileLock conflict { };
+        if (findConflict(cand, conflict)) {
+            outConflict = conflict;
+            if (blocking && conflict.pid == pid)
+                return victorios::abi::kErrDeadlk;
+            return victorios::abi::kErrAgain;
+        }
+
+        // Merge with or replace this process's own overlapping locks first.
+        (void)unlock(dev, ino, pid, start, len);
+        FileLock* slot = allocSlot();
+        if (slot == nullptr)
+            return victorios::abi::kErrNoMem;
+        *slot = cand;
+        slot->used = true;
+        return 0LL;
+    }
+
+    /// @brief Handle `F_GETLK`: report the first conflicting lock or `F_UNLCK`.
+    /// @param dev Device identifier of the file.
+    /// @param ino Inode number of the file.
+    /// @param pid Querying process identifier.
+    /// @param type Prospective lock type.
+    /// @param start Absolute start offset.
+    /// @param len Byte count, or zero for through end of file.
+    /// @param out Output lock record; `type` becomes `F_UNLCK` when no conflict.
+    /// @return Zero on success, or `kErrInvalidArg`.
+    int64_t getLock(uint64_t dev, uint64_t ino, int32_t pid, int16_t type, int64_t start,
+        int64_t len, FileLock& out) const noexcept
+    {
+        if (start < 0LL || len < 0LL)
+            return victorios::abi::kErrInvalidArg;
+        FileLock cand { };
+        cand.dev = dev;
+        cand.ino = ino;
+        cand.pid = pid;
+        cand.type = type;
+        cand.start = start;
+        cand.len = len;
+        FileLock conflict { };
+        if (findConflict(cand, conflict)) {
+            out = conflict;
+        } else {
+            out = FileLock { };
+            out.type = static_cast<int16_t>(FileLockType::Unlock);
+        }
+        return 0LL;
+    }
+
+    /// @brief Remove the overlap of [start, start+len) from every lock of one process.
+    /// @param dev Device identifier of the file.
+    /// @param ino Inode number of the file.
+    /// @param pid Owning process identifier.
+    /// @param start Absolute start offset of the unlock range.
+    /// @param len Byte count, or zero for through end of file.
+    /// @return Zero on success, or `kErrInvalidArg`.
+    int64_t unlock(uint64_t dev, uint64_t ino, int32_t pid, int64_t start, int64_t len) noexcept
+    {
+        if (start < 0LL || len < 0LL)
+            return victorios::abi::kErrInvalidArg;
+        const int64_t uEnd = rangeEnd(start, len);
+        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
+            FileLock& l = m_locks[i];
+            if (!l.used || l.dev != dev || l.ino != ino || l.pid != pid)
+                continue;
+            if (!rangesOverlap(l.start, l.len, start, len))
+                continue;
+            const int64_t origStart = l.start;
+            const int64_t origLen = l.len;
+            const int16_t origType = l.type;
+            const int64_t lEnd = rangeEnd(origStart, origLen);
+            const bool keepLeft = origStart < start;
+            const bool keepRight = (uEnd != kRangeInf) && (lEnd > uEnd);
+            const int64_t leftLen = keepLeft ? (start - origStart) : 0LL;
+            const int64_t rightLen = (lEnd == kRangeInf) ? 0LL : (lEnd - uEnd);
+            if (!keepRight) {
+                l.used = false;
+                l = FileLock { };
+            } else {
+                l.start = uEnd;
+                l.len = rightLen;
+            }
+            if (keepLeft) {
+                FileLock* left = allocSlot();
+                if (left != nullptr) {
+                    *left = l;
+                    left->used = true;
+                    left->dev = dev;
+                    left->ino = ino;
+                    left->pid = pid;
+                    left->type = origType;
+                    left->start = origStart;
+                    left->len = leftLen;
+                }
+            }
+        }
+        return 0LL;
+    }
+
+    /// @brief Release every lock held by one process on one file (close semantics).
+    /// @param dev Device identifier of the file.
+    /// @param ino Inode number of the file.
+    /// @param pid Owning process identifier.
+    void releaseFile(uint64_t dev, uint64_t ino, int32_t pid) noexcept
+    {
+        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
+            FileLock& l = m_locks[i];
+            if (l.used && l.dev == dev && l.ino == ino && l.pid == pid) {
+                l.used = false;
+                l = FileLock { };
+            }
+        }
+    }
+
+    /// @brief Release every lock held by one process (process exit semantics).
+    /// @param pid Terminating process identifier.
+    void releaseProcess(int32_t pid) noexcept
+    {
+        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
+            FileLock& l = m_locks[i];
+            if (l.used && l.pid == pid) {
+                l.used = false;
+                l = FileLock { };
+            }
+        }
+    }
+
+    /// @brief Count active locks in the table (test and diagnostics helper).
+    /// @return Number of used lock slots.
+    size_t activeCount() const noexcept
+    {
+        size_t n = 0U;
+        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
+            if (m_locks[i].used)
+                ++n;
+        }
+        return n;
+    }
+
+private:
+    /// @brief Sentinel exclusive end for open-ended (through end of file) ranges.
+    static constexpr int64_t kRangeInf = 0x7FFFFFFFFFFFFF00LL;
+
+    /// @brief Fixed pool of advisory lock records.
+    FileLock m_locks[kMaxFileLocks] { };
+};
+
+} // namespace victorios::sys

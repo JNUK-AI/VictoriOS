@@ -1,0 +1,72 @@
+.Dd December 19, 2026
+.Dt GETTEXT 1
+.Os VictoriOS
+.Sh NAME
+.Nm gettext
+.Nd retrieve a text string from a message catalog
+.Sh SYNOPSIS
+.Nm
+.Op Fl d Ar domain
+.Op Fl e
+.Op Fl n
+.Op Fl s
+.Op Ar textdomain
+.Ar msgid
+.Sh DESCRIPTION
+The
+.Nm
+utility retrieves the translation of
+.Ar msgid
+for the active locale and writes it to standard output.
+In the
+.Cm C
+and
+.Cm POSIX
+locales,
+.Nm
+writes
+.Ar msgid
+unchanged.
+.Bl -tag -width indent
+.It Fl d Ar domain
+Select the message domain.
+.It Fl e
+Expand backslash escape sequences
+.Pq Sq \en , Sq \et , Sq \er , Sq \e\e .
+.It Fl n
+Suppress the trailing newline in
+.Fl s
+mode.
+.It Fl s
+Operate in echo-like shell mode across multiple operands.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LANG , Ev LC_ALL , Ev LC_MESSAGES
+Select the active locale.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+gettext "hello"
+gettext -s -n "ready"
+.Ed
+.Sh SEE ALSO
+.Xr ngettext 1 ,
+.Xr gencat 1 ,
+.Xr locale 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic gettext .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

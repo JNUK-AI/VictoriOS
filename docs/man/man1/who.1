@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt WHO 1
+.Os VictoriOS
+.Sh NAME
+.Nm who
+.Nd display who is on the system
+.Sh SYNOPSIS
+.Nm
+.Op Fl mqu
+.Sh DESCRIPTION
+Display active logged-in user session records for the system console.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl m
+Report current terminal session.
+.It Fl q
+Quick summary format.
+.It Fl u
+Include idle time information.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+who
+.Ed
+.Sh SEE ALSO
+.Xr id 1 ,
+.Xr logname 1 ,
+.Xr ps 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic who .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

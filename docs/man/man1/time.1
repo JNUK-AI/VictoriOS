@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt TIME 1
+.Os VictoriOS
+.Sh NAME
+.Nm time
+.Nd time a simple command
+.Sh SYNOPSIS
+.Nm
+.Op Fl p
+.Ar utility
+.Op Ar argument ...
+.Sh DESCRIPTION
+Execute
+.Ar utility
+and report elapsed real, user, and system CPU times to standard error.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl p
+Write timing summary in portable POSIX format.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev PATH
+Used to locate the requested utility.
+.El
+.Sh EXIT STATUS
+Exit status is 126 if not executable, 127 if not found, or the utility exit status.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+time -p sleep 0
+.Ed
+.Sh SEE ALSO
+.Xr date 1 ,
+.Xr sleep 1 ,
+.Xr env 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic time .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

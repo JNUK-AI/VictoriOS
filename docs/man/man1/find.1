@@ -1,0 +1,55 @@
+.Dd December 20, 2026
+.Dt FIND 1
+.Os VictoriOS
+.Sh NAME
+.Nm find
+.Nd find files
+.Sh SYNOPSIS
+.Nm
+.Op Ar path ...
+.Op Ar expression
+.Sh DESCRIPTION
+Walk directory hierarchies and evaluate predicate expressions on each discovered entry.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl name Ar pattern
+Match base filename against shell glob pattern.
+.It Fl type Ar c
+Match entry type (f, d, or l).
+.It Fl maxdepth Ar n
+Limit directory traversal depth.
+.It Fl print
+Write matching pathnames separated by newlines.
+.It Fl print0
+Write matching pathnames separated by null bytes.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+find /tmp -name '*.txt'
+.Ed
+.Sh SEE ALSO
+.Xr xargs 1 ,
+.Xr ls 1 ,
+.Xr grep 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic find .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

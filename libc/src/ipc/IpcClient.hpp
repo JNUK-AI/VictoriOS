@@ -1,0 +1,114 @@
+#pragma once
+
+#include "victorios/elf/TlsOps.hpp"
+#include "victorios/libc/Runtime.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief Internal runtime helpers backing the public C and POSIX interfaces.
+namespace victorios::libc::detail {
+
+/// @brief Concrete `x86_64` system-call transport using `syscall` instructions.
+class X8664SyscallTransport {
+public:
+    /// @brief Execute a three-argument `x86_64` `syscall` instruction.
+    /// @param num Kernel system call number.
+    /// @param a0 First argument passed in `RDI`.
+    /// @param a1 Second argument passed in `RSI`.
+    /// @param a2 Third argument passed in `RDX`.
+    /// @return Signed 64-bit return value from `RAX`.
+    int64_t syscall3(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2) noexcept;
+
+    /// @brief Execute a four-argument `x86_64` `syscall` instruction.
+    /// @param num Kernel system call number.
+    /// @param a0 First argument passed in `RDI`.
+    /// @param a1 Second argument passed in `RSI`.
+    /// @param a2 Third argument passed in `RDX`.
+    /// @param a3 Fourth argument passed in `R10`.
+    /// @return Signed 64-bit return value from `RAX`.
+    int64_t syscall4(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) noexcept;
+
+    /// @brief Return the fixed Ring-3 `SharedIpcBuffer` page pointer.
+    /// @return Pointer mapped at `kClientPosixBufAddr`.
+    victorios::ipc::SharedIpcBuffer* sharedBuffer() noexcept;
+};
+
+/// @brief Reentrant spin-yield guard serializing access to `SharedIpcBuffer`.
+class IpcLockGuard {
+public:
+    /// @brief Acquire the client `SharedIpcBuffer` lock for the calling thread.
+    IpcLockGuard() noexcept;
+
+    /// @brief Release one recursion level of the client `SharedIpcBuffer` lock.
+    ~IpcLockGuard() noexcept;
+
+    /// @brief Deleted copy constructor preventing lock duplication.
+    IpcLockGuard(const IpcLockGuard&) = delete;
+
+    /// @brief Deleted copy assignment preventing lock duplication.
+    IpcLockGuard& operator=(const IpcLockGuard&) = delete;
+};
+
+/// @brief Reset the client `SharedIpcBuffer` lock after `fork` in the child process.
+void resetIpcLock() noexcept;
+
+/// @brief Record a raw `VmMap` region in the process mapping registry for `mlock` checks.
+/// @param addr Base virtual address of the mapping.
+/// @param len Byte length of the mapping.
+void noteLibcMapping(uint64_t addr, uint64_t len) noexcept;
+
+/// @brief Reset the heap allocator lock after `fork` in the child process.
+void resetHeapLock() noexcept;
+
+/// @brief Run registered `pthread_atfork` prepare callbacks before `fork`.
+void runAtForkPrepare() noexcept;
+
+/// @brief Run registered `pthread_atfork` parent callbacks after `fork`.
+void runAtForkParent() noexcept;
+
+/// @brief Run registered `pthread_atfork` child callbacks and reset thread count after `fork`.
+void runAtForkChild() noexcept;
+
+/// @brief Return the process-wide `X8664SyscallTransport` singleton.
+/// @return Reference to the global transport instance.
+X8664SyscallTransport& syscallTransport() noexcept;
+
+/// @brief Return the process-wide `IpcClient` singleton.
+/// @return Reference to the global `IpcClient` instance.
+victorios::libc::IpcClient<X8664SyscallTransport>& ipcClient() noexcept;
+
+/// @brief Return the primary thread `ThreadControlBlock` singleton.
+/// @return Reference to the main thread control block.
+victorios::libc::ThreadControlBlock& mainTcb() noexcept;
+
+/// @brief Return the process-wide `AtExitRegistry` singleton.
+/// @return Reference to the exit handler registry.
+victorios::libc::AtExitRegistry& atExitRegistry() noexcept;
+
+/// @brief Record the static `PT_TLS` segment for a non-dynamic executable.
+/// @param info Parsed `PT_TLS` segment info.
+/// @param loadBias Runtime load bias of the executable.
+void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t loadBias) noexcept;
+
+/// @brief Allocate and initialize a `ThreadControlBlock` with static `TLS` storage.
+/// @param mods Array of `PT_TLS` segment descriptors.
+/// @param offsets Variant 2 positive offsets below `TP` for each module.
+/// @param loadBiases Runtime load biases for each module.
+/// @param count Number of module entries.
+/// @param totalSize Total static `TLS` block size below `TP`.
+/// @param maxAlign Maximum alignment across all static modules.
+/// @return Initialized `ThreadControlBlock` pointer, or `nullptr` on failure.
+victorios::libc::ThreadControlBlock* allocateTlsTcbBlock(const victorios::elf::TlsSegmentInfo* mods,
+    const uint64_t* offsets, const uint64_t* loadBiases, size_t count, uint64_t totalSize,
+    uint64_t maxAlign) noexcept;
+
+/// @brief Allocate a `ThreadControlBlock` and static `TLS` block for a new thread.
+/// @return Initialized `ThreadControlBlock` pointer, or `nullptr` on failure.
+victorios::libc::ThreadControlBlock* allocateThreadTcb() noexcept;
+
+/// @brief Release a `ThreadControlBlock`, its `DTV` entries, and its static `TLS` block.
+/// @param tcb Target thread control block pointer.
+void freeThreadTcb(victorios::libc::ThreadControlBlock* tcb) noexcept;
+
+} // namespace victorios::libc::detail

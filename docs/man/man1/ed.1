@@ -1,0 +1,50 @@
+.Dd December 20, 2026
+.Dt ED 1
+.Os VictoriOS
+.Sh NAME
+.Nm ed
+.Nd edit text line by line
+.Sh SYNOPSIS
+.Nm
+.Op Fl s
+.Op Fl p Ar prompt
+.Op Ar file
+.Sh DESCRIPTION
+Provide an interactive line-oriented text editor supporting line addresses and editing commands.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl s
+Suppress byte count output and diagnostics.
+.It Fl p Ar prompt
+Set the interactive command prompt string.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+printf '1p\nq\n' | ed -s file.txt
+.Ed
+.Sh SEE ALSO
+.Xr sed 1 ,
+.Xr grep 1 ,
+.Xr diff 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic ed .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

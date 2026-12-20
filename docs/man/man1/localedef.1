@@ -1,0 +1,55 @@
+.Dd December 19, 2026
+.Dt LOCALEDEF 1
+.Os VictoriOS
+.Sh NAME
+.Nm localedef
+.Nd define locale environment
+.Sh SYNOPSIS
+.Nm
+.Op Fl c
+.Op Fl f Ar charmap
+.Op Fl i Ar inputfile
+.Op Fl u Ar codeset
+.Ar name
+.Sh DESCRIPTION
+The
+.Nm
+utility reads a locale source definition and charmap specification,
+parses standard category sections, and writes a compiled locale metadata file
+to
+.Ar name .
+.Bl -tag -width indent
+.It Fl c
+Create permanent output even if warning messages are issued.
+.It Fl f Ar charmap
+Specify the charmap file name.
+.It Fl i Ar inputfile
+Read the locale definition from
+.Ar inputfile
+instead of standard input.
+.It Fl u Ar codeset
+Specify the target codeset name.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+localedef -f UTF-8 -i src.loc /tmp/my.loc
+.Ed
+.Sh SEE ALSO
+.Xr locale 1 ,
+.Xr iconv 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic localedef .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

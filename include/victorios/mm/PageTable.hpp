@@ -1,0 +1,528 @@
+#pragma once
+
+#include "victorios/types/Freestanding.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace victorios::mm {
+
+/// @brief Virtual base address of the Higher-Half Direct Map (HHDM) covering physical memory.
+inline constexpr uint64_t kHhdmBase = 0xFFFF800000000000ULL;
+
+/// @brief Virtual base address of the dynamic microkernel heap region.
+inline constexpr uint64_t kKernelHeapBase = 0xFFFF900000000000ULL;
+
+/// @brief Virtual base address for remapping uncached Memory-Mapped Input/Output (MMIO) devices.
+inline constexpr uint64_t kMmioRemapBase = 0xFFFFA00000000000ULL;
+
+/// @brief Higher-half link base address of the microkernel image.
+inline constexpr uint64_t kKernelVirtualBase = 0xFFFFFFFF80000000ULL;
+
+/// @brief Standard x86_64 4 KiB page size in bytes.
+inline constexpr uint64_t kPageSize4K = 4096ULL;
+
+/// @brief Large x86_64 2 MiB page size in bytes.
+inline constexpr uint64_t kPageSize2M = 0x200000ULL;
+
+/// @brief Number of 64-bit entries inside one x86_64 paging table level.
+inline constexpr size_t kTableEntryCount = 512U;
+
+/// @brief Page table entry Present bit (bit 0).
+inline constexpr uint64_t kFlagPresent = 1ULL << 0U;
+
+/// @brief Page table entry Read/Write bit (bit 1).
+inline constexpr uint64_t kFlagWritable = 1ULL << 1U;
+
+/// @brief Page table entry User-Supervisor bit (bit 2).
+inline constexpr uint64_t kFlagUser = 1ULL << 2U;
+
+/// @brief Page table entry Page Write-Through (PWT) bit (bit 3).
+inline constexpr uint64_t kFlagWriteThrough = 1ULL << 3U;
+
+/// @brief Page table entry Page Cache Disable (PCD) bit (bit 4).
+inline constexpr uint64_t kFlagCacheDisable = 1ULL << 4U;
+
+/// @brief Page Directory entry Page Size (PS) bit for 2 MiB pages (bit 7).
+inline constexpr uint64_t kFlagHugePage = 1ULL << 7U;
+
+/// @brief Software-available Page Table Entry bit marking shared Copy-on-Write (`CoW`) pages (bit 9).
+inline constexpr uint64_t kFlagCow = 1ULL << 9U;
+
+/// @brief Software-available Page Table Entry bit tagging `MAP_SHARED` pages (bit 10) that stay shared across `fork()`.
+inline constexpr uint64_t kFlagShared = 1ULL << 10U;
+
+/// @brief Page table entry No-Execute (NX) bit (bit 63).
+inline constexpr uint64_t kFlagNoExecute = 1ULL << 63U;
+
+/// @brief Bitmask that extracts the 4 KiB-aligned physical address from a page table entry.
+inline constexpr uint64_t kPageAddressMask = 0x000FFFFFFFFFF000ULL;
+
+/// @brief Concept that provides zeroed physical frames, frame freeing, and virtual translation for PageTableMapper.
+template <typename T>
+concept PageFrameBackend = requires(T& backend, uint64_t phys) {
+    { backend.allocateZeroedFrame() } -> victorios::types::SameAs<uint64_t>;
+    { backend.freeFrame(phys) } -> victorios::types::SameAs<bool>;
+    { backend.physToVirt(phys) } -> victorios::types::SameAs<void*>;
+};
+
+/// @brief Refined page-frame backend concept adding physical reference counting for Copy-on-Write (`CoW`).
+template <typename T>
+concept CowPageFrameBackend = PageFrameBackend<T> && requires(T& backend, uint64_t phys) {
+    { backend.retainFrame(phys) } -> victorios::types::SameAs<bool>;
+    { backend.frameRefCount(phys) } -> victorios::types::SameAs<uint16_t>;
+};
+
+/// @brief Concept-parameterized 4-level x86_64 page table walker and mapper.
+/// @tparam Backend Frame allocator and physical-to-virtual translator satisfying PageFrameBackend.
+template <PageFrameBackend Backend>
+class PageTableMapper {
+public:
+    /// @brief Construct a PageTableMapper bound to a frame backend reference.
+    /// @param backend Backend instance that supplies zeroed page-table frames.
+    explicit constexpr PageTableMapper(Backend& backend) noexcept
+        : m_backend(backend)
+    {
+    }
+
+    /// @brief Map a 4 KiB virtual page to a physical frame with explicit permission flags.
+    /// @param pml4Phys Physical address of the root Page Map Level 4 (PML4) table.
+    /// @param virt 4 KiB-aligned virtual byte address.
+    /// @param phys 4 KiB-aligned physical byte address.
+    /// @param flags Leaf page flags including kFlagPresent and optional kFlagWritable or kFlagNoExecute.
+    /// @return True on success, or false on unaligned addresses or frame exhaustion.
+    bool mapPage4K(uint64_t pml4Phys, uint64_t virt, uint64_t phys, uint64_t flags) noexcept
+    {
+        if (pml4Phys == 0ULL || (virt & (kPageSize4K - 1ULL)) != 0ULL
+            || (phys & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+
+        uint64_t* pdpt = ensureChildTable(pml4Phys, pml4Index(virt), flags);
+        if (pdpt == nullptr)
+            return false;
+
+        const uint64_t pdptPhys = tableEntryPhys(pml4Phys, pml4Index(virt));
+        uint64_t* pd = ensureChildTable(pdptPhys, pdptIndex(virt), flags);
+        if (pd == nullptr)
+            return false;
+
+        const uint64_t pdPhys = tableEntryPhys(pdptPhys, pdptIndex(virt));
+        uint64_t* pt = ensureChildTable(pdPhys, pdIndex(virt), flags);
+        if (pt == nullptr)
+            return false;
+
+        pt[ptIndex(virt)] = (phys & kPageAddressMask) | (flags | kFlagPresent);
+        return true;
+    }
+
+    /// @brief Map a 2 MiB huge page at the Page Directory (PD) level.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param virt 2 MiB-aligned virtual byte address.
+    /// @param phys 2 MiB-aligned physical byte address.
+    /// @param flags Leaf page flags combined with kFlagPresent and kFlagHugePage.
+    /// @return True on success, or false on unaligned addresses or frame exhaustion.
+    bool mapPage2M(uint64_t pml4Phys, uint64_t virt, uint64_t phys, uint64_t flags) noexcept
+    {
+        if (pml4Phys == 0ULL || (virt & (kPageSize2M - 1ULL)) != 0ULL
+            || (phys & (kPageSize2M - 1ULL)) != 0ULL)
+            return false;
+
+        uint64_t* pdpt = ensureChildTable(pml4Phys, pml4Index(virt), flags);
+        if (pdpt == nullptr)
+            return false;
+
+        const uint64_t pdptPhys = tableEntryPhys(pml4Phys, pml4Index(virt));
+        uint64_t* pd = ensureChildTable(pdptPhys, pdptIndex(virt), flags);
+        if (pd == nullptr)
+            return false;
+
+        pd[pdIndex(virt)] = (phys & kPageAddressMask) | (flags | kFlagPresent | kFlagHugePage);
+        return true;
+    }
+
+    /// @brief Unmap a previously mapped 4 KiB virtual page and return its physical frame address.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param virt 4 KiB-aligned virtual byte address to unmap.
+    /// @param outPhys Output variable receiving the unmapped 4 KiB physical frame address.
+    /// @return True when the leaf entry existed and was cleared, or false otherwise.
+    bool unmapPage4KAndGetPhys(uint64_t pml4Phys, uint64_t virt, uint64_t& outPhys) noexcept
+    {
+        outPhys = 0ULL;
+        if (pml4Phys == 0ULL || (virt & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+
+        const uint64_t* pml4 = tablePtr(pml4Phys);
+        const uint64_t pml4e = pml4[pml4Index(virt)];
+        if ((pml4e & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pdpt = tablePtr(pml4e & kPageAddressMask);
+        const uint64_t pdpte = pdpt[pdptIndex(virt)];
+        if ((pdpte & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pd = tablePtr(pdpte & kPageAddressMask);
+        const uint64_t pde = pd[pdIndex(virt)];
+        if ((pde & kFlagPresent) == 0ULL || (pde & kFlagHugePage) != 0ULL)
+            return false;
+
+        uint64_t* pt = tablePtr(pde & kPageAddressMask);
+        const size_t idx = ptIndex(virt);
+        if ((pt[idx] & kFlagPresent) == 0ULL)
+            return false;
+
+        outPhys = pt[idx] & kPageAddressMask;
+        pt[idx] = 0ULL;
+        return true;
+    }
+
+    /// @brief Unmap a previously mapped 4 KiB virtual page.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param virt 4 KiB-aligned virtual byte address to unmap.
+    /// @return True when the leaf entry existed and was cleared, or false otherwise.
+    bool unmapPage4K(uint64_t pml4Phys, uint64_t virt) noexcept
+    {
+        uint64_t unusedPhys = 0ULL;
+        return unmapPage4KAndGetPhys(pml4Phys, virt, unusedPhys);
+    }
+
+    /// @brief Update the physical frame and permission flags of an existing present 4 KiB leaf entry.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param virt 4 KiB-aligned virtual byte address with an active leaf entry.
+    /// @param phys New 4 KiB-aligned physical byte address.
+    /// @param flags Updated leaf flags combined with kFlagPresent.
+    /// @return True when an existing 4 KiB leaf entry was updated cleanly.
+    bool updateLeaf4K(uint64_t pml4Phys, uint64_t virt, uint64_t phys, uint64_t flags) noexcept
+    {
+        if (pml4Phys == 0ULL || (virt & (kPageSize4K - 1ULL)) != 0ULL
+            || (phys & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+
+        const uint64_t* pml4 = tablePtr(pml4Phys);
+        const uint64_t pml4e = pml4[pml4Index(virt)];
+        if ((pml4e & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pdpt = tablePtr(pml4e & kPageAddressMask);
+        const uint64_t pdpte = pdpt[pdptIndex(virt)];
+        if ((pdpte & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pd = tablePtr(pdpte & kPageAddressMask);
+        const uint64_t pde = pd[pdIndex(virt)];
+        if ((pde & kFlagPresent) == 0ULL || (pde & kFlagHugePage) != 0ULL)
+            return false;
+
+        uint64_t* pt = tablePtr(pde & kPageAddressMask);
+        const size_t idx = ptIndex(virt);
+        if ((pt[idx] & kFlagPresent) == 0ULL)
+            return false;
+
+        pt[idx] = (phys & kPageAddressMask) | (flags | kFlagPresent);
+        return true;
+    }
+
+    /// @brief Overwrite an existing leaf 4 KiB entry with exact flags where the caller controls presence.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param virt 4 KiB-aligned virtual byte address with an existing leaf entry.
+    /// @param phys 4 KiB-aligned physical byte address to keep.
+    /// @param flags Exact leaf flags; kFlagPresent is written only when set by the caller.
+    /// @return True when an existing 4 KiB leaf entry was updated cleanly.
+    bool updateLeaf4KFlags(uint64_t pml4Phys, uint64_t virt, uint64_t phys, uint64_t flags) noexcept
+    {
+        if (pml4Phys == 0ULL || (virt & (kPageSize4K - 1ULL)) != 0ULL
+            || (phys & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+
+        const uint64_t* pml4 = tablePtr(pml4Phys);
+        const uint64_t pml4e = pml4[pml4Index(virt)];
+        if ((pml4e & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pdpt = tablePtr(pml4e & kPageAddressMask);
+        const uint64_t pdpte = pdpt[pdptIndex(virt)];
+        if ((pdpte & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pd = tablePtr(pdpte & kPageAddressMask);
+        const uint64_t pde = pd[pdIndex(virt)];
+        if ((pde & kFlagPresent) == 0ULL || (pde & kFlagHugePage) != 0ULL)
+            return false;
+
+        uint64_t* pt = tablePtr(pde & kPageAddressMask);
+        const size_t idx = ptIndex(virt);
+        if ((pt[idx] & kPageAddressMask) == 0ULL)
+            return false;
+
+        pt[idx] = (phys & kPageAddressMask) | flags;
+        return true;
+    }
+
+    /// @brief Read a leaf 4 KiB entry even when the present bit is clear.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param virt 4 KiB-aligned virtual byte address.
+    /// @param outPhys Output physical byte address of the leaf entry.
+    /// @param outFlags Output leaf entry flags including the present bit state.
+    /// @return True when the leaf entry exists (present or not), or false when unmapped.
+    bool peekLeaf4K(uint64_t pml4Phys, uint64_t virt, uint64_t& outPhys, uint64_t& outFlags) const noexcept
+    {
+        if (pml4Phys == 0ULL || (virt & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+
+        const uint64_t* pml4 = tablePtr(pml4Phys);
+        const uint64_t pml4e = pml4[pml4Index(virt)];
+        if ((pml4e & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pdpt = tablePtr(pml4e & kPageAddressMask);
+        const uint64_t pdpte = pdpt[pdptIndex(virt)];
+        if ((pdpte & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pd = tablePtr(pdpte & kPageAddressMask);
+        const uint64_t pde = pd[pdIndex(virt)];
+        if ((pde & kFlagPresent) == 0ULL || (pde & kFlagHugePage) != 0ULL)
+            return false;
+
+        const uint64_t* pt = tablePtr(pde & kPageAddressMask);
+        const uint64_t pte = pt[ptIndex(virt)];
+        if ((pte & kPageAddressMask) == 0ULL)
+            return false;
+
+        outPhys = pte & kPageAddressMask;
+        outFlags = pte & ~kPageAddressMask;
+        return true;
+    }
+
+    /// @brief Translate a virtual address to its mapped physical address and permission flags.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param virt Virtual address to translate.
+    /// @param outPhys Output physical byte address including page offset.
+    /// @param outFlags Output leaf entry permission flags.
+    /// @return True when a present 4 KiB or 2 MiB mapping covers virt.
+    bool translate(uint64_t pml4Phys, uint64_t virt, uint64_t& outPhys, uint64_t& outFlags) const noexcept
+    {
+        if (pml4Phys == 0ULL)
+            return false;
+
+        const uint64_t* pml4 = tablePtr(pml4Phys);
+        const uint64_t pml4e = pml4[pml4Index(virt)];
+        if ((pml4e & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pdpt = tablePtr(pml4e & kPageAddressMask);
+        const uint64_t pdpte = pdpt[pdptIndex(virt)];
+        if ((pdpte & kFlagPresent) == 0ULL)
+            return false;
+
+        const uint64_t* pd = tablePtr(pdpte & kPageAddressMask);
+        const uint64_t pde = pd[pdIndex(virt)];
+        if ((pde & kFlagPresent) == 0ULL)
+            return false;
+
+        if ((pde & kFlagHugePage) != 0ULL) {
+            outPhys = (pde & kPageAddressMask) | (virt & (kPageSize2M - 1ULL));
+            outFlags = pde & ~kPageAddressMask;
+            return true;
+        }
+
+        const uint64_t* pt = tablePtr(pde & kPageAddressMask);
+        const uint64_t pte = pt[ptIndex(virt)];
+        if ((pte & kFlagPresent) == 0ULL)
+            return false;
+
+        outPhys = (pte & kPageAddressMask) | (virt & (kPageSize4K - 1ULL));
+        outFlags = pte & ~kPageAddressMask;
+        return true;
+    }
+
+    /// @brief Clear a single top-level PML4 entry to drop temporary boot mappings.
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param index Zero-based PML4 slot index less than 512.
+    void clearRootEntry(uint64_t pml4Phys, size_t index) noexcept
+    {
+        if (pml4Phys != 0ULL && index < kTableEntryCount)
+            tablePtr(pml4Phys)[index] = 0ULL;
+    }
+
+    /// @brief Invoke callback(virt, phys, flags) for every present 4 KiB leaf in [0, maxPml4Index).
+    /// @tparam Callback Functor accepting (uint64_t virt, uint64_t phys, uint64_t flags).
+    /// @param pml4Phys Physical address of the root PML4 table.
+    /// @param maxPml4Index Exclusive upper PML4 slot index bound.
+    /// @param callback Invoked once per mapped 4 KiB leaf page.
+    template <typename Callback>
+    void forEachLeaf4K(uint64_t pml4Phys, size_t maxPml4Index, Callback&& callback) const noexcept
+    {
+        if (pml4Phys == 0ULL)
+            return;
+        const size_t rootLimit = maxPml4Index < kTableEntryCount ? maxPml4Index : kTableEntryCount;
+        const uint64_t* pml4 = tablePtr(pml4Phys);
+        if (pml4 == nullptr)
+            return;
+
+        for (size_t i4 = 0U; i4 < rootLimit; ++i4) {
+            if ((pml4[i4] & kFlagPresent) == 0ULL)
+                continue;
+            const uint64_t* pdpt = tablePtr(pml4[i4] & kPageAddressMask);
+            if (pdpt == nullptr)
+                continue;
+            for (size_t i3 = 0U; i3 < kTableEntryCount; ++i3) {
+                if ((pdpt[i3] & kFlagPresent) == 0ULL || (pdpt[i3] & kFlagHugePage) != 0ULL)
+                    continue;
+                const uint64_t* pd = tablePtr(pdpt[i3] & kPageAddressMask);
+                if (pd == nullptr)
+                    continue;
+                for (size_t i2 = 0U; i2 < kTableEntryCount; ++i2) {
+                    if ((pd[i2] & kFlagPresent) == 0ULL || (pd[i2] & kFlagHugePage) != 0ULL)
+                        continue;
+                    const uint64_t* pt = tablePtr(pd[i2] & kPageAddressMask);
+                    if (pt == nullptr)
+                        continue;
+                    for (size_t i1 = 0U; i1 < kTableEntryCount; ++i1) {
+                        const uint64_t pte = pt[i1];
+                        if ((pte & kFlagPresent) == 0ULL)
+                            continue;
+                        const uint64_t virt = (static_cast<uint64_t>(i4) << 39U)
+                            | (static_cast<uint64_t>(i3) << 30U)
+                            | (static_cast<uint64_t>(i2) << 21U)
+                            | (static_cast<uint64_t>(i1) << 12U);
+                        callback(virt, pte & kPageAddressMask, pte & ~kPageAddressMask);
+                    }
+                }
+            }
+        }
+    }
+
+    /// @brief Free all leaf 4 KiB frames and page-table frames in PML4 slots `[0, maxPml4Index)` plus pml4Phys.
+    /// @param pml4Phys Physical address of the root PML4 table to destroy.
+    /// @param maxPml4Index Exclusive upper PML4 slot index bound.
+    /// @param skipVirtStart Inclusive start of a virtual range whose backing frames stay unfreed.
+    /// @param skipVirtEnd Exclusive end of a virtual range whose backing frames stay unfreed.
+    /// @return True when pml4Phys was non-zero and reclaimed cleanly.
+    bool destroyLowerHalf(uint64_t pml4Phys, size_t maxPml4Index, uint64_t skipVirtStart,
+        uint64_t skipVirtEnd) noexcept
+    {
+        if (pml4Phys == 0ULL)
+            return false;
+        const size_t rootLimit = maxPml4Index < kTableEntryCount ? maxPml4Index : kTableEntryCount;
+        uint64_t* pml4 = tablePtr(pml4Phys);
+        if (pml4 == nullptr)
+            return false;
+
+        for (size_t i4 = 0U; i4 < rootLimit; ++i4) {
+            if ((pml4[i4] & kFlagPresent) == 0ULL)
+                continue;
+            const uint64_t pdptPhys = pml4[i4] & kPageAddressMask;
+            uint64_t* pdpt = tablePtr(pdptPhys);
+            if (pdpt != nullptr) {
+                for (size_t i3 = 0U; i3 < kTableEntryCount; ++i3) {
+                    if ((pdpt[i3] & kFlagPresent) == 0ULL || (pdpt[i3] & kFlagHugePage) != 0ULL)
+                        continue;
+                    const uint64_t pdPhys = pdpt[i3] & kPageAddressMask;
+                    uint64_t* pd = tablePtr(pdPhys);
+                    if (pd != nullptr) {
+                        for (size_t i2 = 0U; i2 < kTableEntryCount; ++i2) {
+                            if ((pd[i2] & kFlagPresent) == 0ULL || (pd[i2] & kFlagHugePage) != 0ULL)
+                                continue;
+                            const uint64_t ptPhys = pd[i2] & kPageAddressMask;
+                            uint64_t* pt = tablePtr(ptPhys);
+                            if (pt != nullptr) {
+                                for (size_t i1 = 0U; i1 < kTableEntryCount; ++i1) {
+                                    const uint64_t pte = pt[i1];
+                                    if ((pte & kFlagPresent) == 0ULL)
+                                        continue;
+                                    const uint64_t virt = (static_cast<uint64_t>(i4) << 39U)
+                                        | (static_cast<uint64_t>(i3) << 30U)
+                                        | (static_cast<uint64_t>(i2) << 21U)
+                                        | (static_cast<uint64_t>(i1) << 12U);
+                                    if (virt < skipVirtStart || virt >= skipVirtEnd)
+                                        (void)m_backend.freeFrame(pte & kPageAddressMask);
+                                }
+                            }
+                            (void)m_backend.freeFrame(ptPhys);
+                        }
+                    }
+                    (void)m_backend.freeFrame(pdPhys);
+                }
+            }
+            (void)m_backend.freeFrame(pdptPhys);
+            pml4[i4] = 0ULL;
+        }
+        return m_backend.freeFrame(pml4Phys);
+    }
+
+private:
+    /// @brief Extract the 9-bit PML4 index from a virtual address.
+    /// @param virt Virtual byte address.
+    /// @return Table index in range 0 to 511.
+    static constexpr size_t pml4Index(uint64_t virt) noexcept
+    {
+        return static_cast<size_t>((virt >> 39U) & 0x1FFU);
+    }
+
+    /// @brief Extract the 9-bit Page Directory Pointer Table (PDPT) index from a virtual address.
+    /// @param virt Virtual byte address.
+    /// @return Table index in range 0 to 511.
+    static constexpr size_t pdptIndex(uint64_t virt) noexcept
+    {
+        return static_cast<size_t>((virt >> 30U) & 0x1FFU);
+    }
+
+    /// @brief Extract the 9-bit Page Directory (PD) index from a virtual address.
+    /// @param virt Virtual byte address.
+    /// @return Table index in range 0 to 511.
+    static constexpr size_t pdIndex(uint64_t virt) noexcept
+    {
+        return static_cast<size_t>((virt >> 21U) & 0x1FFU);
+    }
+
+    /// @brief Extract the 9-bit Page Table (PT) index from a virtual address.
+    /// @param virt Virtual byte address.
+    /// @return Table index in range 0 to 511.
+    static constexpr size_t ptIndex(uint64_t virt) noexcept
+    {
+        return static_cast<size_t>((virt >> 12U) & 0x1FFU);
+    }
+
+    /// @brief Convert a table physical address into an accessible pointer via Backend::physToVirt.
+    /// @param tablePhys Physical address of the page table frame.
+    /// @return Pointer to the 512-entry 64-bit table array.
+    uint64_t* tablePtr(uint64_t tablePhys) const noexcept
+    {
+        return static_cast<uint64_t*>(m_backend.physToVirt(tablePhys));
+    }
+
+    /// @brief Read the physical target address stored in a table slot.
+    /// @param tablePhys Physical address of the parent table.
+    /// @param index Slot index inside the parent table.
+    /// @return Physical address masked with kPageAddressMask.
+    uint64_t tableEntryPhys(uint64_t tablePhys, size_t index) const noexcept
+    {
+        return tablePtr(tablePhys)[index] & kPageAddressMask;
+    }
+
+    /// @brief Return an existing child table or allocate a zeroed frame for it.
+    /// @param parentPhys Physical address of the parent table.
+    /// @param index Slot index inside the parent table.
+    /// @param leafFlags Leaf flags used only to propagate kFlagUser to intermediate entries.
+    /// @return Virtual pointer to the child table, or nullptr on allocation failure.
+    uint64_t* ensureChildTable(uint64_t parentPhys, size_t index, uint64_t leafFlags) noexcept
+    {
+        uint64_t* parent = tablePtr(parentPhys);
+        if ((parent[index] & kFlagPresent) == 0ULL) {
+            const uint64_t childPhys = m_backend.allocateZeroedFrame();
+            if (childPhys == 0ULL)
+                return nullptr;
+            const uint64_t upperFlags = kFlagPresent | kFlagWritable | (leafFlags & kFlagUser);
+            parent[index] = (childPhys & kPageAddressMask) | upperFlags;
+        } else if ((leafFlags & kFlagUser) != 0ULL) {
+            parent[index] |= kFlagUser;
+        }
+        return tablePtr(parent[index] & kPageAddressMask);
+    }
+
+    /// @brief Frame allocator and physical-to-virtual translation backend.
+    Backend& m_backend;
+};
+
+} // namespace victorios::mm

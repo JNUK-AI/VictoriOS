@@ -1,0 +1,63 @@
+.Dd December 20, 2026
+.Dt DD 1
+.Os VictoriOS
+.Sh NAME
+.Nm dd
+.Nd convert and copy a file
+.Sh SYNOPSIS
+.Nm
+.Op Ar operand ...
+.Sh DESCRIPTION
+Copy an input file to an output file using explicit block sizes, offsets, and record counts.
+Supports
+.Cm b
+(512),
+.Cm k
+(1024), and
+.Cm m
+(1048576) size suffixes.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Ar if=file
+Read input from file instead of standard input.
+.It Ar of=file
+Write output to file instead of standard output.
+.It Ar bs=n
+Set input and output block size.
+.It Ar count=n
+Copy at most n input blocks.
+.It Ar skip=n
+Skip n input blocks before copying.
+.It Ar seek=n
+Skip n output blocks before writing.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+dd if=a.txt of=b.txt bs=16 count=1
+.Ed
+.Sh SEE ALSO
+.Xr cp 1 ,
+.Xr cat 1 ,
+.Xr od 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic dd .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

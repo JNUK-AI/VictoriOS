@@ -1,0 +1,56 @@
+.Dd December 20, 2026
+.Dt CP 1
+.Os VictoriOS
+.Sh NAME
+.Nm cp
+.Nd copy files
+.Sh SYNOPSIS
+.Nm
+.Op Fl fipRr
+.Ar source ...
+.Ar target
+.Sh DESCRIPTION
+Copy source files or directory hierarchies to a target file or directory.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl f
+Unlink existing destination file when open fails.
+.It Fl i
+Prompt before overwriting existing files.
+.It Fl p
+Preserve mode bits, ownership, and timestamps.
+.It Fl R
+Copy directories recursively.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+cp -p a.txt b.txt
+cp -R dir1 dir2
+.Ed
+.Sh SEE ALSO
+.Xr mv 1 ,
+.Xr rm 1 ,
+.Xr ln 1 ,
+.Xr pax 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic cp .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

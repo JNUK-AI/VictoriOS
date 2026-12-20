@@ -1,0 +1,52 @@
+.Dd December 19, 2026
+.Dt GENCAT 1
+.Os VictoriOS
+.Sh NAME
+.Nm gencat
+.Nd generate a formatted message catalog
+.Sh SYNOPSIS
+.Nm
+.Ar catfile
+.Ar msgfile ...
+.Sh DESCRIPTION
+The
+.Nm
+utility merges one or more message source files and writes a normalized
+message catalog to
+.Ar catfile
+in the format read by
+.Xr catopen 3
+and
+.Xr catgets 3 .
+.Pp
+Supported directives include
+.Cm $set ,
+.Cm $delset ,
+.Cm $quote ,
+and
+.Cm $
+comment lines.
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+gencat /tmp/app.cat /tmp/app.msg
+.Ed
+.Sh SEE ALSO
+.Xr gettext 1 ,
+.Xr ngettext 1 ,
+.Xr locale 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic gencat .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

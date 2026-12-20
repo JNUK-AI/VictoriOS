@@ -1,0 +1,89 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace victorios::smp {
+
+/// @brief Maximum supported Symmetric Multiprocessing (`SMP`) CPU count.
+inline constexpr size_t kMaxSmpCpus = 16U;
+
+/// @brief Valid bitmask covering all `kMaxSmpCpus` processor bits.
+inline constexpr uint32_t kAllSmpCpusMask = (1U << kMaxSmpCpus) - 1U;
+
+/// @brief Pure state machine tracking synchronous inter-core `TLB` shootdown requests.
+struct TlbShootdownState {
+    /// @brief True while a shootdown request awaits remote core acknowledgments.
+    bool active { false };
+    /// @brief Zero-based CPU index that started the active shootdown.
+    uint32_t initiatorCpu { 0U };
+    /// @brief Bitmask of target CPUs that have not yet acknowledged invalidation.
+    uint32_t pendingMask { 0U };
+    /// @brief Target `CR3` physical Page Map Level 4 (`PML4`) address owning invalidated mappings.
+    uint64_t cr3 { 0ULL };
+    /// @brief Page-aligned virtual start address of the invalidated range.
+    uint64_t vaStart { 0ULL };
+    /// @brief Positive count of contiguous 4 KiB pages invalidated.
+    uint64_t pageCount { 0ULL };
+
+    /// @brief Start a synchronous shootdown across online cores except `initiator`.
+    /// @param initiator Zero-based CPU index starting the shootdown.
+    /// @param onlineMask Bitmask of online CPUs participating in invalidation.
+    /// @param targetCr3 Physical `CR3` root address for the updated page tables.
+    /// @param virtualStart 4 KiB-aligned starting virtual address.
+    /// @param pages Positive count of 4 KiB pages to invalidate.
+    /// @return True when the request is armed, or false on invalid or re-entrant input.
+    constexpr bool begin(uint32_t initiator, uint32_t onlineMask, uint64_t targetCr3,
+        uint64_t virtualStart, uint64_t pages) noexcept
+    {
+        if (active || initiator >= kMaxSmpCpus || pages == 0ULL
+            || (virtualStart & 0xFFFULL) != 0ULL)
+            return false;
+
+        active = true;
+        initiatorCpu = initiator;
+        pendingMask = (onlineMask & kAllSmpCpusMask) & ~(1U << initiator);
+        cr3 = targetCr3;
+        vaStart = virtualStart;
+        pageCount = pages;
+        return true;
+    }
+
+    /// @brief Record a single target CPU acknowledgment for the active shootdown.
+    /// @param cpuId Zero-based CPU index acknowledging invalidation.
+    /// @return True when `cpuId` was pending and cleared, or false otherwise.
+    constexpr bool acknowledge(uint32_t cpuId) noexcept
+    {
+        if (!active || cpuId >= kMaxSmpCpus)
+            return false;
+        const uint32_t bit = 1U << cpuId;
+        if ((pendingMask & bit) == 0U)
+            return false;
+        pendingMask &= ~bit;
+        return true;
+    }
+
+    /// @brief Check whether every target CPU acknowledged the active shootdown.
+    /// @return True when active and `pendingMask` equals zero.
+    constexpr bool isComplete() const noexcept
+    {
+        return active && pendingMask == 0U;
+    }
+
+    /// @brief Clear shootdown state once all target CPUs acknowledge completion.
+    /// @return True when finished cleanly, or false while acknowledgments remain pending.
+    constexpr bool finish() noexcept
+    {
+        if (!isComplete())
+            return false;
+        active = false;
+        initiatorCpu = 0U;
+        pendingMask = 0U;
+        cr3 = 0ULL;
+        vaStart = 0ULL;
+        pageCount = 0ULL;
+        return true;
+    }
+};
+
+} // namespace victorios::smp

@@ -1,0 +1,64 @@
+.Dd December 19, 2026
+.Dt LP 1
+.Os VictoriOS
+.Sh NAME
+.Nm lp
+.Nd send files to the print spool
+.Sh SYNOPSIS
+.Nm
+.Op Fl c
+.Op Fl d Ar dest
+.Op Fl n Ar copies
+.Op Fl t Ar title
+.Op Ar file ...
+.Sh DESCRIPTION
+The
+.Nm
+utility queues input files or standard input into the print spool under
+.Pa /var/spool/lp
+and writes the assigned request identifier to standard output.
+.Bl -tag -width indent
+.It Fl c
+Copy files immediately to the print spool.
+.It Fl d Ar dest
+Select the destination queue name.
+.It Fl n Ar copies
+Record the requested copy count.
+.It Fl t Ar title
+Record the job banner title.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LPDEST , Ev PRINTER
+Default print destination when
+.Fl d
+is omitted.
+.El
+.Sh FILES
+.Bl -tag -width indent
+.It Pa /var/spool/lp
+Print spool directory storing job data and metadata files.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+lp -c -d main -n 2 -t report /tmp/report.txt
+.Ed
+.Sh SEE ALSO
+.Xr pr 1 ,
+.Xr logger 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic lp .
+.Sh HISTORY
+First introduced in VictoriOS for base POSIX.1-2024 compliance.

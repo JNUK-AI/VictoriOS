@@ -1,0 +1,56 @@
+.Dd December 20, 2026
+.Dt TEST 1
+.Os VictoriOS
+.Sh NAME
+.Nm test
+.Nd evaluate expression
+.Sh SYNOPSIS
+.Nm
+.Ar expression
+.Sh DESCRIPTION
+Evaluate file, string, integer, and logical conditional expressions and return result via exit status.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl e Ar path
+True if path exists.
+.It Fl f Ar path
+True if path is a regular file.
+.It Fl d Ar path
+True if path is a directory.
+.It Fl p Ar path
+True if path is a FIFO.
+.It Fl z Ar str
+True if string is empty.
+.It Fl n Ar str
+True if string is non-empty.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+Exit status is 0 when true, 1 when false, and >1 on syntax error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+test -d /tmp && echo ok
+.Ed
+.Sh SEE ALSO
+.Xr [ 1 ,
+.Xr expr 1 ,
+.Xr sh 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic test .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

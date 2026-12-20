@@ -1,0 +1,139 @@
+#include "victorios/elf/Elf64.hpp"
+#include "victorios/fs/TarArchive.hpp"
+#include "victorios/libc/PatternOps.hpp"
+#include "victorios/libc/WordexpOps.hpp"
+#include "victorios/net/NetProtocols.hpp"
+#include "victorios/xcu/MdocParser.hpp"
+#include "victorios/xcu/ShellCore.hpp"
+#include "victorios/xcu/XcuFsCore.hpp"
+#include "victorios/xcu/XcuParsers.hpp"
+#include "victorios/xcu/XcuProgCore.hpp"
+#include "victorios/xcu/XcuSearchCore.hpp"
+#include "victorios/xcu/XcuTextCore.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/// @brief Structure-aware `libFuzzer` entry point exercising core freestanding parsers.
+/// @param data Raw fuzz input bytes.
+/// @param size Number of bytes in `data`.
+/// @return Always zero.
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
+{
+    if (data == nullptr || size == 0U)
+        return 0;
+
+    const uint8_t mode = static_cast<uint8_t>(data[0] % 12U);
+    const uint8_t* payload = data + 1U;
+    const size_t len = size - 1U;
+    const victorios::types::Span<const uint8_t> span(payload, len);
+
+    char text[128] { };
+    const size_t copyLen = len < 127U ? len : 127U;
+    for (size_t i = 0U; i < copyLen; ++i)
+        text[i] = static_cast<char>(payload[i]);
+
+    switch (mode) {
+    case 0U: {
+        victorios::elf::LoadSpan outSpan { };
+        (void)victorios::elf::Elf64Parser::validate(span);
+        (void)victorios::elf::Elf64Parser::computeLoadSpan(span, outSpan);
+        break;
+    }
+    case 1U: {
+        (void)victorios::fs::TarArchive::forEachEntry(
+            span, [](const victorios::fs::TarEntryView&) noexcept { });
+        break;
+    }
+    case 2U: {
+        victorios::net::EthernetView eth { };
+        if (victorios::net::parseEthernet(span, eth)) {
+            victorios::net::ArpPacket arp { };
+            (void)victorios::net::parseArp(eth.payload, arp);
+            victorios::net::Ipv4View ip { };
+            if (victorios::net::parseIpv4(eth.payload, ip)) {
+                victorios::net::UdpView udp { };
+                victorios::net::TcpView tcp { };
+                (void)victorios::net::parseUdp(ip.srcIp, ip.dstIp, ip.payload, udp);
+                (void)victorios::net::parseTcp(ip.srcIp, ip.dstIp, ip.payload, tcp);
+            }
+        }
+        break;
+    }
+    case 3U: {
+        char pat[64] { };
+        char str[64] { };
+        const size_t half = len / 2U;
+        const size_t pLen = half < 63U ? half : 63U;
+        const size_t sLen = (len - half) < 63U ? (len - half) : 63U;
+        for (size_t i = 0U; i < pLen; ++i)
+            pat[i] = static_cast<char>(payload[i]);
+        for (size_t i = 0U; i < sLen; ++i)
+            str[i] = static_cast<char>(payload[half + i]);
+        (void)victorios::libc::fnMatch(pat, str, victorios::libc::kFnmPathname);
+        break;
+    }
+    case 4U: {
+        victorios::libc::WordexpResult res { };
+        (void)victorios::libc::wordexpSplitWords(text, res);
+        break;
+    }
+    case 5U: {
+        victorios::xcu::ShellToken toks[32] { };
+        (void)victorios::xcu::lexShellLine(text, copyLen, toks, 32U);
+        char decoded[64] { };
+        (void)victorios::xcu::decodeAnsiCString(text, copyLen, decoded, sizeof(decoded));
+        int64_t val = 0;
+        (void)victorios::xcu::evalShellArith(text, val);
+        victorios::xcu::ParamSpec spec { };
+        (void)victorios::xcu::parseParamExpansion(text, copyLen, spec);
+        break;
+    }
+    case 6U: {
+        uint32_t outMode = 0U;
+        (void)victorios::xcu::parseChmodMode(text, 0644U, outMode);
+        uint64_t bytes = 0U;
+        (void)victorios::xcu::parseDdSize(text, bytes);
+        break;
+    }
+    case 7U: {
+        victorios::xcu::CutRange ranges[8] { };
+        (void)victorios::xcu::parseCutRanges(text, ranges, 8U);
+        uint8_t setBuf[64] { };
+        (void)victorios::xcu::expandTrSet(text, setBuf, sizeof(setBuf));
+        break;
+    }
+    case 8U: {
+        (void)victorios::xcu::matchSimpleRegex(text, "sample input", false);
+        victorios::xcu::SedRange sed { };
+        (void)victorios::xcu::parseSedCommandHeader(text, sed);
+        victorios::xcu::DiffHunkHeader hunk { };
+        (void)victorios::xcu::parseUnifiedHunkHeader(text, hunk);
+        int32_t line = 0;
+        (void)victorios::xcu::parseEdAddress(text, 1, 100, line);
+        break;
+    }
+    case 9U: {
+        victorios::xcu::AwkField fields[8] { };
+        (void)victorios::xcu::splitAwkFields(text, copyLen, ':', false, fields, 8U);
+        int64_t val = 0;
+        (void)victorios::xcu::evalBcIntegerExpr(text, val);
+        victorios::xcu::PrintfSpec spec { };
+        (void)victorios::xcu::parsePrintfSpec(text, spec);
+        break;
+    }
+    case 10U: {
+        int64_t val = 0;
+        (void)victorios::xcu::evalM4Expr(text, val);
+        uint64_t oct = 0U;
+        (void)victorios::xcu::parseOctalField(text, copyLen, oct);
+        break;
+    }
+    default: {
+        victorios::xcu::MdocToken toks[16] { };
+        (void)victorios::xcu::splitMdocTokens(text, copyLen, toks, 16U);
+        break;
+    }
+    }
+    return 0;
+}

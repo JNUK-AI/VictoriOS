@@ -1,0 +1,49 @@
+.Dd December 20, 2026
+.Dt HEAD 1
+.Os VictoriOS
+.Sh NAME
+.Nm head
+.Nd copy the first part of files
+.Sh SYNOPSIS
+.Nm
+.Op Fl n Ar number | Fl c Ar bytes
+.Op Ar file ...
+.Sh DESCRIPTION
+Copy the leading lines or bytes of each input file to standard output.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl n Ar number
+Copy the first number lines (default 10).
+.It Fl c Ar bytes
+Copy the first bytes octets.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+head -n 5 /etc/passwd
+.Ed
+.Sh SEE ALSO
+.Xr tail 1 ,
+.Xr cat 1 ,
+.Xr more 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic head .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

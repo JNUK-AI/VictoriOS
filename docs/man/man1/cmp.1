@@ -1,0 +1,51 @@
+.Dd December 20, 2026
+.Dt CMP 1
+.Os VictoriOS
+.Sh NAME
+.Nm cmp
+.Nd compare two files
+.Sh SYNOPSIS
+.Nm
+.Op Fl l | s
+.Ar file1
+.Ar file2
+.Sh DESCRIPTION
+Compare two files byte by byte and report the first mismatch or all mismatches.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl l
+Write byte offset and differing octal values for each mismatch.
+.It Fl s
+Suppress all output and return exit status only.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+Exit status is 0 if files are identical, 1 if they differ, and >1 on error.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+cmp a.txt b.txt
+cmp -s a.txt b.txt
+.Ed
+.Sh SEE ALSO
+.Xr diff 1 ,
+.Xr comm 1 ,
+.Xr cksum 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic cmp .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

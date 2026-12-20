@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+import pathlib
+import shutil
+import subprocess
+import sys
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: test_boot.py <build_dir>", file=sys.stderr)
+        return 2
+
+    build_dir = pathlib.Path(sys.argv[1]).resolve()
+    esp_img = build_dir / "victorios-esp.img"
+    disk_src = build_dir / "victorios-disk.img"
+    disk_img = build_dir / "test-boot-disk.img"
+    ovmf_code = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
+    ovmf_vars_src = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
+    ovmf_vars = build_dir / "OVMF_VARS.fd"
+
+    if not esp_img.exists():
+        print(f"Missing ESP disk image: {esp_img}", file=sys.stderr)
+        return 1
+    if not disk_src.exists():
+        print(f"Missing ext2 disk image: {disk_src}", file=sys.stderr)
+        return 1
+    if not ovmf_code.exists() or not ovmf_vars_src.exists():
+        print("Missing OVMF firmware files under /usr/share/edk2/ovmf", file=sys.stderr)
+        return 1
+
+    shutil.copyfile(ovmf_vars_src, ovmf_vars)
+    shutil.copyfile(disk_src, disk_img)
+
+    cmd = [
+        "qemu-system-x86_64",
+        "-machine",
+        "q35",
+        "-m",
+        "256M",
+        "-nographic",
+        "-no-reboot",
+        "-netdev",
+        "user,id=net0",
+        "-device",
+        "e1000,netdev=net0",
+        "-drive",
+        f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+        "-drive",
+        f"if=pflash,format=raw,file={ovmf_vars}",
+        "-drive",
+        f"format=raw,file={esp_img}",
+        "-drive",
+        f"if=none,id=disk0,format=raw,file={disk_img}",
+        "-device",
+        "ide-hd,drive=disk0,bus=ide.1",
+        "-device",
+        "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    ]
+
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired as exc:
+        print("QEMU boot test timed out after 30s", file=sys.stderr)
+        if exc.stdout:
+            print(exc.stdout, file=sys.stderr)
+        if exc.stderr:
+            print(exc.stderr, file=sys.stderr)
+        return 1
+
+    expected_exit = (0x10 << 1) | 1
+    if proc.returncode != expected_exit:
+        print(
+            f"Unexpected QEMU exit code: got {proc.returncode}, expected {expected_exit}",
+            file=sys.stderr,
+        )
+        print(proc.stdout, file=sys.stderr)
+        print(proc.stderr, file=sys.stderr)
+        return 1
+
+    required_lines = [
+        "[VICTORIOS] Microkernel booted",
+        "BootInfo: valid",
+        "KernelVirtBase: 0xffffffff80000000",
+        "[VICTORIOS] PMM: OK",
+        "[VICTORIOS] Heap: OK",
+        "[VICTORIOS] IDT int3: OK",
+        "[VICTORIOS] LAPIC timer: OK",
+        "[VICTORIOS] IOAPIC: OK",
+        "[VICTORIOS] Preempt: OK",
+        "[VICTORIOS] Ring-3 syscall: OK",
+        "[VICTORIOS] Ring-3 exit: OK",
+        "[VICTORIOS] M3 self-test PASS",
+        "[VICTORIOS] Init server: OK",
+        "[VICTORIOS] Ring-3 IPC: OK",
+        "[VICTORIOS] M4 self-test PASS",
+        "[VICTORIOS] CMOS RTC: OK",
+        "[VICTORIOS] PCI e1000: OK",
+        "[VICTORIOS] PCI AHCI: OK",
+        "[VICTORIOS] Blk AHCI: OK",
+        "[VICTORIOS] VFS ext2 /mnt: OK",
+        "[VICTORIOS] Net e1000: OK",
+        "[VICTORIOS] Net e1000 IRQ: OK",
+        "[VICTORIOS] Ring-3 VFS+POSIX: OK",
+        "[VICTORIOS] M5 self-test PASS",
+        "[VICTORIOS] Net ping 10.0.2.2: OK",
+        "[VICTORIOS] Net socket smoke: OK",
+        "[VICTORIOS] Ext2 storage smoke: OK",
+        "[VICTORIOS] Hardware RTC smoke: OK",
+        "[VICTORIOS] PTY smoke: OK",
+        "[VICTORIOS] CoW fork smoke: OK",
+        "[VICTORIOS] POSIX *at/chown/utimens smoke: OK",
+        "[VICTORIOS] libc smoke: OK (heap-ok)",
+        "[VICTORIOS] CoW fork: OK",
+        "[XCU] sh started",
+        "victorios x86_64",
+        "Welcome to victorios M5",
+        "init.sh",
+        "pipe-test-ok",
+        "[XCU] dynamic loader: OK",
+        "[XCU] shared libc: OK",
+        "[XCU] dlfcn: OK",
+        "[XCU] self-test PASS",
+        "[VICTORIOS] native libc Phase 1 smoke: OK",
+        "[VICTORIOS] native libc Phase 2 smoke: OK",
+        "[VICTORIOS] native libc Phase 3 smoke: OK",
+        "[VICTORIOS] native libc Phase 4 smoke: OK",
+        "[VICTORIOS] native libc Phase 5 smoke: OK",
+        "[VICTORIOS] M6 self-test PASS",
+    ]
+    for marker in required_lines:
+        if marker not in proc.stdout:
+            print(f"Missing serial output marker: {marker!r}", file=sys.stderr)
+            print(proc.stdout, file=sys.stderr)
+            return 1
+    if "not found" in proc.stdout:
+        print("Unexpected 'not found' error in QEMU serial output", file=sys.stderr)
+        print(proc.stdout, file=sys.stderr)
+        return 1
+
+    e2fsck = subprocess.run(["e2fsck", "-fn", str(disk_img)], capture_output=True, text=True)
+    if e2fsck.returncode != 0:
+        print("e2fsck -fn failed on test-boot-disk.img:", file=sys.stderr)
+        print(e2fsck.stdout, file=sys.stderr)
+        print(e2fsck.stderr, file=sys.stderr)
+        return 1
+
+    dbg = subprocess.run(
+        ["debugfs", "-R", "cat persist.txt", str(disk_img)], capture_output=True, text=True
+    )
+    if dbg.returncode != 0 or "victorios-ext2-persist-ok" not in dbg.stdout:
+        print("Missing persisted /mnt/persist.txt content in test-boot-disk.img", file=sys.stderr)
+        print(dbg.stdout, file=sys.stderr)
+        print(dbg.stderr, file=sys.stderr)
+        return 1
+
+    print("QEMU UEFI boot test passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,51 @@
+.Dd December 20, 2026
+.Dt CHGRP 1
+.Os VictoriOS
+.Sh NAME
+.Nm chgrp
+.Nd change the file group ownership
+.Sh SYNOPSIS
+.Nm
+.Op Fl hR
+.Ar group
+.Ar file ...
+.Sh DESCRIPTION
+Change the group ID of each file operand to the numeric or named
+.Ar group .
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl h
+Modify symbolic links instead of their targets.
+.It Fl R
+Traverse directories recursively.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+chgrp 0 /tmp/sample.txt
+.Ed
+.Sh SEE ALSO
+.Xr chown 1 ,
+.Xr chmod 1 ,
+.Xr id 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic chgrp .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

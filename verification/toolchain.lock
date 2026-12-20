@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "tools": {
+    "clang": {
+      "executable": "/usr/bin/clang",
+      "version": "clang version 22.1.8 (Fedora 22.1.8-4.fc44)",
+      "sha256": "4ea85504401d9f5c05109d6cb05778b241aa8d56fde1da2e5bc7ba46cffd44f5"
+    },
+    "clangxx": {
+      "executable": "/usr/bin/clang++",
+      "version": "clang version 22.1.8 (Fedora 22.1.8-4.fc44)",
+      "sha256": "4ea85504401d9f5c05109d6cb05778b241aa8d56fde1da2e5bc7ba46cffd44f5"
+    },
+    "lld": {
+      "executable": "/usr/bin/ld.lld",
+      "version": "LLD 22.1.8 (compatible with GNU linkers)",
+      "sha256": "2fb44dd81f694f227964b67d60df9520f0c875505dcff1f3aae8e64b163f1621"
+    },
+    "sysml_validator": {
+      "name": "syster",
+      "executable": "/home/jon/.cargo/bin/syster",
+      "version": "syster 0.5.1-alpha",
+      "sha256": "73f5125181fbfd92a3ec5fa3182bf12d068548b92e8043ae2b89833ce755a5d8"
+    },
+    "z3": {
+      "python": ".cache/verify-tools/venv/bin/python",
+      "version": "5.5.0",
+      "lib_path": ".cache/verify-tools/venv/lib/python3.13/site-packages/z3/lib/libz3.so",
+      "sha256": "74541024aa7bf6c883d5ea5881e441679adef8fae60ea7665ce53bf922009373"
+    },
+    "esbmc": {
+      "executable": ".cache/verify-tools/esbmc/release/bin/esbmc",
+      "version": "ESBMC version 8.9.0 64-bit x86_64 linux",
+      "sha256": "6207f6462ba081245d54c539dbf1b428da430edd8b88c8f090328c2822912594"
+    },
+    "tlc": {
+      "java": "/usr/bin/java",
+      "jar": ".cache/verify-tools/tla/tla2tools.jar",
+      "version": "2026.12.16.022133",
+      "sha256": "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
+    }
+  }
+}

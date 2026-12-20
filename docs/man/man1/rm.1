@@ -1,0 +1,51 @@
+.Dd December 20, 2026
+.Dt RM 1
+.Os VictoriOS
+.Sh NAME
+.Nm rm
+.Nd remove directory entries
+.Sh SYNOPSIS
+.Nm
+.Op Fl fiRr
+.Ar file ...
+.Sh DESCRIPTION
+Unlink files and optionally remove directory hierarchies recursively.
+.Pp
+The following options are supported:
+.Bl -tag -width indent
+.It Fl f
+Ignore missing operands and suppress prompts.
+.It Fl i
+Prompt before removing each entry.
+.It Fl R
+Remove directories recursively.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LC_ALL
+Select locale for diagnostic formatting.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+.Bd -literal -offset indent
+rm -rf /tmp/scratch
+.Ed
+.Sh SEE ALSO
+.Xr rmdir 1 ,
+.Xr unlink 1 ,
+.Xr mv 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility conforms to
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU),
+.Ic rm .
+.Sh HISTORY
+First introduced in VictoriOS for sovereign base POSIX.1-2024 compliance.

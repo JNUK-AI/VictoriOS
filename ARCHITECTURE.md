@@ -8,7 +8,7 @@
 flowchart TB
     subgraph Models["SysML v2 and Formal Verification"]
         SysML["models/sysml/ (.sysml)"]
-        Syside["Syside Validator + tools/sysml_verify.py"]
+        Syside["Syside Validator + tools/vanguard"]
         TLA["Layer 1: TLA+ (TLC) & Z3 SMT"]
         BMC["Layer 2: ESBMC / CBMC + Z3 Code Proofs"]
         SysML --> Syside
@@ -57,7 +57,7 @@ flowchart TB
 
 ## Three-Layer Verification Architecture
 
-Every `SysML` v2 `requirement` cites its authoritative specification and clause via `@NormativeRef`. `tools/sysml_verify.py` traces each clause across core `models/sysml/` and component-local `userspace/**/models/sysml/` folders through formal proofs and runtime tests:
+Every `SysML` v2 `requirement` cites its authoritative specification and clause via `@NormativeRef`. `tools/vanguard` traces each clause across core `models/sysml/` and component-local `userspace/**/models/sysml/` folders through formal proofs and runtime tests:
 
 1. **Model-level verification (`verification/tla/`, `verification/smt/`):**
    - `TLA+` and `TLC` check concurrency, IPC rendezvous, lock order, `TLB` shootdown, futex liveness, and deadlock freedom under `x86-TSO`.
@@ -65,7 +65,7 @@ Every `SysML` v2 `requirement` cites its authoritative specification and clause 
 2. **Code-level verification (`verification/bmc/`, `verification/smt/`):**
    - `ESBMC` and `CBMC` verify C++23 memory safety (no OOB, UAF, null dereference, or UB) and `SysML` v2 contracts.
    - `Z3` proves bitvector and algebraic properties for page tables, allocators, math, and ELF relocation.
-   - `tools/sysml_verify.py` cross-checks ABI constants against `models/sysml/`, rejects vacuous harnesses, and verifies `verification/toolchain.lock`.
+   - `tools/vanguard` cross-checks ABI constants against `models/sysml/`, rejects vacuous harnesses, and verifies `verification/toolchain.lock`.
    - Modular handlers in `kernel/`, `userspace/`, and `libc/` keep proof runtimes bounded.
 3. **Runtime conformance evidence (`tests/`, `tools/`):**
    - `tests/host/` runs `GTest` unit tests, `ASan`/`UBSan`/`TSan` checks, `libFuzzer` parser fuzzing, and `gcov` coverage (`>= 90%` lines, `>= 95%` functions).

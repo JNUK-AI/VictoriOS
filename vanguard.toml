@@ -1,0 +1,239 @@
+[project]
+name = "victorios"
+
+[toolchain]
+lock_file = "verification/toolchain.lock"
+
+[sysml]
+roots = ["models/sysml"]
+subcomponent_globs = ["userspace/**/models/sysml"]
+stdlib_mode = "none"
+require_direct_doc = true
+require_wired_defs = true
+
+[traceability]
+normative_ref_fields = ["standard", "volume", "clause", "normType"]
+valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5"]
+require_planned_evidence = true
+impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports"]
+extensions = [".hpp", ".cpp", ".h", ".c", ".S"]
+tcb_files = ["verification/tcb_assumptions.md"]
+tcb_globs = ["userspace/**/verification/tcb_assumptions.md"]
+tcb_path_regex = '`((?:boot|kernel|include|userspace|libc|ports)/[^`\s]+)`'
+component_model_globs = ["userspace/drivers/*", "userspace/libs/*", "userspace/programs/*"]
+
+[traceability.exclude_under]
+userspace = ["verification", "tests"]
+
+[[abi.enums]]
+label = "SyscallNumber"
+group = "syscalls"
+sysml_file = "models/sysml/abi/syscalls.sysml"
+sysml_part = "SyscallNumbers"
+cpp_file = "include/victorios/abi/Syscall.hpp"
+cpp_enum = "SyscallNumber"
+
+[[abi.enums]]
+label = "DriverOp"
+group = "ipc_opcodes"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "DriverOps"
+cpp_file = "include/victorios/ipc/ServiceProtocol.hpp"
+cpp_enum = "DriverOp"
+
+[[abi.enums]]
+label = "VfsOp"
+group = "ipc_opcodes"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "VfsOps"
+cpp_file = "include/victorios/ipc/ServiceProtocol.hpp"
+cpp_enum = "VfsOp"
+
+[[abi.enums]]
+label = "PosixOp"
+group = "ipc_opcodes"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "PosixOps"
+cpp_file = "include/victorios/ipc/ServiceProtocol.hpp"
+cpp_enum = "PosixOp"
+
+[[abi.enums]]
+label = "NetOp"
+group = "ipc_opcodes"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "NetOps"
+cpp_file = "include/victorios/ipc/ServiceProtocol.hpp"
+cpp_enum = "NetOp"
+
+[[abi.enums]]
+label = "BlkOp"
+group = "ipc_opcodes"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "BlkOps"
+cpp_file = "include/victorios/ipc/ServiceProtocol.hpp"
+cpp_enum = "BlkOp"
+
+[[abi.constants]]
+label = "SyscallAbiConstants"
+sysml_file = "models/sysml/abi/syscalls.sysml"
+sysml_part = "SyscallAbiConstants"
+cpp_file = "include/victorios/abi/Syscall.hpp"
+constexpr = ["kTimerHz", "kDefaultRlimitAs", "kMaxDebugWriteBytes", "kMaxExecImageBytes"]
+
+[abi.constants.sizeof]
+kSyscallFrameBytes = "SyscallFrame"
+
+[abi.constants.offsetof]
+kPerCpuKernelRspOffset = ["PerCpuData", "kernelRsp"]
+kPerCpuUserRspScratchOffset = ["PerCpuData", "userRspScratch"]
+
+[[abi.constants]]
+label = "IpcWireSizes"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "IpcWireSizes"
+cpp_file = "include/victorios/ipc/ServiceProtocol.hpp"
+constexpr = ["kIpcPathMax", "kIpcDataMax", "kVfsCallerCredsBytes"]
+
+[abi.constants.sizeof]
+kSharedIpcBufferBytes = "SharedIpcBuffer"
+kStatExtMetaBytes = "StatExtMeta"
+kFlockWireBytes = "FlockWire"
+kFcntlLockWireBytes = "FcntlLockWire"
+kUtimensPayloadBytes = "UtimensPayload"
+
+[abi.constants.derived.kIpcPayloadMax]
+op = "sub"
+lhs = "kIpcDataMax"
+rhs = "kVfsCallerCredsBytes"
+
+[proofs]
+smt_dirs = ["verification/smt"]
+smt_globs = ["userspace/**/verification/smt/*.py"]
+tla_dirs = ["verification/tla"]
+tla_globs = ["userspace/**/verification/tla/*.tla"]
+bmc_dirs = ["verification/bmc"]
+bmc_globs = ["userspace/**/verification/bmc/*.cpp"]
+bmc_include_dirs = ["include"]
+vacuity_macro = "VICTORIOS_BMC_VACUITY_PROBE"
+
+[hooks]
+module = "tools/victorios_verify_hooks.py"
+
+[format]
+[[format.targets]]
+dir = "include"
+extensions = [".hpp", ".cpp"]
+
+[[format.targets]]
+dir = "boot"
+extensions = [".hpp", ".cpp"]
+
+[[format.targets]]
+dir = "kernel"
+extensions = [".hpp", ".cpp"]
+
+[[format.targets]]
+dir = "userspace"
+extensions = [".hpp", ".cpp"]
+
+[[format.targets]]
+dir = "tests"
+extensions = [".hpp", ".cpp"]
+
+[[format.targets]]
+dir = "libc"
+extensions = [".hpp", ".cpp", ".h", ".c"]
+
+[doxygen]
+doxyfile = "Doxyfile"
+project_roots = ["include", "boot", "kernel", "userspace", "libc"]
+compiler = "/usr/bin/clang++"
+
+[[doxygen.ast_profiles]]
+name = "core"
+umbrella_header_dirs = ["include", "boot", "userspace"]
+tu_dirs = ["boot", "kernel", "userspace"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/boot/uefi",
+    "-I{source_root}/userspace/lib",
+]
+
+[[doxygen.ast_profiles]]
+name = "libc"
+tu_dirs = ["libc/src"]
+flags = [
+    "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
+    "-ffreestanding",
+    "-nostdlibinc",
+    "-I{source_root}/libc/include",
+    "-I{source_root}/include",
+    "-isystem",
+    "{clang_resource_dir}/include",
+]
+
+[ste100]
+acronym_allowlist = "docs/acronym-allowlist.json"
+project_identifiers = ["VICTORIOS", "BOOTX64"]
+markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md"]
+markdown_dirs = ["docs/adr", "docs/reports", "docs/uml"]
+
+[[ste100.comment_targets]]
+dir = "include"
+extensions = [".hpp", ".cpp"]
+
+[[ste100.comment_targets]]
+dir = "boot"
+extensions = [".hpp", ".cpp"]
+
+[[ste100.comment_targets]]
+dir = "kernel"
+extensions = [".hpp", ".cpp"]
+
+[[ste100.comment_targets]]
+dir = "userspace"
+extensions = [".hpp", ".cpp"]
+
+[[ste100.comment_targets]]
+dir = "libc"
+extensions = [".hpp", ".cpp", ".h"]
+
+[coverage]
+compiler = "/usr/bin/g++"
+test_glob = "tests/host/*.cpp"
+include_dirs = ["include"]
+flags = ["-std=c++23", "--coverage", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-Wpedantic"]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+scope_dir = "include/victorios"
+min_line_pct = 90.0
+min_function_pct = 95.0
+binary_name = "victorios_host_cov"
+
+[sanitizers]
+compiler = "/usr/bin/clang++"
+include_dirs = ["include"]
+
+[[sanitizers.fuzz_targets]]
+name = "fuzz_parsers"
+source = "tests/fuzz/FuzzParsers.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=512", "-close_fd_mask=3"]
+
+[[sanitizers.test_suites]]
+name = "sanitizer_host_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "tests/host/CapabilityTest.cpp",
+    "tests/host/SmpPrimitivesTest.cpp",
+    "tests/host/PosixCoreTest.cpp",
+    "tests/host/SignalTest.cpp",
+    "tests/host/LibcStringTest.cpp",
+    "tests/host/LibcAllocatorStdlibTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[sanitizers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"

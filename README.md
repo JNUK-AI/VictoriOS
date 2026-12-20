@@ -54,13 +54,13 @@ python3 tools/run_qemu.py
 | `host_unit_tests` | Core headers, memory, IPC, VFS, networking, and `libc` | `GTest` (`victorios_host_tests`) |
 | `qemu_uefi_boot_test` | Headless UEFI boot, higher-half kernel, Ring-3 servers, and init script | QEMU + OVMF (`tests/qemu/test_boot.py`) |
 | `qemu_xcu_utilities_test` | Functional checks across all 89 sovereign `XCU` utilities, `sh`, and `man` | QEMU + OVMF (`tests/qemu/test_xcu_utilities.py`) |
-| `webkit_format_check` | WebKit style across all C and C++ files | `clang-format` (`tools/check_format.py`) |
-| `doxygen_coverage_check` | Doxygen generation and AST comment coverage | `doxygen` (`tools/check_doxygen.py`) |
-| `ste100_style_check` | `ASD-STE100` rules and [docs/acronym-allowlist.json](docs/acronym-allowlist.json) | Python (`tools/check_ste100.py`) |
-| `host_coverage_check` | Line (`>= 90%`), function (`>= 95%`), and branch coverage | `g++` + `gcov` (`tools/check_coverage.py`) |
+| `webkit_format_check` | WebKit style across all C and C++ files | `clang-format` (`tools/vanguard`) |
+| `doxygen_coverage_check` | Doxygen generation and AST comment coverage | `doxygen` (`tools/vanguard`) |
+| `ste100_style_check` | `ASD-STE100` rules and [docs/acronym-allowlist.json](docs/acronym-allowlist.json) | Python (`tools/vanguard`) |
+| `host_coverage_check` | Line (`>= 90%`), function (`>= 95%`), and branch coverage | `g++` + `gcov` (`tools/vanguard`) |
 | `sysml_verify` | `SysML` v2 validation, zero-orphan-code, man-page coverage, vacuity checks, and formal proofs | `syster`, `TLC`, `Z3`, `ESBMC` |
 | `qemu_smp4_boot_test` | Multi-core (`-smp 4`) boot, AP startup, and `TLB` shootdown checks | QEMU + OVMF (`tests/qemu/test_smp_boot.py`) |
-| `host_sanitizers_and_fuzz_check` | `ASan`/`UBSan` host tests and bounded `libFuzzer` smoke runs | Clang (`tools/run_sanitizers_and_fuzz.py`) |
+| `host_sanitizers_and_fuzz_check` | `ASan`/`UBSan` host tests and bounded `libFuzzer` smoke runs | Clang (`tools/vanguard`) |
 
 ## POSIX.1-2024 Verification Summary (`-smp 4`)
 

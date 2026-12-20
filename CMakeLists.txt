@@ -1332,39 +1332,8 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_xcu_utilities.py" "${CMAKE_BINARY_DIR}"
 )
 
-add_test(
-    NAME webkit_format_check
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_format.py" "${CMAKE_SOURCE_DIR}"
-)
-
-add_test(
-    NAME doxygen_coverage_check
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_doxygen.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
-)
-
-add_test(
-    NAME ste100_style_check
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_ste100.py" "${CMAKE_SOURCE_DIR}"
-)
-
-add_custom_target(
-    verify_all
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/sysml_verify.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
-    COMMENT "Running SysML v2 validation and formal verification proofs"
-    VERBATIM
-)
-
-add_test(
-    NAME host_coverage_check
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_coverage.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
-)
-
-add_test(
-    NAME sysml_verify
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/sysml_verify.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
-)
-
-add_test(
-    NAME host_sanitizers_and_fuzz_check
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/run_sanitizers_and_fuzz.py" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
+vanguard_register_gates(
+    VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
+    CONFIG "${CMAKE_SOURCE_DIR}/vanguard.toml"
 )

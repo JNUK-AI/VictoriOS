@@ -5,7 +5,7 @@ This guide defines mandatory rules for contributors and automated agents working
 ## Mandatory Engineering Rules
 
 - **SysML v2 First:** Update models in `models/sysml/` before adding or changing any subsystem. Add a `doc /* ... */` block to every `package` and `def`. Wire every `part`, `port`, and `action` definition to a usage.
-- **Normative Citations:** Tag every `SysML` v2 `requirement` with `@NormativeRef` (`standard`, `volume`, `clause`, `normType`). `tools/sysml_verify.py` rejects uncited requirements.
+- **Normative Citations:** Tag every `SysML` v2 `requirement` with `@NormativeRef` (`standard`, `volume`, `clause`, `normType`). `tools/vanguard` rejects uncited requirements.
 - **Formal Verification:** Pair each kernel, server, and `libc` module with `ESBMC`/`CBMC` harnesses and `Z3` or `TLA+` proofs.
 - **External Userspace Components:** Place every driver, library, or program outside the core OS in its own folder under `userspace/` (`drivers/`, `libs/`, or `programs/`). Model each component first in its local `models/sysml/` folder using `SysML` v2 with `@NormativeRef` and `@VerificationTrace`. Pair its code with local formal proofs (`verification/bmc/`, `verification/smt/`, or `verification/tla/`), optional `TCB` assumptions, and host `GTest` tests. Follow the same zero-orphan-code and formal verification process as the base OS.
 - **TCB Documentation:** Record hardware, assembly, and UEFI assumptions in `verification/tcb_assumptions.md` and `models/sysml/verification/assumptions.sysml`.
@@ -14,7 +14,7 @@ This guide defines mandatory rules for contributors and automated agents working
 - **SMP Safety and Lock Hierarchy:** Protect shared kernel state with typed `IrqSpinLock` or `SpinLock` in documented lock order. Isolate per-CPU state via `GS`, use explicit atomic memory ordering, and keep QEMU `-smp 4` tests green.
 - **Security and Zeroization:** Enforce `W^X`, `SMEP`, `SMAP`, and `copyFromUser`/`copyToUser`. Zero recycled memory and `FPU`/`SSE` state before reuse.
 - **Fail-Closed and Bounded Ring-0 Code:** Prove rollback on allocation failure with zero leaks. Bound every Ring-0 loop statically.
-- **Proof Integrity and Toolchain Pinning:** Keep `verification/toolchain.lock` current. Keep `tools/sysml_verify.py` vacuity checks, host sanitizers, and `libFuzzer` targets green.
+- **Proof Integrity and Toolchain Pinning:** Keep `verification/toolchain.lock` current. Keep `vanguard.toml` vacuity checks, host sanitizers, and `libFuzzer` targets green.
 - **TDD:** Write host GoogleTest (`GTest`) unit tests alongside freestanding code. Keep `gcov` at `>= 90%` lines and `>= 95%` functions under `include/victorios/`.
 - **Zero Host STL:** Never include host C++ STL headers in `include/victorios/`, `boot/`, `kernel/`, or `userspace/`. Use `<stdint.h>`, `<stddef.h>`, and `victorios::types`.
 - **WebKit Formatting:** Format all `.hpp`, `.cpp`, `.h`, and `.c` files with `clang-format -i` using `.clang-format`.
@@ -78,4 +78,4 @@ All existing gates must pass before finishing a task:
 | `libc/` | In-tree freestanding C++23 `libc.a`, `libm.a`, and C headers | Active |
 | `ports/` | Sovereign `POSIX.1-2024` `XCU` utilities (`ports/xcu/`) | Active |
 | `tests/` | Host `GTest` unit tests, userland smoke apps (`tests/userland/`), and QEMU tests | Active |
-| `tools/` | CI checkers, cross-build scripts, conformance runners, and `run_qemu.py` | Active |
+| `tools/` | Vanguard submodule (`tools/vanguard`), verification hooks, cross-build scripts, and `run_qemu.py` | Active |

@@ -84,15 +84,15 @@ package VictoriosTcbAssumptions {
          * Hardware semantics assumed by formal proofs: x86_64 MMU (including
          * CR4.UMIP), RDSEED/RDRAND, x86-TSO memory ordering, LAPIC/IPI,
          * IOAPIC, PCI, AHCI, e1000, CMOS RTC, and COM1 UART MMIO/PortIO.
-         * Without an IOMMU, net.elf (e1000) and blk.elf (AHCI) hold Ring-3
-         * bus-master DMA capabilities and remain in the physical-memory TCB
-         * until IOMMU support lands.
+         * When ACPI DMAR is present, Intel VT-d hardware enforces per-device
+         * DMA isolation for net.elf (e1000) and blk.elf (AHCI).
+         * Hosts without ACPI DMAR leave Ring-3 bus-master DMA unconfined.
          */
         assume constraint x86MmuAndPrivilegeRings;
         assume constraint x86TsoMemoryOrdering;
         assume constraint lapicIpiAndIoApicDelivery;
         assume constraint pciAhciE1000DmaSemantics;
         assume constraint rtcAndCom1PortIoSemantics;
-        assume constraint ring3DmaUnconfinedWithoutIommu;
+        assume constraint iommuVtdDmaEnforcement;
     }
 }

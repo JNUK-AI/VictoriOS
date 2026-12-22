@@ -101,4 +101,14 @@ package VictoriosMicrokernelRequirements {
         }
         doc /* Enforce verified dispatch guards for system servers, Ring-3 exceptions, ProcSpawn FS_BASE, supervision, SHM/RLIMIT hard ceilings, RELRO sealing, sockets, chroot, and renames. */
     }
+
+    requirement def <'VICTORIOS-SEC-IOMMU-001'> IommuDmaConfinement {
+        @NormativeRef {
+            'standard' = "Intel VT-d";
+            volume = "Architecture Spec";
+            clause = "Sec. 3 / 8 / 9 / 10";
+            normType = "shall";
+        }
+        doc /* Parse ACPI DMAR, build per-device second-level page tables, and enable Intel VT-d translation to confine Ring-3 e1000 and AHCI DMA strictly to kernel-allocated buffers. */
+    }
 }

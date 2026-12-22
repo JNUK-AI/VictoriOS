@@ -208,6 +208,7 @@ def extra_sysml_audits(
             f"BMC header include audit failed ({len(missing_includes)} harnesses without includes)"
         )
     required_bmc_headers = (
+        "victorios/hal/IommuVtd.hpp",
         "victorios/libc/Allocator.hpp",
         "victorios/libc/PrintfScanf.hpp",
         "victorios/libc/StdioCore.hpp",

@@ -31,6 +31,10 @@ package VictoriosArchitecture {
         doc /* Custom PE/COFF UEFI bootloader (boot/uefi/EfiMain.cpp, BOOTX64.EFI). */
     }
 
+    part def IommuController {
+        doc /* Intel VT-d IOMMU DMA remapping controller (include/victorios/hal/IommuVtd.hpp). */
+    }
+
     part def Microkernel {
         doc /* Higher-half x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with -fstack-protector-strong, kFlagRelroSealed, 4 MiB shared regions, and RLIMIT hard ceilings. */
         port syscall : SyscallPort;
@@ -38,6 +42,7 @@ package VictoriosArchitecture {
         part layout : UserAddressSpaceLayout;
         part smp : SmpTopology;
         part locks : KernelLockHierarchy;
+        part iommu : IommuController;
         part syscallAbi : SyscallAbiConstants;
         part syscalls : SyscallNumbers;
         part plannedSyscalls : PlannedPhase4Syscalls;

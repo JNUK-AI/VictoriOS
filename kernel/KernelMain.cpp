@@ -8,6 +8,7 @@
 #include "victorios/hal/CmosRtc.hpp"
 #include "victorios/hal/E1000Nic.hpp"
 #include "victorios/hal/IoApic.hpp"
+#include "victorios/hal/IommuVtd.hpp"
 #include "victorios/hal/LocalApic.hpp"
 #include "victorios/hal/Pci.hpp"
 #include "victorios/hal/PortIo.hpp"
@@ -483,6 +484,15 @@ inline uint64_t g_blkMmioFrameId = 0ULL;
 
 /// @brief Registered ObjectTable frame identifier for the `AHCI` `DMA` buffer pool.
 inline uint64_t g_blkDmaFrameId = 0ULL;
+
+/// @brief Global Intel VT-d `IOMMU` controller instance.
+inline victorios::hal::IommuVtd<victorios::hal::VolatileMmio> g_iommu;
+
+/// @brief True after Intel VT-d `DMA` translation is active without faults.
+inline bool g_iommuReady = false;
+
+/// @brief Physical base address of the active Intel VT-d root table.
+inline uint64_t g_iommuRootPhys = 0ULL;
 
 /// @brief Per-CPU Task State Segments (`TSS`) loaded during boot and `AP` bring-up.
 alignas(16) inline victorios::arch::Tss64 g_cpuTss[victorios::smp::kMaxSmpCpus] { };
@@ -6462,6 +6472,24 @@ extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::
         g_console.writeString("[VICTORIOS] CMOS RTC: OK\n");
     }
 
+    // Discover ACPI DMAR and prepare Intel VT-d DMA remapping tables before PCI bring-up.
+    victorios::hal::DmarInfo dmarInfo { };
+    victorios::hal::VtdDomainTable<KernelPageBackend> vtdTables(pageBackend);
+    bool vtdReady = false;
+    if (victorios::hal::AcpiDmarParser<KernelPhysReader>::parse(bootInfo->acpiRsdpPhysical, dmarInfo)
+        && dmarInfo.unitCount > 0U) {
+        const uint64_t iommuVirt = victorios::mm::kMmioRemapBase + (2ULL * victorios::mm::kPageSize4K);
+        if (mapper.mapPage4K(g_kernelPml4Phys, iommuVirt, dmarInfo.units[0].registerBase,
+                victorios::mm::kFlagWritable | victorios::mm::kFlagCacheDisable
+                    | victorios::mm::kFlagWriteThrough | victorios::mm::kFlagNoExecute)) {
+            asm volatile("invlpg (%0)" : : "r"(iommuVirt) : "memory");
+            if (g_iommu.probe(static_cast<uintptr_t>(iommuVirt))
+                && vtdTables.initialize(g_iommu.addressWidthCode())) {
+                vtdReady = true;
+            }
+        }
+    }
+
     // Probe PCI for Intel e1000 NIC and register MMIO + contiguous DMA capabilities.
     victorios::hal::PciDeviceLocation nicLoc { };
     if (victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDevice(
@@ -6477,6 +6505,16 @@ extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::
             if (g_objectTable.registerFrame(
                     nicLoc.bar0, victorios::hal::kE1000MmioSize, g_nicMmioFrameId, true)
                 && g_objectTable.registerFrame(dmaPhys, dmaBytes, g_nicDmaFrameId, false)) {
+                if (vtdReady) {
+                    uint64_t nicSlpt = 0ULL;
+                    if (!vtdTables.createDomain(1U, nicSlpt)
+                        || !vtdTables.mapDmaRange(nicSlpt, dmaPhys, dmaPhys,
+                            victorios::hal::kE1000DmaPages, true)
+                        || !vtdTables.attachDevice(nicLoc.bus, nicLoc.device, nicLoc.function,
+                            1U, nicSlpt)) {
+                        vtdReady = false;
+                    }
+                }
                 if (g_ioApicReady) {
                     const uint32_t pciPin
                         = nicLoc.irqPin > 0U ? static_cast<uint32_t>(nicLoc.irqPin - 1U) : 0U;
@@ -6519,11 +6557,32 @@ extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::
             if (g_objectTable.registerFrame(
                     ahciLoc.bar5, victorios::hal::kAhciMmioSize, g_blkMmioFrameId, true)
                 && g_objectTable.registerFrame(dmaPhys, dmaBytes, g_blkDmaFrameId, false)) {
+                if (vtdReady) {
+                    uint64_t blkSlpt = 0ULL;
+                    if (!vtdTables.createDomain(2U, blkSlpt)
+                        || !vtdTables.mapDmaRange(blkSlpt, dmaPhys, dmaPhys,
+                            victorios::hal::kAhciDmaPages, true)
+                        || !vtdTables.attachDevice(ahciLoc.bus, ahciLoc.device, ahciLoc.function,
+                            2U, blkSlpt)) {
+                        vtdReady = false;
+                    }
+                }
                 g_console.writeString("[VICTORIOS] PCI AHCI: OK\n");
             } else {
                 g_blkMmioFrameId = 0ULL;
                 g_blkDmaFrameId = 0ULL;
             }
+        }
+    }
+
+    if (vtdReady) {
+        g_iommuRootPhys = vtdTables.rootTablePhys();
+        if (g_iommu.setRootTable(g_iommuRootPhys)
+            && g_iommu.invalidateGlobal()
+            && g_iommu.enableTranslation()
+            && !g_iommu.hasPendingFault()) {
+            g_iommuReady = true;
+            g_console.writeString("[VICTORIOS] IOMMU VT-d: OK\n");
         }
     }
 

@@ -48,3 +48,54 @@ TEST(SyslogOpsTest, RejectsBadInputAndOverflow)
     EXPECT_EQ(std::strcmp(syslogMonthLabel(13), "???"), 0);
     EXPECT_EQ(std::strcmp(syslogMonthLabel(1), "Jan"), 0);
 }
+
+TEST(SyslogOpsTest, CoversAllMonthsTagsAndTruncationBounds)
+{
+    const char* expected[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    for (int mon = 1; mon <= 12; ++mon)
+        EXPECT_STREQ(syslogMonthLabel(mon), expected[mon - 1]);
+    EXPECT_STREQ(syslogMonthLabel(-1), "???");
+    EXPECT_STREQ(syslogMonthLabel(0), "???");
+    EXPECT_STREQ(syslogMonthLabel(13), "???");
+
+    char full[kSyslogLineMax] { };
+    // PID-only tag (ident == nullptr).
+    const size_t pidOnlyLen = formatSyslogLine(full, sizeof(full), LOG_INFO, 1, 2, 3, 4, 5,
+        nullptr, 42, true, "ok");
+    ASSERT_GT(pidOnlyLen, 0U);
+    EXPECT_STREQ(full, "<6>Jan  2 03:04:05 [42]: ok");
+
+    // Ident-only tag (withPid == false).
+    const size_t identOnlyLen = formatSyslogLine(full, sizeof(full), LOG_INFO, 1, 2, 3, 4, 5,
+        "svc", 42, false, "ok");
+    ASSERT_GT(identOnlyLen, 0U);
+    EXPECT_STREQ(full, "<6>Jan  2 03:04:05 svc: ok");
+
+    // Exercise every single truncation point for both tagged and untagged lines.
+    const size_t taggedLen = formatSyslogLine(full, sizeof(full), LOG_USER | LOG_INFO, 10, 11, 12,
+        13, 14, "app", 99, true, "msg");
+    ASSERT_GT(taggedLen, 0U);
+    for (size_t cap = 0U; cap <= taggedLen; ++cap) {
+        char trunc[kSyslogLineMax] { };
+        EXPECT_EQ(formatSyslogLine(trunc, cap, LOG_USER | LOG_INFO, 10, 11, 12, 13, 14,
+                      "app", 99, true, "msg"),
+            0U);
+    }
+    char exact[kSyslogLineMax] { };
+    EXPECT_EQ(formatSyslogLine(exact, taggedLen + 1U, LOG_USER | LOG_INFO, 10, 11, 12, 13, 14,
+                  "app", 99, true, "msg"),
+        taggedLen);
+
+    const size_t untaggedLen = formatSyslogLine(full, sizeof(full), LOG_ERR, 2, 3, 4, 5, 6,
+        "", 0, false, "m");
+    ASSERT_GT(untaggedLen, 0U);
+    for (size_t cap = 0U; cap <= untaggedLen; ++cap) {
+        char trunc[kSyslogLineMax] { };
+        EXPECT_EQ(formatSyslogLine(trunc, cap, LOG_ERR, 2, 3, 4, 5, 6, "", 0, false, "m"), 0U);
+    }
+    EXPECT_EQ(formatSyslogLine(exact, untaggedLen + 1U, LOG_ERR, 2, 3, 4, 5, 6, "", 0, false, "m"),
+        untaggedLen);
+}

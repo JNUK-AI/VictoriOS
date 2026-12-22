@@ -149,3 +149,102 @@ TEST(FtwOpsTest, PhysFlagDoesNotDescendIntoSymlinkedDirsAndJoinWorks)
     EXPECT_STREQ(joined, "/c");
     EXPECT_EQ(victorios::libc::ftwBaseOffset("/a/b/c"), 5U);
 }
+
+TEST(FtwOpsTest, HandlesJoinPathBoundsAndBaseOffsetEdgeCases)
+{
+    char out[16] { };
+    EXPECT_FALSE(victorios::libc::ftwJoinPath(nullptr, "a", out, sizeof(out)));
+    EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", nullptr, out, sizeof(out)));
+    EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "b", nullptr, sizeof(out)));
+    EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "b", out, 1U));
+    // Overflow during parent copy.
+    char tiny[3] { };
+    EXPECT_FALSE(victorios::libc::ftwJoinPath("/abc", "d", tiny, sizeof(tiny)));
+    // Overflow at slash insertion.
+    char exactParent[3] { };
+    EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "b", exactParent, sizeof(exactParent)));
+    // Overflow during child copy.
+    char tightChild[5] { };
+    EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "bcd", tightChild, sizeof(tightChild)));
+    // Trailing slash in parent does not duplicate '/'.
+    EXPECT_TRUE(victorios::libc::ftwJoinPath("/dir/", "file", out, sizeof(out)));
+    EXPECT_STREQ(out, "/dir/file");
+
+    EXPECT_EQ(victorios::libc::ftwBaseOffset(nullptr), 0U);
+    EXPECT_EQ(victorios::libc::ftwBaseOffset("plain"), 0U);
+}
+
+namespace {
+
+int abortOnFile(const char* path, uint32_t typeFlags, const FtwInfo& info, void* ctx)
+{
+    (void)path;
+    (void)info;
+    (void)ctx;
+    return (typeFlags & kFtwF) != 0U ? 7 : 0;
+}
+
+int abortOnDir(const char* path, uint32_t typeFlags, const FtwInfo& info, void* ctx)
+{
+    (void)path;
+    (void)info;
+    (void)ctx;
+    return (typeFlags & kFtwD) != 0U ? 9 : 0;
+}
+
+int abortOnPostDir(const char* path, uint32_t typeFlags, const FtwInfo& info, void* ctx)
+{
+    (void)path;
+    (void)info;
+    (void)ctx;
+    return (typeFlags & kFtwDp) != 0U ? 11 : 0;
+}
+
+} // namespace
+
+TEST(FtwOpsTest, RejectsInvalidWalkHooksAndPropagatesEarlyAborts)
+{
+    FakeTree tree;
+    tree.types["/r"] = kFtwD;
+    tree.types["/r/f"] = kFtwF;
+    tree.types["/r/sub"] = kFtwD;
+    WalkRec rec;
+    Bridge bridge { &tree, &rec };
+
+    FtwFsHooks hooks { };
+    hooks.ctx = &bridge;
+    char root[] = "/r";
+    // Null statFn, null fn, and excessive depth return -1.
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, 0U, 32), -1);
+    hooks.statFn = &fakeStat;
+    hooks.listFn = &fakeList;
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), nullptr, 0, 0U, 32), -1);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec,
+                  victorios::libc::kFtwMaxDepthArg + 1, 0U, 32),
+        -1);
+
+    // Failing statFn reports FTW_NS to callback.
+    char missing[] = "/missing";
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, missing, sizeof(missing), &walkRec, 0, 0U, 32), 0);
+    ASSERT_EQ(rec.seen.size(), 1U);
+    EXPECT_EQ(rec.seen[0].second, victorios::libc::kFtwNs);
+
+    // maxDepth == 0 and listFn == nullptr skip recursion.
+    rec.seen.clear();
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, 0U, 0), 0);
+    EXPECT_EQ(rec.seen.size(), 1U);
+    rec.seen.clear();
+    hooks.listFn = nullptr;
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, 0U, 32), 0);
+    EXPECT_EQ(rec.seen.size(), 1U);
+
+    // Early callback abort on file, pre-order dir, child recursion, and post-order dir.
+    hooks.listFn = &fakeList;
+    char filePath[] = "/r/f";
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, filePath, sizeof(filePath), &abortOnFile, 0, 0U, 32), 7);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &abortOnDir, 0, 0U, 32), 9);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &abortOnFile, 0, 0U, 32), 7);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &abortOnPostDir, 0,
+                  victorios::libc::kFtwDepth, 32),
+        11);
+}

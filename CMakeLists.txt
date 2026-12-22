@@ -46,6 +46,7 @@ add_executable(victorios_host_tests
     tests/host/FileLockTableTest.cpp
     tests/host/FtwOpsTest.cpp
     tests/host/IconvFenvTest.cpp
+    tests/host/IommuVtdTest.cpp
     tests/host/PosixMqTableTest.cpp
     tests/host/SearchOpsTest.cpp
     tests/host/SpawnOpsTest.cpp

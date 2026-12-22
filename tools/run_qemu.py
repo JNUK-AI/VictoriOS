@@ -105,6 +105,8 @@ def main() -> int:
         "qemu-system-x86_64",
         "-machine",
         "q35",
+        "-device",
+        "intel-iommu,intremap=off",
         "-cpu",
         args.cpu,
         "-m",

@@ -249,12 +249,15 @@ scope_dir = "include/victorios"
 min_line_pct = 90.0
 min_function_pct = 95.0
 min_branch_pct = 70.0
+min_file_line_pct = 80.0
+min_file_branch_pct = 60.0
 timeout_s = 180.0
 binary_name = "victorios_host_cov"
 
 [sanitisers]
 compiler = "/usr/bin/clang++"
 timeout_s = 180.0
+require_all_glob = "tests/host/*.cpp"
 include_dirs = ["include"]
 
 [[sanitisers.fuzz_targets]]
@@ -273,21 +276,82 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 name = "sanitizer_host_tests"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
 sources = [
+    "tests/host/AcpiIoApicTest.cpp",
+    "tests/host/AhciBlockTest.cpp",
+    "tests/host/BootInfoTest.cpp",
     "tests/host/CapabilityTest.cpp",
-    "tests/host/SmpPrimitivesTest.cpp",
-    "tests/host/PosixCoreTest.cpp",
-    "tests/host/SignalTest.cpp",
-    "tests/host/LibcStringTest.cpp",
-    "tests/host/LibcAllocatorStdlibTest.cpp",
-    "tests/host/Elf64Test.cpp",
+    "tests/host/CmosRtcTest.cpp",
+    "tests/host/DescriptorsTest.cpp",
     "tests/host/DynamicLinkTest.cpp",
+    "tests/host/E1000NicTest.cpp",
+    "tests/host/Elf64Test.cpp",
+    "tests/host/EndpointTest.cpp",
+    "tests/host/FreestandingTypesTest.cpp",
+    "tests/host/IommuVtdTest.cpp",
+    "tests/host/KernelHeapTest.cpp",
+    "tests/host/LinkMapTest.cpp",
+    "tests/host/LoaderOpsTest.cpp",
+    "tests/host/LocalApicTest.cpp",
+    "tests/host/PageTableTest.cpp",
+    "tests/host/PhysicalAllocatorTest.cpp",
+    "tests/host/SmpPrimitivesTest.cpp",
+    "tests/host/UserSpaceTest.cpp",
+    "tests/host/UserStackTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
+
+[[sanitisers.test_suites]]
+name = "sanitizer_host_sys_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "tests/host/CredentialsTest.cpp",
     "tests/host/Ext2FsTest.cpp",
+    "tests/host/FileLockTableTest.cpp",
+    "tests/host/LoopbackSocketTest.cpp",
     "tests/host/NetProtocolsTest.cpp",
     "tests/host/NetStackTest.cpp",
-    "tests/host/LibcStdioTest.cpp",
-    "tests/host/LibcPhase4Test.cpp",
+    "tests/host/ObjectTableTest.cpp",
+    "tests/host/OwnershipTest.cpp",
+    "tests/host/PciTest.cpp",
+    "tests/host/PipeTest.cpp",
+    "tests/host/PosixCoreTest.cpp",
+    "tests/host/PosixMqTableTest.cpp",
+    "tests/host/ProcFsTest.cpp",
+    "tests/host/PtyTest.cpp",
+    "tests/host/SchedulerTest.cpp",
+    "tests/host/SerialConsoleTest.cpp",
+    "tests/host/SignalTest.cpp",
+    "tests/host/SyscallTest.cpp",
+    "tests/host/SysvIpcTest.cpp",
+    "tests/host/TarArchiveTest.cpp",
     "tests/host/VfsTest.cpp",
-    "tests/host/UserStackTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
+
+[[sanitisers.test_suites]]
+name = "sanitizer_host_libc_xcu_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "tests/host/FtwOpsTest.cpp",
+    "tests/host/IconvFenvTest.cpp",
+    "tests/host/LibcAllocatorStdlibTest.cpp",
+    "tests/host/LibcPhase1Test.cpp",
+    "tests/host/LibcPhase4Test.cpp",
+    "tests/host/LibcPhase5Test.cpp",
+    "tests/host/LibcPosixTest.cpp",
+    "tests/host/LibcStdioTest.cpp",
+    "tests/host/LibcStringTest.cpp",
+    "tests/host/SearchOpsTest.cpp",
+    "tests/host/SpawnOpsTest.cpp",
+    "tests/host/SyslogOpsTest.cpp",
+    "tests/host/XcuCoreTest.cpp",
+    "tests/host/XcuParsersTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 

@@ -1067,3 +1067,319 @@ TEST(UserSpaceTest, ProtectRegionEnforcesWxAndAtomicityAndSharedBounds)
     EXPECT_TRUE(backend.freeFrame(kernelPml4));
     EXPECT_EQ(backend.liveFrames, 0U);
 }
+
+namespace {
+
+struct StaticPieOptions {
+    bool exactRelroMatch { true };
+    bool omitRelro { false };
+    bool dynOutOfBounds { false };
+    bool dynMissingNull { false };
+    uint64_t relaEntrySize { sizeof(victorios::elf::Elf64Rela) };
+    uint64_t relaSize { 2U * sizeof(victorios::elf::Elf64Rela) };
+    uint64_t relaTab { 0x2100ULL };
+    uint32_t relaType { victorios::elf::kRelocRelative };
+    uint64_t relaOffset { 0x2200ULL };
+    int64_t relaAddend { 0x1234LL };
+    uint64_t relroVaddr { 0x2000ULL };
+    uint64_t relroMemsz { 0x1000ULL };
+};
+
+std::vector<uint8_t> makeStaticPieElf(const StaticPieOptions& opts)
+{
+    using victorios::elf::Elf64DynamicEntry;
+    using victorios::elf::Elf64Rela;
+    const size_t dataMemSz = opts.exactRelroMatch ? 0x1000U : 0x2000U;
+    std::vector<uint8_t> image(0x2000U, 0U);
+
+    const uint16_t phnum = opts.omitRelro ? 3U : 4U;
+    Elf64Header hdr { };
+    hdr.ident[0] = kElfMagic0;
+    hdr.ident[1] = kElfMagic1;
+    hdr.ident[2] = kElfMagic2;
+    hdr.ident[3] = kElfMagic3;
+    hdr.ident[4] = kElfClass64;
+    hdr.ident[5] = kElfDataLittleEndian;
+    hdr.ident[6] = 1U;
+    hdr.type = victorios::elf::kObjectTypeDyn;
+    hdr.machine = kElfMachineX86_64;
+    hdr.version = 1U;
+    hdr.entry = 0x1200ULL;
+    hdr.phoff = sizeof(Elf64Header);
+    hdr.ehsize = sizeof(Elf64Header);
+    hdr.phentsize = sizeof(Elf64ProgramHeader);
+    hdr.phnum = phnum;
+    std::memcpy(image.data(), &hdr, sizeof(hdr));
+
+    Elf64ProgramHeader phText { };
+    phText.type = kProgramTypeLoad;
+    phText.flags = kSegmentFlagRead | kSegmentFlagExec;
+    phText.offset = 0U;
+    phText.vaddr = 0x1000ULL;
+    phText.paddr = 0x1000ULL;
+    phText.filesz = 0x1000U;
+    phText.memsz = 0x1000U;
+    phText.align = kPageSize4K;
+
+    Elf64ProgramHeader phData { };
+    phData.type = kProgramTypeLoad;
+    phData.flags = kSegmentFlagRead | kSegmentFlagWrite;
+    phData.offset = 0x1000U;
+    phData.vaddr = 0x2000ULL;
+    phData.paddr = 0x2000ULL;
+    phData.filesz = 0x1000U;
+    phData.memsz = dataMemSz;
+    phData.align = kPageSize4K;
+
+    Elf64ProgramHeader phDyn { };
+    phDyn.type = victorios::elf::kProgramTypeDynamic;
+    phDyn.flags = kSegmentFlagRead | kSegmentFlagWrite;
+    phDyn.offset = opts.dynOutOfBounds ? 0x1FF0U : 0x1000U;
+    phDyn.vaddr = 0x2000ULL;
+    phDyn.paddr = 0x2000ULL;
+    phDyn.filesz = opts.dynOutOfBounds ? 0x100U : (4U * sizeof(Elf64DynamicEntry));
+    phDyn.memsz = phDyn.filesz;
+    phDyn.align = 8U;
+
+    std::memcpy(image.data() + sizeof(Elf64Header), &phText, sizeof(phText));
+    std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(phText), &phData, sizeof(phData));
+    std::memcpy(image.data() + sizeof(Elf64Header) + 2U * sizeof(phText), &phDyn, sizeof(phDyn));
+
+    if (!opts.omitRelro) {
+        Elf64ProgramHeader phRelro { };
+        phRelro.type = victorios::elf::kProgramTypeGnuRelro;
+        phRelro.flags = kSegmentFlagRead;
+        phRelro.offset = 0x1000U;
+        phRelro.vaddr = opts.relroVaddr;
+        phRelro.paddr = opts.relroVaddr;
+        phRelro.filesz = opts.exactRelroMatch ? 0x1000U : 0x1200U;
+        phRelro.memsz = opts.exactRelroMatch ? opts.relroMemsz : 0x1200U;
+        phRelro.align = 1U;
+        std::memcpy(image.data() + sizeof(Elf64Header) + 3U * sizeof(phText), &phRelro, sizeof(phRelro));
+    }
+
+    const Elf64DynamicEntry dynEntries[4] = {
+        { victorios::elf::kDynRela, opts.relaTab },
+        { victorios::elf::kDynRelaSize, opts.relaSize },
+        { victorios::elf::kDynRelaEntrySize, opts.relaEntrySize },
+        { opts.dynMissingNull ? victorios::elf::kDynNeeded : victorios::elf::kDynNull, 0ULL }
+    };
+    std::memcpy(image.data() + 0x1000U, dynEntries, sizeof(dynEntries));
+
+    const Elf64Rela relas[2] = {
+        { 0x2200ULL, victorios::elf::kRelocNone, 0LL },
+        { opts.relaOffset, static_cast<uint64_t>(opts.relaType), opts.relaAddend }
+    };
+    std::memcpy(image.data() + 0x1100U, relas, sizeof(relas));
+    return image;
+}
+
+} // namespace
+
+TEST(UserSpaceTest, LoadsStaticPieRelocatesRelativeAndSealsRelro)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+
+    const uint64_t bias = 0x200000ULL;
+    for (const bool exact : { true, false }) {
+        const uint64_t userPml4 = space.create(kernelPml4);
+        ASSERT_NE(userPml4, 0ULL);
+        StaticPieOptions opts { };
+        opts.exactRelroMatch = exact;
+        const auto elf = makeStaticPieElf(opts);
+        ElfLoadInfo info { };
+        ASSERT_TRUE(space.loadElf64WithInfo(
+            userPml4, victorios::types::Span<const uint8_t>(elf), info, bias));
+        EXPECT_EQ(info.entryAddress, bias + 0x1200ULL);
+
+        uint64_t phys = 0ULL;
+        uint64_t flags = 0ULL;
+        ASSERT_TRUE(mapper.translate(userPml4, bias + 0x2000ULL, phys, flags));
+        EXPECT_EQ(flags & kFlagWritable, 0ULL);
+        EXPECT_NE(flags & kFlagNoExecute, 0ULL);
+        EXPECT_NE(flags & kFlagRelroSealed, 0ULL);
+
+        uint64_t relocated = 0ULL;
+        const auto* dataBytes = static_cast<const uint8_t*>(backend.physToVirt(phys));
+        std::memcpy(&relocated, dataBytes + 0x200U, sizeof(relocated));
+        EXPECT_EQ(relocated, bias + 0x1234ULL);
+
+        if (!exact) {
+            ASSERT_TRUE(mapper.translate(userPml4, bias + 0x3000ULL, phys, flags));
+            EXPECT_NE(flags & kFlagWritable, 0ULL);
+            EXPECT_EQ(flags & kFlagRelroSealed, 0ULL);
+        }
+        EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    }
+
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, RejectsInvalidStaticPieDynamicRelaAndRelroBounds)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t bias = 0x200000ULL;
+
+    auto expectRejected = [&](const StaticPieOptions& opts) {
+        const uint64_t userPml4 = space.create(kernelPml4);
+        ASSERT_NE(userPml4, 0ULL);
+        const auto elf = makeStaticPieElf(opts);
+        ElfLoadInfo info { };
+        EXPECT_FALSE(space.loadElf64WithInfo(
+            userPml4, victorios::types::Span<const uint8_t>(elf), info, bias));
+        EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    };
+
+    // PT_DYNAMIC out-of-bounds filesz/offset.
+    {
+        StaticPieOptions opts { };
+        opts.dynOutOfBounds = true;
+        expectRejected(opts);
+    }
+    // Missing DT_NULL fails DynamicSectionParser::parse.
+    {
+        StaticPieOptions opts { };
+        opts.dynMissingNull = true;
+        expectRejected(opts);
+    }
+    // Invalid DT_RELAENT and unaligned DT_RELASZ.
+    {
+        StaticPieOptions opts { };
+        opts.relaEntrySize = 8ULL;
+        expectRejected(opts);
+    }
+    {
+        StaticPieOptions opts { };
+        opts.relaSize = 16ULL;
+        expectRejected(opts);
+    }
+    // relaTab + loadBias overflow and unmapped relaTab page.
+    {
+        StaticPieOptions opts { };
+        opts.relaTab = UINT64_MAX - 0x100ULL;
+        expectRejected(opts);
+    }
+    {
+        StaticPieOptions opts { };
+        opts.relaTab = 0x9000ULL;
+        expectRejected(opts);
+    }
+    // Unsupported relocation type (R_X86_64_64).
+    {
+        StaticPieOptions opts { };
+        opts.relaType = victorios::elf::kRelocAbsolute64;
+        expectRejected(opts);
+    }
+    // rela.offset + loadBias overflow, non-writable (RX) target, and unmapped target.
+    {
+        StaticPieOptions opts { };
+        opts.relaOffset = UINT64_MAX - 0x10ULL;
+        expectRejected(opts);
+    }
+    {
+        StaticPieOptions opts { };
+        opts.relaOffset = 0x1100ULL;
+        expectRejected(opts);
+    }
+    {
+        StaticPieOptions opts { };
+        opts.relaOffset = 0x9000ULL;
+        expectRejected(opts);
+    }
+    // Invalid PT_GNU_RELRO bounds and unmapped RELRO page.
+    {
+        StaticPieOptions opts { };
+        opts.relroVaddr = UINT64_MAX - 0x100ULL;
+        opts.relroMemsz = 0x1000ULL;
+        expectRejected(opts);
+    }
+    {
+        StaticPieOptions opts { };
+        opts.relroVaddr = 0x9000ULL;
+        opts.relroMemsz = 0x1000ULL;
+        expectRejected(opts);
+    }
+    // PT_GNU_RELRO relroEnd + loadBias overflow with zero-size RELRO skipped.
+    {
+        StaticPieOptions opts { };
+        opts.relroVaddr = 0x2000ULL;
+        opts.relroMemsz = 0x100ULL;
+        opts.exactRelroMatch = true;
+        const uint64_t userPml4 = space.create(kernelPml4);
+        ASSERT_NE(userPml4, 0ULL);
+        auto elf = makeStaticPieElf(opts);
+        // Set phRelro.vaddr = UINT64_MAX - 0x2000ULL so relroEnd wraps past loadBias.
+        victorios::elf::Elf64ProgramHeader phRelro { };
+        std::memcpy(&phRelro, elf.data() + sizeof(Elf64Header) + 3U * sizeof(Elf64ProgramHeader),
+            sizeof(phRelro));
+        phRelro.vaddr = 0xFFFFFFFFFFFFE000ULL - bias;
+        phRelro.memsz = 0x3000ULL;
+        std::memcpy(elf.data() + sizeof(Elf64Header) + 3U * sizeof(Elf64ProgramHeader), &phRelro,
+            sizeof(phRelro));
+        ElfLoadInfo info { };
+        EXPECT_FALSE(space.loadElf64WithInfo(
+            userPml4, victorios::types::Span<const uint8_t>(elf), info, bias));
+        EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    }
+
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, CoversProtectSharedAndNonCowOverwriteEdgeCases)
+{
+    MockCowUserPageBackend cowBackend;
+    const uint64_t cowKRoot = cowBackend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> cowSpace(cowBackend);
+    const uint64_t cowPml4 = cowSpace.create(cowKRoot);
+    ASSERT_NE(cowPml4, 0ULL);
+
+    const uint64_t tooLarge = (kUserMmapLimit - kUserMmapBase) + kPageSize4K;
+    EXPECT_FALSE(cowSpace.mapAnonymousRegion(cowPml4, kUserMmapBase, tooLarge, true, false));
+    EXPECT_FALSE(cowSpace.unmapAnonymousRegion(cowPml4, kUserMmapBase, tooLarge));
+    EXPECT_FALSE(cowSpace.protectRegion(cowPml4, kUserMmapBase, tooLarge, 1U));
+    // Invalid kVmProtSealRelro combinations (must be exactly 1U | 8U).
+    EXPECT_FALSE(cowSpace.protectRegion(cowPml4, kUserMmapBase, kPageSize4K, 2U | 8U));
+    EXPECT_FALSE(cowSpace.protectRegion(cowPml4, kUserMmapBase, kPageSize4K, 8U));
+
+    // mapSharedPhysRegion with writable = false and invalid-arg rejections.
+    const uint64_t shm = cowBackend.allocateZeroedFrame();
+    ASSERT_TRUE(cowSpace.mapSharedPhysRegion(cowPml4, kUserMmapBase, shm, kPageSize4K, false));
+    EXPECT_FALSE(cowSpace.mapSharedPhysRegion(cowPml4, kUserMmapBase, shm, 0ULL, false));
+    EXPECT_FALSE(cowSpace.mapSharedPhysRegion(cowPml4, kUserMmapBase + 1ULL, shm, kPageSize4K, false));
+    EXPECT_FALSE(cowSpace.mapSharedPhysRegion(cowPml4, kUserMmapBase, shm + 1ULL, kPageSize4K, false));
+    EXPECT_FALSE(cowSpace.mapSharedPhysRegion(cowPml4, kUserMmapBase, shm, tooLarge, false));
+
+    // mapSharedPhysArray rejects misaligned frame addresses and oversized page counts.
+    const uint64_t misaligned[] = { shm + 1ULL };
+    EXPECT_FALSE(cowSpace.mapSharedPhysArray(cowPml4, kUserMmapBase, misaligned, 1U, 1U, false));
+    EXPECT_FALSE(cowSpace.mapSharedPhysArray(
+        cowPml4, kUserMmapBase, &shm, 1U, (kUserMmapLimit - kUserMmapBase) / kPageSize4K + 1ULL, false));
+
+    EXPECT_TRUE(cowSpace.destroyUserSpace(cowPml4));
+    EXPECT_TRUE(cowBackend.freeFrame(shm));
+    EXPECT_TRUE(cowBackend.freeFrame(cowKRoot));
+    EXPECT_EQ(cowBackend.liveFrames, 0U);
+
+    // Non-CoW backend overwrite paths in mapAnonymousRegion and mapSharedPhysArray.
+    MockUserPageBackend nonCow;
+    const uint64_t ncKRoot = nonCow.allocateZeroedFrame();
+    UserAddressSpace<MockUserPageBackend> ncSpace(nonCow);
+    const uint64_t ncPml4 = ncSpace.create(ncKRoot);
+    ASSERT_NE(ncPml4, 0ULL);
+    ASSERT_TRUE(ncSpace.mapAnonymousRegion(ncPml4, kUserMmapBase, kPageSize4K, true, false));
+    ASSERT_TRUE(ncSpace.mapAnonymousRegion(ncPml4, kUserMmapBase, kPageSize4K, true, false));
+    const uint64_t ncShm = nonCow.allocateZeroedFrame();
+    ASSERT_TRUE(ncSpace.mapSharedPhysArray(ncPml4, kUserMmapBase, &ncShm, 1U, 1U, true));
+    EXPECT_TRUE(ncSpace.unmapAnonymousRegion(ncPml4, kUserMmapBase, kPageSize4K));
+    EXPECT_TRUE(ncSpace.destroyUserSpace(ncPml4));
+    EXPECT_TRUE(nonCow.freeFrame(ncShm));
+    EXPECT_TRUE(nonCow.freeFrame(ncKRoot));
+    EXPECT_EQ(nonCow.liveFrames, 0U);
+}

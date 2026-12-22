@@ -98,6 +98,24 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceSecIommu001 {
+        doc /* Traces requirement VICTORIOS-SEC-IOMMU-001 to IommuVtd, SMT proof, BMC proof, and host test. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SEC-IOMMU-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/IommuVtd.hpp";
+            smtProof = "verification/smt/iommu_vtd_proof.py";
+            bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/IommuVtdTest.cpp";
+        }
+        objective {
+            verify requirement req : IommuDmaConfinement;
+        }
+    }
+
     verification def TraceMm001 {
         doc /* Traces requirement VICTORIOS-MM-001 to component, formal proofs, and runtime test. */
         @VerificationTrace {

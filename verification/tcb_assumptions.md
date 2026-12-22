@@ -47,7 +47,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | Memory model | `x86TsoMemoryOrdering` | Implements Total Store Order (`TSO`) visibility and fence behavior. |
 | Interrupt controllers | `lapicIpiAndIoApicDelivery` | Delivers `LAPIC` timers, `IPI` vectors, and `IOAPIC` interrupts. |
 | Storage and network | `pciAhciE1000DmaSemantics` | Honors PCI BAR decoding and `DMA` bounds for `AHCI` and `e1000`. |
-| Ring-3 bus-master `DMA` | `ring3DmaUnconfinedWithoutIommu` | Includes `net.elf` and `blk.elf` in the physical-memory `TCB` until `IOMMU` support lands. |
+| Ring-3 bus-master `DMA` | `iommuVtdDmaEnforcement` | Assumes Intel VT-d hardware enforces per-device `DMA` isolation when `ACPI` `DMAR` is present; hosts without `DMAR` leave `DMA` unconfined. |
 | Legacy peripherals | `rtcAndCom1PortIoSemantics` | Honors `CMOS` `RTC` and `COM1` `UART` `IO` port semantics. |
 
 ## Maintenance Rules

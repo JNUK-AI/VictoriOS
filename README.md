@@ -4,7 +4,7 @@
 
 ## Capabilities and Features
 
-- **UEFI Boot and Hardened Microkernel:** Custom PE/COFF UEFI bootloader (`BOOTX64.EFI`) and higher-half `x86_64` microkernel (`kernel.elf`) built with `-fstack-protector-strong`. The kernel enforces `CR0.WP`, `SMEP`, `SMAP`, `CR4.UMIP`, `W^X`, read-only `HHDM` kernel code, `copyFromUser`/`copyToUser`, `IST` stacks, and `4 KiB` stack guard pages. It also enforces sealed `PT_GNU_RELRO`, Ring-0 `RLIMIT` hard ceilings, `4 MiB` shared regions, `XCR0 = 0x3` eager `fxsave64`/`fxrstor64`, full-RAM `HHDM`/`CoW` tracking, userland `ASLR`, `AT_RANDOM`, and heap/IPC zeroization.
+- **UEFI Boot and Hardened Microkernel:** Custom PE/COFF UEFI bootloader (`BOOTX64.EFI`) and higher-half `x86_64` microkernel (`kernel.elf`) built with `-fstack-protector-strong`. The kernel enforces `CR0.WP`, `SMEP`, `SMAP`, `CR4.UMIP`, `W^X`, read-only `HHDM` kernel code, `copyFromUser`/`copyToUser`, `IST` stacks, and `4 KiB` stack guard pages. It also enforces sealed `PT_GNU_RELRO`, Ring-0 `RLIMIT` hard ceilings, `4 MiB` shared regions, and Intel VT-d `IOMMU` `DMA` confinement. It enables `XCR0 = 0x3` eager `fxsave64`/`fxrstor64`, full-RAM `HHDM`/`CoW` tracking, userland `ASLR`, `AT_RANDOM`, and heap/IPC zeroization.
 - **Symmetric Multiprocessing (`SMP`):** Supports up to 16 cores via `ACPI` `MADT`, `LAPIC` `INIT`/`SIPI` Application Processor (`AP`) boot, and per-CPU `GS` state. Shared state uses typed `IrqSpinLock`/`SpinLock` ordering, synchronous `IPI` `TLB` shootdowns, and a load-balanced multi-core scheduler.
 - **Capability-Isolated Ring-3 Servers:** Runs static position-independent executable (PIE) `init`, `drv`, `blk`, `vfs`, `net`, and `posix` servers in Ring 3 with kernel-sealed `PT_GNU_RELRO`. Capability-checked `IPC` endpoints carry kernel-stamped sender `TID`/`TGID` authentication. Milestone-6 `init` supervises non-critical servers with badge authentication and bounded exponential-backoff restarts.
 - **In-Tree C Library and Dynamic Linker:** Includes freestanding C++23 `libc.a`, `libm.a`, and static-PIE `ld-victorios.so` with `AT_SECURE`, `-fstack-protector-strong`, pre-constructor canary seeding, and kernel-sealed `PT_GNU_RELRO`. Provides `POSIX.1-2024` threads with `4 KiB` stack guard pages, futex `stdio`/`mmap` locks, signals, `AIO`, `PTY`, `POSIX`/`SysV` `IPC`, sockets, `ChaCha20` `getentropy`, and `UTF`-8 locales.
@@ -47,6 +47,13 @@ Boot the sovereign interactive `/bin/sh` shell in QEMU:
 python3 tools/run_qemu.py
 ```
 
+Run the Core OS microbenchmark suite in QEMU:
+
+```bash
+python3 tools/bench_core_os.py --smp 1 --save build/benchmarks/baseline_smp1.json
+python3 tools/bench_core_os.py --smp 4 --save build/benchmarks/baseline_smp4.json
+```
+
 ## Automated Quality Gates
 
 | CTest Target | Verification Scope | Tooling |
@@ -86,6 +93,7 @@ python3 tools/run_qemu.py
 - Conformance Exclusions: [docs/posix-exclusions.md](docs/posix-exclusions.md)
 - Core OS Security Audit: [docs/reports/core-os-security-audit.md](docs/reports/core-os-security-audit.md)
 - Core OS Hardening and Verification Report: [docs/reports/core-os-hardening-and-verification-report.md](docs/reports/core-os-hardening-and-verification-report.md)
+- Core OS Performance Baseline: [docs/reports/core-os-performance-baseline.md](docs/reports/core-os-performance-baseline.md)
 - Manual Page Glossary: [docs/man/GLOSSARY.md](docs/man/GLOSSARY.md)
 - Utility Manual Pages (`mdoc(7)`): `docs/man/man1/` (89 sovereign `XCU` utilities)
 

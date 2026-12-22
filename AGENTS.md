@@ -41,6 +41,13 @@ Run the sovereign interactive `/bin/sh` shell in QEMU:
 python3 tools/run_qemu.py
 ```
 
+Run the Core OS microbenchmark suite in QEMU (sequentially per `-smp` setting):
+
+```bash
+python3 tools/bench_core_os.py --smp 1 --compare build/benchmarks/baseline_smp1.json
+python3 tools/bench_core_os.py --smp 4 --compare build/benchmarks/baseline_smp4.json
+```
+
 Run all CMake Test (`CTest`) quality gates after every change:
 
 ```bash
@@ -78,5 +85,5 @@ All existing gates must pass before finishing a task:
 | `userspace/` | Core Ring-3 servers (`init`, `drv`, `blk`, `vfs`, `net`, `posix`) and external `drivers/`, `libs/`, and `programs/` with local `models/sysml/` and `verification/` | Active |
 | `libc/` | In-tree freestanding C++23 `libc.a`, `libm.a`, and C headers | Active |
 | `ports/` | Sovereign `POSIX.1-2024` `XCU` utilities (`ports/xcu/`) | Active |
-| `tests/` | Host `GTest` unit tests, userland smoke apps (`tests/userland/`), and QEMU tests | Active |
-| `tools/` | Vanguard submodule (`tools/vanguard`), verification hooks, cross-build scripts, and `run_qemu.py` | Active |
+| `tests/` | Host `GTest` unit tests, Core OS microbenchmarks (`tests/bench/`), userland smoke apps (`tests/userland/`), and QEMU tests | Active |
+| `tools/` | Vanguard submodule (`tools/vanguard`), verification hooks, cross-build scripts, `bench_core_os.py`, and `run_qemu.py` | Active |

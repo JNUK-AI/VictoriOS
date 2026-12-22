@@ -91,3 +91,48 @@ TEST(FenvOpsTest, MapsMxcsrAndX87FlagsAndRounding)
     const uint16_t cw = fenvRaiseX87(0xFFFFU, kFeOverflow);
     EXPECT_EQ(cw & kX87ExcOverflow, 0U);
 }
+
+TEST(IconvOpsTest, HandlesFourByteUtf8PassthroughUnsupportedNullsAndOverflow)
+{
+    uint32_t cp = 0U;
+    size_t used = 0U;
+    // 4-byte UTF-8 U+1F600 (F0 9F 98 80) round-trip.
+    const uint8_t emoji[] = { 0xF0, 0x9F, 0x98, 0x80 };
+    ASSERT_TRUE(utf8Decode(emoji, sizeof(emoji), cp, used));
+    EXPECT_EQ(cp, 0x1F600U);
+    EXPECT_EQ(used, 4U);
+    uint8_t enc[4] { };
+    EXPECT_EQ(utf8Encode(enc, sizeof(enc), 0x1F600U), 4U);
+    EXPECT_EQ(std::memcmp(enc, emoji, 4U), 0);
+
+    // Invalid UTF-8 inputs, truncated sequences, and bad codepoints.
+    EXPECT_FALSE(utf8Decode(nullptr, 1U, cp, used));
+    EXPECT_FALSE(utf8Decode(emoji, 0U, cp, used));
+    EXPECT_FALSE(utf8Decode(emoji, 2U, cp, used));
+    const uint8_t badCont[] = { 0xC3, 0x28 };
+    EXPECT_FALSE(utf8Decode(badCont, sizeof(badCont), cp, used));
+    EXPECT_EQ(utf8Encode(nullptr, 4U, 'A'), 0U);
+    EXPECT_EQ(utf8Encode(enc, 0U, 'A'), 0U);
+    EXPECT_EQ(utf8Encode(enc, 1U, 0xE9U), 0U);
+    EXPECT_EQ(utf8Encode(enc, 2U, 0x20ACU), 0U);
+    EXPECT_EQ(utf8Encode(enc, 3U, 0x1F600U), 0U);
+    EXPECT_EQ(utf8Encode(enc, 4U, 0x110000U), 0U);
+
+    // Passthrough, Unsupported, null pointers, and E2BIG overflow paths.
+    uint8_t out[8] { };
+    size_t outLen = 0U;
+    const uint8_t raw[] = { 'x', 0xC3, 0xA9 };
+    EXPECT_EQ(iconvConvert(IconvKind::Passthrough, raw, sizeof(raw), out, sizeof(out), outLen), 0);
+    EXPECT_EQ(outLen, sizeof(raw));
+    EXPECT_EQ(iconvConvert(IconvKind::Passthrough, raw, sizeof(raw), out, 1U, outLen), 2);
+    EXPECT_EQ(iconvConvert(IconvKind::Unsupported, raw, 1U, out, sizeof(out), outLen), 1);
+    EXPECT_EQ(iconvConvert(IconvKind::Utf8, nullptr, 1U, out, sizeof(out), outLen), 1);
+    EXPECT_EQ(iconvConvert(IconvKind::Utf8, raw, 1U, nullptr, sizeof(out), outLen), 1);
+    EXPECT_EQ(iconvConvert(IconvKind::Utf8, raw, sizeof(raw), out, 2U, outLen), 2);
+    EXPECT_EQ(iconvConvert(IconvKind::Ascii, raw, 1U, out, 0U, outLen), 2);
+    EXPECT_EQ(iconvConvert(IconvKind::Utf8ToLatin1, emoji, sizeof(emoji), out, sizeof(out), outLen), 1);
+    EXPECT_EQ(iconvConvert(IconvKind::Utf8ToLatin1, badCont, 1U, out, sizeof(out), outLen), 1);
+    EXPECT_EQ(iconvConvert(IconvKind::Utf8ToLatin1, raw, 1U, out, 0U, outLen), 2);
+    const uint8_t euro[] = { 0xE2, 0x82, 0xAC };
+    EXPECT_EQ(iconvConvert(IconvKind::Utf8ToLatin1, euro, sizeof(euro), out, sizeof(out), outLen), 1);
+}

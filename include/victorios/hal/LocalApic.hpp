@@ -100,7 +100,14 @@ concept MmioDevice = requires(uintptr_t base, uint32_t offset, uint32_t value) {
     { T::write32(base, offset, value) } -> victorios::types::SameAs<void>;
 };
 
-/// @brief Native volatile 32-bit MMIO backend for hardware registers.
+/// @brief Concept that defines 32-bit and 64-bit MMIO register access.
+template <typename T>
+concept Mmio64Device = MmioDevice<T> && requires(uintptr_t base, uint32_t offset, uint64_t value) {
+    { T::read64(base, offset) } -> victorios::types::SameAs<uint64_t>;
+    { T::write64(base, offset, value) } -> victorios::types::SameAs<void>;
+};
+
+/// @brief Native volatile 32-bit and 64-bit MMIO backend for hardware registers.
 struct VolatileMmio {
     /// @brief Read a 32-bit register from base + offset using volatile semantics.
     /// @param base Virtual base address of the MMIO page.
@@ -119,9 +126,28 @@ struct VolatileMmio {
     {
         *reinterpret_cast<volatile uint32_t*>(base + offset) = value;
     }
+
+    /// @brief Read a 64-bit register from base + offset using volatile semantics.
+    /// @param base Virtual base address of the MMIO page.
+    /// @param offset Register byte offset from base.
+    /// @return 64-bit register value.
+    static inline uint64_t read64(uintptr_t base, uint32_t offset) noexcept
+    {
+        return *reinterpret_cast<const volatile uint64_t*>(base + offset);
+    }
+
+    /// @brief Write a 64-bit register at base + offset using volatile semantics.
+    /// @param base Virtual base address of the MMIO page.
+    /// @param offset Register byte offset from base.
+    /// @param value 64-bit value to write.
+    static inline void write64(uintptr_t base, uint32_t offset, uint64_t value) noexcept
+    {
+        *reinterpret_cast<volatile uint64_t*>(base + offset) = value;
+    }
 };
 
 static_assert(MmioDevice<VolatileMmio>, "VolatileMmio must satisfy MmioDevice");
+static_assert(Mmio64Device<VolatileMmio>, "VolatileMmio must satisfy Mmio64Device");
 
 /// @brief Concept-parameterized Local APIC driver supporting host unit testing.
 /// @tparam Mmio Register access backend that satisfies MmioDevice.

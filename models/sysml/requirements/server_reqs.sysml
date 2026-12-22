@@ -9,7 +9,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-INIT-001";
             normType = "shall";
         }
-        doc /* Mint minimal capabilities in init.elf, enforce boot order, and restart faulted net.elf or drv.elf servers. */
+        doc /* Mint minimal capabilities in init.elf, enforce boot order, and supervise Milestone-6 servers with bounded exponential-backoff restarts. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001'> VfsPathnameAndDacSafety {
@@ -19,7 +19,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Enforce bounded pathname resolution, DAC checks, Ext2Fs/TarArchive parsing, and pipe/FIFO/symlink invariants. */
+        doc /* Enforce bounded pathname resolution, directory search DAC checks, subtree rename updates, Ext2Fs chroot symlink confinement, and pipe/FIFO/symlink invariants. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001'> PosixServerStateMachines {
@@ -29,7 +29,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Verify ProcessTable, FdTable, FileLockTable, PTY, SysV IPC, POSIX MQ, and job-control state transitions. */
+        doc /* Verify ProcessTable PID recycling, CSPRNG fork tokens, 24-bit /proc PIDs, 4 MiB SHM, VFS-authenticated FcntlLock, exec resets, exit teardown, PTY, and MQ/sem refcounts. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001'> NetServerProtocolSafety {
@@ -39,7 +39,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Verify net.elf socket state transitions, e1000 DMA/MMIO bounds, and NetProtocols parser safety. */
+        doc /* Verify net.elf sockets, cross-UID SO_REUSEADDR prevention, AF_UNIX DAC, socketpair raw rejection, RFC 6528 TCP ISNs, DNS validation, and e1000 DMA bounds. */
     }
 
     requirement def <'VICTORIOS-SRV-BLK-001'> BlkServerAhciSafety {

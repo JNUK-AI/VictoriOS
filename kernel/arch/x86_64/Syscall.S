@@ -42,11 +42,34 @@ syscallEntry:
     addq $8, %rsp
 
     cli
+    movq 0(%rsp), %rcx
+    movq %rcx, %r11
+    shrq $47, %r11
+    testq %r11, %r11
+    jnz .Lsyscall_iret_return
+    movq 8(%rsp), %r11
+    andq $0x00200CD5, %r11
+    orq $0x00000202, %r11
     popq %rcx
-    popq %r11
+    addq $8, %rsp
     popq %rsp
     swapgs
     sysretq
+
+.Lsyscall_iret_return:
+    /* Build a canonical 5-qword Ring-3 iretq frame (SS, RSP, RFLAGS, CS, RIP=0). */
+    movq 16(%rsp), %r10
+    movq 8(%rsp), %r11
+    andq $0x00200CD5, %r11
+    orq $0x00000202, %r11
+    addq $24, %rsp
+    pushq $0x1B
+    pushq %r10
+    pushq %r11
+    pushq $0x23
+    pushq $0
+    swapgs
+    iretq
 .size syscallEntry, . - syscallEntry
 
 .global forkReturnSysret
@@ -68,9 +91,93 @@ forkReturnSysret:
     popq %r9
     addq $8, %rsp
     xorq %rax, %rax
+    movq 0(%rsp), %rcx
+    movq %rcx, %r11
+    shrq $47, %r11
+    testq %r11, %r11
+    jnz .Lfork_iret_return
+    movq 8(%rsp), %r11
+    andq $0x00200CD5, %r11
+    orq $0x00000202, %r11
     popq %rcx
-    popq %r11
+    addq $8, %rsp
     popq %rsp
     swapgs
     sysretq
+
+.Lfork_iret_return:
+    movq 16(%rsp), %r10
+    movq 8(%rsp), %r11
+    andq $0x00200CD5, %r11
+    orq $0x00000202, %r11
+    addq $24, %rsp
+    pushq $0x1B
+    pushq %r10
+    pushq %r11
+    pushq $0x23
+    pushq $0
+    swapgs
+    iretq
 .size forkReturnSysret, . - forkReturnSysret
+
+.global userCopyBytesAsm
+.global userCopyFaultBegin
+.global userCopyFaultEnd
+.global userCopyFaultLanding
+.type userCopyBytesAsm, @function
+userCopyBytesAsm:
+    /* rdi=dst, rsi=src, rdx=len, rcx=useSmap */
+    movq %rcx, %r8
+    movq %rdx, %rcx
+    cld
+    testq %r8, %r8
+    jz 1f
+    stac
+1:
+userCopyFaultBegin:
+    rep movsb
+userCopyFaultEnd:
+    testq %r8, %r8
+    jz 2f
+    clac
+2:
+    movl $1, %eax
+    ret
+userCopyFaultLanding:
+    testq %r8, %r8
+    jz 3f
+    clac
+3:
+    xorl %eax, %eax
+    ret
+.size userCopyBytesAsm, . - userCopyBytesAsm
+
+.global userLoadU32Asm
+.global userLoad32FaultBegin
+.global userLoad32FaultEnd
+.global userLoad32FaultLanding
+.type userLoadU32Asm, @function
+userLoadU32Asm:
+    /* rdi=userPtr, rsi=outVal, rdx=useSmap */
+    testq %rdx, %rdx
+    jz 1f
+    stac
+1:
+userLoad32FaultBegin:
+    movl (%rdi), %eax
+userLoad32FaultEnd:
+    testq %rdx, %rdx
+    jz 2f
+    clac
+2:
+    movl %eax, (%rsi)
+    movl $1, %eax
+    ret
+userLoad32FaultLanding:
+    testq %rdx, %rdx
+    jz 3f
+    clac
+3:
+    xorl %eax, %eax
+    ret
+.size userLoadU32Asm, . - userLoadU32Asm

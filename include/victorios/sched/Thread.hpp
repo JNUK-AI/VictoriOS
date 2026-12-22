@@ -39,6 +39,8 @@ struct ThreadControlBlock {
     ThreadState state { ThreadState::Unused };
     /// @brief True when this thread executes Ring-3 user code.
     bool isUser { false };
+    /// @brief True when this thread runs a protected Ring-3 system server.
+    bool isSystemServer { false };
     /// @brief Saved kernel stack pointer for switchContext.
     uint64_t savedRsp { 0ULL };
     /// @brief Top of the dedicated Ring-0 kernel stack for interrupts and syscalls.
@@ -150,6 +152,12 @@ struct ThreadControlBlock {
     bool stoppedBySignal { false };
     /// @brief True once `fxState` contains saved `x87`/`SSE` floating-point registers.
     bool hasFxState { false };
+    /// @brief True when `posix.elf` armed a digest-verified privileged `ExecImage`.
+    bool pendingSecureExec { false };
+    /// @brief True after `ExecImage` matched `expectedExecDigest`.
+    bool execVerified { false };
+    /// @brief Expected `SHA-256` digest for the next armed `ExecImage`.
+    uint8_t expectedExecDigest[32] { };
     /// @brief 512-byte `FXSAVE` / `FXRSTOR` state area aligned to 16 bytes.
     alignas(16) uint8_t fxState[512] { };
 };

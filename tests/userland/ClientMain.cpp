@@ -15,11 +15,13 @@ inline constexpr uint64_t kExpectedReplyLabel = 0x2001ULL;
 inline constexpr uint64_t kExpectedBadge = 0x10ULL;
 
 /// @brief Ring-3 entry point verifying capability enforcement and Inter-Process Communication (IPC) against init.elf.
-extern "C" [[noreturn]] void ipcClientEntry()
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void ipcClientEntry()
 {
     using namespace victorios::abi;
     using namespace victorios::ipc;
     using namespace victorios::user;
+
+    initServerStackGuard();
 
     static const char kOkMsg[] = "[VICTORIOS] Ring-3 IPC: OK\n";
     static const char kFailMsg[] = "[VICTORIOS] Ring-3 IPC: FAIL\n";

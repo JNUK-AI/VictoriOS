@@ -40,8 +40,13 @@ TEST(BootInfoTest, ValidBootInfoComputesUsableBytes)
         .moduleCount = 2U,
         .reserved0 = 0U,
         .modules = modules,
+        .bootEntropy = { 0x11U, 0x22U, 0x33U, 0x44U },
     };
 
+    EXPECT_EQ(sizeof(BootInfo), 128U);
+    EXPECT_EQ(kBootInfoVersion, 4U);
+    EXPECT_EQ(info.bootEntropy[0], 0x11U);
+    EXPECT_EQ(info.bootEntropy[3], 0x44U);
     EXPECT_TRUE(info.isValid());
     EXPECT_EQ(info.computeUsableBytes(), 0x600000ULL);
     ASSERT_NE(info.findModule("init.elf"), nullptr);

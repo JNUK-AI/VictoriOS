@@ -11,12 +11,14 @@
 static victorios::hal::AhciBlock<victorios::hal::VolatileMmio> g_ahci;
 
 /// @brief Ring-3 entry point for the `AHCI` persistent block storage server (`blk.elf`).
-extern "C" [[noreturn]] void blkServerEntry()
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry()
 {
     using namespace victorios::abi;
     using namespace victorios::hal;
     using namespace victorios::ipc;
     using namespace victorios::user;
+
+    initServerStackGuard();
 
     if (sysMapFrame(2U, kVfsBlkBufAddr, true) != 0LL)
         sysExit(1LL);

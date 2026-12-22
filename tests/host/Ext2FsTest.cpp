@@ -481,3 +481,140 @@ TEST(Ext2FsTest, PersistsOwnershipAndTimestampsAcrossUnmountAndMount)
     EXPECT_EQ(fs.chownInode(fileIno, 1U, 1U), victorios::abi::kErrIo);
     EXPECT_EQ(fs.utimensInode(fileIno, 1LL, true, 1LL, true, 1LL), victorios::abi::kErrIo);
 }
+
+TEST(Ext2FsTest, RejectsBadInodeSizeDanglingSymlinkCreateAndOffsetWraparound)
+{
+    // Non-power-of-two s_inode_size must fail mount().
+    MockBlockDevice badDev = makeFormattedExt2(256U, 64U);
+    put16(badDev.raw().data() + 1024U, 0x58U, 130U);
+    Ext2Fs<MockBlockDevice> badFs;
+    EXPECT_FALSE(badFs.mount(badDev));
+
+    MockBlockDevice dev = makeFormattedExt2(256U, 64U);
+    Ext2Fs<MockBlockDevice> fs;
+    ASSERT_TRUE(fs.mount(dev));
+
+    ASSERT_EQ(fs.symlink("/nonexistent-target", "/dangling"), 0LL);
+    uint32_t symIno = 0U;
+    ASSERT_EQ(fs.openPath("/dangling", kOpenCreate | kOpenReadWrite, 0644U, symIno),
+        victorios::abi::kErrNoEnt);
+    EXPECT_EQ(fs.openPath("/dangling", kOpenCreate | kOpenExcl | kOpenReadWrite, 0644U, symIno),
+        victorios::abi::kErrExist);
+
+    // Locate symlink inode directly and ensure raw read/write/truncate reject it.
+    VfsStat symSt { };
+    ASSERT_EQ(fs.lstat("/dangling", symSt), 0LL);
+    uint8_t byte = 0x41U;
+    EXPECT_EQ(fs.readInode(symSt.inode, 0ULL, victorios::types::Span<uint8_t>(&byte, 1U)),
+        victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(fs.writeInode(symSt.inode, 0ULL, victorios::types::Span<const uint8_t>(&byte, 1U)),
+        victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(fs.truncateInode(symSt.inode, 0ULL), victorios::abi::kErrInvalidArg);
+
+    // Offset wraparound must fail with kErrNoSpc.
+    uint32_t regIno = 0U;
+    ASSERT_EQ(fs.openPath("/wrap.bin", kOpenCreate | kOpenReadWrite, 0644U, regIno), 0LL);
+    EXPECT_EQ(fs.writeInode(regIno, 0xFFFFFFFFFFFFFFFEULL,
+                  victorios::types::Span<const uint8_t>(&byte, 4U)),
+        victorios::abi::kErrNoSpc);
+    EXPECT_EQ(fs.truncateInode(regIno, 0x100000000ULL), victorios::abi::kErrNoSpc);
+}
+
+TEST(Ext2FsTest, DefersUnlinkUntilReleaseAndEnforcesDacAndSetuidClearing)
+{
+    MockBlockDevice dev = makeFormattedExt2(256U, 64U);
+    Ext2Fs<MockBlockDevice> fs;
+    ASSERT_TRUE(fs.mount(dev));
+
+    // Deferred unlink preserves open file data until releaseInode drops refs to zero.
+    uint32_t ino = 0U;
+    ASSERT_EQ(fs.openPath("/open.bin", kOpenCreate | kOpenReadWrite, 0644U, ino), 0LL);
+    const uint8_t msg[] = "keep-alive";
+    ASSERT_EQ(fs.writeInode(ino, 0ULL, victorios::types::Span<const uint8_t>(msg, 10U)), 10LL);
+    ASSERT_TRUE(fs.retainInode(ino));
+    ASSERT_EQ(fs.unlink("/open.bin"), 0LL);
+    VfsStat st { };
+    EXPECT_EQ(fs.stat("/open.bin", st), victorios::abi::kErrNoEnt);
+
+    uint8_t readBack[16] { };
+    ASSERT_EQ(fs.readInode(ino, 0ULL, victorios::types::Span<uint8_t>(readBack, sizeof(readBack))),
+        10LL);
+    EXPECT_EQ(std::memcmp(readBack, msg, 10U), 0);
+
+    Ext2StatFs before { };
+    ASSERT_EQ(fs.statFs(before), 0LL);
+    fs.releaseInode(ino);
+    Ext2StatFs after { };
+    ASSERT_EQ(fs.statFs(after), 0LL);
+    EXPECT_EQ(after.freeInodes, before.freeInodes + 1ULL);
+    EXPECT_EQ(after.freeBlocks, before.freeBlocks + 1ULL);
+
+    // Non-root DAC: ownership on create, +x traversal check, and setuid clearing.
+    victorios::sys::ProcessCredentials user { };
+    user.uid = 1000U;
+    user.euid = 1000U;
+    user.suid = 1000U;
+    user.gid = 1000U;
+    user.egid = 1000U;
+    user.sgid = 1000U;
+
+    ASSERT_EQ(fs.mkdir("/priv"), 0LL);
+    ASSERT_EQ(fs.chmod("/priv", 0700U), 0LL);
+    EXPECT_EQ(fs.stat("/priv/hidden", st, user), victorios::abi::kErrPermission);
+
+    ASSERT_EQ(fs.mkdir("/pub"), 0LL);
+    ASSERT_EQ(fs.chmod("/pub", 0777U), 0LL);
+    uint32_t uIno = 0U;
+    ASSERT_EQ(fs.openPath("/pub/u.bin", kOpenCreate | kOpenReadWrite, 06755U, uIno, user), 0LL);
+    ASSERT_EQ(fs.stat("/pub/u.bin", st, user), 0LL);
+    EXPECT_EQ(st.uid, 1000U);
+    EXPECT_EQ(st.gid, 1000U);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+
+    // Root sets setuid/setgid; non-root write, truncate, chmod, and root chown clear them.
+    ASSERT_EQ(fs.chmod("/pub/u.bin", 06755U), 0LL);
+    ASSERT_EQ(fs.writeInode(uIno, 0ULL, victorios::types::Span<const uint8_t>(msg, 4U), user), 4LL);
+    ASSERT_EQ(fs.stat("/pub/u.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+
+    ASSERT_EQ(fs.chmod("/pub/u.bin", 06755U), 0LL);
+    ASSERT_EQ(fs.truncateInode(uIno, 2ULL, user), 0LL);
+    ASSERT_EQ(fs.stat("/pub/u.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+
+    ASSERT_EQ(fs.chmod("/pub/u.bin", 06755U), 0LL);
+    ASSERT_EQ(fs.chmod("/pub/u.bin", 06755U, user), 0LL);
+    ASSERT_EQ(fs.stat("/pub/u.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+
+    ASSERT_EQ(fs.chmod("/pub/u.bin", 06755U), 0LL);
+    ASSERT_EQ(fs.chown("/pub/u.bin", 1000U, 1000U), 0LL);
+    ASSERT_EQ(fs.stat("/pub/u.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+
+    // Directory rename into its own descendant fails with EINVAL.
+    ASSERT_EQ(fs.mkdir("/pub/tree"), 0LL);
+    ASSERT_EQ(fs.mkdir("/pub/tree/child"), 0LL);
+    EXPECT_EQ(fs.rename("/pub/tree", "/pub/tree/child/cycle"), victorios::abi::kErrInvalidArg);
+
+    // Chroot confinement on Ext2Fs keeps absolute and relative symlinks inside /jail.
+    ASSERT_EQ(fs.mkdir("/jail"), 0LL);
+    ASSERT_EQ(fs.mkdir("/jail/sub"), 0LL);
+    uint32_t jIno = 0U;
+    ASSERT_EQ(fs.openPath("/jail/inside.txt", kOpenCreate | kOpenReadWrite, 0644U, jIno), 0LL);
+    ASSERT_EQ(fs.writeInode(jIno, 0ULL, victorios::types::Span<const uint8_t>(msg, 4U)), 4LL);
+    uint32_t rootSecret = 0U;
+    ASSERT_EQ(fs.openPath("/outside.txt", kOpenCreate | kOpenReadWrite, 0644U, rootSecret), 0LL);
+    ASSERT_EQ(fs.symlink("/inside.txt", "/jail/abs_in"), 0LL);
+    ASSERT_EQ(fs.symlink("/outside.txt", "/jail/abs_esc"), 0LL);
+    ASSERT_EQ(fs.symlink("../../../outside.txt", "/jail/sub/rel_esc"), 0LL);
+
+    fs.setChrootDir("/jail");
+    EXPECT_EQ(fs.stat("/jail/abs_in", st), 0LL);
+    EXPECT_EQ(st.sizeBytes, 4U);
+    EXPECT_EQ(fs.stat("/jail/abs_esc", st), victorios::abi::kErrNoEnt);
+    EXPECT_EQ(fs.stat("/jail/sub/rel_esc", st), victorios::abi::kErrNoEnt);
+    EXPECT_EQ(fs.stat("/outside.txt", st), victorios::abi::kErrNoEnt);
+    fs.setChrootDir("/");
+    EXPECT_EQ(fs.stat("/outside.txt", st), 0LL);
+}

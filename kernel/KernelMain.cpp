@@ -20,13 +20,16 @@
 #include "victorios/mm/KernelHeap.hpp"
 #include "victorios/mm/PageTable.hpp"
 #include "victorios/mm/PhysicalAllocator.hpp"
+#include "victorios/mm/SharedRegion.hpp"
 #include "victorios/mm/UserSpace.hpp"
 #include "victorios/mm/Zeroize.hpp"
 #include "victorios/sched/Scheduler.hpp"
 #include "victorios/sched/Thread.hpp"
 #include "victorios/smp/SpinLock.hpp"
 #include "victorios/smp/TlbShootdown.hpp"
+#include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/sys/Entropy.hpp"
+#include "victorios/sys/InitSupervision.hpp"
 #include "victorios/sys/SignalState.hpp"
 #include "victorios/types/Freestanding.hpp"
 #include "victorios/types/Ownership.hpp"
@@ -57,7 +60,12 @@ extern "C" void kernelThreadTrampoline();
 /// @brief Drop CPU privilege level from Ring 0 to Ring 3 via iretq.
 /// @param userRip Canonical lower-half instruction pointer.
 /// @param userRsp Canonical lower-half stack pointer.
-extern "C" [[noreturn]] void enterUserspace(uint64_t userRip, uint64_t userRsp);
+/// @param userFsBase Canonical lower-half `IA32_FS_BASE` register value.
+extern "C" [[noreturn]] void enterUserspace(uint64_t userRip, uint64_t userRsp,
+    uint64_t userFsBase);
+
+/// @brief Unmapped 4 KiB guard page placed directly below the bootstrap kernel stack in `Start.S`.
+extern "C" uint8_t kernel_stack_guard[];
 
 /// @brief Fast x86_64 syscall entry stub exported by Syscall.S.
 extern "C" void syscallEntry();
@@ -69,6 +77,42 @@ extern "C" [[noreturn]] void forkReturnSysret(uint64_t forkFrameAddr);
 /// @brief Restore all Ring-3 registers via `iretq` when returning from a signal handler.
 /// @param interruptFramePtr Kernel stack address holding the prepared `InterruptFrame`.
 extern "C" [[noreturn]] void sigReturnIretq(uint64_t interruptFramePtr);
+
+/// @brief Copy bytes across the Ring-0/Ring-3 boundary with `#PF` fixup and optional `SMAP`.
+/// @param dst Destination virtual pointer.
+/// @param src Source virtual pointer.
+/// @param len Byte count to copy.
+/// @param useSmap Non-zero when `CR4.SMAP` requires `stac`/`clac` bracketing.
+/// @return Non-zero on full copy, or zero when a page fault occurs.
+extern "C" uint64_t userCopyBytesAsm(void* dst, const void* src, size_t len, uint64_t useSmap);
+
+/// @brief Load one 32-bit word from Ring 3 with `#PF` fixup and optional `SMAP`.
+/// @param userPtr Canonical Ring-3 pointer to read.
+/// @param outVal Kernel destination pointer receiving the loaded 32-bit word.
+/// @param useSmap Non-zero when `CR4.SMAP` requires `stac`/`clac` bracketing.
+/// @return Non-zero on success, or zero when a page fault occurs.
+extern "C" uint64_t userLoadU32Asm(const uint32_t* userPtr, uint32_t* outVal, uint64_t useSmap);
+
+/// @brief Start of the faulting instruction window inside `userCopyBytesAsm`.
+extern "C" const uint8_t userCopyFaultBegin[];
+
+/// @brief Exclusive end of the faulting instruction window inside `userCopyBytesAsm`.
+extern "C" const uint8_t userCopyFaultEnd[];
+
+/// @brief Fixup landing label invoked on `#PF` inside `userCopyBytesAsm`.
+extern "C" const uint8_t userCopyFaultLanding[];
+
+/// @brief Start of the faulting instruction window inside `userLoadU32Asm`.
+extern "C" const uint8_t userLoad32FaultBegin[];
+
+/// @brief Exclusive end of the faulting instruction window inside `userLoadU32Asm`.
+extern "C" const uint8_t userLoad32FaultEnd[];
+
+/// @brief Fixup landing label invoked on `#PF` inside `userLoadU32Asm`.
+extern "C" const uint8_t userLoad32FaultLanding[];
+
+/// @brief Non-zero after `CR4.SMAP` is enabled so `Interrupts.S` clears `AC` on entry.
+extern "C" uint8_t g_smapEnabled = 0U;
 
 /// @brief Start symbol of the embedded Ring-3 smoke test payload in UserSmokeTest.S.
 extern "C" const uint8_t userSmokeStart[];
@@ -128,9 +172,37 @@ struct X86IrqPolicy {
 
 static_assert(victorios::smp::IrqStatePolicy<X86IrqPolicy>);
 
+/// @brief Global interrupt-safe lock protecting process signal tables and slot arrays.
+inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L1_ProcessTable, X86IrqPolicy>
+    g_signalLock;
+
+/// @brief Non-IRQ spinlock serializing `TLB` shootdown initiators across cores.
+inline victorios::smp::SpinLock<victorios::smp::LockLevel::L2_AddressSpace>
+    g_tlbShootdownLock;
+
+/// @brief Global interrupt-safe lock protecting IPC endpoints, shared regions, and futex state.
+inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L3_EndpointAndFutex, X86IrqPolicy>
+    g_ipcLock;
+
+/// @brief Global interrupt-safe lock protecting `g_scheduler`.
+inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L4_Scheduler, X86IrqPolicy>
+    g_schedLock;
+
 /// @brief Global interrupt-safe lock protecting `PhysicalAllocator` mutations.
 inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L6_PhysicalAllocator, X86IrqPolicy>
     g_pmmLock;
+
+/// @brief Global interrupt-safe lock protecting `g_ioApic` and pending IRQ counters.
+inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L7_HardwareIo, X86IrqPolicy>
+    g_ioApicLock;
+
+/// @brief Global interrupt-safe lock protecting `g_entropyPool`.
+inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L7_HardwareIo, X86IrqPolicy>
+    g_entropyLock;
+
+/// @brief Global interrupt-safe lock protecting kernel `CLOCK_REALTIME` offsets.
+inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L7_HardwareIo, X86IrqPolicy>
+    g_wallClockLock;
 
 /// @brief Page-frame backend for PageTableMapper backed by PhysicalAllocator and Higher-Half Direct Map (HHDM).
 struct KernelPageBackend {
@@ -257,35 +329,58 @@ struct KernelHeapProvider {
 
 static_assert(victorios::mm::HeapPageProvider<KernelHeapProvider>);
 
-/// @brief Static 64 KiB physical frame bitmap covering up to 2 GiB of physical memory.
+/// @brief Page-aligned kernel or `IST` stack preceded by a 4 KiB unmapped guard page.
+/// @tparam UsableBytes Byte size of the usable stack region above the guard page.
+template <size_t UsableBytes>
+struct alignas(4096) GuardedStack {
+    /// @brief Guard page unmapped during early boot to trap stack overflows.
+    uint8_t guard[4096] { };
+    /// @brief Usable downward-growing stack storage.
+    uint8_t stack[UsableBytes] { };
+
+    /// @brief Return the virtual address of the 4 KiB guard page.
+    /// @return Page-aligned guard virtual address.
+    uint64_t guardAddr() const noexcept { return reinterpret_cast<uint64_t>(guard); }
+
+    /// @brief Return the usable stack base pointer.
+    /// @return Pointer to the lowest usable byte of the stack.
+    uint8_t* data() noexcept { return stack; }
+
+    /// @brief Return the usable stack capacity in bytes.
+    /// @return Byte size excluding the guard page.
+    static constexpr size_t usableSize() noexcept { return UsableBytes; }
+
+    /// @brief Return the initial top-of-stack address.
+    /// @return Exclusive upper address of the usable stack region.
+    uint64_t top() const noexcept { return reinterpret_cast<uint64_t>(stack + UsableBytes); }
+};
+
+/// @brief Static 64 KiB physical frame bitmap fallback covering up to 2 GiB of physical memory.
 alignas(16) inline uint8_t g_pmmBitmap[65536] { };
 
-/// @brief Static 16-bit per-frame reference counts for up to 512 MiB of shared `CoW` memory.
+/// @brief Static 16-bit per-frame reference count fallback covering up to 512 MiB of shared `CoW` memory.
 alignas(16) inline uint16_t g_pmmRefCounts[131072] { };
 
-/// @brief Dedicated 16 KiB Interrupt Stack Table (IST1) stack for double-fault isolation.
-alignas(16) inline uint8_t g_doubleFaultStack[16384] { };
+/// @brief Guarded 16 KiB Ring-0 kernel stack for bootstrap thread exception entry.
+inline GuardedStack<16384> g_bootstrapRsp0Stack { };
 
-/// @brief Dedicated 16 KiB Ring-0 kernel stack for bootstrap thread exception entry.
-alignas(16) inline uint8_t g_bootstrapRsp0Stack[16384] { };
+/// @brief Guarded 16 KiB kernel stack for preemptive worker thread A.
+inline GuardedStack<16384> g_workerAStack { };
 
-/// @brief Dedicated 16 KiB kernel stack for preemptive worker thread A.
-alignas(16) inline uint8_t g_workerAStack[16384] { };
+/// @brief Guarded 16 KiB kernel stack for preemptive worker thread B.
+inline GuardedStack<16384> g_workerBStack { };
 
-/// @brief Dedicated 16 KiB kernel stack for preemptive worker thread B.
-alignas(16) inline uint8_t g_workerBStack[16384] { };
+/// @brief Guarded 16 KiB Ring-0 kernel stack for the Ring-3 smoke test thread.
+inline GuardedStack<16384> g_userKernelStack { };
 
-/// @brief Dedicated 16 KiB Ring-0 kernel stack for the Ring-3 smoke test thread.
-alignas(16) inline uint8_t g_userKernelStack[16384] { };
+/// @brief Guarded 16 KiB Ring-0 kernel stack for the Ring-3 init server thread.
+inline GuardedStack<16384> g_initKernelStack { };
 
-/// @brief Dedicated 16 KiB Ring-0 kernel stack for the Ring-3 init server thread.
-alignas(16) inline uint8_t g_initKernelStack[16384] { };
+/// @brief Guarded 16 KiB Ring-0 kernel stack for the Ring-3 client thread.
+inline GuardedStack<16384> g_clientKernelStack { };
 
-/// @brief Dedicated 16 KiB Ring-0 kernel stack for the Ring-3 client thread.
-alignas(16) inline uint8_t g_clientKernelStack[16384] { };
-
-/// @brief Dedicated 16 KiB Ring-0 kernel stacks for the six Milestone 5 (M5) Ring-3 threads.
-alignas(16) inline uint8_t g_m5KernelStacks[6][16384] { };
+/// @brief Guarded 16 KiB Ring-0 kernel stacks for the six Milestone 5 (M5) Ring-3 threads.
+inline GuardedStack<16384> g_m5KernelStacks[6] { };
 
 /// @brief Maximum pooled Ring-3 shared client buffer slots for forked POSIX processes.
 inline constexpr size_t kMaxClientPoolSlots = 128U;
@@ -308,8 +403,8 @@ inline constexpr size_t kMaxPendingDestroyPml4s = 32U;
 /// @brief Maximum demand-paged Ring-3 stack growth window below kUserStackTop (2 MiB).
 inline constexpr uint64_t kMaxUserStackBytes = 2ULL * 1024ULL * 1024ULL;
 
-/// @brief Dedicated 16 KiB Ring-0 kernel stacks for dynamic ProcSpawn threads.
-alignas(16) inline uint8_t g_spawnedKernelStacks[kMaxSpawnedUserThreads][16384] { };
+/// @brief Guarded 16 KiB Ring-0 kernel stacks for dynamic ProcSpawn threads.
+inline GuardedStack<16384> g_spawnedKernelStacks[kMaxSpawnedUserThreads] { };
 
 /// @brief Allocation flags tracking active slots inside g_spawnedThreads.
 inline bool g_spawnedSlotUsed[kMaxSpawnedUserThreads] { };
@@ -323,11 +418,20 @@ inline uint64_t g_processNextMmapAddr[kMaxSignalTables] { };
 /// @brief Per-process `RLIMIT_AS` value in bytes (`kRlimInfinity` when unlimited).
 inline uint64_t g_processRlimitAs[kMaxSignalTables] { };
 
+/// @brief Per-process Ring-0 hard ceiling for `RLIMIT_AS` in bytes.
+inline uint64_t g_processRlimitAsMax[kMaxSignalTables] { };
+
 /// @brief Per-process bytes currently mapped through `VmMap`/`VmMapShared`.
 inline uint64_t g_processMappedBytes[kMaxSignalTables] { };
 
 /// @brief Per-process `RLIMIT_MEMLOCK` value in bytes (`kRlimInfinity` when unlimited).
 inline uint64_t g_processRlimitMemlock[kMaxSignalTables] { };
+
+/// @brief Per-process Ring-0 hard ceiling for `RLIMIT_MEMLOCK` in bytes.
+inline uint64_t g_processRlimitMemlockMax[kMaxSignalTables] { };
+
+/// @brief Per-CPU off-stack frame buffers for `VmCreateSharedCap` and `VmMapShared`.
+inline uint64_t g_sharedCapScratchFrames[victorios::smp::kMaxSmpCpus][victorios::mm::kMaxSharedRegionPages] { };
 
 /// @brief Per-process `MCL_FUTURE` flag: new mappings must fit `RLIMIT_MEMLOCK` or fail with `EAGAIN`.
 inline bool g_processMlockFuture[kMaxSignalTables] { };
@@ -341,8 +445,8 @@ inline victorios::types::Span<const uint8_t> g_ramdiskTarSpan { };
 /// @brief Deferred user PML4 physical addresses queued for reclamation after CR3 switch.
 inline uint64_t g_pendingDestroyPml4s[kMaxPendingDestroyPml4s] { };
 
-/// @brief Dedicated 16 KiB Ring-0 kernel stacks for forked Ring-3 child threads.
-alignas(16) inline uint8_t g_forkKernelStacks[kMaxForkThreads][16384] { };
+/// @brief Guarded 32 KiB Ring-0 kernel stacks for forked Ring-3 child threads.
+inline GuardedStack<32768> g_forkKernelStacks[kMaxForkThreads] { };
 
 /// @brief Root capability tables assigned to forked Ring-3 child threads.
 inline victorios::ipc::CNode g_forkCNodes[kMaxForkThreads] { };
@@ -358,6 +462,9 @@ inline uint64_t g_clientPoolFrames[kMaxClientPoolSlots] { };
 
 /// @brief Registered ObjectTable frame identifiers matching g_clientPoolFrames.
 inline uint64_t g_clientPoolFrameIds[kMaxClientPoolSlots] { };
+
+/// @brief Kernel ownership flags tracking allocated entries in `g_clientPoolFrames`.
+inline bool g_clientSlotInUse[kMaxClientPoolSlots] { };
 
 /// @brief Saved ObjectTable endpoint identifier for the active POSIX server.
 inline uint64_t g_posixEpIdGlobal = 0ULL;
@@ -389,17 +496,27 @@ alignas(16) inline victorios::arch::IdtTable g_idt { };
 /// @brief Per-CPU `GS` scratch structures referenced by Swap GS Base (`SWAPGS`).
 alignas(16) inline victorios::abi::PerCpuData g_perCpu[victorios::smp::kMaxSmpCpus] { };
 
-/// @brief Dedicated per-CPU Interrupt Stack Table 1 stacks for double-fault (`#DF`) isolation.
-alignas(16) inline uint8_t g_cpuIst1Stacks[victorios::smp::kMaxSmpCpus][4096] { };
+/// @brief Guarded per-CPU Interrupt Stack Table 1 stacks for double-fault (`#DF`) isolation.
+inline GuardedStack<4096> g_cpuIst1Stacks[victorios::smp::kMaxSmpCpus] { };
 
-/// @brief Dedicated per-CPU Interrupt Stack Table 2 stacks for Non-Maskable Interrupt (`#NMI`).
-alignas(16) inline uint8_t g_cpuIst2Stacks[victorios::smp::kMaxSmpCpus][4096] { };
+/// @brief Guarded per-CPU Interrupt Stack Table 2 stacks for Non-Maskable Interrupt (`#NMI`).
+inline GuardedStack<4096> g_cpuIst2Stacks[victorios::smp::kMaxSmpCpus] { };
 
-/// @brief Dedicated per-CPU Interrupt Stack Table 3 stacks for Machine Check (`#MC`) isolation.
-alignas(16) inline uint8_t g_cpuIst3Stacks[victorios::smp::kMaxSmpCpus][4096] { };
+/// @brief Guarded per-CPU Interrupt Stack Table 3 stacks for Machine Check (`#MC`) isolation.
+inline GuardedStack<4096> g_cpuIst3Stacks[victorios::smp::kMaxSmpCpus] { };
 
-/// @brief Dedicated 16 KiB Ring-0 kernel stacks for Application Processor (`AP`) idle loops.
-alignas(16) inline uint8_t g_apKernelStacks[victorios::smp::kMaxSmpCpus][16384] { };
+/// @brief Guarded per-CPU Interrupt Stack Table 4 stacks for debug trap (`#DB`) isolation.
+inline GuardedStack<4096> g_cpuIst4Stacks[victorios::smp::kMaxSmpCpus] { };
+
+/// @brief Ring-0 scratch buffer holding the copied `ExecImage` payload to avoid `SMAP` and `TOCTOU` races.
+alignas(16) inline uint8_t g_execElfBuf[victorios::abi::kMaxExecImageBytes] { };
+
+/// @brief Interrupt-safe spinlock serializing `handleExecImage` scratch buffers across `SMP` cores.
+inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L1_ProcessTable, X86IrqPolicy>
+    g_execLock;
+
+/// @brief Guarded 16 KiB Ring-0 kernel stacks for Application Processor (`AP`) idle loops.
+inline GuardedStack<16384> g_apKernelStacks[victorios::smp::kMaxSmpCpus] { };
 
 /// @brief Mapping from hardware `LAPIC` ID to logical CPU index.
 inline uint8_t g_lapicToCpuId[256] { };
@@ -424,6 +541,18 @@ inline victorios::smp::TlbShootdownState g_tlbShootdown { };
 
 /// @brief Global kernel entropy pool backing `SyscallNumber::GetEntropy`.
 inline victorios::sys::EntropyPool g_entropyPool { };
+
+/// @brief Non-zero when `CPUID` reports `RDRAND` instruction support.
+inline bool g_hasRdrand = false;
+
+/// @brief Non-zero when `CPUID` reports `RDSEED` instruction support.
+inline bool g_hasRdseed = false;
+
+/// @brief Lock-free timestamp jitter accumulator mixed by hardware interrupts.
+inline uint64_t g_irqJitterAccum = 0ULL;
+
+/// @brief Monotonic count of interrupt jitter samples folded into `g_irqJitterAccum`.
+inline uint64_t g_irqJitterCount = 0ULL;
 
 /// @brief Interrupt-safe spinlock used for the boot-time `SMP` contention self-test.
 inline victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L4_Scheduler, X86IrqPolicy>
@@ -474,6 +603,9 @@ inline victorios::sched::ThreadControlBlock g_userThread { };
 /// @brief Global registry of kernel Endpoint and shared MemoryFrame objects.
 inline victorios::ipc::ObjectTable g_objectTable;
 
+/// @brief Global registry of capability-backed shared physical frame arrays.
+inline victorios::mm::SharedRegionTable<> g_sharedRegions;
+
 /// @brief Active KernelPageBackend pointer available to syscallDispatch for frame mapping.
 inline KernelPageBackend* g_activePageBackend = nullptr;
 
@@ -494,6 +626,9 @@ inline victorios::sched::ThreadControlBlock g_clientThread { };
 
 /// @brief Thread Control Blocks for drv.elf, blk.elf, vfs.elf, net.elf, posix.elf, and m5client.elf.
 inline victorios::sched::ThreadControlBlock g_m5Threads[6] { };
+
+/// @brief Dedicated Thread Control Blocks for one `M6` server, client, and supervisor boot pass.
+inline victorios::sched::ThreadControlBlock g_m6Threads[7] { };
 
 /// @brief Pool of Thread Control Blocks for Ring-3 threads created via ProcSpawn.
 inline victorios::sched::ThreadControlBlock g_spawnedThreads[kMaxSpawnedUserThreads] { };
@@ -545,6 +680,7 @@ inline int64_t g_realtimeNsecOffset = 0LL;
 /// @param outNsec Output nanoseconds within the second (`0..999999999`).
 inline void readKernelRealtime(int64_t& outSec, int64_t& outNsec) noexcept
 {
+    victorios::smp::ScopedLockGuard guard(g_wallClockLock);
     const uint64_t ticks = g_timerTicks;
     const int64_t monoSec = static_cast<int64_t>(ticks / kTimerHz);
     const int64_t monoNsec = static_cast<int64_t>((ticks % kTimerHz) * kNsPerTick);
@@ -567,6 +703,7 @@ inline void readKernelRealtime(int64_t& outSec, int64_t& outNsec) noexcept
 /// @param targetNsec Nanoseconds within the second (`0..999999999`).
 inline void setKernelRealtime(int64_t targetSec, int64_t targetNsec) noexcept
 {
+    victorios::smp::ScopedLockGuard guard(g_wallClockLock);
     const uint64_t ticks = g_timerTicks;
     const int64_t monoSec = static_cast<int64_t>(ticks / kTimerHz);
     const int64_t monoNsec = static_cast<int64_t>((ticks % kTimerHz) * kNsPerTick);
@@ -746,7 +883,7 @@ inline uint32_t currentCpuId() noexcept
     return cpuId < victorios::smp::kMaxSmpCpus ? static_cast<uint32_t>(cpuId) : 0U;
 }
 
-/// @brief Enable `CR0.WP`, `EFER.NXE`, and `CR4.SMEP` when supported by the CPU.
+/// @brief Enable `CR0.WP`, `EFER.NXE`, `CR4.SMEP`, `CR4.SMAP`, and `CR4.UMIP` when supported.
 inline void enableCpuSecurityFeatures() noexcept
 {
     uint64_t cr0 = 0ULL;
@@ -762,19 +899,266 @@ inline void enableCpuSecurityFeatures() noexcept
     uint32_t dummyC = 0U;
     uint32_t dummyD = 0U;
     asm volatile("cpuid" : "=a"(maxLeaf), "=b"(dummyB), "=c"(dummyC), "=d"(dummyD) : "a"(0U), "c"(0U));
+    if (maxLeaf >= 1U) {
+        uint32_t eax1 = 1U;
+        uint32_t ebx1 = 0U;
+        uint32_t ecx1 = 0U;
+        uint32_t edx1 = 0U;
+        asm volatile("cpuid" : "+a"(eax1), "=b"(ebx1), "+c"(ecx1), "=d"(edx1));
+        g_hasRdrand = (ecx1 & (1U << 30U)) != 0U;
+    }
     if (maxLeaf >= 7U) {
         uint32_t eax7 = 7U;
         uint32_t ebx7 = 0U;
         uint32_t ecx7 = 0U;
         uint32_t edx7 = 0U;
         asm volatile("cpuid" : "+a"(eax7), "=b"(ebx7), "+c"(ecx7), "=d"(edx7));
+        g_hasRdseed = (ebx7 & (1U << 18U)) != 0U;
+        uint64_t cr4 = 0ULL;
+        asm volatile("mov %%cr4, %0" : "=r"(cr4));
+        bool updated = false;
+        if ((ecx7 & (1U << 2U)) != 0U) {
+            cr4 |= (1ULL << 11U); // CR4.UMIP
+            updated = true;
+        }
         if ((ebx7 & (1U << 7U)) != 0U) {
-            uint64_t cr4 = 0ULL;
-            asm volatile("mov %%cr4, %0" : "=r"(cr4));
             cr4 |= (1ULL << 20U); // CR4.SMEP
+            updated = true;
+        }
+        if ((ebx7 & (1U << 20U)) != 0U) {
+            cr4 |= (1ULL << 21U); // CR4.SMAP
+            g_smapEnabled = 1U;
+            updated = true;
+        }
+        if (updated)
             asm volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
+    }
+}
+
+/// @brief Read one 64-bit random word using `CPUID`-verified `RDSEED` or `RDRAND`.
+/// @param out Output random 64-bit value.
+/// @return True when hardware supplied a valid random word.
+inline bool readHardwareRandom64(uint64_t& out) noexcept
+{
+    if (g_hasRdseed) {
+        for (uint32_t attempt = 0U; attempt < 8U; ++attempt) {
+            uint64_t val = 0ULL;
+            uint8_t ok = 0U;
+            asm volatile("rdseed %0; setc %1" : "=r"(val), "=qm"(ok));
+            if (ok != 0U) {
+                out = val;
+                return true;
+            }
         }
     }
+    if (g_hasRdrand) {
+        for (uint32_t attempt = 0U; attempt < 10U; ++attempt) {
+            uint64_t val = 0ULL;
+            uint8_t ok = 0U;
+            asm volatile("rdrand %0; setc %1" : "=r"(val), "=qm"(ok));
+            if (ok != 0U) {
+                out = val;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// @brief Read the current `RDTSC` timestamp counter value.
+/// @return 64-bit timestamp counter reading.
+inline uint64_t readTsc64() noexcept
+{
+    uint32_t lo = 0U;
+    uint32_t hi = 0U;
+    asm volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return (static_cast<uint64_t>(hi) << 32U) | static_cast<uint64_t>(lo);
+}
+
+/// @brief Fold interrupt arrival timestamp jitter into `g_irqJitterAccum` without locks.
+inline void mixInterruptJitter() noexcept
+{
+    const uint64_t tsc = readTsc64();
+    const uint64_t cnt = __atomic_fetch_add(&g_irqJitterCount, 1ULL, __ATOMIC_RELAXED);
+    const uint64_t mixed = (tsc ^ (tsc << 13U) ^ (tsc >> 7U)) + cnt * 0x9E3779B97F4A7C15ULL;
+    __atomic_fetch_xor(&g_irqJitterAccum, mixed, __ATOMIC_RELAXED);
+}
+
+/// @brief Seed the global kernel `ChaCha20` `CSPRNG` from `BootInfo`, hardware randomness, and jitter.
+/// @param bootInfo Optional validated bootloader handoff structure.
+inline void seedKernelEntropy(const victorios::boot::BootInfo* bootInfo) noexcept
+{
+    victorios::smp::ScopedLockGuard entropyGuard(g_entropyLock);
+    if (bootInfo != nullptr) {
+        g_entropyPool.reseedBytes(bootInfo->bootEntropy, sizeof(bootInfo->bootEntropy));
+        const uint64_t meta[3] {
+            bootInfo->pml4PhysicalBase,
+            bootInfo->acpiRsdpPhysical,
+            bootInfo->totalUsableBytes,
+        };
+        g_entropyPool.reseedBytes(reinterpret_cast<const uint8_t*>(meta), sizeof(meta));
+    }
+    uint64_t hwWords[4] { };
+    for (size_t i = 0U; i < 4U; ++i) {
+        uint64_t val = 0ULL;
+        if (readHardwareRandom64(val))
+            hwWords[i] = val;
+        else
+            hwWords[i] = readTsc64();
+    }
+    g_entropyPool.reseedBytes(reinterpret_cast<const uint8_t*>(hwWords), sizeof(hwWords));
+    victorios::mm::zeroizeBytes(hwWords, sizeof(hwWords));
+}
+
+/// @brief Fill `dst[0..len)` from the kernel `ChaCha20` `CSPRNG` under `g_entropyLock`.
+/// @param dst Destination kernel buffer.
+/// @param len Byte length (`<= kMaxGetEntropyBytes`).
+/// @return True when random bytes were generated cleanly.
+inline bool kernelRandomBytes(uint8_t* dst, size_t len) noexcept
+{
+    uint64_t extra[5] {
+        readTsc64(),
+        g_timerTicks,
+        __atomic_load_n(&g_irqJitterAccum, __ATOMIC_RELAXED),
+        __atomic_load_n(&g_irqJitterCount, __ATOMIC_RELAXED),
+        0ULL,
+    };
+    uint64_t hwWord = 0ULL;
+    if (readHardwareRandom64(hwWord))
+        extra[4] = hwWord;
+
+    bool filled = false;
+    {
+        victorios::smp::ScopedLockGuard entropyGuard(g_entropyLock);
+        g_entropyPool.reseedBytes(reinterpret_cast<const uint8_t*>(extra), sizeof(extra));
+        filled = g_entropyPool.fillBytes(dst, len);
+    }
+    victorios::mm::zeroizeBytes(extra, sizeof(extra));
+    return filled;
+}
+
+/// @brief Return one 64-bit random integer from the kernel `ChaCha20` `CSPRNG`.
+/// @return Fresh 64-bit random value.
+inline uint64_t kernelRandomU64() noexcept
+{
+    uint64_t val = 0ULL;
+    (void)kernelRandomBytes(reinterpret_cast<uint8_t*>(&val), sizeof(val));
+    return val;
+}
+
+/// @brief Compute a page-aligned randomized anonymous `mmap` or position-independent base address.
+/// @return Randomized virtual base inside `[kUserMmapBase, kUserMmapBase + 64 GiB)`.
+inline uint64_t randomizeMmapBase() noexcept
+{
+    const uint64_t pageOffset = kernelRandomU64() & 0xFFFFFFULL;
+    return victorios::mm::kUserMmapBase + (pageOffset << 12U);
+}
+
+/// @brief Compute a page-aligned randomized Ring-3 stack top inside the demand-growth window.
+/// @return Randomized exclusive upper stack address in `[kUserStackTop - 252 KiB, kUserStackTop]`.
+inline uint64_t randomizeUserStackTop() noexcept
+{
+    const uint64_t slidePages = kernelRandomU64() & 0x3FULL;
+    return victorios::mm::kUserStackTop - (slidePages * victorios::mm::kPageSize4K);
+}
+
+/// @brief Copy `len` bytes from Ring-3 address `uSrc` into kernel buffer `kDst`.
+/// @param kDst Non-null kernel destination pointer.
+/// @param uSrc Canonical Ring-3 source virtual address.
+/// @param len Byte length to copy.
+/// @return True when all bytes copied cleanly without faulting.
+inline bool copyFromUser(void* kDst, uint64_t uSrc, size_t len) noexcept
+{
+    if (kDst == nullptr)
+        return false;
+    if (len == 0U)
+        return true;
+    if (!victorios::abi::isCanonicalUserAddress(uSrc)
+        || static_cast<uint64_t>(len) > (victorios::mm::kUserCanonicalLimit - uSrc))
+        return false;
+    return userCopyBytesAsm(kDst, reinterpret_cast<const void*>(static_cast<uintptr_t>(uSrc)),
+               len, static_cast<uint64_t>(g_smapEnabled))
+        != 0ULL;
+}
+
+/// @brief Copy `len` bytes from kernel buffer `kSrc` into Ring-3 address `uDst`.
+/// @param uDst Canonical Ring-3 destination virtual address.
+/// @param kSrc Non-null kernel source pointer.
+/// @param len Byte length to copy.
+/// @return True when all bytes copied cleanly without faulting.
+inline bool copyToUser(uint64_t uDst, const void* kSrc, size_t len) noexcept
+{
+    if (kSrc == nullptr)
+        return false;
+    if (len == 0U)
+        return true;
+    if (!victorios::abi::isCanonicalUserAddress(uDst)
+        || static_cast<uint64_t>(len) > (victorios::mm::kUserCanonicalLimit - uDst))
+        return false;
+    return userCopyBytesAsm(reinterpret_cast<void*>(static_cast<uintptr_t>(uDst)), kSrc,
+               len, static_cast<uint64_t>(g_smapEnabled))
+        != 0ULL;
+}
+
+/// @brief Copy one trivially copyable value from Ring 3 into kernel memory.
+/// @tparam T Object type copied from user memory.
+/// @param out Destination object in kernel memory.
+/// @param uSrc Canonical Ring-3 source virtual address.
+/// @return True when the entire object copied cleanly.
+template <typename T>
+inline bool copyFromUserObj(T& out, uint64_t uSrc) noexcept
+{
+    return copyFromUser(&out, uSrc, sizeof(T));
+}
+
+/// @brief Copy one trivially copyable value from kernel memory into Ring 3.
+/// @tparam T Object type copied to user memory.
+/// @param uDst Canonical Ring-3 destination virtual address.
+/// @param val Source object in kernel memory.
+/// @return True when the entire object copied cleanly.
+template <typename T>
+inline bool copyToUserObj(uint64_t uDst, const T& val) noexcept
+{
+    return copyToUser(uDst, &val, sizeof(T));
+}
+
+/// @brief Copy a bounded null-terminated string from Ring 3 into kernel buffer `kDst`.
+/// @param uSrc Canonical Ring-3 starting address of the C string.
+/// @param kDst Destination kernel buffer receiving the null-terminated string.
+/// @param kCap Capacity of `kDst` in bytes (must be positive).
+/// @param outLen Output length excluding the trailing null terminator.
+/// @return True when copied without faulting.
+inline bool copyUserCString(uint64_t uSrc, char* kDst, size_t kCap, size_t& outLen) noexcept
+{
+    outLen = 0U;
+    if (kDst == nullptr || kCap == 0U || !victorios::abi::isCanonicalUserAddress(uSrc))
+        return false;
+    size_t len = 0U;
+    while (len + 1U < kCap) {
+        char ch = '\0';
+        if (!copyFromUser(&ch, uSrc + static_cast<uint64_t>(len), 1U))
+            return false;
+        if (ch == '\0')
+            break;
+        kDst[len++] = ch;
+    }
+    kDst[len] = '\0';
+    outLen = len;
+    return true;
+}
+
+/// @brief Safely load one aligned 32-bit word from Ring 3 with `#PF` fixup.
+/// @param uAddr Canonical Ring-3 address.
+/// @param outVal Destination 32-bit value in kernel memory.
+/// @return True when loaded cleanly without faulting.
+inline bool loadUserU32(uint64_t uAddr, uint32_t& outVal) noexcept
+{
+    if (!victorios::abi::isCanonicalUserAddress(uAddr)
+        || sizeof(uint32_t) > (victorios::mm::kUserCanonicalLimit - uAddr))
+        return false;
+    return userLoadU32Asm(reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(uAddr)),
+               &outVal, static_cast<uint64_t>(g_smapEnabled))
+        != 0ULL;
 }
 
 /// @brief Invalidate one page (or full `CR3` when zero) locally and across online `AP` cores.
@@ -804,6 +1188,8 @@ inline void broadcastTlbShootdown(uint64_t virtualAddress) noexcept
         return;
 
     const uint64_t alignedVa = virtualAddress & ~(victorios::mm::kPageSize4K - 1ULL);
+    // Keep interrupts enabled while acquiring g_tlbShootdownLock so peer shootdown IPIs still run.
+    victorios::smp::ScopedLockGuard shootGuard(g_tlbShootdownLock);
     if (!g_tlbShootdown.begin(selfCpu, onlineMask, g_kernelPml4Phys, alignedVa, 1ULL))
         return;
 
@@ -818,7 +1204,8 @@ inline void broadcastTlbShootdown(uint64_t virtualAddress) noexcept
             break;
         asm volatile("pause");
     }
-    g_tlbShootdown.finish();
+    if (!g_tlbShootdown.finish())
+        (void)g_tlbShootdown.abort();
 }
 
 /// @brief Wait approximately `iterations` pause cycles for `AP` startup delays.
@@ -829,12 +1216,13 @@ inline void spinDelay(uint64_t iterations) noexcept
         asm volatile("pause");
 }
 
-/// @brief Enable `x87`, `SSE2`, and optional `XSAVE`/`AVX` instructions in `CR0` and `CR4` for Ring-3 user code.
+/// @brief Enable `x87` and `SSE2` in `CR0`/`CR4`, restricting `XCR0` to `0x3` to prevent `AVX` leakage.
 inline void enableSse2() noexcept
 {
     uint64_t cr0 = 0ULL;
     asm volatile("mov %%cr0, %0" : "=r"(cr0));
-    cr0 &= ~(1ULL << 2U);
+    // Clear both CR0.EM (bit 2) and CR0.TS (bit 3) and set CR0.MP (bit 1).
+    cr0 &= ~((1ULL << 2U) | (1ULL << 3U));
     cr0 |= (1ULL << 1U);
     asm volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
 
@@ -848,18 +1236,14 @@ inline void enableSse2() noexcept
     uint32_t edx = 0U;
     asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "c"(0U));
     const bool hasXsave = (ecx & (1U << 26U)) != 0U;
-    const bool hasAvx = (ecx & (1U << 28U)) != 0U;
     if (hasXsave)
         cr4 |= (1ULL << 18U);
     asm volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
 
     if (hasXsave) {
-        uint32_t xcrLow = 0U;
-        uint32_t xcrHigh = 0U;
-        asm volatile("xgetbv" : "=a"(xcrLow), "=d"(xcrHigh) : "c"(0U));
-        xcrLow |= 0x3U;
-        if (hasAvx)
-            xcrLow |= 0x4U;
+        // Restrict XCR0 to x87 | SSE (0x3) until per-thread xsave64/xrstor64 buffers exist.
+        const uint32_t xcrLow = 0x3U;
+        const uint32_t xcrHigh = 0U;
         asm volatile("xsetbv" : : "a"(xcrLow), "d"(xcrHigh), "c"(0U) : "memory");
     }
 
@@ -876,7 +1260,7 @@ inline void switchToThread(victorios::sched::ThreadControlBlock* prev,
     if (prev == nullptr || next == nullptr || next == prev)
         return;
     if (prev->isUser) {
-        asm volatile("fxsave %0" : "=m"(prev->fxState));
+        asm volatile("fxsave64 %0" : "=m"(prev->fxState));
         prev->hasFxState = true;
     }
     if (next->kernelStackTop != 0ULL) {
@@ -886,15 +1270,12 @@ inline void switchToThread(victorios::sched::ThreadControlBlock* prev,
     }
     switchAddressSpaceIfNeeded(next->pml4Physical);
     if (next->isUser) {
-        const uint32_t cpuId = currentCpuId();
-        writeMsr(victorios::abi::kMsrGsBase, 0ULL);
-        writeMsr(victorios::abi::kMsrKernelGsBase, reinterpret_cast<uint64_t>(&g_perCpu[cpuId]));
         writeMsr(victorios::abi::kMsrFsBase, next->fsBase);
         if (next->hasFxState) {
-            asm volatile("fxrstor %0" : : "m"(next->fxState));
+            asm volatile("fxrstor64 %0" : : "m"(next->fxState));
         } else {
             victorios::mm::zeroizeFxState(next->fxState);
-            asm volatile("fxrstor %0" : : "m"(next->fxState));
+            asm volatile("fxrstor64 %0" : : "m"(next->fxState));
         }
     }
     switchContext(&prev->savedRsp, next->savedRsp);
@@ -914,10 +1295,10 @@ inline int64_t forkChildEntry(uint64_t threadPtr) noexcept
     writeMsr(victorios::abi::kMsrKernelGsBase, 0ULL);
     writeMsr(victorios::abi::kMsrFsBase, thread->fsBase);
     if (thread->hasFxState) {
-        asm volatile("fxrstor %0" : : "m"(thread->fxState));
+        asm volatile("fxrstor64 %0" : : "m"(thread->fxState));
     } else {
-        uint32_t mxcsr = 0x1F80U;
-        asm volatile("fninit; ldmxcsr %0" : : "m"(mxcsr));
+        victorios::mm::zeroizeFxState(thread->fxState);
+        asm volatile("fxrstor64 %0" : : "m"(thread->fxState));
     }
     forkReturnSysret(thread->forkFrameAddr);
 }
@@ -946,9 +1327,13 @@ inline int64_t userThreadEntry(uint64_t threadPtr) noexcept
         static_cast<uintptr_t>(threadPtr));
     if (thread == nullptr)
         haltForever();
+    asm volatile("cli");
+    if (!thread->hasFxState)
+        victorios::mm::zeroizeFxState(thread->fxState);
+    asm volatile("fxrstor64 %0" : : "m"(thread->fxState));
     writeMsr(victorios::abi::kMsrGsBase, 0ULL);
     writeMsr(victorios::abi::kMsrKernelGsBase, reinterpret_cast<uint64_t>(&g_perCpu[currentCpuId()]));
-    enterUserspace(thread->userEntry, thread->userStackTop);
+    enterUserspace(thread->userEntry, thread->userStackTop, thread->fsBase);
 }
 
 /// @brief Translate an Endpoint result code to a signed system call errno return value.
@@ -979,12 +1364,13 @@ constexpr int64_t mapIpcError(victorios::ipc::IpcResult res) noexcept
 inline void switchAfterIpcBlock(victorios::sched::ThreadControlBlock* cur,
     bool voluntaryYield = false) noexcept
 {
-    auto* next = g_scheduler.scheduleNext(voluntaryYield);
-    if (next != nullptr && next != cur) {
-        switchToThread(cur, next);
-        writeMsr(victorios::abi::kMsrGsBase, reinterpret_cast<uint64_t>(&g_perCpu));
-        writeMsr(victorios::abi::kMsrKernelGsBase, 0ULL);
+    victorios::sched::ThreadControlBlock* next = nullptr;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        next = g_scheduler.scheduleNext(voluntaryYield);
     }
+    if (next != nullptr && next != cur)
+        switchToThread(cur, next);
 }
 
 /// @brief Look up and validate an Endpoint capability inside the current thread CNode.
@@ -1012,7 +1398,24 @@ inline const victorios::ipc::Capability* resolveEndpointCap(const victorios::sch
     return cap;
 }
 
-/// @brief Prepare a ThreadControlBlock for an ELF64 module loaded into a fresh Ring-3 space.
+/// @brief Choose a randomized position-independent executable (PIE) load bias for `ET_DYN` images, or zero for `ET_EXEC`.
+/// @param elfSpan Raw ELF64 image bytes.
+/// @param outBias Output page-aligned load bias.
+/// @return True when the ELF64 header type was parsed cleanly.
+inline bool computeInitialImageLoadBias(
+    victorios::types::Span<const uint8_t> elfSpan, uint64_t& outBias) noexcept
+{
+    uint16_t objectType = victorios::elf::kObjectTypeExec;
+    if (victorios::elf::Elf64Parser::readObjectType(elfSpan, objectType)
+        != victorios::elf::ParseError::Ok) {
+        outBias = 0ULL;
+        return false;
+    }
+    outBias = (objectType == victorios::elf::kObjectTypeDyn) ? randomizeMmapBase() : 0ULL;
+    return true;
+}
+
+/// @brief Prepare a ThreadControlBlock for an ELF64 module loaded into a fresh Ring-3 space with optional address space layout randomization (ASLR).
 /// @param thread Target ThreadControlBlock to initialize.
 /// @param tid Unique non-zero thread identifier.
 /// @param userSpace Address space helper wrapping KernelPageBackend.
@@ -1031,12 +1434,14 @@ inline bool initUserModuleThread(victorios::sched::ThreadControlBlock& thread, u
         return false;
 
     const uint64_t userPml4 = userSpace.create(kernelPml4);
-    uint64_t entryAddr = 0ULL;
     const victorios::types::Span<const uint8_t> elfSpan(
         reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(mod->virtualAddress)),
         static_cast<size_t>(mod->sizeBytes));
+    uint64_t loadBias = 0ULL;
+    victorios::mm::ElfLoadInfo info { };
     if (userPml4 == 0ULL
-        || !userSpace.loadElf64(userPml4, elfSpan, entryAddr)
+        || !computeInitialImageLoadBias(elfSpan, loadBias)
+        || !userSpace.loadElf64WithInfo(userPml4, elfSpan, info, loadBias)
         || !userSpace.mapUserStack(userPml4, victorios::mm::kUserStackTop, 8U))
         return false;
 
@@ -1045,8 +1450,11 @@ inline bool initUserModuleThread(victorios::sched::ThreadControlBlock& thread, u
     thread.tgid = tid;
     thread.isUser = true;
     thread.pml4Physical = userPml4;
-    thread.userEntry = entryAddr;
+    thread.userEntry = info.entryAddress;
     thread.userStackTop = victorios::mm::kUserStackTop - 8ULL;
+    thread.nextMmapAddr = loadBias != 0ULL
+        ? (loadBias + info.spanSize + 16ULL * victorios::mm::kPageSize4K)
+        : 0ULL;
     thread.rootCNode = cnode;
     thread.kernelStackTop = reinterpret_cast<uint64_t>(kernelStack + kernelStackBytes);
     thread.savedRsp = victorios::sched::prepareKernelThreadStack(
@@ -1063,9 +1471,9 @@ inline constexpr size_t kMaxExecArgs = 32U;
 /// @brief Maximum byte length per `argv` or `envp` string copied by `ExecImage`.
 inline constexpr size_t kMaxExecStrLen = 512U;
 
-/// @brief Release any dynamic g_forkSlotUsed entry matching tid once reaped by a parent.
+/// @brief Release any dynamic `g_forkSlotUsed` entry matching `tid` (caller holds `g_signalLock`).
 /// @param tid Exited child thread identifier.
-inline void releaseForkSlotByTid(uint64_t tid) noexcept
+inline void releaseForkSlotByTidUnlocked(uint64_t tid) noexcept
 {
     for (size_t i = 0U; i < kMaxForkThreads; ++i) {
         if (g_forkSlotUsed[i] && g_forkThreads[i].tid == tid) {
@@ -1075,19 +1483,29 @@ inline void releaseForkSlotByTid(uint64_t tid) noexcept
     }
 }
 
-/// @brief Allocate an unused per-process signal table slot in `g_signalTables`.
+/// @brief Release any dynamic g_forkSlotUsed entry matching tid once reaped by a parent.
+/// @param tid Exited child thread identifier.
+inline void releaseForkSlotByTid(uint64_t tid) noexcept
+{
+    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+    releaseForkSlotByTidUnlocked(tid);
+}
+
+/// @brief Allocate an unused per-process signal table slot (caller holds `g_signalLock`).
 /// @return Slot index in `[0, kMaxSignalTables)`, or `0` as fallback when exhausted.
-inline uint32_t allocateSignalTable() noexcept
+inline uint32_t allocateSignalTableUnlocked() noexcept
 {
     for (uint32_t i = 0U; i < static_cast<uint32_t>(kMaxSignalTables); ++i) {
         if (!g_signalTableUsed[i]) {
             g_signalTableUsed[i] = true;
             g_signalTables[i].resetAll();
-            g_processNextMmapAddr[i] = victorios::mm::kUserMmapBase;
+            g_processNextMmapAddr[i] = randomizeMmapBase();
             // Match the default RLIMIT_AS reported by the posix server.
             g_processRlimitAs[i] = victorios::abi::kDefaultRlimitAs;
+            g_processRlimitAsMax[i] = ~0ULL /* kRlimInfinity */;
             g_processMappedBytes[i] = 0ULL;
             g_processRlimitMemlock[i] = ~0ULL /* kRlimInfinity */;
+            g_processRlimitMemlockMax[i] = ~0ULL /* kRlimInfinity */;
             g_processMlockFuture[i] = false;
             return i;
         }
@@ -1095,9 +1513,17 @@ inline uint32_t allocateSignalTable() noexcept
     return 0U;
 }
 
-/// @brief Queue a user root PML4 physical address for deferred frame reclamation.
+/// @brief Allocate an unused per-process signal table slot in `g_signalTables`.
+/// @return Slot index in `[0, kMaxSignalTables)`, or `0` as fallback when exhausted.
+inline uint32_t allocateSignalTable() noexcept
+{
+    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+    return allocateSignalTableUnlocked();
+}
+
+/// @brief Queue a user root PML4 physical address for reclamation (caller holds `g_signalLock`).
 /// @param pml4 Physical address of the exited user PML4 table.
-inline void enqueueDestroyPml4(uint64_t pml4) noexcept
+inline void enqueueDestroyPml4Unlocked(uint64_t pml4) noexcept
 {
     if (pml4 == 0ULL || pml4 == g_kernelPml4Phys)
         return;
@@ -1113,78 +1539,125 @@ inline void enqueueDestroyPml4(uint64_t pml4) noexcept
     }
 }
 
+/// @brief Queue a user root PML4 physical address for deferred frame reclamation.
+/// @param pml4 Physical address of the exited user PML4 table.
+inline void enqueueDestroyPml4(uint64_t pml4) noexcept
+{
+    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+    enqueueDestroyPml4Unlocked(pml4);
+}
+
 /// @brief Reclaim finished worker slots, unused signal tables, and queued user address spaces.
 inline void reclaimPendingAddressSpaces() noexcept
 {
-    auto* cur = g_scheduler.currentThread();
-    for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
-        if (g_spawnedSlotUsed[i] && &g_spawnedThreads[i] != cur
-            && g_spawnedThreads[i].state == victorios::sched::ThreadState::Exited) {
-            (void)g_scheduler.removeExitedThread(g_spawnedThreads[i].tid);
-            g_spawnedSlotUsed[i] = false;
-        }
-    }
-    for (size_t i = 0U; i < kMaxForkThreads; ++i) {
-        if (g_forkSlotUsed[i] && &g_forkThreads[i] != cur
-            && g_forkThreads[i].state == victorios::sched::ThreadState::Exited) {
-            auto* parent = g_scheduler.findThread(g_forkThreads[i].parentTid);
-            if (parent == nullptr || parent->state == victorios::sched::ThreadState::Exited) {
-                (void)g_scheduler.removeExitedThread(g_forkThreads[i].tid);
-                g_forkSlotUsed[i] = false;
+    uint64_t activeCr3 = 0ULL;
+    asm volatile("mov %%cr3, %0" : "=r"(activeCr3));
+    uint64_t toDestroy[kMaxPendingDestroyPml4s] { };
+    size_t destroyCount = 0U;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        auto* cur = g_scheduler.currentThread();
+        for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
+            if (g_spawnedSlotUsed[i] && &g_spawnedThreads[i] != cur
+                && g_spawnedThreads[i].state == victorios::sched::ThreadState::Exited) {
+                (void)g_objectTable.unlinkThreadFromAllEndpoints(&g_spawnedThreads[i]);
+                (void)g_scheduler.removeExitedThread(g_spawnedThreads[i].tid);
+                g_spawnedSlotUsed[i] = false;
             }
+        }
+        for (size_t i = 0U; i < kMaxForkThreads; ++i) {
+            if (g_forkSlotUsed[i] && &g_forkThreads[i] != cur
+                && g_forkThreads[i].state == victorios::sched::ThreadState::Exited) {
+                auto* parent = g_scheduler.findThread(g_forkThreads[i].parentTid);
+                if (parent == nullptr || parent->state == victorios::sched::ThreadState::Exited) {
+                    (void)g_objectTable.unlinkThreadFromAllEndpoints(&g_forkThreads[i]);
+                    (void)g_scheduler.removeExitedThread(g_forkThreads[i].tid);
+                    g_forkSlotUsed[i] = false;
+                }
+            }
+        }
+        if (g_activePageBackend != nullptr) {
+            const size_t tcount = g_scheduler.threadCount();
+            for (uint32_t s = 1U; s < static_cast<uint32_t>(kMaxClientPoolSlots); ++s) {
+                if (!g_clientSlotInUse[s])
+                    continue;
+                bool slotReferenced = false;
+                for (size_t t = 0U; t < tcount; ++t) {
+                    auto* thr = g_scheduler.threadAt(t);
+                    if (thr != nullptr && thr->isUser
+                        && thr->state != victorios::sched::ThreadState::Unused
+                        && thr->state != victorios::sched::ThreadState::Exited
+                        && thr->clientSlot == s) {
+                        slotReferenced = true;
+                        break;
+                    }
+                }
+                if (!slotReferenced) {
+                    if (g_clientPoolFrames[s] != 0ULL) {
+                        void* kSlot = g_activePageBackend->physToVirt(g_clientPoolFrames[s]);
+                        if (kSlot != nullptr)
+                            victorios::mm::zeroizePage4K(kSlot);
+                    }
+                    g_clientSlotInUse[s] = false;
+                }
+            }
+        }
+
+        if (g_activePageBackend != nullptr) {
+            for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i) {
+                const uint64_t pml4 = g_pendingDestroyPml4s[i];
+                if (pml4 == 0ULL || pml4 == activeCr3)
+                    continue;
+                bool inUse = false;
+                const size_t count = g_scheduler.threadCount();
+                for (size_t t = 0U; t < count; ++t) {
+                    auto* thr = g_scheduler.threadAt(t);
+                    if (thr != nullptr && thr->state != victorios::sched::ThreadState::Unused
+                        && thr->state != victorios::sched::ThreadState::Exited
+                        && thr->pml4Physical == pml4) {
+                        inUse = true;
+                        break;
+                    }
+                }
+                if (inUse)
+                    continue;
+                for (size_t t = 0U; t < count; ++t) {
+                    auto* thr = g_scheduler.threadAt(t);
+                    if (thr != nullptr && thr->pml4Physical == pml4)
+                        thr->pml4Physical = 0ULL;
+                }
+                toDestroy[destroyCount++] = pml4;
+                g_pendingDestroyPml4s[i] = 0ULL;
+            }
+        }
+
+        for (uint32_t s = 0U; s < static_cast<uint32_t>(kMaxSignalTables); ++s) {
+            if (!g_signalTableUsed[s])
+                continue;
+            bool sigInUse = false;
+            const size_t count = g_scheduler.threadCount();
+            for (size_t t = 0U; t < count; ++t) {
+                auto* thr = g_scheduler.threadAt(t);
+                if (thr != nullptr && thr->isUser
+                    && thr->state != victorios::sched::ThreadState::Unused
+                    && thr->state != victorios::sched::ThreadState::Exited
+                    && thr->signalTableIdx == s) {
+                    sigInUse = true;
+                    break;
+                }
+            }
+            if (!sigInUse)
+                g_signalTableUsed[s] = false;
         }
     }
 
     if (g_activePageBackend == nullptr)
         return;
-
-    uint64_t activeCr3 = 0ULL;
-    asm volatile("mov %%cr3, %0" : "=r"(activeCr3));
     victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
-
-    for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i) {
-        const uint64_t pml4 = g_pendingDestroyPml4s[i];
-        if (pml4 == 0ULL || pml4 == activeCr3)
-            continue;
-        bool inUse = false;
-        const size_t count = g_scheduler.threadCount();
-        for (size_t t = 0U; t < count; ++t) {
-            auto* thr = g_scheduler.threadAt(t);
-            if (thr != nullptr && thr->state != victorios::sched::ThreadState::Unused
-                && thr->state != victorios::sched::ThreadState::Exited && thr->pml4Physical == pml4) {
-                inUse = true;
-                break;
-            }
-        }
-        if (inUse)
-            continue;
-        for (size_t t = 0U; t < count; ++t) {
-            auto* thr = g_scheduler.threadAt(t);
-            if (thr != nullptr && thr->pml4Physical == pml4)
-                thr->pml4Physical = 0ULL;
-        }
-        (void)userSpace.destroyUserSpace(pml4);
-        g_pendingDestroyPml4s[i] = 0ULL;
-    }
-
-    for (uint32_t s = 0U; s < static_cast<uint32_t>(kMaxSignalTables); ++s) {
-        if (!g_signalTableUsed[s])
-            continue;
-        bool sigInUse = false;
-        const size_t count = g_scheduler.threadCount();
-        for (size_t t = 0U; t < count; ++t) {
-            auto* thr = g_scheduler.threadAt(t);
-            if (thr != nullptr && thr->isUser
-                && thr->state != victorios::sched::ThreadState::Unused
-                && thr->state != victorios::sched::ThreadState::Exited
-                && thr->signalTableIdx == s) {
-                sigInUse = true;
-                break;
-            }
-        }
-        if (!sigInUse)
-            g_signalTableUsed[s] = false;
-    }
+    for (size_t i = 0U; i < destroyCount; ++i)
+        (void)userSpace.destroyUserSpace(toDestroy[i]);
 }
 
 /// @brief Verify every page covering `[addr, addr + size)` is mapped with user access in `pml4Phys`.
@@ -1275,6 +1748,7 @@ inline void sumCpuTicksForSignalTable(uint32_t signalTableIdx, uint64_t& userOut
 {
     userOut = 0ULL;
     totalOut = 0ULL;
+    victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
     const size_t n = g_scheduler.threadCount();
     for (size_t i = 0U; i < n; ++i) {
         auto* t = g_scheduler.threadAt(i);
@@ -1293,6 +1767,7 @@ inline bool hasInterruptingPending(const victorios::sched::ThreadControlBlock* c
     using namespace victorios::sys;
     if (cur == nullptr || cur->signalTableIdx >= kMaxSignalTables)
         return false;
+    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
     const ProcessSignalTable& tbl = g_signalTables[cur->signalTableIdx];
     const uint64_t pending = (cur->sigPending | tbl.processPendingMask()) & ~cur->sigMask;
     for (int32_t sig = 1; sig <= kMaxSignalNumber; ++sig) {
@@ -1319,20 +1794,36 @@ inline void notifyParentSigchld(victorios::sched::ThreadControlBlock* cur, int32
 {
     if (cur == nullptr || cur->parentTid == victorios::sched::kInvalidTid)
         return;
-    auto* parent = g_scheduler.findThread(cur->parentTid);
-    if (parent == nullptr || !parent->isUser || parent->state == victorios::sched::ThreadState::Exited
-        || parent->signalTableIdx >= kMaxSignalTables)
-        return;
-    auto& parentTbl = g_signalTables[parent->signalTableIdx];
-    if ((cldCode == 5 || cldCode == 6)
-        && (parentTbl.getAction(victorios::sys::kSigNumChld).flags & victorios::sys::kSigFlagNoCldStop) != 0U)
-        return;
-    victorios::sys::PendingSigInfo chld { };
-    chld.sig = victorios::sys::kSigNumChld;
-    chld.code = cldCode;
-    chld.pid = static_cast<int32_t>(cur->tgid != 0ULL ? cur->tgid : cur->tid);
-    (void)parentTbl.enqueueSignal(chld);
-    wakeThreadsForSignal(parent->signalTableIdx, victorios::sys::kSigNumChld);
+    uint32_t parentSigIdx = static_cast<uint32_t>(kMaxSignalTables);
+    uint64_t childPid = 0ULL;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        auto* parent = g_scheduler.findThread(cur->parentTid);
+        if (parent == nullptr || !parent->isUser
+            || parent->state == victorios::sched::ThreadState::Exited
+            || parent->signalTableIdx >= kMaxSignalTables)
+            return;
+        parentSigIdx = parent->signalTableIdx;
+        childPid = cur->tgid != 0ULL ? cur->tgid : cur->tid;
+    }
+    bool shouldWake = false;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        auto& parentTbl = g_signalTables[parentSigIdx];
+        if ((cldCode == 5 || cldCode == 6)
+            && (parentTbl.getAction(victorios::sys::kSigNumChld).flags
+                   & victorios::sys::kSigFlagNoCldStop)
+                != 0U)
+            return;
+        victorios::sys::PendingSigInfo chld { };
+        chld.sig = victorios::sys::kSigNumChld;
+        chld.code = cldCode;
+        chld.pid = static_cast<int32_t>(childPid);
+        (void)parentTbl.enqueueSignal(chld);
+        shouldWake = true;
+    }
+    if (shouldWake)
+        wakeThreadsForSignal(parentSigIdx, victorios::sys::kSigNumChld);
 }
 
 /// @brief Wake blocked threads in a signal table when an unblocked or awaited signal arrives.
@@ -1343,60 +1834,66 @@ inline void wakeThreadsForSignal(uint32_t signalTableIdx, int32_t sig) noexcept
     const uint64_t bit = victorios::sys::signalBit(sig);
     if (bit == 0ULL)
         return;
-    // SIGCONT resumes every thread of the process stopped by a stop signal
-    // and discards any pending stop signals for that process.
-    if (sig == victorios::sys::kSigNumCont) {
-        const uint64_t stopBits = victorios::sys::signalBit(victorios::sys::kSigNumStop)
-            | victorios::sys::signalBit(victorios::sys::kSigNumTstp)
-            | victorios::sys::signalBit(victorios::sys::kSigNumTtin)
-            | victorios::sys::signalBit(victorios::sys::kSigNumTtou);
-        victorios::sched::ThreadControlBlock* resumedLeader = nullptr;
-        const size_t n = g_scheduler.threadCount();
-        for (size_t i = 0U; i < n; ++i) {
+    victorios::sched::ThreadControlBlock* resumedLeader = nullptr;
+    bool wokeSigWait = false;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        // SIGCONT resumes every thread of the process stopped by a stop signal
+        // and discards any pending stop signals for that process.
+        if (sig == victorios::sys::kSigNumCont) {
+            const uint64_t stopBits = victorios::sys::signalBit(victorios::sys::kSigNumStop)
+                | victorios::sys::signalBit(victorios::sys::kSigNumTstp)
+                | victorios::sys::signalBit(victorios::sys::kSigNumTtin)
+                | victorios::sys::signalBit(victorios::sys::kSigNumTtou);
+            const size_t n = g_scheduler.threadCount();
+            for (size_t i = 0U; i < n; ++i) {
+                auto* t = g_scheduler.threadAt(i);
+                if (t != nullptr && t->signalTableIdx == signalTableIdx) {
+                    t->sigPending &= ~stopBits;
+                    if (t->stoppedBySignal) {
+                        t->stoppedBySignal = false;
+                        if (resumedLeader == nullptr)
+                            resumedLeader = t;
+                        if (t->state == victorios::sched::ThreadState::Blocked)
+                            (void)g_scheduler.wakeThread(t->tid);
+                    }
+                }
+            }
+        } else if (victorios::sys::ProcessSignalTable::defaultStops(sig)) {
+            const uint64_t contBit = victorios::sys::signalBit(victorios::sys::kSigNumCont);
+            const size_t n = g_scheduler.threadCount();
+            for (size_t i = 0U; i < n; ++i) {
+                auto* t = g_scheduler.threadAt(i);
+                if (t != nullptr && t->signalTableIdx == signalTableIdx)
+                    t->sigPending &= ~contBit;
+            }
+        }
+        const size_t count = g_scheduler.threadCount();
+        for (size_t i = 0U; i < count; ++i) {
             auto* t = g_scheduler.threadAt(i);
-            if (t != nullptr && t->signalTableIdx == signalTableIdx) {
-                t->sigPending &= ~stopBits;
-                if (t->stoppedBySignal) {
-                    t->stoppedBySignal = false;
-                    if (resumedLeader == nullptr)
-                        resumedLeader = t;
-                    if (t->state == victorios::sched::ThreadState::Blocked)
-                        (void)g_scheduler.wakeThread(t->tid);
+            if (t == nullptr || !t->isUser || t->state != victorios::sched::ThreadState::Blocked
+                || t->signalTableIdx != signalTableIdx)
+                continue;
+            if (t->waitingSigWait && (t->sigWaitSet & bit) != 0ULL) {
+                t->sleepDeadlineTick = 0ULL;
+                (void)g_scheduler.wakeThread(t->tid);
+                wokeSigWait = true;
+                break;
+            }
+            if ((t->sigMask & bit) == 0ULL || sig == victorios::sys::kSigNumKill) {
+                if (t->inSigSuspend || t->futexKey != 0ULL || t->waitingIrq) {
+                    t->wakeInterrupted = true;
+                    t->futexKey = 0ULL;
+                    t->waitingIrq = false;
+                    t->sleepDeadlineTick = 0ULL;
+                    (void)g_scheduler.wakeThread(t->tid);
                 }
             }
         }
-        if (resumedLeader != nullptr)
-            notifyParentSigchld(resumedLeader, 6);
-    } else if (victorios::sys::ProcessSignalTable::defaultStops(sig)) {
-        const uint64_t contBit = victorios::sys::signalBit(victorios::sys::kSigNumCont);
-        const size_t n = g_scheduler.threadCount();
-        for (size_t i = 0U; i < n; ++i) {
-            auto* t = g_scheduler.threadAt(i);
-            if (t != nullptr && t->signalTableIdx == signalTableIdx)
-                t->sigPending &= ~contBit;
-        }
     }
-    const size_t count = g_scheduler.threadCount();
-    for (size_t i = 0U; i < count; ++i) {
-        auto* t = g_scheduler.threadAt(i);
-        if (t == nullptr || !t->isUser || t->state != victorios::sched::ThreadState::Blocked
-            || t->signalTableIdx != signalTableIdx)
-            continue;
-        if (t->waitingSigWait && (t->sigWaitSet & bit) != 0ULL) {
-            t->sleepDeadlineTick = 0ULL;
-            (void)g_scheduler.wakeThread(t->tid);
-            return;
-        }
-        if ((t->sigMask & bit) == 0ULL || sig == victorios::sys::kSigNumKill) {
-            if (t->inSigSuspend || t->futexKey != 0ULL || t->waitingIrq) {
-                t->wakeInterrupted = true;
-                t->futexKey = 0ULL;
-                t->waitingIrq = false;
-                t->sleepDeadlineTick = 0ULL;
-                (void)g_scheduler.wakeThread(t->tid);
-            }
-        }
-    }
+    if (resumedLeader != nullptr)
+        notifyParentSigchld(resumedLeader, 6);
+    (void)wokeSigWait;
 }
 
 /// @brief Stop all threads sharing `cur->tgid`, signal parent `SIGCHLD`, and enqueue address space reclamation.
@@ -1406,34 +1903,48 @@ inline void terminateThreadGroup(victorios::sched::ThreadControlBlock* cur, int6
 {
     if (cur == nullptr)
         return;
-    const uint64_t leaderTid = cur->tgid != victorios::sched::kInvalidTid ? cur->tgid : cur->tid;
-    const uint64_t pml4 = cur->pml4Physical;
-    const size_t count = g_scheduler.threadCount();
-    for (size_t i = 0U; i < count; ++i) {
-        auto* t = g_scheduler.threadAt(i);
-        if (t == nullptr || !t->isUser || t->state == victorios::sched::ThreadState::Unused)
-            continue;
-        const uint64_t tLeader = t->tgid != victorios::sched::kInvalidTid ? t->tgid : t->tid;
-        if (t == cur || tLeader == leaderTid) {
-            if (t->state != victorios::sched::ThreadState::Exited) {
-                t->exitCode = exitCode;
-                t->state = victorios::sched::ThreadState::Exited;
+    uint32_t parentSigIdx = static_cast<uint32_t>(kMaxSignalTables);
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        const uint64_t leaderTid = cur->tgid != victorios::sched::kInvalidTid ? cur->tgid : cur->tid;
+        const uint64_t pml4 = cur->pml4Physical;
+        const size_t count = g_scheduler.threadCount();
+        for (size_t i = 0U; i < count; ++i) {
+            auto* t = g_scheduler.threadAt(i);
+            if (t == nullptr || !t->isUser || t->state == victorios::sched::ThreadState::Unused)
+                continue;
+            const uint64_t tLeader = t->tgid != victorios::sched::kInvalidTid ? t->tgid : t->tid;
+            if (t == cur || tLeader == leaderTid) {
+                if (t->state != victorios::sched::ThreadState::Exited) {
+                    t->exitCode = exitCode;
+                    t->state = victorios::sched::ThreadState::Exited;
+                }
+                t->futexKey = 0ULL;
+                t->waitingIrq = false;
+                t->waitingSigWait = false;
+                t->sleepDeadlineTick = 0ULL;
+                (void)g_objectTable.unlinkThreadFromAllEndpoints(t);
             }
         }
-    }
-    if (cur->parentTid != victorios::sched::kInvalidTid) {
-        auto* parent = g_scheduler.findThread(cur->parentTid);
-        if (parent != nullptr && parent->isUser && parent->state != victorios::sched::ThreadState::Exited
-            && parent->signalTableIdx < kMaxSignalTables) {
-            victorios::sys::PendingSigInfo chld { };
-            chld.sig = victorios::sys::kSigNumChld;
-            chld.code = 1;
-            chld.pid = static_cast<int32_t>(leaderTid);
-            (void)g_signalTables[parent->signalTableIdx].enqueueSignal(chld);
-            wakeThreadsForSignal(parent->signalTableIdx, victorios::sys::kSigNumChld);
+        if (cur->parentTid != victorios::sched::kInvalidTid) {
+            auto* parent = g_scheduler.findThread(cur->parentTid);
+            if (parent != nullptr && parent->isUser
+                && parent->state != victorios::sched::ThreadState::Exited
+                && parent->signalTableIdx < kMaxSignalTables) {
+                victorios::sys::PendingSigInfo chld { };
+                chld.sig = victorios::sys::kSigNumChld;
+                chld.code = 1;
+                chld.pid = static_cast<int32_t>(leaderTid);
+                (void)g_signalTables[parent->signalTableIdx].enqueueSignal(chld);
+                parentSigIdx = parent->signalTableIdx;
+            }
         }
+        enqueueDestroyPml4Unlocked(pml4);
     }
-    enqueueDestroyPml4(pml4);
+    if (parentSigIdx < kMaxSignalTables)
+        wakeThreadsForSignal(parentSigIdx, victorios::sys::kSigNumChld);
 }
 
 /// @brief Populate a Ring-3 `UserSignalFrame` on user stack and compute handler entry arguments.
@@ -1484,6 +1995,8 @@ inline bool setupUserSignalFrame(victorios::sched::ThreadControlBlock* cur,
 
     // Track alternate-stack residency so sigaltstack reports SS_ONSTACK and
     // rejects changes while a handler runs on the alternate stack.
+    const uint32_t prevAltFlags = cur->altStackFlags;
+    const uint32_t prevAltDepth = cur->altStackDepth;
     const bool usesAltStack = (act.flags & victorios::sys::kSigFlagOnStack) != 0U
         && (cur->altStackFlags & victorios::sys::kAltStackDisable) == 0U
         && cur->altStackBase != 0ULL
@@ -1495,7 +2008,8 @@ inline bool setupUserSignalFrame(victorios::sched::ThreadControlBlock* cur,
         ++cur->altStackDepth;
     }
 
-    auto* uf = reinterpret_cast<UserSignalFrame*>(static_cast<uintptr_t>(frameAddr));
+    UserSignalFrame localUf { };
+    auto* uf = &localUf;
     memset(uf, 0, sizeof(UserSignalFrame));
     uf->restorerAddr = act.restorer;
     uf->r15 = savedR15;
@@ -1551,6 +2065,12 @@ inline bool setupUserSignalFrame(victorios::sched::ThreadControlBlock* cur,
     gregs[17] = savedRflags;
     *reinterpret_cast<uint64_t*>(uf->ucontextBytes + 296U) = uf->savedSigMask;
 
+    if (!copyToUserObj(frameAddr, localUf)) {
+        cur->altStackFlags = prevAltFlags;
+        cur->altStackDepth = prevAltDepth;
+        return false;
+    }
+
     cur->inSigSuspend = false;
     cur->sigMask = (cur->sigMask | act.mask)
         & ~(signalBit(kSigNumKill) | signalBit(kSigNumStop));
@@ -1558,6 +2078,7 @@ inline bool setupUserSignalFrame(victorios::sched::ThreadControlBlock* cur,
         cur->sigMask |= signalBit(info.sig);
     if ((act.flags & kSigFlagResetHand) != 0U && cur->signalTableIdx < kMaxSignalTables) {
         KernelSigAction resetAct { };
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
         (void)g_signalTables[cur->signalTableIdx].setAction(info.sig, resetAct);
     }
 
@@ -1578,11 +2099,20 @@ inline void deliverPendingSignalFromSyscall(victorios::sched::ThreadControlBlock
     if (cur == nullptr || !cur->isUser || cur->signalTableIdx >= kMaxSignalTables)
         return;
 
-    ProcessSignalTable& tbl = g_signalTables[cur->signalTableIdx];
-    const uint64_t allowed = ~cur->sigMask;
-    PendingSigInfo info { };
-    while (tbl.popDeliverable(cur->sigPending, allowed, info, cur->tid)) {
-        const KernelSigAction act = tbl.getAction(info.sig);
+    for (;;) {
+        PendingSigInfo info { };
+        KernelSigAction act { };
+        bool hasSig = false;
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            ProcessSignalTable& tbl = g_signalTables[cur->signalTableIdx];
+            if (tbl.popDeliverable(cur->sigPending, ~cur->sigMask, info, cur->tid)) {
+                act = tbl.getAction(info.sig);
+                hasSig = true;
+            }
+        }
+        if (!hasSig)
+            break;
         if (act.handler == kSigActionIgnore)
             continue;
         if (act.handler == kSigActionDefault) {
@@ -1590,30 +2120,24 @@ inline void deliverPendingSignalFromSyscall(victorios::sched::ThreadControlBlock
                 // Stop the thread until a SIGCONT clears the flag.
                 cur->stoppedBySignal = true;
                 notifyParentSigchld(cur, 5);
-                (void)g_scheduler.blockCurrent();
+                {
+                    victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                    (void)g_scheduler.blockCurrent();
+                }
                 switchAfterIpcBlock(cur);
                 return;
             }
             if (info.sig == kSigNumCont) {
-                const size_t n = g_scheduler.threadCount();
-                for (size_t i = 0U; i < n; ++i) {
-                    auto* t = g_scheduler.threadAt(i);
-                    if (t != nullptr && t->signalTableIdx == cur->signalTableIdx && t->stoppedBySignal) {
-                        t->stoppedBySignal = false;
-                        if (t->state == victorios::sched::ThreadState::Blocked)
-                            (void)g_scheduler.wakeThread(t->tid);
-                    }
-                }
+                wakeThreadsForSignal(cur->signalTableIdx, kSigNumCont);
                 continue;
             }
             if (!ProcessSignalTable::defaultTerminates(info.sig))
                 continue;
-            asm volatile("cli");
             terminateThreadGroup(cur, 128LL + static_cast<int64_t>(info.sig));
-            auto* next = g_scheduler.scheduleNext();
-            if (next == &g_bootstrapThread) {
-                writeMsr(victorios::abi::kMsrGsBase, 0ULL);
-                writeMsr(victorios::abi::kMsrKernelGsBase, reinterpret_cast<uint64_t>(&g_perCpu));
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                next = g_scheduler.scheduleNext();
             }
             switchToThread(cur, next);
             haltForever();
@@ -1626,9 +2150,12 @@ inline void deliverPendingSignalFromSyscall(victorios::sched::ThreadControlBlock
                 frame->arg5, frame->arg3, frame->userRflags, frame->r12, frame->r13, frame->r14,
                 frame->r15, frame->userRip, frame->userRflags, frame->userRsp, frameAddr,
                 infoAddr, uctxAddr)) {
-            asm volatile("cli");
             terminateThreadGroup(cur, 128LL + static_cast<int64_t>(kSigNumSegv));
-            auto* next = g_scheduler.scheduleNext();
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                next = g_scheduler.scheduleNext();
+            }
             switchToThread(cur, next);
             haltForever();
         }
@@ -1657,10 +2184,20 @@ inline void deliverPendingSignalFromInterrupt(victorios::sched::ThreadControlBlo
         || cur->signalTableIdx >= kMaxSignalTables)
         return;
 
-    ProcessSignalTable& tbl = g_signalTables[cur->signalTableIdx];
-    PendingSigInfo info { };
-    while (tbl.popDeliverable(cur->sigPending, ~cur->sigMask, info, cur->tid)) {
-        const KernelSigAction act = tbl.getAction(info.sig);
+    for (;;) {
+        PendingSigInfo info { };
+        KernelSigAction act { };
+        bool hasSig = false;
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            ProcessSignalTable& tbl = g_signalTables[cur->signalTableIdx];
+            if (tbl.popDeliverable(cur->sigPending, ~cur->sigMask, info, cur->tid)) {
+                act = tbl.getAction(info.sig);
+                hasSig = true;
+            }
+        }
+        if (!hasSig)
+            break;
         if (act.handler == kSigActionIgnore)
             continue;
         if (act.handler == kSigActionDefault) {
@@ -1668,27 +2205,27 @@ inline void deliverPendingSignalFromInterrupt(victorios::sched::ThreadControlBlo
                 // Stop the thread until a SIGCONT clears the flag.
                 cur->stoppedBySignal = true;
                 notifyParentSigchld(cur, 5);
-                (void)g_scheduler.blockCurrent();
-                auto* next = g_scheduler.scheduleNext();
+                victorios::sched::ThreadControlBlock* next = nullptr;
+                {
+                    victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                    (void)g_scheduler.blockCurrent();
+                    next = g_scheduler.scheduleNext();
+                }
                 switchToThread(cur, next);
                 return;
             }
             if (info.sig == kSigNumCont) {
-                const size_t n = g_scheduler.threadCount();
-                for (size_t i = 0U; i < n; ++i) {
-                    auto* t = g_scheduler.threadAt(i);
-                    if (t != nullptr && t->signalTableIdx == cur->signalTableIdx && t->stoppedBySignal) {
-                        t->stoppedBySignal = false;
-                        if (t->state == victorios::sched::ThreadState::Blocked)
-                            (void)g_scheduler.wakeThread(t->tid);
-                    }
-                }
+                wakeThreadsForSignal(cur->signalTableIdx, kSigNumCont);
                 continue;
             }
             if (!ProcessSignalTable::defaultTerminates(info.sig))
                 continue;
             terminateThreadGroup(cur, 128LL + static_cast<int64_t>(info.sig));
-            auto* next = g_scheduler.scheduleNext();
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                next = g_scheduler.scheduleNext();
+            }
             switchToThread(cur, next);
             haltForever();
         }
@@ -1700,7 +2237,11 @@ inline void deliverPendingSignalFromInterrupt(victorios::sched::ThreadControlBlo
                 frame->r10, frame->r11, frame->r12, frame->r13, frame->r14, frame->r15,
                 frame->rip, frame->rflags, frame->rsp, frameAddr, infoAddr, uctxAddr)) {
             terminateThreadGroup(cur, 128LL + static_cast<int64_t>(kSigNumSegv));
-            auto* next = g_scheduler.scheduleNext();
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                next = g_scheduler.scheduleNext();
+            }
             switchToThread(cur, next);
             haltForever();
         }
@@ -1731,25 +2272,15 @@ inline bool copyUserStringArray(uint64_t arrayAddr, char storage[][kMaxExecStrLe
 
     for (size_t i = 0U; i < maxCount; ++i) {
         const uint64_t ptrAddr = arrayAddr + static_cast<uint64_t>(i) * sizeof(uint64_t);
-        if (!victorios::abi::isCanonicalUserAddress(ptrAddr))
+        uint64_t strAddr = 0ULL;
+        if (!copyFromUserObj(strAddr, ptrAddr))
             return false;
-        const uint64_t strAddr = *reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(ptrAddr));
         if (strAddr == 0ULL)
             return true;
-        if (!victorios::abi::isCanonicalUserAddress(strAddr))
-            return false;
 
         size_t len = 0U;
-        while (len + 1U < kMaxExecStrLen) {
-            if (!victorios::abi::isCanonicalUserAddress(strAddr + len))
-                return false;
-            const char ch = *reinterpret_cast<const char*>(static_cast<uintptr_t>(strAddr + len));
-            if (ch == '\0')
-                break;
-            storage[i][len] = ch;
-            ++len;
-        }
-        storage[i][len] = '\0';
+        if (!copyUserCString(strAddr, storage[i], kMaxExecStrLen, len))
+            return false;
         views[i] = victorios::types::StringView(storage[i], len);
         ++outCount;
     }
@@ -1822,6 +2353,22 @@ inline bool resolveTarElfSpan(
     return false;
 }
 
+/// @brief Return true when `cur` is the privileged `drv.elf` device server thread.
+/// @param cur Calling ThreadControlBlock pointer.
+/// @return True when `cur` matches the `M5` or `M6` driver server thread.
+inline bool isDrvServerThread(const victorios::sched::ThreadControlBlock* cur) noexcept
+{
+    return cur == &g_m6Threads[0] || cur == &g_m5Threads[0];
+}
+
+/// @brief Return true when `cur` is the privileged `posix.elf` personality server thread.
+/// @param cur Calling ThreadControlBlock pointer.
+/// @return True when `cur` matches the `M5` or `M6` POSIX server thread.
+inline bool isPosixServerThread(const victorios::sched::ThreadControlBlock* cur) noexcept
+{
+    return cur == &g_m6Threads[4] || cur == &g_m5Threads[4];
+}
+
 /// @brief Handle `ExecImage`: replace cur address space with ELF64 image and System V stack.
 /// @param cur Active caller ThreadControlBlock entering a new executable.
 /// @param frame Saved `SyscallFrame` updated with new RIP and RSP on success.
@@ -1838,162 +2385,267 @@ inline int64_t handleExecImage(victorios::sched::ThreadControlBlock* cur,
     if (cur == nullptr || g_activePageBackend == nullptr)
         return kErrBadCap;
 
-    victorios::types::Span<const uint8_t> elfSpan { };
-    if (frame->arg1 == 0ULL) {
-        if (!isCanonicalUserAddress(frame->arg0))
+    // Privileged control path for `posix.elf` to arm or consume verified `setuid`/`setgid` exec.
+    if (frame->arg1 == UINT64_MAX) {
+        if (!isPosixServerThread(cur))
+            return kErrPerm;
+        uint8_t digest[victorios::sys::kSha256DigestBytes] { };
+        if (frame->arg3 != 0ULL
+            && !copyFromUser(digest, frame->arg2, sizeof(digest)))
             return kErrFault;
-        char pathBuf[256] { };
-        size_t pathLen = 0U;
-        while (pathLen + 1U < sizeof(pathBuf)) {
-            if (!isCanonicalUserAddress(frame->arg0 + pathLen))
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        auto* target = g_scheduler.findThread(frame->arg0);
+        if (target == nullptr || !target->isUser
+            || target->state == victorios::sched::ThreadState::Exited)
+            return kErrSrch;
+        target->pendingSecureExec = (frame->arg3 != 0ULL);
+        target->execVerified = false;
+        for (size_t i = 0U; i < sizeof(digest); ++i)
+            target->expectedExecDigest[i] = frame->arg3 != 0ULL ? digest[i] : 0U;
+        return 0LL;
+    }
+    if (frame->arg1 == UINT64_MAX - 1ULL) {
+        if (!isPosixServerThread(cur))
+            return kErrPerm;
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        auto* target = g_scheduler.findThread(frame->arg0);
+        if (target == nullptr || !target->isUser)
+            return kErrSrch;
+        const bool verified = target->execVerified;
+        target->execVerified = false;
+        return verified ? 1LL : 0LL;
+    }
+
+    uint64_t newPml4 = 0ULL;
+    uint64_t entryPoint = 0ULL;
+    uint64_t loadCursor = 0ULL;
+    uint64_t initialRsp = 0ULL;
+    {
+        victorios::smp::ScopedLockGuard execGuard(g_execLock);
+        victorios::types::Span<const uint8_t> elfSpan { };
+        if (frame->arg1 == 0ULL) {
+            char pathBuf[256] { };
+            size_t pathLen = 0U;
+            if (!copyUserCString(frame->arg0, pathBuf, sizeof(pathBuf), pathLen))
                 return kErrFault;
-            const char ch = *reinterpret_cast<const char*>(static_cast<uintptr_t>(frame->arg0 + pathLen));
-            if (ch == '\0')
-                break;
-            pathBuf[pathLen++] = ch;
+            if (!resolveTarElfSpan(victorios::types::StringView(pathBuf, pathLen), elfSpan))
+                return kErrNoEnt;
+        } else {
+            if (!isValidUserRange(frame->arg0, frame->arg1, kMaxExecImageBytes))
+                return kErrFault;
+            if (!copyFromUser(g_execElfBuf, frame->arg0, static_cast<size_t>(frame->arg1)))
+                return kErrFault;
+            elfSpan = victorios::types::Span<const uint8_t>(
+                g_execElfBuf, static_cast<size_t>(frame->arg1));
         }
-        pathBuf[pathLen] = '\0';
-        if (!resolveTarElfSpan(victorios::types::StringView(pathBuf, pathLen), elfSpan))
-            return kErrNoEnt;
-    } else {
-        if (!isValidUserRange(frame->arg0, frame->arg1, kMaxExecImageBytes))
+
+        static char argvBuf[kMaxExecArgs][kMaxExecStrLen];
+        static char envpBuf[kMaxExecArgs][kMaxExecStrLen];
+        victorios::types::StringView argvViews[kMaxExecArgs] { };
+        victorios::types::StringView envpViews[kMaxExecArgs] { };
+        size_t argc = 0U;
+        size_t envc = 0U;
+        if (!copyUserStringArray(frame->arg2, argvBuf, argvViews, kMaxExecArgs, argc)
+            || !copyUserStringArray(frame->arg3, envpBuf, envpViews, kMaxExecArgs, envc))
             return kErrFault;
-        elfSpan = victorios::types::Span<const uint8_t>(
-            reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(frame->arg0)),
-            static_cast<size_t>(frame->arg1));
-    }
 
-    static char argvBuf[kMaxExecArgs][kMaxExecStrLen];
-    static char envpBuf[kMaxExecArgs][kMaxExecStrLen];
-    victorios::types::StringView argvViews[kMaxExecArgs] { };
-    victorios::types::StringView envpViews[kMaxExecArgs] { };
-    size_t argc = 0U;
-    size_t envc = 0U;
-    if (!copyUserStringArray(frame->arg2, argvBuf, argvViews, kMaxExecArgs, argc)
-        || !copyUserStringArray(frame->arg3, envpBuf, envpViews, kMaxExecArgs, envc))
-        return kErrFault;
+        victorios::sys::Sha256Digest actualDigest { };
+        victorios::sys::Sha256::compute(elfSpan.data(), elfSpan.size(), actualDigest);
 
-    UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
-    const uint64_t newPml4 = userSpace.create(g_kernelPml4Phys);
-    if (newPml4 == 0ULL)
-        return kErrNoMem;
+        UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
+        newPml4 = userSpace.create(g_kernelPml4Phys);
+        if (newPml4 == 0ULL)
+            return kErrNoMem;
 
-    uint16_t objectType = kObjectTypeExec;
-    if (Elf64Parser::readObjectType(elfSpan, objectType) != ParseError::Ok) {
-        (void)userSpace.destroyUserSpace(newPml4);
-        return kErrNoExec;
-    }
-    victorios::types::Span<const uint8_t> interpSpan { };
-    if (Elf64Parser::extractInterpSpan(elfSpan, interpSpan) != ParseError::Ok) {
-        (void)userSpace.destroyUserSpace(newPml4);
-        return kErrNoExec;
-    }
-    // Position-independent objects allocate from the fresh per-process mmap cursor region.
-    // Fixed-address ET_EXEC objects always load at bias zero.
-    uint64_t loadCursor = kUserMmapBase;
-    const uint64_t mainBias = objectType == kObjectTypeDyn ? loadCursor : 0ULL;
-
-    ElfLoadInfo elfInfo { };
-    if (!userSpace.loadElf64WithInfo(newPml4, elfSpan, elfInfo, mainBias)) {
-        (void)userSpace.destroyUserSpace(newPml4);
-        return kErrNoExec;
-    }
-    if (mainBias != 0ULL)
-        loadCursor = mainBias + elfInfo.spanSize;
-
-    ElfLoadInfo interpInfo { };
-    uint64_t entryPoint = elfInfo.entryAddress;
-    if (!interpSpan.empty()) {
-        const size_t pathLen = interpSpan.size() - 1U;
-        if (pathLen >= 256U) {
-            (void)userSpace.destroyUserSpace(newPml4);
-            return kErrNoEnt;
-        }
-        const auto* pathData = reinterpret_cast<const char*>(interpSpan.data());
-        victorios::types::Span<const uint8_t> interpElf { };
-        if (!resolveTarElfSpan(victorios::types::StringView(pathData, pathLen), interpElf)) {
-            (void)userSpace.destroyUserSpace(newPml4);
-            return kErrNoEnt;
-        }
-        uint16_t interpType = kObjectTypeExec;
-        if (Elf64Parser::readObjectType(interpElf, interpType) != ParseError::Ok) {
+        uint16_t objectType = kObjectTypeExec;
+        if (Elf64Parser::readObjectType(elfSpan, objectType) != ParseError::Ok) {
             (void)userSpace.destroyUserSpace(newPml4);
             return kErrNoExec;
         }
-        const uint64_t interpBias = interpType == kObjectTypeDyn ? loadCursor : 0ULL;
-        if (!userSpace.loadElf64WithInfo(newPml4, interpElf, interpInfo, interpBias)) {
+        victorios::types::Span<const uint8_t> interpSpan { };
+        if (Elf64Parser::extractInterpSpan(elfSpan, interpSpan) != ParseError::Ok) {
             (void)userSpace.destroyUserSpace(newPml4);
             return kErrNoExec;
         }
-        if (interpBias != 0ULL)
-            loadCursor += interpInfo.spanSize;
-        entryPoint = interpInfo.entryAddress;
-    }
+        // Position-independent objects allocate from a randomized per-process mmap region.
+        // Fixed-address ET_EXEC objects always load at bias zero.
+        loadCursor = randomizeMmapBase();
+        const uint64_t mainBias = objectType == kObjectTypeDyn ? loadCursor : 0ULL;
 
-    constexpr size_t kExecStackPages = 8U;
-    PageTableMapper<KernelPageBackend> mapper(*g_activePageBackend);
-    const uint64_t stackFlags = kFlagUser | kFlagWritable | kFlagNoExecute;
-    uint64_t topStackFramePhys = 0ULL;
-    for (size_t i = 0U; i < kExecStackPages; ++i) {
-        const uint64_t pageVirt = kUserStackTop - static_cast<uint64_t>(kExecStackPages - i) * kPageSize4K;
-        const uint64_t framePhys = g_activePageBackend->allocateZeroedFrame();
-        if (framePhys == 0ULL || !mapper.mapPage4K(newPml4, pageVirt, framePhys, stackFlags)) {
+        ElfLoadInfo elfInfo { };
+        if (!userSpace.loadElf64WithInfo(newPml4, elfSpan, elfInfo, mainBias)) {
+            (void)userSpace.destroyUserSpace(newPml4);
+            return kErrNoExec;
+        }
+        if (mainBias != 0ULL) {
+            const uint64_t gapPages = (kernelRandomU64() & 0xFFULL) + 1ULL;
+            loadCursor = mainBias + elfInfo.spanSize + (gapPages * kPageSize4K);
+        }
+
+        ElfLoadInfo interpInfo { };
+        entryPoint = elfInfo.entryAddress;
+        if (!interpSpan.empty()) {
+            const size_t pathLen = interpSpan.size() - 1U;
+            if (pathLen >= 256U) {
+                (void)userSpace.destroyUserSpace(newPml4);
+                return kErrNoEnt;
+            }
+            const auto* pathData = reinterpret_cast<const char*>(interpSpan.data());
+            victorios::types::Span<const uint8_t> interpElf { };
+            if (!resolveTarElfSpan(victorios::types::StringView(pathData, pathLen), interpElf)) {
+                (void)userSpace.destroyUserSpace(newPml4);
+                return kErrNoEnt;
+            }
+            uint16_t interpType = kObjectTypeExec;
+            if (Elf64Parser::readObjectType(interpElf, interpType) != ParseError::Ok) {
+                (void)userSpace.destroyUserSpace(newPml4);
+                return kErrNoExec;
+            }
+            const uint64_t interpBias = interpType == kObjectTypeDyn ? loadCursor : 0ULL;
+            if (!userSpace.loadElf64WithInfo(newPml4, interpElf, interpInfo, interpBias)) {
+                (void)userSpace.destroyUserSpace(newPml4);
+                return kErrNoExec;
+            }
+            if (interpBias != 0ULL)
+                loadCursor += interpInfo.spanSize;
+            entryPoint = interpInfo.entryAddress;
+        }
+
+        constexpr size_t kExecStackPages = 8U;
+        const uint64_t stackTop = randomizeUserStackTop();
+        PageTableMapper<KernelPageBackend> mapper(*g_activePageBackend);
+        const uint64_t stackFlags = kFlagUser | kFlagWritable | kFlagNoExecute;
+        uint64_t topStackFramePhys = 0ULL;
+        for (size_t i = 0U; i < kExecStackPages; ++i) {
+            const uint64_t pageVirt = stackTop - static_cast<uint64_t>(kExecStackPages - i) * kPageSize4K;
+            const uint64_t framePhys = g_activePageBackend->allocateZeroedFrame();
+            if (framePhys == 0ULL || !mapper.mapPage4K(newPml4, pageVirt, framePhys, stackFlags)) {
+                (void)userSpace.destroyUserSpace(newPml4);
+                return kErrNoMem;
+            }
+            if (i + 1U == kExecStackPages)
+                topStackFramePhys = framePhys;
+        }
+
+        auto* topVirt = static_cast<uint8_t*>(g_activePageBackend->physToVirt(topStackFramePhys));
+        if (topVirt == nullptr) {
             (void)userSpace.destroyUserSpace(newPml4);
             return kErrNoMem;
         }
-        if (i + 1U == kExecStackPages)
-            topStackFramePhys = framePhys;
-    }
 
-    auto* topVirt = static_cast<uint8_t*>(g_activePageBackend->physToVirt(topStackFramePhys));
-    if (topVirt == nullptr) {
-        (void)userSpace.destroyUserSpace(newPml4);
-        return kErrNoMem;
-    }
+        bool isSecureExec = false;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            if (cur->pendingSecureExec) {
+                victorios::sys::Sha256Digest expected { };
+                for (size_t i = 0U; i < victorios::sys::kSha256DigestBytes; ++i)
+                    expected.bytes[i] = cur->expectedExecDigest[i];
+                const bool matched = actualDigest.equals(expected);
+                isSecureExec = matched;
+                cur->execVerified = matched;
+                cur->pendingSecureExec = false;
+                for (size_t i = 0U; i < victorios::sys::kSha256DigestBytes; ++i)
+                    cur->expectedExecDigest[i] = 0U;
+            } else {
+                cur->execVerified = false;
+            }
+        }
 
-    AuxEntry auxv[6] = { };
-    size_t auxvCount = 0U;
-    auxv[auxvCount++] = { kAtPhdr, elfInfo.phdrVaddr };
-    auxv[auxvCount++] = { kAtPhent, elfInfo.phentSize };
-    auxv[auxvCount++] = { kAtPhnum, elfInfo.phnum };
-    auxv[auxvCount++] = { kAtPagesz, kPageSize4K };
-    auxv[auxvCount++] = { kAtEntry, elfInfo.entryAddress };
-    if (!interpSpan.empty())
-        auxv[auxvCount++] = { kAtBase, interpInfo.loadBias };
-    uint64_t initialRsp = 0ULL;
-    if (!UserStackBuilder::build(victorios::types::Span<uint8_t>(topVirt, kPageSize4K), kUserStackTop,
+        AuxEntry auxv[7] = { };
+        size_t auxvCount = 0U;
+        auxv[auxvCount++] = { kAtPhdr, elfInfo.phdrVaddr };
+        auxv[auxvCount++] = { kAtPhent, elfInfo.phentSize };
+        auxv[auxvCount++] = { kAtPhnum, elfInfo.phnum };
+        auxv[auxvCount++] = { kAtPagesz, kPageSize4K };
+        auxv[auxvCount++] = { kAtEntry, elfInfo.entryAddress };
+        auxv[auxvCount++] = { kAtSecure, isSecureExec ? 1ULL : 0ULL };
+        if (!interpSpan.empty())
+            auxv[auxvCount++] = { kAtBase, interpInfo.loadBias };
+        uint8_t atRandom[16] { };
+        (void)kernelRandomBytes(atRandom, sizeof(atRandom));
+        const bool stackOk = UserStackBuilder::build(
+            victorios::types::Span<uint8_t>(topVirt, kPageSize4K), stackTop,
             victorios::types::Span<const victorios::types::StringView>(argvViews, argc),
             victorios::types::Span<const victorios::types::StringView>(envpViews, envc),
-            victorios::types::Span<const AuxEntry>(auxv, auxvCount), initialRsp)) {
-        (void)userSpace.destroyUserSpace(newPml4);
-        return kErrNoMem;
-    }
+            victorios::types::Span<const AuxEntry>(auxv, auxvCount), initialRsp,
+            victorios::types::Span<const uint8_t>(atRandom, sizeof(atRandom)));
+        victorios::mm::zeroizeBytes(atRandom, sizeof(atRandom));
+        if (!stackOk) {
+            (void)userSpace.destroyUserSpace(newPml4);
+            return kErrNoMem;
+        }
 
-    if (cur->ipcFramePhys != 0ULL
-        && !userSpace.mapSharedRegion(newPml4, kClientPosixBufAddr, cur->ipcFramePhys, kPageSize4K, true)) {
-        (void)userSpace.destroyUserSpace(newPml4);
-        return kErrNoMem;
+        if (cur->ipcFramePhys != 0ULL
+            && !userSpace.mapSharedRegion(
+                newPml4, kClientPosixBufAddr, cur->ipcFramePhys, kPageSize4K, true)) {
+            (void)userSpace.destroyUserSpace(newPml4);
+            return kErrNoMem;
+        }
     }
 
     const uint64_t oldPml4 = cur->pml4Physical;
-    cur->pml4Physical = newPml4;
-    cur->userEntry = entryPoint;
-    cur->userStackTop = initialRsp;
-    cur->fsBase = 0ULL;
-    cur->nextMmapAddr = loadCursor;
-    cur->hasFxState = false;
-    cur->altStackBase = 0ULL;
-    cur->altStackSize = 0ULL;
-    cur->altStackFlags = victorios::sys::kAltStackDisable;
-    if (cur->signalTableIdx < kMaxSignalTables) {
-        g_signalTables[cur->signalTableIdx].resetForExec();
-        g_processNextMmapAddr[cur->signalTableIdx] = loadCursor;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        const uint64_t leaderTid = cur->tgid != victorios::sched::kInvalidTid ? cur->tgid : cur->tid;
+        const size_t count = g_scheduler.threadCount();
+        for (size_t i = 0U; i < count; ++i) {
+            auto* t = g_scheduler.threadAt(i);
+            if (t == nullptr || t == cur || !t->isUser
+                || t->state == victorios::sched::ThreadState::Unused)
+                continue;
+            const uint64_t tLeader = t->tgid != victorios::sched::kInvalidTid ? t->tgid : t->tid;
+            if (tLeader == leaderTid || (oldPml4 != 0ULL && t->pml4Physical == oldPml4)) {
+                t->exitCode = 0LL;
+                t->state = victorios::sched::ThreadState::Exited;
+                t->futexKey = 0ULL;
+                t->waitingIrq = false;
+                t->waitingSigWait = false;
+                t->sleepDeadlineTick = 0ULL;
+                t->pml4Physical = 0ULL;
+                (void)g_objectTable.unlinkThreadFromAllEndpoints(t);
+            }
+        }
+        for (size_t j = 0U; j < kMaxSpawnedUserThreads; ++j) {
+            if (g_spawnedSlotUsed[j] && &g_spawnedThreads[j] != cur
+                && g_spawnedThreads[j].state == victorios::sched::ThreadState::Exited) {
+                const uint64_t sLeader = g_spawnedThreads[j].tgid != victorios::sched::kInvalidTid
+                    ? g_spawnedThreads[j].tgid
+                    : g_spawnedThreads[j].tid;
+                if (sLeader == leaderTid) {
+                    (void)g_objectTable.unlinkThreadFromAllEndpoints(&g_spawnedThreads[j]);
+                    (void)g_scheduler.removeExitedThread(g_spawnedThreads[j].tid);
+                    g_spawnedSlotUsed[j] = false;
+                }
+            }
+        }
+        cur->pml4Physical = newPml4;
+        cur->tgid = cur->tid;
+        cur->isSpawnedWorker = false;
+        cur->userEntry = entryPoint;
+        cur->userStackTop = initialRsp;
+        cur->fsBase = 0ULL;
+        cur->nextMmapAddr = loadCursor;
+        cur->hasFxState = false;
+        cur->altStackBase = 0ULL;
+        cur->altStackSize = 0ULL;
+        cur->altStackFlags = victorios::sys::kAltStackDisable;
+        if (cur->signalTableIdx < kMaxSignalTables) {
+            g_signalTables[cur->signalTableIdx].resetForExec();
+            g_processNextMmapAddr[cur->signalTableIdx] = loadCursor;
+        }
+        if (oldPml4 != 0ULL && oldPml4 != g_kernelPml4Phys)
+            enqueueDestroyPml4Unlocked(oldPml4);
     }
 
+    victorios::mm::zeroizeFxState(cur->fxState);
+    asm volatile("fxrstor64 %0" : : "m"(cur->fxState));
     writeMsr(kMsrFsBase, 0ULL);
     switchAddressSpaceIfNeeded(newPml4);
     if (oldPml4 != 0ULL && oldPml4 != g_kernelPml4Phys)
-        (void)userSpace.destroyUserSpace(oldPml4);
+        broadcastTlbShootdown(0ULL);
+    reclaimPendingAddressSpaces();
 
     frame->userRip = entryPoint;
     frame->userRsp = initialRsp;
@@ -2025,30 +2677,63 @@ inline int64_t handleForkProcess(victorios::sched::ThreadControlBlock* cur,
 
     reclaimPendingAddressSpaces();
 
-    const uint32_t slot = static_cast<uint32_t>(frame->arg0);
-    if (slot == 0U || slot >= kMaxClientPoolSlots || g_clientPoolFrames[slot] == 0ULL)
-        return kErrInvalidArg;
-
+    uint32_t slot = 0U;
     size_t forkIdx = kMaxForkThreads;
-    for (size_t i = 0U; i < kMaxForkThreads; ++i) {
-        if (!g_forkSlotUsed[i]) {
-            forkIdx = i;
-            break;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        for (uint32_t s = 1U; s < static_cast<uint32_t>(kMaxClientPoolSlots); ++s) {
+            if (!g_clientSlotInUse[s] && g_clientPoolFrames[s] != 0ULL) {
+                slot = s;
+                g_clientSlotInUse[s] = true;
+                break;
+            }
+        }
+        if (slot == 0U)
+            return kErrAgain;
+        for (size_t i = 0U; i < kMaxForkThreads; ++i) {
+            if (!g_forkSlotUsed[i]) {
+                g_forkSlotUsed[i] = true;
+                forkIdx = i;
+                break;
+            }
+        }
+        if (forkIdx == kMaxForkThreads) {
+            g_clientSlotInUse[slot] = false;
+            return kErrAgain;
         }
     }
-    if (forkIdx == kMaxForkThreads)
-        return kErrAgain;
+
+    auto releaseReservedForkSlot = [forkIdx, slot]() noexcept {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        g_forkSlotUsed[forkIdx] = false;
+        g_clientSlotInUse[slot] = false;
+    };
+
+    if (void* slotPage = g_activePageBackend->physToVirt(g_clientPoolFrames[slot]);
+        slotPage != nullptr) {
+        victorios::mm::zeroizePage4K(slotPage);
+    }
+
+    // Write the kernel-allocated slot index before cloning so both parent and
+    // child receive the assigned slot in their own address space.
+    if (frame->arg0 != 0ULL && !copyToUserObj(frame->arg0, slot)) {
+        releaseReservedForkSlot();
+        return kErrFault;
+    }
 
     UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
     const uint64_t childPml4 = userSpace.cloneUserSpaceCow(
         cur->pml4Physical, g_kernelPml4Phys, kClientPosixBufAddr);
-    if (childPml4 == 0ULL)
+    if (childPml4 == 0ULL) {
+        releaseReservedForkSlot();
         return kErrNoMem;
+    }
     asm volatile("mov %0, %%cr3" : : "r"(cur->pml4Physical) : "memory");
     g_cowForkCount = g_cowForkCount + 1ULL;
     if (!userSpace.mapSharedRegion(
             childPml4, kClientPosixBufAddr, g_clientPoolFrames[slot], kPageSize4K, true)) {
         (void)userSpace.destroyUserSpace(childPml4);
+        releaseReservedForkSlot();
         return kErrNoMem;
     }
 
@@ -2066,17 +2751,19 @@ inline int64_t handleForkProcess(victorios::sched::ThreadControlBlock* cur,
         .objectId = g_clientPoolFrameIds[slot],
         .badge = 0ULL,
     };
-    if (!childCNode.insert(1U, epCap) || !childCNode.insert(2U, memCap))
+    if (!childCNode.insert(1U, epCap) || !childCNode.insert(2U, memCap)) {
+        (void)userSpace.destroyUserSpace(childPml4);
+        releaseReservedForkSlot();
         return kErrNoMem;
+    }
 
-    const uint64_t stackTop = reinterpret_cast<uint64_t>(
-        g_forkKernelStacks[forkIdx] + sizeof(g_forkKernelStacks[forkIdx]));
+    const uint64_t stackTop = g_forkKernelStacks[forkIdx].top();
     const uint64_t childFrameAddr = (stackTop - sizeof(SyscallFrame)) & ~0xFULL;
     *reinterpret_cast<SyscallFrame*>(static_cast<uintptr_t>(childFrameAddr)) = *frame;
 
     auto& child = g_forkThreads[forkIdx];
     child = victorios::sched::ThreadControlBlock { };
-    child.tid = g_nextUserTid++;
+    child.tid = __atomic_fetch_add(&g_nextUserTid, 1ULL, __ATOMIC_RELAXED);
     child.tgid = child.tid;
     child.isUser = true;
     child.pml4Physical = childPml4;
@@ -2096,19 +2783,30 @@ inline int64_t handleForkProcess(victorios::sched::ThreadControlBlock* cur,
     child.altStackBase = cur->altStackBase;
     child.altStackSize = cur->altStackSize;
     child.altStackFlags = cur->altStackFlags;
-    child.signalTableIdx = allocateSignalTable();
-    if (cur->signalTableIdx < kMaxSignalTables && child.signalTableIdx < kMaxSignalTables) {
-        g_signalTables[child.signalTableIdx] = g_signalTables[cur->signalTableIdx];
-        for (size_t w = 0U; w < victorios::sys::kItimerCount; ++w)
-            g_signalTables[child.signalTableIdx].setItimer(w, 0ULL, 0ULL, 0ULL, 0ULL);
-        // POSIX: a forked child starts with an empty pending signal set.
-        g_signalTables[child.signalTableIdx].clearPending();
-        g_processNextMmapAddr[child.signalTableIdx] = g_processNextMmapAddr[cur->signalTableIdx];
-        child.nextMmapAddr = g_processNextMmapAddr[child.signalTableIdx];
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        child.signalTableIdx = allocateSignalTableUnlocked();
+        if (cur->signalTableIdx < kMaxSignalTables && child.signalTableIdx < kMaxSignalTables) {
+            g_signalTables[child.signalTableIdx] = g_signalTables[cur->signalTableIdx];
+            for (size_t w = 0U; w < victorios::sys::kItimerCount; ++w)
+                g_signalTables[child.signalTableIdx].setItimer(w, 0ULL, 0ULL, 0ULL, 0ULL);
+            // POSIX: a forked child starts with an empty pending signal set.
+            g_signalTables[child.signalTableIdx].clearPending();
+            g_processNextMmapAddr[child.signalTableIdx] = g_processNextMmapAddr[cur->signalTableIdx];
+            g_processRlimitAs[child.signalTableIdx] = g_processRlimitAs[cur->signalTableIdx];
+            g_processRlimitAsMax[child.signalTableIdx] = g_processRlimitAsMax[cur->signalTableIdx];
+            g_processRlimitMemlock[child.signalTableIdx]
+                = g_processRlimitMemlock[cur->signalTableIdx];
+            g_processRlimitMemlockMax[child.signalTableIdx]
+                = g_processRlimitMemlockMax[cur->signalTableIdx];
+            g_processMappedBytes[child.signalTableIdx] = g_processMappedBytes[cur->signalTableIdx];
+            g_processMlockFuture[child.signalTableIdx] = g_processMlockFuture[cur->signalTableIdx];
+            child.nextMmapAddr = g_processNextMmapAddr[child.signalTableIdx];
+        }
     }
     child.forkFrameAddr = childFrameAddr;
     child.kernelStackTop = stackTop;
-    asm volatile("fxsave %0" : "=m"(cur->fxState));
+    asm volatile("fxsave64 %0" : "=m"(cur->fxState));
     cur->hasFxState = true;
     for (size_t i = 0U; i < sizeof(child.fxState); ++i)
         child.fxState[i] = cur->fxState[i];
@@ -2119,21 +2817,25 @@ inline int64_t handleForkProcess(victorios::sched::ThreadControlBlock* cur,
         reinterpret_cast<uint64_t>(&kernelThreadTrampoline),
         reinterpret_cast<uint64_t>(&forkChildEntry),
         reinterpret_cast<uint64_t>(&child));
-    if (child.savedRsp == 0ULL || !g_scheduler.addThread(&child))
+    bool added = false;
+    if (child.savedRsp != 0ULL) {
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        added = g_scheduler.addThread(&child);
+    }
+    if (!added) {
+        (void)userSpace.destroyUserSpace(childPml4);
+        releaseReservedForkSlot();
         return kErrNoMem;
+    }
 
-    g_forkSlotUsed[forkIdx] = true;
     return static_cast<int64_t>(child.tid);
 }
 
-/// @brief Dedicated `CNode` storage for one Milestone 6 (`M6`) server and client boot pass.
-inline victorios::ipc::CNode g_m6CNodes[6] { };
+/// @brief Dedicated `CNode` storage for one Milestone 6 (`M6`) server, client, and supervisor boot pass.
+inline victorios::ipc::CNode g_m6CNodes[7] { };
 
-/// @brief Dedicated Thread Control Blocks for one `M6` server and client boot pass.
-inline victorios::sched::ThreadControlBlock g_m6Threads[6] { };
-
-/// @brief Dedicated 16 KiB kernel stacks for one `M6` server and client boot pass.
-alignas(16) inline uint8_t g_m6KernelStacks[6][16384] { };
+/// @brief Guarded 32 KiB kernel stacks for one `M6` server, client, and supervisor boot pass.
+inline GuardedStack<32768> g_m6KernelStacks[7] { };
 
 /// @brief Run one ELF64 program from `ramdisk.tar` with isolated `drv`, `blk`, `vfs`, `net`, and `posix` servers.
 /// @param pageBackend Active page frame backend.
@@ -2143,6 +2845,7 @@ alignas(16) inline uint8_t g_m6KernelStacks[6][16384] { };
 /// @param vfsMod BootModule for `vfs.elf`.
 /// @param netMod BootModule for `net.elf`.
 /// @param posixMod BootModule for `posix.elf`.
+/// @param initMod BootModule for `init.elf` active Milestone-6 supervisor.
 /// @param ramdiskFrameId Registered ObjectTable ID for `ramdisk.tar`.
 /// @param elfSpan Raw ELF64 payload located inside `ramdisk.tar`.
 /// @param argv Ordered argument strings passed on the initial System V stack.
@@ -2152,8 +2855,9 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
     victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const victorios::boot::BootModule* drvMod, const victorios::boot::BootModule* blkMod,
     const victorios::boot::BootModule* vfsMod, const victorios::boot::BootModule* netMod,
-    const victorios::boot::BootModule* posixMod, uint64_t ramdiskFrameId,
-    victorios::types::Span<const uint8_t> elfSpan, victorios::types::Span<const victorios::types::StringView> argv,
+    const victorios::boot::BootModule* posixMod, const victorios::boot::BootModule* initMod,
+    uint64_t ramdiskFrameId, victorios::types::Span<const uint8_t> elfSpan,
+    victorios::types::Span<const victorios::types::StringView> argv,
     victorios::types::Span<const victorios::types::StringView> envp) noexcept
 {
     using namespace victorios::elf;
@@ -2165,6 +2869,7 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
     uint64_t vfsEpId = 0ULL;
     uint64_t netEpId = 0ULL;
     uint64_t posixEpId = 0ULL;
+    uint64_t initEpId = 0ULL;
     uint64_t posixVfsFrameId = 0ULL;
     uint64_t vfsDrvFrameId = 0ULL;
     uint64_t posixNetFrameId = 0ULL;
@@ -2173,12 +2878,14 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
     const uint64_t vfsDrvPhys = pageBackend.allocateZeroedFrame();
     const uint64_t posixNetPhys = pageBackend.allocateZeroedFrame();
     const uint64_t vfsBlkPhys = pageBackend.allocateZeroedFrame();
-    if (blkMod == nullptr || posixVfsPhys == 0ULL || vfsDrvPhys == 0ULL || posixNetPhys == 0ULL
-        || vfsBlkPhys == 0ULL || g_objectTable.createEndpoint(drvEpId) == nullptr
+    if (blkMod == nullptr || initMod == nullptr || posixVfsPhys == 0ULL || vfsDrvPhys == 0ULL
+        || posixNetPhys == 0ULL || vfsBlkPhys == 0ULL
+        || g_objectTable.createEndpoint(drvEpId) == nullptr
         || g_objectTable.createEndpoint(blkEpId) == nullptr
         || g_objectTable.createEndpoint(vfsEpId) == nullptr
         || g_objectTable.createEndpoint(netEpId) == nullptr
         || g_objectTable.createEndpoint(posixEpId) == nullptr
+        || g_objectTable.createEndpoint(initEpId) == nullptr
         || !g_objectTable.registerFrame(posixVfsPhys, kPageSize4K, posixVfsFrameId)
         || !g_objectTable.registerFrame(vfsDrvPhys, kPageSize4K, vfsDrvFrameId)
         || !g_objectTable.registerFrame(posixNetPhys, kPageSize4K, posixNetFrameId)
@@ -2194,6 +2901,7 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
         g_signalTableUsed[i] = false;
     for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i)
         g_pendingDestroyPml4s[i] = 0ULL;
+    g_sharedRegions.reset(pageBackend);
 
     auto makeCap = [](CapabilityKind kind, uint32_t rights, uint64_t id, uint64_t badge) {
         return Capability {
@@ -2204,7 +2912,7 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
         };
     };
 
-    for (size_t i = 0U; i < 6U; ++i)
+    for (size_t i = 0U; i < 7U; ++i)
         g_m6CNodes[i] = CNode { };
 
     const uint32_t kRw = kRightRead | kRightWrite;
@@ -2230,8 +2938,10 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
         && g_m6CNodes[4].insert(4U, makeCap(CapabilityKind::MemoryFrame, kRw, posixVfsFrameId, 0ULL))
         && g_m6CNodes[4].insert(5U, makeCap(CapabilityKind::Endpoint, kRightWrite, netEpId, 0x04ULL))
         && g_m6CNodes[4].insert(6U, makeCap(CapabilityKind::MemoryFrame, kRw, posixNetFrameId, 0ULL))
+        && g_m6CNodes[4].insert(7U, makeCap(CapabilityKind::Endpoint, kRightWrite, initEpId, 0x7FULL))
         && g_m6CNodes[5].insert(1U, makeCap(CapabilityKind::Endpoint, kRightWrite, posixEpId, 0x100ULL))
-        && g_m6CNodes[5].insert(2U, makeCap(CapabilityKind::MemoryFrame, kRw, g_clientPoolFrameIds[0], 0ULL));
+        && g_m6CNodes[5].insert(2U, makeCap(CapabilityKind::MemoryFrame, kRw, g_clientPoolFrameIds[0], 0ULL))
+        && g_m6CNodes[6].insert(1U, makeCap(CapabilityKind::Endpoint, kRightAll, initEpId, 0ULL));
 
     if (capsOk && g_blkMmioFrameId != 0ULL && g_blkDmaFrameId != 0ULL) {
         capsOk = g_m6CNodes[1].insert(3U, makeCap(CapabilityKind::MemoryFrame, kRw, g_blkMmioFrameId, 0ULL))
@@ -2249,34 +2959,46 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
         }
     }
 
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        g_clientSlotInUse[0] = true;
+        for (size_t s = 1U; s < kMaxClientPoolSlots; ++s)
+            g_clientSlotInUse[s] = false;
+    }
     for (size_t s = 0U; capsOk && s < kMaxClientPoolSlots; ++s) {
         capsOk = g_m6CNodes[4].insert(static_cast<uint32_t>(10U + s),
             makeCap(CapabilityKind::MemoryFrame, kRw, g_clientPoolFrameIds[s], 0ULL));
     }
     if (!capsOk
         || !initUserModuleThread(g_m6Threads[0], g_nextUserTid++, userSpace, g_kernelPml4Phys,
-            drvMod, &g_m6CNodes[0], g_m6KernelStacks[0], sizeof(g_m6KernelStacks[0]))
+            drvMod, &g_m6CNodes[0], g_m6KernelStacks[0].data(), g_m6KernelStacks[0].usableSize())
         || !initUserModuleThread(g_m6Threads[1], g_nextUserTid++, userSpace, g_kernelPml4Phys,
-            blkMod, &g_m6CNodes[1], g_m6KernelStacks[1], sizeof(g_m6KernelStacks[1]))
+            blkMod, &g_m6CNodes[1], g_m6KernelStacks[1].data(), g_m6KernelStacks[1].usableSize())
         || !initUserModuleThread(g_m6Threads[2], g_nextUserTid++, userSpace, g_kernelPml4Phys,
-            vfsMod, &g_m6CNodes[2], g_m6KernelStacks[2], sizeof(g_m6KernelStacks[2]))
+            vfsMod, &g_m6CNodes[2], g_m6KernelStacks[2].data(), g_m6KernelStacks[2].usableSize())
         || !initUserModuleThread(g_m6Threads[3], g_nextUserTid++, userSpace, g_kernelPml4Phys,
-            netMod, &g_m6CNodes[3], g_m6KernelStacks[3], sizeof(g_m6KernelStacks[3]))
+            netMod, &g_m6CNodes[3], g_m6KernelStacks[3].data(), g_m6KernelStacks[3].usableSize())
         || !initUserModuleThread(g_m6Threads[4], g_nextUserTid++, userSpace, g_kernelPml4Phys,
-            posixMod, &g_m6CNodes[4], g_m6KernelStacks[4], sizeof(g_m6KernelStacks[4])))
+            posixMod, &g_m6CNodes[4], g_m6KernelStacks[4].data(), g_m6KernelStacks[4].usableSize())
+        || !initUserModuleThread(g_m6Threads[6], g_nextUserTid++, userSpace, g_kernelPml4Phys,
+            initMod, &g_m6CNodes[6], g_m6KernelStacks[6].data(), g_m6KernelStacks[6].usableSize()))
         return false;
 
     const uint64_t cliPml4 = userSpace.create(g_kernelPml4Phys);
+    uint64_t cliBias = 0ULL;
     ElfLoadInfo cliInfo { };
-    if (cliPml4 == 0ULL || !userSpace.loadElf64WithInfo(cliPml4, elfSpan, cliInfo))
+    if (cliPml4 == 0ULL
+        || !computeInitialImageLoadBias(elfSpan, cliBias)
+        || !userSpace.loadElf64WithInfo(cliPml4, elfSpan, cliInfo, cliBias))
         return false;
 
     constexpr size_t kCliStackPages = 8U;
+    const uint64_t cliStackTop = randomizeUserStackTop();
     PageTableMapper<KernelPageBackend> mapper(pageBackend);
     const uint64_t stackFlags = kFlagUser | kFlagWritable | kFlagNoExecute;
     uint64_t topPhys = 0ULL;
     for (size_t i = 0U; i < kCliStackPages; ++i) {
-        const uint64_t pv = kUserStackTop - static_cast<uint64_t>(kCliStackPages - i) * kPageSize4K;
+        const uint64_t pv = cliStackTop - static_cast<uint64_t>(kCliStackPages - i) * kPageSize4K;
         const uint64_t fp = pageBackend.allocateZeroedFrame();
         if (fp == 0ULL || !mapper.mapPage4K(cliPml4, pv, fp, stackFlags))
             return false;
@@ -2291,10 +3013,15 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
         { kAtPagesz, kPageSize4K },
         { kAtEntry, cliInfo.entryAddress },
     };
+    uint8_t atRandom[16] { };
+    (void)kernelRandomBytes(atRandom, sizeof(atRandom));
     uint64_t initialRsp = 0ULL;
-    if (topVirt == nullptr
-        || !UserStackBuilder::build(victorios::types::Span<uint8_t>(topVirt, kPageSize4K),
-            kUserStackTop, argv, envp, auxv, initialRsp)
+    const bool cliStackOk = topVirt != nullptr
+        && UserStackBuilder::build(victorios::types::Span<uint8_t>(topVirt, kPageSize4K),
+            cliStackTop, argv, envp, auxv, initialRsp,
+            victorios::types::Span<const uint8_t>(atRandom, sizeof(atRandom)));
+    victorios::mm::zeroizeBytes(atRandom, sizeof(atRandom));
+    if (!cliStackOk
         || !userSpace.mapSharedRegion(cliPml4, kClientPosixBufAddr, g_clientPoolFrames[0], kPageSize4K, true))
         return false;
 
@@ -2310,18 +3037,46 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
     cli.ipcFramePhys = g_clientPoolFrames[0];
     cli.clientSlot = 0U;
     cli.signalTableIdx = allocateSignalTable();
+    if (cli.signalTableIdx < kMaxSignalTables) {
+        const uint64_t minNext = cliBias != 0ULL
+            ? (cliBias + cliInfo.spanSize + 16ULL * kPageSize4K)
+            : 0ULL;
+        if (minNext > g_processNextMmapAddr[cli.signalTableIdx])
+            g_processNextMmapAddr[cli.signalTableIdx] = minNext;
+        cli.nextMmapAddr = g_processNextMmapAddr[cli.signalTableIdx];
+    }
+    const victorios::boot::BootModule* serverMods[5] = {
+        drvMod, blkMod, vfsMod, netMod, posixMod
+    };
+    victorios::sys::InitSupervisor m6Supervisor;
     for (size_t i = 0U; i < 5U; ++i) {
+        g_m6Threads[i].isSystemServer = true;
         g_m6Threads[i].signalTableIdx = allocateSignalTable();
+        if (g_m6Threads[i].signalTableIdx < kMaxSignalTables
+            && g_m6Threads[i].nextMmapAddr > g_processNextMmapAddr[g_m6Threads[i].signalTableIdx]) {
+            g_processNextMmapAddr[g_m6Threads[i].signalTableIdx] = g_m6Threads[i].nextMmapAddr;
+        }
         g_m6Threads[i].schedPolicy = victorios::sched::kSchedRr;
         g_m6Threads[i].schedPriority = victorios::sched::kSchedPriorityMax;
+        (void)m6Supervisor.registerService(static_cast<uint32_t>(i + 1U),
+            static_cast<uint32_t>(i + 1U), 3U);
+        (void)m6Supervisor.markStarted(static_cast<uint32_t>(i + 1U), g_m6Threads[i].tid);
     }
-    cli.kernelStackTop = reinterpret_cast<uint64_t>(g_m6KernelStacks[5] + sizeof(g_m6KernelStacks[5]));
+    g_m6Threads[6].isSystemServer = true;
+    g_m6Threads[6].signalTableIdx = allocateSignalTable();
+    if (g_m6Threads[6].signalTableIdx < kMaxSignalTables
+        && g_m6Threads[6].nextMmapAddr > g_processNextMmapAddr[g_m6Threads[6].signalTableIdx]) {
+        g_processNextMmapAddr[g_m6Threads[6].signalTableIdx] = g_m6Threads[6].nextMmapAddr;
+    }
+    g_m6Threads[6].schedPolicy = victorios::sched::kSchedRr;
+    g_m6Threads[6].schedPriority = victorios::sched::kSchedPriorityMax;
+    cli.kernelStackTop = g_m6KernelStacks[5].top();
     cli.savedRsp = victorios::sched::prepareKernelThreadStack(cli.kernelStackTop,
         reinterpret_cast<uint64_t>(&kernelThreadTrampoline),
         reinterpret_cast<uint64_t>(&userThreadEntry), reinterpret_cast<uint64_t>(&cli));
     if (cli.savedRsp == 0ULL || !g_scheduler.initialize(&g_bootstrapThread))
         return false;
-    for (size_t i = 0U; i < 6U; ++i) {
+    for (size_t i = 0U; i < 7U; ++i) {
         if (!g_scheduler.addThread(&g_m6Threads[i]))
             return false;
     }
@@ -2335,15 +3090,62 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
 
     for (;;) {
         reclaimPendingAddressSpaces();
-        bool anyActive = false;
+        const uint64_t nowTick = __atomic_load_n(&g_timerTicks, __ATOMIC_RELAXED);
+        for (size_t i = 0U; i < 5U; ++i) {
+            const uint32_t svcId = static_cast<uint32_t>(i + 1U);
+            if (g_m6Threads[i].state == victorios::sched::ThreadState::Exited
+                && g_m6Threads[i].exitCode != 0LL) {
+                if (m6Supervisor.stateOf(svcId) == victorios::sys::ServiceState::Running) {
+                    bool shouldRestart = false;
+                    uint64_t nextTick = 0ULL;
+                    (void)m6Supervisor.recordExit(svcId, g_m6Threads[i].exitCode, nowTick,
+                        shouldRestart, nextTick);
+                }
+                if (m6Supervisor.canRestartNow(svcId, nowTick)) {
+                    const uint64_t oldPml4 = g_m6Threads[i].pml4Physical;
+                    if (oldPml4 != 0ULL)
+                        enqueueDestroyPml4(oldPml4);
+                    {
+                        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+                        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                        (void)g_objectTable.unlinkThreadFromAllEndpoints(&g_m6Threads[i]);
+                        (void)g_scheduler.removeExitedThread(g_m6Threads[i].tid);
+                    }
+                    if (initUserModuleThread(g_m6Threads[i], g_nextUserTid++, userSpace,
+                            g_kernelPml4Phys, serverMods[i], &g_m6CNodes[i],
+                            g_m6KernelStacks[i].data(), g_m6KernelStacks[i].usableSize())) {
+                        g_m6Threads[i].isSystemServer = true;
+                        g_m6Threads[i].signalTableIdx = allocateSignalTable();
+                        g_m6Threads[i].schedPolicy = victorios::sched::kSchedRr;
+                        g_m6Threads[i].schedPriority = victorios::sched::kSchedPriorityMax;
+                        (void)m6Supervisor.markStarted(svcId, g_m6Threads[i].tid);
+                        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                        (void)g_scheduler.addThread(&g_m6Threads[i]);
+                    }
+                }
+            }
+        }
+        bool anyCoreActive = false;
         for (size_t i = 0U; i < 6U; ++i) {
             if (g_m6Threads[i].state != victorios::sched::ThreadState::Exited) {
-                anyActive = true;
+                anyCoreActive = true;
+                break;
+            }
+            if (i < 5U && m6Supervisor.stateOf(static_cast<uint32_t>(i + 1U)) == victorios::sys::ServiceState::Restarting) {
+                anyCoreActive = true;
                 break;
             }
         }
-        if (!anyActive)
+        if (!anyCoreActive) {
+            if (g_m6Threads[6].state != victorios::sched::ThreadState::Exited) {
+                victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                g_m6Threads[6].state = victorios::sched::ThreadState::Exited;
+                g_m6Threads[6].exitCode = 0LL;
+                (void)g_objectTable.unlinkThreadFromAllEndpoints(&g_m6Threads[6]);
+            }
             break;
+        }
         asm volatile("sti; hlt; cli");
         auto* next = g_scheduler.scheduleNext();
         if (next != nullptr && next != &g_bootstrapThread) {
@@ -2354,7 +3156,7 @@ inline bool runM6Program(KernelPageBackend& pageBackend,
     }
     reclaimPendingAddressSpaces();
 
-    for (size_t i = 0U; i < 6U; ++i) {
+    for (size_t i = 0U; i < 7U; ++i) {
         if (g_m6Threads[i].state != victorios::sched::ThreadState::Exited || g_m6Threads[i].exitCode != 0LL)
             return false;
     }
@@ -2369,12 +3171,213 @@ extern "C" [[noreturn]] void kernelThreadReturn(int64_t exitCode)
 {
     using namespace victorios::kernel;
 
-    asm volatile("cli");
-    auto* prev = g_scheduler.currentThread();
-    g_scheduler.exitCurrent(exitCode);
-    auto* next = g_scheduler.scheduleNext();
+    victorios::sched::ThreadControlBlock* prev = nullptr;
+    victorios::sched::ThreadControlBlock* next = nullptr;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+        prev = g_scheduler.currentThread();
+        g_scheduler.exitCurrent(exitCode);
+        next = g_scheduler.scheduleNext();
+    }
     switchToThread(prev, next);
     haltForever();
+}
+
+/// @brief Handle `VmCreateSharedCap` out-of-line to keep `syscallDispatch` stack usage bounded.
+/// @param cur Current Ring-3 thread issuing the syscall.
+/// @param frame Saved `SyscallFrame` holding `virtBase`, `pageCount`, and `dstCapSlot`.
+/// @return Zero on success, or a negative errno code.
+[[gnu::noinline]] inline int64_t handleVmCreateSharedCap(
+    victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
+{
+    using namespace victorios::abi;
+    using namespace victorios::ipc;
+    using namespace victorios::kernel;
+    if (cur == nullptr || !cur->isUser || cur->rootCNode == nullptr || g_activePageBackend == nullptr)
+        return kErrBadCap;
+    const uint64_t virtBase = frame->arg0;
+    const uint64_t pageCount = frame->arg1;
+    const uint32_t dstCapSlot = static_cast<uint32_t>(frame->arg2);
+    if (pageCount == 0ULL || pageCount > victorios::mm::kMaxSharedRegionPages
+        || (virtBase & (victorios::mm::kPageSize4K - 1ULL)) != 0ULL
+        || virtBase < victorios::mm::kUserMmapBase
+        || virtBase >= victorios::mm::kUserMmapLimit
+        || pageCount * victorios::mm::kPageSize4K > (victorios::mm::kUserMmapLimit - virtBase)) {
+        return kErrInvalidArg;
+    }
+    if (dstCapSlot >= kCNodeSlots || cur->rootCNode->lookup(dstCapSlot) != nullptr)
+        return kErrInvalidArg;
+    const uint64_t savedIrq = X86IrqPolicy::saveAndDisable();
+    auto irqRestore = victorios::types::makeScopeExit(
+        [savedIrq]() noexcept { X86IrqPolicy::restore(savedIrq); });
+    const uint32_t cpuIdx = currentCpuId();
+    uint64_t* frames = g_sharedCapScratchFrames[cpuIdx < victorios::smp::kMaxSmpCpus ? cpuIdx : 0U];
+    size_t retained = 0U;
+    victorios::mm::PageTableMapper<KernelPageBackend> mapper(*g_activePageBackend);
+    for (size_t i = 0U; i < static_cast<size_t>(pageCount); ++i) {
+        uint64_t phys = 0ULL;
+        uint64_t flags = 0ULL;
+        const uint64_t pageVirt = virtBase + static_cast<uint64_t>(i) * victorios::mm::kPageSize4K;
+        if (!mapper.translate(cur->pml4Physical, pageVirt, phys, flags)
+            || (flags & victorios::mm::kFlagPresent) == 0ULL
+            || (flags & victorios::mm::kFlagUser) == 0ULL
+            || (flags & victorios::mm::kFlagCow) != 0ULL) {
+            for (size_t r = 0U; r < retained; ++r)
+                (void)g_activePageBackend->freeFrame(frames[r]);
+            return kErrFault;
+        }
+        if (!g_activePageBackend->retainFrame(phys)) {
+            for (size_t r = 0U; r < retained; ++r)
+                (void)g_activePageBackend->freeFrame(frames[r]);
+            return kErrNoMem;
+        }
+        frames[retained++] = phys;
+    }
+    uint64_t objectId = 0ULL;
+    bool created = false;
+    {
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+        created = g_sharedRegions.createFromPages(frames, static_cast<size_t>(pageCount), objectId);
+    }
+    if (!created) {
+        for (size_t r = 0U; r < retained; ++r)
+            (void)g_activePageBackend->freeFrame(frames[r]);
+        return kErrNoMem;
+    }
+    const Capability cap {
+        .kind = CapabilityKind::MemoryFrame,
+        .rights = CapabilityRights { kRightAll },
+        .objectId = objectId,
+        .badge = 0ULL,
+    };
+    if (!cur->rootCNode->insert(dstCapSlot, cap)) {
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+        (void)g_sharedRegions.destroy(objectId, *g_activePageBackend);
+        return kErrInvalidArg;
+    }
+    return 0LL;
+}
+
+/// @brief Handle `VmMapShared` out-of-line to bound stack size and preserve lock ordering.
+/// @param cur Current Ring-3 thread issuing the syscall.
+/// @param frame Saved `SyscallFrame` holding mapping base, cap slot, length, and flags.
+/// @return Mapped virtual base address on success, or a negative errno code.
+[[gnu::noinline]] inline int64_t handleVmMapShared(
+    victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
+{
+    using namespace victorios::abi;
+    using namespace victorios::ipc;
+    using namespace victorios::kernel;
+    if (cur == nullptr || !cur->isUser || cur->rootCNode == nullptr || g_activePageBackend == nullptr)
+        return kErrBadCap;
+    const uint64_t mapLen = frame->arg2;
+    const uint64_t protBits = frame->arg3 & 0x7ULL;
+    const uint64_t pageOffset = frame->arg3 >> 32U;
+    if (mapLen == 0ULL
+        || mapLen > (victorios::mm::kUserMmapLimit - victorios::mm::kUserMmapBase)
+        || (frame->arg3 & 0xFFFFFFF8ULL) != 0ULL
+        || ((protBits & 2ULL) != 0ULL && (protBits & 4ULL) != 0ULL))
+        return kErrInvalidArg;
+    const Capability* cap = cur->rootCNode->lookup(static_cast<uint32_t>(frame->arg1));
+    if (cap == nullptr || cap->kind != CapabilityKind::MemoryFrame)
+        return kErrBadCap;
+    uint32_t neededRights = kRightRead;
+    if ((protBits & 2ULL) != 0ULL)
+        neededRights |= kRightWrite;
+    if (!cap->hasRights(neededRights))
+        return kErrPermission;
+
+    const uint64_t savedIrq = X86IrqPolicy::saveAndDisable();
+    auto irqRestore = victorios::types::makeScopeExit(
+        [savedIrq]() noexcept { X86IrqPolicy::restore(savedIrq); });
+    const uint32_t cpuIdx = currentCpuId();
+    uint64_t* copiedPages = g_sharedCapScratchFrames[cpuIdx < victorios::smp::kMaxSmpCpus ? cpuIdx : 0U];
+    size_t availPages = 0U;
+    size_t retained = 0U;
+    {
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+        const auto* region = g_sharedRegions.find(cap->objectId);
+        if (region == nullptr)
+            return kErrBadCap;
+        if (pageOffset > region->pageCount)
+            return kErrInvalidArg;
+        availPages = region->pageCount - static_cast<size_t>(pageOffset);
+        for (size_t i = 0U; i < availPages; ++i) {
+            const uint64_t phys = region->pages[static_cast<size_t>(pageOffset) + i];
+            if (!g_activePageBackend->retainFrame(phys)) {
+                for (size_t r = 0U; r < retained; ++r)
+                    (void)g_activePageBackend->freeFrame(copiedPages[r]);
+                return kErrNoMem;
+            }
+            copiedPages[retained++] = phys;
+        }
+    }
+    auto releaseTempRefs = [&]() noexcept {
+        for (size_t r = 0U; r < retained; ++r)
+            (void)g_activePageBackend->freeFrame(copiedPages[r]);
+    };
+
+    const uint64_t alignedBytes = (mapLen + victorios::mm::kPageSize4K - 1ULL)
+        & ~(victorios::mm::kPageSize4K - 1ULL);
+    const uint64_t pageCount = alignedBytes / victorios::mm::kPageSize4K;
+    if (pageCount == 0ULL) {
+        releaseTempRefs();
+        return kErrInvalidArg;
+    }
+    uint64_t virtBase = frame->arg0;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        // Enforce RLIMIT_AS on the full mapping length, even for pages left
+        // unmapped past the end of the backing object.
+        if (cur->signalTableIdx < kMaxSignalTables) {
+            const uint64_t rlimitAs = g_processRlimitAs[cur->signalTableIdx];
+            if (rlimitAs != ~0ULL /* kRlimInfinity */
+                && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitAs) {
+                releaseTempRefs();
+                return kErrNoMem;
+            }
+            // With MCL_FUTURE active, new mappings must fit RLIMIT_MEMLOCK.
+            const uint64_t rlimitMemlock = g_processRlimitMemlock[cur->signalTableIdx];
+            if (g_processMlockFuture[cur->signalTableIdx]
+                && rlimitMemlock != ~0ULL /* kRlimInfinity */
+                && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitMemlock) {
+                releaseTempRefs();
+                return kErrAgain;
+            }
+        }
+        if (virtBase == 0ULL) {
+            if (cur->signalTableIdx < kMaxSignalTables) {
+                if (g_processNextMmapAddr[cur->signalTableIdx] == 0ULL)
+                    g_processNextMmapAddr[cur->signalTableIdx] = victorios::mm::kUserMmapBase;
+                virtBase = g_processNextMmapAddr[cur->signalTableIdx];
+                g_processNextMmapAddr[cur->signalTableIdx] += alignedBytes;
+                cur->nextMmapAddr = g_processNextMmapAddr[cur->signalTableIdx];
+            } else {
+                virtBase = cur->nextMmapAddr;
+                cur->nextMmapAddr += alignedBytes;
+            }
+        }
+    }
+    // PROT_NONE leaves the pages unmapped so accesses fault with SIGSEGV.
+    if (protBits == 0ULL) {
+        releaseTempRefs();
+        for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K)
+            broadcastTlbShootdown(virtBase + off);
+        return static_cast<int64_t>(virtBase);
+    }
+    victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
+    const bool mapped = userSpace.mapSharedPhysArray(cur->pml4Physical, virtBase, copiedPages, static_cast<uint64_t>(availPages), pageCount, (protBits & 2ULL) != 0ULL, (protBits & 4ULL) != 0ULL, [](uint64_t pageVirt) noexcept { broadcastTlbShootdown(pageVirt); }, cap->hasRights(kRightWrite));
+    releaseTempRefs();
+    if (!mapped)
+        return kErrNoMem;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        if (cur->signalTableIdx < kMaxSignalTables)
+            g_processMappedBytes[cur->signalTableIdx] += alignedBytes;
+    }
+    for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K)
+        asm volatile("invlpg (%0)" : : "r"(virtBase + off) : "memory");
+    return static_cast<int64_t>(virtBase);
 }
 
 /// @brief Dispatch fast Ring-3 system calls arriving from Syscall.S.
@@ -2399,11 +3402,21 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrFault;
             break;
         }
-        const victorios::types::StringView msg(
-            reinterpret_cast<const char*>(static_cast<uintptr_t>(frame->arg0)),
-            static_cast<size_t>(frame->arg1));
-        g_console.writeString(msg);
-        ret = static_cast<int64_t>(frame->arg1);
+        char chunk[256] { };
+        uint64_t written = 0ULL;
+        bool copyOk = true;
+        while (written < frame->arg1) {
+            const size_t n = (frame->arg1 - written) < sizeof(chunk)
+                ? static_cast<size_t>(frame->arg1 - written)
+                : sizeof(chunk);
+            if (!copyFromUser(chunk, frame->arg0 + written, n)) {
+                copyOk = false;
+                break;
+            }
+            g_console.writeString(victorios::types::StringView(chunk, n));
+            written += static_cast<uint64_t>(n);
+        }
+        ret = copyOk ? static_cast<int64_t>(frame->arg1) : kErrFault;
         break;
     }
     case SyscallNumber::Yield: {
@@ -2426,15 +3439,23 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = capErr;
             break;
         }
-        Endpoint* ep = g_objectTable.findEndpoint(cap->objectId);
-        if (ep == nullptr) {
-            ret = kErrBadCap;
+        IpcMessage msgCopy { };
+        if (!copyFromUserObj(msgCopy, frame->arg1)) {
+            ret = kErrFault;
             break;
         }
-
-        const IpcMessage msgCopy = *reinterpret_cast<const IpcMessage*>(static_cast<uintptr_t>(frame->arg1));
-        const IpcResult res = ep->send(
-            cur, msgCopy, cap->badge, cap->hasRights(kRightGrant), g_scheduler);
+        IpcResult res = IpcResult::InvalidArg;
+        {
+            victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            Endpoint* ep = g_objectTable.findEndpoint(cap->objectId);
+            if (ep == nullptr) {
+                ret = kErrBadCap;
+                break;
+            }
+            res = ep->send(
+                cur, msgCopy, cap->badge, cap->hasRights(kRightGrant), g_scheduler);
+        }
         if (res == IpcResult::Blocked)
             switchAfterIpcBlock(cur);
         ret = mapIpcError(res);
@@ -2451,14 +3472,19 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = capErr;
             break;
         }
-        Endpoint* ep = g_objectTable.findEndpoint(cap->objectId);
-        if (ep == nullptr) {
-            ret = kErrBadCap;
-            break;
-        }
 
         IpcMessage kernelMsg { };
-        const IpcResult res = ep->receive(cur, kernelMsg, g_scheduler);
+        IpcResult res = IpcResult::InvalidArg;
+        {
+            victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            Endpoint* ep = g_objectTable.findEndpoint(cap->objectId);
+            if (ep == nullptr) {
+                ret = kErrBadCap;
+                break;
+            }
+            res = ep->receive(cur, kernelMsg, g_scheduler);
+        }
         if (res == IpcResult::Blocked) {
             switchAfterIpcBlock(cur);
         } else if (res != IpcResult::Delivered) {
@@ -2466,7 +3492,10 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             break;
         }
 
-        *reinterpret_cast<IpcMessage*>(static_cast<uintptr_t>(frame->arg1)) = kernelMsg;
+        if (!copyToUserObj(frame->arg1, kernelMsg)) {
+            ret = kErrFault;
+            break;
+        }
         ret = 0LL;
         break;
     }
@@ -2482,23 +3511,35 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = capErr;
             break;
         }
-        Endpoint* ep = g_objectTable.findEndpoint(cap->objectId);
-        if (ep == nullptr) {
-            ret = kErrBadCap;
+
+        IpcMessage reqCopy { };
+        if (!copyFromUserObj(reqCopy, frame->arg1)) {
+            ret = kErrFault;
             break;
         }
-
-        const IpcMessage reqCopy = *reinterpret_cast<const IpcMessage*>(static_cast<uintptr_t>(frame->arg1));
         IpcMessage kernelReply { };
-        const IpcResult res = ep->call(
-            cur, reqCopy, kernelReply, cap->badge, cap->hasRights(kRightGrant), g_scheduler);
+        IpcResult res = IpcResult::InvalidArg;
+        {
+            victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            Endpoint* ep = g_objectTable.findEndpoint(cap->objectId);
+            if (ep == nullptr) {
+                ret = kErrBadCap;
+                break;
+            }
+            res = ep->call(
+                cur, reqCopy, kernelReply, cap->badge, cap->hasRights(kRightGrant), g_scheduler);
+        }
         if (res != IpcResult::Blocked) {
             ret = mapIpcError(res);
             break;
         }
 
         switchAfterIpcBlock(cur);
-        *reinterpret_cast<IpcMessage*>(static_cast<uintptr_t>(frame->arg2)) = kernelReply;
+        if (!copyToUserObj(frame->arg2, kernelReply)) {
+            ret = kErrFault;
+            break;
+        }
         ret = 0LL;
         break;
     }
@@ -2511,7 +3552,13 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        const IpcMessage replyCopy = *reinterpret_cast<const IpcMessage*>(static_cast<uintptr_t>(frame->arg0));
+        IpcMessage replyCopy { };
+        if (!copyFromUserObj(replyCopy, frame->arg0)) {
+            ret = kErrFault;
+            break;
+        }
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+        victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
         ret = mapIpcError(Endpoint::reply(cur, replyCopy, g_scheduler));
         break;
     }
@@ -2544,19 +3591,28 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             break;
         }
 
-        const SharedFrame* shared = g_objectTable.findFrame(cap->objectId);
-        if (shared == nullptr) {
+        SharedFrame sharedCopy { };
+        bool foundFrame = false;
+        {
+            victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+            const SharedFrame* shared = g_objectTable.findFrame(cap->objectId);
+            if (shared != nullptr) {
+                sharedCopy = *shared;
+                foundFrame = true;
+            }
+        }
+        if (!foundFrame) {
             ret = kErrBadCap;
             break;
         }
 
         victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
-        if (!userSpace.mapSharedRegion(cur->pml4Physical, frame->arg1, shared->physicalAddress,
-                shared->sizeBytes, writable, shared->cacheDisable)) {
+        if (!userSpace.mapSharedRegion(cur->pml4Physical, frame->arg1, sharedCopy.physicalAddress,
+                sharedCopy.sizeBytes, writable, sharedCopy.cacheDisable)) {
             ret = kErrInvalidArg;
             break;
         }
-        const uint64_t endOff = (shared->sizeBytes + victorios::mm::kPageSize4K - 1ULL)
+        const uint64_t endOff = (sharedCopy.sizeBytes + victorios::mm::kPageSize4K - 1ULL)
             & ~(victorios::mm::kPageSize4K - 1ULL);
         for (uint64_t off = 0ULL; off < endOff; off += victorios::mm::kPageSize4K)
             asm volatile("invlpg (%0)" : : "r"(frame->arg1 + off) : "memory");
@@ -2579,16 +3635,22 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
     }
     case SyscallNumber::ProcSpawn: {
         if (cur == nullptr || !cur->isUser || !isCanonicalUserAddress(frame->arg0)
-            || !isCanonicalUserAddress(frame->arg1)) {
+            || !isCanonicalUserAddress(frame->arg1)
+            || !victorios::sys::isValidUserFsBase(
+                frame->arg2, victorios::mm::kUserCanonicalLimit)) {
             ret = kErrFault;
             break;
         }
         reclaimPendingAddressSpaces();
         size_t idx = kMaxSpawnedUserThreads;
-        for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
-            if (!g_spawnedSlotUsed[i]) {
-                idx = i;
-                break;
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
+                if (!g_spawnedSlotUsed[i]) {
+                    g_spawnedSlotUsed[i] = true;
+                    idx = i;
+                    break;
+                }
             }
         }
         if (idx == kMaxSpawnedUserThreads) {
@@ -2598,7 +3660,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
 
         auto& child = g_spawnedThreads[idx];
         child = victorios::sched::ThreadControlBlock { };
-        child.tid = g_nextUserTid++;
+        child.tid = __atomic_fetch_add(&g_nextUserTid, 1ULL, __ATOMIC_RELAXED);
         child.tgid = cur->tgid != victorios::sched::kInvalidTid ? cur->tgid : cur->tid;
         child.isUser = true;
         child.isSpawnedWorker = true;
@@ -2618,18 +3680,23 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         child.altStackFlags = victorios::sys::kAltStackDisable;
         child.userEntry = frame->arg0;
         child.userStackTop = frame->arg1;
-        child.kernelStackTop = reinterpret_cast<uint64_t>(
-            g_spawnedKernelStacks[idx] + sizeof(g_spawnedKernelStacks[idx]));
+        child.kernelStackTop = g_spawnedKernelStacks[idx].top();
         child.savedRsp = victorios::sched::prepareKernelThreadStack(
             child.kernelStackTop,
             reinterpret_cast<uint64_t>(&kernelThreadTrampoline),
             reinterpret_cast<uint64_t>(&userThreadEntry),
             reinterpret_cast<uint64_t>(&child));
-        if (child.savedRsp == 0ULL || !g_scheduler.addThread(&child)) {
+        bool added = false;
+        if (child.savedRsp != 0ULL) {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            added = g_scheduler.addThread(&child);
+        }
+        if (!added) {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            g_spawnedSlotUsed[idx] = false;
             ret = kErrNoMem;
             break;
         }
-        g_spawnedSlotUsed[idx] = true;
         ret = static_cast<int64_t>(child.tid);
         break;
     }
@@ -2638,56 +3705,60 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrBadCap;
             break;
         }
-        if (frame->arg1 == 0ULL || frame->arg1 > kMaxExecImageBytes * 16ULL) {
+        if (!victorios::sys::isValidVmMapRequest(frame->arg1, frame->arg2,
+                kMaxExecImageBytes * 16ULL)) {
             ret = kErrInvalidArg;
             break;
         }
         const bool writable = (frame->arg2 & 2ULL) != 0ULL;
         const bool executable = (frame->arg2 & 4ULL) != 0ULL;
-        if (writable && executable) {
-            ret = kErrInvalidArg;
-            break;
-        }
 
         const uint64_t alignedBytes = (frame->arg1 + victorios::mm::kPageSize4K - 1ULL)
             & ~(victorios::mm::kPageSize4K - 1ULL);
-        // Enforce RLIMIT_AS on the address-space growth this mapping adds.
-        if (cur->signalTableIdx < kMaxSignalTables) {
-            const uint64_t rlimitAs = g_processRlimitAs[cur->signalTableIdx];
-            if (rlimitAs != ~0ULL /* kRlimInfinity */
-                && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitAs) {
-                ret = kErrNoMem;
-                break;
-            }
-            // With MCL_FUTURE active, new mappings must fit RLIMIT_MEMLOCK.
-            const uint64_t rlimitMemlock = g_processRlimitMemlock[cur->signalTableIdx];
-            if (g_processMlockFuture[cur->signalTableIdx]
-                && rlimitMemlock != ~0ULL /* kRlimInfinity */
-                && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitMemlock) {
-                ret = kErrAgain;
-                break;
-            }
-        }
         uint64_t virtBase = frame->arg0;
-        if (virtBase == 0ULL) {
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            // Enforce RLIMIT_AS on the address-space growth this mapping adds.
             if (cur->signalTableIdx < kMaxSignalTables) {
-                if (g_processNextMmapAddr[cur->signalTableIdx] == 0ULL)
-                    g_processNextMmapAddr[cur->signalTableIdx] = victorios::mm::kUserMmapBase;
-                virtBase = g_processNextMmapAddr[cur->signalTableIdx];
-                g_processNextMmapAddr[cur->signalTableIdx] += alignedBytes;
-                cur->nextMmapAddr = g_processNextMmapAddr[cur->signalTableIdx];
-            } else {
-                virtBase = cur->nextMmapAddr;
-                cur->nextMmapAddr += alignedBytes;
+                const uint64_t rlimitAs = g_processRlimitAs[cur->signalTableIdx];
+                if (rlimitAs != ~0ULL /* kRlimInfinity */
+                    && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitAs) {
+                    ret = kErrNoMem;
+                    break;
+                }
+                // With MCL_FUTURE active, new mappings must fit RLIMIT_MEMLOCK.
+                const uint64_t rlimitMemlock = g_processRlimitMemlock[cur->signalTableIdx];
+                if (g_processMlockFuture[cur->signalTableIdx]
+                    && rlimitMemlock != ~0ULL /* kRlimInfinity */
+                    && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitMemlock) {
+                    ret = kErrAgain;
+                    break;
+                }
+            }
+            if (virtBase == 0ULL) {
+                if (cur->signalTableIdx < kMaxSignalTables) {
+                    if (g_processNextMmapAddr[cur->signalTableIdx] == 0ULL)
+                        g_processNextMmapAddr[cur->signalTableIdx] = victorios::mm::kUserMmapBase;
+                    virtBase = g_processNextMmapAddr[cur->signalTableIdx];
+                    g_processNextMmapAddr[cur->signalTableIdx] += alignedBytes;
+                    cur->nextMmapAddr = g_processNextMmapAddr[cur->signalTableIdx];
+                } else {
+                    virtBase = cur->nextMmapAddr;
+                    cur->nextMmapAddr += alignedBytes;
+                }
             }
         }
         victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
-        if (!userSpace.mapAnonymousRegion(cur->pml4Physical, virtBase, alignedBytes, writable, executable)) {
+        if (!userSpace.mapAnonymousRegion(cur->pml4Physical, virtBase, alignedBytes, writable, executable,
+                [](uint64_t pageVirt) noexcept { broadcastTlbShootdown(pageVirt); })) {
             ret = kErrNoMem;
             break;
         }
-        if (cur->signalTableIdx < kMaxSignalTables)
-            g_processMappedBytes[cur->signalTableIdx] += alignedBytes;
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            if (cur->signalTableIdx < kMaxSignalTables)
+                g_processMappedBytes[cur->signalTableIdx] += alignedBytes;
+        }
         for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K)
             asm volatile("invlpg (%0)" : : "r"(virtBase + off) : "memory");
         ret = static_cast<int64_t>(virtBase);
@@ -2698,19 +3769,29 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrBadCap;
             break;
         }
-        victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
-        if (!userSpace.unmapAnonymousRegion(cur->pml4Physical, frame->arg0, frame->arg1)) {
+        if (frame->arg1 == 0ULL
+            || frame->arg1 > (victorios::mm::kUserMmapLimit - victorios::mm::kUserMmapBase)) {
             ret = kErrInvalidArg;
             break;
         }
-        const uint64_t alignedBytes = (frame->arg1 + victorios::mm::kPageSize4K - 1ULL)
-            & ~(victorios::mm::kPageSize4K - 1ULL);
-        if (cur->signalTableIdx < kMaxSignalTables
-            && g_processMappedBytes[cur->signalTableIdx] >= alignedBytes)
-            g_processMappedBytes[cur->signalTableIdx] -= alignedBytes;
-        for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K)
-            broadcastTlbShootdown(frame->arg0 + off);
-        ret = 0LL;
+        victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
+        uint64_t unmappedPages = 0ULL;
+        const bool ok = userSpace.unmapAnonymousRegion(
+            cur->pml4Physical, frame->arg0, frame->arg1, [&](uint64_t pageVirt) noexcept {
+                broadcastTlbShootdown(pageVirt);
+                ++unmappedPages;
+            });
+        const uint64_t unmappedBytes = unmappedPages * victorios::mm::kPageSize4K;
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            if (cur->signalTableIdx < kMaxSignalTables) {
+                if (g_processMappedBytes[cur->signalTableIdx] >= unmappedBytes)
+                    g_processMappedBytes[cur->signalTableIdx] -= unmappedBytes;
+                else
+                    g_processMappedBytes[cur->signalTableIdx] = 0ULL;
+            }
+        }
+        ret = ok ? 0LL : kErrInvalidArg;
         break;
     }
     case SyscallNumber::VmProtect: {
@@ -2718,101 +3799,50 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrBadCap;
             break;
         }
-        if (frame->arg1 == 0ULL) {
+        const uint64_t prot = frame->arg2;
+        if (!victorios::sys::isValidVmProtectRequest(frame->arg1, prot,
+                victorios::mm::kUserMmapLimit - victorios::mm::kUserMmapBase)) {
             ret = kErrInvalidArg;
             break;
         }
         victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
-        if (!userSpace.protectRegion(cur->pml4Physical, frame->arg0, frame->arg1,
-                static_cast<uint32_t>(frame->arg2))) {
-            ret = kErrNoMem;
+        bool permDenied = false;
+        if (!userSpace.protectRegion(
+                cur->pml4Physical, frame->arg0, frame->arg1, static_cast<uint32_t>(prot),
+                [](uint64_t pageVirt) noexcept { broadcastTlbShootdown(pageVirt); }, &permDenied)) {
+            ret = permDenied ? kErrPermission : kErrNoMem;
             break;
         }
-        const uint64_t alignedBytes = (frame->arg1 + victorios::mm::kPageSize4K - 1ULL)
-            & ~(victorios::mm::kPageSize4K - 1ULL);
-        for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K)
-            asm volatile("invlpg (%0)" : : "r"(frame->arg0 + off) : "memory");
         ret = 0LL;
         break;
     }
     case SyscallNumber::VmMapShared: {
-        if (cur == nullptr || !cur->isUser || g_activePageBackend == nullptr) {
+        ret = handleVmMapShared(cur, frame);
+        break;
+    }
+    case SyscallNumber::VmCreateSharedCap: {
+        ret = handleVmCreateSharedCap(cur, frame);
+        break;
+    }
+    case SyscallNumber::CapRevoke: {
+        if (cur == nullptr || cur->rootCNode == nullptr) {
             ret = kErrBadCap;
             break;
         }
-        if (frame->arg2 == 0ULL) {
-            ret = kErrInvalidArg;
+        const uint32_t slot = static_cast<uint32_t>(frame->arg0);
+        const Capability* cap = cur->rootCNode->lookup(slot);
+        if (cap == nullptr) {
+            ret = kErrBadCap;
             break;
         }
-        const uint64_t alignedBytes = (frame->arg2 + victorios::mm::kPageSize4K - 1ULL)
-            & ~(victorios::mm::kPageSize4K - 1ULL);
-        const uint64_t pageCount = alignedBytes / victorios::mm::kPageSize4K;
-        if (pageCount == 0ULL) {
-            ret = kErrInvalidArg;
-            break;
+        const Capability oldCap = *cap;
+        (void)cur->rootCNode->revoke(slot);
+        if (oldCap.kind == CapabilityKind::MemoryFrame && oldCap.hasRights(kRightGrant)
+            && oldCap.badge == 0ULL && g_activePageBackend != nullptr) {
+            victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+            (void)g_sharedRegions.destroy(oldCap.objectId, *g_activePageBackend);
         }
-        // Enforce RLIMIT_AS on the full mapping length, even for pages left
-        // unmapped past the end of the backing object.
-        if (cur->signalTableIdx < kMaxSignalTables) {
-            const uint64_t rlimitAs = g_processRlimitAs[cur->signalTableIdx];
-            if (rlimitAs != ~0ULL /* kRlimInfinity */
-                && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitAs) {
-                ret = kErrNoMem;
-                break;
-            }
-            // With MCL_FUTURE active, new mappings must fit RLIMIT_MEMLOCK.
-            const uint64_t rlimitMemlock = g_processRlimitMemlock[cur->signalTableIdx];
-            if (g_processMlockFuture[cur->signalTableIdx]
-                && rlimitMemlock != ~0ULL /* kRlimInfinity */
-                && g_processMappedBytes[cur->signalTableIdx] + alignedBytes > rlimitMemlock) {
-                ret = kErrAgain;
-                break;
-            }
-        }
-        // The frame array holds at most kMaxSharedMapPages entries; pages
-        // past the array stay unmapped so accesses fault with SIGBUS.
-        const uint64_t arrayPages = pageCount < kMaxSharedMapPages ? pageCount : kMaxSharedMapPages;
-        uint64_t virtBase = frame->arg0;
-        if (virtBase == 0ULL) {
-            if (cur->signalTableIdx < kMaxSignalTables) {
-                if (g_processNextMmapAddr[cur->signalTableIdx] == 0ULL)
-                    g_processNextMmapAddr[cur->signalTableIdx] = victorios::mm::kUserMmapBase;
-                virtBase = g_processNextMmapAddr[cur->signalTableIdx];
-                g_processNextMmapAddr[cur->signalTableIdx] += alignedBytes;
-                cur->nextMmapAddr = g_processNextMmapAddr[cur->signalTableIdx];
-            } else {
-                virtBase = cur->nextMmapAddr;
-                cur->nextMmapAddr += alignedBytes;
-            }
-        }
-        victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*g_activePageBackend);
-        // arg3 carries the caller's protection bits (1=read, 2=write); PROT_NONE
-        // leaves the pages unmapped so accesses fault with SIGSEGV.
-        const uint64_t protBits = frame->arg3;
-        if (protBits == 0ULL) {
-            for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K)
-                asm volatile("invlpg (%0)" : : "r"(virtBase + off) : "memory");
-            ret = static_cast<int64_t>(virtBase);
-            break;
-        }
-        // arg1 points to a caller-owned array of backing physical frames, one
-        // per page, because multi-page allocations are not physically contiguous.
-        if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg1,
-                static_cast<size_t>(arrayPages) * sizeof(uint64_t))) {
-            ret = kErrFault;
-            break;
-        }
-        const auto* physPages = reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(frame->arg1));
-        if (!userSpace.mapSharedPhysArray(cur->pml4Physical, virtBase, physPages, arrayPages,
-                pageCount, (protBits & 2ULL) != 0ULL)) {
-            ret = kErrNoMem;
-            break;
-        }
-        if (cur->signalTableIdx < kMaxSignalTables)
-            g_processMappedBytes[cur->signalTableIdx] += alignedBytes;
-        for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K)
-            asm volatile("invlpg (%0)" : : "r"(virtBase + off) : "memory");
-        ret = static_cast<int64_t>(virtBase);
+        ret = 0LL;
         break;
     }
     case SyscallNumber::VmSetFileVma: {
@@ -2843,7 +3873,33 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        g_processRlimitAs[cur->signalTableIdx] = frame->arg0;
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        uint32_t targetIdx = cur->signalTableIdx;
+        const bool posixOverride = isPosixServerThread(cur) && frame->arg2 != 0ULL;
+        if (frame->arg2 != 0ULL) {
+            if (!isPosixServerThread(cur)) {
+                ret = kErrPerm;
+                break;
+            }
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            const auto* target = g_scheduler.findThread(frame->arg2);
+            if (target == nullptr || !target->isUser
+                || target->signalTableIdx >= kMaxSignalTables) {
+                ret = kErrSrch;
+                break;
+            }
+            targetIdx = target->signalTableIdx;
+        }
+        const uint64_t requestedMax = (frame->arg2 == 0ULL && frame->arg1 == 0ULL && frame->arg0 != 0ULL)
+            ? g_processRlimitAsMax[targetIdx]
+            : frame->arg1;
+        if (!victorios::sys::canApplyKernelRlimit(
+                frame->arg0, requestedMax, g_processRlimitAsMax[targetIdx], posixOverride)) {
+            ret = frame->arg0 > requestedMax ? kErrInvalidArg : kErrPerm;
+            break;
+        }
+        g_processRlimitAs[targetIdx] = frame->arg0;
+        g_processRlimitAsMax[targetIdx] = requestedMax;
         ret = 0LL;
         break;
     }
@@ -2852,7 +3908,33 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        g_processRlimitMemlock[cur->signalTableIdx] = frame->arg0;
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+        uint32_t targetIdx = cur->signalTableIdx;
+        const bool posixOverride = isPosixServerThread(cur) && frame->arg2 != 0ULL;
+        if (frame->arg2 != 0ULL) {
+            if (!isPosixServerThread(cur)) {
+                ret = kErrPerm;
+                break;
+            }
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            const auto* target = g_scheduler.findThread(frame->arg2);
+            if (target == nullptr || !target->isUser
+                || target->signalTableIdx >= kMaxSignalTables) {
+                ret = kErrSrch;
+                break;
+            }
+            targetIdx = target->signalTableIdx;
+        }
+        const uint64_t requestedMax = (frame->arg2 == 0ULL && frame->arg1 == 0ULL && frame->arg0 != 0ULL)
+            ? g_processRlimitMemlockMax[targetIdx]
+            : frame->arg1;
+        if (!victorios::sys::canApplyKernelRlimit(
+                frame->arg0, requestedMax, g_processRlimitMemlockMax[targetIdx], posixOverride)) {
+            ret = frame->arg0 > requestedMax ? kErrInvalidArg : kErrPerm;
+            break;
+        }
+        g_processRlimitMemlock[targetIdx] = frame->arg0;
+        g_processRlimitMemlockMax[targetIdx] = requestedMax;
         ret = 0LL;
         break;
     }
@@ -2861,6 +3943,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
+        victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
         g_processMlockFuture[cur->signalTableIdx] = frame->arg0 != 0ULL;
         ret = 0LL;
         break;
@@ -2876,26 +3959,20 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             break;
         }
         if (frame->arg0 != 0ULL) {
-            auto* out = reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(frame->arg0));
-            out[0] = static_cast<uint64_t>(g_activePageBackend->allocator->totalFrames()) * victorios::mm::kPageSize4K;
-            out[1] = static_cast<uint64_t>(g_activePageBackend->allocator->freeFrames()) * victorios::mm::kPageSize4K;
+            const uint64_t out[2] {
+                static_cast<uint64_t>(g_activePageBackend->allocator->totalFrames()) * victorios::mm::kPageSize4K,
+                static_cast<uint64_t>(g_activePageBackend->allocator->freeFrames()) * victorios::mm::kPageSize4K,
+            };
+            if (!copyToUser(frame->arg0, out, sizeof(out))) {
+                ret = kErrFault;
+                break;
+            }
         }
         ret = 0LL;
         break;
     }
     case SyscallNumber::QueryVirtPhys: {
-        if (cur == nullptr || !cur->isUser || g_activePageBackend == nullptr) {
-            ret = kErrBadCap;
-            break;
-        }
-        victorios::mm::PageTableMapper<KernelPageBackend> mapper(*g_activePageBackend);
-        uint64_t phys = 0ULL;
-        uint64_t flags = 0ULL;
-        if (!mapper.translate(cur->pml4Physical, frame->arg0, phys, flags)) {
-            ret = kErrFault;
-            break;
-        }
-        ret = static_cast<int64_t>(phys);
+        ret = kErrPermission;
         break;
     }
     case SyscallNumber::SetFsBase: {
@@ -2930,16 +4007,28 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         const bool nonBlocking = (frame->arg2 & 1ULL) != 0ULL;
         for (;;) {
             bool hasRunning = false;
-            auto* child = g_scheduler.findChildStatus(cur->tid, frame->arg0, hasRunning);
-            if (child != nullptr) {
-                child->reaped = true;
-                const uint64_t reapedTid = child->tid;
-                const int64_t status = child->exitCode;
-                releaseForkSlotByTid(reapedTid);
-                (void)g_scheduler.removeExitedThread(reapedTid);
+            bool reaped = false;
+            uint64_t reapedTid = 0ULL;
+            int64_t status = 0LL;
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                auto* child = g_scheduler.findChildStatus(cur->tid, frame->arg0, hasRunning);
+                if (child != nullptr) {
+                    child->reaped = true;
+                    reapedTid = child->tid;
+                    status = child->exitCode;
+                    releaseForkSlotByTidUnlocked(reapedTid);
+                    (void)g_scheduler.removeExitedThread(reapedTid);
+                    reaped = true;
+                }
+            }
+            if (reaped) {
                 reclaimPendingAddressSpaces();
-                if (frame->arg1 != 0ULL)
-                    *reinterpret_cast<int64_t*>(static_cast<uintptr_t>(frame->arg1)) = status;
+                if (frame->arg1 != 0ULL && !copyToUserObj(frame->arg1, status)) {
+                    ret = kErrFault;
+                    break;
+                }
                 ret = static_cast<int64_t>(reapedTid);
                 break;
             }
@@ -2951,11 +4040,13 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 ret = 0LL;
                 break;
             }
-            auto* next = g_scheduler.scheduleNext();
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                next = g_scheduler.scheduleNext();
+            }
             if (next != nullptr && next != cur) {
                 switchToThread(cur, next);
-                writeMsr(victorios::abi::kMsrGsBase, reinterpret_cast<uint64_t>(&g_perCpu));
-                writeMsr(victorios::abi::kMsrKernelGsBase, 0ULL);
             } else {
                 asm volatile("sti; hlt; cli");
             }
@@ -2969,7 +4060,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 ret = kErrFault;
                 break;
             }
-            auto* outTicks = reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(frame->arg0));
+            uint64_t outTicks[2] { };
             if (frame->arg1 != 0ULL) {
                 // Mode 1: process-wide CPU tick sums across the thread group.
                 uint64_t userSum = 0ULL;
@@ -2981,12 +4072,20 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 outTicks[0] = cur->userTicks;
                 outTicks[1] = cur->sysTicks;
             }
+            if (!copyToUser(frame->arg0, outTicks, sizeof(outTicks))) {
+                ret = kErrFault;
+                break;
+            }
         }
         ret = static_cast<int64_t>(g_timerTicks);
         break;
     }
     case SyscallNumber::ReadConsole: {
         if (frame->arg0 == 0ULL && frame->arg1 == 0ULL && frame->arg2 != 0ULL) {
+            if (!isDrvServerThread(cur) && !isPosixServerThread(cur)) {
+                ret = kErrPerm;
+                break;
+            }
             if (frame->arg2 == 2ULL) {
                 g_consoleRawMode = true;
                 ret = 0LL;
@@ -3023,16 +4122,24 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
+        if (!isDrvServerThread(cur)) {
+            ret = kErrPerm;
+            break;
+        }
         if (!isValidUserBuffer(frame->arg0, frame->arg1)) {
             ret = kErrFault;
             break;
         }
-        auto* dst = reinterpret_cast<char*>(static_cast<uintptr_t>(frame->arg0));
+        char kchunk[256] { };
         if (!g_interactiveConsole) {
             size_t readCount = 0U;
             char ch = '\0';
-            while (readCount < frame->arg1 && g_console.tryReadChar(ch))
-                dst[readCount++] = ch;
+            while (readCount < frame->arg1 && readCount < sizeof(kchunk) && g_console.tryReadChar(ch))
+                kchunk[readCount++] = ch;
+            if (readCount > 0U && !copyToUser(frame->arg0, kchunk, readCount)) {
+                ret = kErrFault;
+                break;
+            }
             ret = static_cast<int64_t>(readCount);
             break;
         }
@@ -3042,15 +4149,20 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         }
         if (g_consoleRawMode) {
             size_t readCount = 0U;
-            while (readCount < frame->arg1 && g_consoleRawPos < g_consoleRawCount)
-                dst[readCount++] = g_consoleRawBuf[g_consoleRawPos++];
+            while (readCount < frame->arg1 && readCount < sizeof(kchunk)
+                && g_consoleRawPos < g_consoleRawCount)
+                kchunk[readCount++] = g_consoleRawBuf[g_consoleRawPos++];
             if (g_consoleRawPos >= g_consoleRawCount) {
                 g_consoleRawCount = 0U;
                 g_consoleRawPos = 0U;
             }
             char ch = '\0';
-            while (readCount < frame->arg1 && g_console.tryReadChar(ch))
-                dst[readCount++] = ch;
+            while (readCount < frame->arg1 && readCount < sizeof(kchunk) && g_console.tryReadChar(ch))
+                kchunk[readCount++] = ch;
+            if (readCount > 0U && !copyToUser(frame->arg0, kchunk, readCount)) {
+                ret = kErrFault;
+                break;
+            }
             ret = readCount > 0U ? static_cast<int64_t>(readCount) : victorios::abi::kErrAgain;
             break;
         }
@@ -3065,12 +4177,17 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             break;
         }
         size_t readCount = 0U;
-        while (readCount < frame->arg1 && g_consoleLinePos < g_consoleLineLen)
-            dst[readCount++] = g_consoleLineBuf[g_consoleLinePos++];
+        while (readCount < frame->arg1 && readCount < sizeof(kchunk)
+            && g_consoleLinePos < g_consoleLineLen)
+            kchunk[readCount++] = g_consoleLineBuf[g_consoleLinePos++];
         if (g_consoleLinePos >= g_consoleLineLen) {
             g_consoleLineLen = 0U;
             g_consoleLinePos = 0U;
             g_consoleLineReady = false;
+        }
+        if (readCount > 0U && !copyToUser(frame->arg0, kchunk, readCount)) {
+            ret = kErrFault;
+            break;
         }
         ret = static_cast<int64_t>(readCount);
         break;
@@ -3084,18 +4201,57 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         // signal table is the target even when arg0 is a server-allocated
         // process identifier that matches no thread identifier.
         const bool procDirected = (frame->arg2 & (1ULL << 33U)) != 0ULL;
-        auto* target = procDirected || frame->arg0 == 0ULL ? cur : g_scheduler.findThread(frame->arg0);
-        if (target == nullptr || !target->isUser) {
+        victorios::sched::ThreadControlBlock* target = nullptr;
+        uint64_t targetTid = 0ULL;
+        uint64_t targetParentTid = 0ULL;
+        uint32_t targetSigIdx = static_cast<uint32_t>(kMaxSignalTables);
+        bool targetExited = false;
+        bool targetIsSpawned = false;
+        bool targetIsSystemServer = false;
+        int64_t targetExitCode = 0LL;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            target = procDirected || frame->arg0 == 0ULL ? cur : g_scheduler.findThread(frame->arg0);
+            if (target != nullptr && target->isUser) {
+                targetTid = target->tid;
+                targetParentTid = target->parentTid;
+                targetSigIdx = target->signalTableIdx;
+                targetExited = (target->state == victorios::sched::ThreadState::Exited);
+                targetIsSpawned = target->isSpawnedWorker;
+                targetIsSystemServer = target->isSystemServer;
+                targetExitCode = target->exitCode;
+            } else {
+                target = nullptr;
+            }
+        }
+        if (target == nullptr) {
             ret = kErrSrch;
             break;
         }
-        if (!procDirected && frame->arg1 == 0ULL && frame->arg2 == 2ULL) {
-            ret = (target->state == victorios::sched::ThreadState::Exited)
-                ? (target->exitCode + 1LL)
-                : 0LL;
+        const bool isPosixCaller = isPosixServerThread(cur);
+        if (!procDirected && frame->arg1 == 0ULL && frame->arg2 == 3ULL) {
+            if (!isPosixCaller || targetIsSystemServer || targetIsSpawned || targetParentTid == 0ULL) {
+                ret = kErrPerm;
+            } else {
+                ret = static_cast<int64_t>(targetParentTid);
+            }
             break;
         }
-        if (target->state == victorios::sched::ThreadState::Exited) {
+        if (!isPosixCaller && !procDirected && frame->arg1 == 0ULL && frame->arg2 == 2ULL) {
+            ret = kErrPerm;
+            break;
+        }
+        if (target != cur
+            && !victorios::sys::canCallerTargetTid(isPosixCaller, cur->tgid, target->tgid,
+                target->isUser, targetIsSystemServer)) {
+            ret = kErrPerm;
+            break;
+        }
+        if (!procDirected && frame->arg1 == 0ULL && frame->arg2 == 2ULL) {
+            ret = targetExited ? (targetExitCode + 1LL) : 0LL;
+            break;
+        }
+        if (targetExited) {
             ret = kErrSrch;
             break;
         }
@@ -3111,15 +4267,18 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         if (sig == victorios::sys::kSigNumKill) {
             terminateThreadGroup(target, 128LL + static_cast<int64_t>(sig));
             if (target == cur) {
-                asm volatile("cli");
-                auto* next = g_scheduler.scheduleNext();
+                victorios::sched::ThreadControlBlock* next = nullptr;
+                {
+                    victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                    next = g_scheduler.scheduleNext();
+                }
                 switchToThread(cur, next);
                 haltForever();
             }
             ret = 0LL;
             break;
         }
-        if (target->signalTableIdx < kMaxSignalTables) {
+        if (targetSigIdx < kMaxSignalTables) {
             const uint64_t bit = victorios::sys::signalBit(sig);
             const bool isTgkill = (frame->arg2 & (1ULL << 32U)) != 0ULL;
             if (isTgkill) {
@@ -3127,8 +4286,12 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 info.sig = sig;
                 info.code = -6;
                 info.pid = static_cast<int32_t>(static_cast<uint32_t>(frame->arg2 & 0xFFFFFFFFULL));
-                info.targetTid = target->tid;
-                (void)g_signalTables[target->signalTableIdx].enqueueThreadSignal(info);
+                info.targetTid = targetTid;
+                {
+                    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                    (void)g_signalTables[targetSigIdx].enqueueThreadSignal(info);
+                }
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
                 target->sigPending |= bit;
                 if (target->state == victorios::sched::ThreadState::Blocked) {
                     if (target->waitingSigWait && (target->sigWaitSet & bit) != 0ULL) {
@@ -3143,22 +4306,31 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                         (void)g_scheduler.wakeThread(target->tid);
                     }
                 }
-            } else if (!procDirected && target->isSpawnedWorker && target->tid == frame->arg0) {
+            } else if (!procDirected && targetIsSpawned && targetTid == frame->arg0) {
                 victorios::sys::PendingSigInfo info { };
                 info.sig = sig;
                 info.code = 0;
                 info.pid = static_cast<int32_t>(cur->tgid);
-                info.targetTid = target->tid;
-                (void)g_signalTables[target->signalTableIdx].enqueueThreadSignal(info);
-                target->sigPending |= bit;
-                wakeThreadsForSignal(target->signalTableIdx, sig);
+                info.targetTid = targetTid;
+                {
+                    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                    (void)g_signalTables[targetSigIdx].enqueueThreadSignal(info);
+                }
+                {
+                    victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                    target->sigPending |= bit;
+                }
+                wakeThreadsForSignal(targetSigIdx, sig);
             } else {
                 victorios::sys::PendingSigInfo info { };
                 info.sig = sig;
                 info.code = 0;
                 info.pid = static_cast<int32_t>(cur->tgid);
-                (void)g_signalTables[target->signalTableIdx].enqueueSignal(info);
-                wakeThreadsForSignal(target->signalTableIdx, sig);
+                {
+                    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                    (void)g_signalTables[targetSigIdx].enqueueSignal(info);
+                }
+                wakeThreadsForSignal(targetSigIdx, sig);
             }
         }
         ret = 0LL;
@@ -3174,6 +4346,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrBadCap;
             break;
         }
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
         const SharedFrame* shared = g_objectTable.findFrame(cap->objectId);
         ret = shared != nullptr ? static_cast<int64_t>(shared->sizeBytes) : kErrBadCap;
         break;
@@ -3192,6 +4365,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrPermission;
             break;
         }
+        victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
         const SharedFrame* shared = g_objectTable.findFrame(cap->objectId);
         ret = shared != nullptr ? static_cast<int64_t>(shared->physicalAddress) : kErrBadCap;
         break;
@@ -3242,7 +4416,10 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                     ret = kErrFault;
                     break;
                 }
-                *reinterpret_cast<int64_t*>(static_cast<uintptr_t>(frame->arg1)) = sec;
+                if (!copyToUserObj(frame->arg1, sec)) {
+                    ret = kErrFault;
+                    break;
+                }
             }
             if (frame->arg2 != 0ULL) {
                 if (cur == nullptr || !cur->isUser
@@ -3250,10 +4427,17 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                     ret = kErrFault;
                     break;
                 }
-                *reinterpret_cast<int64_t*>(static_cast<uintptr_t>(frame->arg2)) = nsec;
+                if (!copyToUserObj(frame->arg2, nsec)) {
+                    ret = kErrFault;
+                    break;
+                }
             }
             ret = 0LL;
         } else if (frame->arg0 == 1ULL) {
+            if (!isPosixServerThread(cur)) {
+                ret = kErrPerm;
+                break;
+            }
             const int64_t targetSec = static_cast<int64_t>(frame->arg1);
             if (targetSec < 0LL || frame->arg2 >= 1000000000ULL) {
                 ret = kErrInvalidArg;
@@ -3263,7 +4447,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             // Wake threads blocked on an absolute CLOCK_REALTIME deadline so
             // they re-evaluate the remaining time against the new clock.
             {
-                asm volatile("cli");
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
                 const size_t tcount = g_scheduler.threadCount();
                 for (size_t i = 0U; i < tcount; ++i) {
                     auto* t = g_scheduler.threadAt(i);
@@ -3275,7 +4459,6 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                         (void)g_scheduler.wakeThread(t->tid);
                     }
                 }
-                asm volatile("sti");
             }
             ret = 0LL;
         } else {
@@ -3300,23 +4483,6 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrFault;
             break;
         }
-        // Critical section: with interrupts enabled a timer preemption between
-        // the value check and blockCurrent() could let a waker run before
-        // futexKey is visible, losing the wakeup. Disable interrupts across
-        // check-and-block.
-        asm volatile("cli");
-        const uint32_t currentVal = *reinterpret_cast<const volatile uint32_t*>(
-            static_cast<uintptr_t>(frame->arg0));
-        if (currentVal != static_cast<uint32_t>(frame->arg1)) {
-            asm volatile("sti");
-            ret = kErrAgain;
-            break;
-        }
-        if (frame->arg2 == 0ULL) {
-            asm volatile("sti");
-            ret = kErrTimedOut;
-            break;
-        }
         // Bit 0 of arg3 selects an absolute CLOCK_REALTIME deadline in arg2
         // (nanoseconds). The kernel converts it to a monotonic tick deadline
         // and re-evaluates it whenever ClockSettime changes the clock.
@@ -3331,20 +4497,54 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 + static_cast<uint64_t>(rtNsec);
             absRealNs = frame->arg2;
             const uint64_t remNs = absRealNs > rtNowNs ? (absRealNs - rtNowNs) : 0ULL;
-            relTicks = remNs == 0ULL ? 1ULL : ((remNs + victorios::abi::kNsPerTick - 1ULL) / victorios::abi::kNsPerTick);
-            cur->absRealDeadlineNs = absRealNs;
+            relTicks = remNs == 0ULL
+                ? 1ULL
+                : ((remNs + victorios::abi::kNsPerTick - 1ULL) / victorios::abi::kNsPerTick);
         }
         const uint64_t deadline = (relTicks == UINT64_MAX) ? 0ULL : (g_timerTicks + relTicks);
         for (;;) {
-            cur->futexKey = phys;
-            cur->futexEnqueueSeq = ++g_futexSeqCounter;
-            cur->sleepDeadlineTick = (relTicks == UINT64_MAX) ? 0ULL : (g_timerTicks + relTicks);
-            cur->wakeTimedOut = false;
-            cur->wakeInterrupted = false;
-            cur->wakeReeval = false;
-            (void)g_scheduler.blockCurrent();
+            // Hold L3 (g_ipcLock) and L4 (g_schedLock) across check-and-block
+            // so concurrent wakers and timer ticks cannot lose a wakeup.
+            bool faulted = false;
+            bool mismatch = false;
+            bool timedOutImmediate = false;
+            {
+                victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                uint32_t currentVal = 0U;
+                if (!loadUserU32(frame->arg0, currentVal)) {
+                    faulted = true;
+                } else if (currentVal != static_cast<uint32_t>(frame->arg1)) {
+                    mismatch = true;
+                } else if (frame->arg2 == 0ULL) {
+                    timedOutImmediate = true;
+                } else {
+                    if (absReal)
+                        cur->absRealDeadlineNs = absRealNs;
+                    cur->futexKey = phys;
+                    cur->futexEnqueueSeq = ++g_futexSeqCounter;
+                    cur->sleepDeadlineTick = (relTicks == UINT64_MAX) ? 0ULL : (g_timerTicks + relTicks);
+                    cur->wakeTimedOut = false;
+                    cur->wakeInterrupted = false;
+                    cur->wakeReeval = false;
+                    (void)g_scheduler.blockCurrent();
+                }
+            }
+            if (faulted) {
+                ret = kErrFault;
+                break;
+            }
+            if (mismatch) {
+                cur->sleepDeadlineTick = 0ULL;
+                cur->absRealDeadlineNs = 0ULL;
+                ret = kErrAgain;
+                break;
+            }
+            if (timedOutImmediate) {
+                ret = kErrTimedOut;
+                break;
+            }
             switchAfterIpcBlock(cur);
-            asm volatile("sti");
             cur->futexKey = 0ULL;
             if (cur->wakeTimedOut) {
                 cur->wakeTimedOut = false;
@@ -3362,17 +4562,9 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 const uint64_t rtNowNs = static_cast<uint64_t>(rtSec) * 1000000000ULL
                     + static_cast<uint64_t>(rtNsec);
                 const uint64_t remNs = absRealNs > rtNowNs ? (absRealNs - rtNowNs) : 0ULL;
-                relTicks = remNs == 0ULL ? 1ULL
-                                         : ((remNs + victorios::abi::kNsPerTick - 1ULL) / victorios::abi::kNsPerTick);
-                asm volatile("cli");
-                if (*reinterpret_cast<const volatile uint32_t*>(static_cast<uintptr_t>(frame->arg0))
-                    != static_cast<uint32_t>(frame->arg1)) {
-                    asm volatile("sti");
-                    cur->sleepDeadlineTick = 0ULL;
-                    cur->absRealDeadlineNs = 0ULL;
-                    ret = kErrAgain;
-                    break;
-                }
+                relTicks = remNs == 0ULL
+                    ? 1ULL
+                    : ((remNs + victorios::abi::kNsPerTick - 1ULL) / victorios::abi::kNsPerTick);
                 continue;
             }
             if (cur->wakeInterrupted) {
@@ -3388,15 +4580,6 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 if (deadline == 0ULL || g_timerTicks < deadline) {
                     if (deadline != 0ULL)
                         relTicks = deadline - g_timerTicks;
-                    asm volatile("cli");
-                    if (*reinterpret_cast<const volatile uint32_t*>(static_cast<uintptr_t>(frame->arg0))
-                        != static_cast<uint32_t>(frame->arg1)) {
-                        asm volatile("sti");
-                        cur->sleepDeadlineTick = 0ULL;
-                        cur->absRealDeadlineNs = 0ULL;
-                        ret = kErrAgain;
-                        break;
-                    }
                     continue;
                 }
                 cur->sleepDeadlineTick = 0ULL;
@@ -3431,33 +4614,37 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         uint64_t woken = 0ULL;
         bool shouldPreempt = false;
         const uint64_t limit = frame->arg1;
-        const size_t count = g_scheduler.threadCount();
-        const size_t maxWakes = (limit < static_cast<uint64_t>(count))
-            ? static_cast<size_t>(limit)
-            : count;
-        for (size_t step = 0U; step < maxWakes; ++step) {
-            victorios::sched::ThreadControlBlock* best = nullptr;
-            int32_t bestPrio = -1;
-            for (size_t i = 0U; i < count; ++i) {
-                auto* t = g_scheduler.threadAt(i);
-                if (t != nullptr && t->state == victorios::sched::ThreadState::Blocked
-                    && t->futexKey == phys) {
-                    const int32_t p = t->schedPriority;
-                    if (best == nullptr || p > bestPrio
-                        || (p == bestPrio && t->futexEnqueueSeq < best->futexEnqueueSeq)) {
-                        best = t;
-                        bestPrio = p;
+        {
+            victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            const size_t count = g_scheduler.threadCount();
+            const size_t maxWakes = (limit < static_cast<uint64_t>(count))
+                ? static_cast<size_t>(limit)
+                : count;
+            for (size_t step = 0U; step < maxWakes; ++step) {
+                victorios::sched::ThreadControlBlock* best = nullptr;
+                int32_t bestPrio = -1;
+                for (size_t i = 0U; i < count; ++i) {
+                    auto* t = g_scheduler.threadAt(i);
+                    if (t != nullptr && t->state == victorios::sched::ThreadState::Blocked
+                        && t->futexKey == phys) {
+                        const int32_t p = t->schedPriority;
+                        if (best == nullptr || p > bestPrio
+                            || (p == bestPrio && t->futexEnqueueSeq < best->futexEnqueueSeq)) {
+                            best = t;
+                            bestPrio = p;
+                        }
                     }
                 }
+                if (best == nullptr)
+                    break;
+                best->futexKey = 0ULL;
+                best->sleepDeadlineTick = 0ULL;
+                (void)g_scheduler.wakeThread(best->tid);
+                if (best->schedPriority > cur->schedPriority)
+                    shouldPreempt = true;
+                ++woken;
             }
-            if (best == nullptr)
-                break;
-            best->futexKey = 0ULL;
-            best->sleepDeadlineTick = 0ULL;
-            (void)g_scheduler.wakeThread(best->tid);
-            if (best->schedPriority > cur->schedPriority)
-                shouldPreempt = true;
-            ++woken;
         }
         if (shouldPreempt)
             switchAfterIpcBlock(cur);
@@ -3471,8 +4658,14 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         }
         const int32_t sig = static_cast<int32_t>(frame->arg0);
         if (sig == 0 && frame->arg2 != 0ULL) {
-            auto* target = (frame->arg1 == 0ULL) ? cur : g_scheduler.findThread(frame->arg1);
-            if (target == nullptr || !target->isUser || target->signalTableIdx >= kMaxSignalTables) {
+            uint32_t targetSigIdx = static_cast<uint32_t>(kMaxSignalTables);
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                auto* target = (frame->arg1 == 0ULL) ? cur : g_scheduler.findThread(frame->arg1);
+                if (target != nullptr && target->isUser && target->signalTableIdx < kMaxSignalTables)
+                    targetSigIdx = target->signalTableIdx;
+            }
+            if (targetSigIdx >= kMaxSignalTables) {
                 ret = kErrSrch;
                 break;
             }
@@ -3480,8 +4673,15 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 ret = kErrFault;
                 break;
             }
-            *reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(frame->arg2))
-                = g_signalTables[target->signalTableIdx].ignoredMask();
+            uint64_t ignored = 0ULL;
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                ignored = g_signalTables[targetSigIdx].ignoredMask();
+            }
+            if (!copyToUserObj(frame->arg2, ignored)) {
+                ret = kErrFault;
+                break;
+            }
             ret = 0LL;
             break;
         }
@@ -3489,23 +4689,30 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        auto& tbl = g_signalTables[cur->signalTableIdx];
         if (frame->arg2 != 0ULL) {
             if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg2, sizeof(victorios::sys::KernelSigAction))) {
                 ret = kErrFault;
                 break;
             }
-            *reinterpret_cast<victorios::sys::KernelSigAction*>(static_cast<uintptr_t>(frame->arg2))
-                = tbl.getAction(sig);
-        }
-        if (frame->arg1 != 0ULL) {
-            if (!checkUserMapped(cur->pml4Physical, frame->arg1, sizeof(victorios::sys::KernelSigAction), false)) {
+            victorios::sys::KernelSigAction oldAct { };
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                oldAct = g_signalTables[cur->signalTableIdx].getAction(sig);
+            }
+            if (!copyToUserObj(frame->arg2, oldAct)) {
                 ret = kErrFault;
                 break;
             }
-            const auto newAct = *reinterpret_cast<const victorios::sys::KernelSigAction*>(
-                static_cast<uintptr_t>(frame->arg1));
-            if (!tbl.setAction(sig, newAct)) {
+        }
+        if (frame->arg1 != 0ULL) {
+            victorios::sys::KernelSigAction newAct { };
+            if (!checkUserMapped(cur->pml4Physical, frame->arg1, sizeof(victorios::sys::KernelSigAction), false)
+                || !copyFromUserObj(newAct, frame->arg1)) {
+                ret = kErrFault;
+                break;
+            }
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            if (!g_signalTables[cur->signalTableIdx].setAction(sig, newAct)) {
                 ret = kErrInvalidArg;
                 break;
             }
@@ -3523,14 +4730,18 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 ret = kErrFault;
                 break;
             }
-            *reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(frame->arg2)) = cur->sigMask;
-        }
-        if (frame->arg1 != 0ULL) {
-            if (!checkUserMapped(cur->pml4Physical, frame->arg1, sizeof(uint64_t), false)) {
+            if (!copyToUserObj(frame->arg2, cur->sigMask)) {
                 ret = kErrFault;
                 break;
             }
-            const uint64_t operand = *reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(frame->arg1));
+        }
+        if (frame->arg1 != 0ULL) {
+            uint64_t operand = 0ULL;
+            if (!checkUserMapped(cur->pml4Physical, frame->arg1, sizeof(uint64_t), false)
+                || !copyFromUserObj(operand, frame->arg1)) {
+                ret = kErrFault;
+                break;
+            }
             bool ok = false;
             const uint64_t nextMask = victorios::sys::ProcessSignalTable::applyMask(
                 static_cast<int32_t>(frame->arg0), operand, cur->sigMask, ok);
@@ -3549,17 +4760,25 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             break;
         }
         const uint64_t ufAddr = frame->arg0 - sizeof(uint64_t);
-        if (!checkUserMapped(cur->pml4Physical, ufAddr, sizeof(victorios::sys::UserSignalFrame), false)) {
+        victorios::sys::UserSignalFrame uf { };
+        if (!checkUserMapped(cur->pml4Physical, ufAddr, sizeof(victorios::sys::UserSignalFrame), false)
+            || !copyFromUserObj(uf, ufAddr)) {
             terminateThreadGroup(cur, 128LL + static_cast<int64_t>(victorios::sys::kSigNumSegv));
-            auto* next = g_scheduler.scheduleNext();
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                next = g_scheduler.scheduleNext();
+            }
             switchToThread(cur, next);
             haltForever();
         }
-        const auto uf = *reinterpret_cast<const victorios::sys::UserSignalFrame*>(
-            static_cast<uintptr_t>(ufAddr));
         if (!isCanonicalUserAddress(uf.rip) || uf.rsp >= victorios::mm::kUserCanonicalLimit) {
             terminateThreadGroup(cur, 128LL + static_cast<int64_t>(victorios::sys::kSigNumSegv));
-            auto* next = g_scheduler.scheduleNext();
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                next = g_scheduler.scheduleNext();
+            }
             switchToThread(cur, next);
             haltForever();
         }
@@ -3594,7 +4813,8 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         iretFrame.rax = uf.rax;
         iretFrame.rip = uf.rip;
         iretFrame.cs = 0x23ULL;
-        iretFrame.rflags = (uf.rflags & 0x0000000000254DD5ULL) | 0x202ULL;
+        iretFrame.rflags = (uf.rflags & victorios::abi::kUserRflagsMask)
+            | victorios::abi::kUserRflagsForced;
         iretFrame.rsp = uf.rsp;
         iretFrame.ss = 0x1BULL;
         deliverPendingSignalFromInterrupt(cur, &iretFrame);
@@ -3616,18 +4836,24 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 ret = kErrFault;
                 break;
             }
-            auto* oss = reinterpret_cast<UserStackT*>(static_cast<uintptr_t>(frame->arg1));
-            oss->sp = cur->altStackBase;
-            oss->flags = static_cast<int32_t>(cur->altStackFlags);
-            oss->pad = 0U;
-            oss->size = cur->altStackSize;
-        }
-        if (frame->arg0 != 0ULL) {
-            if (!checkUserMapped(cur->pml4Physical, frame->arg0, sizeof(UserStackT), false)) {
+            const UserStackT oss {
+                .sp = cur->altStackBase,
+                .flags = static_cast<int32_t>(cur->altStackFlags),
+                .pad = 0U,
+                .size = cur->altStackSize,
+            };
+            if (!copyToUserObj(frame->arg1, oss)) {
                 ret = kErrFault;
                 break;
             }
-            const auto ss = *reinterpret_cast<const UserStackT*>(static_cast<uintptr_t>(frame->arg0));
+        }
+        if (frame->arg0 != 0ULL) {
+            UserStackT ss { };
+            if (!checkUserMapped(cur->pml4Physical, frame->arg0, sizeof(UserStackT), false)
+                || !copyFromUserObj(ss, frame->arg0)) {
+                ret = kErrFault;
+                break;
+            }
             const uint32_t reqFlags = static_cast<uint32_t>(ss.flags);
             // Only SS_DISABLE is a valid set-time flag; SS_ONSTACK is query-only.
             if ((reqFlags & ~victorios::sys::kAltStackDisable) != 0U) {
@@ -3666,25 +4892,36 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        if (!checkUserMapped(cur->pml4Physical, frame->arg0, sizeof(uint64_t), false)) {
+        uint64_t newMask = 0ULL;
+        if (!checkUserMapped(cur->pml4Physical, frame->arg0, sizeof(uint64_t), false)
+            || !copyFromUserObj(newMask, frame->arg0)) {
             ret = kErrFault;
             break;
         }
-        const uint64_t newMask = *reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(frame->arg0));
         cur->sigSuspendSavedMask = cur->sigMask;
         cur->inSigSuspend = true;
         cur->sigMask = newMask
             & ~(victorios::sys::signalBit(victorios::sys::kSigNumKill)
                 | victorios::sys::signalBit(victorios::sys::kSigNumStop));
-        auto& tbl = g_signalTables[cur->signalTableIdx];
         for (;;) {
-            const uint64_t pending = (cur->sigPending | tbl.processPendingMask()) & ~cur->sigMask;
-            if (pending != 0ULL) {
+            bool hasPending = false;
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                const uint64_t pending = (cur->sigPending
+                                             | g_signalTables[cur->signalTableIdx].processPendingMask())
+                    & ~cur->sigMask;
+                if (pending != 0ULL) {
+                    hasPending = true;
+                } else {
+                    cur->wakeInterrupted = false;
+                    (void)g_scheduler.blockCurrent();
+                }
+            }
+            if (hasPending) {
                 ret = kErrIntr;
                 break;
             }
-            cur->wakeInterrupted = false;
-            (void)g_scheduler.blockCurrent();
             switchAfterIpcBlock(cur);
         }
         break;
@@ -3698,9 +4935,16 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrFault;
             break;
         }
-        const uint64_t pending = (cur->sigPending | g_signalTables[cur->signalTableIdx].processPendingMask())
-            & cur->sigMask;
-        *reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(frame->arg0)) = pending;
+        uint64_t pending = 0ULL;
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            pending = (cur->sigPending | g_signalTables[cur->signalTableIdx].processPendingMask())
+                & cur->sigMask;
+        }
+        if (!copyToUserObj(frame->arg0, pending)) {
+            ret = kErrFault;
+            break;
+        }
         ret = 0LL;
         break;
     }
@@ -3709,49 +4953,64 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        if (!checkUserMapped(cur->pml4Physical, frame->arg0, sizeof(uint64_t), false)) {
+        uint64_t rawWaitSet = 0ULL;
+        if (!checkUserMapped(cur->pml4Physical, frame->arg0, sizeof(uint64_t), false)
+            || !copyFromUserObj(rawWaitSet, frame->arg0)) {
             ret = kErrFault;
             break;
         }
-        const uint64_t waitSet = *reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(frame->arg0))
+        const uint64_t waitSet = rawWaitSet
             & ~(victorios::sys::signalBit(victorios::sys::kSigNumKill)
                 | victorios::sys::signalBit(victorios::sys::kSigNumStop));
         if (frame->arg1 != 0ULL && !ensureUserPagesWritable(cur->pml4Physical, frame->arg1, 128U)) {
             ret = kErrFault;
             break;
         }
-        auto& tbl = g_signalTables[cur->signalTableIdx];
         victorios::sys::PendingSigInfo info { };
-        // Critical section: keep interrupts off across the pending check and
-        // blockCurrent() so a signal arriving in between cannot be lost.
-        asm volatile("cli");
+        // Hold L1 (g_signalLock) and L4 (g_schedLock) across check-and-block
+        // so an arriving signal cannot be lost.
         for (;;) {
-            if (tbl.popDeliverable(cur->sigPending, waitSet, info, cur->tid)) {
-                asm volatile("sti");
+            bool gotSig = false;
+            bool immediateAgain = false;
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                auto& tbl = g_signalTables[cur->signalTableIdx];
+                if (tbl.popDeliverable(cur->sigPending, waitSet, info, cur->tid)) {
+                    gotSig = true;
+                } else if (frame->arg2 == 0ULL) {
+                    immediateAgain = true;
+                } else {
+                    cur->waitingSigWait = true;
+                    cur->sigWaitSet = waitSet;
+                    cur->sleepDeadlineTick = (frame->arg2 == UINT64_MAX)
+                        ? 0ULL
+                        : (g_timerTicks + frame->arg2);
+                    cur->wakeTimedOut = false;
+                    (void)g_scheduler.blockCurrent();
+                }
+            }
+            if (gotSig) {
                 if (frame->arg1 != 0ULL) {
-                    auto* si = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(frame->arg1));
-                    memset(si, 0, 128U);
+                    uint8_t si[128] { };
                     auto* siInts = reinterpret_cast<int32_t*>(si);
                     siInts[0] = info.sig;
                     siInts[2] = info.code;
                     *reinterpret_cast<int32_t*>(si + 16U) = info.pid;
                     *reinterpret_cast<uint64_t*>(si + 24U) = info.valueOrAddr;
+                    if (!copyToUser(frame->arg1, si, sizeof(si))) {
+                        ret = kErrFault;
+                        break;
+                    }
                 }
                 ret = static_cast<int64_t>(info.sig);
                 break;
             }
-            if (frame->arg2 == 0ULL) {
-                asm volatile("sti");
+            if (immediateAgain) {
                 ret = kErrAgain;
                 break;
             }
-            cur->waitingSigWait = true;
-            cur->sigWaitSet = waitSet;
-            cur->sleepDeadlineTick = (frame->arg2 == UINT64_MAX) ? 0ULL : (g_timerTicks + frame->arg2);
-            cur->wakeTimedOut = false;
-            (void)g_scheduler.blockCurrent();
             switchAfterIpcBlock(cur);
-            asm volatile("sti");
             cur->waitingSigWait = false;
             cur->sigWaitSet = 0ULL;
             cur->sleepDeadlineTick = 0ULL;
@@ -3768,9 +5027,32 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        auto* target = (frame->arg0 == 0ULL) ? cur : g_scheduler.findThread(frame->arg0);
-        if (target == nullptr || !target->isUser || target->state == victorios::sched::ThreadState::Exited) {
+        victorios::sched::ThreadControlBlock* target = nullptr;
+        uint64_t targetTid = 0ULL;
+        uint64_t targetTgid = 0ULL;
+        uint32_t targetSigIdx = static_cast<uint32_t>(kMaxSignalTables);
+        bool targetIsSystemServer = false;
+        bool targetValid = false;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            target = (frame->arg0 == 0ULL) ? cur : g_scheduler.findThread(frame->arg0);
+            if (target != nullptr && target->isUser
+                && target->state != victorios::sched::ThreadState::Exited) {
+                targetTid = target->tid;
+                targetTgid = target->tgid;
+                targetSigIdx = target->signalTableIdx;
+                targetIsSystemServer = target->isSystemServer;
+                targetValid = true;
+            }
+        }
+        if (!targetValid) {
             ret = kErrSrch;
+            break;
+        }
+        if (target != cur
+            && !victorios::sys::canCallerTargetTid(isPosixServerThread(cur), cur->tgid,
+                targetTgid, true, targetIsSystemServer)) {
+            ret = kErrPerm;
             break;
         }
         const int32_t sig = static_cast<int32_t>(frame->arg1);
@@ -3782,7 +5064,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        if (target->signalTableIdx < kMaxSignalTables) {
+        if (targetSigIdx < kMaxSignalTables) {
             const uint32_t rawCode = static_cast<uint32_t>(frame->arg3 >> 32U);
             const uint32_t rawPid = static_cast<uint32_t>(frame->arg3 & 0xFFFFFFFFULL);
             victorios::sys::PendingSigInfo info { };
@@ -3794,15 +5076,21 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             info.valueOrAddr = frame->arg2;
             bool queued = false;
             if (frame->arg0 != 0ULL) {
-                info.targetTid = target->tid;
-                queued = g_signalTables[target->signalTableIdx].enqueueThreadSignal(info);
-                if (queued)
+                info.targetTid = targetTid;
+                {
+                    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                    queued = g_signalTables[targetSigIdx].enqueueThreadSignal(info);
+                }
+                if (queued) {
+                    victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
                     target->sigPending |= victorios::sys::signalBit(sig);
+                }
             } else {
-                queued = g_signalTables[target->signalTableIdx].enqueueSignal(info);
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                queued = g_signalTables[targetSigIdx].enqueueSignal(info);
             }
             if (queued)
-                wakeThreadsForSignal(target->signalTableIdx, sig);
+                wakeThreadsForSignal(targetSigIdx, sig);
             ret = queued ? 0LL : kErrAgain;
         } else {
             ret = 0LL;
@@ -3814,7 +5102,6 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        auto& tbl = g_signalTables[cur->signalTableIdx];
         const size_t which = static_cast<size_t>((frame->arg0 >> 56U) & 0xFFULL);
         uint64_t cpuUser = 0ULL;
         uint64_t cpuTotal = 0ULL;
@@ -3828,18 +5115,30 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 ret = kErrFault;
                 break;
             }
-            auto* out = reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(frame->arg2));
+            uint64_t out[2] { };
             uint64_t oldCpuUser = 0ULL;
             uint64_t oldCpuTotal = 0ULL;
             sumCpuTicksForSignalTable(cur->signalTableIdx, oldCpuUser, oldCpuTotal);
             const uint64_t oldBase = (oldWhich == victorios::sys::kItimerVirtual) ? oldCpuUser
                 : (oldWhich == victorios::sys::kItimerProf)                       ? oldCpuTotal
                                                                                   : g_timerTicks;
-            tbl.getItimer(oldWhich, g_timerTicks, oldBase, out[0], out[1]);
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                g_signalTables[cur->signalTableIdx].getItimer(
+                    oldWhich, g_timerTicks, oldBase, out[0], out[1]);
+            }
+            if (!copyToUser(frame->arg2, out, sizeof(out))) {
+                ret = kErrFault;
+                break;
+            }
         }
         const int32_t timerSig = static_cast<int32_t>((frame->arg0 >> 48U) & 0xFFULL);
         const uint64_t valTicks = frame->arg0 & 0x0000FFFFFFFFFFFFULL;
-        tbl.setItimer(which, g_timerTicks, cpuBase, valTicks, frame->arg1, timerSig);
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            g_signalTables[cur->signalTableIdx].setItimer(
+                which, g_timerTicks, cpuBase, valTicks, frame->arg1, timerSig);
+        }
         ret = 0LL;
         break;
     }
@@ -3859,8 +5158,16 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         const uint64_t cpuBase = (which == victorios::sys::kItimerVirtual) ? cpuUser
             : (which == victorios::sys::kItimerProf)                       ? cpuTotal
                                                                            : g_timerTicks;
-        auto* out = reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(frame->arg0));
-        g_signalTables[cur->signalTableIdx].getItimer(which, g_timerTicks, cpuBase, out[0], out[1]);
+        uint64_t out[2] { };
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            g_signalTables[cur->signalTableIdx].getItimer(
+                which, g_timerTicks, cpuBase, out[0], out[1]);
+        }
+        if (!copyToUser(frame->arg0, out, sizeof(out))) {
+            ret = kErrFault;
+            break;
+        }
         ret = 0LL;
         break;
     }
@@ -3871,45 +5178,70 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
         }
         const int32_t policy = static_cast<int32_t>(frame->arg1);
         const int32_t prio = static_cast<int32_t>(frame->arg2);
-        if (policy < 0 || policy > 4 || prio < 0 || prio > victorios::sched::kSchedPriorityMax) {
+        if ((policy != victorios::sched::kSchedOther && policy != victorios::sched::kSchedFifo
+                && policy != victorios::sched::kSchedRr
+                && policy != victorios::sched::kSchedSporadic)
+            || prio < 0 || prio > victorios::sched::kSchedPriorityMax) {
             ret = kErrInvalidArg;
             break;
         }
         const uint64_t tid = frame->arg0;
         const bool rtPolicy = (policy == victorios::sched::kSchedFifo || policy == victorios::sched::kSchedRr
             || policy == victorios::sched::kSchedSporadic);
-        (void)rtPolicy;
-        const bool isPosixServer = (cur == &g_m6Threads[4] || cur == &g_m5Threads[4]);
-        uint64_t targetTgid = cur->tgid;
-        bool matchWholeGroup = (tid == 0ULL);
-        if (isPosixServer && tid != 0ULL) {
-            auto* leader = g_scheduler.findThread(tid);
-            if (leader == nullptr) {
-                ret = kErrSrch;
-                break;
-            }
-            targetTgid = leader->tgid;
-            matchWholeGroup = true;
+        const bool isPosixServer = isPosixServerThread(cur);
+        if (rtPolicy && !isPosixServer) {
+            ret = kErrPerm;
+            break;
         }
         bool shouldPreempt = false;
-        const size_t n = g_scheduler.threadCount();
-        for (size_t i = 0U; i < n; ++i) {
-            auto* t = g_scheduler.threadAt(i);
-            if (t == nullptr)
-                continue;
-            const bool match = matchWholeGroup ? (t->tgid == targetTgid)
-                                               : (t->tid == tid && t->tgid == targetTgid);
-            if (match) {
-                const int32_t newPrio = rtPolicy ? prio : 0;
-                if (t != cur && t->state == victorios::sched::ThreadState::Ready
-                    && newPrio > cur->schedPriority) {
-                    shouldPreempt = true;
-                } else if (t == cur && newPrio < cur->schedPriority) {
-                    shouldPreempt = true;
+        bool foundLeader = true;
+        bool permDenied = false;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            uint64_t targetTgid = cur->tgid;
+            bool matchWholeGroup = (tid == 0ULL);
+            if (tid != 0ULL) {
+                auto* leader = g_scheduler.findThread(tid);
+                if (leader == nullptr) {
+                    foundLeader = false;
+                } else if (leader != cur
+                    && !victorios::sys::canCallerTargetTid(isPosixServer, cur->tgid, leader->tgid,
+                        leader->isUser, leader->isSystemServer)) {
+                    permDenied = true;
+                } else if (isPosixServer) {
+                    targetTgid = leader->tgid;
+                    matchWholeGroup = true;
                 }
-                t->schedPolicy = policy;
-                t->schedPriority = newPrio;
             }
+            if (foundLeader && !permDenied) {
+                const size_t n = g_scheduler.threadCount();
+                for (size_t i = 0U; i < n; ++i) {
+                    auto* t = g_scheduler.threadAt(i);
+                    if (t == nullptr || t->isSystemServer)
+                        continue;
+                    const bool match = matchWholeGroup ? (t->tgid == targetTgid)
+                                                       : (t->tid == tid && t->tgid == targetTgid);
+                    if (match) {
+                        const int32_t newPrio = rtPolicy ? prio : 0;
+                        if (t != cur && t->state == victorios::sched::ThreadState::Ready
+                            && newPrio > cur->schedPriority) {
+                            shouldPreempt = true;
+                        } else if (t == cur && newPrio < cur->schedPriority) {
+                            shouldPreempt = true;
+                        }
+                        t->schedPolicy = policy;
+                        t->schedPriority = newPrio;
+                    }
+                }
+            }
+        }
+        if (!foundLeader) {
+            ret = kErrSrch;
+            break;
+        }
+        if (permDenied) {
+            ret = kErrPerm;
+            break;
         }
         if (shouldPreempt)
             switchAfterIpcBlock(cur);
@@ -3922,8 +5254,19 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             break;
         }
         const uint64_t tid = frame->arg0;
-        auto* target = (tid == 0ULL) ? cur : g_scheduler.findThread(tid);
-        if (target == nullptr) {
+        int32_t outPolicy = 0;
+        int32_t outPrio = 0;
+        bool found = false;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            auto* target = (tid == 0ULL) ? cur : g_scheduler.findThread(tid);
+            if (target != nullptr) {
+                outPolicy = target->schedPolicy;
+                outPrio = target->schedPriority;
+                found = true;
+            }
+        }
+        if (!found) {
             ret = kErrSrch;
             break;
         }
@@ -3932,64 +5275,71 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
                 ret = kErrFault;
                 break;
             }
-            *reinterpret_cast<int64_t*>(static_cast<uintptr_t>(frame->arg1)) = target->schedPolicy;
+            if (!copyToUserObj(frame->arg1, outPolicy)) {
+                ret = kErrFault;
+                break;
+            }
         }
         if (frame->arg2 != 0ULL) {
             if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg2, sizeof(int64_t))) {
                 ret = kErrFault;
                 break;
             }
-            *reinterpret_cast<int64_t*>(static_cast<uintptr_t>(frame->arg2)) = target->schedPriority;
-        }
-        ret = target->schedPolicy;
-        break;
-    }
-    case SyscallNumber::ThreadExit: {
-        asm volatile("cli");
-        const int64_t code = static_cast<int64_t>(frame->arg0);
-        g_scheduler.exitCurrent(code);
-        // Free this thread's spawn slot and scheduler entry immediately so a
-        // burst of short-lived worker threads cannot exhaust the tables.
-        for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
-            if (g_spawnedSlotUsed[i] && &g_spawnedThreads[i] == cur
-                && cur->state == victorios::sched::ThreadState::Exited) {
-                (void)g_scheduler.removeExitedThread(cur->tid, true);
-                g_spawnedSlotUsed[i] = false;
-            }
-        }
-        bool pml4StillUsed = false;
-        const size_t count = g_scheduler.threadCount();
-        for (size_t i = 0U; i < count; ++i) {
-            auto* t = g_scheduler.threadAt(i);
-            if (t != nullptr && t != cur && t->state != victorios::sched::ThreadState::Unused
-                && t->state != victorios::sched::ThreadState::Exited
-                && t->pml4Physical == cur->pml4Physical) {
-                pml4StillUsed = true;
+            if (!copyToUserObj(frame->arg2, outPrio)) {
+                ret = kErrFault;
                 break;
             }
         }
-        if (!pml4StillUsed)
-            enqueueDestroyPml4(cur->pml4Physical);
-        auto* next = g_scheduler.scheduleNext();
-        if (next == &g_bootstrapThread) {
-            writeMsr(kMsrGsBase, 0ULL);
-            writeMsr(kMsrKernelGsBase, reinterpret_cast<uint64_t>(&g_perCpu));
+        ret = outPolicy;
+        break;
+    }
+    case SyscallNumber::ThreadExit: {
+        const int64_t code = static_cast<int64_t>(frame->arg0);
+        victorios::sched::ThreadControlBlock* next = nullptr;
+        {
+            victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+            victorios::smp::ScopedLockGuard ipcGuard(g_ipcLock);
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            (void)g_objectTable.unlinkThreadFromAllEndpoints(cur);
+            g_scheduler.exitCurrent(code);
+            // Free this thread's spawn slot and scheduler entry immediately so a
+            // burst of short-lived worker threads cannot exhaust the tables.
+            for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
+                if (g_spawnedSlotUsed[i] && &g_spawnedThreads[i] == cur
+                    && cur->state == victorios::sched::ThreadState::Exited) {
+                    (void)g_scheduler.removeExitedThread(cur->tid, true);
+                    g_spawnedSlotUsed[i] = false;
+                }
+            }
+            bool pml4StillUsed = false;
+            const size_t count = g_scheduler.threadCount();
+            for (size_t i = 0U; i < count; ++i) {
+                auto* t = g_scheduler.threadAt(i);
+                if (t != nullptr && t != cur && t->state != victorios::sched::ThreadState::Unused
+                    && t->state != victorios::sched::ThreadState::Exited
+                    && t->pml4Physical == cur->pml4Physical) {
+                    pml4StillUsed = true;
+                    break;
+                }
+            }
+            if (!pml4StillUsed)
+                enqueueDestroyPml4Unlocked(cur->pml4Physical);
+            next = g_scheduler.scheduleNext();
         }
         switchToThread(cur, next);
         haltForever();
     }
     case SyscallNumber::Exit: {
-        asm volatile("cli");
         const int64_t code = static_cast<int64_t>(frame->arg0);
         if (cur == &g_userThread) {
             g_userExitCode = code;
             g_userExited = true;
         }
         terminateThreadGroup(cur, code);
-        auto* next = g_scheduler.scheduleNext();
-        if (next == &g_bootstrapThread) {
-            writeMsr(kMsrGsBase, 0ULL);
-            writeMsr(kMsrKernelGsBase, reinterpret_cast<uint64_t>(&g_perCpu));
+        victorios::sched::ThreadControlBlock* next = nullptr;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            next = g_scheduler.scheduleNext();
         }
         switchToThread(cur, next);
         haltForever();
@@ -4013,31 +5363,51 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrInvalidArg;
             break;
         }
-        asm volatile("cli");
-        if (g_irqPendingCount[gsi] > 0ULL) {
-            ret = static_cast<int64_t>(g_irqPendingCount[gsi]);
-            g_irqPendingCount[gsi] = 0ULL;
+        const uint64_t timeoutTicks = frame->arg1;
+        bool gotImmediate = false;
+        bool nonBlockingEmpty = false;
+        uint64_t immediateCount = 0ULL;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            victorios::smp::ScopedLockGuard ioGuard(g_ioApicLock);
+            if (g_irqPendingCount[gsi] > 0ULL) {
+                immediateCount = g_irqPendingCount[gsi];
+                g_irqPendingCount[gsi] = 0ULL;
+                gotImmediate = true;
+            } else if ((frame->arg2 & 1ULL) != 0ULL) {
+                nonBlockingEmpty = true;
+            } else {
+                cur->waitingIrq = true;
+                cur->waitingIrqGsi = gsi;
+                cur->wakeTimedOut = false;
+                cur->wakeInterrupted = false;
+                cur->sleepDeadlineTick = (timeoutTicks != 0ULL && timeoutTicks != UINT64_MAX)
+                    ? (g_timerTicks + timeoutTicks)
+                    : 0ULL;
+                (void)g_scheduler.blockCurrent();
+            }
+        }
+        if (gotImmediate) {
+            ret = static_cast<int64_t>(immediateCount);
             break;
         }
-        if ((frame->arg2 & 1ULL) != 0ULL) {
+        if (nonBlockingEmpty) {
             ret = kErrAgain;
             break;
         }
-        const uint64_t timeoutTicks = frame->arg1;
-        cur->waitingIrq = true;
-        cur->waitingIrqGsi = gsi;
-        cur->wakeTimedOut = false;
-        cur->wakeInterrupted = false;
-        cur->sleepDeadlineTick = (timeoutTicks != 0ULL && timeoutTicks != UINT64_MAX)
-            ? (g_timerTicks + timeoutTicks)
-            : 0ULL;
-        (void)g_scheduler.blockCurrent();
         switchAfterIpcBlock(cur);
         cur->waitingIrq = false;
         cur->sleepDeadlineTick = 0ULL;
-        if (g_irqPendingCount[gsi] > 0ULL) {
-            ret = static_cast<int64_t>(g_irqPendingCount[gsi]);
-            g_irqPendingCount[gsi] = 0ULL;
+        uint64_t wokeCount = 0ULL;
+        {
+            victorios::smp::ScopedLockGuard ioGuard(g_ioApicLock);
+            if (g_irqPendingCount[gsi] > 0ULL) {
+                wokeCount = g_irqPendingCount[gsi];
+                g_irqPendingCount[gsi] = 0ULL;
+            }
+        }
+        if (wokeCount > 0ULL) {
+            ret = static_cast<int64_t>(wokeCount);
             cur->wakeTimedOut = false;
             cur->wakeInterrupted = false;
         } else if (cur->wakeInterrupted) {
@@ -4064,6 +5434,7 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             break;
         }
         const uint32_t gsi = victorios::ipc::decodeIrqGsi(cap->objectId);
+        victorios::smp::ScopedLockGuard ioGuard(g_ioApicLock);
         if (gsi >= victorios::arch::kMaxIoApicIrqs || gsi < g_ioApic.gsiBase()) {
             ret = kErrInvalidArg;
             break;
@@ -4086,20 +5457,17 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
             ret = kErrFault;
             break;
         }
-        uint32_t tscLow = 0U;
-        uint32_t tscHigh = 0U;
-        asm volatile("rdtsc" : "=a"(tscLow), "=d"(tscHigh));
-        const uint64_t tsc = (static_cast<uint64_t>(tscHigh) << 32U) | tscLow;
-        g_entropyPool.reseed(tsc ^ g_timerTicks);
         uint8_t kbuf[victorios::sys::kMaxGetEntropyBytes] { };
         const size_t n = static_cast<size_t>(frame->arg1);
-        if (!g_entropyPool.fillBytes(kbuf, n)) {
+        if (!kernelRandomBytes(kbuf, n)) {
             ret = kErrIo;
             break;
         }
-        auto* dst = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(frame->arg0));
-        for (size_t i = 0U; i < n; ++i)
-            dst[i] = kbuf[i];
+        if (!copyToUser(frame->arg0, kbuf, n)) {
+            victorios::mm::zeroizeBytes(kbuf, sizeof(kbuf));
+            ret = kErrFault;
+            break;
+        }
         victorios::mm::zeroizeBytes(kbuf, sizeof(kbuf));
         ret = 0LL;
         break;
@@ -4120,55 +5488,77 @@ extern "C" void interruptDispatch(victorios::arch::InterruptFrame* frame)
 {
     using namespace victorios::kernel;
 
-    if (frame->vector == victorios::arch::kVectorBreakpoint) {
+    if (frame->vector == victorios::arch::kVectorBreakpoint && (frame->cs & 3ULL) == 0ULL) {
         g_breakpointCount = g_breakpointCount + 1ULL;
         return;
     }
 
     if (frame->vector == victorios::arch::kVectorTimer) {
         g_timerTicks = g_timerTicks + 1ULL;
-        if (auto* active = g_scheduler.currentThread(); active != nullptr) {
-            if ((frame->cs & 3ULL) == 3ULL)
-                active->userTicks = active->userTicks + 1ULL;
-            else
-                active->sysTicks = active->sysTicks + 1ULL;
+        mixInterruptJitter();
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            if (auto* active = g_scheduler.currentThread(); active != nullptr) {
+                if ((frame->cs & 3ULL) == 3ULL)
+                    active->userTicks = active->userTicks + 1ULL;
+                else
+                    active->sysTicks = active->sysTicks + 1ULL;
+            }
         }
         // Acknowledge LAPIC before any thread switch so future timer ticks stay unblocked.
         g_lapic.sendEndOfInterrupt();
         for (uint32_t s = 0U; s < static_cast<uint32_t>(kMaxSignalTables); ++s) {
-            if (g_signalTableUsed[s]) {
-                uint64_t cpuUser = 0ULL;
-                uint64_t cpuTotal = 0ULL;
-                sumCpuTicksForSignalTable(static_cast<uint32_t>(s), cpuUser, cpuTotal);
-                const uint64_t firedItimers = g_signalTables[s].tickItimerMask(g_timerTicks, cpuUser, cpuTotal);
-                for (size_t w = 0U; w < victorios::sys::kItimerCount; ++w) {
-                    if ((firedItimers & (1ULL << w)) != 0ULL)
-                        wakeThreadsForSignal(s, g_signalTables[s].itimerSignal(w));
+            bool used = false;
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                used = g_signalTableUsed[s];
+            }
+            if (!used)
+                continue;
+            uint64_t cpuUser = 0ULL;
+            uint64_t cpuTotal = 0ULL;
+            sumCpuTicksForSignalTable(s, cpuUser, cpuTotal);
+            uint64_t firedItimers = 0ULL;
+            int32_t itimerSigs[victorios::sys::kItimerCount] { };
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                if (g_signalTableUsed[s]) {
+                    firedItimers = g_signalTables[s].tickItimerMask(g_timerTicks, cpuUser, cpuTotal);
+                    for (size_t w = 0U; w < victorios::sys::kItimerCount; ++w)
+                        itimerSigs[w] = g_signalTables[s].itimerSignal(w);
                 }
             }
-        }
-        const size_t tcount = g_scheduler.threadCount();
-        for (size_t i = 0U; i < tcount; ++i) {
-            auto* t = g_scheduler.threadAt(i);
-            if (t != nullptr && t->state == victorios::sched::ThreadState::Blocked
-                && t->sleepDeadlineTick != 0ULL && g_timerTicks >= t->sleepDeadlineTick) {
-                t->wakeTimedOut = true;
-                t->futexKey = 0ULL;
-                t->waitingIrq = false;
-                t->sleepDeadlineTick = 0ULL;
-                (void)g_scheduler.wakeThread(t->tid);
+            for (size_t w = 0U; w < victorios::sys::kItimerCount; ++w) {
+                if ((firedItimers & (1ULL << w)) != 0ULL)
+                    wakeThreadsForSignal(s, itimerSigs[w]);
             }
         }
-        if (g_preemptEnabled) {
-            auto* prev = g_scheduler.currentThread();
-            if (prev != nullptr && prev->isUser && (frame->cs & 3ULL) == 3ULL) {
-                auto* next = g_scheduler.scheduleNext();
-                switchToThread(prev, next);
+        victorios::sched::ThreadControlBlock* prev = nullptr;
+        victorios::sched::ThreadControlBlock* next = nullptr;
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            const size_t tcount = g_scheduler.threadCount();
+            for (size_t i = 0U; i < tcount; ++i) {
+                auto* t = g_scheduler.threadAt(i);
+                if (t != nullptr && t->state == victorios::sched::ThreadState::Blocked
+                    && t->sleepDeadlineTick != 0ULL && g_timerTicks >= t->sleepDeadlineTick) {
+                    t->wakeTimedOut = true;
+                    t->futexKey = 0ULL;
+                    t->waitingIrq = false;
+                    t->sleepDeadlineTick = 0ULL;
+                    (void)g_scheduler.wakeThread(t->tid);
+                }
+            }
+            if (g_preemptEnabled) {
+                prev = g_scheduler.currentThread();
+                if (prev != nullptr && ((prev->isUser && (frame->cs & 3ULL) == 3ULL) || !prev->isUser))
+                    next = g_scheduler.scheduleNext();
+            }
+        }
+        if (prev != nullptr && next != nullptr) {
+            switchToThread(prev, next);
+            if (prev->isUser && (frame->cs & 3ULL) == 3ULL)
                 deliverPendingSignalFromInterrupt(prev, frame);
-            } else if (prev != nullptr && !prev->isUser) {
-                auto* next = g_scheduler.scheduleNext();
-                switchToThread(prev, next);
-            }
         }
         return;
     }
@@ -4177,15 +5567,17 @@ extern "C" void interruptDispatch(victorios::arch::InterruptFrame* frame)
         return;
 
     if (frame->vector == victorios::arch::kVectorIpiTlbShootdown) {
-        const uint64_t targetAddr = g_tlbShootdown.vaStart;
-        if (targetAddr == 0ULL) {
-            uint64_t cr3 = 0ULL;
-            asm volatile("mov %%cr3, %0" : "=r"(cr3));
-            asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
-        } else {
-            asm volatile("invlpg (%0)" : : "r"(targetAddr) : "memory");
+        uint64_t targetAddr = 0ULL;
+        if (g_tlbShootdown.targetVa(targetAddr)) {
+            if (targetAddr == 0ULL) {
+                uint64_t cr3 = 0ULL;
+                asm volatile("mov %%cr3, %0" : "=r"(cr3));
+                asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
+            } else {
+                asm volatile("invlpg (%0)" : : "r"(targetAddr) : "memory");
+            }
+            (void)g_tlbShootdown.acknowledge(currentCpuId());
         }
-        g_tlbShootdown.acknowledge(currentCpuId());
         g_lapic.sendEndOfInterrupt();
         return;
     }
@@ -4206,25 +5598,48 @@ extern "C" void interruptDispatch(victorios::arch::InterruptFrame* frame)
         && frame->vector < static_cast<uint64_t>(victorios::arch::kVectorIrqBase)
                 + victorios::arch::kMaxIoApicIrqs) {
         const uint32_t gsi = static_cast<uint32_t>(frame->vector - victorios::arch::kVectorIrqBase);
-        if (g_ioApicReady && gsi >= g_ioApic.gsiBase())
-            (void)g_ioApic.maskPin(static_cast<uint8_t>(gsi - g_ioApic.gsiBase()));
-        g_irqPendingCount[gsi] = g_irqPendingCount[gsi] + 1ULL;
-        g_irqTotalCount[gsi] = g_irqTotalCount[gsi] + 1ULL;
+        mixInterruptJitter();
+        {
+            victorios::smp::ScopedLockGuard ioGuard(g_ioApicLock);
+            if (g_ioApicReady && gsi >= g_ioApic.gsiBase())
+                (void)g_ioApic.maskPin(static_cast<uint8_t>(gsi - g_ioApic.gsiBase()));
+            g_irqPendingCount[gsi] = g_irqPendingCount[gsi] + 1ULL;
+            g_irqTotalCount[gsi] = g_irqTotalCount[gsi] + 1ULL;
+        }
         g_lapic.sendEndOfInterrupt();
-        const size_t tcount = g_scheduler.threadCount();
-        for (size_t i = 0U; i < tcount; ++i) {
-            auto* t = g_scheduler.threadAt(i);
-            if (t != nullptr && t->state == victorios::sched::ThreadState::Blocked
-                && t->waitingIrq && t->waitingIrqGsi == gsi) {
-                t->waitingIrq = false;
-                t->sleepDeadlineTick = 0ULL;
-                (void)g_scheduler.wakeThread(t->tid);
+        {
+            victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+            const size_t tcount = g_scheduler.threadCount();
+            for (size_t i = 0U; i < tcount; ++i) {
+                auto* t = g_scheduler.threadAt(i);
+                if (t != nullptr && t->state == victorios::sched::ThreadState::Blocked
+                    && t->waitingIrq && t->waitingIrqGsi == gsi) {
+                    t->waitingIrq = false;
+                    t->sleepDeadlineTick = 0ULL;
+                    (void)g_scheduler.wakeThread(t->tid);
+                }
             }
         }
         return;
     }
 
     if (frame->vector == victorios::arch::kVectorPageFault && g_activePageBackend != nullptr) {
+        if ((frame->cs & 3ULL) == 0ULL) {
+            const uint64_t copyBegin = reinterpret_cast<uint64_t>(&userCopyFaultBegin);
+            const uint64_t copyEnd = reinterpret_cast<uint64_t>(&userCopyFaultEnd);
+            if (frame->rip >= copyBegin && frame->rip < copyEnd) {
+                frame->rip = reinterpret_cast<uint64_t>(&userCopyFaultLanding);
+                frame->rflags &= ~(1ULL << 18U);
+                return;
+            }
+            const uint64_t loadBegin = reinterpret_cast<uint64_t>(&userLoad32FaultBegin);
+            const uint64_t loadEnd = reinterpret_cast<uint64_t>(&userLoad32FaultEnd);
+            if (frame->rip >= loadBegin && frame->rip < loadEnd) {
+                frame->rip = reinterpret_cast<uint64_t>(&userLoad32FaultLanding);
+                frame->rflags &= ~(1ULL << 18U);
+                return;
+            }
+        }
         uint64_t cr2 = 0ULL;
         asm volatile("mov %%cr2, %0" : "=r"(cr2));
         auto* cur = g_scheduler.currentThread();
@@ -4279,31 +5694,46 @@ extern "C" void interruptDispatch(victorios::arch::InterruptFrame* frame)
                 faultInfo.sig = sigNum;
                 faultInfo.code = sigCode;
                 faultInfo.valueOrAddr = cr2;
-                (void)g_signalTables[cur->signalTableIdx].enqueueSignal(faultInfo);
+                {
+                    victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                    (void)g_signalTables[cur->signalTableIdx].enqueueSignal(faultInfo);
+                }
                 deliverPendingSignalFromInterrupt(cur, frame);
                 return;
             }
         }
     }
 
-    if ((frame->cs & 3ULL) == 3ULL
-        && (frame->vector == 0ULL || frame->vector == 6ULL || frame->vector == 13ULL
-            || frame->vector == 16ULL || frame->vector == 19ULL)) {
+    if ((frame->cs & 3ULL) == 3ULL && frame->vector < 32ULL) {
+        // Clear TF (#DB) and AC (#AC) so traps do not re-fire in a tight loop.
+        frame->rflags &= ~((1ULL << 8U) | (1ULL << 18U));
+        int32_t sig = victorios::sys::kSigNumSegv;
+        int32_t code = 1;
+        (void)victorios::sys::mapUserExceptionToSignal(frame->vector, sig, code);
         auto* cur = g_scheduler.currentThread();
         if (cur != nullptr && cur->isUser && cur->signalTableIdx < kMaxSignalTables) {
             victorios::sys::PendingSigInfo faultInfo { };
-            // Vectors 0 (#DE) and 16 (#MF x87) and 19 (#XM SSE) are SIGFPE.
-            // Vector 6 (#UD) is SIGILL. Vector 13 (#GP) is SIGSEGV.
-            faultInfo.sig = (frame->vector == 6ULL)
-                ? victorios::sys::kSigNumIll
-                : (frame->vector == 13ULL)
-                ? victorios::sys::kSigNumSegv
-                : victorios::sys::kSigNumFpe;
-            faultInfo.code = 1;
+            faultInfo.sig = sig;
+            faultInfo.code = code;
             faultInfo.valueOrAddr = frame->rip;
-            (void)g_signalTables[cur->signalTableIdx].enqueueSignal(faultInfo);
+            {
+                victorios::smp::ScopedLockGuard sigGuard(g_signalLock);
+                (void)g_signalTables[cur->signalTableIdx].enqueueSignal(faultInfo);
+            }
             deliverPendingSignalFromInterrupt(cur, frame);
             return;
+        }
+        if (cur != nullptr && cur->isUser) {
+            victorios::sched::ThreadControlBlock* next = nullptr;
+            {
+                victorios::smp::ScopedLockGuard schedGuard(g_schedLock);
+                g_scheduler.exitCurrent(128LL + static_cast<int64_t>(sig));
+                next = g_scheduler.scheduleNext();
+            }
+            if (next != nullptr && next != cur) {
+                switchToThread(cur, next);
+                return;
+            }
         }
     }
 
@@ -4324,10 +5754,11 @@ extern "C" [[noreturn]] void apKernelEntry(uint64_t cpuId)
     using namespace victorios::kernel;
 
     const uint32_t idx = static_cast<uint32_t>(cpuId);
-    g_cpuTss[idx].rsp0 = reinterpret_cast<uint64_t>(g_apKernelStacks[idx] + sizeof(g_apKernelStacks[idx]));
-    g_cpuTss[idx].ist1 = reinterpret_cast<uint64_t>(g_cpuIst1Stacks[idx] + sizeof(g_cpuIst1Stacks[idx]));
-    g_cpuTss[idx].ist2 = reinterpret_cast<uint64_t>(g_cpuIst2Stacks[idx] + sizeof(g_cpuIst2Stacks[idx]));
-    g_cpuTss[idx].ist3 = reinterpret_cast<uint64_t>(g_cpuIst3Stacks[idx] + sizeof(g_cpuIst3Stacks[idx]));
+    g_cpuTss[idx].rsp0 = g_apKernelStacks[idx].top();
+    g_cpuTss[idx].ist1 = g_cpuIst1Stacks[idx].top();
+    g_cpuTss[idx].ist2 = g_cpuIst2Stacks[idx].top();
+    g_cpuTss[idx].ist3 = g_cpuIst3Stacks[idx].top();
+    g_cpuTss[idx].ist4 = g_cpuIst4Stacks[idx].top();
     g_cpuTss[idx].iomapBase = sizeof(victorios::arch::Tss64);
     g_cpuGdt[idx].initialize(reinterpret_cast<uint64_t>(&g_cpuTss[idx]));
     const auto apGdtr = g_cpuGdt[idx].descriptor();
@@ -4399,55 +5830,58 @@ inline void bringUpSmpProcessors(
 
     if (apTargetCount > 0U) {
         const size_t trampBytes = static_cast<size_t>(apTrampolineEnd - apTrampolineStart);
-        if (trampBytes > 0U && trampBytes <= 0x0E00U
-            && mapper.mapPage4K(g_kernelPml4Phys, kApTrampolinePhys, kApTrampolinePhys,
-                victorios::mm::kFlagWritable)) {
-            asm volatile("invlpg (%0)" : : "r"(kApTrampolinePhys) : "memory");
+        if (trampBytes > 0U && trampBytes <= 0x0E00U) {
             auto* trampDst = static_cast<uint8_t*>(pageBackend.physToVirt(kApTrampolinePhys));
             for (size_t b = 0U; b < trampBytes; ++b)
                 trampDst[b] = apTrampolineStart[b];
+            asm volatile("mfence" : : : "memory");
+            // Map trampoline RX (read-only executable) without kFlagWritable.
+            if (mapper.mapPage4K(g_kernelPml4Phys, kApTrampolinePhys, kApTrampolinePhys,
+                    victorios::mm::kFlagPresent)) {
+                asm volatile("invlpg (%0)" : : "r"(kApTrampolinePhys) : "memory");
 
-            auto* mailbox = static_cast<volatile uint64_t*>(pageBackend.physToVirt(kApMailboxPhys));
-            for (uint32_t idx = 0U; idx < apTargetCount; ++idx) {
-                const uint32_t cpuId = idx + 1U;
-                const uint8_t targetApicId = apLapicIds[idx];
-                g_cpuLapicIds[cpuId] = targetApicId;
-                g_lapicToCpuId[targetApicId] = static_cast<uint8_t>(cpuId);
+                auto* mailbox = static_cast<volatile uint64_t*>(pageBackend.physToVirt(kApMailboxPhys));
+                for (uint32_t idx = 0U; idx < apTargetCount; ++idx) {
+                    const uint32_t cpuId = idx + 1U;
+                    const uint8_t targetApicId = apLapicIds[idx];
+                    g_cpuLapicIds[cpuId] = targetApicId;
+                    g_lapicToCpuId[targetApicId] = static_cast<uint8_t>(cpuId);
 
-                mailbox[0] = g_kernelPml4Phys;
-                mailbox[1] = reinterpret_cast<uint64_t>(
-                    g_apKernelStacks[cpuId] + sizeof(g_apKernelStacks[cpuId]));
-                mailbox[2] = reinterpret_cast<uint64_t>(&apKernelEntry);
-                mailbox[3] = static_cast<uint64_t>(cpuId);
-                asm volatile("mfence" : : : "memory");
+                    mailbox[0] = g_kernelPml4Phys;
+                    mailbox[1] = g_apKernelStacks[cpuId].top();
+                    mailbox[2] = reinterpret_cast<uint64_t>(&apKernelEntry);
+                    mailbox[3] = static_cast<uint64_t>(cpuId);
+                    asm volatile("mfence" : : : "memory");
 
-                g_lapic.sendInitIpi(targetApicId);
-                spinDelay(200000ULL);
-                g_lapic.sendStartupIpi(targetApicId, static_cast<uint8_t>(kApTrampolinePhys >> 12U));
-
-                bool cameOnline = false;
-                for (uint64_t poll = 0ULL; poll < 1000000ULL; ++poll) {
-                    if (__atomic_load_n(&g_cpuOnline[cpuId], __ATOMIC_ACQUIRE) != 0U) {
-                        cameOnline = true;
-                        break;
-                    }
-                    asm volatile("pause");
-                }
-                if (!cameOnline) {
+                    g_lapic.sendInitIpi(targetApicId);
+                    spinDelay(200000ULL);
                     g_lapic.sendStartupIpi(targetApicId, static_cast<uint8_t>(kApTrampolinePhys >> 12U));
-                    for (uint64_t poll = 0ULL; poll < 2000000ULL; ++poll) {
+
+                    bool cameOnline = false;
+                    for (uint64_t poll = 0ULL; poll < 1000000ULL; ++poll) {
                         if (__atomic_load_n(&g_cpuOnline[cpuId], __ATOMIC_ACQUIRE) != 0U) {
                             cameOnline = true;
                             break;
                         }
                         asm volatile("pause");
                     }
+                    if (!cameOnline) {
+                        g_lapic.sendStartupIpi(targetApicId, static_cast<uint8_t>(kApTrampolinePhys >> 12U));
+                        for (uint64_t poll = 0ULL; poll < 2000000ULL; ++poll) {
+                            if (__atomic_load_n(&g_cpuOnline[cpuId], __ATOMIC_ACQUIRE) != 0U) {
+                                cameOnline = true;
+                                break;
+                            }
+                            asm volatile("pause");
+                        }
+                    }
                 }
-            }
 
-            (void)mapper.unmapPage4K(g_kernelPml4Phys, kApTrampolinePhys);
-            mapper.clearRootEntry(g_kernelPml4Phys, 0U);
-            asm volatile("mov %0, %%cr3" : : "r"(g_kernelPml4Phys) : "memory");
+                (void)mapper.unmapPage4K(g_kernelPml4Phys, kApTrampolinePhys);
+                mapper.clearRootEntry(g_kernelPml4Phys, 0U);
+                asm volatile("mov %0, %%cr3" : : "r"(g_kernelPml4Phys) : "memory");
+            }
+            victorios::mm::zeroizePage4K(trampDst);
         }
     }
 
@@ -4498,9 +5932,106 @@ inline void bringUpSmpProcessors(
     }
 }
 
+/// @brief Locate a 4 KiB-aligned slice inside a `MemoryKind::Usable` region disjoint from boot structures.
+/// @param bootInfo Validated boot descriptor table.
+/// @param requiredBytes Required contiguous byte length.
+/// @param excludeBase Optional physical base to avoid (or zero).
+/// @param excludeLen Optional physical byte length to avoid (or zero).
+/// @return Physical start address on success, or zero when unavailable.
+inline uint64_t findUsableMetadataRegion(const victorios::boot::BootInfo* bootInfo,
+    uint64_t requiredBytes, uint64_t excludeBase, uint64_t excludeLen) noexcept
+{
+    if (bootInfo == nullptr || requiredBytes == 0ULL)
+        return 0ULL;
+    const uint64_t alignedBytes = (requiredBytes + victorios::mm::kPageSize4K - 1ULL)
+        & ~(victorios::mm::kPageSize4K - 1ULL);
+    constexpr uint64_t kMaxMapped = 64ULL * 1024ULL * 1024ULL * 1024ULL;
+    const uint64_t exclEnd = excludeBase + excludeLen;
+    for (uint32_t i = 0U; i < bootInfo->regionCount; ++i) {
+        const auto& r = bootInfo->regions[i];
+        if (r.kind != victorios::boot::MemoryKind::Usable || r.lengthBytes < alignedBytes)
+            continue;
+        uint64_t cand = r.baseAddress < victorios::mm::kLowReservedLimit
+            ? victorios::mm::kLowReservedLimit
+            : r.baseAddress;
+        cand = (cand + victorios::mm::kPageSize4K - 1ULL) & ~(victorios::mm::kPageSize4K - 1ULL);
+        const uint64_t rEnd = r.baseAddress + r.lengthBytes;
+        while (cand < kMaxMapped && cand <= rEnd && rEnd - cand >= alignedBytes) {
+            const uint64_t candEnd = cand + alignedBytes;
+            bool overlaps = false;
+            if (bootInfo->kernelSizeBytes != 0ULL && cand < bootInfo->kernelPhysicalBase + bootInfo->kernelSizeBytes
+                && candEnd > bootInfo->kernelPhysicalBase) {
+                cand = (bootInfo->kernelPhysicalBase + bootInfo->kernelSizeBytes + victorios::mm::kPageSize4K - 1ULL)
+                    & ~(victorios::mm::kPageSize4K - 1ULL);
+                overlaps = true;
+            }
+            if (!overlaps && excludeLen != 0ULL && cand < exclEnd && candEnd > excludeBase) {
+                cand = (exclEnd + victorios::mm::kPageSize4K - 1ULL) & ~(victorios::mm::kPageSize4K - 1ULL);
+                overlaps = true;
+            }
+            if (!overlaps) {
+                for (uint32_t m = 0U; m < bootInfo->moduleCount; ++m) {
+                    const auto& mod = bootInfo->modules[m];
+                    if (mod.sizeBytes != 0ULL && cand < mod.physicalBase + mod.sizeBytes
+                        && candEnd > mod.physicalBase) {
+                        cand = (mod.physicalBase + mod.sizeBytes + victorios::mm::kPageSize4K - 1ULL)
+                            & ~(victorios::mm::kPageSize4K - 1ULL);
+                        overlaps = true;
+                        break;
+                    }
+                }
+            }
+            if (!overlaps)
+                return cand;
+        }
+    }
+    return 0ULL;
+}
+
+/// @brief Unmap the 4 KiB guard page directly below every static kernel and `IST` stack.
+/// @param mapper Active kernel page table mapper.
+inline void unmapKernelStackGuards(
+    victorios::mm::PageTableMapper<victorios::kernel::KernelPageBackend>& mapper) noexcept
+{
+    using namespace victorios::kernel;
+    (void)mapper.unmapPage4K(g_kernelPml4Phys, reinterpret_cast<uint64_t>(kernel_stack_guard));
+    (void)mapper.unmapPage4K(g_kernelPml4Phys, g_bootstrapRsp0Stack.guardAddr());
+    (void)mapper.unmapPage4K(g_kernelPml4Phys, g_workerAStack.guardAddr());
+    (void)mapper.unmapPage4K(g_kernelPml4Phys, g_workerBStack.guardAddr());
+    (void)mapper.unmapPage4K(g_kernelPml4Phys, g_userKernelStack.guardAddr());
+    (void)mapper.unmapPage4K(g_kernelPml4Phys, g_initKernelStack.guardAddr());
+    (void)mapper.unmapPage4K(g_kernelPml4Phys, g_clientKernelStack.guardAddr());
+    for (size_t i = 0U; i < 6U; ++i)
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_m5KernelStacks[i].guardAddr());
+    for (size_t i = 0U; i < 7U; ++i)
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_m6KernelStacks[i].guardAddr());
+    for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i)
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_spawnedKernelStacks[i].guardAddr());
+    for (size_t i = 0U; i < kMaxForkThreads; ++i)
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_forkKernelStacks[i].guardAddr());
+    for (size_t i = 0U; i < victorios::smp::kMaxSmpCpus; ++i) {
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_cpuIst1Stacks[i].guardAddr());
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_cpuIst2Stacks[i].guardAddr());
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_cpuIst3Stacks[i].guardAddr());
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_cpuIst4Stacks[i].guardAddr());
+        (void)mapper.unmapPage4K(g_kernelPml4Phys, g_apKernelStacks[i].guardAddr());
+    }
+    asm volatile("mov %0, %%cr3" : : "r"(g_kernelPml4Phys) : "memory");
+}
+
+/// @brief Global kernel stack-protector canary seeded from `ChaCha20` entropy during boot.
+extern "C" uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
+
+/// @brief Halt the system cleanly when kernel stack-protector canary verification fails.
+extern "C" [[noreturn]] void __stack_chk_fail(void)
+{
+    victorios::kernel::g_console.writeString("[VICTORIOS] PANIC: kernel stack smashing detected\n");
+    victorios::kernel::shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
+}
+
 /// @brief Run C++23 microkernel initialization in the higher-half address space.
 /// @param bootInfo Validated BootInfo structure from the UEFI bootloader.
-extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
+extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::boot::BootInfo* bootInfo)
 {
     using namespace victorios::kernel;
 
@@ -4522,13 +6053,63 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
     g_console.writeHex(bootInfo->pml4PhysicalBase);
     g_console.writeString("\n");
 
+    uint64_t highestUsable = 0ULL;
+    for (uint32_t i = 0U; i < bootInfo->regionCount; ++i) {
+        const auto& r = bootInfo->regions[i];
+        if (r.kind == victorios::boot::MemoryKind::Usable && r.lengthBytes != 0ULL) {
+            const uint64_t end = r.baseAddress + r.lengthBytes;
+            if (end > highestUsable)
+                highestUsable = end;
+        }
+    }
+    const size_t discoveredFrames = static_cast<size_t>(highestUsable / victorios::mm::kFrameSize);
+    const size_t neededBitmapBytes = (discoveredFrames + 7U) / 8U;
+    victorios::types::Span<uint8_t> bitmapSpan(g_pmmBitmap, sizeof(g_pmmBitmap));
+    uint64_t bitmapPhys = 0ULL;
+    if (neededBitmapBytes > sizeof(g_pmmBitmap)) {
+        bitmapPhys = findUsableMetadataRegion(bootInfo, neededBitmapBytes, 0ULL, 0ULL);
+        if (bitmapPhys != 0ULL) {
+            bitmapSpan = victorios::types::Span<uint8_t>(
+                reinterpret_cast<uint8_t*>(bootInfo->hhdmOffset + bitmapPhys),
+                neededBitmapBytes);
+        }
+    }
+
     victorios::mm::PhysicalAllocator pmm;
-    if (!pmm.initialize(*bootInfo, g_pmmBitmap, 0ULL) || !pmm.attachRefCounts(g_pmmRefCounts, 0ULL)) {
+    if (!pmm.initialize(*bootInfo, bitmapSpan, bitmapPhys)) {
+        g_console.writeString("[VICTORIOS] PMM: FAIL\n");
+        shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
+    }
+
+    // Size CoW reference counts to full discovered physical RAM (no 512 MiB ceiling).
+    const size_t refCountSlots = pmm.totalFrames();
+    victorios::types::Span<uint16_t> refCountSpan(
+        g_pmmRefCounts, sizeof(g_pmmRefCounts) / sizeof(g_pmmRefCounts[0]));
+    uint64_t refCountsPhys = 0ULL;
+    if (refCountSlots > refCountSpan.size()) {
+        const uint64_t refBytes = static_cast<uint64_t>(refCountSlots) * sizeof(uint16_t);
+        refCountsPhys = findUsableMetadataRegion(bootInfo, refBytes, bitmapPhys,
+            bitmapPhys != 0ULL ? neededBitmapBytes : 0ULL);
+        if (refCountsPhys != 0ULL) {
+            refCountSpan = victorios::types::Span<uint16_t>(
+                reinterpret_cast<uint16_t*>(bootInfo->hhdmOffset + refCountsPhys),
+                refCountSlots);
+        }
+    }
+    if (!pmm.attachRefCounts(refCountSpan, refCountsPhys)) {
         g_console.writeString("[VICTORIOS] PMM: FAIL\n");
         shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
     }
 
     enableCpuSecurityFeatures();
+    seedKernelEntropy(bootInfo);
+    {
+        uint64_t guard = 0ULL;
+        (void)kernelRandomBytes(reinterpret_cast<uint8_t*>(&guard), sizeof(guard));
+        guard &= ~0xFFULL;
+        if (guard != 0ULL)
+            __stack_chk_guard = guard;
+    }
 
     KernelPageBackend pageBackend {
         .allocator = victorios::types::NotNull<victorios::mm::PhysicalAllocator*>(pmm),
@@ -4540,7 +6121,7 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
 
     g_kernelPml4Phys = bootInfo->pml4PhysicalBase;
     mapper.clearRootEntry(g_kernelPml4Phys, 0U);
-    asm volatile("mov %0, %%cr3" : : "r"(g_kernelPml4Phys) : "memory");
+    unmapKernelStackGuards(mapper);
 
     const size_t freeBeforeTest = pmm.freeFrames();
     {
@@ -4582,17 +6163,20 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
     g_console.writeString("[VICTORIOS] Heap: OK\n");
 
     g_bootstrapThread.tid = 1ULL;
-    g_bootstrapThread.kernelStackTop = reinterpret_cast<uint64_t>(g_bootstrapRsp0Stack + sizeof(g_bootstrapRsp0Stack));
+    g_bootstrapThread.kernelStackTop = g_bootstrapRsp0Stack.top();
     g_bootstrapThread.pml4Physical = g_kernelPml4Phys;
 
     g_tss.rsp0 = g_bootstrapThread.kernelStackTop;
-    g_tss.ist1 = reinterpret_cast<uint64_t>(g_cpuIst1Stacks[0] + sizeof(g_cpuIst1Stacks[0]));
-    g_tss.ist2 = reinterpret_cast<uint64_t>(g_cpuIst2Stacks[0] + sizeof(g_cpuIst2Stacks[0]));
-    g_tss.ist3 = reinterpret_cast<uint64_t>(g_cpuIst3Stacks[0] + sizeof(g_cpuIst3Stacks[0]));
+    g_tss.ist1 = g_cpuIst1Stacks[0].top();
+    g_tss.ist2 = g_cpuIst2Stacks[0].top();
+    g_tss.ist3 = g_cpuIst3Stacks[0].top();
+    g_tss.ist4 = g_cpuIst4Stacks[0].top();
     g_tss.iomapBase = sizeof(victorios::arch::Tss64);
     g_gdt.initialize(reinterpret_cast<uint64_t>(&g_tss));
     const auto gdtr = g_gdt.descriptor();
     loadGdtAndTss(&gdtr, victorios::arch::kSelectorTss);
+    writeMsr(victorios::abi::kMsrGsBase, reinterpret_cast<uint64_t>(&g_perCpu[0]));
+    writeMsr(victorios::abi::kMsrKernelGsBase, 0ULL);
 
     for (size_t i = 0U; i < victorios::arch::kIdtEntryCount; ++i) {
         uint8_t ist = 0U;
@@ -4602,8 +6186,13 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
             ist = 2U;
         else if (i == victorios::arch::kVectorMachineCheck)
             ist = 3U;
+        else if (i == victorios::arch::kVectorDebug)
+            ist = 4U;
+        const uint8_t attr = (i == victorios::arch::kVectorBreakpoint)
+            ? victorios::arch::kIdtAttrUserInterruptGate
+            : victorios::arch::kIdtAttrInterruptGate;
         g_idt.setGate(static_cast<uint8_t>(i), isrStubTable[i],
-            victorios::arch::kSelectorKernelCode, victorios::arch::kIdtAttrInterruptGate, ist);
+            victorios::arch::kSelectorKernelCode, attr, ist);
     }
     const auto idtr = g_idt.descriptor();
     loadIdt(&idtr);
@@ -4673,7 +6262,7 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
     }
 
     g_workerAThread.tid = 2ULL;
-    g_workerAThread.kernelStackTop = reinterpret_cast<uint64_t>(g_workerAStack + sizeof(g_workerAStack));
+    g_workerAThread.kernelStackTop = g_workerAStack.top();
     g_workerAThread.pml4Physical = g_kernelPml4Phys;
     g_workerAThread.savedRsp = victorios::sched::prepareKernelThreadStack(
         g_workerAThread.kernelStackTop,
@@ -4682,7 +6271,7 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
         0ULL);
 
     g_workerBThread.tid = 3ULL;
-    g_workerBThread.kernelStackTop = reinterpret_cast<uint64_t>(g_workerBStack + sizeof(g_workerBStack));
+    g_workerBThread.kernelStackTop = g_workerBStack.top();
     g_workerBThread.pml4Physical = g_kernelPml4Phys;
     g_workerBThread.savedRsp = victorios::sched::prepareKernelThreadStack(
         g_workerBThread.kernelStackTop,
@@ -4732,7 +6321,7 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
     g_userThread.pml4Physical = userPml4;
     g_userThread.userEntry = victorios::mm::kUserCodeBase;
     g_userThread.userStackTop = victorios::mm::kUserStackTop;
-    g_userThread.kernelStackTop = reinterpret_cast<uint64_t>(g_userKernelStack + sizeof(g_userKernelStack));
+    g_userThread.kernelStackTop = g_userKernelStack.top();
     g_userThread.savedRsp = victorios::sched::prepareKernelThreadStack(
         g_userThread.kernelStackTop,
         reinterpret_cast<uint64_t>(&kernelThreadTrampoline),
@@ -4778,14 +6367,22 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
         reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(clientMod->virtualAddress)),
         static_cast<size_t>(clientMod->sizeBytes));
 
+    uint64_t initBias = 0ULL;
+    uint64_t clientBias = 0ULL;
+    victorios::mm::ElfLoadInfo initInfo { };
+    victorios::mm::ElfLoadInfo clientInfo { };
     if (initPml4 == 0ULL || clientPml4 == 0ULL
-        || !userSpace.loadElf64(initPml4, initSpan, initEntry)
+        || !victorios::kernel::computeInitialImageLoadBias(initSpan, initBias)
+        || !victorios::kernel::computeInitialImageLoadBias(clientSpan, clientBias)
+        || !userSpace.loadElf64WithInfo(initPml4, initSpan, initInfo, initBias)
         || !userSpace.mapUserStack(initPml4, victorios::mm::kUserStackTop, 2U)
-        || !userSpace.loadElf64(clientPml4, clientSpan, clientEntry)
+        || !userSpace.loadElf64WithInfo(clientPml4, clientSpan, clientInfo, clientBias)
         || !userSpace.mapUserStack(clientPml4, victorios::mm::kUserStackTop, 2U)) {
         g_console.writeString("[VICTORIOS] M4 ELF64: FAIL\n");
         shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
     }
+    initEntry = initInfo.entryAddress;
+    clientEntry = clientInfo.entryAddress;
 
     uint64_t m4EpId = 0ULL;
     if (g_objectTable.createEndpoint(m4EpId) == nullptr) {
@@ -4808,13 +6405,14 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
 
     g_initThread.tid = 5ULL;
     g_initThread.isUser = true;
+    g_initThread.isSystemServer = true;
     g_initThread.schedPolicy = victorios::sched::kSchedRr;
     g_initThread.schedPriority = victorios::sched::kSchedPriorityMax;
     g_initThread.pml4Physical = initPml4;
     g_initThread.userEntry = initEntry;
     g_initThread.userStackTop = victorios::mm::kUserStackTop - 8ULL;
     g_initThread.rootCNode = &g_initCNode;
-    g_initThread.kernelStackTop = reinterpret_cast<uint64_t>(g_initKernelStack + sizeof(g_initKernelStack));
+    g_initThread.kernelStackTop = g_initKernelStack.top();
     g_initThread.savedRsp = victorios::sched::prepareKernelThreadStack(
         g_initThread.kernelStackTop,
         reinterpret_cast<uint64_t>(&kernelThreadTrampoline),
@@ -4827,7 +6425,7 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
     g_clientThread.userEntry = clientEntry;
     g_clientThread.userStackTop = victorios::mm::kUserStackTop - 8ULL;
     g_clientThread.rootCNode = &g_clientCNode;
-    g_clientThread.kernelStackTop = reinterpret_cast<uint64_t>(g_clientKernelStack + sizeof(g_clientKernelStack));
+    g_clientThread.kernelStackTop = g_clientKernelStack.top();
     g_clientThread.savedRsp = victorios::sched::prepareKernelThreadStack(
         g_clientThread.kernelStackTop,
         reinterpret_cast<uint64_t>(&kernelThreadTrampoline),
@@ -5036,27 +6634,33 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
 
     if (!capsOk
         || !initUserModuleThread(g_m5Threads[0], 10ULL, userSpace, g_kernelPml4Phys, drvMod,
-            &g_m5CNodes[0], g_m5KernelStacks[0], sizeof(g_m5KernelStacks[0]))
+            &g_m5CNodes[0], g_m5KernelStacks[0].data(), g_m5KernelStacks[0].usableSize())
         || !initUserModuleThread(g_m5Threads[1], 11ULL, userSpace, g_kernelPml4Phys, blkMod,
-            &g_m5CNodes[1], g_m5KernelStacks[1], sizeof(g_m5KernelStacks[1]))
+            &g_m5CNodes[1], g_m5KernelStacks[1].data(), g_m5KernelStacks[1].usableSize())
         || !initUserModuleThread(g_m5Threads[2], 12ULL, userSpace, g_kernelPml4Phys, vfsMod,
-            &g_m5CNodes[2], g_m5KernelStacks[2], sizeof(g_m5KernelStacks[2]))
+            &g_m5CNodes[2], g_m5KernelStacks[2].data(), g_m5KernelStacks[2].usableSize())
         || !initUserModuleThread(g_m5Threads[3], 13ULL, userSpace, g_kernelPml4Phys, netMod,
-            &g_m5CNodes[3], g_m5KernelStacks[3], sizeof(g_m5KernelStacks[3]))
+            &g_m5CNodes[3], g_m5KernelStacks[3].data(), g_m5KernelStacks[3].usableSize())
         || !initUserModuleThread(g_m5Threads[4], 14ULL, userSpace, g_kernelPml4Phys, posixMod,
-            &g_m5CNodes[4], g_m5KernelStacks[4], sizeof(g_m5KernelStacks[4]))
+            &g_m5CNodes[4], g_m5KernelStacks[4].data(), g_m5KernelStacks[4].usableSize())
         || !initUserModuleThread(g_m5Threads[5], 15ULL, userSpace, g_kernelPml4Phys, m5ClientMod,
-            &g_m5CNodes[5], g_m5KernelStacks[5], sizeof(g_m5KernelStacks[5]))) {
+            &g_m5CNodes[5], g_m5KernelStacks[5].data(), g_m5KernelStacks[5].usableSize())) {
         g_console.writeString("[VICTORIOS] M5 load: FAIL\n");
         shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
     }
     g_m5Threads[5].ipcFramePhys = clientPosixPhys;
     for (size_t s = 0U; s < 5U; ++s) {
+        g_m5Threads[s].isSystemServer = true;
         g_m5Threads[s].schedPolicy = victorios::sched::kSchedRr;
         g_m5Threads[s].schedPriority = victorios::sched::kSchedPriorityMax;
     }
-    for (size_t i = 0U; i < 6U; ++i)
+    for (size_t i = 0U; i < 6U; ++i) {
         g_m5Threads[i].signalTableIdx = allocateSignalTable();
+        if (g_m5Threads[i].signalTableIdx < kMaxSignalTables
+            && g_m5Threads[i].nextMmapAddr > g_processNextMmapAddr[g_m5Threads[i].signalTableIdx]) {
+            g_processNextMmapAddr[g_m5Threads[i].signalTableIdx] = g_m5Threads[i].nextMmapAddr;
+        }
+    }
 
     if (!g_scheduler.initialize(&g_bootstrapThread)
         || !g_scheduler.addThread(&g_m5Threads[0])
@@ -5105,7 +6709,7 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
         const victorios::types::StringView helloArgv[] = { "/bin/hello_libc.elf" };
         const victorios::types::StringView helloEnvp[] = { "PATH=/bin", "HOME=/" };
         if (!victorios::kernel::runM6Program(pageBackend, userSpace, drvMod, blkMod, vfsMod, netMod,
-                posixMod, ramdiskFrameId, libcEntry.data, helloArgv, helloEnvp)) {
+                posixMod, initMod, ramdiskFrameId, libcEntry.data, helloArgv, helloEnvp)) {
             g_console.writeString("[VICTORIOS] libc smoke: FAIL\n");
             shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
         }
@@ -5127,7 +6731,7 @@ extern "C" void kernelMain(const victorios::boot::BootInfo* bootInfo)
         const victorios::types::StringView xcuArgv[] = { "/bin/sh", "/etc/init.sh" };
         const victorios::types::StringView xcuEnvp[] = { "PATH=/bin", "HOME=/", "TERM=vt100" };
         if (!victorios::kernel::runM6Program(pageBackend, userSpace, drvMod, blkMod, vfsMod, netMod,
-                posixMod, ramdiskFrameId, xcuEntry.data, xcuArgv, xcuEnvp)) {
+                posixMod, initMod, ramdiskFrameId, xcuEntry.data, xcuArgv, xcuEnvp)) {
             g_console.writeString("[VICTORIOS] M6 self-test FAIL\n");
             shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
         }

@@ -174,6 +174,9 @@ struct AhciCmdTable {
 
 static_assert(sizeof(AhciCmdTable) == 144U, "AhciCmdTable must be 144 bytes");
 
+/// @brief Maximum `AHCI` port index addressable within the single mapped `4 KiB` `BAR5` page (`0x100 + 30 * 0x80 = 0x1000`).
+inline constexpr uint8_t kAhciMaxMappedPorts = 30U;
+
 /// @brief Concept-parameterized `AHCI` `SATA` block driver.
 /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
 template <MmioDevice Mmio>
@@ -186,12 +189,13 @@ public:
     /// @param mmioBase Virtual base address mapped to `AHCI` `BAR5`.
     /// @param dmaVirt Virtual base address of the contiguous `kAhciDmaPages` buffer.
     /// @param dmaPhys Physical base address of `dmaVirt`.
-    /// @param portIndex Target `AHCI` port index (`0..31`, default `1`).
+    /// @param portIndex Target `AHCI` port index (`0..29`, default `1`).
     /// @return True when an active `SATA` drive initialized cleanly.
     bool initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys,
         uint8_t portIndex = 1U) noexcept
     {
-        if (mmioBase == 0U || dmaVirt == nullptr || dmaPhys == 0ULL || portIndex >= 32U)
+        if (mmioBase == 0U || dmaVirt == nullptr || dmaPhys == 0ULL
+            || portIndex >= kAhciMaxMappedPorts)
             return false;
 
         m_mmioBase = mmioBase;

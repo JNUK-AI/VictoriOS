@@ -36,6 +36,19 @@ TEST(ProcFsTest, ParsesGlobalAndPerPidPathsCleanly)
     ProcFs::unpackHandle(h, kind, unpackedPid);
     EXPECT_EQ(kind, ProcPathKind::PidStat);
     EXPECT_EQ(unpackedPid, 12);
+
+    // 24-bit PID packing prevents aliasing PID 65537 onto PID 1.
+    const int32_t highH = ProcFs::packHandle(ProcPathKind::PidStatus, 70000);
+    EXPECT_GE(highH, 0);
+    ProcFs::unpackHandle(highH, kind, unpackedPid);
+    EXPECT_EQ(kind, ProcPathKind::PidStatus);
+    EXPECT_EQ(unpackedPid, 70000);
+
+    const int32_t maxH = ProcFs::packHandle(ProcPathKind::PidFdEntry, ProcFs::kMaxPackedProcPid);
+    EXPECT_GE(maxH, 0);
+    ProcFs::unpackHandle(maxH, kind, unpackedPid);
+    EXPECT_EQ(kind, ProcPathKind::PidFdEntry);
+    EXPECT_EQ(unpackedPid, ProcFs::kMaxPackedProcPid);
 }
 
 TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)

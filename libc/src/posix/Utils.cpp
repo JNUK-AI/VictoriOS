@@ -799,12 +799,6 @@ int sched_setscheduler(pid_t pid, int policy, const struct sched_param* param)
             return -1;
         }
     }
-    if (pid == 0 || pid == getpid()) {
-        // Apply the policy to every kernel thread of the calling thread group.
-        (void)victorios::libc::detail::syscallTransport().syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::SchedSetPolicy), 0ULL,
-            static_cast<uint64_t>(policy), static_cast<uint64_t>(prio));
-    }
     return 0;
 }
 
@@ -869,11 +863,6 @@ int sched_setparam(pid_t pid, const struct sched_param* param)
     if (rc < 0LL || rep.regs[0] != 0ULL) {
         errno = victorios::libc::toErrno(rc < 0LL ? rc : static_cast<int64_t>(rep.regs[0]));
         return -1;
-    }
-    if (pid == 0 || pid == getpid()) {
-        (void)victorios::libc::detail::syscallTransport().syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::SchedSetPolicy), 0ULL,
-            static_cast<uint64_t>(policy), static_cast<uint64_t>(param->sched_priority));
     }
     return 0;
 }

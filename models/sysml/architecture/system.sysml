@@ -32,7 +32,7 @@ package VictoriosArchitecture {
     }
 
     part def Microkernel {
-        doc /* Higher-half x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/). */
+        doc /* Higher-half x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with -fstack-protector-strong, kFlagRelroSealed, 4 MiB shared regions, and RLIMIT hard ceilings. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part layout : UserAddressSpaceLayout;
@@ -47,7 +47,7 @@ package VictoriosArchitecture {
     }
 
     part def InitServer {
-        doc /* Root Ring-3 server (userspace/init/InitMain.cpp): capability minting and server supervision. */
+        doc /* Root Ring-3 server (userspace/init/InitMain.cpp): capability minting and Milestone-6 badge-authenticated server supervision with bounded backoff restarts. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         port supervise : SupervisionPort;
@@ -91,7 +91,8 @@ package VictoriosArchitecture {
     }
 
     part def UserspaceServers {
-        doc /* Isolated Ring-3 system servers and their IPC/supervision connections. */
+        doc /* Isolated static position-independent executable (PIE) Ring-3 system servers with kernel-sealed PT_GNU_RELRO and their IPC/supervision connections. */
+        part ipcEndpoint : IpcEndpointLayout;
         part ipcWire : IpcWireSizes;
         part init : InitServer;
         part drv : DriverServer;
@@ -109,13 +110,13 @@ package VictoriosArchitecture {
     }
 
     part def InTreeLibc {
-        doc /* Freestanding C++23 C library (libc.a, libm.a, libc.so, ld-victorios.so). */
+        doc /* Freestanding C++23 C library (libc.a, libm.a, libc.so, static-PIE ld-victorios.so) with AT_SECURE loading, sealed PT_GNU_RELRO, pre-constructor canaries, pthread guard pages, and futex stdio locks. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
     }
 
     part def PosixUserland {
-        doc /* Sovereign multi-call XCU utilities, /bin/sh, and POSIX.1-2024 userland applications. */
+        doc /* Sovereign static-PIE multi-call XCU utilities, /bin/sh, and POSIX.1-2024 userland applications. */
     }
 
     part def VictoriOsSystem {

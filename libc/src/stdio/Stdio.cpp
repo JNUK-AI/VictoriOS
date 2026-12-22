@@ -17,6 +17,8 @@ struct __victorios_file {
     victorios::libc::FileStream stream;
 };
 
+static_assert(offsetof(__victorios_file, stream) == 0U, "FILE must embed FileStream at offset 0");
+
 namespace {
 
 /// @brief Concrete descriptor I/O backend delegating to `IpcClient` under `IpcLockGuard`.
@@ -158,10 +160,109 @@ __victorios_file g_stderrFile {
 /// @brief Head of the linked list of active streams for `fflush(NULL)`.
 victorios::libc::FileStream* g_streamHead = &g_stderrFile.stream;
 
+/// @brief Thread ID owning the `g_streamHead` futex lock, or zero when unlocked.
+uint32_t g_streamListLockOwner = 0U;
+
+/// @brief Count of threads waiting on `g_streamListLockOwner`.
+uint32_t g_streamListLockWaiters = 0U;
+
+/// @brief Reentrant recursion depth held by `g_streamListLockOwner`.
+uint32_t g_streamListLockDepth = 0U;
+
+/// @brief Return the calling thread ID (`TID`) for stream futex locking.
+/// @return Non-zero thread identifier.
+uint32_t stdioSelfTid() noexcept
+{
+    const int64_t tidRaw = victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
+    return tidRaw > 0LL ? static_cast<uint32_t>(tidRaw) : 1U;
+}
+
+/// @brief Reentrant `TID`-keyed futex guard serializing `g_streamHead` mutations and traversal.
+class StreamListLockGuard {
+public:
+    /// @brief Acquire the global stream list lock for the calling thread.
+    StreamListLockGuard() noexcept
+    {
+        const uint32_t myTid = stdioSelfTid();
+        for (;;) {
+            if (__atomic_load_n(&g_streamListLockOwner, __ATOMIC_RELAXED) == myTid) {
+                g_streamListLockDepth = g_streamListLockDepth + 1U;
+                return;
+            }
+            uint32_t expected = 0U;
+            if (__atomic_compare_exchange_n(&g_streamListLockOwner, &expected, myTid, false,
+                    __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+                g_streamListLockDepth = 1U;
+                return;
+            }
+            __atomic_fetch_add(&g_streamListLockWaiters, 1U, __ATOMIC_SEQ_CST);
+            (void)victorios::libc::detail::syscallTransport().syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
+                reinterpret_cast<uint64_t>(&g_streamListLockOwner),
+                static_cast<uint64_t>(expected), ~0ULL);
+            __atomic_fetch_sub(&g_streamListLockWaiters, 1U, __ATOMIC_SEQ_CST);
+        }
+    }
+
+    /// @brief Release one recursion level of the global stream list lock.
+    ~StreamListLockGuard() noexcept
+    {
+        if (g_streamListLockDepth == 0U)
+            return;
+        g_streamListLockDepth = g_streamListLockDepth - 1U;
+        if (g_streamListLockDepth == 0U) {
+            __atomic_store_n(&g_streamListLockOwner, 0U, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g_streamListLockWaiters, __ATOMIC_SEQ_CST) > 0U) {
+                (void)victorios::libc::detail::syscallTransport().syscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
+                    reinterpret_cast<uint64_t>(&g_streamListLockOwner), 1ULL, 0ULL);
+            }
+        }
+    }
+
+    /// @brief Deleted copy constructor preventing lock duplication.
+    StreamListLockGuard(const StreamListLockGuard&) = delete;
+
+    /// @brief Deleted copy assignment preventing lock duplication.
+    StreamListLockGuard& operator=(const StreamListLockGuard&) = delete;
+};
+
+/// @brief Recursive `FILE` stream lock guard delegating to `flockfile` and `funlockfile`.
+class StreamLockGuard {
+public:
+    /// @brief Lock `stream` when non-null.
+    /// @param stream Target stream pointer.
+    explicit StreamLockGuard(FILE* stream) noexcept
+        : stream_(stream)
+    {
+        if (stream_ != nullptr)
+            flockfile(stream_);
+    }
+
+    /// @brief Unlock `stream` when non-null.
+    ~StreamLockGuard() noexcept
+    {
+        if (stream_ != nullptr)
+            funlockfile(stream_);
+    }
+
+    /// @brief Deleted copy constructor preventing lock duplication.
+    StreamLockGuard(const StreamLockGuard&) = delete;
+
+    /// @brief Deleted copy assignment preventing lock duplication.
+    StreamLockGuard& operator=(const StreamLockGuard&) = delete;
+
+private:
+    /// @brief Locked stream pointer, or `nullptr`.
+    FILE* stream_;
+};
+
 /// @brief Register an allocated `FileStream` in the process-wide stream list.
 /// @param s Stream pointer to insert.
 void registerStream(victorios::libc::FileStream* s) noexcept
 {
+    StreamListLockGuard guard;
     s->next = g_streamHead;
     g_streamHead = s;
 }
@@ -170,6 +271,7 @@ void registerStream(victorios::libc::FileStream* s) noexcept
 /// @param s Stream pointer to remove.
 void unregisterStream(victorios::libc::FileStream* s) noexcept
 {
+    StreamListLockGuard guard;
     victorios::libc::FileStream** cur = &g_streamHead;
     while (*cur != nullptr) {
         if (*cur == s) {
@@ -316,16 +418,14 @@ extern "C" FILE* fopen(const char* pathname, const char* mode)
 extern "C" FILE* tmpfile(void)
 {
     char path[] = "/tmp/posixXXXXXX";
-    for (unsigned i = 0U; i < 6U; ++i) {
-        const unsigned r = static_cast<unsigned>(rand()) % 36U;
-        path[8U + i] = r < 10U ? static_cast<char>('0' + r)
-                               : static_cast<char>('a' + (r - 10U));
-    }
-    const int fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+    const int fd = mkstemp(path);
     if (fd < 0)
         return nullptr;
     (void)unlink(path);
-    return fdopen(fd, "w+");
+    FILE* f = fdopen(fd, "w+");
+    if (f == nullptr)
+        (void)close(fd);
+    return f;
 }
 
 /// @brief Open a stream backed by a memory buffer.
@@ -450,6 +550,7 @@ extern "C" FILE* freopen(const char* pathname, const char* mode, FILE* stream)
         errno = EINVAL;
         return nullptr;
     }
+    StreamLockGuard streamGuard(stream);
     int err = 0;
     (void)g_streamOps.close(&stream->stream, err);
     int flags = 0;
@@ -487,12 +588,18 @@ extern "C" int fclose(FILE* stream)
         errno = EBADF;
         return EOF;
     }
+    const bool isStdStream = (stream == stdin || stream == stdout || stream == stderr);
+    if (!isStdStream)
+        unregisterStream(&stream->stream);
     int err = 0;
-    const int rc = g_streamOps.close(&stream->stream, err);
+    int rc = 0;
+    {
+        StreamLockGuard streamGuard(stream);
+        rc = g_streamOps.close(&stream->stream, err);
+    }
     if (rc != 0)
         errno = err;
-    if (stream != stdin && stream != stdout && stream != stderr) {
-        unregisterStream(&stream->stream);
+    if (!isStdStream) {
         if (stream->stream.ownsBuffer && stream->stream.buf != nullptr)
             free(stream->stream.buf);
         free(stream);
@@ -500,45 +607,89 @@ extern "C" int fclose(FILE* stream)
     return rc == 0 ? 0 : EOF;
 }
 
-/// @brief Lock `stream` for exclusive use by the current thread (recursive).
+namespace victorios::libc::detail {
+
+/// @brief Reset all registered `FILE` stream locks after `fork` in the child process.
+void resetStdioLocks() noexcept
+{
+    g_streamListLockDepth = 0U;
+    __atomic_store_n(&g_streamListLockWaiters, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_streamListLockOwner, 0U, __ATOMIC_RELEASE);
+    for (auto* cur = g_streamHead; cur != nullptr; cur = cur->next) {
+        cur->lockDepth = 0U;
+        __atomic_store_n(&cur->lockWaiters, 0U, __ATOMIC_RELEASE);
+        __atomic_store_n(&cur->lockOwner, 0U, __ATOMIC_RELEASE);
+    }
+}
+
+} // namespace victorios::libc::detail
+
+/// @brief Lock `stream` for exclusive use by the current thread (recursive futex lock).
 /// @param stream Target stream.
 extern "C" void flockfile(FILE* stream)
 {
     if (stream == nullptr)
         return;
-    const int self = static_cast<int>(getpid());
-    if (stream->stream.lockOwner == self)
-        ++stream->stream.lockDepth;
-    else {
-        stream->stream.lockOwner = self;
-        stream->stream.lockDepth = 1;
+    const uint32_t self = stdioSelfTid();
+    for (;;) {
+        if (__atomic_load_n(&stream->stream.lockOwner, __ATOMIC_RELAXED) == self) {
+            stream->stream.lockDepth = stream->stream.lockDepth + 1U;
+            return;
+        }
+        uint32_t expected = 0U;
+        if (__atomic_compare_exchange_n(&stream->stream.lockOwner, &expected, self, false,
+                __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+            stream->stream.lockDepth = 1U;
+            return;
+        }
+        __atomic_fetch_add(&stream->stream.lockWaiters, 1U, __ATOMIC_SEQ_CST);
+        (void)victorios::libc::detail::syscallTransport().syscall3(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
+            reinterpret_cast<uint64_t>(&stream->stream.lockOwner),
+            static_cast<uint64_t>(expected), ~0ULL);
+        __atomic_fetch_sub(&stream->stream.lockWaiters, 1U, __ATOMIC_SEQ_CST);
     }
 }
 
 /// @brief Try to lock `stream` without blocking.
 /// @param stream Target stream.
-/// @return Zero on success, non-zero when already locked by another thread.
+/// @return Zero on success, or `EBUSY` when locked by another thread.
 extern "C" int ftrylockfile(FILE* stream)
 {
     if (stream == nullptr)
         return 0;
-    const int self = static_cast<int>(getpid());
-    if (stream->stream.lockOwner != 0 && stream->stream.lockOwner != self)
-        return EBUSY;
-    flockfile(stream);
-    return 0;
+    const uint32_t self = stdioSelfTid();
+    if (__atomic_load_n(&stream->stream.lockOwner, __ATOMIC_RELAXED) == self) {
+        stream->stream.lockDepth = stream->stream.lockDepth + 1U;
+        return 0;
+    }
+    uint32_t expected = 0U;
+    if (__atomic_compare_exchange_n(&stream->stream.lockOwner, &expected, self, false,
+            __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+        stream->stream.lockDepth = 1U;
+        return 0;
+    }
+    return EBUSY;
 }
 
-/// @brief Unlock `stream` (decrements the recursive lock depth).
+/// @brief Unlock `stream` (decrements the recursive lock depth and wakes waiters).
 /// @param stream Target stream.
 extern "C" void funlockfile(FILE* stream)
 {
     if (stream == nullptr)
         return;
-    const int self = static_cast<int>(getpid());
-    if (stream->stream.lockOwner == self && stream->stream.lockDepth > 0) {
-        if (--stream->stream.lockDepth == 0)
-            stream->stream.lockOwner = 0;
+    const uint32_t self = stdioSelfTid();
+    if (__atomic_load_n(&stream->stream.lockOwner, __ATOMIC_RELAXED) != self
+        || stream->stream.lockDepth == 0U)
+        return;
+    stream->stream.lockDepth = stream->stream.lockDepth - 1U;
+    if (stream->stream.lockDepth == 0U) {
+        __atomic_store_n(&stream->stream.lockOwner, 0U, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&stream->stream.lockWaiters, __ATOMIC_SEQ_CST) > 0U) {
+            (void)victorios::libc::detail::syscallTransport().syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
+                reinterpret_cast<uint64_t>(&stream->stream.lockOwner), 1ULL, 0ULL);
+        }
     }
 }
 
@@ -549,8 +700,10 @@ extern "C" int fflush(FILE* stream)
 {
     int err = 0;
     if (stream == nullptr) {
+        StreamListLockGuard listGuard;
         int rc = 0;
         for (auto* cur = g_streamHead; cur != nullptr; cur = cur->next) {
+            StreamLockGuard streamGuard(reinterpret_cast<FILE*>(cur));
             if (cur->writable && cur->wLen > 0U && g_streamOps.flush(cur, err) != 0)
                 rc = EOF;
         }
@@ -558,6 +711,7 @@ extern "C" int fflush(FILE* stream)
             errno = err;
         return rc;
     }
+    StreamLockGuard streamGuard(stream);
     if (!stream->stream.writable)
         return 0;
     if (g_streamOps.flush(&stream->stream, err) != 0) {
@@ -577,6 +731,12 @@ extern "C" size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream)
 {
     if (size == 0U || nmemb == 0U || stream == nullptr)
         return 0U;
+    StreamLockGuard streamGuard(stream);
+    if (size > static_cast<size_t>(-1) / nmemb) {
+        stream->stream.error = true;
+        errno = EOVERFLOW;
+        return 0U;
+    }
     int err = 0;
     const size_t total = size * nmemb;
     const size_t got = g_streamOps.readBytes(&stream->stream, ptr, total, err);
@@ -595,6 +755,12 @@ extern "C" size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* strea
 {
     if (size == 0U || nmemb == 0U || stream == nullptr)
         return 0U;
+    StreamLockGuard streamGuard(stream);
+    if (size > static_cast<size_t>(-1) / nmemb) {
+        stream->stream.error = true;
+        errno = EOVERFLOW;
+        return 0U;
+    }
     int err = 0;
     const size_t total = size * nmemb;
     const size_t sent = g_streamOps.writeBytes(&stream->stream, ptr, total, err);
@@ -614,6 +780,7 @@ extern "C" int fseeko(FILE* stream, off_t offset, int whence)
         errno = EBADF;
         return -1;
     }
+    StreamLockGuard streamGuard(stream);
     int err = 0;
     const int rc = g_streamOps.seek(&stream->stream, static_cast<int64_t>(offset), whence, err);
     if (rc != 0)
@@ -640,6 +807,7 @@ extern "C" off_t ftello(FILE* stream)
         errno = EBADF;
         return -1;
     }
+    StreamLockGuard streamGuard(stream);
     int err = 0;
     const int64_t pos = g_streamOps.tell(&stream->stream, err);
     if (pos < 0LL) {
@@ -662,15 +830,16 @@ extern "C" long ftell(FILE* stream)
 extern "C" void rewind(FILE* stream)
 {
     if (stream != nullptr) {
+        StreamLockGuard streamGuard(stream);
         (void)fseeko(stream, 0, SEEK_SET);
         stream->stream.error = false;
     }
 }
 
-/// @brief Read next byte from `stream`.
+/// @brief Read next byte from `stream` without external locking.
 /// @param stream Source stream.
 /// @return Unsigned byte `0..255`, or `EOF`.
-extern "C" int fgetc(FILE* stream)
+extern "C" int getc_unlocked(FILE* stream)
 {
     if (stream == nullptr) {
         errno = EBADF;
@@ -686,15 +855,20 @@ extern "C" int fgetc(FILE* stream)
 /// @brief Read next byte from `stream`.
 /// @param stream Source stream.
 /// @return Unsigned byte `0..255`, or `EOF`.
-extern "C" int getc(FILE* stream)
+extern "C" int fgetc(FILE* stream)
 {
-    return fgetc(stream);
+    if (stream == nullptr) {
+        errno = EBADF;
+        return EOF;
+    }
+    StreamLockGuard streamGuard(stream);
+    return getc_unlocked(stream);
 }
 
-/// @brief Read next byte from `stream` without external locking.
+/// @brief Read next byte from `stream`.
 /// @param stream Source stream.
 /// @return Unsigned byte `0..255`, or `EOF`.
-extern "C" int getc_unlocked(FILE* stream)
+extern "C" int getc(FILE* stream)
 {
     return fgetc(stream);
 }
@@ -710,14 +884,14 @@ extern "C" int getchar(void)
 /// @return Unsigned byte `0..255`, or `EOF`.
 extern "C" int getchar_unlocked(void)
 {
-    return fgetc(stdin);
+    return getc_unlocked(stdin);
 }
 
-/// @brief Write byte `ch` to `stream`.
+/// @brief Write byte `ch` to `stream` without external locking.
 /// @param ch Byte value.
 /// @param stream Destination stream.
 /// @return Written byte `0..255`, or `EOF`.
-extern "C" int fputc(int ch, FILE* stream)
+extern "C" int putc_unlocked(int ch, FILE* stream)
 {
     if (stream == nullptr) {
         errno = EBADF;
@@ -734,16 +908,21 @@ extern "C" int fputc(int ch, FILE* stream)
 /// @param ch Byte value.
 /// @param stream Destination stream.
 /// @return Written byte `0..255`, or `EOF`.
-extern "C" int putc(int ch, FILE* stream)
+extern "C" int fputc(int ch, FILE* stream)
 {
-    return fputc(ch, stream);
+    if (stream == nullptr) {
+        errno = EBADF;
+        return EOF;
+    }
+    StreamLockGuard streamGuard(stream);
+    return putc_unlocked(ch, stream);
 }
 
-/// @brief Write byte `ch` to `stream` without external locking.
+/// @brief Write byte `ch` to `stream`.
 /// @param ch Byte value.
 /// @param stream Destination stream.
 /// @return Written byte `0..255`, or `EOF`.
-extern "C" int putc_unlocked(int ch, FILE* stream)
+extern "C" int putc(int ch, FILE* stream)
 {
     return fputc(ch, stream);
 }
@@ -761,7 +940,7 @@ extern "C" int putchar(int ch)
 /// @return Written byte `0..255`, or `EOF`.
 extern "C" int putchar_unlocked(int ch)
 {
-    return fputc(ch, stdout);
+    return putc_unlocked(ch, stdout);
 }
 
 /// @brief Write null-terminated string `str` to `stream`.
@@ -772,6 +951,7 @@ extern "C" int fputs(const char* str, FILE* stream)
 {
     if (str == nullptr || stream == nullptr)
         return EOF;
+    StreamLockGuard streamGuard(stream);
     const size_t len = victorios::libc::strLen(str);
     return fwrite(str, 1U, len, stream) == len ? 0 : EOF;
 }
@@ -781,9 +961,10 @@ extern "C" int fputs(const char* str, FILE* stream)
 /// @return Non-negative on success, or `EOF`.
 extern "C" int puts(const char* str)
 {
+    StreamLockGuard streamGuard(stdout);
     if (fputs(str, stdout) == EOF)
         return EOF;
-    return fputc('\n', stdout) == EOF ? EOF : 0;
+    return putc_unlocked('\n', stdout) == EOF ? EOF : 0;
 }
 
 /// @brief Read at most `size - 1` characters up to newline into `str`.
@@ -793,6 +974,11 @@ extern "C" int puts(const char* str)
 /// @return `str` on success, or `NULL`.
 extern "C" char* fgets(char* str, int size, FILE* stream)
 {
+    if (stream == nullptr) {
+        errno = EBADF;
+        return nullptr;
+    }
+    StreamLockGuard streamGuard(stream);
     int err = 0;
     char* res = g_streamOps.getLineFixed(str, size, &stream->stream, err);
     if (res == nullptr && err != 0)
@@ -808,6 +994,7 @@ extern "C" int ungetc(int ch, FILE* stream)
 {
     if (stream == nullptr)
         return EOF;
+    StreamLockGuard streamGuard(stream);
     return g_streamOps.ungetChar(&stream->stream, ch);
 }
 
@@ -823,6 +1010,7 @@ extern "C" ssize_t getdelim(char** lineptr, size_t* n, int delim, FILE* stream)
         errno = EINVAL;
         return -1L;
     }
+    StreamLockGuard streamGuard(stream);
     int err = 0;
     const int64_t rc = g_streamOps.getDelim(
         lineptr, n, delim, &stream->stream, [](void* p, size_t sz) { return realloc(p, sz); }, err);
@@ -846,6 +1034,7 @@ extern "C" ssize_t getline(char** lineptr, size_t* n, FILE* stream)
 extern "C" void clearerr(FILE* stream)
 {
     if (stream != nullptr) {
+        StreamLockGuard streamGuard(stream);
         stream->stream.eof = false;
         stream->stream.error = false;
     }
@@ -856,7 +1045,10 @@ extern "C" void clearerr(FILE* stream)
 /// @return Non-zero when end of file is set.
 extern "C" int feof(FILE* stream)
 {
-    return (stream != nullptr && stream->stream.eof) ? 1 : 0;
+    if (stream == nullptr)
+        return 0;
+    StreamLockGuard streamGuard(stream);
+    return stream->stream.eof ? 1 : 0;
 }
 
 /// @brief Test error indicator on `stream`.
@@ -864,7 +1056,10 @@ extern "C" int feof(FILE* stream)
 /// @return Non-zero when error flag is set.
 extern "C" int ferror(FILE* stream)
 {
-    return (stream != nullptr && stream->stream.error) ? 1 : 0;
+    if (stream == nullptr)
+        return 0;
+    StreamLockGuard streamGuard(stream);
+    return stream->stream.error ? 1 : 0;
 }
 
 /// @brief Return underlying file descriptor of `stream`.
@@ -872,7 +1067,12 @@ extern "C" int ferror(FILE* stream)
 /// @return File descriptor, or `-1`.
 extern "C" int fileno(FILE* stream)
 {
-    if (stream == nullptr || stream->stream.fd < 0) {
+    if (stream == nullptr) {
+        errno = EBADF;
+        return -1;
+    }
+    StreamLockGuard streamGuard(stream);
+    if (stream->stream.fd < 0) {
         errno = EBADF;
         return -1;
     }
@@ -897,6 +1097,7 @@ extern "C" int setvbuf(FILE* stream, char* buf, int mode, size_t size)
 {
     if (stream == nullptr || (mode != _IOFBF && mode != _IOLBF && mode != _IONBF))
         return -1;
+    StreamLockGuard streamGuard(stream);
     (void)fflush(stream);
     if (stream->stream.ownsBuffer && stream->stream.buf != nullptr)
         free(stream->stream.buf);
@@ -946,7 +1147,12 @@ extern "C" void perror(const char* s)
 /// @return Bytes written, or negative on error.
 extern "C" int vfprintf(FILE* stream, const char* format, va_list ap)
 {
-    if (stream == nullptr || !stream->stream.writable) {
+    if (stream == nullptr) {
+        errno = EBADF;
+        return -1;
+    }
+    StreamLockGuard streamGuard(stream);
+    if (!stream->stream.writable) {
         errno = EBADF;
         return -1;
     }
@@ -1134,7 +1340,8 @@ extern "C" int vsscanf(const char* str, const char* format, va_list ap)
             if (pos > 0U)
                 --pos;
         },
-        [](size_t bytes) -> void* { return malloc(bytes); }, format, ap);
+        [](size_t bytes) -> void* { return malloc(bytes); },
+        [](void* p) { free(p); }, format, ap);
 }
 
 /// @brief Parse formatted input from `stream` using `va_list`.
@@ -1146,11 +1353,13 @@ extern "C" int vfscanf(FILE* stream, const char* format, va_list ap)
 {
     if (stream == nullptr)
         return EOF;
+    StreamLockGuard streamGuard(stream);
     int err = 0;
     return victorios::libc::parseScanf(
         [&]() -> int { return g_streamOps.getChar(&stream->stream, err); },
         [&](int ch) { (void)g_streamOps.ungetChar(&stream->stream, ch); },
-        [](size_t bytes) -> void* { return malloc(bytes); }, format, ap);
+        [](size_t bytes) -> void* { return malloc(bytes); },
+        [](void* p) { free(p); }, format, ap);
 }
 
 /// @brief Parse formatted input from string `str`.

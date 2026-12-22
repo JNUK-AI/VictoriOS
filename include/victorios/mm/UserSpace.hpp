@@ -1,8 +1,11 @@
 #pragma once
 
+#include "victorios/elf/DynamicSection.hpp"
 #include "victorios/elf/Elf64.hpp"
+#include "victorios/elf/RelocateOps.hpp"
 #include "victorios/mm/Layout.hpp"
 #include "victorios/mm/PageTable.hpp"
+#include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/types/Freestanding.hpp"
 #include "victorios/types/Ownership.hpp"
 
@@ -225,6 +228,142 @@ public:
         if (parseErr != victorios::elf::ParseError::Ok || !ok)
             return false;
 
+        victorios::types::Span<const uint8_t> interpSpan { };
+        if (victorios::elf::Elf64Parser::extractInterpSpan(elfImage, interpSpan)
+            != victorios::elf::ParseError::Ok)
+            return false;
+
+        // Apply self-contained R_X86_64_RELATIVE relocations and seal PT_GNU_RELRO
+        // for standalone static-PIE executables without an external interpreter.
+        if (interpSpan.empty()) {
+            uint16_t objectType = victorios::elf::kObjectTypeExec;
+            if (victorios::elf::Elf64Parser::readObjectType(elfImage, objectType)
+                != victorios::elf::ParseError::Ok)
+                return false;
+            const victorios::elf::Elf64Header header = victorios::elf::readElfStruct<victorios::elf::Elf64Header>(
+                elfImage, 0U);
+            bool hasDynamic = false;
+            victorios::elf::Elf64ProgramHeader dynPh { };
+            for (uint16_t i = 0U; i < header.phnum; ++i) {
+                const size_t off = static_cast<size_t>(header.phoff)
+                    + static_cast<size_t>(i) * sizeof(victorios::elf::Elf64ProgramHeader);
+                const victorios::elf::Elf64ProgramHeader ph = victorios::elf::readElfStruct<victorios::elf::Elf64ProgramHeader>(
+                    elfImage, off);
+                if (ph.type == victorios::elf::kProgramTypeDynamic && ph.memsz > 0ULL) {
+                    hasDynamic = true;
+                    dynPh = ph;
+                }
+            }
+            if (hasDynamic && objectType == victorios::elf::kObjectTypeDyn) {
+                if (dynPh.filesz > elfImage.size() || dynPh.offset > elfImage.size() - dynPh.filesz)
+                    return false;
+                victorios::elf::DynamicInfo dyn { };
+                const victorios::types::Span<const uint8_t> dynBytes(
+                    elfImage.data() + static_cast<size_t>(dynPh.offset),
+                    static_cast<size_t>(dynPh.filesz));
+                if (victorios::elf::DynamicSectionParser::parse(dynBytes, dyn)
+                    != victorios::elf::DynamicError::Ok)
+                    return false;
+                if (dyn.relaSize > 0ULL) {
+                    if (dyn.relaEntrySize != sizeof(victorios::elf::Elf64Rela)
+                        || (dyn.relaSize % sizeof(victorios::elf::Elf64Rela)) != 0ULL)
+                        return false;
+                    if (dyn.relaTab > UINT64_MAX - loadBias
+                        || dyn.relaTab + loadBias > UINT64_MAX - dyn.relaSize)
+                        return false;
+                    const uint64_t relaCount = dyn.relaSize / sizeof(victorios::elf::Elf64Rela);
+                    for (uint64_t r = 0ULL; r < relaCount; ++r) {
+                        const uint64_t entryVirt = dyn.relaTab + loadBias
+                            + (r * sizeof(victorios::elf::Elf64Rela));
+                        uint8_t rawRela[sizeof(victorios::elf::Elf64Rela)] { };
+                        for (size_t b = 0U; b < sizeof(rawRela); ++b) {
+                            const uint64_t byteVirt = entryVirt + b;
+                            uint64_t pPhys = 0ULL;
+                            uint64_t pFlags = 0ULL;
+                            if (!m_mapper.peekLeaf4K(userPml4Phys, byteVirt & ~(kPageSize4K - 1ULL),
+                                    pPhys, pFlags)
+                                || (pFlags & kFlagPresent) == 0ULL)
+                                return false;
+                            const auto* pv = static_cast<const uint8_t*>(m_backend.physToVirt(pPhys));
+                            if (pv == nullptr)
+                                return false;
+                            rawRela[b] = pv[byteVirt & (kPageSize4K - 1ULL)];
+                        }
+                        const victorios::elf::Elf64Rela rela = victorios::elf::readElfStruct<victorios::elf::Elf64Rela>(
+                            victorios::types::Span<const uint8_t>(rawRela, sizeof(rawRela)), 0U);
+                        const uint32_t relType = static_cast<uint32_t>(rela.info & 0xFFFFFFFFULL);
+                        if (relType == victorios::elf::kRelocNone)
+                            continue;
+                        if (relType != victorios::elf::kRelocRelative)
+                            return false;
+                        if (rela.offset > UINT64_MAX - loadBias
+                            || rela.offset + loadBias > UINT64_MAX - 8ULL)
+                            return false;
+                        const uint64_t targetVirt = rela.offset + loadBias;
+                        const uint64_t value = loadBias + static_cast<uint64_t>(rela.addend);
+                        for (size_t b = 0U; b < 8U; ++b) {
+                            const uint64_t byteVirt = targetVirt + b;
+                            uint64_t pPhys = 0ULL;
+                            uint64_t pFlags = 0ULL;
+                            if (!m_mapper.peekLeaf4K(userPml4Phys, byteVirt & ~(kPageSize4K - 1ULL),
+                                    pPhys, pFlags)
+                                || (pFlags & kFlagPresent) == 0ULL
+                                || (pFlags & kFlagWritable) == 0ULL)
+                                return false;
+                            auto* pv = static_cast<uint8_t*>(m_backend.physToVirt(pPhys));
+                            if (pv == nullptr)
+                                return false;
+                            pv[byteVirt & (kPageSize4K - 1ULL)] = static_cast<uint8_t>(
+                                (value >> (b * 8U)) & 0xFFULL);
+                        }
+                    }
+                }
+            }
+
+            for (uint16_t i = 0U; i < header.phnum; ++i) {
+                const size_t off = static_cast<size_t>(header.phoff)
+                    + static_cast<size_t>(i) * sizeof(victorios::elf::Elf64ProgramHeader);
+                const victorios::elf::Elf64ProgramHeader ph = victorios::elf::readElfStruct<victorios::elf::Elf64ProgramHeader>(
+                    elfImage, off);
+                if (ph.type != victorios::elf::kProgramTypeGnuRelro || ph.memsz == 0ULL)
+                    continue;
+                bool exactLoadMatch = false;
+                for (uint16_t k = 0U; k < header.phnum; ++k) {
+                    const size_t loff = static_cast<size_t>(header.phoff)
+                        + static_cast<size_t>(k) * sizeof(victorios::elf::Elf64ProgramHeader);
+                    const victorios::elf::Elf64ProgramHeader lph = victorios::elf::readElfStruct<victorios::elf::Elf64ProgramHeader>(
+                        elfImage, loff);
+                    if (lph.type == victorios::elf::kProgramTypeLoad && lph.vaddr == ph.vaddr
+                        && lph.memsz == ph.memsz) {
+                        exactLoadMatch = true;
+                        break;
+                    }
+                }
+                uint64_t relroStart = 0ULL;
+                uint64_t relroEnd = 0ULL;
+                if (!victorios::sys::computeRelroProtectionBounds(
+                        ph.vaddr, ph.memsz, exactLoadMatch, relroStart, relroEnd))
+                    return false;
+                if (relroStart >= relroEnd)
+                    continue;
+                if (relroEnd > UINT64_MAX - loadBias)
+                    return false;
+                const uint64_t absStart = relroStart + loadBias;
+                const uint64_t absEnd = relroEnd + loadBias;
+                for (uint64_t pageVirt = absStart; pageVirt < absEnd; pageVirt += kPageSize4K) {
+                    uint64_t pPhys = 0ULL;
+                    uint64_t pFlags = 0ULL;
+                    if (!m_mapper.peekLeaf4K(userPml4Phys, pageVirt, pPhys, pFlags)
+                        || (pFlags & kFlagPresent) == 0ULL)
+                        return false;
+                    const uint64_t sealedFlags = (pFlags & ~kFlagWritable)
+                        | kFlagNoExecute | kFlagRelroSealed;
+                    if (!m_mapper.updateLeaf4KFlags(userPml4Phys, pageVirt, pPhys, sealedFlags))
+                        return false;
+                }
+            }
+        }
+
         outInfo.entryAddress = biasedEntry;
         outInfo.phdrVaddr = phInfo.phdrVaddr + loadBias;
         outInfo.phentSize = phInfo.phentSize;
@@ -284,18 +423,23 @@ public:
     }
 
     /// @brief Map zeroed anonymous user pages inside `[kUserMmapBase, kUserMmapLimit)` with W^X.
+    /// @tparam ShootdownFn Callable invoked as `shootdownFn(pageVirt)` before freeing displaced frames.
     /// @param userPml4Phys Physical address of the target user PML4 table.
     /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
     /// @param sizeBytes Positive byte length rounded up to 4 KiB pages.
     /// @param writable True for writable pages.
     /// @param executable True for executable pages (rejected when writable is true).
+    /// @param shootdownFn Callback invoked for any overwritten virtual page before its old frame frees.
     /// @return True when all requested pages map cleanly, or false on W^X violation or error.
+    template <typename ShootdownFn>
     bool mapAnonymousRegion(uint64_t userPml4Phys, uint64_t virtBase, uint64_t sizeBytes,
-        bool writable, bool executable) noexcept
+        bool writable, bool executable, ShootdownFn&& shootdownFn) noexcept
     {
         if (userPml4Phys == 0ULL || sizeBytes == 0ULL || (writable && executable))
             return false;
         if ((virtBase & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+        if (sizeBytes > (kUserMmapLimit - kUserMmapBase))
             return false;
 
         const uint64_t spanBytes = alignUp(sizeBytes);
@@ -310,59 +454,139 @@ public:
             flags |= kFlagNoExecute;
 
         for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
+            const uint64_t pageVirt = virtBase + off;
+            uint64_t oldPhys = 0ULL;
+            uint64_t oldFlags = 0ULL;
+            const bool hadLeaf = m_mapper.peekLeaf4K(userPml4Phys, pageVirt, oldPhys, oldFlags);
             OwnedFrame ownedFrame = allocateOwnedFrame();
-            if (!ownedFrame || !m_mapper.mapPage4K(userPml4Phys, virtBase + off, ownedFrame.get(), flags))
+            if (!ownedFrame || !m_mapper.mapPage4K(userPml4Phys, pageVirt, ownedFrame.get(), flags))
                 return false;
             (void)ownedFrame.release();
+            if (hadLeaf && oldPhys != 0ULL) {
+                shootdownFn(pageVirt);
+                if constexpr (CowPageFrameBackend<Backend>) {
+                    (void)m_backend.freeFrame(oldPhys);
+                } else if ((oldFlags & kFlagShared) == 0ULL) {
+                    (void)m_backend.freeFrame(oldPhys);
+                }
+            }
         }
         return true;
+    }
+
+    /// @brief Map zeroed anonymous user pages inside `[kUserMmapBase, kUserMmapLimit)` with W^X.
+    /// @param userPml4Phys Physical address of the target user PML4 table.
+    /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
+    /// @param sizeBytes Positive byte length rounded up to 4 KiB pages.
+    /// @param writable True for writable pages.
+    /// @param executable True for executable pages (rejected when writable is true).
+    /// @return True when all requested pages map cleanly, or false on W^X violation or error.
+    bool mapAnonymousRegion(uint64_t userPml4Phys, uint64_t virtBase, uint64_t sizeBytes,
+        bool writable, bool executable) noexcept
+    {
+        return mapAnonymousRegion(
+            userPml4Phys, virtBase, sizeBytes, writable, executable, [](uint64_t) noexcept { });
+    }
+
+    /// @brief Unmap anonymous or `PROT_NONE` user pages inside `[kUserMmapBase, kUserMmapLimit)`.
+    /// @tparam ShootdownFn Callable invoked as `shootdownFn(pageVirt)` before freeing each frame.
+    /// @param userPml4Phys Physical address of the target user PML4 table.
+    /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
+    /// @param sizeBytes Positive byte length rounded up to 4 KiB pages.
+    /// @param shootdownFn Callback invoked for every cleared leaf page before frame release.
+    /// @return True when at least one leaf page was cleared and shot down.
+    template <typename ShootdownFn>
+    bool unmapAnonymousRegion(uint64_t userPml4Phys, uint64_t virtBase, uint64_t sizeBytes,
+        ShootdownFn&& shootdownFn) noexcept
+    {
+        if (userPml4Phys == 0ULL || sizeBytes == 0ULL || (virtBase & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+        if (sizeBytes > (kUserMmapLimit - kUserMmapBase))
+            return false;
+        const uint64_t spanBytes = alignUp(sizeBytes);
+        if (virtBase < kUserMmapBase || virtBase >= kUserMmapLimit
+            || spanBytes > (kUserMmapLimit - virtBase))
+            return false;
+        bool anyUnmapped = false;
+        for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
+            const uint64_t pageVirt = virtBase + off;
+            uint64_t phys = 0ULL;
+            uint64_t flags = 0ULL;
+            if (!m_mapper.clearLeaf4KAndGetPhys(userPml4Phys, pageVirt, phys, flags))
+                continue;
+            shootdownFn(pageVirt);
+            if constexpr (CowPageFrameBackend<Backend>) {
+                (void)m_backend.freeFrame(phys);
+            } else if ((flags & kFlagShared) == 0ULL) {
+                (void)m_backend.freeFrame(phys);
+            }
+            anyUnmapped = true;
+        }
+        return anyUnmapped;
     }
 
     /// @brief Unmap anonymous user pages inside `[kUserMmapBase, kUserMmapLimit)` and free their frames.
     /// @param userPml4Phys Physical address of the target user PML4 table.
     /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
     /// @param sizeBytes Positive byte length rounded up to 4 KiB pages.
-    /// @return True when all covered pages unmapped cleanly and released any retained frame references.
+    /// @return True when at least one leaf page was cleared and released.
     bool unmapAnonymousRegion(uint64_t userPml4Phys, uint64_t virtBase, uint64_t sizeBytes) noexcept
     {
-        if (userPml4Phys == 0ULL || sizeBytes == 0ULL || (virtBase & (kPageSize4K - 1ULL)) != 0ULL)
-            return false;
-        const uint64_t spanBytes = alignUp(sizeBytes);
-        if (virtBase < kUserMmapBase || virtBase >= kUserMmapLimit
-            || spanBytes > (kUserMmapLimit - virtBase))
-            return false;
-        for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
-            uint64_t phys = 0ULL;
-            uint64_t flags = 0ULL;
-            if (!m_mapper.translate(userPml4Phys, virtBase + off, phys, flags))
-                return false;
-            if (!m_mapper.unmapPage4KAndGetPhys(userPml4Phys, virtBase + off, phys))
-                return false;
-            if constexpr (CowPageFrameBackend<Backend>) {
-                (void)m_backend.freeFrame(phys);
-            } else if ((flags & kFlagShared) == 0ULL) {
-                (void)m_backend.freeFrame(phys);
-            }
-        }
-        return true;
+        return unmapAnonymousRegion(userPml4Phys, virtBase, sizeBytes, [](uint64_t) noexcept { });
     }
 
-    /// @brief Update protection flags on user pages inside the anonymous `mmap` window.
+    /// @brief Update protection flags on user pages inside the anonymous `mmap` window with W^X.
+    /// @tparam ShootdownFn Callable invoked as `shootdownFn(pageVirt)` after updating each leaf.
     /// @param userPml4Phys Physical address of the target user PML4 table.
     /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
     /// @param sizeBytes Positive byte length rounded up to 4 KiB pages.
     /// @param prot Protection mask (`1` read, `2` write, `4` execute, `0` none).
-    /// @return True when every covered page was present and updated cleanly.
+    /// @param shootdownFn Callback invoked for every updated leaf page.
+    /// @param outPermDenied Optional output flag set true when a read-only shared page denied `PROT_WRITE`.
+    /// @return True when every covered page existed, obeyed W^X, and updated cleanly.
+    template <typename ShootdownFn>
     bool protectRegion(uint64_t userPml4Phys, uint64_t virtBase, uint64_t sizeBytes,
-        uint32_t prot) noexcept
+        uint32_t prot, ShootdownFn&& shootdownFn, bool* outPermDenied = nullptr) noexcept
         requires CowPageFrameBackend<Backend>
     {
+        if (outPermDenied != nullptr)
+            *outPermDenied = false;
         if (userPml4Phys == 0ULL || sizeBytes == 0ULL || (virtBase & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+        const bool sealRelro = (prot & victorios::sys::kVmProtSealRelro) != 0ULL;
+        const uint32_t baseProt = prot & 7U;
+        if (sealRelro) {
+            if (prot != (1U | static_cast<uint32_t>(victorios::sys::kVmProtSealRelro)))
+                return false;
+        } else if ((prot & ~7U) != 0U || ((prot & 2U) != 0U && (prot & 4U) != 0U)) {
+            return false;
+        }
+        if (sizeBytes > (kUserMmapLimit - kUserMmapBase))
             return false;
         const uint64_t spanBytes = alignUp(sizeBytes);
         if (virtBase < kUserMmapBase || virtBase >= kUserMmapLimit
             || spanBytes > (kUserMmapLimit - virtBase))
             return false;
+
+        const bool wantsWrite = (baseProt & 2U) != 0U;
+        // Pre-validate every leaf page before mutating any entry.
+        for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
+            uint64_t phys = 0ULL;
+            uint64_t flags = 0ULL;
+            if (!m_mapper.peekLeaf4K(userPml4Phys, virtBase + off, phys, flags))
+                return false;
+            if ((flags & kFlagRelroSealed) != 0ULL && (baseProt & 6U) != 0U) {
+                if (outPermDenied != nullptr)
+                    *outPermDenied = true;
+                return false;
+            }
+            if (wantsWrite && (flags & kFlagShared) != 0ULL
+                && (flags & kFlagSharedMaxWrite) == 0ULL) {
+                if (outPermDenied != nullptr)
+                    *outPermDenied = true;
+                return false;
+            }
+        }
 
         for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
             const uint64_t pageVirt = virtBase + off;
@@ -371,7 +595,6 @@ public:
             if (!m_mapper.peekLeaf4K(userPml4Phys, pageVirt, phys, flags))
                 return false;
 
-            const bool wantsWrite = (prot & 2U) != 0U;
             if (wantsWrite && (flags & kFlagCow) != 0ULL
                 && !resolveCowFault(userPml4Phys, pageVirt))
                 return false;
@@ -381,16 +604,33 @@ public:
             uint64_t newFlags = kFlagUser;
             if (wantsWrite)
                 newFlags |= kFlagWritable;
-            if ((prot & 4U) == 0U)
+            if ((baseProt & 4U) == 0U)
                 newFlags |= kFlagNoExecute;
             if ((flags & kFlagShared) != 0ULL)
-                newFlags |= kFlagShared;
-            if (prot != 0U)
+                newFlags |= (flags & (kFlagShared | kFlagSharedMaxWrite));
+            newFlags |= (flags & kFlagRelroSealed);
+            if (sealRelro)
+                newFlags |= kFlagRelroSealed;
+            if (baseProt != 0U)
                 newFlags |= kFlagPresent;
             if (!m_mapper.updateLeaf4KFlags(userPml4Phys, pageVirt, phys, newFlags))
                 return false;
+            shootdownFn(pageVirt);
         }
         return true;
+    }
+
+    /// @brief Update protection flags on user pages inside the anonymous `mmap` window with W^X.
+    /// @param userPml4Phys Physical address of the target user PML4 table.
+    /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
+    /// @param sizeBytes Positive byte length rounded up to 4 KiB pages.
+    /// @param prot Protection mask (`1` read, `2` write, `4` execute, `0` none).
+    /// @return True when every covered page existed, obeyed W^X, and updated cleanly.
+    bool protectRegion(uint64_t userPml4Phys, uint64_t virtBase, uint64_t sizeBytes,
+        uint32_t prot) noexcept
+        requires CowPageFrameBackend<Backend>
+    {
+        return protectRegion(userPml4Phys, virtBase, sizeBytes, prot, [](uint64_t) noexcept { });
     }
 
     /// @brief Map existing physical frames as `MAP_SHARED` pages inside the anonymous mmap window.
@@ -407,13 +647,15 @@ public:
             return false;
         if ((virtBase & (kPageSize4K - 1ULL)) != 0ULL || (physBase & (kPageSize4K - 1ULL)) != 0ULL)
             return false;
+        if (sizeBytes > (kUserMmapLimit - kUserMmapBase))
+            return false;
         const uint64_t spanBytes = alignUp(sizeBytes);
         if (virtBase < kUserMmapBase || virtBase >= kUserMmapLimit
             || spanBytes > (kUserMmapLimit - virtBase))
             return false;
         uint64_t flags = kFlagUser | kFlagNoExecute | kFlagShared;
         if (writable)
-            flags |= kFlagWritable;
+            flags |= kFlagWritable | kFlagSharedMaxWrite;
         for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
             const uint64_t phys = physBase + off;
             if constexpr (CowPageFrameBackend<Backend>) {
@@ -430,6 +672,94 @@ public:
     }
 
     /// @brief Map existing physical frames as `MAP_SHARED` pages from an explicit frame list.
+    /// @tparam ShootdownFn Callable invoked as `shootdownFn(pageVirt)` before freeing displaced frames.
+    /// @param userPml4Phys Physical address of the target user PML4 table.
+    /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
+    /// @param physPages Array of 4 KiB-aligned physical frame addresses; zero entries are left unmapped.
+    /// @param arrayLen Number of valid entries in `physPages`; pages past it stay unmapped.
+    /// @param pageCount Number of pages in the mapping.
+    /// @param writable True to map pages writable (`PROT_WRITE`).
+    /// @param executable True to map pages executable (`PROT_EXEC`); rejected when `writable` is true.
+    /// @param shootdownFn Callback invoked for any overwritten virtual page before its old frame frees.
+    /// @param maxWritable True when the backing capability permits future `PROT_WRITE` upgrades.
+    /// @return True when all listed pages map cleanly with W^X and shared flags.
+    template <typename ShootdownFn>
+    bool mapSharedPhysArray(uint64_t userPml4Phys, uint64_t virtBase, const uint64_t* physPages,
+        uint64_t arrayLen, uint64_t pageCount, bool writable, bool executable,
+        ShootdownFn&& shootdownFn, bool maxWritable) noexcept
+    {
+        if (userPml4Phys == 0ULL || pageCount == 0ULL || (writable && executable)
+            || (writable && !maxWritable))
+            return false;
+        if (arrayLen > 0ULL && physPages == nullptr)
+            return false;
+        if ((virtBase & (kPageSize4K - 1ULL)) != 0ULL)
+            return false;
+        if (pageCount > (kUserMmapLimit - kUserMmapBase) / kPageSize4K)
+            return false;
+        const uint64_t spanBytes = pageCount * kPageSize4K;
+        if (virtBase < kUserMmapBase || virtBase >= kUserMmapLimit
+            || spanBytes > (kUserMmapLimit - virtBase))
+            return false;
+        uint64_t flags = kFlagUser | kFlagShared;
+        if (maxWritable)
+            flags |= kFlagSharedMaxWrite;
+        if (writable)
+            flags |= kFlagWritable;
+        if (!executable)
+            flags |= kFlagNoExecute;
+        for (uint64_t i = 0ULL; i < pageCount; ++i) {
+            const uint64_t phys = i < arrayLen ? physPages[i] : 0ULL;
+            if (phys == 0ULL)
+                continue;
+            if ((phys & (kPageSize4K - 1ULL)) != 0ULL)
+                return false;
+            const uint64_t pageVirt = virtBase + i * kPageSize4K;
+            uint64_t oldPhys = 0ULL;
+            uint64_t oldFlags = 0ULL;
+            const bool hadLeaf = m_mapper.peekLeaf4K(userPml4Phys, pageVirt, oldPhys, oldFlags);
+            if constexpr (CowPageFrameBackend<Backend>) {
+                if (!m_backend.retainFrame(phys))
+                    return false;
+            }
+            if (!m_mapper.mapPage4K(userPml4Phys, pageVirt, phys, flags)) {
+                if constexpr (CowPageFrameBackend<Backend>)
+                    (void)m_backend.freeFrame(phys);
+                return false;
+            }
+            if (hadLeaf && oldPhys != 0ULL) {
+                shootdownFn(pageVirt);
+                if constexpr (CowPageFrameBackend<Backend>) {
+                    (void)m_backend.freeFrame(oldPhys);
+                } else if ((oldFlags & kFlagShared) == 0ULL) {
+                    (void)m_backend.freeFrame(oldPhys);
+                }
+            }
+        }
+        return true;
+    }
+
+    /// @brief Map existing physical frames as `MAP_SHARED` pages from an explicit frame list.
+    /// @tparam ShootdownFn Callable invoked as `shootdownFn(pageVirt)` before freeing displaced frames.
+    /// @param userPml4Phys Physical address of the target user PML4 table.
+    /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
+    /// @param physPages Array of 4 KiB-aligned physical frame addresses; zero entries are left unmapped.
+    /// @param arrayLen Number of valid entries in `physPages`; pages past it stay unmapped.
+    /// @param pageCount Number of pages in the mapping.
+    /// @param writable True to map pages writable (`PROT_WRITE`).
+    /// @param executable True to map pages executable (`PROT_EXEC`); rejected when `writable` is true.
+    /// @param shootdownFn Callback invoked for any overwritten virtual page before its old frame frees.
+    /// @return True when all listed pages map cleanly with W^X and shared flags.
+    template <typename ShootdownFn>
+    bool mapSharedPhysArray(uint64_t userPml4Phys, uint64_t virtBase, const uint64_t* physPages,
+        uint64_t arrayLen, uint64_t pageCount, bool writable, bool executable,
+        ShootdownFn&& shootdownFn) noexcept
+    {
+        return mapSharedPhysArray(userPml4Phys, virtBase, physPages, arrayLen, pageCount, writable,
+            executable, static_cast<ShootdownFn&&>(shootdownFn), writable);
+    }
+
+    /// @brief Map existing physical frames as `MAP_SHARED` pages from an explicit frame list.
     /// @param userPml4Phys Physical address of the target user PML4 table.
     /// @param virtBase 4 KiB-aligned starting virtual address inside the mmap window.
     /// @param physPages Array of 4 KiB-aligned physical frame addresses; zero entries are left unmapped.
@@ -440,34 +770,7 @@ public:
     bool mapSharedPhysArray(uint64_t userPml4Phys, uint64_t virtBase, const uint64_t* physPages,
         uint64_t arrayLen, uint64_t pageCount, bool writable = true) noexcept
     {
-        if (userPml4Phys == 0ULL || physPages == nullptr || pageCount == 0ULL)
-            return false;
-        if ((virtBase & (kPageSize4K - 1ULL)) != 0ULL)
-            return false;
-        const uint64_t spanBytes = pageCount * kPageSize4K;
-        if (virtBase < kUserMmapBase || virtBase >= kUserMmapLimit
-            || spanBytes > (kUserMmapLimit - virtBase))
-            return false;
-        uint64_t flags = kFlagUser | kFlagNoExecute | kFlagShared;
-        if (writable)
-            flags |= kFlagWritable;
-        for (uint64_t i = 0ULL; i < pageCount; ++i) {
-            const uint64_t phys = i < arrayLen ? physPages[i] : 0ULL;
-            if (phys == 0ULL)
-                continue;
-            if ((phys & (kPageSize4K - 1ULL)) != 0ULL)
-                return false;
-            if constexpr (CowPageFrameBackend<Backend>) {
-                if (!m_backend.retainFrame(phys))
-                    return false;
-            }
-            if (!m_mapper.mapPage4K(userPml4Phys, virtBase + i * kPageSize4K, phys, flags)) {
-                if constexpr (CowPageFrameBackend<Backend>)
-                    (void)m_backend.freeFrame(phys);
-                return false;
-            }
-        }
-        return true;
+        return mapSharedPhysArray(userPml4Phys, virtBase, physPages, arrayLen, pageCount, writable, false, [](uint64_t) noexcept { }, writable);
     }
 
     /// @brief Free all lower-half user frames and page tables owned by userPml4Phys.

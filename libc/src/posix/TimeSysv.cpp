@@ -452,9 +452,14 @@ int clock_settime(clockid_t clk_id, const struct timespec* tp)
         errno = EINVAL;
         return -1;
     }
-    const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock), 1ULL, static_cast<uint64_t>(tp->tv_sec),
-        static_cast<uint64_t>(tp->tv_nsec));
+    int64_t rc = 0LL;
+    {
+        victorios::libc::detail::IpcLockGuard lock;
+        victorios::ipc::IpcMessage rep { };
+        rc = victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::SetWallClock, static_cast<uint64_t>(tp->tv_sec),
+            static_cast<uint64_t>(tp->tv_nsec), 0ULL, rep);
+    }
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -1569,24 +1574,30 @@ int msgsnd(int msqid, const void* msgp, size_t msgsz, int msgflg)
 /// @return Payload bytes received, or `-1`.
 ssize_t msgrcv(int msqid, void* msgp, size_t msgsz, long msgtyp, int msgflg)
 {
-    (void)msgflg;
     if (!msgp) {
         errno = EFAULT;
         return -1;
     }
+    if (msqid < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    const size_t reqMax = msgsz > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : msgsz;
+    const uint64_t packedId = static_cast<uint64_t>(static_cast<uint32_t>(msqid))
+        | ((msgflg & MSG_NOERROR) != 0 ? (1ULL << 32U) : 0ULL);
     victorios::libc::detail::IpcLockGuard lock;
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::MsgRcv, static_cast<uint64_t>(msqid),
-        static_cast<uint64_t>(static_cast<int64_t>(msgtyp)), static_cast<uint64_t>(msgsz), rep);
+        victorios::ipc::PosixOp::MsgRcv, packedId,
+        static_cast<uint64_t>(static_cast<int64_t>(msgtyp)), static_cast<uint64_t>(reqMax), rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
     *reinterpret_cast<long*>(msgp) = static_cast<long>(static_cast<int64_t>(rep.regs[1]));
     auto* payload = reinterpret_cast<uint8_t*>(msgp) + sizeof(long);
-    const size_t n = static_cast<size_t>(rc);
+    const size_t n = static_cast<size_t>(rc) > reqMax ? reqMax : static_cast<size_t>(rc);
     for (size_t i = 0U; i < n; ++i)
         payload[i] = shared->data[i];
     return static_cast<ssize_t>(n);
@@ -1775,8 +1786,11 @@ int shmctl(int shmid, int cmd, struct shmid_ds* buf)
 void* shmat(int shmid, const void* shmaddr, int shmflg)
 {
     (void)shmaddr;
+    constexpr uint64_t kClientSharedMapRecvSlot = 3ULL;
     uint64_t segBytes = 0ULL;
-    uint64_t physBase = 0ULL;
+    void* mapped = MAP_FAILED;
+    size_t mapLen = 4096U;
+    const int prot = (shmflg & SHM_RDONLY) != 0 ? PROT_READ : (PROT_READ | PROT_WRITE);
     {
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage rep { };
@@ -1787,33 +1801,29 @@ void* shmat(int shmid, const void* shmaddr, int shmflg)
             return MAP_FAILED;
         }
         segBytes = rep.regs[2];
-        auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-        if (shared != nullptr)
-            physBase = reinterpret_cast<uint64_t>(shared->data + 24U);
+        mapLen = segBytes > 0ULL ? static_cast<size_t>(segBytes) : 4096U;
+        const size_t mapPages = (mapLen + 4095ULL) / 4096ULL * 4096ULL;
+        const bool hasCap = rep.transferCapSlot != victorios::ipc::kInvalidCapSlot;
+        if (hasCap && segBytes > 0ULL) {
+            const uint64_t protBits = (shmflg & SHM_RDONLY) != 0 ? 1ULL : 3ULL;
+            const int64_t sharedAddr = victorios::libc::detail::syscallTransport().syscall4(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared), 0ULL,
+                kClientSharedMapRecvSlot, static_cast<uint64_t>(mapPages), protBits);
+            (void)victorios::libc::detail::syscallTransport().syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
+                kClientSharedMapRecvSlot, 0ULL, 0ULL);
+            if (sharedAddr > 0LL)
+                mapped = reinterpret_cast<void*>(static_cast<uintptr_t>(sharedAddr));
+        } else if (hasCap) {
+            (void)victorios::libc::detail::syscallTransport().syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
+                kClientSharedMapRecvSlot, 0ULL, 0ULL);
+        }
     }
     for (size_t i = 0U; i < kMaxLocalShm; ++i) {
         if (g_localShm[i].used && g_localShm[i].shmid == shmid) {
             ++g_localShm[i].refs;
             return g_localShm[i].addr;
-        }
-    }
-    const int prot = (shmflg & SHM_RDONLY) != 0 ? PROT_READ : (PROT_READ | PROT_WRITE);
-    const size_t mapLen = segBytes > 0ULL ? static_cast<size_t>(segBytes) : 4096U;
-    const size_t mapPages = (mapLen + 4095ULL) / 4096ULL * 4096ULL;
-    // Attach the segment's shared backing frames so writes are visible
-    // across processes; fall back to a private anonymous mapping.
-    void* mapped = MAP_FAILED;
-    if (physBase != 0ULL) {
-        const uint64_t protBits = (shmflg & SHM_RDONLY) != 0 ? 1ULL : 3ULL;
-        const int64_t sharedAddr = victorios::libc::detail::syscallTransport().syscall4(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared), 0ULL, physBase,
-            static_cast<uint64_t>(mapPages), protBits);
-        if (sharedAddr > 0LL) {
-            mapped = reinterpret_cast<void*>(static_cast<uintptr_t>(sharedAddr));
-            if ((shmflg & SHM_RDONLY) != 0)
-                (void)victorios::libc::detail::syscallTransport().syscall3(
-                    static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
-                    static_cast<uint64_t>(sharedAddr), static_cast<uint64_t>(mapPages), 1ULL);
         }
     }
     if (mapped == MAP_FAILED)

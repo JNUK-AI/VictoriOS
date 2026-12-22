@@ -150,6 +150,9 @@ inline constexpr uint32_t kE1000TipgDefault = 0x0060200AU;
 /// @brief Receive descriptor `status` bit indicating hardware completion (`DD`).
 inline constexpr uint8_t kE1000RxStatDd = 1U << 0U;
 
+/// @brief Receive descriptor `status` bit marking End Of Packet (`EOP`).
+inline constexpr uint8_t kE1000RxStatEop = 1U << 1U;
+
 /// @brief Transmit descriptor `cmd` bit marking End Of Packet (`EOP`).
 inline constexpr uint8_t kE1000TxCmdEop = 1U << 0U;
 
@@ -339,12 +342,18 @@ public:
             return false;
 
         asm volatile("" : : : "memory");
+        const uint8_t status = *statusPtr;
+        const uint8_t errors = m_rxRing[m_rxCur].errors;
         const size_t pktLen = static_cast<size_t>(m_rxRing[m_rxCur].length);
-        const size_t copyLen = pktLen < outFrame.size() ? pktLen : outFrame.size();
-        const uint8_t* src = m_rxBufBase + static_cast<size_t>(m_rxCur) * kE1000PacketBufSize;
-        for (size_t i = 0U; i < copyLen; ++i)
-            outFrame[i] = src[i];
-        outLen = copyLen;
+        const bool valid = (errors == 0U) && ((status & kE1000RxStatEop) != 0U)
+            && (pktLen > 0U) && (pktLen <= outFrame.size())
+            && (pktLen <= kE1000PacketBufSize);
+        if (valid) {
+            const uint8_t* src = m_rxBufBase + static_cast<size_t>(m_rxCur) * kE1000PacketBufSize;
+            for (size_t i = 0U; i < pktLen; ++i)
+                outFrame[i] = src[i];
+            outLen = pktLen;
+        }
 
         *statusPtr = 0U;
         m_rxRing[m_rxCur].errors = 0U;
@@ -353,7 +362,7 @@ public:
         const uint16_t completedIdx = m_rxCur;
         m_rxCur = static_cast<uint16_t>((m_rxCur + 1U) % kE1000RxDescCount);
         Mmio::write32(m_mmioBase, kE1000RegRdt, static_cast<uint32_t>(completedIdx));
-        return true;
+        return valid;
     }
 
     /// @brief Return the 6-byte hardware `MAC` address learned during initialization.

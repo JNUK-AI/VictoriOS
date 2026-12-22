@@ -59,8 +59,12 @@ struct LoaderSnapshot {
     victorios::elf::TlsStaticLayout staticTlsLayout { };
     /// @brief Main executable entry address from the auxiliary vector.
     uint64_t entryPoint { 0ULL };
+    /// @brief Process stack-protector canary derived from `AT_RANDOM`.
+    uint64_t stackGuard { 0ULL };
     /// @brief Non-zero when symbol resolution failed during relocation.
     bool resolveFailed { false };
+    /// @brief Non-zero when auxiliary vector `AT_SECURE` enforces secure library loading.
+    bool isSecure { false };
 };
 
 /// @brief Copy the active loader state into a snapshot for handoff.

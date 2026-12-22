@@ -64,6 +64,8 @@ inline constexpr int32_t kSigNumInt = 2;
 inline constexpr int32_t kSigNumQuit = 3;
 /// @brief POSIX illegal instruction signal number (`SIGILL`).
 inline constexpr int32_t kSigNumIll = 4;
+/// @brief POSIX trace/breakpoint trap signal number (`SIGTRAP`).
+inline constexpr int32_t kSigNumTrap = 5;
 /// @brief POSIX abort signal number (`SIGABRT`).
 inline constexpr int32_t kSigNumAbrt = 6;
 /// @brief POSIX arithmetic exception signal number (`SIGFPE`).

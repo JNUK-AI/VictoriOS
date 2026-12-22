@@ -93,6 +93,10 @@ public:
             const Elf64ProgramHeader ph = readElfStruct<Elf64ProgramHeader>(image, phOffset);
             if (ph.type != kProgramTypeTls)
                 continue;
+            if (ph.filesz > ph.memsz || ph.vaddr > UINT64_MAX - ph.memsz)
+                return TlsError::SizeOverflow;
+            if (ph.offset > image.size() || ph.filesz > image.size() - ph.offset)
+                return TlsError::BufferTooSmall;
             if (ph.align != 0ULL && (ph.align & (ph.align - 1ULL)) != 0ULL)
                 return TlsError::InvalidAlignment;
             info.vaddr = ph.vaddr;
@@ -118,6 +122,8 @@ public:
             const auto& ph = phdrs[i];
             if (ph.type != kProgramTypeTls)
                 continue;
+            if (ph.filesz > ph.memsz || ph.vaddr > UINT64_MAX - ph.memsz)
+                return TlsError::SizeOverflow;
             if (ph.align != 0ULL && (ph.align & (ph.align - 1ULL)) != 0ULL)
                 return TlsError::InvalidAlignment;
             info.vaddr = ph.vaddr;

@@ -67,7 +67,7 @@ int resolveDirFdPath(
         return victorios::libc::toErrno(rc);
     const size_t dirLen = static_cast<size_t>(rc);
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-    if (dirLen == 0U || dirLen >= outCap)
+    if (dirLen == 0U || dirLen >= outCap || dirLen >= victorios::ipc::kIpcPathMax)
         return ENAMETOOLONG;
     char dirBuf[victorios::ipc::kIpcPathMax] { };
     for (size_t i = 0U; i < dirLen; ++i)
@@ -176,21 +176,52 @@ void fillStatvfsFromWire(const Ext2StatFsWire& wire, struct statvfs* out) noexce
 /// @brief Monotonic suffix counter for `mktemp` / `mkstemp` / `mkdtemp`.
 uint32_t g_tempSeq = 1U;
 
-/// @brief Generate a unique path candidate in `tmpl` by replacing trailing `"XXXXXX"`.
-/// @param tmpl Mutable template string ending in `"XXXXXX"`.
-/// @return True when trailing `"XXXXXX"` was present and filled.
-bool fillTempTemplate(char* tmpl) noexcept
+/// @brief Validate that `tmpl` ends with six trailing `'X'` characters.
+/// @param tmpl Candidate template path string.
+/// @param outLen Receives total string length when valid.
+/// @return True when `tmpl` ends with `"XXXXXX"`.
+bool validateTempTemplate(const char* tmpl, size_t& outLen) noexcept
 {
+    outLen = 0U;
     if (tmpl == nullptr)
         return false;
     const size_t len = victorios::libc::strLen(tmpl);
     if (len < 6U || victorios::libc::strCmp(tmpl + len - 6U, "XXXXXX") != 0)
         return false;
-    uint32_t v = g_tempSeq++;
-    for (int i = 5; i >= 0; --i) {
-        tmpl[len - 6U + static_cast<size_t>(i)] = static_cast<char>('0' + (v % 10U));
-        v /= 10U;
+    outLen = len;
+    return true;
+}
+
+/// @brief Overwrite the last six characters of `tmpl` with `CSPRNG` alphanumeric bytes.
+/// @param tmpl Validated template buffer of length `len >= 6`.
+/// @param len Total length of `tmpl`.
+void fillRandomTempSuffix(char* tmpl, size_t len) noexcept
+{
+    static constexpr char kAlphaNum[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    uint8_t rnd[6] { };
+    const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy),
+        reinterpret_cast<uint64_t>(rnd), sizeof(rnd), 0ULL);
+    if (rc != 0LL) {
+        uint32_t seq = g_tempSeq++;
+        for (size_t i = 0U; i < 6U; ++i) {
+            rnd[i] = static_cast<uint8_t>(seq & 0xFFU);
+            seq = seq * 1103515245U + 12345U;
+        }
     }
+    for (size_t i = 0U; i < 6U; ++i)
+        tmpl[len - 6U + i] = kAlphaNum[rnd[i] % 62U];
+}
+
+/// @brief Generate a unique path candidate in `tmpl` by replacing trailing `"XXXXXX"`.
+/// @param tmpl Mutable template string ending in `"XXXXXX"`.
+/// @return True when trailing `"XXXXXX"` was present and filled.
+bool fillTempTemplate(char* tmpl) noexcept
+{
+    size_t len = 0U;
+    if (!validateTempTemplate(tmpl, len))
+        return false;
+    fillRandomTempSuffix(tmpl, len);
     return true;
 }
 
@@ -282,10 +313,11 @@ extern "C" ssize_t read(int fd, void* buf, size_t count)
                 victorios::ipc::PosixOp::Read, static_cast<uint64_t>(fd), static_cast<uint64_t>(chunk), 0ULL, rep);
             retryMode = rep.regs[1];
             if (rc >= 0LL) {
+                const size_t n = static_cast<size_t>(rc) < chunk ? static_cast<size_t>(rc) : chunk;
                 auto* dst = static_cast<uint8_t*>(buf);
-                for (size_t i = 0U; i < static_cast<size_t>(rc); ++i)
+                for (size_t i = 0U; i < n; ++i)
                     dst[i] = shared->data[i];
-                return static_cast<ssize_t>(rc);
+                return static_cast<ssize_t>(n);
             }
         }
         if (rc == victorios::abi::kErrAgain) {
@@ -718,13 +750,11 @@ extern "C" int poll(struct pollfd* fds, nfds_t nfds, int timeout)
             if (pollRc < 0LL) {
                 rev = POLLNVAL;
             } else if (pollKind == 0x100ULL) {
-                if ((fds[i].events & POLLIN) != 0) {
-                    if (transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole),
-                            0ULL, 0ULL, 1ULL)
-                        > 0LL) {
-                        rev |= POLLIN;
-                    }
-                }
+                if ((fds[i].events & POLLOUT) != 0)
+                    rev |= POLLOUT;
+            } else if (pollKind == 0x101ULL) {
+                if ((fds[i].events & POLLIN) != 0)
+                    rev |= POLLIN;
                 if ((fds[i].events & POLLOUT) != 0)
                     rev |= POLLOUT;
             } else {
@@ -1645,7 +1675,8 @@ extern "C" ssize_t readlink(const char* pathname, char* buf, size_t bufsiz)
         return -1L;
     }
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-    const size_t copy = static_cast<size_t>(rc) < bufsiz ? static_cast<size_t>(rc) : bufsiz;
+    const size_t maxCopy = bufsiz < victorios::ipc::kIpcDataMax ? bufsiz : victorios::ipc::kIpcDataMax;
+    const size_t copy = static_cast<size_t>(rc) < maxCopy ? static_cast<size_t>(rc) : maxCopy;
     (void)memcpy(buf, shared->data, copy);
     return static_cast<ssize_t>(copy);
 }
@@ -2088,7 +2119,11 @@ extern "C" char* getcwd(char* buf, size_t size)
         return nullptr;
     }
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-    const size_t len = strlen(shared->path);
+    const size_t len = victorios::libc::strNlen(shared->path, victorios::ipc::kIpcPathMax);
+    if (len >= victorios::ipc::kIpcPathMax) {
+        errno = ENAMETOOLONG;
+        return nullptr;
+    }
     if (buf == nullptr) {
         const size_t allocSize = size > (len + 1U) ? size : (len + 1U);
         auto* out = static_cast<char*>(malloc(allocSize));
@@ -2209,44 +2244,6 @@ struct SharedMapRegion {
 /// @brief File-backed shared mapping registry for `msync` write-back.
 static SharedMapRegion g_sharedMaps[kMaxSharedMapRegions] { };
 
-/// @brief Record a file-backed `MAP_SHARED` region for later `msync`.
-/// @param addr Base virtual address of the mapping.
-/// @param length Byte length of the mapping.
-/// @param fd Backing file descriptor.
-/// @param offset Byte offset inside the file.
-static void trackSharedMap(uint64_t addr, uint64_t length, int fd, off_t offset) noexcept
-{
-    for (size_t i = 0U; i < kMaxSharedMapRegions; ++i) {
-        if (!g_sharedMaps[i].used) {
-            g_sharedMaps[i] = SharedMapRegion { addr, length, fd, offset, true };
-            return;
-        }
-    }
-}
-
-/// @brief Drop any tracked shared mapping covering `addr`.
-/// @param addr Base virtual address being unmapped.
-static void untrackSharedMap(uint64_t addr) noexcept
-{
-    for (size_t i = 0U; i < kMaxSharedMapRegions; ++i) {
-        if (g_sharedMaps[i].used && g_sharedMaps[i].addr == addr)
-            g_sharedMaps[i] = SharedMapRegion { };
-    }
-}
-
-/// @brief Find a tracked shared mapping covering `addr`.
-/// @param addr Virtual address to look up.
-/// @return Pointer to the region record, or `nullptr`.
-static SharedMapRegion* findSharedMap(uint64_t addr) noexcept
-{
-    for (size_t i = 0U; i < kMaxSharedMapRegions; ++i) {
-        if (g_sharedMaps[i].used && addr >= g_sharedMaps[i].addr
-            && addr < g_sharedMaps[i].addr + g_sharedMaps[i].length)
-            return &g_sharedMaps[i];
-    }
-    return nullptr;
-}
-
 /// @brief Maximum tracked `mmap` regions for `mlock` range validation.
 constexpr size_t kMaxMapRegistry = 64U;
 
@@ -2268,12 +2265,129 @@ static MapRegistryEntry g_mapRegistry[kMaxMapRegistry] { };
 /// @brief Bytes currently locked with `mlock` or `mlockall`.
 static uint64_t g_lockedBytes { 0ULL };
 
+/// @brief Thread ID owning the `g_mapRegistry` futex lock, or zero when unlocked.
+static uint32_t g_mapLockOwner { 0U };
+
+/// @brief Count of threads waiting on `g_mapLockOwner`.
+static uint32_t g_mapLockWaiters { 0U };
+
+/// @brief Reentrant recursion depth held by `g_mapLockOwner`.
+static uint32_t g_mapLockDepth { 0U };
+
+/// @brief Reentrant `TID`-keyed futex guard serializing `g_mapRegistry`, `g_sharedMaps`, and `g_lockedBytes`.
+class MapRegistryLockGuard {
+public:
+    /// @brief Acquire the `g_mapRegistry` lock for the calling thread.
+    MapRegistryLockGuard() noexcept
+    {
+        const int64_t tidRaw = victorios::libc::detail::syscallTransport().syscall3(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
+        const uint32_t myTid = tidRaw > 0LL ? static_cast<uint32_t>(tidRaw) : 1U;
+        for (;;) {
+            if (__atomic_load_n(&g_mapLockOwner, __ATOMIC_RELAXED) == myTid) {
+                g_mapLockDepth = g_mapLockDepth + 1U;
+                return;
+            }
+            uint32_t expected = 0U;
+            if (__atomic_compare_exchange_n(&g_mapLockOwner, &expected, myTid, false,
+                    __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+                g_mapLockDepth = 1U;
+                return;
+            }
+            __atomic_fetch_add(&g_mapLockWaiters, 1U, __ATOMIC_SEQ_CST);
+            (void)victorios::libc::detail::syscallTransport().syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
+                reinterpret_cast<uint64_t>(&g_mapLockOwner),
+                static_cast<uint64_t>(expected), ~0ULL);
+            __atomic_fetch_sub(&g_mapLockWaiters, 1U, __ATOMIC_SEQ_CST);
+        }
+    }
+
+    /// @brief Release one recursion level of the `g_mapRegistry` lock.
+    ~MapRegistryLockGuard() noexcept
+    {
+        if (g_mapLockDepth == 0U)
+            return;
+        g_mapLockDepth = g_mapLockDepth - 1U;
+        if (g_mapLockDepth == 0U) {
+            __atomic_store_n(&g_mapLockOwner, 0U, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g_mapLockWaiters, __ATOMIC_SEQ_CST) > 0U) {
+                (void)victorios::libc::detail::syscallTransport().syscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
+                    reinterpret_cast<uint64_t>(&g_mapLockOwner), 1ULL, 0ULL);
+            }
+        }
+    }
+
+    /// @brief Deleted copy constructor preventing lock duplication.
+    MapRegistryLockGuard(const MapRegistryLockGuard&) = delete;
+
+    /// @brief Deleted copy assignment preventing lock duplication.
+    MapRegistryLockGuard& operator=(const MapRegistryLockGuard&) = delete;
+};
+
+/// @brief Record a file-backed `MAP_SHARED` region for later `msync`.
+/// @param addr Base virtual address of the mapping.
+/// @param length Byte length of the mapping.
+/// @param fd Backing file descriptor.
+/// @param offset Byte offset inside the file.
+static void trackSharedMap(uint64_t addr, uint64_t length, int fd, off_t offset) noexcept
+{
+    MapRegistryLockGuard guard;
+    for (size_t i = 0U; i < kMaxSharedMapRegions; ++i) {
+        if (!g_sharedMaps[i].used) {
+            g_sharedMaps[i] = SharedMapRegion { addr, length, fd, offset, true };
+            return;
+        }
+    }
+}
+
+/// @brief Drop any tracked shared mapping covering `addr`.
+/// @param addr Base virtual address being unmapped.
+static void untrackSharedMap(uint64_t addr) noexcept
+{
+    MapRegistryLockGuard guard;
+    for (size_t i = 0U; i < kMaxSharedMapRegions; ++i) {
+        if (g_sharedMaps[i].used && g_sharedMaps[i].addr == addr)
+            g_sharedMaps[i] = SharedMapRegion { };
+    }
+}
+
+/// @brief Copy a tracked shared mapping covering `addr` into `outRegion`.
+/// @param addr Virtual address to look up.
+/// @param outRegion Destination snapshot populated on match.
+/// @return True when a tracked shared mapping covers `addr`.
+static bool findSharedMap(uint64_t addr, SharedMapRegion& outRegion) noexcept
+{
+    MapRegistryLockGuard guard;
+    for (size_t i = 0U; i < kMaxSharedMapRegions; ++i) {
+        if (g_sharedMaps[i].used && addr >= g_sharedMaps[i].addr
+            && addr < g_sharedMaps[i].addr + g_sharedMaps[i].length) {
+            outRegion = g_sharedMaps[i];
+            return true;
+        }
+    }
+    return false;
+}
+
 /// @brief Record a new mapping in the registry (forward declaration).
 /// @param addr Base virtual address of the mapping.
 /// @param length Byte length of the mapping.
 static void trackMapping(uint64_t addr, uint64_t length) noexcept;
 
+/// @brief Drop a mapping from the registry (forward declaration).
+/// @param addr Base virtual address being unmapped.
+static void untrackMapping(uint64_t addr) noexcept;
+
 namespace victorios::libc::detail {
+
+/// @brief Reset the `mmap` registry lock after `fork` in the child process.
+void resetMapRegistryLock() noexcept
+{
+    g_mapLockDepth = 0U;
+    __atomic_store_n(&g_mapLockWaiters, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_mapLockOwner, 0U, __ATOMIC_RELEASE);
+}
 
 /// @brief Record a raw `VmMap` region in the process mapping registry for `mlock` checks.
 /// @param addr Base virtual address of the mapping.
@@ -2283,6 +2397,13 @@ void noteLibcMapping(uint64_t addr, uint64_t len) noexcept
     trackMapping(addr, (len + 4095ULL) & ~4095ULL);
 }
 
+/// @brief Remove a raw `VmMap` region from the process mapping registry on unmap.
+/// @param addr Base virtual address being unmapped.
+void unnoteLibcMapping(uint64_t addr) noexcept
+{
+    untrackMapping(addr);
+}
+
 } // namespace victorios::libc::detail
 
 /// @brief Record a new mapping in the registry.
@@ -2290,6 +2411,7 @@ void noteLibcMapping(uint64_t addr, uint64_t len) noexcept
 /// @param length Byte length of the mapping.
 static void trackMapping(uint64_t addr, uint64_t length) noexcept
 {
+    MapRegistryLockGuard guard;
     for (size_t i = 0U; i < kMaxMapRegistry; ++i) {
         if (!g_mapRegistry[i].used) {
             g_mapRegistry[i] = MapRegistryEntry { addr, length, true };
@@ -2302,6 +2424,7 @@ static void trackMapping(uint64_t addr, uint64_t length) noexcept
 /// @param addr Base virtual address being unmapped.
 static void untrackMapping(uint64_t addr) noexcept
 {
+    MapRegistryLockGuard guard;
     for (size_t i = 0U; i < kMaxMapRegistry; ++i) {
         if (g_mapRegistry[i].used && g_mapRegistry[i].addr == addr)
             g_mapRegistry[i] = MapRegistryEntry { };
@@ -2314,6 +2437,7 @@ static void untrackMapping(uint64_t addr) noexcept
 /// @return True when the whole range is mapped.
 static bool isRangeMapped(uint64_t addr, uint64_t len) noexcept
 {
+    MapRegistryLockGuard guard;
     for (size_t i = 0U; i < kMaxMapRegistry; ++i) {
         if (g_mapRegistry[i].used && addr >= g_mapRegistry[i].addr
             && addr + len <= g_mapRegistry[i].addr + g_mapRegistry[i].length)
@@ -2328,6 +2452,7 @@ static bool isRangeMapped(uint64_t addr, uint64_t len) noexcept
 /// @return True when any overlapping range is locked.
 static bool isRangeLocked(uint64_t addr, uint64_t len) noexcept
 {
+    MapRegistryLockGuard guard;
     for (size_t i = 0U; i < kMaxMapRegistry; ++i) {
         if (g_mapRegistry[i].used && g_mapRegistry[i].locked
             && addr < g_mapRegistry[i].addr + g_mapRegistry[i].length
@@ -2341,6 +2466,7 @@ static bool isRangeLocked(uint64_t addr, uint64_t len) noexcept
 /// @param addr Base virtual address that was locked.
 static void markLocked(uint64_t addr) noexcept
 {
+    MapRegistryLockGuard guard;
     for (size_t i = 0U; i < kMaxMapRegistry; ++i) {
         if (g_mapRegistry[i].used && addr >= g_mapRegistry[i].addr
             && addr < g_mapRegistry[i].addr + g_mapRegistry[i].length) {
@@ -2425,64 +2551,44 @@ extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, of
             }
         }
     }
-    // Shared mappings map backing frames directly: shared memory objects via
-    // ShmInfo, regular files via posix.elf-allocated shared frames (FileMmap).
+    // Shared mappings map capability-backed frames: shared memory objects via
+    // ShmInfo, regular files via posix.elf-allocated shared regions (FileMmap).
     if (!isAnon && (flags & MAP_SHARED) != 0) {
         victorios::libc::detail::IpcLockGuard lock;
+        constexpr uint64_t kClientSharedMapRecvSlot = 3ULL;
         victorios::ipc::IpcMessage rep { };
         uint64_t pageCount = 0ULL;
         uint64_t backingBytes = 0ULL;
         uint64_t fileSizeBytes = 0ULL;
-        uint64_t physArrAddr = 0ULL;
         bool isShmFd = false;
-        // Regular files: reuse the cached frame array when the same file is
-        // mapped again, so repeated mmap/munmap loops avoid IPC entirely.
-        static uint64_t cachedPhys[256] { };
-        static int cachedFd = -1;
-        static uint64_t cachedAlloc = 0ULL;
-        static uint64_t cachedFileSize = 0ULL;
-        if (cachedFd == fd && cachedAlloc != 0ULL) {
-            pageCount = 256ULL;
-            backingBytes = cachedAlloc;
-            fileSizeBytes = cachedFileSize;
-            physArrAddr = reinterpret_cast<uint64_t>(cachedPhys);
+        struct stat sharedSt { };
+        const bool haveSt = fstat(fd, &sharedSt) == 0;
+        isShmFd = haveSt && S_TYPEISSHM(&sharedSt);
+        if (isShmFd) {
+            const int64_t infoRc = victorios::libc::detail::ipcClient().posixCall(
+                victorios::ipc::PosixOp::ShmInfo, static_cast<uint64_t>(static_cast<int64_t>(fd)),
+                0ULL, 0ULL, rep);
+            if (infoRc == 0LL && rep.regs[2] > 0ULL && rep.regs[1] != 0ULL) {
+                pageCount = rep.regs[1];
+                backingBytes = rep.regs[2];
+                fileSizeBytes = rep.regs[2];
+            }
         } else {
-            struct stat sharedSt { };
-            const bool haveSt = fstat(fd, &sharedSt) == 0;
-            isShmFd = haveSt && S_TYPEISSHM(&sharedSt);
-            if (isShmFd) {
-                const int64_t infoRc = victorios::libc::detail::ipcClient().posixCall(
-                    victorios::ipc::PosixOp::ShmInfo, static_cast<uint64_t>(static_cast<int64_t>(fd)),
-                    0ULL, 0ULL, rep);
-                if (infoRc == 0LL && rep.regs[2] > 0ULL && rep.regs[1] != 0ULL) {
-                    pageCount = rep.regs[1];
-                    backingBytes = rep.regs[2];
-                    fileSizeBytes = rep.regs[2];
-                }
-                auto* sharedIpc0 = victorios::libc::detail::syscallTransport().sharedBuffer();
-                physArrAddr = reinterpret_cast<uint64_t>(sharedIpc0->data);
-            } else {
-                victorios::ipc::IpcMessage frep { };
-                const int64_t frc = victorios::libc::detail::ipcClient().posixCall(
-                    victorios::ipc::PosixOp::FileMmap, static_cast<uint64_t>(static_cast<int64_t>(fd)),
-                    static_cast<uint64_t>(offset), static_cast<uint64_t>(length), frep);
-                if (frc == 0LL && frep.regs[2] > 0ULL && frep.regs[1] != 0ULL) {
-                    pageCount = frep.regs[1];
-                    backingBytes = frep.regs[2];
-                    fileSizeBytes = frep.regs[3];
-                    auto* sharedIpc1 = victorios::libc::detail::syscallTransport().sharedBuffer();
-                    for (size_t i = 0U; i < 256U; ++i)
-                        cachedPhys[i] = reinterpret_cast<const uint64_t*>(sharedIpc1->data)[i];
-                    cachedFd = fd;
-                    cachedAlloc = backingBytes;
-                    cachedFileSize = fileSizeBytes;
-                    physArrAddr = reinterpret_cast<uint64_t>(cachedPhys);
-                    // The first shared mapping of a file updates its access time.
-                    (void)futimens(fd, nullptr);
-                }
+            victorios::ipc::IpcMessage frep { };
+            const int64_t frc = victorios::libc::detail::ipcClient().posixCall(
+                victorios::ipc::PosixOp::FileMmap, static_cast<uint64_t>(static_cast<int64_t>(fd)),
+                static_cast<uint64_t>(offset), static_cast<uint64_t>(length), frep);
+            if (frc == 0LL && frep.regs[2] > 0ULL && frep.regs[1] != 0ULL) {
+                pageCount = frep.regs[1];
+                backingBytes = frep.regs[2];
+                fileSizeBytes = frep.regs[3];
+                rep = frep;
+                // The first shared mapping of a file updates its access time.
+                (void)futimens(fd, nullptr);
             }
         }
         if (pageCount != 0ULL && backingBytes > 0ULL) {
+            const bool hasCap = rep.transferCapSlot != victorios::ipc::kInvalidCapSlot;
             // Map only up to the end of the file rounded up to a page: pages
             // fully past the end of file stay unmapped so accesses raise SIGBUS.
             const uint64_t filePages = (fileSizeBytes + 4095ULL) & ~4095ULL;
@@ -2497,6 +2603,11 @@ extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, of
                 ? static_cast<uint64_t>(length)
                 : avail;
             if (want == 0ULL) {
+                if (hasCap) {
+                    (void)victorios::libc::detail::syscallTransport().syscall3(
+                        static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
+                        kClientSharedMapRecvSlot, 0ULL, 0ULL);
+                }
                 errno = EINVAL;
                 return MAP_FAILED;
             }
@@ -2505,8 +2616,6 @@ extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, of
                 protBits |= 1ULL;
             if ((prot & PROT_WRITE) != 0)
                 protBits |= 2ULL;
-            // Skip frames at the mapping's file offset.
-            physArrAddr += (static_cast<uint64_t>(offset) / 4096ULL) * sizeof(uint64_t);
             // MAP_FIXED replaces any existing mapping at the target address.
             if ((flags & MAP_FIXED) != 0 && addr != nullptr) {
                 (void)victorios::libc::detail::syscallTransport().syscall3(
@@ -2517,12 +2626,18 @@ extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, of
             // The full mapping length drives address-space limit accounting;
             // pages without a backing frame stay unmapped and fault SIGBUS.
             const uint64_t mapLen = (static_cast<uint64_t>(length) + 4095ULL) & ~4095ULL;
+            const uint64_t pageOffset = static_cast<uint64_t>(offset) / 4096ULL;
             const int64_t shared = victorios::libc::detail::syscallTransport().syscall4(
                 static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared),
                 addr != nullptr && (flags & MAP_FIXED) != 0
                     ? reinterpret_cast<uint64_t>(addr)
                     : 0ULL,
-                physArrAddr, mapLen, protBits);
+                kClientSharedMapRecvSlot, mapLen, protBits | (pageOffset << 32U));
+            if (hasCap) {
+                (void)victorios::libc::detail::syscallTransport().syscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
+                    kClientSharedMapRecvSlot, 0ULL, 0ULL);
+            }
             if (shared < 0LL) {
                 errno = victorios::libc::toErrno(shared);
                 return MAP_FAILED;
@@ -2658,6 +2773,7 @@ extern "C" int mlock(const void* addr, size_t len)
     const uint64_t raw = reinterpret_cast<uint64_t>(addr);
     const uint64_t base = raw & ~4095ULL;
     const uint64_t span = (raw - base) + len;
+    MapRegistryLockGuard guard;
     const int limitErr = checkMemlockLimit(span);
     if (limitErr != 0) {
         errno = limitErr;
@@ -2685,6 +2801,7 @@ extern "C" int munlock(const void* addr, size_t len)
     const uint64_t raw = reinterpret_cast<uint64_t>(addr);
     const uint64_t base = raw & ~4095ULL;
     const uint64_t span = (raw - base) + len;
+    MapRegistryLockGuard guard;
     if (!isRangeMapped(base, span)) {
         errno = ENOMEM;
         return -1;
@@ -2711,6 +2828,7 @@ extern "C" int mlockall(int flags)
         return -1;
     }
     if ((flags & MCL_CURRENT) != 0U) {
+        MapRegistryLockGuard guard;
         uint64_t mapped = 0ULL;
         for (size_t i = 0U; i < kMaxMapRegistry; ++i) {
             if (g_mapRegistry[i].used)
@@ -2741,9 +2859,12 @@ extern "C" int mlockall(int flags)
 /// @return Zero on success, or `-1` with `errno` set.
 extern "C" int munlockall(void)
 {
-    g_lockedBytes = 0ULL;
-    for (size_t i = 0U; i < kMaxMapRegistry; ++i)
-        g_mapRegistry[i].locked = false;
+    {
+        MapRegistryLockGuard guard;
+        g_lockedBytes = 0ULL;
+        for (size_t i = 0U; i < kMaxMapRegistry; ++i)
+            g_mapRegistry[i].locked = false;
+    }
     (void)victorios::libc::detail::syscallTransport().syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::SetMlockFuture), 0ULL, 0ULL, 0ULL);
     return 0;
@@ -2786,14 +2907,14 @@ extern "C" int msync(void* addr, size_t length, int flags)
         errno = EBUSY;
         return -1;
     }
-    auto* region = findSharedMap(reinterpret_cast<uint64_t>(addr));
-    if (region == nullptr) {
+    SharedMapRegion region { };
+    if (!findSharedMap(reinterpret_cast<uint64_t>(addr), region)) {
         // Private or anonymous mappings have no shared backing to flush.
         return 0;
     }
     if ((flags & MS_SYNC) != 0) {
-        const uint64_t base = reinterpret_cast<uint64_t>(addr) - region->addr;
-        const ssize_t wrote = pwrite(region->fd, addr, length, region->offset + static_cast<off_t>(base));
+        const uint64_t base = reinterpret_cast<uint64_t>(addr) - region.addr;
+        const ssize_t wrote = pwrite(region.fd, addr, length, region.offset + static_cast<off_t>(base));
         if (wrote < 0)
             return -1;
     }
@@ -2939,11 +3060,13 @@ extern "C" char* realpath(const char* path, char* resolved_path)
 /// @return Open file descriptor, or `-1`.
 extern "C" int mkstemp(char* template_str)
 {
+    size_t len = 0U;
+    if (!validateTempTemplate(template_str, len)) {
+        errno = EINVAL;
+        return -1;
+    }
     for (int attempt = 0; attempt < 64; ++attempt) {
-        if (!fillTempTemplate(template_str)) {
-            errno = EINVAL;
-            return -1;
-        }
+        fillRandomTempSuffix(template_str, len);
         const int fd = open(template_str, O_RDWR | O_CREAT | O_EXCL, 0600);
         if (fd >= 0)
             return fd;
@@ -2959,11 +3082,13 @@ extern "C" int mkstemp(char* template_str)
 /// @return `template_str` on success, or `NULL`.
 extern "C" char* mkdtemp(char* template_str)
 {
+    size_t len = 0U;
+    if (!validateTempTemplate(template_str, len)) {
+        errno = EINVAL;
+        return nullptr;
+    }
     for (int attempt = 0; attempt < 64; ++attempt) {
-        if (!fillTempTemplate(template_str)) {
-            errno = EINVAL;
-            return nullptr;
-        }
+        fillRandomTempSuffix(template_str, len);
         if (mkdir(template_str, 0700) == 0)
             return template_str;
         if (errno != EEXIST)
@@ -3025,11 +3150,13 @@ extern "C" int posix_close(int fd, int flag)
 /// @return Open file descriptor, or `-1` on failure.
 extern "C" int mkostemp(char* tmpl, int flags)
 {
+    size_t len = 0U;
+    if (!validateTempTemplate(tmpl, len)) {
+        errno = EINVAL;
+        return -1;
+    }
     for (int attempt = 0; attempt < 64; ++attempt) {
-        if (!fillTempTemplate(tmpl)) {
-            errno = EINVAL;
-            return -1;
-        }
+        fillRandomTempSuffix(tmpl, len);
         const int fd = open(tmpl, O_RDWR | O_CREAT | O_EXCL | flags, 0600);
         if (fd >= 0)
             return fd;

@@ -594,3 +594,174 @@ TEST(NetStackTest, UnixDgramSocketPairEnforcesBufferBackpressure)
     stack.release(nullDev, a);
     stack.release(nullDev, b);
 }
+
+TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
+{
+    NetStack stack;
+    MockWireNic nic;
+    MockWireNic peer;
+    peer.mac[5] = 0x02U;
+    nic.peer = &peer;
+    peer.peer = &nic;
+
+    // 1. Privileged socket/port enforcement.
+    EXPECT_EQ(stack.create(kAfInet, kSockRaw, kIpProtoIcmp, false), victorios::abi::kErrPerm);
+    const int32_t unprivTcp = static_cast<int32_t>(stack.create(kAfInet, kSockStream, 0, false));
+    ASSERT_GE(unprivTcp, 0);
+    NetEndpointAddr bound { };
+    EXPECT_EQ(stack.bind(unprivTcp, makeInetAddr(kLoopbackIp, 80U), bound, false),
+        victorios::abi::kErrPermission);
+    EXPECT_EQ(stack.bind(unprivTcp, makeInetAddr(kLoopbackIp, 8080U), bound, false), 0LL);
+    stack.release(nic, unprivTcp);
+
+    // 2. Unsolicited ARP reply is dropped; solicited gateway ARP is pinned against spoofing.
+    auto pushArp = [&](uint16_t op, const uint8_t sMac[6], uint32_t sIp, uint32_t tIp) {
+        ArpPacket pkt {
+            .opcode = op,
+            .senderMac = { sMac[0], sMac[1], sMac[2], sMac[3], sMac[4], sMac[5] },
+            .senderIp = sIp,
+            .targetMac = { },
+            .targetIp = tIp,
+        };
+        uint8_t aBuf[kArpPacketLen] { };
+        (void)encodeArp(pkt, aBuf);
+        uint8_t eBuf[64] { };
+        const size_t eLen = encodeEthernet(nic.mac, sMac, kEthTypeArp, aBuf, eBuf);
+        nic.rxQueue.emplace_back(eBuf, eBuf + eLen);
+    };
+    const uint8_t evilMac[6] = { 0xDEU, 0xADU, 0xBEU, 0xEFU, 0x00U, 0x01U };
+    pushArp(kArpOpReply, evilMac, kDefaultGatewayIp, kDefaultLocalIp);
+    stack.pollRx(nic, 1ULL);
+    EXPECT_FALSE(stack.hasArpEntry(kDefaultGatewayIp));
+
+    ASSERT_TRUE(stack.sendArpRequest(nic, kDefaultGatewayIp));
+    peer.rxQueue.clear();
+    pushArp(kArpOpReply, peer.mac, kDefaultGatewayIp, kDefaultLocalIp);
+    stack.pollRx(nic, 2ULL);
+    EXPECT_TRUE(stack.hasArpEntry(kDefaultGatewayIp));
+
+    // Attempted spoof of pinned gateway MAC via ARP request is ignored.
+    pushArp(kArpOpRequest, evilMac, kDefaultGatewayIp, kDefaultLocalIp);
+    stack.pollRx(nic, 3ULL);
+    ASSERT_FALSE(peer.rxQueue.empty());
+    EthernetView replyEth { };
+    ASSERT_TRUE(parseEthernet(peer.rxQueue.front(), replyEth));
+    peer.rxQueue.clear();
+
+    // 3. Seeded CSPRNG produces distinct TCP ISNs across connections.
+    const uint8_t seedA[32] { 0x01U, 0x02U, 0x03U, 0x04U, 0x55U, 0xAAU, 0x77U, 0x99U };
+    stack.seedEntropy(seedA);
+    const int32_t c1 = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
+    const int32_t c2 = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
+    ASSERT_EQ(stack.connect(nic, c1, makeInetAddr(0x08080808U, 80U), 10ULL),
+        victorios::abi::kErrInProgress);
+    ASSERT_EQ(stack.connect(nic, c2, makeInetAddr(0x08080808U, 80U), 10ULL),
+        victorios::abi::kErrInProgress);
+    ASSERT_EQ(peer.rxQueue.size(), 2U);
+    EthernetView e1 { }, e2 { };
+    Ipv4View i1 { }, i2 { };
+    TcpView t1 { }, t2 { };
+    ASSERT_TRUE(parseEthernet(peer.rxQueue[0], e1));
+    ASSERT_TRUE(parseIpv4(e1.payload, i1));
+    ASSERT_TRUE(parseTcp(i1.srcIp, i1.dstIp, i1.payload, t1));
+    ASSERT_TRUE(parseEthernet(peer.rxQueue[1], e2));
+    ASSERT_TRUE(parseIpv4(e2.payload, i2));
+    ASSERT_TRUE(parseTcp(i2.srcIp, i2.dstIp, i2.payload, t2));
+    EXPECT_NE(t1.seqNum, t2.seqNum);
+    peer.rxQueue.clear();
+
+    // Off-path RST on SynSent with wrong ACK is ignored.
+    auto pushTcp = [&](uint16_t srcPort, uint16_t dstPort, uint32_t seq, uint32_t ack,
+                       uint8_t flags) {
+        uint8_t seg[64] { };
+        const size_t sLen = encodeTcp(0x08080808U, kDefaultLocalIp, srcPort, dstPort, seq, ack,
+            flags, 4096U, { }, seg);
+        uint8_t ip[128] { };
+        const size_t iLen = encodeIpv4(0x08080808U, kDefaultLocalIp, kIpProtoTcp, 1U,
+            victorios::types::Span<const uint8_t>(seg, sLen), ip);
+        uint8_t eth[160] { };
+        const size_t eLen = encodeEthernet(nic.mac, peer.mac, kEthTypeIpv4,
+            victorios::types::Span<const uint8_t>(ip, iLen), eth);
+        nic.rxQueue.emplace_back(eth, eth + eLen);
+    };
+    pushTcp(80U, t1.srcPort, 0U, t1.seqNum + 99U, kTcpFlagRst | kTcpFlagAck);
+    stack.pollRx(nic, 11ULL);
+    int32_t sockErr = 0;
+    ASSERT_EQ(stack.getSockOpt(c1, kSolSocket, kSoError, sockErr), 0LL);
+    EXPECT_EQ(sockErr, 0);
+
+    // Complete handshake on c1, then verify out-of-order RST and FIN are ignored.
+    pushTcp(80U, t1.srcPort, 0x70000000U, t1.seqNum + 1U, kTcpFlagSyn | kTcpFlagAck);
+    stack.pollRx(nic, 12ULL);
+    peer.rxQueue.clear();
+    pushTcp(80U, t1.srcPort, 0x70000000U + 10U, t1.seqNum + 1U, kTcpFlagRst);
+    stack.pollRx(nic, 13ULL);
+    ASSERT_EQ(stack.getSockOpt(c1, kSolSocket, kSoError, sockErr), 0LL);
+    EXPECT_EQ(sockErr, 0);
+    peer.rxQueue.clear();
+    pushTcp(80U, t1.srcPort, 0x70000000U + 10U, t1.seqNum + 1U, kTcpFlagFin | kTcpFlagAck);
+    stack.pollRx(nic, 14ULL);
+    uint8_t rxBuf[8] { };
+    EXPECT_EQ(stack.recvFrom(c1, victorios::types::Span<uint8_t>(rxBuf, sizeof(rxBuf)), nullptr),
+        victorios::abi::kErrAgain);
+    stack.release(nic, c1);
+    stack.release(nic, c2);
+
+    // 4. SYN flood cap (kMaxHalfOpenSynSockets) and expiration timeout.
+    const int32_t srv = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
+    ASSERT_EQ(stack.bind(srv, makeInetAddr(kDefaultLocalIp, 9090U), bound), 0LL);
+    ASSERT_EQ(stack.listen(srv), 0LL);
+    for (uint16_t p = 0U; p < 31U; ++p) {
+        uint8_t seg[64] { };
+        const size_t sLen = encodeTcp(0x08080808U, kDefaultLocalIp,
+            static_cast<uint16_t>(40000U + p), 9090U, 0x1000U + p, 0U, kTcpFlagSyn, 4096U, { },
+            seg);
+        uint8_t ip[128] { };
+        const size_t iLen = encodeIpv4(0x08080808U, kDefaultLocalIp, kIpProtoTcp, p,
+            victorios::types::Span<const uint8_t>(seg, sLen), ip);
+        uint8_t eth[160] { };
+        const size_t eLen = encodeEthernet(nic.mac, peer.mac, kEthTypeIpv4,
+            victorios::types::Span<const uint8_t>(ip, iLen), eth);
+        nic.rxQueue.emplace_back(eth, eth + eLen);
+    }
+    stack.pollRx(nic, 100ULL);
+    // Remaining socket slots stay available for UDP / AF_UNIX.
+    const int32_t spareUdp = static_cast<int32_t>(stack.create(kAfInet, kSockDgram));
+    ASSERT_GE(spareUdp, 0);
+    stack.release(nic, spareUdp);
+    // Advancing past kSynRecvTimeoutTicks expires all half-open sockets.
+    stack.pollRx(nic, 100ULL + kSynRecvTimeoutTicks);
+
+    // 5. createPair rejects non-AF_UNIX and SOCK_RAW; SO_REUSEADDR cannot hijack an active listener.
+    int32_t badA = -1;
+    int32_t badB = -1;
+    EXPECT_EQ(stack.createPair(kAfInet, kSockStream, badA, badB), victorios::abi::kErrAfNoSupport);
+    EXPECT_EQ(stack.createPair(kAfUnix, kSockRaw, badA, badB), victorios::abi::kErrOpNotSupp);
+
+    ASSERT_EQ(stack.setSockOpt(srv, kSolSocket, kSoReuseAddr, 1), 0LL);
+    const int32_t hijack = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
+    ASSERT_GE(hijack, 0);
+    ASSERT_EQ(stack.setSockOpt(hijack, kSolSocket, kSoReuseAddr, 1), 0LL);
+    EXPECT_EQ(stack.bind(hijack, makeInetAddr(kDefaultLocalIp, 9090U), bound),
+        victorios::abi::kErrAddrInUse);
+    stack.release(nic, hijack);
+    stack.release(nic, srv);
+
+    // 6. SO_REUSEADDR allows same-owner non-listening reuse and blocks cross-UID reuse.
+    const int32_t u1a = static_cast<int32_t>(stack.create(kAfInet, kSockDgram, 0, false, 1000U));
+    const int32_t u1b = static_cast<int32_t>(stack.create(kAfInet, kSockDgram, 0, false, 1000U));
+    const int32_t u2 = static_cast<int32_t>(stack.create(kAfInet, kSockDgram, 0, false, 2000U));
+    ASSERT_GE(u1a, 0);
+    ASSERT_GE(u1b, 0);
+    ASSERT_GE(u2, 0);
+    ASSERT_EQ(stack.setSockOpt(u1a, kSolSocket, kSoReuseAddr, 1), 0LL);
+    ASSERT_EQ(stack.setSockOpt(u1b, kSolSocket, kSoReuseAddr, 1), 0LL);
+    ASSERT_EQ(stack.setSockOpt(u2, kSolSocket, kSoReuseAddr, 1), 0LL);
+    ASSERT_EQ(stack.bind(u1a, makeInetAddr(kDefaultLocalIp, 12000U), bound, false, 1000U), 0LL);
+    EXPECT_EQ(stack.bind(u2, makeInetAddr(kDefaultLocalIp, 12000U), bound, false, 2000U),
+        victorios::abi::kErrAddrInUse);
+    EXPECT_EQ(stack.bind(u1b, makeInetAddr(kDefaultLocalIp, 12000U), bound, false, 1000U), 0LL);
+    stack.release(nic, u1a);
+    stack.release(nic, u1b);
+    stack.release(nic, u2);
+}

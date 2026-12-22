@@ -28,6 +28,22 @@ enum class LengthMod : uint8_t {
 /// @brief Internal formatting helpers for `formatPrintf` and `parseScanf`.
 namespace detail {
 
+    /// @brief Saturating maximum signed 32-bit character count returned by `formatPrintf`.
+    inline constexpr int kMaxPrintfCount = 2147483647;
+
+    /// @brief Add `delta` emitted characters to `total` without signed integer overflow.
+    /// @param total Running emitted character counter.
+    /// @param delta Positive character count to add.
+    inline void addEmitted(int& total, int delta = 1) noexcept
+    {
+        if (delta <= 0)
+            return;
+        if (total > kMaxPrintfCount - delta)
+            total = kMaxPrintfCount;
+        else
+            total += delta;
+    }
+
     /// @brief Emit `count` copies of character `ch` using `emit`.
     /// @tparam EmitFn Callable taking `char`.
     /// @param emit Character sink callback.
@@ -39,7 +55,7 @@ namespace detail {
     {
         for (int i = 0; i < count; ++i) {
             emit(ch);
-            ++total;
+            addEmitted(total);
         }
     }
 
@@ -95,8 +111,12 @@ namespace detail {
         }
 
         const int zeroPrec = (precision > dlen) ? (precision - dlen) : 0;
-        const int contentLen = plen + zeroPrec + dlen;
-        const int padLen = (width > contentLen) ? (width - contentLen) : 0;
+        const int64_t contentLen64
+            = static_cast<int64_t>(plen) + static_cast<int64_t>(zeroPrec) + static_cast<int64_t>(dlen);
+        const int64_t padLen64 = (static_cast<int64_t>(width) > contentLen64)
+            ? (static_cast<int64_t>(width) - contentLen64)
+            : 0LL;
+        const int padLen = padLen64 > kMaxPrintfCount ? kMaxPrintfCount : static_cast<int>(padLen64);
         const bool useZeroPad = zeroPad && !leftAlign && precision < 0;
 
         if (!leftAlign && !useZeroPad)
@@ -104,7 +124,7 @@ namespace detail {
 
         for (int i = 0; i < plen; ++i) {
             emit(prefix[i]);
-            ++total;
+            addEmitted(total);
         }
 
         if (useZeroPad)
@@ -113,7 +133,7 @@ namespace detail {
 
         for (int i = dlen - 1; i >= 0; --i) {
             emit(digits[i]);
-            ++total;
+            addEmitted(total);
         }
 
         if (leftAlign)
@@ -149,28 +169,20 @@ namespace detail {
         else if (spaceSign)
             signCh = ' ';
 
-        char body[96] { };
-        int blen = 0;
         const char* hexd = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+        char leadCh = '0';
+        char fracBuf[20] { };
+        int sigFrac = 0;
+        int trailZeros = 0;
+        int printedExp = 0;
 
         if (m == 0ULL) {
-            // Zero: 0x0p+0, with precision zeros when requested.
-            body[blen++] = '0';
-            body[blen++] = upper ? 'X' : 'x';
-            body[blen++] = '0';
-            if (precision > 0 || altForm) {
-                body[blen++] = '.';
-                const int p = (precision < 0) ? 0 : precision;
-                for (int i = 0; i < p; ++i)
-                    body[blen++] = '0';
-            }
-            body[blen++] = upper ? 'P' : 'p';
-            body[blen++] = '+';
-            body[blen++] = '0';
+            if (precision > 0)
+                trailZeros = precision;
         } else {
             const int leadBitsW = 1; // Leading hex digit width (1 bit for both double and x87 long double).
             int keepBits = mantBits; // Bits kept after rounding.
-            if (precision >= 0 && leadBitsW + 4 * precision < mantBits)
+            if (precision >= 0 && precision < mantBits && leadBitsW + 4 * precision < mantBits)
                 keepBits = leadBitsW + 4 * precision;
             const int drop = mantBits - keepBits;
             uint64_t q = m;
@@ -184,58 +196,78 @@ namespace detail {
             const int leadBits = 1;
             const int leadShift = keepBits - leadBits;
             const int availFrac = (keepBits - leadBits + 3) / 4;
-            int fracDigits = (precision >= 0) ? precision : availFrac;
-            body[blen++] = '0';
-            body[blen++] = upper ? 'X' : 'x';
-            body[blen++] = hexd[(q >> leadShift) & 0xFU];
-            if (fracDigits > 0 || altForm) {
-                body[blen++] = '.';
-                for (int i = 1; i <= fracDigits; ++i) {
-                    const int shift = leadShift - 4 * i;
-                    unsigned int nib = 0U;
-                    if (shift >= 0)
-                        nib = static_cast<unsigned int>((q >> shift) & 0xFU);
-                    else if (shift > -4)
-                        nib = static_cast<unsigned int>((q << (-shift)) & 0xFU);
-                    body[blen++] = hexd[nib];
-                }
-                if (precision < 0) {
-                    // Strip trailing zeros; strip a dangling point unless `#`.
-                    while (blen > 0 && body[blen - 1] == '0')
-                        --blen;
-                    if (!altForm && blen > 0 && body[blen - 1] == '.')
-                        --blen;
-                }
+            leadCh = hexd[(q >> leadShift) & 0xFU];
+            const int emitAvail = (precision >= 0 && precision < availFrac) ? precision : availFrac;
+            for (int i = 1; i <= emitAvail && sigFrac < static_cast<int>(sizeof(fracBuf)); ++i) {
+                const int shift = leadShift - 4 * i;
+                unsigned int nib = 0U;
+                if (shift >= 0)
+                    nib = static_cast<unsigned int>((q >> shift) & 0xFU);
+                else if (shift > -4)
+                    nib = static_cast<unsigned int>((q << (-shift)) & 0xFU);
+                fracBuf[sigFrac++] = hexd[nib];
             }
-            body[blen++] = upper ? 'P' : 'p';
-            const int printedExp = e - leadBits + 1; // Value is lead * 2^printedExp.
-            body[blen++] = (printedExp < 0) ? '-' : '+';
-            int ae = (printedExp < 0) ? -printedExp : printedExp;
-            char eb[8] { };
-            int el = 0;
-            if (ae == 0)
-                eb[el++] = '0';
-            while (ae > 0) {
-                eb[el++] = static_cast<char>('0' + (ae % 10));
-                ae /= 10;
+            if (precision < 0) {
+                while (sigFrac > 0 && fracBuf[sigFrac - 1] == '0')
+                    --sigFrac;
+            } else if (precision > sigFrac) {
+                trailZeros = precision - sigFrac;
             }
-            while (el > 0)
-                body[blen++] = eb[--el];
+            printedExp = e - leadBits + 1; // Value is lead * 2^printedExp.
         }
 
-        const int signLen = (signCh != '\0') ? 1 : 0;
-        const int padLen = (width > (signLen + blen)) ? (width - signLen - blen) : 0;
+        char expBuf[16] { };
+        int expLen = 0;
+        const char expSign = (printedExp < 0) ? '-' : '+';
+        uint32_t ae = (printedExp < 0) ? (0U - static_cast<uint32_t>(printedExp))
+                                       : static_cast<uint32_t>(printedExp);
+        if (ae == 0U)
+            expBuf[expLen++] = '0';
+        while (ae > 0U && expLen < static_cast<int>(sizeof(expBuf))) {
+            expBuf[expLen++] = static_cast<char>('0' + (ae % 10U));
+            ae /= 10U;
+        }
+
+        const bool hasDot = (sigFrac > 0 || trailZeros > 0 || altForm);
+        const int64_t signLen = (signCh != '\0') ? 1LL : 0LL;
+        // "0x" + lead + optional '.' + frac + trailZeros + "p" + expSign + expDigits.
+        const int64_t bodyLen = 2LL + 1LL + (hasDot ? 1LL : 0LL) + static_cast<int64_t>(sigFrac)
+            + static_cast<int64_t>(trailZeros) + 2LL + static_cast<int64_t>(expLen);
+        const int64_t padLen64 = (static_cast<int64_t>(width) > (signLen + bodyLen))
+            ? (static_cast<int64_t>(width) - signLen - bodyLen)
+            : 0LL;
+        const int padLen = padLen64 > 0x7FFFFFFFLL ? 0x7FFFFFFF : static_cast<int>(padLen64);
+
         if (!leftAlign && !zeroPad)
             emitPad(emit, ' ', padLen, total);
         if (signCh != '\0') {
             emit(signCh);
-            ++total;
+            addEmitted(total);
         }
         if (!leftAlign && zeroPad)
             emitPad(emit, '0', padLen, total);
-        for (int i = 0; i < blen; ++i) {
-            emit(body[i]);
-            ++total;
+        emit('0');
+        addEmitted(total);
+        emit(upper ? 'X' : 'x');
+        addEmitted(total);
+        emit(leadCh);
+        addEmitted(total);
+        if (hasDot) {
+            emit('.');
+            addEmitted(total);
+            for (int i = 0; i < sigFrac; ++i) {
+                emit(fracBuf[i]);
+                addEmitted(total);
+            }
+            emitPad(emit, '0', trailZeros, total);
+        }
+        emit(upper ? 'P' : 'p');
+        addEmitted(total);
+        emit(expSign);
+        addEmitted(total);
+        while (expLen > 0) {
+            emit(expBuf[--expLen]);
+            addEmitted(total);
         }
         if (leftAlign)
             emitPad(emit, ' ', padLen, total);
@@ -388,13 +420,13 @@ namespace detail {
             emitPad(emit, ' ', padLen, total);
         if (signCh != '\0') {
             emit(signCh);
-            ++total;
+            addEmitted(total);
         }
         if (!leftAlign && zeroPad)
             emitPad(emit, '0', padLen, total);
         for (int i = 0; i < blen; ++i) {
             emit(body[i]);
-            ++total;
+            addEmitted(total);
         }
         if (leftAlign)
             emitPad(emit, ' ', padLen, total);
@@ -476,7 +508,7 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
     while (*fmt != '\0') {
         if (*fmt != '%') {
             emit(*fmt++);
-            ++total;
+            detail::addEmitted(total);
             continue;
         }
         ++fmt;
@@ -508,13 +540,18 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
             width = va_arg(args, int);
             if (width < 0) {
                 leftAlign = true;
-                width = -width;
+                const int64_t negW = -static_cast<int64_t>(width);
+                width = negW > detail::kMaxPrintfCount ? detail::kMaxPrintfCount : static_cast<int>(negW);
             }
         } else {
+            int64_t parsedW = 0LL;
             while (isDigit(static_cast<uint8_t>(*fmt))) {
-                width = width * 10 + (*fmt - '0');
+                parsedW = parsedW * 10LL + static_cast<int64_t>(*fmt - '0');
+                if (parsedW > detail::kMaxPrintfCount)
+                    parsedW = detail::kMaxPrintfCount;
                 ++fmt;
             }
+            width = static_cast<int>(parsedW);
         }
 
         int precision = -1;
@@ -526,11 +563,14 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
                 if (precision < 0)
                     precision = -1;
             } else {
-                precision = 0;
+                int64_t parsedP = 0LL;
                 while (isDigit(static_cast<uint8_t>(*fmt))) {
-                    precision = precision * 10 + (*fmt - '0');
+                    parsedP = parsedP * 10LL + static_cast<int64_t>(*fmt - '0');
+                    if (parsedP > detail::kMaxPrintfCount)
+                        parsedP = detail::kMaxPrintfCount;
                     ++fmt;
                 }
+                precision = static_cast<int>(parsedP);
             }
         }
 
@@ -572,7 +612,7 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
 
         if (spec == '%') {
             emit('%');
-            ++total;
+            detail::addEmitted(total);
             continue;
         }
 
@@ -588,7 +628,7 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
             } else {
                 emit(static_cast<CharT>(static_cast<char>(va_arg(args, int))));
             }
-            ++total;
+            detail::addEmitted(total);
             if (leftAlign)
                 detail::emitPad(emit, ' ', pad, total);
             continue;
@@ -603,12 +643,15 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
                     size_t wlen = 0U;
                     while (ws[wlen] != L'\0' && (precision < 0 || wlen < static_cast<size_t>(precision)))
                         ++wlen;
-                    const int pad = (width > static_cast<int>(wlen)) ? (width - static_cast<int>(wlen)) : 0;
+                    const int clampedWlen = wlen > static_cast<size_t>(detail::kMaxPrintfCount)
+                        ? detail::kMaxPrintfCount
+                        : static_cast<int>(wlen);
+                    const int pad = (width > clampedWlen) ? (width - clampedWlen) : 0;
                     if (!leftAlign)
                         detail::emitPad(emit, ' ', pad, total);
                     for (size_t i = 0U; i < wlen; ++i) {
                         emit(static_cast<CharT>(ws[i]));
-                        ++total;
+                        detail::addEmitted(total);
                     }
                     if (leftAlign)
                         detail::emitPad(emit, ' ', pad, total);
@@ -636,7 +679,7 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
                     detail::emitPad(emit, ' ', pad, total);
                 for (size_t i = 0U; i < wlen; ++i) {
                     emit(static_cast<CharT>(wbuf[i]));
-                    ++total;
+                    detail::addEmitted(total);
                 }
                 if (leftAlign)
                     detail::emitPad(emit, ' ', pad, total);
@@ -647,12 +690,15 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
                     s = "(null)";
                 const size_t slen = (precision >= 0) ? strNlen(s, static_cast<size_t>(precision))
                                                      : strLen(s);
-                const int pad = (width > static_cast<int>(slen)) ? (width - static_cast<int>(slen)) : 0;
+                const int clampedSlen = slen > static_cast<size_t>(detail::kMaxPrintfCount)
+                    ? detail::kMaxPrintfCount
+                    : static_cast<int>(slen);
+                const int pad = (width > clampedSlen) ? (width - clampedSlen) : 0;
                 if (!leftAlign)
                     detail::emitPad(emit, ' ', pad, total);
                 for (size_t i = 0U; i < slen; ++i) {
                     emit(s[i]);
-                    ++total;
+                    detail::addEmitted(total);
                 }
                 if (leftAlign)
                     detail::emitPad(emit, ' ', pad, total);
@@ -717,7 +763,7 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
                     detail::emitPad(emit, ' ', pad, total);
                 for (int i = 0; i < 5; ++i) {
                     emit(nilStr[i]);
-                    ++total;
+                    detail::addEmitted(total);
                 }
                 if (leftAlign)
                     detail::emitPad(emit, ' ', pad, total);
@@ -802,11 +848,11 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
                         detail::emitPad(emit, ' ', pad, total);
                     if (signCh != '\0') {
                         emit(signCh);
-                        ++total;
+                        detail::addEmitted(total);
                     }
                     for (int i = 0; i < 3; ++i) {
                         emit(str[i]);
-                        ++total;
+                        detail::addEmitted(total);
                     }
                     if (leftAlign)
                         detail::emitPad(emit, ' ', pad, total);
@@ -836,7 +882,9 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
         }
 
         if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G') {
-            const double dval = va_arg(args, double);
+            const double dval = (lenMod == LengthMod::LongDouble)
+                ? static_cast<double>(va_arg(args, long double))
+                : va_arg(args, double);
             detail::emitDouble(emit, dval, spec, leftAlign, plusSign, spaceSign, altForm, zeroPad, width,
                 precision, total);
             continue;
@@ -844,7 +892,7 @@ inline int formatPrintfImpl(EmitFn&& emit, const CharT* fmt, va_list ap) noexcep
 
         emit('%');
         emit(spec);
-        total += 2;
+        detail::addEmitted(total, 2);
     }
 
     va_end(args);
@@ -891,14 +939,17 @@ inline int formatWPrintf(EmitFn&& emit, const wchar_t* fmt, va_list ap) noexcept
 /// @tparam GetFn Callable returning next `int` byte or `-1` on end of stream.
 /// @tparam UngetFn Callable accepting one `int` byte to push back.
 /// @tparam AllocFn Callable allocating `size_t` bytes for `%m` outputs.
+/// @tparam FreeFn Callable releasing a pointer previously returned by `alloc`.
 /// @param getc Input byte callback.
 /// @param ungetc Pushback byte callback.
 /// @param alloc Heap allocator callback for `%m`.
+/// @param freeFn Heap deallocator callback for `%m` growth and failure cleanup.
 /// @param fmt Null-terminated `scanf` format string.
 /// @param ap Variadic destination argument list.
 /// @return Assigned item count, or `-1` (`EOF`) on input failure before first assignment.
-template <typename GetFn, typename UngetFn, typename AllocFn>
-inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const char* fmt, va_list ap) noexcept
+template <typename GetFn, typename UngetFn, typename AllocFn, typename FreeFn>
+inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, FreeFn&& freeFn,
+    const char* fmt, va_list ap) noexcept
 {
     if (fmt == nullptr)
         return -1;
@@ -976,8 +1027,14 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
         }
 
         size_t width = 0U;
+        constexpr size_t kMaxScanfWidth = ~static_cast<size_t>(0U) / 10U - 1U;
         while (isDigit(static_cast<uint8_t>(*fmt))) {
-            width = width * 10U + static_cast<size_t>(*fmt - '0');
+            const size_t digit = static_cast<size_t>(*fmt - '0');
+            width = (width <= kMaxScanfWidth) ? (width * 10U + digit) : ~static_cast<size_t>(0U);
+            ++fmt;
+        }
+        if (*fmt == 'm') {
+            allocateBuf = true;
             ++fmt;
         }
 
@@ -1007,6 +1064,9 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
         } else if (*fmt == 'j') {
             ++fmt;
             lenMod = LengthMod::IntMax;
+        } else if (*fmt == 'L') {
+            ++fmt;
+            lenMod = LengthMod::LongDouble;
         }
 
         const char spec = *fmt;
@@ -1066,7 +1126,16 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
 
         if (spec == 'c') {
             const size_t count = (width == 0U) ? 1U : width;
-            char* dst = suppress ? nullptr : va_arg(args, char*);
+            char* dst = (!suppress && !allocateBuf) ? va_arg(args, char*) : nullptr;
+            char** mDst = (!suppress && allocateBuf) ? va_arg(args, char**) : nullptr;
+            char* dynBuf = nullptr;
+            if (mDst != nullptr) {
+                dynBuf = static_cast<char*>(alloc(count));
+                if (dynBuf == nullptr) {
+                    va_end(args);
+                    return assigned > 0 ? assigned : -1;
+                }
+            }
             size_t got = 0U;
             while (got < count) {
                 const int c = nextCh();
@@ -1074,12 +1143,18 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
                     break;
                 if (dst != nullptr)
                     dst[got] = static_cast<char>(c);
+                else if (dynBuf != nullptr)
+                    dynBuf[got] = static_cast<char>(c);
                 ++got;
             }
             if (got < count) {
+                if (dynBuf != nullptr)
+                    freeFn(dynBuf);
                 va_end(args);
                 return assigned > 0 ? assigned : -1;
             }
+            if (mDst != nullptr)
+                *mDst = dynBuf;
             if (!suppress)
                 ++assigned;
             continue;
@@ -1118,9 +1193,14 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
             char** mDst = (!suppress && allocateBuf) ? va_arg(args, char**) : nullptr;
             size_t cap = 32U;
             char* dynBuf = (mDst != nullptr) ? static_cast<char*>(alloc(cap)) : nullptr;
+            if (mDst != nullptr && dynBuf == nullptr) {
+                va_end(args);
+                return assigned > 0 ? assigned : -1;
+            }
             size_t len = 0U;
 
             bool eofHit = false;
+            bool allocFailed = false;
             while (len < maxRead) {
                 const int c = nextCh();
                 if (c < 0) {
@@ -1136,11 +1216,18 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
                     dst[len] = static_cast<char>(c);
                 } else if (mDst != nullptr && dynBuf != nullptr) {
                     if (len + 2U >= cap) {
+                        if (cap > (static_cast<size_t>(-1) / 2U)) {
+                            allocFailed = true;
+                            break;
+                        }
                         const size_t nextCap = cap * 2U;
                         auto* grown = static_cast<char*>(alloc(nextCap));
-                        if (grown == nullptr)
+                        if (grown == nullptr) {
+                            allocFailed = true;
                             break;
+                        }
                         (void)memCpy(grown, dynBuf, len);
+                        freeFn(dynBuf);
                         dynBuf = grown;
                         cap = nextCap;
                     }
@@ -1148,7 +1235,15 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
                 }
                 ++len;
             }
+            if (allocFailed) {
+                if (dynBuf != nullptr)
+                    freeFn(dynBuf);
+                va_end(args);
+                return assigned > 0 ? assigned : -1;
+            }
             if (len == 0U) {
+                if (dynBuf != nullptr)
+                    freeFn(dynBuf);
                 va_end(args);
                 // EOF before any input is an input failure; a first-character
                 // mismatch is a matching failure returning the assigned count.
@@ -1159,8 +1254,7 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
             if (dst != nullptr)
                 dst[len] = '\0';
             if (mDst != nullptr) {
-                if (dynBuf != nullptr)
-                    dynBuf[len] = '\0';
+                dynBuf[len] = '\0';
                 *mDst = dynBuf;
             }
             if (!suppress)
@@ -1183,7 +1277,12 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
             char** mDst = (!suppress && allocateBuf) ? va_arg(args, char**) : nullptr;
             size_t cap = 32U;
             char* dynBuf = (mDst != nullptr) ? static_cast<char*>(alloc(cap)) : nullptr;
+            if (mDst != nullptr && dynBuf == nullptr) {
+                va_end(args);
+                return assigned > 0 ? assigned : -1;
+            }
             size_t len = 0U;
+            bool allocFailed = false;
             while (len < maxRead) {
                 c = nextCh();
                 if (c < 0 || isSpace(c)) {
@@ -1194,11 +1293,18 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
                     dst[len] = static_cast<char>(c);
                 } else if (mDst != nullptr && dynBuf != nullptr) {
                     if (len + 2U >= cap) {
+                        if (cap > (static_cast<size_t>(-1) / 2U)) {
+                            allocFailed = true;
+                            break;
+                        }
                         const size_t nextCap = cap * 2U;
                         auto* grown = static_cast<char*>(alloc(nextCap));
-                        if (grown == nullptr)
+                        if (grown == nullptr) {
+                            allocFailed = true;
                             break;
+                        }
                         (void)memCpy(grown, dynBuf, len);
+                        freeFn(dynBuf);
                         dynBuf = grown;
                         cap = nextCap;
                     }
@@ -1206,15 +1312,18 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
                 }
                 ++len;
             }
-            if (len == 0U) {
+            if (allocFailed || len == 0U) {
+                if (dynBuf != nullptr)
+                    freeFn(dynBuf);
                 va_end(args);
+                if (allocFailed)
+                    return assigned > 0 ? assigned : -1;
                 return assigned;
             }
             if (dst != nullptr)
                 dst[len] = '\0';
             if (mDst != nullptr) {
-                if (dynBuf != nullptr)
-                    dynBuf[len] = '\0';
+                dynBuf[len] = '\0';
                 *mDst = dynBuf;
             }
             if (!suppress)
@@ -1440,7 +1549,9 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
                 return assigned;
             }
             if (!suppress) {
-                if (lenMod == LengthMod::Long)
+                if (lenMod == LengthMod::LongDouble)
+                    *va_arg(args, long double*) = static_cast<long double>(d);
+                else if (lenMod == LengthMod::Long)
                     *va_arg(args, double*) = d;
                 else
                     *va_arg(args, float*) = static_cast<float>(d);
@@ -1455,6 +1566,23 @@ inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const cha
 
     va_end(args);
     return assigned;
+}
+
+/// @brief Convenience overload of `parseScanf` without a `%m` deallocator callback.
+/// @tparam GetFn Callable returning next `int` byte or `-1` on end of stream.
+/// @tparam UngetFn Callable accepting one `int` byte to push back.
+/// @tparam AllocFn Callable allocating `size_t` bytes for `%m` outputs.
+/// @param getc Input byte callback.
+/// @param ungetc Pushback byte callback.
+/// @param alloc Heap allocator callback for `%m` outputs.
+/// @param fmt Null-terminated `scanf` format string.
+/// @param ap Variadic destination argument list.
+/// @return Assigned item count, or `-1` (`EOF`) on input failure before first assignment.
+template <typename GetFn, typename UngetFn, typename AllocFn>
+inline int parseScanf(GetFn&& getc, UngetFn&& ungetc, AllocFn&& alloc, const char* fmt,
+    va_list ap) noexcept
+{
+    return parseScanf(getc, ungetc, alloc, [](void*) noexcept { }, fmt, ap);
 }
 
 } // namespace victorios::libc

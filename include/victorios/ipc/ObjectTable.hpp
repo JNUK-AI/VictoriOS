@@ -105,6 +105,33 @@ public:
     /// @return Active Endpoint count.
     constexpr size_t endpointCount() const noexcept { return m_endpointCount; }
 
+    /// @brief Return a mutable Endpoint pointer by active table index.
+    /// @param index Zero-based index below `endpointCount()`.
+    /// @return Endpoint pointer, or nullptr when `index` is out of range.
+    constexpr Endpoint* endpointAt(size_t index) noexcept
+    {
+        return index < m_endpointCount ? &m_endpoints[index] : nullptr;
+    }
+
+    /// @brief Remove `thread` from every Endpoint wait queue and clear its IPC state.
+    /// @param thread Thread control block being terminated or reaped.
+    /// @return Number of endpoints modified by unlinking `thread`.
+    constexpr size_t unlinkThreadFromAllEndpoints(victorios::sched::ThreadControlBlock* thread) noexcept
+    {
+        if (thread == nullptr)
+            return 0U;
+        size_t unlinked = 0U;
+        for (size_t i = 0U; i < m_endpointCount; ++i) {
+            if (m_endpoints[i].unlinkThread(thread))
+                ++unlinked;
+        }
+        thread->pendingSend = nullptr;
+        thread->pendingIpc = nullptr;
+        thread->waitingForReply = false;
+        thread->replyTargetTid = victorios::sched::kInvalidTid;
+        return unlinked;
+    }
+
     /// @brief Return the count of registered shared MemoryFrame objects.
     /// @return Registered SharedFrame count.
     constexpr size_t frameCount() const noexcept { return m_frameCount; }

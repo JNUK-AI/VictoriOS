@@ -12,7 +12,10 @@ namespace victorios::boot {
 inline constexpr uint64_t kBootInfoMagic = 0x504F5349584F5331ULL;
 
 /// @brief Application Binary Interface (ABI) version of the BootInfo structure.
-inline constexpr uint32_t kBootInfoVersion = 3U;
+inline constexpr uint32_t kBootInfoVersion = 4U;
+
+/// @brief Byte count of bootloader entropy passed to seed the kernel `CSPRNG`.
+inline constexpr size_t kBootEntropyBytes = 32U;
 
 /// @brief Maximum count of normalized physical memory map entries for the kernel.
 inline constexpr uint32_t kMaxMemoryRegions = 256U;
@@ -91,6 +94,8 @@ struct BootInfo {
     uint32_t reserved0 { 0U };
     /// @brief Pointer to the array of preloaded userspace BootModule entries.
     const BootModule* modules { nullptr };
+    /// @brief Boot-time entropy gathered by the UEFI loader to seed the kernel `CSPRNG`.
+    uint8_t bootEntropy[kBootEntropyBytes] { };
 
     /// @brief Validate BootInfo header fields, memory region invariants, and module metadata.
     /// @return True when magic, version, hhdmOffset, regions, and module fields pass validation.
@@ -159,6 +164,6 @@ struct BootInfo {
 
 static_assert(sizeof(MemoryRegion) == 24U, "MemoryRegion ABI size mismatch");
 static_assert(sizeof(BootModule) == 56U, "BootModule ABI size mismatch");
-static_assert(sizeof(BootInfo) == 96U, "BootInfo ABI size mismatch");
+static_assert(sizeof(BootInfo) == 128U, "BootInfo ABI size mismatch");
 
 } // namespace victorios::boot

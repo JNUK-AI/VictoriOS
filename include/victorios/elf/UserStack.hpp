@@ -19,12 +19,14 @@ public:
     /// @param envp Ordered array of environment variable strings.
     /// @param auxv Additional auxiliary vector pairs appended before `kAtNull`.
     /// @param outInitialRsp Output 16-byte-aligned Ring-3 stack pointer pointing to `argc`.
+    /// @param randomBytes Optional 16-byte caller entropy copied into `AT_RANDOM`.
     /// @return True when all strings and pointer tables fit cleanly inside stackBuf.
     static bool build(victorios::types::Span<uint8_t> stackBuf, uint64_t stackTopVirt,
         victorios::types::Span<const victorios::types::StringView> argv,
         victorios::types::Span<const victorios::types::StringView> envp,
         victorios::types::Span<const AuxEntry> auxv,
-        uint64_t& outInitialRsp) noexcept
+        uint64_t& outInitialRsp,
+        victorios::types::Span<const uint8_t> randomBytes = { }) noexcept
     {
         if (stackBuf.empty() || stackTopVirt < stackBuf.size()
             || stackTopVirt > victorios::mm::kUserCanonicalLimit || (stackTopVirt & 0xFULL) != 0ULL)
@@ -61,8 +63,8 @@ public:
             return true;
         };
 
-        // Reserve 16 deterministic seed bytes for AT_RANDOM unless already supplied in auxv.
-        const uint8_t randomSeed[16] {
+        // Copy caller CSPRNG bytes for AT_RANDOM, falling back to fixed bytes in unit tests.
+        uint8_t randomSeed[16] {
             0x50U,
             0x4FU,
             0x53U,
@@ -80,6 +82,10 @@ public:
             0x99U,
             0x66U,
         };
+        if (randomBytes.size() >= sizeof(randomSeed)) {
+            for (size_t i = 0U; i < sizeof(randomSeed); ++i)
+                randomSeed[i] = randomBytes[i];
+        }
         uint64_t randomVirt = 0ULL;
         if (!pushRaw(randomSeed, sizeof(randomSeed), randomVirt))
             return false;

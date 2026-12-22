@@ -1,7 +1,14 @@
+#include "victorios/mm/SharedRegion.hpp"
 #include "victorios/mm/UserSpace.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
+
+extern "C" {
+/// @brief Symbolic unsigned 32-bit integer supplied by the model checker.
+/// @return Nondeterministic 32-bit value.
+uint32_t __VERIFIER_nondet_uint(void);
+}
 
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
@@ -35,6 +42,22 @@ struct MockUserFrameBackend {
         return static_cast<uint64_t>(idx + 1U) * victorios::mm::kPageSize4K;
     }
 
+    /// @brief Retain a synthetic frame (always succeeds for in-range frames).
+    /// @param phys Synthetic physical address.
+    /// @return True when address belongs to this backend.
+    bool retainFrame(uint64_t phys) noexcept
+    {
+        return phys == 0x1000ULL || phys == 0x2000ULL;
+    }
+
+    /// @brief Return reference count for a synthetic frame.
+    /// @param phys Synthetic physical address.
+    /// @return Constant `1` for valid frames or `0` otherwise.
+    uint16_t frameRefCount(uint64_t phys) const noexcept
+    {
+        return (phys == 0x1000ULL || phys == 0x2000ULL) ? 1U : 0U;
+    }
+
     /// @brief Release a synthetic table frame.
     /// @param phys Synthetic physical address.
     /// @return True when address belongs to this backend.
@@ -56,7 +79,7 @@ struct MockUserFrameBackend {
     }
 };
 
-/// @brief Bounded model checking entry point for UserSpace.hpp.
+/// @brief Bounded model checking entry point for UserSpace.hpp and SharedRegion.hpp.
 /// @return Zero when every assertion holds.
 int main()
 {
@@ -81,6 +104,25 @@ int main()
     VICTORIOS_VERIFY_ASSERT(!space.mapUserStack(userPml4, victorios::mm::kUserStackTop, 0U));
     VICTORIOS_VERIFY_ASSERT(!space.mapUserStack(userPml4, 0x1001ULL, 1U));
     VICTORIOS_VERIFY_ASSERT(!space.mapUserStack(userPml4, victorios::mm::kUserCanonicalLimit + 0x1000ULL, 1U));
+
+    // SharedRegionTable enforces monotonic non-reused IDs.
+    victorios::mm::SharedRegionTable<2U, 4U> table;
+    const uint64_t frames[1] { 0x1000ULL };
+    uint64_t id0 = 0ULL;
+    uint64_t id1 = 0ULL;
+    VICTORIOS_VERIFY_ASSERT(table.createFromPages(frames, 1U, id0));
+    VICTORIOS_VERIFY_ASSERT(table.find(id0) != nullptr);
+    VICTORIOS_VERIFY_ASSERT(table.destroy(id0, backend));
+    VICTORIOS_VERIFY_ASSERT(table.find(id0) == nullptr);
+    VICTORIOS_VERIFY_ASSERT(table.createFromPages(frames, 1U, id1));
+    VICTORIOS_VERIFY_ASSERT(id1 != id0);
+
+    // Symbolic W^X rejection on protectRegion for any write+exec or invalid prot bit.
+    const uint32_t symProt = __VERIFIER_nondet_uint();
+    if ((symProt & ~7U) != 0U || ((symProt & 2U) != 0U && (symProt & 4U) != 0U)) {
+        VICTORIOS_VERIFY_ASSERT(
+            !space.protectRegion(userPml4, victorios::mm::kUserMmapBase, victorios::mm::kPageSize4K, symProt));
+    }
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     VICTORIOS_VERIFY_ASSERT(false);

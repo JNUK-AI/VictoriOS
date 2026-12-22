@@ -129,4 +129,6 @@ TEST(WordexpOpsTest, SplitsWordsAndExpandsVariables)
     // Unbalanced brace is a syntax error.
     WordexpResult out4 { };
     EXPECT_EQ(victorios::libc::wordexpExpandVars("a${BAD", out4, cmd), victorios::libc::kWrdeSyntax);
+    EXPECT_EQ(victorios::libc::kWrdeCmdSubst, 4);
+    EXPECT_EQ(victorios::libc::kWrdeSyntax, 5);
 }

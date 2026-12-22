@@ -2,6 +2,11 @@ package VictoriosIpcProtocol {
     doc /* Machine-checked mirror of include/victorios/ipc/ServiceProtocol.hpp wire sizes and opcodes. */
     private import ScalarValues::*;
 
+    part def IpcEndpointLayout {
+        doc /* Exact IpcMessage layout verified against include/victorios/ipc/Endpoint.hpp. */
+        attribute kIpcMessageBytes : Integer = 72;
+    }
+
     part def IpcWireSizes {
         doc /* Exact wire sizes verified against include/victorios/ipc/ServiceProtocol.hpp. */
         attribute kSharedIpcBufferBytes : Integer = 4096;
@@ -64,6 +69,7 @@ package VictoriosIpcProtocol {
         attribute Fchown : Integer = 546; // 0x222
         attribute Utimens : Integer = 547; // 0x223
         attribute Futimens : Integer = 548; // 0x224
+        attribute SetChroot : Integer = 549; // 0x225
         attribute Shutdown : Integer = 767; // 0x2ff
     }
 
@@ -183,6 +189,7 @@ package VictoriosIpcProtocol {
         attribute FileMmap : Integer = 887; // 0x377
         attribute SemInfo : Integer = 888; // 0x378
         attribute SetNoCldWait : Integer = 889; // 0x379
+        attribute SetWallClock : Integer = 890; // 0x37a
         attribute Shutdown : Integer = 1023; // 0x3ff
     }
 

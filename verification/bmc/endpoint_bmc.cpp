@@ -1,5 +1,6 @@
 #include "victorios/ipc/CNode.hpp"
 #include "victorios/ipc/Endpoint.hpp"
+#include "victorios/ipc/ObjectTable.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -78,6 +79,8 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(recvMsg.label == label);
     VICTORIOS_VERIFY_ASSERT(recvMsg.badge == badge);
     VICTORIOS_VERIFY_ASSERT(recvMsg.regs[0] == arg0);
+    VICTORIOS_VERIFY_ASSERT(recvMsg.senderTid == client.tid);
+    VICTORIOS_VERIFY_ASSERT(recvMsg.senderTgid == client.tid);
 
     // Call -> Receive -> Reply rendezvous.
     victorios::ipc::IpcMessage replyBuf { };
@@ -102,6 +105,29 @@ static void verifyEndpoint()
         ep.reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(replyBuf.label == 0x99ULL);
     VICTORIOS_VERIFY_ASSERT(replyBuf.regs[0] == 42ULL);
+    VICTORIOS_VERIFY_ASSERT(replyBuf.senderTid == 0ULL);
+    VICTORIOS_VERIFY_ASSERT(replyBuf.senderTgid == 0ULL);
+    VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == victorios::sched::kInvalidTid);
+
+    // Unlink blocked caller through ObjectTable and ensure reply rejects Exited caller.
+    victorios::ipc::ObjectTable table;
+    uint64_t objId = 0ULL;
+    victorios::ipc::Endpoint* tblEp = table.createEndpoint(objId);
+    VICTORIOS_VERIFY_ASSERT(tblEp != nullptr);
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &client);
+    VICTORIOS_VERIFY_ASSERT(
+        tblEp->call(&client, sendMsg, replyBuf, badge, false, sched) == victorios::ipc::IpcResult::Blocked);
+    VICTORIOS_VERIFY_ASSERT(tblEp->sendWaiterCount() == 1U);
+    VICTORIOS_VERIFY_ASSERT(table.unlinkThreadFromAllEndpoints(&client) == 1U);
+    VICTORIOS_VERIFY_ASSERT(tblEp->sendWaiterCount() == 0U);
+    VICTORIOS_VERIFY_ASSERT(client.pendingSend == nullptr && !client.waitingForReply);
+
+    server.replyTargetTid = client.tid;
+    client.waitingForReply = true;
+    client.pendingIpc = &replyBuf;
+    client.state = victorios::sched::ThreadState::Exited;
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::ipc::Endpoint::reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::NoWaiter);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == victorios::sched::kInvalidTid);
 }
 

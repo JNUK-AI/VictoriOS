@@ -127,7 +127,12 @@ ssize_t mqRecvOnce(MqDesc* d, char* msg_ptr, size_t msg_len, unsigned* msg_prio)
         victorios::ipc::PosixOp::MqRecv, static_cast<uint64_t>(d->serverId),
         static_cast<uint64_t>(msg_len), 0ULL, rep);
     if (rc == 0LL) {
-        const size_t outLen = static_cast<size_t>(rep.regs[1]);
+        const size_t maxLen = msg_len < victorios::ipc::kIpcDataMax
+            ? msg_len
+            : victorios::ipc::kIpcDataMax;
+        const size_t outLen = static_cast<size_t>(rep.regs[1]) < maxLen
+            ? static_cast<size_t>(rep.regs[1])
+            : maxLen;
         auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
         (void)victorios::libc::memCpy(msg_ptr, shared->data, outLen);
         if (msg_prio != nullptr)
@@ -657,11 +662,15 @@ sem_t* sem_open(const char* name, int oflag, ...)
     victorios::ipc::IpcMessage infoRep { };
     const int64_t irc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::SemInfo, rep.regs[1], 0ULL, 0ULL, infoRep);
-    if (irc == 0LL && infoRep.regs[1] != 0ULL) {
-        auto* sharedIpc = victorios::libc::detail::syscallTransport().sharedBuffer();
-        const uint64_t physArr = reinterpret_cast<uint64_t>(sharedIpc->data);
+    if (irc == 0LL && infoRep.regs[1] != 0ULL
+        && infoRep.transferCapSlot != victorios::ipc::kInvalidCapSlot) {
+        constexpr uint64_t kClientSharedMapRecvSlot = 3ULL;
         const int64_t mapped = victorios::libc::detail::syscallTransport().syscall4(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared), 0ULL, physArr, 4096ULL, 3ULL);
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared), 0ULL,
+            kClientSharedMapRecvSlot, 4096ULL, 3ULL);
+        (void)victorios::libc::detail::syscallTransport().syscall3(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
+            kClientSharedMapRecvSlot, 0ULL, 0ULL);
         if (mapped > 0LL)
             g_namedSems[static_cast<size_t>(slot)].sharedMap = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped));
     }

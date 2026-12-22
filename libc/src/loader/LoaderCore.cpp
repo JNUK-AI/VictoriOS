@@ -11,6 +11,7 @@
 #include "victorios/elf/TlsOps.hpp"
 #include "victorios/libc/Runtime.hpp"
 #include "victorios/mm/Layout.hpp"
+#include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <fcntl.h>
@@ -19,6 +20,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+/// @brief Global stack-protector canary initialized from `AT_RANDOM` at startup.
+extern "C" uint64_t __stack_chk_guard;
 
 namespace {
 
@@ -63,6 +67,9 @@ uint64_t g_entryPoint = 0ULL;
 
 /// @brief Non-zero when symbol resolution failed during relocation.
 bool g_resolveFailed = false;
+
+/// @brief Non-zero when auxiliary vector `AT_SECURE` enforces secure library loading.
+bool g_isSecure = false;
 
 /// @brief Align a virtual address down to a 4 KiB page boundary.
 /// @param value Input virtual address.
@@ -156,6 +163,37 @@ bool hasSlash(const char* path) noexcept
     return false;
 }
 
+/// @brief Check whether `path` begins with `prefix`.
+/// @param path Candidate path string.
+/// @param prefix Required prefix string.
+/// @return True when `path` begins with every byte in `prefix`.
+bool startsWith(const char* path, const char* prefix) noexcept
+{
+    size_t i = 0U;
+    for (; prefix[i] != '\0'; ++i) {
+        if (path[i] != prefix[i])
+            return false;
+    }
+    return true;
+}
+
+/// @brief Check whether `path` is an allowed absolute library path under `AT_SECURE`.
+/// @param path Library path containing a slash.
+/// @return True when `path` resides in `/lib/` or `/usr/lib/` without `..` segments.
+bool isTrustedSecureLibraryPath(const char* path) noexcept
+{
+    if (!startsWith(path, "/lib/") && !startsWith(path, "/usr/lib/"))
+        return false;
+    for (size_t i = 0U; path[i] != '\0'; ++i) {
+        if (path[i] == '.' && path[i + 1U] == '.'
+            && (i == 0U || path[i - 1U] == '/')
+            && (path[i + 2U] == '/' || path[i + 2U] == '\0')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// @brief Parse the dynamic section of one loaded object from its loaded memory.
 /// @param bias Object load bias.
 /// @param dynamicVaddr Link-time virtual address of PT_DYNAMIC.
@@ -171,29 +209,87 @@ bool readDynamicInfo(uint64_t bias, uint64_t dynamicVaddr, uint64_t dynamicSize,
     return elf::DynamicSectionParser::parse(span, out) == elf::DynamicError::Ok;
 }
 
-/// @brief Fill one object symbol view from parsed dynamic info using the System V hash section.
+/// @brief Verify `[vaddr, vaddr + len)` lies inside one `PT_LOAD` segment of `info`.
+/// @param info Loaded object metadata providing runtime program headers.
+/// @param vaddr Link-time virtual start address.
+/// @param len Byte length to check.
+/// @param requireWritable True to require `PF_W` on the containing segment.
+/// @return True when one `PT_LOAD` segment covers the entire range without overflow.
+bool isRangeInLoadedSegments(const victorios::libc::loader::LoadedObjectInfo* info,
+    uint64_t vaddr, uint64_t len, bool requireWritable) noexcept
+{
+    if (info == nullptr || info->phdrRuntime == 0ULL || info->phnum == 0U)
+        return false;
+    if (vaddr > UINT64_MAX - len)
+        return false;
+    const uint64_t end = vaddr + len;
+    const auto* phdrs = reinterpret_cast<const elf::Elf64ProgramHeader*>(
+        static_cast<uintptr_t>(info->phdrRuntime));
+    for (uint16_t i = 0U; i < info->phnum; ++i) {
+        const auto& ph = phdrs[i];
+        if (ph.type != elf::kProgramTypeLoad || ph.memsz == 0ULL)
+            continue;
+        if (ph.vaddr > UINT64_MAX - ph.memsz)
+            continue;
+        if (requireWritable && (ph.flags & elf::kSegmentFlagWrite) == 0U)
+            continue;
+        const uint64_t segEnd = ph.vaddr + ph.memsz;
+        if (vaddr >= ph.vaddr && end <= segEnd)
+            return true;
+    }
+    return false;
+}
+
+/// @brief Fill one object symbol view after verifying dynamic table bounds inside `PT_LOAD`.
+/// @param info Loaded object metadata providing runtime program headers.
 /// @param bias Object load bias.
 /// @param dyn Parsed dynamic section of the object.
 /// @param out Output symbol view, empty when hash sections are absent.
-/// @return True when the view was filled or intentionally left empty.
-/// @note Objects without hash sections yield an empty view that symbol lookup skips.
-bool fillSymbolView(uint64_t bias, const elf::DynamicInfo& dyn, elf::ObjectSymbolView& out) noexcept
+/// @return True when every referenced dynamic table lies inside `PT_LOAD`.
+bool fillSymbolView(const victorios::libc::loader::LoadedObjectInfo* info, uint64_t bias,
+    const elf::DynamicInfo& dyn, elf::ObjectSymbolView& out) noexcept
 {
     out = elf::ObjectSymbolView { };
     out.loadBias = bias;
+    if (info == nullptr)
+        return false;
+    if (dyn.initArray != 0ULL && dyn.initArraySize != 0ULL) {
+        if ((dyn.initArraySize % sizeof(void*)) != 0ULL
+            || !isRangeInLoadedSegments(info, dyn.initArray, dyn.initArraySize, false))
+            return false;
+    }
+    if (dyn.finiArray != 0ULL && dyn.finiArraySize != 0ULL) {
+        if ((dyn.finiArraySize % sizeof(void*)) != 0ULL
+            || !isRangeInLoadedSegments(info, dyn.finiArray, dyn.finiArraySize, false))
+            return false;
+    }
+    if (dyn.strTab != 0ULL) {
+        if (dyn.strSize == 0ULL || dyn.strSize > kStrTabSpanMax
+            || !isRangeInLoadedSegments(info, dyn.strTab, dyn.strSize, false))
+            return false;
+    } else if (dyn.neededCount > 0U) {
+        return false;
+    }
     if (dyn.hashTab == 0ULL || dyn.strTab == 0ULL || dyn.symTab == 0ULL)
         return true;
+    if (!isRangeInLoadedSegments(info, dyn.hashTab, 8ULL, false))
+        return false;
     const auto* hashPtr = reinterpret_cast<const uint8_t*>(bias + dyn.hashTab);
     const uint32_t bucketCount = readU32(hashPtr, 0U);
     const uint32_t chainCount = readU32(hashPtr, 4U);
     if (bucketCount == 0U || chainCount == 0U)
         return true;
-    out.hashBytes = victorios::types::Span<const uint8_t>(hashPtr,
-        8U + static_cast<size_t>(bucketCount) * 4U + static_cast<size_t>(chainCount) * 4U);
+    const uint64_t hashTotal = 8ULL + static_cast<uint64_t>(bucketCount) * 4ULL
+        + static_cast<uint64_t>(chainCount) * 4ULL;
+    const uint64_t symTotal = static_cast<uint64_t>(chainCount) * sizeof(elf::Elf64Symbol);
+    if (!isRangeInLoadedSegments(info, dyn.hashTab, hashTotal, false)
+        || !isRangeInLoadedSegments(info, dyn.symTab, symTotal, false))
+        return false;
+    out.hashBytes = victorios::types::Span<const uint8_t>(hashPtr, static_cast<size_t>(hashTotal));
     out.strTab = victorios::types::Span<const uint8_t>(
-        reinterpret_cast<const uint8_t*>(bias + dyn.strTab), kStrTabSpanMax);
-    out.symTab = victorios::types::Span<const uint8_t>(reinterpret_cast<const uint8_t*>(bias + dyn.symTab),
-        static_cast<size_t>(chainCount) * sizeof(elf::Elf64Symbol));
+        reinterpret_cast<const uint8_t*>(bias + dyn.strTab), static_cast<size_t>(dyn.strSize));
+    out.symTab = victorios::types::Span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(bias + dyn.symTab), static_cast<size_t>(symTotal));
     out.loadBias = bias;
     out.gnuHash = false;
     return true;
@@ -250,6 +346,22 @@ const victorios::libc::loader::LoadedObjectInfo* findObjectByTlsModule(uint64_t 
     return nullptr;
 }
 
+/// @brief Verify a string table offset points to a null-terminated string inside `strSize`.
+/// @param strTab Runtime string table base pointer.
+/// @param strSize Byte size of the string table.
+/// @param offset Byte offset of the candidate string.
+/// @return True when a null byte appears at or after `offset` before `strSize`.
+bool isNullTerminatedCString(const uint8_t* strTab, size_t strSize, uint32_t offset) noexcept
+{
+    if (strTab == nullptr || offset >= strSize)
+        return false;
+    for (size_t i = offset; i < strSize; ++i) {
+        if (strTab[i] == 0U)
+            return true;
+    }
+    return false;
+}
+
 /// @brief Relocate one raw Elf64Rela array of a loaded object.
 /// @param base Object load bias used as the relocation base.
 /// @param tabVaddr Link-time virtual address of the relocation array.
@@ -260,12 +372,21 @@ const victorios::libc::loader::LoadedObjectInfo* findObjectByTlsModule(uint64_t 
 bool relocateArray(uint64_t base, uint64_t tabVaddr, uint64_t size, uint32_t ownerTableIndex,
     const elf::LinkMapEntry& entry) noexcept
 {
+    const auto* ownerInfo = findObject(ownerTableIndex);
+    if (ownerInfo == nullptr || !isRangeInLoadedSegments(ownerInfo, tabVaddr, size, false))
+        return false;
+    if (size > mm::kUserCanonicalLimit || base > mm::kUserCanonicalLimit - tabVaddr)
+        return false;
     const auto* relaBytes = reinterpret_cast<const uint8_t*>(base + tabVaddr);
     const victorios::types::Span<const uint8_t> relas(relaBytes, static_cast<size_t>(size));
     if (relas.size() % sizeof(elf::Elf64Rela) != 0U)
         return false;
     const uint64_t strTabRuntime = base + entry.dyn.strTab;
     const uint64_t symTabRuntime = base + entry.dyn.symTab;
+    const size_t strSize = (entry.dyn.strTab != 0ULL && entry.dyn.strSize <= kStrTabSpanMax)
+        ? static_cast<size_t>(entry.dyn.strSize)
+        : 0U;
+    const size_t symCount = g_views[ownerTableIndex].symTab.size() / sizeof(elf::Elf64Symbol);
     const auto* syms = reinterpret_cast<const elf::Elf64Symbol*>(symTabRuntime);
     auto* objectBytes = reinterpret_cast<uint8_t*>(base);
     const victorios::types::Span<uint8_t> objectSpan(objectBytes, mm::kUserCanonicalLimit - base);
@@ -276,17 +397,28 @@ bool relocateArray(uint64_t base, uint64_t tabVaddr, uint64_t size, uint32_t own
         const elf::Elf64Rela rela = elf::readElfStruct<elf::Elf64Rela>(relas, i * sizeof(elf::Elf64Rela));
         const uint32_t type = static_cast<uint32_t>(rela.info & 0xFFFFFFFFU);
         const uint32_t symIndex = static_cast<uint32_t>(rela.info >> 32);
+        if (type != elf::kRelocNone
+            && !isRangeInLoadedSegments(ownerInfo, rela.offset, 8ULL, true)) {
+            return false;
+        }
         const auto target = objectSpan.subspan(static_cast<size_t>(rela.offset), 8U);
 
         if (elf::RelocateOps::isTlsRelocation(type)) {
             uint32_t defIdx = ownerTableIndex;
             uint64_t symTlsOffset = 0ULL;
             if (symIndex != 0U) {
+                if (symCount == 0U || symIndex >= symCount)
+                    return false;
                 const auto& sym = syms[symIndex];
                 if (sym.sectionIndex != 0U && (sym.info >> 4U) == 0U) {
                     defIdx = ownerTableIndex;
                     symTlsOffset = sym.value;
                 } else {
+                    if (!isNullTerminatedCString(
+                            reinterpret_cast<const uint8_t*>(strTabRuntime), strSize,
+                            sym.nameOffset)) {
+                        return false;
+                    }
                     const char* name = reinterpret_cast<const char*>(strTabRuntime + sym.nameOffset);
                     uint64_t addr = 0ULL;
                     if (!resolveSymbolWithOwner(name, addr, defIdx, symTlsOffset)) {
@@ -312,6 +444,12 @@ bool relocateArray(uint64_t base, uint64_t tabVaddr, uint64_t size, uint32_t own
 
         uint64_t symbolValue = 0ULL;
         if (type != elf::kRelocNone && type != elf::kRelocRelative) {
+            if (symCount == 0U || symIndex >= symCount)
+                return false;
+            if (!isNullTerminatedCString(reinterpret_cast<const uint8_t*>(strTabRuntime), strSize,
+                    syms[symIndex].nameOffset)) {
+                return false;
+            }
             const char* name = reinterpret_cast<const char*>(strTabRuntime + syms[symIndex].nameOffset);
             if (elf::LoaderOps::resolveSymbol(g_views, elf::kLinkMapCapacity, victorios::types::StringView(name),
                     symbolValue)
@@ -341,7 +479,10 @@ bool loadNeededFor(uint32_t tableIndex) noexcept
     const auto& entry = g_table.entries[tableIndex];
     const uint64_t base = entry.loadBias;
     const auto* dynEntries = reinterpret_cast<const elf::Elf64DynamicEntry*>(base + info->dynamicVaddr);
-    const char* strTab = reinterpret_cast<const char*>(base + entry.dyn.strTab);
+    const auto* strTabBytes = reinterpret_cast<const uint8_t*>(base + entry.dyn.strTab);
+    const size_t strSize = (entry.dyn.strTab != 0ULL && entry.dyn.strSize <= kStrTabSpanMax)
+        ? static_cast<size_t>(entry.dyn.strSize)
+        : 0U;
     const size_t maxEntries = static_cast<size_t>(info->dynamicSize) / sizeof(elf::Elf64DynamicEntry);
     victorios::types::StringView neededNames[elf::kLinkMapNeededMax] = { };
     size_t neededTotal = 0U;
@@ -352,7 +493,11 @@ bool loadNeededFor(uint32_t tableIndex) noexcept
             break;
         if (dynEntry.tag != elf::kDynNeeded)
             continue;
-        const char* name = strTab + dynEntry.value;
+        if (dynEntry.value > UINT32_MAX
+            || !isNullTerminatedCString(strTabBytes, strSize, static_cast<uint32_t>(dynEntry.value))) {
+            return false;
+        }
+        const char* name = reinterpret_cast<const char*>(strTabBytes + dynEntry.value);
         if (g_table.find(victorios::types::StringView(name)) < 0
             && victorios::libc::loader::loadObject(name, g_scope.contains(tableIndex)) < 0)
             return false;
@@ -425,7 +570,7 @@ bool unloadObject(uint32_t tableIndex) noexcept
 namespace victorios::libc::loader {
 
 /// @brief Initialize loader state and register the main executable object.
-bool initialize(uintptr_t* entryStack) noexcept
+__attribute__((no_stack_protector)) bool initialize(uintptr_t* entryStack) noexcept
 {
     victorios::libc::detail::earlyInit(entryStack);
     const auto& info = victorios::libc::detail::startupInfo();
@@ -434,6 +579,12 @@ bool initialize(uintptr_t* entryStack) noexcept
     uint64_t atPhnum = 0ULL;
     if (!info.findAuxv(elf::kAtPhdr, atPhdr) || !info.findAuxv(elf::kAtEntry, atEntry)
         || !info.findAuxv(elf::kAtPhnum, atPhnum) || atPhnum == 0ULL || atPhnum > 128ULL)
+        return false;
+    uint64_t atSecure = 0ULL;
+    g_isSecure = info.findAuxv(elf::kAtSecure, atSecure) && atSecure != 0ULL;
+    const uint64_t phdrBytes = atPhnum * sizeof(elf::Elf64ProgramHeader);
+    if (atPhdr < elf::kPageSize || atPhdr > mm::kUserCanonicalLimit - phdrBytes
+        || (atPhdr % alignof(elf::Elf64ProgramHeader)) != 0ULL)
         return false;
     g_entryPoint = atEntry;
 
@@ -452,6 +603,8 @@ bool initialize(uintptr_t* entryStack) noexcept
             dynamicSize = ph.memsz;
         }
         if (ph.type == elf::kProgramTypeLoad) {
+            if (ph.vaddr > UINT64_MAX - ph.memsz || ph.vaddr + ph.memsz > UINT64_MAX - 0xFFFULL)
+                return false;
             const uint64_t start = pageDown(ph.vaddr);
             const uint64_t end = pageUp(ph.vaddr + ph.memsz);
             if (start < minVaddr)
@@ -464,6 +617,24 @@ bool initialize(uintptr_t* entryStack) noexcept
         return false;
     const uint64_t mainBias = atPhdr - linkPhdr;
 
+    victorios::libc::loader::LoadedObjectInfo mainInfo { };
+    mainInfo.phdrRuntime = atPhdr;
+    mainInfo.dynamicVaddr = dynamicVaddr;
+    mainInfo.dynamicSize = dynamicSize;
+    mainInfo.phnum = static_cast<uint16_t>(atPhnum);
+    mainInfo.isMain = true;
+    if (!isRangeInLoadedSegments(&mainInfo, linkPhdr, phdrBytes, false)
+        || !isRangeInLoadedSegments(&mainInfo, dynamicVaddr, dynamicSize, false))
+        return false;
+
+    const victorios::types::Span<const elf::Elf64ProgramHeader> mainPhdrs(
+        reinterpret_cast<const elf::Elf64ProgramHeader*>(atPhdr), static_cast<size_t>(atPhnum));
+    if (elf::TlsOps::parseTlsSegmentPhdrs(mainPhdrs, mainInfo.tls) != elf::TlsError::Ok)
+        return false;
+    if (mainInfo.tls.present && mainInfo.tls.filesz > 0ULL
+        && !isRangeInLoadedSegments(&mainInfo, mainInfo.tls.vaddr, mainInfo.tls.filesz, false))
+        return false;
+
     elf::DynamicInfo dyn { };
     if (!readDynamicInfo(mainBias, dynamicVaddr, dynamicSize, dyn))
         return false;
@@ -473,20 +644,13 @@ bool initialize(uintptr_t* entryStack) noexcept
     if (g_table.add(victorios::types::StringView(mainName), mainBias, dyn, elf::TlsOps::kMainModuleId, mainIndex)
         != elf::LinkMapError::Ok)
         return false;
-    g_objects[0] = victorios::libc::loader::LoadedObjectInfo { };
-    (void)fillSymbolView(mainBias, dyn, g_views[mainIndex]);
-    g_scope.add(mainIndex);
-
-    g_objects[0].tableIndex = mainIndex;
-    g_objects[0].phdrRuntime = atPhdr;
-    g_objects[0].dynamicVaddr = dynamicVaddr;
-    g_objects[0].dynamicSize = dynamicSize;
-    g_objects[0].phnum = static_cast<uint16_t>(atPhnum);
-    g_objects[0].isMain = true;
-    const victorios::types::Span<const elf::Elf64ProgramHeader> mainPhdrs(
-        reinterpret_cast<const elf::Elf64ProgramHeader*>(atPhdr), static_cast<size_t>(atPhnum));
-    if (elf::TlsOps::parseTlsSegmentPhdrs(mainPhdrs, g_objects[0].tls) != elf::TlsError::Ok)
+    mainInfo.tableIndex = mainIndex;
+    if (!fillSymbolView(&mainInfo, mainBias, dyn, g_views[mainIndex])) {
+        (void)g_table.remove(mainIndex);
         return false;
+    }
+    g_objects[0] = mainInfo;
+    g_scope.add(mainIndex);
     g_objectCount = 1U;
     return true;
 }
@@ -506,18 +670,24 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
     char fullPath[256] { };
     int fd = -1;
     if (hasSlash(path)) {
-        if (copyString(path, fullPath, sizeof(fullPath)))
+        if (g_isSecure) {
+            if (!isTrustedSecureLibraryPath(path) || !copyString(path, fullPath, sizeof(fullPath)))
+                return -1;
             fd = open(fullPath, O_RDONLY);
-        if (fd < 0) {
-            const char* baseName = path;
-            for (const char* p = path; *p != '\0'; ++p) {
-                if (*p == '/')
-                    baseName = p + 1;
+        } else {
+            if (copyString(path, fullPath, sizeof(fullPath)))
+                fd = open(fullPath, O_RDONLY);
+            if (fd < 0) {
+                const char* baseName = path;
+                for (const char* p = path; *p != '\0'; ++p) {
+                    if (*p == '/')
+                        baseName = p + 1;
+                }
+                if (joinPath("/lib/", baseName, fullPath, sizeof(fullPath)))
+                    fd = open(fullPath, O_RDONLY);
+                if (fd < 0 && joinPath("/x/", baseName, fullPath, sizeof(fullPath)))
+                    fd = open(fullPath, O_RDONLY);
             }
-            if (joinPath("/lib/", baseName, fullPath, sizeof(fullPath)))
-                fd = open(fullPath, O_RDONLY);
-            if (fd < 0 && joinPath("/x/", baseName, fullPath, sizeof(fullPath)))
-                fd = open(fullPath, O_RDONLY);
         }
     } else {
         if (!joinPath("/lib/", path, fullPath, sizeof(fullPath)))
@@ -525,7 +695,7 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
         fd = open(fullPath, O_RDONLY);
         if (fd < 0 && joinPath("/usr/lib/", path, fullPath, sizeof(fullPath)))
             fd = open(fullPath, O_RDONLY);
-        if (fd < 0 && joinPath("/x/", path, fullPath, sizeof(fullPath)))
+        if (fd < 0 && !g_isSecure && joinPath("/x/", path, fullPath, sizeof(fullPath)))
             fd = open(fullPath, O_RDONLY);
     }
     if (fd < 0)
@@ -581,6 +751,10 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
                 free(buffer);
                 return -1;
             }
+            if (ph.vaddr > UINT64_MAX - ph.memsz || ph.vaddr + ph.memsz > UINT64_MAX - 0xFFFULL) {
+                free(buffer);
+                return -1;
+            }
             const uint64_t start = pageDown(ph.vaddr);
             const uint64_t end = pageUp(ph.vaddr + ph.memsz);
             if (start < minVaddr)
@@ -593,7 +767,22 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
             dynamicSize = ph.memsz;
         }
     }
-    if (dynamicVaddr == 0ULL || minVaddr == UINT64_MAX) {
+    if (dynamicVaddr == 0ULL || minVaddr == UINT64_MAX || maxVaddr <= minVaddr
+        || (maxVaddr - minVaddr) > mm::kUserCanonicalLimit
+        || dynamicVaddr > UINT64_MAX - dynamicSize) {
+        free(buffer);
+        return -1;
+    }
+    bool dynCovered = false;
+    for (uint16_t i = 0U; i < header->phnum; ++i) {
+        const auto& ph = phdrs[i];
+        if (ph.type == elf::kProgramTypeLoad && ph.memsz > 0ULL && dynamicVaddr >= ph.vaddr
+            && dynamicVaddr + dynamicSize <= ph.vaddr + ph.memsz) {
+            dynCovered = true;
+            break;
+        }
+    }
+    if (!dynCovered) {
         free(buffer);
         return -1;
     }
@@ -608,7 +797,13 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
         free(buffer);
         return -1;
     }
-    const uint64_t bias = reinterpret_cast<uint64_t>(reservation) - mapBase;
+    const uint64_t reservationAddr = reinterpret_cast<uint64_t>(reservation);
+    if (reservationAddr < mapBase) {
+        (void)munmap(reservation, static_cast<size_t>(mapSpan));
+        free(buffer);
+        return -1;
+    }
+    const uint64_t bias = reservationAddr - mapBase;
     if (munmap(reservation, static_cast<size_t>(mapSpan)) != 0) {
         free(buffer);
         return -1;
@@ -628,6 +823,20 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
         memcpy(reinterpret_cast<void*>(bias + ph.vaddr), buffer + ph.offset, static_cast<size_t>(ph.filesz));
     }
 
+    victorios::libc::loader::LoadedObjectInfo objInfo { };
+    objInfo.phdrRuntime = bias + phInfo.phdrVaddr;
+    objInfo.dynamicVaddr = dynamicVaddr;
+    objInfo.dynamicSize = dynamicSize;
+    objInfo.phnum = header->phnum;
+    objInfo.isMain = false;
+    const victorios::types::Span<const elf::Elf64ProgramHeader> objectPhdrs(phdrs, header->phnum);
+    if (elf::TlsOps::parseTlsSegmentPhdrs(objectPhdrs, objInfo.tls) != elf::TlsError::Ok
+        || (objInfo.tls.present && objInfo.tls.filesz > 0ULL
+            && !isRangeInLoadedSegments(&objInfo, objInfo.tls.vaddr, objInfo.tls.filesz, false))) {
+        free(buffer);
+        return -1;
+    }
+
     elf::DynamicInfo dyn { };
     if (!readDynamicInfo(bias, dynamicVaddr, dynamicSize, dyn)) {
         free(buffer);
@@ -639,22 +848,16 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
         free(buffer);
         return -1;
     }
-    (void)fillSymbolView(bias, dyn, g_views[index]);
-    if (addToGlobalScope)
-        (void)g_scope.add(index);
-
-    g_objects[g_objectCount] = victorios::libc::loader::LoadedObjectInfo { };
-    g_objects[g_objectCount].tableIndex = index;
-    g_objects[g_objectCount].phdrRuntime = bias + phInfo.phdrVaddr;
-    g_objects[g_objectCount].dynamicVaddr = dynamicVaddr;
-    g_objects[g_objectCount].dynamicSize = dynamicSize;
-    g_objects[g_objectCount].phnum = header->phnum;
-    g_objects[g_objectCount].isMain = false;
-    const victorios::types::Span<const elf::Elf64ProgramHeader> objectPhdrs(phdrs, header->phnum);
-    if (elf::TlsOps::parseTlsSegmentPhdrs(objectPhdrs, g_objects[g_objectCount].tls) != elf::TlsError::Ok) {
+    objInfo.tableIndex = index;
+    if (!fillSymbolView(&objInfo, bias, dyn, g_views[index])) {
+        (void)g_table.remove(index);
         free(buffer);
         return -1;
     }
+    if (addToGlobalScope)
+        (void)g_scope.add(index);
+
+    g_objects[g_objectCount] = objInfo;
     if (g_initialTlsDone && g_objects[g_objectCount].tls.present) {
         g_objects[g_objectCount].tlsIsStatic = false;
         g_objects[g_objectCount].tlsGeneration = ++g_tlsGeneration;
@@ -724,6 +927,37 @@ bool protectSegments() noexcept
             if (mprotect(reinterpret_cast<void*>(pageStart), static_cast<size_t>(pageEnd - pageStart), prot) != 0)
                 return false;
         }
+        // Apply read-only protection to PT_GNU_RELRO after relocations finish.
+        for (uint16_t j = 0U; j < info.phnum; ++j) {
+            const auto& ph = phdrs[j];
+            if (ph.type != elf::kProgramTypeGnuRelro || ph.memsz == 0ULL)
+                continue;
+            bool exactLoadMatch = false;
+            for (uint16_t k = 0U; k < info.phnum; ++k) {
+                const auto& lph = phdrs[k];
+                if (lph.type == elf::kProgramTypeLoad && lph.vaddr == ph.vaddr
+                    && lph.memsz == ph.memsz) {
+                    exactLoadMatch = true;
+                    break;
+                }
+            }
+            uint64_t relroVaddrStart = 0ULL;
+            uint64_t relroVaddrEnd = 0ULL;
+            if (!victorios::sys::computeRelroProtectionBounds(
+                    ph.vaddr, ph.memsz, exactLoadMatch, relroVaddrStart, relroVaddrEnd))
+                return false;
+            if (relroVaddrStart >= relroVaddrEnd)
+                continue;
+            const uint64_t relroLen = relroVaddrEnd - relroVaddrStart;
+            if (!isRangeInLoadedSegments(&info, relroVaddrStart, relroLen, false))
+                return false;
+            if (victorios::libc::detail::syscallTransport().syscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
+                    relroVaddrStart + base, relroLen,
+                    static_cast<uint64_t>(PROT_READ) | victorios::sys::kVmProtSealRelro)
+                != 0LL)
+                return false;
+        }
         info.segmentsProtected = true;
     }
     return true;
@@ -778,7 +1012,9 @@ void exportState(LoaderSnapshot& out) noexcept
     out.tlsGeneration = g_tlsGeneration;
     out.staticTlsLayout = g_staticTlsLayout;
     out.entryPoint = g_entryPoint;
+    out.stackGuard = __stack_chk_guard;
     out.resolveFailed = g_resolveFailed;
+    out.isSecure = g_isSecure;
 }
 
 /// @brief Replace the active loader state from a received snapshot.
@@ -798,6 +1034,7 @@ void importState(const LoaderSnapshot& in) noexcept
     g_initialTlsDone = true;
     g_entryPoint = in.entryPoint;
     g_resolveFailed = in.resolveFailed;
+    g_isSecure = in.isSecure;
 }
 
 /// @brief Open one object handle for the `dlfcn` API.
@@ -939,13 +1176,14 @@ bool setupInitialTls() noexcept
     const auto& oldTcb = victorios::libc::detail::mainTcb();
     newTcb->tid = oldTcb.tid;
     newTcb->tidReady = oldTcb.tidReady;
+    newTcb->stackGuard = oldTcb.stackGuard;
     (void)victorios::libc::detail::ipcClient().setFsBase(newTcb);
     g_initialTlsDone = true;
     return true;
 }
 
 /// @brief Process entry invoked by the loader `_start` assembly stub.
-extern "C" void loaderStart(uintptr_t* entryStack) noexcept
+extern "C" __attribute__((no_stack_protector)) void loaderStart(uintptr_t* entryStack) noexcept
 {
     if (!victorios::libc::loader::initialize(entryStack))
         loaderFail();

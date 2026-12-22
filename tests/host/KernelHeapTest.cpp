@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -56,6 +57,7 @@ TEST(KernelHeapTest, AllocatesSplitsCoalescesAndExpandsPages)
     void* b = heap.allocate(64U);
     ASSERT_NE(a, nullptr);
     ASSERT_NE(b, nullptr);
+    std::memset(a, 0xA5, 24U);
     EXPECT_EQ(reinterpret_cast<uintptr_t>(a) % kHeapAlignment, 0U);
     EXPECT_EQ(reinterpret_cast<uintptr_t>(b) % kHeapAlignment, 0U);
     EXPECT_GE(heap.usedBytes(), 96U);
@@ -66,6 +68,9 @@ TEST(KernelHeapTest, AllocatesSplitsCoalescesAndExpandsPages)
     EXPECT_GE(heap.mappedPages(), 2U);
 
     EXPECT_TRUE(heap.deallocate(a));
+    const auto* scrubbed = static_cast<const uint8_t*>(a);
+    for (size_t i = 0U; i < 24U; ++i)
+        EXPECT_EQ(scrubbed[i], 0U);
     EXPECT_FALSE(heap.deallocate(a));
     EXPECT_TRUE(heap.deallocate(b));
     EXPECT_TRUE(heap.deallocate(large));

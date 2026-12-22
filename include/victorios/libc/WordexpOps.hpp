@@ -21,10 +21,10 @@ inline constexpr size_t kMaxWordexpWord = 256U;
 
 /// @brief `WRDE_*` error codes.
 inline constexpr int kWrdeNoSpace = 1;
-/// @brief Command substitution was found and `WRDE_NOCMD` is set.
-inline constexpr int kWrdeCmdSubst = 2;
-/// @brief Syntax error in the input.
-inline constexpr int kWrdeSyntax = 3;
+/// @brief Command substitution was found and `WRDE_NOCMD` is set (`WRDE_CMDSUB`).
+inline constexpr int kWrdeCmdSubst = 4;
+/// @brief Syntax error in the input (`WRDE_SYNTAX`).
+inline constexpr int kWrdeSyntax = 5;
 
 /// @brief Expansion result container mirroring `wordexp_t`.
 struct WordexpResult {

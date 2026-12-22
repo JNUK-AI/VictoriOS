@@ -1,6 +1,7 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/sys/Credentials.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -259,6 +260,12 @@ struct PtySlot {
     uint32_t masterRefs { 0U };
     /// @brief Open FD reference count for the slave side.
     uint32_t slaveRefs { 0U };
+    /// @brief Owner effective user identifier recorded when master opened.
+    uint32_t uid { 0U };
+    /// @brief Owner effective group identifier recorded when master opened.
+    uint32_t gid { 0U };
+    /// @brief Unix permission mode bits for `/dev/pts/N` (`0620`).
+    uint32_t mode { 0620U };
     /// @brief Controlling session Process Identifier (`PID`), or zero when unattached.
     int32_t sessionId { 0 };
     /// @brief Foreground process group PID receiving `ISIG` and `SIGWINCH` signals.
@@ -285,6 +292,9 @@ struct PtySlot {
         eofPending = false;
         masterRefs = 0U;
         slaveRefs = 0U;
+        uid = 0U;
+        gid = 0U;
+        mode = 0620U;
         sessionId = 0;
         fgPgid = 0;
         termios = PtyTermios::defaults();
@@ -303,8 +313,11 @@ public:
 
     /// @brief Allocate the lowest unused PTY pair as a locked master slot.
     /// @param outId Output zero-based PTY minor index on success.
+    /// @param ownerUid Owner effective user identifier for the slave device.
+    /// @param ownerGid Owner effective group identifier for the slave device.
     /// @return Zero on success, or `kErrNoMem` when all `kMaxPtys` slots are busy.
-    constexpr int64_t openMaster(int32_t& outId) noexcept
+    constexpr int64_t openMaster(int32_t& outId, uint32_t ownerUid = 0U,
+        uint32_t ownerGid = 0U) noexcept
     {
         for (size_t i = 0U; i < kMaxPtys; ++i) {
             if (!m_slots[i].active) {
@@ -312,6 +325,9 @@ public:
                 m_slots[i].active = true;
                 m_slots[i].locked = true;
                 m_slots[i].masterRefs = 1U;
+                m_slots[i].uid = ownerUid;
+                m_slots[i].gid = ownerGid;
+                m_slots[i].mode = 0620U;
                 outId = static_cast<int32_t>(i);
                 return 0LL;
             }
@@ -331,19 +347,43 @@ public:
         return 0LL;
     }
 
-    /// @brief Open the slave side `/dev/pts/N` when active and unlocked.
+    /// @brief Open the slave side `/dev/pts/N` when active, unlocked, and permitted.
     /// @param id PTY slot index.
-    /// @return Zero on success, `kErrNoEnt` when inactive, or `kErrIo` while locked.
-    constexpr int64_t openSlave(int32_t id) noexcept
+    /// @param creds Optional caller credentials for `DAC` validation.
+    /// @param accessMask Requested `kAccessRead` / `kAccessWrite` bits.
+    /// @return Zero on success, `kErrNoEnt`, `kErrIo`, or `kErrPermission`.
+    constexpr int64_t openSlave(int32_t id, const ProcessCredentials* creds = nullptr,
+        uint32_t accessMask = 0U) noexcept
     {
         PtySlot* s = getSlot(id);
         if (s == nullptr)
             return victorios::abi::kErrNoEnt;
         if (s->locked)
             return victorios::abi::kErrIo;
+        if (creds != nullptr && accessMask != 0U
+            && !checkFileAccess(*creds, s->mode, s->uid, s->gid, accessMask))
+            return victorios::abi::kErrPermission;
         ++s->slaveRefs;
         s->slaveEverOpened = true;
         return 0LL;
+    }
+
+    /// @brief Query ownership and permission mode bits for an active PTY slave.
+    /// @param id PTY slot index.
+    /// @param outUid Output owner user identifier.
+    /// @param outGid Output owner group identifier.
+    /// @param outMode Output Unix permission mode bits.
+    /// @return True when `id` names an active slot.
+    constexpr bool statSlot(int32_t id, uint32_t& outUid, uint32_t& outGid,
+        uint32_t& outMode) const noexcept
+    {
+        const PtySlot* s = getConstSlot(id);
+        if (s == nullptr)
+            return false;
+        outUid = s->uid;
+        outGid = s->gid;
+        outMode = s->mode;
+        return true;
     }
 
     /// @brief Increment master or slave reference count on `dup` or `fork`.
@@ -403,6 +443,38 @@ public:
         return s == nullptr || s->locked;
     }
 
+    /// @brief Return controlling session PID attached to this PTY.
+    /// @param id PTY slot index.
+    /// @return Positive session PID, or zero when unattached.
+    constexpr int32_t sessionId(int32_t id) const noexcept
+    {
+        const PtySlot* s = getConstSlot(id);
+        return s != nullptr ? s->sessionId : 0;
+    }
+
+    /// @brief Update owner `uid` and `gid` on an active PTY slave device.
+    /// @param id PTY slot index.
+    /// @param uid New owner user identifier, or `kNoId` to preserve current owner.
+    /// @param gid New owner group identifier, or `kNoId` to preserve current group.
+    /// @param creds Caller credentials used for ownership authorization.
+    /// @return Zero on success, `kErrNoEnt` when inactive, or `kErrPerm` when denied.
+    constexpr int64_t chownSlot(int32_t id, uint32_t uid, uint32_t gid,
+        const ProcessCredentials& creds) noexcept
+    {
+        PtySlot* s = getSlot(id);
+        if (s == nullptr)
+            return victorios::abi::kErrNoEnt;
+        if (uid != kNoId && !creds.isRoot() && !(uid == s->uid && creds.euid == s->uid))
+            return victorios::abi::kErrPerm;
+        if (gid != kNoId && !creds.isRoot() && (creds.euid != s->uid || !creds.inGroup(gid)))
+            return victorios::abi::kErrPerm;
+        if (uid != kNoId)
+            s->uid = uid;
+        if (gid != kNoId)
+            s->gid = gid;
+        return 0LL;
+    }
+
     /// @brief Return foreground process group PID attached to this PTY.
     /// @param id PTY slot index.
     /// @return Positive foreground PID, or zero when unassigned.
@@ -415,13 +487,13 @@ public:
     /// @brief Update foreground process group PID (`TIOCSPGRP`).
     /// @param id PTY slot index.
     /// @param pgid New positive process group PID.
-    /// @return Zero on success, or negative errno on invalid ID or negative `pgid`.
+    /// @return Zero on success, or negative errno on invalid ID or non-positive `pgid`.
     constexpr int64_t setFgPgid(int32_t id, int32_t pgid) noexcept
     {
         PtySlot* s = getSlot(id);
         if (s == nullptr)
             return victorios::abi::kErrBadCap;
-        if (pgid < 0)
+        if (pgid <= 0)
             return victorios::abi::kErrInvalidArg;
         s->fgPgid = pgid;
         return 0LL;

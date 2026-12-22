@@ -75,6 +75,9 @@ static void verifyStarAndLayout()
     VICTORIOS_VERIFY_ASSERT(sizeof(victorios::abi::SyscallFrame) == 128U);
     VICTORIOS_VERIFY_ASSERT(offsetof(victorios::abi::PerCpuData, kernelRsp) == 0U);
     VICTORIOS_VERIFY_ASSERT(offsetof(victorios::abi::PerCpuData, userRspScratch) == 8U);
+    VICTORIOS_VERIFY_ASSERT(victorios::abi::kFmaskValue == 0x0000000000047700ULL);
+    VICTORIOS_VERIFY_ASSERT((victorios::abi::kUserRflagsMask & 0x47100ULL) == 0ULL);
+    VICTORIOS_VERIFY_ASSERT(victorios::abi::kUserRflagsForced == 0x0000000000000202ULL);
 }
 
 /// @brief Bounded model checking entry point for Syscall.hpp.

@@ -27,6 +27,21 @@ char** environ = nullptr;
 /// @brief Shared object handle symbol referenced by compiler-generated `__cxa_atexit` calls.
 __attribute__((weak)) void* __dso_handle = nullptr;
 
+/// @brief Global stack-protector canary initialized from `AT_RANDOM` at startup.
+uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
+
+/// @brief Stop the process when stack-protector canary verification fails.
+[[noreturn]] void __stack_chk_fail(void)
+{
+    static const char kMsg[] = "[VICTORIOS] stack smashing detected\n";
+    auto& transport = victorios::libc::detail::syscallTransport();
+    (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WriteDebug),
+        reinterpret_cast<uint64_t>(kMsg), sizeof(kMsg) - 1U, 0ULL);
+    _exit(134);
+    for (;;) {
+    }
+}
+
 } // extern "C"
 
 namespace victorios::libc::detail {
@@ -100,6 +115,9 @@ void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t lo
 ThreadControlBlock* allocateTlsTcbBlock(const victorios::elf::TlsSegmentInfo* mods, const uint64_t* offsets,
     const uint64_t* loadBiases, size_t count, uint64_t totalSize, uint64_t maxAlign) noexcept
 {
+    constexpr size_t kPageMask = 4095U;
+    if (totalSize > static_cast<uint64_t>(SIZE_MAX - sizeof(ThreadControlBlock) - kPageMask))
+        return nullptr;
     const uint64_t safeAlign = maxAlign >= 16ULL ? maxAlign : 16ULL;
     const size_t totalBytes = static_cast<size_t>(totalSize) + sizeof(ThreadControlBlock);
     uint8_t* base = nullptr;

@@ -80,6 +80,24 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceSecDisp001 {
+        doc /* Traces requirement VICTORIOS-SEC-DISP-001 to DispatchGuards, BMC proof, and host test. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SEC-DISP-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/DispatchGuards.hpp, include/victorios/sys/InitSupervision.hpp";
+            smtProof = "";
+            bmcProof = "verification/bmc/dispatch_guards_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/PosixCoreTest.cpp";
+        }
+        objective {
+            verify requirement req : VerifiedDispatchGuards;
+        }
+    }
+
     verification def TraceMm001 {
         doc /* Traces requirement VICTORIOS-MM-001 to component, formal proofs, and runtime test. */
         @VerificationTrace {
@@ -105,7 +123,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/mm/UserSpace.hpp";
+            component = "include/victorios/mm/UserSpace.hpp, include/victorios/mm/SharedRegion.hpp";
             smtProof = "verification/smt/userspace_proof.py";
             bmcProof = "verification/bmc/userspace_bmc.cpp";
             tlaModel = "";
@@ -465,7 +483,7 @@ package VictoriosTraceability {
             subsystem = "POSIX.1-2024";
             status = "verified";
             targetPhase = "Phase 4";
-            component = "include/victorios/libc/StdlibOps.hpp";
+            component = "include/victorios/libc/StdlibOps.hpp, include/victorios/libc/Allocator.hpp, libc/src/stdlib/Malloc.cpp";
             smtProof = "";
             bmcProof = "verification/bmc/stdlib_ops_bmc.cpp";
             tlaModel = "";
@@ -483,7 +501,7 @@ package VictoriosTraceability {
             subsystem = "POSIX.1-2024";
             status = "verified";
             targetPhase = "Phase 4";
-            component = "include/victorios/libc/StringOps.hpp, include/victorios/libc/IconvOps.hpp, include/victorios/libc/LocaleOps.hpp, include/victorios/libc/PatternOps.hpp, include/victorios/libc/SearchOps.hpp, include/victorios/libc/SyslogOps.hpp, include/victorios/libc/TimeAndPath.hpp, include/victorios/libc/WordexpOps.hpp, libc/src/locale/Iconv.cpp, libc/src/locale/Locale.cpp, libc/src/posix/Search.cpp, libc/src/posix/Syslog.cpp, libc/src/posix/Wordexp.cpp, libc/src/string/String.cpp";
+            component = "include/victorios/libc/StringOps.hpp, include/victorios/libc/IconvOps.hpp, include/victorios/libc/LocaleOps.hpp, include/victorios/libc/PatternOps.hpp, include/victorios/libc/SearchOps.hpp, include/victorios/libc/SyslogOps.hpp, include/victorios/libc/TimeAndPath.hpp, include/victorios/libc/WordexpOps.hpp, include/victorios/libc/PrintfScanf.hpp, include/victorios/libc/StdioCore.hpp, libc/src/locale/Iconv.cpp, libc/src/locale/Locale.cpp, libc/src/posix/Search.cpp, libc/src/posix/Syslog.cpp, libc/src/posix/Wordexp.cpp, libc/src/stdio/Stdio.cpp, libc/src/string/String.cpp";
             smtProof = "";
             bmcProof = "verification/bmc/string_ops_bmc.cpp";
             tlaModel = "";
@@ -555,7 +573,7 @@ package VictoriosTraceability {
             subsystem = "POSIX.1-2024";
             status = "verified";
             targetPhase = "Phase 4";
-            component = "include/victorios/libc/SyncOps.hpp, libc/src/thread/Aio.cpp, libc/src/thread/Pthread.cpp";
+            component = "include/victorios/libc/SyncOps.hpp, include/victorios/libc/Runtime.hpp, libc/src/thread/Aio.cpp, libc/src/thread/Pthread.cpp";
             smtProof = "";
             bmcProof = "verification/bmc/sync_clockwait_bmc.cpp";
             tlaModel = "";
@@ -609,7 +627,7 @@ package VictoriosTraceability {
             subsystem = "POSIX.1-2024";
             status = "verified";
             targetPhase = "Phase 5";
-            component = "tools/verify_posix_compliance.py";
+            component = "tools/verify_posix_compliance.py, include/victorios/libc/PatternOps.hpp, include/victorios/libc/WordexpOps.hpp, libc/include/wordexp.h, libc/src/posix/Wordexp.cpp";
             smtProof = "";
             bmcProof = "verification/bmc/shell_wordexp_bmc.cpp";
             tlaModel = "";

@@ -42,6 +42,19 @@ inline constexpr size_t kMaxRegexNodes = 256U;
 inline constexpr size_t kMaxRegexClasses = 32U;
 /// @brief Maximum capture groups tracked by `RegexProgram`.
 inline constexpr size_t kMaxRegexGroups = 16U;
+/// @brief Maximum nested parenthesized group depth accepted by `RegexParser`.
+inline constexpr size_t kMaxRegexDepth = 32U;
+/// @brief Maximum repeat bound accepted in `{m,n}` intervals (`RE_DUP_MAX`).
+inline constexpr int16_t kRegDupMax = 255;
+
+/// @brief Check whether `RegexParser` can enter another parenthesized group safely.
+/// @param depth Current nested group depth.
+/// @param subCount Current total group count in `RegexProgram`.
+/// @return True when `depth < kMaxRegexDepth` and `subCount < kMaxRegexNodes`.
+inline constexpr bool canEnterRegexGroup(size_t depth, size_t subCount) noexcept
+{
+    return depth < kMaxRegexDepth && subCount < kMaxRegexNodes;
+}
 
 /// @brief Internal pattern-matching helper functions.
 namespace detail {
@@ -232,9 +245,9 @@ namespace detail {
         return -1;
     }
 
-    /// @brief Recursive `fnmatch` helper tracking start-of-string and slash boundaries.
-    /// @param pat Remaining pattern string.
-    /// @param str Remaining target string.
+    /// @brief Iterative `fnmatch` helper using two-pointer backtracking with `O(1)` stack.
+    /// @param pat Pattern string.
+    /// @param str Target string.
     /// @param flags `FNM_*` option bitmask.
     /// @param atSegmentStart True at string start or right after `'/'`.
     /// @return Zero on match, or `1` on mismatch.
@@ -245,77 +258,87 @@ namespace detail {
         const bool period = (flags & kFnmPeriod) != 0;
         const bool icase = (flags & kFnmCaseFold) != 0;
 
-        while (*pat != '\0') {
-            const char p = *pat;
-            if (p == '*') {
-                while (*pat == '*')
-                    ++pat;
-                if (period && atSegmentStart && *str == '.')
+        const char* p = pat;
+        const char* s = str;
+        const char* starPat = nullptr;
+        const char* starStr = nullptr;
+
+        while (*s != '\0') {
+            const bool segStart = (s == str) ? atSegmentStart : (pathname && s[-1] == '/');
+            if (*p == '*') {
+                while (*p == '*')
+                    ++p;
+                if (period && segStart && *s == '.')
                     return 1;
-                if (*pat == '\0') {
+                if (*p == '\0') {
                     if (pathname) {
-                        for (const char* s = str; *s != '\0'; ++s) {
-                            if (*s == '/')
+                        for (const char* t = s; *t != '\0'; ++t) {
+                            if (*t == '/')
                                 return 1;
                         }
                     }
                     return 0;
                 }
-                const char* s = str;
-                for (;;) {
-                    if (fnMatchImpl(pat, s, flags, false) == 0)
-                        return 0;
-                    if (*s == '\0' || (pathname && *s == '/'))
-                        return 1;
-                    ++s;
-                }
-            }
-            if (p == '?') {
-                if (*str == '\0' || (pathname && *str == '/'))
-                    return 1;
-                if (period && atSegmentStart && *str == '.')
-                    return 1;
-                ++pat;
-                ++str;
-                atSegmentStart = false;
+                starPat = p;
+                starStr = s;
                 continue;
             }
-            if (p == '[') {
-                if (*str == '\0' || (pathname && *str == '/'))
-                    return 1;
-                if (period && atSegmentStart && *str == '.')
-                    return 1;
-                const char* afterBracket = nullptr;
-                const int bRc = matchBracket(
-                    pat + 1, static_cast<unsigned char>(*str), icase, noEscape, afterBracket);
-                if (bRc < 0) {
-                    if (!charsEqual(*str, '[', icase))
-                        return 1;
-                    ++pat;
-                    ++str;
-                    atSegmentStart = false;
-                    continue;
+
+            bool matched = false;
+            const char* nextP = p;
+            if (*p == '?') {
+                if ((!pathname || *s != '/') && !(period && segStart && *s == '.')) {
+                    matched = true;
+                    nextP = p + 1;
                 }
-                if (bRc == 0)
-                    return 1;
-                pat = afterBracket;
-                ++str;
-                atSegmentStart = false;
+            } else if (*p == '[') {
+                if ((!pathname || *s != '/') && !(period && segStart && *s == '.')) {
+                    const char* afterBracket = nullptr;
+                    const int bRc = matchBracket(
+                        p + 1, static_cast<unsigned char>(*s), icase, noEscape, afterBracket);
+                    if (bRc < 0) {
+                        if (charsEqual(*s, '[', icase)) {
+                            matched = true;
+                            nextP = p + 1;
+                        }
+                    } else if (bRc > 0) {
+                        matched = true;
+                        nextP = afterBracket;
+                    }
+                }
+            } else if (*p != '\0') {
+                char expected = *p;
+                if (!noEscape && expected == '\\' && p[1] != '\0') {
+                    expected = p[1];
+                    nextP = p + 2;
+                } else {
+                    nextP = p + 1;
+                }
+                matched = charsEqual(*s, expected, icase);
+            }
+
+            if (matched) {
+                if (pathname && *s == '/') {
+                    starPat = nullptr;
+                    starStr = nullptr;
+                }
+                p = nextP;
+                ++s;
                 continue;
             }
-            char expected = p;
-            if (!noEscape && expected == '\\' && pat[1] != '\0') {
-                expected = pat[1];
-                pat += 2;
-            } else {
-                ++pat;
+
+            if (starPat != nullptr && (!pathname || *starStr != '/')) {
+                p = starPat;
+                ++starStr;
+                s = starStr;
+                continue;
             }
-            if (!charsEqual(*str, expected, icase))
-                return 1;
-            atSegmentStart = pathname && (*str == '/');
-            ++str;
+            return 1;
         }
-        return (*str == '\0') ? 0 : 1;
+
+        while (*p == '*')
+            ++p;
+        return (*p == '\0') ? 0 : 1;
     }
 
 } // namespace detail
@@ -691,6 +714,8 @@ namespace detail {
         int utf8Skip { 0 };
         /// @brief Set on syntax or capacity error.
         bool error { false };
+        /// @brief Current parenthesized group nesting depth.
+        size_t depth { 0U };
 
         /// @brief Allocate a new node index in `prog`.
         /// @param op Node opcode.
@@ -773,6 +798,10 @@ namespace detail {
                 return false;
             while (*p >= '0' && *p <= '9') {
                 m = m * 10 + (*p - '0');
+                if (m > kRegDupMax) {
+                    error = true;
+                    return false;
+                }
                 ++p;
             }
             int32_t n = m;
@@ -784,6 +813,10 @@ namespace detail {
                     n = 0;
                     while (*p >= '0' && *p <= '9') {
                         n = n * 10 + (*p - '0');
+                        if (n > kRegDupMax) {
+                            error = true;
+                            return false;
+                        }
                         ++p;
                     }
                 } else {
@@ -798,6 +831,10 @@ namespace detail {
                 if (*p != '}')
                     return false;
                 ++p;
+            }
+            if (n >= 0 && m > n) {
+                error = true;
+                return false;
             }
             minOut = static_cast<int16_t>(m);
             maxOut = static_cast<int16_t>(n);
@@ -822,9 +859,15 @@ namespace detail {
                 ++p;
                 node = parseBracket();
             } else if ((ere && *p == '(') || (!ere && p[0] == '\\' && p[1] == '(')) {
+                if (!canEnterRegexGroup(depth, prog.subCount)) {
+                    error = true;
+                    return -1;
+                }
                 p += ere ? 1 : 2;
                 const size_t gid = ++prog.subCount;
+                ++depth;
                 const int16_t inner = parseAlt();
+                --depth;
                 if ((ere && *p != ')') || (!ere && !(p[0] == '\\' && p[1] == ')'))) {
                     error = true;
                     return -1;
@@ -906,6 +949,8 @@ namespace detail {
                     int16_t minC = 0;
                     int16_t maxC = 0;
                     if (!parseInterval(!ere, minC, maxC)) {
+                        if (error)
+                            return -1;
                         p = saved;
                         break;
                     }
@@ -969,162 +1014,524 @@ namespace detail {
         }
     };
 
-    /// @brief Backtracking regex matcher context.
-    struct RegexMatcher {
-        /// @brief Compiled program reference.
-        const RegexProgram& prog;
-        /// @brief Input string start.
-        const char* text { nullptr };
-        /// @brief Input string length.
-        size_t len { 0U };
-        /// @brief Execution flags (`kRegNot*`).
-        int eflags { 0 };
-        /// @brief Active capture offsets.
-        RegexMatch caps[kMaxRegexGroups] { };
+    /// @brief Maximum instructions in a compiled iterative `NFA` program.
+    inline constexpr size_t kMaxNfaInsts = 512U;
+    /// @brief Maximum 64-bit words required for a `kMaxNfaInsts` bitset.
+    inline constexpr size_t kNfaBitWords = (kMaxNfaInsts + 63U) / 64U;
+    /// @brief Maximum active threads retained by the bounded iterative Pike `VM`.
+    inline constexpr size_t kMaxPikeThreads = 16U;
 
-        /// @brief Match AST node `idx` starting at `pos` and invoke continuation `cont`.
-        /// @param idx AST node index.
-        /// @param pos Current byte offset in `text`.
-        /// @param nextNode Continuation node index, or `-1` when finished.
-        /// @param outEnd Output end offset when match succeeds.
-        /// @return True when node and continuation match.
-        bool matchAt(int16_t idx, size_t pos, int16_t nextNode, size_t& outEnd) noexcept
+    /// @brief Instruction opcodes for the iterative `NFA` engine.
+    enum class NfaOp : uint8_t {
+        /// @brief Accepting match state.
+        Match = 0U,
+        /// @brief Epsilon branch splitting to `out1` (preferred) then `out2`.
+        Split = 1U,
+        /// @brief Unconditional epsilon jump to `out1`.
+        Jmp = 2U,
+        /// @brief Beginning-of-line anchor (`^`).
+        Bol = 3U,
+        /// @brief End-of-line anchor (`$`).
+        Eol = 4U,
+        /// @brief Wildcard single-byte transition (`.`).
+        Any = 5U,
+        /// @brief Single literal byte transition.
+        Literal = 6U,
+        /// @brief Character-class bitmap transition.
+        Class = 7U,
+        /// @brief Record current input offset into capture slot `data`.
+        Save = 8U
+    };
+
+    /// @brief Compact bytecode instruction for the iterative `NFA` engine.
+    struct NfaInst {
+        /// @brief Instruction opcode.
+        NfaOp op { NfaOp::Match };
+        /// @brief Literal byte, class index, or capture slot index.
+        uint8_t data { 0U };
+        /// @brief Primary successor instruction index.
+        int16_t out1 { -1 };
+        /// @brief Secondary successor instruction index (`Split` only).
+        int16_t out2 { -1 };
+    };
+
+    /// @brief Compiled iterative `NFA` instruction array.
+    struct NfaProgram {
+        /// @brief Instruction storage.
+        NfaInst insts[kMaxNfaInsts] { };
+        /// @brief Number of emitted instructions.
+        size_t count { 0U };
+        /// @brief Entry instruction index.
+        int16_t startPc { 0 };
+
+        /// @brief Append one instruction to the program.
+        /// @param op Opcode.
+        /// @param data Literal byte, class index, or capture slot.
+        /// @param out1 Primary successor program counter (`PC`).
+        /// @param out2 Secondary successor program counter.
+        /// @return Emitted instruction index, or `-1` on capacity overflow.
+        int16_t emit(NfaOp op, uint8_t data, int16_t out1, int16_t out2 = -1) noexcept
         {
-            if (idx < 0) {
-                if (nextNode < 0) {
-                    outEnd = pos;
-                    return true;
-                }
-                return matchAt(nextNode, pos, -1, outEnd);
-            }
-            const RegexNode& n = prog.nodes[idx];
-            const bool icase = (prog.cflags & kRegIcase) != 0;
-            const bool nl = (prog.cflags & kRegNewline) != 0;
-
-            auto finish = [&](size_t newPos) -> bool {
-                if (nextNode < 0) {
-                    outEnd = newPos;
-                    return true;
-                }
-                return matchAt(nextNode, newPos, -1, outEnd);
-            };
-
-            switch (n.op) {
-            case RegexOp::Empty:
-                return finish(pos);
-            case RegexOp::Bol:
-                if ((pos == 0U && (eflags & kRegNotBol) == 0) || (nl && pos > 0U && text[pos - 1U] == '\n'))
-                    return finish(pos);
-                return false;
-            case RegexOp::Eol:
-                if ((pos == len && (eflags & kRegNotEol) == 0) || (nl && pos < len && text[pos] == '\n'))
-                    return finish(pos);
-                return false;
-            case RegexOp::Any:
-                if (pos < len && (!nl || text[pos] != '\n'))
-                    return finish(pos + 1U);
-                return false;
-            case RegexOp::Literal:
-                if (pos < len && charsEqual(text[pos], static_cast<char>(n.data), icase))
-                    return finish(pos + 1U);
-                return false;
-            case RegexOp::Class: {
-                if (pos >= len)
-                    return false;
-                const unsigned char uc = static_cast<unsigned char>(text[pos]);
-                const unsigned char testCh = icase
-                    ? static_cast<unsigned char>(toLowerAscii(static_cast<char>(uc)))
-                    : uc;
-                if ((prog.classes[n.data].test(uc) || (icase && prog.classes[n.data].test(testCh)))
-                    && (!nl || uc != '\n')) {
-                    return finish(pos + 1U);
-                }
-                return false;
-            }
-            case RegexOp::Concat: {
-                size_t mid = pos;
-                if (n.right >= 0 && prog.nodes[n.right].op != RegexOp::Repeat && nextNode < 0) {
-                    return matchConc(n.left, n.right, pos, outEnd);
-                }
-                if (!matchAt(n.left, pos, -1, mid))
-                    return false;
-                return matchAt(n.right, mid, nextNode, outEnd);
-            }
-            case RegexOp::Alt: {
-                RegexMatch saved[kMaxRegexGroups];
-                for (size_t i = 0U; i < kMaxRegexGroups; ++i)
-                    saved[i] = caps[i];
-                if (matchAt(n.left, pos, nextNode, outEnd))
-                    return true;
-                for (size_t i = 0U; i < kMaxRegexGroups; ++i)
-                    caps[i] = saved[i];
-                return matchAt(n.right, pos, nextNode, outEnd);
-            }
-            case RegexOp::Group: {
-                const size_t g = static_cast<size_t>(n.minCount);
-                const RegexMatch prev = (g < kMaxRegexGroups) ? caps[g] : RegexMatch { };
-                size_t innerEnd = pos;
-                if (!matchAt(n.left, pos, -1, innerEnd))
-                    return false;
-                if (g < kMaxRegexGroups) {
-                    caps[g].rmSo = static_cast<int64_t>(pos);
-                    caps[g].rmEo = static_cast<int64_t>(innerEnd);
-                }
-                if (finish(innerEnd))
-                    return true;
-                if (g < kMaxRegexGroups)
-                    caps[g] = prev;
-                return false;
-            }
-            case RegexOp::Repeat:
-                return matchRepeat(n, pos, 0, nextNode, outEnd);
-            }
-            return false;
-        }
-
-        /// @brief Match concatenation `lhs` followed by `rhs` with greedy backtracking.
-        /// @param lhs Left AST node index.
-        /// @param rhs Right AST node index.
-        /// @param pos Current byte offset.
-        /// @param outEnd Output end offset.
-        /// @return True when concatenation matches.
-        bool matchConc(int16_t lhs, int16_t rhs, size_t pos, size_t& outEnd) noexcept
-        {
-            return matchAt(lhs, pos, rhs, outEnd);
-        }
-
-        /// @brief Match `Repeat` node greedily from `count` up to `maxCount`.
-        /// @param n Repeat node reference.
-        /// @param pos Current byte offset.
-        /// @param count Completed repetition count.
-        /// @param nextNode Continuation node index.
-        /// @param outEnd Output end offset.
-        /// @return True when repetition and continuation succeed.
-        bool matchRepeat(
-            const RegexNode& n, size_t pos, int count, int16_t nextNode, size_t& outEnd) noexcept
-        {
-            if (n.maxCount < 0 || count < n.maxCount) {
-                RegexMatch saved[kMaxRegexGroups];
-                for (size_t i = 0U; i < kMaxRegexGroups; ++i)
-                    saved[i] = caps[i];
-                size_t nextPos = pos;
-                if (matchAt(n.left, pos, -1, nextPos) && (nextPos > pos || count < n.minCount)) {
-                    if (matchRepeat(n, nextPos, count + 1, nextNode, outEnd))
-                        return true;
-                }
-                for (size_t i = 0U; i < kMaxRegexGroups; ++i)
-                    caps[i] = saved[i];
-            }
-            if (count >= n.minCount) {
-                if (nextNode < 0) {
-                    outEnd = pos;
-                    return true;
-                }
-                return matchAt(nextNode, pos, -1, outEnd);
-            }
-            return false;
+            if (count >= kMaxNfaInsts)
+                return -1;
+            const int16_t pc = static_cast<int16_t>(count++);
+            insts[pc] = NfaInst { op, data, out1, out2 };
+            return pc;
         }
     };
+
+    /// @brief Compile `RegexProgram` AST into an iterative Non-Deterministic Finite Automaton (`NFA`) program.
+    /// @param prog Source compiled AST program.
+    /// @param out Output `NfaProgram`.
+    /// @return True when compilation succeeded within `kMaxNfaInsts`.
+    inline bool compileNfa(const RegexProgram& prog, NfaProgram& out) noexcept
+    {
+        out.count = 0U;
+        if (prog.root < 0)
+            return false;
+        const int16_t matchPc = out.emit(NfaOp::Match, 0U, -1, -1);
+        if (matchPc < 0)
+            return false;
+
+        /// @brief Continuation frame driving iterative AST lowering into bytecode.
+        struct Frame {
+            /// @brief AST node being compiled.
+            int16_t node { -1 };
+            /// @brief Continuation program counter reached after `node` finishes.
+            int16_t exitPc { -1 };
+            /// @brief Result slot index inside `results[]` receiving entry program counter.
+            int16_t outSlot { -1 };
+            /// @brief Compilation phase (`0` enter, `1` patch/continue).
+            uint8_t phase { 0U };
+            /// @brief Auxiliary program counter saved across phases.
+            int16_t auxPc { -1 };
+            /// @brief Auxiliary slot index saved across phases.
+            int16_t auxSlot { -1 };
+            /// @brief Remaining mandatory repeat copies.
+            int16_t remMin { 0 };
+            /// @brief Remaining optional repeat copies (`-1` unbounded).
+            int16_t remOpt { 0 };
+        };
+
+        Frame stack[192] { };
+        int16_t results[192] { };
+        size_t sp = 0U;
+        size_t rp = 0U;
+        auto pushFrame = [&](const Frame& f) -> bool {
+            if (sp >= 192U)
+                return false;
+            stack[sp++] = f;
+            return true;
+        };
+        auto allocResult = [&]() -> int16_t {
+            if (rp >= 192U)
+                return -1;
+            const int16_t idx = static_cast<int16_t>(rp++);
+            results[idx] = -1;
+            return idx;
+        };
+
+        const int16_t rootSlot = allocResult();
+        if (rootSlot < 0 || !pushFrame(Frame { prog.root, matchPc, rootSlot, 0U, -1, -1, 0, 0 }))
+            return false;
+
+        while (sp > 0U) {
+            Frame& f = stack[sp - 1U];
+            if (f.node < 0) {
+                results[f.outSlot] = f.exitPc;
+                --sp;
+                continue;
+            }
+            const RegexNode& n = prog.nodes[f.node];
+            switch (n.op) {
+            case RegexOp::Empty:
+                results[f.outSlot] = f.exitPc;
+                --sp;
+                break;
+            case RegexOp::Bol:
+            case RegexOp::Eol:
+            case RegexOp::Any:
+            case RegexOp::Literal:
+            case RegexOp::Class: {
+                const NfaOp op = (n.op == RegexOp::Bol) ? NfaOp::Bol
+                    : (n.op == RegexOp::Eol)            ? NfaOp::Eol
+                    : (n.op == RegexOp::Any)            ? NfaOp::Any
+                    : (n.op == RegexOp::Literal)        ? NfaOp::Literal
+                                                        : NfaOp::Class;
+                const int16_t pc = out.emit(op, n.data, f.exitPc, -1);
+                if (pc < 0)
+                    return false;
+                results[f.outSlot] = pc;
+                --sp;
+                break;
+            }
+            case RegexOp::Concat: {
+                if (f.phase == 0U) {
+                    const int16_t rSlot = allocResult();
+                    if (rSlot < 0)
+                        return false;
+                    f.phase = 1U;
+                    f.auxSlot = rSlot;
+                    if (!pushFrame(Frame { n.right, f.exitPc, rSlot, 0U, -1, -1, 0, 0 }))
+                        return false;
+                } else {
+                    const int16_t rEntry = results[f.auxSlot];
+                    const int16_t leftNode = n.left;
+                    const int16_t outSlot = f.outSlot;
+                    --sp;
+                    if (!pushFrame(Frame { leftNode, rEntry, outSlot, 0U, -1, -1, 0, 0 }))
+                        return false;
+                }
+                break;
+            }
+            case RegexOp::Alt: {
+                if (f.phase == 0U) {
+                    const int16_t splitPc = out.emit(NfaOp::Split, 0U, -1, -1);
+                    const int16_t lSlot = allocResult();
+                    const int16_t rSlot = allocResult();
+                    if (splitPc < 0 || lSlot < 0 || rSlot < 0)
+                        return false;
+                    f.phase = 1U;
+                    f.auxPc = splitPc;
+                    f.auxSlot = lSlot;
+                    f.remMin = rSlot;
+                    if (!pushFrame(Frame { n.left, f.exitPc, lSlot, 0U, -1, -1, 0, 0 })
+                        || !pushFrame(Frame { n.right, f.exitPc, rSlot, 0U, -1, -1, 0, 0 }))
+                        return false;
+                } else {
+                    out.insts[f.auxPc].out1 = results[f.auxSlot];
+                    out.insts[f.auxPc].out2 = results[f.remMin];
+                    results[f.outSlot] = f.auxPc;
+                    --sp;
+                }
+                break;
+            }
+            case RegexOp::Group: {
+                const size_t gid = static_cast<size_t>(n.minCount);
+                if (f.phase == 0U) {
+                    int16_t closePc = f.exitPc;
+                    if (gid < kMaxRegexGroups) {
+                        closePc = out.emit(NfaOp::Save, static_cast<uint8_t>(gid * 2U + 1U),
+                            f.exitPc, -1);
+                        if (closePc < 0)
+                            return false;
+                    }
+                    const int16_t inSlot = allocResult();
+                    if (inSlot < 0)
+                        return false;
+                    f.phase = 1U;
+                    f.auxSlot = inSlot;
+                    if (!pushFrame(Frame { n.left, closePc, inSlot, 0U, -1, -1, 0, 0 }))
+                        return false;
+                } else {
+                    int16_t entryPc = results[f.auxSlot];
+                    if (gid < kMaxRegexGroups) {
+                        entryPc = out.emit(NfaOp::Save, static_cast<uint8_t>(gid * 2U),
+                            entryPc, -1);
+                        if (entryPc < 0)
+                            return false;
+                    }
+                    results[f.outSlot] = entryPc;
+                    --sp;
+                }
+                break;
+            }
+            case RegexOp::Repeat: {
+                if (f.phase == 0U) {
+                    f.remMin = n.minCount;
+                    f.remOpt = (n.maxCount < 0) ? -1 : static_cast<int16_t>(n.maxCount - n.minCount);
+                    f.auxPc = f.exitPc; // Tail PC accumulated right-to-left.
+                    f.phase = 1U;
+                }
+                if (f.phase == 1U) {
+                    if (f.remOpt < 0) {
+                        const int16_t splitPc = out.emit(NfaOp::Split, 0U, -1, f.auxPc);
+                        const int16_t inSlot = allocResult();
+                        if (splitPc < 0 || inSlot < 0)
+                            return false;
+                        f.remOpt = 0;
+                        f.auxSlot = inSlot;
+                        f.auxPc = splitPc;
+                        f.phase = 2U;
+                        if (!pushFrame(Frame { n.left, splitPc, inSlot, 0U, -1, -1, 0, 0 }))
+                            return false;
+                        break;
+                    }
+                    if (f.remOpt > 0) {
+                        const int16_t splitPc = out.emit(NfaOp::Split, 0U, -1, f.auxPc);
+                        const int16_t inSlot = allocResult();
+                        if (splitPc < 0 || inSlot < 0)
+                            return false;
+                        const int16_t nextTail = f.auxPc;
+                        --f.remOpt;
+                        f.auxSlot = inSlot;
+                        f.auxPc = splitPc;
+                        f.phase = 2U;
+                        if (!pushFrame(Frame { n.left, nextTail, inSlot, 0U, -1, -1, 0, 0 }))
+                            return false;
+                        break;
+                    }
+                    if (f.remMin > 0) {
+                        const int16_t inSlot = allocResult();
+                        if (inSlot < 0)
+                            return false;
+                        --f.remMin;
+                        f.auxSlot = inSlot;
+                        f.phase = 3U;
+                        if (!pushFrame(Frame { n.left, f.auxPc, inSlot, 0U, -1, -1, 0, 0 }))
+                            return false;
+                        break;
+                    }
+                    results[f.outSlot] = f.auxPc;
+                    --sp;
+                } else if (f.phase == 2U) {
+                    out.insts[f.auxPc].out1 = results[f.auxSlot];
+                    f.phase = 1U;
+                } else {
+                    f.auxPc = results[f.auxSlot];
+                    f.phase = 1U;
+                }
+                break;
+            }
+            }
+        }
+        out.startPc = results[rootSlot];
+        return out.startPc >= 0;
+    }
+
+    /// @brief Test whether a single input byte matches a consuming `NFA` instruction.
+    /// @param prog Compiled AST holding character classes and flags.
+    /// @param inst Consuming `NFA` instruction.
+    /// @param ch Input byte value.
+    /// @return True when `ch` satisfies `inst`.
+    inline bool nfaByteMatches(const RegexProgram& prog, const NfaInst& inst, unsigned char ch) noexcept
+    {
+        const bool icase = (prog.cflags & kRegIcase) != 0;
+        const bool nl = (prog.cflags & kRegNewline) != 0;
+        switch (inst.op) {
+        case NfaOp::Any:
+            return !nl || ch != '\n';
+        case NfaOp::Literal:
+            return charsEqual(static_cast<char>(ch), static_cast<char>(inst.data), icase);
+        case NfaOp::Class: {
+            if (nl && ch == '\n')
+                return false;
+            if (inst.data >= kMaxRegexClasses)
+                return false;
+            const unsigned char testCh = icase
+                ? static_cast<unsigned char>(toLowerAscii(static_cast<char>(ch)))
+                : ch;
+            return prog.classes[inst.data].test(ch)
+                || (icase && prog.classes[inst.data].test(testCh));
+        }
+        default:
+            return false;
+        }
+    }
+
+    /// @brief Check whether a `Bol` or `Eol` anchor matches at byte offset `pos`.
+    /// @param op Anchor opcode (`Bol` or `Eol`).
+    /// @param prog Compiled AST holding flags.
+    /// @param text Input string.
+    /// @param len Input string length.
+    /// @param eflags Execution flags (`kRegNot*`).
+    /// @param pos Current byte offset.
+    /// @return True when the anchor condition holds.
+    inline bool nfaAnchorMatches(NfaOp op, const RegexProgram& prog, const char* text, size_t len,
+        int eflags, size_t pos) noexcept
+    {
+        const bool nl = (prog.cflags & kRegNewline) != 0;
+        if (op == NfaOp::Bol)
+            return (pos == 0U && (eflags & kRegNotBol) == 0) || (nl && pos > 0U && text[pos - 1U] == '\n');
+        return (pos == len && (eflags & kRegNotEol) == 0) || (nl && pos < len && text[pos] == '\n');
+    }
+
+    /// @brief Execute linear-time bitset Thompson `NFA` starting at `startPos`.
+    /// @param prog Compiled AST.
+    /// @param nfa Compiled `NFA` bytecode.
+    /// @param text Input text.
+    /// @param len Input text length.
+    /// @param eflags Execution flags.
+    /// @param startPos Starting offset.
+    /// @param outEnd Output longest match end offset.
+    /// @return True when a match starting at `startPos` exists.
+    inline bool execThompsonAt(const RegexProgram& prog, const NfaProgram& nfa, const char* text,
+        size_t len, int eflags, size_t startPos, size_t& outEnd) noexcept
+    {
+        uint64_t cur[kNfaBitWords] { };
+        uint64_t nxt[kNfaBitWords] { };
+        int16_t work[64] { };
+
+        auto addClosure = [&](uint64_t* set, int16_t seedPc, size_t pos) {
+            size_t wsp = 0U;
+            if (seedPc >= 0 && static_cast<size_t>(seedPc) < nfa.count)
+                work[wsp++] = seedPc;
+            while (wsp > 0U) {
+                const int16_t pc = work[--wsp];
+                const size_t word = static_cast<size_t>(pc) >> 6U;
+                const uint64_t bit = 1ULL << (static_cast<size_t>(pc) & 63U);
+                if ((set[word] & bit) != 0ULL)
+                    continue;
+                set[word] |= bit;
+                const NfaInst& inst = nfa.insts[pc];
+                if (inst.op == NfaOp::Split) {
+                    if (inst.out2 >= 0 && wsp < 64U)
+                        work[wsp++] = inst.out2;
+                    if (inst.out1 >= 0 && wsp < 64U)
+                        work[wsp++] = inst.out1;
+                } else if (inst.op == NfaOp::Jmp || inst.op == NfaOp::Save) {
+                    if (inst.out1 >= 0 && wsp < 64U)
+                        work[wsp++] = inst.out1;
+                } else if (inst.op == NfaOp::Bol || inst.op == NfaOp::Eol) {
+                    if (nfaAnchorMatches(inst.op, prog, text, len, eflags, pos) && inst.out1 >= 0
+                        && wsp < 64U) {
+                        work[wsp++] = inst.out1;
+                    }
+                }
+            }
+        };
+
+        bool matched = false;
+        addClosure(cur, nfa.startPc, startPos);
+        for (size_t pos = startPos; pos <= len; ++pos) {
+            if ((cur[0] & 1ULL) != 0ULL) {
+                matched = true;
+                outEnd = pos;
+            }
+            if (pos == len)
+                break;
+            for (size_t w = 0U; w < kNfaBitWords; ++w)
+                nxt[w] = 0ULL;
+            const unsigned char ch = static_cast<unsigned char>(text[pos]);
+            bool anyActive = false;
+            for (size_t w = 0U; w < kNfaBitWords; ++w) {
+                uint64_t bits = cur[w];
+                while (bits != 0ULL) {
+                    const unsigned b = static_cast<unsigned>(__builtin_ctzll(bits));
+                    bits &= bits - 1ULL;
+                    const size_t pc = (w << 6U) + b;
+                    if (pc >= nfa.count)
+                        continue;
+                    const NfaInst& inst = nfa.insts[pc];
+                    if (nfaByteMatches(prog, inst, ch)) {
+                        addClosure(nxt, inst.out1, pos + 1U);
+                        anyActive = true;
+                    }
+                }
+            }
+            if (!anyActive)
+                break;
+            for (size_t w = 0U; w < kNfaBitWords; ++w)
+                cur[w] = nxt[w];
+        }
+        return matched;
+    }
+
+    /// @brief Execute bounded iterative Pike `VM` preserving capture offsets.
+    /// @param prog Compiled AST.
+    /// @param nfa Compiled `NFA` bytecode.
+    /// @param text Input text.
+    /// @param len Input text length.
+    /// @param eflags Execution flags.
+    /// @param startPos Starting offset.
+    /// @param outEnd Output end offset.
+    /// @param outCaps Output capture slots (`kMaxRegexGroups`).
+    /// @return True when a match starting at `startPos` exists.
+    inline bool execPikeAt(const RegexProgram& prog, const NfaProgram& nfa, const char* text,
+        size_t len, int eflags, size_t startPos, size_t& outEnd,
+        RegexMatch outCaps[kMaxRegexGroups]) noexcept
+    {
+        struct Thread {
+            int16_t pc { 0 };
+            int32_t sub[kMaxRegexGroups * 2U] { };
+        };
+        Thread cur[kMaxPikeThreads] { };
+        Thread nxt[kMaxPikeThreads] { };
+        size_t curLen = 0U;
+        uint64_t visited[kNfaBitWords] { };
+
+        auto addThread = [&](Thread* list, size_t& listLen, const Thread& seed, size_t pos) {
+            int16_t pcStack[32] { };
+            int32_t subSnap[kMaxRegexGroups * 2U] { };
+            for (size_t i = 0U; i < kMaxRegexGroups * 2U; ++i)
+                subSnap[i] = seed.sub[i];
+            size_t wsp = 0U;
+            if (seed.pc >= 0 && static_cast<size_t>(seed.pc) < nfa.count)
+                pcStack[wsp++] = seed.pc;
+            while (wsp > 0U && listLen < kMaxPikeThreads) {
+                const int16_t pc = pcStack[--wsp];
+                const size_t word = static_cast<size_t>(pc) >> 6U;
+                const uint64_t bit = 1ULL << (static_cast<size_t>(pc) & 63U);
+                if ((visited[word] & bit) != 0ULL)
+                    continue;
+                visited[word] |= bit;
+                const NfaInst& inst = nfa.insts[pc];
+                if (inst.op == NfaOp::Split) {
+                    if (inst.out2 >= 0 && wsp < 32U)
+                        pcStack[wsp++] = inst.out2;
+                    if (inst.out1 >= 0 && wsp < 32U)
+                        pcStack[wsp++] = inst.out1;
+                } else if (inst.op == NfaOp::Jmp) {
+                    if (inst.out1 >= 0 && wsp < 32U)
+                        pcStack[wsp++] = inst.out1;
+                } else if (inst.op == NfaOp::Bol || inst.op == NfaOp::Eol) {
+                    if (nfaAnchorMatches(inst.op, prog, text, len, eflags, pos) && inst.out1 >= 0
+                        && wsp < 32U) {
+                        pcStack[wsp++] = inst.out1;
+                    }
+                } else if (inst.op == NfaOp::Save) {
+                    if (inst.data < kMaxRegexGroups * 2U)
+                        subSnap[inst.data] = static_cast<int32_t>(pos);
+                    if (inst.out1 >= 0 && wsp < 32U)
+                        pcStack[wsp++] = inst.out1;
+                } else {
+                    Thread& dst = list[listLen++];
+                    dst.pc = pc;
+                    for (size_t i = 0U; i < kMaxRegexGroups * 2U; ++i)
+                        dst.sub[i] = subSnap[i];
+                }
+            }
+        };
+
+        Thread init { };
+        init.pc = nfa.startPc;
+        for (size_t i = 0U; i < kMaxRegexGroups * 2U; ++i)
+            init.sub[i] = -1;
+        for (size_t w = 0U; w < kNfaBitWords; ++w)
+            visited[w] = 0ULL;
+        addThread(cur, curLen, init, startPos);
+
+        bool matched = false;
+        for (size_t pos = startPos; pos <= len && curLen > 0U; ++pos) {
+            size_t nxtLen = 0U;
+            for (size_t w = 0U; w < kNfaBitWords; ++w)
+                visited[w] = 0ULL;
+            const unsigned char ch = (pos < len) ? static_cast<unsigned char>(text[pos]) : 0U;
+            for (size_t t = 0U; t < curLen; ++t) {
+                const NfaInst& inst = nfa.insts[cur[t].pc];
+                if (inst.op == NfaOp::Match) {
+                    matched = true;
+                    outEnd = pos;
+                    for (size_t g = 0U; g < kMaxRegexGroups; ++g) {
+                        outCaps[g].rmSo = cur[t].sub[g * 2U];
+                        outCaps[g].rmEo = cur[t].sub[g * 2U + 1U];
+                    }
+                    break;
+                }
+                if (pos < len && nfaByteMatches(prog, inst, ch)) {
+                    Thread nextSeed = cur[t];
+                    nextSeed.pc = inst.out1;
+                    addThread(nxt, nxtLen, nextSeed, pos + 1U);
+                }
+            }
+            if (pos == len)
+                break;
+            curLen = nxtLen;
+            for (size_t t = 0U; t < nxtLen; ++t)
+                cur[t] = nxt[t];
+        }
+        return matched;
+    }
 
 } // namespace detail
 
@@ -1138,12 +1545,18 @@ inline int compileRegex(RegexProgram& prog, const char* pattern, int cflags, boo
 {
     if (pattern == nullptr)
         return kRegBadPat;
-    prog = RegexProgram { };
+    prog.nodeCount = 0U;
+    prog.classCount = 0U;
+    prog.root = -1;
+    prog.subCount = 0U;
     prog.cflags = cflags;
     detail::RegexParser parser { prog, pattern, (cflags & kRegExtended) != 0,
         (cflags & kRegIcase) != 0, utf8, 0, false };
     prog.root = parser.parseAlt();
     if (parser.error || *parser.p != '\0')
+        return kRegBadPat;
+    detail::NfaProgram nfa { };
+    if (!detail::compileNfa(prog, nfa))
         return kRegBadPat;
     return 0;
 }
@@ -1160,17 +1573,24 @@ inline int execRegex(const RegexProgram& prog, const char* text, size_t nmatch, 
 {
     if (text == nullptr || prog.root < 0)
         return kRegNoMatch;
+    detail::NfaProgram nfa { };
+    if (!detail::compileNfa(prog, nfa))
+        return kRegNoMatch;
     const size_t textLen = strLen(text);
+    const bool needCaps = (prog.cflags & kRegNosub) == 0 && pmatch != nullptr && nmatch > 1U
+        && prog.subCount > 0U;
     for (size_t start = 0U; start <= textLen; ++start) {
-        detail::RegexMatcher m { prog, text, textLen, eflags, { } };
         size_t endPos = start;
-        if (m.matchAt(prog.root, start, -1, endPos)) {
+        RegexMatch caps[kMaxRegexGroups] { };
+        const bool hit = needCaps
+            ? detail::execPikeAt(prog, nfa, text, textLen, eflags, start, endPos, caps)
+            : detail::execThompsonAt(prog, nfa, text, textLen, eflags, start, endPos);
+        if (hit) {
             if ((prog.cflags & kRegNosub) == 0 && pmatch != nullptr && nmatch > 0U) {
                 pmatch[0].rmSo = static_cast<int64_t>(start);
                 pmatch[0].rmEo = static_cast<int64_t>(endPos);
-                for (size_t i = 1U; i < nmatch; ++i) {
-                    pmatch[i] = (i < kMaxRegexGroups) ? m.caps[i] : RegexMatch { -1, -1 };
-                }
+                for (size_t i = 1U; i < nmatch; ++i)
+                    pmatch[i] = (i < kMaxRegexGroups) ? caps[i] : RegexMatch { -1, -1 };
             }
             return 0;
         }

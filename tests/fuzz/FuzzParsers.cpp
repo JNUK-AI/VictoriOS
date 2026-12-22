@@ -1,5 +1,8 @@
+#include "victorios/elf/DynamicSection.hpp"
 #include "victorios/elf/Elf64.hpp"
+#include "victorios/elf/TlsOps.hpp"
 #include "victorios/fs/TarArchive.hpp"
+#include "victorios/hal/AcpiMadt.hpp"
 #include "victorios/libc/PatternOps.hpp"
 #include "victorios/libc/WordexpOps.hpp"
 #include "victorios/net/NetProtocols.hpp"
@@ -14,6 +17,50 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace {
+
+/// @brief In-memory physical memory reader backing `AcpiMadtParser` fuzzing.
+struct FuzzAcpiMem {
+    /// @brief Maximum fuzzed payload prefix length copied into the ACPI window.
+    static constexpr size_t kMaxPayloadBytes = 4096U;
+    /// @brief Minimum readable table window required by `AcpiMadtParser` (`65536` bytes).
+    static constexpr size_t kTableWindowBytes = 65536U;
+    /// @brief Zero-padded physical memory backing store for ACPI fuzzing.
+    static inline uint8_t mem[kMaxPayloadBytes + kTableWindowBytes] { };
+    /// @brief Active fuzzed payload length in bytes (`<= kMaxPayloadBytes`).
+    static inline size_t activeLen { 0U };
+
+    /// @brief Copy fuzzed bytes into the start of `mem`.
+    /// @param src Fuzz payload pointer.
+    /// @param len Fuzz payload byte length.
+    static void load(const uint8_t* src, size_t len) noexcept
+    {
+        activeLen = len < kMaxPayloadBytes ? len : kMaxPayloadBytes;
+        for (size_t i = 0U; i < activeLen; ++i)
+            mem[i] = src[i];
+    }
+
+    /// @brief Zero the active fuzzed prefix after each iteration.
+    static void clear() noexcept
+    {
+        for (size_t i = 0U; i < activeLen; ++i)
+            mem[i] = 0U;
+        activeLen = 0U;
+    }
+
+    /// @brief Return a pointer inside `mem` for offsets in `[1, activeLen]`.
+    /// @param phys Synthetic 1-based physical offset.
+    /// @return Pointer with at least `kTableWindowBytes` readable bytes, or `nullptr`.
+    static const void* readPtr(uint64_t phys) noexcept
+    {
+        if (phys == 0ULL || phys > activeLen)
+            return nullptr;
+        return mem + (phys - 1ULL);
+    }
+};
+
+} // namespace
+
 /// @brief Structure-aware `libFuzzer` entry point exercising core freestanding parsers.
 /// @param data Raw fuzz input bytes.
 /// @param size Number of bytes in `data`.
@@ -23,7 +70,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode = static_cast<uint8_t>(data[0] % 12U);
+    const uint8_t mode = static_cast<uint8_t>(data[0] % 16U);
     const uint8_t* payload = data + 1U;
     const size_t len = size - 1U;
     const victorios::types::Span<const uint8_t> span(payload, len);
@@ -129,9 +176,36 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         (void)victorios::xcu::parseOctalField(text, copyLen, oct);
         break;
     }
-    default: {
+    case 11U: {
         victorios::xcu::MdocToken toks[16] { };
         (void)victorios::xcu::splitMdocTokens(text, copyLen, toks, 16U);
+        break;
+    }
+    case 12U: {
+        victorios::net::IcmpEchoView icmp { };
+        (void)victorios::net::parseIcmpEcho(span, icmp);
+        char dnsName[256] { };
+        size_t nextOff = 0U;
+        (void)victorios::net::decodeDnsName(span, 0U, dnsName, sizeof(dnsName), nextOff);
+        uint32_t outIp = 0U;
+        (void)victorios::net::parseDnsAReply(span, 0x1234U, "example.com", outIp);
+        break;
+    }
+    case 13U: {
+        victorios::elf::TlsSegmentInfo tlsInfo { };
+        (void)victorios::elf::TlsOps::parseTlsSegment(span, tlsInfo);
+        break;
+    }
+    case 14U: {
+        victorios::elf::DynamicInfo dynInfo { };
+        (void)victorios::elf::DynamicSectionParser::parse(span, dynInfo);
+        break;
+    }
+    default: {
+        FuzzAcpiMem::load(payload, len);
+        victorios::hal::MadtInfo madtInfo { };
+        (void)victorios::hal::AcpiMadtParser<FuzzAcpiMem>::parse(1ULL, madtInfo);
+        FuzzAcpiMem::clear();
         break;
     }
     }

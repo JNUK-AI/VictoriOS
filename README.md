@@ -4,13 +4,13 @@
 
 ## Capabilities and Features
 
-- **UEFI Boot and Hardened Microkernel:** Custom PE/COFF UEFI bootloader (`BOOTX64.EFI`) and higher-half `x86_64` microkernel (`kernel.elf`). The kernel enforces `CR0.WP`, `SMEP`, `SMAP`, `W^X`, `copyFromUser`/`copyToUser`, `IST` stacks, guard pages, eager `FXSAVE`, and memory zeroization.
+- **UEFI Boot and Hardened Microkernel:** Custom PE/COFF UEFI bootloader (`BOOTX64.EFI`) and higher-half `x86_64` microkernel (`kernel.elf`) built with `-fstack-protector-strong`. The kernel enforces `CR0.WP`, `SMEP`, `SMAP`, `CR4.UMIP`, `W^X`, read-only `HHDM` kernel code, `copyFromUser`/`copyToUser`, `IST` stacks, and `4 KiB` stack guard pages. It also enforces sealed `PT_GNU_RELRO`, Ring-0 `RLIMIT` hard ceilings, `4 MiB` shared regions, `XCR0 = 0x3` eager `fxsave64`/`fxrstor64`, full-RAM `HHDM`/`CoW` tracking, userland `ASLR`, `AT_RANDOM`, and heap/IPC zeroization.
 - **Symmetric Multiprocessing (`SMP`):** Supports up to 16 cores via `ACPI` `MADT`, `LAPIC` `INIT`/`SIPI` Application Processor (`AP`) boot, and per-CPU `GS` state. Shared state uses typed `IrqSpinLock`/`SpinLock` ordering, synchronous `IPI` `TLB` shootdowns, and a load-balanced multi-core scheduler.
-- **Capability-Isolated Ring-3 Servers:** Runs `init`, `drv`, `blk`, `vfs`, `net`, and `posix` in Ring 3 over synchronous capability-checked `IPC` endpoints. The `init` server supervises non-critical servers and restarts them on fault.
-- **In-Tree C Library and Dynamic Linker:** Includes freestanding C++23 `libc.a`, `libm.a`, and a runtime dynamic linker. Provides `POSIX.1-2024` threads, `Futex` waits, signals, `AIO`, `PTY`, `POSIX` message queues, System V `IPC`, sockets, `CSPRNG` `getentropy`, and `UTF`-8 locales.
-- **Sovereign Userland and Manual Pages:** Ships multi-call `/bin/xcu`, sovereign `/bin/sh` (`$'...'`, `set -o pipefail`, `read -d`), and 89 base `XCU` utilities. Includes 89 FreeBSD `mdoc(7)` manual pages rendered by `man`.
+- **Capability-Isolated Ring-3 Servers:** Runs static position-independent executable (PIE) `init`, `drv`, `blk`, `vfs`, `net`, and `posix` servers in Ring 3 with kernel-sealed `PT_GNU_RELRO`. Capability-checked `IPC` endpoints carry kernel-stamped sender `TID`/`TGID` authentication. Milestone-6 `init` supervises non-critical servers with badge authentication and bounded exponential-backoff restarts.
+- **In-Tree C Library and Dynamic Linker:** Includes freestanding C++23 `libc.a`, `libm.a`, and static-PIE `ld-victorios.so` with `AT_SECURE`, `-fstack-protector-strong`, pre-constructor canary seeding, and kernel-sealed `PT_GNU_RELRO`. Provides `POSIX.1-2024` threads with `4 KiB` stack guard pages, futex `stdio`/`mmap` locks, signals, `AIO`, `PTY`, `POSIX`/`SysV` `IPC`, sockets, `ChaCha20` `getentropy`, and `UTF`-8 locales.
+- **Sovereign Userland and Manual Pages:** Ships static-PIE multi-call `/bin/xcu`, sovereign `/bin/sh` (`$'...'`, `set -o pipefail`, `read -d`), and 89 base `XCU` utilities. Includes 89 FreeBSD `mdoc(7)` manual pages rendered by `man`.
 - **Reference Storage, Filesystems, and Networking:** Provides an in-memory `VFS`, `TAR` initramfs, `ext2`, `procfs`, pipes, `AHCI`/`SATA`, `PCI`, `CMOS` `RTC`, and `COM1` `UART`. Networking covers loopback and the `e1000` `NIC` with `IPv4`, `ARP`, `ICMP`, `UDP`, and `TCP`.
-- **Formal Verification and Quality Gates:** Combines `SysML` v2 models (`models/sysml/`) with `@NormativeRef` citations, `TLA+`/`TLC`, `Z3` `SMT`, and `ESBMC` code proofs. Host gates run 65 `GTest` suites (310 tests), `gcov` coverage, `ASan`/`UBSan`, and `libFuzzer` checks.
+- **Formal Verification and Quality Gates:** Combines `SysML` v2 models (`models/sysml/`) with `@NormativeRef` citations, strict hygiene, `TLA+`/`TLC`, `Z3` `SMT`, and memory-capped symbolic `ESBMC` proofs. Host gates run 65 `GTest` suites (343 tests), `gcov` coverage, `ASan`/`UBSan`, 2 `libFuzzer` targets, and the 11-discipline testing matrix.
 - **Extensible Component Layout:** Supports external drivers, libraries, and programs under `userspace/` (`drivers/`, `libs/`, `programs/`) with local `SysML` v2 models and formal proofs.
 
 ## Not Implemented and Out of Scope
@@ -20,7 +20,7 @@ VictoriOS serves as a formally verified baseline and reference OS rather than a 
 - **Performance Optimization:** No micro-architectural tuning, lock-free fast paths, zero-copy `IPC`/`IO`, page-cache tuning, or `NUMA` scheduling. Clarity and formal verifiability take priority over throughput.
 - **Broad Hardware Driver Support:** Only reference `QEMU`-friendly devices exist (`AHCI`/`SATA`, `e1000`, `PCI`, `COM1` `UART`, `CMOS` `RTC`, `LAPIC`/`IOAPIC`). There are no `NVMe`, `VirtIO`, `USB`, `Wi-Fi`, `GPU`, audio, `PS/2`, or `ACPI` `AML` power-management drivers.
 - **Modern Filesystems and Storage Features:** Supports `ext2`, in-memory `VFS`, `TAR` ramdisk, and `procfs` only. There is no `ext4`, `FAT32` runtime mount, `ZFS`, `Btrfs`, `NTFS`, `NFS`, journaling, or disk encryption.
-- **Advanced Networking and Security Hardening:** Provides a reference `IPv4` stack only. There is no `IPv6`, `TLS` transport, packet filtering, `DHCP` daemon, `SSH`, `ASLR`, `KASLR`, or `MAC` policy framework.
+- **Advanced Networking and Security Hardening:** Provides a reference `IPv4` stack only. There is no `IPv6`, `TLS` transport, packet filtering, `DHCP` daemon, `SSH`, `KASLR`, or `MAC` policy framework.
 - **Graphical Stack and Multi-User Administration:** Provides serial console and `PTY` sessions only. There is no display server, window manager, `PAM`, login manager, or package manager.
 - **Formal Certification and Optional POSIX Groups:** Compliance is self-assessed and not formally certified. The userland omits optional `CD`, `SD`, and `UP` utility groups, `libcrypt`, and documented exclusions in [docs/posix-exclusions.md](docs/posix-exclusions.md).
 
@@ -57,10 +57,11 @@ python3 tools/run_qemu.py
 | `webkit_format_check` | WebKit style across all C and C++ files | `clang-format` (`tools/vanguard`) |
 | `doxygen_coverage_check` | Doxygen generation and AST comment coverage | `doxygen` (`tools/vanguard`) |
 | `ste100_style_check` | `ASD-STE100` rules and [docs/acronym-allowlist.json](docs/acronym-allowlist.json) | Python (`tools/vanguard`) |
-| `host_coverage_check` | Line (`>= 90%`), function (`>= 95%`), and branch coverage | `g++` + `gcov` (`tools/vanguard`) |
-| `sysml_verify` | `SysML` v2 validation, zero-orphan-code, man-page coverage, vacuity checks, and formal proofs | `syster`, `TLC`, `Z3`, `ESBMC` |
+| `host_coverage_check` | Line (`>= 90%`), function (`>= 95%`), and branch (`>= 70%`) coverage | `g++` + `gcov` (`tools/vanguard`) |
+| `sysml_verify` | Core `SysML` v2 models, strict hygiene, zero-orphan-code, ABI checks, man pages, proofs, and matrix | `syster`, `TLC`, `Z3`, `ESBMC` |
 | `qemu_smp4_boot_test` | Multi-core (`-smp 4`) boot, AP startup, and `TLB` shootdown checks | QEMU + OVMF (`tests/qemu/test_smp_boot.py`) |
-| `host_sanitizers_and_fuzz_check` | `ASan`/`UBSan` host tests and bounded `libFuzzer` smoke runs | Clang (`tools/vanguard`) |
+| `host_sanitisers_and_fuzz_check` | `ASan`/`UBSan` core suite plus 2 `libFuzzer` targets | Clang (`tools/vanguard`) |
+| `test_matrix_check` | 11-discipline full-spectrum testing matrix with zero waivers | Python (`tools/vanguard`) |
 
 ## POSIX.1-2024 Verification Summary (`-smp 4`)
 
@@ -83,6 +84,8 @@ python3 tools/run_qemu.py
 - Agent Rules: [AGENTS.md](AGENTS.md)
 - Acronym Allowlist: [docs/acronym-allowlist.json](docs/acronym-allowlist.json)
 - Conformance Exclusions: [docs/posix-exclusions.md](docs/posix-exclusions.md)
+- Core OS Security Audit: [docs/reports/core-os-security-audit.md](docs/reports/core-os-security-audit.md)
+- Core OS Hardening and Verification Report: [docs/reports/core-os-hardening-and-verification-report.md](docs/reports/core-os-hardening-and-verification-report.md)
 - Manual Page Glossary: [docs/man/GLOSSARY.md](docs/man/GLOSSARY.md)
 - Utility Manual Pages (`mdoc(7)`): `docs/man/man1/` (89 sovereign `XCU` utilities)
 

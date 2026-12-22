@@ -242,3 +242,42 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
     ptys.closeSlave(id);
     EXPECT_FALSE(ptys.isActive(id));
 }
+
+TEST(PtyTest, EnforcesOwnerCredentialsAndDacOnSlaveOpen)
+{
+    auto ptysPtr = std::make_unique<PtyTable>();
+    PtyTable& ptys = *ptysPtr;
+    victorios::sys::ProcessCredentials owner { };
+    owner.uid = 1000U;
+    owner.euid = 1000U;
+    owner.gid = 1000U;
+    owner.egid = 1000U;
+    victorios::sys::ProcessCredentials other { };
+    other.uid = 2000U;
+    other.euid = 2000U;
+    other.gid = 2000U;
+    other.egid = 2000U;
+
+    int32_t id = -1;
+    ASSERT_EQ(ptys.openMaster(id, owner.euid, owner.egid), 0LL);
+    ASSERT_EQ(ptys.unlock(id), 0LL);
+    uint32_t uid = 0U;
+    uint32_t gid = 0U;
+    uint32_t mode = 0U;
+    ASSERT_TRUE(ptys.statSlot(id, uid, gid, mode));
+    EXPECT_EQ(uid, 1000U);
+    EXPECT_EQ(gid, 1000U);
+    EXPECT_EQ(mode, 0620U);
+
+    EXPECT_EQ(ptys.openSlave(id, &other, victorios::sys::kAccessRead | victorios::sys::kAccessWrite),
+        victorios::abi::kErrPermission);
+    EXPECT_EQ(ptys.openSlave(id, &owner, victorios::sys::kAccessRead | victorios::sys::kAccessWrite),
+        0LL);
+    ptys.closeSlave(id);
+    const victorios::sys::ProcessCredentials root = victorios::sys::ProcessCredentials::root();
+    EXPECT_EQ(ptys.openSlave(id, &root, victorios::sys::kAccessRead | victorios::sys::kAccessWrite),
+        0LL);
+    ptys.closeSlave(id);
+    ptys.closeMaster(id);
+    EXPECT_FALSE(ptys.statSlot(id, uid, gid, mode));
+}

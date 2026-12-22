@@ -3,6 +3,8 @@
 #include "victorios/fs/VfsCore.hpp"
 #include "victorios/hal/CmosRtc.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
+#include "victorios/net/NetStack.hpp"
+#include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/sys/FileLockTable.hpp"
 #include "victorios/sys/PosixMqTable.hpp"
 #include "victorios/sys/ProcFs.hpp"
@@ -61,27 +63,45 @@ static bool isExactPath(victorios::types::StringView a, const char* b) noexcept
 /// @brief Check whether the sender can signal the target process.
 /// @param sender Credentials of the calling process.
 /// @param target Target process entry.
-/// @return True when `kill()` permission rules allow the signal.
+/// @return True when `kill()` user-ID permission rules allow the signal.
 static bool canSignal(const victorios::sys::ProcessCredentials& sender,
     const victorios::sys::ProcessEntry& target) noexcept
 {
-    return sender.euid == victorios::sys::kRootUid || sender.euid == target.creds.euid
-        || sender.euid == target.creds.uid || sender.uid == target.creds.euid
-        || sender.uid == target.creds.uid;
+    return sender.euid == victorios::sys::kRootUid || sender.euid == target.creds.uid
+        || sender.euid == target.creds.suid || sender.uid == target.creds.uid
+        || sender.uid == target.creds.suid;
 }
 
-/// @brief Deliver a terminal job-control or window signal to the foreground process group.
+/// @brief Check whether `senderProc` can send `sig` to `target` including same-session `SIGCONT`.
+/// @param senderProc Calling process entry, or `nullptr` for unbadged boot tests.
+/// @param target Target process entry.
+/// @param sig POSIX signal number (`0` for existence check).
+/// @return True when signal delivery is authorized.
+static bool canSendSignal(const victorios::sys::ProcessEntry* senderProc,
+    const victorios::sys::ProcessEntry& target, uint32_t sig) noexcept
+{
+    if (senderProc == nullptr)
+        return true;
+    if (sig == victorios::sys::kSigCont && senderProc->sid != 0
+        && senderProc->sid == target.sid)
+        return true;
+    return canSignal(senderProc->creds, target);
+}
+
+/// @brief Deliver a terminal job-control or window signal to the controlling session foreground group.
+/// @param ptyId Source pseudo-terminal slot identifier.
 /// @param fgPgid Target foreground process group identifier, or zero when unassigned.
 /// @param sig Signal number (`SIGINT`, `SIGQUIT`, `SIGTSTP`, or `SIGWINCH`).
-static void deliverPtySignal(int32_t fgPgid, uint32_t sig) noexcept
+static void deliverPtySignal(int32_t ptyId, int32_t fgPgid, uint32_t sig) noexcept
 {
-    if (fgPgid <= 0 || sig == 0U || sig > 31U)
+    const int32_t ptySid = g_ptys.sessionId(ptyId);
+    if (ptySid <= 0 || fgPgid <= 0 || sig == 0U || sig > 31U)
         return;
     for (size_t idx = 0U; idx < victorios::sys::kMaxProcesses; ++idx) {
         victorios::sys::ProcessEntry* target = g_procs.entryAt(idx);
         if (target == nullptr || target->state != victorios::sys::ProcessState::Running)
             continue;
-        if (target->pgid == fgPgid) {
+        if (target->pgid == fgPgid && target->sid == ptySid) {
             if (target->kernelTid != 0ULL)
                 (void)victorios::user::sysKillTid(target->kernelTid, sig);
             (void)g_procs.sendSignal(target->pid, sig);
@@ -101,8 +121,44 @@ inline constexpr size_t kMaxShmObjects = 16U;
 /// @brief Maximum 4 KiB pages backing one shared memory object.
 inline constexpr size_t kMaxShmPages = 1024U;
 
-/// @brief Maximum physical-frame entries reported through the IPC buffer data page.
-inline constexpr uint64_t kMaxSharedInfoPages = 256ULL;
+/// @brief Maximum physical-frame entries reported through the IPC buffer data page (`4 MiB`).
+inline constexpr uint64_t kMaxSharedInfoPages = 1024ULL;
+
+/// @brief Base `CNode` slot for owner capabilities backing POSIX shared memory objects.
+inline constexpr uint32_t kShmCapSlotBase = 140U;
+
+/// @brief Base `CNode` slot for owner capabilities backing System V shared memory segments.
+inline constexpr uint32_t kSysvShmCapSlotBase = 156U;
+
+/// @brief Base `CNode` slot for owner capabilities backing cached file mappings.
+inline constexpr uint32_t kFileMmapCapSlotBase = 164U;
+
+/// @brief Base `CNode` slot for owner capabilities backing named POSIX semaphores.
+inline constexpr uint32_t kPosixSemCapSlotBase = 172U;
+
+/// @brief Scratch `CNode` slot used to mint attenuated reply capabilities.
+inline constexpr uint32_t kPosixScratchCapSlot = 188U;
+
+/// @brief Client `CNode` slot that receives transient shared memory capabilities on reply.
+inline constexpr uint32_t kClientSharedMapRecvSlot = 3U;
+
+/// @brief Attach an attenuated shared memory capability to an IPC reply message.
+/// @param rep Outgoing IPC reply populated with transfer and receive capability slots.
+/// @param ownerCapSlot Owner capability slot inside `posix.elf`'s `CNode`.
+/// @param writable True to retain write rights; false for read-only delegation.
+/// @return True when the attenuated scratch capability minted cleanly.
+static bool attachReplySharedCap(victorios::ipc::IpcMessage& rep, uint32_t ownerCapSlot,
+    bool writable) noexcept
+{
+    using namespace victorios::ipc;
+    (void)victorios::user::sysCapRevoke(kPosixScratchCapSlot);
+    const uint32_t rights = (writable ? (kRightRead | kRightWrite) : kRightRead) | kRightGrant;
+    if (victorios::user::sysCapMint(ownerCapSlot, kPosixScratchCapSlot, rights, 1ULL) != 0LL)
+        return false;
+    rep.transferCapSlot = kPosixScratchCapSlot;
+    rep.recvCapSlot = kClientSharedMapRecvSlot;
+    return true;
+}
 
 /// @brief Maximum byte length of a shared memory object name including null terminator.
 inline constexpr size_t kMaxShmNameLen = 64U;
@@ -117,8 +173,10 @@ struct ShmObject {
     uint32_t refs { 0U };
     /// @brief Virtual address of the backing mapping inside `posix.elf`.
     uint64_t virtBacking { 0ULL };
-    /// @brief Physical base of the shared backing frames.
-    uint64_t physBase { 0ULL };
+    /// @brief Allocated backing byte size inside `posix.elf`.
+    uint64_t allocBytes { 0ULL };
+    /// @brief Owner `CNode` slot holding the shared `MemoryFrame` capability.
+    uint32_t capSlot { victorios::ipc::kInvalidCapSlot };
     /// @brief Current logical byte size of the object set by `ftruncate`.
     uint64_t sizeBytes { 0ULL };
     /// @brief Permission bits supplied at creation time.
@@ -148,8 +206,10 @@ struct FileMmapCache {
     uint64_t allocBytes { 0ULL };
     /// @brief File byte size copied into the backing.
     uint64_t fileBytes { 0ULL };
-    /// @brief Per-page physical frames of the backing.
-    uint64_t physPages[kMaxSharedInfoPages] { };
+    /// @brief Owner `CNode` slot holding the shared `MemoryFrame` capability.
+    uint32_t capSlot { victorios::ipc::kInvalidCapSlot };
+    /// @brief Number of file-backed pages captured inside `capSlot`.
+    uint64_t reportPages { 0ULL };
 };
 
 /// @brief Maximum cached file-backed shared mappings.
@@ -182,6 +242,8 @@ static void dropFileMmapCache(int32_t pid, int32_t nodeIdx) noexcept
         if (!slot.used)
             continue;
         if ((pid < 0 || slot.pid == pid) && (nodeIdx < 0 || slot.nodeIdx == nodeIdx)) {
+            if (slot.capSlot != victorios::ipc::kInvalidCapSlot)
+                (void)victorios::user::sysCapRevoke(slot.capSlot);
             if (slot.virtBacking != 0ULL)
                 (void)victorios::user::sysVmUnmap(slot.virtBacking, slot.allocBytes);
             slot = FileMmapCache { };
@@ -220,12 +282,13 @@ static int32_t findShmByName(const char* name, size_t len) noexcept
 /// @param slot Shared memory object slot index.
 static void freeShmBacking(size_t slot) noexcept
 {
-    if (g_shm[slot].virtBacking != 0ULL && g_shm[slot].sizeBytes != 0ULL) {
-        const uint64_t backBytes = (g_shm[slot].sizeBytes + 4095ULL) & ~4095ULL;
-        (void)victorios::user::sysVmUnmap(g_shm[slot].virtBacking, backBytes);
-    }
+    if (g_shm[slot].capSlot != victorios::ipc::kInvalidCapSlot)
+        (void)victorios::user::sysCapRevoke(g_shm[slot].capSlot);
+    if (g_shm[slot].virtBacking != 0ULL && g_shm[slot].allocBytes != 0ULL)
+        (void)victorios::user::sysVmUnmap(g_shm[slot].virtBacking, g_shm[slot].allocBytes);
     g_shm[slot].virtBacking = 0ULL;
-    g_shm[slot].physBase = 0ULL;
+    g_shm[slot].allocBytes = 0ULL;
+    g_shm[slot].capSlot = victorios::ipc::kInvalidCapSlot;
     g_shm[slot].sizeBytes = 0ULL;
 }
 
@@ -683,12 +746,247 @@ static void closeCloexecWithNotify(victorios::sys::FdTable& table) noexcept
     }
 }
 
-/// @brief Resolve active ProcessEntry and client IPC buffer from sender badge and Process Identifier (`PID`).
-/// @param req Incoming IPC request carrying sender badge and optional explicit `PID`.
+/// @brief Cached `chroot` root path currently configured inside `vfs.elf`.
+static char g_activeVfsChroot[victorios::sys::kMaxCwdLen] { '/', '\0' };
+
+/// @brief Synchronize `vfs.elf` symlink confinement root with `proc->rootDir`.
+/// @param vfsBuf Shared POSIX-to-VFS buffer mapped at `kPosixVfsBufAddr`.
+/// @param proc Active calling process entry.
+static void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf,
+    const victorios::sys::ProcessEntry* proc) noexcept
+{
+    if (vfsBuf == nullptr)
+        return;
+    const char* want = (proc != nullptr && proc->rootDir[0] != '\0') ? proc->rootDir : "/";
+    const size_t wantLen = boundedLength(want, victorios::sys::kMaxCwdLen);
+    const size_t curLen = boundedLength(g_activeVfsChroot, sizeof(g_activeVfsChroot));
+    if (wantLen == curLen) {
+        bool same = true;
+        for (size_t i = 0U; i < wantLen; ++i) {
+            if (want[i] != g_activeVfsChroot[i]) {
+                same = false;
+                break;
+            }
+        }
+        if (same)
+            return;
+    }
+    const size_t copied = victorios::ipc::copyPathToBuffer(
+        *vfsBuf, victorios::types::StringView(want, wantLen));
+    victorios::ipc::IpcMessage req { };
+    victorios::ipc::IpcMessage rep { };
+    req.label = static_cast<uint64_t>(victorios::ipc::VfsOp::SetChroot);
+    req.regs[0] = static_cast<uint64_t>(copied);
+    if (victorios::user::sysIpcCall(2U, &req, &rep) == 0LL) {
+        for (size_t i = 0U; i < wantLen; ++i)
+            g_activeVfsChroot[i] = want[i];
+        g_activeVfsChroot[wantLen] = '\0';
+    }
+}
+
+/// @brief Check whether a real-namespace path lies strictly inside `proc->rootDir`.
+/// @param proc Active calling process entry.
+/// @param path Normalized real-namespace path.
+/// @param pathLen Byte length excluding trailing null terminator.
+/// @return True when unchrooted or `path` lies inside `proc->rootDir`.
+static bool isPathInsideRootDir(const victorios::sys::ProcessEntry* proc, const char* path,
+    size_t pathLen) noexcept
+{
+    if (proc == nullptr)
+        return true;
+    const size_t rootLen = boundedLength(proc->rootDir, victorios::sys::kMaxCwdLen);
+    return victorios::sys::isPathWithinRoot(victorios::types::StringView(path, pathLen),
+        victorios::types::StringView(proc->rootDir, rootLen));
+}
+
+/// @brief Copy a `NetEndpointAddr` into an `IPC` path buffer and zero the trailing bytes.
+/// @param dst Destination `SharedIpcBuffer::path` array.
+/// @param src Source `NetEndpointAddr` bytes.
+static void copyNetEndpointToBuf(char (&dst)[victorios::ipc::kIpcPathMax],
+    const void* src) noexcept
+{
+    constexpr size_t kAddrBytes = sizeof(victorios::net::NetEndpointAddr);
+    copySpan(reinterpret_cast<uint8_t*>(dst), static_cast<const uint8_t*>(src), kAddrBytes);
+    for (size_t i = kAddrBytes; i < victorios::ipc::kIpcPathMax; ++i)
+        dst[i] = '\0';
+}
+
+/// @brief Copy a `NetEndpointAddr` from `clientBuf` to `netBuf`, confining `AF_UNIX` paths to `chroot`.
+/// @param proc Active calling process entry.
+/// @param clientBuf Source client IPC buffer.
+/// @param netBuf Destination POSIX-to-net IPC buffer.
+/// @return True when address copied and confined cleanly.
+static bool copyConfinedSocketAddr(const victorios::sys::ProcessEntry* proc,
+    const victorios::ipc::SharedIpcBuffer* clientBuf,
+    victorios::ipc::SharedIpcBuffer* netBuf) noexcept
+{
+    victorios::net::NetEndpointAddr addr { };
+    copySpan(reinterpret_cast<uint8_t*>(&addr),
+        reinterpret_cast<const uint8_t*>(clientBuf->path), sizeof(addr));
+    if (addr.family == victorios::net::kAfUnix) {
+        const size_t maxLen = victorios::net::kUnixPathMax - 1U;
+        size_t len = addr.pathLen < maxLen ? static_cast<size_t>(addr.pathLen) : maxLen;
+        size_t actual = 0U;
+        while (actual < len && addr.unixPath[actual] != '\0')
+            ++actual;
+        const char* cwdRaw = proc != nullptr ? proc->cwd : "/";
+        const victorios::types::StringView cwd(cwdRaw, boundedLength(cwdRaw, victorios::sys::kMaxCwdLen));
+        char resolved[victorios::fs::kMaxVfsPathLen] { };
+        size_t resolvedLen = 0U;
+        if (!victorios::fs::VfsCore::resolvePath(
+                cwd, victorios::types::StringView(addr.unixPath, actual), resolved,
+                sizeof(resolved), resolvedLen))
+            return false;
+        char jailed[victorios::net::kUnixPathMax] { };
+        size_t jailedLen = 0U;
+        if (!applyChrootRoot(proc, resolved, resolvedLen, jailed, sizeof(jailed), jailedLen))
+            return false;
+        for (size_t i = 0U; i < sizeof(addr.unixPath); ++i)
+            addr.unixPath[i] = i < jailedLen ? jailed[i] : '\0';
+        addr.pathLen = static_cast<uint32_t>(jailedLen);
+    }
+    copyNetEndpointToBuf(netBuf->path, &addr);
+    return true;
+}
+
+/// @brief Check VFS parent directory `DAC` permissions for an `AF_UNIX` socket address.
+/// @param proc Active calling process entry.
+/// @param vfsBuf Shared POSIX-to-VFS buffer carrying caller credentials.
+/// @param addr Confined socket endpoint address.
+/// @param requireWrite True for `bind()` (`W|X` on parent), false for `connect()`/`sendto()` (`X`).
+/// @return Zero when permitted or non-`AF_UNIX`, or negative errno on failure.
+static int64_t checkAfUnixParentAccess(const victorios::sys::ProcessEntry* proc,
+    victorios::ipc::SharedIpcBuffer* vfsBuf, const victorios::net::NetEndpointAddr& addr,
+    bool requireWrite) noexcept
+{
+    if (proc == nullptr || vfsBuf == nullptr || addr.family != victorios::net::kAfUnix)
+        return 0LL;
+    const size_t pathLen = addr.pathLen < victorios::net::kUnixPathMax
+        ? static_cast<size_t>(addr.pathLen)
+        : (victorios::net::kUnixPathMax - 1U);
+    if (pathLen <= 1U || addr.unixPath[0] != '/')
+        return victorios::abi::kErrInvalidArg;
+    size_t lastSlash = pathLen - 1U;
+    while (lastSlash > 0U && addr.unixPath[lastSlash] != '/')
+        --lastSlash;
+    const size_t parentLen = (lastSlash == 0U) ? 1U : lastSlash;
+    const size_t copied = victorios::ipc::copyPathToBuffer(
+        *vfsBuf, victorios::types::StringView(addr.unixPath, parentLen));
+    victorios::ipc::IpcMessage sReq { };
+    victorios::ipc::IpcMessage sRep { };
+    sReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::Stat);
+    sReq.regs[0] = static_cast<uint64_t>(copied);
+    if (victorios::user::sysIpcCall(2U, &sReq, &sRep) != 0LL)
+        return victorios::abi::kErrIo;
+    const int64_t rc = static_cast<int64_t>(sRep.regs[0]);
+    if (rc != 0LL)
+        return rc;
+    const auto kind = static_cast<victorios::fs::NodeKind>(sRep.regs[1] & 0xFFULL);
+    if (kind != victorios::fs::NodeKind::Directory)
+        return victorios::abi::kErrNotDir;
+    const uint32_t mode = static_cast<uint32_t>((sRep.regs[1] >> 16U) & 07777ULL);
+    victorios::ipc::StatExtMeta meta { };
+    copySpan(reinterpret_cast<uint8_t*>(&meta), vfsBuf->data, sizeof(meta));
+    const uint32_t need = requireWrite
+        ? (victorios::sys::kAccessWrite | victorios::sys::kAccessExec)
+        : victorios::sys::kAccessExec;
+    if (!victorios::sys::checkFileAccess(proc->creds, mode, meta.uid, meta.gid, need))
+        return victorios::abi::kErrPermission;
+    return 0LL;
+}
+
+/// @brief Check whether `proc` holds a live generation-matched reference to message queue `id`.
+/// @param proc Calling process entry.
+/// @param id Message queue slot index.
+/// @return True when `id` is in range, open in `proc`, and matches the active slot generation.
+static bool hasValidMqRef(const victorios::sys::ProcessEntry& proc, int32_t id) noexcept
+{
+    if (id < 0 || static_cast<size_t>(id) >= victorios::sys::kProcessMaxMqs)
+        return false;
+    const size_t idx = static_cast<size_t>(id);
+    return proc.mqOpenRefs[idx] > 0U && g_posixMqs.isActive(id)
+        && proc.mqOpenGen[idx] == g_posixMqs.mqGeneration(id);
+}
+
+/// @brief Check whether `proc` holds a live generation-matched reference to semaphore `id`.
+/// @param proc Calling process entry.
+/// @param id Semaphore slot index.
+/// @return True when `id` is in range, open in `proc`, and matches the active slot generation.
+static bool hasValidSemRef(const victorios::sys::ProcessEntry& proc, int32_t id) noexcept
+{
+    if (id < 0 || static_cast<size_t>(id) >= victorios::sys::kProcessMaxSems)
+        return false;
+    const size_t idx = static_cast<size_t>(id);
+    return proc.semOpenRefs[idx] > 0U && g_posixSems.isActive(id)
+        && proc.semOpenGen[idx] == g_posixSems.semGeneration(id);
+}
+
+/// @brief Release all POSIX message queue and semaphore handles owned by `proc`.
+/// @param proc Exiting or exec'ing process entry.
+static void releaseProcIpcHandles(victorios::sys::ProcessEntry& proc) noexcept
+{
+    for (size_t i = 0U; i < victorios::sys::kProcessMaxMqs; ++i) {
+        const int32_t id = static_cast<int32_t>(i);
+        const bool match = g_posixMqs.isActive(id)
+            && proc.mqOpenGen[i] == g_posixMqs.mqGeneration(id);
+        while (proc.mqOpenRefs[i] > 0U) {
+            --proc.mqOpenRefs[i];
+            if (match)
+                (void)g_posixMqs.mqClose(id);
+        }
+        proc.mqOpenGen[i] = 0ULL;
+        proc.mqAccessMask[i] = 0U;
+    }
+    for (size_t i = 0U; i < victorios::sys::kProcessMaxSems; ++i) {
+        const int32_t id = static_cast<int32_t>(i);
+        const bool match = g_posixSems.isActive(id)
+            && proc.semOpenGen[i] == g_posixSems.semGeneration(id);
+        while (proc.semOpenRefs[i] > 0U) {
+            --proc.semOpenRefs[i];
+            if (!match)
+                continue;
+            const uint64_t oldBack = g_posixSems.semBacking(id);
+            if (g_posixSems.semClose(id) == 0LL && oldBack != 0ULL
+                && g_posixSems.semBacking(id) == 0ULL) {
+                (void)victorios::user::sysCapRevoke(
+                    kPosixSemCapSlotBase + static_cast<uint32_t>(i));
+                (void)victorios::user::sysVmUnmap(oldBack, 4096ULL);
+            }
+        }
+        proc.semOpenGen[i] = 0ULL;
+    }
+}
+
+/// @brief Tear down all descriptors, IPC handles, locks, and mmap caches for an exiting process.
+/// @param target Exiting process entry.
+/// @param releaseBackendRefs True to decrement VFS, network, PTY, shared-memory, queue, and semaphore references.
+static void teardownProcessResources(victorios::sys::ProcessEntry& target,
+    bool releaseBackendRefs) noexcept
+{
+    if (releaseBackendRefs) {
+        updateTablePipeRefs(target.fds, false);
+        releaseProcIpcHandles(target);
+    }
+    g_fileLocks.releaseProcess(target.pid);
+    dropFileMmapCache(target.pid, -1);
+}
+
+/// @brief Generate a non-zero 64-bit `CSPRNG` token authenticating a forked child's slot bind.
+/// @return Non-zero token value, or zero when kernel entropy failed.
+static uint64_t nextForkBindToken() noexcept
+{
+    uint64_t tok = 0ULL;
+    if (victorios::user::sysGetEntropy(&tok, sizeof(tok)) != 0LL)
+        return 0ULL;
+    return tok | 1ULL;
+}
+
+/// @brief Resolve active ProcessEntry and client IPC buffer strictly from sender badge.
+/// @param req Incoming IPC request carrying sender badge.
 /// @param defaultBuf Legacy Milestone 5 (`M5`) shared client buffer mapped at kClientPosixBufAddr.
 /// @param outBuf Output pointer receiving the caller's mapped SharedIpcBuffer.
 /// @param outIsM6 Output flag set true when sender carries a Milestone 6 badged slot.
-/// @return Matching ProcessEntry pointer, or nullptr when absent.
+/// @return Matching Running ProcessEntry pointer, or nullptr when absent.
 static victorios::sys::ProcessEntry* resolveCallerProcess(const victorios::ipc::IpcMessage& req,
     victorios::ipc::SharedIpcBuffer* defaultBuf, victorios::ipc::SharedIpcBuffer*& outBuf,
     bool& outIsM6) noexcept
@@ -697,8 +995,7 @@ static victorios::sys::ProcessEntry* resolveCallerProcess(const victorios::ipc::
         const uint32_t slot = static_cast<uint32_t>(req.badge - 0x100ULL);
         outBuf = g_clientPoolBufs[slot] != nullptr ? g_clientPoolBufs[slot] : defaultBuf;
         outIsM6 = true;
-        const int32_t explicitPid = static_cast<int32_t>(req.regs[0]);
-        return explicitPid > 0 ? g_procs.findProcess(explicitPid) : g_procs.findByClientSlot(slot);
+        return g_procs.findByClientSlot(slot);
     }
     outBuf = defaultBuf;
     outIsM6 = false;
@@ -729,13 +1026,15 @@ static size_t resolveClientPathToVfs(const victorios::sys::ProcessEntry* proc,
 }
 
 /// @brief Ring-3 entry point for the POSIX personality server (posix.elf).
-extern "C" [[noreturn]] void posixServerEntry()
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntry()
 {
     using namespace victorios::abi;
     using namespace victorios::fs;
     using namespace victorios::ipc;
     using namespace victorios::sys;
     using namespace victorios::user;
+
+    initServerStackGuard();
 
     if (sysMapFrame(3U, kClientPosixBufAddr, true) != 0LL
         || sysMapFrame(4U, kPosixVfsBufAddr, true) != 0LL
@@ -754,6 +1053,12 @@ extern "C" [[noreturn]] void posixServerEntry()
 
     (void)g_procs.createInitProcess();
     g_sysv.reset();
+    {
+        IpcMessage initReq { };
+        IpcMessage initRep { };
+        initReq.label = 0x1100ULL;
+        (void)sysIpcCall(7U, &initReq, &initRep);
+    }
 
     for (;;) {
         IpcMessage req { };
@@ -766,9 +1071,32 @@ extern "C" [[noreturn]] void posixServerEntry()
         SharedIpcBuffer* clientBuf = defaultBuf;
         bool isM6Caller = false;
         ProcessEntry* proc = resolveCallerProcess(req, defaultBuf, clientBuf, isM6Caller);
-        writeCallerCreds(*vfsBuf, proc != nullptr ? proc->creds : victorios::sys::kRootCreds);
+        const PosixOp op = static_cast<PosixOp>(req.label);
+        const bool isUnboundRegister = (op == PosixOp::RegisterTid && isM6Caller && proc == nullptr);
+        if (op == PosixOp::Shutdown) {
+            const ProcessEntry* initProc = g_procs.findProcess(1);
+            const bool initRoot = (isM6Caller && req.badge == 0x100ULL && initProc != nullptr
+                && initProc->creds.isRoot());
+            const bool callerRoot = (proc != nullptr && proc->state == ProcessState::Running
+                && proc->creds.isRoot());
+            if (!callerRoot && !initRoot) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                if (sysIpcReply(&rep) != 0LL)
+                    sysExit(3LL);
+                continue;
+            }
+        } else if (!isUnboundRegister && (proc == nullptr || proc->state != ProcessState::Running)) {
+            rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+            if (sysIpcReply(&rep) != 0LL)
+                sysExit(3LL);
+            continue;
+        }
+        if (proc != nullptr) {
+            writeCallerCreds(*vfsBuf, proc->creds);
+            syncVfsChroot(vfsBuf, proc);
+        }
 
-        switch (static_cast<PosixOp>(req.label)) {
+        switch (op) {
         case PosixOp::Open: {
             if (proc == nullptr) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
@@ -796,14 +1124,101 @@ extern "C" [[noreturn]] void posixServerEntry()
                 }
                 if (procKind == ProcPathKind::PidFdEntry) {
                     const ProcessEntry* target = g_procs.findProcess(procPid);
-                    const FdEntry* src = target != nullptr ? target->fds.getConst(procFd) : nullptr;
+                    if (target == nullptr || target->state != ProcessState::Running) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                        break;
+                    }
+                    if (!victorios::sys::canAccessProcPid(
+                            proc->pid, target->pid, proc->creds.isRoot())) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                        break;
+                    }
+                    const FdEntry* src = target->fds.getConst(procFd);
                     if (src == nullptr) {
                         rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                         break;
                     }
                     FdEntry copy = *src;
                     copy.cloexec = false;
+                    const uint32_t acc = openFlags & 3U;
+                    const bool wantsWrite = (acc == kOpenWriteOnly) || (acc == kOpenReadWrite)
+                        || ((openFlags & kOpenTrunc) != 0U);
+                    uint32_t need = 0U;
+                    if (acc != kOpenWriteOnly)
+                        need |= victorios::sys::kAccessRead;
+                    if (wantsWrite)
+                        need |= victorios::sys::kAccessWrite;
+                    if (copy.kind == FdKind::PipeRead && wantsWrite) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                        break;
+                    }
+                    if (copy.kind == FdKind::PipeWrite && (need & victorios::sys::kAccessRead) != 0U) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                        break;
+                    }
+                    if (copy.kind == FdKind::Shm) {
+                        const size_t shmSlot = static_cast<size_t>(copy.backendId);
+                        if (shmSlot >= kMaxShmObjects || !g_shm[shmSlot].used) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                            break;
+                        }
+                        if (!checkFileAccess(proc->creds, g_shm[shmSlot].mode,
+                                g_shm[shmSlot].uid, g_shm[shmSlot].gid,
+                                shmOpenAccessMask(openFlags))) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                            break;
+                        }
+                    }
                     if (copy.kind == FdKind::VfsFile) {
+                        IpcMessage sReq { };
+                        IpcMessage sRep { };
+                        sReq.label = static_cast<uint64_t>(VfsOp::Fstat);
+                        sReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(copy.backendId));
+                        if (sysIpcCall(2U, &sReq, &sRep) != 0LL
+                            || static_cast<int64_t>(sRep.regs[0]) != 0LL) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                            break;
+                        }
+                        const uint32_t fileMode = static_cast<uint32_t>(
+                            (sRep.regs[1] >> 16U) & 07777ULL);
+                        StatExtMeta meta { };
+                        copySpan(reinterpret_cast<uint8_t*>(&meta), vfsBuf->data, sizeof(meta));
+                        if (!checkFileAccess(proc->creds, fileMode, meta.uid, meta.gid, need)) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                            break;
+                        }
+                        IpcMessage pReq { };
+                        IpcMessage pRep { };
+                        pReq.label = static_cast<uint64_t>(VfsOp::GetPath);
+                        pReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(copy.backendId));
+                        if (sysIpcCall(2U, &pReq, &pRep) != 0LL
+                            || static_cast<int64_t>(pRep.regs[0]) <= 0LL) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                            break;
+                        }
+                        const size_t pLen = static_cast<size_t>(pRep.regs[0]);
+                        if (!isPathInsideRootDir(proc, vfsBuf->path, pLen)) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                            break;
+                        }
+                        if (wantsWrite) {
+                            IpcMessage oReq { };
+                            IpcMessage oRep { };
+                            oReq.label = static_cast<uint64_t>(VfsOp::Open);
+                            oReq.regs[0] = static_cast<uint64_t>(pLen);
+                            oReq.regs[1] = static_cast<uint64_t>(openFlags);
+                            oReq.regs[2] = 0ULL;
+                            if (sysIpcCall(2U, &oReq, &oRep) != 0LL
+                                || static_cast<int64_t>(oRep.regs[0]) != 0LL) {
+                                rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                                break;
+                            }
+                            IpcMessage cReq { };
+                            IpcMessage cRep { };
+                            cReq.label = static_cast<uint64_t>(VfsOp::Close);
+                            cReq.regs[0] = oRep.regs[1];
+                            (void)sysIpcCall(2U, &cReq, &cRep);
+                        }
                         copy.offset = 0ULL;
                         copy.flags = openFlags;
                         if ((openFlags & kOpenTrunc) != 0U) {
@@ -822,6 +1237,11 @@ extern "C" [[noreturn]] void posixServerEntry()
                     }
                     updateVfsPipeRef(copy, true);
                     rep.regs[0] = static_cast<uint64_t>(newFd);
+                    break;
+                }
+                if (procKind == ProcPathKind::PidFdDir && procPid != proc->pid
+                    && !proc->creds.isRoot()) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPermission);
                     break;
                 }
                 const ProcPathKind effectiveKind = (procKind == ProcPathKind::SelfLink)
@@ -847,7 +1267,7 @@ extern "C" [[noreturn]] void posixServerEntry()
             const victorios::types::StringView normPath(vfsBuf->path, copied);
             if (isExactPath(normPath, "/dev/ptmx")) {
                 int32_t ptyId = -1;
-                const int64_t pRc = g_ptys.openMaster(ptyId);
+                const int64_t pRc = g_ptys.openMaster(ptyId, proc->creds.euid, proc->creds.egid);
                 if (pRc != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(pRc);
                     break;
@@ -864,7 +1284,11 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             int32_t slavePtyId = -1;
             if (PtyTable::parsePtsPath(normPath, slavePtyId)) {
-                const int64_t pRc = g_ptys.openSlave(slavePtyId);
+                const uint32_t acc = openFlags & 3U;
+                const uint32_t ptyNeed = (acc == kOpenReadWrite)
+                    ? (kAccessRead | kAccessWrite)
+                    : ((acc == kOpenWriteOnly) ? kAccessWrite : kAccessRead);
+                const int64_t pRc = g_ptys.openSlave(slavePtyId, &proc->creds, ptyNeed);
                 if (pRc != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(pRc);
                     break;
@@ -921,17 +1345,21 @@ extern "C" [[noreturn]] void posixServerEntry()
                 && !proc->creds.isRoot()) {
                 IpcMessage stReq { };
                 IpcMessage stRep { };
-                stReq.label = static_cast<uint64_t>(VfsOp::Stat);
-                stReq.regs[0] = static_cast<uint64_t>(copied);
+                stReq.label = static_cast<uint64_t>(VfsOp::Fstat);
+                stReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(nodeIdx));
                 if (sysIpcCall(2U, &stReq, &stRep) == 0LL && static_cast<int64_t>(stRep.regs[0]) == 0LL) {
-                    const uint32_t fmode = static_cast<uint32_t>(stRep.regs[1]) & 07777U;
-                    const uint32_t fuid = static_cast<uint32_t>(stRep.regs[2] & 0xFFFFFFFFULL);
-                    const uint32_t fgid = static_cast<uint32_t>((stRep.regs[2] >> 32U) & 0xFFFFFFFFULL);
-                    const uint32_t accessMask = (openFlags & 3U) == 3U
-                        ? victorios::sys::kAccessRead | victorios::sys::kAccessWrite
-                        : ((openFlags & 3U) == 2U ? victorios::sys::kAccessWrite
-                                                  : victorios::sys::kAccessRead);
-                    if (!victorios::sys::checkFileAccess(proc->creds, fmode, fuid, fgid, accessMask)) {
+                    const uint32_t fmode = static_cast<uint32_t>((stRep.regs[1] >> 16U) & 07777ULL);
+                    StatExtMeta fmeta { };
+                    copySpan(reinterpret_cast<uint8_t*>(&fmeta), vfsBuf->data, sizeof(fmeta));
+                    const uint32_t acc = openFlags & 3U;
+                    uint32_t accessMask = (acc == kOpenReadWrite)
+                        ? (victorios::sys::kAccessRead | victorios::sys::kAccessWrite)
+                        : ((acc == kOpenWriteOnly) ? victorios::sys::kAccessWrite
+                                                   : victorios::sys::kAccessRead);
+                    if ((openFlags & kOpenTrunc) != 0U)
+                        accessMask |= victorios::sys::kAccessWrite;
+                    if (!victorios::sys::checkFileAccess(
+                            proc->creds, fmode, fmeta.uid, fmeta.gid, accessMask)) {
                         IpcMessage cReq { };
                         IpcMessage cRep { };
                         cReq.label = static_cast<uint64_t>(VfsOp::Close);
@@ -981,9 +1409,10 @@ extern "C" [[noreturn]] void posixServerEntry()
                 const size_t maxBytes0 = req.regs[2] < kIpcDataMax
                     ? static_cast<size_t>(req.regs[2])
                     : kIpcDataMax;
-                const uint64_t avail = entry->offset < g_shm[slot].sizeBytes
-                    ? g_shm[slot].sizeBytes - entry->offset
-                    : 0ULL;
+                const uint64_t safeSize = g_shm[slot].sizeBytes < g_shm[slot].allocBytes
+                    ? g_shm[slot].sizeBytes
+                    : g_shm[slot].allocBytes;
+                const uint64_t avail = entry->offset < safeSize ? safeSize - entry->offset : 0ULL;
                 const size_t n = maxBytes0 < avail ? maxBytes0 : static_cast<size_t>(avail);
                 if (n > 0U) {
                     const auto* src = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(
@@ -1113,7 +1542,7 @@ extern "C" [[noreturn]] void posixServerEntry()
                 const int64_t rc = g_ptys.writeMaster(entry->backendId,
                     victorios::types::Span<const uint8_t>(clientBuf->data, len), sig);
                 if (sig != 0U)
-                    deliverPtySignal(g_ptys.fgPgid(entry->backendId), sig);
+                    deliverPtySignal(entry->backendId, g_ptys.fgPgid(entry->backendId), sig);
                 rep.regs[0] = static_cast<uint64_t>(rc);
                 break;
             }
@@ -1128,9 +1557,10 @@ extern "C" [[noreturn]] void posixServerEntry()
                     rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                     break;
                 }
-                const uint64_t avail = entry->offset < g_shm[slot].sizeBytes
-                    ? g_shm[slot].sizeBytes - entry->offset
-                    : 0ULL;
+                const uint64_t safeSize = g_shm[slot].sizeBytes < g_shm[slot].allocBytes
+                    ? g_shm[slot].sizeBytes
+                    : g_shm[slot].allocBytes;
+                const uint64_t avail = entry->offset < safeSize ? safeSize - entry->offset : 0ULL;
                 const size_t n = len < avail ? len : static_cast<size_t>(avail);
                 if (n > 0U) {
                     auto* dst = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(
@@ -1237,13 +1667,20 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             int32_t ptsStatId = -1;
             if (PtyTable::parsePtsPath(victorios::types::StringView(vfsBuf->path, copied), ptsStatId)) {
-                if (!g_ptys.isActive(ptsStatId)) {
+                uint32_t pUid = 0U;
+                uint32_t pGid = 0U;
+                uint32_t pMode = 0620U;
+                if (!g_ptys.statSlot(ptsStatId, pUid, pGid, pMode)) {
                     rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                     break;
                 }
-                clearStatExtMeta(clientBuf);
+                StatExtMeta meta { };
+                meta.uid = pUid;
+                meta.gid = pGid;
+                copySpan(clientBuf->data, reinterpret_cast<const uint8_t*>(&meta), sizeof(meta));
                 rep.regs[0] = 0ULL;
-                rep.regs[1] = static_cast<uint64_t>(NodeKind::CharDevice) | (0620ULL << 16U);
+                rep.regs[1] = static_cast<uint64_t>(NodeKind::CharDevice)
+                    | (static_cast<uint64_t>(pMode) << 16U);
                 rep.regs[2] = 0ULL;
                 rep.regs[3] = static_cast<uint64_t>(400 + ptsStatId);
                 break;
@@ -1384,25 +1821,31 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                 break;
             }
-            if (proc == nullptr || clientBuf == nullptr) {
+            if (proc == nullptr || clientBuf == nullptr || vfsBuf == nullptr) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                 break;
             }
+            IpcMessage sReq { };
+            IpcMessage sRep { };
+            sReq.label = static_cast<uint64_t>(VfsOp::Fstat);
+            sReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
+            if (sysIpcCall(2U, &sReq, &sRep) != 0LL
+                || static_cast<int64_t>(sRep.regs[0]) != 0LL) {
+                rep.regs[0] = static_cast<uint64_t>(kErrIo);
+                break;
+            }
+            StatExtMeta extMeta { };
+            copySpan(reinterpret_cast<uint8_t*>(&extMeta), vfsBuf->data, sizeof(extMeta));
+            const uint64_t authDev = extMeta.dev != 0U ? static_cast<uint64_t>(extMeta.dev) : 1ULL;
+            const uint64_t authIno = sRep.regs[3] > 0ULL ? sRep.regs[3] : 1ULL;
             FcntlLockWire wire { };
             copySpan(reinterpret_cast<uint8_t*>(&wire), clientBuf->data, sizeof(wire));
+            wire.dev = authDev;
+            wire.ino = authIno;
             int64_t start = wire.fl.l_start;
             if (wire.fl.l_whence == 1) {
                 start += static_cast<int64_t>(entry->offset);
             } else if (wire.fl.l_whence == 2) {
-                IpcMessage sReq { };
-                IpcMessage sRep { };
-                sReq.label = static_cast<uint64_t>(VfsOp::Fstat);
-                sReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-                if (sysIpcCall(2U, &sReq, &sRep) != 0LL
-                    || static_cast<int64_t>(sRep.regs[0]) != 0LL) {
-                    rep.regs[0] = static_cast<uint64_t>(kErrIo);
-                    break;
-                }
                 start += static_cast<int64_t>(sRep.regs[2]);
             }
             if (start < 0LL) {
@@ -1411,15 +1854,23 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             if (wire.cmd == 5LL) {
                 victorios::sys::FileLock found { };
-                const int64_t rc = g_fileLocks.getLock(wire.dev, wire.ino, proc->pid,
+                const int64_t rc = g_fileLocks.getLock(authDev, authIno, proc->pid,
                     wire.fl.l_type, start, wire.fl.l_len, found);
                 wire.fl.l_type = found.used ? found.type : static_cast<int16_t>(victorios::sys::FileLockType::Unlock);
                 wire.fl.l_pid = found.used ? found.pid : 0;
                 copySpan(clientBuf->data, reinterpret_cast<const uint8_t*>(&wire), sizeof(wire));
                 rep.regs[0] = static_cast<uint64_t>(rc);
             } else if (wire.cmd == 6LL || wire.cmd == 7LL) {
+                const uint32_t acc = entry->flags & 3U;
+                if ((wire.fl.l_type == static_cast<int16_t>(victorios::sys::FileLockType::Read)
+                        && acc == kOpenWriteOnly)
+                    || (wire.fl.l_type == static_cast<int16_t>(victorios::sys::FileLockType::Write)
+                        && acc == kOpenReadOnly)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                    break;
+                }
                 victorios::sys::FileLock conflict { };
-                const int64_t rc = g_fileLocks.setLock(wire.dev, wire.ino, proc->pid,
+                const int64_t rc = g_fileLocks.setLock(authDev, authIno, proc->pid,
                     wire.fl.l_type, start, wire.fl.l_len, wire.cmd == 7LL, conflict);
                 if (rc != 0LL && conflict.used) {
                     wire.fl.l_type = conflict.type;
@@ -1456,28 +1907,65 @@ extern "C" [[noreturn]] void posixServerEntry()
             const bool create = (req.regs[2] & 0x40ULL) != 0ULL;
             const bool excl = (req.regs[2] & 0x80ULL) != 0ULL;
             const uint32_t mode = static_cast<uint32_t>(req.regs[3]);
+            const uint32_t mqAcc = static_cast<uint32_t>(req.regs[2]) & 3U;
+            const uint32_t mqMask = (mqAcc == 2U) ? (kAccessRead | kAccessWrite)
+                                                  : ((mqAcc == 1U) ? kAccessWrite : kAccessRead);
             victorios::sys::PosixMqAttr attr { };
             if (create && clientBuf != nullptr)
                 copySpan(reinterpret_cast<uint8_t*>(&attr), clientBuf->data, sizeof(attr));
-            const int64_t rc = g_posixMqs.mqOpen(
+            int64_t rc = g_posixMqs.mqOpen(
                 clientBuf != nullptr ? clientBuf->path : nullptr,
-                create, excl, mode, create ? &attr : nullptr);
+                create, excl, mode, create ? &attr : nullptr, &proc->creds, mqMask);
+            if (rc >= 0LL && static_cast<size_t>(rc) < victorios::sys::kProcessMaxMqs) {
+                const size_t slotIdx = static_cast<size_t>(rc);
+                const uint64_t gen = g_posixMqs.mqGeneration(static_cast<int32_t>(rc));
+                if (proc->mqOpenRefs[slotIdx] > 0U && proc->mqOpenGen[slotIdx] != gen) {
+                    proc->mqOpenRefs[slotIdx] = 0U;
+                    proc->mqAccessMask[slotIdx] = 0U;
+                }
+                if (proc->mqOpenRefs[slotIdx] >= 0xFFFFU) {
+                    (void)g_posixMqs.mqClose(static_cast<int32_t>(rc));
+                    rc = kErrMFile;
+                } else {
+                    ++proc->mqOpenRefs[slotIdx];
+                    proc->mqOpenGen[slotIdx] = gen;
+                    proc->mqAccessMask[slotIdx] |= static_cast<uint8_t>(mqMask);
+                }
+            }
             rep.regs[0] = static_cast<uint64_t>(rc);
             rep.regs[1] = rc >= 0LL ? static_cast<uint64_t>(rc) : 0ULL;
             break;
         }
         case PosixOp::MqClose: {
-            rep.regs[0] = static_cast<uint64_t>(
-                g_posixMqs.mqClose(static_cast<int32_t>(req.regs[1])));
+            const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidMqRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
+            const size_t slotIdx = static_cast<size_t>(id);
+            --proc->mqOpenRefs[slotIdx];
+            if (proc->mqOpenRefs[slotIdx] == 0U) {
+                proc->mqOpenGen[slotIdx] = 0ULL;
+                proc->mqAccessMask[slotIdx] = 0U;
+            }
+            rep.regs[0] = static_cast<uint64_t>(g_posixMqs.mqClose(id));
             break;
         }
         case PosixOp::MqUnlink: {
-            rep.regs[0] = static_cast<uint64_t>(
-                g_posixMqs.mqUnlink(clientBuf != nullptr ? clientBuf->path : nullptr));
+            rep.regs[0] = static_cast<uint64_t>(g_posixMqs.mqUnlink(
+                clientBuf != nullptr ? clientBuf->path : nullptr, &proc->creds));
             break;
         }
         case PosixOp::MqSend: {
             const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidMqRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
+            if ((proc->mqAccessMask[static_cast<size_t>(id)] & kAccessWrite) == 0U) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             const uint32_t prio = static_cast<uint32_t>(req.regs[2]);
             const size_t len = static_cast<size_t>(req.regs[3]);
             const size_t bounded = len < victorios::sys::kMaxPosixMqMsgBytes
@@ -1504,6 +1992,14 @@ extern "C" [[noreturn]] void posixServerEntry()
         }
         case PosixOp::MqRecv: {
             const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidMqRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
+            if ((proc->mqAccessMask[static_cast<size_t>(id)] & kAccessRead) == 0U) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             const size_t cap = static_cast<size_t>(req.regs[2]);
             const size_t bounded = cap < victorios::ipc::kIpcPayloadMax
                 ? cap
@@ -1518,30 +2014,47 @@ extern "C" [[noreturn]] void posixServerEntry()
             break;
         }
         case PosixOp::MqGetAttr: {
+            const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidMqRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             victorios::sys::PosixMqAttr attr { };
-            const int64_t rc = g_posixMqs.mqGetAttr(static_cast<int32_t>(req.regs[1]), attr);
+            const int64_t rc = g_posixMqs.mqGetAttr(id, attr);
             if (rc == 0LL && clientBuf != nullptr)
                 copySpan(clientBuf->data, reinterpret_cast<const uint8_t*>(&attr), sizeof(attr));
             rep.regs[0] = static_cast<uint64_t>(rc);
             break;
         }
         case PosixOp::MqSetAttr: {
+            const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidMqRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             victorios::sys::PosixMqAttr attr { };
             copySpan(reinterpret_cast<uint8_t*>(&attr), clientBuf->data, sizeof(attr));
-            rep.regs[0] = static_cast<uint64_t>(
-                g_posixMqs.mqSetAttr(static_cast<int32_t>(req.regs[1]), attr.flags));
+            rep.regs[0] = static_cast<uint64_t>(g_posixMqs.mqSetAttr(id, attr.flags));
             break;
         }
         case PosixOp::MqNotify: {
-            const int32_t callerPid = proc != nullptr ? proc->pid : 0;
+            const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidMqRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             rep.regs[0] = static_cast<uint64_t>(g_posixMqs.mqNotify(
-                static_cast<int32_t>(req.regs[1]), callerPid,
-                static_cast<int32_t>(req.regs[2]), req.regs[3] != 0ULL));
+                id, proc->pid, static_cast<int32_t>(req.regs[2]), req.regs[3] != 0ULL));
             break;
         }
         case PosixOp::MqWaiter: {
+            const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidMqRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             rep.regs[0] = static_cast<uint64_t>(g_posixMqs.mqWaiter(
-                static_cast<int32_t>(req.regs[1]), static_cast<int64_t>(req.regs[2])));
+                id, static_cast<int64_t>(req.regs[2])));
             break;
         }
         case PosixOp::SemOpen: {
@@ -1551,9 +2064,22 @@ extern "C" [[noreturn]] void posixServerEntry()
             const uint32_t value = static_cast<uint32_t>(req.regs[3] >> 16U);
             // Named semaphores are always accessed read-write; a reopen of an
             // existing object must pass a read-write DAC check against its mode.
-            const int64_t rc = g_posixSems.semOpen(
+            int64_t rc = g_posixSems.semOpen(
                 clientBuf != nullptr ? clientBuf->path : nullptr, create, excl, mode, value,
-                proc != nullptr ? &proc->creds : nullptr, victorios::sys::kSemOpenAccessMask);
+                &proc->creds, victorios::sys::kSemOpenAccessMask);
+            if (rc >= 0LL && static_cast<size_t>(rc) < victorios::sys::kProcessMaxSems) {
+                const size_t slotIdx = static_cast<size_t>(rc);
+                const uint64_t gen = g_posixSems.semGeneration(static_cast<int32_t>(rc));
+                if (proc->semOpenRefs[slotIdx] > 0U && proc->semOpenGen[slotIdx] != gen)
+                    proc->semOpenRefs[slotIdx] = 0U;
+                if (proc->semOpenRefs[slotIdx] >= 0xFFFFU) {
+                    (void)g_posixSems.semClose(static_cast<int32_t>(rc));
+                    rc = kErrMFile;
+                } else {
+                    ++proc->semOpenRefs[slotIdx];
+                    proc->semOpenGen[slotIdx] = gen;
+                }
+            }
             // Allocate the shared backing page on first use so clients can
             // wait on a futex word shared across processes.
             if (rc >= 0LL && g_posixSems.semBacking(static_cast<int32_t>(rc)) == 0ULL) {
@@ -1561,11 +2087,19 @@ extern "C" [[noreturn]] void posixServerEntry()
                 (void)g_posixSems.semGetValue(static_cast<int32_t>(rc), curValue);
                 const int64_t mapped = victorios::user::sysVmMap(0ULL, 4096ULL, 3ULL);
                 if (mapped > 0LL) {
-                    auto* page = reinterpret_cast<int32_t*>(static_cast<uintptr_t>(mapped));
-                    page[0] = curValue;
-                    page[1] = 0;
-                    (void)g_posixSems.semAttachBacking(
-                        static_cast<int32_t>(rc), static_cast<uint64_t>(mapped), curValue);
+                    const uint32_t semSlot = kPosixSemCapSlotBase + static_cast<uint32_t>(rc);
+                    (void)victorios::user::sysCapRevoke(semSlot);
+                    if (victorios::user::sysVmCreateSharedCap(
+                            static_cast<uint64_t>(mapped), 1ULL, semSlot)
+                        == 0LL) {
+                        auto* page = reinterpret_cast<int32_t*>(static_cast<uintptr_t>(mapped));
+                        page[0] = curValue;
+                        page[1] = 0;
+                        (void)g_posixSems.semAttachBacking(
+                            static_cast<int32_t>(rc), static_cast<uint64_t>(mapped), curValue);
+                    } else {
+                        (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), 4096ULL);
+                    }
                 }
             }
             rep.regs[0] = static_cast<uint64_t>(rc);
@@ -1574,16 +2108,22 @@ extern "C" [[noreturn]] void posixServerEntry()
         }
         case PosixOp::SemInfo: {
             const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidSemRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             const uint64_t backing = g_posixSems.semBacking(id);
-            if (backing == 0ULL) {
+            if (backing == 0ULL
+                || static_cast<size_t>(id) >= victorios::sys::kMaxPosixSems) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                 break;
             }
             int32_t curValue = 0;
             (void)g_posixSems.semGetValue(id, curValue);
-            if (clientBuf != nullptr) {
-                const int64_t phys = victorios::user::sysQueryVirtPhys(backing);
-                *reinterpret_cast<uint64_t*>(clientBuf->data) = phys > 0LL ? static_cast<uint64_t>(phys) : 0ULL;
+            const uint32_t semSlot = kPosixSemCapSlotBase + static_cast<uint32_t>(id);
+            if (!attachReplySharedCap(rep, semSlot, true)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
             }
             rep.regs[0] = 0ULL;
             rep.regs[1] = 1ULL;
@@ -1591,18 +2131,50 @@ extern "C" [[noreturn]] void posixServerEntry()
             break;
         }
         case PosixOp::SemClose: {
-            rep.regs[0] = static_cast<uint64_t>(
-                g_posixSems.semClose(static_cast<int32_t>(req.regs[1])));
+            const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidSemRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
+            const size_t slotIdx = static_cast<size_t>(id);
+            --proc->semOpenRefs[slotIdx];
+            if (proc->semOpenRefs[slotIdx] == 0U)
+                proc->semOpenGen[slotIdx] = 0ULL;
+            const uint64_t oldBacking = g_posixSems.semBacking(id);
+            const int64_t rc = g_posixSems.semClose(id);
+            if (rc == 0LL && oldBacking != 0ULL && g_posixSems.semBacking(id) == 0ULL) {
+                (void)victorios::user::sysCapRevoke(
+                    kPosixSemCapSlotBase + static_cast<uint32_t>(id));
+                (void)victorios::user::sysVmUnmap(oldBacking, 4096ULL);
+            }
+            rep.regs[0] = static_cast<uint64_t>(rc);
             break;
         }
         case PosixOp::SemUnlink: {
-            rep.regs[0] = static_cast<uint64_t>(g_posixSems.semUnlink(
-                clientBuf != nullptr ? clientBuf->path : nullptr,
-                proc != nullptr ? &proc->creds : nullptr));
+            uint64_t oldBackings[victorios::sys::kMaxPosixSems] { };
+            for (size_t i = 0U; i < victorios::sys::kMaxPosixSems; ++i)
+                oldBackings[i] = g_posixSems.semBacking(static_cast<int32_t>(i));
+            const int64_t rc = g_posixSems.semUnlink(
+                clientBuf != nullptr ? clientBuf->path : nullptr, &proc->creds);
+            if (rc == 0LL) {
+                for (size_t i = 0U; i < victorios::sys::kMaxPosixSems; ++i) {
+                    if (oldBackings[i] != 0ULL
+                        && g_posixSems.semBacking(static_cast<int32_t>(i)) == 0ULL) {
+                        (void)victorios::user::sysCapRevoke(
+                            kPosixSemCapSlotBase + static_cast<uint32_t>(i));
+                        (void)victorios::user::sysVmUnmap(oldBackings[i], 4096ULL);
+                    }
+                }
+            }
+            rep.regs[0] = static_cast<uint64_t>(rc);
             break;
         }
         case PosixOp::PosixSemCtl: {
             const int32_t id = static_cast<int32_t>(req.regs[1]);
+            if (!hasValidSemRef(*proc, id)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
+            }
             const int64_t cmd = static_cast<int64_t>(req.regs[2]);
             if (cmd == 1LL) {
                 const bool nonblock = req.regs[3] != 0ULL;
@@ -1648,9 +2220,9 @@ extern "C" [[noreturn]] void posixServerEntry()
                     }
                 }
             }
-            const uint32_t childSlot = isM6Caller ? g_procs.allocateFreeClientSlot() : 0U;
-            if (isM6Caller && childSlot == 0U) {
-                rep.regs[0] = static_cast<uint64_t>(kErrAgain);
+            const uint64_t bindToken = isM6Caller ? nextForkBindToken() : 0ULL;
+            if (isM6Caller && bindToken == 0ULL) {
+                rep.regs[0] = static_cast<uint64_t>(kErrIo);
                 break;
             }
             const int32_t childPid = g_procs.forkProcess(parentPid);
@@ -1660,11 +2232,36 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             ProcessEntry* childProc = g_procs.findProcess(childPid);
             if (childProc != nullptr) {
-                childProc->clientSlot = childSlot;
+                childProc->clientSlot = isM6Caller ? kUnboundClientSlot : 0U;
+                childProc->forkBindToken = bindToken;
                 updateTablePipeRefs(childProc->fds, true);
+                for (size_t m = 0U; m < kProcessMaxMqs; ++m) {
+                    const int32_t mqId = static_cast<int32_t>(m);
+                    if (childProc->mqOpenRefs[m] == 0U)
+                        continue;
+                    if (!g_posixMqs.isActive(mqId)
+                        || g_posixMqs.mqGeneration(mqId) != childProc->mqOpenGen[m]
+                        || g_posixMqs.mqAddRef(mqId, childProc->mqOpenRefs[m]) != 0LL) {
+                        childProc->mqOpenRefs[m] = 0U;
+                        childProc->mqOpenGen[m] = 0ULL;
+                        childProc->mqAccessMask[m] = 0U;
+                    }
+                }
+                for (size_t s = 0U; s < kProcessMaxSems; ++s) {
+                    const int32_t semId = static_cast<int32_t>(s);
+                    if (childProc->semOpenRefs[s] == 0U)
+                        continue;
+                    if (!g_posixSems.isActive(semId)
+                        || g_posixSems.semGeneration(semId) != childProc->semOpenGen[s]
+                        || !g_posixSems.semBacking(semId)
+                        || g_posixSems.semAddRef(semId, childProc->semOpenRefs[s]) != 0LL) {
+                        childProc->semOpenRefs[s] = 0U;
+                        childProc->semOpenGen[s] = 0ULL;
+                    }
+                }
             }
             rep.regs[0] = static_cast<uint64_t>(childPid);
-            rep.regs[1] = static_cast<uint64_t>(childSlot);
+            rep.regs[1] = bindToken;
             break;
         }
         case PosixOp::WaitPid: {
@@ -1680,8 +2277,7 @@ extern "C" [[noreturn]] void posixServerEntry()
                     continue;
                 const int64_t q = sysQueryTidExit(child->kernelTid);
                 if (q > 0LL) {
-                    if (isM6Caller)
-                        updateTablePipeRefs(child->fds, false);
+                    teardownProcessResources(*child, isM6Caller);
                     (void)g_procs.markExited(child->pid, static_cast<int32_t>(q - 1LL));
                 } else if (q < 0LL) {
                     int32_t fatalSig = 6;
@@ -1693,8 +2289,7 @@ extern "C" [[noreturn]] void posixServerEntry()
                             break;
                         }
                     }
-                    if (isM6Caller)
-                        updateTablePipeRefs(child->fds, false);
+                    teardownProcessResources(*child, isM6Caller);
                     (void)g_procs.markExited(child->pid, 128 + fatalSig);
                 }
             }
@@ -1729,7 +2324,7 @@ extern "C" [[noreturn]] void posixServerEntry()
                     rep.regs[0] = static_cast<uint64_t>(kErrSrch);
                     break;
                 }
-                if (proc != nullptr && !canSignal(proc->creds, *targetProc)) {
+                if (!canSendSignal(proc, *targetProc, sig)) {
                     rep.regs[0] = static_cast<uint64_t>(kErrPerm);
                     break;
                 }
@@ -1737,14 +2332,17 @@ extern "C" [[noreturn]] void posixServerEntry()
                     rep.regs[0] = 0ULL;
                     break;
                 }
+                const int32_t targetPpid = targetProc->ppid;
                 if (targetProc->kernelTid != 0ULL)
                     (void)sysKillTid(targetProc->kernelTid, sig);
+                if (sig == kSigKill)
+                    teardownProcessResources(*targetProc, isM6Caller);
                 rep.regs[0] = sig < 32U
                     ? static_cast<uint64_t>(g_procs.sendSignal(targetPid, sig))
                     : 0ULL;
                 // Stop/continue signals trigger SIGCHLD to the parent with proper si_code.
                 if (sig == 19U || sig == 20U || sig == 21U || sig == 22U || sig == 18U) {
-                    ProcessEntry* parent = g_procs.findProcess(targetProc->ppid);
+                    ProcessEntry* parent = g_procs.findProcess(targetPpid);
                     if (parent != nullptr && parent->state == ProcessState::Running
                         && parent->kernelTid != 0ULL) {
                         const int32_t cldCode = (sig == 18U) ? 6 : 5;
@@ -1764,9 +2362,11 @@ extern "C" [[noreturn]] void posixServerEntry()
                 ProcessEntry* target = g_procs.entryAt(idx);
                 if (target == nullptr || target->state != ProcessState::Running)
                     continue;
+                if (groupSel == -1 && target->pid == 1)
+                    continue;
                 if (groupSel != -1 && target->pgid != groupSel)
                     continue;
-                if (proc != nullptr && !canSignal(proc->creds, *target)) {
+                if (!canSendSignal(proc, *target, sig)) {
                     denied = true;
                     continue;
                 }
@@ -1780,10 +2380,13 @@ extern "C" [[noreturn]] void posixServerEntry()
                     && proc != nullptr && target->kernelTid != 0ULL
                     && target->kernelTid == proc->kernelTid)
                     continue;
+                const int32_t killedPid = target->pid;
                 if (target->kernelTid != 0ULL)
                     (void)sysKillTid(target->kernelTid, sig);
+                if (sig == kSigKill)
+                    teardownProcessResources(*target, isM6Caller);
                 if (sig < 32U)
-                    (void)g_procs.sendSignal(target->pid, sig);
+                    (void)g_procs.sendSignal(killedPid, sig);
             }
             if (!found) {
                 rep.regs[0] = static_cast<uint64_t>(kErrSrch);
@@ -1805,7 +2408,7 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrSrch);
                 break;
             }
-            if (proc != nullptr && !canSignal(proc->creds, *targetProc)) {
+            if (!canSendSignal(proc, *targetProc, sig)) {
                 rep.regs[0] = static_cast<uint64_t>(kErrPerm);
                 break;
             }
@@ -1830,17 +2433,14 @@ extern "C" [[noreturn]] void posixServerEntry()
             break;
         }
         case PosixOp::ExitProc: {
-            ProcessEntry* target = (isM6Caller && proc != nullptr && req.regs[0] == 0ULL)
+            ProcessEntry* target = isM6Caller
                 ? proc
                 : g_procs.findProcess(static_cast<int32_t>(req.regs[0]));
             if (target == nullptr) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                 break;
             }
-            if (isM6Caller)
-                updateTablePipeRefs(target->fds, false);
-            g_fileLocks.releaseProcess(target->pid);
-            dropFileMmapCache(target->pid, -1);
+            teardownProcessResources(*target, isM6Caller);
             target->exitUserTicks = req.regs[2];
             target->exitSysTicks = req.regs[3];
             const bool ok = g_procs.markExited(target->pid, static_cast<int32_t>(req.regs[1]));
@@ -1856,41 +2456,133 @@ extern "C" [[noreturn]] void posixServerEntry()
             break;
         }
         case PosixOp::ExecNotify: {
-            if (proc != nullptr) {
-                closeCloexecWithNotify(proc->fds);
-                proc->hasExeced = true;
-                proc->noCldWait = false;
-                if (req.regs[2] != 0ULL)
-                    proc->kernelTid = req.regs[2];
-                const size_t pathLen = static_cast<size_t>(req.regs[1]);
-                if (pathLen > 0U) {
-                    const victorios::types::StringView execPath = readPathFromBuffer(*clientBuf, pathLen);
-                    g_procs.setComm(proc->pid, execPath.data(), execPath.size());
-                    const size_t execResolved = resolveClientPathToVfs(proc, clientBuf, pathLen, vfsBuf);
-                    if (execResolved != 0U) {
-                        IpcMessage sReq { };
-                        IpcMessage sRep { };
-                        sReq.label = static_cast<uint64_t>(VfsOp::Stat);
-                        sReq.regs[0] = static_cast<uint64_t>(execResolved);
-                        if (sysIpcCall(2U, &sReq, &sRep) == 0LL
-                            && static_cast<int64_t>(sRep.regs[0]) == 0LL) {
-                            const uint32_t fileMode = static_cast<uint32_t>(
-                                (sRep.regs[1] >> 16U) & 07777ULL);
-                            StatExtMeta meta { };
-                            copySpan(reinterpret_cast<uint8_t*>(&meta), vfsBuf->data, sizeof(meta));
-                            if ((fileMode & victorios::sys::kModeSetUid) != 0U) {
-                                proc->creds.uid = meta.uid;
-                                proc->creds.euid = meta.uid;
-                                proc->creds.suid = meta.uid;
+            proc->pendingSetUidValid = false;
+            proc->pendingSetGidValid = false;
+            const size_t pathLen = static_cast<size_t>(req.regs[1]);
+            if (pathLen == 0U) {
+                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                break;
+            }
+            const victorios::types::StringView execPath = readPathFromBuffer(*clientBuf, pathLen);
+            const size_t execResolved = resolveClientPathToVfs(proc, clientBuf, pathLen, vfsBuf);
+            if (execResolved == 0U) {
+                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                break;
+            }
+            IpcMessage sReq { };
+            IpcMessage sRep { };
+            sReq.label = static_cast<uint64_t>(VfsOp::Stat);
+            sReq.regs[0] = static_cast<uint64_t>(execResolved);
+            if (sysIpcCall(2U, &sReq, &sRep) != 0LL
+                || static_cast<int64_t>(sRep.regs[0]) != 0LL) {
+                rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                break;
+            }
+            const NodeKind execKind = static_cast<NodeKind>(sRep.regs[1] & 0xFFULL);
+            const uint32_t fileMode = static_cast<uint32_t>((sRep.regs[1] >> 16U) & 07777ULL);
+            StatExtMeta meta { };
+            copySpan(reinterpret_cast<uint8_t*>(&meta), vfsBuf->data, sizeof(meta));
+            if (execKind != NodeKind::File) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                break;
+            }
+            if (!checkFileAccess(proc->creds, fileMode, meta.uid, meta.gid, kAccessExec)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                break;
+            }
+            closeCloexecWithNotify(proc->fds);
+            releaseProcIpcHandles(*proc);
+            proc->hasExeced = true;
+            proc->noCldWait = false;
+            if (isM6Caller) {
+                if (req.senderTid != 0ULL)
+                    proc->kernelTid = req.senderTid;
+            } else if (req.regs[2] != 0ULL && (proc->kernelTid == 0ULL || proc->kernelTid == req.regs[2])) {
+                proc->kernelTid = req.regs[2];
+            }
+            g_procs.setComm(proc->pid, execPath.data(), execPath.size());
+
+            const bool wantsSetUid = (fileMode & kModeSetUid) != 0U
+                && (meta.uid != proc->creds.euid || meta.uid != proc->creds.suid);
+            const bool wantsSetGid = (fileMode & kModeSetGid) != 0U
+                && (meta.gid != proc->creds.egid || meta.gid != proc->creds.sgid);
+            if (!wantsSetUid)
+                proc->creds.suid = proc->creds.euid;
+            if (!wantsSetGid)
+                proc->creds.sgid = proc->creds.egid;
+            if ((wantsSetUid || wantsSetGid) && proc->kernelTid != 0ULL) {
+                // Hash the authoritative VFS file contents with server privilege
+                // so execute-only setuid binaries can still be verified.
+                writeCallerCreds(*vfsBuf, victorios::sys::kRootCreds);
+                IpcMessage oReq { };
+                IpcMessage oRep { };
+                oReq.label = static_cast<uint64_t>(VfsOp::Open);
+                oReq.regs[0] = static_cast<uint64_t>(execResolved);
+                oReq.regs[1] = 0ULL;
+                oReq.regs[2] = 0ULL;
+                if (sysIpcCall(2U, &oReq, &oRep) == 0LL
+                    && static_cast<int64_t>(oRep.regs[0]) == 0LL) {
+                    const int32_t execNode = static_cast<int32_t>(oRep.regs[1]);
+                    Sha256 hasher;
+                    uint64_t offset = 0ULL;
+                    uint8_t magic[4] { };
+                    size_t magicGot = 0U;
+                    bool readOk = true;
+                    while (offset <= victorios::abi::kMaxExecImageBytes) {
+                        IpcMessage rReq { };
+                        IpcMessage rRep { };
+                        rReq.label = static_cast<uint64_t>(VfsOp::Read);
+                        rReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(execNode));
+                        rReq.regs[1] = offset;
+                        rReq.regs[2] = kIpcPayloadMax;
+                        if (sysIpcCall(2U, &rReq, &rRep) != 0LL) {
+                            readOk = false;
+                            break;
+                        }
+                        const int64_t got = static_cast<int64_t>(rRep.regs[0]);
+                        if (got < 0LL) {
+                            readOk = false;
+                            break;
+                        }
+                        if (got == 0LL)
+                            break;
+                        const size_t n = static_cast<size_t>(got);
+                        for (size_t i = 0U; i < n && magicGot < 4U; ++i)
+                            magic[magicGot++] = vfsBuf->data[i];
+                        hasher.update(vfsBuf->data, n);
+                        offset += static_cast<uint64_t>(n);
+                    }
+                    IpcMessage cReq { };
+                    IpcMessage cRep { };
+                    cReq.label = static_cast<uint64_t>(VfsOp::Close);
+                    cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(execNode));
+                    (void)sysIpcCall(2U, &cReq, &cRep);
+                    writeCallerCreds(*vfsBuf, proc->creds);
+                    const bool isElf = (magicGot == 4U && magic[0] == 0x7FU
+                        && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F');
+                    if (readOk && isElf && offset > 0ULL) {
+                        Sha256Digest digest { };
+                        hasher.finalize(digest);
+                        const int64_t armRc = victorios::user::rawSyscall4(
+                            static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
+                            proc->kernelTid, UINT64_MAX,
+                            reinterpret_cast<uint64_t>(digest.bytes), 1ULL);
+                        if (armRc == 0LL) {
+                            if (wantsSetUid) {
+                                proc->pendingSetUidValid = true;
+                                proc->pendingSetUid = meta.uid;
                             }
-                            if ((fileMode & victorios::sys::kModeSetGid) != 0U) {
-                                proc->creds.gid = meta.gid;
-                                proc->creds.egid = meta.gid;
-                                proc->creds.sgid = meta.gid;
+                            if (wantsSetGid) {
+                                proc->pendingSetGidValid = true;
+                                proc->pendingSetGid = meta.gid;
                             }
                         }
                     }
                 }
+                if (!proc->pendingSetUidValid)
+                    proc->creds.suid = proc->creds.euid;
+                if (!proc->pendingSetGidValid)
+                    proc->creds.sgid = proc->creds.egid;
             }
             rep.regs[0] = 0ULL;
             break;
@@ -1901,9 +2593,12 @@ extern "C" [[noreturn]] void posixServerEntry()
             for (size_t idx = 0U; idx < victorios::sys::kMaxProcesses; ++idx) {
                 ProcessEntry* target = g_procs.entryAt(idx);
                 if (target != nullptr && target->state == ProcessState::Running
-                    && target->kernelTid == reapedTid) {
-                    if (isM6Caller)
-                        updateTablePipeRefs(target->fds, false);
+                    && target->kernelTid == reapedTid && target->ppid == proc->pid) {
+                    if (sysQueryTidExit(reapedTid) == 0LL) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                        break;
+                    }
+                    teardownProcessResources(*target, isM6Caller);
                     (void)g_procs.markExited(target->pid, exitStatus);
                     break;
                 }
@@ -1918,8 +2613,11 @@ extern "C" [[noreturn]] void posixServerEntry()
                 break;
             }
             if (entry->kind == FdKind::Console) {
+                const int64_t ready = victorios::user::rawSyscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole),
+                    0ULL, 0ULL, 1ULL);
                 rep.regs[0] = 0ULL;
-                rep.regs[1] = 0x100ULL;
+                rep.regs[1] = ready > 0LL ? 0x101ULL : 0x100ULL;
                 break;
             }
             if (entry->kind == FdKind::PipeRead || entry->kind == FdKind::PipeWrite) {
@@ -2249,11 +2947,20 @@ extern "C" [[noreturn]] void posixServerEntry()
                 }
                 if (chdirKind == ProcPathKind::PidCwd) {
                     const ProcessEntry* target = g_procs.findProcess(chdirPid);
-                    if (target == nullptr || target->state == ProcessState::Unused) {
+                    if (target == nullptr || target->state != ProcessState::Running) {
                         rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                         break;
                     }
+                    if (!victorios::sys::canAccessProcPid(
+                            proc->pid, target->pid, proc->creds.isRoot())) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                        break;
+                    }
                     const size_t tLen = boundedLength(target->cwd, kMaxCwdLen);
+                    if (!isPathInsideRootDir(proc, target->cwd, tLen)) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                        break;
+                    }
                     rep.regs[0] = g_procs.setCwd(proc->pid, target->cwd, tLen)
                         ? 0ULL
                         : static_cast<uint64_t>(kErrNameTooLong);
@@ -2264,6 +2971,10 @@ extern "C" [[noreturn]] void posixServerEntry()
                     size_t selfLen = 0U;
                     ProcFs::appendText(selfBuf, sizeof(selfBuf), selfLen, "/proc/");
                     ProcFs::appendI64(selfBuf, sizeof(selfBuf), selfLen, chdirPid);
+                    if (!isPathInsideRootDir(proc, selfBuf, selfLen)) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                        break;
+                    }
                     rep.regs[0] = g_procs.setCwd(proc->pid, selfBuf, selfLen)
                         ? 0ULL
                         : static_cast<uint64_t>(kErrNameTooLong);
@@ -2312,6 +3023,10 @@ extern "C" [[noreturn]] void posixServerEntry()
                 ProcFs::unpackHandle(entry->backendId, procKind, procPid);
                 char procPath[32] { };
                 const size_t pPos = formatProcDirPath(procKind, procPid, procPath, sizeof(procPath));
+                if (!isPathInsideRootDir(proc, procPath, pPos)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                    break;
+                }
                 rep.regs[0] = g_procs.setCwd(proc->pid, procPath, pPos)
                     ? 0ULL
                     : static_cast<uint64_t>(kErrNameTooLong);
@@ -2332,6 +3047,10 @@ extern "C" [[noreturn]] void posixServerEntry()
             const int64_t pathLen = static_cast<int64_t>(vRep.regs[0]);
             if (pathLen <= 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(pathLen < 0LL ? pathLen : kErrNoEnt);
+                break;
+            }
+            if (!isPathInsideRootDir(proc, vfsBuf->path, static_cast<size_t>(pathLen))) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPermission);
                 break;
             }
             rep.regs[0] = g_procs.setCwd(proc->pid, vfsBuf->path, static_cast<size_t>(pathLen))
@@ -2358,13 +3077,20 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             int32_t ptsLstatId = -1;
             if (PtyTable::parsePtsPath(victorios::types::StringView(vfsBuf->path, copied), ptsLstatId)) {
-                if (!g_ptys.isActive(ptsLstatId)) {
+                uint32_t pUid = 0U;
+                uint32_t pGid = 0U;
+                uint32_t pMode = 0620U;
+                if (!g_ptys.statSlot(ptsLstatId, pUid, pGid, pMode)) {
                     rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                     break;
                 }
-                clearStatExtMeta(clientBuf);
+                StatExtMeta meta { };
+                meta.uid = pUid;
+                meta.gid = pGid;
+                copySpan(clientBuf->data, reinterpret_cast<const uint8_t*>(&meta), sizeof(meta));
                 rep.regs[0] = 0ULL;
-                rep.regs[1] = static_cast<uint64_t>(NodeKind::CharDevice) | (0620ULL << 16U);
+                rep.regs[1] = static_cast<uint64_t>(NodeKind::CharDevice)
+                    | (static_cast<uint64_t>(pMode) << 16U);
                 rep.regs[2] = 0ULL;
                 rep.regs[3] = static_cast<uint64_t>(400 + ptsLstatId);
                 break;
@@ -2397,9 +3123,13 @@ extern "C" [[noreturn]] void posixServerEntry()
             size_t actual2 = 0U;
             while (actual2 < limit2 && clientBuf->data[actual2] != '\0')
                 ++actual2;
+            char resolvedLink[victorios::fs::kMaxVfsPathLen] { };
+            size_t resolvedLinkLen = 0U;
             size_t lLen = 0U;
             if (!VfsCore::resolvePath(cwd,
                     victorios::types::StringView(reinterpret_cast<const char*>(clientBuf->data), actual2),
+                    resolvedLink, sizeof(resolvedLink), resolvedLinkLen)
+                || !applyChrootRoot(proc, resolvedLink, resolvedLinkLen,
                     reinterpret_cast<char*>(vfsBuf->data), kIpcPathMax, lLen)) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
@@ -2440,7 +3170,16 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             if (procKind == ProcPathKind::PidFdEntry) {
                 const ProcessEntry* target = g_procs.findProcess(procPid);
-                const FdEntry* entry = target != nullptr ? target->fds.getConst(procFd) : nullptr;
+                if (target == nullptr || target->state != ProcessState::Running) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                    break;
+                }
+                if (!victorios::sys::canAccessProcPid(
+                        proc->pid, target->pid, proc->creds.isRoot())) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                    break;
+                }
+                const FdEntry* entry = target->fds.getConst(procFd);
                 if (entry == nullptr) {
                     rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                     break;
@@ -2486,8 +3225,13 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             if (procKind == ProcPathKind::PidCwd) {
                 const ProcessEntry* target = g_procs.findProcess(procPid);
-                if (target == nullptr || target->state == ProcessState::Unused) {
+                if (target == nullptr || target->state != ProcessState::Running) {
                     rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                    break;
+                }
+                if (!victorios::sys::canAccessProcPid(
+                        proc->pid, target->pid, proc->creds.isRoot())) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPermission);
                     break;
                 }
                 const size_t cwdLen = boundedLength(target->cwd, kMaxCwdLen);
@@ -2609,25 +3353,61 @@ extern "C" [[noreturn]] void posixServerEntry()
                     rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                     break;
                 }
-                const uint64_t pages = (newLen + 4095ULL) / 4096ULL;
-                if (pages > kMaxShmPages) {
+                uint64_t pages = 0ULL;
+                if (!victorios::sys::computeShmBackingPages(newLen, kMaxShmPages, pages)) {
                     rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                     break;
                 }
-                if (g_shm[slot].physBase == 0ULL && pages > 0U) {
-                    const int64_t mapped = sysVmMap(0ULL, pages * 4096ULL, 3ULL);
+                const uint64_t needBytes = pages * 4096ULL;
+                if (needBytes > g_shm[slot].allocBytes) {
+                    const uint64_t oldVirt = g_shm[slot].virtBacking;
+                    const uint64_t oldAlloc = g_shm[slot].allocBytes;
+                    const int64_t mapped = sysVmMap(0ULL, needBytes, 3ULL);
                     if (mapped <= 0LL) {
                         rep.regs[0] = static_cast<uint64_t>(kErrNoMem);
                         break;
                     }
-                    const int64_t phys = sysQueryVirtPhys(static_cast<uint64_t>(mapped));
-                    if (phys <= 0LL) {
-                        (void)sysVmUnmap(static_cast<uint64_t>(mapped), pages * 4096ULL);
-                        rep.regs[0] = static_cast<uint64_t>(kErrFault);
+                    if (oldVirt != 0ULL && g_shm[slot].sizeBytes > 0ULL) {
+                        const uint64_t oldSafe = g_shm[slot].sizeBytes < oldAlloc
+                            ? g_shm[slot].sizeBytes
+                            : oldAlloc;
+                        copySpan(reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(mapped)),
+                            reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(oldVirt)),
+                            static_cast<size_t>(oldSafe));
+                    }
+                    const uint64_t capPages = pages <= kMaxSharedInfoPages
+                        ? pages
+                        : kMaxSharedInfoPages;
+                    const uint32_t capSlot = kShmCapSlotBase + static_cast<uint32_t>(slot);
+                    (void)sysCapRevoke(capSlot);
+                    if (sysVmCreateSharedCap(static_cast<uint64_t>(mapped), capPages, capSlot)
+                        != 0LL) {
+                        (void)sysVmUnmap(static_cast<uint64_t>(mapped), needBytes);
+                        if (oldVirt != 0ULL && oldAlloc != 0ULL) {
+                            const uint64_t oldPages = oldAlloc / 4096ULL;
+                            const uint64_t oldCapPages = oldPages <= kMaxSharedInfoPages
+                                ? oldPages
+                                : kMaxSharedInfoPages;
+                            (void)sysVmCreateSharedCap(oldVirt, oldCapPages, capSlot);
+                        }
+                        rep.regs[0] = static_cast<uint64_t>(kErrNoMem);
                         break;
                     }
+                    if (oldVirt != 0ULL && oldAlloc != 0ULL)
+                        (void)sysVmUnmap(oldVirt, oldAlloc);
                     g_shm[slot].virtBacking = static_cast<uint64_t>(mapped);
-                    g_shm[slot].physBase = static_cast<uint64_t>(phys);
+                    g_shm[slot].allocBytes = needBytes;
+                    g_shm[slot].capSlot = capSlot;
+                } else if (newLen < g_shm[slot].sizeBytes && g_shm[slot].virtBacking != 0ULL) {
+                    const uint64_t oldSafe = g_shm[slot].sizeBytes < g_shm[slot].allocBytes
+                        ? g_shm[slot].sizeBytes
+                        : g_shm[slot].allocBytes;
+                    if (newLen < oldSafe) {
+                        auto* base = reinterpret_cast<uint8_t*>(
+                            static_cast<uintptr_t>(g_shm[slot].virtBacking));
+                        for (uint64_t i = newLen; i < oldSafe; ++i)
+                            base[i] = 0U;
+                    }
                 }
                 g_shm[slot].sizeBytes = newLen;
                 rep.regs[0] = 0ULL;
@@ -2675,12 +3455,24 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
-            if (req.regs[2] > req.regs[3]) {
-                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+            if (!victorios::sys::canUpdateRlimit(
+                    req.regs[2], req.regs[3], proc->rlimMax[resIdx], proc->creds.isRoot())) {
+                rep.regs[0] = static_cast<uint64_t>(
+                    req.regs[2] > req.regs[3] ? kErrInvalidArg : kErrPerm);
                 break;
             }
             proc->rlimCur[resIdx] = req.regs[2];
             proc->rlimMax[resIdx] = req.regs[3];
+            if (proc->kernelTid != 0ULL && resIdx == 9U) {
+                (void)rawSyscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitAs),
+                    req.regs[2], req.regs[3], proc->kernelTid);
+            }
+            if (proc->kernelTid != 0ULL && resIdx == 8U) {
+                (void)rawSyscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitMemlock),
+                    req.regs[2], req.regs[3], proc->kernelTid);
+            }
             rep.regs[0] = 0ULL;
             break;
         }
@@ -2702,11 +3494,21 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrSrch);
                 break;
             }
+            if (target != proc && !proc->creds.isRoot()
+                && proc->creds.euid != target->creds.uid
+                && proc->creds.uid != target->creds.uid) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
             int32_t val = static_cast<int32_t>(static_cast<int64_t>(req.regs[3]));
             if (val < -20)
                 val = -20;
             if (val > 19)
                 val = 19;
+            if (!proc->creds.isRoot() && val < target->niceValue) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
             target->niceValue = val;
             rep.regs[0] = 0ULL;
             break;
@@ -2730,13 +3532,23 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             const int32_t policy = static_cast<int32_t>(req.regs[2]);
             const int32_t prio = static_cast<int32_t>(static_cast<int64_t>(req.regs[3]));
+            if (policy != 0 && policy != 1 && policy != 2 && policy != 4) {
+                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                break;
+            }
             if (prio < 0 || prio > 99) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
-            // POSIX: non-root callers get EPERM for SCHED_FIFO/SCHED_RR (policy 1 or 2).
-            if ((policy == 1 || policy == 2) && proc != nullptr
-                && proc->creds.euid != victorios::sys::kRootUid) {
+            if (target != proc && !proc->creds.isRoot()
+                && proc->creds.euid != target->creds.uid
+                && proc->creds.uid != target->creds.uid) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
+            // POSIX: non-root callers get EPERM for real-time policies (FIFO, RR, SPORADIC).
+            if (!victorios::sys::isValidSchedulerPolicy(
+                    static_cast<uint32_t>(policy), proc->creds.isRoot())) {
                 rep.regs[0] = static_cast<uint64_t>(kErrPerm);
                 break;
             }
@@ -2774,9 +3586,16 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
+            if (target != proc && !proc->creds.isRoot()
+                && proc->creds.euid != target->creds.uid
+                && proc->creds.uid != target->creds.uid) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
             // POSIX: non-root callers get EPERM when the current policy is RT.
-            if ((target->schedPolicy == 1 || target->schedPolicy == 2) && proc != nullptr
-                && proc->creds.euid != victorios::sys::kRootUid) {
+            if ((target->schedPolicy == 1 || target->schedPolicy == 2
+                    || target->schedPolicy == 4)
+                && !proc->creds.isRoot()) {
                 rep.regs[0] = static_cast<uint64_t>(kErrPerm);
                 break;
             }
@@ -2791,14 +3610,130 @@ extern "C" [[noreturn]] void posixServerEntry()
             break;
         }
         case PosixOp::RegisterTid: {
-            if (proc != nullptr) {
-                if (req.regs[2] != 0ULL) {
-                    ProcessEntry* target = g_procs.findProcess(static_cast<int32_t>(req.regs[2]));
-                    if (target != nullptr && (target == proc || target->ppid == proc->pid))
-                        target->kernelTid = req.regs[1];
-                } else {
-                    proc->kernelTid = req.regs[1];
+            const uint64_t requestedTid = req.regs[1];
+            const int32_t targetPid = static_cast<int32_t>(req.regs[2]);
+            const uint64_t bindToken = req.regs[3];
+            if (isM6Caller && proc == nullptr) {
+                const uint64_t authTid = req.senderTgid != 0ULL ? req.senderTgid : req.senderTid;
+                if (authTid == 0ULL || (requestedTid != 0ULL && requestedTid != authTid)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
                 }
+                const uint32_t slot = static_cast<uint32_t>(req.badge - 0x100ULL);
+                ProcessEntry* target = g_procs.findProcess(targetPid);
+                if (target == nullptr || target->state != ProcessState::Running
+                    || target->clientSlot != kUnboundClientSlot
+                    || target->forkBindToken == 0ULL
+                    || target->forkBindToken != bindToken) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
+                }
+                bool tidConflict = false;
+                for (size_t i = 0U; i < kMaxProcesses; ++i) {
+                    const ProcessEntry* other = g_procs.entryAt(i);
+                    if (other != nullptr && other != target
+                        && other->state == ProcessState::Running
+                        && other->kernelTid == authTid) {
+                        tidConflict = true;
+                        break;
+                    }
+                }
+                if (tidConflict || (target->kernelTid != 0ULL && target->kernelTid != authTid)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
+                }
+                target->clientSlot = slot;
+                target->kernelTid = authTid;
+                target->forkBindToken = 0ULL;
+                rep.regs[0] = 0ULL;
+                break;
+            }
+            if (targetPid != 0) {
+                if (requestedTid == 0ULL) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                    break;
+                }
+                ProcessEntry* target = g_procs.findProcess(targetPid);
+                if (target == nullptr || target->state != ProcessState::Running
+                    || (target != proc && target->ppid != proc->pid)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
+                }
+                if (isM6Caller) {
+                    if (target == proc) {
+                        const uint64_t authTid = req.senderTgid != 0ULL ? req.senderTgid : req.senderTid;
+                        if (authTid == 0ULL || requestedTid != authTid) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                            break;
+                        }
+                    } else {
+                        if (target->clientSlot != kUnboundClientSlot || target->forkBindToken == 0ULL
+                            || target->forkBindToken != bindToken
+                            || req.senderTid == 0ULL
+                            || victorios::user::sysQueryParentTid(requestedTid)
+                                != static_cast<int64_t>(req.senderTid)) {
+                            rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                            break;
+                        }
+                    }
+                }
+                bool tidConflict = false;
+                for (size_t i = 0U; i < kMaxProcesses; ++i) {
+                    const ProcessEntry* other = g_procs.entryAt(i);
+                    if (other != nullptr && other != target
+                        && other->state == ProcessState::Running
+                        && other->kernelTid == requestedTid) {
+                        tidConflict = true;
+                        break;
+                    }
+                }
+                if (tidConflict || (target->kernelTid != 0ULL && target->kernelTid != requestedTid)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
+                }
+                target->kernelTid = requestedTid;
+                rep.regs[0] = 0ULL;
+                break;
+            }
+            const uint64_t newTid = isM6Caller ? req.senderTid : requestedTid;
+            if (newTid == 0ULL || (isM6Caller && requestedTid != 0ULL && requestedTid != newTid)) {
+                rep.regs[0] = static_cast<uint64_t>(isM6Caller ? kErrPerm : kErrInvalidArg);
+                break;
+            }
+            bool tidConflict = false;
+            for (size_t i = 0U; i < kMaxProcesses; ++i) {
+                const ProcessEntry* other = g_procs.entryAt(i);
+                if (other != nullptr && other != proc
+                    && other->state == ProcessState::Running
+                    && other->kernelTid == newTid) {
+                    tidConflict = true;
+                    break;
+                }
+            }
+            if (tidConflict || (proc->kernelTid != 0ULL && proc->kernelTid != newTid)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
+            proc->kernelTid = newTid;
+            if (proc->pendingSetUidValid || proc->pendingSetGidValid) {
+                const int64_t verified = victorios::user::rawSyscall4(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
+                    proc->kernelTid, UINT64_MAX - 1ULL, 0ULL, 0ULL);
+                if (verified == 1LL) {
+                    if (proc->pendingSetUidValid) {
+                        proc->creds.euid = proc->pendingSetUid;
+                        proc->creds.suid = proc->pendingSetUid;
+                    }
+                    if (proc->pendingSetGidValid) {
+                        proc->creds.egid = proc->pendingSetGid;
+                        proc->creds.sgid = proc->pendingSetGid;
+                    }
+                } else {
+                    proc->creds.suid = proc->creds.euid;
+                    proc->creds.sgid = proc->creds.egid;
+                }
+                proc->pendingSetUidValid = false;
+                proc->pendingSetGidValid = false;
             }
             rep.regs[0] = 0ULL;
             break;
@@ -2818,7 +3753,7 @@ extern "C" [[noreturn]] void posixServerEntry()
         case PosixOp::MsgGet: {
             rep.regs[0] = static_cast<uint64_t>(g_sysv.msgget(
                 static_cast<int32_t>(req.regs[1]), static_cast<int32_t>(req.regs[2]),
-                currentEpochSeconds()));
+                currentEpochSeconds(), &proc->creds));
             break;
         }
         case PosixOp::MsgCtl: {
@@ -2826,7 +3761,7 @@ extern "C" [[noreturn]] void posixServerEntry()
             q.mode = static_cast<uint32_t>(req.regs[3] & 0777ULL);
             q.qbytes = req.regs[3] >> 16U;
             const int64_t rc = g_sysv.msgctl(static_cast<int32_t>(req.regs[1]),
-                static_cast<int32_t>(req.regs[2]), q, currentEpochSeconds());
+                static_cast<int32_t>(req.regs[2]), q, currentEpochSeconds(), &proc->creds);
             rep.regs[0] = static_cast<uint64_t>(rc);
             if (rc == 0LL && static_cast<int32_t>(req.regs[2]) == kIpcStat) {
                 rep.regs[1] = static_cast<uint64_t>(q.mode)
@@ -2842,20 +3777,25 @@ extern "C" [[noreturn]] void posixServerEntry()
             break;
         }
         case PosixOp::MsgSnd: {
-            const int32_t callerPid = proc != nullptr ? proc->pid : 1;
+            const int32_t callerPid = proc->pid;
             const int64_t mtype = static_cast<int64_t>(req.regs[2]);
             const size_t len = static_cast<size_t>(req.regs[3]);
             rep.regs[0] = static_cast<uint64_t>(g_sysv.msgsnd(
                 static_cast<int32_t>(req.regs[1]), mtype, clientBuf->data, len, callerPid,
-                currentEpochSeconds()));
+                currentEpochSeconds(), &proc->creds));
             break;
         }
         case PosixOp::MsgRcv: {
-            const int32_t callerPid = proc != nullptr ? proc->pid : 1;
+            const int32_t callerPid = proc->pid;
+            const int32_t msqid = static_cast<int32_t>(req.regs[1] & 0xFFFFFFFFULL);
+            const bool allowTruncate = (req.regs[1] >> 32U) != 0ULL;
+            const size_t maxBytes = req.regs[3] > kIpcDataMax
+                ? kIpcDataMax
+                : static_cast<size_t>(req.regs[3]);
             int64_t outType = 0LL;
-            const int64_t rc = g_sysv.msgrcv(static_cast<int32_t>(req.regs[1]),
-                static_cast<int64_t>(req.regs[2]), outType, clientBuf->data,
-                static_cast<size_t>(req.regs[3]), callerPid, currentEpochSeconds());
+            const int64_t rc = g_sysv.msgrcv(msqid, static_cast<int64_t>(req.regs[2]), outType,
+                clientBuf->data, maxBytes, callerPid, currentEpochSeconds(), &proc->creds,
+                allowTruncate);
             rep.regs[0] = static_cast<uint64_t>(rc);
             rep.regs[1] = static_cast<uint64_t>(outType);
             break;
@@ -2863,28 +3803,29 @@ extern "C" [[noreturn]] void posixServerEntry()
         case PosixOp::SemGet: {
             rep.regs[0] = static_cast<uint64_t>(g_sysv.semget(
                 static_cast<int32_t>(req.regs[1]), static_cast<int32_t>(req.regs[2]),
-                static_cast<int32_t>(req.regs[3]), currentEpochSeconds()));
+                static_cast<int32_t>(req.regs[3]), currentEpochSeconds(), &proc->creds));
             break;
         }
         case PosixOp::SemOp: {
-            const int32_t callerPid = proc != nullptr ? proc->pid : 1;
+            const int32_t callerPid = proc->pid;
             const uint16_t semNum = static_cast<uint16_t>(req.regs[2] & 0xFFFFULL);
             const int16_t op = static_cast<int16_t>((req.regs[2] >> 16U) & 0xFFFFULL);
             const int16_t flg = static_cast<int16_t>(req.regs[3] & 0xFFFFULL);
             rep.regs[0] = static_cast<uint64_t>(g_sysv.semop(
                 static_cast<int32_t>(req.regs[1]), semNum, op, flg, callerPid,
-                currentEpochSeconds()));
+                currentEpochSeconds(), &proc->creds));
             break;
         }
         case PosixOp::SemCtl: {
-            const int32_t callerPid = proc != nullptr ? proc->pid : 1;
+            const int32_t callerPid = proc->pid;
             const int32_t semid = static_cast<int32_t>(req.regs[1] & 0xFFFFFFFFULL);
             const int32_t semNum = static_cast<int32_t>(req.regs[1] >> 32U);
             const int32_t cmd = static_cast<int32_t>(req.regs[2]);
             const int32_t argVal = static_cast<int32_t>(static_cast<int64_t>(req.regs[3]));
             SysvSemSet semInfo { };
             const int64_t rc = g_sysv.semctl(
-                semid, semNum, cmd, argVal, semInfo, callerPid, currentEpochSeconds());
+                semid, semNum, cmd, argVal, semInfo, callerPid, currentEpochSeconds(),
+                &proc->creds);
             rep.regs[0] = static_cast<uint64_t>(rc);
             if (rc >= 0LL && cmd == kIpcStat) {
                 rep.regs[1] = static_cast<uint64_t>(semInfo.mode)
@@ -2895,28 +3836,34 @@ extern "C" [[noreturn]] void posixServerEntry()
             break;
         }
         case PosixOp::ShmGet: {
-            const int32_t callerPid = proc != nullptr ? proc->pid : 1;
+            const int32_t callerPid = proc->pid;
             const int64_t shmid = g_sysv.shmget(
                 static_cast<int32_t>(req.regs[1]), req.regs[2],
-                static_cast<int32_t>(req.regs[3]), callerPid, currentEpochSeconds());
+                static_cast<int32_t>(req.regs[3]), callerPid, currentEpochSeconds(),
+                &proc->creds);
             if (shmid >= 0LL) {
                 // New segments get a real shared backing store so that
                 // `shmat` mappings in different processes see the same memory.
                 auto* seg = g_sysv.shmAt(static_cast<int32_t>(shmid));
                 if (seg != nullptr && seg->physBase == 0ULL && seg->sizeBytes > 0ULL) {
-                    const uint64_t pages = (seg->sizeBytes + 4095ULL) / 4096ULL;
-                    if (pages > kMaxShmPages) {
+                    if (seg->sizeBytes > static_cast<uint64_t>(kMaxShmPages) * 4096ULL) {
                         SysvShmSeg dummy { };
                         (void)g_sysv.shmctl(static_cast<int32_t>(shmid), kIpcRmid, 0U,
                             dummy, callerPid, currentEpochSeconds());
                         rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoMem);
                         break;
                     }
+                    const uint64_t pages = (seg->sizeBytes + 4095ULL) / 4096ULL;
                     const int64_t mapped = victorios::user::sysVmMap(0ULL, pages * 4096ULL, 3ULL);
-                    const int64_t phys = mapped > 0LL
-                        ? victorios::user::sysQueryVirtPhys(static_cast<uint64_t>(mapped))
-                        : -1LL;
-                    if (mapped <= 0LL || phys <= 0LL) {
+                    const uint64_t capPages = pages <= kMaxSharedInfoPages
+                        ? pages
+                        : kMaxSharedInfoPages;
+                    const uint32_t capSlot = kSysvShmCapSlotBase + static_cast<uint32_t>(shmid);
+                    (void)victorios::user::sysCapRevoke(capSlot);
+                    if (mapped <= 0LL
+                        || victorios::user::sysVmCreateSharedCap(
+                               static_cast<uint64_t>(mapped), capPages, capSlot)
+                            != 0LL) {
                         if (mapped > 0LL)
                             (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), pages * 4096ULL);
                         SysvShmSeg dummy { };
@@ -2926,26 +3873,35 @@ extern "C" [[noreturn]] void posixServerEntry()
                         break;
                     }
                     seg->virtBacking = static_cast<uint64_t>(mapped);
-                    seg->physBase = static_cast<uint64_t>(phys);
+                    seg->physBase = 1ULL;
                 }
             }
             rep.regs[0] = static_cast<uint64_t>(shmid);
             break;
         }
         case PosixOp::ShmCtl: {
-            const int32_t callerPid = proc != nullptr ? proc->pid : 1;
+            const int32_t callerPid = proc->pid;
             SysvShmSeg seg { };
             const int32_t cmd = static_cast<int32_t>(req.regs[2]);
+            const int32_t shmid = static_cast<int32_t>(req.regs[1]);
             if (cmd == kIpcRmid) {
+                if (!g_sysv.canRemoveShm(shmid, &proc->creds)) {
+                    const auto* existing = g_sysv.shmAt(shmid);
+                    rep.regs[0] = static_cast<uint64_t>(
+                        existing != nullptr ? kErrPerm : kErrInvalidArg);
+                    break;
+                }
                 // Release the shared backing store before the segment is reset.
-                auto* oldSeg = g_sysv.shmAt(static_cast<int32_t>(req.regs[1]));
+                auto* oldSeg = g_sysv.shmAt(shmid);
                 if (oldSeg != nullptr && oldSeg->virtBacking != 0ULL) {
+                    (void)victorios::user::sysCapRevoke(
+                        kSysvShmCapSlotBase + static_cast<uint32_t>(shmid));
                     const uint64_t pages = (oldSeg->sizeBytes + 4095ULL) / 4096ULL;
                     (void)victorios::user::sysVmUnmap(oldSeg->virtBacking, pages * 4096ULL);
                 }
             }
-            const int64_t rc = g_sysv.shmctl(static_cast<int32_t>(req.regs[1]),
-                cmd, static_cast<uint32_t>(req.regs[3]), seg, callerPid, currentEpochSeconds());
+            const int64_t rc = g_sysv.shmctl(shmid, cmd, static_cast<uint32_t>(req.regs[3]),
+                seg, callerPid, currentEpochSeconds(), &proc->creds);
             rep.regs[0] = static_cast<uint64_t>(rc);
             if (rc == 0LL && (cmd == kIpcStat || cmd == kShmAttach)) {
                 rep.regs[1] = static_cast<uint64_t>(seg.mode)
@@ -2957,26 +3913,12 @@ extern "C" [[noreturn]] void posixServerEntry()
                     *reinterpret_cast<int64_t*>(clientBuf->data) = seg.atime;
                     *reinterpret_cast<int64_t*>(clientBuf->data + 8U) = seg.dtime;
                     *reinterpret_cast<int64_t*>(clientBuf->data + 16U) = seg.ctime;
-                    // Per-page physical frames of the shared backing for `shmat`.
-                    auto* segPtr = g_sysv.shmAt(static_cast<int32_t>(req.regs[1]));
-                    const uint64_t segPages = seg.sizeBytes > 0ULL
-                        ? (seg.sizeBytes + 4095ULL) / 4096ULL
-                        : 0ULL;
-                    const uint64_t outPages = segPages < kMaxSharedInfoPages
-                        ? segPages
-                        : kMaxSharedInfoPages;
-                    auto* physArr = reinterpret_cast<uint64_t*>(clientBuf->data + 24U);
-                    for (uint64_t i = 0ULL; i < kMaxSharedInfoPages; ++i)
-                        physArr[i] = 0ULL;
-                    for (uint64_t i = 0ULL; i < outPages; ++i) {
-                        const uint64_t vaddr = segPtr != nullptr && segPtr->virtBacking != 0ULL
-                            ? segPtr->virtBacking + i * 4096ULL
-                            : 0ULL;
-                        const int64_t p = vaddr != 0ULL
-                            ? victorios::user::sysQueryVirtPhys(vaddr)
-                            : -1LL;
-                        physArr[i] = p > 0LL ? static_cast<uint64_t>(p) : 0ULL;
-                    }
+                }
+                if (cmd == kShmAttach && seg.virtBacking != 0ULL && seg.sizeBytes > 0ULL) {
+                    const uint32_t capSlot = kSysvShmCapSlotBase
+                        + static_cast<uint32_t>(shmid);
+                    const bool writable = (req.regs[3] & 010000ULL) == 0ULL;
+                    (void)attachReplySharedCap(rep, capSlot, writable);
                 }
             }
             break;
@@ -2991,12 +3933,19 @@ extern "C" [[noreturn]] void posixServerEntry()
                 break;
             }
             const uint32_t rawType = static_cast<uint32_t>(req.regs[2]);
+            const int32_t baseType = static_cast<int32_t>(rawType & 0xFFU);
+            if (!victorios::sys::canCreateSocketType(baseType, proc->creds.isRoot())) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::Socket);
             nReq.regs[0] = req.regs[1];
             nReq.regs[1] = static_cast<uint64_t>(rawType & 0xFFU);
             nReq.regs[2] = req.regs[3];
+            nReq.regs[3] = (static_cast<uint64_t>(proc->creds.euid) << 1U)
+                | (proc->creds.isRoot() ? 1ULL : 0ULL);
             if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
@@ -3032,21 +3981,48 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
-            copySpan(reinterpret_cast<uint8_t*>(netBuf->path),
-                reinterpret_cast<const uint8_t*>(clientBuf->path), kIpcPathMax);
+            if (!copyConfinedSocketAddr(proc, clientBuf, netBuf)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                break;
+            }
+            {
+                victorios::net::NetEndpointAddr connAddr { };
+                copySpan(reinterpret_cast<uint8_t*>(&connAddr),
+                    reinterpret_cast<const uint8_t*>(netBuf->path), sizeof(connAddr));
+                const int64_t uRc = checkAfUnixParentAccess(proc, vfsBuf, connAddr, false);
+                if (uRc != 0LL) {
+                    rep.regs[0] = static_cast<uint64_t>(uRc);
+                    break;
+                }
+            }
+            victorios::net::NetEndpointAddr bindAddr { };
+            copySpan(reinterpret_cast<uint8_t*>(&bindAddr),
+                reinterpret_cast<const uint8_t*>(netBuf->path), sizeof(bindAddr));
+            if (bindAddr.family == static_cast<uint16_t>(victorios::net::kAfUnix)) {
+                const int64_t uRc = checkAfUnixParentAccess(proc, vfsBuf, bindAddr, true);
+                if (uRc != 0LL) {
+                    rep.regs[0] = static_cast<uint64_t>(uRc);
+                    break;
+                }
+            }
+            if (bindAddr.family == static_cast<uint16_t>(victorios::net::kAfInet)
+                && !victorios::sys::canBindInetPort(bindAddr.port, proc->creds.isRoot())) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                break;
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::Bind);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
+            nReq.regs[1] = (static_cast<uint64_t>(proc->creds.euid) << 1U)
+                | (proc->creds.isRoot() ? 1ULL : 0ULL);
             if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
             rep.regs[0] = nRep.regs[0];
-            if (static_cast<int64_t>(nRep.regs[0]) == 0LL) {
-                copySpan(reinterpret_cast<uint8_t*>(clientBuf->path),
-                    reinterpret_cast<const uint8_t*>(netBuf->path), kIpcPathMax);
-            }
+            if (static_cast<int64_t>(nRep.regs[0]) == 0LL)
+                copyNetEndpointToBuf(clientBuf->path, netBuf->path);
             break;
         }
         case PosixOp::Listen: {
@@ -3109,8 +4085,7 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
-            copySpan(reinterpret_cast<uint8_t*>(clientBuf->path),
-                reinterpret_cast<const uint8_t*>(netBuf->path), kIpcPathMax);
+            copyNetEndpointToBuf(clientBuf->path, netBuf->path);
             rep.regs[0] = static_cast<uint64_t>(fd);
             break;
         }
@@ -3124,8 +4099,20 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
-            copySpan(reinterpret_cast<uint8_t*>(netBuf->path),
-                reinterpret_cast<const uint8_t*>(clientBuf->path), kIpcPathMax);
+            if (!copyConfinedSocketAddr(proc, clientBuf, netBuf)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                break;
+            }
+            {
+                victorios::net::NetEndpointAddr connAddr { };
+                copySpan(reinterpret_cast<uint8_t*>(&connAddr),
+                    reinterpret_cast<const uint8_t*>(netBuf->path), sizeof(connAddr));
+                const int64_t uRc = checkAfUnixParentAccess(proc, vfsBuf, connAddr, false);
+                if (uRc != 0LL) {
+                    rep.regs[0] = static_cast<uint64_t>(uRc);
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::Connect);
@@ -3149,8 +4136,18 @@ extern "C" [[noreturn]] void posixServerEntry()
                 ? static_cast<size_t>(req.regs[2])
                 : kIpcDataMax;
             if (req.regs[3] != 0ULL) {
-                copySpan(reinterpret_cast<uint8_t*>(netBuf->path),
-                    reinterpret_cast<const uint8_t*>(clientBuf->path), kIpcPathMax);
+                if (!copyConfinedSocketAddr(proc, clientBuf, netBuf)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                    break;
+                }
+                victorios::net::NetEndpointAddr dstAddr { };
+                copySpan(reinterpret_cast<uint8_t*>(&dstAddr),
+                    reinterpret_cast<const uint8_t*>(netBuf->path), sizeof(dstAddr));
+                const int64_t uRc = checkAfUnixParentAccess(proc, vfsBuf, dstAddr, false);
+                if (uRc != 0LL) {
+                    rep.regs[0] = static_cast<uint64_t>(uRc);
+                    break;
+                }
             }
             copySpan(netBuf->data, clientBuf->data, len);
             IpcMessage nReq { };
@@ -3189,8 +4186,7 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             const int64_t got = static_cast<int64_t>(nRep.regs[0]);
             if (got >= 0LL) {
-                copySpan(reinterpret_cast<uint8_t*>(clientBuf->path),
-                    reinterpret_cast<const uint8_t*>(netBuf->path), kIpcPathMax);
+                copyNetEndpointToBuf(clientBuf->path, netBuf->path);
                 if (got > 0LL)
                     copySpan(clientBuf->data, netBuf->data, static_cast<size_t>(got));
             }
@@ -3236,10 +4232,8 @@ extern "C" [[noreturn]] void posixServerEntry()
                 break;
             }
             rep.regs[0] = nRep.regs[0];
-            if (static_cast<int64_t>(nRep.regs[0]) == 0LL) {
-                copySpan(reinterpret_cast<uint8_t*>(clientBuf->path),
-                    reinterpret_cast<const uint8_t*>(netBuf->path), kIpcPathMax);
-            }
+            if (static_cast<int64_t>(nRep.regs[0]) == 0LL)
+                copyNetEndpointToBuf(clientBuf->path, netBuf->path);
             break;
         }
         case PosixOp::PeerName: {
@@ -3261,10 +4255,8 @@ extern "C" [[noreturn]] void posixServerEntry()
                 break;
             }
             rep.regs[0] = nRep.regs[0];
-            if (static_cast<int64_t>(nRep.regs[0]) == 0LL) {
-                copySpan(reinterpret_cast<uint8_t*>(clientBuf->path),
-                    reinterpret_cast<const uint8_t*>(netBuf->path), kIpcPathMax);
-            }
+            if (static_cast<int64_t>(nRep.regs[0]) == 0LL)
+                copyNetEndpointToBuf(clientBuf->path, netBuf->path);
             break;
         }
         case PosixOp::GetSockOpt: {
@@ -3324,7 +4316,17 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
+            const int32_t domain = static_cast<int32_t>(req.regs[1]);
             const uint32_t rawType = static_cast<uint32_t>(req.regs[2]);
+            const int32_t baseType = static_cast<int32_t>(rawType & 0xFFU);
+            if (!victorios::sys::canCreateSocketType(baseType, proc->creds.isRoot())) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
+            if (domain != victorios::net::kAfUnix) {
+                rep.regs[0] = static_cast<uint64_t>(kErrAfNoSupport);
+                break;
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::SocketPair);
@@ -3517,6 +4519,10 @@ extern "C" [[noreturn]] void posixServerEntry()
                     dst[i] = clientBuf->data[i];
                 if (entry->kind == FdKind::Console) {
                     g_consoleTermios = t;
+                    const uint64_t modeCmd = (t.c_lflag & victorios::sys::kICanon) != 0U ? 3ULL : 2ULL;
+                    (void)victorios::user::rawSyscall3(
+                        static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole),
+                        0ULL, 0ULL, modeCmd);
                     rep.regs[0] = 0ULL;
                     rep.regs[1] = 1ULL;
                     break;
@@ -3550,7 +4556,7 @@ extern "C" [[noreturn]] void posixServerEntry()
                 }
                 const int64_t rc = g_ptys.setWinsize(entry->backendId, ws);
                 if (rc == 0LL)
-                    deliverPtySignal(g_ptys.fgPgid(entry->backendId), 28U);
+                    deliverPtySignal(entry->backendId, g_ptys.fgPgid(entry->backendId), 28U);
                 rep.regs[0] = static_cast<uint64_t>(rc);
                 break;
             }
@@ -3559,10 +4565,20 @@ extern "C" [[noreturn]] void posixServerEntry()
                     rep.regs[0] = 0ULL;
                     break;
                 }
-                const int32_t callerPid = proc != nullptr ? proc->pid : 1;
+                if (proc == nullptr) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
+                }
+                const int32_t curSid = g_ptys.sessionId(entry->backendId);
+                if (proc->sid != proc->pid
+                    || (proc->cttyPtyId >= 0 && proc->cttyPtyId != entry->backendId)
+                    || (curSid != 0 && curSid != proc->sid && !proc->creds.isRoot())) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
+                }
                 rep.regs[0] = static_cast<uint64_t>(
-                    g_ptys.setControllingSession(entry->backendId, callerPid, callerPid));
-                if (proc != nullptr && static_cast<int64_t>(rep.regs[0]) == 0LL)
+                    g_ptys.setControllingSession(entry->backendId, proc->sid, proc->pgid));
+                if (static_cast<int64_t>(rep.regs[0]) == 0LL)
                     proc->cttyPtyId = entry->backendId;
                 break;
             }
@@ -3583,6 +4599,29 @@ extern "C" [[noreturn]] void posixServerEntry()
                     break;
                 }
                 const int32_t pgrp = static_cast<int32_t>(static_cast<int64_t>(req.regs[3]));
+                if (pgrp <= 0) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                    break;
+                }
+                const int32_t ptySid = g_ptys.sessionId(entry->backendId);
+                if (proc == nullptr || ptySid == 0 || ptySid != proc->sid) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrNotTty);
+                    break;
+                }
+                bool groupInSession = false;
+                for (size_t i = 0U; i < victorios::sys::kMaxProcesses; ++i) {
+                    const ProcessEntry* p = g_procs.entryAt(i);
+                    if (p != nullptr
+                        && (p->state == ProcessState::Running || p->state == ProcessState::Zombie)
+                        && p->pgid == pgrp && p->sid == proc->sid) {
+                        groupInSession = true;
+                        break;
+                    }
+                }
+                if (!groupInSession) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    break;
+                }
                 rep.regs[0] = static_cast<uint64_t>(g_ptys.setFgPgid(entry->backendId, pgrp));
                 break;
             }
@@ -3684,7 +4723,10 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             int32_t ptsId = -1;
             if (PtyTable::parsePtsPath(victorios::types::StringView(vfsBuf->path, copied), ptsId)) {
-                rep.regs[0] = g_ptys.isActive(ptsId) ? 0ULL : static_cast<uint64_t>(kErrNoEnt);
+                const uint32_t newUid = static_cast<uint32_t>(req.regs[2] >> 32U);
+                const uint32_t newGid = static_cast<uint32_t>(req.regs[2] & 0xFFFFFFFFULL);
+                rep.regs[0] = static_cast<uint64_t>(g_ptys.chownSlot(ptsId, newUid, newGid,
+                    proc != nullptr ? proc->creds : victorios::sys::kRootCreds));
                 break;
             }
             IpcMessage vReq { };
@@ -3748,7 +4790,10 @@ extern "C" [[noreturn]] void posixServerEntry()
             }
             int32_t ptsId = -1;
             if (PtyTable::parsePtsPath(victorios::types::StringView(vfsBuf->path, copied), ptsId)) {
-                rep.regs[0] = g_ptys.isActive(ptsId) ? 0ULL : static_cast<uint64_t>(kErrNoEnt);
+                const uint32_t newUid = static_cast<uint32_t>(req.regs[2] >> 32U);
+                const uint32_t newGid = static_cast<uint32_t>(req.regs[2] & 0xFFFFFFFFULL);
+                rep.regs[0] = static_cast<uint64_t>(g_ptys.chownSlot(ptsId, newUid, newGid,
+                    proc != nullptr ? proc->creds : victorios::sys::kRootCreds));
                 break;
             }
             copySpan(vfsBuf->data, clientBuf->data, sizeof(UtimensPayload));
@@ -4026,8 +5071,19 @@ extern "C" [[noreturn]] void posixServerEntry()
                     break;
                 }
                 ++g_shm[static_cast<size_t>(slot)].refs;
-                if ((oflag & 0x200ULL) != 0ULL)
-                    g_shm[static_cast<size_t>(slot)].sizeBytes = 0ULL;
+                if ((oflag & 0x200ULL) != 0ULL) {
+                    ShmObject& obj = g_shm[static_cast<size_t>(slot)];
+                    if (obj.virtBacking != 0ULL && obj.sizeBytes > 0ULL) {
+                        const uint64_t oldSafe = obj.sizeBytes < obj.allocBytes
+                            ? obj.sizeBytes
+                            : obj.allocBytes;
+                        auto* base = reinterpret_cast<uint8_t*>(
+                            static_cast<uintptr_t>(obj.virtBacking));
+                        for (uint64_t i = 0ULL; i < oldSafe; ++i)
+                            base[i] = 0U;
+                    }
+                    obj.sizeBytes = 0ULL;
+                }
                 const int32_t fd = proc->fds.allocate(FdEntry {
                     FdKind::Shm, slot, 0ULL, static_cast<uint32_t>(oflag), cloexec });
                 if (fd < 0) {
@@ -4115,23 +5171,26 @@ extern "C" [[noreturn]] void posixServerEntry()
                 rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                 break;
             }
-            rep.regs[0] = 0ULL;
-            // Report the per-page physical frames of the shared backing so the
-            // caller can map them without assuming physical contiguity.
-            const uint64_t shmPages = (g_shm[slot].sizeBytes + 4095ULL) / 4096ULL;
-            const uint64_t outPages = shmPages < kMaxSharedInfoPages ? shmPages : 0ULL;
-            if (outPages != 0ULL && clientBuf != nullptr && g_shm[slot].virtBacking != 0ULL) {
-                auto* physArr = reinterpret_cast<uint64_t*>(clientBuf->data);
-                for (uint64_t i = 0ULL; i < kMaxSharedInfoPages; ++i)
-                    physArr[i] = 0ULL;
-                for (uint64_t i = 0ULL; i < outPages; ++i) {
-                    const int64_t p = victorios::user::sysQueryVirtPhys(
-                        g_shm[slot].virtBacking + i * 4096ULL);
-                    physArr[i] = p > 0LL ? static_cast<uint64_t>(p) : 0ULL;
+            const uint64_t safeSize = g_shm[slot].sizeBytes < g_shm[slot].allocBytes
+                ? g_shm[slot].sizeBytes
+                : g_shm[slot].allocBytes;
+            const uint64_t shmPages = (safeSize + 4095ULL) / 4096ULL;
+            const uint64_t outPages = shmPages <= kMaxSharedInfoPages ? shmPages : 0ULL;
+            if (outPages != 0ULL && g_shm[slot].capSlot != kInvalidCapSlot) {
+                const uint32_t acc = entry->flags & 3U;
+                if (acc == kOpenWriteOnly) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                    break;
+                }
+                const bool writable = (acc == kOpenReadWrite);
+                if (!attachReplySharedCap(rep, g_shm[slot].capSlot, writable)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                    break;
                 }
             }
+            rep.regs[0] = 0ULL;
             rep.regs[1] = outPages;
-            rep.regs[2] = g_shm[slot].sizeBytes;
+            rep.regs[2] = safeSize;
             break;
         }
         case PosixOp::FileMmap: {
@@ -4206,6 +5265,19 @@ extern "C" [[noreturn]] void posixServerEntry()
                     rep.regs[0] = static_cast<uint64_t>(kErrNoMem);
                     break;
                 }
+                const uint64_t backPages = allocBytes / 4096ULL;
+                const uint64_t filePages = (copied + 4095ULL) / 4096ULL;
+                uint64_t reportPages = filePages < backPages ? filePages : backPages;
+                if (reportPages > kMaxSharedInfoPages)
+                    reportPages = kMaxSharedInfoPages;
+                const uint32_t capSlot = kFileMmapCapSlotBase + static_cast<uint32_t>(cacheIdx);
+                (void)sysCapRevoke(capSlot);
+                if (sysVmCreateSharedCap(static_cast<uint64_t>(mapped), reportPages, capSlot)
+                    != 0LL) {
+                    (void)sysVmUnmap(static_cast<uint64_t>(mapped), allocBytes);
+                    rep.regs[0] = static_cast<uint64_t>(kErrNoMem);
+                    break;
+                }
                 auto& slot = g_fileMmapCache[static_cast<size_t>(cacheIdx)];
                 slot.used = true;
                 slot.pid = pid;
@@ -4213,36 +5285,40 @@ extern "C" [[noreturn]] void posixServerEntry()
                 slot.virtBacking = static_cast<uint64_t>(mapped);
                 slot.allocBytes = allocBytes;
                 slot.fileBytes = copied;
-                const uint64_t backPages = allocBytes / 4096ULL;
-                const uint64_t filePages = (copied + 4095ULL) / 4096ULL;
-                const uint64_t reportPages = filePages < backPages ? filePages : backPages;
-                for (uint64_t i = 0ULL; i < kMaxSharedInfoPages; ++i)
-                    slot.physPages[i] = 0ULL;
-                for (uint64_t i = 0ULL; i < reportPages; ++i) {
-                    const int64_t p = victorios::user::sysQueryVirtPhys(
-                        static_cast<uint64_t>(mapped) + i * 4096ULL);
-                    slot.physPages[i] = p > 0LL ? static_cast<uint64_t>(p) : 0ULL;
-                }
+                slot.capSlot = capSlot;
+                slot.reportPages = reportPages;
             }
             const auto& cache = g_fileMmapCache[static_cast<size_t>(cacheIdx)];
-            // Report the per-page physical frames of the backing so the caller
-            // maps real frames instead of assuming physical contiguity.
-            uint64_t reportPages = 0ULL;
-            for (uint64_t i = 0ULL; i < kMaxSharedInfoPages; ++i)
-                if (cache.physPages[i] != 0ULL)
-                    ++reportPages;
-            if (clientBuf != nullptr) {
-                auto* physArr = reinterpret_cast<uint64_t*>(clientBuf->data);
-                for (uint64_t i = 0ULL; i < kMaxSharedInfoPages; ++i)
-                    physArr[i] = cache.physPages[i];
+            const uint32_t acc = entry->flags & 3U;
+            if (acc == kOpenWriteOnly) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPermission);
+                break;
+            }
+            const bool writable = (acc == kOpenReadWrite);
+            if (!attachReplySharedCap(rep, cache.capSlot, writable)) {
+                rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                break;
             }
             rep.regs[0] = 0ULL;
-            rep.regs[1] = reportPages;
+            rep.regs[1] = cache.reportPages;
             rep.regs[2] = cache.allocBytes;
             rep.regs[3] = cache.fileBytes;
             break;
         }
+        case PosixOp::SetWallClock: {
+            if (!proc->creds.isRoot()) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
+            rep.regs[0] = static_cast<uint64_t>(victorios::user::sysSetWallClock(
+                static_cast<int64_t>(req.regs[1]), static_cast<int64_t>(req.regs[2])));
+            break;
+        }
         case PosixOp::Shutdown: {
+            IpcMessage iReq { };
+            IpcMessage iRep { };
+            iReq.label = 0x1103ULL;
+            (void)sysIpcCall(7U, &iReq, &iRep);
             IpcMessage vReq { };
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Shutdown);
@@ -4263,5 +5339,7 @@ extern "C" [[noreturn]] void posixServerEntry()
 
         if (sysIpcReply(&rep) != 0LL)
             sysExit(3LL);
+        if (rep.transferCapSlot == kPosixScratchCapSlot)
+            (void)sysCapRevoke(kPosixScratchCapSlot);
     }
 }

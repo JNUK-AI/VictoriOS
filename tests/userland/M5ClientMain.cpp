@@ -200,6 +200,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
     // 6. Cleanly shut down posix.elf -> vfs.elf -> drv.elf and unmap shared frame.
     req = IpcMessage { };
     req.label = static_cast<uint64_t>(PosixOp::Shutdown);
+    req.regs[0] = 1ULL;
     if (sysIpcCall(1U, &req, &rep) != 0LL)
         sysExit(17LL);
 

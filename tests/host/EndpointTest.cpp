@@ -1,4 +1,5 @@
 #include "victorios/ipc/Endpoint.hpp"
+#include "victorios/ipc/ObjectTable.hpp"
 
 #include <gtest/gtest.h>
 
@@ -211,4 +212,217 @@ TEST(EndpointTest, RejectsInvalidArgsAndEnforcesQueueCapacity)
         EXPECT_EQ(rxEp.receive(&senders[i], msg, sched), IpcResult::Blocked);
     }
     EXPECT_EQ(rxEp.receive(&idle, msg, sched), IpcResult::QueueFull);
+}
+
+TEST(EndpointTest, ReplyTransfersAttenuatedCapabilityAndProtectsExistingSlots)
+{
+    Scheduler sched;
+    CNode serverCNode;
+    CNode clientCNode;
+    ASSERT_TRUE(serverCNode.insert(10U, Capability {
+                                            .kind = CapabilityKind::MemoryFrame,
+                                            .rights = CapabilityRights { kRightAll },
+                                            .objectId = 4242ULL,
+                                            .badge = 0ULL,
+                                        }));
+    ASSERT_TRUE(serverCNode.insert(11U, Capability {
+                                            .kind = CapabilityKind::MemoryFrame,
+                                            .rights = CapabilityRights { victorios::ipc::kRightRead },
+                                            .objectId = 4243ULL,
+                                            .badge = 0ULL,
+                                        }));
+    ASSERT_TRUE(clientCNode.insert(1U, Capability {
+                                           .kind = CapabilityKind::Endpoint,
+                                           .rights = CapabilityRights { victorios::ipc::kRightWrite },
+                                           .objectId = 77ULL,
+                                           .badge = 0x100ULL,
+                                       }));
+    ASSERT_TRUE(clientCNode.insert(3U, Capability {
+                                           .kind = CapabilityKind::MemoryFrame,
+                                           .rights = CapabilityRights { victorios::ipc::kRightRead },
+                                           .objectId = 1111ULL,
+                                           .badge = 0ULL,
+                                       }));
+
+    ThreadControlBlock idle = makeThread(1ULL, nullptr);
+    ThreadControlBlock server = makeThread(2ULL, &serverCNode);
+    ThreadControlBlock client = makeThread(3ULL, &clientCNode);
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&client));
+    ASSERT_TRUE(sched.addThread(&server));
+
+    Endpoint ep(77ULL);
+    IpcMessage req { };
+    IpcMessage rep { };
+    ASSERT_EQ(sched.scheduleNext(), &client);
+    EXPECT_EQ(ep.call(&client, req, rep, 0x100ULL, false, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &server);
+    IpcMessage rx { };
+    EXPECT_EQ(ep.receive(&server, rx, sched), IpcResult::Delivered);
+
+    // Reject missing grant right, missing source slot, and clobbering an Endpoint slot.
+    IpcMessage badReply {
+        .label = 1ULL,
+        .badge = 0ULL,
+        .regs = { },
+        .transferCapSlot = 11U,
+        .recvCapSlot = 3U,
+    };
+    EXPECT_EQ(Endpoint::reply(&server, badReply, sched), IpcResult::PermissionDenied);
+    badReply.transferCapSlot = 99U;
+    EXPECT_EQ(Endpoint::reply(&server, badReply, sched), IpcResult::InvalidArg);
+    badReply.transferCapSlot = 10U;
+    badReply.recvCapSlot = 1U;
+    EXPECT_EQ(Endpoint::reply(&server, badReply, sched), IpcResult::InvalidArg);
+
+    // Valid grant replaces prior non-grant MemoryFrame in slot 3 and strips kRightGrant.
+    IpcMessage goodReply {
+        .label = 2ULL,
+        .badge = 0ULL,
+        .regs = { },
+        .transferCapSlot = 10U,
+        .recvCapSlot = 3U,
+    };
+    EXPECT_EQ(Endpoint::reply(&server, goodReply, sched), IpcResult::Delivered);
+    const Capability* delegated = clientCNode.lookup(3U);
+    ASSERT_NE(delegated, nullptr);
+    EXPECT_EQ(delegated->objectId, 4242ULL);
+    EXPECT_TRUE(delegated->hasRights(victorios::ipc::kRightRead | victorios::ipc::kRightWrite));
+    EXPECT_FALSE(delegated->hasRights(victorios::ipc::kRightGrant));
+    EXPECT_EQ(client.state, ThreadState::Ready);
+}
+
+TEST(EndpointTest, UnlinksWaitersFromQueuesAndAllEndpointsAndRejectsExitedReply)
+{
+    Scheduler sched;
+    ThreadControlBlock idle = makeThread(1ULL, nullptr);
+    ThreadControlBlock server = makeThread(2ULL, nullptr);
+    ThreadControlBlock s1 = makeThread(10ULL, nullptr);
+    ThreadControlBlock s2 = makeThread(11ULL, nullptr);
+    ThreadControlBlock s3 = makeThread(12ULL, nullptr);
+    ThreadControlBlock r1 = makeThread(20ULL, nullptr);
+    ThreadControlBlock r2 = makeThread(21ULL, nullptr);
+    ThreadControlBlock r3 = makeThread(22ULL, nullptr);
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&server));
+    ASSERT_TRUE(sched.addThread(&s1));
+    ASSERT_TRUE(sched.addThread(&s2));
+    ASSERT_TRUE(sched.addThread(&s3));
+    ASSERT_TRUE(sched.addThread(&r1));
+    ASSERT_TRUE(sched.addThread(&r2));
+    ASSERT_TRUE(sched.addThread(&r3));
+
+    victorios::ipc::ObjectTable table;
+    uint64_t ep1Id = 0ULL;
+    uint64_t ep2Id = 0ULL;
+    Endpoint* ep1 = table.createEndpoint(ep1Id);
+    Endpoint* ep2 = table.createEndpoint(ep2Id);
+    ASSERT_NE(ep1, nullptr);
+    ASSERT_NE(ep2, nullptr);
+    EXPECT_EQ(table.endpointAt(0U), ep1);
+    EXPECT_EQ(table.endpointAt(1U), ep2);
+    EXPECT_EQ(table.endpointAt(2U), nullptr);
+
+    IpcMessage msg { .label = 1ULL };
+    IpcMessage rep { };
+    EXPECT_FALSE(ep1->unlinkThread(nullptr));
+    EXPECT_EQ(table.unlinkThreadFromAllEndpoints(nullptr), 0U);
+
+    // Block s1, s2, s3 on ep1 send queue, unlink middle (s2), head (s1), and tail (s3).
+    ASSERT_EQ(sched.scheduleNext(), &server);
+    ASSERT_EQ(sched.scheduleNext(), &s1);
+    msg.label = 100ULL;
+    EXPECT_EQ(ep1->send(&s1, msg, 0x1ULL, false, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &s2);
+    msg.label = 200ULL;
+    EXPECT_EQ(ep1->call(&s2, msg, rep, 0x2ULL, false, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &s3);
+    msg.label = 300ULL;
+    EXPECT_EQ(ep1->send(&s3, msg, 0x3ULL, false, sched), IpcResult::Blocked);
+    EXPECT_EQ(ep1->sendWaiterCount(), 3U);
+
+    EXPECT_TRUE(ep1->unlinkThread(&s2));
+    EXPECT_EQ(ep1->sendWaiterCount(), 2U);
+    EXPECT_EQ(s2.pendingSend, nullptr);
+    EXPECT_EQ(s2.pendingIpc, nullptr);
+    EXPECT_FALSE(s2.waitingForReply);
+    EXPECT_FALSE(ep1->unlinkThread(&s2));
+
+    // Block r1, r2, r3 on ep2 receive queue, then let server drain ep1 in FIFO order (s1 then s3).
+    IpcMessage rx { };
+    ASSERT_EQ(sched.scheduleNext(), &r1);
+    EXPECT_EQ(ep2->receive(&r1, rx, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &r2);
+    EXPECT_EQ(ep2->receive(&r2, rx, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &r3);
+    EXPECT_EQ(ep2->receive(&r3, rx, sched), IpcResult::Blocked);
+    EXPECT_EQ(ep2->receiveWaiterCount(), 3U);
+
+    ASSERT_EQ(sched.scheduleNext(), &server);
+    EXPECT_EQ(ep1->receive(&server, rx, sched), IpcResult::Delivered);
+    EXPECT_EQ(rx.badge, 0x1ULL);
+    EXPECT_EQ(ep1->receive(&server, rx, sched), IpcResult::Delivered);
+    EXPECT_EQ(rx.badge, 0x3ULL);
+    EXPECT_EQ(ep1->sendWaiterCount(), 0U);
+
+    r1.replyTargetTid = s1.tid;
+    EXPECT_EQ(table.unlinkThreadFromAllEndpoints(&r1), 1U);
+    EXPECT_EQ(r1.replyTargetTid, kInvalidTid);
+    EXPECT_EQ(r1.pendingIpc, nullptr);
+    EXPECT_EQ(ep2->receiveWaiterCount(), 2U);
+    EXPECT_EQ(table.unlinkThreadFromAllEndpoints(&r2), 1U);
+    EXPECT_EQ(ep2->receiveWaiterCount(), 1U);
+    EXPECT_EQ(table.unlinkThreadFromAllEndpoints(&r3), 1U);
+    EXPECT_EQ(ep2->receiveWaiterCount(), 0U);
+
+    // Endpoint::reply must reject a caller whose state is no longer Blocked.
+    server.replyTargetTid = s1.tid;
+    s1.waitingForReply = true;
+    s1.pendingIpc = &rep;
+    s1.state = ThreadState::Exited;
+    EXPECT_EQ(Endpoint::reply(&server, msg, sched), IpcResult::NoWaiter);
+    EXPECT_EQ(server.replyTargetTid, kInvalidTid);
+}
+
+TEST(EndpointTest, StampsAuthenticatedSenderTidAndTgidAndClearsOnReply)
+{
+    Scheduler sched;
+    ThreadControlBlock idle = makeThread(1ULL, nullptr);
+    ThreadControlBlock server = makeThread(2ULL, nullptr);
+    ThreadControlBlock worker = makeThread(33ULL, nullptr);
+    worker.tgid = 30ULL;
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&server));
+    ASSERT_TRUE(sched.addThread(&worker));
+
+    Endpoint ep(9ULL);
+    IpcMessage rx { };
+    ASSERT_EQ(sched.scheduleNext(), &server);
+    EXPECT_EQ(ep.receive(&server, rx, sched), IpcResult::Blocked);
+
+    ASSERT_EQ(sched.scheduleNext(), &worker);
+    IpcMessage forgedReq {
+        .label = 0x77ULL,
+        .badge = 0x999ULL,
+        .regs = { 1ULL, 2ULL, 3ULL, 4ULL },
+        .senderTid = 9999ULL,
+        .senderTgid = 8888ULL,
+    };
+    IpcMessage clientRep { };
+    EXPECT_EQ(ep.call(&worker, forgedReq, clientRep, 0x105ULL, false, sched), IpcResult::Blocked);
+    EXPECT_EQ(rx.badge, 0x105ULL);
+    EXPECT_EQ(rx.senderTid, 33ULL);
+    EXPECT_EQ(rx.senderTgid, 30ULL);
+
+    ASSERT_EQ(sched.scheduleNext(), &server);
+    IpcMessage srvReply {
+        .label = 0x88ULL,
+        .regs = { 0ULL, 0ULL, 0ULL, 0ULL },
+        .senderTid = 2ULL,
+        .senderTgid = 2ULL,
+    };
+    EXPECT_EQ(Endpoint::reply(&server, srvReply, sched), IpcResult::Delivered);
+    EXPECT_EQ(clientRep.label, 0x88ULL);
+    EXPECT_EQ(clientRep.senderTid, 0ULL);
+    EXPECT_EQ(clientRep.senderTgid, 0ULL);
 }

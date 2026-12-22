@@ -107,6 +107,8 @@ public:
             if (!testBit(frame)) {
                 setBit(frame);
                 --m_freeFrames;
+                if (m_refCounts != nullptr && frame < m_refCountCapacity)
+                    m_refCounts[frame] = 0U;
             }
         }
     }
@@ -131,12 +133,6 @@ public:
                 alignUp(static_cast<uint64_t>(m_refCountCapacity) * sizeof(uint16_t)));
         }
 
-        const size_t tracked = m_totalFrames < m_refCountCapacity ? m_totalFrames : m_refCountCapacity;
-        const size_t minTrackedFrame = static_cast<size_t>(kLowReservedLimit / kFrameSize);
-        for (size_t frame = minTrackedFrame; frame < tracked; ++frame) {
-            if (testBit(frame))
-                m_refCounts[frame] = 1U;
-        }
         return true;
     }
 
@@ -239,6 +235,8 @@ public:
         if (frame >= m_totalFrames || !testBit(frame))
             return false;
         if (m_refCounts != nullptr && frame < m_refCountCapacity) {
+            if (m_refCounts[frame] == 0U)
+                return false;
             if (m_refCounts[frame] > 1U) {
                 --m_refCounts[frame];
                 return true;

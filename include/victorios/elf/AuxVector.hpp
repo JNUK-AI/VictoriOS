@@ -27,6 +27,9 @@ inline constexpr uint64_t kAtBase = 7ULL;
 /// @brief Auxiliary vector entry holding the program entry address (`AT_ENTRY`).
 inline constexpr uint64_t kAtEntry = 9ULL;
 
+/// @brief Auxiliary vector entry flagging privileged `setuid` or `setgid` execution (`AT_SECURE`).
+inline constexpr uint64_t kAtSecure = 23ULL;
+
 /// @brief Auxiliary vector entry holding 16 random seed bytes (`AT_RANDOM`).
 inline constexpr uint64_t kAtRandom = 25ULL;
 

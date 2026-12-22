@@ -142,6 +142,16 @@ static void verifyPageTableMapUnmap()
     VICTORIOS_VERIFY_ASSERT(mapper.translate(pml4Phys, codeVirt, resolved, outFlags));
     VICTORIOS_VERIFY_ASSERT(resolved == codePhys);
     VICTORIOS_VERIFY_ASSERT((outFlags & victorios::mm::kFlagWritable) == 0ULL);
+
+    // Verify PROT_NONE leaves are cleared cleanly by clearLeaf4KAndGetPhys.
+    VICTORIOS_VERIFY_ASSERT(mapper.updateLeaf4KFlags(
+        pml4Phys, codeVirt, codePhys, victorios::mm::kFlagUser | victorios::mm::kFlagNoExecute));
+    VICTORIOS_VERIFY_ASSERT(!mapper.translate(pml4Phys, codeVirt, resolved, outFlags));
+    uint64_t clearedPhys = 0ULL;
+    uint64_t clearedFlags = 0ULL;
+    VICTORIOS_VERIFY_ASSERT(mapper.clearLeaf4KAndGetPhys(pml4Phys, codeVirt, clearedPhys, clearedFlags));
+    VICTORIOS_VERIFY_ASSERT(clearedPhys == codePhys);
+    VICTORIOS_VERIFY_ASSERT((clearedFlags & victorios::mm::kFlagPresent) == 0ULL);
 }
 
 /// @brief Bounded model checking entry point for PageTable.hpp.

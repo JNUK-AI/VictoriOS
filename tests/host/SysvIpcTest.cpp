@@ -102,3 +102,95 @@ TEST(SysvIpcTest, ManagesSemaphoreSetsAndSharedMemoryMetadata)
     EXPECT_EQ(ipc.shmctl(static_cast<int32_t>(shmid2), kIpcRmid, 0U, dummy, 3, 26LL), 0LL);
     EXPECT_EQ(ipc.shmAt(static_cast<int32_t>(shmid2)), nullptr);
 }
+
+TEST(SysvIpcTest, EnforcesOwnershipAndDacAcrossQueuesSemaphoresAndShm)
+{
+    SysvIpcTable ipc;
+    ProcessCredentials owner { };
+    owner.uid = 1000U;
+    owner.euid = 1000U;
+    owner.gid = 1000U;
+    owner.egid = 1000U;
+    ProcessCredentials other { };
+    other.uid = 2000U;
+    other.euid = 2000U;
+    other.gid = 2000U;
+    other.egid = 2000U;
+    const ProcessCredentials root = ProcessCredentials::root();
+
+    const int64_t qid = ipc.msgget(101, kIpcCreat | 0600, 1LL, &owner);
+    ASSERT_GE(qid, 0LL);
+    const uint8_t payload[2] { 'o', 'k' };
+    EXPECT_EQ(ipc.msgget(101, 0600, 2LL, &other), kErrPermission);
+    EXPECT_EQ(ipc.msgsnd(static_cast<int32_t>(qid), 1LL, payload, 2U, 2, 2LL, &other),
+        kErrPermission);
+    EXPECT_EQ(ipc.msgsnd(static_cast<int32_t>(qid), 1LL, payload, 2U, 1, 2LL, &owner), 0LL);
+    uint8_t rx[4] { };
+    int64_t outType = 0LL;
+    EXPECT_EQ(ipc.msgrcv(static_cast<int32_t>(qid), 0LL, outType, rx, 4U, 2, 3LL, &other),
+        kErrPermission);
+    SysvMsgQueue qInfo { };
+    EXPECT_EQ(ipc.msgctl(static_cast<int32_t>(qid), kIpcRmid, qInfo, 3LL, &other), kErrPerm);
+    EXPECT_EQ(ipc.msgctl(static_cast<int32_t>(qid), kIpcSet, qInfo, 3LL, &other), kErrPerm);
+    EXPECT_EQ(ipc.msgctl(static_cast<int32_t>(qid), kIpcStat, qInfo, 3LL, &other), kErrPermission);
+    EXPECT_EQ(ipc.msgctl(static_cast<int32_t>(qid), kIpcRmid, qInfo, 4LL, &root), 0LL);
+
+    const int64_t sid = ipc.semget(102, 1, kIpcCreat | 0600, 1LL, &owner);
+    ASSERT_GE(sid, 0LL);
+    SysvSemSet semInfo { };
+    EXPECT_EQ(ipc.semget(102, 1, 0600, 2LL, &other), kErrPermission);
+    EXPECT_EQ(ipc.semop(static_cast<int32_t>(sid), 0U, 1, 0, 2, 2LL, &other), kErrPermission);
+    EXPECT_EQ(ipc.semctl(static_cast<int32_t>(sid), 0, kSemGetVal, 0, semInfo, 2, 2LL, &other),
+        kErrPermission);
+    EXPECT_EQ(ipc.semctl(static_cast<int32_t>(sid), 0, kSemSetVal, 2, semInfo, 2, 2LL, &other),
+        kErrPermission);
+    EXPECT_EQ(ipc.semctl(static_cast<int32_t>(sid), 0, kIpcRmid, 0, semInfo, 2, 2LL, &other),
+        kErrPerm);
+    EXPECT_EQ(ipc.semctl(static_cast<int32_t>(sid), 0, kIpcRmid, 0, semInfo, 1, 3LL, &owner), 0LL);
+
+    const int64_t shmid = ipc.shmget(103, 4096ULL, kIpcCreat | 0644, 1, 1LL, &owner);
+    ASSERT_GE(shmid, 0LL);
+    SysvShmSeg seg { };
+    EXPECT_EQ(ipc.shmctl(static_cast<int32_t>(shmid), kShmAttach, 0U, seg, 2, 2LL, &other),
+        kErrPermission);
+    EXPECT_EQ(ipc.shmctl(static_cast<int32_t>(shmid), kShmAttach, 010000U, seg, 2, 2LL, &other),
+        0LL);
+    EXPECT_FALSE(ipc.canRemoveShm(static_cast<int32_t>(shmid), &other));
+    EXPECT_TRUE(ipc.canRemoveShm(static_cast<int32_t>(shmid), &owner));
+    EXPECT_TRUE(ipc.canRemoveShm(static_cast<int32_t>(shmid), &root));
+    EXPECT_EQ(ipc.shmctl(static_cast<int32_t>(shmid), kIpcRmid, 0U, seg, 2, 2LL, &other), kErrPerm);
+    EXPECT_EQ(ipc.shmctl(static_cast<int32_t>(shmid), kIpcRmid, 0U, seg, 1, 3LL, &owner), 0LL);
+}
+
+TEST(SysvIpcTest, MsgrcvTruncatesOnlyWithAllowTruncateAndUpdatesCbytes)
+{
+    SysvIpcTable sysv;
+    ProcessCredentials creds { };
+    creds.uid = 1000U;
+    creds.euid = 1000U;
+    creds.suid = 1000U;
+    creds.gid = 1000U;
+    creds.egid = 1000U;
+    creds.sgid = 1000U;
+
+    const int64_t qid = sysv.msgget(0, kIpcCreat | 0600, 100LL, &creds);
+    ASSERT_GE(qid, 0LL);
+    const uint8_t msg[12] { 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l' };
+    ASSERT_EQ(sysv.msgsnd(static_cast<int32_t>(qid), 7LL, msg, sizeof(msg), 1, 101LL, &creds), 0LL);
+
+    int64_t outType = 0LL;
+    uint8_t outBuf[4] { };
+    EXPECT_EQ(
+        sysv.msgrcv(static_cast<int32_t>(qid), 0LL, outType, outBuf, sizeof(outBuf), 1, 102LL, &creds, false),
+        kErrMsgSize);
+    EXPECT_EQ(
+        sysv.msgrcv(static_cast<int32_t>(qid), 0LL, outType, outBuf, sizeof(outBuf), 1, 102LL, &creds, true),
+        4LL);
+    EXPECT_EQ(outType, 7LL);
+    EXPECT_EQ(std::memcmp(outBuf, "abcd", 4U), 0);
+
+    SysvMsgQueue statQ { };
+    ASSERT_EQ(sysv.msgctl(static_cast<int32_t>(qid), kIpcStat, statQ, 103LL, &creds), 0LL);
+    EXPECT_EQ(statQ.cbytes, 0ULL);
+    EXPECT_EQ(statQ.qnum, 0U);
+}

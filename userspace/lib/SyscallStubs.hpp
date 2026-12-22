@@ -202,20 +202,43 @@ inline int64_t sysVmProtect(uint64_t virtAddr, uint64_t sizeBytes, uint64_t prot
         virtAddr, sizeBytes, prot);
 }
 
-/// @brief Map existing physical frames as shared `MAP_SHARED` Ring-3 pages.
+/// @brief Map capability-backed frames as shared `MAP_SHARED` Ring-3 pages.
 /// @param virtHint Desired page-aligned virtual address or zero for kernel placement.
-/// @param physBase Page-aligned starting physical address of the shared frames.
+/// @param capSlot Caller `CNode` slot holding a `MemoryFrame` capability.
 /// @param sizeBytes Byte length rounded upward to 4 KiB pages.
+/// @param protAndOffset Protection bits in `[2:0]` and page offset in `[63:32]`.
 /// @return Mapped virtual base address on success, or a negative errno code.
-inline int64_t sysVmMapShared(uint64_t virtHint, uint64_t physBase, uint64_t sizeBytes) noexcept
+inline int64_t sysVmMapShared(uint64_t virtHint, uint32_t capSlot, uint64_t sizeBytes,
+    uint64_t protAndOffset = 3ULL) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared),
-        virtHint, physBase, sizeBytes);
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared),
+        virtHint, static_cast<uint64_t>(capSlot), sizeBytes, protAndOffset);
 }
 
-/// @brief Translate a caller Ring-3 virtual address to its backing physical frame.
-/// @param virtAddr Virtual address inside the caller address space.
-/// @return Physical address on success, or a negative errno code.
+/// @brief Retain caller-mapped pages and register a shared `MemoryFrame` capability.
+/// @param virtBase Page-aligned virtual address inside the caller `mmap` window.
+/// @param pageCount Positive number of contiguous virtual pages to retain.
+/// @param dstCapSlot Empty caller `CNode` slot receiving the owner capability.
+/// @return Zero on success, or a negative errno code.
+inline int64_t sysVmCreateSharedCap(uint64_t virtBase, uint64_t pageCount,
+    uint32_t dstCapSlot) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmCreateSharedCap),
+        virtBase, pageCount, static_cast<uint64_t>(dstCapSlot));
+}
+
+/// @brief Revoke a caller `CNode` slot and destroy owner-backed shared regions.
+/// @param capSlot Caller `CNode` slot index to revoke.
+/// @return Zero on success, or a negative errno code.
+inline int64_t sysCapRevoke(uint32_t capSlot) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
+        static_cast<uint64_t>(capSlot), 0ULL, 0ULL);
+}
+
+/// @brief Deprecated physical-address query; Ring-3 callers receive `kErrPermission`.
+/// @param virtAddr Ignored virtual address argument.
+/// @return Negative errno code (`kErrPermission`).
 inline int64_t sysQueryVirtPhys(uint64_t virtAddr) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::QueryVirtPhys),
@@ -382,6 +405,15 @@ inline int64_t sysQueryTidExit(uint64_t targetTid) noexcept
         targetTid, 0ULL, 2ULL);
 }
 
+/// @brief Query the parent thread identifier of a user process leader (`posix.elf` only).
+/// @param targetTid Candidate child process leader thread identifier.
+/// @return Positive parent thread identifier, or negative errno when invalid or unauthorized.
+inline int64_t sysQueryParentTid(uint64_t targetTid) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
+        targetTid, 0ULL, 3ULL);
+}
+
 /// @brief Query the 64-bit `SIG_IGN` disposition mask for a target kernel thread.
 /// @param kernelTid Target kernel thread identifier (`0` queries the caller).
 /// @param outMask Output bitmask of signals with disposition `SIG_IGN`.
@@ -452,6 +484,38 @@ inline int64_t sysIrqAck(uint32_t capSlot) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IrqAck),
         static_cast<uint64_t>(capSlot), 0ULL, 0ULL);
+}
+
+/// @brief Read up to `256` random bytes from the kernel `ChaCha20` `CSPRNG`.
+/// @param dst Output buffer receiving random bytes.
+/// @param len Byte count requested (`<= 256`).
+/// @return Zero on success, or a negative errno code.
+inline int64_t sysGetEntropy(void* dst, size_t len) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy),
+        reinterpret_cast<uint64_t>(dst), static_cast<uint64_t>(len), 0ULL);
+}
+
+/// @brief Weak global stack-protector canary used by freestanding Ring-3 servers.
+extern "C" __attribute__((weak)) uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
+
+/// @brief Weak stack-smashing failure handler for freestanding Ring-3 servers.
+extern "C" __attribute__((weak, noreturn)) void __stack_chk_fail(void)
+{
+    static const char kMsg[] = "[VICTORIOS] server stack smashing detected\n";
+    (void)sysWriteDebug(kMsg, sizeof(kMsg) - 1U);
+    sysExit(134LL);
+}
+
+/// @brief Seed `__stack_chk_guard` from `sysGetEntropy` at server entry.
+__attribute__((no_stack_protector)) inline void initServerStackGuard() noexcept
+{
+    uint64_t seed = 0ULL;
+    if (sysGetEntropy(&seed, sizeof(seed)) == 0LL) {
+        seed &= ~0xFFULL;
+        if (seed != 0ULL)
+            __stack_chk_guard = seed;
+    }
 }
 
 } // namespace victorios::user

@@ -66,4 +66,7 @@ TEST(SyscallTest, ValidatesCanonicalUserAddressesAndBuffers)
     EXPECT_EQ(kErrNotDir, -20LL);
     EXPECT_EQ(kErrIsDir, -21LL);
     EXPECT_EQ(kErrPipe, -32LL);
+    EXPECT_EQ(kFmaskValue, 0x0000000000047700ULL);
+    EXPECT_EQ(kUserRflagsMask & 0x47100ULL, 0ULL);
+    EXPECT_EQ(kUserRflagsForced, 0x0000000000000202ULL);
 }

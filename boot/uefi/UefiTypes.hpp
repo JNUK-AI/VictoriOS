@@ -67,6 +67,21 @@ inline constexpr EfiGuid kAcpi20TableGuid {
     0x8868E871U, 0xE4F1U, 0x11D3U, { 0xBCU, 0x22U, 0x00U, 0x80U, 0xC7U, 0x3CU, 0x88U, 0x81U }
 };
 
+/// @brief GUID that identifies `EFI_RNG_PROTOCOL`.
+inline constexpr EfiGuid kRngProtocolGuid {
+    0x3152BCA5U, 0xEADEU, 0x433DU, { 0x86U, 0x2EU, 0xC0U, 0x1CU, 0xDCU, 0x29U, 0x1FU, 0x44U }
+};
+
+/// @brief Subset of `EFI_RNG_PROTOCOL` for boot-time hardware entropy collection.
+struct EfiRngProtocol {
+    /// @brief Query supported random number generation algorithms.
+    EfiStatus(EFI_ABI* getInfo)(EfiRngProtocol* self, uint64_t* rngAlgorithmListSize,
+        EfiGuid* rngAlgorithmList);
+    /// @brief Fill `rngValue` with `rngValueLength` random bytes.
+    EfiStatus(EFI_ABI* getRng)(EfiRngProtocol* self, const EfiGuid* rngAlgorithm,
+        uint64_t rngValueLength, uint8_t* rngValue);
+};
+
 /// @brief Entry in the UEFI System Configuration Table array.
 struct EfiConfigurationTable {
     /// @brief Vendor GUID that identifies the configuration table format.
@@ -263,6 +278,29 @@ struct EfiBootServices {
     void* unloadImage;
     /// @brief Stop UEFI Boot Services and pass platform control to the Operating System (OS) kernel.
     EfiStatus(EFI_ABI* exitBootServices)(EfiHandle imageHandle, uint64_t mapKey);
+    /// @brief Return a monotonically increasing count (unused).
+    void* getNextMonotonicCount;
+    /// @brief Stall processor execution (unused).
+    void* stall;
+    /// @brief Configure firmware watchdog timer (unused).
+    void* setWatchdogTimer;
+    /// @brief Connect drivers to a controller handle (unused).
+    void* connectController;
+    /// @brief Disconnect drivers from a controller handle (unused).
+    void* disconnectController;
+    /// @brief Open a protocol interface on a handle (unused).
+    void* openProtocol;
+    /// @brief Close a protocol interface on a handle (unused).
+    void* closeProtocol;
+    /// @brief Query protocol open information (unused).
+    void* openProtocolInformation;
+    /// @brief List protocols installed on a handle (unused).
+    void* protocolsPerHandle;
+    /// @brief Locate handles supporting a protocol (unused).
+    void* locateHandleBuffer;
+    /// @brief Return the first protocol instance matching `protocol`.
+    EfiStatus(EFI_ABI* locateProtocol)(const EfiGuid* protocol, void* registration,
+        void** interfacePtr);
 };
 
 /// @brief Top-level UEFI System Table for efiMain.
@@ -300,6 +338,7 @@ static_assert(offsetof(EfiBootServices, getMemoryMap) == 56U, "UEFI GetMemoryMap
 static_assert(offsetof(EfiBootServices, allocatePool) == 64U, "UEFI AllocatePool offset mismatch");
 static_assert(offsetof(EfiBootServices, handleProtocol) == 152U, "UEFI HandleProtocol offset mismatch");
 static_assert(offsetof(EfiBootServices, exitBootServices) == 232U, "UEFI ExitBootServices offset mismatch");
+static_assert(offsetof(EfiBootServices, locateProtocol) == 320U, "UEFI LocateProtocol offset mismatch");
 static_assert(offsetof(EfiSystemTable, conOut) == 64U, "UEFI ConOut offset mismatch");
 static_assert(offsetof(EfiSystemTable, bootServices) == 96U, "UEFI BootServices offset mismatch");
 static_assert(offsetof(EfiSystemTable, numberOfTableEntries) == 104U, "UEFI NumberOfTableEntries offset mismatch");

@@ -9,7 +9,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.6 / 4.13";
             normType = "shall";
         }
-        doc /* Enforce W^X page permissions, CR0.WP, IA32_EFER.NXE, SMEP, and SMAP across all Ring-0 transitions. */
+        doc /* Enforce W^X, CR0.WP, NXE, SMEP, SMAP, UMIP, RO HHDM, guarded stacks, ASLR, PIE servers, sealed RELRO, and kernel/user stack canaries. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-002'> VerifiedUserCopyBoundary {
@@ -29,7 +29,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-MEM-003";
             normType = "shall";
         }
-        doc /* Zero recycled physical frames, heap blocks, IPC registers, kernel stacks, and FPU/SSE state before reuse. */
+        doc /* Zero recycled physical frames, KernelHeap allocations, IPC registers and buffer tails, kernel stacks, XCR0=0x3 fxsave64/fxrstor64 buffers, and execve FPU/SSE state before reuse. */
     }
 
     requirement def <'VICTORIOS-SEC-RES-001'> FailClosedAndBoundedKernel {
@@ -59,7 +59,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.5";
             normType = "shall";
         }
-        doc /* Enforce 4-level page-table safety, copy-on-write refcount invariants, RLIMIT_AS, and RLIMIT_MEMLOCK. */
+        doc /* Enforce 4-level page-table safety, CoW refcounts, shared-page write sealing, kFlagRelroSealed pages, 4 MiB shared regions, and Ring-0 RLIMIT_AS/RLIMIT_MEMLOCK hard ceilings. */
     }
 
     requirement def <'VICTORIOS-IPC-001'> SynchronousEndpointRendezvous {
@@ -69,7 +69,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-IPC-001";
             normType = "shall";
         }
-        doc /* Guarantee synchronous Endpoint rendezvous, IpcCall/IpcReply deadlock freedom, and bounded CNode slot access. */
+        doc /* Guarantee synchronous Endpoint rendezvous, kernel-authenticated sender thread and thread-group identifiers, IpcCall/IpcReply deadlock freedom, waiter unlinking, and bounded CNode slot access. */
     }
 
     requirement def <'VICTORIOS-ABI-001'> SyscallEntryAndFrameAbi {
@@ -89,6 +89,16 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Validate ELF64 headers, program headers, Variant 2 static TLS segments, and dynamic relocation bounds. */
+        doc /* Validate ELF64 headers, PT_PHDR and dynamic tables inside PT_LOAD, Variant 2 TLS, PT_GNU_RELRO, writable relocation targets, symbol bounds, and AT_SECURE loading. */
+    }
+
+    requirement def <'VICTORIOS-SEC-DISP-001'> VerifiedDispatchGuards {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-SEC-DISP-001";
+            normType = "shall";
+        }
+        doc /* Enforce verified dispatch guards for system servers, Ring-3 exceptions, ProcSpawn FS_BASE, supervision, SHM/RLIMIT hard ceilings, RELRO sealing, sockets, chroot, and renames. */
     }
 }

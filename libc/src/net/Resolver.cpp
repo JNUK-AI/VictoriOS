@@ -1,5 +1,6 @@
 #include "../ipc/IpcClient.hpp"
 #include "victorios/libc/PatternOps.hpp"
+#include "victorios/net/NetProtocols.hpp"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -25,14 +26,6 @@ void writeBe16(uint8_t* p, uint16_t v) noexcept
 {
     p[0] = static_cast<uint8_t>(v >> 8U);
     p[1] = static_cast<uint8_t>(v & 0xFFU);
-}
-
-/// @brief Read big-endian 16-bit integer from byte buffer.
-/// @param p Source two-byte pointer.
-/// @return Host-order 16-bit unsigned integer.
-uint16_t readBe16(const uint8_t* p) noexcept
-{
-    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8U) | static_cast<uint16_t>(p[1]));
 }
 
 /// @brief Compare two ASCII strings ignoring case.
@@ -266,65 +259,25 @@ bool readResolvConf(uint32_t& outServerHost) noexcept
     return found;
 }
 
-/// @brief Skip a compressed `DNS` domain name starting at `offset` in `pkt`.
-/// @param pkt Packet buffer start.
-/// @param pktLen Packet byte length.
-/// @param offset Starting byte offset.
-/// @return Byte offset immediately after the domain name, or `pktLen + 1` on error.
-size_t skipDnsName(const uint8_t* pkt, size_t pktLen, size_t offset) noexcept
-{
-    size_t pos = offset;
-    size_t steps = 0U;
-    while (pos < pktLen && steps < pktLen) {
-        const uint8_t len = pkt[pos];
-        if (len == 0U)
-            return pos + 1U;
-        if ((len & 0xC0U) == 0xC0U) {
-            if (pos + 1U >= pktLen)
-                return pktLen + 1U;
-            return pos + 2U;
-        }
-        pos += 1U + static_cast<size_t>(len);
-        ++steps;
-    }
-    return pktLen + 1U;
-}
-
-/// @brief Perform a `UDP` `DNS` `A`-record query for `hostname`.
+/// @brief Perform a validated `UDP` `DNS` `A`-record query with randomized `TXID`.
 /// @param hostname Domain name string.
 /// @param outIpHost Output host-order `IPv4` address.
-/// @return True when an `A` record was resolved.
+/// @return True when a validated `A` record was resolved.
 bool queryDnsA(const char* hostname, uint32_t& outIpHost) noexcept
 {
     uint32_t nsHost = 0U;
-    if (!readResolvConf(nsHost))
+    if (hostname == nullptr || !readResolvConf(nsHost))
+        return false;
+
+    uint16_t txid = 0U;
+    if (getentropy(&txid, sizeof(txid)) != 0)
         return false;
 
     uint8_t pkt[512] { };
-    pkt[0] = 0x12U;
-    pkt[1] = 0x34U;
-    pkt[2] = 0x01U;
-    pkt[5] = 0x01U;
-    size_t pos = 12U;
-
-    const char* p = hostname;
-    while (*p != '\0') {
-        const char* dot = p;
-        while (*dot != '\0' && *dot != '.')
-            ++dot;
-        const size_t labelLen = static_cast<size_t>(dot - p);
-        if (labelLen == 0U || labelLen > 63U || pos + 1U + labelLen + 5U >= sizeof(pkt))
-            return false;
-        pkt[pos++] = static_cast<uint8_t>(labelLen);
-        for (size_t i = 0U; i < labelLen; ++i)
-            pkt[pos++] = static_cast<uint8_t>(p[i]);
-        p = (*dot == '.') ? (dot + 1) : dot;
-    }
-    pkt[pos++] = 0U;
-    pkt[pos++] = 0U;
-    pkt[pos++] = 1U;
-    pkt[pos++] = 0U;
-    pkt[pos++] = 1U;
+    size_t queryLen = 0U;
+    if (!victorios::net::encodeDnsAQuery(victorios::types::StringView(hostname), txid,
+            victorios::types::Span<uint8_t>(pkt, sizeof(pkt)), queryLen))
+        return false;
 
     const int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (fd < 0)
@@ -336,50 +289,33 @@ bool queryDnsA(const char* hostname, uint32_t& outIpHost) noexcept
     dst.sin_family = AF_INET;
     dst.sin_port = htons(53U);
     dst.sin_addr.s_addr = htonl(nsHost);
-    if (sendto(fd, pkt, pos, 0, reinterpret_cast<const struct sockaddr*>(&dst), sizeof(dst))
-        != static_cast<ssize_t>(pos)) {
+    if (sendto(fd, pkt, queryLen, 0, reinterpret_cast<const struct sockaddr*>(&dst), sizeof(dst))
+        != static_cast<ssize_t>(queryLen)) {
         close(fd);
         return false;
     }
 
     uint8_t resp[512] { };
-    const ssize_t rLen = recvfrom(fd, resp, sizeof(resp), 0, nullptr, nullptr);
-    close(fd);
-    if (rLen < 12)
-        return false;
-
-    const size_t nBytes = static_cast<size_t>(rLen);
-    if (resp[0] != 0x12U || resp[1] != 0x34U)
-        return false;
-    const uint16_t qdCount = readBe16(resp + 4U);
-    const uint16_t anCount = readBe16(resp + 6U);
-    size_t cur = 12U;
-    for (uint16_t i = 0U; i < qdCount; ++i) {
-        cur = skipDnsName(resp, nBytes, cur);
-        if (cur + 4U > nBytes)
-            return false;
-        cur += 4U;
-    }
-    for (uint16_t i = 0U; i < anCount; ++i) {
-        cur = skipDnsName(resp, nBytes, cur);
-        if (cur + 10U > nBytes)
-            return false;
-        const uint16_t rType = readBe16(resp + cur);
-        const uint16_t rClass = readBe16(resp + cur + 2U);
-        const uint16_t rdLen = readBe16(resp + cur + 8U);
-        cur += 10U;
-        if (cur + rdLen > nBytes)
-            return false;
-        if (rType == 1U && rClass == 1U && rdLen == 4U) {
-            outIpHost = (static_cast<uint32_t>(resp[cur]) << 24U)
-                | (static_cast<uint32_t>(resp[cur + 1U]) << 16U)
-                | (static_cast<uint32_t>(resp[cur + 2U]) << 8U)
-                | static_cast<uint32_t>(resp[cur + 3U]);
-            return true;
+    bool resolved = false;
+    for (size_t attempt = 0U; attempt < 4U; ++attempt) {
+        struct sockaddr_in from { };
+        socklen_t fromLen = sizeof(from);
+        const ssize_t rLen = recvfrom(fd, resp, sizeof(resp), 0,
+            reinterpret_cast<struct sockaddr*>(&from), &fromLen);
+        if (rLen < static_cast<ssize_t>(victorios::net::kDnsHeaderLen))
+            break;
+        if (fromLen < sizeof(struct sockaddr_in) || from.sin_family != AF_INET
+            || ntohl(from.sin_addr.s_addr) != nsHost || ntohs(from.sin_port) != 53U)
+            continue;
+        if (victorios::net::parseDnsAReply(
+                victorios::types::Span<const uint8_t>(resp, static_cast<size_t>(rLen)), txid,
+                victorios::types::StringView(hostname), outIpHost)) {
+            resolved = true;
+            break;
         }
-        cur += rdLen;
     }
-    return false;
+    close(fd);
+    return resolved;
 }
 
 /// @brief Look up `service` port in `/etc/services` or parse decimal port string.

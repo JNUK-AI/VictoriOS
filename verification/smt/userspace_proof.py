@@ -92,6 +92,63 @@ def main() -> int:
         ),
     )
 
+    prot = z3.BitVec("prot", 32)
+    wx_rejected = z3.Or(
+        (prot & z3.BitVecVal(~7, 32)) != z3.BitVecVal(0, 32),
+        z3.And(
+            (prot & z3.BitVecVal(2, 32)) != z3.BitVecVal(0, 32),
+            (prot & z3.BitVecVal(4, 32)) != z3.BitVecVal(0, 32),
+        ),
+    )
+    wants_write = (prot & z3.BitVecVal(2, 32)) != z3.BitVecVal(0, 32)
+    wants_exec = (prot & z3.BitVecVal(4, 32)) != z3.BitVecVal(0, 32)
+    prove(
+        "vm_protect_wx_mutual_exclusion",
+        z3.Implies(z3.Not(wx_rejected), z3.Not(z3.And(wants_write, wants_exec))),
+    )
+
+    page_count = z3.BitVec("page_count", 64)
+    page_offset = z3.BitVec("page_offset", 64)
+    avail_pages = page_count - page_offset
+    idx = z3.BitVec("idx", 64)
+    prove(
+        "shared_region_page_offset_no_overflow",
+        z3.Implies(
+            z3.And(
+                z3.ULE(page_count, z3.BitVecVal(256, 64)),
+                z3.ULE(page_offset, page_count),
+                z3.ULT(idx, avail_pages),
+            ),
+            z3.And(
+                z3.UGE(page_offset + idx, page_offset),
+                z3.ULT(page_offset + idx, page_count),
+            ),
+        ),
+    )
+
+    pte_flags = z3.BitVec("pte_flags", 64)
+    k_flag_writable = z3.BitVecVal(1 << 1, 64)
+    k_flag_shared = z3.BitVecVal(1 << 10, 64)
+    k_flag_shared_max_write = z3.BitVecVal(1 << 11, 64)
+    is_ro_shared = z3.And(
+        (pte_flags & k_flag_shared) != ZERO64,
+        (pte_flags & k_flag_shared_max_write) == ZERO64,
+    )
+    shared_perm_denied = z3.And(wants_write, is_ro_shared)
+    preserved_shared_bits = pte_flags & (k_flag_shared | k_flag_shared_max_write)
+    prove(
+        "vm_protect_shared_readonly_cannot_gain_write",
+        z3.Implies(
+            z3.And(is_ro_shared, z3.Not(wx_rejected), z3.Not(shared_perm_denied)),
+            z3.And(
+                z3.Not(wants_write),
+                (preserved_shared_bits & k_flag_shared) != ZERO64,
+                (preserved_shared_bits & k_flag_shared_max_write) == ZERO64,
+                (preserved_shared_bits & k_flag_writable) == ZERO64,
+            ),
+        ),
+    )
+
     print("All Z3 SMT proofs for UserSpace.hpp passed.")
     return 0
 

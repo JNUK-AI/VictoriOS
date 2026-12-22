@@ -29,7 +29,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 6.14";
             normType = "shall";
         }
-        doc /* Isolate per-CPU GDT, TSS IST stacks (#DF, #NMI, #MC), kernel guard pages, and GS/SWAPGS PerCpuData. */
+        doc /* Isolate per-CPU GDT, TSS IST stacks (#DF, #NMI, #MC, #DB), kernel guard pages, and GS/SWAPGS PerCpuData. */
     }
 
     requirement def <'VICTORIOS-SMP-004'> TypedSpinLocksAndHierarchy {
@@ -39,7 +39,7 @@ package VictoriosSmpRequirements {
             clause = "VICTORIOS-SMP-004";
             normType = "shall";
         }
-        doc /* Separate IrqSpinLock from SpinLock in the type system and enforce the acyclic global lock hierarchy. */
+        doc /* Separate IrqSpinLock from SpinLock in the type system, serialize kernel execve scratch buffers, and enforce the acyclic global lock hierarchy. */
     }
 
     requirement def <'VICTORIOS-SMP-005'> SynchronousTlbShootdown {
@@ -49,7 +49,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 4.10.4";
             normType = "shall";
         }
-        doc /* Complete synchronous IPI TLB shootdowns across target cores under x86-TSO before frame reuse. */
+        doc /* Complete synchronous IPI TLB shootdowns with atomic acknowledgments and timeout recovery under x86-TSO before frame reuse. */
     }
 
     requirement def <'VICTORIOS-SMP-006'> EagerFxsaveContextSwitch {

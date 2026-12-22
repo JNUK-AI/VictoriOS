@@ -38,8 +38,14 @@ inline constexpr uint32_t kMsrLstar = 0xC0000082U;
 /// @brief MSR address for IA32_FMASK clearing RFLAGS bits on syscall entry.
 inline constexpr uint32_t kMsrFmask = 0xC0000084U;
 
-/// @brief RFLAGS mask clearing Interrupt Flag (`IF`, 0x200) and Direction Flag (`DF`, 0x400) on syscall entry.
-inline constexpr uint64_t kFmaskValue = 0x0000000000000600ULL;
+/// @brief `RFLAGS` mask clearing `TF`, `IF`, `DF`, `IOPL`, `NT`, and `AC` on `syscall` entry.
+inline constexpr uint64_t kFmaskValue = 0x0000000000047700ULL;
+
+/// @brief Safe Ring-3 `RFLAGS` mask stripping `TF`, `NT`, `IOPL`, `RF`, `VM`, and `AC`.
+inline constexpr uint64_t kUserRflagsMask = 0x0000000000200CD5ULL;
+
+/// @brief Mandatory Ring-3 `RFLAGS` bits forcing `IF` and reserved bit 1 on return.
+inline constexpr uint64_t kUserRflagsForced = 0x0000000000000202ULL;
 
 /// @brief Model-Specific Register (MSR) address for `IA32_FS_BASE` user Thread-Local Storage (`TLS`).
 inline constexpr uint32_t kMsrFsBase = 0xC0000100U;
@@ -287,7 +293,7 @@ enum class SyscallNumber : uint64_t {
     IrqAck = 40ULL,
     /// @brief Update protection flags on Ring-3 `mmap` pages (`VmProtect`).
     VmProtect = 41ULL,
-    /// @brief Map existing physical frames as shared `MAP_SHARED` Ring-3 pages (`VmMapShared`); `arg1` is a user pointer to a `uint64_t` physical-frame array, one entry per page.
+    /// @brief Map capability-backed frames as shared Ring-3 pages (`VmMapShared`).
     VmMapShared = 42ULL,
     /// @brief Register a file-backed Virtual Memory Area with its file byte size for bus error past end of file (`VmSetFileVma`).
     VmSetFileVma = 50ULL,
@@ -299,14 +305,18 @@ enum class SyscallNumber : uint64_t {
     SetRlimitMemlock = 53ULL,
     /// @brief Set or clear the calling process `MCL_FUTURE` lock-all-future-mappings flag (`SetMlockFuture`).
     SetMlockFuture = 54ULL,
-    /// @brief Translate a caller Ring-3 virtual address to its physical frame (`QueryVirtPhys`).
+    /// @brief Deprecated physical-address translation syscall; Ring-3 callers receive `kErrPermission`.
     QueryVirtPhys = 43ULL,
     /// @brief Set POSIX scheduling policy and priority for a thread (`tid == 0` targets the caller thread group).
     SchedSetPolicy = 44ULL,
     /// @brief Query POSIX scheduling policy and priority of a thread (`tid == 0` targets the caller).
     SchedGetPolicy = 45ULL,
     /// @brief Fill a caller-supplied Ring-3 buffer (at most 256 bytes) with random bytes.
-    GetEntropy = 55ULL
+    GetEntropy = 55ULL,
+    /// @brief Retain caller-mapped pages and register a shared `MemoryFrame` capability (`VmCreateSharedCap`).
+    VmCreateSharedCap = 56ULL,
+    /// @brief Revoke a caller `CNode` slot and destroy owner-backed shared regions (`CapRevoke`).
+    CapRevoke = 57ULL
 };
 
 /// @brief Per-CPU scratch block referenced through GS after SWAPGS.

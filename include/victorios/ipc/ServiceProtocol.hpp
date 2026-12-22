@@ -280,6 +280,8 @@ enum class VfsOp : uint64_t {
     Utimens = 0x223ULL,
     /// @brief Update access and modification timestamps on an open `VFS` node index.
     Futimens = 0x224ULL,
+    /// @brief Set the active `chroot` directory confining symlink expansion inside `vfs.elf`.
+    SetChroot = 0x225ULL,
     /// @brief Forward shutdown to blk.elf and drv.elf and stop the VFS server cleanly.
     Shutdown = 0x2FFULL
 };
@@ -514,6 +516,8 @@ enum class PosixOp : uint64_t {
     SemInfo = 0x378ULL,
     /// @brief Update the per-process `SA_NOCLDWAIT` flag for `SIGCHLD` auto-reaping.
     SetNoCldWait = 0x379ULL,
+    /// @brief Set kernel `CLOCK_REALTIME` seconds and nanoseconds for privileged callers.
+    SetWallClock = 0x37AULL,
     /// @brief Forward shutdown through vfs.elf and stop the POSIX server cleanly.
     Shutdown = 0x3FFULL
 };

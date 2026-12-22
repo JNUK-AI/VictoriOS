@@ -113,7 +113,8 @@ TEST(E1000NicTest, InitializesFromRalRahAndTransmitsReceivesWithWraparound)
         rxBufBase[slot * kE1000PacketBufSize + 0U] = static_cast<uint8_t>(i + 1U);
         rxBufBase[slot * kE1000PacketBufSize + 1U] = 0xABU;
         rxRing[slot].length = 64U;
-        rxRing[slot].status = kE1000RxStatDd;
+        rxRing[slot].errors = 0U;
+        rxRing[slot].status = kE1000RxStatDd | kE1000RxStatEop;
 
         ASSERT_TRUE(nic.receiveFrame(rxOut, rxLen));
         EXPECT_EQ(rxLen, 64U);
@@ -122,6 +123,30 @@ TEST(E1000NicTest, InitializesFromRalRahAndTransmitsReceivesWithWraparound)
         EXPECT_EQ(rxRing[slot].status, 0U);
         EXPECT_EQ(MockE1000Mmio::regs[kE1000RegRdt], static_cast<uint32_t>(slot));
     }
+
+    // Reject errored or non-EOP descriptors while advancing/recycling the ring slot.
+    rxRing[1].length = 64U;
+    rxRing[1].errors = 0x01U;
+    rxRing[1].status = kE1000RxStatDd | kE1000RxStatEop;
+    EXPECT_FALSE(nic.receiveFrame(rxOut, rxLen));
+    EXPECT_EQ(rxLen, 0U);
+    EXPECT_EQ(rxRing[1].status, 0U);
+    EXPECT_EQ(rxRing[1].errors, 0U);
+
+    rxRing[2].length = 64U;
+    rxRing[2].errors = 0U;
+    rxRing[2].status = kE1000RxStatDd; // missing EOP
+    EXPECT_FALSE(nic.receiveFrame(rxOut, rxLen));
+    EXPECT_EQ(rxLen, 0U);
+    EXPECT_EQ(rxRing[2].status, 0U);
+
+    rxBufBase[3 * kE1000PacketBufSize] = 0x5CU;
+    rxRing[3].length = 60U;
+    rxRing[3].errors = 0U;
+    rxRing[3].status = kE1000RxStatDd | kE1000RxStatEop;
+    ASSERT_TRUE(nic.receiveFrame(rxOut, rxLen));
+    EXPECT_EQ(rxLen, 60U);
+    EXPECT_EQ(rxOut[0], 0x5CU);
 }
 
 TEST(E1000NicTest, FallsBackToEepromWhenRalRahAreZero)

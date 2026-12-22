@@ -2,6 +2,7 @@
 
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/fs/VfsCore.hpp"
+#include "victorios/sys/Credentials.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -203,11 +204,82 @@ public:
         m_groupCount = 0U;
         m_sectorsPerBlock = 2U;
         m_mounted = false;
+        for (size_t i = 0U; i < kMaxOpenInodes; ++i)
+            m_openInodes[i] = OpenInodeRef { };
+    }
+
+    /// @brief Retain an open reference on `inodeNum` to defer unlink reclamation.
+    /// @param inodeNum One-based inode index to retain.
+    /// @return True when the reference was recorded, or false when the table is full.
+    bool retainInode(uint32_t inodeNum) noexcept
+    {
+        if (inodeNum == 0U)
+            return false;
+        size_t freeIdx = kMaxOpenInodes;
+        for (size_t i = 0U; i < kMaxOpenInodes; ++i) {
+            if (m_openInodes[i].inode == inodeNum) {
+                ++m_openInodes[i].refs;
+                return true;
+            }
+            if (m_openInodes[i].inode == 0U && freeIdx == kMaxOpenInodes)
+                freeIdx = i;
+        }
+        if (freeIdx == kMaxOpenInodes)
+            return false;
+        m_openInodes[freeIdx] = OpenInodeRef { inodeNum, 1U, false };
+        return true;
+    }
+
+    /// @brief Release one open reference on `inodeNum` and reclaim unlinked storage at zero refs.
+    /// @param inodeNum One-based inode index to release.
+    void releaseInode(uint32_t inodeNum) noexcept
+    {
+        if (inodeNum == 0U)
+            return;
+        for (size_t i = 0U; i < kMaxOpenInodes; ++i) {
+            if (m_openInodes[i].inode != inodeNum)
+                continue;
+            if (m_openInodes[i].refs > 1U) {
+                --m_openInodes[i].refs;
+                return;
+            }
+            const bool destroy = m_openInodes[i].unlinked;
+            m_openInodes[i] = OpenInodeRef { };
+            if (destroy && isMounted())
+                destroyUnlinkedInode(inodeNum);
+            return;
+        }
     }
 
     /// @brief Return whether an `ext2` volume is currently mounted.
     /// @return True after successful `mount()`.
     bool isMounted() const noexcept { return m_mounted && m_dev != nullptr; }
+
+    /// @brief Configure the mount-relative `chroot` root directory confining symlink expansion.
+    /// @param rootDir Mount-relative jail root path; empty or invalid input resets to `"/"`.
+    void setChrootDir(victorios::types::StringView rootDir) noexcept
+    {
+        char norm[kMaxVfsPathLen] { };
+        size_t normLen = 0U;
+        if (rootDir.empty() || !VfsCore::normalizePath(rootDir, norm, sizeof(norm), normLen)) {
+            m_chrootDir[0] = '/';
+            m_chrootDir[1] = '\0';
+            m_chrootLen = 1U;
+            return;
+        }
+        for (size_t i = 0U; i <= normLen; ++i)
+            m_chrootDir[i] = norm[i];
+        m_chrootLen = normLen;
+    }
+
+    /// @brief Check whether a normalized mount-relative path stays inside `m_chrootDir`.
+    /// @param normPath Normalized mount-relative path.
+    /// @return True when unchrooted or `normPath` lies inside `m_chrootDir`.
+    bool isPathWithinChroot(victorios::types::StringView normPath) const noexcept
+    {
+        return victorios::sys::isPathWithinRoot(
+            normPath, victorios::types::StringView(m_chrootDir, m_chrootLen));
+    }
 
     /// @brief Flush superblock metadata and device caches to persistent storage.
     /// @return True when the volume is unmounted or all blocks flushed cleanly.
@@ -238,11 +310,13 @@ public:
     /// @brief Query metadata for `path`, following a trailing symbolic link.
     /// @param path Mount-relative path starting with `/`.
     /// @param outStat Destination `VfsStat` record.
+    /// @param creds Caller credentials used for directory search permission checks.
     /// @return Zero on success, or negative errno.
-    int64_t stat(victorios::types::StringView path, VfsStat& outStat) noexcept
+    int64_t stat(victorios::types::StringView path, VfsStat& outStat,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         uint32_t ino = 0U;
-        const int64_t rc = resolvePath(path, true, ino);
+        const int64_t rc = resolvePath(path, true, ino, 0U, &creds);
         if (rc < 0LL)
             return rc;
         return statInode(ino, outStat);
@@ -251,11 +325,13 @@ public:
     /// @brief Query metadata for `path` without following a trailing symbolic link.
     /// @param path Mount-relative path starting with `/`.
     /// @param outStat Destination `VfsStat` record.
+    /// @param creds Caller credentials used for directory search permission checks.
     /// @return Zero on success, or negative errno.
-    int64_t lstat(victorios::types::StringView path, VfsStat& outStat) noexcept
+    int64_t lstat(victorios::types::StringView path, VfsStat& outStat,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         uint32_t ino = 0U;
-        const int64_t rc = resolvePath(path, false, ino);
+        const int64_t rc = resolvePath(path, false, ino, 0U, &creds);
         if (rc < 0LL)
             return rc;
         return statInode(ino, outStat);
@@ -281,9 +357,11 @@ public:
     /// @param openFlags POSIX open bitmask (`O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_DIRECTORY`).
     /// @param mode Unix permission bits used when creating new files.
     /// @param outInode Output variable receiving the opened inode number.
+    /// @param creds Caller credentials used for `DAC` and creation ownership.
     /// @return Zero on success, or negative errno.
     int64_t openPath(victorios::types::StringView path, uint32_t openFlags, uint32_t mode,
-        uint32_t& outInode) noexcept
+        uint32_t& outInode,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
@@ -293,7 +371,7 @@ public:
         size_t baseLen = 0U;
 
         uint32_t existing = 0U;
-        const int64_t lookRc = resolvePath(path, true, existing);
+        const int64_t lookRc = resolvePath(path, true, existing, 0U, &creds);
         if (lookRc == 0LL) {
             if ((openFlags & kOpenCreate) != 0U && (openFlags & kOpenExcl) != 0U)
                 return victorios::abi::kErrExist;
@@ -301,14 +379,26 @@ public:
             if (!readInodeRaw(existing, inode))
                 return victorios::abi::kErrIo;
             const uint16_t type = inode.mode & kExt2ModeTypeMask;
+            if (type != kExt2ModeReg && type != kExt2ModeDir)
+                return victorios::abi::kErrInvalidArg;
             if ((openFlags & kOpenDirectory) != 0U && type != kExt2ModeDir)
                 return victorios::abi::kErrNotDir;
             const uint32_t accessMode = openFlags & 3U;
             if (type == kExt2ModeDir && (accessMode == kOpenWriteOnly || accessMode == kOpenReadWrite))
                 return victorios::abi::kErrIsDir;
-            if ((openFlags & kOpenTrunc) != 0U && type == kExt2ModeReg
-                && (accessMode == kOpenWriteOnly || accessMode == kOpenReadWrite)) {
-                const int64_t trc = truncateInode(existing, 0ULL);
+            const bool wantsWrite = (accessMode == kOpenWriteOnly) || (accessMode == kOpenReadWrite)
+                || ((openFlags & kOpenTrunc) != 0U);
+            uint32_t need = 0U;
+            if (accessMode != kOpenWriteOnly)
+                need |= victorios::sys::kAccessRead;
+            if (wantsWrite)
+                need |= victorios::sys::kAccessWrite;
+            if (!victorios::sys::checkFileAccess(
+                    creds, static_cast<uint32_t>(inode.mode & 07777U), inode.uid, inode.gid, need)) {
+                return victorios::abi::kErrPermission;
+            }
+            if ((openFlags & kOpenTrunc) != 0U && type == kExt2ModeReg && wantsWrite) {
+                const int64_t trc = truncateInode(existing, 0ULL, creds);
                 if (trc < 0LL)
                     return trc;
             }
@@ -318,7 +408,7 @@ public:
         if (lookRc != victorios::abi::kErrNoEnt || (openFlags & kOpenCreate) == 0U)
             return lookRc;
 
-        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen);
+        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen, &creds);
         if (prc < 0LL)
             return prc;
         if (baseLen == 0U || isDotName(base, baseLen))
@@ -334,15 +424,36 @@ public:
         if (findDirEntry(parentIno, base, baseLen, childIno)) {
             if ((openFlags & kOpenExcl) != 0U)
                 return victorios::abi::kErrExist;
+            Ext2Inode child { };
+            if (!readInodeRaw(childIno, child))
+                return victorios::abi::kErrIo;
+            const uint16_t childType = child.mode & kExt2ModeTypeMask;
+            if (childType == kExt2ModeLnk)
+                return victorios::abi::kErrNoEnt;
+            if (childType == kExt2ModeDir)
+                return victorios::abi::kErrIsDir;
+            if (childType != kExt2ModeReg)
+                return victorios::abi::kErrInvalidArg;
             outInode = childIno;
             return 0LL;
+        }
+
+        if (!victorios::sys::checkFileAccess(creds,
+                static_cast<uint32_t>(parentInode.mode & 07777U), parentInode.uid, parentInode.gid,
+                victorios::sys::kAccessWrite | victorios::sys::kAccessExec)) {
+            return victorios::abi::kErrPermission;
         }
 
         if (!allocateInode(false, childIno))
             return victorios::abi::kErrNoSpc;
 
         Ext2Inode created { };
-        created.mode = static_cast<uint16_t>(kExt2ModeReg | (mode & 0777U));
+        uint32_t createMode = mode & 07777U;
+        if (!creds.isRoot())
+            createMode &= ~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid);
+        created.mode = static_cast<uint16_t>(kExt2ModeReg | (createMode & 07777U));
+        created.uid = static_cast<uint16_t>(creds.euid & 0xFFFFU);
+        created.gid = static_cast<uint16_t>(creds.egid & 0xFFFFU);
         created.linksCount = 1U;
         if (!writeInodeRaw(childIno, created)) {
             freeInode(childIno, false);
@@ -370,6 +481,8 @@ public:
             return victorios::abi::kErrBadCap;
         if ((inode.mode & kExt2ModeTypeMask) == kExt2ModeDir)
             return victorios::abi::kErrIsDir;
+        if ((inode.mode & kExt2ModeTypeMask) != kExt2ModeReg)
+            return victorios::abi::kErrInvalidArg;
         if (offset >= inode.size || dst.empty())
             return 0LL;
         if (dst.data() == nullptr)
@@ -409,9 +522,11 @@ public:
     /// @param inodeNum One-based target regular file inode.
     /// @param offset Starting byte offset.
     /// @param src Payload bytes to write.
+    /// @param creds Caller credentials used to clear `setuid`/`setgid` bits on non-root writes.
     /// @return Bytes written on success, or negative errno.
     int64_t writeInode(uint32_t inodeNum, uint64_t offset,
-        victorios::types::Span<const uint8_t> src) noexcept
+        victorios::types::Span<const uint8_t> src,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
@@ -420,13 +535,18 @@ public:
         Ext2Inode inode { };
         if (!readInodeRaw(inodeNum, inode))
             return victorios::abi::kErrBadCap;
-        if ((inode.mode & kExt2ModeTypeMask) == kExt2ModeDir)
+        const uint16_t type = inode.mode & kExt2ModeTypeMask;
+        if (type == kExt2ModeDir)
             return victorios::abi::kErrIsDir;
+        if (type != kExt2ModeReg)
+            return victorios::abi::kErrInvalidArg;
         if (src.empty())
             return 0LL;
 
         const uint64_t ptrsPerBlock = m_sb.blockSize / 4U;
         const uint64_t maxLogicalBlocks = kExt2DirectBlocks + ptrsPerBlock;
+        if (offset > 0xFFFFFFFFULL || src.size() > 0xFFFFFFFFULL - offset)
+            return victorios::abi::kErrNoSpc;
         const uint64_t endOffset = offset + src.size();
         if (endOffset > 0xFFFFFFFFULL
             || (endOffset + m_sb.blockSize - 1ULL) / m_sb.blockSize > maxLogicalBlocks) {
@@ -462,6 +582,8 @@ public:
 
         if (endOffset > inode.size)
             inode.size = static_cast<uint32_t>(endOffset);
+        if (!creds.isRoot())
+            inode.mode &= static_cast<uint16_t>(~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid));
         if (!writeInodeRaw(inodeNum, inode))
             return victorios::abi::kErrIo;
         return static_cast<int64_t>(written);
@@ -470,17 +592,24 @@ public:
     /// @brief Resize regular file `inodeNum` to `newSize` bytes, freeing excess blocks.
     /// @param inodeNum One-based target regular file inode.
     /// @param newSize Target byte length.
+    /// @param creds Caller credentials used to clear `setuid`/`setgid` bits on non-root updates.
     /// @return Zero on success, or negative errno.
-    int64_t truncateInode(uint32_t inodeNum, uint64_t newSize) noexcept
+    int64_t truncateInode(uint32_t inodeNum, uint64_t newSize,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
         Ext2Inode inode { };
         if (!readInodeRaw(inodeNum, inode))
             return victorios::abi::kErrBadCap;
-        if ((inode.mode & kExt2ModeTypeMask) == kExt2ModeDir)
+        const uint16_t type = inode.mode & kExt2ModeTypeMask;
+        if (type == kExt2ModeDir)
             return victorios::abi::kErrIsDir;
-        if (newSize > 0xFFFFFFFFULL)
+        if (type != kExt2ModeReg)
+            return victorios::abi::kErrInvalidArg;
+        const uint64_t ptrsPerBlock = m_sb.blockSize / 4U;
+        const uint64_t maxLogicalBlocks = kExt2DirectBlocks + ptrsPerBlock;
+        if (newSize > 0xFFFFFFFFULL || newSize > maxLogicalBlocks * m_sb.blockSize)
             return victorios::abi::kErrNoSpc;
 
         const uint32_t oldBlocks = blockCountForSize(inode.size);
@@ -529,20 +658,24 @@ public:
             }
         }
         inode.size = static_cast<uint32_t>(newSize);
+        if (!creds.isRoot())
+            inode.mode &= static_cast<uint16_t>(~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid));
         return writeInodeRaw(inodeNum, inode) ? 0LL : victorios::abi::kErrIo;
     }
 
     /// @brief Create a new directory at `path`.
     /// @param path Mount-relative normalized directory path.
+    /// @param creds Caller credentials used for `DAC` and directory ownership.
     /// @return Zero on success, or negative errno.
-    int64_t mkdir(victorios::types::StringView path) noexcept
+    int64_t mkdir(victorios::types::StringView path,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
         uint32_t parentIno = 0U;
         char base[kMaxVfsPathLen] { };
         size_t baseLen = 0U;
-        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen);
+        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen, &creds);
         if (prc < 0LL)
             return prc;
         if (baseLen == 0U || isDotName(base, baseLen))
@@ -553,6 +686,10 @@ public:
             return victorios::abi::kErrIo;
         if ((parent.mode & kExt2ModeTypeMask) != kExt2ModeDir)
             return victorios::abi::kErrNotDir;
+        if (!victorios::sys::checkFileAccess(creds, static_cast<uint32_t>(parent.mode & 07777U),
+                parent.uid, parent.gid, victorios::sys::kAccessWrite | victorios::sys::kAccessExec)) {
+            return victorios::abi::kErrPermission;
+        }
 
         uint32_t existing = 0U;
         if (findDirEntry(parentIno, base, baseLen, existing))
@@ -591,6 +728,8 @@ public:
 
         Ext2Inode dirInode { };
         dirInode.mode = static_cast<uint16_t>(kExt2ModeDir | 0755U);
+        dirInode.uid = static_cast<uint16_t>(creds.euid & 0xFFFFU);
+        dirInode.gid = static_cast<uint16_t>(creds.egid & 0xFFFFU);
         dirInode.size = m_sb.blockSize;
         dirInode.linksCount = 2U;
         dirInode.blocks = m_sectorsPerBlock;
@@ -610,19 +749,29 @@ public:
 
     /// @brief Remove a non-directory entry at `path` and free unreferenced inode storage.
     /// @param path Mount-relative target path.
+    /// @param creds Caller credentials used for parent write and sticky-bit checks.
     /// @return Zero on success, or negative errno.
-    int64_t unlink(victorios::types::StringView path) noexcept
+    int64_t unlink(victorios::types::StringView path,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
         uint32_t parentIno = 0U;
         char base[kMaxVfsPathLen] { };
         size_t baseLen = 0U;
-        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen);
+        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen, &creds);
         if (prc < 0LL)
             return prc;
         if (baseLen == 0U || isDotName(base, baseLen))
             return victorios::abi::kErrIsDir;
+
+        Ext2Inode parent { };
+        if (!readInodeRaw(parentIno, parent))
+            return victorios::abi::kErrIo;
+        if (!victorios::sys::checkFileAccess(creds, static_cast<uint32_t>(parent.mode & 07777U),
+                parent.uid, parent.gid, victorios::sys::kAccessWrite | victorios::sys::kAccessExec)) {
+            return victorios::abi::kErrPermission;
+        }
 
         uint32_t targetIno = 0U;
         if (!findDirEntry(parentIno, base, baseLen, targetIno))
@@ -633,6 +782,10 @@ public:
             return victorios::abi::kErrIo;
         if ((target.mode & kExt2ModeTypeMask) == kExt2ModeDir)
             return victorios::abi::kErrIsDir;
+        if (!victorios::sys::canRemoveInDir(
+                creds, static_cast<uint32_t>(parent.mode & 07777U), parent.uid, target.uid)) {
+            return victorios::abi::kErrPermission;
+        }
 
         if (!removeDirEntry(parentIno, base, baseLen))
             return victorios::abi::kErrIo;
@@ -642,8 +795,10 @@ public:
 
     /// @brief Remove an empty directory at `path`.
     /// @param path Mount-relative target directory path.
+    /// @param creds Caller credentials used for parent write and sticky-bit checks.
     /// @return Zero on success, or negative errno.
-    int64_t rmdir(victorios::types::StringView path) noexcept
+    int64_t rmdir(victorios::types::StringView path,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
@@ -653,11 +808,20 @@ public:
         uint32_t parentIno = 0U;
         char base[kMaxVfsPathLen] { };
         size_t baseLen = 0U;
-        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen);
+        const int64_t prc = splitParent(path, parentIno, base, sizeof(base), baseLen, &creds);
         if (prc < 0LL)
             return prc;
         if (baseLen == 0U || isDotName(base, baseLen))
             return victorios::abi::kErrInvalidArg;
+
+        Ext2Inode parentCheck { };
+        if (!readInodeRaw(parentIno, parentCheck))
+            return victorios::abi::kErrIo;
+        if (!victorios::sys::checkFileAccess(creds,
+                static_cast<uint32_t>(parentCheck.mode & 07777U), parentCheck.uid, parentCheck.gid,
+                victorios::sys::kAccessWrite | victorios::sys::kAccessExec)) {
+            return victorios::abi::kErrPermission;
+        }
 
         uint32_t targetIno = 0U;
         if (!findDirEntry(parentIno, base, baseLen, targetIno))
@@ -668,6 +832,10 @@ public:
             return victorios::abi::kErrIo;
         if ((target.mode & kExt2ModeTypeMask) != kExt2ModeDir)
             return victorios::abi::kErrNotDir;
+        if (!victorios::sys::canRemoveInDir(creds, static_cast<uint32_t>(parentCheck.mode & 07777U),
+                parentCheck.uid, target.uid)) {
+            return victorios::abi::kErrPermission;
+        }
         if (!isDirEmpty(targetIno))
             return victorios::abi::kErrNotEmpty;
 
@@ -698,8 +866,10 @@ public:
     /// @brief Rename or move a file, symlink, or directory within the `ext2` volume.
     /// @param oldPath Existing mount-relative source path.
     /// @param newPath Destination mount-relative path.
+    /// @param creds Caller credentials used for parent write and sticky-bit checks.
     /// @return Zero on success, or negative errno.
-    int64_t rename(victorios::types::StringView oldPath, victorios::types::StringView newPath) noexcept
+    int64_t rename(victorios::types::StringView oldPath, victorios::types::StringView newPath,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
@@ -710,15 +880,28 @@ public:
         char newBase[kMaxVfsPathLen] { };
         size_t oldBaseLen = 0U;
         size_t newBaseLen = 0U;
-        const int64_t orc = splitParent(oldPath, oldParent, oldBase, sizeof(oldBase), oldBaseLen);
+        const int64_t orc = splitParent(oldPath, oldParent, oldBase, sizeof(oldBase), oldBaseLen, &creds);
         if (orc < 0LL)
             return orc;
-        const int64_t nrc = splitParent(newPath, newParent, newBase, sizeof(newBase), newBaseLen);
+        const int64_t nrc = splitParent(newPath, newParent, newBase, sizeof(newBase), newBaseLen, &creds);
         if (nrc < 0LL)
             return nrc;
         if (oldBaseLen == 0U || newBaseLen == 0U || isDotName(oldBase, oldBaseLen)
             || isDotName(newBase, newBaseLen)) {
             return victorios::abi::kErrInvalidArg;
+        }
+
+        Ext2Inode oldParentNode { };
+        Ext2Inode newParentNode { };
+        if (!readInodeRaw(oldParent, oldParentNode) || !readInodeRaw(newParent, newParentNode))
+            return victorios::abi::kErrIo;
+        if (!victorios::sys::checkFileAccess(creds,
+                static_cast<uint32_t>(oldParentNode.mode & 07777U), oldParentNode.uid,
+                oldParentNode.gid, victorios::sys::kAccessWrite | victorios::sys::kAccessExec)
+            || !victorios::sys::checkFileAccess(creds,
+                static_cast<uint32_t>(newParentNode.mode & 07777U), newParentNode.uid,
+                newParentNode.gid, victorios::sys::kAccessWrite | victorios::sys::kAccessExec)) {
+            return victorios::abi::kErrPermission;
         }
 
         uint32_t oldIno = 0U;
@@ -728,7 +911,25 @@ public:
         Ext2Inode oldNode { };
         if (!readInodeRaw(oldIno, oldNode))
             return victorios::abi::kErrIo;
+        if (!victorios::sys::canRemoveInDir(creds,
+                static_cast<uint32_t>(oldParentNode.mode & 07777U), oldParentNode.uid,
+                oldNode.uid)) {
+            return victorios::abi::kErrPermission;
+        }
         const uint16_t oldType = oldNode.mode & kExt2ModeTypeMask;
+        if (oldType == kExt2ModeDir) {
+            uint32_t walkIno = newParent;
+            for (size_t step = 0U; step < kMaxVfsNodes; ++step) {
+                if (walkIno == oldIno)
+                    return victorios::abi::kErrInvalidArg;
+                if (walkIno == kExt2RootInode)
+                    break;
+                uint32_t parentIno = 0U;
+                if (!findDirEntry(walkIno, "..", 2U, parentIno) || parentIno == walkIno)
+                    break;
+                walkIno = parentIno;
+            }
+        }
 
         uint32_t dstIno = 0U;
         if (findDirEntry(newParent, newBase, newBaseLen, dstIno)) {
@@ -737,18 +938,23 @@ public:
             Ext2Inode dstNode { };
             if (!readInodeRaw(dstIno, dstNode))
                 return victorios::abi::kErrIo;
+            if (!victorios::sys::canRemoveInDir(creds,
+                    static_cast<uint32_t>(newParentNode.mode & 07777U), newParentNode.uid,
+                    dstNode.uid)) {
+                return victorios::abi::kErrPermission;
+            }
             if ((dstNode.mode & kExt2ModeTypeMask) == kExt2ModeDir) {
                 if (oldType != kExt2ModeDir)
                     return victorios::abi::kErrIsDir;
                 if (!isDirEmpty(dstIno))
                     return victorios::abi::kErrNotEmpty;
-                const int64_t rmRc = rmdir(newPath);
+                const int64_t rmRc = rmdir(newPath, creds);
                 if (rmRc < 0LL)
                     return rmRc;
             } else {
                 if (oldType == kExt2ModeDir)
                     return victorios::abi::kErrNotDir;
-                const int64_t unRc = unlink(newPath);
+                const int64_t unRc = unlink(newPath, creds);
                 if (unRc < 0LL)
                     return unRc;
             }
@@ -779,14 +985,16 @@ public:
     /// @brief Create a hard link `newPath` referencing existing `oldPath`.
     /// @param oldPath Existing non-directory mount-relative path.
     /// @param newPath Destination mount-relative link path.
+    /// @param creds Caller credentials used for traversal and parent write checks.
     /// @return Zero on success, or negative errno.
-    int64_t link(victorios::types::StringView oldPath, victorios::types::StringView newPath) noexcept
+    int64_t link(victorios::types::StringView oldPath, victorios::types::StringView newPath,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
 
         uint32_t oldIno = 0U;
-        const int64_t lrc = resolvePath(oldPath, false, oldIno);
+        const int64_t lrc = resolvePath(oldPath, false, oldIno, 0U, &creds);
         if (lrc < 0LL)
             return lrc;
 
@@ -799,11 +1007,20 @@ public:
         uint32_t parentIno = 0U;
         char base[kMaxVfsPathLen] { };
         size_t baseLen = 0U;
-        const int64_t prc = splitParent(newPath, parentIno, base, sizeof(base), baseLen);
+        const int64_t prc = splitParent(newPath, parentIno, base, sizeof(base), baseLen, &creds);
         if (prc < 0LL)
             return prc;
         if (baseLen == 0U || isDotName(base, baseLen))
             return victorios::abi::kErrInvalidArg;
+
+        Ext2Inode parentNode { };
+        if (!readInodeRaw(parentIno, parentNode))
+            return victorios::abi::kErrIo;
+        if (!victorios::sys::checkFileAccess(creds,
+                static_cast<uint32_t>(parentNode.mode & 07777U), parentNode.uid, parentNode.gid,
+                victorios::sys::kAccessWrite | victorios::sys::kAccessExec)) {
+            return victorios::abi::kErrPermission;
+        }
 
         uint32_t existing = 0U;
         if (findDirEntry(parentIno, base, baseLen, existing))
@@ -818,8 +1035,10 @@ public:
     /// @brief Create a symbolic link at `linkPath` pointing to `target`.
     /// @param target Raw link target string stored inside the symlink.
     /// @param linkPath Mount-relative path for the new symlink.
+    /// @param creds Caller credentials used for `DAC` and symlink ownership.
     /// @return Zero on success, or negative errno.
-    int64_t symlink(victorios::types::StringView target, victorios::types::StringView linkPath) noexcept
+    int64_t symlink(victorios::types::StringView target, victorios::types::StringView linkPath,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
@@ -829,11 +1048,20 @@ public:
         uint32_t parentIno = 0U;
         char base[kMaxVfsPathLen] { };
         size_t baseLen = 0U;
-        const int64_t prc = splitParent(linkPath, parentIno, base, sizeof(base), baseLen);
+        const int64_t prc = splitParent(linkPath, parentIno, base, sizeof(base), baseLen, &creds);
         if (prc < 0LL)
             return prc;
         if (baseLen == 0U || isDotName(base, baseLen))
             return victorios::abi::kErrInvalidArg;
+
+        Ext2Inode parentNode { };
+        if (!readInodeRaw(parentIno, parentNode))
+            return victorios::abi::kErrIo;
+        if (!victorios::sys::checkFileAccess(creds,
+                static_cast<uint32_t>(parentNode.mode & 07777U), parentNode.uid, parentNode.gid,
+                victorios::sys::kAccessWrite | victorios::sys::kAccessExec)) {
+            return victorios::abi::kErrPermission;
+        }
 
         uint32_t existing = 0U;
         if (findDirEntry(parentIno, base, baseLen, existing))
@@ -845,6 +1073,8 @@ public:
 
         Ext2Inode sym { };
         sym.mode = static_cast<uint16_t>(kExt2ModeLnk | 0777U);
+        sym.uid = static_cast<uint16_t>(creds.euid & 0xFFFFU);
+        sym.gid = static_cast<uint16_t>(creds.egid & 0xFFFFU);
         sym.size = static_cast<uint32_t>(target.size());
         sym.linksCount = 1U;
 
@@ -886,8 +1116,10 @@ public:
     /// @param path Mount-relative symbolic link path.
     /// @param outBuf Destination character buffer.
     /// @param outCap Maximum capacity of `outBuf`.
+    /// @param creds Caller credentials used for directory search permission checks.
     /// @return Target length in bytes on success, or negative errno.
-    int64_t readlink(victorios::types::StringView path, char* outBuf, size_t outCap) noexcept
+    int64_t readlink(victorios::types::StringView path, char* outBuf, size_t outCap,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
@@ -895,7 +1127,7 @@ public:
             return victorios::abi::kErrFault;
 
         uint32_t ino = 0U;
-        const int64_t lrc = resolvePath(path, false, ino);
+        const int64_t lrc = resolvePath(path, false, ino, 0U, &creds);
         if (lrc < 0LL)
             return lrc;
 
@@ -916,28 +1148,37 @@ public:
     /// @brief Update Unix permission bits for `path`.
     /// @param path Mount-relative target path.
     /// @param mode New permission bits (`07777`).
+    /// @param creds Caller credentials; owner or root is required.
     /// @return Zero on success, or negative errno.
-    int64_t chmod(victorios::types::StringView path, uint32_t mode) noexcept
+    int64_t chmod(victorios::types::StringView path, uint32_t mode,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         uint32_t ino = 0U;
-        const int64_t rc = resolvePath(path, true, ino);
+        const int64_t rc = resolvePath(path, true, ino, 0U, &creds);
         if (rc < 0LL)
             return rc;
-        return chmodInode(ino, mode);
+        return chmodInode(ino, mode, creds);
     }
 
     /// @brief Update Unix permission bits directly for `inodeNum`.
     /// @param inodeNum One-based target inode.
     /// @param mode New permission bits (`07777`).
+    /// @param creds Caller credentials; owner or root is required.
     /// @return Zero on success, or negative errno.
-    int64_t chmodInode(uint32_t inodeNum, uint32_t mode) noexcept
+    int64_t chmodInode(uint32_t inodeNum, uint32_t mode,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
         Ext2Inode inode { };
         if (!readInodeRaw(inodeNum, inode))
             return victorios::abi::kErrBadCap;
-        inode.mode = static_cast<uint16_t>((inode.mode & kExt2ModeTypeMask) | (mode & 07777U));
+        if (!creds.isRoot() && creds.euid != inode.uid)
+            return victorios::abi::kErrPerm;
+        uint32_t newMode = mode & 07777U;
+        if (!creds.isRoot())
+            newMode &= ~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid);
+        inode.mode = static_cast<uint16_t>((inode.mode & kExt2ModeTypeMask) | newMode);
         return writeInodeRaw(inodeNum, inode) ? 0LL : victorios::abi::kErrIo;
     }
 
@@ -946,33 +1187,47 @@ public:
     /// @param uid New owner user identifier, or `0xFFFFFFFFU` to preserve the current owner.
     /// @param gid New owner group identifier, or `0xFFFFFFFFU` to preserve the current group.
     /// @param followFinal True to follow a trailing symbolic link, or false for `lchown`.
+    /// @param creds Caller credentials; changing `uid` requires root.
     /// @return Zero on success, or negative errno.
     int64_t chown(victorios::types::StringView path, uint32_t uid, uint32_t gid,
-        bool followFinal = true) noexcept
+        bool followFinal = true,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         uint32_t ino = 0U;
-        const int64_t rc = resolvePath(path, followFinal, ino);
+        const int64_t rc = resolvePath(path, followFinal, ino, 0U, &creds);
         if (rc < 0LL)
             return rc;
-        return chownInode(ino, uid, gid);
+        return chownInode(ino, uid, gid, creds);
     }
 
     /// @brief Update owner `uid` and `gid` directly for `inodeNum`.
     /// @param inodeNum One-based target inode.
     /// @param uid New owner user identifier, or `0xFFFFFFFFU` to preserve the current owner.
     /// @param gid New owner group identifier, or `0xFFFFFFFFU` to preserve the current group.
+    /// @param creds Caller credentials; changing `uid` requires root.
     /// @return Zero on success, or negative errno.
-    int64_t chownInode(uint32_t inodeNum, uint32_t uid, uint32_t gid) noexcept
+    int64_t chownInode(uint32_t inodeNum, uint32_t uid, uint32_t gid,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
         Ext2Inode inode { };
         if (!readInodeRaw(inodeNum, inode))
             return victorios::abi::kErrBadCap;
+        if (uid != 0xFFFFFFFFU && !creds.isRoot())
+            return victorios::abi::kErrPerm;
+        if (gid != 0xFFFFFFFFU && !creds.isRoot()
+            && (creds.euid != inode.uid || !creds.inGroup(gid))) {
+            return victorios::abi::kErrPerm;
+        }
         if (uid != 0xFFFFFFFFU)
             inode.uid = static_cast<uint16_t>(uid & 0xFFFFU);
         if (gid != 0xFFFFFFFFU)
             inode.gid = static_cast<uint16_t>(gid & 0xFFFFU);
+        if ((uid != 0xFFFFFFFFU || gid != 0xFFFFFFFFU)
+            && (inode.mode & kExt2ModeTypeMask) == kExt2ModeReg) {
+            inode.mode &= static_cast<uint16_t>(~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid));
+        }
         return writeInodeRaw(inodeNum, inode) ? 0LL : victorios::abi::kErrIo;
     }
 
@@ -984,15 +1239,17 @@ public:
     /// @param updateMtime True to write `mtimeSec`, or false to omit modification time.
     /// @param ctimeSec Status change timestamp applied when updating either time.
     /// @param followFinal True to follow a trailing symbolic link, or false for `AT_SYMLINK_NOFOLLOW`.
+    /// @param creds Caller credentials; owner, root, or write access is required.
     /// @return Zero on success, or negative errno.
     int64_t utimens(victorios::types::StringView path, int64_t atimeSec, bool updateAtime,
-        int64_t mtimeSec, bool updateMtime, int64_t ctimeSec, bool followFinal = true) noexcept
+        int64_t mtimeSec, bool updateMtime, int64_t ctimeSec, bool followFinal = true,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         uint32_t ino = 0U;
-        const int64_t rc = resolvePath(path, followFinal, ino);
+        const int64_t rc = resolvePath(path, followFinal, ino, 0U, &creds);
         if (rc < 0LL)
             return rc;
-        return utimensInode(ino, atimeSec, updateAtime, mtimeSec, updateMtime, ctimeSec);
+        return utimensInode(ino, atimeSec, updateAtime, mtimeSec, updateMtime, ctimeSec, creds);
     }
 
     /// @brief Update access and modification timestamps directly for `inodeNum`.
@@ -1002,15 +1259,22 @@ public:
     /// @param mtimeSec New modification timestamp in seconds.
     /// @param updateMtime True to write `mtimeSec`, or false to omit modification time.
     /// @param ctimeSec Status change timestamp applied when updating either time.
+    /// @param creds Caller credentials; owner, root, or write access is required.
     /// @return Zero on success, or negative errno.
     int64_t utimensInode(uint32_t inodeNum, int64_t atimeSec, bool updateAtime, int64_t mtimeSec,
-        bool updateMtime, int64_t ctimeSec) noexcept
+        bool updateMtime, int64_t ctimeSec,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
         Ext2Inode inode { };
         if (!readInodeRaw(inodeNum, inode))
             return victorios::abi::kErrBadCap;
+        if (!creds.isRoot() && creds.euid != inode.uid
+            && !victorios::sys::checkFileAccess(creds, static_cast<uint32_t>(inode.mode & 07777U),
+                inode.uid, inode.gid, victorios::sys::kAccessWrite)) {
+            return victorios::abi::kErrPermission;
+        }
         if (updateAtime)
             inode.atime = static_cast<uint32_t>(atimeSec & 0xFFFFFFFFLL);
         if (updateMtime)
@@ -1233,8 +1497,10 @@ private:
         m_sb.featureIncompat = m_sb.revLevel >= 1U ? readLe32(sbRaw, 0x60U) : 0U;
 
         if (m_sb.inodesCount < kExt2RootInode || m_sb.blocksCount < 4U || m_sb.blocksPerGroup == 0U
-            || m_sb.inodesPerGroup == 0U || m_sb.inodeSize < 128U
-            || m_sb.inodeSize > m_sb.blockSize) {
+            || m_sb.inodesPerGroup == 0U || m_sb.inodesPerGroup > m_sb.inodesCount
+            || m_sb.firstDataBlock >= m_sb.blocksCount || m_sb.inodeSize < 128U
+            || m_sb.inodeSize > m_sb.blockSize
+            || (m_sb.inodeSize & (m_sb.inodeSize - 1U)) != 0U) {
             return false;
         }
         if (static_cast<uint64_t>(m_sb.blocksCount) * m_sectorsPerBlock > m_dev->sectorCount())
@@ -1342,7 +1608,7 @@ private:
         const uint64_t byteOff = static_cast<uint64_t>(index) * m_sb.inodeSize;
         outBlk = gd.inodeTable + static_cast<uint32_t>(byteOff / m_sb.blockSize);
         outOff = static_cast<size_t>(byteOff % m_sb.blockSize);
-        return true;
+        return outBlk < m_sb.blocksCount && outOff + 128U <= m_sb.blockSize;
     }
 
     /// @brief Read on-disk inode `inodeNum` into `out`.
@@ -1637,7 +1903,30 @@ private:
         return 0LL;
     }
 
-    /// @brief Decrement hard link count and free inode blocks when links reach zero.
+    /// @brief Reclaim all disk blocks and metadata belonging to unlinked `inodeNum`.
+    /// @param inodeNum One-based inode index with zero links and zero open references.
+    void destroyUnlinkedInode(uint32_t inodeNum) noexcept
+    {
+        Ext2Inode target { };
+        if (!readInodeRaw(inodeNum, target))
+            return;
+        const uint16_t type = target.mode & kExt2ModeTypeMask;
+        if (type == kExt2ModeReg)
+            (void)truncateInode(inodeNum, 0ULL);
+        else if (type == kExt2ModeLnk && target.blocks > 0U && target.blockPtr[0] != 0U)
+            freeBlock(target.blockPtr[0]);
+        (void)readInodeRaw(inodeNum, target);
+        target.linksCount = 0U;
+        target.size = 0U;
+        target.blocks = 0U;
+        target.dtime = kExt2DeletedTime;
+        for (size_t i = 0U; i < 15U; ++i)
+            target.blockPtr[i] = 0U;
+        (void)writeInodeRaw(inodeNum, target);
+        freeInode(inodeNum, false);
+    }
+
+    /// @brief Decrement hard link count and free or defer reclamation at zero links.
     /// @param inodeNum One-based target inode number.
     /// @return Zero on success, or negative errno.
     int64_t decrementAndMaybeDestroyInode(uint32_t inodeNum) noexcept
@@ -1649,17 +1938,15 @@ private:
             --target.linksCount;
             return writeInodeRaw(inodeNum, target) ? 0LL : victorios::abi::kErrIo;
         }
-        if ((target.mode & kExt2ModeTypeMask) != kExt2ModeLnk || target.blocks > 0U)
-            (void)truncateInode(inodeNum, 0ULL);
-        (void)readInodeRaw(inodeNum, target);
         target.linksCount = 0U;
-        target.size = 0U;
-        target.blocks = 0U;
-        target.dtime = kExt2DeletedTime;
-        for (size_t i = 0U; i < 15U; ++i)
-            target.blockPtr[i] = 0U;
         (void)writeInodeRaw(inodeNum, target);
-        freeInode(inodeNum, false);
+        for (size_t i = 0U; i < kMaxOpenInodes; ++i) {
+            if (m_openInodes[i].inode == inodeNum && m_openInodes[i].refs > 0U) {
+                m_openInodes[i].unlinked = true;
+                return 0LL;
+            }
+        }
+        destroyUnlinkedInode(inodeNum);
         return 0LL;
     }
 
@@ -1950,9 +2237,11 @@ private:
     /// @param followLast True to dereference a symbolic link at the final segment.
     /// @param outInode Output resolved inode number.
     /// @param depth Current recursion depth guarding against loops.
+    /// @param creds Optional caller credentials enforced for directory search (`+x`) checks.
     /// @return Zero on success, or negative errno.
     int64_t resolvePath(victorios::types::StringView rawPath, bool followLast,
-        uint32_t& outInode, size_t depth = 0U) const noexcept
+        uint32_t& outInode, size_t depth = 0U,
+        const victorios::sys::ProcessCredentials* creds = nullptr) const noexcept
     {
         if (!isMounted())
             return victorios::abi::kErrIo;
@@ -1963,6 +2252,8 @@ private:
         size_t normLen = 0U;
         if (!VfsCore::normalizePath(rawPath, norm, sizeof(norm), normLen))
             return victorios::abi::kErrInvalidArg;
+        if (!isPathWithinChroot(victorios::types::StringView(norm, normLen)))
+            return victorios::abi::kErrNoEnt;
         if (normLen == 1U && norm[0] == '/') {
             outInode = kExt2RootInode;
             return 0LL;
@@ -1982,6 +2273,11 @@ private:
                 return victorios::abi::kErrIo;
             if ((cur.mode & kExt2ModeTypeMask) != kExt2ModeDir)
                 return victorios::abi::kErrNotDir;
+            if (creds != nullptr && !creds->isRoot()
+                && !victorios::sys::checkFileAccess(*creds, static_cast<uint32_t>(cur.mode & 07777U),
+                    cur.uid, cur.gid, victorios::sys::kAccessExec)) {
+                return victorios::abi::kErrPermission;
+            }
 
             uint32_t nextIno = 0U;
             if (!findDirEntry(curIno, norm + pos, segLen, nextIno))
@@ -1997,7 +2293,32 @@ private:
                     return victorios::abi::kErrNoEnt;
                 char combined[kMaxVfsPathLen * 2U] { };
                 size_t clen = 0U;
-                if (target[0] == '/') {
+                if (m_chrootLen > 1U) {
+                    const size_t parentLen = (pos <= 1U) ? 1U : (pos - 1U);
+                    const victorios::types::StringView parentDir(norm, parentLen);
+                    if (!isPathWithinChroot(parentDir))
+                        return victorios::abi::kErrNoEnt;
+                    char relNorm[kMaxVfsPathLen] { };
+                    size_t relNormLen = 0U;
+                    const victorios::types::StringView symTarget(target, tlen);
+                    if (target[0] == '/') {
+                        if (!VfsCore::normalizePath(symTarget, relNorm, sizeof(relNorm), relNormLen))
+                            return victorios::abi::kErrInvalidArg;
+                    } else {
+                        const char* relPtr
+                            = (parentDir.size() == m_chrootLen) ? "/" : (parentDir.data() + m_chrootLen);
+                        const size_t relLen
+                            = (parentDir.size() == m_chrootLen) ? 1U : (parentDir.size() - m_chrootLen);
+                        if (!VfsCore::resolvePath(victorios::types::StringView(relPtr, relLen),
+                                symTarget, relNorm, sizeof(relNorm), relNormLen))
+                            return victorios::abi::kErrNameTooLong;
+                    }
+                    for (size_t k = 0U; k < m_chrootLen; ++k)
+                        combined[clen++] = m_chrootDir[k];
+                    const size_t copyOff = (relNormLen == 1U && relNorm[0] == '/') ? 1U : 0U;
+                    for (size_t k = copyOff; k < relNormLen; ++k)
+                        combined[clen++] = relNorm[k];
+                } else if (target[0] == '/') {
                     for (size_t i = 0U; i < tlen; ++i)
                         combined[clen++] = target[i];
                 } else {
@@ -2007,12 +2328,14 @@ private:
                         combined[clen++] = target[i];
                 }
                 if (!isLast) {
+                    if (clen + (normLen - segEnd) >= sizeof(combined))
+                        return victorios::abi::kErrNameTooLong;
                     for (size_t i = segEnd; i < normLen; ++i)
                         combined[clen++] = norm[i];
                 }
                 combined[clen] = '\0';
                 return resolvePath(victorios::types::StringView(combined, clen),
-                    followLast, outInode, depth + 1U);
+                    followLast, outInode, depth + 1U, creds);
             }
             curIno = nextIno;
             pos = segEnd + 1U;
@@ -2027,9 +2350,11 @@ private:
     /// @param outBase Destination buffer receiving the final segment name.
     /// @param baseCap Capacity of `outBase`.
     /// @param outBaseLen Output byte length of `outBase`.
+    /// @param creds Optional caller credentials enforced for directory search (`+x`) checks.
     /// @return Zero on success, or negative errno.
     int64_t splitParent(victorios::types::StringView rawPath, uint32_t& outParentIno,
-        char* outBase, size_t baseCap, size_t& outBaseLen) const noexcept
+        char* outBase, size_t baseCap, size_t& outBaseLen,
+        const victorios::sys::ProcessCredentials* creds = nullptr) const noexcept
     {
         char norm[kMaxVfsPathLen] { };
         size_t normLen = 0U;
@@ -2061,8 +2386,21 @@ private:
         const victorios::types::StringView parentView = lastSlash == 0U
             ? victorios::types::StringView("/", 1U)
             : victorios::types::StringView(norm, lastSlash);
-        return resolvePath(parentView, true, outParentIno);
+        return resolvePath(parentView, true, outParentIno, 0U, creds);
     }
+
+    /// @brief Maximum simultaneously tracked open `ext2` inodes for deferred unlink.
+    static constexpr size_t kMaxOpenInodes = 64U;
+
+    /// @brief Reference-count record for an open `ext2` inode.
+    struct OpenInodeRef {
+        /// @brief One-based inode index, or zero when slot is unused.
+        uint32_t inode { 0U };
+        /// @brief Count of open handles referencing `inode`.
+        uint32_t refs { 0U };
+        /// @brief True once link count reached zero while still open.
+        bool unlinked { false };
+    };
 
     /// @brief Non-owning pointer to the attached `BlockDevice`.
     Dev* m_dev { nullptr };
@@ -2074,6 +2412,12 @@ private:
     uint32_t m_sectorsPerBlock { 2U };
     /// @brief True after successful `mount()`.
     bool m_mounted { false };
+    /// @brief Open inode reference table deferring unlink reclamation until last close.
+    OpenInodeRef m_openInodes[kMaxOpenInodes] { };
+    /// @brief Active mount-relative `chroot` directory prefix confining symlink resolution.
+    char m_chrootDir[kMaxVfsPathLen] { '/', '\0' };
+    /// @brief Byte length of `m_chrootDir` excluding null terminator.
+    size_t m_chrootLen { 1U };
 };
 
 } // namespace victorios::fs

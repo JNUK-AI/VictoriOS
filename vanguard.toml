@@ -10,6 +10,7 @@ subcomponent_globs = ["userspace/**/models/sysml"]
 stdlib_mode = "none"
 require_direct_doc = true
 require_wired_defs = true
+strict_hygiene = true
 
 [traceability]
 normative_ref_fields = ["standard", "volume", "clause", "normType"]
@@ -106,6 +107,15 @@ op = "sub"
 lhs = "kIpcDataMax"
 rhs = "kVfsCallerCredsBytes"
 
+[[abi.constants]]
+label = "IpcEndpointLayout"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "IpcEndpointLayout"
+cpp_file = "include/victorios/ipc/Endpoint.hpp"
+
+[abi.constants.sizeof]
+kIpcMessageBytes = "IpcMessage"
+
 [proofs]
 smt_dirs = ["verification/smt"]
 smt_globs = ["userspace/**/verification/smt/*.py"]
@@ -115,6 +125,12 @@ bmc_dirs = ["verification/bmc"]
 bmc_globs = ["userspace/**/verification/bmc/*.cpp"]
 bmc_include_dirs = ["include"]
 vacuity_macro = "VICTORIOS_BMC_VACUITY_PROBE"
+smt_max_mem_mb = 4096
+smt_timeout_s = 180
+tla_max_heap = "2g"
+tla_timeout_s = 300
+bmc_max_mem_mb = 6144
+bmc_timeout_s = 300
 
 [hooks]
 module = "tools/victorios_verify_hooks.py"
@@ -151,8 +167,28 @@ compiler = "/usr/bin/clang++"
 
 [[doxygen.ast_profiles]]
 name = "core"
-umbrella_header_dirs = ["include", "boot", "userspace"]
-tu_dirs = ["boot", "kernel", "userspace"]
+umbrella_header_dirs = [
+    "include",
+    "boot",
+    "userspace/lib",
+    "userspace/init",
+    "userspace/drv",
+    "userspace/blk",
+    "userspace/vfs",
+    "userspace/net",
+    "userspace/posix",
+]
+tu_dirs = [
+    "boot",
+    "kernel",
+    "userspace/lib",
+    "userspace/init",
+    "userspace/drv",
+    "userspace/blk",
+    "userspace/vfs",
+    "userspace/net",
+    "userspace/posix",
+]
 flags = [
     "-std=c++23",
     "-ffreestanding",
@@ -178,6 +214,8 @@ flags = [
 [ste100]
 acronym_allowlist = "docs/acronym-allowlist.json"
 project_identifiers = ["VICTORIOS", "BOOTX64"]
+enforce_british_english = false
+enforce_metric_si_units = false
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md"]
 markdown_dirs = ["docs/adr", "docs/reports", "docs/uml"]
 
@@ -210,19 +248,28 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 scope_dir = "include/victorios"
 min_line_pct = 90.0
 min_function_pct = 95.0
+min_branch_pct = 70.0
+timeout_s = 180.0
 binary_name = "victorios_host_cov"
 
-[sanitizers]
+[sanitisers]
 compiler = "/usr/bin/clang++"
+timeout_s = 180.0
 include_dirs = ["include"]
 
-[[sanitizers.fuzz_targets]]
+[[sanitisers.fuzz_targets]]
 name = "fuzz_parsers"
 source = "tests/fuzz/FuzzParsers.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
 run_args = ["-runs=5000", "-max_len=512", "-close_fd_mask=3"]
 
-[[sanitizers.test_suites]]
+[[sanitisers.fuzz_targets]]
+name = "fuzz_core_subsystems"
+source = "tests/fuzz/FuzzCoreSubsystems.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.test_suites]]
 name = "sanitizer_host_tests"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
 sources = [
@@ -232,8 +279,124 @@ sources = [
     "tests/host/SignalTest.cpp",
     "tests/host/LibcStringTest.cpp",
     "tests/host/LibcAllocatorStdlibTest.cpp",
+    "tests/host/Elf64Test.cpp",
+    "tests/host/DynamicLinkTest.cpp",
+    "tests/host/Ext2FsTest.cpp",
+    "tests/host/NetProtocolsTest.cpp",
+    "tests/host/NetStackTest.cpp",
+    "tests/host/LibcStdioTest.cpp",
+    "tests/host/LibcPhase4Test.cpp",
+    "tests/host/VfsTest.cpp",
+    "tests/host/UserStackTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
-[sanitizers.test_suites.env]
+[sanitisers.test_suites.env]
 ASAN_OPTIONS = "detect_leaks=0"
+
+[testing]
+profile = "full"
+default_timeout_s = 120.0
+require_explicit_waivers = true
+
+[[testing.gates]]
+id = "unit_all"
+category = "unit"
+driver = "ctest"
+label = "unit"
+min_tests = 1
+
+[[testing.gates]]
+id = "smoke_qemu_boot"
+category = "smoke"
+driver = "ctest"
+label = "smoke"
+min_tests = 1
+timeout_s = 90.0
+
+[[testing.gates]]
+id = "integration_qemu_smp4"
+category = "integration"
+driver = "ctest"
+label = "integration"
+min_tests = 1
+timeout_s = 120.0
+
+[[testing.gates]]
+id = "system_qemu_xcu"
+category = "system"
+driver = "ctest"
+label = "system"
+min_tests = 1
+timeout_s = 180.0
+
+[[testing.gates]]
+id = "coverage_core_headers"
+category = "coverage"
+driver = "structured_report"
+format = "metrics_json"
+report_file = "build/coverage/coverage_summary.json"
+min_metrics = { line_pct = 90.0, function_pct = 95.0, branch_pct = 70.0 }
+
+[[testing.gates]]
+id = "fuzz_core_smoke"
+category = "fuzz"
+driver = "cpp_sanitisers"
+timeout_s = 120.0
+test_suites = []
+fuzz_targets = [
+    { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
+    { name = "fuzz_core_subsystems", source = "tests/fuzz/FuzzCoreSubsystems.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"], run_args = ["-runs=1000", "-max_len=1024", "-close_fd_mask=3"] },
+]
+
+[[testing.gates]]
+id = "performance_host_budget"
+category = "performance"
+driver = "command"
+cmd = ["{build_dir}/victorios_host_tests"]
+stdout_regex = "\\[  PASSED  \\]"
+max_wall_s = 5.0
+# RUSAGE_CHILDREN is cumulative across prior ESBMC proofs when run inside sysml_verify (~571 MB).
+max_rss_kb = 1000000
+
+[[testing.gates]]
+id = "security_static_scan"
+category = "security"
+driver = "static_security"
+scan_roots = [
+    "include",
+    "boot",
+    "kernel",
+    "userspace/init",
+    "userspace/drv",
+    "userspace/blk",
+    "userspace/vfs",
+    "userspace/net",
+    "userspace/posix",
+    "userspace/lib",
+    "tools/make_ramdisk.py",
+    "tools/run_qemu.py",
+    "tools/victorios_verify_hooks.py",
+]
+
+[[testing.gates]]
+id = "resilience_fault_paths"
+category = "resilience"
+driver = "command"
+cmd = ["{build_dir}/victorios_host_tests", "--gtest_filter=*Reject*:*Invalid*:*Error*:*Fail*:*Overflow*:*OutOf*:*Fault*:*Guard*:*Rollback*:*Bounds*"]
+stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
+tests_run = 78
+
+[[testing.gates]]
+id = "usability_qemu_cli"
+category = "usability"
+driver = "cli_ux_a11y"
+mode = "usability"
+entrypoint = "tools/run_qemu.py"
+
+[[testing.gates]]
+id = "accessibility_qemu_cli"
+category = "accessibility"
+driver = "cli_ux_a11y"
+mode = "accessibility"
+entrypoint = "tools/run_qemu.py"

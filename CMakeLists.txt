@@ -160,7 +160,8 @@ set(KERNEL_COMMON_FLAGS
     -ffreestanding
     -fno-exceptions
     -fno-rtti
-    -fno-stack-protector
+    -fstack-protector-strong
+    -mstack-protector-guard=global
     -mno-red-zone
     -mno-mmx
     -mno-sse
@@ -291,6 +292,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/smp/SpinLock.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/smp/TlbShootdown.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/sys/SignalState.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
@@ -346,12 +348,12 @@ set(USER_COMMON_FLAGS
     -ffreestanding
     -fno-exceptions
     -fno-rtti
-    -fno-stack-protector
+    -fstack-protector-strong
     -mno-red-zone
     -mno-mmx
     -mno-sse
     -mno-sse2
-    -fno-pie
+    -fPIE
     -Wall -Wextra -Werror -Wpedantic
     -I "${CMAKE_SOURCE_DIR}/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/lib"
@@ -378,12 +380,16 @@ add_custom_command(
     OUTPUT "${INIT_ELF}"
     COMMAND "${LD_LLD}"
         -nostdlib
+        -pie
+        --no-dynamic-linker
+        -Bsymbolic
         -z max-page-size=0x1000
-        -T "${CMAKE_SOURCE_DIR}/userspace/user.ld"
+        -z separate-code
+        -z relro -z now
         -e initServerEntry
         -o "${INIT_ELF}"
         "${USER_INIT_OBJ}"
-    DEPENDS "${CMAKE_SOURCE_DIR}/userspace/user.ld" "${USER_INIT_OBJ}"
+    DEPENDS "${USER_INIT_OBJ}"
     COMMENT "Linking Ring-3 init.elf"
     VERBATIM
 )
@@ -409,12 +415,16 @@ add_custom_command(
     OUTPUT "${CLIENT_ELF}"
     COMMAND "${LD_LLD}"
         -nostdlib
+        -pie
+        --no-dynamic-linker
+        -Bsymbolic
         -z max-page-size=0x1000
-        -T "${CMAKE_SOURCE_DIR}/userspace/user.ld"
+        -z separate-code
+        -z relro -z now
         -e ipcClientEntry
         -o "${CLIENT_ELF}"
         "${USER_CLIENT_OBJ}"
-    DEPENDS "${CMAKE_SOURCE_DIR}/userspace/user.ld" "${USER_CLIENT_OBJ}"
+    DEPENDS "${USER_CLIENT_OBJ}"
     COMMENT "Linking Ring-3 client.elf"
     VERBATIM
 )
@@ -472,13 +482,17 @@ function(add_user_elf TARGET_VAR OUT_PATH ENTRY_SYM SRC_PATH)
         OUTPUT "${OUT_PATH}"
         COMMAND "${LD_LLD}"
             -nostdlib
+            -pie
+            --no-dynamic-linker
+            -Bsymbolic
             -z max-page-size=0x1000
-            -T "${CMAKE_SOURCE_DIR}/userspace/user.ld"
+            -z separate-code
+            -z relro -z now
             -e "${ENTRY_SYM}"
             -o "${OUT_PATH}"
             "${OBJ_PATH}"
             "${USER_MEMOPS_OBJ}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/userspace/user.ld" "${OBJ_PATH}" "${USER_MEMOPS_OBJ}"
+        DEPENDS "${OBJ_PATH}" "${USER_MEMOPS_OBJ}"
         COMMENT "Linking Ring-3 ${OUT_PATH}"
         VERBATIM
     )
@@ -567,7 +581,7 @@ set(LIBC_CXX_FLAGS
     -ffreestanding
     -fno-exceptions
     -fno-rtti
-    -fno-stack-protector
+    -fstack-protector-strong
     -mno-red-zone
     -fno-pie
     -fno-pic
@@ -607,6 +621,7 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/SymbolHash.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/TlsOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
     "${CMAKE_SOURCE_DIR}/libc/include/stdlib.h"
     "${CMAKE_SOURCE_DIR}/libc/include/unistd.h"
     "${CMAKE_SOURCE_DIR}/libc/include/dlfcn.h"
@@ -747,9 +762,8 @@ add_custom_command(
     COMMAND "${CLANG_C}"
         --target=x86_64-unknown-none-elf
         -mno-red-zone
-        -fno-pie
-        -fno-pic
-        -fno-stack-protector
+        -fPIE
+        -fstack-protector-strong
         -O2
         -Wall -Wextra -Werror
         -nostdlibinc
@@ -767,82 +781,7 @@ add_custom_command(
     VERBATIM
 )
 
-add_custom_command(
-    OUTPUT "${NATIVE_LIBC_SMOKE_ELF}"
-    COMMAND "${LD_LLD}"
-        -z max-page-size=0x1000
-        -z separate-code
-        -z norelro
-        --gc-sections
-        -s
-        -o "${NATIVE_LIBC_SMOKE_ELF}"
-        "${NATIVE_CRTI_O}"
-        "${NATIVE_CRT0_O}"
-        "${NATIVE_LIBC_SMOKE_O}"
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
-        "${NATIVE_CRTN_O}"
-    DEPENDS
-        "${NATIVE_CRTI_O}"
-        "${NATIVE_CRT0_O}"
-        "${NATIVE_LIBC_SMOKE_O}"
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
-        "${NATIVE_CRTN_O}"
-    COMMENT "Linking native_libc_smoke.elf"
-    VERBATIM
-)
-
-set(HELLO_LIBC_O "${LIBC_OUT_DIR}/hello_libc.o")
-add_custom_command(
-    OUTPUT "${HELLO_LIBC_O}"
-    COMMAND "${CLANG_C}"
-        --target=x86_64-unknown-none-elf
-        -mno-red-zone
-        -fno-pie
-        -fno-pic
-        -fno-stack-protector
-        -O2
-        -Wall -Wextra -Werror
-        -nostdlibinc
-        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
-        -isystem "${CLANG_RESOURCE_DIR}/include"
-        -c "${CMAKE_SOURCE_DIR}/tests/userland/hello_libc.c"
-        -o "${HELLO_LIBC_O}"
-    DEPENDS
-        "${CMAKE_SOURCE_DIR}/tests/userland/hello_libc.c"
-        "${CMAKE_SOURCE_DIR}/libc/include/stdio.h"
-        "${CMAKE_SOURCE_DIR}/libc/include/sys/socket.h"
-    COMMENT "Compiling hello_libc.c against native libc"
-    VERBATIM
-)
-add_custom_command(
-    OUTPUT "${HELLO_LIBC_ELF}"
-    COMMAND "${LD_LLD}"
-        -z max-page-size=0x1000
-        -z separate-code
-        -z norelro
-        --gc-sections
-        -s
-        -o "${HELLO_LIBC_ELF}"
-        "${NATIVE_CRTI_O}"
-        "${NATIVE_CRT0_O}"
-        "${HELLO_LIBC_O}"
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
-        "${NATIVE_CRTN_O}"
-    DEPENDS
-        "${NATIVE_CRTI_O}"
-        "${NATIVE_CRT0_O}"
-        "${HELLO_LIBC_O}"
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
-        "${NATIVE_CRTN_O}"
-    COMMENT "Linking hello_libc.elf against native libc"
-    VERBATIM
-)
-
-# --- Phase 10 dynamic loading: runtime linker and static-PIE test binary ---
+# Position-independent startup and libc archive shared by static-PIE targets and ld-victorios.so.
 set(LOADER_ENTRY_O "${LIBC_OUT_DIR}/loader_entry.o")
 add_libc_asm("${LOADER_ENTRY_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/loader_entry.S")
 set(CRT0_PIC_O "${LIBC_OUT_DIR}/crt0_pic.o")
@@ -850,30 +789,6 @@ add_libc_asm("${CRT0_PIC_O}" "${CMAKE_SOURCE_DIR}/libc/arch/x86_64/crt0_pic.S")
 set(LOADER_CORE_O "${LIBC_OUT_DIR}/loader_core.o")
 add_libc_cxx("${LOADER_CORE_O}" "${CMAKE_SOURCE_DIR}/libc/src/loader/LoaderCore.cpp")
 
-set(LD_SO "${CMAKE_BINARY_DIR}/ld-victorios.so")
-add_custom_command(
-    OUTPUT "${LD_SO}"
-    COMMAND "${LD_LLD}"
-        -z max-page-size=0x1000
-        -z separate-code
-        -z norelro
-        --gc-sections
-        -Ttext=0x10000000
-        -o "${LD_SO}"
-        "${LOADER_ENTRY_O}"
-        "${LOADER_CORE_O}"
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
-    DEPENDS
-        "${LOADER_ENTRY_O}"
-        "${LOADER_CORE_O}"
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
-    COMMENT "Linking ld-victorios.so runtime linker"
-    VERBATIM
-)
-
-# Position-independent libc objects for static-PIE and shared linking
 set(LIBC_PIC_CXX_FLAGS ${LIBC_CXX_FLAGS})
 list(REMOVE_ITEM LIBC_PIC_CXX_FLAGS -fno-pie -fno-pic)
 list(APPEND LIBC_PIC_CXX_FLAGS -fPIC)
@@ -930,9 +845,120 @@ set(NATIVE_LIBC_PIC_A "${LIBC_OUT_DIR}/libc_pic.a")
 add_custom_command(
     OUTPUT "${NATIVE_LIBC_PIC_A}"
     COMMAND ${CMAKE_COMMAND} -E remove -f "${NATIVE_LIBC_PIC_A}"
-    COMMAND "${LLVM_AR}" rcs "${NATIVE_LIBC_PIC_A}" ${LIBC_PIC_OBJS}
-    DEPENDS ${LIBC_PIC_OBJS}
+    COMMAND "${LLVM_AR}" rcs "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_SIGRESTORER_O}"
+        "${NATIVE_THREAD_ENTRY_O}"
+        "${NATIVE_SETJMP_O}"
+        ${LIBC_PIC_OBJS}
+    DEPENDS
+        "${NATIVE_SIGRESTORER_O}"
+        "${NATIVE_THREAD_ENTRY_O}"
+        "${NATIVE_SETJMP_O}"
+        ${LIBC_PIC_OBJS}
     COMMENT "Archiving position-independent libc"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${NATIVE_LIBC_SMOKE_ELF}"
+    COMMAND "${LD_LLD}"
+        -nostdlib
+        -pie
+        --no-dynamic-linker
+        -Bsymbolic
+        -z max-page-size=0x1000
+        -z separate-code
+        -z relro -z now
+        --gc-sections
+        -s
+        -o "${NATIVE_LIBC_SMOKE_ELF}"
+        "${NATIVE_CRTI_O}"
+        "${CRT0_PIC_O}"
+        "${NATIVE_LIBC_SMOKE_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_CRTN_O}"
+    DEPENDS
+        "${NATIVE_CRTI_O}"
+        "${CRT0_PIC_O}"
+        "${NATIVE_LIBC_SMOKE_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_CRTN_O}"
+    COMMENT "Linking native_libc_smoke.elf"
+    VERBATIM
+)
+
+set(HELLO_LIBC_O "${LIBC_OUT_DIR}/hello_libc.o")
+add_custom_command(
+    OUTPUT "${HELLO_LIBC_O}"
+    COMMAND "${CLANG_C}"
+        --target=x86_64-unknown-none-elf
+        -mno-red-zone
+        -fPIE
+        -fstack-protector-strong
+        -O2
+        -Wall -Wextra -Werror
+        -nostdlibinc
+        -isystem "${CMAKE_SOURCE_DIR}/libc/include"
+        -isystem "${CLANG_RESOURCE_DIR}/include"
+        -c "${CMAKE_SOURCE_DIR}/tests/userland/hello_libc.c"
+        -o "${HELLO_LIBC_O}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tests/userland/hello_libc.c"
+        "${CMAKE_SOURCE_DIR}/libc/include/stdio.h"
+        "${CMAKE_SOURCE_DIR}/libc/include/sys/socket.h"
+    COMMENT "Compiling hello_libc.c against native libc"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${HELLO_LIBC_ELF}"
+    COMMAND "${LD_LLD}"
+        -nostdlib
+        -pie
+        --no-dynamic-linker
+        -Bsymbolic
+        -z max-page-size=0x1000
+        -z separate-code
+        -z relro -z now
+        --gc-sections
+        -s
+        -o "${HELLO_LIBC_ELF}"
+        "${NATIVE_CRTI_O}"
+        "${CRT0_PIC_O}"
+        "${HELLO_LIBC_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_CRTN_O}"
+    DEPENDS
+        "${NATIVE_CRTI_O}"
+        "${CRT0_PIC_O}"
+        "${HELLO_LIBC_O}"
+        "${NATIVE_LIBC_PIC_A}"
+        "${NATIVE_CRTN_O}"
+    COMMENT "Linking hello_libc.elf against native libc"
+    VERBATIM
+)
+
+# --- Phase 10 dynamic loading: runtime linker and static-PIE test binary ---
+set(LD_SO "${CMAKE_BINARY_DIR}/ld-victorios.so")
+add_custom_command(
+    OUTPUT "${LD_SO}"
+    COMMAND "${LD_LLD}"
+        -nostdlib
+        -pie
+        --no-dynamic-linker
+        -Bsymbolic
+        -z max-page-size=0x1000
+        -z separate-code
+        -z relro -z now
+        --gc-sections
+        -o "${LD_SO}"
+        "${LOADER_ENTRY_O}"
+        "${LIBC_OUT_DIR}/pic_LoaderCore.o"
+        "${NATIVE_LIBC_PIC_A}"
+    DEPENDS
+        "${LOADER_ENTRY_O}"
+        "${LIBC_OUT_DIR}/pic_LoaderCore.o"
+        "${NATIVE_LIBC_PIC_A}"
+    COMMENT "Linking ld-victorios.so runtime linker"
     VERBATIM
 )
 
@@ -943,7 +969,7 @@ add_custom_command(
         --target=x86_64-unknown-none-elf
         -mno-red-zone
         -fPIC
-        -fno-stack-protector
+        -fstack-protector-strong
         -O2
         -Wall -Wextra -Werror
         -nostdlibinc
@@ -964,7 +990,7 @@ add_custom_command(
         --dynamic-linker=/lib/ld-victorios.so.1
         -z max-page-size=0x1000
         -z separate-code
-        -z norelro
+        -z relro -z now
         --gc-sections
         -s
         -o "${HELLO_DYNAMIC_ELF}"
@@ -988,7 +1014,7 @@ add_custom_command(
         -shared
         -z max-page-size=0x1000
         -z separate-code
-        -z norelro
+        -z relro -z now
         --hash-style=sysv
         -soname libc.so
         --gc-sections
@@ -1016,7 +1042,7 @@ add_custom_command(
         --dynamic-linker=/lib/ld-victorios.so.1
         -z max-page-size=0x1000
         -z separate-code
-        -z norelro
+        -z relro -z now
         --gc-sections
         -s
         -o "${HELLO_SHARED_ELF}"
@@ -1038,7 +1064,7 @@ add_custom_command(
         --target=x86_64-unknown-none-elf
         -mno-red-zone
         -fPIC
-        -fno-stack-protector
+        -fstack-protector-strong
         -O2
         -Wall -Wextra -Werror
         -nostdlibinc
@@ -1058,7 +1084,7 @@ add_custom_command(
         -shared
         -z max-page-size=0x1000
         -z separate-code
-        -z norelro
+        -z relro -z now
         --hash-style=sysv
         -soname libhello.so
         --gc-sections
@@ -1076,7 +1102,7 @@ add_custom_command(
         --target=x86_64-unknown-none-elf
         -mno-red-zone
         -fPIC
-        -fno-stack-protector
+        -fstack-protector-strong
         -O2
         -Wall -Wextra -Werror
         -nostdlibinc
@@ -1097,7 +1123,7 @@ add_custom_command(
         --dynamic-linker=/lib/ld-victorios.so.1
         -z max-page-size=0x1000
         -z separate-code
-        -z norelro
+        -z relro -z now
         --gc-sections
         -s
         -o "${HELLO_DLFCN_ELF}"
@@ -1134,9 +1160,8 @@ foreach(MOD ${XCU_CORE_SRCS})
         COMMAND "${CLANG_C}"
             --target=x86_64-unknown-none-elf
             -mno-red-zone
-            -fno-pie
-            -fno-pic
-            -fno-stack-protector
+            -fPIE
+            -fstack-protector-strong
             -O2
             -Wall -Wextra -Werror
             -Wno-unused-function
@@ -1162,9 +1187,8 @@ foreach(UTIL ${XCU_SINGLE_SRCS})
         COMMAND "${CLANG_C}"
             --target=x86_64-unknown-none-elf
             -mno-red-zone
-            -fno-pie
-            -fno-pic
-            -fno-stack-protector
+            -fPIE
+            -fstack-protector-strong
             -O2
             -Wall -Wextra -Werror
             -Dmain=xcu_${UTIL}
@@ -1183,24 +1207,26 @@ endforeach()
 add_custom_command(
     OUTPUT "${XCU_ELF}"
     COMMAND "${LD_LLD}"
+        -nostdlib
+        -pie
+        --no-dynamic-linker
+        -Bsymbolic
         -z max-page-size=0x1000
         -z separate-code
-        -z norelro
+        -z relro -z now
         --gc-sections
         -s
         -o "${XCU_ELF}"
         "${NATIVE_CRTI_O}"
-        "${NATIVE_CRT0_O}"
+        "${CRT0_PIC_O}"
         ${XCU_ALL_OBJS}
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
+        "${NATIVE_LIBC_PIC_A}"
         "${NATIVE_CRTN_O}"
     DEPENDS
         "${NATIVE_CRTI_O}"
-        "${NATIVE_CRT0_O}"
+        "${CRT0_PIC_O}"
         ${XCU_ALL_OBJS}
-        "${NATIVE_LIBC_A}"
-        "${NATIVE_LIBM_A}"
+        "${NATIVE_LIBC_PIC_A}"
         "${NATIVE_CRTN_O}"
     COMMENT "Linking sovereign multi-call xcu.elf against native libc"
     VERBATIM
@@ -1336,4 +1362,11 @@ include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
     CONFIG "${CMAKE_SOURCE_DIR}/vanguard.toml"
+    ENABLE_TEST_MATRIX
 )
+
+set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")
+set_tests_properties(qemu_uefi_boot_test PROPERTIES LABELS "smoke" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)
+set_tests_properties(sysml_verify test_matrix_check PROPERTIES DEPENDS host_coverage_check RESOURCE_LOCK qemu)

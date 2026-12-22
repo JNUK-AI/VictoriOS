@@ -1,9 +1,12 @@
+// @esbmc-extra-flags: --unwind 10
+#include "victorios/libc/PatternOps.hpp"
 #include "victorios/libc/StringOps.hpp"
 
 #include <assert.h>
 #include <stdint.h>
 
 extern "C" uint8_t __VERIFIER_nondet_uchar(void);
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
 
 int main()
 {
@@ -31,6 +34,23 @@ int main()
     assert(victorios::libc::strNlen(text, 0U) == 0U);
     assert(victorios::libc::strNlen(text, 2U) == 2U);
     assert(victorios::libc::strNlen(text, 4U) == 4U);
+
+    // 3. Regex recursion depth and group count stay strictly bounded.
+    const uint32_t depth = __VERIFIER_nondet_uint();
+    const uint32_t subCount = __VERIFIER_nondet_uint();
+    const bool expectedCanEnter = (depth < victorios::libc::kMaxRegexDepth
+        && subCount < victorios::libc::kMaxRegexNodes);
+    assert(victorios::libc::canEnterRegexGroup(depth, subCount) == expectedCanEnter);
+
+    // 4. fnMatch matches "a?c" iff the first byte is 'a', middle byte is non-NUL, and third is 'c'.
+    const char symStr[4] {
+        static_cast<char>(__VERIFIER_nondet_uchar()),
+        static_cast<char>(__VERIFIER_nondet_uchar()),
+        static_cast<char>(__VERIFIER_nondet_uchar()),
+        '\0',
+    };
+    const bool expectMatch = (symStr[0] == 'a' && symStr[1] != '\0' && symStr[2] == 'c');
+    assert(victorios::libc::fnMatch("a?c", symStr, 0) == (expectMatch ? 0 : 1));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     assert(false);

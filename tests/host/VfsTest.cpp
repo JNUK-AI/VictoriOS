@@ -601,3 +601,142 @@ TEST(VfsTest, HardLinkToDirectoryFailsAndRenameKeepsSharedInode)
     EXPECT_EQ(vfs.unlink("/tmp/f"), 0LL);
     EXPECT_EQ(vfs.rmdir("/tmp/dir"), 0LL);
 }
+
+TEST(VfsTest, ConfinesSymlinksWithinChrootDirectory)
+{
+    auto vfsPtr = std::make_unique<VfsCore>();
+    VfsCore& vfs = *vfsPtr;
+    vfs.initialize();
+    ASSERT_EQ(vfs.mkdir("/jail"), 0LL);
+    ASSERT_EQ(vfs.mkdir("/jail/etc"), 0LL);
+    ASSERT_EQ(vfs.mkdir("/jail/sub"), 0LL);
+    int32_t jailedFile = -1;
+    ASSERT_EQ(vfs.open("/jail/etc/data", kOpenCreate | kOpenReadWrite, jailedFile), 0LL);
+    const uint8_t inside[] = "jail";
+    ASSERT_EQ(vfs.write(jailedFile, 0ULL, victorios::types::Span<const uint8_t>(inside, 4U)), 4LL);
+    ASSERT_EQ(vfs.closeNode(jailedFile), 0LL);
+    int32_t hostFile = -1;
+    ASSERT_EQ(vfs.open("/secret", kOpenCreate | kOpenReadWrite, hostFile), 0LL);
+    const uint8_t outside[] = "host";
+    ASSERT_EQ(vfs.write(hostFile, 0ULL, victorios::types::Span<const uint8_t>(outside, 4U)), 4LL);
+    ASSERT_EQ(vfs.closeNode(hostFile), 0LL);
+
+    ASSERT_EQ(vfs.symlink("/etc/data", "/jail/abslink"), 0LL);
+    ASSERT_EQ(vfs.symlink("/secret", "/jail/escapeabs"), 0LL);
+    ASSERT_EQ(vfs.symlink("../../../secret", "/jail/sub/escaperel"), 0LL);
+
+    vfs.setChrootDir("/jail");
+    EXPECT_TRUE(vfs.isPathWithinChroot("/jail/etc/data"));
+    EXPECT_FALSE(vfs.isPathWithinChroot("/secret"));
+    EXPECT_FALSE(vfs.isPathWithinChroot("/jail2/file"));
+
+    VfsStat st { };
+    EXPECT_EQ(vfs.stat("/jail/abslink", st), 0LL);
+    EXPECT_EQ(st.sizeBytes, 4U);
+    EXPECT_EQ(vfs.stat("/jail/escapeabs", st), kErrNoEnt);
+    EXPECT_EQ(vfs.stat("/jail/sub/escaperel", st), kErrNoEnt);
+    EXPECT_EQ(vfs.stat("/secret", st), kErrNoEnt);
+    EXPECT_EQ(vfs.mkdir("/escape"), kErrNoEnt);
+    int32_t escapeFd = -1;
+    EXPECT_EQ(vfs.open("/escape2", kOpenCreate | kOpenReadWrite, escapeFd), kErrNoEnt);
+
+    vfs.setChrootDir("");
+    EXPECT_EQ(vfs.stat("/secret", st), 0LL);
+}
+
+TEST(VfsTest, EnforcesTmpStickyRtcModeAndClearsSetuidOnWriteTruncateChown)
+{
+    auto vfsPtr = std::make_unique<VfsCore>();
+    VfsCore& vfs = *vfsPtr;
+    vfs.initialize();
+
+    VfsStat st { };
+    ASSERT_EQ(vfs.stat("/tmp", st), 0LL);
+    EXPECT_EQ(st.mode, 01777U);
+    ASSERT_EQ(vfs.stat("/dev/rtc0", st), 0LL);
+    EXPECT_EQ(st.mode, 0644U);
+    ASSERT_EQ(vfs.stat("/dev/rtc", st), 0LL);
+    EXPECT_EQ(st.mode, 0644U);
+
+    victorios::sys::ProcessCredentials user { };
+    user.uid = 1000U;
+    user.euid = 1000U;
+    user.suid = 1000U;
+    user.gid = 1000U;
+    user.egid = 1000U;
+    user.sgid = 1000U;
+
+    int32_t rtcFd = -1;
+    EXPECT_EQ(vfs.open("/dev/rtc0", kOpenWriteOnly, rtcFd, 0U, user), kErrPermission);
+    EXPECT_EQ(vfs.open("/dev/rtc", kOpenWriteOnly, rtcFd, 0U, user), kErrPermission);
+
+    int32_t fd = -1;
+    ASSERT_EQ(vfs.open("/tmp/suid.bin", kOpenCreate | kOpenReadWrite, fd, 06755U), 0LL);
+    ASSERT_EQ(vfs.chmod("/tmp/suid.bin", 06755U), 0LL);
+    ASSERT_EQ(vfs.chown("/tmp/suid.bin", 1000U, 1000U), 0LL);
+    ASSERT_EQ(vfs.stat("/tmp/suid.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+
+    ASSERT_EQ(vfs.chmod("/tmp/suid.bin", 06755U), 0LL);
+    const uint8_t b = 0x5AU;
+    ASSERT_EQ(vfs.write(fd, 0ULL, victorios::types::Span<const uint8_t>(&b, 1U), user), 1LL);
+    ASSERT_EQ(vfs.stat("/tmp/suid.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+
+    ASSERT_EQ(vfs.chmod("/tmp/suid.bin", 06755U), 0LL);
+    ASSERT_EQ(vfs.truncateNode(fd, 0ULL, user), 0LL);
+    ASSERT_EQ(vfs.stat("/tmp/suid.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+    ASSERT_EQ(vfs.closeNode(fd), 0LL);
+
+    // Non-root O_TRUNC open also strips setuid/setgid.
+    ASSERT_EQ(vfs.chmod("/tmp/suid.bin", 06755U), 0LL);
+    int32_t truncFd = -1;
+    ASSERT_EQ(vfs.open("/tmp/suid.bin", kOpenWriteOnly | kOpenTrunc, truncFd, 0U, user), 0LL);
+    ASSERT_EQ(vfs.stat("/tmp/suid.bin", st), 0LL);
+    EXPECT_EQ(st.mode & 06000U, 0U);
+    ASSERT_EQ(vfs.closeNode(truncFd), 0LL);
+}
+
+TEST(VfsTest, EnforcesStatSearchPermSubtreeRenameAndCycleRejection)
+{
+    auto vfsPtr = std::make_unique<VfsCore>();
+    VfsCore& vfs = *vfsPtr;
+    vfs.initialize();
+
+    victorios::sys::ProcessCredentials user { };
+    user.uid = 1000U;
+    user.euid = 1000U;
+    user.suid = 1000U;
+    user.gid = 1000U;
+    user.egid = 1000U;
+    user.sgid = 1000U;
+
+    ASSERT_EQ(vfs.mkdir("/shared"), 0LL);
+    ASSERT_EQ(vfs.chmod("/shared", 0777U), 0LL);
+    ASSERT_EQ(vfs.mkdir("/shared/vault"), 0LL);
+    ASSERT_EQ(vfs.chmod("/shared/vault", 0700U), 0LL);
+    int32_t fd = -1;
+    ASSERT_EQ(vfs.open("/shared/vault/secret", kOpenCreate | kOpenReadWrite, fd, 0644U), 0LL);
+    ASSERT_EQ(vfs.closeNode(fd), 0LL);
+    ASSERT_EQ(vfs.symlink("/shared/vault/secret", "/shared/vault/link"), 0LL);
+
+    // stat, lstat, and readlink enforce +x search permission on /shared/vault.
+    VfsStat st { };
+    char target[64] { };
+    EXPECT_EQ(vfs.stat("/shared/vault/secret", st, user), kErrPermission);
+    EXPECT_EQ(vfs.lstat("/shared/vault/link", st, user), kErrPermission);
+    EXPECT_EQ(vfs.readlink("/shared/vault/link", target, sizeof(target), user), kErrPermission);
+
+    // Cycle rename into own subdirectory fails with EINVAL.
+    ASSERT_EQ(vfs.mkdir("/shared/vault/sub"), 0LL);
+    EXPECT_EQ(vfs.rename("/shared/vault", "/shared/vault/sub/moved"), kErrInvalidArg);
+
+    // Renaming /shared/vault rewrites all descendant paths so old paths do not orphan 0644 children.
+    ASSERT_EQ(vfs.rename("/shared/vault", "/shared/moved_vault", user), 0LL);
+    EXPECT_EQ(vfs.stat("/shared/vault/secret", st, user), kErrNoEnt);
+    EXPECT_EQ(vfs.open("/shared/vault/secret", kOpenReadOnly, fd, 0U, user), kErrNoEnt);
+    EXPECT_EQ(vfs.stat("/shared/moved_vault/secret", st, user), kErrPermission);
+    EXPECT_EQ(vfs.stat("/shared/moved_vault/secret", st), 0LL);
+    EXPECT_EQ(vfs.stat("/shared/moved_vault/sub", st), 0LL);
+}

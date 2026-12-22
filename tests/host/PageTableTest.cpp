@@ -139,3 +139,67 @@ TEST(PageTableTest, RejectsBadAlignmentsExhaustionAndDropsRootEntry)
     EXPECT_NE(outFlags & kFlagWritable, 0ULL);
     EXPECT_EQ(outFlags & kFlagCow, 0ULL);
 }
+
+TEST(PageTableTest, ClearsAndReclaimsNonPresentProtNoneLeaves)
+{
+    MockPageBackend backend;
+    const uint64_t pml4 = backend.allocateZeroedFrame();
+    PageTableMapper<MockPageBackend> mapper(backend);
+
+    const uint64_t f0 = backend.allocateZeroedFrame();
+    const uint64_t f1 = backend.allocateZeroedFrame();
+    ASSERT_TRUE(mapper.mapPage4K(pml4, 0x400000ULL, f0, kFlagUser | kFlagWritable | kFlagNoExecute));
+    ASSERT_TRUE(mapper.mapPage4K(pml4, 0x401000ULL, f1, kFlagUser | kFlagWritable | kFlagNoExecute));
+
+    // Mark both leaves PROT_NONE (non-present with backing frame intact).
+    ASSERT_TRUE(mapper.updateLeaf4KFlags(pml4, 0x400000ULL, f0, kFlagUser | kFlagNoExecute));
+    ASSERT_TRUE(mapper.updateLeaf4KFlags(pml4, 0x401000ULL, f1, kFlagUser | kFlagNoExecute));
+
+    uint64_t outPhys = 0ULL;
+    uint64_t outFlags = 0ULL;
+    EXPECT_FALSE(mapper.translate(pml4, 0x400000ULL, outPhys, outFlags));
+
+    EXPECT_FALSE(mapper.clearLeaf4KAndGetPhys(0ULL, 0x400000ULL, outPhys, outFlags));
+    EXPECT_FALSE(mapper.clearLeaf4KAndGetPhys(pml4, 0x400001ULL, outPhys, outFlags));
+    EXPECT_FALSE(mapper.clearLeaf4KAndGetPhys(pml4, 0x402000ULL, outPhys, outFlags));
+
+    ASSERT_TRUE(mapper.clearLeaf4KAndGetPhys(pml4, 0x400000ULL, outPhys, outFlags));
+    EXPECT_EQ(outPhys, f0);
+    EXPECT_EQ(outFlags & kFlagPresent, 0ULL);
+    EXPECT_TRUE(backend.freeFrame(f0));
+    EXPECT_FALSE(mapper.clearLeaf4KAndGetPhys(pml4, 0x400000ULL, outPhys, outFlags));
+
+    // destroyLowerHalf must reclaim the remaining PROT_NONE leaf f1.
+    ASSERT_TRUE(mapper.destroyLowerHalf(pml4, 256U, 0ULL, 0ULL));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(PageTableTest, Splits2MHugePageForGranularRoRemapping)
+{
+    MockPageBackend backend;
+    const uint64_t pml4 = backend.allocateZeroedFrame();
+    PageTableMapper<MockPageBackend> mapper(backend);
+
+    constexpr uint64_t kVirt = kHhdmBase + 0x400000ULL;
+    constexpr uint64_t kPhys = 0x0000000000400000ULL;
+    EXPECT_FALSE(mapper.splitPage2M(0ULL, kVirt));
+    EXPECT_FALSE(mapper.splitPage2M(pml4, kVirt));
+
+    ASSERT_TRUE(mapper.mapPage2M(pml4, kVirt, kPhys, kFlagWritable | kFlagNoExecute));
+    ASSERT_TRUE(mapper.splitPage2M(pml4, kVirt));
+    // Splitting an already-split 4 KiB page table returns false cleanly.
+    EXPECT_FALSE(mapper.splitPage2M(pml4, kVirt));
+
+    // Remap the first 4 KiB page RO+NX and confirm neighbor stays writable.
+    ASSERT_TRUE(mapper.mapPage4K(pml4, kVirt, kPhys, kFlagNoExecute));
+    uint64_t outPhys = 0ULL;
+    uint64_t outFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(pml4, kVirt, outPhys, outFlags));
+    EXPECT_EQ(outPhys, kPhys);
+    EXPECT_EQ(outFlags & kFlagWritable, 0ULL);
+    EXPECT_NE(outFlags & kFlagNoExecute, 0ULL);
+
+    ASSERT_TRUE(mapper.translate(pml4, kVirt + kPageSize4K, outPhys, outFlags));
+    EXPECT_EQ(outPhys, kPhys + kPageSize4K);
+    EXPECT_NE(outFlags & kFlagWritable, 0ULL);
+}

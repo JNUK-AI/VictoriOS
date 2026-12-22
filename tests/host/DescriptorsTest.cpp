@@ -59,4 +59,8 @@ TEST(DescriptorsTest, ConfiguresIdtGatesWithSplitHandlerAndIst)
     const IdtDescriptor idtr = idt.descriptor();
     EXPECT_EQ(idtr.limit, sizeof(idt.entries) - 1U);
     EXPECT_EQ(idtr.base, reinterpret_cast<uint64_t>(idt.entries));
+
+    EXPECT_EQ(kVectorDebug, 1U);
+    idt.setGate(kVectorDebug, kHandler, kSelectorKernelCode, kIdtAttrInterruptGate, 4U);
+    EXPECT_EQ(idt.entries[kVectorDebug].ist, 4U);
 }

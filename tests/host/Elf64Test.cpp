@@ -309,3 +309,89 @@ TEST(Elf64InterpTest, RejectsInvalidInterpPaths)
     const std::vector<uint8_t> tiny(16U, 0U);
     EXPECT_EQ(Elf64Parser::extractInterpSpan(tiny, interp), ParseError::BufferTooSmall);
 }
+
+TEST(Elf64Test, RejectsVaddrWraparoundAlignOverflowAndOverlappingLoadSegments)
+{
+    auto vaddrWrap = makeSyntheticElf();
+    Elf64ProgramHeader seg { };
+    std::memcpy(&seg, vaddrWrap.data() + sizeof(Elf64Header), sizeof(seg));
+    seg.vaddr = UINT64_MAX - 16ULL;
+    std::memcpy(vaddrWrap.data() + sizeof(Elf64Header), &seg, sizeof(seg));
+    EXPECT_EQ(Elf64Parser::validate(vaddrWrap), ParseError::SegmentOutOfBounds);
+
+    auto alignOverflow = makeSyntheticElf();
+    std::memcpy(&seg, alignOverflow.data() + sizeof(Elf64Header), sizeof(seg));
+    seg.vaddr = UINT64_MAX - 512ULL;
+    seg.paddr = seg.vaddr;
+    seg.memsz = 256ULL;
+    seg.filesz = 0ULL;
+    std::memcpy(alignOverflow.data() + sizeof(Elf64Header), &seg, sizeof(seg));
+    EXPECT_EQ(Elf64Parser::validate(alignOverflow), ParseError::SegmentOutOfBounds);
+
+    auto overlap = makeSyntheticElf();
+    std::memcpy(&seg, overlap.data() + sizeof(Elf64Header), sizeof(seg));
+    Elf64ProgramHeader seg2 = seg;
+    seg2.vaddr = seg.vaddr + 128ULL;
+    seg2.paddr = seg.paddr + 128ULL;
+    std::memcpy(overlap.data() + sizeof(Elf64Header) + sizeof(seg), &seg2, sizeof(seg2));
+    EXPECT_EQ(Elf64Parser::validate(overlap), ParseError::SegmentOutOfBounds);
+}
+
+TEST(Elf64Test, ExtractProgramHeaderInfoValidatesPtPhdrInsidePtLoad)
+{
+    using victorios::elf::kProgramTypePhdr;
+    using victorios::elf::ProgramHeaderInfo;
+
+    std::vector<uint8_t> image(sizeof(Elf64Header) + 2U * sizeof(Elf64ProgramHeader) + 256U, 0U);
+    Elf64Header hdr { };
+    hdr.ident[0] = kElfMagic0;
+    hdr.ident[1] = kElfMagic1;
+    hdr.ident[2] = kElfMagic2;
+    hdr.ident[3] = kElfMagic3;
+    hdr.ident[4] = kElfClass64;
+    hdr.ident[5] = kElfDataLittleEndian;
+    hdr.type = kObjectTypeDyn;
+    hdr.machine = kElfMachineX86_64;
+    hdr.version = 1U;
+    hdr.entry = 0x100ULL;
+    hdr.phoff = sizeof(Elf64Header);
+    hdr.ehsize = sizeof(Elf64Header);
+    hdr.phentsize = sizeof(Elf64ProgramHeader);
+    hdr.phnum = 2U;
+    std::memcpy(image.data(), &hdr, sizeof(hdr));
+
+    Elf64ProgramHeader load { };
+    load.type = kProgramTypeLoad;
+    load.flags = kSegmentFlagRead | kSegmentFlagExec;
+    load.offset = 0ULL;
+    load.vaddr = 0x400000ULL;
+    load.paddr = 0x400000ULL;
+    load.filesz = image.size();
+    load.memsz = image.size();
+    load.align = 4096ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header), &load, sizeof(load));
+
+    Elf64ProgramHeader phdrSeg { };
+    phdrSeg.type = kProgramTypePhdr;
+    phdrSeg.flags = kSegmentFlagRead;
+    phdrSeg.offset = sizeof(Elf64Header);
+    phdrSeg.vaddr = 0x400000ULL + sizeof(Elf64Header);
+    phdrSeg.filesz = 2U * sizeof(Elf64ProgramHeader);
+    phdrSeg.memsz = 2U * sizeof(Elf64ProgramHeader);
+    phdrSeg.align = 8ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &phdrSeg, sizeof(phdrSeg));
+
+    ProgramHeaderInfo info { };
+    ASSERT_EQ(Elf64Parser::extractProgramHeaderInfo(image, info), ParseError::Ok);
+    EXPECT_EQ(info.phdrVaddr, 0x400000ULL + sizeof(Elf64Header));
+
+    // PT_PHDR outside all PT_LOAD segments must be rejected.
+    phdrSeg.vaddr = 0x900000ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &phdrSeg, sizeof(phdrSeg));
+    EXPECT_EQ(Elf64Parser::extractProgramHeaderInfo(image, info), ParseError::SegmentOutOfBounds);
+
+    // PT_PHDR with vaddr + tableBytes overflow must be rejected.
+    phdrSeg.vaddr = UINT64_MAX - 8ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &phdrSeg, sizeof(phdrSeg));
+    EXPECT_EQ(Elf64Parser::extractProgramHeaderInfo(image, info), ParseError::SegmentOutOfBounds);
+}

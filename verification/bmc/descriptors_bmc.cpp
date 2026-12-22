@@ -66,6 +66,15 @@ int main()
     VICTORIOS_VERIFY_ASSERT(entry.selector == victorios::arch::kSelectorKernelCode);
     VICTORIOS_VERIFY_ASSERT(entry.ist == (ist & 0x07U));
 
+    idt.setGate(
+        victorios::arch::kVectorDebug,
+        handler,
+        victorios::arch::kSelectorKernelCode,
+        victorios::arch::kIdtAttrInterruptGate,
+        4U);
+    VICTORIOS_VERIFY_ASSERT(victorios::arch::kVectorDebug == 1U);
+    VICTORIOS_VERIFY_ASSERT(idt.entries[victorios::arch::kVectorDebug].ist == 4U);
+
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     VICTORIOS_VERIFY_ASSERT(false);
 #endif

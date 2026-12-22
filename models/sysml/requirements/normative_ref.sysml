@@ -13,13 +13,17 @@ package VictoriosNormativeRef {
     metadata def VerificationTrace {
         doc /* Machine-readable link from a requirement to component, proofs, and runtime tests. */
         attribute requirementId : String;
+        attribute parentRequirementId : String[0..1];
         attribute subsystem : String;
         attribute status : String;
         attribute targetPhase : String;
         attribute component : String;
+        attribute proofScope : String[0..1];
         attribute smtProof : String;
         attribute bmcProof : String;
         attribute tlaModel : String;
         attribute runtimeTest : String;
+        attribute testCategories : String[0..1];
+        attribute testTargets : String[0..1];
     }
 }

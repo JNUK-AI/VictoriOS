@@ -1,3 +1,4 @@
+#include "victorios/libc/Allocator.hpp"
 #include "victorios/libc/StdlibOps.hpp"
 
 #include <assert.h>
@@ -5,6 +6,15 @@
 
 extern "C" size_t __VERIFIER_nondet_ulong(void);
 extern "C" int __VERIFIER_nondet_int(void);
+
+namespace {
+
+struct StaticPageMapper {
+    void* mapPages(size_t) noexcept { return nullptr; }
+    void unmapPages(void*, size_t) noexcept { }
+};
+
+} // namespace
 
 static int cmpIntAsc(const void* lhs, const void* rhs, void*) noexcept
 {
@@ -38,6 +48,15 @@ int main()
     assert(vals[0] <= vals[1]);
     assert(vals[1] <= vals[2]);
     assert(vals[2] <= vals[3]);
+
+    // 3. HeapAllocator null/fail-closed guards and distinct freed tombstone magic.
+    static_assert(victorios::libc::kAlignedMagic != victorios::libc::kAlignedFreedMagic,
+        "Aligned tombstone magic must differ from active magic");
+    StaticPageMapper mapper;
+    victorios::libc::HeapAllocator<StaticPageMapper> alloc(mapper);
+    alloc.deallocate(nullptr);
+    assert(alloc.usableSize(nullptr) == 0U);
+    assert(alloc.allocate(64U) == nullptr);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     assert(false);

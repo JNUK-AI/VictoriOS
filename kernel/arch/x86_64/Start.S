@@ -18,7 +18,10 @@ _start:
 .size _start, . - _start
 
 .section .bss
-.align 16
+.align 4096
+.global kernel_stack_guard
+kernel_stack_guard:
+    .skip 4096
 kernel_stack_bottom:
     .skip 65536
 kernel_stack_top:

@@ -121,8 +121,8 @@ inline uint16_t internetChecksum(victorios::types::Span<const uint8_t> data) noe
     }
     if (i < data.size())
         sum += static_cast<uint32_t>(data[i]) << 8U;
-    while ((sum >> 16U) != 0U)
-        sum = (sum & 0xFFFFU) + (sum >> 16U);
+    sum = (sum & 0xFFFFU) + (sum >> 16U);
+    sum = (sum & 0xFFFFU) + (sum >> 16U);
     return static_cast<uint16_t>(~sum & 0xFFFFU);
 }
 
@@ -150,8 +150,8 @@ inline uint16_t transportChecksum(uint32_t srcIp, uint32_t dstIp, uint8_t proto,
     }
     if (i < segment.size())
         sum += static_cast<uint32_t>(segment[i]) << 8U;
-    while ((sum >> 16U) != 0U)
-        sum = (sum & 0xFFFFU) + (sum >> 16U);
+    sum = (sum & 0xFFFFU) + (sum >> 16U);
+    sum = (sum & 0xFFFFU) + (sum >> 16U);
     return static_cast<uint16_t>(~sum & 0xFFFFU);
 }
 
@@ -335,6 +335,10 @@ inline bool parseIpv4(victorios::types::Span<const uint8_t> data, Ipv4View& outI
     const size_t ihl = static_cast<size_t>(data[0] & 0x0FU) * 4U;
     const size_t totalLen = static_cast<size_t>(readBe16(data.data() + 2U));
     if (ver != 4U || ihl < kIpv4MinHeaderLen || totalLen < ihl || totalLen > data.size())
+        return false;
+    // Drop IPv4 fragments (More Fragments bit or non-zero fragment offset) before checksum work.
+    const uint16_t flagsAndFrag = readBe16(data.data() + 6U);
+    if ((flagsAndFrag & 0x3FFFU) != 0U)
         return false;
     if (internetChecksum(data.subspan(0U, ihl)) != 0U)
         return false;
@@ -533,6 +537,244 @@ inline size_t encodeTcp(uint32_t srcIp, uint32_t dstIp, uint16_t srcPort, uint16
         victorios::types::Span<const uint8_t>(outBuf.data(), total));
     writeBe16(outBuf.data() + 16U, csum);
     return total;
+}
+
+/// @brief Maximum `DNS` header size in bytes.
+inline constexpr size_t kDnsHeaderLen = 12U;
+
+/// @brief Maximum compressed `DNS` name length in bytes.
+inline constexpr size_t kDnsMaxNameLen = 255U;
+
+/// @brief Maximum `DNS` label length in bytes.
+inline constexpr size_t kDnsMaxLabelLen = 63U;
+
+/// @brief Maximum compression pointer jumps allowed while decoding one `DNS` name.
+inline constexpr size_t kDnsMaxPtrJumps = 8U;
+
+/// @brief Convert one ASCII byte to lowercase.
+/// @param c Input byte character.
+/// @return Lowercase ASCII byte.
+constexpr char dnsLowerAscii(char c) noexcept
+{
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+/// @brief Compare two `DNS` domain names ignoring case and an optional trailing dot.
+/// @param a First domain name view.
+/// @param b Second domain name view.
+/// @return True when both names match identically.
+inline bool dnsNamesEqual(victorios::types::StringView a, victorios::types::StringView b) noexcept
+{
+    size_t lenA = a.size();
+    size_t lenB = b.size();
+    if (lenA > 0U && a[lenA - 1U] == '.')
+        --lenA;
+    if (lenB > 0U && b[lenB - 1U] == '.')
+        --lenB;
+    if (lenA != lenB)
+        return false;
+    for (size_t i = 0U; i < lenA; ++i) {
+        if (dnsLowerAscii(a[i]) != dnsLowerAscii(b[i]))
+            return false;
+    }
+    return true;
+}
+
+/// @brief Encode a standard recursive `DNS` `A`-record query into `outBuf`.
+/// @param hostname Domain name string without leading or empty labels.
+/// @param txid Randomized 16-bit transaction identifier.
+/// @param outBuf Destination packet buffer.
+/// @param outLen Output total encoded query byte count.
+/// @return True when `hostname` is valid and fits in `outBuf`.
+inline bool encodeDnsAQuery(victorios::types::StringView hostname, uint16_t txid,
+    victorios::types::Span<uint8_t> outBuf, size_t& outLen) noexcept
+{
+    outLen = 0U;
+    if (hostname.empty() || hostname.size() > kDnsMaxNameLen || outBuf.size() < kDnsHeaderLen + 6U)
+        return false;
+    for (size_t i = 0U; i < kDnsHeaderLen; ++i)
+        outBuf[i] = 0U;
+    writeBe16(outBuf.data() + 0U, txid);
+    writeBe16(outBuf.data() + 2U, 0x0100U); // RD=1
+    writeBe16(outBuf.data() + 4U, 1U); // QDCOUNT=1
+
+    size_t pos = kDnsHeaderLen;
+    size_t idx = 0U;
+    size_t end = hostname.size();
+    if (end > 0U && hostname[end - 1U] == '.')
+        --end;
+    if (end == 0U)
+        return false;
+    while (idx < end) {
+        size_t dot = idx;
+        while (dot < end && hostname[dot] != '.')
+            ++dot;
+        const size_t labelLen = dot - idx;
+        if (labelLen == 0U || labelLen > kDnsMaxLabelLen
+            || pos + 1U + labelLen + 5U > outBuf.size())
+            return false;
+        outBuf[pos++] = static_cast<uint8_t>(labelLen);
+        for (size_t i = 0U; i < labelLen; ++i)
+            outBuf[pos++] = static_cast<uint8_t>(hostname[idx + i]);
+        idx = (dot < end && hostname[dot] == '.') ? (dot + 1U) : dot;
+    }
+    outBuf[pos++] = 0U;
+    writeBe16(outBuf.data() + pos, 1U); // QTYPE = A
+    writeBe16(outBuf.data() + pos + 2U, 1U); // QCLASS = IN
+    pos += 4U;
+    outLen = pos;
+    return true;
+}
+
+/// @brief Decode a `DNS` domain name with bounded compression pointer validation.
+/// @param pkt Complete `DNS` packet bytes.
+/// @param startOffset Offset of the name inside `pkt`.
+/// @param outName Output buffer receiving null-terminated dotted name.
+/// @param outCap Capacity of `outName` in bytes.
+/// @param outNextOffset Output byte offset immediately after the wire name at `startOffset`.
+/// @return True when the name decodes cleanly without loops or out-of-bounds jumps.
+inline bool decodeDnsName(victorios::types::Span<const uint8_t> pkt, size_t startOffset,
+    char* outName, size_t outCap, size_t& outNextOffset) noexcept
+{
+    if (outName == nullptr || outCap == 0U || startOffset >= pkt.size())
+        return false;
+    size_t pos = startOffset;
+    size_t outPos = 0U;
+    size_t jumps = 0U;
+    size_t nextOffset = 0U;
+    bool jumped = false;
+
+    for (size_t steps = 0U; steps < kDnsMaxNameLen; ++steps) {
+        if (pos >= pkt.size())
+            return false;
+        const uint8_t len = pkt[pos];
+        if (len == 0U) {
+            if (!jumped)
+                nextOffset = pos + 1U;
+            outName[outPos] = '\0';
+            outNextOffset = nextOffset;
+            return true;
+        }
+        if ((len & 0xC0U) == 0xC0U) {
+            if (pos + 1U >= pkt.size() || jumps >= kDnsMaxPtrJumps)
+                return false;
+            const size_t target = (static_cast<size_t>(len & 0x3FU) << 8U)
+                | static_cast<size_t>(pkt[pos + 1U]);
+            // Reject self-references and forward pointers to prevent compression loops.
+            if (target >= pos || target >= pkt.size())
+                return false;
+            if (!jumped)
+                nextOffset = pos + 2U;
+            jumped = true;
+            ++jumps;
+            pos = target;
+            continue;
+        }
+        if ((len & 0xC0U) != 0U || len > kDnsMaxLabelLen || pos + 1U + len > pkt.size())
+            return false;
+        if (outPos > 0U) {
+            if (outPos + 1U >= outCap)
+                return false;
+            outName[outPos++] = '.';
+        }
+        if (outPos + len >= outCap)
+            return false;
+        for (size_t i = 0U; i < len; ++i)
+            outName[outPos++] = static_cast<char>(pkt[pos + 1U + i]);
+        pos += 1U + static_cast<size_t>(len);
+    }
+    return false;
+}
+
+/// @brief Validate a `DNS` reply packet and extract the first matching `A` record.
+/// @param resp Raw `DNS` reply packet bytes.
+/// @param expectedTxid Transaction identifier sent in the query.
+/// @param expectedHostname Queried domain name.
+/// @param outIpHost Output host-order IPv4 address.
+/// @return True when transaction ID, header flags, question, and answer owner all validate.
+inline bool parseDnsAReply(victorios::types::Span<const uint8_t> resp, uint16_t expectedTxid,
+    victorios::types::StringView expectedHostname, uint32_t& outIpHost) noexcept
+{
+    if (resp.size() < kDnsHeaderLen || expectedHostname.empty())
+        return false;
+    if (readBe16(resp.data() + 0U) != expectedTxid)
+        return false;
+    const uint16_t flags = readBe16(resp.data() + 2U);
+    if ((flags & 0x8000U) == 0U) // QR must be 1 (response)
+        return false;
+    if ((flags & 0x7800U) != 0U) // Opcode must be QUERY (0)
+        return false;
+    if ((flags & 0x0200U) != 0U) // TC must be 0 (not truncated)
+        return false;
+    if ((flags & 0x000FU) != 0U) // RCODE must be NOERROR (0)
+        return false;
+
+    const uint16_t qdCount = readBe16(resp.data() + 4U);
+    const uint16_t anCount = readBe16(resp.data() + 6U);
+    if (qdCount != 1U || anCount == 0U || anCount > 64U)
+        return false;
+
+    char qName[kDnsMaxNameLen + 1U] { };
+    size_t cur = kDnsHeaderLen;
+    if (!decodeDnsName(resp, cur, qName, sizeof(qName), cur))
+        return false;
+    if (!dnsNamesEqual(victorios::types::StringView(qName), expectedHostname))
+        return false;
+    if (cur + 4U > resp.size())
+        return false;
+    const uint16_t qType = readBe16(resp.data() + cur);
+    const uint16_t qClass = readBe16(resp.data() + cur + 2U);
+    if (qType != 1U || qClass != 1U)
+        return false;
+    cur += 4U;
+
+    char targetName[kDnsMaxNameLen + 1U] { };
+    size_t targetLen = expectedHostname.size() < kDnsMaxNameLen
+        ? expectedHostname.size()
+        : kDnsMaxNameLen;
+    for (size_t i = 0U; i < targetLen; ++i)
+        targetName[i] = expectedHostname[i];
+    targetName[targetLen] = '\0';
+    size_t cnameHops = 0U;
+
+    for (uint16_t i = 0U; i < anCount; ++i) {
+        char ownerName[kDnsMaxNameLen + 1U] { };
+        size_t nextCur = 0U;
+        if (!decodeDnsName(resp, cur, ownerName, sizeof(ownerName), nextCur))
+            return false;
+        if (nextCur + 10U > resp.size())
+            return false;
+        const uint16_t rType = readBe16(resp.data() + nextCur);
+        const uint16_t rClass = readBe16(resp.data() + nextCur + 2U);
+        const uint16_t rdLen = readBe16(resp.data() + nextCur + 8U);
+        const size_t rdataOff = nextCur + 10U;
+        if (rdataOff + rdLen > resp.size())
+            return false;
+
+        if (rClass == 1U
+            && dnsNamesEqual(victorios::types::StringView(ownerName),
+                victorios::types::StringView(targetName))) {
+            if (rType == 1U && rdLen == 4U) {
+                outIpHost = readBe32(resp.data() + rdataOff);
+                return true;
+            }
+            if (rType == 5U && cnameHops < 4U) {
+                char aliasName[kDnsMaxNameLen + 1U] { };
+                size_t aliasEnd = 0U;
+                if (!decodeDnsName(resp, rdataOff, aliasName, sizeof(aliasName), aliasEnd))
+                    return false;
+                size_t aLen = 0U;
+                while (aLen < kDnsMaxNameLen && aliasName[aLen] != '\0') {
+                    targetName[aLen] = aliasName[aLen];
+                    ++aLen;
+                }
+                targetName[aLen] = '\0';
+                ++cnameHops;
+            }
+        }
+        cur = rdataOff + rdLen;
+    }
+    return false;
 }
 
 } // namespace victorios::net

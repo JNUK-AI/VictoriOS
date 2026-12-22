@@ -43,7 +43,7 @@ static void writeEndpoint(victorios::ipc::SharedIpcBuffer& buf,
 }
 
 /// @brief Ring-3 entry point for the network stack and `NIC` driver server (`net.elf`).
-extern "C" [[noreturn]] void netServerEntry()
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry()
 {
     using namespace victorios::abi;
     using namespace victorios::hal;
@@ -51,7 +51,14 @@ extern "C" [[noreturn]] void netServerEntry()
     using namespace victorios::net;
     using namespace victorios::user;
 
+    initServerStackGuard();
     g_netStack.reset();
+    uint8_t netSeed[victorios::sys::kEntropyKeyBytes] { };
+    if (sysGetEntropy(netSeed, sizeof(netSeed)) == 0LL)
+        g_netStack.seedEntropy(victorios::types::Span<const uint8_t>(netSeed, sizeof(netSeed)));
+    volatile uint8_t* wipePtr = netSeed;
+    for (size_t i = 0U; i < sizeof(netSeed); ++i)
+        wipePtr[i] = 0U;
 
     if (sysMapFrame(2U, kPosixNetBufAddr, true) != 0LL)
         sysExit(1LL);
@@ -103,14 +110,18 @@ extern "C" [[noreturn]] void netServerEntry()
             rep.regs[0] = static_cast<uint64_t>(g_netStack.create(
                 static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
                 static_cast<int32_t>(static_cast<int64_t>(req.regs[1])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[2]))));
+                static_cast<int32_t>(static_cast<int64_t>(req.regs[2])),
+                (req.regs[3] & 1ULL) != 0ULL,
+                static_cast<uint32_t>(req.regs[3] >> 1U)));
             break;
         }
         case NetOp::Bind: {
             const NetEndpointAddr addr = readEndpoint(*netBuf);
             NetEndpointAddr bound { };
             const int64_t rc = g_netStack.bind(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), addr, bound);
+                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), addr, bound,
+                (req.regs[1] & 1ULL) != 0ULL,
+                static_cast<uint32_t>(req.regs[1] >> 1U));
             if (rc == 0LL)
                 writeEndpoint(*netBuf, bound);
             rep.regs[0] = static_cast<uint64_t>(rc);

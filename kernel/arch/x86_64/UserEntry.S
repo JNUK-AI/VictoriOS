@@ -11,6 +11,12 @@ enterUserspace:
     movw %ax, %fs
     movw %ax, %gs
 
+    /* Write IA32_FS_BASE after clearing %fs so Ring-3 TLS base survives entry. */
+    movl $0xC0000100, %ecx
+    movl %edx, %eax
+    shrq $32, %rdx
+    wrmsr
+
     /* Hardware Ring-3 iretq frame: SS, RSP, RFLAGS, CS, RIP */
     pushq $0x1B
     pushq %rsi

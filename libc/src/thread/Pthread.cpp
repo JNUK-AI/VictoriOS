@@ -21,6 +21,9 @@ void __victorios_thread_entry(void);
 
 } // extern "C"
 
+/// @brief Global stack-protector canary mirrored into new thread control blocks.
+extern "C" uint64_t __stack_chk_guard;
+
 /// @brief Install the internal cancellation signal handler once per process.
 static void ensureCancelSignalInstalled() noexcept;
 
@@ -243,9 +246,20 @@ void reclaimDetachedThreads() noexcept
         auto* tcb = toFree[i];
         if (tcb == nullptr)
             continue;
-        if (tcb->stackOwned != 0 && tcb->stackBase != nullptr && tcb->stackSize > 0U) {
+        if (tcb->tid != 0ULL
+            && transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
+                   tcb->tid, 0ULL, 0ULL)
+                == 0LL) {
+            g_threadMetaLock.lock();
+            enqueueReclaim(tcb);
+            g_threadMetaLock.unlock();
+            continue;
+        }
+        void* mapBase = tcb->stackAllocBase != nullptr ? tcb->stackAllocBase : tcb->stackBase;
+        const size_t mapSize = tcb->stackAllocSize != 0U ? tcb->stackAllocSize : tcb->stackSize;
+        if (tcb->stackOwned != 0 && mapBase != nullptr && mapSize > 0U) {
             (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                reinterpret_cast<uint64_t>(tcb->stackBase), static_cast<uint64_t>(tcb->stackSize), 0ULL);
+                reinterpret_cast<uint64_t>(mapBase), static_cast<uint64_t>(mapSize), 0ULL);
         }
         victorios::libc::detail::freeThreadTcb(tcb);
     }
@@ -451,7 +465,10 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start_
 
     int detachState = PTHREAD_CREATE_JOINABLE;
     size_t stackSize = kDefaultThreadStackSize;
+    size_t guardSize = 4096U;
     void* stackBase = nullptr;
+    void* stackAllocBase = nullptr;
+    size_t stackAllocSize = 0U;
     int stackOwned = 1;
     int explicitSched = 0;
     int attrPolicy = SCHED_OTHER;
@@ -469,6 +486,11 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start_
         if (attr->stackaddr != nullptr) {
             stackBase = attr->stackaddr;
             stackOwned = 0;
+            guardSize = 0U;
+        } else {
+            if (attr->guardsize > (~static_cast<size_t>(0U) - 4095U))
+                return EINVAL;
+            guardSize = (attr->guardsize + 4095U) & ~static_cast<size_t>(4095U);
         }
         if (attr->inheritsched == PTHREAD_EXPLICIT_SCHED) {
             if (attr->schedpolicy != SCHED_OTHER && attr->schedpolicy != SCHED_FIFO
@@ -482,24 +504,49 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start_
         }
     }
 
+    if (stackOwned != 0) {
+        if (stackSize > (~static_cast<size_t>(0U) - 4095U))
+            return EINVAL;
+        stackSize = (stackSize + 4095U) & ~static_cast<size_t>(4095U);
+        if (stackSize > (~static_cast<size_t>(0U) - guardSize))
+            return EINVAL;
+    }
+
     auto* tcb = victorios::libc::detail::allocateThreadTcb();
     if (tcb == nullptr)
         return EAGAIN;
 
     auto& transport = victorios::libc::detail::syscallTransport();
     if (stackBase == nullptr) {
+        const size_t totalAlloc = stackSize + guardSize;
         const int64_t mapped = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap),
-            0ULL, static_cast<uint64_t>(stackSize), 3ULL);
+            0ULL, static_cast<uint64_t>(totalAlloc), 3ULL);
         if (mapped < 0LL) {
             victorios::libc::detail::freeThreadTcb(tcb);
             return EAGAIN;
         }
-        stackBase = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped));
+        if (guardSize > 0U) {
+            const int64_t protRc = transport.syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
+                static_cast<uint64_t>(mapped), static_cast<uint64_t>(guardSize), 0ULL);
+            if (protRc < 0LL) {
+                (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
+                    static_cast<uint64_t>(mapped), static_cast<uint64_t>(totalAlloc), 0ULL);
+                victorios::libc::detail::freeThreadTcb(tcb);
+                return EAGAIN;
+            }
+        }
+        stackAllocBase = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped));
+        stackAllocSize = totalAlloc;
+        stackBase = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped) + guardSize);
     }
 
     tcb->self = tcb;
+    tcb->stackGuard = __stack_chk_guard;
     tcb->stackBase = stackBase;
     tcb->stackSize = stackSize;
+    tcb->stackAllocBase = stackAllocBase;
+    tcb->stackAllocSize = stackAllocSize;
     tcb->stackOwned = stackOwned;
     tcb->detached = (detachState == PTHREAD_CREATE_DETACHED) ? 1 : 0;
     tcb->tidReady = 0;
@@ -517,11 +564,11 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start_
         reinterpret_cast<uint64_t>(tcb));
     if (tid < 0LL) {
         __atomic_fetch_sub(&g_activeThreads, 1, __ATOMIC_ACQ_REL);
-        if (stackOwned != 0) {
+        if (stackOwned != 0 && stackAllocBase != nullptr && stackAllocSize > 0U) {
             (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                reinterpret_cast<uint64_t>(stackBase), static_cast<uint64_t>(stackSize), 0ULL);
+                reinterpret_cast<uint64_t>(stackAllocBase), static_cast<uint64_t>(stackAllocSize), 0ULL);
         }
-        free(tcb);
+        victorios::libc::detail::freeThreadTcb(tcb);
         return victorios::libc::toErrno(tid);
     }
 
@@ -530,8 +577,17 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start_
     (void)g_futexOps.wake(&tcb->tidReady, 1);
 
     if (explicitSched != 0) {
-        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SchedSetPolicy),
-            tcb->tid, static_cast<uint64_t>(attrPolicy), static_cast<uint64_t>(attrPriority));
+        if (attrPolicy != SCHED_OTHER) {
+            victorios::libc::detail::IpcLockGuard lock;
+            victorios::ipc::IpcMessage rep { };
+            (void)victorios::libc::detail::ipcClient().posixCall(
+                victorios::ipc::PosixOp::SetScheduler, 0ULL,
+                static_cast<uint64_t>(attrPolicy), static_cast<uint64_t>(attrPriority), rep);
+        } else {
+            (void)transport.syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::SchedSetPolicy),
+                tcb->tid, static_cast<uint64_t>(attrPolicy), static_cast<uint64_t>(attrPriority));
+        }
     }
 
     *thread = reinterpret_cast<pthread_t>(tcb);
@@ -552,14 +608,16 @@ void pthread_exit(void* retval)
     tcb->exitValue = retval;
 
     if (tcb != &victorios::libc::detail::mainTcb()) {
-        if (__atomic_load_n(&tcb->detached, __ATOMIC_ACQUIRE) != 0) {
-            g_threadMetaLock.lock();
+        bool wakeJoiners = false;
+        g_threadMetaLock.lock();
+        __atomic_store_n(&tcb->joinFutex, 1, __ATOMIC_RELEASE);
+        if (__atomic_load_n(&tcb->detached, __ATOMIC_ACQUIRE) != 0)
             enqueueReclaim(tcb);
-            g_threadMetaLock.unlock();
-        } else {
-            __atomic_store_n(&tcb->joinFutex, 1, __ATOMIC_RELEASE);
+        else
+            wakeJoiners = true;
+        g_threadMetaLock.unlock();
+        if (wakeJoiners)
             (void)g_futexOps.wake(&tcb->joinFutex, 0x7FFFFFFF);
-        }
     }
 
     if (__atomic_sub_fetch(&g_activeThreads, 1, __ATOMIC_ACQ_REL) <= 0)
@@ -598,6 +656,14 @@ int pthread_join(pthread_t thread, void** retval)
         }
     }
 
+    auto& transport = victorios::libc::detail::syscallTransport();
+    while (tcb->tid != 0ULL
+        && transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
+               tcb->tid, 0ULL, 0ULL)
+            == 0LL) {
+        (void)sched_yield();
+    }
+
     if (retval != nullptr)
         *retval = tcb->exitValue;
 
@@ -618,16 +684,18 @@ int pthread_detach(pthread_t thread)
     auto* tcb = reinterpret_cast<victorios::libc::ThreadControlBlock*>(thread);
     if (tcb == nullptr)
         return EINVAL;
-    if (__atomic_exchange_n(&tcb->detached, 1, __ATOMIC_ACQ_REL) != 0)
+    g_threadMetaLock.lock();
+    if (__atomic_load_n(&tcb->joined, __ATOMIC_ACQUIRE) != 0
+        || __atomic_exchange_n(&tcb->detached, 1, __ATOMIC_ACQ_REL) != 0) {
+        g_threadMetaLock.unlock();
         return EINVAL;
-    if (__atomic_load_n(&tcb->joinFutex, __ATOMIC_ACQUIRE) != 0 && tcb != &victorios::libc::detail::mainTcb()) {
-        if (tcb->stackOwned != 0 && tcb->stackBase != nullptr && tcb->stackSize > 0U) {
-            auto& transport = victorios::libc::detail::syscallTransport();
-            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                reinterpret_cast<uint64_t>(tcb->stackBase), static_cast<uint64_t>(tcb->stackSize), 0ULL);
-        }
-        victorios::libc::detail::freeThreadTcb(tcb);
     }
+    const bool exited = __atomic_load_n(&tcb->joinFutex, __ATOMIC_ACQUIRE) != 0;
+    if (exited && tcb != &victorios::libc::detail::mainTcb())
+        enqueueReclaim(tcb);
+    g_threadMetaLock.unlock();
+    if (exited)
+        reclaimDetachedThreads();
     return 0;
 }
 
@@ -1754,6 +1822,9 @@ static void cancelSignalNoop(int sig)
         pthread_exit(PTHREAD_CANCELED);
 }
 
+/// @brief Global stack-protector canary mirrored into new thread control blocks.
+extern "C" uint64_t __stack_chk_guard;
+
 /// @brief Install the internal cancellation signal handler once per process.
 static void ensureCancelSignalInstalled() noexcept
 {
@@ -2186,6 +2257,16 @@ int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param
     auto* tcb = reinterpret_cast<victorios::libc::ThreadControlBlock*>(thread);
     if (tcb == nullptr)
         return ESRCH;
+    if (policy != SCHED_OTHER) {
+        victorios::libc::detail::IpcLockGuard lock;
+        victorios::ipc::IpcMessage rep { };
+        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::SetScheduler, 0ULL, static_cast<uint64_t>(policy),
+            static_cast<uint64_t>(param->sched_priority), rep);
+        if (rc < 0LL || rep.regs[0] != 0ULL)
+            return victorios::libc::toErrno(rc < 0LL ? rc : static_cast<int64_t>(rep.regs[0]));
+        return 0;
+    }
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::SchedSetPolicy), tcb->tid,
         static_cast<uint64_t>(policy), static_cast<uint64_t>(param->sched_priority));

@@ -2,12 +2,15 @@
 #include "../../libc/include/features.h"
 
 #include <assert.h>
+#include <stdint.h>
 
 #ifdef _VICTORIOS_LEGACY_ISSUE7
 #error "Strict _POSIX_C_SOURCE=202405L must hide removed Issue 7 interfaces"
 #endif
 
 static_assert(_POSIX_C_SOURCE == 202405L, "Strict POSIX.1-2024 mode active");
+
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
 
 int main()
 {
@@ -18,6 +21,9 @@ int main()
         false;
 #endif
     assert(!legacyEnabled);
+    const uint32_t symMode = __VERIFIER_nondet_uint();
+    if (symMode == 202405U)
+        assert(symMode == _POSIX_C_SOURCE && !legacyEnabled);
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     assert(false);
 #endif

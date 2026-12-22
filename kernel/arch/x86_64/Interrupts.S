@@ -43,6 +43,15 @@ isr_stub_\vec:
 .endm
 
 isrCommon:
+    testb $3, 24(%rsp)
+    jz 1f
+    swapgs
+1:
+    cld
+    cmpb $0, g_smapEnabled(%rip)
+    je 2f
+    clac
+2:
     pushq %rax
     pushq %rbx
     pushq %rcx
@@ -77,6 +86,11 @@ isrCommon:
     popq %rcx
     popq %rbx
     popq %rax
+    cli
+    testb $3, 24(%rsp)
+    jz 3f
+    swapgs
+3:
     addq $16, %rsp
     iretq
 

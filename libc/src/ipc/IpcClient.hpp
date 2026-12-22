@@ -48,6 +48,12 @@ public:
 
     /// @brief Deleted copy assignment preventing lock duplication.
     IpcLockGuard& operator=(const IpcLockGuard&) = delete;
+
+private:
+    /// @brief Signal mask saved before blocking signals across the lock hold.
+    uint64_t savedSigMask_ { 0ULL };
+    /// @brief True when this guard blocked signals and must restore `savedSigMask_`.
+    bool hasSavedMask_ { false };
 };
 
 /// @brief Reset the client `SharedIpcBuffer` lock after `fork` in the child process.
@@ -58,8 +64,18 @@ void resetIpcLock() noexcept;
 /// @param len Byte length of the mapping.
 void noteLibcMapping(uint64_t addr, uint64_t len) noexcept;
 
+/// @brief Remove a raw `VmMap` region from the process mapping registry on unmap.
+/// @param addr Base virtual address being unmapped.
+void unnoteLibcMapping(uint64_t addr) noexcept;
+
 /// @brief Reset the heap allocator lock after `fork` in the child process.
 void resetHeapLock() noexcept;
+
+/// @brief Reset the `mmap` registry lock after `fork` in the child process.
+void resetMapRegistryLock() noexcept;
+
+/// @brief Reset all open `FILE` stream futex locks after `fork` in the child process.
+void resetStdioLocks() noexcept;
 
 /// @brief Run registered `pthread_atfork` prepare callbacks before `fork`.
 void runAtForkPrepare() noexcept;

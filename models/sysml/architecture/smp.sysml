@@ -36,6 +36,7 @@ package VictoriosSmpArchitecture {
         attribute istDoubleFault : Integer = 1;
         attribute istNmi : Integer = 2;
         attribute istMachineCheck : Integer = 3;
+        attribute istDebug : Integer = 4;
         attribute hasKernelStackGuardPage : Boolean = true;
         attribute hasEagerFxsaveArea : Boolean = true;
     }
@@ -55,9 +56,11 @@ package VictoriosSmpArchitecture {
          * L1_ProcessTable < L2_AddressSpace < L3_EndpointAndFutex <
          * L4_Scheduler < L5_KernelHeap < L6_PhysicalAllocator < L7_HardwareIo.
          * When locking two per-CPU run queues, acquire in ascending cpuId order.
-         * Interrupt handlers may only acquire IrqSpinLock locks at L4 or below.
+         * Interrupt handlers acquire only IrqSpinLock locks in strict ascending
+         * order (L1_ProcessTable < L4_Scheduler < L7_HardwareIo).
+         * Dedicated g_execLock serializes ExecImage buffer hashing and ELF loading before address-space switches.
          */
-        attribute processTableKind : LockKind = LockKind::SpinLock;
+        attribute processTableKind : LockKind = LockKind::IrqSpinLock;
         attribute addressSpaceKind : LockKind = LockKind::SpinLock;
         attribute endpointAndFutexKind : LockKind = LockKind::IrqSpinLock;
         attribute schedulerKind : LockKind = LockKind::IrqSpinLock;

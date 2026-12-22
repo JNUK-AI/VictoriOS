@@ -3,6 +3,8 @@
 
 #include <assert.h>
 
+extern "C" bool __VERIFIER_nondet_bool(void);
+
 using victorios::sys::FdEntry;
 using victorios::sys::FdKind;
 using victorios::sys::FdTable;
@@ -21,11 +23,13 @@ int main()
     assert(child.getConst(keepFd) != nullptr);
     assert(child.getConst(dropFd) == nullptr);
 
-    // dupFromWithFlags sets cloexec and clofork accurately on the new descriptor.
-    const int32_t dupFd = parent.dupFromWithFlags(keepFd, 10, true, true);
+    // dupFromWithFlags propagates symbolic cloexec and clofork flags accurately.
+    const bool symCloexec = __VERIFIER_nondet_bool();
+    const bool symClofork = __VERIFIER_nondet_bool();
+    const int32_t dupFd = parent.dupFromWithFlags(keepFd, 10, symCloexec, symClofork);
     assert(dupFd == 10);
     const FdEntry* entry = parent.getConst(dupFd);
-    assert(entry != nullptr && entry->cloexec && entry->clofork);
+    assert(entry != nullptr && entry->cloexec == symCloexec && entry->clofork == symClofork);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     assert(false);

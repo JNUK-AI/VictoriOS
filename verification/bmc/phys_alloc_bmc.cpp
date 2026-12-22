@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+extern "C" uint64_t __VERIFIER_nondet_ulong(void);
+
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
 /// @brief Assert that condition holds on every feasible execution path.
@@ -57,6 +59,12 @@ int main()
         0ULL);
     VICTORIOS_VERIFY_ASSERT(attachOk);
 
+    // Pre-reserved frames keep refCount 0 and cannot be retained or freed.
+    const uint64_t reservedFrame = 0ULL;
+    VICTORIOS_VERIFY_ASSERT(allocator.frameRefCount(reservedFrame) == 0U);
+    VICTORIOS_VERIFY_ASSERT(!allocator.retainFrame(reservedFrame));
+    VICTORIOS_VERIFY_ASSERT(!allocator.freeFrame(reservedFrame));
+
     const uint64_t f1 = allocator.allocateFrame();
     const uint64_t f2 = allocator.allocateFrame();
     VICTORIOS_VERIFY_ASSERT(f1 >= victorios::mm::kLowReservedLimit);
@@ -87,6 +95,13 @@ int main()
     // Double-free fails closed.
     VICTORIOS_VERIFY_ASSERT(!allocator.freeFrame(f1));
     VICTORIOS_VERIFY_ASSERT(allocator.freeFrame(f2));
+    // Symbolic unaligned or out-of-range frame releases fail closed.
+    const uint64_t symAddr = __VERIFIER_nondet_ulong();
+    if ((symAddr & (victorios::mm::kFrameSize - 1ULL)) != 0ULL
+        || symAddr < victorios::mm::kLowReservedLimit
+        || symAddr >= kTotalFrames * victorios::mm::kFrameSize) {
+        VICTORIOS_VERIFY_ASSERT(!allocator.freeFrame(symAddr));
+    }
     VICTORIOS_VERIFY_ASSERT(allocator.freeFrames() == kUsableFrames);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE

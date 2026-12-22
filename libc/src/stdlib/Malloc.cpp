@@ -33,6 +33,7 @@ namespace {
         {
             if (ptr == nullptr || bytes == 0U)
                 return;
+            unnoteLibcMapping(reinterpret_cast<uint64_t>(ptr));
             (void)syscallTransport().syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
                 reinterpret_cast<uint64_t>(ptr), static_cast<uint64_t>(bytes), 0ULL);
         }

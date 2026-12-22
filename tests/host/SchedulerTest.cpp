@@ -105,6 +105,26 @@ TEST(SchedulerTest, RejectsThreadsBeyondMaxCapacity)
     EXPECT_FALSE(sched.removeExitedThread(9999U));
 }
 
+TEST(SchedulerTest, RemoveExitedThreadPreservesCurrentIndex)
+{
+    Scheduler sched;
+    ThreadControlBlock idle { .tid = 1U };
+    ThreadControlBlock t1 { .tid = 2U };
+    ThreadControlBlock t2 { .tid = 3U };
+    ThreadControlBlock t3 { .tid = 4U };
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&t1));
+    ASSERT_TRUE(sched.addThread(&t2));
+    ASSERT_TRUE(sched.addThread(&t3));
+
+    ASSERT_EQ(sched.scheduleNext(), &t1);
+    ASSERT_EQ(sched.scheduleNext(), &t2);
+    t1.state = ThreadState::Exited;
+    EXPECT_TRUE(sched.removeExitedThread(t1.tid));
+    EXPECT_EQ(sched.currentThread(), &t2);
+    EXPECT_EQ(sched.threadCount(), 3U);
+}
+
 TEST(SchedulerTest, PrefersHigherPriorityRealTimeThreads)
 {
     Scheduler sched;

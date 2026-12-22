@@ -18,8 +18,11 @@ int main()
     if (reqLen > kMaxGetEntropyBytes)
         assert(!pool.fillBytes(buf, reqLen));
 
-    // 2. Zero length and bounded requests succeed cleanly.
+    // 2. Zero length and bounded requests succeed cleanly with fast key erasure.
     assert(pool.fillBytes(buf, 0U));
+    const uint8_t seed[8] { 0x12U, 0x34U, 0x56U, 0x78U, 0x9AU, 0xBCU, 0xDEU, 0xF0U };
+    pool.reseedBytes(seed, sizeof(seed));
+    assert(pool.reseedCount() == 1ULL);
     assert(pool.fillBytes(buf, sizeof(buf)));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE

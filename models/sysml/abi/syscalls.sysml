@@ -66,6 +66,8 @@ package VictoriosSyscallAbi {
         attribute SetRlimitMemlock : Integer = 53;
         attribute SetMlockFuture : Integer = 54;
         attribute GetEntropy : Integer = 55;
+        attribute VmCreateSharedCap : Integer = 56;
+        attribute CapRevoke : Integer = 57;
     }
 
     part def PlannedPhase4Syscalls {

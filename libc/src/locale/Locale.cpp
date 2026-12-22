@@ -1320,7 +1320,7 @@ int vfwscanf(FILE* stream, const wchar_t* format, va_list ap)
         return nextByte();
     };
     auto ungetc = [&](int b) { pushedByte = b; };
-    const int rc = victorios::libc::parseScanf(getc, ungetc, [](size_t bytes) -> void* { return malloc(bytes); }, narrowFmt, ap);
+    const int rc = victorios::libc::parseScanf(getc, ungetc, [](size_t bytes) -> void* { return malloc(bytes); }, [](void* p) { free(p); }, narrowFmt, ap);
     // Push back whatever was read but not consumed (ASCII: one byte = one char).
     if (pushedByte != -1)
         ungetwc(static_cast<wint_t>(static_cast<uint8_t>(pushedByte)), stream);

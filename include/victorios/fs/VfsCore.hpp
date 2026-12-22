@@ -4,6 +4,7 @@
 #include "victorios/fs/Pipe.hpp"
 #include "victorios/fs/TarArchive.hpp"
 #include "victorios/sys/Credentials.hpp"
+#include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -224,6 +225,9 @@ public:
             clearNode(m_nodes[i]);
         for (size_t i = 0U; i < kMaxVfsPipes; ++i)
             m_pipes[i].reset();
+        m_chrootDir[0] = '/';
+        m_chrootDir[1] = '\0';
+        m_chrootLen = 1U;
 
         (void)createNodeRaw("/", NodeKind::Directory, false, 0755U);
         (void)createNodeRaw("/dev", NodeKind::Directory, false, 0755U);
@@ -236,10 +240,10 @@ public:
         const int32_t zeroIdx = createNodeRaw("/dev/zero", NodeKind::CharDevice, false, 0666U);
         if (zeroIdx >= 0)
             m_nodes[static_cast<size_t>(zeroIdx)].deviceKind = DeviceKind::Zero;
-        const int32_t rtc0Idx = createNodeRaw("/dev/rtc0", NodeKind::CharDevice, false, 0666U);
+        const int32_t rtc0Idx = createNodeRaw("/dev/rtc0", NodeKind::CharDevice, false, 0644U);
         if (rtc0Idx >= 0)
             m_nodes[static_cast<size_t>(rtc0Idx)].deviceKind = DeviceKind::Rtc;
-        const int32_t rtcIdx = createNodeRaw("/dev/rtc", NodeKind::CharDevice, false, 0666U);
+        const int32_t rtcIdx = createNodeRaw("/dev/rtc", NodeKind::CharDevice, false, 0644U);
         if (rtcIdx >= 0)
             m_nodes[static_cast<size_t>(rtcIdx)].deviceKind = DeviceKind::Rtc;
         const int32_t ptmxIdx = createNodeRaw("/dev/ptmx", NodeKind::CharDevice, false, 0666U);
@@ -248,12 +252,45 @@ public:
         (void)createNodeRaw("/dev/pts", NodeKind::Directory, false, 0755U);
         (void)createNodeRaw("/etc", NodeKind::Directory, false, 0755U);
         (void)createNodeRaw("/bin", NodeKind::Directory, false, 0755U);
-        (void)createNodeRaw("/tmp", NodeKind::Directory, false, 0777U);
+        (void)createNodeRaw("/tmp", NodeKind::Directory, false, 0777U | victorios::sys::kModeSticky);
         (void)createNodeRaw("/root", NodeKind::Directory, false, 0755U);
         (void)createNodeRaw("/proc", NodeKind::Directory, false, 0555U);
         (void)createNodeRaw("/usr", NodeKind::Directory, false, 0755U);
         (void)createNodeRaw("/usr/lib", NodeKind::Directory, false, 0755U);
         (void)createNodeRaw("/usr/lib/locale", NodeKind::Directory, false, 0755U);
+    }
+
+    /// @brief Configure the active `chroot` root directory confining symlink expansion.
+    /// @param rootDir Absolute jail root path; empty or invalid input resets to `"/"`.
+    void setChrootDir(victorios::types::StringView rootDir) noexcept
+    {
+        char norm[kMaxVfsPathLen] { };
+        size_t normLen = 0U;
+        if (rootDir.empty() || !normalizePath(rootDir, norm, sizeof(norm), normLen)) {
+            m_chrootDir[0] = '/';
+            m_chrootDir[1] = '\0';
+            m_chrootLen = 1U;
+            return;
+        }
+        for (size_t i = 0U; i <= normLen; ++i)
+            m_chrootDir[i] = norm[i];
+        m_chrootLen = normLen;
+    }
+
+    /// @brief Check whether a normalized path lies inside the active `chroot` jail.
+    /// @param path Normalized absolute path.
+    /// @return True when no jail is active or `path` is within `m_chrootDir`.
+    bool isPathWithinChroot(victorios::types::StringView path) const noexcept
+    {
+        if (m_chrootLen <= 1U)
+            return true;
+        if (path.size() < m_chrootLen)
+            return false;
+        for (size_t i = 0U; i < m_chrootLen; ++i) {
+            if (path[i] != m_chrootDir[i])
+                return false;
+        }
+        return path.size() == m_chrootLen || path[m_chrootLen] == '/';
     }
 
     /// @brief Compare two StringView slices for exact byte equality.
@@ -388,8 +425,11 @@ public:
                 need |= victorios::sys::kAccessWrite;
             if (!victorios::sys::checkFileAccess(creds, owner.mode, owner.uid, owner.gid, need))
                 return victorios::abi::kErrPermission;
-            if (owner.kind == NodeKind::File && (flags & kOpenTrunc) != 0U)
+            if (owner.kind == NodeKind::File && (flags & kOpenTrunc) != 0U) {
                 owner.sizeBytes = 0U;
+                if (!creds.isRoot())
+                    owner.mode &= ~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid);
+            }
             ++node.openRefCount;
             ++owner.dataOpenRefs;
             outNodeIdx = existing;
@@ -582,8 +622,10 @@ public:
     /// @param nodeIdx Open VFS node index returned by open().
     /// @param offset Byte offset inside a regular file.
     /// @param src Source payload bytes.
+    /// @param creds Caller credentials used to clear `setuid`/`setgid` bits on non-root writes.
     /// @return Positive byte count written, or negative errno on read-only, directory, or full file.
-    int64_t write(int32_t nodeIdx, uint64_t offset, victorios::types::Span<const uint8_t> src) noexcept
+    int64_t write(int32_t nodeIdx, uint64_t offset, victorios::types::Span<const uint8_t> src,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) noexcept
     {
         if (nodeIdx < 0 || static_cast<size_t>(nodeIdx) >= kMaxVfsNodes)
             return victorios::abi::kErrBadCap;
@@ -610,14 +652,18 @@ public:
         const size_t newEnd = static_cast<size_t>(offset) + toWrite;
         if (newEnd > data.sizeBytes)
             data.sizeBytes = newEnd;
+        if (toWrite > 0U && node.kind == NodeKind::File && !creds.isRoot())
+            data.mode &= ~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid);
         return static_cast<int64_t>(toWrite);
     }
 
     /// @brief Query file kind, mode, byte length, and inode identifier for a path (following symlinks).
     /// @param rawPath Input POSIX path string.
     /// @param outStat Output VfsStat metadata structure.
+    /// @param creds Caller credentials enforced for directory search (`+x`) checks.
     /// @return Zero on success, or negative errno on invalid or missing path.
-    int64_t stat(victorios::types::StringView rawPath, VfsStat& outStat) const noexcept
+    int64_t stat(victorios::types::StringView rawPath, VfsStat& outStat,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) const noexcept
     {
         char resolved[kMaxVfsPathLen] { };
         size_t resolvedLen = 0U;
@@ -626,14 +672,20 @@ public:
             rawPath, true, resolved, sizeof(resolved), resolvedLen, idx);
         if (err != 0LL)
             return err;
+        const int64_t searchErr = checkSearchPerm(
+            victorios::types::StringView(resolved, resolvedLen), creds);
+        if (searchErr != 0LL)
+            return searchErr;
         return statNode(idx, outStat);
     }
 
     /// @brief Query metadata for a path without following a final symbolic link (`lstat`).
     /// @param rawPath Input POSIX path string.
     /// @param outStat Output VfsStat metadata structure.
+    /// @param creds Caller credentials enforced for directory search (`+x`) checks.
     /// @return Zero on success, or negative errno on invalid or missing path.
-    int64_t lstat(victorios::types::StringView rawPath, VfsStat& outStat) const noexcept
+    int64_t lstat(victorios::types::StringView rawPath, VfsStat& outStat,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) const noexcept
     {
         char resolved[kMaxVfsPathLen] { };
         size_t resolvedLen = 0U;
@@ -642,6 +694,10 @@ public:
             rawPath, false, resolved, sizeof(resolved), resolvedLen, idx);
         if (err != 0LL)
             return err;
+        const int64_t searchErr = checkSearchPerm(
+            victorios::types::StringView(resolved, resolvedLen), creds);
+        if (searchErr != 0LL)
+            return searchErr;
         return statNode(idx, outStat);
     }
 
@@ -954,8 +1010,10 @@ public:
     /// @param rawPath Path of the symbolic link entry.
     /// @param outBuf Destination character buffer.
     /// @param outCap Byte capacity of outBuf.
+    /// @param creds Caller credentials enforced for directory search (`+x`) checks.
     /// @return Copied byte count excluding null terminator, or negative errno.
-    int64_t readlink(victorios::types::StringView rawPath, char* outBuf, size_t outCap) const noexcept
+    int64_t readlink(victorios::types::StringView rawPath, char* outBuf, size_t outCap,
+        const victorios::sys::ProcessCredentials& creds = victorios::sys::kRootCreds) const noexcept
     {
         if (outBuf == nullptr || outCap == 0U)
             return victorios::abi::kErrInvalidArg;
@@ -966,6 +1024,10 @@ public:
             rawPath, false, resolved, sizeof(resolved), resolvedLen, idx);
         if (err != 0LL)
             return err;
+        const int64_t searchErr = checkSearchPerm(
+            victorios::types::StringView(resolved, resolvedLen), creds);
+        if (searchErr != 0LL)
+            return searchErr;
         const VfsNode& node = m_nodes[static_cast<size_t>(idx)];
         if (node.kind != NodeKind::Symlink)
             return victorios::abi::kErrInvalidArg;
@@ -1021,9 +1083,26 @@ public:
             return oldStickyErr;
 
         const victorios::types::StringView newView(newRes, newLen);
+        if (victorios::sys::isStrictDescendantPath(newView, oldView))
+            return victorios::abi::kErrInvalidArg;
         const int64_t parentErr = checkParentCreate(newView, creds);
         if (parentErr != 0LL)
             return parentErr;
+
+        if (oldNode.kind == NodeKind::Directory) {
+            for (size_t i = 0U; i < kMaxVfsNodes; ++i) {
+                if (m_nodes[i].kind == NodeKind::Unused || i == static_cast<size_t>(oldIdx))
+                    continue;
+                size_t plen = 0U;
+                while (plen < kMaxVfsPathLen && m_nodes[i].path[plen] != '\0')
+                    ++plen;
+                const victorios::types::StringView childView(m_nodes[i].path, plen);
+                if (victorios::sys::isStrictDescendantPath(childView, oldView)
+                    && newLen + (plen - oldLen) >= kMaxVfsPathLen) {
+                    return victorios::abi::kErrNameTooLong;
+                }
+            }
+        }
 
         if (newIdx >= 0) {
             VfsNode& target = m_nodes[static_cast<size_t>(newIdx)];
@@ -1043,9 +1122,32 @@ public:
                 removeEntry(newIdx);
         }
 
+        const bool movedDir = (oldNode.kind == NodeKind::Directory);
         for (size_t i = 0U; i < newLen; ++i)
             oldNode.path[i] = newRes[i];
         oldNode.path[newLen] = '\0';
+
+        if (movedDir) {
+            for (size_t i = 0U; i < kMaxVfsNodes; ++i) {
+                if (m_nodes[i].kind == NodeKind::Unused || i == static_cast<size_t>(oldIdx))
+                    continue;
+                size_t plen = 0U;
+                while (plen < kMaxVfsPathLen && m_nodes[i].path[plen] != '\0')
+                    ++plen;
+                const victorios::types::StringView childView(m_nodes[i].path, plen);
+                if (!victorios::sys::isStrictDescendantPath(childView, oldView))
+                    continue;
+                char updated[kMaxVfsPathLen] { };
+                const size_t suffixLen = plen - oldLen;
+                for (size_t k = 0U; k < newLen; ++k)
+                    updated[k] = newRes[k];
+                for (size_t k = 0U; k < suffixLen; ++k)
+                    updated[newLen + k] = m_nodes[i].path[oldLen + k];
+                updated[newLen + suffixLen] = '\0';
+                for (size_t k = 0U; k <= newLen + suffixLen; ++k)
+                    m_nodes[i].path[k] = updated[k];
+            }
+        }
         return 0LL;
     }
 
@@ -1197,6 +1299,10 @@ public:
             owner.uid = uid;
         if (gid != victorios::sys::kNoId)
             owner.gid = gid;
+        if ((uid != victorios::sys::kNoId || gid != victorios::sys::kNoId)
+            && owner.kind == NodeKind::File) {
+            owner.mode &= ~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid);
+        }
         return 0LL;
     }
 
@@ -1288,6 +1394,8 @@ public:
                 ptr[i] = 0U;
         }
         owner.sizeBytes = static_cast<size_t>(newSize);
+        if (!creds.isRoot())
+            owner.mode &= ~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid);
         return 0LL;
     }
 
@@ -1581,9 +1689,42 @@ private:
 
                     char base[kMaxVfsPathLen] { };
                     size_t baseLen = 0U;
-                    if (!resolvePath(parentDir, victorios::types::StringView(pNode.targetPath, symLen),
-                            base, sizeof(base), baseLen))
+                    const victorios::types::StringView symTarget(pNode.targetPath, symLen);
+                    if (m_chrootLen > 1U) {
+                        if (!isPathWithinChroot(parentDir)) {
+                            outResolved[0] = '\0';
+                            outLen = 0U;
+                            outIdx = -1;
+                            return victorios::abi::kErrNoEnt;
+                        }
+                        char relNorm[kMaxVfsPathLen] { };
+                        size_t relNormLen = 0U;
+                        if (symTarget[0] == '/') {
+                            if (!normalizePath(symTarget, relNorm, sizeof(relNorm), relNormLen))
+                                return victorios::abi::kErrInvalidArg;
+                        } else {
+                            const char* relPtr = (parentDir.size() == m_chrootLen)
+                                ? "/"
+                                : (parentDir.data() + m_chrootLen);
+                            const size_t relLen = (parentDir.size() == m_chrootLen)
+                                ? 1U
+                                : (parentDir.size() - m_chrootLen);
+                            if (!resolvePath(victorios::types::StringView(relPtr, relLen),
+                                    symTarget, relNorm, sizeof(relNorm), relNormLen))
+                                return victorios::abi::kErrNameTooLong;
+                        }
+                        if (m_chrootLen + relNormLen >= sizeof(base))
+                            return victorios::abi::kErrNameTooLong;
+                        for (size_t k = 0U; k < m_chrootLen; ++k)
+                            base[k] = m_chrootDir[k];
+                        const size_t copyOff = (relNormLen == 1U && relNorm[0] == '/') ? 1U : 0U;
+                        for (size_t k = copyOff; k < relNormLen; ++k)
+                            base[m_chrootLen + k - copyOff] = relNorm[k];
+                        baseLen = m_chrootLen + (relNormLen - copyOff);
+                        base[baseLen] = '\0';
+                    } else if (!resolvePath(parentDir, symTarget, base, sizeof(base), baseLen)) {
                         return victorios::abi::kErrNameTooLong;
+                    }
 
                     const size_t suffixLen = curLen - pos;
                     if (baseLen + suffixLen >= sizeof(base))
@@ -1598,10 +1739,17 @@ private:
                 }
             }
             if (!expanded) {
+                const victorios::types::StringView finalView(cur, curLen);
+                if (!isPathWithinChroot(finalView)) {
+                    outResolved[0] = '\0';
+                    outLen = 0U;
+                    outIdx = -1;
+                    return victorios::abi::kErrNoEnt;
+                }
                 for (size_t i = 0U; i <= curLen; ++i)
                     outResolved[i] = cur[i];
                 outLen = curLen;
-                outIdx = findNodeIndex(victorios::types::StringView(cur, curLen));
+                outIdx = findNodeIndex(finalView);
                 return outIdx >= 0 ? 0LL : victorios::abi::kErrNoEnt;
             }
         }
@@ -1706,10 +1854,10 @@ private:
                 continue;
             const int32_t pIdx = findNodeIndex(victorios::types::StringView(normPath.data(), pos));
             if (pIdx < 0)
-                continue;
+                return victorios::abi::kErrNoEnt;
             const VfsNode& pNode = m_nodes[static_cast<size_t>(pIdx)];
             if (pNode.kind != NodeKind::Directory)
-                continue;
+                return victorios::abi::kErrNotDir;
             if (!victorios::sys::checkFileAccess(
                     creds, pNode.mode, pNode.uid, pNode.gid, victorios::sys::kAccessExec))
                 return victorios::abi::kErrPermission;
@@ -1748,6 +1896,8 @@ private:
     int64_t checkParentCreate(victorios::types::StringView normPath,
         const victorios::sys::ProcessCredentials& creds) const noexcept
     {
+        if (normPath.empty() || !isPathWithinChroot(normPath))
+            return victorios::abi::kErrNoEnt;
         const int64_t searchErr = checkSearchPerm(normPath, creds);
         if (searchErr != 0LL)
             return searchErr;
@@ -1834,6 +1984,10 @@ private:
     VfsNode m_nodes[kMaxVfsNodes] { };
     /// @brief Fixed pool of circular POSIX pipe buffers.
     PipeBuffer m_pipes[kMaxVfsPipes] { };
+    /// @brief Active `chroot` directory prefix confining symlink resolution.
+    char m_chrootDir[kMaxVfsPathLen] { '/', '\0' };
+    /// @brief Byte length of `m_chrootDir` excluding null terminator.
+    size_t m_chrootLen { 1U };
 };
 
 } // namespace victorios::fs

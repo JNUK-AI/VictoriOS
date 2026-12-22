@@ -29,6 +29,8 @@ inline constexpr int64_t kDynRela = 7;
 inline constexpr int64_t kDynRelaSize = 8;
 /// @brief Dynamic tag that sizes one relocation entry (`DT_RELAENT`).
 inline constexpr int64_t kDynRelaEntrySize = 9;
+/// @brief Dynamic tag that sizes the string table (`DT_STRSZ`).
+inline constexpr int64_t kDynStrSize = 10;
 /// @brief Dynamic tag that names the object (`DT_SONAME`).
 inline constexpr int64_t kDynSoname = 14;
 /// @brief Dynamic tag that lists library search directories (`DT_RPATH`).
@@ -68,6 +70,8 @@ enum class DynamicError : uint8_t {
 struct DynamicInfo {
     /// @brief Virtual address of the string table from `DT_STRTAB`.
     uint64_t strTab { 0ULL };
+    /// @brief Byte size of the string table from `DT_STRSZ`.
+    uint64_t strSize { 0ULL };
     /// @brief Virtual address of the symbol table from `DT_SYMTAB`.
     uint64_t symTab { 0ULL };
     /// @brief Virtual address of the relocation array from `DT_RELA`.
@@ -127,6 +131,9 @@ public:
                 break;
             case kDynStrTab:
                 info.strTab = entry.value;
+                break;
+            case kDynStrSize:
+                info.strSize = entry.value;
                 break;
             case kDynSymTab:
                 info.symTab = entry.value;

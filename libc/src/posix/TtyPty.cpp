@@ -334,11 +334,6 @@ int tcsetattr(int fd, int optional_actions, const struct termios* termios_p)
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
-    if (rep.regs[1] == 1ULL) {
-        const uint64_t modeCmd = (termios_p->c_lflag & ICANON) != 0 ? 3ULL : 2ULL;
-        (void)victorios::libc::detail::syscallTransport().syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole), 0ULL, 0ULL, modeCmd);
-    }
     return 0;
 }
 

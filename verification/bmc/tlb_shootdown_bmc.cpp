@@ -62,6 +62,18 @@ static void verifyShootdown()
     VICTORIOS_VERIFY_ASSERT(state.isComplete());
     VICTORIOS_VERIFY_ASSERT(state.finish());
     VICTORIOS_VERIFY_ASSERT(!state.active);
+
+    // Timeout recovery via abort() clears active state and allows reuse.
+    uint64_t vaOut = 0ULL;
+    VICTORIOS_VERIFY_ASSERT(!state.targetVa(vaOut));
+    VICTORIOS_VERIFY_ASSERT(!state.abort());
+    VICTORIOS_VERIFY_ASSERT(state.begin(initiator, 0xFU, 0x4000ULL, 0x8000ULL, 1ULL));
+    VICTORIOS_VERIFY_ASSERT(state.targetVa(vaOut));
+    VICTORIOS_VERIFY_ASSERT(vaOut == 0x8000ULL);
+    VICTORIOS_VERIFY_ASSERT(!state.finish());
+    VICTORIOS_VERIFY_ASSERT(state.abort());
+    VICTORIOS_VERIFY_ASSERT(!state.active);
+    VICTORIOS_VERIFY_ASSERT(state.pendingMask == 0U);
 }
 
 /// @brief Bounded model checking entry point for TlbShootdown.hpp.

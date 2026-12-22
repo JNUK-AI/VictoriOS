@@ -88,6 +88,15 @@ int main()
     assert(!parseUdp(0U, 0U, Span<const uint8_t>(shortBuf, kUdpHeaderLen - 1U), udpView));
     assert(!parseTcp(0U, 0U, Span<const uint8_t>(shortBuf, kTcpMinHeaderLen - 1U), tcpView));
 
+    // 5. Fragmented IPv4 packets fail closed.
+    const uint16_t fragField = __VERIFIER_nondet_ushort();
+    uint8_t fragPkt[20] { };
+    fragPkt[0] = 0x45U;
+    writeBe16(fragPkt + 2U, 20U);
+    writeBe16(fragPkt + 6U, fragField);
+    if ((fragField & 0x3FFFU) != 0U)
+        assert(!parseIpv4(Span<const uint8_t>(fragPkt, sizeof(fragPkt)), ipView));
+
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     assert(false);
 #endif

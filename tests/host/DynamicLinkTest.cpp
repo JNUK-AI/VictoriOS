@@ -170,7 +170,7 @@ std::vector<uint8_t> makeDynamicSection()
 
 std::vector<uint8_t> makeTlsImage(bool withTls, uint64_t tlsAlign)
 {
-    std::vector<uint8_t> image(256U, 0U);
+    std::vector<uint8_t> image(512U, 0U);
     Elf64Header header { };
     header.ident[0] = kElfMagic0;
     header.ident[1] = kElfMagic1;
@@ -659,7 +659,7 @@ TEST(TlsOpsTest, RejectsInvalidImages)
     EXPECT_EQ(TlsOps::parseTlsSegment(badEntrySize, info), TlsError::InvalidProgramTable);
 
     std::vector<uint8_t> badTableOffset = makeTlsImage(true, 8U);
-    badTableOffset[32] = 0xFFU;
+    badTableOffset[33] = 0xFFU;
     EXPECT_EQ(TlsOps::parseTlsSegment(badTableOffset, info), TlsError::InvalidProgramTable);
 
     const std::vector<uint8_t> badAlign = makeTlsImage(true, 3U);
@@ -800,6 +800,35 @@ TEST(RelocateOpsTest, AppliesTlsRelocationsAndChecksBounds)
 
     std::vector<uint8_t> small(4U, 0U);
     EXPECT_EQ(RelocateOps::applyTlsOne(kRelocDtpMod64, 0, 1ULL, 0ULL, 0LL, small), RelocError::TargetOutOfBounds);
+}
+
+TEST(DynamicSectionTest, ParsesStrSizeAndTlsRejectsOverflowOrFileszAboveMemsz)
+{
+    std::vector<uint8_t> bytes;
+    auto pushEntry = [&](int64_t tag, uint64_t val) {
+        const victorios::elf::Elf64DynamicEntry e { tag, val };
+        const auto* raw = reinterpret_cast<const uint8_t*>(&e);
+        bytes.insert(bytes.end(), raw, raw + sizeof(e));
+    };
+    pushEntry(victorios::elf::kDynStrTab, 0x2000ULL);
+    pushEntry(victorios::elf::kDynStrSize, 0x180ULL);
+    pushEntry(victorios::elf::kDynNull, 0ULL);
+
+    DynamicInfo info { };
+    ASSERT_EQ(DynamicSectionParser::parse(bytes, info), DynamicError::Ok);
+    EXPECT_EQ(info.strTab, 0x2000ULL);
+    EXPECT_EQ(info.strSize, 0x180ULL);
+
+    Elf64ProgramHeader bad { };
+    bad.type = victorios::elf::kProgramTypeTls;
+    bad.vaddr = 0x1000ULL;
+    bad.filesz = 64ULL;
+    bad.memsz = 32ULL;
+    bad.align = 8ULL;
+    TlsSegmentInfo tls { };
+    EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(
+                  victorios::types::Span<const Elf64ProgramHeader>(&bad, 1U), tls),
+        TlsError::SizeOverflow);
 }
 
 } // namespace

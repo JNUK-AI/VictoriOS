@@ -15,14 +15,12 @@ extern "C" {
 #define WRDE_APPEND 0x04
 /// @brief `WRDE_DOOFS` flag: start word storage at offset `we_offs`.
 #define WRDE_DOOFS 0x08
-/// @brief `WRDE_SHOWERR` flag: print shell error messages on stderr.
-#define WRDE_SHOWERR 0x10
-/// @brief `WRDE_APPEND` flag: append to a previous result.
-#define WRDE_APPEND 0x04
 /// @brief `WRDE_DOOFFS` flag: use `we_offs` leading slots.
 #define WRDE_DOOFFS 0x08
 /// @brief `WRDE_REUSE` flag: reuse the previous `wordexp_t`.
 #define WRDE_REUSE 0x10
+/// @brief `WRDE_SHOWERR` flag: print shell error messages on stderr.
+#define WRDE_SHOWERR 0x20
 
 /// @brief `WRDE_NOSPACE` error: out of memory.
 #define WRDE_NOSPACE 1

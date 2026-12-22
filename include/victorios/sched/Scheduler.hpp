@@ -211,7 +211,9 @@ public:
                 for (size_t j = i; j + 1U < m_count; ++j)
                     m_threads[j] = m_threads[j + 1U];
                 m_threads[--m_count] = nullptr;
-                if (m_currentIndex > i || (i == m_currentIndex && allowCurrent))
+                if (m_currentIndex > i)
+                    --m_currentIndex;
+                else if (i == m_currentIndex && allowCurrent)
                     m_currentIndex = 0U;
                 return true;
             }

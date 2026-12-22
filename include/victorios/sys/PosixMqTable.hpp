@@ -82,10 +82,16 @@ struct PosixMq {
     bool unlinked { false };
     /// @brief Open reference count from `mq_open` calls.
     uint32_t refs { 0U };
+    /// @brief Monotonic allocation generation preventing stale-slot handle reuse.
+    uint64_t generation { 0ULL };
     /// @brief Null-terminated queue name beginning with '/'.
     char name[kMaxPosixNameLen] { };
     /// @brief Unix permission mode bits (`0777`).
     uint32_t mode { 0644U };
+    /// @brief Owner effective user identifier recorded at creation.
+    uint32_t uid { 0U };
+    /// @brief Owner effective group identifier recorded at creation.
+    uint32_t gid { 0U };
     /// @brief Queue attributes.
     PosixMqAttr attr { };
     /// @brief Ring of queued messages.
@@ -165,9 +171,12 @@ public:
     /// @param excl True when `O_EXCL` requires creation.
     /// @param mode Permission bits applied on creation.
     /// @param attr Optional initial attributes; applied when creating.
+    /// @param creds Optional caller credentials for ownership and `DAC` checks.
+    /// @param accessMask Requested access bits when reopening an existing queue.
     /// @return Queue index (>= 0), or negative errno.
     int64_t mqOpen(const char* name, bool create, bool excl, uint32_t mode,
-        const PosixMqAttr* attr) noexcept
+        const PosixMqAttr* attr, const victorios::sys::ProcessCredentials* creds = nullptr,
+        uint32_t accessMask = 0U) noexcept
     {
         if (name == nullptr || name[0] != '/')
             return victorios::abi::kErrInvalidArg;
@@ -177,6 +186,11 @@ public:
                 return victorios::abi::kErrNoEnt;
             if (create && excl)
                 return victorios::abi::kErrExist;
+            if (creds != nullptr && accessMask != 0U) {
+                const PosixMq& eq = m_queues[static_cast<size_t>(existing)];
+                if (!victorios::sys::checkFileAccess(*creds, eq.mode, eq.uid, eq.gid, accessMask))
+                    return victorios::abi::kErrPermission;
+            }
             ++m_queues[static_cast<size_t>(existing)].refs;
             return existing;
         }
@@ -198,7 +212,10 @@ public:
                     return victorios::abi::kErrNameTooLong;
                 q.active = true;
                 q.refs = 1U;
+                q.generation = m_nextGen++;
                 q.mode = mode & 0777U;
+                q.uid = creds != nullptr ? creds->euid : 0U;
+                q.gid = creds != nullptr ? creds->egid : 0U;
                 if (attr != nullptr) {
                     q.attr.maxmsg = attr->maxmsg;
                     q.attr.msgsize = attr->msgsize;
@@ -208,6 +225,34 @@ public:
             }
         }
         return victorios::abi::kErrNoSpc;
+    }
+
+    /// @brief Increment the open reference count of an active message queue on `fork()`.
+    /// @param id Queue index.
+    /// @param count Positive reference count increment.
+    /// @return Zero on success, or negative errno on invalid or inactive queue.
+    int64_t mqAddRef(int32_t id, uint32_t count = 1U) noexcept
+    {
+        if (id < 0 || static_cast<size_t>(id) >= kMaxPosixMqs || count == 0U)
+            return victorios::abi::kErrInvalidArg;
+        PosixMq& q = m_queues[static_cast<size_t>(id)];
+        if (!q.active)
+            return victorios::abi::kErrBadCap;
+        if (q.refs > UINT32_MAX - count)
+            return victorios::abi::kErrMFile;
+        q.refs += count;
+        return 0LL;
+    }
+
+    /// @brief Return the monotonic allocation generation of an active message queue.
+    /// @param id Queue index.
+    /// @return Non-zero generation when active, or zero when inactive.
+    uint64_t mqGeneration(int32_t id) const noexcept
+    {
+        if (id < 0 || static_cast<size_t>(id) >= kMaxPosixMqs)
+            return 0ULL;
+        const PosixMq& q = m_queues[static_cast<size_t>(id)];
+        return q.active ? q.generation : 0ULL;
     }
 
     /// @brief Decrement the open reference count and reclaim unlinked queues.
@@ -243,7 +288,10 @@ public:
         if (!q.active)
             return victorios::abi::kErrBadCap;
         if (!enable) {
+            if (q.notifyRegistered && pid != 0 && q.notifyPid != pid)
+                return victorios::abi::kErrBusy;
             q.notifyRegistered = false;
+            q.notifyArmed = false;
             return 0LL;
         }
         if (q.notifyRegistered)
@@ -276,13 +324,19 @@ public:
 
     /// @brief Remove a queue name; queued data dies when the last reference closes.
     /// @param name Queue name.
-    /// @return Zero on success, or kErrNoEnt.
-    int64_t mqUnlink(const char* name) noexcept
+    /// @param creds Optional caller credentials for write `DAC` checks.
+    /// @return Zero on success, `kErrNoEnt`, or `kErrPermission`.
+    int64_t mqUnlink(const char* name,
+        const victorios::sys::ProcessCredentials* creds = nullptr) noexcept
     {
         const int32_t id = findByName(name);
         if (id < 0 || m_queues[static_cast<size_t>(id)].unlinked)
             return victorios::abi::kErrNoEnt;
         PosixMq& q = m_queues[static_cast<size_t>(id)];
+        if (creds != nullptr
+            && !victorios::sys::checkFileAccess(*creds, q.mode, q.uid, q.gid,
+                victorios::sys::kAccessWrite))
+            return victorios::abi::kErrPermission;
         q.unlinked = true;
         if (q.refs == 0U)
             q = PosixMq { };
@@ -384,12 +438,16 @@ public:
         PosixMq& q = m_queues[static_cast<size_t>(id)];
         if (!q.active)
             return victorios::abi::kErrBadCap;
-        if (delta >= 0LL)
-            q.waiters = static_cast<uint32_t>(static_cast<int64_t>(q.waiters) + delta);
-        else if (static_cast<int64_t>(q.waiters) >= -delta)
-            q.waiters = static_cast<uint32_t>(static_cast<int64_t>(q.waiters) + delta);
-        else
-            q.waiters = 0U;
+        if (delta >= 0LL) {
+            const uint64_t add = static_cast<uint64_t>(delta);
+            const uint64_t room = static_cast<uint64_t>(UINT32_MAX - q.waiters);
+            q.waiters = add < room ? (q.waiters + static_cast<uint32_t>(add)) : UINT32_MAX;
+        } else {
+            const uint64_t sub = static_cast<uint64_t>(-(delta + 1LL)) + 1ULL;
+            q.waiters = sub < static_cast<uint64_t>(q.waiters)
+                ? (q.waiters - static_cast<uint32_t>(sub))
+                : 0U;
+        }
         return 0LL;
     }
 
@@ -435,6 +493,8 @@ public:
 private:
     /// @brief Fixed pool of named message queues.
     PosixMq m_queues[kMaxPosixMqs] { };
+    /// @brief Monotonic generation counter assigned to newly created queues.
+    uint64_t m_nextGen { 1ULL };
 };
 
 /// @brief Maximum concurrent named POSIX semaphores.
@@ -448,6 +508,8 @@ struct PosixSem {
     bool unlinked { false };
     /// @brief Open reference count.
     uint32_t refs { 0U };
+    /// @brief Monotonic allocation generation preventing stale-slot handle reuse.
+    uint64_t generation { 0ULL };
     /// @brief Null-terminated semaphore name beginning with '/'.
     char name[kMaxPosixNameLen] { };
     /// @brief Unix permission mode bits (`0777`).
@@ -525,6 +587,7 @@ public:
                     return victorios::abi::kErrNameTooLong;
                 s.active = true;
                 s.refs = 1U;
+                s.generation = m_nextGen++;
                 s.mode = mode & 0777U;
                 s.uid = creds != nullptr ? creds->euid : 0U;
                 s.gid = creds != nullptr ? creds->egid : 0U;
@@ -533,6 +596,43 @@ public:
             }
         }
         return victorios::abi::kErrNoSpc;
+    }
+
+    /// @brief Increment the open reference count of an active semaphore on `fork()`.
+    /// @param id Semaphore index.
+    /// @param count Positive reference count increment.
+    /// @return Zero on success, or negative errno on invalid or inactive semaphore.
+    int64_t semAddRef(int32_t id, uint32_t count = 1U) noexcept
+    {
+        if (id < 0 || static_cast<size_t>(id) >= kMaxPosixSems || count == 0U)
+            return victorios::abi::kErrInvalidArg;
+        PosixSem& s = m_sems[static_cast<size_t>(id)];
+        if (!s.active)
+            return victorios::abi::kErrBadCap;
+        if (s.refs > UINT32_MAX - count)
+            return victorios::abi::kErrMFile;
+        s.refs += count;
+        return 0LL;
+    }
+
+    /// @brief Return the monotonic allocation generation of an active semaphore.
+    /// @param id Semaphore index.
+    /// @return Non-zero generation when active, or zero when inactive.
+    uint64_t semGeneration(int32_t id) const noexcept
+    {
+        if (id < 0 || static_cast<size_t>(id) >= kMaxPosixSems)
+            return 0ULL;
+        const PosixSem& s = m_sems[static_cast<size_t>(id)];
+        return s.active ? s.generation : 0ULL;
+    }
+
+    /// @brief Check whether a semaphore slot is active.
+    /// @param id Semaphore index.
+    /// @return True when active.
+    bool isActive(int32_t id) const noexcept
+    {
+        return id >= 0 && static_cast<size_t>(id) < kMaxPosixSems
+            && m_sems[static_cast<size_t>(id)].active;
     }
 
     /// @brief Decrement the open reference count and reclaim unlinked semaphores.
@@ -684,6 +784,8 @@ public:
 private:
     /// @brief Fixed pool of named semaphores.
     PosixSem m_sems[kMaxPosixSems] { };
+    /// @brief Monotonic generation counter assigned to newly created semaphores.
+    uint64_t m_nextGen { 1ULL };
 };
 
 } // namespace victorios::sys

@@ -155,8 +155,15 @@ TEST(PhysicalAllocatorTest, TracksFrameRefCountsAndDefersReleaseUntilZero)
 
     EXPECT_FALSE(alloc.attachRefCounts(victorios::types::Span<uint16_t> { }, 0ULL));
     ASSERT_TRUE(alloc.attachRefCounts(refCounts, 0x10F000ULL));
-    EXPECT_EQ(alloc.frameRefCount(0x100000ULL), 1U);
-    EXPECT_EQ(alloc.frameRefCount(0x10F000ULL), 1U);
+    // Pre-reserved frames keep refCount 0 and reject retain/free.
+    const size_t freeBeforeReserved = alloc.freeFrames();
+    EXPECT_EQ(alloc.frameRefCount(0x100000ULL), 0U);
+    EXPECT_EQ(alloc.frameRefCount(0x10F000ULL), 0U);
+    EXPECT_FALSE(alloc.retainFrame(0x100000ULL));
+    EXPECT_FALSE(alloc.retainFrame(0x10F000ULL));
+    EXPECT_FALSE(alloc.freeFrame(0x100000ULL));
+    EXPECT_FALSE(alloc.freeFrame(0x10F000ULL));
+    EXPECT_EQ(alloc.freeFrames(), freeBeforeReserved);
     EXPECT_EQ(alloc.frameRefCount(0x0ULL), 0U);
     EXPECT_EQ(alloc.frameRefCount(0x100001ULL), 0U);
     EXPECT_EQ(alloc.frameRefCount(0x102000ULL), 0U);

@@ -37,6 +37,8 @@ struct ThreadControlBlock {
     void* stackBase { nullptr };
     /// @brief Byte size of an allocated thread stack.
     size_t stackSize { 0U };
+    /// @brief Stack-protector canary slot reserved at `%fs:0x28`.
+    uint64_t stackGuard { 0ULL };
     /// @brief Non-zero flag indicating a detached thread.
     int detached { 0 };
     /// @brief Return pointer passed to `pthread_exit` for joinable threads.
@@ -73,9 +75,14 @@ struct ThreadControlBlock {
     size_t tlsAllocSize { 0U };
     /// @brief Non-zero when `tlsAllocBase` was mapped via `VmMap` instead of `aligned_alloc`.
     int tlsAllocMapped { 0 };
+    /// @brief Base virtual address of full stack mapping including guard pages.
+    void* stackAllocBase { nullptr };
+    /// @brief Total mapped byte length of `stackAllocBase` including guard pages.
+    size_t stackAllocSize { 0U };
 };
 
 static_assert(offsetof(ThreadControlBlock, self) == 0U, "TCB self pointer must sit at offset 0");
+static_assert(offsetof(ThreadControlBlock, stackGuard) == 0x28U, "TCB stackGuard must sit at %fs:0x28");
 
 /// @brief Auxiliary vector key-value pair placed on the initial System V stack.
 struct AuxVectorEntry {
@@ -416,10 +423,11 @@ public:
             outErrno = kErrFaultPositive;
             return -1LL;
         }
+        const size_t n = static_cast<size_t>(rc) < chunk ? static_cast<size_t>(rc) : chunk;
         auto* dst = static_cast<uint8_t*>(buf);
-        for (size_t i = 0U; i < static_cast<size_t>(rc); ++i)
+        for (size_t i = 0U; i < n; ++i)
             dst[i] = shared->data[i];
-        return rc;
+        return static_cast<int64_t>(n);
     }
 
     /// @brief Reposition the file offset of seekable descriptor `fd`.

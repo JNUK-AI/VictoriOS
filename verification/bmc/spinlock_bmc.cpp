@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
+
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
 /// @brief Assert that condition holds on every feasible execution path.
@@ -56,6 +58,12 @@ int main()
         !canAcquireLockLevel(lockLevelBit(LockLevel::L2_AddressSpace), LockLevel::L2_AddressSpace));
     VICTORIOS_VERIFY_ASSERT(
         !canAcquireLockLevel(lockLevelBit(LockLevel::L4_Scheduler), LockLevel::L2_AddressSpace));
+
+    // Symbolic hierarchy check: acquiring a held or lower level is always denied.
+    const uint32_t symHeld = __VERIFIER_nondet_uint();
+    const uint32_t l2Bit = lockLevelBit(LockLevel::L2_AddressSpace);
+    if ((symHeld & l2Bit) != 0U)
+        VICTORIOS_VERIFY_ASSERT(!canAcquireLockLevel(symHeld, LockLevel::L2_AddressSpace));
 
     SpinLock<LockLevel::L1_ProcessTable> spin;
     VICTORIOS_VERIFY_ASSERT(!spin.isLocked());

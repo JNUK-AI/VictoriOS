@@ -26,6 +26,9 @@ inline constexpr size_t kMaxSizeValue = ~static_cast<size_t>(0U);
 /// @brief Non-canonical sentinel tagging over-aligned sub-allocations.
 inline constexpr uint64_t kAlignedMagic = 0xDEAD5AFE0000A116ULL;
 
+/// @brief Non-canonical tombstone marking a freed over-aligned sub-allocation.
+inline constexpr uint64_t kAlignedFreedMagic = 0xDEAD5AFEFFFF0000ULL;
+
 /// @brief Concept defining virtual page mapping and unmapping for `HeapAllocator`.
 /// @tparam T Concrete page mapper type.
 template <typename T>
@@ -107,18 +110,29 @@ public:
             return nullptr;
         }
 
-        if (isAlignedSubBlock(ptr)) {
-            const auto* prefix = alignedPrefixOf(ptr);
-            const size_t copyBytes = prefix->requestedSize < newSize ? prefix->requestedSize : newSize;
-            void* next = allocate(newSize);
-            if (next == nullptr)
+        const int dirIdx = findDirectIndex(ptr);
+        if (dirIdx < 0) {
+            if (!arenaOverflow_ && !isInTrackedArena(ptr, sizeof(BlockHeader)))
                 return nullptr;
-            copyBytesRaw(next, ptr, copyBytes);
-            deallocate(ptr);
-            return next;
+            if ((reinterpret_cast<uintptr_t>(ptr) & (sizeof(void*) - 1U)) == 0U
+                && alignedPrefixOf(ptr)->magic == kAlignedFreedMagic) {
+                return nullptr;
+            }
+            if (isAlignedSubBlock(ptr)) {
+                const auto* prefix = alignedPrefixOf(ptr);
+                const size_t copyBytes = prefix->requestedSize < newSize ? prefix->requestedSize : newSize;
+                void* next = allocate(newSize);
+                if (next == nullptr)
+                    return nullptr;
+                copyBytesRaw(next, ptr, copyBytes);
+                deallocate(ptr);
+                return next;
+            }
         }
 
         BlockHeader* block = headerOf(ptr);
+        if (!isAllocated(block))
+            return nullptr;
         const size_t oldCap = payloadSize(block);
         const size_t req = alignUp(newSize, kHeapAlign);
         if (req < newSize)
@@ -159,18 +173,40 @@ public:
         if (ptr == nullptr)
             return;
 
+        const int dirIdx = findDirectIndex(ptr);
+        if (dirIdx >= 0) {
+            BlockHeader* block = directBlocks_[dirIdx].block;
+            const size_t totalBytes = directBlocks_[dirIdx].totalBytes;
+            directBlocks_[dirIdx] = DirectEntry { };
+            setAllocated(block, false);
+            mapper_.unmapPages(block, totalBytes);
+            return;
+        }
+
+        if (!arenaOverflow_ && !isInTrackedArena(ptr, sizeof(BlockHeader)))
+            return;
+
+        if ((reinterpret_cast<uintptr_t>(ptr) & (sizeof(void*) - 1U)) == 0U
+            && alignedPrefixOf(ptr)->magic == kAlignedFreedMagic) {
+            return;
+        }
+
         if (isAlignedSubBlock(ptr)) {
-            void* raw = alignedPrefixOf(ptr)->rawPtr;
-            deallocate(raw);
+            auto* prefix = const_cast<AlignedPrefix*>(alignedPrefixOf(ptr));
+            void* raw = prefix->rawPtr;
+            prefix->rawPtr = nullptr;
+            prefix->magic = kAlignedFreedMagic;
+            if (raw != nullptr) {
+                BlockHeader* rawHdr = headerOf(raw);
+                rawHdr->sizeAndFlags &= ~kFlagHasAlignedSub;
+                deallocate(raw);
+            }
             return;
         }
 
         BlockHeader* block = headerOf(ptr);
-        if (isDirect(block)) {
-            const size_t totalBytes = block->prevPhysSize;
-            mapper_.unmapPages(block, totalBytes);
+        if (!isAllocated(block) || isDirect(block))
             return;
-        }
 
         setAllocated(block, false);
 
@@ -232,6 +268,7 @@ public:
         prefix->rawPtr = raw;
         prefix->requestedSize = size;
         prefix->magic = kAlignedMagic;
+        headerOf(raw)->sizeAndFlags |= kFlagHasAlignedSub;
         *outPtr = reinterpret_cast<void*>(alignedAddr);
         return 0;
     }
@@ -243,9 +280,19 @@ public:
     {
         if (ptr == nullptr)
             return 0U;
+        const int dirIdx = findDirectIndex(ptr);
+        if (dirIdx >= 0)
+            return payloadSize(directBlocks_[dirIdx].block);
+        if (!arenaOverflow_ && !isInTrackedArena(ptr, sizeof(BlockHeader)))
+            return 0U;
+        if ((reinterpret_cast<uintptr_t>(ptr) & (sizeof(void*) - 1U)) == 0U
+            && alignedPrefixOf(ptr)->magic == kAlignedFreedMagic) {
+            return 0U;
+        }
         if (isAlignedSubBlock(ptr))
             return alignedPrefixOf(ptr)->requestedSize;
-        return payloadSize(headerOf(ptr));
+        const BlockHeader* block = headerOf(ptr);
+        return isAllocated(block) ? payloadSize(block) : 0U;
     }
 
 private:
@@ -255,8 +302,10 @@ private:
     static constexpr size_t kFlagDirect = 1U << 1U;
     /// @brief Flag bit indicating the final block inside an arena.
     static constexpr size_t kFlagLast = 1U << 2U;
-    /// @brief Bitmask clearing low 3 flag bits from `sizeAndFlags`.
-    static constexpr size_t kSizeMask = ~static_cast<size_t>(0x7U);
+    /// @brief Flag bit indicating this block owns an over-aligned sub-allocation.
+    static constexpr size_t kFlagHasAlignedSub = 1U << 3U;
+    /// @brief Bitmask clearing low 4 flag bits from `sizeAndFlags`.
+    static constexpr size_t kSizeMask = ~static_cast<size_t>(0xFU);
 
     /// @brief Boundary-tag header preceding every arena or direct block payload.
     struct alignas(kHeapAlign) BlockHeader {
@@ -309,16 +358,28 @@ private:
         return reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(block) + sizeof(BlockHeader));
     }
 
-    /// @brief Test whether `ptr` carries an over-aligned `AlignedPrefix` tag.
+    /// @brief Test whether `ptr` carries a valid over-aligned `AlignedPrefix` tag.
     /// @param ptr User payload pointer.
-    /// @return True when `ptr` is an over-aligned sub-block.
+    /// @return True when `ptr` belongs to a live over-aligned sub-block.
     static bool isAlignedSubBlock(const void* ptr) noexcept
     {
         const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-        if (addr <= sizeof(AlignedPrefix))
+        if (addr <= sizeof(AlignedPrefix) || (addr & (sizeof(void*) - 1U)) != 0U)
             return false;
-        const auto* magicPtr = reinterpret_cast<const uint64_t*>(addr - sizeof(uint64_t));
-        return *magicPtr == kAlignedMagic;
+        const auto* prefix = alignedPrefixOf(ptr);
+        if (prefix->magic != kAlignedMagic || prefix->rawPtr == nullptr)
+            return false;
+        const uintptr_t rawAddr = reinterpret_cast<uintptr_t>(prefix->rawPtr);
+        if (rawAddr >= addr || (rawAddr & (kHeapAlign - 1U)) != 0U
+            || (addr - rawAddr) < sizeof(AlignedPrefix) || rawAddr <= sizeof(BlockHeader)) {
+            return false;
+        }
+        const BlockHeader* rawHdr = headerOf(prefix->rawPtr);
+        if (!isAllocated(rawHdr) || (rawHdr->sizeAndFlags & kFlagHasAlignedSub) == 0U)
+            return false;
+        const size_t cap = payloadSize(rawHdr);
+        const size_t offset = static_cast<size_t>(addr - rawAddr);
+        return offset <= cap && prefix->requestedSize <= cap - offset;
     }
 
     /// @brief Return the `AlignedPrefix` metadata preceding over-aligned `ptr`.
@@ -428,11 +489,62 @@ private:
             d[i] = s[i];
     }
 
+    /// @brief Maximum tracked arena mappings before falling back to unbounded checks.
+    static constexpr size_t kMaxTrackedArenas = 256U;
+    /// @brief Maximum concurrent direct page-mapped allocations tracked by `HeapAllocator`.
+    static constexpr size_t kMaxTrackedDirect = 256U;
+
+    /// @brief Tracking record for one active direct page-mapped allocation.
+    struct DirectEntry {
+        /// @brief Returned payload pointer (`payloadOf(block)`).
+        void* payload { nullptr };
+        /// @brief Underlying mapped `BlockHeader` base pointer.
+        BlockHeader* block { nullptr };
+        /// @brief Mapped byte span passed to `unmapPages`.
+        size_t totalBytes { 0U };
+    };
+
+    /// @brief Check whether `ptr` lies inside a tracked `kArenaBytes` arena after `prefixBytes`.
+    /// @param ptr Candidate user pointer.
+    /// @param prefixBytes Required preceding bytes inside the arena.
+    /// @return True when `ptr` falls inside one mapped arena.
+    bool isInTrackedArena(const void* ptr, size_t prefixBytes) const noexcept
+    {
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+        for (size_t i = 0U; i < arenaCount_; ++i) {
+            const uintptr_t base = arenaBases_[i];
+            if (addr >= base + prefixBytes && addr < base + kArenaBytes)
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Locate the `directBlocks_` slot owning `ptr`.
+    /// @param ptr Candidate user payload pointer.
+    /// @return Active `directBlocks_` index, or `-1` when absent.
+    int findDirectIndex(const void* ptr) const noexcept
+    {
+        for (size_t i = 0U; i < kMaxTrackedDirect; ++i) {
+            if (directBlocks_[i].payload == ptr && ptr != nullptr)
+                return static_cast<int>(i);
+        }
+        return -1;
+    }
+
     /// @brief Map dedicated pages for a large allocation exceeding `kLargeThreshold`.
     /// @param reqPayload Aligned payload byte count.
     /// @return Mapped payload pointer, or `nullptr` on failure.
     void* allocateDirect(size_t reqPayload) noexcept
     {
+        int freeSlot = -1;
+        for (size_t i = 0U; i < kMaxTrackedDirect; ++i) {
+            if (directBlocks_[i].payload == nullptr) {
+                freeSlot = static_cast<int>(i);
+                break;
+            }
+        }
+        if (freeSlot < 0)
+            return nullptr;
         const size_t needed = sizeof(BlockHeader) + reqPayload;
         if (needed < reqPayload)
             return nullptr;
@@ -447,7 +559,9 @@ private:
         block->prevPhysSize = totalBytes;
         block->prevFree = nullptr;
         block->nextFree = nullptr;
-        return payloadOf(block);
+        void* payload = payloadOf(block);
+        directBlocks_[freeSlot] = DirectEntry { payload, block, totalBytes };
+        return payload;
     }
 
     /// @brief Map a new `kArenaBytes` arena and link it into the free list.
@@ -457,6 +571,10 @@ private:
         void* mem = mapper_.mapPages(kArenaBytes);
         if (mem == nullptr)
             return false;
+        if (arenaCount_ < kMaxTrackedArenas)
+            arenaBases_[arenaCount_++] = reinterpret_cast<uintptr_t>(mem);
+        else
+            arenaOverflow_ = true;
         auto* block = static_cast<BlockHeader*>(mem);
         setSizeAndFlags(block, kArenaBytes - sizeof(BlockHeader), false, false, true);
         block->prevPhysSize = 0U;
@@ -491,12 +609,20 @@ private:
     /// @param block Free block header pointer.
     void unlinkFree(BlockHeader* block) noexcept
     {
-        if (block->prevFree != nullptr)
+        if (block->prevFree != nullptr) {
+            if (block->prevFree->nextFree != block)
+                return;
             block->prevFree->nextFree = block->nextFree;
-        else
+        } else {
+            if (freeHead_ != block)
+                return;
             freeHead_ = block->nextFree;
-        if (block->nextFree != nullptr)
+        }
+        if (block->nextFree != nullptr) {
+            if (block->nextFree->prevFree != block)
+                return;
             block->nextFree->prevFree = block->prevFree;
+        }
         block->prevFree = nullptr;
         block->nextFree = nullptr;
     }
@@ -527,6 +653,14 @@ private:
     Mapper& mapper_;
     /// @brief Head of the doubly-linked free block list.
     BlockHeader* freeHead_ { nullptr };
+    /// @brief Base virtual addresses of active `kArenaBytes` arenas.
+    uintptr_t arenaBases_[kMaxTrackedArenas] { };
+    /// @brief Count of tracked arena bases in `arenaBases_`.
+    size_t arenaCount_ { 0U };
+    /// @brief Set when arena count exceeds `kMaxTrackedArenas`.
+    bool arenaOverflow_ { false };
+    /// @brief Active direct page-mapped allocation registry preventing unmapped double-free faults.
+    DirectEntry directBlocks_[kMaxTrackedDirect] { };
 };
 
 } // namespace victorios::libc

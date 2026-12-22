@@ -42,6 +42,8 @@ inline constexpr uint32_t kProgramTypeDynamic = 2U;
 inline constexpr uint32_t kProgramTypeInterp = 3U;
 /// @brief ELF64 program header type for thread-local storage (`TLS`) segments (`PT_TLS`).
 inline constexpr uint32_t kProgramTypeTls = 7U;
+/// @brief ELF64 program header type for read-only-after-relocation (`PT_GNU_RELRO`).
+inline constexpr uint32_t kProgramTypeGnuRelro = 0x6474E552U;
 
 /// @brief ELF64 object file type for a fixed-address executable (`ET_EXEC`).
 inline constexpr uint16_t kObjectTypeExec = 2U;
@@ -220,6 +222,34 @@ struct LoadSpan {
 
 /// @brief Freestanding parser and validator for x86_64 ELF64 images.
 class Elf64Parser {
+private:
+    /// @brief Read a trivially copyable little-endian structure from an unaligned byte offset.
+    /// @tparam T Structure type to deserialize.
+    /// @param bytes Source byte buffer.
+    /// @param offset Starting byte offset inside bytes.
+    /// @return Deserialized value of type T.
+    template <typename T>
+    static constexpr T readStruct(victorios::types::Span<const uint8_t> bytes, size_t offset) noexcept
+    {
+        return readElfStruct<T>(bytes, offset);
+    }
+
+    /// @brief Align an address downward to a 4 KiB page boundary.
+    /// @param address Input byte address.
+    /// @return Page-aligned address less than or equal to address.
+    static constexpr uint64_t alignDown(uint64_t address) noexcept
+    {
+        return address & ~(kPageSize - 1ULL);
+    }
+
+    /// @brief Align an address upward to a 4 KiB page boundary.
+    /// @param address Input byte address.
+    /// @return Page-aligned address greater than or equal to address.
+    static constexpr uint64_t alignUp(uint64_t address) noexcept
+    {
+        return (address + (kPageSize - 1ULL)) & ~(kPageSize - 1ULL);
+    }
+
 public:
     /// @brief Validate an ELF64 image buffer and all PT_LOAD segment bounds.
     /// @param image Raw bytes of the ELF64 file.
@@ -259,8 +289,26 @@ public:
                 return ParseError::SegmentOutOfBounds;
             if (ph.offset > image.size() || ph.filesz > image.size() - ph.offset)
                 return ParseError::SegmentOutOfBounds;
-            if (ph.paddr > UINT64_MAX - ph.memsz)
+            if (ph.paddr > UINT64_MAX - ph.memsz || ph.vaddr > UINT64_MAX - ph.memsz)
                 return ParseError::SegmentOutOfBounds;
+            if ((ph.paddr + ph.memsz) > UINT64_MAX - (kPageSize - 1ULL)
+                || (ph.vaddr + ph.memsz) > UINT64_MAX - (kPageSize - 1ULL))
+                return ParseError::SegmentOutOfBounds;
+            if (ph.memsz > 0ULL) {
+                const uint64_t startI = alignDown(ph.vaddr);
+                const uint64_t endI = alignUp(ph.vaddr + ph.memsz);
+                for (uint16_t j = 0U; j < i; ++j) {
+                    const size_t prevOff = static_cast<size_t>(header.phoff)
+                        + static_cast<size_t>(j) * sizeof(Elf64ProgramHeader);
+                    const Elf64ProgramHeader prev = readStruct<Elf64ProgramHeader>(image, prevOff);
+                    if (prev.type != kProgramTypeLoad || prev.memsz == 0ULL)
+                        continue;
+                    const uint64_t startJ = alignDown(prev.vaddr);
+                    const uint64_t endJ = alignUp(prev.vaddr + prev.memsz);
+                    if (startI < endJ && startJ < endI)
+                        return ParseError::SegmentOutOfBounds;
+                }
+            }
             ++loadCount;
         }
 
@@ -321,6 +369,20 @@ public:
         return ParseError::Ok;
     }
 
+    /// @brief Check whether a `PT_PHDR` virtual range lies inside one `PT_LOAD` segment.
+    /// @param phdrVaddr Virtual start address of `PT_PHDR`.
+    /// @param tableBytes Total byte size of the program header table.
+    /// @param loadVaddr Virtual start address of candidate `PT_LOAD` segment.
+    /// @param loadMemsz Memory byte size of candidate `PT_LOAD` segment.
+    /// @return True when the `PT_LOAD` segment covers `[phdrVaddr, phdrVaddr + tableBytes)` without overflow.
+    static constexpr bool isPhdrRangeInLoadSegment(
+        uint64_t phdrVaddr, uint64_t tableBytes, uint64_t loadVaddr, uint64_t loadMemsz) noexcept
+    {
+        if (loadMemsz == 0ULL || phdrVaddr > UINT64_MAX - tableBytes || loadVaddr > UINT64_MAX - loadMemsz)
+            return false;
+        return phdrVaddr >= loadVaddr && (phdrVaddr + tableBytes) <= (loadVaddr + loadMemsz);
+    }
+
     /// @brief Extract program header table virtual location and geometry for auxiliary vectors.
     /// @param image Raw bytes of the ELF64 file.
     /// @param outInfo Output ProgramHeaderInfo populated on success.
@@ -337,17 +399,31 @@ public:
         outInfo.phnum = header.phnum;
         outInfo.phdrVaddr = 0ULL;
 
+        const uint64_t tableBytes = static_cast<uint64_t>(header.phnum) * header.phentsize;
         for (uint16_t i = 0U; i < header.phnum; ++i) {
             const size_t phOffset = static_cast<size_t>(header.phoff)
                 + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
             const Elf64ProgramHeader ph = readStruct<Elf64ProgramHeader>(image, phOffset);
             if (ph.type == kProgramTypePhdr) {
+                if (ph.vaddr > UINT64_MAX - tableBytes)
+                    return ParseError::SegmentOutOfBounds;
+                bool covered = false;
+                for (uint16_t j = 0U; j < header.phnum; ++j) {
+                    const size_t loadOff = static_cast<size_t>(header.phoff)
+                        + static_cast<size_t>(j) * sizeof(Elf64ProgramHeader);
+                    const Elf64ProgramHeader lph = readStruct<Elf64ProgramHeader>(image, loadOff);
+                    if (lph.type == kProgramTypeLoad
+                        && isPhdrRangeInLoadSegment(ph.vaddr, tableBytes, lph.vaddr, lph.memsz)) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (!covered)
+                    return ParseError::SegmentOutOfBounds;
                 outInfo.phdrVaddr = ph.vaddr;
                 return ParseError::Ok;
             }
         }
-
-        const uint64_t tableBytes = static_cast<uint64_t>(header.phnum) * header.phentsize;
         for (uint16_t i = 0U; i < header.phnum; ++i) {
             const size_t phOffset = static_cast<size_t>(header.phoff)
                 + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
@@ -433,34 +509,6 @@ public:
             callback(ph, payload);
         }
         return ParseError::Ok;
-    }
-
-private:
-    /// @brief Read a trivially copyable little-endian structure from an unaligned byte offset.
-    /// @tparam T Structure type to deserialize.
-    /// @param bytes Source byte buffer.
-    /// @param offset Starting byte offset inside bytes.
-    /// @return Deserialized value of type T.
-    template <typename T>
-    static constexpr T readStruct(victorios::types::Span<const uint8_t> bytes, size_t offset) noexcept
-    {
-        return readElfStruct<T>(bytes, offset);
-    }
-
-    /// @brief Align an address downward to a 4 KiB page boundary.
-    /// @param address Input byte address.
-    /// @return Page-aligned address less than or equal to address.
-    static constexpr uint64_t alignDown(uint64_t address) noexcept
-    {
-        return address & ~(kPageSize - 1ULL);
-    }
-
-    /// @brief Align an address upward to a 4 KiB page boundary.
-    /// @param address Input byte address.
-    /// @return Page-aligned address greater than or equal to address.
-    static constexpr uint64_t alignUp(uint64_t address) noexcept
-    {
-        return (address + (kPageSize - 1ULL)) & ~(kPageSize - 1ULL);
     }
 };
 

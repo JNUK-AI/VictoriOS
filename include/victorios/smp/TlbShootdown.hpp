@@ -33,56 +33,84 @@ struct TlbShootdownState {
     /// @param virtualStart 4 KiB-aligned starting virtual address.
     /// @param pages Positive count of 4 KiB pages to invalidate.
     /// @return True when the request is armed, or false on invalid or re-entrant input.
-    constexpr bool begin(uint32_t initiator, uint32_t onlineMask, uint64_t targetCr3,
+    bool begin(uint32_t initiator, uint32_t onlineMask, uint64_t targetCr3,
         uint64_t virtualStart, uint64_t pages) noexcept
     {
-        if (active || initiator >= kMaxSmpCpus || pages == 0ULL
-            || (virtualStart & 0xFFFULL) != 0ULL)
+        if (__atomic_load_n(&active, __ATOMIC_ACQUIRE) || initiator >= kMaxSmpCpus
+            || pages == 0ULL || (virtualStart & 0xFFFULL) != 0ULL)
             return false;
 
-        active = true;
         initiatorCpu = initiator;
-        pendingMask = (onlineMask & kAllSmpCpusMask) & ~(1U << initiator);
         cr3 = targetCr3;
         vaStart = virtualStart;
         pageCount = pages;
+        const uint32_t mask = (onlineMask & kAllSmpCpusMask) & ~(1U << initiator);
+        __atomic_store_n(&pendingMask, mask, __ATOMIC_RELEASE);
+        __atomic_store_n(&active, true, __ATOMIC_RELEASE);
         return true;
     }
 
-    /// @brief Record a single target CPU acknowledgment for the active shootdown.
+    /// @brief Record a single target CPU acknowledgment atomically.
     /// @param cpuId Zero-based CPU index acknowledging invalidation.
     /// @return True when `cpuId` was pending and cleared, or false otherwise.
-    constexpr bool acknowledge(uint32_t cpuId) noexcept
+    bool acknowledge(uint32_t cpuId) noexcept
     {
-        if (!active || cpuId >= kMaxSmpCpus)
+        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE) || cpuId >= kMaxSmpCpus)
             return false;
         const uint32_t bit = 1U << cpuId;
-        if ((pendingMask & bit) == 0U)
+        const uint32_t prev = __atomic_fetch_and(&pendingMask, ~bit, __ATOMIC_ACQ_REL);
+        return (prev & bit) != 0U;
+    }
+
+    /// @brief Read the active target virtual address using acquire semantics.
+    /// @param outVa Output receiving `vaStart` while a shootdown is active.
+    /// @return True when a shootdown is active and `outVa` is populated.
+    bool targetVa(uint64_t& outVa) const noexcept
+    {
+        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE))
             return false;
-        pendingMask &= ~bit;
+        outVa = vaStart;
         return true;
     }
 
     /// @brief Check whether every target CPU acknowledged the active shootdown.
     /// @return True when active and `pendingMask` equals zero.
-    constexpr bool isComplete() const noexcept
+    bool isComplete() const noexcept
     {
-        return active && pendingMask == 0U;
+        return __atomic_load_n(&active, __ATOMIC_ACQUIRE)
+            && __atomic_load_n(&pendingMask, __ATOMIC_ACQUIRE) == 0U;
     }
 
     /// @brief Clear shootdown state once all target CPUs acknowledge completion.
     /// @return True when finished cleanly, or false while acknowledgments remain pending.
-    constexpr bool finish() noexcept
+    bool finish() noexcept
     {
         if (!isComplete())
             return false;
-        active = false;
+        reset();
+        return true;
+    }
+
+    /// @brief Force-clear an active shootdown after timeout so future shootdowns proceed.
+    /// @return True when an active shootdown was cleared, or false when already idle.
+    bool abort() noexcept
+    {
+        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE))
+            return false;
+        reset();
+        return true;
+    }
+
+private:
+    /// @brief Clear all shootdown fields while releasing `active` first.
+    void reset() noexcept
+    {
+        __atomic_store_n(&active, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&pendingMask, 0U, __ATOMIC_RELEASE);
         initiatorCpu = 0U;
-        pendingMask = 0U;
         cr3 = 0ULL;
         vaStart = 0ULL;
         pageCount = 0ULL;
-        return true;
     }
 };
 

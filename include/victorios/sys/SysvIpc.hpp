@@ -1,6 +1,7 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/sys/Credentials.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -82,6 +83,10 @@ struct SysvMsgQueue {
     int32_t key { 0 };
     /// @brief Unix permission mode bits (`0777`).
     uint32_t mode { 0644U };
+    /// @brief Owner effective user identifier recorded at creation.
+    uint32_t uid { 0U };
+    /// @brief Owner effective group identifier recorded at creation.
+    uint32_t gid { 0U };
     /// @brief Queue capacity limit in bytes (`msg_qbytes`).
     uint64_t qbytes { kMaxSysvQueueDepth * kMaxSysvMsgBytes };
     /// @brief Timestamp of last `msgsnd`.
@@ -110,6 +115,10 @@ struct SysvSemSet {
     int32_t key { 0 };
     /// @brief Unix permission mode bits (`0777`).
     uint32_t mode { 0644U };
+    /// @brief Owner effective user identifier recorded at creation.
+    uint32_t uid { 0U };
+    /// @brief Owner effective group identifier recorded at creation.
+    uint32_t gid { 0U };
     /// @brief Count of semaphores in this set.
     uint16_t nsems { 0U };
     /// @brief Timestamp of last `semop`.
@@ -134,6 +143,10 @@ struct SysvShmSeg {
     int32_t key { 0 };
     /// @brief Unix permission mode bits (`0777`).
     uint32_t mode { 0644U };
+    /// @brief Owner effective user identifier recorded at creation.
+    uint32_t uid { 0U };
+    /// @brief Owner effective group identifier recorded at creation.
+    uint32_t gid { 0U };
     /// @brief Segment byte length.
     uint64_t sizeBytes { 0ULL };
     /// @brief Creator process identifier.
@@ -175,14 +188,23 @@ public:
     /// @param key System V key (`0` for `IPC_PRIVATE`).
     /// @param flags Permission bits combined with `kIpcCreat` / `kIpcExcl`.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for ownership and `DAC` checks.
     /// @return Queue identifier `[0..kMaxSysvQueues - 1]`, or negative errno.
-    int64_t msgget(int32_t key, int32_t flags, int64_t nowSec) noexcept
+    int64_t msgget(int32_t key, int32_t flags, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr) noexcept
     {
         if (key != 0) {
             for (size_t i = 0U; i < kMaxSysvQueues; ++i) {
                 if (m_queues[i].active && m_queues[i].key == key) {
                     if ((flags & (kIpcCreat | kIpcExcl)) == (kIpcCreat | kIpcExcl))
                         return victorios::abi::kErrExist;
+                    if (creds != nullptr) {
+                        const uint32_t need = ipcAccessMaskFromFlags(flags);
+                        if (need != 0U
+                            && !checkFileAccess(*creds, m_queues[i].mode, m_queues[i].uid,
+                                m_queues[i].gid, need))
+                            return victorios::abi::kErrPermission;
+                    }
                     return static_cast<int64_t>(i);
                 }
             }
@@ -195,6 +217,8 @@ public:
                 m_queues[i].active = true;
                 m_queues[i].key = key;
                 m_queues[i].mode = static_cast<uint32_t>(flags) & 0777U;
+                m_queues[i].uid = creds != nullptr ? creds->euid : 0U;
+                m_queues[i].gid = creds != nullptr ? creds->egid : 0U;
                 m_queues[i].ctime = nowSec;
                 return static_cast<int64_t>(i);
             }
@@ -209,9 +233,11 @@ public:
     /// @param length Byte length of payload.
     /// @param callerPid Calling process identifier.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for write `DAC` checks.
     /// @return Zero on success, or negative errno.
     int64_t msgsnd(int32_t msqid, int64_t mtype, const uint8_t* payload, size_t length,
-        int32_t callerPid, int64_t nowSec) noexcept
+        int32_t callerPid, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr) noexcept
     {
         if (msqid < 0 || static_cast<size_t>(msqid) >= kMaxSysvQueues
             || !m_queues[static_cast<size_t>(msqid)].active)
@@ -220,6 +246,8 @@ public:
             return victorios::abi::kErrInvalidArg;
 
         SysvMsgQueue& q = m_queues[static_cast<size_t>(msqid)];
+        if (creds != nullptr && !checkFileAccess(*creds, q.mode, q.uid, q.gid, kAccessWrite))
+            return victorios::abi::kErrPermission;
         if (q.qnum >= kMaxSysvQueueDepth)
             return victorios::abi::kErrAgain;
 
@@ -242,15 +270,20 @@ public:
     /// @param maxBytes Capacity of `outPayload`.
     /// @param callerPid Calling process identifier.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for read `DAC` checks.
+    /// @param allowTruncate True (`MSG_NOERROR`) to truncate oversized payloads to `maxBytes`.
     /// @return Received payload byte count, or negative errno.
     int64_t msgrcv(int32_t msqid, int64_t msgtyp, int64_t& outType, uint8_t* outPayload,
-        size_t maxBytes, int32_t callerPid, int64_t nowSec) noexcept
+        size_t maxBytes, int32_t callerPid, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr, bool allowTruncate = false) noexcept
     {
         if (msqid < 0 || static_cast<size_t>(msqid) >= kMaxSysvQueues
             || !m_queues[static_cast<size_t>(msqid)].active)
             return victorios::abi::kErrInvalidArg;
 
         SysvMsgQueue& q = m_queues[static_cast<size_t>(msqid)];
+        if (creds != nullptr && !checkFileAccess(*creds, q.mode, q.uid, q.gid, kAccessRead))
+            return victorios::abi::kErrPermission;
         size_t matchIdx = kMaxSysvQueueDepth;
         for (size_t i = 0U; i < q.qnum; ++i) {
             const int64_t t = q.slots[i].mtype;
@@ -264,15 +297,16 @@ public:
             return victorios::abi::kErrNoMsg;
 
         const SysvMsgSlot& slot = q.slots[matchIdx];
-        if (slot.length > maxBytes)
+        if (slot.length > maxBytes && !allowTruncate)
             return victorios::abi::kErrMsgSize;
 
         outType = slot.mtype;
-        const size_t copied = slot.length;
+        const size_t fullLength = slot.length;
+        const size_t copied = fullLength > maxBytes ? maxBytes : fullLength;
         for (size_t i = 0U; i < copied; ++i)
             outPayload[i] = slot.data[i];
 
-        q.cbytes -= static_cast<uint64_t>(copied);
+        q.cbytes -= static_cast<uint64_t>(fullLength);
         for (size_t j = matchIdx; j + 1U < q.qnum; ++j)
             q.slots[j] = q.slots[j + 1U];
         q.slots[--q.qnum] = SysvMsgSlot { };
@@ -286,22 +320,30 @@ public:
     /// @param cmd Control command (`kIpcStat`, `kIpcSet`, `kIpcRmid`).
     /// @param ioQueue Input/output SysvMsgQueue metadata snapshot.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for `DAC` and ownership checks.
     /// @return Zero on success, or negative errno.
-    int64_t msgctl(int32_t msqid, int32_t cmd, SysvMsgQueue& ioQueue, int64_t nowSec) noexcept
+    int64_t msgctl(int32_t msqid, int32_t cmd, SysvMsgQueue& ioQueue, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr) noexcept
     {
         if (msqid < 0 || static_cast<size_t>(msqid) >= kMaxSysvQueues
             || !m_queues[static_cast<size_t>(msqid)].active)
             return victorios::abi::kErrInvalidArg;
         SysvMsgQueue& q = m_queues[static_cast<size_t>(msqid)];
         if (cmd == kIpcRmid) {
+            if (creds != nullptr && !creds->isRoot() && creds->euid != q.uid)
+                return victorios::abi::kErrPerm;
             q = SysvMsgQueue { };
             return 0LL;
         }
         if (cmd == kIpcStat) {
+            if (creds != nullptr && !checkFileAccess(*creds, q.mode, q.uid, q.gid, kAccessRead))
+                return victorios::abi::kErrPermission;
             ioQueue = q;
             return 0LL;
         }
         if (cmd == kIpcSet) {
+            if (creds != nullptr && !creds->isRoot() && creds->euid != q.uid)
+                return victorios::abi::kErrPerm;
             q.mode = ioQueue.mode & 0777U;
             if (ioQueue.qbytes > 0ULL)
                 q.qbytes = ioQueue.qbytes;
@@ -316,8 +358,10 @@ public:
     /// @param nsems Number of semaphores in the set.
     /// @param flags Permission bits combined with `kIpcCreat` / `kIpcExcl`.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for ownership and `DAC` checks.
     /// @return Semaphore set identifier, or negative errno.
-    int64_t semget(int32_t key, int32_t nsems, int32_t flags, int64_t nowSec) noexcept
+    int64_t semget(int32_t key, int32_t nsems, int32_t flags, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr) noexcept
     {
         if (nsems < 0 || static_cast<size_t>(nsems) > kMaxSysvSemCount)
             return victorios::abi::kErrInvalidArg;
@@ -328,6 +372,13 @@ public:
                         return victorios::abi::kErrExist;
                     if (nsems > static_cast<int32_t>(m_sems[i].nsems))
                         return victorios::abi::kErrInvalidArg;
+                    if (creds != nullptr) {
+                        const uint32_t need = ipcAccessMaskFromFlags(flags);
+                        if (need != 0U
+                            && !checkFileAccess(*creds, m_sems[i].mode, m_sems[i].uid,
+                                m_sems[i].gid, need))
+                            return victorios::abi::kErrPermission;
+                    }
                     return static_cast<int64_t>(i);
                 }
             }
@@ -342,6 +393,8 @@ public:
                 m_sems[i].active = true;
                 m_sems[i].key = key;
                 m_sems[i].mode = static_cast<uint32_t>(flags) & 0777U;
+                m_sems[i].uid = creds != nullptr ? creds->euid : 0U;
+                m_sems[i].gid = creds != nullptr ? creds->egid : 0U;
                 m_sems[i].nsems = static_cast<uint16_t>(nsems);
                 m_sems[i].ctime = nowSec;
                 return static_cast<int64_t>(i);
@@ -357,9 +410,11 @@ public:
     /// @param flags Optional `kIpcNowait` bits.
     /// @param callerPid Calling process identifier.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for `DAC` checks.
     /// @return Zero on success, or negative errno (`kErrAgain` when blocked).
     int64_t semop(int32_t semid, uint16_t semNum, int16_t op, int16_t flags,
-        int32_t callerPid, int64_t nowSec) noexcept
+        int32_t callerPid, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr) noexcept
     {
         if (semid < 0 || static_cast<size_t>(semid) >= kMaxSysvSemSets
             || !m_sems[static_cast<size_t>(semid)].active)
@@ -367,6 +422,11 @@ public:
         SysvSemSet& s = m_sems[static_cast<size_t>(semid)];
         if (semNum >= s.nsems)
             return victorios::abi::kErrInvalidArg;
+        if (creds != nullptr) {
+            const uint32_t need = op == 0 ? kAccessRead : kAccessWrite;
+            if (!checkFileAccess(*creds, s.mode, s.uid, s.gid, need))
+                return victorios::abi::kErrPermission;
+        }
         (void)flags;
         const int32_t cur = s.values[semNum];
         if (op == 0) {
@@ -398,32 +458,45 @@ public:
     /// @param ioSet Output metadata snapshot on `kIpcStat`.
     /// @param callerPid Calling process identifier.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for `DAC` and ownership checks.
     /// @return Command result (`>= 0`) on success, or negative errno.
     int64_t semctl(int32_t semid, int32_t semNum, int32_t cmd, int32_t inOutVal,
-        SysvSemSet& ioSet, int32_t callerPid, int64_t nowSec) noexcept
+        SysvSemSet& ioSet, int32_t callerPid, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr) noexcept
     {
         if (semid < 0 || static_cast<size_t>(semid) >= kMaxSysvSemSets
             || !m_sems[static_cast<size_t>(semid)].active)
             return victorios::abi::kErrInvalidArg;
         SysvSemSet& s = m_sems[static_cast<size_t>(semid)];
         if (cmd == kIpcRmid) {
+            if (creds != nullptr && !creds->isRoot() && creds->euid != s.uid)
+                return victorios::abi::kErrPerm;
             s = SysvSemSet { };
             return 0LL;
         }
         if (cmd == kIpcStat) {
+            if (creds != nullptr && !checkFileAccess(*creds, s.mode, s.uid, s.gid, kAccessRead))
+                return victorios::abi::kErrPermission;
             ioSet = s;
             return 0LL;
         }
         if (cmd == kIpcSet) {
+            if (creds != nullptr && !creds->isRoot() && creds->euid != s.uid)
+                return victorios::abi::kErrPerm;
             s.mode = static_cast<uint32_t>(inOutVal) & 0777U;
             s.ctime = nowSec;
             return 0LL;
         }
         if (semNum < 0 || semNum >= static_cast<int32_t>(s.nsems))
             return victorios::abi::kErrInvalidArg;
-        if (cmd == kSemGetVal)
+        if (cmd == kSemGetVal) {
+            if (creds != nullptr && !checkFileAccess(*creds, s.mode, s.uid, s.gid, kAccessRead))
+                return victorios::abi::kErrPermission;
             return static_cast<int64_t>(s.values[semNum]);
+        }
         if (cmd == kSemSetVal) {
+            if (creds != nullptr && !checkFileAccess(*creds, s.mode, s.uid, s.gid, kAccessWrite))
+                return victorios::abi::kErrPermission;
             if (inOutVal < 0)
                 return victorios::abi::kErrRange;
             s.values[semNum] = inOutVal;
@@ -431,12 +504,15 @@ public:
             s.ctime = nowSec;
             return 0LL;
         }
-        if (cmd == kSemGetPid)
-            return static_cast<int64_t>(s.lastPid[semNum]);
-        if (cmd == kSemGetNcnt)
-            return static_cast<int64_t>(s.ncnt[semNum]);
-        if (cmd == kSemGetZcnt)
+        if (cmd == kSemGetPid || cmd == kSemGetNcnt || cmd == kSemGetZcnt) {
+            if (creds != nullptr && !checkFileAccess(*creds, s.mode, s.uid, s.gid, kAccessRead))
+                return victorios::abi::kErrPermission;
+            if (cmd == kSemGetPid)
+                return static_cast<int64_t>(s.lastPid[semNum]);
+            if (cmd == kSemGetNcnt)
+                return static_cast<int64_t>(s.ncnt[semNum]);
             return static_cast<int64_t>(s.zcnt[semNum]);
+        }
         return victorios::abi::kErrInvalidArg;
     }
 
@@ -446,9 +522,10 @@ public:
     /// @param flags Permission bits combined with `kIpcCreat` / `kIpcExcl`.
     /// @param callerPid Creator process identifier.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for ownership and `DAC` checks.
     /// @return Shared memory identifier, or negative errno.
     int64_t shmget(int32_t key, uint64_t sizeBytes, int32_t flags, int32_t callerPid,
-        int64_t nowSec) noexcept
+        int64_t nowSec, const ProcessCredentials* creds = nullptr) noexcept
     {
         if (key != 0) {
             for (size_t i = 0U; i < kMaxSysvShmSegs; ++i) {
@@ -457,6 +534,13 @@ public:
                         return victorios::abi::kErrExist;
                     if (sizeBytes > m_shms[i].sizeBytes)
                         return victorios::abi::kErrInvalidArg;
+                    if (creds != nullptr) {
+                        const uint32_t need = ipcAccessMaskFromFlags(flags);
+                        if (need != 0U
+                            && !checkFileAccess(*creds, m_shms[i].mode, m_shms[i].uid,
+                                m_shms[i].gid, need))
+                            return victorios::abi::kErrPermission;
+                    }
                     return static_cast<int64_t>(i);
                 }
             }
@@ -471,6 +555,8 @@ public:
                 m_shms[i].active = true;
                 m_shms[i].key = key;
                 m_shms[i].mode = static_cast<uint32_t>(flags) & 0777U;
+                m_shms[i].uid = creds != nullptr ? creds->euid : 0U;
+                m_shms[i].gid = creds != nullptr ? creds->egid : 0U;
                 m_shms[i].sizeBytes = sizeBytes;
                 m_shms[i].cpid = callerPid;
                 m_shms[i].ctime = nowSec;
@@ -478,6 +564,20 @@ public:
             }
         }
         return victorios::abi::kErrNoSpc;
+    }
+
+    /// @brief Check whether `creds` has permission to remove shared memory segment `shmid`.
+    /// @param shmid Shared memory identifier.
+    /// @param creds Optional caller credentials (null skips the check).
+    /// @return True when segment is active and caller owns it or is root.
+    bool canRemoveShm(int32_t shmid, const ProcessCredentials* creds) const noexcept
+    {
+        if (shmid < 0 || static_cast<size_t>(shmid) >= kMaxSysvShmSegs)
+            return false;
+        const SysvShmSeg& seg = m_shms[static_cast<size_t>(shmid)];
+        if (!seg.active)
+            return false;
+        return creds == nullptr || creds->isRoot() || creds->euid == seg.uid;
     }
 
     /// @brief Access a shared memory segment by identifier for backing setup.
@@ -494,32 +594,46 @@ public:
     /// @brief Control, attach, or detach a System V shared memory segment (`shmctl`).
     /// @param shmid Shared memory identifier.
     /// @param cmd Control command (`kIpcStat`, `kIpcSet`, `kIpcRmid`, `kShmAttach`, `kShmDetach`).
-    /// @param modeArg Permission bits for `kIpcSet`.
+    /// @param modeArg Permission bits for `kIpcSet`, or `SHM_RDONLY` (`010000`) for `kShmAttach`.
     /// @param ioSeg Output metadata snapshot on `kIpcStat` and `kShmAttach`.
     /// @param callerPid Calling process identifier.
     /// @param nowSec Current monotonic epoch second.
+    /// @param creds Optional caller credentials for `DAC` and ownership checks.
     /// @return Zero on success, or negative errno.
     int64_t shmctl(int32_t shmid, int32_t cmd, uint32_t modeArg, SysvShmSeg& ioSeg,
-        int32_t callerPid, int64_t nowSec) noexcept
+        int32_t callerPid, int64_t nowSec,
+        const ProcessCredentials* creds = nullptr) noexcept
     {
         if (shmid < 0 || static_cast<size_t>(shmid) >= kMaxSysvShmSegs
             || !m_shms[static_cast<size_t>(shmid)].active)
             return victorios::abi::kErrInvalidArg;
         SysvShmSeg& seg = m_shms[static_cast<size_t>(shmid)];
         if (cmd == kIpcRmid) {
+            if (creds != nullptr && !creds->isRoot() && creds->euid != seg.uid)
+                return victorios::abi::kErrPerm;
             seg = SysvShmSeg { };
             return 0LL;
         }
         if (cmd == kIpcStat) {
+            if (creds != nullptr && !checkFileAccess(*creds, seg.mode, seg.uid, seg.gid, kAccessRead))
+                return victorios::abi::kErrPermission;
             ioSeg = seg;
             return 0LL;
         }
         if (cmd == kIpcSet) {
+            if (creds != nullptr && !creds->isRoot() && creds->euid != seg.uid)
+                return victorios::abi::kErrPerm;
             seg.mode = modeArg & 0777U;
             seg.ctime = nowSec;
             return 0LL;
         }
         if (cmd == kShmAttach) {
+            if (creds != nullptr) {
+                const bool rdOnly = (modeArg & 010000U) != 0U;
+                const uint32_t need = rdOnly ? kAccessRead : (kAccessRead | kAccessWrite);
+                if (!checkFileAccess(*creds, seg.mode, seg.uid, seg.gid, need))
+                    return victorios::abi::kErrPermission;
+            }
             ++seg.nattch;
             seg.lpid = callerPid;
             seg.atime = nowSec;
@@ -537,6 +651,18 @@ public:
     }
 
 private:
+    /// @brief Derive requested `DAC` access bits from System V permission flag bits.
+    /// @param flags Raw flag integer passed to `msgget`, `semget`, or `shmget`.
+    /// @return Combined `kAccessRead` / `kAccessWrite` mask.
+    static constexpr uint32_t ipcAccessMaskFromFlags(int32_t flags) noexcept
+    {
+        uint32_t mask = 0U;
+        if ((flags & 0444) != 0)
+            mask |= kAccessRead;
+        if ((flags & 0222) != 0)
+            mask |= kAccessWrite;
+        return mask;
+    }
     /// @brief Fixed array of System V message queues.
     SysvMsgQueue m_queues[kMaxSysvQueues] { };
     /// @brief Fixed array of System V semaphore sets.

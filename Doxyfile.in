@@ -7,6 +7,7 @@ INPUT                  = "@CMAKE_SOURCE_DIR@/include" \
                          "@CMAKE_SOURCE_DIR@/userspace" \
                          "@CMAKE_SOURCE_DIR@/libc/src"
 RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */tests/* */verification/*
 FILE_PATTERNS          = *.hpp *.cpp
 EXTRACT_ALL            = NO
 EXTRACT_PRIVATE        = YES
@@ -16,6 +17,7 @@ EXTRACT_ANON_NSPACES   = YES
 MACRO_EXPANSION        = YES
 EXPAND_ONLY_PREDEF     = YES
 PREDEFINED             = EFI_ABI= __x86_64__=1 VICTORIOS_NO_UNIQUE_ADDRESS= "__attribute__(x)="
+ALIASES                = "satisfies=\par Satisfies: "
 WARN_IF_UNDOCUMENTED   = YES
 WARN_IF_DOC_ERROR      = YES
 WARN_NO_PARAMDOC       = YES

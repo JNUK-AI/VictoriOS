@@ -15,6 +15,15 @@ inline constexpr size_t kMaxCwdLen = 128U;
 /// @brief Maximum null-terminated executable short name length in bytes.
 inline constexpr size_t kMaxCommLen = 32U;
 
+/// @brief Sentinel marking a `ProcessEntry` with no bound client `IPC` pool slot.
+inline constexpr uint32_t kUnboundClientSlot = 0xFFFFFFFFU;
+
+/// @brief Maximum concurrent POSIX message queue handles tracked per process.
+inline constexpr size_t kProcessMaxMqs = 16U;
+
+/// @brief Maximum concurrent named POSIX semaphore handles tracked per process.
+inline constexpr size_t kProcessMaxSems = 16U;
+
 /// @brief Maximum concurrent POSIX process records tracked by ProcessTable.
 inline constexpr size_t kMaxProcesses = 128U;
 
@@ -100,6 +109,26 @@ struct ProcessEntry {
     uint64_t kernelTid { 0ULL };
     /// @brief Client communication pool slot index `[0..31]` owned by this process.
     uint32_t clientSlot { 0U };
+    /// @brief One-time token authenticating a forked child's first `RegisterTid` bind.
+    uint64_t forkBindToken { 0ULL };
+    /// @brief Per-process open reference count for each named POSIX message queue slot.
+    uint32_t mqOpenRefs[kProcessMaxMqs] { };
+    /// @brief Per-process observed generation identifier for each message queue slot.
+    uint64_t mqOpenGen[kProcessMaxMqs] { };
+    /// @brief Per-process granted access mask (`kAccessRead` / `kAccessWrite`) per message queue slot.
+    uint8_t mqAccessMask[kProcessMaxMqs] { };
+    /// @brief Per-process open reference count for each named POSIX semaphore slot.
+    uint32_t semOpenRefs[kProcessMaxSems] { };
+    /// @brief Per-process observed generation identifier for each semaphore slot.
+    uint64_t semOpenGen[kProcessMaxSems] { };
+    /// @brief True when a verified `setuid` elevation awaits kernel confirmation.
+    bool pendingSetUidValid { false };
+    /// @brief Target effective and saved `UID` awaiting kernel confirmation.
+    uint32_t pendingSetUid { 0U };
+    /// @brief True when a verified `setgid` elevation awaits kernel confirmation.
+    bool pendingSetGidValid { false };
+    /// @brief Target effective and saved `GID` awaiting kernel confirmation.
+    uint32_t pendingSetGid { 0U };
     /// @brief Nice scheduling priority in `[-20, 19]`.
     int32_t niceValue { 0 };
     /// @brief POSIX scheduler policy (`SCHED_OTHER = 0`).
@@ -157,6 +186,9 @@ struct ProcessEntry {
     }
 };
 
+/// @brief Maximum allocatable POSIX process identifier fitting inside 24-bit `/proc` handles.
+inline constexpr int32_t kMaxProcessPid = 0xFFFFFE;
+
 /// @brief Fixed-capacity POSIX process hierarchy, wait, and signal table.
 class ProcessTable {
 public:
@@ -198,6 +230,8 @@ public:
     /// @return Pointer to active Running ProcessEntry, or nullptr when unbound.
     ProcessEntry* findByClientSlot(uint32_t slot) noexcept
     {
+        if (slot == kUnboundClientSlot)
+            return nullptr;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             if (m_procs[i].state == ProcessState::Running && m_procs[i].clientSlot == slot)
                 return &m_procs[i];
@@ -291,9 +325,12 @@ public:
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             if (m_procs[i].state == ProcessState::Unused
                 || m_procs[i].state == ProcessState::Reaped) {
+                const int32_t allocatedPid = allocateNextPid();
+                if (allocatedPid <= 0)
+                    return -1;
                 ProcessEntry& child = m_procs[i];
                 child = ProcessEntry { };
-                child.pid = m_nextPid++;
+                child.pid = allocatedPid;
                 child.ppid = parentPid;
                 child.state = ProcessState::Running;
                 child.niceValue = parent->niceValue;
@@ -310,6 +347,19 @@ public:
                 for (size_t c = 0U; c < kMaxCwdLen; ++c)
                     child.rootDir[c] = parent->rootDir[c];
                 child.creds = parent->creds;
+                child.clientSlot = kUnboundClientSlot;
+                child.forkBindToken = 0ULL;
+                for (size_t m = 0U; m < kProcessMaxMqs; ++m) {
+                    child.mqOpenRefs[m] = parent->mqOpenRefs[m];
+                    child.mqOpenGen[m] = parent->mqOpenGen[m];
+                    child.mqAccessMask[m] = parent->mqAccessMask[m];
+                }
+                for (size_t s = 0U; s < kProcessMaxSems; ++s) {
+                    child.semOpenRefs[s] = parent->semOpenRefs[s];
+                    child.semOpenGen[s] = parent->semOpenGen[s];
+                }
+                child.pendingSetUidValid = false;
+                child.pendingSetGidValid = false;
                 child.pgid = parent->pgid;
                 child.sid = parent->sid;
                 child.cttyPtyId = parent->cttyPtyId;
@@ -598,9 +648,33 @@ public:
     }
 
 private:
+    /// @brief Allocate the next unused process identifier inside `[2, kMaxProcessPid]`.
+    /// @return Unused positive PID, or `-1` when no PID is free within bounded probes.
+    int32_t allocateNextPid() noexcept
+    {
+        for (size_t attempt = 0U; attempt <= kMaxProcesses; ++attempt) {
+            if (m_nextPid < 2 || m_nextPid > kMaxProcessPid)
+                m_nextPid = 2;
+            const int32_t candidate = m_nextPid;
+            m_nextPid = (m_nextPid >= kMaxProcessPid) ? 2 : (m_nextPid + 1);
+            bool inUse = false;
+            for (size_t j = 0U; j < kMaxProcesses; ++j) {
+                if (m_procs[j].state != ProcessState::Unused
+                    && m_procs[j].state != ProcessState::Reaped
+                    && m_procs[j].pid == candidate) {
+                    inUse = true;
+                    break;
+                }
+            }
+            if (!inUse)
+                return candidate;
+        }
+        return -1;
+    }
+
     /// @brief Fixed array of POSIX process slots.
     ProcessEntry m_procs[kMaxProcesses] { };
-    /// @brief Next monotonic process identifier assigned on forkProcess().
+    /// @brief Next monotonic process identifier cursor wrapping within `[2, kMaxProcessPid]`.
     int32_t m_nextPid { 1 };
 };
 

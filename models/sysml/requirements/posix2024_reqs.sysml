@@ -29,7 +29,7 @@ package VictoriosPosix2024Requirements {
             clause = "Sec. 7.15 / 7.17 / 7.23 / 7.26 / 7.28";
             normType = "shall";
         }
-        doc /* Provide <stdatomic.h>, <stdalign.h>, <stdnoreturn.h>, <threads.h>, and <uchar.h>. */
+        doc /* Provide ISO C17 headers and seed libc.so stack-protector canaries before dynamic constructor execution. */
     }
 
     requirement def <'POSIX-2024-C17-002'> IsoC17Functions {
@@ -39,7 +39,7 @@ package VictoriosPosix2024Requirements {
             clause = "Sec. 7.22.3.1 / 7.22.4.7 / 7.27.2.5";
             normType = "shall";
         }
-        doc /* Implement aligned_alloc, quick_exit, at_quick_exit, and timespec_get. */
+        doc /* Implement aligned_alloc, quick_exit, at_quick_exit, and timespec_get with double-free guards on over-aligned and direct-mapped heap allocations. */
     }
 
     requirement def <'POSIX-2024-STR-001'> BoundedStringAndMemoryApis {
@@ -49,7 +49,7 @@ package VictoriosPosix2024Requirements {
             clause = "Sec. 3";
             normType = "shall";
         }
-        doc /* Implement strlcpy, strlcat, wcslcpy, wcslcat, memmem, qsort_r, reallocarray, asprintf, vasprintf, and explicit_bzero. */
+        doc /* Implement strlcpy, strlcat, wcslcpy, wcslcat, memmem, qsort_r, reallocarray, asprintf, vasprintf, explicit_bzero, checked scanf %m allocations, and locked stdio streams. */
     }
 
     requirement def <'POSIX-2024-FD-001'> CloseOnForkFlags {
@@ -89,7 +89,7 @@ package VictoriosPosix2024Requirements {
             clause = "pthread_cond_clockwait / sem_clockwait / mq_clockreceive";
             normType = "shall";
         }
-        doc /* Implement pthread_cond_clockwait, pthread_mutex_clocklock, rwlock clocklocks, sem_clockwait, and mq_clock*. */
+        doc /* Implement pthread_cond_clockwait, pthread_mutex_clocklock, rwlock clocklocks, sem_clockwait, mq_clock*, pthread stack guard pages, and exit-synchronized detached stack reclamation. */
     }
 
     requirement def <'POSIX-2024-SEC-001'> GetentropyCsprng {
@@ -99,7 +99,7 @@ package VictoriosPosix2024Requirements {
             clause = "getentropy";
             normType = "shall";
         }
-        doc /* Implement getentropy backed by a kernel CSPRNG syscall returning up to 256 random bytes. */
+        doc /* Implement getentropy backed by a 256-bit ChaCha20 CSPRNG seeded from EFI_RNG_PROTOCOL, RDSEED/RDRAND, and interrupt jitter returning up to 256 bytes. */
     }
 
     requirement def <'POSIX-2024-SIG-001'> SignalPollPtyAndLoaderApis {
@@ -119,6 +119,6 @@ package VictoriosPosix2024Requirements {
             clause = "Sec. 2.2.4 / set / read";
             normType = "shall";
         }
-        doc /* Support Issue 8 shell features ($'...' quoting, set -o pipefail, read -d) in sovereign /bin/sh. */
+        doc /* Support Issue 8 shell features ($'...' quoting, set -o pipefail, read -d), bounded regex depth, and non-aliasing wordexp flags. */
     }
 }

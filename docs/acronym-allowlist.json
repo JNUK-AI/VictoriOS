@@ -101,5 +101,20 @@
     "ISR",
     "FPU",
     "SSE"
+  ],
+  "core_standards_and_runtime": [
+    "AVX",
+    "AVX2",
+    "C99",
+    "CPUID",
+    "EOF",
+    "EXEC",
+    "IEC",
+    "OOM",
+    "RAII",
+    "RFC",
+    "SIMD",
+    "SSE2",
+    "XGETBV"
   ]
 }

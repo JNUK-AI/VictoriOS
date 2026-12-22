@@ -159,7 +159,7 @@ constexpr int64_t applyCredChange(ProcessCredentials& creds, CredChange change, 
     uint32_t b) noexcept
 {
     const bool privUid = creds.euid == kRootUid;
-    const bool privGid = privUid || creds.egid == kRootUid;
+    const bool privGid = privUid;
     switch (change) {
     case CredChange::SetUid:
         if (privUid) {
@@ -204,13 +204,13 @@ constexpr int64_t applyCredChange(ProcessCredentials& creds, CredChange change, 
             || b == creds.suid;
         if (!realOk || !effOk)
             return victorios::abi::kErrPerm;
-        if (a != kNoId) {
+        const uint32_t oldUid = creds.uid;
+        if (a != kNoId)
             creds.uid = a;
-            if (!privUid)
-                creds.suid = a;
-        }
         if (b != kNoId)
             creds.euid = b;
+        if (a != kNoId || (b != kNoId && b != oldUid))
+            creds.suid = creds.euid;
         return 0LL;
     }
     case CredChange::SetRegid: {
@@ -220,18 +220,212 @@ constexpr int64_t applyCredChange(ProcessCredentials& creds, CredChange change, 
             || b == creds.sgid;
         if (!realOk || !effOk)
             return victorios::abi::kErrPerm;
-        if (a != kNoId) {
+        const uint32_t oldGid = creds.gid;
+        if (a != kNoId)
             creds.gid = a;
-            if (!privGid)
-                creds.sgid = a;
-        }
         if (b != kNoId)
             creds.egid = b;
+        if (a != kNoId || (b != kNoId && b != oldGid))
+            creds.sgid = creds.egid;
         return 0LL;
     }
     default:
         return victorios::abi::kErrInvalidArg;
     }
 }
+
+/// @brief Byte length of a `SHA-256` message digest.
+inline constexpr size_t kSha256DigestBytes = 32U;
+
+/// @brief Fixed 256-bit `SHA-256` digest value.
+struct Sha256Digest {
+    /// @brief Raw digest bytes in big-endian order.
+    uint8_t bytes[kSha256DigestBytes] { };
+
+    /// @brief Compare two digests in constant time.
+    /// @param other Digest to compare against this value.
+    /// @return True when all 32 bytes match.
+    constexpr bool equals(const Sha256Digest& other) const noexcept
+    {
+        uint8_t diff = 0U;
+        for (size_t i = 0U; i < kSha256DigestBytes; ++i)
+            diff |= static_cast<uint8_t>(bytes[i] ^ other.bytes[i]);
+        return diff == 0U;
+    }
+};
+
+/// @brief Freestanding streaming `SHA-256` hasher (`FIPS 180-4`).
+class Sha256 {
+public:
+    /// @brief Construct an initialized `SHA-256` state.
+    constexpr Sha256() noexcept { init(); }
+
+    /// @brief Reset the hash state to standard initial vectors.
+    constexpr void init() noexcept
+    {
+        m_state[0] = 0x6A09E667U;
+        m_state[1] = 0xBB67AE85U;
+        m_state[2] = 0x3C6EF372U;
+        m_state[3] = 0xA54FF53AU;
+        m_state[4] = 0x510E527FU;
+        m_state[5] = 0x9B05688CU;
+        m_state[6] = 0x1F83D9ABU;
+        m_state[7] = 0x5BE0CD19U;
+        m_bitCount = 0ULL;
+        m_bufLen = 0U;
+    }
+
+    /// @brief Feed message bytes into the running hash state.
+    /// @param data Input byte pointer; accepts null when `len == 0`.
+    /// @param len Number of input bytes to absorb.
+    void update(const uint8_t* data, size_t len) noexcept
+    {
+        if (data == nullptr || len == 0U)
+            return;
+        m_bitCount += static_cast<uint64_t>(len) * 8ULL;
+        size_t pos = 0U;
+        if (m_bufLen > 0U) {
+            const size_t space = 64U - m_bufLen;
+            const size_t take = len < space ? len : space;
+            for (size_t i = 0U; i < take; ++i)
+                m_buf[m_bufLen + i] = data[i];
+            m_bufLen += take;
+            pos += take;
+            if (m_bufLen == 64U) {
+                compress(m_buf);
+                m_bufLen = 0U;
+            }
+        }
+        while (pos + 64U <= len) {
+            compress(data + pos);
+            pos += 64U;
+        }
+        while (pos < len)
+            m_buf[m_bufLen++] = data[pos++];
+    }
+
+    /// @brief Pad the message and write the final 32-byte digest.
+    /// @param out Output digest structure populated with the result.
+    void finalize(Sha256Digest& out) noexcept
+    {
+        m_buf[m_bufLen++] = 0x80U;
+        if (m_bufLen > 56U) {
+            while (m_bufLen < 64U)
+                m_buf[m_bufLen++] = 0U;
+            compress(m_buf);
+            m_bufLen = 0U;
+        }
+        while (m_bufLen < 56U)
+            m_buf[m_bufLen++] = 0U;
+        for (size_t i = 0U; i < 8U; ++i)
+            m_buf[56U + i] = static_cast<uint8_t>((m_bitCount >> (56U - i * 8U)) & 0xFFULL);
+        compress(m_buf);
+        for (size_t i = 0U; i < 8U; ++i) {
+            out.bytes[i * 4U] = static_cast<uint8_t>((m_state[i] >> 24U) & 0xFFU);
+            out.bytes[i * 4U + 1U] = static_cast<uint8_t>((m_state[i] >> 16U) & 0xFFU);
+            out.bytes[i * 4U + 2U] = static_cast<uint8_t>((m_state[i] >> 8U) & 0xFFU);
+            out.bytes[i * 4U + 3U] = static_cast<uint8_t>(m_state[i] & 0xFFU);
+        }
+        init();
+    }
+
+    /// @brief Hash a single contiguous buffer in one call.
+    /// @param data Input byte pointer; accepts null when `len == 0`.
+    /// @param len Byte length of `data`.
+    /// @param out Output digest structure.
+    static void compute(const uint8_t* data, size_t len, Sha256Digest& out) noexcept
+    {
+        Sha256 hasher;
+        hasher.update(data, len);
+        hasher.finalize(out);
+    }
+
+private:
+    /// @brief Rotate a 32-bit word right by `bits` positions.
+    /// @param x Input word.
+    /// @param bits Shift count in `[1, 31]`.
+    /// @return Rotated 32-bit word.
+    static constexpr uint32_t rotr(uint32_t x, uint32_t bits) noexcept
+    {
+        return (x >> bits) | (x << (32U - bits));
+    }
+
+    /// @brief Execute one 64-round `SHA-256` block compression.
+    /// @param block Pointer to 64 input bytes.
+    void compress(const uint8_t* block) noexcept
+    {
+        static constexpr uint32_t kRound[64] {
+            0x428A2F98U, 0x71374491U, 0xB5C0FBCFU, 0xE9B5DBA5U,
+            0x3956C25BU, 0x59F111F1U, 0x923F82A4U, 0xAB1C5ED5U,
+            0xD807AA98U, 0x12835B01U, 0x243185BEU, 0x550C7DC3U,
+            0x72BE5D74U, 0x80DEB1FEU, 0x9BDC06A7U, 0xC19BF174U,
+            0xE49B69C1U, 0xEFBE4786U, 0x0FC19DC6U, 0x240CA1CCU,
+            0x2DE92C6FU, 0x4A7484AAU, 0x5CB0A9DCU, 0x76F988DAU,
+            0x983E5152U, 0xA831C66DU, 0xB00327C8U, 0xBF597FC7U,
+            0xC6E00BF3U, 0xD5A79147U, 0x06CA6351U, 0x14292967U,
+            0x27B70A85U, 0x2E1B2138U, 0x4D2C6DFCU, 0x53380D13U,
+            0x650A7354U, 0x766A0ABBU, 0x81C2C92EU, 0x92722C85U,
+            0xA2BFE8A1U, 0xA81A664BU, 0xC24B8B70U, 0xC76C51A3U,
+            0xD192E819U, 0xD6990624U, 0xF40E3585U, 0x106AA070U,
+            0x19A4C116U, 0x1E376C08U, 0x2748774CU, 0x34B0BCB5U,
+            0x391C0CB3U, 0x4ED8AA4AU, 0x5B9CCA4FU, 0x682E6FF3U,
+            0x748F82EEU, 0x78A5636FU, 0x84C87814U, 0x8CC70208U,
+            0x90BEFFFAU, 0xA4506CEBU, 0xBEF9A3F7U, 0xC67178F2U
+        };
+        uint32_t w[64] { };
+        for (size_t i = 0U; i < 16U; ++i) {
+            w[i] = (static_cast<uint32_t>(block[i * 4U]) << 24U)
+                | (static_cast<uint32_t>(block[i * 4U + 1U]) << 16U)
+                | (static_cast<uint32_t>(block[i * 4U + 2U]) << 8U)
+                | static_cast<uint32_t>(block[i * 4U + 3U]);
+        }
+        for (size_t i = 16U; i < 64U; ++i) {
+            const uint32_t s0 = rotr(w[i - 15U], 7U) ^ rotr(w[i - 15U], 18U) ^ (w[i - 15U] >> 3U);
+            const uint32_t s1 = rotr(w[i - 2U], 17U) ^ rotr(w[i - 2U], 19U) ^ (w[i - 2U] >> 10U);
+            w[i] = w[i - 16U] + s0 + w[i - 7U] + s1;
+        }
+        uint32_t a = m_state[0];
+        uint32_t b = m_state[1];
+        uint32_t c = m_state[2];
+        uint32_t d = m_state[3];
+        uint32_t e = m_state[4];
+        uint32_t f = m_state[5];
+        uint32_t g = m_state[6];
+        uint32_t h = m_state[7];
+        for (size_t i = 0U; i < 64U; ++i) {
+            const uint32_t s1 = rotr(e, 6U) ^ rotr(e, 11U) ^ rotr(e, 25U);
+            const uint32_t ch = (e & f) ^ ((~e) & g);
+            const uint32_t t1 = h + s1 + ch + kRound[i] + w[i];
+            const uint32_t s0 = rotr(a, 2U) ^ rotr(a, 13U) ^ rotr(a, 22U);
+            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            const uint32_t t2 = s0 + maj;
+            h = g;
+            g = f;
+            f = e;
+            e = d + t1;
+            d = c;
+            c = b;
+            b = a;
+            a = t1 + t2;
+        }
+        m_state[0] += a;
+        m_state[1] += b;
+        m_state[2] += c;
+        m_state[3] += d;
+        m_state[4] += e;
+        m_state[5] += f;
+        m_state[6] += g;
+        m_state[7] += h;
+    }
+
+    /// @brief Eight 32-bit chaining state words.
+    uint32_t m_state[8] { };
+    /// @brief Total input length absorbed in bits.
+    uint64_t m_bitCount { 0ULL };
+    /// @brief Pending partial 64-byte input block.
+    uint8_t m_buf[64] { };
+    /// @brief Valid byte count inside `m_buf`.
+    size_t m_bufLen { 0U };
+};
 
 } // namespace victorios::sys

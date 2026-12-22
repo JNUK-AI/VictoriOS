@@ -1,4 +1,5 @@
 #include "victorios/mm/UserSpace.hpp"
+#include "victorios/mm/SharedRegion.hpp"
 
 #include <array>
 #include <cstring>
@@ -841,6 +842,228 @@ TEST(UserSpaceTest, MapSharedPhysArrayUnmapReleasesRefCount)
     EXPECT_TRUE(space.destroyUserSpace(userPml4));
     EXPECT_TRUE(backend.freeFrame(shmPhys));
     EXPECT_EQ(backend.frameRefCount(shmPhys), 0U);
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, SharedRegionTableManagesLifecycleAndMonotonicIds)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t f0 = backend.allocateZeroedFrame();
+    const uint64_t f1 = backend.allocateZeroedFrame();
+    ASSERT_NE(f0, 0ULL);
+    ASSERT_NE(f1, 0ULL);
+
+    SharedRegionTable<2U, 2U> table;
+    uint64_t id0 = 0ULL;
+    uint64_t id1 = 0ULL;
+    uint64_t id2 = 0ULL;
+    const uint64_t badUnaligned[] = { f0 + 1U };
+    const uint64_t badZero[] = { 0ULL };
+    const uint64_t tooMany[] = { f0, f1, f0 };
+    EXPECT_FALSE(table.createFromPages(nullptr, 1U, id0));
+    EXPECT_FALSE(table.createFromPages(badUnaligned, 1U, id0));
+    EXPECT_FALSE(table.createFromPages(badZero, 1U, id0));
+    EXPECT_FALSE(table.createFromPages(tooMany, 3U, id0));
+    EXPECT_EQ(table.find(0ULL), nullptr);
+    EXPECT_FALSE(table.destroy(0ULL, backend));
+
+    const uint64_t pages0[] = { f0 };
+    const uint64_t pages1[] = { f1 };
+    ASSERT_TRUE(backend.retainFrame(f0));
+    ASSERT_TRUE(table.createFromPages(pages0, 1U, id0));
+    ASSERT_TRUE(backend.retainFrame(f1));
+    ASSERT_TRUE(table.createFromPages(pages1, 1U, id1));
+    EXPECT_EQ(table.activeCount(), 2U);
+    EXPECT_FALSE(table.createFromPages(pages0, 1U, id2));
+    EXPECT_NE(table.find(id0), nullptr);
+    EXPECT_EQ(table.find(id0)->pages[0], f0);
+
+    // Destroy releases retained ref and invalidates old ID (no ABA reuse).
+    ASSERT_TRUE(table.destroy(id0, backend));
+    EXPECT_EQ(table.activeCount(), 1U);
+    EXPECT_EQ(table.find(id0), nullptr);
+    EXPECT_FALSE(table.destroy(id0, backend));
+    EXPECT_EQ(backend.frameRefCount(f0), 1U);
+
+    ASSERT_TRUE(backend.retainFrame(f0));
+    ASSERT_TRUE(table.createFromPages(pages0, 1U, id2));
+    EXPECT_NE(id2, id0);
+    EXPECT_NE(id2, id1);
+
+    table.reset(backend);
+    EXPECT_EQ(table.activeCount(), 0U);
+    EXPECT_TRUE(backend.freeFrame(f0));
+    EXPECT_TRUE(backend.freeFrame(f1));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, UnmapShootsDownBeforeFreeAndHandlesPartialAndProtNone)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    // Map 3 pages, leave page 1 unmapped (hole), mark page 2 PROT_NONE.
+    ASSERT_TRUE(space.mapAnonymousRegion(userPml4, kUserMmapBase, kPageSize4K, true, false));
+    ASSERT_TRUE(space.mapAnonymousRegion(
+        userPml4, kUserMmapBase + 2U * kPageSize4K, kPageSize4K, true, false));
+    ASSERT_TRUE(space.protectRegion(
+        userPml4, kUserMmapBase + 2U * kPageSize4K, kPageSize4K, 0U));
+
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t p0 = 0ULL;
+    uint64_t p2 = 0ULL;
+    uint64_t flags = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, p0, flags));
+    ASSERT_TRUE(mapper.peekLeaf4K(userPml4, kUserMmapBase + 2U * kPageSize4K, p2, flags));
+
+    size_t shootdowns = 0U;
+    bool allLiveDuringShootdown = true;
+    const bool ok = space.unmapAnonymousRegion(
+        userPml4, kUserMmapBase, 3U * kPageSize4K, [&](uint64_t virt) noexcept {
+            ++shootdowns;
+            const uint64_t phys = virt == kUserMmapBase ? p0 : p2;
+            if (backend.frameRefCount(phys) == 0U)
+                allLiveDuringShootdown = false;
+        });
+    EXPECT_TRUE(ok);
+    EXPECT_EQ(shootdowns, 2U);
+    EXPECT_TRUE(allLiveDuringShootdown);
+    EXPECT_EQ(backend.frameRefCount(p0), 0U);
+    EXPECT_EQ(backend.frameRefCount(p2), 0U);
+
+    // Unmapping an empty range returns false.
+    EXPECT_FALSE(space.unmapAnonymousRegion(userPml4, kUserMmapBase, 3U * kPageSize4K));
+
+    // MAP_FIXED overwrite in mapAnonymousRegion shoots down and frees displaced frame.
+    ASSERT_TRUE(space.mapAnonymousRegion(userPml4, kUserMmapBase, kPageSize4K, true, false));
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, p0, flags));
+    size_t overwriteShootdowns = 0U;
+    ASSERT_TRUE(space.mapAnonymousRegion(
+        userPml4, kUserMmapBase, kPageSize4K, true, false, [&](uint64_t virt) noexcept {
+            EXPECT_EQ(virt, kUserMmapBase);
+            EXPECT_EQ(backend.frameRefCount(p0), 1U);
+            ++overwriteShootdowns;
+        }));
+    EXPECT_EQ(overwriteShootdowns, 1U);
+    EXPECT_EQ(backend.frameRefCount(p0), 0U);
+
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, ProtectRegionEnforcesWxAndAtomicityAndSharedBounds)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+
+    ASSERT_TRUE(space.mapAnonymousRegion(userPml4, kUserMmapBase, kPageSize4K, true, false));
+    // W^X and unknown prot bits must fail.
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 6U));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 7U));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 8U));
+
+    // Partial range with missing second page must fail without modifying first page.
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, 2U * kPageSize4K, 1U));
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t phys = 0ULL;
+    uint64_t flags = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_NE(flags & kFlagWritable, 0ULL);
+
+    // Valid protectRegion fires shootdown callback.
+    size_t shootdowns = 0U;
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 1U,
+        [&](uint64_t virt) noexcept {
+            EXPECT_EQ(virt, kUserMmapBase);
+            ++shootdowns;
+        }));
+    EXPECT_EQ(shootdowns, 1U);
+
+    // mapSharedPhysArray rejects W^X, handles empty arrayLen, and frees displaced frame.
+    const uint64_t shm = backend.allocateZeroedFrame();
+    const uint64_t arr[] = { shm };
+    EXPECT_FALSE(space.mapSharedPhysArray(userPml4, kUserMmapBase, arr, 1U, 1U, true, true,
+        [](uint64_t) noexcept { }));
+    EXPECT_FALSE(space.mapSharedPhysArray(userPml4, kUserMmapBase, nullptr, 1U, 1U, false, false,
+        [](uint64_t) noexcept { }));
+    EXPECT_TRUE(space.mapSharedPhysArray(userPml4, kUserMmapBase, nullptr, 0U, 2U, false, false,
+        [](uint64_t) noexcept { }));
+
+    uint64_t oldPhys = 0ULL;
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, oldPhys, flags));
+    size_t sharedShootdowns = 0U;
+    ASSERT_TRUE(space.mapSharedPhysArray(userPml4, kUserMmapBase, arr, 1U, 1U, true, false,
+        [&](uint64_t virt) noexcept {
+            EXPECT_EQ(virt, kUserMmapBase);
+            EXPECT_EQ(backend.frameRefCount(oldPhys), 1U);
+            ++sharedShootdowns;
+        }));
+    EXPECT_EQ(sharedShootdowns, 1U);
+    EXPECT_EQ(backend.frameRefCount(oldPhys), 0U);
+
+    // Read-only shared capability (maxWritable = false) cannot upgrade to PROT_WRITE via protectRegion,
+    // even across PROT_NONE transitions or CoW fork; writable capability (maxWritable = true) can.
+    EXPECT_FALSE(space.mapSharedPhysArray(userPml4, kUserMmapBase, arr, 1U, 1U, true, false, [](uint64_t) noexcept { }, false));
+    ASSERT_TRUE(space.mapSharedPhysArray(userPml4, kUserMmapBase, arr, 1U, 1U, false, false, [](uint64_t) noexcept { }, false));
+    bool permDenied = false;
+    EXPECT_FALSE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_TRUE(permDenied);
+    ASSERT_TRUE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 0U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(permDenied);
+    EXPECT_FALSE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_TRUE(permDenied);
+    ASSERT_TRUE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 1U, [](uint64_t) noexcept { }, &permDenied));
+
+    const uint64_t childPml4 = space.cloneUserSpaceCow(userPml4, kernelPml4, 0ULL);
+    ASSERT_NE(childPml4, 0ULL);
+    bool childDenied = false;
+    EXPECT_FALSE(space.protectRegion(
+        childPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &childDenied));
+    EXPECT_TRUE(childDenied);
+    EXPECT_TRUE(space.destroyUserSpace(childPml4));
+
+    // Mapping initially PROT_READ with maxWritable = true (O_RDWR capability) allows PROT_WRITE upgrade.
+    ASSERT_TRUE(space.mapSharedPhysArray(userPml4, kUserMmapBase, arr, 1U, 1U, false, false, [](uint64_t) noexcept { }, true));
+    ASSERT_TRUE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(permDenied);
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_NE(flags & kFlagWritable, 0ULL);
+
+    // Sealing PT_GNU_RELRO via kVmProtSealRelro blocks PROT_WRITE and PROT_EXEC across fork.
+    ASSERT_TRUE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 1U | 8U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(permDenied);
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
+    EXPECT_NE(flags & kFlagRelroSealed, 0ULL);
+    EXPECT_EQ(flags & kFlagWritable, 0ULL);
+    EXPECT_FALSE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_TRUE(permDenied);
+    EXPECT_FALSE(space.protectRegion(
+        userPml4, kUserMmapBase, kPageSize4K, 4U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_TRUE(permDenied);
+    const uint64_t relroChild = space.cloneUserSpaceCow(userPml4, kernelPml4, 0ULL);
+    ASSERT_NE(relroChild, 0ULL);
+    EXPECT_FALSE(space.protectRegion(
+        relroChild, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &childDenied));
+    EXPECT_TRUE(childDenied);
+    EXPECT_TRUE(space.destroyUserSpace(relroChild));
+
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    EXPECT_TRUE(backend.freeFrame(shm));
     EXPECT_TRUE(backend.freeFrame(kernelPml4));
     EXPECT_EQ(backend.liveFrames, 0U);
 }

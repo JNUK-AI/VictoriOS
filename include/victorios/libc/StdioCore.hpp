@@ -86,9 +86,11 @@ struct FileStream {
     /// @brief Intrusive linked list pointer for process-wide stream tracking.
     FileStream* next { nullptr };
     /// @brief Recursive lock depth for `flockfile` (zero means unlocked).
-    int lockDepth { 0 };
-    /// @brief Process ID of the current lock owner, or zero when unlocked.
-    int lockOwner { 0 };
+    uint32_t lockDepth { 0U };
+    /// @brief Thread ID (`TID`) of the current lock owner, or zero when unlocked.
+    uint32_t lockOwner { 0U };
+    /// @brief Count of threads waiting on `lockOwner` via futex.
+    uint32_t lockWaiters { 0U };
     /// @brief Memory backing for `fmemopen` / `open_memstream`, or null for fd streams.
     uint8_t* mem { nullptr };
     /// @brief Allocated capacity of `mem` in bytes.
@@ -457,6 +459,12 @@ public:
                 break;
             }
             if (len + 2U >= *capPtr) {
+                constexpr size_t kMaxCap = ~static_cast<size_t>(0U);
+                if (*capPtr > kMaxCap / 2U) {
+                    stream->error = true;
+                    outErrno = 75;
+                    return -1LL;
+                }
                 const size_t nextCap = (*capPtr) * 2U;
                 auto* grown = static_cast<char*>(reallocFn(*linePtr, nextCap));
                 if (grown == nullptr) {
@@ -489,10 +497,15 @@ public:
         if (stream->mem != nullptr) {
             memSync(stream);
             int64_t target = offset;
-            if (whence == 1)
-                target += stream->memPos;
-            else if (whence == 2)
-                target += static_cast<int64_t>(stream->memLen);
+            if (whence == 1 && __builtin_add_overflow(offset, stream->memPos, &target)) {
+                outErrno = 75;
+                return -1;
+            }
+            if (whence == 2
+                && __builtin_add_overflow(offset, static_cast<int64_t>(stream->memLen), &target)) {
+                outErrno = 75;
+                return -1;
+            }
             if (target < 0LL || (!stream->memGrow && target > static_cast<int64_t>(stream->memCap))) {
                 outErrno = 22;
                 return -1;
@@ -647,17 +660,37 @@ private:
     /// @return Number of bytes written (`0` on error).
     size_t memWrite(FileStream* stream, const uint8_t* src, size_t count, int& outErrno) noexcept
     {
-        const int64_t pos = stream->append ? static_cast<int64_t>(stream->memLen) : stream->memPos;
-        const int64_t end = pos + static_cast<int64_t>(count);
-        if (end > static_cast<int64_t>(stream->memCap)) {
+        if (count == 0U)
+            return 0U;
+        const int64_t signedPos = stream->append ? static_cast<int64_t>(stream->memLen) : stream->memPos;
+        if (signedPos < 0LL) {
+            stream->error = true;
+            outErrno = 22;
+            return 0U;
+        }
+        const size_t pos = static_cast<size_t>(signedPos);
+        constexpr size_t kMaxMemStream = 0x7FFFFFFFFFFFFFFFULL;
+        if (count > kMaxMemStream - pos - 1U) {
+            stream->error = true;
+            outErrno = 75;
+            return 0U;
+        }
+        const size_t end = pos + count;
+        if (end > stream->memCap) {
             if (!stream->memGrow || stream->mem == nullptr || memRealloc_ == nullptr) {
                 stream->error = true;
                 outErrno = 27;
                 return 0U;
             }
             size_t newCap = stream->memCap == 0U ? 128U : stream->memCap;
-            while (newCap < static_cast<size_t>(end) + 1U)
+            const size_t needed = end + 1U;
+            while (newCap < needed) {
+                if (newCap > kMaxMemStream / 2U) {
+                    newCap = needed;
+                    break;
+                }
                 newCap *= 2U;
+            }
             auto* grown = static_cast<uint8_t*>(memRealloc_(stream->mem, newCap));
             if (grown == nullptr) {
                 stream->error = true;
@@ -668,10 +701,10 @@ private:
             stream->memCap = newCap;
         }
         for (size_t i = 0U; i < count; ++i)
-            stream->mem[pos + static_cast<int64_t>(i)] = src[i];
-        stream->memPos = end;
-        if (end > static_cast<int64_t>(stream->memLen))
-            stream->memLen = static_cast<size_t>(end);
+            stream->mem[pos + i] = src[i];
+        stream->memPos = static_cast<int64_t>(end);
+        if (end > stream->memLen)
+            stream->memLen = end;
         if (!stream->memGrow && stream->mem != nullptr && stream->memLen < stream->memCap)
             stream->mem[stream->memLen] = 0U;
         memSync(stream);

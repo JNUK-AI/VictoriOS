@@ -105,7 +105,7 @@ extern "C" pid_t fork(void)
     victorios::libc::detail::runAtForkPrepare();
     (void)fflush(nullptr);
     int64_t pidRc = 0LL;
-    uint64_t childSlot = 0ULL;
+    uint64_t bindToken = 0ULL;
     {
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage rep { };
@@ -116,12 +116,14 @@ extern "C" pid_t fork(void)
             errno = victorios::libc::toErrno(pidRc);
             return -1;
         }
-        childSlot = rep.regs[1];
+        bindToken = rep.regs[1];
     }
 
     auto& transport = victorios::libc::detail::syscallTransport();
+    uint32_t childSlot = 0U;
     const int64_t kernRc = transport.syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::ForkProcess), childSlot, 0ULL, 0ULL);
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::ForkProcess),
+        reinterpret_cast<uint64_t>(&childSlot), 0ULL, 0ULL);
     if (kernRc < 0LL) {
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage kRep { };
@@ -135,13 +137,16 @@ extern "C" pid_t fork(void)
     if (kernRc == 0LL) {
         victorios::libc::detail::resetIpcLock();
         victorios::libc::detail::resetHeapLock();
+        victorios::libc::detail::resetMapRegistryLock();
+        victorios::libc::detail::resetStdioLocks();
         extern void __victorios_timers_reset_fork(void) noexcept;
         __victorios_timers_reset_fork();
         {
             victorios::libc::detail::IpcLockGuard lock;
             victorios::ipc::IpcMessage tRep { };
             (void)victorios::libc::detail::ipcClient().posixCall(
-                victorios::ipc::PosixOp::RegisterTid, getSelfTid(), 0ULL, 0ULL, tRep);
+                victorios::ipc::PosixOp::RegisterTid, getSelfTid(),
+                static_cast<uint64_t>(pidRc), bindToken, tRep);
         }
         victorios::libc::detail::runAtForkChild();
         return 0;
@@ -151,7 +156,8 @@ extern "C" pid_t fork(void)
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage tRep { };
         (void)victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::RegisterTid, static_cast<uint64_t>(kernRc), static_cast<uint64_t>(pidRc), 0ULL, tRep);
+            victorios::ipc::PosixOp::RegisterTid, static_cast<uint64_t>(kernRc),
+            static_cast<uint64_t>(pidRc), bindToken, tRep);
     }
     victorios::libc::detail::runAtForkParent();
     return static_cast<pid_t>(pidRc);
@@ -281,8 +287,12 @@ extern "C" int execve(const char* pathname, char* const argv[], char* const envp
             victorios::libc::detail::IpcLockGuard lock;
             const size_t pathLen = victorios::libc::detail::ipcClient().copyPath(pathname);
             victorios::ipc::IpcMessage nRep { };
-            (void)victorios::libc::detail::ipcClient().posixCall(
+            const int64_t nRc = victorios::libc::detail::ipcClient().posixCall(
                 victorios::ipc::PosixOp::ExecNotify, static_cast<uint64_t>(pathLen), selfTid, 0ULL, nRep);
+            if (nRc < 0LL) {
+                errno = victorios::libc::toErrno(nRc);
+                return -1;
+            }
         }
         notified = true;
         const int64_t fastRc = transport.syscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
@@ -371,8 +381,13 @@ extern "C" int execve(const char* pathname, char* const argv[], char* const envp
         victorios::libc::detail::IpcLockGuard lock;
         const size_t pathLen = victorios::libc::detail::ipcClient().copyPath(pathname);
         victorios::ipc::IpcMessage nRep { };
-        (void)victorios::libc::detail::ipcClient().posixCall(
+        const int64_t nRc = victorios::libc::detail::ipcClient().posixCall(
             victorios::ipc::PosixOp::ExecNotify, static_cast<uint64_t>(pathLen), selfTid, 0ULL, nRep);
+        if (nRc < 0LL) {
+            (void)munmap(elfBuf, total);
+            errno = victorios::libc::toErrno(nRc);
+            return -1;
+        }
     }
 
     const int64_t execRc = transport.syscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
@@ -805,10 +820,14 @@ extern "C" int getgroups(int size, gid_t list[])
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
-    const int count = static_cast<int>(rep.regs[0]);
+    constexpr size_t kMaxIpcGroups = victorios::ipc::kIpcDataMax / sizeof(gid_t) < victorios::sys::kMaxGroups
+        ? (victorios::ipc::kIpcDataMax / sizeof(gid_t))
+        : victorios::sys::kMaxGroups;
+    const size_t rawCount = rep.regs[0] > kMaxIpcGroups ? kMaxIpcGroups : static_cast<size_t>(rep.regs[0]);
+    const int count = static_cast<int>(rawCount);
     if (size == 0)
         return count;
-    if (size < count) {
+    if (size < 0 || size < count) {
         errno = EINVAL;
         return -1;
     }
@@ -974,13 +993,13 @@ extern "C" int setrlimit(int resource, const struct rlimit* rlim)
     if (resource == RLIMIT_AS) {
         (void)victorios::libc::detail::syscallTransport().syscall3(
             static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitAs),
-            static_cast<uint64_t>(rlim->rlim_cur), 0ULL, 0ULL);
+            static_cast<uint64_t>(rlim->rlim_cur), static_cast<uint64_t>(rlim->rlim_max), 0ULL);
     }
     // The kernel enforces RLIMIT_MEMLOCK for MCL_FUTURE mappings; keep it in sync.
     if (resource == RLIMIT_MEMLOCK) {
         (void)victorios::libc::detail::syscallTransport().syscall3(
             static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitMemlock),
-            static_cast<uint64_t>(rlim->rlim_cur), 0ULL, 0ULL);
+            static_cast<uint64_t>(rlim->rlim_cur), static_cast<uint64_t>(rlim->rlim_max), 0ULL);
     }
     return 0;
 }
@@ -1118,7 +1137,7 @@ extern "C" int gethostname(char* name, size_t len)
     }
     const size_t hostLen = static_cast<size_t>(rep.regs[0]);
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-    if (hostLen >= len) {
+    if (hostLen >= len || hostLen >= victorios::ipc::kIpcPathMax) {
         errno = ENAMETOOLONG;
         return -1;
     }

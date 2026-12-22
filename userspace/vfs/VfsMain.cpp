@@ -223,90 +223,6 @@ static bool matchExt2Mount(victorios::types::StringView fullPath,
     return false;
 }
 
-/// @brief Extract the parent path of a normalized ext2-relative path (`/a/b` to `/a`).
-/// @param rel Normalized ext2-relative path starting with '/'.
-/// @param out Destination buffer receiving the parent path.
-/// @param cap Byte capacity of out.
-/// @param outLen Output parent path length excluding null terminator.
-/// @return True when a parent component was extracted.
-static bool ext2ParentOf(victorios::types::StringView rel, char* out, size_t cap, size_t& outLen) noexcept
-{
-    if (rel.size() <= 1U || out == nullptr || cap < 2U)
-        return false;
-    size_t lastSlash = rel.size() - 1U;
-    while (lastSlash > 0U && rel[lastSlash] != '/')
-        --lastSlash;
-    const size_t parentLen = (lastSlash == 0U) ? 1U : lastSlash;
-    if (parentLen + 1U > cap)
-        return false;
-    for (size_t i = 0U; i < parentLen; ++i)
-        out[i] = rel[i];
-    out[parentLen] = '\0';
-    outLen = parentLen;
-    return true;
-}
-
-/// @brief `DAC`-check an ext2 target path for an access mask using caller credentials.
-/// @param extRel Normalized ext2-relative path.
-/// @param follow True to follow a trailing symbolic link.
-/// @param creds Caller credentials.
-/// @param mask Access mask of `kAccessRead`, `kAccessWrite`, `kAccessExec`.
-/// @param outStat Optional output receiving the target metadata.
-/// @return Zero when permitted, kErrNoEnt when missing, or kErrPermission when denied.
-static int64_t ext2CheckTarget(victorios::types::StringView extRel, bool follow,
-    const victorios::sys::ProcessCredentials& creds, uint32_t mask,
-    victorios::fs::VfsStat* outStat) noexcept
-{
-    victorios::fs::VfsStat st { };
-    const int64_t rc = follow ? g_ext2.stat(extRel, st) : g_ext2.lstat(extRel, st);
-    if (rc != 0LL)
-        return rc;
-    if (!victorios::sys::checkFileAccess(creds, st.mode, st.uid, st.gid, mask))
-        return victorios::abi::kErrPermission;
-    if (outStat != nullptr)
-        *outStat = st;
-    return 0LL;
-}
-
-/// @brief `DAC`-check write and search permission on the parent directory of an ext2 path.
-/// @param extRel Normalized ext2-relative path of the created or removed node.
-/// @param creds Caller credentials.
-/// @param child Optional metadata of the child node for sticky-bit checks.
-/// @return Zero when permitted, or negative errno.
-static int64_t ext2CheckParentWrite(victorios::types::StringView extRel,
-    const victorios::sys::ProcessCredentials& creds, const victorios::fs::VfsStat* child) noexcept
-{
-    char parentBuf[victorios::fs::kMaxVfsPathLen] { };
-    size_t parentLen = 0U;
-    if (!ext2ParentOf(extRel, parentBuf, sizeof(parentBuf), parentLen))
-        return victorios::abi::kErrNoEnt;
-    victorios::fs::VfsStat pst { };
-    const int64_t rc = g_ext2.stat(victorios::types::StringView(parentBuf, parentLen), pst);
-    if (rc != 0LL)
-        return rc;
-    if (pst.kind != victorios::fs::NodeKind::Directory)
-        return victorios::abi::kErrNotDir;
-    if (!victorios::sys::checkFileAccess(creds, pst.mode, pst.uid, pst.gid,
-            victorios::sys::kAccessWrite | victorios::sys::kAccessExec))
-        return victorios::abi::kErrPermission;
-    if (child != nullptr
-        && !victorios::sys::canRemoveInDir(creds, pst.mode, pst.uid, child->uid))
-        return victorios::abi::kErrPermission;
-    return 0LL;
-}
-
-/// @brief `DAC`-check owner-or-root privilege on an ext2 inode metadata record.
-/// @param st Metadata of the target inode.
-/// @param creds Caller credentials.
-/// @return Zero when permitted, or kErrPerm when denied.
-static int64_t ext2CheckOwner(const victorios::fs::VfsStat& st,
-    const victorios::sys::ProcessCredentials& creds) noexcept
-{
-    if (creds.isRoot() || creds.euid == st.uid)
-        return 0LL;
-    return victorios::abi::kErrPerm;
-}
-
 /// @brief Look up an active `Ext2OpenHandle` for `nodeIdx`.
 /// @param nodeIdx Handle identifier expected to be `>= kExt2HandleBase`.
 /// @return Pointer to active handle, or `nullptr` when invalid.
@@ -471,12 +387,14 @@ static bool fetchAndMountRamdisk(const victorios::ipc::SharedIpcBuffer* drvBuf) 
 }
 
 /// @brief Ring-3 entry point for the Virtual File System server (vfs.elf).
-extern "C" [[noreturn]] void vfsServerEntry()
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry()
 {
     using namespace victorios::abi;
     using namespace victorios::fs;
     using namespace victorios::ipc;
     using namespace victorios::user;
+
+    initServerStackGuard();
 
     if (sysMapFrame(3U, kPosixVfsBufAddr, true) != 0LL
         || sysMapFrame(4U, kVfsDrvBufAddr, true) != 0LL) {
@@ -519,39 +437,21 @@ extern "C" [[noreturn]] void vfsServerEntry()
             if (g_ext2Mounted && matchExt2Mount(path, extRel)) {
                 uint32_t extInode = 0U;
                 const uint32_t mode = req.regs[2] != 0ULL ? static_cast<uint32_t>(req.regs[2]) : 0644U;
-                const uint32_t acc = static_cast<uint32_t>(req.regs[1]) & 3U;
-                const bool wantsWrite = acc != 0U || (req.regs[1] & 0x200ULL) != 0ULL;
-                uint32_t mask = 0U;
-                if (acc != 1U)
-                    mask |= victorios::sys::kAccessRead;
-                if (wantsWrite)
-                    mask |= victorios::sys::kAccessWrite;
-                const int64_t dacRc = ext2CheckTarget(extRel, true, callerCreds, mask, nullptr);
-                if (dacRc == kErrNoEnt && (req.regs[1] & 0x40ULL) != 0ULL) {
-                    const int64_t parentRc = ext2CheckParentWrite(extRel, callerCreds, nullptr);
-                    if (parentRc != 0LL) {
-                        rep.regs[0] = static_cast<uint64_t>(parentRc);
-                        rep.regs[1] = static_cast<uint64_t>(-1LL);
-                        break;
-                    }
-                } else if (dacRc != 0LL && dacRc != kErrNoEnt) {
-                    rep.regs[0] = static_cast<uint64_t>(dacRc);
-                    rep.regs[1] = static_cast<uint64_t>(-1LL);
-                    break;
-                } else if (dacRc == kErrNoEnt) {
-                    rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
-                    rep.regs[1] = static_cast<uint64_t>(-1LL);
-                    break;
-                }
                 const int64_t orc = g_ext2.openPath(
-                    extRel, static_cast<uint32_t>(req.regs[1]), mode, extInode);
+                    extRel, static_cast<uint32_t>(req.regs[1]), mode, extInode, callerCreds);
                 if (orc < 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(orc);
                     rep.regs[1] = static_cast<uint64_t>(-1LL);
                     break;
                 }
+                if (!g_ext2.retainInode(extInode)) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrMFile);
+                    rep.regs[1] = static_cast<uint64_t>(-1LL);
+                    break;
+                }
                 const int32_t handle = allocExt2Handle(extInode, path);
                 if (handle < 0) {
+                    g_ext2.releaseInode(extInode);
                     rep.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(handle));
                     rep.regs[1] = static_cast<uint64_t>(-1LL);
                     break;
@@ -624,8 +524,8 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 ? static_cast<size_t>(req.regs[2])
                 : kIpcPayloadMax;
             if (Ext2OpenHandle* h = getExt2Handle(nodeIdx)) {
-                rep.regs[0] = static_cast<uint64_t>(g_ext2.writeInode(
-                    h->inode, req.regs[1], victorios::types::Span<const uint8_t>(posixBuf->data, len)));
+                rep.regs[0] = static_cast<uint64_t>(g_ext2.writeInode(h->inode, req.regs[1],
+                    victorios::types::Span<const uint8_t>(posixBuf->data, len), callerCreds));
                 break;
             }
             if (g_vfs.isConsoleNode(nodeIdx)) {
@@ -671,11 +571,11 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 };
                 ensureDyn(nodeIdx, req.regs[1] + len);
                 int64_t rc = g_vfs.write(nodeIdx, req.regs[1],
-                    victorios::types::Span<const uint8_t>(posixBuf->data, len));
+                    victorios::types::Span<const uint8_t>(posixBuf->data, len), callerCreds);
                 if (rc == kErrNoMem) {
                     ensureDyn(nodeIdx, req.regs[1] + len);
                     rc = g_vfs.write(nodeIdx, req.regs[1],
-                        victorios::types::Span<const uint8_t>(posixBuf->data, len));
+                        victorios::types::Span<const uint8_t>(posixBuf->data, len), callerCreds);
                 }
                 if (rc > 0LL) {
                     const int64_t now = vfsNowSec();
@@ -691,9 +591,11 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 if (h->refCount > 1U) {
                     --h->refCount;
                 } else {
+                    const uint32_t ino = h->inode;
                     h->used = false;
                     h->inode = 0U;
                     h->refCount = 0U;
+                    g_ext2.releaseInode(ino);
                 }
                 rep.regs[0] = 0ULL;
                 break;
@@ -718,8 +620,8 @@ extern "C" [[noreturn]] void vfsServerEntry()
             VfsStat st { };
             victorios::types::StringView extRel;
             const int64_t rc = (g_ext2Mounted && matchExt2Mount(path, extRel))
-                ? g_ext2.stat(extRel, st)
-                : g_vfs.stat(path, st);
+                ? g_ext2.stat(extRel, st, callerCreds)
+                : g_vfs.stat(path, st, callerCreds);
             if (rc == 0LL)
                 writeStatExtMeta(*posixBuf, st);
             rep.regs[0] = static_cast<uint64_t>(rc);
@@ -734,8 +636,8 @@ extern "C" [[noreturn]] void vfsServerEntry()
             VfsStat st { };
             victorios::types::StringView extRel;
             const int64_t rc = (g_ext2Mounted && matchExt2Mount(path, extRel))
-                ? g_ext2.lstat(extRel, st)
-                : g_vfs.lstat(path, st);
+                ? g_ext2.lstat(extRel, st, callerCreds)
+                : g_vfs.lstat(path, st, callerCreds);
             if (rc == 0LL)
                 writeStatExtMeta(*posixBuf, st);
             rep.regs[0] = static_cast<uint64_t>(rc);
@@ -800,9 +702,7 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 if (extRel.size() == 1U) {
                     rep.regs[0] = static_cast<uint64_t>(kErrExist);
                 } else {
-                    const int64_t dacRc = ext2CheckParentWrite(extRel, callerCreds, nullptr);
-                    rep.regs[0] = static_cast<uint64_t>(
-                        dacRc != 0LL ? dacRc : g_ext2.mkdir(extRel));
+                    rep.regs[0] = static_cast<uint64_t>(g_ext2.mkdir(extRel, callerCreds));
                 }
             } else {
                 rep.regs[0] = static_cast<uint64_t>(g_vfs.mkdir(path, callerCreds));
@@ -845,13 +745,7 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 if (extRel.size() == 1U) {
                     rep.regs[0] = static_cast<uint64_t>(kErrBusy);
                 } else {
-                    VfsStat child { };
-                    const int64_t statRc = g_ext2.lstat(extRel, child);
-                    const int64_t dacRc = statRc != 0LL
-                        ? statRc
-                        : ext2CheckParentWrite(extRel, callerCreds, &child);
-                    rep.regs[0] = static_cast<uint64_t>(
-                        dacRc != 0LL ? dacRc : g_ext2.unlink(extRel));
+                    rep.regs[0] = static_cast<uint64_t>(g_ext2.unlink(extRel, callerCreds));
                 }
             } else {
                 rep.regs[0] = static_cast<uint64_t>(g_vfs.unlink(path, callerCreds));
@@ -869,9 +763,7 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 if (extRel.size() == 1U) {
                     rep.regs[0] = static_cast<uint64_t>(kErrExist);
                 } else {
-                    const int64_t dacRc = ext2CheckParentWrite(extRel, callerCreds, nullptr);
-                    rep.regs[0] = static_cast<uint64_t>(
-                        dacRc != 0LL ? dacRc : g_ext2.symlink(target, extRel));
+                    rep.regs[0] = static_cast<uint64_t>(g_ext2.symlink(target, extRel, callerCreds));
                 }
             } else {
                 rep.regs[0] = static_cast<uint64_t>(g_vfs.symlink(target, linkPath, callerCreds));
@@ -886,11 +778,11 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 : kIpcPayloadMax;
             victorios::types::StringView extRel;
             if (g_ext2Mounted && matchExt2Mount(path, extRel)) {
-                rep.regs[0] = static_cast<uint64_t>(
-                    g_ext2.readlink(extRel, reinterpret_cast<char*>(posixBuf->data), cap));
+                rep.regs[0] = static_cast<uint64_t>(g_ext2.readlink(
+                    extRel, reinterpret_cast<char*>(posixBuf->data), cap, callerCreds));
             } else {
                 rep.regs[0] = static_cast<uint64_t>(
-                    g_vfs.readlink(path, reinterpret_cast<char*>(posixBuf->data), cap));
+                    g_vfs.readlink(path, reinterpret_cast<char*>(posixBuf->data), cap, callerCreds));
             }
             break;
         }
@@ -906,18 +798,7 @@ extern "C" [[noreturn]] void vfsServerEntry()
             if (oldExt != newExt) {
                 rep.regs[0] = static_cast<uint64_t>(kErrXDev);
             } else if (oldExt) {
-                VfsStat oldChild { };
-                VfsStat newChild { };
-                const int64_t oldStatRc = g_ext2.lstat(extOld, oldChild);
-                const bool newExists = g_ext2.lstat(extNew, newChild) == 0LL;
-                int64_t dacRc = oldStatRc != 0LL ? oldStatRc
-                                                 : ext2CheckParentWrite(extOld, callerCreds, &oldChild);
-                if (dacRc == 0LL) {
-                    dacRc = ext2CheckParentWrite(
-                        extNew, callerCreds, newExists ? &newChild : nullptr);
-                }
-                rep.regs[0] = static_cast<uint64_t>(
-                    dacRc != 0LL ? dacRc : g_ext2.rename(extOld, extNew));
+                rep.regs[0] = static_cast<uint64_t>(g_ext2.rename(extOld, extNew, callerCreds));
             } else {
                 rep.regs[0] = static_cast<uint64_t>(g_vfs.rename(oldPath, newPath, callerCreds));
                 reclaimClosedDynBuffers();
@@ -932,13 +813,7 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 if (extRel.size() == 1U) {
                     rep.regs[0] = static_cast<uint64_t>(kErrBusy);
                 } else {
-                    VfsStat child { };
-                    const int64_t statRc = g_ext2.lstat(extRel, child);
-                    const int64_t dacRc = statRc != 0LL
-                        ? statRc
-                        : ext2CheckParentWrite(extRel, callerCreds, &child);
-                    rep.regs[0] = static_cast<uint64_t>(
-                        dacRc != 0LL ? dacRc : g_ext2.rmdir(extRel));
+                    rep.regs[0] = static_cast<uint64_t>(g_ext2.rmdir(extRel, callerCreds));
                 }
             } else {
                 rep.regs[0] = static_cast<uint64_t>(g_vfs.rmdir(path, callerCreds));
@@ -950,12 +825,8 @@ extern "C" [[noreturn]] void vfsServerEntry()
                 static_cast<size_t>(req.regs[0]));
             victorios::types::StringView extRel;
             if (g_ext2Mounted && matchExt2Mount(path, extRel)) {
-                VfsStat st { };
-                const int64_t statRc = g_ext2.stat(extRel, st);
-                const int64_t dacRc = statRc != 0LL ? statRc : ext2CheckOwner(st, callerCreds);
-                rep.regs[0] = static_cast<uint64_t>(dacRc != 0LL
-                        ? dacRc
-                        : g_ext2.chmod(extRel, static_cast<uint32_t>(req.regs[1])));
+                rep.regs[0] = static_cast<uint64_t>(
+                    g_ext2.chmod(extRel, static_cast<uint32_t>(req.regs[1]), callerCreds));
             } else {
                 rep.regs[0] = static_cast<uint64_t>(
                     g_vfs.chmod(path, static_cast<uint32_t>(req.regs[1]), callerCreds));
@@ -965,12 +836,8 @@ extern "C" [[noreturn]] void vfsServerEntry()
         case VfsOp::Fchmod: {
             const int32_t nodeIdx = static_cast<int32_t>(req.regs[0]);
             if (Ext2OpenHandle* h = getExt2Handle(nodeIdx)) {
-                VfsStat st { };
-                const int64_t statRc = g_ext2.statInode(h->inode, st);
-                const int64_t dacRc = statRc != 0LL ? statRc : ext2CheckOwner(st, callerCreds);
-                rep.regs[0] = static_cast<uint64_t>(dacRc != 0LL
-                        ? dacRc
-                        : g_ext2.chmodInode(h->inode, static_cast<uint32_t>(req.regs[1])));
+                rep.regs[0] = static_cast<uint64_t>(
+                    g_ext2.chmodInode(h->inode, static_cast<uint32_t>(req.regs[1]), callerCreds));
                 break;
             }
             rep.regs[0] = static_cast<uint64_t>(
@@ -990,7 +857,7 @@ extern "C" [[noreturn]] void vfsServerEntry()
                               : kErrPermission);
                 rep.regs[0] = static_cast<uint64_t>(dacRc != 0LL
                         ? dacRc
-                        : g_ext2.truncateInode(h->inode, req.regs[1]));
+                        : g_ext2.truncateInode(h->inode, req.regs[1], callerCreds));
                 break;
             }
             int64_t rc = g_vfs.truncateNode(nodeIdx, req.regs[1], callerCreds);
@@ -1026,9 +893,7 @@ extern "C" [[noreturn]] void vfsServerEntry()
             if (oldExt != newExt)
                 rep.regs[0] = static_cast<uint64_t>(kErrXDev);
             else if (oldExt) {
-                const int64_t dacRc = ext2CheckParentWrite(extNew, callerCreds, nullptr);
-                rep.regs[0] = static_cast<uint64_t>(
-                    dacRc != 0LL ? dacRc : g_ext2.link(extOld, extNew));
+                rep.regs[0] = static_cast<uint64_t>(g_ext2.link(extOld, extNew, callerCreds));
             } else {
                 rep.regs[0] = static_cast<uint64_t>(g_vfs.link(oldPath, newPath, callerCreds));
             }
@@ -1144,6 +1009,10 @@ extern "C" [[noreturn]] void vfsServerEntry()
             break;
         }
         case VfsOp::RtcWrite: {
+            if (!callerCreds.isRoot()) {
+                rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                break;
+            }
             copyBytes(drvBuf->data, posixBuf->data, sizeof(victorios::hal::RtcDateTime));
             IpcMessage dReq { };
             IpcMessage dRep { };
@@ -1163,19 +1032,8 @@ extern "C" [[noreturn]] void vfsServerEntry()
             const bool followFinal = (req.regs[3] != 0ULL);
             victorios::types::StringView extRel;
             if (g_ext2Mounted && matchExt2Mount(path, extRel)) {
-                VfsStat st { };
-                const int64_t statRc = followFinal ? g_ext2.stat(extRel, st) : g_ext2.lstat(extRel, st);
-                int64_t dacRc = statRc;
-                if (dacRc == 0LL) {
-                    if (uid != victorios::sys::kNoId && !callerCreds.isRoot())
-                        dacRc = kErrPerm;
-                    else if (gid != victorios::sys::kNoId && !callerCreds.isRoot()
-                        && (callerCreds.euid != st.uid || !callerCreds.inGroup(gid)))
-                        dacRc = kErrPerm;
-                }
-                rep.regs[0] = static_cast<uint64_t>(dacRc != 0LL
-                        ? dacRc
-                        : g_ext2.chown(extRel, uid, gid, followFinal));
+                rep.regs[0] = static_cast<uint64_t>(
+                    g_ext2.chown(extRel, uid, gid, followFinal, callerCreds));
             } else {
                 rep.regs[0] = static_cast<uint64_t>(
                     g_vfs.chown(path, uid, gid, followFinal, callerCreds));
@@ -1187,19 +1045,8 @@ extern "C" [[noreturn]] void vfsServerEntry()
             const uint32_t uid = static_cast<uint32_t>(req.regs[1]);
             const uint32_t gid = static_cast<uint32_t>(req.regs[2]);
             if (Ext2OpenHandle* h = getExt2Handle(nodeIdx)) {
-                VfsStat st { };
-                const int64_t statRc = g_ext2.statInode(h->inode, st);
-                int64_t dacRc = statRc;
-                if (dacRc == 0LL) {
-                    if (uid != victorios::sys::kNoId && !callerCreds.isRoot())
-                        dacRc = kErrPerm;
-                    else if (gid != victorios::sys::kNoId && !callerCreds.isRoot()
-                        && (callerCreds.euid != st.uid || !callerCreds.inGroup(gid)))
-                        dacRc = kErrPerm;
-                }
-                rep.regs[0] = static_cast<uint64_t>(dacRc != 0LL
-                        ? dacRc
-                        : g_ext2.chownInode(h->inode, uid, gid));
+                rep.regs[0] = static_cast<uint64_t>(
+                    g_ext2.chownInode(h->inode, uid, gid, callerCreds));
                 break;
             }
             rep.regs[0] = static_cast<uint64_t>(g_vfs.fchown(nodeIdx, uid, gid, callerCreds));
@@ -1216,19 +1063,9 @@ extern "C" [[noreturn]] void vfsServerEntry()
             copyBytes(reinterpret_cast<uint8_t*>(&payload), posixBuf->data, sizeof(payload));
             victorios::types::StringView extRel;
             if (g_ext2Mounted && matchExt2Mount(path, extRel)) {
-                VfsStat st { };
-                const int64_t statRc = followFinal ? g_ext2.stat(extRel, st) : g_ext2.lstat(extRel, st);
-                const int64_t dacRc = statRc != 0LL
-                    ? statRc
-                    : (callerCreds.isRoot() || callerCreds.euid == st.uid
-                                  || victorios::sys::checkFileAccess(callerCreds, st.mode, st.uid, st.gid,
-                                      victorios::sys::kAccessWrite)
-                              ? 0LL
-                              : kErrPermission);
-                rep.regs[0] = static_cast<uint64_t>(dacRc != 0LL
-                        ? dacRc
-                        : g_ext2.utimens(extRel, payload.atimeSec, updateAtime, payload.mtimeSec,
-                              updateMtime, payload.ctimeSec, followFinal));
+                rep.regs[0] = static_cast<uint64_t>(
+                    g_ext2.utimens(extRel, payload.atimeSec, updateAtime, payload.mtimeSec,
+                        updateMtime, payload.ctimeSec, followFinal, callerCreds));
             } else {
                 rep.regs[0] = static_cast<uint64_t>(g_vfs.utimens(path, payload.atimeSec,
                     updateAtime, payload.mtimeSec, updateMtime, payload.ctimeSec, followFinal,
@@ -1244,23 +1081,25 @@ extern "C" [[noreturn]] void vfsServerEntry()
             UtimensPayload payload { };
             copyBytes(reinterpret_cast<uint8_t*>(&payload), posixBuf->data, sizeof(payload));
             if (Ext2OpenHandle* h = getExt2Handle(nodeIdx)) {
-                VfsStat st { };
-                const int64_t statRc = g_ext2.statInode(h->inode, st);
-                const int64_t dacRc = statRc != 0LL
-                    ? statRc
-                    : (callerCreds.isRoot() || callerCreds.euid == st.uid
-                                  || victorios::sys::checkFileAccess(callerCreds, st.mode, st.uid, st.gid,
-                                      victorios::sys::kAccessWrite)
-                              ? 0LL
-                              : kErrPermission);
-                rep.regs[0] = static_cast<uint64_t>(dacRc != 0LL
-                        ? dacRc
-                        : g_ext2.utimensInode(h->inode, payload.atimeSec, updateAtime,
-                              payload.mtimeSec, updateMtime, payload.ctimeSec));
+                rep.regs[0] = static_cast<uint64_t>(
+                    g_ext2.utimensInode(h->inode, payload.atimeSec, updateAtime, payload.mtimeSec,
+                        updateMtime, payload.ctimeSec, callerCreds));
                 break;
             }
             rep.regs[0] = static_cast<uint64_t>(g_vfs.futimens(nodeIdx, payload.atimeSec,
                 updateAtime, payload.mtimeSec, updateMtime, payload.ctimeSec, callerCreds));
+            break;
+        }
+        case VfsOp::SetChroot: {
+            const victorios::types::StringView rootPath = readPathFromBuffer(*posixBuf,
+                static_cast<size_t>(req.regs[0]));
+            g_vfs.setChrootDir(rootPath);
+            victorios::types::StringView extChroot;
+            if (matchExt2Mount(rootPath, extChroot))
+                g_ext2.setChrootDir(extChroot);
+            else
+                g_ext2.setChrootDir("/");
+            rep.regs[0] = 0ULL;
             break;
         }
         case VfsOp::Shutdown: {

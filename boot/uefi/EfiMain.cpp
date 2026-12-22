@@ -78,10 +78,16 @@ inline constexpr uint64_t kMemoryMapSlackBytes = 4096ULL;
 inline constexpr uint32_t kMaxExitRetries = 8U;
 
 /// @brief Preallocated physical frame count for early 4-level page tables.
-inline constexpr uint64_t kPageTablePoolFrames = 64ULL;
+inline constexpr uint64_t kPageTablePoolFrames = 256ULL;
 
-/// @brief Identity and Higher-Half Direct Map (HHDM) span mapped by the loader (4 GiB).
+/// @brief Identity and Higher-Half Direct Map (HHDM) minimum span mapped by the loader (4 GiB).
 inline constexpr uint64_t kInitialMapBytes = 0x100000000ULL;
+
+/// @brief Maximum physical span mapped by early 2 MiB `HHDM` and identity tables (64 GiB).
+inline constexpr uint64_t kMaxHhdmMapBytes = 64ULL * 1024ULL * 1024ULL * 1024ULL;
+
+/// @brief Maximum 32-bit physical address keeping `CR3` reachable by `ApTrampoline.S`.
+inline constexpr uint64_t kMaxLowPhysicalAddress = 0xFFFFFFFFULL;
 
 /// @brief Maximum count of loadable ELF segments tracked across ExitBootServices.
 inline constexpr size_t kMaxLoadSegments = 16U;
@@ -334,9 +340,14 @@ inline EfiStatus loadEspFile(EfiHandle imageHandle,
         return status;
 
     const uint64_t pages = (fileSize + victorios::elf::kPageSize - 1ULL) / victorios::elf::kPageSize;
-    EfiPhysicalAddress bufferPhys = 0ULL;
+    EfiPhysicalAddress bufferPhys = kMaxLowPhysicalAddress;
     status = bootServices->allocatePages(
-        EfiAllocateType::AllocateAnyPages, EfiMemoryType::LoaderData, pages, &bufferPhys);
+        EfiAllocateType::AllocateMaxAddress, EfiMemoryType::LoaderData, pages, &bufferPhys);
+    if (isError(status) || bufferPhys == 0ULL) {
+        bufferPhys = 0ULL;
+        status = bootServices->allocatePages(
+            EfiAllocateType::AllocateAnyPages, EfiMemoryType::LoaderData, pages, &bufferPhys);
+    }
     if (isError(status) || bufferPhys == 0ULL)
         return status;
 
@@ -355,15 +366,45 @@ inline EfiStatus loadEspFile(EfiHandle imageHandle,
     return kEfiSuccess;
 }
 
+/// @brief Compute highest physical byte address to identity/HHDM map, rounded to 2 MiB.
+/// @param mapBuffer Raw byte buffer from `GetMemoryMap`.
+/// @param mapSize Valid byte size of `mapBuffer`.
+/// @param descriptorSize Byte stride between `EfiMemoryDescriptor` entries.
+/// @return Mapped byte span clamped to `[kInitialMapBytes, kMaxHhdmMapBytes]`.
+inline uint64_t computeHighestMappedPhysical(const uint8_t* mapBuffer, uint64_t mapSize,
+    uint64_t descriptorSize) noexcept
+{
+    uint64_t highest = kInitialMapBytes;
+    if (mapBuffer == nullptr || descriptorSize < sizeof(EfiMemoryDescriptor))
+        return highest;
+    for (uint64_t offset = 0ULL; offset + sizeof(EfiMemoryDescriptor) <= mapSize;
+        offset += descriptorSize) {
+        const auto* desc = reinterpret_cast<const EfiMemoryDescriptor*>(mapBuffer + offset);
+        const uint64_t length = desc->numberOfPages * victorios::elf::kPageSize;
+        if (length == 0ULL || desc->physicalStart > UINT64_MAX - length)
+            continue;
+        const uint64_t end = desc->physicalStart + length;
+        if (end > highest)
+            highest = end;
+    }
+    if (highest > kMaxHhdmMapBytes)
+        return kMaxHhdmMapBytes;
+    const uint64_t aligned = (highest + victorios::mm::kPageSize2M - 1ULL)
+        & ~(victorios::mm::kPageSize2M - 1ULL);
+    return aligned <= kMaxHhdmMapBytes ? aligned : kMaxHhdmMapBytes;
+}
+
 /// @brief Build 4-level page tables with identity map, HHDM, and W^X higher-half kernel pages.
 /// @param poolBase Physical address of the preallocated page-table frame pool.
 /// @param kernelPhysBase Physical base address of the loaded kernel image.
 /// @param virtualStart Virtual base address of the loaded kernel image.
 /// @param segments Array of loadable kernel segment descriptors.
 /// @param segmentCount Count of valid entries in segments.
+/// @param hhdmMapBytes Physical byte span mapped into identity and `HHDM` regions.
 /// @return Physical address of the root Page Map Level 4 (PML4) table, or zero on failure.
 inline uint64_t buildKernelPageTables(uint64_t poolBase, uint64_t kernelPhysBase,
-    uint64_t virtualStart, const LoadSegmentDesc* segments, size_t segmentCount) noexcept
+    uint64_t virtualStart, const LoadSegmentDesc* segments, size_t segmentCount,
+    uint64_t hhdmMapBytes) noexcept
 {
     BootPageBackend backend {
         .poolBase = poolBase,
@@ -376,8 +417,9 @@ inline uint64_t buildKernelPageTables(uint64_t poolBase, uint64_t kernelPhysBase
 
     victorios::mm::PageTableMapper<BootPageBackend> mapper(backend);
 
-    // Map 0..4 GiB identity (for CR3 switch trampoline) and HHDM (for physical RAM access).
-    for (uint64_t offset = 0ULL; offset < kInitialMapBytes; offset += victorios::mm::kPageSize2M) {
+    // Map full physical RAM in identity (for CR3 switch trampoline) and HHDM.
+    const uint64_t mapSpan = hhdmMapBytes > kInitialMapBytes ? hhdmMapBytes : kInitialMapBytes;
+    for (uint64_t offset = 0ULL; offset < mapSpan; offset += victorios::mm::kPageSize2M) {
         if (!mapper.mapPage2M(pml4Phys, offset, offset, victorios::mm::kFlagWritable))
             return 0ULL;
         if (!mapper.mapPage2M(pml4Phys, victorios::mm::kHhdmBase + offset, offset,
@@ -393,8 +435,9 @@ inline uint64_t buildKernelPageTables(uint64_t poolBase, uint64_t kernelPhysBase
         const uint64_t pageEnd = (seg.vaddr + seg.memsz + victorios::mm::kPageSize4K - 1ULL)
             & ~(victorios::mm::kPageSize4K - 1ULL);
 
+        const bool isWritable = (seg.flags & victorios::elf::kSegmentFlagWrite) != 0U;
         uint64_t flags = victorios::mm::kFlagPresent;
-        if ((seg.flags & victorios::elf::kSegmentFlagWrite) != 0U)
+        if (isWritable)
             flags |= victorios::mm::kFlagWritable;
         if ((seg.flags & victorios::elf::kSegmentFlagExec) == 0U)
             flags |= victorios::mm::kFlagNoExecute;
@@ -403,10 +446,163 @@ inline uint64_t buildKernelPageTables(uint64_t poolBase, uint64_t kernelPhysBase
             const uint64_t phys = kernelPhysBase + (virt - virtualStart);
             if (!mapper.mapPage4K(pml4Phys, virt, phys, flags))
                 return 0ULL;
+            if (!isWritable) {
+                const uint64_t hhdmVirt = victorios::mm::kHhdmBase + phys;
+                (void)mapper.splitPage2M(pml4Phys, hhdmVirt);
+                if (!mapper.mapPage4K(pml4Phys, hhdmVirt, phys, victorios::mm::kFlagNoExecute))
+                    return 0ULL;
+            }
         }
     }
 
     return pml4Phys;
+}
+
+/// @brief Read one 64-bit random word from `RDSEED` or `RDRAND` when supported by `CPUID`.
+/// @param out Output random 64-bit word.
+/// @return True when hardware produced a fresh random word.
+inline bool tryHardwareRng64(uint64_t& out) noexcept
+{
+    uint32_t maxLeaf = 0U;
+    uint32_t dummyB = 0U;
+    uint32_t dummyC = 0U;
+    uint32_t dummyD = 0U;
+    asm volatile("cpuid" : "=a"(maxLeaf), "=b"(dummyB), "=c"(dummyC), "=d"(dummyD) : "a"(0U), "c"(0U));
+    if (maxLeaf >= 7U) {
+        uint32_t eax7 = 7U;
+        uint32_t ebx7 = 0U;
+        uint32_t ecx7 = 0U;
+        uint32_t edx7 = 0U;
+        asm volatile("cpuid" : "+a"(eax7), "=b"(ebx7), "+c"(ecx7), "=d"(edx7));
+        if ((ebx7 & (1U << 18U)) != 0U) {
+            for (uint32_t attempt = 0U; attempt < 8U; ++attempt) {
+                uint64_t val = 0ULL;
+                uint8_t ok = 0U;
+                asm volatile("rdseed %0; setc %1" : "=r"(val), "=qm"(ok));
+                if (ok != 0U) {
+                    out = val;
+                    return true;
+                }
+            }
+        }
+    }
+    if (maxLeaf >= 1U) {
+        uint32_t eax1 = 1U;
+        uint32_t ebx1 = 0U;
+        uint32_t ecx1 = 0U;
+        uint32_t edx1 = 0U;
+        asm volatile("cpuid" : "+a"(eax1), "=b"(ebx1), "+c"(ecx1), "=d"(edx1));
+        if ((ecx1 & (1U << 30U)) != 0U) {
+            for (uint32_t attempt = 0U; attempt < 10U; ++attempt) {
+                uint64_t val = 0ULL;
+                uint8_t ok = 0U;
+                asm volatile("rdrand %0; setc %1" : "=r"(val), "=qm"(ok));
+                if (ok != 0U) {
+                    out = val;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+/// @brief Collect 32 bytes of boot entropy from `EFI_RNG_PROTOCOL`, hardware randomness, and jitter.
+/// @param bs Active UEFI Boot Services table before `ExitBootServices`.
+/// @param outEntropy Destination 32-byte boot entropy buffer.
+inline void collectBootEntropy(EfiBootServices* bs,
+    uint8_t outEntropy[victorios::boot::kBootEntropyBytes]) noexcept
+{
+    for (size_t i = 0U; i < victorios::boot::kBootEntropyBytes; ++i)
+        outEntropy[i] = 0U;
+
+    if (bs != nullptr && bs->hdr.headerSize >= 328U && bs->locateProtocol != nullptr) {
+        void* rngRaw = nullptr;
+        if (bs->locateProtocol(&kRngProtocolGuid, nullptr, &rngRaw) == kEfiSuccess
+            && rngRaw != nullptr) {
+            auto* rng = static_cast<EfiRngProtocol*>(rngRaw);
+            if (rng->getRng != nullptr)
+                (void)rng->getRng(rng, nullptr, victorios::boot::kBootEntropyBytes, outEntropy);
+        }
+    }
+
+    for (size_t w = 0U; w < victorios::boot::kBootEntropyBytes / 8U; ++w) {
+        uint64_t hwWord = 0ULL;
+        if (tryHardwareRng64(hwWord)) {
+            for (size_t b = 0U; b < 8U; ++b)
+                outEntropy[w * 8U + b] ^= static_cast<uint8_t>((hwWord >> (b * 8U)) & 0xFFU);
+        }
+        uint32_t lo = 0U;
+        uint32_t hi = 0U;
+        asm volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        const uint64_t tsc = (static_cast<uint64_t>(hi) << 32U) | static_cast<uint64_t>(lo);
+        for (size_t b = 0U; b < 8U; ++b)
+            outEntropy[w * 8U + b] ^= static_cast<uint8_t>((tsc >> (b * 8U)) & 0xFFU);
+    }
+}
+
+/// @brief Append a memory region and carve out any overlapping immutable `KernelAndModules` sub-range.
+/// @param regions Output region array.
+/// @param count In/out count of populated entries.
+/// @param usableBytes In/out sum of `MemoryKind::Usable` bytes.
+/// @param base Region start physical address.
+/// @param length Region byte length.
+/// @param kind Normalized region classification.
+/// @param immBase Immutable physical sub-range start address.
+/// @param immLength Immutable physical sub-range byte length.
+inline void appendRegionWithCarveout(victorios::boot::MemoryRegion* regions, uint32_t& count,
+    uint64_t& usableBytes, uint64_t base, uint64_t length, victorios::boot::MemoryKind kind,
+    uint64_t immBase, uint64_t immLength) noexcept
+{
+    if (length == 0ULL || count >= victorios::boot::kMaxMemoryRegions)
+        return;
+    const uint64_t end = base + length;
+    const uint64_t immEnd = immBase + immLength;
+    if (immLength == 0ULL || end <= immBase || base >= immEnd
+        || kind == victorios::boot::MemoryKind::KernelAndModules) {
+        regions[count++] = victorios::boot::MemoryRegion {
+            .baseAddress = base,
+            .lengthBytes = length,
+            .kind = kind,
+            .reserved = 0U,
+        };
+        if (kind == victorios::boot::MemoryKind::Usable)
+            usableBytes += length;
+        return;
+    }
+
+    const uint64_t ovStart = base > immBase ? base : immBase;
+    const uint64_t ovEnd = end < immEnd ? end : immEnd;
+    if (base < ovStart && count < victorios::boot::kMaxMemoryRegions) {
+        const uint64_t preLen = ovStart - base;
+        regions[count++] = victorios::boot::MemoryRegion {
+            .baseAddress = base,
+            .lengthBytes = preLen,
+            .kind = kind,
+            .reserved = 0U,
+        };
+        if (kind == victorios::boot::MemoryKind::Usable)
+            usableBytes += preLen;
+    }
+    if (ovStart < ovEnd && count < victorios::boot::kMaxMemoryRegions) {
+        regions[count++] = victorios::boot::MemoryRegion {
+            .baseAddress = ovStart,
+            .lengthBytes = ovEnd - ovStart,
+            .kind = victorios::boot::MemoryKind::KernelAndModules,
+            .reserved = 0U,
+        };
+    }
+    if (ovEnd < end && count < victorios::boot::kMaxMemoryRegions) {
+        const uint64_t postLen = end - ovEnd;
+        regions[count++] = victorios::boot::MemoryRegion {
+            .baseAddress = ovEnd,
+            .lengthBytes = postLen,
+            .kind = kind,
+            .reserved = 0U,
+        };
+        if (kind == victorios::boot::MemoryKind::Usable)
+            usableBytes += postLen;
+    }
 }
 
 /// @brief Fill normalized MemoryRegion records and BootInfo totals from the UEFI memory map.
@@ -418,15 +614,19 @@ inline uint64_t buildKernelPageTables(uint64_t poolBase, uint64_t kernelPhysBase
 /// @param kernelPhysStart Physical start address of the loaded kernel image.
 /// @param kernelVirtStart Virtual start address of the loaded kernel image.
 /// @param kernelSize Page-aligned size of the loaded kernel image in bytes.
+/// @param ptPoolBase Physical base address of the early page-table pool.
+/// @param ptPoolBytes Byte size of the early page-table pool.
 /// @param pml4Phys Physical base address of the root PML4 table.
 /// @param acpiRsdpPhys Physical address of the ACPI 2.0 RSDP table.
 /// @param modules Physical array of preloaded BootModule entries.
 /// @param moduleCount Number of valid entries inside modules.
+/// @param bootEntropy 32-byte boot entropy buffer copied into `BootInfo`.
 inline void populateBootInfo(victorios::boot::BootInfo* bootInfo, victorios::boot::MemoryRegion* regions,
     const uint8_t* mapBuffer, uint64_t mapSize, uint64_t descriptorSize,
     uint64_t kernelPhysStart, uint64_t kernelVirtStart, uint64_t kernelSize,
-    uint64_t pml4Phys, uint64_t acpiRsdpPhys, const victorios::boot::BootModule* modules,
-    uint32_t moduleCount) noexcept
+    uint64_t ptPoolBase, uint64_t ptPoolBytes, uint64_t pml4Phys, uint64_t acpiRsdpPhys,
+    const victorios::boot::BootModule* modules, uint32_t moduleCount,
+    const uint8_t bootEntropy[victorios::boot::kBootEntropyBytes]) noexcept
 {
     uint32_t count = 0U;
     uint64_t usableBytes = 0ULL;
@@ -437,15 +637,15 @@ inline void populateBootInfo(victorios::boot::BootInfo* bootInfo, victorios::boo
         const auto* desc = reinterpret_cast<const EfiMemoryDescriptor*>(mapBuffer + offset);
         const uint64_t length = desc->numberOfPages * victorios::elf::kPageSize;
         const auto kind = classifyMemory(desc->type);
-        regions[count] = victorios::boot::MemoryRegion {
-            .baseAddress = desc->physicalStart,
-            .lengthBytes = length,
-            .kind = kind,
-            .reserved = 0U,
-        };
-        if (kind == victorios::boot::MemoryKind::Usable)
-            usableBytes += length;
-        ++count;
+        victorios::boot::MemoryRegion splitBuf[4] { };
+        uint32_t splitCount = 0U;
+        uint64_t splitUsable = 0ULL;
+        appendRegionWithCarveout(splitBuf, splitCount, splitUsable, desc->physicalStart, length,
+            kind, kernelPhysStart, kernelSize);
+        for (uint32_t s = 0U; s < splitCount && count < victorios::boot::kMaxMemoryRegions; ++s) {
+            appendRegionWithCarveout(regions, count, usableBytes, splitBuf[s].baseAddress,
+                splitBuf[s].lengthBytes, splitBuf[s].kind, ptPoolBase, ptPoolBytes);
+        }
     }
 
     bootInfo->magic = victorios::boot::kBootInfoMagic;
@@ -466,6 +666,8 @@ inline void populateBootInfo(victorios::boot::BootInfo* bootInfo, victorios::boo
         ? reinterpret_cast<const victorios::boot::BootModule*>(
               reinterpret_cast<uint64_t>(modules) + victorios::mm::kHhdmBase)
         : nullptr;
+    for (size_t i = 0U; i < victorios::boot::kBootEntropyBytes; ++i)
+        bootInfo->bootEntropy[i] = bootEntropy[i];
 }
 
 } // namespace victorios::uefi::loader
@@ -510,11 +712,11 @@ extern "C" victorios::uefi::EfiStatus EFI_ABI efiMain(victorios::uefi::EfiHandle
 
     const uint64_t kernelBytes = span.virtualEnd - span.virtualStart;
     const uint64_t kernelPages = kernelBytes / victorios::elf::kPageSize;
-    EfiPhysicalAddress kernelPhysBase = 0ULL;
+    EfiPhysicalAddress kernelPhysBase = kMaxLowPhysicalAddress;
     status = bs->allocatePages(
-        EfiAllocateType::AllocateAnyPages, EfiMemoryType::LoaderData, kernelPages, &kernelPhysBase);
+        EfiAllocateType::AllocateMaxAddress, EfiMemoryType::LoaderData, kernelPages, &kernelPhysBase);
     if (isError(status)) {
-        printLine(systemTable, u"[VICTORIOS-UEFI] ERROR: AllocateAnyPages failed for kernel status=");
+        printLine(systemTable, u"[VICTORIOS-UEFI] ERROR: AllocateMaxAddress failed for kernel status=");
         printHex(systemTable, status);
         printLine(systemTable, u"\r\n");
         return status;
@@ -526,7 +728,8 @@ extern "C" victorios::uefi::EfiStatus EFI_ABI efiMain(victorios::uefi::EfiHandle
     size_t segmentCount = 0U;
     victorios::elf::Elf64Parser::forEachLoadSegment(
         elfSpan, [&](const victorios::elf::Elf64ProgramHeader& ph, victorios::types::Span<const uint8_t> payload) {
-            if (!payload.empty()) {
+            if (!payload.empty() && ph.vaddr >= span.virtualStart && ph.vaddr <= span.virtualEnd
+                && payload.size() <= span.virtualEnd - ph.vaddr) {
                 const uint64_t destPhys = kernelPhysBase + (ph.vaddr - span.virtualStart);
                 memcpy(reinterpret_cast<void*>(destPhys), payload.data(), payload.size());
             }
@@ -581,9 +784,9 @@ extern "C" victorios::uefi::EfiStatus EFI_ABI efiMain(victorios::uefi::EfiHandle
         ++moduleCount;
     }
 
-    EfiPhysicalAddress ptPoolBase = 0ULL;
+    EfiPhysicalAddress ptPoolBase = kMaxLowPhysicalAddress;
     status = bs->allocatePages(
-        EfiAllocateType::AllocateAnyPages, EfiMemoryType::LoaderData, kPageTablePoolFrames, &ptPoolBase);
+        EfiAllocateType::AllocateMaxAddress, EfiMemoryType::LoaderData, kPageTablePoolFrames, &ptPoolBase);
     if (isError(status))
         return status;
 
@@ -612,6 +815,9 @@ extern "C" victorios::uefi::EfiStatus EFI_ABI efiMain(victorios::uefi::EfiHandle
     if (isError(status) || mapBuffer == nullptr)
         return status;
 
+    uint8_t bootEntropy[victorios::boot::kBootEntropyBytes] { };
+    collectBootEntropy(bs, bootEntropy);
+
     printLine(systemTable, u"[VICTORIOS-UEFI] Entering higher-half microkernel...\r\n");
 
     uint64_t mapSize = 0ULL;
@@ -633,9 +839,14 @@ extern "C" victorios::uefi::EfiStatus EFI_ABI efiMain(victorios::uefi::EfiHandle
     if (!exited)
         return kEfiErrorMask;
 
+    for (size_t b = 0U; b < 8U; ++b)
+        bootEntropy[b] ^= static_cast<uint8_t>((mapKey >> (b * 8U)) & 0xFFU);
+
     enableNxeBit();
+    const uint64_t hhdmMapBytes = computeHighestMappedPhysical(
+        static_cast<const uint8_t*>(mapBuffer), mapSize, descriptorSize);
     const uint64_t pml4Phys = buildKernelPageTables(
-        ptPoolBase, kernelPhysBase, span.virtualStart, segments, segmentCount);
+        ptPoolBase, kernelPhysBase, span.virtualStart, segments, segmentCount, hhdmMapBytes);
     if (pml4Phys == 0ULL) {
         for (;;) {
             asm volatile("cli; hlt");
@@ -644,9 +855,13 @@ extern "C" victorios::uefi::EfiStatus EFI_ABI efiMain(victorios::uefi::EfiHandle
 
     auto* bootInfo = static_cast<victorios::boot::BootInfo*>(bootInfoRaw);
     auto* regions = static_cast<victorios::boot::MemoryRegion*>(regionsRaw);
+    const uint64_t ptPoolBytes = kPageTablePoolFrames * victorios::elf::kPageSize;
     populateBootInfo(bootInfo, regions, static_cast<const uint8_t*>(mapBuffer),
         mapSize, descriptorSize, kernelPhysBase, span.virtualStart, kernelBytes,
-        pml4Phys, acpiRsdpPhys, bootModules, moduleCount);
+        ptPoolBase, ptPoolBytes, pml4Phys, acpiRsdpPhys, bootModules, moduleCount, bootEntropy);
+    volatile uint8_t* wipePtr = bootEntropy;
+    for (size_t i = 0U; i < sizeof(bootEntropy); ++i)
+        wipePtr[i] = 0U;
 
     const auto* bootInfoVirt = reinterpret_cast<const victorios::boot::BootInfo*>(
         reinterpret_cast<uint64_t>(bootInfo) + victorios::mm::kHhdmBase);

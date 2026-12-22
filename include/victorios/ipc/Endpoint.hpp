@@ -23,13 +23,17 @@ struct IpcMessage {
     uint64_t badge { 0ULL };
     /// @brief Inline 64-bit message argument or return registers.
     uint64_t regs[kIpcRegisterCount] { };
+    /// @brief Kernel-stamped thread identifier of the sending thread.
+    uint64_t senderTid { 0ULL };
+    /// @brief Kernel-stamped thread-group identifier of the sending process.
+    uint64_t senderTgid { 0ULL };
     /// @brief Optional source capability slot in the sender CNode to delegate.
     uint32_t transferCapSlot { kInvalidCapSlot };
     /// @brief Destination capability slot in the receiver CNode when delegating a handle.
     uint32_t recvCapSlot { kInvalidCapSlot };
 };
 
-static_assert(sizeof(IpcMessage) == 56U, "IpcMessage ABI size mismatch");
+static_assert(sizeof(IpcMessage) == 72U, "IpcMessage ABI size mismatch");
 
 /// @brief Status code returned by kernel Endpoint rendezvous operations.
 enum class IpcResult : uint8_t {
@@ -191,9 +195,9 @@ public:
 
     /// @brief Complete a blocked caller request by writing replyMsg and waking the caller thread.
     /// @param responder Server ThreadControlBlock holding an active replyTargetTid.
-    /// @param replyMsg Reply payload copied into the caller reply buffer.
+    /// @param replyMsg Reply payload copied into the caller reply buffer, with optional capability transfer.
     /// @param scheduler Active scheduler used to look up and wake the caller thread.
-    /// @return Delivered on success, or NoWaiter when no valid blocked caller exists.
+    /// @return Delivered on success, NoWaiter when no caller waits, or an error IpcResult on bad transfer.
     static IpcResult reply(victorios::sched::ThreadControlBlock* responder, const IpcMessage& replyMsg,
         victorios::sched::Scheduler& scheduler) noexcept
     {
@@ -201,15 +205,60 @@ public:
             return IpcResult::NoWaiter;
 
         victorios::sched::ThreadControlBlock* caller = scheduler.findThread(responder->replyTargetTid);
-        responder->replyTargetTid = victorios::sched::kInvalidTid;
-        if (caller == nullptr || !caller->waitingForReply || caller->pendingIpc == nullptr)
+        if (caller == nullptr || caller->state != victorios::sched::ThreadState::Blocked
+            || !caller->waitingForReply || caller->pendingIpc == nullptr) {
+            responder->replyTargetTid = victorios::sched::kInvalidTid;
             return IpcResult::NoWaiter;
+        }
 
+        if (replyMsg.transferCapSlot != kInvalidCapSlot) {
+            if (responder->rootCNode == nullptr || caller->rootCNode == nullptr
+                || replyMsg.recvCapSlot == kInvalidCapSlot)
+                return IpcResult::InvalidArg;
+            const Capability* src = responder->rootCNode->lookup(replyMsg.transferCapSlot);
+            if (src == nullptr)
+                return IpcResult::InvalidArg;
+            if (!src->hasRights(kRightGrant))
+                return IpcResult::PermissionDenied;
+            const Capability delegated = src->mint(src->rights.mask & ~kRightGrant, 0ULL);
+            if (!delegated.isValid())
+                return IpcResult::PermissionDenied;
+            const Capability* existing = caller->rootCNode->lookup(replyMsg.recvCapSlot);
+            if (existing != nullptr) {
+                if (existing->kind != CapabilityKind::MemoryFrame || existing->hasRights(kRightGrant))
+                    return IpcResult::InvalidArg;
+                (void)caller->rootCNode->revoke(replyMsg.recvCapSlot);
+            }
+            if (!caller->rootCNode->insert(replyMsg.recvCapSlot, delegated))
+                return IpcResult::InvalidArg;
+        }
+
+        responder->replyTargetTid = victorios::sched::kInvalidTid;
         *caller->pendingIpc = replyMsg;
+        caller->pendingIpc->senderTid = 0ULL;
+        caller->pendingIpc->senderTgid = 0ULL;
         caller->waitingForReply = false;
         caller->pendingIpc = nullptr;
         scheduler.wakeThread(caller->tid);
         return IpcResult::Delivered;
+    }
+
+    /// @brief Remove one thread from both wait queues and clear its pending IPC pointers.
+    /// @param thread Thread control block leaving the endpoint queues.
+    /// @return True when either queue contained `thread`.
+    constexpr bool unlinkThread(victorios::sched::ThreadControlBlock* thread) noexcept
+    {
+        if (thread == nullptr)
+            return false;
+        const bool removedSend = m_sendQueue.remove(thread);
+        const bool removedRecv = m_recvQueue.remove(thread);
+        if (removedSend || removedRecv) {
+            thread->pendingSend = nullptr;
+            thread->pendingIpc = nullptr;
+            thread->waitingForReply = false;
+            return true;
+        }
+        return false;
     }
 
 private:
@@ -249,6 +298,33 @@ private:
             --count;
             return front;
         }
+
+        /// @brief Remove every entry matching `thread` while preserving FIFO order.
+        /// @param thread Waiter pointer to remove from this queue.
+        /// @return True when at least one entry matched and was removed.
+        constexpr bool remove(const victorios::sched::ThreadControlBlock* thread) noexcept
+        {
+            if (thread == nullptr || count == 0U)
+                return false;
+            victorios::sched::ThreadControlBlock* kept[kEndpointQueueCapacity] { };
+            size_t keptCount = 0U;
+            bool removed = false;
+            for (size_t i = 0U; i < count; ++i) {
+                const size_t idx = (head + i) % kEndpointQueueCapacity;
+                victorios::sched::ThreadControlBlock* entry = slots[idx];
+                slots[idx] = nullptr;
+                if (entry == thread) {
+                    removed = true;
+                } else {
+                    kept[keptCount++] = entry;
+                }
+            }
+            for (size_t i = 0U; i < keptCount; ++i)
+                slots[i] = kept[i];
+            head = 0U;
+            count = keptCount;
+            return removed;
+        }
     };
 
     /// @brief Validate sender pointer and any requested capability grant before queuing or delivery.
@@ -285,6 +361,8 @@ private:
     {
         dst = src;
         dst.badge = senderBadge;
+        dst.senderTid = sender->tid;
+        dst.senderTgid = sender->tgid != victorios::sched::kInvalidTid ? sender->tgid : sender->tid;
         if (src.transferCapSlot != kInvalidCapSlot) {
             if (!canGrant)
                 return IpcResult::PermissionDenied;

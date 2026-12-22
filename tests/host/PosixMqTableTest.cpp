@@ -300,3 +300,26 @@ TEST(PosixSemTableTest, ReopenDacEnforcesReadWriteOnExistingSemaphore)
                   victorios::sys::kSemOpenAccessMask),
         victorios::abi::kErrPermission);
 }
+
+TEST(PosixMqTableTest, EnforcesDacOnReopenAndUnlink)
+{
+    PosixMqTable mq;
+    victorios::sys::ProcessCredentials owner { };
+    owner.uid = 1000U;
+    owner.euid = 1000U;
+    owner.gid = 1000U;
+    owner.egid = 1000U;
+    victorios::sys::ProcessCredentials other { };
+    other.uid = 2000U;
+    other.euid = 2000U;
+    other.gid = 2000U;
+    other.egid = 2000U;
+
+    ASSERT_GE(mq.mqOpen("/qpriv", true, false, 0640U, nullptr, &owner,
+                  victorios::sys::kAccessRead | victorios::sys::kAccessWrite),
+        0LL);
+    EXPECT_EQ(mq.mqOpen("/qpriv", false, false, 0U, nullptr, &other, victorios::sys::kAccessRead),
+        victorios::abi::kErrPermission);
+    EXPECT_EQ(mq.mqUnlink("/qpriv", &other), victorios::abi::kErrPermission);
+    EXPECT_EQ(mq.mqUnlink("/qpriv", &owner), 0LL);
+}

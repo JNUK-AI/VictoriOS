@@ -81,6 +81,17 @@ IpcLockGuard::IpcLockGuard() noexcept
     const int64_t tidRaw = g_transport.syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
     const uint32_t myTid = tidRaw > 0LL ? static_cast<uint32_t>(tidRaw) : 1U;
+    if (__atomic_load_n(&g_ipcLockOwner, __ATOMIC_RELAXED) == myTid) {
+        g_ipcLockDepth = g_ipcLockDepth + 1U;
+        return;
+    }
+    const uint64_t blockAll = ~0x0000000180000000ULL & ~((1ULL << 8) | (1ULL << 18));
+    if (g_transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigProcMask),
+            0ULL, reinterpret_cast<uint64_t>(&blockAll),
+            reinterpret_cast<uint64_t>(&savedSigMask_))
+        == 0LL) {
+        hasSavedMask_ = true;
+    }
     for (;;) {
         if (__atomic_load_n(&g_ipcLockOwner, __ATOMIC_RELAXED) == myTid) {
             g_ipcLockDepth = g_ipcLockDepth + 1U;
@@ -112,6 +123,11 @@ IpcLockGuard::~IpcLockGuard() noexcept
                     reinterpret_cast<uint64_t>(&g_ipcLockOwner), 1ULL, 0ULL);
             }
         }
+    }
+    if (hasSavedMask_) {
+        (void)g_transport.syscall3(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::SigProcMask), 2ULL,
+            reinterpret_cast<uint64_t>(&savedSigMask_), 0ULL);
     }
 }
 

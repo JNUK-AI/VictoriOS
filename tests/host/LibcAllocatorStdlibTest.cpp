@@ -501,3 +501,47 @@ TEST(LibcAllocatorStdlibTest, CheckedMulAndQuickSortWithArg)
     victorios::libc::quickSortWithArg(nullptr, 5U, sizeof(int), cmpWithOrder, &desc);
     victorios::libc::quickSortWithArg(vals, 1U, sizeof(int), cmpWithOrder, &desc);
 }
+
+TEST(LibcAllocatorStdlibTest, RejectsDoubleFreeAndForgedAlignedMagic)
+{
+    HostPageMapper mapper;
+    victorios::libc::HeapAllocator<HostPageMapper> alloc(mapper);
+
+    void* p = alloc.allocate(64U);
+    ASSERT_NE(p, nullptr);
+    alloc.deallocate(p);
+    alloc.deallocate(p); // Double-free must not corrupt free list.
+    EXPECT_EQ(alloc.reallocate(p, 128U), nullptr);
+
+    void* big = alloc.allocate(100000U);
+    ASSERT_NE(big, nullptr);
+    EXPECT_GE(alloc.usableSize(big), 100000U);
+    alloc.deallocate(big);
+    alloc.deallocate(big); // Direct-mapped double-free must not touch unmapped pages.
+    EXPECT_EQ(mapper.unmappedCount, 1U);
+    EXPECT_EQ(alloc.usableSize(big), 0U);
+    EXPECT_EQ(alloc.reallocate(big, 128U), nullptr);
+
+    void* aligned = nullptr;
+    ASSERT_EQ(alloc.alignedAllocate(&aligned, 64U, 100U), 0);
+    ASSERT_NE(aligned, nullptr);
+    alloc.deallocate(aligned);
+    alloc.deallocate(aligned); // Over-aligned double-free must not corrupt arena headers.
+    EXPECT_EQ(alloc.usableSize(aligned), 0U);
+    EXPECT_EQ(alloc.reallocate(aligned, 128U), nullptr);
+
+    // Subsequent arena allocations still succeed cleanly after over-aligned double-free.
+    void* afterAligned = alloc.allocate(128U);
+    ASSERT_NE(afterAligned, nullptr);
+    std::memset(afterAligned, 0xA5, 128U);
+    alloc.deallocate(afterAligned);
+
+    // Payload bytes matching kAlignedMagic must not fool deallocate().
+    auto* normal = static_cast<uint64_t*>(alloc.allocate(64U));
+    ASSERT_NE(normal, nullptr);
+    normal[0] = 0ULL;
+    normal[1] = 0ULL;
+    normal[2] = victorios::libc::kAlignedMagic;
+    alloc.deallocate(normal + 3); // Not an aligned sub-block; harmlessly ignored.
+    alloc.deallocate(normal);
+}

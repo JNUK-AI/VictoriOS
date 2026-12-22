@@ -1,8 +1,11 @@
-// @esbmc-extra-flags: --unwind 4
+// @esbmc-extra-flags: --unwind 6
 #include "victorios/mm/KernelHeap.hpp"
+#include "victorios/mm/Zeroize.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
+
+extern "C" uint64_t __VERIFIER_nondet_ulong(void);
 
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
@@ -50,10 +53,20 @@ int main()
     VICTORIOS_VERIFY_ASSERT(!heap.initialize(0xFFFF900000000000ULL, 4U));
     VICTORIOS_VERIFY_ASSERT(provider.attempts == 1U);
 
-    // Uninitialized / failed heap rejects allocate() and deallocate() cleanly.
-    VICTORIOS_VERIFY_ASSERT(heap.allocate(0U) == nullptr);
-    VICTORIOS_VERIFY_ASSERT(heap.allocate(64U) == nullptr);
+    // Uninitialized / failed heap rejects symbolic allocate() and deallocate() cleanly.
+    const size_t symReq = static_cast<size_t>(__VERIFIER_nondet_ulong());
+    VICTORIOS_VERIFY_ASSERT(heap.allocate(symReq) == nullptr);
     VICTORIOS_VERIFY_ASSERT(!heap.deallocate(nullptr));
+
+    // Verify zeroizeBytes scrubs arbitrary symbolic payloads completely.
+    uint8_t scrub[4] { };
+    const uint64_t pat = __VERIFIER_nondet_ulong();
+    scrub[0] = static_cast<uint8_t>(pat & 0xFFU);
+    scrub[1] = static_cast<uint8_t>((pat >> 8U) & 0xFFU);
+    scrub[2] = static_cast<uint8_t>((pat >> 16U) & 0xFFU);
+    scrub[3] = static_cast<uint8_t>((pat >> 24U) & 0xFFU);
+    victorios::mm::zeroizeBytes(scrub, sizeof(scrub));
+    VICTORIOS_VERIFY_ASSERT(scrub[0] == 0U && scrub[1] == 0U && scrub[2] == 0U && scrub[3] == 0U);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     VICTORIOS_VERIFY_ASSERT(false);

@@ -2,6 +2,7 @@
 
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/net/NetProtocols.hpp"
+#include "victorios/sys/Entropy.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -11,6 +12,15 @@ namespace victorios::net {
 
 /// @brief Maximum concurrent sockets managed by `NetStack`.
 inline constexpr size_t kMaxNetSockets = 32U;
+
+/// @brief Maximum simultaneous half-open passive `TCP` `SynReceived` sockets.
+inline constexpr size_t kMaxHalfOpenSynSockets = 8U;
+
+/// @brief Expiration timeout in ticks for half-open passive `TCP` `SynReceived` sockets.
+inline constexpr uint64_t kSynRecvTimeoutTicks = 500ULL;
+
+/// @brief Lowest non-privileged port number for unprivileged `AF_INET` `bind()`.
+inline constexpr uint16_t kPrivilegedPortLimit = 1024U;
 
 /// @brief Circular stream receive buffer capacity per socket in bytes.
 inline constexpr size_t kNetStreamBufBytes = 2048U;
@@ -247,6 +257,8 @@ struct NetSocket {
     bool peerClosed { false };
     /// @brief Pending positive errno reported by `SO_ERROR`.
     int32_t lastError { 0 };
+    /// @brief Effective user ID that created or bound this socket.
+    uint32_t ownerUid { 0U };
     /// @brief `SO_REUSEADDR` option flag.
     bool reuseAddr { false };
     /// @brief `SO_BROADCAST` option flag.
@@ -297,6 +309,8 @@ struct NetSocket {
 struct ArpEntry {
     /// @brief True when this cache slot holds a valid mapping.
     bool valid { false };
+    /// @brief True when this entry is pinned (such as default gateway) against overwrite or eviction.
+    bool pinned { false };
     /// @brief IPv4 address in host byte order.
     uint32_t ip { 0U };
     /// @brief Resolved 6-byte hardware `MAC` address.
@@ -326,18 +340,30 @@ public:
     {
         for (size_t i = 0U; i < kMaxNetSockets; ++i)
             m_sockets[i] = NetSocket { };
-        for (size_t i = 0U; i < kMaxArpEntries; ++i)
+        for (size_t i = 0U; i < kMaxArpEntries; ++i) {
             m_arp[i] = ArpEntry { };
+            m_arpRequestedIps[i] = 0U;
+            m_arpRequestedValid[i] = false;
+        }
         for (size_t i = 0U; i < kMaxPendingArpFrames; ++i)
             m_pendingArp[i] = PendingArpFrame { };
         m_localIp = kDefaultLocalIp;
         m_netmask = kDefaultNetmask;
         m_gatewayIp = kDefaultGatewayIp;
-        m_nextEphemeralPort = 49152U;
+        m_arpEvictCursor = 0U;
         m_ipId = 1U;
         m_lastPingReplyValid = false;
         m_lastPingReplyId = 0U;
         m_lastPingReplySeq = 0U;
+        (void)m_rng.fillBytes(m_isnSecret, sizeof(m_isnSecret));
+    }
+
+    /// @brief Seed the network stack `CSPRNG` and rotate the `RFC` 6528 `TCP` `ISN` secret.
+    /// @param seed Fresh entropy bytes supplied by the host or kernel `getentropy()`.
+    void seedEntropy(victorios::types::Span<const uint8_t> seed) noexcept
+    {
+        m_rng.reseedBytes(seed.data(), seed.size());
+        (void)m_rng.fillBytes(m_isnSecret, sizeof(m_isnSecret));
     }
 
     /// @brief Configure local IPv4 address, netmask, and default gateway.
@@ -400,7 +426,10 @@ public:
         (void)encodeArp(pkt, arpBuf);
         uint8_t ethBuf[64] { };
         const size_t ethLen = encodeEthernet(kBcast, mac, kEthTypeArp, arpBuf, ethBuf);
-        return dev.transmitFrame(victorios::types::Span<const uint8_t>(ethBuf, ethLen));
+        const bool ok = dev.transmitFrame(victorios::types::Span<const uint8_t>(ethBuf, ethLen));
+        if (ok)
+            recordArpRequest(targetIp);
+        return ok;
     }
 
     /// @brief Send an `ICMP` echo request to `dstIp` over `dev`.
@@ -442,12 +471,17 @@ public:
                 if (eth.etherType == kEthTypeArp)
                     handleArp(dev, eth.payload);
                 else if (eth.etherType == kEthTypeIpv4)
-                    handleIpv4(dev, eth.payload);
+                    handleIpv4(dev, eth.payload, nowTicks);
             }
         }
 
         for (size_t i = 0U; i < kMaxNetSockets; ++i) {
             NetSocket& sock = m_sockets[i];
+            if (sock.state == NetSocketState::SynReceived
+                && nowTicks >= sock.tcpLastTxTick + kSynRecvTimeoutTicks) {
+                sock = NetSocket { };
+                continue;
+            }
             if (sock.state == NetSocketState::SynSent && nowTicks >= sock.tcpLastTxTick + 50ULL) {
                 if (sock.tcpRetries >= 3U) {
                     sock.lastError = 110; // ETIMEDOUT
@@ -468,14 +502,19 @@ public:
     /// @param domain Address family (`kAfUnix` or `kAfInet`).
     /// @param type Socket type (`kSockStream`, `kSockDgram`, or `kSockRaw`).
     /// @param protocol Optional protocol number (`0` selects family default).
+    /// @param isPrivileged True when caller holds root privileges required for `SOCK_RAW`.
+    /// @param ownerUid Effective user ID owning this socket for reuse checks.
     /// @return Non-negative socket identifier, or negative errno.
-    int64_t create(int32_t domain, int32_t type, int32_t protocol = 0) noexcept
+    int64_t create(int32_t domain, int32_t type, int32_t protocol = 0,
+        bool isPrivileged = true, uint32_t ownerUid = 0U) noexcept
     {
         if (domain != kAfUnix && domain != kAfInet)
             return victorios::abi::kErrAfNoSupport;
         if (type != kSockStream && type != kSockDgram && type != kSockRaw)
             return victorios::abi::kErrInvalidArg;
         if (type == kSockRaw) {
+            if (!isPrivileged)
+                return victorios::abi::kErrPerm;
             if (domain != kAfInet || (protocol != 0 && protocol != kIpProtoIcmp))
                 return victorios::abi::kErrProtoNoSupport;
             protocol = kIpProtoIcmp;
@@ -491,6 +530,7 @@ public:
                 m_sockets[i].type = type;
                 m_sockets[i].protocol = protocol;
                 m_sockets[i].refCount = 1U;
+                m_sockets[i].ownerUid = ownerUid;
                 m_sockets[i].localAddr.family = static_cast<uint16_t>(domain);
                 return static_cast<int64_t>(i);
             }
@@ -531,8 +571,11 @@ public:
     /// @param sockId Socket identifier.
     /// @param addr Requested local address.
     /// @param outBound Output bound address with any ephemeral port populated.
+    /// @param isPrivileged True when caller holds root privileges for ports below `1024`.
+    /// @param callerUid Effective user ID binding this socket.
     /// @return Zero on success, or negative errno.
-    int64_t bind(int32_t sockId, const NetEndpointAddr& addr, NetEndpointAddr& outBound) noexcept
+    int64_t bind(int32_t sockId, const NetEndpointAddr& addr, NetEndpointAddr& outBound,
+        bool isPrivileged = true, uint32_t callerUid = 0U) noexcept
     {
         NetSocket* sock = getSocket(sockId);
         if (sock == nullptr)
@@ -556,13 +599,16 @@ public:
             if (sock->type == kSockRaw) {
                 target.port = 0U;
             } else {
+                if (target.port != 0U && target.port < kPrivilegedPortLimit && !isPrivileged)
+                    return victorios::abi::kErrPermission;
                 if (target.port == 0U)
                     target.port = allocateEphemeralPort(sock->type);
                 for (size_t i = 0U; i < kMaxNetSockets; ++i) {
                     if (i != static_cast<size_t>(sockId) && m_sockets[i].state != NetSocketState::Unused
                         && m_sockets[i].domain == kAfInet && m_sockets[i].type == sock->type
                         && m_sockets[i].localAddr.port == target.port
-                        && (!sock->reuseAddr || !m_sockets[i].reuseAddr)) {
+                        && (m_sockets[i].state == NetSocketState::Listening || !sock->reuseAddr
+                            || !m_sockets[i].reuseAddr || m_sockets[i].ownerUid != callerUid)) {
                         return victorios::abi::kErrAddrInUse;
                     }
                 }
@@ -570,6 +616,7 @@ public:
         }
 
         sock->localAddr = target;
+        sock->ownerUid = callerUid;
         sock->state = NetSocketState::Bound;
         outBound = target;
         return 0LL;
@@ -667,8 +714,8 @@ public:
         client->state = NetSocketState::SynSent;
         client->lastError = 0;
         client->peerClosed = false;
-        client->tcpIss = 0x10200000U + (static_cast<uint32_t>(sockId) << 16U)
-            + static_cast<uint32_t>(nowTicks & 0xFFFFU);
+        client->tcpIss = generateTcpIsn(client->localAddr.ipv4, client->peerAddr.ipv4,
+            client->localAddr.port, client->peerAddr.port, nowTicks);
         client->tcpSndUna = client->tcpIss;
         client->tcpSndNxt = client->tcpIss + 1U;
         client->tcpRcvNxt = 0U;
@@ -684,18 +731,22 @@ public:
         return victorios::abi::kErrInProgress;
     }
 
-    /// @brief Create a pre-connected local socket pair (`socketpair`).
-    /// @param domain Address family (`kAfUnix` or `kAfInet`).
+    /// @brief Create a pre-connected local `AF_UNIX` socket pair (`socketpair`).
+    /// @param domain Address family (must equal `kAfUnix`).
     /// @param type Socket type (`kSockStream` or `kSockDgram`).
     /// @param outA First socket identifier.
     /// @param outB Second socket identifier.
     /// @return Zero on success, or negative errno.
     int64_t createPair(int32_t domain, int32_t type, int32_t& outA, int32_t& outB) noexcept
     {
-        const int64_t a = create(domain, type, 0);
+        if (domain != kAfUnix)
+            return victorios::abi::kErrAfNoSupport;
+        if (type != kSockStream && type != kSockDgram)
+            return victorios::abi::kErrOpNotSupp;
+        const int64_t a = create(domain, type, 0, false);
         if (a < 0LL)
             return a;
-        const int64_t b = create(domain, type, 0);
+        const int64_t b = create(domain, type, 0, false);
         if (b < 0LL) {
             m_sockets[static_cast<size_t>(a)] = NetSocket { };
             return b;
@@ -1105,15 +1156,48 @@ private:
         return sock.state != NetSocketState::Unused ? &sock : nullptr;
     }
 
-    /// @brief Allocate the next unused ephemeral port in `[49152, 65535]`.
+    /// @brief Generate an `RFC` 6528 keyed `ChaCha20` `TCP` Initial Sequence Number (`ISN`).
+    /// @param localIp Local IPv4 address in host byte order.
+    /// @param remoteIp Remote IPv4 address in host byte order.
+    /// @param localPort Local `TCP` port in host byte order.
+    /// @param remotePort Remote `TCP` port in host byte order.
+    /// @param nowTicks Current monotonic tick count.
+    /// @return Unpredictable 32-bit `TCP` initial sequence number.
+    uint32_t generateTcpIsn(uint32_t localIp, uint32_t remoteIp, uint16_t localPort,
+        uint16_t remotePort, uint64_t nowTicks) noexcept
+    {
+        uint32_t keyWords[8] { };
+        for (size_t w = 0U; w < 8U; ++w) {
+            const size_t b = w * 4U;
+            keyWords[w] = static_cast<uint32_t>(m_isnSecret[b])
+                | (static_cast<uint32_t>(m_isnSecret[b + 1U]) << 8U)
+                | (static_cast<uint32_t>(m_isnSecret[b + 2U]) << 16U)
+                | (static_cast<uint32_t>(m_isnSecret[b + 3U]) << 24U);
+        }
+        const uint32_t nonce[3] {
+            localIp,
+            remoteIp,
+            (static_cast<uint32_t>(localPort) << 16U) | static_cast<uint32_t>(remotePort),
+        };
+        uint8_t block[victorios::sys::kChaChaBlockBytes] { };
+        victorios::sys::EntropyPool::chacha20Block(keyWords, 0U, nonce, block);
+        const uint32_t prf = static_cast<uint32_t>(block[0])
+            | (static_cast<uint32_t>(block[1]) << 8U)
+            | (static_cast<uint32_t>(block[2]) << 16U)
+            | (static_cast<uint32_t>(block[3]) << 24U);
+        return prf + static_cast<uint32_t>(nowTicks * 25000ULL)
+            + (m_rng.nextU32() & 0xFFFFU);
+    }
+
+    /// @brief Allocate a randomized unused ephemeral port in `[49152, 65535]`.
     /// @param type Socket type (`kSockStream` or `kSockDgram`).
     /// @return Unused ephemeral port number in host byte order.
     uint16_t allocateEphemeralPort(int32_t type) noexcept
     {
+        const uint16_t startOff = static_cast<uint16_t>(m_rng.nextU32() & 0x3FFFU);
         for (uint32_t tries = 0U; tries < 16384U; ++tries) {
-            const uint16_t candidate = m_nextEphemeralPort++;
-            if (m_nextEphemeralPort < 49152U)
-                m_nextEphemeralPort = 49152U;
+            const uint16_t candidate
+                = static_cast<uint16_t>(49152U + ((startOff + tries) & 0x3FFFU));
             bool inUse = false;
             for (size_t i = 0U; i < kMaxNetSockets; ++i) {
                 if (m_sockets[i].state != NetSocketState::Unused && m_sockets[i].domain == kAfInet
@@ -1125,7 +1209,7 @@ private:
             if (!inUse)
                 return candidate;
         }
-        return m_nextEphemeralPort++;
+        return static_cast<uint16_t>(49152U + startOff);
     }
 
     /// @brief Compute the next-hop IPv4 address for routing `dstIp`.
@@ -1154,26 +1238,82 @@ private:
         return false;
     }
 
+    /// @brief Record an outbound `ARP` request target IPv4 address to validate replies.
+    /// @param targetIp Target IPv4 address queried on the link.
+    void recordArpRequest(uint32_t targetIp) noexcept
+    {
+        size_t slot = kMaxArpEntries;
+        for (size_t i = 0U; i < kMaxArpEntries; ++i) {
+            if (m_arpRequestedValid[i] && m_arpRequestedIps[i] == targetIp)
+                return;
+            if (!m_arpRequestedValid[i] && slot == kMaxArpEntries)
+                slot = i;
+        }
+        if (slot == kMaxArpEntries)
+            slot = 0U;
+        m_arpRequestedValid[slot] = true;
+        m_arpRequestedIps[slot] = targetIp;
+    }
+
+    /// @brief Consume a pending outbound `ARP` request record matching `senderIp`.
+    /// @param senderIp Sender IPv4 address of an incoming `ARP` reply.
+    /// @return True when an outstanding request matched `senderIp`.
+    bool consumeArpRequest(uint32_t senderIp) noexcept
+    {
+        for (size_t i = 0U; i < kMaxArpEntries; ++i) {
+            if (m_arpRequestedValid[i] && m_arpRequestedIps[i] == senderIp) {
+                m_arpRequestedValid[i] = false;
+                m_arpRequestedIps[i] = 0U;
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// @brief Insert or update an `ARP` cache mapping and flush matching queued packets.
     /// @tparam Dev Frame device satisfying `NetFrameDevice`.
     /// @param dev Active frame transport device.
     /// @param ip Learned IPv4 address in host byte order.
     /// @param mac Learned 6-byte `MAC` address.
+    /// @param pinEntry True to pin this entry against overwrite and eviction.
     template <NetFrameDevice Dev>
-    void learnArpAndFlush(Dev& dev, uint32_t ip, const uint8_t mac[6]) noexcept
+    void learnArpAndFlush(Dev& dev, uint32_t ip, const uint8_t mac[6],
+        bool pinEntry = false) noexcept
     {
         size_t slot = kMaxArpEntries;
         for (size_t i = 0U; i < kMaxArpEntries; ++i) {
             if (m_arp[i].valid && m_arp[i].ip == ip) {
+                if (m_arp[i].pinned) {
+                    bool sameMac = true;
+                    for (size_t j = 0U; j < 6U; ++j) {
+                        if (m_arp[i].mac[j] != mac[j]) {
+                            sameMac = false;
+                            break;
+                        }
+                    }
+                    if (!sameMac)
+                        return;
+                }
                 slot = i;
                 break;
             }
             if (!m_arp[i].valid && slot == kMaxArpEntries)
                 slot = i;
         }
-        if (slot == kMaxArpEntries)
-            slot = 0U;
+        if (slot == kMaxArpEntries) {
+            for (size_t tries = 0U; tries < kMaxArpEntries; ++tries) {
+                const size_t cand = (m_arpEvictCursor + tries) % kMaxArpEntries;
+                if (!m_arp[cand].pinned) {
+                    slot = cand;
+                    m_arpEvictCursor = (cand + 1U) % kMaxArpEntries;
+                    break;
+                }
+            }
+            if (slot == kMaxArpEntries)
+                return;
+        }
         m_arp[slot].valid = true;
+        m_arp[slot].pinned = m_arp[slot].pinned || pinEntry;
         m_arp[slot].ip = ip;
         for (size_t j = 0U; j < 6U; ++j)
             m_arp[slot].mac[j] = mac[j];
@@ -1502,7 +1642,7 @@ private:
         *sock = NetSocket { };
     }
 
-    /// @brief Process an incoming `ARP` packet and reply when targeting `m_localIp`.
+    /// @brief Process an incoming `ARP` packet, rejecting unsolicited replies and pinning gateway.
     /// @tparam Dev Frame device satisfying `NetFrameDevice`.
     /// @param dev Active frame transport device.
     /// @param payload Raw `ARP` packet span.
@@ -1512,8 +1652,13 @@ private:
         ArpPacket arp { };
         if (!parseArp(payload, arp))
             return;
-        learnArpAndFlush(dev, arp.senderIp, arp.senderMac);
-        if (arp.opcode == kArpOpRequest && arp.targetIp == m_localIp) {
+        if (arp.senderIp == 0U || arp.senderIp == m_localIp || (arp.senderMac[0] & 1U) != 0U)
+            return;
+        if (arp.targetIp != m_localIp)
+            return;
+
+        if (arp.opcode == kArpOpRequest) {
+            learnArpAndFlush(dev, arp.senderIp, arp.senderMac, false);
             const uint8_t* mac = dev.macAddress();
             ArpPacket reply {
                 .opcode = kArpOpReply,
@@ -1528,6 +1673,8 @@ private:
             uint8_t ethBuf[64] { };
             const size_t ethLen = encodeEthernet(arp.senderMac, mac, kEthTypeArp, arpBuf, ethBuf);
             (void)dev.transmitFrame(victorios::types::Span<const uint8_t>(ethBuf, ethLen));
+        } else if (arp.opcode == kArpOpReply && consumeArpRequest(arp.senderIp)) {
+            learnArpAndFlush(dev, arp.senderIp, arp.senderMac, arp.senderIp == m_gatewayIp);
         }
     }
 
@@ -1535,8 +1682,10 @@ private:
     /// @tparam Dev Frame device satisfying `NetFrameDevice`.
     /// @param dev Active frame transport device.
     /// @param payload Raw IPv4 packet span.
+    /// @param nowTicks Current monotonic tick count.
     template <NetFrameDevice Dev>
-    void handleIpv4(Dev& dev, victorios::types::Span<const uint8_t> payload) noexcept
+    void handleIpv4(Dev& dev, victorios::types::Span<const uint8_t> payload,
+        uint64_t nowTicks) noexcept
     {
         Ipv4View ip { };
         if (!parseIpv4(payload, ip))
@@ -1606,15 +1755,16 @@ private:
         }
 
         if (ip.protocol == kIpProtoTcp)
-            handleTcp(dev, ip);
+            handleTcp(dev, ip, nowTicks);
     }
 
     /// @brief Advance remote `TCP` connection state machines on segment arrival.
     /// @tparam Dev Frame device satisfying `NetFrameDevice`.
     /// @param dev Active frame transport device.
     /// @param ip Parsed IPv4 packet carrying the `TCP` segment.
+    /// @param nowTicks Current monotonic tick count.
     template <NetFrameDevice Dev>
-    void handleTcp(Dev& dev, const Ipv4View& ip) noexcept
+    void handleTcp(Dev& dev, const Ipv4View& ip, uint64_t nowTicks) noexcept
     {
         TcpView seg { };
         if (!parseTcp(ip.srcIp, ip.dstIp, ip.payload, seg))
@@ -1649,7 +1799,15 @@ private:
                     }
                 }
                 if (listenerIdx >= 0) {
-                    const int64_t childId = create(kAfInet, kSockStream, kIpProtoTcp);
+                    size_t synRecvCount = 0U;
+                    for (size_t i = 0U; i < kMaxNetSockets; ++i) {
+                        if (m_sockets[i].state == NetSocketState::SynReceived)
+                            ++synRecvCount;
+                    }
+                    if (synRecvCount >= kMaxHalfOpenSynSockets)
+                        return;
+                    const int64_t childId = create(kAfInet, kSockStream, kIpProtoTcp, false,
+                        m_sockets[static_cast<size_t>(listenerIdx)].ownerUid);
                     if (childId >= 0LL) {
                         NetSocket& child = m_sockets[static_cast<size_t>(childId)];
                         child.state = NetSocketState::SynReceived;
@@ -1669,11 +1827,13 @@ private:
                             .pathLen = 0U,
                             .unixPath = { },
                         };
-                        child.tcpIss = 0x20400000U + (static_cast<uint32_t>(childId) << 16U);
+                        child.tcpIss = generateTcpIsn(child.localAddr.ipv4, child.peerAddr.ipv4,
+                            child.localAddr.port, child.peerAddr.port, nowTicks);
                         child.tcpSndUna = child.tcpIss;
                         child.tcpSndNxt = child.tcpIss + 1U;
                         child.tcpRcvNxt = seg.seqNum + 1U;
                         child.tcpPeerWin = seg.window;
+                        child.tcpLastTxTick = nowTicks;
                         if (!sendTcpSegment(dev, child.localAddr.ipv4, child.peerAddr.ipv4,
                                 child.localAddr.port, child.peerAddr.port, child.tcpIss,
                                 child.tcpRcvNxt, kTcpFlagSyn | kTcpFlagAck,
@@ -1697,11 +1857,27 @@ private:
         }
 
         if ((seg.flags & kTcpFlagRst) != 0U) {
+            if (match->state == NetSocketState::SynSent) {
+                if ((seg.flags & kTcpFlagAck) == 0U || seg.ackNum != match->tcpSndNxt)
+                    return;
+                match->lastError = 111;
+                match->peerClosed = true;
+                match->state = NetSocketState::Closed;
+                return;
+            }
+            if (seg.seqNum != match->tcpRcvNxt) {
+                if (static_cast<uint32_t>(seg.seqNum - match->tcpRcvNxt) < kNetStreamBufBytes) {
+                    (void)sendTcpSegment(dev, match->localAddr.ipv4, match->peerAddr.ipv4,
+                        match->localAddr.port, match->peerAddr.port, match->tcpSndNxt,
+                        match->tcpRcvNxt, kTcpFlagAck, victorios::types::Span<const uint8_t>());
+                }
+                return;
+            }
             if (match->state == NetSocketState::SynReceived) {
                 *match = NetSocket { };
                 return;
             }
-            match->lastError = (match->state == NetSocketState::SynSent) ? 111 : 104;
+            match->lastError = 104;
             match->peerClosed = true;
             match->state = NetSocketState::Closed;
             return;
@@ -1742,12 +1918,18 @@ private:
         }
 
         if (match->state == NetSocketState::Connected) {
-            if ((seg.flags & kTcpFlagAck) != 0U)
-                match->tcpSndUna = seg.ackNum;
+            if ((seg.flags & kTcpFlagAck) != 0U) {
+                const uint32_t delta = static_cast<uint32_t>(seg.ackNum - match->tcpSndUna);
+                const uint32_t inflight
+                    = static_cast<uint32_t>(match->tcpSndNxt - match->tcpSndUna);
+                if (delta <= inflight)
+                    match->tcpSndUna = seg.ackNum;
+            }
             bool ackNeeded = false;
+            size_t acceptBytes = 0U;
             if (!seg.payload.empty() && seg.seqNum == match->tcpRcvNxt) {
                 const size_t space = kNetStreamBufBytes - match->rxCount;
-                const size_t acceptBytes = seg.payload.size() < space ? seg.payload.size() : space;
+                acceptBytes = seg.payload.size() < space ? seg.payload.size() : space;
                 for (size_t i = 0U; i < acceptBytes; ++i) {
                     const size_t tail = (match->rxHead + match->rxCount) % kNetStreamBufBytes;
                     match->rxBuf[tail] = seg.payload[i];
@@ -1756,7 +1938,9 @@ private:
                 match->tcpRcvNxt += static_cast<uint32_t>(acceptBytes);
                 ackNeeded = true;
             }
-            if ((seg.flags & kTcpFlagFin) != 0U) {
+            if ((seg.flags & kTcpFlagFin) != 0U && !match->peerClosed
+                && static_cast<uint32_t>(seg.seqNum + static_cast<uint32_t>(acceptBytes))
+                    == match->tcpRcvNxt) {
                 match->tcpRcvNxt += 1U;
                 match->peerClosed = true;
                 ackNeeded = true;
@@ -1773,6 +1957,12 @@ private:
     NetSocket m_sockets[kMaxNetSockets] { };
     /// @brief Fixed `ARP` neighbor translation table.
     ArpEntry m_arp[kMaxArpEntries] { };
+    /// @brief IPv4 addresses with pending outbound `ARP` requests.
+    uint32_t m_arpRequestedIps[kMaxArpEntries] { };
+    /// @brief Validity flags for `m_arpRequestedIps`.
+    bool m_arpRequestedValid[kMaxArpEntries] { };
+    /// @brief Round-robin eviction cursor skipping pinned `ARP` entries.
+    size_t m_arpEvictCursor { 0U };
     /// @brief Pending IPv4 packets awaiting `ARP` resolution.
     PendingArpFrame m_pendingArp[kMaxPendingArpFrames] { };
     /// @brief Configured local IPv4 address.
@@ -1781,8 +1971,10 @@ private:
     uint32_t m_netmask { kDefaultNetmask };
     /// @brief Configured IPv4 default gateway address.
     uint32_t m_gatewayIp { kDefaultGatewayIp };
-    /// @brief Ephemeral port allocation cursor.
-    uint16_t m_nextEphemeralPort { 49152U };
+    /// @brief `ChaCha20` `CSPRNG` backing ephemeral ports and `TCP` `ISN` jitter.
+    victorios::sys::EntropyPool m_rng { };
+    /// @brief 256-bit `RFC` 6528 keyed secret for `TCP` Initial Sequence Numbers.
+    uint8_t m_isnSecret[victorios::sys::kEntropyKeyBytes] { };
     /// @brief Monotonic IPv4 packet identification counter.
     uint16_t m_ipId { 1U };
     /// @brief Flag indicating a recorded `ICMP` echo reply.

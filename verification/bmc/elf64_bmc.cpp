@@ -1,8 +1,11 @@
 #include "victorios/elf/Elf64.hpp"
 #include "victorios/elf/RelocateOps.hpp"
+#include "victorios/elf/TlsOps.hpp"
 
 #include <assert.h>
 #include <stdint.h>
+
+extern "C" uint64_t __VERIFIER_nondet_ulong(void);
 
 using victorios::elf::Elf64Header;
 using victorios::elf::Elf64Parser;
@@ -39,10 +42,71 @@ static uint64_t readLe64(const uint8_t* p) noexcept
         | (static_cast<uint64_t>(p[7]) << 56U);
 }
 
+static constexpr void writeLe16(uint8_t* dst, size_t off, uint16_t v) noexcept
+{
+    dst[off] = static_cast<uint8_t>(v & 0xFFU);
+    dst[off + 1U] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
+}
+
+static constexpr void writeLe32(uint8_t* dst, size_t off, uint32_t v) noexcept
+{
+    for (size_t i = 0U; i < 4U; ++i)
+        dst[off + i] = static_cast<uint8_t>((v >> (i * 8U)) & 0xFFU);
+}
+
+static constexpr void writeLe64(uint8_t* dst, size_t off, uint64_t v) noexcept
+{
+    for (size_t i = 0U; i < 8U; ++i)
+        dst[off + i] = static_cast<uint8_t>((v >> (i * 8U)) & 0xFFU);
+}
+
+static constexpr ParseError checkSyntheticPtPhdr(uint64_t phdrVaddr) noexcept
+{
+    constexpr size_t kImgSize = sizeof(Elf64Header) + 2U * sizeof(Elf64ProgramHeader) + 64U;
+    uint8_t img[kImgSize] { };
+    img[0] = kElfMagic0;
+    img[1] = kElfMagic1;
+    img[2] = kElfMagic2;
+    img[3] = kElfMagic3;
+    img[4] = kElfClass64;
+    img[5] = kElfDataLittleEndian;
+    writeLe16(img, 16U, victorios::elf::kObjectTypeDyn);
+    writeLe16(img, 18U, kElfMachineX86_64);
+    writeLe32(img, 20U, 1U);
+    writeLe64(img, 32U, sizeof(Elf64Header));
+    writeLe16(img, 52U, sizeof(Elf64Header));
+    writeLe16(img, 54U, sizeof(Elf64ProgramHeader));
+    writeLe16(img, 56U, 2U);
+
+    constexpr size_t ph0 = sizeof(Elf64Header);
+    writeLe32(img, ph0 + 0U, victorios::elf::kProgramTypeLoad);
+    writeLe32(img, ph0 + 4U, victorios::elf::kSegmentFlagRead);
+    writeLe64(img, ph0 + 8U, 0ULL);
+    writeLe64(img, ph0 + 16U, 0x400000ULL);
+    writeLe64(img, ph0 + 24U, 0x400000ULL);
+    writeLe64(img, ph0 + 32U, kImgSize);
+    writeLe64(img, ph0 + 40U, kImgSize);
+    writeLe64(img, ph0 + 48U, 4096ULL);
+
+    constexpr size_t ph1 = sizeof(Elf64Header) + sizeof(Elf64ProgramHeader);
+    writeLe32(img, ph1 + 0U, victorios::elf::kProgramTypePhdr);
+    writeLe32(img, ph1 + 4U, victorios::elf::kSegmentFlagRead);
+    writeLe64(img, ph1 + 8U, sizeof(Elf64Header));
+    writeLe64(img, ph1 + 16U, phdrVaddr);
+    writeLe64(img, ph1 + 32U, 2U * sizeof(Elf64ProgramHeader));
+    writeLe64(img, ph1 + 40U, 2U * sizeof(Elf64ProgramHeader));
+    writeLe64(img, ph1 + 48U, 8ULL);
+
+    victorios::elf::ProgramHeaderInfo phInfo { };
+    return Elf64Parser::extractProgramHeaderInfo(Span<const uint8_t>(img, kImgSize), phInfo);
+}
+
 int main()
 {
     static_assert(sizeof(Elf64Header) == 64U);
     static_assert(sizeof(Elf64ProgramHeader) == 56U);
+    static_assert(checkSyntheticPtPhdr(0x400000ULL + sizeof(Elf64Header)) == ParseError::Ok);
+    static_assert(checkSyntheticPtPhdr(0x800000ULL) == ParseError::SegmentOutOfBounds);
 
     // 1. Undersized buffer rejected by Elf64Parser before reading header fields.
     uint8_t img[64] { };
@@ -91,6 +155,53 @@ int main()
     assert(kElfMagic0 == 0x7FU && kElfMagic1 == 'E' && kElfMagic2 == 'L' && kElfMagic3 == 'F');
     assert(kElfClass64 == 2U && kElfDataLittleEndian == 1U && kElfMachineX86_64 == 62U);
     assert(kObjectTypeExec == 2U);
+
+    // 4. Reject PT_TLS filesz > memsz and vaddr + memsz wraparound.
+    Elf64ProgramHeader tlsBad { };
+    tlsBad.type = victorios::elf::kProgramTypeTls;
+    tlsBad.vaddr = 0x1000ULL;
+    tlsBad.filesz = 64ULL;
+    tlsBad.memsz = 32ULL;
+    tlsBad.align = 8ULL;
+    victorios::elf::TlsSegmentInfo tlsInfo { };
+    assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(
+               Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
+        == victorios::elf::TlsError::SizeOverflow);
+    tlsBad.vaddr = UINT64_MAX - 8ULL;
+    tlsBad.filesz = 16ULL;
+    tlsBad.memsz = 32ULL;
+    assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(
+               Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
+        == victorios::elf::TlsError::SizeOverflow);
+
+    // 5. Symbolic PT_TLS filesz > memsz rejection.
+    const uint64_t symFileSz = __VERIFIER_nondet_ulong();
+    const uint64_t symMemSz = __VERIFIER_nondet_ulong();
+    if (symFileSz > symMemSz) {
+        tlsBad.vaddr = 0x1000ULL;
+        tlsBad.filesz = symFileSz;
+        tlsBad.memsz = symMemSz;
+        assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(
+                   Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
+            == victorios::elf::TlsError::SizeOverflow);
+    }
+
+    // 6. Symbolic verification of PT_PHDR containment inside PT_LOAD segments.
+    const uint64_t symPhdrVaddr = __VERIFIER_nondet_ulong();
+    const uint64_t symTableBytes = __VERIFIER_nondet_ulong();
+    const uint64_t symLoadVaddr = __VERIFIER_nondet_ulong();
+    const uint64_t symLoadMemsz = __VERIFIER_nondet_ulong();
+    const bool inLoad = Elf64Parser::isPhdrRangeInLoadSegment(
+        symPhdrVaddr, symTableBytes, symLoadVaddr, symLoadMemsz);
+    if (symLoadMemsz == 0ULL || symPhdrVaddr > UINT64_MAX - symTableBytes
+        || symLoadVaddr > UINT64_MAX - symLoadMemsz) {
+        assert(!inLoad);
+    } else if (symPhdrVaddr >= symLoadVaddr
+        && (symPhdrVaddr + symTableBytes) <= (symLoadVaddr + symLoadMemsz)) {
+        assert(inLoad);
+    } else {
+        assert(!inLoad);
+    }
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     assert(false);

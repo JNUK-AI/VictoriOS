@@ -32,11 +32,13 @@ struct Ring3RtcPortIo {
 static_assert(victorios::hal::PortIoDevice<Ring3RtcPortIo>, "Ring3RtcPortIo must satisfy PortIoDevice");
 
 /// @brief Ring-3 entry point for the device driver server (drv.elf).
-extern "C" [[noreturn]] void driverServerEntry()
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEntry()
 {
     using namespace victorios::abi;
     using namespace victorios::ipc;
     using namespace victorios::user;
+
+    initServerStackGuard();
 
     if (sysMapFrame(2U, kVfsDrvBufAddr, true) != 0LL
         || sysMapFrame(3U, kDrvRamdiskAddr, false) != 0LL) {

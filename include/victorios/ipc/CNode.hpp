@@ -8,7 +8,7 @@
 namespace victorios::ipc {
 
 /// @brief Fixed slot count per root capability table (CNode).
-inline constexpr size_t kCNodeSlots = 160U;
+inline constexpr size_t kCNodeSlots = 208U;
 
 /// @brief Sentinel capability slot index representing no capability transfer.
 inline constexpr uint32_t kInvalidCapSlot = 0xFFFFFFFFU;

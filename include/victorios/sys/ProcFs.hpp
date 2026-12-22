@@ -255,25 +255,28 @@ public:
         return parsePathWithCaller(normPath, 0, outPid, unusedFd);
     }
 
+    /// @brief Maximum process identifier encodable inside a 24-bit `/proc` backend handle.
+    static constexpr int32_t kMaxPackedProcPid = 0xFFFFFE;
+
     /// @brief Pack a `ProcPathKind` and target process identifier into a 32-bit descriptor backend key.
     /// @param kind Virtual entry kind.
-    /// @param pid Process identifier, or zero for global `/proc` nodes.
-    /// @return Packed 32-bit backend handle stored on `FdEntry::backendId`.
+    /// @param pid Process identifier (`0..0xFFFFFE`), or zero for global `/proc` nodes.
+    /// @return Non-negative packed 32-bit backend handle stored on `FdEntry::backendId`.
     static constexpr int32_t packHandle(ProcPathKind kind, int32_t pid) noexcept
     {
-        return static_cast<int32_t>((static_cast<uint32_t>(kind) << 16U)
-            | (static_cast<uint32_t>(pid) & 0xFFFFU));
+        return static_cast<int32_t>(((static_cast<uint32_t>(kind) & 0x7FU) << 24U)
+            | (static_cast<uint32_t>(pid) & 0xFFFFFFU));
     }
 
     /// @brief Unpack a 32-bit `FdEntry::backendId` back into `ProcPathKind` and process identifier.
     /// @param handle Packed backend identifier.
     /// @param outKind Output `ProcPathKind`.
-    /// @param outPid Output process identifier value.
+    /// @param outPid Output process identifier value (`0..0xFFFFFF`).
     static constexpr void unpackHandle(int32_t handle, ProcPathKind& outKind, int32_t& outPid) noexcept
     {
         const uint32_t raw = static_cast<uint32_t>(handle);
-        outKind = static_cast<ProcPathKind>((raw >> 16U) & 0xFFU);
-        outPid = static_cast<int32_t>(raw & 0xFFFFU);
+        outKind = static_cast<ProcPathKind>((raw >> 24U) & 0x7FU);
+        outPid = static_cast<int32_t>(raw & 0xFFFFFFU);
     }
 
     /// @brief Format `/proc/stat` CPU counters derived from total ticks and process activity.

@@ -33,8 +33,14 @@ inline constexpr size_t kIdtEntryCount = 256U;
 /// @brief IDT gate attribute byte for a 64-bit Ring-0 interrupt gate that disables interrupts.
 inline constexpr uint8_t kIdtAttrInterruptGate = 0x8EU;
 
+/// @brief IDT gate attribute byte for a 64-bit Ring-3 callable interrupt gate (`DPL = 3`).
+inline constexpr uint8_t kIdtAttrUserInterruptGate = 0xEEU;
+
 /// @brief IDT gate attribute byte for a 64-bit Ring-0 trap gate.
 inline constexpr uint8_t kIdtAttrTrapGate = 0x8FU;
+
+/// @brief Exception vector for the debug trap (`#DB`, Interrupt Stack Table 4).
+inline constexpr uint8_t kVectorDebug = 1U;
 
 /// @brief Exception vector for a Non-Maskable Interrupt (`#NMI`, Interrupt Stack Table 2).
 inline constexpr uint8_t kVectorNmi = 2U;

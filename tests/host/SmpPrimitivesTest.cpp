@@ -149,6 +149,24 @@ TEST(SmpPrimitivesTest, TlbShootdownStateTransitionsAndValidation)
     EXPECT_TRUE(state.finish());
     EXPECT_FALSE(state.active);
     EXPECT_EQ(state.pendingMask, 0U);
+
+    // Timeout recovery via abort() clears stuck state and permits fresh shootdowns.
+    uint64_t vaOut = 0ULL;
+    EXPECT_FALSE(state.targetVa(vaOut));
+    EXPECT_FALSE(state.abort());
+    EXPECT_TRUE(state.begin(0U, 0xFU, 0x4000ULL, 0x8000ULL, 1ULL));
+    EXPECT_TRUE(state.targetVa(vaOut));
+    EXPECT_EQ(vaOut, 0x8000ULL);
+    EXPECT_TRUE(state.acknowledge(1U));
+    EXPECT_FALSE(state.finish());
+    EXPECT_TRUE(state.abort());
+    EXPECT_FALSE(state.active);
+    EXPECT_EQ(state.pendingMask, 0U);
+    EXPECT_TRUE(state.begin(2U, 0xFU, 0x4000ULL, 0x9000ULL, 1ULL));
+    EXPECT_TRUE(state.acknowledge(0U));
+    EXPECT_TRUE(state.acknowledge(1U));
+    EXPECT_TRUE(state.acknowledge(3U));
+    EXPECT_TRUE(state.finish());
 }
 
 TEST(SmpPrimitivesTest, ZeroizeBytesPagesAndFxState)

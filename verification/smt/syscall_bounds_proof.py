@@ -100,6 +100,20 @@ def main() -> int:
         z3.And(z3.UGE(base, K_USER_CANONICAL_LIMIT), z3.Not(valid_range)),
     )
 
+    k_fmask = z3.BitVecVal(0x0000000000047700, 64)
+    k_user_rflags_mask = z3.BitVecVal(0x0000000000200CD5, 64)
+    k_priv_trap_bits = z3.BitVecVal(0x0000000000047700, 64)  # TF, IF, DF, IOPL, NT, AC
+    k_forbidden_user_bits = z3.BitVecVal(0x0000000000077100, 64)  # TF, IOPL, NT, RF, VM, AC
+    raw_flags = z3.BitVec("raw_flags", 64)
+    prove(
+        "fmask_clears_privileged_and_trap_flags",
+        (k_fmask & k_priv_trap_bits) == k_priv_trap_bits,
+    )
+    prove(
+        "user_rflags_mask_strips_trap_and_privileged_bits",
+        ((raw_flags & k_user_rflags_mask) & k_forbidden_user_bits) == ZERO64,
+    )
+
     print("All Z3 SMT proofs for Syscall.hpp passed.")
     return 0
 

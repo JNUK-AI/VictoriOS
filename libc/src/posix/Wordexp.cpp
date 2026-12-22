@@ -17,15 +17,15 @@ int wordexp(const char* words, wordexp_t* pwordexp, int flags)
 {
     if (words == nullptr || pwordexp == nullptr)
         return WRDE_SYNTAX;
-    if ((flags & WRDE_REUSE) == 0 || pwordexp->we_wordv == nullptr) {
+    const bool append = (flags & WRDE_APPEND) != 0;
+    const bool reuse = (flags & WRDE_REUSE) != 0;
+    const size_t reqOffs = (flags & WRDE_DOOFFS) != 0 ? pwordexp->we_offs : 0U;
+    if (!append || reuse || pwordexp->we_wordv == nullptr) {
         (void)memset(pwordexp->__storage, 0, sizeof(pwordexp->__storage));
         (void)memset(pwordexp->__ptrs, 0, sizeof(pwordexp->__ptrs));
         pwordexp->we_wordc = 0U;
-        pwordexp->we_offs = 0U;
+        pwordexp->we_offs = reqOffs;
         pwordexp->we_wordv = pwordexp->__ptrs;
-    }
-    if ((flags & WRDE_APPEND) != 0 && pwordexp->we_wordc > 0U) {
-        // Continue appending to the last word.
     }
 
     victorios::libc::WordexpResult res { };
@@ -46,10 +46,18 @@ int wordexp(const char* words, wordexp_t* pwordexp, int flags)
             return WRDE_CMDSUB;
     }
 
-    const size_t offs = (flags & WRDE_DOOFFS) != 0 ? pwordexp->we_offs : 0U;
-    size_t base = (flags & WRDE_APPEND) != 0 ? pwordexp->we_wordc : 0U;
-    if (base + expanded.count > victorios::libc::kMaxWordexpWords)
+    const bool effectiveAppend = append && !reuse;
+    const size_t offs = reqOffs;
+    const size_t base = effectiveAppend ? pwordexp->we_wordc : 0U;
+    constexpr size_t kMaxPtrSlots = victorios::libc::kMaxWordexpWords - 1U;
+    if (offs > kMaxPtrSlots || base > kMaxPtrSlots - offs
+        || expanded.count > kMaxPtrSlots - offs - base) {
         return WRDE_NOSPACE;
+    }
+    if (!effectiveAppend) {
+        for (size_t i = 0U; i < offs; ++i)
+            pwordexp->__ptrs[i] = nullptr;
+    }
     for (size_t w = 0U; w < expanded.count; ++w) {
         char* dst = pwordexp->__storage + (offs + base + w) * victorios::libc::kMaxWordexpWord;
         const size_t len = victorios::libc::strLen(expanded.words[w]);
@@ -58,7 +66,8 @@ int wordexp(const char* words, wordexp_t* pwordexp, int flags)
         (void)victorios::libc::memCpy(dst, expanded.words[w], len + 1U);
         pwordexp->__ptrs[offs + base + w] = dst;
     }
-    pwordexp->we_wordc = offs + base + expanded.count;
+    pwordexp->__ptrs[offs + base + expanded.count] = nullptr;
+    pwordexp->we_wordc = base + expanded.count;
     pwordexp->we_wordv = pwordexp->__ptrs;
     pwordexp->we_offs = offs;
     return 0;

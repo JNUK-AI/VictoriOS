@@ -246,3 +246,43 @@ TEST(LibcPhase4Test, RegexIcaseNegatedBracketAndUtf8EscapedHighByte)
     EXPECT_EQ(compileRegex(prog, "\xf4\x8f\xbf\xbf", 0, true), 0);
     EXPECT_EQ(compileRegex(prog, "\xc3", 0, true), kRegBadPat);
 }
+
+TEST(LibcPhase4Test, RejectsInvalidIntervalsAndRunsLinearNfaWithoutStackOverflow)
+{
+    using namespace victorios::libc;
+
+    RegexProgram prog { };
+    EXPECT_EQ(compileRegex(prog, "a{5,2}", kRegExtended), kRegBadPat);
+    EXPECT_EQ(compileRegex(prog, "a{300}", kRegExtended), kRegBadPat);
+    ASSERT_EQ(compileRegex(prog, "a{2,4}", kRegExtended), 0);
+    EXPECT_EQ(execRegex(prog, "a", 1U, nullptr, 0), kRegNoMatch);
+    EXPECT_EQ(execRegex(prog, "aaa", 1U, nullptr, 0), 0);
+
+    // Long .* match must run iteratively without exhausting a 32 KiB stack.
+    std::string longStr(500U, 'x');
+    RegexMatch m[2] { };
+    ASSERT_EQ(compileRegex(prog, ".*", kRegExtended), 0);
+    EXPECT_EQ(execRegex(prog, longStr.c_str(), 1U, m, 0), 0);
+    EXPECT_EQ(m[0].rmSo, 0);
+    EXPECT_EQ(m[0].rmEo, 500);
+
+    // Pathological ReDoS pattern completes immediately in linear time.
+    const char* evil = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaac";
+    ASSERT_EQ(compileRegex(prog, "(a+)+b", kRegExtended), 0);
+    EXPECT_EQ(execRegex(prog, evil, 2U, m, 0), kRegNoMatch);
+    EXPECT_EQ(fnMatch("*a*a*a*a*a*a*b", evil, 0), 1);
+
+    // Excessive parenthesized nesting depth fails closed without stack overflow.
+    std::string deepEre(64U, '(');
+    deepEre += 'a';
+    deepEre.append(64U, ')');
+    EXPECT_EQ(compileRegex(prog, deepEre.c_str(), kRegExtended), kRegBadPat);
+
+    std::string deepBre;
+    for (size_t i = 0U; i < 64U; ++i)
+        deepBre += "\\(";
+    deepBre += 'a';
+    for (size_t i = 0U; i < 64U; ++i)
+        deepBre += "\\)";
+    EXPECT_EQ(compileRegex(prog, deepBre.c_str(), 0), kRegBadPat);
+}

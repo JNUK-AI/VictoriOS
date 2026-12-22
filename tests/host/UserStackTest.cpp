@@ -77,3 +77,40 @@ TEST(UserStackTest, RejectsInvalidBuffersOverflowAndTooManyArguments)
     std::array<uint8_t, 4096U> okStack { };
     EXPECT_FALSE(UserStackBuilder::build(okStack, victorios::mm::kUserStackTop, manyArgs, { }, { }, rsp));
 }
+
+TEST(UserStackTest, CopiesCallerRandomBytesIntoAtRandom)
+{
+    std::array<uint8_t, 4096U> stack { };
+    const uint64_t stackTop = victorios::mm::kUserStackTop;
+    const uint64_t stackBase = stackTop - stack.size();
+    const std::array<uint8_t, 16U> entropy {
+        0xDEU,
+        0xADU,
+        0xBEU,
+        0xEFU,
+        0x11U,
+        0x22U,
+        0x33U,
+        0x44U,
+        0x55U,
+        0x66U,
+        0x77U,
+        0x88U,
+        0x99U,
+        0xAAU,
+        0xBBU,
+        0xCCU,
+    };
+    uint64_t initialRsp = 0ULL;
+    ASSERT_TRUE(UserStackBuilder::build(stack, stackTop, { }, { }, { }, initialRsp, entropy));
+
+    const size_t auxOff = static_cast<size_t>((initialRsp - stackBase) + 3ULL * 8ULL);
+    uint64_t tag = 0ULL;
+    uint64_t addr = 0ULL;
+    std::memcpy(&tag, stack.data() + auxOff, sizeof(tag));
+    std::memcpy(&addr, stack.data() + auxOff + 8ULL, sizeof(addr));
+    ASSERT_EQ(tag, kAtRandom);
+    ASSERT_GE(addr, stackBase);
+    ASSERT_LE(addr + 16ULL, stackTop);
+    EXPECT_EQ(std::memcmp(stack.data() + (addr - stackBase), entropy.data(), 16U), 0);
+}

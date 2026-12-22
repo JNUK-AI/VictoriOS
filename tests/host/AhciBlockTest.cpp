@@ -175,6 +175,8 @@ TEST(AhciBlockTest, Supports28BitFallbackAndRejectsInvalidPortsOrErrors)
     AhciBlock<MockAhciMmio> blk;
     EXPECT_FALSE(blk.initialize(0U, dma, 0x30000000ULL, 1U));
     EXPECT_FALSE(blk.initialize(0x100000ULL, dma, 0x30000000ULL, 0U)); // PI bit 0 not set
+    EXPECT_FALSE(blk.initialize(0x100000ULL, dma, 0x30000000ULL, 30U));
+    EXPECT_FALSE(blk.initialize(0x100000ULL, dma, 0x30000000ULL, 31U));
     EXPECT_FALSE(blk.readSectors(0ULL, 1U, victorios::types::Span<uint8_t>(dma, kAhciSectorSize)));
     EXPECT_FALSE(blk.writeSectors(0ULL, 1U, victorios::types::Span<const uint8_t>(dma, kAhciSectorSize)));
     EXPECT_FALSE(blk.flush());

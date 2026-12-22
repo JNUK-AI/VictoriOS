@@ -69,6 +69,43 @@ int main()
     pipe.closeWriter();
     assert(!pipe.isActive());
 
+    // 3. Sha256Digest constant-time equality over symbolic bytes.
+    victorios::sys::Sha256Digest d1 { };
+    victorios::sys::Sha256Digest d2 { };
+    d1.bytes[0] = __VERIFIER_nondet_uchar();
+    d2.bytes[0] = d1.bytes[0];
+    assert(d1.equals(d2));
+    d2.bytes[0] = static_cast<uint8_t>(d1.bytes[0] ^ 1U);
+    assert(!d1.equals(d2));
+
+    // 4. Symbolic credential-drop invariants for setreuid and non-root egid == 0.
+    const uint32_t dropUid = __VERIFIER_nondet_uint();
+    if (dropUid != 0U && dropUid != victorios::sys::kNoId) {
+        ProcessCredentials dropped = kRootCreds;
+        assert(victorios::sys::applyCredChange(
+                   dropped, victorios::sys::CredChange::SetReuid, dropUid, dropUid)
+            == 0LL);
+        assert(dropped.uid == dropUid && dropped.euid == dropUid && dropped.suid == dropUid);
+        assert(victorios::sys::applyCredChange(
+                   dropped, victorios::sys::CredChange::SetEuid, 0U, 0U)
+            == victorios::abi::kErrPerm);
+    }
+
+    const uint32_t nonRootUid = __VERIFIER_nondet_uint();
+    const uint32_t targetGid = __VERIFIER_nondet_uint();
+    if (nonRootUid != 0U && targetGid != 0U) {
+        ProcessCredentials egidZero { };
+        egidZero.uid = nonRootUid;
+        egidZero.euid = nonRootUid;
+        egidZero.suid = nonRootUid;
+        egidZero.gid = 0U;
+        egidZero.egid = 0U;
+        egidZero.sgid = 0U;
+        assert(victorios::sys::applyCredChange(
+                   egidZero, victorios::sys::CredChange::SetGid, targetGid, 0U)
+            == victorios::abi::kErrPerm);
+    }
+
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     assert(false);
 #endif

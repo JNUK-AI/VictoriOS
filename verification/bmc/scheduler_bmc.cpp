@@ -56,6 +56,12 @@ int main()
     VICTORIOS_VERIFY_ASSERT(sched.wakeThread(rt.tid));
     VICTORIOS_VERIFY_ASSERT(rt.state == victorios::sched::ThreadState::Ready);
 
+    // Removing a lower-index exited thread must preserve currentThread().
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &rt);
+    normal.state = victorios::sched::ThreadState::Exited;
+    VICTORIOS_VERIFY_ASSERT(sched.removeExitedThread(normal.tid));
+    VICTORIOS_VERIFY_ASSERT(sched.currentThread() == &rt);
+
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     VICTORIOS_VERIFY_ASSERT(false);
 #endif

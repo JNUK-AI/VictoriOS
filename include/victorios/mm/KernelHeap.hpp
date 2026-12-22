@@ -1,5 +1,6 @@
 #pragma once
 
+#include "victorios/mm/Zeroize.hpp"
 #include "victorios/types/Freestanding.hpp"
 #include "victorios/types/Ownership.hpp"
 
@@ -142,6 +143,8 @@ public:
             if (cur == target) {
                 if (cur->isFree)
                     return false;
+                zeroizeBytes(reinterpret_cast<uint8_t*>(cur) + sizeof(BlockHeader),
+                    cur->payloadSize);
                 cur->isFree = true;
                 coalesce();
                 return true;

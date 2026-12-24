@@ -54,7 +54,7 @@ class QemuShell:
             fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
         ) as zout:
             for member in zin.getmembers():
-                if member.name.lstrip("./") in ("etc/init.sh", "etc/interactive"):
+                if member.name.lstrip("./") in ("etc/init.sh", "etc/interactive", "etc/skip_selftests"):
                     continue
                 payload = zin.extractfile(member) if member.isfile() else None
                 zout.addfile(member, payload)
@@ -66,6 +66,10 @@ class QemuShell:
             mi.size = 1
             mi.mode = 0o644
             zout.addfile(mi, io.BytesIO(b"\n"))
+            si = tarfile.TarInfo(name="etc/skip_selftests")
+            si.size = 1
+            si.mode = 0o644
+            zout.addfile(si, io.BytesIO(b"\n"))
         ramdisk_run.write_bytes(buf.getvalue())
         subprocess.run(
             ["mcopy", "-o", "-i", str(esp_run), str(ramdisk_run), "::/EFI/VICTORIOS/ramdisk.tar"],

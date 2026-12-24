@@ -20,13 +20,13 @@ inline constexpr uint16_t kDispatchPrivilegedPortLimit = 1024U;
 inline constexpr uint64_t kVmProtSealRelro = 0x8ULL;
 
 /// @brief Check whether a caller can signal or reschedule a target thread.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param isPosixServer True when the caller is `posix.elf`.
 /// @param callerTgid Caller thread-group identifier.
 /// @param targetTgid Target thread-group identifier.
 /// @param targetIsUser True when the target runs in Ring 3.
 /// @param targetIsSystemServer True when the target runs a protected Ring-3 system server.
-/// @return True when the request is authorized.
+/// @return True when the request is authorised.
 constexpr bool canCallerTargetTid(bool isPosixServer, uint64_t callerTgid,
     uint64_t targetTgid, bool targetIsUser, bool targetIsSystemServer = false) noexcept
 {
@@ -35,10 +35,10 @@ constexpr bool canCallerTargetTid(bool isPosixServer, uint64_t callerTgid,
     return isPosixServer || (callerTgid != 0ULL && callerTgid == targetTgid);
 }
 
-/// @brief Check whether normalized `candidate` lies strictly beneath normalized `ancestor`.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
-/// @param candidate Candidate normalized destination path.
-/// @param ancestor Normalized source directory path.
+/// @brief Check whether normalised `candidate` lies strictly beneath normalised `ancestor`.
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @param candidate Candidate normalised destination path.
+/// @param ancestor Normalised source directory path.
 /// @return True when `candidate` is a strict subdirectory path beneath `ancestor`.
 constexpr bool isStrictDescendantPath(victorios::types::StringView candidate,
     victorios::types::StringView ancestor) noexcept
@@ -55,7 +55,7 @@ constexpr bool isStrictDescendantPath(victorios::types::StringView candidate,
 }
 
 /// @brief Validate an anonymous `VmMap` size and `W^X` protection mask.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param sizeBytes Requested mapping size in bytes.
 /// @param prot Protection bitmask (`1=R`, `2=W`, `4=X`).
 /// @param maxBytes Maximum allowed mapping size in bytes.
@@ -71,7 +71,7 @@ constexpr bool isValidVmMapRequest(uint64_t sizeBytes, uint64_t prot,
 }
 
 /// @brief Validate a `VmProtect` span and `W^X` protection mask.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param sizeBytes Requested range length in bytes.
 /// @param prot Protection bitmask (`1=R`, `2=W`, `4=X`, `0=NONE`, `0x9=R|SEAL_RELRO`).
 /// @param maxSpan Maximum allowed range span in bytes.
@@ -89,12 +89,12 @@ constexpr bool isValidVmProtectRequest(uint64_t sizeBytes, uint64_t prot,
 }
 
 /// @brief Validate a Ring-0 `RLIMIT_AS` or `RLIMIT_MEMLOCK` update against its hard ceiling.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param newCur Requested soft limit.
 /// @param newMax Requested hard limit.
 /// @param hardCeiling Existing Ring-0 hard-limit ceiling for the target process.
 /// @param isPosixServer True when `posix.elf` authoritatively applies a validated update.
-/// @return True when the update obeys ordering and hard-ceiling authorization.
+/// @return True when the update obeys ordering and hard-ceiling authorisation.
 constexpr bool canApplyKernelRlimit(uint64_t newCur, uint64_t newMax, uint64_t hardCeiling,
     bool isPosixServer) noexcept
 {
@@ -104,10 +104,10 @@ constexpr bool canApplyKernelRlimit(uint64_t newCur, uint64_t newMax, uint64_t h
 }
 
 /// @brief Check whether `callerIsRoot` can select scheduler `policy`.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param policy Requested scheduling policy identifier.
 /// @param callerIsRoot True when caller holds root credentials.
-/// @return True when the policy is valid and authorized.
+/// @return True when the policy is valid and authorised.
 constexpr bool isValidSchedulerPolicy(uint32_t policy, bool callerIsRoot) noexcept
 {
     if (policy == 0U)
@@ -117,11 +117,11 @@ constexpr bool isValidSchedulerPolicy(uint32_t policy, bool callerIsRoot) noexce
     return false;
 }
 
-/// @brief Compute 4 KiB backing pages for `SHM` growth without integer wraparound.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @brief Compute 4 kB backing pages for `SHM` growth without integer wraparound.
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param newLen Requested object size in bytes.
 /// @param maxPages Maximum allowed backing page count.
-/// @param outPages Output required 4 KiB page count.
+/// @param outPages Output required 4 kB page count.
 /// @return True when `newLen` fits within `maxPages * 4096`.
 constexpr bool computeShmBackingPages(uint64_t newLen, uint64_t maxPages,
     uint64_t& outPages) noexcept
@@ -136,7 +136,7 @@ constexpr bool computeShmBackingPages(uint64_t newLen, uint64_t maxPages,
 }
 
 /// @brief Check whether a caller can inspect `/proc/<targetPid>` entries.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param callerPid Caller process identifier.
 /// @param targetPid Target process identifier.
 /// @param callerIsRoot True when caller holds root credentials.
@@ -148,32 +148,32 @@ constexpr bool canAccessProcPid(uint32_t callerPid, uint32_t targetPid,
 }
 
 /// @brief Check whether a caller can create a socket of type `sockType`.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param sockType Base socket type without `SOCK_NONBLOCK`/`SOCK_CLOEXEC` flags.
 /// @param callerIsRoot True when caller holds root credentials.
-/// @return True when creation is authorized.
+/// @return True when creation is authorised.
 constexpr bool canCreateSocketType(int32_t sockType, bool callerIsRoot) noexcept
 {
     return sockType != kDispatchSockRaw || callerIsRoot;
 }
 
 /// @brief Check whether a caller can bind an `AF_INET` port number.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param port Host-order `AF_INET` port number (`0` requests ephemeral allocation).
 /// @param callerIsRoot True when caller holds root credentials.
-/// @return True when binding is authorized.
+/// @return True when binding is authorised.
 constexpr bool canBindInetPort(uint16_t port, bool callerIsRoot) noexcept
 {
     return port == 0U || port >= kDispatchPrivilegedPortLimit || callerIsRoot;
 }
 
 /// @brief Validate a `setrlimit` transition for soft and hard limits.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param newCur Requested soft limit (`rlim_cur`).
 /// @param newMax Requested hard limit (`rlim_max`).
 /// @param oldMax Existing hard limit (`rlim_max`).
 /// @param callerIsRoot True when caller holds root credentials.
-/// @return True when the transition is valid and authorized.
+/// @return True when the transition is valid and authorised.
 constexpr bool canUpdateRlimit(uint64_t newCur, uint64_t newMax, uint64_t oldMax,
     bool callerIsRoot) noexcept
 {
@@ -183,7 +183,7 @@ constexpr bool canUpdateRlimit(uint64_t newCur, uint64_t newMax, uint64_t oldMax
 }
 
 /// @brief Compute overflow-safe page bounds for `PT_GNU_RELRO` protection.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param relroVaddr Unbiased `PT_GNU_RELRO` virtual start address.
 /// @param relroMemsz `PT_GNU_RELRO` memory size in bytes.
 /// @param exactLoadMatch True when a dedicated `PT_LOAD` matches `[vaddr, memsz)`.
@@ -208,9 +208,9 @@ constexpr bool computeRelroProtectionBounds(uint64_t relroVaddr, uint64_t relroM
     return true;
 }
 
-/// @brief Check whether absolute normalized `path` stays confined inside `rootDir`.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
-/// @param path Absolute normalized path to validate.
+/// @brief Check whether absolute normalised `path` stays confined inside `rootDir`.
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @param path Absolute normalised path to validate.
 /// @param rootDir Process `chroot` root directory prefix.
 /// @return True when `path` equals `rootDir` or lies strictly beneath it.
 constexpr bool isPathWithinRoot(victorios::types::StringView path,
@@ -228,7 +228,7 @@ constexpr bool isPathWithinRoot(victorios::types::StringView path,
 }
 
 /// @brief Check whether a `ProcSpawn` `IA32_FS_BASE` address is canonical for Ring 3.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param fsBase Candidate user `FS` base register value.
 /// @param canonicalLimit Exclusive upper canonical user address limit.
 /// @return True when `fsBase` lies strictly below `canonicalLimit`.
@@ -238,7 +238,7 @@ constexpr bool isValidUserFsBase(uint64_t fsBase, uint64_t canonicalLimit) noexc
 }
 
 /// @brief Map a Ring-3 CPU exception vector (`0..31`) to a POSIX signal and code.
-/// @satisfies `VICTORIOS-SEC-DISP-001`
+/// @satisfies `VICTORIOS-SEC-DISP-001-01`
 /// @param vector Hardware exception vector number.
 /// @param outSig Output POSIX signal number.
 /// @param outCode Output signal code (`si_code`).

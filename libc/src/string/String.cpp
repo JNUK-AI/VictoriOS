@@ -151,6 +151,36 @@ extern "C" int toupper(int ch)
 /// @return Original `dst` pointer.
 extern "C" void* memcpy(void* dst, const void* src, size_t count)
 {
+#if defined(__x86_64__) && defined(__SSE2__)
+    if (count >= 64U) {
+        /// @brief 16-byte vector type for `SSE2` bulk memory copies.
+        using Vec16 = uint8_t __attribute__((__vector_size__(16)));
+        /// @brief Packed wrapper guaranteeing unaligned `movups`/`movdqu` codegen.
+        struct __attribute__((packed)) UnalignedVec16 {
+            /// @brief Wrapped 16-byte vector payload.
+            Vec16 v;
+        };
+        auto* __restrict__ d = static_cast<uint8_t*>(dst);
+        const auto* __restrict__ s = static_cast<const uint8_t*>(src);
+        size_t rem = count;
+        while (rem >= 64U) {
+            const Vec16 v0 = reinterpret_cast<const UnalignedVec16*>(s)->v;
+            const Vec16 v1 = reinterpret_cast<const UnalignedVec16*>(s + 16U)->v;
+            const Vec16 v2 = reinterpret_cast<const UnalignedVec16*>(s + 32U)->v;
+            const Vec16 v3 = reinterpret_cast<const UnalignedVec16*>(s + 48U)->v;
+            reinterpret_cast<UnalignedVec16*>(d)->v = v0;
+            reinterpret_cast<UnalignedVec16*>(d + 16U)->v = v1;
+            reinterpret_cast<UnalignedVec16*>(d + 32U)->v = v2;
+            reinterpret_cast<UnalignedVec16*>(d + 48U)->v = v3;
+            d += 64U;
+            s += 64U;
+            rem -= 64U;
+        }
+        if (rem > 0U)
+            (void)victorios::libc::memCpy(d, s, rem);
+        return dst;
+    }
+#endif
     return victorios::libc::memCpy(dst, src, count);
 }
 

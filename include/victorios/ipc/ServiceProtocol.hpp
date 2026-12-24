@@ -12,16 +12,16 @@ namespace victorios::ipc {
 inline constexpr uint64_t kClientPosixBufAddr = 0x0000700000000000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the POSIX-to-Virtual File System (VFS) shared frame.
-inline constexpr uint64_t kPosixVfsBufAddr = 0x0000700000001000ULL;
+inline constexpr uint64_t kPosixVfsBufAddr = 0x0000700000002000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the VFS-to-driver shared frame.
-inline constexpr uint64_t kVfsDrvBufAddr = 0x0000700000002000ULL;
+inline constexpr uint64_t kVfsDrvBufAddr = 0x0000700000004000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the read-only Tape Archive (TAR) ramdisk frame inside drv.elf.
-inline constexpr uint64_t kDrvRamdiskAddr = 0x0000700000003000ULL;
+inline constexpr uint64_t kDrvRamdiskAddr = 0x0000700000010000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the POSIX-to-network shared frame.
-inline constexpr uint64_t kPosixNetBufAddr = 0x0000700000004000ULL;
+inline constexpr uint64_t kPosixNetBufAddr = 0x0000700000006000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the `e1000` `MMIO` aperture inside `net.elf`.
 inline constexpr uint64_t kNetMmioAddr = 0x0000700000100000ULL;
@@ -30,7 +30,7 @@ inline constexpr uint64_t kNetMmioAddr = 0x0000700000100000ULL;
 inline constexpr uint64_t kNetDmaAddr = 0x0000700000200000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the VFS-to-block shared frame.
-inline constexpr uint64_t kVfsBlkBufAddr = 0x0000700000005000ULL;
+inline constexpr uint64_t kVfsBlkBufAddr = 0x0000700000008000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the `AHCI` `MMIO` aperture inside `blk.elf`.
 inline constexpr uint64_t kBlkMmioAddr = 0x0000700000300000ULL;
@@ -41,13 +41,28 @@ inline constexpr uint64_t kBlkDmaAddr = 0x0000700000400000ULL;
 /// @brief Virtual base inside `posix.elf` mapping per-process client SharedIpcBuffer pool slots.
 inline constexpr uint64_t kPosixClientPoolBase = 0x0000700001000000ULL;
 
-/// @brief Byte capacity of the path slot inside one 4 KiB SharedIpcBuffer page.
+/// @brief Maximum concurrent worker threads spawned inside `posix.elf` and `vfs.elf`.
+inline constexpr size_t kMaxServerWorkers = 4U;
+
+/// @brief Virtual base for secondary worker `posix -> vfs` `SharedIpcBuffer` mappings.
+inline constexpr uint64_t kPosixVfsWorkerBufBase = 0x0000700002000000ULL;
+
+/// @brief Virtual base for secondary worker `posix -> net` `SharedIpcBuffer` mappings.
+inline constexpr uint64_t kPosixNetWorkerBufBase = 0x0000700002010000ULL;
+
+/// @brief Capability badge base identifying `posix.elf` workers `1..3` calling `vfs.elf`.
+inline constexpr uint64_t kVfsWorkerBadgeBase = 0x10ULL;
+
+/// @brief Capability badge base identifying `posix.elf` workers `1..3` calling `net.elf`.
+inline constexpr uint64_t kNetWorkerBadgeBase = 0x20ULL;
+
+/// @brief Byte capacity of the path slot inside one 8 kB SharedIpcBuffer region.
 inline constexpr size_t kIpcPathMax = 256U;
 
-/// @brief Byte capacity of the bulk payload slot inside one 4 KiB SharedIpcBuffer page.
-inline constexpr size_t kIpcDataMax = 3840U;
+/// @brief Byte capacity of the bulk payload slot inside one 8 kB SharedIpcBuffer region.
+inline constexpr size_t kIpcDataMax = 7936U;
 
-/// @brief Shared 4 KiB Ring-3 transfer page layout used across client, POSIX, VFS, and driver servers.
+/// @brief Shared 8 kB Ring-3 transfer layout used across client, POSIX, VFS, and driver servers.
 struct SharedIpcBuffer {
     /// @brief Null-terminated path or control string transferred by offset-zero RPCs.
     char path[kIpcPathMax] { };
@@ -55,7 +70,7 @@ struct SharedIpcBuffer {
     uint8_t data[kIpcDataMax] { };
 };
 
-static_assert(sizeof(SharedIpcBuffer) == 4096U, "SharedIpcBuffer must fill exactly one 4 KiB page");
+static_assert(sizeof(SharedIpcBuffer) == 8192U, "SharedIpcBuffer must fill exactly two 4 KiB pages");
 
 /// @brief Extended file ownership, device, link count, and timestamp payload for stat calls.
 struct StatExtMeta {
@@ -152,9 +167,9 @@ static_assert(sizeof(VfsCallerCreds) <= kVfsCallerCredsBytes,
 /// @brief Maximum bulk payload bytes in `SharedIpcBuffer::data` with the credentials tail reserved.
 inline constexpr size_t kIpcPayloadMax = kIpcDataMax - kVfsCallerCredsBytes;
 
-/// @brief Serialize caller credentials into the tail area of a shared transfer buffer.
-/// @param buf Target 4 KiB shared communication buffer.
-/// @param creds Caller credentials to serialize.
+/// @brief Serialise caller credentials into the tail area of a shared transfer buffer.
+/// @param buf Target 8 kB shared communication buffer.
+/// @param creds Caller credentials to serialise.
 inline void writeCallerCreds(SharedIpcBuffer& buf, const victorios::sys::ProcessCredentials& creds) noexcept
 {
     VfsCallerCreds wire { };
@@ -172,7 +187,7 @@ inline void writeCallerCreds(SharedIpcBuffer& buf, const victorios::sys::Process
 }
 
 /// @brief Deserialize caller credentials from the tail area of a shared transfer buffer.
-/// @param buf Source 4 KiB shared communication buffer.
+/// @param buf Source 8 kB shared communication buffer.
 /// @return Caller credentials decoded from the reserved tail area.
 inline victorios::sys::ProcessCredentials readCallerCreds(const SharedIpcBuffer& buf) noexcept
 {
@@ -216,9 +231,9 @@ enum class VfsOp : uint64_t {
     Write = 0x203ULL,
     /// @brief Release a VFS open reference cleanly.
     Close = 0x204ULL,
-    /// @brief Query file kind and byte size for a normalized path.
+    /// @brief Query file kind and byte size for a normalised path.
     Stat = 0x205ULL,
-    /// @brief Create an empty directory node at a normalized path.
+    /// @brief Create an empty directory node at a normalised path.
     Mkdir = 0x206ULL,
     /// @brief Remove a regular file or empty writable entry.
     Unlink = 0x207ULL,
@@ -272,11 +287,11 @@ enum class VfsOp : uint64_t {
     RtcRead = 0x21FULL,
     /// @brief Write hardware RTC date and time from `SharedIpcBuffer::data` via `drv.elf`.
     RtcWrite = 0x220ULL,
-    /// @brief Update owner `uid` and `gid` on a normalized path.
+    /// @brief Update owner `uid` and `gid` on a normalised path.
     Chown = 0x221ULL,
     /// @brief Update owner `uid` and `gid` on an open `VFS` node index.
     Fchown = 0x222ULL,
-    /// @brief Update access and modification timestamps on a normalized path.
+    /// @brief Update access and modification timestamps on a normalised path.
     Utimens = 0x223ULL,
     /// @brief Update access and modification timestamps on an open `VFS` node index.
     Futimens = 0x224ULL,
@@ -296,7 +311,7 @@ enum class PosixOp : uint64_t {
     Write = 0x303ULL,
     /// @brief Close an open file descriptor slot.
     Close = 0x304ULL,
-    /// @brief Query metadata for a normalized path via vfs.elf.
+    /// @brief Query metadata for a normalised path via vfs.elf.
     Stat = 0x305ULL,
     /// @brief Create a paired pipe read/write file descriptor pair.
     Pipe = 0x306ULL,
@@ -488,7 +503,7 @@ enum class PosixOp : uint64_t {
     MqClose = 0x36AULL,
     /// @brief Remove a named POSIX message queue from the namespace.
     MqUnlink = 0x36BULL,
-    /// @brief Send a prioritized message to a named POSIX message queue.
+    /// @brief Send a prioritised message to a named POSIX message queue.
     MqSend = 0x36CULL,
     /// @brief Receive the highest-priority message from a named POSIX message queue.
     MqRecv = 0x36DULL,
@@ -556,7 +571,7 @@ enum class NetOp : uint64_t {
     SetSockOpt = 0x40FULL,
     /// @brief Allocate a connected bidirectional socket pair.
     SocketPair = 0x410ULL,
-    /// @brief Query hardware `NIC` initialization and link status.
+    /// @brief Query hardware `NIC` initialisation and link status.
     NicStatus = 0x411ULL,
     /// @brief Stop the network server loop cleanly.
     ServerShutdown = 0x4FFULL
@@ -564,7 +579,7 @@ enum class NetOp : uint64_t {
 
 /// @brief Operation labels handled by the Ring-3 `AHCI` block storage server (`blk.elf`).
 enum class BlkOp : uint64_t {
-    /// @brief Query initialized block device presence and total 512-byte sector count.
+    /// @brief Query initialised block device presence and total 512-byte sector count.
     Info = 0x501ULL,
     /// @brief Read sectors from a starting Logical Block Address (`LBA`) into `SharedIpcBuffer::data`.
     ReadSectors = 0x502ULL,
@@ -577,7 +592,7 @@ enum class BlkOp : uint64_t {
 };
 
 /// @brief Copy a path string safely into SharedIpcBuffer::path with null termination.
-/// @param buf Target 4 KiB shared communication buffer.
+/// @param buf Target 4 kB shared communication buffer.
 /// @param path Input path string slice.
 /// @return Number of path bytes copied excluding the trailing null byte.
 inline size_t copyPathToBuffer(SharedIpcBuffer& buf, victorios::types::StringView path) noexcept
@@ -591,7 +606,7 @@ inline size_t copyPathToBuffer(SharedIpcBuffer& buf, victorios::types::StringVie
 }
 
 /// @brief Extract a bounded path StringView from SharedIpcBuffer::path.
-/// @param buf Source 4 KiB shared communication buffer.
+/// @param buf Source 4 kB shared communication buffer.
 /// @param maxLen Maximum path byte length supplied by the caller message register.
 /// @return Safe StringView bounded by kIpcPathMax - 1 and null termination.
 inline victorios::types::StringView readPathFromBuffer(const SharedIpcBuffer& buf, size_t maxLen) noexcept

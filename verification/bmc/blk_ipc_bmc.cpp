@@ -56,7 +56,7 @@ int main()
 {
     // IPC transfer budget never exceeds SharedIpcBuffer::data capacity.
     constexpr uint32_t kMaxIpcSectors = static_cast<uint32_t>(kIpcDataMax / kAhciSectorSize);
-    static_assert(kMaxIpcSectors == 7U);
+    static_assert(kMaxIpcSectors == 15U);
     static_assert(static_cast<size_t>(kMaxIpcSectors) * kAhciSectorSize <= kIpcDataMax);
 
     uint8_t dma[16] { };

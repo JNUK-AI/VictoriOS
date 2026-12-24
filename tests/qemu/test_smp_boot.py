@@ -94,6 +94,7 @@ def main() -> int:
         "[VICTORIOS] SMP CPUs online: 4/4",
         "[VICTORIOS] SMP TLB shootdown: OK",
         "[VICTORIOS] SMP IPI + SpinLock: OK",
+        "[VICTORIOS] SMP AP user sched: OK",
         "[VICTORIOS] Preempt: OK",
         "[VICTORIOS] Ring-3 syscall: OK",
         "[VICTORIOS] Ring-3 exit: OK",

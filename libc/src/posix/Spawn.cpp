@@ -13,8 +13,8 @@
 
 namespace {
 
-/// @brief Decode a serialized file-action record.
-/// @param data Serialized action bytes.
+/// @brief Decode a serialised file-action record.
+/// @param data Serialised action bytes.
 /// @return Decoded action.
 victorios::libc::SpawnFileAction decodeAction(const unsigned char* data) noexcept
 {
@@ -38,7 +38,7 @@ victorios::libc::SpawnFileAction decodeAction(const unsigned char* data) noexcep
 }
 
 /// @brief Apply queued file actions inside the child before `execve`.
-/// @param fa Serialized file-action object.
+/// @param fa Serialised file-action object.
 void applyActionsInChild(const posix_spawn_file_actions_t* fa) noexcept
 {
     if (fa == nullptr)
@@ -118,7 +118,7 @@ int spawnImpl(pid_t* pid, const char* path, const posix_spawn_file_actions_t* fi
 
 extern "C" {
 
-/// @brief Initialize a spawn attribute object to defaults.
+/// @brief Initialise a spawn attribute object to defaults.
 /// @param attr Attribute object.
 /// @return Zero on success, or `EINVAL`.
 int posix_spawnattr_init(posix_spawnattr_t* attr)
@@ -249,7 +249,7 @@ int posix_spawnattr_getsigdefault(const posix_spawnattr_t* attr, sigset_t* sigde
     return 0;
 }
 
-/// @brief Initialize an empty file-action object.
+/// @brief Initialise an empty file-action object.
 /// @param file_actions File-action object.
 /// @return Zero on success, or `EINVAL`.
 int posix_spawn_file_actions_init(posix_spawn_file_actions_t* file_actions)
@@ -272,7 +272,7 @@ int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* file_actions)
     return 0;
 }
 
-/// @brief Serialize one action into the file-action object.
+/// @brief Serialise one action into the file-action object.
 /// @param file_actions File-action object.
 /// @param a Action to append.
 /// @return Zero on success, or `ENOMEM`.

@@ -1,6 +1,7 @@
 #include "common.h"
 #include <getopt.h>
-int main(void) {
+int main(void)
+{
     char a0[] = "prog", a1[] = "--out=file.txt", a2[] = "-v";
     char* argv[] = { a0, a1, a2, NULL };
     struct option opts[] = { { "out", required_argument, NULL, 'o' }, { "verbose", no_argument, NULL, 'v' }, { NULL, 0, NULL, 0 } };

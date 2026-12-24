@@ -21,6 +21,15 @@ namespace {
     /// @brief Reentrant lock depth held by `g_ipcLockOwner`.
     uint32_t g_ipcLockDepth = 0U;
 
+    /// @brief True once `FS.base` points to an initialised `ThreadControlBlock`.
+    bool g_fsBaseReady = false;
+
+    /// @brief True once `pthread_create` has spawned a sibling thread.
+    bool g_hasMultiThread = false;
+
+    /// @brief Active count of signals configured with a custom Ring-3 handler.
+    uint32_t g_customSigHandlerCount = 0U;
+
     /// @brief Global `x86_64` system-call transport instance.
     X8664SyscallTransport g_transport { };
 
@@ -28,6 +37,40 @@ namespace {
     victorios::libc::IpcClient<X8664SyscallTransport> g_ipcClient(g_transport);
 
 } // namespace
+
+/// @brief Mark `FS.base` as initialised to a valid `ThreadControlBlock` pointer.
+void markFsBaseReady() noexcept
+{
+    __atomic_store_n(&g_fsBaseReady, true, __ATOMIC_RELEASE);
+}
+
+/// @brief Mark the process as multi-threaded so `IpcLockGuard` enables full atomic locking.
+void markMultiThreaded() noexcept
+{
+    __atomic_store_n(&g_hasMultiThread, true, __ATOMIC_RELEASE);
+}
+
+/// @brief Record the active count of installed custom Ring-3 signal handlers.
+/// @param count Number of signals (`1..64`) with a custom handler address (`> 1`).
+void setCustomSignalHandlerCount(uint32_t count) noexcept
+{
+    __atomic_store_n(&g_customSigHandlerCount, count, __ATOMIC_RELEASE);
+}
+
+/// @brief Return calling thread kernel `TID`, using `%fs:0` cache when initialised.
+/// @return Positive thread identifier.
+uint32_t fastSelfTid() noexcept
+{
+    if (__atomic_load_n(&g_fsBaseReady, __ATOMIC_ACQUIRE)) {
+        victorios::libc::ThreadControlBlock* tcb = nullptr;
+        asm volatile("mov %%fs:0, %0" : "=r"(tcb));
+        if (tcb != nullptr && tcb->tid != 0ULL)
+            return static_cast<uint32_t>(tcb->tid);
+    }
+    const int64_t tidRaw = g_transport.syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
+    return tidRaw > 0LL ? static_cast<uint32_t>(tidRaw) : 1U;
+}
 
 /// @brief Execute a three-argument `x86_64` `syscall` instruction.
 /// @param num Kernel system call number.
@@ -69,6 +112,45 @@ int64_t X8664SyscallTransport::syscall4(uint64_t num, uint64_t a0, uint64_t a1, 
     return res;
 }
 
+/// @brief Execute a register-only `IpcCallFast` without user-buffer copies.
+/// @param capSlot Caller capability slot index.
+/// @param label Operation opcode label.
+/// @param r0 Register argument 0.
+/// @param r1 Register argument 1.
+/// @param r2 Register argument 2.
+/// @param r3 Register argument 3.
+/// @param rep Output `IpcMessage` populated from reply registers.
+/// @return Zero on delivery, or negative kernel errno.
+int64_t X8664SyscallTransport::ipcCallFast(uint32_t capSlot, uint64_t label, uint64_t r0,
+    uint64_t r1, uint64_t r2, uint64_t r3, victorios::ipc::IpcMessage& rep) noexcept
+{
+    int64_t res = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcCallFast);
+    uint64_t rdi = static_cast<uint64_t>(capSlot);
+    uint64_t rsi = label;
+    uint64_t rdx = r0;
+    register uint64_t r10 asm("r10") = r1;
+    register uint64_t r8 asm("r8") = r2;
+    register uint64_t r9 asm("r9") = r3;
+    asm volatile("syscall"
+        : "+a"(res), "+D"(rdi), "+S"(rsi), "+d"(rdx),
+        "+r"(r10), "+r"(r8), "+r"(r9)
+        :
+        : "rcx", "r11", "memory");
+    if (res == 0LL) {
+        rep.label = rsi;
+        rep.badge = 0ULL;
+        rep.regs[0] = rdx;
+        rep.regs[1] = r10;
+        rep.regs[2] = r8;
+        rep.regs[3] = r9;
+        rep.senderTid = 0ULL;
+        rep.senderTgid = 0ULL;
+        rep.transferCapSlot = victorios::ipc::kInvalidCapSlot;
+        rep.recvCapSlot = victorios::ipc::kInvalidCapSlot;
+    }
+    return res;
+}
+
 /// @brief Return the fixed Ring-3 `SharedIpcBuffer` page pointer.
 /// @return Pointer mapped at `kClientPosixBufAddr`.
 victorios::ipc::SharedIpcBuffer* X8664SyscallTransport::sharedBuffer() noexcept
@@ -78,19 +160,24 @@ victorios::ipc::SharedIpcBuffer* X8664SyscallTransport::sharedBuffer() noexcept
 
 IpcLockGuard::IpcLockGuard() noexcept
 {
-    const int64_t tidRaw = g_transport.syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
-    const uint32_t myTid = tidRaw > 0LL ? static_cast<uint32_t>(tidRaw) : 1U;
+    if (!__atomic_load_n(&g_hasMultiThread, __ATOMIC_RELAXED)
+        && __atomic_load_n(&g_customSigHandlerCount, __ATOMIC_RELAXED) == 0U) {
+        fastPath_ = true;
+        return;
+    }
+    const uint32_t myTid = fastSelfTid();
     if (__atomic_load_n(&g_ipcLockOwner, __ATOMIC_RELAXED) == myTid) {
         g_ipcLockDepth = g_ipcLockDepth + 1U;
         return;
     }
-    const uint64_t blockAll = ~0x0000000180000000ULL & ~((1ULL << 8) | (1ULL << 18));
-    if (g_transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigProcMask),
-            0ULL, reinterpret_cast<uint64_t>(&blockAll),
-            reinterpret_cast<uint64_t>(&savedSigMask_))
-        == 0LL) {
-        hasSavedMask_ = true;
+    if (__atomic_load_n(&g_customSigHandlerCount, __ATOMIC_ACQUIRE) > 0U) {
+        const uint64_t blockAll = ~0x0000000180000000ULL & ~((1ULL << 8) | (1ULL << 18));
+        if (g_transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigProcMask),
+                0ULL, reinterpret_cast<uint64_t>(&blockAll),
+                reinterpret_cast<uint64_t>(&savedSigMask_))
+            == 0LL) {
+            hasSavedMask_ = true;
+        }
     }
     for (;;) {
         if (__atomic_load_n(&g_ipcLockOwner, __ATOMIC_RELAXED) == myTid) {
@@ -113,6 +200,8 @@ IpcLockGuard::IpcLockGuard() noexcept
 
 IpcLockGuard::~IpcLockGuard() noexcept
 {
+    if (fastPath_)
+        return;
     if (g_ipcLockDepth > 0U) {
         g_ipcLockDepth = g_ipcLockDepth - 1U;
         if (g_ipcLockDepth == 0U) {
@@ -137,7 +226,15 @@ void resetIpcLock() noexcept
     g_ipcLockDepth = 0U;
     __atomic_store_n(&g_ipcLockWaiters, 0U, __ATOMIC_RELEASE);
     __atomic_store_n(&g_ipcLockOwner, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_hasMultiThread, false, __ATOMIC_RELEASE);
     __atomic_store_n(&g_cachedPid, 0, __ATOMIC_RELEASE);
+    mainTcb().tid = 0ULL;
+    if (__atomic_load_n(&g_fsBaseReady, __ATOMIC_ACQUIRE)) {
+        victorios::libc::ThreadControlBlock* tcb = nullptr;
+        asm volatile("mov %%fs:0, %0" : "=r"(tcb));
+        if (tcb != nullptr)
+            tcb->tid = 0ULL;
+    }
 }
 
 /// @brief Return the process-wide `X8664SyscallTransport` singleton.

@@ -39,9 +39,9 @@ struct DiffHunkHeader {
 namespace search_detail {
 
     /// @brief Fold an uppercase byte to lowercase when `ignoreCase` is true.
-    /// @param c Byte value to normalize.
+    /// @param c Byte value to normalise.
     /// @param ignoreCase True to enable case folding.
-    /// @return Normalized byte value.
+    /// @return Normalised byte value.
     inline constexpr char foldByte(char c, bool ignoreCase) noexcept
     {
         if (ignoreCase && c >= 'A' && c <= 'Z')
@@ -50,10 +50,10 @@ namespace search_detail {
     }
 
     /// @brief Match one bracket character expression `[...]` against a byte.
-    /// @param pat Pattern pointer pointing right after `'['`.
+    /// @param pat Pattern pointer pointing right after `[`.
     /// @param ch Input byte to test.
     /// @param ignoreCase True for case-insensitive matching.
-    /// @param outConsumed Bytes consumed including the closing `']'`.
+    /// @param outConsumed Bytes consumed including the closing `]`.
     /// @return True when `ch` matches the bracket expression.
     inline bool matchClass(const char* pat, char ch, bool ignoreCase, size_t& outConsumed) noexcept
     {

@@ -17,7 +17,7 @@ inline constexpr size_t kMaxSharedFrames = 192U;
 struct SharedFrame {
     /// @brief Unique non-zero kernel object identifier referenced by Capability::objectId.
     uint64_t objectId { 0ULL };
-    /// @brief 4 KiB-aligned starting physical byte address of the shared frame.
+    /// @brief 4 kB-aligned starting physical byte address of the shared frame.
     uint64_t physicalAddress { 0ULL };
     /// @brief Mapped byte length of this shared frame region.
     uint64_t sizeBytes { 0ULL };
@@ -33,15 +33,16 @@ public:
     /// @brief Construct an empty ObjectTable with sequential object ID allocation starting at 1.
     constexpr ObjectTable() noexcept = default;
 
-    /// @brief Allocate and initialize a new synchronous Endpoint inside the table.
+    /// @brief Allocate and initialise a new synchronous Endpoint inside the table.
     /// @param outObjectId Output variable receiving the assigned non-zero kernel object ID.
-    /// @return Pointer to the initialized Endpoint, or nullptr when kMaxEndpoints is reached.
+    /// @return Pointer to the initialised Endpoint, or nullptr when kMaxEndpoints is reached.
     Endpoint* createEndpoint(uint64_t& outObjectId) noexcept
     {
         if (m_endpointCount >= kMaxEndpoints)
             return nullptr;
-        const uint64_t id = m_nextObjectId++;
-        m_endpoints[m_endpointCount] = Endpoint(id);
+        const size_t slot = m_endpointCount;
+        const uint64_t id = (m_nextObjectId++ << 8U) | static_cast<uint64_t>(slot & 0xFFU);
+        m_endpoints[slot] = Endpoint(id);
         outObjectId = id;
         return &m_endpoints[m_endpointCount++];
     }
@@ -51,17 +52,25 @@ public:
     /// @return Pointer to the matching Endpoint, or nullptr when absent.
     Endpoint* findEndpoint(uint64_t objectId) noexcept
     {
+        const size_t idx = findEndpointIndex(objectId);
+        return idx < kMaxEndpoints ? &m_endpoints[idx] : nullptr;
+    }
+
+    /// @brief Look up the slot index of an existing Endpoint by object identifier in `O(1)`.
+    /// @param objectId Non-zero object identifier matching Capability::objectId.
+    /// @return Slot index below `kMaxEndpoints`, or `kMaxEndpoints` when absent.
+    size_t findEndpointIndex(uint64_t objectId) const noexcept
+    {
         if (objectId == 0ULL)
-            return nullptr;
-        for (size_t i = 0U; i < m_endpointCount; ++i) {
-            if (m_endpoints[i].id() == objectId)
-                return &m_endpoints[i];
-        }
-        return nullptr;
+            return kMaxEndpoints;
+        const size_t idx = static_cast<size_t>(objectId & 0xFFULL);
+        if (idx < m_endpointCount && m_endpoints[idx].id() == objectId)
+            return idx;
+        return kMaxEndpoints;
     }
 
     /// @brief Register an aligned physical page range as a shareable MemoryFrame object.
-    /// @param physicalAddress 4 KiB-aligned non-zero physical start address.
+    /// @param physicalAddress 4 kB-aligned non-zero physical start address.
     /// @param sizeBytes Positive byte length of the shared region.
     /// @param outObjectId Output variable receiving the assigned non-zero kernel object ID.
     /// @param cacheDisable True to mark the frame as uncacheable `MMIO`.
@@ -129,6 +138,7 @@ public:
         thread->pendingIpc = nullptr;
         thread->waitingForReply = false;
         thread->replyTargetTid = victorios::sched::kInvalidTid;
+        thread->replyTargetPtr = nullptr;
         return unlinked;
     }
 

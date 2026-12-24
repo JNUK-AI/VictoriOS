@@ -63,10 +63,10 @@ typedef struct atomic_flag {
     _Atomic(_Bool) _value;
 } atomic_flag;
 
-/// @brief Static initializer for a cleared `atomic_flag`.
+/// @brief Static initialiser for a cleared `atomic_flag`.
 #define ATOMIC_FLAG_INIT { 0 }
 
-/// @brief Initialize atomic object `obj` non-atomically with `value`.
+/// @brief Initialise atomic object `obj` non-atomically with `value`.
 #define atomic_init(obj, value) __c11_atomic_init((obj), (value))
 /// @brief Insert a thread-level atomic memory fence.
 #define atomic_thread_fence(order) __c11_atomic_thread_fence(order)

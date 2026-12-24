@@ -3,7 +3,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utime.h>
-int main(void) {
+int main(void)
+{
     const char* p = "/tmp/p_utime.txt";
     int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     CHECK(fd >= 0);

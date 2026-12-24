@@ -21,7 +21,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/// @brief Global stack-protector canary initialized from `AT_RANDOM` at startup.
+/// @brief Global stack-protector canary initialised from `AT_RANDOM` at startup.
 extern "C" uint64_t __stack_chk_guard;
 
 namespace {
@@ -71,7 +71,7 @@ bool g_resolveFailed = false;
 /// @brief Non-zero when auxiliary vector `AT_SECURE` enforces secure library loading.
 bool g_isSecure = false;
 
-/// @brief Align a virtual address down to a 4 KiB page boundary.
+/// @brief Align a virtual address down to a 4 kB page boundary.
 /// @param value Input virtual address.
 /// @return Page-aligned address less than or equal to value.
 constexpr uint64_t pageDown(uint64_t value) noexcept
@@ -79,7 +79,7 @@ constexpr uint64_t pageDown(uint64_t value) noexcept
     return value & ~0xFFFULL;
 }
 
-/// @brief Align a virtual address up to a 4 KiB page boundary.
+/// @brief Align a virtual address up to a 4 kB page boundary.
 /// @param value Input virtual address.
 /// @return Page-aligned address greater than or equal to value.
 constexpr uint64_t pageUp(uint64_t value) noexcept
@@ -569,7 +569,7 @@ bool unloadObject(uint32_t tableIndex) noexcept
 
 namespace victorios::libc::loader {
 
-/// @brief Initialize loader state and register the main executable object.
+/// @brief Initialise loader state and register the main executable object.
 __attribute__((no_stack_protector)) bool initialize(uintptr_t* entryStack) noexcept
 {
     victorios::libc::detail::earlyInit(entryStack);

@@ -128,13 +128,17 @@ forkReturnSysret:
 userCopyBytesAsm:
     /* rdi=dst, rsi=src, rdx=len, rcx=useSmap */
     movq %rcx, %r8
-    movq %rdx, %rcx
     cld
     testq %r8, %r8
     jz 1f
     stac
 1:
 userCopyFaultBegin:
+    movq %rdx, %rcx
+    shrq $3, %rcx
+    rep movsq
+    movq %rdx, %rcx
+    andq $7, %rcx
     rep movsb
 userCopyFaultEnd:
     testq %r8, %r8

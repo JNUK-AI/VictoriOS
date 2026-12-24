@@ -45,7 +45,7 @@ extern "C" {
 #define LOG_USER (1 << 3)
 /// @brief System daemon facility identifier.
 #define LOG_DAEMON (3 << 3)
-/// @brief Security and authorization facility identifier.
+/// @brief Security and authorisation facility identifier.
 #define LOG_AUTH (4 << 3)
 /// @brief Local-use zero facility identifier.
 #define LOG_LOCAL0 (16 << 3)

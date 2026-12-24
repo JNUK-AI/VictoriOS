@@ -2,12 +2,14 @@
 #include <pthread.h>
 #include <unistd.h>
 static int g_done = 0;
-static void* detached_fn(void* arg) {
+static void* detached_fn(void* arg)
+{
     (void)arg;
     __atomic_store_n(&g_done, 1, __ATOMIC_RELEASE);
     return NULL;
 }
-int main(void) {
+int main(void)
+{
     pthread_attr_t attr;
     CHECK(pthread_attr_init(&attr) == 0);
     CHECK(pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) == 0);

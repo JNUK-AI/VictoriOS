@@ -6,7 +6,8 @@ static int g_prep = 0, g_par = 0, g_chi = 0;
 static void on_prep(void) { g_prep = 1; }
 static void on_par(void) { g_par = 1; }
 static void on_chi(void) { g_chi = 1; }
-int main(void) {
+int main(void)
+{
     CHECK(pthread_atfork(on_prep, on_par, on_chi) == 0);
     pid_t pid = fork();
     CHECK(pid >= 0);

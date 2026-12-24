@@ -100,13 +100,13 @@ inline constexpr uint64_t kVtdSlWrite = 1ULL << 1U;
 /// @brief Root and context entry present bit.
 inline constexpr uint64_t kVtdEntryPresent = 1ULL << 0U;
 
-/// @brief Mask extracting a 4 KiB-aligned physical address from VT-d entries.
+/// @brief Mask extracting a 4 kB-aligned physical address from VT-d entries.
 inline constexpr uint64_t kVtdAddrMask = 0x000FFFFFFFFFF000ULL;
 
-/// @brief Number of entries in one 4 KiB VT-d root, context, or `SLPT` page.
+/// @brief Number of entries in one 4 kB VT-d root, context, or `SLPT` page.
 inline constexpr size_t kVtdRootEntries = 256U;
 
-/// @brief Number of 64-bit entries in one 4 KiB `SLPT` table page.
+/// @brief Number of 64-bit entries in one 4 kB `SLPT` table page.
 inline constexpr size_t kVtdSlptEntries = 512U;
 
 /// @brief Maximum polling iterations for VT-d hardware command completion.
@@ -352,7 +352,7 @@ public:
     /// @brief Allocate the root table and select the `AGAW` translation depth.
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
     /// @param awCode `kVtdAw39Bit` for 3-level or `kVtdAw48Bit` for 4-level tables.
-    /// @return True when initialization succeeds.
+    /// @return True when initialisation succeeds.
     bool initialize(uint8_t awCode) noexcept
     {
         if (awCode != kVtdAw39Bit && awCode != kVtdAw48Bit)
@@ -387,7 +387,7 @@ public:
     /// @param slptRoot Physical base address of the domain `SLPT` root table.
     /// @param iovaBase Page-aligned starting `IOVA` address.
     /// @param physBase Page-aligned starting physical frame address.
-    /// @param pageCount Positive count of 4 KiB pages to map.
+    /// @param pageCount Positive count of 4 kB pages to map.
     /// @param writable True to allow device `DMA` writes, or false for read-only.
     /// @return True when every page maps without overflow or exhaustion.
     bool mapDmaRange(uint64_t slptRoot, uint64_t iovaBase, uint64_t physBase,
@@ -423,7 +423,7 @@ public:
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
     /// @param slptRoot Physical base address of the domain `SLPT` root table.
     /// @param iova Target `IOVA` address.
-    /// @param outPhys Output mapped 4 KiB physical frame base address.
+    /// @param outPhys Output mapped 4 kB physical frame base address.
     /// @param outFlags Output second-level permission bits.
     /// @return True when every translation level grants access and resolves a leaf.
     bool translateDma(uint64_t slptRoot, uint64_t iova, uint64_t& outPhys,
@@ -538,14 +538,14 @@ public:
     }
 
     /// @brief Return the physical base address of the VT-d root table.
-    /// @return Root table physical address, or zero before initialization.
+    /// @return Root table physical address, or zero before initialisation.
     uint64_t rootTablePhys() const noexcept
     {
         return m_rootTablePhys;
     }
 
     /// @brief Return the configured `AGAW` context-entry width code.
-    /// @return `kVtdAw39Bit`, `kVtdAw48Bit`, or zero before initialization.
+    /// @return `kVtdAw39Bit`, `kVtdAw48Bit`, or zero before initialisation.
     uint8_t addressWidthCode() const noexcept
     {
         return m_awCode;
@@ -566,7 +566,7 @@ private:
         return m_awCode == kVtdAw48Bit ? (1ULL << 48U) : (1ULL << 39U);
     }
 
-    /// @brief Map one 4 KiB `IOVA` page to `physAddr` inside `slptRoot`.
+    /// @brief Map one 4 kB `IOVA` page to `physAddr` inside `slptRoot`.
     /// @param slptRoot Physical base address of the domain `SLPT` root table.
     /// @param iova Page-aligned `IOVA` address.
     /// @param physAddr Page-aligned target physical frame address.
@@ -600,7 +600,7 @@ private:
 
     /// @brief Physical frame allocator backend.
     Backend& m_backend;
-    /// @brief Physical base address of the 4 KiB VT-d root table.
+    /// @brief Physical base address of the 4 kB VT-d root table.
     uint64_t m_rootTablePhys { 0ULL };
     /// @brief Selected `AGAW` encoding (`kVtdAw39Bit` or `kVtdAw48Bit`).
     uint8_t m_awCode { 0U };
@@ -646,7 +646,7 @@ public:
 
     /// @brief Program `RTADDR_REG` and latch it via `GCMD_REG.SRTP`.
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
-    /// @param rootTablePhys Non-zero 4 KiB-aligned physical address of the root table.
+    /// @param rootTablePhys Non-zero 4 kB-aligned physical address of the root table.
     /// @return True when hardware acknowledges `SRTP` inside `kVtdPollLimit`.
     bool setRootTable(uint64_t rootTablePhys) noexcept
     {

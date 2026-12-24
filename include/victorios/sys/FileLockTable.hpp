@@ -156,6 +156,7 @@ public:
             return victorios::abi::kErrNoMem;
         *slot = cand;
         slot->used = true;
+        ++m_activeCount;
         return 0LL;
     }
 
@@ -219,6 +220,8 @@ public:
             if (!keepRight) {
                 l.used = false;
                 l = FileLock { };
+                if (m_activeCount > 0U)
+                    --m_activeCount;
             } else {
                 l.start = uEnd;
                 l.len = rightLen;
@@ -234,6 +237,7 @@ public:
                     left->type = origType;
                     left->start = origStart;
                     left->len = leftLen;
+                    ++m_activeCount;
                 }
             }
         }
@@ -251,6 +255,8 @@ public:
             if (l.used && l.dev == dev && l.ino == ino && l.pid == pid) {
                 l.used = false;
                 l = FileLock { };
+                if (m_activeCount > 0U)
+                    --m_activeCount;
             }
         }
     }
@@ -264,25 +270,36 @@ public:
             if (l.used && l.pid == pid) {
                 l.used = false;
                 l = FileLock { };
+                if (m_activeCount > 0U)
+                    --m_activeCount;
             }
         }
     }
 
+    /// @brief Check whether `pid` currently owns any active advisory record lock.
+    /// @param pid Process identifier to test.
+    /// @return True when `pid` holds at least one active lock, or false otherwise.
+    bool hasLocksForProcess(int32_t pid) const noexcept
+    {
+        if (m_activeCount == 0U)
+            return false;
+        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
+            if (m_locks[i].used && m_locks[i].pid == pid)
+                return true;
+        }
+        return false;
+    }
+
     /// @brief Count active locks in the table (test and diagnostics helper).
     /// @return Number of used lock slots.
-    size_t activeCount() const noexcept
-    {
-        size_t n = 0U;
-        for (size_t i = 0U; i < kMaxFileLocks; ++i) {
-            if (m_locks[i].used)
-                ++n;
-        }
-        return n;
-    }
+    size_t activeCount() const noexcept { return m_activeCount; }
 
 private:
     /// @brief Sentinel exclusive end for open-ended (through end of file) ranges.
     static constexpr int64_t kRangeInf = 0x7FFFFFFFFFFFFF00LL;
+
+    /// @brief Count of currently active slots inside `m_locks`.
+    size_t m_activeCount { 0U };
 
     /// @brief Fixed pool of advisory lock records.
     FileLock m_locks[kMaxFileLocks] { };

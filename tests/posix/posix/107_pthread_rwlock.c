@@ -1,6 +1,7 @@
 #include "common.h"
 #include <pthread.h>
-int main(void) {
+int main(void)
+{
     pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
     CHECK(pthread_rwlock_rdlock(&rw) == 0);
     CHECK(pthread_rwlock_tryrdlock(&rw) == 0);

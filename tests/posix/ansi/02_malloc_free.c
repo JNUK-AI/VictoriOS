@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     void* p = malloc(128U);
     CHECK(p != NULL);
     memset(p, 0xA5, 128U);

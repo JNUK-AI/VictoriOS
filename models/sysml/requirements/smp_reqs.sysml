@@ -9,7 +9,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 5.2.12";
             normType = "shall";
         }
-        doc /* Parse ACPI MADT records safely and enumerate up to 16 enabled LAPIC processor entries. */
+        doc /* The firmware parser shall enumerate up to 16 enabled processor descriptors safely. */
     }
 
     requirement def <'VICTORIOS-SMP-002'> ApInitSipiBootstrap {
@@ -19,7 +19,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 11.4";
             normType = "shall";
         }
-        doc /* Bring up Application Processors via LAPIC INIT and SIPI messages using ApTrampoline.S. */
+        doc /* The boot controller shall start secondary processors using init and startup interrupts. */
     }
 
     requirement def <'VICTORIOS-SMP-003'> PerCpuStateAndIstStacks {
@@ -29,7 +29,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 6.14";
             normType = "shall";
         }
-        doc /* Isolate per-CPU GDT, TSS IST stacks (#DF, #NMI, #MC, #DB), kernel guard pages, and GS/SWAPGS PerCpuData. */
+        doc /* Each processor shall isolate its descriptor tables, interrupt stacks, and per-processor state. */
     }
 
     requirement def <'VICTORIOS-SMP-004'> TypedSpinLocksAndHierarchy {
@@ -39,7 +39,7 @@ package VictoriosSmpRequirements {
             clause = "VICTORIOS-SMP-004";
             normType = "shall";
         }
-        doc /* Separate IrqSpinLock from SpinLock in the type system, serialize kernel execve scratch buffers, and enforce the acyclic global lock hierarchy. */
+        doc /* Kernel locks shall separate interrupt-safe spins and enforce an acyclic global lock hierarchy. */
     }
 
     requirement def <'VICTORIOS-SMP-005'> SynchronousTlbShootdown {
@@ -49,7 +49,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 4.10.4";
             normType = "shall";
         }
-        doc /* Complete synchronous IPI TLB shootdowns with atomic acknowledgments and timeout recovery under x86-TSO before frame reuse. */
+        doc /* The kernel shall complete synchronous translation-buffer shootdowns before reusing any memory frame. */
     }
 
     requirement def <'VICTORIOS-SMP-006'> EagerFxsaveContextSwitch {
@@ -59,7 +59,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 13.5";
             normType = "shall";
         }
-        doc /* Save and restore FPU/SSE state eagerly with FXSAVE/XSAVE on every SMP context switch. */
+        doc /* Context switches shall manage lazy floating-point ownership safely across all processor cores. */
     }
 
     requirement def <'VICTORIOS-SMP-007'> SmpSchedulerAndSysconf {
@@ -69,6 +69,56 @@ package VictoriosSmpRequirements {
             clause = "sysconf";
             normType = "shall";
         }
-        doc /* Maintain per-CPU run queues, SMP-safe Futex queues, and accurate _SC_NPROCESSORS_CONF/_SC_NPROCESSORS_ONLN. */
+        doc /* The scheduler shall maintain per-processor run queues and accurate processor counts. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-01'> AcpiMadtCpuDiscoveryLeaf01 {
+        @NormativeRef {
+            'standard' = "ACPI 6.5";
+            volume = "System Description Tables";
+            clause = "Sec. 5.2.12";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-02'> AcpiMadtCpuDiscoveryLeaf02 {
+        @NormativeRef {
+            'standard' = "ACPI 6.5";
+            volume = "System Description Tables";
+            clause = "Sec. 5.2.12";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-03'> AcpiMadtCpuDiscoveryLeaf03 {
+        @NormativeRef {
+            'standard' = "ACPI 6.5";
+            volume = "System Description Tables";
+            clause = "Sec. 5.2.12";
+            normType = "shall";
+        }
+        doc /* Component leaf 03 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-04'> AcpiMadtCpuDiscoveryLeaf04 {
+        @NormativeRef {
+            'standard' = "ACPI 6.5";
+            volume = "System Description Tables";
+            clause = "Sec. 5.2.12";
+            normType = "shall";
+        }
+        doc /* Component leaf 04 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SMP-009'> ServerLockPrimitives {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SMP";
+            volume = "Userspace";
+            clause = "VICTORIOS-SMP-009";
+            normType = "shall";
+        }
+        doc /* Server locks shall enforce mutual exclusion and reader-writer exclusion with bounded spins and futex fallback. */
     }
 }

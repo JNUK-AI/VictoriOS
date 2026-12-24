@@ -26,8 +26,11 @@ inline constexpr uint64_t kUserIpcBufferBase = 0x0000700000000000ULL;
 /// @brief Exclusive upper bound reserved for Ring-3 shared MemoryFrame mappings.
 inline constexpr uint64_t kUserIpcBufferLimit = 0x0000700010000000ULL;
 
+/// @brief Fixed read-only virtual page exposing kernel `vDSO` clock state to Ring 3.
+inline constexpr uint64_t kUserVdsoPageAddr = 0x000070000FFFF000ULL;
+
 /// @brief Fixed link address of the runtime linker interpreter binary.
-/// @note Kept below 2 GiB so 32-bit absolute relocations stay in range.
+/// @note Kept below 2 GB so 32-bit absolute relocations stay in range.
 inline constexpr uint64_t kLoaderInterpreterBase = 0x0000000010000000ULL;
 
 } // namespace victorios::mm

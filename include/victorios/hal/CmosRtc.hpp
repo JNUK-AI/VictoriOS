@@ -67,7 +67,7 @@ inline constexpr uint8_t kRtcStatusDVrt = 0x80U;
 /// @brief Post Meridiem (`PM`) bit inside 12-hour RTC hours register readings (bit 7).
 inline constexpr uint8_t kRtcHourPmBit = 0x80U;
 
-/// @brief Fixed byte length of formatted International Organization for Standardization (`ISO`) 8601 output (`YYYY-MM-DDTHH:MM:SSZ\n`).
+/// @brief Fixed byte length of formatted International Organisation for Standardisation (`ISO`) 8601 output (`YYYY-MM-DDTHH:MM:SSZ\n`).
 inline constexpr size_t kRtcIso8601Length = 21U;
 
 /// @brief Maximum consecutive snapshot retries while avoiding second-rollover tearing.
@@ -197,7 +197,7 @@ constexpr bool dateTimeToEpochSeconds(const RtcDateTime& dt, int64_t& outEpoch) 
     return true;
 }
 
-/// @brief Convert non-negative POSIX epoch seconds into a normalized UTC RtcDateTime.
+/// @brief Convert non-negative POSIX epoch seconds into a normalised UTC RtcDateTime.
 /// @param epochSec Seconds since `1970-01-01T00:00:00Z`.
 /// @param outDt Destination calendar date, time, weekday, and yearday structure.
 /// @return True when epochSec converts cleanly into `[1970..9999]`.

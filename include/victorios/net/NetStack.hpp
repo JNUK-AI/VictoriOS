@@ -34,7 +34,7 @@ inline constexpr size_t kMaxDgramBytes = 1500U;
 /// @brief Maximum pending incoming stream connections per listening socket.
 inline constexpr size_t kMaxSocketBacklog = 8U;
 
-/// @brief Maximum entries in the `ARP` neighbor translation cache.
+/// @brief Maximum entries in the `ARP` neighbour translation cache.
 inline constexpr size_t kMaxArpEntries = 16U;
 
 /// @brief Maximum IPv4 packets queued while waiting for `ARP` resolution.
@@ -305,7 +305,7 @@ struct NetSocket {
     uint8_t tcpRetries { 0U };
 };
 
-/// @brief Neighbor `ARP` cache entry mapping one IPv4 address to a `MAC` address.
+/// @brief Neighbour `ARP` cache entry mapping one IPv4 address to a `MAC` address.
 struct ArpEntry {
     /// @brief True when this cache slot holds a valid mapping.
     bool valid { false };
@@ -323,9 +323,9 @@ struct PendingArpFrame {
     bool active { false };
     /// @brief Next-hop IPv4 address awaiting resolution.
     uint32_t nextHopIp { 0U };
-    /// @brief Byte length of the serialized IPv4 packet.
+    /// @brief Byte length of the serialised IPv4 packet.
     uint16_t ipLen { 0U };
-    /// @brief Serialized IPv4 header and payload bytes.
+    /// @brief Serialised IPv4 header and payload bytes.
     uint8_t ipPacket[1504] { };
 };
 
@@ -919,6 +919,21 @@ public:
         return 0LL;
     }
 
+    /// @brief Test whether `sockId` can receive traffic from the hardware `NIC`.
+    /// @param sockId Socket identifier to inspect.
+    /// @return True when polling hardware `RX` is needed, or false for local sockets.
+    bool needsHardwareRx(int32_t sockId) const noexcept
+    {
+        if (sockId < 0 || static_cast<size_t>(sockId) >= kMaxNetSockets)
+            return false;
+        const NetSocket& sock = m_sockets[static_cast<size_t>(sockId)];
+        if (sock.state == NetSocketState::Unused || sock.domain != kAfInet)
+            return false;
+        if (sock.peerId >= 0 || sock.localAddr.ipv4 == kLoopbackIp)
+            return false;
+        return true;
+    }
+
     /// @brief Query POSIX `poll` readiness bitmask for `sockId`.
     /// @param sockId Socket identifier.
     /// @param outEvents Output readiness bits (`0x01=POLLIN`, `0x04=POLLOUT`, `0x08=POLLERR`, `0x10=POLLHUP`).
@@ -1067,6 +1082,17 @@ public:
         default:
             return victorios::abi::kErrNoProtoOpt;
         }
+    }
+
+    /// @brief Return configured `SO_RCVTIMEO` timeout in milliseconds for `sockId`.
+    /// @param sockId Socket descriptor index inside the network stack.
+    /// @return Receive timeout milliseconds, or `0` when unset or invalid.
+    uint32_t getRcvTimeoutMs(int32_t sockId) const noexcept
+    {
+        if (sockId < 0 || static_cast<size_t>(sockId) >= kMaxNetSockets)
+            return 0U;
+        const NetSocket& sock = m_sockets[static_cast<size_t>(sockId)];
+        return sock.state != NetSocketState::Unused ? sock.rcvTimeoutMs : 0U;
     }
 
     /// @brief Update a socket option under `SOL_SOCKET`, `IPPROTO_IP`, or `IPPROTO_TCP`.
@@ -1955,7 +1981,7 @@ private:
 
     /// @brief Fixed pool of socket slots.
     NetSocket m_sockets[kMaxNetSockets] { };
-    /// @brief Fixed `ARP` neighbor translation table.
+    /// @brief Fixed `ARP` neighbour translation table.
     ArpEntry m_arp[kMaxArpEntries] { };
     /// @brief IPv4 addresses with pending outbound `ARP` requests.
     uint32_t m_arpRequestedIps[kMaxArpEntries] { };

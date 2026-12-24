@@ -75,7 +75,7 @@ extern "C" {
 #define _SC_PIPE_BUF 512
 /// @brief `sysconf` name for asynchronous I/O support.
 #define _SC_ASYNC_IO 12
-/// @brief `sysconf` name for synchronized I/O support.
+/// @brief `sysconf` name for synchronised I/O support.
 #define _SC_SYNC_IO 13
 /// @brief `sysconf` name for job control support.
 #define _SC_JOB_CONTROL 7
@@ -109,7 +109,7 @@ extern "C" {
 #define _PC_NO_TRUNC 3
 /// @brief `pathconf` name for asynchronous I/O flag.
 #define _PC_ASYNC_IO 4
-/// @brief `pathconf` name for synchronized I/O flag.
+/// @brief `pathconf` name for synchronised I/O flag.
 #define _PC_SYNC_IO 5
 /// @brief `pathconf` name for link count limit.
 #define _PC_LINK_MAX 6
@@ -904,7 +904,7 @@ int getpagesize(void);
 #define _PC_2_SYMLINKS 30
 /// @brief `pathconf` name: maximum asynchronous I/O operations.
 #define _PC_ASYNC_IO2 31
-/// @brief `pathconf` name: maximum prioritized I/O operations.
+/// @brief `pathconf` name: maximum prioritised I/O operations.
 #define _PC_PRIO_IO 32
 /// @brief `pathconf` name: timestamp resolution in nanoseconds.
 #define _PC_TIMESTAMP_RESOLUTION 33

@@ -32,14 +32,22 @@ inline void zeroizeBytes(void* ptr, size_t len) noexcept
         dst[i] = 0U;
 }
 
-/// @brief Clear one 4 KiB memory page to zero before reuse.
+/// @brief Clear one 4 kB memory page to zero before reuse.
 /// @param page Pointer to the 4096-byte page buffer, ignored when null.
 inline void zeroizePage4K(void* page) noexcept
 {
+    if (page == nullptr)
+        return;
+    if ((reinterpret_cast<uintptr_t>(page) & 7U) == 0U) {
+        volatile uint64_t* words = static_cast<volatile uint64_t*>(page);
+        for (size_t i = 0U; i < 512U; ++i)
+            words[i] = 0ULL;
+        return;
+    }
     zeroizeBytes(page, 4096U);
 }
 
-/// @brief Clear a 512-byte `FXSAVE` buffer and initialize default `FCW` and `MXCSR`.
+/// @brief Clear a 512-byte `FXSAVE` buffer and initialise default `FCW` and `MXCSR`.
 /// @param fxState Reference to a 512-byte `FXSAVE` state array.
 inline void zeroizeFxState(uint8_t (&fxState)[kFxsaveSize]) noexcept
 {

@@ -23,15 +23,15 @@ struct TlbShootdownState {
     uint64_t cr3 { 0ULL };
     /// @brief Page-aligned virtual start address of the invalidated range.
     uint64_t vaStart { 0ULL };
-    /// @brief Positive count of contiguous 4 KiB pages invalidated.
+    /// @brief Positive count of contiguous 4 kB pages invalidated.
     uint64_t pageCount { 0ULL };
 
     /// @brief Start a synchronous shootdown across online cores except `initiator`.
     /// @param initiator Zero-based CPU index starting the shootdown.
     /// @param onlineMask Bitmask of online CPUs participating in invalidation.
     /// @param targetCr3 Physical `CR3` root address for the updated page tables.
-    /// @param virtualStart 4 KiB-aligned starting virtual address.
-    /// @param pages Positive count of 4 KiB pages to invalidate.
+    /// @param virtualStart 4 kB-aligned starting virtual address.
+    /// @param pages Positive count of 4 kB pages to invalidate.
     /// @return True when the request is armed, or false on invalid or re-entrant input.
     bool begin(uint32_t initiator, uint32_t onlineMask, uint64_t targetCr3,
         uint64_t virtualStart, uint64_t pages) noexcept
@@ -70,6 +70,21 @@ struct TlbShootdownState {
         if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE))
             return false;
         outVa = vaStart;
+        return true;
+    }
+
+    /// @brief Read the active shootdown virtual range and `CR3` using acquire semantics.
+    /// @param outVa Output receiving `vaStart` while a shootdown is active.
+    /// @param outPages Output receiving `pageCount` while a shootdown is active.
+    /// @param outCr3 Output receiving target `CR3` while a shootdown is active.
+    /// @return True when a shootdown is active and outputs are populated.
+    bool targetRange(uint64_t& outVa, uint64_t& outPages, uint64_t& outCr3) const noexcept
+    {
+        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE))
+            return false;
+        outVa = vaStart;
+        outPages = pageCount;
+        outCr3 = cr3;
         return true;
     }
 

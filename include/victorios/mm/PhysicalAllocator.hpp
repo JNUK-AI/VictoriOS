@@ -9,23 +9,23 @@
 /// @brief Memory management primitives for physical frames, paging, and kernel heap.
 namespace victorios::mm {
 
-/// @brief Standard x86_64 4 KiB physical frame size in bytes.
+/// @brief Standard x86_64 4 kB physical frame size in bytes.
 inline constexpr uint64_t kFrameSize = 4096ULL;
 
-/// @brief Low 1 MiB physical boundary reserved for legacy firmware and BIOS data.
+/// @brief Low 1 MB physical boundary reserved for legacy firmware and BIOS data.
 inline constexpr uint64_t kLowReservedLimit = 0x100000ULL;
 
-/// @brief Bitmap-backed physical 4 KiB page-frame allocator.
+/// @brief Bitmap-backed physical 4 kB page-frame allocator.
 class PhysicalAllocator {
 public:
     /// @brief Construct an uninitialized PhysicalAllocator with zero free frames.
     constexpr PhysicalAllocator() noexcept = default;
 
-    /// @brief Initialize the frame bitmap from BootInfo memory regions and reserve active ranges.
+    /// @brief Initialise the frame bitmap from BootInfo memory regions and reserve active ranges.
     /// @param bootInfo Validated BootInfo structure from the bootloader.
     /// @param bitmapStorage Caller-provided byte buffer that stores 1 bit per physical frame.
     /// @param bitmapPhysicalBase Physical address of bitmapStorage for self-reservation.
-    /// @return True when initialization succeeds with valid BootInfo and non-empty bitmapStorage.
+    /// @return True when initialisation succeeds with valid BootInfo and non-empty bitmapStorage.
     bool initialize(const victorios::boot::BootInfo& bootInfo,
         victorios::types::Span<uint8_t> bitmapStorage,
         uint64_t bitmapPhysicalBase) noexcept
@@ -116,7 +116,7 @@ public:
     /// @brief Attach an external reference count array for shared Copy-on-Write (`CoW`) frames.
     /// @param refCounts Caller-provided span storing one 16-bit reference count per frame.
     /// @param refCountsPhysicalBase Physical address of `refCounts` for self-reservation, or zero when static.
-    /// @return True when initialized and `refCounts` is non-empty.
+    /// @return True when initialised and `refCounts` is non-empty.
     bool attachRefCounts(victorios::types::Span<uint16_t> refCounts,
         uint64_t refCountsPhysicalBase = 0ULL) noexcept
     {
@@ -136,29 +136,28 @@ public:
         return true;
     }
 
-    /// @brief Allocate a single free 4 KiB physical frame.
+    /// @brief Allocate a single free 4 kB physical frame.
     /// @return Physical byte address of the allocated frame, or zero when memory is exhausted.
     uint64_t allocateFrame() noexcept
     {
         if (m_bitmap == nullptr || m_freeFrames == 0U)
             return 0ULL;
 
-        for (size_t offset = 0U; offset < m_totalFrames; ++offset) {
-            const size_t frame = (m_searchHint + offset) % m_totalFrames;
-            if (!testBit(frame)) {
-                setBit(frame);
-                --m_freeFrames;
-                if (m_refCounts != nullptr && frame < m_refCountCapacity)
-                    m_refCounts[frame] = 1U;
-                m_searchHint = (frame + 1U) % m_totalFrames;
-                return static_cast<uint64_t>(frame) * kFrameSize;
-            }
+        size_t frame = 0U;
+        if (!findFreeFrameInRange(m_searchHint, m_totalFrames, frame)
+            && !findFreeFrameInRange(0U, m_searchHint, frame)) {
+            return 0ULL;
         }
-        return 0ULL;
+        setBit(frame);
+        --m_freeFrames;
+        if (m_refCounts != nullptr && frame < m_refCountCapacity)
+            m_refCounts[frame] = 1U;
+        m_searchHint = (frame + 1U < m_totalFrames) ? (frame + 1U) : 0U;
+        return static_cast<uint64_t>(frame) * kFrameSize;
     }
 
-    /// @brief Allocate `frameCount` contiguous 4 KiB physical frames.
-    /// @param frameCount Positive number of consecutive 4 KiB frames requested.
+    /// @brief Allocate `frameCount` contiguous 4 kB physical frames.
+    /// @param frameCount Positive number of consecutive 4 kB frames requested.
     /// @return Starting physical address of the contiguous run, or zero when unavailable.
     uint64_t allocateContiguousFrames(size_t frameCount) noexcept
     {
@@ -189,7 +188,7 @@ public:
     }
 
     /// @brief Increment the reference count of an allocated frame for shared mappings.
-    /// @param physicalAddress 4 KiB-aligned physical address above the low reserved limit.
+    /// @param physicalAddress 4 kB-aligned physical address above the low reserved limit.
     /// @return True when reference counting is active and the count increments without overflow.
     bool retainFrame(uint64_t physicalAddress) noexcept
     {
@@ -206,8 +205,8 @@ public:
         return true;
     }
 
-    /// @brief Query the active reference count of a physical 4 KiB frame.
-    /// @param physicalAddress 4 KiB-aligned physical frame address.
+    /// @brief Query the active reference count of a physical 4 kB frame.
+    /// @param physicalAddress 4 kB-aligned physical frame address.
     /// @return Reference count (`0` when free or invalid, `1` when untracked, or tracked count).
     uint16_t frameRefCount(uint64_t physicalAddress) const noexcept
     {
@@ -222,8 +221,8 @@ public:
         return 1U;
     }
 
-    /// @brief Release a previously allocated 4 KiB physical frame back to the free pool.
-    /// @param physicalAddress 4 KiB-aligned physical address of the frame to free.
+    /// @brief Release a previously allocated 4 kB physical frame back to the free pool.
+    /// @param physicalAddress 4 kB-aligned physical address of the frame to free.
     /// @return True when the reference count drops or the frame returns to the free pool.
     bool freeFrame(uint64_t physicalAddress) noexcept
     {
@@ -255,15 +254,15 @@ public:
     size_t totalFrames() const noexcept { return m_totalFrames; }
 
     /// @brief Return count of currently unallocated frames.
-    /// @return Free 4 KiB frame count.
+    /// @return Free 4 kB frame count.
     size_t freeFrames() const noexcept { return m_freeFrames; }
 
     /// @brief Return count of currently reserved or allocated frames.
-    /// @return Used 4 KiB frame count.
+    /// @return Used 4 kB frame count.
     size_t usedFrames() const noexcept { return m_totalFrames - m_freeFrames; }
 
 private:
-    /// @brief Align a physical address downward to a 4 KiB frame boundary.
+    /// @brief Align a physical address downward to a 4 kB frame boundary.
     /// @param addr Input physical byte address.
     /// @return Frame-aligned address less than or equal to addr.
     static constexpr uint64_t alignDown(uint64_t addr) noexcept
@@ -271,12 +270,71 @@ private:
         return addr & ~(kFrameSize - 1ULL);
     }
 
-    /// @brief Align a physical address upward to a 4 KiB frame boundary.
+    /// @brief Align a physical address upward to a 4 kB frame boundary.
     /// @param addr Input physical byte address.
     /// @return Frame-aligned address greater than or equal to addr.
     static constexpr uint64_t alignUp(uint64_t addr) noexcept
     {
         return (addr + kFrameSize - 1ULL) & ~(kFrameSize - 1ULL);
+    }
+
+    /// @brief Scan `[startFrame, endFrame)` for the first zero bit using 64-bit word loads.
+    /// @param startFrame Inclusive starting frame index.
+    /// @param endFrame Exclusive ending frame index.
+    /// @param outFrame Output receiving the discovered free frame index.
+    /// @return True when a free frame is found, or false otherwise.
+    bool findFreeFrameInRange(size_t startFrame, size_t endFrame, size_t& outFrame) const noexcept
+    {
+        if (startFrame >= endFrame)
+            return false;
+
+        size_t byteIdx = startFrame / 8U;
+        const size_t endByte = (endFrame + 7U) / 8U;
+        const size_t startBit = startFrame & 7U;
+        if (startBit != 0U) {
+            const uint8_t mask = static_cast<uint8_t>((1U << startBit) - 1U);
+            const uint8_t masked = static_cast<uint8_t>(m_bitmap[byteIdx] | mask);
+            if (masked != 0xFFU) {
+                const size_t candidate = byteIdx * 8U
+                    + static_cast<size_t>(__builtin_ctz(~static_cast<unsigned int>(masked)));
+                if (candidate < endFrame) {
+                    outFrame = candidate;
+                    return true;
+                }
+                return false;
+            }
+            ++byteIdx;
+        }
+
+        while (byteIdx + 8U <= endByte) {
+            uint64_t word = 0ULL;
+            __builtin_memcpy(&word, m_bitmap + byteIdx, sizeof(word));
+            if (word != ~0ULL) {
+                const size_t candidate = byteIdx * 8U
+                    + static_cast<size_t>(__builtin_ctzll(~word));
+                if (candidate < endFrame) {
+                    outFrame = candidate;
+                    return true;
+                }
+                return false;
+            }
+            byteIdx += 8U;
+        }
+
+        while (byteIdx < endByte) {
+            const uint8_t byte = m_bitmap[byteIdx];
+            if (byte != 0xFFU) {
+                const size_t candidate = byteIdx * 8U
+                    + static_cast<size_t>(__builtin_ctz(~static_cast<unsigned int>(byte)));
+                if (candidate < endFrame) {
+                    outFrame = candidate;
+                    return true;
+                }
+                return false;
+            }
+            ++byteIdx;
+        }
+        return false;
     }
 
     /// @brief Read a single bit from the frame allocation bitmap.

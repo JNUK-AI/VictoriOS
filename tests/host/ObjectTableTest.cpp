@@ -20,6 +20,8 @@ TEST(ObjectTableTest, CreatesEndpointsAndRegistersSharedFramesWithinCapacity)
     EXPECT_EQ(table.frameCount(), 0U);
     EXPECT_EQ(table.findEndpoint(0ULL), nullptr);
     EXPECT_EQ(table.findEndpoint(99ULL), nullptr);
+    EXPECT_EQ(table.findEndpointIndex(0ULL), kMaxEndpoints);
+    EXPECT_EQ(table.findEndpointIndex(99ULL), kMaxEndpoints);
     EXPECT_EQ(table.findFrame(0ULL), nullptr);
     EXPECT_EQ(table.findFrame(99ULL), nullptr);
 
@@ -29,6 +31,7 @@ TEST(ObjectTableTest, CreatesEndpointsAndRegistersSharedFramesWithinCapacity)
         ASSERT_NE(ep, nullptr);
         EXPECT_NE(epIds[i], 0ULL);
         EXPECT_EQ(table.findEndpoint(epIds[i]), ep);
+        EXPECT_EQ(table.findEndpointIndex(epIds[i]), i);
     }
     EXPECT_EQ(table.endpointCount(), kMaxEndpoints);
 

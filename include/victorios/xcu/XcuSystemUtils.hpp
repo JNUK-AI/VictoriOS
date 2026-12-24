@@ -30,9 +30,9 @@ enum class GetconfKind : uint8_t {
     Pathconf,
 };
 
-/// Recognized POSIX locale query keywords.
+/// Recognised POSIX locale query keywords.
 enum class LocaleKeyword : uint8_t {
-    /// Keyword name is not recognized.
+    /// Keyword name is not recognised.
     Unknown,
     /// Active character encoding name.
     Charmap,
@@ -250,7 +250,7 @@ inline LocaleKeyword lookupLocaleKeyword(const char* name)
     return LocaleKeyword::Unknown;
 }
 
-/// @brief Check whether a line begins a recognized localedef section header.
+/// @brief Check whether a line begins a recognised localedef section header.
 /// @param line Input line text.
 /// @return True when the line starts with a known section name.
 inline bool isLocaledefSectionHeader(const char* line)

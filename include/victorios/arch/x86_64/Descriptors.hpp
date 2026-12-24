@@ -130,7 +130,7 @@ struct GdtTable {
     uint64_t entries[kGdtSlotCount] { };
 
     /// @brief Populate null, Ring-0/Ring-3 code/data descriptors, and the 16-byte TSS descriptor.
-    /// @param tssAddress Linear virtual address of an initialized Tss64 instance.
+    /// @param tssAddress Linear virtual address of an initialised Tss64 instance.
     constexpr void initialize(uint64_t tssAddress) noexcept
     {
         entries[0] = 0x0000000000000000ULL;

@@ -1,6 +1,7 @@
 #include "common.h"
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* path = "/tmp/ansi_setvbuf.txt";
     char vbuf[128];
     FILE* f = fopen(path, "w");

@@ -29,12 +29,24 @@ public:
     /// @return Signed 64-bit return value from `RAX`.
     int64_t syscall4(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) noexcept;
 
+    /// @brief Execute a register-only `IpcCallFast` without user-buffer copies.
+    /// @param capSlot Caller capability slot index.
+    /// @param label Operation opcode label.
+    /// @param r0 Register argument 0.
+    /// @param r1 Register argument 1.
+    /// @param r2 Register argument 2.
+    /// @param r3 Register argument 3.
+    /// @param rep Output `IpcMessage` populated from reply registers.
+    /// @return Zero on delivery, or negative kernel errno.
+    int64_t ipcCallFast(uint32_t capSlot, uint64_t label, uint64_t r0, uint64_t r1,
+        uint64_t r2, uint64_t r3, victorios::ipc::IpcMessage& rep) noexcept;
+
     /// @brief Return the fixed Ring-3 `SharedIpcBuffer` page pointer.
     /// @return Pointer mapped at `kClientPosixBufAddr`.
     victorios::ipc::SharedIpcBuffer* sharedBuffer() noexcept;
 };
 
-/// @brief Reentrant spin-yield guard serializing access to `SharedIpcBuffer`.
+/// @brief Reentrant spin-yield guard serialising access to `SharedIpcBuffer`.
 class IpcLockGuard {
 public:
     /// @brief Acquire the client `SharedIpcBuffer` lock for the calling thread.
@@ -54,10 +66,26 @@ private:
     uint64_t savedSigMask_ { 0ULL };
     /// @brief True when this guard blocked signals and must restore `savedSigMask_`.
     bool hasSavedMask_ { false };
+    /// @brief True when the single-threaded lock-free fast path was used.
+    bool fastPath_ { false };
 };
+
+/// @brief Mark the process as multi-threaded so `IpcLockGuard` enables full atomic locking.
+void markMultiThreaded() noexcept;
 
 /// @brief Reset the client `SharedIpcBuffer` lock after `fork` in the child process.
 void resetIpcLock() noexcept;
+
+/// @brief Mark `FS.base` as initialised to a valid `ThreadControlBlock` pointer.
+void markFsBaseReady() noexcept;
+
+/// @brief Return calling thread kernel `TID`, using `%fs:0` cache when initialised.
+/// @return Positive thread identifier.
+uint32_t fastSelfTid() noexcept;
+
+/// @brief Record the active count of installed custom Ring-3 signal handlers.
+/// @param count Number of signals (`1..64`) with a custom handler address (`> 1`).
+void setCustomSignalHandlerCount(uint32_t count) noexcept;
 
 /// @brief Record a raw `VmMap` region in the process mapping registry for `mlock` checks.
 /// @param addr Base virtual address of the mapping.
@@ -107,20 +135,20 @@ victorios::libc::AtExitRegistry& atExitRegistry() noexcept;
 /// @param loadBias Runtime load bias of the executable.
 void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t loadBias) noexcept;
 
-/// @brief Allocate and initialize a `ThreadControlBlock` with static `TLS` storage.
+/// @brief Allocate and initialise a `ThreadControlBlock` with static `TLS` storage.
 /// @param mods Array of `PT_TLS` segment descriptors.
 /// @param offsets Variant 2 positive offsets below `TP` for each module.
 /// @param loadBiases Runtime load biases for each module.
 /// @param count Number of module entries.
 /// @param totalSize Total static `TLS` block size below `TP`.
 /// @param maxAlign Maximum alignment across all static modules.
-/// @return Initialized `ThreadControlBlock` pointer, or `nullptr` on failure.
+/// @return Initialised `ThreadControlBlock` pointer, or `nullptr` on failure.
 victorios::libc::ThreadControlBlock* allocateTlsTcbBlock(const victorios::elf::TlsSegmentInfo* mods,
     const uint64_t* offsets, const uint64_t* loadBiases, size_t count, uint64_t totalSize,
     uint64_t maxAlign) noexcept;
 
 /// @brief Allocate a `ThreadControlBlock` and static `TLS` block for a new thread.
-/// @return Initialized `ThreadControlBlock` pointer, or `nullptr` on failure.
+/// @return Initialised `ThreadControlBlock` pointer, or `nullptr` on failure.
 victorios::libc::ThreadControlBlock* allocateThreadTcb() noexcept;
 
 /// @brief Release a `ThreadControlBlock`, its `DTV` entries, and its static `TLS` block.

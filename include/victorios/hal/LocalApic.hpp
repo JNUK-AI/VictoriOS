@@ -211,7 +211,7 @@ public:
             kLapicIcrDeliveryInit | kLapicIcrLevelAssert | kLapicIcrTriggerLevel);
     }
 
-    /// @brief Send a startup `SIPI` interrupt referencing 4 KiB page `startPageVector`.
+    /// @brief Send a startup `SIPI` interrupt referencing 4 kB page `startPageVector`.
     /// @param destApicId 8-bit destination Local APIC hardware identifier.
     /// @param startPageVector Physical trampoline start page divided by `4096`.
     void sendStartupIpi(uint8_t destApicId, uint8_t startPageVector) const noexcept

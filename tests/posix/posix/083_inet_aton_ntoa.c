@@ -1,6 +1,7 @@
 #include "common.h"
 #include <arpa/inet.h>
-int main(void) {
+int main(void)
+{
     struct in_addr ina;
     CHECK(inet_aton("192.168.1.10", &ina) == 1);
     CHECK(strcmp(inet_ntoa(ina), "192.168.1.10") == 0);

@@ -9,11 +9,11 @@ package VictoriosIpcProtocol {
 
     part def IpcWireSizes {
         doc /* Exact wire sizes verified against include/victorios/ipc/ServiceProtocol.hpp. */
-        attribute kSharedIpcBufferBytes : Integer = 4096;
+        attribute kSharedIpcBufferBytes : Integer = 8192;
         attribute kIpcPathMax : Integer = 256;
-        attribute kIpcDataMax : Integer = 3840;
+        attribute kIpcDataMax : Integer = 7936;
         attribute kVfsCallerCredsBytes : Integer = 88;
-        attribute kIpcPayloadMax : Integer = 3752;
+        attribute kIpcPayloadMax : Integer = 7848;
         attribute kStatExtMetaBytes : Integer = 48;
         attribute kFlockWireBytes : Integer = 32;
         attribute kFcntlLockWireBytes : Integer = 72;

@@ -68,7 +68,7 @@ namespace detail {
     /// @param uppercase True for uppercase hex digits.
     /// @param leftAlign True for `-` flag.
     /// @param plusSign True for `+` flag.
-    /// @param spaceSign True for `' '` flag.
+    /// @param spaceSign True for space flag.
     /// @param altForm True for `#` flag.
     /// @param zeroPad True for `0` flag.
     /// @param width Minimum field width.
@@ -84,6 +84,36 @@ namespace detail {
         if (mag == 0ULL) {
             if (precision != 0)
                 digits[dlen++] = '0';
+        } else if (base == 10U) {
+            static constexpr char kDigitPairs[201] = "0001020304050607080910111213141516171819"
+                                                     "2021222324252627282930313233343536373839"
+                                                     "4041424344454647484950515253545556575859"
+                                                     "6061626364656667686970717273747576777879"
+                                                     "8081828384858687888990919293949596979899";
+            while (mag >= 100ULL) {
+                const uint64_t rem = (mag % 100ULL) * 2ULL;
+                mag /= 100ULL;
+                digits[dlen++] = kDigitPairs[rem + 1U];
+                digits[dlen++] = kDigitPairs[rem];
+            }
+            if (mag >= 10ULL) {
+                const uint64_t idx = mag * 2ULL;
+                digits[dlen++] = kDigitPairs[idx + 1U];
+                digits[dlen++] = kDigitPairs[idx];
+            } else {
+                digits[dlen++] = static_cast<char>('0' + mag);
+            }
+        } else if (base == 16U) {
+            const char* table = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
+            while (mag > 0ULL) {
+                digits[dlen++] = table[mag & 0xFULL];
+                mag >>= 4U;
+            }
+        } else if (base == 8U) {
+            while (mag > 0ULL) {
+                digits[dlen++] = static_cast<char>('0' + (mag & 0x7ULL));
+                mag >>= 3U;
+            }
         } else {
             const char* table = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
             while (mag > 0ULL) {
@@ -140,7 +170,7 @@ namespace detail {
             emitPad(emit, ' ', padLen, total);
     }
 
-    /// @brief Format a normalized mantissa as a hexadecimal float (`%a` style).
+    /// @brief Format a normalised mantissa as a hexadecimal float (`%a` style).
     /// @tparam EmitFn Callable taking `char`.
     /// @param emit Character sink callback.
     /// @param negative True when the value is negative.
@@ -150,7 +180,7 @@ namespace detail {
     /// @param upper True for `%A`.
     /// @param leftAlign True for `-` flag.
     /// @param plusSign True for `+` flag.
-    /// @param spaceSign True for `' '` flag.
+    /// @param spaceSign True for space flag.
     /// @param altForm True for `#` flag.
     /// @param zeroPad True for `0` flag.
     /// @param width Minimum field width.
@@ -280,7 +310,7 @@ namespace detail {
     /// @param spec Conversion character (`f`, `F`, `e`, `E`, `g`, `G`).
     /// @param leftAlign True for `-` flag.
     /// @param plusSign True for `+` flag.
-    /// @param spaceSign True for `' '` flag.
+    /// @param spaceSign True for space flag.
     /// @param altForm True for `#` flag.
     /// @param zeroPad True for `0` flag.
     /// @param width Minimum field width.

@@ -54,15 +54,13 @@ namespace {
     /// @brief Global `HeapAllocator` instance.
     victorios::libc::HeapAllocator<KernelPageMapper> g_heapAllocator(g_pageMapper);
 
-    /// @brief Reentrant spin-yield guard serializing heap operations.
+    /// @brief Reentrant spin-yield guard serialising heap operations.
     class HeapLockGuard {
     public:
         /// @brief Acquire the heap lock for the calling thread.
         HeapLockGuard() noexcept
         {
-            const int64_t tidRaw = syscallTransport().syscall3(
-                static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
-            const uint32_t myTid = tidRaw > 0LL ? static_cast<uint32_t>(tidRaw) : 1U;
+            const uint32_t myTid = fastSelfTid();
             for (;;) {
                 if (__atomic_load_n(&g_heapLockOwner, __ATOMIC_RELAXED) == myTid) {
                     g_heapLockDepth = g_heapLockDepth + 1U;
@@ -89,7 +87,7 @@ namespace {
                 g_heapLockDepth = g_heapLockDepth - 1U;
                 if (g_heapLockDepth == 0U) {
                     __atomic_store_n(&g_heapLockOwner, 0U, __ATOMIC_SEQ_CST);
-                    if (__atomic_load_n(&g_heapLockWaiters, __ATOMIC_SEQ_CST) > 0U) {
+                    if (__atomic_load_n(&g_heapLockWaiters, __ATOMIC_RELAXED) > 0U) {
                         (void)syscallTransport().syscall3(
                             static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
                             reinterpret_cast<uint64_t>(&g_heapLockOwner), 1ULL, 0ULL);
@@ -129,7 +127,7 @@ extern "C" __attribute__((weak)) void* malloc(size_t size)
     return ptr;
 }
 
-/// @brief Allocate zero-initialized storage for `nmemb` items of `size` bytes.
+/// @brief Allocate zero-initialised storage for `nmemb` items of `size` bytes.
 /// @param nmemb Element count.
 /// @param size Byte size per element.
 /// @return Zeroed pointer, or `NULL` with `errno = ENOMEM`.

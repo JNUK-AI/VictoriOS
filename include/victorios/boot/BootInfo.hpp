@@ -17,7 +17,7 @@ inline constexpr uint32_t kBootInfoVersion = 4U;
 /// @brief Byte count of bootloader entropy passed to seed the kernel `CSPRNG`.
 inline constexpr size_t kBootEntropyBytes = 32U;
 
-/// @brief Maximum count of normalized physical memory map entries for the kernel.
+/// @brief Maximum count of normalised physical memory map entries for the kernel.
 inline constexpr uint32_t kMaxMemoryRegions = 256U;
 
 /// @brief Maximum count of preloaded userspace boot modules passed through BootInfo.
@@ -34,13 +34,13 @@ enum class MemoryKind : uint32_t {
     Reserved = 1U,
     /// @brief Advanced Configuration and Power Interface (ACPI) tables that the kernel can reclaim after parsing.
     AcpiReclaimable = 2U,
-    /// @brief Bootloader temporary buffers that the kernel can reclaim after early initialization.
+    /// @brief Bootloader temporary buffers that the kernel can reclaim after early initialisation.
     BootloaderReclaimable = 3U,
     /// @brief Physical pages that hold the loaded Executable and Linkable Format (ELF) kernel and BootInfo.
     KernelAndModules = 4U
 };
 
-/// @brief Normalized physical memory region descriptor.
+/// @brief Normalised physical memory region descriptor.
 struct MemoryRegion {
     /// @brief Starting physical byte address of the region.
     uint64_t baseAddress { 0ULL };
@@ -86,7 +86,7 @@ struct BootInfo {
     uint64_t acpiRsdpPhysical { 0ULL };
     /// @brief Precomputed sum of usable conventional memory in bytes.
     uint64_t totalUsableBytes { 0ULL };
-    /// @brief Pointer to the array of normalized memory region descriptors.
+    /// @brief Pointer to the array of normalised memory region descriptors.
     const MemoryRegion* regions { nullptr };
     /// @brief Count of valid entries in the preloaded modules array.
     uint32_t moduleCount { 0U };

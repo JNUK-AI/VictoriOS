@@ -12,7 +12,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/arch/x86_64/ApTrampoline.S` | `apTrampolineRealToLongMode` | Real-mode to long-mode Application Processor (`AP`) trampoline at physical `0x8000` with mailbox at `0x8F00`. |
 | `kernel/arch/x86_64/ContextSwitch.S` | `contextSwitchPreservesCalleeRegs` | Saves and restores callee-saved registers and switches kernel stacks. |
 | `kernel/arch/x86_64/Interrupts.S` | `interruptStubsSaveFullFrame` | Runs conditional Ring-3 `swapgs`, `cld`, and `SMAP` `clac`, saves full frame, and restores via `iretq`. |
-| `kernel/arch/x86_64/Syscall.S` | `syscallEntrySwapgsAndStackSwitch` | Runs `swapgs`, switches stack, falls back to `iretq` for non-canonical returns, and provides `#PF`-fixup user copies. |
+| `kernel/arch/x86_64/Syscall.S` | `syscallEntrySwapgsAndStackSwitch` | Runs `swapgs`, switches stack, falls back to `iretq` for non-canonical returns, and performs word-wise `rep movsq` plus tail `rep movsb` inside `[userCopyFaultBegin, userCopyFaultEnd)` with `clac` cleanup. |
 | `kernel/arch/x86_64/UserEntry.S` | `userEntryDropsToRing3` | Clears segment selectors, writes `IA32_FS_BASE`, sanitizes registers, and enters Ring 3. |
 | `kernel/arch/x86_64/UserSmokeTest.S` | `userSmokeTestIsolation` | Static Ring-3 smoke test stub for kernel bring-up checks. |
 | `kernel/arch/x86_64/linker.ld` | `kernelLinkerScriptLayout` | Places kernel text, read-only data, data, and BSS at higher-half addresses. |
@@ -43,7 +43,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 
 | Hardware Domain | Assumption ID | Scope |
 | :--- | :--- | :--- |
-| `x86_64` CPU and MMU | `x86MmuAndPrivilegeRings` | Enforces Ring-0/Ring-3 isolation, `NX`, `SMEP`, `SMAP`, `CR0.WP`, `CR4.UMIP`, and `RDSEED`/`RDRAND`. |
+| `x86_64` CPU and MMU | `x86MmuAndPrivilegeRings` | Enforces Ring-0/Ring-3 isolation, `NX`, `SMEP`, `SMAP`, `CR0.WP`, `CR0.TS`/`#NM`, `CR4.UMIP`, `CR4.PCIDE`/`PCID`, read-only `vDSO` clock page mapping (`kFlagUser | kFlagNoExecute`, no `kFlagWritable`), and `RDSEED`/`RDRAND`. |
 | Memory model | `x86TsoMemoryOrdering` | Implements Total Store Order (`TSO`) visibility and fence behavior. |
 | Interrupt controllers | `lapicIpiAndIoApicDelivery` | Delivers `LAPIC` timers, `IPI` vectors, and `IOAPIC` interrupts. |
 | Storage and network | `pciAhciE1000DmaSemantics` | Honors PCI BAR decoding and `DMA` bounds for `AHCI` and `e1000`. |

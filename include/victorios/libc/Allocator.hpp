@@ -11,13 +11,13 @@ namespace victorios::libc {
 /// @brief Minimum payload alignment in bytes (`16` bytes for System V `AMD64`).
 inline constexpr size_t kHeapAlign = 16U;
 
-/// @brief Default arena mapping size in bytes (`128` KiB).
+/// @brief Default arena mapping size in bytes (`128` kB).
 inline constexpr size_t kArenaBytes = 131072U;
 
-/// @brief Threshold above which allocations use direct page mappings (`64` KiB).
+/// @brief Threshold above which allocations use direct page mappings (`64` kB).
 inline constexpr size_t kLargeThreshold = 65536U;
 
-/// @brief Virtual memory page size in bytes (`4` KiB).
+/// @brief Virtual memory page size in bytes (`4` kB).
 inline constexpr size_t kPageBytes = 4096U;
 
 /// @brief Maximum `size_t` sentinel for overflow checks.
@@ -78,7 +78,7 @@ public:
         return payloadOf(block);
     }
 
-    /// @brief Allocate zero-initialized storage for `nmemb` elements of `size` bytes.
+    /// @brief Allocate zero-initialised storage for `nmemb` elements of `size` bytes.
     /// @param nmemb Element count.
     /// @param size Byte size per element.
     /// @return Zeroed payload pointer, or `nullptr` on overflow or failure.
@@ -178,6 +178,8 @@ public:
             BlockHeader* block = directBlocks_[dirIdx].block;
             const size_t totalBytes = directBlocks_[dirIdx].totalBytes;
             directBlocks_[dirIdx] = DirectEntry { };
+            if (directCount_ > 0U)
+                --directCount_;
             setAllocated(block, false);
             mapper_.unmapPages(block, totalBytes);
             return;
@@ -483,10 +485,8 @@ private:
     /// @param count Number of bytes to copy.
     static void copyBytesRaw(void* dst, const void* src, size_t count) noexcept
     {
-        auto* d = static_cast<uint8_t*>(dst);
-        const auto* s = static_cast<const uint8_t*>(src);
-        for (size_t i = 0U; i < count; ++i)
-            d[i] = s[i];
+        if (count > 0U)
+            __builtin_memcpy(dst, src, count);
     }
 
     /// @brief Maximum tracked arena mappings before falling back to unbounded checks.
@@ -524,8 +524,10 @@ private:
     /// @return Active `directBlocks_` index, or `-1` when absent.
     int findDirectIndex(const void* ptr) const noexcept
     {
+        if (directCount_ == 0U || ptr == nullptr)
+            return -1;
         for (size_t i = 0U; i < kMaxTrackedDirect; ++i) {
-            if (directBlocks_[i].payload == ptr && ptr != nullptr)
+            if (directBlocks_[i].payload == ptr)
                 return static_cast<int>(i);
         }
         return -1;
@@ -561,6 +563,7 @@ private:
         block->nextFree = nullptr;
         void* payload = payloadOf(block);
         directBlocks_[freeSlot] = DirectEntry { payload, block, totalBytes };
+        ++directCount_;
         return payload;
     }
 
@@ -661,6 +664,8 @@ private:
     bool arenaOverflow_ { false };
     /// @brief Active direct page-mapped allocation registry preventing unmapped double-free faults.
     DirectEntry directBlocks_[kMaxTrackedDirect] { };
+    /// @brief Count of occupied slots in `directBlocks_` for constant-time empty lookup.
+    size_t directCount_ { 0U };
 };
 
 } // namespace victorios::libc

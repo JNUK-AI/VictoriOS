@@ -259,25 +259,25 @@ TEST(LibcPhase1Test, WritesMultiChunkShortWriteAndEpipe)
     EXPECT_EQ(client.writeFd(1, nullptr, 4U, err), -1LL);
     EXPECT_EQ(err, victorios::libc::kErrFaultPositive);
 
-    std::vector<uint8_t> big(4000U, 0x5AU);
+    std::vector<uint8_t> big(8096U, 0x5AU);
     // The real posix.elf server consumes at most kIpcPayloadMax bytes per
     // Write call (kIpcDataMax minus the credentials tail), so emulate that cap.
-    transport.writeReplies = { 3752LL, 248LL };
-    EXPECT_EQ(client.writeFd(1, big.data(), big.size(), err), 4000LL);
-    EXPECT_EQ(transport.writtenBytes.size(), 4000U);
+    transport.writeReplies = { 7848LL, 248LL };
+    EXPECT_EQ(client.writeFd(1, big.data(), big.size(), err), 8096LL);
+    EXPECT_EQ(transport.writtenBytes.size(), 8096U);
     ASSERT_EQ(transport.writeReqLens.size(), 2U);
     EXPECT_LE(transport.writeReqLens[0], victorios::ipc::kIpcPayloadMax);
     EXPECT_LE(transport.writeReqLens[1], victorios::ipc::kIpcPayloadMax);
 
-    // A full-page (4096-byte) write must complete despite the per-call cap.
+    // A full-page (4096-byte) write now completes in a single IPC call.
     transport.writeReqLens.clear();
     transport.writtenBytes.clear();
     std::vector<uint8_t> page(4096U, 0xA5U);
-    transport.writeReplies = { 3752LL, 344LL };
+    transport.writeReplies = { 4096LL };
     EXPECT_EQ(client.writeFd(1, page.data(), page.size(), err), 4096LL);
     EXPECT_EQ(transport.writtenBytes.size(), 4096U);
-    for (const uint64_t len : transport.writeReqLens)
-        EXPECT_LE(len, victorios::ipc::kIpcPayloadMax);
+    ASSERT_EQ(transport.writeReqLens.size(), 1U);
+    EXPECT_EQ(transport.writeReqLens[0], 4096U);
 
     transport.writeReplies = { 100LL, -5LL };
     EXPECT_EQ(client.writeFd(1, big.data(), 500U, err), 100LL);

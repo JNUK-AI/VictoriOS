@@ -35,7 +35,7 @@ namespace detail {
 
     /// @brief Test whether `c` is ASCII space or horizontal tab.
     /// @param c Byte value to classify.
-    /// @return True for `' '` or `'\t'`.
+    /// @return True for space or `0x09` tab.
     inline constexpr bool isBlank(char c) noexcept
     {
         return c == ' ' || c == '\t';
@@ -89,7 +89,7 @@ namespace detail {
 /// @brief Validate a pathname for `pathchk` portability and length rules.
 /// @param path Null-terminated candidate pathname.
 /// @param portable Enforce portable filename character set and `14`/`256` limits.
-/// @param extraChecks Reject empty path and components starting with `'-'`.
+/// @param extraChecks Reject empty path and components starting with hyphen `-`.
 /// @param maxPath Maximum total pathname length.
 /// @param maxName Maximum single component length.
 /// @return True when `path` passes all requested checks.

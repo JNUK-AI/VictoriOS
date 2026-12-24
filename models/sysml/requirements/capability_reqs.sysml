@@ -18,10 +18,7 @@ package VictoriosCapabilityRequirements {
             clause = "VICTORIOS-SEC-CAP-001";
             normType = "shall";
         }
-        doc /*
-         * CapabilityRights::attenuate and Capability::mint shall never grant
-         * permission bits outside the source capability rights or kRightAll.
-         */
+        doc /* Capability attenuation and minting shall never grant permission bits outside the source rights. */
         subject cap : CapabilityObject;
     }
 
@@ -32,11 +29,7 @@ package VictoriosCapabilityRequirements {
             clause = "VICTORIOS-SEC-CAP-002";
             normType = "shall";
         }
-        doc /*
-         * Capability::mint shall preserve any non-zero badge, apply newBadge
-         * only when badge is zero, preserve kind and objectId, and return a
-         * Null invalid capability when called on an invalid capability.
-         */
+        doc /* Capability minting shall preserve non-zero badges and return an invalid capability for null inputs. */
         subject cap : CapabilityObject;
     }
 
@@ -47,12 +40,7 @@ package VictoriosCapabilityRequirements {
             clause = "VICTORIOS-SEC-CAP-003";
             normType = "shall";
         }
-        doc /*
-         * encodeIoPortRange and ioPortRangeContains shall enforce half-open
-         * range checks with empty match when count is zero. encodeIrqGsi and
-         * decodeIrqGsi shall provide lossless round-trip encoding with zero
-         * decoding to 0xFFFFFFFF.
-         */
+        doc /* Port-range and interrupt encoders shall enforce half-open bounds with lossless round trips. */
         subject cap : CapabilityObject;
     }
 }

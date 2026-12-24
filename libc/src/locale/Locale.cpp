@@ -26,7 +26,7 @@ struct LocaleObject {
     char name[32] { "C" };
 };
 
-/// @brief Global process locale object initialized to `"C"`.
+/// @brief Global process locale object initialised to `"C"`.
 LocaleObject g_globalLocale { };
 
 /// @brief Return calling thread `ThreadControlBlock` pointer via `%fs:0`.

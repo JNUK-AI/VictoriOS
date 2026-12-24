@@ -203,3 +203,32 @@ TEST(PageTableTest, Splits2MHugePageForGranularRoRemapping)
     EXPECT_EQ(outPhys, kPhys + kPageSize4K);
     EXPECT_NE(outFlags & kFlagWritable, 0ULL);
 }
+
+TEST(PageTableTest, MapsContiguousPagesViaCachedLeafTable)
+{
+    MockPageBackend backend;
+    const uint64_t pml4 = backend.allocateZeroedFrame();
+    PageTableMapper<MockPageBackend> mapper(backend);
+
+    uint64_t cachedPdVirt = UINT64_MAX;
+    uint64_t* cachedPt = nullptr;
+    EXPECT_FALSE(mapper.mapPage4KCached(0ULL, 0x400000ULL, 0x1000ULL, kFlagUser, cachedPdVirt, cachedPt));
+    EXPECT_FALSE(mapper.mapPage4KCached(pml4, 0x400001ULL, 0x1000ULL, kFlagUser, cachedPdVirt, cachedPt));
+
+    const uint64_t f0 = backend.allocateZeroedFrame();
+    const uint64_t f1 = backend.allocateZeroedFrame();
+    const uint64_t f2 = backend.allocateZeroedFrame();
+    ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x400000ULL, f0, kFlagUser | kFlagWritable, cachedPdVirt, cachedPt));
+    ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x401000ULL, f1, kFlagUser | kFlagWritable, cachedPdVirt, cachedPt));
+    // Next 2 MiB PD region refreshes cachedPt cleanly.
+    ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x600000ULL, f2, kFlagUser, cachedPdVirt, cachedPt));
+
+    uint64_t outPhys = 0ULL;
+    uint64_t outFlags = 0ULL;
+    ASSERT_TRUE(mapper.translate(pml4, 0x400000ULL, outPhys, outFlags));
+    EXPECT_EQ(outPhys, f0);
+    ASSERT_TRUE(mapper.translate(pml4, 0x401000ULL, outPhys, outFlags));
+    EXPECT_EQ(outPhys, f1);
+    ASSERT_TRUE(mapper.translate(pml4, 0x600000ULL, outPhys, outFlags));
+    EXPECT_EQ(outPhys, f2);
+}

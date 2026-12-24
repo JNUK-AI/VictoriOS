@@ -1,7 +1,8 @@
 #include "common.h"
 #include <locale.h>
 #include <wchar.h>
-int main(void) {
+int main(void)
+{
     setlocale(LC_ALL, "en_US.utf8");
     const wchar_t* w = L"A\u00E9";
     char buf[16] = { 0 };

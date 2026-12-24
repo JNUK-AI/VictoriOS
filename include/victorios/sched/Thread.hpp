@@ -39,8 +39,18 @@ struct ThreadControlBlock {
     ThreadState state { ThreadState::Unused };
     /// @brief True when this thread executes Ring-3 user code.
     bool isUser { false };
-    /// @brief True when this thread runs a protected Ring-3 system server.
-    bool isSystemServer { false };
+    /// @brief True for privileged Ring-3 system servers immune to user signals and lazy FPU.
+    bool isProtectedServer { false };
+    /// @brief True for hardware-IRQ or bootstrap servers pinned strictly to `CPU 0`.
+    bool pinToBsp { false };
+    /// @brief Hardware Process-Context Identifier (`PCID`, `0` when unassigned).
+    uint16_t pcid { 0U };
+    /// @brief Preferred logical CPU index for per-CPU run-queue routing.
+    uint32_t affinityCpu { 0U };
+    /// @brief Non-zero while this thread is actively executing on a logical CPU stack.
+    uint8_t onCpu { 0U };
+    /// @brief True when this thread is a dedicated per-CPU idle thread.
+    bool isCpuIdle { false };
     /// @brief Saved kernel stack pointer for switchContext.
     uint64_t savedRsp { 0ULL };
     /// @brief Top of the dedicated Ring-0 kernel stack for interrupts and syscalls.
@@ -73,6 +83,12 @@ struct ThreadControlBlock {
     bool waitingForReply { false };
     /// @brief Thread identifier of the blocked caller expecting a reply from this thread.
     uint64_t replyTargetTid { kInvalidTid };
+    /// @brief Cached pointer to the blocked caller paired with `replyTargetTid` for `O(1)` reply.
+    ThreadControlBlock* replyTargetPtr { nullptr };
+    /// @brief Cached slot index inside `Scheduler::m_threads` for `O(1)` lookup on `CPU 0`.
+    size_t schedIndex { 0U };
+    /// @brief Logical `CPU` index holding live un-flushed `FPU`/`SSE` state, or `-1` when saved.
+    int8_t fpuOwnerCpu { -1 };
     /// @brief User `IA32_FS_BASE` pointer restored on context switch for Thread-Local Storage (`TLS`).
     uint64_t fsBase { 0ULL };
     /// @brief Next monotonic virtual address handed out by `VmMap` when hint address is zero.
@@ -148,6 +164,10 @@ struct ThreadControlBlock {
     bool inSigSuspend { false };
     /// @brief True while this thread sleeps inside `SigTimedWait`.
     bool waitingSigWait { false };
+    /// @brief True while this thread sleeps inside `WaitTid` awaiting a child exit.
+    bool waitingForChild { false };
+    /// @brief Target child thread identifier awaited inside `WaitTid`, or `0` for any child.
+    uint64_t waitTargetTid { kInvalidTid };
     /// @brief True while this thread is stopped by `SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`.
     bool stoppedBySignal { false };
     /// @brief True once `fxState` contains saved `x87`/`SSE` floating-point registers.

@@ -55,7 +55,7 @@ public:
     constexpr InitSupervisor() noexcept = default;
 
     /// @brief Register a Ring-3 service with a bounded abnormal-restart budget.
-    /// @satisfies `VICTORIOS-SEC-DISP-001`
+    /// @satisfies `VICTORIOS-SEC-DISP-001-02`
     /// @param serviceId Unique non-zero logical service identifier.
     /// @param capSlot Endpoint capability slot delegated to the service.
     /// @param maxRestarts Maximum abnormal restarts allowed before latching `Failed`.
@@ -90,7 +90,7 @@ public:
     }
 
     /// @brief Record that a registered service started executing under `tid`.
-    /// @satisfies `VICTORIOS-SEC-DISP-001`
+    /// @satisfies `VICTORIOS-SEC-DISP-001-02`
     /// @param serviceId Registered service identifier.
     /// @param tid Non-zero thread identifier assigned to the running instance.
     /// @return True when the service transitioned to `Running`.
@@ -105,7 +105,7 @@ public:
     }
 
     /// @brief Record service termination and compute whether a bounded restart occurs.
-    /// @satisfies `VICTORIOS-SEC-DISP-001`
+    /// @satisfies `VICTORIOS-SEC-DISP-001-02`
     /// @param serviceId Registered service identifier.
     /// @param exitCode Process exit status (`0` means clean stop).
     /// @param nowTick Current scheduler timer tick.
@@ -148,7 +148,7 @@ public:
     }
 
     /// @brief Check whether a `Restarting` service passed its backoff deadline.
-    /// @satisfies `VICTORIOS-SEC-DISP-001`
+    /// @satisfies `VICTORIOS-SEC-DISP-001-02`
     /// @param serviceId Registered service identifier.
     /// @param nowTick Current scheduler timer tick.
     /// @return True when `state` is `Restarting` and `nowTick >= nextRestartTick`.

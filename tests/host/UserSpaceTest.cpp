@@ -1383,3 +1383,300 @@ TEST(UserSpaceTest, CoversProtectSharedAndNonCowOverwriteEdgeCases)
     EXPECT_TRUE(nonCow.freeFrame(ncKRoot));
     EXPECT_EQ(nonCow.liveFrames, 0U);
 }
+
+TEST(UserSpaceTest, BatchesRangeUnmapAndProtectShootdowns)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kRoot = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t pml4 = space.create(kRoot);
+    ASSERT_NE(pml4, 0ULL);
+
+    // Invalid inputs fail closed cleanly.
+    uint64_t unmapped = 99ULL;
+    size_t shootCalls = 0U;
+    EXPECT_FALSE(space.unmapAnonymousRegionRange(
+        0ULL, kUserMmapBase, kPageSize4K, [&](uint64_t, uint64_t) noexcept { ++shootCalls; },
+        &unmapped));
+    EXPECT_EQ(unmapped, 0ULL);
+    EXPECT_FALSE(space.unmapAnonymousRegionRange(
+        pml4, kUserMmapBase + 1ULL, kPageSize4K,
+        [&](uint64_t, uint64_t) noexcept { ++shootCalls; }, &unmapped));
+    EXPECT_FALSE(space.unmapAnonymousRegionRange(
+        pml4, kUserMmapBase, (kUserMmapLimit - kUserMmapBase) + kPageSize4K,
+        [&](uint64_t, uint64_t) noexcept { ++shootCalls; }, &unmapped));
+    EXPECT_FALSE(space.unmapAnonymousRegionRange(
+        pml4, kUserMmapBase - kPageSize4K, kPageSize4K,
+        [&](uint64_t, uint64_t) noexcept { ++shootCalls; }, &unmapped));
+    EXPECT_EQ(shootCalls, 0U);
+
+    // Map 66 pages (forces 2 range-unmap batches: 64 + 2).
+    constexpr uint64_t kPageCount = 66ULL;
+    ASSERT_TRUE(space.mapAnonymousRegion(pml4, kUserMmapBase, kPageCount * kPageSize4K, true, false));
+
+    // Range protect emits exactly one shootdown for the whole region.
+    uint64_t lastVa = 0ULL;
+    uint64_t lastPages = 0ULL;
+    bool permDenied = false;
+    ASSERT_TRUE(space.protectRegionRange(
+        pml4, kUserMmapBase, kPageCount * kPageSize4K, 1U,
+        [&](uint64_t va, uint64_t pages) noexcept {
+            ++shootCalls;
+            lastVa = va;
+            lastPages = pages;
+        },
+        &permDenied));
+    EXPECT_FALSE(permDenied);
+    EXPECT_EQ(shootCalls, 1U);
+    EXPECT_EQ(lastVa, kUserMmapBase);
+    EXPECT_EQ(lastPages, kPageCount);
+
+    // W^X rejection does not invoke the shootdown callback.
+    shootCalls = 0U;
+    EXPECT_FALSE(space.protectRegionRange(
+        pml4, kUserMmapBase, kPageSize4K, 2U | 4U,
+        [&](uint64_t, uint64_t) noexcept { ++shootCalls; }, &permDenied));
+    EXPECT_EQ(shootCalls, 0U);
+
+    // Range unmap of 66 pages emits exactly 2 shootdowns (64 + 2) and frees all pages.
+    std::vector<std::pair<uint64_t, uint64_t>> ranges;
+    ASSERT_TRUE(space.unmapAnonymousRegionRange(
+        pml4, kUserMmapBase, kPageCount * kPageSize4K,
+        [&](uint64_t va, uint64_t pages) noexcept { ranges.emplace_back(va, pages); },
+        &unmapped));
+    EXPECT_EQ(unmapped, kPageCount);
+    ASSERT_EQ(ranges.size(), 2U);
+    EXPECT_EQ(ranges[0].first, kUserMmapBase);
+    EXPECT_EQ(ranges[0].second, 64ULL);
+    EXPECT_EQ(ranges[1].first, kUserMmapBase + 64ULL * kPageSize4K);
+    EXPECT_EQ(ranges[1].second, 2ULL);
+
+    // Sparse unmap skips missing holes cleanly.
+    ASSERT_TRUE(space.mapAnonymousRegion(pml4, kUserMmapBase, kPageSize4K, true, false));
+    ASSERT_TRUE(space.mapAnonymousRegion(
+        pml4, kUserMmapBase + 3ULL * kPageSize4K, kPageSize4K, true, false));
+    ranges.clear();
+    ASSERT_TRUE(space.unmapAnonymousRegionRange(
+        pml4, kUserMmapBase, 4ULL * kPageSize4K,
+        [&](uint64_t va, uint64_t pages) noexcept { ranges.emplace_back(va, pages); },
+        &unmapped));
+    EXPECT_EQ(unmapped, 2ULL);
+    ASSERT_EQ(ranges.size(), 1U);
+    EXPECT_EQ(ranges[0].first, kUserMmapBase);
+    EXPECT_EQ(ranges[0].second, 4ULL);
+
+    EXPECT_TRUE(space.destroyUserSpace(pml4));
+    EXPECT_TRUE(backend.freeFrame(kRoot));
+    EXPECT_EQ(backend.liveFrames, 0U);
+
+    // Non-CoW backend range unmap path.
+    MockUserPageBackend ncBackend;
+    const uint64_t ncRoot = ncBackend.allocateZeroedFrame();
+    UserAddressSpace<MockUserPageBackend> ncSpace(ncBackend);
+    const uint64_t ncPml4 = ncSpace.create(ncRoot);
+    ASSERT_NE(ncPml4, 0ULL);
+    ASSERT_TRUE(ncSpace.mapAnonymousRegion(ncPml4, kUserMmapBase, 2ULL * kPageSize4K, true, false));
+    size_t ncShoots = 0U;
+    EXPECT_TRUE(ncSpace.unmapAnonymousRegionRange(
+        ncPml4, kUserMmapBase, 2ULL * kPageSize4K,
+        [&](uint64_t, uint64_t) noexcept { ++ncShoots; }, &unmapped));
+    EXPECT_EQ(unmapped, 2ULL);
+    EXPECT_EQ(ncShoots, 1U);
+    EXPECT_TRUE(ncSpace.destroyUserSpace(ncPml4));
+    EXPECT_TRUE(ncBackend.freeFrame(ncRoot));
+    EXPECT_EQ(ncBackend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
+{
+    // Build a minimal ET_DYN image with one RX segment (0x1000) and one RW segment (0x2000).
+    std::vector<uint8_t> image(512U, 0U);
+    Elf64Header hdr { };
+    hdr.ident[0] = kElfMagic0;
+    hdr.ident[1] = kElfMagic1;
+    hdr.ident[2] = kElfMagic2;
+    hdr.ident[3] = kElfMagic3;
+    hdr.ident[4] = kElfClass64;
+    hdr.ident[5] = kElfDataLittleEndian;
+    hdr.type = victorios::elf::kObjectTypeDyn;
+    hdr.machine = kElfMachineX86_64;
+    hdr.version = 1U;
+    hdr.entry = 0x1100ULL;
+    hdr.phoff = sizeof(Elf64Header);
+    hdr.ehsize = sizeof(Elf64Header);
+    hdr.phentsize = sizeof(Elf64ProgramHeader);
+    hdr.phnum = 2U;
+    std::memcpy(image.data(), &hdr, sizeof(hdr));
+
+    Elf64ProgramHeader rxSeg { };
+    rxSeg.type = kProgramTypeLoad;
+    rxSeg.flags = kSegmentFlagRead | kSegmentFlagExec;
+    rxSeg.offset = 0U;
+    rxSeg.vaddr = 0x1000ULL;
+    rxSeg.paddr = 0x1000ULL;
+    rxSeg.filesz = 256U;
+    rxSeg.memsz = 256U;
+    rxSeg.align = 4096ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header), &rxSeg, sizeof(rxSeg));
+
+    Elf64ProgramHeader rwSeg { };
+    rwSeg.type = kProgramTypeLoad;
+    rwSeg.flags = kSegmentFlagRead | kSegmentFlagWrite;
+    rwSeg.offset = 256U;
+    rwSeg.vaddr = 0x2000ULL;
+    rwSeg.paddr = 0x2000ULL;
+    rwSeg.filesz = 64U;
+    rwSeg.memsz = 64U;
+    rwSeg.align = 4096ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &rwSeg, sizeof(rwSeg));
+    image[256U] = 0x5AU;
+
+    MockCowUserPageBackend backend;
+    const uint64_t kRoot = backend.allocateZeroedFrame();
+    ASSERT_NE(kRoot, 0ULL);
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    ElfRoPageCache roCache { };
+
+    const uint64_t pml4A = space.create(kRoot);
+    const uint64_t pml4B = space.create(kRoot);
+    ASSERT_NE(pml4A, 0ULL);
+    ASSERT_NE(pml4B, 0ULL);
+
+    const uint64_t biasA = kUserMmapBase;
+    const uint64_t biasB = kUserMmapBase + 0x100000ULL;
+    ElfLoadInfo infoA { };
+    ElfLoadInfo infoB { };
+    ASSERT_TRUE(space.loadElf64WithInfo(
+        pml4A, victorios::types::Span<const uint8_t>(image), infoA, biasA, &roCache));
+    ASSERT_TRUE(space.loadElf64WithInfo(
+        pml4B, victorios::types::Span<const uint8_t>(image), infoB, biasB, &roCache));
+
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t rxPhysA = 0ULL;
+    uint64_t rxFlagsA = 0ULL;
+    uint64_t rxPhysB = 0ULL;
+    uint64_t rxFlagsB = 0ULL;
+    ASSERT_TRUE(mapper.translate(pml4A, biasA + 0x1000ULL, rxPhysA, rxFlagsA));
+    ASSERT_TRUE(mapper.translate(pml4B, biasB + 0x1000ULL, rxPhysB, rxFlagsB));
+    EXPECT_EQ(rxPhysA, rxPhysB);
+    EXPECT_NE(rxFlagsA & kFlagShared, 0ULL);
+    EXPECT_NE(rxFlagsB & kFlagShared, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(rxPhysA), 3U); // cache + pml4A + pml4B
+
+    uint64_t rwPhysA = 0ULL;
+    uint64_t rwFlagsA = 0ULL;
+    uint64_t rwPhysB = 0ULL;
+    uint64_t rwFlagsB = 0ULL;
+    ASSERT_TRUE(mapper.translate(pml4A, biasA + 0x2000ULL, rwPhysA, rwFlagsA));
+    ASSERT_TRUE(mapper.translate(pml4B, biasB + 0x2000ULL, rwPhysB, rwFlagsB));
+    EXPECT_NE(rwPhysA, rwPhysB);
+    EXPECT_EQ(rwFlagsA & kFlagShared, 0ULL);
+
+    // Cached read-only shared page rejects PROT_WRITE.
+    bool permDenied = false;
+    EXPECT_FALSE(space.protectRegion(
+        pml4A, biasA + 0x1000ULL, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_TRUE(permDenied);
+
+    EXPECT_TRUE(space.destroyUserSpace(pml4A));
+    EXPECT_TRUE(space.destroyUserSpace(pml4B));
+    EXPECT_EQ(backend.frameRefCount(rxPhysA), 1U); // retained solely by roCache
+    EXPECT_TRUE(backend.freeFrame(rxPhysA));
+    EXPECT_TRUE(backend.freeFrame(kRoot));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, LoadsPureZeroBssPagesAsCowZeroPage)
+{
+    std::vector<uint8_t> image(512U, 0U);
+    Elf64Header hdr { };
+    hdr.ident[0] = kElfMagic0;
+    hdr.ident[1] = kElfMagic1;
+    hdr.ident[2] = kElfMagic2;
+    hdr.ident[3] = kElfMagic3;
+    hdr.ident[4] = kElfClass64;
+    hdr.ident[5] = kElfDataLittleEndian;
+    hdr.type = victorios::elf::kObjectTypeDyn;
+    hdr.machine = kElfMachineX86_64;
+    hdr.version = 1U;
+    hdr.entry = 0x1000ULL;
+    hdr.phoff = sizeof(Elf64Header);
+    hdr.ehsize = sizeof(Elf64Header);
+    hdr.phentsize = sizeof(Elf64ProgramHeader);
+    hdr.phnum = 2U;
+    std::memcpy(image.data(), &hdr, sizeof(hdr));
+
+    Elf64ProgramHeader rxSeg { };
+    rxSeg.type = kProgramTypeLoad;
+    rxSeg.flags = kSegmentFlagRead | kSegmentFlagExec;
+    rxSeg.offset = 0U;
+    rxSeg.vaddr = 0x1000ULL;
+    rxSeg.paddr = 0x1000ULL;
+    rxSeg.filesz = 128U;
+    rxSeg.memsz = 128U;
+    rxSeg.align = 4096ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header), &rxSeg, sizeof(rxSeg));
+
+    Elf64ProgramHeader rwSeg { };
+    rwSeg.type = kProgramTypeLoad;
+    rwSeg.flags = kSegmentFlagRead | kSegmentFlagWrite;
+    rwSeg.offset = 256U;
+    rwSeg.vaddr = 0x2000ULL;
+    rwSeg.paddr = 0x2000ULL;
+    rwSeg.filesz = 64U;
+    rwSeg.memsz = 3U * kPageSize4K; // page 0 has data, pages 1..2 are pure-zero .bss
+    rwSeg.align = 4096ULL;
+    std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &rwSeg, sizeof(rwSeg));
+    image[256U] = 0xA5U;
+
+    MockCowUserPageBackend backend;
+    const uint64_t kRoot = backend.allocateZeroedFrame();
+    const uint64_t zeroPage = backend.allocateZeroedFrame();
+    ASSERT_NE(kRoot, 0ULL);
+    ASSERT_NE(zeroPage, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(zeroPage), 1U);
+
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t pml4 = space.create(kRoot);
+    ASSERT_NE(pml4, 0ULL);
+    const uint64_t bias = kUserMmapBase;
+    ElfLoadInfo info { };
+    ASSERT_TRUE(space.loadElf64WithInfo(
+        pml4, victorios::types::Span<const uint8_t>(image), info, bias, nullptr, zeroPage));
+
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t p0 = 0ULL;
+    uint64_t f0 = 0ULL;
+    uint64_t p1 = 0ULL;
+    uint64_t f1 = 0ULL;
+    uint64_t p2 = 0ULL;
+    uint64_t f2 = 0ULL;
+    ASSERT_TRUE(mapper.translate(pml4, bias + 0x2000ULL, p0, f0));
+    ASSERT_TRUE(mapper.translate(pml4, bias + 0x3000ULL, p1, f1));
+    ASSERT_TRUE(mapper.translate(pml4, bias + 0x4000ULL, p2, f2));
+    EXPECT_NE(p0, zeroPage);
+    EXPECT_NE(f0 & kFlagWritable, 0ULL);
+    EXPECT_EQ(p1, zeroPage);
+    EXPECT_EQ(p2, zeroPage);
+    EXPECT_EQ(f1 & kFlagWritable, 0ULL);
+    EXPECT_NE(f1 & kFlagCow, 0ULL);
+    EXPECT_EQ(f2 & kFlagWritable, 0ULL);
+    EXPECT_NE(f2 & kFlagCow, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(zeroPage), 3U);
+
+    // Resolving a CoW write fault breaks only the faulted .bss page into a private frame.
+    ASSERT_TRUE(space.resolveCowFault(pml4, bias + 0x3000ULL));
+    uint64_t p1After = 0ULL;
+    uint64_t f1After = 0ULL;
+    ASSERT_TRUE(mapper.translate(pml4, bias + 0x3000ULL, p1After, f1After));
+    EXPECT_NE(p1After, zeroPage);
+    EXPECT_NE(f1After & kFlagWritable, 0ULL);
+    EXPECT_EQ(f1After & kFlagCow, 0ULL);
+    EXPECT_EQ(backend.frameRefCount(zeroPage), 2U);
+
+    EXPECT_TRUE(space.destroyUserSpace(pml4));
+    EXPECT_EQ(backend.frameRefCount(zeroPage), 1U);
+    EXPECT_TRUE(backend.freeFrame(zeroPage));
+    EXPECT_TRUE(backend.freeFrame(kRoot));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}

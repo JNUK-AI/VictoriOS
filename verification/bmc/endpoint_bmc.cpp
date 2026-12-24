@@ -57,7 +57,7 @@ static void verifyEndpoint()
         ep.send(&client, invalidGrant, 0ULL, false, sched) == victorios::ipc::IpcResult::PermissionDenied);
 
     // Server receives first and blocks, then client sends and delivers immediately.
-    victorios::ipc::IpcMessage recvMsg { };
+    victorios::ipc::IpcMessage recvMsg {};
     VICTORIOS_VERIFY_ASSERT(
         ep.receive(&server, recvMsg, sched) == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 1U);
@@ -83,16 +83,17 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(recvMsg.senderTgid == client.tid);
 
     // Call -> Receive -> Reply rendezvous.
-    victorios::ipc::IpcMessage replyBuf { };
+    victorios::ipc::IpcMessage replyBuf {};
     VICTORIOS_VERIFY_ASSERT(
         ep.call(&client, sendMsg, replyBuf, badge, false, sched) == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(ep.sendWaiterCount() == 1U);
     VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &server);
 
-    victorios::ipc::IpcMessage serverReq { };
+    victorios::ipc::IpcMessage serverReq {};
     VICTORIOS_VERIFY_ASSERT(
         ep.receive(&server, serverReq, sched) == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == client.tid);
+    VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == &client);
 
     const victorios::ipc::IpcMessage replyMsg {
         .label = 0x99ULL,
@@ -108,12 +109,30 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(replyBuf.senderTid == 0ULL);
     VICTORIOS_VERIFY_ASSERT(replyBuf.senderTgid == 0ULL);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == victorios::sched::kInvalidTid);
+    VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == nullptr);
 
-    // Unlink blocked caller through ObjectTable and ensure reply rejects Exited caller.
+    // Queue capacity constant and stale replyTargetPtr fallback check.
+    VICTORIOS_VERIFY_ASSERT(victorios::ipc::kEndpointQueueCapacity == 128U);
+    server.replyTargetTid = client.tid;
+    server.replyTargetPtr = &idle; // stale pointer with mismatched tid
+    client.waitingForReply = true;
+    client.pendingIpc = &replyBuf;
+    client.state = victorios::sched::ThreadState::Blocked;
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::ipc::Endpoint::reply(&server, replyMsg, sched, nullptr, true)
+        == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == nullptr);
+    VICTORIOS_VERIFY_ASSERT(client.state == victorios::sched::ThreadState::Blocked);
+    VICTORIOS_VERIFY_ASSERT(sched.wakeThreadDirect(&client));
+
+    // Unlink blocked caller through ObjectTable and verify O(1) lookup plus Exited rejection.
     victorios::ipc::ObjectTable table;
     uint64_t objId = 0ULL;
     victorios::ipc::Endpoint* tblEp = table.createEndpoint(objId);
     VICTORIOS_VERIFY_ASSERT(tblEp != nullptr);
+    VICTORIOS_VERIFY_ASSERT(table.findEndpoint(objId) == tblEp);
+    VICTORIOS_VERIFY_ASSERT(table.findEndpointIndex(objId) == 0U);
+    VICTORIOS_VERIFY_ASSERT(table.findEndpointIndex(objId + 1ULL) == victorios::ipc::kMaxEndpoints);
     VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &client);
     VICTORIOS_VERIFY_ASSERT(
         tblEp->call(&client, sendMsg, replyBuf, badge, false, sched) == victorios::ipc::IpcResult::Blocked);
@@ -123,12 +142,38 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(client.pendingSend == nullptr && !client.waitingForReply);
 
     server.replyTargetTid = client.tid;
+    server.replyTargetPtr = &client;
     client.waitingForReply = true;
     client.pendingIpc = &replyBuf;
     client.state = victorios::sched::ThreadState::Exited;
     VICTORIOS_VERIFY_ASSERT(
         victorios::ipc::Endpoint::reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::NoWaiter);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == victorios::sched::kInvalidTid);
+    VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == nullptr);
+
+    // CPU-local worker selection picks waiting receiver on caller CPU ahead of FIFO head.
+    victorios::sched::ThreadControlBlock srvCpu1;
+    srvCpu1.tid = 4ULL;
+    srvCpu1.affinityCpu = 1U;
+    victorios::sched::ThreadControlBlock client2;
+    client2.tid = 5ULL;
+    client2.affinityCpu = 1U;
+    VICTORIOS_VERIFY_ASSERT(sched.addThread(&srvCpu1));
+    VICTORIOS_VERIFY_ASSERT(sched.addThread(&client2));
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext(false, &server) == &server);
+    server.affinityCpu = 0U;
+    VICTORIOS_VERIFY_ASSERT(ep.receive(&server, serverReq, sched) == victorios::ipc::IpcResult::Blocked);
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext(false, &srvCpu1) == &srvCpu1);
+    VICTORIOS_VERIFY_ASSERT(ep.receive(&srvCpu1, serverReq, sched) == victorios::ipc::IpcResult::Blocked);
+    VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 2U);
+    VICTORIOS_VERIFY_ASSERT(sched.scheduleNext(false, &client2) == &client2);
+    VICTORIOS_VERIFY_ASSERT(
+        ep.call(&client2, sendMsg, replyBuf, badge, false, sched, nullptr, false, 1U)
+        == victorios::ipc::IpcResult::Blocked);
+    VICTORIOS_VERIFY_ASSERT(srvCpu1.replyTargetTid == client2.tid);
+    VICTORIOS_VERIFY_ASSERT(ep.reply(&srvCpu1, replyMsg, sched) == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(ep.unlinkThread(&server));
+    VICTORIOS_VERIFY_ASSERT(sched.wakeThreadDirect(&server));
 }
 
 /// @brief Bounded model checking entry point for Endpoint.hpp and CNode.hpp.

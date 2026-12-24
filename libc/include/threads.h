@@ -16,7 +16,7 @@ typedef pthread_mutex_t mtx_t;
 typedef pthread_cond_t cnd_t;
 /// @brief `ISO` C11/C17 thread-specific storage key mapped to `pthread_key_t`.
 typedef pthread_key_t tss_t;
-/// @brief `ISO` C11/C17 one-time initialization flag mapped to `pthread_once_t`.
+/// @brief `ISO` C11/C17 one-time initialisation flag mapped to `pthread_once_t`.
 typedef pthread_once_t once_flag;
 
 /// @brief `ISO` C11/C17 thread start callback signature.
@@ -24,7 +24,7 @@ typedef int (*thrd_start_t)(void*);
 /// @brief `ISO` C11/C17 thread-specific storage destructor signature.
 typedef void (*tss_dtor_t)(void*);
 
-/// @brief Static initializer for `once_flag`.
+/// @brief Static initialiser for `once_flag`.
 #define ONCE_FLAG_INIT PTHREAD_ONCE_INIT
 
 /// @brief Return codes for `ISO` C11/C17 threading operations.
@@ -77,7 +77,7 @@ int thrd_equal(thrd_t lhs, thrd_t rhs);
 /// @brief Yield execution to another runnable thread.
 void thrd_yield(void);
 
-/// @brief Initialize mutex `mtx` with `type`.
+/// @brief Initialise mutex `mtx` with `type`.
 /// @param mtx Target mutex handle.
 /// @param type Combination of `mtx_plain`, `mtx_recursive`, and `mtx_timed`.
 /// @return `thrd_success` or `thrd_error`.
@@ -94,7 +94,7 @@ int mtx_unlock(mtx_t* mtx);
 /// @param mtx Target mutex handle.
 void mtx_destroy(mtx_t* mtx);
 
-/// @brief Initialize condition variable `cond`.
+/// @brief Initialise condition variable `cond`.
 /// @param cond Target condition variable.
 /// @return `thrd_success` or `thrd_error`.
 int cnd_init(cnd_t* cond);
@@ -116,7 +116,7 @@ int cnd_wait(cnd_t* cond, mtx_t* mtx);
 void cnd_destroy(cnd_t* cond);
 
 /// @brief Invoke `func` exactly once for `flag`.
-/// @param flag One-time initialization state.
+/// @param flag One-time initialisation state.
 /// @param func Callback executed once.
 void call_once(once_flag* flag, void (*func)(void));
 

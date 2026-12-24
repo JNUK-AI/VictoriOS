@@ -43,9 +43,9 @@ struct ThreadControlBlock {
     int detached { 0 };
     /// @brief Return pointer passed to `pthread_exit` for joinable threads.
     void* exitValue { nullptr };
-    /// @brief Futex synchronization word used by thread join waiters.
+    /// @brief Futex synchronisation word used by thread join waiters.
     int joinFutex { 0 };
-    /// @brief Futex synchronization word set to `1` once `tid` is published.
+    /// @brief Futex synchronisation word set to `1` once `tid` is published.
     int tidReady { 0 };
     /// @brief Non-zero flag set after `pthread_join` reaps this thread.
     int joined { 0 };
@@ -240,7 +240,7 @@ constexpr int toErrno(int64_t rc) noexcept
     return rc < 0LL ? static_cast<int>(-rc) : 0;
 }
 
-/// @brief Initialize the primary thread `ThreadControlBlock` for `FS`-base `TLS`.
+/// @brief Initialise the primary thread `ThreadControlBlock` for `FS`-base `TLS`.
 /// @param tcb Target control block instance.
 /// @param tid Kernel thread identifier assigned to the main thread.
 inline void initMainTcb(ThreadControlBlock& tcb, uint64_t tid) noexcept
@@ -280,18 +280,30 @@ public:
     int64_t posixCall(victorios::ipc::PosixOp op, uint64_t r1, uint64_t r2, uint64_t r3,
         victorios::ipc::IpcMessage& rep) noexcept
     {
-        victorios::ipc::IpcMessage req { };
-        req.label = static_cast<uint64_t>(op);
-        req.regs[0] = 0ULL;
-        req.regs[1] = r1;
-        req.regs[2] = r2;
-        req.regs[3] = r3;
-        const int64_t rc = transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall),
-            static_cast<uint64_t>(kPosixEpCapSlot), reinterpret_cast<uint64_t>(&req),
-            reinterpret_cast<uint64_t>(&rep));
-        if (rc != 0LL)
-            return rc;
-        return static_cast<int64_t>(rep.regs[0]);
+        if constexpr (requires {
+                          transport_.ipcCallFast(static_cast<uint32_t>(kPosixEpCapSlot),
+                              static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
+                      }) {
+            const int64_t rc = transport_.ipcCallFast(static_cast<uint32_t>(kPosixEpCapSlot),
+                static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
+            if (rc != 0LL)
+                return rc;
+            return static_cast<int64_t>(rep.regs[0]);
+        } else {
+            victorios::ipc::IpcMessage req { };
+            req.label = static_cast<uint64_t>(op);
+            req.regs[0] = 0ULL;
+            req.regs[1] = r1;
+            req.regs[2] = r2;
+            req.regs[3] = r3;
+            const int64_t rc = transport_.syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall),
+                static_cast<uint64_t>(kPosixEpCapSlot), reinterpret_cast<uint64_t>(&req),
+                reinterpret_cast<uint64_t>(&rep));
+            if (rc != 0LL)
+                return rc;
+            return static_cast<int64_t>(rep.regs[0]);
+        }
     }
 
     /// @brief Query the kernel `TID` and register it with `posix.elf`.
@@ -350,9 +362,7 @@ public:
         if (buf == nullptr || src == nullptr || len == 0U)
             return 0U;
         const size_t clamped = len > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : len;
-        const auto* bytes = static_cast<const uint8_t*>(src);
-        for (size_t i = 0U; i < clamped; ++i)
-            buf->data[i] = bytes[i];
+        __builtin_memcpy(buf->data, src, clamped);
         return clamped;
     }
 
@@ -424,9 +434,7 @@ public:
             return -1LL;
         }
         const size_t n = static_cast<size_t>(rc) < chunk ? static_cast<size_t>(rc) : chunk;
-        auto* dst = static_cast<uint8_t*>(buf);
-        for (size_t i = 0U; i < n; ++i)
-            dst[i] = shared->data[i];
+        __builtin_memcpy(buf, shared->data, n);
         return static_cast<int64_t>(n);
     }
 
@@ -536,10 +544,10 @@ private:
 
 } // namespace victorios::libc
 
-/// @brief Internal C runtime initialization helpers shared by the loader and the C runtime.
+/// @brief Internal C runtime initialisation helpers shared by the loader and the C runtime.
 namespace victorios::libc::detail {
 
-/// @brief Initialize early C runtime state for the calling thread and capture the startup stack.
+/// @brief Initialise early C runtime state for the calling thread and capture the startup stack.
 /// @param entryStack Raw initial stack pointer at process entry.
 /// @note Safe to call again after a transfer from the runtime linker.
 void earlyInit(uintptr_t* entryStack) noexcept;

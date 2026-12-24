@@ -1,9 +1,11 @@
 #include "common.h"
 #include <pthread.h>
-static void* worker(void* arg) {
+static void* worker(void* arg)
+{
     return (void*)((intptr_t)arg * 3);
 }
-int main(void) {
+int main(void)
+{
     pthread_t th = 0U;
     CHECK(pthread_create(&th, NULL, worker, (void*)(intptr_t)14) == 0);
     CHECK(pthread_equal(th, pthread_self()) == 0);

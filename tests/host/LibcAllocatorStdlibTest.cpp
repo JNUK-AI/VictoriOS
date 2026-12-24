@@ -536,6 +536,19 @@ TEST(LibcAllocatorStdlibTest, RejectsDoubleFreeAndForgedAlignedMagic)
     std::memset(afterAligned, 0xA5, 128U);
     alloc.deallocate(afterAligned);
 
+    // Multiple direct allocations track count accurately through mixed free order.
+    void* dirA = alloc.allocate(90000U);
+    void* dirB = alloc.allocate(95000U);
+    ASSERT_NE(dirA, nullptr);
+    ASSERT_NE(dirB, nullptr);
+    void* smallMid = alloc.allocate(48U);
+    ASSERT_NE(smallMid, nullptr);
+    alloc.deallocate(smallMid);
+    alloc.deallocate(dirA);
+    EXPECT_GE(alloc.usableSize(dirB), 95000U);
+    alloc.deallocate(dirB);
+    EXPECT_EQ(alloc.usableSize(dirB), 0U);
+
     // Payload bytes matching kAlignedMagic must not fool deallocate().
     auto* normal = static_cast<uint64_t*>(alloc.allocate(64U));
     ASSERT_NE(normal, nullptr);

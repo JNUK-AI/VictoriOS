@@ -1,6 +1,7 @@
 #include "common.h"
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* p1 = "/tmp/ansi_freopen1.txt";
     const char* p2 = "/tmp/ansi_freopen2.txt";
     FILE* f = fopen(p1, "w");

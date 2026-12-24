@@ -1,6 +1,7 @@
 #include "common.h"
 #include <strings.h>
-int main(void) {
+int main(void)
+{
     const char s[] = "hello-world";
     CHECK(memrchr(s, 'o', 11U) == s + 7);
     char buf[16];

@@ -459,7 +459,7 @@ wchar_t* wcspbrk(const wchar_t* s, const wchar_t* accept);
 /// @param needle Wide substring.
 /// @return Pointer to the match, or `NULL`.
 wchar_t* wcsstr(const wchar_t* haystack, const wchar_t* needle);
-/// @brief Tokenize a wide string.
+/// @brief Tokenise a wide string.
 /// @param s Wide string, or `NULL` to continue.
 /// @param delim Delimiter set.
 /// @param ptr Save pointer.

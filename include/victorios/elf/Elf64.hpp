@@ -59,7 +59,7 @@ inline constexpr uint32_t kSegmentFlagWrite = 2U;
 /// @brief ELF64 segment flag indicating readable permissions (PF_R).
 inline constexpr uint32_t kSegmentFlagRead = 4U;
 
-/// @brief Standard x86_64 4 KiB physical page size in bytes.
+/// @brief Standard x86_64 4 kB physical page size in bytes.
 inline constexpr uint64_t kPageSize = 4096ULL;
 
 /// @brief ELF64 file header that matches the System V AMD64 Application Binary Interface (ABI).
@@ -106,7 +106,7 @@ struct Elf64ProgramHeader {
     uint64_t vaddr;
     /// @brief Target physical address in memory.
     uint64_t paddr;
-    /// @brief Count of initialized bytes in the ELF64 file.
+    /// @brief Count of initialised bytes in the ELF64 file.
     uint64_t filesz;
     /// @brief Total segment size in memory, including zero-filled Block Started by Symbol (BSS) bytes.
     uint64_t memsz;
@@ -234,7 +234,7 @@ private:
         return readElfStruct<T>(bytes, offset);
     }
 
-    /// @brief Align an address downward to a 4 KiB page boundary.
+    /// @brief Align an address downward to a 4 kB page boundary.
     /// @param address Input byte address.
     /// @return Page-aligned address less than or equal to address.
     static constexpr uint64_t alignDown(uint64_t address) noexcept
@@ -242,7 +242,7 @@ private:
         return address & ~(kPageSize - 1ULL);
     }
 
-    /// @brief Align an address upward to a 4 KiB page boundary.
+    /// @brief Align an address upward to a 4 kB page boundary.
     /// @param address Input byte address.
     /// @return Page-aligned address greater than or equal to address.
     static constexpr uint64_t alignUp(uint64_t address) noexcept

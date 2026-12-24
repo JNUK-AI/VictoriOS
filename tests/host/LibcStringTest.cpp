@@ -54,6 +54,53 @@ TEST(LibcStringTest, PerformsMemoryCopyMoveSetCmpAndSearch)
     EXPECT_EQ(victorios::libc::memRchr(sample, 'z', 4U), nullptr);
 }
 
+TEST(LibcStringTest, HandlesWordAlignedAndUnalignedMemoryOperations)
+{
+    alignas(16) uint8_t src[320] { };
+    alignas(16) uint8_t dst[320] { };
+    for (size_t i = 0U; i < sizeof(src); ++i)
+        src[i] = static_cast<uint8_t>((i * 37U + 11U) & 0xFFU);
+
+    // Medium (16..31), large aligned, large same-offset unaligned, and different-offset unaligned.
+    victorios::libc::memSet(dst, 0x5AU, 23U);
+    for (size_t i = 0U; i < 23U; ++i)
+        EXPECT_EQ(dst[i], 0x5AU);
+
+    victorios::libc::memSet(dst + 3, 0xA5U, 101U);
+    for (size_t i = 0U; i < 101U; ++i)
+        EXPECT_EQ(dst[3U + i], 0xA5U);
+
+    victorios::libc::memCpy(dst, src, 277U);
+    EXPECT_EQ(victorios::libc::memCmp(dst, src, 277U), 0);
+
+    // Same misalignment offset (both +3 mod 8).
+    victorios::libc::memCpy(dst + 3, src + 3, 200U);
+    EXPECT_EQ(victorios::libc::memCmp(dst + 3, src + 3, 200U), 0);
+
+    // Different misalignment offset (+1 vs +4) falls back safely.
+    victorios::libc::memCpy(dst + 1, src + 4, 150U);
+    EXPECT_EQ(victorios::libc::memCmp(dst + 1, src + 4, 150U), 0);
+
+    // Non-overlapping forward memMove delegates to memCpy.
+    victorios::libc::memSet(dst, 0, sizeof(dst));
+    victorios::libc::memMove(dst, dst + 128, 64U);
+    victorios::libc::memCpy(dst + 128, src, 64U);
+    victorios::libc::memMove(dst, dst + 128, 64U);
+    EXPECT_EQ(victorios::libc::memCmp(dst, src, 64U), 0);
+
+    // memCmp detects mismatch in leading byte, aligned word, and tail byte.
+    victorios::libc::memCpy(dst, src, 128U);
+    dst[1] ^= 1U;
+    EXPECT_NE(victorios::libc::memCmp(dst + 1, src + 1, 64U), 0);
+    dst[1] = src[1];
+    dst[40] ^= 0x10U;
+    EXPECT_NE(victorios::libc::memCmp(dst, src, 128U), 0);
+    dst[40] = src[40];
+    dst[127] ^= 0x01U;
+    EXPECT_NE(victorios::libc::memCmp(dst, src, 128U), 0);
+    EXPECT_NE(victorios::libc::memCmp(dst + 1, src + 2, 32U), 0);
+}
+
 TEST(LibcStringTest, PerformsStringCopyConcatCompareSearchAndTokenize)
 {
     EXPECT_EQ(victorios::libc::strLen("hello"), 5U);

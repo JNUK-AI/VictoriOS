@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     char* end = NULL;
     CHECK(strtol("  -123xyz", &end, 10) == -123L && strcmp(end, "xyz") == 0);
     CHECK(strtol("0x1f", &end, 0) == 31L && *end == '\0');

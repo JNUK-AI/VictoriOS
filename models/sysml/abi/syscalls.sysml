@@ -11,6 +11,20 @@ package VictoriosSyscallAbi {
         attribute kSyscallFrameBytes : Integer = 128;
         attribute kPerCpuKernelRspOffset : Integer = 0;
         attribute kPerCpuUserRspScratchOffset : Integer = 8;
+        attribute kPerCpuCpuIdOffset : Integer = 16;
+    }
+
+    part def VdsoAbiConstants {
+        doc /* Exact read-only vDSO clock page ABI constants verified against include/victorios/abi/Vdso.hpp. */
+        attribute kVdsoVersion : Integer = 1;
+        attribute kVdsoMaxReadRetries : Integer = 64;
+        attribute kVdsoClockDataBytes : Integer = 128;
+        attribute kVdsoSeqOffset : Integer = 12;
+        attribute kVdsoTimerTicksOffset : Integer = 16;
+        attribute kVdsoTimerHzOffset : Integer = 24;
+        attribute kVdsoWallSecBaseOffset : Integer = 32;
+        attribute kVdsoWallNsecBaseOffset : Integer = 40;
+        attribute kVdsoWallTickBaseOffset : Integer = 48;
     }
 
     part def SyscallNumbers {
@@ -68,6 +82,9 @@ package VictoriosSyscallAbi {
         attribute GetEntropy : Integer = 55;
         attribute VmCreateSharedCap : Integer = 56;
         attribute CapRevoke : Integer = 57;
+        attribute IpcReplyRecv : Integer = 58;
+        attribute IpcCallFast : Integer = 59;
+        attribute IpcReplyRecvFast : Integer = 60;
     }
 
     part def PlannedPhase4Syscalls {

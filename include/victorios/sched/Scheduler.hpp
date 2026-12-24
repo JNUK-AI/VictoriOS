@@ -30,13 +30,122 @@ constexpr int32_t effectivePriority(const ThreadControlBlock& t) noexcept
     return t.schedPriority > kSchedPriorityMax ? kSchedPriorityMax : t.schedPriority;
 }
 
+/// @brief Maximum runnable threads stored in one per-CPU run queue.
+inline constexpr size_t kMaxPerCpuRunQueue = 32U;
+
+/// @brief Maximum logical CPU run queues supported by `Scheduler`.
+inline constexpr size_t kMaxSchedulerCpus = 16U;
+
+/// @brief Fixed-capacity per-CPU ready queue supporting priority selection and work stealing.
+struct PerCpuRunQueue {
+    /// @brief Runnable thread pointers queued for this logical CPU.
+    ThreadControlBlock* items[kMaxPerCpuRunQueue] { };
+    /// @brief Active entry count inside `items`.
+    size_t count { 0U };
+
+    /// @brief Append `thread` to this queue when absent and within capacity.
+    /// @param thread Ready non-null thread control block pointer.
+    /// @return True when queued or already present, or false when full or null.
+    bool enqueue(ThreadControlBlock* thread) noexcept
+    {
+        if (thread == nullptr)
+            return false;
+        for (size_t i = 0U; i < count; ++i) {
+            if (items[i] == thread)
+                return true;
+        }
+        if (count >= kMaxPerCpuRunQueue)
+            return false;
+        items[count++] = thread;
+        return true;
+    }
+
+    /// @brief Remove `thread` from this queue preserving remaining order.
+    /// @param thread Thread control block pointer to remove.
+    /// @return True when found and removed, or false when absent.
+    bool remove(ThreadControlBlock* thread) noexcept
+    {
+        if (thread == nullptr)
+            return false;
+        for (size_t i = 0U; i < count; ++i) {
+            if (items[i] == thread) {
+                for (size_t j = i; j + 1U < count; ++j)
+                    items[j] = items[j + 1U];
+                items[--count] = nullptr;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// @brief Pop the highest-priority runnable thread matching optional `preferred`.
+    /// @param preferred Optional preferred handoff target.
+    /// @param selfPrev Outgoing thread on the calling CPU permitted even while `onCpu` is set.
+    /// @param allowServers False on `AP` cores to keep Ring-3 system servers pinned to CPU `0`.
+    /// @param targetCpu Logical `CPU` index used to enforce `fpuOwnerCpu` pinning.
+    /// @return Selected ready thread pointer, or `nullptr` when none runnable.
+    ThreadControlBlock* dequeueHighest(ThreadControlBlock* preferred = nullptr,
+        ThreadControlBlock* selfPrev = nullptr, bool allowServers = true,
+        uint32_t targetCpu = 0U) noexcept
+    {
+        if (count == 0U)
+            return nullptr;
+        int32_t bestPrio = -1;
+        size_t bestIdx = count;
+        for (size_t i = 0U; i < count; ++i) {
+            ThreadControlBlock* c = items[i];
+            if (c == nullptr || c->state != ThreadState::Ready || c->stoppedBySignal
+                || c->isCpuIdle)
+                continue;
+            if (!allowServers && c->pinToBsp)
+                continue;
+            if (c->fpuOwnerCpu >= 0 && static_cast<uint32_t>(c->fpuOwnerCpu) != targetCpu)
+                continue;
+            if (__atomic_load_n(&c->onCpu, __ATOMIC_ACQUIRE) != 0U && c != selfPrev)
+                continue;
+            const int32_t p = effectivePriority(*c);
+            if (p > bestPrio || (p == bestPrio && c == preferred)) {
+                bestPrio = p;
+                bestIdx = i;
+            }
+        }
+        if (bestIdx >= count)
+            return nullptr;
+        ThreadControlBlock* chosen = items[bestIdx];
+        for (size_t j = bestIdx; j + 1U < count; ++j)
+            items[j] = items[j + 1U];
+        items[--count] = nullptr;
+        return chosen;
+    }
+
+    /// @brief Steal one non-server ready thread from the tail of this queue.
+    /// @return Stolen thread pointer, or `nullptr` when no stealable thread exists.
+    ThreadControlBlock* stealOne() noexcept
+    {
+        for (size_t step = 0U; step < count; ++step) {
+            const size_t i = count - 1U - step;
+            ThreadControlBlock* c = items[i];
+            if (c == nullptr || c->state != ThreadState::Ready || c->stoppedBySignal
+                || c->pinToBsp || c->isCpuIdle || c->fpuOwnerCpu >= 0
+                || __atomic_load_n(&c->onCpu, __ATOMIC_ACQUIRE) != 0U) {
+                continue;
+            }
+            for (size_t j = i; j + 1U < count; ++j)
+                items[j] = items[j + 1U];
+            items[--count] = nullptr;
+            return c;
+        }
+        return nullptr;
+    }
+};
+
 /// @brief Fixed-capacity round-robin thread scheduler without heap allocations.
 class Scheduler {
 public:
     /// @brief Construct an uninitialized Scheduler with zero registered threads.
     constexpr Scheduler() noexcept = default;
 
-    /// @brief Initialize the scheduler with an active bootstrap or idle thread.
+    /// @brief Initialise the scheduler with an active bootstrap or idle thread.
     /// @param idleThread Valid ThreadControlBlock that runs when no worker thread is ready.
     /// @return True when idleThread is valid, or false on invalid input.
     bool initialize(ThreadControlBlock* idleThread) noexcept
@@ -46,10 +155,22 @@ public:
 
         for (size_t i = 0U; i < kMaxThreads; ++i)
             m_threads[i] = nullptr;
+        for (size_t c = 0U; c < kMaxSchedulerCpus; ++c) {
+            m_runQueues[c].count = 0U;
+            for (size_t j = 0U; j < kMaxPerCpuRunQueue; ++j)
+                m_runQueues[c].items[j] = nullptr;
+        }
 
         idleThread->state = ThreadState::Running;
+        idleThread->isCpuIdle = true;
+        idleThread->schedIndex = 0U;
+        __atomic_store_n(&idleThread->onCpu, 1U, __ATOMIC_RELEASE);
         m_threads[0] = idleThread;
         m_idleThread = idleThread;
+        m_cpuIdleThreads[0] = idleThread;
+        m_cpuCurrent[0] = idleThread;
+        for (size_t c = 1U; c < kMaxSchedulerCpus; ++c)
+            m_cpuCurrent[c] = m_cpuIdleThreads[c];
         m_count = 1U;
         m_currentIndex = 0U;
         m_switchCount = 0ULL;
@@ -70,14 +191,18 @@ public:
                 return false;
         }
         thread->state = ThreadState::Ready;
+        thread->schedIndex = m_count;
         m_threads[m_count++] = thread;
+        (void)m_runQueues[thread->affinityCpu % m_cpuCount].enqueue(thread);
         return true;
     }
 
     /// @brief Select the next runnable thread using round-robin order.
     /// @param voluntaryYield True when the caller yields voluntarily.
+    /// @param preferred Optional ready thread favoured for direct `IPC` handoff.
     /// @return Pointer to the selected Running thread, or nullptr when uninitialized.
-    ThreadControlBlock* scheduleNext(bool voluntaryYield = false) noexcept
+    ThreadControlBlock* scheduleNext(bool voluntaryYield = false,
+        ThreadControlBlock* preferred = nullptr) noexcept
     {
         if (m_idleThread == nullptr || m_count == 0U)
             return nullptr;
@@ -100,6 +225,7 @@ public:
             m_idleThread->state = ThreadState::Running;
             ++m_idleThread->ticksRun;
             m_currentIndex = 0U;
+            m_cpuCurrent[0] = m_idleThread;
             if (m_idleThread != prev)
                 ++m_switchCount;
             return m_idleThread;
@@ -111,7 +237,25 @@ public:
             && effectivePriority(*prev) == bestPrio) {
             prev->state = ThreadState::Running;
             ++prev->ticksRun;
+            m_cpuCurrent[0] = prev;
             return prev;
+        }
+
+        // Honor direct IPC handoff target when runnable at the highest ready priority.
+        if (preferred != nullptr && preferred != m_idleThread
+            && preferred->state == ThreadState::Ready && !preferred->stoppedBySignal
+            && effectivePriority(*preferred) == bestPrio) {
+            for (size_t i = 0U; i < m_count; ++i) {
+                if (m_threads[i] == preferred) {
+                    preferred->state = ThreadState::Running;
+                    ++preferred->ticksRun;
+                    m_currentIndex = i;
+                    m_cpuCurrent[0] = preferred;
+                    if (preferred != prev)
+                        ++m_switchCount;
+                    return preferred;
+                }
+            }
         }
 
         // Round-robin among ready threads at the best priority.
@@ -123,6 +267,7 @@ public:
                 candidate->state = ThreadState::Running;
                 ++candidate->ticksRun;
                 m_currentIndex = idx;
+                m_cpuCurrent[0] = candidate;
                 if (candidate != prev)
                     ++m_switchCount;
                 return candidate;
@@ -132,21 +277,42 @@ public:
         m_idleThread->state = ThreadState::Running;
         ++m_idleThread->ticksRun;
         m_currentIndex = 0U;
+        m_cpuCurrent[0] = m_idleThread;
         if (m_idleThread != prev)
             ++m_switchCount;
         return m_idleThread;
     }
 
+    /// @brief Transition a specific running non-idle thread to Blocked.
+    /// @param thread Running thread control block to block.
+    /// @return True when `thread` moved to Blocked, or false for idle or invalid threads.
+    bool blockThread(ThreadControlBlock* thread) noexcept
+    {
+        if (m_idleThread == nullptr || thread == nullptr || thread->isCpuIdle
+            || thread == m_idleThread || thread->state != ThreadState::Running)
+            return false;
+        thread->state = ThreadState::Blocked;
+        return true;
+    }
+
     /// @brief Transition the current non-idle thread to Blocked.
     /// @return True when the current thread moved to Blocked, or false for the idle thread.
-    bool blockCurrent() noexcept
+    bool blockCurrent() noexcept { return blockThread(currentThread()); }
+
+    /// @brief Move a Blocked thread pointer back to Ready in `O(1)` without scanning `m_threads`.
+    /// @param candidate Blocked thread control block pointer.
+    /// @return True when `candidate` transitioned to Ready and was enqueued.
+    bool wakeThreadDirect(ThreadControlBlock* candidate) noexcept
     {
-        if (m_idleThread == nullptr)
+        if (m_idleThread == nullptr || candidate == nullptr
+            || candidate->tid == kInvalidTid || candidate->state != ThreadState::Blocked)
             return false;
-        ThreadControlBlock* cur = m_threads[m_currentIndex];
-        if (cur == m_idleThread || cur->state != ThreadState::Running)
-            return false;
-        cur->state = ThreadState::Blocked;
+        candidate->state = ThreadState::Ready;
+        const uint32_t targetCpu = candidate->pinToBsp ? 0U
+                                                       : (candidate->fpuOwnerCpu >= 0 ? static_cast<uint32_t>(candidate->fpuOwnerCpu)
+                                                                                      : candidate->affinityCpu);
+        candidate->affinityCpu = targetCpu % m_cpuCount;
+        (void)m_runQueues[candidate->affinityCpu].enqueue(candidate);
         return true;
     }
 
@@ -158,27 +324,73 @@ public:
         if (m_idleThread == nullptr || tid == kInvalidTid)
             return false;
         for (size_t i = 0U; i < m_count; ++i) {
-            ThreadControlBlock* candidate = m_threads[i];
-            if (candidate->tid == tid && candidate->state == ThreadState::Blocked) {
-                candidate->state = ThreadState::Ready;
-                return true;
-            }
+            if (m_threads[i]->tid == tid)
+                return wakeThreadDirect(m_threads[i]);
         }
         return false;
     }
 
+    /// @brief Perform an `O(1)` direct-switch `IPC` handoff from `prev` to blocked `next` on `cpuId`.
+    /// @param cpuId Logical `CPU` index performing the handoff.
+    /// @param prev Outgoing Running thread blocking in `IPC`.
+    /// @param next Blocked peer thread ready to receive the CPU directly.
+    /// @return True when handoff completed, or false when caller must fall back to run queues.
+    bool directHandoff(uint32_t cpuId, ThreadControlBlock* prev,
+        ThreadControlBlock* next) noexcept
+    {
+        if (m_idleThread == nullptr || prev == nullptr || next == nullptr || next == prev
+            || next->isCpuIdle || next->state != ThreadState::Blocked || next->stoppedBySignal)
+            return false;
+        if (__atomic_load_n(&next->onCpu, __ATOMIC_ACQUIRE) != 0U)
+            return false;
+        const uint32_t target = cpuId % m_cpuCount;
+        if (target != 0U && next->pinToBsp)
+            return false;
+        if (next->fpuOwnerCpu >= 0 && static_cast<uint32_t>(next->fpuOwnerCpu) != target)
+            return false;
+        const int32_t nextPrio = effectivePriority(*next);
+        for (size_t i = 0U; i < m_runQueues[target].count; ++i) {
+            const ThreadControlBlock* c = m_runQueues[target].items[i];
+            if (c != nullptr && c != prev && c != next && !c->isCpuIdle
+                && c->state == ThreadState::Ready && !c->stoppedBySignal
+                && (target == 0U || !c->pinToBsp)
+                && (c->fpuOwnerCpu < 0 || static_cast<uint32_t>(c->fpuOwnerCpu) == target)
+                && __atomic_load_n(&c->onCpu, __ATOMIC_ACQUIRE) == 0U
+                && effectivePriority(*c) > nextPrio) {
+                return false;
+            }
+        }
+        if (prev->state == ThreadState::Running && !prev->isCpuIdle)
+            prev->state = ThreadState::Blocked;
+        next->state = ThreadState::Running;
+        next->affinityCpu = next->pinToBsp ? 0U : target;
+        __atomic_store_n(&next->onCpu, 1U, __ATOMIC_RELEASE);
+        ++next->ticksRun;
+        m_cpuCurrent[target] = next;
+        if (target == 0U && next->schedIndex < m_count && m_threads[next->schedIndex] == next)
+            m_currentIndex = next->schedIndex;
+        ++m_switchCount;
+        return true;
+    }
+
+    /// @brief Mark a specific non-idle thread as Exited and store its exit code.
+    /// @param thread Thread control block to stop.
+    /// @param exitCode Numeric exit status returned by the thread.
+    void exitThread(ThreadControlBlock* thread, int64_t exitCode) noexcept
+    {
+        if (m_idleThread == nullptr || thread == nullptr || thread->isCpuIdle
+            || thread == m_idleThread)
+            return;
+        thread->exitCode = exitCode;
+        thread->replyTargetTid = kInvalidTid;
+        thread->replyTargetPtr = nullptr;
+        thread->waitingForChild = false;
+        thread->state = ThreadState::Exited;
+    }
+
     /// @brief Mark the current non-idle thread as Exited and store its exit code.
     /// @param exitCode Numeric exit status returned by the thread.
-    void exitCurrent(int64_t exitCode) noexcept
-    {
-        if (m_idleThread == nullptr)
-            return;
-        ThreadControlBlock* cur = m_threads[m_currentIndex];
-        if (cur == m_idleThread)
-            return;
-        cur->exitCode = exitCode;
-        cur->state = ThreadState::Exited;
-    }
+    void exitCurrent(int64_t exitCode) noexcept { exitThread(currentThread(), exitCode); }
 
     /// @brief Look up a registered thread by its thread identifier.
     /// @param tid Non-zero thread identifier to search.
@@ -206,15 +418,27 @@ public:
             if (m_threads[i]->tid == tid) {
                 if (m_threads[i]->state != ThreadState::Exited)
                     return false;
-                if (i == m_currentIndex && !allowCurrent)
+                if (!allowCurrent
+                    && (i == m_currentIndex
+                        || __atomic_load_n(&m_threads[i]->onCpu, __ATOMIC_ACQUIRE) != 0U))
                     return false;
-                for (size_t j = i; j + 1U < m_count; ++j)
+                ThreadControlBlock* removed = m_threads[i];
+                removed->replyTargetTid = kInvalidTid;
+                removed->replyTargetPtr = nullptr;
+                for (uint32_t c = 0U; c < m_cpuCount; ++c)
+                    (void)m_runQueues[c].remove(removed);
+                for (size_t j = i; j + 1U < m_count; ++j) {
                     m_threads[j] = m_threads[j + 1U];
+                    if (m_threads[j] != nullptr)
+                        m_threads[j]->schedIndex = j;
+                }
                 m_threads[--m_count] = nullptr;
                 if (m_currentIndex > i)
                     --m_currentIndex;
-                else if (i == m_currentIndex && allowCurrent)
+                else if (i == m_currentIndex && allowCurrent) {
                     m_currentIndex = 0U;
+                    m_cpuCurrent[0] = m_idleThread;
+                }
                 return true;
             }
         }
@@ -283,6 +507,222 @@ public:
     /// @return Switch count across scheduleNext() calls.
     uint64_t contextSwitchCount() const noexcept { return m_switchCount; }
 
+    /// @brief Configure the active logical CPU count for per-CPU run-queue routing.
+    /// @param cpuCount Logical CPU count clamped to `[1, kMaxSchedulerCpus]`.
+    void setCpuCount(uint32_t cpuCount) noexcept
+    {
+        if (cpuCount == 0U)
+            m_cpuCount = 1U;
+        else
+            m_cpuCount = cpuCount > kMaxSchedulerCpus ? static_cast<uint32_t>(kMaxSchedulerCpus) : cpuCount;
+    }
+
+    /// @brief Register the dedicated idle thread for logical CPU `cpuId`.
+    /// @param cpuId Target logical CPU index smaller than `kMaxSchedulerCpus`.
+    /// @param idleThread Valid ThreadControlBlock used when `cpuId` has no runnable work.
+    /// @return True when registered cleanly, or false on invalid input.
+    bool setCpuIdleThread(uint32_t cpuId, ThreadControlBlock* idleThread) noexcept
+    {
+        if (cpuId >= kMaxSchedulerCpus || idleThread == nullptr
+            || idleThread->tid == kInvalidTid)
+            return false;
+        idleThread->isCpuIdle = true;
+        idleThread->state = ThreadState::Running;
+        __atomic_store_n(&idleThread->onCpu, 1U, __ATOMIC_RELEASE);
+        m_cpuIdleThreads[cpuId] = idleThread;
+        m_cpuCurrent[cpuId] = idleThread;
+        return true;
+    }
+
+    /// @brief Return the thread currently executing on logical CPU `cpuId`.
+    /// @param cpuId Logical CPU index to inspect.
+    /// @return Active thread pointer for `cpuId`, or `nullptr` when uninitialized.
+    ThreadControlBlock* currentThreadForCpu(uint32_t cpuId) const noexcept
+    {
+        if (m_idleThread == nullptr)
+            return nullptr;
+        const uint32_t target = cpuId % m_cpuCount;
+        if (m_cpuCurrent[target] != nullptr)
+            return m_cpuCurrent[target];
+        return m_cpuIdleThreads[target] != nullptr ? m_cpuIdleThreads[target] : m_idleThread;
+    }
+
+    /// @brief Enqueue a ready thread onto the run queue of logical CPU `cpuId`.
+    /// @param cpuId Target logical CPU index.
+    /// @param thread Ready thread control block pointer.
+    /// @return True when queued cleanly, or false on invalid input or full queue.
+    bool enqueueReadyOnCpu(uint32_t cpuId, ThreadControlBlock* thread) noexcept
+    {
+        if (thread == nullptr || thread == m_idleThread || thread->isCpuIdle)
+            return false;
+        const uint32_t target = thread->pinToBsp ? 0U : (cpuId % m_cpuCount);
+        thread->affinityCpu = target;
+        return m_runQueues[target].enqueue(thread);
+    }
+
+    /// @brief Steal one ready non-server thread from `srcCpu` to `dstCpu`.
+    /// @param dstCpu Destination logical CPU index.
+    /// @param srcCpu Source logical CPU index.
+    /// @return Stolen thread pointer now queued on `dstCpu`, or `nullptr`.
+    ThreadControlBlock* stealReadyThread(uint32_t dstCpu, uint32_t srcCpu) noexcept
+    {
+        const uint32_t dst = dstCpu % m_cpuCount;
+        const uint32_t src = srcCpu % m_cpuCount;
+        if (dst == src)
+            return nullptr;
+        ThreadControlBlock* stolen = m_runQueues[src].stealOne();
+        if (stolen == nullptr)
+            return nullptr;
+        if (!m_runQueues[dst].enqueue(stolen)) {
+            (void)m_runQueues[src].enqueue(stolen);
+            return nullptr;
+        }
+        stolen->affinityCpu = dst;
+        return stolen;
+    }
+
+    /// @brief Select the next runnable thread for `cpuId`, stealing work when empty.
+    /// @param cpuId Logical CPU index selecting the next thread.
+    /// @param voluntaryYield True when the outgoing thread yields voluntarily.
+    /// @param preferred Optional preferred handoff target.
+    /// @return Selected runnable thread, or the CPU idle thread when none ready.
+    ThreadControlBlock* scheduleNextForCpu(uint32_t cpuId, bool voluntaryYield = false,
+        ThreadControlBlock* preferred = nullptr) noexcept
+    {
+        if (m_idleThread == nullptr || m_count == 0U)
+            return nullptr;
+        const uint32_t target = cpuId % m_cpuCount;
+        const bool allowServers = (target == 0U);
+        ThreadControlBlock* cpuIdle
+            = m_cpuIdleThreads[target] != nullptr ? m_cpuIdleThreads[target] : m_idleThread;
+        ThreadControlBlock* prev
+            = m_cpuCurrent[target] != nullptr ? m_cpuCurrent[target] : cpuIdle;
+        if (prev != cpuIdle && !prev->isCpuIdle && prev->state == ThreadState::Running) {
+            prev->state = ThreadState::Ready;
+            prev->affinityCpu = prev->pinToBsp ? 0U : target;
+            (void)m_runQueues[prev->affinityCpu % m_cpuCount].enqueue(prev);
+        }
+
+        // Preserve SCHED_FIFO execution when the previous thread still holds top priority.
+        const bool prevRunnable = (prev != cpuIdle && !prev->isCpuIdle
+            && prev->state == ThreadState::Ready && !prev->stoppedBySignal
+            && (allowServers || !prev->pinToBsp));
+        if (!voluntaryYield && prevRunnable && prev->schedPolicy == kSchedFifo) {
+            const int32_t prevPrio = effectivePriority(*prev);
+            bool higherExists = false;
+            for (size_t i = 0U; i < m_runQueues[target].count; ++i) {
+                const ThreadControlBlock* c = m_runQueues[target].items[i];
+                if (c != nullptr && c != prev && !c->isCpuIdle
+                    && c->state == ThreadState::Ready && !c->stoppedBySignal
+                    && (allowServers || !c->pinToBsp)
+                    && (__atomic_load_n(&c->onCpu, __ATOMIC_ACQUIRE) == 0U)
+                    && effectivePriority(*c) > prevPrio) {
+                    higherExists = true;
+                    break;
+                }
+            }
+            if (!higherExists) {
+                (void)m_runQueues[target].remove(prev);
+                prev->state = ThreadState::Running;
+                ++prev->ticksRun;
+                __atomic_store_n(&prev->onCpu, 1U, __ATOMIC_RELEASE);
+                m_cpuCurrent[target] = prev;
+                if (target == 0U) {
+                    for (size_t i = 0U; i < m_count; ++i) {
+                        if (m_threads[i] == prev) {
+                            m_currentIndex = i;
+                            break;
+                        }
+                    }
+                }
+                return prev;
+            }
+        }
+
+        ThreadControlBlock* chosen = m_runQueues[target].dequeueHighest(
+            preferred, prev, allowServers, target);
+        if (voluntaryYield && chosen == prev) {
+            for (uint32_t offset = 1U; offset < m_cpuCount; ++offset) {
+                const uint32_t peer = (target + offset) % m_cpuCount;
+                ThreadControlBlock* stolen = m_runQueues[peer].stealOne();
+                if (stolen != nullptr) {
+                    (void)m_runQueues[target].enqueue(prev);
+                    stolen->affinityCpu = target;
+                    chosen = stolen;
+                    break;
+                }
+            }
+        }
+        if (chosen == nullptr) {
+            for (uint32_t offset = 1U; offset < m_cpuCount; ++offset) {
+                const uint32_t peer = (target + offset) % m_cpuCount;
+                chosen = m_runQueues[peer].stealOne();
+                if (chosen != nullptr) {
+                    chosen->affinityCpu = target;
+                    break;
+                }
+            }
+        }
+        // Fallback scan covers any rare case where a per-CPU queue hit capacity.
+        if (chosen == nullptr) {
+            int32_t bestPrio = -1;
+            for (size_t i = 0U; i < m_count; ++i) {
+                ThreadControlBlock* c = m_threads[i];
+                if (c == nullptr || c == m_idleThread || c->isCpuIdle
+                    || c->state != ThreadState::Ready || c->stoppedBySignal)
+                    continue;
+                if (!allowServers && c->pinToBsp)
+                    continue;
+                if (c->fpuOwnerCpu >= 0 && static_cast<uint32_t>(c->fpuOwnerCpu) != target)
+                    continue;
+                if (__atomic_load_n(&c->onCpu, __ATOMIC_ACQUIRE) != 0U && c != prev)
+                    continue;
+                const int32_t p = effectivePriority(*c);
+                if (p > bestPrio || (p == bestPrio && c == preferred)) {
+                    bestPrio = p;
+                    chosen = c;
+                }
+            }
+            if (chosen != nullptr)
+                (void)m_runQueues[chosen->affinityCpu % m_cpuCount].remove(chosen);
+        }
+        if (chosen != nullptr) {
+            chosen->state = ThreadState::Running;
+            chosen->affinityCpu = chosen->pinToBsp ? 0U : target;
+            ++chosen->ticksRun;
+            __atomic_store_n(&chosen->onCpu, 1U, __ATOMIC_RELEASE);
+            m_cpuCurrent[target] = chosen;
+            if (target == 0U) {
+                for (size_t i = 0U; i < m_count; ++i) {
+                    if (m_threads[i] == chosen) {
+                        m_currentIndex = i;
+                        break;
+                    }
+                }
+            }
+            if (chosen != prev)
+                ++m_switchCount;
+            return chosen;
+        }
+        cpuIdle->state = ThreadState::Running;
+        ++cpuIdle->ticksRun;
+        __atomic_store_n(&cpuIdle->onCpu, 1U, __ATOMIC_RELEASE);
+        m_cpuCurrent[target] = cpuIdle;
+        if (target == 0U)
+            m_currentIndex = 0U;
+        if (cpuIdle != prev)
+            ++m_switchCount;
+        return cpuIdle;
+    }
+
+    /// @brief Return the queued entry count on logical CPU `cpuId`.
+    /// @param cpuId Logical CPU index.
+    /// @return Active queued entry count.
+    size_t cpuQueueCount(uint32_t cpuId) const noexcept
+    {
+        return m_runQueues[cpuId % m_cpuCount].count;
+    }
+
 private:
     /// @brief Fixed array of registered ThreadControlBlock pointers.
     ThreadControlBlock* m_threads[kMaxThreads] { };
@@ -294,6 +734,14 @@ private:
     size_t m_currentIndex { 0U };
     /// @brief Counter of switches between distinct threads.
     uint64_t m_switchCount { 0ULL };
+    /// @brief Active logical CPU count for per-CPU run-queue routing.
+    uint32_t m_cpuCount { 1U };
+    /// @brief Dedicated idle threads registered per logical CPU.
+    ThreadControlBlock* m_cpuIdleThreads[kMaxSchedulerCpus] { };
+    /// @brief Currently running thread tracked per logical CPU.
+    ThreadControlBlock* m_cpuCurrent[kMaxSchedulerCpus] { };
+    /// @brief Per-CPU ready queues supporting work stealing.
+    PerCpuRunQueue m_runQueues[kMaxSchedulerCpus] { };
 };
 
 } // namespace victorios::sched

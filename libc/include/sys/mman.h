@@ -60,7 +60,7 @@ int mprotect(void* addr, size_t length, int prot);
 /// @brief `msync` flag: invalidate cached pages.
 #define MS_INVALIDATE 0x2
 
-/// @brief Synchronize a shared mapping region with its backing object.
+/// @brief Synchronise a shared mapping region with its backing object.
 /// @param addr Base virtual address of the mapped region.
 /// @param length Byte length of the region.
 /// @param flags `MS_SYNC` or `MS_ASYNC`.

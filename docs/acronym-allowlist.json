@@ -110,13 +110,16 @@
     "SSE"
   ],
   "core_standards_and_runtime": [
+    "AMD",
     "AVX",
     "AVX2",
     "C99",
     "CPUID",
     "EOF",
     "EXEC",
+    "GB",
     "IEC",
+    "MB",
     "OOM",
     "RAII",
     "RFC",

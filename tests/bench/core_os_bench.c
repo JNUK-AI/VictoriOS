@@ -161,6 +161,60 @@ static int readAll(int fd, void* buf, size_t len)
     return 0;
 }
 
+/// @brief Measure a pure register arithmetic loop as a CPU calibration anchor.
+static void benchCalibAluLoop(void)
+{
+    const uint64_t iters = 20000ULL;
+    uint64_t state = 0x9E3779B97F4A7C15ULL;
+    benchStart("calib_alu_loop");
+
+    for (uint64_t i = 0ULL; i < 64ULL; ++i) {
+        state ^= state << 13U;
+        state ^= state >> 7U;
+        state ^= state << 17U;
+        state = state * 0x2545F4914F6CDD1DULL + 1ULL;
+    }
+
+    const uint64_t t0 = readTscStart();
+    for (uint64_t i = 0ULL; i < iters; ++i) {
+        for (uint32_t s = 0U; s < 64U; ++s) {
+            state ^= state << 13U;
+            state ^= state >> 7U;
+            state ^= state << 17U;
+            state = state * 0x2545F4914F6CDD1DULL + 1ULL;
+        }
+    }
+    const uint64_t t1 = readTscEnd();
+
+    g_sink += state;
+    benchReport("calib_alu_loop", iters, t1 - t0, 0ULL, state != 0ULL ? 0 : 1);
+}
+
+/// @brief Measure a fixed 64 kB sequential read sweep as a memory calibration anchor.
+static void benchCalibMemSweep64k(void)
+{
+    const uint64_t iters = 2000ULL;
+    const uint64_t words = (uint64_t)(sizeof(g_copySrc) / sizeof(uint64_t));
+    const uint64_t* ptr = (const uint64_t*)(const void*)g_copySrc;
+    uint64_t acc = 0ULL;
+    benchStart("calib_mem_sweep_64k");
+
+    for (uint64_t i = 0ULL; i < 8ULL; ++i) {
+        for (uint64_t w = 0ULL; w < words; ++w)
+            acc += ptr[w];
+    }
+
+    const uint64_t t0 = readTscStart();
+    for (uint64_t i = 0ULL; i < iters; ++i) {
+        for (uint64_t w = 0ULL; w < words; ++w)
+            acc += ptr[w];
+    }
+    const uint64_t t1 = readTscEnd();
+
+    g_sink += acc;
+    benchReport("calib_mem_sweep_64k", iters, t1 - t0, (uint64_t)sizeof(g_copySrc), acc != 0ULL ? 0 : 1);
+}
+
 /// @brief Measure direct `GetTid` Ring-0 syscall latency.
 static void benchSyscallGettid(void)
 {
@@ -195,6 +249,31 @@ static void benchSyscallGetticks(void)
 
     g_sink += (uint64_t)acc;
     benchReport("syscall_getticks", iters, t1 - t0, 0ULL, 0);
+}
+
+/// @brief Measure zero-syscall `vDSO` `clock_gettime(CLOCK_MONOTONIC)` latency.
+static void benchVdsoClockGettime(void)
+{
+    const uint64_t iters = 20000ULL;
+    struct timespec ts;
+    int rc = 0;
+    benchStart("vdso_clock_gettime");
+    for (uint64_t i = 0ULL; i < 64ULL; ++i) {
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+            rc = -1;
+    }
+
+    const uint64_t t0 = readTscStart();
+    for (uint64_t i = 0ULL; i < iters; ++i) {
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+            rc = -1;
+            break;
+        }
+        g_sink += (uint64_t)ts.tv_nsec;
+    }
+    const uint64_t t1 = readTscEnd();
+
+    benchReport("vdso_clock_gettime", iters, t1 - t0, 0ULL, rc);
 }
 
 /// @brief Measure direct `Yield` syscall scheduling round-trip latency.
@@ -233,6 +312,75 @@ static void benchIpcPosixGetuid(void)
     benchReport("ipc_posix_getuid", iters, t1 - t0, 0ULL, 0);
 }
 
+/// @brief Measure aggregate parallel throughput of `4` processes calling `getuid()` concurrently.
+static void benchIpcParallel4ProcGetuid(void)
+{
+    const uint64_t procs = 4ULL;
+    const uint64_t itersPerProc = 1000ULL;
+    int startPipe[2] = { -1, -1 };
+    int readyPipe[2] = { -1, -1 };
+    benchStart("ipc_parallel_4proc_getuid");
+    if (pipe(startPipe) != 0 || pipe(readyPipe) != 0) {
+        if (startPipe[0] >= 0) {
+            close(startPipe[0]);
+            close(startPipe[1]);
+        }
+        benchReport("ipc_parallel_4proc_getuid", procs * itersPerProc, 0ULL, 0ULL, -1);
+        return;
+    }
+
+    pid_t pids[4] = { -1, -1, -1, -1 };
+    int rc = 0;
+    for (uint64_t p = 0ULL; p < procs; ++p) {
+        const pid_t pid = fork();
+        if (pid < 0) {
+            rc = -1;
+            break;
+        }
+        if (pid == 0) {
+            close(readyPipe[0]);
+            close(startPipe[1]);
+            char tok = 'R';
+            (void)write(readyPipe[1], &tok, 1U);
+            close(readyPipe[1]);
+            (void)read(startPipe[0], &tok, 1U);
+            close(startPipe[0]);
+            uint64_t acc = 0ULL;
+            for (uint64_t i = 0ULL; i < itersPerProc; ++i)
+                acc += (uint64_t)getuid();
+            _exit(acc == 0ULL ? 0 : 0);
+        }
+        pids[p] = pid;
+    }
+
+    close(readyPipe[1]);
+    close(startPipe[0]);
+    for (uint64_t p = 0ULL; p < procs && rc == 0; ++p) {
+        char tok = 0;
+        if (read(readyPipe[0], &tok, 1U) != 1)
+            rc = -1;
+    }
+    close(readyPipe[0]);
+
+    const uint64_t t0 = readTscStart();
+    if (rc == 0) {
+        const char go[4] = { 'G', 'G', 'G', 'G' };
+        (void)write(startPipe[1], go, 4U);
+    }
+    close(startPipe[1]);
+
+    for (uint64_t p = 0ULL; p < procs; ++p) {
+        if (pids[p] > 0) {
+            int st = 0;
+            if (waitpid(pids[p], &st, 0) != pids[p] || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+                rc = -1;
+        }
+    }
+    const uint64_t t1 = readTscEnd();
+
+    benchReport("ipc_parallel_4proc_getuid", procs * itersPerProc, t1 - t0, 0ULL, rc);
+}
+
 /// @brief Measure multi-server `posix.elf` to `vfs.elf` IPC round-trip via `stat("/etc/motd")`.
 static void benchIpcVfsStat(void)
 {
@@ -257,6 +405,82 @@ static void benchIpcVfsStat(void)
     const uint64_t t1 = readTscEnd();
 
     benchReport("ipc_vfs_stat", iters, t1 - t0, 0ULL, rc);
+}
+
+/// @brief Measure aggregate parallel throughput of `4` processes calling `stat("/etc/motd")`.
+static void benchIpcParallel4ProcVfsStat(void)
+{
+    const uint64_t procs = 4ULL;
+    const uint64_t itersPerProc = 500ULL;
+    int startPipe[2] = { -1, -1 };
+    int readyPipe[2] = { -1, -1 };
+    benchStart("ipc_parallel_4proc_vfs_stat");
+    if (pipe(startPipe) != 0 || pipe(readyPipe) != 0) {
+        if (startPipe[0] >= 0) {
+            close(startPipe[0]);
+            close(startPipe[1]);
+        }
+        benchReport("ipc_parallel_4proc_vfs_stat", procs * itersPerProc, 0ULL, 0ULL, -1);
+        return;
+    }
+
+    pid_t pids[4] = { -1, -1, -1, -1 };
+    int rc = 0;
+    for (uint64_t p = 0ULL; p < procs; ++p) {
+        const pid_t pid = fork();
+        if (pid < 0) {
+            rc = -1;
+            break;
+        }
+        if (pid == 0) {
+            close(readyPipe[0]);
+            close(startPipe[1]);
+            char tok = 'R';
+            (void)write(readyPipe[1], &tok, 1U);
+            close(readyPipe[1]);
+            (void)read(startPipe[0], &tok, 1U);
+            close(startPipe[0]);
+            struct stat st;
+            uint64_t acc = 0ULL;
+            int childRc = 0;
+            for (uint64_t i = 0ULL; i < itersPerProc; ++i) {
+                if (stat("/etc/motd", &st) != 0) {
+                    childRc = 1;
+                    break;
+                }
+                acc += (uint64_t)st.st_size;
+            }
+            _exit(childRc == 0 && acc > 0ULL ? 0 : 1);
+        }
+        pids[p] = pid;
+    }
+
+    close(readyPipe[1]);
+    close(startPipe[0]);
+    for (uint64_t p = 0ULL; p < procs && rc == 0; ++p) {
+        char tok = 0;
+        if (read(readyPipe[0], &tok, 1U) != 1)
+            rc = -1;
+    }
+    close(readyPipe[0]);
+
+    const uint64_t t0 = readTscStart();
+    if (rc == 0) {
+        const char go[4] = { 'G', 'G', 'G', 'G' };
+        (void)write(startPipe[1], go, 4U);
+    }
+    close(startPipe[1]);
+
+    for (uint64_t p = 0ULL; p < procs; ++p) {
+        if (pids[p] > 0) {
+            int st = 0;
+            if (waitpid(pids[p], &st, 0) != pids[p] || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+                rc = -1;
+        }
+    }
+    const uint64_t t1 = readTscEnd();
+
+    benchReport("ipc_parallel_4proc_vfs_stat", procs * itersPerProc, t1 - t0, 0ULL, rc);
 }
 
 /// @brief Measure uncontended `pthread_mutex_lock` + `pthread_mutex_unlock` latency.
@@ -1009,11 +1233,16 @@ int main(void)
     printf("[BENCH] READY\n");
     fflush(stdout);
 
+    benchCalibAluLoop();
+    benchCalibMemSweep64k();
     benchSyscallGettid();
     benchSyscallGetticks();
+    benchVdsoClockGettime();
     benchSchedYield();
     benchIpcPosixGetuid();
+    benchIpcParallel4ProcGetuid();
     benchIpcVfsStat();
+    benchIpcParallel4ProcVfsStat();
     benchPthreadMutexUncontended();
     benchPthreadCondPingpong();
     benchPthreadCreateJoin();

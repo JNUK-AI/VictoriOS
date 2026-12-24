@@ -40,7 +40,7 @@ inline constexpr uint64_t kIoApicFlagMasked = 1ULL << 16U;
 /// @param vector Destination x86 interrupt vector (`32..254`).
 /// @param destApicId 8-bit destination Local `APIC` hardware identifier.
 /// @param activeLow True for active-low polarity, or false for active-high.
-/// @param levelTriggered True for level-triggered signaling, or false for edge-triggered.
+/// @param levelTriggered True for level-triggered signalling, or false for edge-triggered.
 /// @param masked True to mask pin delivery initially.
 /// @return Encoded 64-bit IOAPIC redirection entry word.
 constexpr uint64_t encodeIoApicRedirEntry(uint8_t vector, uint8_t destApicId, bool activeLow,
@@ -68,7 +68,7 @@ public:
     /// @brief Probe the IOAPIC MMIO window, read pin capacity, and mask all pins cleanly.
     /// @param mmioBase Mapped virtual base address of the IOAPIC register page.
     /// @param gsiBase First Global System Interrupt (`GSI`) number managed by this controller.
-    /// @return True when initialization succeeds with valid MMIO base and pin capacity.
+    /// @return True when initialisation succeeds with valid MMIO base and pin capacity.
     bool initialize(uintptr_t mmioBase, uint32_t gsiBase = 0U) noexcept
     {
         if (mmioBase == 0U)
@@ -96,7 +96,7 @@ public:
     /// @param vector Target CPU Interrupt Descriptor Table (`IDT`) interrupt vector.
     /// @param destApicId Target CPU Local `APIC` identifier.
     /// @param activeLow True for active-low polarity.
-    /// @param levelTriggered True for level-triggered signaling.
+    /// @param levelTriggered True for level-triggered signalling.
     /// @param masked True to leave the pin masked after programming.
     /// @return True when the pin is valid and programmed cleanly.
     bool routeIrq(uint8_t pin, uint8_t vector, uint8_t destApicId, bool activeLow,
@@ -150,7 +150,7 @@ public:
     }
 
     /// @brief Report whether `initialize()` completed cleanly.
-    /// @return True when the IOAPIC MMIO page is initialized.
+    /// @return True when the IOAPIC MMIO page is initialised.
     bool isInitialized() const noexcept { return m_initialized; }
 
     /// @brief Return the hardware IOAPIC identifier read from register `0`.
@@ -162,7 +162,7 @@ public:
     uint32_t version() const noexcept { return m_version; }
 
     /// @brief Return the number of redirection pins supported by this IOAPIC.
-    /// @return Pin count in `[1..64]`, or zero before initialization.
+    /// @return Pin count in `[1..64]`, or zero before initialisation.
     uint8_t entryCount() const noexcept { return m_entryCount; }
 
     /// @brief Return the first GSI number managed by this IOAPIC.
@@ -209,7 +209,7 @@ private:
     uint32_t m_version { 0U };
     /// @brief Supported redirection table entry count.
     uint8_t m_entryCount { 0U };
-    /// @brief Initialization state flag.
+    /// @brief Initialisation state flag.
     bool m_initialized { false };
 };
 

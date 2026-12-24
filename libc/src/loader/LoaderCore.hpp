@@ -75,9 +75,9 @@ void exportState(LoaderSnapshot& out) noexcept;
 /// @param in Snapshot with the loader state owned by the runtime linker.
 void importState(const LoaderSnapshot& in) noexcept;
 
-/// @brief Initialize loader state and register the main executable object.
+/// @brief Initialise loader state and register the main executable object.
 /// @param entryStack Raw initial stack pointer at process entry.
-/// @return True when initialization succeeded.
+/// @return True when initialisation succeeded.
 bool initialize(uintptr_t* entryStack) noexcept;
 
 /// @brief Check whether the runtime linker state is active.
@@ -127,7 +127,7 @@ bool relocateAll() noexcept;
 bool protectSegments() noexcept;
 
 /// @brief Run dependency init arrays in computed init order.
-/// @return True when initialization completed.
+/// @return True when initialisation completed.
 bool runInitArrays() noexcept;
 
 /// @brief Transfer control to the main entry point with the original stack.

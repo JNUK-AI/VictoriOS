@@ -141,11 +141,11 @@ struct ProcessEntry {
     uint64_t rlimCur[kMaxRlimitSlots] { };
     /// @brief Hard resource limits indexed by `RLIMIT_*`.
     uint64_t rlimMax[kMaxRlimitSlots] { };
-    /// @brief Current working directory string initialized to "/".
+    /// @brief Current working directory string initialised to "/".
     char cwd[kMaxCwdLen] { };
     /// @brief Per-process POSIX credentials inherited from the parent on `fork()`.
     ProcessCredentials creds { ProcessCredentials::root() };
-    /// @brief Per-process `chroot` root directory path initialized to "/".
+    /// @brief Per-process `chroot` root directory path initialised to "/".
     char rootDir[kMaxCwdLen] { '/', '\0' };
     /// @brief Non-zero when `SIGCHLD` has `SA_NOCLDWAIT` set for auto-reaping children.
     bool noCldWait { false };
@@ -174,7 +174,7 @@ struct ProcessEntry {
     /// @brief Per-process open file descriptor table.
     FdTable fds { };
 
-    /// @brief Initialize default POSIX resource limits on a process entry.
+    /// @brief Initialise default POSIX resource limits on a process entry.
     constexpr void initDefaultLimits() noexcept
     {
         for (size_t i = 0U; i < kMaxRlimitSlots; ++i) {
@@ -199,13 +199,16 @@ public:
     /// @return Root process identifier 1.
     int32_t createInitProcess() noexcept
     {
-        for (size_t i = 0U; i < kMaxProcesses; ++i)
+        for (size_t i = 0U; i < kMaxProcesses; ++i) {
             m_procs[i] = ProcessEntry { };
+            m_byClientSlot[i] = nullptr;
+        }
 
         m_procs[0].pid = 1;
         m_procs[0].ppid = 0;
         m_procs[0].state = ProcessState::Running;
         m_procs[0].clientSlot = 0U;
+        m_byClientSlot[0] = &m_procs[0];
         m_procs[0].umask = 0022U;
         m_procs[0].initDefaultLimits();
         m_procs[0].cwd[0] = '/';
@@ -225,18 +228,39 @@ public:
         return 1;
     }
 
-    /// @brief Find the active process entry associated with a badged Inter-Process Communication (`IPC`) slot.
+    /// @brief Find the active process entry associated with a badged Inter-Process Communication (`IPC`) slot in `O(1)`.
     /// @param slot Client communication pool slot index `[0..kMaxProcesses-1]`.
     /// @return Pointer to active Running ProcessEntry, or nullptr when unbound.
     ProcessEntry* findByClientSlot(uint32_t slot) noexcept
     {
-        if (slot == kUnboundClientSlot)
+        if (slot >= kMaxProcesses)
             return nullptr;
-        for (size_t i = 0U; i < kMaxProcesses; ++i) {
-            if (m_procs[i].state == ProcessState::Running && m_procs[i].clientSlot == slot)
-                return &m_procs[i];
+        ProcessEntry* entry = m_byClientSlot[slot];
+        if (entry != nullptr && entry->state == ProcessState::Running
+            && entry->clientSlot == slot) {
+            return entry;
         }
         return nullptr;
+    }
+
+    /// @brief Bind or unbind the `IPC` client slot for `pid`, maintaining the `O(1)` lookup table.
+    /// @param pid Active Running process identifier.
+    /// @param slot New slot index below `kMaxProcesses`, or `kUnboundClientSlot`.
+    /// @return True when updated cleanly, or false on invalid process or slot.
+    bool setClientSlot(int32_t pid, uint32_t slot) noexcept
+    {
+        ProcessEntry* proc = findProcess(pid);
+        if (proc == nullptr || proc->state != ProcessState::Running)
+            return false;
+        if (slot != kUnboundClientSlot && slot >= kMaxProcesses)
+            return false;
+        const uint32_t oldSlot = proc->clientSlot;
+        if (oldSlot < kMaxProcesses && m_byClientSlot[oldSlot] == proc)
+            m_byClientSlot[oldSlot] = nullptr;
+        proc->clientSlot = slot;
+        if (slot < kMaxProcesses)
+            m_byClientSlot[slot] = proc;
+        return true;
     }
 
     /// @brief Reserve the lowest free client communication pool slot in `[1..kMaxProcesses-1]`.
@@ -244,22 +268,18 @@ public:
     uint32_t allocateFreeClientSlot() const noexcept
     {
         for (uint32_t slot = 1U; slot < static_cast<uint32_t>(kMaxProcesses); ++slot) {
-            bool inUse = false;
-            for (size_t i = 0U; i < kMaxProcesses; ++i) {
-                if (m_procs[i].state == ProcessState::Running && m_procs[i].clientSlot == slot) {
-                    inUse = true;
-                    break;
-                }
-            }
-            if (!inUse)
+            const ProcessEntry* entry = m_byClientSlot[slot];
+            if (entry == nullptr || entry->state != ProcessState::Running
+                || entry->clientSlot != slot) {
                 return slot;
+            }
         }
         return 0U;
     }
 
     /// @brief Copy cwd string into a ProcessEntry working directory buffer.
     /// @param pid Active Running process identifier.
-    /// @param path Null-terminated normalized directory path.
+    /// @param path Null-terminated normalised directory path.
     /// @param len Byte length of path excluding null terminator.
     /// @return True when stored cleanly, or false on invalid process or overflow.
     bool setCwd(int32_t pid, const char* path, size_t len) noexcept
@@ -275,7 +295,7 @@ public:
 
     /// @brief Copy a `chroot` root directory string into a ProcessEntry buffer.
     /// @param pid Active Running process identifier.
-    /// @param path Null-terminated normalized root directory path.
+    /// @param path Null-terminated normalised root directory path.
     /// @param len Byte length of path excluding null terminator.
     /// @return True when stored cleanly, or false on invalid process or overflow.
     bool setRootDir(int32_t pid, const char* path, size_t len) noexcept
@@ -328,6 +348,10 @@ public:
                 const int32_t allocatedPid = allocateNextPid();
                 if (allocatedPid <= 0)
                     return -1;
+                if (m_procs[i].clientSlot < kMaxProcesses
+                    && m_byClientSlot[m_procs[i].clientSlot] == &m_procs[i]) {
+                    m_byClientSlot[m_procs[i].clientSlot] = nullptr;
+                }
                 ProcessEntry& child = m_procs[i];
                 child = ProcessEntry { };
                 child.pid = allocatedPid;
@@ -414,6 +438,9 @@ public:
         if (proc == nullptr || proc->state != ProcessState::Running)
             return false;
 
+        const uint32_t oldSlot = proc->clientSlot;
+        if (oldSlot < kMaxProcesses && m_byClientSlot[oldSlot] == proc)
+            m_byClientSlot[oldSlot] = nullptr;
         proc->exitStatus = status;
         proc->state = ProcessState::Zombie;
         if (proc->ppid > 0) {
@@ -674,6 +701,8 @@ private:
 
     /// @brief Fixed array of POSIX process slots.
     ProcessEntry m_procs[kMaxProcesses] { };
+    /// @brief Direct `O(1)` lookup table mapping client `IPC` pool slots to active entries.
+    ProcessEntry* m_byClientSlot[kMaxProcesses] { };
     /// @brief Next monotonic process identifier cursor wrapping within `[2, kMaxProcessPid]`.
     int32_t m_nextPid { 1 };
 };

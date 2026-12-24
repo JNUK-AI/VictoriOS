@@ -80,10 +80,10 @@ inline constexpr uint32_t kMaxExitRetries = 8U;
 /// @brief Preallocated physical frame count for early 4-level page tables.
 inline constexpr uint64_t kPageTablePoolFrames = 256ULL;
 
-/// @brief Identity and Higher-Half Direct Map (HHDM) minimum span mapped by the loader (4 GiB).
+/// @brief Identity and Higher-Half Direct Map (HHDM) minimum span mapped by the loader (4 GB).
 inline constexpr uint64_t kInitialMapBytes = 0x100000000ULL;
 
-/// @brief Maximum physical span mapped by early 2 MiB `HHDM` and identity tables (64 GiB).
+/// @brief Maximum physical span mapped by early 2 MB `HHDM` and identity tables (64 GB).
 inline constexpr uint64_t kMaxHhdmMapBytes = 64ULL * 1024ULL * 1024ULL * 1024ULL;
 
 /// @brief Maximum 32-bit physical address keeping `CR3` reachable by `ApTrampoline.S`.
@@ -115,12 +115,12 @@ struct LoadSegmentDesc {
 struct BootPageBackend {
     /// @brief Base physical address of the preallocated page-table frame pool.
     uint64_t poolBase { 0ULL };
-    /// @brief Total number of 4 KiB frames in the pool.
+    /// @brief Total number of 4 kB frames in the pool.
     uint64_t totalFrames { 0ULL };
     /// @brief Index of the next free frame in the pool.
     uint64_t nextFrame { 0ULL };
 
-    /// @brief Allocate and zero one 4 KiB physical frame from the preallocated pool.
+    /// @brief Allocate and zero one 4 kB physical frame from the preallocated pool.
     /// @return Physical byte address of the zeroed frame, or zero when exhausted.
     uint64_t allocateZeroedFrame() noexcept
     {
@@ -204,9 +204,9 @@ inline void enableNxeBit() noexcept
 #endif
 }
 
-/// @brief Convert a UEFI memory type value to a normalized victorios::boot::MemoryKind.
+/// @brief Convert a UEFI memory type value to a normalised victorios::boot::MemoryKind.
 /// @param efiType Raw 32-bit UEFI memory type identifier.
-/// @return Normalized MemoryKind value.
+/// @return Normalised MemoryKind value.
 constexpr victorios::boot::MemoryKind classifyMemory(uint32_t efiType) noexcept
 {
     switch (static_cast<EfiMemoryType>(efiType)) {
@@ -279,7 +279,7 @@ struct EfiFileDeleter {
 struct EfiPagesDeleter {
     /// @brief Boot services table pointer used to free allocated pages.
     EfiBootServices* bootServices { nullptr };
-    /// @brief Count of 4 KiB pages managed by the resource handle.
+    /// @brief Count of 4 kB pages managed by the resource handle.
     uint64_t pages { 0ULL };
 
     /// @brief Release `phys` pages when both `bootServices` and `pages` are valid.
@@ -366,7 +366,7 @@ inline EfiStatus loadEspFile(EfiHandle imageHandle,
     return kEfiSuccess;
 }
 
-/// @brief Compute highest physical byte address to identity/HHDM map, rounded to 2 MiB.
+/// @brief Compute highest physical byte address to identity/HHDM map, rounded to 2 MB.
 /// @param mapBuffer Raw byte buffer from `GetMemoryMap`.
 /// @param mapSize Valid byte size of `mapBuffer`.
 /// @param descriptorSize Byte stride between `EfiMemoryDescriptor` entries.
@@ -547,7 +547,7 @@ inline void collectBootEntropy(EfiBootServices* bs,
 /// @param usableBytes In/out sum of `MemoryKind::Usable` bytes.
 /// @param base Region start physical address.
 /// @param length Region byte length.
-/// @param kind Normalized region classification.
+/// @param kind Normalised region classification.
 /// @param immBase Immutable physical sub-range start address.
 /// @param immLength Immutable physical sub-range byte length.
 inline void appendRegionWithCarveout(victorios::boot::MemoryRegion* regions, uint32_t& count,
@@ -605,7 +605,7 @@ inline void appendRegionWithCarveout(victorios::boot::MemoryRegion* regions, uin
     }
 }
 
-/// @brief Fill normalized MemoryRegion records and BootInfo totals from the UEFI memory map.
+/// @brief Fill normalised MemoryRegion records and BootInfo totals from the UEFI memory map.
 /// @param bootInfo BootInfo instance to populate.
 /// @param regions Physical array of kMaxMemoryRegions entries.
 /// @param mapBuffer Raw byte buffer from GetMemoryMap.

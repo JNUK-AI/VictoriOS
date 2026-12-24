@@ -1,7 +1,8 @@
 #include "common.h"
 #include <fcntl.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* p = "/tmp/p_pread.txt";
     int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
     CHECK(fd >= 0 && pwrite(fd, "0123456789", 10U, 0) == 10);

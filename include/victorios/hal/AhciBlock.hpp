@@ -8,16 +8,16 @@
 
 namespace victorios::hal {
 
-/// @brief Memory-mapped register aperture size required for the `AHCI` controller (`4 KiB`).
+/// @brief Memory-mapped register aperture size required for the `AHCI` controller (`4 kB`).
 inline constexpr uint64_t kAhciMmioSize = 0x1000ULL;
 
-/// @brief Contiguous 4 KiB page count required for `AHCI` structures and bounce transfers.
+/// @brief Contiguous 4 kB page count required for `AHCI` structures and bounce transfers.
 inline constexpr size_t kAhciDmaPages = 2U;
 
 /// @brief Hardware sector size in bytes for `SATA` disks.
 inline constexpr uint32_t kAhciSectorSize = 512U;
 
-/// @brief Maximum sectors transferred in one single `AHCI` bounce command (`4 KiB / 512`).
+/// @brief Maximum sectors transferred in one single `AHCI` bounce command (`4 kB / 512`).
 inline constexpr uint32_t kAhciMaxSectorsPerTransfer = 8U;
 
 /// @brief `AHCI` port signature identifying a standard `SATA` disk drive.
@@ -125,7 +125,7 @@ inline constexpr size_t kAhciDmaFisOffset = 0x0400U;
 /// @brief Byte offset within the 2-page `DMA` pool storing command table slot `0`.
 inline constexpr size_t kAhciDmaCmdTableOffset = 0x0800U;
 
-/// @brief Byte offset within the 2-page `DMA` pool storing the 4 KiB bounce buffer.
+/// @brief Byte offset within the 2-page `DMA` pool storing the 4 kB bounce buffer.
 inline constexpr size_t kAhciDmaDataOffset = 0x1000U;
 
 /// @brief Hardware 32-byte `AHCI` command list header entry.
@@ -154,7 +154,7 @@ struct AhciPrdtEntry {
     uint32_t dbau { 0U };
     /// @brief Reserved field zeroed before command issue.
     uint32_t reserved { 0U };
-    /// @brief Transfer byte count minus one (`dbc = bytes - 1`, max `4 MiB - 1`).
+    /// @brief Transfer byte count minus one (`dbc = bytes - 1`, max `4 MB - 1`).
     uint32_t dbc { 0U };
 };
 
@@ -174,7 +174,7 @@ struct AhciCmdTable {
 
 static_assert(sizeof(AhciCmdTable) == 144U, "AhciCmdTable must be 144 bytes");
 
-/// @brief Maximum `AHCI` port index addressable within the single mapped `4 KiB` `BAR5` page (`0x100 + 30 * 0x80 = 0x1000`).
+/// @brief Maximum `AHCI` port index addressable within the single mapped `4 kB` `BAR5` page (`0x100 + 30 * 0x80 = 0x1000`).
 inline constexpr uint8_t kAhciMaxMappedPorts = 30U;
 
 /// @brief Concept-parameterized `AHCI` `SATA` block driver.
@@ -190,7 +190,7 @@ public:
     /// @param dmaVirt Virtual base address of the contiguous `kAhciDmaPages` buffer.
     /// @param dmaPhys Physical base address of `dmaVirt`.
     /// @param portIndex Target `AHCI` port index (`0..29`, default `1`).
-    /// @return True when an active `SATA` drive initialized cleanly.
+    /// @return True when an active `SATA` drive initialised cleanly.
     bool initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys,
         uint8_t portIndex = 1U) noexcept
     {
@@ -340,7 +340,7 @@ public:
         return issueAtaCommand(kAtaCmdFlushCacheExt, 0ULL, 0U, false, 0U);
     }
 
-    /// @brief Return the total capacity of the initialized disk in 512-byte sectors.
+    /// @brief Return the total capacity of the initialised disk in 512-byte sectors.
     /// @return Sector count, or zero when uninitialized.
     uint64_t sectorCount() const noexcept { return m_sectorCount; }
 
@@ -348,7 +348,7 @@ public:
     /// @return Port index `[0..31]`.
     uint8_t portIndex() const noexcept { return m_portIndex; }
 
-    /// @brief Return whether `AhciBlock` initialized a valid drive.
+    /// @brief Return whether `AhciBlock` initialised a valid drive.
     /// @return True after successful `initialize()`.
     bool isInitialized() const noexcept { return m_initialized; }
 
@@ -524,7 +524,7 @@ private:
     uint64_t m_sectorCount { 0ULL };
     /// @brief Configured `AHCI` controller port index.
     uint8_t m_portIndex { 1U };
-    /// @brief True when initialization and `IDENTIFY DEVICE` succeeded.
+    /// @brief True when initialisation and `IDENTIFY DEVICE` succeeded.
     bool m_initialized { false };
 };
 

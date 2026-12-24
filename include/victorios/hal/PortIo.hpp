@@ -7,7 +7,7 @@
 /// @brief Hardware Abstraction Layer (HAL) primitives for x86_64 Input/Output (I/O) ports and consoles.
 namespace victorios::hal {
 
-/// @brief Quick Emulator (QEMU) isa-debug-exit I/O port for automated test exit signaling.
+/// @brief Quick Emulator (QEMU) isa-debug-exit I/O port for automated test exit signalling.
 inline constexpr uint16_t kQemuDebugExitPort = 0x00F4U;
 
 /// @brief Value that the kernel writes to kQemuDebugExitPort on success (QEMU exits with code 33).

@@ -59,7 +59,7 @@ typedef uintptr_t pthread_t;
 typedef struct {
     /// @brief Detach state (`PTHREAD_CREATE_JOINABLE` or `PTHREAD_CREATE_DETACHED`).
     int detachstate;
-    /// @brief Requested stack size in bytes (`0` uses default `256 KiB`).
+    /// @brief Requested stack size in bytes (`0` uses default `256 kB`).
     size_t stacksize;
     /// @brief Optional caller-supplied stack base pointer.
     void* stackaddr;
@@ -77,7 +77,7 @@ typedef struct {
 
 /// @brief Mutex attribute object.
 typedef struct {
-    /// @brief Mutex behavior type (`PTHREAD_MUTEX_*`).
+    /// @brief Mutex behaviour type (`PTHREAD_MUTEX_*`).
     int type;
     /// @brief Sharing scope (`PTHREAD_PROCESS_PRIVATE` or `PTHREAD_PROCESS_SHARED`).
     int pshared;
@@ -91,7 +91,7 @@ typedef struct {
 typedef struct {
     /// @brief Atomic lock state word (`0` unlocked, `1` locked, `2` contended).
     int state;
-    /// @brief Mutex behavior mode (`PTHREAD_MUTEX_*`).
+    /// @brief Mutex behaviour mode (`PTHREAD_MUTEX_*`).
     int type;
     /// @brief Current owner thread identifier.
     uint64_t owner;
@@ -143,7 +143,7 @@ typedef struct {
     int pshared;
 } pthread_barrierattr_t;
 
-/// @brief Thread synchronization barrier matching `victorios::libc::BarrierState`.
+/// @brief Thread synchronisation barrier matching `victorios::libc::BarrierState`.
 typedef struct {
     /// @brief Target thread count per barrier generation.
     unsigned int count;
@@ -161,7 +161,7 @@ typedef struct {
     int locked;
 } pthread_spinlock_t;
 
-/// @brief One-time initialization control word (`0` = not yet run).
+/// @brief One-time initialisation control word (`0` = not yet run).
 typedef int pthread_once_t;
 
 /// @brief Thread-Specific Data (`TSD`) key index type.

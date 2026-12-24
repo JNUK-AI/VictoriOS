@@ -57,7 +57,7 @@ struct TarEntryView {
     victorios::types::StringView name;
     /// @brief Payload byte slice inside the archive backing buffer.
     victorios::types::Span<const uint8_t> data;
-    /// @brief Optional normalized link target path when isSymlink is true.
+    /// @brief Optional normalised link target path when isSymlink is true.
     victorios::types::StringView linkTarget { };
     /// @brief Unix permission mode bits parsed from the TAR header.
     uint32_t mode { 0644U };
@@ -220,7 +220,7 @@ private:
 
     /// @brief Strip leading "./", leading '/', and trailing '/' slashes from a path slice.
     /// @param path Input path StringView.
-    /// @return Normalized path StringView relative to archive root.
+    /// @return Normalised path StringView relative to archive root.
     static constexpr victorios::types::StringView stripLeadingPath(victorios::types::StringView path) noexcept
     {
         size_t start = 0U;
@@ -234,10 +234,10 @@ private:
         return victorios::types::StringView(path.data() + start, end - start);
     }
 
-    /// @brief Extract and normalize a bounded TAR header filename into a StringView.
+    /// @brief Extract and normalise a bounded TAR header filename into a StringView.
     /// @param rawName Header name buffer.
     /// @param cap Byte capacity of rawName.
-    /// @return Normalized relative StringView pointing inside rawName.
+    /// @return Normalised relative StringView pointing inside rawName.
     static constexpr victorios::types::StringView normalizeEntryName(const char* rawName,
         size_t cap) noexcept
     {

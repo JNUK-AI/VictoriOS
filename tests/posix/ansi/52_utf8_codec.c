@@ -1,7 +1,8 @@
 #include "common.h"
 #include <locale.h>
 #include <wchar.h>
-int main(void) {
+int main(void)
+{
     CHECK(setlocale(LC_ALL, "C.utf8") != NULL && MB_CUR_MAX == 4U);
     mbstate_t st = { 0 };
     wchar_t wc = 0;

@@ -35,7 +35,7 @@ uintptr_t* g_initialStack = nullptr;
 
 namespace victorios::libc::detail {
 
-/// @brief Initialize early C runtime state for the calling thread and capture the startup stack.
+/// @brief Initialise early C runtime state for the calling thread and capture the startup stack.
 namespace {
 
     /// @brief Derive a non-zero stack canary value from `AT_RANDOM` auxiliary vector bytes.
@@ -57,7 +57,7 @@ namespace {
         return __stack_chk_guard;
     }
 
-    /// @brief Initialize early C runtime state for the calling thread and capture the startup stack.
+    /// @brief Initialise early C runtime state for the calling thread and capture the startup stack.
     /// @param entryStack Raw initial stack pointer at process entry.
     /// @param checkExistingTls True when called from `__victorios_libc_start` after possible loader setup.
     __attribute__((no_stack_protector)) void earlyInitImpl(uintptr_t* entryStack, bool checkExistingTls) noexcept
@@ -82,6 +82,7 @@ namespace {
                 existingTcb->tid = safeTid;
                 existingTcb->tidReady = 1;
                 existingTcb->stackGuard = stackGuard;
+                markFsBaseReady();
                 return;
             }
         }
@@ -90,6 +91,7 @@ namespace {
         initMainTcb(tcb, safeTid);
         tcb.stackGuard = stackGuard;
         (void)client.setFsBase(&tcb);
+        markFsBaseReady();
 
         uint64_t phdrAddr = 0ULL;
         uint64_t phnum = 0ULL;
@@ -121,7 +123,7 @@ namespace {
 
 } // namespace
 
-/// @brief Initialize early C runtime state for the calling thread and capture the startup stack.
+/// @brief Initialise early C runtime state for the calling thread and capture the startup stack.
 __attribute__((no_stack_protector)) void earlyInit(uintptr_t* entryStack) noexcept
 {
     earlyInitImpl(entryStack, false);

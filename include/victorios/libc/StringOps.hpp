@@ -14,7 +14,7 @@ constexpr int isSpace(int ch) noexcept
     return (ch == ' ' || (ch >= '\t' && ch <= '\r')) ? 1 : 0;
 }
 
-/// @brief Test whether `ch` is a horizontal blank character (`' '` or `'\t'`).
+/// @brief Test whether `ch` is a horizontal blank character (space or `0x09` tab).
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when `ch` is blank.
 constexpr int isBlank(int ch) noexcept
@@ -22,7 +22,7 @@ constexpr int isBlank(int ch) noexcept
     return (ch == ' ' || ch == '\t') ? 1 : 0;
 }
 
-/// @brief Test whether `ch` is a decimal digit (`'0'`..`'9'`).
+/// @brief Test whether `ch` is a decimal digit (`0`..`9`).
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when `ch` is a decimal digit.
 constexpr int isDigit(int ch) noexcept
@@ -135,6 +135,37 @@ inline void* memCpy(void* dst, const void* src, size_t count) noexcept
 {
     auto* d = static_cast<uint8_t*>(dst);
     const auto* s = static_cast<const uint8_t*>(src);
+#if defined(__clang__) || defined(__GNUC__)
+    /// @brief Alias-safe unaligned 64-bit word type for bulk copy loops.
+    using UnalignedU64 = uint64_t __attribute__((__may_alias__, __aligned__(1)));
+    if (count >= 32U) {
+        size_t rem = count;
+        auto* dw = reinterpret_cast<UnalignedU64*>(d);
+        const auto* sw = reinterpret_cast<const UnalignedU64*>(s);
+        while (rem >= 32U) {
+            const uint64_t w0 = sw[0];
+            const uint64_t w1 = sw[1];
+            const uint64_t w2 = sw[2];
+            const uint64_t w3 = sw[3];
+            dw[0] = w0;
+            dw[1] = w1;
+            dw[2] = w2;
+            dw[3] = w3;
+            dw += 4;
+            sw += 4;
+            rem -= 32U;
+        }
+        while (rem >= 8U) {
+            *dw++ = *sw++;
+            rem -= 8U;
+        }
+        d = reinterpret_cast<uint8_t*>(dw);
+        s = reinterpret_cast<const uint8_t*>(sw);
+        for (size_t i = 0U; i < rem; ++i)
+            d[i] = s[i];
+        return dst;
+    }
+#endif
     for (size_t i = 0U; i < count; ++i)
         d[i] = s[i];
     return dst;
@@ -152,6 +183,8 @@ inline void* memMove(void* dst, const void* src, size_t count) noexcept
     if (d == s || count == 0U)
         return dst;
     if (d < s) {
+        if (static_cast<size_t>(s - d) >= count)
+            return memCpy(dst, src, count);
         for (size_t i = 0U; i < count; ++i)
             d[i] = s[i];
     } else {
@@ -170,6 +203,35 @@ inline void* memSet(void* dst, int value, size_t count) noexcept
 {
     auto* d = static_cast<uint8_t*>(dst);
     const uint8_t byte = static_cast<uint8_t>(value);
+#if defined(__clang__) || defined(__GNUC__)
+    /// @brief Alias-safe 64-bit word type for unrolled fill loops.
+    using AliasedU64 = uint64_t __attribute__((__may_alias__));
+    if (count >= 16U) {
+        size_t rem = count;
+        while ((reinterpret_cast<uintptr_t>(d) & 7U) != 0U) {
+            *d++ = byte;
+            --rem;
+        }
+        const uint64_t word = static_cast<uint64_t>(byte) * 0x0101010101010101ULL;
+        auto* dw = reinterpret_cast<AliasedU64*>(d);
+        while (rem >= 32U) {
+            dw[0] = word;
+            dw[1] = word;
+            dw[2] = word;
+            dw[3] = word;
+            dw += 4;
+            rem -= 32U;
+        }
+        while (rem >= 8U) {
+            *dw++ = word;
+            rem -= 8U;
+        }
+        d = reinterpret_cast<uint8_t*>(dw);
+        for (size_t i = 0U; i < rem; ++i)
+            d[i] = byte;
+        return dst;
+    }
+#endif
     for (size_t i = 0U; i < count; ++i)
         d[i] = byte;
     return dst;
@@ -184,6 +246,32 @@ inline int memCmp(const void* lhs, const void* rhs, size_t count) noexcept
 {
     const auto* a = static_cast<const uint8_t*>(lhs);
     const auto* b = static_cast<const uint8_t*>(rhs);
+#if defined(__clang__) || defined(__GNUC__)
+    /// @brief Alias-safe 64-bit word type for unrolled comparison loops.
+    using AliasedU64 = uint64_t __attribute__((__may_alias__));
+    if (count >= 16U && (((reinterpret_cast<uintptr_t>(a) ^ reinterpret_cast<uintptr_t>(b)) & 7U) == 0U)) {
+        size_t rem = count;
+        while ((reinterpret_cast<uintptr_t>(a) & 7U) != 0U) {
+            if (*a != *b)
+                return static_cast<int>(*a) - static_cast<int>(*b);
+            ++a;
+            ++b;
+            --rem;
+        }
+        const auto* aw = reinterpret_cast<const AliasedU64*>(a);
+        const auto* bw = reinterpret_cast<const AliasedU64*>(b);
+        while (rem >= 8U) {
+            if (*aw != *bw)
+                break;
+            ++aw;
+            ++bw;
+            rem -= 8U;
+        }
+        a = reinterpret_cast<const uint8_t*>(aw);
+        b = reinterpret_cast<const uint8_t*>(bw);
+        count = rem;
+    }
+#endif
     for (size_t i = 0U; i < count; ++i) {
         if (a[i] != b[i])
             return static_cast<int>(a[i]) - static_cast<int>(b[i]);

@@ -1,7 +1,8 @@
 #include "common.h"
 #include <fcntl.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* p = "/tmp/p_creat.txt";
     int fd = creat(p, 0644);
     CHECK(fd >= 0 && write(fd, "abc", 3U) == 3);

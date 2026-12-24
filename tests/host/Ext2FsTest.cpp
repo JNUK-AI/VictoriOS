@@ -618,3 +618,139 @@ TEST(Ext2FsTest, DefersUnlinkUntilReleaseAndEnforcesDacAndSetuidClearing)
     fs.setChrootDir("/");
     EXPECT_EQ(fs.stat("/outside.txt", st), 0LL);
 }
+
+TEST(Ext2FsTest, CachedBlockDeviceBuffersWritesHandlesEvictionAndFlushes)
+{
+    struct CountingBlockDevice {
+        MockBlockDevice inner;
+        uint32_t reads { 0U };
+        uint32_t writes { 0U };
+        bool failWrites { false };
+        bool failReads { false };
+
+        explicit CountingBlockDevice(size_t sectors)
+            : inner(sectors)
+        {
+        }
+
+        bool readSectors(uint64_t lba, uint32_t count,
+            victorios::types::Span<uint8_t> dst) noexcept
+        {
+            if (failReads)
+                return false;
+            ++reads;
+            return inner.readSectors(lba, count, dst);
+        }
+
+        bool writeSectors(uint64_t lba, uint32_t count,
+            victorios::types::Span<const uint8_t> src) noexcept
+        {
+            if (failWrites)
+                return false;
+            ++writes;
+            return inner.writeSectors(lba, count, src);
+        }
+
+        bool flush() noexcept { return inner.flush(); }
+        uint64_t sectorCount() const noexcept { return inner.sectorCount(); }
+        bool isInitialized() const noexcept { return inner.isInitialized(); }
+    };
+
+    static_assert(BlockDevice<CachedBlockDevice<CountingBlockDevice, 4U>>);
+
+    CachedBlockDevice<CountingBlockDevice, 4U> cache;
+    std::vector<uint8_t> buf(512U, 0x11U);
+    EXPECT_FALSE(cache.isInitialized());
+    EXPECT_EQ(cache.sectorCount(), 0ULL);
+    EXPECT_FALSE(cache.readSectors(0ULL, 1U, buf));
+    EXPECT_FALSE(cache.writeSectors(0ULL, 1U, buf));
+    EXPECT_FALSE(cache.flush());
+
+    CountingBlockDevice raw(16U);
+    cache.attach(raw);
+    EXPECT_TRUE(cache.isInitialized());
+    EXPECT_EQ(cache.sectorCount(), 16ULL);
+    EXPECT_TRUE(cache.readSectors(0ULL, 0U, buf));
+    EXPECT_TRUE(cache.writeSectors(0ULL, 0U, buf));
+
+    // Reject undersized spans and LBA overflow.
+    EXPECT_FALSE(cache.readSectors(0ULL, 1U, victorios::types::Span<uint8_t>(buf.data(), 100U)));
+    EXPECT_FALSE(cache.writeSectors(0ULL, 1U, victorios::types::Span<const uint8_t>(buf.data(), 100U)));
+    EXPECT_FALSE(cache.readSectors(UINT64_MAX, 1U, buf));
+    EXPECT_FALSE(cache.writeSectors(UINT64_MAX, 1U, buf));
+
+    // Read miss loads once; second read hits cache with zero extra backing reads.
+    raw.inner.raw()[0] = 0x5AU;
+    ASSERT_TRUE(cache.readSectors(0ULL, 1U, buf));
+    EXPECT_EQ(buf[0], 0x5AU);
+    EXPECT_EQ(raw.reads, 1U);
+    buf[0] = 0U;
+    ASSERT_TRUE(cache.readSectors(0ULL, 1U, buf));
+    EXPECT_EQ(buf[0], 0x5AU);
+    EXPECT_EQ(raw.reads, 1U);
+
+    // Buffered write stays dirty in cache and serves read-back without backing I/O.
+    std::fill(buf.begin(), buf.end(), 0x7CU);
+    ASSERT_TRUE(cache.writeSectors(0ULL, 1U, buf));
+    EXPECT_EQ(raw.writes, 0U);
+    std::vector<uint8_t> readBack(512U, 0U);
+    ASSERT_TRUE(cache.readSectors(0ULL, 1U, readBack));
+    EXPECT_EQ(readBack[0], 0x7CU);
+    EXPECT_EQ(raw.reads, 1U);
+
+    // Conflicting LBA 4 evicts dirty LBA 0 and writes it back to the backing store.
+    std::fill(buf.begin(), buf.end(), 0x33U);
+    ASSERT_TRUE(cache.writeSectors(4ULL, 1U, buf));
+    EXPECT_EQ(raw.writes, 1U);
+    EXPECT_EQ(raw.inner.raw()[0], 0x7CU);
+
+    // Eviction write-back failure fails closed and preserves dirty state.
+    raw.failWrites = true;
+    EXPECT_FALSE(cache.readSectors(0ULL, 1U, readBack));
+    EXPECT_FALSE(cache.writeSectors(0ULL, 1U, buf));
+    EXPECT_FALSE(cache.flush());
+    raw.failWrites = false;
+
+    // Backing read failure marks slot invalid cleanly.
+    raw.failReads = true;
+    EXPECT_FALSE(cache.readSectors(5ULL, 1U, readBack));
+    raw.failReads = false;
+
+    // Explicit flush writes back dirty LBA 4 and flushes backing device.
+    ASSERT_TRUE(cache.flush());
+    EXPECT_EQ(raw.writes, 2U);
+    EXPECT_EQ(raw.inner.raw()[4U * 512U], 0x33U);
+    EXPECT_EQ(raw.inner.flushCount(), 1U);
+
+    // End-to-end mount and read/write on Ext2Fs<CachedBlockDevice<...>>.
+    MockBlockDevice ext2Raw = makeFormattedExt2();
+    CachedBlockDevice<MockBlockDevice, 64U> ext2Cache;
+    ext2Cache.attach(ext2Raw);
+    Ext2Fs<CachedBlockDevice<MockBlockDevice, 64U>> fs;
+    ASSERT_TRUE(fs.mount(ext2Cache));
+    uint32_t ino = 0U;
+    ASSERT_EQ(fs.openPath("/cached.txt", kOpenCreate | kOpenReadWrite, 0644U, ino), 0LL);
+    const uint8_t payload[] = "hello cached ext2";
+    ASSERT_EQ(fs.writeInode(ino, 0ULL, victorios::types::Span<const uint8_t>(payload, sizeof(payload))),
+        static_cast<int64_t>(sizeof(payload)));
+    uint8_t rx[sizeof(payload)] { };
+    ASSERT_EQ(fs.readInode(ino, 0ULL, rx), static_cast<int64_t>(sizeof(rx)));
+    EXPECT_EQ(std::memcmp(rx, payload, sizeof(payload)), 0);
+    ASSERT_TRUE(fs.sync());
+
+    // Multi-sector cold read-ahead loads 8 contiguous sectors in a single backing read.
+    CountingBlockDevice raRaw(16U);
+    for (uint32_t s = 0U; s < 16U; ++s)
+        raRaw.inner.raw()[s * 512U] = static_cast<uint8_t>(0x10U + s);
+    CachedBlockDevice<CountingBlockDevice, 32U> raCache;
+    raCache.attach(raRaw);
+    std::vector<uint8_t> sec(512U, 0U);
+    ASSERT_TRUE(raCache.readSectors(0ULL, 1U, sec));
+    EXPECT_EQ(sec[0], 0x10U);
+    EXPECT_EQ(raRaw.reads, 1U);
+    for (uint32_t s = 1U; s < 8U; ++s) {
+        ASSERT_TRUE(raCache.readSectors(s, 1U, sec));
+        EXPECT_EQ(sec[0], static_cast<uint8_t>(0x10U + s));
+    }
+    EXPECT_EQ(raRaw.reads, 1U);
+}

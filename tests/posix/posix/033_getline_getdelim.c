@@ -1,6 +1,7 @@
 #include "common.h"
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* p = "/tmp/p_getline.txt";
     FILE* f = fopen(p, "w");
     CHECK(f != NULL);

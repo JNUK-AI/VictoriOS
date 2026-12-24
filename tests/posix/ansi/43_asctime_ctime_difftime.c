@@ -1,6 +1,7 @@
 #include "common.h"
 #include <time.h>
-int main(void) {
+int main(void)
+{
     time_t t0 = 0;
     time_t t1 = 100;
     CHECK(difftime(t1, t0) == 100.0);

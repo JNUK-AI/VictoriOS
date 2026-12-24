@@ -3,7 +3,8 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     int rx = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     int tx = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     CHECK(rx >= 0 && tx >= 0);

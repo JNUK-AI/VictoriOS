@@ -1,6 +1,7 @@
 #include "common.h"
 #include <time.h>
-int main(void) {
+int main(void)
+{
     time_t t = 0;
     struct tm tm0;
     CHECK(gmtime_r(&t, &tm0) == &tm0);

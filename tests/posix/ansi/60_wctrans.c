@@ -1,6 +1,7 @@
 #include "common.h"
 #include <wctype.h>
-int main(void) {
+int main(void)
+{
     CHECK(towlower((wint_t)L'G') == (wint_t)L'g');
     CHECK(towupper((wint_t)0xE9) == (wint_t)0xC9);
     wctrans_t tr = wctrans("toupper");

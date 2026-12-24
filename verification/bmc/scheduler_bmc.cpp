@@ -62,6 +62,37 @@ int main()
     VICTORIOS_VERIFY_ASSERT(sched.removeExitedThread(normal.tid));
     VICTORIOS_VERIFY_ASSERT(sched.currentThread() == &rt);
 
+    // Per-CPU run-queue enqueue, work stealing, idle threads, and server pinning invariants.
+    victorios::sched::Scheduler smpSched;
+    smpSched.setCpuCount(2U);
+    victorios::sched::ThreadControlBlock idle2;
+    idle2.tid = 10ULL;
+    victorios::sched::ThreadControlBlock idleAp;
+    idleAp.tid = 13ULL;
+    victorios::sched::ThreadControlBlock srv;
+    srv.tid = 11ULL;
+    srv.isProtectedServer = true;
+    srv.pinToBsp = true;
+    srv.state = victorios::sched::ThreadState::Ready;
+    victorios::sched::ThreadControlBlock worker;
+    worker.tid = 12ULL;
+    worker.state = victorios::sched::ThreadState::Ready;
+    VICTORIOS_VERIFY_ASSERT(smpSched.initialize(&idle2));
+    VICTORIOS_VERIFY_ASSERT(smpSched.setCpuIdleThread(1U, &idleAp));
+    VICTORIOS_VERIFY_ASSERT(smpSched.enqueueReadyOnCpu(0U, &srv));
+    VICTORIOS_VERIFY_ASSERT(smpSched.enqueueReadyOnCpu(0U, &worker));
+    VICTORIOS_VERIFY_ASSERT(smpSched.stealReadyThread(1U, 0U) == &worker);
+    VICTORIOS_VERIFY_ASSERT(smpSched.stealReadyThread(1U, 0U) == nullptr);
+    VICTORIOS_VERIFY_ASSERT(smpSched.scheduleNextForCpu(0U) == &srv);
+    VICTORIOS_VERIFY_ASSERT(smpSched.scheduleNextForCpu(1U) == &worker);
+    VICTORIOS_VERIFY_ASSERT(smpSched.currentThreadForCpu(0U) == &srv);
+    VICTORIOS_VERIFY_ASSERT(smpSched.currentThreadForCpu(1U) == &worker);
+    VICTORIOS_VERIFY_ASSERT(srv.onCpu == 1U && worker.onCpu == 1U);
+    VICTORIOS_VERIFY_ASSERT(smpSched.blockThread(&worker));
+    VICTORIOS_VERIFY_ASSERT(smpSched.scheduleNextForCpu(1U) == &idleAp);
+    smpSched.exitThread(&srv, 0LL);
+    VICTORIOS_VERIFY_ASSERT(srv.state == victorios::sched::ThreadState::Exited);
+
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
     VICTORIOS_VERIFY_ASSERT(false);
 #endif

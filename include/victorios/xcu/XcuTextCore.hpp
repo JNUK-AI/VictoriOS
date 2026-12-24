@@ -17,7 +17,7 @@ struct CutRange {
 };
 
 /// @brief Update the IEEE Std 1003.1 `cksum` 32-bit checksum state.
-/// @param crc Running checksum accumulator initialized to zero.
+/// @param crc Running checksum accumulator initialised to zero.
 /// @param data Input byte slice.
 /// @param len Number of bytes in `data`.
 /// @return Updated checksum accumulator.
@@ -38,7 +38,7 @@ inline uint32_t updatePosixCrc32(uint32_t crc, const uint8_t* data, size_t len) 
     return crc;
 }
 
-/// @brief Finalize the IEEE Std 1003.1 `cksum` 32-bit checksum with input length.
+/// @brief Finalise the IEEE Std 1003.1 `cksum` 32-bit checksum with input length.
 /// @param crc Running checksum accumulator from `updatePosixCrc32`.
 /// @param totalLen Total processed input byte count.
 /// @return Final complemented 32-bit checksum value.

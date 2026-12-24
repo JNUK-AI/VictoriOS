@@ -1,6 +1,7 @@
 #include "common.h"
 #include <time.h>
-int main(void) {
+int main(void)
+{
     struct tm t = { 0 };
     t.tm_year = 124;
     t.tm_mon = 5;

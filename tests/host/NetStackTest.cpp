@@ -465,6 +465,9 @@ TEST(NetStackTest, SupportsRawIcmpSocketsRemotePassiveTcpAndExtendedOptions)
     ASSERT_EQ(client.setSockOpt(rawSock, kSolSocket, kSoRcvTimeoNew, 1500), 0LL);
     ASSERT_EQ(client.getSockOpt(rawSock, kSolSocket, kSoRcvTimeoOld, val), 0LL);
     EXPECT_EQ(val, 1500);
+    EXPECT_EQ(client.getRcvTimeoutMs(rawSock), 1500U);
+    EXPECT_EQ(client.getRcvTimeoutMs(-1), 0U);
+    EXPECT_EQ(client.getRcvTimeoutMs(999), 0U);
     ASSERT_EQ(client.setSockOpt(rawSock, kSolSocket, kSoSndTimeoOld, 2500), 0LL);
     ASSERT_EQ(client.getSockOpt(rawSock, kSolSocket, kSoSndTimeoNew, val), 0LL);
     EXPECT_EQ(val, 2500);
@@ -764,4 +767,64 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
     stack.release(nic, u1a);
     stack.release(nic, u1b);
     stack.release(nic, u2);
+}
+
+TEST(NetStackTest, NeedsHardwareRxFiltersLocalAndInvalidSockets)
+{
+    NetStack stack;
+    NullFrameDevice nullDev;
+
+    // Invalid and unused socket slots do not need hardware RX polling.
+    EXPECT_FALSE(stack.needsHardwareRx(-1));
+    EXPECT_FALSE(stack.needsHardwareRx(static_cast<int32_t>(kMaxNetSockets)));
+    EXPECT_FALSE(stack.needsHardwareRx(0));
+
+    // AF_UNIX sockets and socketpairs stay strictly local.
+    const int32_t unixSock = static_cast<int32_t>(stack.create(kAfUnix, kSockStream));
+    ASSERT_GE(unixSock, 0);
+    EXPECT_FALSE(stack.needsHardwareRx(unixSock));
+    stack.release(nullDev, unixSock);
+
+    int32_t pairA = -1;
+    int32_t pairB = -1;
+    ASSERT_EQ(stack.createPair(kAfUnix, kSockStream, pairA, pairB), 0LL);
+    EXPECT_FALSE(stack.needsHardwareRx(pairA));
+    EXPECT_FALSE(stack.needsHardwareRx(pairB));
+    stack.release(nullDev, pairA);
+    stack.release(nullDev, pairB);
+
+    // Unbound or non-loopback AF_INET sockets may receive hardware NIC frames.
+    const int32_t inetDgram = static_cast<int32_t>(stack.create(kAfInet, kSockDgram));
+    ASSERT_GE(inetDgram, 0);
+    EXPECT_TRUE(stack.needsHardwareRx(inetDgram));
+
+    NetEndpointAddr bound { };
+    ASSERT_EQ(stack.bind(inetDgram, makeInetAddr(kDefaultLocalIp, 15000U), bound), 0LL);
+    EXPECT_TRUE(stack.needsHardwareRx(inetDgram));
+    stack.release(nullDev, inetDgram);
+
+    // Loopback-bound AF_INET sockets do not need hardware RX polling.
+    const int32_t loDgram = static_cast<int32_t>(stack.create(kAfInet, kSockDgram));
+    ASSERT_GE(loDgram, 0);
+    ASSERT_EQ(stack.bind(loDgram, makeInetAddr(kLoopbackIp, 15001U), bound), 0LL);
+    EXPECT_FALSE(stack.needsHardwareRx(loDgram));
+    stack.release(nullDev, loDgram);
+
+    // Locally connected AF_INET stream sockets (peerId >= 0) skip hardware RX polling.
+    const int32_t srv = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
+    const int32_t cli = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
+    ASSERT_GE(srv, 0);
+    ASSERT_GE(cli, 0);
+    ASSERT_EQ(stack.bind(srv, makeInetAddr(0U, 15002U), bound), 0LL);
+    EXPECT_TRUE(stack.needsHardwareRx(srv));
+    ASSERT_EQ(stack.listen(srv), 0LL);
+    ASSERT_EQ(stack.connect(nullDev, cli, makeInetAddr(kLoopbackIp, 15002U), 0ULL), 0LL);
+    EXPECT_FALSE(stack.needsHardwareRx(cli));
+    NetEndpointAddr peer { };
+    const int32_t acc = static_cast<int32_t>(stack.accept(srv, peer));
+    ASSERT_GE(acc, 0);
+    EXPECT_FALSE(stack.needsHardwareRx(acc));
+    stack.release(nullDev, acc);
+    stack.release(nullDev, cli);
+    stack.release(nullDev, srv);
 }

@@ -194,10 +194,10 @@ inline double fLdexp(double x, int exp) noexcept
     return res;
 }
 
-/// @brief Split `x` into normalized mantissa in `[0.5, 1)` and binary exponent.
+/// @brief Split `x` into normalised mantissa in `[0.5, 1)` and binary exponent.
 /// @param x Input `double` value.
 /// @param expOut Output binary exponent pointer.
-/// @return Normalized significand, or `x` when zero or non-finite.
+/// @return Normalised significand, or `x` when zero or non-finite.
 inline double fFrexp(double x, int* expOut) noexcept
 {
     if (!isFinite(x) || x == 0.0) {

@@ -2,7 +2,8 @@
 #include <pty.h>
 #include <sys/wait.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     int m = -1;
     pid_t pid = forkpty(&m, NULL, NULL, NULL);
     CHECK(pid >= 0);

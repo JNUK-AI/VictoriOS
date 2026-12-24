@@ -82,10 +82,15 @@ public:
 
         const size_t space = kPipeCapacity - m_count;
         const size_t toWrite = src.size() < space ? src.size() : space;
-        for (size_t i = 0U; i < toWrite; ++i) {
-            const size_t tail = (m_head + m_count) % kPipeCapacity;
-            m_data[tail] = src[i];
-            ++m_count;
+        if (toWrite > 0U) {
+            const size_t tail = (m_head + m_count) & (kPipeCapacity - 1U);
+            const size_t first = (kPipeCapacity - tail) < toWrite ? (kPipeCapacity - tail) : toWrite;
+            const size_t second = toWrite - first;
+            for (size_t i = 0U; i < first; ++i)
+                m_data[tail + i] = src[i];
+            for (size_t i = 0U; i < second; ++i)
+                m_data[i] = src[first + i];
+            m_count += toWrite;
         }
         return static_cast<int64_t>(toWrite);
     }
@@ -101,16 +106,43 @@ public:
             return 0LL;
 
         const size_t toRead = dst.size() < m_count ? dst.size() : m_count;
-        for (size_t i = 0U; i < toRead; ++i) {
-            dst[i] = m_data[m_head];
-            m_head = (m_head + 1U) % kPipeCapacity;
-            --m_count;
+        if (toRead > 0U) {
+            const size_t first = (kPipeCapacity - m_head) < toRead ? (kPipeCapacity - m_head) : toRead;
+            const size_t second = toRead - first;
+            for (size_t i = 0U; i < first; ++i)
+                dst[i] = m_data[m_head + i];
+            for (size_t i = 0U; i < second; ++i)
+                dst[first + i] = m_data[i];
+            m_head = (m_head + toRead) & (kPipeCapacity - 1U);
+            m_count -= toRead;
+        }
+        return static_cast<int64_t>(toRead);
+    }
+
+    /// @brief Copy up to dst.size() queued bytes without consuming them from the pipe.
+    /// @param dst Destination buffer receiving bytes in FIFO order.
+    /// @return Positive byte count peeked, zero when empty, or kErrBadCap when inactive.
+    int64_t peek(victorios::types::Span<uint8_t> dst) const noexcept
+    {
+        if (!m_active)
+            return victorios::abi::kErrBadCap;
+        if (dst.empty() || m_count == 0U)
+            return 0LL;
+
+        const size_t toRead = dst.size() < m_count ? dst.size() : m_count;
+        if (toRead > 0U) {
+            const size_t first = (kPipeCapacity - m_head) < toRead ? (kPipeCapacity - m_head) : toRead;
+            const size_t second = toRead - first;
+            for (size_t i = 0U; i < first; ++i)
+                dst[i] = m_data[m_head + i];
+            for (size_t i = 0U; i < second; ++i)
+                dst[first + i] = m_data[i];
         }
         return static_cast<int64_t>(toRead);
     }
 
     /// @brief Check whether this pipe slot is active and usable.
-    /// @return True when initialized and at least one end remains open.
+    /// @return True when initialised and at least one end remains open.
     constexpr bool isActive() const noexcept { return m_active; }
 
     /// @brief Return the count of unread bytes currently buffered.
@@ -126,7 +158,7 @@ public:
     constexpr uint32_t writerCount() const noexcept { return m_writers; }
 
 private:
-    /// @brief Fixed 4 KiB circular byte storage.
+    /// @brief Fixed 4 kB circular byte storage.
     uint8_t m_data[kPipeCapacity] { };
     /// @brief Index of oldest unread byte in m_data.
     size_t m_head { 0U };

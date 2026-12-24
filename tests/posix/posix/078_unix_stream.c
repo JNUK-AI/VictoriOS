@@ -2,7 +2,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* sp = "/tmp/p_unix_s";
     unlink(sp);
     int srv = socket(AF_UNIX, SOCK_STREAM, 0);

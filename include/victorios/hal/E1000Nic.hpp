@@ -14,7 +14,7 @@ inline constexpr uint16_t kE1000VendorId = 0x8086U;
 /// @brief Intel `82540EM` `PCI` device identifier emulated by `QEMU`.
 inline constexpr uint16_t kE1000DeviceId = 0x100EU;
 
-/// @brief Byte size of the `e1000` `MMIO` register aperture (`128 KiB`).
+/// @brief Byte size of the `e1000` `MMIO` register aperture (`128 kB`).
 inline constexpr uint64_t kE1000MmioSize = 0x20000ULL;
 
 /// @brief Number of receive descriptors in the `e1000` receive ring.
@@ -26,7 +26,7 @@ inline constexpr uint16_t kE1000TxDescCount = 16U;
 /// @brief Byte size of each preallocated `DMA` packet buffer slot.
 inline constexpr size_t kE1000PacketBufSize = 2048U;
 
-/// @brief Total `4 KiB` contiguous physical pages needed for `e1000` rings and packet buffers.
+/// @brief Total `4 kB` contiguous physical pages needed for `e1000` rings and packet buffers.
 inline constexpr size_t kE1000DmaPages = 17U;
 
 /// @brief Maximum Ethernet frame payload plus header length supported on wire.
@@ -215,7 +215,7 @@ public:
     /// @param mmioBase Mapped virtual base address of the `e1000` `MMIO` window.
     /// @param dmaVirt Mapped virtual address of the `kE1000DmaPages`-page `DMA` buffer.
     /// @param dmaPhys Physical base address of the `kE1000DmaPages`-page `DMA` buffer.
-    /// @return True when initialization completed cleanly.
+    /// @return True when initialisation completed cleanly.
     bool initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
     {
         if (mmioBase == 0U || dmaVirt == nullptr || dmaPhys == 0ULL)
@@ -365,12 +365,12 @@ public:
         return valid;
     }
 
-    /// @brief Return the 6-byte hardware `MAC` address learned during initialization.
+    /// @brief Return the 6-byte hardware `MAC` address learned during initialisation.
     /// @return Pointer to the 6-byte `MAC` address array.
     const uint8_t* macAddress() const noexcept { return m_mac; }
 
     /// @brief Query whether the physical link status bit is active.
-    /// @return True when initialized and `STATUS` reports link up.
+    /// @return True when initialised and `STATUS` reports link up.
     bool isLinkUp() const noexcept
     {
         if (!m_initialized)
@@ -378,7 +378,7 @@ public:
         return (Mmio::read32(m_mmioBase, kE1000RegStatus) & kE1000StatusLu) != 0U;
     }
 
-    /// @brief Return whether initialize() succeeded on this `NIC` instance.
+    /// @brief Return whether initialise() succeeded on this `NIC` instance.
     /// @return True when rings and `MMIO` registers are active.
     constexpr bool isInitialized() const noexcept { return m_initialized; }
 
@@ -478,7 +478,7 @@ private:
     uint16_t m_rxCur { 0U };
     /// @brief Next software transmit descriptor index.
     uint16_t m_txCur { 0U };
-    /// @brief Initialization completion flag.
+    /// @brief Initialisation completion flag.
     bool m_initialized { false };
 };
 

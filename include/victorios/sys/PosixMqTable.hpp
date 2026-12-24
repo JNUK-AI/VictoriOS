@@ -764,7 +764,7 @@ public:
         return m_sems[static_cast<size_t>(id)].virtBacking;
     }
 
-    /// @brief Attach a shared backing page to a semaphore and initialize its value.
+    /// @brief Attach a shared backing page to a semaphore and initialise its value.
     /// @param id Semaphore index.
     /// @param virtBacking Shared page virtual address inside `posix.elf`.
     /// @param initialValue Initial permit count written into the shared page.

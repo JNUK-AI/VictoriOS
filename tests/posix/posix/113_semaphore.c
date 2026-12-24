@@ -1,6 +1,7 @@
 #include "common.h"
 #include <semaphore.h>
-int main(void) {
+int main(void)
+{
     sem_t sem;
     CHECK(sem_init(&sem, 0, 1U) == 0);
     int v = -1;

@@ -3,8 +3,13 @@
 #include <sys/time.h>
 #include <unistd.h>
 static volatile sig_atomic_t g_alrm = 0;
-static void on_a(int s) { (void)s; g_alrm = 1; }
-int main(void) {
+static void on_a(int s)
+{
+    (void)s;
+    g_alrm = 1;
+}
+int main(void)
+{
     signal(SIGALRM, on_a);
     struct itimerval it = { { 0, 0 }, { 0, 20000 } };
     CHECK(setitimer(ITIMER_REAL, &it, NULL) == 0);

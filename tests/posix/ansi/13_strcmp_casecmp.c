@@ -1,6 +1,7 @@
 #include "common.h"
 #include <strings.h>
-int main(void) {
+int main(void)
+{
     CHECK(strcmp("abc", "abc") == 0);
     CHECK(strcmp("abc", "abd") < 0);
     CHECK(strncmp("abcdef", "abcxyz", 3U) == 0);

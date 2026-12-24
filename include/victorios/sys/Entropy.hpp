@@ -229,7 +229,7 @@ private:
 
     /// @brief Store a little-endian 32-bit word into `dst`.
     /// @param dst Destination four-byte pointer.
-    /// @param val Word value to serialize.
+    /// @param val Word value to serialise.
     static constexpr void storeLe32(uint8_t* dst, uint32_t val) noexcept
     {
         dst[0] = static_cast<uint8_t>(val & 0xFFU);
@@ -248,7 +248,7 @@ private:
             vptr[i] = 0U;
     }
 
-    /// @brief 256-bit `ChaCha20` secret key state initialized to non-zero domain constants.
+    /// @brief 256-bit `ChaCha20` secret key state initialised to non-zero domain constants.
     uint32_t key_[8] {
         0x243F6A88U,
         0x85A308D3U,

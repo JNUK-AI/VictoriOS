@@ -70,6 +70,7 @@ TEST(SignalTest, QueuesPopsSignalsTicksItimerAndComputesAltStackFrame)
     EXPECT_TRUE(tbl.enqueueSignal(std1));
     EXPECT_TRUE(tbl.enqueueSignal(std2));
     EXPECT_EQ(tbl.processPendingMask(), signalBit(kSigNumUsr1));
+    EXPECT_EQ(tbl.processPendingMaskAtomic(), tbl.processPendingMask());
 
     // Real-time signals queue individually with their payloads.
     PendingSigInfo q1 { .sig = 40, .code = -1, .pid = 42, .valueOrAddr = 0x1234ULL };

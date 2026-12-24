@@ -181,12 +181,22 @@ TEST(SmpPrimitivesTest, ZeroizeBytesPagesAndFxState)
     for (uint8_t b : buf)
         EXPECT_EQ(b, 0U);
 
-    uint8_t page[4096];
+    alignas(16) uint8_t page[4096];
     page[0] = 0x5AU;
+    page[2048] = 0x33U;
     page[4095] = 0xA5U;
+    victorios::mm::zeroizePage4K(nullptr);
     victorios::mm::zeroizePage4K(page);
     EXPECT_EQ(page[0], 0U);
+    EXPECT_EQ(page[2048], 0U);
     EXPECT_EQ(page[4095], 0U);
+
+    alignas(16) uint8_t unalignedBuf[4100];
+    unalignedBuf[1] = 0x77U;
+    unalignedBuf[4096] = 0x88U;
+    victorios::mm::zeroizePage4K(unalignedBuf + 1);
+    EXPECT_EQ(unalignedBuf[1], 0U);
+    EXPECT_EQ(unalignedBuf[4096], 0U);
 
     uint8_t fx[victorios::mm::kFxsaveSize];
     for (uint8_t& b : fx)
@@ -225,4 +235,33 @@ TEST(SmpPrimitivesTest, LocalApicSendsInitSipiAndFixedIpi)
 
     MockLapicMmio::regs[victorios::hal::kLapicRegIcrLow / 4U] = victorios::hal::kLapicIcrDeliveryPending;
     EXPECT_TRUE(lapic.isIpiPending());
+}
+
+TEST(SmpPrimitivesTest, TlbShootdownStateExposesTargetRange)
+{
+    victorios::smp::TlbShootdownState state;
+    uint64_t va = 0ULL;
+    uint64_t pages = 0ULL;
+    uint64_t cr3 = 0ULL;
+    EXPECT_FALSE(state.targetRange(va, pages, cr3));
+
+    ASSERT_TRUE(state.begin(0U, 0xEU, 0x123000ULL, 0x400000ULL, 16ULL));
+    ASSERT_TRUE(state.targetRange(va, pages, cr3));
+    EXPECT_EQ(va, 0x400000ULL);
+    EXPECT_EQ(pages, 16ULL);
+    EXPECT_EQ(cr3, 0x123000ULL);
+
+    EXPECT_TRUE(state.acknowledge(1U));
+    EXPECT_TRUE(state.acknowledge(2U));
+    EXPECT_TRUE(state.acknowledge(3U));
+    EXPECT_TRUE(state.finish());
+    EXPECT_FALSE(state.targetRange(va, pages, cr3));
+
+    ASSERT_TRUE(state.begin(1U, 0xFU, 0x456000ULL, 0x800000ULL, 4ULL));
+    ASSERT_TRUE(state.targetRange(va, pages, cr3));
+    EXPECT_EQ(va, 0x800000ULL);
+    EXPECT_EQ(pages, 4ULL);
+    EXPECT_EQ(cr3, 0x456000ULL);
+    EXPECT_TRUE(state.abort());
+    EXPECT_FALSE(state.targetRange(va, pages, cr3));
 }

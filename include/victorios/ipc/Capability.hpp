@@ -9,13 +9,13 @@ namespace victorios::ipc {
 /// @brief Empty capability rights bitmask granting zero permissions.
 inline constexpr uint32_t kRightNone = 0U;
 
-/// @brief Capability permission bit authorizing receive or inspect operations.
+/// @brief Capability permission bit authorising receive or inspect operations.
 inline constexpr uint32_t kRightRead = 1U << 0U;
 
-/// @brief Capability permission bit authorizing send or invoke operations.
+/// @brief Capability permission bit authorising send or invoke operations.
 inline constexpr uint32_t kRightWrite = 1U << 1U;
 
-/// @brief Capability permission bit authorizing delegation across CNode tables.
+/// @brief Capability permission bit authorising delegation across CNode tables.
 inline constexpr uint32_t kRightGrant = 1U << 2U;
 
 /// @brief Combined capability rights bitmask enabling read, write, and grant permissions.

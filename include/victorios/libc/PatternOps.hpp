@@ -178,12 +178,12 @@ namespace detail {
         return false;
     }
 
-    /// @brief Match a bracket expression `[...]` starting after `'['`.
-    /// @param pat Pattern pointer right after `'['`.
+    /// @brief Match a bracket expression `[...]` starting after `[`.
+    /// @param pat Pattern pointer right after `[`.
     /// @param c Candidate character.
     /// @param icase True to ignore ASCII case.
     /// @param noEscape True to disable backslash escaping (unused inside brackets).
-    /// @param outEnd Output pointer set past closing `']'`.
+    /// @param outEnd Output pointer set past closing `]`.
     /// @return `1` on match, `0` on mismatch, or `-1` on unclosed bracket.
     inline int matchBracket(
         const char* pat, unsigned char c, bool icase, [[maybe_unused]] bool noEscape,
@@ -249,7 +249,7 @@ namespace detail {
     /// @param pat Pattern string.
     /// @param str Target string.
     /// @param flags `FNM_*` option bitmask.
-    /// @param atSegmentStart True at string start or right after `'/'`.
+    /// @param atSegmentStart True at string start or right after slash `/`.
     /// @return Zero on match, or `1` on mismatch.
     inline int fnMatchImpl(const char* pat, const char* str, int flags, bool atSegmentStart) noexcept
     {

@@ -20,8 +20,23 @@ impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports
 extensions = [".hpp", ".cpp", ".h", ".c", ".S"]
 tcb_files = ["verification/tcb_assumptions.md"]
 tcb_globs = ["userspace/**/verification/tcb_assumptions.md"]
+strict_tcb_paths = true
 tcb_path_regex = '`((?:boot|kernel|include|userspace|libc|ports)/[^`\s]+)`'
 component_model_globs = ["userspace/drivers/*", "userspace/libs/*", "userspace/programs/*"]
+
+[granularity]
+enabled = true
+max_sentences = 1
+max_words = 25
+require_single_shall = true
+max_conjunctions = 2
+forbid_and_or = true
+enforce_ste100_on_requirements = true
+min_children_per_parent = 2
+require_leaf_symbol_binding = true
+forbid_directory_components = true
+max_components_per_leaf = 1
+max_symbols_per_leaf = 10
 
 [traceability.exclude_under]
 userspace = ["verification", "tests"]
@@ -87,6 +102,7 @@ kSyscallFrameBytes = "SyscallFrame"
 [abi.constants.offsetof]
 kPerCpuKernelRspOffset = ["PerCpuData", "kernelRsp"]
 kPerCpuUserRspScratchOffset = ["PerCpuData", "userRspScratch"]
+kPerCpuCpuIdOffset = ["PerCpuData", "cpuId"]
 
 [[abi.constants]]
 label = "IpcWireSizes"
@@ -115,6 +131,24 @@ cpp_file = "include/victorios/ipc/Endpoint.hpp"
 
 [abi.constants.sizeof]
 kIpcMessageBytes = "IpcMessage"
+
+[[abi.constants]]
+label = "VdsoAbiConstants"
+sysml_file = "models/sysml/abi/syscalls.sysml"
+sysml_part = "VdsoAbiConstants"
+cpp_file = "include/victorios/abi/Vdso.hpp"
+constexpr = ["kVdsoVersion", "kVdsoMaxReadRetries"]
+
+[abi.constants.sizeof]
+kVdsoClockDataBytes = "VdsoClockData"
+
+[abi.constants.offsetof]
+kVdsoSeqOffset = ["VdsoClockData", "seq"]
+kVdsoTimerTicksOffset = ["VdsoClockData", "timerTicks"]
+kVdsoTimerHzOffset = ["VdsoClockData", "timerHz"]
+kVdsoWallSecBaseOffset = ["VdsoClockData", "wallSecBase"]
+kVdsoWallNsecBaseOffset = ["VdsoClockData", "wallNsecBase"]
+kVdsoWallTickBaseOffset = ["VdsoClockData", "wallTickBase"]
 
 [proofs]
 smt_dirs = ["verification/smt"]
@@ -214,8 +248,18 @@ flags = [
 [ste100]
 acronym_allowlist = "docs/acronym-allowlist.json"
 project_identifiers = ["VICTORIOS", "BOOTX64"]
-enforce_british_english = false
-enforce_metric_si_units = false
+enforce_british_english = true
+enforce_metric_si_units = true
+british_english_allowlist = [
+    "authorization",
+    "canceled",
+    "catalog",
+    "finalized",
+    "initialize",
+    "serialize",
+    "tokenizer",
+]
+si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md"]
 markdown_dirs = ["docs/adr", "docs/reports", "docs/uml"]
 
@@ -323,10 +367,12 @@ sources = [
     "tests/host/PtyTest.cpp",
     "tests/host/SchedulerTest.cpp",
     "tests/host/SerialConsoleTest.cpp",
+    "tests/host/ServerLockTest.cpp",
     "tests/host/SignalTest.cpp",
     "tests/host/SyscallTest.cpp",
     "tests/host/SysvIpcTest.cpp",
     "tests/host/TarArchiveTest.cpp",
+    "tests/host/VdsoTest.cpp",
     "tests/host/VfsTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]

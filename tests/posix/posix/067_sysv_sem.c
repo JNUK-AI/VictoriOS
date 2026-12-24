@@ -1,6 +1,7 @@
 #include "common.h"
 #include <sys/sem.h>
-int main(void) {
+int main(void)
+{
     int sid = semget(IPC_PRIVATE, 1, IPC_CREAT | 0666);
     CHECK(sid >= 0);
     CHECK(semctl(sid, 0, SETVAL, 1) == 0);

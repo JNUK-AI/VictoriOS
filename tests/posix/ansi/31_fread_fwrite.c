@@ -1,6 +1,7 @@
 #include "common.h"
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* path = "/tmp/ansi_fread.bin";
     int tx[4] = { 10, 20, 30, 40 };
     FILE* f = fopen(path, "wb");

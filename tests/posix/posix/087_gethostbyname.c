@@ -1,7 +1,8 @@
 #include "common.h"
 #include <arpa/inet.h>
 #include <netdb.h>
-int main(void) {
+int main(void)
+{
     struct hostent* he = gethostbyname("localhost");
     CHECK(he != NULL && he->h_addrtype == AF_INET && he->h_addr_list[0] != NULL);
     struct in_addr ina;

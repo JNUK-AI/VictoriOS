@@ -1,7 +1,8 @@
 #include "common.h"
 #include <sys/socket.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     int sv[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
     CHECK(send(sv[0], "pair", 4U, 0) == 4);

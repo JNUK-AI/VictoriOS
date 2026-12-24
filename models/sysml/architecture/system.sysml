@@ -23,6 +23,7 @@ package VictoriosArchitecture {
         attribute kUserMmapLimit : Integer = 105553116266496;
         attribute kUserIpcBufferBase : Integer = 123145302310912;
         attribute kUserIpcBufferLimit : Integer = 123145570746368;
+        attribute kUserVdsoPageAddr : Integer = 123145570742272;
         attribute kUserStackTop : Integer = 140737488347136;
         attribute kUserCanonicalLimit : Integer = 140737488355328;
     }
@@ -36,7 +37,7 @@ package VictoriosArchitecture {
     }
 
     part def Microkernel {
-        doc /* Higher-half x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with -fstack-protector-strong, kFlagRelroSealed, 4 MiB shared regions, and RLIMIT hard ceilings. */
+        doc /* Higher-half -O2 x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with shared read-only vDSO clock page (seqlock-synchronised), lock-free syscall exit signal check, register-only IpcCallFast (59) and IpcReplyRecvFast (60), direct-switch IPC handoff, O(1) ObjectTable endpoint lookup, 128-slot endpoint queues, 128-entry pending destroy PML4 pool, 136-entry PCID pool, true blocking WaitTid, striped g_vmLocks[16], epoch-gated reclaim, adaptive CPU 0 co-scheduling, same-CPU server FPU deferral, CPU-local IPC dispatch, split isProtectedServer and pinToBsp server roles, -fstack-protector-strong, %gs:16 cpuId, batched CR3-filtered TLB shootdowns with PCID NOFLUSH switching, per-endpoint L3 locks, multi-core AP scheduling with onCpu handoff, IF=1 g_execLock, g_consoleLock, ElfRoPageCache, lazy CoW zero-page .bss, IpcReplyRecv (58), lockstep CoW cloning, raw full-page ELF loads, per-CPU FS_BASE/CR3 caches, conditional secure-exec SHA-256, cached ELF64 relocations, zeroised 8 kB SharedIpcBuffer pools, etc/skip_selftests, kFlagRelroSealed, 4 MB shared regions, and RLIMIT hard ceilings. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part layout : UserAddressSpaceLayout;
@@ -44,6 +45,7 @@ package VictoriosArchitecture {
         part locks : KernelLockHierarchy;
         part iommu : IommuController;
         part syscallAbi : SyscallAbiConstants;
+        part vdsoAbi : VdsoAbiConstants;
         part syscalls : SyscallNumbers;
         part plannedSyscalls : PlannedPhase4Syscalls;
         part errnoAbi : SyscallErrorNumbers;
@@ -74,14 +76,14 @@ package VictoriosArchitecture {
     }
 
     part def VfsServer {
-        doc /* Virtual File System server (userspace/vfs/VfsMain.cpp): ext2, tar, pipes, DAC. */
+        doc /* Virtual File System server (userspace/vfs/VfsMain.cpp): up to 4 pinned worker threads guarded by ServerLock UserRwLock, badge-keyed per-worker SharedIpcBuffer pools, ext2 with bounded 256-sector write-back cache, 8-sector read-ahead, 15-sector blk.elf transfers over 8 kB SharedIpcBuffer, tar, FIFOs, and DAC. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part ops : VfsOps;
     }
 
     part def NetServer {
-        doc /* Network stack server (userspace/net/NetMain.cpp): e1000 and loopback sockets. */
+        doc /* Network stack server (userspace/net/NetMain.cpp): e1000, loopback sockets, badge-keyed per-worker SharedIpcBuffer pools, SO_RCVTIMEO forwarding on kErrAgain in NetOp::RecvFrom, and needsHardwareRx bypass for local and AF_UNIX sockets. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         port supervise : SupervisionPort;
@@ -89,7 +91,7 @@ package VictoriosArchitecture {
     }
 
     part def PosixServer {
-        doc /* POSIX personality server (userspace/posix/PosixMain.cpp): processes, FDs, locks, IPC. */
+        doc /* POSIX personality server (userspace/posix/PosixMain.cpp): up to 4 pinned worker threads guarded by ServerLock UserRwLock, per-worker VFS and net SharedIpcBuffer pools, processes, FDs, locks with O(1) lock-free close bypass, SEEK_END-only lseek size probes, IPC, in-process anonymous pipes and AF_UNIX stream socketpairs, socket flag forwarding, sysIpcReplyRecv loops, cached VFS credentials/chroot, and 8 kB client pool buffers. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part ops : PosixOps;
@@ -115,7 +117,7 @@ package VictoriosArchitecture {
     }
 
     part def InTreeLibc {
-        doc /* Freestanding C++23 C library (libc.a, libm.a, libc.so, static-PIE ld-victorios.so) with AT_SECURE loading, sealed PT_GNU_RELRO, pre-constructor canaries, pthread guard pages, and futex stdio locks. */
+        doc /* Optimised (-O2) freestanding C++23 C library (libc.a, libm.a, libc.so, static-PIE ld-victorios.so) with read-only vDSO clock_gettime/gettimeofday reads, AT_SECURE loading, sealed PT_GNU_RELRO, pre-constructor canaries, %fs:0 TLS TID caching, SIGCANCEL-excluded IpcLockGuard, O(1) HeapAllocator direct lookup, fast decimal/hex/octal PrintfScanf, zero-extra-IPC Socket paths, ramdisk execve probe fast-path, SSE2/unaligned StringOps memcpy, wait4 yield fast-path, bounded 2-stack pthread recycling cache, pthread guard pages, and futex stdio locks. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
     }

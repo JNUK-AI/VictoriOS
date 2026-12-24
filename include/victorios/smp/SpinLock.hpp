@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Symmetric Multiprocessing (`SMP`) synchronization and shootdown primitives.
+/// @brief Symmetric Multiprocessing (`SMP`) synchronisation and shootdown primitives.
 namespace victorios::smp {
 
 /// @brief Global kernel lock hierarchy levels preventing deadlock across CPU cores.
@@ -77,9 +77,9 @@ public:
     /// @brief Construct an unlocked ticket spinlock.
     constexpr SpinLock() noexcept = default;
 
-    /// @brief Disable copy construction for synchronization primitives.
+    /// @brief Disable copy construction for synchronisation primitives.
     SpinLock(const SpinLock&) = delete;
-    /// @brief Disable copy assignment for synchronization primitives.
+    /// @brief Disable copy assignment for synchronisation primitives.
     SpinLock& operator=(const SpinLock&) = delete;
 
     /// @brief Acquire the ticket spinlock in strict First-In-First-Out (`FIFO`) arrival order.
@@ -125,7 +125,7 @@ public:
 private:
     /// @brief Monotonic ticket counter assigned to arriving acquirers.
     uint32_t m_nextTicket { 0U };
-    /// @brief Ticket number currently authorized to hold the lock.
+    /// @brief Ticket number currently authorised to hold the lock.
     uint32_t m_servingTicket { 0U };
 };
 
@@ -188,7 +188,7 @@ private:
     uint64_t m_savedIrqFlags { 0ULL };
 };
 
-/// @brief Non-copyable Resource Acquisition Is Initialization (`RAII`) scope guard.
+/// @brief Non-copyable Resource Acquisition Is Initialisation (`RAII`) scope guard.
 /// @tparam Lock Lock type exposing `lock()` and `unlock()`.
 template <typename Lock>
 class ScopedLockGuard {

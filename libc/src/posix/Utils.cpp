@@ -110,7 +110,7 @@ bool hasWildcard(const char* s, bool noEscape) noexcept
 }
 
 /// @brief Expand `pattern` into `vec` starting from base directory `dirPrefix`.
-/// @param dirPrefix Current directory prefix (empty or ending with `'/'`).
+/// @param dirPrefix Current directory prefix (empty or ending with slash `/`).
 /// @param pattern Remaining pattern path.
 /// @param flags `GLOB_*` option bitmask.
 /// @param errfunc Optional error callback.

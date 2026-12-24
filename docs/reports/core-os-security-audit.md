@@ -229,7 +229,7 @@ flowchart TD
 
 - **Affected Files:** [KernelMain.cpp](../../kernel/KernelMain.cpp#L756-L783), [KernelMain.cpp](../../kernel/KernelMain.cpp#L2005-L2026), [KernelMain.cpp](../../kernel/KernelMain.cpp#L2397-L2515), [KernelMain.cpp](../../kernel/KernelMain.cpp#L2931), [KernelMain.cpp](../../kernel/KernelMain.cpp#L3020-L3055), [KernelMain.cpp](../../kernel/KernelMain.cpp#L4076-L4078)
 - **Mechanics:** `enableCpuSecurityFeatures()` leaves `CR4.SMAP` disabled, and no `#PF` exception fixup table exists. Nine syscalls (`WriteDebug`, `Ipc*`, `ExecImage`, `WaitTid`, `ReadConsole`, and `GetEntropy`) dereference user pointers directly. Unmapped or read-only user pointers and Time-of-Check to Time-of-Use (`TOCTOU`) `VmUnmap` races trigger fatal Ring-0 `#PF` panics.
-- **Remediation:** Enable `CR4.SMAP`, implement `stac`/`clac`-guarded `copyFromUser`/`copyToUser` helpers with `#PF` fixup entries, and serialize page-table mutations with an address-space lock.
+- **Remediation:** Enable `CR4.SMAP`, implement `stac`/`clac`-guarded `copyFromUser`/`copyToUser` helpers with `#PF` fixup entries, and serialise page-table mutations with an address-space lock.
 
 ---
 
@@ -357,7 +357,7 @@ flowchart TD
 
 ---
 
-## 6. Prioritized Remediation Roadmap
+## 6. Prioritised Remediation Roadmap
 
 1. **Remediated:** Replace raw physical addresses in `VmMapShared`, shoot down `TLB`s on partial `VmUnmap`, and enforce `W^X` in `VmProtect`.
 2. **Remediated:** Harden `IA32_FMASK`, `SigReturn` `RFLAGS` masks, `Interrupts.S` `swapgs` transitions, `sysretq` canonical checks, `CR4.SMAP`, and `copyFromUser`/`copyToUser`.
@@ -374,7 +374,7 @@ flowchart TD
 
 A follow-up re-audit identified 16 additional items (`3` Critical, `9` High, `4` Medium). The core `OS` now remediates all 16 items across Priorities 0 to 3:
 
-- **Priority 0 (`REAUDIT-CRIT-01..03` — Remediated):** Kernel stamps `senderTid` and `senderTgid` into `IpcMessage` and blocks targeting `isSystemServer` threads. `g_execLock` serializes `ExecImage` hashing before ELF loading. `kFlagSharedMaxWrite` seals `VmProtect` against upgrading read-only shared mappings.
+- **Priority 0 (`REAUDIT-CRIT-01..03` — Remediated):** Kernel stamps `senderTid` and `senderTgid` into `IpcMessage` and blocks targeting `isSystemServer` threads. `g_execLock` serialises `ExecImage` hashing before ELF loading. `kFlagSharedMaxWrite` seals `VmProtect` against upgrading read-only shared mappings.
 - **Priority 1 (`REAUDIT-HIGH-01..05` — Remediated):** Fixed `PosixOp::Open` `Fstat` `DAC` decoding, `PTY` session checks, and `fork` queue/semaphore reference counts with monotonic slot generations. Added non-setuid `suid`/`sgid` reset, `Ext2Fs` `/mnt` `chroot` confinement, `VfsCore` subtree `rename`, and `+x` `stat`/`lstat`/`readlink` checks. Restricted `SocketPair` to `AF_UNIX` non-raw sockets and unified `SIGKILL` resource teardown.
-- **Priority 2 (`REAUDIT-HIGH-06..09` — Remediated):** Enforced `PT_PHDR`/`PT_TLS`/`DT_*` bounds, `symCount == 0` relocation rejection, writable relocation targets, and `AT_SECURE` library loading. Fixed `scanf` `%mc` allocation, `OOM` fail-closed handling, `%Lf` `va_list` reads, and `PrintfScanf` signed overflows. Added `HeapAllocator` over-aligned/direct double-free guards, bounded `RegexParser` depth (`32`), non-aliasing `wordexp` flags, and `IPC` reply clamping. Added `4 KiB` `pthread` stack guard pages, exit-synchronized stack reclamation, overflow-safe `StdioCore` bounds, and locked `Stdio.cpp` streams.
+- **Priority 2 (`REAUDIT-HIGH-06..09` — Remediated):** Enforced `PT_PHDR`/`PT_TLS`/`DT_*` bounds, `symCount == 0` relocation rejection, writable relocation targets, and `AT_SECURE` library loading. Fixed `scanf` `%mc` allocation, `OOM` fail-closed handling, `%Lf` `va_list` reads, and `PrintfScanf` signed overflows. Added `HeapAllocator` over-aligned/direct double-free guards, bounded `RegexParser` depth (`32`), non-aliasing `wordexp` flags, and `IPC` reply clamping. Added `4 KiB` `pthread` stack guard pages, exit-synchronised stack reclamation, overflow-safe `StdioCore` bounds, and locked `Stdio.cpp` streams.
 - **Priority 3 (`REAUDIT-MED-01..04` — Remediated):** Sealed Ring-0 `RLIMIT_AS`/`RLIMIT_MEMLOCK` hard ceilings and synced `posix.elf` updates. Removed `rdtsc` fork tokens and widened `/proc` PID packing to 24 bits with bounded recycling. Aligned `SHM` regions to `4 MiB`, authenticated `FcntlLock` using `VFS` `Fstat` and open mode, and blocked cross-UID `SO_REUSEADDR` reuse. Enabled kernel `-fstack-protector-strong`, static position-independent executable (PIE) servers/`XCU`/`ld-victorios.so`, kernel-sealed `PT_GNU_RELRO`, pre-constructor canary seeding, and Milestone-6 `init.elf` supervision. Added direct `ESBMC` header proofs, hook header-coverage checks, and dynamic `printf`/`scanf`/`fnmatch` fuzzing.

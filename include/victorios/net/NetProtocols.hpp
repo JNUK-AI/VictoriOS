@@ -56,7 +56,7 @@ inline constexpr size_t kTcpMinHeaderLen = 20U;
 /// @brief `TCP` finish flag (`FIN`).
 inline constexpr uint8_t kTcpFlagFin = 0x01U;
 
-/// @brief `TCP` synchronize flag (`SYN`).
+/// @brief `TCP` synchronise flag (`SYN`).
 inline constexpr uint8_t kTcpFlagSyn = 0x02U;
 
 /// @brief `TCP` reset flag (`RST`).
@@ -302,7 +302,7 @@ inline bool parseArp(victorios::types::Span<const uint8_t> data, ArpPacket& outA
 }
 
 /// @brief Encode an IPv4-over-Ethernet `ARP` packet into `outBuf`.
-/// @param pkt `ARP` fields to serialize.
+/// @param pkt `ARP` fields to serialise.
 /// @param outBuf Destination byte buffer with space for at least `kArpPacketLen` bytes.
 /// @return `kArpPacketLen` on success, or zero when `outBuf` is too small.
 inline size_t encodeArp(const ArpPacket& pkt, victorios::types::Span<uint8_t> outBuf) noexcept

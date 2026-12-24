@@ -1,7 +1,8 @@
 #include "common.h"
 #include <signal.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     sigset_t set, pend;
     sigemptyset(&set);
     sigaddset(&set, SIGUSR1);

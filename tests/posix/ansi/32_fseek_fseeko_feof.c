@@ -1,6 +1,7 @@
 #include "common.h"
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* path = "/tmp/ansi_fseek.txt";
     FILE* f = fopen(path, "w");
     CHECK(f != NULL);

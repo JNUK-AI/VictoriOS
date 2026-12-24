@@ -1,6 +1,8 @@
 #include "../ipc/IpcClient.hpp"
+#include "victorios/abi/Vdso.hpp"
 #include "victorios/libc/SignalOps.hpp"
 #include "victorios/libc/TimeAndPath.hpp"
+#include "victorios/mm/Layout.hpp"
 #include "victorios/sys/SignalState.hpp"
 
 #include <errno.h>
@@ -140,13 +142,22 @@ char g_tzUtc[] = "UTC";
 /// @brief Parsed `TZ` rule set for the current environment.
 victorios::libc::TzRule g_tzRule { };
 
-/// @brief True when `g_tzRule` was initialized at least once.
+/// @brief True when `g_tzRule` was initialised at least once.
 bool g_tzInitialized = false;
 
-/// @brief Return monotonic nanoseconds elapsed since boot from kernel timer ticks.
+/// @brief Return monotonic nanoseconds elapsed since boot from `vDSO` or kernel timer ticks.
 /// @return Elapsed monotonic nanoseconds.
 uint64_t nowMonotonicNs() noexcept
 {
+    victorios::abi::VdsoSnapshot snap { };
+    const auto* vdso = reinterpret_cast<const volatile victorios::abi::VdsoClockData*>(
+        victorios::mm::kUserVdsoPageAddr);
+    int64_t sec = 0LL;
+    int64_t nsec = 0LL;
+    if (victorios::abi::readVdsoSnapshot(vdso, snap)
+        && victorios::abi::computeMonotonicTimespec(snap, sec, nsec)) {
+        return static_cast<uint64_t>(sec) * kNsPerSec + static_cast<uint64_t>(nsec);
+    }
     const int64_t ticks = victorios::libc::detail::syscallTransport().syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
     const uint64_t us = ticks > 0LL ? static_cast<uint64_t>(ticks) * kUsPerTick : 0ULL;
@@ -356,7 +367,7 @@ long timezone = 0L;
 /// @brief Non-zero when daylight saving time applies.
 int daylight = 0;
 
-/// @brief Initialize timezone variables from the `TZ` environment variable.
+/// @brief Initialise timezone variables from the `TZ` environment variable.
 void tzset(void)
 {
     const char* tz = getenv("TZ");
@@ -400,8 +411,17 @@ int clock_gettime(clockid_t clk_id, struct timespec* tp)
         return -1;
     }
     if (clk_id == CLOCK_REALTIME || clk_id == CLOCK_REALTIME_COARSE) {
+        victorios::abi::VdsoSnapshot snap { };
+        const auto* vdso = reinterpret_cast<const volatile victorios::abi::VdsoClockData*>(
+            victorios::mm::kUserVdsoPageAddr);
         int64_t wallSec = 0LL;
         int64_t wallNsec = 0LL;
+        if (victorios::abi::readVdsoSnapshot(vdso, snap)
+            && victorios::abi::computeRealtimeTimespec(snap, wallSec, wallNsec)) {
+            tp->tv_sec = static_cast<time_t>(wallSec);
+            tp->tv_nsec = static_cast<long>(wallNsec);
+            return 0;
+        }
         if (victorios::libc::detail::syscallTransport().syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock),
                 0ULL, reinterpret_cast<uint64_t>(&wallSec),
                 reinterpret_cast<uint64_t>(&wallNsec))
@@ -419,6 +439,17 @@ int clock_gettime(clockid_t clk_id, struct timespec* tp)
     }
     if (clk_id == CLOCK_MONOTONIC || clk_id == CLOCK_MONOTONIC_COARSE
         || clk_id == CLOCK_MONOTONIC_RAW || clk_id == CLOCK_BOOTTIME) {
+        victorios::abi::VdsoSnapshot snap { };
+        const auto* vdso = reinterpret_cast<const volatile victorios::abi::VdsoClockData*>(
+            victorios::mm::kUserVdsoPageAddr);
+        int64_t monoSec = 0LL;
+        int64_t monoNsec = 0LL;
+        if (victorios::abi::readVdsoSnapshot(vdso, snap)
+            && victorios::abi::computeMonotonicTimespec(snap, monoSec, monoNsec)) {
+            tp->tv_sec = static_cast<time_t>(monoSec);
+            tp->tv_nsec = static_cast<long>(monoNsec);
+            return 0;
+        }
         const uint64_t ns = nowMonotonicNs();
         tp->tv_sec = static_cast<time_t>(ns / kNsPerSec);
         tp->tv_nsec = static_cast<long>(ns % kNsPerSec);
@@ -1138,7 +1169,7 @@ struct tm* localtime(const time_t* timep)
     return localtime_r(timep, &sLocalTm);
 }
 
-/// @brief Normalize `tm` and convert to Unix epoch seconds.
+/// @brief Normalise `tm` and convert to Unix epoch seconds.
 /// @param tm Calendar time structure.
 /// @return Unix epoch seconds, or `-1`.
 time_t mktime(struct tm* tm)

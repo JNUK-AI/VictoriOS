@@ -3,7 +3,8 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     int srv = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     int cli = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     CHECK(srv >= 0 && cli >= 0);

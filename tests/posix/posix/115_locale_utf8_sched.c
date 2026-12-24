@@ -3,7 +3,8 @@
 #include <locale.h>
 #include <sched.h>
 #include <wchar.h>
-int main(void) {
+int main(void)
+{
     locale_t loc = newlocale(LC_CTYPE_MASK, "en_US.utf8", NULL);
     CHECK(loc != NULL);
     locale_t prev = uselocale(loc);

@@ -2,7 +2,8 @@
 #include <aio.h>
 #include <fcntl.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* p = "/tmp/p_aio.txt";
     int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
     CHECK(fd >= 0);

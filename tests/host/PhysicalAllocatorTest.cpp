@@ -200,3 +200,51 @@ TEST(PhysicalAllocatorTest, TracksFrameRefCountsAndDefersReleaseUntilZero)
     EXPECT_FALSE(alloc.retainFrame(0x0ULL));
     EXPECT_FALSE(alloc.retainFrame(shared));
 }
+
+TEST(PhysicalAllocatorTest, ScansMultiWordBitmapsWithWrapAroundAndTailBytes)
+{
+    // Non-multiple-of-8 frame count above 256 exercises 64-bit word scan, mid-byte hint,
+    // tail-byte scan, and wrap-around from high hint back to freed low frames.
+    constexpr uint64_t kRegionBase = 0x100000ULL;
+    constexpr uint64_t kUsableFrames = 140ULL; // spans 18 bytes (> 2 qwords + tail)
+    const MemoryRegion region { kRegionBase, kUsableFrames * kFrameSize, MemoryKind::Usable, 0U };
+    const BootInfo info {
+        .magic = kBootInfoMagic,
+        .version = kBootInfoVersion,
+        .regionCount = 1U,
+        .kernelPhysicalBase = 0x900000ULL,
+        .kernelSizeBytes = 0x1000ULL,
+        .hhdmOffset = 0xFFFF800000000000ULL,
+        .pml4PhysicalBase = 0x1000ULL,
+        .acpiRsdpPhysical = 0ULL,
+        .totalUsableBytes = kUsableFrames * kFrameSize,
+        .regions = &region,
+    };
+
+    // Total tracked frames = (0x100000 / 4096) + 140 = 256 + 140 = 396 (not divisible by 8).
+    std::array<uint8_t, 64U> bitmap { };
+    PhysicalAllocator alloc;
+    ASSERT_TRUE(alloc.initialize(info, bitmap, 0ULL));
+    ASSERT_EQ(alloc.freeFrames(), kUsableFrames);
+
+    std::array<uint64_t, kUsableFrames> frames { };
+    for (size_t i = 0U; i < kUsableFrames; ++i) {
+        frames[i] = alloc.allocateFrame();
+        ASSERT_NE(frames[i], 0ULL);
+    }
+    EXPECT_EQ(alloc.freeFrames(), 0U);
+    EXPECT_EQ(alloc.allocateFrame(), 0ULL);
+
+    // Free a mid-byte frame and a tail frame, then reallocate in wrap-around order.
+    ASSERT_TRUE(alloc.freeFrame(frames[3]));
+    ASSERT_TRUE(alloc.freeFrame(frames[138]));
+    EXPECT_EQ(alloc.allocateFrame(), frames[3]);
+    EXPECT_EQ(alloc.allocateFrame(), frames[138]);
+    EXPECT_EQ(alloc.allocateFrame(), 0ULL);
+
+    // Force wrap-around: free low frame, allocate high frame to move hint high, then allocate low.
+    ASSERT_TRUE(alloc.freeFrame(frames[139]));
+    EXPECT_EQ(alloc.allocateFrame(), frames[139]);
+    ASSERT_TRUE(alloc.freeFrame(frames[5]));
+    EXPECT_EQ(alloc.allocateFrame(), frames[5]);
+}

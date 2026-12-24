@@ -38,10 +38,17 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
 
     constexpr uint32_t kMaxIpcSectors = static_cast<uint32_t>(kIpcDataMax / kAhciSectorSize);
 
+    bool hasPendingReply = false;
+    IpcMessage pendingRep { };
     for (;;) {
         IpcMessage req { };
-        if (sysIpcReceive(1U, &req) != 0LL)
-            sysExit(2LL);
+        if (hasPendingReply) {
+            if (sysIpcReplyRecvFast(1U, &pendingRep, &req) != 0LL)
+                sysExit(2LL);
+        } else {
+            if (sysIpcReceive(1U, &req) != 0LL)
+                sysExit(2LL);
+        }
 
         IpcMessage rep { };
         rep.label = req.label;
@@ -103,7 +110,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
         }
         }
 
-        if (sysIpcReply(&rep) != 0LL)
-            sysExit(3LL);
+        pendingRep = rep;
+        hasPendingReply = true;
     }
 }

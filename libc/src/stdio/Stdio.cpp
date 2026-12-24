@@ -178,7 +178,7 @@ uint32_t stdioSelfTid() noexcept
     return tidRaw > 0LL ? static_cast<uint32_t>(tidRaw) : 1U;
 }
 
-/// @brief Reentrant `TID`-keyed futex guard serializing `g_streamHead` mutations and traversal.
+/// @brief Reentrant `TID`-keyed futex guard serialising `g_streamHead` mutations and traversal.
 class StreamListLockGuard {
 public:
     /// @brief Acquire the global stream list lock for the calling thread.
@@ -283,7 +283,7 @@ void unregisterStream(victorios::libc::FileStream* s) noexcept
     }
 }
 
-/// @brief Allocate and initialize a `FILE` wrapper around open descriptor `fd`.
+/// @brief Allocate and initialise a `FILE` wrapper around open descriptor `fd`.
 /// @param fd Open descriptor.
 /// @param readable True for read access.
 /// @param writable True for write access.

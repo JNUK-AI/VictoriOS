@@ -9,7 +9,7 @@
 /// @brief Freestanding buffered `stdio` stream state and I/O operations.
 namespace victorios::libc {
 
-/// @brief Default stream buffer byte size (`4` KiB).
+/// @brief Default stream buffer byte size (`4` kB).
 inline constexpr size_t kStdioBufBytes = 4096U;
 
 /// @brief POSIX `O_RDONLY` open flag value.

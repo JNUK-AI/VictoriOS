@@ -159,7 +159,7 @@ constexpr size_t kMaxNamedSemHandles = 16U;
 /// @brief Static pool of named semaphore descriptors.
 sem_t g_namedSems[kMaxNamedSemHandles] { };
 
-/// @brief One-time initializer marking every named slot free (`namedId = -1`).
+/// @brief One-time initialiser marking every named slot free (`namedId = -1`).
 bool g_namedSemInit = []() {
     for (size_t i = 0U; i < kMaxNamedSemHandles; ++i)
         g_namedSems[i].namedId = -1;

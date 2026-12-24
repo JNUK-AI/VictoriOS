@@ -87,19 +87,30 @@ TEST(FileLockTableTest, ReleaseFileAndReleaseProcessDropLocks)
 {
     FileLockTable locks;
     FileLock conflict { };
+    EXPECT_FALSE(locks.hasLocksForProcess(7));
     ASSERT_EQ(locks.setLock(1ULL, 1ULL, 7, kWr, 0LL, 10LL, false, conflict), 0LL);
     ASSERT_EQ(locks.setLock(1ULL, 2ULL, 7, kRd, 0LL, 0LL, false, conflict), 0LL);
     ASSERT_EQ(locks.setLock(2ULL, 2ULL, 8, kWr, 0LL, 10LL, false, conflict), 0LL);
     EXPECT_EQ(locks.activeCount(), 3U);
+    EXPECT_TRUE(locks.hasLocksForProcess(7));
+    EXPECT_TRUE(locks.hasLocksForProcess(8));
+    EXPECT_FALSE(locks.hasLocksForProcess(9));
+    // Splitting a lock keeps activeCount() and hasLocksForProcess() accurate.
+    ASSERT_EQ(locks.unlock(1ULL, 1ULL, 7, 3LL, 2LL), 0LL);
+    EXPECT_EQ(locks.activeCount(), 4U);
     locks.releaseFile(1ULL, 1ULL, 7);
     EXPECT_EQ(locks.activeCount(), 2U);
+    EXPECT_TRUE(locks.hasLocksForProcess(7));
     EXPECT_EQ(locks.setLock(1ULL, 1ULL, 9, kWr, 0LL, 10LL, false, conflict), 0LL);
+    EXPECT_TRUE(locks.hasLocksForProcess(9));
     EXPECT_EQ(locks.setLock(1ULL, 2ULL, 9, kWr, 0LL, 0LL, false, conflict), victorios::abi::kErrAgain);
     locks.releaseProcess(7);
+    EXPECT_FALSE(locks.hasLocksForProcess(7));
     locks.releaseProcess(8);
     EXPECT_EQ(locks.activeCount(), 1U);
     locks.releaseProcess(9);
     EXPECT_EQ(locks.activeCount(), 0U);
+    EXPECT_FALSE(locks.hasLocksForProcess(9));
 }
 
 TEST(FileLockTableTest, RangeOverlapHandlesOpenEndedAndInvalidInput)

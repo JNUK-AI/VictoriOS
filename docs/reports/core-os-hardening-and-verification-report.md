@@ -72,7 +72,7 @@ flowchart TB
 
 ---
 
-## 2. Change Scope and Added Core Artifacts
+## 2. Change Scope and Added Core Artefacts
 
 The commit updates Core `OS` code across `boot/uefi/`, `kernel/`, `include/victorios/`, `userspace/{init,drv,blk,vfs,net,posix,lib}/`, `libc/`, `models/sysml/`, `verification/`, and `tests/`.
 Submodule `tools/vanguard` advances from `8656207` to `10e9fe9`, and [.gitmodules](../../.gitmodules) points to `https://github.com/JNUK-AI/Vanguard.git`.
@@ -99,7 +99,7 @@ Each subsection cites affected files, key constants, audit IDs from [core-os-sec
 
 - **Audit Coverage:** `CRIT-04`, `CRIT-05`, `HIGH-01`, `HIGH-03`, `HIGH-05`, `MED-02`, `MED-03`, `MED-04`.
 - **Requirements:** `VICTORIOS-SEC-MEM-001`, `VICTORIOS-SEC-MEM-002`, `VICTORIOS-ABI-001`, `VICTORIOS-SMP-003`, `VICTORIOS-SMP-006`, `VICTORIOS-TCB-001`, `VICTORIOS-TCB-003`.
-- **Normative References:** Intel Software Developer's Manual (`SDM`) Vol. 3A Sec. 4.6, 4.13, 6.14, 13.5; UEFI 2.10 Sec. 7.2 and 7.4.
+- **Normative References:** Intel Software Developer's Manual (`SDM`) Vol. 3A Clauses 4.6, 4.13, 6.14, 13.5; UEFI 2.10 Clauses 7.2 and 7.4.
 
 Low-level entry hardening eliminates Ring-3 to Ring-0 exception faults and `GS` inversions.
 [Syscall.hpp](../../include/victorios/abi/Syscall.hpp) raises `kFmaskValue` to `0x0000000000047700ULL`, clearing Trap Flag (`TF`), Nested Task (`NT`), I/O Privilege Level (`IOPL`), and Alignment Check (`AC`) on `syscall`.
@@ -133,10 +133,10 @@ Partial `VmUnmap` and `VmProtect` downgrades execute synchronous `broadcastTlbSh
 
 - [Endpoint.hpp](../../include/victorios/ipc/Endpoint.hpp) defines a machine-checked `72`-byte `IpcMessage` (`kIpcMessageBytes`) with kernel-stamped `senderTid` and `senderTgid`.
 - [ObjectTable.hpp](../../include/victorios/ipc/ObjectTable.hpp) and [KernelMain.cpp](../../kernel/KernelMain.cpp) unlink exiting threads from all `Endpoint` queues before stack reuse.
-- `isSystemServer` flags block unprivileged signals against core servers, and `g_execLock` serializes `ExecImage` hashing and sibling reaping.
+- `isSystemServer` flags block unprivileged signals against core servers, and `g_execLock` serialises `ExecImage` hashing and sibling reaping.
 - [TlbShootdown.hpp](../../include/victorios/smp/TlbShootdown.hpp) and [Scheduler.hpp](../../include/victorios/sched/Scheduler.hpp) use atomic acknowledgments, timeout recovery, and hierarchical `IrqSpinLock` discipline.
 - [KernelHeap.hpp](../../include/victorios/mm/KernelHeap.hpp) zeroes freed payloads, and [CMakeLists.txt](../../CMakeLists.txt) builds `kernel.elf` with `-fstack-protector-strong` and `4 KiB` stack guard pages.
-- Ring-0 enforces `RLIMIT_AS` (`kDefaultRlimitAs`) and `RLIMIT_MEMLOCK` hard ceilings synchronized from `posix.elf`.
+- Ring-0 enforces `RLIMIT_AS` (`kDefaultRlimitAs`) and `RLIMIT_MEMLOCK` hard ceilings synchronised from `posix.elf`.
 
 ### 3.3 Ring-3 Core Servers, Credentials, Filesystems, and Hardware Drivers
 
@@ -178,7 +178,7 @@ The same generator seeds kernel `__stack_chk_guard`, `AT_RANDOM`, userland `ASLR
 
 - **Audit Coverage:** `CRIT-11`, `CRIT-12`, `HIGH-12`, `HIGH-13`, `MED-04`, `MED-07`, `REAUDIT-HIGH-06..09`, `REAUDIT-MED-04`.
 - **Requirements:** `VICTORIOS-ELF-001`, `POSIX-2024-C17-001`, `POSIX-2024-C17-002`, `POSIX-2024-STR-001`, `POSIX-2024-SYNC-001`, `POSIX-2024-SH-001`.
-- **Normative References:** System V (`SysV`) `AMD64` `ABI` Sec. 4 and 5; `ISO`/`IEC` 9899:2018 Sec. 7.15-7.28; `IEEE` Std 1003.1-2024.
+- **Normative References:** System V (`SysV`) `AMD64` `ABI` Clauses 4 and 5; `ISO`/`IEC` 9899:2018 Clauses 7.15-7.28; `IEEE` Std 1003.1-2024.
 
 [Elf64.hpp](../../include/victorios/elf/Elf64.hpp), [DynamicSection.hpp](../../include/victorios/elf/DynamicSection.hpp), [TlsOps.hpp](../../include/victorios/elf/TlsOps.hpp), and [UserStack.hpp](../../include/victorios/elf/UserStack.hpp) validate `vaddr + memsz`, page alignment, `PT_PHDR` and `DT_*` bounds, `filesz <= memsz`, and `symCount`.
 [LoaderCore.cpp](../../libc/src/loader/LoaderCore.cpp) and [LoaderAdopt.cpp](../../libc/src/loader/LoaderAdopt.cpp) restrict relocations to writable targets, enforce `AT_SECURE`, and seal `PT_GNU_RELRO` segments via kernel calls.
@@ -191,7 +191,7 @@ Hardened `libc` modules eliminate overflows, races, and weak randomness:
 - [Fs.cpp](../../libc/src/posix/Fs.cpp) generates `mkstemp`, `mkdtemp`, `mkostemp`, and `tmpfile` names using `getentropy()`.
 - [Allocator.hpp](../../include/victorios/libc/Allocator.hpp) and [Malloc.cpp](../../libc/src/stdlib/Malloc.cpp) detect over-aligned and direct double-free corruption.
 - [PatternOps.hpp](../../include/victorios/libc/PatternOps.hpp) bounds `RegexParser` recursion depth at `32`, and [WordexpOps.hpp](../../include/victorios/libc/WordexpOps.hpp) prevents flag aliasing.
-- [Pthread.cpp](../../libc/src/thread/Pthread.cpp) maps `4 KiB` thread stack guard pages and synchronizes stack reclamation on exit.
+- [Pthread.cpp](../../libc/src/thread/Pthread.cpp) maps `4 KiB` thread stack guard pages and synchronises stack reclamation on exit.
 
 ### 3.6 `SysML` v2 Models, Formal Verification, and Vanguard Pipeline
 

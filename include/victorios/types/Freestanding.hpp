@@ -15,7 +15,7 @@ struct IsSame {
     static constexpr bool value = false;
 };
 
-/// @brief Compile-time type identity trait specialization that evaluates to true for identical types.
+/// @brief Compile-time type identity trait specialisation that evaluates to true for identical types.
 /// @tparam T Type to compare against itself.
 template <typename T>
 struct IsSame<T, T> {

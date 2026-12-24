@@ -26,7 +26,7 @@ typedef struct {
     void* sharedMap;
 } sem_t;
 
-/// @brief Initialize unnamed semaphore `sem` with initial `value`.
+/// @brief Initialise unnamed semaphore `sem` with initial `value`.
 /// @param sem Semaphore pointer.
 /// @param pshared Process sharing flag (`0` for thread-shared).
 /// @param value Initial non-negative permit count.

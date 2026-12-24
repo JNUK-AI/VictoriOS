@@ -61,22 +61,6 @@ constexpr size_t kMaxPopenSlots = 16U;
 /// @brief Active `popen` stream table.
 PopenEntry g_popenTable[kMaxPopenSlots] { };
 
-/// @brief Fetch the calling process credentials from `posix.elf` into `creds`.
-/// @param creds Output credential record.
-/// @return True when the credential query succeeded.
-bool fetchCreds(victorios::sys::ProcessCredentials& creds) noexcept
-{
-    victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetCreds, 0ULL, 0ULL, 0ULL, rep);
-    if (rc < 0LL)
-        return false;
-    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-    (void)victorios::libc::memCpy(&creds, shared->data, sizeof(creds));
-    return true;
-}
-
 /// @brief Apply a `setuid`-family transition through `posix.elf`.
 /// @param change Requested transition kind.
 /// @param a First identifier argument.
@@ -263,6 +247,37 @@ extern "C" int execve(const char* pathname, char* const argv[], char* const envp
         return -1;
     }
 
+    auto& transport = victorios::libc::detail::syscallTransport();
+    const uint64_t selfTid = getSelfTid();
+    if (pathname[0] == '/' && st.st_dev <= 1) {
+        const int64_t probeRc = transport.syscall4(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
+            reinterpret_cast<uint64_t>(pathname), UINT64_MAX - 2ULL,
+            static_cast<uint64_t>(st.st_size), 0ULL);
+        if (probeRc == 0LL) {
+            {
+                victorios::libc::detail::IpcLockGuard lock;
+                const size_t pathLen = victorios::libc::detail::ipcClient().copyPath(pathname);
+                victorios::ipc::IpcMessage nRep { };
+                const int64_t nRc = victorios::libc::detail::ipcClient().posixCall(
+                    victorios::ipc::PosixOp::ExecNotify, static_cast<uint64_t>(pathLen), selfTid,
+                    0ULL, nRep);
+                if (nRc < 0LL) {
+                    errno = victorios::libc::toErrno(nRc);
+                    return -1;
+                }
+            }
+            const int64_t fastRc = transport.syscall4(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
+                reinterpret_cast<uint64_t>(pathname), 0ULL, reinterpret_cast<uint64_t>(argv),
+                reinterpret_cast<uint64_t>(envp));
+            if (fastRc != -ENOENT) {
+                errno = victorios::libc::toErrno(fastRc);
+                return -1;
+            }
+        }
+    }
+
     int fd = open(pathname, O_RDONLY);
     if (fd < 0)
         return -1;
@@ -276,8 +291,6 @@ extern "C" int execve(const char* pathname, char* const argv[], char* const envp
         return -1;
     }
 
-    auto& transport = victorios::libc::detail::syscallTransport();
-    const uint64_t selfTid = getSelfTid();
     bool notified = false;
     if (probeGot == 4 && probe[0] == 0x7FU && probe[1] == 'E' && probe[2] == 'L' && probe[3] == 'F'
         && pathname[0] == '/') {
@@ -510,6 +523,7 @@ extern "C" pid_t wait4(pid_t pid, int* status, int options, struct rusage* rusag
     if (rusage != nullptr)
         (void)memset(rusage, 0, sizeof(*rusage));
     auto& transport = victorios::libc::detail::syscallTransport();
+    uint32_t yieldSpins = 0U;
 
     for (;;) {
         int64_t kExit = 0LL;
@@ -563,6 +577,12 @@ extern "C" pid_t wait4(pid_t pid, int* status, int options, struct rusage* rusag
         }
         if ((options & WNOHANG) != 0)
             return 0;
+        if (yieldSpins < 16U) {
+            ++yieldSpins;
+            (void)transport.syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
+            continue;
+        }
         int waiter = 0;
         (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
             reinterpret_cast<uint64_t>(&waiter), 0ULL, 1ULL);
@@ -742,32 +762,44 @@ extern "C" pid_t getppid(void)
 /// @return Real user ID.
 extern "C" uid_t getuid(void)
 {
-    victorios::sys::ProcessCredentials creds { };
-    return fetchCreds(creds) ? static_cast<uid_t>(creds.uid) : 0U;
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    return rc >= 0LL ? static_cast<uid_t>(rep.regs[2] & 0xFFFFFFFFULL) : 0U;
 }
 
 /// @brief Query effective user identifier.
 /// @return Effective user ID.
 extern "C" uid_t geteuid(void)
 {
-    victorios::sys::ProcessCredentials creds { };
-    return fetchCreds(creds) ? static_cast<uid_t>(creds.euid) : 0U;
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    return rc >= 0LL ? static_cast<uid_t>(rep.regs[2] >> 32U) : 0U;
 }
 
 /// @brief Query real group identifier.
 /// @return Real group ID.
 extern "C" gid_t getgid(void)
 {
-    victorios::sys::ProcessCredentials creds { };
-    return fetchCreds(creds) ? static_cast<gid_t>(creds.gid) : 0U;
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    return rc >= 0LL ? static_cast<gid_t>(rep.regs[3] & 0xFFFFFFFFULL) : 0U;
 }
 
 /// @brief Query effective group identifier.
 /// @return Effective group ID.
 extern "C" gid_t getegid(void)
 {
-    victorios::sys::ProcessCredentials creds { };
-    return fetchCreds(creds) ? static_cast<gid_t>(creds.egid) : 0U;
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    return rc >= 0LL ? static_cast<gid_t>(rep.regs[3] >> 32U) : 0U;
 }
 
 /// @brief Set user identifier of the calling process.

@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Freestanding synchronization primitives for `pthread` and `semaphore`.
+/// @brief Freestanding synchronisation primitives for `pthread` and `semaphore`.
 namespace victorios::libc {
 
 /// @brief Default non-recursive mutex type constant.
@@ -18,7 +18,7 @@ inline constexpr int kMutexErrorCheck = 2;
 /// @brief Return code given to one designated thread at a barrier release.
 inline constexpr int kBarrierSerialThread = -1;
 
-/// @brief Positive `EPERM` error constant for unauthorized unlock operations.
+/// @brief Positive `EPERM` error constant for unauthorised unlock operations.
 inline constexpr int kSyncErrPerm = 1;
 
 /// @brief Positive `EAGAIN` error constant for non-blocking contention.
@@ -30,7 +30,7 @@ inline constexpr int kSyncErrBusy = 16;
 /// @brief Positive `EINTR` error constant for waits interrupted by a signal.
 inline constexpr int kSyncErrIntr = 4;
 
-/// @brief Positive `EINVAL` error constant for invalid synchronization arguments.
+/// @brief Positive `EINVAL` error constant for invalid synchronisation arguments.
 inline constexpr int kSyncErrInval = 22;
 
 /// @brief Positive `EDEADLK` error constant for recursive error-check lock attempts.
@@ -59,7 +59,7 @@ constexpr bool isValidSyncClockId(int clockId) noexcept
     return clockId == 0 || clockId == 1;
 }
 
-/// @brief Concept describing a futex wait and wake backend for synchronization primitives.
+/// @brief Concept describing a futex wait and wake backend for synchronisation primitives.
 template <typename TOps>
 concept FutexOps = requires(TOps ops, int* addr, int val, uint64_t ticks) {
     { ops.wait(addr, val, ticks) };
@@ -70,7 +70,7 @@ concept FutexOps = requires(TOps ops, int* addr, int val, uint64_t ticks) {
 struct MutexState {
     /// @brief Atomic lock state (`0` unlocked, `1` locked uncontended, `2` locked contended).
     int state { 0 };
-    /// @brief Mutex behavior mode (`kMutexNormal`, `kMutexRecursive`, `kMutexErrorCheck`).
+    /// @brief Mutex behaviour mode (`kMutexNormal`, `kMutexRecursive`, `kMutexErrorCheck`).
     int type { kMutexNormal };
     /// @brief Thread identifier of the current lock owner, or `0` when unlocked.
     uint64_t owner { 0ULL };
@@ -326,14 +326,14 @@ struct CondState {
     }
 };
 
-/// @brief One-time initialization control block for `pthread_once`.
+/// @brief One-time initialisation control block for `pthread_once`.
 struct OnceState {
-    /// @brief Initialization state (`0` uninitialized, `1` running, `2` complete).
+    /// @brief Initialisation state (`0` uninitialized, `1` running, `2` complete).
     int state { 0 };
 
     /// @brief Execute `initRoutine` once across concurrent callers.
     /// @tparam TFutex Backend satisfying `FutexOps`.
-    /// @param initRoutine Zero-argument initialization callback.
+    /// @param initRoutine Zero-argument initialisation callback.
     /// @param ops Futex wait and wake backend.
     /// @return Zero on success, or `kSyncErrInval` when `initRoutine` is null.
     template <FutexOps TFutex>
@@ -365,7 +365,7 @@ struct RwLockState {
     /// @brief Futex notification counter incremented on unlock.
     int waitWord { 0 };
 
-    /// @brief Initialize the read-write lock to unlocked state.
+    /// @brief Initialise the read-write lock to unlocked state.
     void init() noexcept
     {
         __atomic_store_n(&state, 0, __ATOMIC_RELAXED);
@@ -474,7 +474,7 @@ struct RwLockState {
     }
 };
 
-/// @brief Reusable thread synchronization barrier.
+/// @brief Reusable thread synchronisation barrier.
 struct BarrierState {
     /// @brief Target participant thread count per generation.
     unsigned int count { 0U };
@@ -485,7 +485,7 @@ struct BarrierState {
     /// @brief Internal spinlock word protecting `arrived` and `generation`.
     int lockWord { 0 };
 
-    /// @brief Initialize the barrier for `targetCount` participating threads.
+    /// @brief Initialise the barrier for `targetCount` participating threads.
     /// @param targetCount Non-zero participant count.
     /// @return Zero on success, or `kSyncErrInval` when `targetCount == 0`.
     int init(unsigned int targetCount) noexcept
@@ -533,7 +533,7 @@ struct SemState {
     /// @brief Non-zero number of threads sleeping on `count`.
     int waiters { 0 };
 
-    /// @brief Initialize the semaphore with `initialValue`.
+    /// @brief Initialise the semaphore with `initialValue`.
     /// @param initialValue Non-negative initial permit count.
     /// @return Zero on success, or `kSyncErrInval` when `initialValue < 0`.
     int init(int initialValue) noexcept
@@ -615,7 +615,7 @@ struct SpinState {
     /// @brief Atomic lock flag (`0` unlocked, `1` locked).
     int locked { 0 };
 
-    /// @brief Initialize the spinlock in unlocked state.
+    /// @brief Initialise the spinlock in unlocked state.
     void init() noexcept
     {
         __atomic_store_n(&locked, 0, __ATOMIC_RELAXED);

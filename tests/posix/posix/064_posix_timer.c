@@ -1,7 +1,8 @@
 #include "common.h"
 #include <signal.h>
 #include <time.h>
-int main(void) {
+int main(void)
+{
     timer_t tid = 0;
     struct sigevent sev = { 0 };
     sev.sigev_notify = SIGEV_NONE;

@@ -164,15 +164,15 @@ double ldexp(double x, int exp);
 /// @param exp Binary exponent.
 /// @return Scaled value.
 float ldexpf(float x, int exp);
-/// @brief Split `x` into normalized mantissa and exponent.
+/// @brief Split `x` into normalised mantissa and exponent.
 /// @param x Input value.
 /// @param exp Output exponent pointer.
-/// @return Normalized mantissa in `[0.5, 1)`.
+/// @return Normalised mantissa in `[0.5, 1)`.
 double frexp(double x, int* exp);
-/// @brief Split float `x` into normalized mantissa and exponent.
+/// @brief Split float `x` into normalised mantissa and exponent.
 /// @param x Input value.
 /// @param exp Output exponent pointer.
-/// @return Normalized mantissa in `[0.5, 1)`.
+/// @return Normalised mantissa in `[0.5, 1)`.
 float frexpf(float x, int* exp);
 /// @brief Compute square root of `x`.
 /// @param x Non-negative input value.

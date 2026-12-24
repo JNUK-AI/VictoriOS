@@ -13,7 +13,7 @@
 
 This report records the first performance baseline for the **VictoriOS** Core `OS`.
 All `23` microbenchmarks passed on both single-core (`-smp 1`) and four-core (`-smp 4`) `QEMU` runs.
-The current baseline prioritizes formal verifiability and clarity over speed, with zero Core `OS` tuning applied.
+The current baseline prioritises formal verifiability and clarity over speed, with zero Core `OS` tuning applied.
 
 ### Headline Metrics
 
@@ -59,7 +59,7 @@ The runner executes `-smp 1` and `-smp 4` sequentially to prevent contention on 
 
 Each benchmark records two independent measurements over serial output:
 
-- **Guest Read Time-Stamp Counter (`RDTSC`) cycles:** Serialized `lfence; rdtsc` brackets measure `cycles_per_op` inside Ring 3.
+- **Guest Read Time-Stamp Counter (`RDTSC`) cycles:** Serialised `lfence; rdtsc` brackets measure `cycles_per_op` inside Ring 3.
 - **Host monotonic wall clock:** `bench_core_os.py` records `wall_ms`, `wall_us_per_op`, and `mib_per_s` between `[BENCH] START` and `[BENCH] RESULT`.
 
 The core timing and syscall helpers from [core_os_bench.c](../../tests/bench/core_os_bench.c#L51-L89) prevent compiler reordering and libc overhead:
@@ -115,7 +115,7 @@ python3 tools/bench_core_os.py --smp 4 --compare build/benchmarks/baseline_smp4.
 
 *Note: `MiB/s` uses `bytes_per_op * iters` divided by host wall time. For read-plus-write benchmarks, `bytes_per_op` counts one transfer side.*
 
-| Benchmark | Subsystem | Iters | SMP-1 cyc/op | SMP-1 us/op | SMP-4 cyc/op | SMP-4 us/op | SMP-4 / SMP-1 | SMP-1 / SMP-4 MiB/s |
+| Benchmark | Subsystem | Iters | SMP-1 cyc/op | SMP-1 us/op | SMP-4 cyc/op | SMP-4 us/op | SMP-4 / SMP-1 | SMP-1 / SMP-4 MB/s |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `syscall_gettid` | Syscall | 20,000 | 2,454 | 0.70 | 2,825 | 0.80 | `1.15x` | — |
 | `syscall_getticks` | Syscall | 20,000 | 2,563 | 0.70 | 2,633 | 0.72 | `1.03x` | — |
@@ -143,7 +143,7 @@ python3 tools/bench_core_os.py --smp 4 --compare build/benchmarks/baseline_smp4.
 
 ### Core Binary Footprint
 
-| Binary | Size (bytes) | Size (`KiB`) | Build Optimization |
+| Binary | Size (bytes) | Size (`KiB`) | Build Optimisation |
 | :--- | ---: | ---: | :--- |
 | `kernel.elf` | 2,708,136 | 2,644.7 | None (`-O0`) |
 | `vfs.elf` | 2,673,064 | 2,610.4 | None (`-O0`) |
@@ -301,13 +301,13 @@ inline void broadcastTlbShootdown(uint64_t virtualAddress) noexcept
 Both `VmUnmap` and `VmProtect` ([KernelMain.cpp](../../kernel/KernelMain.cpp#L3789-L3822)) call `broadcastTlbShootdown()` once per page.
 Three costs compound on `-smp 4`:
 
-- **No range batching:** Unmapping `64 KiB` (`16` pages) emits `16` serialized `IPI` rounds instead of one.
+- **No range batching:** Unmapping `64 KiB` (`16` pages) emits `16` serialised `IPI` rounds instead of one.
 - **No `CR3` filtering:** Every shootdown interrupts all online cores, including idle cores or unrelated processes.
-- **Global serialization:** `g_tlbShootdownLock` serializes concurrent shootdowns system-wide.
+- **Global serialisation:** `g_tlbShootdownLock` serialises concurrent shootdowns system-wide.
 
 ### Finding 3 (High): Unoptimized `-O0` Core Builds and Byte-Wise `libc` Loops
 
-In [CMakeLists.txt](../../CMakeLists.txt#L160-L173), `KERNEL_COMMON_FLAGS` omits optimization flags (`-O2`):
+In [CMakeLists.txt](../../CMakeLists.txt#L160-L173), `KERNEL_COMMON_FLAGS` omits optimisation flags (`-O2`):
 
 ```cmake
 set(KERNEL_COMMON_FLAGS
@@ -388,9 +388,9 @@ Modulo division and bit-by-bit testing under `-O0` inflate `fork_wait_cow` (`10.
 
 ---
 
-## 6. Prioritized Optimization Roadmap
+## 6. Prioritised Optimisation Roadmap
 
-Every optimization keeps `SysML` v2 traceability, formal verification proofs, and all 12 quality gates green.
+Every optimisation keeps `SysML` v2 traceability, formal verification proofs, and all 12 quality gates green.
 Measure each change independently using `tools/bench_core_os.py --compare`.
 
 | Priority | Change | Primary Files | Expected Impact | Verification Scope |
@@ -408,5 +408,6 @@ Measure each change independently using `tools/bench_core_os.py --compare`.
 - Project Overview: [README.md](../../README.md)
 - System Architecture: [ARCHITECTURE.md](../../ARCHITECTURE.md)
 - Core OS Security Audit: [core-os-security-audit.md](core-os-security-audit.md)
+- Core OS Performance Optimisation: [Core OS Performance Optimisation](core-os-performance-optimization.md)
 - Benchmark Binary: [core_os_bench.c](../../tests/bench/core_os_bench.c)
 - Benchmark Runner: [bench_core_os.py](../../tools/bench_core_os.py)

@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     CHECK(strspn("12345abc", "0123456789") == 5U);
     CHECK(strcspn("abc123", "0123456789") == 3U);
     const char* p = strpbrk("hello:world", ":;");

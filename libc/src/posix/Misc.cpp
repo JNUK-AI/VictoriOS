@@ -25,16 +25,16 @@ struct utmpx g_utmpxDb[kMaxUtmpx] { };
 /// @brief Current utmpx cursor.
 size_t g_utmpxCursor = 0U;
 
-/// @brief Maximum open message catalog slots.
+/// @brief Maximum open message catalogue slots.
 constexpr size_t kMaxCatalogs = 8U;
 
-/// @brief Maximum parsed entries per message catalog.
+/// @brief Maximum parsed entries per message catalogue.
 constexpr size_t kMaxCatalogEntries = 32U;
 
-/// @brief Maximum byte length of a message catalog string.
+/// @brief Maximum byte length of a message catalogue string.
 constexpr size_t kMaxCatalogText = 128U;
 
-/// @brief One parsed message entry from a catalog file.
+/// @brief One parsed message entry from a catalogue file.
 struct CatalogEntry {
     /// @brief Message set identifier.
     int setId { 0 };
@@ -44,7 +44,7 @@ struct CatalogEntry {
     char text[kMaxCatalogText] { };
 };
 
-/// @brief Slot holding parsed entries for one open message catalog.
+/// @brief Slot holding parsed entries for one open message catalogue.
 struct CatalogSlot {
     /// @brief True when this slot is in use.
     bool used { false };
@@ -54,7 +54,7 @@ struct CatalogSlot {
     CatalogEntry entries[kMaxCatalogEntries] { };
 };
 
-/// @brief Process-local open message catalog table.
+/// @brief Process-local open message catalogue table.
 CatalogSlot g_catalogs[kMaxCatalogs] { };
 
 /// @brief Last `dlerror` message storage, empty when no error is pending.
@@ -195,10 +195,10 @@ int fmtmsg(long classification, const char* label, int severity, const char* tex
     return MM_OK;
 }
 
-/// @brief Open a message catalog file or return a built-in empty handle.
-/// @param name Catalog name or file path.
+/// @brief Open a message catalogue file or return a built-in empty handle.
+/// @param name Catalogue name or file path.
 /// @param oflag Flags (ignored).
-/// @return Catalog descriptor, or `-1`.
+/// @return Catalogue descriptor, or `-1`.
 nl_catd nl_catopen(const char* name, int oflag)
 {
     (void)oflag;
@@ -252,11 +252,11 @@ nl_catd nl_catopen(const char* name, int oflag)
 }
 
 /// @brief Retrieve a message string; falls back to the default string.
-/// @param catalog Catalog descriptor.
+/// @param catalog Catalogue descriptor.
 /// @param set Message set.
 /// @param msg Message number.
 /// @param s Default string.
-/// @return Matching catalog text, or default string `s`.
+/// @return Matching catalogue text, or default string `s`.
 const char* nl_catgets(nl_catd catalog, int set, int msg, const char* s)
 {
     if (catalog >= 2 && static_cast<size_t>(catalog - 2) < kMaxCatalogs) {
@@ -271,8 +271,8 @@ const char* nl_catgets(nl_catd catalog, int set, int msg, const char* s)
     return s != nullptr ? s : "";
 }
 
-/// @brief Close a message catalog.
-/// @param catalog Catalog descriptor.
+/// @brief Close a message catalogue.
+/// @param catalog Catalogue descriptor.
 /// @return Zero on success.
 int nl_catclose(nl_catd catalog)
 {
@@ -284,17 +284,17 @@ int nl_catclose(nl_catd catalog)
     return 0;
 }
 
-/// @brief Open a message catalog in the `C` locale (built-in handle).
-/// @param name Catalog name.
+/// @brief Open a message catalogue in the `C` locale (built-in handle).
+/// @param name Catalogue name.
 /// @param oflag Flags (ignored).
-/// @return Catalog descriptor, or `-1`.
+/// @return Catalogue descriptor, or `-1`.
 nl_catd catopen(const char* name, int oflag)
 {
     return nl_catopen(name, oflag);
 }
 
-/// @brief Retrieve a message string from the `C` locale catalog.
-/// @param catalog Catalog descriptor.
+/// @brief Retrieve a message string from the `C` locale catalogue.
+/// @param catalog Catalogue descriptor.
 /// @param set_id Message set identifier.
 /// @param msg_id Message identifier.
 /// @param s Default string.
@@ -304,8 +304,8 @@ char* catgets(nl_catd catalog, int set_id, int msg_id, const char* s)
     return const_cast<char*>(nl_catgets(catalog, set_id, msg_id, s));
 }
 
-/// @brief Close a `C`-locale message catalog.
-/// @param catalog Catalog descriptor.
+/// @brief Close a `C`-locale message catalogue.
+/// @param catalog Catalogue descriptor.
 /// @return Zero on success.
 int catclose(nl_catd catalog)
 {

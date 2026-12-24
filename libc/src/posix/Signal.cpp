@@ -429,8 +429,20 @@ extern "C" int sigaction(int signum, const struct sigaction* act, struct sigacti
         act != nullptr ? reinterpret_cast<uint64_t>(&newAct) : 0ULL,
         oldact != nullptr ? reinterpret_cast<uint64_t>(&oldAct) : 0ULL);
     if (rc < 0LL) {
+        if (act != nullptr)
+            g_sigSlots[signum] = prevSlot;
         errno = victorios::libc::toErrno(rc);
         return -1;
+    }
+    if (act != nullptr) {
+        uint32_t customCount = 0U;
+        for (int s = 1; s <= 64; ++s) {
+            if (s == 9 || s == 19 || s == 32 || s == 33)
+                continue;
+            if (g_sigSlots[s].fn > 1ULL)
+                ++customCount;
+        }
+        victorios::libc::detail::setCustomSignalHandlerCount(customCount);
     }
     if (signum == SIGCHLD && act != nullptr) {
         __victorios_sigchld_ignored = (act->sa_handler == SIG_IGN) ? 1 : 0;

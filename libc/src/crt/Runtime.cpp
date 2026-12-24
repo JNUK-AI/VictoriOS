@@ -27,7 +27,7 @@ char** environ = nullptr;
 /// @brief Shared object handle symbol referenced by compiler-generated `__cxa_atexit` calls.
 __attribute__((weak)) void* __dso_handle = nullptr;
 
-/// @brief Global stack-protector canary initialized from `AT_RANDOM` at startup.
+/// @brief Global stack-protector canary initialised from `AT_RANDOM` at startup.
 uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
 
 /// @brief Stop the process when stack-protector canary verification fails.
@@ -111,7 +111,7 @@ void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t lo
     (void)victorios::elf::TlsOps::computeStaticLayout(mods, g_staticTlsLayout);
 }
 
-/// @brief Allocate and initialize a `ThreadControlBlock` with static `TLS` storage.
+/// @brief Allocate and initialise a `ThreadControlBlock` with static `TLS` storage.
 ThreadControlBlock* allocateTlsTcbBlock(const victorios::elf::TlsSegmentInfo* mods, const uint64_t* offsets,
     const uint64_t* loadBiases, size_t count, uint64_t totalSize, uint64_t maxAlign) noexcept
 {

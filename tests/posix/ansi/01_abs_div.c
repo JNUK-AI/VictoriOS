@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     CHECK(abs(-42) == 42 && abs(42) == 42);
     CHECK(labs(-100000L) == 100000L);
     CHECK(llabs(-9000000000LL) == 9000000000LL);

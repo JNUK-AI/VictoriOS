@@ -52,7 +52,7 @@ extern "C" int64_t namedSemPost(int namedId);
 /// @return Zero on success, or negative errno.
 extern "C" int64_t namedSemGetValue(int namedId, int& out);
 
-/// @brief Default user thread stack byte size (`256 KiB`).
+/// @brief Default user thread stack byte size (`256 kB`).
 constexpr size_t kDefaultThreadStackSize = 0x40000U;
 
 /// @brief Initial capacity of the deferred detached-thread cleanup queue.
@@ -113,6 +113,18 @@ victorios::libc::MutexState* g_robustMutexes[kRobustMutexCapacity] { };
 
 /// @brief Count of registered robust mutexes.
 size_t g_robustMutexCount { 0U };
+
+/// @brief Maximum cached default-sized thread stacks retained for reuse.
+constexpr size_t kMaxCachedThreadStacks = 2U;
+
+/// @brief Total mapped byte size of one default-sized thread stack plus guard page.
+constexpr size_t kDefaultThreadStackAllocSize = kDefaultThreadStackSize + 4096U;
+
+/// @brief Cached default-sized thread stack allocations with `PROT_NONE` guard pages intact.
+void* g_cachedThreadStacks[kMaxCachedThreadStacks] { };
+
+/// @brief Count of cached thread stack pointers currently stored in `g_cachedThreadStacks`.
+size_t g_cachedThreadStackCount { 0U };
 
 /// @brief Register a robust mutex for owner-death tracking.
 /// @param m Mutex state to register.
@@ -258,8 +270,19 @@ void reclaimDetachedThreads() noexcept
         void* mapBase = tcb->stackAllocBase != nullptr ? tcb->stackAllocBase : tcb->stackBase;
         const size_t mapSize = tcb->stackAllocSize != 0U ? tcb->stackAllocSize : tcb->stackSize;
         if (tcb->stackOwned != 0 && mapBase != nullptr && mapSize > 0U) {
-            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                reinterpret_cast<uint64_t>(mapBase), static_cast<uint64_t>(mapSize), 0ULL);
+            bool cached = false;
+            if (mapSize == kDefaultThreadStackAllocSize && tcb->stackSize == kDefaultThreadStackSize) {
+                g_threadMetaLock.lock();
+                if (g_cachedThreadStackCount < kMaxCachedThreadStacks) {
+                    g_cachedThreadStacks[g_cachedThreadStackCount++] = mapBase;
+                    cached = true;
+                }
+                g_threadMetaLock.unlock();
+            }
+            if (!cached) {
+                (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
+                    reinterpret_cast<uint64_t>(mapBase), static_cast<uint64_t>(mapSize), 0ULL);
+            }
         }
         victorios::libc::detail::freeThreadTcb(tcb);
     }
@@ -408,6 +431,15 @@ void runAtForkChild() noexcept
     g_reclaimCapacity = 0U;
 
     auto& transport = syscallTransport();
+    for (size_t i = 0U; i < g_cachedThreadStackCount; ++i) {
+        if (g_cachedThreadStacks[i] != nullptr) {
+            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
+                reinterpret_cast<uint64_t>(g_cachedThreadStacks[i]),
+                static_cast<uint64_t>(kDefaultThreadStackAllocSize), 0ULL);
+            g_cachedThreadStacks[i] = nullptr;
+        }
+    }
+    g_cachedThreadStackCount = 0U;
     const int64_t tid = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
     const uint64_t newTid = tid > 0LL ? static_cast<uint64_t>(tid) : 1ULL;
     mainTcb().tid = newTid;
@@ -460,6 +492,7 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start_
     if (thread == nullptr || start_routine == nullptr)
         return EINVAL;
 
+    victorios::libc::detail::markMultiThreaded();
     ensureCancelSignalInstalled();
     reclaimDetachedThreads();
 
@@ -519,26 +552,63 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start_
     auto& transport = victorios::libc::detail::syscallTransport();
     if (stackBase == nullptr) {
         const size_t totalAlloc = stackSize + guardSize;
-        const int64_t mapped = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap),
-            0ULL, static_cast<uint64_t>(totalAlloc), 3ULL);
-        if (mapped < 0LL) {
-            victorios::libc::detail::freeThreadTcb(tcb);
-            return EAGAIN;
+        void* cachedBase = nullptr;
+        if (stackSize == kDefaultThreadStackSize && guardSize == 4096U) {
+            g_threadMetaLock.lock();
+            if (g_cachedThreadStackCount > 0U) {
+                cachedBase = g_cachedThreadStacks[--g_cachedThreadStackCount];
+                g_cachedThreadStacks[g_cachedThreadStackCount] = nullptr;
+            }
+            g_threadMetaLock.unlock();
         }
-        if (guardSize > 0U) {
-            const int64_t protRc = transport.syscall3(
-                static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
-                static_cast<uint64_t>(mapped), static_cast<uint64_t>(guardSize), 0ULL);
-            if (protRc < 0LL) {
-                (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                    static_cast<uint64_t>(mapped), static_cast<uint64_t>(totalAlloc), 0ULL);
+        if (cachedBase != nullptr) {
+            stackAllocBase = cachedBase;
+            stackAllocSize = totalAlloc;
+            stackBase = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(cachedBase) + guardSize);
+        } else {
+            int64_t mapped = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap),
+                0ULL, static_cast<uint64_t>(totalAlloc), 3ULL);
+            if (mapped < 0LL) {
+                // Reclaim cached stacks before failing under RLIMIT_AS pressure.
+                void* toUnmap[kMaxCachedThreadStacks] { };
+                size_t unmapCount = 0U;
+                g_threadMetaLock.lock();
+                while (g_cachedThreadStackCount > 0U) {
+                    toUnmap[unmapCount++] = g_cachedThreadStacks[--g_cachedThreadStackCount];
+                    g_cachedThreadStacks[g_cachedThreadStackCount] = nullptr;
+                }
+                g_threadMetaLock.unlock();
+                for (size_t i = 0U; i < unmapCount; ++i) {
+                    if (toUnmap[i] != nullptr) {
+                        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
+                            reinterpret_cast<uint64_t>(toUnmap[i]),
+                            static_cast<uint64_t>(kDefaultThreadStackAllocSize), 0ULL);
+                    }
+                }
+                if (unmapCount > 0U) {
+                    mapped = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap),
+                        0ULL, static_cast<uint64_t>(totalAlloc), 3ULL);
+                }
+            }
+            if (mapped < 0LL) {
                 victorios::libc::detail::freeThreadTcb(tcb);
                 return EAGAIN;
             }
+            if (guardSize > 0U) {
+                const int64_t protRc = transport.syscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
+                    static_cast<uint64_t>(mapped), static_cast<uint64_t>(guardSize), 0ULL);
+                if (protRc < 0LL) {
+                    (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
+                        static_cast<uint64_t>(mapped), static_cast<uint64_t>(totalAlloc), 0ULL);
+                    victorios::libc::detail::freeThreadTcb(tcb);
+                    return EAGAIN;
+                }
+            }
+            stackAllocBase = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped));
+            stackAllocSize = totalAlloc;
+            stackBase = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped) + guardSize);
         }
-        stackAllocBase = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped));
-        stackAllocSize = totalAlloc;
-        stackBase = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped) + guardSize);
     }
 
     tcb->self = tcb;
@@ -715,7 +785,7 @@ int pthread_equal(pthread_t t1, pthread_t t2)
     return t1 == t2 ? 1 : 0;
 }
 
-/// @brief Initialize thread attributes `attr` with defaults.
+/// @brief Initialise thread attributes `attr` with defaults.
 /// @param attr Attribute object pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_attr_init(pthread_attr_t* attr)
@@ -914,7 +984,7 @@ int pthread_attr_getstack(const pthread_attr_t* attr, void** stackaddr, size_t* 
     return 0;
 }
 
-/// @brief Initialize mutex `mutex` with optional attributes `attr`.
+/// @brief Initialise mutex `mutex` with optional attributes `attr`.
 /// @param mutex Mutex object pointer.
 /// @param attr Optional mutex attributes, or `NULL`.
 /// @return Zero on success, or positive error number.
@@ -999,7 +1069,7 @@ int pthread_mutex_unlock(pthread_mutex_t* mutex)
     return asMutex(mutex).unlock(currentTid(), g_futexOps);
 }
 
-/// @brief Initialize mutex attributes `attr`.
+/// @brief Initialise mutex attributes `attr`.
 /// @param attr Mutex attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_mutexattr_init(pthread_mutexattr_t* attr)
@@ -1129,7 +1199,7 @@ int pthread_mutexattr_getpshared(const pthread_mutexattr_t* attr, int* pshared)
     return 0;
 }
 
-/// @brief Initialize condition variable `cond` with optional `attr`.
+/// @brief Initialise condition variable `cond` with optional `attr`.
 /// @param cond Condition variable pointer.
 /// @param attr Optional condition attributes, or `NULL`.
 /// @return Zero on success, or `EINVAL`.
@@ -1344,7 +1414,7 @@ int pthread_barrierattr_setpshared(pthread_barrierattr_t* attr, int pshared)
     return 0;
 }
 
-/// @brief Initialize condition variable attributes `attr`.
+/// @brief Initialise condition variable attributes `attr`.
 /// @param attr Attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_condattr_init(pthread_condattr_t* attr)
@@ -1400,7 +1470,7 @@ int pthread_condattr_setpshared(pthread_condattr_t* attr, int pshared)
     return 0;
 }
 
-/// @brief Initialize read-write lock `rwlock`.
+/// @brief Initialise read-write lock `rwlock`.
 /// @param rwlock Read-write lock pointer.
 /// @param attr Optional attributes, or `NULL`.
 /// @return Zero on success, or `EINVAL`.
@@ -1526,7 +1596,7 @@ int pthread_rwlock_unlock(pthread_rwlock_t* rwlock)
     return asRwLock(rwlock).unlock(currentTid(), g_futexOps);
 }
 
-/// @brief Initialize read-write lock attributes `attr`.
+/// @brief Initialise read-write lock attributes `attr`.
 /// @param attr Attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_rwlockattr_init(pthread_rwlockattr_t* attr)
@@ -1546,7 +1616,7 @@ int pthread_rwlockattr_destroy(pthread_rwlockattr_t* attr)
     return attr != nullptr ? 0 : EINVAL;
 }
 
-/// @brief Initialize barrier `barrier` for `count` threads.
+/// @brief Initialise barrier `barrier` for `count` threads.
 /// @param barrier Barrier pointer.
 /// @param attr Optional attributes, or `NULL`.
 /// @param count Non-zero participant count.
@@ -1581,7 +1651,7 @@ int pthread_barrier_wait(pthread_barrier_t* barrier)
     return asBarrier(barrier).wait(g_futexOps);
 }
 
-/// @brief Initialize barrier attributes `attr`.
+/// @brief Initialise barrier attributes `attr`.
 /// @param attr Attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_barrierattr_init(pthread_barrierattr_t* attr)
@@ -1600,7 +1670,7 @@ int pthread_barrierattr_destroy(pthread_barrierattr_t* attr)
     return attr != nullptr ? 0 : EINVAL;
 }
 
-/// @brief Initialize spinlock `lock`.
+/// @brief Initialise spinlock `lock`.
 /// @param lock Spinlock pointer.
 /// @param pshared Sharing scope constant.
 /// @return Zero on success, or `EINVAL`.
@@ -1655,12 +1725,12 @@ int pthread_spin_unlock(pthread_spinlock_t* lock)
 
 /// @brief Execute `init_routine` once using `once_control`.
 /// @param once_control Control variable pointer.
-/// @param init_routine One-time initialization callback.
+/// @param init_routine One-time initialisation callback.
 /// @return Zero on success, or `EINVAL`.
 namespace {
 
     /// @brief Reset a once-control stuck in the running state after cancellation.
-    /// @param arg Pointer to the `OnceState` being initialized.
+    /// @param arg Pointer to the `OnceState` being initialised.
     void onceCancelCleanup(void* arg) noexcept
     {
         auto* once = static_cast<victorios::libc::OnceState*>(arg);
@@ -1675,7 +1745,7 @@ namespace {
 
 /// @brief Execute `init_routine` exactly once for `once_control`.
 /// @param once_control Once control object pointer.
-/// @param init_routine Initialization routine pointer.
+/// @param init_routine Initialisation routine pointer.
 /// @return Zero on success, or an error number.
 int pthread_once(pthread_once_t* once_control, void (*init_routine)(void))
 {
@@ -1902,7 +1972,7 @@ void pthread_testcancel(void)
         pthread_exit(PTHREAD_CANCELED);
 }
 
-/// @brief Initialize unnamed semaphore `sem` with initial `value`.
+/// @brief Initialise unnamed semaphore `sem` with initial `value`.
 /// @param sem Semaphore pointer.
 /// @param pshared Process sharing flag (`0` for thread-shared).
 /// @param value Initial non-negative permit count.

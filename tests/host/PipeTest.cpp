@@ -71,12 +71,18 @@ TEST(PipeTest, HandlesRefcountsEofOnWriterCloseAndEpipeOnReaderClose)
     EXPECT_TRUE(pipe.isActive());
 
     uint8_t out[8] { };
+    EXPECT_EQ(pipe.peek(victorios::types::Span<uint8_t>(out, 2U)), 2LL);
+    EXPECT_EQ(out[0], 'o');
+    EXPECT_EQ(out[1], 'k');
+    EXPECT_EQ(pipe.available(), 3U);
     EXPECT_EQ(pipe.read(out), 3LL);
+    EXPECT_EQ(pipe.peek(out), 0LL);
     EXPECT_EQ(pipe.read(out), 0LL); // EOF after last writer closed and buffer drained.
 
     pipe.closeReader();
     pipe.closeReader();
     EXPECT_FALSE(pipe.isActive());
+    EXPECT_EQ(pipe.peek(out), kErrBadCap);
 
     // Open fresh pipe and verify write fails with -EPIPE after last reader closes.
     pipe.openPair();

@@ -34,11 +34,11 @@ constexpr uint32_t bswap32(uint32_t v) noexcept
         | ((v & 0x0000FF00U) << 8U) | ((v & 0x000000FFU) << 24U);
 }
 
-/// @brief Serialize a `POSIX` `sockaddr` into `victorios::net::NetEndpointAddr`.
+/// @brief Serialise a `POSIX` `sockaddr` into `victorios::net::NetEndpointAddr`.
 /// @param addr Input `sockaddr` pointer.
 /// @param len Byte size of `addr`.
 /// @param out Destination wire endpoint address.
-/// @return True when serialization succeeded, or false on invalid length.
+/// @return True when serialisation succeeded, or false on invalid length.
 bool sockaddrToWire(
     const struct sockaddr* addr, socklen_t len, victorios::net::NetEndpointAddr& out) noexcept
 {
@@ -314,25 +314,28 @@ ssize_t sendto(int sockfd, const void* buf, size_t len, int flags,
         errno = EINVAL;
         return -1L;
     }
-    const bool nonBlock = ((flags & MSG_DONTWAIT) != 0) || isFdNonBlock(sockfd);
     const auto* src = static_cast<const uint8_t*>(buf);
     auto& transport = victorios::libc::detail::syscallTransport();
+    const bool callerNonBlock = (flags & MSG_DONTWAIT) != 0;
+    uint32_t yieldSpins = 0U;
     size_t total = 0U;
     for (;;) {
         const size_t rem = len - total;
         const size_t chunk = rem < victorios::ipc::kIpcDataMax ? rem : victorios::ipc::kIpcDataMax;
         int64_t rc = 0LL;
+        bool fdNonBlock = callerNonBlock;
         {
             victorios::libc::detail::IpcLockGuard lock;
             auto* shared = transport.sharedBuffer();
             if (hasAddr)
                 memcpy(shared->path, &dstWire, sizeof(dstWire));
-            for (size_t i = 0U; i < chunk; ++i)
-                shared->data[i] = src[total + i];
+            if (chunk > 0U)
+                __builtin_memcpy(shared->data, src + total, chunk);
             victorios::ipc::IpcMessage rep { };
             rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SockSend,
                 static_cast<uint64_t>(sockfd), static_cast<uint64_t>(chunk), hasAddr ? 1ULL : 0ULL,
                 rep);
+            fdNonBlock = fdNonBlock || (rep.regs[1] != 0ULL);
         }
         if (rc >= 0LL) {
             total += static_cast<size_t>(rc);
@@ -342,7 +345,13 @@ ssize_t sendto(int sockfd, const void* buf, size_t len, int flags,
         }
         if (total > 0U)
             return static_cast<ssize_t>(total);
-        if (rc == victorios::abi::kErrAgain && !nonBlock) {
+        if (rc == victorios::abi::kErrAgain && !fdNonBlock) {
+            if (yieldSpins < 16U) {
+                ++yieldSpins;
+                (void)transport.syscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
+                continue;
+            }
             int waiter = 0;
             const int64_t wRc = transport.syscall3(
                 static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
@@ -386,30 +395,18 @@ ssize_t recvfrom(
         errno = EINVAL;
         return -1L;
     }
-    const bool nonBlock = ((flags & MSG_DONTWAIT) != 0) || isFdNonBlock(sockfd);
+    const bool callerNonBlock = (flags & MSG_DONTWAIT) != 0;
     auto& transport = victorios::libc::detail::syscallTransport();
     uint64_t rcvTimeoutTicks = 0ULL;
     uint64_t startTicks = 0ULL;
-    if (!nonBlock) {
-        victorios::libc::detail::IpcLockGuard lock;
-        victorios::ipc::IpcMessage toRep { };
-        if (victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetSockOpt,
-                static_cast<uint64_t>(sockfd), static_cast<uint64_t>(SOL_SOCKET),
-                static_cast<uint64_t>(SO_RCVTIMEO_OLD), toRep)
-            == 0LL) {
-            const int32_t ms = static_cast<int32_t>(static_cast<int64_t>(toRep.regs[1]));
-            if (ms > 0) {
-                rcvTimeoutTicks = static_cast<uint64_t>((ms + 9) / 10);
-                const int64_t sRaw = transport.syscall3(
-                    static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
-                startTicks = sRaw > 0LL ? static_cast<uint64_t>(sRaw) : 0ULL;
-            }
-        }
-    }
+    bool timeoutInit = false;
+    uint32_t yieldSpins = 0U;
     const size_t chunk = len < victorios::ipc::kIpcDataMax ? len : victorios::ipc::kIpcDataMax;
     const uint64_t peekFlag = (flags & MSG_PEEK) != 0 ? 1ULL : 0ULL;
     for (;;) {
         int64_t rc = 0LL;
+        bool fdNonBlock = callerNonBlock;
+        uint64_t rcvTimeoutMs = 0ULL;
         victorios::net::NetEndpointAddr srcWire { };
         {
             victorios::libc::detail::IpcLockGuard lock;
@@ -417,11 +414,12 @@ ssize_t recvfrom(
             victorios::ipc::IpcMessage rep { };
             rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SockRecv,
                 static_cast<uint64_t>(sockfd), static_cast<uint64_t>(chunk), peekFlag, rep);
+            fdNonBlock = fdNonBlock || (rep.regs[1] != 0ULL);
+            rcvTimeoutMs = rep.regs[2];
             if (rc >= 0LL) {
                 const size_t n = static_cast<size_t>(rc) < chunk ? static_cast<size_t>(rc) : chunk;
-                auto* dst = static_cast<uint8_t*>(buf);
-                for (size_t i = 0U; i < n; ++i)
-                    dst[i] = shared->data[i];
+                if (n > 0U)
+                    __builtin_memcpy(buf, shared->data, n);
                 memcpy(&srcWire, shared->path, sizeof(srcWire));
                 rc = static_cast<int64_t>(n);
             }
@@ -431,7 +429,16 @@ ssize_t recvfrom(
                 wireToSockaddr(srcWire, src_addr, addrlen);
             return static_cast<ssize_t>(rc);
         }
-        if (rc == victorios::abi::kErrAgain && !nonBlock) {
+        if (rc == victorios::abi::kErrAgain && !fdNonBlock) {
+            if (!timeoutInit) {
+                timeoutInit = true;
+                if (rcvTimeoutMs > 0ULL) {
+                    rcvTimeoutTicks = (rcvTimeoutMs + 9ULL) / 10ULL;
+                    const int64_t sRaw = transport.syscall3(
+                        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
+                    startTicks = sRaw > 0LL ? static_cast<uint64_t>(sRaw) : 0ULL;
+                }
+            }
             if (rcvTimeoutTicks > 0ULL) {
                 const int64_t nRaw = transport.syscall3(
                     static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
@@ -440,6 +447,12 @@ ssize_t recvfrom(
                     errno = EAGAIN;
                     return -1L;
                 }
+            }
+            if (yieldSpins < 16U) {
+                ++yieldSpins;
+                (void)transport.syscall3(
+                    static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
+                continue;
             }
             int waiter = 0;
             const int64_t wRc = transport.syscall3(

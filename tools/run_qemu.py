@@ -17,7 +17,12 @@ OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
 QEMU_SUCCESS_EXIT = (0x10 << 1) | 1
 
 
-def make_interactive_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path) -> None:
+def patch_ramdisk(
+    src_tar: pathlib.Path,
+    dst_tar: pathlib.Path,
+    interactive: bool,
+    skip_selftests: bool,
+) -> None:
     init_script = (
         b"export PATH=/bin:/usr/bin\n"
         b"export HOME=/root\n"
@@ -32,20 +37,30 @@ def make_interactive_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path) -> No
         fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
     ) as zout:
         for member in zin.getmembers():
-            if member.name.lstrip("./") in ("etc/init.sh", "etc/interactive"):
+            norm = member.name.lstrip("./")
+            if norm in ("etc/interactive", "etc/skip_selftests"):
+                continue
+            if interactive and norm == "etc/init.sh":
                 continue
             payload = zin.extractfile(member) if member.isfile() else None
             zout.addfile(member, payload)
 
-        init_info = tarfile.TarInfo(name="etc/init.sh")
-        init_info.size = len(init_script)
-        init_info.mode = 0o755
-        zout.addfile(init_info, io.BytesIO(init_script))
+        if interactive:
+            init_info = tarfile.TarInfo(name="etc/init.sh")
+            init_info.size = len(init_script)
+            init_info.mode = 0o755
+            zout.addfile(init_info, io.BytesIO(init_script))
 
-        marker_info = tarfile.TarInfo(name="etc/interactive")
-        marker_info.size = 1
-        marker_info.mode = 0o644
-        zout.addfile(marker_info, io.BytesIO(b"\n"))
+            marker_info = tarfile.TarInfo(name="etc/interactive")
+            marker_info.size = 1
+            marker_info.mode = 0o644
+            zout.addfile(marker_info, io.BytesIO(b"\n"))
+
+        if skip_selftests:
+            skip_info = tarfile.TarInfo(name="etc/skip_selftests")
+            skip_info.size = 1
+            skip_info.mode = 0o644
+            zout.addfile(skip_info, io.BytesIO(b"\n"))
 
     dst_tar.write_bytes(buf.getvalue())
 
@@ -68,9 +83,30 @@ def main() -> int:
         action="store_true",
         help="Run the automated /etc/init.sh self-test image instead of an interactive shell",
     )
+    parser.add_argument(
+        "--with-selftests",
+        action="store_true",
+        help="Run all kernel M3-M6 boot self-tests even in interactive mode",
+    )
+    parser.add_argument(
+        "--skip-selftests",
+        action="store_true",
+        help="Skip kernel M3-M6 boot self-tests even with --self-test",
+    )
     parser.add_argument("--memory", default="512M", help="QEMU guest RAM size (default: 512M)")
     parser.add_argument("--cpu", default="Haswell", help="QEMU CPU model (default: Haswell)")
+    parser.add_argument(
+        "--kvm",
+        action="store_true",
+        help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible",
+    )
     args = parser.parse_args()
+
+    if args.kvm:
+        kvm_dev = pathlib.Path("/dev/kvm")
+        if not kvm_dev.exists() or not os.access(kvm_dev, os.R_OK | os.W_OK):
+            print("--kvm requested, but /dev/kvm is missing or not read/write accessible", file=sys.stderr)
+            return 1
 
     build_dir = pathlib.Path(args.build_dir).resolve()
     esp_src = build_dir / "victorios-esp.img"
@@ -93,22 +129,29 @@ def main() -> int:
     if disk_src.exists() and not disk_run.exists():
         shutil.copyfile(disk_src, disk_run)
 
-    if not args.self_test:
+    interactive = not args.self_test
+    skip_selftests = args.skip_selftests if args.self_test else (not args.with_selftests)
+    if interactive or skip_selftests:
         ramdisk_run = build_dir / "run-qemu-ramdisk.tar"
-        make_interactive_ramdisk(ramdisk_src, ramdisk_run)
+        patch_ramdisk(ramdisk_src, ramdisk_run, interactive=interactive, skip_selftests=skip_selftests)
         subprocess.run(
             ["mcopy", "-o", "-i", str(esp_run), str(ramdisk_run), "::/EFI/VICTORIOS/ramdisk.tar"],
             check=True,
         )
 
+    cpu_model = "host" if (args.kvm and args.cpu == "Haswell") else args.cpu
     cmd = [
         "qemu-system-x86_64",
         "-machine",
         "q35",
+    ]
+    if args.kvm:
+        cmd.append("-enable-kvm")
+    cmd.extend([
         "-device",
         "intel-iommu,intremap=off",
         "-cpu",
-        args.cpu,
+        cpu_model,
         "-m",
         args.memory,
         "-nographic",
@@ -123,7 +166,7 @@ def main() -> int:
         f"if=pflash,format=raw,file={ovmf_vars}",
         "-drive",
         f"format=raw,file={esp_run}",
-    ]
+    ])
     if disk_run.exists():
         cmd.extend([
             "-drive",

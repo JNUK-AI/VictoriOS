@@ -2,7 +2,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     int dfd = open("/tmp", O_RDONLY | O_DIRECTORY);
     CHECK(dfd >= 0);
     int fd = openat(dfd, "p_at_t.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);

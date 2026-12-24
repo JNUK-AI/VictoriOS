@@ -176,7 +176,7 @@ void fillStatvfsFromWire(const Ext2StatFsWire& wire, struct statvfs* out) noexce
 /// @brief Monotonic suffix counter for `mktemp` / `mkstemp` / `mkdtemp`.
 uint32_t g_tempSeq = 1U;
 
-/// @brief Validate that `tmpl` ends with six trailing `'X'` characters.
+/// @brief Validate that `tmpl` ends with six trailing `X` characters.
 /// @param tmpl Candidate template path string.
 /// @param outLen Receives total string length when valid.
 /// @return True when `tmpl` ends with `"XXXXXX"`.
@@ -314,9 +314,7 @@ extern "C" ssize_t read(int fd, void* buf, size_t count)
             retryMode = rep.regs[1];
             if (rc >= 0LL) {
                 const size_t n = static_cast<size_t>(rc) < chunk ? static_cast<size_t>(rc) : chunk;
-                auto* dst = static_cast<uint8_t*>(buf);
-                for (size_t i = 0U; i < n; ++i)
-                    dst[i] = shared->data[i];
+                __builtin_memcpy(buf, shared->data, n);
                 return static_cast<ssize_t>(n);
             }
         }
@@ -2274,7 +2272,7 @@ static uint32_t g_mapLockWaiters { 0U };
 /// @brief Reentrant recursion depth held by `g_mapLockOwner`.
 static uint32_t g_mapLockDepth { 0U };
 
-/// @brief Reentrant `TID`-keyed futex guard serializing `g_mapRegistry`, `g_sharedMaps`, and `g_lockedBytes`.
+/// @brief Reentrant `TID`-keyed futex guard serialising `g_mapRegistry`, `g_sharedMaps`, and `g_lockedBytes`.
 class MapRegistryLockGuard {
 public:
     /// @brief Acquire the `g_mapRegistry` lock for the calling thread.
@@ -2892,7 +2890,7 @@ extern "C" int mprotect(void* addr, size_t length, int prot)
     return 0;
 }
 
-/// @brief Synchronize a shared mapping region with its backing object.
+/// @brief Synchronise a shared mapping region with its backing object.
 /// @param addr Base virtual address of the mapped region.
 /// @param length Byte length of the region.
 /// @param flags `MS_SYNC` or `MS_ASYNC`.

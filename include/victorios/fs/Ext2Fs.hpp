@@ -21,13 +21,220 @@ concept BlockDevice = requires(T& dev, uint64_t lba, uint32_t count,
     { dev.isInitialized() } -> victorios::types::SameAs<bool>;
 };
 
+/// @brief Bounded direct-mapped write-back 512-byte sector cache wrapping a `BlockDevice`.
+/// @tparam Dev Underlying sector block device satisfying `BlockDevice`.
+/// @tparam kSlots Power-of-two cache slot count.
+template <BlockDevice Dev, size_t kSlots = 256U>
+class CachedBlockDevice {
+    static_assert(kSlots > 0U && (kSlots & (kSlots - 1U)) == 0U,
+        "CachedBlockDevice slot count must be a power of two");
+
+public:
+    /// @brief Byte size of one cached disk sector.
+    static constexpr size_t kSectorBytes = 512U;
+
+    /// @brief Construct an unattached `CachedBlockDevice` with empty slots.
+    constexpr CachedBlockDevice() noexcept = default;
+
+    /// @brief Attach an initialised underlying block device and clear all cache slots.
+    /// @param dev Reference to the backing `BlockDevice`.
+    void attach(Dev& dev) noexcept
+    {
+        reset();
+        m_dev = &dev;
+    }
+
+    /// @brief Clear all cached sector metadata and detach the backing device.
+    void reset() noexcept
+    {
+        for (size_t i = 0U; i < kSlots; ++i) {
+            m_slots[i].lba = 0ULL;
+            m_slots[i].valid = false;
+            m_slots[i].dirty = false;
+        }
+        m_dev = nullptr;
+    }
+
+    /// @brief Read `count` 512-byte sectors starting at `lba` through the cache.
+    /// @param lba Zero-based starting logical sector index.
+    /// @param count Sector count to read.
+    /// @param dst Destination byte span.
+    /// @return True when all sectors were served cleanly, or false on I/O error.
+    bool readSectors(uint64_t lba, uint32_t count, victorios::types::Span<uint8_t> dst) noexcept
+    {
+        if (!isInitialized())
+            return false;
+        if (count == 0U)
+            return true;
+        if (dst.data() == nullptr || dst.size() < static_cast<size_t>(count) * kSectorBytes)
+            return false;
+        if (lba > UINT64_MAX - static_cast<uint64_t>(count))
+            return false;
+
+        constexpr uint64_t kReadAheadSectors = kSlots < 8U ? static_cast<uint64_t>(kSlots) : 8ULL;
+        const uint64_t devSectors = m_dev->sectorCount();
+        for (uint32_t i = 0U; i < count; ++i) {
+            const uint64_t curLba = lba + static_cast<uint64_t>(i);
+            Slot& slot = m_slots[static_cast<size_t>(curLba) & (kSlots - 1U)];
+            if (!slot.valid || slot.lba != curLba) {
+                const uint64_t baseLba = curLba & ~(kReadAheadSectors - 1ULL);
+                uint32_t fetchCount = static_cast<uint32_t>(kReadAheadSectors);
+                if (baseLba < devSectors && devSectors - baseLba < kReadAheadSectors)
+                    fetchCount = static_cast<uint32_t>(devSectors - baseLba);
+                if (baseLba <= curLba && curLba < baseLba + static_cast<uint64_t>(fetchCount)
+                    && fetchCount > 1U) {
+                    bool dirtyOk = true;
+                    for (uint32_t k = 0U; k < fetchCount; ++k) {
+                        Slot& raSlot = m_slots[static_cast<size_t>(baseLba + k) & (kSlots - 1U)];
+                        if (raSlot.valid && raSlot.dirty && raSlot.lba != baseLba + k) {
+                            if (!flushSlot(raSlot)) {
+                                dirtyOk = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (!dirtyOk)
+                        return false;
+                    uint8_t raBuf[kReadAheadSectors * kSectorBytes] { };
+                    if (!m_dev->readSectors(baseLba, fetchCount,
+                            victorios::types::Span<uint8_t>(
+                                raBuf, static_cast<size_t>(fetchCount) * kSectorBytes))) {
+                        slot.valid = false;
+                        slot.dirty = false;
+                        return false;
+                    }
+                    for (uint32_t k = 0U; k < fetchCount; ++k) {
+                        const uint64_t raLba = baseLba + static_cast<uint64_t>(k);
+                        Slot& raSlot = m_slots[static_cast<size_t>(raLba) & (kSlots - 1U)];
+                        if (raSlot.valid && raSlot.dirty && raSlot.lba == raLba)
+                            continue;
+                        __builtin_memcpy(raSlot.data,
+                            raBuf + static_cast<size_t>(k) * kSectorBytes, kSectorBytes);
+                        raSlot.lba = raLba;
+                        raSlot.valid = true;
+                        raSlot.dirty = false;
+                    }
+                } else {
+                    if (!flushSlot(slot))
+                        return false;
+                    if (!m_dev->readSectors(
+                            curLba, 1U, victorios::types::Span<uint8_t>(slot.data, kSectorBytes))) {
+                        slot.valid = false;
+                        slot.dirty = false;
+                        return false;
+                    }
+                    slot.lba = curLba;
+                    slot.valid = true;
+                    slot.dirty = false;
+                }
+            }
+            __builtin_memcpy(dst.data() + static_cast<size_t>(i) * kSectorBytes,
+                slot.data, kSectorBytes);
+        }
+        return true;
+    }
+
+    /// @brief Write `count` 512-byte sectors starting at `lba` into the write-back cache.
+    /// @param lba Zero-based starting logical sector index.
+    /// @param count Sector count to write.
+    /// @param src Source byte span.
+    /// @return True when all sectors were buffered cleanly, or false on eviction I/O error.
+    bool writeSectors(uint64_t lba, uint32_t count,
+        victorios::types::Span<const uint8_t> src) noexcept
+    {
+        if (!isInitialized())
+            return false;
+        if (count == 0U)
+            return true;
+        if (src.data() == nullptr || src.size() < static_cast<size_t>(count) * kSectorBytes)
+            return false;
+        if (lba > UINT64_MAX - static_cast<uint64_t>(count))
+            return false;
+
+        for (uint32_t i = 0U; i < count; ++i) {
+            const uint64_t curLba = lba + static_cast<uint64_t>(i);
+            Slot& slot = m_slots[static_cast<size_t>(curLba) & (kSlots - 1U)];
+            if (slot.valid && slot.dirty && slot.lba != curLba) {
+                if (!flushSlot(slot))
+                    return false;
+            }
+            __builtin_memcpy(slot.data,
+                src.data() + static_cast<size_t>(i) * kSectorBytes, kSectorBytes);
+            slot.lba = curLba;
+            slot.valid = true;
+            slot.dirty = true;
+        }
+        return true;
+    }
+
+    /// @brief Write back all dirty cached sectors and flush the backing device.
+    /// @return True when every dirty sector and backing flush succeeded.
+    bool flush() noexcept
+    {
+        if (!isInitialized())
+            return false;
+        for (size_t i = 0U; i < kSlots; ++i) {
+            if (!flushSlot(m_slots[i]))
+                return false;
+        }
+        return m_dev->flush();
+    }
+
+    /// @brief Return total block capacity in 512-byte sectors.
+    /// @return Sector count from the backing device, or zero when detached.
+    uint64_t sectorCount() const noexcept
+    {
+        return m_dev != nullptr ? m_dev->sectorCount() : 0ULL;
+    }
+
+    /// @brief Return whether the backing block device is attached and initialised.
+    /// @return True when ready for sector requests.
+    bool isInitialized() const noexcept
+    {
+        return m_dev != nullptr && m_dev->isInitialized();
+    }
+
+private:
+    /// @brief One direct-mapped cache line storing a single 512-byte sector.
+    struct Slot {
+        /// @brief Cached logical sector index.
+        uint64_t lba { 0ULL };
+        /// @brief True when `data` holds valid sector contents.
+        bool valid { false };
+        /// @brief True when `data` holds unwritten modifications.
+        bool dirty { false };
+        /// @brief Cached 512-byte sector payload.
+        uint8_t data[kSectorBytes] { };
+    };
+
+    /// @brief Flush a single dirty slot to the backing device.
+    /// @param slot Target cache slot.
+    /// @return True when clean or flushed successfully, or false on write error.
+    bool flushSlot(Slot& slot) noexcept
+    {
+        if (!slot.valid || !slot.dirty)
+            return true;
+        if (!m_dev->writeSectors(
+                slot.lba, 1U, victorios::types::Span<const uint8_t>(slot.data, kSectorBytes))) {
+            return false;
+        }
+        slot.dirty = false;
+        return true;
+    }
+
+    /// @brief Attached underlying `BlockDevice`, or `nullptr`.
+    Dev* m_dev { nullptr };
+    /// @brief Fixed array of direct-mapped 512-byte sector slots.
+    Slot m_slots[kSlots] { };
+};
+
 /// @brief Standard `ext2` superblock magic signature at offset `0x38`.
 inline constexpr uint16_t kExt2Magic = 0xEF53U;
 
 /// @brief Root directory inode number inside `ext2` volumes.
 inline constexpr uint32_t kExt2RootInode = 2U;
 
-/// @brief Maximum supported `ext2` filesystem block size in bytes (`4 KiB`).
+/// @brief Maximum supported `ext2` filesystem block size in bytes (`4 kB`).
 inline constexpr uint32_t kExt2MaxBlockSize = 4096U;
 
 /// @brief Maximum open `ext2` inode handle count inside `VFS` adapters.
@@ -82,7 +289,7 @@ struct Ext2Superblock {
     uint32_t freeBlocksCount { 0U };
     /// @brief Unallocated free inode count reported in superblock.
     uint32_t freeInodesCount { 0U };
-    /// @brief Block index holding the superblock (`1` for 1 KiB blocks, `0` otherwise).
+    /// @brief Block index holding the superblock (`1` for 1 kB blocks, `0` otherwise).
     uint32_t firstDataBlock { 0U };
     /// @brief Filesystem block size in bytes (`1024`, `2048`, or `4096`).
     uint32_t blockSize { 1024U };
@@ -179,7 +386,7 @@ public:
     constexpr Ext2Fs() noexcept = default;
 
     /// @brief Validate and mount an `ext2` volume from `dev`.
-    /// @param dev Initialized `BlockDevice` backing the filesystem image.
+    /// @param dev Initialised `BlockDevice` backing the filesystem image.
     /// @return True when a valid `ext2` superblock and group table mounted cleanly.
     bool mount(Dev& dev) noexcept
     {
@@ -272,8 +479,8 @@ public:
         m_chrootLen = normLen;
     }
 
-    /// @brief Check whether a normalized mount-relative path stays inside `m_chrootDir`.
-    /// @param normPath Normalized mount-relative path.
+    /// @brief Check whether a normalised mount-relative path stays inside `m_chrootDir`.
+    /// @param normPath Normalised mount-relative path.
     /// @return True when unchrooted or `normPath` lies inside `m_chrootDir`.
     bool isPathWithinChroot(victorios::types::StringView normPath) const noexcept
     {
@@ -353,7 +560,7 @@ public:
     }
 
     /// @brief Open or create a file or directory on the mounted `ext2` volume.
-    /// @param path Mount-relative normalized path starting with `/`.
+    /// @param path Mount-relative normalised path starting with `/`.
     /// @param openFlags POSIX open bitmask (`O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_DIRECTORY`).
     /// @param mode Unix permission bits used when creating new files.
     /// @param outInode Output variable receiving the opened inode number.
@@ -664,7 +871,7 @@ public:
     }
 
     /// @brief Create a new directory at `path`.
-    /// @param path Mount-relative normalized directory path.
+    /// @param path Mount-relative normalised directory path.
     /// @param creds Caller credentials used for `DAC` and directory ownership.
     /// @return Zero on success, or negative errno.
     int64_t mkdir(victorios::types::StringView path,
@@ -1641,7 +1848,7 @@ private:
 
     /// @brief Write `in` to on-disk inode `inodeNum`.
     /// @param inodeNum One-based inode index.
-    /// @param in Inode fields to serialize.
+    /// @param in Inode fields to serialise.
     /// @return True when written cleanly.
     bool writeInodeRaw(uint32_t inodeNum, const Ext2Inode& in) const noexcept
     {

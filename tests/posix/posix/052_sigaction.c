@@ -3,7 +3,8 @@
 #include <unistd.h>
 static volatile sig_atomic_t g_got = 0;
 static void on_sig(int sig) { g_got = sig; }
-int main(void) {
+int main(void)
+{
     struct sigaction sa = { 0 };
     sa.sa_handler = on_sig;
     sigemptyset(&sa.sa_mask);

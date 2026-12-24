@@ -1,8 +1,11 @@
 #include "SyscallStubs.hpp"
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/abi/Vdso.hpp"
+#include "victorios/fs/Pipe.hpp"
 #include "victorios/fs/VfsCore.hpp"
 #include "victorios/hal/CmosRtc.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
+#include "victorios/mm/Layout.hpp"
 #include "victorios/net/NetStack.hpp"
 #include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/sys/FileLockTable.hpp"
@@ -10,6 +13,7 @@
 #include "victorios/sys/ProcFs.hpp"
 #include "victorios/sys/ProcessTable.hpp"
 #include "victorios/sys/Pty.hpp"
+#include "victorios/sys/ServerLock.hpp"
 #include "victorios/sys/SysvIpc.hpp"
 
 #include <stddef.h>
@@ -17,6 +21,143 @@
 
 /// @brief Maximum dynamic pooled client shared buffers mapped inside posix.elf.
 inline constexpr size_t kMaxPosixClientSlots = 128U;
+
+/// @brief Maximum anonymous pipes hosted directly inside `posix.elf`.
+inline constexpr size_t kMaxPosixLocalPipes = 32U;
+
+/// @brief Backend identifier base distinguishing local anonymous pipes from `vfs.elf` FIFOs.
+inline constexpr int32_t kLocalPipeIdBase = 0x10000;
+
+/// @brief Local anonymous pipe ring buffers avoiding `vfs.elf` `IPC` hops.
+static victorios::fs::PipeBuffer g_localPipes[kMaxPosixLocalPipes];
+
+/// @brief Maximum in-process `AF_UNIX` `SOCK_STREAM` socketpairs hosted inside `posix.elf`.
+inline constexpr size_t kMaxLocalUnixPairs = 16U;
+
+/// @brief Backend identifier base distinguishing local `AF_UNIX` socketpairs from `net.elf` sockets.
+inline constexpr int32_t kLocalUnixSockIdBase = 0x20000;
+
+/// @brief Bidirectional in-process `AF_UNIX` `SOCK_STREAM` socketpair backed by two `PipeBuffer` rings.
+struct LocalUnixPair {
+    /// @brief Stream ring carrying bytes from endpoint `0` to endpoint `1`.
+    victorios::fs::PipeBuffer aToB { };
+    /// @brief Stream ring carrying bytes from endpoint `1` to endpoint `0`.
+    victorios::fs::PipeBuffer bToA { };
+    /// @brief Open descriptor reference counts per endpoint (`0` and `1`).
+    uint32_t refs[2] { };
+    /// @brief True after `SHUT_RD` or `SHUT_RDWR` on the corresponding endpoint.
+    bool shutRd[2] { };
+    /// @brief True after `SHUT_WR` or `SHUT_RDWR` on the corresponding endpoint.
+    bool shutWr[2] { };
+    /// @brief Configured `SO_RCVTIMEO` timeout in milliseconds per endpoint.
+    int32_t rcvTimeoutMs[2] { };
+    /// @brief True while this socketpair slot is active.
+    bool active { false };
+
+    /// @brief Reset both ring buffers and endpoint metadata to unused state.
+    void reset() noexcept
+    {
+        aToB.reset();
+        bToA.reset();
+        refs[0] = 0U;
+        refs[1] = 0U;
+        shutRd[0] = false;
+        shutRd[1] = false;
+        shutWr[0] = false;
+        shutWr[1] = false;
+        rcvTimeoutMs[0] = 0;
+        rcvTimeoutMs[1] = 0;
+        active = false;
+    }
+
+    /// @brief Initialise this slot as a fresh connected stream socketpair.
+    void open() noexcept
+    {
+        aToB.openPair();
+        bToA.openPair();
+        refs[0] = 1U;
+        refs[1] = 1U;
+        shutRd[0] = false;
+        shutRd[1] = false;
+        shutWr[0] = false;
+        shutWr[1] = false;
+        rcvTimeoutMs[0] = 0;
+        rcvTimeoutMs[1] = 0;
+        active = true;
+    }
+};
+
+/// @brief Pool of in-process `AF_UNIX` `SOCK_STREAM` socketpairs bypassing `net.elf`.
+static LocalUnixPair g_localUnixPairs[kMaxLocalUnixPairs];
+
+/// @brief Return the local `AF_UNIX` socketpair and endpoint index matching `backendId`.
+/// @param backendId File descriptor backend identifier.
+/// @param outEnd Output endpoint index (`0` or `1`).
+/// @return Pointer to active `LocalUnixPair`, or `nullptr` for `net.elf`-backed sockets.
+static LocalUnixPair* getLocalUnixPair(int32_t backendId, size_t& outEnd) noexcept
+{
+    if (backendId < kLocalUnixSockIdBase)
+        return nullptr;
+    const size_t offset = static_cast<size_t>(backendId - kLocalUnixSockIdBase);
+    const size_t slot = offset >> 1U;
+    if (slot >= kMaxLocalUnixPairs || !g_localUnixPairs[slot].active)
+        return nullptr;
+    outEnd = offset & 1U;
+    return &g_localUnixPairs[slot];
+}
+
+/// @brief Read from one endpoint of a local `AF_UNIX` socketpair.
+/// @param pair Active local socketpair.
+/// @param end Reading endpoint index (`0` or `1`).
+/// @param dst Destination byte buffer.
+/// @param maxBytes Maximum bytes to read.
+/// @param peek True when `MSG_PEEK` leaves bytes queued.
+/// @return Bytes read, `0` on EOF, or `kErrAgain` when peer remains open and buffer is empty.
+static int64_t localUnixRead(LocalUnixPair& pair, size_t end, uint8_t* dst,
+    size_t maxBytes, bool peek) noexcept
+{
+    const size_t peer = 1U - end;
+    if (pair.shutRd[end])
+        return 0LL;
+    victorios::fs::PipeBuffer& rxBuf = (end == 0U) ? pair.bToA : pair.aToB;
+    const victorios::types::Span<uint8_t> span(dst, maxBytes);
+    const int64_t got = peek ? rxBuf.peek(span) : rxBuf.read(span);
+    if (got == 0LL && pair.refs[peer] > 0U && !pair.shutWr[peer])
+        return victorios::abi::kErrAgain;
+    return got;
+}
+
+/// @brief Write to one endpoint of a local `AF_UNIX` socketpair.
+/// @param pair Active local socketpair.
+/// @param end Writing endpoint index (`0` or `1`).
+/// @param src Source byte buffer.
+/// @param len Byte count to write.
+/// @return Bytes written, `kErrPipe` when closed/shutdown, or `kErrAgain` when buffer is full.
+static int64_t localUnixWrite(LocalUnixPair& pair, size_t end, const uint8_t* src,
+    size_t len) noexcept
+{
+    const size_t peer = 1U - end;
+    if (pair.shutWr[end] || pair.refs[peer] == 0U || pair.shutRd[peer])
+        return victorios::abi::kErrPipe;
+    if (len == 0U)
+        return 0LL;
+    victorios::fs::PipeBuffer& txBuf = (end == 0U) ? pair.aToB : pair.bToA;
+    const int64_t wrote = txBuf.write(victorios::types::Span<const uint8_t>(src, len));
+    if (wrote == 0LL)
+        return victorios::abi::kErrAgain;
+    return wrote;
+}
+
+/// @brief Return the local anonymous pipe slot matching `backendId`, or `nullptr`.
+/// @param backendId File descriptor backend identifier.
+/// @return Pointer to local `PipeBuffer`, or `nullptr` for `vfs.elf`-backed pipes/FIFOs.
+static victorios::fs::PipeBuffer* getLocalPipe(int32_t backendId) noexcept
+{
+    if (backendId < kLocalPipeIdBase)
+        return nullptr;
+    const size_t idx = static_cast<size_t>(backendId - kLocalPipeIdBase);
+    return idx < kMaxPosixLocalPipes ? &g_localPipes[idx] : nullptr;
+}
 
 /// @brief Global POSIX process and file descriptor tables stored in static server memory.
 static victorios::sys::ProcessTable g_procs;
@@ -43,7 +184,7 @@ static victorios::sys::PtyTermios g_consoleTermios = victorios::sys::PtyTermios:
 static victorios::sys::PtyWinsize g_consoleWinsize { 24U, 80U, 0U, 0U };
 
 /// @brief Check whether a `StringView` path matches a static null-terminated literal.
-/// @param a Normalized path slice.
+/// @param a Normalised path slice.
 /// @param b Null-terminated literal path to compare.
 /// @return True when both paths contain identical bytes.
 static bool isExactPath(victorios::types::StringView a, const char* b) noexcept
@@ -76,7 +217,7 @@ static bool canSignal(const victorios::sys::ProcessCredentials& sender,
 /// @param senderProc Calling process entry, or `nullptr` for unbadged boot tests.
 /// @param target Target process entry.
 /// @param sig POSIX signal number (`0` for existence check).
-/// @return True when signal delivery is authorized.
+/// @return True when signal delivery is authorised.
 static bool canSendSignal(const victorios::sys::ProcessEntry* senderProc,
     const victorios::sys::ProcessEntry& target, uint32_t sig) noexcept
 {
@@ -118,10 +259,10 @@ static char g_hostname[64] { 'v', 'i', 'c', 't', 'o', 'r', 'i', 'o', 's', '\0' }
 /// @brief Maximum named shared memory objects tracked by `posix.elf`.
 inline constexpr size_t kMaxShmObjects = 16U;
 
-/// @brief Maximum 4 KiB pages backing one shared memory object.
+/// @brief Maximum 4 kB pages backing one shared memory object.
 inline constexpr size_t kMaxShmPages = 1024U;
 
-/// @brief Maximum physical-frame entries reported through the IPC buffer data page (`4 MiB`).
+/// @brief Maximum physical-frame entries reported through the IPC buffer data page (`4 MB`).
 inline constexpr uint64_t kMaxSharedInfoPages = 1024ULL;
 
 /// @brief Base `CNode` slot for owner capabilities backing POSIX shared memory objects.
@@ -142,6 +283,34 @@ inline constexpr uint32_t kPosixScratchCapSlot = 188U;
 /// @brief Client `CNode` slot that receives transient shared memory capabilities on reply.
 inline constexpr uint32_t kClientSharedMapRecvSlot = 3U;
 
+/// @brief Global reader-writer lock (`S1_ProcTable`) synchronising multi-worker `posix.elf`.
+static victorios::sys::UserRwLock<victorios::user::ServerFutexPolicy> g_procsLock;
+
+/// @brief Active `VFS` endpoint slot owned by the worker holding `g_procsLock` exclusively.
+static uint32_t g_activeVfsEp = 2U;
+
+/// @brief Active `net` endpoint slot owned by the worker holding `g_procsLock` exclusively.
+static uint32_t g_activeNetEp = 5U;
+
+/// @brief Active scratch capability slot owned by the worker holding `g_procsLock` exclusively.
+static uint32_t g_activeScratchCap = kPosixScratchCapSlot;
+
+/// @brief Per-worker `VFS` endpoint capability slots inside `posix.elf`.
+static constexpr uint32_t g_workerVfsEpSlots[victorios::ipc::kMaxServerWorkers] = {
+    2U, 192U, 193U, 194U
+};
+
+/// @brief Per-worker `net` endpoint capability slots inside `posix.elf`.
+static constexpr uint32_t g_workerNetEpSlots[victorios::ipc::kMaxServerWorkers] = {
+    5U, 198U, 199U, 200U
+};
+
+/// @brief Per-worker mapped `posix -> vfs` `SharedIpcBuffer` pointers.
+static victorios::ipc::SharedIpcBuffer* g_workerVfsBufs[victorios::ipc::kMaxServerWorkers] { };
+
+/// @brief Per-worker mapped `posix -> net` `SharedIpcBuffer` pointers.
+static victorios::ipc::SharedIpcBuffer* g_workerNetBufs[victorios::ipc::kMaxServerWorkers] { };
+
 /// @brief Attach an attenuated shared memory capability to an IPC reply message.
 /// @param rep Outgoing IPC reply populated with transfer and receive capability slots.
 /// @param ownerCapSlot Owner capability slot inside `posix.elf`'s `CNode`.
@@ -151,11 +320,12 @@ static bool attachReplySharedCap(victorios::ipc::IpcMessage& rep, uint32_t owner
     bool writable) noexcept
 {
     using namespace victorios::ipc;
-    (void)victorios::user::sysCapRevoke(kPosixScratchCapSlot);
+    const uint32_t scratch = g_activeScratchCap;
+    (void)victorios::user::sysCapRevoke(scratch);
     const uint32_t rights = (writable ? (kRightRead | kRightWrite) : kRightRead) | kRightGrant;
-    if (victorios::user::sysCapMint(ownerCapSlot, kPosixScratchCapSlot, rights, 1ULL) != 0LL)
+    if (victorios::user::sysCapMint(ownerCapSlot, scratch, rights, 1ULL) != 0LL)
         return false;
-    rep.transferCapSlot = kPosixScratchCapSlot;
+    rep.transferCapSlot = scratch;
     rep.recvCapSlot = kClientSharedMapRecvSlot;
     return true;
 }
@@ -301,8 +471,8 @@ static victorios::ipc::SharedIpcBuffer* g_clientPoolBufs[kMaxPosixClientSlots] {
 /// @param count Number of bytes to copy.
 static void copySpan(uint8_t* dst, const uint8_t* src, size_t count) noexcept
 {
-    for (size_t i = 0U; i < count; ++i)
-        dst[i] = src[i];
+    if (count > 0U)
+        __builtin_memcpy(dst, src, count);
 }
 
 /// @brief Zero extended stat metadata bytes inside `clientBuf->data` for synthetic descriptors.
@@ -362,7 +532,7 @@ static int32_t ensureConsoleNode(victorios::ipc::SharedIpcBuffer* vfsBuf) noexce
     req.label = static_cast<uint64_t>(victorios::ipc::VfsOp::Open);
     req.regs[0] = static_cast<uint64_t>(pathLen);
     req.regs[1] = 1ULL;
-    if (victorios::user::sysIpcCall(2U, &req, &rep) != 0LL)
+    if (victorios::user::sysIpcCallFast(g_activeVfsEp, &req, &rep) != 0LL)
         return -1;
     if (static_cast<int64_t>(rep.regs[0]) != 0LL)
         return -1;
@@ -576,12 +746,26 @@ static void updateVfsPipeRef(const victorios::sys::FdEntry& entry, bool incremen
     using namespace victorios::sys;
 
     if (entry.kind == FdKind::PipeRead || entry.kind == FdKind::PipeWrite) {
+        if (victorios::fs::PipeBuffer* lp = getLocalPipe(entry.backendId)) {
+            if (increment) {
+                if (entry.kind == FdKind::PipeWrite)
+                    lp->addWriter();
+                else
+                    lp->addReader();
+            } else {
+                if (entry.kind == FdKind::PipeWrite)
+                    lp->closeWriter();
+                else
+                    lp->closeReader();
+            }
+            return;
+        }
         IpcMessage vReq { };
         IpcMessage vRep { };
         vReq.label = static_cast<uint64_t>(increment ? VfsOp::PipeRef : VfsOp::PipeClose);
         vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
         vReq.regs[1] = (entry.kind == FdKind::PipeWrite) ? 1ULL : 0ULL;
-        (void)victorios::user::sysIpcCall(2U, &vReq, &vRep);
+        (void)victorios::user::sysIpcCallFast(g_activeVfsEp, &vReq, &vRep);
         return;
     }
     if (entry.kind == FdKind::VfsFile || entry.kind == FdKind::Directory
@@ -590,15 +774,26 @@ static void updateVfsPipeRef(const victorios::sys::FdEntry& entry, bool incremen
         IpcMessage vRep { };
         vReq.label = static_cast<uint64_t>(increment ? VfsOp::AddRef : VfsOp::Close);
         vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
-        (void)victorios::user::sysIpcCall(2U, &vReq, &vRep);
+        (void)victorios::user::sysIpcCallFast(g_activeVfsEp, &vReq, &vRep);
         return;
     }
     if (entry.kind == FdKind::Socket) {
+        size_t end = 0U;
+        if (LocalUnixPair* pair = getLocalUnixPair(entry.backendId, end)) {
+            if (increment) {
+                ++pair->refs[end];
+            } else if (pair->refs[end] > 0U) {
+                --pair->refs[end];
+                if (pair->refs[0] == 0U && pair->refs[1] == 0U)
+                    pair->reset();
+            }
+            return;
+        }
         IpcMessage nReq { };
         IpcMessage nRep { };
         nReq.label = static_cast<uint64_t>(increment ? NetOp::AddRef : NetOp::Close);
         nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
-        (void)victorios::user::sysIpcCall(5U, &nReq, &nRep);
+        (void)victorios::user::sysIpcCallFast(g_activeNetEp, &nReq, &nRep);
         return;
     }
     if (entry.kind == FdKind::PtyMaster) {
@@ -633,7 +828,7 @@ static void updateVfsPipeRef(const victorios::sys::FdEntry& entry, bool incremen
 
 /// @brief Map a resolved real-namespace path into the caller's `chroot` root when active.
 /// @param proc Active calling ProcessEntry, or nullptr for unbadged global paths.
-/// @param inBuf Buffer holding the resolved normalized path.
+/// @param inBuf Buffer holding the resolved normalised path.
 /// @param inLen Byte length of the resolved path excluding null terminator.
 /// @param outBuf Destination buffer receiving the chroot-mapped path.
 /// @param outCap Byte capacity of outBuf.
@@ -683,8 +878,8 @@ static bool applyChrootRoot(const victorios::sys::ProcessEntry* proc, const char
 /// @param len1 Byte length of first path.
 /// @param len2 Byte length of second path.
 /// @param vfsBuf Target POSIX-to-VFS buffer.
-/// @param outLen1 Output normalized length written to `vfsBuf->path`.
-/// @param outLen2 Output normalized length written to `vfsBuf->data`.
+/// @param outLen1 Output normalised length written to `vfsBuf->path`.
+/// @param outLen2 Output normalised length written to `vfsBuf->data`.
 /// @return True when both paths resolved cleanly.
 static bool resolveDualPathsToVfs(const victorios::sys::ProcessEntry* proc,
     const victorios::ipc::SharedIpcBuffer* clientBuf, size_t len1, size_t len2,
@@ -749,7 +944,58 @@ static void closeCloexecWithNotify(victorios::sys::FdTable& table) noexcept
 /// @brief Cached `chroot` root path currently configured inside `vfs.elf`.
 static char g_activeVfsChroot[victorios::sys::kMaxCwdLen] { '/', '\0' };
 
-/// @brief Synchronize `vfs.elf` symlink confinement root with `proc->rootDir`.
+/// @brief True when `g_activeVfsChroot` equals `"/"`.
+static bool g_vfsChrootIsRoot = true;
+
+/// @brief True after any process calls `chroot()` successfully.
+static bool g_vfsChrootEverUsed = false;
+
+/// @brief Per-worker cached caller credentials last written into each worker `vfsBuf`.
+static victorios::ipc::VfsCallerCreds g_lastVfsCreds[victorios::ipc::kMaxServerWorkers] { };
+
+/// @brief Per-worker flags showing whether `g_lastVfsCreds[workerId]` matches `vfsBuf`.
+static bool g_hasLastVfsCreds[victorios::ipc::kMaxServerWorkers] { };
+
+/// @brief Write caller credentials into `vfsBuf` when they differ from worker `workerId` cache.
+/// @param workerId Logical worker index in `[0..kMaxServerWorkers-1]`.
+/// @param vfsBuf Shared POSIX-to-VFS buffer owned by `workerId`.
+/// @param creds Active caller process credentials.
+static void syncVfsCallerCreds(uint32_t workerId, victorios::ipc::SharedIpcBuffer& vfsBuf,
+    const victorios::sys::ProcessCredentials& creds) noexcept
+{
+    if (workerId >= victorios::ipc::kMaxServerWorkers) {
+        victorios::ipc::writeCallerCreds(vfsBuf, creds);
+        return;
+    }
+    const uint32_t ng = creds.ngroups < victorios::sys::kMaxGroups
+        ? creds.ngroups
+        : victorios::sys::kMaxGroups;
+    auto& cached = g_lastVfsCreds[workerId];
+    if (g_hasLastVfsCreds[workerId] && cached.uid == creds.uid
+        && cached.euid == creds.euid && cached.gid == creds.gid
+        && cached.egid == creds.egid && cached.ngroups == ng) {
+        bool sameGroups = true;
+        for (uint32_t i = 0U; i < ng; ++i) {
+            if (cached.groups[i] != creds.groups[i]) {
+                sameGroups = false;
+                break;
+            }
+        }
+        if (sameGroups)
+            return;
+    }
+    victorios::ipc::writeCallerCreds(vfsBuf, creds);
+    cached.uid = creds.uid;
+    cached.euid = creds.euid;
+    cached.gid = creds.gid;
+    cached.egid = creds.egid;
+    cached.ngroups = ng;
+    for (uint32_t i = 0U; i < ng; ++i)
+        cached.groups[i] = creds.groups[i];
+    g_hasLastVfsCreds[workerId] = true;
+}
+
+/// @brief Synchronise `vfs.elf` symlink confinement root with `proc->rootDir`.
 /// @param vfsBuf Shared POSIX-to-VFS buffer mapped at `kPosixVfsBufAddr`.
 /// @param proc Active calling process entry.
 static void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf,
@@ -757,6 +1003,11 @@ static void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf,
 {
     if (vfsBuf == nullptr)
         return;
+    if (g_vfsChrootIsRoot
+        && (proc == nullptr || proc->rootDir[0] == '\0'
+            || (proc->rootDir[0] == '/' && proc->rootDir[1] == '\0'))) {
+        return;
+    }
     const char* want = (proc != nullptr && proc->rootDir[0] != '\0') ? proc->rootDir : "/";
     const size_t wantLen = boundedLength(want, victorios::sys::kMaxCwdLen);
     const size_t curLen = boundedLength(g_activeVfsChroot, sizeof(g_activeVfsChroot));
@@ -777,16 +1028,17 @@ static void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf,
     victorios::ipc::IpcMessage rep { };
     req.label = static_cast<uint64_t>(victorios::ipc::VfsOp::SetChroot);
     req.regs[0] = static_cast<uint64_t>(copied);
-    if (victorios::user::sysIpcCall(2U, &req, &rep) == 0LL) {
+    if (victorios::user::sysIpcCallFast(g_activeVfsEp, &req, &rep) == 0LL) {
         for (size_t i = 0U; i < wantLen; ++i)
             g_activeVfsChroot[i] = want[i];
         g_activeVfsChroot[wantLen] = '\0';
+        g_vfsChrootIsRoot = (wantLen == 1U && want[0] == '/');
     }
 }
 
 /// @brief Check whether a real-namespace path lies strictly inside `proc->rootDir`.
 /// @param proc Active calling process entry.
-/// @param path Normalized real-namespace path.
+/// @param path Normalised real-namespace path.
 /// @param pathLen Byte length excluding trailing null terminator.
 /// @return True when unchrooted or `path` lies inside `proc->rootDir`.
 static bool isPathInsideRootDir(const victorios::sys::ProcessEntry* proc, const char* path,
@@ -876,7 +1128,7 @@ static int64_t checkAfUnixParentAccess(const victorios::sys::ProcessEntry* proc,
     victorios::ipc::IpcMessage sRep { };
     sReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::Stat);
     sReq.regs[0] = static_cast<uint64_t>(copied);
-    if (victorios::user::sysIpcCall(2U, &sReq, &sRep) != 0LL)
+    if (victorios::user::sysIpcCallFast(g_activeVfsEp, &sReq, &sRep) != 0LL)
         return victorios::abi::kErrIo;
     const int64_t rc = static_cast<int64_t>(sRep.regs[0]);
     if (rc != 0LL)
@@ -1007,7 +1259,7 @@ static victorios::sys::ProcessEntry* resolveCallerProcess(const victorios::ipc::
 /// @param clientBuf Caller SharedIpcBuffer holding raw path.
 /// @param rawLen Bounded path byte length passed in IPC register.
 /// @param vfsBuf Target POSIX-to-VFS buffer receiving the resolved canonical path.
-/// @return Byte length written to vfsBuf->path, or zero when normalization fails.
+/// @return Byte length written to vfsBuf->path, or zero when normalisation fails.
 static size_t resolveClientPathToVfs(const victorios::sys::ProcessEntry* proc,
     const victorios::ipc::SharedIpcBuffer* clientBuf, size_t rawLen,
     victorios::ipc::SharedIpcBuffer* vfsBuf) noexcept
@@ -1025,8 +1277,12 @@ static size_t resolveClientPathToVfs(const victorios::sys::ProcessEntry* proc,
     return outLen;
 }
 
-/// @brief Ring-3 entry point for the POSIX personality server (posix.elf).
-extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntry()
+/// @brief Default mapped `clientBuf` pointer shared across all `posix.elf` workers.
+static victorios::ipc::SharedIpcBuffer* g_defaultClientBuf = nullptr;
+
+/// @brief Execute the `posix.elf` request loop for logical worker `workerId`.
+/// @param workerId Worker index in `[0..kMaxServerWorkers-1]`.
+[[noreturn]] static void posixWorkerLoop(uint32_t workerId) noexcept
 {
     using namespace victorios::abi;
     using namespace victorios::fs;
@@ -1034,44 +1290,138 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
     using namespace victorios::sys;
     using namespace victorios::user;
 
-    initServerStackGuard();
+    SharedIpcBuffer* defaultBuf = g_defaultClientBuf;
+    SharedIpcBuffer* vfsBuf = g_workerVfsBufs[workerId];
+    SharedIpcBuffer* netBuf = g_workerNetBufs[workerId];
+    const uint32_t vfsEp = g_workerVfsEpSlots[workerId];
+    const uint32_t netEp = g_workerNetEpSlots[workerId];
+    const uint32_t scratchCap = kPosixScratchCapSlot + workerId;
 
-    if (sysMapFrame(3U, kClientPosixBufAddr, true) != 0LL
-        || sysMapFrame(4U, kPosixVfsBufAddr, true) != 0LL
-        || sysMapFrame(6U, kPosixNetBufAddr, true) != 0LL) {
-        sysExit(1LL);
-    }
-
-    auto* defaultBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kClientPosixBufAddr));
-    auto* vfsBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixVfsBufAddr));
-    auto* netBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixNetBufAddr));
-    for (size_t s = 0U; s < kMaxPosixClientSlots; ++s) {
-        const uint64_t addr = kPosixClientPoolBase + static_cast<uint64_t>(s) * 4096ULL;
-        if (sysMapFrame(static_cast<uint32_t>(10U + s), addr, true) == 0LL)
-            g_clientPoolBufs[s] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(addr));
-    }
-
-    (void)g_procs.createInitProcess();
-    g_sysv.reset();
-    {
-        IpcMessage initReq { };
-        IpcMessage initRep { };
-        initReq.label = 0x1100ULL;
-        (void)sysIpcCall(7U, &initReq, &initRep);
-    }
-
+    bool hasPendingReply = false;
+    IpcMessage pendingRep { };
     for (;;) {
         IpcMessage req { };
-        if (sysIpcReceive(1U, &req) != 0LL)
-            sysExit(2LL);
+        if (hasPendingReply) {
+            if (pendingRep.transferCapSlot == scratchCap) {
+                if (sysIpcReply(&pendingRep) != 0LL)
+                    sysExit(3LL);
+                (void)sysCapRevoke(scratchCap);
+                if (sysIpcReceive(1U, &req) != 0LL)
+                    sysExit(2LL);
+            } else if (sysIpcReplyRecvFast(1U, &pendingRep, &req) != 0LL) {
+                sysExit(2LL);
+            }
+        } else {
+            if (sysIpcReceive(1U, &req) != 0LL)
+                sysExit(2LL);
+        }
 
         IpcMessage rep { };
         rep.label = req.label;
+        const PosixOp op = static_cast<PosixOp>(req.label);
+
+        // Parallel shared-read fast path for hot read-only operations.
+        if (op == PosixOp::GetCreds || op == PosixOp::GetPid || op == PosixOp::GetPpid) {
+            SharedIpcBuffer* clientBuf = defaultBuf;
+            bool isM6Caller = false;
+            bool handled = false;
+            {
+                ScopedReadLock<ServerFutexPolicy> readGuard(g_procsLock);
+                ProcessEntry* proc = resolveCallerProcess(req, defaultBuf, clientBuf, isM6Caller);
+                if (proc == nullptr || proc->state != ProcessState::Running) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrPerm);
+                    handled = true;
+                } else if (op == PosixOp::GetPid) {
+                    rep.regs[0] = static_cast<uint64_t>(proc->pid);
+                    handled = true;
+                } else if (op == PosixOp::GetPpid) {
+                    rep.regs[0] = static_cast<uint64_t>(proc->ppid);
+                    handled = true;
+                } else {
+                    const bool regsOnly = (isM6Caller && req.regs[1] == 1ULL);
+                    if (!regsOnly && clientBuf == nullptr) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                    } else {
+                        if (!regsOnly) {
+                            copySpan(clientBuf->data,
+                                reinterpret_cast<const uint8_t*>(&proc->creds),
+                                sizeof(ProcessCredentials));
+                        }
+                        rep.regs[0] = 0ULL;
+                        rep.regs[1] = static_cast<uint64_t>(sizeof(ProcessCredentials));
+                        rep.regs[2] = (static_cast<uint64_t>(proc->creds.euid) << 32U)
+                            | static_cast<uint64_t>(proc->creds.uid);
+                        rep.regs[3] = (static_cast<uint64_t>(proc->creds.egid) << 32U)
+                            | static_cast<uint64_t>(proc->creds.gid);
+                    }
+                    handled = true;
+                }
+            }
+            if (handled) {
+                pendingRep = rep;
+                hasPendingReply = true;
+                continue;
+            }
+        } else if (op == PosixOp::Stat) {
+            SharedIpcBuffer* clientBuf = defaultBuf;
+            bool isM6Caller = false;
+            size_t statCopied = 0U;
+            bool canParallelVfs = false;
+            {
+                ScopedReadLock<ServerFutexPolicy> readGuard(g_procsLock);
+                ProcessEntry* proc = resolveCallerProcess(req, defaultBuf, clientBuf, isM6Caller);
+                if (proc != nullptr && proc->state == ProcessState::Running
+                    && clientBuf != nullptr && vfsBuf != nullptr) {
+                    const size_t lenIdx = isM6Caller ? 1U : 0U;
+                    const size_t rootLen = boundedLength(proc->rootDir, victorios::sys::kMaxCwdLen);
+                    if (rootLen == 1U && proc->rootDir[0] == '/' && !g_vfsChrootEverUsed
+                        && g_vfsChrootIsRoot) {
+                        syncVfsCallerCreds(workerId, *vfsBuf, proc->creds);
+                        statCopied = resolveClientPathToVfs(
+                            proc, clientBuf, static_cast<size_t>(req.regs[lenIdx]), vfsBuf);
+                        if (statCopied > 0U) {
+                            int32_t procPid = 0;
+                            int32_t procFd = -1;
+                            int32_t ptsStatId = -1;
+                            const victorios::types::StringView pathView(vfsBuf->path, statCopied);
+                            if (ProcFs::parsePathWithCaller(pathView, proc->pid, procPid, procFd)
+                                    == ProcPathKind::None
+                                && !PtyTable::parsePtsPath(pathView, ptsStatId)) {
+                                canParallelVfs = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (canParallelVfs) {
+                IpcMessage vReq { };
+                IpcMessage vRep { };
+                vReq.label = static_cast<uint64_t>(VfsOp::Stat);
+                vReq.regs[0] = static_cast<uint64_t>(statCopied);
+                if (sysIpcCallFast(vfsEp, &vReq, &vRep) != 0LL) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                } else {
+                    if (static_cast<int64_t>(vRep.regs[0]) == 0LL)
+                        copySpan(clientBuf->data, vfsBuf->data, sizeof(StatExtMeta));
+                    rep.regs[0] = vRep.regs[0];
+                    rep.regs[1] = vRep.regs[1];
+                    rep.regs[2] = vRep.regs[2];
+                    rep.regs[3] = vRep.regs[3];
+                }
+                pendingRep = rep;
+                hasPendingReply = true;
+                continue;
+            }
+        }
+
+        ScopedWriteLock<ServerFutexPolicy> writeGuard(g_procsLock);
+        g_activeVfsEp = vfsEp;
+        g_activeNetEp = netEp;
+        g_activeScratchCap = scratchCap;
 
         SharedIpcBuffer* clientBuf = defaultBuf;
         bool isM6Caller = false;
         ProcessEntry* proc = resolveCallerProcess(req, defaultBuf, clientBuf, isM6Caller);
-        const PosixOp op = static_cast<PosixOp>(req.label);
         const bool isUnboundRegister = (op == PosixOp::RegisterTid && isM6Caller && proc == nullptr);
         if (op == PosixOp::Shutdown) {
             const ProcessEntry* initProc = g_procs.findProcess(1);
@@ -1081,18 +1431,18 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 && proc->creds.isRoot());
             if (!callerRoot && !initRoot) {
                 rep.regs[0] = static_cast<uint64_t>(kErrPerm);
-                if (sysIpcReply(&rep) != 0LL)
-                    sysExit(3LL);
+                pendingRep = rep;
+                hasPendingReply = true;
                 continue;
             }
         } else if (!isUnboundRegister && (proc == nullptr || proc->state != ProcessState::Running)) {
             rep.regs[0] = static_cast<uint64_t>(kErrPerm);
-            if (sysIpcReply(&rep) != 0LL)
-                sysExit(3LL);
+            pendingRep = rep;
+            hasPendingReply = true;
             continue;
         }
         if (proc != nullptr) {
-            writeCallerCreds(*vfsBuf, proc->creds);
+            syncVfsCallerCreds(workerId, *vfsBuf, proc->creds);
             syncVfsChroot(vfsBuf, proc);
         }
 
@@ -1174,7 +1524,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                         IpcMessage sRep { };
                         sReq.label = static_cast<uint64_t>(VfsOp::Fstat);
                         sReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(copy.backendId));
-                        if (sysIpcCall(2U, &sReq, &sRep) != 0LL
+                        if (sysIpcCallFast(g_activeVfsEp, &sReq, &sRep) != 0LL
                             || static_cast<int64_t>(sRep.regs[0]) != 0LL) {
                             rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                             break;
@@ -1191,7 +1541,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                         IpcMessage pRep { };
                         pReq.label = static_cast<uint64_t>(VfsOp::GetPath);
                         pReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(copy.backendId));
-                        if (sysIpcCall(2U, &pReq, &pRep) != 0LL
+                        if (sysIpcCallFast(g_activeVfsEp, &pReq, &pRep) != 0LL
                             || static_cast<int64_t>(pRep.regs[0]) <= 0LL) {
                             rep.regs[0] = static_cast<uint64_t>(kErrPermission);
                             break;
@@ -1208,7 +1558,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                             oReq.regs[0] = static_cast<uint64_t>(pLen);
                             oReq.regs[1] = static_cast<uint64_t>(openFlags);
                             oReq.regs[2] = 0ULL;
-                            if (sysIpcCall(2U, &oReq, &oRep) != 0LL
+                            if (sysIpcCallFast(g_activeVfsEp, &oReq, &oRep) != 0LL
                                 || static_cast<int64_t>(oRep.regs[0]) != 0LL) {
                                 rep.regs[0] = static_cast<uint64_t>(kErrPermission);
                                 break;
@@ -1217,7 +1567,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                             IpcMessage cRep { };
                             cReq.label = static_cast<uint64_t>(VfsOp::Close);
                             cReq.regs[0] = oRep.regs[1];
-                            (void)sysIpcCall(2U, &cReq, &cRep);
+                            (void)sysIpcCallFast(g_activeVfsEp, &cReq, &cRep);
                         }
                         copy.offset = 0ULL;
                         copy.flags = openFlags;
@@ -1227,7 +1577,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                             tReq.label = static_cast<uint64_t>(VfsOp::Truncate);
                             tReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(copy.backendId));
                             tReq.regs[1] = 0ULL;
-                            (void)sysIpcCall(2U, &tReq, &tRep);
+                            (void)sysIpcCallFast(g_activeVfsEp, &tReq, &tRep);
                         }
                     }
                     const int32_t newFd = proc->fds.allocate(copy);
@@ -1311,7 +1661,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.regs[0] = static_cast<uint64_t>(copied);
             vReq.regs[1] = static_cast<uint64_t>(openFlags);
             vReq.regs[2] = static_cast<uint64_t>(createMode);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -1319,7 +1669,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             if (openRc == kErrIsDir && (openFlags & 3U) == kOpenReadOnly
                 && (openFlags & (kOpenCreate | kOpenTrunc)) == 0U) {
                 vReq.regs[1] = static_cast<uint64_t>(openFlags | kOpenDirectory);
-                if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+                if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                     break;
                 }
@@ -1347,7 +1697,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 IpcMessage stRep { };
                 stReq.label = static_cast<uint64_t>(VfsOp::Fstat);
                 stReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(nodeIdx));
-                if (sysIpcCall(2U, &stReq, &stRep) == 0LL && static_cast<int64_t>(stRep.regs[0]) == 0LL) {
+                if (sysIpcCallFast(g_activeVfsEp, &stReq, &stRep) == 0LL && static_cast<int64_t>(stRep.regs[0]) == 0LL) {
                     const uint32_t fmode = static_cast<uint32_t>((stRep.regs[1] >> 16U) & 07777ULL);
                     StatExtMeta fmeta { };
                     copySpan(reinterpret_cast<uint8_t*>(&fmeta), vfsBuf->data, sizeof(fmeta));
@@ -1364,7 +1714,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                         IpcMessage cRep { };
                         cReq.label = static_cast<uint64_t>(VfsOp::Close);
                         cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(nodeIdx));
-                        (void)sysIpcCall(2U, &cReq, &cRep);
+                        (void)sysIpcCallFast(g_activeVfsEp, &cReq, &cRep);
                         rep.regs[0] = static_cast<uint64_t>(kErrPermission);
                         break;
                     }
@@ -1377,7 +1727,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 IpcMessage cRep { };
                 cReq.label = static_cast<uint64_t>(VfsOp::Close);
                 cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(nodeIdx));
-                (void)sysIpcCall(2U, &cReq, &cRep);
+                (void)sysIpcCallFast(g_activeVfsEp, &cReq, &cRep);
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
@@ -1427,13 +1777,21 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 ? static_cast<size_t>(req.regs[2])
                 : kIpcDataMax;
             if (entry->kind == FdKind::Socket) {
+                size_t end = 0U;
+                if (LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const int64_t got = localUnixRead(*pair, end, clientBuf->data, maxBytes, false);
+                    if (got == kErrAgain && (entry->flags & kOpenNonBlock) != 0U)
+                        rep.regs[1] = 1ULL;
+                    rep.regs[0] = static_cast<uint64_t>(got);
+                    break;
+                }
                 IpcMessage nReq { };
                 IpcMessage nRep { };
                 nReq.label = static_cast<uint64_t>(NetOp::RecvFrom);
                 nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
                 nReq.regs[1] = static_cast<uint64_t>(maxBytes);
                 nReq.regs[2] = 0ULL;
-                if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+                if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                     break;
                 }
@@ -1470,6 +1828,18 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(rc);
                 break;
             }
+            if (entry->kind == FdKind::PipeRead) {
+                if (victorios::fs::PipeBuffer* lp = getLocalPipe(entry->backendId)) {
+                    int64_t readRc = lp->read(victorios::types::Span<uint8_t>(clientBuf->data, maxBytes));
+                    if (isM6Caller && readRc == 0LL && lp->writerCount() > 0U) {
+                        readRc = kErrAgain;
+                        if ((entry->flags & kOpenNonBlock) != 0U)
+                            rep.regs[1] = 1ULL;
+                    }
+                    rep.regs[0] = static_cast<uint64_t>(readRc);
+                    break;
+                }
+            }
             IpcMessage vReq { };
             IpcMessage vRep { };
             if (entry->kind == FdKind::VfsFile || entry->kind == FdKind::Rtc) {
@@ -1488,7 +1858,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                 break;
             }
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -1525,6 +1895,14 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 : kIpcDataMax;
             const size_t vfsLen = len < kIpcPayloadMax ? len : kIpcPayloadMax;
             if (entry->kind == FdKind::Socket) {
+                size_t end = 0U;
+                if (LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const int64_t wrote = localUnixWrite(*pair, end, clientBuf->data, len);
+                    if (wrote == kErrAgain && (entry->flags & kOpenNonBlock) != 0U)
+                        rep.regs[1] = 1ULL;
+                    rep.regs[0] = static_cast<uint64_t>(wrote);
+                    break;
+                }
                 copySpan(netBuf->data, clientBuf->data, len);
                 IpcMessage nReq { };
                 IpcMessage nRep { };
@@ -1532,7 +1910,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
                 nReq.regs[1] = static_cast<uint64_t>(len);
                 nReq.regs[2] = 0ULL;
-                rep.regs[0] = sysIpcCall(5U, &nReq, &nRep) == 0LL
+                rep.regs[0] = sysIpcCallFast(g_activeNetEp, &nReq, &nRep) == 0LL
                     ? nRep.regs[0]
                     : static_cast<uint64_t>(kErrInvalidArg);
                 break;
@@ -1571,16 +1949,23 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(n);
                 break;
             }
+            if (entry->kind == FdKind::PipeWrite) {
+                if (victorios::fs::PipeBuffer* lp = getLocalPipe(entry->backendId)) {
+                    const int64_t writeRc = lp->write(
+                        victorios::types::Span<const uint8_t>(clientBuf->data, len));
+                    rep.regs[0] = static_cast<uint64_t>(writeRc);
+                    break;
+                }
+            }
             if (entry->kind == FdKind::VfsFile && (entry->flags & kOpenAppend) != 0U) {
                 IpcMessage sReq { };
                 IpcMessage sRep { };
                 sReq.label = static_cast<uint64_t>(VfsOp::Fstat);
                 sReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-                if (sysIpcCall(2U, &sReq, &sRep) == 0LL && static_cast<int64_t>(sRep.regs[0]) == 0LL)
+                if (sysIpcCallFast(g_activeVfsEp, &sReq, &sRep) == 0LL && static_cast<int64_t>(sRep.regs[0]) == 0LL)
                     entry->offset = sRep.regs[2];
             }
             copySpan(vfsBuf->data, clientBuf->data, vfsLen);
-
             IpcMessage vReq { };
             IpcMessage vRep { };
             if (entry->kind == FdKind::Console) {
@@ -1607,7 +1992,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                 break;
             }
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -1626,12 +2011,13 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             }
             const FdEntry copy = *entry;
             if (proc != nullptr
-                && (copy.kind == FdKind::VfsFile || copy.kind == FdKind::Directory)) {
+                && (copy.kind == FdKind::VfsFile || copy.kind == FdKind::Directory)
+                && g_fileLocks.hasLocksForProcess(proc->pid)) {
                 IpcMessage sReq { };
                 IpcMessage sRep { };
                 sReq.label = static_cast<uint64_t>(VfsOp::Fstat);
                 sReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(copy.backendId));
-                if (sysIpcCall(2U, &sReq, &sRep) == 0LL
+                if (sysIpcCallFast(g_activeVfsEp, &sReq, &sRep) == 0LL
                     && static_cast<int64_t>(sRep.regs[0]) == 0LL) {
                     StatExtMeta meta { };
                     copySpan(reinterpret_cast<uint8_t*>(&meta), vfsBuf->data, sizeof(meta));
@@ -1689,7 +2075,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Stat);
             vReq.regs[0] = static_cast<uint64_t>(copied);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -1710,21 +2096,43 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
-            IpcMessage vReq { };
-            IpcMessage vRep { };
-            vReq.label = static_cast<uint64_t>(VfsOp::PipeCreate);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL || static_cast<int64_t>(vRep.regs[0]) != 0LL) {
-                rep.regs[0] = static_cast<uint64_t>(kErrNoMem);
-                break;
+            int32_t pipeIdx = -1;
+            for (size_t i = 0U; i < kMaxPosixLocalPipes; ++i) {
+                if (!g_localPipes[i].isActive()) {
+                    g_localPipes[i].openPair();
+                    pipeIdx = kLocalPipeIdBase + static_cast<int32_t>(i);
+                    break;
+                }
             }
-            const int32_t pipeIdx = static_cast<int32_t>(vRep.regs[1]);
+            if (pipeIdx < 0) {
+                IpcMessage vReq { };
+                IpcMessage vRep { };
+                vReq.label = static_cast<uint64_t>(VfsOp::PipeCreate);
+                if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL || static_cast<int64_t>(vRep.regs[0]) != 0LL) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrNoMem);
+                    break;
+                }
+                pipeIdx = static_cast<int32_t>(vRep.regs[1]);
+            }
             const int32_t rfd = proc->fds.allocate(FdEntry { FdKind::PipeRead, pipeIdx, 0ULL, 0U, false });
             const int32_t wfd = proc->fds.allocate(FdEntry { FdKind::PipeWrite, pipeIdx, 0ULL, 1U, false });
             if (rfd < 0 || wfd < 0) {
-                if (rfd >= 0)
+                if (rfd >= 0) {
+                    const FdEntry* re = proc->fds.getConst(rfd);
+                    if (re != nullptr)
+                        updateVfsPipeRef(*re, false);
                     (void)proc->fds.close(rfd);
-                if (wfd >= 0)
+                } else if (victorios::fs::PipeBuffer* lp = getLocalPipe(pipeIdx)) {
+                    lp->closeReader();
+                }
+                if (wfd >= 0) {
+                    const FdEntry* we = proc->fds.getConst(wfd);
+                    if (we != nullptr)
+                        updateVfsPipeRef(*we, false);
                     (void)proc->fds.close(wfd);
+                } else if (victorios::fs::PipeBuffer* lp = getLocalPipe(pipeIdx)) {
+                    lp->closeWriter();
+                }
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
@@ -1829,7 +2237,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage sRep { };
             sReq.label = static_cast<uint64_t>(VfsOp::Fstat);
             sReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            if (sysIpcCall(2U, &sReq, &sRep) != 0LL
+            if (sysIpcCallFast(g_activeVfsEp, &sReq, &sRep) != 0LL
                 || static_cast<int64_t>(sRep.regs[0]) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrIo);
                 break;
@@ -1895,7 +2303,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 IpcMessage vReq { };
                 IpcMessage vRep { };
                 vReq.label = static_cast<uint64_t>(VfsOp::Sync);
-                rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+                rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                     ? vRep.regs[0]
                     : static_cast<uint64_t>(kErrIo);
             } else {
@@ -2232,7 +2640,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             }
             ProcessEntry* childProc = g_procs.findProcess(childPid);
             if (childProc != nullptr) {
-                childProc->clientSlot = isM6Caller ? kUnboundClientSlot : 0U;
+                (void)g_procs.setClientSlot(childPid, isM6Caller ? kUnboundClientSlot : 0U);
                 childProc->forkBindToken = bindToken;
                 updateTablePipeRefs(childProc->fds, true);
                 for (size_t m = 0U; m < kProcessMaxMqs; ++m) {
@@ -2473,7 +2881,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage sRep { };
             sReq.label = static_cast<uint64_t>(VfsOp::Stat);
             sReq.regs[0] = static_cast<uint64_t>(execResolved);
-            if (sysIpcCall(2U, &sReq, &sRep) != 0LL
+            if (sysIpcCallFast(g_activeVfsEp, &sReq, &sRep) != 0LL
                 || static_cast<int64_t>(sRep.regs[0]) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                 break;
@@ -2513,6 +2921,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             if ((wantsSetUid || wantsSetGid) && proc->kernelTid != 0ULL) {
                 // Hash the authoritative VFS file contents with server privilege
                 // so execute-only setuid binaries can still be verified.
+                g_hasLastVfsCreds[workerId] = false;
                 writeCallerCreds(*vfsBuf, victorios::sys::kRootCreds);
                 IpcMessage oReq { };
                 IpcMessage oRep { };
@@ -2520,7 +2929,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 oReq.regs[0] = static_cast<uint64_t>(execResolved);
                 oReq.regs[1] = 0ULL;
                 oReq.regs[2] = 0ULL;
-                if (sysIpcCall(2U, &oReq, &oRep) == 0LL
+                if (sysIpcCallFast(g_activeVfsEp, &oReq, &oRep) == 0LL
                     && static_cast<int64_t>(oRep.regs[0]) == 0LL) {
                     const int32_t execNode = static_cast<int32_t>(oRep.regs[1]);
                     Sha256 hasher;
@@ -2535,7 +2944,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                         rReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(execNode));
                         rReq.regs[1] = offset;
                         rReq.regs[2] = kIpcPayloadMax;
-                        if (sysIpcCall(2U, &rReq, &rRep) != 0LL) {
+                        if (sysIpcCallFast(g_activeVfsEp, &rReq, &rRep) != 0LL) {
                             readOk = false;
                             break;
                         }
@@ -2556,8 +2965,9 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                     IpcMessage cRep { };
                     cReq.label = static_cast<uint64_t>(VfsOp::Close);
                     cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(execNode));
-                    (void)sysIpcCall(2U, &cReq, &cRep);
-                    writeCallerCreds(*vfsBuf, proc->creds);
+                    (void)sysIpcCallFast(g_activeVfsEp, &cReq, &cRep);
+                    g_hasLastVfsCreds[workerId] = false;
+                    syncVfsCallerCreds(workerId, *vfsBuf, proc->creds);
                     const bool isElf = (magicGot == 4U && magic[0] == 0x7FU
                         && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F');
                     if (readOk && isElf && offset > 0ULL) {
@@ -2621,12 +3031,33 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 break;
             }
             if (entry->kind == FdKind::PipeRead || entry->kind == FdKind::PipeWrite) {
+                if (const victorios::fs::PipeBuffer* lp = getLocalPipe(entry->backendId)) {
+                    if (!lp->isActive()) {
+                        rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
+                        break;
+                    }
+                    uint32_t events = 0U;
+                    if (entry->kind == FdKind::PipeWrite) {
+                        if (lp->readerCount() == 0U)
+                            events |= 0x08U;
+                        else if (lp->available() < victorios::fs::kPipeCapacity)
+                            events |= 0x04U;
+                    } else {
+                        if (lp->available() > 0U)
+                            events |= 0x01U;
+                        if (lp->writerCount() == 0U)
+                            events |= 0x10U;
+                    }
+                    rep.regs[0] = 0ULL;
+                    rep.regs[1] = static_cast<uint64_t>(events);
+                    break;
+                }
                 IpcMessage vReq { };
                 IpcMessage vRep { };
                 vReq.label = static_cast<uint64_t>(VfsOp::PipePoll);
                 vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
                 vReq.regs[1] = (entry->kind == FdKind::PipeWrite) ? 1ULL : 0ULL;
-                if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+                if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                     break;
                 }
@@ -2635,11 +3066,29 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 break;
             }
             if (entry->kind == FdKind::Socket) {
+                size_t end = 0U;
+                if (const LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const size_t peer = 1U - end;
+                    const victorios::fs::PipeBuffer& rxBuf = (end == 0U) ? pair->bToA : pair->aToB;
+                    const victorios::fs::PipeBuffer& txBuf = (end == 0U) ? pair->aToB : pair->bToA;
+                    uint32_t events = 0U;
+                    if (rxBuf.available() > 0U || pair->shutRd[end] || pair->refs[peer] == 0U
+                        || pair->shutWr[peer])
+                        events |= 0x01U;
+                    if (!pair->shutWr[end] && pair->refs[peer] > 0U && !pair->shutRd[peer]
+                        && txBuf.available() < victorios::fs::kPipeCapacity)
+                        events |= 0x04U;
+                    if (pair->refs[peer] == 0U || (pair->shutWr[peer] && pair->shutRd[peer]))
+                        events |= 0x10U;
+                    rep.regs[0] = 0ULL;
+                    rep.regs[1] = static_cast<uint64_t>(events);
+                    break;
+                }
                 IpcMessage nReq { };
                 IpcMessage nRep { };
                 nReq.label = static_cast<uint64_t>(NetOp::PollFd);
                 nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-                if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+                if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                     break;
                 }
@@ -2725,7 +3174,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Fstat);
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                 break;
             }
@@ -2743,23 +3192,26 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrBadCap);
                 break;
             }
+            const int32_t whence = static_cast<int32_t>(req.regs[3]);
             uint64_t fileSize = 0ULL;
-            if (entry->kind == FdKind::ProcFile) {
-                ProcPathKind procKind = ProcPathKind::None;
-                int32_t procPid = 0;
-                ProcFs::unpackHandle(entry->backendId, procKind, procPid);
-                char tmp[512] { };
-                fileSize = static_cast<uint64_t>(renderProcFile(procKind, procPid, tmp, sizeof(tmp)));
-            } else if (entry->kind == FdKind::VfsFile) {
-                IpcMessage vReq { };
-                IpcMessage vRep { };
-                vReq.label = static_cast<uint64_t>(VfsOp::Fstat);
-                vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-                if (sysIpcCall(2U, &vReq, &vRep) == 0LL && static_cast<int64_t>(vRep.regs[0]) == 0LL)
-                    fileSize = vRep.regs[2];
+            if (whence == 2) {
+                if (entry->kind == FdKind::ProcFile) {
+                    ProcPathKind procKind = ProcPathKind::None;
+                    int32_t procPid = 0;
+                    ProcFs::unpackHandle(entry->backendId, procKind, procPid);
+                    char tmp[512] { };
+                    fileSize = static_cast<uint64_t>(renderProcFile(procKind, procPid, tmp, sizeof(tmp)));
+                } else if (entry->kind == FdKind::VfsFile) {
+                    IpcMessage vReq { };
+                    IpcMessage vRep { };
+                    vReq.label = static_cast<uint64_t>(VfsOp::Fstat);
+                    vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
+                    if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL && static_cast<int64_t>(vRep.regs[0]) == 0LL)
+                        fileSize = vRep.regs[2];
+                }
             }
             const int64_t nextOff = proc->fds.seek(static_cast<int32_t>(req.regs[1]),
-                static_cast<int64_t>(req.regs[2]), static_cast<int32_t>(req.regs[3]), fileSize);
+                static_cast<int64_t>(req.regs[2]), whence, fileSize);
             rep.regs[0] = static_cast<uint64_t>(nextOff);
             break;
         }
@@ -2820,7 +3272,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::ReadDir);
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             vReq.regs[1] = entry->offset;
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -2850,7 +3302,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Mkdir);
             vReq.regs[0] = static_cast<uint64_t>(copied);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -2871,7 +3323,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Mkfifo);
             vReq.regs[0] = static_cast<uint64_t>(copied);
             vReq.regs[1] = static_cast<uint64_t>(mode);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -2889,7 +3341,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Unlink);
             vReq.regs[0] = static_cast<uint64_t>(copied);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -2994,7 +3446,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Stat);
             vReq.regs[0] = static_cast<uint64_t>(copied);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL || static_cast<int64_t>(vRep.regs[0]) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL || static_cast<int64_t>(vRep.regs[0]) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                 break;
             }
@@ -3040,7 +3492,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::GetPath);
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -3099,7 +3551,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Lstat);
             vReq.regs[0] = static_cast<uint64_t>(copied);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -3139,7 +3591,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Symlink);
             vReq.regs[0] = static_cast<uint64_t>(tLen);
             vReq.regs[1] = static_cast<uint64_t>(lLen);
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -3202,7 +3654,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                     IpcMessage pRep { };
                     pReq.label = static_cast<uint64_t>(VfsOp::GetPath);
                     pReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-                    if (sysIpcCall(2U, &pReq, &pRep) == 0LL && static_cast<int64_t>(pRep.regs[0]) > 0LL) {
+                    if (sysIpcCallFast(g_activeVfsEp, &pReq, &pRep) == 0LL && static_cast<int64_t>(pRep.regs[0]) > 0LL) {
                         const size_t pLen = static_cast<size_t>(pRep.regs[0]) < sizeof(targetBuf)
                             ? static_cast<size_t>(pRep.regs[0])
                             : (sizeof(targetBuf) - 1U);
@@ -3252,7 +3704,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Readlink);
             vReq.regs[0] = static_cast<uint64_t>(copied);
             vReq.regs[1] = req.regs[2];
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -3277,7 +3729,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 static_cast<PosixOp>(req.label) == PosixOp::Rename ? VfsOp::Rename : VfsOp::Link);
             vReq.regs[0] = static_cast<uint64_t>(l1);
             vReq.regs[1] = static_cast<uint64_t>(l2);
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -3293,7 +3745,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Rmdir);
             vReq.regs[0] = static_cast<uint64_t>(copied);
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -3310,7 +3762,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Chmod);
             vReq.regs[0] = static_cast<uint64_t>(copied);
             vReq.regs[1] = req.regs[2];
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -3330,7 +3782,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Fchmod);
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             vReq.regs[1] = req.regs[2];
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -3422,7 +3874,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Truncate);
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             vReq.regs[1] = req.regs[2];
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -3642,7 +4094,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                     rep.regs[0] = static_cast<uint64_t>(kErrPerm);
                     break;
                 }
-                target->clientSlot = slot;
+                (void)g_procs.setClientSlot(targetPid, slot);
                 target->kernelTid = authTid;
                 target->forkBindToken = 0ULL;
                 rep.regs[0] = 0ULL;
@@ -3946,7 +4398,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             nReq.regs[2] = req.regs[3];
             nReq.regs[3] = (static_cast<uint64_t>(proc->creds.euid) << 1U)
                 | (proc->creds.isRoot() ? 1ULL : 0ULL);
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -3964,7 +4416,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 IpcMessage cRep { };
                 cReq.label = static_cast<uint64_t>(NetOp::Close);
                 cReq.regs[0] = static_cast<uint64_t>(sockId);
-                (void)sysIpcCall(5U, &cReq, &cRep);
+                (void)sysIpcCallFast(g_activeNetEp, &cReq, &cRep);
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
@@ -3980,6 +4432,13 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             if (entry->kind != FdKind::Socket) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
+            }
+            {
+                size_t end = 0U;
+                if (getLocalUnixPair(entry->backendId, end) != nullptr) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                    break;
+                }
             }
             if (!copyConfinedSocketAddr(proc, clientBuf, netBuf)) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
@@ -4016,7 +4475,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             nReq.regs[1] = (static_cast<uint64_t>(proc->creds.euid) << 1U)
                 | (proc->creds.isRoot() ? 1ULL : 0ULL);
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4035,11 +4494,18 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
+            {
+                size_t end = 0U;
+                if (getLocalUnixPair(entry->backendId, end) != nullptr) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::Listen);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            rep.regs[0] = sysIpcCall(5U, &nReq, &nRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeNetEp, &nReq, &nRep) == 0LL
                 ? nRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -4058,11 +4524,18 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
+            {
+                size_t end = 0U;
+                if (getLocalUnixPair(entry->backendId, end) != nullptr) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::Accept);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4081,7 +4554,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 IpcMessage cRep { };
                 cReq.label = static_cast<uint64_t>(NetOp::Close);
                 cReq.regs[0] = static_cast<uint64_t>(newSockId);
-                (void)sysIpcCall(5U, &cReq, &cRep);
+                (void)sysIpcCallFast(g_activeNetEp, &cReq, &cRep);
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
@@ -4098,6 +4571,13 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             if (entry->kind != FdKind::Socket) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
+            }
+            {
+                size_t end = 0U;
+                if (getLocalUnixPair(entry->backendId, end) != nullptr) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrIsConn);
+                    break;
+                }
             }
             if (!copyConfinedSocketAddr(proc, clientBuf, netBuf)) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
@@ -4117,7 +4597,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::Connect);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            rep.regs[0] = sysIpcCall(5U, &nReq, &nRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeNetEp, &nReq, &nRep) == 0LL
                 ? nRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -4135,6 +4615,15 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             const size_t len = req.regs[2] < kIpcDataMax
                 ? static_cast<size_t>(req.regs[2])
                 : kIpcDataMax;
+            {
+                size_t end = 0U;
+                if (LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const int64_t wrote = localUnixWrite(*pair, end, clientBuf->data, len);
+                    rep.regs[0] = static_cast<uint64_t>(wrote);
+                    rep.regs[1] = (entry->flags & kOpenNonBlock) != 0U ? 1ULL : 0ULL;
+                    break;
+                }
+            }
             if (req.regs[3] != 0ULL) {
                 if (!copyConfinedSocketAddr(proc, clientBuf, netBuf)) {
                     rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
@@ -4156,9 +4645,10 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             nReq.regs[1] = static_cast<uint64_t>(len);
             nReq.regs[2] = req.regs[3];
-            rep.regs[0] = sysIpcCall(5U, &nReq, &nRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeNetEp, &nReq, &nRep) == 0LL
                 ? nRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
+            rep.regs[1] = (entry->flags & kOpenNonBlock) != 0U ? 1ULL : 0ULL;
             break;
         }
         case PosixOp::SockRecv: {
@@ -4174,13 +4664,31 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             const size_t maxBytes = req.regs[2] < kIpcDataMax
                 ? static_cast<size_t>(req.regs[2])
                 : kIpcDataMax;
+            {
+                size_t end = 0U;
+                if (LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const bool peek = (req.regs[3] & 0x02ULL) != 0ULL;
+                    const int64_t got = localUnixRead(*pair, end, clientBuf->data, maxBytes, peek);
+                    if (got >= 0LL) {
+                        victorios::net::NetEndpointAddr unixAddr { };
+                        unixAddr.family = static_cast<uint16_t>(victorios::net::kAfUnix);
+                        copyNetEndpointToBuf(clientBuf->path, &unixAddr);
+                    } else if (got == kErrAgain) {
+                        rep.regs[2] = static_cast<uint64_t>(
+                            static_cast<int64_t>(pair->rcvTimeoutMs[end]));
+                    }
+                    rep.regs[0] = static_cast<uint64_t>(got);
+                    rep.regs[1] = (entry->flags & kOpenNonBlock) != 0U ? 1ULL : 0ULL;
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::RecvFrom);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             nReq.regs[1] = static_cast<uint64_t>(maxBytes);
             nReq.regs[2] = req.regs[3];
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4189,8 +4697,11 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 copyNetEndpointToBuf(clientBuf->path, netBuf->path);
                 if (got > 0LL)
                     copySpan(clientBuf->data, netBuf->data, static_cast<size_t>(got));
+            } else if (got == kErrAgain) {
+                rep.regs[2] = nRep.regs[1];
             }
             rep.regs[0] = static_cast<uint64_t>(got);
+            rep.regs[1] = (entry->flags & kOpenNonBlock) != 0U ? 1ULL : 0ULL;
             break;
         }
         case PosixOp::SockShutdown: {
@@ -4203,12 +4714,31 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
+            {
+                size_t end = 0U;
+                if (LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const int32_t how = static_cast<int32_t>(req.regs[2]);
+                    if (how == victorios::net::kShutRd) {
+                        pair->shutRd[end] = true;
+                    } else if (how == victorios::net::kShutWr) {
+                        pair->shutWr[end] = true;
+                    } else if (how == victorios::net::kShutRdWr) {
+                        pair->shutRd[end] = true;
+                        pair->shutWr[end] = true;
+                    } else {
+                        rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
+                        break;
+                    }
+                    rep.regs[0] = 0ULL;
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::Shutdown);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             nReq.regs[1] = req.regs[2];
-            rep.regs[0] = sysIpcCall(5U, &nReq, &nRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeNetEp, &nReq, &nRep) == 0LL
                 ? nRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -4223,11 +4753,21 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
+            {
+                size_t end = 0U;
+                if (getLocalUnixPair(entry->backendId, end) != nullptr) {
+                    victorios::net::NetEndpointAddr unixAddr { };
+                    unixAddr.family = static_cast<uint16_t>(victorios::net::kAfUnix);
+                    copyNetEndpointToBuf(clientBuf->path, &unixAddr);
+                    rep.regs[0] = 0ULL;
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::SockName);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4246,11 +4786,21 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
+            {
+                size_t end = 0U;
+                if (getLocalUnixPair(entry->backendId, end) != nullptr) {
+                    victorios::net::NetEndpointAddr unixAddr { };
+                    unixAddr.family = static_cast<uint16_t>(victorios::net::kAfUnix);
+                    copyNetEndpointToBuf(clientBuf->path, &unixAddr);
+                    rep.regs[0] = 0ULL;
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::PeerName);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4269,13 +4819,50 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrNotSock);
                 break;
             }
+            {
+                size_t end = 0U;
+                if (const LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const int32_t level = static_cast<int32_t>(req.regs[2]);
+                    const int32_t optName = static_cast<int32_t>(req.regs[3]);
+                    if (level == victorios::net::kSolSocket) {
+                        if (optName == victorios::net::kSoType) {
+                            rep.regs[0] = 0ULL;
+                            rep.regs[1] = static_cast<uint64_t>(victorios::net::kSockStream);
+                            break;
+                        }
+                        if (optName == victorios::net::kSoError) {
+                            rep.regs[0] = 0ULL;
+                            rep.regs[1] = 0ULL;
+                            break;
+                        }
+                        if (optName == victorios::net::kSoDomain) {
+                            rep.regs[0] = 0ULL;
+                            rep.regs[1] = static_cast<uint64_t>(victorios::net::kAfUnix);
+                            break;
+                        }
+                        if (optName == victorios::net::kSoSndBuf || optName == victorios::net::kSoRcvBuf) {
+                            rep.regs[0] = 0ULL;
+                            rep.regs[1] = static_cast<uint64_t>(victorios::fs::kPipeCapacity);
+                            break;
+                        }
+                        if (optName == victorios::net::kSoRcvTimeoOld || optName == victorios::net::kSoRcvTimeoNew) {
+                            rep.regs[0] = 0ULL;
+                            rep.regs[1] = static_cast<uint64_t>(static_cast<int64_t>(pair->rcvTimeoutMs[end]));
+                            break;
+                        }
+                    }
+                    rep.regs[0] = 0ULL;
+                    rep.regs[1] = 0ULL;
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::GetSockOpt);
             nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             nReq.regs[1] = req.regs[2];
             nReq.regs[2] = req.regs[3];
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4295,6 +4882,20 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             }
             int32_t optVal = 0;
             copySpan(reinterpret_cast<uint8_t*>(&optVal), clientBuf->data, sizeof(optVal));
+            {
+                size_t end = 0U;
+                if (LocalUnixPair* pair = getLocalUnixPair(entry->backendId, end)) {
+                    const int32_t level = static_cast<int32_t>(req.regs[2]);
+                    const int32_t optName = static_cast<int32_t>(req.regs[3]);
+                    if (level == victorios::net::kSolSocket
+                        && (optName == victorios::net::kSoRcvTimeoOld
+                            || optName == victorios::net::kSoRcvTimeoNew)) {
+                        pair->rcvTimeoutMs[end] = optVal > 0 ? optVal : 0;
+                    }
+                    rep.regs[0] = 0ULL;
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::SetSockOpt);
@@ -4302,7 +4903,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             nReq.regs[1] = req.regs[2];
             nReq.regs[2] = req.regs[3];
             nReq.regs[3] = static_cast<uint64_t>(static_cast<int64_t>(optVal));
-            rep.regs[0] = sysIpcCall(5U, &nReq, &nRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeNetEp, &nReq, &nRep) == 0LL
                 ? nRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -4327,12 +4928,45 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrAfNoSupport);
                 break;
             }
+            const bool nonBlock = (rawType & 0x800U) != 0U;
+            const bool cloexec = (rawType & 0x80000U) != 0U;
+            if (baseType == victorios::net::kSockStream) {
+                int32_t localBaseId = -1;
+                size_t localSlot = 0U;
+                for (size_t i = 0U; i < kMaxLocalUnixPairs; ++i) {
+                    if (!g_localUnixPairs[i].active) {
+                        g_localUnixPairs[i].open();
+                        localSlot = i;
+                        localBaseId = kLocalUnixSockIdBase + static_cast<int32_t>(i * 2U);
+                        break;
+                    }
+                }
+                if (localBaseId >= 0) {
+                    const int32_t fdA = proc->fds.allocate(FdEntry { FdKind::Socket,
+                        localBaseId, 0ULL, nonBlock ? kOpenNonBlock : 0U, cloexec });
+                    const int32_t fdB = fdA >= 0
+                        ? proc->fds.allocate(FdEntry { FdKind::Socket,
+                              localBaseId + 1, 0ULL, nonBlock ? kOpenNonBlock : 0U, cloexec })
+                        : -1;
+                    if (fdA < 0 || fdB < 0) {
+                        if (fdA >= 0)
+                            (void)proc->fds.close(fdA);
+                        g_localUnixPairs[localSlot].reset();
+                        rep.regs[0] = static_cast<uint64_t>(kErrMFile);
+                        break;
+                    }
+                    rep.regs[0] = 0ULL;
+                    rep.regs[1] = static_cast<uint64_t>(fdA);
+                    rep.regs[2] = static_cast<uint64_t>(fdB);
+                    break;
+                }
+            }
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::SocketPair);
             nReq.regs[0] = req.regs[1];
             nReq.regs[1] = static_cast<uint64_t>(rawType & 0xFFU);
-            if (sysIpcCall(5U, &nReq, &nRep) != 0LL) {
+            if (sysIpcCallFast(g_activeNetEp, &nReq, &nRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4342,8 +4976,6 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             }
             const int32_t sA = static_cast<int32_t>(static_cast<int64_t>(nRep.regs[1]));
             const int32_t sB = static_cast<int32_t>(static_cast<int64_t>(nRep.regs[2]));
-            const bool nonBlock = (rawType & 0x800U) != 0U;
-            const bool cloexec = (rawType & 0x80000U) != 0U;
             const int32_t fdA = proc->fds.allocate(FdEntry { FdKind::Socket,
                 sA, 0ULL, nonBlock ? kOpenNonBlock : 0U, cloexec });
             const int32_t fdB = fdA >= 0
@@ -4357,9 +4989,9 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 IpcMessage cRep { };
                 cReq.label = static_cast<uint64_t>(NetOp::Close);
                 cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(sA));
-                (void)sysIpcCall(5U, &cReq, &cRep);
+                (void)sysIpcCallFast(g_activeNetEp, &cReq, &cRep);
                 cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(sB));
-                (void)sysIpcCall(5U, &cReq, &cRep);
+                (void)sysIpcCallFast(g_activeNetEp, &cReq, &cRep);
                 rep.regs[0] = static_cast<uint64_t>(kErrMFile);
                 break;
             }
@@ -4372,7 +5004,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vReq { };
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Sync);
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrIo);
             break;
@@ -4406,7 +5038,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                     ? static_cast<uint64_t>(static_cast<int64_t>(entry->backendId))
                     : static_cast<uint64_t>(-1LL);
             }
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrIo);
                 break;
             }
@@ -4430,7 +5062,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             if (!isWrite) {
                 vReq.label = static_cast<uint64_t>(VfsOp::RtcRead);
-                if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+                if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(kErrIo);
                     break;
                 }
@@ -4446,7 +5078,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             }
             copySpan(vfsBuf->data, clientBuf->data, sizeof(victorios::hal::RtcDateTime));
             vReq.label = static_cast<uint64_t>(VfsOp::RtcWrite);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrIo);
                 break;
             }
@@ -4685,7 +5317,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::GetPath);
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                 break;
             }
@@ -4736,7 +5368,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.regs[1] = static_cast<uint64_t>(static_cast<uint32_t>(req.regs[2] >> 32U));
             vReq.regs[2] = static_cast<uint64_t>(static_cast<uint32_t>(req.regs[2] & 0xFFFFFFFFULL));
             vReq.regs[3] = req.regs[3];
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -4761,7 +5393,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             vReq.regs[1] = static_cast<uint64_t>(static_cast<uint32_t>(req.regs[2] >> 32U));
             vReq.regs[2] = static_cast<uint64_t>(static_cast<uint32_t>(req.regs[2] & 0xFFFFFFFFULL));
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -4802,7 +5434,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Utimens);
             vReq.regs[0] = static_cast<uint64_t>(copied);
             vReq.regs[1] = req.regs[2];
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
@@ -4831,20 +5463,31 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             vReq.label = static_cast<uint64_t>(VfsOp::Futimens);
             vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
             vReq.regs[1] = req.regs[2];
-            rep.regs[0] = sysIpcCall(2U, &vReq, &vRep) == 0LL
+            rep.regs[0] = sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) == 0LL
                 ? vRep.regs[0]
                 : static_cast<uint64_t>(kErrInvalidArg);
             break;
         }
         case PosixOp::GetCreds: {
-            if (proc == nullptr || clientBuf == nullptr) {
+            if (proc == nullptr) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                 break;
             }
-            copySpan(clientBuf->data, reinterpret_cast<const uint8_t*>(&proc->creds),
-                sizeof(ProcessCredentials));
+            const bool regsOnly = (isM6Caller && req.regs[1] == 1ULL);
+            if (!regsOnly) {
+                if (clientBuf == nullptr) {
+                    rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
+                    break;
+                }
+                copySpan(clientBuf->data, reinterpret_cast<const uint8_t*>(&proc->creds),
+                    sizeof(ProcessCredentials));
+            }
             rep.regs[0] = 0ULL;
             rep.regs[1] = static_cast<uint64_t>(sizeof(ProcessCredentials));
+            rep.regs[2] = (static_cast<uint64_t>(proc->creds.euid) << 32U)
+                | static_cast<uint64_t>(proc->creds.uid);
+            rep.regs[3] = (static_cast<uint64_t>(proc->creds.egid) << 32U)
+                | static_cast<uint64_t>(proc->creds.gid);
             break;
         }
         case PosixOp::SetCreds: {
@@ -4911,7 +5554,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Stat);
             vReq.regs[0] = static_cast<uint64_t>(copied);
-            if (sysIpcCall(2U, &vReq, &vRep) != 0LL || static_cast<int64_t>(vRep.regs[0]) != 0LL) {
+            if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL || static_cast<int64_t>(vRep.regs[0]) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrNoEnt);
                 break;
             }
@@ -4924,6 +5567,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                 rep.regs[0] = static_cast<uint64_t>(kErrNameTooLong);
                 break;
             }
+            g_vfsChrootEverUsed = true;
             rep.regs[0] = 0ULL;
             break;
         }
@@ -5232,7 +5876,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
                     vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(nodeIdx));
                     vReq.regs[1] = copied;
                     vReq.regs[2] = allocBytes - copied;
-                    if (sysIpcCall(2U, &vReq, &vRep) != 0LL) {
+                    if (sysIpcCallFast(g_activeVfsEp, &vReq, &vRep) != 0LL) {
                         rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
                         break;
                     }
@@ -5318,15 +5962,15 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
             IpcMessage iReq { };
             IpcMessage iRep { };
             iReq.label = 0x1103ULL;
-            (void)sysIpcCall(7U, &iReq, &iRep);
+            (void)sysIpcCallFast(7U, &iReq, &iRep);
             IpcMessage vReq { };
             IpcMessage vRep { };
             vReq.label = static_cast<uint64_t>(VfsOp::Shutdown);
-            (void)sysIpcCall(2U, &vReq, &vRep);
+            (void)sysIpcCallFast(g_activeVfsEp, &vReq, &vRep);
             IpcMessage nReq { };
             IpcMessage nRep { };
             nReq.label = static_cast<uint64_t>(NetOp::ServerShutdown);
-            (void)sysIpcCall(5U, &nReq, &nRep);
+            (void)sysIpcCallFast(g_activeNetEp, &nReq, &nRep);
             rep.regs[0] = 0ULL;
             (void)sysIpcReply(&rep);
             sysExit(0LL);
@@ -5337,9 +5981,91 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
         }
         }
 
-        if (sysIpcReply(&rep) != 0LL)
-            sysExit(3LL);
-        if (rep.transferCapSlot == kPosixScratchCapSlot)
-            (void)sysCapRevoke(kPosixScratchCapSlot);
+        pendingRep = rep;
+        hasPendingReply = true;
     }
+}
+
+/// @brief Entry trampoline for `posix.elf` worker thread `1`.
+[[noreturn]] static void posixWorkerEntry1() noexcept { posixWorkerLoop(1U); }
+
+/// @brief Entry trampoline for `posix.elf` worker thread `2`.
+[[noreturn]] static void posixWorkerEntry2() noexcept { posixWorkerLoop(2U); }
+
+/// @brief Entry trampoline for `posix.elf` worker thread `3`.
+[[noreturn]] static void posixWorkerEntry3() noexcept { posixWorkerLoop(3U); }
+
+/// @brief Ring-3 entry point for the POSIX personality server (`posix.elf`).
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntry()
+{
+    using namespace victorios::abi;
+    using namespace victorios::ipc;
+    using namespace victorios::mm;
+    using namespace victorios::user;
+
+    initServerStackGuard();
+
+    if (sysMapFrame(3U, kClientPosixBufAddr, true) != 0LL
+        || sysMapFrame(4U, kPosixVfsBufAddr, true) != 0LL
+        || sysMapFrame(6U, kPosixNetBufAddr, true) != 0LL) {
+        sysExit(1LL);
+    }
+
+    g_defaultClientBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kClientPosixBufAddr));
+    g_workerVfsBufs[0] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixVfsBufAddr));
+    g_workerNetBufs[0] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixNetBufAddr));
+    for (size_t w = 0U; w < kMaxServerWorkers - 1U; ++w) {
+        const uint32_t idx = static_cast<uint32_t>(w);
+        const uint64_t vAddr = kPosixVfsWorkerBufBase + static_cast<uint64_t>(w) * sizeof(SharedIpcBuffer);
+        const uint64_t nAddr = kPosixNetWorkerBufBase + static_cast<uint64_t>(w) * sizeof(SharedIpcBuffer);
+        if (sysMapFrame(195U + idx, vAddr, true) == 0LL)
+            g_workerVfsBufs[w + 1U] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(vAddr));
+        else
+            g_workerVfsBufs[w + 1U] = g_workerVfsBufs[0];
+        if (sysMapFrame(201U + idx, nAddr, true) == 0LL)
+            g_workerNetBufs[w + 1U] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(nAddr));
+        else
+            g_workerNetBufs[w + 1U] = g_workerNetBufs[0];
+    }
+    for (size_t s = 0U; s < kMaxPosixClientSlots; ++s) {
+        const uint64_t addr = kPosixClientPoolBase + static_cast<uint64_t>(s) * sizeof(SharedIpcBuffer);
+        if (sysMapFrame(static_cast<uint32_t>(10U + s), addr, true) == 0LL)
+            g_clientPoolBufs[s] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(addr));
+    }
+
+    (void)g_procs.createInitProcess();
+    g_sysv.reset();
+    {
+        IpcMessage initReq { };
+        IpcMessage initRep { };
+        initReq.label = 0x1100ULL;
+        (void)sysIpcCallFast(7U, &initReq, &initRep);
+    }
+
+    uint32_t onlineCpus = 1U;
+    VdsoSnapshot vdsoSnap { };
+    const auto* vdso = reinterpret_cast<const volatile VdsoClockData*>(kUserVdsoPageAddr);
+    if (readVdsoSnapshot(vdso, vdsoSnap) && vdsoSnap.onlineCpus > 1U)
+        onlineCpus = vdsoSnap.onlineCpus;
+    const uint32_t workerCount = onlineCpus > kMaxServerWorkers
+        ? static_cast<uint32_t>(kMaxServerWorkers)
+        : onlineCpus;
+    const uint64_t entries[kMaxServerWorkers - 1U] = {
+        reinterpret_cast<uint64_t>(&posixWorkerEntry1),
+        reinterpret_cast<uint64_t>(&posixWorkerEntry2),
+        reinterpret_cast<uint64_t>(&posixWorkerEntry3),
+    };
+    constexpr uint64_t kPosixWorkerStackBytes = 131072ULL;
+    for (uint32_t w = 1U; w < workerCount; ++w) {
+        if (g_workerVfsBufs[w] != g_workerVfsBufs[0]
+            && g_workerNetBufs[w] != g_workerNetBufs[0]) {
+            const int64_t stackBase = sysVmMap(0ULL, kPosixWorkerStackBytes, 3ULL);
+            if (stackBase > 0LL) {
+                const uint64_t stackTop = static_cast<uint64_t>(stackBase) + kPosixWorkerStackBytes - 8ULL;
+                (void)sysProcSpawnPinned(entries[w - 1U], stackTop, 0ULL, w);
+            }
+        }
+    }
+
+    posixWorkerLoop(0U);
 }

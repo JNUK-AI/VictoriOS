@@ -15,7 +15,7 @@ static victorios::net::NetStack g_netStack;
 static victorios::hal::E1000Nic<victorios::hal::VolatileMmio> g_nic;
 
 /// @brief Read a `NetEndpointAddr` value from `SharedIpcBuffer::path`.
-/// @param buf Shared `IPC` page holding serialized address bytes.
+/// @param buf Shared `IPC` page holding serialised address bytes.
 /// @return Deserialized `NetEndpointAddr`.
 static victorios::net::NetEndpointAddr readEndpoint(const victorios::ipc::SharedIpcBuffer& buf) noexcept
 {
@@ -32,7 +32,7 @@ static victorios::net::NetEndpointAddr readEndpoint(const victorios::ipc::Shared
 
 /// @brief Write a `NetEndpointAddr` value into `SharedIpcBuffer::path`.
 /// @param buf Target shared `IPC` page.
-/// @param addr Address record to serialize.
+/// @param addr Address record to serialise.
 static void writeEndpoint(victorios::ipc::SharedIpcBuffer& buf,
     const victorios::net::NetEndpointAddr& addr) noexcept
 {
@@ -63,7 +63,13 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
     if (sysMapFrame(2U, kPosixNetBufAddr, true) != 0LL)
         sysExit(1LL);
 
-    auto* netBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixNetBufAddr));
+    auto* defaultNetBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixNetBufAddr));
+    SharedIpcBuffer* workerNetBufs[kMaxServerWorkers] = { defaultNetBuf, defaultNetBuf, defaultNetBuf, defaultNetBuf };
+    for (size_t w = 0U; w < kMaxServerWorkers - 1U; ++w) {
+        const uint64_t addr = kPosixNetWorkerBufBase + static_cast<uint64_t>(w) * sizeof(SharedIpcBuffer);
+        if (sysMapFrame(static_cast<uint32_t>(6U + w), addr, true) == 0LL)
+            workerNetBufs[w + 1U] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(addr));
+    }
     bool irqEnabled = false;
     bool irqVerified = false;
 
@@ -83,29 +89,67 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
         }
     }
 
+    bool hasPendingReply = false;
+    IpcMessage pendingRep { };
     for (;;) {
         IpcMessage req { };
-        if (sysIpcReceive(1U, &req) != 0LL)
-            sysExit(2LL);
-
-        if (irqEnabled && sysIrqWait(5U, 0ULL, 1ULL) > 0LL) {
-            (void)g_nic.readAndClearInterrupts();
-            (void)sysIrqAck(5U);
-            if (!irqVerified) {
-                irqVerified = true;
-                static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
-                (void)sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
-            }
+        if (hasPendingReply) {
+            if (sysIpcReplyRecvFast(1U, &pendingRep, &req) != 0LL)
+                sysExit(2LL);
+        } else {
+            if (sysIpcReceive(1U, &req) != 0LL)
+                sysExit(2LL);
         }
 
-        const int64_t ticksRaw = sysGetTicks();
-        const uint64_t nowTicks = ticksRaw > 0LL ? static_cast<uint64_t>(ticksRaw) : 0ULL;
-        g_netStack.pollRx(g_nic, nowTicks);
+        const NetOp op = static_cast<NetOp>(req.label);
+        size_t bufIdx = 0U;
+        if (req.badge > kNetWorkerBadgeBase && req.badge < kNetWorkerBadgeBase + kMaxServerWorkers)
+            bufIdx = static_cast<size_t>(req.badge - kNetWorkerBadgeBase);
+        SharedIpcBuffer* netBuf = workerNetBufs[bufIdx];
+        bool pollNic = true;
+        switch (op) {
+        case NetOp::SendTo:
+        case NetOp::RecvFrom:
+        case NetOp::PollFd:
+        case NetOp::SockName:
+        case NetOp::PeerName:
+        case NetOp::GetSockOpt:
+        case NetOp::SetSockOpt:
+        case NetOp::AddRef: {
+            const int32_t opSockId = static_cast<int32_t>(static_cast<int64_t>(req.regs[0]));
+            pollNic = g_netStack.needsHardwareRx(opSockId);
+            break;
+        }
+        case NetOp::SocketPair:
+        case NetOp::ServerShutdown: {
+            pollNic = false;
+            break;
+        }
+        default:
+            break;
+        }
+
+        uint64_t nowTicks = 0ULL;
+        if (pollNic) {
+            if (irqEnabled && sysIrqWait(5U, 0ULL, 1ULL) > 0LL) {
+                (void)g_nic.readAndClearInterrupts();
+                (void)sysIrqAck(5U);
+                if (!irqVerified) {
+                    irqVerified = true;
+                    static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
+                    (void)sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
+                }
+            }
+
+            const int64_t ticksRaw = sysGetTicks();
+            nowTicks = ticksRaw > 0LL ? static_cast<uint64_t>(ticksRaw) : 0ULL;
+            g_netStack.pollRx(g_nic, nowTicks);
+        }
 
         IpcMessage rep { };
         rep.label = req.label;
 
-        switch (static_cast<NetOp>(req.label)) {
+        switch (op) {
         case NetOp::Socket: {
             rep.regs[0] = static_cast<uint64_t>(g_netStack.create(
                 static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
@@ -160,15 +204,16 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
             break;
         }
         case NetOp::RecvFrom: {
+            const int32_t sockId = static_cast<int32_t>(static_cast<int64_t>(req.regs[0]));
             const size_t maxBytes = req.regs[1] < kIpcDataMax
                 ? static_cast<size_t>(req.regs[1])
                 : kIpcDataMax;
             const bool peek = req.regs[2] != 0ULL;
             NetEndpointAddr src { };
             int64_t rc = g_netStack.recvFrom(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                victorios::types::Span<uint8_t>(netBuf->data, maxBytes), &src, peek);
-            if (rc == kErrAgain && irqEnabled && g_nic.isInitialized()) {
+                sockId, victorios::types::Span<uint8_t>(netBuf->data, maxBytes), &src, peek);
+            if (rc == kErrAgain && irqEnabled && g_nic.isInitialized()
+                && g_netStack.needsHardwareRx(sockId)) {
                 if (sysIrqWait(5U, 15ULL, 0ULL) > 0LL) {
                     (void)g_nic.readAndClearInterrupts();
                     (void)sysIrqAck(5U);
@@ -182,12 +227,13 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
                         = retryTicksRaw > 0LL ? static_cast<uint64_t>(retryTicksRaw) : 0ULL;
                     g_netStack.pollRx(g_nic, retryTicks);
                     rc = g_netStack.recvFrom(
-                        static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                        victorios::types::Span<uint8_t>(netBuf->data, maxBytes), &src, peek);
+                        sockId, victorios::types::Span<uint8_t>(netBuf->data, maxBytes), &src, peek);
                 }
             }
             if (rc >= 0LL)
                 writeEndpoint(*netBuf, src);
+            else if (rc == kErrAgain)
+                rep.regs[1] = static_cast<uint64_t>(g_netStack.getRcvTimeoutMs(sockId));
             rep.regs[0] = static_cast<uint64_t>(rc);
             break;
         }
@@ -280,7 +326,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
         }
         }
 
-        if (sysIpcReply(&rep) != 0LL)
-            sysExit(3LL);
+        pendingRep = rep;
+        hasPendingReply = true;
     }
 }

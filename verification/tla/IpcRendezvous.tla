@@ -1,11 +1,11 @@
 --------------------------- MODULE IpcRendezvous ----------------------------
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS NumThreads
+CONSTANTS NumClients, NumServers
 
-Threads == 1..NumThreads
-Client == 1
-Server == 2
+Clients == 1..NumClients
+Servers == (NumClients + 1)..(NumClients + NumServers)
+Threads == Clients \cup Servers
 States == {"Ready", "BlockedSend", "BlockedRecv", "WaitingReply"}
 
 VARIABLES state, sendQ, recvQ, replyTarget
@@ -18,7 +18,7 @@ TypeOK ==
     /\ state \in [Threads -> States]
     /\ sendQ \in Seq(Threads)
     /\ recvQ \in Seq(Threads)
-    /\ replyTarget \in [Threads -> 0..NumThreads]
+    /\ replyTarget \in [Threads -> 0..(NumClients + NumServers)]
 
 Init ==
     /\ state = [t \in Threads |-> "Ready"]
@@ -27,7 +27,7 @@ Init ==
     /\ replyTarget = [t \in Threads |-> 0]
 
 Send(t) ==
-    /\ t = Client
+    /\ t \in Clients
     /\ state[t] = "Ready"
     /\ replyTarget[t] = 0
     /\ IF Len(recvQ) > 0
@@ -35,14 +35,14 @@ Send(t) ==
             IN /\ recvQ' = Tail(recvQ)
                /\ state' = [state EXCEPT ![r] = "Ready"]
                /\ UNCHANGED <<sendQ, replyTarget>>
-       ELSE /\ Len(sendQ) < NumThreads
+       ELSE /\ Len(sendQ) < Cardinality(Threads)
             /\ ~InSeq(sendQ, t)
             /\ sendQ' = Append(sendQ, t)
             /\ state' = [state EXCEPT ![t] = "BlockedSend"]
             /\ UNCHANGED <<recvQ, replyTarget>>
 
 Call(t) ==
-    /\ t = Client
+    /\ t \in Clients
     /\ state[t] = "Ready"
     /\ replyTarget[t] = 0
     /\ IF Len(recvQ) > 0
@@ -51,14 +51,14 @@ Call(t) ==
                /\ state' = [state EXCEPT ![r] = "Ready", ![t] = "WaitingReply"]
                /\ replyTarget' = [replyTarget EXCEPT ![r] = t]
                /\ UNCHANGED sendQ
-       ELSE /\ Len(sendQ) < NumThreads
+       ELSE /\ Len(sendQ) < Cardinality(Threads)
             /\ ~InSeq(sendQ, t)
             /\ sendQ' = Append(sendQ, t)
             /\ state' = [state EXCEPT ![t] = "WaitingReply"]
             /\ UNCHANGED <<recvQ, replyTarget>>
 
 Receive(t) ==
-    /\ t = Server
+    /\ t \in Servers
     /\ state[t] = "Ready"
     /\ replyTarget[t] = 0
     /\ IF Len(sendQ) > 0
@@ -69,14 +69,14 @@ Receive(t) ==
                        /\ UNCHANGED <<state, recvQ>>
                   ELSE /\ state' = [state EXCEPT ![s] = "Ready"]
                        /\ UNCHANGED <<recvQ, replyTarget>>
-       ELSE /\ Len(recvQ) < NumThreads
+       ELSE /\ Len(recvQ) < Cardinality(Threads)
             /\ ~InSeq(recvQ, t)
             /\ recvQ' = Append(recvQ, t)
             /\ state' = [state EXCEPT ![t] = "BlockedRecv"]
             /\ UNCHANGED <<sendQ, replyTarget>>
 
 Reply(t) ==
-    /\ t = Server
+    /\ t \in Servers
     /\ state[t] = "Ready"
     /\ replyTarget[t] /= 0
     /\ LET c == replyTarget[t]
@@ -86,16 +86,14 @@ Reply(t) ==
           /\ UNCHANGED <<sendQ, recvQ>>
 
 Next ==
-    \/ Send(Client)
-    \/ Call(Client)
-    \/ Receive(Server)
-    \/ Reply(Server)
+    \/ (\E c \in Clients : Send(c) \/ Call(c))
+    \/ (\E s \in Servers : Receive(s) \/ Reply(s))
 
 Spec == Init /\ [][Next]_vars
 
 QueuesBounded ==
-    /\ Len(sendQ) <= NumThreads
-    /\ Len(recvQ) <= NumThreads
+    /\ Len(sendQ) <= Cardinality(Threads)
+    /\ Len(recvQ) <= Cardinality(Threads)
 
 DisjointWaitQueues ==
     ~(Len(sendQ) > 0 /\ Len(recvQ) > 0)

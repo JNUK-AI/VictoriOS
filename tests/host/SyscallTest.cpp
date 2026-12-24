@@ -36,6 +36,7 @@ TEST(SyscallTest, ValidatesCanonicalUserAddressesAndBuffers)
     EXPECT_EQ(static_cast<uint64_t>(SyscallNumber::IpcReceive), 6ULL);
     EXPECT_EQ(static_cast<uint64_t>(SyscallNumber::IpcCall), 7ULL);
     EXPECT_EQ(static_cast<uint64_t>(SyscallNumber::IpcReply), 8ULL);
+    EXPECT_EQ(static_cast<uint64_t>(SyscallNumber::IpcReplyRecv), 58ULL);
     EXPECT_EQ(static_cast<uint64_t>(SyscallNumber::CapMint), 9ULL);
     EXPECT_EQ(static_cast<uint64_t>(SyscallNumber::MapFrame), 10ULL);
     EXPECT_EQ(static_cast<uint64_t>(SyscallNumber::UnmapFrame), 11ULL);

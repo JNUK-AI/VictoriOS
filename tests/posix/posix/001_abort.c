@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     abort();
     return 0;
 }

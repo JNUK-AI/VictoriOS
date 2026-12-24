@@ -8,10 +8,10 @@
 
 /// @brief Ring-3 port IO adapter backed by kernel `IoPort` capability slot `4`.
 struct Ring3RtcPortIo {
-    /// @brief Capability slot inside `drv.elf` authorizing Complementary Metal-Oxide-Semiconductor (`CMOS`) port access.
+    /// @brief Capability slot inside `drv.elf` authorising Complementary Metal-Oxide-Semiconductor (`CMOS`) port access.
     static inline constexpr uint32_t kRtcCapSlot = 4U;
 
-    /// @brief Write one byte to an authorized CMOS Real-Time Clock (`RTC`) port.
+    /// @brief Write one byte to an authorised CMOS Real-Time Clock (`RTC`) port.
     /// @param port Target 16-bit IO port number.
     /// @param value Byte value to emit on the port.
     static void writeByte(uint16_t port, uint8_t value) noexcept
@@ -19,7 +19,7 @@ struct Ring3RtcPortIo {
         (void)victorios::user::sysPortWriteByte(kRtcCapSlot, port, value);
     }
 
-    /// @brief Read one byte from an authorized CMOS RTC port.
+    /// @brief Read one byte from an authorised CMOS RTC port.
     /// @param port Target 16-bit IO port number.
     /// @return Byte value read from hardware, or zero on capability error.
     static uint8_t readByte(uint16_t port) noexcept
@@ -53,10 +53,17 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
     auto* sharedBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kVfsDrvBufAddr));
     const auto* ramdisk = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(kDrvRamdiskAddr));
 
+    bool hasPendingReply = false;
+    IpcMessage pendingRep { };
     for (;;) {
         IpcMessage req { };
-        if (sysIpcReceive(1U, &req) != 0LL)
-            sysExit(2LL);
+        if (hasPendingReply) {
+            if (sysIpcReplyRecvFast(1U, &pendingRep, &req) != 0LL)
+                sysExit(2LL);
+        } else {
+            if (sysIpcReceive(1U, &req) != 0LL)
+                sysExit(2LL);
+        }
 
         IpcMessage rep { };
         rep.label = req.label;
@@ -141,7 +148,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
         }
         }
 
-        if (sysIpcReply(&rep) != 0LL)
-            sysExit(3LL);
+        pendingRep = rep;
+        hasPendingReply = true;
     }
 }

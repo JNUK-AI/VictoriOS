@@ -153,7 +153,7 @@ extern "C" {
 #define EINPROGRESS 115
 /// @brief Stale file handle.
 #define ESTALE 116
-/// @brief Operation canceled (asynchronous `AIO`, timers, locks).
+/// @brief Operation cancelled (asynchronous `AIO`, timers, locks).
 #define ECANCELED 125
 /// @brief Owner died (robust mutex).
 #define EOWNERDEAD 130

@@ -220,7 +220,7 @@ constexpr uint64_t signalBit(int32_t sig) noexcept
 /// @brief Fixed-capacity per-process signal disposition, pending queue, and timer state.
 class ProcessSignalTable {
 public:
-    /// @brief Construct a default-initialized ProcessSignalTable.
+    /// @brief Construct a default-initialised ProcessSignalTable.
     constexpr ProcessSignalTable() noexcept = default;
 
     /// @brief Reset all dispositions, queued signals, and interval timer state.
@@ -298,7 +298,7 @@ public:
     /// @param setMask Operand bitmask.
     /// @param currentMask Existing thread signal mask.
     /// @param outValid Output set false when `how` is invalid.
-    /// @return Resulting sanitized 64-bit signal mask.
+    /// @return Resulting sanitised 64-bit signal mask.
     static constexpr uint64_t applyMask(int32_t how, uint64_t setMask, uint64_t currentMask,
         bool& outValid) noexcept
     {
@@ -471,6 +471,13 @@ public:
     /// @brief Return the process-wide pending signal bitmask.
     /// @return Bitmask of pending process signals.
     constexpr uint64_t processPendingMask() const noexcept { return m_processPending; }
+
+    /// @brief Atomically load the process-wide pending signal bitmask for lock-free fast checks.
+    /// @return Snapshot bitmask of pending process signals.
+    uint64_t processPendingMaskAtomic() const noexcept
+    {
+        return __atomic_load_n(&m_processPending, __ATOMIC_RELAXED);
+    }
 
     /// @brief Arm or cancel one per-process interval timer.
     /// @param which Interval timer slot (`kItimerReal`, `kItimerVirtual`, `kItimerProf`).

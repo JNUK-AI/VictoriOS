@@ -120,7 +120,7 @@ enum class EfiMemoryType : uint32_t {
     ConventionalMemory = 7U,
     /// @brief Hardware-defective memory.
     UnusableMemory = 8U,
-    /// @brief Advanced Configuration and Power Interface (ACPI) tables that the OS can reclaim after initialization.
+    /// @brief Advanced Configuration and Power Interface (ACPI) tables that the OS can reclaim after initialisation.
     AcpiReclaimMemory = 9U,
     /// @brief ACPI Non-Volatile Storage (NVS) memory.
     AcpiMemoryNvs = 10U,
@@ -158,7 +158,7 @@ struct EfiMemoryDescriptor {
     EfiPhysicalAddress physicalStart;
     /// @brief Starting virtual byte address of the descriptor.
     EfiVirtualAddress virtualStart;
-    /// @brief Number of 4 KiB pages in this descriptor.
+    /// @brief Number of 4 kB pages in this descriptor.
     uint64_t numberOfPages;
     /// @brief Caching and protection attribute bitmask.
     uint64_t attribute;
@@ -226,7 +226,7 @@ struct EfiBootServices {
     void* raiseTpl;
     /// @brief Restore task priority level.
     void* restoreTpl;
-    /// @brief Allocate physical 4 KiB pages.
+    /// @brief Allocate physical 4 kB pages.
     EfiStatus(EFI_ABI* allocatePages)(EfiAllocateType type, EfiMemoryType memoryType,
         uint64_t pages, EfiPhysicalAddress* memory);
     /// @brief Free previously allocated physical pages.

@@ -91,7 +91,7 @@ int aio_suspend(const struct aiocb* const list[], int nent, const struct timespe
 /// @return `AIO_CANCELED`, `AIO_NOTCANCELED`, `AIO_ALLDONE`, or `-1`.
 int aio_cancel(int fildes, struct aiocb* aiocbp);
 
-/// @brief Queue an asynchronous file synchronization on `aiocbp->aio_fildes`.
+/// @brief Queue an asynchronous file synchronisation on `aiocbp->aio_fildes`.
 /// @param op Sync mode (`O_SYNC` or `O_DSYNC`).
 /// @param aiocbp Asynchronous I/O control block pointer.
 /// @return Zero on queue success, or `-1` on error.

@@ -160,7 +160,7 @@ struct tm* localtime_r(const time_t* timep, struct tm* result);
 /// @return Pointer to static `struct tm`.
 struct tm* localtime(const time_t* timep);
 
-/// @brief Normalize `tm` and convert to Unix epoch seconds.
+/// @brief Normalise `tm` and convert to Unix epoch seconds.
 /// @param tm Calendar time structure.
 /// @return Unix epoch seconds, or `-1`.
 time_t mktime(struct tm* tm);
@@ -221,7 +221,7 @@ size_t strftime_l(char* s, size_t max, const char* format, const struct tm* tm, 
 /// @return Pointer to first unparsed character in `s`, or `NULL` on failure.
 char* strptime(const char* s, const char* format, struct tm* tm);
 
-/// @brief Initialize timezone variables from environment.
+/// @brief Initialise timezone variables from environment.
 void tzset(void);
 
 /// @brief Compute difference in seconds between `time1` and `time0`.

@@ -157,7 +157,7 @@ struct PtyTermios {
     uint32_t c_obaud { 15U };
 
     /// @brief Return canonical POSIX terminal defaults (`8N1`, `ICRNL`, `OPOST | ONLCR`, `ECHO | ICANON | ISIG`).
-    /// @return Initialized PtyTermios instance.
+    /// @return Initialised PtyTermios instance.
     static constexpr PtyTermios defaults() noexcept
     {
         PtyTermios t { };
@@ -456,7 +456,7 @@ public:
     /// @param id PTY slot index.
     /// @param uid New owner user identifier, or `kNoId` to preserve current owner.
     /// @param gid New owner group identifier, or `kNoId` to preserve current group.
-    /// @param creds Caller credentials used for ownership authorization.
+    /// @param creds Caller credentials used for ownership authorisation.
     /// @return Zero on success, `kErrNoEnt` when inactive, or `kErrPerm` when denied.
     constexpr int64_t chownSlot(int32_t id, uint32_t uid, uint32_t gid,
         const ProcessCredentials& creds) noexcept
@@ -800,8 +800,8 @@ public:
         return prefixLen + digits;
     }
 
-    /// @brief Parse a normalized `/dev/pts/N` path into a PTY slot index.
-    /// @param path Normalized input path slice.
+    /// @brief Parse a normalised `/dev/pts/N` path into a PTY slot index.
+    /// @param path Normalised input path slice.
     /// @param outId Output PTY index in `[0, kMaxPtys)` on match.
     /// @return True when `path` strictly matches `/dev/pts/<digits>`.
     static bool parsePtsPath(victorios::types::StringView path, int32_t& outId) noexcept

@@ -1,7 +1,8 @@
 #include "common.h"
 #include <poll.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     int fds[2];
     CHECK(pipe(fds) == 0);
     struct pollfd pfd = { fds[0], POLLIN, 0 };

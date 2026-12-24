@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Pure calendar, path normalization, and signal-mask helpers for POSIX `libc`.
+/// @brief Pure calendar, path normalisation, and signal-mask helpers for POSIX `libc`.
 namespace victorios::libc {
 
 /// @brief Broken-down calendar time structure matching `struct tm` fields.
@@ -123,8 +123,8 @@ inline void epochToCalendar(int64_t epochSec, CalendarTime& out) noexcept
     out.isdst = 0;
 }
 
-/// @brief Normalize `tm` fields and convert `UTC` `CalendarTime` to Unix epoch seconds.
-/// @param tm Calendar time structure updated with normalized fields.
+/// @brief Normalise `tm` fields and convert `UTC` `CalendarTime` to Unix epoch seconds.
+/// @param tm Calendar time structure updated with normalised fields.
 /// @return Signed seconds since `1970-01-01T00:00:00Z`.
 inline int64_t calendarToEpoch(CalendarTime& tm) noexcept
 {
@@ -160,7 +160,7 @@ namespace detail {
     /// @param pos Current write index.
     /// @param val Non-negative integer value.
     /// @param width Minimum digit width.
-    /// @param padChar Padding character (`'0'` or `' '`).
+    /// @param padChar Padding character (`0` or space).
     /// @return True when all characters fit before `cap`.
     inline bool appendDec(
         char* dst, size_t cap, size_t& pos, int64_t val, int width, char padChar) noexcept
@@ -584,7 +584,7 @@ inline bool joinDirAndRelative(const char* dirPath, const char* relPath, char* o
     return true;
 }
 
-/// @brief Normalize `inputPath` (resolving `.` and `..` against `cwd`) into `out`.
+/// @brief Normalise `inputPath` (resolving `.` and `..` against `cwd`) into `out`.
 /// @param inputPath Input absolute or relative path.
 /// @param cwd Current working directory used for relative paths.
 /// @param out Destination buffer.

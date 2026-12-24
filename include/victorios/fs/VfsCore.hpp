@@ -15,7 +15,7 @@ namespace victorios::fs {
 /// @brief Maximum concurrent files, directories, and device nodes inside VfsCore.
 inline constexpr size_t kMaxVfsNodes = 512U;
 
-/// @brief Maximum byte length of a normalized Virtual File System (VFS) path including null terminator.
+/// @brief Maximum byte length of a normalised Virtual File System (VFS) path including null terminator.
 inline constexpr size_t kMaxVfsPathLen = 256U;
 
 /// @brief Maximum byte capacity stored per inline regular file in VfsCore.
@@ -33,7 +33,7 @@ inline constexpr uint32_t kOpenWriteOnly = 1U;
 /// @brief Open flag selecting read-write file access.
 inline constexpr uint32_t kOpenReadWrite = 2U;
 
-/// @brief Open flag authorizing creation of a missing regular file.
+/// @brief Open flag authorising creation of a missing regular file.
 inline constexpr uint32_t kOpenCreate = 0x40U;
 
 /// @brief Open flag failing with `EEXIST` when combined with `kOpenCreate` on an existing path.
@@ -48,7 +48,7 @@ inline constexpr uint32_t kOpenAppend = 0x400U;
 /// @brief Open flag requesting non-blocking pipe or device access.
 inline constexpr uint32_t kOpenNonBlock = 0x800U;
 
-/// @brief Open flag authorizing opening a directory handle for reading entries.
+/// @brief Open flag authorising opening a directory handle for reading entries.
 inline constexpr uint32_t kOpenDirectory = 0x10000U;
 
 /// @brief Classification of special character device nodes inside VfsCore.
@@ -77,7 +77,7 @@ enum class NodeKind : uint8_t {
     Directory = 2U,
     /// @brief Character device node such as /dev/console.
     CharDevice = 3U,
-    /// @brief Symbolic link redirecting lookups to another normalized path.
+    /// @brief Symbolic link redirecting lookups to another normalised path.
     Symlink = 4U,
     /// @brief Named First-In-First-Out (FIFO) pipe node.
     Fifo = 5U
@@ -123,12 +123,12 @@ public:
     /// @brief Construct an uninitialized VfsCore instance.
     constexpr VfsCore() noexcept = default;
 
-    /// @brief Normalize rawPath by collapsing slashes and resolving "." and ".." segments.
+    /// @brief Normalise rawPath by collapsing slashes and resolving "." and ".." segments.
     /// @param rawPath Input absolute or relative POSIX path string.
     /// @param outBuf Destination character buffer receiving the canonical null-terminated path.
     /// @param outCap Byte capacity of outBuf (must be >= 2).
-    /// @param outLen Output length of the normalized path excluding null byte.
-    /// @return True when rawPath normalized cleanly within outCap.
+    /// @param outLen Output length of the normalised path excluding null byte.
+    /// @return True when rawPath normalised cleanly within outCap.
     static bool normalizePath(victorios::types::StringView rawPath, char* outBuf, size_t outCap,
         size_t& outLen) noexcept
     {
@@ -185,7 +185,7 @@ public:
     /// @param rawPath Input absolute or relative POSIX path.
     /// @param outBuf Destination character buffer.
     /// @param outCap Byte capacity of outBuf.
-    /// @param outLen Output length of the normalized path excluding null byte.
+    /// @param outLen Output length of the normalised path excluding null byte.
     /// @return True when resolution succeeded within outCap.
     static bool resolvePath(victorios::types::StringView cwd, victorios::types::StringView rawPath,
         char* outBuf, size_t outCap, size_t& outLen) noexcept
@@ -218,7 +218,7 @@ public:
         return normalizePath(victorios::types::StringView(joined, pos), outBuf, outCap, outLen);
     }
 
-    /// @brief Initialize root directories and `/dev/console`, `/dev/null`, and `/dev/zero` devices.
+    /// @brief Initialise root directories and `/dev/console`, `/dev/null`, and `/dev/zero` devices.
     void initialize() noexcept
     {
         for (size_t i = 0U; i < kMaxVfsNodes; ++i)
@@ -277,8 +277,8 @@ public:
         m_chrootLen = normLen;
     }
 
-    /// @brief Check whether a normalized path lies inside the active `chroot` jail.
-    /// @param path Normalized absolute path.
+    /// @brief Check whether a normalised path lies inside the active `chroot` jail.
+    /// @param path Normalised absolute path.
     /// @return True when no jail is active or `path` is within `m_chrootDir`.
     bool isPathWithinChroot(victorios::types::StringView path) const noexcept
     {
@@ -310,7 +310,7 @@ public:
     }
 
     /// @brief Return true when a Tape Archive (TAR) file holds a mutable system account database.
-    /// @param path Normalized absolute file path inside the Virtual File System (VFS).
+    /// @param path Normalised absolute file path inside the Virtual File System (VFS).
     /// @return True for `/etc/passwd`, `/etc/group`, `/etc/shells`, `/etc/shadow`, and `/etc/gshadow`.
     static constexpr bool isWritableSystemDb(victorios::types::StringView path) noexcept
     {
@@ -850,7 +850,7 @@ public:
     }
 
     /// @brief Create a new directory entry or named First-In-First-Out (`FIFO`) node.
-    /// @param rawPath Normalized or raw POSIX path of the new node.
+    /// @param rawPath Normalised or raw POSIX path of the new node.
     /// @param kind Target node classification (`Directory` or `Fifo`).
     /// @param mode Unix permission mode bits (`0777`).
     /// @param creds Caller credentials used for parent write and search checks.
@@ -883,7 +883,7 @@ public:
     }
 
     /// @brief Create a new directory entry beneath an existing parent directory.
-    /// @param rawPath Normalized or raw POSIX path of the new directory.
+    /// @param rawPath Normalised or raw POSIX path of the new directory.
     /// @param creds Caller credentials used for parent write and search checks.
     /// @return Zero on success, or negative errno on duplicate, missing parent, or full table.
     int64_t mkdir(victorios::types::StringView rawPath,
@@ -893,7 +893,7 @@ public:
     }
 
     /// @brief Create a named First-In-First-Out (`FIFO`) pipe node beneath an existing directory.
-    /// @param rawPath Normalized or raw POSIX path of the new FIFO node.
+    /// @param rawPath Normalised or raw POSIX path of the new FIFO node.
     /// @param mode Unix permission mode bits (`07777`).
     /// @param creds Caller credentials used for parent write and search checks.
     /// @return Zero on success, or negative errno on duplicate, missing parent, or full table.
@@ -1553,7 +1553,7 @@ private:
         char targetPath[kMaxVfsPathLen] { };
         /// @brief Non-null pointer into external read-only TAR image data when present.
         const uint8_t* externalData { nullptr };
-        /// @brief Optional dynamically mapped writable backing buffer for files > 4 KiB.
+        /// @brief Optional dynamically mapped writable backing buffer for files > 4 kB.
         uint8_t* dynData { nullptr };
         /// @brief Byte capacity of dynData when non-null.
         size_t dynCapacity { 0U };
@@ -1573,7 +1573,7 @@ private:
         uint32_t dataOpenRefs { 0U };
     };
 
-    /// @brief Zero-initialize a single VfsNode slot in place without stack temporaries.
+    /// @brief Zero-initialise a single VfsNode slot in place without stack temporaries.
     /// @param node Destination VfsNode slot to reset.
     static void clearNode(VfsNode& node) noexcept
     {
@@ -1642,7 +1642,7 @@ private:
     /// @brief Resolve rawPath across parent and optionally final symbolic link components.
     /// @param rawPath Input POSIX path string.
     /// @param followFinal True to follow a trailing symbolic link, or false for `lstat`/`unlink`.
-    /// @param outResolved Output canonical normalized path after symlink expansion.
+    /// @param outResolved Output canonical normalised path after symlink expansion.
     /// @param outCap Byte capacity of outResolved.
     /// @param outLen Output length of outResolved excluding null terminator.
     /// @param outIdx Output resolved VFS node index, or `-1` when absent.
@@ -1757,7 +1757,7 @@ private:
     }
 
     /// @brief Check whether directory `dirPath` contains any direct or nested child nodes.
-    /// @param dirPath Normalized canonical directory path.
+    /// @param dirPath Normalised canonical directory path.
     /// @return True when at least one child path begins with `dirPath/`.
     bool directoryHasChildren(victorios::types::StringView dirPath) const noexcept
     {
@@ -1783,7 +1783,7 @@ private:
         return false;
     }
 
-    /// @brief Compare a normalized VFS path against a node path buffer.
+    /// @brief Compare a normalised VFS path against a node path buffer.
     /// @param nodePath Null-terminated path inside VfsNode.
     /// @param want Target StringView to compare.
     /// @return True when paths match identically.
@@ -1801,8 +1801,8 @@ private:
         return true;
     }
 
-    /// @brief Search m_nodes for an active entry matching exact normalized path.
-    /// @param normPath Canonical normalized path.
+    /// @brief Search m_nodes for an active entry matching exact normalised path.
+    /// @param normPath Canonical normalised path.
     /// @return Node index on hit, or -1 when missing.
     int32_t findNodeIndex(victorios::types::StringView normPath) const noexcept
     {
@@ -1813,8 +1813,8 @@ private:
         return -1;
     }
 
-    /// @brief Allocate a VFS node slot directly for a normalized canonical path.
-    /// @param normPath Normalized canonical absolute path.
+    /// @brief Allocate a VFS node slot directly for a normalised canonical path.
+    /// @param normPath Normalised canonical absolute path.
     /// @param kind Node classification.
     /// @param readOnly Write-protection flag.
     /// @param mode Unix permission mode bits (`0777`).
@@ -1841,7 +1841,7 @@ private:
     }
 
     /// @brief Verify search (execute) permission on every existing parent directory of normPath.
-    /// @param normPath Normalized canonical absolute path.
+    /// @param normPath Normalised canonical absolute path.
     /// @param creds Caller credentials used for the `DAC` check.
     /// @return Zero when search is permitted, or `kErrPermission` when denied.
     int64_t checkSearchPerm(victorios::types::StringView normPath,
@@ -1865,8 +1865,8 @@ private:
         return 0LL;
     }
 
-    /// @brief Extract the immediate parent directory path of a normalized absolute path.
-    /// @param normPath Normalized canonical absolute path with length >= 2.
+    /// @brief Extract the immediate parent directory path of a normalised absolute path.
+    /// @param normPath Normalised canonical absolute path with length >= 2.
     /// @param outBuf Destination buffer receiving the parent path.
     /// @param outCap Byte capacity of outBuf.
     /// @param outLen Output parent path length excluding null terminator.
@@ -1890,7 +1890,7 @@ private:
     }
 
     /// @brief Verify write and search permission on the parent directory for node creation.
-    /// @param normPath Normalized canonical absolute path of the new node.
+    /// @param normPath Normalised canonical absolute path of the new node.
     /// @param creds Caller credentials used for the `DAC` check.
     /// @return Zero when creation is permitted, or negative errno.
     int64_t checkParentCreate(victorios::types::StringView normPath,
@@ -1918,7 +1918,7 @@ private:
     }
 
     /// @brief Verify write and search permission on the parent directory for node removal.
-    /// @param normPath Normalized canonical absolute path of the removed node.
+    /// @param normPath Normalised canonical absolute path of the removed node.
     /// @param creds Caller credentials used for the `DAC` check.
     /// @return Zero when removal is permitted, or negative errno.
     int64_t checkParentRemove(victorios::types::StringView normPath,
@@ -1928,7 +1928,7 @@ private:
     }
 
     /// @brief Apply the sticky-bit removal rule against the parent of normPath.
-    /// @param normPath Normalized canonical absolute path of the removed node.
+    /// @param normPath Normalised canonical absolute path of the removed node.
     /// @param child Node being removed.
     /// @param creds Caller credentials used for the `DAC` check.
     /// @return Zero when removal is permitted, or `kErrPermission` when denied.
@@ -1949,7 +1949,7 @@ private:
     }
 
     /// @brief Verify that the immediate parent directory of normPath exists as a Directory.
-    /// @param normPath Normalized canonical absolute path with length >= 2.
+    /// @param normPath Normalised canonical absolute path with length >= 2.
     /// @return Zero if parent is a valid Directory, or negative errno.
     int64_t validateParentDirectory(victorios::types::StringView normPath) const noexcept
     {
@@ -1968,7 +1968,7 @@ private:
     }
 
     /// @brief Auto-create intermediate parent directories when mounting flat TAR entries.
-    /// @param normPath Normalized canonical path of the TAR entry.
+    /// @param normPath Normalised canonical path of the TAR entry.
     void ensureParentDirs(victorios::types::StringView normPath) noexcept
     {
         for (size_t i = 1U; i < normPath.size(); ++i) {

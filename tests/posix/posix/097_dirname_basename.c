@@ -1,6 +1,7 @@
 #include "common.h"
 #include <libgen.h>
-int main(void) {
+int main(void)
+{
     char p1[] = "/usr/bin/sh";
     char p2[] = "/usr/bin/sh";
     CHECK(strcmp(dirname(p1), "/usr/bin") == 0);

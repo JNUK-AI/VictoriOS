@@ -2,6 +2,7 @@
 #include "victorios/ipc/ObjectTable.hpp"
 
 #include <gtest/gtest.h>
+#include <vector>
 
 using victorios::ipc::Capability;
 using victorios::ipc::CapabilityKind;
@@ -141,14 +142,17 @@ TEST(EndpointTest, ExecutesCallAndReplyAcrossBothArrivalOrdersAndHandlesCapabili
         .transferCapSlot = kInvalidCapSlot,
         .recvCapSlot = kInvalidCapSlot,
     };
-    EXPECT_EQ(ep.reply(&server, replyPayload, sched), IpcResult::Delivered);
+    victorios::sched::ThreadControlBlock* wokenCaller = nullptr;
+    EXPECT_EQ(ep.reply(&server, replyPayload, sched, &wokenCaller), IpcResult::Delivered);
+    EXPECT_EQ(wokenCaller, &client);
     EXPECT_EQ(client.state, ThreadState::Ready);
     EXPECT_EQ(clientRep.label, 0x2001ULL);
     EXPECT_EQ(clientRep.regs[0], 0x1235ULL);
     EXPECT_EQ(server.replyTargetTid, kInvalidTid);
 
-    // Calling reply again when no caller waits returns NoWaiter.
-    EXPECT_EQ(ep.reply(&server, replyPayload, sched), IpcResult::NoWaiter);
+    // Calling reply again when no caller waits returns NoWaiter and clears output.
+    EXPECT_EQ(ep.reply(&server, replyPayload, sched, &wokenCaller), IpcResult::NoWaiter);
+    EXPECT_EQ(wokenCaller, nullptr);
 
     // 2. Client calls first, server receives and then replies.
     clientReq.transferCapSlot = kInvalidCapSlot;
@@ -190,8 +194,9 @@ TEST(EndpointTest, RejectsInvalidArgsAndEnforcesQueueCapacity)
     EXPECT_EQ(ep.send(&badSender, msg, 0ULL, true, sched), IpcResult::InvalidArg);
     msg.transferCapSlot = kInvalidCapSlot;
 
-    // Fill send queue up to kEndpointQueueCapacity and verify QueueFull on 17th waiter.
-    ThreadControlBlock senders[kEndpointQueueCapacity + 1U];
+    // Fill send queue up to kEndpointQueueCapacity (128) and verify QueueFull on 129th waiter.
+    EXPECT_EQ(kEndpointQueueCapacity, 128U);
+    std::vector<ThreadControlBlock> senders(kEndpointQueueCapacity + 1U);
     for (size_t i = 0U; i < kEndpointQueueCapacity; ++i) {
         senders[i].tid = 100ULL + i;
         ASSERT_TRUE(sched.addThread(&senders[i]));
@@ -199,7 +204,7 @@ TEST(EndpointTest, RejectsInvalidArgsAndEnforcesQueueCapacity)
         EXPECT_EQ(ep.send(&senders[i], msg, 0ULL, false, sched), IpcResult::Blocked);
     }
     EXPECT_EQ(ep.sendWaiterCount(), kEndpointQueueCapacity);
-    senders[kEndpointQueueCapacity].tid = 200ULL;
+    senders[kEndpointQueueCapacity].tid = 250ULL;
     ASSERT_TRUE(sched.addThread(&senders[kEndpointQueueCapacity]));
     ASSERT_EQ(sched.scheduleNext(), &senders[kEndpointQueueCapacity]);
     EXPECT_EQ(ep.send(&senders[kEndpointQueueCapacity], msg, 0ULL, false, sched), IpcResult::QueueFull);
@@ -409,7 +414,10 @@ TEST(EndpointTest, StampsAuthenticatedSenderTidAndTgidAndClearsOnReply)
         .senderTgid = 8888ULL,
     };
     IpcMessage clientRep { };
-    EXPECT_EQ(ep.call(&worker, forgedReq, clientRep, 0x105ULL, false, sched), IpcResult::Blocked);
+    ThreadControlBlock* wokenReceiver = nullptr;
+    EXPECT_EQ(ep.call(&worker, forgedReq, clientRep, 0x105ULL, false, sched, &wokenReceiver),
+        IpcResult::Blocked);
+    EXPECT_EQ(wokenReceiver, &server);
     EXPECT_EQ(rx.badge, 0x105ULL);
     EXPECT_EQ(rx.senderTid, 33ULL);
     EXPECT_EQ(rx.senderTgid, 30ULL);
@@ -425,4 +433,97 @@ TEST(EndpointTest, StampsAuthenticatedSenderTidAndTgidAndClearsOnReply)
     EXPECT_EQ(clientRep.label, 0x88ULL);
     EXPECT_EQ(clientRep.senderTid, 0ULL);
     EXPECT_EQ(clientRep.senderTgid, 0ULL);
+}
+
+TEST(EndpointTest, SupportsDeferredWakeCachedReplyTargetAndStalePointerFallback)
+{
+    Scheduler sched;
+    ThreadControlBlock idle = makeThread(1ULL, nullptr);
+    ThreadControlBlock server = makeThread(2ULL, nullptr);
+    ThreadControlBlock client = makeThread(3ULL, nullptr);
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&server));
+    ASSERT_TRUE(sched.addThread(&client));
+
+    Endpoint ep(12ULL);
+    IpcMessage rx { };
+    ASSERT_EQ(sched.scheduleNext(), &server);
+    EXPECT_EQ(ep.receive(&server, rx, sched), IpcResult::Blocked);
+
+    // deferWake = true leaves the matched receiver Blocked for directHandoff.
+    ASSERT_EQ(sched.scheduleNext(), &client);
+    IpcMessage req { .label = 0x55ULL };
+    IpcMessage rep { };
+    ThreadControlBlock* wokenReceiver = nullptr;
+    EXPECT_EQ(ep.call(&client, req, rep, 0x7ULL, false, sched, &wokenReceiver, true),
+        IpcResult::Blocked);
+    EXPECT_EQ(wokenReceiver, &server);
+    EXPECT_EQ(server.state, ThreadState::Blocked);
+    EXPECT_EQ(server.replyTargetTid, client.tid);
+    EXPECT_EQ(server.replyTargetPtr, &client);
+
+    // Simulate a stale replyTargetPtr (mismatched tid): reply falls back to scheduler lookup.
+    server.replyTargetPtr = &idle;
+    ThreadControlBlock* wokenCaller = nullptr;
+    const IpcMessage replyMsg { .label = 0xAAULL };
+    EXPECT_EQ(Endpoint::reply(&server, replyMsg, sched, &wokenCaller, true), IpcResult::Delivered);
+    EXPECT_EQ(wokenCaller, &client);
+    EXPECT_EQ(client.state, ThreadState::Blocked);
+    EXPECT_EQ(server.replyTargetPtr, nullptr);
+    EXPECT_EQ(rep.label, 0xAAULL);
+
+    // ObjectTable O(1) lookup rejects forged objectId with matching low slot byte.
+    victorios::ipc::ObjectTable table;
+    uint64_t epId = 0ULL;
+    Endpoint* created = table.createEndpoint(epId);
+    ASSERT_NE(created, nullptr);
+    EXPECT_EQ(table.findEndpoint(epId), created);
+    EXPECT_EQ(table.findEndpointIndex(epId), 0U);
+    EXPECT_EQ(table.findEndpoint(epId + 256ULL), nullptr);
+    EXPECT_EQ(table.findEndpointIndex(epId + 256ULL), victorios::ipc::kMaxEndpoints);
+}
+
+TEST(EndpointTest, SelectsCpuLocalWaitingWorkerWithFifoFallback)
+{
+    Scheduler sched;
+    ThreadControlBlock idle = makeThread(1ULL, nullptr);
+    ThreadControlBlock w0 = makeThread(2ULL, nullptr);
+    ThreadControlBlock w1 = makeThread(3ULL, nullptr);
+    ThreadControlBlock w2 = makeThread(4ULL, nullptr);
+    ThreadControlBlock client = makeThread(5ULL, nullptr);
+    w0.affinityCpu = 0U;
+    w1.affinityCpu = 1U;
+    w2.affinityCpu = 2U;
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&w0));
+    ASSERT_TRUE(sched.addThread(&w1));
+    ASSERT_TRUE(sched.addThread(&w2));
+    ASSERT_TRUE(sched.addThread(&client));
+
+    Endpoint ep(20ULL);
+    IpcMessage rx { };
+    ASSERT_EQ(sched.scheduleNext(), &w0);
+    EXPECT_EQ(ep.receive(&w0, rx, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &w1);
+    EXPECT_EQ(ep.receive(&w1, rx, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &w2);
+    EXPECT_EQ(ep.receive(&w2, rx, sched), IpcResult::Blocked);
+
+    // Caller on CPU 1 wakes w1 ahead of FIFO head w0.
+    ASSERT_EQ(sched.scheduleNext(), &client);
+    IpcMessage req { .label = 0x77ULL };
+    IpcMessage rep { };
+    ThreadControlBlock* woken = nullptr;
+    EXPECT_EQ(ep.call(&client, req, rep, 0x1ULL, false, sched, &woken, true, 1U),
+        IpcResult::Blocked);
+    EXPECT_EQ(woken, &w1);
+    EXPECT_EQ(w1.replyTargetTid, client.tid);
+    const IpcMessage replyMsg { .label = 0x88ULL };
+    EXPECT_EQ(Endpoint::reply(&w1, replyMsg, sched), IpcResult::Delivered);
+
+    // Caller on CPU 3 (no matching worker) falls back to FIFO head w0.
+    ASSERT_EQ(sched.scheduleNext(), &client);
+    EXPECT_EQ(ep.send(&client, req, 0x2ULL, false, sched, 3U), IpcResult::Delivered);
+    EXPECT_EQ(w0.state, ThreadState::Ready);
+    EXPECT_EQ(ep.receiveWaiterCount(), 1U);
 }

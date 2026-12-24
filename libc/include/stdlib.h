@@ -70,7 +70,7 @@ int atexit(void (*func)(void));
 /// @return Allocated pointer, or `NULL`.
 void* malloc(size_t size);
 
-/// @brief Allocate zero-initialized storage for `nmemb` items of `size` bytes.
+/// @brief Allocate zero-initialised storage for `nmemb` items of `size` bytes.
 /// @param nmemb Element count.
 /// @param size Byte size per element.
 /// @return Zeroed pointer, or `NULL`.
@@ -323,7 +323,7 @@ char* mkdtemp(char* template_str);
 char* mktemp(char* template_str);
 /// @brief Parse a sub-option string against an option table.
 /// @param optionp Pointer to the current option substring.
-/// @param tokens Null-terminated array of recognized option names.
+/// @param tokens Null-terminated array of recognised option names.
 /// @param valuep Output pointer to the option value.
 /// @return Index of the matched token, or `-1` when unrecognized.
 int getsubopt(char** optionp, char* const* tokens, char** valuep);
@@ -404,7 +404,7 @@ void lcong48(unsigned short seed48[3]);
 /// @param xsubi Three 16-bit state words.
 /// @return The pseudo-random value in `[0.0, 1.0)`.
 double erand48(unsigned short xsubi[3]);
-/// @brief Initialize the `random` state array.
+/// @brief Initialise the `random` state array.
 /// @param seed Seed value.
 /// @param state State buffer of at least 32 bytes.
 /// @param n State buffer size in bytes.

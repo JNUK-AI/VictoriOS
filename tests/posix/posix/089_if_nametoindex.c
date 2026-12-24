@@ -1,6 +1,7 @@
 #include "common.h"
 #include <net/if.h>
-int main(void) {
+int main(void)
+{
     unsigned int idx = if_nametoindex("lo");
     CHECK(idx == 1U);
     char name[IF_NAMESIZE] = { 0 };

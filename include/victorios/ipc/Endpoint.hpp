@@ -13,7 +13,7 @@ namespace victorios::ipc {
 inline constexpr size_t kIpcRegisterCount = 4U;
 
 /// @brief Maximum concurrent blocked senders or receivers queued on one Endpoint.
-inline constexpr size_t kEndpointQueueCapacity = 16U;
+inline constexpr size_t kEndpointQueueCapacity = 128U;
 
 /// @brief Register-carried synchronous Inter-Process Communication (IPC) payload.
 struct IpcMessage {
@@ -82,16 +82,18 @@ public:
     /// @param senderBadge Kernel badge stamped onto the delivered message.
     /// @param canGrant True when the sender capability includes kRightGrant.
     /// @param scheduler Active scheduler updated on block or wake transitions.
+    /// @param callerCpuId Logical `CPU` index preferring a co-located waiting server worker.
     /// @return Delivered, Blocked, or an error IpcResult code.
     IpcResult send(victorios::sched::ThreadControlBlock* sender, const IpcMessage& msg,
-        uint64_t senderBadge, bool canGrant, victorios::sched::Scheduler& scheduler) noexcept
+        uint64_t senderBadge, bool canGrant, victorios::sched::Scheduler& scheduler,
+        uint32_t callerCpuId = 0U) noexcept
     {
         const IpcResult preCheck = validateSendRequest(sender, msg, canGrant);
         if (preCheck != IpcResult::Delivered)
             return preCheck;
 
         if (!m_recvQueue.empty()) {
-            victorios::sched::ThreadControlBlock* receiver = m_recvQueue.pop();
+            victorios::sched::ThreadControlBlock* receiver = m_recvQueue.popMatchingCpu(callerCpuId);
             const IpcResult xfer = deliverMessage(sender, msg, senderBadge, canGrant,
                 receiver, *receiver->pendingIpc);
             receiver->pendingIpc = nullptr;
@@ -107,7 +109,7 @@ public:
         sender->pendingSendCanGrant = canGrant;
         sender->waitingForReply = false;
         m_sendQueue.push(sender);
-        scheduler.blockCurrent();
+        scheduler.blockThread(sender);
         return IpcResult::Blocked;
     }
 
@@ -130,6 +132,7 @@ public:
             sender->pendingSend = nullptr;
             if (xfer == IpcResult::Delivered && sender->waitingForReply) {
                 receiver->replyTargetTid = sender->tid;
+                receiver->replyTargetPtr = sender;
             } else {
                 sender->waitingForReply = false;
                 sender->pendingIpc = nullptr;
@@ -143,7 +146,7 @@ public:
 
         receiver->pendingIpc = &outMsg;
         m_recvQueue.push(receiver);
-        scheduler.blockCurrent();
+        scheduler.blockThread(receiver);
         return IpcResult::Blocked;
     }
 
@@ -154,29 +157,40 @@ public:
     /// @param senderBadge Kernel badge stamped onto reqMsg for server verification.
     /// @param canGrant True when the caller capability includes kRightGrant.
     /// @param scheduler Active scheduler updated on block or wake transitions.
+    /// @param outWokenReceiver Optional output receiving the woken server thread for handoff.
+    /// @param deferWake True to leave a matched receiver Blocked so the kernel can direct-handoff.
+    /// @param callerCpuId Logical `CPU` index preferring a co-located waiting server worker.
     /// @return Blocked when queued or delivered, or an error IpcResult code.
     IpcResult call(victorios::sched::ThreadControlBlock* caller, const IpcMessage& reqMsg,
         IpcMessage& replyOut, uint64_t senderBadge, bool canGrant,
-        victorios::sched::Scheduler& scheduler) noexcept
+        victorios::sched::Scheduler& scheduler,
+        victorios::sched::ThreadControlBlock** outWokenReceiver = nullptr,
+        bool deferWake = false, uint32_t callerCpuId = 0U) noexcept
     {
+        if (outWokenReceiver != nullptr)
+            *outWokenReceiver = nullptr;
         const IpcResult preCheck = validateSendRequest(caller, reqMsg, canGrant);
         if (preCheck != IpcResult::Delivered)
             return preCheck;
 
         if (!m_recvQueue.empty()) {
-            victorios::sched::ThreadControlBlock* receiver = m_recvQueue.pop();
+            victorios::sched::ThreadControlBlock* receiver = m_recvQueue.popMatchingCpu(callerCpuId);
             const IpcResult xfer = deliverMessage(caller, reqMsg, senderBadge, canGrant,
                 receiver, *receiver->pendingIpc);
             receiver->pendingIpc = nullptr;
             if (xfer != IpcResult::Delivered) {
-                scheduler.wakeThread(receiver->tid);
+                (void)scheduler.wakeThreadDirect(receiver);
                 return xfer;
             }
             receiver->replyTargetTid = caller->tid;
+            receiver->replyTargetPtr = caller;
             caller->pendingIpc = &replyOut;
             caller->waitingForReply = true;
-            scheduler.wakeThread(receiver->tid);
-            scheduler.blockCurrent();
+            if (!deferWake)
+                (void)scheduler.wakeThreadDirect(receiver);
+            scheduler.blockThread(caller);
+            if (outWokenReceiver != nullptr)
+                *outWokenReceiver = receiver;
             return IpcResult::Blocked;
         }
 
@@ -189,7 +203,7 @@ public:
         caller->pendingSendCanGrant = canGrant;
         caller->waitingForReply = true;
         m_sendQueue.push(caller);
-        scheduler.blockCurrent();
+        scheduler.blockThread(caller);
         return IpcResult::Blocked;
     }
 
@@ -197,17 +211,26 @@ public:
     /// @param responder Server ThreadControlBlock holding an active replyTargetTid.
     /// @param replyMsg Reply payload copied into the caller reply buffer, with optional capability transfer.
     /// @param scheduler Active scheduler used to look up and wake the caller thread.
+    /// @param outWokenCaller Optional output receiving the woken caller thread for handoff.
+    /// @param deferWake True to leave the matched caller Blocked so the kernel can direct-handoff.
     /// @return Delivered on success, NoWaiter when no caller waits, or an error IpcResult on bad transfer.
     static IpcResult reply(victorios::sched::ThreadControlBlock* responder, const IpcMessage& replyMsg,
-        victorios::sched::Scheduler& scheduler) noexcept
+        victorios::sched::Scheduler& scheduler,
+        victorios::sched::ThreadControlBlock** outWokenCaller = nullptr,
+        bool deferWake = false) noexcept
     {
+        if (outWokenCaller != nullptr)
+            *outWokenCaller = nullptr;
         if (responder == nullptr || responder->replyTargetTid == victorios::sched::kInvalidTid)
             return IpcResult::NoWaiter;
 
-        victorios::sched::ThreadControlBlock* caller = scheduler.findThread(responder->replyTargetTid);
+        victorios::sched::ThreadControlBlock* caller = responder->replyTargetPtr;
+        if (caller == nullptr || caller->tid != responder->replyTargetTid)
+            caller = scheduler.findThread(responder->replyTargetTid);
         if (caller == nullptr || caller->state != victorios::sched::ThreadState::Blocked
             || !caller->waitingForReply || caller->pendingIpc == nullptr) {
             responder->replyTargetTid = victorios::sched::kInvalidTid;
+            responder->replyTargetPtr = nullptr;
             return IpcResult::NoWaiter;
         }
 
@@ -234,12 +257,16 @@ public:
         }
 
         responder->replyTargetTid = victorios::sched::kInvalidTid;
+        responder->replyTargetPtr = nullptr;
         *caller->pendingIpc = replyMsg;
         caller->pendingIpc->senderTid = 0ULL;
         caller->pendingIpc->senderTgid = 0ULL;
         caller->waitingForReply = false;
         caller->pendingIpc = nullptr;
-        scheduler.wakeThread(caller->tid);
+        if (!deferWake)
+            (void)scheduler.wakeThreadDirect(caller);
+        if (outWokenCaller != nullptr)
+            *outWokenCaller = caller;
         return IpcResult::Delivered;
     }
 
@@ -297,6 +324,32 @@ private:
             head = (head + 1U) % kEndpointQueueCapacity;
             --count;
             return front;
+        }
+
+        /// @brief Pop the first waiter pinned to `cpuId` and idle off-CPU, else FIFO head.
+        /// @param cpuId Logical `CPU` index of the calling client thread.
+        /// @return Selected waiting receiver pointer.
+        victorios::sched::ThreadControlBlock* popMatchingCpu(uint32_t cpuId) noexcept
+        {
+            if (count <= 1U)
+                return pop();
+            for (size_t i = 0U; i < count; ++i) {
+                const size_t idx = (head + i) % kEndpointQueueCapacity;
+                victorios::sched::ThreadControlBlock* entry = slots[idx];
+                if (entry != nullptr && entry->affinityCpu == cpuId
+                    && __atomic_load_n(&entry->onCpu, __ATOMIC_ACQUIRE) == 0U) {
+                    for (size_t j = i; j + 1U < count; ++j) {
+                        const size_t curIdx = (head + j) % kEndpointQueueCapacity;
+                        const size_t nextIdx = (head + j + 1U) % kEndpointQueueCapacity;
+                        slots[curIdx] = slots[nextIdx];
+                    }
+                    const size_t tailIdx = (head + count - 1U) % kEndpointQueueCapacity;
+                    slots[tailIdx] = nullptr;
+                    --count;
+                    return entry;
+                }
+            }
+            return pop();
         }
 
         /// @brief Remove every entry matching `thread` while preserving FIFO order.

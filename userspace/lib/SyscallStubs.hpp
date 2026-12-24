@@ -126,6 +126,97 @@ inline int64_t sysIpcReply(const victorios::ipc::IpcMessage* replyMsg) noexcept
         reinterpret_cast<uint64_t>(replyMsg), 0ULL, 0ULL);
 }
 
+/// @brief Reply to the current caller and receive the next message on an Endpoint slot.
+/// @param capSlot Caller CNode slot index holding an Endpoint read capability.
+/// @param replyMsg Valid pointer to the outgoing reply payload.
+/// @param outMsg Valid pointer receiving the next delivered IpcMessage payload.
+/// @return Zero on delivery, or a negative errno code.
+inline int64_t sysIpcReplyRecv(uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg,
+    victorios::ipc::IpcMessage* outMsg) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReplyRecv),
+        static_cast<uint64_t>(capSlot), reinterpret_cast<uint64_t>(replyMsg),
+        reinterpret_cast<uint64_t>(outMsg));
+}
+
+/// @brief Execute a register-only synchronous `IPC` call without user-buffer copies.
+/// @param capSlot Caller `CNode` slot index holding an Endpoint write capability.
+/// @param reqMsg Outgoing payload (falls back to `sysIpcCall` when transferring capabilities).
+/// @param replyOut Destination payload filled from returned registers.
+/// @return Zero when the reply arrives, or a negative errno code.
+inline int64_t sysIpcCallFast(uint32_t capSlot, const victorios::ipc::IpcMessage* reqMsg,
+    victorios::ipc::IpcMessage* replyOut) noexcept
+{
+    if (reqMsg == nullptr || replyOut == nullptr)
+        return victorios::abi::kErrFault;
+    if (reqMsg->transferCapSlot != victorios::ipc::kInvalidCapSlot)
+        return sysIpcCall(capSlot, reqMsg, replyOut);
+    int64_t result = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcCallFast);
+    uint64_t rdiVal = static_cast<uint64_t>(capSlot);
+    uint64_t rsiVal = reqMsg->label;
+    uint64_t rdxVal = reqMsg->regs[0];
+    register uint64_t r10Val asm("r10") = reqMsg->regs[1];
+    register uint64_t r8Val asm("r8") = reqMsg->regs[2];
+    register uint64_t r9Val asm("r9") = reqMsg->regs[3];
+    asm volatile("syscall"
+        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal),
+        "+r"(r10Val), "+r"(r8Val), "+r"(r9Val)
+        :
+        : "rcx", "r11", "memory");
+    if (result == 0LL) {
+        replyOut->label = rsiVal;
+        replyOut->badge = 0ULL;
+        replyOut->regs[0] = rdxVal;
+        replyOut->regs[1] = r10Val;
+        replyOut->regs[2] = r8Val;
+        replyOut->regs[3] = r9Val;
+        replyOut->senderTid = 0ULL;
+        replyOut->senderTgid = 0ULL;
+        replyOut->transferCapSlot = victorios::ipc::kInvalidCapSlot;
+        replyOut->recvCapSlot = victorios::ipc::kInvalidCapSlot;
+    }
+    return result;
+}
+
+/// @brief Execute a register-only atomic reply-and-receive without user-buffer copies.
+/// @param capSlot Caller `CNode` slot index holding an Endpoint read capability.
+/// @param replyMsg Outgoing reply payload (falls back when transferring capabilities).
+/// @param outMsg Destination payload unpacked from returned registers.
+/// @return Zero on delivery, or a negative errno code.
+inline int64_t sysIpcReplyRecvFast(uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg,
+    victorios::ipc::IpcMessage* outMsg) noexcept
+{
+    if (replyMsg == nullptr || outMsg == nullptr)
+        return victorios::abi::kErrFault;
+    if (replyMsg->transferCapSlot != victorios::ipc::kInvalidCapSlot)
+        return sysIpcReplyRecv(capSlot, replyMsg, outMsg);
+    int64_t result = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcReplyRecvFast);
+    uint64_t rdiVal = static_cast<uint64_t>(capSlot);
+    uint64_t rsiVal = replyMsg->label;
+    uint64_t rdxVal = replyMsg->regs[0];
+    register uint64_t r10Val asm("r10") = replyMsg->regs[1];
+    register uint64_t r8Val asm("r8") = replyMsg->regs[2];
+    register uint64_t r9Val asm("r9") = replyMsg->regs[3];
+    asm volatile("syscall"
+        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal),
+        "+r"(r10Val), "+r"(r8Val), "+r"(r9Val)
+        :
+        : "rcx", "r11", "memory");
+    if (result == 0LL) {
+        outMsg->label = rdiVal & 0xFFFFFFFFULL;
+        outMsg->badge = rdiVal >> 32U;
+        outMsg->senderTid = rsiVal & 0xFFFFFFFFULL;
+        outMsg->senderTgid = rsiVal >> 32U;
+        outMsg->regs[0] = rdxVal;
+        outMsg->regs[1] = r10Val;
+        outMsg->regs[2] = r8Val;
+        outMsg->regs[3] = r9Val;
+        outMsg->transferCapSlot = victorios::ipc::kInvalidCapSlot;
+        outMsg->recvCapSlot = victorios::ipc::kInvalidCapSlot;
+    }
+    return result;
+}
+
 /// @brief Derive a capability slot inside the caller CNode with attenuated permissions.
 /// @param srcSlot Existing source capability slot inside the caller CNode.
 /// @param dstSlot Unoccupied destination slot inside the caller CNode.
@@ -140,9 +231,9 @@ inline int64_t sysCapMint(uint32_t srcSlot, uint32_t dstSlot, uint32_t rightsMas
         static_cast<uint64_t>(rightsMask), badge);
 }
 
-/// @brief Map a 4 KiB shared MemoryFrame capability into user space.
+/// @brief Map a 4 kB shared MemoryFrame capability into user space.
 /// @param capSlot Caller CNode slot index holding a MemoryFrame capability.
-/// @param virtAddr 4 KiB-aligned target virtual address in the shared buffer window.
+/// @param virtAddr 4 kB-aligned target virtual address in the shared buffer window.
 /// @param writable Non-zero to map writable, or zero for read-only access.
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysMapFrame(uint32_t capSlot, uint64_t virtAddr, bool writable) noexcept
@@ -152,7 +243,7 @@ inline int64_t sysMapFrame(uint32_t capSlot, uint64_t virtAddr, bool writable) n
 }
 
 /// @brief Unmap a shared MemoryFrame page from caller virtual space.
-/// @param virtAddr 4 KiB-aligned shared buffer virtual address to unmap.
+/// @param virtAddr 4 kB-aligned shared buffer virtual address to unmap.
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysUnmapFrame(uint64_t virtAddr) noexcept
 {
@@ -170,9 +261,22 @@ inline int64_t sysProcSpawn(uint64_t entryAddr, uint64_t userStackTop) noexcept
         entryAddr, userStackTop, 0ULL);
 }
 
+/// @brief Spawn a peer server worker pinned to `targetCpu` (for unpinned protected servers).
+/// @param entryAddr Canonical Ring-3 entry instruction address.
+/// @param userStackTop Canonical 16-byte-offset Ring-3 stack pointer.
+/// @param fsBase Optional `IA32_FS_BASE` pointer (`0` when unused).
+/// @param targetCpu Logical `CPU` index hosting the spawned worker.
+/// @return Positive thread identifier on success, or a negative errno code.
+inline int64_t sysProcSpawnPinned(uint64_t entryAddr, uint64_t userStackTop, uint64_t fsBase,
+    uint32_t targetCpu) noexcept
+{
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ProcSpawn),
+        entryAddr, userStackTop, fsBase, static_cast<uint64_t>(targetCpu));
+}
+
 /// @brief Map zeroed anonymous Ring-3 pages with Write-XOR-Execute permissions.
 /// @param virtHint Desired page-aligned virtual address or zero for kernel placement.
-/// @param sizeBytes Byte length rounded upward to 4 KiB pages.
+/// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @param prot Bitmask (`1 = R`, `2 = W`, `4 = X`).
 /// @return Mapped virtual base address on success, or a negative errno code.
 inline int64_t sysVmMap(uint64_t virtHint, uint64_t sizeBytes, uint64_t prot) noexcept
@@ -183,7 +287,7 @@ inline int64_t sysVmMap(uint64_t virtHint, uint64_t sizeBytes, uint64_t prot) no
 
 /// @brief Unmap anonymous Ring-3 pages previously mapped via sysVmMap().
 /// @param virtAddr Page-aligned starting virtual address.
-/// @param sizeBytes Byte length rounded upward to 4 KiB pages.
+/// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysVmUnmap(uint64_t virtAddr, uint64_t sizeBytes) noexcept
 {
@@ -193,7 +297,7 @@ inline int64_t sysVmUnmap(uint64_t virtAddr, uint64_t sizeBytes) noexcept
 
 /// @brief Update protection flags on Ring-3 `mmap` pages.
 /// @param virtAddr Page-aligned starting virtual address.
-/// @param sizeBytes Byte length rounded upward to 4 KiB pages.
+/// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @param prot Bitmask (`1 = R`, `2 = W`, `4 = X`, `0 = PROT_NONE`).
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysVmProtect(uint64_t virtAddr, uint64_t sizeBytes, uint64_t prot) noexcept
@@ -205,7 +309,7 @@ inline int64_t sysVmProtect(uint64_t virtAddr, uint64_t sizeBytes, uint64_t prot
 /// @brief Map capability-backed frames as shared `MAP_SHARED` Ring-3 pages.
 /// @param virtHint Desired page-aligned virtual address or zero for kernel placement.
 /// @param capSlot Caller `CNode` slot holding a `MemoryFrame` capability.
-/// @param sizeBytes Byte length rounded upward to 4 KiB pages.
+/// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @param protAndOffset Protection bits in `[2:0]` and page offset in `[63:32]`.
 /// @return Mapped virtual base address on success, or a negative errno code.
 inline int64_t sysVmMapShared(uint64_t virtHint, uint32_t capSlot, uint64_t sizeBytes,
@@ -386,6 +490,25 @@ inline int64_t sysFutexWake(const volatile uint32_t* uaddr, uint64_t maxWake) no
         reinterpret_cast<uint64_t>(uaddr), maxWake, 0ULL);
 }
 
+/// @brief Futex policy forwarding `ServerLock.hpp` contention paths to kernel futex syscalls.
+struct ServerFutexPolicy {
+    /// @brief Block the calling server worker while `*word == expected`.
+    /// @param word Futex word pointer.
+    /// @param expected Expected value before blocking.
+    static void wait(volatile uint32_t* word, uint32_t expected) noexcept
+    {
+        (void)sysFutexWait(word, expected, 0ULL);
+    }
+
+    /// @brief Wake up to `count` waiting server workers blocked on `word`.
+    /// @param word Futex word pointer.
+    /// @param count Maximum waiter count to wake.
+    static void wake(volatile uint32_t* word, uint32_t count) noexcept
+    {
+        (void)sysFutexWake(word, static_cast<uint64_t>(count));
+    }
+};
+
 /// @brief Exit only the calling Ring-3 thread without stopping sibling threads.
 /// @param exitCode Signed thread exit code.
 [[noreturn]] inline void sysThreadExit(int64_t exitCode) noexcept
@@ -407,7 +530,7 @@ inline int64_t sysQueryTidExit(uint64_t targetTid) noexcept
 
 /// @brief Query the parent thread identifier of a user process leader (`posix.elf` only).
 /// @param targetTid Candidate child process leader thread identifier.
-/// @return Positive parent thread identifier, or negative errno when invalid or unauthorized.
+/// @return Positive parent thread identifier, or negative errno when invalid or unauthorised.
 inline int64_t sysQueryParentTid(uint64_t targetTid) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
@@ -424,7 +547,7 @@ inline int64_t sysQuerySigIgn(uint64_t kernelTid, uint64_t& outMask) noexcept
         0ULL, kernelTid, reinterpret_cast<uint64_t>(&outMask));
 }
 
-/// @brief Read one byte from an x86 `IO` port authorized by a capability slot.
+/// @brief Read one byte from an x86 `IO` port authorised by a capability slot.
 /// @param capSlot Caller `CNode` slot index holding a readable `IoPort` capability.
 /// @param port 16-bit x86 `IO` port number within the capability bounds.
 /// @return Non-negative byte value (`0..255`), or a negative errno code.
@@ -434,7 +557,7 @@ inline int64_t sysPortReadByte(uint32_t capSlot, uint16_t port) noexcept
         static_cast<uint64_t>(capSlot), static_cast<uint64_t>(port), 0ULL, 0ULL);
 }
 
-/// @brief Write one byte to an x86 `IO` port authorized by a capability slot.
+/// @brief Write one byte to an x86 `IO` port authorised by a capability slot.
 /// @param capSlot Caller `CNode` slot index holding a writable `IoPort` capability.
 /// @param port 16-bit x86 `IO` port number within the capability bounds.
 /// @param value Byte value written to the target port.

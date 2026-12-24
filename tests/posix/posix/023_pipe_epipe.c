@@ -1,7 +1,8 @@
 #include "common.h"
 #include <signal.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     signal(SIGPIPE, SIG_IGN);
     int fds[2];
     CHECK(pipe(fds) == 0);

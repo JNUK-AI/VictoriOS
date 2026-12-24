@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     char s1[] = "a,b,,c";
     char* tok = strtok(s1, ",");
     CHECK(tok && strcmp(tok, "a") == 0);

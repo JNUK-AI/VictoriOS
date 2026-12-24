@@ -2,8 +2,13 @@
 #include <signal.h>
 #include <unistd.h>
 static volatile sig_atomic_t g_fired = 0;
-static void on_alrm(int s) { (void)s; g_fired = 1; }
-int main(void) {
+static void on_alrm(int s)
+{
+    (void)s;
+    g_fired = 1;
+}
+int main(void)
+{
     signal(SIGALRM, on_alrm);
     sigset_t blk, empty;
     sigemptyset(&blk);

@@ -29,12 +29,12 @@ int setjmp(jmp_buf env);
 int sigsetjmp(sigjmp_buf env, int savemask);
 
 /// @brief Restore execution context and signal mask saved in `env`.
-/// @param env Jump buffer previously initialized by `sigsetjmp`.
+/// @param env Jump buffer previously initialised by `sigsetjmp`.
 /// @param val Return value delivered to `sigsetjmp` (`1` when `val == 0`).
 void siglongjmp(sigjmp_buf env, int val);
 
 /// @brief Restore execution context saved in `env`.
-/// @param env Jump buffer previously initialized by `setjmp`.
+/// @param env Jump buffer previously initialised by `setjmp`.
 /// @param val Return value delivered to `setjmp` (`1` when `val == 0`).
 void longjmp(jmp_buf env, int val);
 
@@ -44,7 +44,7 @@ void longjmp(jmp_buf env, int val);
 int _setjmp(jmp_buf env);
 
 /// @brief Restore execution context without modifying signal masks.
-/// @param env Jump buffer previously initialized by `_setjmp`.
+/// @param env Jump buffer previously initialised by `_setjmp`.
 /// @param val Return value delivered to `_setjmp` (`1` when `val == 0`).
 void _longjmp(jmp_buf env, int val);
 

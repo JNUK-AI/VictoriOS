@@ -1,6 +1,7 @@
 #include "common.h"
 #include <wchar.h>
-int main(void) {
+int main(void)
+{
     wchar_t a[8];
     wmemset(a, L'X', 4U);
     a[4] = L'\0';

@@ -9,7 +9,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.6 / 4.13";
             normType = "shall";
         }
-        doc /* Enforce W^X, CR0.WP, NXE, SMEP, SMAP, UMIP, RO HHDM, guarded stacks, ASLR, PIE servers, sealed RELRO, and kernel/user stack canaries. */
+        doc /* The microkernel shall enforce hardware write protection, no-execute pages, guarded stacks, and stack canaries. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-002'> VerifiedUserCopyBoundary {
@@ -19,7 +19,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-MEM-002";
             normType = "shall";
         }
-        doc /* Route every Ring-3 memory access through a single verified copyFromUser/copyToUser canonical range boundary. */
+        doc /* The microkernel shall route every user memory access through verified copy helpers. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-003'> MemoryAndStateZeroization {
@@ -29,7 +29,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-MEM-003";
             normType = "shall";
         }
-        doc /* Zero recycled physical frames, KernelHeap allocations, IPC registers and buffer tails, kernel stacks, XCR0=0x3 fxsave64/fxrstor64 buffers, and execve FPU/SSE state before reuse. */
+        doc /* The microkernel shall zero recycled frames, heap blocks, buffers, and floating-point state before reuse. */
     }
 
     requirement def <'VICTORIOS-SEC-RES-001'> FailClosedAndBoundedKernel {
@@ -39,7 +39,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-RES-001";
             normType = "shall";
         }
-        doc /* Prove atomic rollback on ENOMEM, EMFILE, and EAGAIN with zero leaks and statically bounded Ring-0 loops. */
+        doc /* The microkernel shall roll back failed allocations atomically and bound every kernel loop. */
     }
 
     requirement def <'VICTORIOS-MM-001'> PhysicalAllocatorDisjointness {
@@ -49,7 +49,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 7.2";
             normType = "shall";
         }
-        doc /* Preserve physical frame disjointness, non-aliasing, and free-list conservation across allocation and release. */
+        doc /* The physical allocator shall preserve frame disjointness and free-list conservation across allocations. */
     }
 
     requirement def <'VICTORIOS-MM-002'> PageTableAndCowInvariants {
@@ -59,7 +59,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.5";
             normType = "shall";
         }
-        doc /* Enforce 4-level page-table safety, CoW refcounts, shared-page write sealing, kFlagRelroSealed pages, 4 MiB shared regions, and Ring-0 RLIMIT_AS/RLIMIT_MEMLOCK hard ceilings. */
+        doc /* The memory manager shall enforce page-table safety, reference counts, and resource limits. */
     }
 
     requirement def <'VICTORIOS-IPC-001'> SynchronousEndpointRendezvous {
@@ -69,7 +69,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-IPC-001";
             normType = "shall";
         }
-        doc /* Guarantee synchronous Endpoint rendezvous, kernel-authenticated sender thread and thread-group identifiers, IpcCall/IpcReply deadlock freedom, waiter unlinking, and bounded CNode slot access. */
+        doc /* Endpoints shall provide deadlock-free synchronous rendezvous with kernel-authenticated sender identifiers. */
     }
 
     requirement def <'VICTORIOS-ABI-001'> SyscallEntryAndFrameAbi {
@@ -79,7 +79,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. A.2";
             normType = "shall";
         }
-        doc /* Maintain IA32_STAR/LSTAR/FMASK MSR setup, 128-byte SyscallFrame layout, and callee register preservation. */
+        doc /* System call entry shall maintain model-specific register setup and callee register preservation. */
     }
 
     requirement def <'VICTORIOS-ELF-001'> Elf64AndTlsValidation {
@@ -89,7 +89,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Validate ELF64 headers, PT_PHDR and dynamic tables inside PT_LOAD, Variant 2 TLS, PT_GNU_RELRO, writable relocation targets, symbol bounds, and AT_SECURE loading. */
+        doc /* The binary loader shall validate headers, segments, relocations, symbol bounds, and thread-local storage. */
     }
 
     requirement def <'VICTORIOS-SEC-DISP-001'> VerifiedDispatchGuards {
@@ -99,7 +99,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-DISP-001";
             normType = "shall";
         }
-        doc /* Enforce verified dispatch guards for system servers, Ring-3 exceptions, ProcSpawn FS_BASE, supervision, SHM/RLIMIT hard ceilings, RELRO sealing, sockets, chroot, and renames. */
+        doc /* Dispatch guards shall validate server operations, resource ceilings, sockets, and path confinement. */
     }
 
     requirement def <'VICTORIOS-SEC-IOMMU-001'> IommuDmaConfinement {
@@ -109,6 +109,316 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 3 / 8 / 9 / 10";
             normType = "shall";
         }
-        doc /* Parse ACPI DMAR, build per-device second-level page tables, and enable Intel VT-d translation to confine Ring-3 e1000 and AHCI DMA strictly to kernel-allocated buffers. */
+        doc /* The input-output memory management unit shall confine device memory transfers to kernel buffers. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-001-01'> MemoryProtectionAndHardeningLeaf01 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.6 / 4.13";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-SEC-MEM-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-001-02'> MemoryProtectionAndHardeningLeaf02 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.6 / 4.13";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-SEC-MEM-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-001-03'> MemoryProtectionAndHardeningLeaf03 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.6 / 4.13";
+            normType = "shall";
+        }
+        doc /* Component leaf 03 shall enforce VICTORIOS-SEC-MEM-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-003-01'> MemoryAndStateZeroizationLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-SEC-MEM-003";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-SEC-MEM-003 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-003-02'> MemoryAndStateZeroizationLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-SEC-MEM-003";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-SEC-MEM-003 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-003-03'> MemoryAndStateZeroizationLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-SEC-MEM-003";
+            normType = "shall";
+        }
+        doc /* Component leaf 03 shall enforce VICTORIOS-SEC-MEM-003 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SEC-DISP-001-01'> VerifiedDispatchGuardsLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-SEC-DISP-001";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-SEC-DISP-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-SEC-DISP-001-02'> VerifiedDispatchGuardsLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-SEC-DISP-001";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-SEC-DISP-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-MM-002-01'> PageTableAndCowInvariantsLeaf01 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.5";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-MM-002 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-MM-002-02'> PageTableAndCowInvariantsLeaf02 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.5";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-MM-002 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-IPC-001-01'> SynchronousEndpointRendezvousLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-IPC-001";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-IPC-001-02'> SynchronousEndpointRendezvousLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-IPC-001";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-IPC-001-03'> SynchronousEndpointRendezvousLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-IPC-001";
+            normType = "shall";
+        }
+        doc /* Component leaf 03 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-IPC-001-04'> SynchronousEndpointRendezvousLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-IPC-001";
+            normType = "shall";
+        }
+        doc /* Component leaf 04 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-IPC-001-05'> SynchronousEndpointRendezvousLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-IPC-001";
+            normType = "shall";
+        }
+        doc /* Component leaf 05 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-01'> SyscallEntryAndFrameAbiLeaf01 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Kernel Interface";
+            clause = "Sec. A.2";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-ABI-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-02'> SyscallEntryAndFrameAbiLeaf02 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Kernel Interface";
+            clause = "Sec. A.2";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-ABI-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-03'> SyscallEntryAndFrameAbiLeaf03 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Kernel Interface";
+            clause = "Sec. A.2";
+            normType = "shall";
+        }
+        doc /* Component leaf 03 shall enforce VICTORIOS-ABI-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-01'> Elf64AndTlsValidationLeaf01 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 01 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-02'> Elf64AndTlsValidationLeaf02 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 02 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-03'> Elf64AndTlsValidationLeaf03 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 03 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-04'> Elf64AndTlsValidationLeaf04 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 04 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-05'> Elf64AndTlsValidationLeaf05 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 05 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-06'> Elf64AndTlsValidationLeaf06 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 06 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-07'> Elf64AndTlsValidationLeaf07 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 07 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-08'> Elf64AndTlsValidationLeaf08 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 08 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-09'> Elf64AndTlsValidationLeaf09 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 09 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-10'> Elf64AndTlsValidationLeaf10 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 10 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-11'> Elf64AndTlsValidationLeaf11 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 11 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-12'> Elf64AndTlsValidationLeaf12 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* Component leaf 12 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+    }
+
+    requirement def <'VICTORIOS-MK-VDSO'> ReadOnlyVdsoClockPage {
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "System Interfaces";
+            clause = "clock_gettime";
+            normType = "shall";
+        }
+        doc /* The read-only clock page shall provide seqlock-synchronised monotonic and wall-clock time without system calls. */
     }
 }

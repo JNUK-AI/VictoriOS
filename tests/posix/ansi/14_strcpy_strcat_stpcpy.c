@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     char buf[32];
     char* end = stpcpy(buf, "hello");
     CHECK(end == buf + 5);

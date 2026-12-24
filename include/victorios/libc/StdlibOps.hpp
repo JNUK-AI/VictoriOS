@@ -1295,7 +1295,7 @@ concept EnvAllocator = requires(T alloc, void* ptr, size_t bytes) {
     { alloc.deallocate(ptr) } -> victorios::types::SameAs<void>;
 };
 
-/// @brief Dynamic `NAME=VALUE` process environment table synchronized with `environ`.
+/// @brief Dynamic `NAME=VALUE` process environment table synchronised with `environ`.
 /// @tparam Alloc Allocator satisfying `EnvAllocator`.
 template <EnvAllocator Alloc>
 class EnvironmentTable {
@@ -1331,8 +1331,8 @@ public:
     }
 
     /// @brief Look up environment variable `name`.
-    /// @param name Variable name without `'='`.
-    /// @return Value substring after `'='`, or `nullptr` when missing.
+    /// @param name Variable name without `=`.
+    /// @return Value substring after `=`, or `nullptr` when missing.
     const char* get(const char* name) const noexcept
     {
         if (name == nullptr || *name == '\0' || strChr(name, '=') != nullptr)
@@ -1346,7 +1346,7 @@ public:
     }
 
     /// @brief Insert or update `name=value` in the environment table.
-    /// @param name Variable name without `'='`.
+    /// @param name Variable name without `=`.
     /// @param value Variable value string.
     /// @param overwrite Non-zero to replace existing entries.
     /// @param outErrno Positive `errno` output on invalid input or `ENOMEM`.
@@ -1392,7 +1392,7 @@ public:
     }
 
     /// @brief Remove all entries matching `name`.
-    /// @param name Variable name without `'='`.
+    /// @param name Variable name without `=`.
     /// @param outErrno Positive `errno` output on invalid name.
     /// @return Zero on success, or `-1` on failure.
     int unset(const char* name, int& outErrno) noexcept
@@ -1420,7 +1420,7 @@ public:
         return 0;
     }
 
-    /// @brief Install caller-owned `NAME=VALUE` string directly or unset when `'='` is absent.
+    /// @brief Install caller-owned `NAME=VALUE` string directly or unset when `=` is absent.
     /// @param entry Caller string pointer.
     /// @param outErrno Positive `errno` output on error.
     /// @return Zero on success, or `-1` on error.
@@ -1478,7 +1478,7 @@ public:
     }
 
     /// @brief Return the null-terminated `environ` vector pointer.
-    /// @return Array pointer, never null once initialized.
+    /// @return Array pointer, never null once initialised.
     char** data() noexcept
     {
         return entries_;
@@ -1486,7 +1486,7 @@ public:
 
 private:
     /// @brief Locate the zero-based index of `name`, or return `count_`.
-    /// @param name Environment variable name without `'='`.
+    /// @param name Environment variable name without `=`.
     /// @return Matching slot index, or `count_` when absent.
     size_t findIndex(const char* name) const noexcept
     {
@@ -1540,7 +1540,7 @@ private:
     size_t count_ { 0U };
     /// @brief Allocated slot capacity of `entries_` and `owned_`.
     size_t cap_ { 0U };
-    /// @brief True once `importInitial` or `clear` initialized the table.
+    /// @brief True once `importInitial` or `clear` initialised the table.
     bool initialized_ { false };
 };
 

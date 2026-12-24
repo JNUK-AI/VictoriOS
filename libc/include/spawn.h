@@ -33,12 +33,12 @@ typedef struct {
 typedef struct {
     /// @brief Queued action count.
     size_t __count;
-    /// @brief Serialized actions (kind, fd, srcFd, path, oflag, mode).
+    /// @brief Serialised actions (kind, fd, srcFd, path, oflag, mode).
     unsigned char __data[16 * 160];
 } posix_spawn_file_actions_t;
 
-/// @brief Initialize a spawn attribute object to defaults.
-/// @param attr Attribute object to initialize.
+/// @brief Initialise a spawn attribute object to defaults.
+/// @param attr Attribute object to initialise.
 /// @return Zero on success, or an `errno` code.
 int posix_spawnattr_init(posix_spawnattr_t* attr);
 
@@ -95,7 +95,7 @@ int posix_spawnattr_setsigdefault(posix_spawnattr_t* attr, const sigset_t* sigde
 /// @return Zero on success, or an `errno` code.
 int posix_spawnattr_getsigdefault(const posix_spawnattr_t* attr, sigset_t* sigdefault);
 
-/// @brief Initialize an empty file-action object.
+/// @brief Initialise an empty file-action object.
 /// @param file_actions File-action object.
 /// @return Zero on success, or an `errno` code.
 int posix_spawn_file_actions_init(posix_spawn_file_actions_t* file_actions);

@@ -44,7 +44,7 @@ extern "C" {
 /// @brief `posix_fadvise` advice: the application does not need the data soon.
 #define POSIX_FADV_DONTNEED 5
 
-/// @brief `posix_madvise` advice: normal behavior.
+/// @brief `posix_madvise` advice: normal behaviour.
 #define POSIX_MADV_NORMAL 0
 /// @brief `posix_madvise` advice: expect random access.
 #define POSIX_MADV_RANDOM 1
@@ -159,14 +159,14 @@ int fcntl(int fd, int cmd, ...);
 #define SEEK_CUR 1
 #define SEEK_END 2
 
-/// @brief Open flag: initialize terminal line discipline.
+/// @brief Open flag: initialise terminal line discipline.
 #define O_TTY_INIT 0x8000
 
-/// @brief Synchronized I/O open flags.
+/// @brief Synchronised I/O open flags.
 #define O_DSYNC 0x1000
 #define O_SYNC 0x101000
 
-/// @brief Synchronized read open flag.
+/// @brief Synchronised read open flag.
 #define O_RSYNC 0x101000
 
 /// @brief Open flags.

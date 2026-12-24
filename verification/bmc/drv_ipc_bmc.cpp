@@ -35,9 +35,9 @@ struct MockSerialPortIo {
 
 int main()
 {
-    static_assert(sizeof(SharedIpcBuffer) == 4096U);
+    static_assert(sizeof(SharedIpcBuffer) == 8192U);
     static_assert(kIpcPathMax == 256U);
-    static_assert(kIpcDataMax == 3840U);
+    static_assert(kIpcDataMax == 7936U);
     static_assert(sizeof(RtcDateTime) == 12U);
 
     // 1. BCD <-> binary round-trip and invalid rejection.

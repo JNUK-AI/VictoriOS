@@ -156,7 +156,7 @@ public:
     }
 
     /// @brief Parse a canonical `/proc` or `/dev/fd` path resolving `self` via `callerPid`.
-    /// @param normPath Canonical absolute path starting with `'/'`.
+    /// @param normPath Canonical absolute path starting with slash `/`.
     /// @param callerPid Calling process identifier used to resolve `/proc/self` and `/dev/fd`.
     /// @param outPid Output process identifier for per-process entries, or zero for global nodes.
     /// @param outFd Output file descriptor index for `PidFdEntry`, or `-1` otherwise.
@@ -245,8 +245,8 @@ public:
         return ProcPathKind::None;
     }
 
-    /// @brief Parse a normalized canonical path into a `ProcPathKind` and optional process identifier.
-    /// @param normPath Canonical absolute path starting with `'/'`.
+    /// @brief Parse a normalised canonical path into a `ProcPathKind` and optional process identifier.
+    /// @param normPath Canonical absolute path starting with slash `/`.
     /// @param outPid Output process identifier for per-process entries, or zero for global nodes.
     /// @return Classified `ProcPathKind`, or `ProcPathKind::None` when outside `/proc`.
     static constexpr ProcPathKind parsePath(victorios::types::StringView normPath, int32_t& outPid) noexcept

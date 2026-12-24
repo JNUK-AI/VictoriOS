@@ -1,6 +1,7 @@
 #include "common.h"
 #include <math.h>
-int main(void) {
+int main(void)
+{
     char* end = NULL;
     double d = strtod(" -3.25e2!", &end);
     CHECK(fabs(d + 325.0) < 1e-6 && *end == '!');

@@ -1,20 +1,23 @@
 #include "SyscallStubs.hpp"
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/abi/Vdso.hpp"
 #include "victorios/fs/Ext2Fs.hpp"
 #include "victorios/fs/VfsCore.hpp"
 #include "victorios/hal/CmosRtc.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
+#include "victorios/mm/Layout.hpp"
+#include "victorios/sys/ServerLock.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Fallback static ramdisk buffer for compact boot images up to 4 KiB.
+/// @brief Fallback static ramdisk buffer for compact boot images up to 4 kB.
 static uint8_t g_ramdiskFallback[4096] { };
 
 /// @brief Virtual File System (VFS) state tree and pipe pool residing in static storage.
 static victorios::fs::VfsCore g_vfs;
 
-/// @brief Maximum dynamic backing buffer size allocated per large writable VFS file (64 MiB).
+/// @brief Maximum dynamic backing buffer size allocated per large writable VFS file (64 MB).
 inline constexpr size_t kMaxDynamicVfsFileBytes = 64U * 1024U * 1024U;
 
 /// @brief Tracked dynamic writable file buffer slot mapped in `vfs.elf`.
@@ -25,8 +28,9 @@ struct DynBufferSlot {
     size_t cap { 0U };
 };
 
-/// @brief Maximum byte count per `SharedIpcBuffer` sector call to `blk.elf` (`7 * 512`).
-inline constexpr uint32_t kIpcBlkMaxSectors = 7U;
+/// @brief Maximum byte count per `SharedIpcBuffer` sector call to `blk.elf`.
+inline constexpr uint32_t kIpcBlkMaxSectors = static_cast<uint32_t>(
+    victorios::ipc::kIpcDataMax / 512U);
 
 /// @brief Byte size of one hardware disk sector.
 inline constexpr size_t kIpcBlkSectorBytes = 512U;
@@ -45,7 +49,7 @@ public:
 
     /// @brief Query `blk.elf` via `BlkOp::Info` and bind `buf` for sector transfers.
     /// @param buf Mapped `kVfsBlkBufAddr` transfer buffer shared with `blk.elf`.
-    /// @return True when an initialized disk with non-zero sector count responded.
+    /// @return True when an initialised disk with non-zero sector count responded.
     bool initialize(victorios::ipc::SharedIpcBuffer* buf) noexcept
     {
         using namespace victorios::ipc;
@@ -58,7 +62,7 @@ public:
         IpcMessage req { };
         IpcMessage rep { };
         req.label = static_cast<uint64_t>(BlkOp::Info);
-        if (sysIpcCall(5U, &req, &rep) != 0LL || static_cast<int64_t>(rep.regs[0]) != 0LL
+        if (sysIpcCallFast(5U, &req, &rep) != 0LL || static_cast<int64_t>(rep.regs[0]) != 0LL
             || rep.regs[1] == 0ULL) {
             return false;
         }
@@ -93,14 +97,13 @@ public:
             req.label = static_cast<uint64_t>(BlkOp::ReadSectors);
             req.regs[0] = lba + done;
             req.regs[1] = static_cast<uint64_t>(chunk);
-            if (sysIpcCall(5U, &req, &rep) != 0LL
+            if (sysIpcCallFast(5U, &req, &rep) != 0LL
                 || static_cast<int64_t>(rep.regs[0]) != static_cast<int64_t>(chunk)) {
                 return false;
             }
             const size_t bytes = static_cast<size_t>(chunk) * kIpcBlkSectorBytes;
             const size_t dstOff = static_cast<size_t>(done) * kIpcBlkSectorBytes;
-            for (size_t i = 0U; i < bytes; ++i)
-                dst[dstOff + i] = m_buf->data[i];
+            __builtin_memcpy(dst.data() + dstOff, m_buf->data, bytes);
             done += chunk;
         }
         return true;
@@ -130,14 +133,13 @@ public:
                 : kIpcBlkMaxSectors;
             const size_t bytes = static_cast<size_t>(chunk) * kIpcBlkSectorBytes;
             const size_t srcOff = static_cast<size_t>(done) * kIpcBlkSectorBytes;
-            for (size_t i = 0U; i < bytes; ++i)
-                m_buf->data[i] = src[srcOff + i];
+            __builtin_memcpy(m_buf->data, src.data() + srcOff, bytes);
             IpcMessage req { };
             IpcMessage rep { };
             req.label = static_cast<uint64_t>(BlkOp::WriteSectors);
             req.regs[0] = lba + done;
             req.regs[1] = static_cast<uint64_t>(chunk);
-            if (sysIpcCall(5U, &req, &rep) != 0LL
+            if (sysIpcCallFast(5U, &req, &rep) != 0LL
                 || static_cast<int64_t>(rep.regs[0]) != static_cast<int64_t>(chunk)) {
                 return false;
             }
@@ -157,7 +159,7 @@ public:
         IpcMessage req { };
         IpcMessage rep { };
         req.label = static_cast<uint64_t>(BlkOp::Flush);
-        return sysIpcCall(5U, &req, &rep) == 0LL && static_cast<int64_t>(rep.regs[0]) == 0LL;
+        return sysIpcCallFast(5U, &req, &rep) == 0LL && static_cast<int64_t>(rep.regs[0]) == 0LL;
     }
 
     /// @brief Return total block capacity in 512-byte sectors.
@@ -173,7 +175,7 @@ private:
     victorios::ipc::SharedIpcBuffer* m_buf { nullptr };
     /// @brief Total 512-byte sectors exposed by `blk.elf`.
     uint64_t m_sectorCount { 0ULL };
-    /// @brief Initialization state flag.
+    /// @brief Initialisation state flag.
     bool m_initialized { false };
 };
 
@@ -194,8 +196,11 @@ struct Ext2OpenHandle {
 /// @brief Global `IpcBlockDevice` instance talking to `blk.elf`.
 static IpcBlockDevice g_blkDev;
 
+/// @brief Bounded write-back sector cache layered in front of `g_blkDev`.
+static victorios::fs::CachedBlockDevice<IpcBlockDevice, 256U> g_cachedBlkDev;
+
 /// @brief Global mounted `ext2` filesystem instance at `/mnt`.
-static victorios::fs::Ext2Fs<IpcBlockDevice> g_ext2;
+static victorios::fs::Ext2Fs<victorios::fs::CachedBlockDevice<IpcBlockDevice, 256U>> g_ext2;
 
 /// @brief True when `g_ext2` mounted cleanly on `/mnt`.
 static bool g_ext2Mounted = false;
@@ -203,8 +208,8 @@ static bool g_ext2Mounted = false;
 /// @brief Pool of open `ext2` file and directory handles indexed by `nodeIdx - kExt2HandleBase`.
 static Ext2OpenHandle g_ext2Handles[kMaxExt2Handles] { };
 
-/// @brief Global normalized path helper matching `/mnt` and `/mnt/*` mount paths.
-/// @param fullPath Normalized canonical path starting with `/`.
+/// @brief Global normalised path helper matching `/mnt` and `/mnt/*` mount paths.
+/// @param fullPath Normalised canonical path starting with `/`.
 /// @param relOut Output slice relative to the `ext2` mount root (`/` or `/...`).
 /// @return True when `fullPath` targets the `/mnt` mount point.
 static bool matchExt2Mount(victorios::types::StringView fullPath,
@@ -299,7 +304,7 @@ static int64_t vfsNowSec() noexcept
     return 0LL;
 }
 
-/// @brief Serialize extended ownership and timestamp metadata from `st` into `buf.data`.
+/// @brief Serialise extended ownership and timestamp metadata from `st` into `buf.data`.
 /// @param buf Target `SharedIpcBuffer` transfer page.
 /// @param st Source `VfsStat` metadata descriptor.
 static void writeStatExtMeta(victorios::ipc::SharedIpcBuffer& buf,
@@ -341,8 +346,8 @@ static void reclaimClosedDynBuffers() noexcept
 /// @param count Number of bytes to copy.
 static void copyBytes(uint8_t* dst, const uint8_t* src, size_t count) noexcept
 {
-    for (size_t i = 0U; i < count; ++i)
-        dst[i] = src[i];
+    if (count > 0U)
+        __builtin_memcpy(dst, src, count);
 }
 
 /// @brief Load and mount the ramdisk image from the driver server endpoint.
@@ -356,7 +361,7 @@ static bool fetchAndMountRamdisk(const victorios::ipc::SharedIpcBuffer* drvBuf) 
     IpcMessage req { };
     IpcMessage rep { };
     req.label = static_cast<uint64_t>(DriverOp::RamdiskSize);
-    if (sysIpcCall(2U, &req, &rep) != 0LL || rep.regs[0] == 0ULL)
+    if (sysIpcCallFast(2U, &req, &rep) != 0LL || rep.regs[0] == 0ULL)
         return false;
 
     const size_t total = static_cast<size_t>(rep.regs[0]);
@@ -376,7 +381,7 @@ static bool fetchAndMountRamdisk(const victorios::ipc::SharedIpcBuffer* drvBuf) 
         req.label = static_cast<uint64_t>(DriverOp::RamdiskRead);
         req.regs[0] = static_cast<uint64_t>(offset);
         req.regs[1] = static_cast<uint64_t>(chunk);
-        if (sysIpcCall(2U, &req, &rep) != 0LL || rep.regs[0] == 0ULL)
+        if (sysIpcCallFast(2U, &req, &rep) != 0LL || rep.regs[0] == 0ULL)
             return false;
         const size_t got = static_cast<size_t>(rep.regs[0]);
         copyBytes(target + offset, drvBuf->data, got);
@@ -386,50 +391,144 @@ static bool fetchAndMountRamdisk(const victorios::ipc::SharedIpcBuffer* drvBuf) 
     return g_vfs.mountTarArchive(victorios::types::Span<const uint8_t>(target, total)) > 0U;
 }
 
-/// @brief Ring-3 entry point for the Virtual File System server (vfs.elf).
-extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry()
+/// @brief Global reader-writer lock (`S2_Vfs`) synchronising multi-worker `vfs.elf`.
+static victorios::sys::UserRwLock<victorios::user::ServerFutexPolicy> g_vfsLock;
+
+/// @brief Per-worker mapped `posix -> vfs` `SharedIpcBuffer` pointers indexed by worker badge.
+static victorios::ipc::SharedIpcBuffer* g_workerPosixBufs[victorios::ipc::kMaxServerWorkers] { };
+
+/// @brief Mapped `vfs -> drv` `SharedIpcBuffer` shared under exclusive write lock.
+static victorios::ipc::SharedIpcBuffer* g_drvBuf = nullptr;
+
+/// @brief Execute the `vfs.elf` IPC request loop for one worker thread.
+[[noreturn]] static void vfsWorkerLoop() noexcept
 {
     using namespace victorios::abi;
     using namespace victorios::fs;
     using namespace victorios::ipc;
+    using namespace victorios::sys;
     using namespace victorios::user;
 
-    initServerStackGuard();
-
-    if (sysMapFrame(3U, kPosixVfsBufAddr, true) != 0LL
-        || sysMapFrame(4U, kVfsDrvBufAddr, true) != 0LL) {
-        sysExit(1LL);
-    }
-
-    auto* posixBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixVfsBufAddr));
-    auto* drvBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kVfsDrvBufAddr));
-
-    g_vfs.initialize();
-    if (!fetchAndMountRamdisk(drvBuf))
-        sysExit(2LL);
-    (void)g_vfs.mkdir(victorios::types::StringView("/mnt", 4U));
-
-    g_ext2Mounted = false;
-    if (sysMapFrame(6U, kVfsBlkBufAddr, true) == 0LL) {
-        auto* blkBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kVfsBlkBufAddr));
-        if (g_blkDev.initialize(blkBuf) && g_ext2.mount(g_blkDev)) {
-            g_ext2Mounted = true;
-            static const char kMountOk[] = "[VICTORIOS] VFS ext2 /mnt: OK\n";
-            (void)sysWriteDebug(kMountOk, sizeof(kMountOk) - 1U);
-        }
-    }
-
+    SharedIpcBuffer* drvBuf = g_drvBuf;
+    bool hasPendingReply = false;
+    IpcMessage pendingRep { };
     for (;;) {
         IpcMessage req { };
-        if (sysIpcReceive(1U, &req) != 0LL)
-            sysExit(3LL);
+        if (hasPendingReply) {
+            if (sysIpcReplyRecvFast(1U, &pendingRep, &req) != 0LL)
+                sysExit(3LL);
+        } else {
+            if (sysIpcReceive(1U, &req) != 0LL)
+                sysExit(3LL);
+        }
 
         IpcMessage rep { };
         rep.label = req.label;
 
-        const victorios::sys::ProcessCredentials callerCreds = readCallerCreds(*posixBuf);
+        size_t bufIdx = 0U;
+        if (req.badge > kVfsWorkerBadgeBase && req.badge < kVfsWorkerBadgeBase + kMaxServerWorkers)
+            bufIdx = static_cast<size_t>(req.badge - kVfsWorkerBadgeBase);
+        SharedIpcBuffer* posixBuf = g_workerPosixBufs[bufIdx];
 
-        switch (static_cast<VfsOp>(req.label)) {
+        const ProcessCredentials callerCreds = readCallerCreds(*posixBuf);
+        const VfsOp op = static_cast<VfsOp>(req.label);
+
+        // Parallel shared-read fast path for in-memory non-ext2, non-RTC read-only ops.
+        if (op == VfsOp::Stat || op == VfsOp::Lstat || op == VfsOp::Fstat
+            || op == VfsOp::ReadDir || op == VfsOp::Readlink || op == VfsOp::Read) {
+            bool handled = false;
+            {
+                ScopedReadLock<ServerFutexPolicy> readGuard(g_vfsLock);
+                if (op == VfsOp::Stat) {
+                    const victorios::types::StringView path = readPathFromBuffer(
+                        *posixBuf, static_cast<size_t>(req.regs[0]));
+                    victorios::types::StringView extRel;
+                    if (!(g_ext2Mounted && matchExt2Mount(path, extRel))) {
+                        VfsStat st { };
+                        const int64_t rc = g_vfs.stat(path, st, callerCreds);
+                        if (rc == 0LL)
+                            writeStatExtMeta(*posixBuf, st);
+                        rep.regs[0] = static_cast<uint64_t>(rc);
+                        rep.regs[1] = packStatMeta(st);
+                        rep.regs[2] = st.sizeBytes;
+                        rep.regs[3] = static_cast<uint64_t>(st.inode);
+                        handled = true;
+                    }
+                } else if (op == VfsOp::Lstat) {
+                    const victorios::types::StringView path = readPathFromBuffer(
+                        *posixBuf, static_cast<size_t>(req.regs[0]));
+                    victorios::types::StringView extRel;
+                    if (!(g_ext2Mounted && matchExt2Mount(path, extRel))) {
+                        VfsStat st { };
+                        const int64_t rc = g_vfs.lstat(path, st, callerCreds);
+                        if (rc == 0LL)
+                            writeStatExtMeta(*posixBuf, st);
+                        rep.regs[0] = static_cast<uint64_t>(rc);
+                        rep.regs[1] = packStatMeta(st);
+                        rep.regs[2] = st.sizeBytes;
+                        rep.regs[3] = static_cast<uint64_t>(st.inode);
+                        handled = true;
+                    }
+                } else if (op == VfsOp::Fstat) {
+                    const int32_t nodeIdx = static_cast<int32_t>(req.regs[0]);
+                    if (getExt2Handle(nodeIdx) == nullptr) {
+                        VfsStat st { };
+                        const int64_t rc = g_vfs.statNode(nodeIdx, st);
+                        if (rc == 0LL)
+                            writeStatExtMeta(*posixBuf, st);
+                        rep.regs[0] = static_cast<uint64_t>(rc);
+                        rep.regs[1] = packStatMeta(st);
+                        rep.regs[2] = st.sizeBytes;
+                        rep.regs[3] = static_cast<uint64_t>(st.inode);
+                        handled = true;
+                    }
+                } else if (op == VfsOp::ReadDir) {
+                    const int32_t dirNodeIdx = static_cast<int32_t>(req.regs[0]);
+                    if (getExt2Handle(dirNodeIdx) == nullptr) {
+                        VfsStat st { };
+                        const int64_t rc = g_vfs.readDirEntry(dirNodeIdx,
+                            static_cast<size_t>(req.regs[1]), posixBuf->path, kIpcPathMax, st);
+                        rep.regs[0] = static_cast<uint64_t>(rc);
+                        rep.regs[1] = static_cast<uint64_t>(st.kind);
+                        rep.regs[2] = static_cast<uint64_t>(st.inode);
+                        handled = true;
+                    }
+                } else if (op == VfsOp::Readlink) {
+                    const victorios::types::StringView path = readPathFromBuffer(
+                        *posixBuf, static_cast<size_t>(req.regs[0]));
+                    victorios::types::StringView extRel;
+                    if (!(g_ext2Mounted && matchExt2Mount(path, extRel))) {
+                        const size_t cap = req.regs[1] < kIpcPayloadMax
+                            ? static_cast<size_t>(req.regs[1])
+                            : kIpcPayloadMax;
+                        rep.regs[0] = static_cast<uint64_t>(g_vfs.readlink(
+                            path, reinterpret_cast<char*>(posixBuf->data), cap, callerCreds));
+                        handled = true;
+                    }
+                } else if (op == VfsOp::Read) {
+                    const int32_t nodeIdx = static_cast<int32_t>(req.regs[0]);
+                    if (getExt2Handle(nodeIdx) == nullptr
+                        && g_vfs.nodeDeviceKind(nodeIdx) != DeviceKind::Rtc) {
+                        const size_t maxBytes = req.regs[2] < kIpcPayloadMax
+                            ? static_cast<size_t>(req.regs[2])
+                            : kIpcPayloadMax;
+                        const int64_t rc = g_vfs.read(nodeIdx, req.regs[1],
+                            victorios::types::Span<uint8_t>(posixBuf->data, maxBytes));
+                        rep.regs[0] = static_cast<uint64_t>(rc);
+                        handled = true;
+                    }
+                }
+            }
+            if (handled) {
+                pendingRep = rep;
+                hasPendingReply = true;
+                continue;
+            }
+        }
+
+        ScopedWriteLock<ServerFutexPolicy> writeGuard(g_vfsLock);
+
+        switch (op) {
         case VfsOp::Open: {
             const victorios::types::StringView path = readPathFromBuffer(*posixBuf,
                 static_cast<size_t>(req.regs[0]));
@@ -492,7 +591,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
                 IpcMessage dReq { };
                 IpcMessage dRep { };
                 dReq.label = static_cast<uint64_t>(DriverOp::RtcRead);
-                if (sysIpcCall(2U, &dReq, &dRep) != 0LL || static_cast<int64_t>(dRep.regs[0]) != 0LL) {
+                if (sysIpcCallFast(2U, &dReq, &dRep) != 0LL || static_cast<int64_t>(dRep.regs[0]) != 0LL) {
                     rep.regs[0] = static_cast<uint64_t>(kErrIo);
                     break;
                 }
@@ -534,7 +633,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
                 IpcMessage dRep { };
                 dReq.label = static_cast<uint64_t>(DriverOp::ConsoleWrite);
                 dReq.regs[0] = static_cast<uint64_t>(len);
-                const int64_t callRc = sysIpcCall(2U, &dReq, &dRep);
+                const int64_t callRc = sysIpcCallFast(2U, &dReq, &dRep);
                 rep.regs[0] = callRc == 0LL ? dRep.regs[0] : static_cast<uint64_t>(callRc);
             } else {
                 // Attach the dynamic file buffer before the write when the
@@ -684,7 +783,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
             IpcMessage dRep { };
             dReq.label = static_cast<uint64_t>(DriverOp::ConsoleRead);
             dReq.regs[0] = static_cast<uint64_t>(maxBytes);
-            if (sysIpcCall(2U, &dReq, &dRep) != 0LL) {
+            if (sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrIo);
                 break;
             }
@@ -998,7 +1097,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
             IpcMessage dReq { };
             IpcMessage dRep { };
             dReq.label = static_cast<uint64_t>(DriverOp::RtcRead);
-            if (sysIpcCall(2U, &dReq, &dRep) != 0LL) {
+            if (sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrIo);
                 break;
             }
@@ -1017,7 +1116,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
             IpcMessage dReq { };
             IpcMessage dRep { };
             dReq.label = static_cast<uint64_t>(DriverOp::RtcWrite);
-            if (sysIpcCall(2U, &dReq, &dRep) != 0LL) {
+            if (sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
                 rep.regs[0] = static_cast<uint64_t>(kErrIo);
                 break;
             }
@@ -1108,11 +1207,11 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
             IpcMessage bReq { };
             IpcMessage bRep { };
             bReq.label = static_cast<uint64_t>(BlkOp::Shutdown);
-            (void)sysIpcCall(5U, &bReq, &bRep);
+            (void)sysIpcCallFast(5U, &bReq, &bRep);
             IpcMessage dReq { };
             IpcMessage dRep { };
             dReq.label = static_cast<uint64_t>(DriverOp::Shutdown);
-            (void)sysIpcCall(2U, &dReq, &dRep);
+            (void)sysIpcCallFast(2U, &dReq, &dRep);
             rep.regs[0] = 0ULL;
             (void)sysIpcReply(&rep);
             sysExit(0LL);
@@ -1123,7 +1222,87 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
         }
         }
 
-        if (sysIpcReply(&rep) != 0LL)
-            sysExit(4LL);
+        pendingRep = rep;
+        hasPendingReply = true;
     }
+}
+
+/// @brief Entry trampoline for `vfs.elf` worker thread `1`.
+[[noreturn]] static void vfsWorkerEntry1() noexcept { vfsWorkerLoop(); }
+
+/// @brief Entry trampoline for `vfs.elf` worker thread `2`.
+[[noreturn]] static void vfsWorkerEntry2() noexcept { vfsWorkerLoop(); }
+
+/// @brief Entry trampoline for `vfs.elf` worker thread `3`.
+[[noreturn]] static void vfsWorkerEntry3() noexcept { vfsWorkerLoop(); }
+
+/// @brief Ring-3 entry point for the Virtual File System server (`vfs.elf`).
+extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry()
+{
+    using namespace victorios::abi;
+    using namespace victorios::fs;
+    using namespace victorios::ipc;
+    using namespace victorios::mm;
+    using namespace victorios::user;
+
+    initServerStackGuard();
+
+    if (sysMapFrame(3U, kPosixVfsBufAddr, true) != 0LL
+        || sysMapFrame(4U, kVfsDrvBufAddr, true) != 0LL) {
+        sysExit(1LL);
+    }
+
+    auto* defaultPosixBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixVfsBufAddr));
+    for (size_t w = 0U; w < kMaxServerWorkers; ++w)
+        g_workerPosixBufs[w] = defaultPosixBuf;
+    for (size_t w = 0U; w < kMaxServerWorkers - 1U; ++w) {
+        const uint64_t addr = kPosixVfsWorkerBufBase + static_cast<uint64_t>(w) * sizeof(SharedIpcBuffer);
+        if (sysMapFrame(static_cast<uint32_t>(7U + w), addr, true) == 0LL)
+            g_workerPosixBufs[w + 1U] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(addr));
+    }
+    g_drvBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kVfsDrvBufAddr));
+
+    g_vfs.initialize();
+    if (!fetchAndMountRamdisk(g_drvBuf))
+        sysExit(2LL);
+    (void)g_vfs.mkdir(victorios::types::StringView("/mnt", 4U));
+
+    g_ext2Mounted = false;
+    if (sysMapFrame(6U, kVfsBlkBufAddr, true) == 0LL) {
+        auto* blkBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kVfsBlkBufAddr));
+        if (g_blkDev.initialize(blkBuf)) {
+            g_cachedBlkDev.attach(g_blkDev);
+            if (g_ext2.mount(g_cachedBlkDev)) {
+                g_ext2Mounted = true;
+                static const char kMountOk[] = "[VICTORIOS] VFS ext2 /mnt: OK\n";
+                (void)sysWriteDebug(kMountOk, sizeof(kMountOk) - 1U);
+            }
+        }
+    }
+
+    uint32_t onlineCpus = 1U;
+    VdsoSnapshot vdsoSnap { };
+    const auto* vdso = reinterpret_cast<const volatile VdsoClockData*>(kUserVdsoPageAddr);
+    if (readVdsoSnapshot(vdso, vdsoSnap) && vdsoSnap.onlineCpus > 1U)
+        onlineCpus = vdsoSnap.onlineCpus;
+    const uint32_t workerCount = onlineCpus > kMaxServerWorkers
+        ? static_cast<uint32_t>(kMaxServerWorkers)
+        : onlineCpus;
+    const uint64_t entries[kMaxServerWorkers - 1U] = {
+        reinterpret_cast<uint64_t>(&vfsWorkerEntry1),
+        reinterpret_cast<uint64_t>(&vfsWorkerEntry2),
+        reinterpret_cast<uint64_t>(&vfsWorkerEntry3),
+    };
+    constexpr uint64_t kVfsWorkerStackBytes = 65536ULL;
+    for (uint32_t w = 1U; w < workerCount; ++w) {
+        if (g_workerPosixBufs[w] != g_workerPosixBufs[0]) {
+            const int64_t stackBase = sysVmMap(0ULL, kVfsWorkerStackBytes, 3ULL);
+            if (stackBase > 0LL) {
+                const uint64_t stackTop = static_cast<uint64_t>(stackBase) + kVfsWorkerStackBytes - 8ULL;
+                (void)sysProcSpawnPinned(entries[w - 1U], stackTop, 0ULL, w);
+            }
+        }
+    }
+
+    vfsWorkerLoop();
 }

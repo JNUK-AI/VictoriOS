@@ -1,7 +1,8 @@
 #include "common.h"
 #include <grp.h>
 #include <pwd.h>
-int main(void) {
+int main(void)
+{
     struct passwd* pw = getpwuid(0U);
     CHECK(pw != NULL && strcmp(pw->pw_name, "root") == 0);
     struct passwd pw2, *res = NULL;

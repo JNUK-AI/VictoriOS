@@ -46,7 +46,7 @@ public:
     {
     }
 
-    /// @brief Initialize the 16550 UART to 115200 baud, 8N1, with FIFO active.
+    /// @brief Initialise the 16550 UART to 115200 baud, 8N1, with FIFO active.
     void initialize() const noexcept
     {
         Io::writeByte(static_cast<uint16_t>(m_basePort + kUartRegInterruptEnable), 0x00U);

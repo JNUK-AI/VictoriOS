@@ -16,7 +16,7 @@ inline constexpr uint32_t kInvalidCapSlot = 0xFFFFFFFFU;
 /// @brief Fixed-capacity capability node storing per-process kernel object handles.
 class CNode {
 public:
-    /// @brief Construct an empty CNode with all capability slots initialized to Null.
+    /// @brief Construct an empty CNode with all capability slots initialised to Null.
     constexpr CNode() noexcept = default;
 
     /// @brief Insert a valid capability into an unoccupied slot.

@@ -11,7 +11,7 @@ namespace victorios::abi {
 /// @brief Kernel timer tick rate in hertz, shared by the kernel and `libc` tick conversions.
 inline constexpr uint64_t kTimerHz = 100ULL;
 
-/// @brief Default `RLIMIT_AS` current limit in bytes (256 MiB), shared by the kernel and the posix server.
+/// @brief Default `RLIMIT_AS` current limit in bytes (256 MB), shared by the kernel and the posix server.
 inline constexpr uint64_t kDefaultRlimitAs = 268435456ULL;
 
 /// @brief Nanoseconds per kernel timer tick (`1e9 / kTimerHz`).
@@ -316,7 +316,13 @@ enum class SyscallNumber : uint64_t {
     /// @brief Retain caller-mapped pages and register a shared `MemoryFrame` capability (`VmCreateSharedCap`).
     VmCreateSharedCap = 56ULL,
     /// @brief Revoke a caller `CNode` slot and destroy owner-backed shared regions (`CapRevoke`).
-    CapRevoke = 57ULL
+    CapRevoke = 57ULL,
+    /// @brief Atomically reply to the current IPC caller and receive the next request on an Endpoint.
+    IpcReplyRecv = 58ULL,
+    /// @brief Register-only synchronous call without user-buffer copies or capability grants.
+    IpcCallFast = 59ULL,
+    /// @brief Register-only atomic reply-and-receive without user-buffer copies or capability grants.
+    IpcReplyRecvFast = 60ULL
 };
 
 /// @brief Per-CPU scratch block referenced through GS after SWAPGS.
@@ -325,10 +331,13 @@ struct PerCpuData {
     uint64_t kernelRsp { 0ULL };
     /// @brief Scratch slot storing user RSP at %gs:8 during syscall entry.
     uint64_t userRspScratch { 0ULL };
+    /// @brief Logical CPU index stored at %gs:16 for fast kernel lookup.
+    uint64_t cpuId { 0ULL };
 };
 
 static_assert(offsetof(PerCpuData, kernelRsp) == 0U, "PerCpuData::kernelRsp must be at offset 0");
 static_assert(offsetof(PerCpuData, userRspScratch) == 8U, "PerCpuData::userRspScratch must be at offset 8");
+static_assert(offsetof(PerCpuData, cpuId) == 16U, "PerCpuData::cpuId must be at offset 16");
 
 /// @brief Saved register and argument frame pushed by Syscall.S for syscallDispatch.
 struct [[gnu::packed]] SyscallFrame {

@@ -1,10 +1,12 @@
 #include "common.h"
-static int cmp_int(const void* a, const void* b) {
+static int cmp_int(const void* a, const void* b)
+{
     int va = *(const int*)a;
     int vb = *(const int*)b;
     return (va > vb) - (va < vb);
 }
-int main(void) {
+int main(void)
+{
     int arr[] = { -10, -2, 0, 3, 7, 15, 42 };
     int key = 15;
     int* found = (int*)bsearch(&key, arr, 7U, sizeof(int), cmp_int);

@@ -525,7 +525,7 @@ namespace shell_detail {
 
 } // namespace shell_detail
 
-/// @brief Tokenize one shell command line into bounded token slices.
+/// @brief Tokenise one shell command line into bounded token slices.
 /// @param line Source line buffer.
 /// @param lineLen Length of the source line in bytes.
 /// @param out Output token array.
@@ -677,7 +677,7 @@ inline size_t lexShellLine(const char* line, size_t lineLen, ShellToken* out, si
     return count;
 }
 
-/// @brief Decode Issue 8 `$'...'` escape sequences into a bounded buffer.
+/// @brief Decode Issue 8 dollar-single-quote escape sequences into a bounded buffer.
 /// @param src Escaped input body without surrounding quotes.
 /// @param srcLen Length of `src` in bytes.
 /// @param dst Output buffer for decoded bytes.

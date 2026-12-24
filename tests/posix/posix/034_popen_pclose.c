@@ -1,5 +1,6 @@
 #include "common.h"
-int main(void) {
+int main(void)
+{
     FILE* f = popen("echo popen-pass", "r");
     CHECK(f != NULL);
     char buf[32] = { 0 };

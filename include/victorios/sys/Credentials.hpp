@@ -257,7 +257,7 @@ struct Sha256Digest {
 /// @brief Freestanding streaming `SHA-256` hasher (`FIPS 180-4`).
 class Sha256 {
 public:
-    /// @brief Construct an initialized `SHA-256` state.
+    /// @brief Construct an initialised `SHA-256` state.
     constexpr Sha256() noexcept { init(); }
 
     /// @brief Reset the hash state to standard initial vectors.

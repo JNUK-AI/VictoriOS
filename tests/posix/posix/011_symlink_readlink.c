@@ -2,7 +2,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     const char* target = "/tmp/p_sym_tgt.txt";
     const char* linkp = "/tmp/p_sym_lnk";
     int fd = open(target, O_CREAT | O_WRONLY | O_TRUNC, 0644);

@@ -15,7 +15,7 @@ inline constexpr size_t kHeapAlignment = 16U;
 /// @brief Page size in bytes requested from HeapPageProvider.
 inline constexpr size_t kHeapPageSize = 4096U;
 
-/// @brief Concept that maps new virtual 4 KiB pages for KernelHeap expansion.
+/// @brief Concept that maps new virtual 4 kB pages for KernelHeap expansion.
 template <typename T>
 concept HeapPageProvider = requires(T& provider, uint64_t virtualAddress) {
     { provider.mapHeapPage(virtualAddress) } -> victorios::types::SameAs<bool>;
@@ -33,9 +33,9 @@ public:
     {
     }
 
-    /// @brief Initialize the heap virtual address window and map its first 4 KiB page.
-    /// @param heapBase 4 KiB-aligned virtual base address of the heap.
-    /// @param maxPages Maximum number of 4 KiB pages that the heap can map.
+    /// @brief Initialise the heap virtual address window and map its first 4 kB page.
+    /// @param heapBase 4 kB-aligned virtual base address of the heap.
+    /// @param maxPages Maximum number of 4 kB pages that the heap can map.
     /// @return True when the initial page maps cleanly, or false on invalid parameters.
     bool initialize(uint64_t heapBase, size_t maxPages) noexcept
     {
@@ -124,7 +124,7 @@ public:
         return reinterpret_cast<uint8_t*>(block) + sizeof(BlockHeader);
     }
 
-    /// @brief Return a previously allocated pointer to the heap and coalesce free neighbors.
+    /// @brief Return a previously allocated pointer to the heap and coalesce free neighbours.
     /// @param ptr Pointer previously returned by allocate().
     /// @return True when the block belonged to this heap and was freed, or false otherwise.
     bool deallocate(void* ptr) noexcept
@@ -153,7 +153,7 @@ public:
         return false;
     }
 
-    /// @brief Return the count of 4 KiB pages currently mapped for this heap.
+    /// @brief Return the count of 4 kB pages currently mapped for this heap.
     /// @return Mapped page count.
     size_t mappedPages() const noexcept { return m_mappedPages; }
 
@@ -240,8 +240,8 @@ private:
         }
     }
 
-    /// @brief Map additional contiguous 4 KiB pages and append them as free heap space.
-    /// @param pageCount Number of new 4 KiB pages to map.
+    /// @brief Map additional contiguous 4 kB pages and append them as free heap space.
+    /// @param pageCount Number of new 4 kB pages to map.
     /// @return True when all requested pages map cleanly, or false on limit or provider failure.
     bool expandByPages(size_t pageCount) noexcept
     {
@@ -280,7 +280,7 @@ private:
     uint64_t m_baseAddress { 0ULL };
     /// @brief Maximum allowed page count for this heap.
     size_t m_maxPages { 0U };
-    /// @brief Count of currently mapped 4 KiB pages.
+    /// @brief Count of currently mapped 4 kB pages.
     size_t m_mappedPages { 0U };
     /// @brief First block header in the heap list.
     BlockHeader* m_head { nullptr };

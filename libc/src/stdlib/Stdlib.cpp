@@ -211,7 +211,7 @@ int32_t randomStep() noexcept
     return static_cast<int32_t>(static_cast<uint32_t>(val) >> 1U);
 }
 
-/// @brief Initialize the TYPE_3 generator with a seed.
+/// @brief Initialise the TYPE_3 generator with a seed.
 /// @param seed Seed value (0 is treated as 1).
 void randomInit(unsigned seed) noexcept
 {
@@ -253,7 +253,7 @@ extern "C" long random(void)
     return static_cast<long>(randomStep());
 }
 
-/// @brief Initialize the `random` state array.
+/// @brief Initialise the `random` state array.
 /// @param seed Seed value.
 /// @param state State buffer of at least 32 bytes.
 /// @param n State buffer size in bytes.

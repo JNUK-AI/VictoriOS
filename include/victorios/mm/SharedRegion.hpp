@@ -10,21 +10,21 @@ namespace victorios::mm {
 /// @brief Maximum concurrent kernel-tracked shared memory regions.
 inline constexpr size_t kMaxSharedRegions = 64U;
 
-/// @brief Maximum 4 KiB physical frames stored inside one shared memory region (`4 MiB`).
+/// @brief Maximum 4 kB physical frames stored inside one shared memory region (`4 MB`).
 inline constexpr size_t kMaxSharedRegionPages = 1024U;
 
 /// @brief Base identifier assigned to kernel-managed shared memory region objects.
 inline constexpr uint64_t kSharedRegionIdBase = 0x10000000ULL;
 
-/// @brief Kernel descriptor holding retained 4 KiB physical frames for a shared mapping.
-/// @tparam MaxPages Maximum 4 KiB frame count stored inside this descriptor.
+/// @brief Kernel descriptor holding retained 4 kB physical frames for a shared mapping.
+/// @tparam MaxPages Maximum 4 kB frame count stored inside this descriptor.
 template <size_t MaxPages = kMaxSharedRegionPages>
 struct SharedRegion {
     /// @brief Monotonic non-reused kernel object identifier bound to a `MemoryFrame` capability.
     uint64_t objectId { 0ULL };
-    /// @brief Number of valid retained 4 KiB physical frame entries in `pages`.
+    /// @brief Number of valid retained 4 kB physical frame entries in `pages`.
     size_t pageCount { 0U };
-    /// @brief Retained 4 KiB-aligned physical frame addresses backing this region.
+    /// @brief Retained 4 kB-aligned physical frame addresses backing this region.
     uint64_t pages[MaxPages] { };
     /// @brief True when this slot holds an active shared memory region.
     bool active { false };
@@ -32,15 +32,15 @@ struct SharedRegion {
 
 /// @brief Fixed-capacity registry of capability-backed shared physical frame arrays.
 /// @tparam MaxRegions Maximum concurrent active shared memory regions.
-/// @tparam MaxPages Maximum 4 KiB physical frames stored per region.
+/// @tparam MaxPages Maximum 4 kB physical frames stored per region.
 template <size_t MaxRegions = kMaxSharedRegions, size_t MaxPages = kMaxSharedRegionPages>
 class SharedRegionTable {
 public:
     /// @brief Construct an empty shared region registry with monotonic object identifiers.
     constexpr SharedRegionTable() noexcept = default;
 
-    /// @brief Register a validated array of retained 4 KiB physical frames as a shared region.
-    /// @param pageFrames Array of non-zero 4 KiB-aligned physical frame addresses.
+    /// @brief Register a validated array of retained 4 kB physical frames as a shared region.
+    /// @param pageFrames Array of non-zero 4 kB-aligned physical frame addresses.
     /// @param count Number of frame entries in `pageFrames`.
     /// @param outObjectId Output variable receiving the monotonic object identifier on success.
     /// @return True when registered cleanly, or false on invalid input or full capacity.

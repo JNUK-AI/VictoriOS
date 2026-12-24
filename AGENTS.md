@@ -14,12 +14,12 @@ This guide defines mandatory rules for contributors and automated agents working
 - **SMP Safety and Lock Hierarchy:** Protect shared kernel state with typed `IrqSpinLock` or `SpinLock` in documented lock order. Isolate per-CPU state via `GS`, use explicit atomic memory ordering, and keep QEMU `-smp 4` tests green.
 - **Security and Zeroization:** Enforce `W^X`, `SMEP`, `SMAP`, and `copyFromUser`/`copyToUser`. Zero recycled memory and `FPU`/`SSE` state before reuse.
 - **Fail-Closed and Bounded Ring-0 Code:** Prove rollback on allocation failure with zero leaks. Bound every Ring-0 loop statically.
-- **Proof Integrity and Toolchain Pinning:** Keep `verification/toolchain.lock` current. Keep `vanguard.toml` strict hygiene, vacuity checks, host sanitisers, `libFuzzer` targets, and `test_matrix_check` green.
-- **TDD:** Write host GoogleTest (`GTest`) unit tests alongside freestanding code. Keep `gcov` at `>= 90%` lines, `>= 95%` functions, and `>= 70%` branches under `include/victorios/`.
+- **Proof Integrity and Toolchain Pinning:** Keep `verification/toolchain.lock` current. Keep `vanguard.toml` strict hygiene, `[granularity]`, `strict_tcb_paths`, vacuity checks, host sanitisers, `libFuzzer` targets, and `test_matrix_check` green.
+- **TDD:** Write host GoogleTest (`GTest`) unit tests alongside freestanding code. Keep `gcov` at `>= 90%` lines, `>= 95%` functions, and `>= 70%` branches under `include/victorios/` (per-file `>= 80%` lines, `>= 60%` branches).
 - **Zero Host STL:** Never include host C++ STL headers in `include/victorios/`, `boot/`, `kernel/`, `libc/`, or core Ring-3 servers under `userspace/{init,drv,blk,vfs,net,posix,lib}/`. Use `<stdint.h>`, `<stddef.h>`, and `victorios::types`. External libraries under `userspace/libs/` stay outside this branch.
 - **WebKit Formatting:** Format all `.hpp`, `.cpp`, `.h`, and `.c` files with `clang-format -i` using `.clang-format`.
 - **Doxygen Documentation:** Add `///` Doxygen comments to every namespace, struct, class, enum, field, method, function, concept, type alias, and constant.
-- **Simplified Technical English (`ASD-STE100`):** Write active sentences of `<= 25` words (`<= 20` words for procedural steps). Expand specialized acronyms on first use; acronyms in [docs/acronym-allowlist.json](docs/acronym-allowlist.json) need no expansion.
+- **Simplified Technical English (`ASD-STE100`), British English, and SI Units:** Write active British English sentences of `<= 25` words (`<= 20` procedural) using metric SI units. Expand specialised acronyms on first use; acronyms in [docs/acronym-allowlist.json](docs/acronym-allowlist.json) need no expansion.
 
 ## Build and Verification Commands
 
@@ -35,13 +35,13 @@ Build all targets:
 cmake --build build
 ```
 
-Run the sovereign interactive `/bin/sh` shell in QEMU:
+Run the sovereign interactive `/bin/sh` shell in QEMU (pass `--with-selftests` or `--kvm` when needed):
 
 ```bash
 python3 tools/run_qemu.py
 ```
 
-Run the Core OS microbenchmark suite in QEMU (sequentially per `-smp` setting):
+Run the Core OS microbenchmark suite in QEMU (sequentially per `-smp` setting; supports `--compare-rev`, `--skip-selftests`, and `--kvm`):
 
 ```bash
 python3 tools/bench_core_os.py --smp 1 --compare build/benchmarks/baseline_smp1.json
@@ -65,9 +65,9 @@ All existing gates must pass before finishing a task:
 3. `qemu_xcu_utilities_test` checks all 89 sovereign `XCU` utilities, `sh`, and `man` in QEMU.
 4. `webkit_format_check` verifies WebKit formatting across all C and C++ files.
 5. `doxygen_coverage_check` runs `doxygen` (`WARN_AS_ERROR`) and checks AST comment coverage.
-6. `ste100_style_check` checks `ASD-STE100` rules across Markdown and `///` comments.
-7. `host_coverage_check` verifies `gcov` line, function, and branch coverage under `include/victorios/`.
-8. `sysml_verify` runs `SysML` v2 validation, strict hygiene, `@NormativeRef`, zero-orphan-code, man-page coverage, `Z3`, `TLC`, `ESBMC` proofs, and the testing matrix.
+6. `ste100_style_check` checks `ASD-STE100`, British English, and metric SI unit rules across Markdown and `///` comments.
+7. `host_coverage_check` verifies `gcov` aggregate and per-file line, function, and branch coverage under `include/victorios/`.
+8. `sysml_verify` checks `SysML` v2, hygiene, granularity, `TCB` paths, traceability, man pages, proofs, and the testing matrix.
 9. `qemu_smp4_boot_test` boots with `-smp 4` and checks AP startup and `TLB` shootdowns.
 10. `host_sanitisers_and_fuzz_check` runs `ASan`/`UBSan` host tests and bounded `libFuzzer` smoke checks.
 11. `test_matrix_check` runs the 11-discipline full-spectrum testing matrix.
@@ -76,7 +76,7 @@ All existing gates must pass before finishing a task:
 
 | Directory | Purpose | Status |
 | :--- | :--- | :--- |
-| `models/sysml/` | `SysML` v2 requirements, architecture, behavior, and verification cases | Active |
+| `models/sysml/` | `SysML` v2 requirements, architecture, behaviour, and verification cases | Active |
 | `verification/` | `TLA+`, `Z3` SMT, `ESBMC`/`CBMC` harnesses, and `tcb_assumptions.md` | Active |
 | `docs/` | Acronym allowlist and project documentation | Active |
 | `include/victorios/` | Shared freestanding C++23 core headers and HAL | Active |

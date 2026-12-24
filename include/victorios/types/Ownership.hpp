@@ -9,10 +9,10 @@
 namespace victorios::types {
 
 #if defined(_MSC_VER)
-/// @brief Empty-member layout optimization attribute for Windows PE/COFF targets.
+/// @brief Empty-member layout optimisation attribute for Windows PE/COFF targets.
 #define VICTORIOS_NO_UNIQUE_ADDRESS [[msvc::no_unique_address]]
 #else
-/// @brief Empty-member layout optimization attribute for ELF targets.
+/// @brief Empty-member layout optimisation attribute for ELF targets.
 #define VICTORIOS_NO_UNIQUE_ADDRESS [[no_unique_address]]
 #endif
 
@@ -24,7 +24,7 @@ struct RemoveReference {
     using Type = T;
 };
 
-/// @brief Specialization that strips lvalue reference qualification from `T&`.
+/// @brief Specialisation that strips lvalue reference qualification from `T&`.
 /// @tparam T Underlying referenced type.
 template <typename T>
 struct RemoveReference<T&> {
@@ -32,7 +32,7 @@ struct RemoveReference<T&> {
     using Type = T;
 };
 
-/// @brief Specialization that strips rvalue reference qualification from `T&&`.
+/// @brief Specialisation that strips rvalue reference qualification from `T&&`.
 /// @tparam T Underlying referenced type.
 template <typename T>
 struct RemoveReference<T&&> {
@@ -99,7 +99,7 @@ struct PointerElement {
     using Type = T;
 };
 
-/// @brief Partial specialization matching raw pointer types `T*`.
+/// @brief Partial specialisation matching raw pointer types `T*`.
 /// @tparam T Pointee type referenced by the pointer.
 template <typename T>
 struct PointerElement<T*> {

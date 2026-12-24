@@ -34,7 +34,7 @@ extern "C" {
 /// @brief `pthread_mutex_*` status: owner died, lock recovered.
 #define PTHREAD_MUTEX_OWNERDEAD 6
 
-/// @brief Process-private synchronization scope attribute value.
+/// @brief Process-private synchronisation scope attribute value.
 #define PTHREAD_PROCESS_PRIVATE 0
 /// @brief No priority inheritance protocol.
 #define PTHREAD_PRIO_NONE 0
@@ -42,7 +42,7 @@ extern "C" {
 #define PTHREAD_PRIO_INHERIT 1
 /// @brief Priority protection protocol.
 #define PTHREAD_PRIO_PROTECT 2
-/// @brief Process-shared synchronization scope attribute value.
+/// @brief Process-shared synchronisation scope attribute value.
 #define PTHREAD_PROCESS_SHARED 1
 
 /// @brief System-wide contention scope attribute value.
@@ -77,17 +77,17 @@ extern "C" {
 /// @brief Minimum user thread stack byte size.
 #define PTHREAD_STACK_MIN 16384
 
-/// @brief Static initializer for `pthread_mutex_t`.
+/// @brief Static initialiser for `pthread_mutex_t`.
 #define PTHREAD_MUTEX_INITIALIZER \
     {                             \
         0, 0, 0ULL, 0U, 0, 0      \
     }
-/// @brief Static initializer for `pthread_cond_t`.
+/// @brief Static initialiser for `pthread_cond_t`.
 #define PTHREAD_COND_INITIALIZER \
     {                            \
         0, 0                     \
     }
-/// @brief Static initializer for `pthread_rwlock_t`.
+/// @brief Static initialiser for `pthread_rwlock_t`.
 #define PTHREAD_RWLOCK_INITIALIZER \
     {                              \
         0, 0ULL, 0                 \
@@ -100,7 +100,7 @@ extern "C" {
 #define PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP 2
 /// @brief Non-portable rwlock kind: default (glibc `_NP` extension).
 #define PTHREAD_RWLOCK_DEFAULT_NP PTHREAD_RWLOCK_PREFER_READER_NP
-/// @brief Static initializer for `pthread_once_t`.
+/// @brief Static initialiser for `pthread_once_t`.
 #define PTHREAD_ONCE_INIT 0
 
 /// @brief Registered thread cancellation cleanup handler node.
@@ -167,7 +167,7 @@ pthread_t pthread_self(void);
 /// @return Non-zero when equal, or `0` when different.
 int pthread_equal(pthread_t t1, pthread_t t2);
 
-/// @brief Initialize thread attributes `attr` with defaults.
+/// @brief Initialise thread attributes `attr` with defaults.
 /// @param attr Attribute object pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_attr_init(pthread_attr_t* attr);
@@ -238,7 +238,7 @@ int pthread_attr_setstack(pthread_attr_t* attr, void* stackaddr, size_t stacksiz
 /// @return Zero on success, or `EINVAL`.
 int pthread_attr_getstack(const pthread_attr_t* attr, void** stackaddr, size_t* stacksize);
 
-/// @brief Initialize mutex `mutex` with optional attributes `attr`.
+/// @brief Initialise mutex `mutex` with optional attributes `attr`.
 /// @param mutex Mutex object pointer.
 /// @param attr Optional mutex attributes, or `NULL`.
 /// @return Zero on success, or positive error number.
@@ -271,7 +271,7 @@ int pthread_mutex_clocklock(pthread_mutex_t* mutex, clockid_t clock_id,
 /// @param mutex Mutex object pointer.
 /// @return Zero on success, or positive error number.
 int pthread_mutex_unlock(pthread_mutex_t* mutex);
-/// @brief Initialize mutex attributes `attr`.
+/// @brief Initialise mutex attributes `attr`.
 /// @param attr Mutex attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_mutexattr_init(pthread_mutexattr_t* attr);
@@ -319,7 +319,7 @@ int pthread_condattr_getpshared(const pthread_condattr_t* attr, int* pshared);
 /// @return Zero on success, or `EINVAL`.
 int pthread_mutexattr_getpshared(const pthread_mutexattr_t* attr, int* pshared);
 
-/// @brief Initialize condition variable `cond` with optional `attr`.
+/// @brief Initialise condition variable `cond` with optional `attr`.
 /// @param cond Condition variable pointer.
 /// @param attr Optional condition attributes, or `NULL`.
 /// @return Zero on success, or `EINVAL`.
@@ -355,7 +355,7 @@ int pthread_cond_signal(pthread_cond_t* cond);
 /// @param cond Condition variable pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_cond_broadcast(pthread_cond_t* cond);
-/// @brief Initialize condition variable attributes `attr`.
+/// @brief Initialise condition variable attributes `attr`.
 /// @param attr Attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_condattr_init(pthread_condattr_t* attr);
@@ -379,7 +379,7 @@ int pthread_condattr_getclock(const pthread_condattr_t* attr, clockid_t* clock_i
 /// @return Zero on success, or `EINVAL`.
 int pthread_condattr_setpshared(pthread_condattr_t* attr, int pshared);
 
-/// @brief Initialize read-write lock `rwlock`.
+/// @brief Initialise read-write lock `rwlock`.
 /// @param rwlock Read-write lock pointer.
 /// @param attr Optional attributes, or `NULL`.
 /// @return Zero on success, or `EINVAL`.
@@ -432,7 +432,7 @@ int pthread_rwlock_clockwrlock(pthread_rwlock_t* rwlock, clockid_t clock_id,
 /// @param rwlock Read-write lock pointer.
 /// @return Zero on success, or `EPERM`.
 int pthread_rwlock_unlock(pthread_rwlock_t* rwlock);
-/// @brief Initialize read-write lock attributes `attr`.
+/// @brief Initialise read-write lock attributes `attr`.
 /// @param attr Attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_rwlockattr_init(pthread_rwlockattr_t* attr);
@@ -441,7 +441,7 @@ int pthread_rwlockattr_init(pthread_rwlockattr_t* attr);
 /// @return Zero on success, or `EINVAL`.
 int pthread_rwlockattr_destroy(pthread_rwlockattr_t* attr);
 
-/// @brief Initialize barrier `barrier` for `count` threads.
+/// @brief Initialise barrier `barrier` for `count` threads.
 /// @param barrier Barrier pointer.
 /// @param attr Optional attributes, or `NULL`.
 /// @param count Non-zero participant count.
@@ -455,7 +455,7 @@ int pthread_barrier_destroy(pthread_barrier_t* barrier);
 /// @param barrier Barrier pointer.
 /// @return `PTHREAD_BARRIER_SERIAL_THREAD` or `0` on success, or `EINVAL`.
 int pthread_barrier_wait(pthread_barrier_t* barrier);
-/// @brief Initialize barrier attributes `attr`.
+/// @brief Initialise barrier attributes `attr`.
 /// @param attr Attributes pointer.
 /// @return Zero on success, or `EINVAL`.
 int pthread_barrierattr_init(pthread_barrierattr_t* attr);
@@ -464,7 +464,7 @@ int pthread_barrierattr_init(pthread_barrierattr_t* attr);
 /// @return Zero on success, or `EINVAL`.
 int pthread_barrierattr_destroy(pthread_barrierattr_t* attr);
 
-/// @brief Initialize spinlock `lock`.
+/// @brief Initialise spinlock `lock`.
 /// @param lock Spinlock pointer.
 /// @param pshared Sharing scope constant.
 /// @return Zero on success, or `EINVAL`.
@@ -488,7 +488,7 @@ int pthread_spin_unlock(pthread_spinlock_t* lock);
 
 /// @brief Execute `init_routine` once using `once_control`.
 /// @param once_control Control variable pointer.
-/// @param init_routine One-time initialization callback.
+/// @param init_routine One-time initialisation callback.
 /// @return Zero on success, or `EINVAL`.
 int pthread_once(pthread_once_t* once_control, void (*init_routine)(void));
 /// @brief Allocate a `TSD` key with optional destructor.

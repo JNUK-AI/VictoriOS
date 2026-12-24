@@ -1,7 +1,8 @@
 #include "common.h"
 #include <sys/socket.h>
 #include <unistd.h>
-int main(void) {
+int main(void)
+{
     int s = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(s >= 0);
     int val = 1;

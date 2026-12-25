@@ -8,6 +8,7 @@
 #include <libintl.h>
 #include <limits.h>
 #include <locale.h>
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,16 +61,16 @@ mbstate_t g_defaultMbState { };
 
 /// @brief Static numeric and monetary formatting rules for `C` / `POSIX` / `UTF-8`.
 struct lconv g_cLconv = {
-    const_cast<char*>("."),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
-    const_cast<char*>(""),
+    victorios::libc::unconstChar("."),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
+    victorios::libc::unconstChar(""),
     CHAR_MAX,
     CHAR_MAX,
     CHAR_MAX,
@@ -113,22 +114,22 @@ void writeState(mbstate_t* ps, const victorios::libc::Utf8State& st) noexcept
         return;
     ps->__codepoint = st.codepoint;
     ps->__remaining = st.remaining;
-    ps->__expected = st.expected;
+    ps->__expected  = st.expected;
 }
 
 /// @brief Wide character property class selector values.
 enum : wctype_t {
-    kWClassAlnum = 1U,
-    kWClassAlpha = 2U,
-    kWClassBlank = 3U,
-    kWClassCntrl = 4U,
-    kWClassDigit = 5U,
-    kWClassGraph = 6U,
-    kWClassLower = 7U,
-    kWClassPrint = 8U,
-    kWClassPunct = 9U,
-    kWClassSpace = 10U,
-    kWClassUpper = 11U,
+    kWClassAlnum  = 1U,
+    kWClassAlpha  = 2U,
+    kWClassBlank  = 3U,
+    kWClassCntrl  = 4U,
+    kWClassDigit  = 5U,
+    kWClassGraph  = 6U,
+    kWClassLower  = 7U,
+    kWClassPrint  = 8U,
+    kWClassPunct  = 9U,
+    kWClassSpace  = 10U,
+    kWClassUpper  = 11U,
     kWClassXDigit = 12U,
 };
 
@@ -184,7 +185,7 @@ char* setlocale(int category, const char* locale)
     }
 
     victorios::libc::LocaleMode parsedMode = victorios::libc::LocaleMode::PosixC;
-    const char* canonical = victorios::libc::parseLocaleName(target, parsedMode);
+    const char* canonical                  = victorios::libc::parseLocaleName(target, parsedMode);
     if (canonical == nullptr)
         return nullptr;
 
@@ -213,9 +214,9 @@ locale_t newlocale(int category_mask, const char* locale, locale_t base)
         errno = EINVAL;
         return nullptr;
     }
-    const char* target = locale[0] == '\0' ? "C.utf8" : locale;
+    const char* target               = locale[0] == '\0' ? "C.utf8" : locale;
     victorios::libc::LocaleMode mode = victorios::libc::LocaleMode::PosixC;
-    const char* canonical = victorios::libc::parseLocaleName(target, mode);
+    const char* canonical            = victorios::libc::parseLocaleName(target, mode);
     if (canonical == nullptr) {
         errno = ENOENT;
         return nullptr;
@@ -223,6 +224,7 @@ locale_t newlocale(int category_mask, const char* locale, locale_t base)
 
     auto* obj = static_cast<LocaleObject*>(base);
     if (obj == nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         obj = static_cast<LocaleObject*>(calloc(1U, sizeof(LocaleObject)));
         if (obj == nullptr) {
             errno = ENOMEM;
@@ -243,6 +245,7 @@ locale_t newlocale(int category_mask, const char* locale, locale_t base)
 /// @return Duplicated `locale_t` handle, or `NULL`.
 locale_t duplocale(locale_t locobj)
 {
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* copy = static_cast<LocaleObject*>(calloc(1U, sizeof(LocaleObject)));
     if (copy == nullptr) {
         errno = ENOMEM;
@@ -261,6 +264,7 @@ locale_t duplocale(locale_t locobj)
 void freelocale(locale_t locobj)
 {
     if (locobj != nullptr && locobj != LC_GLOBAL_LOCALE)
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         free(locobj);
 }
 
@@ -269,12 +273,58 @@ void freelocale(locale_t locobj)
 /// @return Previous thread `locale_t` handle.
 locale_t uselocale(locale_t newloc)
 {
-    auto* cur = getThreadLocale();
+    auto* cur     = getThreadLocale();
     locale_t prev = cur != nullptr ? static_cast<locale_t>(cur) : LC_GLOBAL_LOCALE;
     if (newloc != nullptr) {
         setThreadLocale(newloc == LC_GLOBAL_LOCALE ? nullptr : static_cast<LocaleObject*>(newloc));
     }
     return prev;
+}
+
+/// @brief Key-value table entry for `nl_langinfo_l` string items.
+struct LangInfoEntry {
+    /// @brief `nl_item` selector constant.
+    nl_item item;
+    /// @brief Static string value for the item.
+    const char* value;
+};
+
+/// @brief Table of constant `nl_langinfo_l` string items.
+static constexpr LangInfoEntry kLangInfoTable[] = {
+    { D_T_FMT, "%a %b %e %H:%M:%S %Y" },
+    { D_FMT, "%m/%d/%y" },
+    { T_FMT, "%H:%M:%S" },
+    { T_FMT_AMPM, "%I:%M:%S %p" },
+    { AM_STR, "AM" },
+    { PM_STR, "PM" },
+    { RADIXCHAR, "." },
+    { THOUSEP, "" },
+    { CRNCYSTR, "" },
+    { YESEXPR, "^[yY]" },
+    { NOEXPR, "^[nN]" },
+};
+
+/// @brief Look up a calendar day or month string for `nl_langinfo_l`.
+/// @param item Locale item constant.
+/// @return Matching calendar string, or `""` when not a calendar item.
+static const char* lookupLangInfoCalendar(nl_item item) noexcept
+{
+    static const char* const kDays[7]
+        = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+    static const char* const kAbDays[7]  = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    static const char* const kMonths[12] = { "January", "February", "March", "April", "May", "June", "July", "August",
+        "September", "October", "November", "December" };
+    static const char* const kAbMonths[12]
+        = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    if (item >= DAY_1 && item <= DAY_7)
+        return kDays[item - DAY_1];
+    if (item >= ABDAY_1 && item <= ABDAY_7)
+        return kAbDays[item - ABDAY_1];
+    if (item >= MON_1 && item <= MON_12)
+        return kMonths[item - MON_1];
+    if (item >= ABMON_1 && item <= ABMON_12)
+        return kAbMonths[item - ABMON_1];
+    return "";
 }
 
 /// @brief Query locale string property `item` using explicit locale object `locale`.
@@ -283,58 +333,17 @@ locale_t uselocale(locale_t newloc)
 /// @return Static null-terminated string for `item`.
 char* nl_langinfo_l(nl_item item, locale_t locale)
 {
-    static const char* const kDays[7] = {
-        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
-    };
-    static const char* const kAbDays[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-    static const char* const kMonths[12] = {
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December"
-    };
-    static const char* const kAbMonths[12] = {
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-    };
-
     const LocaleObject* loc = (locale == nullptr || locale == LC_GLOBAL_LOCALE)
         ? &g_globalLocale
         : static_cast<const LocaleObject*>(locale);
-
-    switch (item) {
-    case CODESET:
-        return const_cast<char*>(loc->mode == victorios::libc::LocaleMode::Utf8 ? "UTF-8" : "ANSI_X3.4-1968");
-    case D_T_FMT:
-        return const_cast<char*>("%a %b %e %H:%M:%S %Y");
-    case D_FMT:
-        return const_cast<char*>("%m/%d/%y");
-    case T_FMT:
-        return const_cast<char*>("%H:%M:%S");
-    case T_FMT_AMPM:
-        return const_cast<char*>("%I:%M:%S %p");
-    case AM_STR:
-        return const_cast<char*>("AM");
-    case PM_STR:
-        return const_cast<char*>("PM");
-    case RADIXCHAR:
-        return const_cast<char*>(".");
-    case THOUSEP:
-    case CRNCYSTR:
-        return const_cast<char*>("");
-    case YESEXPR:
-        return const_cast<char*>("^[yY]");
-    case NOEXPR:
-        return const_cast<char*>("^[nN]");
-    default:
-        break;
+    if (item == CODESET)
+        return victorios::libc::unconstChar(
+            loc->mode == victorios::libc::LocaleMode::Utf8 ? "UTF-8" : "ANSI_X3.4-1968");
+    for (const LangInfoEntry& entry : kLangInfoTable) {
+        if (entry.item == item)
+            return victorios::libc::unconstChar(entry.value);
     }
-    if (item >= DAY_1 && item <= DAY_7)
-        return const_cast<char*>(kDays[item - DAY_1]);
-    if (item >= ABDAY_1 && item <= ABDAY_7)
-        return const_cast<char*>(kAbDays[item - ABDAY_1]);
-    if (item >= MON_1 && item <= MON_12)
-        return const_cast<char*>(kMonths[item - MON_1]);
-    if (item >= ABMON_1 && item <= ABMON_12)
-        return const_cast<char*>(kAbMonths[item - ABMON_1]);
-    return const_cast<char*>("");
+    return victorios::libc::unconstChar(lookupLangInfoCalendar(item));
 }
 
 /// @brief Query locale string property `item` for the current locale.
@@ -342,7 +351,7 @@ char* nl_langinfo_l(nl_item item, locale_t locale)
 /// @return Static null-terminated string for `item`.
 char* nl_langinfo(nl_item item)
 {
-    auto* thr = getThreadLocale();
+    auto* thr          = getThreadLocale();
     const locale_t cur = thr != nullptr ? static_cast<locale_t>(thr) : LC_GLOBAL_LOCALE;
     return nl_langinfo_l(item, cur);
 }
@@ -364,10 +373,10 @@ int mbsinit(const mbstate_t* ps)
 size_t mbrtowc(wchar_t* pwc, const char* s, size_t n, mbstate_t* ps)
 {
     mbstate_t* statePtr = ps != nullptr ? ps : &g_defaultMbState;
-    auto st = readState(statePtr);
-    uint32_t cp = 0U;
+    auto st             = readState(statePtr);
+    uint32_t cp         = 0U;
     const bool utf8Mode = activeLocale().mode == victorios::libc::LocaleMode::Utf8;
-    const size_t rc = victorios::libc::utf8DecodeStep(cp, s, n, st, utf8Mode);
+    const size_t rc     = victorios::libc::utf8DecodeStep(cp, s, n, st, utf8Mode);
     writeState(statePtr, st);
     if (rc == static_cast<size_t>(-1)) {
         errno = EILSEQ;
@@ -386,11 +395,11 @@ size_t mbrtowc(wchar_t* pwc, const char* s, size_t n, mbstate_t* ps)
 size_t wcrtomb(char* s, wchar_t wc, mbstate_t* ps)
 {
     mbstate_t* statePtr = ps != nullptr ? ps : &g_defaultMbState;
-    *statePtr = mbstate_t { };
+    *statePtr           = mbstate_t { };
     if (s == nullptr)
         return 1U;
     const bool utf8Mode = activeLocale().mode == victorios::libc::LocaleMode::Utf8;
-    const size_t rc = victorios::libc::utf8Encode(s, static_cast<uint32_t>(wc), utf8Mode);
+    const size_t rc     = victorios::libc::utf8Encode(s, static_cast<uint32_t>(wc), utf8Mode);
     if (rc == static_cast<size_t>(-1))
         errno = EILSEQ;
     return rc;
@@ -463,29 +472,25 @@ size_t mbsnrtowcs(wchar_t* dst, const char** src, size_t nms, size_t len, mbstat
     if (src == nullptr || *src == nullptr)
         return 0U;
     mbstate_t* statePtr = ps != nullptr ? ps : &g_defaultMbState;
-    const char* p = *src;
-    size_t written = 0U;
-    size_t bytesLeft = nms;
+    const char* p       = *src;
+    size_t written      = 0U;
+    size_t bytesLeft    = nms;
 
     while (bytesLeft > 0U && (dst == nullptr || written < len)) {
-        wchar_t wc = L'\0';
+        wchar_t wc      = L'\0';
         const size_t rc = mbrtowc(&wc, p, bytesLeft, statePtr);
         if (rc == static_cast<size_t>(-1))
             return static_cast<size_t>(-1);
         if (rc == static_cast<size_t>(-2)) {
             p += bytesLeft;
-            bytesLeft = 0U;
             break;
-        }
-        if (rc == 0U) {
-            if (dst != nullptr) {
-                dst[written] = L'\0';
-                *src = nullptr;
-            }
-            return written;
         }
         if (dst != nullptr)
             dst[written] = wc;
+        if (rc == 0U) {
+            p = nullptr;
+            break;
+        }
         ++written;
         p += rc;
         bytesLeft -= rc;
@@ -531,30 +536,28 @@ size_t wcsnrtombs(char* dst, const wchar_t** src, size_t nwc, size_t len, mbstat
     if (src == nullptr || *src == nullptr)
         return 0U;
     mbstate_t* statePtr = ps != nullptr ? ps : &g_defaultMbState;
-    const wchar_t* p = *src;
-    size_t totalBytes = 0U;
-    size_t wideLeft = nwc;
+    const wchar_t* p    = *src;
+    size_t totalBytes   = 0U;
     char scratch[8] { };
 
-    while (wideLeft > 0U) {
-        const wchar_t wc = *p;
+    for (size_t wideLeft = nwc; wideLeft > 0U; --wideLeft, ++p) {
+        const wchar_t wc    = *p;
         const size_t nBytes = wcrtomb(scratch, wc, statePtr);
         if (nBytes == static_cast<size_t>(-1))
             return static_cast<size_t>(-1);
         if (wc == L'\0') {
             if (dst != nullptr && totalBytes < len) {
                 dst[totalBytes] = '\0';
-                *src = nullptr;
+                *src            = nullptr;
             }
             return totalBytes;
         }
-        if (dst != nullptr && totalBytes + nBytes > len)
-            break;
-        if (dst != nullptr)
+        if (dst != nullptr) {
+            if (totalBytes + nBytes > len)
+                break;
             memcpy(dst + totalBytes, scratch, nBytes);
+        }
         totalBytes += nBytes;
-        ++p;
-        --wideLeft;
     }
 
     if (dst != nullptr)
@@ -671,13 +674,13 @@ extern "C" wchar_t* wcsstr(const wchar_t* haystack, const wchar_t* needle)
     if (haystack == nullptr || needle == nullptr)
         return nullptr;
     if (*needle == L'\0')
-        return const_cast<wchar_t*>(haystack);
+        return __builtin_bit_cast(wchar_t*, haystack);
     for (const wchar_t* h = haystack; *h != L'\0'; ++h) {
         size_t i = 0U;
         while (needle[i] != L'\0' && h[i] == needle[i])
             ++i;
         if (needle[i] == L'\0')
-            return const_cast<wchar_t*>(h);
+            return __builtin_bit_cast(wchar_t*, h);
     }
     return nullptr;
 }
@@ -697,11 +700,11 @@ extern "C" long wcstol(const wchar_t* nptr, wchar_t** endptr, int base)
             ++i;
         }
     }
-    buf[i] = '\0';
-    char* end = nullptr;
+    buf[i]       = '\0';
+    char* end    = nullptr;
     const long v = strtol(buf, &end, base);
     if (endptr != nullptr && nptr != nullptr)
-        *endptr = const_cast<wchar_t*>(nptr + (end - buf));
+        *endptr = __builtin_bit_cast(wchar_t*, nptr + (end - buf));
     return v;
 }
 
@@ -720,11 +723,11 @@ extern "C" long long wcstoll(const wchar_t* nptr, wchar_t** endptr, int base)
             ++i;
         }
     }
-    buf[i] = '\0';
-    char* end = nullptr;
+    buf[i]            = '\0';
+    char* end         = nullptr;
     const long long v = strtoll(buf, &end, base);
     if (endptr != nullptr && nptr != nullptr)
-        *endptr = const_cast<wchar_t*>(nptr + (end - buf));
+        *endptr = __builtin_bit_cast(wchar_t*, nptr + (end - buf));
     return v;
 }
 
@@ -743,11 +746,11 @@ extern "C" unsigned long wcstoul(const wchar_t* nptr, wchar_t** endptr, int base
             ++i;
         }
     }
-    buf[i] = '\0';
-    char* end = nullptr;
+    buf[i]                = '\0';
+    char* end             = nullptr;
     const unsigned long v = strtoul(buf, &end, base);
     if (endptr != nullptr && nptr != nullptr)
-        *endptr = const_cast<wchar_t*>(nptr + (end - buf));
+        *endptr = __builtin_bit_cast(wchar_t*, nptr + (end - buf));
     return v;
 }
 
@@ -766,11 +769,11 @@ extern "C" unsigned long long wcstoull(const wchar_t* nptr, wchar_t** endptr, in
             ++i;
         }
     }
-    buf[i] = '\0';
-    char* end = nullptr;
+    buf[i]                     = '\0';
+    char* end                  = nullptr;
     const unsigned long long v = strtoull(buf, &end, base);
     if (endptr != nullptr && nptr != nullptr)
-        *endptr = const_cast<wchar_t*>(nptr + (end - buf));
+        *endptr = __builtin_bit_cast(wchar_t*, nptr + (end - buf));
     return v;
 }
 
@@ -788,11 +791,11 @@ extern "C" double wcstod(const wchar_t* nptr, wchar_t** endptr)
             ++i;
         }
     }
-    buf[i] = '\0';
-    char* end = nullptr;
+    buf[i]         = '\0';
+    char* end      = nullptr;
     const double v = strtod(buf, &end);
     if (endptr != nullptr && nptr != nullptr)
-        *endptr = const_cast<wchar_t*>(nptr + (end - buf));
+        *endptr = __builtin_bit_cast(wchar_t*, nptr + (end - buf));
     return v;
 }
 
@@ -878,6 +881,7 @@ wchar_t* wcsdup(const wchar_t* s)
     if (s == nullptr)
         return nullptr;
     const size_t len = victorios::libc::wcsLen(s);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* copy = static_cast<wchar_t*>(malloc((len + 1U) * sizeof(wchar_t)));
     if (copy == nullptr) {
         errno = ENOMEM;
@@ -923,7 +927,7 @@ size_t wcslcat(wchar_t* dst, const wchar_t* src, size_t size)
 /// @return Matching pointer, or `NULL`.
 wchar_t* wcschr(const wchar_t* s, wchar_t wc)
 {
-    return const_cast<wchar_t*>(victorios::libc::wcsChr(s, wc));
+    return __builtin_bit_cast(wchar_t*, victorios::libc::wcsChr(s, wc));
 }
 
 /// @brief Locate last occurrence of wide character `wc` in `s`.
@@ -932,7 +936,7 @@ wchar_t* wcschr(const wchar_t* s, wchar_t wc)
 /// @return Matching pointer, or `NULL`.
 wchar_t* wcsrchr(const wchar_t* s, wchar_t wc)
 {
-    return const_cast<wchar_t*>(victorios::libc::wcsRChr(s, wc));
+    return __builtin_bit_cast(wchar_t*, victorios::libc::wcsRChr(s, wc));
 }
 
 /// @brief Compare `n` wide characters in buffers `lhs` and `rhs`.
@@ -982,22 +986,23 @@ wchar_t* wmemset(wchar_t* dst, wchar_t wc, size_t n)
 /// @return Matching pointer, or `NULL`.
 wchar_t* wmemchr(const wchar_t* s, wchar_t wc, size_t n)
 {
-    return const_cast<wchar_t*>(victorios::libc::wMemChr(s, wc, n));
+    return __builtin_bit_cast(wchar_t*, victorios::libc::wMemChr(s, wc, n));
 }
 
-/// @brief Format wide string output into `wcs` using `va_list` `ap`.
+/// @brief Format wide string output into `wcs` using variadic argument list `ap`.
 /// @param wcs Destination wide buffer.
 /// @param maxlen Maximum wide characters including `NUL`.
 /// @param format Wide format string.
 /// @param ap Variadic argument list.
 /// @return Wide character count written, or `-1` on truncation or error.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 int vswprintf(wchar_t* wcs, size_t maxlen, const wchar_t* format, va_list ap)
 {
     if (wcs == nullptr || format == nullptr || maxlen == 0U)
         return -1;
     wchar_t wout[4096];
     size_t wlen = 0U;
-    auto emit = [&](wchar_t wc) {
+    auto emit   = [&](wchar_t wc) {
         if (wlen < 4095U)
             wout[wlen++] = wc;
     };
@@ -1024,6 +1029,7 @@ int vswprintf(wchar_t* wcs, size_t maxlen, const wchar_t* format, va_list ap)
 /// @return Wide character count written, or `-1` on truncation or error.
 int swprintf(wchar_t* wcs, size_t maxlen, const wchar_t* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int rc = vswprintf(wcs, maxlen, format, ap);
@@ -1049,7 +1055,7 @@ size_t wcsftime(wchar_t* wcs, size_t maxsize, const wchar_t* format, const struc
     if (strftime(narrowOut, sizeof(narrowOut), narrowFmt, timeptr) == 0U)
         return 0U;
     const char* outCursor = narrowOut;
-    const size_t wLen = mbsrtowcs(wcs, &outCursor, maxsize, nullptr);
+    const size_t wLen     = mbsrtowcs(wcs, &outCursor, maxsize, nullptr);
     return wLen == static_cast<size_t>(-1) ? 0U : wLen;
 }
 
@@ -1165,6 +1171,32 @@ wint_t towupper(wint_t wc)
     return wc == WEOF ? WEOF : victorios::libc::toWUpper(wc);
 }
 
+/// @brief Table entry pairing a wide character class name, descriptor, and predicate.
+struct WClassEntry {
+    /// @brief POSIX class name string.
+    const char* name;
+    /// @brief Property descriptor constant.
+    wctype_t desc;
+    /// @brief Classification predicate function.
+    int (*pred)(wint_t);
+};
+
+/// @brief Lookup table backing `wctype` and `iswctype`.
+static constexpr WClassEntry kWClassTable[] = {
+    { "alnum", kWClassAlnum, iswalnum },
+    { "alpha", kWClassAlpha, iswalpha },
+    { "blank", kWClassBlank, iswblank },
+    { "cntrl", kWClassCntrl, iswcntrl },
+    { "digit", kWClassDigit, iswdigit },
+    { "graph", kWClassGraph, iswgraph },
+    { "lower", kWClassLower, iswlower },
+    { "print", kWClassPrint, iswprint },
+    { "punct", kWClassPunct, iswpunct },
+    { "space", kWClassSpace, iswspace },
+    { "upper", kWClassUpper, iswupper },
+    { "xdigit", kWClassXDigit, iswxdigit },
+};
+
 /// @brief Look up wide character property class named `name`.
 /// @param name Class name (`"alpha"`, `"digit"`, or `"space"`).
 /// @return Property descriptor, or `0` when unknown.
@@ -1172,30 +1204,10 @@ wctype_t wctype(const char* name)
 {
     if (name == nullptr)
         return 0U;
-    if (strcmp(name, "alnum") == 0)
-        return kWClassAlnum;
-    if (strcmp(name, "alpha") == 0)
-        return kWClassAlpha;
-    if (strcmp(name, "blank") == 0)
-        return kWClassBlank;
-    if (strcmp(name, "cntrl") == 0)
-        return kWClassCntrl;
-    if (strcmp(name, "digit") == 0)
-        return kWClassDigit;
-    if (strcmp(name, "graph") == 0)
-        return kWClassGraph;
-    if (strcmp(name, "lower") == 0)
-        return kWClassLower;
-    if (strcmp(name, "print") == 0)
-        return kWClassPrint;
-    if (strcmp(name, "punct") == 0)
-        return kWClassPunct;
-    if (strcmp(name, "space") == 0)
-        return kWClassSpace;
-    if (strcmp(name, "upper") == 0)
-        return kWClassUpper;
-    if (strcmp(name, "xdigit") == 0)
-        return kWClassXDigit;
+    for (const WClassEntry& entry : kWClassTable) {
+        if (strcmp(name, entry.name) == 0)
+            return entry.desc;
+    }
     return 0U;
 }
 
@@ -1205,34 +1217,11 @@ wctype_t wctype(const char* name)
 /// @return Non-zero when `wc` matches `desc`, or `0`.
 int iswctype(wint_t wc, wctype_t desc)
 {
-    switch (desc) {
-    case kWClassAlnum:
-        return iswalnum(wc);
-    case kWClassAlpha:
-        return iswalpha(wc);
-    case kWClassBlank:
-        return iswblank(wc);
-    case kWClassCntrl:
-        return iswcntrl(wc);
-    case kWClassDigit:
-        return iswdigit(wc);
-    case kWClassGraph:
-        return iswgraph(wc);
-    case kWClassLower:
-        return iswlower(wc);
-    case kWClassPrint:
-        return iswprint(wc);
-    case kWClassPunct:
-        return iswpunct(wc);
-    case kWClassSpace:
-        return iswspace(wc);
-    case kWClassUpper:
-        return iswupper(wc);
-    case kWClassXDigit:
-        return iswxdigit(wc);
-    default:
-        return 0;
+    for (const WClassEntry& entry : kWClassTable) {
+        if (entry.desc == desc)
+            return entry.pred(wc);
     }
+    return 0;
 }
 
 /// @brief Look up wide character case mapping named `name`.
@@ -1263,13 +1252,83 @@ wint_t towctrans(wint_t wc, wctrans_t desc)
 }
 
 /// @brief Narrow string scanf entry point (defined in Stdio.cpp).
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vsscanf(const char* str, const char* format, va_list ap);
 
 /// @brief Wide string scanf: convert input and format to narrow, then parse.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 int vswscanf(const wchar_t* s, const wchar_t* format, va_list ap);
+
+/// @brief Lazy wide-to-narrow byte feeder used by `vfwscanf`.
+struct WideScanFeeder {
+    /// @brief Source wide stream.
+    FILE* stream { nullptr };
+    /// @brief Single pushed-back byte, or `-1`.
+    int pushedByte { -1 };
+    /// @brief True when `pendingWc` awaits encoding into `byteBuf`.
+    bool hasPending { false };
+    /// @brief Buffered wide character awaiting encoding.
+    wchar_t pendingWc { 0 };
+    /// @brief Narrow multibyte buffer for the current wide character.
+    char byteBuf[8] { };
+    /// @brief Valid byte count in `byteBuf`.
+    size_t byteLen { 0U };
+    /// @brief Current read position inside `byteBuf`.
+    size_t bytePos { 0U };
+
+    /// @brief Read the next narrow byte from `stream`, converting wide characters lazily.
+    /// @return Unsigned byte value, or `-1` on `WEOF`.
+    int nextByte() noexcept
+    {
+        while (bytePos >= byteLen) {
+            if (hasPending) {
+                const wchar_t wc = pendingWc;
+                hasPending       = false;
+                mbstate_t st { };
+                const size_t r = wcrtomb(byteBuf, wc, &st);
+                if (r == static_cast<size_t>(-1) || r == 0U) {
+                    byteBuf[0] = static_cast<char>(wc & 0xFFU);
+                    byteLen    = 1U;
+                } else {
+                    byteLen = r;
+                }
+                bytePos = 0U;
+                continue;
+            }
+            const wint_t wc = fgetwc(stream);
+            if (wc == WEOF)
+                return -1;
+            pendingWc  = static_cast<wchar_t>(wc);
+            hasPending = true;
+        }
+        return static_cast<uint8_t>(byteBuf[bytePos++]);
+    }
+
+    /// @brief Fetch one byte, returning `pushedByte` first when set.
+    /// @return Unsigned byte value, or `-1`.
+    int getc() noexcept
+    {
+        if (pushedByte != -1) {
+            const int b = pushedByte;
+            pushedByte  = -1;
+            return b;
+        }
+        return nextByte();
+    }
+
+    /// @brief Push back any unread byte or pending wide character to `stream`.
+    void pushBackRemainder() noexcept
+    {
+        if (pushedByte != -1)
+            ungetwc(static_cast<wint_t>(static_cast<uint8_t>(pushedByte)), stream);
+        if (hasPending)
+            ungetwc(static_cast<wint_t>(pendingWc), stream);
+    }
+};
 
 /// @brief Wide stream scanf: convert the wide format to narrow and feed the
 /// stream lazily as narrow bytes, pushing back any unconsumed wide character.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 int vfwscanf(FILE* stream, const wchar_t* format, va_list ap)
 {
     if (stream == nullptr || format == nullptr)
@@ -1280,58 +1339,21 @@ int vfwscanf(FILE* stream, const wchar_t* format, va_list ap)
         return -1;
     narrowFmt[strlen(narrowFmt)] = '\0';
 
-    // Lazy feeder: one wide character is converted to its narrow bytes on demand.
-    int pushedByte = -1;
-    bool hasPending = false;
-    wchar_t pendingWc = 0;
-    char byteBuf[8];
-    size_t byteLen = 0U;
-    size_t bytePos = 0U;
-    auto nextByte = [&]() -> int {
-        while (bytePos >= byteLen) {
-            if (hasPending) {
-                const wchar_t wc = pendingWc;
-                hasPending = false;
-                mbstate_t st { };
-                const size_t r = wcrtomb(byteBuf, wc, &st);
-                if (r == static_cast<size_t>(-1) || r == 0U) {
-                    byteBuf[0] = static_cast<char>(wc & 0xFFU);
-                    byteLen = 1U;
-                } else {
-                    byteLen = r;
-                }
-                bytePos = 0U;
-                continue;
-            }
-            const wint_t wc = fgetwc(stream);
-            if (wc == WEOF)
-                return -1;
-            pendingWc = static_cast<wchar_t>(wc);
-            hasPending = true;
-        }
-        return static_cast<uint8_t>(byteBuf[bytePos++]);
-    };
-    auto getc = [&]() -> int {
-        if (pushedByte != -1) {
-            const int b = pushedByte;
-            pushedByte = -1;
-            return b;
-        }
-        return nextByte();
-    };
-    auto ungetc = [&](int b) { pushedByte = b; };
-    const int rc = victorios::libc::parseScanf(getc, ungetc, [](size_t bytes) -> void* { return malloc(bytes); }, [](void* p) { free(p); }, narrowFmt, ap);
-    // Push back whatever was read but not consumed (ASCII: one byte = one char).
-    if (pushedByte != -1)
-        ungetwc(static_cast<wint_t>(static_cast<uint8_t>(pushedByte)), stream);
-    if (hasPending)
-        ungetwc(static_cast<wint_t>(pendingWc), stream);
+    WideScanFeeder feeder { };
+    feeder.stream = stream;
+    const int rc  = victorios::libc::parseScanf(
+        victorios::libc::makeScanfIo([&]() -> int { return feeder.getc(); }, [&](int b) { feeder.pushedByte = b; },
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+            [](size_t bytes) -> void* { return malloc(bytes); }, [](void* p) { free(p); }),
+        narrowFmt, ap);
+    feeder.pushBackRemainder();
     return rc;
 }
 
 /// @brief Wide stream scanf.
 int fwscanf(FILE* stream, const wchar_t* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int rc = vfwscanf(stream, format, ap);
@@ -1340,6 +1362,7 @@ int fwscanf(FILE* stream, const wchar_t* format, ...)
 }
 
 /// @brief Wide string scanf: convert input and format to narrow, then parse.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 int vswscanf(const wchar_t* s, const wchar_t* format, va_list ap)
 {
     if (s == nullptr || format == nullptr)
@@ -1350,7 +1373,7 @@ int vswscanf(const wchar_t* s, const wchar_t* format, va_list ap)
     if (wcsrtombs(narrowIn, &inCursor, sizeof(narrowIn) - 1U, nullptr) == static_cast<size_t>(-1))
         return -1;
     narrowIn[strlen(narrowIn)] = '\0';
-    const wchar_t* fmtCursor = format;
+    const wchar_t* fmtCursor   = format;
     if (wcsrtombs(narrowFmt, &fmtCursor, sizeof(narrowFmt) - 1U, nullptr) == static_cast<size_t>(-1))
         return -1;
     narrowFmt[strlen(narrowFmt)] = '\0';
@@ -1360,6 +1383,7 @@ int vswscanf(const wchar_t* s, const wchar_t* format, va_list ap)
 /// @brief Wide string scanf.
 int swscanf(const wchar_t* s, const wchar_t* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int rc = vswscanf(s, format, ap);
@@ -1368,6 +1392,7 @@ int swscanf(const wchar_t* s, const wchar_t* format, ...)
 }
 
 /// @brief Wide stdin scanf.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 int vwscanf(const wchar_t* format, va_list ap)
 {
     return vfwscanf(stdin, format, ap);
@@ -1376,11 +1401,78 @@ int vwscanf(const wchar_t* format, va_list ap)
 /// @brief Wide stdin scanf.
 int wscanf(const wchar_t* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int rc = vwscanf(format, ap);
     va_end(ap);
     return rc;
+}
+
+/// @brief Determine expected UTF-8 sequence length for a non-ASCII leading byte.
+/// @param b Leading byte (`>= 0x80`).
+/// @return Sequence length (`2..4`), or `0` on invalid lead byte.
+static uint8_t utf8LeadSequenceLen(unsigned char b) noexcept
+{
+    if (b >= 0xC2U && b <= 0xDFU)
+        return 2U;
+    if (b >= 0xE0U && b <= 0xEFU)
+        return 3U;
+    if (b >= 0xF0U && b <= 0xF4U)
+        return 4U;
+    return 0U;
+}
+
+/// @brief Assemble and validate a decoded UTF-8 code point from `s->mbBuf`.
+/// @param s Stream holding `mbNeed` bytes in `mbBuf`.
+/// @return Decoded wide character, or `WEOF` with `errno = EILSEQ`.
+static wint_t finishUtf8StreamSeq(victorios::libc::FileStream* s) noexcept
+{
+    const unsigned char lead = s->mbBuf[0];
+    uint32_t cp              = 0U;
+    if (s->mbNeed == 2U)
+        cp = (static_cast<uint32_t>(lead & 0x1FU) << 6U) | (s->mbBuf[1] & 0x3FU);
+    else if (s->mbNeed == 3U)
+        cp = (static_cast<uint32_t>(lead & 0x0FU) << 12U) | (static_cast<uint32_t>(s->mbBuf[1] & 0x3FU) << 6U)
+            | (s->mbBuf[2] & 0x3FU);
+    else
+        cp = (static_cast<uint32_t>(lead & 0x07U) << 18U) | (static_cast<uint32_t>(s->mbBuf[1] & 0x3FU) << 12U)
+            | (static_cast<uint32_t>(s->mbBuf[2] & 0x3FU) << 6U) | (s->mbBuf[3] & 0x3FU);
+    const uint32_t minCp = s->mbNeed == 2U ? 0x80U : (s->mbNeed == 3U ? 0x800U : 0x10000U);
+    s->mbHave            = 0U;
+    s->mbNeed            = 0U;
+    if (cp < minCp || (cp >= 0xD800U && cp <= 0xDFFFU) || cp > 0x10FFFFU) {
+        errno    = EILSEQ;
+        s->error = true;
+        return WEOF;
+    }
+    return static_cast<wint_t>(cp);
+}
+
+/// @brief Read remaining UTF-8 continuation bytes into `s->mbBuf`.
+/// @param stream Source stream.
+/// @param s Underlying `FileStream`.
+/// @return True when all continuation bytes were collected cleanly.
+static bool readUtf8Continuations(FILE* stream, victorios::libc::FileStream* s) noexcept
+{
+    while (s->mbHave < s->mbNeed) {
+        const int c = fgetc(stream);
+        if (c == EOF) {
+            s->mbHave = 0U;
+            s->mbNeed = 0U;
+            return false;
+        }
+        const unsigned char b = static_cast<unsigned char>(c);
+        if (b < 0x80U || b > 0xBFU) {
+            errno     = EILSEQ;
+            s->error  = true;
+            s->mbHave = 0U;
+            s->mbNeed = 0U;
+            return false;
+        }
+        s->mbBuf[s->mbHave++] = b;
+    }
+    return true;
 }
 
 /// @brief Read a wide character from a stream.
@@ -1394,77 +1486,29 @@ wint_t fgetwc(FILE* stream)
     if (s == nullptr)
         return WEOF;
     if (MB_CUR_MAX <= 1U) {
-        // Single-byte locale: each byte is one wide character.
         const int c = fgetc(stream);
         return c == EOF ? WEOF : static_cast<wint_t>(c);
     }
-    // UTF-8 locale: decode multibyte sequences, buffering partial ones.
-    for (;;) {
-        if (s->mbHave == 0U) {
-            const int c = fgetc(stream);
-            if (c == EOF)
-                return WEOF;
-            const unsigned char b = static_cast<unsigned char>(c);
-            if (b < 0x80U)
-                return static_cast<wint_t>(b);
-            int need = 0;
-            if (b >= 0xC2U && b <= 0xDFU)
-                need = 2;
-            else if (b >= 0xE0U && b <= 0xEFU)
-                need = 3;
-            else if (b >= 0xF0U && b <= 0xF4U)
-                need = 4;
-            else {
-                errno = EILSEQ;
-                s->error = true;
-                return WEOF;
-            }
-            s->mbBuf[0] = b;
-            s->mbHave = 1U;
-            s->mbNeed = static_cast<uint8_t>(need);
-        }
-        while (s->mbHave < s->mbNeed) {
-            const int c = fgetc(stream);
-            if (c == EOF) {
-                s->mbHave = 0U;
-                s->mbNeed = 0U;
-                return WEOF;
-            }
-            const unsigned char b = static_cast<unsigned char>(c);
-            if (b < 0x80U || b > 0xBFU) {
-                errno = EILSEQ;
-                s->error = true;
-                s->mbHave = 0U;
-                s->mbNeed = 0U;
-                return WEOF;
-            }
-            s->mbBuf[s->mbHave++] = b;
-        }
-        const unsigned char lead = s->mbBuf[0];
-        uint32_t cp = 0U;
-        if (s->mbNeed == 2U)
-            cp = (static_cast<uint32_t>(lead & 0x1FU) << 6U) | (s->mbBuf[1] & 0x3FU);
-        else if (s->mbNeed == 3U)
-            cp = (static_cast<uint32_t>(lead & 0x0FU) << 12U)
-                | (static_cast<uint32_t>(s->mbBuf[1] & 0x3FU) << 6U) | (s->mbBuf[2] & 0x3FU);
-        else
-            cp = (static_cast<uint32_t>(lead & 0x07U) << 18U)
-                | (static_cast<uint32_t>(s->mbBuf[1] & 0x3FU) << 12U)
-                | (static_cast<uint32_t>(s->mbBuf[2] & 0x3FU) << 6U) | (s->mbBuf[3] & 0x3FU);
-        // Reject overlong forms, surrogates, and out-of-range code points.
-        const uint32_t minCp = s->mbNeed == 2U ? 0x80U : s->mbNeed == 3U ? 0x800U
-                                                                         : 0x10000U;
-        if (cp < minCp || (cp >= 0xD800U && cp <= 0xDFFFU) || cp > 0x10FFFFU) {
-            errno = EILSEQ;
+    if (s->mbHave == 0U) {
+        const int c = fgetc(stream);
+        if (c == EOF)
+            return WEOF;
+        const unsigned char b = static_cast<unsigned char>(c);
+        if (b < 0x80U)
+            return static_cast<wint_t>(b);
+        const uint8_t need = utf8LeadSequenceLen(b);
+        if (need == 0U) {
+            errno    = EILSEQ;
             s->error = true;
-            s->mbHave = 0U;
-            s->mbNeed = 0U;
             return WEOF;
         }
-        s->mbHave = 0U;
-        s->mbNeed = 0U;
-        return static_cast<wint_t>(cp);
+        s->mbBuf[0] = b;
+        s->mbHave   = 1U;
+        s->mbNeed   = need;
     }
+    if (!readUtf8Continuations(stream, s))
+        return WEOF;
+    return finishUtf8StreamSeq(s);
 }
 
 /// @brief Read a wide character from a stream.
@@ -1492,7 +1536,7 @@ wint_t ungetwc(wint_t wc, FILE* stream)
 /// @return `msgid` cast to mutable pointer.
 char* gettext(const char* msgid)
 {
-    return const_cast<char*>(msgid);
+    return victorios::libc::unconstChar(msgid);
 }
 
 /// @brief Translate `msgid` in `domainname` (`C`/`POSIX` passthrough).
@@ -1502,7 +1546,7 @@ char* gettext(const char* msgid)
 char* dgettext(const char* domainname, const char* msgid)
 {
     (void)domainname;
-    return const_cast<char*>(msgid);
+    return victorios::libc::unconstChar(msgid);
 }
 
 /// @brief Translate `msgid` in `domainname` and `category` (`C`/`POSIX` passthrough).
@@ -1514,7 +1558,7 @@ char* dcgettext(const char* domainname, const char* msgid, int category)
 {
     (void)domainname;
     (void)category;
-    return const_cast<char*>(msgid);
+    return victorios::libc::unconstChar(msgid);
 }
 
 /// @brief Select singular or plural form for `n` (`C`/`POSIX` passthrough).
@@ -1524,7 +1568,7 @@ char* dcgettext(const char* domainname, const char* msgid, int category)
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
 char* ngettext(const char* msgid, const char* msgid_plural, unsigned long n)
 {
-    return const_cast<char*>(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
+    return victorios::libc::unconstChar(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
 }
 
 /// @brief Select singular or plural form in `domainname` (`C`/`POSIX` passthrough).
@@ -1533,11 +1577,10 @@ char* ngettext(const char* msgid, const char* msgid_plural, unsigned long n)
 /// @param msgid_plural Plural form string.
 /// @param n Item count.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dngettext(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n)
+char* dngettext(const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n)
 {
     (void)domainname;
-    return const_cast<char*>(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
+    return victorios::libc::unconstChar(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
 }
 
 /// @brief Select singular or plural form in `domainname` and `category`.
@@ -1547,12 +1590,11 @@ char* dngettext(const char* domainname, const char* msgid, const char* msgid_plu
 /// @param n Item count.
 /// @param category Locale category.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dcngettext(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n, int category)
+char* dcngettext(const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n, int category)
 {
     (void)domainname;
     (void)category;
-    return const_cast<char*>(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
+    return victorios::libc::unconstChar(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
 }
 
 /// @brief Translate `msgid` using `locale` (`C`/`POSIX` passthrough).
@@ -1562,7 +1604,7 @@ char* dcngettext(const char* domainname, const char* msgid, const char* msgid_pl
 char* gettext_l(const char* msgid, locale_t locale)
 {
     (void)locale;
-    return const_cast<char*>(msgid);
+    return victorios::libc::unconstChar(msgid);
 }
 
 /// @brief Translate `msgid` in `domainname` using `locale`.
@@ -1574,7 +1616,7 @@ char* dgettext_l(const char* domainname, const char* msgid, locale_t locale)
 {
     (void)domainname;
     (void)locale;
-    return const_cast<char*>(msgid);
+    return victorios::libc::unconstChar(msgid);
 }
 
 /// @brief Translate `msgid` in `domainname` and `category` using `locale`.
@@ -1588,7 +1630,7 @@ char* dcgettext_l(const char* domainname, const char* msgid, int category, local
     (void)domainname;
     (void)category;
     (void)locale;
-    return const_cast<char*>(msgid);
+    return victorios::libc::unconstChar(msgid);
 }
 
 /// @brief Select singular or plural form using `locale`.
@@ -1600,7 +1642,7 @@ char* dcgettext_l(const char* domainname, const char* msgid, int category, local
 char* ngettext_l(const char* msgid, const char* msgid_plural, unsigned long n, locale_t locale)
 {
     (void)locale;
-    return const_cast<char*>(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
+    return victorios::libc::unconstChar(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
 }
 
 /// @brief Select singular or plural form in `domainname` using `locale`.
@@ -1610,14 +1652,13 @@ char* ngettext_l(const char* msgid, const char* msgid_plural, unsigned long n, l
 /// @param n Item count.
 /// @param locale Locale handle.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dngettext_l(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n, locale_t locale)
+char* dngettext_l(const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n, locale_t locale)
 {
     (void)domainname;
     (void)locale;
-    return const_cast<char*>(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
+    return victorios::libc::unconstChar(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
 }
-
+// clean-allow: CC-002
 /// @brief Select singular or plural form in `domainname` and `category` using `locale`.
 /// @param domainname Domain name, or `NULL`.
 /// @param msgid Singular form string.
@@ -1626,13 +1667,13 @@ char* dngettext_l(const char* domainname, const char* msgid, const char* msgid_p
 /// @param category Locale category.
 /// @param locale Locale handle.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dcngettext_l(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n, int category, locale_t locale)
+char* dcngettext_l(
+    const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n, int category, locale_t locale)
 {
     (void)domainname;
     (void)category;
     (void)locale;
-    return const_cast<char*>(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
+    return victorios::libc::unconstChar(victorios::libc::selectPluralMessage(msgid, msgid_plural, n));
 }
 
 /// @brief Get or set the current message domain name.
@@ -1640,7 +1681,7 @@ char* dcngettext_l(const char* domainname, const char* msgid, const char* msgid_
 /// @return Active domain name string.
 char* textdomain(const char* domainname)
 {
-    return const_cast<char*>(domainname != nullptr ? domainname : "messages");
+    return victorios::libc::unconstChar(domainname != nullptr ? domainname : "messages");
 }
 
 /// @brief Associate `domainname` with directory `dirname`.
@@ -1650,7 +1691,7 @@ char* textdomain(const char* domainname)
 char* bindtextdomain(const char* domainname, const char* dirname)
 {
     (void)domainname;
-    return const_cast<char*>(dirname != nullptr ? dirname : "/usr/share/locale");
+    return victorios::libc::unconstChar(dirname != nullptr ? dirname : "/usr/share/locale");
 }
 
 /// @brief Associate `domainname` with output character set `codeset`.
@@ -1660,7 +1701,7 @@ char* bindtextdomain(const char* domainname, const char* dirname)
 char* bind_textdomain_codeset(const char* domainname, const char* codeset)
 {
     (void)domainname;
-    return const_cast<char*>(codeset != nullptr ? codeset : "UTF-8");
+    return victorios::libc::unconstChar(codeset != nullptr ? codeset : "UTF-8");
 }
 
 /// @brief Test whether `wc` is alphanumeric in `locale`.

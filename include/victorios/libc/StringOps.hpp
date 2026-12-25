@@ -11,7 +11,7 @@ namespace victorios::libc {
 /// @return Non-zero when `ch` is whitespace.
 constexpr int isSpace(int ch) noexcept
 {
-    return (ch == ' ' || (ch >= '\t' && ch <= '\r')) ? 1 : 0;
+    return ((ch == ' ') || ((ch >= '\t') && (ch <= '\r'))) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is a horizontal blank character (space or `0x09` tab).
@@ -19,7 +19,7 @@ constexpr int isSpace(int ch) noexcept
 /// @return Non-zero when `ch` is blank.
 constexpr int isBlank(int ch) noexcept
 {
-    return (ch == ' ' || ch == '\t') ? 1 : 0;
+    return ((ch == ' ') || (ch == '\t')) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is a decimal digit (`0`..`9`).
@@ -27,7 +27,7 @@ constexpr int isBlank(int ch) noexcept
 /// @return Non-zero when `ch` is a decimal digit.
 constexpr int isDigit(int ch) noexcept
 {
-    return (ch >= '0' && ch <= '9') ? 1 : 0;
+    return ((ch >= '0') && (ch <= '9')) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is a hexadecimal digit.
@@ -35,7 +35,7 @@ constexpr int isDigit(int ch) noexcept
 /// @return Non-zero when `ch` is a hex digit.
 constexpr int isXdigit(int ch) noexcept
 {
-    return (isDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) ? 1 : 0;
+    return ((isDigit(ch) != 0) || ((ch >= 'a') && (ch <= 'f')) || ((ch >= 'A') && (ch <= 'F'))) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII lowercase letter.
@@ -43,7 +43,7 @@ constexpr int isXdigit(int ch) noexcept
 /// @return Non-zero when `ch` is lowercase.
 constexpr int isLower(int ch) noexcept
 {
-    return (ch >= 'a' && ch <= 'z') ? 1 : 0;
+    return ((ch >= 'a') && (ch <= 'z')) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII uppercase letter.
@@ -51,7 +51,7 @@ constexpr int isLower(int ch) noexcept
 /// @return Non-zero when `ch` is uppercase.
 constexpr int isUpper(int ch) noexcept
 {
-    return (ch >= 'A' && ch <= 'Z') ? 1 : 0;
+    return ((ch >= 'A') && (ch <= 'Z')) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII alphabetic letter.
@@ -59,7 +59,7 @@ constexpr int isUpper(int ch) noexcept
 /// @return Non-zero when `ch` is alphabetic.
 constexpr int isAlpha(int ch) noexcept
 {
-    return (isLower(ch) || isUpper(ch)) ? 1 : 0;
+    return ((isLower(ch) != 0) || (isUpper(ch) != 0)) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII alphanumeric character.
@@ -67,7 +67,7 @@ constexpr int isAlpha(int ch) noexcept
 /// @return Non-zero when `ch` is alphanumeric.
 constexpr int isAlnum(int ch) noexcept
 {
-    return (isAlpha(ch) || isDigit(ch)) ? 1 : 0;
+    return ((isAlpha(ch) != 0) || (isDigit(ch) != 0)) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII control character.
@@ -75,7 +75,7 @@ constexpr int isAlnum(int ch) noexcept
 /// @return Non-zero when `ch` is a control character.
 constexpr int isCntrl(int ch) noexcept
 {
-    return ((ch >= 0 && ch < 0x20) || ch == 0x7F) ? 1 : 0;
+    return (((ch >= 0) && (ch < 0x20)) || (ch == 0x7F)) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII printable character including space.
@@ -83,7 +83,7 @@ constexpr int isCntrl(int ch) noexcept
 /// @return Non-zero when `ch` is printable.
 constexpr int isPrint(int ch) noexcept
 {
-    return (ch >= 0x20 && ch <= 0x7E) ? 1 : 0;
+    return ((ch >= 0x20) && (ch <= 0x7E)) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII printable character excluding space.
@@ -91,7 +91,7 @@ constexpr int isPrint(int ch) noexcept
 /// @return Non-zero when `ch` is graphic.
 constexpr int isGraph(int ch) noexcept
 {
-    return (ch >= 0x21 && ch <= 0x7E) ? 1 : 0;
+    return ((ch >= 0x21) && (ch <= 0x7E)) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` is an ASCII punctuation character.
@@ -99,7 +99,7 @@ constexpr int isGraph(int ch) noexcept
 /// @return Non-zero when `ch` is punctuation.
 constexpr int isPunct(int ch) noexcept
 {
-    return (isGraph(ch) && !isAlnum(ch)) ? 1 : 0;
+    return ((isGraph(ch) != 0) && !(isAlnum(ch) != 0)) ? 1 : 0;
 }
 
 /// @brief Test whether `ch` fits in 7-bit ASCII (`0..127`).
@@ -107,7 +107,7 @@ constexpr int isPunct(int ch) noexcept
 /// @return Non-zero when `ch` is 7-bit ASCII.
 constexpr int isAscii(int ch) noexcept
 {
-    return (ch >= 0 && ch <= 0x7F) ? 1 : 0;
+    return ((ch >= 0) && (ch <= 0x7F)) ? 1 : 0;
 }
 
 /// @brief Convert an ASCII uppercase character to lowercase.
@@ -115,7 +115,7 @@ constexpr int isAscii(int ch) noexcept
 /// @return Lowercase character if `isUpper(ch)`, else `ch`.
 constexpr int toLower(int ch) noexcept
 {
-    return isUpper(ch) ? (ch + ('a' - 'A')) : ch;
+    return (isUpper(ch) != 0) ? (ch + ('a' - 'A')) : ch;
 }
 
 /// @brief Convert an ASCII lowercase character to uppercase.
@@ -123,7 +123,7 @@ constexpr int toLower(int ch) noexcept
 /// @return Uppercase character if `isLower(ch)`, else `ch`.
 constexpr int toUpper(int ch) noexcept
 {
-    return isLower(ch) ? (ch - ('a' - 'A')) : ch;
+    return (isLower(ch) != 0) ? (ch - ('a' - 'A')) : ch;
 }
 
 /// @brief Copy `count` non-overlapping bytes from `src` to `dst`.
@@ -133,24 +133,24 @@ constexpr int toUpper(int ch) noexcept
 /// @return Original `dst` pointer.
 inline void* memCpy(void* dst, const void* src, size_t count) noexcept
 {
-    auto* d = static_cast<uint8_t*>(dst);
+    auto* d       = static_cast<uint8_t*>(dst);
     const auto* s = static_cast<const uint8_t*>(src);
 #if defined(__clang__) || defined(__GNUC__)
     /// @brief Alias-safe unaligned 64-bit word type for bulk copy loops.
     using UnalignedU64 = uint64_t __attribute__((__may_alias__, __aligned__(1)));
     if (count >= 32U) {
-        size_t rem = count;
-        auto* dw = reinterpret_cast<UnalignedU64*>(d);
-        const auto* sw = reinterpret_cast<const UnalignedU64*>(s);
+        size_t rem     = count;
+        auto* dw       = static_cast<UnalignedU64*>(static_cast<void*>(d));
+        const auto* sw = static_cast<const UnalignedU64*>(static_cast<const void*>(s));
         while (rem >= 32U) {
             const uint64_t w0 = sw[0];
             const uint64_t w1 = sw[1];
             const uint64_t w2 = sw[2];
             const uint64_t w3 = sw[3];
-            dw[0] = w0;
-            dw[1] = w1;
-            dw[2] = w2;
-            dw[3] = w3;
+            dw[0]             = w0;
+            dw[1]             = w1;
+            dw[2]             = w2;
+            dw[3]             = w3;
             dw += 4;
             sw += 4;
             rem -= 32U;
@@ -159,8 +159,8 @@ inline void* memCpy(void* dst, const void* src, size_t count) noexcept
             *dw++ = *sw++;
             rem -= 8U;
         }
-        d = reinterpret_cast<uint8_t*>(dw);
-        s = reinterpret_cast<const uint8_t*>(sw);
+        d = static_cast<uint8_t*>(static_cast<void*>(dw));
+        s = static_cast<const uint8_t*>(static_cast<const void*>(sw));
         for (size_t i = 0U; i < rem; ++i)
             d[i] = s[i];
         return dst;
@@ -178,9 +178,9 @@ inline void* memCpy(void* dst, const void* src, size_t count) noexcept
 /// @return Original `dst` pointer.
 inline void* memMove(void* dst, const void* src, size_t count) noexcept
 {
-    auto* d = static_cast<uint8_t*>(dst);
+    auto* d       = static_cast<uint8_t*>(dst);
     const auto* s = static_cast<const uint8_t*>(src);
-    if (d == s || count == 0U)
+    if ((d == s) || (count == 0U))
         return dst;
     if (d < s) {
         if (static_cast<size_t>(s - d) >= count)
@@ -201,19 +201,19 @@ inline void* memMove(void* dst, const void* src, size_t count) noexcept
 /// @return Original `dst` pointer.
 inline void* memSet(void* dst, int value, size_t count) noexcept
 {
-    auto* d = static_cast<uint8_t*>(dst);
+    auto* d            = static_cast<uint8_t*>(dst);
     const uint8_t byte = static_cast<uint8_t>(value);
 #if defined(__clang__) || defined(__GNUC__)
     /// @brief Alias-safe 64-bit word type for unrolled fill loops.
     using AliasedU64 = uint64_t __attribute__((__may_alias__));
     if (count >= 16U) {
         size_t rem = count;
-        while ((reinterpret_cast<uintptr_t>(d) & 7U) != 0U) {
+        while ((__builtin_bit_cast(uintptr_t, d) & 7U) != 0U) {
             *d++ = byte;
             --rem;
         }
         const uint64_t word = static_cast<uint64_t>(byte) * 0x0101010101010101ULL;
-        auto* dw = reinterpret_cast<AliasedU64*>(d);
+        auto* dw            = static_cast<AliasedU64*>(static_cast<void*>(d));
         while (rem >= 32U) {
             dw[0] = word;
             dw[1] = word;
@@ -226,7 +226,7 @@ inline void* memSet(void* dst, int value, size_t count) noexcept
             *dw++ = word;
             rem -= 8U;
         }
-        d = reinterpret_cast<uint8_t*>(dw);
+        d = static_cast<uint8_t*>(static_cast<void*>(dw));
         for (size_t i = 0U; i < rem; ++i)
             d[i] = byte;
         return dst;
@@ -249,17 +249,17 @@ inline int memCmp(const void* lhs, const void* rhs, size_t count) noexcept
 #if defined(__clang__) || defined(__GNUC__)
     /// @brief Alias-safe 64-bit word type for unrolled comparison loops.
     using AliasedU64 = uint64_t __attribute__((__may_alias__));
-    if (count >= 16U && (((reinterpret_cast<uintptr_t>(a) ^ reinterpret_cast<uintptr_t>(b)) & 7U) == 0U)) {
+    if ((count >= 16U) && (((__builtin_bit_cast(uintptr_t, a) ^ __builtin_bit_cast(uintptr_t, b)) & 7U) == 0U)) {
         size_t rem = count;
-        while ((reinterpret_cast<uintptr_t>(a) & 7U) != 0U) {
+        while ((__builtin_bit_cast(uintptr_t, a) & 7U) != 0U) {
             if (*a != *b)
                 return static_cast<int>(*a) - static_cast<int>(*b);
             ++a;
             ++b;
             --rem;
         }
-        const auto* aw = reinterpret_cast<const AliasedU64*>(a);
-        const auto* bw = reinterpret_cast<const AliasedU64*>(b);
+        const auto* aw = static_cast<const AliasedU64*>(static_cast<const void*>(a));
+        const auto* bw = static_cast<const AliasedU64*>(static_cast<const void*>(b));
         while (rem >= 8U) {
             if (*aw != *bw)
                 break;
@@ -267,8 +267,8 @@ inline int memCmp(const void* lhs, const void* rhs, size_t count) noexcept
             ++bw;
             rem -= 8U;
         }
-        a = reinterpret_cast<const uint8_t*>(aw);
-        b = reinterpret_cast<const uint8_t*>(bw);
+        a     = static_cast<const uint8_t*>(static_cast<const void*>(aw));
+        b     = static_cast<const uint8_t*>(static_cast<const void*>(bw));
         count = rem;
     }
 #endif
@@ -279,6 +279,22 @@ inline int memCmp(const void* lhs, const void* rhs, size_t count) noexcept
     return 0;
 }
 
+/// @brief Cast away `const` for POSIX C byte search APIs returning `void*`.
+/// @param p Pointer into caller buffer.
+/// @return Non-const byte pointer.
+inline uint8_t* unconstByte(const uint8_t* p) noexcept
+{
+    return const_cast<uint8_t*>(p); // misra-cpp23-exempt: MISRA-M23-003 (std-byteswap-unreachable) - POSIX C API
+}
+
+/// @brief Cast away `const` for POSIX C string search APIs returning `char*`.
+/// @param p Pointer into caller string.
+/// @return Non-const character pointer.
+inline char* unconstChar(const char* p) noexcept
+{
+    return const_cast<char*>(p); // misra-cpp23-exempt: MISRA-M23-003 (std-byteswap-unreachable) - POSIX C API
+}
+
 /// @brief Locate the first occurrence of byte `ch` within `count` bytes of `ptr`.
 /// @param ptr Memory buffer to search.
 /// @param ch Target byte value.
@@ -286,11 +302,11 @@ inline int memCmp(const void* lhs, const void* rhs, size_t count) noexcept
 /// @return Pointer to matching byte, or `nullptr` when absent.
 inline void* memChr(const void* ptr, int ch, size_t count) noexcept
 {
-    const auto* bytes = static_cast<const uint8_t*>(ptr);
+    const auto* bytes    = static_cast<const uint8_t*>(ptr);
     const uint8_t target = static_cast<uint8_t>(ch);
     for (size_t i = 0U; i < count; ++i) {
         if (bytes[i] == target)
-            return const_cast<uint8_t*>(bytes + i);
+            return unconstByte(bytes + i);
     }
     return nullptr;
 }
@@ -302,11 +318,11 @@ inline void* memChr(const void* ptr, int ch, size_t count) noexcept
 /// @return Pointer to matching byte, or `nullptr` when absent.
 inline void* memRchr(const void* ptr, int ch, size_t count) noexcept
 {
-    const auto* bytes = static_cast<const uint8_t*>(ptr);
+    const auto* bytes    = static_cast<const uint8_t*>(ptr);
     const uint8_t target = static_cast<uint8_t>(ch);
     for (size_t i = count; i > 0U; --i) {
         if (bytes[i - 1U] == target)
-            return const_cast<uint8_t*>(bytes + (i - 1U));
+            return unconstByte(bytes + (i - 1U));
     }
     return nullptr;
 }
@@ -329,7 +345,7 @@ inline size_t strLen(const char* str) noexcept
 inline size_t strNlen(const char* str, size_t maxLen) noexcept
 {
     size_t n = 0U;
-    while (n < maxLen && str[n] != '\0')
+    while ((n < maxLen) && (str[n] != '\0'))
         ++n;
     return n;
 }
@@ -340,7 +356,7 @@ inline size_t strNlen(const char* str, size_t maxLen) noexcept
 /// @return Negative, zero, or positive signed difference.
 inline int strCmp(const char* lhs, const char* rhs) noexcept
 {
-    while (*lhs != '\0' && *lhs == *rhs) {
+    while ((*lhs != '\0') && (*lhs == *rhs)) {
         ++lhs;
         ++rhs;
     }
@@ -357,7 +373,7 @@ inline int strNcmp(const char* lhs, const char* rhs, size_t count) noexcept
     for (size_t i = 0U; i < count; ++i) {
         const uint8_t a = static_cast<uint8_t>(lhs[i]);
         const uint8_t b = static_cast<uint8_t>(rhs[i]);
-        if (a != b || a == 0U)
+        if ((a != b) || (a == 0U))
             return static_cast<int>(a) - static_cast<int>(b);
     }
     return 0;
@@ -390,7 +406,7 @@ inline int strNcaseCmp(const char* lhs, const char* rhs, size_t count) noexcept
     for (size_t i = 0U; i < count; ++i) {
         const int a = toLower(static_cast<uint8_t>(lhs[i]));
         const int b = toLower(static_cast<uint8_t>(rhs[i]));
-        if (a != b || lhs[i] == '\0')
+        if ((a != b) || (lhs[i] == '\0'))
             return a - b;
     }
     return 0;
@@ -419,7 +435,7 @@ inline char* strCpy(char* dst, const char* src) noexcept
 inline char* strNcpy(char* dst, const char* src, size_t count) noexcept
 {
     size_t i = 0U;
-    while (i < count && src[i] != '\0') {
+    while ((i < count) && (src[i] != '\0')) {
         dst[i] = src[i];
         ++i;
     }
@@ -450,7 +466,7 @@ inline char* stpCpy(char* dst, const char* src) noexcept
 inline char* stpNcpy(char* dst, const char* src, size_t count) noexcept
 {
     size_t i = 0U;
-    while (i < count && src[i] != '\0') {
+    while ((i < count) && (src[i] != '\0')) {
         dst[i] = src[i];
         ++i;
     }
@@ -480,8 +496,8 @@ inline char* strCat(char* dst, const char* src) noexcept
 inline char* strNcat(char* dst, const char* src, size_t count) noexcept
 {
     char* tail = dst + strLen(dst);
-    size_t i = 0U;
-    while (i < count && src[i] != '\0') {
+    size_t i   = 0U;
+    while ((i < count) && (src[i] != '\0')) {
         tail[i] = src[i];
         ++i;
     }
@@ -498,7 +514,7 @@ inline char* strChr(const char* str, int ch) noexcept
     const char target = static_cast<char>(ch);
     for (;; ++str) {
         if (*str == target)
-            return const_cast<char*>(str);
+            return unconstChar(str);
         if (*str == '\0')
             return nullptr;
     }
@@ -511,12 +527,12 @@ inline char* strChr(const char* str, int ch) noexcept
 inline char* strRchr(const char* str, int ch) noexcept
 {
     const char target = static_cast<char>(ch);
-    const char* last = nullptr;
+    const char* last  = nullptr;
     for (;; ++str) {
         if (*str == target)
             last = str;
         if (*str == '\0')
-            return const_cast<char*>(last);
+            return unconstChar(last);
     }
 }
 
@@ -527,9 +543,9 @@ inline char* strRchr(const char* str, int ch) noexcept
 inline char* strChrNul(const char* str, int ch) noexcept
 {
     const char target = static_cast<char>(ch);
-    while (*str != '\0' && *str != target)
+    while ((*str != '\0') && (*str != target))
         ++str;
-    return const_cast<char*>(str);
+    return unconstChar(str);
 }
 
 /// @brief Locate the first occurrence of substring `needle` in `haystack`.
@@ -539,11 +555,11 @@ inline char* strChrNul(const char* str, int ch) noexcept
 inline char* strStr(const char* haystack, const char* needle) noexcept
 {
     if (*needle == '\0')
-        return const_cast<char*>(haystack);
+        return unconstChar(haystack);
     const size_t nlen = strLen(needle);
     for (const char* p = haystack; *p != '\0'; ++p) {
-        if (*p == *needle && strNcmp(p, needle, nlen) == 0)
-            return const_cast<char*>(p);
+        if ((*p == *needle) && (strNcmp(p, needle, nlen) == 0))
+            return unconstChar(p);
     }
     return nullptr;
 }
@@ -555,11 +571,11 @@ inline char* strStr(const char* haystack, const char* needle) noexcept
 inline char* strCaseStr(const char* haystack, const char* needle) noexcept
 {
     if (*needle == '\0')
-        return const_cast<char*>(haystack);
+        return unconstChar(haystack);
     const size_t nlen = strLen(needle);
     for (const char* p = haystack; *p != '\0'; ++p) {
         if (strNcaseCmp(p, needle, nlen) == 0)
-            return const_cast<char*>(p);
+            return unconstChar(p);
     }
     return nullptr;
 }
@@ -571,7 +587,7 @@ inline char* strCaseStr(const char* haystack, const char* needle) noexcept
 inline size_t strSpn(const char* str, const char* accept) noexcept
 {
     size_t n = 0U;
-    while (str[n] != '\0' && strChr(accept, static_cast<uint8_t>(str[n])) != nullptr)
+    while ((str[n] != '\0') && (strChr(accept, static_cast<uint8_t>(str[n])) != nullptr))
         ++n;
     return n;
 }
@@ -583,7 +599,7 @@ inline size_t strSpn(const char* str, const char* accept) noexcept
 inline size_t strCspn(const char* str, const char* reject) noexcept
 {
     size_t n = 0U;
-    while (str[n] != '\0' && strChr(reject, static_cast<uint8_t>(str[n])) == nullptr)
+    while ((str[n] != '\0') && (strChr(reject, static_cast<uint8_t>(str[n])) == nullptr))
         ++n;
     return n;
 }
@@ -595,7 +611,7 @@ inline size_t strCspn(const char* str, const char* reject) noexcept
 inline char* strPbrk(const char* str, const char* accept) noexcept
 {
     const char* p = str + strCspn(str, accept);
-    return *p != '\0' ? const_cast<char*>(p) : nullptr;
+    return *p != '\0' ? unconstChar(p) : nullptr;
 }
 
 /// @brief Split `str` into reentrant tokens delimited by `delim`.
@@ -603,6 +619,7 @@ inline char* strPbrk(const char* str, const char* accept) noexcept
 /// @param delim Null-terminated delimiter character set.
 /// @param savePtr Caller-owned cursor state between calls.
 /// @return Next null-terminated token, or `nullptr` when exhausted.
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates str through pointer, reference, or compound operator
 inline char* strTokR(char* str, const char* delim, char** savePtr) noexcept
 {
     char* cur = str != nullptr ? str : *savePtr;
@@ -615,7 +632,7 @@ inline char* strTokR(char* str, const char* delim, char** savePtr) noexcept
     }
     char* end = cur + strCspn(cur, delim);
     if (*end != '\0') {
-        *end = '\0';
+        *end     = '\0';
         *savePtr = end + 1;
     } else {
         *savePtr = nullptr;
@@ -634,7 +651,7 @@ inline char* strSep(char** stringp, const char* delim) noexcept
         return nullptr;
     char* end = strPbrk(start, delim);
     if (end != nullptr) {
-        *end = '\0';
+        *end     = '\0';
         *stringp = end + 1;
     } else {
         *stringp = nullptr;
@@ -642,107 +659,151 @@ inline char* strSep(char** stringp, const char* delim) noexcept
     return start;
 }
 
+/// @brief Internal lookup tables for version, error, and signal formatting.
+namespace detail {
+
+/// @brief Code-to-message entry for `strError` and `strSignal`.
+struct CodeMessage {
+    /// @brief Numeric POSIX error or signal code.
+    int code { 0 };
+    /// @brief Static diagnostic message.
+    const char* text { nullptr };
+};
+
+/// @brief Normal state for `strVersCmp`.
+inline constexpr int kVersSN = 0x0;
+/// @brief Integer digit run state for `strVersCmp`.
+inline constexpr int kVersSI = 0x3;
+/// @brief Fractional digit run state for `strVersCmp`.
+inline constexpr int kVersSF = 0x6;
+/// @brief Leading-zero fractional state for `strVersCmp`.
+inline constexpr int kVersSZ = 0x9;
+/// @brief Direct character comparison action for `strVersCmp`.
+inline constexpr int kVersCmp = 2;
+/// @brief Digit-length comparison action for `strVersCmp`.
+inline constexpr int kVersLen = 3;
+
+/// @brief State transition table for `strVersCmp`.
+inline constexpr uint8_t kVersNextState[]
+    = { kVersSN, kVersSI, kVersSZ, kVersSN, kVersSI, kVersSI, kVersSN, kVersSF, kVersSF, kVersSN, kVersSF, kVersSZ };
+
+/// @brief Result-action table for `strVersCmp`.
+inline constexpr int8_t kVersResultType[]
+    = { kVersCmp, kVersCmp, kVersCmp, kVersCmp, kVersLen, kVersCmp, kVersCmp, kVersCmp, kVersCmp, kVersCmp, -1, -1, 1,
+          kVersLen, kVersLen, 1, kVersLen, kVersLen, kVersCmp, kVersCmp, kVersCmp, kVersCmp, kVersCmp, kVersCmp,
+          kVersCmp, kVersCmp, kVersCmp, kVersCmp, 1, 1, -1, kVersCmp, kVersCmp, -1, kVersCmp, kVersCmp };
+
+/// @brief Find a message by numeric code in a static lookup table.
+/// @param table Lookup table base pointer.
+/// @param count Number of entries in `table`.
+/// @param code Target numeric code.
+/// @param fallback Default string when `code` is absent.
+/// @return Matching message or `fallback`.
+constexpr const char* lookupCodeMessage(const CodeMessage* table, size_t count, int code, const char* fallback) noexcept
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (table[i].code == code)
+            return table[i].text;
+    }
+    return fallback;
+}
+
+/// @brief Static table mapping POSIX `errno` values to diagnostic strings.
+inline constexpr CodeMessage kErrnoTable[] = {
+    { 0, "Success" },
+    { 1, "Operation not permitted" },
+    { 2, "No such file or directory" },
+    { 3, "No such process" },
+    { 4, "Interrupted system call" },
+    { 5, "Input/output error" },
+    { 6, "No such device or address" },
+    { 7, "Argument list too long" },
+    { 8, "Exec format error" },
+    { 9, "Bad file descriptor" },
+    { 10, "No child processes" },
+    { 11, "Resource temporarily unavailable" },
+    { 12, "Cannot allocate memory" },
+    { 13, "Permission denied" },
+    { 14, "Bad address" },
+    { 16, "Device or resource busy" },
+    { 17, "File exists" },
+    { 18, "Invalid cross-device link" },
+    { 19, "No such device" },
+    { 20, "Not a directory" },
+    { 21, "Is a directory" },
+    { 22, "Invalid argument" },
+    { 23, "Too many open files in system" },
+    { 24, "Too many open files" },
+    { 25, "Inappropriate ioctl for device" },
+    { 27, "File too large" },
+    { 28, "No space left on device" },
+    { 29, "Illegal seek" },
+    { 30, "Read-only file system" },
+    { 31, "Too many links" },
+    { 32, "Broken pipe" },
+    { 33, "Numerical argument out of domain" },
+    { 34, "Numerical result out of range" },
+    { 36, "File name too long" },
+    { 38, "Function not implemented" },
+    { 39, "Directory not empty" },
+    { 40, "Too many levels of symbolic links" },
+    { 42, "No message of desired type" },
+    { 43, "Identifier removed" },
+    { 75, "Value too large for defined data type" },
+    { 84, "Invalid or incomplete multibyte or wide character" },
+    { 88, "Socket operation on non-socket" },
+    { 95, "Operation not supported" },
+    { 97, "Address family not supported by protocol" },
+    { 98, "Address already in use" },
+    { 99, "Cannot assign requested address" },
+    { 101, "Network is unreachable" },
+    { 104, "Connection reset by peer" },
+    { 106, "Transport endpoint is already connected" },
+    { 107, "Transport endpoint is not connected" },
+    { 110, "Connection timed out" },
+    { 111, "Connection refused" },
+    { 115, "Operation now in progress" },
+};
+
+} // namespace detail
+
 /// @brief Compare version strings treating embedded digit runs numerically.
 /// @param lhs Left version string.
 /// @param rhs Right version string.
 /// @return Negative, zero, or positive version ordering.
 inline int strVersCmp(const char* lhs, const char* rhs) noexcept
 {
-    // State machine matching the reference C library: S_N normal, S_I integer
-    // part, S_F fractional part, S_Z fractional part with leading zeros only.
-    constexpr int kSN = 0x0;
-    constexpr int kSI = 0x3;
-    constexpr int kSF = 0x6;
-    constexpr int kSZ = 0x9;
-    constexpr int kCmp = 2;
-    constexpr int kLen = 3;
-    // next_state[state + symbol] with symbol 0 = other, 1 = '0', 2 = digit 1-9.
-    constexpr uint8_t kNextState[] = {
-        /* S_N */ kSN,
-        kSI,
-        kSZ,
-        /* S_I */ kSN,
-        kSI,
-        kSI,
-        /* S_F */ kSN,
-        kSF,
-        kSF,
-        /* S_Z */ kSN,
-        kSF,
-        kSZ,
-    };
-    // result_type[state * 3 + symbol2] for the differing characters.
-    constexpr int8_t kResultType[] = {
-        /* S_N */ kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        kLen,
-        kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        /* S_I */ kCmp,
-        -1,
-        -1,
-        1,
-        kLen,
-        kLen,
-        1,
-        kLen,
-        kLen,
-        /* S_F */ kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        kCmp,
-        /* S_Z */ kCmp,
-        1,
-        1,
-        -1,
-        kCmp,
-        kCmp,
-        -1,
-        kCmp,
-        kCmp,
-    };
-
-    const auto* p1 = reinterpret_cast<const uint8_t*>(lhs);
-    const auto* p2 = reinterpret_cast<const uint8_t*>(rhs);
+    const auto* p1 = static_cast<const uint8_t*>(static_cast<const void*>(lhs));
+    const auto* p2 = static_cast<const uint8_t*>(static_cast<const void*>(rhs));
     if (p1 == p2)
         return 0;
 
     uint8_t c1 = *p1++;
     uint8_t c2 = *p2++;
-    int state = kSN + ((c1 == '0') + (isDigit(c1) ? 1 : 0));
+    int state  = detail::kVersSN + ((c1 == '0') + ((isDigit(c1) != 0) ? 1 : 0));
 
-    int diff;
-    while ((diff = static_cast<int>(c1) - static_cast<int>(c2)) == 0) {
+    int diff = static_cast<int>(c1) - static_cast<int>(c2);
+    while (diff == 0) {
         if (c1 == '\0')
             return diff;
-        state = kNextState[state];
-        c1 = *p1++;
-        c2 = *p2++;
-        state += (c1 == '0') + (isDigit(c1) ? 1 : 0);
+        state = detail::kVersNextState[state];
+        c1    = *p1++;
+        c2    = *p2++;
+        state += (c1 == '0') + ((isDigit(c1) != 0) ? 1 : 0);
+        diff = static_cast<int>(c1) - static_cast<int>(c2);
     }
 
-    state = kResultType[state * 3 + ((c2 == '0') + (isDigit(c2) ? 1 : 0))];
-    switch (state) {
-    case kCmp:
+    state = detail::kVersResultType[state * 3 + ((c2 == '0') + ((isDigit(c2) != 0) ? 1 : 0))];
+    if (state == detail::kVersCmp)
         return diff;
-    case kLen:
-        while (isDigit(*p1++)) {
-            if (!isDigit(*p2++))
+    if (state == detail::kVersLen) {
+        while ((isDigit(*p1++) != 0)) {
+            if (!(isDigit(*p2++) != 0))
                 return 1;
         }
-        return isDigit(*p2) ? -1 : diff;
-    default:
-        return state;
+        return (isDigit(*p2) != 0) ? -1 : diff;
     }
+    return state;
 }
 
 /// @brief Map a positive `errno` value to a human-readable POSIX diagnostic string.
@@ -750,116 +811,8 @@ inline int strVersCmp(const char* lhs, const char* rhs) noexcept
 /// @return Null-terminated static error message.
 inline const char* strError(int errnum) noexcept
 {
-    switch (errnum) {
-    case 0:
-        return "Success";
-    case 1:
-        return "Operation not permitted";
-    case 2:
-        return "No such file or directory";
-    case 3:
-        return "No such process";
-    case 4:
-        return "Interrupted system call";
-    case 5:
-        return "Input/output error";
-    case 6:
-        return "No such device or address";
-    case 7:
-        return "Argument list too long";
-    case 8:
-        return "Exec format error";
-    case 9:
-        return "Bad file descriptor";
-    case 10:
-        return "No child processes";
-    case 11:
-        return "Resource temporarily unavailable";
-    case 12:
-        return "Cannot allocate memory";
-    case 13:
-        return "Permission denied";
-    case 14:
-        return "Bad address";
-    case 16:
-        return "Device or resource busy";
-    case 17:
-        return "File exists";
-    case 18:
-        return "Invalid cross-device link";
-    case 19:
-        return "No such device";
-    case 20:
-        return "Not a directory";
-    case 21:
-        return "Is a directory";
-    case 22:
-        return "Invalid argument";
-    case 23:
-        return "Too many open files in system";
-    case 24:
-        return "Too many open files";
-    case 25:
-        return "Inappropriate ioctl for device";
-    case 27:
-        return "File too large";
-    case 28:
-        return "No space left on device";
-    case 29:
-        return "Illegal seek";
-    case 30:
-        return "Read-only file system";
-    case 31:
-        return "Too many links";
-    case 32:
-        return "Broken pipe";
-    case 33:
-        return "Numerical argument out of domain";
-    case 34:
-        return "Numerical result out of range";
-    case 36:
-        return "File name too long";
-    case 38:
-        return "Function not implemented";
-    case 39:
-        return "Directory not empty";
-    case 40:
-        return "Too many levels of symbolic links";
-    case 42:
-        return "No message of desired type";
-    case 43:
-        return "Identifier removed";
-    case 75:
-        return "Value too large for defined data type";
-    case 84:
-        return "Invalid or incomplete multibyte or wide character";
-    case 88:
-        return "Socket operation on non-socket";
-    case 95:
-        return "Operation not supported";
-    case 97:
-        return "Address family not supported by protocol";
-    case 98:
-        return "Address already in use";
-    case 99:
-        return "Cannot assign requested address";
-    case 101:
-        return "Network is unreachable";
-    case 104:
-        return "Connection reset by peer";
-    case 106:
-        return "Transport endpoint is already connected";
-    case 107:
-        return "Transport endpoint is not connected";
-    case 110:
-        return "Connection timed out";
-    case 111:
-        return "Connection refused";
-    case 115:
-        return "Operation now in progress";
-    default:
-        return "Unknown error";
-    }
+    return detail::lookupCodeMessage(
+        detail::kErrnoTable, sizeof(detail::kErrnoTable) / sizeof(detail::kErrnoTable[0]), errnum, "Unknown error");
 }
 
 /// @brief Map a POSIX signal number to a human-readable signal description.
@@ -867,78 +820,49 @@ inline const char* strError(int errnum) noexcept
 /// @return Null-terminated static signal name.
 inline const char* strSignal(int sig) noexcept
 {
-    switch (sig) {
-    case 1:
-        return "Hangup";
-    case 2:
-        return "Interrupt";
-    case 3:
-        return "Quit";
-    case 4:
-        return "Illegal instruction";
-    case 5:
-        return "Trace/breakpoint trap";
-    case 6:
-        return "Aborted";
-    case 7:
-        return "Bus error";
-    case 8:
-        return "Floating point exception";
-    case 9:
-        return "Killed";
-    case 10:
-        return "User defined signal 1";
-    case 11:
-        return "Segmentation fault";
-    case 12:
-        return "User defined signal 2";
-    case 13:
-        return "Broken pipe";
-    case 14:
-        return "Alarm clock";
-    case 15:
-        return "Terminated";
-    case 17:
-        return "Child exited";
-    case 18:
-        return "Continued";
-    case 19:
-        return "Stopped (signal)";
-    case 20:
-        return "Stopped";
-    case 21:
-        return "Stopped (tty input)";
-    case 22:
-        return "Stopped (tty output)";
-    case 23:
-        return "Urgent I/O condition";
-    case 24:
-        return "CPU time limit exceeded";
-    case 25:
-        return "File size limit exceeded";
-    case 26:
-        return "Virtual timer expired";
-    case 27:
-        return "Profiling timer expired";
-    case 28:
-        return "Window changed";
-    case 29:
-        return "I/O possible";
-    case 30:
-        return "Power failure";
-    case 31:
-        return "Bad system call";
-    default:
-        return "Unknown signal";
-    }
+    static constexpr detail::CodeMessage kSignalTable[] = {
+        { 1, "Hangup" },
+        { 2, "Interrupt" },
+        { 3, "Quit" },
+        { 4, "Illegal instruction" },
+        { 5, "Trace/breakpoint trap" },
+        { 6, "Aborted" },
+        { 7, "Bus error" },
+        { 8, "Floating point exception" },
+        { 9, "Killed" },
+        { 10, "User defined signal 1" },
+        { 11, "Segmentation fault" },
+        { 12, "User defined signal 2" },
+        { 13, "Broken pipe" },
+        { 14, "Alarm clock" },
+        { 15, "Terminated" },
+        { 17, "Child exited" },
+        { 18, "Continued" },
+        { 19, "Stopped (signal)" },
+        { 20, "Stopped" },
+        { 21, "Stopped (tty input)" },
+        { 22, "Stopped (tty output)" },
+        { 23, "Urgent I/O condition" },
+        { 24, "CPU time limit exceeded" },
+        { 25, "File size limit exceeded" },
+        { 26, "Virtual timer expired" },
+        { 27, "Profiling timer expired" },
+        { 28, "Window changed" },
+        { 29, "I/O possible" },
+        { 30, "Power failure" },
+        { 31, "Bad system call" },
+    };
+    return detail::lookupCodeMessage(
+        kSignalTable, sizeof(kSignalTable) / sizeof(kSignalTable[0]), sig, "Unknown signal");
 }
 
 /// @brief Zero `count` bytes at `dst` with volatile stores so compilers keep them.
 /// @param dst Destination memory buffer.
 /// @param count Number of bytes to overwrite with zero.
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates dst through volatile pointer
 inline void explicitBzero(void* dst, size_t count) noexcept
 {
-    if (dst == nullptr || count == 0U)
+    if ((dst == nullptr) || (count == 0U))
         return;
     auto* bytes = static_cast<volatile uint8_t*>(dst);
     for (size_t i = 0U; i < count; ++i)

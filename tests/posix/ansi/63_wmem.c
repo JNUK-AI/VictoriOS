@@ -4,7 +4,7 @@ int main(void)
 {
     wchar_t a[8];
     wmemset(a, L'X', 4U);
-    a[4] = L'\0';
+    a[4]         = L'\0';
     wchar_t b[8] = { 0 };
     wmemcpy(b, a, 5U);
     CHECK(wmemcmp(a, b, 5U) == 0);

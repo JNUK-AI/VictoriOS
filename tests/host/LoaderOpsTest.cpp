@@ -93,16 +93,16 @@ size_t findPosition(const uint32_t* order, size_t count, uint32_t index)
 TEST(LoaderOpsTest, InitOrderChainPlacesDependenciesFirst)
 {
     LinkMapTable table;
-    const uint32_t libc = addObject(table, "libc.so");
-    const uint32_t libm = addObject(table, "libm.so");
-    const uint32_t foo = addObject(table, "libfoo.so");
+    const uint32_t libc          = addObject(table, "libc.so");
+    const uint32_t libm          = addObject(table, "libm.so");
+    const uint32_t foo           = addObject(table, "libfoo.so");
     const StringView needLibc[1] = { StringView("libc.so") };
     const StringView needLibm[1] = { StringView("libm.so") };
     ASSERT_EQ(table.linkDependencies(libm, needLibc), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(foo, needLibm), victorios::elf::LinkMapError::Ok);
 
     uint32_t order[kLinkMapCapacity] = { };
-    size_t count = 0U;
+    size_t count                     = 0U;
     ASSERT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::Ok);
     ASSERT_EQ(count, 3U);
     EXPECT_EQ(order[0], libc);
@@ -113,18 +113,18 @@ TEST(LoaderOpsTest, InitOrderChainPlacesDependenciesFirst)
 TEST(LoaderOpsTest, InitOrderDiamondRespectsAllDependencies)
 {
     LinkMapTable table;
-    const uint32_t a = addObject(table, "a.so");
-    const uint32_t b = addObject(table, "b.so");
-    const uint32_t c = addObject(table, "c.so");
-    const uint32_t d = addObject(table, "d.so");
-    const StringView needA[1] = { StringView("a.so") };
+    const uint32_t a           = addObject(table, "a.so");
+    const uint32_t b           = addObject(table, "b.so");
+    const uint32_t c           = addObject(table, "c.so");
+    const uint32_t d           = addObject(table, "d.so");
+    const StringView needA[1]  = { StringView("a.so") };
     const StringView needBC[2] = { StringView("b.so"), StringView("c.so") };
     ASSERT_EQ(table.linkDependencies(b, needA), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(c, needA), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(d, needBC), victorios::elf::LinkMapError::Ok);
 
     uint32_t order[kLinkMapCapacity] = { };
-    size_t count = 0U;
+    size_t count                     = 0U;
     ASSERT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::Ok);
     ASSERT_EQ(count, 4U);
     EXPECT_LT(findPosition(order, count, a), findPosition(order, count, b));
@@ -136,15 +136,15 @@ TEST(LoaderOpsTest, InitOrderDiamondRespectsAllDependencies)
 TEST(LoaderOpsTest, InitOrderDetectsCycle)
 {
     LinkMapTable table;
-    const uint32_t a = addObject(table, "a.so");
-    const uint32_t b = addObject(table, "b.so");
+    const uint32_t a          = addObject(table, "a.so");
+    const uint32_t b          = addObject(table, "b.so");
     const StringView needB[1] = { StringView("b.so") };
     const StringView needA[1] = { StringView("a.so") };
     ASSERT_EQ(table.linkDependencies(a, needB), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(b, needA), victorios::elf::LinkMapError::Ok);
 
     uint32_t order[kLinkMapCapacity] = { };
-    size_t count = 0U;
+    size_t count                     = 0U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::DependencyCycle);
 }
 
@@ -152,10 +152,10 @@ TEST(LoaderOpsTest, InitOrderRejectsInvalidDependency)
 {
     LinkMapTable table;
     addObject(table, "a.so");
-    table.entries[0].neededCount = 1U;
+    table.entries[0].neededCount      = 1U;
     table.entries[0].neededIndices[0] = 99U;
-    uint32_t order[kLinkMapCapacity] = { };
-    size_t count = 0U;
+    uint32_t order[kLinkMapCapacity]  = { };
+    size_t count                      = 0U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::InvalidDependency);
 }
 
@@ -163,7 +163,7 @@ TEST(LoaderOpsTest, InitOrderHandlesEmptyAndSingleTables)
 {
     LinkMapTable table;
     uint32_t order[kLinkMapCapacity] = { };
-    size_t count = 99U;
+    size_t count                     = 99U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::Ok);
     EXPECT_EQ(count, 0U);
 
@@ -179,7 +179,7 @@ TEST(LoaderOpsTest, InitOrderRejectsSmallOutput)
     addObject(table, "a.so");
     addObject(table, "b.so");
     uint32_t order[1] = { };
-    size_t count = 0U;
+    size_t count      = 0U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, 1U, count), LoaderError::OutputTooSmall);
 }
 
@@ -204,12 +204,12 @@ TEST(LoaderOpsTest, ReverseOrderMath)
 
 TEST(LoaderOpsTest, ResolveGnuSymbolAddsLoadBias)
 {
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
+    const uint64_t values[4]          = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash   = makeGnuHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab(values);
-    const ObjectSymbolView views[1] = { { hash, strTab, symTab, 0x500000ULL, true } };
-    uint64_t address = 0ULL;
+    const ObjectSymbolView views[1]   = { { hash, strTab, symTab, 0x500000ULL, true } };
+    uint64_t address                  = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbol(views, 1U, StringView("foo"), address), LoaderError::Ok);
     EXPECT_EQ(address, 0x501000ULL);
     EXPECT_EQ(LoaderOps::resolveSymbol(views, 1U, StringView("baz"), address), LoaderError::Ok);
@@ -218,25 +218,25 @@ TEST(LoaderOpsTest, ResolveGnuSymbolAddsLoadBias)
 
 TEST(LoaderOpsTest, ResolveSysVSymbolAddsLoadBias)
 {
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeSysVHashSection();
+    const uint64_t values[4]          = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash   = makeSysVHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab(values);
-    const ObjectSymbolView views[1] = { { hash, strTab, symTab, 0x600000ULL, false } };
-    uint64_t address = 0ULL;
+    const ObjectSymbolView views[1]   = { { hash, strTab, symTab, 0x600000ULL, false } };
+    uint64_t address                  = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbol(views, 1U, StringView("bar"), address), LoaderError::Ok);
     EXPECT_EQ(address, 0x602000ULL);
 }
 
 TEST(LoaderOpsTest, ResolvePrefersFirstMatchingObject)
 {
-    const uint64_t valuesFirst[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const uint64_t valuesSecond[4] = { 0ULL, 0x9000ULL, 0xA000ULL, 0xB000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
-    const std::vector<uint8_t> strTab = makeStringTab();
-    const std::vector<uint8_t> symTabFirst = makeSymbolTab(valuesFirst);
+    const uint64_t valuesFirst[4]           = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const uint64_t valuesSecond[4]          = { 0ULL, 0x9000ULL, 0xA000ULL, 0xB000ULL };
+    const std::vector<uint8_t> hash         = makeGnuHashSection();
+    const std::vector<uint8_t> strTab       = makeStringTab();
+    const std::vector<uint8_t> symTabFirst  = makeSymbolTab(valuesFirst);
     const std::vector<uint8_t> symTabSecond = makeSymbolTab(valuesSecond);
-    const ObjectSymbolView views[2] = {
+    const ObjectSymbolView views[2]         = {
         { hash, strTab, symTabFirst, 0x500000ULL, true },
         { hash, strTab, symTabSecond, 0x700000ULL, true },
     };
@@ -247,13 +247,13 @@ TEST(LoaderOpsTest, ResolvePrefersFirstMatchingObject)
 
 TEST(LoaderOpsTest, ResolveSkipsInvalidViews)
 {
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    std::vector<uint8_t> badHash = makeGnuHashSection();
-    badHash[0] = 0U;
+    const uint64_t values[4]            = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    std::vector<uint8_t> badHash        = makeGnuHashSection();
+    badHash[0]                          = 0U;
     const std::vector<uint8_t> goodHash = makeGnuHashSection();
-    const std::vector<uint8_t> strTab = makeStringTab();
-    const std::vector<uint8_t> symTab = makeSymbolTab(values);
-    const ObjectSymbolView views[3] = {
+    const std::vector<uint8_t> strTab   = makeStringTab();
+    const std::vector<uint8_t> symTab   = makeSymbolTab(values);
+    const ObjectSymbolView views[3]     = {
         { badHash, strTab, symTab, 0x100000ULL, true },
         { goodHash, strTab, symTab, 0x500000ULL, true },
         { { }, { }, { }, 0x900000ULL, true },
@@ -265,14 +265,14 @@ TEST(LoaderOpsTest, ResolveSkipsInvalidViews)
 
 TEST(LoaderOpsTest, ResolveSkipsUndefinedSymbols)
 {
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
-    const std::vector<uint8_t> strTab = makeStringTab();
-    std::vector<uint8_t> symTabUndef = makeSymbolTab(values);
-    symTabUndef[30] = 0U;
-    symTabUndef[31] = 0U;
+    const uint64_t values[4]             = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash      = makeGnuHashSection();
+    const std::vector<uint8_t> strTab    = makeStringTab();
+    std::vector<uint8_t> symTabUndef     = makeSymbolTab(values);
+    symTabUndef[30]                      = 0U;
+    symTabUndef[31]                      = 0U;
     const std::vector<uint8_t> symTabDef = makeSymbolTab(values);
-    const ObjectSymbolView views[2] = {
+    const ObjectSymbolView views[2]      = {
         { hash, strTab, symTabUndef, 0x100000ULL, true },
         { hash, strTab, symTabDef, 0x500000ULL, true },
     };
@@ -283,12 +283,12 @@ TEST(LoaderOpsTest, ResolveSkipsUndefinedSymbols)
 
 TEST(LoaderOpsTest, ResolveReportsNotFound)
 {
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
+    const uint64_t values[4]          = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash   = makeGnuHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab(values);
-    const ObjectSymbolView views[1] = { { hash, strTab, symTab, 0x500000ULL, true } };
-    uint64_t address = 0ULL;
+    const ObjectSymbolView views[1]   = { { hash, strTab, symTab, 0x500000ULL, true } };
+    uint64_t address                  = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbol(views, 1U, StringView("missing"), address), LoaderError::SymbolNotFound);
     EXPECT_EQ(LoaderOps::resolveSymbol(views, 0U, StringView("foo"), address), LoaderError::SymbolNotFound);
 }
@@ -296,19 +296,19 @@ TEST(LoaderOpsTest, ResolveReportsNotFound)
 TEST(LoaderOpsTest, ScopedResolvePrefersRootObject)
 {
     LinkMapTable table;
-    const uint32_t root = addObject(table, "app.so");
-    const uint32_t libc = addObject(table, "libc.so");
+    const uint32_t root          = addObject(table, "app.so");
+    const uint32_t libc          = addObject(table, "libc.so");
     const StringView needLibc[1] = { StringView("libc.so") };
     ASSERT_EQ(table.linkDependencies(root, needLibc), victorios::elf::LinkMapError::Ok);
 
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
-    const std::vector<uint8_t> strTab = makeStringTab();
-    const std::vector<uint8_t> symTab = makeSymbolTab(values);
+    const uint64_t values[4]                 = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash          = makeGnuHashSection();
+    const std::vector<uint8_t> strTab        = makeStringTab();
+    const std::vector<uint8_t> symTab        = makeSymbolTab(values);
     ObjectSymbolView views[kLinkMapCapacity] = { };
-    views[root] = { hash, strTab, symTab, 0x500000ULL, true };
-    views[libc] = { hash, strTab, symTab, 0x700000ULL, true };
-    uint64_t address = 0ULL;
+    views[root]                              = { hash, strTab, symTab, 0x500000ULL, true };
+    views[libc]                              = { hash, strTab, symTab, 0x700000ULL, true };
+    uint64_t address                         = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, root, StringView("foo"), address), LoaderError::Ok);
     EXPECT_EQ(address, 0x501000ULL);
 }
@@ -316,26 +316,26 @@ TEST(LoaderOpsTest, ScopedResolvePrefersRootObject)
 TEST(LoaderOpsTest, ScopedResolveWalksDependenciesTransitively)
 {
     LinkMapTable table;
-    const uint32_t root = addObject(table, "app.so");
-    const uint32_t libc = addObject(table, "libc.so");
-    const uint32_t libm = addObject(table, "libm.so");
+    const uint32_t root          = addObject(table, "app.so");
+    const uint32_t libc          = addObject(table, "libc.so");
+    const uint32_t libm          = addObject(table, "libm.so");
     const StringView needLibc[1] = { StringView("libc.so") };
     const StringView needLibm[1] = { StringView("libm.so") };
     ASSERT_EQ(table.linkDependencies(root, needLibc), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(libc, needLibm), victorios::elf::LinkMapError::Ok);
 
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
-    const std::vector<uint8_t> strTab = makeStringTab();
-    std::vector<uint8_t> symTabUndef = makeSymbolTab(values);
-    symTabUndef[30] = 0U;
-    symTabUndef[31] = 0U;
-    const std::vector<uint8_t> symTabDef = makeSymbolTab(values);
+    const uint64_t values[4]                 = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash          = makeGnuHashSection();
+    const std::vector<uint8_t> strTab        = makeStringTab();
+    std::vector<uint8_t> symTabUndef         = makeSymbolTab(values);
+    symTabUndef[30]                          = 0U;
+    symTabUndef[31]                          = 0U;
+    const std::vector<uint8_t> symTabDef     = makeSymbolTab(values);
     ObjectSymbolView views[kLinkMapCapacity] = { };
-    views[root] = { hash, strTab, symTabUndef, 0x500000ULL, true };
-    views[libc] = { hash, strTab, symTabUndef, 0x700000ULL, true };
-    views[libm] = { hash, strTab, symTabDef, 0x900000ULL, true };
-    uint64_t address = 0ULL;
+    views[root]                              = { hash, strTab, symTabUndef, 0x500000ULL, true };
+    views[libc]                              = { hash, strTab, symTabUndef, 0x700000ULL, true };
+    views[libm]                              = { hash, strTab, symTabDef, 0x900000ULL, true };
+    uint64_t address                         = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, root, StringView("foo"), address), LoaderError::Ok);
     EXPECT_EQ(address, 0x901000ULL);
 }
@@ -343,35 +343,35 @@ TEST(LoaderOpsTest, ScopedResolveWalksDependenciesTransitively)
 TEST(LoaderOpsTest, ScopedResolveReportsNotFoundAndInvalidRoot)
 {
     LinkMapTable table;
-    const uint32_t root = addObject(table, "app.so");
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
-    const std::vector<uint8_t> strTab = makeStringTab();
-    const std::vector<uint8_t> symTab = makeSymbolTab(values);
+    const uint32_t root                      = addObject(table, "app.so");
+    const uint64_t values[4]                 = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash          = makeGnuHashSection();
+    const std::vector<uint8_t> strTab        = makeStringTab();
+    const std::vector<uint8_t> symTab        = makeSymbolTab(values);
     ObjectSymbolView views[kLinkMapCapacity] = { };
-    views[root] = { hash, strTab, symTab, 0x500000ULL, true };
-    uint64_t address = 0ULL;
+    views[root]                              = { hash, strTab, symTab, 0x500000ULL, true };
+    uint64_t address                         = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, root, StringView("missing"), address),
         LoaderError::SymbolNotFound);
-    EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, 99U, StringView("foo"), address),
-        LoaderError::InvalidDependency);
-    EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, 5U, StringView("foo"), address),
-        LoaderError::InvalidDependency);
+    EXPECT_EQ(
+        LoaderOps::resolveSymbolScoped(views, table, 99U, StringView("foo"), address), LoaderError::InvalidDependency);
+    EXPECT_EQ(
+        LoaderOps::resolveSymbolScoped(views, table, 5U, StringView("foo"), address), LoaderError::InvalidDependency);
 }
 
 TEST(LoaderOpsTest, ScopedResolveRejectsInvalidDependency)
 {
     LinkMapTable table;
-    const uint32_t root = addObject(table, "app.so");
-    table.entries[root].neededCount = 1U;
-    table.entries[root].neededIndices[0] = 99U;
-    const uint64_t values[4] = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
-    const std::vector<uint8_t> hash = makeGnuHashSection();
-    const std::vector<uint8_t> strTab = makeStringTab();
-    const std::vector<uint8_t> symTab = makeSymbolTab(values);
+    const uint32_t root                      = addObject(table, "app.so");
+    table.entries[root].neededCount          = 1U;
+    table.entries[root].neededIndices[0]     = 99U;
+    const uint64_t values[4]                 = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> hash          = makeGnuHashSection();
+    const std::vector<uint8_t> strTab        = makeStringTab();
+    const std::vector<uint8_t> symTab        = makeSymbolTab(values);
     ObjectSymbolView views[kLinkMapCapacity] = { };
-    views[root] = { hash, strTab, symTab, 0x500000ULL, true };
-    uint64_t address = 0ULL;
+    views[root]                              = { hash, strTab, symTab, 0x500000ULL, true };
+    uint64_t address                         = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, root, StringView("missing"), address),
         LoaderError::InvalidDependency);
 }

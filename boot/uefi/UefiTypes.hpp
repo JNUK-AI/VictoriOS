@@ -3,8 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Minimal freestanding Unified Extensible Firmware Interface (UEFI) 2.10 x86_64 Application Binary Interface (ABI) types.
-namespace victorios::uefi {
+/// @brief Minimal freestanding Unified Extensible Firmware Interface (UEFI) 2.10 x86_64 Application Binary Interface
+/// (ABI) types.
+namespace uefi {
 
 /// @brief Calling convention macro that matches the Microsoft x64 UEFI ABI.
 #if defined(_WIN32) || defined(__x86_64__)
@@ -53,33 +54,29 @@ struct EfiGuid {
 };
 
 /// @brief GUID that identifies EFI_LOADED_IMAGE_PROTOCOL.
-inline constexpr EfiGuid kLoadedImageProtocolGuid {
-    0x5B1B31A1U, 0x9562U, 0x11D2U, { 0x8EU, 0x3FU, 0x00U, 0xA0U, 0xC9U, 0x69U, 0x72U, 0x3BU }
-};
+inline constexpr EfiGuid kLoadedImageProtocolGuid { 0x5B1B31A1U, 0x9562U, 0x11D2U,
+    { 0x8EU, 0x3FU, 0x00U, 0xA0U, 0xC9U, 0x69U, 0x72U, 0x3BU } };
 
 /// @brief GUID that identifies EFI_SIMPLE_FILE_SYSTEM_PROTOCOL.
-inline constexpr EfiGuid kSimpleFileSystemProtocolGuid {
-    0x964E5B22U, 0x6459U, 0x11D2U, { 0x8EU, 0x39U, 0x00U, 0xA0U, 0xC9U, 0x69U, 0x72U, 0x3BU }
-};
+inline constexpr EfiGuid kSimpleFileSystemProtocolGuid { 0x964E5B22U, 0x6459U, 0x11D2U,
+    { 0x8EU, 0x39U, 0x00U, 0xA0U, 0xC9U, 0x69U, 0x72U, 0x3BU } };
 
-/// @brief GUID that identifies the Advanced Configuration and Power Interface (ACPI) 2.0 Root System Description Pointer (RSDP) table.
-inline constexpr EfiGuid kAcpi20TableGuid {
-    0x8868E871U, 0xE4F1U, 0x11D3U, { 0xBCU, 0x22U, 0x00U, 0x80U, 0xC7U, 0x3CU, 0x88U, 0x81U }
-};
+/// @brief GUID that identifies the Advanced Configuration and Power Interface (ACPI) 2.0 Root System Description
+/// Pointer (RSDP) table.
+inline constexpr EfiGuid kAcpi20TableGuid { 0x8868E871U, 0xE4F1U, 0x11D3U,
+    { 0xBCU, 0x22U, 0x00U, 0x80U, 0xC7U, 0x3CU, 0x88U, 0x81U } };
 
 /// @brief GUID that identifies `EFI_RNG_PROTOCOL`.
-inline constexpr EfiGuid kRngProtocolGuid {
-    0x3152BCA5U, 0xEADEU, 0x433DU, { 0x86U, 0x2EU, 0xC0U, 0x1CU, 0xDCU, 0x29U, 0x1FU, 0x44U }
-};
+inline constexpr EfiGuid kRngProtocolGuid { 0x3152BCA5U, 0xEADEU, 0x433DU,
+    { 0x86U, 0x2EU, 0xC0U, 0x1CU, 0xDCU, 0x29U, 0x1FU, 0x44U } };
 
 /// @brief Subset of `EFI_RNG_PROTOCOL` for boot-time hardware entropy collection.
 struct EfiRngProtocol {
     /// @brief Query supported random number generation algorithms.
-    EfiStatus(EFI_ABI* getInfo)(EfiRngProtocol* self, uint64_t* rngAlgorithmListSize,
-        EfiGuid* rngAlgorithmList);
+    EfiStatus(EFI_ABI* getInfo)(EfiRngProtocol* self, uint64_t* rngAlgorithmListSize, EfiGuid* rngAlgorithmList);
     /// @brief Fill `rngValue` with `rngValueLength` random bytes.
-    EfiStatus(EFI_ABI* getRng)(EfiRngProtocol* self, const EfiGuid* rngAlgorithm,
-        uint64_t rngValueLength, uint8_t* rngValue);
+    EfiStatus(EFI_ABI* getRng)(
+        EfiRngProtocol* self, const EfiGuid* rngAlgorithm, uint64_t rngValueLength, uint8_t* rngValue);
 };
 
 /// @brief Entry in the UEFI System Configuration Table array.
@@ -179,8 +176,8 @@ struct EfiFileProtocol {
     /// @brief Protocol revision number.
     uint64_t revision;
     /// @brief Open a child file or directory relative to this handle.
-    EfiStatus(EFI_ABI* open)(EfiFileProtocol* self, EfiFileProtocol** newHandle,
-        const char16_t* fileName, uint64_t openMode, uint64_t attributes);
+    EfiStatus(EFI_ABI* open)(EfiFileProtocol* self, EfiFileProtocol** newHandle, const char16_t* fileName,
+        uint64_t openMode, uint64_t attributes);
     /// @brief Close this file handle.
     EfiStatus(EFI_ABI* close)(EfiFileProtocol* self);
     /// @brief Delete and close this file handle.
@@ -227,13 +224,13 @@ struct EfiBootServices {
     /// @brief Restore task priority level.
     void* restoreTpl;
     /// @brief Allocate physical 4 kB pages.
-    EfiStatus(EFI_ABI* allocatePages)(EfiAllocateType type, EfiMemoryType memoryType,
-        uint64_t pages, EfiPhysicalAddress* memory);
+    EfiStatus(EFI_ABI* allocatePages)(
+        EfiAllocateType type, EfiMemoryType memoryType, uint64_t pages, EfiPhysicalAddress* memory);
     /// @brief Free previously allocated physical pages.
     EfiStatus(EFI_ABI* freePages)(EfiPhysicalAddress memory, uint64_t pages);
     /// @brief Retrieve the firmware physical memory map and current map key.
-    EfiStatus(EFI_ABI* getMemoryMap)(uint64_t* memoryMapSize, EfiMemoryDescriptor* memoryMap,
-        uint64_t* mapKey, uint64_t* descriptorSize, uint32_t* descriptorVersion);
+    EfiStatus(EFI_ABI* getMemoryMap)(uint64_t* memoryMapSize, EfiMemoryDescriptor* memoryMap, uint64_t* mapKey,
+        uint64_t* descriptorSize, uint32_t* descriptorVersion);
     /// @brief Allocate bytes from the UEFI Boot Services memory pool.
     EfiStatus(EFI_ABI* allocatePool)(EfiMemoryType poolType, uint64_t size, void** buffer);
     /// @brief Free a UEFI pool allocation.
@@ -299,8 +296,7 @@ struct EfiBootServices {
     /// @brief Locate handles supporting a protocol (unused).
     void* locateHandleBuffer;
     /// @brief Return the first protocol instance matching `protocol`.
-    EfiStatus(EFI_ABI* locateProtocol)(const EfiGuid* protocol, void* registration,
-        void** interfacePtr);
+    EfiStatus(EFI_ABI* locateProtocol)(const EfiGuid* protocol, void* registration, void** interfacePtr);
 };
 
 /// @brief Top-level UEFI System Table for efiMain.
@@ -344,4 +340,4 @@ static_assert(offsetof(EfiSystemTable, bootServices) == 96U, "UEFI BootServices 
 static_assert(offsetof(EfiSystemTable, numberOfTableEntries) == 104U, "UEFI NumberOfTableEntries offset mismatch");
 static_assert(offsetof(EfiSystemTable, configurationTable) == 112U, "UEFI ConfigurationTable offset mismatch");
 
-} // namespace victorios::uefi
+} // namespace uefi

@@ -22,8 +22,7 @@ void writeOctal(char* dst, size_t width, uint64_t value)
     }
 }
 
-void appendTarEntry(std::vector<uint8_t>& archive, const char* name, char typeflag,
-    const std::string& content)
+void appendTarEntry(std::vector<uint8_t>& archive, const char* name, char typeflag, const std::string& content)
 {
     TarHeader hdr { };
     std::memset(&hdr, 0, sizeof(hdr));
@@ -40,7 +39,7 @@ void appendTarEntry(std::vector<uint8_t>& archive, const char* name, char typefl
     hdr.version[1] = '0';
 
     const auto* raw = reinterpret_cast<const uint8_t*>(&hdr);
-    uint64_t sum = 0ULL;
+    uint64_t sum    = 0ULL;
     for (size_t i = 0U; i < kTarBlockSize; ++i)
         sum += raw[i];
     writeOctal(hdr.chksum, sizeof(hdr.chksum), sum);
@@ -50,7 +49,7 @@ void appendTarEntry(std::vector<uint8_t>& archive, const char* name, char typefl
     std::memcpy(archive.data() + prev, &hdr, sizeof(hdr));
 
     if (!content.empty()) {
-        const size_t padded = (content.size() + kTarBlockSize - 1U) & ~(kTarBlockSize - 1U);
+        const size_t padded    = (content.size() + kTarBlockSize - 1U) & ~(kTarBlockSize - 1U);
         const size_t dataStart = archive.size();
         archive.resize(dataStart + padded, 0U);
         std::memcpy(archive.data() + dataStart, content.data(), content.size());
@@ -75,8 +74,8 @@ TEST(TarArchiveTest, ParsesUstarEntriesAndFindsFilesByPath)
     ASSERT_TRUE(TarArchive::findEntry(archive, "/etc/motd", found));
     EXPECT_FALSE(found.isDirectory);
     ASSERT_EQ(found.data.size(), 24U);
-    EXPECT_EQ(std::string(reinterpret_cast<const char*>(found.data.data()), found.data.size()),
-        "Welcome to victorios M5\n");
+    EXPECT_EQ(
+        std::string(reinterpret_cast<const char*>(found.data.data()), found.data.size()), "Welcome to victorios M5\n");
 
     ASSERT_TRUE(TarArchive::findEntry(archive, "etc/", found));
     EXPECT_TRUE(found.isDirectory);
@@ -96,10 +95,10 @@ TEST(TarArchiveTest, ParsesUstarEntriesAndFindsFilesByPath)
     std::memset(symHdr.chksum, ' ', sizeof(symHdr.chksum));
     symHdr.typeflag = '2';
     std::memcpy(symHdr.magic, "ustar", 6U);
-    symHdr.version[0] = '0';
-    symHdr.version[1] = '0';
+    symHdr.version[0]  = '0';
+    symHdr.version[1]  = '0';
     const auto* rawSym = reinterpret_cast<const uint8_t*>(&symHdr);
-    uint64_t symSum = 0ULL;
+    uint64_t symSum    = 0ULL;
     for (size_t i = 0U; i < kTarBlockSize; ++i)
         symSum += rawSym[i];
     writeOctal(symHdr.chksum, sizeof(symHdr.chksum), symSum);
@@ -140,7 +139,7 @@ TEST(TarArchiveTest, RejectsInvalidOctalChecksumsAndTruncatedPayloads)
     std::memcpy(hdr.size, "zzzzzzzzzzz", 12U);
     std::memset(hdr.chksum, ' ', sizeof(hdr.chksum));
     const auto* raw = reinterpret_cast<const uint8_t*>(&hdr);
-    uint64_t sum = 0ULL;
+    uint64_t sum    = 0ULL;
     for (size_t i = 0U; i < kTarBlockSize; ++i)
         sum += raw[i];
     writeOctal(hdr.chksum, sizeof(hdr.chksum), sum);

@@ -375,7 +375,7 @@ package VictoriosTraceability {
             subsystem = "Server";
             status = "verified";
             targetPhase = "Phase 3";
-            component = "userspace/posix/PosixMain.cpp, include/victorios/sys/Credentials.hpp, include/victorios/sys/LoopbackSocket.hpp, include/victorios/sys/PosixMqTable.hpp, include/victorios/sys/ProcessTable.hpp, include/victorios/sys/Pty.hpp, include/victorios/sys/SignalState.hpp, include/victorios/sys/SysvIpc.hpp";
+            component = "userspace/posix/PosixInternal.hpp, userspace/posix/PosixMain.cpp, userspace/posix/PosixHelpers.cpp, userspace/posix/PosixFdOps.cpp, userspace/posix/PosixFsOps.cpp, userspace/posix/PosixProcOps.cpp, userspace/posix/PosixPipePtyOps.cpp, userspace/posix/PosixNetOps.cpp, userspace/posix/PosixIpcOps.cpp, userspace/posix/PosixProcFsOps.cpp, include/victorios/sys/Credentials.hpp, include/victorios/sys/LoopbackSocket.hpp, include/victorios/sys/PosixMqTable.hpp, include/victorios/sys/ProcessTable.hpp, include/victorios/sys/Pty.hpp, include/victorios/sys/SignalState.hpp, include/victorios/sys/SysvIpc.hpp";
             smtProof = "";
             bmcProof = "verification/bmc/posix_ipc_bmc.cpp";
             tlaModel = "";
@@ -609,7 +609,7 @@ package VictoriosTraceability {
             subsystem = "POSIX.1-2024";
             status = "verified";
             targetPhase = "Phase 4";
-            component = "kernel/KernelMain.cpp, include/victorios/sys/Entropy.hpp";
+            component = "kernel/KernelInternal.hpp, kernel/KernelMain.cpp, kernel/KernelMm.cpp, kernel/KernelSmp.cpp, kernel/KernelSched.cpp, kernel/KernelIpc.cpp, kernel/KernelSignal.cpp, kernel/KernelExec.cpp, kernel/KernelM6.cpp, kernel/KernelSyscall.cpp, kernel/KernelIrq.cpp, include/victorios/sys/Entropy.hpp";
             smtProof = "";
             bmcProof = "verification/bmc/getentropy_bmc.cpp";
             tlaModel = "";
@@ -9318,6 +9318,78 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : ServerLockPrimitives;
+        }
+    }
+
+    verification def TraceVictoriosIpc002 {
+        doc /* Traces requirement VICTORIOS-IPC-002 to SyscallOps.hpp, SMT proof, BMC proof, and host test. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-IPC-002";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/victorios/ipc/SyscallOps.hpp";
+            smtProof = "verification/smt/ipc_syscall_ops_proof.py";
+            bmcProof = "verification/bmc/ipc_syscall_ops_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/IpcSyscallOpsTest.cpp";
+        }
+        objective {
+            verify requirement req : VerifiedIpcAndCapSyscallOps;
+        }
+    }
+
+    verification def TraceVictoriosMm003 {
+        doc /* Traces requirement VICTORIOS-MM-003 to VmSyscallOps.hpp, SMT proof, BMC proof, and host test. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-MM-003";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/victorios/mm/VmSyscallOps.hpp";
+            smtProof = "verification/smt/vm_syscall_ops_proof.py";
+            bmcProof = "verification/bmc/vm_syscall_ops_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/VmSyscallOpsTest.cpp";
+        }
+        objective {
+            verify requirement req : VerifiedVmSyscallOps;
+        }
+    }
+
+    verification def TraceVictoriosElf002 {
+        doc /* Traces requirement VICTORIOS-ELF-002 to ExecOps.hpp, SMT proof, BMC proof, and host test. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-ELF-002";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/victorios/elf/ExecOps.hpp";
+            smtProof = "verification/smt/exec_ops_proof.py";
+            bmcProof = "verification/bmc/exec_ops_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/ExecOpsTest.cpp";
+        }
+        objective {
+            verify requirement req : VerifiedExecAndSpawnOps;
+        }
+    }
+
+    verification def TraceVictoriosSig001 {
+        doc /* Traces requirement VICTORIOS-SIG-001 to SignalSyscallOps.hpp, SMT proof, BMC proof, and host test. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SIG-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/victorios/sys/SignalSyscallOps.hpp";
+            smtProof = "verification/smt/signal_syscall_ops_proof.py";
+            bmcProof = "verification/bmc/signal_syscall_ops_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/SignalSyscallOpsTest.cpp";
+        }
+        objective {
+            verify requirement req : VerifiedSignalSyscallOps;
         }
     }
 }

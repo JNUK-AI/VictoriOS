@@ -12,7 +12,7 @@ using namespace victorios::hal;
 uint8_t acpiChecksum(const void* data, size_t len)
 {
     const auto* bytes = static_cast<const uint8_t*>(data);
-    uint8_t sum = 0U;
+    uint8_t sum       = 0U;
     for (size_t i = 0U; i < len; ++i)
         sum = static_cast<uint8_t>(sum + bytes[i]);
     return static_cast<uint8_t>(0U - sum);
@@ -21,7 +21,10 @@ uint8_t acpiChecksum(const void* data, size_t len)
 struct MockAcpiBus {
     static inline std::vector<std::pair<uint64_t, const void*>> map;
 
-    static void clear() { map.clear(); }
+    static void clear()
+    {
+        map.clear();
+    }
 
     static void add(uint64_t phys, const void* ptr)
     {
@@ -91,19 +94,19 @@ struct MockVtdRegIo {
 
     static void reset()
     {
-        cap = kVtdCapSagaw39 | kVtdCapSagaw48;
-        ecap = 0x10ULL << 8U;
-        gsts = 0U;
+        cap        = kVtdCapSagaw39 | kVtdCapSagaw48;
+        ecap       = 0x10ULL << 8U;
+        gsts       = 0U;
         gcmdWrites = 0U;
-        lastGcmd = 0U;
-        rtaddr = 0ULL;
-        ccmd = 0ULL;
-        iotlb = 0ULL;
-        fsts = 0U;
-        ackSrtp = true;
-        ackTe = true;
-        clearIcc = true;
-        clearIvt = true;
+        lastGcmd   = 0U;
+        rtaddr     = 0ULL;
+        ccmd       = 0ULL;
+        iotlb      = 0ULL;
+        fsts       = 0U;
+        ackSrtp    = true;
+        ackTe      = true;
+        clearIcc   = true;
+        clearIvt   = true;
     }
 
     static uint32_t read32(uintptr_t, uint32_t offset) noexcept
@@ -153,29 +156,28 @@ struct MockVtdRegIo {
     }
 };
 
-std::vector<uint8_t> makeDmarTable(uint64_t regBase, uint8_t flags, uint16_t segment,
-    bool includeExtraRecord = false)
+std::vector<uint8_t> makeDmarTable(uint64_t regBase, uint8_t flags, uint16_t segment, bool includeExtraRecord = false)
 {
     const size_t extraLen = includeExtraRecord ? 8U : 0U;
     std::vector<uint8_t> buf(sizeof(AcpiDmarHeader) + 16U + extraLen, 0U);
     auto* hdr = reinterpret_cast<AcpiDmarHeader*>(buf.data());
     std::memcpy(hdr->sdt.signature, "DMAR", 4U);
-    hdr->sdt.length = static_cast<uint32_t>(buf.size());
+    hdr->sdt.length       = static_cast<uint32_t>(buf.size());
     hdr->hostAddressWidth = 38U;
 
     uint8_t* drhd = buf.data() + sizeof(AcpiDmarHeader);
-    drhd[0] = 0U;
-    drhd[1] = 0U;
-    drhd[2] = 16U;
-    drhd[3] = 0U;
-    drhd[4] = flags;
+    drhd[0]       = 0U;
+    drhd[1]       = 0U;
+    drhd[2]       = 16U;
+    drhd[3]       = 0U;
+    drhd[4]       = flags;
     std::memcpy(drhd + 6U, &segment, sizeof(segment));
     std::memcpy(drhd + 8U, &regBase, sizeof(regBase));
 
     if (includeExtraRecord) {
         uint8_t* extra = drhd + 16U;
-        extra[0] = 1U; // RMRR type ignored by DRHD scanner.
-        extra[2] = 8U;
+        extra[0]       = 1U; // RMRR type ignored by DRHD scanner.
+        extra[2]       = 8U;
     }
 
     hdr->sdt.checksum = acpiChecksum(buf.data(), buf.size());
@@ -192,7 +194,7 @@ TEST(IommuVtdTest, ParsesXsdtAndRsdtDmarTablesAndRejectsInvalidTables)
     std::vector<uint8_t> xsdt(sizeof(AcpiSdtHeader) + 8U, 0U);
     auto* xsdtHdr = reinterpret_cast<AcpiSdtHeader*>(xsdt.data());
     std::memcpy(xsdtHdr->signature, "XSDT", 4U);
-    xsdtHdr->length = static_cast<uint32_t>(xsdt.size());
+    xsdtHdr->length         = static_cast<uint32_t>(xsdt.size());
     const uint64_t dmarPhys = 0x3000ULL;
     std::memcpy(xsdt.data() + sizeof(AcpiSdtHeader), &dmarPhys, sizeof(dmarPhys));
     xsdtHdr->checksum = acpiChecksum(xsdt.data(), xsdt.size());
@@ -200,18 +202,18 @@ TEST(IommuVtdTest, ParsesXsdtAndRsdtDmarTablesAndRejectsInvalidTables)
     std::vector<uint8_t> rsdt(sizeof(AcpiSdtHeader) + 4U, 0U);
     auto* rsdtHdr = reinterpret_cast<AcpiSdtHeader*>(rsdt.data());
     std::memcpy(rsdtHdr->signature, "RSDT", 4U);
-    rsdtHdr->length = static_cast<uint32_t>(rsdt.size());
+    rsdtHdr->length           = static_cast<uint32_t>(rsdt.size());
     const uint32_t dmarPhys32 = 0x3000U;
     std::memcpy(rsdt.data() + sizeof(AcpiSdtHeader), &dmarPhys32, sizeof(dmarPhys32));
     rsdtHdr->checksum = acpiChecksum(rsdt.data(), rsdt.size());
 
     AcpiRsdp rsdp { };
     std::memcpy(rsdp.signature, "RSD PTR ", 8U);
-    rsdp.revision = 2U;
-    rsdp.length = sizeof(AcpiRsdp);
+    rsdp.revision    = 2U;
+    rsdp.length      = sizeof(AcpiRsdp);
     rsdp.rsdtAddress = 0x2000U;
     rsdp.xsdtAddress = 0x2100ULL;
-    rsdp.checksum = acpiChecksum(&rsdp, kAcpiRsdpV1Len);
+    rsdp.checksum    = acpiChecksum(&rsdp, kAcpiRsdpV1Len);
     rsdp.extChecksum = acpiChecksum(&rsdp, sizeof(AcpiRsdp));
 
     MockAcpiBus::add(0x1000ULL, &rsdp);
@@ -230,9 +232,9 @@ TEST(IommuVtdTest, ParsesXsdtAndRsdtDmarTablesAndRejectsInvalidTables)
     // RSDT fallback with RSDP v1.
     AcpiRsdp rsdpV1 { };
     std::memcpy(rsdpV1.signature, "RSD PTR ", 8U);
-    rsdpV1.revision = 0U;
+    rsdpV1.revision    = 0U;
     rsdpV1.rsdtAddress = 0x2000U;
-    rsdpV1.checksum = acpiChecksum(&rsdpV1, kAcpiRsdpV1Len);
+    rsdpV1.checksum    = acpiChecksum(&rsdpV1, kAcpiRsdpV1Len);
     MockAcpiBus::add(0x1100ULL, &rsdpV1);
     ASSERT_TRUE(AcpiDmarParser<MockAcpiBus>::parse(0x1100ULL, info));
     EXPECT_EQ(info.unitCount, 1U);
@@ -256,9 +258,9 @@ TEST(IommuVtdTest, ParsesXsdtAndRsdtDmarTablesAndRejectsInvalidTables)
     std::vector<uint8_t> shortDrhd(sizeof(AcpiDmarHeader) + 8U, 0U);
     auto* shortHdr = reinterpret_cast<AcpiDmarHeader*>(shortDrhd.data());
     std::memcpy(shortHdr->sdt.signature, "DMAR", 4U);
-    shortHdr->sdt.length = static_cast<uint32_t>(shortDrhd.size());
+    shortHdr->sdt.length                   = static_cast<uint32_t>(shortDrhd.size());
     shortDrhd[sizeof(AcpiDmarHeader) + 2U] = 8U;
-    shortHdr->sdt.checksum = acpiChecksum(shortDrhd.data(), shortDrhd.size());
+    shortHdr->sdt.checksum                 = acpiChecksum(shortDrhd.data(), shortDrhd.size());
     MockAcpiBus::add(dmarPhys, shortDrhd.data());
     EXPECT_FALSE(AcpiDmarParser<MockAcpiBus>::parse(0x1000ULL, info));
 }
@@ -283,7 +285,7 @@ TEST(IommuVtdTest, BuildsIsolated39And48BitDomainsAndEnforcesDeviceBounds)
 
         const uint64_t nicBase = 0x200000ULL;
         const uint64_t blkBase = 0x210000ULL;
-        const uint64_t roBase = 0x220000ULL;
+        const uint64_t roBase  = 0x220000ULL;
         ASSERT_TRUE(table.mapDmaRange(nicSlpt, nicBase, nicBase, 2U, true));
         ASSERT_TRUE(table.mapDmaRange(blkSlpt, blkBase, blkBase, 2U, true));
         ASSERT_TRUE(table.mapDmaRange(nicSlpt, roBase, roBase, 1U, false));
@@ -294,7 +296,7 @@ TEST(IommuVtdTest, BuildsIsolated39And48BitDomainsAndEnforcesDeviceBounds)
         EXPECT_FALSE(table.mapDmaRange(nicSlpt, nicBase, nicBase, 0U, true));
         EXPECT_FALSE(table.mapDmaRange(nicSlpt, 1ULL << 48U, nicBase, 1U, true));
 
-        uint64_t phys = 0ULL;
+        uint64_t phys  = 0ULL;
         uint64_t flags = 0ULL;
         ASSERT_TRUE(table.translateDma(nicSlpt, nicBase, phys, flags));
         EXPECT_EQ(phys, nicBase);
@@ -316,7 +318,7 @@ TEST(IommuVtdTest, BuildsIsolated39And48BitDomainsAndEnforcesDeviceBounds)
         ASSERT_TRUE(table.attachDevice(0U, 3U, 0U, 1U, nicSlpt));
         ASSERT_TRUE(table.attachDevice(0U, 31U, 2U, 2U, blkSlpt));
 
-        uint16_t dom = 0U;
+        uint16_t dom  = 0U;
         uint64_t root = 0ULL;
         ASSERT_TRUE(table.isDeviceAttached(0U, 3U, 0U, dom, root));
         EXPECT_EQ(dom, 1U);
@@ -351,7 +353,7 @@ TEST(IommuVtdTest, ProbesRegistersCommandsTranslationAndHandlesFaults)
     // Reject unsupported SAGAW and invalid IOTLB offset.
     MockVtdRegIo::cap = 0ULL;
     EXPECT_FALSE(iommu.probe(0x1000U));
-    MockVtdRegIo::cap = kVtdCapSagaw39;
+    MockVtdRegIo::cap  = kVtdCapSagaw39;
     MockVtdRegIo::ecap = 0ULL;
     EXPECT_FALSE(iommu.probe(0x1000U));
 

@@ -97,7 +97,7 @@ struct LinkMapTable {
         if (find(soname) >= 0)
             return LinkMapError::DuplicateSoname;
 
-        uint32_t slot = kLinkMapCapacity;
+        uint32_t slot = static_cast<unsigned int>(kLinkMapCapacity);
         for (uint32_t i = 0U; i < kLinkMapCapacity; ++i) {
             if (!entries[i].used) {
                 slot = i;
@@ -108,16 +108,16 @@ struct LinkMapTable {
             return LinkMapError::TableFull;
 
         LinkMapEntry& entry = entries[slot];
-        entry = LinkMapEntry { };
-        entry.used = true;
+        entry               = LinkMapEntry { };
+        entry.used          = true;
         for (size_t i = 0U; i < soname.size(); ++i)
             entry.soname[i] = soname[i];
         entry.soname[soname.size()] = '\0';
-        entry.loadBias = loadBias;
-        entry.dyn = dyn;
-        entry.tlsModuleId = tlsModuleId;
-        entry.refCount = 1U;
-        outIndex = slot;
+        entry.loadBias              = loadBias;
+        entry.dyn                   = dyn;
+        entry.tlsModuleId           = tlsModuleId;
+        entry.refCount              = 1U;
+        outIndex                    = slot;
         return LinkMapError::Ok;
     }
 
@@ -140,7 +140,7 @@ struct LinkMapTable {
     /// @return LinkMapError::Ok on success, or the failure reason.
     LinkMapError retain(uint32_t index) noexcept
     {
-        if (index >= kLinkMapCapacity || !entries[index].used)
+        if ((index >= kLinkMapCapacity) || !entries[index].used)
             return LinkMapError::NotFound;
         ++entries[index].refCount;
         return LinkMapError::Ok;
@@ -150,10 +150,11 @@ struct LinkMapTable {
     /// @param index Table index of the object.
     /// @param outUnload Receives true when the reference count reaches zero.
     /// @return LinkMapError::Ok on success, or the failure reason.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     LinkMapError release(uint32_t index, bool& outUnload) noexcept
     {
         outUnload = false;
-        if (index >= kLinkMapCapacity || !entries[index].used)
+        if ((index >= kLinkMapCapacity) || !entries[index].used)
             return LinkMapError::NotFound;
         LinkMapEntry& entry = entries[index];
         if (entry.refCount == 0U)
@@ -166,15 +167,16 @@ struct LinkMapTable {
     /// @brief Remove an unreferenced object that no dependent object needs.
     /// @param index Table index of the object.
     /// @return LinkMapError::Ok on success, or the failure reason.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     LinkMapError remove(uint32_t index) noexcept
     {
-        if (index >= kLinkMapCapacity || !entries[index].used)
+        if ((index >= kLinkMapCapacity) || !entries[index].used)
             return LinkMapError::NotFound;
         if (entries[index].refCount != 0U)
             return LinkMapError::StillReferenced;
 
         for (uint32_t i = 0U; i < kLinkMapCapacity; ++i) {
-            if (i == index || !entries[i].used)
+            if ((i == index) || !entries[i].used)
                 continue;
             for (uint32_t j = 0U; j < entries[i].neededCount; ++j) {
                 if (entries[i].neededIndices[j] == index)
@@ -189,9 +191,10 @@ struct LinkMapTable {
     /// @param index Table index of the dependent object.
     /// @param needed Needed sonames in dependency order.
     /// @return LinkMapError::Ok on success, or the first failure reason.
-    LinkMapError linkDependencies(uint32_t index, victorios::types::Span<const victorios::types::StringView> needed) noexcept
+    LinkMapError linkDependencies(
+        uint32_t index, victorios::types::Span<const victorios::types::StringView> needed) noexcept
     {
-        if (index >= kLinkMapCapacity || !entries[index].used)
+        if ((index >= kLinkMapCapacity) || !entries[index].used)
             return LinkMapError::NotFound;
         if (needed.size() > kLinkMapNeededMax)
             return LinkMapError::TooManyDependencies;
@@ -210,6 +213,7 @@ struct LinkMapTable {
     }
 
     /// @brief Reset every entry slot to the unused state.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void clear() noexcept
     {
         for (uint32_t i = 0U; i < kLinkMapCapacity; ++i)
@@ -267,7 +271,10 @@ struct GlobalScope {
     }
 
     /// @brief Reset the scope to zero entries.
-    void clear() noexcept { count = 0U; }
+    void clear() noexcept
+    {
+        count = 0U;
+    }
 };
 
 } // namespace victorios::elf

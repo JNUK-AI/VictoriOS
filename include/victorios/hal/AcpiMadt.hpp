@@ -25,7 +25,8 @@ inline constexpr size_t kMaxMadtIoApics = 4U;
 /// @brief Maximum Interrupt Source Override (`ISO`) entries stored in `MadtInfo`.
 inline constexpr size_t kMaxMadtIsos = 16U;
 
-/// @brief Maximum processor Local Advanced Programmable Interrupt Controller (`LAPIC`) identifiers stored in `MadtInfo`.
+/// @brief Maximum processor Local Advanced Programmable Interrupt Controller (`LAPIC`) identifiers stored in
+/// `MadtInfo`.
 inline constexpr size_t kMaxMadtCpus = 16U;
 
 /// @brief ACPI Multiple `APIC` Description Table (`MADT`) entry type for processor Local `APIC`.
@@ -149,16 +150,16 @@ struct MadtInfo {
     /// @param outActiveLow Output set true when interrupt polarity is active-low.
     /// @param outLevelTriggered Output set true when trigger mode is level-sensitive.
     /// @return Resolved Global System Interrupt (`GSI`) number.
-    uint32_t resolveIsaIrq(uint8_t isaIrq, bool& outActiveLow,
-        bool& outLevelTriggered) const noexcept
+    uint32_t resolveIsaIrq(uint8_t isaIrq, bool& outActiveLow, bool& outLevelTriggered) const noexcept
     {
-        outActiveLow = false;
+        outActiveLow      = false;
         outLevelTriggered = false;
         for (size_t i = 0U; i < isoCount; ++i) {
-            if (isos[i].busSource == 0U && isos[i].irqSource == isaIrq) {
-                const uint16_t polarity = isos[i].flags & 0x03U;
-                const uint16_t trigger = (isos[i].flags >> 2U) & 0x03U;
-                outActiveLow = (polarity == 0x03U);
+            if ((isos[i].busSource == 0U) && (isos[i].irqSource == isaIrq)) {
+                const uint16_t polarity = static_cast<unsigned short>(isos[i].flags & 0x03U);
+                const uint16_t trigger
+                    = static_cast<unsigned short>((static_cast<unsigned int>(isos[i].flags) >> 2U) & 0x03U);
+                outActiveLow      = (polarity == 0x03U);
                 outLevelTriggered = (trigger == 0x03U);
                 return isos[i].gsi;
             }
@@ -169,8 +170,7 @@ struct MadtInfo {
 
 /// @brief Concept-parameterized ACPI RSDP, RSDT/XSDT, and MADT table parser.
 /// @tparam Mem Physical memory reader satisfying `PhysReadBackend`.
-template <PhysReadBackend Mem>
-class AcpiMadtParser {
+template <PhysReadBackend Mem> class AcpiMadtParser {
 public:
     /// @brief Locate and parse the ACPI MADT starting from physical RSDP address `rsdpPhys`.
     /// @param rsdpPhys Physical address of `AcpiRsdp` passed inside `BootInfo`.
@@ -178,75 +178,145 @@ public:
     /// @return True when valid RSDP, RSDT/XSDT, and MADT checksums and records parse cleanly.
     static bool parse(uint64_t rsdpPhys, MadtInfo& outInfo) noexcept
     {
-        outInfo = MadtInfo { };
-        if (rsdpPhys == 0ULL)
+        outInfo                    = MadtInfo { };
+        const AcpiMadtHeader* madt = locateMadt(rsdpPhys);
+        if (madt == nullptr)
             return false;
 
-        const auto* rsdp = static_cast<const AcpiRsdp*>(Mem::readPtr(rsdpPhys));
-        if (rsdp == nullptr || !matchesSig(rsdp->signature, "RSD PTR ", kAcpiRsdpSigLen))
-            return false;
-        if (sumBytes(rsdp, kAcpiRsdpV1Len) != 0U)
-            return false;
-
-        uint64_t madtPhys = 0ULL;
-        const bool useXsdt = (rsdp->revision >= 2U) && (rsdp->xsdtAddress != 0ULL)
-            && (rsdp->length >= sizeof(AcpiRsdp)) && (sumBytes(rsdp, sizeof(AcpiRsdp)) == 0U);
-        if (useXsdt)
-            madtPhys = findMadtInSdt(rsdp->xsdtAddress, true);
-        if (madtPhys == 0ULL && rsdp->rsdtAddress != 0U)
-            madtPhys = findMadtInSdt(static_cast<uint64_t>(rsdp->rsdtAddress), false);
-        if (madtPhys == 0ULL)
-            return false;
-
-        const auto* madt = static_cast<const AcpiMadtHeader*>(Mem::readPtr(madtPhys));
-        if (madt == nullptr || !matchesSig(madt->sdt.signature, "APIC", 4U))
-            return false;
-        if (madt->sdt.length < sizeof(AcpiMadtHeader) || madt->sdt.length > 65536U)
-            return false;
-        if (sumBytes(madt, madt->sdt.length) != 0U)
-            return false;
-
-        outInfo.lapicAddress = static_cast<uint64_t>(madt->lapicAddress);
-        const auto* bytes = reinterpret_cast<const uint8_t*>(madt);
-        size_t offset = sizeof(AcpiMadtHeader);
+        outInfo.lapicAddress  = static_cast<uint64_t>(madt->lapicAddress);
+        const auto* bytes     = static_cast<const uint8_t*>(static_cast<const void*>(madt));
+        size_t offset         = sizeof(AcpiMadtHeader);
         const size_t totalLen = static_cast<size_t>(madt->sdt.length);
 
         while (offset + 2U <= totalLen) {
             const uint8_t recType = bytes[offset];
-            const uint8_t recLen = bytes[offset + 1U];
-            if (recLen < 2U || offset + recLen > totalLen)
+            const uint8_t recLen  = bytes[offset + 1U];
+            if ((recLen < 2U) || (offset + recLen > totalLen))
                 return false;
-
-            if (recType == kMadtEntryLocalApic && recLen >= 8U) {
-                const uint32_t apicFlags = readUnaligned32(bytes + offset + 4U);
-                if ((apicFlags & kMadtLocalApicEnabled) != 0U && outInfo.cpuCount < kMaxMadtCpus)
-                    outInfo.cpuApicIds[outInfo.cpuCount++] = bytes[offset + 3U];
-            } else if (recType == kMadtEntryIoApic && recLen >= 12U) {
-                if (outInfo.ioApicCount < kMaxMadtIoApics) {
-                    IoApicDesc& io = outInfo.ioApics[outInfo.ioApicCount++];
-                    io.id = bytes[offset + 2U];
-                    io.mmioAddress = static_cast<uint64_t>(readUnaligned32(bytes + offset + 4U));
-                    io.gsiBase = readUnaligned32(bytes + offset + 8U);
-                }
-            } else if (recType == kMadtEntryIso && recLen >= 10U) {
-                if (outInfo.isoCount < kMaxMadtIsos) {
-                    InterruptSourceOverride& iso = outInfo.isos[outInfo.isoCount++];
-                    iso.busSource = bytes[offset + 2U];
-                    iso.irqSource = bytes[offset + 3U];
-                    iso.gsi = readUnaligned32(bytes + offset + 4U);
-                    iso.flags = static_cast<uint16_t>(bytes[offset + 8U])
-                        | (static_cast<uint16_t>(bytes[offset + 9U]) << 8U);
-                }
-            } else if (recType == kMadtEntryLocalApicOverride && recLen >= 12U) {
-                outInfo.lapicAddress = readUnaligned64(bytes + offset + 4U);
-            }
-
+            parseMadtRecord(bytes + offset, recType, recLen, outInfo);
             offset += recLen;
         }
         return true;
     }
 
 private:
+    /// @brief Check whether an RSDP provides a valid ACPI 2.0+ XSDT pointer.
+    /// @param rsdp Validated ACPI RSDP structure.
+    /// @return True when XSDT revision, length, address, and extended checksum are valid.
+    static bool hasValidXsdt(const AcpiRsdp& rsdp) noexcept
+    {
+        return (rsdp.revision >= 2U) && (rsdp.xsdtAddress != 0ULL) && (rsdp.length >= sizeof(AcpiRsdp))
+            && (sumBytes(&rsdp, sizeof(AcpiRsdp)) == 0U);
+    }
+
+    /// @brief Validate RSDP and resolve the mapped ACPI MADT header pointer.
+    /// @param rsdpPhys Physical address of AcpiRsdp.
+    /// @return Pointer to validated AcpiMadtHeader, or nullptr on failure.
+    static const AcpiMadtHeader* locateMadt(uint64_t rsdpPhys) noexcept
+    {
+        if (rsdpPhys == 0ULL)
+            return nullptr;
+
+        const auto* rsdp = static_cast<const AcpiRsdp*>(Mem::readPtr(rsdpPhys));
+        if ((rsdp == nullptr) || !matchesSig(rsdp->signature, "RSD PTR ", kAcpiRsdpSigLen))
+            return nullptr;
+        if (sumBytes(rsdp, kAcpiRsdpV1Len) != 0U)
+            return nullptr;
+
+        uint64_t madtPhys = hasValidXsdt(*rsdp) ? findMadtInSdt(rsdp->xsdtAddress, true) : 0ULL;
+        if ((madtPhys == 0ULL) && (rsdp->rsdtAddress != 0U))
+            madtPhys = findMadtInSdt(static_cast<uint64_t>(rsdp->rsdtAddress), false);
+        if (madtPhys == 0ULL)
+            return nullptr;
+
+        const auto* madt = static_cast<const AcpiMadtHeader*>(Mem::readPtr(madtPhys));
+        if ((madt == nullptr) || !validateSdtHeader(&madt->sdt, "APIC", sizeof(AcpiMadtHeader)))
+            return nullptr;
+        return madt;
+    }
+
+    /// @brief Validate one ACPI SDT header signature, length bounds, and checksum.
+    /// @param sdt Pointer to the ACPI SDT header.
+    /// @param expectedSig Four-byte expected ASCII signature.
+    /// @param minLength Minimum required table byte length.
+    /// @return True when signature, bounds, and checksum are valid.
+    static bool validateSdtHeader(const AcpiSdtHeader* sdt, const char* expectedSig, size_t minLength) noexcept
+    {
+        if ((sdt == nullptr) || !matchesSig(sdt->signature, expectedSig, 4U))
+            return false;
+        if ((sdt->length < minLength) || (sdt->length > 65536U))
+            return false;
+        return sumBytes(sdt, sdt->length) == 0U;
+    }
+
+    /// @brief Append an enabled processor Local `APIC` record to MadtInfo.
+    /// @param record Pointer to the start of the Local `APIC` record.
+    /// @param recLen Byte length of the record.
+    /// @param outInfo Topology structure updated in place.
+    static void parseLocalApicRecord(const uint8_t* record, uint8_t recLen, MadtInfo& outInfo) noexcept
+    {
+        if ((recLen < 8U) || (outInfo.cpuCount >= kMaxMadtCpus))
+            return;
+        if ((readUnaligned32(record + 4U) & kMadtLocalApicEnabled) != 0U)
+            outInfo.cpuApicIds[outInfo.cpuCount++] = record[3U];
+    }
+
+    /// @brief Append an IOAPIC controller record to MadtInfo.
+    /// @param record Pointer to the start of the IOAPIC record.
+    /// @param recLen Byte length of the record.
+    /// @param outInfo Topology structure updated in place.
+    static void parseIoApicRecord(const uint8_t* record, uint8_t recLen, MadtInfo& outInfo) noexcept
+    {
+        if ((recLen < 12U) || (outInfo.ioApicCount >= kMaxMadtIoApics))
+            return;
+        IoApicDesc& io = outInfo.ioApics[outInfo.ioApicCount++];
+        io.id          = record[2U];
+        io.mmioAddress = static_cast<uint64_t>(readUnaligned32(record + 4U));
+        io.gsiBase     = readUnaligned32(record + 8U);
+    }
+
+    /// @brief Append an ISA Interrupt Source Override record to MadtInfo.
+    /// @param record Pointer to the start of the ISO record.
+    /// @param recLen Byte length of the record.
+    /// @param outInfo Topology structure updated in place.
+    static void parseIsoRecord(const uint8_t* record, uint8_t recLen, MadtInfo& outInfo) noexcept
+    {
+        if ((recLen < 10U) || (outInfo.isoCount >= kMaxMadtIsos))
+            return;
+        InterruptSourceOverride& iso = outInfo.isos[outInfo.isoCount++];
+        iso.busSource                = record[2U];
+        iso.irqSource                = record[3U];
+        iso.gsi                      = readUnaligned32(record + 4U);
+
+        iso.flags = static_cast<unsigned short>(static_cast<unsigned int>(static_cast<uint16_t>(record[8U]))
+            | (static_cast<unsigned int>(static_cast<uint16_t>(record[9U])) << 8U));
+    }
+
+    /// @brief Decode one validated MADT sub-record into MadtInfo.
+    /// @param record Pointer to the start of the MADT record.
+    /// @param recType MADT entry type byte.
+    /// @param recLen MADT entry byte length.
+    /// @param outInfo Topology structure updated in place.
+    static void parseMadtRecord(const uint8_t* record, uint8_t recType, uint8_t recLen, MadtInfo& outInfo) noexcept
+    {
+        switch (recType) {
+        case kMadtEntryLocalApic:
+            parseLocalApicRecord(record, recLen, outInfo);
+            break;
+        case kMadtEntryIoApic:
+            parseIoApicRecord(record, recLen, outInfo);
+            break;
+        case kMadtEntryIso:
+            parseIsoRecord(record, recLen, outInfo);
+            break;
+        case kMadtEntryLocalApicOverride:
+            if (recLen >= 12U)
+                outInfo.lapicAddress = readUnaligned64(record + 4U);
+            break;
+        default:
+            break;
+        }
+    }
     /// @brief Compare `len` ASCII bytes against an expected table signature string.
     /// @param actual Pointer to table signature bytes.
     /// @param expected Null-terminated expected signature string.
@@ -268,7 +338,7 @@ private:
     static uint8_t sumBytes(const void* data, size_t len) noexcept
     {
         const auto* bytes = static_cast<const uint8_t*>(data);
-        uint8_t sum = 0U;
+        uint8_t sum       = 0U;
         for (size_t i = 0U; i < len; ++i)
             sum = static_cast<uint8_t>(sum + bytes[i]);
         return sum;
@@ -279,10 +349,8 @@ private:
     /// @return Decoded 32-bit unsigned integer.
     static uint32_t readUnaligned32(const uint8_t* ptr) noexcept
     {
-        return static_cast<uint32_t>(ptr[0])
-            | (static_cast<uint32_t>(ptr[1]) << 8U)
-            | (static_cast<uint32_t>(ptr[2]) << 16U)
-            | (static_cast<uint32_t>(ptr[3]) << 24U);
+        return static_cast<uint32_t>(ptr[0]) | (static_cast<uint32_t>(ptr[1]) << 8U)
+            | (static_cast<uint32_t>(ptr[2]) << 16U) | (static_cast<uint32_t>(ptr[3]) << 24U);
     }
 
     /// @brief Read a little-endian 64-bit unsigned word from a byte buffer.
@@ -290,8 +358,7 @@ private:
     /// @return Decoded 64-bit unsigned integer.
     static uint64_t readUnaligned64(const uint8_t* ptr) noexcept
     {
-        return static_cast<uint64_t>(readUnaligned32(ptr))
-            | (static_cast<uint64_t>(readUnaligned32(ptr + 4U)) << 32U);
+        return static_cast<uint64_t>(readUnaligned32(ptr)) | (static_cast<uint64_t>(readUnaligned32(ptr + 4U)) << 32U);
     }
 
     /// @brief Scan a validated RSDT or XSDT table to locate the physical MADT address.
@@ -301,29 +368,21 @@ private:
     static uint64_t findMadtInSdt(uint64_t sdtPhys, bool isXsdt) noexcept
     {
         const auto* sdt = static_cast<const AcpiSdtHeader*>(Mem::readPtr(sdtPhys));
-        if (sdt == nullptr)
-            return 0ULL;
-        const char* expectedSig = isXsdt ? "XSDT" : "RSDT";
-        if (!matchesSig(sdt->signature, expectedSig, 4U))
-            return 0ULL;
-        if (sdt->length < sizeof(AcpiSdtHeader) || sdt->length > 65536U)
-            return 0ULL;
-        if (sumBytes(sdt, sdt->length) != 0U)
+        if (!validateSdtHeader(sdt, isXsdt ? "XSDT" : "RSDT", sizeof(AcpiSdtHeader)))
             return 0ULL;
 
-        const size_t entrySize = isXsdt ? 8U : 4U;
+        const size_t entrySize    = isXsdt ? 8U : 4U;
         const size_t payloadBytes = static_cast<size_t>(sdt->length) - sizeof(AcpiSdtHeader);
-        const size_t entryCount = payloadBytes / entrySize;
-        const auto* entries = reinterpret_cast<const uint8_t*>(sdt) + sizeof(AcpiSdtHeader);
+        const size_t entryCount   = payloadBytes / entrySize;
+        const auto* entries       = static_cast<const uint8_t*>(static_cast<const void*>(sdt)) + sizeof(AcpiSdtHeader);
 
         for (size_t i = 0U; i < entryCount; ++i) {
-            const uint64_t childPhys = isXsdt
-                ? readUnaligned64(entries + (i * 8U))
-                : static_cast<uint64_t>(readUnaligned32(entries + (i * 4U)));
+            const uint64_t childPhys = isXsdt ? readUnaligned64(entries + (i * 8U))
+                                              : static_cast<uint64_t>(readUnaligned32(entries + (i * 4U)));
             if (childPhys == 0ULL)
                 continue;
             const auto* child = static_cast<const AcpiSdtHeader*>(Mem::readPtr(childPhys));
-            if (child != nullptr && matchesSig(child->signature, "APIC", 4U))
+            if ((child != nullptr) && matchesSig(child->signature, "APIC", 4U))
                 return childPhys;
         }
         return 0ULL;

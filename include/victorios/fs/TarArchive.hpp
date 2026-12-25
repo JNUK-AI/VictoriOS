@@ -60,7 +60,7 @@ struct TarEntryView {
     /// @brief Optional normalised link target path when isSymlink is true.
     victorios::types::StringView linkTarget { };
     /// @brief Unix permission mode bits parsed from the TAR header.
-    uint32_t mode { 0644U };
+    uint32_t mode { 0x1A4U };
     /// @brief True when this TAR entry represents a directory ('5').
     bool isDirectory { false };
     /// @brief True when this TAR entry represents a symbolic link ('2').
@@ -75,25 +75,24 @@ public:
     /// @param length Byte capacity of field.
     /// @param outValue Output 64-bit unsigned integer parsed from field.
     /// @return True when at least one valid octal digit was parsed without errors.
-    static constexpr bool parseOctal(const char* field, size_t length,
-        uint64_t& outValue) noexcept
+    static constexpr bool parseOctal(const char* field, size_t length, uint64_t& outValue) noexcept
     {
-        if (field == nullptr || length == 0U)
+        if ((field == nullptr) || (length == 0U))
             return false;
 
         size_t i = 0U;
-        while (i < length && (field[i] == ' ' || field[i] == '\0'))
+        while ((i < length) && ((field[i] == ' ') || (field[i] == '\0')))
             ++i;
 
         uint64_t value = 0ULL;
-        bool sawDigit = false;
+        bool sawDigit  = false;
         for (; i < length; ++i) {
             const char ch = field[i];
-            if (ch == ' ' || ch == '\0')
+            if ((ch == ' ') || (ch == '\0'))
                 break;
-            if (ch < '0' || ch > '7')
+            if ((ch < '0') || (ch > '7'))
                 return false;
-            value = (value << 3U) | static_cast<uint64_t>(ch - '0');
+            value    = (value << 3U) | static_cast<uint64_t>(ch - '0');
             sawDigit = true;
         }
         if (!sawDigit)
@@ -112,10 +111,10 @@ public:
         if (!parseOctal(hdr.chksum, sizeof(hdr.chksum), expected))
             return false;
 
-        const auto* raw = reinterpret_cast<const uint8_t*>(&hdr);
-        uint64_t sum = 0ULL;
+        const auto* raw = static_cast<const uint8_t*>(static_cast<const void*>(&hdr));
+        uint64_t sum    = 0ULL;
         for (size_t i = 0U; i < kTarBlockSize; ++i) {
-            const bool inChecksum = (i >= 148U && i < 156U);
+            const bool inChecksum = ((i >= 148U) && (i < 156U));
             sum += inChecksum ? static_cast<uint64_t>(' ') : static_cast<uint64_t>(raw[i]);
         }
         return sum == expected;
@@ -144,14 +143,14 @@ public:
     static size_t forEachEntry(victorios::types::Span<const uint8_t> archive, Callback&& callback) noexcept
     {
         size_t visited = 0U;
-        size_t offset = 0U;
+        size_t offset  = 0U;
 
         while (offset + kTarBlockSize <= archive.size()) {
             const uint8_t* block = archive.data() + offset;
             if (isZeroBlock(block))
                 break;
 
-            const auto* hdr = reinterpret_cast<const TarHeader*>(block);
+            const auto* hdr = static_cast<const TarHeader*>(static_cast<const void*>(block));
             if (!verifyChecksum(*hdr))
                 break;
 
@@ -163,18 +162,8 @@ public:
             if (fileSize > remaining)
                 break;
 
-            uint64_t parsedMode = 0644ULL;
-            (void)parseOctal(hdr->mode, sizeof(hdr->mode), parsedMode);
-            const bool isSym = (hdr->typeflag == '2');
-            const TarEntryView entry {
-                .name = normalizeEntryName(hdr->name, sizeof(hdr->name)),
-                .data = archive.subspan(offset + kTarBlockSize, static_cast<size_t>(fileSize)),
-                .linkTarget = isSym ? normalizeRawName(hdr->linkname, sizeof(hdr->linkname))
-                                    : victorios::types::StringView { },
-                .mode = static_cast<uint32_t>(parsedMode & 07777ULL),
-                .isDirectory = (hdr->typeflag == '5'),
-                .isSymlink = isSym,
-            };
+            const TarEntryView entry
+                = buildEntryView(*hdr, archive.subspan(offset + kTarBlockSize, static_cast<size_t>(fileSize)));
             callback(entry);
             ++visited;
 
@@ -192,8 +181,8 @@ public:
     /// @param targetPath Relative or rooted path such as "/etc/motd" or "etc/motd".
     /// @param outEntry Output descriptor populated when targetPath is found.
     /// @return True when targetPath matched an entry inside archive.
-    static bool findEntry(victorios::types::Span<const uint8_t> archive,
-        victorios::types::StringView targetPath, TarEntryView& outEntry) noexcept
+    static bool findEntry(victorios::types::Span<const uint8_t> archive, victorios::types::StringView targetPath,
+        TarEntryView& outEntry) noexcept
     {
         const victorios::types::StringView want = stripLeadingPath(targetPath);
         if (want.empty())
@@ -203,13 +192,33 @@ public:
         (void)forEachEntry(archive, [&](const TarEntryView& entry) {
             if (!found && equalStrings(entry.name, want)) {
                 outEntry = entry;
-                found = true;
+                found    = true;
             }
         });
         return found;
     }
 
 private:
+    /// @brief Build a TarEntryView descriptor from a validated TAR header and payload span.
+    /// @param hdr Validated 512-byte TAR header block.
+    /// @param payload Byte span covering the entry payload.
+    /// @return Populated TarEntryView descriptor.
+    static TarEntryView buildEntryView(const TarHeader& hdr, victorios::types::Span<const uint8_t> payload) noexcept
+    {
+        uint64_t parsedMode = 0x1A4ULL;
+        (void)parseOctal(hdr.mode, sizeof(hdr.mode), parsedMode);
+        const bool isSym = (hdr.typeflag == '2');
+        return TarEntryView {
+            .name = normalizeEntryName(hdr.name, sizeof(hdr.name)),
+            .data = payload,
+            .linkTarget
+            = isSym ? normalizeRawName(hdr.linkname, sizeof(hdr.linkname)) : victorios::types::StringView { },
+            .mode        = static_cast<uint32_t>(parsedMode & 0xFFFULL),
+            .isDirectory = (hdr.typeflag == '5'),
+            .isSymlink   = isSym,
+        };
+    }
+
     /// @brief Align a byte size upward to the next 512-byte TAR block boundary.
     /// @param bytes Payload size in bytes.
     /// @return Block-aligned byte count.
@@ -224,12 +233,12 @@ private:
     static constexpr victorios::types::StringView stripLeadingPath(victorios::types::StringView path) noexcept
     {
         size_t start = 0U;
-        while (start + 1U < path.size() && path[start] == '.' && path[start + 1U] == '/')
+        while ((start + 1U < path.size()) && (path[start] == '.') && (path[start + 1U] == '/'))
             start += 2U;
-        while (start < path.size() && path[start] == '/')
+        while ((start < path.size()) && (path[start] == '/'))
             ++start;
         size_t end = path.size();
-        while (end > start && path[end - 1U] == '/')
+        while ((end > start) && (path[end - 1U] == '/'))
             --end;
         return victorios::types::StringView(path.data() + start, end - start);
     }
@@ -238,11 +247,10 @@ private:
     /// @param rawName Header name buffer.
     /// @param cap Byte capacity of rawName.
     /// @return Normalised relative StringView pointing inside rawName.
-    static constexpr victorios::types::StringView normalizeEntryName(const char* rawName,
-        size_t cap) noexcept
+    static constexpr victorios::types::StringView normalizeEntryName(const char* rawName, size_t cap) noexcept
     {
         size_t len = 0U;
-        while (len < cap && rawName[len] != '\0')
+        while ((len < cap) && (rawName[len] != '\0'))
             ++len;
         return stripLeadingPath(victorios::types::StringView(rawName, len));
     }
@@ -251,11 +259,10 @@ private:
     /// @param rawName Header linkname buffer.
     /// @param cap Byte capacity of rawName.
     /// @return Bounded StringView slice inside rawName.
-    static constexpr victorios::types::StringView normalizeRawName(const char* rawName,
-        size_t cap) noexcept
+    static constexpr victorios::types::StringView normalizeRawName(const char* rawName, size_t cap) noexcept
     {
         size_t len = 0U;
-        while (len < cap && rawName[len] != '\0')
+        while ((len < cap) && (rawName[len] != '\0'))
             ++len;
         return victorios::types::StringView(rawName, len);
     }
@@ -264,8 +271,7 @@ private:
     /// @param lhs Left string slice.
     /// @param rhs Right string slice.
     /// @return True when sizes and characters match identically.
-    static constexpr bool equalStrings(victorios::types::StringView lhs,
-        victorios::types::StringView rhs) noexcept
+    static constexpr bool equalStrings(victorios::types::StringView lhs, victorios::types::StringView rhs) noexcept
     {
         if (lhs.size() != rhs.size())
             return false;

@@ -32,7 +32,7 @@ enum class LockLevel : uint8_t {
 constexpr uint32_t lockLevelBit(LockLevel level) noexcept
 {
     const uint8_t raw = static_cast<uint8_t>(level);
-    if (raw < 1U || raw > 7U)
+    if ((raw < 1U) || (raw > 7U))
         return 0U;
     return 1U << static_cast<uint32_t>(raw - 1U);
 }
@@ -44,7 +44,7 @@ constexpr uint32_t lockLevelBit(LockLevel level) noexcept
 constexpr bool canAcquireLockLevel(uint32_t heldMask, LockLevel target) noexcept
 {
     const uint8_t raw = static_cast<uint8_t>(target);
-    if (raw < 1U || raw > 7U)
+    if ((raw < 1U) || (raw > 7U))
         return false;
     return (heldMask >> static_cast<uint32_t>(raw - 1U)) == 0U;
 }
@@ -60,29 +60,36 @@ concept IrqStatePolicy = requires(uint64_t savedFlags) {
 struct NullIrqPolicy {
     /// @brief Return zero without modifying hardware interrupt state.
     /// @return Dummy saved flags value zero.
-    static uint64_t saveAndDisable() noexcept { return 0ULL; }
+    static uint64_t saveAndDisable() noexcept
+    {
+        return 0ULL;
+    }
 
     /// @brief Ignore saved flags without modifying hardware interrupt state.
     /// @param savedFlags Unused flags value.
-    static void restore(uint64_t savedFlags) noexcept { (void)savedFlags; }
+    static void restore(uint64_t savedFlags) noexcept
+    {
+        (void)savedFlags;
+    }
 };
 
 static_assert(IrqStatePolicy<NullIrqPolicy>, "NullIrqPolicy must satisfy IrqStatePolicy");
 
 /// @brief Fair ticket spinlock tagged with a compile-time global lock hierarchy level.
 /// @tparam Level Lock hierarchy level from `LockLevel`.
-template <LockLevel Level>
-class SpinLock {
+template <LockLevel Level> class SpinLock {
 public:
     /// @brief Construct an unlocked ticket spinlock.
     constexpr SpinLock() noexcept = default;
 
     /// @brief Disable copy construction for synchronisation primitives.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - copy constructor of class template cannot be explicit
     SpinLock(const SpinLock&) = delete;
     /// @brief Disable copy assignment for synchronisation primitives.
     SpinLock& operator=(const SpinLock&) = delete;
 
     /// @brief Acquire the ticket spinlock in strict First-In-First-Out (`FIFO`) arrival order.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_nextTicket via atomic builtin
     void lock() noexcept
     {
         const uint32_t myTicket = __atomic_fetch_add(&m_nextTicket, 1U, __ATOMIC_RELAXED);
@@ -95,15 +102,17 @@ public:
 
     /// @brief Attempt to acquire the spinlock without blocking.
     /// @return True when the lock moved from unlocked to held.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_nextTicket via atomic builtin
     bool tryLock() noexcept
     {
-        uint32_t serving = __atomic_load_n(&m_servingTicket, __ATOMIC_ACQUIRE);
+        uint32_t serving  = __atomic_load_n(&m_servingTicket, __ATOMIC_ACQUIRE);
         uint32_t expected = serving;
         return __atomic_compare_exchange_n(
             &m_nextTicket, &expected, serving + 1U, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
     }
 
     /// @brief Release the ticket spinlock and advance to the next waiting ticket.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_servingTicket via atomic builtin
     void unlock() noexcept
     {
         const uint32_t next = __atomic_load_n(&m_servingTicket, __ATOMIC_RELAXED) + 1U;
@@ -114,13 +123,15 @@ public:
     /// @return True when next ticket differs from serving ticket.
     bool isLocked() const noexcept
     {
-        return __atomic_load_n(&m_nextTicket, __ATOMIC_ACQUIRE)
-            != __atomic_load_n(&m_servingTicket, __ATOMIC_ACQUIRE);
+        return __atomic_load_n(&m_nextTicket, __ATOMIC_ACQUIRE) != __atomic_load_n(&m_servingTicket, __ATOMIC_ACQUIRE);
     }
 
     /// @brief Return the compile-time lock hierarchy level of this spinlock.
     /// @return Associated `LockLevel` value.
-    static constexpr LockLevel level() noexcept { return Level; }
+    static constexpr LockLevel level() noexcept
+    {
+        return Level;
+    }
 
 private:
     /// @brief Monotonic ticket counter assigned to arriving acquirers.
@@ -132,13 +143,13 @@ private:
 /// @brief Interrupt-safe ticket spinlock disabling local interrupts while held.
 /// @tparam Level Lock hierarchy level from `LockLevel`.
 /// @tparam IrqPolicy Interrupt save/restore backend satisfying `IrqStatePolicy`.
-template <LockLevel Level, IrqStatePolicy IrqPolicy = NullIrqPolicy>
-class IrqSpinLock {
+template <LockLevel Level, IrqStatePolicy IrqPolicy = NullIrqPolicy> class IrqSpinLock {
 public:
     /// @brief Construct an unlocked interrupt-safe ticket spinlock.
     constexpr IrqSpinLock() noexcept = default;
 
     /// @brief Disable copy construction for interrupt-safe spinlocks.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - copy constructor of class template cannot be explicit
     IrqSpinLock(const IrqSpinLock&) = delete;
     /// @brief Disable copy assignment for interrupt-safe spinlocks.
     IrqSpinLock& operator=(const IrqSpinLock&) = delete;
@@ -168,18 +179,24 @@ public:
     void unlock() noexcept
     {
         const uint64_t flags = m_savedIrqFlags;
-        m_savedIrqFlags = 0ULL;
+        m_savedIrqFlags      = 0ULL;
         m_lock.unlock();
         IrqPolicy::restore(flags);
     }
 
     /// @brief Query whether any CPU currently holds this interrupt-safe spinlock.
     /// @return True when the underlying spinlock is held.
-    bool isLocked() const noexcept { return m_lock.isLocked(); }
+    bool isLocked() const noexcept
+    {
+        return m_lock.isLocked();
+    }
 
     /// @brief Return the compile-time lock hierarchy level of this spinlock.
     /// @return Associated `LockLevel` value.
-    static constexpr LockLevel level() noexcept { return Level; }
+    static constexpr LockLevel level() noexcept
+    {
+        return Level;
+    }
 
 private:
     /// @brief Underlying ticket spinlock providing mutual exclusion across cores.
@@ -190,8 +207,8 @@ private:
 
 /// @brief Non-copyable Resource Acquisition Is Initialisation (`RAII`) scope guard.
 /// @tparam Lock Lock type exposing `lock()` and `unlock()`.
-template <typename Lock>
-class ScopedLockGuard {
+// misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
+template <typename Lock> class ScopedLockGuard {
 public:
     /// @brief Acquire `lock` immediately on scope entry.
     /// @param lock Reference to the spinlock managed by this guard.
@@ -202,12 +219,21 @@ public:
     }
 
     /// @brief Release the managed lock on scope exit.
-    ~ScopedLockGuard() noexcept { m_lock.unlock(); }
+    ~ScopedLockGuard() noexcept
+    {
+        m_lock.unlock();
+    }
 
     /// @brief Disable copy construction for RAII lock guards.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - copy constructor of class template cannot be explicit
     ScopedLockGuard(const ScopedLockGuard&) = delete;
     /// @brief Disable copy assignment for RAII lock guards.
     ScopedLockGuard& operator=(const ScopedLockGuard&) = delete;
+    /// @brief Disable move construction for RAII lock guards.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - move constructor of class template cannot be explicit
+    ScopedLockGuard(ScopedLockGuard&&) = delete;
+    /// @brief Disable move assignment for RAII lock guards.
+    ScopedLockGuard& operator=(ScopedLockGuard&&) = delete;
 
 private:
     /// @brief Reference to the acquired spinlock.

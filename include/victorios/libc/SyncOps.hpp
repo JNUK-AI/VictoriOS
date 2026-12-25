@@ -56,7 +56,7 @@ inline constexpr int kMutexRobust = 1;
 /// @return True when `clockId` is `0` or `1`.
 constexpr bool isValidSyncClockId(int clockId) noexcept
 {
-    return clockId == 0 || clockId == 1;
+    return (clockId == 0) || (clockId == 1);
 }
 
 /// @brief Concept describing a futex wait and wake backend for synchronisation primitives.
@@ -87,15 +87,15 @@ struct MutexState {
     /// @return Zero on success, or `kSyncErrInval` when `mutexType` is invalid.
     int init(int mutexType, int robustAttr = kMutexStalled) noexcept
     {
-        if (mutexType != kMutexNormal && mutexType != kMutexRecursive && mutexType != kMutexErrorCheck)
+        if ((mutexType != kMutexNormal) && (mutexType != kMutexRecursive) && (mutexType != kMutexErrorCheck))
             return kSyncErrInval;
-        if (robustAttr != kMutexStalled && robustAttr != kMutexRobust)
+        if ((robustAttr != kMutexStalled) && (robustAttr != kMutexRobust))
             return kSyncErrInval;
         __atomic_store_n(&state, 0, __ATOMIC_RELAXED);
-        type = mutexType;
-        owner = 0ULL;
+        type      = mutexType;
+        owner     = 0ULL;
         recursion = 0U;
-        robust = robustAttr;
+        robust    = robustAttr;
         ownerDead = 0;
         return 0;
     }
@@ -129,10 +129,10 @@ struct MutexState {
     /// @return Zero on acquisition, `kSyncErrOwnerDead`, `kSyncErrNotRecoverable`, `kSyncErrBusy`, or `kSyncErrAgain`.
     int tryLock(uint64_t selfTid) noexcept
     {
-        if (robust == kMutexRobust && __atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) == 2)
+        if ((robust == kMutexRobust) && (__atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) == 2))
             return kSyncErrNotRecoverable;
         const uint64_t curOwner = __atomic_load_n(&owner, __ATOMIC_RELAXED);
-        if (selfTid != 0ULL && curOwner == selfTid) {
+        if ((selfTid != 0ULL) && (curOwner == selfTid)) {
             if (type == kMutexRecursive) {
                 if (recursion == 0xFFFFFFFFU)
                     return kSyncErrAgain;
@@ -149,17 +149,18 @@ struct MutexState {
     /// @brief Mark a dead-owner robust mutex consistent again.
     /// @param selfTid Calling thread identifier; must be the current owner.
     /// @return Zero on success, or `kSyncErrPerm` when the caller does not own the mutex.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     int consistent(uint64_t selfTid) noexcept
     {
-        if (robust != kMutexRobust
-            || __atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) != 1
-            || __atomic_load_n(&owner, __ATOMIC_ACQUIRE) != selfTid)
+        if ((robust != kMutexRobust) || (__atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) != 1)
+            || (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) != selfTid))
             return kSyncErrPerm;
         __atomic_store_n(&ownerDead, 0, __ATOMIC_RELEASE);
         return 0;
     }
 
     /// @brief Mark this robust mutex as owner-dead (called when the owner thread exits).
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     void markOwnerDead() noexcept
     {
         if (robust == kMutexRobust) {
@@ -172,13 +173,43 @@ struct MutexState {
     /// @brief Mark this robust mutex as owner-dead and wake one blocked waiter.
     /// @tparam TFutex Backend satisfying `FutexOps`.
     /// @param ops Futex wait and wake backend.
-    template <FutexOps TFutex>
-    void markOwnerDead(TFutex& ops) noexcept
+    template <FutexOps TFutex> void markOwnerDead(TFutex& ops) noexcept
     {
         if (robust == kMutexRobust) {
             markOwnerDead();
             (void)ops.wake(&state, 1);
         }
+    }
+
+    /// @brief Test whether a robust mutex is in an unrecoverable state.
+    /// @return True when the mutex is unrecoverable.
+    bool isNotRecoverable() const noexcept
+    {
+        return (robust == kMutexRobust) && (__atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) == 2);
+    }
+
+    /// @brief Handle re-entrant acquisition when the calling thread already owns the mutex.
+    /// @param selfTid Calling thread identifier.
+    /// @param outRc Output result code when handled.
+    /// @return True when the lock call completes immediately.
+    bool trySelfOwnedLock(uint64_t selfTid, int& outRc) noexcept
+    {
+        if ((selfTid == 0ULL) || (__atomic_load_n(&owner, __ATOMIC_RELAXED) != selfTid))
+            return false;
+        if (type == kMutexRecursive) {
+            if (recursion == 0xFFFFFFFFU) {
+                outRc = kSyncErrAgain;
+                return true;
+            }
+            ++recursion;
+            outRc = 0;
+            return true;
+        }
+        if (type == kMutexErrorCheck) {
+            outRc = kSyncErrDeadLk;
+            return true;
+        }
+        return false;
     }
 
     /// @brief Acquire the mutex, blocking on futex wait until `timeoutTicks` expires (`0` = unbounded).
@@ -187,45 +218,31 @@ struct MutexState {
     /// @param timeoutTicks Relative tick limit, or `0` for infinite wait.
     /// @param ops Futex wait and wake backend.
     /// @return Zero on success, `kSyncErrDeadLk`, or `kSyncErrTimedOut`.
-    template <FutexOps TFutex>
-    int timedLock(uint64_t selfTid, uint64_t timeoutTicks, TFutex& ops) noexcept
+    template <FutexOps TFutex> int timedLock(uint64_t selfTid, uint64_t timeoutTicks, TFutex& ops) noexcept
     {
-        if (robust == kMutexRobust && __atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) == 2)
+        if (isNotRecoverable())
             return kSyncErrNotRecoverable;
-        if (selfTid != 0ULL && __atomic_load_n(&owner, __ATOMIC_RELAXED) == selfTid) {
-            if (type == kMutexRecursive) {
-                if (recursion == 0xFFFFFFFFU)
-                    return kSyncErrAgain;
-                ++recursion;
-                return 0;
-            }
-            if (type == kMutexErrorCheck)
-                return kSyncErrDeadLk;
-        }
+        int selfRc = 0;
+        if (trySelfOwnedLock(selfTid, selfRc))
+            return selfRc;
 
         int expected = 0;
         if (__atomic_compare_exchange_n(&state, &expected, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
             return acquireOwnership(selfTid);
 
         for (;;) {
-            if (robust == kMutexRobust && __atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) == 2)
+            if (isNotRecoverable())
                 return kSyncErrNotRecoverable;
-            // Atomically mark contended (state=2) and check previous value.
-            // If the previous value was 0, the mutex was unlocked: we take it.
             const int old = __atomic_exchange_n(&state, 2, __ATOMIC_ACQUIRE);
             if (old == 0)
                 return acquireOwnership(selfTid);
-            // The mutex was held (old == 1 or 2). Sleep on the futex until
-            // the owner unlocks (state transitions to 0) or timeout expires.
             const int waitRc = static_cast<int>(ops.wait(&state, 2, timeoutTicks));
             if (waitRc == kSyncErrTimedOut) {
-                // On timeout, make one final attempt to acquire before giving up.
                 int retry = 0;
                 if (__atomic_compare_exchange_n(&state, &retry, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
                     return acquireOwnership(selfTid);
                 return kSyncErrTimedOut;
             }
-            // On wake or EINTR, loop back and retry the exchange.
         }
     }
 
@@ -234,8 +251,8 @@ struct MutexState {
     /// @param selfTid Calling thread identifier.
     /// @param ops Futex wait and wake backend.
     /// @return Zero on success, or `kSyncErrDeadLk` for error-check self-relock.
-    template <FutexOps TFutex>
-    int lock(uint64_t selfTid, TFutex& ops) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    template <FutexOps TFutex> int lock(uint64_t selfTid, TFutex& ops) noexcept
     {
         return timedLock(selfTid, 0ULL, ops);
     }
@@ -245,19 +262,18 @@ struct MutexState {
     /// @param selfTid Calling thread identifier.
     /// @param ops Futex wait and wake backend.
     /// @return Zero on success, or `kSyncErrPerm` when caller does not own the mutex.
-    template <FutexOps TFutex>
-    int unlock(uint64_t selfTid, TFutex& ops) noexcept
+    template <FutexOps TFutex> int unlock(uint64_t selfTid, TFutex& ops) noexcept
     {
         const uint64_t curOwner = __atomic_load_n(&owner, __ATOMIC_RELAXED);
         if (type != kMutexNormal) {
-            if (curOwner == 0ULL || (selfTid != 0ULL && curOwner != selfTid))
+            if ((curOwner == 0ULL) || ((selfTid != 0ULL) && (curOwner != selfTid)))
                 return kSyncErrPerm;
         }
-        if (type == kMutexRecursive && recursion > 1U) {
+        if ((type == kMutexRecursive) && (recursion > 1U)) {
             --recursion;
             return 0;
         }
-        if (robust == kMutexRobust && __atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) == 1) {
+        if ((robust == kMutexRobust) && (__atomic_load_n(&ownerDead, __ATOMIC_ACQUIRE) == 1)) {
             __atomic_store_n(&ownerDead, 2, __ATOMIC_RELEASE);
             recursion = 0U;
             __atomic_store_n(&owner, 0ULL, __ATOMIC_RELAXED);
@@ -281,6 +297,7 @@ struct CondState {
     int seq { 0 };
 
     /// @brief Reset the condition variable sequence counter.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     void init() noexcept
     {
         __atomic_store_n(&seq, 0, __ATOMIC_RELAXED);
@@ -294,6 +311,7 @@ struct CondState {
     /// @param timeoutTicks Relative tick timeout, or `0` for unbounded wait.
     /// @return Zero on wakeup, or `kSyncErrTimedOut` when timeout expires.
     template <FutexOps TFutex>
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     int wait(MutexState& mtx, uint64_t selfTid, TFutex& ops, uint64_t timeoutTicks = 0ULL) noexcept
     {
         const int observed = __atomic_load_n(&seq, __ATOMIC_ACQUIRE);
@@ -302,7 +320,7 @@ struct CondState {
             return unlockRc;
         const int waitRc = static_cast<int>(ops.wait(&seq, observed, timeoutTicks));
         (void)mtx.lock(selfTid, ops);
-        if (waitRc == kSyncErrTimedOut && __atomic_load_n(&seq, __ATOMIC_ACQUIRE) == observed)
+        if ((waitRc == kSyncErrTimedOut) && (__atomic_load_n(&seq, __ATOMIC_ACQUIRE) == observed))
             return kSyncErrTimedOut;
         return 0;
     }
@@ -310,6 +328,7 @@ struct CondState {
     /// @brief Wake one thread waiting on the condition variable.
     /// @tparam TFutex Backend satisfying `FutexOps`.
     /// @param ops Futex wait and wake backend.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     void signal(FutexOps auto& ops) noexcept
     {
         __atomic_fetch_add(&seq, 1, __ATOMIC_RELEASE);
@@ -319,6 +338,7 @@ struct CondState {
     /// @brief Wake all threads waiting on the condition variable.
     /// @tparam TFutex Backend satisfying `FutexOps`.
     /// @param ops Futex wait and wake backend.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     void broadcast(FutexOps auto& ops) noexcept
     {
         __atomic_fetch_add(&seq, 1, __ATOMIC_RELEASE);
@@ -336,8 +356,8 @@ struct OnceState {
     /// @param initRoutine Zero-argument initialisation callback.
     /// @param ops Futex wait and wake backend.
     /// @return Zero on success, or `kSyncErrInval` when `initRoutine` is null.
-    template <FutexOps TFutex>
-    int callOnce(void (*initRoutine)(void), TFutex& ops) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
+    template <FutexOps TFutex> int callOnce(void (*initRoutine)(void), TFutex& ops) noexcept
     {
         if (initRoutine == nullptr)
             return kSyncErrInval;
@@ -375,6 +395,7 @@ struct RwLockState {
 
     /// @brief Try acquiring a shared read lock without blocking.
     /// @return Zero on success, or `kSyncErrBusy` when a writer holds the lock.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     int tryRdLock() noexcept
     {
         for (;;) {
@@ -393,8 +414,7 @@ struct RwLockState {
     /// @param ops Futex wait and wake backend.
     /// @param timeoutTicks Relative tick timeout, or `0` for unbounded wait.
     /// @return Zero on success, or `kSyncErrTimedOut` on timeout.
-    template <FutexOps TFutex>
-    int rdLock(TFutex& ops, uint64_t timeoutTicks = 0ULL) noexcept
+    template <FutexOps TFutex> int rdLock(TFutex& ops, uint64_t timeoutTicks = 0ULL) noexcept
     {
         for (;;) {
             if (tryRdLock() == 0)
@@ -403,7 +423,7 @@ struct RwLockState {
             if (__atomic_load_n(&state, __ATOMIC_RELAXED) >= 0)
                 continue;
             const int waitRc = static_cast<int>(ops.wait(&waitWord, seq, timeoutTicks));
-            if (waitRc == kSyncErrTimedOut && tryRdLock() != 0)
+            if ((waitRc == kSyncErrTimedOut) && (tryRdLock() != 0))
                 return kSyncErrTimedOut;
         }
     }
@@ -427,10 +447,9 @@ struct RwLockState {
     /// @param ops Futex wait and wake backend.
     /// @param timeoutTicks Relative tick timeout, or `0` for unbounded wait.
     /// @return Zero on success, `kSyncErrDeadLk`, or `kSyncErrTimedOut`.
-    template <FutexOps TFutex>
-    int wrLock(uint64_t selfTid, TFutex& ops, uint64_t timeoutTicks = 0ULL) noexcept
+    template <FutexOps TFutex> int wrLock(uint64_t selfTid, TFutex& ops, uint64_t timeoutTicks = 0ULL) noexcept
     {
-        if (selfTid != 0ULL && __atomic_load_n(&state, __ATOMIC_RELAXED) == -1 && writerOwner == selfTid)
+        if ((selfTid != 0ULL) && (__atomic_load_n(&state, __ATOMIC_RELAXED) == -1) && (writerOwner == selfTid))
             return kSyncErrDeadLk;
         for (;;) {
             if (tryWrLock(selfTid) == 0)
@@ -439,7 +458,7 @@ struct RwLockState {
             if (__atomic_load_n(&state, __ATOMIC_RELAXED) == 0)
                 continue;
             const int waitRc = static_cast<int>(ops.wait(&waitWord, seq, timeoutTicks));
-            if (waitRc == kSyncErrTimedOut && tryWrLock(selfTid) != 0)
+            if ((waitRc == kSyncErrTimedOut) && (tryWrLock(selfTid) != 0))
                 return kSyncErrTimedOut;
         }
     }
@@ -449,15 +468,14 @@ struct RwLockState {
     /// @param selfTid Calling thread identifier.
     /// @param ops Futex wait and wake backend.
     /// @return Zero on success, or `kSyncErrPerm` when caller does not own the lock.
-    template <FutexOps TFutex>
-    int unlock(uint64_t selfTid, TFutex& ops) noexcept
+    template <FutexOps TFutex> int unlock(uint64_t selfTid, TFutex& ops) noexcept
     {
         const int cur = __atomic_load_n(&state, __ATOMIC_RELAXED);
         if (cur == 0)
             return kSyncErrPerm;
         if (cur == -1) {
             // Write-locked: only the writer owner may unlock.
-            if (selfTid != 0ULL && writerOwner != selfTid)
+            if ((selfTid != 0ULL) && (writerOwner != selfTid))
                 return kSyncErrPerm;
             writerOwner = 0ULL;
             __atomic_store_n(&state, 0, __ATOMIC_RELEASE);
@@ -492,7 +510,7 @@ struct BarrierState {
     {
         if (targetCount == 0U)
             return kSyncErrInval;
-        count = targetCount;
+        count   = targetCount;
         arrived = 0U;
         __atomic_store_n(&generation, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&lockWord, 0, __ATOMIC_RELAXED);
@@ -503,13 +521,11 @@ struct BarrierState {
     /// @tparam TFutex Backend satisfying `FutexOps`.
     /// @param ops Futex wait and wake backend.
     /// @return `kBarrierSerialThread` for the last thread, `0` for others, or `kSyncErrInval`.
-    template <FutexOps TFutex>
-    int wait(TFutex& ops) noexcept
+    template <FutexOps TFutex> int wait(TFutex& ops) noexcept
     {
         if (count == 0U)
             return kSyncErrInval;
-        while (__atomic_exchange_n(&lockWord, 1, __ATOMIC_ACQUIRE) != 0) {
-        }
+        while (__atomic_exchange_n(&lockWord, 1, __ATOMIC_ACQUIRE) != 0) { }
         const int myGen = __atomic_load_n(&generation, __ATOMIC_RELAXED);
         ++arrived;
         if (arrived == count) {
@@ -536,6 +552,7 @@ struct SemState {
     /// @brief Initialise the semaphore with `initialValue`.
     /// @param initialValue Non-negative initial permit count.
     /// @return Zero on success, or `kSyncErrInval` when `initialValue < 0`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     int init(int initialValue) noexcept
     {
         if (initialValue < 0)
@@ -547,6 +564,7 @@ struct SemState {
 
     /// @brief Decrement the semaphore without blocking when a permit is available.
     /// @return Zero on success, or `kSyncErrAgain` when `count == 0`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     int tryWait() noexcept
     {
         for (;;) {
@@ -563,8 +581,7 @@ struct SemState {
     /// @param ops Futex wait and wake backend.
     /// @param timeoutTicks Relative tick timeout, or `0` for unbounded wait.
     /// @return Zero on success, or `kSyncErrTimedOut` on timeout.
-    template <FutexOps TFutex>
-    int wait(TFutex& ops, uint64_t timeoutTicks = 0ULL) noexcept
+    template <FutexOps TFutex> int wait(TFutex& ops, uint64_t timeoutTicks = 0ULL) noexcept
     {
         for (;;) {
             if (tryWait() == 0)
@@ -574,7 +591,7 @@ struct SemState {
             __atomic_fetch_sub(&waiters, 1, __ATOMIC_SEQ_CST);
             if (waitRc == kSyncErrIntr)
                 return kSyncErrIntr;
-            if (waitRc == kSyncErrTimedOut && tryWait() != 0)
+            if ((waitRc == kSyncErrTimedOut) && (tryWait() != 0))
                 return kSyncErrTimedOut;
         }
     }
@@ -583,8 +600,8 @@ struct SemState {
     /// @tparam TFutex Backend satisfying `FutexOps`.
     /// @param ops Futex wait and wake backend.
     /// @return Zero on success, or `kSyncErrInval` on integer overflow.
-    template <FutexOps TFutex>
-    int post(TFutex& ops) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
+    template <FutexOps TFutex> int post(TFutex& ops) noexcept
     {
         int cur = __atomic_load_n(&count, __ATOMIC_RELAXED);
         for (;;) {
@@ -616,6 +633,7 @@ struct SpinState {
     int locked { 0 };
 
     /// @brief Initialise the spinlock in unlocked state.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     void init() noexcept
     {
         __atomic_store_n(&locked, 0, __ATOMIC_RELAXED);
@@ -623,6 +641,7 @@ struct SpinState {
 
     /// @brief Try acquiring the spinlock once without spinning.
     /// @return Zero on acquisition, or `kSyncErrBusy` when already held.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     int tryLock() noexcept
     {
         int expected = 0;
@@ -634,11 +653,11 @@ struct SpinState {
     /// @brief Spin until the spinlock is acquired.
     void lock() noexcept
     {
-        while (tryLock() != 0) {
-        }
+        while (tryLock() != 0) { }
     }
 
     /// @brief Release the spinlock.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     void unlock() noexcept
     {
         __atomic_store_n(&locked, 0, __ATOMIC_RELEASE);

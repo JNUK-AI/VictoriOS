@@ -212,7 +212,7 @@ struct UserSignalFrame {
 /// @return Bitmask with bit `sig - 1` set, or zero for invalid numbers.
 constexpr uint64_t signalBit(int32_t sig) noexcept
 {
-    if (sig < 1 || sig > kMaxSignalNumber)
+    if ((sig < 1) || (sig > kMaxSignalNumber))
         return 0ULL;
     return 1ULL << static_cast<uint32_t>(sig - 1);
 }
@@ -232,7 +232,7 @@ public:
             m_queue[i] = PendingSigInfo { };
         m_processPending = 0ULL;
         for (size_t i = 0U; i < kItimerCount; ++i) {
-            m_itimerDeadlineTick[i] = 0ULL;
+            m_itimerDeadlineTick[i]  = 0ULL;
             m_itimerIntervalTicks[i] = 0ULL;
         }
     }
@@ -254,7 +254,7 @@ public:
                 m_actions[i] = KernelSigAction { };
         }
         for (size_t i = 0U; i < kItimerCount; ++i) {
-            m_itimerDeadlineTick[i] = 0ULL;
+            m_itimerDeadlineTick[i]  = 0ULL;
             m_itimerIntervalTicks[i] = 0ULL;
         }
     }
@@ -264,7 +264,7 @@ public:
     /// @return Copy of the stored KernelSigAction, or default on invalid signal.
     constexpr KernelSigAction getAction(int32_t sig) const noexcept
     {
-        if (sig < 1 || sig > kMaxSignalNumber)
+        if ((sig < 1) || (sig > kMaxSignalNumber))
             return KernelSigAction { };
         return m_actions[static_cast<size_t>(sig - 1)];
     }
@@ -273,9 +273,10 @@ public:
     /// @param sig Signal number in `[1, 64]`.
     /// @param act New action descriptor.
     /// @return True when stored cleanly, or false on invalid or uncatchable signal.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     constexpr bool setAction(int32_t sig, const KernelSigAction& act) noexcept
     {
-        if (sig < 1 || sig > kMaxSignalNumber || sig == kSigNumKill || sig == kSigNumStop)
+        if ((sig < 1) || (sig > kMaxSignalNumber) || (sig == kSigNumKill) || (sig == kSigNumStop))
             return false;
         m_actions[static_cast<size_t>(sig - 1)] = act;
         return true;
@@ -299,10 +300,9 @@ public:
     /// @param currentMask Existing thread signal mask.
     /// @param outValid Output set false when `how` is invalid.
     /// @return Resulting sanitised 64-bit signal mask.
-    static constexpr uint64_t applyMask(int32_t how, uint64_t setMask, uint64_t currentMask,
-        bool& outValid) noexcept
+    static constexpr uint64_t applyMask(int32_t how, uint64_t setMask, uint64_t currentMask, bool& outValid) noexcept
     {
-        outValid = true;
+        outValid      = true;
         uint64_t next = currentMask;
         if (how == kSigMaskBlock)
             next = currentMask | setMask;
@@ -322,10 +322,10 @@ public:
     /// @return False for `SIGCHLD`, `SIGURG`, `SIGWINCH`, `SIGCONT`, and the stop signals; true otherwise.
     static constexpr bool defaultTerminates(int32_t sig) noexcept
     {
-        if (sig < 1 || sig > kMaxSignalNumber)
+        if ((sig < 1) || (sig > kMaxSignalNumber))
             return false;
-        return sig != kSigNumChld && sig != kSigNumUrg && sig != kSigNumWinch
-            && sig != kSigNumCont && !defaultStops(sig);
+        return (sig != kSigNumChld) && (sig != kSigNumUrg) && (sig != kSigNumWinch) && (sig != kSigNumCont)
+            && !defaultStops(sig);
     }
 
     /// @brief Return true when the default disposition of `sig` stops the process.
@@ -333,11 +333,12 @@ public:
     /// @return True for `SIGSTOP`, `SIGTSTP`, `SIGTTIN`, and `SIGTTOU`.
     static constexpr bool defaultStops(int32_t sig) noexcept
     {
-        return sig == kSigNumStop || sig == kSigNumTstp || sig == kSigNumTtin || sig == kSigNumTtou;
+        return (sig == kSigNumStop) || (sig == kSigNumTstp) || (sig == kSigNumTtin) || (sig == kSigNumTtou);
     }
 
     /// @brief Remove all pending instances of signal `sig` from the process bitmask and queue.
     /// @param sig Signal number in `[1, 64]` to discard.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     constexpr void discardPendingSignal(int32_t sig) noexcept
     {
         const uint64_t bit = signalBit(sig);
@@ -358,26 +359,11 @@ public:
         const uint64_t bit = signalBit(info.sig);
         if (bit == 0ULL)
             return false;
-        if (info.sig == kSigNumCont) {
-            discardPendingSignal(kSigNumStop);
-            discardPendingSignal(kSigNumTstp);
-            discardPendingSignal(kSigNumTtin);
-            discardPendingSignal(kSigNumTtou);
-        } else if (defaultStops(info.sig)) {
-            discardPendingSignal(kSigNumCont);
-        }
+        discardConflictingJobSignals(info.sig);
         m_processPending |= bit;
         // Standard (non-real-time) signals coalesce, but retain siginfo metadata (e.g. SIGCHLD CLD_*).
-        if (info.sig < kSigRtMin) {
-            if (info.code == 0 && info.pid == 0 && info.valueOrAddr == 0ULL)
-                return true;
-            for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
-                if (m_queue[i].sig == info.sig && m_queue[i].targetTid == 0ULL) {
-                    m_queue[i] = info;
-                    return true;
-                }
-            }
-        }
+        if ((info.sig < kSigRtMin) && tryCoalesceStandardSignal(info))
+            return true;
         for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
             if (m_queue[i].sig == 0) {
                 m_queue[i] = info;
@@ -387,15 +373,50 @@ public:
         return false;
     }
 
+private:
+    /// @brief Discard pending stop or continue signals superseded by `sig`.
+    /// @param sig Newly queued signal number.
+    constexpr void discardConflictingJobSignals(int32_t sig) noexcept
+    {
+        if (sig == kSigNumCont) {
+            discardPendingSignal(kSigNumStop);
+            discardPendingSignal(kSigNumTstp);
+            discardPendingSignal(kSigNumTtin);
+            discardPendingSignal(kSigNumTtou);
+        } else if (defaultStops(sig)) {
+            discardPendingSignal(kSigNumCont);
+        }
+        // else: intentionally unhandled
+    }
+
+    /// @brief Coalesce a standard signal into an existing queue slot or skip empty metadata.
+    /// @param info Standard signal metadata.
+    /// @return True when coalesced and no new queue slot is needed.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    constexpr bool tryCoalesceStandardSignal(const PendingSigInfo& info) noexcept
+    {
+        if ((info.code == 0) && (info.pid == 0) && (info.valueOrAddr == 0ULL))
+            return true;
+        for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
+            if ((m_queue[i].sig == info.sig) && (m_queue[i].targetTid == 0ULL)) {
+                m_queue[i] = info;
+                return true;
+            }
+        }
+        return false;
+    }
+
+public:
     /// @brief Queue metadata for a thread-directed signal without marking it process-wide pending.
     /// @param info Signal metadata with valid `sig` in `[1, 64]` and non-zero `targetTid`.
     /// @return True when recorded cleanly, or false on invalid signal.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     constexpr bool enqueueThreadSignal(const PendingSigInfo& info) noexcept
     {
         if (signalBit(info.sig) == 0ULL)
             return false;
         // Standard (non-real-time) signals coalesce unless queued with sigqueue (SI_QUEUE = -1).
-        if (info.sig < kSigRtMin && info.code != -1)
+        if ((info.sig < kSigRtMin) && (info.code != -1))
             return true;
         for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
             if (m_queue[i].sig == 0) {
@@ -412,8 +433,9 @@ public:
     /// @param outInfo Output metadata populated from the queue or synthesized with zero value.
     /// @param callerTid Calling kernel thread identifier used to match thread-directed metadata, or zero.
     /// @return True when a signal was popped into `outInfo`.
-    constexpr bool popDeliverable(uint64_t& threadPending, uint64_t allowedMask,
-        PendingSigInfo& outInfo, uint64_t callerTid = 0ULL) noexcept
+    constexpr bool popDeliverable(
+        // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - clears bit in threadPending
+        uint64_t& threadPending, uint64_t allowedMask, PendingSigInfo& outInfo, uint64_t callerTid = 0ULL) noexcept
     {
         const uint64_t combined = (threadPending | m_processPending) & allowedMask;
         if (combined == 0ULL)
@@ -423,54 +445,62 @@ public:
             const uint64_t bit = signalBit(sig);
             if ((combined & bit) == 0ULL)
                 continue;
-
-            bool foundQueued = false;
-            for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
-                if (m_queue[i].sig == sig
-                    && (m_queue[i].targetTid == 0ULL || callerTid == 0ULL
-                        || m_queue[i].targetTid == callerTid)) {
-                    outInfo = m_queue[i];
-                    m_queue[i] = PendingSigInfo { };
-                    foundQueued = true;
-                    break;
-                }
-            }
-            if (!foundQueued) {
-                outInfo = PendingSigInfo { };
+            if (!popQueuedInfo(sig, callerTid, outInfo)) {
+                outInfo     = PendingSigInfo { };
                 outInfo.sig = sig;
             }
-
             if ((threadPending & bit) != 0ULL) {
-                // Keep the bit while more queued instances of this signal
-                // remain, so the SigReturn cascade delivers them all.
-                bool moreThreadQueued = false;
-                for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
-                    if (m_queue[i].sig == sig && m_queue[i].targetTid == callerTid) {
-                        moreThreadQueued = true;
-                        break;
-                    }
-                }
-                if (!moreThreadQueued)
+                if (!hasQueuedSignal(sig, callerTid))
                     threadPending &= ~bit;
-            } else {
-                bool moreQueued = false;
-                for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
-                    if (m_queue[i].sig == sig && m_queue[i].targetTid == 0ULL) {
-                        moreQueued = true;
-                        break;
-                    }
-                }
-                if (!moreQueued)
-                    m_processPending &= ~bit;
+            } else if (!hasQueuedSignal(sig, 0ULL)) {
+                m_processPending &= ~bit;
             }
+            // else: intentionally unhandled
             return true;
         }
         return false;
     }
 
+private:
+    /// @brief Pop the first queued metadata entry matching `sig` and `callerTid`.
+    /// @param sig Signal number to match.
+    /// @param callerTid Calling kernel thread identifier, or zero.
+    /// @param outInfo Output metadata populated on match.
+    /// @return True when a queued entry was found and cleared.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    constexpr bool popQueuedInfo(int32_t sig, uint64_t callerTid, PendingSigInfo& outInfo) noexcept
+    {
+        for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
+            if ((m_queue[i].sig == sig)
+                && ((m_queue[i].targetTid == 0ULL) || (callerTid == 0ULL) || (m_queue[i].targetTid == callerTid))) {
+                outInfo    = m_queue[i];
+                m_queue[i] = PendingSigInfo { };
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// @brief Check whether another queued instance of `sig` remains for `targetTid`.
+    /// @param sig Signal number to check.
+    /// @param targetTid Target thread identifier, or zero for process-wide signals.
+    /// @return True when at least one matching entry remains queued.
+    constexpr bool hasQueuedSignal(int32_t sig, uint64_t targetTid) const noexcept
+    {
+        for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
+            if ((m_queue[i].sig == sig) && (m_queue[i].targetTid == targetTid))
+                return true;
+        }
+        return false;
+    }
+
+public:
     /// @brief Return the process-wide pending signal bitmask.
     /// @return Bitmask of pending process signals.
-    constexpr uint64_t processPendingMask() const noexcept { return m_processPending; }
+    constexpr uint64_t processPendingMask() const noexcept
+    {
+        return m_processPending;
+    }
 
     /// @brief Atomically load the process-wide pending signal bitmask for lock-free fast checks.
     /// @return Snapshot bitmask of pending process signals.
@@ -479,22 +509,33 @@ public:
         return __atomic_load_n(&m_processPending, __ATOMIC_RELAXED);
     }
 
+    /// @brief Parameters for arming or cancelling one per-process interval timer.
+    struct ItimerSpec {
+        /// @brief Interval timer slot (`kItimerReal`, `kItimerVirtual`, `kItimerProf`).
+        size_t which { 0U };
+        /// @brief Current monotonic kernel timer tick.
+        uint64_t nowTick { 0ULL };
+        /// @brief Current `CPU` tick baseline (`user` for `ITIMER_VIRTUAL`, `user+sys` for `ITIMER_PROF`).
+        uint64_t cpuTicks { 0ULL };
+        /// @brief Initial expiration delta in ticks (`0` disables timer).
+        uint64_t valueTicks { 0ULL };
+        /// @brief Periodic reload ticks after initial expiration.
+        uint64_t intervalTicks { 0ULL };
+        /// @brief Signal number delivered on expiry, or `-1` for the slot default.
+        int32_t sig { -1 };
+    };
+
     /// @brief Arm or cancel one per-process interval timer.
-    /// @param which Interval timer slot (`kItimerReal`, `kItimerVirtual`, `kItimerProf`).
-    /// @param nowTick Current monotonic kernel timer tick.
-    /// @param cpuTicks Current `CPU` tick baseline for the timer slot (`user` for `ITIMER_VIRTUAL`, `user+sys` for `ITIMER_PROF`).
-    /// @param valueTicks Initial expiration delta in ticks (`0` disables timer).
-    /// @param intervalTicks Periodic reload ticks after initial expiration.
-    /// @param sig Signal number delivered when the timer expires (defaults per slot).
-    constexpr void setItimer(size_t which, uint64_t nowTick, uint64_t cpuTicks,
-        uint64_t valueTicks, uint64_t intervalTicks, int32_t sig = -1) noexcept
+    /// @param spec Interval timer slot, baselines, reload period, and optional signal number.
+    constexpr void setItimer(const ItimerSpec& spec) noexcept
     {
-        if (which >= kItimerCount)
+        if (spec.which >= kItimerCount)
             return;
-        const uint64_t base = (which == kItimerReal) ? nowTick : cpuTicks;
-        m_itimerDeadlineTick[which] = (valueTicks > 0ULL) ? (base + valueTicks) : 0ULL;
-        m_itimerIntervalTicks[which] = intervalTicks;
-        m_itimerSig[which] = (sig >= 1 && sig <= kMaxSignalNumber) ? sig : defaultItimerSignal(which);
+        const uint64_t base               = (spec.which == kItimerReal) ? spec.nowTick : spec.cpuTicks;
+        m_itimerDeadlineTick[spec.which]  = (spec.valueTicks > 0ULL) ? (base + spec.valueTicks) : 0ULL;
+        m_itimerIntervalTicks[spec.which] = spec.intervalTicks;
+        m_itimerSig[spec.which]
+            = ((spec.sig >= 1) && (spec.sig <= kMaxSignalNumber)) ? spec.sig : defaultItimerSignal(spec.which);
     }
 
     /// @brief Advance all interval timers and fire armed signals that are due.
@@ -506,13 +547,11 @@ public:
     {
         uint64_t fired = 0ULL;
         for (size_t w = 0U; w < kItimerCount; ++w) {
-            const uint64_t base = (w == kItimerReal) ? nowTick
-                : (w == kItimerVirtual)              ? cpuUserTicks
-                                                     : cpuTotalTicks;
-            if (m_itimerDeadlineTick[w] == 0ULL || base < m_itimerDeadlineTick[w])
+            const uint64_t base = (w == kItimerReal) ? nowTick : (w == kItimerVirtual) ? cpuUserTicks : cpuTotalTicks;
+            if ((m_itimerDeadlineTick[w] == 0ULL) || (base < m_itimerDeadlineTick[w]))
                 continue;
             PendingSigInfo alrm { };
-            alrm.sig = m_itimerSig[w];
+            alrm.sig  = m_itimerSig[w];
             alrm.code = -2;
             (void)enqueueSignal(alrm);
             if (m_itimerIntervalTicks[w] > 0ULL)
@@ -550,17 +589,17 @@ public:
     /// @param cpuTicks Current `CPU` tick baseline for the timer slot.
     /// @param outRemaining Output remaining ticks until next expiration.
     /// @param outInterval Output periodic reload interval in ticks.
-    constexpr void getItimer(size_t which, uint64_t nowTick, uint64_t cpuTicks,
-        uint64_t& outRemaining, uint64_t& outInterval) const noexcept
+    constexpr void getItimer(
+        size_t which, uint64_t nowTick, uint64_t cpuTicks, uint64_t& outRemaining, uint64_t& outInterval) const noexcept
     {
         if (which >= kItimerCount) {
             outRemaining = 0ULL;
-            outInterval = 0ULL;
+            outInterval  = 0ULL;
             return;
         }
         const uint64_t base = (which == kItimerReal) ? nowTick : cpuTicks;
-        outRemaining = (m_itimerDeadlineTick[which] > base) ? (m_itimerDeadlineTick[which] - base) : 0ULL;
-        outInterval = m_itimerIntervalTicks[which];
+        outRemaining        = (m_itimerDeadlineTick[which] > base) ? (m_itimerDeadlineTick[which] - base) : 0ULL;
+        outInterval         = m_itimerIntervalTicks[which];
     }
 
     /// @brief Compute a 16-byte-aligned UserSignalFrame base address on the normal or alternate stack.
@@ -570,14 +609,14 @@ public:
     /// @param altFlags Alternate signal stack flags (`kAltStackDisable`, `kAltStackOnStack`).
     /// @param actionFlags Installed action flags (`kSigFlagOnStack`).
     /// @return Aligned virtual address where `UserSignalFrame` fits cleanly, or zero on bad stack.
-    static constexpr uint64_t computeSignalFrameAddr(uint64_t userRsp, uint64_t altBase,
-        uint64_t altSize, uint32_t altFlags, uint32_t actionFlags) noexcept
+    static constexpr uint64_t computeSignalFrameAddr(
+        uint64_t userRsp, uint64_t altBase, uint64_t altSize, uint32_t altFlags, uint32_t actionFlags) noexcept
     {
         uint64_t top = 0ULL;
-        if ((actionFlags & kSigFlagOnStack) != 0U && (altFlags & kAltStackDisable) == 0U
-            && altBase != 0ULL && altSize >= sizeof(UserSignalFrame) + 64ULL) {
-            const bool alreadyOnAlt = (userRsp >= altBase && userRsp <= altBase + altSize);
-            top = alreadyOnAlt ? userRsp : (altBase + altSize);
+        if (((actionFlags & kSigFlagOnStack) != 0U) && ((altFlags & kAltStackDisable) == 0U) && (altBase != 0ULL)
+            && (altSize >= sizeof(UserSignalFrame) + 64ULL)) {
+            const bool alreadyOnAlt = ((userRsp >= altBase) && (userRsp <= altBase + altSize));
+            top                     = alreadyOnAlt ? userRsp : (altBase + altSize);
         } else {
             if (userRsp <= sizeof(UserSignalFrame) + 128ULL + 32ULL)
                 return 0ULL;

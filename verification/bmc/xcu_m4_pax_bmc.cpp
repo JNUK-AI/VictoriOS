@@ -25,10 +25,15 @@ int main()
     assert(parsed == raw);
 
     char subst[16] { };
-    assert(victorios::xcu::applyPaxSubst("a/b/c", "b", "Z", false, subst, sizeof(subst)));
+    const victorios::xcu::PaxSubstSpec paxSpec { "a/b/c", "b", "Z", false };
+    assert(victorios::xcu::applyPaxSubst(paxSpec, subst, sizeof(subst)));
     assert(subst[0] == 'a' && subst[2] == 'Z');
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

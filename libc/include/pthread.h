@@ -78,20 +78,11 @@ extern "C" {
 #define PTHREAD_STACK_MIN 16384
 
 /// @brief Static initialiser for `pthread_mutex_t`.
-#define PTHREAD_MUTEX_INITIALIZER \
-    {                             \
-        0, 0, 0ULL, 0U, 0, 0      \
-    }
+#define PTHREAD_MUTEX_INITIALIZER { 0, 0, 0ULL, 0U, 0, 0 }
 /// @brief Static initialiser for `pthread_cond_t`.
-#define PTHREAD_COND_INITIALIZER \
-    {                            \
-        0, 0                     \
-    }
+#define PTHREAD_COND_INITIALIZER { 0, 0 }
 /// @brief Static initialiser for `pthread_rwlock_t`.
-#define PTHREAD_RWLOCK_INITIALIZER \
-    {                              \
-        0, 0ULL, 0                 \
-    }
+#define PTHREAD_RWLOCK_INITIALIZER { 0, 0ULL, 0 }
 /// @brief Non-portable rwlock kind: prefer readers (glibc `_NP` extension).
 #define PTHREAD_RWLOCK_PREFER_READER_NP 0
 /// @brief Non-portable rwlock kind: prefer writers (glibc `_NP` extension).
@@ -114,19 +105,15 @@ struct _pthread_cleanup_node {
 };
 
 /// @brief Push a thread cancellation cleanup handler onto the current thread stack.
-#define pthread_cleanup_push(fn, a)           \
-    do {                                      \
-        struct _pthread_cleanup_node _pcn = { \
-            (fn),                             \
-            (a),                              \
-            __victorios_cleanup_top()         \
-        };                                    \
+#define pthread_cleanup_push(fn, a)                                                                                    \
+    do {                                                                                                               \
+        struct _pthread_cleanup_node _pcn = { (fn), (a), __victorios_cleanup_top() };                                  \
         __victorios_cleanup_push(&_pcn);
 
 /// @brief Pop and optionally execute the top thread cancellation cleanup handler.
-#define pthread_cleanup_pop(execute)    \
-    __victorios_cleanup_pop((execute)); \
-    }                                   \
+#define pthread_cleanup_pop(execute)                                                                                   \
+    __victorios_cleanup_pop((execute));                                                                                \
+    }                                                                                                                  \
     while (0)
 
 /// @brief Return the top cleanup node pointer for the calling thread.
@@ -265,8 +252,7 @@ int pthread_mutex_timedlock(pthread_mutex_t* mutex, const struct timespec* absti
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abstime Absolute timeout deadline.
 /// @return Zero on success, `EINVAL`, or `ETIMEDOUT`.
-int pthread_mutex_clocklock(pthread_mutex_t* mutex, clockid_t clock_id,
-    const struct timespec* abstime);
+int pthread_mutex_clocklock(pthread_mutex_t* mutex, clockid_t clock_id, const struct timespec* abstime);
 /// @brief Release `mutex`.
 /// @param mutex Mutex object pointer.
 /// @return Zero on success, or positive error number.
@@ -345,8 +331,8 @@ int pthread_cond_timedwait(pthread_cond_t* cond, pthread_mutex_t* mutex, const s
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abstime Absolute timeout deadline.
 /// @return Zero on success, `EINVAL`, or `ETIMEDOUT`.
-int pthread_cond_clockwait(pthread_cond_t* cond, pthread_mutex_t* mutex,
-    clockid_t clock_id, const struct timespec* abstime);
+int pthread_cond_clockwait(
+    pthread_cond_t* cond, pthread_mutex_t* mutex, clockid_t clock_id, const struct timespec* abstime);
 /// @brief Wake one thread waiting on `cond`.
 /// @param cond Condition variable pointer.
 /// @return Zero on success, or `EINVAL`.
@@ -406,8 +392,7 @@ int pthread_rwlock_timedrdlock(pthread_rwlock_t* rwlock, const struct timespec* 
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abstime Absolute timeout deadline.
 /// @return Zero on success, `EINVAL`, or `ETIMEDOUT`.
-int pthread_rwlock_clockrdlock(pthread_rwlock_t* rwlock, clockid_t clock_id,
-    const struct timespec* abstime);
+int pthread_rwlock_clockrdlock(pthread_rwlock_t* rwlock, clockid_t clock_id, const struct timespec* abstime);
 /// @brief Acquire exclusive write lock on `rwlock`.
 /// @param rwlock Read-write lock pointer.
 /// @return Zero on success, or positive error number.
@@ -426,8 +411,7 @@ int pthread_rwlock_timedwrlock(pthread_rwlock_t* rwlock, const struct timespec* 
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abstime Absolute timeout deadline.
 /// @return Zero on success, `EINVAL`, or `ETIMEDOUT`.
-int pthread_rwlock_clockwrlock(pthread_rwlock_t* rwlock, clockid_t clock_id,
-    const struct timespec* abstime);
+int pthread_rwlock_clockwrlock(pthread_rwlock_t* rwlock, clockid_t clock_id, const struct timespec* abstime);
 /// @brief Release shared or exclusive hold on `rwlock`.
 /// @param rwlock Read-write lock pointer.
 /// @return Zero on success, or `EPERM`.

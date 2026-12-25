@@ -7,7 +7,8 @@
 
 namespace victorios::hal {
 
-/// @brief Base Input/Output (I/O) port address of Communication Port 1 (COM1) 16550 Universal Asynchronous Receiver/Transmitter (UART).
+/// @brief Base Input/Output (I/O) port address of Communication Port 1 (COM1) 16550 Universal Asynchronous
+/// Receiver/Transmitter (UART).
 inline constexpr uint16_t kCom1BasePort = 0x03F8U;
 
 /// @brief UART transmit and receive data register offset when Divisor Latch Access Bit (DLAB) equals zero.
@@ -36,8 +37,7 @@ inline constexpr uint8_t kUartLsrTransmitEmpty = 0x20U;
 
 /// @brief Parameterized 16550 UART serial console driver that supports host mock testing.
 /// @tparam Io Port I/O backend that satisfies PortIoDevice.
-template <PortIoDevice Io>
-class SerialConsole {
+template <PortIoDevice Io> class SerialConsole {
 public:
     /// @brief Construct a SerialConsole bound to a UART base I/O port.
     /// @param basePort Base port address; defaults to kCom1BasePort.
@@ -58,7 +58,8 @@ public:
         Io::writeByte(static_cast<uint16_t>(m_basePort + kUartRegModemControl), 0x0BU);
     }
 
-    /// @brief Transmit an American Standard Code for Information Interchange (ASCII) character and translate '\n' to "\r\n".
+    /// @brief Transmit an American Standard Code for Information Interchange (ASCII) character and translate '\n' to
+    /// "\r\n".
     /// @param ch ASCII character to transmit.
     void writeChar(char ch) const noexcept
     {
@@ -82,7 +83,7 @@ public:
         static constexpr char kHexDigits[] = "0123456789abcdef";
         writeString("0x");
         for (int shift = 60; shift >= 0; shift -= 4) {
-            const uint8_t nibble = static_cast<uint8_t>((value >> shift) & 0xFU);
+            const uint8_t nibble = static_cast<uint8_t>((value >> static_cast<unsigned int>(shift)) & 0xFU);
             writeRawByte(static_cast<uint8_t>(kHexDigits[nibble]));
         }
     }
@@ -96,7 +97,7 @@ public:
         if ((Io::readByte(lsrPort) & kUartLsrDataReady) == 0U)
             return false;
         const uint8_t raw = Io::readByte(static_cast<uint16_t>(m_basePort + kUartRegData));
-        outChar = (raw == '\r') ? '\n' : static_cast<char>(raw);
+        outChar           = (raw == '\r') ? '\n' : static_cast<char>(raw);
         return true;
     }
 
@@ -106,8 +107,7 @@ private:
     void writeRawByte(uint8_t byte) const noexcept
     {
         const uint16_t lsrPort = static_cast<uint16_t>(m_basePort + kUartRegLineStatus);
-        while ((Io::readByte(lsrPort) & kUartLsrTransmitEmpty) == 0U) {
-        }
+        while ((Io::readByte(lsrPort) & kUartLsrTransmitEmpty) == 0U) { }
         Io::writeByte(static_cast<uint16_t>(m_basePort + kUartRegData), byte);
     }
 

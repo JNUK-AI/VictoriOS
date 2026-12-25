@@ -15,8 +15,8 @@ TEST(SchedulerTest, PreparesAlignedInitialKernelThreadStack)
     EXPECT_EQ(prepareKernelThreadStack(top, 0ULL, 0x2000ULL, 1ULL), 0ULL);
     EXPECT_EQ(prepareKernelThreadStack(top, 0x1000ULL, 0ULL, 1ULL), 0ULL);
 
-    const uint64_t savedRsp = prepareKernelThreadStack(top + 8ULL, 0xFFFF800000001000ULL,
-        0xFFFF800000002000ULL, 0x42ULL);
+    const uint64_t savedRsp
+        = prepareKernelThreadStack(top + 8ULL, 0xFFFF800000001000ULL, 0xFFFF800000002000ULL, 0x42ULL);
     ASSERT_NE(savedRsp, 0ULL);
     EXPECT_EQ(savedRsp, top - 56ULL);
 
@@ -95,9 +95,9 @@ TEST(SchedulerTest, RejectsThreadsBeyondMaxCapacity)
 
     EXPECT_FALSE(sched.addThread(&pool[kMaxThreads]));
 
-    pool[1].state = ThreadState::Exited;
+    pool[1].state     = ThreadState::Exited;
     pool[1].parentTid = pool[0].tid;
-    bool hasRunning = false;
+    bool hasRunning   = false;
     EXPECT_EQ(sched.findChildStatus(pool[0].tid, pool[1].tid, hasRunning), &pool[1]);
     EXPECT_TRUE(sched.removeExitedThread(pool[1].tid));
     EXPECT_EQ(sched.threadCount(), kMaxThreads - 1U);
@@ -161,20 +161,20 @@ TEST(SchedulerTest, PrefersHigherPriorityRealTimeThreads)
     ASSERT_TRUE(sched.addThread(&rrA));
     ASSERT_TRUE(sched.addThread(&rrB));
     ASSERT_TRUE(sched.blockCurrent());
-    ThreadControlBlock* first = sched.scheduleNext();
+    ThreadControlBlock* first  = sched.scheduleNext();
     ThreadControlBlock* second = sched.scheduleNext();
     EXPECT_NE(first, second);
     EXPECT_EQ(effectivePriority(*first), 30);
     EXPECT_EQ(effectivePriority(*second), 30);
 
     // SCHED_OTHER threads only run when no real-time thread is ready.
-    fifoLow.state = ThreadState::Blocked;
-    fifoSame.state = ThreadState::Blocked;
-    rrA.state = ThreadState::Blocked;
-    rrB.state = ThreadState::Blocked;
-    rrHigh.state = ThreadState::Ready;
+    fifoLow.state        = ThreadState::Blocked;
+    fifoSame.state       = ThreadState::Blocked;
+    rrA.state            = ThreadState::Blocked;
+    rrB.state            = ThreadState::Blocked;
+    rrHigh.state         = ThreadState::Ready;
     rrHigh.schedPriority = 0;
-    rrHigh.schedPolicy = kSchedOther;
+    rrHigh.schedPolicy   = kSchedOther;
     EXPECT_EQ(effectivePriority(*sched.scheduleNext()), 0);
     EXPECT_EQ(effectivePriority(other1), 0);
 }
@@ -184,9 +184,9 @@ TEST(SchedulerTest, ThreadHasVmaTableForFileBackedMappings)
     victorios::sched::ThreadControlBlock t { };
     EXPECT_EQ(t.vmas[0].virtStart, 0ULL);
     EXPECT_EQ(t.vmas[0].fileBacked, false);
-    t.vmas[0].virtStart = 0x10000ULL;
-    t.vmas[0].length = 8192ULL;
-    t.vmas[0].fileSize = 4096ULL;
+    t.vmas[0].virtStart  = 0x10000ULL;
+    t.vmas[0].length     = 8192ULL;
+    t.vmas[0].fileSize   = 4096ULL;
     t.vmas[0].fileBacked = true;
     EXPECT_EQ(t.vmas[0].virtStart, 0x10000ULL);
     EXPECT_TRUE(t.vmas[0].fileBacked);
@@ -226,13 +226,15 @@ TEST(SchedulerTest, SupportsPerCpuRunQueuesAndWorkStealing)
     using namespace victorios::sched;
     Scheduler sched;
     ThreadControlBlock idle { .tid = 1U };
-    ThreadControlBlock srv { .tid = 2U, .isProtectedServer = true, .pinToBsp = true, .schedPolicy = kSchedRr, .schedPriority = 99 };
+    ThreadControlBlock srv {
+        .tid = 2U, .isProtectedServer = true, .pinToBsp = true, .schedPolicy = kSchedRr, .schedPriority = 99
+    };
     ThreadControlBlock u1 { .tid = 3U };
     ThreadControlBlock u2 { .tid = 4U };
     ThreadControlBlock hi { .tid = 5U, .schedPolicy = kSchedFifo, .schedPriority = 40 };
-    u1.state = ThreadState::Ready;
-    u2.state = ThreadState::Ready;
-    hi.state = ThreadState::Ready;
+    u1.state  = ThreadState::Ready;
+    u2.state  = ThreadState::Ready;
+    hi.state  = ThreadState::Ready;
     srv.state = ThreadState::Ready;
 
     ASSERT_TRUE(sched.initialize(&idle));
@@ -372,10 +374,10 @@ TEST(SchedulerTest, DirectHandoffAndWakeDirectEnforceGuards)
     ASSERT_TRUE(sched.addThread(&srv));
     ASSERT_TRUE(sched.addThread(&u1));
     ASSERT_TRUE(sched.addThread(&hi));
-    hi.state = ThreadState::Blocked;
+    hi.state  = ThreadState::Blocked;
     srv.state = ThreadState::Blocked;
-    u1.state = ThreadState::Running;
-    u1.onCpu = 1U;
+    u1.state  = ThreadState::Running;
+    u1.onCpu  = 1U;
 
     // Reject null, self, idle, non-blocked, onCpu != 0, server on AP, and foreign fpuOwnerCpu.
     EXPECT_FALSE(sched.directHandoff(0U, &u1, nullptr));
@@ -384,7 +386,7 @@ TEST(SchedulerTest, DirectHandoffAndWakeDirectEnforceGuards)
     EXPECT_FALSE(sched.directHandoff(1U, &u1, &srv));
     srv.onCpu = 1U;
     EXPECT_FALSE(sched.directHandoff(0U, &u1, &srv));
-    srv.onCpu = 0U;
+    srv.onCpu       = 0U;
     srv.fpuOwnerCpu = 1;
     EXPECT_FALSE(sched.directHandoff(0U, &u1, &srv));
     srv.fpuOwnerCpu = -1;
@@ -413,9 +415,9 @@ TEST(SchedulerTest, DirectHandoffAndWakeDirectEnforceGuards)
     // Protected worker without pinToBsp can run on an AP via directHandoff.
     ThreadControlBlock worker { .tid = 6U, .isProtectedServer = true, .pinToBsp = false };
     ASSERT_TRUE(sched.addThread(&worker));
-    worker.state = ThreadState::Blocked;
-    worker.onCpu = 0U;
-    u1.state = ThreadState::Running;
+    worker.state   = ThreadState::Blocked;
+    worker.onCpu   = 0U;
+    u1.state       = ThreadState::Running;
     u1.fpuOwnerCpu = -1;
     EXPECT_TRUE(sched.directHandoff(1U, &u1, &worker));
     EXPECT_EQ(worker.affinityCpu, 1U);

@@ -47,8 +47,7 @@ int64_t ftwListHook(void* ctx, const char* dirPath, char (*names)[64], size_t ca
         struct dirent* de = readdir(dir);
         if (de == nullptr)
             break;
-        if (victorios::libc::strCmp(de->d_name, ".") == 0
-            || victorios::libc::strCmp(de->d_name, "..") == 0)
+        if (victorios::libc::strCmp(de->d_name, ".") == 0 || victorios::libc::strCmp(de->d_name, "..") == 0)
             continue;
         if (count >= cap)
             break;
@@ -80,16 +79,15 @@ struct FtwBridge {
 /// @param info Walk info.
 /// @param ctx Bridge pointer.
 /// @return Callback stop value.
-int nftwTrampoline(const char* path, uint32_t typeFlags, const victorios::libc::FtwInfo& info,
-    void* ctx) noexcept
+int nftwTrampoline(const char* path, uint32_t typeFlags, const victorios::libc::FtwInfo& info, void* ctx) noexcept
 {
     auto* bridge = static_cast<FtwBridge*>(ctx);
     struct stat st { };
     (void)stat(path, &st);
     struct FTW ftwbuf { };
-    ftwbuf.base = static_cast<int>(info.baseOffset);
+    ftwbuf.base  = static_cast<int>(info.baseOffset);
     ftwbuf.level = info.depth;
-    int type = FTW_F;
+    int type     = FTW_F;
     if ((typeFlags & victorios::libc::kFtwD) != 0U)
         type = (typeFlags & victorios::libc::kFtwDp) != 0U ? FTW_DP : FTW_D;
     else if ((typeFlags & victorios::libc::kFtwSl) != 0U)
@@ -124,7 +122,7 @@ int ftw(const char* path, ftw_fn fn, int nopenfd)
     victorios::libc::FtwFsHooks hooks { };
     hooks.statFn = &ftwStatHook;
     hooks.listFn = &ftwListHook;
-    hooks.ctx = &bridge;
+    hooks.ctx    = &bridge;
     char root[victorios::libc::kMaxFtwPath] { };
     size_t i = 0U;
     while (path[i] != '\0' && i + 1U < sizeof(root)) {
@@ -132,8 +130,8 @@ int ftw(const char* path, ftw_fn fn, int nopenfd)
         ++i;
     }
     root[i] = '\0';
-    return victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &nftwTrampoline, 0, 0U,
-        victorios::libc::kFtwMaxDepthArg);
+    const victorios::libc::FtwWalkRequest req { &nftwTrampoline, 0, 0U, victorios::libc::kFtwMaxDepthArg };
+    return victorios::libc::ftwWalkRec(hooks, root, sizeof(root), req);
 }
 
 /// @brief Walk the file tree rooted at `path` with extended information.
@@ -150,26 +148,26 @@ int nftw(const char* path, nftw_fn fn, int nopenfd, int flags)
         return -1;
     }
     FtwBridge bridge { };
-    bridge.nfn = fn;
+    bridge.nfn   = fn;
     bridge.flags = static_cast<uint32_t>(flags);
     victorios::libc::FtwFsHooks hooks { };
     hooks.statFn = &ftwStatHook;
     hooks.listFn = &ftwListHook;
-    hooks.ctx = &bridge;
+    hooks.ctx    = &bridge;
     char root[victorios::libc::kMaxFtwPath] { };
     size_t i = 0U;
     while (path[i] != '\0' && i + 1U < sizeof(root)) {
         root[i] = path[i];
         ++i;
     }
-    root[i] = '\0';
+    root[i]            = '\0';
     uint32_t walkFlags = 0U;
     if ((flags & FTW_PHYS) != 0)
         walkFlags |= victorios::libc::kFtwPhys;
     if ((flags & FTW_DEPTH) != 0)
         walkFlags |= victorios::libc::kFtwDepth;
-    return victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &nftwTrampoline, 0, walkFlags,
-        victorios::libc::kFtwMaxDepthArg);
+    const victorios::libc::FtwWalkRequest req { &nftwTrampoline, 0, walkFlags, victorios::libc::kFtwMaxDepthArg };
+    return victorios::libc::ftwWalkRec(hooks, root, sizeof(root), req);
 }
 
 } // namespace

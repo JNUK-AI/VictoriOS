@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /// @brief x86_64 architecture descriptor tables and interrupt frame definitions.
-namespace victorios::arch {
+namespace victorios::arch::x86_64 {
 
 /// @brief Null Global Descriptor Table (GDT) selector.
 inline constexpr uint16_t kSelectorNull = 0x00U;
@@ -140,11 +140,8 @@ struct GdtTable {
         entries[4] = 0x00AFFA000000FFFFULL; // User CS (0x20)
 
         const uint64_t limit = sizeof(Tss64) - 1U;
-        const uint64_t low = (limit & 0xFFFFULL)
-            | ((tssAddress & 0xFFFFULL) << 16U)
-            | (((tssAddress >> 16U) & 0xFFULL) << 32U)
-            | (0x89ULL << 40U)
-            | (((tssAddress >> 24U) & 0xFFULL) << 56U);
+        const uint64_t low   = (limit & 0xFFFFULL) | ((tssAddress & 0xFFFFULL) << 16U)
+            | (((tssAddress >> 16U) & 0xFFULL) << 32U) | (0x89ULL << 40U) | (((tssAddress >> 24U) & 0xFFULL) << 56U);
         const uint64_t high = (tssAddress >> 32U) & 0xFFFFFFFFULL;
 
         entries[5] = low;
@@ -157,7 +154,7 @@ struct GdtTable {
     {
         return GdtDescriptor {
             .limit = static_cast<uint16_t>(sizeof(entries) - 1U),
-            .base = reinterpret_cast<uint64_t>(entries),
+            .base  = __builtin_bit_cast(uint64_t, &entries[0]),
         };
     }
 };
@@ -203,17 +200,18 @@ struct IdtTable {
     /// @param selector Code segment selector (typically kSelectorKernelCode).
     /// @param attributes Gate attribute byte such as kIdtAttrInterruptGate.
     /// @param ist Stack index in range 0 to 7; zero disables IST switching.
-    constexpr void setGate(uint8_t vector, uint64_t handler, uint16_t selector,
-        uint8_t attributes, uint8_t ist = 0U) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates entries[vector] via local reference
+    constexpr void setGate(
+        uint8_t vector, uint64_t handler, uint16_t selector, uint8_t attributes, uint8_t ist = 0U) noexcept
     {
-        IdtEntry& entry = entries[vector];
-        entry.offsetLow = static_cast<uint16_t>(handler & 0xFFFFULL);
-        entry.selector = selector;
-        entry.ist = static_cast<uint8_t>(ist & 0x7U);
+        IdtEntry& entry  = entries[vector];
+        entry.offsetLow  = static_cast<uint16_t>(handler & 0xFFFFULL);
+        entry.selector   = selector;
+        entry.ist        = static_cast<uint8_t>(ist & 0x7U);
         entry.attributes = attributes;
-        entry.offsetMid = static_cast<uint16_t>((handler >> 16U) & 0xFFFFULL);
+        entry.offsetMid  = static_cast<uint16_t>((handler >> 16U) & 0xFFFFULL);
         entry.offsetHigh = static_cast<uint32_t>((handler >> 32U) & 0xFFFFFFFFULL);
-        entry.reserved = 0U;
+        entry.reserved   = 0U;
     }
 
     /// @brief Build an IdtDescriptor pointing to this IdtTable.
@@ -222,7 +220,7 @@ struct IdtTable {
     {
         return IdtDescriptor {
             .limit = static_cast<uint16_t>(sizeof(entries) - 1U),
-            .base = reinterpret_cast<uint64_t>(entries),
+            .base  = __builtin_bit_cast(uint64_t, &entries[0]),
         };
     }
 };
@@ -277,4 +275,4 @@ struct [[gnu::packed]] InterruptFrame {
 
 static_assert(sizeof(InterruptFrame) == 176U, "InterruptFrame must be 176 bytes");
 
-} // namespace victorios::arch
+} // namespace victorios::arch::x86_64

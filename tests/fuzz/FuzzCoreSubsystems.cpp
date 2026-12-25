@@ -35,7 +35,7 @@ struct FuzzPageMapper {
                 void* p = calloc(1U, bytes);
                 if (p == nullptr)
                     return nullptr;
-                m.ptr = p;
+                m.ptr   = p;
                 m.bytes = bytes;
                 return p;
             }
@@ -52,7 +52,7 @@ struct FuzzPageMapper {
         for (auto& m : maps) {
             if (m.ptr == ptr) {
                 free(m.ptr);
-                m.ptr = nullptr;
+                m.ptr   = nullptr;
                 m.bytes = 0U;
                 return;
             }
@@ -65,7 +65,7 @@ struct FuzzPageMapper {
         for (auto& m : maps) {
             if (m.ptr != nullptr) {
                 free(m.ptr);
-                m.ptr = nullptr;
+                m.ptr   = nullptr;
                 m.bytes = 0U;
             }
         }
@@ -84,7 +84,7 @@ struct FuzzBlockDevice {
     /// @return True when range fits in `storage` and `dst`.
     bool readSectors(uint64_t lba, uint32_t count, victorios::types::Span<uint8_t> dst) noexcept
     {
-        const uint64_t off = lba * 512ULL;
+        const uint64_t off   = lba * 512ULL;
         const uint64_t bytes = static_cast<uint64_t>(count) * 512ULL;
         if (off > sizeof(storage) || bytes > sizeof(storage) - off || bytes > dst.size())
             return false;
@@ -98,10 +98,9 @@ struct FuzzBlockDevice {
     /// @param count Sector count.
     /// @param src Source byte span.
     /// @return True when range fits in `storage` and `src`.
-    bool writeSectors(uint64_t lba, uint32_t count,
-        victorios::types::Span<const uint8_t> src) noexcept
+    bool writeSectors(uint64_t lba, uint32_t count, victorios::types::Span<const uint8_t> src) noexcept
     {
-        const uint64_t off = lba * 512ULL;
+        const uint64_t off   = lba * 512ULL;
         const uint64_t bytes = static_cast<uint64_t>(count) * 512ULL;
         if (off > sizeof(storage) || bytes > sizeof(storage) - off || bytes > src.size())
             return false;
@@ -112,15 +111,24 @@ struct FuzzBlockDevice {
 
     /// @brief Flush storage writes (no-op in RAM).
     /// @return Always true.
-    static bool flush() noexcept { return true; }
+    static bool flush() noexcept
+    {
+        return true;
+    }
 
     /// @brief Return total 512-byte sectors in `storage`.
     /// @return Sector count (`128`).
-    static uint64_t sectorCount() noexcept { return sizeof(storage) / 512ULL; }
+    static uint64_t sectorCount() noexcept
+    {
+        return sizeof(storage) / 512ULL;
+    }
 
     /// @brief Report initialized block device state.
     /// @return Always true.
-    static bool isInitialized() noexcept { return true; }
+    static bool isInitialized() noexcept
+    {
+        return true;
+    }
 };
 
 /// @brief Single-frame mock `NetFrameDevice` delivering one fuzzed Ethernet frame.
@@ -152,7 +160,7 @@ struct FuzzNicDevice {
         outLen = 0U;
         if (delivered || frameData == nullptr || frameLen == 0U)
             return false;
-        delivered = true;
+        delivered      = true;
         const size_t n = frameLen < outFrame.size() ? frameLen : outFrame.size();
         for (size_t i = 0U; i < n; ++i)
             outFrame[i] = frameData[i];
@@ -162,11 +170,17 @@ struct FuzzNicDevice {
 
     /// @brief Return mock `MAC` address pointer.
     /// @return Six-byte `MAC` address.
-    const uint8_t* macAddress() const noexcept { return mac; }
+    const uint8_t* macAddress() const noexcept
+    {
+        return mac;
+    }
 
     /// @brief Report initialized mock `NIC` state.
     /// @return Always true.
-    static bool isInitialized() noexcept { return true; }
+    static bool isInitialized() noexcept
+    {
+        return true;
+    }
 };
 
 /// @brief Invoke `formatPrintf` with a variadic argument list.
@@ -178,7 +192,7 @@ struct FuzzNicDevice {
 int callFormatPrintf(char* out, size_t cap, const char* fmt, ...) noexcept
 {
     size_t pos = 0U;
-    auto emit = [&](char ch) noexcept {
+    auto emit  = [&](char ch) noexcept {
         if (pos + 1U < cap)
             out[pos] = ch;
         ++pos;
@@ -199,7 +213,7 @@ int callFormatPrintf(char* out, size_t cap, const char* fmt, ...) noexcept
 /// @return Matched item count.
 int callParseScanf(const char* input, const char* fmt, ...) noexcept
 {
-    size_t idx = 0U;
+    size_t idx  = 0U;
     auto getcFn = [&]() noexcept -> int {
         if (input[idx] == '\0')
             return -1;
@@ -209,12 +223,11 @@ int callParseScanf(const char* input, const char* fmt, ...) noexcept
         if (ch >= 0 && idx > 0U)
             --idx;
     };
-    auto allocFn = [&](size_t n) noexcept -> void* {
-        return n <= 1024U ? malloc(n) : nullptr;
-    };
+    auto allocFn = [&](size_t n) noexcept -> void* { return n <= 1024U ? malloc(n) : nullptr; };
     va_list ap;
     va_start(ap, fmt);
-    const int n = victorios::libc::parseScanf(getcFn, ungetcFn, allocFn, [](void* p) noexcept { free(p); }, fmt, ap);
+    const int n = victorios::libc::parseScanf(
+        victorios::libc::makeScanfIo(getcFn, ungetcFn, allocFn, [](void* p) noexcept { free(p); }), fmt, ap);
     va_end(ap);
     return n;
 }
@@ -230,9 +243,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode = static_cast<uint8_t>(data[0] % 6U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 6U);
     const uint8_t* payload = data + 1U;
-    const size_t len = size - 1U;
+    const size_t len       = size - 1U;
 
     char text[128] { };
     const size_t copyLen = len < 127U ? len : 127U;
@@ -242,38 +255,34 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     switch (mode) {
     case 0U: {
         char out[256] { };
-        const int prec = len > 0U ? static_cast<int>(payload[0]) : 6;
-        const int width = len > 1U ? static_cast<int>(payload[1]) : 0;
-        static const char* const kPrintfFmts[] = {
-            "%*.*a", "%*.*A", "%*.*f", "%*.*e", "%*.*g", "%*.*Lf", "%*.*Le"
-        };
-        const size_t pfIdx = len > 0U ? (payload[0] % 7U) : 0U;
+        const int prec                         = len > 0U ? static_cast<int>(payload[0]) : 6;
+        const int width                        = len > 1U ? static_cast<int>(payload[1]) : 0;
+        static const char* const kPrintfFmts[] = { "%*.*a", "%*.*A", "%*.*f", "%*.*e", "%*.*g", "%*.*Lf", "%*.*Le" };
+        const size_t pfIdx                     = len > 0U ? (payload[0] % 7U) : 0U;
         if (pfIdx >= 5U)
             (void)callFormatPrintf(out, sizeof(out), kPrintfFmts[pfIdx], width, prec, 1.25L);
         else
             (void)callFormatPrintf(out, sizeof(out), kPrintfFmts[pfIdx], width, prec, -3.5);
 
         static const char* const kScanfAllocFmts[] = { "%mc", "%4mc", "%ms", "%m[a-z0-9]" };
-        const size_t sfIdx = len > 1U ? (payload[1] % 5U) : 0U;
+        const size_t sfIdx                         = len > 1U ? (payload[1] % 5U) : 0U;
         if (sfIdx < 4U) {
-            char* heapStr = nullptr;
+            char* heapStr  = nullptr;
             const bool oom = len > 2U && (payload[2] & 1U) != 0U;
-            size_t idx = 0U;
-            auto getcFn = [&]() noexcept -> int {
-                return text[idx] == '\0' ? -1 : static_cast<unsigned char>(text[idx++]);
-            };
+            size_t idx     = 0U;
+            auto getcFn
+                = [&]() noexcept -> int { return text[idx] == '\0' ? -1 : static_cast<unsigned char>(text[idx++]); };
             auto ungetcFn = [&](int ch) noexcept {
                 if (ch >= 0 && idx > 0U)
                     --idx;
             };
-            auto allocFn = [&](size_t n) noexcept -> void* {
-                return (!oom && n <= 1024U) ? malloc(n) : nullptr;
-            };
+            auto allocFn  = [&](size_t n) noexcept -> void* { return (!oom && n <= 1024U) ? malloc(n) : nullptr; };
             auto callScan = [&](const char* fmt, ...) noexcept -> int {
                 va_list ap;
                 va_start(ap, fmt);
                 const int n = victorios::libc::parseScanf(
-                    getcFn, ungetcFn, allocFn, [](void* p) noexcept { free(p); }, fmt, ap);
+                    victorios::libc::makeScanfIo(getcFn, ungetcFn, allocFn, [](void* p) noexcept { free(p); }), fmt,
+                    ap);
                 va_end(ap);
                 return n;
             };
@@ -291,9 +300,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         victorios::libc::HeapAllocator<FuzzPageMapper> alloc(mapper);
         void* ptrs[8] { };
         for (size_t i = 0U; i + 1U < len && i < 32U; i += 2U) {
-            const uint8_t op = payload[i] & 7U;
+            const uint8_t op  = payload[i] & 7U;
             const size_t slot = payload[i + 1U] & 7U;
-            const size_t req = (static_cast<size_t>(payload[i + 1U]) * 16U) & 0xFFFU;
+            const size_t req  = (static_cast<size_t>(payload[i + 1U]) * 16U) & 0xFFFU;
             if (op == 0U) {
                 if (ptrs[slot] != nullptr)
                     alloc.deallocate(ptrs[slot]);
@@ -363,14 +372,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     default: {
         uint8_t stackBuf[512] { };
-        uint64_t rsp = 0ULL;
+        uint64_t rsp                              = 0ULL;
         const victorios::types::StringView argv[] = { victorios::types::StringView(text, copyLen) };
         (void)victorios::elf::UserStackBuilder::build(
-            stackBuf, victorios::mm::kUserStackTop, argv, { }, { }, rsp,
-            victorios::types::Span<const uint8_t>(payload, len < 16U ? len : 16U));
+            victorios::elf::UserStackRequest {
+                .stackBuf     = stackBuf,
+                .stackTopVirt = victorios::mm::kUserStackTop,
+                .argv         = argv,
+                .envp         = { },
+                .auxv         = { },
+                .randomBytes  = victorios::types::Span<const uint8_t>(payload, len < 16U ? len : 16U),
+            },
+            rsp);
         uint64_t pages = 0ULL;
         uint64_t start = 0ULL;
-        uint64_t end = 0ULL;
+        uint64_t end   = 0ULL;
         (void)victorios::sys::computeShmBackingPages(len, 1024ULL, pages);
         (void)victorios::sys::computeRelroProtectionBounds(len, len, (len & 1U) != 0U, start, end);
         break;

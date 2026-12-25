@@ -23,7 +23,8 @@ concept PortIoDevice = requires(uint16_t port, uint8_t value) {
     { T::readByte(port) } -> victorios::types::SameAs<uint8_t>;
 };
 
-/// @brief Concept that defines static 32-bit x86 port IO operations for Peripheral Component Interconnect (`PCI`) drivers.
+/// @brief Concept that defines static 32-bit x86 port IO operations for Peripheral Component Interconnect (`PCI`)
+/// drivers.
 template <typename T>
 concept PortIo32Device = requires(uint16_t port, uint32_t value) {
     { T::writeDword(port, value) } -> victorios::types::SameAs<void>;

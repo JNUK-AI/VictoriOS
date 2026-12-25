@@ -38,8 +38,8 @@ public:
     /// @param r3 Register argument 3.
     /// @param rep Output `IpcMessage` populated from reply registers.
     /// @return Zero on delivery, or negative kernel errno.
-    int64_t ipcCallFast(uint32_t capSlot, uint64_t label, uint64_t r0, uint64_t r1,
-        uint64_t r2, uint64_t r3, victorios::ipc::IpcMessage& rep) noexcept;
+    int64_t ipcCallFast(uint32_t capSlot, uint64_t label, uint64_t r0, uint64_t r1, uint64_t r2, uint64_t r3,
+        victorios::ipc::IpcMessage& rep) noexcept;
 
     /// @brief Return the fixed Ring-3 `SharedIpcBuffer` page pointer.
     /// @return Pointer mapped at `kClientPosixBufAddr`.
@@ -135,17 +135,26 @@ victorios::libc::AtExitRegistry& atExitRegistry() noexcept;
 /// @param loadBias Runtime load bias of the executable.
 void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t loadBias) noexcept;
 
+/// @brief Parameters describing static `TLS` modules for `TCB` allocation.
+struct TlsTcbSpec {
+    /// @brief Array of `PT_TLS` segment descriptors.
+    const victorios::elf::TlsSegmentInfo* mods;
+    /// @brief Variant 2 positive offsets below `TP` for each module.
+    const uint64_t* offsets;
+    /// @brief Runtime load biases for each module.
+    const uint64_t* loadBiases;
+    /// @brief Number of module entries.
+    size_t count;
+    /// @brief Total static `TLS` block size below `TP`.
+    uint64_t totalSize;
+    /// @brief Maximum alignment across all static modules.
+    uint64_t maxAlign;
+};
+
 /// @brief Allocate and initialise a `ThreadControlBlock` with static `TLS` storage.
-/// @param mods Array of `PT_TLS` segment descriptors.
-/// @param offsets Variant 2 positive offsets below `TP` for each module.
-/// @param loadBiases Runtime load biases for each module.
-/// @param count Number of module entries.
-/// @param totalSize Total static `TLS` block size below `TP`.
-/// @param maxAlign Maximum alignment across all static modules.
+/// @param spec Static `TLS` layout specification.
 /// @return Initialised `ThreadControlBlock` pointer, or `nullptr` on failure.
-victorios::libc::ThreadControlBlock* allocateTlsTcbBlock(const victorios::elf::TlsSegmentInfo* mods,
-    const uint64_t* offsets, const uint64_t* loadBiases, size_t count, uint64_t totalSize,
-    uint64_t maxAlign) noexcept;
+victorios::libc::ThreadControlBlock* allocateTlsTcbBlock(const TlsTcbSpec& spec) noexcept;
 
 /// @brief Allocate a `ThreadControlBlock` and static `TLS` block for a new thread.
 /// @return Initialised `ThreadControlBlock` pointer, or `nullptr` on failure.

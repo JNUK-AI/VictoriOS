@@ -5,7 +5,7 @@
 int main(void)
 {
     const char* p = "/tmp/p_chmod.txt";
-    int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    int fd        = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     CHECK(fd >= 0);
     CHECK(fchmod(fd, 0600) == 0);
     CHECK(fchown(fd, 0U, 0U) == 0);

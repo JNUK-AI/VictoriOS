@@ -11,9 +11,9 @@ int main(void)
     int one = 1;
     setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     struct sockaddr_in addr = { 0 };
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(18082U);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_family         = AF_INET;
+    addr.sin_port           = htons(18082U);
+    addr.sin_addr.s_addr    = htonl(INADDR_LOOPBACK);
     CHECK(bind(srv, (struct sockaddr*)&addr, sizeof(addr)) == 0 && listen(srv, 4) == 0);
     CHECK(connect(cli, (struct sockaddr*)&addr, sizeof(addr)) == 0);
     int acc = accept(srv, NULL, NULL);

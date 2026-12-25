@@ -12,7 +12,7 @@ TEST(LibcPhase4Test, MathBasicRoundingAndBitHelpers)
 
     const double nanVal = bitsToDouble(0x7FF8000000000000ULL);
     const double infVal = bitsToDouble(0x7FF0000000000000ULL);
-    const float fVal = bitsToFloat(floatToBits(3.5F));
+    const float fVal    = bitsToFloat(floatToBits(3.5F));
 
     EXPECT_FLOAT_EQ(fVal, 3.5F);
     EXPECT_TRUE(isNan(nanVal));
@@ -149,14 +149,14 @@ TEST(LibcPhase4Test, FnmatchAndIpv4AndGetopt)
     EXPECT_FALSE(parseIpv4("1.2.3.", ip));
     EXPECT_FALSE(formatIpv4(ip, ipBuf, 4U));
 
-    char a0[] = "prog";
-    char a1[] = "-a";
-    char a2[] = "-bval";
-    char a3[] = "--long=xyz";
-    char a4[] = "--flag";
-    char a5[] = "pos";
-    char* argv[] = { a0, a1, a2, a3, a4, a5, nullptr };
-    int flagOut = 0;
+    char a0[]                     = "prog";
+    char a1[]                     = "-a";
+    char a2[]                     = "-bval";
+    char a3[]                     = "--long=xyz";
+    char a4[]                     = "--flag";
+    char a5[]                     = "pos";
+    char* argv[]                  = { a0, a1, a2, a3, a4, a5, nullptr };
+    int flagOut                   = 0;
     const GetoptOption longOpts[] = {
         { "long", 1, nullptr, 'L' },
         { "flag", 0, &flagOut, 99 },
@@ -164,15 +164,16 @@ TEST(LibcPhase4Test, FnmatchAndIpv4AndGetopt)
     };
     GetoptState st { };
     int lidx = -1;
-    EXPECT_EQ(getoptStep(6, argv, "ab:", longOpts, &lidx, st), 'a');
-    EXPECT_EQ(getoptStep(6, argv, "ab:", longOpts, &lidx, st), 'b');
+    const GetoptRequest req { 6, argv, "ab:", longOpts, &lidx };
+    EXPECT_EQ(getoptStep(req, st), 'a');
+    EXPECT_EQ(getoptStep(req, st), 'b');
     EXPECT_STREQ(st.optarg, "val");
-    EXPECT_EQ(getoptStep(6, argv, "ab:", longOpts, &lidx, st), 'L');
+    EXPECT_EQ(getoptStep(req, st), 'L');
     EXPECT_STREQ(st.optarg, "xyz");
     EXPECT_EQ(lidx, 0);
-    EXPECT_EQ(getoptStep(6, argv, "ab:", longOpts, &lidx, st), 0);
+    EXPECT_EQ(getoptStep(req, st), 0);
     EXPECT_EQ(flagOut, 99);
-    EXPECT_EQ(getoptStep(6, argv, "ab:", longOpts, &lidx, st), -1);
+    EXPECT_EQ(getoptStep(req, st), -1);
     EXPECT_EQ(st.optind, 5);
 }
 

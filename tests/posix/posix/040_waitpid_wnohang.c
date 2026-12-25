@@ -9,7 +9,7 @@ int main(void)
         usleep(30000);
         _exit(0);
     }
-    int st = 0;
+    int st   = 0;
     pid_t rc = waitpid(pid, &st, WNOHANG);
     CHECK(rc == 0 || rc == pid);
     if (rc == 0)

@@ -30,7 +30,7 @@ TEST(SpawnOpsTest, QueuesAndAppliesFileActionsInOrder)
     };
     Log log;
     SpawnFdSink sink { };
-    sink.ctx = &log;
+    sink.ctx    = &log;
     sink.openFn = [](void* ctx, int fd, const char* path, int oflag, uint32_t) {
         auto* l = static_cast<Log*>(ctx);
         l->ops += "open" + std::to_string(fd) + path + std::to_string(oflag) + ";";
@@ -51,7 +51,7 @@ TEST(SpawnOpsTest, QueuesAndAppliesFileActionsInOrder)
 
     // A failing action stops the sequence with its errno.
     SpawnFdSink bad { };
-    bad.ctx = nullptr;
+    bad.ctx    = nullptr;
     bad.openFn = [](void*, int, const char*, int, uint32_t) { return -13; };
     EXPECT_EQ(victorios::libc::spawnApplyActions(fa, bad), -13);
 
@@ -111,7 +111,7 @@ TEST(WordexpOpsTest, SplitsWordsAndExpandsVariables)
     EXPECT_EQ(victorios::libc::wordexpExpandVars("pre$HOME", out, cmd), 0);
     EXPECT_FALSE(cmd);
     ASSERT_GE(out.count, 1U);
-    const char* home = getenv("HOME");
+    const char* home   = getenv("HOME");
     std::string expect = std::string("pre") + (home != nullptr ? home : "");
     EXPECT_STREQ(out.words[out.count - 1U], expect.c_str());
 

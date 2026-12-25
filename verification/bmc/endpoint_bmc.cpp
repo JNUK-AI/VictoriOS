@@ -51,15 +51,14 @@ static void verifyEndpoint()
         .transferCapSlot = 1U,
         .recvCapSlot = 1U,
     };
-    VICTORIOS_VERIFY_ASSERT(
-        ep.send(nullptr, invalidGrant, 0ULL, false, sched) == victorios::ipc::IpcResult::InvalidArg);
-    VICTORIOS_VERIFY_ASSERT(
-        ep.send(&client, invalidGrant, 0ULL, false, sched) == victorios::ipc::IpcResult::PermissionDenied);
+    VICTORIOS_VERIFY_ASSERT(ep.send(nullptr, invalidGrant, victorios::ipc::IpcSendOptions {}, sched)
+        == victorios::ipc::IpcResult::InvalidArg);
+    VICTORIOS_VERIFY_ASSERT(ep.send(&client, invalidGrant, victorios::ipc::IpcSendOptions {}, sched)
+        == victorios::ipc::IpcResult::PermissionDenied);
 
     // Server receives first and blocks, then client sends and delivers immediately.
     victorios::ipc::IpcMessage recvMsg {};
-    VICTORIOS_VERIFY_ASSERT(
-        ep.receive(&server, recvMsg, sched) == victorios::ipc::IpcResult::Blocked);
+    VICTORIOS_VERIFY_ASSERT(ep.receive(&server, recvMsg, sched) == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 1U);
     VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &client);
 
@@ -73,8 +72,8 @@ static void verifyEndpoint()
         .transferCapSlot = victorios::ipc::kInvalidCapSlot,
         .recvCapSlot = victorios::ipc::kInvalidCapSlot,
     };
-    VICTORIOS_VERIFY_ASSERT(
-        ep.send(&client, sendMsg, badge, false, sched) == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(ep.send(&client, sendMsg, victorios::ipc::IpcSendOptions { .senderBadge = badge }, sched)
+        == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 0U);
     VICTORIOS_VERIFY_ASSERT(recvMsg.label == label);
     VICTORIOS_VERIFY_ASSERT(recvMsg.badge == badge);
@@ -85,13 +84,13 @@ static void verifyEndpoint()
     // Call -> Receive -> Reply rendezvous.
     victorios::ipc::IpcMessage replyBuf {};
     VICTORIOS_VERIFY_ASSERT(
-        ep.call(&client, sendMsg, replyBuf, badge, false, sched) == victorios::ipc::IpcResult::Blocked);
+        ep.call(&client, sendMsg, replyBuf, victorios::ipc::IpcCallOptions { .senderBadge = badge }, sched)
+        == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(ep.sendWaiterCount() == 1U);
     VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &server);
 
     victorios::ipc::IpcMessage serverReq {};
-    VICTORIOS_VERIFY_ASSERT(
-        ep.receive(&server, serverReq, sched) == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(ep.receive(&server, serverReq, sched) == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == client.tid);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == &client);
 
@@ -102,8 +101,7 @@ static void verifyEndpoint()
         .transferCapSlot = victorios::ipc::kInvalidCapSlot,
         .recvCapSlot = victorios::ipc::kInvalidCapSlot,
     };
-    VICTORIOS_VERIFY_ASSERT(
-        ep.reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::Delivered);
+    VICTORIOS_VERIFY_ASSERT(ep.reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(replyBuf.label == 0x99ULL);
     VICTORIOS_VERIFY_ASSERT(replyBuf.regs[0] == 42ULL);
     VICTORIOS_VERIFY_ASSERT(replyBuf.senderTid == 0ULL);
@@ -118,8 +116,7 @@ static void verifyEndpoint()
     client.waitingForReply = true;
     client.pendingIpc = &replyBuf;
     client.state = victorios::sched::ThreadState::Blocked;
-    VICTORIOS_VERIFY_ASSERT(
-        victorios::ipc::Endpoint::reply(&server, replyMsg, sched, nullptr, true)
+    VICTORIOS_VERIFY_ASSERT(victorios::ipc::Endpoint::reply(&server, replyMsg, sched, nullptr, true)
         == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == nullptr);
     VICTORIOS_VERIFY_ASSERT(client.state == victorios::sched::ThreadState::Blocked);
@@ -135,7 +132,8 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(table.findEndpointIndex(objId + 1ULL) == victorios::ipc::kMaxEndpoints);
     VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &client);
     VICTORIOS_VERIFY_ASSERT(
-        tblEp->call(&client, sendMsg, replyBuf, badge, false, sched) == victorios::ipc::IpcResult::Blocked);
+        tblEp->call(&client, sendMsg, replyBuf, victorios::ipc::IpcCallOptions { .senderBadge = badge }, sched)
+        == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(tblEp->sendWaiterCount() == 1U);
     VICTORIOS_VERIFY_ASSERT(table.unlinkThreadFromAllEndpoints(&client) == 1U);
     VICTORIOS_VERIFY_ASSERT(tblEp->sendWaiterCount() == 0U);
@@ -167,8 +165,8 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(ep.receive(&srvCpu1, serverReq, sched) == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 2U);
     VICTORIOS_VERIFY_ASSERT(sched.scheduleNext(false, &client2) == &client2);
-    VICTORIOS_VERIFY_ASSERT(
-        ep.call(&client2, sendMsg, replyBuf, badge, false, sched, nullptr, false, 1U)
+    VICTORIOS_VERIFY_ASSERT(ep.call(&client2, sendMsg, replyBuf,
+                                victorios::ipc::IpcCallOptions { .senderBadge = badge, .callerCpuId = 1U }, sched)
         == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(srvCpu1.replyTargetTid == client2.tid);
     VICTORIOS_VERIFY_ASSERT(ep.reply(&srvCpu1, replyMsg, sched) == victorios::ipc::IpcResult::Delivered);
@@ -183,7 +181,11 @@ int main()
     verifyEndpoint();
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    VICTORIOS_VERIFY_ASSERT(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
 
     return 0;

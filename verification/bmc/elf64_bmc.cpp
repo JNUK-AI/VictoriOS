@@ -32,13 +32,9 @@ using victorios::types::Span;
 
 static uint64_t readLe64(const uint8_t* p) noexcept
 {
-    return static_cast<uint64_t>(p[0])
-        | (static_cast<uint64_t>(p[1]) << 8U)
-        | (static_cast<uint64_t>(p[2]) << 16U)
-        | (static_cast<uint64_t>(p[3]) << 24U)
-        | (static_cast<uint64_t>(p[4]) << 32U)
-        | (static_cast<uint64_t>(p[5]) << 40U)
-        | (static_cast<uint64_t>(p[6]) << 48U)
+    return static_cast<uint64_t>(p[0]) | (static_cast<uint64_t>(p[1]) << 8U) | (static_cast<uint64_t>(p[2]) << 16U)
+        | (static_cast<uint64_t>(p[3]) << 24U) | (static_cast<uint64_t>(p[4]) << 32U)
+        | (static_cast<uint64_t>(p[5]) << 40U) | (static_cast<uint64_t>(p[6]) << 48U)
         | (static_cast<uint64_t>(p[7]) << 56U);
 }
 
@@ -63,7 +59,7 @@ static constexpr void writeLe64(uint8_t* dst, size_t off, uint64_t v) noexcept
 static constexpr ParseError checkSyntheticPtPhdr(uint64_t phdrVaddr) noexcept
 {
     constexpr size_t kImgSize = sizeof(Elf64Header) + 2U * sizeof(Elf64ProgramHeader) + 64U;
-    uint8_t img[kImgSize] { };
+    uint8_t img[kImgSize] {};
     img[0] = kElfMagic0;
     img[1] = kElfMagic1;
     img[2] = kElfMagic2;
@@ -97,7 +93,7 @@ static constexpr ParseError checkSyntheticPtPhdr(uint64_t phdrVaddr) noexcept
     writeLe64(img, ph1 + 40U, 2U * sizeof(Elf64ProgramHeader));
     writeLe64(img, ph1 + 48U, 8ULL);
 
-    victorios::elf::ProgramHeaderInfo phInfo { };
+    victorios::elf::ProgramHeaderInfo phInfo {};
     return Elf64Parser::extractProgramHeaderInfo(Span<const uint8_t>(img, kImgSize), phInfo);
 }
 
@@ -109,46 +105,44 @@ int main()
     static_assert(checkSyntheticPtPhdr(0x800000ULL) == ParseError::SegmentOutOfBounds);
 
     // 1. Undersized buffer rejected by Elf64Parser before reading header fields.
-    uint8_t img[64] { };
+    uint8_t img[64] {};
     assert(Elf64Parser::validate(Span<const uint8_t>(img, 16U)) == ParseError::BufferTooSmall);
 
     uint16_t objType = 0U;
-    assert(Elf64Parser::readObjectType(Span<const uint8_t>(img, 16U), objType)
-        == ParseError::BufferTooSmall);
-    assert(Elf64Parser::readObjectType(Span<const uint8_t>(img, sizeof(img)), objType)
-        == ParseError::InvalidMagic);
+    assert(Elf64Parser::readObjectType(Span<const uint8_t>(img, 16U), objType) == ParseError::BufferTooSmall);
+    assert(Elf64Parser::readObjectType(Span<const uint8_t>(img, sizeof(img)), objType) == ParseError::InvalidMagic);
 
     // 2. RelocateOps bounds, overflow, and exact byte serialization checks.
-    uint8_t target[8] { };
-    assert(RelocateOps::applyOne(kRelocAbsolute64, 0, 0ULL, 0ULL, 0ULL, Span<uint8_t>(target, 4U))
+    uint8_t target[8] {};
+    assert(RelocateOps::applyOne({ kRelocAbsolute64, 0, 0ULL, 0ULL, 0ULL }, Span<uint8_t>(target, 4U))
         == RelocError::TargetOutOfBounds);
-    assert(RelocateOps::applyOne(kRelocPc32, 0, 0x1000000000ULL, 0ULL, 0ULL, Span<uint8_t>(target, 4U))
+    assert(RelocateOps::applyOne({ kRelocPc32, 0, 0x1000000000ULL, 0ULL, 0ULL }, Span<uint8_t>(target, 4U))
         == RelocError::Overflow);
-    assert(RelocateOps::applyOne(99U, 0, 0ULL, 0ULL, 0ULL, Span<uint8_t>(target, 8U))
-        == RelocError::UnsupportedType);
+    assert(
+        RelocateOps::applyOne({ 99U, 0, 0ULL, 0ULL, 0ULL }, Span<uint8_t>(target, 8U)) == RelocError::UnsupportedType);
 
-    assert(RelocateOps::applyOne(kRelocAbsolute64, 4, 0x1000ULL, 0x2000ULL, 0ULL, Span<uint8_t>(target, 8U))
+    assert(RelocateOps::applyOne({ kRelocAbsolute64, 4, 0x1000ULL, 0x2000ULL, 0ULL }, Span<uint8_t>(target, 8U))
         == RelocError::Ok);
     assert(readLe64(target) == 0x1004ULL);
 
-    assert(RelocateOps::applyOne(kRelocRelative, 0x10, 0ULL, 0x2000ULL, 0ULL, Span<uint8_t>(target, 8U))
+    assert(RelocateOps::applyOne({ kRelocRelative, 0x10, 0ULL, 0x2000ULL, 0ULL }, Span<uint8_t>(target, 8U))
         == RelocError::Ok);
     assert(readLe64(target) == 0x2010ULL);
 
-    assert(RelocateOps::applyOne(kRelocGlobDat, 0, 0x3344ULL, 0ULL, 0ULL, Span<uint8_t>(target, 8U))
+    assert(RelocateOps::applyOne({ kRelocGlobDat, 0, 0x3344ULL, 0ULL, 0ULL }, Span<uint8_t>(target, 8U))
         == RelocError::Ok);
     assert(readLe64(target) == 0x3344ULL);
 
-    assert(RelocateOps::applyTlsOne(kRelocDtpMod64, 0, 7ULL, 0ULL, -64, Span<uint8_t>(target, 8U))
-        == RelocError::Ok);
+    assert(
+        RelocateOps::applyTlsOne({ kRelocDtpMod64, 0, 7ULL, 0ULL, -64 }, Span<uint8_t>(target, 8U)) == RelocError::Ok);
     assert(readLe64(target) == 7ULL);
 
-    assert(RelocateOps::applyTlsOne(kRelocDtpOff64, 8, 7ULL, 16ULL, -64, Span<uint8_t>(target, 8U))
-        == RelocError::Ok);
+    assert(
+        RelocateOps::applyTlsOne({ kRelocDtpOff64, 8, 7ULL, 16ULL, -64 }, Span<uint8_t>(target, 8U)) == RelocError::Ok);
     assert(readLe64(target) == 24ULL);
 
-    assert(RelocateOps::applyTlsOne(kRelocTpOff64, 4, 7ULL, 16ULL, -64, Span<uint8_t>(target, 8U))
-        == RelocError::Ok);
+    assert(
+        RelocateOps::applyTlsOne({ kRelocTpOff64, 4, 7ULL, 16ULL, -64 }, Span<uint8_t>(target, 8U)) == RelocError::Ok);
     assert(static_cast<int64_t>(readLe64(target)) == -44);
 
     // 3. Reject invalid magic/class/data/machine constants.
@@ -157,21 +151,19 @@ int main()
     assert(kObjectTypeExec == 2U);
 
     // 4. Reject PT_TLS filesz > memsz and vaddr + memsz wraparound.
-    Elf64ProgramHeader tlsBad { };
+    Elf64ProgramHeader tlsBad {};
     tlsBad.type = victorios::elf::kProgramTypeTls;
     tlsBad.vaddr = 0x1000ULL;
     tlsBad.filesz = 64ULL;
     tlsBad.memsz = 32ULL;
     tlsBad.align = 8ULL;
-    victorios::elf::TlsSegmentInfo tlsInfo { };
-    assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(
-               Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
+    victorios::elf::TlsSegmentInfo tlsInfo {};
+    assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
         == victorios::elf::TlsError::SizeOverflow);
     tlsBad.vaddr = UINT64_MAX - 8ULL;
     tlsBad.filesz = 16ULL;
     tlsBad.memsz = 32ULL;
-    assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(
-               Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
+    assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
         == victorios::elf::TlsError::SizeOverflow);
 
     // 5. Symbolic PT_TLS filesz > memsz rejection.
@@ -181,8 +173,7 @@ int main()
         tlsBad.vaddr = 0x1000ULL;
         tlsBad.filesz = symFileSz;
         tlsBad.memsz = symMemSz;
-        assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(
-                   Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
+        assert(victorios::elf::TlsOps::parseTlsSegmentPhdrs(Span<const Elf64ProgramHeader>(&tlsBad, 1U), tlsInfo)
             == victorios::elf::TlsError::SizeOverflow);
     }
 
@@ -191,20 +182,21 @@ int main()
     const uint64_t symTableBytes = __VERIFIER_nondet_ulong();
     const uint64_t symLoadVaddr = __VERIFIER_nondet_ulong();
     const uint64_t symLoadMemsz = __VERIFIER_nondet_ulong();
-    const bool inLoad = Elf64Parser::isPhdrRangeInLoadSegment(
-        symPhdrVaddr, symTableBytes, symLoadVaddr, symLoadMemsz);
-    if (symLoadMemsz == 0ULL || symPhdrVaddr > UINT64_MAX - symTableBytes
-        || symLoadVaddr > UINT64_MAX - symLoadMemsz) {
+    const bool inLoad = Elf64Parser::isPhdrRangeInLoadSegment(symPhdrVaddr, symTableBytes, symLoadVaddr, symLoadMemsz);
+    if (symLoadMemsz == 0ULL || symPhdrVaddr > UINT64_MAX - symTableBytes || symLoadVaddr > UINT64_MAX - symLoadMemsz) {
         assert(!inLoad);
-    } else if (symPhdrVaddr >= symLoadVaddr
-        && (symPhdrVaddr + symTableBytes) <= (symLoadVaddr + symLoadMemsz)) {
+    } else if (symPhdrVaddr >= symLoadVaddr && (symPhdrVaddr + symTableBytes) <= (symLoadVaddr + symLoadMemsz)) {
         assert(inLoad);
     } else {
         assert(!inLoad);
     }
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

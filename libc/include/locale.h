@@ -34,7 +34,8 @@ extern "C" {
 /// @brief Bitmask selecting `LC_MESSAGES` in `newlocale`.
 #define LC_MESSAGES_MASK (1 << LC_MESSAGES)
 /// @brief Bitmask selecting every locale category in `newlocale`.
-#define LC_ALL_MASK (LC_CTYPE_MASK | LC_NUMERIC_MASK | LC_TIME_MASK | LC_COLLATE_MASK | LC_MONETARY_MASK | LC_MESSAGES_MASK)
+#define LC_ALL_MASK                                                                                                    \
+    (LC_CTYPE_MASK | LC_NUMERIC_MASK | LC_TIME_MASK | LC_COLLATE_MASK | LC_MONETARY_MASK | LC_MESSAGES_MASK)
 
 #ifndef _VICTORIOS_LOCALE_T_DEFINED
 /// @brief Guard preventing duplicate `locale_t` definitions.

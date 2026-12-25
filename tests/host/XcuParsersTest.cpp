@@ -23,10 +23,10 @@ TEST(XcuParsersTest, GencatParsesDirectivesAndMessages)
     using victorios::xcu::GencatLineKind;
     using victorios::xcu::parseGencatLine;
 
-    char quote = '\0';
-    int id = 0;
+    char quote       = '\0';
+    int id           = 0;
     const char* text = nullptr;
-    size_t len = 0U;
+    size_t len       = 0U;
 
     EXPECT_EQ(parseGencatLine(nullptr, quote, id, text, len), GencatLineKind::Invalid);
     EXPECT_EQ(parseGencatLine("   ", quote, id, text, len), GencatLineKind::EmptyOrComment);
@@ -54,23 +54,24 @@ TEST(XcuParsersTest, GencatParsesDirectivesAndMessages)
 TEST(XcuParsersTest, JoinAndPrHelpersParseFieldsAndSpecs)
 {
     using victorios::xcu::extractJoinField;
+    using victorios::xcu::JoinFieldSpec;
     using victorios::xcu::parseJoinOutToken;
     using victorios::xcu::parsePrPageSpec;
 
     const char* s = nullptr;
-    size_t len = 0U;
-    EXPECT_FALSE(extractJoinField(nullptr, 1U, ':', true, s, len));
-    EXPECT_FALSE(extractJoinField("a:b", 0U, ':', true, s, len));
-    EXPECT_TRUE(extractJoinField("  alpha\tbeta  gamma", 2U, ' ', false, s, len));
+    size_t len    = 0U;
+    EXPECT_FALSE(extractJoinField(JoinFieldSpec { nullptr, 1U, ':', true }, s, len));
+    EXPECT_FALSE(extractJoinField(JoinFieldSpec { "a:b", 0U, ':', true }, s, len));
+    EXPECT_TRUE(extractJoinField(JoinFieldSpec { "  alpha\tbeta  gamma", 2U, ' ', false }, s, len));
     EXPECT_EQ(std::string(s, len), "beta");
-    EXPECT_FALSE(extractJoinField("  alpha  ", 3U, ' ', false, s, len));
-    EXPECT_TRUE(extractJoinField("a::c", 2U, ':', true, s, len));
+    EXPECT_FALSE(extractJoinField(JoinFieldSpec { "  alpha  ", 3U, ' ', false }, s, len));
+    EXPECT_TRUE(extractJoinField(JoinFieldSpec { "a::c", 2U, ':', true }, s, len));
     EXPECT_EQ(len, 0U);
-    EXPECT_TRUE(extractJoinField("a::c", 3U, ':', true, s, len));
+    EXPECT_TRUE(extractJoinField(JoinFieldSpec { "a::c", 3U, ':', true }, s, len));
     EXPECT_EQ(std::string(s, len), "c");
-    EXPECT_FALSE(extractJoinField("a::c", 4U, ':', true, s, len));
+    EXPECT_FALSE(extractJoinField(JoinFieldSpec { "a::c", 4U, ':', true }, s, len));
 
-    int file = 0;
+    int file     = 0;
     size_t field = 0U;
     EXPECT_TRUE(parseJoinOutToken("0", file, field) && file == 0 && field == 0U);
     EXPECT_TRUE(parseJoinOutToken("1.3", file, field) && file == 1 && field == 3U);
@@ -132,6 +133,7 @@ TEST(XcuParsersTest, PaxChecksumOctalAndSubstWork)
     using victorios::xcu::computeUstarChecksum;
     using victorios::xcu::formatOctalField;
     using victorios::xcu::parseOctalField;
+    using victorios::xcu::PaxSubstSpec;
 
     uint8_t hdr[512] { };
     hdr[0] = 'a';
@@ -148,13 +150,13 @@ TEST(XcuParsersTest, PaxChecksumOctalAndSubstWork)
     EXPECT_FALSE(parseOctalField("xyz", 3U, parsed));
 
     char out[64] { };
-    EXPECT_TRUE(applyPaxSubst("foo/bar/foo", "foo", "baz", false, out, sizeof(out)));
+    EXPECT_TRUE(applyPaxSubst(PaxSubstSpec { "foo/bar/foo", "foo", "baz", false }, out, sizeof(out)));
     EXPECT_STREQ(out, "baz/bar/foo");
-    EXPECT_TRUE(applyPaxSubst("foo/bar/foo", "foo", "baz", true, out, sizeof(out)));
+    EXPECT_TRUE(applyPaxSubst(PaxSubstSpec { "foo/bar/foo", "foo", "baz", true }, out, sizeof(out)));
     EXPECT_STREQ(out, "baz/bar/baz");
-    EXPECT_FALSE(applyPaxSubst("hello", "", "x", false, out, sizeof(out)));
+    EXPECT_FALSE(applyPaxSubst(PaxSubstSpec { "hello", "", "x", false }, out, sizeof(out)));
     EXPECT_STREQ(out, "hello");
-    EXPECT_FALSE(applyPaxSubst(nullptr, "a", "b", false, out, sizeof(out)));
+    EXPECT_FALSE(applyPaxSubst(PaxSubstSpec { nullptr, "a", "b", false }, out, sizeof(out)));
 }
 
 TEST(XcuParsersTest, MdocParserTokenizesResolvesAndWraps)
@@ -186,7 +188,7 @@ TEST(XcuParsersTest, MdocParserTokenizesResolvesAndWraps)
     EXPECT_EQ(splitMdocTokens("Nm", 2U, toks, 0U), 0U);
 
     const char* sample = "  Pq Dq \"POSIX.1-2024\" ,";
-    const size_t n = splitMdocTokens(sample, 24U, toks, 8U);
+    const size_t n     = splitMdocTokens(sample, 24U, toks, 8U);
     ASSERT_EQ(n, 4U);
     EXPECT_EQ(std::string(toks[0].start, toks[0].len), "Pq");
     EXPECT_EQ(std::string(toks[1].start, toks[1].len), "Dq");

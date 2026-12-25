@@ -6,7 +6,7 @@ int main(void)
 {
     const char* p1 = "/tmp/p_hl1.txt";
     const char* p2 = "/tmp/p_hl2.txt";
-    int fd = open(p1, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    int fd         = open(p1, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     CHECK(fd >= 0 && write(fd, "xy", 2U) == 2);
     close(fd);
     CHECK(link(p1, p2) == 0);

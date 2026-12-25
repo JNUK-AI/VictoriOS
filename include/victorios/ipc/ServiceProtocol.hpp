@@ -161,8 +161,7 @@ struct VfsCallerCreds {
 /// @brief Reserved byte size of the `VfsCallerCreds` area at the tail of `SharedIpcBuffer::data`.
 inline constexpr size_t kVfsCallerCredsBytes = 88U;
 
-static_assert(sizeof(VfsCallerCreds) <= kVfsCallerCredsBytes,
-    "VfsCallerCreds must fit the reserved tail area");
+static_assert(sizeof(VfsCallerCreds) <= kVfsCallerCredsBytes, "VfsCallerCreds must fit the reserved tail area");
 
 /// @brief Maximum bulk payload bytes in `SharedIpcBuffer::data` with the credentials tail reserved.
 inline constexpr size_t kIpcPayloadMax = kIpcDataMax - kVfsCallerCredsBytes;
@@ -170,20 +169,21 @@ inline constexpr size_t kIpcPayloadMax = kIpcDataMax - kVfsCallerCredsBytes;
 /// @brief Serialise caller credentials into the tail area of a shared transfer buffer.
 /// @param buf Target 8 kB shared communication buffer.
 /// @param creds Caller credentials to serialise.
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates buf through pointer, reference, or compound operator
 inline void writeCallerCreds(SharedIpcBuffer& buf, const victorios::sys::ProcessCredentials& creds) noexcept
 {
     VfsCallerCreds wire { };
-    wire.uid = creds.uid;
-    wire.euid = creds.euid;
-    wire.gid = creds.gid;
-    wire.egid = creds.egid;
+    wire.uid     = creds.uid;
+    wire.euid    = creds.euid;
+    wire.gid     = creds.gid;
+    wire.egid    = creds.egid;
     wire.ngroups = creds.ngroups < victorios::sys::kMaxGroups ? creds.ngroups : victorios::sys::kMaxGroups;
     for (uint32_t i = 0U; i < wire.ngroups; ++i)
         wire.groups[i] = creds.groups[i];
-    const auto* src = reinterpret_cast<const uint8_t*>(&wire);
-    uint8_t* dst = buf.data + kIpcPayloadMax;
+    const auto* src = static_cast<const uint8_t*>(static_cast<const void*>(&wire));
+    uint8_t* dst    = buf.data + kIpcPayloadMax;
     for (size_t i = 0U; i < kVfsCallerCredsBytes; ++i)
-        dst[i] = i < sizeof(wire) ? src[i] : 0U;
+        dst[i] = static_cast<unsigned char>(i < sizeof(wire) ? src[i] : 0U);
 }
 
 /// @brief Deserialize caller credentials from the tail area of a shared transfer buffer.
@@ -191,15 +191,17 @@ inline void writeCallerCreds(SharedIpcBuffer& buf, const victorios::sys::Process
 /// @return Caller credentials decoded from the reserved tail area.
 inline victorios::sys::ProcessCredentials readCallerCreds(const SharedIpcBuffer& buf) noexcept
 {
-    const auto* src = reinterpret_cast<const VfsCallerCreds*>(buf.data + kIpcPayloadMax);
+    VfsCallerCreds wire { };
+    __builtin_memcpy(&wire, buf.data + kIpcPayloadMax, sizeof(wire));
     victorios::sys::ProcessCredentials creds = victorios::sys::ProcessCredentials::root();
-    creds.uid = src->uid;
-    creds.euid = src->euid;
-    creds.gid = src->gid;
-    creds.egid = src->egid;
-    creds.ngroups = src->ngroups < victorios::sys::kMaxGroups ? src->ngroups : victorios::sys::kMaxGroups;
+    creds.uid                                = wire.uid;
+    creds.euid                               = wire.euid;
+    creds.gid                                = wire.gid;
+    creds.egid                               = wire.egid;
+
+    creds.ngroups = wire.ngroups < victorios::sys::kMaxGroups ? wire.ngroups : victorios::sys::kMaxGroups;
     for (uint32_t i = 0U; i < creds.ngroups; ++i)
-        creds.groups[i] = src->groups[i];
+        creds.groups[i] = wire.groups[i];
     return creds;
 }
 
@@ -213,7 +215,8 @@ enum class DriverOp : uint64_t {
     RamdiskRead = 0x103ULL,
     /// @brief Read non-blocking keyboard/serial input bytes into SharedIpcBuffer::data.
     ConsoleRead = 0x104ULL,
-    /// @brief Read Complementary Metal-Oxide-Semiconductor (`CMOS`) Real-Time Clock (`RTC`) snapshot into SharedIpcBuffer::data.
+    /// @brief Read Complementary Metal-Oxide-Semiconductor (`CMOS`) Real-Time Clock (`RTC`) snapshot into
+    /// SharedIpcBuffer::data.
     RtcRead = 0x105ULL,
     /// @brief Write CMOS `RTC` registers from an RtcDateTime payload in SharedIpcBuffer::data.
     RtcWrite = 0x106ULL,
@@ -525,7 +528,8 @@ enum class PosixOp : uint64_t {
     MqWaiter = 0x375ULL,
     /// @brief Queue a signal with payload (`sigqueue`) to a process by pid.
     SigQueueVal = 0x376ULL,
-    /// @brief Allocate shared backing frames for a regular file and return physical base and size (`mmap` `MAP_SHARED`).
+    /// @brief Allocate shared backing frames for a regular file and return physical base and size (`mmap`
+    /// `MAP_SHARED`).
     FileMmap = 0x377ULL,
     /// @brief Report the shared backing physical frame of a named POSIX semaphore (`sem_open`).
     SemInfo = 0x378ULL,
@@ -612,8 +616,8 @@ inline size_t copyPathToBuffer(SharedIpcBuffer& buf, victorios::types::StringVie
 inline victorios::types::StringView readPathFromBuffer(const SharedIpcBuffer& buf, size_t maxLen) noexcept
 {
     const size_t limit = maxLen < (kIpcPathMax - 1U) ? maxLen : (kIpcPathMax - 1U);
-    size_t actual = 0U;
-    while (actual < limit && buf.path[actual] != '\0')
+    size_t actual      = 0U;
+    while ((actual < limit) && (buf.path[actual] != '\0'))
         ++actual;
     return victorios::types::StringView(buf.path, actual);
 }

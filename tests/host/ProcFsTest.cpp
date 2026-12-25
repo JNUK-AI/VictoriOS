@@ -30,8 +30,8 @@ TEST(ProcFsTest, ParsesGlobalAndPerPidPathsCleanly)
     EXPECT_EQ(pid, 12);
     EXPECT_EQ(ProcFs::parsePath("/proc/12/unknown", pid), ProcPathKind::None);
 
-    const int32_t h = ProcFs::packHandle(ProcPathKind::PidStat, 12);
-    ProcPathKind kind = ProcPathKind::None;
+    const int32_t h     = ProcFs::packHandle(ProcPathKind::PidStat, 12);
+    ProcPathKind kind   = ProcPathKind::None;
     int32_t unpackedPid = 0;
     ProcFs::unpackHandle(h, kind, unpackedPid);
     EXPECT_EQ(kind, ProcPathKind::PidStat);
@@ -94,17 +94,18 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_STREQ(buf, "top");
 
     char name[32] { };
-    bool isDir = false;
-    uint64_t inode = 0ULL;
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 0U, name, sizeof(name), isDir, inode), 4LL);
+    ProcFs::RootEntryOut rootOut { name, sizeof(name), false, 0ULL };
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 0U, rootOut), 4LL);
     EXPECT_STREQ(name, "stat");
-    EXPECT_FALSE(isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 4U, name, sizeof(name), isDir, inode), 1LL);
+    EXPECT_FALSE(rootOut.isDir);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 4U, rootOut), 1LL);
     EXPECT_STREQ(name, "1");
-    EXPECT_TRUE(isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 5U, name, sizeof(name), isDir, inode), 1LL);
+    EXPECT_TRUE(rootOut.isDir);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 5U, rootOut), 1LL);
     EXPECT_STREQ(name, "2");
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 6U, name, sizeof(name), isDir, inode), 0LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 6U, rootOut), 0LL);
+
+    uint64_t inode = 0ULL;
 
     EXPECT_EQ(ProcFs::listPidEntry(child, 0U, name, sizeof(name), inode), 4LL);
     EXPECT_STREQ(name, "stat");
@@ -115,7 +116,7 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_EQ(ProcFs::listPidEntry(child, 5U, name, sizeof(name), inode), 0LL);
 
     int32_t outPid = 0;
-    int32_t outFd = -1;
+    int32_t outFd  = -1;
     EXPECT_EQ(ProcFs::parsePathWithCaller("/proc/self", 5, outPid, outFd), ProcPathKind::SelfLink);
     EXPECT_EQ(outPid, 5);
     EXPECT_EQ(ProcFs::parsePathWithCaller("/proc/self/status", 5, outPid, outFd), ProcPathKind::PidStatus);

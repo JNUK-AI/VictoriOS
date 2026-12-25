@@ -1,12 +1,9 @@
 #pragma once
 
+#include "victorios/ipc/CNode.hpp"
+
 #include <stddef.h>
 #include <stdint.h>
-
-namespace victorios::ipc {
-class CNode;
-struct IpcMessage;
-} // namespace victorios::ipc
 
 /// @brief Thread control structures and preemptive scheduling primitives.
 namespace victorios::sched {
@@ -88,7 +85,7 @@ struct ThreadControlBlock {
     /// @brief Cached slot index inside `Scheduler::m_threads` for `O(1)` lookup on `CPU 0`.
     size_t schedIndex { 0U };
     /// @brief Logical `CPU` index holding live un-flushed `FPU`/`SSE` state, or `-1` when saved.
-    int8_t fpuOwnerCpu { -1 };
+    int8_t fpuOwnerCpu { static_cast<signed char>(-1) };
     /// @brief User `IA32_FS_BASE` pointer restored on context switch for Thread-Local Storage (`TLS`).
     uint64_t fsBase { 0ULL };
     /// @brief Next monotonic virtual address handed out by `VmMap` when hint address is zero.
@@ -188,14 +185,14 @@ struct ThreadControlBlock {
 /// @param entryAddr Kernel thread C++ entry function pointer.
 /// @param arg Single 64-bit argument passed to entryAddr in RDI.
 /// @return Resulting savedRsp value for ThreadControlBlock::savedRsp, or zero on invalid input.
-inline uint64_t prepareKernelThreadStack(uint64_t stackTop, uint64_t trampolineAddr,
-    uint64_t entryAddr, uint64_t arg) noexcept
+inline uint64_t prepareKernelThreadStack(
+    uint64_t stackTop, uint64_t trampolineAddr, uint64_t entryAddr, uint64_t arg) noexcept
 {
-    if (stackTop < 64ULL || trampolineAddr == 0ULL || entryAddr == 0ULL)
+    if ((stackTop < 64ULL) || (trampolineAddr == 0ULL) || (entryAddr == 0ULL))
         return 0ULL;
 
     const uint64_t alignedTop = stackTop & ~0xFULL;
-    auto* frame = reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(alignedTop - 56ULL));
+    uint64_t* frame           = __builtin_bit_cast(uint64_t*, static_cast<uintptr_t>(alignedTop - 56ULL));
     // switchContext pops r15, r14, r13, r12, rbx, rbp and returns to trampolineAddr.
     frame[0] = 0ULL; // r15
     frame[1] = 0ULL; // r14

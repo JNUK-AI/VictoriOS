@@ -88,11 +88,11 @@ TEST(LibcPosixTest, FormatsAllStrftimeSpecifiersAndHandlesOverflow)
 
     victorios::libc::CalendarTime tmNeg { };
     tmNeg.year = -2023;
-    tmNeg.mon = 0;
+    tmNeg.mon  = 0;
     tmNeg.mday = 1;
     tmNeg.hour = 0;
-    tmNeg.min = 0;
-    tmNeg.sec = 0;
+    tmNeg.min  = 0;
+    tmNeg.sec  = 0;
     tmNeg.wday = 0;
     tmNeg.yday = 0;
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%+4Y", tmNeg), 0U);
@@ -217,7 +217,7 @@ TEST(LibcPosixTest, ComputesDstTransitionsAndLocalOffsetsForTzRules)
     const int64_t endUtc = tzTransitionUtc(est, 2026LL, false);
     EXPECT_EQ(endUtc, 1793512800LL);
 
-    int64_t east = 0LL;
+    int64_t east     = 0LL;
     const char* zone = nullptr;
     // Winter: standard time, UTC-5.
     EXPECT_FALSE(tzLocalInfo(est, 1767225600LL, east, zone)); // 2026-01-01 00:00:00Z
@@ -236,11 +236,11 @@ TEST(LibcPosixTest, ComputesDstTransitionsAndLocalOffsetsForTzRules)
 
     // Local-to-UTC conversion: 2026-06-21 12:00:00 EDT = 16:00:00Z.
     CalendarTime local { };
-    local.year = 126;
-    local.mon = 5;
-    local.mday = 21;
-    local.hour = 12;
-    local.isdst = -1;
+    local.year       = 126;
+    local.mon        = 5;
+    local.mday       = 21;
+    local.hour       = 12;
+    local.isdst      = -1;
     int64_t usedEast = 0LL;
     EXPECT_EQ(tzLocalToUtc(est, local, usedEast), 1782057600LL);
     EXPECT_EQ(usedEast, -14400LL);
@@ -282,7 +282,7 @@ TEST(LibcPosixTest, StrftimeCoversAllCompositeAndIsoSpecifiers)
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%Y-%m-%d", tm), 0U);
     victorios::libc::CalendarTime neg { };
     neg.year = -1900;
-    neg.mon = 0;
+    neg.mon  = 0;
     neg.mday = 1;
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%Y %F %C %j %w %u %G %V", neg), 0U);
 }

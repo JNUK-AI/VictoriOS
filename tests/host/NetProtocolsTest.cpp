@@ -7,16 +7,16 @@ using namespace victorios::net;
 
 TEST(NetProtocolsTest, RoundTripsEthernetAndArpPackets)
 {
-    const uint8_t srcMac[6] = { 0x52U, 0x54U, 0x00U, 0x12U, 0x34U, 0x56U };
+    const uint8_t srcMac[6]   = { 0x52U, 0x54U, 0x00U, 0x12U, 0x34U, 0x56U };
     const uint8_t bcastMac[6] = { 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU };
-    const uint8_t zeroMac[6] = { 0U, 0U, 0U, 0U, 0U, 0U };
+    const uint8_t zeroMac[6]  = { 0U, 0U, 0U, 0U, 0U, 0U };
 
     ArpPacket arp {
-        .opcode = kArpOpRequest,
+        .opcode    = kArpOpRequest,
         .senderMac = { 0x52U, 0x54U, 0x00U, 0x12U, 0x34U, 0x56U },
-        .senderIp = 0x0A00020FU,
+        .senderIp  = 0x0A00020FU,
         .targetMac = { },
-        .targetIp = 0x0A000202U,
+        .targetIp  = 0x0A000202U,
     };
     (void)zeroMac;
 
@@ -46,8 +46,8 @@ TEST(NetProtocolsTest, RoundTripsEthernetAndArpPackets)
 
 TEST(NetProtocolsTest, RoundTripsIpv4IcmpUdpAndTcpWithChecksumValidation)
 {
-    const uint32_t srcIp = 0x0A00020FU;
-    const uint32_t dstIp = 0x0A000202U;
+    const uint32_t srcIp     = 0x0A00020FU;
+    const uint32_t dstIp     = 0x0A000202U;
     const uint8_t payload[5] = { 'h', 'e', 'l', 'l', 'o' };
 
     // ICMP Echo
@@ -56,8 +56,8 @@ TEST(NetProtocolsTest, RoundTripsIpv4IcmpUdpAndTcpWithChecksumValidation)
     ASSERT_EQ(icmpLen, kIcmpHeaderLen + 5U);
 
     uint8_t ipBuf[128] { };
-    const size_t ipIcmpLen = encodeIpv4(srcIp, dstIp, kIpProtoIcmp, 7U,
-        victorios::types::Span<const uint8_t>(icmpBuf, icmpLen), ipBuf);
+    const size_t ipIcmpLen = encodeIpv4(
+        { srcIp, dstIp, kIpProtoIcmp, 7U }, victorios::types::Span<const uint8_t>(icmpBuf, icmpLen), ipBuf);
     ASSERT_EQ(ipIcmpLen, kIpv4MinHeaderLen + icmpLen);
 
     Ipv4View ipView { };
@@ -76,7 +76,7 @@ TEST(NetProtocolsTest, RoundTripsIpv4IcmpUdpAndTcpWithChecksumValidation)
 
     // UDP
     uint8_t udpBuf[64] { };
-    const size_t udpLen = encodeUdp(srcIp, dstIp, 50000U, 53U, payload, udpBuf);
+    const size_t udpLen = encodeUdp({ srcIp, dstIp, 50000U, 53U }, payload, udpBuf);
     ASSERT_EQ(udpLen, kUdpHeaderLen + 5U);
     UdpView udpView { };
     ASSERT_TRUE(parseUdp(srcIp, dstIp, victorios::types::Span<const uint8_t>(udpBuf, udpLen), udpView));
@@ -90,8 +90,8 @@ TEST(NetProtocolsTest, RoundTripsIpv4IcmpUdpAndTcpWithChecksumValidation)
 
     // TCP
     uint8_t tcpBuf[64] { };
-    const size_t tcpLen = encodeTcp(srcIp, dstIp, 49152U, 80U, 1000U, 2000U,
-        kTcpFlagPsh | kTcpFlagAck, 8192U, payload, tcpBuf);
+    const size_t tcpLen
+        = encodeTcp({ srcIp, dstIp, 49152U, 80U, 1000U, 2000U, kTcpFlagPsh | kTcpFlagAck, 8192U }, payload, tcpBuf);
     ASSERT_EQ(tcpLen, kTcpMinHeaderLen + 5U);
     TcpView tcpView { };
     ASSERT_TRUE(parseTcp(srcIp, dstIp, victorios::types::Span<const uint8_t>(tcpBuf, tcpLen), tcpView));
@@ -109,11 +109,11 @@ TEST(NetProtocolsTest, RoundTripsIpv4IcmpUdpAndTcpWithChecksumValidation)
 
 TEST(NetProtocolsTest, DropsIpv4FragmentsAndValidatesDnsMessages)
 {
-    const uint32_t srcIp = 0x0A00020FU;
-    const uint32_t dstIp = 0x0A000202U;
+    const uint32_t srcIp     = 0x0A00020FU;
+    const uint32_t dstIp     = 0x0A000202U;
     const uint8_t payload[4] = { 1U, 2U, 3U, 4U };
     uint8_t ipBuf[64] { };
-    const size_t ipLen = encodeIpv4(srcIp, dstIp, kIpProtoUdp, 9U, payload, ipBuf);
+    const size_t ipLen = encodeIpv4({ srcIp, dstIp, kIpProtoUdp, 9U }, payload, ipBuf);
     ASSERT_GT(ipLen, kIpv4MinHeaderLen);
 
     Ipv4View ipView { };
@@ -165,21 +165,16 @@ TEST(NetProtocolsTest, DropsIpv4FragmentsAndValidatesDnsMessages)
     resp[pos++] = 34U;
 
     uint32_t resolved = 0U;
-    ASSERT_TRUE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU,
-        "EXAMPLE.COM.", resolved));
+    ASSERT_TRUE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU, "EXAMPLE.COM.", resolved));
     EXPECT_EQ(resolved, 0x5DB8D822U);
 
     // Reject wrong TXID, QR=0, RCODE!=0, and mismatched hostname.
-    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0x1111U,
-        "example.com", resolved));
-    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU,
-        "other.com", resolved));
+    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0x1111U, "example.com", resolved));
+    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU, "other.com", resolved));
     writeBe16(resp + 2U, 0x0180U);
-    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU,
-        "example.com", resolved));
+    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU, "example.com", resolved));
     writeBe16(resp + 2U, 0x8183U); // NXDOMAIN
-    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU,
-        "example.com", resolved));
+    EXPECT_FALSE(parseDnsAReply(victorios::types::Span<const uint8_t>(resp, pos), 0xBEEFU, "example.com", resolved));
 
     // Reject compression pointer self-loop.
     uint8_t loopPkt[16] { };
@@ -220,7 +215,6 @@ TEST(NetProtocolsTest, DropsIpv4FragmentsAndValidatesDnsMessages)
     cnameResp[cp++] = 2U;
     cnameResp[cp++] = 3U;
     cnameResp[cp++] = 4U;
-    ASSERT_TRUE(parseDnsAReply(victorios::types::Span<const uint8_t>(cnameResp, cp), 0xBEEFU,
-        "example.com", resolved));
+    ASSERT_TRUE(parseDnsAReply(victorios::types::Span<const uint8_t>(cnameResp, cp), 0xBEEFU, "example.com", resolved));
     EXPECT_EQ(resolved, 0x01020304U);
 }

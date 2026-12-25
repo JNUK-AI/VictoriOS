@@ -76,6 +76,7 @@ struct VdsoSnapshot {
 
 /// @brief Open a seqlock write window on `page` by advancing `seq` to an odd value.
 /// @param page Writable kernel-side alias of the shared `vDSO` page.
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates page via atomic builtin
 inline void vdsoWriteBegin(VdsoClockData& page) noexcept
 {
     const uint32_t cur = __atomic_load_n(&page.seq, __ATOMIC_RELAXED);
@@ -84,6 +85,7 @@ inline void vdsoWriteBegin(VdsoClockData& page) noexcept
 
 /// @brief Close a seqlock write window on `page` by advancing `seq` to an even value.
 /// @param page Writable kernel-side alias of the shared `vDSO` page.
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates page via atomic builtin
 inline void vdsoWriteEnd(VdsoClockData& page) noexcept
 {
     const uint32_t cur = __atomic_load_n(&page.seq, __ATOMIC_RELAXED);
@@ -98,7 +100,7 @@ inline bool readVdsoSnapshot(const volatile VdsoClockData* page, VdsoSnapshot& o
 {
     if (page == nullptr)
         return false;
-    if (page->magic != kVdsoMagic || page->version != kVdsoVersion)
+    if ((page->magic != kVdsoMagic) || (page->version != kVdsoVersion))
         return false;
 
     for (uint32_t attempt = 0U; attempt < kVdsoMaxReadRetries; ++attempt) {
@@ -106,26 +108,26 @@ inline bool readVdsoSnapshot(const volatile VdsoClockData* page, VdsoSnapshot& o
         if ((seq0 & 1U) != 0U)
             continue;
 
-        const uint64_t ticks = page->timerTicks;
-        const uint64_t hz = page->timerHz;
-        const int64_t wallSec = page->wallSecBase;
-        const int64_t wallNsec = page->wallNsecBase;
+        const uint64_t ticks    = page->timerTicks;
+        const uint64_t hz       = page->timerHz;
+        const int64_t wallSec   = page->wallSecBase;
+        const int64_t wallNsec  = page->wallNsecBase;
         const uint64_t wallTick = page->wallTickBase;
-        const uint64_t tscSnap = page->tickTscSnapshot;
-        const uint64_t tscHz = page->tscFreqHz;
-        const uint32_t cpus = page->onlineCpus;
+        const uint64_t tscSnap  = page->tickTscSnapshot;
+        const uint64_t tscHz    = page->tscFreqHz;
+        const uint32_t cpus     = page->onlineCpus;
 
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         const uint32_t seq1 = __atomic_load_n(&page->seq, __ATOMIC_RELAXED);
-        if (seq0 == seq1 && hz != 0ULL) {
-            out.timerTicks = ticks;
-            out.timerHz = hz;
-            out.wallSecBase = wallSec;
-            out.wallNsecBase = wallNsec;
-            out.wallTickBase = wallTick;
+        if ((seq0 == seq1) && (hz != 0ULL)) {
+            out.timerTicks      = ticks;
+            out.timerHz         = hz;
+            out.wallSecBase     = wallSec;
+            out.wallNsecBase    = wallNsec;
+            out.wallTickBase    = wallTick;
             out.tickTscSnapshot = tscSnap;
-            out.tscFreqHz = tscHz;
-            out.onlineCpus = cpus;
+            out.tscFreqHz       = tscHz;
+            out.onlineCpus      = cpus;
             return true;
         }
     }
@@ -137,18 +139,17 @@ inline bool readVdsoSnapshot(const volatile VdsoClockData* page, VdsoSnapshot& o
 /// @param outSec Output monotonic seconds since boot.
 /// @param outNsec Output nanoseconds within the second (`0..999999999`).
 /// @return True on success, or false when `timerHz` is zero.
-inline bool computeMonotonicTimespec(const VdsoSnapshot& snap, int64_t& outSec,
-    int64_t& outNsec) noexcept
+inline bool computeMonotonicTimespec(const VdsoSnapshot& snap, int64_t& outSec, int64_t& outNsec) noexcept
 {
     if (snap.timerHz == 0ULL)
         return false;
-    const uint64_t sec = snap.timerTicks / snap.timerHz;
-    const uint64_t remTicks = snap.timerTicks % snap.timerHz;
+    const uint64_t sec         = snap.timerTicks / snap.timerHz;
+    const uint64_t remTicks    = snap.timerTicks % snap.timerHz;
     const uint64_t nsecPerTick = kVdsoNsPerSecond / snap.timerHz;
-    const uint64_t nsec = remTicks * nsecPerTick;
-    if (sec > static_cast<uint64_t>(INT64_MAX) || nsec >= kVdsoNsPerSecond)
+    const uint64_t nsec        = remTicks * nsecPerTick;
+    if ((sec > static_cast<uint64_t>(INT64_MAX)) || (nsec >= kVdsoNsPerSecond))
         return false;
-    outSec = static_cast<int64_t>(sec);
+    outSec  = static_cast<int64_t>(sec);
     outNsec = static_cast<int64_t>(nsec);
     return true;
 }
@@ -158,27 +159,23 @@ inline bool computeMonotonicTimespec(const VdsoSnapshot& snap, int64_t& outSec,
 /// @param outSec Output epoch seconds clamped to non-negative values.
 /// @param outNsec Output nanoseconds within the second (`0..999999999`).
 /// @return True on success, or false when `timerHz` is zero or values overflow.
-inline bool computeRealtimeTimespec(const VdsoSnapshot& snap, int64_t& outSec,
-    int64_t& outNsec) noexcept
+inline bool computeRealtimeTimespec(const VdsoSnapshot& snap, int64_t& outSec, int64_t& outNsec) noexcept
 {
     if (snap.timerHz == 0ULL)
         return false;
-    const uint64_t elapsedTicks = snap.timerTicks >= snap.wallTickBase
-        ? (snap.timerTicks - snap.wallTickBase)
-        : 0ULL;
-    const uint64_t deltaSec = elapsedTicks / snap.timerHz;
-    const uint64_t remTicks = elapsedTicks % snap.timerHz;
-    const uint64_t nsecPerTick = kVdsoNsPerSecond / snap.timerHz;
-    const uint64_t deltaNsec = remTicks * nsecPerTick;
-    if (deltaSec > static_cast<uint64_t>(INT64_MAX) || deltaNsec >= kVdsoNsPerSecond
-        || snap.wallNsecBase < 0LL
-        || static_cast<uint64_t>(snap.wallNsecBase) >= kVdsoNsPerSecond) {
+    const uint64_t elapsedTicks = snap.timerTicks >= snap.wallTickBase ? (snap.timerTicks - snap.wallTickBase) : 0ULL;
+    const uint64_t deltaSec     = elapsedTicks / snap.timerHz;
+    const uint64_t remTicks     = elapsedTicks % snap.timerHz;
+    const uint64_t nsecPerTick  = kVdsoNsPerSecond / snap.timerHz;
+    const uint64_t deltaNsec    = remTicks * nsecPerTick;
+    if ((deltaSec > static_cast<uint64_t>(INT64_MAX)) || (deltaNsec >= kVdsoNsPerSecond) || (snap.wallNsecBase < 0LL)
+        || (static_cast<uint64_t>(snap.wallNsecBase) >= kVdsoNsPerSecond)) {
         return false;
     }
     const int64_t deltaSecSigned = static_cast<int64_t>(deltaSec);
     if (snap.wallSecBase > INT64_MAX - deltaSecSigned)
         return false;
-    int64_t sec = snap.wallSecBase + deltaSecSigned;
+    int64_t sec  = snap.wallSecBase + deltaSecSigned;
     int64_t nsec = snap.wallNsecBase + static_cast<int64_t>(deltaNsec);
     if (nsec >= static_cast<int64_t>(kVdsoNsPerSecond)) {
         if (sec == INT64_MAX)
@@ -187,10 +184,10 @@ inline bool computeRealtimeTimespec(const VdsoSnapshot& snap, int64_t& outSec,
         sec += 1LL;
     }
     if (sec < 0LL) {
-        sec = 0LL;
+        sec  = 0LL;
         nsec = 0LL;
     }
-    outSec = sec;
+    outSec  = sec;
     outNsec = nsec;
     return true;
 }

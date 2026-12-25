@@ -23,9 +23,10 @@ inline constexpr size_t kFxsaveMxcsrOffset = 24U;
 /// @brief Clear a memory range to zero using volatile stores to prevent elision.
 /// @param ptr Destination buffer pointer, ignored when null.
 /// @param len Number of bytes to overwrite with zero.
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates ptr through volatile pointer
 inline void zeroizeBytes(void* ptr, size_t len) noexcept
 {
-    if (ptr == nullptr || len == 0U)
+    if ((ptr == nullptr) || (len == 0U))
         return;
     volatile uint8_t* dst = static_cast<volatile uint8_t*>(ptr);
     for (size_t i = 0U; i < len; ++i)
@@ -38,7 +39,7 @@ inline void zeroizePage4K(void* page) noexcept
 {
     if (page == nullptr)
         return;
-    if ((reinterpret_cast<uintptr_t>(page) & 7U) == 0U) {
+    if ((__builtin_bit_cast(uintptr_t, page) & 7U) == 0U) {
         volatile uint64_t* words = static_cast<volatile uint64_t*>(page);
         for (size_t i = 0U; i < 512U; ++i)
             words[i] = 0ULL;
@@ -52,9 +53,9 @@ inline void zeroizePage4K(void* page) noexcept
 inline void zeroizeFxState(uint8_t (&fxState)[kFxsaveSize]) noexcept
 {
     zeroizeBytes(fxState, kFxsaveSize);
-    fxState[kFxsaveFcwOffset] = static_cast<uint8_t>(kDefaultFcw & 0xFFU);
-    fxState[kFxsaveFcwOffset + 1U] = static_cast<uint8_t>((kDefaultFcw >> 8U) & 0xFFU);
-    fxState[kFxsaveMxcsrOffset] = static_cast<uint8_t>(kDefaultMxcsr & 0xFFU);
+    fxState[kFxsaveFcwOffset]        = static_cast<uint8_t>(kDefaultFcw & 0xFFU);
+    fxState[kFxsaveFcwOffset + 1U]   = static_cast<uint8_t>((static_cast<unsigned int>(kDefaultFcw) >> 8U) & 0xFFU);
+    fxState[kFxsaveMxcsrOffset]      = static_cast<uint8_t>(kDefaultMxcsr & 0xFFU);
     fxState[kFxsaveMxcsrOffset + 1U] = static_cast<uint8_t>((kDefaultMxcsr >> 8U) & 0xFFU);
     fxState[kFxsaveMxcsrOffset + 2U] = static_cast<uint8_t>((kDefaultMxcsr >> 16U) & 0xFFU);
     fxState[kFxsaveMxcsrOffset + 3U] = static_cast<uint8_t>((kDefaultMxcsr >> 24U) & 0xFFU);

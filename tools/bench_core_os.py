@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass, field
 import hashlib
 import io
 import json
@@ -98,27 +99,134 @@ def get_first_line(cmd: list[str]) -> str:
     return text.splitlines()[0].strip() if text else "unknown"
 
 
-def collect_host_env(kvm: bool) -> dict[str, Any]:
-    cpu_model = platform.processor() or "unknown"
-    cpu_flags_subset: list[str] = []
+BENCH_COMPILE_FLAGS: tuple[str, ...] = (
+    "--target=x86_64-unknown-none-elf",
+    "-mno-red-zone",
+    "-fPIE",
+    "-fstack-protector-strong",
+    "-O2",
+    "-fno-builtin",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-nostdlibinc",
+)
+BENCH_LINK_FLAGS: tuple[str, ...] = (
+    "-nostdlib",
+    "-pie",
+    "--no-dynamic-linker",
+    "-Bsymbolic",
+    "-z",
+    "max-page-size=0x1000",
+    "-z",
+    "separate-code",
+    "-z",
+    "relro",
+    "-z",
+    "now",
+    "--gc-sections",
+    "-s",
+)
+
+
+@dataclass(frozen=True)
+class BenchRunConfig:
+    """Configuration for a benchmark run or revision comparison."""
+
+    smp: int
+    timeout_s: int
+    kvm: bool = False
+    runs: int = 1
+    skip_selftests: bool = False
+
+
+@dataclass
+class BenchStreamParser:
+    """Parse benchmark markers and metrics from QEMU serial output."""
+
+    t_boot_start: float
+    boot_to_userspace_ms: float | None = None
+    start_times: dict[str, float] = field(default_factory=dict)
+    results: dict[str, dict[str, Any]] = field(default_factory=dict)
+    all_done: bool = False
+    passed_count: int = 0
+    failed_count: int = -1
+    recent_lines: list[str] = field(default_factory=list)
+
+    def process_line(self, line: str, now: float) -> None:
+        """Update parser state from one serial output line."""
+        self.recent_lines.append(line)
+        if len(self.recent_lines) > 80:
+            self.recent_lines.pop(0)
+
+        if "[BENCH] READY" in line and self.boot_to_userspace_ms is None:
+            self.boot_to_userspace_ms = (now - self.t_boot_start) * 1000.0
+            return
+
+        if m_start := START_RE.search(line):
+            self.start_times[m_start.group(1)] = now
+            return
+
+        if m_res := RESULT_RE.search(line):
+            self._record_result(m_res, now)
+            return
+
+        if m_sum := SUMMARY_RE.search(line):
+            self.passed_count = int(m_sum.group(1))
+            self.failed_count = int(m_sum.group(2))
+            return
+
+        if "[BENCH] ALL_DONE" in line:
+            self.all_done = True
+
+    def _record_result(self, match: re.Match[str], now: float) -> None:
+        """Compute timing metrics and store one benchmark result."""
+        name = match.group(1)
+        iters = int(match.group(2))
+        total_cycles = int(match.group(3))
+        cycles_per_op = int(match.group(4))
+        bytes_per_op = int(match.group(5))
+        rc = int(match.group(6))
+        wall_ms = (now - self.start_times.get(name, now)) * 1000.0
+        wall_us_per_op = (wall_ms * 1000.0 / iters) if iters > 0 else 0.0
+        mib_per_s = 0.0
+        if bytes_per_op > 0 and wall_ms > 0.0:
+            total_bytes = bytes_per_op * iters
+            mib_per_s = (total_bytes / (1024.0 * 1024.0)) / (wall_ms / 1000.0)
+        self.results[name] = {
+            "iters": iters,
+            "total_cycles": total_cycles,
+            "cycles_per_op": cycles_per_op,
+            "bytes_per_op": bytes_per_op,
+            "wall_ms": round(wall_ms, 3),
+            "wall_us_per_op": round(wall_us_per_op, 3),
+            "mib_per_s": round(mib_per_s, 3),
+            "rc": rc,
+        }
+
+
+def _read_cpuinfo(default_model: str) -> tuple[str, list[str]]:
+    """Read the CPU model name and tracked CPU flags from /proc/cpuinfo."""
     cpuinfo_path = pathlib.Path("/proc/cpuinfo")
-    if cpuinfo_path.is_file():
-        found_flags: set[str] = set()
-        for line in cpuinfo_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if cpu_model in ("", "unknown") and line.startswith("model name"):
-                _, _, val = line.partition(":")
-                if val.strip():
-                    cpu_model = val.strip()
-            elif line.startswith("model name") and cpu_model == (platform.processor() or "unknown"):
-                _, _, val = line.partition(":")
-                if val.strip():
-                    cpu_model = val.strip()
-            elif line.startswith("flags"):
-                _, _, val = line.partition(":")
-                for tok in val.split():
-                    if tok in INTERESTING_CPU_FLAGS:
-                        found_flags.add(tok)
-        cpu_flags_subset = sorted(found_flags)
+    if not cpuinfo_path.is_file():
+        return default_model, []
+
+    cpu_model = default_model
+    found_flags: set[str] = set()
+    for line in cpuinfo_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("model name") and cpu_model in ("", "unknown", default_model):
+            val = line.partition(":")[2].strip()
+            cpu_model = val or cpu_model
+        elif line.startswith("flags"):
+            tokens = line.partition(":")[2].split()
+            found_flags.update(INTERESTING_CPU_FLAGS.intersection(tokens))
+    return cpu_model, sorted(found_flags)
+
+
+def collect_host_env(kvm: bool) -> dict[str, Any]:
+    """Collect host CPU, toolchain, and emulator metadata."""
+    default_model = platform.processor() or "unknown"
+    cpu_model, cpu_flags_subset = _read_cpuinfo(default_model)
 
     qemu_version = get_first_line(["qemu-system-x86_64", "--version"])
     clang_version = get_first_line([CLANG, "--version"])
@@ -201,6 +309,7 @@ def collect_binary_sizes(build_dir: pathlib.Path) -> dict[str, int]:
 
 
 def compile_benchmark(repo_root: pathlib.Path, build_dir: pathlib.Path, bench_dir: pathlib.Path) -> pathlib.Path:
+    """Compile and link the freestanding Core OS benchmark binary."""
     bench_dir.mkdir(parents=True, exist_ok=True)
     src = repo_root / "tests" / "bench" / "core_os_bench.c"
     obj = bench_dir / "core_os_bench.o"
@@ -211,45 +320,18 @@ def compile_benchmark(repo_root: pathlib.Path, build_dir: pathlib.Path, bench_di
 
     compile_cmd = [
         CLANG,
-        "--target=x86_64-unknown-none-elf",
-        "-mno-red-zone",
-        "-fPIE",
-        "-fstack-protector-strong",
-        "-O2",
-        "-fno-builtin",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-nostdlibinc",
-        "-isystem",
-        str(libc_inc),
-        "-isystem",
-        f"{clang_res}/include",
-        "-c",
-        str(src),
-        "-o",
-        str(obj),
+        *BENCH_COMPILE_FLAGS,
+        "-isystem", str(libc_inc),
+        "-isystem", f"{clang_res}/include",
+        "-c", str(src),
+        "-o", str(obj),
     ]
     subprocess.run(compile_cmd, check=True)
 
     link_cmd = [
         LD_LLD,
-        "-nostdlib",
-        "-pie",
-        "--no-dynamic-linker",
-        "-Bsymbolic",
-        "-z",
-        "max-page-size=0x1000",
-        "-z",
-        "separate-code",
-        "-z",
-        "relro",
-        "-z",
-        "now",
-        "--gc-sections",
-        "-s",
-        "-o",
-        str(elf),
+        *BENCH_LINK_FLAGS,
+        "-o", str(elf),
         str(libc_dir / "crti.o"),
         str(libc_dir / "crt0_pic.o"),
         str(obj),
@@ -298,14 +380,12 @@ def build_bench_ramdisk(
     dst_tar.write_bytes(buf.getvalue())
 
 
-def run_once(
+def _prepare_bench_images(
     build_dir: pathlib.Path,
     bench_dir: pathlib.Path,
     ramdisk_tar: pathlib.Path,
-    smp: int,
-    timeout_s: int,
-    kvm: bool = False,
-) -> dict[str, Any]:
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    """Copy firmware and disk images and install the benchmark ramdisk."""
     ovmf_vars = bench_dir / "bench-OVMF_VARS.fd"
     esp_img = bench_dir / "bench-esp.img"
     disk_img = bench_dir / "bench-disk.img"
@@ -318,114 +398,57 @@ def run_once(
         ["mcopy", "-o", "-i", str(esp_img), str(ramdisk_tar), "::/EFI/VICTORIOS/ramdisk.tar"],
         check=True,
     )
+    return ovmf_vars, esp_img, disk_img
 
-    cmd = [
-        "qemu-system-x86_64",
-        "-machine",
-        "q35",
-    ]
-    if kvm:
+
+def _build_qemu_cmd(
+    config: BenchRunConfig,
+    ovmf_vars: pathlib.Path,
+    esp_img: pathlib.Path,
+    disk_img: pathlib.Path,
+) -> list[str]:
+    """Build the QEMU command line for one benchmark run."""
+    cmd = ["qemu-system-x86_64", "-machine", "q35"]
+    if config.kvm:
         cmd.extend(["-enable-kvm", "-cpu", "host"])
     cmd.extend([
-        "-device",
-        "intel-iommu,intremap=off",
-        "-smp",
-        str(smp),
-        "-m",
-        "256M",
+        "-device", "intel-iommu,intremap=off",
+        "-smp", str(config.smp),
+        "-m", "256M",
         "-nographic",
         "-no-reboot",
-        "-netdev",
-        "user,id=net0",
-        "-device",
-        "e1000,netdev=net0",
-        "-drive",
-        f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
-        "-drive",
-        f"if=pflash,format=raw,file={ovmf_vars}",
-        "-drive",
-        f"format=raw,file={esp_img}",
-        "-drive",
-        f"if=none,id=disk0,format=raw,file={disk_img}",
-        "-device",
-        "ide-hd,drive=disk0,bus=ide.1",
-        "-device",
-        "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        "-netdev", "user,id=net0",
+        "-device", "e1000,netdev=net0",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+        "-drive", f"if=pflash,format=raw,file={ovmf_vars}",
+        "-drive", f"format=raw,file={esp_img}",
+        "-drive", f"if=none,id=disk0,format=raw,file={disk_img}",
+        "-device", "ide-hd,drive=disk0,bus=ide.1",
+        "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ])
+    return cmd
 
-    t_boot_start = time.monotonic()
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        bufsize=0,
-    )
 
-    boot_to_userspace_ms: float | None = None
-    start_times: dict[str, float] = {}
-    results: dict[str, dict[str, Any]] = {}
-    all_done = False
-    passed_count = 0
-    failed_count = -1
-    recent_lines: list[str] = []
+def _drain_pending_lines(pending: bytearray, parser: BenchStreamParser, now: float) -> None:
+    """Split complete lines from the byte buffer and feed them to the parser."""
+    while (nl := pending.find(b"\n")) >= 0:
+        raw = bytes(pending[:nl])
+        del pending[: nl + 1]
+        parser.process_line(raw.decode("utf-8", errors="replace").rstrip("\r"), now)
 
-    def process_line(line: str, now: float) -> None:
-        nonlocal boot_to_userspace_ms, passed_count, failed_count, all_done
-        recent_lines.append(line)
-        if len(recent_lines) > 80:
-            recent_lines.pop(0)
 
-        if "[BENCH] READY" in line and boot_to_userspace_ms is None:
-            boot_to_userspace_ms = (now - t_boot_start) * 1000.0
-            return
-
-        m_start = START_RE.search(line)
-        if m_start:
-            start_times[m_start.group(1)] = now
-            return
-
-        m_res = RESULT_RE.search(line)
-        if m_res:
-            name = m_res.group(1)
-            iters = int(m_res.group(2))
-            total_cycles = int(m_res.group(3))
-            cycles_per_op = int(m_res.group(4))
-            bytes_per_op = int(m_res.group(5))
-            rc = int(m_res.group(6))
-            t_start = start_times.get(name, now)
-            wall_ms = (now - t_start) * 1000.0
-            wall_us_per_op = (wall_ms * 1000.0 / iters) if iters > 0 else 0.0
-            mib_per_s = 0.0
-            if bytes_per_op > 0 and wall_ms > 0.0:
-                total_bytes = bytes_per_op * iters
-                mib_per_s = (total_bytes / (1024.0 * 1024.0)) / (wall_ms / 1000.0)
-            results[name] = {
-                "iters": iters,
-                "total_cycles": total_cycles,
-                "cycles_per_op": cycles_per_op,
-                "bytes_per_op": bytes_per_op,
-                "wall_ms": round(wall_ms, 3),
-                "wall_us_per_op": round(wall_us_per_op, 3),
-                "mib_per_s": round(mib_per_s, 3),
-                "rc": rc,
-            }
-            return
-
-        m_sum = SUMMARY_RE.search(line)
-        if m_sum:
-            passed_count = int(m_sum.group(1))
-            failed_count = int(m_sum.group(2))
-            return
-
-        if "[BENCH] ALL_DONE" in line:
-            all_done = True
-
+def _stream_qemu_output(
+    proc: subprocess.Popen[bytes],
+    parser: BenchStreamParser,
+    deadline: float,
+    timeout_s: int,
+) -> int:
+    """Read QEMU stdout until exit or timeout and return the exit code."""
     assert proc.stdout is not None
     sel = selectors.DefaultSelector()
     fd = proc.stdout.fileno()
     os.set_blocking(fd, False)
     sel.register(fd, selectors.EVENT_READ)
-    deadline = t_boot_start + timeout_s
     pending = bytearray()
     try:
         while True:
@@ -434,28 +457,20 @@ def run_once(
                 proc.kill()
                 proc.wait(timeout=5)
                 raise TimeoutError(f"QEMU benchmark timed out after {timeout_s}s")
-            events = sel.select(timeout=min(1.0, remaining))
-            if not events:
+            if not sel.select(timeout=min(1.0, remaining)):
                 if proc.poll() is not None:
                     break
                 continue
             chunk = os.read(fd, 4096)
             if not chunk:
                 break
-            now = time.monotonic()
             pending.extend(chunk)
-            while True:
-                nl = pending.find(b"\n")
-                if nl < 0:
-                    break
-                raw = bytes(pending[:nl])
-                del pending[: nl + 1]
-                process_line(raw.decode("utf-8", errors="replace").rstrip("\r"), now)
+            _drain_pending_lines(pending, parser, time.monotonic())
 
         if pending:
-            process_line(pending.decode("utf-8", errors="replace").rstrip("\r"), time.monotonic())
+            parser.process_line(pending.decode("utf-8", errors="replace").rstrip("\r"), time.monotonic())
         remaining = max(1.0, deadline - time.monotonic())
-        rc = proc.wait(timeout=min(15.0, remaining))
+        return proc.wait(timeout=min(15.0, remaining))
     except Exception:
         if proc.poll() is None:
             proc.kill()
@@ -464,21 +479,37 @@ def run_once(
     finally:
         sel.close()
 
+
+def run_once(
+    build_dir: pathlib.Path,
+    bench_dir: pathlib.Path,
+    ramdisk_tar: pathlib.Path,
+    config: BenchRunConfig,
+) -> dict[str, Any]:
+    """Execute one QEMU benchmark pass and return parsed metrics."""
+    ovmf_vars, esp_img, disk_img = _prepare_bench_images(build_dir, bench_dir, ramdisk_tar)
+    cmd = _build_qemu_cmd(config, ovmf_vars, esp_img, disk_img)
+
+    t_boot_start = time.monotonic()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+    parser = BenchStreamParser(t_boot_start=t_boot_start)
+    rc = _stream_qemu_output(proc, parser, t_boot_start + config.timeout_s, config.timeout_s)
+
     total_wall_ms = (time.monotonic() - t_boot_start) * 1000.0
-    if not all_done or failed_count != 0 or rc != QEMU_SUCCESS_EXIT:
-        tail = "\n".join(recent_lines[-40:])
+    if not parser.all_done or parser.failed_count != 0 or rc != QEMU_SUCCESS_EXIT:
+        tail = "\n".join(parser.recent_lines[-40:])
         raise RuntimeError(
-            f"Benchmark run failed: all_done={all_done}, passed={passed_count}, "
-            f"failed={failed_count}, qemu_rc={rc} (expected {QEMU_SUCCESS_EXIT})\n"
+            f"Benchmark run failed: all_done={parser.all_done}, passed={parser.passed_count}, "
+            f"failed={parser.failed_count}, qemu_rc={rc} (expected {QEMU_SUCCESS_EXIT})\n"
             f"--- Serial tail ---\n{tail}"
         )
 
     return {
-        "boot_to_userspace_ms": round(boot_to_userspace_ms or 0.0, 3),
+        "boot_to_userspace_ms": round(parser.boot_to_userspace_ms or 0.0, 3),
         "total_wall_ms": round(total_wall_ms, 3),
-        "passed": passed_count,
-        "failed": failed_count,
-        "benchmarks": results,
+        "passed": parser.passed_count,
+        "failed": parser.failed_count,
+        "benchmarks": parser.results,
     }
 
 
@@ -508,11 +539,11 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def print_table(
+def _print_report_header(
     report: dict[str, Any],
-    compare: dict[str, Any] | None = None,
-    cross_host_mismatches: list[str] | None = None,
+    cross_host_mismatches: list[str] | None,
 ) -> None:
+    """Print the benchmark summary header and any cross-host warnings."""
     print(f"VictoriOS Core OS Benchmark Report (git={report['git_head']}, smp={report['smp']}, runs={report['runs']})")
     env = report.get("host_env")
     if isinstance(env, dict):
@@ -531,67 +562,82 @@ def print_table(
             print(f"  - {reason}")
     print()
 
-    if compare:
-        show_norm = bool(cross_host_mismatches)
-        if show_norm:
-            header = (
-                f"{'Benchmark':<28} {'Iters':>7} {'Base cyc/op':>12} {'New cyc/op':>12} {'Cyc x':>7} "
-                f"{'Norm x':>7} {'Base us/op':>11} {'New us/op':>11} {'Wall x':>7} {'MiB/s':>8}"
-            )
-        else:
-            header = (
-                f"{'Benchmark':<28} {'Iters':>7} {'Base cyc/op':>12} {'New cyc/op':>12} {'Cyc x':>7} "
-                f"{'Base us/op':>11} {'New us/op':>11} {'Wall x':>7} {'MiB/s':>8}"
-            )
-        print(header)
-        print("-" * len(header))
-        base_b = compare.get("benchmarks", {})
-        cur_b = report["benchmarks"]
-        for name, cur in cur_b.items():
-            old = base_b.get(name)
-            if old and cur["cycles_per_op"] > 0 and cur["wall_us_per_op"] > 0:
-                cyc_x = f"{old['cycles_per_op'] / cur['cycles_per_op']:.2f}x"
-                wall_x = f"{old['wall_us_per_op'] / cur['wall_us_per_op']:.2f}x"
-                old_c = str(old["cycles_per_op"])
-                old_u = f"{old['wall_us_per_op']:.2f}"
-            else:
-                cyc_x = "n/a"
-                wall_x = "n/a"
-                old_c = "n/a"
-                old_u = "n/a"
-            mib = f"{cur['mib_per_s']:.2f}" if cur["bytes_per_op"] > 0 else "-"
-            if show_norm:
-                anchor_name = anchor_for_benchmark(name)
-                old_anchor = base_b.get(anchor_name, {}).get("cycles_per_op", 0)
-                cur_anchor = cur_b.get(anchor_name, {}).get("cycles_per_op", 0)
-                if old and old_anchor > 0 and cur_anchor > 0 and cur["cycles_per_op"] > 0:
-                    old_norm = old["cycles_per_op"] / old_anchor
-                    cur_norm = cur["cycles_per_op"] / cur_anchor
-                    norm_x = f"{old_norm / cur_norm:.2f}x"
-                else:
-                    norm_x = "n/a"
-                print(
-                    f"{name:<28} {cur['iters']:>7} {old_c:>12} {cur['cycles_per_op']:>12} {cyc_x:>7} "
-                    f"{norm_x:>7} {old_u:>11} {cur['wall_us_per_op']:>11.2f} {wall_x:>7} {mib:>8}"
-                )
-            else:
-                print(
-                    f"{name:<28} {cur['iters']:>7} {old_c:>12} {cur['cycles_per_op']:>12} {cyc_x:>7} "
-                    f"{old_u:>11} {cur['wall_us_per_op']:>11.2f} {wall_x:>7} {mib:>8}"
-                )
-    else:
-        header = (
-            f"{'Benchmark':<28} {'Iters':>7} {'Cycles/op':>12} {'Wall ms':>10} "
-            f"{'Wall us/op':>11} {'MiB/s':>8} {'RC':>4}"
+
+def _format_norm_ratio(
+    name: str,
+    old: dict[str, Any] | None,
+    cur: dict[str, Any],
+    base_b: dict[str, Any],
+    cur_b: dict[str, Any],
+) -> str:
+    """Format the anchor-normalised cycle ratio for a cross-host comparison row."""
+    anchor_name = anchor_for_benchmark(name)
+    old_anchor = base_b.get(anchor_name, {}).get("cycles_per_op", 0)
+    cur_anchor = cur_b.get(anchor_name, {}).get("cycles_per_op", 0)
+    if old and old_anchor > 0 and cur_anchor > 0 and cur["cycles_per_op"] > 0:
+        old_norm = old["cycles_per_op"] / old_anchor
+        cur_norm = cur["cycles_per_op"] / cur_anchor
+        return f"{old_norm / cur_norm:.2f}x"
+    return "n/a"
+
+
+def _print_compare_table(
+    report: dict[str, Any],
+    compare: dict[str, Any],
+    show_norm: bool,
+) -> None:
+    """Print the baseline comparison benchmark table."""
+    norm_col = f" {'Norm x':>7}" if show_norm else ""
+    header = (
+        f"{'Benchmark':<28} {'Iters':>7} {'Base cyc/op':>12} {'New cyc/op':>12} {'Cyc x':>7}"
+        f"{norm_col} {'Base us/op':>11} {'New us/op':>11} {'Wall x':>7} {'MiB/s':>8}"
+    )
+    print(header)
+    print("-" * len(header))
+    base_b = compare.get("benchmarks", {})
+    cur_b = report["benchmarks"]
+    for name, cur in cur_b.items():
+        old = base_b.get(name)
+        valid = bool(old) and cur["cycles_per_op"] > 0 and cur["wall_us_per_op"] > 0
+        cyc_x = f"{old['cycles_per_op'] / cur['cycles_per_op']:.2f}x" if valid else "n/a"
+        wall_x = f"{old['wall_us_per_op'] / cur['wall_us_per_op']:.2f}x" if valid else "n/a"
+        old_c = str(old["cycles_per_op"]) if valid else "n/a"
+        old_u = f"{old['wall_us_per_op']:.2f}" if valid else "n/a"
+        mib = f"{cur['mib_per_s']:.2f}" if cur["bytes_per_op"] > 0 else "-"
+        norm_str = f" {_format_norm_ratio(name, old, cur, base_b, cur_b):>7}" if show_norm else ""
+        print(
+            f"{name:<28} {cur['iters']:>7} {old_c:>12} {cur['cycles_per_op']:>12} {cyc_x:>7}"
+            f"{norm_str} {old_u:>11} {cur['wall_us_per_op']:>11.2f} {wall_x:>7} {mib:>8}"
         )
-        print(header)
-        print("-" * len(header))
-        for name, cur in report["benchmarks"].items():
-            mib = f"{cur['mib_per_s']:.2f}" if cur["bytes_per_op"] > 0 else "-"
-            print(
-                f"{name:<28} {cur['iters']:>7} {cur['cycles_per_op']:>12} {cur['wall_ms']:>10.2f} "
-                f"{cur['wall_us_per_op']:>11.2f} {mib:>8} {cur['rc']:>4}"
-            )
+
+
+def _print_single_table(report: dict[str, Any]) -> None:
+    """Print the standalone benchmark results table."""
+    header = (
+        f"{'Benchmark':<28} {'Iters':>7} {'Cycles/op':>12} {'Wall ms':>10} "
+        f"{'Wall us/op':>11} {'MiB/s':>8} {'RC':>4}"
+    )
+    print(header)
+    print("-" * len(header))
+    for name, cur in report["benchmarks"].items():
+        mib = f"{cur['mib_per_s']:.2f}" if cur["bytes_per_op"] > 0 else "-"
+        print(
+            f"{name:<28} {cur['iters']:>7} {cur['cycles_per_op']:>12} {cur['wall_ms']:>10.2f} "
+            f"{cur['wall_us_per_op']:>11.2f} {mib:>8} {cur['rc']:>4}"
+        )
+
+
+def print_table(
+    report: dict[str, Any],
+    compare: dict[str, Any] | None = None,
+    cross_host_mismatches: list[str] | None = None,
+) -> None:
+    """Print the formatted benchmark report table."""
+    _print_report_header(report, cross_host_mismatches)
+    if compare:
+        _print_compare_table(report, compare, show_norm=bool(cross_host_mismatches))
+    else:
+        _print_single_table(report)
 
     ratios = report.get("derived_ratios")
     if isinstance(ratios, dict) and ratios:
@@ -599,38 +645,69 @@ def print_table(
         print("\nDerived portable ratios: " + ", ".join(parts))
 
 
+def _build_worktree(repo_root: pathlib.Path, wt_root: pathlib.Path, rev: str) -> pathlib.Path:
+    """Create a detached Git worktree and build it with CMake and Ninja."""
+    subprocess.run(["git", "worktree", "add", "--detach", str(wt_root), rev], cwd=repo_root, check=True)
+    wt_build = wt_root / "build"
+    subprocess.run(
+        [
+            "cmake", "-B", str(wt_build), "-G", "Ninja",
+            "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
+            "-DCMAKE_C_COMPILER=/usr/bin/clang",
+        ],
+        cwd=wt_root,
+        check=True,
+    )
+    subprocess.run(["cmake", "--build", str(wt_build)], cwd=wt_root, check=True)
+    return wt_build
+
+
+def _run_passes(
+    build_dir: pathlib.Path,
+    bench_dir: pathlib.Path,
+    ramdisk: pathlib.Path,
+    config: BenchRunConfig,
+    label: str,
+) -> list[dict[str, Any]]:
+    """Run one or more sequential benchmark passes."""
+    runs_data: list[dict[str, Any]] = []
+    for idx in range(config.runs):
+        if config.runs > 1:
+            print(f"Running {label} pass {idx + 1}/{config.runs} (smp={config.smp})...", flush=True)
+        runs_data.append(run_once(build_dir, bench_dir, ramdisk, config))
+    return runs_data
+
+
+def _assemble_report(
+    git_head: str,
+    build_dir: pathlib.Path,
+    config: BenchRunConfig,
+    host_env: dict[str, Any],
+    agg: dict[str, Any],
+) -> dict[str, Any]:
+    """Combine run metrics with host metadata and binary sizes."""
+    return {
+        "git_head": git_head,
+        "smp": config.smp,
+        "kvm": config.kvm,
+        "runs": config.runs,
+        "host_env": host_env,
+        "derived_ratios": compute_derived_ratios(agg["benchmarks"]),
+        "binary_sizes_bytes": collect_binary_sizes(build_dir),
+        **agg,
+    }
+
+
 def benchmark_revision(
     repo_root: pathlib.Path,
     rev: str,
-    smp: int,
-    runs: int,
-    timeout_s: int,
-    kvm: bool,
-    skip_selftests: bool,
+    config: BenchRunConfig,
     host_env: dict[str, Any],
 ) -> dict[str, Any]:
+    """Build and benchmark a Git revision in a temporary worktree."""
     wt_root = pathlib.Path(tempfile.mkdtemp(prefix="victorios-bench-rev-"))
     try:
-        subprocess.run(
-            ["git", "worktree", "add", "--detach", str(wt_root), rev],
-            cwd=repo_root,
-            check=True,
-        )
-        wt_build = wt_root / "build"
-        subprocess.run(
-            [
-                "cmake",
-                "-B",
-                str(wt_build),
-                "-G",
-                "Ninja",
-                "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
-                "-DCMAKE_C_COMPILER=/usr/bin/clang",
-            ],
-            cwd=wt_root,
-            check=True,
-        )
-        subprocess.run(["cmake", "--build", str(wt_build)], cwd=wt_root, check=True)
+        wt_build = _build_worktree(repo_root, wt_root, rev)
         wt_bench_dir = wt_build / "benchmarks"
         try:
             wt_bench_elf = compile_benchmark(repo_root, wt_build, wt_bench_dir)
@@ -641,35 +718,18 @@ def benchmark_revision(
             wt_build / "ramdisk.tar",
             wt_bench_elf,
             wt_ramdisk,
-            skip_selftests=skip_selftests,
+            skip_selftests=config.skip_selftests,
         )
-        wt_runs: list[dict[str, Any]] = []
-        for idx in range(runs):
-            if runs > 1:
-                print(f"Running baseline rev={rev} pass {idx + 1}/{runs} (smp={smp})...", flush=True)
-            wt_runs.append(run_once(wt_build, wt_bench_dir, wt_ramdisk, smp, timeout_s, kvm=kvm))
+        wt_runs = _run_passes(wt_build, wt_bench_dir, wt_ramdisk, config, f"baseline rev={rev}")
         agg = aggregate_runs(wt_runs)
-        return {
-            "git_head": get_git_head(wt_root),
-            "smp": smp,
-            "kvm": kvm,
-            "runs": runs,
-            "host_env": host_env,
-            "derived_ratios": compute_derived_ratios(agg["benchmarks"]),
-            "binary_sizes_bytes": collect_binary_sizes(wt_build),
-            **agg,
-        }
+        return _assemble_report(get_git_head(wt_root), wt_build, config, host_env, agg)
     finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(wt_root)],
-            cwd=repo_root,
-            check=False,
-        )
+        subprocess.run(["git", "worktree", "remove", "--force", str(wt_root)], cwd=repo_root, check=False)
         shutil.rmtree(wt_root, ignore_errors=True)
 
 
-def main() -> int:
-    repo_root = pathlib.Path(__file__).resolve().parent.parent
+def _parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
+    """Parse command-line options for the benchmark suite."""
     parser = argparse.ArgumentParser(description="Run VictoriOS Core OS microbenchmarks in QEMU.")
     parser.add_argument("--build-dir", default=str(repo_root / "build"), help="CMake build directory.")
     parser.add_argument("--build", action="store_true", help="Run cmake --build before benchmarking.")
@@ -699,19 +759,19 @@ def main() -> int:
         action="store_true",
         help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible.",
     )
-    args = parser.parse_args()
+    return parser.parse_args()
 
+
+def _validate_inputs(args: argparse.Namespace, build_dir: pathlib.Path) -> int | None:
+    """Validate CLI flags, optional build step, and required build artefacts."""
     if args.kvm:
         kvm_dev = pathlib.Path("/dev/kvm")
         if not kvm_dev.exists() or not os.access(kvm_dev, os.R_OK | os.W_OK):
             print("--kvm requested, but /dev/kvm is missing or not read/write accessible", file=sys.stderr)
             return 1
-
     if args.runs < 1:
         print("--runs must be >= 1", file=sys.stderr)
         return 2
-
-    build_dir = pathlib.Path(args.build_dir).resolve()
     if args.build:
         subprocess.run(["cmake", "--build", str(build_dir)], check=True)
 
@@ -730,65 +790,63 @@ def main() -> int:
         if not path.exists():
             print(f"Missing required artifact: {path}", file=sys.stderr)
             return 1
+    return None
+
+
+def _load_compare_data(
+    args: argparse.Namespace,
+    host_env: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str], int | None]:
+    """Load baseline JSON and check host compatibility when --compare is set."""
+    if not args.compare:
+        return None, [], None
+    compare_data = json.loads(pathlib.Path(args.compare).read_text(encoding="utf-8"))
+    mismatches = check_compare_env(args.smp, args.kvm, host_env, compare_data)
+    if mismatches and not args.allow_cross_host:
+        print("Refusing cross-host or mismatched benchmark comparison:", file=sys.stderr)
+        for reason in mismatches:
+            print(f"  - {reason}", file=sys.stderr)
+        print(
+            "Use --compare-rev <git-ref> for an apples-to-apples same-host run, "
+            "or pass --allow-cross-host to compare with anchor normalisation.",
+            file=sys.stderr,
+        )
+        return None, mismatches, 3
+    return compare_data, mismatches, None
+
+
+def main() -> int:
+    """Compile, execute, compare, and report Core OS microbenchmarks."""
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    args = _parse_args(repo_root)
+    build_dir = pathlib.Path(args.build_dir).resolve()
+
+    if (err_rc := _validate_inputs(args, build_dir)) is not None:
+        return err_rc
 
     host_env = collect_host_env(kvm=args.kvm)
-    compare_data: dict[str, Any] | None = None
-    cross_host_mismatches: list[str] = []
-    if args.compare:
-        compare_data = json.loads(pathlib.Path(args.compare).read_text(encoding="utf-8"))
-        cross_host_mismatches = check_compare_env(args.smp, args.kvm, host_env, compare_data)
-        if cross_host_mismatches and not args.allow_cross_host:
-            print("Refusing cross-host or mismatched benchmark comparison:", file=sys.stderr)
-            for reason in cross_host_mismatches:
-                print(f"  - {reason}", file=sys.stderr)
-            print(
-                "Use --compare-rev <git-ref> for an apples-to-apples same-host run, "
-                "or pass --allow-cross-host to compare with anchor normalisation.",
-                file=sys.stderr,
-            )
-            return 3
+    compare_data, cross_host_mismatches, err_rc = _load_compare_data(args, host_env)
+    if err_rc is not None:
+        return err_rc
 
-    bench_dir = build_dir / "benchmarks"
-    if args.compare_rev:
-        compare_data = benchmark_revision(
-            repo_root,
-            args.compare_rev,
-            args.smp,
-            args.runs,
-            args.timeout,
-            args.kvm,
-            args.skip_selftests,
-            host_env,
-        )
-
-    bench_elf = compile_benchmark(repo_root, build_dir, bench_dir)
-    bench_ramdisk = bench_dir / "bench-ramdisk.tar"
-    build_bench_ramdisk(
-        build_dir / "ramdisk.tar",
-        bench_elf,
-        bench_ramdisk,
+    config = BenchRunConfig(
+        smp=args.smp,
+        timeout_s=args.timeout,
+        kvm=args.kvm,
+        runs=args.runs,
         skip_selftests=args.skip_selftests,
     )
+    if args.compare_rev:
+        compare_data = benchmark_revision(repo_root, args.compare_rev, config, host_env)
 
-    runs_data: list[dict[str, Any]] = []
-    for idx in range(args.runs):
-        if args.runs > 1:
-            print(f"Running benchmark pass {idx + 1}/{args.runs} (smp={args.smp})...", flush=True)
-        runs_data.append(
-            run_once(build_dir, bench_dir, bench_ramdisk, args.smp, args.timeout, kvm=args.kvm)
-        )
+    bench_dir = build_dir / "benchmarks"
+    bench_elf = compile_benchmark(repo_root, build_dir, bench_dir)
+    bench_ramdisk = bench_dir / "bench-ramdisk.tar"
+    build_bench_ramdisk(build_dir / "ramdisk.tar", bench_elf, bench_ramdisk, skip_selftests=args.skip_selftests)
 
+    runs_data = _run_passes(build_dir, bench_dir, bench_ramdisk, config, "benchmark")
     agg = aggregate_runs(runs_data)
-    report: dict[str, Any] = {
-        "git_head": get_git_head(repo_root),
-        "smp": args.smp,
-        "kvm": args.kvm,
-        "runs": args.runs,
-        "host_env": host_env,
-        "derived_ratios": compute_derived_ratios(agg["benchmarks"]),
-        "binary_sizes_bytes": collect_binary_sizes(build_dir),
-        **agg,
-    }
+    report = _assemble_report(get_git_head(repo_root), build_dir, config, host_env, agg)
 
     if args.save:
         save_path = pathlib.Path(args.save)

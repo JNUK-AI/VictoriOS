@@ -38,8 +38,7 @@ char* ngettext(const char* msgid, const char* msgid_plural, unsigned long n);
 /// @param msgid_plural Plural form string.
 /// @param n Item count.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dngettext(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n);
+char* dngettext(const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n);
 
 /// @brief Select singular or plural form in `domainname` and `category`.
 /// @param domainname Domain name, or `NULL`.
@@ -48,8 +47,7 @@ char* dngettext(const char* domainname, const char* msgid, const char* msgid_plu
 /// @param n Item count.
 /// @param category Locale category.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dcngettext(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n, int category);
+char* dcngettext(const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n, int category);
 
 /// @brief Translate `msgid` using `locale` (`C`/`POSIX` passthrough).
 /// @param msgid Source message string.
@@ -87,8 +85,8 @@ char* ngettext_l(const char* msgid, const char* msgid_plural, unsigned long n, l
 /// @param n Item count.
 /// @param locale Locale handle.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dngettext_l(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n, locale_t locale);
+char* dngettext_l(
+    const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n, locale_t locale);
 
 /// @brief Select singular or plural form in `domainname` and `category` using `locale`.
 /// @param domainname Domain name, or `NULL`.
@@ -98,8 +96,8 @@ char* dngettext_l(const char* domainname, const char* msgid, const char* msgid_p
 /// @param category Locale category.
 /// @param locale Locale handle.
 /// @return `msgid` when `n == 1`, otherwise `msgid_plural`.
-char* dcngettext_l(const char* domainname, const char* msgid, const char* msgid_plural,
-    unsigned long n, int category, locale_t locale);
+char* dcngettext_l(const char* domainname, const char* msgid, const char* msgid_plural, unsigned long n, int category,
+    locale_t locale);
 
 /// @brief Get or set the current message domain name.
 /// @param domainname New domain name, or `NULL` to query.

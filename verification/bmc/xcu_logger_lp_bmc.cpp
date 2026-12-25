@@ -31,7 +31,11 @@ int main()
     const int copies = clampLpCopies(rawCopies);
     assert(copies >= 1 && copies <= kMaxLpCopies);
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(copies > kMaxLpCopies);
+#if defined(CPROVER)
+    __CPROVER_assert(copies > kMaxLpCopies, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(copies > kMaxLpCopies, "VANGUARD_VACUITY_PROBE");
+#endif
     return 0;
 #endif
 

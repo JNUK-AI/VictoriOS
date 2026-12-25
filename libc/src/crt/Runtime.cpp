@@ -34,12 +34,11 @@ uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
 [[noreturn]] void __stack_chk_fail(void)
 {
     static const char kMsg[] = "[VICTORIOS] stack smashing detected\n";
-    auto& transport = victorios::libc::detail::syscallTransport();
+    auto& transport          = victorios::libc::detail::syscallTransport();
     (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WriteDebug),
-        reinterpret_cast<uint64_t>(kMsg), sizeof(kMsg) - 1U, 0ULL);
+        __builtin_bit_cast(uint64_t, &kMsg[0]), sizeof(kMsg) - 1U, 0ULL);
     _exit(134);
-    for (;;) {
-    }
+    for (;;) { }
 }
 
 } // extern "C"
@@ -48,23 +47,23 @@ namespace victorios::libc::detail {
 
 namespace {
 
-    /// @brief Primary thread `ThreadControlBlock` instance.
-    ThreadControlBlock g_mainTcb { };
+/// @brief Primary thread `ThreadControlBlock` instance.
+ThreadControlBlock g_mainTcb { };
 
-    /// @brief Process-wide `atexit` and `__cxa_atexit` callback registry.
-    AtExitRegistry g_atExitRegistry { };
+/// @brief Process-wide `atexit` and `__cxa_atexit` callback registry.
+AtExitRegistry g_atExitRegistry { };
 
-    /// @brief Atomic guard preventing recursive `exit()` invocations.
-    int g_exiting = 0;
+/// @brief Atomic guard preventing recursive `exit()` invocations.
+int g_exiting = 0;
 
-    /// @brief Static executable `PT_TLS` descriptor when no dynamic linker is active.
-    victorios::elf::TlsSegmentInfo g_staticTlsInfo { };
+/// @brief Static executable `PT_TLS` descriptor when no dynamic linker is active.
+victorios::elf::TlsSegmentInfo g_staticTlsInfo { };
 
-    /// @brief Static executable Variant 2 layout when no dynamic linker is active.
-    victorios::elf::TlsStaticLayout g_staticTlsLayout { };
+/// @brief Static executable Variant 2 layout when no dynamic linker is active.
+victorios::elf::TlsStaticLayout g_staticTlsLayout { };
 
-    /// @brief Runtime load bias of the static executable.
-    uint64_t g_staticTlsLoadBias { 0ULL };
+/// @brief Runtime load bias of the static executable.
+uint64_t g_staticTlsLoadBias { 0ULL };
 
 } // namespace
 
@@ -105,58 +104,81 @@ AtExitRegistry& atExitRegistry() noexcept
 /// @brief Record the static `PT_TLS` segment for a non-dynamic executable.
 void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t loadBias) noexcept
 {
-    g_staticTlsInfo = info;
+    g_staticTlsInfo     = info;
     g_staticTlsLoadBias = loadBias;
     const victorios::types::Span<const victorios::elf::TlsSegmentInfo> mods(&g_staticTlsInfo, 1U);
     (void)victorios::elf::TlsOps::computeStaticLayout(mods, g_staticTlsLayout);
 }
 
-/// @brief Allocate and initialise a `ThreadControlBlock` with static `TLS` storage.
-ThreadControlBlock* allocateTlsTcbBlock(const victorios::elf::TlsSegmentInfo* mods, const uint64_t* offsets,
-    const uint64_t* loadBiases, size_t count, uint64_t totalSize, uint64_t maxAlign) noexcept
+/// @brief Allocate raw zeroed backing storage for a static `TLS` + `TCB` block.
+/// @param totalBytes Total byte size including the `TCB`.
+/// @param safeAlign Required alignment (at least `16`).
+/// @param mapped Output flag set to `1` when backed by `VmMap`.
+/// @param allocSize Output tracked allocation byte size.
+/// @return Zeroed base pointer, or `nullptr` on failure.
+static uint8_t* allocateTlsStorage(size_t totalBytes, uint64_t safeAlign, int& mapped, size_t& allocSize) noexcept
 {
     constexpr size_t kPageMask = 4095U;
-    if (totalSize > static_cast<uint64_t>(SIZE_MAX - sizeof(ThreadControlBlock) - kPageMask))
-        return nullptr;
-    const uint64_t safeAlign = maxAlign >= 16ULL ? maxAlign : 16ULL;
-    const size_t totalBytes = static_cast<size_t>(totalSize) + sizeof(ThreadControlBlock);
-    uint8_t* base = nullptr;
-    int mapped = 0;
     if (safeAlign >= 4096ULL) {
-        const size_t pageMask = 4095U;
-        const size_t mapBytes = (totalBytes + pageMask) & ~pageMask;
-        auto& transport = syscallTransport();
-        const int64_t addr = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap), 0ULL,
-            static_cast<uint64_t>(mapBytes), 3ULL);
+        const size_t mapBytes = (totalBytes + kPageMask) & ~kPageMask;
+        const int64_t addr    = syscallTransport().syscall3(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap), 0ULL, static_cast<uint64_t>(mapBytes), 3ULL);
         if (addr < 0LL)
             return nullptr;
-        base = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(addr));
-        mapped = 1;
-    } else {
-        base = static_cast<uint8_t*>(aligned_alloc(static_cast<size_t>(safeAlign), totalBytes));
-        if (base == nullptr)
-            return nullptr;
-        for (size_t i = 0U; i < totalBytes; ++i)
-            base[i] = 0U;
+        mapped    = 1;
+        allocSize = mapBytes;
+        return __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(addr));
     }
+    auto* base = static_cast<uint8_t*>(aligned_alloc(static_cast<size_t>(safeAlign), totalBytes));
+    if (base == nullptr)
+        return nullptr;
+    for (size_t i = 0U; i < totalBytes; ++i)
+        base[i] = 0U;
+    mapped    = 0;
+    allocSize = totalBytes;
+    return base;
+}
 
-    auto* tcb = reinterpret_cast<ThreadControlBlock*>(base + totalSize);
-    *tcb = ThreadControlBlock { };
-    tcb->self = tcb;
-    tcb->tlsAllocBase = base;
-    tcb->tlsAllocSize = mapped != 0 ? ((totalBytes + 4095U) & ~static_cast<size_t>(4095U)) : totalBytes;
-    tcb->tlsAllocMapped = mapped;
-
-    for (size_t i = 0U; i < count; ++i) {
-        if (!mods[i].present || mods[i].memsz == 0ULL || offsets[i] == 0ULL)
+/// @brief Copy initial static `TLS` module images into a newly allocated `TCB` block.
+/// @param tcb Target thread control block pointer.
+/// @param spec Static `TLS` module specification.
+static void populateStaticTlsModules(ThreadControlBlock* tcb, const TlsTcbSpec& spec) noexcept
+{
+    auto* tcbBytes = static_cast<uint8_t*>(static_cast<void*>(tcb));
+    for (size_t i = 0U; i < spec.count; ++i) {
+        if (!spec.mods[i].present || spec.mods[i].memsz == 0ULL || spec.offsets[i] == 0ULL)
             continue;
-        uint8_t* dst = reinterpret_cast<uint8_t*>(tcb) - offsets[i];
-        const uint8_t* src = reinterpret_cast<const uint8_t*>(loadBiases[i] + mods[i].vaddr);
-        for (size_t b = 0U; b < mods[i].filesz; ++b)
+        uint8_t* dst = tcbBytes - spec.offsets[i];
+        const auto* src
+            = __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(spec.loadBiases[i] + spec.mods[i].vaddr));
+        for (size_t b = 0U; b < spec.mods[i].filesz; ++b)
             dst[b] = src[b];
-        for (size_t b = mods[i].filesz; b < mods[i].memsz; ++b)
+        for (size_t b = spec.mods[i].filesz; b < spec.mods[i].memsz; ++b)
             dst[b] = 0U;
     }
+}
+
+/// @brief Allocate and initialise a `ThreadControlBlock` with static `TLS` storage.
+ThreadControlBlock* allocateTlsTcbBlock(const TlsTcbSpec& spec) noexcept
+{
+    constexpr size_t kPageMask = 4095U;
+    if (spec.totalSize > static_cast<uint64_t>(SIZE_MAX - sizeof(ThreadControlBlock) - kPageMask))
+        return nullptr;
+    const uint64_t safeAlign = spec.maxAlign >= 16ULL ? spec.maxAlign : 16ULL;
+    const size_t totalBytes  = static_cast<size_t>(spec.totalSize) + sizeof(ThreadControlBlock);
+    int mapped               = 0;
+    size_t allocSize         = 0U;
+    uint8_t* base            = allocateTlsStorage(totalBytes, safeAlign, mapped, allocSize);
+    if (base == nullptr)
+        return nullptr;
+
+    auto* tcb           = static_cast<ThreadControlBlock*>(static_cast<void*>(base + spec.totalSize));
+    *tcb                = ThreadControlBlock { };
+    tcb->self           = tcb;
+    tcb->tlsAllocBase   = base;
+    tcb->tlsAllocSize   = allocSize;
+    tcb->tlsAllocMapped = mapped;
+    populateStaticTlsModules(tcb, spec);
     return tcb;
 }
 
@@ -165,8 +187,8 @@ ThreadControlBlock* allocateThreadTcb() noexcept
 {
     if (ThreadControlBlock* loaderTcb = __victorios_loader_allocate_tcb(); loaderTcb != nullptr)
         return loaderTcb;
-    return allocateTlsTcbBlock(&g_staticTlsInfo, g_staticTlsLayout.moduleOffsets, &g_staticTlsLoadBias, 1U,
-        g_staticTlsLayout.totalSize, g_staticTlsLayout.maxAlign);
+    return allocateTlsTcbBlock(TlsTcbSpec { &g_staticTlsInfo, g_staticTlsLayout.moduleOffsets, &g_staticTlsLoadBias, 1U,
+        g_staticTlsLayout.totalSize, g_staticTlsLayout.maxAlign });
 }
 
 /// @brief Release a `ThreadControlBlock`, its `DTV` entries, and its static `TLS` block.
@@ -177,26 +199,31 @@ void freeThreadTcb(ThreadControlBlock* tcb) noexcept
     if (tcb->dtv != nullptr) {
         auto* entries = static_cast<victorios::elf::DtvEntry*>(tcb->dtv);
         for (size_t i = 0U; i < tcb->dtvCapacity; ++i) {
-            if (entries[i].pointer != 0ULL)
-                free(reinterpret_cast<void*>(entries[i].pointer));
+            if (entries[i].pointer != 0ULL) {
+                // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+                free(__builtin_bit_cast(void*, static_cast<uintptr_t>(entries[i].pointer)));
+            }
         }
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         free(tcb->dtv);
-        tcb->dtv = nullptr;
+        tcb->dtv         = nullptr;
         tcb->dtvCapacity = 0U;
     }
     if (tcb->tlsAllocBase != nullptr) {
-        void* base = tcb->tlsAllocBase;
+        void* base        = tcb->tlsAllocBase;
         const size_t size = tcb->tlsAllocSize;
-        const int mapped = tcb->tlsAllocMapped;
+        const int mapped  = tcb->tlsAllocMapped;
         if (mapped != 0) {
             auto& transport = syscallTransport();
             (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                reinterpret_cast<uint64_t>(base), static_cast<uint64_t>(size), 0ULL);
+                __builtin_bit_cast(uint64_t, base), static_cast<uint64_t>(size), 0ULL);
         } else {
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
             free(base);
         }
         return;
     }
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(tcb);
 }
 
@@ -237,8 +264,7 @@ extern "C" void _exit(int status)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::libc::detail::ipcClient().exitProcess(status);
-    for (;;) {
-    }
+    for (;;) { }
 }
 
 /// @brief Stop the calling process immediately without running `atexit` handlers.
@@ -286,6 +312,5 @@ extern "C" __attribute__((weak)) void __victorios_thread_trampoline(void* fn, vo
     (void)tcb;
     auto& transport = victorios::libc::detail::syscallTransport();
     (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ThreadExit), 0ULL, 0ULL, 0ULL);
-    for (;;) {
-    }
+    for (;;) { }
 }

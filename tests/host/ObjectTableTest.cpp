@@ -62,9 +62,7 @@ TEST(ObjectTableTest, CreatesEndpointsAndRegistersSharedFramesWithinCapacity)
 
 TEST(ObjectTableTest, CopiesAndReadsBoundedPathsInsideSharedIpcBuffer)
 {
-    auto asStd = [](victorios::types::StringView sv) {
-        return std::string_view(sv.data(), sv.size());
-    };
+    auto asStd = [](victorios::types::StringView sv) { return std::string_view(sv.data(), sv.size()); };
 
     SharedIpcBuffer buf { };
     const size_t n1 = copyPathToBuffer(buf, "/etc/motd");

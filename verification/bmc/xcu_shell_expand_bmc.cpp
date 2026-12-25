@@ -1,5 +1,5 @@
 // @esbmc-no-irep2-adjust
-// @esbmc-extra-flags: --unwind 6 --no-unwinding-assertions
+// @esbmc-extra-flags: --unwind 12 --no-unwinding-assertions
 #include "../../include/victorios/xcu/ShellCore.hpp"
 
 #include <assert.h>
@@ -39,7 +39,11 @@ int main()
     assert(!victorios::xcu::isPosixSpecialBuiltin(nullptr));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

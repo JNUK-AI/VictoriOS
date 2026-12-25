@@ -12,8 +12,8 @@ extern "C" {
 /// @param exp_dn Destination buffer for the expanded dotted name.
 /// @param length Capacity of `exp_dn` in bytes.
 /// @return Bytes consumed from `comp_dn`, or `-1` on error.
-int dn_expand(const unsigned char* msg, const unsigned char* eomorig,
-    const unsigned char* comp_dn, char* exp_dn, int length);
+int dn_expand(
+    const unsigned char* msg, const unsigned char* eomorig, const unsigned char* comp_dn, char* exp_dn, int length);
 
 #ifdef __cplusplus
 }

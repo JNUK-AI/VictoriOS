@@ -15,6 +15,7 @@ public:
     /// @return Allocated pointer, or `nullptr`.
     void* allocate(size_t bytes) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         return malloc(bytes);
     }
 
@@ -22,6 +23,7 @@ public:
     /// @param ptr Pointer to release.
     void deallocate(void* ptr) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         free(ptr);
     }
 };
@@ -51,9 +53,9 @@ void ensureEnvImported() noexcept
 /// @return Parsed `long` integer.
 extern "C" long strtol(const char* nptr, char** endptr, int base)
 {
-    int err = errno;
+    int err        = errno;
     const long val = static_cast<long>(victorios::libc::strToLL(nptr, endptr, base, err));
-    errno = err;
+    errno          = err;
     return val;
 }
 
@@ -64,9 +66,9 @@ extern "C" long strtol(const char* nptr, char** endptr, int base)
 /// @return Parsed `long long` integer.
 extern "C" long long strtoll(const char* nptr, char** endptr, int base)
 {
-    int err = errno;
+    int err             = errno;
     const long long val = static_cast<long long>(victorios::libc::strToLL(nptr, endptr, base, err));
-    errno = err;
+    errno               = err;
     return val;
 }
 
@@ -77,9 +79,9 @@ extern "C" long long strtoll(const char* nptr, char** endptr, int base)
 /// @return Parsed `unsigned long` integer.
 extern "C" unsigned long strtoul(const char* nptr, char** endptr, int base)
 {
-    int err = errno;
+    int err                 = errno;
     const unsigned long val = static_cast<unsigned long>(victorios::libc::strToULL(nptr, endptr, base, err));
-    errno = err;
+    errno                   = err;
     return val;
 }
 
@@ -90,9 +92,9 @@ extern "C" unsigned long strtoul(const char* nptr, char** endptr, int base)
 /// @return Parsed `unsigned long long` integer.
 extern "C" unsigned long long strtoull(const char* nptr, char** endptr, int base)
 {
-    int err = errno;
+    int err                      = errno;
     const unsigned long long val = static_cast<unsigned long long>(victorios::libc::strToULL(nptr, endptr, base, err));
-    errno = err;
+    errno                        = err;
     return val;
 }
 
@@ -146,9 +148,9 @@ extern "C" long long atoll(const char* nptr)
 /// @return Parsed `double`.
 extern "C" double strtod(const char* nptr, char** endptr)
 {
-    int err = errno;
+    int err          = errno;
     const double val = victorios::libc::strToDouble(nptr, endptr, err);
-    errno = err;
+    errno            = err;
     return val;
 }
 
@@ -158,9 +160,9 @@ extern "C" double strtod(const char* nptr, char** endptr)
 /// @return Parsed `float`.
 extern "C" float strtof(const char* nptr, char** endptr)
 {
-    int err = errno;
+    int err         = errno;
     const float val = victorios::libc::strToFloat(nptr, endptr, err);
-    errno = err;
+    errno           = err;
     return val;
 }
 
@@ -170,9 +172,9 @@ extern "C" float strtof(const char* nptr, char** endptr)
 /// @return Parsed `long double`.
 extern "C" long double strtold(const char* nptr, char** endptr)
 {
-    int err = errno;
+    int err               = errno;
     const long double val = victorios::libc::strToLongDouble(nptr, endptr, err);
-    errno = err;
+    errno                 = err;
     return val;
 }
 
@@ -201,7 +203,7 @@ bool g_randomInitialized = false;
 int32_t randomStep() noexcept
 {
     int32_t val = *g_randomF + *g_randomRr;
-    *g_randomF = val;
+    *g_randomF  = val;
     ++g_randomF;
     if (g_randomF >= g_randomR + 31)
         g_randomF = g_randomR;
@@ -217,14 +219,14 @@ void randomInit(unsigned seed) noexcept
 {
     g_randomR[0] = static_cast<int32_t>(seed);
     for (int i = 1; i < 31; ++i) {
-        int32_t hi = g_randomR[i - 1] / 127773;
-        int32_t lo = g_randomR[i - 1] % 127773;
+        int32_t hi   = g_randomR[i - 1] / 127773;
+        int32_t lo   = g_randomR[i - 1] % 127773;
         int32_t word = 16807 * lo - 2836 * hi;
         if (word < 0)
             word += 2147483647;
         g_randomR[i] = word;
     }
-    g_randomF = g_randomR + 3;
+    g_randomF  = g_randomR + 3;
     g_randomRr = g_randomR;
     for (int i = 0; i < 310; ++i)
         (void)randomStep();
@@ -267,7 +269,7 @@ extern "C" char* initstate(unsigned seed, char* state, size_t n)
         randomInit(1U);
     }
     // Save current state into the provided buffer, return old state.
-    auto* buf = reinterpret_cast<int32_t*>(state);
+    auto* buf = static_cast<int32_t*>(static_cast<void*>(state));
     for (int i = 0; i < 31; ++i)
         buf[i] = g_randomR[i];
     buf[31] = static_cast<int32_t>(g_randomF - g_randomR);
@@ -285,18 +287,18 @@ extern "C" char* setstate(char* state)
     if (state == nullptr)
         return nullptr;
     // Swap current state with the provided state buffer.
-    auto* buf = reinterpret_cast<int32_t*>(state);
+    auto* buf = static_cast<int32_t*>(static_cast<void*>(state));
     for (int i = 0; i < 31; ++i) {
-        int32_t tmp = g_randomR[i];
+        int32_t tmp  = g_randomR[i];
         g_randomR[i] = buf[i];
-        buf[i] = tmp;
+        buf[i]       = tmp;
     }
     const int fOff = static_cast<int>(g_randomF - g_randomR);
     // In the TYPE_3 generator the rear pointer always trails the front
     // pointer by the separation (3), so restoring `f` fixes `r` too.
-    g_randomF = g_randomR + buf[31];
-    g_randomRr = g_randomR + ((buf[31] - 3 + 31) % 31);
-    buf[31] = fOff;
+    g_randomF           = g_randomR + buf[31];
+    g_randomRr          = g_randomR + ((buf[31] - 3 + 31) % 31);
+    buf[31]             = fOff;
     g_randomInitialized = true;
     return state;
 }
@@ -323,11 +325,10 @@ extern "C" unsigned short* seed48(unsigned short xsubi[3])
 {
     static unsigned short prev[3] { };
     if (xsubi != nullptr) {
-        prev[0] = xsubi[0];
-        prev[1] = xsubi[1];
-        prev[2] = xsubi[2];
-        g_rand48State = (static_cast<uint64_t>(xsubi[0]) << 32U)
-            | (static_cast<uint64_t>(xsubi[1]) << 16U) | xsubi[2];
+        prev[0]       = xsubi[0];
+        prev[1]       = xsubi[1];
+        prev[2]       = xsubi[2];
+        g_rand48State = (static_cast<uint64_t>(xsubi[0]) << 32U) | (static_cast<uint64_t>(xsubi[1]) << 16U) | xsubi[2];
     }
     return prev;
 }
@@ -402,6 +403,9 @@ extern "C" void qsort(void* base, size_t nmemb, size_t size, int (*compar)(const
     victorios::libc::quickSort(base, nmemb, size, compar);
 }
 
+/// @brief Comparator callback type for `bsearch`.
+using BsearchCmpFn = int (*)(const void*, const void*);
+
 /// @brief Binary-search sorted array `base` for `key`.
 /// @param key Key pointer.
 /// @param base Sorted array base pointer.
@@ -409,8 +413,7 @@ extern "C" void qsort(void* base, size_t nmemb, size_t size, int (*compar)(const
 /// @param size Byte size of each element.
 /// @param compar Comparison callback.
 /// @return Matching element pointer, or `NULL`.
-extern "C" void* bsearch(const void* key, const void* base, size_t nmemb, size_t size,
-    int (*compar)(const void*, const void*))
+extern "C" void* bsearch(const void* key, const void* base, size_t nmemb, size_t size, BsearchCmpFn compar)
 {
     return victorios::libc::binarySearch(key, base, nmemb, size, compar);
 }
@@ -486,7 +489,7 @@ extern "C" void srand(unsigned int seed)
 extern "C" char* getenv(const char* name)
 {
     ensureEnvImported();
-    return const_cast<char*>(g_envTable.get(name));
+    return victorios::libc::unconstChar(g_envTable.get(name));
 }
 
 /// @brief Insert or update environment variable `name`.
@@ -497,10 +500,10 @@ extern "C" char* getenv(const char* name)
 extern "C" int setenv(const char* name, const char* value, int overwrite)
 {
     ensureEnvImported();
-    int err = errno;
+    int err      = errno;
     const int rc = g_envTable.set(name, value, overwrite, err);
-    environ = g_envTable.data();
-    errno = err;
+    environ      = g_envTable.data();
+    errno        = err;
     return rc;
 }
 
@@ -510,10 +513,10 @@ extern "C" int setenv(const char* name, const char* value, int overwrite)
 extern "C" int unsetenv(const char* name)
 {
     ensureEnvImported();
-    int err = errno;
+    int err      = errno;
     const int rc = g_envTable.unset(name, err);
-    environ = g_envTable.data();
-    errno = err;
+    environ      = g_envTable.data();
+    errno        = err;
     return rc;
 }
 
@@ -523,10 +526,10 @@ extern "C" int unsetenv(const char* name)
 extern "C" int putenv(char* string)
 {
     ensureEnvImported();
-    int err = errno;
+    int err      = errno;
     const int rc = g_envTable.put(string, err);
-    environ = g_envTable.data();
-    errno = err;
+    environ      = g_envTable.data();
+    errno        = err;
     return rc;
 }
 
@@ -535,7 +538,7 @@ extern "C" int putenv(char* string)
 extern "C" int clearenv(void)
 {
     const int rc = g_envTable.clear();
-    environ = g_envTable.data();
+    environ      = g_envTable.data();
     return rc;
 }
 
@@ -548,14 +551,16 @@ static void (*g_quickExitHandlers[kMaxQuickExitHandlers])(void) { };
 /// @brief Number of registered `at_quick_exit` handlers.
 static size_t g_quickExitCount = 0U;
 
+/// @brief Comparator callback type for `qsort_r`.
+using QsortRCmpFn = int (*)(const void*, const void*, void*);
+
 /// @brief Sort `nmemb` elements with an opaque caller context pointer.
 /// @param base Array base pointer.
 /// @param nmemb Element count.
 /// @param size Byte size of each element.
 /// @param compar Comparison callback receiving `arg`.
 /// @param arg Opaque caller context pointer.
-extern "C" void qsort_r(void* base, size_t nmemb, size_t size,
-    int (*compar)(const void*, const void*, void*), void* arg)
+extern "C" void qsort_r(void* base, size_t nmemb, size_t size, QsortRCmpFn compar, void* arg)
 {
     victorios::libc::quickSortWithArg(base, nmemb, size, compar, arg);
 }

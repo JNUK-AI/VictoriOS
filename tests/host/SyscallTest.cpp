@@ -8,8 +8,8 @@ using namespace victorios::abi;
 TEST(SyscallTest, EncodesStarMsrMatchingM2GdtLayout)
 {
     // With sysretBase=0x10: user SS=(0x10+8)|3=0x1B, user CS=(0x10+16)|3=0x23.
-    const uint64_t star = encodeStarMsr(victorios::arch::kSelectorKernelCode,
-        victorios::arch::kSelectorKernelData);
+    const uint64_t star
+        = encodeStarMsr(victorios::arch::x86_64::kSelectorKernelCode, victorios::arch::x86_64::kSelectorKernelData);
     EXPECT_EQ(star, 0x0010000800000000ULL);
     EXPECT_EQ(static_cast<uint16_t>((star >> 32U) & 0xFFFFU), 0x0008U);
     EXPECT_EQ(static_cast<uint16_t>((star >> 48U) & 0xFFFFU), 0x0010U);

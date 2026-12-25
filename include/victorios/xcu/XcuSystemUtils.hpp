@@ -57,7 +57,7 @@ enum class LocaleKeyword : uint8_t {
 /// @return True when both strings match within the bound.
 inline bool strEqualBounded(const char* a, const char* b, size_t maxLen)
 {
-    if (a == nullptr || b == nullptr)
+    if ((a == nullptr) || (b == nullptr))
         return false;
     for (size_t i = 0U; i < maxLen; ++i) {
         if (a[i] != b[i])
@@ -75,7 +75,7 @@ inline bool strEqualBounded(const char* a, const char* b, size_t maxLen)
 /// @return True when text begins with prefix within the bound.
 inline bool startsWithBounded(const char* text, const char* prefix, size_t maxLen)
 {
-    if (text == nullptr || prefix == nullptr)
+    if ((text == nullptr) || (prefix == nullptr))
         return false;
     for (size_t i = 0U; i < maxLen; ++i) {
         if (prefix[i] == '\0')
@@ -86,54 +86,76 @@ inline bool startsWithBounded(const char* text, const char* prefix, size_t maxLe
     return false;
 }
 
+/// @brief Internal helper routines for bounded system utility parsers.
+namespace detail {
+
+/// @brief Match a candidate name against a bounded table of string literals.
+/// @param name Null-terminated candidate string.
+/// @param list Array of null-terminated literals.
+/// @param count Number of entries in `list`.
+/// @return True when `name` equals any entry in `list`.
+inline bool matchesAnySysName(const char* name, const char* const* list, size_t count) noexcept
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (strEqualBounded(name, list[i], kMaxSysUtilScan))
+            return true;
+    }
+    return false;
+}
+
+/// @brief Decode one single-character `gettext` escape code.
+/// @param code Escaped character following a backslash.
+/// @param outCh Decoded byte written on match.
+/// @return True when `code` maps to a known escape sequence.
+inline bool decodeGettextEscape(char code, char& outCh) noexcept
+{
+    if (code == 'n') {
+        outCh = '\n';
+        return true;
+    }
+    if (code == 't') {
+        outCh = '\t';
+        return true;
+    }
+    if (code == 'r') {
+        outCh = '\r';
+        return true;
+    }
+    if (code == '\\') {
+        outCh = '\\';
+        return true;
+    }
+    return false;
+}
+
+} // namespace detail
+
 /// @brief Classify a getconf variable name into its configuration query family.
 /// @param name Variable name string.
 /// @param hasPath True when the caller supplies a path operand.
 /// @return Matching configuration query classification.
 inline GetconfKind classifyGetconfVar(const char* name, bool hasPath)
 {
-    if (name == nullptr || name[0] == '\0')
+    if ((name == nullptr) || (name[0] == '\0'))
         return GetconfKind::Unknown;
 
+    static constexpr const char* const kPathconfVars[] = { "PATH_MAX", "_PC_PATH_MAX", "NAME_MAX", "_PC_NAME_MAX",
+        "LINK_MAX", "_PC_LINK_MAX", "PIPE_BUF", "_PC_PIPE_BUF" };
     if (hasPath) {
-        if (strEqualBounded(name, "PATH_MAX", kMaxSysUtilScan)
-            || strEqualBounded(name, "_PC_PATH_MAX", kMaxSysUtilScan)
-            || strEqualBounded(name, "NAME_MAX", kMaxSysUtilScan)
-            || strEqualBounded(name, "_PC_NAME_MAX", kMaxSysUtilScan)
-            || strEqualBounded(name, "LINK_MAX", kMaxSysUtilScan)
-            || strEqualBounded(name, "_PC_LINK_MAX", kMaxSysUtilScan)
-            || strEqualBounded(name, "PIPE_BUF", kMaxSysUtilScan)
-            || strEqualBounded(name, "_PC_PIPE_BUF", kMaxSysUtilScan)) {
-            return GetconfKind::Pathconf;
-        }
-        return GetconfKind::Unknown;
+        return detail::matchesAnySysName(name, kPathconfVars, sizeof(kPathconfVars) / sizeof(kPathconfVars[0]))
+            ? GetconfKind::Pathconf
+            : GetconfKind::Unknown;
     }
 
-    if (strEqualBounded(name, "_SC_PAGESIZE", kMaxSysUtilScan)
-        || strEqualBounded(name, "_SC_PAGE_SIZE", kMaxSysUtilScan)
-        || strEqualBounded(name, "PAGESIZE", kMaxSysUtilScan)
-        || strEqualBounded(name, "PAGE_SIZE", kMaxSysUtilScan)
-        || strEqualBounded(name, "_SC_VERSION", kMaxSysUtilScan)
-        || strEqualBounded(name, "_POSIX_VERSION", kMaxSysUtilScan)
-        || strEqualBounded(name, "_SC_XOPEN_VERSION", kMaxSysUtilScan)
-        || strEqualBounded(name, "_XOPEN_VERSION", kMaxSysUtilScan)
-        || strEqualBounded(name, "_SC_2_UPE", kMaxSysUtilScan)
-        || strEqualBounded(name, "_POSIX2_UPE", kMaxSysUtilScan)
-        || strEqualBounded(name, "_SC_OPEN_MAX", kMaxSysUtilScan)
-        || strEqualBounded(name, "OPEN_MAX", kMaxSysUtilScan)
-        || strEqualBounded(name, "_SC_CLK_TCK", kMaxSysUtilScan)
-        || strEqualBounded(name, "CLK_TCK", kMaxSysUtilScan)
-        || strEqualBounded(name, "_SC_ARG_MAX", kMaxSysUtilScan)
-        || strEqualBounded(name, "ARG_MAX", kMaxSysUtilScan)) {
+    static constexpr const char* const kSysconfVars[] = { "_SC_PAGESIZE", "_SC_PAGE_SIZE", "PAGESIZE", "PAGE_SIZE",
+        "_SC_VERSION", "_POSIX_VERSION", "_SC_XOPEN_VERSION", "_XOPEN_VERSION", "_SC_2_UPE", "_POSIX2_UPE",
+        "_SC_OPEN_MAX", "OPEN_MAX", "_SC_CLK_TCK", "CLK_TCK", "_SC_ARG_MAX", "ARG_MAX" };
+    if (detail::matchesAnySysName(name, kSysconfVars, sizeof(kSysconfVars) / sizeof(kSysconfVars[0])))
         return GetconfKind::Sysconf;
-    }
 
-    if (strEqualBounded(name, "PATH", kMaxSysUtilScan)
-        || strEqualBounded(name, "_CS_PATH", kMaxSysUtilScan)
-        || strEqualBounded(name, "_CS_POSIX_VERSION", kMaxSysUtilScan)
-        || strEqualBounded(name, "_CS_V7_VERSION", kMaxSysUtilScan)) {
+    static constexpr const char* const kConfstrVars[] = { "PATH", "_CS_PATH", "_CS_POSIX_VERSION", "_CS_V7_VERSION" };
+    if (detail::matchesAnySysName(name, kConfstrVars, sizeof(kConfstrVars) / sizeof(kConfstrVars[0])))
         return GetconfKind::Confstr;
-    }
 
     return GetconfKind::Unknown;
 }
@@ -145,36 +167,25 @@ inline GetconfKind classifyGetconfVar(const char* name, bool hasPath)
 /// @return Number of bytes written excluding the null terminator.
 inline size_t expandGettextEscapes(const char* src, char* dst, size_t dstCap)
 {
-    if (dst == nullptr || dstCap == 0U)
+    if ((dst == nullptr) || (dstCap == 0U))
         return 0U;
     if (src == nullptr) {
         dst[0] = '\0';
         return 0U;
     }
 
-    size_t out = 0U;
+    size_t out          = 0U;
     const size_t maxOut = dstCap - 1U;
-    for (size_t i = 0U; i < kMaxSysUtilScan && src[i] != '\0' && out < maxOut; ++i) {
-        if (src[i] == '\\' && src[i + 1U] != '\0') {
+    for (size_t i = 0U; (i < kMaxSysUtilScan) && (src[i] != '\0') && (out < maxOut); ++i) {
+        if ((src[i] == '\\') && (src[i + 1U] != '\0')) {
             ++i;
-            switch (src[i]) {
-            case 'n':
-                dst[out++] = '\n';
-                break;
-            case 't':
-                dst[out++] = '\t';
-                break;
-            case 'r':
-                dst[out++] = '\r';
-                break;
-            case '\\':
-                dst[out++] = '\\';
-                break;
-            default:
+            char decoded = '\0';
+            if (detail::decodeGettextEscape(src[i], decoded)) {
+                dst[out++] = decoded;
+            } else {
                 dst[out++] = '\\';
                 if (out < maxOut)
                     dst[out++] = src[i];
-                break;
             }
         } else {
             dst[out++] = src[i];
@@ -191,7 +202,7 @@ inline size_t expandGettextEscapes(const char* src, char* dst, size_t dstCap)
 inline bool parseNgettextCount(const char* text, unsigned long& outCount)
 {
     outCount = 0UL;
-    if (text == nullptr || text[0] == '\0')
+    if ((text == nullptr) || (text[0] == '\0'))
         return false;
 
     unsigned long value = 0UL;
@@ -201,7 +212,7 @@ inline bool parseNgettextCount(const char* text, unsigned long& outCount)
             outCount = value;
             return true;
         }
-        if (ch < '0' || ch > '9')
+        if ((ch < '0') || (ch > '9'))
             return false;
         const unsigned long digit = static_cast<unsigned long>(ch - '0');
         if (value > (kMaxNgettextCount - digit) / 10UL)
@@ -216,14 +227,11 @@ inline bool parseNgettextCount(const char* text, unsigned long& outCount)
 /// @return True when the encoding name is supported.
 inline bool isSupportedIconvCodeset(const char* name)
 {
-    if (name == nullptr || name[0] == '\0')
+    if ((name == nullptr) || (name[0] == '\0'))
         return false;
-    return strEqualBounded(name, "ASCII", kMaxSysUtilScan)
-        || strEqualBounded(name, "ISO-8859-1", kMaxSysUtilScan)
-        || strEqualBounded(name, "LATIN1", kMaxSysUtilScan)
-        || strEqualBounded(name, "UCS-2", kMaxSysUtilScan)
-        || strEqualBounded(name, "UTF-8", kMaxSysUtilScan)
-        || strEqualBounded(name, "UTF-16", kMaxSysUtilScan);
+    return strEqualBounded(name, "ASCII", kMaxSysUtilScan) || strEqualBounded(name, "ISO-8859-1", kMaxSysUtilScan)
+        || strEqualBounded(name, "LATIN1", kMaxSysUtilScan) || strEqualBounded(name, "UCS-2", kMaxSysUtilScan)
+        || strEqualBounded(name, "UTF-8", kMaxSysUtilScan) || strEqualBounded(name, "UTF-16", kMaxSysUtilScan);
 }
 
 /// @brief Look up a supported POSIX locale keyword identifier.
@@ -231,7 +239,7 @@ inline bool isSupportedIconvCodeset(const char* name)
 /// @return Matching locale keyword enumerator.
 inline LocaleKeyword lookupLocaleKeyword(const char* name)
 {
-    if (name == nullptr || name[0] == '\0')
+    if ((name == nullptr) || (name[0] == '\0'))
         return LocaleKeyword::Unknown;
     if (strEqualBounded(name, "charmap", kMaxSysUtilScan))
         return LocaleKeyword::Charmap;
@@ -255,11 +263,10 @@ inline LocaleKeyword lookupLocaleKeyword(const char* name)
 /// @return True when the line starts with a known section name.
 inline bool isLocaledefSectionHeader(const char* line)
 {
-    if (line == nullptr || line[0] == '\0')
+    if ((line == nullptr) || (line[0] == '\0'))
         return false;
     return startsWithBounded(line, "LC_CTYPE", kMaxSysUtilScan)
-        || startsWithBounded(line, "LC_NUMERIC", kMaxSysUtilScan)
-        || startsWithBounded(line, "LC_TIME", kMaxSysUtilScan)
+        || startsWithBounded(line, "LC_NUMERIC", kMaxSysUtilScan) || startsWithBounded(line, "LC_TIME", kMaxSysUtilScan)
         || startsWithBounded(line, "LC_COLLATE", kMaxSysUtilScan)
         || startsWithBounded(line, "LC_MONETARY", kMaxSysUtilScan)
         || startsWithBounded(line, "LC_MESSAGES", kMaxSysUtilScan);
@@ -270,33 +277,23 @@ inline bool isLocaledefSectionHeader(const char* line)
 /// @return Syslog severity value from 0 to 7.
 inline int parseLoggerSeverity(const char* pri)
 {
-    if (pri == nullptr || pri[0] == '\0')
+    if ((pri == nullptr) || (pri[0] == '\0'))
         return kDefaultLoggerSeverity;
 
     const char* level = pri;
-    for (size_t i = 0U; i < kMaxSysUtilScan && pri[i] != '\0'; ++i) {
+    for (size_t i = 0U; (i < kMaxSysUtilScan) && (pri[i] != '\0'); ++i) {
         if (pri[i] == '.') {
             level = &pri[i + 1U];
             break;
         }
     }
 
-    if (strEqualBounded(level, "emerg", kMaxSysUtilScan))
-        return 0;
-    if (strEqualBounded(level, "alert", kMaxSysUtilScan))
-        return 1;
-    if (strEqualBounded(level, "crit", kMaxSysUtilScan))
-        return 2;
-    if (strEqualBounded(level, "err", kMaxSysUtilScan))
-        return 3;
-    if (strEqualBounded(level, "warning", kMaxSysUtilScan))
-        return 4;
-    if (strEqualBounded(level, "notice", kMaxSysUtilScan))
-        return 5;
-    if (strEqualBounded(level, "info", kMaxSysUtilScan))
-        return 6;
-    if (strEqualBounded(level, "debug", kMaxSysUtilScan))
-        return 7;
+    static constexpr const char* const kLevels[8]
+        = { "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug" };
+    for (size_t i = 0U; i < 8U; ++i) {
+        if (strEqualBounded(level, kLevels[i], kMaxSysUtilScan))
+            return static_cast<int>(i);
+    }
     return kDefaultLoggerSeverity;
 }
 
@@ -319,11 +316,11 @@ inline int clampLpCopies(int copies)
 /// @return True when the complete path fits in the output buffer.
 inline bool formatLpJobPath(int jobId, char* out, size_t outCap)
 {
-    if (out == nullptr || outCap == 0U)
+    if ((out == nullptr) || (outCap == 0U))
         return false;
 
     static constexpr char kPrefix[] = "/var/spool/lp/job-";
-    constexpr size_t kPrefixLen = sizeof(kPrefix) - 1U;
+    constexpr size_t kPrefixLen     = sizeof(kPrefix) - 1U;
     if (outCap <= kPrefixLen) {
         out[0] = '\0';
         return false;
@@ -335,12 +332,12 @@ inline bool formatLpJobPath(int jobId, char* out, size_t outCap)
     const uint32_t safeId = jobId < 0 ? 0U : static_cast<uint32_t>(jobId);
     char digits[12] { };
     size_t digitCount = 0U;
-    uint32_t value = safeId;
+    uint32_t value    = safeId;
     if (value == 0U) {
         digits[digitCount++] = '0';
     } else {
-        while (value > 0U && digitCount < sizeof(digits)) {
-            digits[digitCount++] = static_cast<char>('0' + (value % 10U));
+        while ((value > 0U) && (digitCount < sizeof(digits))) {
+            digits[digitCount++] = static_cast<char>(static_cast<unsigned int>('0') + (value % 10U));
             value /= 10U;
         }
     }

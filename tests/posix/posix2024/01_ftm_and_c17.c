@@ -16,8 +16,8 @@
 
 static int cmp_order(const void* a, const void* b, void* ctx)
 {
-    int va = *(const int*)a;
-    int vb = *(const int*)b;
+    int va   = *(const int*)a;
+    int vb   = *(const int*)b;
     int desc = *(const int*)ctx;
     if (va == vb)
         return 0;
@@ -30,13 +30,12 @@ int main(void)
         return 1;
     if (_POSIX_VERSION != 202405L || _POSIX2_VERSION != 202405L || _XOPEN_VERSION != 800)
         return 2;
-    if (sysconf(_SC_VERSION) != 202405L || sysconf(_SC_XOPEN_VERSION) != 800L
-        || sysconf(_SC_XOPEN_UNIX) != 1L || sysconf(_SC_XOPEN_ENH_I18N) != 1L)
+    if (sysconf(_SC_VERSION) != 202405L || sysconf(_SC_XOPEN_VERSION) != 800L || sysconf(_SC_XOPEN_UNIX) != 1L
+        || sysconf(_SC_XOPEN_ENH_I18N) != 1L)
         return 12;
     if (_POSIX2_C_DEV != -1 || _POSIX2_SW_DEV != -1 || _POSIX2_UPE != -1)
         return 13;
-    if (sysconf(_SC_2_C_DEV) != -1L || sysconf(_SC_2_SW_DEV) != -1L
-        || sysconf(_SC_2_UPE) != -1L)
+    if (sysconf(_SC_2_C_DEV) != -1L || sysconf(_SC_2_SW_DEV) != -1L || sysconf(_SC_2_UPE) != -1L)
         return 14;
     if (__alignas_is_defined != 1 || __alignof_is_defined != 1)
         return 3;
@@ -63,7 +62,7 @@ int main(void)
         return 8;
 
     int vals[4] = { 4, 1, 3, 2 };
-    int desc = 0;
+    int desc    = 0;
     qsort_r(vals, 4U, sizeof(int), cmp_order, &desc);
     if (vals[0] != 1 || vals[3] != 4)
         return 9;

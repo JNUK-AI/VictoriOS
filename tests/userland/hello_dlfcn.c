@@ -53,6 +53,6 @@ int main(void)
         return 16;
 
     static const char message[] = "[VICTORIOS] dlfcn: OK\n";
-    const ssize_t written = write(1, message, sizeof(message) - 1U);
+    const ssize_t written       = write(1, message, sizeof(message) - 1U);
     return written == (ssize_t)(sizeof(message) - 1U) ? 0 : 17;
 }

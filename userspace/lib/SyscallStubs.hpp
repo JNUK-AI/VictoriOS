@@ -17,7 +17,7 @@ namespace victorios::user {
 /// @return Signed 64-bit return code from the microkernel in RAX.
 inline int64_t rawSyscall3(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2) noexcept
 {
-    int64_t result = static_cast<int64_t>(number);
+    int64_t result  = static_cast<int64_t>(number);
     uint64_t rdiVal = arg0;
     uint64_t rsiVal = arg1;
     uint64_t rdxVal = arg2;
@@ -35,13 +35,12 @@ inline int64_t rawSyscall3(uint64_t number, uint64_t arg0, uint64_t arg1, uint64
 /// @param arg2 Third argument passed in RDX.
 /// @param arg3 Fourth argument passed in R10.
 /// @return Signed 64-bit return code from the microkernel in RAX.
-inline int64_t rawSyscall4(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2,
-    uint64_t arg3) noexcept
+inline int64_t rawSyscall4(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2, uint64_t arg3) noexcept
 {
-    int64_t result = static_cast<int64_t>(number);
-    uint64_t rdiVal = arg0;
-    uint64_t rsiVal = arg1;
-    uint64_t rdxVal = arg2;
+    int64_t result                      = static_cast<int64_t>(number);
+    uint64_t rdiVal                     = arg0;
+    uint64_t rsiVal                     = arg1;
+    uint64_t rdxVal                     = arg2;
     register uint64_t r10Val asm("r10") = arg3;
     asm volatile("syscall"
         : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal), "+r"(r10Val)
@@ -57,7 +56,7 @@ inline int64_t rawSyscall4(uint64_t number, uint64_t arg0, uint64_t arg1, uint64
 inline int64_t sysWriteDebug(const char* text, size_t length) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WriteDebug),
-        reinterpret_cast<uint64_t>(text), static_cast<uint64_t>(length), 0ULL);
+        __builtin_bit_cast(uint64_t, text), static_cast<uint64_t>(length), 0ULL);
 }
 
 /// @brief Yield execution from the calling Ring-3 thread.
@@ -78,10 +77,9 @@ inline int64_t sysGetTid() noexcept
 /// @param exitCode Signed exit code recorded in ThreadControlBlock::exitCode.
 [[noreturn]] inline void sysExit(int64_t exitCode) noexcept
 {
-    (void)rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Exit),
-        static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
-    for (;;) {
-    }
+    (void)rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::Exit), static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
+    for (;;) { }
 }
 
 /// @brief Send a synchronous Inter-Process Communication (IPC) message through an Endpoint slot.
@@ -90,8 +88,8 @@ inline int64_t sysGetTid() noexcept
 /// @return Zero on delivery, or a negative errno code.
 inline int64_t sysIpcSend(uint32_t capSlot, const victorios::ipc::IpcMessage* msg) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcSend),
-        static_cast<uint64_t>(capSlot), reinterpret_cast<uint64_t>(msg), 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcSend), static_cast<uint64_t>(capSlot),
+        __builtin_bit_cast(uint64_t, msg), 0ULL);
 }
 
 /// @brief Receive a synchronous IPC message from an Endpoint capability slot.
@@ -100,8 +98,8 @@ inline int64_t sysIpcSend(uint32_t capSlot, const victorios::ipc::IpcMessage* ms
 /// @return Zero on delivery, or a negative errno code.
 inline int64_t sysIpcReceive(uint32_t capSlot, victorios::ipc::IpcMessage* outMsg) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReceive),
-        static_cast<uint64_t>(capSlot), reinterpret_cast<uint64_t>(outMsg), 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReceive), static_cast<uint64_t>(capSlot),
+        __builtin_bit_cast(uint64_t, outMsg), 0ULL);
 }
 
 /// @brief Send a synchronous request and wait for a server reply on an Endpoint slot.
@@ -109,12 +107,11 @@ inline int64_t sysIpcReceive(uint32_t capSlot, victorios::ipc::IpcMessage* outMs
 /// @param reqMsg Valid pointer to the outgoing request payload.
 /// @param replyOut Valid pointer receiving the server reply payload.
 /// @return Zero when the reply arrives, or a negative errno code.
-inline int64_t sysIpcCall(uint32_t capSlot, const victorios::ipc::IpcMessage* reqMsg,
-    victorios::ipc::IpcMessage* replyOut) noexcept
+inline int64_t sysIpcCall(
+    uint32_t capSlot, const victorios::ipc::IpcMessage* reqMsg, victorios::ipc::IpcMessage* replyOut) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall),
-        static_cast<uint64_t>(capSlot), reinterpret_cast<uint64_t>(reqMsg),
-        reinterpret_cast<uint64_t>(replyOut));
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall), static_cast<uint64_t>(capSlot),
+        __builtin_bit_cast(uint64_t, reqMsg), __builtin_bit_cast(uint64_t, replyOut));
 }
 
 /// @brief Reply to the blocked caller waiting on the last received Endpoint request.
@@ -123,7 +120,7 @@ inline int64_t sysIpcCall(uint32_t capSlot, const victorios::ipc::IpcMessage* re
 inline int64_t sysIpcReply(const victorios::ipc::IpcMessage* replyMsg) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReply),
-        reinterpret_cast<uint64_t>(replyMsg), 0ULL, 0ULL);
+        __builtin_bit_cast(uint64_t, replyMsg), 0ULL, 0ULL);
 }
 
 /// @brief Reply to the current caller and receive the next message on an Endpoint slot.
@@ -131,12 +128,11 @@ inline int64_t sysIpcReply(const victorios::ipc::IpcMessage* replyMsg) noexcept
 /// @param replyMsg Valid pointer to the outgoing reply payload.
 /// @param outMsg Valid pointer receiving the next delivered IpcMessage payload.
 /// @return Zero on delivery, or a negative errno code.
-inline int64_t sysIpcReplyRecv(uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg,
-    victorios::ipc::IpcMessage* outMsg) noexcept
+inline int64_t sysIpcReplyRecv(
+    uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg, victorios::ipc::IpcMessage* outMsg) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReplyRecv),
-        static_cast<uint64_t>(capSlot), reinterpret_cast<uint64_t>(replyMsg),
-        reinterpret_cast<uint64_t>(outMsg));
+        static_cast<uint64_t>(capSlot), __builtin_bit_cast(uint64_t, replyMsg), __builtin_bit_cast(uint64_t, outMsg));
 }
 
 /// @brief Execute a register-only synchronous `IPC` call without user-buffer copies.
@@ -144,36 +140,35 @@ inline int64_t sysIpcReplyRecv(uint32_t capSlot, const victorios::ipc::IpcMessag
 /// @param reqMsg Outgoing payload (falls back to `sysIpcCall` when transferring capabilities).
 /// @param replyOut Destination payload filled from returned registers.
 /// @return Zero when the reply arrives, or a negative errno code.
-inline int64_t sysIpcCallFast(uint32_t capSlot, const victorios::ipc::IpcMessage* reqMsg,
-    victorios::ipc::IpcMessage* replyOut) noexcept
+inline int64_t sysIpcCallFast(
+    uint32_t capSlot, const victorios::ipc::IpcMessage* reqMsg, victorios::ipc::IpcMessage* replyOut) noexcept
 {
-    if (reqMsg == nullptr || replyOut == nullptr)
+    if ((reqMsg == nullptr) || (replyOut == nullptr))
         return victorios::abi::kErrFault;
     if (reqMsg->transferCapSlot != victorios::ipc::kInvalidCapSlot)
         return sysIpcCall(capSlot, reqMsg, replyOut);
-    int64_t result = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcCallFast);
-    uint64_t rdiVal = static_cast<uint64_t>(capSlot);
-    uint64_t rsiVal = reqMsg->label;
-    uint64_t rdxVal = reqMsg->regs[0];
+    int64_t result                      = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcCallFast);
+    uint64_t rdiVal                     = static_cast<uint64_t>(capSlot);
+    uint64_t rsiVal                     = reqMsg->label;
+    uint64_t rdxVal                     = reqMsg->regs[0];
     register uint64_t r10Val asm("r10") = reqMsg->regs[1];
-    register uint64_t r8Val asm("r8") = reqMsg->regs[2];
-    register uint64_t r9Val asm("r9") = reqMsg->regs[3];
+    register uint64_t r8Val asm("r8")   = reqMsg->regs[2];
+    register uint64_t r9Val asm("r9")   = reqMsg->regs[3];
     asm volatile("syscall"
-        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal),
-        "+r"(r10Val), "+r"(r8Val), "+r"(r9Val)
+        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal), "+r"(r10Val), "+r"(r8Val), "+r"(r9Val)
         :
         : "rcx", "r11", "memory");
     if (result == 0LL) {
-        replyOut->label = rsiVal;
-        replyOut->badge = 0ULL;
-        replyOut->regs[0] = rdxVal;
-        replyOut->regs[1] = r10Val;
-        replyOut->regs[2] = r8Val;
-        replyOut->regs[3] = r9Val;
-        replyOut->senderTid = 0ULL;
-        replyOut->senderTgid = 0ULL;
+        replyOut->label           = rsiVal;
+        replyOut->badge           = 0ULL;
+        replyOut->regs[0]         = rdxVal;
+        replyOut->regs[1]         = r10Val;
+        replyOut->regs[2]         = r8Val;
+        replyOut->regs[3]         = r9Val;
+        replyOut->senderTid       = 0ULL;
+        replyOut->senderTgid      = 0ULL;
         replyOut->transferCapSlot = victorios::ipc::kInvalidCapSlot;
-        replyOut->recvCapSlot = victorios::ipc::kInvalidCapSlot;
+        replyOut->recvCapSlot     = victorios::ipc::kInvalidCapSlot;
     }
     return result;
 }
@@ -183,36 +178,35 @@ inline int64_t sysIpcCallFast(uint32_t capSlot, const victorios::ipc::IpcMessage
 /// @param replyMsg Outgoing reply payload (falls back when transferring capabilities).
 /// @param outMsg Destination payload unpacked from returned registers.
 /// @return Zero on delivery, or a negative errno code.
-inline int64_t sysIpcReplyRecvFast(uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg,
-    victorios::ipc::IpcMessage* outMsg) noexcept
+inline int64_t sysIpcReplyRecvFast(
+    uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg, victorios::ipc::IpcMessage* outMsg) noexcept
 {
-    if (replyMsg == nullptr || outMsg == nullptr)
+    if ((replyMsg == nullptr) || (outMsg == nullptr))
         return victorios::abi::kErrFault;
     if (replyMsg->transferCapSlot != victorios::ipc::kInvalidCapSlot)
         return sysIpcReplyRecv(capSlot, replyMsg, outMsg);
-    int64_t result = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcReplyRecvFast);
-    uint64_t rdiVal = static_cast<uint64_t>(capSlot);
-    uint64_t rsiVal = replyMsg->label;
-    uint64_t rdxVal = replyMsg->regs[0];
+    int64_t result                      = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcReplyRecvFast);
+    uint64_t rdiVal                     = static_cast<uint64_t>(capSlot);
+    uint64_t rsiVal                     = replyMsg->label;
+    uint64_t rdxVal                     = replyMsg->regs[0];
     register uint64_t r10Val asm("r10") = replyMsg->regs[1];
-    register uint64_t r8Val asm("r8") = replyMsg->regs[2];
-    register uint64_t r9Val asm("r9") = replyMsg->regs[3];
+    register uint64_t r8Val asm("r8")   = replyMsg->regs[2];
+    register uint64_t r9Val asm("r9")   = replyMsg->regs[3];
     asm volatile("syscall"
-        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal),
-        "+r"(r10Val), "+r"(r8Val), "+r"(r9Val)
+        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal), "+r"(r10Val), "+r"(r8Val), "+r"(r9Val)
         :
         : "rcx", "r11", "memory");
     if (result == 0LL) {
-        outMsg->label = rdiVal & 0xFFFFFFFFULL;
-        outMsg->badge = rdiVal >> 32U;
-        outMsg->senderTid = rsiVal & 0xFFFFFFFFULL;
-        outMsg->senderTgid = rsiVal >> 32U;
-        outMsg->regs[0] = rdxVal;
-        outMsg->regs[1] = r10Val;
-        outMsg->regs[2] = r8Val;
-        outMsg->regs[3] = r9Val;
+        outMsg->label           = rdiVal & 0xFFFFFFFFULL;
+        outMsg->badge           = rdiVal >> 32U;
+        outMsg->senderTid       = rsiVal & 0xFFFFFFFFULL;
+        outMsg->senderTgid      = rsiVal >> 32U;
+        outMsg->regs[0]         = rdxVal;
+        outMsg->regs[1]         = r10Val;
+        outMsg->regs[2]         = r8Val;
+        outMsg->regs[3]         = r9Val;
         outMsg->transferCapSlot = victorios::ipc::kInvalidCapSlot;
-        outMsg->recvCapSlot = victorios::ipc::kInvalidCapSlot;
+        outMsg->recvCapSlot     = victorios::ipc::kInvalidCapSlot;
     }
     return result;
 }
@@ -223,12 +217,10 @@ inline int64_t sysIpcReplyRecvFast(uint32_t capSlot, const victorios::ipc::IpcMe
 /// @param rightsMask Bitmask restricting permissions in the new capability.
 /// @param badge Optional sender badge applied when the source capability has badge zero.
 /// @return Zero on success, or a negative errno code.
-inline int64_t sysCapMint(uint32_t srcSlot, uint32_t dstSlot, uint32_t rightsMask,
-    uint64_t badge) noexcept
+inline int64_t sysCapMint(uint32_t srcSlot, uint32_t dstSlot, uint32_t rightsMask, uint64_t badge) noexcept
 {
-    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::CapMint),
-        static_cast<uint64_t>(srcSlot), static_cast<uint64_t>(dstSlot),
-        static_cast<uint64_t>(rightsMask), badge);
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::CapMint), static_cast<uint64_t>(srcSlot),
+        static_cast<uint64_t>(dstSlot), static_cast<uint64_t>(rightsMask), badge);
 }
 
 /// @brief Map a 4 kB shared MemoryFrame capability into user space.
@@ -238,8 +230,8 @@ inline int64_t sysCapMint(uint32_t srcSlot, uint32_t dstSlot, uint32_t rightsMas
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysMapFrame(uint32_t capSlot, uint64_t virtAddr, bool writable) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::MapFrame),
-        static_cast<uint64_t>(capSlot), virtAddr, writable ? 1ULL : 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::MapFrame), static_cast<uint64_t>(capSlot),
+        virtAddr, writable ? 1ULL : 0ULL);
 }
 
 /// @brief Unmap a shared MemoryFrame page from caller virtual space.
@@ -247,8 +239,7 @@ inline int64_t sysMapFrame(uint32_t capSlot, uint64_t virtAddr, bool writable) n
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysUnmapFrame(uint64_t virtAddr) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::UnmapFrame),
-        virtAddr, 0ULL, 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::UnmapFrame), virtAddr, 0ULL, 0ULL);
 }
 
 /// @brief Spawn a new Ring-3 child thread sharing caller address space and CNode.
@@ -257,8 +248,7 @@ inline int64_t sysUnmapFrame(uint64_t virtAddr) noexcept
 /// @return Positive thread identifier on success, or a negative errno code.
 inline int64_t sysProcSpawn(uint64_t entryAddr, uint64_t userStackTop) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ProcSpawn),
-        entryAddr, userStackTop, 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ProcSpawn), entryAddr, userStackTop, 0ULL);
 }
 
 /// @brief Spawn a peer server worker pinned to `targetCpu` (for unpinned protected servers).
@@ -267,11 +257,11 @@ inline int64_t sysProcSpawn(uint64_t entryAddr, uint64_t userStackTop) noexcept
 /// @param fsBase Optional `IA32_FS_BASE` pointer (`0` when unused).
 /// @param targetCpu Logical `CPU` index hosting the spawned worker.
 /// @return Positive thread identifier on success, or a negative errno code.
-inline int64_t sysProcSpawnPinned(uint64_t entryAddr, uint64_t userStackTop, uint64_t fsBase,
-    uint32_t targetCpu) noexcept
+inline int64_t sysProcSpawnPinned(
+    uint64_t entryAddr, uint64_t userStackTop, uint64_t fsBase, uint32_t targetCpu) noexcept
 {
-    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ProcSpawn),
-        entryAddr, userStackTop, fsBase, static_cast<uint64_t>(targetCpu));
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ProcSpawn), entryAddr, userStackTop, fsBase,
+        static_cast<uint64_t>(targetCpu));
 }
 
 /// @brief Map zeroed anonymous Ring-3 pages with Write-XOR-Execute permissions.
@@ -281,8 +271,7 @@ inline int64_t sysProcSpawnPinned(uint64_t entryAddr, uint64_t userStackTop, uin
 /// @return Mapped virtual base address on success, or a negative errno code.
 inline int64_t sysVmMap(uint64_t virtHint, uint64_t sizeBytes, uint64_t prot) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap),
-        virtHint, sizeBytes, prot);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap), virtHint, sizeBytes, prot);
 }
 
 /// @brief Unmap anonymous Ring-3 pages previously mapped via sysVmMap().
@@ -291,8 +280,7 @@ inline int64_t sysVmMap(uint64_t virtHint, uint64_t sizeBytes, uint64_t prot) no
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysVmUnmap(uint64_t virtAddr, uint64_t sizeBytes) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-        virtAddr, sizeBytes, 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap), virtAddr, sizeBytes, 0ULL);
 }
 
 /// @brief Update protection flags on Ring-3 `mmap` pages.
@@ -302,8 +290,7 @@ inline int64_t sysVmUnmap(uint64_t virtAddr, uint64_t sizeBytes) noexcept
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysVmProtect(uint64_t virtAddr, uint64_t sizeBytes, uint64_t prot) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
-        virtAddr, sizeBytes, prot);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect), virtAddr, sizeBytes, prot);
 }
 
 /// @brief Map capability-backed frames as shared `MAP_SHARED` Ring-3 pages.
@@ -312,11 +299,11 @@ inline int64_t sysVmProtect(uint64_t virtAddr, uint64_t sizeBytes, uint64_t prot
 /// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @param protAndOffset Protection bits in `[2:0]` and page offset in `[63:32]`.
 /// @return Mapped virtual base address on success, or a negative errno code.
-inline int64_t sysVmMapShared(uint64_t virtHint, uint32_t capSlot, uint64_t sizeBytes,
-    uint64_t protAndOffset = 3ULL) noexcept
+inline int64_t sysVmMapShared(
+    uint64_t virtHint, uint32_t capSlot, uint64_t sizeBytes, uint64_t protAndOffset = 3ULL) noexcept
 {
-    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared),
-        virtHint, static_cast<uint64_t>(capSlot), sizeBytes, protAndOffset);
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared), virtHint,
+        static_cast<uint64_t>(capSlot), sizeBytes, protAndOffset);
 }
 
 /// @brief Retain caller-mapped pages and register a shared `MemoryFrame` capability.
@@ -324,11 +311,10 @@ inline int64_t sysVmMapShared(uint64_t virtHint, uint32_t capSlot, uint64_t size
 /// @param pageCount Positive number of contiguous virtual pages to retain.
 /// @param dstCapSlot Empty caller `CNode` slot receiving the owner capability.
 /// @return Zero on success, or a negative errno code.
-inline int64_t sysVmCreateSharedCap(uint64_t virtBase, uint64_t pageCount,
-    uint32_t dstCapSlot) noexcept
+inline int64_t sysVmCreateSharedCap(uint64_t virtBase, uint64_t pageCount, uint32_t dstCapSlot) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmCreateSharedCap),
-        virtBase, pageCount, static_cast<uint64_t>(dstCapSlot));
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmCreateSharedCap), virtBase, pageCount,
+        static_cast<uint64_t>(dstCapSlot));
 }
 
 /// @brief Revoke a caller `CNode` slot and destroy owner-backed shared regions.
@@ -336,8 +322,8 @@ inline int64_t sysVmCreateSharedCap(uint64_t virtBase, uint64_t pageCount,
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysCapRevoke(uint32_t capSlot) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
-        static_cast<uint64_t>(capSlot), 0ULL, 0ULL);
+    return rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke), static_cast<uint64_t>(capSlot), 0ULL, 0ULL);
 }
 
 /// @brief Deprecated physical-address query; Ring-3 callers receive `kErrPermission`.
@@ -345,8 +331,7 @@ inline int64_t sysCapRevoke(uint32_t capSlot) noexcept
 /// @return Negative errno code (`kErrPermission`).
 inline int64_t sysQueryVirtPhys(uint64_t virtAddr) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::QueryVirtPhys),
-        virtAddr, 0ULL, 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::QueryVirtPhys), virtAddr, 0ULL, 0ULL);
 }
 
 /// @brief Set user Thread-Local Storage (`TLS`) base in `IA32_FS_BASE`.
@@ -354,8 +339,7 @@ inline int64_t sysQueryVirtPhys(uint64_t virtAddr) noexcept
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysSetFsBase(uint64_t fsBase) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SetFsBase),
-        fsBase, 0ULL, 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SetFsBase), fsBase, 0ULL, 0ULL);
 }
 
 /// @brief Clone the calling process into a new isolated Ring-3 child bound to poolSlot.
@@ -363,8 +347,8 @@ inline int64_t sysSetFsBase(uint64_t fsBase) noexcept
 /// @return Child thread identifier in parent, zero in child, or negative errno on failure.
 inline int64_t sysForkProcess(uint32_t poolSlot) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ForkProcess),
-        static_cast<uint64_t>(poolSlot), 0ULL, 0ULL);
+    return rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::ForkProcess), static_cast<uint64_t>(poolSlot), 0ULL, 0ULL);
 }
 
 /// @brief Replace the current Ring-3 address space with an ELF64 executable image.
@@ -373,12 +357,12 @@ inline int64_t sysForkProcess(uint32_t poolSlot) noexcept
 /// @param argv Null-terminated array of argument string pointers.
 /// @param envp Null-terminated array of environment string pointers.
 /// @return Does not return on success; negative errno on failure.
-inline int64_t sysExecImage(const void* elfData, size_t elfBytes, const char* const* argv,
-    const char* const* envp) noexcept
+inline int64_t sysExecImage(
+    const void* elfData, size_t elfBytes, const char* const* argv, const char* const* envp) noexcept
 {
     return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
-        reinterpret_cast<uint64_t>(elfData), static_cast<uint64_t>(elfBytes),
-        reinterpret_cast<uint64_t>(argv), reinterpret_cast<uint64_t>(envp));
+        __builtin_bit_cast(uint64_t, elfData), static_cast<uint64_t>(elfBytes), __builtin_bit_cast(uint64_t, argv),
+        __builtin_bit_cast(uint64_t, envp));
 }
 
 /// @brief Wait for a child kernel thread to exit and optionally read its exit status.
@@ -388,16 +372,15 @@ inline int64_t sysExecImage(const void* elfData, size_t elfBytes, const char* co
 /// @return Reaped child thread identifier, zero when `WNOHANG` sees no exit, or negative errno.
 inline int64_t sysWaitTid(uint64_t targetTid, int64_t* outStatus, uint64_t flags) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WaitTid),
-        targetTid, reinterpret_cast<uint64_t>(outStatus), flags);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WaitTid), targetTid,
+        __builtin_bit_cast(uint64_t, outStatus), flags);
 }
 
 /// @brief Read the monotonic microkernel Local Advanced Programmable Interrupt Controller (`LAPIC`) timer tick counter.
 /// @return Current tick count since boot.
 inline int64_t sysGetTicks() noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks),
-        0ULL, 0ULL, 0ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
 }
 
 /// @brief Read available ASCII input bytes from Communication Port 1 (`COM1`).
@@ -407,7 +390,7 @@ inline int64_t sysGetTicks() noexcept
 inline int64_t sysReadConsole(char* dst, size_t cap) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole),
-        reinterpret_cast<uint64_t>(dst), static_cast<uint64_t>(cap), 0ULL);
+        __builtin_bit_cast(uint64_t, dst), static_cast<uint64_t>(cap), 0ULL);
 }
 
 /// @brief Stop a child or peer user thread with a POSIX signal code.
@@ -416,8 +399,8 @@ inline int64_t sysReadConsole(char* dst, size_t cap) noexcept
 /// @return Zero on success, or negative errno on error.
 inline int64_t sysKillTid(uint64_t targetTid, uint32_t sig) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
-        targetTid, static_cast<uint64_t>(sig), 0ULL);
+    return rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid), targetTid, static_cast<uint64_t>(sig), 0ULL);
 }
 
 /// @brief Queue a signal with siginfo code and pid to a target thread.
@@ -428,10 +411,9 @@ inline int64_t sysKillTid(uint64_t targetTid, uint32_t sig) noexcept
 /// @return Zero on success, or negative errno on error.
 inline int64_t sysSigQueue(uint64_t targetTid, uint32_t sig, int32_t code, uint32_t pid) noexcept
 {
-    const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(code)) << 32U)
-        | static_cast<uint64_t>(pid);
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigQueue),
-        targetTid, static_cast<uint64_t>(sig), packed);
+    const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(code)) << 32U) | static_cast<uint64_t>(pid);
+    return rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigQueue), targetTid, static_cast<uint64_t>(sig), packed);
 }
 
 /// @brief Queue a signal with siginfo code, pid, and payload to a target thread.
@@ -441,13 +423,11 @@ inline int64_t sysSigQueue(uint64_t targetTid, uint32_t sig, int32_t code, uint3
 /// @param pid Sender process identifier (si_pid).
 /// @param value Queued signal payload (`si_value`).
 /// @return Zero on success, or negative errno on error.
-inline int64_t sysSigQueueVal(uint64_t targetTid, uint32_t sig, int32_t code, uint32_t pid,
-    uint64_t value) noexcept
+inline int64_t sysSigQueueVal(uint64_t targetTid, uint32_t sig, int32_t code, uint32_t pid, uint64_t value) noexcept
 {
-    const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(code)) << 32U)
-        | static_cast<uint64_t>(pid);
-    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigQueue),
-        targetTid, static_cast<uint64_t>(sig), value, packed);
+    const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(code)) << 32U) | static_cast<uint64_t>(pid);
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigQueue), targetTid,
+        static_cast<uint64_t>(sig), value, packed);
 }
 
 /// @brief Query the mapped byte size of a `MemoryFrame` capability slot.
@@ -473,11 +453,10 @@ inline int64_t sysQueryFramePhys(uint32_t capSlot) noexcept
 /// @param expected Expected 32-bit value before blocking.
 /// @param timeoutTicks Relative tick timeout, or zero for unbounded wait.
 /// @return Zero on wake, `-EAGAIN` on mismatch, `-ETIMEDOUT`, or `-EINTR`.
-inline int64_t sysFutexWait(const volatile uint32_t* uaddr, uint32_t expected,
-    uint64_t timeoutTicks) noexcept
+inline int64_t sysFutexWait(const volatile uint32_t* uaddr, uint32_t expected, uint64_t timeoutTicks) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
-        reinterpret_cast<uint64_t>(uaddr), static_cast<uint64_t>(expected), timeoutTicks);
+        __builtin_bit_cast(uint64_t, uaddr), static_cast<uint64_t>(expected), timeoutTicks);
 }
 
 /// @brief Wake up to `maxWake` threads blocked on `uaddr`.
@@ -487,7 +466,7 @@ inline int64_t sysFutexWait(const volatile uint32_t* uaddr, uint32_t expected,
 inline int64_t sysFutexWake(const volatile uint32_t* uaddr, uint64_t maxWake) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
-        reinterpret_cast<uint64_t>(uaddr), maxWake, 0ULL);
+        __builtin_bit_cast(uint64_t, uaddr), maxWake, 0ULL);
 }
 
 /// @brief Futex policy forwarding `ServerLock.hpp` contention paths to kernel futex syscalls.
@@ -513,10 +492,9 @@ struct ServerFutexPolicy {
 /// @param exitCode Signed thread exit code.
 [[noreturn]] inline void sysThreadExit(int64_t exitCode) noexcept
 {
-    (void)rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ThreadExit),
-        static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
-    for (;;) {
-    }
+    (void)rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::ThreadExit), static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
+    for (;;) { }
 }
 
 /// @brief Query the exit status of a user thread without sending a signal.
@@ -524,8 +502,7 @@ struct ServerFutexPolicy {
 /// @return Zero while running, `exitCode + 1` after exit, or `-ESRCH`.
 inline int64_t sysQueryTidExit(uint64_t targetTid) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
-        targetTid, 0ULL, 2ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid), targetTid, 0ULL, 2ULL);
 }
 
 /// @brief Query the parent thread identifier of a user process leader (`posix.elf` only).
@@ -533,8 +510,7 @@ inline int64_t sysQueryTidExit(uint64_t targetTid) noexcept
 /// @return Positive parent thread identifier, or negative errno when invalid or unauthorised.
 inline int64_t sysQueryParentTid(uint64_t targetTid) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
-        targetTid, 0ULL, 3ULL);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid), targetTid, 0ULL, 3ULL);
 }
 
 /// @brief Query the 64-bit `SIG_IGN` disposition mask for a target kernel thread.
@@ -543,8 +519,8 @@ inline int64_t sysQueryParentTid(uint64_t targetTid) noexcept
 /// @return Zero on success, or negative errno on failure.
 inline int64_t sysQuerySigIgn(uint64_t kernelTid, uint64_t& outMask) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigAction),
-        0ULL, kernelTid, reinterpret_cast<uint64_t>(&outMask));
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigAction), 0ULL, kernelTid,
+        __builtin_bit_cast(uint64_t, &outMask));
 }
 
 /// @brief Read one byte from an x86 `IO` port authorised by a capability slot.
@@ -553,8 +529,8 @@ inline int64_t sysQuerySigIgn(uint64_t kernelTid, uint64_t& outMask) noexcept
 /// @return Non-negative byte value (`0..255`), or a negative errno code.
 inline int64_t sysPortReadByte(uint32_t capSlot, uint16_t port) noexcept
 {
-    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::PortIo),
-        static_cast<uint64_t>(capSlot), static_cast<uint64_t>(port), 0ULL, 0ULL);
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::PortIo), static_cast<uint64_t>(capSlot),
+        static_cast<uint64_t>(port), 0ULL, 0ULL);
 }
 
 /// @brief Write one byte to an x86 `IO` port authorised by a capability slot.
@@ -564,9 +540,8 @@ inline int64_t sysPortReadByte(uint32_t capSlot, uint16_t port) noexcept
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysPortWriteByte(uint32_t capSlot, uint16_t port, uint8_t value) noexcept
 {
-    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::PortIo),
-        static_cast<uint64_t>(capSlot), static_cast<uint64_t>(port), 1ULL,
-        static_cast<uint64_t>(value));
+    return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::PortIo), static_cast<uint64_t>(capSlot),
+        static_cast<uint64_t>(port), 1ULL, static_cast<uint64_t>(value));
 }
 
 /// @brief Read kernel `CLOCK_REALTIME` seconds and nanoseconds since the POSIX epoch.
@@ -575,8 +550,8 @@ inline int64_t sysPortWriteByte(uint32_t capSlot, uint16_t port, uint8_t value) 
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysGetWallClock(int64_t& outSec, int64_t& outNsec) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock),
-        0ULL, reinterpret_cast<uint64_t>(&outSec), reinterpret_cast<uint64_t>(&outNsec));
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock), 0ULL,
+        __builtin_bit_cast(uint64_t, &outSec), __builtin_bit_cast(uint64_t, &outNsec));
 }
 
 /// @brief Update kernel `CLOCK_REALTIME` wall-clock seconds and nanoseconds.
@@ -585,8 +560,8 @@ inline int64_t sysGetWallClock(int64_t& outSec, int64_t& outNsec) noexcept
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysSetWallClock(int64_t sec, int64_t nsec) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock),
-        1ULL, static_cast<uint64_t>(sec), static_cast<uint64_t>(nsec));
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock), 1ULL,
+        static_cast<uint64_t>(sec), static_cast<uint64_t>(nsec));
 }
 
 /// @brief Block or poll for a hardware Interrupt Request (`IRQ`) on a `CapabilityKind::Irq` slot.
@@ -596,8 +571,8 @@ inline int64_t sysSetWallClock(int64_t sec, int64_t nsec) noexcept
 /// @return Pending interrupt count consumed (`>= 1`), or a negative errno code.
 inline int64_t sysIrqWait(uint32_t capSlot, uint64_t timeoutTicks, uint64_t flags) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IrqWait),
-        static_cast<uint64_t>(capSlot), timeoutTicks, flags);
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IrqWait), static_cast<uint64_t>(capSlot),
+        timeoutTicks, flags);
 }
 
 /// @brief Unmask a `CapabilityKind::Irq` hardware interrupt pin after clearing device status.
@@ -605,8 +580,8 @@ inline int64_t sysIrqWait(uint32_t capSlot, uint64_t timeoutTicks, uint64_t flag
 /// @return Zero on success, or a negative errno code.
 inline int64_t sysIrqAck(uint32_t capSlot) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IrqAck),
-        static_cast<uint64_t>(capSlot), 0ULL, 0ULL);
+    return rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::IrqAck), static_cast<uint64_t>(capSlot), 0ULL, 0ULL);
 }
 
 /// @brief Read up to `256` random bytes from the kernel `ChaCha20` `CSPRNG`.
@@ -616,10 +591,11 @@ inline int64_t sysIrqAck(uint32_t capSlot) noexcept
 inline int64_t sysGetEntropy(void* dst, size_t len) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy),
-        reinterpret_cast<uint64_t>(dst), static_cast<uint64_t>(len), 0ULL);
+        __builtin_bit_cast(uint64_t, dst), static_cast<uint64_t>(len), 0ULL);
 }
 
 /// @brief Weak global stack-protector canary used by freestanding Ring-3 servers.
+// misra-cpp23-exempt: MISRA-M23-015 (assume-attribute) - stack-protector ABI requires mutable guard
 extern "C" __attribute__((weak)) uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
 
 /// @brief Weak stack-smashing failure handler for freestanding Ring-3 servers.

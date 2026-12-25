@@ -43,9 +43,9 @@ int hcreate(size_t nel)
         errno = ENOMEM;
         return 0;
     }
-    g_hash = victorios::libc::SearchHashTable { };
+    g_hash      = victorios::libc::SearchHashTable { };
     g_hash.hash = &strHashWrap;
-    g_hash.cmp = &strCmpWrap;
+    g_hash.cmp  = &strCmpWrap;
     return 1;
 }
 
@@ -68,8 +68,8 @@ ENTRY* hsearch(ENTRY item, ACTION action)
     static ENTRY s_entry { };
     bool found = false;
     // POSIX `ENTER` on an existing key keeps the original data.
-    const int32_t idx = victorios::libc::searchHashInsert(g_hash, item.key,
-        action == ENTER ? item.data : nullptr, found, false);
+    const int32_t idx
+        = victorios::libc::searchHashInsert(g_hash, item.key, action == ENTER ? item.data : nullptr, found, false);
     if (idx < 0) {
         errno = ENOMEM;
         return nullptr;
@@ -78,7 +78,7 @@ ENTRY* hsearch(ENTRY item, ACTION action)
         errno = ENOENT;
         return nullptr;
     }
-    s_entry.key = const_cast<char*>(static_cast<const char*>(g_hash.keys[static_cast<size_t>(idx)]));
+    s_entry.key  = victorios::libc::unconstChar(static_cast<const char*>(g_hash.keys[static_cast<size_t>(idx)]));
     s_entry.data = g_hash.data[static_cast<size_t>(idx)];
     return &s_entry;
 }
@@ -96,18 +96,19 @@ void* tsearch(const void* key, void** rootp, tcmp_fn compar)
         return nullptr;
     }
     g_tree.cmp = compar;
-    const int32_t n = victorios::libc::treeInsert(
-        g_tree, key, const_cast<void*>(key));
+    const int32_t n
+        = victorios::libc::treeInsert(g_tree, key, victorios::libc::unconstByte(static_cast<const uint8_t*>(key)));
     if (n < 0) {
         errno = ENOMEM;
         return nullptr;
     }
     if (rootp != nullptr)
-        *rootp = g_tree.root >= 0
-            ? const_cast<void*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(g_tree.root)]))
-            : nullptr;
+        *rootp = g_tree.root >= 0 ? victorios::libc::unconstByte(static_cast<const uint8_t*>(
+                                        static_cast<const void*>(&g_tree.keys[static_cast<size_t>(g_tree.root)])))
+                                  : nullptr;
     // POSIX: return the address of the stored key slot.
-    return const_cast<void*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(n)]));
+    return victorios::libc::unconstByte(
+        static_cast<const uint8_t*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(n)])));
 }
 
 /// @brief Find a key in the global binary search tree.
@@ -122,10 +123,11 @@ void* tfind(const void* key, void* const* rootp, tcmp_fn compar)
         errno = EINVAL;
         return nullptr;
     }
-    g_tree.cmp = compar;
+    g_tree.cmp      = compar;
     const int32_t n = victorios::libc::treeFind(g_tree, key);
     return n < 0 ? nullptr
-                 : const_cast<void*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(n)]));
+                 : victorios::libc::unconstByte(
+                       static_cast<const uint8_t*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(n)])));
 }
 
 /// @brief Unlink a tree node that has at most one child, transplanting the child.
@@ -134,10 +136,10 @@ void* tfind(const void* key, void* const* rootp, tcmp_fn compar)
 /// @return Index of the node that took `n`'s tree position (for parent lookup).
 static int32_t treeUnlink(victorios::libc::SearchTree& t, int32_t n) noexcept
 {
-    const size_t idx = static_cast<size_t>(n);
-    const int32_t l = t.left[idx];
-    const int32_t r = t.right[idx];
-    const int32_t p = t.parent[idx];
+    const size_t idx    = static_cast<size_t>(n);
+    const int32_t l     = t.left[idx];
+    const int32_t r     = t.right[idx];
+    const int32_t p     = t.parent[idx];
     const int32_t child = l >= 0 ? l : r;
     if (p >= 0) {
         if (t.left[static_cast<size_t>(p)] == n)
@@ -149,11 +151,11 @@ static int32_t treeUnlink(victorios::libc::SearchTree& t, int32_t n) noexcept
     }
     if (child >= 0)
         t.parent[static_cast<size_t>(child)] = p;
-    t.used[idx] = false;
-    t.keys[idx] = nullptr;
-    t.data[idx] = nullptr;
-    t.left[idx] = -1;
-    t.right[idx] = -1;
+    t.used[idx]   = false;
+    t.keys[idx]   = nullptr;
+    t.data[idx]   = nullptr;
+    t.left[idx]   = -1;
+    t.right[idx]  = -1;
     t.parent[idx] = -1;
     return p;
 }
@@ -169,15 +171,15 @@ void* tdelete(const void* key, void** rootp, tcmp_fn compar)
         errno = EINVAL;
         return nullptr;
     }
-    g_tree.cmp = compar;
+    g_tree.cmp      = compar;
     const int32_t n = victorios::libc::treeFind(g_tree, key);
     if (n < 0)
         return nullptr;
     const size_t idx = static_cast<size_t>(n);
-    const int32_t l = g_tree.left[idx];
-    const int32_t r = g_tree.right[idx];
-    const int32_t p = g_tree.parent[idx];
-    int32_t retIdx = p;
+    const int32_t l  = g_tree.left[idx];
+    const int32_t r  = g_tree.right[idx];
+    const int32_t p  = g_tree.parent[idx];
+    int32_t retIdx   = p;
     if (l >= 0 && r >= 0) {
         // Two children: copy the in-order successor payload into this slot,
         // then unlink the successor (which has at most one child).
@@ -193,11 +195,12 @@ void* tdelete(const void* key, void** rootp, tcmp_fn compar)
     if (retIdx < 0)
         retIdx = g_tree.root >= 0 ? g_tree.root : n;
     if (rootp != nullptr)
-        *rootp = g_tree.root >= 0
-            ? const_cast<void*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(g_tree.root)]))
-            : nullptr;
+        *rootp = g_tree.root >= 0 ? victorios::libc::unconstByte(static_cast<const uint8_t*>(
+                                        static_cast<const void*>(&g_tree.keys[static_cast<size_t>(g_tree.root)])))
+                                  : nullptr;
     // POSIX: return the address of the removed node's parent key slot.
-    return const_cast<void*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(retIdx)]));
+    return victorios::libc::unconstByte(
+        static_cast<const uint8_t*>(static_cast<const void*>(&g_tree.keys[static_cast<size_t>(retIdx)])));
 }
 
 /// @brief Walk adapter bridging `twalk_fn` onto `treeWalk`.
@@ -216,9 +219,9 @@ void walkFullRec(int32_t node, int depth) noexcept
 {
     if (node < 0 || g_walkBridge.fn == nullptr)
         return;
-    const size_t n = static_cast<size_t>(node);
-    const int32_t l = g_tree.left[n];
-    const int32_t r = g_tree.right[n];
+    const size_t n      = static_cast<size_t>(node);
+    const int32_t l     = g_tree.left[n];
+    const int32_t r     = g_tree.right[n];
     const void* keySlot = &g_tree.keys[n];
     if (l < 0 && r < 0) {
         g_walkBridge.fn(keySlot, leaf, depth);
@@ -268,13 +271,12 @@ void tdestroy(void* root, void (*freef)(void* datap))
 /// @return Pointer to the element.
 void* lsearch(const void* key, void* base, size_t* nelp, size_t size, tcmp_fn compar)
 {
-    if (key == nullptr || base == nullptr || nelp == nullptr || compar == nullptr
-        || size == 0U) {
+    if (key == nullptr || base == nullptr || nelp == nullptr || compar == nullptr || size == 0U) {
         errno = EINVAL;
         return nullptr;
     }
     const int64_t found = victorios::libc::lsearchIdx(base, *nelp, size, key, compar);
-    uint8_t* p = static_cast<uint8_t*>(base);
+    uint8_t* p          = static_cast<uint8_t*>(base);
     if (found >= 0)
         return p + static_cast<size_t>(found) * size;
     void* elem = p + (*nelp) * size;
@@ -292,15 +294,14 @@ void* lsearch(const void* key, void* base, size_t* nelp, size_t size, tcmp_fn co
 /// @return Pointer to the element, or `NULL`.
 void* lfind(const void* key, const void* base, size_t* nelp, size_t size, tcmp_fn compar)
 {
-    if (key == nullptr || base == nullptr || nelp == nullptr || compar == nullptr
-        || size == 0U) {
+    if (key == nullptr || base == nullptr || nelp == nullptr || compar == nullptr || size == 0U) {
         errno = EINVAL;
         return nullptr;
     }
     const int64_t found = victorios::libc::lsearchIdx(base, *nelp, size, key, compar);
     if (found < 0)
         return nullptr;
-    return static_cast<uint8_t*>(const_cast<void*>(base)) + static_cast<size_t>(found) * size;
+    return victorios::libc::unconstByte(static_cast<const uint8_t*>(base)) + static_cast<size_t>(found) * size;
 }
 
 /// @brief Insert `elem` after `prev` in a queue.
@@ -318,9 +319,9 @@ void insque(void* elem, void* prev)
         return;
     }
     auto* next = p->q_forw;
-    e->q_forw = next;
-    e->q_back = p;
-    p->q_forw = e;
+    e->q_forw  = next;
+    e->q_back  = p;
+    p->q_forw  = e;
     if (next != nullptr)
         next->q_back = e;
 }

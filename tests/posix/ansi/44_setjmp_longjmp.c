@@ -8,7 +8,7 @@ static void do_jump(int val)
 int main(void)
 {
     volatile int step = 0;
-    int rc = setjmp(g_jb);
+    int rc            = setjmp(g_jb);
     if (rc == 0) {
         step = 1;
         do_jump(77);

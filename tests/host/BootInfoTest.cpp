@@ -26,21 +26,21 @@ TEST(BootInfoTest, ValidBootInfoComputesUsableBytes)
     };
 
     const BootInfo info {
-        .magic = kBootInfoMagic,
-        .version = kBootInfoVersion,
-        .regionCount = 4U,
+        .magic              = kBootInfoMagic,
+        .version            = kBootInfoVersion,
+        .regionCount        = 4U,
         .kernelPhysicalBase = 0x1000000ULL,
-        .kernelVirtualBase = 0xFFFFFFFF80000000ULL,
-        .kernelSizeBytes = 0x50000ULL,
-        .hhdmOffset = 0xFFFF800000000000ULL,
-        .pml4PhysicalBase = 0x200000ULL,
-        .acpiRsdpPhysical = 0x7FF000ULL,
-        .totalUsableBytes = 0x600000ULL,
-        .regions = regions,
-        .moduleCount = 2U,
-        .reserved0 = 0U,
-        .modules = modules,
-        .bootEntropy = { 0x11U, 0x22U, 0x33U, 0x44U },
+        .kernelVirtualBase  = 0xFFFFFFFF80000000ULL,
+        .kernelSizeBytes    = 0x50000ULL,
+        .hhdmOffset         = 0xFFFF800000000000ULL,
+        .pml4PhysicalBase   = 0x200000ULL,
+        .acpiRsdpPhysical   = 0x7FF000ULL,
+        .totalUsableBytes   = 0x600000ULL,
+        .regions            = regions,
+        .moduleCount        = 2U,
+        .reserved0          = 0U,
+        .modules            = modules,
+        .bootEntropy        = { 0x11U, 0x22U, 0x33U, 0x44U },
     };
 
     EXPECT_EQ(sizeof(BootInfo), 128U);
@@ -61,71 +61,71 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     const MemoryRegion region { 0x100000ULL, 0x100000ULL, MemoryKind::Usable, 0U };
 
     BootInfo badMagic { };
-    badMagic.magic = 0xDEADBEEFULL;
-    badMagic.version = kBootInfoVersion;
-    badMagic.hhdmOffset = 0xFFFF800000000000ULL;
+    badMagic.magic       = 0xDEADBEEFULL;
+    badMagic.version     = kBootInfoVersion;
+    badMagic.hhdmOffset  = 0xFFFF800000000000ULL;
     badMagic.regionCount = 1U;
-    badMagic.regions = &region;
+    badMagic.regions     = &region;
     EXPECT_FALSE(badMagic.isValid());
     EXPECT_EQ(badMagic.computeUsableBytes(), 0ULL);
 
     BootInfo badVersion { };
-    badVersion.magic = kBootInfoMagic;
-    badVersion.version = kBootInfoVersion + 1U;
-    badVersion.hhdmOffset = 0xFFFF800000000000ULL;
+    badVersion.magic       = kBootInfoMagic;
+    badVersion.version     = kBootInfoVersion + 1U;
+    badVersion.hhdmOffset  = 0xFFFF800000000000ULL;
     badVersion.regionCount = 1U;
-    badVersion.regions = &region;
+    badVersion.regions     = &region;
     EXPECT_FALSE(badVersion.isValid());
 
     BootInfo missingHhdm { };
-    missingHhdm.magic = kBootInfoMagic;
-    missingHhdm.version = kBootInfoVersion;
-    missingHhdm.hhdmOffset = 0ULL;
+    missingHhdm.magic       = kBootInfoMagic;
+    missingHhdm.version     = kBootInfoVersion;
+    missingHhdm.hhdmOffset  = 0ULL;
     missingHhdm.regionCount = 1U;
-    missingHhdm.regions = &region;
+    missingHhdm.regions     = &region;
     EXPECT_FALSE(missingHhdm.isValid());
 
     BootInfo zeroRegions { };
-    zeroRegions.magic = kBootInfoMagic;
-    zeroRegions.version = kBootInfoVersion;
-    zeroRegions.hhdmOffset = 0xFFFF800000000000ULL;
+    zeroRegions.magic       = kBootInfoMagic;
+    zeroRegions.version     = kBootInfoVersion;
+    zeroRegions.hhdmOffset  = 0xFFFF800000000000ULL;
     zeroRegions.regionCount = 0U;
-    zeroRegions.regions = &region;
+    zeroRegions.regions     = &region;
     EXPECT_FALSE(zeroRegions.isValid());
 
     BootInfo tooManyRegions { };
-    tooManyRegions.magic = kBootInfoMagic;
-    tooManyRegions.version = kBootInfoVersion;
-    tooManyRegions.hhdmOffset = 0xFFFF800000000000ULL;
+    tooManyRegions.magic       = kBootInfoMagic;
+    tooManyRegions.version     = kBootInfoVersion;
+    tooManyRegions.hhdmOffset  = 0xFFFF800000000000ULL;
     tooManyRegions.regionCount = kMaxMemoryRegions + 1U;
-    tooManyRegions.regions = &region;
+    tooManyRegions.regions     = &region;
     EXPECT_FALSE(tooManyRegions.isValid());
 
     BootInfo nullRegions { };
-    nullRegions.magic = kBootInfoMagic;
-    nullRegions.version = kBootInfoVersion;
-    nullRegions.hhdmOffset = 0xFFFF800000000000ULL;
+    nullRegions.magic       = kBootInfoMagic;
+    nullRegions.version     = kBootInfoVersion;
+    nullRegions.hhdmOffset  = 0xFFFF800000000000ULL;
     nullRegions.regionCount = 1U;
-    nullRegions.regions = nullptr;
+    nullRegions.regions     = nullptr;
     EXPECT_FALSE(nullRegions.isValid());
     EXPECT_EQ(nullRegions.findModule("init.elf"), nullptr);
 
     BootInfo tooManyModules { };
-    tooManyModules.magic = kBootInfoMagic;
-    tooManyModules.version = kBootInfoVersion;
-    tooManyModules.hhdmOffset = 0xFFFF800000000000ULL;
+    tooManyModules.magic       = kBootInfoMagic;
+    tooManyModules.version     = kBootInfoVersion;
+    tooManyModules.hhdmOffset  = 0xFFFF800000000000ULL;
     tooManyModules.regionCount = 1U;
-    tooManyModules.regions = &region;
+    tooManyModules.regions     = &region;
     tooManyModules.moduleCount = kMaxBootModules + 1U;
     EXPECT_FALSE(tooManyModules.isValid());
 
     BootInfo nullModules { };
-    nullModules.magic = kBootInfoMagic;
-    nullModules.version = kBootInfoVersion;
-    nullModules.hhdmOffset = 0xFFFF800000000000ULL;
+    nullModules.magic       = kBootInfoMagic;
+    nullModules.version     = kBootInfoVersion;
+    nullModules.hhdmOffset  = 0xFFFF800000000000ULL;
     nullModules.regionCount = 1U;
-    nullModules.regions = &region;
+    nullModules.regions     = &region;
     nullModules.moduleCount = 1U;
-    nullModules.modules = nullptr;
+    nullModules.modules     = nullptr;
     EXPECT_FALSE(nullModules.isValid());
 }

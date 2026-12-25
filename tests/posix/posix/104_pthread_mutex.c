@@ -1,7 +1,7 @@
 #include "common.h"
 #include <pthread.h>
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
-static int g_cnt = 0;
+static int g_cnt           = 0;
 static void* inc_fn(void* arg)
 {
     (void)arg;

@@ -114,8 +114,8 @@ TEST(PciTest, FindsAhciControllerByClassAndDecodesBar5)
     setPciReg(31U, 2U, kPciRegInterrupt, 0x0000020EU);
 
     PciDeviceLocation ahciLoc { };
-    ASSERT_TRUE(PciConfigSpace<MockPciPortIo>::findDeviceByClass(
-        kPciClassStorage, kPciSubclassSata, kPciProgIfAhci, ahciLoc));
+    ASSERT_TRUE(
+        PciConfigSpace<MockPciPortIo>::findDeviceByClass(kPciClassStorage, kPciSubclassSata, kPciProgIfAhci, ahciLoc));
     EXPECT_EQ(ahciLoc.device, 31U);
     EXPECT_EQ(ahciLoc.function, 2U);
     EXPECT_EQ(ahciLoc.vendorId, 0x8086U);

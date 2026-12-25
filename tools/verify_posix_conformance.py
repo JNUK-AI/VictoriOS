@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+from dataclasses import dataclass
 import json
 import os
 import pathlib
@@ -436,13 +437,13 @@ def run_qemu_items(base_esp: pathlib.Path, items: list[dict[str, object]],
         return extra, ("\n".join(lines) + "\n").encode("utf-8"), None
 
     raw: dict[str, dict[str, object]] = {}
+    spec = vpc.BatchExecSpec(BEGIN, END, make_batch_inputs, timeout_sec=timeout_sec)
     total_batches = (len(items) + batch_size - 1) // batch_size
     for idx in range(0, len(items), batch_size):
         batch = items[idx : idx + batch_size]
         bnum = idx // batch_size + 1
         print(f"  QEMU batch {bnum}/{total_batches} ({batch[0]['id']} .. {batch[-1]['id']})...", flush=True)
-        res = vpc.execute_batch_with_isolation(base_esp, batch, BEGIN, END, make_batch_inputs,
-                                               timeout_sec=timeout_sec)
+        res = vpc.execute_batch_with_isolation(base_esp, batch, spec)
         raw.update(res)
     records: list[dict[str, object]] = []
     for it in items:
@@ -541,22 +542,37 @@ DYNAMIC_PIE_TESTS = {"dlopen.c", "tls_align.c", "tls_align_dlopen.c", "tls_init_
 DYNAMIC_DSO_TESTS = {"dlopen_dso.c", "tls_align_dso.c", "tls_init_dso.c", "tls_get_new-dtv_dso.c"}
 
 
-def run_suite(base_esp: pathlib.Path, clang_res: str, gen_dir: pathlib.Path,
-              libtest: pathlib.Path, suite_name: str, subdir: str,
-              excl_key: str) -> dict[str, object]:
-    """Cross-compile and run a libc-test src subdirectory in QEMU."""
-    func_dir = LIBC_TEST_SRC / "src" / subdir
-    common_dir = LIBC_TEST_SRC / "src" / "common"
-    bins_dir = OUT_DIR / f"{subdir}_bins"
-    bins_dir.mkdir(parents=True, exist_ok=True)
-    cflags = base_cflags(clang_res, [common_dir, gen_dir]) + ["-O2", "-w",
-               "-Wno-implicit-function-declaration"]
-    pic_cflags = ["-fPIC" if fl in ("-fno-pie", "-fno-pic") else fl for fl in cflags]
-    excluded = set(EXCLUSIONS.get(excl_key, []))
-    sources = sorted(s for s in func_dir.glob("*.c") if s.name not in excluded)
-    has_dynamic = any(s.name in DYNAMIC_PIE_TESTS or s.name in DYNAMIC_DSO_TESTS for s in sources)
-    libtest_pic = build_libtest_pic(clang_res, gen_dir) if has_dynamic else None
+@dataclass(frozen=True)
+class SuiteBuildContext:
+    """Parameters describing one libc-test suite build."""
 
+    clang_res: str
+    gen_dir: pathlib.Path
+    libtest: pathlib.Path
+    suite_name: str
+    subdir: str
+    excl_key: str
+
+
+@dataclass(frozen=True)
+class _ExeBuildConfig:
+    """Build flags and output paths for compiling libc-test executables."""
+
+    suite_name: str
+    bins_dir: pathlib.Path
+    cflags: list[str]
+    pic_cflags: list[str]
+    libtest: pathlib.Path
+    libtest_pic: pathlib.Path | None
+
+
+def _build_dynamic_dsos(
+    sources: list[pathlib.Path],
+    bins_dir: pathlib.Path,
+    pic_cflags: list[str],
+    suite_name: str,
+) -> tuple[list[pathlib.Path], list[dict[str, object]]]:
+    """Compile and link dynamic shared objects required by PIE tests."""
     dso_paths: list[pathlib.Path] = []
     records: list[dict[str, object]] = []
     for src in sources:
@@ -575,72 +591,86 @@ def run_suite(base_esp: pathlib.Path, clang_res: str, gen_dir: pathlib.Path,
             records.append({"id": test_id, "status": "LINK_FAIL", "detail": diag})
             continue
         dso_paths.append(out_so)
+    return dso_paths, records
 
-    items: list[dict[str, object]] = []
 
-    def build_one(src: pathlib.Path) -> tuple[pathlib.Path, dict[str, object] | None, dict[str, object] | None]:
-        test_id = f"libc-test-{suite_name}/{src.stem}"
-        out_elf = bins_dir / f"{src.stem}.elf"
-        obj = bins_dir / f"{src.stem}.o"
-        if src.name in DYNAMIC_PIE_TESTS:
-            ok, diag = compile_obj(src, obj, pic_cflags)
-            if not ok:
-                return src, None, {"id": test_id, "status": "COMPILE_FAIL", "detail": diag}
-            extra_deps = [obj, libtest_pic]
-            if src.name == "tls_align.c":
-                extra_deps.append(bins_dir / "tls_align_dso.so")
-            ok, diag = link_pie_elf(extra_deps, out_elf)
-            obj.unlink(missing_ok=True)
-            if not ok:
-                return src, None, {"id": test_id, "status": "LINK_FAIL", "detail": diag}
-            return src, {"id": test_id, "tar_name": f"x/{src.stem}.elf", "elf_path": str(out_elf)}, None
+def _build_suite_executable(
+    src: pathlib.Path,
+    cfg: _ExeBuildConfig,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """Compile and link one static or dynamic PIE libc-test executable."""
+    test_id = f"libc-test-{cfg.suite_name}/{src.stem}"
+    out_elf = cfg.bins_dir / f"{src.stem}.elf"
+    obj = cfg.bins_dir / f"{src.stem}.o"
+    is_pie = src.name in DYNAMIC_PIE_TESTS
+    ok, diag = compile_obj(src, obj, cfg.pic_cflags if is_pie else cfg.cflags)
+    if not ok:
+        return None, {"id": test_id, "status": "COMPILE_FAIL", "detail": diag}
 
-        ok, diag = compile_obj(src, obj, cflags)
-        if not ok:
-            return src, None, {"id": test_id, "status": "COMPILE_FAIL", "detail": diag}
-        ok, diag = link_elf([obj, *libtest_objects(libtest)], out_elf)
-        obj.unlink(missing_ok=True)
-        if not ok:
-            return src, None, {"id": test_id, "status": "LINK_FAIL", "detail": diag}
-        return src, {"id": test_id, "tar_name": f"x/{src.stem}.elf", "elf_path": str(out_elf)}, None
+    if is_pie:
+        extra_deps = [obj, cfg.libtest_pic]
+        if src.name == "tls_align.c":
+            extra_deps.append(cfg.bins_dir / "tls_align_dso.so")
+        ok, diag = link_pie_elf(extra_deps, out_elf)
+    else:
+        ok, diag = link_elf([obj, *libtest_objects(cfg.libtest)], out_elf)
+    obj.unlink(missing_ok=True)
+    if not ok:
+        return None, {"id": test_id, "status": "LINK_FAIL", "detail": diag}
+    return {"id": test_id, "tar_name": f"x/{src.stem}.elf", "elf_path": str(out_elf)}, None
 
+
+def run_suite(base_esp: pathlib.Path, ctx: SuiteBuildContext) -> dict[str, object]:
+    """Cross-compile and run a libc-test src subdirectory in QEMU."""
+    func_dir = LIBC_TEST_SRC / "src" / ctx.subdir
+    common_dir = LIBC_TEST_SRC / "src" / "common"
+    bins_dir = OUT_DIR / f"{ctx.subdir}_bins"
+    bins_dir.mkdir(parents=True, exist_ok=True)
+    cflags = base_cflags(ctx.clang_res, [common_dir, ctx.gen_dir]) + ["-O2", "-w", "-Wno-implicit-function-declaration"]
+    pic_cflags = ["-fPIC" if fl in ("-fno-pie", "-fno-pic") else fl for fl in cflags]
+    excluded = set(EXCLUSIONS.get(ctx.excl_key, []))
+    sources = sorted(s for s in func_dir.glob("*.c") if s.name not in excluded)
+    has_dynamic = any(s.name in DYNAMIC_PIE_TESTS or s.name in DYNAMIC_DSO_TESTS for s in sources)
+    libtest_pic = build_libtest_pic(ctx.clang_res, ctx.gen_dir) if has_dynamic else None
+
+    dso_paths, records = _build_dynamic_dsos(sources, bins_dir, pic_cflags, ctx.suite_name)
+    exe_cfg = _ExeBuildConfig(ctx.suite_name, bins_dir, cflags, pic_cflags, ctx.libtest, libtest_pic)
     exe_sources = [s for s in sources if s.name not in DYNAMIC_DSO_TESTS]
+    items: list[dict[str, object]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 8) as pool:
-        for src, item, rec in pool.map(build_one, exe_sources):
+        for item, rec in pool.map(lambda s: _build_suite_executable(s, exe_cfg), exe_sources):
             if rec is not None:
                 records.append(rec)
             else:
                 items.append(item)
-    print(f"libc-test {suite_name}: {len(items)} built, {len(records)} build failures "
-          f"({len(excluded)} excluded)", flush=True)
-    exec_summary = run_qemu_items(base_esp, items, extra_shared=dso_paths if has_dynamic else None)
-    records.extend(exec_summary["records"])
+
+    print(f"libc-test {ctx.suite_name}: {len(items)} built, {len(records)} build failures ({len(excluded)} excluded)", flush=True)
+    records.extend(run_qemu_items(base_esp, items, extra_shared=dso_paths if has_dynamic else None)["records"])
     for r in records:
-        if r["status"] not in ("PASS",):
+        if r["status"] != "PASS":
             print(f"  {r['status']} {r['id']}: {str(r.get('detail'))[:160]}", flush=True)
-    return {"totals": summarize(records), "records": records,
-            "excluded": sorted(excluded)}
+    return {"totals": summarize(records), "records": records, "excluded": sorted(excluded)}
 
 
 def run_functional(base_esp: pathlib.Path, clang_res: str, gen_dir: pathlib.Path,
                    libtest: pathlib.Path) -> dict[str, object]:
     """Cross-compile and run libc-test src/functional in QEMU."""
-    return run_suite(base_esp, clang_res, gen_dir, libtest, "functional",
-                     "functional", "libc-test-functional")
+    ctx = SuiteBuildContext(clang_res, gen_dir, libtest, "functional", "functional", "libc-test-functional")
+    return run_suite(base_esp, ctx)
 
 
 def run_math(base_esp: pathlib.Path, clang_res: str, gen_dir: pathlib.Path,
              libtest: pathlib.Path) -> dict[str, object]:
     """Cross-compile and run libc-test src/math in QEMU."""
-    return run_suite(base_esp, clang_res, gen_dir, libtest, "math",
-                     "math", "libc-test-math")
+    ctx = SuiteBuildContext(clang_res, gen_dir, libtest, "math", "math", "libc-test-math")
+    return run_suite(base_esp, ctx)
 
 
 def run_regression(base_esp: pathlib.Path, clang_res: str, gen_dir: pathlib.Path,
                    libtest: pathlib.Path) -> dict[str, object]:
     """Cross-compile and run libc-test src/regression in QEMU."""
-    return run_suite(base_esp, clang_res, gen_dir, libtest, "regression",
-                     "regression", "libc-test-regression")
+    ctx = SuiteBuildContext(clang_res, gen_dir, libtest, "regression", "regression", "libc-test-regression")
+    return run_suite(base_esp, ctx)
 
 
 _libtest_objs: list[pathlib.Path] | None = None
@@ -650,6 +680,83 @@ def libtest_objects(archive: pathlib.Path) -> list[pathlib.Path]:
     return [archive]
 
 
+@dataclass(frozen=True)
+class _OpenPosixBuildCtx:
+    """Shared build directories and object paths for Open POSIX tests."""
+
+    clang_res: str
+    include_dir: pathlib.Path
+    bins_dir: pathlib.Path
+    common_obj: pathlib.Path
+
+
+def _select_open_posix_interfaces(
+    interfaces_root: pathlib.Path,
+    iface_filter: str | None,
+) -> list[str]:
+    """Select curated Open POSIX interface directories matching optional filters."""
+    skip_patterns = [re.compile(p.replace("*", ".*")) for p in EXCLUSIONS["open-posix-interfaces-skipped"]]
+    allowed = set(OPEN_POSIX_INTERFACES)
+    chosen = [
+        d.name
+        for d in sorted(interfaces_root.iterdir())
+        if d.is_dir() and d.name in allowed and not any(p.match(d.name) for p in skip_patterns)
+    ]
+    if iface_filter:
+        keep = re.compile("^(?:" + "|".join(re.escape(x.strip()) for x in iface_filter.split(",")) + ")$")
+        chosen = [c for c in chosen if keep.fullmatch(c)]
+    print(f"open-posix interfaces selected: {len(chosen)} -> {', '.join(chosen)}", flush=True)
+    return chosen
+
+
+def _collect_open_posix_jobs(
+    interfaces_root: pathlib.Path,
+    chosen: list[str],
+    include_skipped: bool,
+    test_filter: str | None,
+) -> tuple[list[tuple[str, pathlib.Path]], list[dict[str, object]]]:
+    """Gather Open POSIX test sources and emit SKIP records for excluded tests."""
+    skipped_tests = set() if include_skipped else set(EXCLUSIONS["open-posix-tests-skipped"])
+    filter_tokens = test_filter.split(",") if test_filter else []
+    jobs: list[tuple[str, pathlib.Path]] = []
+    records: list[dict[str, object]] = []
+    for iface in chosen:
+        for src in sorted((interfaces_root / iface).glob("*.c")):
+            rel_key = f"{iface}/{src.stem}"
+            if filter_tokens and not any(tok in rel_key for tok in filter_tokens):
+                continue
+            if rel_key in skipped_tests:
+                records.append({"id": f"open-posix/{rel_key}", "status": "SKIP", "detail": "documented environment exclusion"})
+                continue
+            jobs.append((iface, src))
+    return jobs, records
+
+
+def _build_open_posix_test(
+    job: tuple[str, pathlib.Path],
+    ctx: _OpenPosixBuildCtx,
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """Compile and link one Open POSIX conformance test."""
+    iface, src = job
+    test_id = f"open-posix/{iface}/{src.stem}"
+    out_elf = ctx.bins_dir / f"{iface}__{src.stem}.elf"
+    obj = ctx.bins_dir / f"{iface}__{src.stem}.o"
+    cflags = base_cflags(ctx.clang_res, [ctx.include_dir, src.parent]) + [
+        "-O2", "-w", "-D_XOPEN_SOURCE=700", "-D__linux__", "-Wno-implicit-function-declaration",
+    ]
+    ok, diag = compile_obj(src, obj, cflags)
+    if not ok:
+        return None, {"id": test_id, "status": "COMPILE_FAIL", "detail": diag}
+    if src.stem.endswith("-buildonly"):
+        obj.unlink(missing_ok=True)
+        return None, {"id": test_id, "status": "BUILD_ONLY_OK", "detail": ""}
+    ok, diag = link_elf([obj, ctx.common_obj], out_elf)
+    obj.unlink(missing_ok=True)
+    if not ok:
+        return None, {"id": test_id, "status": "LINK_FAIL", "detail": diag}
+    return {"id": test_id, "tar_name": f"o/{iface}__{src.stem}.elf", "elf_path": str(out_elf)}, None
+
+
 def run_open_posix(base_esp: pathlib.Path, clang_res: str,
                    iface_filter: str | None = None,
                    include_skipped: bool = False,
@@ -657,69 +764,28 @@ def run_open_posix(base_esp: pathlib.Path, clang_res: str,
     """Cross-compile and run curated Open POSIX Test Suite interfaces."""
     interfaces_root = OPEN_POSIX_SRC / "conformance" / "interfaces"
     include_dir = OPEN_POSIX_SRC / "include"
-    common_c = OPEN_POSIX_SRC / "lib" / "common.c"
     bins_dir = OUT_DIR / "openposix_bins"
     bins_dir.mkdir(parents=True, exist_ok=True)
     common_obj = bins_dir / "opt_common.o"
-    cflags_common = base_cflags(clang_res, [include_dir]) + ["-O2", "-w",
-        "-D_XOPEN_SOURCE=700", "-D__linux__", "-Wno-implicit-function-declaration"]
-    ok, diag = compile_obj(common_c, common_obj, cflags_common)
+    cflags_common = base_cflags(clang_res, [include_dir]) + [
+        "-O2", "-w", "-D_XOPEN_SOURCE=700", "-D__linux__", "-Wno-implicit-function-declaration",
+    ]
+    ok, diag = compile_obj(OPEN_POSIX_SRC / "lib" / "common.c", common_obj, cflags_common)
     if not ok:
         raise RuntimeError(f"open-posix common.c: {diag}")
 
-    skip_patterns = [re.compile(p.replace("*", ".*")) for p in EXCLUSIONS["open-posix-interfaces-skipped"]]
-    chosen = [d.name for d in sorted(interfaces_root.iterdir()) if d.is_dir()
-              and d.name in set(OPEN_POSIX_INTERFACES)
-              and not any(p.match(d.name) for p in skip_patterns)]
-    if iface_filter:
-        keep = re.compile("^(?:" + "|".join(re.escape(x.strip()) for x in iface_filter.split(",")) + ")$")
-        chosen = [c for c in chosen if keep.fullmatch(c)]
-    print(f"open-posix interfaces selected: {len(chosen)} -> {', '.join(chosen)}", flush=True)
-
+    chosen = _select_open_posix_interfaces(interfaces_root, iface_filter)
+    jobs, records = _collect_open_posix_jobs(interfaces_root, chosen, include_skipped, test_filter)
+    ctx = _OpenPosixBuildCtx(clang_res, include_dir, bins_dir, common_obj)
     items: list[dict[str, object]] = []
-    records: list[dict[str, object]] = []
-
-    def build_one(args: tuple[str, pathlib.Path]) -> tuple[dict[str, object] | None, dict[str, object] | None]:
-        iface, src = args
-        test_id = f"open-posix/{iface}/{src.stem}"
-        out_elf = bins_dir / f"{iface}__{src.stem}.elf"
-        obj = bins_dir / f"{iface}__{src.stem}.o"
-        cflags = base_cflags(clang_res, [include_dir, src.parent]) + [
-            "-O2", "-w", "-D_XOPEN_SOURCE=700", "-D__linux__", "-Wno-implicit-function-declaration",
-        ]
-        ok, diag = compile_obj(src, obj, cflags)
-        if not ok:
-            return None, {"id": test_id, "status": "COMPILE_FAIL", "detail": diag}
-        if src.stem.endswith("-buildonly"):
-            # Build-only conformance checks pass once they compile.
-            obj.unlink(missing_ok=True)
-            return None, {"id": test_id, "status": "BUILD_ONLY_OK", "detail": ""}
-        ok, diag = link_elf([obj, common_obj], out_elf)
-        obj.unlink(missing_ok=True)
-        if not ok:
-            return None, {"id": test_id, "status": "LINK_FAIL", "detail": diag}
-        return {"id": test_id, "tar_name": f"o/{iface}__{src.stem}.elf",
-                "elf_path": str(out_elf)}, None
-
-    skipped_tests = set() if include_skipped else set(EXCLUSIONS["open-posix-tests-skipped"])
-    jobs: list[tuple[str, pathlib.Path]] = []
-    for iface in chosen:
-        for src in sorted((interfaces_root / iface).glob("*.c")):
-            if test_filter and not any(s in f"{iface}/{src.stem}" for s in test_filter.split(",")):
-                continue
-            if f"{iface}/{src.stem}" in skipped_tests:
-                records.append({"id": f"open-posix/{iface}/{src.stem}", "status": "SKIP",
-                                "detail": "documented environment exclusion"})
-                continue
-            jobs.append((iface, src))
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 8) as pool:
-        for item, rec in pool.map(build_one, jobs):
+        for item, rec in pool.map(lambda j: _build_open_posix_test(j, ctx), jobs):
             if rec is not None:
                 records.append(rec)
             else:
                 items.append(item)
     print(f"open-posix: {len(items)} built, {len(records)} build failures", flush=True)
-    # Isolate only aio_*/lio_* tests (many worker threads) one per QEMU boot.
+
     isolated = [it for it in items if str(it["id"]).startswith(("open-posix/aio_", "open-posix/lio_"))]
     isolated_ids = {str(it["id"]) for it in isolated}
     batched = [it for it in items if str(it["id"]) not in isolated_ids]
@@ -730,8 +796,12 @@ def run_open_posix(base_esp: pathlib.Path, clang_res: str,
     for r in records:
         if r["status"] != "PASS":
             print(f"  {r['status']} {r['id']}: {str(r.get('detail'))[:160]}", flush=True)
-    return {"totals": summarize(records), "records": records,
-            "interfaces": chosen, "excluded_patterns": EXCLUSIONS["open-posix-interfaces-skipped"]}
+    return {
+        "totals": summarize(records),
+        "records": records,
+        "interfaces": chosen,
+        "excluded_patterns": EXCLUSIONS["open-posix-interfaces-skipped"],
+    }
 
 
 def run_issue8(base_esp: pathlib.Path, clang_res: str) -> dict[str, object]:
@@ -765,7 +835,8 @@ def run_issue8(base_esp: pathlib.Path, clang_res: str) -> dict[str, object]:
     return {"totals": summarize(records), "records": records}
 
 
-def main() -> int:
+def _parse_conformance_args() -> argparse.Namespace:
+    """Parse CLI arguments for the external POSIX conformance runner."""
     parser = argparse.ArgumentParser(description="External POSIX.1-2024 (Issue 8) conformance verification.")
     parser.add_argument("--fetch", action="store_true", help="Only fetch the external suites.")
     parser.add_argument("--issue8", action="store_true", help="Run strict POSIX.1-2024 Issue 8 runtime tests.")
@@ -782,49 +853,70 @@ def main() -> int:
                         help="Also run tests listed in the documented per-test skip list.")
     parser.add_argument("--tests", default=None,
                         help="Comma-separated substrings; only matching open-posix tests run.")
-    args = parser.parse_args()
-    os.environ["VICTORIOS_COMPLIANCE_SMP"] = str(max(1, args.smp))
+    return parser.parse_args()
 
+
+def _resolve_suite_flags(args: argparse.Namespace) -> dict[str, bool]:
+    """Determine which conformance suites to execute from parsed CLI flags."""
+    flags = {
+        "issue8": bool(args.all or args.issue8),
+        "api": bool(args.all or args.api),
+        "functional": bool(args.all or args.functional),
+        "math": bool(args.all or args.math),
+        "regression": bool(args.all or args.regression),
+        "openposix": bool(args.all or args.openposix),
+    }
+    if not any(flags.values()):
+        return {k: True for k in flags}
+    return flags
+
+
+def _execute_selected_suites(
+    flags: dict[str, bool],
+    args: argparse.Namespace,
+    clang_res: str,
+    gen_dir: pathlib.Path,
+) -> dict[str, object]:
+    """Run every enabled conformance suite and collect structured results."""
+    results: dict[str, object] = {"exclusions": EXCLUSIONS}
+    if flags["api"]:
+        results["libc-test-api"] = run_api_checks(clang_res, gen_dir)
+    needs_qemu = any(flags[k] for k in ("issue8", "functional", "math", "regression", "openposix"))
+    base_esp = vpc.prepare_base_esp() if needs_qemu else None
+    if flags["issue8"]:
+        results["posix-2024-issue8"] = run_issue8(base_esp, clang_res)
+    if any(flags[k] for k in ("functional", "math", "regression")):
+        libtest = build_libtest(clang_res, gen_dir)
+        suite_runners = (
+            ("functional", "libc-test-functional", run_functional),
+            ("math", "libc-test-math", run_math),
+            ("regression", "libc-test-regression", run_regression),
+        )
+        for flag_key, result_key, runner in suite_runners:
+            if flags[flag_key]:
+                results[result_key] = runner(base_esp, clang_res, gen_dir, libtest)
+    if flags["openposix"]:
+        results["open-posix"] = run_open_posix(base_esp, clang_res, args.ifaces, args.include_skipped, args.tests)
+    return results
+
+
+def main() -> int:
+    """Run selected external POSIX.1-2024 conformance suites and save results."""
+    args = _parse_conformance_args()
+    os.environ["VICTORIOS_COMPLIANCE_SMP"] = str(max(1, args.smp))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if args.fetch:
         fetch_suites()
         return 0
 
-    run_i8 = args.all or args.issue8
-    run_api = args.all or args.api
-    run_func = args.all or args.functional
-    run_math_flag = args.all or args.math
-    run_reg = args.all or args.regression
-    run_opt = args.all or args.openposix
-    if not (run_i8 or run_api or run_func or run_math_flag or run_reg or run_opt):
-        run_i8 = run_api = run_func = run_math_flag = run_reg = run_opt = True
-
+    flags = _resolve_suite_flags(args)
     clang_res = clang_resource_dir()
-    need_external = run_api or run_func or run_math_flag or run_reg or run_opt
     gen_dir = OUT_DIR / "libc-test-gen"
-    if need_external:
+    if any(flags[k] for k in ("api", "functional", "math", "regression", "openposix")):
         fetch_suites()
         gen_options_h(gen_dir, clang_res)
 
-    results: dict[str, object] = {"exclusions": EXCLUSIONS}
-    if run_api:
-        results["libc-test-api"] = run_api_checks(clang_res, gen_dir)
-    base_esp = None
-    if run_i8 or run_func or run_math_flag or run_reg or run_opt:
-        base_esp = vpc.prepare_base_esp()
-    if run_i8:
-        results["posix-2024-issue8"] = run_issue8(base_esp, clang_res)
-    if run_func or run_math_flag or run_reg:
-        libtest = build_libtest(clang_res, gen_dir)
-        if run_func:
-            results["libc-test-functional"] = run_functional(base_esp, clang_res, gen_dir, libtest)
-        if run_math_flag:
-            results["libc-test-math"] = run_math(base_esp, clang_res, gen_dir, libtest)
-        if run_reg:
-            results["libc-test-regression"] = run_regression(base_esp, clang_res, gen_dir, libtest)
-    if run_opt:
-        results["open-posix"] = run_open_posix(base_esp, clang_res, args.ifaces, args.include_skipped, args.tests)
-
+    results = _execute_selected_suites(flags, args, clang_res, gen_dir)
     res_path = OUT_DIR / "results.json"
     res_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print("\n=== External POSIX.1-2024 Conformance Summary ===")

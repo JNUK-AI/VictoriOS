@@ -24,10 +24,10 @@ TEST(CapabilityTest, EnforcesRightsAttenuationAndImmutableBadgeOnMint)
     EXPECT_FALSE(rw.contains(kRightAll));
 
     const Capability unbadged {
-        .kind = CapabilityKind::Endpoint,
-        .rights = rw,
+        .kind     = CapabilityKind::Endpoint,
+        .rights   = rw,
         .objectId = 42ULL,
-        .badge = 0ULL,
+        .badge    = 0ULL,
     };
     EXPECT_TRUE(unbadged.isValid());
     EXPECT_TRUE(unbadged.hasRights(kRightRead | kRightWrite));
@@ -60,10 +60,10 @@ TEST(CapabilityTest, ManagesCNodeInsertLookupMintCopyAndRevoke)
     CNode clientNode;
 
     const Capability rootEndpoint {
-        .kind = CapabilityKind::Endpoint,
-        .rights = CapabilityRights { kRightAll },
+        .kind     = CapabilityKind::Endpoint,
+        .rights   = CapabilityRights { kRightAll },
         .objectId = 1ULL,
-        .badge = 0ULL,
+        .badge    = 0ULL,
     };
 
     EXPECT_TRUE(serverNode.insert(1U, rootEndpoint));
@@ -105,10 +105,10 @@ TEST(CapabilityTest, ManagesCNodeInsertLookupMintCopyAndRevoke)
     EXPECT_FALSE(victorios::ipc::ioPortRangeContains(rtcRange, 0x72U));
     EXPECT_FALSE(victorios::ipc::ioPortRangeContains(victorios::ipc::encodeIoPortRange(0x70U, 0U), 0x70U));
     const Capability ioCap {
-        .kind = CapabilityKind::IoPort,
-        .rights = CapabilityRights { kRightRead },
+        .kind     = CapabilityKind::IoPort,
+        .rights   = CapabilityRights { kRightRead },
         .objectId = rtcRange,
-        .badge = 0ULL,
+        .badge    = 0ULL,
     };
     EXPECT_TRUE(ioCap.isValid());
     EXPECT_TRUE(ioCap.hasRights(kRightRead));
@@ -118,10 +118,10 @@ TEST(CapabilityTest, ManagesCNodeInsertLookupMintCopyAndRevoke)
     EXPECT_EQ(victorios::ipc::decodeIrqGsi(irqObj), 11U);
     EXPECT_EQ(victorios::ipc::decodeIrqGsi(0ULL), 0xFFFFFFFFU);
     const Capability irqCap {
-        .kind = CapabilityKind::Irq,
-        .rights = CapabilityRights { kRightRead | kRightWrite },
+        .kind     = CapabilityKind::Irq,
+        .rights   = CapabilityRights { kRightRead | kRightWrite },
         .objectId = irqObj,
-        .badge = 0ULL,
+        .badge    = 0ULL,
     };
     EXPECT_TRUE(irqCap.isValid());
     EXPECT_TRUE(irqCap.hasRights(kRightRead | kRightWrite));

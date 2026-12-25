@@ -10,12 +10,12 @@ using victorios::types::StringView;
 TEST(UserStackTest, BuildsAlignedSystemVStackWithArgsEnvAndAuxv)
 {
     std::array<uint8_t, 4096U> stack { };
-    const uint64_t stackTop = victorios::mm::kUserStackTop;
+    const uint64_t stackTop  = victorios::mm::kUserStackTop;
     const uint64_t stackBase = stackTop - stack.size();
 
     const StringView argv[] = { "/bin/xcu", "sh", "/etc/init.sh" };
     const StringView envp[] = { "PATH=/bin", "HOME=/" };
-    const AuxEntry auxv[] = {
+    const AuxEntry auxv[]   = {
         { kAtPagesz, 4096ULL },
         { kAtEntry, 0x401000ULL },
         { kAtPhdr, 0x400040ULL },
@@ -24,14 +24,22 @@ TEST(UserStackTest, BuildsAlignedSystemVStackWithArgsEnvAndAuxv)
     };
 
     uint64_t initialRsp = 0ULL;
-    ASSERT_TRUE(UserStackBuilder::build(stack, stackTop, argv, envp, auxv, initialRsp));
+    ASSERT_TRUE(UserStackBuilder::build(
+        UserStackRequest {
+            .stackBuf     = stack,
+            .stackTopVirt = stackTop,
+            .argv         = argv,
+            .envp         = envp,
+            .auxv         = auxv,
+        },
+        initialRsp));
     EXPECT_EQ(initialRsp % 16ULL, 0ULL);
     ASSERT_GE(initialRsp, stackBase);
     ASSERT_LT(initialRsp, stackTop);
 
     auto readQword = [&](size_t index) -> uint64_t {
         const size_t offset = static_cast<size_t>((initialRsp - stackBase) + index * 8ULL);
-        uint64_t val = 0ULL;
+        uint64_t val        = 0ULL;
         std::memcpy(&val, stack.data() + offset, sizeof(val));
         return val;
     };
@@ -63,25 +71,30 @@ TEST(UserStackTest, RejectsInvalidBuffersOverflowAndTooManyArguments)
 {
     std::array<uint8_t, 64U> tinyStack { };
     const StringView argv[] = { "a_very_long_argument_that_exceeds_64_bytes_easily_with_pointers" };
-    uint64_t rsp = 0ULL;
+    uint64_t rsp            = 0ULL;
 
-    EXPECT_FALSE(UserStackBuilder::build(tinyStack, victorios::mm::kUserStackTop, argv, { }, { }, rsp));
-    EXPECT_FALSE(UserStackBuilder::build({ }, victorios::mm::kUserStackTop, { }, { }, { }, rsp));
-    EXPECT_FALSE(UserStackBuilder::build(tinyStack, victorios::mm::kUserCanonicalLimit + 16ULL, { }, { }, { }, rsp));
-    EXPECT_FALSE(UserStackBuilder::build(tinyStack, victorios::mm::kUserStackTop + 8ULL, { }, { }, { }, rsp));
-    EXPECT_FALSE(UserStackBuilder::build(tinyStack, 32ULL, { }, { }, { }, rsp));
+    EXPECT_FALSE(UserStackBuilder::build(
+        UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = victorios::mm::kUserStackTop, .argv = argv }, rsp));
+    EXPECT_FALSE(UserStackBuilder::build(
+        UserStackRequest { .stackBuf = { }, .stackTopVirt = victorios::mm::kUserStackTop }, rsp));
+    EXPECT_FALSE(UserStackBuilder::build(
+        UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = victorios::mm::kUserCanonicalLimit + 16ULL }, rsp));
+    EXPECT_FALSE(UserStackBuilder::build(
+        UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = victorios::mm::kUserStackTop + 8ULL }, rsp));
+    EXPECT_FALSE(UserStackBuilder::build(UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = 32ULL }, rsp));
 
     std::array<StringView, 65U> manyArgs { };
     for (auto& a : manyArgs)
         a = "x";
     std::array<uint8_t, 4096U> okStack { };
-    EXPECT_FALSE(UserStackBuilder::build(okStack, victorios::mm::kUserStackTop, manyArgs, { }, { }, rsp));
+    EXPECT_FALSE(UserStackBuilder::build(
+        UserStackRequest { .stackBuf = okStack, .stackTopVirt = victorios::mm::kUserStackTop, .argv = manyArgs }, rsp));
 }
 
 TEST(UserStackTest, CopiesCallerRandomBytesIntoAtRandom)
 {
     std::array<uint8_t, 4096U> stack { };
-    const uint64_t stackTop = victorios::mm::kUserStackTop;
+    const uint64_t stackTop  = victorios::mm::kUserStackTop;
     const uint64_t stackBase = stackTop - stack.size();
     const std::array<uint8_t, 16U> entropy {
         0xDEU,
@@ -102,11 +115,12 @@ TEST(UserStackTest, CopiesCallerRandomBytesIntoAtRandom)
         0xCCU,
     };
     uint64_t initialRsp = 0ULL;
-    ASSERT_TRUE(UserStackBuilder::build(stack, stackTop, { }, { }, { }, initialRsp, entropy));
+    ASSERT_TRUE(UserStackBuilder::build(
+        UserStackRequest { .stackBuf = stack, .stackTopVirt = stackTop, .randomBytes = entropy }, initialRsp));
 
     const size_t auxOff = static_cast<size_t>((initialRsp - stackBase) + 3ULL * 8ULL);
-    uint64_t tag = 0ULL;
-    uint64_t addr = 0ULL;
+    uint64_t tag        = 0ULL;
+    uint64_t addr       = 0ULL;
     std::memcpy(&tag, stack.data() + auxOff, sizeof(tag));
     std::memcpy(&addr, stack.data() + auxOff + 8ULL, sizeof(addr));
     ASSERT_EQ(tag, kAtRandom);

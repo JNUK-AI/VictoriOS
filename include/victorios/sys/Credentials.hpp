@@ -26,13 +26,13 @@ inline constexpr uint32_t kAccessWrite = 2U;
 inline constexpr uint32_t kAccessExec = 1U;
 
 /// @brief Set-user-ID mode bit (`S_ISUID`).
-inline constexpr uint32_t kModeSetUid = 04000U;
+inline constexpr uint32_t kModeSetUid = 0x800U;
 
 /// @brief Set-group-ID mode bit (`S_ISGID`).
-inline constexpr uint32_t kModeSetGid = 02000U;
+inline constexpr uint32_t kModeSetGid = 0x400U;
 
 /// @brief Sticky bit mode bit (`S_ISVTX`) restricting directory removal.
-inline constexpr uint32_t kModeSticky = 01000U;
+inline constexpr uint32_t kModeSticky = 0x200U;
 
 /// @brief Per-process POSIX credentials: real, effective, and saved user and group identifiers.
 struct ProcessCredentials {
@@ -55,16 +55,19 @@ struct ProcessCredentials {
 
     /// @brief Check whether the effective user identifier is root.
     /// @return True when `euid == 0`.
-    constexpr bool isRoot() const noexcept { return euid == kRootUid; }
+    constexpr bool isRoot() const noexcept
+    {
+        return euid == kRootUid;
+    }
 
     /// @brief Check whether `gid` appears in the supplementary group list or matches `egid`.
     /// @param gid Group identifier to test.
     /// @return True when the process belongs to `gid`.
     constexpr bool inGroup(uint32_t gid) const noexcept
     {
-        if (gid == egid || gid == this->gid)
+        if ((gid == egid) || (gid == this->gid))
             return true;
-        for (uint32_t i = 0U; i < ngroups && i < kMaxGroups; ++i) {
+        for (uint32_t i = 0U; (i < ngroups) && (i < kMaxGroups); ++i) {
             if (groups[i] == gid)
                 return true;
         }
@@ -76,12 +79,12 @@ struct ProcessCredentials {
     static constexpr ProcessCredentials root() noexcept
     {
         ProcessCredentials creds { };
-        creds.uid = kRootUid;
-        creds.euid = kRootUid;
-        creds.suid = kRootUid;
-        creds.gid = kRootUid;
-        creds.egid = kRootUid;
-        creds.sgid = kRootUid;
+        creds.uid     = kRootUid;
+        creds.euid    = kRootUid;
+        creds.suid    = kRootUid;
+        creds.gid     = kRootUid;
+        creds.egid    = kRootUid;
+        creds.sgid    = kRootUid;
         creds.ngroups = 0U;
         return creds;
     }
@@ -97,13 +100,13 @@ inline constexpr ProcessCredentials kRootCreds = ProcessCredentials::root();
 /// @param fileGid Owner group identifier of the target file.
 /// @param accessMask Bitmask of `kAccessRead`, `kAccessWrite`, and `kAccessExec`.
 /// @return True when every requested access bit is granted.
-constexpr bool checkFileAccess(const ProcessCredentials& creds, uint32_t mode, uint32_t fileUid,
-    uint32_t fileGid, uint32_t accessMask) noexcept
+constexpr bool checkFileAccess(
+    const ProcessCredentials& creds, uint32_t mode, uint32_t fileUid, uint32_t fileGid, uint32_t accessMask) noexcept
 {
     if (accessMask == 0U)
         return true;
     if (creds.euid == kRootUid) {
-        if ((accessMask & kAccessExec) != 0U && (mode & 0111U) == 0U)
+        if (((accessMask & kAccessExec) != 0U) && ((mode & 0x49U) == 0U))
             return false;
         return true;
     }
@@ -113,6 +116,7 @@ constexpr bool checkFileAccess(const ProcessCredentials& creds, uint32_t mode, u
     } else if (creds.inGroup(fileGid)) {
         shift = 3U;
     }
+    // else: intentionally unhandled
     const uint32_t bits = (mode >> shift) & 7U;
     return (accessMask & ~bits) == 0U;
 }
@@ -123,14 +127,14 @@ constexpr bool checkFileAccess(const ProcessCredentials& creds, uint32_t mode, u
 /// @param dirUid Owner user identifier of the parent directory.
 /// @param fileUid Owner user identifier of the entry being removed.
 /// @return True when the caller can unlink or remove the entry.
-constexpr bool canRemoveInDir(const ProcessCredentials& creds, uint32_t dirMode, uint32_t dirUid,
-    uint32_t fileUid) noexcept
+constexpr bool canRemoveInDir(
+    const ProcessCredentials& creds, uint32_t dirMode, uint32_t dirUid, uint32_t fileUid) noexcept
 {
     if (creds.isRoot())
         return true;
     if ((dirMode & kModeSticky) == 0U)
         return true;
-    return creds.euid == fileUid || creds.euid == dirUid;
+    return (creds.euid == fileUid) || (creds.euid == dirUid);
 }
 
 /// @brief Kind of identifier transition requested through `PosixOp::SetCreds`.
@@ -149,86 +153,138 @@ enum class CredChange : uint64_t {
     SetRegid = 5ULL
 };
 
+/// @brief Check whether `id` matches any stored user identifier or caller holds privilege.
+/// @param creds Credential set to inspect.
+/// @param id Candidate user identifier.
+/// @param privileged True when the caller holds root privilege.
+/// @return True when the transition to `id` is permitted.
+constexpr bool isUidTransitionAllowed(const ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
+{
+    return privileged || (id == creds.uid) || (id == creds.euid) || (id == creds.suid);
+}
+
+/// @brief Check whether `id` matches any stored group identifier or caller holds privilege.
+/// @param creds Credential set to inspect.
+/// @param id Candidate group identifier.
+/// @param privileged True when the caller holds root privilege.
+/// @return True when the transition to `id` is permitted.
+constexpr bool isGidTransitionAllowed(const ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
+{
+    return privileged || (id == creds.gid) || (id == creds.egid) || (id == creds.sgid);
+}
+
+/// @brief Apply `setuid()` privilege rules to `creds`.
+/// @param creds Mutable credential set.
+/// @param id New user identifier.
+/// @param privileged True when the caller holds root privilege.
+/// @return Zero on success, or `kErrPerm`.
+constexpr int64_t applySetUid(ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
+{
+    if (privileged) {
+        creds.uid  = id;
+        creds.euid = id;
+        creds.suid = id;
+        return 0LL;
+    }
+    if ((id == creds.uid) || (id == creds.suid)) {
+        creds.euid = id;
+        return 0LL;
+    }
+    return victorios::abi::kErrPerm;
+}
+
+/// @brief Apply `setgid()` privilege rules to `creds`.
+/// @param creds Mutable credential set.
+/// @param id New group identifier.
+/// @param privileged True when the caller holds root privilege.
+/// @return Zero on success, or `kErrPerm`.
+constexpr int64_t applySetGid(ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
+{
+    if (privileged) {
+        creds.gid  = id;
+        creds.egid = id;
+        creds.sgid = id;
+        return 0LL;
+    }
+    if ((id == creds.gid) || (id == creds.sgid)) {
+        creds.egid = id;
+        return 0LL;
+    }
+    return victorios::abi::kErrPerm;
+}
+
+/// @brief Apply `setreuid()` privilege rules to `creds`.
+/// @param creds Mutable credential set.
+/// @param realId New real user identifier, or `kNoId`.
+/// @param effId New effective user identifier, or `kNoId`.
+/// @param privileged True when the caller holds root privilege.
+/// @return Zero on success, or `kErrPerm`.
+constexpr int64_t applySetReuid(ProcessCredentials& creds, uint32_t realId, uint32_t effId, bool privileged) noexcept
+{
+    const bool realOk = (realId == kNoId) || isUidTransitionAllowed(creds, realId, privileged);
+    const bool effOk  = (effId == kNoId) || isUidTransitionAllowed(creds, effId, privileged);
+    if (!realOk || !effOk)
+        return victorios::abi::kErrPerm;
+    const uint32_t oldUid = creds.uid;
+    if (realId != kNoId)
+        creds.uid = realId;
+    if (effId != kNoId)
+        creds.euid = effId;
+    if ((realId != kNoId) || ((effId != kNoId) && (effId != oldUid)))
+        creds.suid = creds.euid;
+    return 0LL;
+}
+
+/// @brief Apply `setregid()` privilege rules to `creds`.
+/// @param creds Mutable credential set.
+/// @param realId New real group identifier, or `kNoId`.
+/// @param effId New effective group identifier, or `kNoId`.
+/// @param privileged True when the caller holds root privilege.
+/// @return Zero on success, or `kErrPerm`.
+constexpr int64_t applySetRegid(ProcessCredentials& creds, uint32_t realId, uint32_t effId, bool privileged) noexcept
+{
+    const bool realOk = (realId == kNoId) || isGidTransitionAllowed(creds, realId, privileged);
+    const bool effOk  = (effId == kNoId) || isGidTransitionAllowed(creds, effId, privileged);
+    if (!realOk || !effOk)
+        return victorios::abi::kErrPerm;
+    const uint32_t oldGid = creds.gid;
+    if (realId != kNoId)
+        creds.gid = realId;
+    if (effId != kNoId)
+        creds.egid = effId;
+    if ((realId != kNoId) || ((effId != kNoId) && (effId != oldGid)))
+        creds.sgid = creds.egid;
+    return 0LL;
+}
+
 /// @brief Apply a POSIX identifier transition to `creds` following privilege rules.
 /// @param creds Mutable credential set receiving the transition.
 /// @param change Requested transition kind.
 /// @param a First argument (new real or effective identifier, or `kNoId`).
 /// @param b Second argument (new effective identifier for `setreuid`/`setregid`).
 /// @return Zero on success, or `kErrPerm` when the unprivileged caller lacks rights.
-constexpr int64_t applyCredChange(ProcessCredentials& creds, CredChange change, uint32_t a,
-    uint32_t b) noexcept
+constexpr int64_t applyCredChange(ProcessCredentials& creds, CredChange change, uint32_t a, uint32_t b) noexcept
 {
-    const bool privUid = creds.euid == kRootUid;
-    const bool privGid = privUid;
+    const bool priv = creds.euid == kRootUid;
     switch (change) {
     case CredChange::SetUid:
-        if (privUid) {
-            creds.uid = a;
-            creds.euid = a;
-            creds.suid = a;
-            return 0LL;
-        }
-        if (a == creds.uid || a == creds.suid) {
-            creds.euid = a;
-            return 0LL;
-        }
-        return victorios::abi::kErrPerm;
+        return applySetUid(creds, a, priv);
     case CredChange::SetEuid:
-        if (privUid || a == creds.uid || a == creds.euid || a == creds.suid) {
-            creds.euid = a;
-            return 0LL;
-        }
-        return victorios::abi::kErrPerm;
+        if (!isUidTransitionAllowed(creds, a, priv))
+            return victorios::abi::kErrPerm;
+        creds.euid = a;
+        return 0LL;
     case CredChange::SetGid:
-        if (privGid) {
-            creds.gid = a;
-            creds.egid = a;
-            creds.sgid = a;
-            return 0LL;
-        }
-        if (a == creds.gid || a == creds.sgid) {
-            creds.egid = a;
-            return 0LL;
-        }
-        return victorios::abi::kErrPerm;
+        return applySetGid(creds, a, priv);
     case CredChange::SetEgid:
-        if (privGid || a == creds.gid || a == creds.egid || a == creds.sgid) {
-            creds.egid = a;
-            return 0LL;
-        }
-        return victorios::abi::kErrPerm;
-    case CredChange::SetReuid: {
-        const bool realOk = a == kNoId || privUid || a == creds.uid || a == creds.euid
-            || a == creds.suid;
-        const bool effOk = b == kNoId || privUid || b == creds.uid || b == creds.euid
-            || b == creds.suid;
-        if (!realOk || !effOk)
+        if (!isGidTransitionAllowed(creds, a, priv))
             return victorios::abi::kErrPerm;
-        const uint32_t oldUid = creds.uid;
-        if (a != kNoId)
-            creds.uid = a;
-        if (b != kNoId)
-            creds.euid = b;
-        if (a != kNoId || (b != kNoId && b != oldUid))
-            creds.suid = creds.euid;
+        creds.egid = a;
         return 0LL;
-    }
-    case CredChange::SetRegid: {
-        const bool realOk = a == kNoId || privGid || a == creds.gid || a == creds.egid
-            || a == creds.sgid;
-        const bool effOk = b == kNoId || privGid || b == creds.gid || b == creds.egid
-            || b == creds.sgid;
-        if (!realOk || !effOk)
-            return victorios::abi::kErrPerm;
-        const uint32_t oldGid = creds.gid;
-        if (a != kNoId)
-            creds.gid = a;
-        if (b != kNoId)
-            creds.egid = b;
-        if (a != kNoId || (b != kNoId && b != oldGid))
-            creds.sgid = creds.egid;
-        return 0LL;
-    }
+    case CredChange::SetReuid:
+        return applySetReuid(creds, a, b, priv);
+    case CredChange::SetRegid:
+        return applySetRegid(creds, a, b, priv);
     default:
         return victorios::abi::kErrInvalidArg;
     }
@@ -249,7 +305,8 @@ struct Sha256Digest {
     {
         uint8_t diff = 0U;
         for (size_t i = 0U; i < kSha256DigestBytes; ++i)
-            diff |= static_cast<uint8_t>(bytes[i] ^ other.bytes[i]);
+            diff = static_cast<uint8_t>(static_cast<unsigned int>(diff)
+                | (static_cast<unsigned int>(bytes[i]) ^ static_cast<unsigned int>(other.bytes[i])));
         return diff == 0U;
     }
 };
@@ -258,7 +315,10 @@ struct Sha256Digest {
 class Sha256 {
 public:
     /// @brief Construct an initialised `SHA-256` state.
-    constexpr Sha256() noexcept { init(); }
+    constexpr Sha256() noexcept
+    {
+        init();
+    }
 
     /// @brief Reset the hash state to standard initial vectors.
     constexpr void init() noexcept
@@ -272,7 +332,7 @@ public:
         m_state[6] = 0x1F83D9ABU;
         m_state[7] = 0x5BE0CD19U;
         m_bitCount = 0ULL;
-        m_bufLen = 0U;
+        m_bufLen   = 0U;
     }
 
     /// @brief Feed message bytes into the running hash state.
@@ -280,13 +340,13 @@ public:
     /// @param len Number of input bytes to absorb.
     void update(const uint8_t* data, size_t len) noexcept
     {
-        if (data == nullptr || len == 0U)
+        if ((data == nullptr) || (len == 0U))
             return;
         m_bitCount += static_cast<uint64_t>(len) * 8ULL;
         size_t pos = 0U;
         if (m_bufLen > 0U) {
             const size_t space = 64U - m_bufLen;
-            const size_t take = len < space ? len : space;
+            const size_t take  = len < space ? len : space;
             for (size_t i = 0U; i < take; ++i)
                 m_buf[m_bufLen + i] = data[i];
             m_bufLen += take;
@@ -321,7 +381,7 @@ public:
             m_buf[56U + i] = static_cast<uint8_t>((m_bitCount >> (56U - i * 8U)) & 0xFFULL);
         compress(m_buf);
         for (size_t i = 0U; i < 8U; ++i) {
-            out.bytes[i * 4U] = static_cast<uint8_t>((m_state[i] >> 24U) & 0xFFU);
+            out.bytes[i * 4U]      = static_cast<uint8_t>((m_state[i] >> 24U) & 0xFFU);
             out.bytes[i * 4U + 1U] = static_cast<uint8_t>((m_state[i] >> 16U) & 0xFFU);
             out.bytes[i * 4U + 2U] = static_cast<uint8_t>((m_state[i] >> 8U) & 0xFFU);
             out.bytes[i * 4U + 3U] = static_cast<uint8_t>(m_state[i] & 0xFFU);
@@ -350,40 +410,38 @@ private:
         return (x >> bits) | (x << (32U - bits));
     }
 
-    /// @brief Execute one 64-round `SHA-256` block compression.
+    /// @brief Expand a 64-byte input block into 64 `SHA-256` message schedule words.
     /// @param block Pointer to 64 input bytes.
-    void compress(const uint8_t* block) noexcept
+    /// @param w Output array of 64 schedule words.
+    static void prepareSchedule(const uint8_t* block, uint32_t (&w)[64]) noexcept
     {
-        static constexpr uint32_t kRound[64] {
-            0x428A2F98U, 0x71374491U, 0xB5C0FBCFU, 0xE9B5DBA5U,
-            0x3956C25BU, 0x59F111F1U, 0x923F82A4U, 0xAB1C5ED5U,
-            0xD807AA98U, 0x12835B01U, 0x243185BEU, 0x550C7DC3U,
-            0x72BE5D74U, 0x80DEB1FEU, 0x9BDC06A7U, 0xC19BF174U,
-            0xE49B69C1U, 0xEFBE4786U, 0x0FC19DC6U, 0x240CA1CCU,
-            0x2DE92C6FU, 0x4A7484AAU, 0x5CB0A9DCU, 0x76F988DAU,
-            0x983E5152U, 0xA831C66DU, 0xB00327C8U, 0xBF597FC7U,
-            0xC6E00BF3U, 0xD5A79147U, 0x06CA6351U, 0x14292967U,
-            0x27B70A85U, 0x2E1B2138U, 0x4D2C6DFCU, 0x53380D13U,
-            0x650A7354U, 0x766A0ABBU, 0x81C2C92EU, 0x92722C85U,
-            0xA2BFE8A1U, 0xA81A664BU, 0xC24B8B70U, 0xC76C51A3U,
-            0xD192E819U, 0xD6990624U, 0xF40E3585U, 0x106AA070U,
-            0x19A4C116U, 0x1E376C08U, 0x2748774CU, 0x34B0BCB5U,
-            0x391C0CB3U, 0x4ED8AA4AU, 0x5B9CCA4FU, 0x682E6FF3U,
-            0x748F82EEU, 0x78A5636FU, 0x84C87814U, 0x8CC70208U,
-            0x90BEFFFAU, 0xA4506CEBU, 0xBEF9A3F7U, 0xC67178F2U
-        };
-        uint32_t w[64] { };
         for (size_t i = 0U; i < 16U; ++i) {
-            w[i] = (static_cast<uint32_t>(block[i * 4U]) << 24U)
-                | (static_cast<uint32_t>(block[i * 4U + 1U]) << 16U)
-                | (static_cast<uint32_t>(block[i * 4U + 2U]) << 8U)
-                | static_cast<uint32_t>(block[i * 4U + 3U]);
+            w[i] = (static_cast<uint32_t>(block[i * 4U]) << 24U) | (static_cast<uint32_t>(block[i * 4U + 1U]) << 16U)
+                | (static_cast<uint32_t>(block[i * 4U + 2U]) << 8U) | static_cast<uint32_t>(block[i * 4U + 3U]);
         }
         for (size_t i = 16U; i < 64U; ++i) {
             const uint32_t s0 = rotr(w[i - 15U], 7U) ^ rotr(w[i - 15U], 18U) ^ (w[i - 15U] >> 3U);
             const uint32_t s1 = rotr(w[i - 2U], 17U) ^ rotr(w[i - 2U], 19U) ^ (w[i - 2U] >> 10U);
-            w[i] = w[i - 16U] + s0 + w[i - 7U] + s1;
+            w[i]              = w[i - 16U] + s0 + w[i - 7U] + s1;
         }
+    }
+
+    /// @brief Execute one 64-round `SHA-256` block compression.
+    /// @param block Pointer to 64 input bytes.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    void compress(const uint8_t* block) noexcept
+    {
+        static constexpr uint32_t kRound[64] { 0x428A2F98U, 0x71374491U, 0xB5C0FBCFU, 0xE9B5DBA5U, 0x3956C25BU,
+            0x59F111F1U, 0x923F82A4U, 0xAB1C5ED5U, 0xD807AA98U, 0x12835B01U, 0x243185BEU, 0x550C7DC3U, 0x72BE5D74U,
+            0x80DEB1FEU, 0x9BDC06A7U, 0xC19BF174U, 0xE49B69C1U, 0xEFBE4786U, 0x0FC19DC6U, 0x240CA1CCU, 0x2DE92C6FU,
+            0x4A7484AAU, 0x5CB0A9DCU, 0x76F988DAU, 0x983E5152U, 0xA831C66DU, 0xB00327C8U, 0xBF597FC7U, 0xC6E00BF3U,
+            0xD5A79147U, 0x06CA6351U, 0x14292967U, 0x27B70A85U, 0x2E1B2138U, 0x4D2C6DFCU, 0x53380D13U, 0x650A7354U,
+            0x766A0ABBU, 0x81C2C92EU, 0x92722C85U, 0xA2BFE8A1U, 0xA81A664BU, 0xC24B8B70U, 0xC76C51A3U, 0xD192E819U,
+            0xD6990624U, 0xF40E3585U, 0x106AA070U, 0x19A4C116U, 0x1E376C08U, 0x2748774CU, 0x34B0BCB5U, 0x391C0CB3U,
+            0x4ED8AA4AU, 0x5B9CCA4FU, 0x682E6FF3U, 0x748F82EEU, 0x78A5636FU, 0x84C87814U, 0x8CC70208U, 0x90BEFFFAU,
+            0xA4506CEBU, 0xBEF9A3F7U, 0xC67178F2U };
+        uint32_t w[64] { };
+        prepareSchedule(block, w);
         uint32_t a = m_state[0];
         uint32_t b = m_state[1];
         uint32_t c = m_state[2];
@@ -393,20 +451,20 @@ private:
         uint32_t g = m_state[6];
         uint32_t h = m_state[7];
         for (size_t i = 0U; i < 64U; ++i) {
-            const uint32_t s1 = rotr(e, 6U) ^ rotr(e, 11U) ^ rotr(e, 25U);
-            const uint32_t ch = (e & f) ^ ((~e) & g);
-            const uint32_t t1 = h + s1 + ch + kRound[i] + w[i];
-            const uint32_t s0 = rotr(a, 2U) ^ rotr(a, 13U) ^ rotr(a, 22U);
+            const uint32_t s1  = rotr(e, 6U) ^ rotr(e, 11U) ^ rotr(e, 25U);
+            const uint32_t ch  = (e & f) ^ ((~e) & g);
+            const uint32_t t1  = h + s1 + ch + kRound[i] + w[i];
+            const uint32_t s0  = rotr(a, 2U) ^ rotr(a, 13U) ^ rotr(a, 22U);
             const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-            const uint32_t t2 = s0 + maj;
-            h = g;
-            g = f;
-            f = e;
-            e = d + t1;
-            d = c;
-            c = b;
-            b = a;
-            a = t1 + t2;
+            const uint32_t t2  = s0 + maj;
+            h                  = g;
+            g                  = f;
+            f                  = e;
+            e                  = d + t1;
+            d                  = c;
+            c                  = b;
+            b                  = a;
+            a                  = t1 + t2;
         }
         m_state[0] += a;
         m_state[1] += b;

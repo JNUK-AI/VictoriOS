@@ -174,13 +174,13 @@ struct AhciCmdTable {
 
 static_assert(sizeof(AhciCmdTable) == 144U, "AhciCmdTable must be 144 bytes");
 
-/// @brief Maximum `AHCI` port index addressable within the single mapped `4 kB` `BAR5` page (`0x100 + 30 * 0x80 = 0x1000`).
+/// @brief Maximum `AHCI` port index addressable within the single mapped `4 kB` `BAR5` page (`0x100 + 30 * 0x80 =
+/// 0x1000`).
 inline constexpr uint8_t kAhciMaxMappedPorts = 30U;
 
 /// @brief Concept-parameterized `AHCI` `SATA` block driver.
 /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
-template <MmioDevice Mmio>
-class AhciBlock {
+template <MmioDevice Mmio> class AhciBlock {
 public:
     /// @brief Construct an uninitialized `AhciBlock` driver instance.
     constexpr AhciBlock() noexcept = default;
@@ -191,70 +191,29 @@ public:
     /// @param dmaPhys Physical base address of `dmaVirt`.
     /// @param portIndex Target `AHCI` port index (`0..29`, default `1`).
     /// @return True when an active `SATA` drive initialised cleanly.
-    bool initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys,
-        uint8_t portIndex = 1U) noexcept
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores or mutates non-const dmaVirt handle
+    bool initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys, uint8_t portIndex = 1U) noexcept
     {
-        if (mmioBase == 0U || dmaVirt == nullptr || dmaPhys == 0ULL
-            || portIndex >= kAhciMaxMappedPorts)
+        if ((mmioBase == 0U) || (dmaVirt == nullptr) || (dmaPhys == 0ULL) || (portIndex >= kAhciMaxMappedPorts))
             return false;
 
-        m_mmioBase = mmioBase;
-        m_dmaVirt = dmaVirt;
-        m_dmaPhys = dmaPhys;
-        m_portIndex = portIndex;
+        m_mmioBase    = mmioBase;
+        m_dmaVirt     = dmaVirt;
+        m_dmaPhys     = dmaPhys;
+        m_portIndex   = portIndex;
         m_sectorCount = 0ULL;
         m_initialized = false;
 
-        const uint32_t ghc = readHba(kAhciRegGhc);
-        if ((ghc & kAhciGhcAe) == 0U)
-            writeHba(kAhciRegGhc, ghc | kAhciGhcAe);
-
-        const uint32_t portsImpl = readHba(kAhciRegPi);
-        if ((portsImpl & (1U << portIndex)) == 0U)
+        if (!isSataPortPresent(portIndex) || !stopPort())
             return false;
 
-        const uint32_t ssts = readPort(kAhciPortSsts);
-        const uint32_t det = ssts & 0x0FU;
-        const uint32_t ipm = (ssts >> 8U) & 0x0FU;
-        if (det != 3U || ipm != 1U)
-            return false;
-
-        if (readPort(kAhciPortSig) != kAhciSigSata)
-            return false;
-
-        if (!stopPort())
-            return false;
-
-        for (size_t i = 0U; i < kAhciDmaPages * 4096U; ++i)
-            m_dmaVirt[i] = 0U;
-
-        const uint64_t clbPhys = m_dmaPhys;
-        const uint64_t fbPhys = m_dmaPhys + kAhciDmaFisOffset;
-        writePort(kAhciPortClb, static_cast<uint32_t>(clbPhys & 0xFFFFFFFFULL));
-        writePort(kAhciPortClbu, static_cast<uint32_t>(clbPhys >> 32U));
-        writePort(kAhciPortFb, static_cast<uint32_t>(fbPhys & 0xFFFFFFFFULL));
-        writePort(kAhciPortFbu, static_cast<uint32_t>(fbPhys >> 32U));
-
-        writePort(kAhciPortIe, 0U);
-        writePort(kAhciPortIs, 0xFFFFFFFFU);
-        writePort(kAhciPortSerr, 0xFFFFFFFFU);
-        writeHba(kAhciRegIs, 1U << portIndex);
-
+        configurePortRegisters(portIndex);
         startPort();
 
         if (!issueAtaCommand(kAtaCmdIdentify, 0ULL, 0U, false, kAhciSectorSize))
             return false;
 
-        const uint8_t* id = m_dmaVirt + kAhciDmaDataOffset;
-        const uint64_t lba48Low = static_cast<uint64_t>(readLe16(id, 100U))
-            | (static_cast<uint64_t>(readLe16(id, 101U)) << 16U);
-        const uint64_t lba48High = static_cast<uint64_t>(readLe16(id, 102U))
-            | (static_cast<uint64_t>(readLe16(id, 103U)) << 16U);
-        uint64_t sectors = lba48Low | (lba48High << 32U);
-        if (sectors == 0ULL) {
-            sectors = static_cast<uint64_t>(readLe16(id, 60U))
-                | (static_cast<uint64_t>(readLe16(id, 61U)) << 16U);
-        }
+        const uint64_t sectors = parseIdentifySectorCount(m_dmaVirt + kAhciDmaDataOffset);
         if (sectors == 0ULL)
             return false;
 
@@ -268,28 +227,27 @@ public:
     /// @param count Number of 512-byte sectors to read.
     /// @param dst Destination span holding at least `count * 512` bytes.
     /// @return True when all sectors read without error.
-    bool readSectors(uint64_t lba, uint32_t count, victorios::types::Span<uint8_t> dst) noexcept
+    bool readSectors(uint64_t lba, uint32_t count, victorios::types::Span<uint8_t> dst) const noexcept
     {
         if (!m_initialized)
             return false;
         if (count == 0U)
             return true;
-        if (lba > m_sectorCount || static_cast<uint64_t>(count) > m_sectorCount - lba)
+        if ((lba > m_sectorCount) || (static_cast<uint64_t>(count) > m_sectorCount - lba))
             return false;
         const size_t needBytes = static_cast<size_t>(count) * kAhciSectorSize;
-        if (dst.data() == nullptr || dst.size() < needBytes)
+        if ((dst.data() == nullptr) || (dst.size() < needBytes))
             return false;
 
         uint32_t done = 0U;
         while (done < count) {
-            const uint32_t chunk = (count - done) < kAhciMaxSectorsPerTransfer
-                ? (count - done)
-                : kAhciMaxSectorsPerTransfer;
+            const uint32_t chunk
+                = (count - done) < kAhciMaxSectorsPerTransfer ? (count - done) : kAhciMaxSectorsPerTransfer;
             const uint32_t bytes = chunk * kAhciSectorSize;
             if (!issueAtaCommand(kAtaCmdReadDmaExt, lba + done, chunk, false, bytes))
                 return false;
             const uint8_t* dmaData = m_dmaVirt + kAhciDmaDataOffset;
-            const size_t dstOff = static_cast<size_t>(done) * kAhciSectorSize;
+            const size_t dstOff    = static_cast<size_t>(done) * kAhciSectorSize;
             for (size_t i = 0U; i < bytes; ++i)
                 dst[dstOff + i] = dmaData[i];
             done += chunk;
@@ -302,26 +260,25 @@ public:
     /// @param count Number of 512-byte sectors to write.
     /// @param src Source span providing at least `count * 512` bytes.
     /// @return True when all sectors wrote without error.
-    bool writeSectors(uint64_t lba, uint32_t count, victorios::types::Span<const uint8_t> src) noexcept
+    bool writeSectors(uint64_t lba, uint32_t count, victorios::types::Span<const uint8_t> src) const noexcept
     {
         if (!m_initialized)
             return false;
         if (count == 0U)
             return true;
-        if (lba > m_sectorCount || static_cast<uint64_t>(count) > m_sectorCount - lba)
+        if ((lba > m_sectorCount) || (static_cast<uint64_t>(count) > m_sectorCount - lba))
             return false;
         const size_t needBytes = static_cast<size_t>(count) * kAhciSectorSize;
-        if (src.data() == nullptr || src.size() < needBytes)
+        if ((src.data() == nullptr) || (src.size() < needBytes))
             return false;
 
         uint32_t done = 0U;
         while (done < count) {
-            const uint32_t chunk = (count - done) < kAhciMaxSectorsPerTransfer
-                ? (count - done)
-                : kAhciMaxSectorsPerTransfer;
+            const uint32_t chunk
+                = (count - done) < kAhciMaxSectorsPerTransfer ? (count - done) : kAhciMaxSectorsPerTransfer;
             const uint32_t bytes = chunk * kAhciSectorSize;
-            uint8_t* dmaData = m_dmaVirt + kAhciDmaDataOffset;
-            const size_t srcOff = static_cast<size_t>(done) * kAhciSectorSize;
+            uint8_t* dmaData     = m_dmaVirt + kAhciDmaDataOffset;
+            const size_t srcOff  = static_cast<size_t>(done) * kAhciSectorSize;
             for (size_t i = 0U; i < bytes; ++i)
                 dmaData[i] = src[srcOff + i];
             if (!issueAtaCommand(kAtaCmdWriteDmaExt, lba + done, chunk, true, bytes))
@@ -333,7 +290,7 @@ public:
 
     /// @brief Flush volatile write caches on the `SATA` drive (`FLUSH CACHE EXT`).
     /// @return True when the flush command completed cleanly.
-    bool flush() noexcept
+    bool flush() const noexcept
     {
         if (!m_initialized)
             return false;
@@ -342,15 +299,24 @@ public:
 
     /// @brief Return the total capacity of the initialised disk in 512-byte sectors.
     /// @return Sector count, or zero when uninitialized.
-    uint64_t sectorCount() const noexcept { return m_sectorCount; }
+    uint64_t sectorCount() const noexcept
+    {
+        return m_sectorCount;
+    }
 
     /// @brief Return the configured `AHCI` port index.
     /// @return Port index `[0..31]`.
-    uint8_t portIndex() const noexcept { return m_portIndex; }
+    uint8_t portIndex() const noexcept
+    {
+        return m_portIndex;
+    }
 
     /// @brief Return whether `AhciBlock` initialised a valid drive.
     /// @return True after successful `initialize()`.
-    bool isInitialized() const noexcept { return m_initialized; }
+    bool isInitialized() const noexcept
+    {
+        return m_initialized;
+    }
 
 private:
     /// @brief Maximum spin iterations polling `AHCI` controller status bits.
@@ -403,8 +369,8 @@ private:
     static uint16_t readLe16(const uint8_t* buf, size_t wordIndex) noexcept
     {
         const size_t byteOff = wordIndex * 2U;
-        return static_cast<uint16_t>(buf[byteOff])
-            | static_cast<uint16_t>(static_cast<uint16_t>(buf[byteOff + 1U]) << 8U);
+        return static_cast<unsigned short>(static_cast<unsigned int>(static_cast<uint16_t>(buf[byteOff]))
+            | static_cast<uint16_t>(static_cast<unsigned int>(static_cast<uint16_t>(buf[byteOff + 1U])) << 8U));
     }
 
     /// @brief Stop the port command list and `FIS` receive engines before reconfiguring.
@@ -436,55 +402,114 @@ private:
         writePort(kAhciPortCmd, withFre | kAhciPortCmdSt);
     }
 
-    /// @brief Submit one `H2D` command on slot `0` and poll until completion or error.
-    /// @param ataCommand `ATA` command opcode (`0xEC`, `0x25`, `0x35`, `0xEA`).
-    /// @param lba 48-bit starting sector number.
-    /// @param sectorCount 16-bit sector transfer count.
-    /// @param writeTransfer True for host-to-device writes, false for reads.
-    /// @param byteCount Payload size in bytes transferred via `PRDT`.
-    /// @return True when slot `0` finishes without task-file errors.
-    bool issueAtaCommand(uint8_t ataCommand, uint64_t lba, uint16_t sectorCount,
-        bool writeTransfer, uint32_t byteCount) const noexcept
+    /// @brief Enable AHCI mode and check whether the target port hosts an active SATA drive.
+    /// @param portIndex Target AHCI port index.
+    /// @return True when the port is implemented, linked, and reports a SATA signature.
+    bool isSataPortPresent(uint8_t portIndex) const noexcept
+    {
+        const uint32_t ghc = readHba(kAhciRegGhc);
+        if ((ghc & kAhciGhcAe) == 0U)
+            writeHba(kAhciRegGhc, ghc | kAhciGhcAe);
+
+        if ((readHba(kAhciRegPi) & (1U << static_cast<unsigned int>(portIndex))) == 0U)
+            return false;
+
+        const uint32_t ssts = readPort(kAhciPortSsts);
+        if (((ssts & 0x0FU) != 3U) || (((ssts >> 8U) & 0x0FU) != 1U))
+            return false;
+
+        return readPort(kAhciPortSig) == kAhciSigSata;
+    }
+
+    /// @brief Zero DMA buffers and program port command list and FIS base registers.
+    /// @param portIndex Target AHCI port index.
+    void configurePortRegisters(uint8_t portIndex) const noexcept
+    {
+        for (size_t i = 0U; i < kAhciDmaPages * 4096U; ++i)
+            m_dmaVirt[i] = 0U;
+
+        const uint64_t clbPhys = m_dmaPhys;
+        const uint64_t fbPhys  = m_dmaPhys + kAhciDmaFisOffset;
+        writePort(kAhciPortClb, static_cast<uint32_t>(clbPhys & 0xFFFFFFFFULL));
+        writePort(kAhciPortClbu, static_cast<uint32_t>(clbPhys >> 32U));
+        writePort(kAhciPortFb, static_cast<uint32_t>(fbPhys & 0xFFFFFFFFULL));
+        writePort(kAhciPortFbu, static_cast<uint32_t>(fbPhys >> 32U));
+
+        writePort(kAhciPortIe, 0U);
+        writePort(kAhciPortIs, 0xFFFFFFFFU);
+        writePort(kAhciPortSerr, 0xFFFFFFFFU);
+        writeHba(kAhciRegIs, 1U << static_cast<unsigned int>(portIndex));
+    }
+
+    /// @brief Parse the 48-bit or 28-bit sector count from an `IDENTIFY DEVICE` payload.
+    /// @param id Pointer to the 512-byte `IDENTIFY` response buffer.
+    /// @return Sector capacity, or zero when absent.
+    static uint64_t parseIdentifySectorCount(const uint8_t* id) noexcept
+    {
+        const uint64_t lba48Low
+            = static_cast<uint64_t>(readLe16(id, 100U)) | (static_cast<uint64_t>(readLe16(id, 101U)) << 16U);
+        const uint64_t lba48High
+            = static_cast<uint64_t>(readLe16(id, 102U)) | (static_cast<uint64_t>(readLe16(id, 103U)) << 16U);
+        const uint64_t lba48 = lba48Low | (lba48High << 32U);
+        if (lba48 != 0ULL)
+            return lba48;
+        return static_cast<uint64_t>(readLe16(id, 60U)) | (static_cast<uint64_t>(readLe16(id, 61U)) << 16U);
+    }
+
+    /// @brief Wait until the port clears BSY and DRQ in task file data.
+    /// @return True when the port is idle within kPollLimit reads.
+    bool waitPortIdle() const noexcept
     {
         for (uint32_t i = 0U; i < kPollLimit; ++i) {
-            const uint32_t tfd = readPort(kAhciPortTfd);
-            if ((tfd & (kAhciTfdBsy | kAhciTfdDrq)) == 0U)
-                break;
-            if (i + 1U == kPollLimit)
-                return false;
+            if ((readPort(kAhciPortTfd) & (kAhciTfdBsy | kAhciTfdDrq)) == 0U)
+                return true;
         }
+        return false;
+    }
 
-        writePort(kAhciPortIs, 0xFFFFFFFFU);
-
-        auto* cmdHdr = reinterpret_cast<volatile AhciCmdHeader*>(m_dmaVirt);
-        auto* cmdTable = reinterpret_cast<volatile AhciCmdTable*>(m_dmaVirt + kAhciDmaCmdTableOffset);
+    /// @brief Populate slot 0 command header and PRDT descriptor in DMA memory.
+    /// @param writeTransfer True for host-to-device writes, false for reads.
+    /// @param byteCount Payload size in bytes transferred via PRDT.
+    void prepareCommandSlot(bool writeTransfer, uint32_t byteCount) const noexcept
+    {
+        auto* cmdHdr     = static_cast<volatile AhciCmdHeader*>(static_cast<void*>(m_dmaVirt));
+        auto* tableBytes = static_cast<volatile uint8_t*>(static_cast<void*>(m_dmaVirt + kAhciDmaCmdTableOffset));
         for (size_t i = 0U; i < sizeof(AhciCmdTable); ++i)
-            reinterpret_cast<volatile uint8_t*>(cmdTable)[i] = 0U;
+            tableBytes[i] = 0U;
 
         const uint64_t tablePhys = m_dmaPhys + kAhciDmaCmdTableOffset;
-        const uint16_t prdtCount = byteCount > 0U ? 1U : 0U;
-        uint16_t flags = 5U; // Command FIS length: 5 dwords (20 bytes).
+        uint16_t flags           = 5U; // Command FIS length: 5 dwords (20 bytes).
         if (writeTransfer)
-            flags |= static_cast<uint16_t>(1U << 6U);
+            flags |= static_cast<unsigned int>(static_cast<uint16_t>(1U << 6U));
 
         cmdHdr->flags = flags;
-        cmdHdr->prdtl = prdtCount;
+        cmdHdr->prdtl = static_cast<unsigned short>(byteCount > 0U ? 1U : 0U);
         cmdHdr->prdbc = 0U;
-        cmdHdr->ctba = static_cast<uint32_t>(tablePhys & 0xFFFFFFFFULL);
+        cmdHdr->ctba  = static_cast<uint32_t>(tablePhys & 0xFFFFFFFFULL);
         cmdHdr->ctbau = static_cast<uint32_t>(tablePhys >> 32U);
         for (size_t i = 0U; i < 4U; ++i)
             cmdHdr->reserved[i] = 0U;
 
         if (byteCount > 0U) {
-            const uint64_t dataPhys = m_dmaPhys + kAhciDmaDataOffset;
-            cmdTable->prdt[0].dba = static_cast<uint32_t>(dataPhys & 0xFFFFFFFFULL);
-            cmdTable->prdt[0].dbau = static_cast<uint32_t>(dataPhys >> 32U);
+            auto* cmdTable
+                = static_cast<volatile AhciCmdTable*>(static_cast<void*>(m_dmaVirt + kAhciDmaCmdTableOffset));
+            const uint64_t dataPhys    = m_dmaPhys + kAhciDmaDataOffset;
+            cmdTable->prdt[0].dba      = static_cast<uint32_t>(dataPhys & 0xFFFFFFFFULL);
+            cmdTable->prdt[0].dbau     = static_cast<uint32_t>(dataPhys >> 32U);
             cmdTable->prdt[0].reserved = 0U;
-            cmdTable->prdt[0].dbc = byteCount - 1U;
+            cmdTable->prdt[0].dbc      = byteCount - 1U;
         }
+    }
 
+    /// @brief Write a 20-byte Register H2D FIS into command table slot 0.
+    /// @param ataCommand `ATA` command opcode.
+    /// @param lba 48-bit starting sector number.
+    /// @param sectorCount 16-bit sector transfer count.
+    void populateRegH2dFis(uint8_t ataCommand, uint64_t lba, uint16_t sectorCount) const noexcept
+    {
+        auto* cmdTable    = static_cast<volatile AhciCmdTable*>(static_cast<void*>(m_dmaVirt + kAhciDmaCmdTableOffset));
         cmdTable->cfis[0] = kAhciFisTypeRegH2D;
-        cmdTable->cfis[1] = 1U << 7U; // Command flag (`C = 1`).
+        cmdTable->cfis[1] = static_cast<unsigned char>(1U << 7U); // Command flag (`C = 1`).
         cmdTable->cfis[2] = ataCommand;
         cmdTable->cfis[3] = 0U;
         cmdTable->cfis[4] = static_cast<uint8_t>(lba & 0xFFULL);
@@ -496,22 +521,42 @@ private:
         cmdTable->cfis[10] = static_cast<uint8_t>((lba >> 40U) & 0xFFULL);
         cmdTable->cfis[11] = 0U;
         cmdTable->cfis[12] = static_cast<uint8_t>(sectorCount & 0xFFU);
-        cmdTable->cfis[13] = static_cast<uint8_t>((sectorCount >> 8U) & 0xFFU);
+        cmdTable->cfis[13] = static_cast<uint8_t>((static_cast<unsigned int>(sectorCount) >> 8U) & 0xFFU);
+    }
 
-        writePort(kAhciPortCi, 1U);
-
+    /// @brief Poll slot 0 completion and check task-file error status bits.
+    /// @return True when slot 0 completes without errors.
+    bool waitCommandComplete() const noexcept
+    {
         for (uint32_t i = 0U; i < kPollLimit; ++i) {
             if ((readPort(kAhciPortCi) & 1U) == 0U) {
-                const uint32_t is = readPort(kAhciPortIs);
+                const uint32_t is  = readPort(kAhciPortIs);
                 const uint32_t tfd = readPort(kAhciPortTfd);
-                if ((is & kAhciPortIsTfes) != 0U || (tfd & kAhciTfdErr) != 0U)
-                    return false;
-                return true;
+                return ((is & kAhciPortIsTfes) == 0U) && ((tfd & kAhciTfdErr) == 0U);
             }
             if ((readPort(kAhciPortIs) & kAhciPortIsTfes) != 0U)
                 return false;
         }
         return false;
+    }
+
+    /// @brief Submit one `H2D` command on slot `0` and poll until completion or error.
+    /// @param ataCommand `ATA` command opcode (`0xEC`, `0x25`, `0x35`, `0xEA`).
+    /// @param lba 48-bit starting sector number.
+    /// @param sectorCount 16-bit sector transfer count.
+    /// @param writeTransfer True for host-to-device writes, false for reads.
+    /// @param byteCount Payload size in bytes transferred via `PRDT`.
+    /// @return True when slot `0` finishes without task-file errors.
+    bool issueAtaCommand(
+        uint8_t ataCommand, uint64_t lba, uint16_t sectorCount, bool writeTransfer, uint32_t byteCount) const noexcept
+    {
+        if (!waitPortIdle())
+            return false;
+        writePort(kAhciPortIs, 0xFFFFFFFFU);
+        prepareCommandSlot(writeTransfer, byteCount);
+        populateRegH2dFis(ataCommand, lba, sectorCount);
+        writePort(kAhciPortCi, 1U);
+        return waitCommandComplete();
     }
 
     /// @brief Mapped `AHCI` controller `MMIO` base address.

@@ -6,7 +6,7 @@
 int main(void)
 {
     const char* p = "/tmp/p_utime.txt";
-    int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    int fd        = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
     CHECK(fd >= 0);
     struct timespec ts[2] = { { 1000, 0 }, { 2000, 0 } };
     CHECK(futimens(fd, ts) == 0);

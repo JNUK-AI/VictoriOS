@@ -136,7 +136,7 @@ struct ProcessEntry {
     /// @brief POSIX scheduler priority parameter.
     int32_t schedPriority { 0 };
     /// @brief File creation permission mask (`umask`).
-    uint32_t umask { 0022U };
+    uint32_t umask { 0x12U };
     /// @brief Soft resource limits indexed by `RLIMIT_*`.
     uint64_t rlimCur[kMaxRlimitSlots] { };
     /// @brief Hard resource limits indexed by `RLIMIT_*`.
@@ -200,44 +200,45 @@ public:
     int32_t createInitProcess() noexcept
     {
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
-            m_procs[i] = ProcessEntry { };
+            m_procs[i]        = ProcessEntry { };
             m_byClientSlot[i] = nullptr;
         }
 
-        m_procs[0].pid = 1;
-        m_procs[0].ppid = 0;
-        m_procs[0].state = ProcessState::Running;
+        m_procs[0].pid        = 1;
+        m_procs[0].ppid       = 0;
+        m_procs[0].state      = ProcessState::Running;
         m_procs[0].clientSlot = 0U;
-        m_byClientSlot[0] = &m_procs[0];
-        m_procs[0].umask = 0022U;
+        m_byClientSlot[0]     = &m_procs[0];
+        m_procs[0].umask      = 0x12U;
         m_procs[0].initDefaultLimits();
-        m_procs[0].cwd[0] = '/';
-        m_procs[0].cwd[1] = '\0';
-        m_procs[0].creds = ProcessCredentials::root();
+        m_procs[0].cwd[0]     = '/';
+        m_procs[0].cwd[1]     = '\0';
+        m_procs[0].creds      = ProcessCredentials::root();
         m_procs[0].rootDir[0] = '/';
         m_procs[0].rootDir[1] = '\0';
-        m_procs[0].pgid = 1;
-        m_procs[0].sid = 1;
-        m_procs[0].comm[0] = 'i';
-        m_procs[0].comm[1] = 'n';
-        m_procs[0].comm[2] = 'i';
-        m_procs[0].comm[3] = 't';
-        m_procs[0].comm[4] = '\0';
+        m_procs[0].pgid       = 1;
+        m_procs[0].sid        = 1;
+        m_procs[0].comm[0]    = 'i';
+        m_procs[0].comm[1]    = 'n';
+        m_procs[0].comm[2]    = 'i';
+        m_procs[0].comm[3]    = 't';
+        m_procs[0].comm[4]    = '\0';
         m_procs[0].fds.initializeStdio();
         m_nextPid = 2;
         return 1;
     }
 
-    /// @brief Find the active process entry associated with a badged Inter-Process Communication (`IPC`) slot in `O(1)`.
+    /// @brief Find the active process entry associated with a badged Inter-Process Communication (`IPC`) slot in
+    /// `O(1)`.
     /// @param slot Client communication pool slot index `[0..kMaxProcesses-1]`.
     /// @return Pointer to active Running ProcessEntry, or nullptr when unbound.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     ProcessEntry* findByClientSlot(uint32_t slot) noexcept
     {
         if (slot >= kMaxProcesses)
             return nullptr;
         ProcessEntry* entry = m_byClientSlot[slot];
-        if (entry != nullptr && entry->state == ProcessState::Running
-            && entry->clientSlot == slot) {
+        if ((entry != nullptr) && (entry->state == ProcessState::Running) && (entry->clientSlot == slot)) {
             return entry;
         }
         return nullptr;
@@ -250,12 +251,12 @@ public:
     bool setClientSlot(int32_t pid, uint32_t slot) noexcept
     {
         ProcessEntry* proc = findProcess(pid);
-        if (proc == nullptr || proc->state != ProcessState::Running)
+        if ((proc == nullptr) || (proc->state != ProcessState::Running))
             return false;
-        if (slot != kUnboundClientSlot && slot >= kMaxProcesses)
+        if ((slot != kUnboundClientSlot) && (slot >= kMaxProcesses))
             return false;
         const uint32_t oldSlot = proc->clientSlot;
-        if (oldSlot < kMaxProcesses && m_byClientSlot[oldSlot] == proc)
+        if ((oldSlot < kMaxProcesses) && (m_byClientSlot[oldSlot] == proc))
             m_byClientSlot[oldSlot] = nullptr;
         proc->clientSlot = slot;
         if (slot < kMaxProcesses)
@@ -269,8 +270,7 @@ public:
     {
         for (uint32_t slot = 1U; slot < static_cast<uint32_t>(kMaxProcesses); ++slot) {
             const ProcessEntry* entry = m_byClientSlot[slot];
-            if (entry == nullptr || entry->state != ProcessState::Running
-                || entry->clientSlot != slot) {
+            if ((entry == nullptr) || (entry->state != ProcessState::Running) || (entry->clientSlot != slot)) {
                 return slot;
             }
         }
@@ -285,7 +285,7 @@ public:
     bool setCwd(int32_t pid, const char* path, size_t len) noexcept
     {
         ProcessEntry* proc = findProcess(pid);
-        if (proc == nullptr || path == nullptr || len == 0U || len >= kMaxCwdLen)
+        if ((proc == nullptr) || (path == nullptr) || (len == 0U) || (len >= kMaxCwdLen))
             return false;
         for (size_t i = 0U; i < len; ++i)
             proc->cwd[i] = path[i];
@@ -301,7 +301,7 @@ public:
     bool setRootDir(int32_t pid, const char* path, size_t len) noexcept
     {
         ProcessEntry* proc = findProcess(pid);
-        if (proc == nullptr || path == nullptr || len == 0U || len >= kMaxCwdLen)
+        if ((proc == nullptr) || (path == nullptr) || (len == 0U) || (len >= kMaxCwdLen))
             return false;
         for (size_t i = 0U; i < len; ++i)
             proc->rootDir[i] = path[i];
@@ -317,10 +317,10 @@ public:
     bool setComm(int32_t pid, const char* path, size_t len) noexcept
     {
         ProcessEntry* proc = findProcess(pid);
-        if (proc == nullptr || path == nullptr || len == 0U)
+        if ((proc == nullptr) || (path == nullptr) || (len == 0U))
             return false;
         size_t start = len;
-        while (start > 0U && path[start - 1U] != '/')
+        while ((start > 0U) && (path[start - 1U] != '/'))
             --start;
         size_t count = len - start;
         if (count == 0U)
@@ -339,65 +339,73 @@ public:
     int32_t forkProcess(int32_t parentPid) noexcept
     {
         const ProcessEntry* parent = findProcess(parentPid);
-        if (parent == nullptr || parent->state != ProcessState::Running)
+        if ((parent == nullptr) || (parent->state != ProcessState::Running))
             return -1;
 
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
-            if (m_procs[i].state == ProcessState::Unused
-                || m_procs[i].state == ProcessState::Reaped) {
-                const int32_t allocatedPid = allocateNextPid();
-                if (allocatedPid <= 0)
-                    return -1;
-                if (m_procs[i].clientSlot < kMaxProcesses
-                    && m_byClientSlot[m_procs[i].clientSlot] == &m_procs[i]) {
-                    m_byClientSlot[m_procs[i].clientSlot] = nullptr;
-                }
-                ProcessEntry& child = m_procs[i];
-                child = ProcessEntry { };
-                child.pid = allocatedPid;
-                child.ppid = parentPid;
-                child.state = ProcessState::Running;
-                child.niceValue = parent->niceValue;
-                child.schedPolicy = parent->schedPolicy;
-                child.schedPriority = parent->schedPriority;
-                child.umask = parent->umask;
-                for (size_t r = 0U; r < kMaxRlimitSlots; ++r) {
-                    child.rlimCur[r] = parent->rlimCur[r];
-                    child.rlimMax[r] = parent->rlimMax[r];
-                }
-                child.fds.cloneFrom(parent->fds);
-                for (size_t c = 0U; c < kMaxCwdLen; ++c)
-                    child.cwd[c] = parent->cwd[c];
-                for (size_t c = 0U; c < kMaxCwdLen; ++c)
-                    child.rootDir[c] = parent->rootDir[c];
-                child.creds = parent->creds;
-                child.clientSlot = kUnboundClientSlot;
-                child.forkBindToken = 0ULL;
-                for (size_t m = 0U; m < kProcessMaxMqs; ++m) {
-                    child.mqOpenRefs[m] = parent->mqOpenRefs[m];
-                    child.mqOpenGen[m] = parent->mqOpenGen[m];
-                    child.mqAccessMask[m] = parent->mqAccessMask[m];
-                }
-                for (size_t s = 0U; s < kProcessMaxSems; ++s) {
-                    child.semOpenRefs[s] = parent->semOpenRefs[s];
-                    child.semOpenGen[s] = parent->semOpenGen[s];
-                }
-                child.pendingSetUidValid = false;
-                child.pendingSetGidValid = false;
-                child.pgid = parent->pgid;
-                child.sid = parent->sid;
-                child.cttyPtyId = parent->cttyPtyId;
-                for (size_t c = 0U; c < kMaxCommLen; ++c)
-                    child.comm[c] = parent->comm[c];
-                return child.pid;
-            }
+            if ((m_procs[i].state != ProcessState::Unused) && (m_procs[i].state != ProcessState::Reaped))
+                continue;
+            const int32_t allocatedPid = allocateNextPid();
+            if (allocatedPid <= 0)
+                return -1;
+            if ((m_procs[i].clientSlot < kMaxProcesses) && (m_byClientSlot[m_procs[i].clientSlot] == &m_procs[i]))
+                m_byClientSlot[m_procs[i].clientSlot] = nullptr;
+            ProcessEntry& child = m_procs[i];
+            child               = ProcessEntry { };
+            child.pid           = allocatedPid;
+            child.ppid          = parentPid;
+            child.state         = ProcessState::Running;
+            copyForkedParentState(child, *parent);
+            return child.pid;
         }
         return -1;
     }
 
+private:
+    /// @brief Copy inherited process state from `parent` into a newly forked `child`.
+    /// @param child Newly allocated child process record.
+    /// @param parent Active parent process record.
+    static void copyForkedParentState(ProcessEntry& child, const ProcessEntry& parent) noexcept
+    {
+        child.niceValue     = parent.niceValue;
+        child.schedPolicy   = parent.schedPolicy;
+        child.schedPriority = parent.schedPriority;
+        child.umask         = parent.umask;
+        for (size_t r = 0U; r < kMaxRlimitSlots; ++r) {
+            child.rlimCur[r] = parent.rlimCur[r];
+            child.rlimMax[r] = parent.rlimMax[r];
+        }
+        child.fds.cloneFrom(parent.fds);
+        for (size_t c = 0U; c < kMaxCwdLen; ++c) {
+            child.cwd[c]     = parent.cwd[c];
+            child.rootDir[c] = parent.rootDir[c];
+        }
+        child.creds         = parent.creds;
+        child.clientSlot    = kUnboundClientSlot;
+        child.forkBindToken = 0ULL;
+        for (size_t m = 0U; m < kProcessMaxMqs; ++m) {
+            child.mqOpenRefs[m]   = parent.mqOpenRefs[m];
+            child.mqOpenGen[m]    = parent.mqOpenGen[m];
+            child.mqAccessMask[m] = parent.mqAccessMask[m];
+        }
+        for (size_t s = 0U; s < kProcessMaxSems; ++s) {
+            child.semOpenRefs[s] = parent.semOpenRefs[s];
+            child.semOpenGen[s]  = parent.semOpenGen[s];
+        }
+        child.pendingSetUidValid = false;
+        child.pendingSetGidValid = false;
+        child.pgid               = parent.pgid;
+        child.sid                = parent.sid;
+        child.cttyPtyId          = parent.cttyPtyId;
+        for (size_t c = 0U; c < kMaxCommLen; ++c)
+            child.comm[c] = parent.comm[c];
+    }
+
+public:
     /// @brief Return mutable pointer to process slot `idx`, or nullptr when out of bounds.
     /// @param idx Slot index in `[0, kMaxProcesses)`.
     /// @return Pointer to ProcessEntry at `idx`, or nullptr when out of range.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     constexpr ProcessEntry* entryAt(size_t idx) noexcept
     {
         return idx < kMaxProcesses ? &m_procs[idx] : nullptr;
@@ -414,14 +422,14 @@ public:
     /// @brief Look up an active Running or Zombie process entry by PID.
     /// @param pid Positive process identifier.
     /// @return Pointer to matching ProcessEntry, or nullptr when absent or reaped.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     ProcessEntry* findProcess(int32_t pid) noexcept
     {
         if (pid <= 0)
             return nullptr;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
-            if ((m_procs[i].state == ProcessState::Running
-                    || m_procs[i].state == ProcessState::Zombie)
-                && m_procs[i].pid == pid) {
+            if (((m_procs[i].state == ProcessState::Running) || (m_procs[i].state == ProcessState::Zombie))
+                && (m_procs[i].pid == pid)) {
                 return &m_procs[i];
             }
         }
@@ -435,17 +443,17 @@ public:
     bool markExited(int32_t pid, int32_t status) noexcept
     {
         ProcessEntry* proc = findProcess(pid);
-        if (proc == nullptr || proc->state != ProcessState::Running)
+        if ((proc == nullptr) || (proc->state != ProcessState::Running))
             return false;
 
         const uint32_t oldSlot = proc->clientSlot;
-        if (oldSlot < kMaxProcesses && m_byClientSlot[oldSlot] == proc)
+        if ((oldSlot < kMaxProcesses) && (m_byClientSlot[oldSlot] == proc))
             m_byClientSlot[oldSlot] = nullptr;
         proc->exitStatus = status;
-        proc->state = ProcessState::Zombie;
+        proc->state      = ProcessState::Zombie;
         if (proc->ppid > 0) {
             ProcessEntry* parent = findProcess(proc->ppid);
-            if (parent != nullptr && parent->state == ProcessState::Running) {
+            if ((parent != nullptr) && (parent->state == ProcessState::Running)) {
                 parent->pendingSignals |= (1U << kSigChld);
                 if (parent->noCldWait)
                     *proc = ProcessEntry { };
@@ -460,7 +468,7 @@ public:
     /// @return Process group identifier, or kErrSrch when the target is missing.
     int64_t getPgidOf(int32_t pid, int32_t callerPid) noexcept
     {
-        const int32_t target = pid == 0 ? callerPid : pid;
+        const int32_t target     = pid == 0 ? callerPid : pid;
         const ProcessEntry* proc = findProcess(target);
         if (proc == nullptr)
             return victorios::abi::kErrSrch;
@@ -475,42 +483,57 @@ public:
     int64_t setPgid(int32_t pid, int32_t pgid, int32_t callerPid) noexcept
     {
         const int32_t target = pid == 0 ? callerPid : pid;
-        ProcessEntry* proc = findProcess(target);
-        if (proc == nullptr || proc->state != ProcessState::Running)
+        ProcessEntry* proc   = findProcess(target);
+        if ((proc == nullptr) || (proc->state != ProcessState::Running))
             return victorios::abi::kErrSrch;
-        const ProcessEntry* caller = findProcess(callerPid);
-        if (caller == nullptr || caller->sid != proc->sid)
-            return victorios::abi::kErrPerm;
-        if (proc->sid == proc->pid)
-            return victorios::abi::kErrPerm;
-        // EACCES applies only when moving an exec'd child, never the caller itself.
-        if (proc->hasExeced && target != callerPid)
-            return victorios::abi::kErrPermission;
+        const int64_t permErr = validateSetPgidPermission(*proc, target, callerPid);
+        if (permErr != 0LL)
+            return permErr;
         const int32_t newPgid = pgid == 0 ? proc->pid : pgid;
         if (newPgid <= 0)
             return victorios::abi::kErrInvalidArg;
         if (newPgid != proc->pid) {
             const ProcessEntry* groupLeader = findProcess(newPgid);
-            if (groupLeader == nullptr || groupLeader->sid != proc->sid)
+            if ((groupLeader == nullptr) || (groupLeader->sid != proc->sid))
                 return victorios::abi::kErrPerm;
         }
         proc->pgid = newPgid;
         return 0LL;
     }
 
+private:
+    /// @brief Validate session and post-`execve` permission rules for `setPgid`.
+    /// @param proc Target process entry.
+    /// @param target Resolved target process identifier.
+    /// @param callerPid Calling process identifier.
+    /// @return Zero when permitted, or `kErrPerm`/`kErrPermission`.
+    int64_t validateSetPgidPermission(const ProcessEntry& proc, int32_t target, int32_t callerPid) noexcept
+    {
+        const ProcessEntry* caller = findProcess(callerPid);
+        if ((caller == nullptr) || (caller->sid != proc.sid))
+            return victorios::abi::kErrPerm;
+        if (proc.sid == proc.pid)
+            return victorios::abi::kErrPerm;
+        // EACCES applies only when moving an exec'd child, never the caller itself.
+        if (proc.hasExeced && (target != callerPid))
+            return victorios::abi::kErrPermission;
+        return 0LL;
+    }
+
+public:
     /// @brief Create a new session for the calling process and detach its terminal.
     /// @param callerPid Calling process identifier.
     /// @return New session identifier (the caller PID), or kErrPerm when already a leader.
     int64_t setSid(int32_t callerPid) noexcept
     {
         ProcessEntry* proc = findProcess(callerPid);
-        if (proc == nullptr || proc->state != ProcessState::Running)
+        if ((proc == nullptr) || (proc->state != ProcessState::Running))
             return victorios::abi::kErrSrch;
         // EPERM when the caller is already a process group or session leader.
-        if (proc->sid == callerPid || proc->pgid == callerPid)
+        if ((proc->sid == callerPid) || (proc->pgid == callerPid))
             return victorios::abi::kErrPerm;
-        proc->sid = callerPid;
-        proc->pgid = callerPid;
+        proc->sid       = callerPid;
+        proc->pgid      = callerPid;
         proc->cttyPtyId = -1;
         return static_cast<int64_t>(callerPid);
     }
@@ -518,12 +541,11 @@ public:
     /// @brief Query the session identifier whose controlling terminal is `ptyId`.
     /// @param ptyId Pseudo-terminal slot identifier.
     /// @return Session identifier, or kErrNoEnt when no session controls `ptyId`.
-    int64_t sidForPty(int32_t ptyId) noexcept
+    int64_t sidForPty(int32_t ptyId) const noexcept
     {
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
-            if ((m_procs[i].state == ProcessState::Running
-                    || m_procs[i].state == ProcessState::Zombie)
-                && m_procs[i].cttyPtyId == ptyId)
+            if (((m_procs[i].state == ProcessState::Running) || (m_procs[i].state == ProcessState::Zombie))
+                && (m_procs[i].cttyPtyId == ptyId))
                 return static_cast<int64_t>(m_procs[i].sid);
         }
         return victorios::abi::kErrNoEnt;
@@ -535,7 +557,7 @@ public:
     /// @return Session identifier, or kErrSrch when the target is missing.
     int64_t getSidOf(int32_t pid, int32_t callerPid) noexcept
     {
-        const int32_t target = pid == 0 ? callerPid : pid;
+        const int32_t target     = pid == 0 ? callerPid : pid;
         const ProcessEntry* proc = findProcess(target);
         if (proc == nullptr)
             return victorios::abi::kErrSrch;
@@ -548,63 +570,79 @@ public:
     /// @param options Wait option bits (`kWaitUntraced`, `kWaitContinued`).
     /// @param outStatus Output variable receiving the exit, stop, or continue status word.
     /// @return Reaped or reported child PID, zero when a matching child still runs, or kErrChild.
-    int32_t waitChild(int32_t parentPid, int32_t targetPid, int32_t& outStatus,
-        uint32_t options = 0U) noexcept
+    int32_t waitChild(int32_t parentPid, int32_t targetPid, int32_t& outStatus, uint32_t options = 0U) noexcept
     {
-        const ProcessEntry* parent = findProcess(parentPid);
+        ProcessEntry* parent     = findProcess(parentPid);
         const int32_t parentPgid = parent != nullptr ? parent->pgid : 0;
-        bool hasMatchingChild = false;
+        bool hasMatchingChild    = false;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             ProcessEntry& entry = m_procs[i];
-            if (entry.ppid != parentPid)
+            if ((entry.ppid != parentPid) || !matchesWaitSelector(entry, targetPid, parentPgid))
                 continue;
-            bool selectorMatch = targetPid == -1 || entry.pid == targetPid
-                || (targetPid == 0 && entry.pgid == parentPgid)
-                || (targetPid < -1 && entry.pgid == -targetPid);
-            if (!selectorMatch)
-                continue;
-
-            if (entry.state == ProcessState::Running && entry.stopState == kStopStopped
-                && !entry.stopReported && (options & kWaitUntraced) != 0U) {
-                outStatus = static_cast<int32_t>(
-                    0x80000000U | (entry.stopSignal << 8U) | 0x7FU);
-                entry.stopReported = true;
+            if (tryReportWaitEvent(entry, parent, options, outStatus))
                 return entry.pid;
-            }
-            if (entry.state == ProcessState::Running && entry.continuedPending
-                && (options & kWaitContinued) != 0U) {
-                outStatus = static_cast<int32_t>(0x80000000U | 0xFFFFU);
-                entry.continuedPending = false;
-                return entry.pid;
-            }
-            if (entry.state == ProcessState::Zombie) {
-                outStatus = entry.exitStatus;
-                entry.state = ProcessState::Reaped;
-                if (parent != nullptr) {
-                    ProcessEntry* p = findProcess(parentPid);
-                    if (p != nullptr) {
-                        p->childUserTicks += entry.exitUserTicks;
-                        p->childSysTicks += entry.exitSysTicks;
-                    }
-                }
-                return entry.pid;
-            }
             if (entry.state == ProcessState::Running)
                 hasMatchingChild = true;
         }
         return hasMatchingChild ? 0 : static_cast<int32_t>(victorios::abi::kErrChild);
     }
 
+private:
+    /// @brief Check whether `entry` matches the `waitpid` target selector.
+    /// @param entry Candidate child process entry.
+    /// @param targetPid Wait selector (`-1`, `0`, `< -1`, or explicit PID).
+    /// @param parentPgid Process group identifier of the calling parent.
+    /// @return True when the child matches the selector.
+    static constexpr bool matchesWaitSelector(const ProcessEntry& entry, int32_t targetPid, int32_t parentPgid) noexcept
+    {
+        return (targetPid == -1) || (entry.pid == targetPid) || ((targetPid == 0) && (entry.pgid == parentPgid))
+            || ((targetPid < -1) && (entry.pgid == -targetPid));
+    }
+
+    /// @brief Report stop, continue, or zombie exit status for one matching child.
+    /// @param entry Matching child process entry.
+    /// @param parent Calling parent process entry, or nullptr.
+    /// @param options Wait option bits (`kWaitUntraced`, `kWaitContinued`).
+    /// @param outStatus Output status word populated on report.
+    /// @return True when an event was reported or reaped.
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores or mutates non-const parent handle
+    static bool tryReportWaitEvent(
+        ProcessEntry& entry, ProcessEntry* parent, uint32_t options, int32_t& outStatus) noexcept
+    {
+        if ((entry.state == ProcessState::Running) && (entry.stopState == kStopStopped) && !entry.stopReported
+            && ((options & kWaitUntraced) != 0U)) {
+            outStatus          = static_cast<int32_t>(0x80000000U | (entry.stopSignal << 8U) | 0x7FU);
+            entry.stopReported = true;
+            return true;
+        }
+        if ((entry.state == ProcessState::Running) && entry.continuedPending && ((options & kWaitContinued) != 0U)) {
+            outStatus              = static_cast<int32_t>(0x80000000U | 0xFFFFU);
+            entry.continuedPending = false;
+            return true;
+        }
+        if (entry.state == ProcessState::Zombie) {
+            outStatus   = entry.exitStatus;
+            entry.state = ProcessState::Reaped;
+            if (parent != nullptr) {
+                parent->childUserTicks += entry.exitUserTicks;
+                parent->childSysTicks += entry.exitSysTicks;
+            }
+            return true;
+        }
+        return false;
+    }
+
+public:
     /// @brief Deliver signal sig to targetPid, killing immediately on kSigKill.
     /// @param targetPid Running destination process identifier.
     /// @param sig POSIX signal number in [1, 31].
     /// @return Zero on success, kErrInvalidArg on bad signal, or kErrNoEnt on missing target.
     int64_t sendSignal(int32_t targetPid, uint32_t sig) noexcept
     {
-        if (sig == 0U || sig >= 32U)
+        if ((sig == 0U) || (sig >= 32U))
             return victorios::abi::kErrInvalidArg;
         ProcessEntry* proc = findProcess(targetPid);
-        if (proc == nullptr || proc->state != ProcessState::Running)
+        if ((proc == nullptr) || (proc->state != ProcessState::Running))
             return victorios::abi::kErrNoEnt;
 
         if (sig == kSigKill) {
@@ -615,15 +653,16 @@ public:
         if (sig == kSigCont) {
             if (proc->stopState == kStopStopped)
                 proc->continuedPending = true;
-            proc->stopState = kStopRunning;
+            proc->stopState    = kStopRunning;
             proc->stopReported = false;
             notifyParentSigchld(proc);
-        } else if (sig == kSigStop || sig == kSigTstp) {
-            proc->stopState = kStopStopped;
-            proc->stopSignal = sig;
+        } else if ((sig == kSigStop) || (sig == kSigTstp)) {
+            proc->stopState    = kStopStopped;
+            proc->stopSignal   = sig;
             proc->stopReported = false;
             notifyParentSigchld(proc);
         }
+        // else: intentionally unhandled
         proc->pendingSignals |= (1U << sig);
         return 0LL;
     }
@@ -632,10 +671,10 @@ public:
     /// @param proc Child process entry that changed state.
     void notifyParentSigchld(ProcessEntry* proc) noexcept
     {
-        if (proc == nullptr || proc->ppid <= 0)
+        if ((proc == nullptr) || (proc->ppid <= 0))
             return;
         ProcessEntry* parent = findProcess(proc->ppid);
-        if (parent != nullptr && parent->state == ProcessState::Running)
+        if ((parent != nullptr) && (parent->state == ProcessState::Running))
             parent->pendingSignals |= (1U << kSigChld);
     }
 
@@ -666,8 +705,7 @@ public:
     {
         size_t count = 0U;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
-            if (m_procs[i].state == ProcessState::Running
-                || m_procs[i].state == ProcessState::Zombie) {
+            if ((m_procs[i].state == ProcessState::Running) || (m_procs[i].state == ProcessState::Zombie)) {
                 ++count;
             }
         }
@@ -680,15 +718,14 @@ private:
     int32_t allocateNextPid() noexcept
     {
         for (size_t attempt = 0U; attempt <= kMaxProcesses; ++attempt) {
-            if (m_nextPid < 2 || m_nextPid > kMaxProcessPid)
+            if ((m_nextPid < 2) || (m_nextPid > kMaxProcessPid))
                 m_nextPid = 2;
             const int32_t candidate = m_nextPid;
-            m_nextPid = (m_nextPid >= kMaxProcessPid) ? 2 : (m_nextPid + 1);
-            bool inUse = false;
+            m_nextPid               = (m_nextPid >= kMaxProcessPid) ? 2 : (m_nextPid + 1);
+            bool inUse              = false;
             for (size_t j = 0U; j < kMaxProcesses; ++j) {
-                if (m_procs[j].state != ProcessState::Unused
-                    && m_procs[j].state != ProcessState::Reaped
-                    && m_procs[j].pid == candidate) {
+                if ((m_procs[j].state != ProcessState::Unused) && (m_procs[j].state != ProcessState::Reaped)
+                    && (m_procs[j].pid == candidate)) {
                     inUse = true;
                     break;
                 }

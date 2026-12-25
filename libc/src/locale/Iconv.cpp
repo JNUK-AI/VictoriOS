@@ -19,6 +19,13 @@ constexpr size_t kMaxIconvHandles = 8U;
 /// @brief Static pool of conversion descriptors.
 IconvHandle g_iconvHandles[kMaxIconvHandles] { };
 
+/// @brief Return the sentinel invalid `iconv_t` handle value.
+/// @return Invalid conversion descriptor `(iconv_t)-1`.
+iconv_t invalidIconvHandle() noexcept
+{
+    return __builtin_bit_cast(iconv_t, ~uintptr_t { 0U });
+}
+
 } // namespace
 
 extern "C" {
@@ -32,16 +39,16 @@ iconv_t iconv_open(const char* tocode, const char* fromcode)
     const victorios::libc::IconvKind kind = victorios::libc::iconvPairKind(fromcode, tocode);
     if (kind == victorios::libc::IconvKind::Unsupported) {
         errno = EINVAL;
-        return reinterpret_cast<iconv_t>(-1);
+        return invalidIconvHandle();
     }
     for (size_t i = 0U; i < kMaxIconvHandles; ++i) {
         if (g_iconvHandles[i].kind == victorios::libc::IconvKind::Unsupported) {
             g_iconvHandles[i].kind = kind;
-            return reinterpret_cast<iconv_t>(&g_iconvHandles[i]);
+            return static_cast<iconv_t>(&g_iconvHandles[i]);
         }
     }
     errno = EMFILE;
-    return reinterpret_cast<iconv_t>(-1);
+    return invalidIconvHandle();
 }
 
 /// @brief Convert bytes through a descriptor.
@@ -51,20 +58,18 @@ iconv_t iconv_open(const char* tocode, const char* fromcode)
 /// @param outbuf Output buffer pointer (advanced).
 /// @param outbytesleft Remaining output bytes (decremented).
 /// @return Non-reversible conversion count (always zero here), or `(size_t)-1`.
-size_t iconv(iconv_t cd, char** inbuf, size_t* inbytesleft, char** outbuf,
-    size_t* outbytesleft)
+size_t iconv(iconv_t cd, char** inbuf, size_t* inbytesleft, char** outbuf, size_t* outbytesleft)
 {
-    if (cd == reinterpret_cast<iconv_t>(-1) || inbuf == nullptr || *inbuf == nullptr
-        || inbytesleft == nullptr || outbuf == nullptr || *outbuf == nullptr
-        || outbytesleft == nullptr) {
+    if (cd == invalidIconvHandle() || inbuf == nullptr || *inbuf == nullptr || inbytesleft == nullptr
+        || outbuf == nullptr || *outbuf == nullptr || outbytesleft == nullptr) {
         errno = EINVAL;
         return static_cast<size_t>(-1);
     }
-    auto* h = static_cast<IconvHandle*>(cd);
+    auto* h         = static_cast<IconvHandle*>(cd);
     size_t produced = 0U;
-    const int rc = victorios::libc::iconvConvert(h->kind,
-        reinterpret_cast<const uint8_t*>(*inbuf), *inbytesleft,
-        reinterpret_cast<uint8_t*>(*outbuf), *outbytesleft, produced);
+    const victorios::libc::IconvRequest req { h->kind, static_cast<const uint8_t*>(static_cast<const void*>(*inbuf)),
+        *inbytesleft, static_cast<uint8_t*>(static_cast<void*>(*outbuf)), *outbytesleft };
+    const int rc = victorios::libc::iconvConvert(req, produced);
     if (rc == 1) {
         errno = EILSEQ;
         return static_cast<size_t>(-1);
@@ -86,7 +91,7 @@ size_t iconv(iconv_t cd, char** inbuf, size_t* inbytesleft, char** outbuf,
 /// @return Zero on success, or `-1`.
 int iconv_close(iconv_t cd)
 {
-    if (cd == reinterpret_cast<iconv_t>(-1) || cd == nullptr) {
+    if (cd == invalidIconvHandle() || cd == nullptr) {
         errno = EBADF;
         return -1;
     }

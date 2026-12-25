@@ -29,8 +29,7 @@ struct MockPortIo {
         if (port == victorios::hal::kCom1BasePort + victorios::hal::kUartRegLineStatus
             && statusIndex < statusSequence.size())
             return statusSequence[statusIndex++];
-        if (port == victorios::hal::kCom1BasePort + victorios::hal::kUartRegData
-            && rxIndex < rxSequence.size())
+        if (port == victorios::hal::kCom1BasePort + victorios::hal::kUartRegData && rxIndex < rxSequence.size())
             return rxSequence[rxIndex++];
         return victorios::hal::kUartLsrTransmitEmpty;
     }
@@ -83,8 +82,8 @@ TEST(SerialConsoleTest, TranslatesNewlinesAndPollsLineStatus)
     EXPECT_EQ(extractTransmittedText(), "Hi\r\n0x000000001234abcd");
 
     MockPortIo::reset();
-    MockPortIo::rxIndex = 0U;
-    MockPortIo::rxSequence = { '\r', 'a' };
+    MockPortIo::rxIndex        = 0U;
+    MockPortIo::rxSequence     = { '\r', 'a' };
     MockPortIo::statusSequence = { 0x00U, 0x01U, 0x01U };
 
     char ch = '\0';

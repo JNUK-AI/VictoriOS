@@ -25,26 +25,9 @@ def _extract_enum_body(text: str, enum_name: str) -> str:
     return match.group(1)
 
 
-def extra_abi_checks(source_root: pathlib.Path, abi_counts: dict[str, int]) -> None:
-    """Verify ABI invariants for external userspace libraries."""
+def _check_gguf_blocks(libs_root: pathlib.Path) -> list[str]:
+    """Validate GGUF block sizeof static_asserts and byte-size constants."""
     errors: list[str] = []
-    checks = 0
-    libs_root = source_root / "userspace" / "libs"
-    if not libs_root.is_dir():
-        return
-
-    # 1. Http::StatusCode enum contract
-    http_types = (libs_root / "http" / "include" / "http" / "Types.hpp").read_text(encoding="utf-8")
-    status_body = _extract_enum_body(http_types, "StatusCode")
-    cpp_statuses = {int(v) for v in re.findall(r"=\s*(\d+)", status_body)}
-    expected_statuses = {200, 204, 400, 401, 404, 405, 429, 500}
-    if cpp_statuses != expected_statuses:
-        errors.append(
-            f"Http::StatusCode mismatch: C++={sorted(cpp_statuses)} vs expected={sorted(expected_statuses)}"
-        )
-    checks += 1
-
-    # 2. GGUF block sizeof static_asserts and byte-size constants
     gguf_quant = (libs_root / "gguf" / "include" / "gguf" / "Quant.hpp").read_text(encoding="utf-8")
     gguf_types = (libs_root / "gguf" / "include" / "gguf" / "Types.hpp").read_text(encoding="utf-8")
     expected_blocks = {
@@ -62,15 +45,57 @@ def extra_abi_checks(source_root: pathlib.Path, abi_counts: dict[str, int]) -> N
         cm = re.search(rf"\b{const_name}\s*(?:=\s*|\{{\s*)(\d+)\s*\}}?;", gguf_types)
         if not cm or int(cm.group(1)) != expected_size:
             errors.append(f"GGUF constant {const_name} mismatch: expected {expected_size}")
-    checks += 1
+    return errors
 
-    if errors:
-        for err in errors:
-            print(f"[FAIL] Library ABI check: {err}", file=sys.stderr)
-        raise RuntimeError(f"Userspace library ABI checks failed ({len(errors)} issues)")
 
-    abi_counts["userspace_lib_abi_checks"] = checks
-    print(f"[PASS] Userspace library ABI checks verified ({checks} cross-artifact checks)")
+def extra_abi_checks(source_root: pathlib.Path, abi_counts: dict[str, int]) -> None:
+    """Verify ABI invariants for external userspace libraries."""
+    libs_root = source_root / "userspace" / "libs"
+    if not libs_root.is_dir():
+        return
+
+    errors: list[str] = []
+    http_types = (libs_root / "http" / "include" / "http" / "Types.hpp").read_text(encoding="utf-8")
+    status_body = _extract_enum_body(http_types, "StatusCode")
+    cpp_statuses = {int(v) for v in re.findall(r"=\s*(\d+)", status_body)}
+    expected_statuses = {200, 204, 400, 401, 404, 405, 429, 500}
+    if cpp_statuses != expected_statuses:
+        errors.append(
+            f"Http::StatusCode mismatch: C++={sorted(cpp_statuses)} vs expected={sorted(expected_statuses)}"
+        )
+    errors.extend(_check_gguf_blocks(libs_root))
+    _fail_if_nonempty(errors, "Library ABI check", "Userspace library ABI checks failed", "issues")
+    abi_counts["userspace_lib_abi_checks"] = 2
+    print("[PASS] Userspace library ABI checks verified (2 cross-artifact checks)")
+
+
+def _validate_single_userspace_lib(
+    lib_dir: pathlib.Path,
+    trace_rows: list[dict[str, Any]],
+) -> list[str]:
+    """Validate SysML models, TLA+ proofs, docs, and traces for one library."""
+    errors: list[str] = []
+    rel_prefix = f"userspace/libs/{lib_dir.name}/"
+    sysml_dir = lib_dir / "models" / "sysml"
+    if not sysml_dir.is_dir() or not any(sysml_dir.glob("*.sysml")):
+        errors.append(f"{rel_prefix}: missing models/sysml/*.sysml")
+
+    tla_dir = lib_dir / "verification" / "tla"
+    tla_files = sorted(tla_dir.glob("*.tla")) if tla_dir.is_dir() else []
+    if not tla_files:
+        errors.append(f"{rel_prefix}: missing verification/tla/*.tla")
+    for tla in tla_files:
+        if not tla.with_suffix(".cfg").is_file():
+            errors.append(f"{rel_prefix}verification/tla/{tla.name}: missing sibling .cfg")
+
+    for doc_name in ("AGENTS.md", "ARCHITECTURE.md", "README.md"):
+        if not (lib_dir / doc_name).is_file():
+            errors.append(f"{rel_prefix}: missing {doc_name}")
+
+    has_trace = any(rel_prefix in row.get("component", "") for row in trace_rows)
+    if not has_trace:
+        errors.append(f"{rel_prefix}: no traced requirements found in traceability matrix")
+    return errors
 
 
 def _audit_external_userspace_libs(
@@ -86,29 +111,7 @@ def _audit_external_userspace_libs(
     lib_dirs = sorted(p for p in libs_root.iterdir() if p.is_dir())
     errors: list[str] = []
     for lib_dir in lib_dirs:
-        rel_prefix = f"userspace/libs/{lib_dir.name}/"
-        sysml_dir = lib_dir / "models" / "sysml"
-        if not sysml_dir.is_dir() or not any(sysml_dir.glob("*.sysml")):
-            errors.append(f"{rel_prefix}: missing models/sysml/*.sysml")
-
-        tla_dir = lib_dir / "verification" / "tla"
-        tla_files = sorted(tla_dir.glob("*.tla")) if tla_dir.is_dir() else []
-        if not tla_files:
-            errors.append(f"{rel_prefix}: missing verification/tla/*.tla")
-        for tla in tla_files:
-            if not tla.with_suffix(".cfg").is_file():
-                errors.append(f"{rel_prefix}verification/tla/{tla.name}: missing sibling .cfg")
-
-        for doc_name in ("AGENTS.md", "ARCHITECTURE.md", "README.md"):
-            if not (lib_dir / doc_name).is_file():
-                errors.append(f"{rel_prefix}: missing {doc_name}")
-
-        has_trace = any(
-            rel_prefix in row.get("component", "")
-            for row in trace_rows
-        )
-        if not has_trace:
-            errors.append(f"{rel_prefix}: no traced requirements found in traceability matrix")
+        errors.extend(_validate_single_userspace_lib(lib_dir, trace_rows))
 
     if errors:
         for err in errors:
@@ -145,26 +148,33 @@ def post_traceability_audit(
     _audit_external_userspace_libs(source_root, trace_rows, orphan_audit)
 
 
-def extra_sysml_audits(
-    source_root: pathlib.Path,
-    trace_rows: list[dict[str, Any]],
-    orphan_audit: dict[str, Any],
-) -> dict[str, Any]:
+_REQUIRED_MDOC_MARKERS = (
+    ".Dd ",
+    ".Dt ",
+    ".Os ",
+    ".Sh NAME",
+    ".Sh SYNOPSIS",
+    ".Sh DESCRIPTION",
+    ".Sh EXIT STATUS",
+    ".Sh STANDARDS",
+    ".St -p1003.1-2024",
+    "GLOSSARY.md",
+)
+
+_REQUIRED_BMC_HEADERS = (
+    "victorios/hal/IommuVtd.hpp",
+    "victorios/libc/Allocator.hpp",
+    "victorios/libc/PrintfScanf.hpp",
+    "victorios/libc/StdioCore.hpp",
+    "victorios/libc/PatternOps.hpp",
+    "victorios/sys/DispatchGuards.hpp",
+)
+
+
+def _audit_man_pages(source_root: pathlib.Path) -> int:
     """Verify all packaged /bin utilities have valid FreeBSD mdoc(7) manual pages."""
     utilities = _load_xcu_utilities(source_root)
     man_dir = source_root / "docs" / "man" / "man1"
-    required_markers = (
-        ".Dd ",
-        ".Dt ",
-        ".Os ",
-        ".Sh NAME",
-        ".Sh SYNOPSIS",
-        ".Sh DESCRIPTION",
-        ".Sh EXIT STATUS",
-        ".Sh STANDARDS",
-        ".St -p1003.1-2024",
-        "GLOSSARY.md",
-    )
     errors: list[str] = []
     for util in utilities:
         page = man_dir / f"{util}.1"
@@ -172,7 +182,7 @@ def extra_sysml_audits(
             errors.append(f"Missing manual page for /bin/{util}: docs/man/man1/{util}.1")
             continue
         content = page.read_text(encoding="utf-8")
-        missing = [m for m in required_markers if m not in content]
+        missing = [m for m in _REQUIRED_MDOC_MARKERS if m not in content]
         if missing:
             errors.append(f"docs/man/man1/{util}.1 missing mdoc(7) markers: {missing}")
 
@@ -182,7 +192,11 @@ def extra_sysml_audits(
         raise RuntimeError(f"Man page coverage audit failed ({len(errors)} issues)")
 
     print(f"[PASS] Man page coverage verified ({len(utilities)}/{len(utilities)} FreeBSD mdoc(7) pages)")
+    return len(utilities)
 
+
+def _audit_symbolic_bmc(source_root: pathlib.Path) -> int:
+    """Verify BMC harnesses use symbolic nondet inputs and cover critical headers."""
     bmc_dir = source_root / "verification" / "bmc"
     bmc_files = sorted(bmc_dir.glob("*.cpp")) if bmc_dir.is_dir() else []
     concrete_only: list[str] = []
@@ -195,37 +209,26 @@ def extra_sysml_audits(
             concrete_only.append(str(bmc.relative_to(source_root)))
         if not re.search(r'#include\s+"[^"]*(?:victorios/|libc/include/)', text):
             missing_includes.append(str(bmc.relative_to(source_root)))
-    if concrete_only:
-        for item in concrete_only:
-            print(f"[FAIL] BMC harness lacks symbolic nondet_ input: {item}", file=sys.stderr)
-        raise RuntimeError(
-            f"Symbolic BMC audit failed ({len(concrete_only)} concrete-only harnesses)"
-        )
-    if missing_includes:
-        for item in missing_includes:
-            print(f"[FAIL] BMC harness lacks direct project header include: {item}", file=sys.stderr)
-        raise RuntimeError(
-            f"BMC header include audit failed ({len(missing_includes)} harnesses without includes)"
-        )
-    required_bmc_headers = (
-        "victorios/hal/IommuVtd.hpp",
-        "victorios/libc/Allocator.hpp",
-        "victorios/libc/PrintfScanf.hpp",
-        "victorios/libc/StdioCore.hpp",
-        "victorios/libc/PatternOps.hpp",
-        "victorios/sys/DispatchGuards.hpp",
-    )
-    uncovered_headers = [
-        hdr for hdr in required_bmc_headers if f'#include "{hdr}"' not in included_text
-    ]
-    if uncovered_headers:
-        for hdr in uncovered_headers:
-            print(f"[FAIL] Critical header not directly #include-d by any BMC harness: {hdr}", file=sys.stderr)
-        raise RuntimeError(
-            f"Critical BMC header coverage failed ({len(uncovered_headers)} uncovered headers)"
-        )
-    print(f"[PASS] Symbolic BMC inputs verified ({len(bmc_files)}/{len(bmc_files)} harnesses)")
 
+    _fail_if_nonempty(concrete_only, "BMC harness lacks symbolic nondet_ input", "Symbolic BMC audit failed", "concrete-only harnesses")
+    _fail_if_nonempty(missing_includes, "BMC harness lacks direct project header include", "BMC header include audit failed", "harnesses without includes")
+    uncovered = [hdr for hdr in _REQUIRED_BMC_HEADERS if f'#include "{hdr}"' not in included_text]
+    _fail_if_nonempty(uncovered, "Critical header not directly #include-d by any BMC harness", "Critical BMC header coverage failed", "uncovered headers")
+    print(f"[PASS] Symbolic BMC inputs verified ({len(bmc_files)}/{len(bmc_files)} harnesses)")
+    return len(bmc_files)
+
+
+def _fail_if_nonempty(items: list[str], prefix: str, error_title: str, unit: str) -> None:
+    """Print each failure entry and raise RuntimeError when items is non-empty."""
+    if not items:
+        return
+    for item in items:
+        print(f"[FAIL] {prefix}: {item}", file=sys.stderr)
+    raise RuntimeError(f"{error_title} ({len(items)} {unit})")
+
+
+def _audit_satisfies_tags(source_root: pathlib.Path, trace_rows: list[dict[str, Any]]) -> int:
+    """Verify @satisfies citations in public headers resolve to traced requirements."""
     traced_ids = {row["id"] for row in trace_rows}
     sat_re = re.compile(r"@satisfies\s+`?([A-Z0-9][A-Z0-9.\-]+)`?")
     sat_checked = 0
@@ -238,17 +241,24 @@ def extra_sysml_audits(
             sat_checked += 1
             if req_id not in traced_ids:
                 sat_dangling.append(f"{rel}: {req_id}")
+
     dispatch_hdr = inc_root / "sys" / "DispatchGuards.hpp"
     if not dispatch_hdr.is_file() or not sat_re.search(dispatch_hdr.read_text(encoding="utf-8")):
         raise RuntimeError("Missing @satisfies annotations in include/victorios/sys/DispatchGuards.hpp")
-    if sat_dangling:
-        for item in sat_dangling:
-            print(f"[FAIL] Dangling @satisfies tag: {item}", file=sys.stderr)
-        raise RuntimeError(f"@satisfies audit failed ({len(sat_dangling)} dangling references)")
+    _fail_if_nonempty(sat_dangling, "Dangling @satisfies tag", "@satisfies audit failed", "dangling references")
     print(f"[PASS] @satisfies symbol references verified ({sat_checked} citations)")
+    return sat_checked
 
+
+def extra_sysml_audits(
+    source_root: pathlib.Path,
+    trace_rows: list[dict[str, Any]],
+    orphan_audit: dict[str, Any],
+) -> dict[str, Any]:
+    """Run VictoriOS manual page, symbolic BMC, and @satisfies audits."""
+    del orphan_audit
     return {
-        "man_page_audit": {"pages_verified": len(utilities)},
-        "symbolic_bmc_audit": {"harnesses_verified": len(bmc_files)},
-        "satisfies_audit": {"citations_verified": sat_checked},
+        "man_page_audit": {"pages_verified": _audit_man_pages(source_root)},
+        "symbolic_bmc_audit": {"harnesses_verified": _audit_symbolic_bmc(source_root)},
+        "satisfies_audit": {"citations_verified": _audit_satisfies_tags(source_root, trace_rows)},
     }

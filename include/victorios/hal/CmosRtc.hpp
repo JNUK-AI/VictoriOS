@@ -67,13 +67,15 @@ inline constexpr uint8_t kRtcStatusDVrt = 0x80U;
 /// @brief Post Meridiem (`PM`) bit inside 12-hour RTC hours register readings (bit 7).
 inline constexpr uint8_t kRtcHourPmBit = 0x80U;
 
-/// @brief Fixed byte length of formatted International Organisation for Standardisation (`ISO`) 8601 output (`YYYY-MM-DDTHH:MM:SSZ\n`).
+/// @brief Fixed byte length of formatted International Organisation for Standardisation (`ISO`) 8601 output
+/// (`YYYY-MM-DDTHH:MM:SSZ\n`).
 inline constexpr size_t kRtcIso8601Length = 21U;
 
 /// @brief Maximum consecutive snapshot retries while avoiding second-rollover tearing.
 inline constexpr uint32_t kRtcSnapshotAttempts = 16U;
 
-/// @brief Calendar date and time snapshot exchanged across Ring-3 Inter-Process Communication (`IPC`) and Virtual File System (`VFS`) interfaces.
+/// @brief Calendar date and time snapshot exchanged across Ring-3 Inter-Process Communication (`IPC`) and Virtual File
+/// System (`VFS`) interfaces.
 struct RtcDateTime {
     /// @brief Full four-digit Gregorian year (`1970..9999`).
     uint16_t year { 1970U };
@@ -102,9 +104,9 @@ static_assert(sizeof(RtcDateTime) == 12U, "RtcDateTime must remain 12 bytes acro
 /// @return Decoded integer (`0..99`), or `0xFFU` when either nibble exceeds `9`.
 constexpr uint8_t bcdToBinary(uint8_t value) noexcept
 {
-    const uint8_t high = static_cast<uint8_t>(value >> 4U);
-    const uint8_t low = static_cast<uint8_t>(value & 0x0FU);
-    if (high > 9U || low > 9U)
+    const uint8_t high = static_cast<uint8_t>(static_cast<unsigned int>(value) >> 4U);
+    const uint8_t low  = static_cast<uint8_t>(value & 0x0FU);
+    if ((high > 9U) || (low > 9U))
         return 0xFFU;
     return static_cast<uint8_t>(high * 10U + low);
 }
@@ -124,7 +126,7 @@ constexpr uint8_t binaryToBcd(uint8_t value) noexcept
 /// @return True when year is a leap year.
 constexpr bool isLeapYear(uint16_t year) noexcept
 {
-    return (year % 4U == 0U && year % 100U != 0U) || (year % 400U == 0U);
+    return ((year % 4U == 0U) && (year % 100U != 0U)) || (year % 400U == 0U);
 }
 
 /// @brief Return the count of calendar days in a given Gregorian month.
@@ -133,25 +135,12 @@ constexpr bool isLeapYear(uint16_t year) noexcept
 /// @return Number of days (`28..31`), or zero when month is out of bounds.
 constexpr uint8_t daysInMonth(uint16_t year, uint8_t month) noexcept
 {
-    switch (month) {
-    case 1U:
-    case 3U:
-    case 5U:
-    case 7U:
-    case 8U:
-    case 10U:
-    case 12U:
-        return 31U;
-    case 4U:
-    case 6U:
-    case 9U:
-    case 11U:
-        return 30U;
-    case 2U:
-        return isLeapYear(year) ? 29U : 28U;
-    default:
+    if ((month < 1U) || (month > 12U))
         return 0U;
-    }
+    if (month == 2U)
+        return static_cast<unsigned char>(isLeapYear(year) ? 29U : 28U);
+    constexpr uint8_t kDaysPerMonth[12] = { 31U, 28U, 31U, 30U, 31U, 30U, 31U, 31U, 30U, 31U, 30U, 31U };
+    return kDaysPerMonth[month - 1U];
 }
 
 /// @brief Validate calendar and clock fields in RtcDateTime.
@@ -159,12 +148,12 @@ constexpr uint8_t daysInMonth(uint16_t year, uint8_t month) noexcept
 /// @return True when year (`1970..9999`), month, day, hour, minute, and second lie in range.
 constexpr bool isValidDateTime(const RtcDateTime& dt) noexcept
 {
-    if (dt.year < 1970U || dt.year > 9999U)
+    if ((dt.year < 1970U) || (dt.year > 9999U))
         return false;
     const uint8_t maxDay = daysInMonth(dt.year, dt.month);
-    if (maxDay == 0U || dt.day < 1U || dt.day > maxDay)
+    if ((maxDay == 0U) || (dt.day < 1U) || (dt.day > maxDay))
         return false;
-    if (dt.hour > 23U || dt.minute > 59U || dt.second > 59U)
+    if ((dt.hour > 23U) || (dt.minute > 59U) || (dt.second > 59U))
         return false;
     return true;
 }
@@ -178,22 +167,20 @@ constexpr bool dateTimeToEpochSeconds(const RtcDateTime& dt, int64_t& outEpoch) 
     if (!isValidDateTime(dt))
         return false;
 
-    int64_t year = static_cast<int64_t>(dt.year);
+    int64_t year        = static_cast<int64_t>(dt.year);
     const int64_t month = static_cast<int64_t>(dt.month);
-    const int64_t day = static_cast<int64_t>(dt.day);
+    const int64_t day   = static_cast<int64_t>(dt.day);
     year -= (month <= 2LL) ? 1LL : 0LL;
 
-    const int64_t era = (year >= 0LL ? year : year - 399LL) / 400LL;
-    const int64_t yoe = year - era * 400LL;
-    const int64_t adjMonth = month + (month > 2LL ? -3LL : 9LL);
-    const int64_t doy = (153LL * adjMonth + 2LL) / 5LL + day - 1LL;
-    const int64_t doe = yoe * 365LL + yoe / 4LL - yoe / 100LL + doy;
+    const int64_t era            = (year >= 0LL ? year : year - 399LL) / 400LL;
+    const int64_t yoe            = year - era * 400LL;
+    const int64_t adjMonth       = month + (month > 2LL ? -3LL : 9LL);
+    const int64_t doy            = (153LL * adjMonth + 2LL) / 5LL + day - 1LL;
+    const int64_t doe            = yoe * 365LL + yoe / 4LL - yoe / 100LL + doy;
     const int64_t daysSinceEpoch = era * 146097LL + doe - 719468LL;
 
-    outEpoch = daysSinceEpoch * 86400LL
-        + static_cast<int64_t>(dt.hour) * 3600LL
-        + static_cast<int64_t>(dt.minute) * 60LL
-        + static_cast<int64_t>(dt.second);
+    outEpoch = daysSinceEpoch * 86400LL + static_cast<int64_t>(dt.hour) * 3600LL
+        + static_cast<int64_t>(dt.minute) * 60LL + static_cast<int64_t>(dt.second);
     return true;
 }
 
@@ -206,35 +193,35 @@ constexpr bool epochSecondsToDateTime(int64_t epochSec, RtcDateTime& outDt) noex
     if (epochSec < 0LL)
         return false;
 
-    const int64_t days = epochSec / 86400LL;
+    const int64_t days   = epochSec / 86400LL;
     const int64_t remSec = epochSec % 86400LL;
 
     const int64_t shiftedDays = days + 719468LL;
-    const int64_t era = (shiftedDays >= 0LL ? shiftedDays : shiftedDays - 146096LL) / 146097LL;
-    const int64_t doe = shiftedDays - era * 146097LL;
-    const int64_t yoe = (doe - doe / 1460LL + doe / 36524LL - doe / 146096LL) / 365LL;
-    const int64_t doy = doe - (365LL * yoe + yoe / 4LL - yoe / 100LL);
-    const int64_t mp = (5LL * doy + 2LL) / 153LL;
-    const int64_t day = doy - (153LL * mp + 2LL) / 5LL + 1LL;
-    const int64_t month = mp + (mp < 10LL ? 3LL : -9LL);
-    const int64_t year = yoe + era * 400LL + (month <= 2LL ? 1LL : 0LL);
+    const int64_t era         = (shiftedDays >= 0LL ? shiftedDays : shiftedDays - 146096LL) / 146097LL;
+    const int64_t doe         = shiftedDays - era * 146097LL;
+    const int64_t yoe         = (doe - doe / 1460LL + doe / 36524LL - doe / 146096LL) / 365LL;
+    const int64_t doy         = doe - (365LL * yoe + yoe / 4LL - yoe / 100LL);
+    const int64_t mp          = (5LL * doy + 2LL) / 153LL;
+    const int64_t day         = doy - (153LL * mp + 2LL) / 5LL + 1LL;
+    const int64_t month       = mp + (mp < 10LL ? 3LL : -9LL);
+    const int64_t year        = yoe + era * 400LL + (month <= 2LL ? 1LL : 0LL);
 
-    if (year < 1970LL || year > 9999LL)
+    if ((year < 1970LL) || (year > 9999LL))
         return false;
 
     uint16_t yday = 0U;
     for (uint8_t m = 1U; m < static_cast<uint8_t>(month); ++m)
         yday = static_cast<uint16_t>(yday + daysInMonth(static_cast<uint16_t>(year), m));
-    yday = static_cast<uint16_t>(yday + static_cast<uint16_t>(day) - 1U);
+    yday = static_cast<uint16_t>(static_cast<unsigned int>(yday + static_cast<uint16_t>(day)) - 1U);
 
-    outDt.year = static_cast<uint16_t>(year);
-    outDt.month = static_cast<uint8_t>(month);
-    outDt.day = static_cast<uint8_t>(day);
-    outDt.hour = static_cast<uint8_t>(remSec / 3600LL);
-    outDt.minute = static_cast<uint8_t>((remSec % 3600LL) / 60LL);
-    outDt.second = static_cast<uint8_t>(remSec % 60LL);
-    outDt.weekday = static_cast<uint8_t>((days + 4LL) % 7LL);
-    outDt.yearday = yday;
+    outDt.year     = static_cast<uint16_t>(year);
+    outDt.month    = static_cast<uint8_t>(month);
+    outDt.day      = static_cast<uint8_t>(day);
+    outDt.hour     = static_cast<uint8_t>(remSec / 3600LL);
+    outDt.minute   = static_cast<uint8_t>((remSec % 3600LL) / 60LL);
+    outDt.second   = static_cast<uint8_t>(remSec % 60LL);
+    outDt.weekday  = static_cast<uint8_t>((days + 4LL) % 7LL);
+    outDt.yearday  = yday;
     outDt.reserved = 0U;
     return true;
 }
@@ -246,12 +233,12 @@ constexpr bool epochSecondsToDateTime(int64_t epochSec, RtcDateTime& outDt) noex
 /// @return Byte count `kRtcIso8601Length` written, or zero on invalid input or small buffer.
 constexpr size_t formatIso8601(const RtcDateTime& dt, char* out, size_t cap) noexcept
 {
-    if (out == nullptr || cap < kRtcIso8601Length || !isValidDateTime(dt))
+    if ((out == nullptr) || (cap < kRtcIso8601Length) || !isValidDateTime(dt))
         return 0U;
 
     auto writeTwo = [](char* dst, uint16_t val) noexcept {
-        dst[0] = static_cast<char>('0' + ((val / 10U) % 10U));
-        dst[1] = static_cast<char>('0' + (val % 10U));
+        dst[0] = static_cast<char>(static_cast<unsigned int>('0') + ((val / 10U) % 10U));
+        dst[1] = static_cast<char>(static_cast<unsigned int>('0') + (val % 10U));
     };
 
     writeTwo(out + 0U, static_cast<uint16_t>(dt.year / 100U));
@@ -275,15 +262,15 @@ constexpr size_t formatIso8601(const RtcDateTime& dt, char* out, size_t cap) noe
 
 /// @brief Freestanding CMOS RTC driver parameterized on a PortIoDevice transport.
 /// @tparam Io Static port I/O transport satisfying PortIoDevice.
-template <PortIoDevice Io>
-class CmosRtc {
+template <PortIoDevice Io> class CmosRtc {
 public:
     /// @brief Read one CMOS RTC register byte cleanly without disabling NMI.
     /// @param reg Register index in `[0..0x7F]`.
     /// @return Raw register byte returned from kCmosDataPort.
     static uint8_t readRegister(uint8_t reg) noexcept
     {
-        Io::writeByte(kCmosIndexPort, static_cast<uint8_t>(reg & kCmosIndexMask));
+        Io::writeByte(kCmosIndexPort,
+            static_cast<uint8_t>(static_cast<unsigned int>(reg) & static_cast<unsigned int>(kCmosIndexMask)));
         return Io::readByte(kCmosDataPort);
     }
 
@@ -292,7 +279,8 @@ public:
     /// @param value Byte value written into kCmosDataPort.
     static void writeRegister(uint8_t reg, uint8_t value) noexcept
     {
-        Io::writeByte(kCmosIndexPort, static_cast<uint8_t>(reg & kCmosIndexMask));
+        Io::writeByte(kCmosIndexPort,
+            static_cast<uint8_t>(static_cast<unsigned int>(reg) & static_cast<unsigned int>(kCmosIndexMask)));
         Io::writeByte(kCmosDataPort, value);
     }
 
@@ -300,7 +288,8 @@ public:
     /// @return True when kRtcStatusDVrt is set in kRtcRegStatusD.
     static bool isPowerValid() noexcept
     {
-        return (readRegister(kRtcRegStatusD) & kRtcStatusDVrt) != 0U;
+        return (static_cast<unsigned int>(readRegister(kRtcRegStatusD)) & static_cast<unsigned int>(kRtcStatusDVrt))
+            != 0U;
     }
 
     /// @brief Read a tear-free UTC RtcDateTime snapshot after waiting for UIP clear.
@@ -309,65 +298,13 @@ public:
     /// @return True on valid consistent snapshot, or false on timeout or corrupt register data.
     static bool readDateTime(RtcDateTime& outDt, uint32_t maxPolls = 10000U) noexcept
     {
-        RawSnapshot prev { };
         RawSnapshot curr { };
-        bool haveConsistent = false;
-
-        for (uint32_t attempt = 0U; attempt < kRtcSnapshotAttempts; ++attempt) {
-            if (!waitUntilNotUpdating(maxPolls))
-                return false;
-            curr = captureSnapshot();
-            if (!waitUntilNotUpdating(maxPolls))
-                return false;
-            prev = captureSnapshot();
-            if (prev == curr) {
-                haveConsistent = true;
-                break;
-            }
-        }
-        if (!haveConsistent)
+        if (!captureConsistentSnapshot(maxPolls, curr))
             return false;
-
-        const bool isBinary = (curr.statusB & kRtcStatusBBinary) != 0U;
-        const bool is24Hour = (curr.statusB & kRtcStatusB24Hour) != 0U;
-        const bool isPm = (curr.hour & kRtcHourPmBit) != 0U;
-        const uint8_t rawHourNoPm = static_cast<uint8_t>(curr.hour & ~kRtcHourPmBit);
-
-        const uint8_t second = decodeField(curr.second, isBinary);
-        const uint8_t minute = decodeField(curr.minute, isBinary);
-        uint8_t hour = decodeField(is24Hour ? curr.hour : rawHourNoPm, isBinary);
-        const uint8_t day = decodeField(curr.day, isBinary);
-        const uint8_t month = decodeField(curr.month, isBinary);
-        const uint8_t yearLow = decodeField(curr.year, isBinary);
-        const uint8_t century = decodeField(curr.century, isBinary);
-
-        if (second == 0xFFU || minute == 0xFFU || hour == 0xFFU
-            || day == 0xFFU || month == 0xFFU || yearLow == 0xFFU) {
-            return false;
-        }
-
-        if (!is24Hour) {
-            if (hour < 1U || hour > 12U)
-                return false;
-            if (!isPm && hour == 12U)
-                hour = 0U;
-            else if (isPm && hour < 12U)
-                hour = static_cast<uint8_t>(hour + 12U);
-        }
-
-        uint16_t fullYear = 0U;
-        if (century >= 19U && century <= 99U)
-            fullYear = static_cast<uint16_t>(static_cast<uint16_t>(century) * 100U + yearLow);
-        else
-            fullYear = static_cast<uint16_t>((yearLow >= 70U ? 1900U : 2000U) + yearLow);
 
         RtcDateTime parsed { };
-        parsed.year = fullYear;
-        parsed.month = month;
-        parsed.day = day;
-        parsed.hour = hour;
-        parsed.minute = minute;
-        parsed.second = second;
+        if (!decodeSnapshot(curr, parsed))
+            return false;
 
         int64_t epoch = 0LL;
         if (!dateTimeToEpochSeconds(parsed, epoch))
@@ -400,18 +337,22 @@ public:
         if (!epochSecondsToDateTime(epoch, norm))
             return false;
 
-        const uint8_t baseStatusB = static_cast<uint8_t>(readRegister(kRtcRegStatusB) & ~kRtcStatusBSet);
-        const bool isBinary = (baseStatusB & kRtcStatusBBinary) != 0U;
-        const bool is24Hour = (baseStatusB & kRtcStatusB24Hour) != 0U;
+        const uint8_t baseStatusB = static_cast<uint8_t>(
+            static_cast<unsigned int>(readRegister(kRtcRegStatusB)) & ~static_cast<unsigned int>(kRtcStatusBSet));
+        const bool isBinary
+            = (static_cast<unsigned int>(baseStatusB) & static_cast<unsigned int>(kRtcStatusBBinary)) != 0U;
+        const bool is24Hour
+            = (static_cast<unsigned int>(baseStatusB) & static_cast<unsigned int>(kRtcStatusB24Hour)) != 0U;
 
-        writeRegister(kRtcRegStatusB, static_cast<uint8_t>(baseStatusB | kRtcStatusBSet));
+        writeRegister(kRtcRegStatusB,
+            static_cast<uint8_t>(static_cast<unsigned int>(baseStatusB) | static_cast<unsigned int>(kRtcStatusBSet)));
 
         uint8_t encodedHour = 0U;
         if (is24Hour) {
             encodedHour = encodeField(norm.hour, isBinary);
         } else {
             const bool isPm = norm.hour >= 12U;
-            uint8_t h12 = static_cast<uint8_t>(norm.hour % 12U);
+            uint8_t h12     = static_cast<uint8_t>(norm.hour % 12U);
             if (h12 == 0U)
                 h12 = 12U;
             encodedHour = static_cast<uint8_t>(encodeField(h12, isBinary) | (isPm ? kRtcHourPmBit : 0U));
@@ -473,7 +414,8 @@ private:
     static bool waitUntilNotUpdating(uint32_t maxPolls) noexcept
     {
         for (uint32_t i = 0U; i < maxPolls; ++i) {
-            if ((readRegister(kRtcRegStatusA) & kRtcStatusAUip) == 0U)
+            if ((static_cast<unsigned int>(readRegister(kRtcRegStatusA)) & static_cast<unsigned int>(kRtcStatusAUip))
+                == 0U)
                 return true;
         }
         return false;
@@ -484,15 +426,94 @@ private:
     static RawSnapshot captureSnapshot() noexcept
     {
         return RawSnapshot {
-            .second = readRegister(kRtcRegSeconds),
-            .minute = readRegister(kRtcRegMinutes),
-            .hour = readRegister(kRtcRegHours),
-            .day = readRegister(kRtcRegDay),
-            .month = readRegister(kRtcRegMonth),
-            .year = readRegister(kRtcRegYear),
+            .second  = readRegister(kRtcRegSeconds),
+            .minute  = readRegister(kRtcRegMinutes),
+            .hour    = readRegister(kRtcRegHours),
+            .day     = readRegister(kRtcRegDay),
+            .month   = readRegister(kRtcRegMonth),
+            .year    = readRegister(kRtcRegYear),
             .century = readRegister(kRtcRegCentury),
             .statusB = readRegister(kRtcRegStatusB),
         };
+    }
+
+    /// @brief Capture two consecutive matching RTC register snapshots outside UIP.
+    /// @param maxPolls Maximum Status Register A reads per wait.
+    /// @param outSnap Receives the tear-free raw register snapshot.
+    /// @return True when two consecutive snapshots match cleanly.
+    static bool captureConsistentSnapshot(uint32_t maxPolls, RawSnapshot& outSnap) noexcept
+    {
+        for (uint32_t attempt = 0U; attempt < kRtcSnapshotAttempts; ++attempt) {
+            if (!waitUntilNotUpdating(maxPolls))
+                return false;
+            const RawSnapshot first = captureSnapshot();
+            if (!waitUntilNotUpdating(maxPolls))
+                return false;
+            const RawSnapshot second = captureSnapshot();
+            if (first == second) {
+                outSnap = first;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// @brief Convert a raw CMOS hour register byte into 24-hour clock format.
+    /// @param rawHour Raw hours register byte.
+    /// @param isBinary True when Status B selects binary mode.
+    /// @param is24Hour True when Status B selects 24-hour mode.
+    /// @param outHour Receives the decoded hour (`0..23`).
+    /// @return True when the raw hour decodes cleanly.
+    static constexpr bool decodeHour(uint8_t rawHour, bool isBinary, bool is24Hour, uint8_t& outHour) noexcept
+    {
+        const bool isPm = (static_cast<unsigned int>(rawHour) & static_cast<unsigned int>(kRtcHourPmBit)) != 0U;
+        const uint8_t masked
+            = static_cast<uint8_t>(static_cast<unsigned int>(rawHour) & ~static_cast<unsigned int>(kRtcHourPmBit));
+        uint8_t hour = decodeField(is24Hour ? rawHour : masked, isBinary);
+        if (hour == 0xFFU)
+            return false;
+        if (!is24Hour) {
+            if ((hour < 1U) || (hour > 12U))
+                return false;
+            if (!isPm && (hour == 12U))
+                hour = 0U;
+            else if (isPm && (hour < 12U))
+                hour = static_cast<uint8_t>(hour + 12U);
+        }
+        outHour = hour;
+        return true;
+    }
+
+    /// @brief Decode a tear-free RawSnapshot into calendar fields in RtcDateTime.
+    /// @param snap Captured raw CMOS register snapshot.
+    /// @param outDt Receives the decoded calendar fields.
+    /// @return True when every register decodes cleanly.
+    static constexpr bool decodeSnapshot(const RawSnapshot& snap, RtcDateTime& outDt) noexcept
+    {
+        const bool isBinary   = (snap.statusB & kRtcStatusBBinary) != 0U;
+        const bool is24Hour   = (snap.statusB & kRtcStatusB24Hour) != 0U;
+        const uint8_t second  = decodeField(snap.second, isBinary);
+        const uint8_t minute  = decodeField(snap.minute, isBinary);
+        const uint8_t day     = decodeField(snap.day, isBinary);
+        const uint8_t month   = decodeField(snap.month, isBinary);
+        const uint8_t yearLow = decodeField(snap.year, isBinary);
+        const uint8_t century = decodeField(snap.century, isBinary);
+        uint8_t hour          = 0U;
+        if ((second == 0xFFU) || (minute == 0xFFU) || (day == 0xFFU) || (month == 0xFFU) || (yearLow == 0xFFU)
+            || !decodeHour(snap.hour, isBinary, is24Hour, hour))
+            return false;
+
+        const uint16_t fullYear = ((century >= 19U) && (century <= 99U))
+            ? static_cast<uint16_t>(static_cast<uint16_t>(century) * 100U + yearLow)
+            : static_cast<uint16_t>((yearLow >= 70U ? 1900U : 2000U) + yearLow);
+
+        outDt.year   = fullYear;
+        outDt.month  = month;
+        outDt.day    = day;
+        outDt.hour   = hour;
+        outDt.minute = minute;
+        outDt.second = second;
+        return true;
     }
 
     /// @brief Decode one CMOS register value according to Status B data format.

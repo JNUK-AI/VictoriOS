@@ -55,8 +55,7 @@ extern "C" {
 /// @param action Suggested action string.
 /// @param component Component string.
 /// @return `MM_OK` when printed, `MM_NOMSG`/`MM_NOTOK` otherwise.
-int fmtmsg(long classification, const char* label, int severity, const char* text,
-    const char* action, const char* tag);
+int fmtmsg(long classification, const char* label, int severity, const char* text, const char* action, const char* tag);
 
 #ifdef __cplusplus
 }

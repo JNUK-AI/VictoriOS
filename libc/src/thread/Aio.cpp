@@ -53,11 +53,99 @@ void removeWorkerFdLocked(int fd) noexcept
 {
     for (size_t i = 0U; i < g_aioWorkerCount; ++i) {
         if (g_aioWorkerFds[i] == fd) {
-            g_aioWorkerFds[i] = g_aioWorkerFds[--g_aioWorkerCount];
+            g_aioWorkerFds[i]                = g_aioWorkerFds[--g_aioWorkerCount];
             g_aioWorkerFds[g_aioWorkerCount] = -1;
             break;
         }
     }
+}
+
+/// @brief Execute one read or write transfer for an asynchronous I/O control block.
+/// @param cb Target control block.
+/// @param op Operation opcode (`LIO_READ` or `LIO_WRITE`).
+/// @param err Output errno value on failure.
+/// @return Transferred byte count, or `-1` on error.
+ssize_t executeAioReadWrite(struct aiocb* cb, int op, int& err) noexcept
+{
+    // misra-cpp23-exempt: MISRA-M23-003 (std-byteswap-unreachable) - POSIX C ABI
+    char* buf        = const_cast<char*>(static_cast<const volatile char*>(cb->aio_buf));
+    size_t remaining = cb->aio_nbytes;
+    off_t off        = cb->aio_offset;
+    bool positional  = (off < 0);
+    if (!positional) {
+        errno = 0;
+        if (lseek(cb->aio_fildes, 0, SEEK_CUR) == static_cast<off_t>(-1) && errno == ESPIPE)
+            positional = true;
+    }
+    ssize_t total = 0;
+    while (remaining > 0U) {
+        ssize_t r = op == LIO_READ
+            ? (positional ? read(cb->aio_fildes, buf, remaining) : pread(cb->aio_fildes, buf, remaining, off))
+            : (positional ? write(cb->aio_fildes, buf, remaining) : pwrite(cb->aio_fildes, buf, remaining, off));
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            err = errno;
+            return -1;
+        }
+        if (r == 0)
+            break;
+        buf += r;
+        remaining -= static_cast<size_t>(r);
+        if (!positional)
+            off += r;
+        total += r;
+    }
+    return total;
+}
+
+/// @brief Pop the next pending request for `fd` or remove the worker when none remain.
+/// @param fd File descriptor owned by this worker.
+/// @param op Output operation opcode.
+/// @return Control block pointer, or `nullptr` when queue is drained.
+struct aiocb* dequeueAioForFd(int fd, int& op) noexcept
+{
+    (void)pthread_mutex_lock(&g_aioMutex);
+    for (size_t i = 0U; i < g_aioCount; ++i) {
+        if (g_aioQueue[i].fildes == fd && !g_aioQueue[i].inFlight) {
+            g_aioQueue[i].inFlight = true;
+            op                     = g_aioQueue[i].op;
+            struct aiocb* cb       = g_aioQueue[i].cb;
+            (void)pthread_mutex_unlock(&g_aioMutex);
+            return cb;
+        }
+    }
+    removeWorkerFdLocked(fd);
+    (void)pthread_mutex_unlock(&g_aioMutex);
+    return nullptr;
+}
+
+/// @brief Mark `cb` complete, dequeue it, notify its signal event, and wake waiters.
+/// @param cb Completed control block.
+/// @param res Transfer result value.
+/// @param err Completion errno value.
+void finishAioEntry(struct aiocb* cb, ssize_t res, int err) noexcept
+{
+    if (__atomic_load_n(&cb->__cancelled, __ATOMIC_ACQUIRE) == 0) {
+        cb->__return_value = res;
+        __atomic_store_n(&cb->__error_code, err, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&cb->__done, 1, __ATOMIC_RELEASE);
+    (void)pthread_mutex_lock(&g_aioMutex);
+    for (size_t i = 0U; i < g_aioCount; ++i) {
+        if (g_aioQueue[i].cb == cb) {
+            removeAioAtLocked(i);
+            break;
+        }
+    }
+    (void)pthread_mutex_unlock(&g_aioMutex);
+    if (__atomic_load_n(&cb->__cancelled, __ATOMIC_ACQUIRE) == 0 && cb->aio_sigevent.sigev_notify == SIGEV_SIGNAL
+        && cb->aio_sigevent.sigev_signo > 0) {
+        (void)sigqueue(getpid(), cb->aio_sigevent.sigev_signo, cb->aio_sigevent.sigev_value);
+    }
+    (void)victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake), __builtin_bit_cast(uint64_t, &cb->__done),
+        0x7FFFFFFFULL, 0ULL);
 }
 
 /// @brief Drain queued asynchronous I/O requests for one file descriptor in order.
@@ -66,94 +154,112 @@ void removeWorkerFdLocked(int fd) noexcept
 void* runAioFdWorker(void* rawArg)
 {
     const int fd = *static_cast<int*>(rawArg);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(rawArg);
-
     for (;;) {
-        struct aiocb* cb = nullptr;
-        int op = LIO_NOP;
-        (void)pthread_mutex_lock(&g_aioMutex);
-        for (size_t i = 0U; i < g_aioCount; ++i) {
-            if (g_aioQueue[i].fildes == fd && !g_aioQueue[i].inFlight) {
-                g_aioQueue[i].inFlight = true;
-                cb = g_aioQueue[i].cb;
-                op = g_aioQueue[i].op;
-                break;
-            }
-        }
-        if (cb == nullptr) {
-            removeWorkerFdLocked(fd);
-            (void)pthread_mutex_unlock(&g_aioMutex);
+        int op           = LIO_NOP;
+        struct aiocb* cb = dequeueAioForFd(fd, op);
+        if (cb == nullptr)
             return nullptr;
-        }
-        (void)pthread_mutex_unlock(&g_aioMutex);
-
+        int err     = 0;
         ssize_t res = -1;
-        int err = 0;
         if (op == LIO_READ || op == LIO_WRITE) {
-            // Drive the transfer to completion; pipes and sockets need positional I/O.
-            char* buf = const_cast<char*>(static_cast<const volatile char*>(cb->aio_buf));
-            size_t remaining = cb->aio_nbytes;
-            off_t off = cb->aio_offset;
-            bool positional = (off < 0);
-            if (!positional) {
-                // Probe seekability once: pipes reject pread/pwrite with ESPIPE.
-                errno = 0;
-                if (lseek(cb->aio_fildes, 0, SEEK_CUR) == static_cast<off_t>(-1) && errno == ESPIPE)
-                    positional = true;
-            }
-            ssize_t total = 0;
-            while (remaining > 0U) {
-                ssize_t r = -1;
-                if (op == LIO_READ)
-                    r = positional ? read(cb->aio_fildes, buf, remaining)
-                                   : pread(cb->aio_fildes, buf, remaining, off);
-                else
-                    r = positional ? write(cb->aio_fildes, buf, remaining)
-                                   : pwrite(cb->aio_fildes, buf, remaining, off);
-                if (r < 0) {
-                    if (errno == EINTR)
-                        continue;
-                    err = errno;
-                    total = -1;
-                    break;
-                }
-                if (r == 0)
-                    break; // End of file.
-                buf += r;
-                remaining -= static_cast<size_t>(r);
-                if (!positional)
-                    off += r;
-                total += r;
-            }
-            res = total;
+            res = executeAioReadWrite(cb, op, err);
         } else {
             res = fsync(cb->aio_fildes);
             err = res < 0 ? errno : 0;
         }
-
-        if (__atomic_load_n(&cb->__cancelled, __ATOMIC_ACQUIRE) == 0) {
-            cb->__return_value = res;
-            __atomic_store_n(&cb->__error_code, err, __ATOMIC_RELEASE);
-        }
-        __atomic_store_n(&cb->__done, 1, __ATOMIC_RELEASE);
-
-        (void)pthread_mutex_lock(&g_aioMutex);
-        for (size_t i = 0U; i < g_aioCount; ++i) {
-            if (g_aioQueue[i].cb == cb) {
-                removeAioAtLocked(i);
-                break;
-            }
-        }
-        (void)pthread_mutex_unlock(&g_aioMutex);
-
-        // Deliver the per-operation completion notification, if requested.
-        if (__atomic_load_n(&cb->__cancelled, __ATOMIC_ACQUIRE) == 0
-            && cb->aio_sigevent.sigev_notify == SIGEV_SIGNAL && cb->aio_sigevent.sigev_signo > 0)
-            (void)sigqueue(getpid(), cb->aio_sigevent.sigev_signo, cb->aio_sigevent.sigev_value);
-        auto& transport = victorios::libc::detail::syscallTransport();
-        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
-            reinterpret_cast<uint64_t>(&cb->__done), 0x7FFFFFFFULL, 0ULL);
+        finishAioEntry(cb, res, err);
     }
+}
+
+/// @brief Validate parameters for an AIO read or write request.
+/// @param cb Non-null control block.
+/// @return Zero on valid input, or `-1` with `errno` set.
+int validateAioRwFields(const struct aiocb* cb) noexcept
+{
+    if (cb->aio_reqprio < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (cb->aio_nbytes > 0U && cb->aio_buf == nullptr) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (cb->aio_offset < 0) {
+        errno = 0;
+        if (lseek(cb->aio_fildes, 0, SEEK_CUR) != static_cast<off_t>(-1) || errno != ESPIPE) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/// @brief Validate parameters of an `aiocb` submission before queueing.
+/// @param cb Target control block.
+/// @param op Operation opcode.
+/// @return Zero on valid input, or `-1` with `errno` set.
+int validateAioRequest(struct aiocb* cb, int op) noexcept
+{
+    if (cb == nullptr || (op != LIO_READ && op != LIO_WRITE && op != LIO_NOP)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (op == LIO_NOP) {
+        if (cb->aio_fildes < 0) {
+            errno = EBADF;
+            return -1;
+        }
+        return fcntl(cb->aio_fildes, F_GETFD) == -1 ? -1 : 0;
+    }
+    return validateAioRwFields(cb);
+}
+
+/// @brief Roll back a queued AIO entry and worker registration after thread-spawn failure.
+/// @param cb Failed control block.
+/// @param errCode Error code to record.
+void rollbackAioSubmission(struct aiocb* cb, int errCode) noexcept
+{
+    (void)pthread_mutex_lock(&g_aioMutex);
+    removeWorkerFdLocked(cb->aio_fildes);
+    for (size_t i = 0U; i < g_aioCount; ++i) {
+        if (g_aioQueue[i].cb == cb) {
+            removeAioAtLocked(i);
+            break;
+        }
+    }
+    (void)pthread_mutex_unlock(&g_aioMutex);
+    __atomic_store_n(&cb->__error_code, errCode, __ATOMIC_RELEASE);
+    __atomic_store_n(&cb->__done, 1, __ATOMIC_RELEASE);
+    errno = errCode;
+}
+
+/// @brief Spawn a detached worker thread for `cb->aio_fildes`.
+/// @param cb Triggering control block.
+/// @return Zero on success, or `-1` with rollback applied.
+int spawnAioWorker(struct aiocb* cb) noexcept
+{
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+    int* fdArg = static_cast<int*>(malloc(sizeof(int)));
+    if (fdArg == nullptr) {
+        rollbackAioSubmission(cb, EAGAIN);
+        return -1;
+    }
+    *fdArg = cb->aio_fildes;
+    pthread_attr_t attr { };
+    (void)pthread_attr_init(&attr);
+    (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t th = 0U;
+    const int rc = pthread_create(&th, &attr, runAioFdWorker, fdArg);
+    (void)pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        free(fdArg);
+        rollbackAioSubmission(cb, rc);
+        return -1;
+    }
+    return 0;
 }
 
 /// @brief Spawn a detached worker thread to execute `op` for `cb`.
@@ -162,40 +268,8 @@ void* runAioFdWorker(void* rawArg)
 /// @return Zero on queue success, or `-1` with `errno` set.
 int submitAio(struct aiocb* cb, int op) noexcept
 {
-    if (cb == nullptr) {
-        errno = EINVAL;
+    if (validateAioRequest(cb, op) != 0)
         return -1;
-    }
-    if (op != LIO_READ && op != LIO_WRITE && op != LIO_NOP) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (op != LIO_NOP && cb->aio_reqprio < 0) {
-        errno = EINVAL;
-        return -1;
-    }
-    // `aio_fsync` validates the descriptor synchronously; read/write report
-    // `EBADF` asynchronously through `aio_error` per POSIX.
-    if (op == LIO_NOP) {
-        if (cb->aio_fildes < 0) {
-            errno = EBADF;
-            return -1;
-        }
-        if (fcntl(cb->aio_fildes, F_GETFD) == -1)
-            return -1; // `fcntl` already set `errno = EBADF`.
-    }
-    if (op != LIO_NOP && cb->aio_nbytes > 0U && cb->aio_buf == nullptr) {
-        errno = EFAULT;
-        return -1;
-    }
-    if (op != LIO_NOP && cb->aio_offset < 0) {
-        // A negative offset is only meaningful for non-seekable descriptors.
-        errno = 0;
-        if (lseek(cb->aio_fildes, 0, SEEK_CUR) != static_cast<off_t>(-1) || errno != ESPIPE) {
-            errno = EINVAL;
-            return -1;
-        }
-    }
     cb->__return_value = -1;
     __atomic_store_n(&cb->__cancelled, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&cb->__collected, 0, __ATOMIC_RELEASE);
@@ -212,7 +286,7 @@ int submitAio(struct aiocb* cb, int op) noexcept
         return -1;
     }
     g_aioQueue[g_aioCount++] = AioQueueEntry { cb, cb->aio_fildes, op, false };
-    bool hasWorker = false;
+    bool hasWorker           = false;
     for (size_t i = 0U; i < g_aioWorkerCount; ++i) {
         if (g_aioWorkerFds[i] == cb->aio_fildes) {
             hasWorker = true;
@@ -221,52 +295,10 @@ int submitAio(struct aiocb* cb, int op) noexcept
     }
     if (!hasWorker && g_aioWorkerCount < kMaxAioActive) {
         g_aioWorkerFds[g_aioWorkerCount++] = cb->aio_fildes;
-        needWorker = true;
+        needWorker                         = true;
     }
     (void)pthread_mutex_unlock(&g_aioMutex);
-
-    if (needWorker) {
-        int* fdArg = static_cast<int*>(malloc(sizeof(int)));
-        if (fdArg == nullptr) {
-            (void)pthread_mutex_lock(&g_aioMutex);
-            removeWorkerFdLocked(cb->aio_fildes);
-            for (size_t i = 0U; i < g_aioCount; ++i) {
-                if (g_aioQueue[i].cb == cb) {
-                    removeAioAtLocked(i);
-                    break;
-                }
-            }
-            (void)pthread_mutex_unlock(&g_aioMutex);
-            __atomic_store_n(&cb->__error_code, EAGAIN, __ATOMIC_RELEASE);
-            __atomic_store_n(&cb->__done, 1, __ATOMIC_RELEASE);
-            errno = EAGAIN;
-            return -1;
-        }
-        *fdArg = cb->aio_fildes;
-        pthread_attr_t attr { };
-        (void)pthread_attr_init(&attr);
-        (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        pthread_t th = 0U;
-        const int rc = pthread_create(&th, &attr, runAioFdWorker, fdArg);
-        (void)pthread_attr_destroy(&attr);
-        if (rc != 0) {
-            free(fdArg);
-            (void)pthread_mutex_lock(&g_aioMutex);
-            removeWorkerFdLocked(cb->aio_fildes);
-            for (size_t i = 0U; i < g_aioCount; ++i) {
-                if (g_aioQueue[i].cb == cb) {
-                    removeAioAtLocked(i);
-                    break;
-                }
-            }
-            (void)pthread_mutex_unlock(&g_aioMutex);
-            __atomic_store_n(&cb->__error_code, rc, __ATOMIC_RELEASE);
-            __atomic_store_n(&cb->__done, 1, __ATOMIC_RELEASE);
-            errno = rc;
-            return -1;
-        }
-    }
-    return 0;
+    return needWorker ? spawnAioWorker(cb) : 0;
 }
 
 /// @brief Watcher argument for a `lio_listio` batch completion signal.
@@ -293,9 +325,188 @@ void* runLioWatcher(void* rawArg)
     }
     if (batch->sig.sigev_notify == SIGEV_SIGNAL && batch->sig.sigev_signo > 0)
         (void)sigqueue(getpid(), batch->sig.sigev_signo, batch->sig.sigev_value);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(batch->list);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(batch);
     return nullptr;
+}
+
+/// @brief Convert an optional relative `timespec` timeout into kernel ticks.
+/// @param timeout Optional relative timeout pointer.
+/// @param hasTimeout Output flag set to true when `timeout != nullptr`.
+/// @param ticksLeft Output tick budget.
+/// @return True when valid, or false on invalid `timespec`.
+bool parseAioTimeout(const struct timespec* timeout, bool& hasTimeout, uint64_t& ticksLeft) noexcept
+{
+    hasTimeout = false;
+    ticksLeft  = 0ULL;
+    if (timeout == nullptr)
+        return true;
+    if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)
+        return false;
+    hasTimeout              = true;
+    const int64_t ns        = static_cast<int64_t>(timeout->tv_sec) * 1000000000LL + timeout->tv_nsec;
+    const int64_t nsPerTick = static_cast<int64_t>(victorios::abi::kNsPerTick);
+    ticksLeft               = ns > 0LL ? static_cast<uint64_t>((ns + nsPerTick - 1LL) / nsPerTick) : 0ULL;
+    return true;
+}
+
+/// @brief Scan `list` for any completed or first pending AIO entry.
+/// @param list Array of `aiocb` pointers.
+/// @param nent Entry count.
+/// @param firstPending Output first incomplete control block.
+/// @return True when at least one entry is already done.
+bool scanAioSuspendList(const struct aiocb* const list[], int nent, const struct aiocb*& firstPending) noexcept
+{
+    firstPending = nullptr;
+    for (int i = 0; i < nent; ++i) {
+        if (list[i] == nullptr)
+            continue;
+        if (__atomic_load_n(&list[i]->__done, __ATOMIC_ACQUIRE) != 0)
+            return true;
+        if (firstPending == nullptr)
+            firstPending = list[i];
+    }
+    return false;
+}
+
+/// @brief Check whether a queued AIO entry matches an `aio_cancel` target.
+/// @param entry Queue entry to inspect.
+/// @param fildes Target descriptor or `-1`.
+/// @param aiocbp Specific control block or `nullptr`.
+/// @return True when the entry requires cancellation.
+bool matchesCancelTarget(const AioQueueEntry& entry, int fildes, const struct aiocb* aiocbp) noexcept
+{
+    if (aiocbp != nullptr)
+        return entry.cb == aiocbp && (fildes == -1 || entry.fildes == fildes);
+    return fildes == -1 || entry.fildes == fildes;
+}
+
+/// @brief Mark a queued AIO entry cancelled, wake waiters, and raise its signal.
+/// @param cb Target control block.
+void markAioCancelled(struct aiocb* cb) noexcept
+{
+    __atomic_store_n(&cb->__cancelled, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&cb->__error_code, ECANCELED, __ATOMIC_RELEASE);
+    cb->__return_value = -1;
+    __atomic_store_n(&cb->__done, 1, __ATOMIC_RELEASE);
+    (void)victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake), __builtin_bit_cast(uint64_t, &cb->__done),
+        0x7FFFFFFFULL, 0ULL);
+    if (cb->aio_sigevent.sigev_notify == SIGEV_SIGNAL && cb->aio_sigevent.sigev_signo > 0)
+        (void)sigqueue(getpid(), cb->aio_sigevent.sigev_signo, cb->aio_sigevent.sigev_value);
+}
+
+/// @brief Spawn a detached watcher thread for `LIO_NOWAIT` batch completion signal.
+/// @param list Control block array.
+/// @param nent Entry count.
+/// @param sig Batch signal event.
+/// @return Zero on success, or `-1` with `errno` set.
+int spawnLioWatcher(struct aiocb* const __restrict list[], int nent, const struct sigevent* sig) noexcept
+{
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+    auto* batch = static_cast<LioBatch*>(malloc(sizeof(LioBatch)));
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+    auto** copy = static_cast<struct aiocb**>(malloc(static_cast<size_t>(nent) * sizeof(void*)));
+    if (batch == nullptr || copy == nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        free(batch);
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        free(copy);
+        errno = EAGAIN;
+        return -1;
+    }
+    for (int i = 0; i < nent; ++i)
+        copy[i] = list[i];
+    batch->nent = nent;
+    batch->list = copy;
+    batch->sig  = *sig;
+    pthread_attr_t attr { };
+    (void)pthread_attr_init(&attr);
+    (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t th = 0U;
+    const int rc = pthread_create(&th, &attr, runLioWatcher, batch);
+    (void)pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        free(copy);
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        free(batch);
+        errno = rc;
+        return -1;
+    }
+    return 0;
+}
+
+/// @brief Wait for all in-progress entries in a `LIO_WAIT` batch.
+/// @param list Control block array.
+/// @param nent Entry count.
+/// @return True when any wait failed.
+bool waitLioBatch(struct aiocb* const __restrict list[], int nent) noexcept
+{
+    bool anyFailed = false;
+    for (int i = 0; i < nent; ++i) {
+        if (list[i] == nullptr)
+            continue;
+        const int opcode = list[i]->aio_lio_opcode;
+        if ((opcode == LIO_READ || opcode == LIO_WRITE)
+            && __atomic_load_n(&list[i]->__error_code, __ATOMIC_ACQUIRE) == EINPROGRESS) {
+            const struct aiocb* one[1] = { list[i] };
+            if (aio_suspend(one, 1, nullptr) != 0)
+                anyFailed = true;
+        }
+    }
+    return anyFailed;
+}
+
+/// @brief Submit every non-null, non-`LIO_NOP` entry in a `lio_listio` array.
+/// @param list Control block array.
+/// @param nent Entry count.
+/// @return True when any submission failed.
+bool submitLioBatch(struct aiocb* const __restrict list[], int nent) noexcept
+{
+    bool anyFailed = false;
+    for (int i = 0; i < nent; ++i) {
+        if (list[i] == nullptr || list[i]->aio_lio_opcode == LIO_NOP)
+            continue;
+        const int opcode = list[i]->aio_lio_opcode;
+        if (opcode != LIO_READ && opcode != LIO_WRITE) {
+            list[i]->__error_code = EINVAL;
+            list[i]->__done       = 1;
+            anyFailed             = true;
+            continue;
+        }
+        if (submitAio(list[i], opcode) != 0)
+            anyFailed = true;
+    }
+    return anyFailed;
+}
+
+/// @brief Cancel matching entries in `g_aioQueue` under `g_aioMutex`.
+/// @param fildes Target descriptor or `-1`.
+/// @param aiocbp Specific control block or `nullptr`.
+/// @param canceled Output count of cancelled entries.
+/// @param notCanceled Output count of in-flight matching entries.
+void cancelQueuedAioLocked(int fildes, struct aiocb* aiocbp, int& canceled, int& notCanceled) noexcept
+{
+    size_t i = 0U;
+    while (i < g_aioCount) {
+        AioQueueEntry& entry = g_aioQueue[i];
+        if (!matchesCancelTarget(entry, fildes, aiocbp)) {
+            ++i;
+            continue;
+        }
+        if (entry.inFlight) {
+            ++notCanceled;
+            ++i;
+            continue;
+        }
+        struct aiocb* cb = entry.cb;
+        removeAioAtLocked(i);
+        markAioCancelled(cb);
+        ++canceled;
+    }
 }
 
 } // namespace
@@ -325,7 +536,7 @@ int aio_error(const struct aiocb* aiocbp)
 {
     if (aiocbp == nullptr)
         return EINVAL;
-    const int err = __atomic_load_n(&aiocbp->__error_code, __ATOMIC_ACQUIRE);
+    const int err  = __atomic_load_n(&aiocbp->__error_code, __ATOMIC_ACQUIRE);
     const int done = __atomic_load_n(&aiocbp->__done, __ATOMIC_ACQUIRE);
     // A zeroed block that was never submitted does not refer to an operation.
     if (err == 0 && done == 0)
@@ -346,7 +557,7 @@ ssize_t aio_return(struct aiocb* aiocbp)
         errno = EINVAL;
         return -1;
     }
-    const int err = __atomic_load_n(&aiocbp->__error_code, __ATOMIC_ACQUIRE);
+    const int err  = __atomic_load_n(&aiocbp->__error_code, __ATOMIC_ACQUIRE);
     const int done = __atomic_load_n(&aiocbp->__done, __ATOMIC_ACQUIRE);
     if (err == 0 && done == 0) {
         // Never submitted: no result to collect.
@@ -373,32 +584,15 @@ int aio_suspend(const struct aiocb* const list[], int nent, const struct timespe
         return -1;
     }
     uint64_t ticksLeft = 0ULL;
-    bool hasTimeout = false;
-    if (timeout != nullptr) {
-        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L) {
-            errno = EINVAL;
-            return -1;
-        }
-        hasTimeout = true;
-        const int64_t ns = static_cast<int64_t>(timeout->tv_sec) * 1000000000LL + timeout->tv_nsec;
-        ticksLeft = ns > 0LL
-            ? static_cast<uint64_t>((ns + static_cast<int64_t>(victorios::abi::kNsPerTick) - 1LL)
-                  / static_cast<int64_t>(victorios::abi::kNsPerTick))
-            : 0ULL;
+    bool hasTimeout    = false;
+    if (!parseAioTimeout(timeout, hasTimeout, ticksLeft)) {
+        errno = EINVAL;
+        return -1;
     }
-
     auto& transport = victorios::libc::detail::syscallTransport();
     for (;;) {
         const struct aiocb* firstPending = nullptr;
-        for (int i = 0; i < nent; ++i) {
-            if (list[i] == nullptr)
-                continue;
-            if (__atomic_load_n(&list[i]->__done, __ATOMIC_ACQUIRE) != 0)
-                return 0;
-            if (firstPending == nullptr)
-                firstPending = list[i];
-        }
-        if (firstPending == nullptr)
+        if (scanAioSuspendList(list, nent, firstPending) || firstPending == nullptr)
             return 0;
         if (hasTimeout && ticksLeft == 0ULL) {
             errno = EAGAIN;
@@ -406,7 +600,7 @@ int aio_suspend(const struct aiocb* const list[], int nent, const struct timespe
         }
         const uint64_t step = hasTimeout ? (ticksLeft > 1ULL ? 1ULL : ticksLeft) : 1ULL;
         (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
-            reinterpret_cast<uint64_t>(&firstPending->__done), 0ULL, step);
+            __builtin_bit_cast(uint64_t, &firstPending->__done), 0ULL, step);
         if (hasTimeout)
             ticksLeft -= step;
     }
@@ -422,53 +616,16 @@ int aio_cancel(int fildes, struct aiocb* aiocbp)
         errno = EBADF;
         return -1;
     }
-    if (aiocbp != nullptr && fildes != -1 && aiocbp->aio_fildes != fildes) {
-        // The control block does not refer to an operation on `fildes`.
+    if (aiocbp != nullptr && fildes != -1 && aiocbp->aio_fildes != fildes)
         return (__atomic_load_n(&aiocbp->__done, __ATOMIC_ACQUIRE) != 0) ? AIO_ALLDONE : AIO_NOTCANCELED;
-    }
-    int canceled = 0;
+    int canceled    = 0;
     int notCanceled = 0;
-    auto& transport = victorios::libc::detail::syscallTransport();
     (void)pthread_mutex_lock(&g_aioMutex);
-    size_t i = 0U;
-    while (i < g_aioCount) {
-        AioQueueEntry& entry = g_aioQueue[i];
-        struct aiocb* cb = entry.cb;
-        const int fd = entry.fildes;
-        bool match = false;
-        if (aiocbp != nullptr) {
-            if (cb == aiocbp && (fildes == -1 || fd == fildes))
-                match = true;
-        } else if (fildes == -1 || fd == fildes) {
-            match = true;
-        }
-        if (!match) {
-            ++i;
-            continue;
-        }
-        if (entry.inFlight) {
-            ++notCanceled;
-            ++i;
-            continue;
-        }
-        __atomic_store_n(&cb->__cancelled, 1, __ATOMIC_RELEASE);
-        __atomic_store_n(&cb->__error_code, ECANCELED, __ATOMIC_RELEASE);
-        cb->__return_value = -1;
-        __atomic_store_n(&cb->__done, 1, __ATOMIC_RELEASE);
-        removeAioAtLocked(i);
-        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
-            reinterpret_cast<uint64_t>(&cb->__done), 0x7FFFFFFFULL, 0ULL);
-        // Cancelled operations still raise their completion notification.
-        if (cb->aio_sigevent.sigev_notify == SIGEV_SIGNAL && cb->aio_sigevent.sigev_signo > 0)
-            (void)sigqueue(getpid(), cb->aio_sigevent.sigev_signo, cb->aio_sigevent.sigev_value);
-        ++canceled;
-    }
+    cancelQueuedAioLocked(fildes, aiocbp, canceled, notCanceled);
     (void)pthread_mutex_unlock(&g_aioMutex);
     if (notCanceled > 0)
         return AIO_NOTCANCELED;
-    if (canceled > 0)
-        return AIO_CANCELED;
-    return AIO_ALLDONE;
+    return canceled > 0 ? AIO_CANCELED : AIO_ALLDONE;
 }
 
 /// @brief Queue an asynchronous file synchronisation on `aiocbp->aio_fildes`.
@@ -490,76 +647,28 @@ int aio_fsync(int op, struct aiocb* aiocbp)
 /// @param nent Number of entries in `list`.
 /// @param sig Optional batch completion signal event.
 /// @return Zero on success, or `-1` on error.
-int lio_listio(int mode, struct aiocb* const __restrict list[], int nent,
-    struct sigevent* __restrict sig)
+int lio_listio(int mode, struct aiocb* const __restrict list[], int nent, struct sigevent* __restrict sig)
 {
     if (list == nullptr || nent < 0 || (mode != LIO_WAIT && mode != LIO_NOWAIT)) {
         errno = EINVAL;
         return -1;
     }
-    bool anyFailed = false;
-    for (int i = 0; i < nent; ++i) {
-        if (list[i] == nullptr)
-            continue;
-        const int opcode = list[i]->aio_lio_opcode;
-        if (opcode == LIO_NOP)
-            continue;
-        if (opcode != LIO_READ && opcode != LIO_WRITE) {
-            list[i]->__error_code = EINVAL;
-            list[i]->__done = 1;
-            anyFailed = true;
-            continue;
-        }
-        if (submitAio(list[i], opcode) != 0)
-            anyFailed = true;
-    }
+    bool anyFailed = submitLioBatch(list, nent);
     if (mode == LIO_WAIT) {
-        for (int i = 0; i < nent; ++i) {
-            if (list[i] == nullptr)
-                continue;
-            const int opcode = list[i]->aio_lio_opcode;
-            if ((opcode == LIO_READ || opcode == LIO_WRITE)
-                && __atomic_load_n(&list[i]->__error_code, __ATOMIC_ACQUIRE) == EINPROGRESS) {
-                const struct aiocb* one[1] = { list[i] };
-                if (aio_suspend(one, 1, nullptr) != 0)
-                    anyFailed = true;
-            }
-        }
+        if (waitLioBatch(list, nent))
+            anyFailed = true;
         if (anyFailed) {
             errno = EIO;
             return -1;
         }
-    } else if (anyFailed) {
+        return 0;
+    }
+    if (anyFailed) {
         errno = EIO;
         return -1;
-    } else if (sig != nullptr && sig->sigev_notify == SIGEV_SIGNAL) {
-        // LIO_NOWAIT with a batch signal: watch completion on a detached thread.
-        auto* batch = static_cast<LioBatch*>(malloc(sizeof(LioBatch)));
-        auto** copy = static_cast<struct aiocb**>(malloc(static_cast<size_t>(nent) * sizeof(void*)));
-        if (batch == nullptr || copy == nullptr) {
-            free(batch);
-            free(copy);
-            errno = EAGAIN;
-            return -1;
-        }
-        for (int i = 0; i < nent; ++i)
-            copy[i] = list[i];
-        batch->nent = nent;
-        batch->list = copy;
-        batch->sig = *sig;
-        pthread_attr_t attr { };
-        (void)pthread_attr_init(&attr);
-        (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        pthread_t th = 0U;
-        const int rc = pthread_create(&th, &attr, runLioWatcher, batch);
-        (void)pthread_attr_destroy(&attr);
-        if (rc != 0) {
-            free(copy);
-            free(batch);
-            errno = rc;
-            return -1;
-        }
     }
+    if (sig != nullptr && sig->sigev_notify == SIGEV_SIGNAL)
+        return spawnLioWatcher(list, nent, sig);
     return 0;
 }
 

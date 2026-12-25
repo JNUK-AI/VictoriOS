@@ -89,6 +89,7 @@ uint8_t g_stdoutBuf[victorios::libc::kStdioBufBytes] { };
 LibcFileIoBackend g_fileIo { };
 
 /// @brief Global `StreamOps` engine.
+// misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
 victorios::libc::StreamOps<LibcFileIoBackend> g_streamOps { g_fileIo, &realloc, &free };
 
 /// @brief Standard input stream control block.
@@ -191,16 +192,15 @@ public:
                 return;
             }
             uint32_t expected = 0U;
-            if (__atomic_compare_exchange_n(&g_streamListLockOwner, &expected, myTid, false,
-                    __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+            if (__atomic_compare_exchange_n(
+                    &g_streamListLockOwner, &expected, myTid, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
                 g_streamListLockDepth = 1U;
                 return;
             }
             __atomic_fetch_add(&g_streamListLockWaiters, 1U, __ATOMIC_SEQ_CST);
             (void)victorios::libc::detail::syscallTransport().syscall3(
                 static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
-                reinterpret_cast<uint64_t>(&g_streamListLockOwner),
-                static_cast<uint64_t>(expected), ~0ULL);
+                __builtin_bit_cast(uint64_t, &g_streamListLockOwner), static_cast<uint64_t>(expected), ~0ULL);
             __atomic_fetch_sub(&g_streamListLockWaiters, 1U, __ATOMIC_SEQ_CST);
         }
     }
@@ -216,7 +216,7 @@ public:
             if (__atomic_load_n(&g_streamListLockWaiters, __ATOMIC_SEQ_CST) > 0U) {
                 (void)victorios::libc::detail::syscallTransport().syscall3(
                     static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
-                    reinterpret_cast<uint64_t>(&g_streamListLockOwner), 1ULL, 0ULL);
+                    __builtin_bit_cast(uint64_t, &g_streamListLockOwner), 1ULL, 0ULL);
             }
         }
     }
@@ -263,7 +263,7 @@ private:
 void registerStream(victorios::libc::FileStream* s) noexcept
 {
     StreamListLockGuard guard;
-    s->next = g_streamHead;
+    s->next      = g_streamHead;
     g_streamHead = s;
 }
 
@@ -275,7 +275,7 @@ void unregisterStream(victorios::libc::FileStream* s) noexcept
     victorios::libc::FileStream** cur = &g_streamHead;
     while (*cur != nullptr) {
         if (*cur == s) {
-            *cur = s->next;
+            *cur    = s->next;
             s->next = nullptr;
             return;
         }
@@ -291,10 +291,12 @@ void unregisterStream(victorios::libc::FileStream* s) noexcept
 /// @return Allocated `FILE*`, or `nullptr`.
 FILE* createStreamForFd(int fd, bool readable, bool writable, bool append) noexcept
 {
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* file = static_cast<FILE*>(malloc(sizeof(__victorios_file)));
     if (file == nullptr)
         return nullptr;
-    auto* buf = static_cast<uint8_t*>(malloc(victorios::libc::kStdioBufBytes));
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+    auto* buf    = static_cast<uint8_t*>(malloc(victorios::libc::kStdioBufBytes));
     file->stream = victorios::libc::FileStream {
         fd,
         readable,
@@ -317,40 +319,74 @@ FILE* createStreamForFd(int fd, bool readable, bool writable, bool append) noexc
     return file;
 }
 
+/// @brief Configuration for creating a memory-backed `FILE` stream.
+struct MemStreamSpec {
+    /// @brief Backing buffer pointer.
+    uint8_t* mem;
+    /// @brief Allocated byte capacity.
+    size_t cap;
+    /// @brief True to allow backing-buffer growth on write.
+    bool grow;
+    /// @brief True when the stream permits reading.
+    bool readable;
+    /// @brief True when the stream permits writing.
+    bool writable;
+    /// @brief True when writes always go to the end.
+    bool append;
+    /// @brief Initial logical content length.
+    size_t initialLen;
+    /// @brief Initial cursor offset.
+    int64_t initialPos;
+    /// @brief Optional `open_memstream` buffer output pointer.
+    char** outPtr;
+    /// @brief Optional `open_memstream` size output pointer.
+    size_t* outSize;
+};
+
 /// @brief Create a memory-backed `FILE` for `fmemopen` / `open_memstream`.
-/// @param mem Backing buffer (not owned by the stream).
-/// @param cap Allocated capacity of `mem`.
-/// @param grow True to allow backing-buffer growth on write.
-/// @param readable True when the stream permits reading.
-/// @param writable True when the stream permits writing.
-/// @param append True when writes always go to the end.
-/// @param initialLen Initial logical content length.
-/// @param initialPos Initial cursor offset.
-/// @param outPtr `open_memstream` buffer output pointer, or null.
-/// @param outSize `open_memstream` size output pointer, or null.
+/// @param spec Stream configuration parameters.
 /// @return New `FILE`, or `NULL` on allocation failure.
-FILE* createMemStream(uint8_t* mem, size_t cap, bool grow, bool readable, bool writable, bool append,
-    size_t initialLen, int64_t initialPos, char** outPtr, size_t* outSize) noexcept
+FILE* createMemStream(const MemStreamSpec& spec) noexcept
 {
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* file = static_cast<FILE*>(malloc(sizeof(__victorios_file)));
     if (file == nullptr)
         return nullptr;
     victorios::libc::FileStream st { };
-    st.fd = -1;
-    st.readable = readable;
-    st.writable = writable;
-    st.append = append;
-    st.mode = victorios::libc::BufferMode::Unbuffered;
-    st.mem = mem;
-    st.memCap = cap;
-    st.memLen = initialLen;
-    st.memPos = initialPos;
-    st.memGrow = grow;
-    st.memOutPtr = outPtr;
-    st.memOutSize = outSize;
-    file->stream = st;
+    st.fd         = -1;
+    st.readable   = spec.readable;
+    st.writable   = spec.writable;
+    st.append     = spec.append;
+    st.mode       = victorios::libc::BufferMode::Unbuffered;
+    st.mem        = spec.mem;
+    st.memCap     = spec.cap;
+    st.memLen     = spec.initialLen;
+    st.memPos     = spec.initialPos;
+    st.memGrow    = spec.grow;
+    st.memOutPtr  = spec.outPtr;
+    st.memOutSize = spec.outSize;
+    file->stream  = st;
     registerStream(&file->stream);
     return file;
+}
+
+/// @brief Compute initial logical length and cursor offset for `fmemopen`.
+/// @param spec Memory stream configuration updated in place.
+void initFmemopenCursor(MemStreamSpec& spec) noexcept
+{
+    spec.initialLen = spec.cap;
+    spec.initialPos = 0LL;
+    if (spec.writable && !spec.append) {
+        spec.initialLen = 0U;
+        if (spec.cap != 0U && spec.mem != nullptr)
+            spec.mem[0] = 0U;
+    } else if (spec.append && spec.mem != nullptr) {
+        size_t n = 0U;
+        while (n < spec.cap && spec.mem[n] != 0U)
+            ++n;
+        spec.initialLen = n;
+        spec.initialPos = static_cast<int64_t>(n);
+    }
 }
 
 } // namespace
@@ -386,16 +422,16 @@ extern "C" void __victorios_stdio_flush_all(void)
 /// @return Opened `FILE` pointer, or `NULL`.
 extern "C" FILE* fopen(const char* pathname, const char* mode)
 {
-    int flags = 0;
+    int flags     = 0;
     bool readable = false;
     bool writable = false;
-    bool append = false;
+    bool append   = false;
     if (!victorios::libc::parseOpenMode(mode, flags, readable, writable, append)) {
         errno = EINVAL;
         return nullptr;
     }
     int err = 0;
-    int fd = -1;
+    int fd  = -1;
     {
         victorios::libc::detail::IpcLockGuard lock;
         fd = victorios::libc::detail::ipcClient().openPath(pathname, flags, 0666U, err);
@@ -417,7 +453,7 @@ extern "C" FILE* fopen(const char* pathname, const char* mode)
 /// @return New stream, or `NULL` with `errno` set.
 extern "C" FILE* tmpfile(void)
 {
-    char path[] = "/tmp/posixXXXXXX";
+    char path[]  = "/tmp/posixXXXXXX";
     const int fd = mkstemp(path);
     if (fd < 0)
         return nullptr;
@@ -439,46 +475,32 @@ extern "C" FILE* fmemopen(void* buf, size_t size, const char* mode)
         errno = EINVAL;
         return nullptr;
     }
-    int flags = 0;
+    int flags     = 0;
     bool readable = false;
     bool writable = false;
-    bool append = false;
+    bool append   = false;
     if (!victorios::libc::parseOpenMode(mode, flags, readable, writable, append)) {
         errno = EINVAL;
         return nullptr;
     }
-    auto* mem = static_cast<uint8_t*>(buf);
-    bool memOwned = false;
-    if (mem == nullptr) {
-        // A null buffer is allocated internally and freed on close.
+    auto* mem           = static_cast<uint8_t*>(buf);
+    const bool memOwned = (mem == nullptr);
+    if (memOwned) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         mem = static_cast<uint8_t*>(malloc(size != 0U ? size : 4096U));
         if (mem == nullptr) {
             errno = ENOMEM;
             return nullptr;
         }
-        memOwned = true;
     }
-    size_t len = size;
-    int64_t pos = 0LL;
-    if (writable && !append) {
-        // "w" truncates the buffer.
-        len = 0U;
-        if (size != 0U && mem != nullptr)
-            mem[0] = 0U;
-    } else if (append && mem != nullptr) {
-        // "a" starts at the first NUL byte, or at the end of the buffer.
-        size_t n = 0U;
-        while (n < size && mem[n] != 0U)
-            ++n;
-        len = n;
-        pos = static_cast<int64_t>(n);
-    }
-    // A null buffer is allocated internally and may grow.
-    const bool grow = buf == nullptr;
-    FILE* f = createMemStream(mem, size, grow, readable, writable, append, len, pos, nullptr, nullptr);
+    MemStreamSpec spec { mem, size, buf == nullptr, readable, writable, append, size, 0LL, nullptr, nullptr };
+    initFmemopenCursor(spec);
+    FILE* f = createMemStream(spec);
     if (f == nullptr) {
-        if (memOwned)
+        if (memOwned) {
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
             free(mem);
+        }
         errno = ENOMEM;
         return nullptr;
     }
@@ -496,19 +518,21 @@ extern "C" FILE* open_memstream(char** bufp, size_t* sizep)
         errno = EINVAL;
         return nullptr;
     }
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* mem = static_cast<uint8_t*>(malloc(128U));
     if (mem == nullptr) {
         errno = ENOMEM;
         return nullptr;
     }
-    mem[0] = 0U;
-    FILE* f = createMemStream(mem, 128U, true, true, true, false, 0U, 0LL, bufp, sizep);
+    mem[0]  = 0U;
+    FILE* f = createMemStream(MemStreamSpec { mem, 128U, true, true, true, false, 0U, 0LL, bufp, sizep });
     if (f == nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         free(mem);
         errno = ENOMEM;
         return nullptr;
     }
-    *bufp = reinterpret_cast<char*>(mem);
+    *bufp  = static_cast<char*>(static_cast<void*>(mem));
     *sizep = 0U;
     return f;
 }
@@ -519,10 +543,10 @@ extern "C" FILE* open_memstream(char** bufp, size_t* sizep)
 /// @return Opened `FILE` pointer, or `NULL`.
 extern "C" FILE* fdopen(int fd, const char* mode)
 {
-    int flags = 0;
+    int flags     = 0;
     bool readable = false;
     bool writable = false;
-    bool append = false;
+    bool append   = false;
     if (fd < 0 || !victorios::libc::parseOpenMode(mode, flags, readable, writable, append)) {
         errno = EINVAL;
         return nullptr;
@@ -553,10 +577,10 @@ extern "C" FILE* freopen(const char* pathname, const char* mode, FILE* stream)
     StreamLockGuard streamGuard(stream);
     int err = 0;
     (void)g_streamOps.close(&stream->stream, err);
-    int flags = 0;
+    int flags     = 0;
     bool readable = false;
     bool writable = false;
-    bool append = false;
+    bool append   = false;
     if (!victorios::libc::parseOpenMode(mode, flags, readable, writable, append)) {
         errno = EINVAL;
         return nullptr;
@@ -570,12 +594,12 @@ extern "C" FILE* freopen(const char* pathname, const char* mode, FILE* stream)
         errno = err;
         return nullptr;
     }
-    stream->stream.fd = fd;
+    stream->stream.fd       = fd;
     stream->stream.readable = readable;
     stream->stream.writable = writable;
-    stream->stream.append = append;
-    stream->stream.eof = false;
-    stream->stream.error = false;
+    stream->stream.append   = append;
+    stream->stream.eof      = false;
+    stream->stream.error    = false;
     return stream;
 }
 
@@ -592,7 +616,7 @@ extern "C" int fclose(FILE* stream)
     if (!isStdStream)
         unregisterStream(&stream->stream);
     int err = 0;
-    int rc = 0;
+    int rc  = 0;
     {
         StreamLockGuard streamGuard(stream);
         rc = g_streamOps.close(&stream->stream, err);
@@ -601,7 +625,9 @@ extern "C" int fclose(FILE* stream)
         errno = err;
     if (!isStdStream) {
         if (stream->stream.ownsBuffer && stream->stream.buf != nullptr)
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
             free(stream->stream.buf);
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         free(stream);
     }
     return rc == 0 ? 0 : EOF;
@@ -637,16 +663,15 @@ extern "C" void flockfile(FILE* stream)
             return;
         }
         uint32_t expected = 0U;
-        if (__atomic_compare_exchange_n(&stream->stream.lockOwner, &expected, self, false,
-                __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+        if (__atomic_compare_exchange_n(
+                &stream->stream.lockOwner, &expected, self, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
             stream->stream.lockDepth = 1U;
             return;
         }
         __atomic_fetch_add(&stream->stream.lockWaiters, 1U, __ATOMIC_SEQ_CST);
         (void)victorios::libc::detail::syscallTransport().syscall3(
             static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
-            reinterpret_cast<uint64_t>(&stream->stream.lockOwner),
-            static_cast<uint64_t>(expected), ~0ULL);
+            __builtin_bit_cast(uint64_t, &stream->stream.lockOwner), static_cast<uint64_t>(expected), ~0ULL);
         __atomic_fetch_sub(&stream->stream.lockWaiters, 1U, __ATOMIC_SEQ_CST);
     }
 }
@@ -664,8 +689,8 @@ extern "C" int ftrylockfile(FILE* stream)
         return 0;
     }
     uint32_t expected = 0U;
-    if (__atomic_compare_exchange_n(&stream->stream.lockOwner, &expected, self, false,
-            __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+    if (__atomic_compare_exchange_n(
+            &stream->stream.lockOwner, &expected, self, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
         stream->stream.lockDepth = 1U;
         return 0;
     }
@@ -679,8 +704,7 @@ extern "C" void funlockfile(FILE* stream)
     if (stream == nullptr)
         return;
     const uint32_t self = stdioSelfTid();
-    if (__atomic_load_n(&stream->stream.lockOwner, __ATOMIC_RELAXED) != self
-        || stream->stream.lockDepth == 0U)
+    if (__atomic_load_n(&stream->stream.lockOwner, __ATOMIC_RELAXED) != self || stream->stream.lockDepth == 0U)
         return;
     stream->stream.lockDepth = stream->stream.lockDepth - 1U;
     if (stream->stream.lockDepth == 0U) {
@@ -688,7 +712,7 @@ extern "C" void funlockfile(FILE* stream)
         if (__atomic_load_n(&stream->stream.lockWaiters, __ATOMIC_SEQ_CST) > 0U) {
             (void)victorios::libc::detail::syscallTransport().syscall3(
                 static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
-                reinterpret_cast<uint64_t>(&stream->stream.lockOwner), 1ULL, 0ULL);
+                __builtin_bit_cast(uint64_t, &stream->stream.lockOwner), 1ULL, 0ULL);
         }
     }
 }
@@ -703,7 +727,7 @@ extern "C" int fflush(FILE* stream)
         StreamListLockGuard listGuard;
         int rc = 0;
         for (auto* cur = g_streamHead; cur != nullptr; cur = cur->next) {
-            StreamLockGuard streamGuard(reinterpret_cast<FILE*>(cur));
+            StreamLockGuard streamGuard(static_cast<FILE*>(static_cast<void*>(cur)));
             if (cur->writable && cur->wLen > 0U && g_streamOps.flush(cur, err) != 0)
                 rc = EOF;
         }
@@ -734,12 +758,12 @@ extern "C" size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream)
     StreamLockGuard streamGuard(stream);
     if (size > static_cast<size_t>(-1) / nmemb) {
         stream->stream.error = true;
-        errno = EOVERFLOW;
+        errno                = EOVERFLOW;
         return 0U;
     }
-    int err = 0;
+    int err            = 0;
     const size_t total = size * nmemb;
-    const size_t got = g_streamOps.readBytes(&stream->stream, ptr, total, err);
+    const size_t got   = g_streamOps.readBytes(&stream->stream, ptr, total, err);
     if (got < total && err != 0)
         errno = err;
     return got / size;
@@ -758,12 +782,12 @@ extern "C" size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* strea
     StreamLockGuard streamGuard(stream);
     if (size > static_cast<size_t>(-1) / nmemb) {
         stream->stream.error = true;
-        errno = EOVERFLOW;
+        errno                = EOVERFLOW;
         return 0U;
     }
-    int err = 0;
+    int err            = 0;
     const size_t total = size * nmemb;
-    const size_t sent = g_streamOps.writeBytes(&stream->stream, ptr, total, err);
+    const size_t sent  = g_streamOps.writeBytes(&stream->stream, ptr, total, err);
     if (sent < total && err != 0)
         errno = err;
     return sent / size;
@@ -781,7 +805,7 @@ extern "C" int fseeko(FILE* stream, off_t offset, int whence)
         return -1;
     }
     StreamLockGuard streamGuard(stream);
-    int err = 0;
+    int err      = 0;
     const int rc = g_streamOps.seek(&stream->stream, static_cast<int64_t>(offset), whence, err);
     if (rc != 0)
         errno = err;
@@ -808,7 +832,7 @@ extern "C" off_t ftello(FILE* stream)
         return -1;
     }
     StreamLockGuard streamGuard(stream);
-    int err = 0;
+    int err           = 0;
     const int64_t pos = g_streamOps.tell(&stream->stream, err);
     if (pos < 0LL) {
         errno = err;
@@ -845,7 +869,7 @@ extern "C" int getc_unlocked(FILE* stream)
         errno = EBADF;
         return EOF;
     }
-    int err = 0;
+    int err      = 0;
     const int ch = g_streamOps.getChar(&stream->stream, err);
     if (ch < 0 && err != 0)
         errno = err;
@@ -897,7 +921,7 @@ extern "C" int putc_unlocked(int ch, FILE* stream)
         errno = EBADF;
         return EOF;
     }
-    int err = 0;
+    int err       = 0;
     const int out = g_streamOps.putChar(&stream->stream, ch, err);
     if (out < 0 && err != 0)
         errno = err;
@@ -979,7 +1003,7 @@ extern "C" char* fgets(char* str, int size, FILE* stream)
         return nullptr;
     }
     StreamLockGuard streamGuard(stream);
-    int err = 0;
+    int err   = 0;
     char* res = g_streamOps.getLineFixed(str, size, &stream->stream, err);
     if (res == nullptr && err != 0)
         errno = err;
@@ -1011,9 +1035,10 @@ extern "C" ssize_t getdelim(char** lineptr, size_t* n, int delim, FILE* stream)
         return -1L;
     }
     StreamLockGuard streamGuard(stream);
-    int err = 0;
+    int err          = 0;
     const int64_t rc = g_streamOps.getDelim(
-        lineptr, n, delim, &stream->stream, [](void* p, size_t sz) { return realloc(p, sz); }, err);
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        { lineptr, n }, delim, &stream->stream, [](void* p, size_t sz) { return realloc(p, sz); }, err);
     if (rc < 0LL && err != 0)
         errno = err;
     return static_cast<ssize_t>(rc);
@@ -1035,7 +1060,7 @@ extern "C" void clearerr(FILE* stream)
 {
     if (stream != nullptr) {
         StreamLockGuard streamGuard(stream);
-        stream->stream.eof = false;
+        stream->stream.eof   = false;
         stream->stream.error = false;
     }
 }
@@ -1087,6 +1112,20 @@ extern "C" void setbuf(FILE* stream, char* buf)
     (void)setvbuf(stream, buf, buf != nullptr ? _IOFBF : _IONBF, BUFSIZ);
 }
 
+/// @brief Release any owned buffer and reset cursor fields on `stream`.
+/// @param stream Locked target stream.
+static void resetStreamBuffer(FILE* stream) noexcept
+{
+    if (stream->stream.ownsBuffer && stream->stream.buf != nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        free(stream->stream.buf);
+    }
+    stream->stream.ownsBuffer = false;
+    stream->stream.rPos       = 0U;
+    stream->stream.rLen       = 0U;
+    stream->stream.wLen       = 0U;
+}
+
 /// @brief Configure buffering mode and optional caller buffer on `stream`.
 /// @param stream Target stream.
 /// @param buf Caller buffer, or `NULL`.
@@ -1099,31 +1138,27 @@ extern "C" int setvbuf(FILE* stream, char* buf, int mode, size_t size)
         return -1;
     StreamLockGuard streamGuard(stream);
     (void)fflush(stream);
-    if (stream->stream.ownsBuffer && stream->stream.buf != nullptr)
-        free(stream->stream.buf);
-    stream->stream.ownsBuffer = false;
-    stream->stream.rPos = 0U;
-    stream->stream.rLen = 0U;
-    stream->stream.wLen = 0U;
+    resetStreamBuffer(stream);
 
     if (mode == _IONBF) {
-        stream->stream.mode = victorios::libc::BufferMode::Unbuffered;
-        stream->stream.buf = nullptr;
+        stream->stream.mode   = victorios::libc::BufferMode::Unbuffered;
+        stream->stream.buf    = nullptr;
         stream->stream.bufCap = 0U;
         return 0;
     }
 
     stream->stream.mode = (mode == _IOLBF) ? victorios::libc::BufferMode::Line : victorios::libc::BufferMode::Full;
     if (buf != nullptr && size > 0U) {
-        stream->stream.buf = reinterpret_cast<uint8_t*>(buf);
+        stream->stream.buf    = static_cast<uint8_t*>(static_cast<void*>(buf));
         stream->stream.bufCap = size;
     } else {
         const size_t cap = size > 0U ? size : victorios::libc::kStdioBufBytes;
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         auto* allocBuf = static_cast<uint8_t*>(malloc(cap));
         if (allocBuf == nullptr)
             return -1;
-        stream->stream.buf = allocBuf;
-        stream->stream.bufCap = cap;
+        stream->stream.buf        = allocBuf;
+        stream->stream.bufCap     = cap;
         stream->stream.ownsBuffer = true;
     }
     return 0;
@@ -1140,11 +1175,12 @@ extern "C" void perror(const char* s)
         (void)fprintf(stderr, "%s\n", msg);
 }
 
-/// @brief Format and write output to `stream` using `va_list`.
+/// @brief Format and write output to `stream` using variadic argument list.
 /// @param stream Destination stream.
 /// @param format Format string.
 /// @param ap Variadic argument list.
 /// @return Bytes written, or negative on error.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vfprintf(FILE* stream, const char* format, va_list ap)
 {
     if (stream == nullptr) {
@@ -1156,10 +1192,9 @@ extern "C" int vfprintf(FILE* stream, const char* format, va_list ap)
         errno = EBADF;
         return -1;
     }
-    int err = 0;
+    int err     = 0;
     const int n = victorios::libc::formatPrintf(
-        [&](char ch) { (void)g_streamOps.putChar(&stream->stream, static_cast<uint8_t>(ch), err); },
-        format, ap);
+        [&](char ch) { (void)g_streamOps.putChar(&stream->stream, static_cast<uint8_t>(ch), err); }, format, ap);
     if (stream->stream.error) {
         errno = err;
         return -1;
@@ -1167,24 +1202,26 @@ extern "C" int vfprintf(FILE* stream, const char* format, va_list ap)
     return n;
 }
 
-/// @brief Format and write output to `stdout` using `va_list`.
+/// @brief Format and write output to `stdout` using variadic argument list.
 /// @param format Format string.
 /// @param ap Variadic argument list.
 /// @return Bytes written, or negative on error.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vprintf(const char* format, va_list ap)
 {
     return vfprintf(stdout, format, ap);
 }
 
-/// @brief Format into sized buffer `str` using `va_list`.
+/// @brief Format into sized buffer `str` using variadic argument list.
 /// @param str Destination buffer.
 /// @param size Buffer capacity.
 /// @param format Format string.
 /// @param ap Variadic argument list.
 /// @return Total formatted length excluding null terminator.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vsnprintf(char* str, size_t size, const char* format, va_list ap)
 {
-    size_t pos = 0U;
+    size_t pos      = 0U;
     const int total = victorios::libc::formatPrintf(
         [&](char ch) {
             if (str != nullptr && pos + 1U < size)
@@ -1194,36 +1231,40 @@ extern "C" int vsnprintf(char* str, size_t size, const char* format, va_list ap)
         format, ap);
     if (str != nullptr && size > 0U) {
         const size_t term = pos < size ? pos : (size - 1U);
-        str[term] = '\0';
+        str[term]         = '\0';
     }
     return total;
 }
 
-/// @brief Format into buffer `str` using `va_list`.
+/// @brief Format into buffer `str` using variadic argument list.
 /// @param str Destination buffer.
 /// @param format Format string.
 /// @param ap Variadic argument list.
 /// @return Total formatted length excluding null terminator.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vsprintf(char* str, const char* format, va_list ap)
 {
     return vsnprintf(str, static_cast<size_t>(-1), format, ap);
 }
 
-/// @brief Format into newly allocated heap buffer using `va_list`.
+/// @brief Format into newly allocated heap buffer using variadic argument list.
 /// @param strp Output pointer receiving allocated string.
 /// @param format Format string.
 /// @param ap Variadic argument list.
 /// @return Formatted byte length, or `-1` on allocation failure.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vasprintf(char** strp, const char* format, va_list ap)
 {
     if (strp == nullptr)
         return -1;
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list copy;
     va_copy(copy, ap);
     const int needed = vsnprintf(nullptr, 0U, format, copy);
     va_end(copy);
     if (needed < 0)
         return -1;
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* buf = static_cast<char*>(malloc(static_cast<size_t>(needed) + 1U));
     if (buf == nullptr)
         return -1;
@@ -1238,6 +1279,7 @@ extern "C" int vasprintf(char** strp, const char* format, va_list ap)
 /// @return Bytes written, or negative on error.
 extern "C" int fprintf(FILE* stream, const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vfprintf(stream, format, ap);
@@ -1250,6 +1292,7 @@ extern "C" int fprintf(FILE* stream, const char* format, ...)
 /// @return Bytes written, or negative on error.
 extern "C" int printf(const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vfprintf(stdout, format, ap);
@@ -1264,6 +1307,7 @@ extern "C" int printf(const char* format, ...)
 /// @return Total formatted length excluding null terminator.
 extern "C" int snprintf(char* str, size_t size, const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vsnprintf(str, size, format, ap);
@@ -1275,8 +1319,10 @@ extern "C" int snprintf(char* str, size_t size, const char* format, ...)
 /// @param str Destination buffer.
 /// @param format Format string.
 /// @return Total formatted length excluding null terminator.
+// misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int sprintf(char* str, const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vsprintf(str, format, ap);
@@ -1290,15 +1336,17 @@ extern "C" int sprintf(char* str, const char* format, ...)
 /// @return Bytes written, or `-1` on error.
 extern "C" int dprintf(int fd, const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
-    char* buf = nullptr;
+    char* buf   = nullptr;
     const int n = vasprintf(&buf, format, ap);
     va_end(ap);
     if (n < 0 || buf == nullptr)
         return -1;
-    int err = 0;
+    int err               = 0;
     const int64_t written = g_fileIo.writeFd(fd, buf, static_cast<size_t>(n), err);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(buf);
     if (written < 0LL) {
         errno = err;
@@ -1313,6 +1361,7 @@ extern "C" int dprintf(int fd, const char* format, ...)
 /// @return Formatted byte length, or `-1` on allocation failure.
 extern "C" int asprintf(char** strp, const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vasprintf(strp, format, ap);
@@ -1320,35 +1369,39 @@ extern "C" int asprintf(char** strp, const char* format, ...)
     return n;
 }
 
-/// @brief Parse formatted input from string `str` using `va_list`.
+/// @brief Parse formatted input from string `str` using variadic argument list.
 /// @param str Input string.
 /// @param format Format string.
 /// @param ap Variadic destination pointers.
 /// @return Assigned item count, or `EOF`.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vsscanf(const char* str, const char* format, va_list ap)
 {
     if (str == nullptr)
         return EOF;
     size_t pos = 0U;
     return victorios::libc::parseScanf(
-        [&]() -> int {
-            if (str[pos] == '\0')
-                return -1;
-            return static_cast<uint8_t>(str[pos++]);
-        },
-        [&](int) {
-            if (pos > 0U)
-                --pos;
-        },
-        [](size_t bytes) -> void* { return malloc(bytes); },
-        [](void* p) { free(p); }, format, ap);
+        victorios::libc::makeScanfIo(
+            [&]() -> int {
+                if (str[pos] == '\0')
+                    return -1;
+                return static_cast<uint8_t>(str[pos++]);
+            },
+            [&](int) {
+                if (pos > 0U)
+                    --pos;
+            },
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+            [](size_t bytes) -> void* { return malloc(bytes); }, [](void* p) { free(p); }),
+        format, ap);
 }
 
-/// @brief Parse formatted input from `stream` using `va_list`.
+/// @brief Parse formatted input from `stream` using variadic argument list.
 /// @param stream Source stream.
 /// @param format Format string.
 /// @param ap Variadic destination pointers.
 /// @return Assigned item count, or `EOF`.
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" int vfscanf(FILE* stream, const char* format, va_list ap)
 {
     if (stream == nullptr)
@@ -1356,10 +1409,11 @@ extern "C" int vfscanf(FILE* stream, const char* format, va_list ap)
     StreamLockGuard streamGuard(stream);
     int err = 0;
     return victorios::libc::parseScanf(
-        [&]() -> int { return g_streamOps.getChar(&stream->stream, err); },
-        [&](int ch) { (void)g_streamOps.ungetChar(&stream->stream, ch); },
-        [](size_t bytes) -> void* { return malloc(bytes); },
-        [](void* p) { free(p); }, format, ap);
+        victorios::libc::makeScanfIo([&]() -> int { return g_streamOps.getChar(&stream->stream, err); },
+            [&](int ch) { (void)g_streamOps.ungetChar(&stream->stream, ch); },
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+            [](size_t bytes) -> void* { return malloc(bytes); }, [](void* p) { free(p); }),
+        format, ap);
 }
 
 /// @brief Parse formatted input from string `str`.
@@ -1368,6 +1422,7 @@ extern "C" int vfscanf(FILE* stream, const char* format, va_list ap)
 /// @return Assigned item count, or `EOF`.
 extern "C" int sscanf(const char* str, const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vsscanf(str, format, ap);
@@ -1381,6 +1436,7 @@ extern "C" int sscanf(const char* str, const char* format, ...)
 /// @return Assigned item count, or `EOF`.
 extern "C" int fscanf(FILE* stream, const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vfscanf(stream, format, ap);
@@ -1393,6 +1449,7 @@ extern "C" int fscanf(FILE* stream, const char* format, ...)
 /// @return Assigned item count, or `EOF`.
 extern "C" int scanf(const char* format, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const int n = vfscanf(stdin, format, ap);

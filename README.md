@@ -17,7 +17,7 @@ Every kernel module, server, and library function traces back to `SysML` v2 mode
 | **C Library & Linker** | Freestanding C++23 `libc.a`, `libm.a`, `libc.so`, and static position-independent executable (`PIE`) `ld-victorios.so` |
 | **Interactive Userland** | Sovereign `/bin/sh` shell, `89` base `POSIX.1-2024` `XCU` utilities, and `89` `mdoc(7)` manual pages |
 | **Boot, Storage & Net** | Custom `UEFI` loader, Intel VT-d `IOMMU`, `TAR` ramdisk, cached `ext2` on `AHCI`/`SATA`, and `IPv4` on `e1000` `NIC` |
-| **Formal Verification** | `SysML` v2 `@NormativeRef` traces, `TLA+`/`TLC`, `Z3` `SMT`, symbolic `ESBMC`, `68` `GTest` suites, and `0` orphan files |
+| **Formal Verification** | `504` concrete `SysML` v2 reqs, `6` `TLA+`, `13` `Z3` `SMT`, `55` `ESBMC`, `72` `GTest` suites, `0` orphans |
 
 *Acronyms introduced here: virtual Dynamic Shared Object (`vDSO`), Satisfiability Modulo Theories (`SMT`).*
 
@@ -115,8 +115,8 @@ For low-level internal symbols and lock ordering, see [ARCHITECTURE.md](ARCHITEC
 ### 5. Prove Code Against Formal Models
 
 - Tag every `SysML` v2 requirement with an authoritative `@NormativeRef` standard and clause.
-- Check models and C++23 code with `TLA+`/`TLC`, `Z3` `SMT`, and symbolic `ESBMC` vacuity probes.
-- Run `68` host `GTest` suites (`377` tests), `gcov` coverage, sanitisers, fuzzing, and an `11`-category testing matrix.
+- Check models and C++23 code with `6` `TLA+` models, `13` `Z3` `SMT` proofs, and `55` `ESBMC` vacuity probes.
+- Run `72` host `GTest` suites (`394` tests), `gcov` coverage, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
 
 ---
 
@@ -206,7 +206,7 @@ VictoriOS is a verified reference OS, not a general-purpose desktop distribution
 
 Install host tools: `clang`, `clang++`, `lld-link`, `ld.lld`, `g++`, `gcov`, `cmake`, `ninja`, `gtest`, `clang-format`, `doxygen`, `qemu-system-x86_64`, `edk2-ovmf`, `dosfstools`, `mtools`, `python3`, and `curl`.
 
-Configure, build, and run all `11` CMake Test (`CTest`) quality gates:
+Configure, build, and run all `12` CMake Test (`CTest`) quality gates:
 
 ```bash
 cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
@@ -244,6 +244,7 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 | `qemu_smp4_boot_test` | Multi-core (`-smp 4`) boot, `AP` startup, and `TLB` shootdown checks | `QEMU` + `OVMF` (`tests/qemu/test_smp_boot.py`) |
 | `host_sanitisers_and_fuzz_check` | `ASan`/`UBSan` core suites plus `2` `libFuzzer` targets | Clang (`tools/vanguard`) |
 | `test_matrix_check` | `11`-discipline full-spectrum testing matrix with zero waivers | Python (`tools/vanguard`) |
+| `code_standards_check` | Clean Code, Object-Oriented Programming (`OOP`), namespaces, and `MISRA` C++:2023 rules | `libclang` + Python (`tools/vanguard`) |
 
 ---
 
@@ -274,6 +275,7 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 - Core OS Hardening and Verification Report: [docs/reports/core-os-hardening-and-verification-report.md](docs/reports/core-os-hardening-and-verification-report.md)
 - Core OS Performance Baseline: [docs/reports/core-os-performance-baseline.md](docs/reports/core-os-performance-baseline.md)
 - Core OS Performance Optimisation: [Core OS Performance Optimisation](docs/reports/core-os-performance-optimization.md)
+- Core OS Standards, Verification, and `LTO` Report: [core-os-standards-verification-and-lto-report.md](docs/reports/core-os-standards-verification-and-lto-report.md)
 - Manual Page Glossary: [docs/man/GLOSSARY.md](docs/man/GLOSSARY.md)
 - Utility Manual Pages (`mdoc(7)`): `docs/man/man1/` (`89` sovereign `XCU` utilities)
 

@@ -69,7 +69,11 @@ int main()
     VICTORIOS_VERIFY_ASSERT(scrub[0] == 0U && scrub[1] == 0U && scrub[2] == 0U && scrub[3] == 0U);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    VICTORIOS_VERIFY_ASSERT(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
 
     return 0;

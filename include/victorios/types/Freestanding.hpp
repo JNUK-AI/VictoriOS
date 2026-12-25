@@ -9,16 +9,14 @@ namespace victorios::types {
 /// @brief Compile-time type identity trait that evaluates to false for distinct types.
 /// @tparam T First type to compare.
 /// @tparam U Second type to compare.
-template <typename T, typename U>
-struct IsSame {
+template <typename T, typename U> struct IsSame {
     /// @brief False value when T and U are distinct types.
     static constexpr bool value = false;
 };
 
 /// @brief Compile-time type identity trait specialisation that evaluates to true for identical types.
 /// @tparam T Type to compare against itself.
-template <typename T>
-struct IsSame<T, T> {
+template <typename T> struct IsSame<T, T> {
     /// @brief True value when both template arguments are identical.
     static constexpr bool value = true;
 };
@@ -40,8 +38,7 @@ concept ContiguousRangeFor = requires(Container& c) {
 
 /// @brief Non-owning view over a contiguous sequence of elements.
 /// @tparam T Element type referenced by the span.
-template <typename T>
-class Span {
+template <typename T> class Span {
 public:
     /// @brief Construct an empty Span that references no elements.
     constexpr Span() noexcept = default;
@@ -59,6 +56,7 @@ public:
     /// @tparam N Number of elements in the array.
     /// @param arr Reference to the fixed-size array.
     template <size_t N>
+    // misra-cpp23-exempt: MISRA-M23-014 (ranges-cpp23) - implicit non-owning view matches std::span
     constexpr Span(T (&arr)[N]) noexcept
         : m_data(arr)
         , m_size(N)
@@ -69,6 +67,7 @@ public:
     /// @tparam Container Container that provides data() and size().
     /// @param container Source container whose storage outlives the Span.
     template <ContiguousRangeFor<T> Container>
+    // misra-cpp23-exempt: MISRA-M23-014 (ranges-cpp23) - implicit non-owning view matches std::span
     constexpr Span(Container& container) noexcept
         : m_data(container.data())
         , m_size(container.size())
@@ -83,6 +82,7 @@ public:
             { c.data() } -> SameAs<T*>;
             { c.size() } -> SameAs<size_t>;
         }
+    // misra-cpp23-exempt: MISRA-M23-014 (ranges-cpp23) - implicit non-owning view matches std::span
     constexpr Span(const Container& container) noexcept
         : m_data(container.data())
         , m_size(container.size())
@@ -91,28 +91,46 @@ public:
 
     /// @brief Return a pointer to the first element.
     /// @return Pointer to the first element, or nullptr when empty.
-    constexpr T* data() const noexcept { return m_data; }
+    constexpr T* data() const noexcept
+    {
+        return m_data;
+    }
 
     /// @brief Return the number of elements in the sequence.
     /// @return Element count.
-    constexpr size_t size() const noexcept { return m_size; }
+    constexpr size_t size() const noexcept
+    {
+        return m_size;
+    }
 
     /// @brief Check whether the Span contains zero elements.
     /// @return True when size() equals zero.
-    constexpr bool empty() const noexcept { return m_size == 0U; }
+    constexpr bool empty() const noexcept
+    {
+        return m_size == 0U;
+    }
 
     /// @brief Access an element by zero-based index.
     /// @param index Element index strictly less than size().
     /// @return Reference to the element at index.
-    constexpr T& operator[](size_t index) const noexcept { return m_data[index]; }
+    constexpr T& operator[](size_t index) const noexcept
+    {
+        return m_data[index];
+    }
 
     /// @brief Return an iterator pointer to the first element.
     /// @return Pointer to the first element.
-    constexpr T* begin() const noexcept { return m_data; }
+    constexpr T* begin() const noexcept
+    {
+        return m_data;
+    }
 
     /// @brief Return an iterator pointer one past the last element.
     /// @return Pointer equal to data() + size().
-    constexpr T* end() const noexcept { return m_data + m_size; }
+    constexpr T* end() const noexcept
+    {
+        return m_data + m_size;
+    }
 
     /// @brief Return a sub-span starting at offset with up to count elements.
     /// @param offset Starting element offset inside this Span.
@@ -123,7 +141,7 @@ public:
         if (offset >= m_size)
             return Span<T> { };
         const size_t available = m_size - offset;
-        const size_t clamped = count < available ? count : available;
+        const size_t clamped   = count < available ? count : available;
         return Span<T>(m_data + offset, clamped);
     }
 
@@ -151,6 +169,7 @@ public:
 
     /// @brief Construct a StringView from a null-terminated C string.
     /// @param cstr Null-terminated string pointer, or nullptr for an empty view.
+    // misra-cpp23-exempt: MISRA-M23-014 (ranges-cpp23) - implicit conversion matches std::string_view
     constexpr StringView(const char* cstr) noexcept
         : m_data(cstr)
         , m_size(computeLength(cstr))
@@ -159,28 +178,46 @@ public:
 
     /// @brief Return a pointer to the character buffer.
     /// @return Character pointer, or nullptr when empty.
-    constexpr const char* data() const noexcept { return m_data; }
+    constexpr const char* data() const noexcept
+    {
+        return m_data;
+    }
 
     /// @brief Return the number of characters in the view.
     /// @return Character count.
-    constexpr size_t size() const noexcept { return m_size; }
+    constexpr size_t size() const noexcept
+    {
+        return m_size;
+    }
 
     /// @brief Check whether the StringView contains zero characters.
     /// @return True when size() equals zero.
-    constexpr bool empty() const noexcept { return m_size == 0U; }
+    constexpr bool empty() const noexcept
+    {
+        return m_size == 0U;
+    }
 
     /// @brief Access a character by zero-based index.
     /// @param index Character index strictly less than size().
     /// @return Character at index.
-    constexpr char operator[](size_t index) const noexcept { return m_data[index]; }
+    constexpr char operator[](size_t index) const noexcept
+    {
+        return m_data[index];
+    }
 
     /// @brief Return an iterator pointer to the first character.
     /// @return Pointer to the first character.
-    constexpr const char* begin() const noexcept { return m_data; }
+    constexpr const char* begin() const noexcept
+    {
+        return m_data;
+    }
 
     /// @brief Return an iterator pointer one past the last character.
     /// @return Pointer equal to data() + size().
-    constexpr const char* end() const noexcept { return m_data + m_size; }
+    constexpr const char* end() const noexcept
+    {
+        return m_data + m_size;
+    }
 
 private:
     /// @brief Compute the length of a null-terminated C string.

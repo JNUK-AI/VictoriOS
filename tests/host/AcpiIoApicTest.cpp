@@ -12,7 +12,10 @@ using namespace victorios::hal;
 struct MockPhysMem {
     static inline std::unordered_map<uint64_t, const uint8_t*> regions { };
 
-    static void reset() { regions.clear(); }
+    static void reset()
+    {
+        regions.clear();
+    }
 
     static void mapRegion(uint64_t phys, const void* ptr)
     {
@@ -39,7 +42,7 @@ void finalizeSdtChecksum(uint8_t* table, size_t len)
 void finalizeRsdpChecksums(AcpiRsdp& rsdp)
 {
     const auto* bytes = reinterpret_cast<const uint8_t*>(&rsdp);
-    uint8_t sum = 0U;
+    uint8_t sum       = 0U;
     for (size_t i = 0U; i < kAcpiRsdpV1Len; ++i)
         sum = static_cast<uint8_t>(sum + bytes[i]);
     rsdp.checksum = static_cast<uint8_t>(rsdp.checksum - sum);
@@ -60,7 +63,7 @@ struct MockIoApicMmio {
     {
         sel = 0U;
         regs.clear();
-        regs[kIoApicRegId] = static_cast<uint32_t>(id) << 24U;
+        regs[kIoApicRegId]  = static_cast<uint32_t>(id) << 24U;
         regs[kIoApicRegVer] = (static_cast<uint32_t>(maxRedir) << 16U) | static_cast<uint32_t>(ver);
     }
 
@@ -96,9 +99,9 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     uint8_t madtBuf[sizeof(AcpiMadtHeader) + 8U + 8U + 12U + 10U + 12U] { };
     auto* madt = reinterpret_cast<AcpiMadtHeader*>(madtBuf);
     std::memcpy(madt->sdt.signature, "APIC", 4U);
-    madt->sdt.length = static_cast<uint32_t>(sizeof(madtBuf));
+    madt->sdt.length   = static_cast<uint32_t>(sizeof(madtBuf));
     madt->lapicAddress = 0xFEE00000U;
-    madt->flags = 1U;
+    madt->flags        = 1U;
 
     size_t off = sizeof(AcpiMadtHeader);
     // Entry 0: enabled CPU APIC ID 2
@@ -116,27 +119,27 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     madtBuf[off + 4] = 0U;
     off += 8U;
     // Entry 1: IOAPIC ID 1 @ 0xFEC01000, GSI base 0
-    madtBuf[off + 0] = kMadtEntryIoApic;
-    madtBuf[off + 1] = 12U;
-    madtBuf[off + 2] = 1U;
-    const uint32_t ioAddr = 0xFEC01000U;
+    madtBuf[off + 0]       = kMadtEntryIoApic;
+    madtBuf[off + 1]       = 12U;
+    madtBuf[off + 2]       = 1U;
+    const uint32_t ioAddr  = 0xFEC01000U;
     const uint32_t gsiBase = 0U;
     std::memcpy(madtBuf + off + 4U, &ioAddr, 4U);
     std::memcpy(madtBuf + off + 8U, &gsiBase, 4U);
     off += 12U;
     // Entry 2: ISO IRQ 9 -> GSI 21 active-low + level-triggered (flags 0x000F)
-    madtBuf[off + 0] = kMadtEntryIso;
-    madtBuf[off + 1] = 10U;
-    madtBuf[off + 2] = 0U;
-    madtBuf[off + 3] = 9U;
+    madtBuf[off + 0]      = kMadtEntryIso;
+    madtBuf[off + 1]      = 10U;
+    madtBuf[off + 2]      = 0U;
+    madtBuf[off + 3]      = 9U;
     const uint32_t isoGsi = 21U;
     std::memcpy(madtBuf + off + 4U, &isoGsi, 4U);
     madtBuf[off + 8U] = 0x0FU;
     madtBuf[off + 9U] = 0x00U;
     off += 10U;
     // Entry 5: 64-bit LAPIC address override
-    madtBuf[off + 0] = kMadtEntryLocalApicOverride;
-    madtBuf[off + 1] = 12U;
+    madtBuf[off + 0]       = kMadtEntryLocalApicOverride;
+    madtBuf[off + 1]       = 12U;
     const uint64_t lapic64 = 0x00000001FEE00000ULL;
     std::memcpy(madtBuf + off + 4U, &lapic64, 8U);
     finalizeSdtChecksum(madtBuf, sizeof(madtBuf));
@@ -149,15 +152,15 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     uint8_t xsdtBuf[sizeof(AcpiSdtHeader) + 16U] { };
     auto* xsdt = reinterpret_cast<AcpiSdtHeader*>(xsdtBuf);
     std::memcpy(xsdt->signature, "XSDT", 4U);
-    xsdt->length = static_cast<uint32_t>(sizeof(xsdtBuf));
+    xsdt->length              = static_cast<uint32_t>(sizeof(xsdtBuf));
     const uint64_t entries[2] = { 0x100000ULL, 0x200000ULL };
     std::memcpy(xsdtBuf + sizeof(AcpiSdtHeader), entries, sizeof(entries));
     finalizeSdtChecksum(xsdtBuf, sizeof(xsdtBuf));
 
     AcpiRsdp rsdp { };
     std::memcpy(rsdp.signature, "RSD PTR ", 8U);
-    rsdp.revision = 2U;
-    rsdp.length = sizeof(AcpiRsdp);
+    rsdp.revision    = 2U;
+    rsdp.length      = sizeof(AcpiRsdp);
     rsdp.xsdtAddress = 0x300000ULL;
     finalizeRsdpChecksums(rsdp);
 
@@ -179,7 +182,7 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     EXPECT_EQ(info.isos[0].irqSource, 9U);
     EXPECT_EQ(info.isos[0].gsi, 21U);
 
-    bool activeLow = false;
+    bool activeLow      = false;
     bool levelTriggered = false;
     EXPECT_EQ(info.resolveIsaIrq(9U, activeLow, levelTriggered), 21U);
     EXPECT_TRUE(activeLow);
@@ -196,21 +199,21 @@ TEST(AcpiIoApicTest, SupportsRsdtFallbackAndRejectsInvalidTables)
     uint8_t madtBuf[sizeof(AcpiMadtHeader)] { };
     auto* madt = reinterpret_cast<AcpiMadtHeader*>(madtBuf);
     std::memcpy(madt->sdt.signature, "APIC", 4U);
-    madt->sdt.length = sizeof(AcpiMadtHeader);
+    madt->sdt.length   = sizeof(AcpiMadtHeader);
     madt->lapicAddress = 0xFEE00000U;
     finalizeSdtChecksum(madtBuf, sizeof(madtBuf));
 
     uint8_t rsdtBuf[sizeof(AcpiSdtHeader) + 8U] { };
     auto* rsdt = reinterpret_cast<AcpiSdtHeader*>(rsdtBuf);
     std::memcpy(rsdt->signature, "RSDT", 4U);
-    rsdt->length = sizeof(rsdtBuf);
+    rsdt->length              = sizeof(rsdtBuf);
     const uint32_t entries[2] = { 0U, 0x200000U };
     std::memcpy(rsdtBuf + sizeof(AcpiSdtHeader), entries, sizeof(entries));
     finalizeSdtChecksum(rsdtBuf, sizeof(rsdtBuf));
 
     AcpiRsdp rsdp { };
     std::memcpy(rsdp.signature, "RSD PTR ", 8U);
-    rsdp.revision = 0U;
+    rsdp.revision    = 0U;
     rsdp.rsdtAddress = 0x300000U;
     finalizeRsdpChecksums(rsdp);
 
@@ -234,9 +237,9 @@ TEST(AcpiIoApicTest, SupportsRsdtFallbackAndRejectsInvalidTables)
     uint8_t badRecMadt[sizeof(AcpiMadtHeader) + 4U] { };
     std::memcpy(badRecMadt, madtBuf, sizeof(AcpiMadtHeader));
     reinterpret_cast<AcpiMadtHeader*>(badRecMadt)->sdt.length = sizeof(badRecMadt);
-    badRecMadt[sizeof(AcpiMadtHeader) + 0] = 1U;
-    badRecMadt[sizeof(AcpiMadtHeader) + 1] = 1U; // invalid < 2
-    badRecMadt[9] = 0U;
+    badRecMadt[sizeof(AcpiMadtHeader) + 0]                    = 1U;
+    badRecMadt[sizeof(AcpiMadtHeader) + 1]                    = 1U; // invalid < 2
+    badRecMadt[9]                                             = 0U;
     finalizeSdtChecksum(badRecMadt, sizeof(badRecMadt));
     MockPhysMem::mapRegion(0x200000ULL, badRecMadt);
     EXPECT_FALSE(AcpiMadtParser<MockPhysMem>::parse(0x400000ULL, info));
@@ -253,7 +256,7 @@ TEST(AcpiIoApicTest, InitializesIoApicRoutesRedirEntriesAndMasksPins)
     MockIoApicMmio::reset(2U, 0x20U, 23U);
     IoApic<MockIoApicMmio> ioApic;
     EXPECT_FALSE(ioApic.isInitialized());
-    EXPECT_FALSE(ioApic.routeIrq(0U, 48U, 0U, false, false));
+    EXPECT_FALSE(ioApic.routeIrq(0U, IoApicRouteConfig { 48U, 0U, false, false, false }));
     EXPECT_FALSE(ioApic.maskPin(0U));
     EXPECT_FALSE(ioApic.unmaskPin(0U));
     EXPECT_EQ(ioApic.readRedirEntry(0U), UINT64_MAX);
@@ -274,7 +277,7 @@ TEST(AcpiIoApicTest, InitializesIoApicRoutesRedirEntriesAndMasksPins)
     EXPECT_NE(ioApic.readRedirEntry(11U) & kIoApicFlagMasked, 0ULL);
 
     // Route pin 11 to vector 59, LAPIC ID 3, active-low, level-triggered, masked.
-    ASSERT_TRUE(ioApic.routeIrq(11U, 59U, 3U, true, true, true));
+    ASSERT_TRUE(ioApic.routeIrq(11U, IoApicRouteConfig { 59U, 3U, true, true, true }));
     uint64_t redir = ioApic.readRedirEntry(11U);
     EXPECT_EQ(redir & 0xFFULL, 59ULL);
     EXPECT_EQ((redir >> 56U) & 0xFFULL, 3ULL);
@@ -289,7 +292,7 @@ TEST(AcpiIoApicTest, InitializesIoApicRoutesRedirEntriesAndMasksPins)
     ASSERT_TRUE(ioApic.maskPin(11U));
     EXPECT_NE(ioApic.readRedirEntry(11U) & kIoApicFlagMasked, 0ULL);
 
-    EXPECT_FALSE(ioApic.routeIrq(24U, 59U, 0U, false, false));
+    EXPECT_FALSE(ioApic.routeIrq(24U, IoApicRouteConfig { 59U, 0U, false, false, false }));
     EXPECT_FALSE(ioApic.maskPin(24U));
     EXPECT_FALSE(ioApic.unmaskPin(24U));
     EXPECT_EQ(ioApic.readRedirEntry(24U), UINT64_MAX);

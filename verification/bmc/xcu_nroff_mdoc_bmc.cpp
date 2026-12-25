@@ -29,7 +29,11 @@ int main()
     assert(victorios::xcu::isMdocInlineMacro("Nm", 2U));
     assert(victorios::xcu::isMdocPunct(".", 1U));
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

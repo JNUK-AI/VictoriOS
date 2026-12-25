@@ -1,3 +1,5 @@
+#include "victorios/libc/StringOps.hpp"
+
 #include <mntent.h>
 
 #include <stdio.h>
@@ -29,10 +31,10 @@ struct mntent* storageRecord() noexcept
 {
     static struct mntent rec { };
     rec.mnt_fsname = g_storage.fsname;
-    rec.mnt_dir = g_storage.dir;
-    rec.mnt_type = g_storage.type;
-    rec.mnt_opts = g_storage.opts;
-    rec.mnt_freq = 0;
+    rec.mnt_dir    = g_storage.dir;
+    rec.mnt_type   = g_storage.type;
+    rec.mnt_opts   = g_storage.opts;
+    rec.mnt_freq   = 0;
     rec.mnt_passno = 0;
     return &rec;
 }
@@ -80,10 +82,10 @@ extern "C" struct mntent* getmntent(FILE* stream)
     if (fgets(g_storage.line, sizeof(g_storage.line), stream) == nullptr)
         return nullptr;
     const char* p = g_storage.line;
-    p = copyToken(p, g_storage.fsname, sizeof(g_storage.fsname));
-    p = copyToken(p, g_storage.dir, sizeof(g_storage.dir));
-    p = copyToken(p, g_storage.type, sizeof(g_storage.type));
-    p = copyToken(p, g_storage.opts, sizeof(g_storage.opts));
+    p             = copyToken(p, g_storage.fsname, sizeof(g_storage.fsname));
+    p             = copyToken(p, g_storage.dir, sizeof(g_storage.dir));
+    p             = copyToken(p, g_storage.type, sizeof(g_storage.type));
+    p             = copyToken(p, g_storage.opts, sizeof(g_storage.opts));
     return storageRecord();
 }
 
@@ -95,8 +97,8 @@ extern "C" int addmntent(FILE* stream, const struct mntent* mnt)
 {
     if (stream == nullptr || mnt == nullptr)
         return 1;
-    return fprintf(stream, "%s %s %s %s %d %d\n", mnt->mnt_fsname, mnt->mnt_dir,
-               mnt->mnt_type, mnt->mnt_opts, mnt->mnt_freq, mnt->mnt_passno)
+    return fprintf(stream, "%s %s %s %s %d %d\n", mnt->mnt_fsname, mnt->mnt_dir, mnt->mnt_type, mnt->mnt_opts,
+               mnt->mnt_freq, mnt->mnt_passno)
             < 0
         ? 1
         : 0;
@@ -121,12 +123,12 @@ extern "C" char* hasmntopt(const struct mntent* mnt, const char* opt)
     if (mnt == nullptr || mnt->mnt_opts == nullptr || opt == nullptr)
         return nullptr;
     const char* opts = mnt->mnt_opts;
-    size_t optLen = strlen(opt);
+    size_t optLen    = strlen(opt);
     while (*opts != '\0') {
         const char* comma = strchr(opts, ',');
-        const size_t len = comma != nullptr ? static_cast<size_t>(comma - opts) : strlen(opts);
+        const size_t len  = comma != nullptr ? static_cast<size_t>(comma - opts) : strlen(opts);
         if (len == optLen && strncmp(opts, opt, optLen) == 0)
-            return const_cast<char*>(opts);
+            return victorios::libc::unconstChar(opts);
         if (comma == nullptr)
             break;
         opts = comma + 1;

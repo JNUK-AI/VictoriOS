@@ -16,7 +16,7 @@ struct MockIrqPolicy {
     {
         ++saveCalls;
         const uint64_t saved = irqEnabled ? 0x200ULL : 0ULL;
-        irqEnabled = false;
+        irqEnabled           = false;
         return saved;
     }
 
@@ -28,8 +28,8 @@ struct MockIrqPolicy {
 
     static void reset() noexcept
     {
-        irqEnabled = true;
-        saveCalls = 0U;
+        irqEnabled   = true;
+        saveCalls    = 0U;
         restoreCalls = 0U;
     }
 };
@@ -47,7 +47,7 @@ struct MockLapicMmio {
     static void write32(uintptr_t base, uint32_t offset, uint32_t value) noexcept
     {
         (void)base;
-        lastOffset = offset;
+        lastOffset        = offset;
         regs[offset / 4U] = value;
     }
 
@@ -182,7 +182,7 @@ TEST(SmpPrimitivesTest, ZeroizeBytesPagesAndFxState)
         EXPECT_EQ(b, 0U);
 
     alignas(16) uint8_t page[4096];
-    page[0] = 0x5AU;
+    page[0]    = 0x5AU;
     page[2048] = 0x33U;
     page[4095] = 0xA5U;
     victorios::mm::zeroizePage4K(nullptr);
@@ -192,7 +192,7 @@ TEST(SmpPrimitivesTest, ZeroizeBytesPagesAndFxState)
     EXPECT_EQ(page[4095], 0U);
 
     alignas(16) uint8_t unalignedBuf[4100];
-    unalignedBuf[1] = 0x77U;
+    unalignedBuf[1]    = 0x77U;
     unalignedBuf[4096] = 0x88U;
     victorios::mm::zeroizePage4K(unalignedBuf + 1);
     EXPECT_EQ(unalignedBuf[1], 0U);
@@ -225,8 +225,8 @@ TEST(SmpPrimitivesTest, LocalApicSendsInitSipiAndFixedIpi)
 
     lapic.sendStartupIpi(2U, 0x08U);
     EXPECT_EQ(MockLapicMmio::regs[victorios::hal::kLapicRegIcrHigh / 4U], 2U << 24U);
-    EXPECT_EQ(MockLapicMmio::regs[victorios::hal::kLapicRegIcrLow / 4U],
-        victorios::hal::kLapicIcrDeliveryStartup | 0x08U);
+    EXPECT_EQ(
+        MockLapicMmio::regs[victorios::hal::kLapicRegIcrLow / 4U], victorios::hal::kLapicIcrDeliveryStartup | 0x08U);
 
     lapic.sendFixedIpi(1U, 0xF0U);
     EXPECT_EQ(MockLapicMmio::regs[victorios::hal::kLapicRegIcrHigh / 4U], 1U << 24U);
@@ -240,9 +240,9 @@ TEST(SmpPrimitivesTest, LocalApicSendsInitSipiAndFixedIpi)
 TEST(SmpPrimitivesTest, TlbShootdownStateExposesTargetRange)
 {
     victorios::smp::TlbShootdownState state;
-    uint64_t va = 0ULL;
+    uint64_t va    = 0ULL;
     uint64_t pages = 0ULL;
-    uint64_t cr3 = 0ULL;
+    uint64_t cr3   = 0ULL;
     EXPECT_FALSE(state.targetRange(va, pages, cr3));
 
     ASSERT_TRUE(state.begin(0U, 0xEU, 0x123000ULL, 0x400000ULL, 16ULL));

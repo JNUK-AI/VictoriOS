@@ -15,8 +15,7 @@ extern "C" {
 /// @param termp Optional initial `termios` attributes.
 /// @param winp Optional initial `winsize` dimensions.
 /// @return Zero on success, or `-1`.
-int openpty(
-    int* amaster, int* aslave, char* name, const struct termios* termp, const struct winsize* winp);
+int openpty(int* amaster, int* aslave, char* name, const struct termios* termp, const struct winsize* winp);
 
 /// @brief Fork a child process attached to a new pseudo-terminal slave.
 /// @param amaster Output master descriptor pointer in parent.
@@ -24,8 +23,7 @@ int openpty(
 /// @param termp Optional initial `termios` attributes.
 /// @param winp Optional initial `winsize` dimensions.
 /// @return Child `PID` in parent, `0` in child, or `-1` on error.
-pid_t forkpty(
-    int* amaster, char* name, const struct termios* termp, const struct winsize* winp);
+pid_t forkpty(int* amaster, char* name, const struct termios* termp, const struct winsize* winp);
 
 /// @brief Make terminal `fd` the controlling terminal and duplicate onto `0`, `1`, and `2`.
 /// @param fd Open slave terminal descriptor.

@@ -172,37 +172,37 @@ std::vector<uint8_t> makeTlsImage(bool withTls, uint64_t tlsAlign)
 {
     std::vector<uint8_t> image(512U, 0U);
     Elf64Header header { };
-    header.ident[0] = kElfMagic0;
-    header.ident[1] = kElfMagic1;
-    header.ident[2] = kElfMagic2;
-    header.ident[3] = kElfMagic3;
-    header.phoff = sizeof(Elf64Header);
-    header.ehsize = sizeof(Elf64Header);
+    header.ident[0]  = kElfMagic0;
+    header.ident[1]  = kElfMagic1;
+    header.ident[2]  = kElfMagic2;
+    header.ident[3]  = kElfMagic3;
+    header.phoff     = sizeof(Elf64Header);
+    header.ehsize    = sizeof(Elf64Header);
     header.phentsize = sizeof(Elf64ProgramHeader);
-    header.phnum = withTls ? 2U : 1U;
+    header.phnum     = withTls ? 2U : 1U;
     std::memcpy(image.data(), &header, sizeof(header));
 
     Elf64ProgramHeader load { };
-    load.type = kProgramTypeLoad;
-    load.flags = 5U;
+    load.type   = kProgramTypeLoad;
+    load.flags  = 5U;
     load.offset = 256U;
-    load.vaddr = 0x400000U;
-    load.paddr = 0x400000U;
+    load.vaddr  = 0x400000U;
+    load.paddr  = 0x400000U;
     load.filesz = 32U;
-    load.memsz = 32U;
-    load.align = 4096U;
+    load.memsz  = 32U;
+    load.align  = 4096U;
     std::memcpy(image.data() + sizeof(Elf64Header), &load, sizeof(load));
 
     if (withTls) {
         Elf64ProgramHeader tls { };
-        tls.type = kProgramTypeTls;
-        tls.flags = 4U;
+        tls.type   = kProgramTypeTls;
+        tls.flags  = 4U;
         tls.offset = 256U;
-        tls.vaddr = 0x7000U;
-        tls.paddr = 0x7000U;
+        tls.vaddr  = 0x7000U;
+        tls.paddr  = 0x7000U;
         tls.filesz = 0x41U;
-        tls.memsz = 0x41U;
-        tls.align = tlsAlign;
+        tls.memsz  = 0x41U;
+        tls.align  = tlsAlign;
         std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &tls, sizeof(tls));
     }
     return image;
@@ -300,10 +300,10 @@ TEST(SymbolHashTest, HashValuesMatchReference)
 
 TEST(SymbolHashTest, SysVLookupFindsEachSymbol)
 {
-    const std::vector<uint8_t> hash = makeSysVHashSection();
+    const std::vector<uint8_t> hash   = makeSysVHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::sysVLookup(hash, strTab, symTab, StringView("foo"), index), HashError::Ok);
     EXPECT_EQ(index, 1U);
     EXPECT_EQ(SymbolHash::sysVLookup(hash, strTab, symTab, StringView("bar"), index), HashError::Ok);
@@ -314,10 +314,10 @@ TEST(SymbolHashTest, SysVLookupFindsEachSymbol)
 
 TEST(SymbolHashTest, SysVLookupReportsNotFound)
 {
-    const std::vector<uint8_t> hash = makeSysVHashSection();
+    const std::vector<uint8_t> hash   = makeSysVHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::sysVLookup(hash, strTab, symTab, StringView("missing"), index), HashError::NotFound);
 }
 
@@ -325,25 +325,22 @@ TEST(SymbolHashTest, SysVLookupRejectsBadGeometry)
 {
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
 
     std::vector<uint8_t> shortHeader(4U, 0U);
-    EXPECT_EQ(SymbolHash::sysVLookup(shortHeader, strTab, symTab, StringView("foo"), index),
-        HashError::BufferTooSmall);
+    EXPECT_EQ(SymbolHash::sysVLookup(shortHeader, strTab, symTab, StringView("foo"), index), HashError::BufferTooSmall);
 
     std::vector<uint8_t> zeroBuckets;
     appendU32(zeroBuckets, 0U);
     appendU32(zeroBuckets, 4U);
-    EXPECT_EQ(SymbolHash::sysVLookup(zeroBuckets, strTab, symTab, StringView("foo"), index),
-        HashError::InvalidHeader);
+    EXPECT_EQ(SymbolHash::sysVLookup(zeroBuckets, strTab, symTab, StringView("foo"), index), HashError::InvalidHeader);
 
     std::vector<uint8_t> truncated;
     appendU32(truncated, 3U);
     appendU32(truncated, 4U);
     appendU32(truncated, 2U);
     appendU32(truncated, 0U);
-    EXPECT_EQ(SymbolHash::sysVLookup(truncated, strTab, symTab, StringView("foo"), index),
-        HashError::BufferTooSmall);
+    EXPECT_EQ(SymbolHash::sysVLookup(truncated, strTab, symTab, StringView("foo"), index), HashError::BufferTooSmall);
 }
 
 TEST(SymbolHashTest, SysVLookupRejectsChainOutOfRange)
@@ -357,13 +354,13 @@ TEST(SymbolHashTest, SysVLookupRejectsChainOutOfRange)
         appendU32(hash, chain);
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::sysVLookup(hash, strTab, symTab, StringView("foo"), index), HashError::InvalidIndex);
 }
 
 TEST(SymbolHashTest, SysVLookupRejectsSymbolOutsideTable)
 {
-    const std::vector<uint8_t> hash = makeSysVHashSection();
+    const std::vector<uint8_t> hash   = makeSysVHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab(24U, 0U);
     uint32_t index = 0U;
@@ -372,20 +369,20 @@ TEST(SymbolHashTest, SysVLookupRejectsSymbolOutsideTable)
 
 TEST(SymbolHashTest, SysVLookupHandlesNameOffsetOutsideStringTab)
 {
-    std::vector<uint8_t> symTab = makeSymbolTab();
-    symTab[24U] = 100U;
-    const std::vector<uint8_t> hash = makeSysVHashSection();
+    std::vector<uint8_t> symTab       = makeSymbolTab();
+    symTab[24U]                       = 100U;
+    const std::vector<uint8_t> hash   = makeSysVHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::sysVLookup(hash, strTab, symTab, StringView("foo"), index), HashError::NotFound);
 }
 
 TEST(SymbolHashTest, GnuLookupFindsEachSymbol)
 {
-    const std::vector<uint8_t> hash = makeGnuHashSection();
+    const std::vector<uint8_t> hash   = makeGnuHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::gnuLookup(hash, strTab, symTab, StringView("foo"), index), HashError::Ok);
     EXPECT_EQ(index, 1U);
     EXPECT_EQ(SymbolHash::gnuLookup(hash, strTab, symTab, StringView("bar"), index), HashError::Ok);
@@ -396,10 +393,10 @@ TEST(SymbolHashTest, GnuLookupFindsEachSymbol)
 
 TEST(SymbolHashTest, GnuLookupReportsNotFound)
 {
-    const std::vector<uint8_t> hash = makeGnuHashSection();
+    const std::vector<uint8_t> hash   = makeGnuHashSection();
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::gnuLookup(hash, strTab, symTab, StringView("missing"), index), HashError::NotFound);
     EXPECT_EQ(SymbolHash::gnuLookup(hash, strTab, symTab, StringView("qux"), index), HashError::NotFound);
 }
@@ -408,21 +405,18 @@ TEST(SymbolHashTest, GnuLookupRejectsBadGeometry)
 {
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
 
     std::vector<uint8_t> shortHeader(8U, 0U);
-    EXPECT_EQ(SymbolHash::gnuLookup(shortHeader, strTab, symTab, StringView("foo"), index),
-        HashError::BufferTooSmall);
+    EXPECT_EQ(SymbolHash::gnuLookup(shortHeader, strTab, symTab, StringView("foo"), index), HashError::BufferTooSmall);
 
     std::vector<uint8_t> zeroBuckets = makeGnuHashSection();
-    zeroBuckets[0] = 0U;
-    EXPECT_EQ(SymbolHash::gnuLookup(zeroBuckets, strTab, symTab, StringView("foo"), index),
-        HashError::InvalidHeader);
+    zeroBuckets[0]                   = 0U;
+    EXPECT_EQ(SymbolHash::gnuLookup(zeroBuckets, strTab, symTab, StringView("foo"), index), HashError::InvalidHeader);
 
     std::vector<uint8_t> badBloom = makeGnuHashSection();
-    badBloom[8] = 3U;
-    EXPECT_EQ(SymbolHash::gnuLookup(badBloom, strTab, symTab, StringView("foo"), index),
-        HashError::InvalidHeader);
+    badBloom[8]                   = 3U;
+    EXPECT_EQ(SymbolHash::gnuLookup(badBloom, strTab, symTab, StringView("foo"), index), HashError::InvalidHeader);
 
     std::vector<uint8_t> truncated;
     appendU32(truncated, 3U);
@@ -430,17 +424,16 @@ TEST(SymbolHashTest, GnuLookupRejectsBadGeometry)
     appendU32(truncated, 2U);
     appendU32(truncated, 7U);
     appendU64(truncated, 0x6ULL);
-    EXPECT_EQ(SymbolHash::gnuLookup(truncated, strTab, symTab, StringView("foo"), index),
-        HashError::BufferTooSmall);
+    EXPECT_EQ(SymbolHash::gnuLookup(truncated, strTab, symTab, StringView("foo"), index), HashError::BufferTooSmall);
 }
 
 TEST(SymbolHashTest, GnuLookupRejectsEmptyBucket)
 {
-    std::vector<uint8_t> hash = makeGnuHashSection();
-    hash[32] = 0U;
+    std::vector<uint8_t> hash         = makeGnuHashSection();
+    hash[32]                          = 0U;
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::gnuLookup(hash, strTab, symTab, StringView("foo"), index), HashError::NotFound);
 }
 
@@ -450,71 +443,71 @@ TEST(SymbolHashTest, GnuLookupRejectsChainOverflow)
     hash.resize(hash.size() - 4U);
     const std::vector<uint8_t> strTab = makeStringTab();
     const std::vector<uint8_t> symTab = makeSymbolTab();
-    uint32_t index = 0U;
+    uint32_t index                    = 0U;
     EXPECT_EQ(SymbolHash::gnuLookup(hash, strTab, symTab, StringView("baz"), index), HashError::InvalidIndex);
 }
 
 TEST(RelocateOpsTest, AppliesAbsoluteAndSymbolValues)
 {
     std::vector<uint8_t> target(8U, 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocAbsolute64, 0x10, 0x1000U, 0U, 0U, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocAbsolute64, 0x10, 0x1000U, 0U, 0U }, target), RelocError::Ok);
     EXPECT_EQ(readU64(target, 0U), 0x1010ULL);
 
     std::fill(target.begin(), target.end(), 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocGlobDat, 0x10, 0x1000U, 0U, 0U, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocGlobDat, 0x10, 0x1000U, 0U, 0U }, target), RelocError::Ok);
     EXPECT_EQ(readU64(target, 0U), 0x1000ULL);
 
     std::fill(target.begin(), target.end(), 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocJumpSlot, 0x20, 0x1000U, 0U, 0U, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocJumpSlot, 0x20, 0x1000U, 0U, 0U }, target), RelocError::Ok);
     EXPECT_EQ(readU64(target, 0U), 0x1020ULL);
 }
 
 TEST(RelocateOpsTest, AppliesRelativeValue)
 {
     std::vector<uint8_t> target(8U, 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocRelative, 0x100, 0U, 0x400000U, 0U, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocRelative, 0x100, 0U, 0x400000U, 0U }, target), RelocError::Ok);
     EXPECT_EQ(readU64(target, 0U), 0x400100ULL);
 }
 
 TEST(RelocateOpsTest, AppliesPcRelativeValues)
 {
     std::vector<uint8_t> target(4U, 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocPc32, 0, 0x2000U, 0U, 0x1000U, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocPc32, 0, 0x2000U, 0U, 0x1000U }, target), RelocError::Ok);
     EXPECT_EQ(readU32(target, 0U), 0x1000U);
 
     std::fill(target.begin(), target.end(), 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocPlt32, 0, 0x1000U, 0U, 0x2000U, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocPlt32, 0, 0x1000U, 0U, 0x2000U }, target), RelocError::Ok);
     EXPECT_EQ(readU32(target, 0U), 0xFFFFF000U);
 }
 
 TEST(RelocateOpsTest, RejectsPcRelativeOverflow)
 {
     std::vector<uint8_t> target(4U, 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocPc32, 0, 0x100000000ULL, 0U, 0U, target), RelocError::Overflow);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocPc32, 0, 0x100000000ULL, 0U, 0U }, target), RelocError::Overflow);
 }
 
 TEST(RelocateOpsTest, RejectsUnsupportedType)
 {
     std::vector<uint8_t> target(8U, 0U);
-    EXPECT_EQ(RelocateOps::applyOne(5U, 0, 0U, 0U, 0U, target), RelocError::UnsupportedType);
+    EXPECT_EQ(RelocateOps::applyOne({ 5U, 0, 0U, 0U, 0U }, target), RelocError::UnsupportedType);
 }
 
 TEST(RelocateOpsTest, RejectsSmallTargets)
 {
     std::vector<uint8_t> small(4U, 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocAbsolute64, 0, 0U, 0U, 0U, small), RelocError::TargetOutOfBounds);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocJumpSlot, 0, 0U, 0U, 0U, small), RelocError::TargetOutOfBounds);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocGlobDat, 0, 0U, 0U, 0U, small), RelocError::TargetOutOfBounds);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocRelative, 0, 0U, 0U, 0U, small), RelocError::TargetOutOfBounds);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocAbsolute64, 0, 0U, 0U, 0U }, small), RelocError::TargetOutOfBounds);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocJumpSlot, 0, 0U, 0U, 0U }, small), RelocError::TargetOutOfBounds);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocGlobDat, 0, 0U, 0U, 0U }, small), RelocError::TargetOutOfBounds);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocRelative, 0, 0U, 0U, 0U }, small), RelocError::TargetOutOfBounds);
     std::vector<uint8_t> tiny(2U, 0U);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocPc32, 0, 0U, 0U, 0U, tiny), RelocError::TargetOutOfBounds);
-    EXPECT_EQ(RelocateOps::applyOne(kRelocPlt32, 0, 0U, 0U, 0U, tiny), RelocError::TargetOutOfBounds);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocPc32, 0, 0U, 0U, 0U }, tiny), RelocError::TargetOutOfBounds);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocPlt32, 0, 0U, 0U, 0U }, tiny), RelocError::TargetOutOfBounds);
 }
 
 TEST(RelocateOpsTest, AcceptsNoneTypeWithEmptyTarget)
 {
     std::vector<uint8_t> empty;
-    EXPECT_EQ(RelocateOps::applyOne(kRelocNone, 0, 0U, 0U, 0U, empty), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyOne({ kRelocNone, 0, 0U, 0U, 0U }, empty), RelocError::Ok);
 }
 
 TEST(RelocateOpsTest, ApplyAllAppliesEveryEntry)
@@ -525,7 +518,7 @@ TEST(RelocateOpsTest, ApplyAllAppliesEveryEntry)
     appendRela(relas, 16U, 2U, kRelocPc32, 0);
     std::vector<uint8_t> object(32U, 0U);
     size_t resolveCalls = 0U;
-    const auto resolve = [&resolveCalls](uint32_t symbol) -> uint64_t {
+    const auto resolve  = [&resolveCalls](uint32_t symbol) -> uint64_t {
         ++resolveCalls;
         return symbol == 1U ? 0x500000ULL : 0x600000ULL;
     };
@@ -543,7 +536,7 @@ TEST(RelocateOpsTest, ApplyAllSkipsResolveForNoneAndRelative)
     appendRela(relas, 8U, 0U, kRelocRelative, 0x20);
     std::vector<uint8_t> object(32U, 0U);
     size_t resolveCalls = 0U;
-    const auto resolve = [&resolveCalls](uint32_t) -> uint64_t {
+    const auto resolve  = [&resolveCalls](uint32_t) -> uint64_t {
         ++resolveCalls;
         return 0x500000ULL;
     };
@@ -610,12 +603,12 @@ TEST(TlsOpsTest, ReportsAbsentSegment)
 TEST(TlsOpsTest, ParsesTlsSegmentFromProgramHeaders)
 {
     Elf64ProgramHeader phdrs[2] = { };
-    phdrs[0].type = kProgramTypeLoad;
-    phdrs[1].type = kProgramTypeTls;
-    phdrs[1].vaddr = 0x7000U;
-    phdrs[1].filesz = 0x41U;
-    phdrs[1].memsz = 0x82U;
-    phdrs[1].align = 8U;
+    phdrs[0].type               = kProgramTypeLoad;
+    phdrs[1].type               = kProgramTypeTls;
+    phdrs[1].vaddr              = 0x7000U;
+    phdrs[1].filesz             = 0x41U;
+    phdrs[1].memsz              = 0x82U;
+    phdrs[1].align              = 8U;
     TlsSegmentInfo info { };
     const victorios::types::Span<const Elf64ProgramHeader> span(phdrs, 2U);
     EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(span, info), TlsError::Ok);
@@ -629,13 +622,13 @@ TEST(TlsOpsTest, ParsesTlsSegmentFromProgramHeaders)
 TEST(TlsOpsTest, ProgramHeaderParseHandlesAbsentAndInvalid)
 {
     Elf64ProgramHeader phdrs[1] = { };
-    phdrs[0].type = kProgramTypeLoad;
+    phdrs[0].type               = kProgramTypeLoad;
     TlsSegmentInfo info { };
     const victorios::types::Span<const Elf64ProgramHeader> span(phdrs, 1U);
     EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(span, info), TlsError::Ok);
     EXPECT_FALSE(info.present);
 
-    phdrs[0].type = kProgramTypeTls;
+    phdrs[0].type  = kProgramTypeTls;
     phdrs[0].align = 3U;
     EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(span, info), TlsError::InvalidAlignment);
 
@@ -651,15 +644,15 @@ TEST(TlsOpsTest, RejectsInvalidImages)
     EXPECT_EQ(TlsOps::parseTlsSegment(shortImage, info), TlsError::BufferTooSmall);
 
     std::vector<uint8_t> badMagic = makeTlsImage(true, 8U);
-    badMagic[0] = 0U;
+    badMagic[0]                   = 0U;
     EXPECT_EQ(TlsOps::parseTlsSegment(badMagic, info), TlsError::InvalidMagic);
 
     std::vector<uint8_t> badEntrySize = makeTlsImage(true, 8U);
-    badEntrySize[54] = 40U;
+    badEntrySize[54]                  = 40U;
     EXPECT_EQ(TlsOps::parseTlsSegment(badEntrySize, info), TlsError::InvalidProgramTable);
 
     std::vector<uint8_t> badTableOffset = makeTlsImage(true, 8U);
-    badTableOffset[33] = 0xFFU;
+    badTableOffset[33]                  = 0xFFU;
     EXPECT_EQ(TlsOps::parseTlsSegment(badTableOffset, info), TlsError::InvalidProgramTable);
 
     const std::vector<uint8_t> badAlign = makeTlsImage(true, 3U);
@@ -722,7 +715,7 @@ TEST(TlsOpsTest, ComputeStaticBlockSizeRejectsOverflow)
 TEST(TlsOpsTest, ComputeStaticBlockSizePropagatesErrors)
 {
     const TlsSegmentInfo modules[1] = { { 0x7000ULL, 0x41ULL, 3ULL, true } };
-    uint64_t total = 0ULL;
+    uint64_t total                  = 0ULL;
     EXPECT_EQ(TlsOps::computeStaticBlockSize(modules, total), TlsError::InvalidAlignment);
 }
 
@@ -787,19 +780,19 @@ TEST(RelocateOpsTest, AppliesTlsRelocationsAndChecksBounds)
     EXPECT_FALSE(RelocateOps::isTlsRelocation(kRelocAbsolute64));
 
     std::vector<uint8_t> target(8U, 0U);
-    EXPECT_EQ(RelocateOps::applyTlsOne(kRelocDtpMod64, 0, 3ULL, 0x10ULL, -64LL, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyTlsOne({ kRelocDtpMod64, 0, 3ULL, 0x10ULL, -64LL }, target), RelocError::Ok);
     EXPECT_EQ(readLe64(target), 3ULL);
 
-    EXPECT_EQ(RelocateOps::applyTlsOne(kRelocDtpOff64, 4, 3ULL, 0x10ULL, -64LL, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyTlsOne({ kRelocDtpOff64, 4, 3ULL, 0x10ULL, -64LL }, target), RelocError::Ok);
     EXPECT_EQ(readLe64(target), 0x14ULL);
 
-    EXPECT_EQ(RelocateOps::applyTlsOne(kRelocTpOff64, 0, 1ULL, 0x10ULL, -64LL, target), RelocError::Ok);
+    EXPECT_EQ(RelocateOps::applyTlsOne({ kRelocTpOff64, 0, 1ULL, 0x10ULL, -64LL }, target), RelocError::Ok);
     EXPECT_EQ(readLe64(target), static_cast<uint64_t>(-48LL));
 
-    EXPECT_EQ(RelocateOps::applyTlsOne(999U, 0, 1ULL, 0ULL, 0LL, target), RelocError::UnsupportedType);
+    EXPECT_EQ(RelocateOps::applyTlsOne({ 999U, 0, 1ULL, 0ULL, 0LL }, target), RelocError::UnsupportedType);
 
     std::vector<uint8_t> small(4U, 0U);
-    EXPECT_EQ(RelocateOps::applyTlsOne(kRelocDtpMod64, 0, 1ULL, 0ULL, 0LL, small), RelocError::TargetOutOfBounds);
+    EXPECT_EQ(RelocateOps::applyTlsOne({ kRelocDtpMod64, 0, 1ULL, 0ULL, 0LL }, small), RelocError::TargetOutOfBounds);
 }
 
 TEST(DynamicSectionTest, ParsesStrSizeAndTlsRejectsOverflowOrFileszAboveMemsz)
@@ -820,14 +813,13 @@ TEST(DynamicSectionTest, ParsesStrSizeAndTlsRejectsOverflowOrFileszAboveMemsz)
     EXPECT_EQ(info.strSize, 0x180ULL);
 
     Elf64ProgramHeader bad { };
-    bad.type = victorios::elf::kProgramTypeTls;
-    bad.vaddr = 0x1000ULL;
+    bad.type   = victorios::elf::kProgramTypeTls;
+    bad.vaddr  = 0x1000ULL;
     bad.filesz = 64ULL;
-    bad.memsz = 32ULL;
-    bad.align = 8ULL;
+    bad.memsz  = 32ULL;
+    bad.align  = 8ULL;
     TlsSegmentInfo tls { };
-    EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(
-                  victorios::types::Span<const Elf64ProgramHeader>(&bad, 1U), tls),
+    EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(victorios::types::Span<const Elf64ProgramHeader>(&bad, 1U), tls),
         TlsError::SizeOverflow);
 }
 

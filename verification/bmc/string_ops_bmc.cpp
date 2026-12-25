@@ -53,7 +53,11 @@ int main()
     assert(victorios::libc::fnMatch("a?c", symStr, 0) == (expectMatch ? 0 : 1));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

@@ -22,55 +22,55 @@ inline constexpr size_t kPtyCanonCapacity = 512U;
 inline constexpr size_t kPtyNccs = 32U;
 
 /// @brief Input flag ignoring carriage return bytes (`IGNCR`).
-inline constexpr uint32_t kIgnCr = 0000200U;
+inline constexpr uint32_t kIgnCr = 0x80U;
 
 /// @brief Input flag translating newline to carriage return (`INLCR`).
-inline constexpr uint32_t kInlCr = 0000100U;
+inline constexpr uint32_t kInlCr = 0x40U;
 
 /// @brief Input flag translating carriage return to newline (`ICRNL`).
-inline constexpr uint32_t kIcrNl = 0000400U;
+inline constexpr uint32_t kIcrNl = 0x100U;
 
 /// @brief Input flag enabling start/stop output flow control (`IXON`).
-inline constexpr uint32_t kIxon = 0002000U;
+inline constexpr uint32_t kIxon = 0x400U;
 
 /// @brief Output flag enabling implementation-defined output post-processing (`OPOST`).
-inline constexpr uint32_t kOPost = 0000001U;
+inline constexpr uint32_t kOPost = 0x1U;
 
 /// @brief Output flag mapping newline to carriage return plus newline (`ONLCR`).
-inline constexpr uint32_t kONlCr = 0000004U;
+inline constexpr uint32_t kONlCr = 0x4U;
 
 /// @brief Output flag mapping carriage return to newline (`OCRNL`).
-inline constexpr uint32_t kOCrNl = 0000010U;
+inline constexpr uint32_t kOCrNl = 0x8U;
 
 /// @brief Control flag selecting 8-bit character size (`CS8`).
-inline constexpr uint32_t kCs8 = 0000060U;
+inline constexpr uint32_t kCs8 = 0x30U;
 
 /// @brief Control flag enabling receiver (`CREAD`).
-inline constexpr uint32_t kCRead = 0000200U;
+inline constexpr uint32_t kCRead = 0x80U;
 
 /// @brief Local flag enabling signal generation on interrupt characters (`ISIG`).
-inline constexpr uint32_t kISig = 0000001U;
+inline constexpr uint32_t kISig = 0x1U;
 
 /// @brief Local flag enabling canonical line-buffered input mode (`ICANON`).
-inline constexpr uint32_t kICanon = 0000002U;
+inline constexpr uint32_t kICanon = 0x2U;
 
 /// @brief Local flag echoing received input characters (`ECHO`).
-inline constexpr uint32_t kEcho = 0000010U;
+inline constexpr uint32_t kEcho = 0x8U;
 
 /// @brief Local flag echoing erase as backspace-space-backspace (`ECHOE`).
-inline constexpr uint32_t kEchoE = 0000020U;
+inline constexpr uint32_t kEchoE = 0x10U;
 
 /// @brief Local flag echoing newline after line kill (`ECHOK`).
-inline constexpr uint32_t kEchoK = 0000040U;
+inline constexpr uint32_t kEchoK = 0x20U;
 
 /// @brief Local flag echoing newline even when `ECHO` is clear (`ECHONL`).
-inline constexpr uint32_t kEchoNl = 0000100U;
+inline constexpr uint32_t kEchoNl = 0x40U;
 
 /// @brief Local flag disabling queue flush after signal characters (`NOFLSH`).
-inline constexpr uint32_t kNoFlsh = 0000200U;
+inline constexpr uint32_t kNoFlsh = 0x80U;
 
 /// @brief Local flag enabling extended input processing (`IEXTEN`).
-inline constexpr uint32_t kIExten = 0100000U;
+inline constexpr uint32_t kIExten = 0x8000U;
 
 /// @brief Control character index for interrupt (`VINTR`, defaults to `3`).
 inline constexpr size_t kVIntr = 0U;
@@ -161,22 +161,22 @@ struct PtyTermios {
     static constexpr PtyTermios defaults() noexcept
     {
         PtyTermios t { };
-        t.c_iflag = kIcrNl | kIxon;
-        t.c_oflag = kOPost | kONlCr;
-        t.c_cflag = kCs8 | kCRead;
-        t.c_lflag = kISig | kICanon | kEcho | kEchoE | kEchoK;
-        t.c_line = 0U;
-        t.c_cc[kVIntr] = 3U;
-        t.c_cc[kVQuit] = 28U;
+        t.c_iflag       = kIcrNl | kIxon;
+        t.c_oflag       = kOPost | kONlCr;
+        t.c_cflag       = kCs8 | kCRead;
+        t.c_lflag       = kISig | kICanon | kEcho | kEchoE | kEchoK;
+        t.c_line        = 0U;
+        t.c_cc[kVIntr]  = 3U;
+        t.c_cc[kVQuit]  = 28U;
         t.c_cc[kVErase] = 127U;
-        t.c_cc[kVKill] = 21U;
-        t.c_cc[kVEof] = 4U;
-        t.c_cc[kVTime] = 0U;
-        t.c_cc[kVMin] = 1U;
-        t.c_cc[kVSusp] = 26U;
-        t.c_cc[kVEol] = 0U;
-        t.c_ibaud = 15U;
-        t.c_obaud = 15U;
+        t.c_cc[kVKill]  = 21U;
+        t.c_cc[kVEof]   = 4U;
+        t.c_cc[kVTime]  = 0U;
+        t.c_cc[kVMin]   = 1U;
+        t.c_cc[kVSusp]  = 26U;
+        t.c_cc[kVEol]   = 0U;
+        t.c_ibaud       = 15U;
+        t.c_obaud       = 15U;
         return t;
     }
 };
@@ -209,7 +209,7 @@ struct PtyRing {
     /// @brief Clear all queued bytes and reset read head.
     constexpr void clear() noexcept
     {
-        head = 0U;
+        head  = 0U;
         count = 0U;
     }
 
@@ -221,7 +221,7 @@ struct PtyRing {
         if (count >= kPtyBufCapacity)
             return false;
         const size_t tail = (head + count) % kPtyBufCapacity;
-        data[tail] = byte;
+        data[tail]        = byte;
         ++count;
         return true;
     }
@@ -233,13 +233,13 @@ struct PtyRing {
     size_t pop(victorios::types::Span<uint8_t> dst, bool stopAtNewline) noexcept
     {
         const size_t limit = dst.size() < count ? dst.size() : count;
-        size_t copied = 0U;
+        size_t copied      = 0U;
         for (size_t i = 0U; i < limit; ++i) {
             const uint8_t b = data[head];
-            head = (head + 1U) % kPtyBufCapacity;
+            head            = (head + 1U) % kPtyBufCapacity;
             --count;
             dst[copied++] = b;
-            if (stopAtNewline && b == static_cast<uint8_t>('\n'))
+            if (stopAtNewline && (b == static_cast<uint8_t>('\n')))
                 break;
         }
         return copied;
@@ -265,7 +265,7 @@ struct PtySlot {
     /// @brief Owner effective group identifier recorded when master opened.
     uint32_t gid { 0U };
     /// @brief Unix permission mode bits for `/dev/pts/N` (`0620`).
-    uint32_t mode { 0620U };
+    uint32_t mode { 0x190U };
     /// @brief Controlling session Process Identifier (`PID`), or zero when unattached.
     int32_t sessionId { 0 };
     /// @brief Foreground process group PID receiving `ISIG` and `SIGWINCH` signals.
@@ -286,19 +286,19 @@ struct PtySlot {
     /// @brief Reset all queues, flags, and counters to an inactive state.
     constexpr void reset() noexcept
     {
-        active = false;
-        locked = true;
+        active          = false;
+        locked          = true;
         slaveEverOpened = false;
-        eofPending = false;
-        masterRefs = 0U;
-        slaveRefs = 0U;
-        uid = 0U;
-        gid = 0U;
-        mode = 0620U;
-        sessionId = 0;
-        fgPgid = 0;
-        termios = PtyTermios::defaults();
-        winsize = PtyWinsize { };
+        eofPending      = false;
+        masterRefs      = 0U;
+        slaveRefs       = 0U;
+        uid             = 0U;
+        gid             = 0U;
+        mode            = 0x190U;
+        sessionId       = 0;
+        fgPgid          = 0;
+        termios         = PtyTermios::defaults();
+        winsize         = PtyWinsize { };
         m2s.clear();
         s2m.clear();
         canonCount = 0U;
@@ -316,19 +316,18 @@ public:
     /// @param ownerUid Owner effective user identifier for the slave device.
     /// @param ownerGid Owner effective group identifier for the slave device.
     /// @return Zero on success, or `kErrNoMem` when all `kMaxPtys` slots are busy.
-    constexpr int64_t openMaster(int32_t& outId, uint32_t ownerUid = 0U,
-        uint32_t ownerGid = 0U) noexcept
+    constexpr int64_t openMaster(int32_t& outId, uint32_t ownerUid = 0U, uint32_t ownerGid = 0U) noexcept
     {
         for (size_t i = 0U; i < kMaxPtys; ++i) {
             if (!m_slots[i].active) {
                 m_slots[i].reset();
-                m_slots[i].active = true;
-                m_slots[i].locked = true;
+                m_slots[i].active     = true;
+                m_slots[i].locked     = true;
                 m_slots[i].masterRefs = 1U;
-                m_slots[i].uid = ownerUid;
-                m_slots[i].gid = ownerGid;
-                m_slots[i].mode = 0620U;
-                outId = static_cast<int32_t>(i);
+                m_slots[i].uid        = ownerUid;
+                m_slots[i].gid        = ownerGid;
+                m_slots[i].mode       = 0x190U;
+                outId                 = static_cast<int32_t>(i);
                 return 0LL;
             }
         }
@@ -352,16 +351,15 @@ public:
     /// @param creds Optional caller credentials for `DAC` validation.
     /// @param accessMask Requested `kAccessRead` / `kAccessWrite` bits.
     /// @return Zero on success, `kErrNoEnt`, `kErrIo`, or `kErrPermission`.
-    constexpr int64_t openSlave(int32_t id, const ProcessCredentials* creds = nullptr,
-        uint32_t accessMask = 0U) noexcept
+    constexpr int64_t openSlave(
+        int32_t id, const ProcessCredentials* creds = nullptr, uint32_t accessMask = 0U) noexcept
     {
         PtySlot* s = getSlot(id);
         if (s == nullptr)
             return victorios::abi::kErrNoEnt;
         if (s->locked)
             return victorios::abi::kErrIo;
-        if (creds != nullptr && accessMask != 0U
-            && !checkFileAccess(*creds, s->mode, s->uid, s->gid, accessMask))
+        if ((creds != nullptr) && (accessMask != 0U) && !checkFileAccess(*creds, s->mode, s->uid, s->gid, accessMask))
             return victorios::abi::kErrPermission;
         ++s->slaveRefs;
         s->slaveEverOpened = true;
@@ -374,14 +372,13 @@ public:
     /// @param outGid Output owner group identifier.
     /// @param outMode Output Unix permission mode bits.
     /// @return True when `id` names an active slot.
-    constexpr bool statSlot(int32_t id, uint32_t& outUid, uint32_t& outGid,
-        uint32_t& outMode) const noexcept
+    constexpr bool statSlot(int32_t id, uint32_t& outUid, uint32_t& outGid, uint32_t& outMode) const noexcept
     {
         const PtySlot* s = getConstSlot(id);
         if (s == nullptr)
             return false;
-        outUid = s->uid;
-        outGid = s->gid;
+        outUid  = s->uid;
+        outGid  = s->gid;
         outMode = s->mode;
         return true;
     }
@@ -409,7 +406,7 @@ public:
             return;
         if (s->masterRefs > 0U)
             --s->masterRefs;
-        if (s->masterRefs == 0U && s->slaveRefs == 0U)
+        if ((s->masterRefs == 0U) && (s->slaveRefs == 0U))
             s->reset();
     }
 
@@ -422,7 +419,7 @@ public:
             return;
         if (s->slaveRefs > 0U)
             --s->slaveRefs;
-        if (s->masterRefs == 0U && s->slaveRefs == 0U)
+        if ((s->masterRefs == 0U) && (s->slaveRefs == 0U))
             s->reset();
     }
 
@@ -440,7 +437,7 @@ public:
     constexpr bool isLocked(int32_t id) const noexcept
     {
         const PtySlot* s = getConstSlot(id);
-        return s == nullptr || s->locked;
+        return (s == nullptr) || s->locked;
     }
 
     /// @brief Return controlling session PID attached to this PTY.
@@ -458,15 +455,14 @@ public:
     /// @param gid New owner group identifier, or `kNoId` to preserve current group.
     /// @param creds Caller credentials used for ownership authorisation.
     /// @return Zero on success, `kErrNoEnt` when inactive, or `kErrPerm` when denied.
-    constexpr int64_t chownSlot(int32_t id, uint32_t uid, uint32_t gid,
-        const ProcessCredentials& creds) noexcept
+    constexpr int64_t chownSlot(int32_t id, uint32_t uid, uint32_t gid, const ProcessCredentials& creds) noexcept
     {
         PtySlot* s = getSlot(id);
         if (s == nullptr)
             return victorios::abi::kErrNoEnt;
-        if (uid != kNoId && !creds.isRoot() && !(uid == s->uid && creds.euid == s->uid))
+        if ((uid != kNoId) && !creds.isRoot() && !((uid == s->uid) && (creds.euid == s->uid)))
             return victorios::abi::kErrPerm;
-        if (gid != kNoId && !creds.isRoot() && (creds.euid != s->uid || !creds.inGroup(gid)))
+        if ((gid != kNoId) && !creds.isRoot() && ((creds.euid != s->uid) || !creds.inGroup(gid)))
             return victorios::abi::kErrPerm;
         if (uid != kNoId)
             s->uid = uid;
@@ -540,14 +536,15 @@ public:
             return victorios::abi::kErrBadCap;
         const bool wasCanon = (s->termios.c_lflag & kICanon) != 0U;
         const bool nowCanon = (in.c_lflag & kICanon) != 0U;
-        s->termios = in;
+        s->termios          = in;
         if (flushInput) {
             s->m2s.clear();
             s->canonCount = 0U;
             s->eofPending = false;
-        } else if (wasCanon && !nowCanon && s->canonCount > 0U) {
+        } else if (wasCanon && !nowCanon && (s->canonCount > 0U)) {
             flushCanonical(*s);
         }
+        // else: intentionally unhandled
         return 0LL;
     }
 
@@ -584,7 +581,7 @@ public:
     /// @return Consumed byte count, or `kErrBadCap` when inactive.
     int64_t writeMaster(int32_t id, victorios::types::Span<const uint8_t> src, uint32_t& outSignal) noexcept
     {
-        outSignal = 0U;
+        outSignal  = 0U;
         PtySlot* s = getSlot(id);
         if (s == nullptr)
             return victorios::abi::kErrBadCap;
@@ -592,80 +589,14 @@ public:
             return 0LL;
 
         for (size_t i = 0U; i < src.size(); ++i) {
-            uint8_t ch = src[i];
-            if (ch == static_cast<uint8_t>('\r')) {
-                if ((s->termios.c_iflag & kIgnCr) != 0U)
-                    continue;
-                if ((s->termios.c_iflag & kIcrNl) != 0U)
-                    ch = static_cast<uint8_t>('\n');
-            } else if (ch == static_cast<uint8_t>('\n') && (s->termios.c_iflag & kInlCr) != 0U) {
-                ch = static_cast<uint8_t>('\r');
-            }
-
-            if ((s->termios.c_lflag & kISig) != 0U && ch != 0U) {
-                uint32_t sig = 0U;
-                if (ch == s->termios.c_cc[kVIntr])
-                    sig = 2U;
-                else if (ch == s->termios.c_cc[kVQuit])
-                    sig = 3U;
-                else if (ch == s->termios.c_cc[kVSusp])
-                    sig = 20U;
-                if (sig != 0U) {
-                    outSignal = sig;
-                    if ((s->termios.c_lflag & kEcho) != 0U) {
-                        (void)s->s2m.push(static_cast<uint8_t>('^'));
-                        (void)s->s2m.push(static_cast<uint8_t>('@' + ch));
-                    }
-                    if ((s->termios.c_lflag & kNoFlsh) == 0U) {
-                        s->canonCount = 0U;
-                        s->m2s.clear();
-                        s->eofPending = false;
-                    }
-                    continue;
-                }
-            }
-
+            bool drop        = false;
+            const uint8_t ch = translateMasterInput(*s, src[i], drop);
+            if (drop)
+                continue;
+            if (handleMasterSignal(*s, ch, outSignal))
+                continue;
             if ((s->termios.c_lflag & kICanon) != 0U) {
-                if ((ch == s->termios.c_cc[kVErase] && ch != 0U)
-                    || ch == static_cast<uint8_t>('\b')) {
-                    if (s->canonCount > 0U) {
-                        --s->canonCount;
-                        if ((s->termios.c_lflag & (kEcho | kEchoE)) == (kEcho | kEchoE)) {
-                            (void)s->s2m.push(static_cast<uint8_t>('\b'));
-                            (void)s->s2m.push(static_cast<uint8_t>(' '));
-                            (void)s->s2m.push(static_cast<uint8_t>('\b'));
-                        }
-                    }
-                    continue;
-                }
-                if (ch == s->termios.c_cc[kVKill] && ch != 0U) {
-                    if (s->canonCount > 0U) {
-                        s->canonCount = 0U;
-                        if ((s->termios.c_lflag & (kEcho | kEchoK)) == (kEcho | kEchoK))
-                            pushSlaveOutput(*s, static_cast<uint8_t>('\n'));
-                    }
-                    continue;
-                }
-                if (ch == s->termios.c_cc[kVEof] && ch != 0U) {
-                    if (s->canonCount > 0U)
-                        flushCanonical(*s);
-                    else
-                        s->eofPending = true;
-                    continue;
-                }
-
-                if (s->canonCount < kPtyCanonCapacity)
-                    s->canon[s->canonCount++] = ch;
-
-                if ((s->termios.c_lflag & kEcho) != 0U)
-                    pushSlaveOutput(*s, ch);
-                else if (ch == static_cast<uint8_t>('\n') && (s->termios.c_lflag & kEchoNl) != 0U)
-                    pushSlaveOutput(*s, ch);
-
-                if (ch == static_cast<uint8_t>('\n')
-                    || (s->termios.c_cc[kVEol] != 0U && ch == s->termios.c_cc[kVEol])) {
-                    flushCanonical(*s);
-                }
+                handleCanonicalByte(*s, ch);
             } else {
                 (void)s->m2s.push(ch);
                 if ((s->termios.c_lflag & kEcho) != 0U)
@@ -675,6 +606,121 @@ public:
         return static_cast<int64_t>(src.size());
     }
 
+private:
+    /// @brief Apply `IGNCR`, `ICRNL`, and `INLCR` translations to one master input byte.
+    /// @param s Active PTY slot.
+    /// @param ch Raw byte written by the master.
+    /// @param drop Output set true when the caller discards the byte.
+    /// @return Translated input byte.
+    static uint8_t translateMasterInput(const PtySlot& s, uint8_t ch, bool& drop) noexcept
+    {
+        drop = false;
+        if (ch == static_cast<uint8_t>('\r')) {
+            if ((s.termios.c_iflag & kIgnCr) != 0U) {
+                drop = true;
+                return ch;
+            }
+            if ((s.termios.c_iflag & kIcrNl) != 0U)
+                return static_cast<uint8_t>('\n');
+        } else if ((ch == static_cast<uint8_t>('\n')) && ((s.termios.c_iflag & kInlCr) != 0U)) {
+            return static_cast<uint8_t>('\r');
+        }
+        // else: intentionally unhandled
+        return ch;
+    }
+
+    /// @brief Check whether `ch` matches an active `ISIG` control character and emit its signal.
+    /// @param s Active PTY slot.
+    /// @param ch Translated input byte.
+    /// @param outSignal Output signal number updated when a signal matches.
+    /// @return True when `ch` was consumed as a signal character.
+    static bool handleMasterSignal(PtySlot& s, uint8_t ch, uint32_t& outSignal) noexcept
+    {
+        if (((s.termios.c_lflag & kISig) == 0U) || (ch == 0U))
+            return false;
+        uint32_t sig = 0U;
+        if (ch == s.termios.c_cc[kVIntr])
+            sig = 2U;
+        else if (ch == s.termios.c_cc[kVQuit])
+            sig = 3U;
+        else if (ch == s.termios.c_cc[kVSusp])
+            sig = 20U;
+        if (sig == 0U)
+            return false;
+        outSignal = sig;
+        if ((s.termios.c_lflag & kEcho) != 0U) {
+            (void)s.s2m.push(static_cast<uint8_t>('^'));
+            (void)s.s2m.push(static_cast<uint8_t>('@' + ch));
+        }
+        // else: intentionally unhandled
+        if ((s.termios.c_lflag & kNoFlsh) == 0U) {
+            s.canonCount = 0U;
+            s.m2s.clear();
+            s.eofPending = false;
+        }
+        return true;
+    }
+
+    /// @brief Erase the last buffered canonical byte and emit `ECHOE` erasure when enabled.
+    /// @param s Active PTY slot.
+    static void applyCanonicalErase(PtySlot& s) noexcept
+    {
+        if (s.canonCount == 0U)
+            return;
+        --s.canonCount;
+        if ((s.termios.c_lflag & (kEcho | kEchoE)) == (kEcho | kEchoE)) {
+            (void)s.s2m.push(static_cast<uint8_t>('\b'));
+            (void)s.s2m.push(static_cast<uint8_t>(' '));
+            (void)s.s2m.push(static_cast<uint8_t>('\b'));
+        }
+    }
+
+    /// @brief Process canonical erase, kill, and end-of-file control bytes.
+    /// @param s Active PTY slot.
+    /// @param ch Translated input byte.
+    /// @return True when `ch` was consumed as a canonical control byte.
+    static bool handleCanonicalControl(PtySlot& s, uint8_t ch) noexcept
+    {
+        if (((ch == s.termios.c_cc[kVErase]) && (ch != 0U)) || (ch == static_cast<uint8_t>('\b'))) {
+            applyCanonicalErase(s);
+            return true;
+        }
+        if ((ch == s.termios.c_cc[kVKill]) && (ch != 0U)) {
+            if (s.canonCount > 0U) {
+                s.canonCount = 0U;
+                if ((s.termios.c_lflag & (kEcho | kEchoK)) == (kEcho | kEchoK))
+                    pushSlaveOutput(s, static_cast<uint8_t>('\n'));
+            }
+            return true;
+        }
+        if ((ch == s.termios.c_cc[kVEof]) && (ch != 0U)) {
+            if (s.canonCount > 0U)
+                flushCanonical(s);
+            else
+                s.eofPending = true;
+            return true;
+        }
+        return false;
+    }
+
+    /// @brief Buffer, echo, and flush one canonical-mode input byte.
+    /// @param s Active PTY slot.
+    /// @param ch Translated input byte.
+    static void handleCanonicalByte(PtySlot& s, uint8_t ch) noexcept
+    {
+        if (handleCanonicalControl(s, ch))
+            return;
+        if (s.canonCount < kPtyCanonCapacity)
+            s.canon[s.canonCount++] = ch;
+        if ((s.termios.c_lflag & kEcho) != 0U)
+            pushSlaveOutput(s, ch);
+        else if ((ch == static_cast<uint8_t>('\n')) && ((s.termios.c_lflag & kEchoNl) != 0U))
+            pushSlaveOutput(s, ch);
+        if ((ch == static_cast<uint8_t>('\n')) || ((s.termios.c_cc[kVEol] != 0U) && (ch == s.termios.c_cc[kVEol])))
+            flushCanonical(s);
+    }
+
+public:
     /// @brief Process bytes written by slave through `OPOST` translations into master read queue.
     /// @param id PTY slot index.
     /// @param src Output byte slice written by slave application.
@@ -701,10 +747,11 @@ public:
         if (s == nullptr)
             return victorios::abi::kErrBadCap;
         if (s->s2m.count == 0U) {
-            if (s->slaveEverOpened && s->slaveRefs == 0U)
+            if (s->slaveEverOpened && (s->slaveRefs == 0U))
                 return victorios::abi::kErrIo;
             return victorios::abi::kErrAgain;
         }
+        // else: intentionally unhandled
         if (dst.empty())
             return 0LL;
         return static_cast<int64_t>(s->s2m.pop(dst, false));
@@ -726,7 +773,7 @@ public:
             }
             if (s->masterRefs == 0U)
                 return 0LL;
-            if ((s->termios.c_lflag & kICanon) == 0U && s->termios.c_cc[kVMin] == 0U)
+            if (((s->termios.c_lflag & kICanon) == 0U) && (s->termios.c_cc[kVMin] == 0U))
                 return 0LL;
             return victorios::abi::kErrAgain;
         }
@@ -742,7 +789,7 @@ public:
     /// @return Zero on success, or `kErrBadCap` when inactive.
     constexpr int64_t pollMaster(int32_t id, uint32_t& outEvents) const noexcept
     {
-        outEvents = 0U;
+        outEvents        = 0U;
         const PtySlot* s = getConstSlot(id);
         if (s == nullptr)
             return victorios::abi::kErrBadCap;
@@ -750,7 +797,7 @@ public:
             outEvents |= kPtyPollIn;
         if (s->masterRefs > 0U)
             outEvents |= kPtyPollOut;
-        if (s->slaveEverOpened && s->slaveRefs == 0U)
+        if (s->slaveEverOpened && (s->slaveRefs == 0U))
             outEvents |= (kPtyPollHup | kPtyPollIn);
         return 0LL;
     }
@@ -761,11 +808,11 @@ public:
     /// @return Zero on success, or `kErrBadCap` when inactive.
     constexpr int64_t pollSlave(int32_t id, uint32_t& outEvents) const noexcept
     {
-        outEvents = 0U;
+        outEvents        = 0U;
         const PtySlot* s = getConstSlot(id);
         if (s == nullptr)
             return victorios::abi::kErrBadCap;
-        if (s->m2s.count > 0U || s->eofPending || s->masterRefs == 0U)
+        if ((s->m2s.count > 0U) || s->eofPending || (s->masterRefs == 0U))
             outEvents |= kPtyPollIn;
         if (s->masterRefs > 0U)
             outEvents |= kPtyPollOut;
@@ -781,17 +828,17 @@ public:
     /// @return Written byte count excluding null terminator, or zero on error.
     static size_t formatPtsPath(int32_t id, char* out, size_t cap) noexcept
     {
-        if (out == nullptr || id < 0 || static_cast<size_t>(id) >= kMaxPtys)
+        if ((out == nullptr) || (id < 0) || (static_cast<size_t>(id) >= kMaxPtys))
             return 0U;
         constexpr char kPrefix[] = "/dev/pts/";
-        const size_t prefixLen = sizeof(kPrefix) - 1U;
-        const size_t digits = (id >= 10) ? 2U : 1U;
+        const size_t prefixLen   = sizeof(kPrefix) - 1U;
+        const size_t digits      = (id >= 10) ? 2U : 1U;
         if (cap < prefixLen + digits + 1U)
             return 0U;
         for (size_t i = 0U; i < prefixLen; ++i)
             out[i] = kPrefix[i];
         if (id >= 10) {
-            out[prefixLen] = static_cast<char>('0' + (id / 10));
+            out[prefixLen]      = static_cast<char>('0' + (id / 10));
             out[prefixLen + 1U] = static_cast<char>('0' + (id % 10));
         } else {
             out[prefixLen] = static_cast<char>('0' + id);
@@ -807,7 +854,7 @@ public:
     static bool parsePtsPath(victorios::types::StringView path, int32_t& outId) noexcept
     {
         constexpr char kPrefix[] = "/dev/pts/";
-        const size_t prefixLen = sizeof(kPrefix) - 1U;
+        const size_t prefixLen   = sizeof(kPrefix) - 1U;
         if (path.size() <= prefixLen)
             return false;
         for (size_t i = 0U; i < prefixLen; ++i) {
@@ -817,7 +864,7 @@ public:
         uint32_t val = 0U;
         for (size_t i = prefixLen; i < path.size(); ++i) {
             const char ch = path[i];
-            if (ch < '0' || ch > '9')
+            if ((ch < '0') || (ch > '9'))
                 return false;
             val = val * 10U + static_cast<uint32_t>(ch - '0');
             if (val >= kMaxPtys)
@@ -831,9 +878,10 @@ private:
     /// @brief Return mutable pointer to an active `PtySlot`, or `nullptr` when invalid.
     /// @param id Candidate PTY index.
     /// @return Pointer to active `PtySlot`, or `nullptr`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     constexpr PtySlot* getSlot(int32_t id) noexcept
     {
-        if (id < 0 || static_cast<size_t>(id) >= kMaxPtys)
+        if ((id < 0) || (static_cast<size_t>(id) >= kMaxPtys))
             return nullptr;
         PtySlot& s = m_slots[static_cast<size_t>(id)];
         return s.active ? &s : nullptr;
@@ -844,7 +892,7 @@ private:
     /// @return Pointer to active `PtySlot`, or `nullptr`.
     constexpr const PtySlot* getConstSlot(int32_t id) const noexcept
     {
-        if (id < 0 || static_cast<size_t>(id) >= kMaxPtys)
+        if ((id < 0) || (static_cast<size_t>(id) >= kMaxPtys))
             return nullptr;
         const PtySlot& s = m_slots[static_cast<size_t>(id)];
         return s.active ? &s : nullptr;
@@ -856,12 +904,12 @@ private:
     static constexpr void pushSlaveOutput(PtySlot& s, uint8_t ch) noexcept
     {
         if ((s.termios.c_oflag & kOPost) != 0U) {
-            if (ch == static_cast<uint8_t>('\n') && (s.termios.c_oflag & kONlCr) != 0U) {
+            if ((ch == static_cast<uint8_t>('\n')) && ((s.termios.c_oflag & kONlCr) != 0U)) {
                 (void)s.s2m.push(static_cast<uint8_t>('\r'));
                 (void)s.s2m.push(static_cast<uint8_t>('\n'));
                 return;
             }
-            if (ch == static_cast<uint8_t>('\r') && (s.termios.c_oflag & kOCrNl) != 0U)
+            if ((ch == static_cast<uint8_t>('\r')) && ((s.termios.c_oflag & kOCrNl) != 0U))
                 ch = static_cast<uint8_t>('\n');
         }
         (void)s.s2m.push(ch);

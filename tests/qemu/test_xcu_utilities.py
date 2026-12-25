@@ -14,6 +14,19 @@ import tarfile
 import tempfile
 import time
 
+OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
+OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
+
+INIT_SCRIPT = (
+    b"export PATH=/bin\n"
+    b"export HOME=/root\n"
+    b"export TERM=vt100\n"
+    b"export PS1='victorios# '\n"
+    b"exec /bin/sh -i\n"
+)
+
+SKIPPED_RAMDISK_ENTRIES = ("etc/init.sh", "etc/interactive", "etc/skip_selftests")
+
 EXPECTED_XCU = [
     "[",
     "awk", "basename", "bc", "cat", "chgrp", "chmod", "chown", "cksum", "cmp",
@@ -28,65 +41,185 @@ EXPECTED_XCU = [
     "uname", "unexpand", "uniq", "unlink", "wc", "who", "xargs",
 ]
 
+CommandCase = tuple[str, str | None, int | None]
+
+SHELL_CASES: tuple[CommandCase, ...] = (
+    ("echo $'a\\nb' | wc -l", "2", 0),
+    ("sh -c 'set -o pipefail; false | true'", None, 1),
+    ("sh -c 'printf \"hi:bye\" | read -d : x; echo $x'", "hi", 0),
+    ("echo $((2+3*4))", "14", 0),
+    ("V=hello; echo ${#V} ${V:-x}", "5 hello", 0),
+    ("true && echo AND_OK", "AND_OK", 0),
+    ("false || echo OR_OK", "OR_OK", 0),
+    ("mkdir -p /tmp/xt/sub && cd /tmp/xt && pwd", "/tmp/xt", 0),
+)
+
+FILESYSTEM_CASES: tuple[CommandCase, ...] = (
+    ("basename /usr/bin/foo.c .c", "foo", 0),
+    ("dirname /usr/bin/foo.c", "/usr/bin", 0),
+    ("echo hello > a.txt && cat a.txt", "hello", 0),
+    ("chmod 0644 a.txt && chown 0:0 a.txt && chgrp 0 a.txt", None, 0),
+    ("cp a.txt b.txt && mv b.txt c.txt && ls -l c.txt", "c.txt", 0),
+    ("ln -s c.txt sym.txt && readlink sym.txt", "c.txt", 0),
+    ("realpath sym.txt", "/tmp/xt/c.txt", 0),
+    ("link c.txt h.txt && unlink h.txt", None, 0),
+    ("dd if=c.txt of=d.txt bs=16 count=1", None, 0),
+    ("mkfifo p.fifo && test -p p.fifo", None, 0),
+    ("touch t.txt && rm -f t.txt p.fifo d.txt sym.txt && rmdir sub", None, 0),
+)
+
+TEXT_FILTER_CASES: tuple[CommandCase, ...] = (
+    ("printf '123456789' | cksum", "930766865 9", 0),
+    ("cmp a.txt c.txt", None, 0),
+    ("printf 'a\\nb\\n' > s1 && printf 'b\\nc\\n' > s2 && comm -12 s1 s2", "b", 0),
+    ("echo 'a:b:c' | cut -d: -f2", "b", 0),
+    ("printf 'a\\tb\\n' | expand -t 4 | wc -c", "6", 0),
+    ("printf 'a   b\\n' | unexpand -a -t 4 | wc -c", "4", 0),
+    ("echo 'abcdefgh' | fold -w 4 | wc -l", "2", 0),
+    ("printf '1\\n2\\n3\\n' | head -n 1", "1", 0),
+    ("printf '1\\n2\\n3\\n' | tail -n 1", "3", 0),
+    ("printf 'A' | od -t x", "41", 0),
+    ("paste -d: s1 s2 | head -n 1", "a:b", 0),
+    ("printf 'b\\na\\na\\n' | sort | uniq", "a", 0),
+    ("printf '1\\n2\\n' | split -l 1 - sp_ && ls sp_aa", "sp_aa", 0),
+    ("echo hi | tee tee.out", "hi", 0),
+    ("echo abc | tr a-z A-Z", "ABC", 0),
+)
+
+SEARCH_EDIT_CASES: tuple[CommandCase, ...] = (
+    ("echo 'hello world' | grep -E 'wor.d'", "hello world", 0),
+    ("echo 'foo bar' | sed 's/foo/baz/'", "baz bar", 0),
+    ("diff -u s1 s2", "-a", 1),
+    ("printf '1p\\nq\\n' | ed -s s1", "a", 0),
+)
+
+SYSTEM_CASES: tuple[CommandCase, ...] = (
+    ("echo '10:20' | awk -F: '{print $2}'", "20", 0),
+    ("echo '2^5' | bc", "32", 0),
+    ("date +%Y", "20", 0),
+    ("df -k /", "rootfs", 0),
+    ("du -s /tmp/xt", "/tmp/xt", 0),
+    ("env FOO=bar sh -c 'echo $FOO'", "bar", 0),
+    ("expr 6 + 7", "13", 0),
+    ("file /bin/xcu", "ELF", 0),
+    ("find /tmp/xt -name a.txt", "a.txt", 0),
+    ("id -u", "0", 0),
+    ("kill -l", "TERM", 0),
+    ("logname", "root", 0),
+    ("printf '%04d\\n' 7", "0007", 0),
+    ("ps", "PID", 0),
+    ("sleep 0", None, 0),
+    ("[ 3 -eq 3 ] && echo BRACKET_OK", "BRACKET_OK", 0),
+    ("time true", "real", 0),
+    ("printf 'a b\\nb c\\n' | tsort | head -n 1", "a", 0),
+    ("uname -s -m", "victorios x86_64", 0),
+    ("who", "root", 0),
+    ("echo 'x y' | xargs echo", "x y", 0),
+)
+
+EXTRA_XCU_CASES: tuple[CommandCase, ...] = (
+    ("getconf _SC_VERSION", "202405", 0),
+    ("gettext -s hello", "hello", 0),
+    ("ngettext item items 2", "items", 0),
+    ("echo hi | iconv -f UTF-8 -t UTF-8", "hi", 0),
+    ("locale -a", "POSIX", 0),
+    ("pathchk -p /tmp/xt/a.txt", None, 0),
+    ("logger -s -t test xcu-log", "xcu-log", 0),
+    ("echo job | lp -d test", "request id is test-", 0),
+    ("echo 'define(X,21)eval(X*2)' | m4", "42", 0),
+    ("man gencat", "GENCAT(1)", 0),
+)
+
+MAN_PAGE_CHECKS: tuple[tuple[str, str], ...] = (
+    ("sh", "SH(1)"),
+    ("ls", "LS(1)"),
+    ("grep", "GREP(1)"),
+    ("awk", "AWK(1)"),
+    ("nroff", "NROFF(1)"),
+    ("man", "MAN(1)"),
+    ("test", "TEST(1)"),
+)
+
+ALL_COMMAND_GROUPS: tuple[tuple[CommandCase, ...], ...] = (
+    SHELL_CASES,
+    FILESYSTEM_CASES,
+    TEXT_FILTER_CASES,
+    SEARCH_EDIT_CASES,
+    SYSTEM_CASES,
+    EXTRA_XCU_CASES,
+)
+
+
+def _add_tar_entry(
+    archive: tarfile.TarFile,
+    name: str,
+    payload: bytes,
+    mode: int,
+) -> None:
+    """Append an in-memory file entry to a USTAR archive."""
+    info = tarfile.TarInfo(name=name)
+    info.size = len(payload)
+    info.mode = mode
+    archive.addfile(info, io.BytesIO(payload))
+
+
+def _build_interactive_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path) -> None:
+    """Repack the ramdisk with an interactive shell init script."""
+    buf = io.BytesIO()
+    with tarfile.open(src_tar, "r:*") as zin, tarfile.open(
+        fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
+    ) as zout:
+        for member in zin.getmembers():
+            if member.name.lstrip("./") in SKIPPED_RAMDISK_ENTRIES:
+                continue
+            payload = zin.extractfile(member) if member.isfile() else None
+            zout.addfile(member, payload)
+        _add_tar_entry(zout, "etc/init.sh", INIT_SCRIPT, 0o755)
+        _add_tar_entry(zout, "etc/interactive", b"\n", 0o644)
+        _add_tar_entry(zout, "etc/skip_selftests", b"\n", 0o644)
+    dst_tar.write_bytes(buf.getvalue())
+
+
+def _build_qemu_cmd(
+    ovmf_vars: pathlib.Path,
+    esp_run: pathlib.Path,
+    disk_run: pathlib.Path,
+) -> list[str]:
+    """Assemble the QEMU command line for the interactive XCU session."""
+    return [
+        "qemu-system-x86_64", "-machine", "q35", "-cpu", "Haswell", "-m", "512M",
+        "-nographic", "-no-reboot",
+        "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+        "-drive", f"if=pflash,format=raw,file={ovmf_vars}",
+        "-drive", f"format=raw,file={esp_run}",
+        "-drive", f"if=none,id=disk0,format=raw,file={disk_run}",
+        "-device", "ide-hd,drive=disk0,bus=ide.1",
+        "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
+    ]
+
 
 class QemuShell:
+    """Manage an interactive VictoriOS shell session inside QEMU."""
+
     def __init__(self, repo_root: pathlib.Path, build_dir: pathlib.Path) -> None:
         self.tmpdir = tempfile.TemporaryDirectory(prefix="victorios-xcu-test-")
         tmp = pathlib.Path(self.tmpdir.name)
-        ovmf_code = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
         ovmf_vars = tmp / "OVMF_VARS.fd"
         esp_run = tmp / "esp.img"
         disk_run = tmp / "disk.img"
         ramdisk_run = tmp / "ramdisk.tar"
-        shutil.copyfile("/usr/share/edk2/ovmf/OVMF_VARS.fd", ovmf_vars)
+        shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
         shutil.copyfile(build_dir / "victorios-esp.img", esp_run)
         shutil.copyfile(build_dir / "victorios-disk.img", disk_run)
 
-        init_script = (
-            b"export PATH=/bin\n"
-            b"export HOME=/root\n"
-            b"export TERM=vt100\n"
-            b"export PS1='victorios# '\n"
-            b"exec /bin/sh -i\n"
-        )
-        buf = io.BytesIO()
-        with tarfile.open(build_dir / "ramdisk.tar", "r:*") as zin, tarfile.open(
-            fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
-        ) as zout:
-            for member in zin.getmembers():
-                if member.name.lstrip("./") in ("etc/init.sh", "etc/interactive", "etc/skip_selftests"):
-                    continue
-                payload = zin.extractfile(member) if member.isfile() else None
-                zout.addfile(member, payload)
-            ti = tarfile.TarInfo(name="etc/init.sh")
-            ti.size = len(init_script)
-            ti.mode = 0o755
-            zout.addfile(ti, io.BytesIO(init_script))
-            mi = tarfile.TarInfo(name="etc/interactive")
-            mi.size = 1
-            mi.mode = 0o644
-            zout.addfile(mi, io.BytesIO(b"\n"))
-            si = tarfile.TarInfo(name="etc/skip_selftests")
-            si.size = 1
-            si.mode = 0o644
-            zout.addfile(si, io.BytesIO(b"\n"))
-        ramdisk_run.write_bytes(buf.getvalue())
+        _build_interactive_ramdisk(build_dir / "ramdisk.tar", ramdisk_run)
         subprocess.run(
             ["mcopy", "-o", "-i", str(esp_run), str(ramdisk_run), "::/EFI/VICTORIOS/ramdisk.tar"],
             check=True,
         )
 
-        cmd = [
-            "qemu-system-x86_64", "-machine", "q35", "-cpu", "Haswell", "-m", "512M",
-            "-nographic", "-no-reboot",
-            "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
-            "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
-            "-drive", f"if=pflash,format=raw,file={ovmf_vars}",
-            "-drive", f"format=raw,file={esp_run}",
-            "-drive", f"if=none,id=disk0,format=raw,file={disk_run}",
-            "-device", "ide-hd,drive=disk0,bus=ide.1",
-            "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
-        ]
+        cmd = _build_qemu_cmd(ovmf_vars, esp_run, disk_run)
         self.proc = subprocess.Popen(
             cmd, cwd=str(repo_root), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
@@ -94,6 +227,7 @@ class QemuShell:
         self.fd = self.proc.stdout.fileno()
 
     def read_until(self, marker: bytes, timeout_s: float = 25.0) -> str:
+        """Read serial output until the marker appears or timeout expires."""
         buf = bytearray()
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
@@ -110,6 +244,7 @@ class QemuShell:
         raise AssertionError(f"Timeout waiting for {marker!r}; tail={buf[-400:]!r}")
 
     def run(self, cmd: str, expect: str | None = None, expect_rc: int | None = 0) -> str:
+        """Execute a shell command and assert expected output and status."""
         self.proc.stdin.write(f"{cmd}; echo __RC__=$?\n".encode("utf-8"))
         self.proc.stdin.flush()
         out = self.read_until(b"victorios# ")
@@ -120,6 +255,7 @@ class QemuShell:
         return out
 
     def close(self) -> None:
+        """Exit the QEMU shell cleanly and remove temporary files."""
         if self.proc.poll() is None:
             try:
                 self.proc.stdin.write(b"exit\n")
@@ -131,115 +267,39 @@ class QemuShell:
         self.tmpdir.cleanup()
 
 
+def _verify_inventory(sh: QemuShell) -> None:
+    """Verify exact utility inventory parity with xcu --list."""
+    sh.run("xcu --list | wc -l", expect=str(len(EXPECTED_XCU)))
+    list_out = sh.run("xcu --list")
+    for util in EXPECTED_XCU:
+        if util not in list_out:
+            raise AssertionError(f"xcu --list missing utility: {util}")
+
+
+def _run_cases(sh: QemuShell, cases: tuple[CommandCase, ...]) -> None:
+    """Execute a sequence of shell command assertions."""
+    for cmd, expect, expect_rc in cases:
+        sh.run(cmd, expect=expect, expect_rc=expect_rc)
+
+
+def _verify_man_pages(sh: QemuShell) -> None:
+    """Verify complete manual page coverage and rendering via man."""
+    sh.run("ls /usr/share/man/man1 | wc -l", expect="89")
+    for page, heading in MAN_PAGE_CHECKS:
+        sh.run(f"man {page}", expect=heading)
+
+
 def main() -> int:
+    """Run the XCU functional test suite and return the exit code."""
     repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
     build_dir = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else (repo_root / "build")
     sh = QemuShell(repo_root, build_dir)
     try:
         sh.read_until(b"victorios# ")
-
-        # 1. Verify exact inventory parity with xcu --list.
-        out = sh.run("xcu --list | wc -l", expect=str(len(EXPECTED_XCU)))
-        _ = out
-        list_out = sh.run("xcu --list")
-        for util in EXPECTED_XCU:
-            if util not in list_out:
-                raise AssertionError(f"xcu --list missing utility: {util}")
-
-        # 2. Shell Issue 8 + core POSIX features.
-        sh.run("echo $'a\\nb' | wc -l", expect="2")
-        sh.run("sh -c 'set -o pipefail; false | true'", expect_rc=1)
-        sh.run("sh -c 'printf \"hi:bye\" | read -d : x; echo $x'", expect="hi")
-        sh.run("echo $((2+3*4))", expect="14")
-        sh.run("V=hello; echo ${#V} ${V:-x}", expect="5 hello")
-        sh.run("true && echo AND_OK", expect="AND_OK")
-        sh.run("false || echo OR_OK", expect="OR_OK")
-        sh.run("mkdir -p /tmp/xt/sub && cd /tmp/xt && pwd", expect="/tmp/xt")
-
-        # 3. Filesystem utilities.
-        sh.run("basename /usr/bin/foo.c .c", expect="foo")
-        sh.run("dirname /usr/bin/foo.c", expect="/usr/bin")
-        sh.run("echo hello > a.txt && cat a.txt", expect="hello")
-        sh.run("chmod 0644 a.txt && chown 0:0 a.txt && chgrp 0 a.txt", expect_rc=0)
-        sh.run("cp a.txt b.txt && mv b.txt c.txt && ls -l c.txt", expect="c.txt")
-        sh.run("ln -s c.txt sym.txt && readlink sym.txt", expect="c.txt")
-        sh.run("realpath sym.txt", expect="/tmp/xt/c.txt")
-        sh.run("link c.txt h.txt && unlink h.txt", expect_rc=0)
-        sh.run("dd if=c.txt of=d.txt bs=16 count=1", expect_rc=0)
-        sh.run("mkfifo p.fifo && test -p p.fifo", expect_rc=0)
-        sh.run("touch t.txt && rm -f t.txt p.fifo d.txt sym.txt && rmdir sub", expect_rc=0)
-
-        # 4. Text filter & checksum utilities.
-        sh.run("printf '123456789' | cksum", expect="930766865 9")
-        sh.run("cmp a.txt c.txt", expect_rc=0)
-        sh.run("printf 'a\\nb\\n' > s1 && printf 'b\\nc\\n' > s2 && comm -12 s1 s2", expect="b")
-        sh.run("echo 'a:b:c' | cut -d: -f2", expect="b")
-        sh.run("printf 'a\\tb\\n' | expand -t 4 | wc -c", expect="6")
-        sh.run("printf 'a   b\\n' | unexpand -a -t 4 | wc -c", expect="4")
-        sh.run("echo 'abcdefgh' | fold -w 4 | wc -l", expect="2")
-        sh.run("printf '1\\n2\\n3\\n' | head -n 1", expect="1")
-        sh.run("printf '1\\n2\\n3\\n' | tail -n 1", expect="3")
-        sh.run("printf 'A' | od -t x", expect="41")
-        sh.run("paste -d: s1 s2 | head -n 1", expect="a:b")
-        sh.run("printf 'b\\na\\na\\n' | sort | uniq", expect="a")
-        sh.run("printf '1\\n2\\n' | split -l 1 - sp_ && ls sp_aa", expect="sp_aa")
-        sh.run("echo hi | tee tee.out", expect="hi")
-        sh.run("echo abc | tr a-z A-Z", expect="ABC")
-
-        # 5. Search & edit utilities.
-        sh.run("echo 'hello world' | grep -E 'wor.d'", expect="hello world")
-        sh.run("echo 'foo bar' | sed 's/foo/baz/'", expect="baz bar")
-        sh.run("diff -u s1 s2", expect="-a", expect_rc=1)
-        sh.run("printf '1p\\nq\\n' | ed -s s1", expect="a")
-
-        # 6. Programmable & system utilities.
-        sh.run("echo '10:20' | awk -F: '{print $2}'", expect="20")
-        sh.run("echo '2^5' | bc", expect="32")
-        sh.run("date +%Y", expect="20")
-        sh.run("df -k /", expect="rootfs")
-        sh.run("du -s /tmp/xt", expect="/tmp/xt")
-        sh.run("env FOO=bar sh -c 'echo $FOO'", expect="bar")
-        sh.run("expr 6 + 7", expect="13")
-        sh.run("file /bin/xcu", expect="ELF")
-        sh.run("find /tmp/xt -name a.txt", expect="a.txt")
-        sh.run("id -u", expect="0")
-        sh.run("kill -l", expect="TERM")
-        sh.run("logname", expect="root")
-        sh.run("printf '%04d\\n' 7", expect="0007")
-        sh.run("ps", expect="PID")
-        sh.run("sleep 0", expect_rc=0)
-        sh.run("[ 3 -eq 3 ] && echo BRACKET_OK", expect="BRACKET_OK")
-        sh.run("time true", expect="real")
-        sh.run("printf 'a b\\nb c\\n' | tsort | head -n 1", expect="a")
-        sh.run("uname -s -m", expect="victorios x86_64")
-        sh.run("who", expect="root")
-        sh.run("echo 'x y' | xargs echo", expect="x y")
-
-        # 7. Existing 15 XCU utilities + man/nroff.
-        sh.run("getconf _SC_VERSION", expect="202405")
-        sh.run("gettext -s hello", expect="hello")
-        sh.run("ngettext item items 2", expect="items")
-        sh.run("echo hi | iconv -f UTF-8 -t UTF-8", expect="hi")
-        sh.run("locale -a", expect="POSIX")
-        sh.run("pathchk -p /tmp/xt/a.txt", expect_rc=0)
-        sh.run("logger -s -t test xcu-log", expect="xcu-log")
-        sh.run("echo job | lp -d test", expect="request id is test-")
-        sh.run("echo 'define(X,21)eval(X*2)' | m4", expect="42")
-        sh.run("man gencat", expect="GENCAT(1)")
-
-        # 8. Verify 100% manual page coverage and rendering via sovereign man/nroff.
-        sh.run("ls /usr/share/man/man1 | wc -l", expect="89")
-        for page, heading in [
-            ("sh", "SH(1)"),
-            ("ls", "LS(1)"),
-            ("grep", "GREP(1)"),
-            ("awk", "AWK(1)"),
-            ("nroff", "NROFF(1)"),
-            ("man", "MAN(1)"),
-            ("test", "TEST(1)"),
-        ]:
-            sh.run(f"man {page}", expect=heading)
-
+        _verify_inventory(sh)
+        for group in ALL_COMMAND_GROUPS:
+            _run_cases(sh, group)
+        _verify_man_pages(sh)
         print(f"Verified all {len(EXPECTED_XCU)} sovereign XCU utilities in QEMU.")
         return 0
     finally:

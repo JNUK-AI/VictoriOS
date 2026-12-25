@@ -159,8 +159,7 @@ static_assert(sizeof(Elf64DynamicEntry) == 16U, "Elf64DynamicEntry must be 16 by
 /// @param bytes Source byte buffer that covers the full structure.
 /// @param offset Starting byte offset inside bytes.
 /// @return Deserialized value of type T.
-template <typename T>
-constexpr T readElfStruct(victorios::types::Span<const uint8_t> bytes, size_t offset) noexcept
+template <typename T> constexpr T readElfStruct(victorios::types::Span<const uint8_t> bytes, size_t offset) noexcept
 {
     struct Wrapper {
         uint8_t raw[sizeof(T)];
@@ -250,6 +249,123 @@ private:
         return (address + (kPageSize - 1ULL)) & ~(kPageSize - 1ULL);
     }
 
+    /// @brief Read one program header entry by index from an ELF64 image.
+    /// @param image Raw bytes of the ELF64 file.
+    /// @param header Validated ELF64 file header.
+    /// @param index Zero-based program header index.
+    /// @return Deserialized Elf64ProgramHeader entry.
+    static constexpr Elf64ProgramHeader readProgramHeader(
+        victorios::types::Span<const uint8_t> image, const Elf64Header& header, uint16_t index) noexcept
+    {
+        const size_t phOffset
+            = static_cast<size_t>(header.phoff) + static_cast<size_t>(index) * sizeof(Elf64ProgramHeader);
+        return readStruct<Elf64ProgramHeader>(image, phOffset);
+    }
+
+    /// @brief Validate ELF64 identification bytes and target architecture fields.
+    /// @param header Deserialized ELF64 file header.
+    /// @return ParseError::Ok when valid, or the matching header error code.
+    static constexpr ParseError validateHeaderIdent(const Elf64Header& header) noexcept
+    {
+        if ((header.ident[0] != kElfMagic0) || (header.ident[1] != kElfMagic1) || (header.ident[2] != kElfMagic2)
+            || (header.ident[3] != kElfMagic3))
+            return ParseError::InvalidMagic;
+        if (header.ident[4] != kElfClass64)
+            return ParseError::UnsupportedClass;
+        if (header.ident[5] != kElfDataLittleEndian)
+            return ParseError::UnsupportedEndian;
+        if (header.machine != kElfMachineX86_64)
+            return ParseError::UnsupportedMachine;
+        return ParseError::Ok;
+    }
+
+    /// @brief Validate program header table dimensions against image bounds.
+    /// @param header Deserialized ELF64 file header.
+    /// @param imageSize Total byte size of the ELF64 image.
+    /// @return ParseError::Ok when table bounds fit inside imageSize.
+    static constexpr ParseError validateProgramTable(const Elf64Header& header, size_t imageSize) noexcept
+    {
+        if ((header.ehsize < sizeof(Elf64Header)) || (header.phentsize != sizeof(Elf64ProgramHeader))
+            || (header.phnum == 0U))
+            return ParseError::InvalidProgramHeaderTable;
+        const uint64_t tableBytes = static_cast<uint64_t>(header.phnum) * header.phentsize;
+        if ((header.phoff > imageSize) || (tableBytes > imageSize - header.phoff))
+            return ParseError::InvalidProgramHeaderTable;
+        return ParseError::Ok;
+    }
+
+    /// @brief Validate file and address bounds of one PT_LOAD segment.
+    /// @param ph Candidate PT_LOAD program header.
+    /// @param imageSize Total byte size of the ELF64 image.
+    /// @return True when segment bounds do not overflow or exceed imageSize.
+    static constexpr bool isLoadSegmentBounded(const Elf64ProgramHeader& ph, size_t imageSize) noexcept
+    {
+        if ((ph.filesz > ph.memsz) || (ph.offset > imageSize) || (ph.filesz > imageSize - ph.offset))
+            return false;
+        if ((ph.paddr > UINT64_MAX - ph.memsz) || (ph.vaddr > UINT64_MAX - ph.memsz))
+            return false;
+        const uint64_t pad = kPageSize - 1ULL;
+        return ((ph.paddr + ph.memsz) <= UINT64_MAX - pad) && ((ph.vaddr + ph.memsz) <= UINT64_MAX - pad);
+    }
+
+    /// @brief Check whether a PT_LOAD segment overlaps any earlier PT_LOAD segment.
+    /// @param image Raw bytes of the ELF64 file.
+    /// @param header Validated ELF64 file header.
+    /// @param index Index of the current PT_LOAD segment.
+    /// @param ph Current PT_LOAD program header.
+    /// @return True when page-aligned virtual ranges overlap.
+    static constexpr bool overlapsEarlierLoad(victorios::types::Span<const uint8_t> image, const Elf64Header& header,
+        uint16_t index, const Elf64ProgramHeader& ph) noexcept
+    {
+        const uint64_t startI = alignDown(ph.vaddr);
+        const uint64_t endI   = alignUp(ph.vaddr + ph.memsz);
+        for (uint16_t j = 0U; j < index; ++j) {
+            const Elf64ProgramHeader prev = readProgramHeader(image, header, j);
+            if ((prev.type != kProgramTypeLoad) || (prev.memsz == 0ULL))
+                continue;
+            const uint64_t startJ = alignDown(prev.vaddr);
+            const uint64_t endJ   = alignUp(prev.vaddr + prev.memsz);
+            if ((startI < endJ) && (startJ < endI))
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Check whether any PT_LOAD segment covers a PT_PHDR virtual range.
+    /// @param image Raw bytes of the ELF64 file.
+    /// @param header Validated ELF64 file header.
+    /// @param phdrVaddr Virtual start address of PT_PHDR.
+    /// @param tableBytes Total byte size of the program header table.
+    /// @return True when a PT_LOAD segment covers the full range.
+    static constexpr bool isPhdrCoveredByLoad(victorios::types::Span<const uint8_t> image, const Elf64Header& header,
+        uint64_t phdrVaddr, uint64_t tableBytes) noexcept
+    {
+        for (uint16_t j = 0U; j < header.phnum; ++j) {
+            const Elf64ProgramHeader lph = readProgramHeader(image, header, j);
+            if ((lph.type == kProgramTypeLoad) && isPhdrRangeInLoadSegment(phdrVaddr, tableBytes, lph.vaddr, lph.memsz))
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Locate the program header table virtual address from file-backed PT_LOAD segments.
+    /// @param image Raw bytes of the ELF64 file.
+    /// @param header Validated ELF64 file header.
+    /// @param tableBytes Total byte size of the program header table.
+    /// @return Virtual address of the table, or zero when not mapped by PT_LOAD.
+    static constexpr uint64_t findPhdrVaddrInLoads(
+        victorios::types::Span<const uint8_t> image, const Elf64Header& header, uint64_t tableBytes) noexcept
+    {
+        for (uint16_t i = 0U; i < header.phnum; ++i) {
+            const Elf64ProgramHeader ph = readProgramHeader(image, header, i);
+            if ((ph.type == kProgramTypeLoad) && (header.phoff >= ph.offset)
+                && ((header.phoff + tableBytes) <= (ph.offset + ph.filesz))) {
+                return ph.vaddr + (header.phoff - ph.offset);
+            }
+        }
+        return 0ULL;
+    }
+
 public:
     /// @brief Validate an ELF64 image buffer and all PT_LOAD segment bounds.
     /// @param image Raw bytes of the ELF64 file.
@@ -259,113 +375,65 @@ public:
         if (image.size() < sizeof(Elf64Header))
             return ParseError::BufferTooSmall;
 
-        const Elf64Header header = readStruct<Elf64Header>(image, 0U);
-        if (header.ident[0] != kElfMagic0 || header.ident[1] != kElfMagic1
-            || header.ident[2] != kElfMagic2 || header.ident[3] != kElfMagic3)
-            return ParseError::InvalidMagic;
-        if (header.ident[4] != kElfClass64)
-            return ParseError::UnsupportedClass;
-        if (header.ident[5] != kElfDataLittleEndian)
-            return ParseError::UnsupportedEndian;
-        if (header.machine != kElfMachineX86_64)
-            return ParseError::UnsupportedMachine;
-        if (header.ehsize < sizeof(Elf64Header)
-            || header.phentsize != sizeof(Elf64ProgramHeader)
-            || header.phnum == 0U)
-            return ParseError::InvalidProgramHeaderTable;
-
-        const uint64_t tableBytes = static_cast<uint64_t>(header.phnum) * header.phentsize;
-        if (header.phoff > image.size() || tableBytes > image.size() - header.phoff)
-            return ParseError::InvalidProgramHeaderTable;
+        const Elf64Header header  = readStruct<Elf64Header>(image, 0U);
+        const ParseError identErr = validateHeaderIdent(header);
+        if (identErr != ParseError::Ok)
+            return identErr;
+        const ParseError tableErr = validateProgramTable(header, image.size());
+        if (tableErr != ParseError::Ok)
+            return tableErr;
 
         uint32_t loadCount = 0U;
         for (uint16_t i = 0U; i < header.phnum; ++i) {
-            const size_t phOffset = static_cast<size_t>(header.phoff)
-                + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
-            const Elf64ProgramHeader ph = readStruct<Elf64ProgramHeader>(image, phOffset);
+            const Elf64ProgramHeader ph = readProgramHeader(image, header, i);
             if (ph.type != kProgramTypeLoad)
                 continue;
-            if (ph.filesz > ph.memsz)
+            if (!isLoadSegmentBounded(ph, image.size()))
                 return ParseError::SegmentOutOfBounds;
-            if (ph.offset > image.size() || ph.filesz > image.size() - ph.offset)
+            if ((ph.memsz > 0ULL) && overlapsEarlierLoad(image, header, i, ph))
                 return ParseError::SegmentOutOfBounds;
-            if (ph.paddr > UINT64_MAX - ph.memsz || ph.vaddr > UINT64_MAX - ph.memsz)
-                return ParseError::SegmentOutOfBounds;
-            if ((ph.paddr + ph.memsz) > UINT64_MAX - (kPageSize - 1ULL)
-                || (ph.vaddr + ph.memsz) > UINT64_MAX - (kPageSize - 1ULL))
-                return ParseError::SegmentOutOfBounds;
-            if (ph.memsz > 0ULL) {
-                const uint64_t startI = alignDown(ph.vaddr);
-                const uint64_t endI = alignUp(ph.vaddr + ph.memsz);
-                for (uint16_t j = 0U; j < i; ++j) {
-                    const size_t prevOff = static_cast<size_t>(header.phoff)
-                        + static_cast<size_t>(j) * sizeof(Elf64ProgramHeader);
-                    const Elf64ProgramHeader prev = readStruct<Elf64ProgramHeader>(image, prevOff);
-                    if (prev.type != kProgramTypeLoad || prev.memsz == 0ULL)
-                        continue;
-                    const uint64_t startJ = alignDown(prev.vaddr);
-                    const uint64_t endJ = alignUp(prev.vaddr + prev.memsz);
-                    if (startI < endJ && startJ < endI)
-                        return ParseError::SegmentOutOfBounds;
-                }
-            }
             ++loadCount;
         }
-
-        if (loadCount == 0U)
-            return ParseError::NoLoadableSegments;
-        return ParseError::Ok;
+        return loadCount == 0U ? ParseError::NoLoadableSegments : ParseError::Ok;
     }
 
     /// @brief Compute the page-aligned physical memory span for an ELF64 image.
     /// @param image Raw bytes of the ELF64 file.
     /// @param outSpan Output LoadSpan that receives the span when validation succeeds.
     /// @return ParseError::Ok on success, or the validation error code.
-    static constexpr ParseError computeLoadSpan(victorios::types::Span<const uint8_t> image,
-        LoadSpan& outSpan) noexcept
+    static constexpr ParseError computeLoadSpan(victorios::types::Span<const uint8_t> image, LoadSpan& outSpan) noexcept
     {
         const ParseError err = validate(image);
         if (err != ParseError::Ok)
             return err;
 
         const Elf64Header header = readStruct<Elf64Header>(image, 0U);
-        uint64_t minPhys = UINT64_MAX;
-        uint64_t maxPhys = 0ULL;
-        uint64_t minVirt = UINT64_MAX;
-        uint64_t maxVirt = 0ULL;
-        uint32_t loadCount = 0U;
+        LoadSpan span { };
+        span.physicalStart = UINT64_MAX;
+        span.virtualStart  = UINT64_MAX;
+        span.entryAddress  = header.entry;
 
         for (uint16_t i = 0U; i < header.phnum; ++i) {
-            const size_t phOffset = static_cast<size_t>(header.phoff)
-                + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
-            const Elf64ProgramHeader ph = readStruct<Elf64ProgramHeader>(image, phOffset);
-            if (ph.type != kProgramTypeLoad || ph.memsz == 0ULL)
+            const Elf64ProgramHeader ph = readProgramHeader(image, header, i);
+            if ((ph.type != kProgramTypeLoad) || (ph.memsz == 0ULL))
                 continue;
-
             const uint64_t physStart = alignDown(ph.paddr);
-            const uint64_t physEnd = alignUp(ph.paddr + ph.memsz);
+            const uint64_t physEnd   = alignUp(ph.paddr + ph.memsz);
             const uint64_t virtStart = alignDown(ph.vaddr);
-            const uint64_t virtEnd = alignUp(ph.vaddr + ph.memsz);
-            if (physStart < minPhys)
-                minPhys = physStart;
-            if (physEnd > maxPhys)
-                maxPhys = physEnd;
-            if (virtStart < minVirt)
-                minVirt = virtStart;
-            if (virtEnd > maxVirt)
-                maxVirt = virtEnd;
-            ++loadCount;
+            const uint64_t virtEnd   = alignUp(ph.vaddr + ph.memsz);
+            if (physStart < span.physicalStart)
+                span.physicalStart = physStart;
+            if (physEnd > span.physicalEnd)
+                span.physicalEnd = physEnd;
+            if (virtStart < span.virtualStart)
+                span.virtualStart = virtStart;
+            if (virtEnd > span.virtualEnd)
+                span.virtualEnd = virtEnd;
+            ++span.loadableCount;
         }
-
-        if (loadCount == 0U)
+        if (span.loadableCount == 0U)
             return ParseError::NoLoadableSegments;
-
-        outSpan.physicalStart = minPhys;
-        outSpan.physicalEnd = maxPhys;
-        outSpan.virtualStart = minVirt;
-        outSpan.virtualEnd = maxVirt;
-        outSpan.entryAddress = header.entry;
-        outSpan.loadableCount = loadCount;
+        outSpan = span;
         return ParseError::Ok;
     }
 
@@ -378,62 +446,38 @@ public:
     static constexpr bool isPhdrRangeInLoadSegment(
         uint64_t phdrVaddr, uint64_t tableBytes, uint64_t loadVaddr, uint64_t loadMemsz) noexcept
     {
-        if (loadMemsz == 0ULL || phdrVaddr > UINT64_MAX - tableBytes || loadVaddr > UINT64_MAX - loadMemsz)
+        if ((loadMemsz == 0ULL) || (phdrVaddr > UINT64_MAX - tableBytes) || (loadVaddr > UINT64_MAX - loadMemsz))
             return false;
-        return phdrVaddr >= loadVaddr && (phdrVaddr + tableBytes) <= (loadVaddr + loadMemsz);
+        return (phdrVaddr >= loadVaddr) && ((phdrVaddr + tableBytes) <= (loadVaddr + loadMemsz));
     }
 
     /// @brief Extract program header table virtual location and geometry for auxiliary vectors.
     /// @param image Raw bytes of the ELF64 file.
     /// @param outInfo Output ProgramHeaderInfo populated on success.
     /// @return ParseError::Ok on success, or the validation error code.
-    static constexpr ParseError extractProgramHeaderInfo(victorios::types::Span<const uint8_t> image,
-        ProgramHeaderInfo& outInfo) noexcept
+    static constexpr ParseError extractProgramHeaderInfo(
+        victorios::types::Span<const uint8_t> image, ProgramHeaderInfo& outInfo) noexcept
     {
         const ParseError err = validate(image);
         if (err != ParseError::Ok)
             return err;
 
         const Elf64Header header = readStruct<Elf64Header>(image, 0U);
-        outInfo.phentSize = header.phentsize;
-        outInfo.phnum = header.phnum;
-        outInfo.phdrVaddr = 0ULL;
+        outInfo.phentSize        = header.phentsize;
+        outInfo.phnum            = header.phnum;
+        outInfo.phdrVaddr        = 0ULL;
 
         const uint64_t tableBytes = static_cast<uint64_t>(header.phnum) * header.phentsize;
         for (uint16_t i = 0U; i < header.phnum; ++i) {
-            const size_t phOffset = static_cast<size_t>(header.phoff)
-                + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
-            const Elf64ProgramHeader ph = readStruct<Elf64ProgramHeader>(image, phOffset);
-            if (ph.type == kProgramTypePhdr) {
-                if (ph.vaddr > UINT64_MAX - tableBytes)
-                    return ParseError::SegmentOutOfBounds;
-                bool covered = false;
-                for (uint16_t j = 0U; j < header.phnum; ++j) {
-                    const size_t loadOff = static_cast<size_t>(header.phoff)
-                        + static_cast<size_t>(j) * sizeof(Elf64ProgramHeader);
-                    const Elf64ProgramHeader lph = readStruct<Elf64ProgramHeader>(image, loadOff);
-                    if (lph.type == kProgramTypeLoad
-                        && isPhdrRangeInLoadSegment(ph.vaddr, tableBytes, lph.vaddr, lph.memsz)) {
-                        covered = true;
-                        break;
-                    }
-                }
-                if (!covered)
-                    return ParseError::SegmentOutOfBounds;
-                outInfo.phdrVaddr = ph.vaddr;
-                return ParseError::Ok;
-            }
+            const Elf64ProgramHeader ph = readProgramHeader(image, header, i);
+            if (ph.type != kProgramTypePhdr)
+                continue;
+            if ((ph.vaddr > UINT64_MAX - tableBytes) || !isPhdrCoveredByLoad(image, header, ph.vaddr, tableBytes))
+                return ParseError::SegmentOutOfBounds;
+            outInfo.phdrVaddr = ph.vaddr;
+            return ParseError::Ok;
         }
-        for (uint16_t i = 0U; i < header.phnum; ++i) {
-            const size_t phOffset = static_cast<size_t>(header.phoff)
-                + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
-            const Elf64ProgramHeader ph = readStruct<Elf64ProgramHeader>(image, phOffset);
-            if (ph.type == kProgramTypeLoad && header.phoff >= ph.offset
-                && (header.phoff + tableBytes) <= (ph.offset + ph.filesz)) {
-                outInfo.phdrVaddr = ph.vaddr + (header.phoff - ph.offset);
-                break;
-            }
-        }
+        outInfo.phdrVaddr = findPhdrVaddrInLoads(image, header, tableBytes);
         return ParseError::Ok;
     }
 
@@ -446,8 +490,8 @@ public:
         if (image.size() < sizeof(Elf64Header))
             return ParseError::BufferTooSmall;
         const Elf64Header header = readStruct<Elf64Header>(image, 0U);
-        if (header.ident[0] != kElfMagic0 || header.ident[1] != kElfMagic1 || header.ident[2] != kElfMagic2
-            || header.ident[3] != kElfMagic3)
+        if ((header.ident[0] != kElfMagic0) || (header.ident[1] != kElfMagic1) || (header.ident[2] != kElfMagic2)
+            || (header.ident[3] != kElfMagic3))
             return ParseError::InvalidMagic;
         outType = header.type;
         return ParseError::Ok;
@@ -458,24 +502,25 @@ public:
     /// @param outInterp Receives the interpreter path bytes including the null terminator,
     ///        or an empty span when the image has no PT_INTERP segment.
     /// @return ParseError::Ok on success, or the validation error code.
-    static constexpr ParseError extractInterpSpan(victorios::types::Span<const uint8_t> image,
-        victorios::types::Span<const uint8_t>& outInterp) noexcept
+    static constexpr ParseError extractInterpSpan(
+        victorios::types::Span<const uint8_t> image, victorios::types::Span<const uint8_t>& outInterp) noexcept
     {
-        outInterp = { };
+        outInterp            = { };
         const ParseError err = validate(image);
         if (err != ParseError::Ok)
             return err;
         const Elf64Header header = readStruct<Elf64Header>(image, 0U);
         for (uint16_t i = 0U; i < header.phnum; ++i) {
-            const size_t phOffset = static_cast<size_t>(header.phoff)
-                + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
+            const size_t phOffset
+                = static_cast<size_t>(header.phoff) + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
             const Elf64ProgramHeader ph = readStruct<Elf64ProgramHeader>(image, phOffset);
             if (ph.type != kProgramTypeInterp)
                 continue;
-            if (ph.filesz == 0ULL || ph.offset > image.size() || ph.filesz > image.size() - ph.offset)
+            if ((ph.filesz == 0ULL) || (ph.offset > image.size()) || (ph.filesz > image.size() - ph.offset))
                 return ParseError::SegmentOutOfBounds;
-            const auto pathSpan = image.subspan(static_cast<size_t>(ph.offset), static_cast<size_t>(ph.filesz));
-            if (pathSpan.size() == 1U || pathSpan[pathSpan.size() - 1U] != 0U)
+            const victorios::types::Span<const uint8_t> pathSpan
+                = image.subspan(static_cast<size_t>(ph.offset), static_cast<size_t>(ph.filesz));
+            if ((pathSpan.size() == 1U) || (pathSpan[pathSpan.size() - 1U] != 0U))
                 return ParseError::InvalidInterpPath;
             outInterp = pathSpan;
             return ParseError::Ok;
@@ -489,8 +534,8 @@ public:
     /// @param callback Functor that receives each segment header and file payload slice.
     /// @return ParseError::Ok on success, or the validation error code.
     template <typename Callback>
-    static constexpr ParseError forEachLoadSegment(victorios::types::Span<const uint8_t> image,
-        Callback&& callback) noexcept
+    static constexpr ParseError forEachLoadSegment(
+        victorios::types::Span<const uint8_t> image, Callback&& callback) noexcept
     {
         const ParseError err = validate(image);
         if (err != ParseError::Ok)
@@ -498,14 +543,14 @@ public:
 
         const Elf64Header header = readStruct<Elf64Header>(image, 0U);
         for (uint16_t i = 0U; i < header.phnum; ++i) {
-            const size_t phOffset = static_cast<size_t>(header.phoff)
-                + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
+            const size_t phOffset
+                = static_cast<size_t>(header.phoff) + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
             const Elf64ProgramHeader ph = readStruct<Elf64ProgramHeader>(image, phOffset);
             if (ph.type != kProgramTypeLoad)
                 continue;
 
-            const auto payload = image.subspan(static_cast<size_t>(ph.offset),
-                static_cast<size_t>(ph.filesz));
+            const victorios::types::Span<const uint8_t> payload
+                = image.subspan(static_cast<size_t>(ph.offset), static_cast<size_t>(ph.filesz));
             callback(ph, payload);
         }
         return ParseError::Ok;

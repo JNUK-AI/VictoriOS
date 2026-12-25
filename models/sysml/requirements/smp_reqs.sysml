@@ -79,7 +79,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 5.2.12";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+        doc /* The ACPI parser shall enumerate up to 16 local APIC entries and validate table checksums. */
     }
 
     requirement def <'VICTORIOS-SMP-001-02'> AcpiMadtCpuDiscoveryLeaf02 {
@@ -89,7 +89,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 5.2.12";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+        doc /* The boot handoff validator shall check magic signatures, version fields, memory regions, and module bounds. */
     }
 
     requirement def <'VICTORIOS-SMP-001-03'> AcpiMadtCpuDiscoveryLeaf03 {
@@ -99,7 +99,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 5.2.12";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+        doc /* The IOAPIC controller shall mask, unmask, and route hardware interrupts within valid pin bounds. */
     }
 
     requirement def <'VICTORIOS-SMP-001-04'> AcpiMadtCpuDiscoveryLeaf04 {
@@ -109,7 +109,7 @@ package VictoriosSmpRequirements {
             clause = "Sec. 5.2.12";
             normType = "shall";
         }
-        doc /* Component leaf 04 shall enforce VICTORIOS-SMP-001 rules for its assigned source file. */
+        doc /* The port input-output wrapper shall isolate raw x86 port reads and writes from pure kernel logic. */
     }
 
     requirement def <'VICTORIOS-SMP-009'> ServerLockPrimitives {

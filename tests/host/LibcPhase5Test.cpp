@@ -208,7 +208,7 @@ TEST(LibcPhase5Test, LocaleOpsDecodesEncodesAndClassifiesUtf8AndPosixC)
 
     // 1, 2, 3, and 4-byte UTF-8 round-trip.
     victorios::libc::Utf8State st { };
-    uint32_t cp = 0U;
+    uint32_t cp         = 0U;
     const char sample[] = "A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
     EXPECT_EQ(victorios::libc::utf8DecodeStep(cp, sample, 10U, st, true), 1U);
     EXPECT_EQ(cp, static_cast<uint32_t>('A'));

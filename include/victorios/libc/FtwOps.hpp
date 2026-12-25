@@ -63,10 +63,9 @@ struct FtwFsHooks {
 /// @param out Destination buffer.
 /// @param outCap Capacity of out.
 /// @return True on success.
-inline bool ftwJoinPath(const char* parent, const char* child, char* out,
-    size_t outCap) noexcept
+inline bool ftwJoinPath(const char* parent, const char* child, char* out, size_t outCap) noexcept
 {
-    if (parent == nullptr || child == nullptr || out == nullptr || outCap < 2U)
+    if ((parent == nullptr) || (child == nullptr) || (out == nullptr) || (outCap < 2U))
         return false;
     size_t pos = 0U;
     while (parent[pos] != '\0') {
@@ -75,7 +74,7 @@ inline bool ftwJoinPath(const char* parent, const char* child, char* out,
         out[pos] = parent[pos];
         ++pos;
     }
-    const bool needSlash = pos > 1U && out[pos - 1U] != '/';
+    const bool needSlash = (pos > 1U) && (out[pos - 1U] != '/');
     if (needSlash) {
         if (pos + 1U >= outCap)
             return false;
@@ -97,7 +96,7 @@ inline size_t ftwBaseOffset(const char* path) noexcept
 {
     if (path == nullptr)
         return 0U;
-    size_t pos = 0U;
+    size_t pos  = 0U;
     size_t base = 0U;
     while (path[pos] != '\0') {
         if (path[pos] == '/')
@@ -107,65 +106,83 @@ inline size_t ftwBaseOffset(const char* path) noexcept
     return base;
 }
 
+/// @brief Parameters controlling one recursive file-tree walk invocation.
+struct FtwWalkRequest {
+    /// @brief User callback invoked for each entry.
+    NftwFn fn { nullptr };
+    /// @brief Current recursion depth.
+    int depth { 0 };
+    /// @brief Bitmask of `kFtwPhys` and `kFtwDepth` flags.
+    uint32_t flags { 0U };
+    /// @brief Maximum depth to descend.
+    int maxDepth { kFtwMaxDepthArg };
+};
+
+/// @brief Recursively traverse a file tree rooted at `path`.
+inline int ftwWalkRec(const FtwFsHooks& hooks, char* path, size_t pathCap, const FtwWalkRequest& req) noexcept;
+
+/// @brief Internal file-tree traversal helpers for `FtwOps.hpp`.
+namespace detail {
+
+/// @brief Descend into direct children of a directory entry.
+/// @param hooks Filesystem hooks.
+/// @param path Parent directory path.
+/// @param req Current walk parameters.
+/// @return Callback stop code, or zero when all children complete.
+inline int ftwWalkChildren(const FtwFsHooks& hooks, const char* path, const FtwWalkRequest& req) noexcept
+{
+    if ((req.depth >= req.maxDepth) || (hooks.listFn == nullptr))
+        return 0;
+    char names[32][64] { };
+    const int64_t n         = hooks.listFn(hooks.ctx, path, names, 32U);
+    FtwWalkRequest childReq = req;
+    childReq.depth          = req.depth + 1;
+    for (int64_t i = 0; i < n; ++i) {
+        char childPath[kMaxFtwPath] { };
+        if (!ftwJoinPath(path, names[i], childPath, sizeof(childPath)))
+            continue;
+        const int rc = ftwWalkRec(hooks, childPath, sizeof(childPath), childReq);
+        if (rc != 0)
+            return rc;
+    }
+    return 0;
+}
+
+} // namespace detail
+
 /// @brief Recursive walk driver used by both `ftw` and `nftw`.
 /// @param hooks Filesystem hooks.
-/// @param path Current path buffer (mutated in place).
-/// @param pathCap Capacity of path.
-/// @param fn User callback.
-/// @param depth Current depth.
-/// @param flags `kFtwPhys` / `kFtwDepth` flags.
-/// @param maxDepth Maximum depth to descend.
+/// @param path Current path buffer.
+/// @param pathCap Capacity of `path` in bytes.
+/// @param req Walk callback, depth, and flag options.
 /// @return Callback result that stopped the walk, or zero.
-inline int ftwWalkRec(const FtwFsHooks& hooks, char* path, size_t pathCap, NftwFn fn,
-    int depth, uint32_t flags, int maxDepth) noexcept
+inline int ftwWalkRec(const FtwFsHooks& hooks, char* path, size_t pathCap, const FtwWalkRequest& req) noexcept
 {
     (void)pathCap;
-    if (hooks.statFn == nullptr || fn == nullptr || depth > kFtwMaxDepthArg)
+    if ((hooks.statFn == nullptr) || (req.fn == nullptr) || (req.depth > kFtwMaxDepthArg))
         return -1;
     uint32_t type = 0U;
-    const int64_t stRc = hooks.statFn(hooks.ctx, path, type);
-    if (stRc != 0LL)
+    if (hooks.statFn(hooks.ctx, path, type) != 0LL)
         type = kFtwNs;
-    const bool phys = (flags & kFtwPhys) != 0U;
+    const bool phys  = (req.flags & kFtwPhys) != 0U;
     const bool isDir = (type & kFtwD) != 0U;
     FtwInfo info { };
     info.baseOffset = ftwBaseOffset(path);
-    info.depth = depth;
+    info.depth      = req.depth;
 
-    if (!isDir || (phys && (type & kFtwSl) != 0U)) {
-        const int rc = fn(path, type, info, hooks.ctx);
-        if (rc != 0)
-            return rc;
-        return 0;
-    }
+    if (!isDir || (phys && ((type & kFtwSl) != 0U)))
+        return req.fn(path, type, info, hooks.ctx);
 
-    // Directory: visit children first in depth-first mode, else visit self first.
-    if ((flags & kFtwDepth) == 0U) {
-        const int rc = fn(path, type, info, hooks.ctx);
+    if ((req.flags & kFtwDepth) == 0U) {
+        const int rc = req.fn(path, type, info, hooks.ctx);
         if (rc != 0)
             return rc;
     }
-    if (depth < maxDepth && hooks.listFn != nullptr) {
-        char names[32][64] { };
-        const int64_t n = hooks.listFn(hooks.ctx, path, names, 32U);
-        for (int64_t i = 0U; i < n; ++i) {
-            const size_t parentLen = strLen(path);
-            char childPath[kMaxFtwPath] { };
-            if (!ftwJoinPath(path, names[i], childPath, sizeof(childPath)))
-                continue;
-            const int rc = ftwWalkRec(hooks, childPath, sizeof(childPath), fn, depth + 1, flags,
-                maxDepth);
-            if (rc != 0) {
-                (void)parentLen;
-                return rc;
-            }
-        }
-    }
-    if ((flags & kFtwDepth) != 0U) {
-        const int rc = fn(path, type | kFtwDp, info, hooks.ctx);
-        if (rc != 0)
-            return rc;
-    }
+    const int childRc = detail::ftwWalkChildren(hooks, path, req);
+    if (childRc != 0)
+        return childRc;
+    if ((req.flags & kFtwDepth) != 0U)
+        return req.fn(path, type | kFtwDp, info, hooks.ctx);
     return 0;
 }
 

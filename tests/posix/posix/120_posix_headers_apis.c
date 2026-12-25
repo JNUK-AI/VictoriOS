@@ -86,7 +86,7 @@ int main(void)
     ENTRY e2 = { (char*)"key2", (void*)22 };
     CHECK(hsearch(e1, ENTER) != NULL);
     CHECK(hsearch(e2, ENTER) != NULL);
-    ENTRY q = { (char*)"key1", NULL };
+    ENTRY q   = { (char*)"key1", NULL };
     ENTRY* qe = hsearch(q, FIND);
     CHECK(qe != NULL && qe->data == (void*)11);
     hdestroy();
@@ -98,8 +98,8 @@ int main(void)
     int bkey = 1;
     CHECK(tsearch(&bkey, &root, cmpInt) != NULL);
     int arr[4] = { 5, 6, 7, 0 };
-    size_t n = 3;
-    int key6 = 6;
+    size_t n   = 3;
+    int key6   = 6;
     CHECK(*(int*)lsearch(&key6, arr, &n, sizeof(int), cmpInt) == 6);
     int key9 = 9;
     CHECK(*(int*)lsearch(&key9, arr, &n, sizeof(int), cmpInt) == 9);
@@ -130,10 +130,10 @@ int main(void)
     /* iconv converts UTF-8 <-> Latin-1. */
     iconv_t toLatin = iconv_open("ISO-8859-1", "UTF-8");
     CHECK(toLatin != (iconv_t)-1);
-    char in[8] = { 'c', 'a', 'f', (char)0xC3, (char)0xA9, 0 };
+    char in[8]  = { 'c', 'a', 'f', (char)0xC3, (char)0xA9, 0 };
     char out[8] = { 0 };
-    char* ip = in;
-    char* op = out;
+    char* ip    = in;
+    char* op    = out;
     size_t il = 5, ol = 8;
     CHECK(iconv(toLatin, &ip, &il, &op, &ol) != (size_t)-1);
     CHECK(ol == 4); /* 5 UTF-8 bytes in, 4 Latin-1 bytes out -> 8-4 */
@@ -144,10 +144,10 @@ int main(void)
 
     /* mqueue: open, send prioritized, receive, attrs, unlink. */
     struct mq_attr mattr;
-    mattr.mq_flags = 0;
-    mattr.mq_maxmsg = 4;
+    mattr.mq_flags   = 0;
+    mattr.mq_maxmsg  = 4;
     mattr.mq_msgsize = 32;
-    mqd_t mq = mq_open("/q120", O_CREAT | O_RDWR, 0644, &mattr);
+    mqd_t mq         = mq_open("/q120", O_CREAT | O_RDWR, 0644, &mattr);
     CHECK(mq != (mqd_t)-1);
     CHECK(mq_send(mq, "low", 3, 1) == 0);
     CHECK(mq_send(mq, "high", 4, 9) == 0);
@@ -183,14 +183,14 @@ int main(void)
     CHECK(pipe(pipefd) == 0);
     CHECK(posix_spawn_file_actions_adddup2(&fa, pipefd[1], 1) == 0);
     CHECK(posix_spawn_file_actions_addclose(&fa, pipefd[0]) == 0);
-    pid_t child = -1;
+    pid_t child         = -1;
     char* const cargv[] = { (char*)"echo", (char*)"spawned", NULL };
     CHECK(posix_spawn(&child, "/bin/echo", &fa, NULL, cargv, environ) == 0);
     CHECK(child > 0);
     CHECK(posix_spawn_file_actions_destroy(&fa) == 0);
     CHECK(close(pipefd[1]) == 0);
     char pbuf[64] = { 0 };
-    ssize_t pn = read(pipefd[0], pbuf, sizeof(pbuf) - 1);
+    ssize_t pn    = read(pipefd[0], pbuf, sizeof(pbuf) - 1);
     CHECK(pn > 0);
     CHECK(strstr(pbuf, "spawned") != NULL);
     CHECK(close(pipefd[0]) == 0);

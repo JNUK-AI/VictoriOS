@@ -20,11 +20,11 @@ public:
     /// @brief Reset all read/write cursors, byte counts, and reference counts.
     constexpr void reset() noexcept
     {
-        m_head = 0U;
-        m_count = 0U;
+        m_head    = 0U;
+        m_count   = 0U;
         m_readers = 0U;
         m_writers = 0U;
-        m_active = false;
+        m_active  = false;
     }
 
     /// @brief Activate this pipe with one initial reader and one initial writer.
@@ -33,7 +33,7 @@ public:
         reset();
         m_readers = 1U;
         m_writers = 1U;
-        m_active = true;
+        m_active  = true;
     }
 
     /// @brief Increment the open read-end reference count.
@@ -55,7 +55,7 @@ public:
     {
         if (m_readers > 0U)
             --m_readers;
-        if (m_readers == 0U && m_writers == 0U)
+        if ((m_readers == 0U) && (m_writers == 0U))
             m_active = false;
     }
 
@@ -64,7 +64,7 @@ public:
     {
         if (m_writers > 0U)
             --m_writers;
-        if (m_readers == 0U && m_writers == 0U)
+        if ((m_readers == 0U) && (m_writers == 0U))
             m_active = false;
     }
 
@@ -80,11 +80,11 @@ public:
         if (src.empty())
             return 0LL;
 
-        const size_t space = kPipeCapacity - m_count;
+        const size_t space   = kPipeCapacity - m_count;
         const size_t toWrite = src.size() < space ? src.size() : space;
         if (toWrite > 0U) {
-            const size_t tail = (m_head + m_count) & (kPipeCapacity - 1U);
-            const size_t first = (kPipeCapacity - tail) < toWrite ? (kPipeCapacity - tail) : toWrite;
+            const size_t tail   = (m_head + m_count) & (kPipeCapacity - 1U);
+            const size_t first  = (kPipeCapacity - tail) < toWrite ? (kPipeCapacity - tail) : toWrite;
             const size_t second = toWrite - first;
             for (size_t i = 0U; i < first; ++i)
                 m_data[tail + i] = src[i];
@@ -102,12 +102,12 @@ public:
     {
         if (!m_active)
             return victorios::abi::kErrBadCap;
-        if (dst.empty() || m_count == 0U)
+        if (dst.empty() || (m_count == 0U))
             return 0LL;
 
         const size_t toRead = dst.size() < m_count ? dst.size() : m_count;
         if (toRead > 0U) {
-            const size_t first = (kPipeCapacity - m_head) < toRead ? (kPipeCapacity - m_head) : toRead;
+            const size_t first  = (kPipeCapacity - m_head) < toRead ? (kPipeCapacity - m_head) : toRead;
             const size_t second = toRead - first;
             for (size_t i = 0U; i < first; ++i)
                 dst[i] = m_data[m_head + i];
@@ -126,12 +126,12 @@ public:
     {
         if (!m_active)
             return victorios::abi::kErrBadCap;
-        if (dst.empty() || m_count == 0U)
+        if (dst.empty() || (m_count == 0U))
             return 0LL;
 
         const size_t toRead = dst.size() < m_count ? dst.size() : m_count;
         if (toRead > 0U) {
-            const size_t first = (kPipeCapacity - m_head) < toRead ? (kPipeCapacity - m_head) : toRead;
+            const size_t first  = (kPipeCapacity - m_head) < toRead ? (kPipeCapacity - m_head) : toRead;
             const size_t second = toRead - first;
             for (size_t i = 0U; i < first; ++i)
                 dst[i] = m_data[m_head + i];
@@ -143,19 +143,31 @@ public:
 
     /// @brief Check whether this pipe slot is active and usable.
     /// @return True when initialised and at least one end remains open.
-    constexpr bool isActive() const noexcept { return m_active; }
+    constexpr bool isActive() const noexcept
+    {
+        return m_active;
+    }
 
     /// @brief Return the count of unread bytes currently buffered.
     /// @return Buffered byte count.
-    constexpr size_t available() const noexcept { return m_count; }
+    constexpr size_t available() const noexcept
+    {
+        return m_count;
+    }
 
     /// @brief Return open reader reference count.
     /// @return Open read-end count.
-    constexpr uint32_t readerCount() const noexcept { return m_readers; }
+    constexpr uint32_t readerCount() const noexcept
+    {
+        return m_readers;
+    }
 
     /// @brief Return open writer reference count.
     /// @return Open write-end count.
-    constexpr uint32_t writerCount() const noexcept { return m_writers; }
+    constexpr uint32_t writerCount() const noexcept
+    {
+        return m_writers;
+    }
 
 private:
     /// @brief Fixed 4 kB circular byte storage.

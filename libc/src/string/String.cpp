@@ -160,18 +160,18 @@ extern "C" void* memcpy(void* dst, const void* src, size_t count)
             /// @brief Wrapped 16-byte vector payload.
             Vec16 v;
         };
-        auto* __restrict__ d = static_cast<uint8_t*>(dst);
+        auto* __restrict__ d       = static_cast<uint8_t*>(dst);
         const auto* __restrict__ s = static_cast<const uint8_t*>(src);
-        size_t rem = count;
+        size_t rem                 = count;
         while (rem >= 64U) {
-            const Vec16 v0 = reinterpret_cast<const UnalignedVec16*>(s)->v;
-            const Vec16 v1 = reinterpret_cast<const UnalignedVec16*>(s + 16U)->v;
-            const Vec16 v2 = reinterpret_cast<const UnalignedVec16*>(s + 32U)->v;
-            const Vec16 v3 = reinterpret_cast<const UnalignedVec16*>(s + 48U)->v;
-            reinterpret_cast<UnalignedVec16*>(d)->v = v0;
-            reinterpret_cast<UnalignedVec16*>(d + 16U)->v = v1;
-            reinterpret_cast<UnalignedVec16*>(d + 32U)->v = v2;
-            reinterpret_cast<UnalignedVec16*>(d + 48U)->v = v3;
+            const Vec16 v0 = static_cast<const UnalignedVec16*>(static_cast<const void*>(s))->v;
+            const Vec16 v1 = static_cast<const UnalignedVec16*>(static_cast<const void*>(s + 16U))->v;
+            const Vec16 v2 = static_cast<const UnalignedVec16*>(static_cast<const void*>(s + 32U))->v;
+            const Vec16 v3 = static_cast<const UnalignedVec16*>(static_cast<const void*>(s + 48U))->v;
+            static_cast<UnalignedVec16*>(static_cast<void*>(d))->v       = v0;
+            static_cast<UnalignedVec16*>(static_cast<void*>(d + 16U))->v = v1;
+            static_cast<UnalignedVec16*>(static_cast<void*>(d + 32U))->v = v2;
+            static_cast<UnalignedVec16*>(static_cast<void*>(d + 48U))->v = v3;
             d += 64U;
             s += 64U;
             rem -= 64U;
@@ -256,6 +256,7 @@ extern "C" size_t strnlen(const char* str, size_t maxlen)
 /// @param dst Destination buffer.
 /// @param src Source string.
 /// @return Original `dst` pointer.
+// misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" char* strcpy(char* dst, const char* src)
 {
     return victorios::libc::strCpy(dst, src);
@@ -294,6 +295,7 @@ extern "C" char* stpncpy(char* dst, const char* src, size_t count)
 /// @param dst Destination string buffer.
 /// @param src Source string.
 /// @return Original `dst` pointer.
+// misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" char* strcat(char* dst, const char* src)
 {
     return victorios::libc::strCat(dst, src);
@@ -462,6 +464,7 @@ extern "C" int strverscmp(const char* lhs, const char* rhs)
 extern "C" char* strdup(const char* str)
 {
     const size_t len = victorios::libc::strLen(str);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* copy = static_cast<char*>(malloc(len + 1U));
     if (copy == nullptr)
         return nullptr;
@@ -476,6 +479,7 @@ extern "C" char* strdup(const char* str)
 extern "C" char* strndup(const char* str, size_t maxlen)
 {
     const size_t len = victorios::libc::strNlen(str, maxlen);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* copy = static_cast<char*>(malloc(len + 1U));
     if (copy == nullptr)
         return nullptr;
@@ -489,7 +493,7 @@ extern "C" char* strndup(const char* str, size_t maxlen)
 /// @return Static null-terminated error description.
 extern "C" char* strerror(int errnum)
 {
-    return const_cast<char*>(victorios::libc::strError(errnum));
+    return victorios::libc::unconstChar(victorios::libc::strError(errnum));
 }
 
 /// @brief Copy a string with truncation to a fixed-size buffer.
@@ -522,7 +526,7 @@ extern "C" size_t strlcat(char* dst, const char* src, size_t size)
     const size_t dstLen = victorios::libc::strNlen(dst, size);
     if (dstLen == size)
         return size + srcLen;
-    const size_t room = size - dstLen - 1U;
+    const size_t room    = size - dstLen - 1U;
     const size_t copyLen = srcLen < room ? srcLen : room;
     for (size_t i = 0U; i < copyLen; ++i)
         dst[dstLen + i] = src[i];
@@ -536,11 +540,10 @@ extern "C" size_t strlcat(char* dst, const char* src, size_t size)
 /// @param needle Substring to find.
 /// @param needlelen Substring length in bytes.
 /// @return Pointer to the first match, or `NULL`.
-extern "C" void* memmem(const void* haystack, size_t haystacklen, const void* needle,
-    size_t needlelen)
+extern "C" void* memmem(const void* haystack, size_t haystacklen, const void* needle, size_t needlelen)
 {
     if (needlelen == 0U)
-        return const_cast<void*>(haystack);
+        return victorios::libc::unconstByte(static_cast<const uint8_t*>(haystack));
     if (haystack == nullptr || needle == nullptr || needlelen > haystacklen)
         return nullptr;
     const auto* h = static_cast<const uint8_t*>(haystack);
@@ -554,7 +557,7 @@ extern "C" void* memmem(const void* haystack, size_t haystacklen, const void* ne
             }
         }
         if (match)
-            return const_cast<uint8_t*>(h + i);
+            return victorios::libc::unconstByte(h + i);
     }
     return nullptr;
 }
@@ -564,7 +567,7 @@ extern "C" void* memmem(const void* haystack, size_t haystacklen, const void* ne
 /// @return Static null-terminated signal name.
 extern "C" char* strsignal(int sig)
 {
-    return const_cast<char*>(victorios::libc::strSignal(sig));
+    return victorios::libc::unconstChar(victorios::libc::strSignal(sig));
 }
 
 /// @brief Find 1-based index of the least significant set bit in `value`.

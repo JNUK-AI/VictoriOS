@@ -83,16 +83,13 @@ typedef struct atomic_flag {
 /// @brief Atomically replace `*obj` with `desired` and return the old value.
 #define atomic_exchange(obj, desired) __c11_atomic_exchange((obj), (desired), memory_order_seq_cst)
 /// @brief Atomically replace `*obj` with `desired` using explicit ordering.
-#define atomic_exchange_explicit(obj, desired, order) \
-    __c11_atomic_exchange((obj), (desired), (order))
+#define atomic_exchange_explicit(obj, desired, order) __c11_atomic_exchange((obj), (desired), (order))
 /// @brief Perform a strong atomic compare-and-exchange.
-#define atomic_compare_exchange_strong(obj, expected, desired) \
-    __c11_atomic_compare_exchange_strong(                      \
-        (obj), (expected), (desired), memory_order_seq_cst, memory_order_seq_cst)
+#define atomic_compare_exchange_strong(obj, expected, desired)                                                         \
+    __c11_atomic_compare_exchange_strong((obj), (expected), (desired), memory_order_seq_cst, memory_order_seq_cst)
 /// @brief Perform a weak atomic compare-and-exchange.
-#define atomic_compare_exchange_weak(obj, expected, desired) \
-    __c11_atomic_compare_exchange_weak(                      \
-        (obj), (expected), (desired), memory_order_seq_cst, memory_order_seq_cst)
+#define atomic_compare_exchange_weak(obj, expected, desired)                                                           \
+    __c11_atomic_compare_exchange_weak((obj), (expected), (desired), memory_order_seq_cst, memory_order_seq_cst)
 /// @brief Atomically add `arg` to `*obj` and return the previous value.
 #define atomic_fetch_add(obj, arg) __c11_atomic_fetch_add((obj), (arg), memory_order_seq_cst)
 /// @brief Atomically subtract `arg` from `*obj` and return the previous value.

@@ -68,7 +68,7 @@ inline LD ldFromBits(uint64_t mant, uint16_t se) noexcept
 {
     LD x = 0.0L;
     __builtin_memcpy(&x, &mant, 8);
-    __builtin_memcpy(reinterpret_cast<char*>(&x) + 8, &se, 2);
+    __builtin_memcpy(static_cast<char*>(static_cast<void*>(&x)) + 8, &se, 2);
     return x;
 }
 
@@ -331,7 +331,7 @@ LD scalbnL(LD x, long n) noexcept
 LD ovfResult(bool negative) noexcept
 {
     volatile LD big = kLdMax;
-    LD r = big * 2.0L;
+    LD r            = big * 2.0L;
     return negative ? -r : r;
 }
 
@@ -341,7 +341,7 @@ LD ovfResult(bool negative) noexcept
 LD unfResult(bool negative) noexcept
 {
     volatile LD tiny = 1.0e-4900L;
-    LD r = tiny * tiny;
+    LD r             = tiny * tiny;
     return negative ? -r : r;
 }
 
@@ -361,8 +361,7 @@ inline LD postFix(LD r, uint32_t fl) noexcept
 /// @brief Smallest positive normal value of a floating-point type.
 /// @tparam T Floating-point type.
 /// @return Smallest normal value as an extended-precision number.
-template <class T>
-constexpr LD minNormal() noexcept
+template <class T> constexpr LD minNormal() noexcept
 {
     if constexpr (sizeof(T) == 4U)
         return 1.17549435082228750797e-38L;
@@ -376,8 +375,7 @@ constexpr LD minNormal() noexcept
 /// @tparam T Result type.
 /// @param t Narrowed result.
 /// @param fl Kernel flags.
-template <class T>
-inline void tinyFlags(T t, uint32_t fl) noexcept
+template <class T> inline void tinyFlags(T t, uint32_t fl) noexcept
 {
     if ((fl & kTinyId) == 0U)
         return;
@@ -410,14 +408,13 @@ using Kern2 = LD (*)(LD, LD, uint32_t&);
 /// @param k Kernel function.
 /// @param x Argument.
 /// @return Result in type `T`.
-template <class T>
-T call1(Kern1 k, T x) noexcept
+template <class T> T call1(Kern1 k, T x) noexcept
 {
     Scope s;
     uint32_t fl = 0U;
-    LD r = k(static_cast<LD>(x), fl);
+    LD r        = k(static_cast<LD>(x), fl);
     s.end(fl);
-    r = postFix(r, fl);
+    r         = postFix(r, fl);
     const T t = static_cast<T>(r);
     tinyFlags<T>(t, fl);
     return t;
@@ -429,14 +426,13 @@ T call1(Kern1 k, T x) noexcept
 /// @param x First argument.
 /// @param y Second argument.
 /// @return Result in type `T`.
-template <class T>
-T call2(Kern2 k, T x, T y) noexcept
+template <class T> T call2(Kern2 k, T x, T y) noexcept
 {
     Scope s;
     uint32_t fl = 0U;
-    LD r = k(static_cast<LD>(x), static_cast<LD>(y), fl);
+    LD r        = k(static_cast<LD>(x), static_cast<LD>(y), fl);
     s.end(fl);
-    r = postFix(r, fl);
+    r         = postFix(r, fl);
     const T t = static_cast<T>(r);
     tinyFlags<T>(t, fl);
     return t;
@@ -495,7 +491,7 @@ LD expCore(LD x) noexcept
     if (x < -12000.0L)
         return 0.0L;
     const LD k = x87Rint(x * kLog2e);
-    LD r = x - k * kLn2P1;
+    LD r       = x - k * kLn2P1;
     r -= k * kLn2P2;
     r -= k * kLn2P3;
     const LD f = x87F2xm1(r * kLog2e) + 1.0L;
@@ -593,7 +589,7 @@ LD kExp10(LD x, uint32_t& fl) noexcept
         return x > 0.0L ? infL() : 0.0L;
     }
     const LD k = x87Rint(x * l2);
-    LD rr = x - k * kLog10of2Q1;
+    LD rr      = x - k * kLog10of2Q1;
     rr -= k * kLog10of2Q2;
     rr -= k * kLog10of2Q3;
     const LD r = scalbnL(x87F2xm1(rr * l2) + 1.0L, static_cast<long>(k));
@@ -704,8 +700,8 @@ LD kLog1p(LD x, uint32_t& fl) noexcept
 void splitLD(LD a, LD& hi, LD& lo) noexcept
 {
     const LdBits b = ldBits(a);
-    hi = ldFromBits(b.mant & 0xFFFFFFFF00000000ULL, b.se);
-    lo = a - hi;
+    hi             = ldFromBits(b.mant & 0xFFFFFFFF00000000ULL, b.se);
+    lo             = a - hi;
 }
 
 /// @brief Unevaluated sum of two extended-precision numbers (about 128 bits).
@@ -733,7 +729,7 @@ inline DD quickTwoSum(LD a, LD b) noexcept
 inline DD twoSum(LD a, LD b) noexcept
 {
     const LD sum = a + b;
-    const LD bb = sum - a;
+    const LD bb  = sum - a;
     return DD { sum, (a - (sum - bb)) + (b - bb) };
 }
 
@@ -775,7 +771,7 @@ inline DD ddNeg(DD a) noexcept
 /// @return `a + b`.
 DD ddAdd(DD a, DD b) noexcept
 {
-    DD s = twoSum(a.hi, b.hi);
+    DD s       = twoSum(a.hi, b.hi);
     const DD t = twoSum(a.lo, b.lo);
     s.lo += t.hi;
     s = quickTwoSum(s.hi, s.lo);
@@ -863,10 +859,10 @@ DD ddLn2Times(LD n) noexcept
 /// @return `ln(m)`.
 DD ddLogMantissa(DD m) noexcept
 {
-    const DD z = ddDiv(ddSub(m, ddFrom(1.0L)), ddAdd(m, ddFrom(1.0L)));
-    const DD z2 = ddMul(z, z);
+    const DD z           = ddDiv(ddSub(m, ddFrom(1.0L)), ddAdd(m, ddFrom(1.0L)));
+    const DD z2          = ddMul(z, z);
     constexpr int kTerms = 30;
-    DD acc = ddDiv(ddFrom(1.0L), ddFrom(static_cast<LD>(2 * kTerms + 1)));
+    DD acc               = ddDiv(ddFrom(1.0L), ddFrom(static_cast<LD>(2 * kTerms + 1)));
     for (int k = kTerms - 1; k >= 0; --k)
         acc = ddAdd(ddMul(acc, z2), ddDiv(ddFrom(1.0L), ddFrom(static_cast<LD>(2 * k + 1))));
     return ddMulL(ddMul(z, acc), 2.0L);
@@ -877,11 +873,11 @@ DD ddLogMantissa(DD m) noexcept
 /// @return `ln(x)` to about 120 bits.
 DD ddLogPos(DD x) noexcept
 {
-    int e = static_cast<int>(ldBits(x.hi).se & 0x7FFFU) - 16383;
+    int e   = static_cast<int>(ldBits(x.hi).se & 0x7FFFU) - 16383;
     int pre = 0;
     if (e == -16383) {
         pre = 256;
-        e = static_cast<int>(ldBits(scalbnL(x.hi, pre)).se & 0x7FFFU) - 16383 - pre;
+        e   = static_cast<int>(ldBits(scalbnL(x.hi, pre)).se & 0x7FFFU) - 16383 - pre;
     }
     DD m { scalbnL(x.hi, -e), scalbnL(x.lo, -e) };
     if (m.hi > 1.41421356237309504880L) {
@@ -927,8 +923,8 @@ DD ddExp(DD u) noexcept
 /// @return `2^t` to about 120 bits.
 DD ddExp2(DD t) noexcept
 {
-    const LD n = x87Rint(t.hi);
-    const DD f = ddSub(t, ddFrom(n));
+    const LD n   = x87Rint(t.hi);
+    const DD f   = ddSub(t, ddFrom(n));
     const DD ln2 = ddAdd(ddAdd(ddFrom(kLn2P1), ddFrom(kLn2P2)), ddFrom(kLn2P3));
     return ddScale(ddExpSmall(ddMul(f, ln2)), static_cast<long>(n));
 }
@@ -945,16 +941,16 @@ void ddSinCosSmall(DD r, DD& s, DD& c) noexcept
     for (int i = 1; i <= kMax; ++i)
         invf[i] = ddDivL(invf[i - 1], static_cast<LD>(i));
     const DD r2 = ddMul(r, r);
-    DD sa = ((17 & 1) != 0) ? ddNeg(invf[35]) : invf[35];
+    DD sa       = ((17 & 1) != 0) ? ddNeg(invf[35]) : invf[35];
     for (int k = 16; k >= 0; --k) {
         const DD c0 = ((k & 1) != 0) ? ddNeg(invf[2 * k + 1]) : invf[2 * k + 1];
-        sa = ddAdd(ddMul(sa, r2), c0);
+        sa          = ddAdd(ddMul(sa, r2), c0);
     }
-    s = ddMul(r, sa);
+    s     = ddMul(r, sa);
     DD ca = ((18 & 1) != 0) ? ddNeg(invf[36]) : invf[36];
     for (int k = 17; k >= 0; --k) {
         const DD c0 = ((k & 1) != 0) ? ddNeg(invf[2 * k]) : invf[2 * k];
-        ca = ddAdd(ddMul(ca, r2), c0);
+        ca          = ddAdd(ddMul(ca, r2), c0);
     }
     c = ca;
 }
@@ -977,6 +973,51 @@ bool isOddInteger(LD y) noexcept
     return t == 1.0L;
 }
 
+/// @brief Handle zero or infinite base for `kPow`.
+/// @param x Zero or infinite base.
+/// @param y Finite non-zero exponent.
+/// @param fl Flags to update.
+/// @return Special-case power result.
+LD kPowZeroOrInfBase(LD x, LD y, uint32_t& fl) noexcept
+{
+    const bool odd = (y == x87Rint(y)) && isOddInteger(y);
+    if (infTest(x)) {
+        const bool neg = x < 0.0L && odd;
+        return y < 0.0L ? (neg ? -0.0L : 0.0L) : (neg ? -infL() : infL());
+    }
+    const bool neg = negL(x) && odd;
+    if (y < 0.0L) {
+        fl |= kDivZero;
+        return neg ? -infL() : infL();
+    }
+    return neg ? -0.0L : 0.0L;
+}
+
+/// @brief Handle special-case inputs for `kPow`.
+/// @param x Base.
+/// @param y Exponent.
+/// @param fl Flags to update.
+/// @param handled Set to true when a special-case result is returned.
+/// @return Special-case result when `handled` is true.
+LD kPowSpecial(LD x, LD y, uint32_t& fl, bool& handled) noexcept
+{
+    handled = true;
+    if (y == 0.0L || x == 1.0L)
+        return 1.0L;
+    if (nanTest(x) || nanTest(y))
+        return nanL();
+    const LD ax = absL(x);
+    if (infTest(y)) {
+        if (ax == 1.0L)
+            return 1.0L;
+        return ((ax < 1.0L) == (y > 0.0L)) ? 0.0L : infL();
+    }
+    if (infTest(x) || x == 0.0L)
+        return kPowZeroOrInfBase(x, y, fl);
+    handled = false;
+    return 0.0L;
+}
+
 /// @brief Kernel for `pow`.
 /// @param x Base.
 /// @param y Exponent.
@@ -984,46 +1025,23 @@ bool isOddInteger(LD y) noexcept
 /// @return `x` raised to `y`.
 LD kPow(LD x, LD y, uint32_t& fl) noexcept
 {
-    if (y == 0.0L || x == 1.0L)
-        return 1.0L;
-    if (nanTest(x) || nanTest(y))
-        return nanL();
-    const bool yInf = infTest(y);
-    const LD ax = absL(x);
-    if (yInf) {
-        if (ax == 1.0L)
-            return 1.0L;
-        if ((ax < 1.0L) == (y > 0.0L))
-            return 0.0L;
-        return infL();
-    }
+    bool handled     = false;
+    const LD special = kPowSpecial(x, y, fl, handled);
+    if (handled)
+        return special;
     const bool yInt = (y == x87Rint(y));
-    const bool odd = yInt && isOddInteger(y);
-    if (infTest(x)) {
-        const bool neg = x < 0.0L && odd;
-        if (y < 0.0L)
-            return neg ? -0.0L : 0.0L;
-        return neg ? -infL() : infL();
-    }
-    if (x == 0.0L) {
-        const bool neg = negL(x) && odd;
-        if (y < 0.0L) {
-            fl |= kDivZero;
-            return neg ? -infL() : infL();
-        }
-        return neg ? -0.0L : 0.0L;
-    }
-    bool neg = false;
+    bool neg        = false;
     if (x < 0.0L) {
         if (!yInt)
             return invalidNan(fl);
-        neg = odd;
+        neg = isOddInteger(y);
     }
-    int e = static_cast<int>(ldBits(ax).se & 0x7FFFU) - 16383;
-    LD ms = ax;
+    const LD ax = absL(x);
+    int e       = static_cast<int>(ldBits(ax).se & 0x7FFFU) - 16383;
+    LD ms       = ax;
     if (e == -16383) {
         ms = scalbnL(ax, 256);
-        e = static_cast<int>(ldBits(ms).se & 0x7FFFU) - 16383 - 256;
+        e  = static_cast<int>(ldBits(ms).se & 0x7FFFU) - 16383 - 256;
     }
     LD m = ldFromBits(ldBits(ms).mant, 0x3FFFU);
     if (m > 1.41421356237309504880L) {
@@ -1031,7 +1049,7 @@ LD kPow(LD x, LD y, uint32_t& fl) noexcept
         e += 1;
     }
     const DD lm = ddMul(ddLogMantissa(ddFrom(m)), DD { kLog2eP1, kLog2eP2 });
-    const DD t = ddMulL(ddAdd(ddFrom(static_cast<LD>(e)), lm), y);
+    const DD t  = ddMulL(ddAdd(ddFrom(static_cast<LD>(e)), lm), y);
     LD r;
     if (t.hi >= 16384.0L) {
         r = infL();
@@ -1039,7 +1057,7 @@ LD kPow(LD x, LD y, uint32_t& fl) noexcept
         r = 0.0L;
     } else {
         const DD d = ddExp2(t);
-        r = ddRound(d);
+        r          = ddRound(d);
         if (d.lo != 0.0L && r != 0.0L)
             fl |= kTinyId;
     }
@@ -1062,22 +1080,22 @@ LD kHypot(LD x, LD y, uint32_t& fl) noexcept
     LD b = absL(y);
     if (a < b) {
         const LD t = a;
-        a = b;
-        b = t;
+        a          = b;
+        b          = t;
     }
     if (b == 0.0L)
         return a;
     const int e = static_cast<int>(ldBits(a).se & 0x7FFFU) - 16383;
-    LD sa = a;
-    LD sb = b;
-    int sh = 0;
+    LD sa       = a;
+    LD sb       = b;
+    int sh      = 0;
     if (e > 8000 || e < -8000) {
         sh = e;
         sa = scalbnL(a, -sh);
         sb = scalbnL(b, -sh);
     }
     const LD r0 = x87Sqrt(sa * sa + sb * sb);
-    const LD r = sh == 0 ? r0 : scalbnL(r0, sh);
+    const LD r  = sh == 0 ? r0 : scalbnL(r0, sh);
     rangeFlags(r, fl);
     return r;
 }
@@ -1091,10 +1109,10 @@ LD kCbrt(LD x, uint32_t& fl) noexcept
     (void)fl;
     if (nanTest(x) || infTest(x) || x == 0.0L)
         return x;
-    LD ax = absL(x);
+    LD ax     = absL(x);
     int shift = 0;
     if (ax < 1.0e-4000L) {
-        ax = scalbnL(ax, 3000);
+        ax    = scalbnL(ax, 3000);
         shift = -1000;
     }
     LD r = exp2Core(x87Yl2x(ax, 0.33333333333333333333L));
@@ -1105,62 +1123,66 @@ LD kCbrt(LD x, uint32_t& fl) noexcept
     return negL(x) ? -r : r;
 }
 
+/// @brief Extract one bit from the `2/pi` bit table.
+/// @param p One-based bit index.
+/// @return Bit value (`0` or `1`).
+uint64_t twoOverPiBit(long p) noexcept
+{
+    constexpr long kBitCount = 530L * 32L;
+    if (p < 1 || p > kBitCount)
+        return 0U;
+    const long w = (p - 1) / 32;
+    const int sh = 31 - static_cast<int>((p - 1) % 32);
+    return (kTwoOverPiBits[w] >> sh) & 1U;
+}
+
+/// @brief Extract a 64-bit window from the `2/pi` bit table.
+/// @param pos Starting one-based bit index.
+/// @return 64-bit big-endian slice.
+uint64_t twoOverPiWindow(long pos) noexcept
+{
+    uint64_t r = 0U;
+    for (int i = 0; i < 64; ++i)
+        r = (r << 1U) | twoOverPiBit(pos + i);
+    return r;
+}
+
 /// @brief Reduce a huge argument by pi/2 with the Payne-Hanek method.
 /// @param ax Positive finite argument of at least `2^20`.
 /// @param q Receives the quadrant (0 to 3).
 /// @return Reduced argument in `[-pi/4, pi/4]`.
 LD reduceHuge(LD ax, int& q) noexcept
 {
-    constexpr long kBitCount = 530L * 32L;
-    auto bitAt = [](long p) -> uint64_t {
-        if (p < 1 || p > kBitCount)
-            return 0U;
-        const long w = (p - 1) / 32;
-        const int sh = 31 - static_cast<int>((p - 1) % 32);
-        return (kTwoOverPiBits[w] >> sh) & 1U;
-    };
-    auto window = [&](long pos) -> uint64_t {
-        uint64_t r = 0U;
-        for (int i = 0; i < 64; ++i)
-            r = (r << 1U) | bitAt(pos + i);
-        return r;
-    };
-    const LdBits b = ldBits(ax);
-    const uint64_t m = b.mant;
-    const long e = static_cast<long>(b.se & 0x7FFFU) - 16383L - 63L;
-    const uint64_t f0 = window(e + 1);
-    const uint64_t f1 = window(e + 65);
-    const uint64_t f2 = window(e + 129);
-    const uint64_t ibits = (bitAt(e - 1) << 1U) | bitAt(e);
-    using U128 = unsigned __int128;
-    const U128 mask = ~static_cast<uint64_t>(0);
-    const U128 t0 = static_cast<U128>(m) * f0;
-    const U128 t1 = static_cast<U128>(m) * f1;
-    const U128 t2 = static_cast<U128>(m) * f2;
-    const U128 lo = (t1 & mask) + (t2 >> 64U);
-    uint64_t fracLo = static_cast<uint64_t>(lo);
-    const U128 hi = (t0 & mask) + (t1 >> 64U) + (lo >> 64U);
-    uint64_t fracHi = static_cast<uint64_t>(hi);
-    const uint64_t ip = static_cast<uint64_t>(t0 >> 64U) + static_cast<uint64_t>(hi >> 64U) + m * ibits;
-    int quad = static_cast<int>(ip & 3U);
-    bool neg = false;
+    const LdBits b       = ldBits(ax);
+    const uint64_t m     = b.mant;
+    const long e         = static_cast<long>(b.se & 0x7FFFU) - 16383L - 63L;
+    const uint64_t f0    = twoOverPiWindow(e + 1);
+    const uint64_t f1    = twoOverPiWindow(e + 65);
+    const uint64_t f2    = twoOverPiWindow(e + 129);
+    const uint64_t ibits = (twoOverPiBit(e - 1) << 1U) | twoOverPiBit(e);
+    using U128           = unsigned __int128;
+    const U128 mask      = ~static_cast<uint64_t>(0);
+    const U128 t0        = static_cast<U128>(m) * f0;
+    const U128 t1        = static_cast<U128>(m) * f1;
+    const U128 t2        = static_cast<U128>(m) * f2;
+    const U128 lo        = (t1 & mask) + (t2 >> 64U);
+    uint64_t fracLo      = static_cast<uint64_t>(lo);
+    const U128 hi        = (t0 & mask) + (t1 >> 64U) + (lo >> 64U);
+    uint64_t fracHi      = static_cast<uint64_t>(hi);
+    const uint64_t ip    = static_cast<uint64_t>(t0 >> 64U) + static_cast<uint64_t>(hi >> 64U) + m * ibits;
+    int quad             = static_cast<int>(ip & 3U);
+    bool neg             = false;
     if ((fracHi >> 63U) != 0U) {
-        U128 full = (static_cast<U128>(fracHi) << 64U) | fracLo;
-        full = static_cast<U128>(0) - full;
-        fracHi = static_cast<uint64_t>(full >> 64U);
-        fracLo = static_cast<uint64_t>(full);
-        neg = true;
-        quad = (quad + 1) & 3;
+        U128 full = static_cast<U128>(0) - ((static_cast<U128>(fracHi) << 64U) | fracLo);
+        fracHi    = static_cast<uint64_t>(full >> 64U);
+        fracLo    = static_cast<uint64_t>(full);
+        neg       = true;
+        quad      = (quad + 1) & 3;
     }
     LD fr = static_cast<LD>(fracLo) * 5.42101086242752217003726400434970855712890625e-20L;
-    fr = static_cast<LD>(fracHi) + fr;
-    fr *= 5.42101086242752217003726400434970855712890625e-20L;
-    LD r = fr * kPiO2P5;
-    r += fr * kPiO2P4;
-    r += fr * kPiO2P3;
-    r += fr * kPiO2P2;
-    r += fr * kPiO2P1;
-    q = quad;
+    fr    = (static_cast<LD>(fracHi) + fr) * 5.42101086242752217003726400434970855712890625e-20L;
+    LD r  = fr * kPiO2P5 + fr * kPiO2P4 + fr * kPiO2P3 + fr * kPiO2P2 + fr * kPiO2P1;
+    q     = quad;
     return neg ? -r : r;
 }
 
@@ -1179,7 +1201,7 @@ LD reducePio2(LD x, int& q) noexcept
     int quad;
     if (ax < 1.0e6L) {
         const LD k = x87Rint(ax * kInvPiO2);
-        r = ax - k * kPiO2P1;
+        r          = ax - k * kPiO2P1;
         r -= k * kPiO2P2;
         r -= k * kPiO2P3;
         r -= k * kPiO2P4;
@@ -1189,7 +1211,7 @@ LD reducePio2(LD x, int& q) noexcept
         r = reduceHuge(ax, quad);
     }
     if (negL(x)) {
-        r = -r;
+        r    = -r;
         quad = (-quad) & 3;
     }
     q = quad;
@@ -1220,7 +1242,7 @@ constexpr InvFactorials kInvFact { };
 LD sinPoly(LD r) noexcept
 {
     const LD r2 = r * r;
-    LD s = 0.0L;
+    LD s        = 0.0L;
     for (int k = 13; k >= 1; --k)
         s = s * r2 + (((k & 1) != 0) ? -kInvFact.v[2 * k + 1] : kInvFact.v[2 * k + 1]);
     return r + r * r2 * s;
@@ -1232,7 +1254,7 @@ LD sinPoly(LD r) noexcept
 LD cosPoly(LD r) noexcept
 {
     const LD r2 = r * r;
-    LD s = 0.0L;
+    LD s        = 0.0L;
     for (int k = 13; k >= 2; --k)
         s = s * r2 + (((k & 1) != 0) ? -kInvFact.v[2 * k] : kInvFact.v[2 * k]);
     return 1.0L - r2 * (0.5L - r2 * s);
@@ -1250,7 +1272,7 @@ LD kSin(LD x, uint32_t& fl) noexcept
         return invalidNan(fl);
     if (x == 0.0L)
         return x;
-    int q = 0;
+    int q      = 0;
     const LD r = reducePio2(x, q);
     switch (q) {
     case 0:
@@ -1274,7 +1296,7 @@ LD kCos(LD x, uint32_t& fl) noexcept
         return x;
     if (infTest(x))
         return invalidNan(fl);
-    int q = 0;
+    int q      = 0;
     const LD r = reducePio2(x, q);
     switch (q) {
     case 0:
@@ -1300,7 +1322,7 @@ LD kTan(LD x, uint32_t& fl) noexcept
         return invalidNan(fl);
     if (x == 0.0L)
         return x;
-    int q = 0;
+    int q      = 0;
     const LD r = reducePio2(x, q);
     DD sn;
     DD cs;
@@ -1384,10 +1406,10 @@ LD kSinh(LD x, uint32_t& fl) noexcept
     LD r;
     if (ax < 0.5L) {
         const LD e = expm1Core(ax);
-        r = 0.5L * (e + e / (e + 1.0L));
+        r          = 0.5L * (e + e / (e + 1.0L));
     } else if (ax < 22.0L) {
         const LD e = expCore(ax);
-        r = 0.5L * (e - 1.0L / e);
+        r          = 0.5L * (e - 1.0L / e);
     } else if (ax < 11300.0L) {
         r = 0.5L * expCore(ax);
     } else {
@@ -1411,7 +1433,7 @@ LD kCosh(LD x, uint32_t& fl) noexcept
     LD r;
     if (ax < 22.0L) {
         const LD e = expCore(ax);
-        r = 0.5L * (e + 1.0L / e);
+        r          = 0.5L * (e + 1.0L / e);
     } else if (ax < 11300.0L) {
         r = 0.5L * expCore(ax);
     } else {
@@ -1438,7 +1460,7 @@ LD kTanh(LD x, uint32_t& fl) noexcept
         r = 1.0L;
     } else {
         const LD e = expm1Core(2.0L * ax);
-        r = e / (e + 2.0L);
+        r          = e / (e + 2.0L);
     }
     return negL(x) ? -r : r;
 }
@@ -1505,10 +1527,23 @@ LD kAtanh(LD x, uint32_t& fl) noexcept
 namespace {
 
 /// @brief Rounding operation selector for `roundInt`.
-enum class RoundKind { Floor,
-    Ceil,
-    Trunc,
-    Round };
+enum class RoundKind { Floor, Ceil, Trunc, Round };
+
+/// @brief Decide whether a fractional part increments magnitude under `kind`.
+/// @param kind Rounding mode selector.
+/// @param neg True when the input is negative.
+/// @param halfOrMore True when the fraction is at least one half.
+/// @return True when magnitude increments.
+bool shouldRoundUp(RoundKind kind, bool neg, bool halfOrMore) noexcept
+{
+    if (kind == RoundKind::Floor)
+        return neg;
+    if (kind == RoundKind::Ceil)
+        return !neg;
+    if (kind == RoundKind::Trunc)
+        return false;
+    return halfOrMore;
+}
 
 /// @brief Round to an integral value without raising any flag.
 /// @param x Input value.
@@ -1516,55 +1551,25 @@ enum class RoundKind { Floor,
 /// @return Integral value.
 LD roundInt(LD x, RoundKind kind) noexcept
 {
-    LdBits b = ldBits(x);
-    const int e = static_cast<int>(b.se & 0x7FFFU);
+    const LdBits b = ldBits(x);
+    const int e    = static_cast<int>(b.se & 0x7FFFU);
     const bool neg = (b.se & 0x8000U) != 0U;
     if (e >= 0x3FFF + 63)
         return x;
     if (e < 0x3FFF) {
         if (x == 0.0L)
             return x;
-        bool one = false;
-        switch (kind) {
-        case RoundKind::Floor:
-            one = neg;
-            break;
-        case RoundKind::Ceil:
-            one = !neg;
-            break;
-        case RoundKind::Trunc:
-            one = false;
-            break;
-        default:
-            one = (e == 0x3FFE);
-            break;
-        }
-        const LD mag = one ? 1.0L : 0.0L;
+        const LD mag = shouldRoundUp(kind, neg, e == 0x3FFE) ? 1.0L : 0.0L;
         return neg ? -mag : mag;
     }
-    const int sh = 63 - (e - 0x3FFF);
+    const int sh            = 63 - (e - 0x3FFF);
     const uint64_t fracMask = (1ULL << static_cast<unsigned>(sh)) - 1ULL;
-    const uint64_t frac = b.mant & fracMask;
+    const uint64_t frac     = b.mant & fracMask;
     if (frac == 0U)
         return x;
     uint64_t ip = b.mant & ~fracMask;
-    bool incr = false;
-    switch (kind) {
-    case RoundKind::Floor:
-        incr = neg;
-        break;
-    case RoundKind::Ceil:
-        incr = !neg;
-        break;
-    case RoundKind::Trunc:
-        incr = false;
-        break;
-    default:
-        incr = frac >= (1ULL << static_cast<unsigned>(sh - 1));
-        break;
-    }
     uint16_t se = b.se;
-    if (incr) {
+    if (shouldRoundUp(kind, neg, frac >= (1ULL << static_cast<unsigned>(sh - 1)))) {
         ip += (1ULL << static_cast<unsigned>(sh));
         if (ip == 0U) {
             ip = 0x8000000000000000ULL;
@@ -1579,8 +1584,7 @@ LD roundInt(LD x, RoundKind kind) noexcept
 /// @param x Input value.
 /// @param kind Rounding operation.
 /// @return Integral value in type `T`.
-template <class T>
-T roundT(T x, RoundKind kind) noexcept
+template <class T> T roundT(T x, RoundKind kind) noexcept
 {
     return static_cast<T>(roundInt(static_cast<LD>(x), kind));
 }
@@ -1589,8 +1593,7 @@ T roundT(T x, RoundKind kind) noexcept
 /// @tparam T Floating-point type.
 /// @param x Input value.
 /// @return Integral value in type `T`.
-template <class T>
-T rintT(T x) noexcept
+template <class T> T rintT(T x) noexcept
 {
     return static_cast<T>(x87Rint(static_cast<LD>(x)));
 }
@@ -1599,8 +1602,7 @@ T rintT(T x) noexcept
 /// @tparam T Floating-point type.
 /// @param x Input value.
 /// @return Integral value in type `T`.
-template <class T>
-T nearbyintT(T x) noexcept
+template <class T> T nearbyintT(T x) noexcept
 {
     Scope s(false);
     const LD r = x87Rint(static_cast<LD>(x));
@@ -1612,8 +1614,7 @@ T nearbyintT(T x) noexcept
 /// @tparam T Floating-point type.
 /// @param x Input value.
 /// @return Rounded integer.
-template <class T>
-long long lrintT(T x) noexcept
+template <class T> long long lrintT(T x) noexcept
 {
     return x87Fistp(static_cast<LD>(x));
 }
@@ -1622,8 +1623,7 @@ long long lrintT(T x) noexcept
 /// @tparam T Floating-point type.
 /// @param x Input value.
 /// @return Rounded integer, or the minimum value with an invalid flag.
-template <class T>
-long long lroundT(T x) noexcept
+template <class T> long long lroundT(T x) noexcept
 {
     const LD r = roundInt(static_cast<LD>(x), RoundKind::Round);
     if (!(r < 9223372036854775808.0L && r >= -9223372036854775808.0L)) {
@@ -1677,8 +1677,7 @@ LD kRemainder(LD x, LD y, uint32_t& fl) noexcept
 /// @param y Divisor.
 /// @param quo Receives the sign and low bits of the quotient.
 /// @return Remainder of `x` by `y`.
-template <class T>
-T remquoT(T x, T y, int* quo) noexcept
+template <class T> T remquoT(T x, T y, int* quo) noexcept
 {
     const LD lx = static_cast<LD>(x);
     const LD ly = static_cast<LD>(y);
@@ -1696,9 +1695,9 @@ T remquoT(T x, T y, int* quo) noexcept
         const LD ax = absL(lx);
         const LD ay = absL(ly);
         const LD ra = x87Prem1(ax, ay);
-        const LD t = x87Prem(ax, 8.0L * ay);
-        q = static_cast<int>(static_cast<long long>(x87Rint((t - ra) / ay)) & 7LL);
-        r = x87Prem1(lx, ly);
+        const LD t  = x87Prem(ax, 8.0L * ay);
+        q           = static_cast<int>(static_cast<long long>(x87Rint((t - ra) / ay)) & 7LL);
+        r           = x87Prem1(lx, ly);
         if (r == 0.0L)
             r = copysignL(0.0L, lx);
     }
@@ -1717,12 +1716,12 @@ LD frexpL(LD x, int* e) noexcept
     if (!finiteL(x) || x == 0.0L)
         return x;
     LdBits b = ldBits(x);
-    int ex = static_cast<int>(b.se & 0x7FFFU);
-    int adj = 0;
+    int ex   = static_cast<int>(b.se & 0x7FFFU);
+    int adj  = 0;
     if (ex == 0) {
         x *= 18446744073709551616.0L;
-        b = ldBits(x);
-        ex = static_cast<int>(b.se & 0x7FFFU);
+        b   = ldBits(x);
+        ex  = static_cast<int>(b.se & 0x7FFFU);
         adj = -64;
     }
     *e = ex - 0x3FFE + adj;
@@ -1744,7 +1743,7 @@ LD modfL(LD x, LD* ip) noexcept
         return x;
     }
     const LD t = roundInt(x, RoundKind::Trunc);
-    *ip = t;
+    *ip        = t;
     const LD f = x - t;
     return f == 0.0L ? copysignL(0.0L, x) : f;
 }
@@ -1772,8 +1771,7 @@ LD kLogb(LD x, uint32_t& fl) noexcept
 /// @tparam T Floating-point type.
 /// @param x Input value.
 /// @return Unbiased exponent, or a special value with an invalid flag.
-template <class T>
-int ilogbT(T x) noexcept
+template <class T> int ilogbT(T x) noexcept
 {
     const LD lx = static_cast<LD>(x);
     if (nanTest(lx)) {
@@ -1799,8 +1797,7 @@ int ilogbT(T x) noexcept
 /// @param x Start value.
 /// @param y Direction value.
 /// @return Neighbour of `x` toward `y`.
-template <class T, class U>
-T nextafterT(T x, T y) noexcept
+template <class T, class U> T nextafterT(T x, T y) noexcept
 {
     if (x != x || y != y)
         return x + y;
@@ -1821,12 +1818,40 @@ T nextafterT(T x, T y) noexcept
     T r;
     __builtin_memcpy(&r, &ux, sizeof(T));
     const U expMask = sizeof(T) == 4U ? static_cast<U>(0x7F800000U) : static_cast<U>(0x7FF0000000000000ULL);
-    const U ex = ux & expMask;
+    const U ex      = ux & expMask;
     if (ex == expMask)
         raiseFlags(kOvf | kInx);
     else if (ex == 0U)
         raiseFlags(kUnf | kInx);
     return r;
+}
+
+/// @brief Step extended-precision mantissa and exponent by one unit in the last place.
+/// @param up True to step away from zero, false to step toward zero.
+/// @param m Mantissa, updated in place.
+/// @param ex Biased exponent, updated in place.
+void stepLdMantissa(bool up, uint64_t& m, int& ex) noexcept
+{
+    if (up) {
+        if (m == ~0ULL) {
+            m = 0x8000000000000000ULL;
+            ++ex;
+            return;
+        }
+        m += 1ULL;
+        if (ex == 0 && (m >> 63U) != 0U)
+            ex = 1;
+        return;
+    }
+    if (m == 0x8000000000000000ULL && ex > 1) {
+        m = ~0ULL;
+        --ex;
+    } else if (m == 0x8000000000000000ULL && ex == 1) {
+        m  = 0x7FFFFFFFFFFFFFFFULL;
+        ex = 0;
+    } else {
+        m -= 1ULL;
+    }
 }
 
 /// @brief Step to the next representable `long double` value.
@@ -1843,29 +1868,11 @@ LD nextafterL(LD x, LD y) noexcept
         raiseFlags(kUnf | kInx);
         return ldFromBits(1ULL, static_cast<uint16_t>(y < 0.0L ? 0x8000U : 0U));
     }
-    const LdBits b = ldBits(x);
+    const LdBits b      = ldBits(x);
     const uint16_t sign = static_cast<uint16_t>(b.se & 0x8000U);
-    const bool up = (x < y) == (sign == 0U);
-    int ex = static_cast<int>(b.se & 0x7FFFU);
-    uint64_t m = b.mant;
-    if (up) {
-        if (m == ~0ULL) {
-            m = 0x8000000000000000ULL;
-            ++ex;
-        } else {
-            m += 1ULL;
-            if (ex == 0 && (m >> 63U) != 0U)
-                ex = 1;
-        }
-    } else if (m == 0x8000000000000000ULL && ex > 1) {
-        m = ~0ULL;
-        --ex;
-    } else if (m == 0x8000000000000000ULL && ex == 1) {
-        m = 0x7FFFFFFFFFFFFFFFULL;
-        ex = 0;
-    } else {
-        m -= 1ULL;
-    }
+    int ex              = static_cast<int>(b.se & 0x7FFFU);
+    uint64_t m          = b.mant;
+    stepLdMantissa((x < y) == (sign == 0U), m, ex);
     const LD r = ldFromBits(m, static_cast<uint16_t>(sign | static_cast<uint16_t>(ex)));
     if (ex == 0x7FFF)
         raiseFlags(kOvf | kInx);
@@ -1879,8 +1886,7 @@ LD nextafterL(LD x, LD y) noexcept
 /// @param x Significand.
 /// @param n Binary exponent adjustment.
 /// @return `x * 2^n`.
-template <class T>
-T scalbnT(T x, long n) noexcept
+template <class T> T scalbnT(T x, long n) noexcept
 {
     if (x != x || x == static_cast<T>(0.0))
         return x;
@@ -1895,8 +1901,7 @@ T scalbnT(T x, long n) noexcept
 /// @param x Significand.
 /// @param fn Exponent as a floating-point value.
 /// @return `x * 2^fn`, or `NaN` when `fn` is not an integer.
-template <class T>
-T scalbT(T x, T fn) noexcept
+template <class T> T scalbT(T x, T fn) noexcept
 {
     if (x != x || fn != fn)
         return x * fn;
@@ -1921,8 +1926,7 @@ T scalbT(T x, T fn) noexcept
 /// @param x First value.
 /// @param y Second value.
 /// @return Larger value; a number wins over `NaN`.
-template <class T>
-T fmaxT(T x, T y) noexcept
+template <class T> T fmaxT(T x, T y) noexcept
 {
     if (x != x)
         return y;
@@ -1939,8 +1943,7 @@ T fmaxT(T x, T y) noexcept
 /// @param x First value.
 /// @param y Second value.
 /// @return Smaller value; a number wins over `NaN`.
-template <class T>
-T fminT(T x, T y) noexcept
+template <class T> T fminT(T x, T y) noexcept
 {
     if (x != x)
         return y;
@@ -1957,8 +1960,7 @@ T fminT(T x, T y) noexcept
 /// @param x First value.
 /// @param y Second value.
 /// @return `x - y` when `x > y`, otherwise `+0`.
-template <class T>
-T fdimT(T x, T y) noexcept
+template <class T> T fdimT(T x, T y) noexcept
 {
     if (x != x || y != y)
         return x + y;
@@ -1972,8 +1974,7 @@ T fdimT(T x, T y) noexcept
 /// @param x Magnitude source.
 /// @param y Sign source.
 /// @return Combined value.
-template <class T>
-T copysignT(T x, T y) noexcept
+template <class T> T copysignT(T x, T y) noexcept
 {
     return static_cast<T>(copysignL(static_cast<LD>(x), static_cast<LD>(y)));
 }
@@ -1988,8 +1989,8 @@ namespace {
 /// @param c Receives the cosine.
 void sincosCore(LD x, LD& s, LD& c) noexcept
 {
-    int q = 0;
-    const LD r = reducePio2(x, q);
+    int q       = 0;
+    const LD r  = reducePio2(x, q);
     const LD sr = sinPoly(r);
     const LD cr = cosPoly(r);
     switch (q) {
@@ -2018,8 +2019,8 @@ void sincosCore(LD x, LD& s, LD& c) noexcept
 LD expNegSquare(LD x) noexcept
 {
     const LdBits b = ldBits(x);
-    const LD xh = ldFromBits(b.mant & 0xFFFFFFFF00000000ULL, b.se);
-    const LD xl = x - xh;
+    const LD xh    = ldFromBits(b.mant & 0xFFFFFFFF00000000ULL, b.se);
+    const LD xl    = x - xh;
     return expCore(-xh * xh) * expCore(-(xl * (x + xh)));
 }
 
@@ -2030,11 +2031,11 @@ LD erfSeries(LD x) noexcept
 {
     const DD x2 = twoProd(x, x);
     const DD u2 = ddMulL(x2, 2.0L);
-    DD term = ddFrom(x);
-    DD sum = ddFrom(x);
+    DD term     = ddFrom(x);
+    DD sum      = ddFrom(x);
     for (int n = 1; n < 700; ++n) {
         term = ddDivL(ddMul(term, u2), static_cast<LD>(2 * n + 1));
-        sum = ddAdd(sum, term);
+        sum  = ddAdd(sum, term);
         if (term.hi < sum.hi * 1.0e-40L)
             break;
     }
@@ -2048,7 +2049,7 @@ LD erfSeries(LD x) noexcept
 LD erfcFraction(LD x) noexcept
 {
     const int depth = x < 5.0L ? 160 : 60;
-    LD t = x;
+    LD t            = x;
     for (int k = depth; k >= 1; --k)
         t = x + (0.5L * static_cast<LD>(k)) / t;
     return expNegSquare(x) / (1.7724538509055160272981674833411451827975L * t);
@@ -2064,7 +2065,7 @@ LD kErf(LD x, uint32_t& fl) noexcept
     if (nanTest(x) || x == 0.0L)
         return x;
     const LD ax = absL(x);
-    LD r = ax >= 6.0L ? 1.0L : erfSeries(ax);
+    LD r        = ax >= 6.0L ? 1.0L : erfSeries(ax);
     if (r > 1.0L)
         r = 1.0L;
     return negL(x) ? -r : r;
@@ -2103,8 +2104,8 @@ LD kErfc(LD x, uint32_t& fl) noexcept
 /// @return `lgamma(1 + e)`.
 LD lgammaNearOne(LD e) noexcept
 {
-    LD sum = 0.0L;
-    LD p = e * e;
+    LD sum  = 0.0L;
+    LD p    = e * e;
     LD sign = 1.0L;
     for (int k = 0; k < 25; ++k) {
         sum += sign * kLgammaTaylor[k] * p;
@@ -2126,18 +2127,18 @@ DD lgammaPositiveDD(DD z0) noexcept
         return ddFrom(lgammaNearOne(x - 1.0L));
     if (absL(x - 2.0L) < 0.15L)
         return ddFrom(lgammaNearOne(x - 2.0L) + log1pCore(x - 2.0L));
-    DD z = z0;
+    DD z    = z0;
     DD prod = ddFrom(1.0L);
     while (z.hi < 12.0L) {
         prod = ddMul(prod, z);
-        z = ddAdd(z, ddFrom(1.0L));
+        z    = ddAdd(z, ddFrom(1.0L));
     }
-    const DD lz = ddLogPos(z);
-    DD r = ddAdd(ddSub(ddMul(ddSub(z, ddFrom(0.5L)), lz), z), DD { kHalfLn2PiP1, kHalfLn2PiP2 });
-    LD sum = 0.0L;
-    const LD zi = 1.0L / z.hi;
+    const DD lz  = ddLogPos(z);
+    DD r         = ddAdd(ddSub(ddMul(ddSub(z, ddFrom(0.5L)), lz), z), DD { kHalfLn2PiP1, kHalfLn2PiP2 });
+    LD sum       = 0.0L;
+    const LD zi  = 1.0L / z.hi;
     const LD zi2 = zi * zi;
-    LD p = zi;
+    LD p         = zi;
     for (int k = 0; k < 16; ++k) {
         sum += kStirling[k] * p;
         p *= zi2;
@@ -2171,8 +2172,8 @@ DD lgammaDD(LD x) noexcept
 {
     if (x > 0.0L)
         return lgammaPositiveDD(ddFrom(x));
-    const LD n = x87Rint(x);
-    const DD s = sinPiDD(x - n);
+    const LD n  = x87Rint(x);
+    const DD s  = sinPiDD(x - n);
     const DD lp = ddLogPos(ddDiv(ddPi(), s));
     return ddSub(lp, lgammaPositiveDD(twoSum(1.0L, -x)));
 }
@@ -2208,8 +2209,29 @@ LD lgammaCore(LD x, int* sign, uint32_t& fl) noexcept
         return infL();
     }
     const LD fl2 = roundInt(x, RoundKind::Floor);
-    *sign = (x87Prem(fl2, 2.0L) == 0.0L) ? 1 : -1;
+    *sign        = (x87Prem(fl2, 2.0L) == 0.0L) ? 1 : -1;
     return ddRound(lgammaDD(x));
+}
+
+/// @brief Evaluate `tgamma` for finite positive arguments.
+/// @param x Positive finite argument.
+/// @param fl Flags to update.
+/// @return Gamma function value.
+LD kTgammaPos(LD x, uint32_t& fl) noexcept
+{
+    if (x > 1800.0L) {
+        fl |= (kOvf | kInx);
+        return infL();
+    }
+    if (x == x87Rint(x) && x <= 25.0L) {
+        LD p = 1.0L;
+        for (LD k = 2.0L; k < x; k += 1.0L)
+            p *= k;
+        return p;
+    }
+    LD g = ddRound(ddExp(lgammaDD(x)));
+    rangeFlags(g, fl);
+    return g;
 }
 
 /// @brief Kernel for `tgamma`.
@@ -2218,9 +2240,7 @@ LD lgammaCore(LD x, int* sign, uint32_t& fl) noexcept
 /// @return Gamma function value.
 LD kTgamma(LD x, uint32_t& fl) noexcept
 {
-    if (nanTest(x))
-        return x;
-    if (x == infL())
+    if (nanTest(x) || x == infL())
         return x;
     if (x == -infL())
         return invalidNan(fl);
@@ -2228,34 +2248,16 @@ LD kTgamma(LD x, uint32_t& fl) noexcept
         fl |= kDivZero;
         return copysignL(infL(), x);
     }
-    if (x > 0.0L) {
-        if (x > 1800.0L) {
-            fl |= (kOvf | kInx);
-            return infL();
-        }
-        if (x == x87Rint(x) && x <= 25.0L) {
-            LD p = 1.0L;
-            for (LD k = 2.0L; k < x; k += 1.0L)
-                p *= k;
-            return p;
-        }
-        const DD u = lgammaDD(x);
-        LD g = ddRound(ddExp(u));
-        rangeFlags(g, fl);
-        return g;
-    }
-    const LD n = x87Rint(x);
-    if (n == x)
+    if (x > 0.0L)
+        return kTgammaPos(x, fl);
+    if (x87Rint(x) == x)
         return invalidNan(fl);
-    const LD fl2 = roundInt(x, RoundKind::Floor);
-    const bool evenFloor = (x87Prem(fl2, 2.0L) == 0.0L);
+    const bool evenFloor = (x87Prem(roundInt(x, RoundKind::Floor), 2.0L) == 0.0L);
     if (x < -1800.0L) {
         fl |= (kUnf | kInx);
         return evenFloor ? 0.0L : -0.0L;
     }
-    const DD u = lgammaDD(x);
-    const LD r = ddRound(ddExp(u));
-    LD res = r;
+    LD res = ddRound(ddExp(lgammaDD(x)));
     rangeFlags(res, fl);
     return evenFloor ? res : -res;
 }
@@ -2285,10 +2287,10 @@ struct BesselSet {
 LD besselSeries(int n, LD x) noexcept
 {
     const LD h = 0.5L * x;
-    LD term = 1.0L;
+    LD term    = 1.0L;
     for (int i = 1; i <= n; ++i)
         term *= h / static_cast<LD>(i);
-    LD sum = term;
+    LD sum     = term;
     const LD q = -h * h;
     for (int k = 1; k < 60; ++k) {
         term *= q / (static_cast<LD>(k) * static_cast<LD>(n + k));
@@ -2299,85 +2301,108 @@ LD besselSeries(int n, LD x) noexcept
     return sum;
 }
 
+/// @brief Compute `J0`, `J1`, `Y0`, `Y1` and `J(n)` for `0 < x < 1` via power series.
+/// @param x Positive argument less than one.
+/// @param n Requested extra order.
+/// @return Bessel function values.
+BesselSet besselMillerSmall(LD x, int n) noexcept
+{
+    BesselSet out { };
+    LD jv[64];
+    for (int k = 0; k < 64; ++k)
+        jv[k] = besselSeries(k, x);
+    out.j0 = jv[0];
+    out.j1 = jv[1];
+    out.jn = n < 64 ? jv[n] : besselSeries(n, x);
+    LD a   = 0.0L;
+    LD d   = 0.0L;
+    for (int k = 1; 2 * k + 1 < 64; ++k) {
+        const LD sg = (k & 1) != 0 ? 1.0L : -1.0L;
+        a += sg * jv[2 * k] / static_cast<LD>(k);
+        d += sg * (jv[2 * k - 1] - jv[2 * k + 1]) / static_cast<LD>(k);
+    }
+    const LD lg        = x87Yl2x(0.5L * x, kLn2) + kEuler;
+    const LD twoOverPi = 2.0L / kPiL;
+    out.y0             = twoOverPi * (lg * jv[0] + 2.0L * a);
+    out.y1             = -twoOverPi * (jv[0] / x - lg * jv[1] + d);
+    return out;
+}
+
+/// @brief Accumulators tracked across Miller downward recurrence steps.
+struct MillerState {
+    /// @brief Current `J(k)` estimate.
+    LD jc { 1.0e-200L };
+    /// @brief Previous `J(k + 1)` estimate.
+    LD jp { 0.0L };
+    /// @brief Normalisation sum.
+    LD sum { 0.0L };
+    /// @brief `Y0` series accumulator.
+    LD a { 0.0L };
+    /// @brief `Y1` series accumulator.
+    LD d { 0.0L };
+    /// @brief Captured `J(n)` value.
+    LD jn { 0.0L };
+    /// @brief Captured `J(1)` value.
+    LD jOne { 0.0L };
+};
+
+/// @brief Rescale Miller recurrence accumulators when magnitude grows large.
+/// @param st Recurrence state updated in place.
+void millerRescale(MillerState& st) noexcept
+{
+    if (absL(st.jc) <= 1.0e1000L)
+        return;
+    constexpr LD kSc = 1.0e-1000L;
+    st.jc *= kSc;
+    st.jp *= kSc;
+    st.sum *= kSc;
+    st.a *= kSc;
+    st.d *= kSc;
+    st.jn *= kSc;
+    st.jOne *= kSc;
+}
+
 /// @brief Compute `J0`, `J1`, `Y0`, `Y1` and `J(n)` for `0 < x < 25` or large `n`.
 /// @param x Positive argument.
 /// @param n Requested extra order, zero or more.
 /// @return Bessel function values.
 BesselSet besselMiller(LD x, int n) noexcept
 {
-    BesselSet out { };
-    if (x < 1.0L) {
-        LD jv[64];
-        for (int k = 0; k < 64; ++k)
-            jv[k] = besselSeries(k, x);
-        out.j0 = jv[0];
-        out.j1 = jv[1];
-        out.jn = n < 64 ? jv[n] : besselSeries(n, x);
-        LD a = 0.0L;
-        LD d = 0.0L;
-        for (int k = 1; 2 * k + 1 < 64; ++k) {
-            const LD sg = (k & 1) != 0 ? 1.0L : -1.0L;
-            a += sg * jv[2 * k] / static_cast<LD>(k);
-            d += sg * (jv[2 * k - 1] - jv[2 * k + 1]) / static_cast<LD>(k);
-        }
-        const LD lg = x87Yl2x(0.5L * x, kLn2) + kEuler;
-        const LD twoOverPi = 2.0L / kPiL;
-        out.y0 = twoOverPi * (lg * jv[0] + 2.0L * a);
-        out.y1 = -twoOverPi * (jv[0] / x - lg * jv[1] + d);
-        return out;
-    }
-    int top = n > static_cast<int>(x) ? n : static_cast<int>(x);
-    int m = top + 60;
+    if (x < 1.0L)
+        return besselMillerSmall(x, n);
+    int m = (n > static_cast<int>(x) ? n : static_cast<int>(x)) + 60;
     if ((m & 1) != 0)
         ++m;
-    LD jp = 0.0L;
-    LD jc = 1.0e-200L;
-    LD sum = 0.0L;
-    LD a = 0.0L;
-    LD d = 0.0L;
-    LD jn = 0.0L;
-    LD jOne = 0.0L;
+    MillerState st { };
     const LD inv = 2.0L / x;
     for (int k = m; k >= 1; --k) {
-        // jc holds J(k), jp holds J(k + 1), jm holds J(k - 1).
-        const LD jm = inv * static_cast<LD>(k) * jc - jp;
+        const LD jm = inv * static_cast<LD>(k) * st.jc - st.jp;
         if (k == n)
-            jn = jc;
+            st.jn = st.jc;
         if (k == 1)
-            jOne = jc;
+            st.jOne = st.jc;
         if ((k & 1) == 0) {
             const int h = k / 2;
             const LD sg = (h & 1) != 0 ? 1.0L : -1.0L;
-            sum += 2.0L * jc;
-            a += sg * jc / static_cast<LD>(h);
-            d += sg * (jm - jp) / static_cast<LD>(h);
+            st.sum += 2.0L * st.jc;
+            st.a += sg * st.jc / static_cast<LD>(h);
+            st.d += sg * (jm - st.jp) / static_cast<LD>(h);
         }
-        jp = jc;
-        jc = jm;
-        if (absL(jc) > 1.0e1000L) {
-            const LD sc = 1.0e-1000L;
-            jc *= sc;
-            jp *= sc;
-            sum *= sc;
-            a *= sc;
-            d *= sc;
-            jn *= sc;
-            jOne *= sc;
-        }
+        st.jp = st.jc;
+        st.jc = jm;
+        millerRescale(st);
     }
-    // jc now holds J(0).
     if (n == 0)
-        jn = jc;
-    sum += jc;
-    const LD j0 = jc / sum;
-    const LD j1 = jOne / sum;
-    out.j0 = j0;
-    out.j1 = j1;
-    out.jn = jn / sum;
-    const LD lg = x87Yl2x(0.5L * x, kLn2) + kEuler;
+        st.jn = st.jc;
+    st.sum += st.jc;
+    BesselSet out { };
+    out.j0             = st.jc / st.sum;
+    out.j1             = st.jOne / st.sum;
+    out.jn             = st.jn / st.sum;
+    const LD lg        = x87Yl2x(0.5L * x, kLn2) + kEuler;
     const LD twoOverPi = 2.0L / kPiL;
-    out.y0 = twoOverPi * (lg * j0 + 2.0L * a / sum);
-    out.y1 = -twoOverPi * (j0 / x - lg * j1 + d / sum);
+    out.y0             = twoOverPi * (lg * out.j0 + 2.0L * st.a / st.sum);
+    out.y1             = -twoOverPi * (out.j0 / x - lg * out.j1 + st.d / st.sum);
     return out;
 }
 
@@ -2389,19 +2414,19 @@ BesselSet besselMiller(LD x, int n) noexcept
 void besselHankel(int nu, LD x, LD& jv, LD& yv) noexcept
 {
     const LD mu = 4.0L * static_cast<LD>(nu * nu);
-    LD p = 1.0L;
-    LD q = 0.0L;
-    LD term = 1.0L;
-    LD prev = 1.0e30L;
+    LD p        = 1.0L;
+    LD q        = 0.0L;
+    LD term     = 1.0L;
+    LD prev     = 1.0e30L;
     for (int k = 1; k < 80; ++k) {
         const LD odd = static_cast<LD>(2 * k - 1);
         term *= (mu - odd * odd) / (static_cast<LD>(k) * 8.0L * x);
         if (absL(term) > prev)
             break;
-        prev = absL(term);
+        prev            = absL(term);
         const bool even = (k & 1) == 0;
-        const int half = even ? k / 2 : (k - 1) / 2;
-        const LD sg = (half & 1) != 0 ? -1.0L : 1.0L;
+        const int half  = even ? k / 2 : (k - 1) / 2;
+        const LD sg     = (half & 1) != 0 ? -1.0L : 1.0L;
         if (even)
             p += sg * term;
         else
@@ -2423,8 +2448,8 @@ void besselHankel(int nu, LD x, LD& jv, LD& yv) noexcept
         ss = -(s + c) * r2;
     }
     const LD sc = x87Sqrt(2.0L / (kPiL * x));
-    jv = sc * (p * cc - q * ss);
-    yv = sc * (p * ss + q * cc);
+    jv          = sc * (p * cc - q * ss);
+    yv          = sc * (p * ss + q * cc);
 }
 
 /// @brief Compute all required Bessel values for a positive finite argument.
@@ -2446,8 +2471,8 @@ BesselSet besselAll(LD x, int n) noexcept
         out.jn = b;
     for (int k = 1; k < n; ++k) {
         const LD c = (2.0L * static_cast<LD>(k) / x) * b - a;
-        a = b;
-        b = c;
+        a          = b;
+        b          = c;
         if (k + 1 == n)
             out.jn = c;
     }
@@ -2483,7 +2508,7 @@ LD kJ1(LD x, uint32_t& fl) noexcept
     if (infTest(x))
         return 0.0L;
     const LD ax = absL(x);
-    const LD r = ax < 1.0e-12L ? 0.5L * ax : besselAll(ax, 1).j1;
+    const LD r  = ax < 1.0e-12L ? 0.5L * ax : besselAll(ax, 1).j1;
     return negL(x) ? -r : r;
 }
 
@@ -2552,11 +2577,11 @@ LD jnCore(int n, LD x, uint32_t& fl) noexcept
         return x;
     bool neg = false;
     if (n < 0) {
-        n = -n;
+        n   = -n;
         neg = (n & 1) != 0;
     }
     if (negL(x)) {
-        x = -x;
+        x   = -x;
         neg = neg != ((n & 1) != 0);
     }
     if (infTest(x))
@@ -2578,7 +2603,7 @@ LD ynCore(int n, LD x, uint32_t& fl) noexcept
 {
     bool neg = false;
     if (n < 0) {
-        n = -n;
+        n   = -n;
         neg = (n & 1) != 0;
     }
     LD out;
@@ -2595,8 +2620,8 @@ LD ynCore(int n, LD x, uint32_t& fl) noexcept
         LD c = b.y1;
         for (int k = 1; k < n; ++k) {
             const LD t = (2.0L * static_cast<LD>(k) / x) * c - a;
-            a = c;
-            c = t;
+            a          = c;
+            c          = t;
             if (infTest(c))
                 break;
         }
@@ -2612,12 +2637,10 @@ namespace {
 
 /// @brief Format parameters for the generic fused multiply-add.
 /// @tparam T Floating-point type.
-template <class T>
-struct FmaTraits;
+template <class T> struct FmaTraits;
 
 /// @brief Format parameters for `float`.
-template <>
-struct FmaTraits<float> {
+template <> struct FmaTraits<float> {
     /// @brief Significand width in bits.
     static constexpr int kBits = 24;
     /// @brief Exponent of the smallest normal number.
@@ -2627,8 +2650,7 @@ struct FmaTraits<float> {
 };
 
 /// @brief Format parameters for `double`.
-template <>
-struct FmaTraits<double> {
+template <> struct FmaTraits<double> {
     /// @brief Significand width in bits.
     static constexpr int kBits = 53;
     /// @brief Exponent of the smallest normal number.
@@ -2638,8 +2660,7 @@ struct FmaTraits<double> {
 };
 
 /// @brief Format parameters for `long double`.
-template <>
-struct FmaTraits<long double> {
+template <> struct FmaTraits<long double> {
     /// @brief Significand width in bits.
     static constexpr int kBits = 64;
     /// @brief Exponent of the smallest normal number.
@@ -2680,155 +2701,189 @@ int currentRound() noexcept
     return static_cast<int>((mx >> 13U) & 3U);
 }
 
+/// @brief Exact aligned sum state produced by the first stage of `fmaT`.
+struct FmaSum {
+    /// @brief Exact unrounded significand sum.
+    U128 sig { 0U };
+    /// @brief Exponent of the least-significant bit of `sig`.
+    int exp { 0 };
+    /// @brief True when the sum is negative.
+    bool neg { false };
+};
+
+/// @brief Normalise a 128-bit significand so its top bit sits at bit 126.
+/// @param v Significand to shift in place.
+/// @param e Exponent adjusted in place.
+void fmaNorm126(U128& v, int& e) noexcept
+{
+    const int tp = topBit(v);
+    if (tp > 126) {
+        const unsigned drop = static_cast<unsigned>(tp - 126);
+        const bool lost     = (v & ((static_cast<U128>(1) << drop) - 1U)) != 0U;
+        v >>= drop;
+        if (lost)
+            v |= 1U;
+        e += tp - 126;
+    } else {
+        v <<= static_cast<unsigned>(126 - tp);
+        e -= 126 - tp;
+    }
+}
+
+/// @brief Shift right by `d` bits while preserving a sticky bit in bit 0.
+/// @param v Significand to shift.
+/// @param d Non-negative shift amount.
+/// @return Shifted significand with sticky bit folded into bit 0.
+U128 fmaShiftSticky(U128 v, int d) noexcept
+{
+    if (d <= 0)
+        return v;
+    if (d >= 128)
+        return v != 0U ? U128 { 1U } : U128 { 0U };
+    const bool sticky = (v & ((static_cast<U128>(1) << static_cast<unsigned>(d)) - 1U)) != 0U;
+    return (v >> static_cast<unsigned>(d)) | (sticky ? U128 { 1U } : U128 { 0U });
+}
+
+/// @brief Compute exact aligned sum of `x * y` and `z` as an `FmaSum`.
+/// @param x First factor as extended precision.
+/// @param y Second factor as extended precision.
+/// @param z Addend as extended precision.
+/// @return Exact unrounded sum state.
+FmaSum fmaExactSum(LD x, LD y, LD z) noexcept
+{
+    const LdBits bx = ldBits(x);
+    const LdBits by = ldBits(y);
+    const LdBits bz = ldBits(z);
+    const bool sp   = ((bx.se ^ by.se) & 0x8000U) != 0U;
+    const bool sz   = (bz.se & 0x8000U) != 0U;
+    int ep          = effectiveExp(bx.se) + effectiveExp(by.se) - 2 * (16383 + 63);
+    int ez          = effectiveExp(bz.se) - 16383 - 63;
+    U128 p          = static_cast<U128>(bx.mant) * by.mant;
+    U128 zz         = bz.mant;
+    fmaNorm126(p, ep);
+    fmaNorm126(zz, ez);
+    const bool swap  = (ez > ep) || (ez == ep && zz > p);
+    const U128 a     = swap ? zz : p;
+    const int ea     = swap ? ez : ep;
+    const U128 b     = fmaShiftSticky(swap ? p : zz, ea - (swap ? ep : ez));
+    const bool signA = swap ? sz : sp;
+    return FmaSum { (sp == sz) ? (a + b) : (a - b), ea, signA };
+}
+
+/// @brief Decide whether `fmaRoundShift` increments `q`.
+/// @param rm Active rounding mode code.
+/// @param neg True when sum is negative.
+/// @param inexact True when discarded bits are non-zero.
+/// @param cmp Comparison against half (`-1`, `0`, `+1`).
+/// @param odd True when `q` is odd.
+/// @return True when `q` increments.
+bool fmaShouldIncr(int rm, bool neg, bool inexact, int cmp, bool odd) noexcept
+{
+    if (rm == 0)
+        return cmp > 0 || (cmp == 0 && odd);
+    if (rm == 1)
+        return neg && inexact;
+    if (rm == 2)
+        return !neg && inexact;
+    return false;
+}
+
+/// @brief Shift and round an exact `FmaSum` significand right by `drop` bits.
+/// @param s Exact significand.
+/// @param drop Bits to drop (can be non-positive).
+/// @param neg Sign of the sum.
+/// @param rm Active rounding mode code.
+/// @param inexact Output flag set when non-zero bits were discarded.
+/// @return Rounded significand.
+U128 fmaRoundShift(U128 s, int drop, bool neg, int rm, bool& inexact) noexcept
+{
+    if (drop <= 0)
+        return s << static_cast<unsigned>(-drop);
+    U128 q  = 0U;
+    int cmp = -1;
+    if (drop > 128) {
+        inexact = true;
+    } else if (drop == 128) {
+        const U128 half = static_cast<U128>(1) << 127U;
+        inexact         = s != 0U;
+        cmp             = s > half ? 1 : (s == half ? 0 : -1);
+    } else {
+        q               = s >> static_cast<unsigned>(drop);
+        const U128 rem  = s & ((static_cast<U128>(1) << static_cast<unsigned>(drop)) - 1U);
+        const U128 half = static_cast<U128>(1) << static_cast<unsigned>(drop - 1);
+        inexact         = rem != 0U;
+        cmp             = rem > half ? 1 : (rem == half ? 0 : -1);
+    }
+    return fmaShouldIncr(rm, neg, inexact, cmp, (q & 1U) != 0U) ? (q + 1U) : q;
+}
+
+/// @brief Produce the overflowed `fmaT` result and update exception flags.
+/// @tparam T Floating-point type (`float` or `double`).
+/// @param rm Active rounding mode code.
+/// @param neg True when result is negative.
+/// @param fl Exception flags updated in place.
+/// @return Infinity or maximum finite value with sign `neg`.
+template <class T> T fmaOverflowValue(int rm, bool neg, uint32_t& fl) noexcept
+{
+    using Tr = FmaTraits<T>;
+    fl |= (kOvf | kInx);
+    const bool toInf = rm == 0 || (rm == 1 && neg) || (rm == 2 && !neg);
+    if (toInf)
+        return neg ? -__builtin_inf() : __builtin_inf();
+    const uint64_t maxSig = Tr::kBits >= 64 ? ~0ULL : ((static_cast<uint64_t>(1) << (Tr::kBits & 63)) - 1U);
+    T r                   = static_cast<T>(scalbnL(static_cast<LD>(maxSig), Tr::kEmax - (Tr::kBits - 1)));
+    return neg ? -r : r;
+}
+
+/// @brief Finalise a rounded `fmaT` significand into type `T` and raise exception flags.
+/// @tparam T Floating-point type (`float` or `double`).
+/// @param sum Exact unrounded sum state.
+/// @param rm Active rounding mode code.
+/// @return Final rounded floating-point result.
+template <class T> T fmaFinalise(const FmaSum& sum, int rm) noexcept
+{
+    using Tr         = FmaTraits<T>;
+    const int etop   = sum.exp + topBit(sum.sig);
+    const int lsbMin = Tr::kEmin - (Tr::kBits - 1);
+    const int lsbRaw = etop - (Tr::kBits - 1);
+    int lsb          = lsbRaw < lsbMin ? lsbMin : lsbRaw;
+    bool inexact     = false;
+    U128 q           = fmaRoundShift(sum.sig, lsb - sum.exp, sum.neg, rm, inexact);
+    if ((q >> 64U) != 0U) {
+        q >>= 1U;
+        lsb += 1;
+    }
+    uint32_t fl = (inexact ? kInx : 0U) | ((etop < Tr::kEmin && inexact) ? kUnf : 0U);
+    T r;
+    if (q != 0U && lsb + topBit(q) > Tr::kEmax) {
+        r = fmaOverflowValue<T>(rm, sum.neg, fl);
+    } else {
+        const LD v = scalbnL(static_cast<LD>(static_cast<uint64_t>(q)), lsb);
+        r          = static_cast<T>(sum.neg ? -v : v);
+    }
+    raiseFlags(fl);
+    return r;
+}
+
 /// @brief Compute a fused multiply-add with a single rounding.
 /// @tparam T Floating-point type (`float` or `double`).
 /// @param x First factor.
 /// @param y Second factor.
 /// @param z Addend.
 /// @return `x * y + z` rounded once.
-template <class T>
-T fmaT(T x, T y, T z) noexcept
+template <class T> T fmaT(T x, T y, T z) noexcept
 {
-    using Tr = FmaTraits<T>;
     if (!__builtin_isfinite(x) || !__builtin_isfinite(y) || !__builtin_isfinite(z) || x == static_cast<T>(0.0)
-        || y == static_cast<T>(0.0))
+        || y == static_cast<T>(0.0)) {
         return x * y + z;
+    }
     if (z == static_cast<T>(0.0))
         return x * y;
-    const LdBits bx = ldBits(static_cast<LD>(x));
-    const LdBits by = ldBits(static_cast<LD>(y));
-    const LdBits bz = ldBits(static_cast<LD>(z));
-    const bool sp = ((bx.se ^ by.se) & 0x8000U) != 0U;
-    const bool sz = (bz.se & 0x8000U) != 0U;
-    int ep = effectiveExp(bx.se) + effectiveExp(by.se) - 2 * (16383 + 63);
-    int ez = effectiveExp(bz.se) - 16383 - 63;
-    U128 p = static_cast<U128>(bx.mant) * by.mant;
-    U128 zz = bz.mant;
-    // Normalise both operands so the top bit sits at bit 126.
-    int tp = topBit(p);
-    if (tp > 126) {
-        const unsigned drop = static_cast<unsigned>(tp - 126);
-        const bool lost = (p & ((static_cast<U128>(1) << drop) - 1U)) != 0U;
-        p >>= drop;
-        if (lost)
-            p |= 1U;
-        ep += tp - 126;
-    } else {
-        p <<= static_cast<unsigned>(126 - tp);
-        ep -= 126 - tp;
-    }
-    const int tz = topBit(zz);
-    zz <<= static_cast<unsigned>(126 - tz);
-    ez -= 126 - tz;
-    bool signA = sp;
-    bool signB = sz;
-    U128 a = p;
-    U128 b = zz;
-    int ea = ep;
-    int eb = ez;
-    const int topP = ep + 126;
-    const int topZ = ez + 126;
-    if (topZ > topP || (topZ == topP && zz > p)) {
-        a = zz;
-        b = p;
-        ea = ez;
-        eb = ep;
-        signA = sz;
-        signB = sp;
-    }
-    const int d = ea - eb;
-    bool sticky = false;
-    if (d >= 128) {
-        sticky = b != 0U;
-        b = 0U;
-    } else if (d > 0) {
-        const U128 lost = b & ((static_cast<U128>(1) << static_cast<unsigned>(d)) - 1U);
-        sticky = lost != 0U;
-        b >>= static_cast<unsigned>(d);
-    }
-    if (sticky)
-        b |= 1U;
-    U128 s;
-    bool neg = signA;
-    if (signA == signB) {
-        s = a + b;
-    } else {
-        s = a - b;
-        if (s == 0U) {
-            const int rm = currentRound();
-            return rm == 1 ? static_cast<T>(-0.0) : static_cast<T>(0.0);
-        }
-    }
-    const int t = topBit(s);
-    const int etop = ea + t;
-    int lsb = etop - (Tr::kBits - 1);
-    const int lsbMin = Tr::kEmin - (Tr::kBits - 1);
-    const bool tiny = etop < Tr::kEmin;
-    if (lsb < lsbMin)
-        lsb = lsbMin;
-    const int drop = lsb - ea;
-    U128 q;
-    bool inexact = false;
-    bool incr = false;
-    const int rm = currentRound();
-    if (drop <= 0) {
-        q = s << static_cast<unsigned>(-drop);
-    } else {
-        int cmp;
-        if (drop > 128) {
-            q = 0U;
-            inexact = true;
-            cmp = -1;
-        } else if (drop == 128) {
-            q = 0U;
-            const U128 half = static_cast<U128>(1) << 127U;
-            inexact = s != 0U;
-            cmp = s > half ? 1 : (s == half ? 0 : -1);
-        } else {
-            q = s >> static_cast<unsigned>(drop);
-            const U128 rem = s & ((static_cast<U128>(1) << static_cast<unsigned>(drop)) - 1U);
-            const U128 half = static_cast<U128>(1) << static_cast<unsigned>(drop - 1);
-            inexact = rem != 0U;
-            cmp = rem > half ? 1 : (rem == half ? 0 : -1);
-        }
-        if (rm == 0)
-            incr = cmp > 0 || (cmp == 0 && (q & 1U) != 0U);
-        else if (rm == 1)
-            incr = neg && inexact;
-        else if (rm == 2)
-            incr = !neg && inexact;
-        if (incr)
-            q += 1U;
-    }
-    if ((q >> 64U) != 0U) {
-        q >>= 1U;
-        lsb += 1;
-    }
-    uint32_t fl = 0U;
-    if (inexact)
-        fl |= kInx;
-    if (tiny && inexact)
-        fl |= kUnf;
-    const int qTop = q == 0U ? -1000000 : topBit(q);
-    const int resExp = lsb + qTop;
-    T r;
-    if (q != 0U && resExp > Tr::kEmax) {
-        fl |= (kOvf | kInx);
-        const bool toInf = rm == 0 || (rm == 1 && neg) || (rm == 2 && !neg);
-        if (toInf)
-            r = neg ? -__builtin_inf() : __builtin_inf();
-        else
-            r = static_cast<T>(scalbnL(
-                static_cast<LD>(Tr::kBits >= 64 ? ~0ULL : ((static_cast<uint64_t>(1) << (Tr::kBits & 63)) - 1U)),
-                Tr::kEmax - (Tr::kBits - 1)));
-        if (!toInf && neg)
-            r = -r;
-    } else {
-        const LD v = scalbnL(static_cast<LD>(static_cast<uint64_t>(q)), lsb);
-        r = static_cast<T>(neg ? -v : v);
-    }
-    raiseFlags(fl);
-    return r;
+    const FmaSum sum = fmaExactSum(static_cast<LD>(x), static_cast<LD>(y), static_cast<LD>(z));
+    const int rm     = currentRound();
+    if (sum.sig == 0U)
+        return rm == 1 ? static_cast<T>(-0.0) : static_cast<T>(0.0);
+    return fmaFinalise<T>(sum, rm);
 }
 
 } // namespace
@@ -2843,12 +2898,11 @@ namespace {
 /// @param x Argument.
 /// @param sign Receives the sign of the gamma function.
 /// @return Natural logarithm of the absolute gamma value.
-template <class T>
-T lgammaT(T x, int* sign) noexcept
+template <class T> T lgammaT(T x, int* sign) noexcept
 {
     Scope s;
     uint32_t fl = 0U;
-    LD r = lgammaCore(static_cast<LD>(x), sign, fl);
+    LD r        = lgammaCore(static_cast<LD>(x), sign, fl);
     s.end(fl);
     r = postFix(r, fl);
     return static_cast<T>(r);
@@ -2859,8 +2913,7 @@ T lgammaT(T x, int* sign) noexcept
 /// @param x Angle in radians.
 /// @param sp Receives the sine.
 /// @param cp Receives the cosine.
-template <class T>
-void sincosT(T x, T* sp, T* cp) noexcept
+template <class T> void sincosT(T x, T* sp, T* cp) noexcept
 {
     Scope s;
     uint32_t fl = 0U;
@@ -2891,12 +2944,11 @@ void sincosT(T x, T* sp, T* cp) noexcept
 /// @param n Order.
 /// @param x Argument.
 /// @return Bessel function value.
-template <class T>
-T besselNT(bool first, int n, T x) noexcept
+template <class T> T besselNT(bool first, int n, T x) noexcept
 {
     Scope s;
     uint32_t fl = 0U;
-    LD r = first ? jnCore(n, static_cast<LD>(x), fl) : ynCore(n, static_cast<LD>(x), fl);
+    LD r        = first ? jnCore(n, static_cast<LD>(x), fl) : ynCore(n, static_cast<LD>(x), fl);
     s.end(fl);
     r = postFix(r, fl);
     return static_cast<T>(r);
@@ -2928,8 +2980,7 @@ inline float sseSqrtf(float x) noexcept
 /// @param x Start value.
 /// @param y Direction value.
 /// @return Neighbour of `x` toward `y`.
-template <class T, class U>
-T nexttowardT(T x, LD y) noexcept
+template <class T, class U> T nexttowardT(T x, LD y) noexcept
 {
     if (x != x || y != y)
         return static_cast<T>(static_cast<LD>(x) + y);
@@ -2947,8 +2998,7 @@ namespace {
 /// @param x Argument.
 /// @param fl Flags to update.
 /// @return Kernel result.
-template <Kern1 K>
-LD withTiny(LD x, uint32_t& fl) noexcept
+template <Kern1 K> LD withTiny(LD x, uint32_t& fl) noexcept
 {
     const LD r = K(x, fl);
     if (r == x && x != 0.0L && finiteL(x))
@@ -2958,56 +3008,727 @@ LD withTiny(LD x, uint32_t& fl) noexcept
 
 } // namespace
 
-/// @brief Define the three precision variants of a one-argument kernel function.
-#define VICTORIOS_MATH1(name, kern)                                     \
-    extern "C" double name(double x) { return call1<double>(kern, x); } \
-    extern "C" float name##f(float x) { return call1<float>(kern, x); } \
-    extern "C" long double name##l(long double x) { return call1<long double>(kern, x); }
+/// @brief Compute `exp` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double exp(double x)
+{
+    return call1<double>(kExp, x);
+}
+/// @brief Compute `expf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float expf(float x)
+{
+    return call1<float>(kExp, x);
+}
+/// @brief Compute `expl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double expl(long double x)
+{
+    return call1<long double>(kExp, x);
+}
 
-/// @brief Define the three precision variants of a two-argument kernel function.
-#define VICTORIOS_MATH2(name, kern)                                                  \
-    extern "C" double name(double x, double y) { return call2<double>(kern, x, y); } \
-    extern "C" float name##f(float x, float y) { return call2<float>(kern, x, y); }  \
-    extern "C" long double name##l(long double x, long double y) { return call2<long double>(kern, x, y); }
+/// @brief Compute `exp2` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double exp2(double x)
+{
+    return call1<double>(kExp2, x);
+}
+/// @brief Compute `exp2f` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float exp2f(float x)
+{
+    return call1<float>(kExp2, x);
+}
+/// @brief Compute `exp2l` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double exp2l(long double x)
+{
+    return call1<long double>(kExp2, x);
+}
 
-/// @brief Define the three precision variants of a templated one-argument function.
-#define VICTORIOS_MATHT1(name, expr)                             \
-    extern "C" double name(double x) { return expr<double>(x); } \
-    extern "C" float name##f(float x) { return expr<float>(x); } \
-    extern "C" long double name##l(long double x) { return expr<long double>(x); }
+/// @brief Compute `exp10` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double exp10(double x)
+{
+    return call1<double>(kExp10, x);
+}
+/// @brief Compute `exp10f` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float exp10f(float x)
+{
+    return call1<float>(kExp10, x);
+}
+/// @brief Compute `exp10l` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double exp10l(long double x)
+{
+    return call1<long double>(kExp10, x);
+}
 
-VICTORIOS_MATH1(exp, kExp)
-VICTORIOS_MATH1(exp2, kExp2)
-VICTORIOS_MATH1(exp10, kExp10)
-VICTORIOS_MATH1(pow10, kExp10)
-VICTORIOS_MATH1(expm1, withTiny<kExpm1>)
-VICTORIOS_MATH1(log, kLog)
-VICTORIOS_MATH1(log2, kLog2)
-VICTORIOS_MATH1(log10, kLog10)
-VICTORIOS_MATH1(log1p, withTiny<kLog1p>)
-VICTORIOS_MATH1(sin, withTiny<kSin>)
-VICTORIOS_MATH1(cos, kCos)
-VICTORIOS_MATH1(tan, withTiny<kTan>)
-VICTORIOS_MATH1(asin, withTiny<kAsin>)
-VICTORIOS_MATH1(acos, kAcos)
-VICTORIOS_MATH1(atan, withTiny<kAtan>)
-VICTORIOS_MATH1(sinh, withTiny<kSinh>)
-VICTORIOS_MATH1(cosh, kCosh)
-VICTORIOS_MATH1(tanh, withTiny<kTanh>)
-VICTORIOS_MATH1(asinh, withTiny<kAsinh>)
-VICTORIOS_MATH1(acosh, kAcosh)
-VICTORIOS_MATH1(atanh, withTiny<kAtanh>)
-VICTORIOS_MATH1(cbrt, kCbrt)
-VICTORIOS_MATH1(erf, kErf)
-VICTORIOS_MATH1(erfc, kErfc)
-VICTORIOS_MATH1(tgamma, kTgamma)
-VICTORIOS_MATH1(logb, kLogb)
-VICTORIOS_MATH2(pow, kPow)
-VICTORIOS_MATH2(atan2, kAtan2)
-VICTORIOS_MATH2(hypot, kHypot)
-VICTORIOS_MATH2(fmod, kFmod)
-VICTORIOS_MATH2(remainder, kRemainder)
-VICTORIOS_MATH2(drem, kRemainder)
+/// @brief Compute `pow10` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double pow10(double x)
+{
+    return call1<double>(kExp10, x);
+}
+/// @brief Compute `pow10f` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float pow10f(float x)
+{
+    return call1<float>(kExp10, x);
+}
+/// @brief Compute `pow10l` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double pow10l(long double x)
+{
+    return call1<long double>(kExp10, x);
+}
+
+/// @brief Compute `expm1` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double expm1(double x)
+{
+    return call1<double>(withTiny<kExpm1>, x);
+}
+/// @brief Compute `expm1f` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float expm1f(float x)
+{
+    return call1<float>(withTiny<kExpm1>, x);
+}
+/// @brief Compute `expm1l` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double expm1l(long double x)
+{
+    return call1<long double>(withTiny<kExpm1>, x);
+}
+
+/// @brief Compute `log` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double log(double x)
+{
+    return call1<double>(kLog, x);
+}
+/// @brief Compute `logf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float logf(float x)
+{
+    return call1<float>(kLog, x);
+}
+/// @brief Compute `logl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double logl(long double x)
+{
+    return call1<long double>(kLog, x);
+}
+
+/// @brief Compute `log2` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double log2(double x)
+{
+    return call1<double>(kLog2, x);
+}
+/// @brief Compute `log2f` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float log2f(float x)
+{
+    return call1<float>(kLog2, x);
+}
+/// @brief Compute `log2l` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double log2l(long double x)
+{
+    return call1<long double>(kLog2, x);
+}
+
+/// @brief Compute `log10` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double log10(double x)
+{
+    return call1<double>(kLog10, x);
+}
+/// @brief Compute `log10f` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float log10f(float x)
+{
+    return call1<float>(kLog10, x);
+}
+/// @brief Compute `log10l` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double log10l(long double x)
+{
+    return call1<long double>(kLog10, x);
+}
+
+/// @brief Compute `log1p` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double log1p(double x)
+{
+    return call1<double>(withTiny<kLog1p>, x);
+}
+/// @brief Compute `log1pf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float log1pf(float x)
+{
+    return call1<float>(withTiny<kLog1p>, x);
+}
+/// @brief Compute `log1pl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double log1pl(long double x)
+{
+    return call1<long double>(withTiny<kLog1p>, x);
+}
+
+/// @brief Compute `sin` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double sin(double x)
+{
+    return call1<double>(withTiny<kSin>, x);
+}
+/// @brief Compute `sinf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float sinf(float x)
+{
+    return call1<float>(withTiny<kSin>, x);
+}
+/// @brief Compute `sinl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double sinl(long double x)
+{
+    return call1<long double>(withTiny<kSin>, x);
+}
+
+/// @brief Compute `cos` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double cos(double x)
+{
+    return call1<double>(kCos, x);
+}
+/// @brief Compute `cosf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float cosf(float x)
+{
+    return call1<float>(kCos, x);
+}
+/// @brief Compute `cosl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double cosl(long double x)
+{
+    return call1<long double>(kCos, x);
+}
+
+/// @brief Compute `tan` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double tan(double x)
+{
+    return call1<double>(withTiny<kTan>, x);
+}
+/// @brief Compute `tanf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float tanf(float x)
+{
+    return call1<float>(withTiny<kTan>, x);
+}
+/// @brief Compute `tanl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double tanl(long double x)
+{
+    return call1<long double>(withTiny<kTan>, x);
+}
+
+/// @brief Compute `asin` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double asin(double x)
+{
+    return call1<double>(withTiny<kAsin>, x);
+}
+/// @brief Compute `asinf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float asinf(float x)
+{
+    return call1<float>(withTiny<kAsin>, x);
+}
+/// @brief Compute `asinl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double asinl(long double x)
+{
+    return call1<long double>(withTiny<kAsin>, x);
+}
+
+/// @brief Compute `acos` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double acos(double x)
+{
+    return call1<double>(kAcos, x);
+}
+/// @brief Compute `acosf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float acosf(float x)
+{
+    return call1<float>(kAcos, x);
+}
+/// @brief Compute `acosl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double acosl(long double x)
+{
+    return call1<long double>(kAcos, x);
+}
+
+/// @brief Compute `atan` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double atan(double x)
+{
+    return call1<double>(withTiny<kAtan>, x);
+}
+/// @brief Compute `atanf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float atanf(float x)
+{
+    return call1<float>(withTiny<kAtan>, x);
+}
+/// @brief Compute `atanl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double atanl(long double x)
+{
+    return call1<long double>(withTiny<kAtan>, x);
+}
+
+/// @brief Compute `sinh` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double sinh(double x)
+{
+    return call1<double>(withTiny<kSinh>, x);
+}
+/// @brief Compute `sinhf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float sinhf(float x)
+{
+    return call1<float>(withTiny<kSinh>, x);
+}
+/// @brief Compute `sinhl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double sinhl(long double x)
+{
+    return call1<long double>(withTiny<kSinh>, x);
+}
+
+/// @brief Compute `cosh` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double cosh(double x)
+{
+    return call1<double>(kCosh, x);
+}
+/// @brief Compute `coshf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float coshf(float x)
+{
+    return call1<float>(kCosh, x);
+}
+/// @brief Compute `coshl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double coshl(long double x)
+{
+    return call1<long double>(kCosh, x);
+}
+
+/// @brief Compute `tanh` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double tanh(double x)
+{
+    return call1<double>(withTiny<kTanh>, x);
+}
+/// @brief Compute `tanhf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float tanhf(float x)
+{
+    return call1<float>(withTiny<kTanh>, x);
+}
+/// @brief Compute `tanhl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double tanhl(long double x)
+{
+    return call1<long double>(withTiny<kTanh>, x);
+}
+
+/// @brief Compute `asinh` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double asinh(double x)
+{
+    return call1<double>(withTiny<kAsinh>, x);
+}
+/// @brief Compute `asinhf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float asinhf(float x)
+{
+    return call1<float>(withTiny<kAsinh>, x);
+}
+/// @brief Compute `asinhl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double asinhl(long double x)
+{
+    return call1<long double>(withTiny<kAsinh>, x);
+}
+
+/// @brief Compute `acosh` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double acosh(double x)
+{
+    return call1<double>(kAcosh, x);
+}
+/// @brief Compute `acoshf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float acoshf(float x)
+{
+    return call1<float>(kAcosh, x);
+}
+/// @brief Compute `acoshl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double acoshl(long double x)
+{
+    return call1<long double>(kAcosh, x);
+}
+
+/// @brief Compute `atanh` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double atanh(double x)
+{
+    return call1<double>(withTiny<kAtanh>, x);
+}
+/// @brief Compute `atanhf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float atanhf(float x)
+{
+    return call1<float>(withTiny<kAtanh>, x);
+}
+/// @brief Compute `atanhl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double atanhl(long double x)
+{
+    return call1<long double>(withTiny<kAtanh>, x);
+}
+
+/// @brief Compute `cbrt` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double cbrt(double x)
+{
+    return call1<double>(kCbrt, x);
+}
+/// @brief Compute `cbrtf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float cbrtf(float x)
+{
+    return call1<float>(kCbrt, x);
+}
+/// @brief Compute `cbrtl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double cbrtl(long double x)
+{
+    return call1<long double>(kCbrt, x);
+}
+
+/// @brief Compute `erf` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double erf(double x)
+{
+    return call1<double>(kErf, x);
+}
+/// @brief Compute `erff` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float erff(float x)
+{
+    return call1<float>(kErf, x);
+}
+/// @brief Compute `erfl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double erfl(long double x)
+{
+    return call1<long double>(kErf, x);
+}
+
+/// @brief Compute `erfc` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double erfc(double x)
+{
+    return call1<double>(kErfc, x);
+}
+/// @brief Compute `erfcf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float erfcf(float x)
+{
+    return call1<float>(kErfc, x);
+}
+/// @brief Compute `erfcl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double erfcl(long double x)
+{
+    return call1<long double>(kErfc, x);
+}
+
+/// @brief Compute `tgamma` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double tgamma(double x)
+{
+    return call1<double>(kTgamma, x);
+}
+/// @brief Compute `tgammaf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float tgammaf(float x)
+{
+    return call1<float>(kTgamma, x);
+}
+/// @brief Compute `tgammal` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double tgammal(long double x)
+{
+    return call1<long double>(kTgamma, x);
+}
+
+/// @brief Compute `logb` for a `double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" double logb(double x)
+{
+    return call1<double>(kLogb, x);
+}
+/// @brief Compute `logbf` for a `float` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" float logbf(float x)
+{
+    return call1<float>(kLogb, x);
+}
+/// @brief Compute `logbl` for a `long double` value.
+/// @param x Input value.
+/// @return Computed result.
+extern "C" long double logbl(long double x)
+{
+    return call1<long double>(kLogb, x);
+}
+
+/// @brief Compute `pow` for `double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" double pow(double x, double y)
+{
+    return call2<double>(kPow, x, y);
+}
+/// @brief Compute `powf` for `float` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" float powf(float x, float y)
+{
+    return call2<float>(kPow, x, y);
+}
+/// @brief Compute `powl` for `long double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" long double powl(long double x, long double y)
+{
+    return call2<long double>(kPow, x, y);
+}
+
+/// @brief Compute `atan2` for `double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" double atan2(double x, double y)
+{
+    return call2<double>(kAtan2, x, y);
+}
+/// @brief Compute `atan2f` for `float` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" float atan2f(float x, float y)
+{
+    return call2<float>(kAtan2, x, y);
+}
+/// @brief Compute `atan2l` for `long double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" long double atan2l(long double x, long double y)
+{
+    return call2<long double>(kAtan2, x, y);
+}
+
+/// @brief Compute `hypot` for `double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" double hypot(double x, double y)
+{
+    return call2<double>(kHypot, x, y);
+}
+/// @brief Compute `hypotf` for `float` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" float hypotf(float x, float y)
+{
+    return call2<float>(kHypot, x, y);
+}
+/// @brief Compute `hypotl` for `long double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" long double hypotl(long double x, long double y)
+{
+    return call2<long double>(kHypot, x, y);
+}
+
+/// @brief Compute `fmod` for `double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" double fmod(double x, double y)
+{
+    return call2<double>(kFmod, x, y);
+}
+/// @brief Compute `fmodf` for `float` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" float fmodf(float x, float y)
+{
+    return call2<float>(kFmod, x, y);
+}
+/// @brief Compute `fmodl` for `long double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" long double fmodl(long double x, long double y)
+{
+    return call2<long double>(kFmod, x, y);
+}
+
+/// @brief Compute `remainder` for `double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" double remainder(double x, double y)
+{
+    return call2<double>(kRemainder, x, y);
+}
+/// @brief Compute `remainderf` for `float` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" float remainderf(float x, float y)
+{
+    return call2<float>(kRemainder, x, y);
+}
+/// @brief Compute `remainderl` for `long double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" long double remainderl(long double x, long double y)
+{
+    return call2<long double>(kRemainder, x, y);
+}
+
+/// @brief Compute `drem` for `double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" double drem(double x, double y)
+{
+    return call2<double>(kRemainder, x, y);
+}
+/// @brief Compute `dremf` for `float` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" float dremf(float x, float y)
+{
+    return call2<float>(kRemainder, x, y);
+}
+/// @brief Compute `dreml` for `long double` values.
+/// @param x First input value.
+/// @param y Second input value.
+/// @return Computed result.
+extern "C" long double dreml(long double x, long double y)
+{
+    return call2<long double>(kRemainder, x, y);
+}
 
 extern "C" {
 
@@ -3016,9 +3737,9 @@ extern "C" {
 /// @return Natural logarithm of the absolute gamma value.
 double lgamma(double x)
 {
-    int sg = 1;
+    int sg         = 1;
     const double r = lgammaT<double>(x, &sg);
-    signgam = sg;
+    signgam        = sg;
     return r;
 }
 
@@ -3027,9 +3748,9 @@ double lgamma(double x)
 /// @return Natural logarithm of the absolute gamma value.
 float lgammaf(float x)
 {
-    int sg = 1;
+    int sg        = 1;
     const float r = lgammaT<float>(x, &sg);
-    signgam = sg;
+    signgam       = sg;
     return r;
 }
 
@@ -3038,9 +3759,9 @@ float lgammaf(float x)
 /// @return Natural logarithm of the absolute gamma value.
 long double lgammal(long double x)
 {
-    int sg = 1;
+    int sg              = 1;
     const long double r = lgammaT<long double>(x, &sg);
-    signgam = sg;
+    signgam             = sg;
     return r;
 }
 
@@ -3578,7 +4299,7 @@ double modf(double x, double* ip)
 {
     LD i;
     const LD f = modfL(static_cast<LD>(x), &i);
-    *ip = static_cast<double>(i);
+    *ip        = static_cast<double>(i);
     return static_cast<double>(f);
 }
 
@@ -3590,7 +4311,7 @@ float modff(float x, float* ip)
 {
     LD i;
     const LD f = modfL(static_cast<LD>(x), &i);
-    *ip = static_cast<float>(i);
+    *ip        = static_cast<float>(i);
     return static_cast<float>(f);
 }
 
@@ -3912,11 +4633,11 @@ __extension__ typedef _Complex long double ComplexLongDouble;
 /// @return Principal complex square root.
 ComplexDouble csqrt(ComplexDouble z)
 {
-    const double re = __real__ z;
-    const double im = __imag__ z;
-    const double r = hypot(re, im);
-    const double u = sqrt((r + fabs(re)) * 0.5);
-    const double v = (u == 0.0) ? 0.0 : (im / (2.0 * u));
+    const double re   = __real__ z;
+    const double im   = __imag__ z;
+    const double r    = hypot(re, im);
+    const double u    = sqrt((r + fabs(re)) * 0.5);
+    const double v    = (u == 0.0) ? 0.0 : (im / (2.0 * u));
     ComplexDouble out = 0.0;
     if (re >= 0.0) {
         __real__ out = u;
@@ -3933,13 +4654,13 @@ ComplexDouble csqrt(ComplexDouble z)
 /// @return Principal complex float square root.
 ComplexFloat csqrtf(ComplexFloat z)
 {
-    ComplexDouble dz = 0.0;
-    __real__ dz = static_cast<double>(__real__ z);
-    __imag__ dz = static_cast<double>(__imag__ z);
+    ComplexDouble dz       = 0.0;
+    __real__ dz            = static_cast<double>(__real__ z);
+    __imag__ dz            = static_cast<double>(__imag__ z);
     const ComplexDouble dr = csqrt(dz);
-    ComplexFloat out = 0.0f;
-    __real__ out = static_cast<float>(__real__ dr);
-    __imag__ out = static_cast<float>(__imag__ dr);
+    ComplexFloat out       = 0.0f;
+    __real__ out           = static_cast<float>(__real__ dr);
+    __imag__ out           = static_cast<float>(__imag__ dr);
     return out;
 }
 
@@ -3948,13 +4669,13 @@ ComplexFloat csqrtf(ComplexFloat z)
 /// @return Principal complex long double square root.
 ComplexLongDouble csqrtl(ComplexLongDouble z)
 {
-    ComplexDouble dz = 0.0;
-    __real__ dz = static_cast<double>(__real__ z);
-    __imag__ dz = static_cast<double>(__imag__ z);
+    ComplexDouble dz       = 0.0;
+    __real__ dz            = static_cast<double>(__real__ z);
+    __imag__ dz            = static_cast<double>(__imag__ z);
     const ComplexDouble dr = csqrt(dz);
-    ComplexLongDouble out = 0.0L;
-    __real__ out = static_cast<long double>(__real__ dr);
-    __imag__ out = static_cast<long double>(__imag__ dr);
+    ComplexLongDouble out  = 0.0L;
+    __real__ out           = static_cast<long double>(__real__ dr);
+    __imag__ out           = static_cast<long double>(__imag__ dr);
     return out;
 }
 
@@ -3964,10 +4685,10 @@ ComplexLongDouble csqrtl(ComplexLongDouble z)
 /// @return Complex power result.
 ComplexDouble cpow(ComplexDouble z, ComplexDouble w)
 {
-    const double zr = __real__ z;
-    const double zi = __imag__ z;
-    const double wr = __real__ w;
-    const double wi = __imag__ w;
+    const double zr   = __real__ z;
+    const double zi   = __imag__ z;
+    const double wr   = __real__ w;
+    const double wi   = __imag__ w;
     ComplexDouble out = 0.0;
     if (zr == 0.0 && zi == 0.0) {
         if (wr == 0.0 && wi == 0.0) {
@@ -3976,13 +4697,13 @@ ComplexDouble cpow(ComplexDouble z, ComplexDouble w)
         }
         return out;
     }
-    const double lr = log(hypot(zr, zi));
-    const double li = atan2(zi, zr);
-    const double ar = wr * lr - wi * li;
-    const double ai = wr * li + wi * lr;
+    const double lr  = log(hypot(zr, zi));
+    const double li  = atan2(zi, zr);
+    const double ar  = wr * lr - wi * li;
+    const double ai  = wr * li + wi * lr;
     const double mag = exp(ar);
-    __real__ out = mag * cos(ai);
-    __imag__ out = mag * sin(ai);
+    __real__ out     = mag * cos(ai);
+    __imag__ out     = mag * sin(ai);
     return out;
 }
 
@@ -3992,16 +4713,16 @@ ComplexDouble cpow(ComplexDouble z, ComplexDouble w)
 /// @return Complex float power result.
 ComplexFloat cpowf(ComplexFloat z, ComplexFloat w)
 {
-    ComplexDouble dz = 0.0;
-    ComplexDouble dw = 0.0;
-    __real__ dz = static_cast<double>(__real__ z);
-    __imag__ dz = static_cast<double>(__imag__ z);
-    __real__ dw = static_cast<double>(__real__ w);
-    __imag__ dw = static_cast<double>(__imag__ w);
+    ComplexDouble dz       = 0.0;
+    ComplexDouble dw       = 0.0;
+    __real__ dz            = static_cast<double>(__real__ z);
+    __imag__ dz            = static_cast<double>(__imag__ z);
+    __real__ dw            = static_cast<double>(__real__ w);
+    __imag__ dw            = static_cast<double>(__imag__ w);
     const ComplexDouble dr = cpow(dz, dw);
-    ComplexFloat out = 0.0f;
-    __real__ out = static_cast<float>(__real__ dr);
-    __imag__ out = static_cast<float>(__imag__ dr);
+    ComplexFloat out       = 0.0f;
+    __real__ out           = static_cast<float>(__real__ dr);
+    __imag__ out           = static_cast<float>(__imag__ dr);
     return out;
 }
 
@@ -4011,16 +4732,16 @@ ComplexFloat cpowf(ComplexFloat z, ComplexFloat w)
 /// @return Complex long double power result.
 ComplexLongDouble cpowl(ComplexLongDouble z, ComplexLongDouble w)
 {
-    ComplexDouble dz = 0.0;
-    ComplexDouble dw = 0.0;
-    __real__ dz = static_cast<double>(__real__ z);
-    __imag__ dz = static_cast<double>(__imag__ z);
-    __real__ dw = static_cast<double>(__real__ w);
-    __imag__ dw = static_cast<double>(__imag__ w);
+    ComplexDouble dz       = 0.0;
+    ComplexDouble dw       = 0.0;
+    __real__ dz            = static_cast<double>(__real__ z);
+    __imag__ dz            = static_cast<double>(__imag__ z);
+    __real__ dw            = static_cast<double>(__real__ w);
+    __imag__ dw            = static_cast<double>(__imag__ w);
     const ComplexDouble dr = cpow(dz, dw);
-    ComplexLongDouble out = 0.0L;
-    __real__ out = static_cast<long double>(__real__ dr);
-    __imag__ out = static_cast<long double>(__imag__ dr);
+    ComplexLongDouble out  = 0.0L;
+    __real__ out           = static_cast<long double>(__real__ dr);
+    __imag__ out           = static_cast<long double>(__imag__ dr);
     return out;
 }
 

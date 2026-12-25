@@ -51,9 +51,9 @@ public:
     /// @param text Null-terminated source string.
     static constexpr void appendText(char* dst, size_t cap, size_t& pos, const char* text) noexcept
     {
-        if (dst == nullptr || cap == 0U || text == nullptr)
+        if ((dst == nullptr) || (cap == 0U) || (text == nullptr))
             return;
-        for (size_t i = 0U; text[i] != '\0' && (pos + 1U) < cap; ++i)
+        for (size_t i = 0U; (text[i] != '\0') && ((pos + 1U) < cap); ++i)
             dst[pos++] = text[i];
         dst[pos] = '\0';
     }
@@ -65,19 +65,19 @@ public:
     /// @param value Unsigned integer to format.
     static constexpr void appendU64(char* dst, size_t cap, size_t& pos, uint64_t value) noexcept
     {
-        if (dst == nullptr || cap == 0U)
+        if ((dst == nullptr) || (cap == 0U))
             return;
         char rev[24] { };
         size_t len = 0U;
         if (value == 0ULL) {
             rev[len++] = '0';
         } else {
-            while (value > 0ULL && len < sizeof(rev)) {
-                rev[len++] = static_cast<char>('0' + (value % 10ULL));
+            while ((value > 0ULL) && (len < sizeof(rev))) {
+                rev[len++] = static_cast<char>(static_cast<unsigned long long>('0') + (value % 10ULL));
                 value /= 10ULL;
             }
         }
-        while (len > 0U && (pos + 1U) < cap)
+        while ((len > 0U) && ((pos + 1U) < cap))
             dst[pos++] = rev[--len];
         dst[pos] = '\0';
     }
@@ -89,7 +89,7 @@ public:
     /// @param value Signed integer to format.
     static constexpr void appendI64(char* dst, size_t cap, size_t& pos, int64_t value) noexcept
     {
-        if (dst == nullptr || cap == 0U)
+        if ((dst == nullptr) || (cap == 0U))
             return;
         if (value < 0LL) {
             appendText(dst, cap, pos, "-");
@@ -105,13 +105,12 @@ public:
     /// @param cap Capacity of `dst` in bytes.
     /// @param pos Current write offset updated in place.
     /// @param value 64-bit bitmask to format.
-    static constexpr void appendHex64Padded16(
-        char* dst, size_t cap, size_t& pos, uint64_t value) noexcept
+    static constexpr void appendHex64Padded16(char* dst, size_t cap, size_t& pos, uint64_t value) noexcept
     {
-        if (dst == nullptr || cap == 0U)
+        if ((dst == nullptr) || (cap == 0U))
             return;
         static constexpr char kHexDigits[] = "0123456789abcdef";
-        for (int shift = 60; shift >= 0 && (pos + 1U) < cap; shift -= 4)
+        for (int shift = 60; (shift >= 0) && ((pos + 1U) < cap); shift -= 4)
             dst[pos++] = kHexDigits[(value >> static_cast<uint32_t>(shift)) & 0xFULL];
         dst[pos] = '\0';
     }
@@ -120,8 +119,7 @@ public:
     /// @param a First string slice.
     /// @param b Second string slice.
     /// @return True when both views have matching length and bytes.
-    static constexpr bool viewEquals(
-        victorios::types::StringView a, victorios::types::StringView b) noexcept
+    static constexpr bool viewEquals(victorios::types::StringView a, victorios::types::StringView b) noexcept
     {
         if (a.size() != b.size())
             return false;
@@ -137,15 +135,14 @@ public:
     /// @param maxVal Exclusive upper bound for the parsed integer.
     /// @param outVal Output parsed integer value.
     /// @return True when `text` contains only digits and fits strictly below `maxVal`.
-    static constexpr bool parseBoundedUint(
-        victorios::types::StringView text, int32_t maxVal, int32_t& outVal) noexcept
+    static constexpr bool parseBoundedUint(victorios::types::StringView text, int32_t maxVal, int32_t& outVal) noexcept
     {
         if (text.empty())
             return false;
         int32_t val = 0;
         for (size_t i = 0U; i < text.size(); ++i) {
             const char ch = text[i];
-            if (ch < '0' || ch > '9')
+            if ((ch < '0') || (ch > '9'))
                 return false;
             val = val * 10 + static_cast<int32_t>(ch - '0');
             if (val >= maxVal)
@@ -155,42 +152,38 @@ public:
         return true;
     }
 
-    /// @brief Parse a canonical `/proc` or `/dev/fd` path resolving `self` via `callerPid`.
-    /// @param normPath Canonical absolute path starting with slash `/`.
-    /// @param callerPid Calling process identifier used to resolve `/proc/self` and `/dev/fd`.
-    /// @param outPid Output process identifier for per-process entries, or zero for global nodes.
-    /// @param outFd Output file descriptor index for `PidFdEntry`, or `-1` otherwise.
-    /// @return Classified `ProcPathKind`, or `ProcPathKind::None` when outside `/proc` and `/dev/fd`.
-    static constexpr ProcPathKind parsePathWithCaller(victorios::types::StringView normPath,
-        int32_t callerPid, int32_t& outPid, int32_t& outFd) noexcept
+    /// @brief Parse a `/dev/fd` or `/dev/fd/<n>` path for `callerPid`.
+    /// @param normPath Canonical absolute path.
+    /// @param callerPid Calling process identifier.
+    /// @param outPid Output process identifier on match.
+    /// @param outFd Output file descriptor index on match.
+    /// @return Classified `ProcPathKind`, or `ProcPathKind::None`.
+    static constexpr ProcPathKind parseDevFdPath(
+        victorios::types::StringView normPath, int32_t callerPid, int32_t& outPid, int32_t& outFd) noexcept
     {
-        outPid = 0;
-        outFd = -1;
+        if (callerPid <= 0)
+            return ProcPathKind::None;
         if (viewEquals(normPath, "/dev/fd")) {
-            if (callerPid <= 0)
-                return ProcPathKind::None;
             outPid = callerPid;
             return ProcPathKind::PidFdDir;
         }
-        if (normPath.size() > 8U
-            && viewEquals(victorios::types::StringView(normPath.data(), 8U), "/dev/fd/")) {
-            if (callerPid <= 0)
-                return ProcPathKind::None;
+        if ((normPath.size() > 8U) && viewEquals(victorios::types::StringView(normPath.data(), 8U), "/dev/fd/")) {
             const victorios::types::StringView fdText(normPath.data() + 8U, normPath.size() - 8U);
             int32_t fdVal = -1;
             if (!parseBoundedUint(fdText, static_cast<int32_t>(kMaxFds), fdVal))
                 return ProcPathKind::None;
             outPid = callerPid;
-            outFd = fdVal;
+            outFd  = fdVal;
             return ProcPathKind::PidFdEntry;
         }
-        if (viewEquals(normPath, "/proc"))
-            return ProcPathKind::RootDir;
-        if (normPath.size() < 6U || normPath[0] != '/' || normPath[1] != 'p' || normPath[2] != 'r'
-            || normPath[3] != 'o' || normPath[4] != 'c' || normPath[5] != '/') {
-            return ProcPathKind::None;
-        }
-        const victorios::types::StringView rel(normPath.data() + 6U, normPath.size() - 6U);
+        return ProcPathKind::None;
+    }
+
+    /// @brief Match a global `/proc/<name>` virtual file.
+    /// @param rel Path segment after `/proc/`.
+    /// @return Matched global `ProcPathKind`, or `ProcPathKind::None`.
+    static constexpr ProcPathKind parseProcGlobalPath(victorios::types::StringView rel) noexcept
+    {
         if (viewEquals(rel, "stat"))
             return ProcPathKind::Stat;
         if (viewEquals(rel, "meminfo"))
@@ -199,31 +192,15 @@ public:
             return ProcPathKind::LoadAvg;
         if (viewEquals(rel, "uptime"))
             return ProcPathKind::Uptime;
+        return ProcPathKind::None;
+    }
 
-        size_t slash = 0U;
-        while (slash < rel.size() && rel[slash] != '/')
-            ++slash;
-        if (slash == 0U)
-            return ProcPathKind::None;
-
-        const victorios::types::StringView pidSeg(rel.data(), slash);
-        int32_t pidVal = 0;
-        if (viewEquals(pidSeg, "self")) {
-            if (callerPid <= 0)
-                return ProcPathKind::None;
-            pidVal = callerPid;
-            outPid = pidVal;
-            if (slash == rel.size())
-                return ProcPathKind::SelfLink;
-        } else {
-            if (!parseBoundedUint(pidSeg, 100001, pidVal) || pidVal <= 0)
-                return ProcPathKind::None;
-            outPid = pidVal;
-            if (slash == rel.size())
-                return ProcPathKind::PidDir;
-        }
-
-        const victorios::types::StringView sub(rel.data() + slash + 1U, rel.size() - slash - 1U);
+    /// @brief Match a per-process `/proc/<pid>/<sub>` virtual node.
+    /// @param sub Subpath following `/proc/<pid>/`.
+    /// @param outFd Output file descriptor index for `fd/<n>` entries.
+    /// @return Matched per-process `ProcPathKind`, or `ProcPathKind::None`.
+    static constexpr ProcPathKind parseProcPidSubpath(victorios::types::StringView sub, int32_t& outFd) noexcept
+    {
         if (viewEquals(sub, "stat"))
             return ProcPathKind::PidStat;
         if (viewEquals(sub, "status"))
@@ -234,7 +211,7 @@ public:
             return ProcPathKind::PidCwd;
         if (viewEquals(sub, "fd"))
             return ProcPathKind::PidFdDir;
-        if (sub.size() > 3U && sub[0] == 'f' && sub[1] == 'd' && sub[2] == '/') {
+        if ((sub.size() > 3U) && viewEquals(victorios::types::StringView(sub.data(), 3U), "fd/")) {
             const victorios::types::StringView fdText(sub.data() + 3U, sub.size() - 3U);
             int32_t fdVal = -1;
             if (!parseBoundedUint(fdText, static_cast<int32_t>(kMaxFds), fdVal))
@@ -243,6 +220,69 @@ public:
             return ProcPathKind::PidFdEntry;
         }
         return ProcPathKind::None;
+    }
+
+    /// @brief Resolve a `/proc/<pid>` or `/proc/self` path segment.
+    /// @param pidSeg First path component under `/proc/`.
+    /// @param callerPid Calling process identifier used for `self`.
+    /// @param outPid Output resolved process identifier.
+    /// @param outIsSelf Output true when `pidSeg` is `self`.
+    /// @return True when `pidSeg` resolves to a positive process identifier.
+    static constexpr bool resolveProcPidSegment(
+        victorios::types::StringView pidSeg, int32_t callerPid, int32_t& outPid, bool& outIsSelf) noexcept
+    {
+        outIsSelf = false;
+        if (viewEquals(pidSeg, "self")) {
+            if (callerPid <= 0)
+                return false;
+            outPid    = callerPid;
+            outIsSelf = true;
+            return true;
+        }
+        int32_t pidVal = 0;
+        if (!parseBoundedUint(pidSeg, 100001, pidVal) || (pidVal <= 0))
+            return false;
+        outPid = pidVal;
+        return true;
+    }
+
+    /// @brief Parse a canonical `/proc` or `/dev/fd` path resolving `self` via `callerPid`.
+    /// @param normPath Canonical absolute path starting with slash `/`.
+    /// @param callerPid Calling process identifier used to resolve `/proc/self` and `/dev/fd`.
+    /// @param outPid Output process identifier for per-process entries, or zero for global nodes.
+    /// @param outFd Output file descriptor index for `PidFdEntry`, or `-1` otherwise.
+    /// @return Classified `ProcPathKind`, or `ProcPathKind::None` when outside `/proc` and `/dev/fd`.
+    static constexpr ProcPathKind parsePathWithCaller(
+        victorios::types::StringView normPath, int32_t callerPid, int32_t& outPid, int32_t& outFd) noexcept
+    {
+        outPid                       = 0;
+        outFd                        = -1;
+        const ProcPathKind devFdKind = parseDevFdPath(normPath, callerPid, outPid, outFd);
+        if (devFdKind != ProcPathKind::None)
+            return devFdKind;
+        if (viewEquals(normPath, "/proc"))
+            return ProcPathKind::RootDir;
+        if ((normPath.size() < 6U) || !viewEquals(victorios::types::StringView(normPath.data(), 6U), "/proc/"))
+            return ProcPathKind::None;
+
+        const victorios::types::StringView rel(normPath.data() + 6U, normPath.size() - 6U);
+        const ProcPathKind globalKind = parseProcGlobalPath(rel);
+        if (globalKind != ProcPathKind::None)
+            return globalKind;
+
+        size_t slash = 0U;
+        while ((slash < rel.size()) && (rel[slash] != '/'))
+            ++slash;
+        if (slash == 0U)
+            return ProcPathKind::None;
+
+        bool isSelf = false;
+        if (!resolveProcPidSegment(victorios::types::StringView(rel.data(), slash), callerPid, outPid, isSelf))
+            return ProcPathKind::None;
+        if (slash == rel.size())
+            return isSelf ? ProcPathKind::SelfLink : ProcPathKind::PidDir;
+        return parseProcPidSubpath(
+            victorios::types::StringView(rel.data() + slash + 1U, rel.size() - slash - 1U), outFd);
     }
 
     /// @brief Parse a normalised canonical path into a `ProcPathKind` and optional process identifier.
@@ -264,8 +304,8 @@ public:
     /// @return Non-negative packed 32-bit backend handle stored on `FdEntry::backendId`.
     static constexpr int32_t packHandle(ProcPathKind kind, int32_t pid) noexcept
     {
-        return static_cast<int32_t>(((static_cast<uint32_t>(kind) & 0x7FU) << 24U)
-            | (static_cast<uint32_t>(pid) & 0xFFFFFFU));
+        return static_cast<int32_t>(
+            ((static_cast<uint32_t>(kind) & 0x7FU) << 24U) | (static_cast<uint32_t>(pid) & 0xFFFFFFU));
     }
 
     /// @brief Unpack a 32-bit `FdEntry::backendId` back into `ProcPathKind` and process identifier.
@@ -275,8 +315,8 @@ public:
     static constexpr void unpackHandle(int32_t handle, ProcPathKind& outKind, int32_t& outPid) noexcept
     {
         const uint32_t raw = static_cast<uint32_t>(handle);
-        outKind = static_cast<ProcPathKind>((raw >> 24U) & 0x7FU);
-        outPid = static_cast<int32_t>(raw & 0xFFFFFFU);
+        outKind            = static_cast<ProcPathKind>((raw >> 24U) & 0x7FU);
+        outPid             = static_cast<int32_t>(raw & 0xFFFFFFU);
     }
 
     /// @brief Format `/proc/stat` CPU counters derived from total ticks and process activity.
@@ -286,13 +326,12 @@ public:
     /// @param out Destination buffer.
     /// @param cap Capacity of `out` in bytes.
     /// @return Formatted byte length excluding null terminator.
-    static size_t renderStat(uint64_t totalTicks, uint64_t totalUserTicks, uint64_t totalSysTicks,
-        char* out, size_t cap) noexcept
+    static size_t renderStat(
+        uint64_t totalTicks, uint64_t totalUserTicks, uint64_t totalSysTicks, char* out, size_t cap) noexcept
     {
         size_t pos = 0U;
-        const uint64_t idleTicks = totalTicks > (totalUserTicks + totalSysTicks)
-            ? (totalTicks - totalUserTicks - totalSysTicks)
-            : 0ULL;
+        const uint64_t idleTicks
+            = totalTicks > (totalUserTicks + totalSysTicks) ? (totalTicks - totalUserTicks - totalSysTicks) : 0ULL;
         const char* prefixes[2] = { "cpu  ", "cpu0 " };
         for (size_t i = 0U; i < 2U; ++i) {
             appendText(out, cap, pos, prefixes[i]);
@@ -314,17 +353,18 @@ public:
     static size_t renderMemInfo(size_t activeProcs, char* out, size_t cap) noexcept
     {
         const uint64_t totalKb = 524288ULL;
-        const uint64_t usedKb = 32768ULL + static_cast<uint64_t>(activeProcs) * 2048ULL;
-        const uint64_t freeKb = totalKb > usedKb ? (totalKb - usedKb) : 4096ULL;
-        size_t pos = 0U;
+        const uint64_t usedKb  = 32768ULL + static_cast<uint64_t>(activeProcs) * 2048ULL;
+        const uint64_t freeKb  = totalKb > usedKb ? (totalKb - usedKb) : 4096ULL;
+        size_t pos             = 0U;
         appendText(out, cap, pos, "MemTotal:       ");
         appendU64(out, cap, pos, totalKb);
         appendText(out, cap, pos, " kB\nMemFree:        ");
         appendU64(out, cap, pos, freeKb);
         appendText(out, cap, pos, " kB\nMemAvailable:   ");
         appendU64(out, cap, pos, freeKb);
-        appendText(out, cap, pos, " kB\nBuffers:             0 kB\nCached:              0 kB\n"
-                                  "SwapTotal:           0 kB\nSwapFree:            0 kB\n");
+        appendText(out, cap, pos,
+            " kB\nBuffers:             0 kB\nCached:              0 kB\n"
+            "SwapTotal:           0 kB\nSwapFree:            0 kB\n");
         return pos;
     }
 
@@ -336,7 +376,7 @@ public:
     /// @return Formatted byte length excluding null terminator.
     static size_t renderLoadAvg(size_t activeProcs, int32_t lastPid, char* out, size_t cap) noexcept
     {
-        size_t pos = 0U;
+        size_t pos     = 0U;
         const size_t n = activeProcs > 0U ? activeProcs : 1U;
         appendText(out, cap, pos, "0.00 0.00 0.00 1/");
         appendU64(out, cap, pos, n);
@@ -354,8 +394,8 @@ public:
     static size_t renderUptime(uint64_t totalTicks, char* out, size_t cap) noexcept
     {
         const uint64_t sec = totalTicks / victorios::abi::kTimerHz;
-        const uint64_t cs = (totalTicks % victorios::abi::kTimerHz) * 100ULL / victorios::abi::kTimerHz;
-        size_t pos = 0U;
+        const uint64_t cs  = (totalTicks % victorios::abi::kTimerHz) * 100ULL / victorios::abi::kTimerHz;
+        size_t pos         = 0U;
         for (size_t i = 0U; i < 2U; ++i) {
             if (i == 1U)
                 appendText(out, cap, pos, " ");
@@ -376,8 +416,8 @@ public:
     /// @param out Destination buffer.
     /// @param cap Capacity of `out` in bytes.
     /// @return Formatted byte length excluding null terminator.
-    static size_t renderPidStat(const ProcessEntry& proc, uint64_t userTicks, uint64_t sysTicks,
-        char* out, size_t cap) noexcept
+    static size_t renderPidStat(
+        const ProcessEntry& proc, uint64_t userTicks, uint64_t sysTicks, char* out, size_t cap) noexcept
     {
         size_t pos = 0U;
         appendI64(out, cap, pos, proc.pid);
@@ -405,8 +445,7 @@ public:
     /// @param cap Capacity of `out` in bytes.
     /// @param sigIgnMask 64-bit bitmask of signals with disposition `SIG_IGN`.
     /// @return Formatted byte length excluding null terminator.
-    static size_t renderPidStatus(
-        const ProcessEntry& proc, char* out, size_t cap, uint64_t sigIgnMask = 0ULL) noexcept
+    static size_t renderPidStatus(const ProcessEntry& proc, char* out, size_t cap, uint64_t sigIgnMask = 0ULL) noexcept
     {
         size_t pos = 0U;
         appendText(out, cap, pos, "Name:\t");
@@ -416,7 +455,8 @@ public:
         appendI64(out, cap, pos, proc.pid);
         appendText(out, cap, pos, "\nPPid:\t");
         appendI64(out, cap, pos, proc.ppid);
-        appendText(out, cap, pos, "\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmSize:\t    4096 kB\nVmRSS:\t    1024 kB\nSigIgn:\t");
+        appendText(out, cap, pos,
+            "\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmSize:\t    4096 kB\nVmRSS:\t    1024 kB\nSigIgn:\t");
         appendHex64Padded16(out, cap, pos, sigIgnMask);
         appendText(out, cap, pos, "\n");
         return pos;
@@ -436,40 +476,48 @@ public:
         return pos;
     }
 
+    /// @brief Output metadata for one `/proc` root directory entry.
+    struct RootEntryOut {
+        /// @brief Destination filename buffer.
+        char* name { nullptr };
+        /// @brief Byte capacity of `name`.
+        size_t cap { 0U };
+        /// @brief True when the entry represents a process directory.
+        bool isDir { false };
+        /// @brief Synthetic inode number for the entry.
+        uint64_t inode { 0ULL };
+    };
+
     /// @brief Return entry `entryIndex` inside `/proc` (`stat`, `meminfo`, `loadavg`, `uptime`, and active PIDs).
     /// @param procs Active POSIX process table.
     /// @param entryIndex Zero-based directory cursor index.
-    /// @param outName Destination filename buffer.
-    /// @param outCap Byte capacity of `outName`.
-    /// @param outIsDir Output true when entry is a process identifier directory.
-    /// @param outInode Output synthetic inode number.
+    /// @param out Output buffer and metadata for the directory entry.
     /// @return Name byte length, zero at end of directory, or negative errno on error.
-    static int64_t listRootEntry(const ProcessTable& procs, size_t entryIndex, char* outName,
-        size_t outCap, bool& outIsDir, uint64_t& outInode) noexcept
+    static int64_t listRootEntry(const ProcessTable& procs, size_t entryIndex, RootEntryOut& out) noexcept
     {
-        if (outName == nullptr || outCap < 16U)
+        if ((out.name == nullptr) || (out.cap < 16U))
             return victorios::abi::kErrInvalidArg;
         static constexpr const char* kFixedNames[4] = { "stat", "meminfo", "loadavg", "uptime" };
         if (entryIndex < 4U) {
             size_t pos = 0U;
-            appendText(outName, outCap, pos, kFixedNames[entryIndex]);
-            outIsDir = false;
-            outInode = 9000ULL + entryIndex;
+            appendText(out.name, out.cap, pos, kFixedNames[entryIndex]);
+            out.isDir = false;
+            out.inode = 9000ULL + entryIndex;
             return static_cast<int64_t>(pos);
         }
 
         size_t pidOrdinal = entryIndex - 4U;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             const ProcessEntry* entry = procs.entryAt(i);
-            if (entry == nullptr
-                || (entry->state != ProcessState::Running && entry->state != ProcessState::Zombie)) {
+            if ((entry == nullptr)
+                || ((entry->state != ProcessState::Running) && (entry->state != ProcessState::Zombie))) {
                 continue;
             }
             if (pidOrdinal == 0U) {
                 size_t pos = 0U;
-                appendI64(outName, outCap, pos, entry->pid);
-                outIsDir = true;
-                outInode = 10000ULL + static_cast<uint64_t>(entry->pid);
+                appendI64(out.name, out.cap, pos, entry->pid);
+                out.isDir = true;
+                out.inode = 10000ULL + static_cast<uint64_t>(entry->pid);
                 return static_cast<int64_t>(pos);
             }
             --pidOrdinal;
@@ -484,10 +532,10 @@ public:
     /// @param outCap Byte capacity of `outName`.
     /// @param outInode Output synthetic inode number.
     /// @return Name byte length, zero at end of directory, or negative errno on error.
-    static int64_t listPidEntry(int32_t pid, size_t entryIndex, char* outName, size_t outCap,
-        uint64_t& outInode) noexcept
+    static int64_t listPidEntry(
+        int32_t pid, size_t entryIndex, char* outName, size_t outCap, uint64_t& outInode) noexcept
     {
-        if (outName == nullptr || outCap < 16U)
+        if ((outName == nullptr) || (outCap < 16U))
             return victorios::abi::kErrInvalidArg;
         static constexpr const char* kPidFiles[5] = { "stat", "status", "cmdline", "cwd", "fd" };
         if (entryIndex >= 5U)
@@ -505,10 +553,10 @@ public:
     /// @param outCap Byte capacity of `outName`.
     /// @param outInode Output synthetic inode number.
     /// @return Name byte length, zero at end of directory, or negative errno on error.
-    static int64_t listPidFdEntry(const FdTable& fds, size_t entryIndex, char* outName,
-        size_t outCap, uint64_t& outInode) noexcept
+    static int64_t listPidFdEntry(
+        const FdTable& fds, size_t entryIndex, char* outName, size_t outCap, uint64_t& outInode) noexcept
     {
-        if (outName == nullptr || outCap < 16U)
+        if ((outName == nullptr) || (outCap < 16U))
             return victorios::abi::kErrInvalidArg;
         size_t seen = 0U;
         for (int32_t fd = 0; fd < static_cast<int32_t>(kMaxFds); ++fd) {

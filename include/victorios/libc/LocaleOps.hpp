@@ -34,70 +34,96 @@ inline const char* parseLocaleName(const char* name, LocaleMode& outMode) noexce
 {
     if (name == nullptr)
         return nullptr;
-    if (strCmp(name, "C") == 0 || strCmp(name, "POSIX") == 0) {
+    if ((strCmp(name, "C") == 0) || (strCmp(name, "POSIX") == 0)) {
         outMode = LocaleMode::PosixC;
         return strCmp(name, "POSIX") == 0 ? "POSIX" : "C";
     }
-    if (strCmp(name, "C.utf8") == 0 || strCmp(name, "C.UTF-8") == 0) {
+    if ((strCmp(name, "C.utf8") == 0) || (strCmp(name, "C.UTF-8") == 0)) {
         outMode = LocaleMode::Utf8;
         return "C.utf8";
     }
-    if (strCmp(name, "en_US.utf8") == 0 || strCmp(name, "en_US.UTF-8") == 0 || strCmp(name, "en_US") == 0) {
+    if ((strCmp(name, "en_US.utf8") == 0) || (strCmp(name, "en_US.UTF-8") == 0) || (strCmp(name, "en_US") == 0)) {
         outMode = LocaleMode::Utf8;
         return "en_US.utf8";
     }
     return nullptr;
 }
 
-/// @brief Decode up to `n` bytes from `s` into one Unicode code point `outCp`.
-/// @param outCp Output wide character code point.
-/// @param s Input byte sequence, or `nullptr` to reset `state`.
-/// @param n Maximum number of input bytes to inspect.
-/// @param state Incremental shift state updated across partial reads.
-/// @param utf8Mode True for `UTF-8` decoding, or false for `PosixC` single-byte mode.
-/// @return `0` for `NUL`, `1..4` bytes consumed, `static_cast<size_t>(-2)` when incomplete, or `static_cast<size_t>(-1)` on error.
-inline size_t utf8DecodeStep(uint32_t& outCp, const char* s, size_t n, Utf8State& state, bool utf8Mode) noexcept
+/// @brief Internal UTF-8 decoding and width helpers for `LocaleOps.hpp`.
+namespace detail {
+
+/// @brief Inclusive Unicode scalar range for width lookup tables.
+struct CodepointRange {
+    /// @brief Lower bound of the range.
+    uint32_t lo { 0U };
+    /// @brief Upper bound of the range.
+    uint32_t hi { 0U };
+};
+
+/// @brief Initialise multi-byte UTF-8 shift state from a lead byte.
+/// @param lead First byte of a multi-byte sequence.
+/// @param state Shift state to populate.
+/// @return True when `lead` is a valid multi-byte lead byte.
+inline bool utf8StartLead(uint8_t lead, Utf8State& state) noexcept
 {
-    if (s == nullptr) {
-        state = Utf8State { };
-        return 0U;
+    if ((lead >= 0xC2U) && (lead <= 0xDFU)) {
+        state.codepoint = static_cast<uint32_t>(lead & 0x1FU);
+        state.remaining = 1U;
+        state.expected  = 2U;
+        return true;
     }
-    if (n == 0U)
-        return static_cast<size_t>(-2);
-
-    if (!utf8Mode) {
-        state = Utf8State { };
-        const uint8_t b = static_cast<uint8_t>(s[0]);
-        outCp = static_cast<uint32_t>(b);
-        return b == 0U ? 0U : 1U;
+    if ((lead >= 0xE0U) && (lead <= 0xEFU)) {
+        state.codepoint = static_cast<uint32_t>(lead & 0x0FU);
+        state.remaining = 2U;
+        state.expected  = 3U;
+        return true;
     }
-
-    size_t consumed = 0U;
-    if (state.remaining == 0U) {
-        const uint8_t lead = static_cast<uint8_t>(s[0]);
-        if (lead < 0x80U) {
-            outCp = static_cast<uint32_t>(lead);
-            return lead == 0U ? 0U : 1U;
-        }
-        if (lead >= 0xC2U && lead <= 0xDFU) {
-            state.codepoint = static_cast<uint32_t>(lead & 0x1FU);
-            state.remaining = 1U;
-            state.expected = 2U;
-        } else if (lead >= 0xE0U && lead <= 0xEFU) {
-            state.codepoint = static_cast<uint32_t>(lead & 0x0FU);
-            state.remaining = 2U;
-            state.expected = 3U;
-        } else if (lead >= 0xF0U && lead <= 0xF4U) {
-            state.codepoint = static_cast<uint32_t>(lead & 0x07U);
-            state.remaining = 3U;
-            state.expected = 4U;
-        } else {
-            state = Utf8State { };
-            return static_cast<size_t>(-1);
-        }
-        consumed = 1U;
+    if ((lead >= 0xF0U) && (lead <= 0xF4U)) {
+        state.codepoint = static_cast<uint32_t>(lead & 0x07U);
+        state.remaining = 3U;
+        state.expected  = 4U;
+        return true;
     }
+    return false;
+}
 
+/// @brief Validate that a decoded code point is canonical and non-surrogate.
+/// @param cp Decoded Unicode code point.
+/// @param exp Expected UTF-8 byte length (`2..4`).
+/// @return True when the decoded scalar is valid.
+constexpr bool utf8IsValidScalar(uint32_t cp, uint8_t exp) noexcept
+{
+    if (exp == 2U)
+        return cp >= 0x80U;
+    if (exp == 3U)
+        return (cp >= 0x800U) && ((cp < 0xD800U) || (cp > 0xDFFFU));
+    if (exp == 4U)
+        return (cp >= 0x10000U) && (cp <= 0x10FFFFU);
+    return true;
+}
+
+/// @brief Test whether `cp` lies inside any range in `ranges`.
+/// @param cp Unicode code point.
+/// @param ranges Sorted range table.
+/// @param count Number of entries in `ranges`.
+/// @return True when `cp` falls within any range.
+constexpr bool inCodepointRanges(uint32_t cp, const CodepointRange* ranges, size_t count) noexcept
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if ((cp >= ranges[i].lo) && (cp <= ranges[i].hi))
+            return true;
+    }
+    return false;
+}
+
+/// @brief Consume continuation bytes for an active UTF-8 sequence.
+/// @param s Input byte sequence.
+/// @param n Maximum input byte count.
+/// @param consumed Current input offset; advanced as bytes are consumed.
+/// @param state Active shift state.
+/// @return `0` when complete, `static_cast<size_t>(-2)` when incomplete, or `static_cast<size_t>(-1)` on error.
+inline size_t utf8ConsumeContinuations(const char* s, size_t n, size_t& consumed, Utf8State& state) noexcept
+{
     while (state.remaining > 0U) {
         if (consumed >= n)
             return static_cast<size_t>(-2);
@@ -110,16 +136,57 @@ inline size_t utf8DecodeStep(uint32_t& outCp, const char* s, size_t n, Utf8State
         --state.remaining;
         ++consumed;
     }
+    return 0U;
+}
+
+} // namespace detail
+
+/// @brief Decode up to `n` bytes from `s` into one Unicode code point `outCp`.
+/// @param outCp Output wide character code point.
+/// @param s Input byte sequence, or `nullptr` to reset `state`.
+/// @param n Maximum number of input bytes to inspect.
+/// @param state Incremental shift state updated across partial reads.
+/// @param utf8Mode True for `UTF-8` decoding, or false for `PosixC` single-byte mode.
+/// @return `0` for `NUL`, `1..4` bytes consumed, `static_cast<size_t>(-2)` when incomplete, or
+/// `static_cast<size_t>(-1)` on error.
+inline size_t utf8DecodeStep(uint32_t& outCp, const char* s, size_t n, Utf8State& state, bool utf8Mode) noexcept
+{
+    if (s == nullptr) {
+        state = Utf8State { };
+        return 0U;
+    }
+    if (n == 0U)
+        return static_cast<size_t>(-2);
+    if (!utf8Mode) {
+        state           = Utf8State { };
+        const uint8_t b = static_cast<uint8_t>(s[0]);
+        outCp           = static_cast<uint32_t>(b);
+        return b == 0U ? 0U : 1U;
+    }
+
+    size_t consumed = 0U;
+    if (state.remaining == 0U) {
+        const uint8_t lead = static_cast<uint8_t>(s[0]);
+        if (lead < 0x80U) {
+            outCp = static_cast<uint32_t>(lead);
+            return lead == 0U ? 0U : 1U;
+        }
+        if (!detail::utf8StartLead(lead, state)) {
+            state = Utf8State { };
+            return static_cast<size_t>(-1);
+        }
+        consumed = 1U;
+    }
+
+    const size_t contRc = detail::utf8ConsumeContinuations(s, n, consumed, state);
+    if (contRc != 0U)
+        return contRc;
 
     const uint32_t cp = state.codepoint;
     const uint8_t exp = state.expected;
-    state = Utf8State { };
-
-    if ((exp == 2U && cp < 0x80U)
-        || (exp == 3U && (cp < 0x800U || (cp >= 0xD800U && cp <= 0xDFFFU)))
-        || (exp == 4U && (cp < 0x10000U || cp > 0x10FFFFU)))
+    state             = Utf8State { };
+    if (!detail::utf8IsValidScalar(cp, exp))
         return static_cast<size_t>(-1);
-
     outCp = cp;
     return cp == 0U ? 0U : consumed;
 }
@@ -148,7 +215,7 @@ inline size_t utf8Encode(char* out, uint32_t cp, bool utf8Mode) noexcept
         out[1] = static_cast<char>(static_cast<uint8_t>(0x80U | (cp & 0x3FU)));
         return 2U;
     }
-    if ((cp >= 0xD800U && cp <= 0xDFFFU) || cp > 0x10FFFFU)
+    if (((cp >= 0xD800U) && (cp <= 0xDFFFU)) || (cp > 0x10FFFFU))
         return static_cast<size_t>(-1);
     if (cp <= 0xFFFFU) {
         out[0] = static_cast<char>(static_cast<uint8_t>(0xE0U | (cp >> 12U)));
@@ -168,7 +235,7 @@ inline size_t utf8Encode(char* out, uint32_t cp, bool utf8Mode) noexcept
 /// @return True only for `'A'..'Z'`; Latin-1 letters are not alphabetic in the `C` locale.
 inline bool isWUpper(uint32_t cp) noexcept
 {
-    return cp >= U'A' && cp <= U'Z';
+    return (cp >= U'A') && (cp <= U'Z');
 }
 
 /// @brief Test whether wide code point `cp` is a lowercase letter in the `C` locale.
@@ -176,7 +243,7 @@ inline bool isWUpper(uint32_t cp) noexcept
 /// @return True only for `'a'..'z'`; Latin-1 letters are not alphabetic in the `C` locale.
 inline bool isWLower(uint32_t cp) noexcept
 {
-    return cp >= U'a' && cp <= U'z';
+    return (cp >= U'a') && (cp <= U'z');
 }
 
 /// @brief Test whether wide code point `cp` is alphabetic in the `C` locale.
@@ -192,7 +259,7 @@ inline bool isWAlpha(uint32_t cp) noexcept
 /// @return True for `'0'..'9'`.
 inline bool isWDigit(uint32_t cp) noexcept
 {
-    return cp >= U'0' && cp <= U'9';
+    return (cp >= U'0') && (cp <= U'9');
 }
 
 /// @brief Test whether wide code point `cp` is a hexadecimal digit.
@@ -200,7 +267,7 @@ inline bool isWDigit(uint32_t cp) noexcept
 /// @return True for `'0'..'9'`, `'a'..'f'`, or `'A'..'F'`.
 inline bool isWXDigit(uint32_t cp) noexcept
 {
-    return isWDigit(cp) || (cp >= U'a' && cp <= U'f') || (cp >= U'A' && cp <= U'F');
+    return isWDigit(cp) || ((cp >= U'a') && (cp <= U'f')) || ((cp >= U'A') && (cp <= U'F'));
 }
 
 /// @brief Test whether wide code point `cp` is alphanumeric.
@@ -216,7 +283,7 @@ inline bool isWAlnum(uint32_t cp) noexcept
 /// @return True only for space (`0x20`) and tab (`0x09`); `0xA0` is not blank in the `C` locale.
 inline bool isWBlank(uint32_t cp) noexcept
 {
-    return cp == U' ' || cp == U'\t';
+    return (cp == U' ') || (cp == U'\t');
 }
 
 /// @brief Test whether wide code point `cp` is whitespace in the `C` locale.
@@ -224,7 +291,7 @@ inline bool isWBlank(uint32_t cp) noexcept
 /// @return True only for `0x09..0x0D` and `0x20`; `0xA0` is not whitespace in the `C` locale.
 inline bool isWSpace(uint32_t cp) noexcept
 {
-    return cp == U' ' || (cp >= U'\t' && cp <= U'\r');
+    return (cp == U' ') || ((cp >= U'\t') && (cp <= U'\r'));
 }
 
 /// @brief Test whether wide code point `cp` is a control character.
@@ -232,7 +299,7 @@ inline bool isWSpace(uint32_t cp) noexcept
 /// @return True for `C0` (`0x00..0x1F`) and `0x7F` controls in the `C` locale.
 inline bool isWCntrl(uint32_t cp) noexcept
 {
-    return cp <= 0x1FU || cp == 0x7FU;
+    return (cp <= 0x1FU) || (cp == 0x7FU);
 }
 
 /// @brief Test whether wide code point `cp` is printable.
@@ -241,7 +308,7 @@ inline bool isWCntrl(uint32_t cp) noexcept
 inline bool isWPrint(uint32_t cp) noexcept
 {
     // C locale printable range: 0x20..0x7E.
-    return cp >= 0x20U && cp <= 0x7EU;
+    return (cp >= 0x20U) && (cp <= 0x7EU);
 }
 
 /// @brief Test whether wide code point `cp` has a visible glyph.
@@ -265,9 +332,9 @@ inline bool isWPunct(uint32_t cp) noexcept
 /// @return Lowercase code point, or `cp` unchanged.
 inline uint32_t toWLower(uint32_t cp) noexcept
 {
-    if (cp >= U'A' && cp <= U'Z')
+    if ((cp >= U'A') && (cp <= U'Z'))
         return cp + 32U;
-    if ((cp >= 0xC0U && cp <= 0xD6U) || (cp >= 0xD8U && cp <= 0xDEU))
+    if (((cp >= 0xC0U) && (cp <= 0xD6U)) || ((cp >= 0xD8U) && (cp <= 0xDEU)))
         return cp + 32U;
     return cp;
 }
@@ -277,9 +344,9 @@ inline uint32_t toWLower(uint32_t cp) noexcept
 /// @return Uppercase code point, or `cp` unchanged.
 inline uint32_t toWUpper(uint32_t cp) noexcept
 {
-    if (cp >= U'a' && cp <= U'z')
+    if ((cp >= U'a') && (cp <= U'z'))
         return cp - 32U;
-    if ((cp >= 0xE0U && cp <= 0xF6U) || (cp >= 0xF8U && cp <= 0xFEU))
+    if (((cp >= 0xE0U) && (cp <= 0xF6U)) || ((cp >= 0xF8U) && (cp <= 0xFEU)))
         return cp - 32U;
     return cp;
 }
@@ -293,16 +360,28 @@ inline int wcWidth(uint32_t cp) noexcept
         return 0;
     if (isWCntrl(cp))
         return -1;
-    if ((cp >= 0x0300U && cp <= 0x036FU) || (cp >= 0x200BU && cp <= 0x200DU) || (cp >= 0xFE00U && cp <= 0xFE0FU))
+    static constexpr detail::CodepointRange kZeroRanges[] = {
+        { 0x0300U, 0x036FU },
+        { 0x200BU, 0x200DU },
+        { 0xFE00U, 0xFE0FU },
+    };
+    if (detail::inCodepointRanges(cp, kZeroRanges, 3U))
         return 0;
-    if ((cp >= 0x1100U && cp <= 0x115FU) || cp == 0x2329U || cp == 0x232AU
-        || (cp >= 0x2E80U && cp <= 0xA4CFU && cp != 0x303FU)
-        || (cp >= 0xAC00U && cp <= 0xD7A3U) || (cp >= 0xF900U && cp <= 0xFAFFU)
-        || (cp >= 0xFE10U && cp <= 0xFE19U) || (cp >= 0xFE30U && cp <= 0xFE6FU)
-        || (cp >= 0xFF00U && cp <= 0xFF60U) || (cp >= 0xFFE0U && cp <= 0xFFE6U)
-        || (cp >= 0x1F300U && cp <= 0x1FAFFU) || (cp >= 0x20000U && cp <= 0x3FFFDU))
-        return 2;
-    return 1;
+    static constexpr detail::CodepointRange kWideRanges[] = {
+        { 0x1100U, 0x115FU },
+        { 0x2329U, 0x232AU },
+        { 0x2E80U, 0x303EU },
+        { 0x3040U, 0xA4CFU },
+        { 0xAC00U, 0xD7A3U },
+        { 0xF900U, 0xFAFFU },
+        { 0xFE10U, 0xFE19U },
+        { 0xFE30U, 0xFE6FU },
+        { 0xFF00U, 0xFF60U },
+        { 0xFFE0U, 0xFFE6U },
+        { 0x1F300U, 0x1FAFFU },
+        { 0x20000U, 0x3FFFDU },
+    };
+    return detail::inCodepointRanges(cp, kWideRanges, 12U) ? 2 : 1;
 }
 
 /// @brief Return element count of null-terminated wide string `s`.
@@ -311,7 +390,7 @@ inline int wcWidth(uint32_t cp) noexcept
 inline size_t wcsLen(const wchar_t* s) noexcept
 {
     size_t len = 0U;
-    while (s != nullptr && s[len] != L'\0')
+    while ((s != nullptr) && (s[len] != L'\0'))
         ++len;
     return len;
 }
@@ -323,7 +402,7 @@ inline size_t wcsLen(const wchar_t* s) noexcept
 inline size_t wcsNLen(const wchar_t* s, size_t maxlen) noexcept
 {
     size_t len = 0U;
-    while (s != nullptr && len < maxlen && s[len] != L'\0')
+    while ((s != nullptr) && (len < maxlen) && (s[len] != L'\0'))
         ++len;
     return len;
 }
@@ -335,7 +414,7 @@ inline size_t wcsNLen(const wchar_t* s, size_t maxlen) noexcept
 inline int wcsCmp(const wchar_t* lhs, const wchar_t* rhs) noexcept
 {
     size_t i = 0U;
-    while (lhs[i] != L'\0' && lhs[i] == rhs[i])
+    while ((lhs[i] != L'\0') && (lhs[i] == rhs[i]))
         ++i;
     return lhs[i] < rhs[i] ? -1 : (lhs[i] > rhs[i] ? 1 : 0);
 }
@@ -348,7 +427,7 @@ inline int wcsCmp(const wchar_t* lhs, const wchar_t* rhs) noexcept
 inline int wcsNCmp(const wchar_t* lhs, const wchar_t* rhs, size_t n) noexcept
 {
     for (size_t i = 0U; i < n; ++i) {
-        if (lhs[i] != rhs[i] || lhs[i] == L'\0')
+        if ((lhs[i] != rhs[i]) || (lhs[i] == L'\0'))
             return lhs[i] < rhs[i] ? -1 : (lhs[i] > rhs[i] ? 1 : 0);
     }
     return 0;
@@ -377,7 +456,7 @@ inline wchar_t* wcsCpy(wchar_t* dst, const wchar_t* src) noexcept
 inline wchar_t* wcsNCpy(wchar_t* dst, const wchar_t* src, size_t n) noexcept
 {
     size_t i = 0U;
-    for (; i < n && src[i] != L'\0'; ++i)
+    for (; (i < n) && (src[i] != L'\0'); ++i)
         dst[i] = src[i];
     for (; i < n; ++i)
         dst[i] = L'\0';
@@ -457,6 +536,7 @@ inline wchar_t* wMemMove(wchar_t* dst, const wchar_t* src, size_t n) noexcept
         for (size_t i = n; i > 0U; --i)
             dst[i - 1U] = src[i - 1U];
     }
+    // else: intentionally unhandled
     return dst;
 }
 
@@ -491,8 +571,7 @@ inline const wchar_t* wMemChr(const wchar_t* s, wchar_t wc, size_t n) noexcept
 /// @param plural Plural form string.
 /// @param n Item count.
 /// @return `singular` when `n == 1`, otherwise `plural`.
-inline constexpr const char* selectPluralMessage(
-    const char* singular, const char* plural, unsigned long n) noexcept
+inline constexpr const char* selectPluralMessage(const char* singular, const char* plural, unsigned long n) noexcept
 {
     return n == 1UL ? singular : plural;
 }

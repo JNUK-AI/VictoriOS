@@ -295,13 +295,15 @@ enum class SyscallNumber : uint64_t {
     VmProtect = 41ULL,
     /// @brief Map capability-backed frames as shared Ring-3 pages (`VmMapShared`).
     VmMapShared = 42ULL,
-    /// @brief Register a file-backed Virtual Memory Area with its file byte size for bus error past end of file (`VmSetFileVma`).
+    /// @brief Register a file-backed Virtual Memory Area with its file byte size for bus error past end of file
+    /// (`VmSetFileVma`).
     VmSetFileVma = 50ULL,
     /// @brief Report total and free physical memory bytes into a caller `uint64_t[2]` buffer (`MemInfo`).
     MemInfo = 51ULL,
     /// @brief Set the calling process `RLIMIT_AS` enforced by `VmMap`/`VmMapShared` (`SetRlimitAs`).
     SetRlimitAs = 52ULL,
-    /// @brief Set the calling process `RLIMIT_MEMLOCK` enforced by `VmMap`/`VmMapShared` when `MCL_FUTURE` is active (`SetRlimitMemlock`).
+    /// @brief Set the calling process `RLIMIT_MEMLOCK` enforced by `VmMap`/`VmMapShared` when `MCL_FUTURE` is active
+    /// (`SetRlimitMemlock`).
     SetRlimitMemlock = 53ULL,
     /// @brief Set or clear the calling process `MCL_FUTURE` lock-all-future-mappings flag (`SetMlockFuture`).
     SetMlockFuture = 54ULL,
@@ -383,8 +385,7 @@ static_assert(sizeof(SyscallFrame) == 128U, "SyscallFrame must be 128 bytes");
 /// @return Encoded 64-bit IA32_STAR MSR value.
 constexpr uint64_t encodeStarMsr(uint16_t kernelCs, uint16_t sysretBase) noexcept
 {
-    return (static_cast<uint64_t>(sysretBase) << 48U)
-        | (static_cast<uint64_t>(kernelCs) << 32U);
+    return (static_cast<uint64_t>(sysretBase) << 48U) | (static_cast<uint64_t>(kernelCs) << 32U);
 }
 
 /// @brief Check whether addr lies strictly inside lower-half canonical user space.
@@ -392,7 +393,7 @@ constexpr uint64_t encodeStarMsr(uint16_t kernelCs, uint16_t sysretBase) noexcep
 /// @return True when addr is non-zero and below kUserCanonicalLimit.
 constexpr bool isCanonicalUserAddress(uint64_t addr) noexcept
 {
-    return addr != 0ULL && addr < victorios::mm::kUserCanonicalLimit;
+    return (addr != 0ULL) && (addr < victorios::mm::kUserCanonicalLimit);
 }
 
 /// @brief Validate that a Ring-3 memory buffer lies inside canonical user space within maxBytes.
@@ -402,7 +403,7 @@ constexpr bool isCanonicalUserAddress(uint64_t addr) noexcept
 /// @return True when non-null, positive, within maxBytes, and free of overflow into kernel space.
 constexpr bool isValidUserRange(uint64_t base, uint64_t length, uint64_t maxBytes) noexcept
 {
-    if (base == 0ULL || length == 0ULL || length > maxBytes)
+    if ((base == 0ULL) || (length == 0ULL) || (length > maxBytes))
         return false;
     if (base >= victorios::mm::kUserCanonicalLimit)
         return false;

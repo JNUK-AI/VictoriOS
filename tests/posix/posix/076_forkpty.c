@@ -4,7 +4,7 @@
 #include <unistd.h>
 int main(void)
 {
-    int m = -1;
+    int m     = -1;
     pid_t pid = forkpty(&m, NULL, NULL, NULL);
     CHECK(pid >= 0);
     if (pid == 0) {
@@ -12,7 +12,7 @@ int main(void)
         _exit(0);
     }
     char b[16] = { 0 };
-    ssize_t n = -1;
+    ssize_t n  = -1;
     do {
         n = read(m, b, 4U);
     } while (n < 0 && errno == EINTR);

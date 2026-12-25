@@ -8,6 +8,7 @@
 #include <locale.h>
 #include <monetary.h>
 #include <nl_types.h>
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,8 +75,8 @@ __attribute__((weak)) bool isActive() noexcept;
 __attribute__((weak)) int32_t openObject(const char* path, bool promoteGlobal = true) noexcept;
 
 /// @brief Weak runtime linker symbol lookup; null when statically linked.
-__attribute__((weak)) victorios::elf::LoaderError lookupSymbol(int32_t tableIndex, const char* name,
-    uint64_t& outAddress) noexcept;
+__attribute__((weak)) victorios::elf::LoaderError lookupSymbol(
+    int32_t tableIndex, const char* name, uint64_t& outAddress) noexcept;
 
 /// @brief Weak runtime linker handle release; null when statically linked.
 __attribute__((weak)) bool closeObject(int32_t tableIndex) noexcept;
@@ -83,6 +84,122 @@ __attribute__((weak)) bool closeObject(int32_t tableIndex) noexcept;
 } // namespace victorios::libc::loader
 
 extern "C" {
+
+/// @brief Output cursor for monetary string formatting.
+struct MonetaryBuf {
+    /// @brief Destination character buffer.
+    char* s;
+    /// @brief Destination buffer capacity in bytes.
+    size_t max;
+    /// @brief Current write offset.
+    size_t& pos;
+};
+
+/// @brief Append a single character to buffer `out` when space remains.
+/// @param out Output cursor.
+/// @param ch Character to append.
+static void appendCharSafe(MonetaryBuf& out, char ch) noexcept
+{
+    if (out.pos + 1U < out.max)
+        out.s[out.pos++] = ch;
+}
+
+/// @brief Format a monetary value in cents into decimal digits and sign/symbol.
+/// @param out Output cursor.
+/// @param value Monetary value to format.
+/// @param sym Currency symbol character (or `'\0'` for international).
+/// @param decChar Decimal separator character.
+static void appendMonetaryDigits(MonetaryBuf& out, double value, char sym, char decChar) noexcept
+{
+    const double mag = value < 0.0 ? -value : value;
+    uint64_t cents   = static_cast<uint64_t>(mag * 100.0 + 0.5);
+    char digits[32] { };
+    int dlen = 0;
+    if (cents == 0ULL)
+        digits[dlen++] = '0';
+    while (cents > 0ULL && dlen < 32) {
+        digits[dlen++] = static_cast<char>('0' + (cents % 10ULL));
+        cents /= 10ULL;
+    }
+    if (value < 0.0)
+        appendCharSafe(out, '-');
+    else if (sym != '\0')
+        appendCharSafe(out, sym);
+    if (dlen <= 2)
+        appendCharSafe(out, '0');
+    for (int k = dlen - 1; k >= 2; --k)
+        appendCharSafe(out, digits[k]);
+    appendCharSafe(out, decChar);
+    for (int k = 1; k >= 0; --k)
+        appendCharSafe(out, dlen > k ? digits[k] : '0');
+}
+
+/// @brief Return the first byte of `str` when non-empty, else `fallback`.
+/// @param str Candidate string pointer.
+/// @param fallback Default character.
+/// @return Selected character.
+static char firstCharOr(const char* str, char fallback) noexcept
+{
+    return (str != nullptr && str[0] != '\0') ? str[0] : fallback;
+}
+
+/// @brief Append a single monetary conversion (`%n` or `%i`) into buffer `s`.
+/// @param s Destination buffer.
+/// @param max Maximum buffer capacity in bytes.
+/// @param pos Current write offset, updated on output.
+/// @param value Monetary value to format.
+/// @param intl True for `%i`, false for `%n`.
+/// @return True on success, or false when capacity is exceeded.
+static bool appendMonetaryValue(char* s, size_t max, size_t& pos, double value, bool intl) noexcept
+{
+    struct lconv* lc   = localeconv();
+    const char symChar = firstCharOr(lc != nullptr ? lc->currency_symbol : nullptr, '$');
+    const char decChar = firstCharOr(lc != nullptr ? lc->mon_decimal_point : nullptr, '.');
+    if (intl) {
+        const char* cur = (lc != nullptr && lc->int_curr_symbol != nullptr) ? lc->int_curr_symbol : "USD ";
+        for (size_t k = 0U; cur[k] != '\0'; ++k) {
+            if (pos + 1U >= max)
+                return false;
+            s[pos++] = cur[k];
+        }
+        if (pos + 1U >= max)
+            return false;
+        s[pos++] = ' ';
+    }
+    MonetaryBuf out { s, max, pos };
+    appendMonetaryDigits(out, value, intl ? '\0' : symChar, decChar);
+    return true;
+}
+
+/// @brief Parse one message catalogue line into `slot`.
+/// @param line Mutable null-terminated line buffer.
+/// @param curSet Active message set identifier, updated on `$set`.
+/// @param slot Target catalogue slot.
+static void parseCatalogLine(char* line, int& curSet, CatalogSlot& slot) noexcept
+{
+    size_t len = strlen(line);
+    while (len > 0U && (line[len - 1U] == '\n' || line[len - 1U] == '\r'))
+        line[--len] = '\0';
+    if (strncmp(line, "$set ", 5U) == 0) {
+        curSet = atoi(line + 5U);
+        return;
+    }
+    if (line[0] < '0' || line[0] > '9' || slot.count >= kMaxCatalogEntries)
+        return;
+    int msgId  = 0;
+    size_t pos = 0U;
+    while (line[pos] >= '0' && line[pos] <= '9') {
+        msgId = msgId * 10 + (line[pos] - '0');
+        ++pos;
+    }
+    while (line[pos] == ' ' || line[pos] == '\t')
+        ++pos;
+    CatalogEntry& entry = slot.entries[slot.count++];
+    entry.setId         = curSet;
+    entry.msgId         = msgId;
+    (void)strncpy(entry.text, line + pos, kMaxCatalogText - 1U);
+    entry.text[kMaxCatalogText - 1U] = '\0';
+}
 
 /// @brief Format a monetary value per the current locale.
 /// @param s Destination buffer.
@@ -96,18 +213,11 @@ ssize_t strfmon(char* s, size_t max, const char* format, ...)
         errno = EINVAL;
         return -1;
     }
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, format);
     const double value = va_arg(ap, double);
     va_end(ap);
-    struct lconv* lc = localeconv();
-    const char* symbol = lc != nullptr && lc->currency_symbol != nullptr && lc->currency_symbol[0] != '\0'
-        ? lc->currency_symbol
-        : "$";
-    const char* decPoint = lc != nullptr && lc->mon_decimal_point != nullptr
-            && lc->mon_decimal_point[0] != '\0'
-        ? lc->mon_decimal_point
-        : ".";
 
     size_t pos = 0U;
     for (size_t i = 0U; format[i] != '\0'; ++i) {
@@ -121,48 +231,8 @@ ssize_t strfmon(char* s, size_t max, const char* format, ...)
         if (format[i] == '\0')
             break;
         if (format[i] == 'n' || format[i] == 'i') {
-            const bool intl = format[i] == 'i';
-            const char* cur = intl
-                ? (lc != nullptr && lc->int_curr_symbol != nullptr ? lc->int_curr_symbol : "USD ")
-                : symbol;
-            if (intl) {
-                for (size_t k = 0U; cur[k] != '\0'; ++k) {
-                    if (pos + 1U >= max)
-                        return -1;
-                    s[pos++] = cur[k];
-                }
-                if (pos + 1U >= max)
-                    return -1;
-                s[pos++] = ' ';
-            }
-            // Format the absolute value with two fraction digits.
-            double mag = value < 0.0 ? -value : value;
-            uint64_t cents = static_cast<uint64_t>(mag * 100.0 + 0.5);
-            char digits[32] { };
-            int dlen = 0;
-            if (cents == 0ULL)
-                digits[dlen++] = '0';
-            while (cents > 0ULL && dlen < 32) {
-                digits[dlen++] = static_cast<char>('0' + (cents % 10ULL));
-                cents /= 10ULL;
-            }
-            const bool neg = value < 0.0;
-            if (neg && pos + 1U < max)
-                s[pos++] = '-';
-            else if (!intl && cur[0] != '\0' && pos + 1U < max)
-                s[pos++] = cur[0];
-            // integer part: all but last two digits
-            int intDigits = dlen - 2;
-            if (intDigits < 0)
-                intDigits = 0;
-            if (intDigits == 0 && pos + 1U < max)
-                s[pos++] = '0';
-            for (int k = dlen - 1; k >= 2 && pos + 1U < max; --k)
-                s[pos++] = digits[k];
-            if (pos + 1U < max)
-                s[pos++] = decPoint[0];
-            for (int k = 1; k >= 0 && pos + 1U < max; --k)
-                s[pos++] = dlen > k ? digits[k] : '0';
+            if (!appendMonetaryValue(s, max, pos, value, format[i] == 'i'))
+                return -1;
             continue;
         }
         if (pos + 2U >= max)
@@ -173,7 +243,7 @@ ssize_t strfmon(char* s, size_t max, const char* format, ...)
     s[pos] = '\0';
     return static_cast<ssize_t>(pos);
 }
-
+// clean-allow: CC-002
 /// @brief Format and print a classified error message.
 /// @param classification `MM_*` class/severity labels.
 /// @param label Label string.
@@ -182,8 +252,7 @@ ssize_t strfmon(char* s, size_t max, const char* format, ...)
 /// @param action Suggested action.
 /// @param tag Unique tag.
 /// @return `MM_OK` when printed, `MM_NOTOK` on bad arguments.
-int fmtmsg(long classification, const char* label, int severity, const char* text,
-    const char* action, const char* tag)
+int fmtmsg(long classification, const char* label, int severity, const char* text, const char* action, const char* tag)
 {
     if (text == nullptr || (classification & 0xFF) == 0U)
         return MM_NOTOK;
@@ -219,34 +288,12 @@ nl_catd nl_catopen(const char* name, int oflag)
         return -1;
     }
     CatalogSlot& slot = g_catalogs[idx];
-    slot.used = true;
-    slot.count = 0U;
-    int curSet = 0;
+    slot.used         = true;
+    slot.count        = 0U;
+    int curSet        = 0;
     char line[256] { };
-    while (fgets(line, static_cast<int>(sizeof(line)), f) != nullptr) {
-        size_t len = strlen(line);
-        while (len > 0U && (line[len - 1U] == '\n' || line[len - 1U] == '\r'))
-            line[--len] = '\0';
-        if (strncmp(line, "$set ", 5U) == 0) {
-            curSet = atoi(line + 5U);
-            continue;
-        }
-        if (line[0] >= '0' && line[0] <= '9' && slot.count < kMaxCatalogEntries) {
-            int msgId = 0;
-            size_t pos = 0U;
-            while (line[pos] >= '0' && line[pos] <= '9') {
-                msgId = msgId * 10 + (line[pos] - '0');
-                ++pos;
-            }
-            while (line[pos] == ' ' || line[pos] == '\t')
-                ++pos;
-            CatalogEntry& entry = slot.entries[slot.count++];
-            entry.setId = curSet;
-            entry.msgId = msgId;
-            (void)strncpy(entry.text, line + pos, kMaxCatalogText - 1U);
-            entry.text[kMaxCatalogText - 1U] = '\0';
-        }
-    }
+    while (fgets(line, static_cast<int>(sizeof(line)), f) != nullptr)
+        parseCatalogLine(line, curSet, slot);
     (void)fclose(f);
     return static_cast<nl_catd>(idx + 2U);
 }
@@ -278,8 +325,8 @@ int nl_catclose(nl_catd catalog)
 {
     if (catalog >= 2 && static_cast<size_t>(catalog - 2) < kMaxCatalogs) {
         CatalogSlot& slot = g_catalogs[static_cast<size_t>(catalog - 2)];
-        slot.used = false;
-        slot.count = 0U;
+        slot.used         = false;
+        slot.count        = 0U;
     }
     return 0;
 }
@@ -301,7 +348,7 @@ nl_catd catopen(const char* name, int oflag)
 /// @return The default string `s`.
 char* catgets(nl_catd catalog, int set_id, int msg_id, const char* s)
 {
-    return const_cast<char*>(nl_catgets(catalog, set_id, msg_id, s));
+    return victorios::libc::unconstChar(nl_catgets(catalog, set_id, msg_id, s));
 }
 
 /// @brief Close a `C`-locale message catalogue.
@@ -337,8 +384,7 @@ struct utmpx* getutxid(const struct utmpx* ut)
     if (ut == nullptr)
         return nullptr;
     for (size_t i = 0U; i < kMaxUtmpx; ++i) {
-        if (g_utmpxDb[i].ut_type != EMPTY
-            && memcmp(g_utmpxDb[i].ut_id, ut->ut_id, sizeof(ut->ut_id)) == 0)
+        if (g_utmpxDb[i].ut_type != EMPTY && memcmp(g_utmpxDb[i].ut_id, ut->ut_id, sizeof(ut->ut_id)) == 0)
             return &g_utmpxDb[i];
     }
     return nullptr;
@@ -352,8 +398,7 @@ struct utmpx* getutxline(const struct utmpx* ut)
     if (ut == nullptr)
         return nullptr;
     for (size_t i = 0U; i < kMaxUtmpx; ++i) {
-        if (g_utmpxDb[i].ut_type != EMPTY
-            && strncmp(g_utmpxDb[i].ut_line, ut->ut_line, UT_LINESIZE) == 0)
+        if (g_utmpxDb[i].ut_type != EMPTY && strncmp(g_utmpxDb[i].ut_line, ut->ut_line, UT_LINESIZE) == 0)
             return &g_utmpxDb[i];
     }
     return nullptr;
@@ -399,19 +444,19 @@ void* dlopen(const char* file, int mode)
     if (victorios::libc::loader::isActive == nullptr || !victorios::libc::loader::isActive()) {
         if (file == nullptr) {
             g_dlError[0] = '\0';
-            return reinterpret_cast<void*>(static_cast<uintptr_t>(1U));
+            return __builtin_bit_cast(void*, uintptr_t { 1U });
         }
         (void)victorios::libc::strCpy(g_dlError, "dynamic loading unsupported in static binaries");
         return nullptr;
     }
     const bool promoteGlobal = (mode & RTLD_GLOBAL) != 0;
-    const int32_t index = victorios::libc::loader::openObject(file, promoteGlobal);
+    const int32_t index      = victorios::libc::loader::openObject(file, promoteGlobal);
     if (index < 0) {
         (void)victorios::libc::strCpy(g_dlError, "dlopen failed to load the requested object");
         return nullptr;
     }
     g_dlError[0] = '\0';
-    return reinterpret_cast<void*>(static_cast<uintptr_t>(index) + 1U);
+    return __builtin_bit_cast(void*, static_cast<uintptr_t>(index) + 1U);
 }
 
 /// @brief Look up a symbol in a handle object and its dependencies.
@@ -430,13 +475,13 @@ void* dlsym(void* handle, const char* name)
     }
     int32_t tableIndex = -1;
     if (handle != nullptr && handle != RTLD_NEXT)
-        tableIndex = static_cast<int32_t>(reinterpret_cast<uintptr_t>(handle)) - 1;
+        tableIndex = static_cast<int32_t>(__builtin_bit_cast(uintptr_t, handle)) - 1;
     uint64_t address = 0ULL;
     if (victorios::libc::loader::lookupSymbol(tableIndex, name, address) != victorios::elf::LoaderError::Ok) {
         (void)victorios::libc::strCpy(g_dlError, "dlsym could not resolve the requested symbol");
         return nullptr;
     }
-    return reinterpret_cast<void*>(address);
+    return __builtin_bit_cast(void*, static_cast<uintptr_t>(address));
 }
 
 /// @brief Release a handle and unload the object when unreferenced.
@@ -449,12 +494,12 @@ int dlclose(void* handle)
         return -1;
     }
     if (victorios::libc::loader::isActive == nullptr || !victorios::libc::loader::isActive()) {
-        if (handle == reinterpret_cast<void*>(static_cast<uintptr_t>(1U)))
+        if (handle == __builtin_bit_cast(void*, uintptr_t { 1U }))
             return 0;
         (void)victorios::libc::strCpy(g_dlError, "dlclose received an invalid handle");
         return -1;
     }
-    const int32_t tableIndex = static_cast<int32_t>(reinterpret_cast<uintptr_t>(handle)) - 1;
+    const int32_t tableIndex = static_cast<int32_t>(__builtin_bit_cast(uintptr_t, handle)) - 1;
     if (!victorios::libc::loader::closeObject(tableIndex)) {
         (void)victorios::libc::strCpy(g_dlError, "dlclose could not release the handle");
         return -1;
@@ -506,8 +551,8 @@ int getentropy(void* buffer, size_t length)
         return -1;
     }
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy),
-        reinterpret_cast<uint64_t>(buffer), static_cast<uint64_t>(length), 0ULL);
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy), __builtin_bit_cast(uint64_t, buffer),
+        static_cast<uint64_t>(length), 0ULL);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;

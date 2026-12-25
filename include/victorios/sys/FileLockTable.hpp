@@ -66,7 +66,7 @@ public:
     /// @return True when the ranges share at least one byte.
     static constexpr bool rangesOverlap(int64_t s1, int64_t l1, int64_t s2, int64_t l2) noexcept
     {
-        return s1 < rangeEnd(s2, l2) && s2 < rangeEnd(s1, l1);
+        return (s1 < rangeEnd(s2, l2)) && (s2 < rangeEnd(s1, l1));
     }
 
     /// @brief Test whether two locks conflict under `POSIX` advisory rules.
@@ -75,7 +75,7 @@ public:
     /// @return True when different processes hold incompatible overlapping locks.
     static constexpr bool locksConflict(const FileLock& a, const FileLock& b) noexcept
     {
-        if (a.dev != b.dev || a.ino != b.ino || a.pid == b.pid)
+        if ((a.dev != b.dev) || (a.ino != b.ino) || (a.pid == b.pid))
             return false;
         if (!rangesOverlap(a.start, a.len, b.start, b.len))
             return false;
@@ -91,11 +91,11 @@ public:
     bool findConflict(const FileLock& cand, FileLock& outConflict) const noexcept
     {
         for (size_t i = 0U; i < kMaxFileLocks; ++i) {
-            const FileLock& l = m_locks[i];
-            if (!l.used)
+            const FileLock& lock = m_locks[i];
+            if (!lock.used)
                 continue;
-            if (locksConflict(cand, l)) {
-                outConflict = l;
+            if (locksConflict(cand, lock)) {
+                outConflict = lock;
                 return true;
             }
         }
@@ -104,6 +104,7 @@ public:
 
     /// @brief Allocate a free lock slot.
     /// @return Pointer to a zeroed slot, or nullptr when the table is full.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     FileLock* allocSlot() noexcept
     {
         for (size_t i = 0U; i < kMaxFileLocks; ++i) {
@@ -115,77 +116,81 @@ public:
         return nullptr;
     }
 
+    /// @brief Parameters identifying a byte-range file lock request.
+    struct LockRequest {
+        /// @brief Device identifier of the target file.
+        uint64_t dev { 0ULL };
+        /// @brief Inode number of the target file.
+        uint64_t ino { 0ULL };
+        /// @brief Owning or querying process identifier.
+        int32_t pid { 0 };
+        /// @brief Lock type (`F_RDLCK`, `F_WRLCK`, or `F_UNLCK`).
+        int16_t type { 0 };
+        /// @brief Absolute start offset in bytes.
+        int64_t start { 0LL };
+        /// @brief Byte count, or zero for through end of file.
+        int64_t len { 0LL };
+    };
+
     /// @brief Handle `F_SETLK` or `F_SETLKW` for one process on one byte range.
-    /// @param dev Device identifier of the file.
-    /// @param ino Inode number of the file.
-    /// @param pid Owning process identifier.
-    /// @param type Requested lock type (`F_RDLCK`, `F_WRLCK`, or `F_UNLCK`).
-    /// @param start Absolute start offset.
-    /// @param len Byte count, or zero for through end of file.
+    /// @param req Lock target, owner, type, and byte range.
     /// @param blocking True for `F_SETLKW` semantics (self-cycle gives `EDEADLK`).
     /// @param outConflict Output conflicting lock when the call fails.
     /// @return Zero on success, `kErrAgain` on conflict, `kErrDeadlk` on self-cycle, or `kErrInvalidArg`/`kErrNoMem`.
-    int64_t setLock(uint64_t dev, uint64_t ino, int32_t pid, int16_t type, int64_t start,
-        int64_t len, bool blocking, FileLock& outConflict) noexcept
+    int64_t setLock(const LockRequest& req, bool blocking, FileLock& outConflict) noexcept
     {
-        if (start < 0LL || len < 0LL)
+        if ((req.start < 0LL) || (req.len < 0LL))
             return victorios::abi::kErrInvalidArg;
-        if (type == static_cast<int16_t>(FileLockType::Unlock))
-            return unlock(dev, ino, pid, start, len);
+        if (req.type == static_cast<int16_t>(FileLockType::Unlock))
+            return unlock(req.dev, req.ino, req.pid, req.start, req.len);
 
         FileLock cand { };
-        cand.dev = dev;
-        cand.ino = ino;
-        cand.pid = pid;
-        cand.type = type;
-        cand.start = start;
-        cand.len = len;
+        cand.dev   = req.dev;
+        cand.ino   = req.ino;
+        cand.pid   = req.pid;
+        cand.type  = req.type;
+        cand.start = req.start;
+        cand.len   = req.len;
 
         FileLock conflict { };
         if (findConflict(cand, conflict)) {
             outConflict = conflict;
-            if (blocking && conflict.pid == pid)
+            if (blocking && (conflict.pid == req.pid))
                 return victorios::abi::kErrDeadlk;
             return victorios::abi::kErrAgain;
         }
 
         // Merge with or replace this process's own overlapping locks first.
-        (void)unlock(dev, ino, pid, start, len);
+        (void)unlock(req.dev, req.ino, req.pid, req.start, req.len);
         FileLock* slot = allocSlot();
         if (slot == nullptr)
             return victorios::abi::kErrNoMem;
-        *slot = cand;
+        *slot      = cand;
         slot->used = true;
         ++m_activeCount;
         return 0LL;
     }
 
     /// @brief Handle `F_GETLK`: report the first conflicting lock or `F_UNLCK`.
-    /// @param dev Device identifier of the file.
-    /// @param ino Inode number of the file.
-    /// @param pid Querying process identifier.
-    /// @param type Prospective lock type.
-    /// @param start Absolute start offset.
-    /// @param len Byte count, or zero for through end of file.
+    /// @param req Lock target, querying process, type, and byte range.
     /// @param out Output lock record; `type` becomes `F_UNLCK` when no conflict.
     /// @return Zero on success, or `kErrInvalidArg`.
-    int64_t getLock(uint64_t dev, uint64_t ino, int32_t pid, int16_t type, int64_t start,
-        int64_t len, FileLock& out) const noexcept
+    int64_t getLock(const LockRequest& req, FileLock& out) const noexcept
     {
-        if (start < 0LL || len < 0LL)
+        if ((req.start < 0LL) || (req.len < 0LL))
             return victorios::abi::kErrInvalidArg;
         FileLock cand { };
-        cand.dev = dev;
-        cand.ino = ino;
-        cand.pid = pid;
-        cand.type = type;
-        cand.start = start;
-        cand.len = len;
+        cand.dev   = req.dev;
+        cand.ino   = req.ino;
+        cand.pid   = req.pid;
+        cand.type  = req.type;
+        cand.start = req.start;
+        cand.len   = req.len;
         FileLock conflict { };
         if (findConflict(cand, conflict)) {
             out = conflict;
         } else {
-            out = FileLock { };
+            out      = FileLock { };
             out.type = static_cast<int16_t>(FileLockType::Unlock);
         }
         return 0LL;
@@ -200,50 +205,53 @@ public:
     /// @return Zero on success, or `kErrInvalidArg`.
     int64_t unlock(uint64_t dev, uint64_t ino, int32_t pid, int64_t start, int64_t len) noexcept
     {
-        if (start < 0LL || len < 0LL)
+        if ((start < 0LL) || (len < 0LL))
             return victorios::abi::kErrInvalidArg;
         const int64_t uEnd = rangeEnd(start, len);
         for (size_t i = 0U; i < kMaxFileLocks; ++i) {
-            FileLock& l = m_locks[i];
-            if (!l.used || l.dev != dev || l.ino != ino || l.pid != pid)
+            FileLock& lock = m_locks[i];
+            if (!lock.used || (lock.dev != dev) || (lock.ino != ino) || (lock.pid != pid))
                 continue;
-            if (!rangesOverlap(l.start, l.len, start, len))
+            if (!rangesOverlap(lock.start, lock.len, start, len))
                 continue;
-            const int64_t origStart = l.start;
-            const int64_t origLen = l.len;
-            const int16_t origType = l.type;
-            const int64_t lEnd = rangeEnd(origStart, origLen);
-            const bool keepLeft = origStart < start;
-            const bool keepRight = (uEnd != kRangeInf) && (lEnd > uEnd);
-            const int64_t leftLen = keepLeft ? (start - origStart) : 0LL;
-            const int64_t rightLen = (lEnd == kRangeInf) ? 0LL : (lEnd - uEnd);
-            if (!keepRight) {
-                l.used = false;
-                l = FileLock { };
-                if (m_activeCount > 0U)
-                    --m_activeCount;
-            } else {
-                l.start = uEnd;
-                l.len = rightLen;
-            }
-            if (keepLeft) {
-                FileLock* left = allocSlot();
-                if (left != nullptr) {
-                    *left = l;
-                    left->used = true;
-                    left->dev = dev;
-                    left->ino = ino;
-                    left->pid = pid;
-                    left->type = origType;
-                    left->start = origStart;
-                    left->len = leftLen;
-                    ++m_activeCount;
-                }
-            }
+            trimOrSplitLock(lock, start, uEnd);
         }
         return 0LL;
     }
 
+private:
+    /// @brief Trim or split one overlapping lock slot around the unlocked range `[start, uEnd)`.
+    /// @param lock Mutable lock slot to trim or release.
+    /// @param start Start offset of the unlocked region.
+    /// @param uEnd Exclusive end offset of the unlocked region, or `kRangeInf`.
+    void trimOrSplitLock(FileLock& lock, int64_t start, int64_t uEnd) noexcept
+    {
+        const FileLock orig    = lock;
+        const int64_t lEnd     = rangeEnd(orig.start, orig.len);
+        const bool keepLeft    = orig.start < start;
+        const bool keepRight   = (uEnd != kRangeInf) && (lEnd > uEnd);
+        const int64_t leftLen  = keepLeft ? (start - orig.start) : 0LL;
+        const int64_t rightLen = (lEnd == kRangeInf) ? 0LL : (lEnd - uEnd);
+        if (!keepRight) {
+            lock = FileLock { };
+            if (m_activeCount > 0U)
+                --m_activeCount;
+        } else {
+            lock.start = uEnd;
+            lock.len   = rightLen;
+        }
+        if (keepLeft) {
+            FileLock* left = allocSlot();
+            if (left != nullptr) {
+                *left      = orig;
+                left->used = true;
+                left->len  = leftLen;
+                ++m_activeCount;
+            }
+        }
+    }
+
+public:
     /// @brief Release every lock held by one process on one file (close semantics).
     /// @param dev Device identifier of the file.
     /// @param ino Inode number of the file.
@@ -251,10 +259,10 @@ public:
     void releaseFile(uint64_t dev, uint64_t ino, int32_t pid) noexcept
     {
         for (size_t i = 0U; i < kMaxFileLocks; ++i) {
-            FileLock& l = m_locks[i];
-            if (l.used && l.dev == dev && l.ino == ino && l.pid == pid) {
-                l.used = false;
-                l = FileLock { };
+            FileLock& lock = m_locks[i];
+            if (lock.used && (lock.dev == dev) && (lock.ino == ino) && (lock.pid == pid)) {
+                lock.used = false;
+                lock      = FileLock { };
                 if (m_activeCount > 0U)
                     --m_activeCount;
             }
@@ -266,10 +274,10 @@ public:
     void releaseProcess(int32_t pid) noexcept
     {
         for (size_t i = 0U; i < kMaxFileLocks; ++i) {
-            FileLock& l = m_locks[i];
-            if (l.used && l.pid == pid) {
-                l.used = false;
-                l = FileLock { };
+            FileLock& lock = m_locks[i];
+            if (lock.used && (lock.pid == pid)) {
+                lock.used = false;
+                lock      = FileLock { };
                 if (m_activeCount > 0U)
                     --m_activeCount;
             }
@@ -284,7 +292,7 @@ public:
         if (m_activeCount == 0U)
             return false;
         for (size_t i = 0U; i < kMaxFileLocks; ++i) {
-            if (m_locks[i].used && m_locks[i].pid == pid)
+            if (m_locks[i].used && (m_locks[i].pid == pid))
                 return true;
         }
         return false;
@@ -292,7 +300,10 @@ public:
 
     /// @brief Count active locks in the table (test and diagnostics helper).
     /// @return Number of used lock slots.
-    size_t activeCount() const noexcept { return m_activeCount; }
+    size_t activeCount() const noexcept
+    {
+        return m_activeCount;
+    }
 
 private:
     /// @brief Sentinel exclusive end for open-ended (through end of file) ranges.

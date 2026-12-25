@@ -55,9 +55,9 @@ constexpr uint64_t encodeIoPortRange(uint16_t basePort, uint16_t count) noexcept
 constexpr bool ioPortRangeContains(uint64_t encoded, uint16_t port) noexcept
 {
     const uint32_t basePort = static_cast<uint32_t>((encoded >> 16U) & 0xFFFFULL);
-    const uint32_t count = static_cast<uint32_t>(encoded & 0xFFFFULL);
-    const uint32_t target = static_cast<uint32_t>(port);
-    return count > 0U && target >= basePort && target < (basePort + count);
+    const uint32_t count    = static_cast<uint32_t>(encoded & 0xFFFFULL);
+    const uint32_t target   = static_cast<uint32_t>(port);
+    return (count > 0U) && (target >= basePort) && (target < (basePort + count));
 }
 
 /// @brief Encode a Global System Interrupt (`GSI`) number into a non-zero capability objectId.
@@ -134,7 +134,7 @@ struct Capability {
     /// @return True when kind is non-Null and objectId is non-zero.
     constexpr bool isValid() const noexcept
     {
-        return kind != CapabilityKind::Null && objectId != 0ULL;
+        return (kind != CapabilityKind::Null) && (objectId != 0ULL);
     }
 
     /// @brief Validate that this capability is valid and holds all requested permission bits.
@@ -155,10 +155,10 @@ struct Capability {
             return Capability { };
 
         return Capability {
-            .kind = kind,
-            .rights = rights.attenuate(rightsMask),
+            .kind     = kind,
+            .rights   = rights.attenuate(rightsMask),
             .objectId = objectId,
-            .badge = (badge != 0ULL) ? badge : newBadge,
+            .badge    = (badge != 0ULL) ? badge : newBadge,
         };
     }
 };

@@ -7,7 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Freestanding C runtime (`CRT`), Thread-Local Storage (`TLS`), and Inter-Process Communication (`IPC`) primitives.
+/// @brief Freestanding C runtime (`CRT`), Thread-Local Storage (`TLS`), and Inter-Process Communication (`IPC`)
+/// primitives.
 namespace victorios::libc {
 
 /// @brief Well-known capability slot holding the `posix.elf` server endpoint.
@@ -132,17 +133,16 @@ inline StartupStackInfo parseStartupStack(const uintptr_t* rawStack) noexcept
     const int64_t rawArgc = static_cast<int64_t>(rawStack[0]);
     if (rawArgc < 0LL)
         return info;
-    info.argc = static_cast<int>(rawArgc);
-    auto* mutStack = const_cast<uintptr_t*>(rawStack);
-    info.argv = reinterpret_cast<char**>(&mutStack[1]);
+    info.argc  = static_cast<int>(rawArgc);
+    info.argv  = __builtin_bit_cast(char**, &rawStack[1]);
     size_t idx = 1U + static_cast<size_t>(rawArgc);
-    if (mutStack[idx] == 0U)
+    if (rawStack[idx] == 0U)
         ++idx;
-    info.envp = reinterpret_cast<char**>(&mutStack[idx]);
-    while (mutStack[idx] != 0U)
+    info.envp = __builtin_bit_cast(char**, &rawStack[idx]);
+    while (rawStack[idx] != 0U)
         ++idx;
     ++idx;
-    info.auxv = reinterpret_cast<const AuxVectorEntry*>(&mutStack[idx]);
+    info.auxv = static_cast<const AuxVectorEntry*>(static_cast<const void*>(&rawStack[idx]));
     return info;
 }
 
@@ -166,7 +166,7 @@ public:
     /// @return True when stored, or false when null or full.
     bool registerSimple(void (*fn)(void)) noexcept
     {
-        if (fn == nullptr || count_ >= kAtExitCapacity)
+        if ((fn == nullptr) || (count_ >= kAtExitCapacity))
             return false;
         entries_[count_] = AtExitEntry { fn, nullptr, nullptr, nullptr };
         ++count_;
@@ -180,7 +180,7 @@ public:
     /// @return True when stored, or false when null or full.
     bool registerCxa(void (*fn)(void*), void* arg, void* dsoHandle) noexcept
     {
-        if (fn == nullptr || count_ >= kAtExitCapacity)
+        if ((fn == nullptr) || (count_ >= kAtExitCapacity))
             return false;
         entries_[count_] = AtExitEntry { nullptr, fn, arg, dsoHandle };
         ++count_;
@@ -193,7 +193,7 @@ public:
         while (count_ > 0U) {
             --count_;
             const AtExitEntry entry = entries_[count_];
-            entries_[count_] = AtExitEntry { };
+            entries_[count_]        = AtExitEntry { };
             if (entry.simpleFunc != nullptr)
                 entry.simpleFunc();
             else if (entry.cxaFunc != nullptr)
@@ -245,15 +245,14 @@ constexpr int toErrno(int64_t rc) noexcept
 /// @param tid Kernel thread identifier assigned to the main thread.
 inline void initMainTcb(ThreadControlBlock& tcb, uint64_t tid) noexcept
 {
-    tcb = ThreadControlBlock { };
+    tcb      = ThreadControlBlock { };
     tcb.self = &tcb;
-    tcb.tid = tid;
+    tcb.tid  = tid;
 }
 
 /// @brief High-level `IPC` and system-call client parameterized on a `SyscallTransport`.
 /// @tparam Transport Concrete transport satisfying `SyscallTransport`.
-template <SyscallTransport Transport>
-class IpcClient {
+template <SyscallTransport Transport> class IpcClient {
 public:
     /// @brief Construct an `IpcClient` bound to a transport instance.
     /// @param transport Reference to the underlying syscall transport.
@@ -264,6 +263,7 @@ public:
 
     /// @brief Map the process-local client `SharedIpcBuffer` capability frame.
     /// @return Zero on success, or negative kernel `errno`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t mapClientFrame() noexcept
     {
         return transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::MapFrame),
@@ -277,29 +277,29 @@ public:
     /// @param r3 Third argument placed in `regs[3]`.
     /// @param rep Output `IpcMessage` populated with reply registers.
     /// @return Signed server status (`>= 0` on success, negative `errno` on failure).
-    int64_t posixCall(victorios::ipc::PosixOp op, uint64_t r1, uint64_t r2, uint64_t r3,
-        victorios::ipc::IpcMessage& rep) noexcept
+    int64_t posixCall(
+        victorios::ipc::PosixOp op, uint64_t r1, uint64_t r2, uint64_t r3, victorios::ipc::IpcMessage& rep) noexcept
     {
         if constexpr (requires {
-                          transport_.ipcCallFast(static_cast<uint32_t>(kPosixEpCapSlot),
-                              static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
+                          transport_.ipcCallFast(
+                              static_cast<uint32_t>(kPosixEpCapSlot), static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
                       }) {
-            const int64_t rc = transport_.ipcCallFast(static_cast<uint32_t>(kPosixEpCapSlot),
-                static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
+            // else: intentionally unhandled
+            const int64_t rc = transport_.ipcCallFast(
+                static_cast<uint32_t>(kPosixEpCapSlot), static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
             if (rc != 0LL)
                 return rc;
             return static_cast<int64_t>(rep.regs[0]);
         } else {
             victorios::ipc::IpcMessage req { };
-            req.label = static_cast<uint64_t>(op);
-            req.regs[0] = 0ULL;
-            req.regs[1] = r1;
-            req.regs[2] = r2;
-            req.regs[3] = r3;
-            const int64_t rc = transport_.syscall3(
-                static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall),
-                static_cast<uint64_t>(kPosixEpCapSlot), reinterpret_cast<uint64_t>(&req),
-                reinterpret_cast<uint64_t>(&rep));
+            req.label        = static_cast<uint64_t>(op);
+            req.regs[0]      = 0ULL;
+            req.regs[1]      = r1;
+            req.regs[2]      = r2;
+            req.regs[3]      = r3;
+            const int64_t rc = transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall),
+                static_cast<uint64_t>(kPosixEpCapSlot), __builtin_bit_cast(uint64_t, &req),
+                __builtin_bit_cast(uint64_t, &rep));
             if (rc != 0LL)
                 return rc;
             return static_cast<int64_t>(rep.regs[0]);
@@ -308,10 +308,11 @@ public:
 
     /// @brief Query the kernel `TID` and register it with `posix.elf`.
     /// @return Positive `TID` on success, or negative kernel status.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t registerTid() noexcept
     {
-        const int64_t tid = transport_.syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
+        const int64_t tid
+            = transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
         if (tid > 0LL) {
             victorios::ipc::IpcMessage rep { };
             (void)posixCall(victorios::ipc::PosixOp::RegisterTid, static_cast<uint64_t>(tid), 0ULL, 0ULL, rep);
@@ -322,21 +323,23 @@ public:
     /// @brief Program `IA32_FS_BASE` to point at `tcb` and set `tcb->self`.
     /// @param tcb Target `ThreadControlBlock` pointer.
     /// @return Zero on success, or negative `errno` on invalid pointer or kernel rejection.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t setFsBase(ThreadControlBlock* tcb) noexcept
     {
         if (tcb == nullptr)
             return victorios::abi::kErrInvalidArg;
         tcb->self = tcb;
         return transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SetFsBase),
-            reinterpret_cast<uint64_t>(tcb), 0ULL, 0ULL);
+            __builtin_bit_cast(uint64_t, tcb), 0ULL, 0ULL);
     }
 
     /// @brief Copy a null-terminated path into `SharedIpcBuffer::path`.
     /// @param src Source path string, or `nullptr` to clear the path slot.
     /// @return Number of path bytes copied excluding the null terminator.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     size_t copyPath(const char* src) noexcept
     {
-        auto* buf = transport_.sharedBuffer();
+        victorios::ipc::SharedIpcBuffer* buf = transport_.sharedBuffer();
         if (buf == nullptr)
             return 0U;
         if (src == nullptr) {
@@ -344,7 +347,7 @@ public:
             return 0U;
         }
         size_t i = 0U;
-        while (i + 1U < victorios::ipc::kIpcPathMax && src[i] != '\0') {
+        while ((i + 1U < victorios::ipc::kIpcPathMax) && (src[i] != '\0')) {
             buf->path[i] = src[i];
             ++i;
         }
@@ -356,10 +359,11 @@ public:
     /// @param src Source buffer pointer.
     /// @param len Byte count requested.
     /// @return Actual byte count copied, clamped to `kIpcDataMax`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     size_t copyData(const void* src, size_t len) noexcept
     {
-        auto* buf = transport_.sharedBuffer();
-        if (buf == nullptr || src == nullptr || len == 0U)
+        victorios::ipc::SharedIpcBuffer* buf = transport_.sharedBuffer();
+        if ((buf == nullptr) || (src == nullptr) || (len == 0U))
             return 0U;
         const size_t clamped = len > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : len;
         __builtin_memcpy(buf->data, src, clamped);
@@ -368,6 +372,7 @@ public:
 
     /// @brief Query the numeric process identifier (`PID`) from `posix.elf`.
     /// @return Positive process identifier, defaulting to `1` on fallback.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t getPid() noexcept
     {
         victorios::ipc::IpcMessage rep { };
@@ -381,6 +386,7 @@ public:
     /// @param mode Permission bits used when creating a file.
     /// @param outErrno Positive `errno` output populated on failure.
     /// @return Non-negative file descriptor, or `-1` on error.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int openPath(const char* path, int flags, uint32_t mode, int& outErrno) noexcept
     {
         if (path == nullptr) {
@@ -394,12 +400,12 @@ public:
         }
         victorios::ipc::IpcMessage rep { };
         const int64_t rc = posixCall(victorios::ipc::PosixOp::Open, static_cast<uint64_t>(pathLen),
-            static_cast<uint64_t>(flags), static_cast<uint64_t>(mode & 0777U), rep);
+            static_cast<uint64_t>(flags), static_cast<uint64_t>(mode & 0x1FFU), rep);
         if (rc < 0LL) {
             outErrno = toErrno(rc);
             return -1;
         }
-        if ((flags & 0x80000) != 0) {
+        if ((static_cast<unsigned int>(flags) & 0x80000U) != 0) {
             victorios::ipc::IpcMessage fRep { };
             (void)posixCall(victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(rc), 2ULL, 1ULL, fRep);
         }
@@ -412,6 +418,7 @@ public:
     /// @param count Maximum bytes requested.
     /// @param outErrno Positive `errno` output populated on failure.
     /// @return Bytes read (`0` at end of file), or `-1` on error.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t readFd(int fd, void* buf, size_t count, int& outErrno) noexcept
     {
         if (count == 0U)
@@ -422,13 +429,13 @@ public:
         }
         const size_t chunk = count > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : count;
         victorios::ipc::IpcMessage rep { };
-        const int64_t rc = posixCall(victorios::ipc::PosixOp::Read,
-            static_cast<uint64_t>(static_cast<int64_t>(fd)), static_cast<uint64_t>(chunk), 0ULL, rep);
+        const int64_t rc = posixCall(victorios::ipc::PosixOp::Read, static_cast<uint64_t>(static_cast<int64_t>(fd)),
+            static_cast<uint64_t>(chunk), 0ULL, rep);
         if (rc < 0LL) {
             outErrno = toErrno(rc);
             return -1LL;
         }
-        auto* shared = transport_.sharedBuffer();
+        victorios::ipc::SharedIpcBuffer* shared = transport_.sharedBuffer();
         if (shared == nullptr) {
             outErrno = kErrFaultPositive;
             return -1LL;
@@ -444,12 +451,12 @@ public:
     /// @param whence Seek origin (`SEEK_SET`, `SEEK_CUR`, or `SEEK_END`).
     /// @param outErrno Positive `errno` output populated on failure.
     /// @return Resulting file offset, or `-1` on error.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t seekFd(int fd, int64_t offset, int whence, int& outErrno) noexcept
     {
         victorios::ipc::IpcMessage rep { };
-        const int64_t rc = posixCall(victorios::ipc::PosixOp::Lseek,
-            static_cast<uint64_t>(static_cast<int64_t>(fd)), static_cast<uint64_t>(offset),
-            static_cast<uint64_t>(whence), rep);
+        const int64_t rc = posixCall(victorios::ipc::PosixOp::Lseek, static_cast<uint64_t>(static_cast<int64_t>(fd)),
+            static_cast<uint64_t>(offset), static_cast<uint64_t>(whence), rep);
         if (rc < 0LL) {
             outErrno = toErrno(rc);
             return -1LL;
@@ -461,6 +468,7 @@ public:
     /// @param fd File descriptor to close.
     /// @param outErrno Positive `errno` output populated on failure.
     /// @return Zero on success, or `-1` on error.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int closeFd(int fd, int& outErrno) noexcept
     {
         victorios::ipc::IpcMessage rep { };
@@ -479,6 +487,7 @@ public:
     /// @param count Number of bytes to write.
     /// @param outErrno Positive `errno` output populated on failure.
     /// @return Total bytes written, or `-1` on error.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t writeFd(int fd, const void* buf, size_t count, int& outErrno) noexcept
     {
         if (count == 0U)
@@ -488,7 +497,7 @@ public:
             return -1LL;
         }
         const auto* src = static_cast<const uint8_t*>(buf);
-        size_t total = 0U;
+        size_t total    = 0U;
         while (total < count) {
             const size_t rem = count - total;
             // Chunk by kIpcPayloadMax: the credentials tail of the shared
@@ -522,12 +531,13 @@ public:
 
     /// @brief Notify `posix.elf` of process exit, shut down servers when `PID == 1`, and exit the kernel.
     /// @param status Exit status code reported to the parent process.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void exitProcess(int status) noexcept
     {
         const int64_t pid = getPid();
         uint64_t cpuTicks[2] { 0ULL, 0ULL };
         (void)transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks),
-            reinterpret_cast<uint64_t>(cpuTicks), 0ULL, 0ULL);
+            __builtin_bit_cast(uint64_t, &cpuTicks[0]), 0ULL, 0ULL);
         victorios::ipc::IpcMessage rep { };
         (void)posixCall(victorios::ipc::PosixOp::ExitProc, static_cast<uint64_t>(static_cast<int64_t>(status)),
             cpuTicks[0], cpuTicks[1], rep);

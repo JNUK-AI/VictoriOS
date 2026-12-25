@@ -163,7 +163,7 @@ struct cmsghdr {
 /// @brief Return pointer to payload data after `cmsghdr`.
 #define CMSG_DATA(cmsg) ((unsigned char*)(cmsg) + CMSG_ALIGN(sizeof(struct cmsghdr)))
 /// @brief Return first `cmsghdr` inside `msghdr`, or `NULL`.
-#define CMSG_FIRSTHDR(mhdr) \
+#define CMSG_FIRSTHDR(mhdr)                                                                                            \
     ((mhdr)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr*)(mhdr)->msg_control : (struct cmsghdr*)0)
 
 /// @brief Allocate a socket descriptor for `domain`, `type`, and `protocol`.
@@ -224,8 +224,7 @@ ssize_t send(int sockfd, const void* buf, size_t len, int flags);
 /// @param dest_addr Optional destination address.
 /// @param addrlen Byte length of `dest_addr`.
 /// @return Bytes sent, or `-1`.
-ssize_t sendto(
-    int sockfd, const void* buf, size_t len, int flags, const struct sockaddr* dest_addr, socklen_t addrlen);
+ssize_t sendto(int sockfd, const void* buf, size_t len, int flags, const struct sockaddr* dest_addr, socklen_t addrlen);
 
 /// @brief Transmit scatter-gather message `msg` on socket `sockfd`.
 /// @param sockfd Open socket descriptor.
@@ -250,8 +249,7 @@ ssize_t recv(int sockfd, void* buf, size_t len, int flags);
 /// @param src_addr Optional sender address output buffer.
 /// @param addrlen Optional input/output byte size of `src_addr`.
 /// @return Bytes received, `0` on `EOF`, or `-1`.
-ssize_t recvfrom(
-    int sockfd, void* buf, size_t len, int flags, struct sockaddr* src_addr, socklen_t* addrlen);
+ssize_t recvfrom(int sockfd, void* buf, size_t len, int flags, struct sockaddr* src_addr, socklen_t* addrlen);
 
 /// @brief Receive scatter-gather message `msg` from socket `sockfd`.
 /// @param sockfd Open socket descriptor.

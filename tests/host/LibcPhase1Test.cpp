@@ -86,7 +86,7 @@ public:
     int64_t getPidReply { 42LL };
 };
 
-std::vector<int>* g_atExitOrder = nullptr;
+std::vector<int>* g_atExitOrder                      = nullptr;
 victorios::libc::AtExitRegistry* g_reentrantRegistry = nullptr;
 
 void handlerOne()
@@ -114,29 +114,15 @@ void cxaHandler(void* arg)
 
 TEST(LibcPhase1Test, ParsesStartupStackAndSearchesAuxv)
 {
-    char arg0[] = "prog";
-    char arg1[] = "--flag";
-    char env0[] = "PATH=/bin";
-    victorios::libc::AuxVectorEntry aux[3] = {
-        { 6ULL, 4096ULL },
-        { 9ULL, 0x401000ULL },
-        { 0ULL, 0ULL }
-    };
+    char arg0[]                            = "prog";
+    char arg1[]                            = "--flag";
+    char env0[]                            = "PATH=/bin";
+    victorios::libc::AuxVectorEntry aux[3] = { { 6ULL, 4096ULL }, { 9ULL, 0x401000ULL }, { 0ULL, 0ULL } };
 
-    uintptr_t stack[12] = {
-        2U,
-        reinterpret_cast<uintptr_t>(arg0),
-        reinterpret_cast<uintptr_t>(arg1),
-        0U,
-        reinterpret_cast<uintptr_t>(env0),
-        0U,
-        static_cast<uintptr_t>(aux[0].type),
-        static_cast<uintptr_t>(aux[0].value),
-        static_cast<uintptr_t>(aux[1].type),
-        static_cast<uintptr_t>(aux[1].value),
-        0U,
-        0U
-    };
+    uintptr_t stack[12] = { 2U, reinterpret_cast<uintptr_t>(arg0), reinterpret_cast<uintptr_t>(arg1), 0U,
+        reinterpret_cast<uintptr_t>(env0), 0U, static_cast<uintptr_t>(aux[0].type),
+        static_cast<uintptr_t>(aux[0].value), static_cast<uintptr_t>(aux[1].type), static_cast<uintptr_t>(aux[1].value),
+        0U, 0U };
 
     const auto info = victorios::libc::parseStartupStack(stack);
     EXPECT_EQ(info.argc, 2);
@@ -160,7 +146,7 @@ TEST(LibcPhase1Test, ParsesStartupStackAndSearchesAuxv)
     EXPECT_FALSE(emptyInfo.findAuxv(6ULL, val));
 
     uintptr_t negStack[2] = { static_cast<uintptr_t>(-1LL), 0U };
-    const auto negInfo = victorios::libc::parseStartupStack(negStack);
+    const auto negInfo    = victorios::libc::parseStartupStack(negStack);
     EXPECT_EQ(negInfo.argc, 0);
 }
 
@@ -314,6 +300,5 @@ TEST(LibcPhase1Test, ExitsProcessAndShutsDownOnPidOne)
     transport.getPidReply = 1LL;
     client.exitProcess(0);
     ASSERT_GE(transport.ipcOps.size(), 2U);
-    EXPECT_EQ(transport.ipcOps[transport.ipcOps.size() - 1U],
-        static_cast<uint64_t>(victorios::ipc::PosixOp::Shutdown));
+    EXPECT_EQ(transport.ipcOps[transport.ipcOps.size() - 1U], static_cast<uint64_t>(victorios::ipc::PosixOp::Shutdown));
 }

@@ -11,14 +11,20 @@ using namespace victorios::hal;
 struct MockPicPortIo {
     static inline std::vector<std::pair<uint16_t, uint8_t>> writes { };
 
-    static void reset() { writes.clear(); }
+    static void reset()
+    {
+        writes.clear();
+    }
 
     static void writeByte(uint16_t port, uint8_t value) noexcept
     {
         writes.emplace_back(port, value);
     }
 
-    static uint8_t readByte(uint16_t) noexcept { return 0U; }
+    static uint8_t readByte(uint16_t) noexcept
+    {
+        return 0U;
+    }
 };
 
 static_assert(PortIoDevice<MockPicPortIo>);
@@ -28,7 +34,10 @@ struct MockMmio {
     static inline uint32_t fakeIdReg { 0x03000000U };
     static inline uint32_t fakeCurrentCount { 12345U };
 
-    static void reset() { writes.clear(); }
+    static void reset()
+    {
+        writes.clear();
+    }
 
     static uint32_t read32(uintptr_t, uint32_t offset) noexcept
     {

@@ -23,8 +23,7 @@ iconv_t iconv_open(const char* tocode, const char* fromcode);
 /// @param outbuf Pointer to output buffer pointer (advanced past written bytes).
 /// @param outbytesleft Pointer to remaining output bytes (decremented).
 /// @return Count of non-reversible conversions, or `(size_t)-1` on error.
-size_t iconv(iconv_t cd, char** inbuf, size_t* inbytesleft, char** outbuf,
-    size_t* outbytesleft);
+size_t iconv(iconv_t cd, char** inbuf, size_t* inbytesleft, char** outbuf, size_t* outbytesleft);
 
 /// @brief Close a conversion descriptor.
 /// @param cd Conversion descriptor.

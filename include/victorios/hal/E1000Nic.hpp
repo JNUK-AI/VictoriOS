@@ -141,29 +141,29 @@ inline constexpr uint32_t kE1000TctlEn = 1U << 1U;
 inline constexpr uint32_t kE1000TctlPsp = 1U << 3U;
 
 /// @brief `TCTL` default collision threshold and distance configuration.
-inline constexpr uint32_t kE1000TctlDefault = kE1000TctlEn | kE1000TctlPsp
-    | (0x10U << 4U) | (0x40U << 12U);
+inline constexpr uint32_t kE1000TctlDefault = kE1000TctlEn | kE1000TctlPsp | (0x10U << 4U) | (0x40U << 12U);
 
-/// @brief Default `TIPG` register value for Institute of Electrical and Electronics Engineers (`IEEE`) 802.3 full-duplex operation.
+/// @brief Default `TIPG` register value for Institute of Electrical and Electronics Engineers (`IEEE`) 802.3
+/// full-duplex operation.
 inline constexpr uint32_t kE1000TipgDefault = 0x0060200AU;
 
 /// @brief Receive descriptor `status` bit indicating hardware completion (`DD`).
-inline constexpr uint8_t kE1000RxStatDd = 1U << 0U;
+inline constexpr uint8_t kE1000RxStatDd = static_cast<unsigned char>(1U << 0U);
 
 /// @brief Receive descriptor `status` bit marking End Of Packet (`EOP`).
-inline constexpr uint8_t kE1000RxStatEop = 1U << 1U;
+inline constexpr uint8_t kE1000RxStatEop = static_cast<unsigned char>(1U << 1U);
 
 /// @brief Transmit descriptor `cmd` bit marking End Of Packet (`EOP`).
-inline constexpr uint8_t kE1000TxCmdEop = 1U << 0U;
+inline constexpr uint8_t kE1000TxCmdEop = static_cast<unsigned char>(1U << 0U);
 
 /// @brief Transmit descriptor `cmd` bit inserting Ethernet `FCS` (`IFCS`).
-inline constexpr uint8_t kE1000TxCmdIfcs = 1U << 1U;
+inline constexpr uint8_t kE1000TxCmdIfcs = static_cast<unsigned char>(1U << 1U);
 
 /// @brief Transmit descriptor `cmd` bit requesting Report Status (`RS`).
-inline constexpr uint8_t kE1000TxCmdRs = 1U << 3U;
+inline constexpr uint8_t kE1000TxCmdRs = static_cast<unsigned char>(1U << 3U);
 
 /// @brief Transmit descriptor `status` bit indicating hardware completion (`DD`).
-inline constexpr uint8_t kE1000TxStatDd = 1U << 0U;
+inline constexpr uint8_t kE1000TxStatDd = static_cast<unsigned char>(1U << 0U);
 
 /// @brief Hardware 16-byte `e1000` legacy receive descriptor layout.
 struct E1000RxDesc {
@@ -205,8 +205,7 @@ static_assert(sizeof(E1000TxDesc) == 16U, "E1000TxDesc must be 16 bytes");
 
 /// @brief Concept-parameterized Intel `82540EM` (`e1000`) Network Interface Controller (`NIC`) driver.
 /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
-template <MmioDevice Mmio>
-class E1000Nic {
+template <MmioDevice Mmio> class E1000Nic {
 public:
     /// @brief Construct an uninitialized `E1000Nic` driver instance.
     constexpr E1000Nic() noexcept = default;
@@ -216,84 +215,27 @@ public:
     /// @param dmaVirt Mapped virtual address of the `kE1000DmaPages`-page `DMA` buffer.
     /// @param dmaPhys Physical base address of the `kE1000DmaPages`-page `DMA` buffer.
     /// @return True when initialisation completed cleanly.
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores or mutates non-const dmaVirt handle
     bool initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
     {
-        if (mmioBase == 0U || dmaVirt == nullptr || dmaPhys == 0ULL)
+        if ((mmioBase == 0U) || (dmaVirt == nullptr) || (dmaPhys == 0ULL))
             return false;
 
         m_mmioBase = mmioBase;
-        m_dmaVirt = dmaVirt;
-        m_dmaPhys = dmaPhys;
-        m_rxCur = 0U;
-        m_txCur = 0U;
+        m_dmaVirt  = dmaVirt;
+        m_dmaPhys  = dmaPhys;
+        m_rxCur    = 0U;
+        m_txCur    = 0U;
 
-        const uint32_t curCtrl = Mmio::read32(m_mmioBase, kE1000RegCtrl);
-        Mmio::write32(m_mmioBase, kE1000RegCtrl, curCtrl | kE1000CtrlRst);
-        for (uint32_t i = 0U; i < 10000U; ++i) {
-            if ((Mmio::read32(m_mmioBase, kE1000RegCtrl) & kE1000CtrlRst) == 0U)
-                break;
-        }
-
-        Mmio::write32(m_mmioBase, kE1000RegImc, 0xFFFFFFFFU);
-        (void)Mmio::read32(m_mmioBase, kE1000RegIcr);
-        Mmio::write32(m_mmioBase, kE1000RegCtrl,
-            (Mmio::read32(m_mmioBase, kE1000RegCtrl) | kE1000CtrlSlu) & ~(1U << 31U));
-
+        resetController();
         if (!loadMacAddress())
             return false;
 
         for (uint32_t i = 0U; i < 128U; ++i)
             Mmio::write32(m_mmioBase, kE1000RegMtaBase + i * 4U, 0U);
 
-        for (size_t i = 0U; i < 4096U; ++i)
-            m_dmaVirt[i] = 0U;
-
-        m_rxRing = reinterpret_cast<E1000RxDesc*>(m_dmaVirt);
-        m_txRing = reinterpret_cast<E1000TxDesc*>(m_dmaVirt + 2048U);
-        m_rxBufBase = m_dmaVirt + 4096U;
-        m_txBufBase = m_dmaVirt + 4096U + (static_cast<size_t>(kE1000RxDescCount) * kE1000PacketBufSize);
-
-        const uint64_t rxRingPhys = m_dmaPhys;
-        const uint64_t txRingPhys = m_dmaPhys + 2048ULL;
-        const uint64_t rxBufPhys = m_dmaPhys + 4096ULL;
-        const uint64_t txBufPhys = m_dmaPhys + 4096ULL
-            + (static_cast<uint64_t>(kE1000RxDescCount) * kE1000PacketBufSize);
-
-        for (uint16_t i = 0U; i < kE1000RxDescCount; ++i) {
-            m_rxRing[i].addr = rxBufPhys + static_cast<uint64_t>(i) * kE1000PacketBufSize;
-            m_rxRing[i].length = 0U;
-            m_rxRing[i].checksum = 0U;
-            m_rxRing[i].status = 0U;
-            m_rxRing[i].errors = 0U;
-            m_rxRing[i].special = 0U;
-        }
-        for (uint16_t i = 0U; i < kE1000TxDescCount; ++i) {
-            m_txRing[i].addr = txBufPhys + static_cast<uint64_t>(i) * kE1000PacketBufSize;
-            m_txRing[i].length = 0U;
-            m_txRing[i].cso = 0U;
-            m_txRing[i].cmd = 0U;
-            m_txRing[i].status = kE1000TxStatDd;
-            m_txRing[i].css = 0U;
-            m_txRing[i].special = 0U;
-        }
-
-        Mmio::write32(m_mmioBase, kE1000RegRdbal, static_cast<uint32_t>(rxRingPhys & 0xFFFFFFFFULL));
-        Mmio::write32(m_mmioBase, kE1000RegRdbah, static_cast<uint32_t>(rxRingPhys >> 32U));
-        Mmio::write32(m_mmioBase, kE1000RegRdlen,
-            static_cast<uint32_t>(kE1000RxDescCount) * sizeof(E1000RxDesc));
-        Mmio::write32(m_mmioBase, kE1000RegRdh, 0U);
-        Mmio::write32(m_mmioBase, kE1000RegRdt, static_cast<uint32_t>(kE1000RxDescCount - 1U));
-        Mmio::write32(m_mmioBase, kE1000RegRctl, kE1000RctlEn | kE1000RctlBam | kE1000RctlSecrc);
-
-        Mmio::write32(m_mmioBase, kE1000RegTdbal, static_cast<uint32_t>(txRingPhys & 0xFFFFFFFFULL));
-        Mmio::write32(m_mmioBase, kE1000RegTdbah, static_cast<uint32_t>(txRingPhys >> 32U));
-        Mmio::write32(m_mmioBase, kE1000RegTdlen,
-            static_cast<uint32_t>(kE1000TxDescCount) * sizeof(E1000TxDesc));
-        Mmio::write32(m_mmioBase, kE1000RegTdh, 0U);
-        Mmio::write32(m_mmioBase, kE1000RegTdt, 0U);
-        Mmio::write32(m_mmioBase, kE1000RegTctl, kE1000TctlDefault);
-        Mmio::write32(m_mmioBase, kE1000RegTipg, kE1000TipgDefault);
-
+        initDescriptorRings();
+        programRingRegisters();
         m_initialized = true;
         return true;
     }
@@ -303,12 +245,12 @@ public:
     /// @return True when queued onto the hardware ring.
     bool transmitFrame(victorios::types::Span<const uint8_t> frame) noexcept
     {
-        if (!m_initialized || frame.empty() || frame.size() > kE1000MaxFrameBytes)
+        if (!m_initialized || frame.empty() || (frame.size() > kE1000MaxFrameBytes))
             return false;
 
         volatile uint8_t* statusPtr = &m_txRing[m_txCur].status;
-        uint32_t spins = 0U;
-        while ((*statusPtr & kE1000TxStatDd) == 0U) {
+        uint32_t spins              = 0U;
+        while ((static_cast<unsigned int>(*statusPtr) & static_cast<unsigned int>(kE1000TxStatDd)) == 0U) {
             if (++spins > 100000U)
                 return false;
         }
@@ -318,8 +260,9 @@ public:
             dst[i] = frame[i];
 
         m_txRing[m_txCur].length = static_cast<uint16_t>(frame.size());
-        m_txRing[m_txCur].cmd = kE1000TxCmdEop | kE1000TxCmdIfcs | kE1000TxCmdRs;
-        *statusPtr = 0U;
+        m_txRing[m_txCur].cmd    = static_cast<unsigned char>(static_cast<unsigned int>(kE1000TxCmdEop)
+            | static_cast<unsigned int>(kE1000TxCmdIfcs) | static_cast<unsigned int>(kE1000TxCmdRs));
+        *statusPtr               = 0U;
         asm volatile("" : : : "memory");
 
         m_txCur = static_cast<uint16_t>((m_txCur + 1U) % kE1000TxDescCount);
@@ -338,16 +281,16 @@ public:
             return false;
 
         volatile uint8_t* statusPtr = &m_rxRing[m_rxCur].status;
-        if ((*statusPtr & kE1000RxStatDd) == 0U)
+        if ((static_cast<unsigned int>(*statusPtr) & static_cast<unsigned int>(kE1000RxStatDd)) == 0U)
             return false;
 
         asm volatile("" : : : "memory");
         const uint8_t status = *statusPtr;
         const uint8_t errors = m_rxRing[m_rxCur].errors;
-        const size_t pktLen = static_cast<size_t>(m_rxRing[m_rxCur].length);
-        const bool valid = (errors == 0U) && ((status & kE1000RxStatEop) != 0U)
-            && (pktLen > 0U) && (pktLen <= outFrame.size())
-            && (pktLen <= kE1000PacketBufSize);
+        const size_t pktLen  = static_cast<size_t>(m_rxRing[m_rxCur].length);
+        const bool valid     = (errors == 0U)
+            && ((static_cast<unsigned int>(status) & static_cast<unsigned int>(kE1000RxStatEop)) != 0U) && (pktLen > 0U)
+            && (pktLen <= outFrame.size()) && (pktLen <= kE1000PacketBufSize);
         if (valid) {
             const uint8_t* src = m_rxBufBase + static_cast<size_t>(m_rxCur) * kE1000PacketBufSize;
             for (size_t i = 0U; i < pktLen; ++i)
@@ -355,19 +298,22 @@ public:
             outLen = pktLen;
         }
 
-        *statusPtr = 0U;
+        *statusPtr               = 0U;
         m_rxRing[m_rxCur].errors = 0U;
         asm volatile("" : : : "memory");
 
         const uint16_t completedIdx = m_rxCur;
-        m_rxCur = static_cast<uint16_t>((m_rxCur + 1U) % kE1000RxDescCount);
+        m_rxCur                     = static_cast<uint16_t>((m_rxCur + 1U) % kE1000RxDescCount);
         Mmio::write32(m_mmioBase, kE1000RegRdt, static_cast<uint32_t>(completedIdx));
         return valid;
     }
 
     /// @brief Return the 6-byte hardware `MAC` address learned during initialisation.
     /// @return Pointer to the 6-byte `MAC` address array.
-    const uint8_t* macAddress() const noexcept { return m_mac; }
+    const uint8_t* macAddress() const noexcept
+    {
+        return m_mac;
+    }
 
     /// @brief Query whether the physical link status bit is active.
     /// @return True when initialised and `STATUS` reports link up.
@@ -380,7 +326,10 @@ public:
 
     /// @brief Return whether initialise() succeeded on this `NIC` instance.
     /// @return True when rings and `MMIO` registers are active.
-    constexpr bool isInitialized() const noexcept { return m_initialized; }
+    constexpr bool isInitialized() const noexcept
+    {
+        return m_initialized;
+    }
 
     /// @brief Clear pending causes and enable the specified `e1000` interrupt mask bits in `IMS`.
     /// @param mask Bitmask of `kE1000Ims*` events to unmask.
@@ -411,14 +360,76 @@ public:
     }
 
 private:
+    /// @brief Reset the e1000 hardware, mask interrupts, and assert Set Link Up.
+    void resetController() const noexcept
+    {
+        const uint32_t curCtrl = Mmio::read32(m_mmioBase, kE1000RegCtrl);
+        Mmio::write32(m_mmioBase, kE1000RegCtrl, curCtrl | kE1000CtrlRst);
+        for (uint32_t i = 0U; i < 10000U; ++i) {
+            if ((Mmio::read32(m_mmioBase, kE1000RegCtrl) & kE1000CtrlRst) == 0U)
+                break;
+        }
+        Mmio::write32(m_mmioBase, kE1000RegImc, 0xFFFFFFFFU);
+        (void)Mmio::read32(m_mmioBase, kE1000RegIcr);
+        Mmio::write32(
+            m_mmioBase, kE1000RegCtrl, (Mmio::read32(m_mmioBase, kE1000RegCtrl) | kE1000CtrlSlu) & ~(1U << 31U));
+    }
+
+    /// @brief Zero descriptor page and populate receive and transmit descriptor rings.
+    void initDescriptorRings() noexcept
+    {
+        for (size_t i = 0U; i < 4096U; ++i)
+            m_dmaVirt[i] = 0U;
+
+        m_rxRing    = static_cast<E1000RxDesc*>(static_cast<void*>(m_dmaVirt));
+        m_txRing    = static_cast<E1000TxDesc*>(static_cast<void*>(m_dmaVirt + 2048U));
+        m_rxBufBase = m_dmaVirt + 4096U;
+        m_txBufBase = m_dmaVirt + 4096U + (static_cast<size_t>(kE1000RxDescCount) * kE1000PacketBufSize);
+
+        const uint64_t rxBufPhys = m_dmaPhys + 4096ULL;
+        const uint64_t txBufPhys
+            = m_dmaPhys + 4096ULL + (static_cast<uint64_t>(kE1000RxDescCount) * kE1000PacketBufSize);
+
+        for (uint16_t i = 0U; i < kE1000RxDescCount; ++i) {
+            m_rxRing[i]      = E1000RxDesc { };
+            m_rxRing[i].addr = rxBufPhys + static_cast<uint64_t>(i) * kE1000PacketBufSize;
+        }
+        for (uint16_t i = 0U; i < kE1000TxDescCount; ++i) {
+            m_txRing[i]        = E1000TxDesc { };
+            m_txRing[i].addr   = txBufPhys + static_cast<uint64_t>(i) * kE1000PacketBufSize;
+            m_txRing[i].status = kE1000TxStatDd;
+        }
+    }
+
+    /// @brief Program e1000 receive and transmit ring base, length, head, tail, and control registers.
+    void programRingRegisters() const noexcept
+    {
+        const uint64_t rxRingPhys = m_dmaPhys;
+        const uint64_t txRingPhys = m_dmaPhys + 2048ULL;
+
+        Mmio::write32(m_mmioBase, kE1000RegRdbal, static_cast<uint32_t>(rxRingPhys & 0xFFFFFFFFULL));
+        Mmio::write32(m_mmioBase, kE1000RegRdbah, static_cast<uint32_t>(rxRingPhys >> 32U));
+        Mmio::write32(m_mmioBase, kE1000RegRdlen, static_cast<uint32_t>(kE1000RxDescCount) * sizeof(E1000RxDesc));
+        Mmio::write32(m_mmioBase, kE1000RegRdh, 0U);
+        Mmio::write32(m_mmioBase, kE1000RegRdt, static_cast<uint32_t>(kE1000RxDescCount - 1U));
+        Mmio::write32(m_mmioBase, kE1000RegRctl, kE1000RctlEn | kE1000RctlBam | kE1000RctlSecrc);
+
+        Mmio::write32(m_mmioBase, kE1000RegTdbal, static_cast<uint32_t>(txRingPhys & 0xFFFFFFFFULL));
+        Mmio::write32(m_mmioBase, kE1000RegTdbah, static_cast<uint32_t>(txRingPhys >> 32U));
+        Mmio::write32(m_mmioBase, kE1000RegTdlen, static_cast<uint32_t>(kE1000TxDescCount) * sizeof(E1000TxDesc));
+        Mmio::write32(m_mmioBase, kE1000RegTdh, 0U);
+        Mmio::write32(m_mmioBase, kE1000RegTdt, 0U);
+        Mmio::write32(m_mmioBase, kE1000RegTctl, kE1000TctlDefault);
+        Mmio::write32(m_mmioBase, kE1000RegTipg, kE1000TipgDefault);
+    }
+
     /// @brief Read one 16-bit word from `e1000` `EEPROM` via `EERD`.
     /// @param wordAddr Word offset `[0..2]`.
     /// @param outWord Output 16-bit word value.
     /// @return True when `EERD` completed within bounded polling.
     bool readEepromWord(uint8_t wordAddr, uint16_t& outWord) const noexcept
     {
-        Mmio::write32(m_mmioBase, kE1000RegEerd,
-            (static_cast<uint32_t>(wordAddr) << 8U) | kE1000EerdStart);
+        Mmio::write32(m_mmioBase, kE1000RegEerd, (static_cast<uint32_t>(wordAddr) << 8U) | kE1000EerdStart);
         for (uint32_t i = 0U; i < 10000U; ++i) {
             const uint32_t val = Mmio::read32(m_mmioBase, kE1000RegEerd);
             if ((val & kE1000EerdDone) != 0U) {
@@ -435,7 +446,7 @@ private:
     {
         uint32_t ral = Mmio::read32(m_mmioBase, kE1000RegRal0);
         uint32_t rah = Mmio::read32(m_mmioBase, kE1000RegRah0);
-        if (ral == 0U && (rah & 0xFFFFU) == 0U) {
+        if ((ral == 0U) && ((rah & 0xFFFFU) == 0U)) {
             uint16_t w0 = 0U;
             uint16_t w1 = 0U;
             uint16_t w2 = 0U;
@@ -448,6 +459,7 @@ private:
         } else if ((rah & (1U << 31U)) == 0U) {
             Mmio::write32(m_mmioBase, kE1000RegRah0, rah | (1U << 31U));
         }
+        // else: intentionally unhandled
 
         m_mac[0] = static_cast<uint8_t>(ral & 0xFFU);
         m_mac[1] = static_cast<uint8_t>((ral >> 8U) & 0xFFU);

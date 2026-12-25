@@ -20,50 +20,48 @@
    ones.  Complex types are checked first, then long double, then double,
    then float, then integer types (which promote to double). */
 
-#define __tgmath_promote(x) _Generic((x),          \
-    long double _Complex: (long double _Complex)0, \
-    double _Complex: (double _Complex)0,           \
-    float _Complex: (float _Complex)0,             \
-    long double: 0.0L,                             \
-    double: 0.0,                                   \
-    float: 0.0f,                                   \
-    default: 0.0)
+#define __tgmath_promote(x)                                                                                            \
+    _Generic((x),                                                                                                      \
+        long double _Complex: (long double _Complex)0,                                                                 \
+        double _Complex: (double _Complex)0,                                                                           \
+        float _Complex: (float _Complex)0,                                                                             \
+        long double: 0.0L,                                                                                             \
+        double: 0.0,                                                                                                   \
+        float: 0.0f,                                                                                                   \
+        default: 0.0)
 
-#define __tgmath_unary_real(FUNC, x) _Generic(__tgmath_promote(x), \
-    long double: FUNC##l,                                          \
-    double: FUNC,                                                  \
-    float: FUNC##f,                                                \
-    default: FUNC)(x)
+#define __tgmath_unary_real(FUNC, x)                                                                                   \
+    _Generic(__tgmath_promote(x), long double: FUNC##l, double: FUNC, float: FUNC##f, default: FUNC)(x)
 
-#define __tgmath_unary_cx(FUNC, x) _Generic(__tgmath_promote(x), \
-    long double _Complex: c##FUNC##l,                            \
-    double _Complex: c##FUNC,                                    \
-    float _Complex: c##FUNC##f,                                  \
-    long double: FUNC##l,                                        \
-    double: FUNC,                                                \
-    float: FUNC##f,                                              \
-    default: FUNC)(x)
+#define __tgmath_unary_cx(FUNC, x)                                                                                     \
+    _Generic(__tgmath_promote(x),                                                                                      \
+        long double _Complex: c##FUNC##l,                                                                              \
+        double _Complex: c##FUNC,                                                                                      \
+        float _Complex: c##FUNC##f,                                                                                    \
+        long double: FUNC##l,                                                                                          \
+        double: FUNC,                                                                                                  \
+        float: FUNC##f,                                                                                                \
+        default: FUNC)(x)
 
-#define __tgmath_binary_real(FUNC, x, y) _Generic(__tgmath_promote(x) + __tgmath_promote(y), \
-    long double: FUNC##l,                                                                    \
-    double: FUNC,                                                                            \
-    float: FUNC##f,                                                                          \
-    default: FUNC)(x, y)
+#define __tgmath_binary_real(FUNC, x, y)                                                                               \
+    _Generic(__tgmath_promote(x) + __tgmath_promote(y),                                                                \
+        long double: FUNC##l,                                                                                          \
+        double: FUNC,                                                                                                  \
+        float: FUNC##f,                                                                                                \
+        default: FUNC)(x, y)
 
-#define __tgmath_binary_cx(FUNC, x, y) _Generic(__tgmath_promote(x) + __tgmath_promote(y), \
-    long double _Complex: c##FUNC##l,                                                      \
-    double _Complex: c##FUNC,                                                              \
-    float _Complex: c##FUNC##f,                                                            \
-    long double: FUNC##l,                                                                  \
-    double: FUNC,                                                                          \
-    float: FUNC##f,                                                                        \
-    default: FUNC)(x, y)
+#define __tgmath_binary_cx(FUNC, x, y)                                                                                 \
+    _Generic(__tgmath_promote(x) + __tgmath_promote(y),                                                                \
+        long double _Complex: c##FUNC##l,                                                                              \
+        double _Complex: c##FUNC,                                                                                      \
+        float _Complex: c##FUNC##f,                                                                                    \
+        long double: FUNC##l,                                                                                          \
+        double: FUNC,                                                                                                  \
+        float: FUNC##f,                                                                                                \
+        default: FUNC)(x, y)
 
-#define __tgmath_binary_real2(FUNC, x, y) _Generic(__tgmath_promote(y), \
-    long double: FUNC##l,                                               \
-    double: FUNC,                                                       \
-    float: FUNC##f,                                                     \
-    default: FUNC)(x, y)
+#define __tgmath_binary_real2(FUNC, x, y)                                                                              \
+    _Generic(__tgmath_promote(y), long double: FUNC##l, double: FUNC, float: FUNC##f, default: FUNC)(x, y)
 
 /* Type-generic macros for unary real/complex functions */
 #define acos(x) __tgmath_unary_cx(acos, x)
@@ -88,14 +86,15 @@
 #define logb(x) __tgmath_unary_real(logb, x)
 #define sqrt(x) __tgmath_unary_cx(sqrt, x)
 #define cbrt(x) __tgmath_unary_real(cbrt, x)
-#define fabs(x) _Generic(__tgmath_promote(x), \
-    long double _Complex: cabsl,              \
-    double _Complex: cabs,                    \
-    float _Complex: cabsf,                    \
-    long double: fabsl,                       \
-    double: fabs,                             \
-    float: fabsf,                             \
-    default: fabs)(x)
+#define fabs(x)                                                                                                        \
+    _Generic(__tgmath_promote(x),                                                                                      \
+        long double _Complex: cabsl,                                                                                   \
+        double _Complex: cabs,                                                                                         \
+        float _Complex: cabsf,                                                                                         \
+        long double: fabsl,                                                                                            \
+        double: fabs,                                                                                                  \
+        float: fabsf,                                                                                                  \
+        default: fabs)(x)
 #define ceil(x) __tgmath_unary_real(ceil, x)
 #define floor(x) __tgmath_unary_real(floor, x)
 #define trunc(x) __tgmath_unary_real(trunc, x)
@@ -121,78 +120,28 @@
 #define hypot(x, y) __tgmath_binary_real(hypot, x, y)
 
 /* Type-generic macros for ternary real functions */
-#define fma(x, y, z) _Generic(__tgmath_promote(x) + __tgmath_promote(y) + __tgmath_promote(z), \
-    long double: fmal,                                                                         \
-    double: fma,                                                                               \
-    float: fmaf,                                                                               \
-    default: fma)(x, y, z)
+#define fma(x, y, z)                                                                                                   \
+    _Generic(__tgmath_promote(x) + __tgmath_promote(y) + __tgmath_promote(z),                                          \
+        long double: fmal,                                                                                             \
+        double: fma,                                                                                                   \
+        float: fmaf,                                                                                                   \
+        default: fma)(x, y, z)
 
 /* Type-generic macros for classification / conversion */
-#define ilogb(x) _Generic((x), \
-    long double: ilogbl,       \
-    double: ilogb,             \
-    float: ilogbf,             \
-    default: ilogb)(x)
-#define lrint(x) _Generic((x), \
-    long double: lrintl,       \
-    double: lrint,             \
-    float: lrintf,             \
-    default: lrint)(x)
-#define lround(x) _Generic((x), \
-    long double: lroundl,       \
-    double: lround,             \
-    float: lroundf,             \
-    default: lround)(x)
-#define llrint(x) _Generic((x), \
-    long double: llrintl,       \
-    double: llrint,             \
-    float: llrintf,             \
-    default: llrint)(x)
-#define llround(x) _Generic((x), \
-    long double: llroundl,       \
-    double: llround,             \
-    float: llroundf,             \
-    default: llround)(x)
-#define frexp(x, e) _Generic((x), \
-    long double: frexpl,          \
-    double: frexp,                \
-    float: frexpf,                \
-    default: frexp)(x, e)
-#define modf(x, i) _Generic((x), \
-    long double: modfl,          \
-    double: modf,                \
-    float: modff,                \
-    default: modf)(x, i)
-#define ldexp(x, e) _Generic((x), \
-    long double: ldexpl,          \
-    double: ldexp,                \
-    float: ldexpf,                \
-    default: ldexp)(x, e)
-#define scalbn(x, e) _Generic((x), \
-    long double: scalbnl,          \
-    double: scalbn,                \
-    float: scalbnf,                \
-    default: scalbn)(x, e)
-#define scalbln(x, e) _Generic((x), \
-    long double: scalblnl,          \
-    double: scalbln,                \
-    float: scalblnf,                \
-    default: scalbln)(x, e)
-#define scalb(x, e) _Generic((x), \
-    long double: scalbl,          \
-    double: scalb,                \
-    float: scalbf,                \
-    default: scalb)(x, e)
-#define nexttoward(x, y) _Generic((x), \
-    long double: nexttowardl,          \
-    double: nexttoward,                \
-    float: nexttowardf,                \
-    default: nexttoward)(x, y)
-#define remquo(x, y, q) _Generic((x), \
-    long double: remquol,             \
-    double: remquo,                   \
-    float: remquof,                   \
-    default: remquo)(x, y, q)
+#define ilogb(x) _Generic((x), long double: ilogbl, double: ilogb, float: ilogbf, default: ilogb)(x)
+#define lrint(x) _Generic((x), long double: lrintl, double: lrint, float: lrintf, default: lrint)(x)
+#define lround(x) _Generic((x), long double: lroundl, double: lround, float: lroundf, default: lround)(x)
+#define llrint(x) _Generic((x), long double: llrintl, double: llrint, float: llrintf, default: llrint)(x)
+#define llround(x) _Generic((x), long double: llroundl, double: llround, float: llroundf, default: llround)(x)
+#define frexp(x, e) _Generic((x), long double: frexpl, double: frexp, float: frexpf, default: frexp)(x, e)
+#define modf(x, i) _Generic((x), long double: modfl, double: modf, float: modff, default: modf)(x, i)
+#define ldexp(x, e) _Generic((x), long double: ldexpl, double: ldexp, float: ldexpf, default: ldexp)(x, e)
+#define scalbn(x, e) _Generic((x), long double: scalbnl, double: scalbn, float: scalbnf, default: scalbn)(x, e)
+#define scalbln(x, e) _Generic((x), long double: scalblnl, double: scalbln, float: scalblnf, default: scalbln)(x, e)
+#define scalb(x, e) _Generic((x), long double: scalbl, double: scalb, float: scalbf, default: scalb)(x, e)
+#define nexttoward(x, y)                                                                                               \
+    _Generic((x), long double: nexttowardl, double: nexttoward, float: nexttowardf, default: nexttoward)(x, y)
+#define remquo(x, y, q) _Generic((x), long double: remquol, double: remquo, float: remquof, default: remquo)(x, y, q)
 
 /* Complex-only type-generic macros */
 #define carg(z) __tgmath_unary_real(carg, z)

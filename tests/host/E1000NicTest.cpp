@@ -19,7 +19,7 @@ struct MockE1000Mmio {
         eepromWords[0] = 0x5452U;
         eepromWords[1] = 0x1200U;
         eepromWords[2] = 0x5634U;
-        failEeprom = false;
+        failEeprom     = false;
     }
 
     static uint32_t read32(uintptr_t, uint32_t offset) noexcept
@@ -36,8 +36,8 @@ struct MockE1000Mmio {
         }
         if (offset == kE1000RegEerd && (value & kE1000EerdStart) != 0U) {
             const uint8_t wordIdx = static_cast<uint8_t>((value >> 8U) & 0xFFU);
-            const uint16_t w = wordIdx < 3U ? eepromWords[wordIdx] : 0U;
-            regs[offset] = failEeprom ? 0U : ((static_cast<uint32_t>(w) << 16U) | kE1000EerdDone);
+            const uint16_t w      = wordIdx < 3U ? eepromWords[wordIdx] : 0U;
+            regs[offset]          = failEeprom ? 0U : ((static_cast<uint32_t>(w) << 16U) | kE1000EerdDone);
             return;
         }
         regs[offset] = value;
@@ -51,8 +51,8 @@ static_assert(MmioDevice<MockE1000Mmio>);
 TEST(E1000NicTest, InitializesFromRalRahAndTransmitsReceivesWithWraparound)
 {
     MockE1000Mmio::reset();
-    MockE1000Mmio::regs[kE1000RegRal0] = 0x12005452U;
-    MockE1000Mmio::regs[kE1000RegRah0] = 0x00005634U; // AV bit initially clear
+    MockE1000Mmio::regs[kE1000RegRal0]   = 0x12005452U;
+    MockE1000Mmio::regs[kE1000RegRah0]   = 0x00005634U; // AV bit initially clear
     MockE1000Mmio::regs[kE1000RegStatus] = kE1000StatusLu;
 
     alignas(4096) std::vector<uint8_t> dma(kE1000DmaPages * 4096U, 0xAAU);
@@ -104,17 +104,17 @@ TEST(E1000NicTest, InitializesFromRalRahAndTransmitsReceivesWithWraparound)
     EXPECT_FALSE(nic.transmitFrame(payload)); // slot 2 DD was cleared by wraparound
 
     // Receive 17 frames to wrap around the 16-slot RX ring.
-    auto* rxRing = reinterpret_cast<E1000RxDesc*>(dma.data());
+    auto* rxRing       = reinterpret_cast<E1000RxDesc*>(dma.data());
     uint8_t* rxBufBase = dma.data() + 4096U;
     EXPECT_FALSE(nic.receiveFrame(rxOut, rxLen));
 
     for (uint16_t i = 0U; i < 17U; ++i) {
-        const uint16_t slot = static_cast<uint16_t>(i % kE1000RxDescCount);
+        const uint16_t slot                        = static_cast<uint16_t>(i % kE1000RxDescCount);
         rxBufBase[slot * kE1000PacketBufSize + 0U] = static_cast<uint8_t>(i + 1U);
         rxBufBase[slot * kE1000PacketBufSize + 1U] = 0xABU;
-        rxRing[slot].length = 64U;
-        rxRing[slot].errors = 0U;
-        rxRing[slot].status = kE1000RxStatDd | kE1000RxStatEop;
+        rxRing[slot].length                        = 64U;
+        rxRing[slot].errors                        = 0U;
+        rxRing[slot].status                        = kE1000RxStatDd | kE1000RxStatEop;
 
         ASSERT_TRUE(nic.receiveFrame(rxOut, rxLen));
         EXPECT_EQ(rxLen, 64U);
@@ -141,9 +141,9 @@ TEST(E1000NicTest, InitializesFromRalRahAndTransmitsReceivesWithWraparound)
     EXPECT_EQ(rxRing[2].status, 0U);
 
     rxBufBase[3 * kE1000PacketBufSize] = 0x5CU;
-    rxRing[3].length = 60U;
-    rxRing[3].errors = 0U;
-    rxRing[3].status = kE1000RxStatDd | kE1000RxStatEop;
+    rxRing[3].length                   = 60U;
+    rxRing[3].errors                   = 0U;
+    rxRing[3].status                   = kE1000RxStatDd | kE1000RxStatEop;
     ASSERT_TRUE(nic.receiveFrame(rxOut, rxLen));
     EXPECT_EQ(rxLen, 60U);
     EXPECT_EQ(rxOut[0], 0x5CU);

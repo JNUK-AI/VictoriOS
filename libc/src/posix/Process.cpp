@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <paths.h>
 #include <signal.h>
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,9 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+/// @brief Reset POSIX timer state in the child after `fork` (defined in `TimeSysv.cpp`).
+extern "C" void __victorios_timers_reset_fork(void) noexcept;
 
 extern "C" {
 
@@ -34,8 +38,8 @@ namespace {
 void ticksToTimeval(uint64_t ticks, struct timeval& tv) noexcept
 {
     const uint64_t us = ticks * victorios::abi::kUsPerTick;
-    tv.tv_sec = static_cast<time_t>(us / 1000000ULL);
-    tv.tv_usec = static_cast<suseconds_t>(us % 1000000ULL);
+    tv.tv_sec         = static_cast<time_t>(us / 1000000ULL);
+    tv.tv_usec        = static_cast<suseconds_t>(us % 1000000ULL);
 }
 
 /// @brief Query calling kernel thread identifier.
@@ -70,14 +74,329 @@ int applyCredChangeIpc(victorios::sys::CredChange change, uint32_t a, uint32_t b
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::SetCreds, static_cast<uint64_t>(change),
-        static_cast<uint64_t>(a), static_cast<uint64_t>(b), rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SetCreds,
+        static_cast<uint64_t>(change), static_cast<uint64_t>(a), static_cast<uint64_t>(b), rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
     return 0;
+}
+
+/// @brief Reset per-process locks and register the child thread ID after `fork`.
+/// @param pidRc Child POSIX process identifier.
+/// @param bindToken Bind token returned by `PosixOp::Fork`.
+void finishForkChild(int64_t pidRc, uint64_t bindToken) noexcept
+{
+    victorios::libc::detail::resetIpcLock();
+    victorios::libc::detail::resetHeapLock();
+    victorios::libc::detail::resetMapRegistryLock();
+    victorios::libc::detail::resetStdioLocks();
+    __victorios_timers_reset_fork();
+    {
+        victorios::libc::detail::IpcLockGuard lock;
+        victorios::ipc::IpcMessage tRep { };
+        (void)victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::RegisterTid, getSelfTid(), static_cast<uint64_t>(pidRc), bindToken, tRep);
+    }
+    victorios::libc::detail::runAtForkChild();
+}
+
+/// @brief Redirect `stdin`, `stdout`, and `stderr` to `/dev/null` for `daemon`.
+/// @return Zero on success, or `-1` with `errno` set.
+int redirectStdioToDevNull() noexcept
+{
+    const int fd = open("/dev/null", O_RDWR);
+    if (fd < 0)
+        return -1;
+    const bool dupOk = dup2(fd, STDIN_FILENO) >= 0 && dup2(fd, STDOUT_FILENO) >= 0 && dup2(fd, STDERR_FILENO) >= 0;
+    const int saved  = errno;
+    if (fd > STDERR_FILENO)
+        close(fd);
+    if (!dupOk) {
+        errno = saved;
+        return -1;
+    }
+    return 0;
+}
+
+/// @brief Notify `posix.elf` of an upcoming `execve` image replacement.
+/// @param pathname Target executable path.
+/// @param selfTid Calling kernel thread identifier.
+/// @return Zero on success, or `-1` with `errno` set.
+int sendExecNotify(const char* pathname, uint64_t selfTid) noexcept
+{
+    victorios::libc::detail::IpcLockGuard lock;
+    const size_t pathLen = victorios::libc::detail::ipcClient().copyPath(pathname);
+    victorios::ipc::IpcMessage nRep { };
+    const int64_t nRc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::ExecNotify, static_cast<uint64_t>(pathLen), selfTid, 0ULL, nRep);
+    if (nRc < 0LL) {
+        errno = victorios::libc::toErrno(nRc);
+        return -1;
+    }
+    return 0;
+}
+
+/// @brief Attempt kernel-cached fast `ExecImage` execution by path.
+/// @param pathname Absolute executable path.
+/// @param selfTid Calling kernel thread identifier.
+/// @param argv Argument vector.
+/// @param envp Environment vector.
+/// @param notified Output flag set to true after sending `ExecNotify`.
+/// @return `1` to fall back to reading the file, or `-1` on fatal error (`errno` set).
+int tryFastKernelExec(
+    const char* pathname, uint64_t selfTid, char* const argv[], char* const envp[], bool& notified) noexcept
+{
+    if (!notified) {
+        if (sendExecNotify(pathname, selfTid) != 0)
+            return -1;
+        notified = true;
+    }
+    const int64_t fastRc = victorios::libc::detail::syscallTransport().syscall4(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage), __builtin_bit_cast(uint64_t, pathname), 0ULL,
+        __builtin_bit_cast(uint64_t, argv), __builtin_bit_cast(uint64_t, envp));
+    if (fastRc == -ENOENT)
+        return 1;
+    errno = victorios::libc::toErrno(fastRc);
+    return -1;
+}
+
+/// @brief Validate `pathname` metadata before executing it.
+/// @param pathname Executable path string.
+/// @param st Output stat record.
+/// @return Zero on valid executable, or `-1` with `errno` set.
+int validateExecTarget(const char* pathname, struct stat& st) noexcept
+{
+    if (pathname == nullptr) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (stat(pathname, &st) != 0)
+        return -1;
+    if (S_ISDIR(st.st_mode) || (st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0U) {
+        errno = EACCES;
+        return -1;
+    }
+    if (st.st_size < 2 || st.st_size > 4194304) {
+        errno = ENOEXEC;
+        return -1;
+    }
+    return 0;
+}
+
+/// @brief Read the full executable image from `fd` into an anonymous `mmap` buffer.
+/// @param fd Open file descriptor (closed on return).
+/// @param probe Initial bytes already read from `fd`.
+/// @param probeGot Number of valid bytes in `probe`.
+/// @param total Total byte size of the file.
+/// @return Mapped buffer pointer, or `nullptr` with `errno` set.
+uint8_t* loadExecFileBuffer(int fd, const uint8_t probe[4], ssize_t probeGot, size_t total) noexcept
+{
+    void* elfBuf = mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (elfBuf == MAP_FAILED) {
+        (void)close(fd);
+        return nullptr;
+    }
+    auto* dst  = static_cast<uint8_t*>(elfBuf);
+    size_t off = 0U;
+    for (ssize_t i = 0; i < probeGot; ++i)
+        dst[off++] = probe[i];
+    while (off < total) {
+        const ssize_t got = read(fd, dst + off, total - off);
+        if (got <= 0) {
+            const int saved = got < 0 ? errno : ENOEXEC;
+            (void)close(fd);
+            (void)munmap(elfBuf, total);
+            errno = saved;
+            return nullptr;
+        }
+        off += static_cast<size_t>(got);
+    }
+    (void)close(fd);
+    return dst;
+}
+
+/// @brief Skip spaces and tabs in a mapped shebang line.
+/// @param dst Mapped file buffer.
+/// @param total Buffer length.
+/// @param pos Cursor advanced past horizontal whitespace.
+void skipShebangSpaces(const uint8_t* dst, size_t total, size_t& pos) noexcept
+{
+    while (pos < total && (dst[pos] == ' ' || dst[pos] == '\t'))
+        ++pos;
+}
+
+/// @brief Test whether byte `c` ends an interpreter token on a shebang line.
+/// @param c Byte to classify.
+/// @return True for space, tab, carriage return, or line feed.
+bool isShebangDelim(uint8_t c) noexcept
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/// @brief Parse the interpreter path and optional argument from a `#!` line.
+/// @param dst Mapped file buffer starting with `#!`.
+/// @param total Buffer length.
+/// @param interp Output interpreter buffer (`128` bytes).
+/// @param optArg Output optional argument buffer (`128` bytes).
+/// @return Interpreter path length in bytes.
+size_t parseShebangFields(const uint8_t* dst, size_t total, char interp[128], char optArg[128]) noexcept
+{
+    size_t pos = 2U;
+    skipShebangSpaces(dst, total, pos);
+    size_t iLen = 0U;
+    while (pos < total && iLen + 1U < 128U && !isShebangDelim(dst[pos]))
+        interp[iLen++] = static_cast<char>(dst[pos++]);
+    skipShebangSpaces(dst, total, pos);
+    size_t oLen = 0U;
+    while (pos < total && oLen + 1U < 128U && dst[pos] != '\n' && dst[pos] != '\r')
+        optArg[oLen++] = static_cast<char>(dst[pos++]);
+    while (oLen > 0U && (optArg[oLen - 1U] == ' ' || optArg[oLen - 1U] == '\t'))
+        --oLen;
+    optArg[oLen] = '\0';
+    return iLen;
+}
+
+/// @brief Parse a `#!` shebang line and recursively invoke `execve` on the interpreter.
+/// @param dst Mapped file bytes starting with `#!`.
+/// @param total Byte length of `dst` (unmapped before returning or execing).
+/// @param pathname Script pathname.
+/// @param argv Original argument vector.
+/// @param envp Environment vector.
+/// @return Only returns `-1` on error.
+int execShebangScript(uint8_t* dst, size_t total, const char* pathname, char* const argv[], char* const envp[]) noexcept
+{
+    char interp[128] { };
+    char optArg[128] { };
+    const size_t iLen = parseShebangFields(dst, total, interp, optArg);
+    (void)munmap(dst, total);
+    if (iLen == 0U || strcmp(interp, pathname) == 0) {
+        errno = ENOEXEC;
+        return -1;
+    }
+    char* newArgv[32] { };
+    size_t outIdx     = 0U;
+    newArgv[outIdx++] = interp;
+    if (optArg[0] != '\0')
+        newArgv[outIdx++] = optArg;
+    newArgv[outIdx++] = victorios::libc::unconstChar(pathname);
+    if (argv != nullptr) {
+        for (size_t i = 1U; argv[i] != nullptr && outIdx + 1U < 32U; ++i)
+            newArgv[outIdx++] = argv[i];
+    }
+    return execve(interp, newArgv, envp);
+}
+
+/// @brief Test whether a 4-byte buffer starts with the ELF magic signature.
+/// @param b Four-byte header buffer.
+/// @return True when `b` equals `\x7fELF`.
+bool isElfMagic(const uint8_t* b) noexcept
+{
+    return b[0] == 0x7FU && b[1] == 'E' && b[2] == 'L' && b[3] == 'F';
+}
+
+/// @brief Open and header-probe state for `execve`.
+struct ExecOpenState {
+    /// @brief Calling kernel thread ID.
+    uint64_t selfTid;
+    /// @brief Initial 4-byte file header probe.
+    uint8_t probe[4];
+    /// @brief Number of bytes stored in `probe`.
+    ssize_t probeGot;
+    /// @brief True after sending `ExecNotify`.
+    bool notified;
+};
+
+/// @brief Open `pathname` and probe its first 4 bytes, trying kernel fast-path for ELF.
+/// @param pathname Executable path.
+/// @param argv Argument vector.
+/// @param envp Environment vector.
+/// @param state Input/output open and probe state.
+/// @return Open file descriptor, or `-1` on error.
+int openAndProbeExec(const char* pathname, char* const argv[], char* const envp[], ExecOpenState& state) noexcept
+{
+    int fd = open(pathname, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    state.probeGot = read(fd, state.probe, sizeof(state.probe));
+    if (state.probeGot < 2) {
+        const int saved = state.probeGot < 0 ? errno : ENOEXEC;
+        (void)close(fd);
+        errno = saved;
+        return -1;
+    }
+    if (state.probeGot == 4 && isElfMagic(state.probe) && pathname[0] == '/') {
+        (void)close(fd);
+        if (tryFastKernelExec(pathname, state.selfTid, argv, envp, state.notified) < 0)
+            return -1;
+        state.probeGot = 0;
+        return open(pathname, O_RDONLY);
+    }
+    return fd;
+}
+
+/// @brief Format one `PATH` candidate executable path into `cand`.
+/// @param cur Start of current `PATH` segment.
+/// @param segLen Length of current `PATH` segment.
+/// @param file Executable filename.
+/// @param cand Destination path buffer.
+/// @param cap Capacity of `cand` in bytes.
+void formatExecvpCandidate(const char* cur, size_t segLen, const char* file, char* cand, size_t cap) noexcept
+{
+    if (segLen == 0U) {
+        (void)snprintf(cand, cap, "./%s", file);
+        return;
+    }
+    const size_t copyLen = segLen < cap - 2U ? segLen : (cap - 2U);
+    (void)memcpy(cand, cur, copyLen);
+    cand[copyLen] = '\0';
+    if (cand[copyLen - 1U] != '/')
+        (void)strncat(cand, "/", cap - strlen(cand) - 1U);
+    (void)strncat(cand, file, cap - strlen(cand) - 1U);
+}
+
+/// @brief Drain any kernel-reaped child TIDs and report them to `posix.elf`.
+void drainKernelReapedTids() noexcept
+{
+    auto& transport = victorios::libc::detail::syscallTransport();
+    int64_t kExit   = 0LL;
+    for (;;) {
+        const int64_t reapedTid = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WaitTid),
+            0ULL, __builtin_bit_cast(uint64_t, &kExit), 1ULL);
+        if (reapedTid <= 0LL)
+            break;
+        victorios::libc::detail::IpcLockGuard lock;
+        victorios::ipc::IpcMessage rRep { };
+        (void)victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::ReportReaped,
+            static_cast<uint64_t>(reapedTid), static_cast<uint64_t>(kExit), 0ULL, rRep);
+    }
+}
+
+/// @brief Decode raw wait status word from `posix.elf` into POSIX wait status.
+/// @param rawReg Raw status register value.
+/// @return Decoded POSIX wait status integer.
+int decodeWaitStatus(uint64_t rawReg) noexcept
+{
+    const uint32_t raw = static_cast<uint32_t>(rawReg);
+    if ((raw & 0x80000000U) != 0U)
+        return static_cast<int>(raw & 0x7FFFFFFFU);
+    const int rawExit = static_cast<int>(static_cast<int64_t>(rawReg));
+    return (rawExit >= 128 && rawExit < 160) ? (rawExit - 128) : ((rawExit & 0xFF) << 8);
+}
+
+/// @brief Record a `popen` stream and child process ID pair in `g_popenTable`.
+/// @param stream Opened `FILE` stream.
+/// @param pid Child process ID.
+void registerPopenSlot(FILE* stream, pid_t pid) noexcept
+{
+    for (size_t i = 0U; i < kMaxPopenSlots; ++i) {
+        if (g_popenTable[i].stream == nullptr) {
+            g_popenTable[i].stream = stream;
+            g_popenTable[i].pid    = pid;
+            return;
+        }
+    }
 }
 
 } // namespace
@@ -88,13 +407,12 @@ extern "C" pid_t fork(void)
 {
     victorios::libc::detail::runAtForkPrepare();
     (void)fflush(nullptr);
-    int64_t pidRc = 0LL;
+    int64_t pidRc      = 0LL;
     uint64_t bindToken = 0ULL;
     {
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage rep { };
-        pidRc = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::Fork, 0ULL, 0ULL, 0ULL, rep);
+        pidRc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::Fork, 0ULL, 0ULL, 0ULL, rep);
         if (pidRc < 0LL) {
             victorios::libc::detail::runAtForkParent();
             errno = victorios::libc::toErrno(pidRc);
@@ -103,11 +421,10 @@ extern "C" pid_t fork(void)
         bindToken = rep.regs[1];
     }
 
-    auto& transport = victorios::libc::detail::syscallTransport();
-    uint32_t childSlot = 0U;
-    const int64_t kernRc = transport.syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::ForkProcess),
-        reinterpret_cast<uint64_t>(&childSlot), 0ULL, 0ULL);
+    uint32_t childSlot   = 0U;
+    const int64_t kernRc = victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::ForkProcess), __builtin_bit_cast(uint64_t, &childSlot),
+        0ULL, 0ULL);
     if (kernRc < 0LL) {
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage kRep { };
@@ -117,31 +434,15 @@ extern "C" pid_t fork(void)
         errno = victorios::libc::toErrno(kernRc);
         return -1;
     }
-
     if (kernRc == 0LL) {
-        victorios::libc::detail::resetIpcLock();
-        victorios::libc::detail::resetHeapLock();
-        victorios::libc::detail::resetMapRegistryLock();
-        victorios::libc::detail::resetStdioLocks();
-        extern void __victorios_timers_reset_fork(void) noexcept;
-        __victorios_timers_reset_fork();
-        {
-            victorios::libc::detail::IpcLockGuard lock;
-            victorios::ipc::IpcMessage tRep { };
-            (void)victorios::libc::detail::ipcClient().posixCall(
-                victorios::ipc::PosixOp::RegisterTid, getSelfTid(),
-                static_cast<uint64_t>(pidRc), bindToken, tRep);
-        }
-        victorios::libc::detail::runAtForkChild();
+        finishForkChild(pidRc, bindToken);
         return 0;
     }
-
     {
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage tRep { };
-        (void)victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::RegisterTid, static_cast<uint64_t>(kernRc),
-            static_cast<uint64_t>(pidRc), bindToken, tRep);
+        (void)victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::RegisterTid,
+            static_cast<uint64_t>(kernRc), static_cast<uint64_t>(pidRc), bindToken, tRep);
     }
     victorios::libc::detail::runAtForkParent();
     return static_cast<pid_t>(pidRc);
@@ -162,28 +463,14 @@ extern "C" int daemon(int nochdir, int noclose)
 {
     if (nochdir == 0 && chdir("/") != 0)
         return -1;
-    if (noclose == 0) {
-        const int fd = open("/dev/null", O_RDWR);
-        if (fd < 0)
-            return -1;
-        if (dup2(fd, STDIN_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0) {
-            const int saved = errno;
-            if (fd > STDERR_FILENO)
-                close(fd);
-            errno = saved;
-            return -1;
-        }
-        if (fd > STDERR_FILENO)
-            close(fd);
-    }
+    if (noclose == 0 && redirectStdioToDevNull() != 0)
+        return -1;
     const pid_t pid = fork();
     if (pid < 0)
         return -1;
     if (pid > 0)
         _exit(0);
-    if (setsid() < 0)
-        return -1;
-    return 0;
+    return setsid() < 0 ? -1 : 0;
 }
 
 /// @brief Replace the current process image with an explicit environment.
@@ -192,6 +479,7 @@ extern "C" int daemon(int nochdir, int noclose)
 /// @return Only returns `-1` on error; the last vararg is the `envp` vector.
 extern "C" int execle(const char* pathname, const char* arg, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;
     va_start(ap, arg);
     size_t count = 0U;
@@ -202,6 +490,7 @@ extern "C" int execle(const char* pathname, const char* arg, ...)
     char** const envp = va_arg(ap, char**);
     va_end(ap);
 
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     char** argv = static_cast<char**>(malloc((count + 1U) * sizeof(char*)));
     if (argv == nullptr) {
         errno = ENOMEM;
@@ -210,14 +499,60 @@ extern "C" int execle(const char* pathname, const char* arg, ...)
     va_start(ap, arg);
     size_t i = 0U;
     for (const char* a = arg; a != nullptr; a = va_arg(ap, const char*))
-        argv[i++] = const_cast<char*>(a);
+        argv[i++] = victorios::libc::unconstChar(a);
     va_end(ap);
-    argv[count] = nullptr;
-    const int rc = execve(pathname, argv, envp);
+    argv[count]     = nullptr;
+    const int rc    = execve(pathname, argv, envp);
     const int saved = errno;
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(argv);
     errno = saved;
     return rc;
+}
+
+/// @brief Execute an already-mapped ELF buffer via `ExecImage`, unmapping on failure.
+/// @param dst Mapped ELF image buffer.
+/// @param total Byte length of `dst`.
+/// @param pathname Executable path.
+/// @param argv Argument vector.
+/// @param envp Environment vector.
+/// @param state Exec open/notify state.
+/// @return Only returns `-1` on error.
+struct ExecBufferArgs {
+    /// @brief Mapped executable image bytes.
+    uint8_t* dst;
+    /// @brief Byte length of the mapped image.
+    size_t total;
+    /// @brief Executable pathname.
+    const char* pathname;
+    /// @brief Argument vector.
+    char* const* argv;
+    /// @brief Environment vector.
+    char* const* envp;
+};
+
+/// @brief Validate and execute a mapped ELF buffer via `ExecImage`.
+/// @param args Mapped image and exec arguments.
+/// @param state Open/notify state.
+/// @return Only returns `-1` on error.
+static int execMappedElf(const ExecBufferArgs& args, const ExecOpenState& state) noexcept
+{
+    if (args.total < 64U || !isElfMagic(args.dst)) {
+        (void)munmap(args.dst, args.total);
+        errno = ENOEXEC;
+        return -1;
+    }
+    if (!state.notified && sendExecNotify(args.pathname, state.selfTid) != 0) {
+        (void)munmap(args.dst, args.total);
+        return -1;
+    }
+    const int64_t execRc = victorios::libc::detail::syscallTransport().syscall4(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage), __builtin_bit_cast(uint64_t, args.dst),
+        static_cast<uint64_t>(args.total), __builtin_bit_cast(uint64_t, args.argv),
+        __builtin_bit_cast(uint64_t, args.envp));
+    (void)munmap(args.dst, args.total);
+    errno = victorios::libc::toErrno(execRc);
+    return -1;
 }
 
 /// @brief Replace the current process image with executable `pathname`.
@@ -227,188 +562,28 @@ extern "C" int execle(const char* pathname, const char* arg, ...)
 /// @return Only returns `-1` on error.
 extern "C" int execve(const char* pathname, char* const argv[], char* const envp[])
 {
-    if (pathname == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
     struct stat st { };
-    if (stat(pathname, &st) != 0)
+    if (validateExecTarget(pathname, st) != 0)
         return -1;
-    if (S_ISDIR(st.st_mode)) {
-        errno = EACCES;
-        return -1;
-    }
-    if ((st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0U) {
-        errno = EACCES;
-        return -1;
-    }
-    if (st.st_size < 2 || st.st_size > 4194304) {
-        errno = ENOEXEC;
-        return -1;
-    }
 
-    auto& transport = victorios::libc::detail::syscallTransport();
-    const uint64_t selfTid = getSelfTid();
+    ExecOpenState state { getSelfTid(), { }, 0, false };
     if (pathname[0] == '/' && st.st_dev <= 1) {
-        const int64_t probeRc = transport.syscall4(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
-            reinterpret_cast<uint64_t>(pathname), UINT64_MAX - 2ULL,
-            static_cast<uint64_t>(st.st_size), 0ULL);
-        if (probeRc == 0LL) {
-            {
-                victorios::libc::detail::IpcLockGuard lock;
-                const size_t pathLen = victorios::libc::detail::ipcClient().copyPath(pathname);
-                victorios::ipc::IpcMessage nRep { };
-                const int64_t nRc = victorios::libc::detail::ipcClient().posixCall(
-                    victorios::ipc::PosixOp::ExecNotify, static_cast<uint64_t>(pathLen), selfTid,
-                    0ULL, nRep);
-                if (nRc < 0LL) {
-                    errno = victorios::libc::toErrno(nRc);
-                    return -1;
-                }
-            }
-            const int64_t fastRc = transport.syscall4(
-                static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
-                reinterpret_cast<uint64_t>(pathname), 0ULL, reinterpret_cast<uint64_t>(argv),
-                reinterpret_cast<uint64_t>(envp));
-            if (fastRc != -ENOENT) {
-                errno = victorios::libc::toErrno(fastRc);
-                return -1;
-            }
-        }
+        const int64_t probeRc = victorios::libc::detail::syscallTransport().syscall4(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage), __builtin_bit_cast(uint64_t, pathname),
+            UINT64_MAX - 2ULL, static_cast<uint64_t>(st.st_size), 0ULL);
+        if (probeRc == 0LL && tryFastKernelExec(pathname, state.selfTid, argv, envp, state.notified) < 0)
+            return -1;
     }
-
-    int fd = open(pathname, O_RDONLY);
+    const int fd = openAndProbeExec(pathname, argv, envp, state);
     if (fd < 0)
         return -1;
-
-    uint8_t probe[4] { };
-    ssize_t probeGot = read(fd, probe, sizeof(probe));
-    if (probeGot < 2) {
-        const int saved = probeGot < 0 ? errno : ENOEXEC;
-        (void)close(fd);
-        errno = saved;
-        return -1;
-    }
-
-    bool notified = false;
-    if (probeGot == 4 && probe[0] == 0x7FU && probe[1] == 'E' && probe[2] == 'L' && probe[3] == 'F'
-        && pathname[0] == '/') {
-        (void)close(fd);
-        fd = -1;
-        {
-            victorios::libc::detail::IpcLockGuard lock;
-            const size_t pathLen = victorios::libc::detail::ipcClient().copyPath(pathname);
-            victorios::ipc::IpcMessage nRep { };
-            const int64_t nRc = victorios::libc::detail::ipcClient().posixCall(
-                victorios::ipc::PosixOp::ExecNotify, static_cast<uint64_t>(pathLen), selfTid, 0ULL, nRep);
-            if (nRc < 0LL) {
-                errno = victorios::libc::toErrno(nRc);
-                return -1;
-            }
-        }
-        notified = true;
-        const int64_t fastRc = transport.syscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
-            reinterpret_cast<uint64_t>(pathname), 0ULL, reinterpret_cast<uint64_t>(argv),
-            reinterpret_cast<uint64_t>(envp));
-        if (fastRc != -ENOENT) {
-            errno = victorios::libc::toErrno(fastRc);
-            return -1;
-        }
-        fd = open(pathname, O_RDONLY);
-        if (fd < 0)
-            return -1;
-        probeGot = 0;
-    }
-
     const size_t total = static_cast<size_t>(st.st_size);
-    void* elfBuf = mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (elfBuf == MAP_FAILED) {
-        (void)close(fd);
+    uint8_t* dst       = loadExecFileBuffer(fd, state.probe, state.probeGot, total);
+    if (dst == nullptr)
         return -1;
-    }
-
-    auto* dst = static_cast<uint8_t*>(elfBuf);
-    size_t off = 0U;
-    for (ssize_t i = 0; i < probeGot; ++i)
-        dst[off++] = probe[i];
-    while (off < total) {
-        const ssize_t got = read(fd, dst + off, total - off);
-        if (got <= 0) {
-            const int saved = got < 0 ? errno : ENOEXEC;
-            (void)close(fd);
-            (void)munmap(elfBuf, total);
-            errno = saved;
-            return -1;
-        }
-        off += static_cast<size_t>(got);
-    }
-    (void)close(fd);
-
-    if (total >= 2U && dst[0] == '#' && dst[1] == '!') {
-        size_t pos = 2U;
-        while (pos < total && (dst[pos] == ' ' || dst[pos] == '\t'))
-            ++pos;
-        char interp[128] { };
-        size_t iLen = 0U;
-        while (pos < total && iLen + 1U < sizeof(interp)
-            && dst[pos] != ' ' && dst[pos] != '\t' && dst[pos] != '\n' && dst[pos] != '\r') {
-            interp[iLen++] = static_cast<char>(dst[pos++]);
-        }
-        interp[iLen] = '\0';
-        while (pos < total && (dst[pos] == ' ' || dst[pos] == '\t'))
-            ++pos;
-        char optArg[128] { };
-        size_t oLen = 0U;
-        while (pos < total && oLen + 1U < sizeof(optArg) && dst[pos] != '\n' && dst[pos] != '\r')
-            optArg[oLen++] = static_cast<char>(dst[pos++]);
-        while (oLen > 0U && (optArg[oLen - 1U] == ' ' || optArg[oLen - 1U] == '\t'))
-            --oLen;
-        optArg[oLen] = '\0';
-        (void)munmap(elfBuf, total);
-        if (iLen == 0U || strcmp(interp, pathname) == 0) {
-            errno = ENOEXEC;
-            return -1;
-        }
-        char* newArgv[32] { };
-        size_t outIdx = 0U;
-        newArgv[outIdx++] = interp;
-        if (oLen > 0U)
-            newArgv[outIdx++] = optArg;
-        newArgv[outIdx++] = const_cast<char*>(pathname);
-        if (argv != nullptr) {
-            for (size_t i = 1U; argv[i] != nullptr && outIdx + 1U < 32U; ++i)
-                newArgv[outIdx++] = argv[i];
-        }
-        newArgv[outIdx] = nullptr;
-        return execve(interp, newArgv, envp);
-    }
-
-    if (total < 64U || dst[0] != 0x7FU || dst[1] != 'E' || dst[2] != 'L' || dst[3] != 'F') {
-        (void)munmap(elfBuf, total);
-        errno = ENOEXEC;
-        return -1;
-    }
-
-    if (!notified) {
-        victorios::libc::detail::IpcLockGuard lock;
-        const size_t pathLen = victorios::libc::detail::ipcClient().copyPath(pathname);
-        victorios::ipc::IpcMessage nRep { };
-        const int64_t nRc = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::ExecNotify, static_cast<uint64_t>(pathLen), selfTid, 0ULL, nRep);
-        if (nRc < 0LL) {
-            (void)munmap(elfBuf, total);
-            errno = victorios::libc::toErrno(nRc);
-            return -1;
-        }
-    }
-
-    const int64_t execRc = transport.syscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage),
-        reinterpret_cast<uint64_t>(elfBuf), static_cast<uint64_t>(total), reinterpret_cast<uint64_t>(argv),
-        reinterpret_cast<uint64_t>(envp));
-    (void)munmap(elfBuf, total);
-    errno = victorios::libc::toErrno(execRc);
-    return -1;
+    if (total >= 2U && dst[0] == '#' && dst[1] == '!')
+        return execShebangScript(dst, total, pathname, argv, envp);
+    return execMappedElf(ExecBufferArgs { dst, total, pathname, argv, envp }, state);
 }
 
 /// @brief Replace process image using current `environ`.
@@ -438,21 +613,12 @@ extern "C" int execvp(const char* file, char* const argv[])
         pathEnv = _PATH_DEFPATH;
 
     char cand[PATH_MAX] { };
-    int lastErr = ENOENT;
+    int lastErr     = ENOENT;
     const char* cur = pathEnv;
     while (*cur != '\0') {
-        const char* colon = strchr(cur, ':');
+        const char* colon   = strchr(cur, ':');
         const size_t segLen = colon != nullptr ? static_cast<size_t>(colon - cur) : strlen(cur);
-        if (segLen == 0U) {
-            (void)snprintf(cand, sizeof(cand), "./%s", file);
-        } else {
-            const size_t copyLen = segLen < sizeof(cand) - 2U ? segLen : (sizeof(cand) - 2U);
-            (void)memcpy(cand, cur, copyLen);
-            cand[copyLen] = '\0';
-            if (cand[copyLen - 1U] != '/')
-                (void)strncat(cand, "/", sizeof(cand) - strlen(cand) - 1U);
-            (void)strncat(cand, file, sizeof(cand) - strlen(cand) - 1U);
-        }
+        formatExecvpCandidate(cur, segLen, file, cand, sizeof(cand));
         (void)execve(cand, argv, environ);
         if (errno == EACCES)
             lastErr = EACCES;
@@ -471,13 +637,14 @@ extern "C" int execvp(const char* file, char* const argv[])
 extern "C" int execl(const char* pathname, const char* arg, ...)
 {
     char* argv[64] { };
-    argv[0] = const_cast<char*>(arg);
+    argv[0]    = victorios::libc::unconstChar(arg);
     size_t idx = 1U;
     if (arg != nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, arg);
         while (idx + 1U < 64U) {
-            char* next = va_arg(ap, char*);
+            char* next  = va_arg(ap, char*);
             argv[idx++] = next;
             if (next == nullptr)
                 break;
@@ -495,13 +662,14 @@ extern "C" int execl(const char* pathname, const char* arg, ...)
 extern "C" int execlp(const char* file, const char* arg, ...)
 {
     char* argv[64] { };
-    argv[0] = const_cast<char*>(arg);
+    argv[0]    = victorios::libc::unconstChar(arg);
     size_t idx = 1U;
     if (arg != nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, arg);
         while (idx + 1U < 64U) {
-            char* next = va_arg(ap, char*);
+            char* next  = va_arg(ap, char*);
             argv[idx++] = next;
             if (next == nullptr)
                 break;
@@ -522,35 +690,17 @@ extern "C" pid_t wait4(pid_t pid, int* status, int options, struct rusage* rusag
 {
     if (rusage != nullptr)
         (void)memset(rusage, 0, sizeof(*rusage));
-    auto& transport = victorios::libc::detail::syscallTransport();
+    auto& transport     = victorios::libc::detail::syscallTransport();
     uint32_t yieldSpins = 0U;
 
     for (;;) {
-        int64_t kExit = 0LL;
-        for (;;) {
-            const int64_t reapedTid = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WaitTid),
-                0ULL, reinterpret_cast<uint64_t>(&kExit), 1ULL);
-            if (reapedTid <= 0LL)
-                break;
-            victorios::libc::detail::IpcLockGuard lock;
-            victorios::ipc::IpcMessage rRep { };
-            (void)victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::ReportReaped,
-                static_cast<uint64_t>(reapedTid), static_cast<uint64_t>(kExit), 0ULL, rRep);
-        }
-
+        drainKernelReapedTids();
+        victorios::ipc::IpcMessage rep { };
         int64_t rc = 0LL;
-        uint64_t rawReg = 0ULL;
-        uint64_t userTicks = 0ULL;
-        uint64_t sysTicks = 0ULL;
         {
             victorios::libc::detail::IpcLockGuard lock;
-            victorios::ipc::IpcMessage rep { };
-            rc = victorios::libc::detail::ipcClient().posixCall(
-                victorios::ipc::PosixOp::WaitPid, static_cast<uint64_t>(static_cast<int64_t>(pid)),
-                static_cast<uint64_t>(options), 0ULL, rep);
-            rawReg = rep.regs[1];
-            userTicks = rep.regs[2];
-            sysTicks = rep.regs[3];
+            rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::WaitPid,
+                static_cast<uint64_t>(static_cast<int64_t>(pid)), static_cast<uint64_t>(options), 0ULL, rep);
         }
         if (rc < 0LL) {
             errno = victorios::libc::toErrno(rc);
@@ -560,32 +710,23 @@ extern "C" pid_t wait4(pid_t pid, int* status, int options, struct rusage* rusag
             if (__victorios_sigchld_ignored != 0)
                 continue;
             if (rusage != nullptr) {
-                ticksToTimeval(userTicks, rusage->ru_utime);
-                ticksToTimeval(sysTicks, rusage->ru_stime);
+                ticksToTimeval(rep.regs[2], rusage->ru_utime);
+                ticksToTimeval(rep.regs[3], rusage->ru_stime);
             }
-            if (status != nullptr) {
-                const uint32_t raw = static_cast<uint32_t>(rawReg);
-                if ((raw & 0x80000000U) != 0U)
-                    *status = static_cast<int>(raw & 0x7FFFFFFFU);
-                else {
-                    const int rawExit = static_cast<int>(static_cast<int64_t>(rawReg));
-                    *status = (rawExit >= 128 && rawExit < 160) ? (rawExit - 128)
-                                                                : ((rawExit & 0xFF) << 8);
-                }
-            }
+            if (status != nullptr)
+                *status = decodeWaitStatus(rep.regs[1]);
             return static_cast<pid_t>(rc);
         }
         if ((options & WNOHANG) != 0)
             return 0;
         if (yieldSpins < 16U) {
             ++yieldSpins;
-            (void)transport.syscall3(
-                static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
+            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
             continue;
         }
         int waiter = 0;
         (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
-            reinterpret_cast<uint64_t>(&waiter), 0ULL, 1ULL);
+            __builtin_bit_cast(uint64_t, &waiter), 0ULL, 1ULL);
     }
 }
 
@@ -630,7 +771,7 @@ extern "C" int waitid(idtype_t idtype, id_t id, siginfo_t* infop, int options)
         target = static_cast<pid_t>(id);
     else if (idtype == P_PGID)
         target = -static_cast<pid_t>(id);
-    int status = 0;
+    int status         = 0;
     const pid_t reaped = waitpid(target, &status, options);
     if (reaped < 0)
         return -1;
@@ -638,12 +779,12 @@ extern "C" int waitid(idtype_t idtype, id_t id, siginfo_t* infop, int options)
         (void)memset(infop, 0, sizeof(*infop));
         if (reaped > 0) {
             infop->si_signo = SIGCHLD;
-            infop->si_pid = reaped;
+            infop->si_pid   = reaped;
             if (WIFSIGNALED(status)) {
-                infop->si_code = CLD_KILLED;
+                infop->si_code   = CLD_KILLED;
                 infop->si_status = WTERMSIG(status);
             } else {
-                infop->si_code = CLD_EXITED;
+                infop->si_code   = CLD_EXITED;
                 infop->si_status = WEXITSTATUS(status);
             }
         }
@@ -662,8 +803,8 @@ extern "C" int system(const char* command)
     if (pid < 0)
         return -1;
     if (pid == 0) {
-        char* const argv[] = { const_cast<char*>("sh"), const_cast<char*>("-c"),
-            const_cast<char*>(command), nullptr };
+        char* const argv[] = { victorios::libc::unconstChar("sh"), victorios::libc::unconstChar("-c"),
+            victorios::libc::unconstChar(command), nullptr };
         (void)execve(_PATH_BSHELL, argv, environ);
         _exit(127);
     }
@@ -671,6 +812,21 @@ extern "C" int system(const char* command)
     if (waitpid(pid, &status, 0) < 0)
         return -1;
     return status;
+}
+
+/// @brief Child process body for `popen`: wire pipe end and exec `/bin/sh -c`.
+/// @param fds Pipe file descriptor pair.
+/// @param isRead True when parent reads from child stdout.
+/// @param command Shell command string.
+[[noreturn]] static void execPopenChild(const int fds[2], bool isRead, const char* command) noexcept
+{
+    (void)dup2(isRead ? fds[1] : fds[0], isRead ? STDOUT_FILENO : STDIN_FILENO);
+    (void)close(fds[0]);
+    (void)close(fds[1]);
+    char* const argv[] = { victorios::libc::unconstChar("sh"), victorios::libc::unconstChar("-c"),
+        victorios::libc::unconstChar(command), nullptr };
+    (void)execve(_PATH_BSHELL, argv, environ);
+    _exit(127);
 }
 
 /// @brief Open a pipe stream running shell `command` in `"r"` or `"w"` mode.
@@ -692,33 +848,17 @@ extern "C" FILE* popen(const char* command, const char* type)
         (void)close(fds[1]);
         return nullptr;
     }
-    if (pid == 0) {
-        if (type[0] == 'r') {
-            (void)dup2(fds[1], STDOUT_FILENO);
-        } else {
-            (void)dup2(fds[0], STDIN_FILENO);
-        }
-        (void)close(fds[0]);
-        (void)close(fds[1]);
-        char* const argv[] = { const_cast<char*>("sh"), const_cast<char*>("-c"),
-            const_cast<char*>(command), nullptr };
-        (void)execve(_PATH_BSHELL, argv, environ);
-        _exit(127);
-    }
-    const int parentFd = (type[0] == 'r') ? fds[0] : fds[1];
-    (void)close((type[0] == 'r') ? fds[1] : fds[0]);
+    const bool isRead = (type[0] == 'r');
+    if (pid == 0)
+        execPopenChild(fds, isRead, command);
+    const int parentFd = isRead ? fds[0] : fds[1];
+    (void)close(isRead ? fds[1] : fds[0]);
     FILE* stream = fdopen(parentFd, type);
     if (stream == nullptr) {
         (void)close(parentFd);
         return nullptr;
     }
-    for (size_t i = 0U; i < kMaxPopenSlots; ++i) {
-        if (g_popenTable[i].stream == nullptr) {
-            g_popenTable[i].stream = stream;
-            g_popenTable[i].pid = pid;
-            break;
-        }
-    }
+    registerPopenSlot(stream, pid);
     return stream;
 }
 
@@ -730,9 +870,9 @@ extern "C" int pclose(FILE* stream)
     pid_t pid = -1;
     for (size_t i = 0U; i < kMaxPopenSlots; ++i) {
         if (g_popenTable[i].stream == stream) {
-            pid = g_popenTable[i].pid;
+            pid                    = g_popenTable[i].pid;
             g_popenTable[i].stream = nullptr;
-            g_popenTable[i].pid = -1;
+            g_popenTable[i].pid    = -1;
             break;
         }
     }
@@ -753,8 +893,8 @@ extern "C" pid_t getppid(void)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetPpid, 0ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetPpid, 0ULL, 0ULL, 0ULL, rep);
     return rc >= 0LL ? static_cast<pid_t>(rc) : 1;
 }
 
@@ -764,8 +904,8 @@ extern "C" uid_t getuid(void)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
     return rc >= 0LL ? static_cast<uid_t>(rep.regs[2] & 0xFFFFFFFFULL) : 0U;
 }
 
@@ -775,8 +915,8 @@ extern "C" uid_t geteuid(void)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
     return rc >= 0LL ? static_cast<uid_t>(rep.regs[2] >> 32U) : 0U;
 }
 
@@ -786,8 +926,8 @@ extern "C" gid_t getgid(void)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
     return rc >= 0LL ? static_cast<gid_t>(rep.regs[3] & 0xFFFFFFFFULL) : 0U;
 }
 
@@ -797,8 +937,8 @@ extern "C" gid_t getegid(void)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetCreds, 1ULL, 0ULL, 0ULL, rep);
     return rc >= 0LL ? static_cast<gid_t>(rep.regs[3] >> 32U) : 0U;
 }
 
@@ -846,8 +986,8 @@ extern "C" int getgroups(int size, gid_t list[])
     }
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetGroups, 0ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetGroups, 0ULL, 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -855,8 +995,8 @@ extern "C" int getgroups(int size, gid_t list[])
     constexpr size_t kMaxIpcGroups = victorios::ipc::kIpcDataMax / sizeof(gid_t) < victorios::sys::kMaxGroups
         ? (victorios::ipc::kIpcDataMax / sizeof(gid_t))
         : victorios::sys::kMaxGroups;
-    const size_t rawCount = rep.regs[0] > kMaxIpcGroups ? kMaxIpcGroups : static_cast<size_t>(rep.regs[0]);
-    const int count = static_cast<int>(rawCount);
+    const size_t rawCount          = rep.regs[0] > kMaxIpcGroups ? kMaxIpcGroups : static_cast<size_t>(rep.regs[0]);
+    const int count                = static_cast<int>(rawCount);
     if (size == 0)
         return count;
     if (size < 0 || size < count) {
@@ -906,8 +1046,7 @@ extern "C" pid_t getpgid(pid_t pid)
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetPgid, static_cast<uint64_t>(static_cast<int64_t>(pid)), 0ULL, 0ULL,
-        rep);
+        victorios::ipc::PosixOp::GetPgid, static_cast<uint64_t>(static_cast<int64_t>(pid)), 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -923,9 +1062,8 @@ extern "C" int setpgid(pid_t pid, pid_t pgid)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::SetPgid, static_cast<uint64_t>(static_cast<int64_t>(pid)),
-        static_cast<uint64_t>(static_cast<int64_t>(pgid)), 0ULL, rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SetPgid,
+        static_cast<uint64_t>(static_cast<int64_t>(pid)), static_cast<uint64_t>(static_cast<int64_t>(pgid)), 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -955,8 +1093,7 @@ extern "C" pid_t getsid(pid_t pid)
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetSid, static_cast<uint64_t>(static_cast<int64_t>(pid)), 0ULL, 0ULL,
-        rep);
+        victorios::ipc::PosixOp::GetSid, static_cast<uint64_t>(static_cast<int64_t>(pid)), 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -970,8 +1107,8 @@ extern "C" pid_t setsid(void)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::SetSid, 0ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SetSid, 0ULL, 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -1014,9 +1151,9 @@ extern "C" int setrlimit(int resource, const struct rlimit* rlim)
     }
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::SetRlimit, static_cast<uint64_t>(resource),
-        static_cast<uint64_t>(rlim->rlim_cur), static_cast<uint64_t>(rlim->rlim_max), rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SetRlimit,
+        static_cast<uint64_t>(resource), static_cast<uint64_t>(rlim->rlim_cur), static_cast<uint64_t>(rlim->rlim_max),
+        rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -1024,8 +1161,8 @@ extern "C" int setrlimit(int resource, const struct rlimit* rlim)
     // The kernel enforces RLIMIT_AS on VmMap directly; keep it in sync.
     if (resource == RLIMIT_AS) {
         (void)victorios::libc::detail::syscallTransport().syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitAs),
-            static_cast<uint64_t>(rlim->rlim_cur), static_cast<uint64_t>(rlim->rlim_max), 0ULL);
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitAs), static_cast<uint64_t>(rlim->rlim_cur),
+            static_cast<uint64_t>(rlim->rlim_max), 0ULL);
     }
     // The kernel enforces RLIMIT_MEMLOCK for MCL_FUTURE mappings; keep it in sync.
     if (resource == RLIMIT_MEMLOCK) {
@@ -1051,16 +1188,15 @@ extern "C" int getrusage(int who, struct rusage* usage)
         uint64_t cpuTicks[2] { 0ULL, 0ULL };
         // Mode 1: process-wide user and system CPU tick sums.
         (void)victorios::libc::detail::syscallTransport().syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks),
-            reinterpret_cast<uint64_t>(cpuTicks), 1ULL, 0ULL);
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), __builtin_bit_cast(uint64_t, &cpuTicks[0]),
+            1ULL, 0ULL);
         ticksToTimeval(cpuTicks[0], usage->ru_utime);
         ticksToTimeval(cpuTicks[1], usage->ru_stime);
     } else {
         victorios::libc::detail::IpcLockGuard lock;
         victorios::ipc::IpcMessage rep { };
         const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::GetRusage, static_cast<uint64_t>(static_cast<int64_t>(who)), 0ULL,
-            0ULL, rep);
+            victorios::ipc::PosixOp::GetRusage, static_cast<uint64_t>(static_cast<int64_t>(who)), 0ULL, 0ULL, rep);
         if (rc < 0LL) {
             errno = victorios::libc::toErrno(rc);
             return -1;
@@ -1084,8 +1220,7 @@ extern "C" int getpriority(int which, id_t who)
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetPriority, static_cast<uint64_t>(which),
-        static_cast<uint64_t>(who), 0ULL, rep);
+        victorios::ipc::PosixOp::GetPriority, static_cast<uint64_t>(which), static_cast<uint64_t>(who), 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -1106,9 +1241,9 @@ extern "C" int setpriority(int which, id_t who, int prio)
     }
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::SetPriority, static_cast<uint64_t>(which),
-        static_cast<uint64_t>(who), static_cast<uint64_t>(static_cast<int64_t>(prio)), rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SetPriority,
+        static_cast<uint64_t>(which), static_cast<uint64_t>(who), static_cast<uint64_t>(static_cast<int64_t>(prio)),
+        rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -1121,7 +1256,7 @@ extern "C" int setpriority(int which, id_t who, int prio)
 /// @return New priority value, or `-1`.
 extern "C" int nice(int inc)
 {
-    errno = 0;
+    errno         = 0;
     const int cur = getpriority(PRIO_PROCESS, 0U);
     if (errno != 0)
         return -1;
@@ -1140,12 +1275,12 @@ extern "C" int uname(struct utsname* buf)
         return -1;
     }
     (void)memset(buf, 0, sizeof(*buf));
-    (void)strcpy(buf->sysname, "victorios");
+    (void)memcpy(buf->sysname, "victorios", 10U);
     (void)gethostname(buf->nodename, sizeof(buf->nodename));
-    (void)strcpy(buf->release, "0.6.0");
-    (void)strcpy(buf->version, "victorios C++23");
-    (void)strcpy(buf->machine, "x86_64");
-    (void)strcpy(buf->domainname, "localdomain");
+    (void)memcpy(buf->release, "0.6.0", 6U);
+    (void)memcpy(buf->version, "victorios C++23", 16U);
+    (void)memcpy(buf->machine, "x86_64", 7U);
+    (void)memcpy(buf->domainname, "localdomain", 12U);
     return 0;
 }
 
@@ -1168,7 +1303,7 @@ extern "C" int gethostname(char* name, size_t len)
         return -1;
     }
     const size_t hostLen = static_cast<size_t>(rep.regs[0]);
-    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    auto* shared         = victorios::libc::detail::syscallTransport().sharedBuffer();
     if (hostLen >= len || hostLen >= victorios::ipc::kIpcPathMax) {
         errno = ENAMETOOLONG;
         return -1;
@@ -1219,7 +1354,7 @@ extern "C" int getlogin_r(char* buf, size_t bufsize)
 {
     if (buf == nullptr || bufsize < 5U)
         return ERANGE;
-    (void)strcpy(buf, "root");
+    (void)memcpy(buf, "root", 5U);
     return 0;
 }
 
@@ -1261,171 +1396,159 @@ extern "C" int getpagesize(void)
     return 4096;
 }
 
+namespace {
+
+/// @brief Key-value entry mapping a `_SC_*` selector to its runtime value.
+struct SysconfEntry {
+    /// @brief `_SC_*` configuration identifier.
+    int name;
+    /// @brief Configured value returned by `sysconf`.
+    long value;
+};
+
+/// @brief Static lookup table backing `sysconf`.
+constexpr SysconfEntry kSysconfTable[] = {
+    { _SC_PAGESIZE, 4096L },
+    { _SC_CLK_TCK, 100L },
+    { _SC_OPEN_MAX, OPEN_MAX },
+    { _SC_NPROCESSORS_ONLN, 1L },
+    { _SC_NPROCESSORS_CONF, 1L },
+    { _SC_PHYS_PAGES, 65536L },
+    { _SC_ARG_MAX, 65536L },
+    { _SC_CHILD_MAX, 64L },
+    { _SC_NGROUPS_MAX, NGROUPS_MAX },
+    { _SC_LINE_MAX, 2048L },
+    { _SC_GETPW_R_SIZE_MAX, 1024L },
+    { _SC_GETGR_R_SIZE_MAX, 1024L },
+    { _SC_HOST_NAME_MAX, 64L },
+    { _SC_LOGIN_NAME_MAX, 32L },
+    { _SC_SYMLOOP_MAX, 8L },
+    { _SC_PATH_MAX, 256L },
+    { _SC_NAME_MAX, 255L },
+    { _SC_PIPE_BUF, 4096L },
+    { _SC_ASYNC_IO, 202405L },
+    { _SC_ASYNCHRONOUS_IO, 202405L },
+    { _SC_SYNC_IO, 202405L },
+    { _SC_JOB_CONTROL, 202405L },
+    { _SC_SAVED_IDS, 202405L },
+    { _SC_ADVISORY_INFO, 202405L },
+    { _SC_BARRIERS, 202405L },
+    { _SC_CLOCK_SELECTION, 202405L },
+    { _SC_CPUTIME, 202405L },
+    { _SC_FSYNC, 202405L },
+    { _SC_IPV6, 202405L },
+    { _SC_MAPPED_FILES, 202405L },
+    { _SC_MEMLOCK, 202405L },
+    { _SC_MEMLOCK_RANGE, 202405L },
+    { _SC_MEMORY_PROTECTION, 202405L },
+    { _SC_MESSAGE_PASSING, 202405L },
+    { _SC_MONOTONIC_CLOCK, 202405L },
+    { _SC_PRIORITIZED_IO, 202405L },
+    { _SC_PRIORITY_SCHEDULING, 202405L },
+    { _SC_RAW_SOCKETS, 202405L },
+    { _SC_READER_WRITER_LOCKS, 202405L },
+    { _SC_REALTIME_SIGNALS, 202405L },
+    { _SC_REGEXP, 202405L },
+    { _SC_SEMAPHORES, 202405L },
+    { _SC_SHARED_MEMORY_OBJECTS, 202405L },
+    { _SC_SHELL, 202405L },
+    { _SC_SPAWN, 202405L },
+    { _SC_SPIN_LOCKS, 202405L },
+    { _SC_SYNCHRONIZED_IO, 202405L },
+    { _SC_THREADS, 202405L },
+    { _SC_THREAD_ATTR_STACKADDR, 202405L },
+    { _SC_THREAD_ATTR_STACKSIZE, 202405L },
+    { _SC_THREAD_CPUTIME, 202405L },
+    { _SC_THREAD_PRIORITY_SCHEDULING, 202405L },
+    { _SC_THREAD_PRIO_INHERIT, 202405L },
+    { _SC_THREAD_PRIO_PROTECT, 202405L },
+    { _SC_THREAD_PROCESS_SHARED, 202405L },
+    { _SC_THREAD_SAFE_FUNCTIONS, 202405L },
+    { _SC_THREAD_THREADS_MAX, 202405L },
+    { _SC_TIMEOUTS, 202405L },
+    { _SC_TIMERS, 202405L },
+    { _SC_TYPED_MEMORY_OBJECTS, 202405L },
+    { _SC_2_VERSION, 202405L },
+    { _SC_XOPEN_REALTIME, 1L },
+    { _SC_XOPEN_REALTIME_THREADS, 1L },
+    { _SC_XOPEN_SHM, 1L },
+    { _SC_XOPEN_UNIX, 1L },
+    { _SC_XOPEN_ENH_I18N, 1L },
+    { _SC_XOPEN_VERSION, 800L },
+    { _SC_VERSION, 202405L },
+    { _SC_STREAM_MAX, 32L },
+    { _SC_TZNAME_MAX, 16L },
+    { _SC_AIO_LISTIO_MAX, SEM_NSEMS_MAX },
+    { _SC_AIO_MAX, SEM_NSEMS_MAX },
+    { _SC_AIO_PRIO_DELTA_MAX, SEM_NSEMS_MAX },
+    { _SC_DELAYTIMER_MAX, SEM_NSEMS_MAX },
+    { _SC_MQ_OPEN_MAX, SEM_NSEMS_MAX },
+    { _SC_MQ_PRIO_MAX, SEM_NSEMS_MAX },
+    { _SC_RTSIG_MAX, SEM_NSEMS_MAX },
+    { _SC_SEM_NSEMS_MAX, SEM_NSEMS_MAX },
+    { _SC_SEM_VALUE_MAX, 64L },
+    { _SC_TIMER_MAX, 64L },
+    { _SC_IOV_MAX, 64L },
+    { _SC_THREAD_DESTRUCTOR_ITERATIONS, 64L },
+    { _SC_THREAD_KEYS_MAX, 64L },
+    { _SC_ATEXIT_MAX, 64L },
+    { _SC_BC_BASE_MAX, 64L },
+    { _SC_BC_DIM_MAX, 64L },
+    { _SC_BC_SCALE_MAX, 64L },
+    { _SC_BC_STRING_MAX, 64L },
+    { _SC_COLL_WEIGHTS_MAX, 64L },
+    { _SC_EXPR_NEST_MAX, 64L },
+    { _SC_RE_DUP_MAX, 64L },
+    { _SC_SIGQUEUE_MAX, 128L },
+    { _SC_THREAD_STACK_MIN, 16384L },
+    { _SC_TRACE, 202405L },
+    { _SC_TRACE_EVENT_FILTER, 202405L },
+    { _SC_TRACE_EVENT_NAME_MAX, 202405L },
+    { _SC_TRACE_INHERIT, 202405L },
+    { _SC_TRACE_LOG, 202405L },
+    { _SC_TRACE_NAME_MAX, 202405L },
+    { _SC_TRACE_SYS_MAX, 202405L },
+    { _SC_TRACE_USER_EVENT_MAX, 202405L },
+    { _SC_XOPEN_CRYPT, 202405L },
+    { _SC_SPORADIC_SERVER, 202405L },
+    { _SC_THREAD_SPORADIC_SERVER, 202405L },
+    { _SC_THREAD_ROBUST_PRIO_INHERIT, -1L },
+    { _SC_THREAD_ROBUST_PRIO_PROTECT, -1L },
+    { _SC_2_C_BIND, -1L },
+    { _SC_2_C_DEV, -1L },
+    { _SC_2_FORT_DEV, -1L },
+    { _SC_2_FORT_RUN, -1L },
+    { _SC_2_LOCALEDEF, -1L },
+    { _SC_2_PBS, -1L },
+    { _SC_2_PBS_ACCOUNTING, -1L },
+    { _SC_2_PBS_CHECKPOINT, -1L },
+    { _SC_2_PBS_LOCATE, -1L },
+    { _SC_2_PBS_MESSAGE, -1L },
+    { _SC_2_PBS_TRACK, -1L },
+    { _SC_2_SW_DEV, -1L },
+    { _SC_2_UPE, -1L },
+    { _SC_2_CHAR_TERM, -1L },
+    { _SC_XOPEN_STREAMS, -1L },
+    { _SC_XOPEN_UUCP, -1L },
+    { _SC_V7_ILP32_OFF32, -1L },
+    { _SC_V7_ILP32_OFFBIG, -1L },
+    { _SC_V7_LP64_OFF64, -1L },
+    { _SC_V7_LPBIG_OFFBIG, -1L },
+};
+
+} // namespace
+
 /// @brief Query runtime system configuration value for `name`.
 /// @param name Configuration parameter identifier (`_SC_*`).
 /// @return Configuration value, or `-1`.
 extern "C" long sysconf(int name)
 {
-    switch (name) {
-    case _SC_PAGESIZE:
-        return 4096L;
-    case _SC_CLK_TCK:
-        return 100L;
-    case _SC_OPEN_MAX:
-        return OPEN_MAX;
-    case _SC_NPROCESSORS_ONLN:
-    case _SC_NPROCESSORS_CONF:
-        return 1L;
-    case _SC_PHYS_PAGES:
-        return 65536L;
-    case _SC_ARG_MAX:
-        return 65536L;
-    case _SC_CHILD_MAX:
-        return 64L;
-    case _SC_NGROUPS_MAX:
-        return NGROUPS_MAX;
-    case _SC_LINE_MAX:
-        return 2048L;
-    case _SC_GETPW_R_SIZE_MAX:
-    case _SC_GETGR_R_SIZE_MAX:
-        return 1024L;
-    case _SC_HOST_NAME_MAX:
-        return 64L;
-    case _SC_LOGIN_NAME_MAX:
-        return 32L;
-    case _SC_SYMLOOP_MAX:
-        return 8L;
-    case _SC_PATH_MAX:
-        return 256L;
-    case _SC_NAME_MAX:
-        return 255L;
-    case _SC_PIPE_BUF:
-        return 4096L;
-    case _SC_ASYNC_IO:
-    case _SC_ASYNCHRONOUS_IO:
-    case _SC_SYNC_IO:
-    case _SC_JOB_CONTROL:
-    case _SC_SAVED_IDS:
-    case _SC_ADVISORY_INFO:
-    case _SC_BARRIERS:
-    case _SC_CLOCK_SELECTION:
-    case _SC_CPUTIME:
-    case _SC_FSYNC:
-    case _SC_IPV6:
-    case _SC_MAPPED_FILES:
-    case _SC_MEMLOCK:
-    case _SC_MEMLOCK_RANGE:
-    case _SC_MEMORY_PROTECTION:
-    case _SC_MESSAGE_PASSING:
-    case _SC_MONOTONIC_CLOCK:
-    case _SC_PRIORITIZED_IO:
-    case _SC_PRIORITY_SCHEDULING:
-    case _SC_RAW_SOCKETS:
-    case _SC_READER_WRITER_LOCKS:
-    case _SC_REALTIME_SIGNALS:
-    case _SC_REGEXP:
-    case _SC_SEMAPHORES:
-    case _SC_SHARED_MEMORY_OBJECTS:
-    case _SC_SHELL:
-    case _SC_SPAWN:
-    case _SC_SPIN_LOCKS:
-    case _SC_SYNCHRONIZED_IO:
-    case _SC_THREADS:
-    case _SC_THREAD_ATTR_STACKADDR:
-    case _SC_THREAD_ATTR_STACKSIZE:
-    case _SC_THREAD_CPUTIME:
-    case _SC_THREAD_PRIORITY_SCHEDULING:
-    case _SC_THREAD_PRIO_INHERIT:
-    case _SC_THREAD_PRIO_PROTECT:
-    case _SC_THREAD_PROCESS_SHARED:
-    case _SC_THREAD_SAFE_FUNCTIONS:
-    case _SC_THREAD_THREADS_MAX:
-    case _SC_TIMEOUTS:
-    case _SC_TIMERS:
-    case _SC_TYPED_MEMORY_OBJECTS:
-    case _SC_2_VERSION:
-        return 202405L;
-    case _SC_XOPEN_REALTIME:
-    case _SC_XOPEN_REALTIME_THREADS:
-    case _SC_XOPEN_SHM:
-    case _SC_XOPEN_UNIX:
-    case _SC_XOPEN_ENH_I18N:
-        return 1L;
-    case _SC_XOPEN_VERSION:
-        return 800L;
-    case _SC_VERSION:
-        return 202405L;
-    case _SC_STREAM_MAX:
-        return 32L;
-    case _SC_TZNAME_MAX:
-        return 16L;
-    case _SC_AIO_LISTIO_MAX:
-    case _SC_AIO_MAX:
-    case _SC_AIO_PRIO_DELTA_MAX:
-    case _SC_DELAYTIMER_MAX:
-    case _SC_MQ_OPEN_MAX:
-    case _SC_MQ_PRIO_MAX:
-    case _SC_RTSIG_MAX:
-    case _SC_SEM_NSEMS_MAX:
-        return SEM_NSEMS_MAX;
-    case _SC_SEM_VALUE_MAX:
-    case _SC_TIMER_MAX:
-    case _SC_IOV_MAX:
-    case _SC_THREAD_DESTRUCTOR_ITERATIONS:
-    case _SC_THREAD_KEYS_MAX:
-    case _SC_ATEXIT_MAX:
-    case _SC_BC_BASE_MAX:
-    case _SC_BC_DIM_MAX:
-    case _SC_BC_SCALE_MAX:
-    case _SC_BC_STRING_MAX:
-    case _SC_COLL_WEIGHTS_MAX:
-    case _SC_EXPR_NEST_MAX:
-    case _SC_RE_DUP_MAX:
-        return 64L;
-    case _SC_SIGQUEUE_MAX:
-        return 128L;
-    case _SC_THREAD_STACK_MIN:
-        return 16384L;
-    // Options that remain unsupported: return -1 without setting errno.
-    case _SC_TRACE:
-    case _SC_TRACE_EVENT_FILTER:
-    case _SC_TRACE_EVENT_NAME_MAX:
-    case _SC_TRACE_INHERIT:
-    case _SC_TRACE_LOG:
-    case _SC_TRACE_NAME_MAX:
-    case _SC_TRACE_SYS_MAX:
-    case _SC_TRACE_USER_EVENT_MAX:
-    case _SC_XOPEN_CRYPT:
-    case _SC_SPORADIC_SERVER:
-    case _SC_THREAD_SPORADIC_SERVER:
-        return 202405L;
-    case _SC_THREAD_ROBUST_PRIO_INHERIT:
-    case _SC_THREAD_ROBUST_PRIO_PROTECT:
-    case _SC_2_C_BIND:
-    case _SC_2_C_DEV:
-    case _SC_2_FORT_DEV:
-    case _SC_2_FORT_RUN:
-    case _SC_2_LOCALEDEF:
-    case _SC_2_PBS:
-    case _SC_2_PBS_ACCOUNTING:
-    case _SC_2_PBS_CHECKPOINT:
-    case _SC_2_PBS_LOCATE:
-    case _SC_2_PBS_MESSAGE:
-    case _SC_2_PBS_TRACK:
-    case _SC_2_SW_DEV:
-    case _SC_2_UPE:
-    case _SC_2_CHAR_TERM:
-    case _SC_XOPEN_STREAMS:
-    case _SC_XOPEN_UUCP:
-    case _SC_V7_ILP32_OFF32:
-    case _SC_V7_ILP32_OFFBIG:
-    case _SC_V7_LP64_OFF64:
-    case _SC_V7_LPBIG_OFFBIG:
-        return -1L;
-    default:
-        errno = EINVAL;
-        return -1L;
+    for (const SysconfEntry& entry : kSysconfTable) {
+        if (entry.name == name)
+            return entry.value;
     }
+    errno = EINVAL;
+    return -1L;
 }
 
 /// @brief Query a system configuration string for `name`.
@@ -1621,16 +1744,16 @@ extern "C" int sysinfo(struct sysinfo* info)
     info->uptime = ticks > 0LL ? static_cast<long>(ticks / static_cast<int64_t>(victorios::abi::kTimerHz)) : 1L;
     uint64_t mem[2] { 0ULL, 0ULL };
     if (victorios::libc::detail::syscallTransport().syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::MemInfo),
-            reinterpret_cast<uint64_t>(mem), 0ULL, 0ULL)
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::MemInfo), __builtin_bit_cast(uint64_t, &mem[0]), 0ULL,
+            0ULL)
         == 0LL) {
         info->totalram = static_cast<unsigned long>(mem[0]);
-        info->freeram = static_cast<unsigned long>(mem[1]);
+        info->freeram  = static_cast<unsigned long>(mem[1]);
     } else {
         info->totalram = 256UL * 1024UL * 1024UL;
-        info->freeram = 128UL * 1024UL * 1024UL;
+        info->freeram  = 128UL * 1024UL * 1024UL;
     }
-    info->procs = 4U;
+    info->procs    = 4U;
     info->mem_unit = 1U;
     return 0;
 }

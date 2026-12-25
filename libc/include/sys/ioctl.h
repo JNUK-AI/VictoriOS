@@ -6,7 +6,7 @@ extern "C" {
 #endif
 
 /// @brief Construct a generic `ioctl` request code.
-#define _IOC(dir, type, nr, size) \
+#define _IOC(dir, type, nr, size)                                                                                      \
     (((unsigned int)(dir) << 30) | ((unsigned int)(size) << 16) | ((unsigned int)(type) << 8) | ((unsigned int)(nr)))
 /// @brief Construct a parameterless `ioctl` request code.
 #define _IO(type, nr) _IOC(0U, type, nr, 0U)

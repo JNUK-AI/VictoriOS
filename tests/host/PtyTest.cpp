@@ -10,7 +10,7 @@ using namespace victorios::sys;
 
 TEST(PtyTest, ManagesOpenUnlockRefcountsPathHelpersAndCapacity)
 {
-    auto ptysPtr = std::make_unique<PtyTable>();
+    auto ptysPtr   = std::make_unique<PtyTable>();
     PtyTable& ptys = *ptysPtr;
 
     int32_t ids[kMaxPtys] { };
@@ -75,7 +75,7 @@ TEST(PtyTest, ManagesOpenUnlockRefcountsPathHelpersAndCapacity)
 
 TEST(PtyTest, ExecutesCanonicalEditingEchoOutputTranslationAndPollStates)
 {
-    auto ptysPtr = std::make_unique<PtyTable>();
+    auto ptysPtr   = std::make_unique<PtyTable>();
     PtyTable& ptys = *ptysPtr;
 
     int32_t id = -1;
@@ -92,7 +92,7 @@ TEST(PtyTest, ExecutesCanonicalEditingEchoOutputTranslationAndPollStates)
     EXPECT_EQ(sEvents, kPtyPollOut);
 
     // Canonical erase (DEL + \b) and ICRNL line commit with echo.
-    uint32_t sig = 0U;
+    uint32_t sig          = 0U;
     const uint8_t typed[] = { 'a', 'b', 'x', 127U, '\r' };
     ASSERT_EQ(ptys.writeMaster(id, typed, sig), 5LL);
     EXPECT_EQ(sig, 0U);
@@ -126,9 +126,9 @@ TEST(PtyTest, ExecutesCanonicalEditingEchoOutputTranslationAndPollStates)
     // ECHONL, INLCR, IGNCR, OCRNL variants.
     PtyTermios t { };
     ASSERT_EQ(ptys.getTermios(id, t), 0LL);
-    t.c_iflag = kInlCr;
-    t.c_oflag = kOPost | kOCrNl;
-    t.c_lflag = kICanon | kEchoNl;
+    t.c_iflag     = kInlCr;
+    t.c_oflag     = kOPost | kOCrNl;
+    t.c_lflag     = kICanon | kEchoNl;
     t.c_cc[kVEol] = '!';
     ASSERT_EQ(ptys.setTermios(id, t, true), 0LL);
     const uint8_t nlAndEol[] = { 'x', '!' };
@@ -151,7 +151,7 @@ TEST(PtyTest, ExecutesCanonicalEditingEchoOutputTranslationAndPollStates)
 
 TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
 {
-    auto ptysPtr = std::make_unique<PtyTable>();
+    auto ptysPtr   = std::make_unique<PtyTable>();
     PtyTable& ptys = *ptysPtr;
 
     int32_t id = -1;
@@ -175,7 +175,7 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
     EXPECT_EQ(gotWs.ws_col, 120U);
 
     // ISIG triggers SIGINT (2), SIGQUIT (3), SIGTSTP (20) and echoes ^C.
-    uint32_t sig = 0U;
+    uint32_t sig        = 0U;
     const uint8_t pre[] = { 'p', 'r' };
     EXPECT_EQ(ptys.writeMaster(id, pre, sig), 2LL);
     const uint8_t sigChars[] = { 3U };
@@ -196,7 +196,7 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
     ASSERT_EQ(ptys.writeMaster(id, staged, sig), 2LL);
     PtyTermios t { };
     ASSERT_EQ(ptys.getTermios(id, t), 0LL);
-    t.c_lflag = 0U;
+    t.c_lflag     = 0U;
     t.c_cc[kVMin] = 0U;
     ASSERT_EQ(ptys.setTermios(id, t, false), 0LL);
     ASSERT_EQ(ptys.readSlave(id, sBuf), 2LL);
@@ -245,24 +245,24 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
 
 TEST(PtyTest, EnforcesOwnerCredentialsAndDacOnSlaveOpen)
 {
-    auto ptysPtr = std::make_unique<PtyTable>();
+    auto ptysPtr   = std::make_unique<PtyTable>();
     PtyTable& ptys = *ptysPtr;
     victorios::sys::ProcessCredentials owner { };
-    owner.uid = 1000U;
+    owner.uid  = 1000U;
     owner.euid = 1000U;
-    owner.gid = 1000U;
+    owner.gid  = 1000U;
     owner.egid = 1000U;
     victorios::sys::ProcessCredentials other { };
-    other.uid = 2000U;
+    other.uid  = 2000U;
     other.euid = 2000U;
-    other.gid = 2000U;
+    other.gid  = 2000U;
     other.egid = 2000U;
 
     int32_t id = -1;
     ASSERT_EQ(ptys.openMaster(id, owner.euid, owner.egid), 0LL);
     ASSERT_EQ(ptys.unlock(id), 0LL);
-    uint32_t uid = 0U;
-    uint32_t gid = 0U;
+    uint32_t uid  = 0U;
+    uint32_t gid  = 0U;
     uint32_t mode = 0U;
     ASSERT_TRUE(ptys.statSlot(id, uid, gid, mode));
     EXPECT_EQ(uid, 1000U);
@@ -271,12 +271,10 @@ TEST(PtyTest, EnforcesOwnerCredentialsAndDacOnSlaveOpen)
 
     EXPECT_EQ(ptys.openSlave(id, &other, victorios::sys::kAccessRead | victorios::sys::kAccessWrite),
         victorios::abi::kErrPermission);
-    EXPECT_EQ(ptys.openSlave(id, &owner, victorios::sys::kAccessRead | victorios::sys::kAccessWrite),
-        0LL);
+    EXPECT_EQ(ptys.openSlave(id, &owner, victorios::sys::kAccessRead | victorios::sys::kAccessWrite), 0LL);
     ptys.closeSlave(id);
     const victorios::sys::ProcessCredentials root = victorios::sys::ProcessCredentials::root();
-    EXPECT_EQ(ptys.openSlave(id, &root, victorios::sys::kAccessRead | victorios::sys::kAccessWrite),
-        0LL);
+    EXPECT_EQ(ptys.openSlave(id, &root, victorios::sys::kAccessRead | victorios::sys::kAccessWrite), 0LL);
     ptys.closeSlave(id);
     ptys.closeMaster(id);
     EXPECT_FALSE(ptys.statSlot(id, uid, gid, mode));

@@ -43,7 +43,7 @@ public:
         const size_t slot = m_endpointCount;
         const uint64_t id = (m_nextObjectId++ << 8U) | static_cast<uint64_t>(slot & 0xFFU);
         m_endpoints[slot] = Endpoint(id);
-        outObjectId = id;
+        outObjectId       = id;
         return &m_endpoints[m_endpointCount++];
     }
 
@@ -64,7 +64,7 @@ public:
         if (objectId == 0ULL)
             return kMaxEndpoints;
         const size_t idx = static_cast<size_t>(objectId & 0xFFULL);
-        if (idx < m_endpointCount && m_endpoints[idx].id() == objectId)
+        if ((idx < m_endpointCount) && (m_endpoints[idx].id() == objectId))
             return idx;
         return kMaxEndpoints;
     }
@@ -75,21 +75,21 @@ public:
     /// @param outObjectId Output variable receiving the assigned non-zero kernel object ID.
     /// @param cacheDisable True to mark the frame as uncacheable `MMIO`.
     /// @return True when registered cleanly, or false on invalid input or full capacity.
-    bool registerFrame(uint64_t physicalAddress, uint64_t sizeBytes, uint64_t& outObjectId,
-        bool cacheDisable = false) noexcept
+    bool registerFrame(
+        uint64_t physicalAddress, uint64_t sizeBytes, uint64_t& outObjectId, bool cacheDisable = false) noexcept
     {
-        if (m_frameCount >= kMaxSharedFrames || physicalAddress == 0ULL || sizeBytes == 0ULL)
+        if ((m_frameCount >= kMaxSharedFrames) || (physicalAddress == 0ULL) || (sizeBytes == 0ULL))
             return false;
         if ((physicalAddress & 0xFFFULL) != 0ULL)
             return false;
 
-        const uint64_t id = m_nextObjectId++;
+        const uint64_t id      = m_nextObjectId++;
         m_frames[m_frameCount] = SharedFrame {
-            .objectId = id,
+            .objectId        = id,
             .physicalAddress = physicalAddress,
-            .sizeBytes = sizeBytes,
-            .active = true,
-            .cacheDisable = cacheDisable,
+            .sizeBytes       = sizeBytes,
+            .active          = true,
+            .cacheDisable    = cacheDisable,
         };
         ++m_frameCount;
         outObjectId = id;
@@ -104,7 +104,7 @@ public:
         if (objectId == 0ULL)
             return nullptr;
         for (size_t i = 0U; i < m_frameCount; ++i) {
-            if (m_frames[i].active && m_frames[i].objectId == objectId)
+            if (m_frames[i].active && (m_frames[i].objectId == objectId))
                 return &m_frames[i];
         }
         return nullptr;
@@ -112,11 +112,15 @@ public:
 
     /// @brief Return the count of created Endpoint objects.
     /// @return Active Endpoint count.
-    constexpr size_t endpointCount() const noexcept { return m_endpointCount; }
+    constexpr size_t endpointCount() const noexcept
+    {
+        return m_endpointCount;
+    }
 
     /// @brief Return a mutable Endpoint pointer by active table index.
     /// @param index Zero-based index below `endpointCount()`.
     /// @return Endpoint pointer, or nullptr when `index` is out of range.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     constexpr Endpoint* endpointAt(size_t index) noexcept
     {
         return index < m_endpointCount ? &m_endpoints[index] : nullptr;
@@ -134,17 +138,20 @@ public:
             if (m_endpoints[i].unlinkThread(thread))
                 ++unlinked;
         }
-        thread->pendingSend = nullptr;
-        thread->pendingIpc = nullptr;
+        thread->pendingSend     = nullptr;
+        thread->pendingIpc      = nullptr;
         thread->waitingForReply = false;
-        thread->replyTargetTid = victorios::sched::kInvalidTid;
-        thread->replyTargetPtr = nullptr;
+        thread->replyTargetTid  = victorios::sched::kInvalidTid;
+        thread->replyTargetPtr  = nullptr;
         return unlinked;
     }
 
     /// @brief Return the count of registered shared MemoryFrame objects.
     /// @return Registered SharedFrame count.
-    constexpr size_t frameCount() const noexcept { return m_frameCount; }
+    constexpr size_t frameCount() const noexcept
+    {
+        return m_frameCount;
+    }
 
 private:
     /// @brief Fixed pool of synchronous Endpoint objects.

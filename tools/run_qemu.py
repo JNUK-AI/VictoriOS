@@ -65,8 +65,8 @@ def patch_ramdisk(
     dst_tar.write_bytes(buf.getvalue())
 
 
-def main() -> int:
-    repo_root = pathlib.Path(__file__).resolve().parent.parent
+def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
+    """Parse command-line arguments for QEMU boot."""
     parser = argparse.ArgumentParser(description="Boot victorios in QEMU with OVMF.")
     parser.add_argument(
         "--build-dir",
@@ -100,18 +100,92 @@ def main() -> int:
         action="store_true",
         help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible",
     )
-    args = parser.parse_args()
+    return parser.parse_args()
 
+
+def check_kvm_available() -> bool:
+    """Verify that /dev/kvm exists and permits read and write access."""
+    kvm_dev = pathlib.Path("/dev/kvm")
+    if kvm_dev.exists() and os.access(kvm_dev, os.R_OK | os.W_OK):
+        return True
+    print("--kvm requested, but /dev/kvm is missing or not read/write accessible", file=sys.stderr)
+    return False
+
+
+def prepare_run_images(
+    build_dir: pathlib.Path,
+    args: argparse.Namespace,
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    """Copy runtime firmware and disk images and patch the ramdisk when needed."""
+    ovmf_vars = build_dir / "run-qemu-OVMF_VARS.fd"
+    esp_run = build_dir / "run-qemu-esp.img"
+    disk_src = build_dir / "victorios-disk.img"
+    disk_run = build_dir / "run-qemu-disk.img"
+    shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
+    shutil.copyfile(build_dir / "victorios-esp.img", esp_run)
+    if disk_src.exists() and not disk_run.exists():
+        shutil.copyfile(disk_src, disk_run)
+
+    interactive = not args.self_test
+    skip_selftests = args.skip_selftests if args.self_test else (not args.with_selftests)
+    if interactive or skip_selftests:
+        ramdisk_run = build_dir / "run-qemu-ramdisk.tar"
+        patch_ramdisk(
+            build_dir / "ramdisk.tar",
+            ramdisk_run,
+            interactive=interactive,
+            skip_selftests=skip_selftests,
+        )
+        subprocess.run(
+            ["mcopy", "-o", "-i", str(esp_run), str(ramdisk_run), "::/EFI/VICTORIOS/ramdisk.tar"],
+            check=True,
+        )
+    return ovmf_vars, esp_run, disk_run
+
+
+def build_qemu_command(
+    args: argparse.Namespace,
+    ovmf_vars: pathlib.Path,
+    esp_run: pathlib.Path,
+    disk_run: pathlib.Path,
+) -> list[str]:
+    """Build the QEMU command-line invocation."""
+    cpu_model = "host" if (args.kvm and args.cpu == "Haswell") else args.cpu
+    cmd = ["qemu-system-x86_64", "-machine", "q35"]
     if args.kvm:
-        kvm_dev = pathlib.Path("/dev/kvm")
-        if not kvm_dev.exists() or not os.access(kvm_dev, os.R_OK | os.W_OK):
-            print("--kvm requested, but /dev/kvm is missing or not read/write accessible", file=sys.stderr)
-            return 1
+        cmd.append("-enable-kvm")
+    cmd.extend([
+        "-device", "intel-iommu,intremap=off",
+        "-cpu", cpu_model,
+        "-m", args.memory,
+        "-nographic",
+        "-no-reboot",
+        "-netdev", "user,id=net0",
+        "-device", "e1000,netdev=net0",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+        "-drive", f"if=pflash,format=raw,file={ovmf_vars}",
+        "-drive", f"format=raw,file={esp_run}",
+    ])
+    if disk_run.exists():
+        cmd.extend([
+            "-drive", f"if=none,id=disk0,format=raw,file={disk_run}",
+            "-device", "ide-hd,drive=disk0,bus=ide.1",
+        ])
+    cmd.extend(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
+    return cmd
+
+
+def main() -> int:
+    """Build if needed, prepare images, and boot victorios in QEMU."""
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    args = parse_args(repo_root)
+
+    if args.kvm and not check_kvm_available():
+        return 1
 
     build_dir = pathlib.Path(args.build_dir).resolve()
     esp_src = build_dir / "victorios-esp.img"
     ramdisk_src = build_dir / "ramdisk.tar"
-
     if args.build or not esp_src.exists() or not ramdisk_src.exists():
         print(f"Building victorios in {build_dir}...", flush=True)
         subprocess.run(["cmake", "--build", str(build_dir)], check=True)
@@ -120,69 +194,10 @@ def main() -> int:
         print("Missing OVMF firmware files under /usr/share/edk2/ovmf", file=sys.stderr)
         return 1
 
-    ovmf_vars = build_dir / "run-qemu-OVMF_VARS.fd"
-    esp_run = build_dir / "run-qemu-esp.img"
-    disk_src = build_dir / "victorios-disk.img"
-    disk_run = build_dir / "run-qemu-disk.img"
-    shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
-    shutil.copyfile(esp_src, esp_run)
-    if disk_src.exists() and not disk_run.exists():
-        shutil.copyfile(disk_src, disk_run)
-
-    interactive = not args.self_test
-    skip_selftests = args.skip_selftests if args.self_test else (not args.with_selftests)
-    if interactive or skip_selftests:
-        ramdisk_run = build_dir / "run-qemu-ramdisk.tar"
-        patch_ramdisk(ramdisk_src, ramdisk_run, interactive=interactive, skip_selftests=skip_selftests)
-        subprocess.run(
-            ["mcopy", "-o", "-i", str(esp_run), str(ramdisk_run), "::/EFI/VICTORIOS/ramdisk.tar"],
-            check=True,
-        )
-
-    cpu_model = "host" if (args.kvm and args.cpu == "Haswell") else args.cpu
-    cmd = [
-        "qemu-system-x86_64",
-        "-machine",
-        "q35",
-    ]
-    if args.kvm:
-        cmd.append("-enable-kvm")
-    cmd.extend([
-        "-device",
-        "intel-iommu,intremap=off",
-        "-cpu",
-        cpu_model,
-        "-m",
-        args.memory,
-        "-nographic",
-        "-no-reboot",
-        "-netdev",
-        "user,id=net0",
-        "-device",
-        "e1000,netdev=net0",
-        "-drive",
-        f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
-        "-drive",
-        f"if=pflash,format=raw,file={ovmf_vars}",
-        "-drive",
-        f"format=raw,file={esp_run}",
-    ])
-    if disk_run.exists():
-        cmd.extend([
-            "-drive",
-            f"if=none,id=disk0,format=raw,file={disk_run}",
-            "-device",
-            "ide-hd,drive=disk0,bus=ide.1",
-        ])
-    cmd.extend([
-        "-device",
-        "isa-debug-exit,iobase=0xf4,iosize=0x04",
-    ])
-
+    ovmf_vars, esp_run, disk_run = prepare_run_images(build_dir, args)
+    cmd = build_qemu_command(args, ovmf_vars, esp_run, disk_run)
     proc = subprocess.run(cmd)
-    if proc.returncode in (0, QEMU_SUCCESS_EXIT):
-        return 0
-    return proc.returncode
+    return 0 if proc.returncode in (0, QEMU_SUCCESS_EXIT) else proc.returncode
 
 
 if __name__ == "__main__":

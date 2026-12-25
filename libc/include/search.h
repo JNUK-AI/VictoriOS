@@ -98,8 +98,7 @@ void tdestroy(void* root, void (*freef)(void* datap));
 /// @param size Element size in bytes.
 /// @param compar Comparison function.
 /// @return Pointer to the found or appended element.
-void* lsearch(const void* key, void* base, size_t* nelp, size_t size,
-    tcmp_fn compar);
+void* lsearch(const void* key, void* base, size_t* nelp, size_t size, tcmp_fn compar);
 
 /// @brief Linear search for `key` in an array without appending.
 /// @param key Key pointer.
@@ -108,8 +107,7 @@ void* lsearch(const void* key, void* base, size_t* nelp, size_t size,
 /// @param size Element size in bytes.
 /// @param compar Comparison function.
 /// @return Pointer to the element, or `NULL` when missing.
-void* lfind(const void* key, const void* base, size_t* nelp, size_t size,
-    tcmp_fn compar);
+void* lfind(const void* key, const void* base, size_t* nelp, size_t size, tcmp_fn compar);
 
 /// @brief Queue element for `insque`/`remque`.
 struct qelem {

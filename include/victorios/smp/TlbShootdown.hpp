@@ -33,17 +33,17 @@ struct TlbShootdownState {
     /// @param virtualStart 4 kB-aligned starting virtual address.
     /// @param pages Positive count of 4 kB pages to invalidate.
     /// @return True when the request is armed, or false on invalid or re-entrant input.
-    bool begin(uint32_t initiator, uint32_t onlineMask, uint64_t targetCr3,
-        uint64_t virtualStart, uint64_t pages) noexcept
+    bool begin(
+        uint32_t initiator, uint32_t onlineMask, uint64_t targetCr3, uint64_t virtualStart, uint64_t pages) noexcept
     {
-        if (__atomic_load_n(&active, __ATOMIC_ACQUIRE) || initiator >= kMaxSmpCpus
-            || pages == 0ULL || (virtualStart & 0xFFFULL) != 0ULL)
+        if (__atomic_load_n(&active, __ATOMIC_ACQUIRE) || (initiator >= kMaxSmpCpus) || (pages == 0ULL)
+            || ((virtualStart & 0xFFFULL) != 0ULL))
             return false;
 
-        initiatorCpu = initiator;
-        cr3 = targetCr3;
-        vaStart = virtualStart;
-        pageCount = pages;
+        initiatorCpu        = initiator;
+        cr3                 = targetCr3;
+        vaStart             = virtualStart;
+        pageCount           = pages;
         const uint32_t mask = (onlineMask & kAllSmpCpusMask) & ~(1U << initiator);
         __atomic_store_n(&pendingMask, mask, __ATOMIC_RELEASE);
         __atomic_store_n(&active, true, __ATOMIC_RELEASE);
@@ -53,11 +53,12 @@ struct TlbShootdownState {
     /// @brief Record a single target CPU acknowledgment atomically.
     /// @param cpuId Zero-based CPU index acknowledging invalidation.
     /// @return True when `cpuId` was pending and cleared, or false otherwise.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
     bool acknowledge(uint32_t cpuId) noexcept
     {
-        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE) || cpuId >= kMaxSmpCpus)
+        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE) || (cpuId >= kMaxSmpCpus))
             return false;
-        const uint32_t bit = 1U << cpuId;
+        const uint32_t bit  = 1U << cpuId;
         const uint32_t prev = __atomic_fetch_and(&pendingMask, ~bit, __ATOMIC_ACQ_REL);
         return (prev & bit) != 0U;
     }
@@ -82,9 +83,9 @@ struct TlbShootdownState {
     {
         if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE))
             return false;
-        outVa = vaStart;
+        outVa    = vaStart;
         outPages = pageCount;
-        outCr3 = cr3;
+        outCr3   = cr3;
         return true;
     }
 
@@ -92,8 +93,7 @@ struct TlbShootdownState {
     /// @return True when active and `pendingMask` equals zero.
     bool isComplete() const noexcept
     {
-        return __atomic_load_n(&active, __ATOMIC_ACQUIRE)
-            && __atomic_load_n(&pendingMask, __ATOMIC_ACQUIRE) == 0U;
+        return __atomic_load_n(&active, __ATOMIC_ACQUIRE) && (__atomic_load_n(&pendingMask, __ATOMIC_ACQUIRE) == 0U);
     }
 
     /// @brief Clear shootdown state once all target CPUs acknowledge completion.
@@ -123,9 +123,9 @@ private:
         __atomic_store_n(&active, false, __ATOMIC_RELEASE);
         __atomic_store_n(&pendingMask, 0U, __ATOMIC_RELEASE);
         initiatorCpu = 0U;
-        cr3 = 0ULL;
-        vaStart = 0ULL;
-        pageCount = 0ULL;
+        cr3          = 0ULL;
+        vaStart      = 0ULL;
+        pageCount    = 0ULL;
     }
 };
 

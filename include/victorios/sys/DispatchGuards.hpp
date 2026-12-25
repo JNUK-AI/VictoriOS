@@ -27,12 +27,12 @@ inline constexpr uint64_t kVmProtSealRelro = 0x8ULL;
 /// @param targetIsUser True when the target runs in Ring 3.
 /// @param targetIsSystemServer True when the target runs a protected Ring-3 system server.
 /// @return True when the request is authorised.
-constexpr bool canCallerTargetTid(bool isPosixServer, uint64_t callerTgid,
-    uint64_t targetTgid, bool targetIsUser, bool targetIsSystemServer = false) noexcept
+constexpr bool canCallerTargetTid(bool isPosixServer, uint64_t callerTgid, uint64_t targetTgid, bool targetIsUser,
+    bool targetIsSystemServer = false) noexcept
 {
     if (!targetIsUser || targetIsSystemServer)
         return false;
-    return isPosixServer || (callerTgid != 0ULL && callerTgid == targetTgid);
+    return isPosixServer || ((callerTgid != 0ULL) && (callerTgid == targetTgid));
 }
 
 /// @brief Check whether normalised `candidate` lies strictly beneath normalised `ancestor`.
@@ -40,12 +40,12 @@ constexpr bool canCallerTargetTid(bool isPosixServer, uint64_t callerTgid,
 /// @param candidate Candidate normalised destination path.
 /// @param ancestor Normalised source directory path.
 /// @return True when `candidate` is a strict subdirectory path beneath `ancestor`.
-constexpr bool isStrictDescendantPath(victorios::types::StringView candidate,
-    victorios::types::StringView ancestor) noexcept
+constexpr bool isStrictDescendantPath(
+    victorios::types::StringView candidate, victorios::types::StringView ancestor) noexcept
 {
-    if (ancestor.empty() || candidate.size() <= ancestor.size())
+    if (ancestor.empty() || (candidate.size() <= ancestor.size()))
         return false;
-    if (ancestor.size() == 1U && ancestor[0] == '/')
+    if ((ancestor.size() == 1U) && (ancestor[0] == '/'))
         return candidate[0] == '/';
     for (size_t i = 0U; i < ancestor.size(); ++i) {
         if (candidate[i] != ancestor[i])
@@ -60,10 +60,9 @@ constexpr bool isStrictDescendantPath(victorios::types::StringView candidate,
 /// @param prot Protection bitmask (`1=R`, `2=W`, `4=X`).
 /// @param maxBytes Maximum allowed mapping size in bytes.
 /// @return True when the size and protection flags obey `W^X`.
-constexpr bool isValidVmMapRequest(uint64_t sizeBytes, uint64_t prot,
-    uint64_t maxBytes) noexcept
+constexpr bool isValidVmMapRequest(uint64_t sizeBytes, uint64_t prot, uint64_t maxBytes) noexcept
 {
-    if (sizeBytes == 0ULL || sizeBytes > maxBytes)
+    if ((sizeBytes == 0ULL) || (sizeBytes > maxBytes))
         return false;
     if ((prot & ~7ULL) != 0ULL)
         return false;
@@ -76,10 +75,9 @@ constexpr bool isValidVmMapRequest(uint64_t sizeBytes, uint64_t prot,
 /// @param prot Protection bitmask (`1=R`, `2=W`, `4=X`, `0=NONE`, `0x9=R|SEAL_RELRO`).
 /// @param maxSpan Maximum allowed range span in bytes.
 /// @return True when the range and protection mask obey `W^X` and sealing rules.
-constexpr bool isValidVmProtectRequest(uint64_t sizeBytes, uint64_t prot,
-    uint64_t maxSpan) noexcept
+constexpr bool isValidVmProtectRequest(uint64_t sizeBytes, uint64_t prot, uint64_t maxSpan) noexcept
 {
-    if (sizeBytes == 0ULL || sizeBytes > maxSpan)
+    if ((sizeBytes == 0ULL) || (sizeBytes > maxSpan))
         return false;
     if ((prot & kVmProtSealRelro) != 0ULL)
         return prot == (1ULL | kVmProtSealRelro);
@@ -95,12 +93,11 @@ constexpr bool isValidVmProtectRequest(uint64_t sizeBytes, uint64_t prot,
 /// @param hardCeiling Existing Ring-0 hard-limit ceiling for the target process.
 /// @param isPosixServer True when `posix.elf` authoritatively applies a validated update.
 /// @return True when the update obeys ordering and hard-ceiling authorisation.
-constexpr bool canApplyKernelRlimit(uint64_t newCur, uint64_t newMax, uint64_t hardCeiling,
-    bool isPosixServer) noexcept
+constexpr bool canApplyKernelRlimit(uint64_t newCur, uint64_t newMax, uint64_t hardCeiling, bool isPosixServer) noexcept
 {
     if (newCur > newMax)
         return false;
-    return isPosixServer || newMax <= hardCeiling;
+    return isPosixServer || (newMax <= hardCeiling);
 }
 
 /// @brief Check whether `callerIsRoot` can select scheduler `policy`.
@@ -112,7 +109,7 @@ constexpr bool isValidSchedulerPolicy(uint32_t policy, bool callerIsRoot) noexce
 {
     if (policy == 0U)
         return true;
-    if (policy == 1U || policy == 2U || policy == 4U)
+    if ((policy == 1U) || (policy == 2U) || (policy == 4U))
         return callerIsRoot;
     return false;
 }
@@ -123,8 +120,7 @@ constexpr bool isValidSchedulerPolicy(uint32_t policy, bool callerIsRoot) noexce
 /// @param maxPages Maximum allowed backing page count.
 /// @param outPages Output required 4 kB page count.
 /// @return True when `newLen` fits within `maxPages * 4096`.
-constexpr bool computeShmBackingPages(uint64_t newLen, uint64_t maxPages,
-    uint64_t& outPages) noexcept
+constexpr bool computeShmBackingPages(uint64_t newLen, uint64_t maxPages, uint64_t& outPages) noexcept
 {
     outPages = 0ULL;
     if (maxPages > UINT64_MAX / kDispatchPageSize)
@@ -141,10 +137,9 @@ constexpr bool computeShmBackingPages(uint64_t newLen, uint64_t maxPages,
 /// @param targetPid Target process identifier.
 /// @param callerIsRoot True when caller holds root credentials.
 /// @return True when access is allowed.
-constexpr bool canAccessProcPid(uint32_t callerPid, uint32_t targetPid,
-    bool callerIsRoot) noexcept
+constexpr bool canAccessProcPid(uint32_t callerPid, uint32_t targetPid, bool callerIsRoot) noexcept
 {
-    return callerIsRoot || (callerPid != 0U && callerPid == targetPid);
+    return callerIsRoot || ((callerPid != 0U) && (callerPid == targetPid));
 }
 
 /// @brief Check whether a caller can create a socket of type `sockType`.
@@ -154,7 +149,7 @@ constexpr bool canAccessProcPid(uint32_t callerPid, uint32_t targetPid,
 /// @return True when creation is authorised.
 constexpr bool canCreateSocketType(int32_t sockType, bool callerIsRoot) noexcept
 {
-    return sockType != kDispatchSockRaw || callerIsRoot;
+    return (sockType != kDispatchSockRaw) || callerIsRoot;
 }
 
 /// @brief Check whether a caller can bind an `AF_INET` port number.
@@ -164,7 +159,7 @@ constexpr bool canCreateSocketType(int32_t sockType, bool callerIsRoot) noexcept
 /// @return True when binding is authorised.
 constexpr bool canBindInetPort(uint16_t port, bool callerIsRoot) noexcept
 {
-    return port == 0U || port >= kDispatchPrivilegedPortLimit || callerIsRoot;
+    return (port == 0U) || (port >= kDispatchPrivilegedPortLimit) || callerIsRoot;
 }
 
 /// @brief Validate a `setrlimit` transition for soft and hard limits.
@@ -174,12 +169,11 @@ constexpr bool canBindInetPort(uint16_t port, bool callerIsRoot) noexcept
 /// @param oldMax Existing hard limit (`rlim_max`).
 /// @param callerIsRoot True when caller holds root credentials.
 /// @return True when the transition is valid and authorised.
-constexpr bool canUpdateRlimit(uint64_t newCur, uint64_t newMax, uint64_t oldMax,
-    bool callerIsRoot) noexcept
+constexpr bool canUpdateRlimit(uint64_t newCur, uint64_t newMax, uint64_t oldMax, bool callerIsRoot) noexcept
 {
     if (newCur > newMax)
         return false;
-    return callerIsRoot || newMax <= oldMax;
+    return callerIsRoot || (newMax <= oldMax);
 }
 
 /// @brief Compute overflow-safe page bounds for `PT_GNU_RELRO` protection.
@@ -190,21 +184,21 @@ constexpr bool canUpdateRlimit(uint64_t newCur, uint64_t newMax, uint64_t oldMax
 /// @param outStart Output page-aligned starting virtual offset.
 /// @param outEnd Output page-aligned exclusive ending virtual offset.
 /// @return True when bounds do not overflow; `outStart >= outEnd` means empty range.
-constexpr bool computeRelroProtectionBounds(uint64_t relroVaddr, uint64_t relroMemsz,
-    bool exactLoadMatch, uint64_t& outStart, uint64_t& outEnd) noexcept
+constexpr bool computeRelroProtectionBounds(
+    uint64_t relroVaddr, uint64_t relroMemsz, bool exactLoadMatch, uint64_t& outStart, uint64_t& outEnd) noexcept
 {
     outStart = 0ULL;
-    outEnd = 0ULL;
+    outEnd   = 0ULL;
     if (relroMemsz == 0ULL)
         return true;
     if (relroVaddr > UINT64_MAX - relroMemsz)
         return false;
     const uint64_t end = relroVaddr + relroMemsz;
-    if (exactLoadMatch && end > UINT64_MAX - (kDispatchPageSize - 1ULL))
+    if (exactLoadMatch && (end > UINT64_MAX - (kDispatchPageSize - 1ULL)))
         return false;
     const uint64_t pageMask = kDispatchPageSize - 1ULL;
-    outStart = relroVaddr & ~pageMask;
-    outEnd = exactLoadMatch ? ((end + pageMask) & ~pageMask) : (end & ~pageMask);
+    outStart                = relroVaddr & ~pageMask;
+    outEnd                  = exactLoadMatch ? ((end + pageMask) & ~pageMask) : (end & ~pageMask);
     return true;
 }
 
@@ -213,10 +207,9 @@ constexpr bool computeRelroProtectionBounds(uint64_t relroVaddr, uint64_t relroM
 /// @param path Absolute normalised path to validate.
 /// @param rootDir Process `chroot` root directory prefix.
 /// @return True when `path` equals `rootDir` or lies strictly beneath it.
-constexpr bool isPathWithinRoot(victorios::types::StringView path,
-    victorios::types::StringView rootDir) noexcept
+constexpr bool isPathWithinRoot(victorios::types::StringView path, victorios::types::StringView rootDir) noexcept
 {
-    if (rootDir.empty() || (rootDir.size() == 1U && rootDir[0] == '/'))
+    if (rootDir.empty() || ((rootDir.size() == 1U) && (rootDir[0] == '/')))
         return true;
     if (path.size() < rootDir.size())
         return false;
@@ -224,7 +217,7 @@ constexpr bool isPathWithinRoot(victorios::types::StringView path,
         if (path[i] != rootDir[i])
             return false;
     }
-    return path.size() == rootDir.size() || path[rootDir.size()] == '/';
+    return (path.size() == rootDir.size()) || (path[rootDir.size()] == '/');
 }
 
 /// @brief Check whether a `ProcSpawn` `IA32_FS_BASE` address is canonical for Ring 3.
@@ -243,11 +236,10 @@ constexpr bool isValidUserFsBase(uint64_t fsBase, uint64_t canonicalLimit) noexc
 /// @param outSig Output POSIX signal number.
 /// @param outCode Output signal code (`si_code`).
 /// @return True when `vector` is a CPU exception (`< 32`).
-constexpr bool mapUserExceptionToSignal(uint64_t vector, int32_t& outSig,
-    int32_t& outCode) noexcept
+constexpr bool mapUserExceptionToSignal(uint64_t vector, int32_t& outSig, int32_t& outCode) noexcept
 {
     if (vector >= 32ULL) {
-        outSig = 0;
+        outSig  = 0;
         outCode = 0;
         return false;
     }
@@ -255,30 +247,30 @@ constexpr bool mapUserExceptionToSignal(uint64_t vector, int32_t& outSig,
     case 0ULL:
     case 16ULL:
     case 19ULL:
-        outSig = 8;
+        outSig  = 8;
         outCode = 1;
         return true;
     case 1ULL:
-        outSig = 5;
+        outSig  = 5;
         outCode = 2;
         return true;
     case 3ULL:
-        outSig = 5;
+        outSig  = 5;
         outCode = 1;
         return true;
     case 4ULL:
     case 5ULL:
     case 6ULL:
     case 7ULL:
-        outSig = 4;
+        outSig  = 4;
         outCode = 1;
         return true;
     case 17ULL:
-        outSig = 7;
+        outSig  = 7;
         outCode = 1;
         return true;
     default:
-        outSig = 11;
+        outSig  = 11;
         outCode = 1;
         return true;
     }

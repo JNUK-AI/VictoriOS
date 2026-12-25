@@ -41,12 +41,27 @@ public:
         return m_initialized;
     }
 
-    uint64_t sectorCount() const noexcept { return m_sectorCount; }
-    bool isInitialized() const noexcept { return m_initialized; }
+    uint64_t sectorCount() const noexcept
+    {
+        return m_sectorCount;
+    }
+    bool isInitialized() const noexcept
+    {
+        return m_initialized;
+    }
 
-    void setInitialized(bool v) noexcept { m_initialized = v; }
-    uint32_t flushCount() const noexcept { return m_flushCount; }
-    std::vector<uint8_t>& raw() noexcept { return m_sectors; }
+    void setInitialized(bool v) noexcept
+    {
+        m_initialized = v;
+    }
+    uint32_t flushCount() const noexcept
+    {
+        return m_flushCount;
+    }
+    std::vector<uint8_t>& raw() noexcept
+    {
+        return m_sectors;
+    }
 
 private:
     std::vector<uint8_t> m_sectors;
@@ -60,13 +75,13 @@ static_assert(BlockDevice<victorios::hal::AhciBlock<victorios::hal::VolatileMmio
 
 void put16(uint8_t* p, size_t off, uint16_t v)
 {
-    p[off] = static_cast<uint8_t>(v & 0xFFU);
+    p[off]      = static_cast<uint8_t>(v & 0xFFU);
     p[off + 1U] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
 }
 
 void put32(uint8_t* p, size_t off, uint32_t v)
 {
-    p[off] = static_cast<uint8_t>(v & 0xFFU);
+    p[off]      = static_cast<uint8_t>(v & 0xFFU);
     p[off + 1U] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
     p[off + 2U] = static_cast<uint8_t>((v >> 16U) & 0xFFU);
     p[off + 3U] = static_cast<uint8_t>((v >> 24U) & 0xFFU);
@@ -87,14 +102,14 @@ MockBlockDevice makeFormattedExt2(uint32_t blocksCount = 256U, uint32_t inodesCo
     // Layout: block 0 boot, block 1 SB, block 2 BGDT, block 3 blk bmp, block 4 ino bmp,
     // blocks 5..12 inode table (64 * 128 = 8192 = 8 blocks), block 13 root dir data block.
     constexpr uint32_t kFirstDataBlock = 1U;
-    constexpr uint32_t kBlockBmp = 3U;
-    constexpr uint32_t kInoBmp = 4U;
-    constexpr uint32_t kInoTbl = 5U;
-    constexpr uint32_t kInoTblBlocks = 8U;
-    constexpr uint32_t kRootDataBlk = kInoTbl + kInoTblBlocks; // 13
-    const uint32_t usedBlocks = 13U; // blocks 1..13 (bit 0..12)
-    const uint32_t freeBlocks = (blocksCount - kFirstDataBlock) - usedBlocks;
-    const uint32_t freeInodes = inodesCount - 10U; // inodes 1..10 reserved+root
+    constexpr uint32_t kBlockBmp       = 3U;
+    constexpr uint32_t kInoBmp         = 4U;
+    constexpr uint32_t kInoTbl         = 5U;
+    constexpr uint32_t kInoTblBlocks   = 8U;
+    constexpr uint32_t kRootDataBlk    = kInoTbl + kInoTblBlocks; // 13
+    const uint32_t usedBlocks          = 13U; // blocks 1..13 (bit 0..12)
+    const uint32_t freeBlocks          = (blocksCount - kFirstDataBlock) - usedBlocks;
+    const uint32_t freeInodes          = inodesCount - 10U; // inodes 1..10 reserved+root
 
     uint8_t* sb = img + 1024U;
     put32(sb, 0x00U, inodesCount);
@@ -174,8 +189,7 @@ TEST(Ext2FsTest, PersistsIndirectFilesTruncatesAndMaintainsStatFs)
     // Create and write a 15 KiB file spanning direct blocks (0..11) + singly-indirect (12..14).
     uint32_t ino = 0U;
     ASSERT_EQ(fs.openPath("/big.bin", kOpenCreate | kOpenExcl | kOpenReadWrite, 0644U, ino), 0LL);
-    EXPECT_EQ(fs.openPath("/big.bin", kOpenCreate | kOpenExcl | kOpenReadWrite, 0644U, ino),
-        victorios::abi::kErrExist);
+    EXPECT_EQ(fs.openPath("/big.bin", kOpenCreate | kOpenExcl | kOpenReadWrite, 0644U, ino), victorios::abi::kErrExist);
 
     std::vector<uint8_t> payload(15U * 1024U, 0U);
     for (size_t i = 0U; i < payload.size(); ++i)
@@ -329,8 +343,8 @@ TEST(Ext2FsTest, HandlesInvalidSuperblockAndMalformedOperations)
     uint8_t byteBuf[16] { };
     EXPECT_EQ(unmounted.readInode(2U, 0ULL, victorios::types::Span<uint8_t>(byteBuf, sizeof(byteBuf))),
         victorios::abi::kErrIo);
-    EXPECT_EQ(unmounted.writeInode(2U, 0ULL, victorios::types::Span<const uint8_t>(byteBuf, 1U)),
-        victorios::abi::kErrIo);
+    EXPECT_EQ(
+        unmounted.writeInode(2U, 0ULL, victorios::types::Span<const uint8_t>(byteBuf, 1U)), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.truncateInode(2U, 0ULL), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.mkdir("/x"), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.unlink("/x"), victorios::abi::kErrIo);
@@ -374,16 +388,16 @@ TEST(Ext2FsTest, CoversEdgeCasesSparseReadsDirGrowthAndRenames)
     EXPECT_EQ(st.sizeBytes, 0ULL);
 
     // Invalid operations on non-directories, directories, and duplicates.
-    EXPECT_EQ(fs.openPath("/sparse.bin/child", kOpenCreate | kOpenReadWrite, 0644U, rootIno),
-        victorios::abi::kErrNotDir);
+    EXPECT_EQ(
+        fs.openPath("/sparse.bin/child", kOpenCreate | kOpenReadWrite, 0644U, rootIno), victorios::abi::kErrNotDir);
     EXPECT_EQ(fs.mkdir("/sparse.bin"), victorios::abi::kErrExist);
     EXPECT_EQ(fs.rmdir("/sparse.bin"), victorios::abi::kErrNotDir);
     EXPECT_EQ(fs.rmdir("/missing_dir"), victorios::abi::kErrNoEnt);
     EXPECT_EQ(fs.unlink("/missing_file"), victorios::abi::kErrNoEnt);
     char nm[32] { };
     EXPECT_EQ(fs.readDir(fIno, 0U, nm, sizeof(nm), st), victorios::abi::kErrNotDir);
-    EXPECT_EQ(fs.readInode(kExt2RootInode, 0ULL, victorios::types::Span<uint8_t>(holeBuf, 4U)),
-        victorios::abi::kErrIsDir);
+    EXPECT_EQ(
+        fs.readInode(kExt2RootInode, 0ULL, victorios::types::Span<uint8_t>(holeBuf, 4U)), victorios::abi::kErrIsDir);
     EXPECT_EQ(fs.writeInode(kExt2RootInode, 0ULL, victorios::types::Span<const uint8_t>(&tailByte, 1U)),
         victorios::abi::kErrIsDir);
     EXPECT_EQ(fs.truncateInode(kExt2RootInode, 0ULL), victorios::abi::kErrIsDir);
@@ -445,10 +459,25 @@ TEST(Ext2FsTest, PersistsOwnershipAndTimestampsAcrossUnmountAndMount)
     ASSERT_EQ(fs.chown("/meta.lnk", 77U, 88U, false), 0LL);
 
     // Timestamp updates: both, atime-only, symlink no-follow, omit-both.
-    ASSERT_EQ(fs.utimens("/meta.dat", 1700000100LL, true, 1700000200LL, true, 1700000300LL), 0LL);
-    ASSERT_EQ(fs.utimensInode(fileIno, 1700000400LL, true, 0LL, false, 1700000500LL), 0LL);
-    ASSERT_EQ(fs.utimens("/meta.lnk", 0LL, false, 1700000600LL, true, 1700000700LL, false), 0LL);
-    ASSERT_EQ(fs.utimensInode(fileIno, 1LL, false, 2LL, false, 1700000999LL), 0LL);
+    ASSERT_EQ(fs.utimens("/meta.dat",
+                  victorios::fs::UtimensSpec { .atimeSec = 1700000100LL,
+                      .updateAtime                       = true,
+                      .mtimeSec                          = 1700000200LL,
+                      .updateMtime                       = true,
+                      .ctimeSec                          = 1700000300LL }),
+        0LL);
+    ASSERT_EQ(
+        fs.utimensInode(fileIno,
+            victorios::fs::UtimensSpec { .atimeSec = 1700000400LL, .updateAtime = true, .ctimeSec = 1700000500LL }),
+        0LL);
+    ASSERT_EQ(
+        fs.utimens("/meta.lnk",
+            victorios::fs::UtimensSpec { .mtimeSec = 1700000600LL, .updateMtime = true, .ctimeSec = 1700000700LL },
+            false),
+        0LL);
+    ASSERT_EQ(fs.utimensInode(
+                  fileIno, victorios::fs::UtimensSpec { .atimeSec = 1LL, .mtimeSec = 2LL, .ctimeSec = 1700000999LL }),
+        0LL);
 
     ASSERT_TRUE(fs.sync());
     fs.unmount();
@@ -472,14 +501,17 @@ TEST(Ext2FsTest, PersistsOwnershipAndTimestampsAcrossUnmountAndMount)
     EXPECT_EQ(lst.ctimeSec, 1700000700LL);
 
     // Error paths including unmounted device.
+    const victorios::fs::UtimensSpec errSpec {
+        .atimeSec = 1LL, .updateAtime = true, .mtimeSec = 1LL, .updateMtime = true, .ctimeSec = 1LL
+    };
     EXPECT_EQ(fs.chown("/missing", 1U, 1U), victorios::abi::kErrNoEnt);
     EXPECT_EQ(fs.chownInode(0U, 1U, 1U), victorios::abi::kErrBadCap);
-    EXPECT_EQ(fs.utimens("/missing", 1LL, true, 1LL, true, 1LL), victorios::abi::kErrNoEnt);
-    EXPECT_EQ(fs.utimensInode(0U, 1LL, true, 1LL, true, 1LL), victorios::abi::kErrBadCap);
+    EXPECT_EQ(fs.utimens("/missing", errSpec), victorios::abi::kErrNoEnt);
+    EXPECT_EQ(fs.utimensInode(0U, errSpec), victorios::abi::kErrBadCap);
 
     fs.unmount();
     EXPECT_EQ(fs.chownInode(fileIno, 1U, 1U), victorios::abi::kErrIo);
-    EXPECT_EQ(fs.utimensInode(fileIno, 1LL, true, 1LL, true, 1LL), victorios::abi::kErrIo);
+    EXPECT_EQ(fs.utimensInode(fileIno, errSpec), victorios::abi::kErrIo);
 }
 
 TEST(Ext2FsTest, RejectsBadInodeSizeDanglingSymlinkCreateAndOffsetWraparound)
@@ -496,17 +528,16 @@ TEST(Ext2FsTest, RejectsBadInodeSizeDanglingSymlinkCreateAndOffsetWraparound)
 
     ASSERT_EQ(fs.symlink("/nonexistent-target", "/dangling"), 0LL);
     uint32_t symIno = 0U;
-    ASSERT_EQ(fs.openPath("/dangling", kOpenCreate | kOpenReadWrite, 0644U, symIno),
-        victorios::abi::kErrNoEnt);
-    EXPECT_EQ(fs.openPath("/dangling", kOpenCreate | kOpenExcl | kOpenReadWrite, 0644U, symIno),
-        victorios::abi::kErrExist);
+    ASSERT_EQ(fs.openPath("/dangling", kOpenCreate | kOpenReadWrite, 0644U, symIno), victorios::abi::kErrNoEnt);
+    EXPECT_EQ(
+        fs.openPath("/dangling", kOpenCreate | kOpenExcl | kOpenReadWrite, 0644U, symIno), victorios::abi::kErrExist);
 
     // Locate symlink inode directly and ensure raw read/write/truncate reject it.
     VfsStat symSt { };
     ASSERT_EQ(fs.lstat("/dangling", symSt), 0LL);
     uint8_t byte = 0x41U;
-    EXPECT_EQ(fs.readInode(symSt.inode, 0ULL, victorios::types::Span<uint8_t>(&byte, 1U)),
-        victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(
+        fs.readInode(symSt.inode, 0ULL, victorios::types::Span<uint8_t>(&byte, 1U)), victorios::abi::kErrInvalidArg);
     EXPECT_EQ(fs.writeInode(symSt.inode, 0ULL, victorios::types::Span<const uint8_t>(&byte, 1U)),
         victorios::abi::kErrInvalidArg);
     EXPECT_EQ(fs.truncateInode(symSt.inode, 0ULL), victorios::abi::kErrInvalidArg);
@@ -514,8 +545,7 @@ TEST(Ext2FsTest, RejectsBadInodeSizeDanglingSymlinkCreateAndOffsetWraparound)
     // Offset wraparound must fail with kErrNoSpc.
     uint32_t regIno = 0U;
     ASSERT_EQ(fs.openPath("/wrap.bin", kOpenCreate | kOpenReadWrite, 0644U, regIno), 0LL);
-    EXPECT_EQ(fs.writeInode(regIno, 0xFFFFFFFFFFFFFFFEULL,
-                  victorios::types::Span<const uint8_t>(&byte, 4U)),
+    EXPECT_EQ(fs.writeInode(regIno, 0xFFFFFFFFFFFFFFFEULL, victorios::types::Span<const uint8_t>(&byte, 4U)),
         victorios::abi::kErrNoSpc);
     EXPECT_EQ(fs.truncateInode(regIno, 0x100000000ULL), victorios::abi::kErrNoSpc);
 }
@@ -537,8 +567,7 @@ TEST(Ext2FsTest, DefersUnlinkUntilReleaseAndEnforcesDacAndSetuidClearing)
     EXPECT_EQ(fs.stat("/open.bin", st), victorios::abi::kErrNoEnt);
 
     uint8_t readBack[16] { };
-    ASSERT_EQ(fs.readInode(ino, 0ULL, victorios::types::Span<uint8_t>(readBack, sizeof(readBack))),
-        10LL);
+    ASSERT_EQ(fs.readInode(ino, 0ULL, victorios::types::Span<uint8_t>(readBack, sizeof(readBack))), 10LL);
     EXPECT_EQ(std::memcmp(readBack, msg, 10U), 0);
 
     Ext2StatFs before { };
@@ -551,10 +580,10 @@ TEST(Ext2FsTest, DefersUnlinkUntilReleaseAndEnforcesDacAndSetuidClearing)
 
     // Non-root DAC: ownership on create, +x traversal check, and setuid clearing.
     victorios::sys::ProcessCredentials user { };
-    user.uid = 1000U;
+    user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
-    user.gid = 1000U;
+    user.gid  = 1000U;
     user.egid = 1000U;
     user.sgid = 1000U;
 
@@ -633,8 +662,7 @@ TEST(Ext2FsTest, CachedBlockDeviceBuffersWritesHandlesEvictionAndFlushes)
         {
         }
 
-        bool readSectors(uint64_t lba, uint32_t count,
-            victorios::types::Span<uint8_t> dst) noexcept
+        bool readSectors(uint64_t lba, uint32_t count, victorios::types::Span<uint8_t> dst) noexcept
         {
             if (failReads)
                 return false;
@@ -642,8 +670,7 @@ TEST(Ext2FsTest, CachedBlockDeviceBuffersWritesHandlesEvictionAndFlushes)
             return inner.readSectors(lba, count, dst);
         }
 
-        bool writeSectors(uint64_t lba, uint32_t count,
-            victorios::types::Span<const uint8_t> src) noexcept
+        bool writeSectors(uint64_t lba, uint32_t count, victorios::types::Span<const uint8_t> src) noexcept
         {
             if (failWrites)
                 return false;
@@ -651,9 +678,18 @@ TEST(Ext2FsTest, CachedBlockDeviceBuffersWritesHandlesEvictionAndFlushes)
             return inner.writeSectors(lba, count, src);
         }
 
-        bool flush() noexcept { return inner.flush(); }
-        uint64_t sectorCount() const noexcept { return inner.sectorCount(); }
-        bool isInitialized() const noexcept { return inner.isInitialized(); }
+        bool flush() noexcept
+        {
+            return inner.flush();
+        }
+        uint64_t sectorCount() const noexcept
+        {
+            return inner.sectorCount();
+        }
+        bool isInitialized() const noexcept
+        {
+            return inner.isInitialized();
+        }
     };
 
     static_assert(BlockDevice<CachedBlockDevice<CountingBlockDevice, 4U>>);

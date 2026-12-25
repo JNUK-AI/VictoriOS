@@ -90,16 +90,15 @@ public:
     /// @return Socket index `[0..kMaxLoopbackSockets - 1]`, or negative errno.
     int64_t create(int32_t domain, int32_t type) noexcept
     {
-        if ((domain != kAfUnix && domain != kAfInet)
-            || (type != kSockStream && type != kSockDgram))
+        if (((domain != kAfUnix) && (domain != kAfInet)) || ((type != kSockStream) && (type != kSockDgram)))
             return victorios::abi::kErrInvalidArg;
 
         for (size_t i = 0U; i < kMaxLoopbackSockets; ++i) {
             if (m_sockets[i].state == SocketState::Unused) {
-                m_sockets[i] = LoopbackSocket { };
-                m_sockets[i].state = SocketState::Unbound;
+                m_sockets[i]        = LoopbackSocket { };
+                m_sockets[i].state  = SocketState::Unbound;
                 m_sockets[i].domain = domain;
-                m_sockets[i].type = type;
+                m_sockets[i].type   = type;
                 return static_cast<int64_t>(i);
             }
         }
@@ -123,12 +122,12 @@ public:
                 m_nextEphemeralPort = 49152U;
         }
         for (size_t i = 0U; i < kMaxLoopbackSockets; ++i) {
-            if (i != static_cast<size_t>(sockId) && m_sockets[i].state != SocketState::Unused
-                && m_sockets[i].domain == sock->domain && m_sockets[i].boundPort == targetPort)
+            if ((i != static_cast<size_t>(sockId)) && (m_sockets[i].state != SocketState::Unused)
+                && (m_sockets[i].domain == sock->domain) && (m_sockets[i].boundPort == targetPort))
                 return victorios::abi::kErrAddrInUse;
         }
         sock->boundPort = targetPort;
-        sock->state = SocketState::Bound;
+        sock->state     = SocketState::Bound;
         outAssignedPort = targetPort;
         return 0LL;
     }
@@ -141,7 +140,7 @@ public:
         LoopbackSocket* sock = getSocket(sockId);
         if (sock == nullptr)
             return victorios::abi::kErrBadCap;
-        if (sock->type != kSockStream || sock->boundPort == 0U)
+        if ((sock->type != kSockStream) || (sock->boundPort == 0U))
             return victorios::abi::kErrInvalidArg;
         sock->state = SocketState::Listening;
         return 0LL;
@@ -161,8 +160,8 @@ public:
 
         int32_t listenerId = -1;
         for (size_t i = 0U; i < kMaxLoopbackSockets; ++i) {
-            if (m_sockets[i].state == SocketState::Listening
-                && m_sockets[i].domain == client->domain && m_sockets[i].boundPort == port) {
+            if ((m_sockets[i].state == SocketState::Listening) && (m_sockets[i].domain == client->domain)
+                && (m_sockets[i].boundPort == port)) {
                 listenerId = static_cast<int32_t>(i);
                 break;
             }
@@ -179,13 +178,13 @@ public:
             return serverConnRaw;
         const int32_t serverConnId = static_cast<int32_t>(serverConnRaw);
 
-        m_sockets[static_cast<size_t>(serverConnId)].state = SocketState::Connected;
-        m_sockets[static_cast<size_t>(serverConnId)].peerId = clientId;
+        m_sockets[static_cast<size_t>(serverConnId)].state     = SocketState::Connected;
+        m_sockets[static_cast<size_t>(serverConnId)].peerId    = clientId;
         m_sockets[static_cast<size_t>(serverConnId)].boundPort = listener.boundPort;
-        client->state = SocketState::Connected;
-        client->peerId = serverConnId;
-        client->peerClosed = false;
-        listener.backlog[listener.backlogCount++] = serverConnId;
+        client->state                                          = SocketState::Connected;
+        client->peerId                                         = serverConnId;
+        client->peerClosed                                     = false;
+        listener.backlog[listener.backlogCount++]              = serverConnId;
         return 0LL;
     }
 
@@ -207,7 +206,7 @@ public:
         for (size_t i = 0U; i + 1U < listener->backlogCount; ++i)
             listener->backlog[i] = listener->backlog[i + 1U];
         listener->backlog[--listener->backlogCount] = -1;
-        outPort = m_sockets[static_cast<size_t>(acceptedId)].boundPort;
+        outPort                                     = m_sockets[static_cast<size_t>(acceptedId)].boundPort;
         return static_cast<int64_t>(acceptedId);
     }
 
@@ -227,11 +226,11 @@ public:
             close(static_cast<int32_t>(a));
             return b;
         }
-        outA = static_cast<int32_t>(a);
-        outB = static_cast<int32_t>(b);
-        m_sockets[static_cast<size_t>(outA)].state = SocketState::Connected;
+        outA                                        = static_cast<int32_t>(a);
+        outB                                        = static_cast<int32_t>(b);
+        m_sockets[static_cast<size_t>(outA)].state  = SocketState::Connected;
         m_sockets[static_cast<size_t>(outA)].peerId = outB;
-        m_sockets[static_cast<size_t>(outB)].state = SocketState::Connected;
+        m_sockets[static_cast<size_t>(outB)].state  = SocketState::Connected;
         m_sockets[static_cast<size_t>(outB)].peerId = outA;
         return 0LL;
     }
@@ -246,10 +245,10 @@ public:
         LoopbackSocket* sock = getSocket(sockId);
         if (sock == nullptr)
             return victorios::abi::kErrBadCap;
-        if (sock->state != SocketState::Connected || sock->peerId < 0)
+        if ((sock->state != SocketState::Connected) || (sock->peerId < 0))
             return victorios::abi::kErrNotConn;
         LoopbackSocket* peer = getSocket(sock->peerId);
-        if (peer == nullptr || sock->peerClosed)
+        if ((peer == nullptr) || sock->peerClosed)
             return victorios::abi::kErrPipe;
         if (len == 0U)
             return 0LL;
@@ -278,7 +277,7 @@ public:
         LoopbackSocket* sock = getSocket(sockId);
         if (sock == nullptr)
             return victorios::abi::kErrBadCap;
-        if (maxLen > 0U && dst == nullptr)
+        if ((maxLen > 0U) && (dst == nullptr))
             return victorios::abi::kErrFault;
         if (sock->rxCount == 0U) {
             if (sock->peerClosed)
@@ -287,7 +286,7 @@ public:
         }
         const size_t toRead = maxLen < sock->rxCount ? maxLen : sock->rxCount;
         for (size_t i = 0U; i < toRead; ++i) {
-            dst[i] = sock->rxBuf[sock->rxHead];
+            dst[i]       = sock->rxBuf[sock->rxHead];
             sock->rxHead = (sock->rxHead + 1U) % kSocketBufferBytes;
             --sock->rxCount;
         }
@@ -305,12 +304,12 @@ public:
             LoopbackSocket* peer = getSocket(sock->peerId);
             if (peer != nullptr) {
                 peer->peerClosed = true;
-                peer->peerId = -1;
+                peer->peerId     = -1;
             }
         }
         for (size_t i = 0U; i < sock->backlogCount; ++i) {
             const int32_t pendingId = sock->backlog[i];
-            if (pendingId >= 0 && static_cast<size_t>(pendingId) < kMaxLoopbackSockets)
+            if ((pendingId >= 0) && (static_cast<size_t>(pendingId) < kMaxLoopbackSockets))
                 m_sockets[static_cast<size_t>(pendingId)] = LoopbackSocket { };
         }
         *sock = LoopbackSocket { };
@@ -321,8 +320,8 @@ public:
     /// @return Bound port number, or zero when unbound or invalid.
     uint16_t boundPort(int32_t sockId) const noexcept
     {
-        if (sockId < 0 || static_cast<size_t>(sockId) >= kMaxLoopbackSockets
-            || m_sockets[static_cast<size_t>(sockId)].state == SocketState::Unused)
+        if ((sockId < 0) || (static_cast<size_t>(sockId) >= kMaxLoopbackSockets)
+            || (m_sockets[static_cast<size_t>(sockId)].state == SocketState::Unused))
             return 0U;
         return m_sockets[static_cast<size_t>(sockId)].boundPort;
     }
@@ -333,38 +332,54 @@ public:
     /// @return Zero on success, or kErrBadCap when `sockId` is invalid or unused.
     int64_t pollEvents(int32_t sockId, uint32_t& outEvents) const noexcept
     {
-        outEvents = 0U;
-        if (sockId < 0 || static_cast<size_t>(sockId) >= kMaxLoopbackSockets
-            || m_sockets[static_cast<size_t>(sockId)].state == SocketState::Unused) {
+        outEvents                  = 0U;
+        const LoopbackSocket* sock = getConstSocket(sockId);
+        if (sock == nullptr)
             return victorios::abi::kErrBadCap;
-        }
-        const LoopbackSocket& sock = m_sockets[static_cast<size_t>(sockId)];
-        if (sock.state == SocketState::Listening) {
-            if (sock.backlogCount > 0U)
+        if (sock->state == SocketState::Listening) {
+            if (sock->backlogCount > 0U)
                 outEvents |= 0x01U;
             return 0LL;
         }
-        if (sock.rxCount > 0U || sock.peerClosed)
+        if ((sock->rxCount > 0U) || sock->peerClosed)
             outEvents |= 0x01U;
-        if (sock.peerClosed)
+        if (sock->peerClosed)
             outEvents |= 0x10U;
-        if (sock.state == SocketState::Connected && !sock.peerClosed && sock.peerId >= 0) {
-            const LoopbackSocket& peer = m_sockets[static_cast<size_t>(sock.peerId)];
-            if (peer.rxCount < kSocketBufferBytes)
-                outEvents |= 0x04U;
-        } else if (sock.state != SocketState::Connected) {
+        if (canWriteSocket(*sock))
             outEvents |= 0x04U;
-        }
         return 0LL;
     }
 
 private:
+    /// @brief Return read-only pointer to an active socket slot, or nullptr when invalid.
+    /// @param sockId Zero-based socket index.
+    /// @return Constant active LoopbackSocket pointer, or nullptr.
+    const LoopbackSocket* getConstSocket(int32_t sockId) const noexcept
+    {
+        if ((sockId < 0) || (static_cast<size_t>(sockId) >= kMaxLoopbackSockets))
+            return nullptr;
+        const LoopbackSocket& sock = m_sockets[static_cast<size_t>(sockId)];
+        return sock.state != SocketState::Unused ? &sock : nullptr;
+    }
+
+    /// @brief Check whether a non-listening loopback socket accepts write operations.
+    /// @param sock Active loopback socket to inspect.
+    /// @return True when writes do not block.
+    bool canWriteSocket(const LoopbackSocket& sock) const noexcept
+    {
+        if (sock.state != SocketState::Connected)
+            return true;
+        if (sock.peerClosed || (sock.peerId < 0))
+            return false;
+        return m_sockets[static_cast<size_t>(sock.peerId)].rxCount < kSocketBufferBytes;
+    }
     /// @brief Return mutable pointer to an active socket slot, or nullptr when invalid.
     /// @param sockId Zero-based socket index.
     /// @return Active LoopbackSocket pointer, or nullptr.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     LoopbackSocket* getSocket(int32_t sockId) noexcept
     {
-        if (sockId < 0 || static_cast<size_t>(sockId) >= kMaxLoopbackSockets)
+        if ((sockId < 0) || (static_cast<size_t>(sockId) >= kMaxLoopbackSockets))
             return nullptr;
         LoopbackSocket& sock = m_sockets[static_cast<size_t>(sockId)];
         return sock.state != SocketState::Unused ? &sock : nullptr;

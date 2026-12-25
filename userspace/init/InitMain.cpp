@@ -33,85 +33,121 @@ inline constexpr uint64_t kSupervisorCallerBadge = 0x7FULL;
 /// @brief Maximum abnormal restarts permitted for each core Ring-3 server.
 inline constexpr uint32_t kDefaultMaxRestarts = 3U;
 
+/// @brief Count of core Ring-3 services tracked by the supervisor.
+inline constexpr uint32_t kCoreServiceCount = 5U;
+
+/// @brief Write the init server failure banner to the debug console.
+static void logInitFailure() noexcept
+{
+    static const char kFailMsg[] = "[VICTORIOS] Init server: FAIL\n";
+    (void)victorios::user::sysWriteDebug(kFailMsg, sizeof(kFailMsg) - 1U);
+}
+
+/// @brief Register all core Ring-3 services with the init supervisor.
+/// @param supervisor Target supervisor registry instance.
+/// @return True when all core services register successfully.
+static bool registerCoreServices(victorios::sys::InitSupervisor& supervisor) noexcept
+{
+    for (uint32_t id = 1U; id <= kCoreServiceCount; ++id) {
+        if (!supervisor.registerService(id, id, kDefaultMaxRestarts))
+            return false;
+    }
+    return true;
+}
+
+/// @brief Mark all core Ring-3 services as started in the supervisor.
+/// @param supervisor Target supervisor registry instance.
+/// @return Zero on success, or minus one on error.
+static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& supervisor) noexcept
+{
+    bool ok = true;
+    for (uint32_t id = 1U; id <= kCoreServiceCount; ++id)
+        ok = ok && supervisor.markStarted(id, static_cast<uint64_t>(id));
+    return ok ? 0ULL : static_cast<uint64_t>(-1LL);
+}
+
+/// @brief Process the Milestone 4 self-test request and exit.
+/// @param req Received Inter-Process Communication (`IPC`) request message.
+[[noreturn]] static void handleSelfTestRequest(const victorios::ipc::IpcMessage& req) noexcept
+{
+    if ((req.badge != kExpectedClientBadge) || (req.regs[0] != kExpectedRequestArg)) {
+        logInitFailure();
+        victorios::user::sysExit(2LL);
+    }
+
+    victorios::ipc::IpcMessage rep { };
+    rep.label   = kReplyLabel;
+    rep.regs[0] = req.regs[0] + 1ULL;
+    rep.regs[1] = req.badge;
+    if (victorios::user::sysIpcReply(&rep) != 0LL) {
+        logInitFailure();
+        victorios::user::sysExit(3LL);
+    }
+
+    static const char kOkMsg[] = "[VICTORIOS] Init server: OK\n";
+    (void)victorios::user::sysWriteDebug(kOkMsg, sizeof(kOkMsg) - 1U);
+    victorios::user::sysExit(0LL);
+}
+
+/// @brief Dispatch one privileged supervision control request and send a reply.
+/// @param supervisor Supervisor state instance.
+/// @param req Received `IPC` request message.
+static void handleSupervisorOp(
+    victorios::sys::InitSupervisor& supervisor, const victorios::ipc::IpcMessage& req) noexcept
+{
+    victorios::ipc::IpcMessage rep { };
+    rep.label = req.label;
+    if (req.badge != kSupervisorCallerBadge) {
+        rep.regs[0] = static_cast<uint64_t>(-1LL);
+        (void)victorios::user::sysIpcReply(&rep);
+        return;
+    }
+
+    if (req.label == kInitOpMarkStarted) {
+        rep.regs[0] = markAllServicesStarted(supervisor);
+    } else if (req.label == kInitOpReportExit) {
+        bool shouldRestart = false;
+        uint64_t nextTick  = 0ULL;
+
+        const bool ok = supervisor.recordExit(static_cast<uint32_t>(req.regs[0]), static_cast<int64_t>(req.regs[1]),
+            req.regs[2], shouldRestart, nextTick);
+        rep.regs[0]   = ok ? (shouldRestart ? 1ULL : 0ULL) : static_cast<uint64_t>(-1LL);
+        rep.regs[1]   = nextTick;
+    } else if (req.label == kInitOpQueryStatus) {
+        const uint32_t serviceId = static_cast<uint32_t>(req.regs[0]);
+        rep.regs[0]              = static_cast<uint64_t>(supervisor.stateOf(serviceId));
+        rep.regs[1]              = static_cast<uint64_t>(supervisor.restartCountOf(serviceId));
+    } else if (req.label == kInitOpShutdown) {
+        rep.regs[0] = 0ULL;
+        (void)victorios::user::sysIpcReply(&rep);
+        victorios::user::sysExit(0LL);
+    } else {
+        rep.regs[0] = static_cast<uint64_t>(-1LL);
+    }
+    (void)victorios::user::sysIpcReply(&rep);
+}
+
 /// @brief Ring-3 entry point for the initial bootstrap and supervision server (`init.elf`).
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void initServerEntry()
 {
-    using namespace victorios::ipc;
-    using namespace victorios::sys;
-    using namespace victorios::user;
+    victorios::user::initServerStackGuard();
 
-    initServerStackGuard();
-
-    static const char kOkMsg[] = "[VICTORIOS] Init server: OK\n";
-    static const char kFailMsg[] = "[VICTORIOS] Init server: FAIL\n";
-
-    InitSupervisor supervisor;
-    const bool registered = supervisor.registerService(1U, 1U, kDefaultMaxRestarts)
-        && supervisor.registerService(2U, 2U, kDefaultMaxRestarts)
-        && supervisor.registerService(3U, 3U, kDefaultMaxRestarts)
-        && supervisor.registerService(4U, 4U, kDefaultMaxRestarts)
-        && supervisor.registerService(5U, 5U, kDefaultMaxRestarts);
-    if (!registered) {
-        (void)sysWriteDebug(kFailMsg, sizeof(kFailMsg) - 1U);
-        sysExit(4LL);
+    victorios::sys::InitSupervisor supervisor;
+    if (!registerCoreServices(supervisor)) {
+        logInitFailure();
+        victorios::user::sysExit(4LL);
     }
 
     for (;;) {
-        IpcMessage req { };
-        if (sysIpcReceive(1U, &req) != 0LL) {
-            (void)sysWriteDebug(kFailMsg, sizeof(kFailMsg) - 1U);
-            sysExit(1LL);
+        victorios::ipc::IpcMessage req { };
+        if (victorios::user::sysIpcReceive(1U, &req) != 0LL) {
+            logInitFailure();
+            victorios::user::sysExit(1LL);
         }
 
-        if (req.label == kExpectedRequestLabel) {
-            if (req.badge != kExpectedClientBadge || req.regs[0] != kExpectedRequestArg) {
-                (void)sysWriteDebug(kFailMsg, sizeof(kFailMsg) - 1U);
-                sysExit(2LL);
-            }
+        if (req.label == kExpectedRequestLabel)
+            handleSelfTestRequest(req);
 
-            IpcMessage rep { };
-            rep.label = kReplyLabel;
-            rep.regs[0] = req.regs[0] + 1ULL;
-            rep.regs[1] = req.badge;
-            if (sysIpcReply(&rep) != 0LL) {
-                (void)sysWriteDebug(kFailMsg, sizeof(kFailMsg) - 1U);
-                sysExit(3LL);
-            }
-
-            (void)sysWriteDebug(kOkMsg, sizeof(kOkMsg) - 1U);
-            sysExit(0LL);
-        }
-
-        IpcMessage rep { };
-        rep.label = req.label;
-        if (req.badge != kSupervisorCallerBadge) {
-            rep.regs[0] = static_cast<uint64_t>(-1LL);
-            (void)sysIpcReply(&rep);
-            continue;
-        }
-        if (req.label == kInitOpMarkStarted) {
-            bool ok = true;
-            for (uint32_t id = 1U; id <= 5U; ++id)
-                ok = ok && supervisor.markStarted(id, static_cast<uint64_t>(id));
-            rep.regs[0] = ok ? 0ULL : static_cast<uint64_t>(-1LL);
-        } else if (req.label == kInitOpReportExit) {
-            bool shouldRestart = false;
-            uint64_t nextTick = 0ULL;
-            const bool ok = supervisor.recordExit(static_cast<uint32_t>(req.regs[0]),
-                static_cast<int64_t>(req.regs[1]), req.regs[2], shouldRestart, nextTick);
-            rep.regs[0] = ok ? (shouldRestart ? 1ULL : 0ULL) : static_cast<uint64_t>(-1LL);
-            rep.regs[1] = nextTick;
-        } else if (req.label == kInitOpQueryStatus) {
-            const uint32_t serviceId = static_cast<uint32_t>(req.regs[0]);
-            rep.regs[0] = static_cast<uint64_t>(supervisor.stateOf(serviceId));
-            rep.regs[1] = static_cast<uint64_t>(supervisor.restartCountOf(serviceId));
-        } else if (req.label == kInitOpShutdown) {
-            rep.regs[0] = 0ULL;
-            (void)sysIpcReply(&rep);
-            sysExit(0LL);
-        } else {
-            rep.regs[0] = static_cast<uint64_t>(-1LL);
-        }
-        (void)sysIpcReply(&rep);
+        handleSupervisorOp(supervisor, req);
     }
 }

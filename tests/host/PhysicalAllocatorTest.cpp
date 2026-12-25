@@ -23,19 +23,19 @@ TEST(PhysicalAllocatorTest, ReservesLowKernelAndBitmapAndAllocatesCleanly)
         { 0x105000ULL, 0xFFFF800000105000ULL, 0x2000ULL, "init.elf" },
     };
     const BootInfo info {
-        .magic = kBootInfoMagic,
-        .version = kBootInfoVersion,
-        .regionCount = 3U,
+        .magic              = kBootInfoMagic,
+        .version            = kBootInfoVersion,
+        .regionCount        = 3U,
         .kernelPhysicalBase = 0x100000ULL,
-        .kernelSizeBytes = 0x4000ULL,
-        .hhdmOffset = 0xFFFF800000000000ULL,
-        .pml4PhysicalBase = 0x1000ULL,
-        .acpiRsdpPhysical = 0ULL,
-        .totalUsableBytes = 0x120000ULL,
-        .regions = regions,
-        .moduleCount = 1U,
-        .reserved0 = 0U,
-        .modules = mods,
+        .kernelSizeBytes    = 0x4000ULL,
+        .hhdmOffset         = 0xFFFF800000000000ULL,
+        .pml4PhysicalBase   = 0x1000ULL,
+        .acpiRsdpPhysical   = 0ULL,
+        .totalUsableBytes   = 0x120000ULL,
+        .regions            = regions,
+        .moduleCount        = 1U,
+        .reserved0          = 0U,
+        .modules            = mods,
     };
 
     std::array<uint8_t, 64U> bitmap { };
@@ -72,16 +72,16 @@ TEST(PhysicalAllocatorTest, ExhaustsAndRejectsInvalidInitialize)
 
     const MemoryRegion region { 0x100000ULL, 0x2000ULL, MemoryKind::Usable, 0U };
     const BootInfo tiny {
-        .magic = kBootInfoMagic,
-        .version = kBootInfoVersion,
-        .regionCount = 1U,
+        .magic              = kBootInfoMagic,
+        .version            = kBootInfoVersion,
+        .regionCount        = 1U,
         .kernelPhysicalBase = 0x200000ULL,
-        .kernelSizeBytes = 0x1000ULL,
-        .hhdmOffset = 0xFFFF800000000000ULL,
-        .pml4PhysicalBase = 0x1000ULL,
-        .acpiRsdpPhysical = 0ULL,
-        .totalUsableBytes = 0x2000ULL,
-        .regions = &region,
+        .kernelSizeBytes    = 0x1000ULL,
+        .hhdmOffset         = 0xFFFF800000000000ULL,
+        .pml4PhysicalBase   = 0x1000ULL,
+        .acpiRsdpPhysical   = 0ULL,
+        .totalUsableBytes   = 0x2000ULL,
+        .regions            = &region,
     };
     ASSERT_TRUE(alloc.initialize(tiny, bitmap, 0ULL));
     EXPECT_EQ(alloc.freeFrames(), 2U);
@@ -95,16 +95,16 @@ TEST(PhysicalAllocatorTest, AllocatesContiguousRunsAroundGaps)
 {
     const MemoryRegion region { 0x100000ULL, 0x8000ULL, MemoryKind::Usable, 0U };
     const BootInfo info {
-        .magic = kBootInfoMagic,
-        .version = kBootInfoVersion,
-        .regionCount = 1U,
+        .magic              = kBootInfoMagic,
+        .version            = kBootInfoVersion,
+        .regionCount        = 1U,
         .kernelPhysicalBase = 0x200000ULL,
-        .kernelSizeBytes = 0x1000ULL,
-        .hhdmOffset = 0xFFFF800000000000ULL,
-        .pml4PhysicalBase = 0x1000ULL,
-        .acpiRsdpPhysical = 0ULL,
-        .totalUsableBytes = 0x8000ULL,
-        .regions = &region,
+        .kernelSizeBytes    = 0x1000ULL,
+        .hhdmOffset         = 0xFFFF800000000000ULL,
+        .pml4PhysicalBase   = 0x1000ULL,
+        .acpiRsdpPhysical   = 0ULL,
+        .totalUsableBytes   = 0x8000ULL,
+        .regions            = &region,
     };
 
     std::array<uint8_t, 64U> bitmap { };
@@ -125,16 +125,16 @@ TEST(PhysicalAllocatorTest, TracksFrameRefCountsAndDefersReleaseUntilZero)
 {
     const MemoryRegion region { 0x100000ULL, 0x10000ULL, MemoryKind::Usable, 0U };
     const BootInfo info {
-        .magic = kBootInfoMagic,
-        .version = kBootInfoVersion,
-        .regionCount = 1U,
+        .magic              = kBootInfoMagic,
+        .version            = kBootInfoVersion,
+        .regionCount        = 1U,
         .kernelPhysicalBase = 0x200000ULL,
-        .kernelSizeBytes = 0x1000ULL,
-        .hhdmOffset = 0xFFFF800000000000ULL,
-        .pml4PhysicalBase = 0x1000ULL,
-        .acpiRsdpPhysical = 0ULL,
-        .totalUsableBytes = 0x10000ULL,
-        .regions = &region,
+        .kernelSizeBytes    = 0x1000ULL,
+        .hhdmOffset         = 0xFFFF800000000000ULL,
+        .pml4PhysicalBase   = 0x1000ULL,
+        .acpiRsdpPhysical   = 0ULL,
+        .totalUsableBytes   = 0x10000ULL,
+        .regions            = &region,
     };
 
     PhysicalAllocator uninit;
@@ -205,20 +205,20 @@ TEST(PhysicalAllocatorTest, ScansMultiWordBitmapsWithWrapAroundAndTailBytes)
 {
     // Non-multiple-of-8 frame count above 256 exercises 64-bit word scan, mid-byte hint,
     // tail-byte scan, and wrap-around from high hint back to freed low frames.
-    constexpr uint64_t kRegionBase = 0x100000ULL;
+    constexpr uint64_t kRegionBase   = 0x100000ULL;
     constexpr uint64_t kUsableFrames = 140ULL; // spans 18 bytes (> 2 qwords + tail)
     const MemoryRegion region { kRegionBase, kUsableFrames * kFrameSize, MemoryKind::Usable, 0U };
     const BootInfo info {
-        .magic = kBootInfoMagic,
-        .version = kBootInfoVersion,
-        .regionCount = 1U,
+        .magic              = kBootInfoMagic,
+        .version            = kBootInfoVersion,
+        .regionCount        = 1U,
         .kernelPhysicalBase = 0x900000ULL,
-        .kernelSizeBytes = 0x1000ULL,
-        .hhdmOffset = 0xFFFF800000000000ULL,
-        .pml4PhysicalBase = 0x1000ULL,
-        .acpiRsdpPhysical = 0ULL,
-        .totalUsableBytes = kUsableFrames * kFrameSize,
-        .regions = &region,
+        .kernelSizeBytes    = 0x1000ULL,
+        .hhdmOffset         = 0xFFFF800000000000ULL,
+        .pml4PhysicalBase   = 0x1000ULL,
+        .acpiRsdpPhysical   = 0ULL,
+        .totalUsableBytes   = kUsableFrames * kFrameSize,
+        .regions            = &region,
     };
 
     // Total tracked frames = (0x100000 / 4096) + 140 = 256 + 140 = 396 (not divisible by 8).

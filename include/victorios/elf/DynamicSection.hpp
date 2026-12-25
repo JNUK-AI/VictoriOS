@@ -117,7 +117,7 @@ public:
             return DynamicError::InvalidEntrySize;
 
         DynamicInfo info { };
-        bool sawNull = false;
+        bool sawNull       = false;
         const size_t count = dynBytes.size() / sizeof(Elf64DynamicEntry);
         for (size_t i = 0U; i < count; ++i) {
             const Elf64DynamicEntry entry = readElfStruct<Elf64DynamicEntry>(dynBytes, i * sizeof(Elf64DynamicEntry));
@@ -125,66 +125,96 @@ public:
                 sawNull = true;
                 break;
             }
-            switch (entry.tag) {
-            case kDynNeeded:
-                ++info.neededCount;
-                break;
-            case kDynStrTab:
-                info.strTab = entry.value;
-                break;
-            case kDynStrSize:
-                info.strSize = entry.value;
-                break;
-            case kDynSymTab:
-                info.symTab = entry.value;
-                break;
-            case kDynRela:
-                info.relaTab = entry.value;
-                break;
-            case kDynRelaSize:
-                info.relaSize = entry.value;
-                break;
-            case kDynRelaEntrySize:
-                info.relaEntrySize = entry.value;
-                break;
-            case kDynPltRel:
-                info.pltRelTab = entry.value;
-                break;
-            case kDynPltRelSize:
-                info.pltRelSize = entry.value;
-                break;
-            case kDynHash:
-                info.hashTab = entry.value;
-                break;
-            case kDynGnuHash:
-                info.gnuHashTab = entry.value;
-                break;
-            case kDynInitArray:
-                info.initArray = entry.value;
-                break;
-            case kDynFiniArray:
-                info.finiArray = entry.value;
-                break;
-            case kDynInitArraySize:
-                info.initArraySize = entry.value;
-                break;
-            case kDynFiniArraySize:
-                info.finiArraySize = entry.value;
-                break;
-            case kDynFlags:
-                info.flags = entry.value;
-                break;
-            default:
-                break;
-            }
+            applyEntry(entry, info);
         }
         if (!sawNull)
             return DynamicError::MissingNullTerminator;
-        if (info.relaEntrySize != 0ULL && info.relaEntrySize != sizeof(Elf64Rela))
+        if ((info.relaEntrySize != 0ULL) && (info.relaEntrySize != sizeof(Elf64Rela)))
             return DynamicError::InvalidRelaEntrySize;
 
         out = info;
         return DynamicError::Ok;
+    }
+
+private:
+    /// @brief Apply one dynamic entry to a parsed DynamicInfo record.
+    /// @param entry Raw dynamic tag and value pair.
+    /// @param info Parsed dynamic metadata updated in place.
+    static constexpr void applyEntry(const Elf64DynamicEntry& entry, DynamicInfo& info) noexcept
+    {
+        if (!applyRelocAndSymbolTag(entry, info))
+            applyHashAndLifecycleTag(entry, info);
+    }
+
+    /// @brief Apply symbol, string, or relocation tags to DynamicInfo.
+    /// @param entry Raw dynamic tag and value pair.
+    /// @param info Parsed dynamic metadata updated in place.
+    /// @return True when the tag matched this group.
+    static constexpr bool applyRelocAndSymbolTag(const Elf64DynamicEntry& entry, DynamicInfo& info) noexcept
+    {
+        switch (entry.tag) {
+        case kDynNeeded:
+            ++info.neededCount;
+            return true;
+        case kDynStrTab:
+            info.strTab = entry.value;
+            return true;
+        case kDynStrSize:
+            info.strSize = entry.value;
+            return true;
+        case kDynSymTab:
+            info.symTab = entry.value;
+            return true;
+        case kDynRela:
+            info.relaTab = entry.value;
+            return true;
+        case kDynRelaSize:
+            info.relaSize = entry.value;
+            return true;
+        case kDynRelaEntrySize:
+            info.relaEntrySize = entry.value;
+            return true;
+        case kDynPltRel:
+            info.pltRelTab = entry.value;
+            return true;
+        case kDynPltRelSize:
+            info.pltRelSize = entry.value;
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    /// @brief Apply hash, init, fini, or flag tags to DynamicInfo.
+    /// @param entry Raw dynamic tag and value pair.
+    /// @param info Parsed dynamic metadata updated in place.
+    static constexpr void applyHashAndLifecycleTag(const Elf64DynamicEntry& entry, DynamicInfo& info) noexcept
+    {
+        switch (entry.tag) {
+        case kDynHash:
+            info.hashTab = entry.value;
+            break;
+        case kDynGnuHash:
+            info.gnuHashTab = entry.value;
+            break;
+        case kDynInitArray:
+            info.initArray = entry.value;
+            break;
+        case kDynFiniArray:
+            info.finiArray = entry.value;
+            break;
+        case kDynInitArraySize:
+            info.initArraySize = entry.value;
+            break;
+        case kDynFiniArraySize:
+            info.finiArraySize = entry.value;
+            break;
+        case kDynFlags:
+            info.flags = entry.value;
+            break;
+        default:
+            break;
+        }
     }
 };
 

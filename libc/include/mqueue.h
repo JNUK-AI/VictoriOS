@@ -80,8 +80,8 @@ int mq_setattr(mqd_t mqdes, const struct mq_attr* newattr, struct mq_attr* oldat
 /// @param msg_prio Message priority.
 /// @param abs_timeout Absolute `CLOCK_REALTIME` deadline, or `NULL`.
 /// @return Zero on success, or `-1` with `errno = ETIMEDOUT`.
-int mq_timedsend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio,
-    const struct timespec* abs_timeout);
+int mq_timedsend(
+    mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio, const struct timespec* abs_timeout);
 
 /// @brief Receive a message with a relative timeout (non-blocking server retry).
 /// @param mqdes Queue descriptor.
@@ -90,8 +90,8 @@ int mq_timedsend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_
 /// @param msg_prio Output received priority, or `NULL`.
 /// @param abs_timeout Absolute `CLOCK_REALTIME` deadline, or `NULL`.
 /// @return Payload length on success, or `-1` with `errno = ETIMEDOUT`.
-ssize_t mq_timedreceive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio,
-    const struct timespec* abs_timeout);
+ssize_t mq_timedreceive(
+    mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio, const struct timespec* abs_timeout);
 
 /// @brief Send a message before `abs_timeout` measured on `clock_id`.
 /// @param mqdes Queue descriptor.
@@ -101,8 +101,8 @@ ssize_t mq_timedreceive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* ms
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abs_timeout Absolute deadline, or `NULL`.
 /// @return Zero on success, or `-1` with `errno` set.
-int mq_clocksend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio,
-    clockid_t clock_id, const struct timespec* abs_timeout);
+int mq_clocksend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio, clockid_t clock_id,
+    const struct timespec* abs_timeout);
 
 /// @brief Receive a message before `abs_timeout` measured on `clock_id`.
 /// @param mqdes Queue descriptor.
@@ -112,8 +112,8 @@ int mq_clocksend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abs_timeout Absolute deadline, or `NULL`.
 /// @return Payload length on success, or `-1` with `errno` set.
-ssize_t mq_clockreceive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio,
-    clockid_t clock_id, const struct timespec* abs_timeout);
+ssize_t mq_clockreceive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio, clockid_t clock_id,
+    const struct timespec* abs_timeout);
 
 /// @brief Register for asynchronous notification when a message arrives on an empty queue.
 /// @param mqdes Queue descriptor.

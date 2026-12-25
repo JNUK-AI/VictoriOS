@@ -8,24 +8,47 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Global freestanding network stack instance owned by `net.elf`.
-static victorios::net::NetStack g_netStack;
+/// @brief Encapsulated runtime state owned by the Ring-3 network server (`net.elf`).
+struct NetServerState {
+    /// @brief Freestanding network stack instance.
+    victorios::net::NetStack stack;
+    /// @brief Intel `82540EM` (`e1000`) `NIC` driver instance.
+    victorios::hal::E1000Nic<victorios::hal::VolatileMmio> nic;
+    /// @brief Shared `IPC` buffers indexed by worker slot.
+    victorios::ipc::SharedIpcBuffer* workerBufs[victorios::ipc::kMaxServerWorkers] { };
+    /// @brief True when hardware `NIC` interrupts are enabled.
+    bool irqEnabled { false };
+    /// @brief True once the server logs its first verified `NIC` interrupt.
+    bool irqVerified { false };
+};
 
-/// @brief Global Intel `82540EM` (`e1000`) `NIC` driver instance owned by `net.elf`.
-static victorios::hal::E1000Nic<victorios::hal::VolatileMmio> g_nic;
+/// @brief Return the singleton runtime state owned by `net.elf`.
+/// @return Mutable reference to the network server state.
+static NetServerState& netState() noexcept
+{
+    static NetServerState state;
+    return state;
+}
+
+/// @brief Convert a 64-bit `IPC` register word into a signed 32-bit argument.
+/// @param value Raw 64-bit register word.
+/// @return Signed 32-bit value.
+static int32_t regToInt32(uint64_t value) noexcept
+{
+    return static_cast<int32_t>(static_cast<int64_t>(value));
+}
 
 /// @brief Read a `NetEndpointAddr` value from `SharedIpcBuffer::path`.
 /// @param buf Shared `IPC` page holding serialised address bytes.
-/// @return Deserialized `NetEndpointAddr`.
+/// @return Deserialised `NetEndpointAddr`.
 static victorios::net::NetEndpointAddr readEndpoint(const victorios::ipc::SharedIpcBuffer& buf) noexcept
 {
     victorios::net::NetEndpointAddr addr { };
-    const auto* src = reinterpret_cast<const uint8_t*>(buf.path);
-    auto* dst = reinterpret_cast<uint8_t*>(&addr);
+    uint8_t* dst = static_cast<uint8_t*>(static_cast<void*>(&addr));
     for (size_t i = 0U; i < sizeof(addr); ++i)
-        dst[i] = src[i];
+        dst[i] = static_cast<uint8_t>(buf.path[i]);
     if (addr.pathLen >= victorios::net::kUnixPathMax)
-        addr.pathLen = victorios::net::kUnixPathMax - 1U;
+        addr.pathLen = static_cast<unsigned int>(victorios::net::kUnixPathMax - 1U);
     addr.unixPath[addr.pathLen] = '\0';
     return addr;
 }
@@ -33,300 +56,400 @@ static victorios::net::NetEndpointAddr readEndpoint(const victorios::ipc::Shared
 /// @brief Write a `NetEndpointAddr` value into `SharedIpcBuffer::path`.
 /// @param buf Target shared `IPC` page.
 /// @param addr Address record to serialise.
-static void writeEndpoint(victorios::ipc::SharedIpcBuffer& buf,
-    const victorios::net::NetEndpointAddr& addr) noexcept
+static void writeEndpoint(victorios::ipc::SharedIpcBuffer& buf, const victorios::net::NetEndpointAddr& addr) noexcept
 {
-    const auto* src = reinterpret_cast<const uint8_t*>(&addr);
-    auto* dst = reinterpret_cast<uint8_t*>(buf.path);
+    const uint8_t* src = static_cast<const uint8_t*>(static_cast<const void*>(&addr));
     for (size_t i = 0U; i < sizeof(addr); ++i)
-        dst[i] = src[i];
+        buf.path[i] = static_cast<char>(src[i]);
+}
+
+/// @brief Seed the network stack entropy pool from the kernel and wipe the local buffer.
+/// @param stack Target network stack instance.
+static void seedNetworkEntropy(victorios::net::NetStack& stack) noexcept
+{
+    uint8_t netSeed[victorios::sys::kEntropyKeyBytes] { };
+    if (victorios::user::sysGetEntropy(netSeed, sizeof(netSeed)) == 0LL)
+        stack.seedEntropy(victorios::types::Span<const uint8_t>(netSeed, sizeof(netSeed)));
+    volatile uint8_t* wipePtr = netSeed;
+    for (size_t i = 0U; i < sizeof(netSeed); ++i)
+        wipePtr[i] = 0U;
+}
+
+/// @brief Map the primary and per-worker shared `IPC` buffer pages for `net.elf`.
+/// @param state Server state receiving mapped buffer pointers.
+static void mapWorkerBuffers(NetServerState& state) noexcept
+{
+    if (victorios::user::sysMapFrame(2U, victorios::ipc::kPosixNetBufAddr, true) != 0LL)
+        victorios::user::sysExit(1LL);
+
+    victorios::ipc::SharedIpcBuffer* defaultBuf = __builtin_bit_cast(
+        victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(victorios::ipc::kPosixNetBufAddr));
+    for (size_t w = 0U; w < victorios::ipc::kMaxServerWorkers; ++w)
+        state.workerBufs[w] = defaultBuf;
+
+    for (size_t w = 0U; w < victorios::ipc::kMaxServerWorkers - 1U; ++w) {
+        const uint64_t addr = victorios::ipc::kPosixNetWorkerBufBase
+            + static_cast<uint64_t>(w) * sizeof(victorios::ipc::SharedIpcBuffer);
+        if (victorios::user::sysMapFrame(static_cast<uint32_t>(6U + w), addr, true) == 0LL) {
+            state.workerBufs[w + 1U]
+                = __builtin_bit_cast(victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(addr));
+        }
+    }
+}
+
+/// @brief Map `e1000` `MMIO` and `DMA` regions, initialise the `NIC`, and send an initial `ARP` probe.
+/// @param state Server state owning the `NIC` and network stack.
+static void initializeNicHardware(NetServerState& state) noexcept
+{
+    const int64_t dmaPhys = victorios::user::sysQueryFramePhys(4U);
+    if (dmaPhys <= 0LL)
+        return;
+    if ((victorios::user::sysMapFrame(3U, victorios::ipc::kNetMmioAddr, true) != 0LL)
+        || (victorios::user::sysMapFrame(4U, victorios::ipc::kNetDmaAddr, true) != 0LL)) {
+        return;
+    }
+
+    uint8_t* dmaVirt = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kNetDmaAddr));
+    if (!state.nic.initialize(
+            static_cast<uintptr_t>(victorios::ipc::kNetMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys))) {
+        return;
+    }
+
+    static const char kNicOk[] = "[VICTORIOS] Net e1000: OK\n";
+    (void)victorios::user::sysWriteDebug(kNicOk, sizeof(kNicOk) - 1U);
+    if (victorios::user::sysIrqAck(5U) == 0LL) {
+        state.nic.enableInterrupts(victorios::hal::kE1000ImsRxt0 | victorios::hal::kE1000ImsTxdw);
+        state.irqEnabled = true;
+    }
+    (void)state.stack.sendArpRequest(state.nic, victorios::net::kDefaultGatewayIp);
+}
+
+/// @brief Clear hardware `NIC` interrupt status, acknowledge the `IRQ`, and log the first verified interrupt.
+/// @param state Server state owning the `NIC` driver.
+static void acknowledgeNicIrq(NetServerState& state) noexcept
+{
+    (void)state.nic.readAndClearInterrupts();
+    (void)victorios::user::sysIrqAck(5U);
+    if (!state.irqVerified) {
+        state.irqVerified          = true;
+        static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
+        (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
+    }
+}
+
+/// @brief Determine whether an incoming network operation requires polling hardware receive queues.
+/// @param stack Network stack instance.
+/// @param op Incoming network operation opcode.
+/// @param sockId Target socket identifier from the request.
+/// @return True when the server must poll the `NIC` before handling `op`.
+static bool operationNeedsNicPoll(
+    const victorios::net::NetStack& stack, victorios::ipc::NetOp op, int32_t sockId) noexcept
+{
+    using victorios::ipc::NetOp;
+
+    switch (op) {
+    case NetOp::SendTo:
+    case NetOp::RecvFrom:
+    case NetOp::PollFd:
+    case NetOp::SockName:
+    case NetOp::PeerName:
+    case NetOp::GetSockOpt:
+    case NetOp::SetSockOpt:
+    case NetOp::AddRef:
+        return stack.needsHardwareRx(sockId);
+    case NetOp::SocketPair:
+    case NetOp::ServerShutdown:
+        return false;
+    default:
+        return true;
+    }
+}
+
+/// @brief Poll the hardware `NIC` when required and return the current tick count.
+/// @param state Server state owning the `NIC` and network stack.
+/// @param op Incoming network operation opcode.
+/// @param sockId Target socket identifier from the request.
+/// @return Current kernel tick count, or zero when polling was skipped.
+static uint64_t pollNicIfNeeded(NetServerState& state, victorios::ipc::NetOp op, int32_t sockId) noexcept
+{
+    if (!operationNeedsNicPoll(state.stack, op, sockId))
+        return 0ULL;
+
+    if (state.irqEnabled && (victorios::user::sysIrqWait(5U, 0ULL, 1ULL) > 0LL))
+        acknowledgeNicIrq(state);
+
+    const int64_t ticksRaw  = victorios::user::sysGetTicks();
+    const uint64_t nowTicks = ticksRaw > 0LL ? static_cast<uint64_t>(ticksRaw) : 0ULL;
+    state.stack.pollRx(state.nic, nowTicks);
+    return nowTicks;
+}
+
+/// @brief Handle a `NetOp::RecvFrom` request, waiting briefly for a hardware interrupt when needed.
+/// @param state Server state owning the `NIC` and network stack.
+/// @param netBuf Shared `IPC` page receiving payload and source address.
+/// @param req Incoming `IPC` request message.
+/// @param rep Reply message populated with received byte count or timeout metadata.
+static void handleRecvFrom(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
+    const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+{
+    const int32_t sockId = regToInt32(req.regs[0]);
+    const size_t maxBytes
+        = req.regs[1] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[1]) : victorios::ipc::kIpcDataMax;
+    const bool peek = req.regs[2] != 0ULL;
+    victorios::net::NetEndpointAddr src { };
+    int64_t rc = state.stack.recvFrom(sockId, victorios::types::Span<uint8_t>(netBuf.data, maxBytes), &src, peek);
+
+    if ((rc == victorios::abi::kErrAgain) && state.irqEnabled && state.nic.isInitialized()
+        && state.stack.needsHardwareRx(sockId) && (victorios::user::sysIrqWait(5U, 15ULL, 0ULL) > 0LL)) {
+        acknowledgeNicIrq(state);
+        const int64_t retryTicksRaw = victorios::user::sysGetTicks();
+        const uint64_t retryTicks   = retryTicksRaw > 0LL ? static_cast<uint64_t>(retryTicksRaw) : 0ULL;
+        state.stack.pollRx(state.nic, retryTicks);
+        rc = state.stack.recvFrom(sockId, victorios::types::Span<uint8_t>(netBuf.data, maxBytes), &src, peek);
+    }
+
+    if (rc >= 0LL)
+        writeEndpoint(netBuf, src);
+    else if (rc == victorios::abi::kErrAgain)
+        rep.regs[1] = static_cast<uint64_t>(state.stack.getRcvTimeoutMs(sockId));
+    rep.regs[0] = static_cast<uint64_t>(rc);
+}
+
+/// @brief Handle a `NetOp::Bind` request and serialise the bound endpoint on success.
+/// @param stack Network stack instance.
+/// @param netBuf Shared `IPC` page carrying endpoint addresses.
+/// @param req Incoming `IPC` request message.
+/// @return Zero on success, or a negative error code cast to `uint64_t`.
+static uint64_t handleBind(victorios::net::NetStack& stack, victorios::ipc::SharedIpcBuffer& netBuf,
+    const victorios::ipc::IpcMessage& req) noexcept
+{
+    const victorios::net::NetEndpointAddr addr = readEndpoint(netBuf);
+    victorios::net::NetEndpointAddr bound { };
+    // else: intentionally unhandled
+    const int64_t rc = stack.bind(
+        regToInt32(req.regs[0]), addr, bound, (req.regs[1] & 1ULL) != 0ULL, static_cast<uint32_t>(req.regs[1] >> 1U));
+    if (rc == 0LL)
+        writeEndpoint(netBuf, bound);
+    return static_cast<uint64_t>(rc);
+}
+
+/// @brief Handle a `NetOp::Accept` request and serialise the peer endpoint on success.
+/// @param stack Network stack instance.
+/// @param netBuf Shared `IPC` page receiving the peer endpoint.
+/// @param sockId Listening socket identifier.
+/// @return Accepted socket identifier, or a negative error code cast to `uint64_t`.
+static uint64_t handleAccept(
+    victorios::net::NetStack& stack, victorios::ipc::SharedIpcBuffer& netBuf, int32_t sockId) noexcept
+{
+    victorios::net::NetEndpointAddr peer { };
+    const int64_t rc = stack.accept(sockId, peer);
+    if (rc >= 0LL)
+        writeEndpoint(netBuf, peer);
+    return static_cast<uint64_t>(rc);
+}
+
+/// @brief Handle socket creation and connection lifecycle operations.
+/// @param state Server state owning the `NIC` and network stack.
+/// @param netBuf Shared `IPC` page for endpoint serialisation.
+/// @param req Incoming `IPC` request message.
+/// @param nowTicks Current kernel tick count.
+/// @param rep Reply message populated when handled.
+/// @return True when `req.label` matched a lifecycle operation.
+static bool dispatchLifecycleOp(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
+    const victorios::ipc::IpcMessage& req, uint64_t nowTicks, victorios::ipc::IpcMessage& rep) noexcept
+{
+    using victorios::ipc::NetOp;
+
+    switch (static_cast<NetOp>(req.label)) {
+    case NetOp::Socket:
+        rep.regs[0] = static_cast<uint64_t>(state.stack.create(regToInt32(req.regs[0]), regToInt32(req.regs[1]),
+            regToInt32(req.regs[2]), (req.regs[3] & 1ULL) != 0ULL, static_cast<uint32_t>(req.regs[3] >> 1U)));
+        return true;
+    case NetOp::SocketPair: {
+        int32_t a        = -1;
+        int32_t b        = -1;
+        const int64_t rc = state.stack.createPair(regToInt32(req.regs[0]), regToInt32(req.regs[1]), a, b);
+        rep.regs[0]      = static_cast<uint64_t>(rc);
+        rep.regs[1]      = static_cast<uint64_t>(static_cast<int64_t>(a));
+        rep.regs[2]      = static_cast<uint64_t>(static_cast<int64_t>(b));
+        return true;
+    }
+    case NetOp::Bind:
+        rep.regs[0] = handleBind(state.stack, netBuf, req);
+        return true;
+    case NetOp::Listen:
+        rep.regs[0] = static_cast<uint64_t>(state.stack.listen(regToInt32(req.regs[0])));
+        return true;
+    case NetOp::Accept:
+        rep.regs[0] = handleAccept(state.stack, netBuf, regToInt32(req.regs[0]));
+        return true;
+    case NetOp::Connect: {
+        const victorios::net::NetEndpointAddr addr = readEndpoint(netBuf);
+        rep.regs[0] = static_cast<uint64_t>(state.stack.connect(state.nic, regToInt32(req.regs[0]), addr, nowTicks));
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+/// @brief Handle socket data transfer, reference counting, and poll operations.
+/// @param state Server state owning the `NIC` and network stack.
+/// @param netBuf Shared `IPC` page for payload and endpoint transfer.
+/// @param req Incoming `IPC` request message.
+/// @param rep Reply message populated when handled.
+/// @return True when `req.label` matched a data or poll operation.
+static bool dispatchDataOp(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
+    const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+{
+    using victorios::ipc::NetOp;
+
+    switch (static_cast<NetOp>(req.label)) {
+    case NetOp::SendTo: {
+        const size_t len   = req.regs[1] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[1])
+                                                                       : victorios::ipc::kIpcDataMax;
+        const bool hasAddr = req.regs[2] != 0ULL;
+        const victorios::net::NetEndpointAddr dst
+            = hasAddr ? readEndpoint(netBuf) : victorios::net::NetEndpointAddr { };
+
+        rep.regs[0] = static_cast<uint64_t>(state.stack.sendTo(state.nic, regToInt32(req.regs[0]),
+            victorios::types::Span<const uint8_t>(netBuf.data, len), hasAddr ? &dst : nullptr));
+        return true;
+    }
+    case NetOp::RecvFrom:
+        handleRecvFrom(state, netBuf, req, rep);
+        return true;
+    case NetOp::Shutdown:
+        rep.regs[0]
+            = static_cast<uint64_t>(state.stack.shutdown(state.nic, regToInt32(req.regs[0]), regToInt32(req.regs[1])));
+        return true;
+    case NetOp::Close:
+        state.stack.release(state.nic, regToInt32(req.regs[0]));
+        rep.regs[0] = 0ULL;
+        return true;
+    case NetOp::AddRef:
+        rep.regs[0] = static_cast<uint64_t>(state.stack.addRef(regToInt32(req.regs[0])));
+        return true;
+    case NetOp::PollFd: {
+        uint32_t ev      = 0U;
+        const int64_t rc = state.stack.pollEvents(regToInt32(req.regs[0]), ev);
+        rep.regs[0]      = static_cast<uint64_t>(rc);
+        rep.regs[1]      = static_cast<uint64_t>(ev);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+/// @brief Query a local or peer socket endpoint address and write it to `netBuf`.
+/// @param stack Network stack instance.
+/// @param netBuf Shared `IPC` page receiving the queried endpoint.
+/// @param sockId Target socket identifier.
+/// @param queryPeer True to query the peer endpoint, or false for the local endpoint.
+/// @return Zero on success, or a negative error code cast to `uint64_t`.
+static uint64_t handleEndpointNameQuery(
+    victorios::net::NetStack& stack, victorios::ipc::SharedIpcBuffer& netBuf, int32_t sockId, bool queryPeer) noexcept
+{
+    victorios::net::NetEndpointAddr addr { };
+    const int64_t rc = queryPeer ? stack.getPeerName(sockId, addr) : stack.getSockName(sockId, addr);
+    if (rc == 0LL)
+        writeEndpoint(netBuf, addr);
+    return static_cast<uint64_t>(rc);
+}
+
+/// @brief Handle socket name, socket option, `NIC` status, and shutdown operations.
+/// @param state Server state owning the `NIC` and network stack.
+/// @param netBuf Shared `IPC` page for endpoint serialisation.
+/// @param req Incoming `IPC` request message.
+/// @param rep Reply message populated when handled.
+/// @return True when `req.label` matched an option or administrative operation.
+static bool dispatchAdminOp(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
+    const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+{
+    using victorios::ipc::NetOp;
+
+    switch (static_cast<NetOp>(req.label)) {
+    case NetOp::SockName:
+        rep.regs[0] = handleEndpointNameQuery(state.stack, netBuf, regToInt32(req.regs[0]), false);
+        return true;
+    case NetOp::PeerName:
+        rep.regs[0] = handleEndpointNameQuery(state.stack, netBuf, regToInt32(req.regs[0]), true);
+        return true;
+    case NetOp::GetSockOpt: {
+        int32_t val = 0;
+        const int64_t rc
+            = state.stack.getSockOpt(regToInt32(req.regs[0]), regToInt32(req.regs[1]), regToInt32(req.regs[2]), val);
+        rep.regs[0] = static_cast<uint64_t>(rc);
+        rep.regs[1] = static_cast<uint64_t>(static_cast<int64_t>(val));
+        return true;
+    }
+    case NetOp::SetSockOpt:
+        rep.regs[0] = static_cast<uint64_t>(state.stack.setSockOpt(
+            regToInt32(req.regs[0]), regToInt32(req.regs[1]), regToInt32(req.regs[2]), regToInt32(req.regs[3])));
+        return true;
+    case NetOp::NicStatus:
+        rep.regs[0] = state.nic.isInitialized() ? 1ULL : 0ULL;
+        rep.regs[1] = state.nic.isLinkUp() ? 1ULL : 0ULL;
+        return true;
+    // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
+    case NetOp::ServerShutdown:
+        if (state.irqEnabled)
+            state.nic.disableInterrupts();
+        rep.regs[0] = 0ULL;
+        (void)victorios::user::sysIpcReply(&rep);
+        victorios::user::sysExit(0LL);
+    default:
+        return false;
+    }
+}
+
+/// @brief Select the shared `IPC` buffer corresponding to the calling worker badge.
+/// @param state Server state holding mapped worker buffers.
+/// @param badge Sender capability badge from the `IPC` message.
+/// @return Pointer to the selected shared `IPC` buffer.
+static victorios::ipc::SharedIpcBuffer* selectWorkerBuffer(const NetServerState& state, uint64_t badge) noexcept
+{
+    size_t bufIdx = 0U;
+    if ((badge > victorios::ipc::kNetWorkerBadgeBase)
+        && (badge < victorios::ipc::kNetWorkerBadgeBase + victorios::ipc::kMaxServerWorkers)) {
+        bufIdx = static_cast<size_t>(badge - victorios::ipc::kNetWorkerBadgeBase);
+    }
+    return state.workerBufs[bufIdx];
 }
 
 /// @brief Ring-3 entry point for the network stack and `NIC` driver server (`net.elf`).
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry()
 {
-    using namespace victorios::abi;
-    using namespace victorios::hal;
-    using namespace victorios::ipc;
-    using namespace victorios::net;
-    using namespace victorios::user;
+    victorios::user::initServerStackGuard();
 
-    initServerStackGuard();
-    g_netStack.reset();
-    uint8_t netSeed[victorios::sys::kEntropyKeyBytes] { };
-    if (sysGetEntropy(netSeed, sizeof(netSeed)) == 0LL)
-        g_netStack.seedEntropy(victorios::types::Span<const uint8_t>(netSeed, sizeof(netSeed)));
-    volatile uint8_t* wipePtr = netSeed;
-    for (size_t i = 0U; i < sizeof(netSeed); ++i)
-        wipePtr[i] = 0U;
-
-    if (sysMapFrame(2U, kPosixNetBufAddr, true) != 0LL)
-        sysExit(1LL);
-
-    auto* defaultNetBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kPosixNetBufAddr));
-    SharedIpcBuffer* workerNetBufs[kMaxServerWorkers] = { defaultNetBuf, defaultNetBuf, defaultNetBuf, defaultNetBuf };
-    for (size_t w = 0U; w < kMaxServerWorkers - 1U; ++w) {
-        const uint64_t addr = kPosixNetWorkerBufBase + static_cast<uint64_t>(w) * sizeof(SharedIpcBuffer);
-        if (sysMapFrame(static_cast<uint32_t>(6U + w), addr, true) == 0LL)
-            workerNetBufs[w + 1U] = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(addr));
-    }
-    bool irqEnabled = false;
-    bool irqVerified = false;
-
-    const int64_t dmaPhys = sysQueryFramePhys(4U);
-    if (dmaPhys > 0LL && sysMapFrame(3U, kNetMmioAddr, true) == 0LL
-        && sysMapFrame(4U, kNetDmaAddr, true) == 0LL) {
-        if (g_nic.initialize(static_cast<uintptr_t>(kNetMmioAddr),
-                reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(kNetDmaAddr)),
-                static_cast<uint64_t>(dmaPhys))) {
-            static const char kNicOk[] = "[VICTORIOS] Net e1000: OK\n";
-            (void)sysWriteDebug(kNicOk, sizeof(kNicOk) - 1U);
-            if (sysIrqAck(5U) == 0LL) {
-                g_nic.enableInterrupts(kE1000ImsRxt0 | kE1000ImsTxdw);
-                irqEnabled = true;
-            }
-            (void)g_netStack.sendArpRequest(g_nic, kDefaultGatewayIp);
-        }
-    }
+    NetServerState& state = netState();
+    state.stack.reset();
+    seedNetworkEntropy(state.stack);
+    mapWorkerBuffers(state);
+    initializeNicHardware(state);
 
     bool hasPendingReply = false;
-    IpcMessage pendingRep { };
+    victorios::ipc::IpcMessage pendingRep { };
     for (;;) {
-        IpcMessage req { };
-        if (hasPendingReply) {
-            if (sysIpcReplyRecvFast(1U, &pendingRep, &req) != 0LL)
-                sysExit(2LL);
-        } else {
-            if (sysIpcReceive(1U, &req) != 0LL)
-                sysExit(2LL);
-        }
+        victorios::ipc::IpcMessage req { };
+        const int64_t rc = hasPendingReply ? victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req)
+                                           : victorios::user::sysIpcReceive(1U, &req);
+        if (rc != 0LL)
+            victorios::user::sysExit(2LL);
 
-        const NetOp op = static_cast<NetOp>(req.label);
-        size_t bufIdx = 0U;
-        if (req.badge > kNetWorkerBadgeBase && req.badge < kNetWorkerBadgeBase + kMaxServerWorkers)
-            bufIdx = static_cast<size_t>(req.badge - kNetWorkerBadgeBase);
-        SharedIpcBuffer* netBuf = workerNetBufs[bufIdx];
-        bool pollNic = true;
-        switch (op) {
-        case NetOp::SendTo:
-        case NetOp::RecvFrom:
-        case NetOp::PollFd:
-        case NetOp::SockName:
-        case NetOp::PeerName:
-        case NetOp::GetSockOpt:
-        case NetOp::SetSockOpt:
-        case NetOp::AddRef: {
-            const int32_t opSockId = static_cast<int32_t>(static_cast<int64_t>(req.regs[0]));
-            pollNic = g_netStack.needsHardwareRx(opSockId);
-            break;
-        }
-        case NetOp::SocketPair:
-        case NetOp::ServerShutdown: {
-            pollNic = false;
-            break;
-        }
-        default:
-            break;
-        }
+        victorios::ipc::SharedIpcBuffer* netBuf = selectWorkerBuffer(state, req.badge);
+        const uint64_t nowTicks
+            = pollNicIfNeeded(state, static_cast<victorios::ipc::NetOp>(req.label), regToInt32(req.regs[0]));
 
-        uint64_t nowTicks = 0ULL;
-        if (pollNic) {
-            if (irqEnabled && sysIrqWait(5U, 0ULL, 1ULL) > 0LL) {
-                (void)g_nic.readAndClearInterrupts();
-                (void)sysIrqAck(5U);
-                if (!irqVerified) {
-                    irqVerified = true;
-                    static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
-                    (void)sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
-                }
-            }
+        victorios::ipc::IpcMessage rep { };
+        rep.label          = req.label;
+        const bool handled = dispatchLifecycleOp(state, *netBuf, req, nowTicks, rep)
+            || dispatchDataOp(state, *netBuf, req, rep) || dispatchAdminOp(state, *netBuf, req, rep);
+        if (!handled)
+            rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoSys);
 
-            const int64_t ticksRaw = sysGetTicks();
-            nowTicks = ticksRaw > 0LL ? static_cast<uint64_t>(ticksRaw) : 0ULL;
-            g_netStack.pollRx(g_nic, nowTicks);
-        }
-
-        IpcMessage rep { };
-        rep.label = req.label;
-
-        switch (op) {
-        case NetOp::Socket: {
-            rep.regs[0] = static_cast<uint64_t>(g_netStack.create(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[1])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[2])),
-                (req.regs[3] & 1ULL) != 0ULL,
-                static_cast<uint32_t>(req.regs[3] >> 1U)));
-            break;
-        }
-        case NetOp::Bind: {
-            const NetEndpointAddr addr = readEndpoint(*netBuf);
-            NetEndpointAddr bound { };
-            const int64_t rc = g_netStack.bind(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), addr, bound,
-                (req.regs[1] & 1ULL) != 0ULL,
-                static_cast<uint32_t>(req.regs[1] >> 1U));
-            if (rc == 0LL)
-                writeEndpoint(*netBuf, bound);
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            break;
-        }
-        case NetOp::Listen: {
-            rep.regs[0] = static_cast<uint64_t>(
-                g_netStack.listen(static_cast<int32_t>(static_cast<int64_t>(req.regs[0]))));
-            break;
-        }
-        case NetOp::Accept: {
-            NetEndpointAddr peer { };
-            const int64_t rc = g_netStack.accept(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), peer);
-            if (rc >= 0LL)
-                writeEndpoint(*netBuf, peer);
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            break;
-        }
-        case NetOp::Connect: {
-            const NetEndpointAddr addr = readEndpoint(*netBuf);
-            rep.regs[0] = static_cast<uint64_t>(g_netStack.connect(
-                g_nic, static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), addr, nowTicks));
-            break;
-        }
-        case NetOp::SendTo: {
-            const size_t len = req.regs[1] < kIpcDataMax
-                ? static_cast<size_t>(req.regs[1])
-                : kIpcDataMax;
-            const bool hasAddr = req.regs[2] != 0ULL;
-            const NetEndpointAddr dst = hasAddr ? readEndpoint(*netBuf) : NetEndpointAddr { };
-            rep.regs[0] = static_cast<uint64_t>(g_netStack.sendTo(g_nic,
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                victorios::types::Span<const uint8_t>(netBuf->data, len),
-                hasAddr ? &dst : nullptr));
-            break;
-        }
-        case NetOp::RecvFrom: {
-            const int32_t sockId = static_cast<int32_t>(static_cast<int64_t>(req.regs[0]));
-            const size_t maxBytes = req.regs[1] < kIpcDataMax
-                ? static_cast<size_t>(req.regs[1])
-                : kIpcDataMax;
-            const bool peek = req.regs[2] != 0ULL;
-            NetEndpointAddr src { };
-            int64_t rc = g_netStack.recvFrom(
-                sockId, victorios::types::Span<uint8_t>(netBuf->data, maxBytes), &src, peek);
-            if (rc == kErrAgain && irqEnabled && g_nic.isInitialized()
-                && g_netStack.needsHardwareRx(sockId)) {
-                if (sysIrqWait(5U, 15ULL, 0ULL) > 0LL) {
-                    (void)g_nic.readAndClearInterrupts();
-                    (void)sysIrqAck(5U);
-                    if (!irqVerified) {
-                        irqVerified = true;
-                        static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
-                        (void)sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
-                    }
-                    const int64_t retryTicksRaw = sysGetTicks();
-                    const uint64_t retryTicks
-                        = retryTicksRaw > 0LL ? static_cast<uint64_t>(retryTicksRaw) : 0ULL;
-                    g_netStack.pollRx(g_nic, retryTicks);
-                    rc = g_netStack.recvFrom(
-                        sockId, victorios::types::Span<uint8_t>(netBuf->data, maxBytes), &src, peek);
-                }
-            }
-            if (rc >= 0LL)
-                writeEndpoint(*netBuf, src);
-            else if (rc == kErrAgain)
-                rep.regs[1] = static_cast<uint64_t>(g_netStack.getRcvTimeoutMs(sockId));
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            break;
-        }
-        case NetOp::Shutdown: {
-            rep.regs[0] = static_cast<uint64_t>(g_netStack.shutdown(g_nic,
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[1]))));
-            break;
-        }
-        case NetOp::Close: {
-            g_netStack.release(g_nic, static_cast<int32_t>(static_cast<int64_t>(req.regs[0])));
-            rep.regs[0] = 0ULL;
-            break;
-        }
-        case NetOp::AddRef: {
-            rep.regs[0] = static_cast<uint64_t>(
-                g_netStack.addRef(static_cast<int32_t>(static_cast<int64_t>(req.regs[0]))));
-            break;
-        }
-        case NetOp::PollFd: {
-            uint32_t ev = 0U;
-            const int64_t rc = g_netStack.pollEvents(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), ev);
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            rep.regs[1] = static_cast<uint64_t>(ev);
-            break;
-        }
-        case NetOp::SockName: {
-            NetEndpointAddr addr { };
-            const int64_t rc = g_netStack.getSockName(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), addr);
-            if (rc == 0LL)
-                writeEndpoint(*netBuf, addr);
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            break;
-        }
-        case NetOp::PeerName: {
-            NetEndpointAddr addr { };
-            const int64_t rc = g_netStack.getPeerName(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])), addr);
-            if (rc == 0LL)
-                writeEndpoint(*netBuf, addr);
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            break;
-        }
-        case NetOp::GetSockOpt: {
-            int32_t val = 0;
-            const int64_t rc = g_netStack.getSockOpt(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[1])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[2])), val);
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            rep.regs[1] = static_cast<uint64_t>(static_cast<int64_t>(val));
-            break;
-        }
-        case NetOp::SetSockOpt: {
-            rep.regs[0] = static_cast<uint64_t>(g_netStack.setSockOpt(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[1])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[2])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[3]))));
-            break;
-        }
-        case NetOp::SocketPair: {
-            int32_t a = -1;
-            int32_t b = -1;
-            const int64_t rc = g_netStack.createPair(
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[0])),
-                static_cast<int32_t>(static_cast<int64_t>(req.regs[1])), a, b);
-            rep.regs[0] = static_cast<uint64_t>(rc);
-            rep.regs[1] = static_cast<uint64_t>(static_cast<int64_t>(a));
-            rep.regs[2] = static_cast<uint64_t>(static_cast<int64_t>(b));
-            break;
-        }
-        case NetOp::NicStatus: {
-            rep.regs[0] = g_nic.isInitialized() ? 1ULL : 0ULL;
-            rep.regs[1] = g_nic.isLinkUp() ? 1ULL : 0ULL;
-            break;
-        }
-        case NetOp::ServerShutdown: {
-            if (irqEnabled)
-                g_nic.disableInterrupts();
-            rep.regs[0] = 0ULL;
-            (void)sysIpcReply(&rep);
-            sysExit(0LL);
-        }
-        default: {
-            rep.regs[0] = static_cast<uint64_t>(kErrNoSys);
-            break;
-        }
-        }
-
-        pendingRep = rep;
+        pendingRep      = rep;
         hasPendingReply = true;
     }
 }

@@ -53,18 +53,18 @@
 #include <wctype.h>
 #include <wordexp.h>
 
-static int g_exitStep = 0;
+static int g_exitStep                       = 0;
 static volatile sig_atomic_t g_sigusr1Fired = 0;
-static pthread_mutex_t g_p5Mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_p5Cond = PTHREAD_COND_INITIALIZER;
-static pthread_once_t g_p5Once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_p5Mutex            = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_p5Cond              = PTHREAD_COND_INITIALIZER;
+static pthread_once_t g_p5Once              = PTHREAD_ONCE_INIT;
 static pthread_barrier_t g_p5Barrier;
 static pthread_key_t g_p5Key = 0U;
-static int g_p5Counter = 0;
-static int g_p5OnceCalls = 0;
-static int g_p5Ready = 0;
-static int g_p5TsdDtorCalls = 0;
-static int g_p5SerialCount = 0;
+static int g_p5Counter       = 0;
+static int g_p5OnceCalls     = 0;
+static int g_p5Ready         = 0;
+static int g_p5TsdDtorCalls  = 0;
+static int g_p5SerialCount   = 0;
 
 static void p5OnceInit(void)
 {
@@ -144,16 +144,16 @@ int main(int argc, char* argv[])
 
     /* Header smoke: reference base POSIX C library symbols. */
     {
-        volatile int fe = FE_ALL_EXCEPT;
-        volatile int rt = FE_TONEAREST;
-        double complex z = 1.0 + 2.0 * I;
+        volatile int fe     = FE_ALL_EXCEPT;
+        volatile int rt     = FE_TONEAREST;
+        double complex z    = 1.0 + 2.0 * I;
         volatile double mag = cabs(z);
         volatile double arg = carg(z);
         (void)fe;
         (void)rt;
         (void)mag;
         (void)arg;
-        volatile mqd_t mq = (mqd_t)-1;
+        volatile mqd_t mq   = (mqd_t)-1;
         volatile sem_t* sem = SEM_FAILED;
         (void)mq;
         (void)sem;
@@ -201,7 +201,7 @@ int main(int argc, char* argv[])
 
     jmp_buf env;
     volatile int state = 10;
-    int jrc = setjmp(env);
+    int jrc            = setjmp(env);
     if (jrc == 0) {
         state = 42;
         longjmp(env, 42);
@@ -232,9 +232,9 @@ int main(int argc, char* argv[])
 
     // Phase 2: String & strtok_r & strdup & strerror.
     char tokSrc[] = "alpha,beta,gamma";
-    char* save = NULL;
-    char* t1 = strtok_r(tokSrc, ",", &save);
-    char* t2 = strtok_r(NULL, ",", &save);
+    char* save    = NULL;
+    char* t1      = strtok_r(tokSrc, ",", &save);
+    char* t2      = strtok_r(NULL, ",", &save);
     if (!t1 || !t2 || strcmp(t1, "alpha") != 0 || strcmp(t2, "beta") != 0)
         return 23;
     char* dup = strdup(strstr("hello victorios", "victorios"));
@@ -247,7 +247,7 @@ int main(int argc, char* argv[])
         return 25;
     int arr[5] = { 5, 1, 4, 2, 3 };
     qsort(arr, 5U, sizeof(int), cmpInts);
-    int key = 4;
+    int key    = 4;
     int* found = (int*)bsearch(&key, arr, 5U, sizeof(int), cmpInts);
     if (!found || *found != 4)
         return 26;
@@ -261,7 +261,7 @@ int main(int argc, char* argv[])
     snprintf(fmtBuf, sizeof(fmtBuf), "%s:%.2f", "pi", 3.14159);
     if (strcmp(fmtBuf, "pi:3.14") != 0)
         return 29;
-    int sv = 0;
+    int sv   = 0;
     char* sm = NULL;
     if (sscanf("99 42 native", "%*d %d %ms", &sv, &sm) != 2 || sv != 42 || !sm || strcmp(sm, "native") != 0)
         return 30;
@@ -295,7 +295,7 @@ int main(int argc, char* argv[])
     int* cow = (int*)mmap(NULL, 4096U, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (cow == MAP_FAILED)
         return failStep(44);
-    *cow = 1234;
+    *cow        = 1234;
     pid_t child = fork();
     if (child < 0)
         return failStep(45);
@@ -363,8 +363,7 @@ int main(int argc, char* argv[])
     // Phase 3: PTY open/grant/unlock/ptsname_r/tcgetattr/canonical + raw round-trip.
     int ptyM = posix_openpt(O_RDWR | O_NOCTTY);
     char slaveName[64];
-    if (ptyM < 0 || grantpt(ptyM) != 0 || unlockpt(ptyM) != 0
-        || ptsname_r(ptyM, slaveName, sizeof(slaveName)) != 0)
+    if (ptyM < 0 || grantpt(ptyM) != 0 || unlockpt(ptyM) != 0 || ptsname_r(ptyM, slaveName, sizeof(slaveName)) != 0)
         return failStep(59);
     int ptyS = open(slaveName, O_RDWR | O_NOCTTY);
     struct termios tio;
@@ -387,8 +386,8 @@ int main(int argc, char* argv[])
     // Phase 3: uname + sysinfo + sysconf.
     struct utsname un;
     struct sysinfo si;
-    if (uname(&un) != 0 || strcmp(un.machine, "x86_64") != 0 || sysinfo(&si) != 0
-        || si.totalram == 0UL || sysconf(_SC_PAGESIZE) != 4096L)
+    if (uname(&un) != 0 || strcmp(un.machine, "x86_64") != 0 || sysinfo(&si) != 0 || si.totalram == 0UL
+        || sysconf(_SC_PAGESIZE) != 4096L)
         return failStep(63);
 
     printf("[VICTORIOS] native libc Phase 3 smoke: OK\n");
@@ -413,8 +412,8 @@ int main(int argc, char* argv[])
         return failStep(73);
     struct sockaddr_in rxAddr;
     memset(&rxAddr, 0, sizeof(rxAddr));
-    rxAddr.sin_family = AF_INET;
-    rxAddr.sin_port = htons(18080U);
+    rxAddr.sin_family      = AF_INET;
+    rxAddr.sin_port        = htons(18080U);
     rxAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(uRx, (const struct sockaddr*)&rxAddr, sizeof(rxAddr)) != 0)
         return failStep(74);
@@ -436,18 +435,18 @@ int main(int argc, char* argv[])
     struct addrinfo hints;
     struct addrinfo* aiRes = NULL;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
+    hints.ai_family   = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo("localhost", "80", &hints, &aiRes) != 0 || aiRes == NULL)
         return failStep(78);
     freeaddrinfo(aiRes);
 
     // Phase 4: getopt_long, fnmatch, glob, regex, dirname/basename, getpwuid.
-    char g0[] = "smoke";
-    char g1[] = "--mode=fast";
-    char* gArgv[] = { g0, g1, NULL };
+    char g0[]             = "smoke";
+    char g1[]             = "--mode=fast";
+    char* gArgv[]         = { g0, g1, NULL };
     struct option gOpts[] = { { "mode", required_argument, NULL, 'm' }, { NULL, 0, NULL, 0 } };
-    optind = 1;
+    optind                = 1;
     if (getopt_long(2, gArgv, "m:", gOpts, NULL) != 'm' || strcmp(optarg, "fast") != 0)
         return failStep(79);
     if (fnmatch("*.conf", "resolv.conf", 0) != 0)
@@ -460,8 +459,8 @@ int main(int argc, char* argv[])
 
     regex_t re;
     regmatch_t rm[2];
-    if (regcomp(&re, "vic([a-z]+)", REG_EXTENDED) != 0 || regexec(&re, "victorios", 2U, rm, 0) != 0
-        || rm[0].rm_so != 0 || rm[0].rm_eo != 9)
+    if (regcomp(&re, "vic([a-z]+)", REG_EXTENDED) != 0 || regexec(&re, "victorios", 2U, rm, 0) != 0 || rm[0].rm_so != 0
+        || rm[0].rm_eo != 9)
         return failStep(82);
     regfree(&re);
 
@@ -474,9 +473,9 @@ int main(int argc, char* argv[])
         return failStep(84);
 
     // Phase 4: libm functions.
-    if (fabs(-3.5) != 3.5 || floor(2.9) != 2.0 || ceil(2.1) != 3.0
-        || fabs(sqrt(16.0) - 4.0) > 1e-9 || fabs(pow(2.0, 5.0) - 32.0) > 1e-9
-        || fabs(log10(100.0) - 2.0) > 1e-9 || fabs(sin(0.0)) > 1e-9 || fabs(cos(0.0) - 1.0) > 1e-9)
+    if (fabs(-3.5) != 3.5 || floor(2.9) != 2.0 || ceil(2.1) != 3.0 || fabs(sqrt(16.0) - 4.0) > 1e-9
+        || fabs(pow(2.0, 5.0) - 32.0) > 1e-9 || fabs(log10(100.0) - 2.0) > 1e-9 || fabs(sin(0.0)) > 1e-9
+        || fabs(cos(0.0) - 1.0) > 1e-9)
         return failStep(85);
 
     printf("[VICTORIOS] native libc Phase 4 smoke: OK\n");
@@ -511,8 +510,8 @@ int main(int argc, char* argv[])
 
     sem_t sem;
     int semVal = -1;
-    if (sem_init(&sem, 0, 0U) != 0 || sem_post(&sem) != 0 || sem_wait(&sem) != 0
-        || sem_getvalue(&sem, &semVal) != 0 || semVal != 0)
+    if (sem_init(&sem, 0, 0U) != 0 || sem_post(&sem) != 0 || sem_wait(&sem) != 0 || sem_getvalue(&sem, &semVal) != 0
+        || semVal != 0)
         return failStep(95);
     sem_destroy(&sem);
 
@@ -522,10 +521,10 @@ int main(int argc, char* argv[])
     char aioTx[] = "aio-ok";
     struct aiocb wcb;
     memset(&wcb, 0, sizeof(wcb));
-    wcb.aio_fildes = aioFd;
-    wcb.aio_buf = aioTx;
-    wcb.aio_nbytes = 6U;
-    wcb.aio_offset = 0;
+    wcb.aio_fildes               = aioFd;
+    wcb.aio_buf                  = aioTx;
+    wcb.aio_nbytes               = 6U;
+    wcb.aio_offset               = 0;
     const struct aiocb* wList[1] = { &wcb };
     if (aio_write(&wcb) != 0 || aio_suspend(wList, 1, NULL) != 0 || aio_error(&wcb) != 0 || aio_return(&wcb) != 6)
         return failStep(97);
@@ -533,13 +532,13 @@ int main(int argc, char* argv[])
     char aioRx[8] = { 0 };
     struct aiocb rcb;
     memset(&rcb, 0, sizeof(rcb));
-    rcb.aio_fildes = aioFd;
-    rcb.aio_buf = aioRx;
-    rcb.aio_nbytes = 6U;
-    rcb.aio_offset = 0;
+    rcb.aio_fildes               = aioFd;
+    rcb.aio_buf                  = aioRx;
+    rcb.aio_nbytes               = 6U;
+    rcb.aio_offset               = 0;
     const struct aiocb* rList[1] = { &rcb };
-    if (aio_read(&rcb) != 0 || aio_suspend(rList, 1, NULL) != 0 || aio_error(&rcb) != 0
-        || aio_return(&rcb) != 6 || strcmp(aioRx, "aio-ok") != 0)
+    if (aio_read(&rcb) != 0 || aio_suspend(rList, 1, NULL) != 0 || aio_error(&rcb) != 0 || aio_return(&rcb) != 6
+        || strcmp(aioRx, "aio-ok") != 0)
         return failStep(98);
     close(aioFd);
 
@@ -548,7 +547,7 @@ int main(int argc, char* argv[])
     const char utf8Sample[] = "\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
     mbstate_t mbs;
     memset(&mbs, 0, sizeof(mbs));
-    wchar_t wcs[4] = { 0 };
+    wchar_t wcs[4]   = { 0 };
     const char* uPtr = utf8Sample;
     if (mbsrtowcs(wcs, &uPtr, 4U, &mbs) != 3U || wcs[0] != 0xE9 || wcs[1] != 0x20AC || wcs[2] != 0x1F600)
         return failStep(100);

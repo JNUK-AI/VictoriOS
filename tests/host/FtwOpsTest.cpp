@@ -46,9 +46,9 @@ int64_t fakeStat(void* ctx, const char* path, uint32_t& typeFlags)
 
 int64_t fakeList(void* ctx, const char* dirPath, char (*names)[64], size_t cap)
 {
-    auto* t = static_cast<Bridge*>(ctx)->tree;
+    auto* t                  = static_cast<Bridge*>(ctx)->tree;
     const std::string prefix = std::string(dirPath) + "/";
-    size_t count = 0U;
+    size_t count             = 0U;
     for (const auto& kv : t->types) {
         if (kv.first.compare(0, prefix.size(), prefix) != 0)
             continue;
@@ -77,10 +77,10 @@ int walkRec(const char* path, uint32_t typeFlags, const FtwInfo& info, void* ctx
 TEST(FtwOpsTest, WalksTreePreOrderAndReportsTypes)
 {
     FakeTree tree;
-    tree.types["/root"] = kFtwD;
-    tree.types["/root/a"] = kFtwF;
-    tree.types["/root/b"] = kFtwD;
-    tree.types["/root/b/c"] = kFtwF;
+    tree.types["/root"]      = kFtwD;
+    tree.types["/root/a"]    = kFtwF;
+    tree.types["/root/b"]    = kFtwD;
+    tree.types["/root/b/c"]  = kFtwF;
     tree.types["/root/link"] = kFtwSl;
 
     FtwFsHooks hooks { };
@@ -88,9 +88,9 @@ TEST(FtwOpsTest, WalksTreePreOrderAndReportsTypes)
     hooks.listFn = &fakeList;
     WalkRec rec;
     Bridge bridge { &tree, &rec };
-    hooks.ctx = &bridge;
+    hooks.ctx   = &bridge;
     char root[] = "/root";
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, 0U, 32), 0);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &walkRec, 0, 0U, 32 }), 0);
     // Pre-order: dir first, then children.
     ASSERT_EQ(rec.seen.size(), 5U);
     EXPECT_EQ(rec.seen[0].first, "/root");
@@ -106,7 +106,7 @@ TEST(FtwOpsTest, WalksTreePreOrderAndReportsTypes)
 TEST(FtwOpsTest, DepthFirstMarksDirectoriesPostOrder)
 {
     FakeTree tree;
-    tree.types["/d"] = kFtwD;
+    tree.types["/d"]   = kFtwD;
     tree.types["/d/x"] = kFtwF;
 
     FtwFsHooks hooks { };
@@ -114,11 +114,10 @@ TEST(FtwOpsTest, DepthFirstMarksDirectoriesPostOrder)
     hooks.listFn = &fakeList;
     WalkRec rec;
     Bridge bridge { &tree, &rec };
-    hooks.ctx = &bridge;
+    hooks.ctx   = &bridge;
     char root[] = "/d";
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0,
-                  victorios::libc::kFtwDepth, 32),
-        0);
+    EXPECT_EQ(
+        victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &walkRec, 0, victorios::libc::kFtwDepth, 32 }), 0);
     ASSERT_EQ(rec.seen.size(), 2U);
     EXPECT_EQ(rec.seen[0].first, "/d/x"); // child first in depth mode
     EXPECT_EQ(rec.seen[1].first, "/d");
@@ -128,7 +127,7 @@ TEST(FtwOpsTest, DepthFirstMarksDirectoriesPostOrder)
 TEST(FtwOpsTest, PhysFlagDoesNotDescendIntoSymlinkedDirsAndJoinWorks)
 {
     FakeTree tree;
-    tree.types["/top"] = kFtwD;
+    tree.types["/top"]    = kFtwD;
     tree.types["/top/ln"] = kFtwSl;
 
     FtwFsHooks hooks { };
@@ -136,9 +135,9 @@ TEST(FtwOpsTest, PhysFlagDoesNotDescendIntoSymlinkedDirsAndJoinWorks)
     hooks.listFn = &fakeList;
     WalkRec rec;
     Bridge bridge { &tree, &rec };
-    hooks.ctx = &bridge;
+    hooks.ctx   = &bridge;
     char root[] = "/top";
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, kFtwPhys, 32), 0);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &walkRec, 0, kFtwPhys, 32 }), 0);
     ASSERT_EQ(rec.seen.size(), 2U);
     EXPECT_EQ(rec.seen[1].second & kFtwSl, kFtwSl);
 
@@ -205,46 +204,46 @@ int abortOnPostDir(const char* path, uint32_t typeFlags, const FtwInfo& info, vo
 TEST(FtwOpsTest, RejectsInvalidWalkHooksAndPropagatesEarlyAborts)
 {
     FakeTree tree;
-    tree.types["/r"] = kFtwD;
-    tree.types["/r/f"] = kFtwF;
+    tree.types["/r"]     = kFtwD;
+    tree.types["/r/f"]   = kFtwF;
     tree.types["/r/sub"] = kFtwD;
     WalkRec rec;
     Bridge bridge { &tree, &rec };
 
     FtwFsHooks hooks { };
-    hooks.ctx = &bridge;
+    hooks.ctx   = &bridge;
     char root[] = "/r";
     // Null statFn, null fn, and excessive depth return -1.
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, 0U, 32), -1);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &walkRec, 0, 0U, 32 }), -1);
     hooks.statFn = &fakeStat;
     hooks.listFn = &fakeList;
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), nullptr, 0, 0U, 32), -1);
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec,
-                  victorios::libc::kFtwMaxDepthArg + 1, 0U, 32),
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { nullptr, 0, 0U, 32 }), -1);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(
+                  hooks, root, sizeof(root), { &walkRec, victorios::libc::kFtwMaxDepthArg + 1, 0U, 32 }),
         -1);
 
     // Failing statFn reports FTW_NS to callback.
     char missing[] = "/missing";
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, missing, sizeof(missing), &walkRec, 0, 0U, 32), 0);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, missing, sizeof(missing), { &walkRec, 0, 0U, 32 }), 0);
     ASSERT_EQ(rec.seen.size(), 1U);
     EXPECT_EQ(rec.seen[0].second, victorios::libc::kFtwNs);
 
     // maxDepth == 0 and listFn == nullptr skip recursion.
     rec.seen.clear();
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, 0U, 0), 0);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &walkRec, 0, 0U, 0 }), 0);
     EXPECT_EQ(rec.seen.size(), 1U);
     rec.seen.clear();
     hooks.listFn = nullptr;
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &walkRec, 0, 0U, 32), 0);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &walkRec, 0, 0U, 32 }), 0);
     EXPECT_EQ(rec.seen.size(), 1U);
 
     // Early callback abort on file, pre-order dir, child recursion, and post-order dir.
-    hooks.listFn = &fakeList;
+    hooks.listFn    = &fakeList;
     char filePath[] = "/r/f";
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, filePath, sizeof(filePath), &abortOnFile, 0, 0U, 32), 7);
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &abortOnDir, 0, 0U, 32), 9);
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &abortOnFile, 0, 0U, 32), 7);
-    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), &abortOnPostDir, 0,
-                  victorios::libc::kFtwDepth, 32),
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, filePath, sizeof(filePath), { &abortOnFile, 0, 0U, 32 }), 7);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &abortOnDir, 0, 0U, 32 }), 9);
+    EXPECT_EQ(victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &abortOnFile, 0, 0U, 32 }), 7);
+    EXPECT_EQ(
+        victorios::libc::ftwWalkRec(hooks, root, sizeof(root), { &abortOnPostDir, 0, victorios::libc::kFtwDepth, 32 }),
         11);
 }

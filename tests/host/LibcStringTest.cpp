@@ -39,8 +39,7 @@ TEST(LibcStringTest, PerformsMemoryCopyMoveSetCmpAndSearch)
     victorios::libc::memMove(overlap + 2, overlap, 4U);
     EXPECT_STREQ(overlap, "ababcd");
     victorios::libc::memMove(overlap, overlap + 2, 4U);
-    EXPECT_STREQ(overlap, "abcDCD" == nullptr ? "" : "abcdd" == nullptr ? ""
-                                                                        : "abcdcd");
+    EXPECT_STREQ(overlap, "abcDCD" == nullptr ? "" : "abcdd" == nullptr ? "" : "abcdcd");
 
     char dst[8] { };
     victorios::libc::memCpy(dst, "hello", 6U);
@@ -151,7 +150,7 @@ TEST(LibcStringTest, PerformsStringCopyConcatCompareSearchAndTokenize)
     EXPECT_EQ(victorios::libc::strCspn("abc123", "1234567890"), 3U);
 
     char tokBuf[] = ",,a,bb,,c,";
-    char* save = nullptr;
+    char* save    = nullptr;
     EXPECT_EQ(victorios::libc::strTokR(nullptr, ",", &save), nullptr);
     EXPECT_STREQ(victorios::libc::strTokR(tokBuf, ",", &save), "a");
     EXPECT_STREQ(victorios::libc::strTokR(nullptr, ",", &save), "bb");
@@ -161,7 +160,7 @@ TEST(LibcStringTest, PerformsStringCopyConcatCompareSearchAndTokenize)
     EXPECT_EQ(victorios::libc::strTokR(onlyDelim, ",", &save), nullptr);
 
     char sepBuf[] = "x::y";
-    char* cur = sepBuf;
+    char* cur     = sepBuf;
     EXPECT_STREQ(victorios::libc::strSep(&cur, ":"), "x");
     EXPECT_STREQ(victorios::libc::strSep(&cur, ":"), "");
     EXPECT_STREQ(victorios::libc::strSep(&cur, ":"), "y");

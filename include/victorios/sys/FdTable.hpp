@@ -29,7 +29,8 @@ enum class FdKind : uint8_t {
     ProcDir = 7U,
     /// @brief Virtual `/proc` pseudo-file descriptor generated inside `posix.elf`.
     ProcFile = 8U,
-    /// @brief Hardware Complementary Metal-Oxide-Semiconductor (`CMOS`) Real-Time Clock (`RTC`) character device (`/dev/rtc`, `/dev/rtc0`).
+    /// @brief Hardware Complementary Metal-Oxide-Semiconductor (`CMOS`) Real-Time Clock (`RTC`) character device
+    /// (`/dev/rtc`, `/dev/rtc0`).
     Rtc = 9U,
     /// @brief Pseudo-Terminal (`PTY`) master File Descriptor (`FD`) opened from `/dev/ptmx`.
     PtyMaster = 10U,
@@ -71,6 +72,7 @@ public:
     constexpr FdTable() noexcept = default;
 
     /// @brief Reset all slots and open standard input, output, and error on Console.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     constexpr void initializeStdio() noexcept
     {
         for (size_t i = 0U; i < kMaxFds; ++i)
@@ -84,6 +86,7 @@ public:
     /// @brief Assign entry to the lowest-numbered closed descriptor slot.
     /// @param entry Non-Closed FdEntry descriptor to store.
     /// @return Non-negative file descriptor number, or -1 on invalid input or full table.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     constexpr int32_t allocate(const FdEntry& entry) noexcept
     {
         if (entry.kind == FdKind::Closed)
@@ -100,9 +103,10 @@ public:
     /// @brief Look up a mutable pointer to an open file descriptor slot.
     /// @param fd Zero-based descriptor index smaller than kMaxFds.
     /// @return Pointer to open FdEntry, or nullptr when closed or out of bounds.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     constexpr FdEntry* get(int32_t fd) noexcept
     {
-        if (fd < 0 || static_cast<size_t>(fd) >= kMaxFds)
+        if ((fd < 0) || (static_cast<size_t>(fd) >= kMaxFds))
             return nullptr;
         FdEntry& slot = m_entries[static_cast<size_t>(fd)];
         return slot.kind != FdKind::Closed ? &slot : nullptr;
@@ -113,7 +117,7 @@ public:
     /// @return Const pointer to open FdEntry, or nullptr when closed or out of bounds.
     constexpr const FdEntry* getConst(int32_t fd) const noexcept
     {
-        if (fd < 0 || static_cast<size_t>(fd) >= kMaxFds)
+        if ((fd < 0) || (static_cast<size_t>(fd) >= kMaxFds))
             return nullptr;
         const FdEntry& slot = m_entries[static_cast<size_t>(fd)];
         return slot.kind != FdKind::Closed ? &slot : nullptr;
@@ -139,12 +143,12 @@ public:
     constexpr int32_t dup2(int32_t oldFd, int32_t newFd) noexcept
     {
         const FdEntry* src = getConst(oldFd);
-        if (src == nullptr || newFd < 0 || static_cast<size_t>(newFd) >= kMaxFds)
+        if ((src == nullptr) || (newFd < 0) || (static_cast<size_t>(newFd) >= kMaxFds))
             return -1;
         if (oldFd == newFd)
             return newFd;
-        FdEntry copy = *src;
-        copy.cloexec = false;
+        FdEntry copy                          = *src;
+        copy.cloexec                          = false;
         m_entries[static_cast<size_t>(newFd)] = copy;
         return newFd;
     }
@@ -176,11 +180,10 @@ public:
     /// @param setCloexec True to set `cloexec` on the duplicated descriptor.
     /// @param setClofork True to set `clofork` on the duplicated descriptor.
     /// @return New file descriptor index, or `-1` on invalid arguments or full table.
-    constexpr int32_t dupFromWithFlags(int32_t oldFd, int32_t minFd, bool setCloexec,
-        bool setClofork) noexcept
+    constexpr int32_t dupFromWithFlags(int32_t oldFd, int32_t minFd, bool setCloexec, bool setClofork) noexcept
     {
         const FdEntry* src = getConst(oldFd);
-        if (src == nullptr || minFd < 0 || static_cast<size_t>(minFd) >= kMaxFds)
+        if ((src == nullptr) || (minFd < 0) || (static_cast<size_t>(minFd) >= kMaxFds))
             return -1;
         for (size_t i = static_cast<size_t>(minFd); i < kMaxFds; ++i) {
             if (m_entries[i].kind == FdKind::Closed) {
@@ -200,16 +203,14 @@ public:
     /// @param setCloexec True to set `cloexec` on `newFd`.
     /// @param setClofork True to set `clofork` on `newFd`.
     /// @return `newFd` on success, or `-1` on invalid arguments.
-    constexpr int32_t dup3(int32_t oldFd, int32_t newFd, bool setCloexec,
-        bool setClofork) noexcept
+    constexpr int32_t dup3(int32_t oldFd, int32_t newFd, bool setCloexec, bool setClofork) noexcept
     {
         const FdEntry* src = getConst(oldFd);
-        if (src == nullptr || newFd < 0 || static_cast<size_t>(newFd) >= kMaxFds
-            || oldFd == newFd)
+        if ((src == nullptr) || (newFd < 0) || (static_cast<size_t>(newFd) >= kMaxFds) || (oldFd == newFd))
             return -1;
-        FdEntry copy = *src;
-        copy.cloexec = setCloexec;
-        copy.clofork = setClofork;
+        FdEntry copy                          = *src;
+        copy.cloexec                          = setCloexec;
+        copy.clofork                          = setClofork;
         m_entries[static_cast<size_t>(newFd)] = copy;
         return newFd;
     }
@@ -225,8 +226,8 @@ public:
         FdEntry* slot = get(fd);
         if (slot == nullptr)
             return -9LL;
-        if (slot->kind == FdKind::PipeRead || slot->kind == FdKind::PipeWrite
-            || slot->kind == FdKind::Console || slot->kind == FdKind::Socket)
+        if ((slot->kind == FdKind::PipeRead) || (slot->kind == FdKind::PipeWrite) || (slot->kind == FdKind::Console)
+            || (slot->kind == FdKind::Socket))
             return -29LL;
         int64_t base = 0LL;
         if (whence == kSeekSet)
@@ -247,10 +248,11 @@ public:
 
     /// @brief Copy open descriptors from `parent`, closing entries marked `clofork`.
     /// @param parent Parent process FdTable cloned during fork.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     constexpr void cloneFrom(const FdTable& parent) noexcept
     {
         for (size_t i = 0U; i < kMaxFds; ++i) {
-            if (parent.m_entries[i].kind != FdKind::Closed && parent.m_entries[i].clofork)
+            if ((parent.m_entries[i].kind != FdKind::Closed) && parent.m_entries[i].clofork)
                 m_entries[i] = FdEntry { };
             else
                 m_entries[i] = parent.m_entries[i];
@@ -258,10 +260,11 @@ public:
     }
 
     /// @brief Close every open file descriptor marked with cloexec.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     constexpr void closeOnExec() noexcept
     {
         for (size_t i = 0U; i < kMaxFds; ++i) {
-            if (m_entries[i].kind != FdKind::Closed && m_entries[i].cloexec)
+            if ((m_entries[i].kind != FdKind::Closed) && m_entries[i].cloexec)
                 m_entries[i] = FdEntry { };
         }
     }

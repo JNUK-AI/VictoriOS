@@ -43,20 +43,20 @@ struct WordexpResult {
 /// @return True when the variable exists and fit.
 inline bool wordexpGetEnv(const char* name, char* out, size_t outCap) noexcept
 {
-    if (name == nullptr || out == nullptr || outCap == 0U)
+    if ((name == nullptr) || (out == nullptr) || (outCap == 0U))
         return false;
     if (environ == nullptr)
         return false;
     const size_t nlen = strLen(name);
     for (size_t i = 0U; environ[i] != nullptr; ++i) {
         const char* e = environ[i];
-        size_t j = 0U;
-        while (j < nlen && e[j] == name[j])
+        size_t j      = 0U;
+        while ((j < nlen) && (e[j] == name[j]))
             ++j;
-        if (j == nlen && e[j] == '=') {
+        if ((j == nlen) && (e[j] == '=')) {
             size_t k = j + 1U;
             size_t w = 0U;
-            while (e[k] != '\0' && w + 1U < outCap) {
+            while ((e[k] != '\0') && (w + 1U < outCap)) {
                 out[w++] = e[k++];
             }
             out[w] = '\0';
@@ -73,14 +73,14 @@ inline bool wordexpGetEnv(const char* name, char* out, size_t outCap) noexcept
 inline int wordexpAppendChar(WordexpResult& res, char ch) noexcept
 {
     if (res.count == 0U) {
-        res.count = 1U;
+        res.count       = 1U;
         res.words[0][0] = '\0';
     }
     const size_t idx = res.count - 1U;
-    size_t len = strLen(res.words[idx]);
+    size_t len       = strLen(res.words[idx]);
     if (len + 1U >= kMaxWordexpWord)
         return kWrdeNoSpace;
-    res.words[idx][len] = ch;
+    res.words[idx][len]      = ch;
     res.words[idx][len + 1U] = '\0';
     return 0;
 }
@@ -113,20 +113,91 @@ inline int wordexpAppendStr(WordexpResult& res, const char* s) noexcept
     return 0;
 }
 
+/// @brief Internal variable-parsing and splitting helpers for `WordexpOps.hpp`.
+namespace detail {
+
+/// @brief Test whether a character is valid in an unbraced shell variable name.
+/// @param c Character to classify.
+/// @return True for ASCII letters, digits, or underscore.
+constexpr bool isWordexpNameChar(char c) noexcept
+{
+    return ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_');
+}
+
+/// @brief Test whether a character is an unquoted word separator.
+/// @param c Character to classify.
+/// @return True for space, tab, or newline.
+constexpr bool isWordexpSpace(char c) noexcept
+{
+    return (c == ' ') || (c == '\t') || (c == '\n');
+}
+
+/// @brief Parse a braced or unbraced shell variable name after `$`.
+/// @param input Source word string.
+/// @param i Current index; advanced past the variable name.
+/// @param name Output buffer for the variable name.
+/// @param nameCap Capacity of `name` in bytes.
+/// @param outLen Output length of the parsed name.
+/// @return Zero on success, or `kWrdeSyntax` on malformed syntax.
+inline int wordexpReadVarName(const char* input, size_t& i, char* name, size_t nameCap, size_t& outLen) noexcept
+{
+    outLen = 0U;
+    if (input[i] == '{') {
+        ++i;
+        while ((input[i] != '\0') && (input[i] != '}')) {
+            if (outLen + 1U >= nameCap)
+                return kWrdeSyntax;
+            name[outLen++] = input[i++];
+        }
+        if (input[i] != '}')
+            return kWrdeSyntax;
+        ++i;
+    } else {
+        while (isWordexpNameChar(input[i])) {
+            if (outLen + 1U >= nameCap)
+                return kWrdeSyntax;
+            name[outLen++] = input[i++];
+        }
+    }
+    name[outLen] = '\0';
+    return 0;
+}
+
+/// @brief Expand one `$NAME` or `${NAME}` token starting after `$`.
+/// @param input Source word string.
+/// @param i Current index; advanced past the token.
+/// @param res Result container receiving expanded characters.
+/// @return Zero on success, `kWrdeSyntax`, or `kWrdeNoSpace`.
+inline int wordexpExpandOneVar(const char* input, size_t& i, WordexpResult& res) noexcept
+{
+    char name[64] { };
+    size_t nlen      = 0U;
+    const int nameRc = wordexpReadVarName(input, i, name, sizeof(name), nlen);
+    if (nameRc != 0)
+        return nameRc;
+    if (nlen == 0U)
+        return wordexpAppendChar(res, '$');
+    char value[kMaxWordexpWord] { };
+    if (wordexpGetEnv(name, value, sizeof(value)))
+        return wordexpAppendStr(res, value);
+    return 0;
+}
+
+} // namespace detail
+
 /// @brief Expand `$NAME` and `${NAME}` references in `input`.
 /// @param input Input word string.
 /// @param res Result container; expansion appends to the current word.
 /// @param allowCmd Output true when backquote/`$(` command substitution was seen.
 /// @return Zero on success, `kWrdeSyntax` on unbalanced braces, `kWrdeNoSpace` when full.
-inline int wordexpExpandVars(const char* input, WordexpResult& res,
-    bool& allowCmd) noexcept
+inline int wordexpExpandVars(const char* input, WordexpResult& res, bool& allowCmd) noexcept
 {
     if (input == nullptr)
         return kWrdeSyntax;
     allowCmd = false;
     size_t i = 0U;
     while (input[i] != '\0') {
-        if (input[i] == '`' || (input[i] == '$' && input[i + 1U] == '(')) {
+        if ((input[i] == '`') || ((input[i] == '$') && (input[i + 1U] == '('))) {
             allowCmd = true;
             ++i;
             continue;
@@ -139,39 +210,9 @@ inline int wordexpExpandVars(const char* input, WordexpResult& res,
             continue;
         }
         ++i;
-        char name[64] { };
-        size_t nlen = 0U;
-        if (input[i] == '{') {
-            ++i;
-            while (input[i] != '\0' && input[i] != '}') {
-                if (nlen + 1U >= sizeof(name))
-                    return kWrdeSyntax;
-                name[nlen++] = input[i++];
-            }
-            if (input[i] != '}')
-                return kWrdeSyntax;
-            ++i;
-        } else {
-            while ((input[i] >= 'a' && input[i] <= 'z') || (input[i] >= 'A' && input[i] <= 'Z')
-                || (input[i] >= '0' && input[i] <= '9') || input[i] == '_') {
-                if (nlen + 1U >= sizeof(name))
-                    return kWrdeSyntax;
-                name[nlen++] = input[i++];
-            }
-        }
-        name[nlen] = '\0';
-        if (nlen == 0U) {
-            const int rc = wordexpAppendChar(res, '$');
-            if (rc != 0)
-                return rc;
-            continue;
-        }
-        char value[kMaxWordexpWord] { };
-        if (wordexpGetEnv(name, value, sizeof(value))) {
-            const int rc = wordexpAppendStr(res, value);
-            if (rc != 0)
-                return rc;
-        }
+        const int rc = detail::wordexpExpandOneVar(input, i, res);
+        if (rc != 0)
+            return rc;
     }
     return 0;
 }
@@ -184,11 +225,11 @@ inline int wordexpSplitWords(const char* input, WordexpResult& res) noexcept
 {
     if (input == nullptr)
         return kWrdeSyntax;
-    res = WordexpResult { };
+    res         = WordexpResult { };
     bool inWord = false;
     for (size_t i = 0U; input[i] != '\0'; ++i) {
         const char c = input[i];
-        if (c == ' ' || c == '\t' || c == '\n') {
+        if (detail::isWordexpSpace(c)) {
             if (inWord) {
                 const int rc = wordexpNewWord(res);
                 if (rc != 0)
@@ -197,20 +238,18 @@ inline int wordexpSplitWords(const char* input, WordexpResult& res) noexcept
             }
             continue;
         }
-        if (!inWord) {
-            if (res.count == 0U) {
-                const int rc = wordexpNewWord(res);
-                if (rc != 0)
-                    return rc;
-            }
-            inWord = true;
+        if (!inWord && (res.count == 0U)) {
+            const int rc = wordexpNewWord(res);
+            if (rc != 0)
+                return rc;
         }
+        inWord       = true;
         const int rc = wordexpAppendChar(res, c);
         if (rc != 0)
             return rc;
     }
-    if (res.count > 0U && res.words[res.count - 1U][0] == '\0')
-        --res.count; // drop a trailing empty word
+    if ((res.count > 0U) && (res.words[res.count - 1U][0] == '\0'))
+        --res.count;
     return 0;
 }
 

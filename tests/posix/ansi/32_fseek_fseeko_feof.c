@@ -3,7 +3,7 @@
 int main(void)
 {
     const char* path = "/tmp/ansi_fseek.txt";
-    FILE* f = fopen(path, "w");
+    FILE* f          = fopen(path, "w");
     CHECK(f != NULL);
     fputs("0123456789", f);
     fclose(f);

@@ -5,10 +5,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Boot handoff structures that the Unified Extensible Firmware Interface (UEFI) loader passes to the microkernel.
+/// @brief Boot handoff structures that the Unified Extensible Firmware Interface (UEFI) loader passes to the
+/// microkernel.
 namespace victorios::boot {
 
-/// @brief Magic signature that identifies a valid BootInfo block ("VICTORIOS1" in American Standard Code for Information Interchange (ASCII)).
+/// @brief Magic signature that identifies a valid BootInfo block ("VICTORIOS1" in American Standard Code for
+/// Information Interchange (ASCII)).
 inline constexpr uint64_t kBootInfoMagic = 0x504F5349584F5331ULL;
 
 /// @brief Application Binary Interface (ABI) version of the BootInfo structure.
@@ -107,13 +109,13 @@ struct BootInfo {
             return false;
         if (hhdmOffset == 0ULL)
             return false;
-        if (regionCount == 0U || regionCount > kMaxMemoryRegions)
+        if ((regionCount == 0U) || (regionCount > kMaxMemoryRegions))
             return false;
         if (regions == nullptr)
             return false;
         if (moduleCount > kMaxBootModules)
             return false;
-        if (moduleCount > 0U && modules == nullptr)
+        if ((moduleCount > 0U) && (modules == nullptr))
             return false;
         return true;
     }
@@ -128,8 +130,8 @@ struct BootInfo {
 
         for (uint32_t i = 0U; i < moduleCount; ++i) {
             const BootModule& mod = modules[i];
-            size_t len = 0U;
-            while (len < kMaxModuleNameLength && mod.name[len] != '\0')
+            size_t len            = 0U;
+            while ((len < kMaxModuleNameLength) && (mod.name[len] != '\0'))
                 ++len;
             if (len != name.size())
                 continue;

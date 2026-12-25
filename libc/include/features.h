@@ -27,8 +27,8 @@
 #define _POSIX_SOURCE 1
 #endif
 
-#if defined(_DEFAULT_SOURCE) || defined(_VICTORIOS_DEFAULT_EXTENSIONS) \
-    || (_POSIX_C_SOURCE < 202405L) || (_XOPEN_SOURCE < 800)
+#if defined(_DEFAULT_SOURCE) || defined(_VICTORIOS_DEFAULT_EXTENSIONS) || (_POSIX_C_SOURCE < 202405L)                  \
+    || (_XOPEN_SOURCE < 800)
 /// @brief Guard enabling interfaces removed in `POSIX.1-2024` (Issue 8).
 #define _VICTORIOS_LEGACY_ISSUE7 1
 #endif

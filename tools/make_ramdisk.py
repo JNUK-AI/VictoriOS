@@ -121,7 +121,85 @@ def add_symlink_entry(tar: tarfile.TarFile, name: str, target: str) -> None:
     tar.addfile(info)
 
 
-def main() -> int:
+STATIC_RAMDISK_ENTRIES: tuple[tuple[str, bytes, int], ...] = (
+    ("etc/motd", b"Welcome to victorios M5\n", 0o644),
+    (
+        "etc/man.conf",
+        b"MANPATH /usr/share/man\n"
+        b"DEFINE tbl cat\n"
+        b"DEFINE col sh -c cat _\n"
+        b"DEFINE nroff nroff -mandoc\n"
+        b"DEFINE pager more\n",
+        0o644,
+    ),
+    (
+        "etc/passwd",
+        b"root:x:0:0:root:/root:/bin/sh\n"
+        b"bin:x:1:1:bin:/bin:/bin/false\n"
+        b"daemon:x:2:2:daemon:/sbin:/bin/false\n"
+        b"nobody:x:65534:65534:nobody:/:/bin/false\n"
+        b"testuser:x:1000:1000:testuser:/tmp:/bin/sh\n"
+        b"testuser2:x:1001:1001:testuser2:/tmp:/bin/sh\n",
+        0o644,
+    ),
+    (
+        "etc/shadow",
+        b"root::19000:0:99999:7:::\n"
+        b"testuser::19000:0:99999:7:::\n"
+        b"testuser2::19000:0:99999:7:::\n",
+        0o600,
+    ),
+    (
+        "etc/group",
+        b"root:x:0:root\n"
+        b"bin:x:1:bin\n"
+        b"daemon:x:2:daemon\n"
+        b"nobody:x:65534:nobody\n"
+        b"testuser:x:1000:testuser\n"
+        b"testuser2:x:1001:testuser2\n",
+        0o644,
+    ),
+    ("etc/gshadow", b"root:::root\n", 0o600),
+    ("etc/shells", b"/bin/sh\n", 0o644),
+    (
+        "etc/hosts",
+        b"127.0.0.1 localhost victorios\n"
+        b"::1 localhost ip6-localhost ip6-loopback\n"
+        b"127.0.0.1 testhost.local testhost\n",
+        0o644,
+    ),
+    ("etc/resolv.conf", b"nameserver 127.0.0.1\n", 0o644),
+    ("etc/protocols", b"ip 0 IP\nicmp 1 ICMP\ntcp 6 TCP\nudp 17 UDP\n", 0o644),
+    (
+        "etc/services",
+        b"http 80/tcp\nhttps 443/tcp\ndomain 53/udp\ndomain 53/tcp\nbabel 6696/udp\n",
+        0o644,
+    ),
+    ("root/.profile", b"export PATH=/bin:/usr/bin\n", 0o644),
+    ("bin/readme.txt", b"victorios userland ramdisk\n", 0o644),
+)
+
+INIT_SMOKE_HOOKS: tuple[tuple[str, bytes], ...] = (
+    ("native_smoke", b"/bin/native_libc_smoke.elf || exit 1\n"),
+    ("hello_dynamic", b'/hello_dynamic && echo "[XCU] dynamic loader: OK" || exit 1\n'),
+    ("hello_shared", b'/hello_shared && echo "[XCU] shared libc: OK" || exit 1\n'),
+    ("hello_dlfcn", b'/hello_dlfcn && echo "[XCU] dlfcn: OK" || exit 1\n'),
+)
+
+OPTIONAL_BINARY_ENTRIES: tuple[tuple[str, str], ...] = (
+    ("hello", "bin/hello_libc.elf"),
+    ("ld_so", "lib/ld-victorios.so.1"),
+    ("hello_dynamic", "hello_dynamic"),
+    ("libc_so", "lib/libc.so"),
+    ("hello_shared", "hello_shared"),
+    ("libhello_so", "lib/libhello.so"),
+    ("hello_dlfcn", "hello_dlfcn"),
+    ("native_smoke", "bin/native_libc_smoke.elf"),
+)
+
+
+def parse_args() -> argparse.Namespace:
+    """Parse command-line arguments for ramdisk generation."""
     parser = argparse.ArgumentParser()
     parser.add_argument("output_tar_path")
     parser.add_argument("--hello", default="")
@@ -134,11 +212,12 @@ def main() -> int:
     parser.add_argument("--hello-shared", default="")
     parser.add_argument("--libhello-so", default="")
     parser.add_argument("--hello-dlfcn", default="")
-    args = parser.parse_args()
+    return parser.parse_args()
 
-    out_path = pathlib.Path(args.output_tar_path).resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
 
+def build_init_script(args: argparse.Namespace) -> bytes:
+    """Generate the /etc/init.sh script with optional smoke-test hooks."""
+    pass_marker = b'echo "[XCU] self-test PASS"\n'
     init_script = (
         b'echo "[XCU] sh started"\n'
         b"uname -s -m\n"
@@ -146,138 +225,65 @@ def main() -> int:
         b"ls /etc\n"
         b"mkdir /tmp/xcudir\n"
         b'echo "pipe-test-ok" | /bin/cat\n'
-        b'echo "[XCU] self-test PASS"\n'
+        + pass_marker
     )
+    for attr_name, hook_cmd in INIT_SMOKE_HOOKS:
+        src_path = getattr(args, attr_name)
+        if src_path and pathlib.Path(src_path).is_file():
+            init_script = init_script.replace(pass_marker, hook_cmd + pass_marker, 1)
+    return init_script
 
-    if args.native_smoke and pathlib.Path(args.native_smoke).is_file():
-        init_script = init_script.replace(
-            b'echo "[XCU] self-test PASS"\n',
-            b'/bin/native_libc_smoke.elf || exit 1\necho "[XCU] self-test PASS"\n',
-            1,
-        )
-    if args.hello_dynamic and pathlib.Path(args.hello_dynamic).is_file():
-        init_script = init_script.replace(
-            b'echo "[XCU] self-test PASS"\n',
-            b'/hello_dynamic && echo "[XCU] dynamic loader: OK" || exit 1\n'
-            b'echo "[XCU] self-test PASS"\n',
-            1,
-        )
-    if args.hello_shared and pathlib.Path(args.hello_shared).is_file():
-        init_script = init_script.replace(
-            b'echo "[XCU] self-test PASS"\n',
-            b'/hello_shared && echo "[XCU] shared libc: OK" || exit 1\n'
-            b'echo "[XCU] self-test PASS"\n',
-            1,
-        )
-    if args.hello_dlfcn and pathlib.Path(args.hello_dlfcn).is_file():
-        init_script = init_script.replace(
-            b'echo "[XCU] self-test PASS"\n',
-            b'/hello_dlfcn && echo "[XCU] dlfcn: OK" || exit 1\n'
-            b'echo "[XCU] self-test PASS"\n',
-            1,
-        )
 
+def add_optional_binaries(tar: tarfile.TarFile, args: argparse.Namespace) -> None:
+    """Add optional ELF binaries and sovereign XCU utility links to the tar archive."""
+    for attr_name, tar_name in OPTIONAL_BINARY_ENTRIES:
+        src_path = getattr(args, attr_name)
+        if src_path and pathlib.Path(src_path).is_file():
+            add_bytes_entry(tar, tar_name, pathlib.Path(src_path).read_bytes(), mode=0o755)
+
+    if args.xcu and pathlib.Path(args.xcu).is_file():
+        add_bytes_entry(tar, "bin/xcu", pathlib.Path(args.xcu).read_bytes(), mode=0o755)
+        for util in SOVEREIGN_XCU_UTILITIES:
+            add_symlink_entry(tar, f"bin/{util}", "xcu")
+
+
+def add_man_pages(tar: tarfile.TarFile, man_dir_str: str) -> None:
+    """Add section-1 manual pages from the configured directory."""
+    if not man_dir_str:
+        return
+    man_dir = pathlib.Path(man_dir_str)
+    if not man_dir.is_dir():
+        return
+    for man_file in sorted(man_dir.glob("*.1")):
+        add_bytes_entry(tar, f"usr/share/man/man1/{man_file.name}", man_file.read_bytes(), mode=0o644)
+
+
+def trim_tar_padding(data: bytes) -> bytes:
+    """Trim redundant trailing zero blocks while preserving the tar terminator."""
+    if len(data) <= 4096:
+        return data
+    end = len(data)
+    while end > 1024 and data[end - 512 : end] == (b"\x00" * 512):
+        end -= 512
+    return data[: min(len(data), end + 1024)]
+
+
+def main() -> int:
+    """Build the USTAR ramdisk image and report its SHA-256 digest."""
+    args = parse_args()
+    out_path = pathlib.Path(args.output_tar_path).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    init_script = build_init_script(args)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512) as tar:
-        add_bytes_entry(tar, "etc/motd", b"Welcome to victorios M5\n")
-        add_bytes_entry(
-            tar,
-            "etc/man.conf",
-            b"MANPATH /usr/share/man\n"
-            b"DEFINE tbl cat\n"
-            b"DEFINE col sh -c cat _\n"
-            b"DEFINE nroff nroff -mandoc\n"
-            b"DEFINE pager more\n",
-        )
-        add_bytes_entry(
-            tar,
-            "etc/passwd",
-            b"root:x:0:0:root:/root:/bin/sh\n"
-            b"bin:x:1:1:bin:/bin:/bin/false\n"
-            b"daemon:x:2:2:daemon:/sbin:/bin/false\n"
-            b"nobody:x:65534:65534:nobody:/:/bin/false\n"
-            b"testuser:x:1000:1000:testuser:/tmp:/bin/sh\n"
-            b"testuser2:x:1001:1001:testuser2:/tmp:/bin/sh\n",
-        )
-        add_bytes_entry(
-            tar,
-            "etc/shadow",
-            b"root::19000:0:99999:7:::\n"
-            b"testuser::19000:0:99999:7:::\n"
-            b"testuser2::19000:0:99999:7:::\n",
-            mode=0o600,
-        )
-        add_bytes_entry(
-            tar,
-            "etc/group",
-            b"root:x:0:root\n"
-            b"bin:x:1:bin\n"
-            b"daemon:x:2:daemon\n"
-            b"nobody:x:65534:nobody\n"
-            b"testuser:x:1000:testuser\n"
-            b"testuser2:x:1001:testuser2\n",
-        )
-        add_bytes_entry(tar, "etc/gshadow", b"root:::root\n", mode=0o600)
-        add_bytes_entry(tar, "etc/shells", b"/bin/sh\n")
-        add_bytes_entry(
-            tar,
-            "etc/hosts",
-            b"127.0.0.1 localhost victorios\n"
-            b"::1 localhost ip6-localhost ip6-loopback\n"
-            b"127.0.0.1 testhost.local testhost\n",
-        )
-        add_bytes_entry(tar, "etc/resolv.conf", b"nameserver 127.0.0.1\n")
-        add_bytes_entry(tar, "etc/protocols", b"ip 0 IP\nicmp 1 ICMP\ntcp 6 TCP\nudp 17 UDP\n")
-        add_bytes_entry(
-            tar,
-            "etc/services",
-            b"http 80/tcp\nhttps 443/tcp\ndomain 53/udp\ndomain 53/tcp\nbabel 6696/udp\n",
-        )
-        add_bytes_entry(tar, "root/.profile", b"export PATH=/bin:/usr/bin\n")
-        add_bytes_entry(tar, "bin/readme.txt", b"victorios userland ramdisk\n")
+        for name, payload, mode in STATIC_RAMDISK_ENTRIES:
+            add_bytes_entry(tar, name, payload, mode=mode)
         add_bytes_entry(tar, "etc/init.sh", init_script, mode=0o755)
+        add_optional_binaries(tar, args)
+        add_man_pages(tar, args.man_dir)
 
-        if args.hello and pathlib.Path(args.hello).is_file():
-            add_bytes_entry(tar, "bin/hello_libc.elf", pathlib.Path(args.hello).read_bytes(), mode=0o755)
-
-        if args.ld_so and pathlib.Path(args.ld_so).is_file():
-            add_bytes_entry(tar, "lib/ld-victorios.so.1", pathlib.Path(args.ld_so).read_bytes(), mode=0o755)
-
-        if args.hello_dynamic and pathlib.Path(args.hello_dynamic).is_file():
-            add_bytes_entry(tar, "hello_dynamic", pathlib.Path(args.hello_dynamic).read_bytes(), mode=0o755)
-
-        if args.libc_so and pathlib.Path(args.libc_so).is_file():
-            add_bytes_entry(tar, "lib/libc.so", pathlib.Path(args.libc_so).read_bytes(), mode=0o755)
-
-        if args.hello_shared and pathlib.Path(args.hello_shared).is_file():
-            add_bytes_entry(tar, "hello_shared", pathlib.Path(args.hello_shared).read_bytes(), mode=0o755)
-
-        if args.libhello_so and pathlib.Path(args.libhello_so).is_file():
-            add_bytes_entry(tar, "lib/libhello.so", pathlib.Path(args.libhello_so).read_bytes(), mode=0o755)
-
-        if args.hello_dlfcn and pathlib.Path(args.hello_dlfcn).is_file():
-            add_bytes_entry(tar, "hello_dlfcn", pathlib.Path(args.hello_dlfcn).read_bytes(), mode=0o755)
-
-        if args.native_smoke and pathlib.Path(args.native_smoke).is_file():
-            add_bytes_entry(tar, "bin/native_libc_smoke.elf", pathlib.Path(args.native_smoke).read_bytes(), mode=0o755)
-
-        if args.xcu and pathlib.Path(args.xcu).is_file():
-            add_bytes_entry(tar, "bin/xcu", pathlib.Path(args.xcu).read_bytes(), mode=0o755)
-            for util in SOVEREIGN_XCU_UTILITIES:
-                add_symlink_entry(tar, f"bin/{util}", "xcu")
-
-        if args.man_dir:
-            man_dir = pathlib.Path(args.man_dir)
-            if man_dir.is_dir():
-                for man_file in sorted(man_dir.glob("*.1")):
-                    add_bytes_entry(tar, f"usr/share/man/man1/{man_file.name}", man_file.read_bytes(), mode=0o644)
-
-    data = buf.getvalue()
-    if len(data) > 4096:
-        end = len(data)
-        while end > 1024 and data[end - 512 : end] == (b"\x00" * 512):
-            end -= 512
-        data = data[: min(len(data), end + 1024)]
+    data = trim_tar_padding(buf.getvalue())
     out_path.write_bytes(data)
 
     sha = hashlib.sha256(data).hexdigest()[:16]

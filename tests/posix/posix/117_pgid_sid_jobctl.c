@@ -130,8 +130,7 @@ int main(void)
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3);
     struct rusage ru;
     CHECK(getrusage(RUSAGE_CHILDREN, &ru) == 0);
-    CHECK(ru.ru_utime.tv_sec + ru.ru_utime.tv_usec + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec
-        > 0);
+    CHECK(ru.ru_utime.tv_sec + ru.ru_utime.tv_usec + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec > 0);
     struct tms tms;
     CHECK(times(&tms) >= 0);
     CHECK(tms.tms_cutime + tms.tms_cstime > 0);

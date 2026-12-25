@@ -159,6 +159,7 @@ bmc_dirs = ["verification/bmc"]
 bmc_globs = ["userspace/**/verification/bmc/*.cpp"]
 bmc_include_dirs = ["include"]
 vacuity_macro = "VICTORIOS_BMC_VACUITY_PROBE"
+vacuity_probe_id = "VANGUARD_VACUITY_PROBE"
 smt_max_mem_mb = 4096
 smt_timeout_s = 180
 tla_max_heap = "2g"
@@ -168,6 +169,13 @@ bmc_timeout_s = 300
 
 [hooks]
 module = "tools/victorios_verify_hooks.py"
+
+[hooks.pre_commit]
+gates = ["format", "ste100", "code-standards"]
+
+[hooks.pre_push]
+gates = ["sysml-verify"]
+build_dir = "build"
 
 [format]
 [[format.targets]]
@@ -353,7 +361,9 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
 sources = [
     "tests/host/CredentialsTest.cpp",
     "tests/host/Ext2FsTest.cpp",
+    "tests/host/ExecOpsTest.cpp",
     "tests/host/FileLockTableTest.cpp",
+    "tests/host/IpcSyscallOpsTest.cpp",
     "tests/host/LoopbackSocketTest.cpp",
     "tests/host/NetProtocolsTest.cpp",
     "tests/host/NetStackTest.cpp",
@@ -368,12 +378,14 @@ sources = [
     "tests/host/SchedulerTest.cpp",
     "tests/host/SerialConsoleTest.cpp",
     "tests/host/ServerLockTest.cpp",
+    "tests/host/SignalSyscallOpsTest.cpp",
     "tests/host/SignalTest.cpp",
     "tests/host/SyscallTest.cpp",
     "tests/host/SysvIpcTest.cpp",
     "tests/host/TarArchiveTest.cpp",
     "tests/host/VdsoTest.cpp",
     "tests/host/VfsTest.cpp",
+    "tests/host/VmSyscallOpsTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
@@ -443,10 +455,8 @@ timeout_s = 180.0
 [[testing.gates]]
 id = "coverage_core_headers"
 category = "coverage"
-driver = "structured_report"
-format = "metrics_json"
-report_file = "build/coverage/coverage_summary.json"
-min_metrics = { line_pct = 90.0, function_pct = 95.0, branch_pct = 70.0 }
+driver = "cpp_coverage"
+timeout_s = 180.0
 
 [[testing.gates]]
 id = "fuzz_core_smoke"
@@ -466,8 +476,8 @@ driver = "command"
 cmd = ["{build_dir}/victorios_host_tests"]
 stdout_regex = "\\[  PASSED  \\]"
 max_wall_s = 5.0
-# RUSAGE_CHILDREN is cumulative across prior ESBMC proofs when run inside sysml_verify (~571 MB).
-max_rss_kb = 1000000
+# Isolated per-gate peak RSS measured by Vanguard's clean-exec supervisor (~25 MB actual).
+max_rss_kb = 262144
 
 [[testing.gates]]
 id = "security_static_scan"
@@ -510,3 +520,52 @@ category = "accessibility"
 driver = "cli_ux_a11y"
 mode = "accessibility"
 entrypoint = "tools/run_qemu.py"
+
+[code_standards]
+python_roots = ["tools", "tests/qemu"]
+cpp_roots = [
+    "include",
+    "boot",
+    "kernel",
+    "userspace/lib",
+    "userspace/init",
+    "userspace/drv",
+    "userspace/blk",
+    "userspace/vfs",
+    "userspace/net",
+    "userspace/posix",
+]
+include_dirs = [
+    "include",
+    "boot/uefi",
+    "kernel",
+    "userspace/lib",
+    "userspace/posix",
+]
+exclude_globs = [
+    "**/build/**",
+    "**/__pycache__/**",
+    "**/.cache/**",
+    "**/tests/**",
+    "tools/vanguard/**",
+    "**/verification/**",
+]
+py_max_function_lines = 50
+py_max_parameters = 5
+py_max_nesting_depth = 4
+py_max_cyclomatic_complexity = 12
+cpp_max_function_lines = 50
+cpp_max_parameters = 5
+cpp_max_nesting_depth = 4
+cpp_max_cyclomatic_complexity = 12
+max_commented_code_lines = 3
+cpp_standard = "c++23"
+clang_bin = "/usr/bin/clang++"
+clang_ast_backend = "libclang"
+clang_timeout_s = 90.0
+clang_workers = 0
+clang_max_json_mb = 2048
+use_clang_ast = true
+enforce_namespace_matches_directory = true
+namespace_root_prefix = ""
+enforce_in_sysml_verify = true

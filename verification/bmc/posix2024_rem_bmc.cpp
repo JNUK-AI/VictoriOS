@@ -27,7 +27,11 @@ int main()
     if (symMode == 202405U)
         assert(symMode == kVictoriOsPosixCSource && !legacyEnabled);
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

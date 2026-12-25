@@ -42,6 +42,7 @@ add_executable(victorios_host_tests
     tests/host/E1000NicTest.cpp
     tests/host/Elf64Test.cpp
     tests/host/EndpointTest.cpp
+    tests/host/ExecOpsTest.cpp
     tests/host/Ext2FsTest.cpp
     tests/host/FileLockTableTest.cpp
     tests/host/FtwOpsTest.cpp
@@ -72,6 +73,7 @@ add_executable(victorios_host_tests
     tests/host/PageTableTest.cpp
     tests/host/PciTest.cpp
     tests/host/PhysicalAllocatorTest.cpp
+    tests/host/IpcSyscallOpsTest.cpp
     tests/host/PipeTest.cpp
     tests/host/PosixCoreTest.cpp
     tests/host/ProcFsTest.cpp
@@ -79,6 +81,7 @@ add_executable(victorios_host_tests
     tests/host/SchedulerTest.cpp
     tests/host/SerialConsoleTest.cpp
     tests/host/ServerLockTest.cpp
+    tests/host/SignalSyscallOpsTest.cpp
     tests/host/SignalTest.cpp
     tests/host/SmpPrimitivesTest.cpp
     tests/host/SyscallTest.cpp
@@ -89,6 +92,7 @@ add_executable(victorios_host_tests
     tests/host/UserStackTest.cpp
     tests/host/VdsoTest.cpp
     tests/host/VfsTest.cpp
+    tests/host/VmSyscallOpsTest.cpp
 )
 target_include_directories(victorios_host_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_options(victorios_host_tests PRIVATE -Wall -Wextra -Werror -Wpedantic)
@@ -156,7 +160,22 @@ set(KERNEL_SYS_OBJ "${CMAKE_BINARY_DIR}/kernel_syscall.o")
 set(KERNEL_SMOKE_OBJ "${CMAKE_BINARY_DIR}/kernel_usersmoke.o")
 set(KERNEL_AP_TRAMP_OBJ "${CMAKE_BINARY_DIR}/kernel_ap_trampoline.o")
 set(KERNEL_MEMOPS_OBJ "${CMAKE_BINARY_DIR}/kernel_memops.o")
-set(KERNEL_MAIN_OBJ "${CMAKE_BINARY_DIR}/kernel_main.o")
+set(KERNEL_CPP_UNITS
+    KernelMain
+    KernelMm
+    KernelSmp
+    KernelSched
+    KernelIpc
+    KernelSignal
+    KernelExec
+    KernelM6
+    KernelSyscall
+    KernelIrq
+)
+set(KERNEL_CPP_OBJS "")
+foreach(_unit ${KERNEL_CPP_UNITS})
+    list(APPEND KERNEL_CPP_OBJS "${CMAKE_BINARY_DIR}/kernel_${_unit}.o")
+endforeach()
 set(KERNEL_ELF "${CMAKE_BINARY_DIR}/kernel.elf")
 
 set(KERNEL_COMMON_FLAGS
@@ -165,6 +184,7 @@ set(KERNEL_COMMON_FLAGS
     -ffreestanding
     -fno-exceptions
     -fno-rtti
+    -fno-threadsafe-statics
     -fstack-protector-strong
     -mstack-protector-guard=global
     -mno-red-zone
@@ -266,66 +286,79 @@ add_custom_command(
     VERBATIM
 )
 
-add_custom_command(
-    OUTPUT "${KERNEL_MAIN_OBJ}"
-    COMMAND "${CLANG_CXX}"
-        -std=c++23
-        ${KERNEL_COMMON_FLAGS}
-        -c "${CMAKE_SOURCE_DIR}/kernel/KernelMain.cpp"
-        -o "${KERNEL_MAIN_OBJ}"
-    DEPENDS
-        "${CMAKE_SOURCE_DIR}/kernel/KernelMain.cpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/elf/AuxVector.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/elf/DynamicSection.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/elf/RelocateOps.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/elf/UserStack.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/fs/TarArchive.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/AcpiMadt.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/AhciBlock.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/CmosRtc.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/IoApic.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/IommuVtd.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/Pci.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/hal/SerialConsole.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ObjectTable.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/mm/KernelHeap.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/mm/PhysicalAllocator.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/mm/SharedRegion.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/mm/Zeroize.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/sched/Scheduler.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/smp/SpinLock.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/smp/TlbShootdown.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/sys/Credentials.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/sys/InitSupervision.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/sys/SignalState.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
-    COMMENT "Compiling kernel KernelMain.cpp"
-    VERBATIM
+set(KERNEL_HEADER_DEPENDS
+    "${CMAKE_SOURCE_DIR}/kernel/KernelInternal.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/AuxVector.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/DynamicSection.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/ExecOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/RelocateOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/UserStack.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/fs/TarArchive.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/AcpiMadt.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/AhciBlock.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/CmosRtc.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/IoApic.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/IommuVtd.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/Pci.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/SerialConsole.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ObjectTable.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SyscallOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/KernelHeap.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/PhysicalAllocator.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/SharedRegion.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/VmSyscallOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/Zeroize.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sched/Scheduler.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/smp/SpinLock.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/smp/TlbShootdown.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/Credentials.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/InitSupervision.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/SignalState.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/SignalSyscallOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
 )
+
+foreach(_unit ${KERNEL_CPP_UNITS})
+    add_custom_command(
+        OUTPUT "${CMAKE_BINARY_DIR}/kernel_${_unit}.o"
+        COMMAND "${CLANG_CXX}"
+            -std=c++23
+            ${KERNEL_COMMON_FLAGS}
+            -flto
+            -c "${CMAKE_SOURCE_DIR}/kernel/${_unit}.cpp"
+            -o "${CMAKE_BINARY_DIR}/kernel_${_unit}.o"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/kernel/${_unit}.cpp"
+            ${KERNEL_HEADER_DEPENDS}
+        COMMENT "Compiling kernel ${_unit}.cpp"
+        VERBATIM
+    )
+endforeach()
 
 add_custom_command(
     OUTPUT "${KERNEL_ELF}"
     COMMAND "${LD_LLD}"
         -nostdlib
+        --lto-O2
         -z max-page-size=0x1000
         -T "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/linker.ld"
         -o "${KERNEL_ELF}"
@@ -337,7 +370,7 @@ add_custom_command(
         "${KERNEL_SMOKE_OBJ}"
         "${KERNEL_AP_TRAMP_OBJ}"
         "${KERNEL_MEMOPS_OBJ}"
-        "${KERNEL_MAIN_OBJ}"
+        ${KERNEL_CPP_OBJS}
     DEPENDS
         "${CMAKE_SOURCE_DIR}/kernel/arch/x86_64/linker.ld"
         "${KERNEL_START_OBJ}"
@@ -348,7 +381,7 @@ add_custom_command(
         "${KERNEL_SMOKE_OBJ}"
         "${KERNEL_AP_TRAMP_OBJ}"
         "${KERNEL_MEMOPS_OBJ}"
-        "${KERNEL_MAIN_OBJ}"
+        ${KERNEL_CPP_OBJS}
     COMMENT "Linking microkernel kernel.elf"
     VERBATIM
 )
@@ -494,58 +527,81 @@ add_custom_command(
 )
 
 function(add_user_elf TARGET_VAR OUT_PATH ENTRY_SYM SRC_PATH)
-    set(OBJ_PATH "${CMAKE_BINARY_DIR}/user_${TARGET_VAR}.o")
-    add_custom_command(
-        OUTPUT "${OBJ_PATH}"
-        COMMAND "${CLANG_CXX}"
-            ${USER_COMMON_FLAGS}
-            -c "${SRC_PATH}"
-            -o "${OBJ_PATH}"
-        DEPENDS
-            "${SRC_PATH}"
-            "${CMAKE_SOURCE_DIR}/userspace/lib/SyscallStubs.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/elf/DynamicSection.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/elf/RelocateOps.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/fs/Ext2Fs.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/fs/Pipe.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/fs/TarArchive.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/fs/VfsCore.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/hal/AhciBlock.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/hal/CmosRtc.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/net/NetProtocols.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/net/NetStack.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sched/Scheduler.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/Credentials.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/FdTable.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/FileLockTable.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/LoopbackSocket.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/PosixMqTable.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/ProcFs.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/ProcessTable.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/Pty.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServerLock.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/sys/SysvIpc.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
-            "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
-        COMMENT "Compiling Ring-3 ${TARGET_VAR}"
-        VERBATIM
-    )
+    set(ALL_ITEMS "${SRC_PATH}" ${ARGN})
+    set(EXTRA_HDRS "")
+    set(CPP_SRCS "")
+    foreach(ITEM IN LISTS ALL_ITEMS)
+        if(ITEM MATCHES "\\.hpp$")
+            list(APPEND EXTRA_HDRS "${ITEM}")
+        else()
+            list(APPEND CPP_SRCS "${ITEM}")
+        endif()
+    endforeach()
+    set(ALL_OBJS "")
+    set(SRC_IDX 0)
+    foreach(CUR_SRC IN LISTS CPP_SRCS)
+        if(SRC_IDX EQUAL 0)
+            set(OBJ_PATH "${CMAKE_BINARY_DIR}/user_${TARGET_VAR}.o")
+        else()
+            get_filename_component(SRC_STEM "${CUR_SRC}" NAME_WE)
+            set(OBJ_PATH "${CMAKE_BINARY_DIR}/user_${TARGET_VAR}_${SRC_STEM}.o")
+        endif()
+        math(EXPR SRC_IDX "${SRC_IDX} + 1")
+        add_custom_command(
+            OUTPUT "${OBJ_PATH}"
+            COMMAND "${CLANG_CXX}"
+                ${USER_COMMON_FLAGS}
+                -flto
+                -c "${CUR_SRC}"
+                -o "${OBJ_PATH}"
+            DEPENDS
+                "${CUR_SRC}"
+                ${EXTRA_HDRS}
+                "${CMAKE_SOURCE_DIR}/userspace/lib/SyscallStubs.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/elf/DynamicSection.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/elf/RelocateOps.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/fs/Ext2Fs.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/fs/Pipe.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/fs/TarArchive.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/fs/VfsCore.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/hal/AhciBlock.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/hal/CmosRtc.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/net/NetProtocols.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/net/NetStack.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sched/Scheduler.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/Credentials.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/FdTable.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/FileLockTable.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/LoopbackSocket.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/PosixMqTable.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/ProcFs.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/ProcessTable.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/Pty.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/ServerLock.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/sys/SysvIpc.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
+            COMMENT "Compiling Ring-3 ${TARGET_VAR} (${CUR_SRC})"
+            VERBATIM
+        )
+        list(APPEND ALL_OBJS "${OBJ_PATH}")
+    endforeach()
     add_custom_command(
         OUTPUT "${OUT_PATH}"
         COMMAND "${LD_LLD}"
@@ -553,14 +609,15 @@ function(add_user_elf TARGET_VAR OUT_PATH ENTRY_SYM SRC_PATH)
             -pie
             --no-dynamic-linker
             -Bsymbolic
+            --lto-O2
             -z max-page-size=0x1000
             -z separate-code
             -z relro -z now
             -e "${ENTRY_SYM}"
             -o "${OUT_PATH}"
-            "${OBJ_PATH}"
+            ${ALL_OBJS}
             "${USER_MEMOPS_OBJ}"
-        DEPENDS "${OBJ_PATH}" "${USER_MEMOPS_OBJ}"
+        DEPENDS ${ALL_OBJS} "${USER_MEMOPS_OBJ}"
         COMMENT "Linking Ring-3 ${OUT_PATH}"
         VERBATIM
     )
@@ -578,7 +635,18 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry "${CMAKE_SOURCE_DIR}/userspace/d
 add_user_elf(blk "${BLK_ELF}" blkServerEntry "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp")
 add_user_elf(vfs "${VFS_ELF}" vfsServerEntry "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMain.cpp")
 add_user_elf(net "${NET_ELF}" netServerEntry "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp")
-add_user_elf(posix "${POSIX_ELF}" posixServerEntry "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp")
+add_user_elf(posix "${POSIX_ELF}" posixServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixHelpers.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixFdOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixFsOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixProcOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPipePtyOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixNetOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixIpcOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixProcFsOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixInternal.hpp"
+)
 add_user_elf(m5client "${M5CLIENT_ELF}" m5ClientEntry "${CMAKE_SOURCE_DIR}/tests/userland/M5ClientMain.cpp")
 
 set(HELLO_LIBC_ELF "${CMAKE_BINARY_DIR}/hello_libc.elf")
@@ -1474,6 +1542,7 @@ vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
     CONFIG "${CMAKE_SOURCE_DIR}/vanguard.toml"
     ENABLE_TEST_MATRIX
+    ENABLE_CODE_STANDARDS
 )
 
 set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")

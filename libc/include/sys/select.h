@@ -22,23 +22,27 @@ typedef struct {
 } fd_set;
 
 /// @brief Clear all descriptor bits in `set`.
-#define FD_ZERO(set)                                                                        \
-    do {                                                                                    \
-        for (size_t __i = 0U; __i < sizeof((set)->fds_bits) / sizeof(unsigned long); ++__i) \
-            (set)->fds_bits[__i] = 0UL;                                                     \
+#define FD_ZERO(set)                                                                                                   \
+    do {                                                                                                               \
+        for (size_t __i = 0U; __i < sizeof((set)->fds_bits) / sizeof(unsigned long); ++__i)                            \
+            (set)->fds_bits[__i] = 0UL;                                                                                \
     } while (0)
 
 /// @brief Set descriptor bit `fd` inside `set`.
-#define FD_SET(fd, set) \
-    ((set)->fds_bits[(unsigned int)(fd) / (8U * sizeof(unsigned long))] |= (1UL << ((unsigned int)(fd) % (8U * sizeof(unsigned long)))))
+#define FD_SET(fd, set)                                                                                                \
+    ((set)->fds_bits[(unsigned int)(fd) / (8U * sizeof(unsigned long))]                                                \
+        |= (1UL << ((unsigned int)(fd) % (8U * sizeof(unsigned long)))))
 
 /// @brief Clear descriptor bit `fd` inside `set`.
-#define FD_CLR(fd, set) \
-    ((set)->fds_bits[(unsigned int)(fd) / (8U * sizeof(unsigned long))] &= ~(1UL << ((unsigned int)(fd) % (8U * sizeof(unsigned long)))))
+#define FD_CLR(fd, set)                                                                                                \
+    ((set)->fds_bits[(unsigned int)(fd) / (8U * sizeof(unsigned long))]                                                \
+        &= ~(1UL << ((unsigned int)(fd) % (8U * sizeof(unsigned long)))))
 
 /// @brief Test whether descriptor bit `fd` is set in `set`.
-#define FD_ISSET(fd, set) \
-    (((set)->fds_bits[(unsigned int)(fd) / (8U * sizeof(unsigned long))] & (1UL << ((unsigned int)(fd) % (8U * sizeof(unsigned long))))) != 0UL)
+#define FD_ISSET(fd, set)                                                                                              \
+    (((set)->fds_bits[(unsigned int)(fd) / (8U * sizeof(unsigned long))]                                               \
+         & (1UL << ((unsigned int)(fd) % (8U * sizeof(unsigned long)))))                                               \
+        != 0UL)
 
 /// @brief Monitor multiple descriptors for readability, writability, or errors.
 /// @param nfds One plus highest descriptor number in any set.

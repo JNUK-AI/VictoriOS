@@ -11,11 +11,11 @@ TEST(SignalTest, InstallsActionsAppliesMasksAndResetsForExec)
     tbl.resetAll();
 
     KernelSigAction act {
-        .handler = 0x401000ULL,
-        .flags = kSigFlagSigInfo | kSigFlagRestorer,
+        .handler  = 0x401000ULL,
+        .flags    = kSigFlagSigInfo | kSigFlagRestorer,
         .reserved = 0U,
         .restorer = 0x402000ULL,
-        .mask = signalBit(kSigNumUsr2),
+        .mask     = signalBit(kSigNumUsr2),
     };
     EXPECT_TRUE(tbl.setAction(kSigNumUsr1, act));
     EXPECT_FALSE(tbl.setAction(0, act));
@@ -34,8 +34,8 @@ TEST(SignalTest, InstallsActionsAppliesMasksAndResetsForExec)
     EXPECT_EQ(tbl.ignoredMask(), signalBit(kSigNumPipe));
 
     bool ok = false;
-    uint64_t mask = ProcessSignalTable::applyMask(
-        kSigMaskBlock, signalBit(kSigNumUsr1) | signalBit(kSigNumKill), 0ULL, ok);
+    uint64_t mask
+        = ProcessSignalTable::applyMask(kSigMaskBlock, signalBit(kSigNumUsr1) | signalBit(kSigNumKill), 0ULL, ok);
     EXPECT_TRUE(ok);
     EXPECT_EQ(mask, signalBit(kSigNumUsr1));
 
@@ -101,9 +101,9 @@ TEST(SignalTest, QueuesPopsSignalsTicksItimerAndComputesAltStackFrame)
     EXPECT_EQ(popped.valueOrAddr, 0x5678ULL);
     EXPECT_EQ(tbl.processPendingMask(), 0ULL);
 
-    tbl.setItimer(victorios::sys::kItimerReal, 100ULL, 100ULL, 5ULL, 10ULL);
+    tbl.setItimer({ victorios::sys::kItimerReal, 100ULL, 100ULL, 5ULL, 10ULL });
     EXPECT_FALSE(tbl.tickItimer(104ULL, 0ULL, 0ULL));
-    uint64_t rem = 0ULL;
+    uint64_t rem      = 0ULL;
     uint64_t interval = 0ULL;
     tbl.getItimer(victorios::sys::kItimerReal, 102ULL, 102ULL, rem, interval);
     EXPECT_EQ(rem, 3ULL);
@@ -114,7 +114,7 @@ TEST(SignalTest, QueuesPopsSignalsTicksItimerAndComputesAltStackFrame)
     tbl.getItimer(victorios::sys::kItimerReal, 105ULL, 105ULL, rem, interval);
     EXPECT_EQ(rem, 10ULL);
 
-    tbl.setItimer(victorios::sys::kItimerReal, 110ULL, 110ULL, 1ULL, 0ULL, kSigNumUsr1);
+    tbl.setItimer({ victorios::sys::kItimerReal, 110ULL, 110ULL, 1ULL, 0ULL, kSigNumUsr1 });
     EXPECT_EQ(tbl.itimerSignal(victorios::sys::kItimerReal), kSigNumUsr1);
     EXPECT_TRUE(tbl.tickItimer(111ULL, 0ULL, 0ULL));
     tbl.getItimer(victorios::sys::kItimerReal, 111ULL, 111ULL, rem, interval);
@@ -122,25 +122,25 @@ TEST(SignalTest, QueuesPopsSignalsTicksItimerAndComputesAltStackFrame)
     EXPECT_EQ(interval, 0ULL);
 
     // ITIMER_VIRTUAL counts process user CPU ticks and fires SIGVTALRM.
-    tbl.setItimer(victorios::sys::kItimerVirtual, 0ULL, 50ULL, 5ULL, 0ULL);
+    tbl.setItimer({ victorios::sys::kItimerVirtual, 0ULL, 50ULL, 5ULL, 0ULL });
     EXPECT_FALSE(tbl.tickItimer(200ULL, 54ULL, 60ULL));
     EXPECT_TRUE(tbl.tickItimer(200ULL, 55ULL, 61ULL));
     EXPECT_NE(tbl.processPendingMask() & signalBit(kSigNumVtAlrm), 0ULL);
     EXPECT_EQ(tbl.itimerSignal(victorios::sys::kItimerVirtual), kSigNumVtAlrm);
     // ITIMER_PROF counts user plus system CPU ticks and fires SIGPROF.
-    tbl.setItimer(victorios::sys::kItimerProf, 0ULL, 70ULL, 5ULL, 0ULL);
+    tbl.setItimer({ victorios::sys::kItimerProf, 0ULL, 70ULL, 5ULL, 0ULL });
     EXPECT_FALSE(tbl.tickItimer(200ULL, 70ULL, 74ULL));
     EXPECT_TRUE(tbl.tickItimer(200ULL, 70ULL, 75ULL));
     EXPECT_NE(tbl.processPendingMask() & signalBit(kSigNumProf), 0ULL);
     EXPECT_EQ(tbl.itimerSignal(victorios::sys::kItimerProf), kSigNumProf);
 
-    const uint64_t normFrame = ProcessSignalTable::computeSignalFrameAddr(
-        0x7FFFFFFFE000ULL, 0ULL, 0ULL, kAltStackDisable, 0U);
+    const uint64_t normFrame
+        = ProcessSignalTable::computeSignalFrameAddr(0x7FFFFFFFE000ULL, 0ULL, 0ULL, kAltStackDisable, 0U);
     EXPECT_NE(normFrame, 0ULL);
     EXPECT_EQ((normFrame + 8ULL) & 0xFULL, 0ULL);
 
-    const uint64_t altFrame = ProcessSignalTable::computeSignalFrameAddr(
-        0ULL, 0x200000000000ULL, 8192ULL, 0U, kSigFlagOnStack);
+    const uint64_t altFrame
+        = ProcessSignalTable::computeSignalFrameAddr(0ULL, 0x200000000000ULL, 8192ULL, 0U, kSigFlagOnStack);
     EXPECT_NE(altFrame, 0ULL);
     EXPECT_GE(altFrame, 0x200000000000ULL);
     EXPECT_LT(altFrame + sizeof(UserSignalFrame), 0x200000000000ULL + 8192ULL);
@@ -151,11 +151,11 @@ TEST(SignalTest, QueuesPopsSignalsTicksItimerAndComputesAltStackFrame)
     PendingSigInfo badThreadSig { .sig = 0, .targetTid = 77ULL };
     EXPECT_FALSE(tbl.enqueueThreadSignal(badThreadSig));
     PendingSigInfo tkill {
-        .sig = 41, // real-time: thread-directed signals queue individually
-        .code = -6,
-        .pid = 9,
+        .sig         = 41, // real-time: thread-directed signals queue individually
+        .code        = -6,
+        .pid         = 9,
         .valueOrAddr = 0ULL,
-        .targetTid = 77ULL,
+        .targetTid   = 77ULL,
     };
     EXPECT_TRUE(tbl.enqueueThreadSignal(tkill));
     EXPECT_EQ(tbl.processPendingMask(), 0ULL);
@@ -188,9 +188,9 @@ TEST(SignalTest, QueueFullReturnsFalseAndThreadPendingBitSurvivesQueueDrain)
 {
     victorios::sys::ProcessSignalTable tbl;
     victorios::sys::PendingSigInfo info { };
-    info.sig = 40;
+    info.sig  = 40;
     info.code = -1;
-    info.pid = 5;
+    info.pid  = 5;
     // Fill the queue to capacity; the next enqueue must fail.
     for (size_t i = 0U; i < victorios::sys::kMaxSignalQueue; ++i)
         ASSERT_TRUE(tbl.enqueueSignal(info));
@@ -200,9 +200,9 @@ TEST(SignalTest, QueueFullReturnsFalseAndThreadPendingBitSurvivesQueueDrain)
     // so the SigReturn cascade can deliver them all.
     victorios::sys::ProcessSignalTable tbl2;
     victorios::sys::PendingSigInfo tinfo { };
-    tinfo.sig = 41;
-    tinfo.code = -6;
-    tinfo.pid = 7;
+    tinfo.sig       = 41;
+    tinfo.code      = -6;
+    tinfo.pid       = 7;
     tinfo.targetTid = 77ULL;
     ASSERT_TRUE(tbl2.enqueueThreadSignal(tinfo));
     ASSERT_TRUE(tbl2.enqueueThreadSignal(tinfo));

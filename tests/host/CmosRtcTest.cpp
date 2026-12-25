@@ -150,14 +150,14 @@ TEST(CmosRtcTest, ReadsBcdAndBinaryAndTwelveHourModesWithRolloverRetry)
     // BCD 24h mode with century register and UIP busy + one rollover retry.
     MockRtcPortIo::state.regs[kRtcRegStatusB] = kRtcStatusB24Hour;
     MockRtcPortIo::state.regs[kRtcRegCentury] = 0x20U;
-    MockRtcPortIo::state.regs[kRtcRegYear] = 0x26U;
-    MockRtcPortIo::state.regs[kRtcRegMonth] = 0x12U;
-    MockRtcPortIo::state.regs[kRtcRegDay] = 0x14U;
-    MockRtcPortIo::state.regs[kRtcRegHours] = 0x15U;
+    MockRtcPortIo::state.regs[kRtcRegYear]    = 0x26U;
+    MockRtcPortIo::state.regs[kRtcRegMonth]   = 0x12U;
+    MockRtcPortIo::state.regs[kRtcRegDay]     = 0x14U;
+    MockRtcPortIo::state.regs[kRtcRegHours]   = 0x15U;
     MockRtcPortIo::state.regs[kRtcRegMinutes] = 0x04U;
     MockRtcPortIo::state.regs[kRtcRegSeconds] = 0x59U;
-    MockRtcPortIo::state.uipBusyRemaining = 2U;
-    MockRtcPortIo::state.flipSecondOnce = true;
+    MockRtcPortIo::state.uipBusyRemaining     = 2U;
+    MockRtcPortIo::state.flipSecondOnce       = true;
 
     RtcDateTime dt { };
     ASSERT_TRUE(Rtc::readDateTime(dt, 100U));
@@ -172,10 +172,10 @@ TEST(CmosRtcTest, ReadsBcdAndBinaryAndTwelveHourModesWithRolloverRetry)
     MockRtcPortIo::reset();
     MockRtcPortIo::state.regs[kRtcRegStatusB] = kRtcStatusBBinary;
     MockRtcPortIo::state.regs[kRtcRegCentury] = 0U;
-    MockRtcPortIo::state.regs[kRtcRegYear] = 99U;
-    MockRtcPortIo::state.regs[kRtcRegMonth] = 12U;
-    MockRtcPortIo::state.regs[kRtcRegDay] = 31U;
-    MockRtcPortIo::state.regs[kRtcRegHours] = 12U; // 12 AM -> 00h
+    MockRtcPortIo::state.regs[kRtcRegYear]    = 99U;
+    MockRtcPortIo::state.regs[kRtcRegMonth]   = 12U;
+    MockRtcPortIo::state.regs[kRtcRegDay]     = 31U;
+    MockRtcPortIo::state.regs[kRtcRegHours]   = 12U; // 12 AM -> 00h
     MockRtcPortIo::state.regs[kRtcRegMinutes] = 1U;
     MockRtcPortIo::state.regs[kRtcRegSeconds] = 2U;
 
@@ -185,7 +185,7 @@ TEST(CmosRtcTest, ReadsBcdAndBinaryAndTwelveHourModesWithRolloverRetry)
     EXPECT_EQ(dt.year, 1999U);
     EXPECT_EQ(dt.hour, 0U);
 
-    MockRtcPortIo::state.regs[kRtcRegYear] = 26U;
+    MockRtcPortIo::state.regs[kRtcRegYear]  = 26U;
     MockRtcPortIo::state.regs[kRtcRegHours] = static_cast<uint8_t>(11U | kRtcHourPmBit);
     ASSERT_TRUE(Rtc::readDateTime(dt));
     EXPECT_EQ(dt.year, 2026U);

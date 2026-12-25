@@ -25,8 +25,8 @@ uint64_t strHash(const void* key)
 TEST(SearchOpsTest, HashTableInsertFindAndDelete)
 {
     SearchHashTable t { };
-    t.hash = &strHash;
-    t.cmp = &strCmp;
+    t.hash     = &strHash;
+    t.cmp      = &strCmp;
     bool found = false;
     EXPECT_GE(victorios::libc::searchHashInsert(t, "alpha", reinterpret_cast<void*>(1), found), 0);
     EXPECT_FALSE(found);
@@ -60,7 +60,7 @@ TEST(SearchOpsTest, HashTableInsertFindAndDelete)
 TEST(SearchOpsTest, TreeInsertFindWalkAndDelete)
 {
     SearchTree t { };
-    t.cmp = &strCmp;
+    t.cmp              = &strCmp;
     const char* keys[] = { "delta", "bravo", "alpha", "charlie", "echo" };
     for (size_t i = 0U; i < 5U; ++i)
         EXPECT_GE(victorios::libc::treeInsert(t, keys[i], reinterpret_cast<void*>(i + 1)), 0);
@@ -87,18 +87,16 @@ TEST(SearchOpsTest, TreeInsertFindWalkAndDelete)
 
 TEST(SearchOpsTest, LinearSearchFindsOrAppends)
 {
-    int arr[4] = { 10, 20, 30, 0 };
-    size_t n = 3U;
+    int arr[4]      = { 10, 20, 30, 0 };
+    size_t n        = 3U;
     const int key20 = 20;
     const int key40 = 40;
-    EXPECT_EQ(victorios::libc::lsearchIdx(arr, n, sizeof(int), &key20,
-                  [](const void* a, const void* b) {
-                      return *static_cast<const int*>(a) - *static_cast<const int*>(b);
-                  }),
+    EXPECT_EQ(
+        victorios::libc::lsearchIdx(arr, n, sizeof(int), &key20,
+            [](const void* a, const void* b) { return *static_cast<const int*>(a) - *static_cast<const int*>(b); }),
         1LL);
-    EXPECT_EQ(victorios::libc::lsearchIdx(arr, n, sizeof(int), &key40,
-                  [](const void* a, const void* b) {
-                      return *static_cast<const int*>(a) - *static_cast<const int*>(b);
-                  }),
+    EXPECT_EQ(
+        victorios::libc::lsearchIdx(arr, n, sizeof(int), &key40,
+            [](const void* a, const void* b) { return *static_cast<const int*>(a) - *static_cast<const int*>(b); }),
         -1LL);
 }

@@ -136,7 +136,7 @@ int fesetround(int round)
         return -1;
     writeMxcsr(victorios::libc::fenvSetRoundMxcsr(readMxcsr(), static_cast<uint32_t>(round)));
     uint16_t cw = readX87Cw();
-    cw = static_cast<uint16_t>((cw & ~(0x3U << victorios::libc::kX87RoundShift))
+    cw          = static_cast<uint16_t>((cw & ~(0x3U << victorios::libc::kX87RoundShift))
         | ((static_cast<uint32_t>(round) & 0x3U) << victorios::libc::kX87RoundShift));
     writeX87Cw(cw);
     return 0;
@@ -149,8 +149,7 @@ int fegetenv(fenv_t* envp)
 {
     if (envp == nullptr)
         return -1;
-    *envp = static_cast<fenv_t>(fetestexcept(FE_ALL_EXCEPT))
-        | (static_cast<uint32_t>(fegetround()) << kEnvRoundShift);
+    *envp = static_cast<fenv_t>(fetestexcept(FE_ALL_EXCEPT)) | (static_cast<uint32_t>(fegetround()) << kEnvRoundShift);
     return 0;
 }
 

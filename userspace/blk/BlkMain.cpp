@@ -7,110 +7,125 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Global `AHCI` `SATA` block device driver owned by `blk.elf`.
-static victorios::hal::AhciBlock<victorios::hal::VolatileMmio> g_ahci;
+/// @brief Alias for the `AHCI` `SATA` block controller driver type.
+using AhciController = victorios::hal::AhciBlock<victorios::hal::VolatileMmio>;
+
+/// @brief Return the singleton `AHCI` block device driver owned by `blk.elf`.
+/// @return Mutable reference to the block driver instance.
+static AhciController& ahciDriver() noexcept
+{
+    static AhciController driver;
+    return driver;
+}
+
+/// @brief Map `AHCI` `MMIO` and `DMA` regions and initialise the block controller.
+static void initializeAhciController() noexcept
+{
+    const int64_t dmaPhys = victorios::user::sysQueryFramePhys(4U);
+    if (dmaPhys <= 0LL)
+        return;
+    if ((victorios::user::sysMapFrame(3U, victorios::ipc::kBlkMmioAddr, true) != 0LL)
+        || (victorios::user::sysMapFrame(4U, victorios::ipc::kBlkDmaAddr, true) != 0LL)) {
+        return;
+    }
+    uint8_t* dmaVirt = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kBlkDmaAddr));
+    if (ahciDriver().initialize(
+            static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys), 1U)) {
+        static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
+        (void)victorios::user::sysWriteDebug(kBlkOk, sizeof(kBlkOk) - 1U);
+    }
+}
+
+/// @brief Execute a bounded sector read or write transfer against the `AHCI` driver.
+/// @param blkBuf Shared `IPC` page holding transfer data.
+/// @param lba Starting logical block address.
+/// @param count Number of 512-byte sectors requested.
+/// @param isWrite True for a sector write, or false for a sector read.
+/// @return Transferred sector count on success, or a negative error code cast to `uint64_t`.
+static uint64_t handleSectorTransfer(
+    victorios::ipc::SharedIpcBuffer& blkBuf, uint64_t lba, uint32_t count, bool isWrite) noexcept
+{
+    constexpr uint32_t kMaxIpcSectors
+        = static_cast<uint32_t>(victorios::ipc::kIpcDataMax / victorios::hal::kAhciSectorSize);
+    AhciController& ahci = ahciDriver();
+    if (!ahci.isInitialized())
+        return static_cast<uint64_t>(victorios::abi::kErrNoDev);
+    if ((count == 0U) || (count > kMaxIpcSectors))
+        return static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
+
+    const size_t bytes = static_cast<size_t>(count) * victorios::hal::kAhciSectorSize;
+    const bool ok = isWrite ? ahci.writeSectors(lba, count, victorios::types::Span<const uint8_t>(blkBuf.data, bytes))
+                            : ahci.readSectors(lba, count, victorios::types::Span<uint8_t>(blkBuf.data, bytes));
+    return ok ? static_cast<uint64_t>(count) : static_cast<uint64_t>(victorios::abi::kErrIo);
+}
+
+/// @brief Dispatch one block storage `IPC` request and construct its reply.
+/// @param blkBuf Shared `IPC` page between `vfs.elf` and `blk.elf`.
+/// @param req Incoming `IPC` request message.
+/// @return Reply message to return to the caller.
+static victorios::ipc::IpcMessage dispatchBlkRequest(
+    victorios::ipc::SharedIpcBuffer& blkBuf, const victorios::ipc::IpcMessage& req) noexcept
+{
+    using victorios::ipc::BlkOp;
+
+    AhciController& ahci = ahciDriver();
+    victorios::ipc::IpcMessage rep { };
+    rep.label = req.label;
+
+    switch (static_cast<BlkOp>(req.label)) {
+    case BlkOp::Info:
+        rep.regs[0] = ahci.isInitialized() ? 0ULL : static_cast<uint64_t>(victorios::abi::kErrNoDev);
+        rep.regs[1] = ahci.sectorCount();
+        rep.regs[2] = victorios::hal::kAhciSectorSize;
+        break;
+    case BlkOp::ReadSectors:
+        rep.regs[0] = handleSectorTransfer(blkBuf, req.regs[0], static_cast<uint32_t>(req.regs[1]), false);
+        break;
+    case BlkOp::WriteSectors:
+        rep.regs[0] = handleSectorTransfer(blkBuf, req.regs[0], static_cast<uint32_t>(req.regs[1]), true);
+        break;
+    case BlkOp::Flush:
+        if (!ahci.isInitialized())
+            rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoDev);
+        else
+            rep.regs[0] = ahci.flush() ? 0ULL : static_cast<uint64_t>(victorios::abi::kErrIo);
+        break;
+    // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
+    case BlkOp::Shutdown:
+        if (ahci.isInitialized())
+            (void)ahci.flush();
+        rep.regs[0] = 0ULL;
+        (void)victorios::user::sysIpcReply(&rep);
+        victorios::user::sysExit(0LL);
+    default:
+        rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoSys);
+        break;
+    }
+    return rep;
+}
 
 /// @brief Ring-3 entry point for the `AHCI` persistent block storage server (`blk.elf`).
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry()
 {
-    using namespace victorios::abi;
-    using namespace victorios::hal;
-    using namespace victorios::ipc;
-    using namespace victorios::user;
+    victorios::user::initServerStackGuard();
 
-    initServerStackGuard();
+    if (victorios::user::sysMapFrame(2U, victorios::ipc::kVfsBlkBufAddr, true) != 0LL)
+        victorios::user::sysExit(1LL);
 
-    if (sysMapFrame(2U, kVfsBlkBufAddr, true) != 0LL)
-        sysExit(1LL);
-
-    auto* blkBuf = reinterpret_cast<SharedIpcBuffer*>(static_cast<uintptr_t>(kVfsBlkBufAddr));
-
-    const int64_t dmaPhys = sysQueryFramePhys(4U);
-    if (dmaPhys > 0LL && sysMapFrame(3U, kBlkMmioAddr, true) == 0LL
-        && sysMapFrame(4U, kBlkDmaAddr, true) == 0LL) {
-        if (g_ahci.initialize(static_cast<uintptr_t>(kBlkMmioAddr),
-                reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(kBlkDmaAddr)),
-                static_cast<uint64_t>(dmaPhys), 1U)) {
-            static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
-            (void)sysWriteDebug(kBlkOk, sizeof(kBlkOk) - 1U);
-        }
-    }
-
-    constexpr uint32_t kMaxIpcSectors = static_cast<uint32_t>(kIpcDataMax / kAhciSectorSize);
+    victorios::ipc::SharedIpcBuffer* blkBuf
+        = __builtin_bit_cast(victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(victorios::ipc::kVfsBlkBufAddr));
+    initializeAhciController();
 
     bool hasPendingReply = false;
-    IpcMessage pendingRep { };
+    victorios::ipc::IpcMessage pendingRep { };
     for (;;) {
-        IpcMessage req { };
-        if (hasPendingReply) {
-            if (sysIpcReplyRecvFast(1U, &pendingRep, &req) != 0LL)
-                sysExit(2LL);
-        } else {
-            if (sysIpcReceive(1U, &req) != 0LL)
-                sysExit(2LL);
-        }
+        victorios::ipc::IpcMessage req { };
+        const int64_t rc = hasPendingReply ? victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req)
+                                           : victorios::user::sysIpcReceive(1U, &req);
+        if (rc != 0LL)
+            victorios::user::sysExit(2LL);
 
-        IpcMessage rep { };
-        rep.label = req.label;
-
-        switch (static_cast<BlkOp>(req.label)) {
-        case BlkOp::Info: {
-            rep.regs[0] = g_ahci.isInitialized() ? 0ULL : static_cast<uint64_t>(kErrNoDev);
-            rep.regs[1] = g_ahci.sectorCount();
-            rep.regs[2] = kAhciSectorSize;
-            break;
-        }
-        case BlkOp::ReadSectors: {
-            const uint64_t lba = req.regs[0];
-            const uint32_t count = static_cast<uint32_t>(req.regs[1]);
-            if (!g_ahci.isInitialized()) {
-                rep.regs[0] = static_cast<uint64_t>(kErrNoDev);
-            } else if (count == 0U || count > kMaxIpcSectors) {
-                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
-            } else {
-                const size_t bytes = static_cast<size_t>(count) * kAhciSectorSize;
-                const bool ok = g_ahci.readSectors(
-                    lba, count, victorios::types::Span<uint8_t>(blkBuf->data, bytes));
-                rep.regs[0] = ok ? static_cast<uint64_t>(count) : static_cast<uint64_t>(kErrIo);
-            }
-            break;
-        }
-        case BlkOp::WriteSectors: {
-            const uint64_t lba = req.regs[0];
-            const uint32_t count = static_cast<uint32_t>(req.regs[1]);
-            if (!g_ahci.isInitialized()) {
-                rep.regs[0] = static_cast<uint64_t>(kErrNoDev);
-            } else if (count == 0U || count > kMaxIpcSectors) {
-                rep.regs[0] = static_cast<uint64_t>(kErrInvalidArg);
-            } else {
-                const size_t bytes = static_cast<size_t>(count) * kAhciSectorSize;
-                const bool ok = g_ahci.writeSectors(
-                    lba, count, victorios::types::Span<const uint8_t>(blkBuf->data, bytes));
-                rep.regs[0] = ok ? static_cast<uint64_t>(count) : static_cast<uint64_t>(kErrIo);
-            }
-            break;
-        }
-        case BlkOp::Flush: {
-            if (!g_ahci.isInitialized())
-                rep.regs[0] = static_cast<uint64_t>(kErrNoDev);
-            else
-                rep.regs[0] = g_ahci.flush() ? 0ULL : static_cast<uint64_t>(kErrIo);
-            break;
-        }
-        case BlkOp::Shutdown: {
-            if (g_ahci.isInitialized())
-                (void)g_ahci.flush();
-            rep.regs[0] = 0ULL;
-            (void)sysIpcReply(&rep);
-            sysExit(0LL);
-        }
-        default: {
-            rep.regs[0] = static_cast<uint64_t>(kErrNoSys);
-            break;
-        }
-        }
-
-        pendingRep = rep;
+        pendingRep      = dispatchBlkRequest(*blkBuf, req);
         hasPendingReply = true;
     }
 }

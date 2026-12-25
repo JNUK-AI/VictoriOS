@@ -84,8 +84,8 @@ constexpr uint64_t searchHashStr(const void* key) noexcept
 /// @return Sign of the pointer difference.
 inline int searchCmpPtr(const void* a, const void* b) noexcept
 {
-    const uintptr_t ua = reinterpret_cast<uintptr_t>(a);
-    const uintptr_t ub = reinterpret_cast<uintptr_t>(b);
+    const uintptr_t ua = __builtin_bit_cast(uintptr_t, a);
+    const uintptr_t ub = __builtin_bit_cast(uintptr_t, b);
     return ua < ub ? -1 : (ua > ub ? 1 : 0);
 }
 
@@ -96,11 +96,12 @@ inline int searchCmpPtr(const void* a, const void* b) noexcept
 /// @param found Output true when the key already existed.
 /// @param updateData True to replace the payload of an existing key (`ENTER` semantics).
 /// @return Slot index, or -1 when full.
-inline int32_t searchHashInsert(SearchHashTable& t, const void* key, void* data,
-    bool& found, bool updateData = true) noexcept
+inline int32_t searchHashInsert(SearchHashTable& t, const void* key,
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores non-const data handle
+    void* data, bool& found, bool updateData = true) noexcept
 {
     found = false;
-    if (t.hash == nullptr || t.cmp == nullptr)
+    if ((t.hash == nullptr) || (t.cmp == nullptr))
         return -1;
     const uint64_t h = t.hash(key);
     for (size_t probe = 0U; probe < kMaxSearchEntries; ++probe) {
@@ -129,7 +130,7 @@ inline int32_t searchHashInsert(SearchHashTable& t, const void* key, void* data,
 /// @return Payload pointer, or nullptr when missing.
 inline void* searchHashFind(const SearchHashTable& t, const void* key) noexcept
 {
-    if (t.hash == nullptr || t.cmp == nullptr)
+    if ((t.hash == nullptr) || (t.cmp == nullptr))
         return nullptr;
     const uint64_t h = t.hash(key);
     for (size_t probe = 0U; probe < kMaxSearchEntries; ++probe) {
@@ -148,7 +149,7 @@ inline void* searchHashFind(const SearchHashTable& t, const void* key) noexcept
 /// @return True when an entry was removed.
 inline bool searchHashDelete(SearchHashTable& t, const void* key) noexcept
 {
-    if (t.hash == nullptr || t.cmp == nullptr)
+    if ((t.hash == nullptr) || (t.cmp == nullptr))
         return false;
     const uint64_t h = t.hash(key);
     for (size_t probe = 0U; probe < kMaxSearchEntries; ++probe) {
@@ -163,9 +164,9 @@ inline bool searchHashDelete(SearchHashTable& t, const void* key) noexcept
             size_t next = (idx + 1U) % kMaxSearchEntries;
             while (t.keys[next] != nullptr) {
                 const void* k = t.keys[next];
-                void* d = t.data[next];
-                t.keys[next] = nullptr;
-                t.data[next] = nullptr;
+                void* d       = t.data[next];
+                t.keys[next]  = nullptr;
+                t.data[next]  = nullptr;
                 --t.count;
                 bool found = false;
                 (void)searchHashInsert(t, k, d, found);
@@ -184,11 +185,11 @@ inline int32_t treeAlloc(SearchTree& t) noexcept
 {
     for (size_t i = 0U; i < kMaxSearchEntries; ++i) {
         if (!t.used[i]) {
-            t.used[i] = true;
-            t.keys[i] = nullptr;
-            t.data[i] = nullptr;
-            t.left[i] = -1;
-            t.right[i] = -1;
+            t.used[i]   = true;
+            t.keys[i]   = nullptr;
+            t.data[i]   = nullptr;
+            t.left[i]   = -1;
+            t.right[i]  = -1;
             t.parent[i] = -1;
             return static_cast<int32_t>(i);
         }
@@ -201,6 +202,7 @@ inline int32_t treeAlloc(SearchTree& t) noexcept
 /// @param key Entry key.
 /// @param data Entry payload.
 /// @return Node index, or -1 when full.
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores or mutates non-const data handle
 inline int32_t treeInsert(SearchTree& t, const void* key, void* data) noexcept
 {
     if (t.cmp == nullptr)
@@ -209,7 +211,7 @@ inline int32_t treeInsert(SearchTree& t, const void* key, void* data) noexcept
         const int32_t n = treeAlloc(t);
         if (n < 0)
             return -1;
-        t.root = n;
+        t.root    = n;
         t.keys[n] = key;
         t.data[n] = data;
         return n;
@@ -221,15 +223,14 @@ inline int32_t treeInsert(SearchTree& t, const void* key, void* data) noexcept
             t.data[static_cast<size_t>(cur)] = data;
             return cur;
         }
-        const bool goLeft = c < 0;
-        const int32_t next = goLeft ? t.left[static_cast<size_t>(cur)]
-                                    : t.right[static_cast<size_t>(cur)];
+        const bool goLeft  = c < 0;
+        const int32_t next = goLeft ? t.left[static_cast<size_t>(cur)] : t.right[static_cast<size_t>(cur)];
         if (next < 0) {
             const int32_t n = treeAlloc(t);
             if (n < 0)
                 return -1;
-            t.keys[n] = key;
-            t.data[n] = data;
+            t.keys[n]   = key;
+            t.data[n]   = data;
             t.parent[n] = cur;
             if (goLeft)
                 t.left[static_cast<size_t>(cur)] = n;
@@ -259,27 +260,36 @@ inline int32_t treeFind(const SearchTree& t, const void* key) noexcept
     return -1;
 }
 
-/// @brief In-order walk of a subtree.
-/// @param t Source tree.
-/// @param node Current node index, or -1 to start at the root.
-/// @param fn Walk callback.
-/// @param depth Current depth (root is zero).
-inline void treeWalkRec(const SearchTree& t, int32_t node, TwalkFn fn, int depth) noexcept
-{
-    if (node < 0 || fn == nullptr)
-        return;
-    const size_t n = static_cast<size_t>(node);
-    treeWalkRec(t, t.left[n], fn, depth + 1);
-    fn(t.keys[n], TwalkAction::Postorder, depth);
-    treeWalkRec(t, t.right[n], fn, depth + 1);
-}
-
-/// @brief Walk the whole tree in order.
+/// @brief Walk the whole tree in order without recursion.
 /// @param t Source tree.
 /// @param fn Walk callback.
 inline void treeWalk(const SearchTree& t, TwalkFn fn) noexcept
 {
-    treeWalkRec(t, t.root, fn, 0);
+    if ((t.root < 0) || (fn == nullptr))
+        return;
+    struct WalkFrame {
+        int32_t node;
+        int depth;
+        bool visitedLeft;
+    };
+    WalkFrame stack[kMaxSearchEntries] { };
+    size_t sp   = 0U;
+    int32_t cur = t.root;
+    int depth   = 0;
+    while ((cur >= 0) || (sp > 0U)) {
+        while ((cur >= 0) && (sp < kMaxSearchEntries)) {
+            stack[sp++] = WalkFrame { cur, depth, true };
+            cur         = t.left[static_cast<size_t>(cur)];
+            ++depth;
+        }
+        if (sp == 0U)
+            break;
+        const WalkFrame frame = stack[--sp];
+        const size_t n        = static_cast<size_t>(frame.node);
+        fn(t.keys[n], TwalkAction::Postorder, frame.depth);
+        cur   = t.right[n];
+        depth = frame.depth + 1;
+    }
 }
 
 /// @brief Linear search over an array, returning the index of a match.
@@ -289,10 +299,9 @@ inline void treeWalk(const SearchTree& t, TwalkFn fn) noexcept
 /// @param key Key to compare.
 /// @param cmp Comparison function.
 /// @return Element index, or -1 when missing.
-inline int64_t lsearchIdx(const void* base, size_t count, size_t size, const void* key,
-    SearchCmp cmp) noexcept
+inline int64_t lsearchIdx(const void* base, size_t count, size_t size, const void* key, SearchCmp cmp) noexcept
 {
-    if (base == nullptr || cmp == nullptr)
+    if ((base == nullptr) || (cmp == nullptr))
         return -1LL;
     const uint8_t* p = static_cast<const uint8_t*>(base);
     for (size_t i = 0U; i < count; ++i) {

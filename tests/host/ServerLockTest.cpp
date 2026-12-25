@@ -53,8 +53,8 @@ TEST(ServerLockTest, SpinMutexEnforcesMutualExclusionAndContendedWake)
 
     // Multi-threaded stress check across 4 threads.
     constexpr int kThreads = 4;
-    constexpr int kIters = 1000;
-    int sharedCounter = 0;
+    constexpr int kIters   = 1000;
+    int sharedCounter      = 0;
     std::vector<std::thread> workers;
     for (int t = 0; t < kThreads; ++t) {
         workers.emplace_back([&]() {
@@ -150,7 +150,7 @@ struct ContentionMockPolicy {
     {
         waitCount = 0U;
         wakeCount = 0U;
-        mode = newMode;
+        mode      = newMode;
     }
 
     static void wait(volatile uint32_t* word, uint32_t expected) noexcept

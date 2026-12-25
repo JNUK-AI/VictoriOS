@@ -17,7 +17,7 @@ inline constexpr size_t kMaxDmarUnits = 4U;
 inline constexpr uint16_t kDmarTypeDrhd = 0U;
 
 /// @brief `DRHD` flag bit indicating the unit covers all remaining `PCI` devices.
-inline constexpr uint8_t kDmarDrhdIncludePciAll = 1U << 0U;
+inline constexpr uint8_t kDmarDrhdIncludePciAll = static_cast<unsigned char>(1U << 0U);
 
 /// @brief Minimum byte size of an `ACPI` `DMAR` `DRHD` entry.
 inline constexpr uint16_t kDmarDrhdMinLen = 16U;
@@ -176,8 +176,7 @@ static_assert(sizeof(VtdContextEntry) == 16U, "VtdContextEntry must be 16 bytes"
 
 /// @brief Concept-parameterized `ACPI` `DMAR` parser locating Intel VT-d units.
 /// @tparam Mem Physical memory reader satisfying `PhysReadBackend`.
-template <PhysReadBackend Mem>
-class AcpiDmarParser {
+template <PhysReadBackend Mem> class AcpiDmarParser {
 public:
     /// @brief Locate and parse the `ACPI` `DMAR` table starting from `rsdpPhys`.
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
@@ -186,66 +185,102 @@ public:
     /// @return True when valid `RSDP`, `RSDT`/`XSDT`, and `DMAR` tables parse cleanly.
     static bool parse(uint64_t rsdpPhys, DmarInfo& outInfo) noexcept
     {
-        outInfo = DmarInfo { };
-        if (rsdpPhys == 0ULL)
-            return false;
-
-        const auto* rsdp = static_cast<const AcpiRsdp*>(Mem::readPtr(rsdpPhys));
-        if (rsdp == nullptr || !matchesSig(rsdp->signature, "RSD PTR ", kAcpiRsdpSigLen))
-            return false;
-        if (sumBytes(rsdp, kAcpiRsdpV1Len) != 0U)
-            return false;
-
-        uint64_t dmarPhys = 0ULL;
-        const bool useXsdt = (rsdp->revision >= 2U) && (rsdp->xsdtAddress != 0ULL)
-            && (rsdp->length >= sizeof(AcpiRsdp)) && (sumBytes(rsdp, sizeof(AcpiRsdp)) == 0U);
-        if (useXsdt)
-            dmarPhys = findDmarInSdt(rsdp->xsdtAddress, true);
-        if (dmarPhys == 0ULL && rsdp->rsdtAddress != 0U)
-            dmarPhys = findDmarInSdt(static_cast<uint64_t>(rsdp->rsdtAddress), false);
-        if (dmarPhys == 0ULL)
-            return false;
-
-        const auto* dmar = static_cast<const AcpiDmarHeader*>(Mem::readPtr(dmarPhys));
-        if (dmar == nullptr || !matchesSig(dmar->sdt.signature, "DMAR", 4U))
-            return false;
-        if (dmar->sdt.length < sizeof(AcpiDmarHeader) || dmar->sdt.length > kDmarMaxLength)
-            return false;
-        if (sumBytes(dmar, dmar->sdt.length) != 0U)
+        outInfo                    = DmarInfo { };
+        const AcpiDmarHeader* dmar = locateDmar(rsdpPhys);
+        if (dmar == nullptr)
             return false;
 
         outInfo.hostAddressWidth = dmar->hostAddressWidth;
-        const auto* bytes = reinterpret_cast<const uint8_t*>(dmar);
-        size_t offset = sizeof(AcpiDmarHeader);
-        const size_t totalLen = static_cast<size_t>(dmar->sdt.length);
+        const auto* bytes        = static_cast<const uint8_t*>(static_cast<const void*>(dmar));
+        size_t offset            = sizeof(AcpiDmarHeader);
+        const size_t totalLen    = static_cast<size_t>(dmar->sdt.length);
 
         while (offset + 4U <= totalLen) {
             const uint16_t recType = readUnaligned16(bytes + offset);
-            const uint16_t recLen = readUnaligned16(bytes + offset + 2U);
-            if (recLen < 4U || offset + recLen > totalLen)
+            const uint16_t recLen  = readUnaligned16(bytes + offset + 2U);
+            if ((recLen < 4U) || (offset + recLen > totalLen))
                 return false;
-
-            if (recType == kDmarTypeDrhd) {
-                if (recLen < kDmarDrhdMinLen)
-                    return false;
-                const uint8_t flags = bytes[offset + 4U];
-                const uint16_t segment = readUnaligned16(bytes + offset + 6U);
-                const uint64_t regBase = readUnaligned64(bytes + offset + 8U);
-                if (regBase != 0ULL && (regBase & (victorios::mm::kPageSize4K - 1ULL)) == 0ULL
-                    && outInfo.unitCount < kMaxDmarUnits) {
-                    DrhdUnit& unit = outInfo.units[outInfo.unitCount++];
-                    unit.registerBase = regBase;
-                    unit.segment = segment;
-                    unit.includePciAll = (flags & kDmarDrhdIncludePciAll) != 0U;
-                    unit.hostAddressWidth = dmar->hostAddressWidth;
-                }
-            }
+            if ((recType == kDmarTypeDrhd) && !parseDrhdRecord(bytes + offset, recLen, dmar->hostAddressWidth, outInfo))
+                return false;
             offset += recLen;
         }
         return true;
     }
 
 private:
+    /// @brief Check whether an `RSDP` provides a valid `ACPI` 2.0+ `XSDT` pointer.
+    /// @param rsdp Validated `ACPI` `RSDP` structure.
+    /// @return True when `XSDT` revision, length, address, and extended checksum are valid.
+    static bool hasValidXsdt(const AcpiRsdp& rsdp) noexcept
+    {
+        return (rsdp.revision >= 2U) && (rsdp.xsdtAddress != 0ULL) && (rsdp.length >= sizeof(AcpiRsdp))
+            && (sumBytes(&rsdp, sizeof(AcpiRsdp)) == 0U);
+    }
+
+    /// @brief Validate `RSDP` and resolve the mapped `ACPI` `DMAR` header pointer.
+    /// @param rsdpPhys Physical address of AcpiRsdp.
+    /// @return Pointer to validated AcpiDmarHeader, or nullptr on failure.
+    static const AcpiDmarHeader* locateDmar(uint64_t rsdpPhys) noexcept
+    {
+        if (rsdpPhys == 0ULL)
+            return nullptr;
+
+        const auto* rsdp = static_cast<const AcpiRsdp*>(Mem::readPtr(rsdpPhys));
+        if ((rsdp == nullptr) || !matchesSig(rsdp->signature, "RSD PTR ", kAcpiRsdpSigLen))
+            return nullptr;
+        if (sumBytes(rsdp, kAcpiRsdpV1Len) != 0U)
+            return nullptr;
+
+        uint64_t dmarPhys = hasValidXsdt(*rsdp) ? findDmarInSdt(rsdp->xsdtAddress, true) : 0ULL;
+        if ((dmarPhys == 0ULL) && (rsdp->rsdtAddress != 0U))
+            dmarPhys = findDmarInSdt(static_cast<uint64_t>(rsdp->rsdtAddress), false);
+        if (dmarPhys == 0ULL)
+            return nullptr;
+
+        const auto* dmar = static_cast<const AcpiDmarHeader*>(Mem::readPtr(dmarPhys));
+        if ((dmar == nullptr) || !validateSdtHeader(&dmar->sdt, "DMAR", sizeof(AcpiDmarHeader)))
+            return nullptr;
+        return dmar;
+    }
+
+    /// @brief Validate one `ACPI` `SDT` header signature, length bounds, and checksum.
+    /// @param sdt Pointer to the `ACPI` `SDT` header.
+    /// @param expectedSig Four-byte expected ASCII signature.
+    /// @param minLength Minimum required table byte length.
+    /// @return True when signature, bounds, and checksum are valid.
+    static bool validateSdtHeader(const AcpiSdtHeader* sdt, const char* expectedSig, size_t minLength) noexcept
+    {
+        if ((sdt == nullptr) || !matchesSig(sdt->signature, expectedSig, 4U))
+            return false;
+        if ((sdt->length < minLength) || (sdt->length > kDmarMaxLength))
+            return false;
+        return sumBytes(sdt, sdt->length) == 0U;
+    }
+
+    /// @brief Decode one DRHD record and append valid units into DmarInfo.
+    /// @param record Pointer to the start of the DRHD record.
+    /// @param recLen Byte length of the DRHD record.
+    /// @param haw Host address width minus one from the DMAR header.
+    /// @param outInfo Aggregated DMAR topology updated in place.
+    /// @return True when the record length is valid.
+    static bool parseDrhdRecord(const uint8_t* record, uint16_t recLen, uint8_t haw, DmarInfo& outInfo) noexcept
+    {
+        if (recLen < kDmarDrhdMinLen)
+            return false;
+        const uint8_t flags    = record[4U];
+        const uint16_t segment = readUnaligned16(record + 6U);
+        const uint64_t regBase = readUnaligned64(record + 8U);
+        if ((regBase != 0ULL) && ((regBase & (victorios::mm::kPageSize4K - 1ULL)) == 0ULL)
+            && (outInfo.unitCount < kMaxDmarUnits)) {
+            DrhdUnit& unit    = outInfo.units[outInfo.unitCount++];
+            unit.registerBase = regBase;
+            unit.segment      = segment;
+            unit.includePciAll
+                = (static_cast<unsigned int>(flags) & static_cast<unsigned int>(kDmarDrhdIncludePciAll)) != 0U;
+            unit.hostAddressWidth = haw;
+        }
+        return true;
+    }
     /// @brief Compare `len` ASCII bytes against an expected table signature string.
     /// @param actual Pointer to table signature bytes.
     /// @param expected Expected signature string literal.
@@ -267,7 +302,7 @@ private:
     static uint8_t sumBytes(const void* data, size_t len) noexcept
     {
         const auto* bytes = static_cast<const uint8_t*>(data);
-        uint8_t sum = 0U;
+        uint8_t sum       = 0U;
         for (size_t i = 0U; i < len; ++i)
             sum = static_cast<uint8_t>(sum + bytes[i]);
         return sum;
@@ -278,7 +313,8 @@ private:
     /// @return Decoded 16-bit unsigned value.
     static uint16_t readUnaligned16(const uint8_t* ptr) noexcept
     {
-        return static_cast<uint16_t>(ptr[0]) | static_cast<uint16_t>(ptr[1] << 8U);
+        return static_cast<unsigned short>(static_cast<unsigned int>(static_cast<uint16_t>(ptr[0]))
+            | static_cast<uint16_t>(static_cast<unsigned int>(ptr[1]) << 8U));
     }
 
     /// @brief Read a little-endian 32-bit unsigned value from a byte pointer.
@@ -286,10 +322,8 @@ private:
     /// @return Decoded 32-bit unsigned value.
     static uint32_t readUnaligned32(const uint8_t* ptr) noexcept
     {
-        return static_cast<uint32_t>(ptr[0])
-            | (static_cast<uint32_t>(ptr[1]) << 8U)
-            | (static_cast<uint32_t>(ptr[2]) << 16U)
-            | (static_cast<uint32_t>(ptr[3]) << 24U);
+        return static_cast<uint32_t>(ptr[0]) | (static_cast<uint32_t>(ptr[1]) << 8U)
+            | (static_cast<uint32_t>(ptr[2]) << 16U) | (static_cast<uint32_t>(ptr[3]) << 24U);
     }
 
     /// @brief Read a little-endian 64-bit unsigned value from a byte pointer.
@@ -297,8 +331,7 @@ private:
     /// @return Decoded 64-bit unsigned value.
     static uint64_t readUnaligned64(const uint8_t* ptr) noexcept
     {
-        return static_cast<uint64_t>(readUnaligned32(ptr))
-            | (static_cast<uint64_t>(readUnaligned32(ptr + 4U)) << 32U);
+        return static_cast<uint64_t>(readUnaligned32(ptr)) | (static_cast<uint64_t>(readUnaligned32(ptr + 4U)) << 32U);
     }
 
     /// @brief Search a validated `RSDT` or `XSDT` for the `"DMAR"` table address.
@@ -308,29 +341,21 @@ private:
     static uint64_t findDmarInSdt(uint64_t sdtPhys, bool isXsdt) noexcept
     {
         const auto* sdt = static_cast<const AcpiSdtHeader*>(Mem::readPtr(sdtPhys));
-        if (sdt == nullptr)
-            return 0ULL;
-        const char* expectedSig = isXsdt ? "XSDT" : "RSDT";
-        if (!matchesSig(sdt->signature, expectedSig, 4U))
-            return 0ULL;
-        if (sdt->length < sizeof(AcpiSdtHeader) || sdt->length > kDmarMaxLength)
-            return 0ULL;
-        if (sumBytes(sdt, sdt->length) != 0U)
+        if (!validateSdtHeader(sdt, isXsdt ? "XSDT" : "RSDT", sizeof(AcpiSdtHeader)))
             return 0ULL;
 
-        const size_t entrySize = isXsdt ? 8U : 4U;
+        const size_t entrySize    = isXsdt ? 8U : 4U;
         const size_t payloadBytes = static_cast<size_t>(sdt->length) - sizeof(AcpiSdtHeader);
-        const size_t entryCount = payloadBytes / entrySize;
-        const auto* entries = reinterpret_cast<const uint8_t*>(sdt) + sizeof(AcpiSdtHeader);
+        const size_t entryCount   = payloadBytes / entrySize;
+        const auto* entries       = static_cast<const uint8_t*>(static_cast<const void*>(sdt)) + sizeof(AcpiSdtHeader);
 
         for (size_t i = 0U; i < entryCount; ++i) {
-            const uint64_t childPhys = isXsdt
-                ? readUnaligned64(entries + (i * 8U))
-                : static_cast<uint64_t>(readUnaligned32(entries + (i * 4U)));
+            const uint64_t childPhys = isXsdt ? readUnaligned64(entries + (i * 8U))
+                                              : static_cast<uint64_t>(readUnaligned32(entries + (i * 4U)));
             if (childPhys == 0ULL)
                 continue;
             const auto* child = static_cast<const AcpiSdtHeader*>(Mem::readPtr(childPhys));
-            if (child != nullptr && matchesSig(child->signature, "DMAR", 4U))
+            if ((child != nullptr) && matchesSig(child->signature, "DMAR", 4U))
                 return childPhys;
         }
         return 0ULL;
@@ -339,8 +364,7 @@ private:
 
 /// @brief Builder for Intel VT-d root, context, and second-level translation tables.
 /// @tparam Backend Frame allocator satisfying `victorios::mm::PageFrameBackend`.
-template <victorios::mm::PageFrameBackend Backend>
-class VtdDomainTable {
+template <victorios::mm::PageFrameBackend Backend> class VtdDomainTable {
 public:
     /// @brief Construct a domain table builder bound to `backend`.
     /// @param backend Frame allocator used for VT-d table pages.
@@ -355,13 +379,13 @@ public:
     /// @return True when initialisation succeeds.
     bool initialize(uint8_t awCode) noexcept
     {
-        if (awCode != kVtdAw39Bit && awCode != kVtdAw48Bit)
+        if ((awCode != kVtdAw39Bit) && (awCode != kVtdAw48Bit))
             return false;
         const uint64_t root = m_backend.allocateZeroedFrame();
         if (root == 0ULL)
             return false;
         m_rootTablePhys = root;
-        m_awCode = awCode;
+        m_awCode        = awCode;
         return true;
     }
 
@@ -370,10 +394,10 @@ public:
     /// @param domainId Non-zero hardware domain identifier.
     /// @param outSlptRoot Output physical address of the allocated `SLPT` root.
     /// @return True when allocation succeeds.
-    bool createDomain(uint16_t domainId, uint64_t& outSlptRoot) noexcept
+    bool createDomain(uint16_t domainId, uint64_t& outSlptRoot) const noexcept
     {
         outSlptRoot = 0ULL;
-        if (m_rootTablePhys == 0ULL || domainId == 0U)
+        if ((m_rootTablePhys == 0ULL) || (domainId == 0U))
             return false;
         const uint64_t root = m_backend.allocateZeroedFrame();
         if (root == 0ULL)
@@ -390,24 +414,10 @@ public:
     /// @param pageCount Positive count of 4 kB pages to map.
     /// @param writable True to allow device `DMA` writes, or false for read-only.
     /// @return True when every page maps without overflow or exhaustion.
-    bool mapDmaRange(uint64_t slptRoot, uint64_t iovaBase, uint64_t physBase,
-        size_t pageCount, bool writable) noexcept
+    bool mapDmaRange(
+        uint64_t slptRoot, uint64_t iovaBase, uint64_t physBase, size_t pageCount, bool writable) const noexcept
     {
-        if (m_rootTablePhys == 0ULL || slptRoot == 0ULL || iovaBase == 0ULL
-            || physBase == 0ULL || pageCount == 0U)
-            return false;
-        if ((slptRoot & ~kVtdAddrMask) != 0ULL
-            || (iovaBase & (victorios::mm::kPageSize4K - 1ULL)) != 0ULL
-            || (physBase & (victorios::mm::kPageSize4K - 1ULL)) != 0ULL)
-            return false;
-
-        const uint64_t spanBytes = static_cast<uint64_t>(pageCount) * victorios::mm::kPageSize4K;
-        if (pageCount > (UINT64_MAX / victorios::mm::kPageSize4K))
-            return false;
-        const uint64_t maxIova = maxIovaForAw();
-        if (iovaBase >= maxIova || spanBytes > (maxIova - iovaBase))
-            return false;
-        if (physBase > (UINT64_MAX - spanBytes))
+        if (!isValidDmaRange(slptRoot, iovaBase, physBase, pageCount))
             return false;
 
         const uint64_t leafFlags = kVtdSlRead | (writable ? kVtdSlWrite : 0ULL);
@@ -426,29 +436,28 @@ public:
     /// @param outPhys Output mapped 4 kB physical frame base address.
     /// @param outFlags Output second-level permission bits.
     /// @return True when every translation level grants access and resolves a leaf.
-    bool translateDma(uint64_t slptRoot, uint64_t iova, uint64_t& outPhys,
-        uint64_t& outFlags) const noexcept
+    bool translateDma(uint64_t slptRoot, uint64_t iova, uint64_t& outPhys, uint64_t& outFlags) const noexcept
     {
-        outPhys = 0ULL;
+        outPhys  = 0ULL;
         outFlags = 0ULL;
-        if (m_rootTablePhys == 0ULL || slptRoot == 0ULL || (slptRoot & ~kVtdAddrMask) != 0ULL)
+        if ((m_rootTablePhys == 0ULL) || (slptRoot == 0ULL) || ((slptRoot & ~kVtdAddrMask) != 0ULL))
             return false;
         if (iova >= maxIovaForAw())
             return false;
 
-        uint64_t tablePhys = slptRoot;
+        uint64_t tablePhys  = slptRoot;
         const size_t levels = levelCount();
         for (size_t lvl = levels; lvl > 0U; --lvl) {
             const auto* table = static_cast<const uint64_t*>(m_backend.physToVirt(tablePhys));
             if (table == nullptr)
                 return false;
             const uint32_t shift = static_cast<uint32_t>(12U + ((lvl - 1U) * 9U));
-            const size_t idx = static_cast<size_t>((iova >> shift) & 0x1FFULL);
+            const size_t idx     = static_cast<size_t>((iova >> shift) & 0x1FFULL);
             const uint64_t entry = table[idx];
             if ((entry & kVtdSlRead) == 0ULL)
                 return false;
             if (lvl == 1U) {
-                outPhys = entry & kVtdAddrMask;
+                outPhys  = entry & kVtdAddrMask;
                 outFlags = entry & (kVtdSlRead | kVtdSlWrite);
                 return true;
             }
@@ -467,11 +476,11 @@ public:
     /// @param domainId Non-zero hardware domain identifier.
     /// @param slptRoot Page-aligned physical base of the domain `SLPT` root table.
     /// @return True when the context entry binds cleanly.
-    bool attachDevice(uint8_t bus, uint8_t device, uint8_t function,
-        uint16_t domainId, uint64_t slptRoot) noexcept
+    bool attachDevice(
+        uint8_t bus, uint8_t device, uint8_t function, uint16_t domainId, uint64_t slptRoot) const noexcept
     {
-        if (m_rootTablePhys == 0ULL || device >= kVtdMaxPciDevices
-            || function >= kVtdMaxPciFunctions || domainId == 0U || slptRoot == 0ULL)
+        if ((m_rootTablePhys == 0ULL) || (device >= kVtdMaxPciDevices) || (function >= kVtdMaxPciFunctions)
+            || (domainId == 0U) || (slptRoot == 0ULL))
             return false;
         if ((slptRoot & ~kVtdAddrMask) != 0ULL)
             return false;
@@ -481,7 +490,7 @@ public:
             return false;
 
         VtdRootEntry& rootEntry = rootTable[bus];
-        uint64_t ctxTablePhys = 0ULL;
+        uint64_t ctxTablePhys   = 0ULL;
         if ((rootEntry.lo & kVtdEntryPresent) == 0ULL) {
             ctxTablePhys = m_backend.allocateZeroedFrame();
             if (ctxTablePhys == 0ULL)
@@ -497,8 +506,7 @@ public:
             return false;
 
         const size_t devfn = (static_cast<size_t>(device) << 3U) | static_cast<size_t>(function);
-        ctxTable[devfn].hi = (static_cast<uint64_t>(domainId) << 8U)
-            | static_cast<uint64_t>(m_awCode);
+        ctxTable[devfn].hi = (static_cast<uint64_t>(domainId) << 8U) | static_cast<uint64_t>(m_awCode);
         ctxTable[devfn].lo = (slptRoot & kVtdAddrMask) | kVtdEntryPresent;
         return true;
     }
@@ -510,21 +518,20 @@ public:
     /// @param outDomainId Output bound domain identifier.
     /// @param outSlptRoot Output physical address of the bound `SLPT` root.
     /// @return True when both root and context entries are present.
-    bool isDeviceAttached(uint8_t bus, uint8_t device, uint8_t function,
-        uint16_t& outDomainId, uint64_t& outSlptRoot) const noexcept
+    bool isDeviceAttached(
+        uint8_t bus, uint8_t device, uint8_t function, uint16_t& outDomainId, uint64_t& outSlptRoot) const noexcept
     {
         outDomainId = 0U;
         outSlptRoot = 0ULL;
-        if (m_rootTablePhys == 0ULL || device >= kVtdMaxPciDevices
-            || function >= kVtdMaxPciFunctions)
+        if ((m_rootTablePhys == 0ULL) || (device >= kVtdMaxPciDevices) || (function >= kVtdMaxPciFunctions))
             return false;
 
         const auto* rootTable = static_cast<const VtdRootEntry*>(m_backend.physToVirt(m_rootTablePhys));
-        if (rootTable == nullptr || (rootTable[bus].lo & kVtdEntryPresent) == 0ULL)
+        if ((rootTable == nullptr) || ((rootTable[bus].lo & kVtdEntryPresent) == 0ULL))
             return false;
 
         const uint64_t ctxTablePhys = rootTable[bus].lo & kVtdAddrMask;
-        const auto* ctxTable = static_cast<const VtdContextEntry*>(m_backend.physToVirt(ctxTablePhys));
+        const auto* ctxTable        = static_cast<const VtdContextEntry*>(m_backend.physToVirt(ctxTablePhys));
         if (ctxTable == nullptr)
             return false;
 
@@ -552,6 +559,28 @@ public:
     }
 
 private:
+    /// @brief Validate alignment, non-zero bounds, and overflow safety for a DMA range.
+    /// @param slptRoot Physical base address of the domain SLPT root table.
+    /// @param iovaBase Page-aligned starting IOVA address.
+    /// @param physBase Page-aligned starting physical frame address.
+    /// @param pageCount Positive count of 4 kB pages to map.
+    /// @return True when all addresses are aligned and within hardware bounds.
+    bool isValidDmaRange(uint64_t slptRoot, uint64_t iovaBase, uint64_t physBase, size_t pageCount) const noexcept
+    {
+        if ((m_rootTablePhys == 0ULL) || (slptRoot == 0ULL) || (iovaBase == 0ULL) || (physBase == 0ULL)
+            || (pageCount == 0U))
+            return false;
+        constexpr uint64_t kPageMask = victorios::mm::kPageSize4K - 1ULL;
+        if (((slptRoot & ~kVtdAddrMask) != 0ULL) || ((iovaBase & kPageMask) != 0ULL)
+            || ((physBase & kPageMask) != 0ULL))
+            return false;
+        if (pageCount > (UINT64_MAX / victorios::mm::kPageSize4K))
+            return false;
+        const uint64_t spanBytes = static_cast<uint64_t>(pageCount) * victorios::mm::kPageSize4K;
+        const uint64_t maxIova   = maxIovaForAw();
+        return (iovaBase < maxIova) && (spanBytes <= (maxIova - iovaBase)) && (physBase <= (UINT64_MAX - spanBytes));
+    }
+
     /// @brief Return the page-table depth for the active `AGAW` encoding.
     /// @return `3` for 39-bit or `4` for 48-bit address spaces.
     size_t levelCount() const noexcept
@@ -572,17 +601,16 @@ private:
     /// @param physAddr Page-aligned target physical frame address.
     /// @param leafFlags Permission bits written to the leaf entry.
     /// @return True when all intermediate tables allocate and the leaf updates.
-    bool mapSinglePage(uint64_t slptRoot, uint64_t iova, uint64_t physAddr,
-        uint64_t leafFlags) noexcept
+    bool mapSinglePage(uint64_t slptRoot, uint64_t iova, uint64_t physAddr, uint64_t leafFlags) const noexcept
     {
-        uint64_t tablePhys = slptRoot;
+        uint64_t tablePhys  = slptRoot;
         const size_t levels = levelCount();
         for (size_t lvl = levels; lvl > 0U; --lvl) {
             auto* table = static_cast<uint64_t*>(m_backend.physToVirt(tablePhys));
             if (table == nullptr)
                 return false;
             const uint32_t shift = static_cast<uint32_t>(12U + ((lvl - 1U) * 9U));
-            const size_t idx = static_cast<size_t>((iova >> shift) & 0x1FFULL);
+            const size_t idx     = static_cast<size_t>((iova >> shift) & 0x1FFULL);
             if (lvl == 1U) {
                 table[idx] = (physAddr & kVtdAddrMask) | leafFlags;
                 return true;
@@ -608,8 +636,7 @@ private:
 
 /// @brief Concept-parameterized Intel VT-d hardware register controller.
 /// @tparam Mmio Register access backend satisfying `Mmio64Device`.
-template <Mmio64Device Mmio>
-class IommuVtd {
+template <Mmio64Device Mmio> class IommuVtd {
 public:
     /// @brief Probe VT-d capability registers and compute the `IOTLB` register offset.
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
@@ -617,13 +644,13 @@ public:
     /// @return True when supported `SAGAW` width and valid `IOTLB` offset exist.
     bool probe(uintptr_t mmioBase) noexcept
     {
-        m_mmioBase = 0U;
-        m_awCode = 0U;
+        m_mmioBase    = 0U;
+        m_awCode      = 0U;
         m_iotlbOffset = 0U;
         if (mmioBase == 0U)
             return false;
 
-        const uint64_t cap = Mmio::read64(mmioBase, kVtdRegCap);
+        const uint64_t cap  = Mmio::read64(mmioBase, kVtdRegCap);
         const uint64_t ecap = Mmio::read64(mmioBase, kVtdRegEcap);
 
         uint8_t awCode = 0U;
@@ -635,11 +662,11 @@ public:
             return false;
 
         const uint32_t iotlbOffset = static_cast<uint32_t>(((ecap >> 8U) & 0x3FFULL) * 16ULL);
-        if (iotlbOffset == 0U || iotlbOffset + 0x10U > victorios::mm::kPageSize4K)
+        if ((iotlbOffset == 0U) || (iotlbOffset + 0x10U > victorios::mm::kPageSize4K))
             return false;
 
-        m_mmioBase = mmioBase;
-        m_awCode = awCode;
+        m_mmioBase    = mmioBase;
+        m_awCode      = awCode;
         m_iotlbOffset = iotlbOffset;
         return true;
     }
@@ -648,9 +675,9 @@ public:
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
     /// @param rootTablePhys Non-zero 4 kB-aligned physical address of the root table.
     /// @return True when hardware acknowledges `SRTP` inside `kVtdPollLimit`.
-    bool setRootTable(uint64_t rootTablePhys) noexcept
+    bool setRootTable(uint64_t rootTablePhys) const noexcept
     {
-        if (m_mmioBase == 0U || rootTablePhys == 0ULL || (rootTablePhys & ~kVtdAddrMask) != 0ULL)
+        if ((m_mmioBase == 0U) || (rootTablePhys == 0ULL) || ((rootTablePhys & ~kVtdAddrMask) != 0ULL))
             return false;
 
         Mmio::write64(m_mmioBase, kVtdRegRtaddr, rootTablePhys & kVtdAddrMask);
@@ -662,9 +689,9 @@ public:
     /// @brief Issue global context-cache and `IOTLB` invalidations.
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
     /// @return True when both invalidation commands complete inside `kVtdPollLimit`.
-    bool invalidateGlobal() noexcept
+    bool invalidateGlobal() const noexcept
     {
-        if (m_mmioBase == 0U || m_iotlbOffset == 0U)
+        if ((m_mmioBase == 0U) || (m_iotlbOffset == 0U))
             return false;
 
         Mmio::write64(m_mmioBase, kVtdRegCcmd, kVtdCcmdIcc | kVtdCcmdCirgGlobal);
@@ -672,15 +699,14 @@ public:
             return false;
 
         const uint32_t iotlbReg = m_iotlbOffset + 0x08U;
-        Mmio::write64(m_mmioBase, iotlbReg,
-            kVtdIotlbIvt | kVtdIotlbIirgGlobal | kVtdIotlbDr | kVtdIotlbDw);
+        Mmio::write64(m_mmioBase, iotlbReg, kVtdIotlbIvt | kVtdIotlbIirgGlobal | kVtdIotlbDr | kVtdIotlbDw);
         return pollMaskClear64(iotlbReg, kVtdIotlbIvt);
     }
 
     /// @brief Enable VT-d `DMA` translation by asserting `GCMD_REG.TE`.
     /// @satisfies `VICTORIOS-SEC-IOMMU-001`
     /// @return True when hardware acknowledges `TE` inside `kVtdPollLimit`.
-    bool enableTranslation() noexcept
+    bool enableTranslation() const noexcept
     {
         if (m_mmioBase == 0U)
             return false;

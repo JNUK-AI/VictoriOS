@@ -6,7 +6,8 @@
 
 namespace victorios::hal {
 
-/// @brief Default physical base address of the primary Input/Output Advanced Programmable Interrupt Controller (`IOAPIC`).
+/// @brief Default physical base address of the primary Input/Output Advanced Programmable Interrupt Controller
+/// (`IOAPIC`).
 inline constexpr uint64_t kIoApicDefaultPhys = 0xFEC00000ULL;
 
 /// @brief IOAPIC Register Select (`IOREGSEL`) memory-mapped offset.
@@ -33,7 +34,8 @@ inline constexpr uint64_t kIoApicFlagActiveLow = 1ULL << 13U;
 /// @brief Redirection entry trigger mode flag selecting level-sensitive interrupts (bit 15).
 inline constexpr uint64_t kIoApicFlagLevelTriggered = 1ULL << 15U;
 
-/// @brief Redirection entry interrupt mask flag suppressing delivery to the Local Advanced Programmable Interrupt Controller (`APIC`, bit 16).
+/// @brief Redirection entry interrupt mask flag suppressing delivery to the Local Advanced Programmable Interrupt
+/// Controller (`APIC`, bit 16).
 inline constexpr uint64_t kIoApicFlagMasked = 1ULL << 16U;
 
 /// @brief Encode a 64-bit IOAPIC redirection entry from vector, target `APIC` ID, and trigger attributes.
@@ -43,11 +45,10 @@ inline constexpr uint64_t kIoApicFlagMasked = 1ULL << 16U;
 /// @param levelTriggered True for level-triggered signalling, or false for edge-triggered.
 /// @param masked True to mask pin delivery initially.
 /// @return Encoded 64-bit IOAPIC redirection entry word.
-constexpr uint64_t encodeIoApicRedirEntry(uint8_t vector, uint8_t destApicId, bool activeLow,
-    bool levelTriggered, bool masked) noexcept
+constexpr uint64_t encodeIoApicRedirEntry(
+    uint8_t vector, uint8_t destApicId, bool activeLow, bool levelTriggered, bool masked) noexcept
 {
-    uint64_t entry = static_cast<uint64_t>(vector)
-        | (static_cast<uint64_t>(destApicId) << 56U);
+    uint64_t entry = static_cast<uint64_t>(vector) | (static_cast<uint64_t>(destApicId) << 56U);
     if (activeLow)
         entry |= kIoApicFlagActiveLow;
     if (levelTriggered)
@@ -57,10 +58,23 @@ constexpr uint64_t encodeIoApicRedirEntry(uint8_t vector, uint8_t destApicId, bo
     return entry;
 }
 
+/// @brief Configuration parameters for routing one IOAPIC input pin.
+struct IoApicRouteConfig {
+    /// @brief Target CPU Interrupt Descriptor Table (`IDT`) interrupt vector.
+    uint8_t vector { 0U };
+    /// @brief Target CPU Local `APIC` identifier.
+    uint8_t destApicId { 0U };
+    /// @brief True for active-low polarity.
+    bool activeLow { false };
+    /// @brief True for level-triggered signalling.
+    bool levelTriggered { false };
+    /// @brief True to leave the pin masked after programming.
+    bool masked { false };
+};
+
 /// @brief Concept-parameterized x86_64 IOAPIC controller driver supporting host unit testing.
 /// @tparam Mmio 32-bit MMIO transport satisfying `MmioDevice`.
-template <MmioDevice Mmio>
-class IoApic {
+template <MmioDevice Mmio> class IoApic {
 public:
     /// @brief Construct an uninitialized IOAPIC driver instance.
     constexpr IoApic() noexcept = default;
@@ -74,38 +88,33 @@ public:
         if (mmioBase == 0U)
             return false;
 
-        m_mmioBase = mmioBase;
-        m_gsiBase = gsiBase;
-        m_id = (readReg(kIoApicRegId) >> 24U) & 0x0FU;
+        m_mmioBase            = mmioBase;
+        m_gsiBase             = gsiBase;
+        m_id                  = (readReg(kIoApicRegId) >> 24U) & 0x0FU;
         const uint32_t verReg = readReg(kIoApicRegVer);
-        m_version = verReg & 0xFFU;
-        m_entryCount = static_cast<uint8_t>(((verReg >> 16U) & 0xFFU) + 1U);
-        if (m_entryCount == 0U || m_entryCount > 64U) {
+        m_version             = verReg & 0xFFU;
+        m_entryCount          = static_cast<uint8_t>(((verReg >> 16U) & 0xFFU) + 1U);
+        if ((m_entryCount == 0U) || (m_entryCount > 64U)) {
             m_initialized = false;
             return false;
         }
 
         m_initialized = true;
         for (uint8_t pin = 0U; pin < m_entryCount; ++pin)
-            (void)routeIrq(pin, static_cast<uint8_t>(0x20U + pin), 0U, false, false, true);
+            (void)routeIrq(pin, IoApicRouteConfig { static_cast<uint8_t>(0x20U + pin), 0U, false, false, true });
         return true;
     }
 
     /// @brief Configure a redirection entry for one IOAPIC input pin.
     /// @param pin Zero-based IOAPIC input pin strictly below `entryCount()`.
-    /// @param vector Target CPU Interrupt Descriptor Table (`IDT`) interrupt vector.
-    /// @param destApicId Target CPU Local `APIC` identifier.
-    /// @param activeLow True for active-low polarity.
-    /// @param levelTriggered True for level-triggered signalling.
-    /// @param masked True to leave the pin masked after programming.
+    /// @param config Vector, destination APIC ID, polarity, trigger, and mask settings.
     /// @return True when the pin is valid and programmed cleanly.
-    bool routeIrq(uint8_t pin, uint8_t vector, uint8_t destApicId, bool activeLow,
-        bool levelTriggered, bool masked = false) noexcept
+    bool routeIrq(uint8_t pin, const IoApicRouteConfig& config) const noexcept
     {
-        if (!m_initialized || pin >= m_entryCount)
+        if (!m_initialized || (pin >= m_entryCount))
             return false;
         const uint64_t entry = encodeIoApicRedirEntry(
-            vector, destApicId, activeLow, levelTriggered, masked);
+            config.vector, config.destApicId, config.activeLow, config.levelTriggered, config.masked);
         writeRedirEntry(pin, entry);
         return true;
     }
@@ -113,12 +122,12 @@ public:
     /// @brief Suppress interrupt delivery on an IOAPIC input pin.
     /// @param pin Zero-based IOAPIC input pin strictly below `entryCount()`.
     /// @return True when masked cleanly, or false on uninitialized state or invalid pin.
-    bool maskPin(uint8_t pin) noexcept
+    bool maskPin(uint8_t pin) const noexcept
     {
-        if (!m_initialized || pin >= m_entryCount)
+        if (!m_initialized || (pin >= m_entryCount))
             return false;
         const uint32_t regLow = kIoApicRedTblBase + static_cast<uint32_t>(pin) * 2U;
-        const uint32_t low = readReg(regLow);
+        const uint32_t low    = readReg(regLow);
         writeReg(regLow, low | static_cast<uint32_t>(kIoApicFlagMasked));
         return true;
     }
@@ -126,12 +135,12 @@ public:
     /// @brief Enable interrupt delivery on an IOAPIC input pin.
     /// @param pin Zero-based IOAPIC input pin strictly below `entryCount()`.
     /// @return True when unmasked cleanly, or false on uninitialized state or invalid pin.
-    bool unmaskPin(uint8_t pin) noexcept
+    bool unmaskPin(uint8_t pin) const noexcept
     {
-        if (!m_initialized || pin >= m_entryCount)
+        if (!m_initialized || (pin >= m_entryCount))
             return false;
         const uint32_t regLow = kIoApicRedTblBase + static_cast<uint32_t>(pin) * 2U;
-        const uint32_t low = readReg(regLow);
+        const uint32_t low    = readReg(regLow);
         writeReg(regLow, low & ~static_cast<uint32_t>(kIoApicFlagMasked));
         return true;
     }
@@ -141,33 +150,48 @@ public:
     /// @return Encoded 64-bit redirection entry, or all ones when uninitialized or out of range.
     uint64_t readRedirEntry(uint8_t pin) const noexcept
     {
-        if (!m_initialized || pin >= m_entryCount)
+        if (!m_initialized || (pin >= m_entryCount))
             return UINT64_MAX;
         const uint32_t regLow = kIoApicRedTblBase + static_cast<uint32_t>(pin) * 2U;
-        const uint32_t low = readReg(regLow);
-        const uint32_t high = readReg(regLow + 1U);
+        const uint32_t low    = readReg(regLow);
+        const uint32_t high   = readReg(regLow + 1U);
         return static_cast<uint64_t>(low) | (static_cast<uint64_t>(high) << 32U);
     }
 
     /// @brief Report whether `initialize()` completed cleanly.
     /// @return True when the IOAPIC MMIO page is initialised.
-    bool isInitialized() const noexcept { return m_initialized; }
+    bool isInitialized() const noexcept
+    {
+        return m_initialized;
+    }
 
     /// @brief Return the hardware IOAPIC identifier read from register `0`.
     /// @return Four-bit IOAPIC identifier.
-    uint32_t id() const noexcept { return m_id; }
+    uint32_t id() const noexcept
+    {
+        return m_id;
+    }
 
     /// @brief Return the hardware IOAPIC implementation version byte.
     /// @return Eight-bit version number.
-    uint32_t version() const noexcept { return m_version; }
+    uint32_t version() const noexcept
+    {
+        return m_version;
+    }
 
     /// @brief Return the number of redirection pins supported by this IOAPIC.
     /// @return Pin count in `[1..64]`, or zero before initialisation.
-    uint8_t entryCount() const noexcept { return m_entryCount; }
+    uint8_t entryCount() const noexcept
+    {
+        return m_entryCount;
+    }
 
     /// @brief Return the first GSI number managed by this IOAPIC.
     /// @return Base GSI number passed to `initialize()`.
-    uint32_t gsiBase() const noexcept { return m_gsiBase; }
+    uint32_t gsiBase() const noexcept
+    {
+        return m_gsiBase;
+    }
 
 private:
     /// @brief Read one 32-bit indirect IOAPIC register through `IOREGSEL` and `IOWIN`.

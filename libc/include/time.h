@@ -130,8 +130,7 @@ int nanosleep(const struct timespec* req, struct timespec* rem);
 /// @param req Requested sleep duration or absolute time.
 /// @param rem Optional remaining duration output on signal interruption.
 /// @return Zero on success, or a positive error number.
-int clock_nanosleep(clockid_t clockId, int flags, const struct timespec* req,
-    struct timespec* rem);
+int clock_nanosleep(clockid_t clockId, int flags, const struct timespec* req, struct timespec* rem);
 
 /// @brief Return current epoch seconds and optionally store into `tloc`.
 /// @param tloc Optional output pointer.

@@ -119,7 +119,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.6 / 4.13";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SEC-MEM-001 rules for its assigned source file. */
+        doc /* The page-table mapper shall enforce W^X flags, canonical addresses, and safe 4-level translation. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-001-02'> MemoryProtectionAndHardeningLeaf02 {
@@ -129,7 +129,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.6 / 4.13";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SEC-MEM-001 rules for its assigned source file. */
+        doc /* The virtual memory layout shall define disjoint user, mmap, IPC, vDSO, stack, and kernel regions. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-001-03'> MemoryProtectionAndHardeningLeaf03 {
@@ -139,7 +139,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.6 / 4.13";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-SEC-MEM-001 rules for its assigned source file. */
+        doc /* The kernel memory primitives shall implement freestanding copy, move, fill, and compare without UB. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-003-01'> MemoryAndStateZeroizationLeaf01 {
@@ -149,7 +149,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-MEM-003";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SEC-MEM-003 rules for its assigned source file. */
+        doc /* The zeroization helpers shall scrub recycled pages, buffers, and FPU state before reuse. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-003-02'> MemoryAndStateZeroizationLeaf02 {
@@ -159,7 +159,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-MEM-003";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SEC-MEM-003 rules for its assigned source file. */
+        doc /* The freestanding types module shall provide bounds-checked spans and string views without host STL. */
     }
 
     requirement def <'VICTORIOS-SEC-MEM-003-03'> MemoryAndStateZeroizationLeaf03 {
@@ -169,7 +169,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-MEM-003";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-SEC-MEM-003 rules for its assigned source file. */
+        doc /* The ownership helpers shall guarantee deterministic scope-exit cleanup and rollback on allocation failure. */
     }
 
     requirement def <'VICTORIOS-SEC-DISP-001-01'> VerifiedDispatchGuardsLeaf01 {
@@ -179,7 +179,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-DISP-001";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SEC-DISP-001 rules for its assigned source file. */
+        doc /* The dispatch guards shall validate target threads, W^X requests, ports, rlimits, and chroot paths. */
     }
 
     requirement def <'VICTORIOS-SEC-DISP-001-02'> VerifiedDispatchGuardsLeaf02 {
@@ -189,7 +189,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-SEC-DISP-001";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SEC-DISP-001 rules for its assigned source file. */
+        doc /* The init supervisor shall track service states and enforce bounded exponential restart backoff. */
     }
 
     requirement def <'VICTORIOS-MM-002-01'> PageTableAndCowInvariantsLeaf01 {
@@ -199,7 +199,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.5";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-MM-002 rules for its assigned source file. */
+        doc /* The user address-space manager shall enforce CoW cloning, RELRO sealing, and leak-free teardown. */
     }
 
     requirement def <'VICTORIOS-MM-002-02'> PageTableAndCowInvariantsLeaf02 {
@@ -209,7 +209,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4.5";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-MM-002 rules for its assigned source file. */
+        doc /* The shared-region table shall retain and release capability-backed physical page arrays without leaks. */
     }
 
     requirement def <'VICTORIOS-IPC-001-01'> SynchronousEndpointRendezvousLeaf01 {
@@ -219,7 +219,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-IPC-001";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+        doc /* The IPC endpoint shall execute synchronous rendezvous, capability grants, and bounded wait queues. */
     }
 
     requirement def <'VICTORIOS-IPC-001-02'> SynchronousEndpointRendezvousLeaf02 {
@@ -229,7 +229,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-IPC-001";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+        doc /* The capability table shall enforce fixed slot bounds for insert, lookup, mint, copy, and revoke. */
     }
 
     requirement def <'VICTORIOS-IPC-001-03'> SynchronousEndpointRendezvousLeaf03 {
@@ -239,7 +239,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-IPC-001";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+        doc /* The capability descriptor shall enforce monotonic rights attenuation and immutable non-zero badges. */
     }
 
     requirement def <'VICTORIOS-IPC-001-04'> SynchronousEndpointRendezvousLeaf04 {
@@ -249,7 +249,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-IPC-001";
             normType = "shall";
         }
-        doc /* Component leaf 04 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+        doc /* The kernel object table shall allocate, look up, and unlink endpoints and shared frames safely. */
     }
 
     requirement def <'VICTORIOS-IPC-001-05'> SynchronousEndpointRendezvousLeaf05 {
@@ -259,7 +259,7 @@ package VictoriosMicrokernelRequirements {
             clause = "VICTORIOS-IPC-001";
             normType = "shall";
         }
-        doc /* Component leaf 05 shall enforce VICTORIOS-IPC-001 rules for its assigned source file. */
+        doc /* The service protocol header shall define fixed-size wire structs and server IPC opcodes. */
     }
 
     requirement def <'VICTORIOS-ABI-001-01'> SyscallEntryAndFrameAbiLeaf01 {
@@ -269,7 +269,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. A.2";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-ABI-001 rules for its assigned source file. */
+        doc /* The syscall ABI header shall define register frames, MSR encodings, and canonical user-range validators. */
     }
 
     requirement def <'VICTORIOS-ABI-001-02'> SyscallEntryAndFrameAbiLeaf02 {
@@ -279,7 +279,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. A.2";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-ABI-001 rules for its assigned source file. */
+        doc /* The userspace memory helpers shall provide freestanding buffer operations without host STL dependencies. */
     }
 
     requirement def <'VICTORIOS-ABI-001-03'> SyscallEntryAndFrameAbiLeaf03 {
@@ -289,7 +289,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. A.2";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-ABI-001 rules for its assigned source file. */
+        doc /* The syscall stubs shall marshal Ring-3 arguments into the x86_64 syscall register convention. */
     }
 
     requirement def <'VICTORIOS-ELF-001-01'> Elf64AndTlsValidationLeaf01 {
@@ -299,7 +299,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The ELF64 parser shall validate file headers, program headers, and loadable segment bounds. */
     }
 
     requirement def <'VICTORIOS-ELF-001-02'> Elf64AndTlsValidationLeaf02 {
@@ -309,7 +309,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The auxiliary vector header shall define System V AMD64 auxv tag constants and entry layout. */
     }
 
     requirement def <'VICTORIOS-ELF-001-03'> Elf64AndTlsValidationLeaf03 {
@@ -319,7 +319,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The dynamic-section parser shall bound PT_DYNAMIC entries and extract symbol and relocation tables. */
     }
 
     requirement def <'VICTORIOS-ELF-001-04'> Elf64AndTlsValidationLeaf04 {
@@ -329,7 +329,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 04 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The link map shall track loaded shared objects and resolve symbols without cycles. */
     }
 
     requirement def <'VICTORIOS-ELF-001-05'> Elf64AndTlsValidationLeaf05 {
@@ -339,7 +339,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 05 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The loader operations shall validate SONAME paths, search orders, and dependency graph bounds. */
     }
 
     requirement def <'VICTORIOS-ELF-001-06'> Elf64AndTlsValidationLeaf06 {
@@ -349,7 +349,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 06 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The relocation engine shall apply x86_64 ELF64 relocations within mapped segment bounds. */
     }
 
     requirement def <'VICTORIOS-ELF-001-07'> Elf64AndTlsValidationLeaf07 {
@@ -359,7 +359,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 07 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The symbol hash module shall compute SysV and GNU ELF hash lookups within table bounds. */
     }
 
     requirement def <'VICTORIOS-ELF-001-08'> Elf64AndTlsValidationLeaf08 {
@@ -369,7 +369,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 08 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The TLS module shall validate PT_TLS alignment and compute thread-local block offsets safely. */
     }
 
     requirement def <'VICTORIOS-ELF-001-09'> Elf64AndTlsValidationLeaf09 {
@@ -379,7 +379,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 09 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The user stack builder shall align initial stacks and pack argv, envp, and auxv without overflow. */
     }
 
     requirement def <'VICTORIOS-ELF-001-10'> Elf64AndTlsValidationLeaf10 {
@@ -389,7 +389,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 10 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The loader adoption module shall register preloaded executables and shared libraries into the link map. */
     }
 
     requirement def <'VICTORIOS-ELF-001-11'> Elf64AndTlsValidationLeaf11 {
@@ -399,7 +399,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 11 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The dynamic linker core shall load, relocate, seal RELRO, and initialise ELF64 shared objects. */
     }
 
     requirement def <'VICTORIOS-ELF-001-12'> Elf64AndTlsValidationLeaf12 {
@@ -409,7 +409,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. 4 / 5";
             normType = "shall";
         }
-        doc /* Component leaf 12 shall enforce VICTORIOS-ELF-001 rules for its assigned source file. */
+        doc /* The dynamic linker header shall declare bounded runtime loader entry points and state structures. */
     }
 
     requirement def <'VICTORIOS-MK-VDSO'> ReadOnlyVdsoClockPage {
@@ -420,5 +420,45 @@ package VictoriosMicrokernelRequirements {
             normType = "shall";
         }
         doc /* The read-only clock page shall provide seqlock-synchronised monotonic and wall-clock time without system calls. */
+    }
+
+    requirement def <'VICTORIOS-IPC-002'> VerifiedIpcAndCapSyscallOps {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "IPC and Capability Syscall State Transitions";
+            normType = "shall";
+        }
+        doc /* Kernel syscall operations shall validate capability slots, pack fast-path messages, and compute futex timeouts without integer overflow. */
+    }
+
+    requirement def <'VICTORIOS-MM-003'> VerifiedVmSyscallOps {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "Virtual Memory Syscall State Transitions";
+            normType = "shall";
+        }
+        doc /* Virtual memory syscall operations shall enforce W^X, resource limits, capability bounds, and overflow-safe fault classification. */
+    }
+
+    requirement def <'VICTORIOS-ELF-002'> VerifiedExecAndSpawnOps {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "Process Exec, Fork, and Spawn State Transitions";
+            normType = "shall";
+        }
+        doc /* Kernel image execution operations shall resolve bounded paths, verify secure digests, scrub registers, and bound process affinity. */
+    }
+
+    requirement def <'VICTORIOS-SIG-001'> VerifiedSignalSyscallOps {
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "System Interfaces";
+            clause = "Signal Concepts";
+            normType = "shall";
+        }
+        doc /* Signal syscall operations shall validate signal numbers, sanitise return frames, and bound alternate stacks without integer overflow. */
     }
 }

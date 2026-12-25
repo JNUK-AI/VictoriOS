@@ -23,11 +23,11 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void ipcClientEntry(
 
     initServerStackGuard();
 
-    static const char kOkMsg[] = "[VICTORIOS] Ring-3 IPC: OK\n";
+    static const char kOkMsg[]   = "[VICTORIOS] Ring-3 IPC: OK\n";
     static const char kFailMsg[] = "[VICTORIOS] Ring-3 IPC: FAIL\n";
 
     IpcMessage req { };
-    req.label = kClientRequestLabel;
+    req.label   = kClientRequestLabel;
     req.regs[0] = kClientRequestArg;
 
     // Slot 2 holds only kRightRead; sending must fail with -EACCES.

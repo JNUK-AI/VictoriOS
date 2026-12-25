@@ -52,8 +52,7 @@ TEST(PosixCoreTest, ManagesStdioDupDup2CloexecAndTableCapacity)
     FdTable cloned;
     cloned.cloneFrom(table);
     EXPECT_EQ(cloned.openCount(), table.openCount());
-    while (cloned.allocate(FdEntry { FdKind::PipeRead, 1, 0ULL, 0U, false }) >= 0) {
-    }
+    while (cloned.allocate(FdEntry { FdKind::PipeRead, 1, 0ULL, 0U, false }) >= 0) { }
     EXPECT_EQ(cloned.openCount(), kMaxFds);
     EXPECT_EQ(cloned.dup(0), -1);
 
@@ -113,8 +112,7 @@ TEST(PosixCoreTest, TracksForkWaitpidSignalsAndReapsChildSlots)
         ASSERT_TRUE(procs.markExited(tmpChild, 0));
         ASSERT_EQ(procs.waitChild(1, tmpChild, status), tmpChild);
     }
-    while (procs.forkProcess(1) > 0) {
-    }
+    while (procs.forkProcess(1) > 0) { }
     EXPECT_EQ(procs.activeCount(), kMaxProcesses);
     EXPECT_EQ(procs.forkProcess(1), -1);
 
@@ -250,7 +248,7 @@ TEST(PosixCoreTest, WaitChildFiltersByGroupAndReportsStopContinue)
     EXPECT_EQ(status, static_cast<int32_t>(0x80000000U | 0xFFFFU));
     // Reaping rolls child CPU ticks into the parent.
     a->exitUserTicks = 11U;
-    a->exitSysTicks = 7U;
+    a->exitSysTicks  = 7U;
     ASSERT_TRUE(procs.markExited(childA, 5));
     EXPECT_EQ(procs.waitChild(1, childA, status), childA);
     EXPECT_EQ(status, 5);
@@ -404,7 +402,7 @@ TEST(PosixCoreTest, DispatchGuardsEnforceAuthorizationAndBounds)
     EXPECT_TRUE(canUpdateRlimit(100ULL, 300ULL, 200ULL, true));
 
     uint64_t start = 0ULL;
-    uint64_t end = 0ULL;
+    uint64_t end   = 0ULL;
     EXPECT_TRUE(computeRelroProtectionBounds(0x2000ULL, 0U, true, start, end));
     EXPECT_EQ(start, 0ULL);
     EXPECT_EQ(end, 0ULL);
@@ -429,7 +427,7 @@ TEST(PosixCoreTest, DispatchGuardsEnforceAuthorizationAndBounds)
     EXPECT_FALSE(isValidUserFsBase(0x0000800000000000ULL, 0x0000800000000000ULL));
     EXPECT_FALSE(isValidUserFsBase(0xFFFF800000000000ULL, 0x0000800000000000ULL));
 
-    int32_t sig = 0;
+    int32_t sig  = 0;
     int32_t code = 0;
     EXPECT_TRUE(mapUserExceptionToSignal(0ULL, sig, code));
     EXPECT_EQ(sig, kSigNumFpe);
@@ -467,7 +465,7 @@ TEST(PosixCoreTest, InitSupervisorEnforcesBoundedBackoffAndFailureLatch)
     EXPECT_EQ(sup.stateOf(1U), ServiceState::Running);
 
     bool shouldRestart = false;
-    uint64_t nextTick = 0ULL;
+    uint64_t nextTick  = 0ULL;
     // First abnormal exit -> backoff = 10 ticks.
     ASSERT_TRUE(sup.recordExit(1U, 1LL, 100ULL, shouldRestart, nextTick));
     EXPECT_TRUE(shouldRestart);
@@ -520,15 +518,14 @@ TEST(PosixCoreTest, ProtectsSystemServersSubtreePathsMqForkRefsAndPtyChown)
     PosixSemTable sems;
     ProcessCredentials root = ProcessCredentials::root();
     ProcessCredentials user { };
-    user.uid = 1000U;
+    user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
-    user.gid = 1000U;
+    user.gid  = 1000U;
     user.egid = 1000U;
     user.sgid = 1000U;
 
-    const int64_t mqId = mqs.mqOpen("/forkq", true, true, 0600U, nullptr, &user,
-        kAccessRead | kAccessWrite);
+    const int64_t mqId = mqs.mqOpen({ "/forkq", true, true, 0600U, nullptr, &user, kAccessRead | kAccessWrite });
     ASSERT_GE(mqId, 0LL);
     const uint64_t gen1 = mqs.mqGeneration(static_cast<int32_t>(mqId));
     EXPECT_GT(gen1, 0ULL);
@@ -548,13 +545,11 @@ TEST(PosixCoreTest, ProtectsSystemServersSubtreePathsMqForkRefsAndPtyChown)
     EXPECT_FALSE(mqs.isActive(static_cast<int32_t>(mqId)));
 
     // Reallocating the same slot produces a distinct monotonic generation.
-    const int64_t mqId2 = mqs.mqOpen("/rootq", true, true, 0600U, nullptr, &root,
-        kAccessRead | kAccessWrite);
+    const int64_t mqId2 = mqs.mqOpen({ "/rootq", true, true, 0600U, nullptr, &root, kAccessRead | kAccessWrite });
     ASSERT_EQ(mqId2, mqId);
     EXPECT_GT(mqs.mqGeneration(static_cast<int32_t>(mqId2)), gen1);
 
-    const int64_t semId = sems.semOpen("/forksem", true, true, 0600U, 1U, &user,
-        kSemOpenAccessMask);
+    const int64_t semId = sems.semOpen({ "/forksem", true, true, 0600U, 1U, &user, kSemOpenAccessMask });
     ASSERT_GE(semId, 0LL);
     const uint64_t sGen1 = sems.semGeneration(static_cast<int32_t>(semId));
     ASSERT_EQ(sems.semAddRef(static_cast<int32_t>(semId), 1U), 0LL);
@@ -563,8 +558,7 @@ TEST(PosixCoreTest, ProtectsSystemServersSubtreePathsMqForkRefsAndPtyChown)
     EXPECT_TRUE(sems.isActive(static_cast<int32_t>(semId)));
     ASSERT_EQ(sems.semClose(static_cast<int32_t>(semId)), 0LL);
     EXPECT_FALSE(sems.isActive(static_cast<int32_t>(semId)));
-    const int64_t semId2 = sems.semOpen("/rootsem", true, true, 0600U, 1U, &root,
-        kSemOpenAccessMask);
+    const int64_t semId2 = sems.semOpen({ "/rootsem", true, true, 0600U, 1U, &root, kSemOpenAccessMask });
     ASSERT_EQ(semId2, semId);
     EXPECT_GT(sems.semGeneration(static_cast<int32_t>(semId2)), sGen1);
 

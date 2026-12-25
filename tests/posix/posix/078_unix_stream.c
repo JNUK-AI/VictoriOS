@@ -10,7 +10,7 @@ int main(void)
     int cli = socket(AF_UNIX, SOCK_STREAM, 0);
     CHECK(srv >= 0 && cli >= 0);
     struct sockaddr_un addr = { 0 };
-    addr.sun_family = AF_UNIX;
+    addr.sun_family         = AF_UNIX;
     strcpy(addr.sun_path, sp);
     CHECK(bind(srv, (struct sockaddr*)&addr, sizeof(addr)) == 0 && listen(srv, 4) == 0);
     CHECK(connect(cli, (struct sockaddr*)&addr, sizeof(addr)) == 0);

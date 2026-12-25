@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pty.h>
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -85,6 +86,19 @@ int rtcReadIoctl(int fd, void* tmOut) noexcept
     return 0;
 }
 
+/// @brief Validate calendar fields inside an `rtc_time` integer array.
+/// @param rtcTm Nine-integer `rtc_time` array.
+/// @return True when all fields are within valid ranges.
+bool isValidRtcTm(const int rtcTm[9]) noexcept
+{
+    const int year = rtcTm[5] + 1900;
+    const bool dateOk
+        = year >= 1970 && year <= 9999 && rtcTm[4] >= 0 && rtcTm[4] <= 11 && rtcTm[3] >= 1 && rtcTm[3] <= 31;
+    const bool timeOk
+        = rtcTm[2] >= 0 && rtcTm[2] <= 23 && rtcTm[1] >= 0 && rtcTm[1] <= 59 && rtcTm[0] >= 0 && rtcTm[0] <= 59;
+    return dateOk && timeOk;
+}
+
 /// @brief Write `RTC` hardware clock via `ioctl` from `tmIn`.
 /// @param fd Open `/dev/rtc0` descriptor.
 /// @param tmIn Source `9`-integer `rtc_time` buffer.
@@ -93,20 +107,17 @@ int rtcWriteIoctl(int fd, const void* tmIn) noexcept
 {
     int rtcTm[9] { };
     memcpy(rtcTm, tmIn, sizeof(rtcTm));
-    if (rtcTm[5] + 1900 < 1970 || rtcTm[5] + 1900 > 9999 || rtcTm[4] < 0 || rtcTm[4] > 11
-        || rtcTm[3] < 1 || rtcTm[3] > 31 || rtcTm[2] < 0 || rtcTm[2] > 23
-        || rtcTm[1] < 0 || rtcTm[1] > 59 || rtcTm[0] < 0 || rtcTm[0] > 59) {
+    if (!isValidRtcTm(rtcTm))
         return EINVAL;
-    }
     RtcWireTime wire { };
-    wire.year = static_cast<uint16_t>(rtcTm[5] + 1900);
-    wire.month = static_cast<uint8_t>(rtcTm[4] + 1);
-    wire.day = static_cast<uint8_t>(rtcTm[3]);
-    wire.hour = static_cast<uint8_t>(rtcTm[2]);
-    wire.minute = static_cast<uint8_t>(rtcTm[1]);
-    wire.second = static_cast<uint8_t>(rtcTm[0]);
-    wire.weekday = static_cast<uint8_t>(rtcTm[6] >= 0 ? rtcTm[6] : 0);
-    wire.yearday = static_cast<uint16_t>(rtcTm[7] >= 0 ? rtcTm[7] : 0);
+    wire.year     = static_cast<uint16_t>(rtcTm[5] + 1900);
+    wire.month    = static_cast<uint8_t>(rtcTm[4] + 1);
+    wire.day      = static_cast<uint8_t>(rtcTm[3]);
+    wire.hour     = static_cast<uint8_t>(rtcTm[2]);
+    wire.minute   = static_cast<uint8_t>(rtcTm[1]);
+    wire.second   = static_cast<uint8_t>(rtcTm[0]);
+    wire.weekday  = static_cast<uint8_t>(rtcTm[6] >= 0 ? rtcTm[6] : 0);
+    wire.yearday  = static_cast<uint16_t>(rtcTm[7] >= 0 ? rtcTm[7] : 0);
     wire.reserved = 0U;
     victorios::libc::detail::IpcLockGuard lock;
     memcpy(victorios::libc::detail::syscallTransport().sharedBuffer()->data, &wire, sizeof(wire));
@@ -116,23 +127,18 @@ int rtcWriteIoctl(int fd, const void* tmIn) noexcept
     return victorios::libc::toErrno(rc);
 }
 
-/// @brief Dispatch `ioctl` command on descriptor `fd`.
-/// @param fd Open file or device descriptor.
+/// @brief Handle `TIOCGWINSZ` and `TIOCSWINSZ` window-size ioctls.
+/// @param fd Open terminal descriptor.
 /// @param request Encoded `ioctl` request number.
-/// @param arg Optional pointer argument.
+/// @param arg Pointer to `struct winsize`.
 /// @return Zero on success, or positive `errno` on failure.
-int ioctlImpl(int fd, unsigned long request, void* arg) noexcept
+int ioctlWinSize(int fd, unsigned long request, void* arg) noexcept
 {
-    constexpr unsigned long kTiocgptn = 0x80045430UL;
-    constexpr unsigned long kTiocsptlck = 0x40045431UL;
-    constexpr unsigned long kRtcRdTime = 0x80247009UL;
-    constexpr unsigned long kRtcSetTime = 0x4024700AUL;
-
+    if (!arg)
+        return EINVAL;
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage rep { };
     if (request == TIOCGWINSZ) {
-        if (!arg)
-            return EINVAL;
-        victorios::libc::detail::IpcLockGuard lock;
-        victorios::ipc::IpcMessage rep { };
         const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
             victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 5ULL, 0ULL, rep);
         if (rc < 0LL)
@@ -140,22 +146,47 @@ int ioctlImpl(int fd, unsigned long request, void* arg) noexcept
         memcpy(arg, victorios::libc::detail::syscallTransport().sharedBuffer()->data, sizeof(struct winsize));
         return 0;
     }
-    if (request == TIOCSWINSZ) {
-        if (!arg)
-            return EINVAL;
-        victorios::libc::detail::IpcLockGuard lock;
-        memcpy(victorios::libc::detail::syscallTransport().sharedBuffer()->data, arg, sizeof(struct winsize));
-        victorios::ipc::IpcMessage rep { };
-        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 6ULL, 0ULL, rep);
-        return victorios::libc::toErrno(rc);
-    }
-    if (request == TCGETS)
-        return tcgetattr(fd, static_cast<struct termios*>(arg)) == 0 ? 0 : errno;
-    if (request == TCSETS || request == TCSETSW)
-        return tcsetattr(fd, TCSANOW, static_cast<const struct termios*>(arg)) == 0 ? 0 : errno;
-    if (request == TCSETSF)
-        return tcsetattr(fd, TCSAFLUSH, static_cast<const struct termios*>(arg)) == 0 ? 0 : errno;
+    memcpy(victorios::libc::detail::syscallTransport().sharedBuffer()->data, arg, sizeof(struct winsize));
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 6ULL, 0ULL, rep);
+    return victorios::libc::toErrno(rc);
+}
+
+/// @brief Handle `FIONBIO` non-blocking flag toggle via `Fcntl` IPC.
+/// @param fd Open file descriptor.
+/// @param arg Pointer to non-zero enable flag.
+/// @return Zero on success, or positive `errno` on failure.
+int ioctlNonBlock(int fd, void* arg) noexcept
+{
+    if (!arg)
+        return EINVAL;
+    const int nonBlock = *static_cast<const int*>(arg);
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage gRep { };
+    const int64_t curFlags = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), 3ULL, 0ULL, gRep);
+    if (curFlags < 0LL)
+        return victorios::libc::toErrno(curFlags);
+    uint64_t nextFlags = static_cast<uint64_t>(curFlags);
+    if (nonBlock != 0)
+        nextFlags |= static_cast<uint64_t>(O_NONBLOCK);
+    else
+        nextFlags &= ~static_cast<uint64_t>(O_NONBLOCK);
+    victorios::ipc::IpcMessage sRep { };
+    const int64_t sRc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), 4ULL, nextFlags, sRep);
+    return victorios::libc::toErrno(sRc);
+}
+
+/// @brief Handle foreground process-group terminal ioctls.
+/// @param fd Open terminal descriptor.
+/// @param request Encoded `ioctl` request number.
+/// @param arg Optional pointer argument.
+/// @param handled Set to true when the request was matched.
+/// @return Zero on success, or positive `errno` on failure.
+int ioctlPgrp(int fd, unsigned long request, void* arg, bool& handled) noexcept
+{
+    handled = true;
     if (request == TIOCSCTTY)
         return ptyCtlCall(fd, 7ULL, 0ULL, nullptr);
     if (request == TIOCGPGRP) {
@@ -167,11 +198,23 @@ int ioctlImpl(int fd, unsigned long request, void* arg) noexcept
         *static_cast<pid_t*>(arg) = pgrp;
         return 0;
     }
-    if (request == TIOCSPGRP) {
-        if (!arg)
-            return EINVAL;
-        return tcsetpgrp(fd, *static_cast<const pid_t*>(arg)) == 0 ? 0 : errno;
-    }
+    if (request == TIOCSPGRP)
+        return arg ? (tcsetpgrp(fd, *static_cast<const pid_t*>(arg)) == 0 ? 0 : errno) : EINVAL;
+    handled = false;
+    return 0;
+}
+
+/// @brief Handle pseudoterminal number and lock ioctls.
+/// @param fd Open terminal descriptor.
+/// @param request Encoded `ioctl` request number.
+/// @param arg Optional pointer argument.
+/// @param handled Set to true when the request was matched.
+/// @return Zero on success, or positive `errno` on failure.
+int ioctlPtyCtl(int fd, unsigned long request, void* arg, bool& handled) noexcept
+{
+    constexpr unsigned long kTiocgptn   = 0x80045430UL;
+    constexpr unsigned long kTiocsptlck = 0x40045431UL;
+    handled                             = true;
     if (request == kTiocgptn) {
         if (!arg)
             return EINVAL;
@@ -185,49 +228,81 @@ int ioctlImpl(int fd, unsigned long request, void* arg) noexcept
     if (request == kTiocsptlck) {
         if (!arg)
             return EINVAL;
-        if (*static_cast<const int*>(arg) == 0)
-            return unlockpt(fd) == 0 ? 0 : errno;
-        return 0;
+        return *static_cast<const int*>(arg) == 0 ? (unlockpt(fd) == 0 ? 0 : errno) : 0;
     }
-    if (request == FIONBIO) {
-        if (!arg)
-            return EINVAL;
-        const int nonBlock = *static_cast<const int*>(arg);
-        victorios::libc::detail::IpcLockGuard lock;
-        victorios::ipc::IpcMessage gRep { };
-        const int64_t curFlags = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), 3ULL, 0ULL, gRep);
-        if (curFlags < 0LL)
-            return victorios::libc::toErrno(curFlags);
-        uint64_t nextFlags = static_cast<uint64_t>(curFlags);
-        if (nonBlock != 0)
-            nextFlags |= static_cast<uint64_t>(O_NONBLOCK);
-        else
-            nextFlags &= ~static_cast<uint64_t>(O_NONBLOCK);
-        victorios::ipc::IpcMessage sRep { };
-        const int64_t sRc = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), 4ULL, nextFlags, sRep);
-        return victorios::libc::toErrno(sRc);
-    }
+    handled = false;
+    return 0;
+}
+
+/// @brief Handle `TCGETS` and `TCSETS*` termios ioctl requests.
+/// @param fd Open terminal descriptor.
+/// @param request Encoded `ioctl` request number.
+/// @param arg Pointer to `struct termios`.
+/// @param handled Set to true when the request was matched.
+/// @return Zero on success, or positive `errno` on failure.
+int ioctlTermios(int fd, unsigned long request, void* arg, bool& handled) noexcept
+{
+    handled = true;
+    if (request == TCGETS)
+        return tcgetattr(fd, static_cast<struct termios*>(arg)) == 0 ? 0 : errno;
+    if (request == TCSETS || request == TCSETSW)
+        return tcsetattr(fd, TCSANOW, static_cast<const struct termios*>(arg)) == 0 ? 0 : errno;
+    if (request == TCSETSF)
+        return tcsetattr(fd, TCSAFLUSH, static_cast<const struct termios*>(arg)) == 0 ? 0 : errno;
+    handled = false;
+    return 0;
+}
+
+/// @brief Handle `FIONBIO`, `FIONREAD`, and `RTC` ioctl requests.
+/// @param fd Open device descriptor.
+/// @param request Encoded `ioctl` request number.
+/// @param arg Optional pointer argument.
+/// @param handled Set to true when the request was matched.
+/// @return Zero on success, or positive `errno` on failure.
+int ioctlMiscDevice(int fd, unsigned long request, void* arg, bool& handled) noexcept
+{
+    constexpr unsigned long kRtcRdTime  = 0x80247009UL;
+    constexpr unsigned long kRtcSetTime = 0x4024700AUL;
+    handled                             = true;
+    if (request == FIONBIO)
+        return ioctlNonBlock(fd, arg);
     if (request == FIONREAD) {
         if (!arg)
             return EINVAL;
         *static_cast<int*>(arg) = 0;
         return 0;
     }
-    if (request == kRtcRdTime) {
-        if (!arg)
-            return EINVAL;
-        return rtcReadIoctl(fd, arg);
-    }
-    if (request == kRtcSetTime) {
-        if (!arg)
-            return EINVAL;
-        return rtcWriteIoctl(fd, arg);
-    }
-    if (isatty(fd) == 0)
-        return ENOTTY;
+    if (request == kRtcRdTime)
+        return arg ? rtcReadIoctl(fd, arg) : EINVAL;
+    if (request == kRtcSetTime)
+        return arg ? rtcWriteIoctl(fd, arg) : EINVAL;
+    handled = false;
     return 0;
+}
+
+/// @brief Dispatch `ioctl` command on descriptor `fd`.
+/// @param fd Open file or device descriptor.
+/// @param request Encoded `ioctl` request number.
+/// @param arg Optional pointer argument.
+/// @return Zero on success, or positive `errno` on failure.
+int ioctlImpl(int fd, unsigned long request, void* arg) noexcept
+{
+    if (request == TIOCGWINSZ || request == TIOCSWINSZ)
+        return ioctlWinSize(fd, request, arg);
+    bool handled = false;
+    int err      = ioctlTermios(fd, request, arg, handled);
+    if (handled)
+        return err;
+    err = ioctlPgrp(fd, request, arg, handled);
+    if (handled)
+        return err;
+    err = ioctlPtyCtl(fd, request, arg, handled);
+    if (handled)
+        return err;
+    err = ioctlMiscDevice(fd, request, arg, handled);
+    if (handled)
+        return err;
+    return isatty(fd) == 0 ? ENOTTY : 0;
 }
 
 } // namespace
@@ -319,8 +394,7 @@ int tcsetattr(int fd, int optional_actions, const struct termios* termios_p)
         errno = EINVAL;
         return -1;
     }
-    if (optional_actions != TCSANOW && optional_actions != TCSADRAIN
-        && optional_actions != TCSAFLUSH) {
+    if (optional_actions != TCSANOW && optional_actions != TCSADRAIN && optional_actions != TCSAFLUSH) {
         errno = EINVAL;
         return -1;
     }
@@ -328,7 +402,7 @@ int tcsetattr(int fd, int optional_actions, const struct termios* termios_p)
     memcpy(victorios::libc::detail::syscallTransport().sharedBuffer()->data, termios_p, sizeof(*termios_p));
     victorios::ipc::IpcMessage rep { };
     const uint64_t flushFlag = (optional_actions == TCSAFLUSH) ? 1ULL : 0ULL;
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+    const int64_t rc         = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 4ULL, flushFlag, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
@@ -412,13 +486,12 @@ void cfmakeraw(struct termios* termios_p)
 {
     if (!termios_p)
         return;
-    termios_p->c_iflag &= ~static_cast<tcflag_t>(
-        IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+    termios_p->c_iflag &= ~static_cast<tcflag_t>(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
     termios_p->c_oflag &= ~static_cast<tcflag_t>(OPOST);
     termios_p->c_lflag &= ~static_cast<tcflag_t>(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
     termios_p->c_cflag &= ~static_cast<tcflag_t>(CSIZE | PARENB);
     termios_p->c_cflag |= CS8;
-    termios_p->c_cc[VMIN] = 1U;
+    termios_p->c_cc[VMIN]  = 1U;
     termios_p->c_cc[VTIME] = 0U;
 }
 
@@ -458,8 +531,7 @@ pid_t tcgetsid(int fd)
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::Tcgetsid, static_cast<uint64_t>(static_cast<int64_t>(fd)), 0ULL, 0ULL,
-        rep);
+        victorios::ipc::PosixOp::Tcgetsid, static_cast<uint64_t>(static_cast<int64_t>(fd)), 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -473,6 +545,7 @@ pid_t tcgetsid(int fd)
 /// @return Zero or request-specific non-negative value, or `-1`.
 int ioctl(int fd, unsigned long request, ...)
 {
+    // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list args;
     va_start(args, request);
     void* arg = va_arg(args, void*);
@@ -563,8 +636,7 @@ char* ptsname(int fd)
 /// @param termp Optional initial terminal attributes.
 /// @param winp Optional initial window dimensions.
 /// @return Zero on success, or `-1`.
-int openpty(int* amaster, int* aslave, char* name, const struct termios* termp,
-    const struct winsize* winp)
+int openpty(int* amaster, int* aslave, char* name, const struct termios* termp, const struct winsize* winp)
 {
     if (!amaster || !aslave) {
         errno = EINVAL;
@@ -598,9 +670,9 @@ int openpty(int* amaster, int* aslave, char* name, const struct termios* termp,
     if (winp)
         (void)ioctl(slave, TIOCSWINSZ, winp);
     if (name)
-        strcpy(name, slavePath);
+        memcpy(name, slavePath, strlen(slavePath) + 1U);
     *amaster = master;
-    *aslave = slave;
+    *aslave  = slave;
     return 0;
 }
 
@@ -632,7 +704,7 @@ pid_t forkpty(int* amaster, char* name, const struct termios* termp, const struc
         return -1;
     }
     int master = -1;
-    int slave = -1;
+    int slave  = -1;
     if (openpty(&master, &slave, name, termp, winp) != 0)
         return -1;
     const pid_t pid = fork();

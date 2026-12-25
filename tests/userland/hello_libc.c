@@ -29,9 +29,9 @@ static int test_sockets(void)
     if (setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0)
         return 11;
     struct sockaddr_in addr = { 0 };
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(18080);
+    addr.sin_family         = AF_INET;
+    addr.sin_addr.s_addr    = htonl(INADDR_LOOPBACK);
+    addr.sin_port           = htons(18080);
     if (bind(srv, (struct sockaddr*)&addr, sizeof(addr)) != 0 || listen(srv, 4) != 0)
         return 12;
 
@@ -39,8 +39,8 @@ static int test_sockets(void)
     if (cli < 0 || connect(cli, (struct sockaddr*)&addr, sizeof(addr)) != 0)
         return 13;
     struct sockaddr_in peer = { 0 };
-    socklen_t plen = sizeof(peer);
-    int acc = accept(srv, (struct sockaddr*)&peer, &plen);
+    socklen_t plen          = sizeof(peer);
+    int acc                 = accept(srv, (struct sockaddr*)&peer, &plen);
     if (acc < 0)
         return 14;
 
@@ -50,10 +50,10 @@ static int test_sockets(void)
     if (recv(acc, rbuf, sizeof(rbuf), 0) != 4 || memcmp(rbuf, "tcp!", 4) != 0)
         return 16;
     struct sockaddr_in pname = { 0 };
-    socklen_t pnlen = sizeof(pname);
+    socklen_t pnlen          = sizeof(pname);
     if (getpeername(cli, (struct sockaddr*)&pname, &pnlen) != 0 || ntohs(pname.sin_port) != 18080)
         return 17;
-    int stype = 0;
+    int stype      = 0;
     socklen_t slen = sizeof(stype);
     if (getsockopt(cli, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0 || stype != SOCK_STREAM)
         return 18;
@@ -67,18 +67,18 @@ static int test_sockets(void)
     if (usrv < 0 || ucli < 0)
         return 19;
     struct sockaddr_in uaddr = { 0 };
-    uaddr.sin_family = AF_INET;
-    uaddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    uaddr.sin_port = htons(18081);
+    uaddr.sin_family         = AF_INET;
+    uaddr.sin_addr.s_addr    = htonl(INADDR_LOOPBACK);
+    uaddr.sin_port           = htons(18081);
     if (bind(usrv, (struct sockaddr*)&uaddr, sizeof(uaddr)) != 0)
         return 20;
     if (sendto(ucli, "udp!", 4, 0, (struct sockaddr*)&uaddr, sizeof(uaddr)) != 4)
         return 21;
     struct sockaddr_in usrc = { 0 };
-    socklen_t uslen = sizeof(usrc);
+    socklen_t uslen         = sizeof(usrc);
     memset(rbuf, 0, sizeof(rbuf));
-    if (recvfrom(usrv, rbuf, sizeof(rbuf), 0, (struct sockaddr*)&usrc, &uslen) != 4
-        || memcmp(rbuf, "udp!", 4) != 0 || usrc.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
+    if (recvfrom(usrv, rbuf, sizeof(rbuf), 0, (struct sockaddr*)&usrc, &uslen) != 4 || memcmp(rbuf, "udp!", 4) != 0
+        || usrc.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
         return 22;
     close(ucli);
     close(usrv);
@@ -87,8 +87,7 @@ static int test_sockets(void)
     int sp[2] = { -1, -1 };
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp) != 0)
         return 23;
-    if (send(sp[0], "ux", 2, 0) != 2 || recv(sp[1], rbuf, sizeof(rbuf), 0) != 2
-        || memcmp(rbuf, "ux", 2) != 0)
+    if (send(sp[0], "ux", 2, 0) != 2 || recv(sp[1], rbuf, sizeof(rbuf), 0) != 2 || memcmp(rbuf, "ux", 2) != 0)
         return 24;
     close(sp[0]);
     close(sp[1]);
@@ -102,28 +101,27 @@ static int test_sockets(void)
         close(raw);
         return 26;
     }
-    struct sockaddr_in gw = { 0 };
-    gw.sin_family = AF_INET;
-    gw.sin_addr.s_addr = htonl(0x0A000202U);
+    struct sockaddr_in gw     = { 0 };
+    gw.sin_family             = AF_INET;
+    gw.sin_addr.s_addr        = htonl(0x0A000202U);
     unsigned char icmpReq[12] = { 8, 0, 0, 0, 0x12, 0x34, 0, 1, 't', 'e', 's', 't' };
-    uint32_t sum = 0;
+    uint32_t sum              = 0;
     for (size_t i = 0; i < sizeof(icmpReq); i += 2)
         sum += ((uint32_t)icmpReq[i] << 8U) | icmpReq[i + 1];
     sum = (sum >> 16U) + (sum & 0xFFFFU);
     sum += (sum >> 16U);
     uint16_t csum = (uint16_t)(~sum & 0xFFFFU);
-    icmpReq[2] = (unsigned char)(csum >> 8U);
-    icmpReq[3] = (unsigned char)(csum & 0xFFU);
+    icmpReq[2]    = (unsigned char)(csum >> 8U);
+    icmpReq[3]    = (unsigned char)(csum & 0xFFU);
 
-    if (sendto(raw, icmpReq, sizeof(icmpReq), 0, (struct sockaddr*)&gw, sizeof(gw))
-        != (ssize_t)sizeof(icmpReq)) {
+    if (sendto(raw, icmpReq, sizeof(icmpReq), 0, (struct sockaddr*)&gw, sizeof(gw)) != (ssize_t)sizeof(icmpReq)) {
         close(raw);
         return 27;
     }
     unsigned char icmpRep[128] = { 0 };
-    struct sockaddr_in rsrc = { 0 };
-    socklen_t rslen = sizeof(rsrc);
-    ssize_t rbytes = recvfrom(raw, icmpRep, sizeof(icmpRep), 0, (struct sockaddr*)&rsrc, &rslen);
+    struct sockaddr_in rsrc    = { 0 };
+    socklen_t rslen            = sizeof(rsrc);
+    ssize_t rbytes             = recvfrom(raw, icmpRep, sizeof(icmpRep), 0, (struct sockaddr*)&rsrc, &rslen);
     close(raw);
     if (rbytes < 28 || icmpRep[20] != 0 || ntohl(rsrc.sin_addr.s_addr) != 0x0A000202U)
         return 28;
@@ -144,7 +142,7 @@ static int test_ext2_storage(void)
     if (symlink("/mnt/persist.txt", "/mnt/smoke_dir/link") != 0)
         return 32;
     char lbuf[64] = { 0 };
-    ssize_t llen = readlink("/mnt/smoke_dir/link", lbuf, sizeof(lbuf) - 1U);
+    ssize_t llen  = readlink("/mnt/smoke_dir/link", lbuf, sizeof(lbuf) - 1U);
     if (llen != 16 || memcmp(lbuf, "/mnt/persist.txt", 16) != 0)
         return 33;
 
@@ -182,8 +180,7 @@ static int test_ext2_storage(void)
     if (memcmp(big, chk, sizeof(big)) != 0)
         return 38;
 
-    if (unlink("/mnt/smoke_dir/big.bin") != 0 || unlink("/mnt/smoke_dir/link") != 0
-        || rmdir("/mnt/smoke_dir") != 0)
+    if (unlink("/mnt/smoke_dir/big.bin") != 0 || unlink("/mnt/smoke_dir/link") != 0 || rmdir("/mnt/smoke_dir") != 0)
         return 39;
 
     int pfd = open("/mnt/persist.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
@@ -231,18 +228,17 @@ static int test_hardware_rtc(void)
     }
     close(fd);
 
-    struct timespec rt = { 0, 0 };
+    struct timespec rt   = { 0, 0 };
     struct timespec mono = { 0, 0 };
     if (clock_gettime(CLOCK_REALTIME, &rt) != 0 || rt.tv_sec < 1735689600L)
         return 54;
     if (clock_gettime(CLOCK_MONOTONIC, &mono) != 0 || mono.tv_sec < 0 || mono.tv_sec >= 3600)
         return 55;
 
-    struct timespec origRt = rt;
+    struct timespec origRt  = rt;
     struct timespec shifted = { origRt.tv_sec + 120L, 123000000L };
     struct timespec checkRt = { 0, 0 };
-    if (clock_settime(CLOCK_REALTIME, &shifted) != 0
-        || clock_gettime(CLOCK_REALTIME, &checkRt) != 0
+    if (clock_settime(CLOCK_REALTIME, &shifted) != 0 || clock_gettime(CLOCK_REALTIME, &checkRt) != 0
         || checkRt.tv_sec < origRt.tv_sec + 115L) {
         return 56;
     }
@@ -292,8 +288,8 @@ static int test_pty(void)
     // Verify TIOCSWINSZ / TIOCGWINSZ propagation between slave and master.
     struct winsize wsSet = { 40, 120, 0, 0 };
     struct winsize wsGot = { 0, 0, 0, 0 };
-    if (ioctl(pts, TIOCSWINSZ, &wsSet) != 0 || ioctl(ptm, TIOCGWINSZ, &wsGot) != 0
-        || wsGot.ws_row != 40 || wsGot.ws_col != 120) {
+    if (ioctl(pts, TIOCSWINSZ, &wsSet) != 0 || ioctl(ptm, TIOCGWINSZ, &wsGot) != 0 || wsGot.ws_row != 40
+        || wsGot.ws_col != 120) {
         close(pts);
         close(ptm);
         return 66;
@@ -307,8 +303,8 @@ static int test_pty(void)
     }
     char sBuf[16] = { 0 };
     char mBuf[16] = { 0 };
-    if (read(pts, sBuf, sizeof(sBuf) - 1U) != 3 || strcmp(sBuf, "hi\n") != 0
-        || read(ptm, mBuf, sizeof(mBuf) - 1U) != 4 || strcmp(mBuf, "hi\r\n") != 0) {
+    if (read(pts, sBuf, sizeof(sBuf) - 1U) != 3 || strcmp(sBuf, "hi\n") != 0 || read(ptm, mBuf, sizeof(mBuf) - 1U) != 4
+        || strcmp(mBuf, "hi\r\n") != 0) {
         close(pts);
         close(ptm);
         return 68;
@@ -322,8 +318,8 @@ static int test_pty(void)
         return 69;
     }
     cfmakeraw(&raw);
-    if (tcsetattr(pts, TCSAFLUSH, &raw) != 0 || write(ptm, "raw", 3) != 3
-        || read(pts, sBuf, 3) != 3 || memcmp(sBuf, "raw", 3) != 0) {
+    if (tcsetattr(pts, TCSAFLUSH, &raw) != 0 || write(ptm, "raw", 3) != 3 || read(pts, sBuf, 3) != 3
+        || memcmp(sBuf, "raw", 3) != 0) {
         close(pts);
         close(ptm);
         return 70;
@@ -333,9 +329,9 @@ static int test_pty(void)
     close(ptm);
 
     // forkpty() child inherits slave as 0/1/2 with login_tty and OPOST ONLCR.
-    int fm = -1;
+    int fm         = -1;
     char fname[64] = { 0 };
-    pid_t fpid = forkpty(&fm, fname, NULL, NULL);
+    pid_t fpid     = forkpty(&fm, fname, NULL, NULL);
     if (fpid < 0)
         return 71;
     if (fpid == 0) {
@@ -370,8 +366,7 @@ static int test_pty(void)
 
 static int test_cow_fork(void)
 {
-    unsigned char* anon = (unsigned char*)mmap(
-        NULL, 8192U, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char* anon = (unsigned char*)mmap(NULL, 8192U, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (anon == MAP_FAILED)
         return 80;
     unsigned char* heapBuf = (unsigned char*)malloc(4096U);
@@ -381,11 +376,11 @@ static int test_cow_fork(void)
     }
 
     volatile unsigned char stackGuard[4096];
-    stackGuard[0] = 0x11U;
+    stackGuard[0]    = 0x11U;
     stackGuard[4095] = 0x22U;
-    anon[0] = 0x33U;
-    anon[4096] = 0x44U;
-    heapBuf[0] = 0x55U;
+    anon[0]          = 0x33U;
+    anon[4096]       = 0x44U;
+    heapBuf[0]       = 0x55U;
 
     pid_t child = fork();
     if (child < 0) {
@@ -394,15 +389,15 @@ static int test_cow_fork(void)
         return 82;
     }
     if (child == 0) {
-        if (stackGuard[0] != 0x11U || stackGuard[4095] != 0x22U || anon[0] != 0x33U
-            || anon[4096] != 0x44U || heapBuf[0] != 0x55U) {
+        if (stackGuard[0] != 0x11U || stackGuard[4095] != 0x22U || anon[0] != 0x33U || anon[4096] != 0x44U
+            || heapBuf[0] != 0x55U) {
             _exit(83);
         }
-        stackGuard[0] = 0xA1U;
+        stackGuard[0]    = 0xA1U;
         stackGuard[4095] = 0xA2U;
-        anon[0] = 0xA3U;
-        anon[4096] = 0xA4U;
-        heapBuf[0] = 0xA5U;
+        anon[0]          = 0xA3U;
+        anon[4096]       = 0xA4U;
+        heapBuf[0]       = 0xA5U;
 
         pid_t grand = fork();
         if (grand < 0)
@@ -429,13 +424,13 @@ static int test_cow_fork(void)
     }
 
     // Parent must retain its original pre-fork bytes, and mutating them triggers parent CoW split.
-    if (stackGuard[0] != 0x11U || stackGuard[4095] != 0x22U || anon[0] != 0x33U
-        || anon[4096] != 0x44U || heapBuf[0] != 0x55U) {
+    if (stackGuard[0] != 0x11U || stackGuard[4095] != 0x22U || anon[0] != 0x33U || anon[4096] != 0x44U
+        || heapBuf[0] != 0x55U) {
         free(heapBuf);
         munmap(anon, 8192U);
         return 89;
     }
-    anon[0] = 0x77U;
+    anon[0]    = 0x77U;
     anon[4096] = 0x88U;
     heapBuf[0] = 0x99U;
     if (anon[0] != 0x77U || anon[4096] != 0x88U || heapBuf[0] != 0x99U) {
@@ -477,8 +472,7 @@ static int test_at_and_metadata_root(const char* rootPath, int baseErr)
         close(regFd);
         return baseErr + 5;
     }
-    if (fchmodat(dirfd, "at_sub/a.txt", 0600, 0) != 0
-        || fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0
+    if (fchmodat(dirfd, "at_sub/a.txt", 0600, 0) != 0 || fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0
         || (st.st_mode & 0777) != 0600) {
         close(regFd);
         return baseErr + 6;
@@ -526,47 +520,40 @@ static int test_at_and_metadata_root(const char* rootPath, int baseErr)
         return baseErr + 14;
     }
 
-    if (fchownat(dirfd, "at_sub/a.txt", 1000, (gid_t)-1, 0) != 0
-        || fchown(regFd, (uid_t)-1, 1001) != 0
+    if (fchownat(dirfd, "at_sub/a.txt", 1000, (gid_t)-1, 0) != 0 || fchown(regFd, (uid_t)-1, 1001) != 0
         || fchownat(dirfd, "at_sub/sym", 42, 43, AT_SYMLINK_NOFOLLOW) != 0) {
         close(regFd);
         return baseErr + 15;
     }
     struct stat fst = { 0 };
-    if (fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0 || st.st_uid != 1000 || st.st_gid != 1001
-        || fstat(regFd, &fst) != 0 || fst.st_uid != 1000 || fst.st_gid != 1001
-        || fstatat(dirfd, "at_sub/sym", &lst, AT_SYMLINK_NOFOLLOW) != 0
+    if (fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0 || st.st_uid != 1000 || st.st_gid != 1001 || fstat(regFd, &fst) != 0
+        || fst.st_uid != 1000 || fst.st_gid != 1001 || fstatat(dirfd, "at_sub/sym", &lst, AT_SYMLINK_NOFOLLOW) != 0
         || lst.st_uid != 42 || lst.st_gid != 43) {
         close(regFd);
         return baseErr + 16;
     }
 
     struct timespec ts1[2] = { { 1700000100, 0 }, { 1700000200, 0 } };
-    if (utimensat(dirfd, "at_sub/a.txt", ts1, 0) != 0
-        || fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0
+    if (utimensat(dirfd, "at_sub/a.txt", ts1, 0) != 0 || fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0
         || st.st_atim.tv_sec != 1700000100 || st.st_mtim.tv_sec != 1700000200) {
         close(regFd);
         return baseErr + 17;
     }
     struct timespec ts2[2] = { { 1700000400, 0 }, { 0, UTIME_OMIT } };
-    if (futimens(regFd, ts2) != 0
-        || fstat(regFd, &fst) != 0
-        || fst.st_atim.tv_sec != 1700000400 || fst.st_mtim.tv_sec != 1700000200) {
+    if (futimens(regFd, ts2) != 0 || fstat(regFd, &fst) != 0 || fst.st_atim.tv_sec != 1700000400
+        || fst.st_mtim.tv_sec != 1700000200) {
         close(regFd);
         return baseErr + 18;
     }
-    if (utimensat(dirfd, "at_sub/a.txt", NULL, 0) != 0
-        || fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0
+    if (utimensat(dirfd, "at_sub/a.txt", NULL, 0) != 0 || fstatat(dirfd, "at_sub/a.txt", &st, 0) != 0
         || st.st_mtim.tv_sec < 1700000000) {
         close(regFd);
         return baseErr + 19;
     }
 
     close(regFd);
-    if (unlinkat(dirfd, "at_sub/moved", 0) != 0
-        || unlinkat(dirfd, "at_sub/sym", 0) != 0
-        || unlinkat(dirfd, "at_sub/a.txt", 0) != 0
-        || unlinkat(dirfd, "at_sub", AT_REMOVEDIR) != 0) {
+    if (unlinkat(dirfd, "at_sub/moved", 0) != 0 || unlinkat(dirfd, "at_sub/sym", 0) != 0
+        || unlinkat(dirfd, "at_sub/a.txt", 0) != 0 || unlinkat(dirfd, "at_sub", AT_REMOVEDIR) != 0) {
         close(dirfd);
         return baseErr + 20;
     }

@@ -87,12 +87,12 @@ inline constexpr size_t kSignalNameCount = sizeof(kSignalNames) / sizeof(kSignal
 /// @return Zero on success, or `-1` on invalid signal or undersized buffer.
 constexpr int sig2strCore(int signum, char* outBuf, size_t outCap) noexcept
 {
-    if (outBuf == nullptr || outCap == 0U)
+    if ((outBuf == nullptr) || (outCap == 0U))
         return -1;
     for (size_t idx = 0U; idx < kSignalNameCount; ++idx) {
         if (kSignalNames[idx].number == signum) {
             const char* src = kSignalNames[idx].name;
-            size_t i = 0U;
+            size_t i        = 0U;
             while (src[i] != '\0') {
                 if (i + 1U >= outCap)
                     return -1;
@@ -112,14 +112,14 @@ constexpr int sig2strCore(int signum, char* outBuf, size_t outCap) noexcept
 /// @return Zero on success, or `-1` when `name` is null or unknown.
 constexpr int str2sigCore(const char* name, int& outSignum) noexcept
 {
-    if (name == nullptr || name[0] == '\0')
+    if ((name == nullptr) || (name[0] == '\0'))
         return -1;
     for (size_t idx = 0U; idx < kSignalNameCount; ++idx) {
         const char* cand = kSignalNames[idx].name;
-        size_t i = 0U;
-        while (cand[i] != '\0' && name[i] == cand[i])
+        size_t i         = 0U;
+        while ((cand[i] != '\0') && (name[i] == cand[i]))
             ++i;
-        if (cand[i] == '\0' && name[i] == '\0') {
+        if ((cand[i] == '\0') && (name[i] == '\0')) {
             outSignum = kSignalNames[idx].number;
             return 0;
         }

@@ -3,7 +3,7 @@
 int main(void)
 {
     const char* path = "/tmp/ansi_ftell.txt";
-    FILE* f = fopen(path, "w+");
+    FILE* f          = fopen(path, "w+");
     CHECK(f != NULL);
     fputs("abcdef", f);
     CHECK(ftell(f) == 6L && ftello(f) == 6);

@@ -39,7 +39,7 @@ std::vector<uint8_t> buildTestTar(const char* name, const std::string& body)
     hdr.version[1] = '0';
 
     const auto* raw = reinterpret_cast<const uint8_t*>(&hdr);
-    uint64_t sum = 0ULL;
+    uint64_t sum    = 0ULL;
     for (size_t i = 0U; i < kTarBlockSize; ++i)
         sum += raw[i];
     writeOctalVfs(hdr.chksum, sizeof(hdr.chksum), sum);
@@ -67,7 +67,7 @@ TEST(VfsTest, NormalizesPathsMountsTarAndSupportsCreateReadWriteUnlink)
     ASSERT_TRUE(VfsCore::normalizePath("/../../", norm, sizeof(norm), normLen));
     EXPECT_EQ(std::string(norm, normLen), "/");
 
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
@@ -138,7 +138,7 @@ TEST(VfsTest, NormalizesPathsMountsTarAndSupportsCreateReadWriteUnlink)
 
 TEST(VfsTest, ManagesPipePoolAndRejectsInvalidIndices)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
@@ -184,7 +184,7 @@ TEST(VfsTest, ResolvesRelativePathsListsDirectoriesAndFollowsSymlinks)
     EXPECT_EQ(std::string(out, outLen), "/bin/sh");
     EXPECT_FALSE(VfsCore::resolvePath("/etc", "", out, sizeof(out), outLen));
 
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
     const auto tar = buildTestTar("etc/motd", "hello-m6\n");
@@ -213,14 +213,14 @@ TEST(VfsTest, ResolvesRelativePathsListsDirectoriesAndFollowsSymlinks)
 
 TEST(VfsTest, SupportsDevicesSymlinksRenameRmdirChmodTruncateLinkAndUnlinkedOpenRefs)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
     int32_t nullNode = -1;
     int32_t zeroNode = -1;
     int32_t rtc0Node = -1;
-    int32_t rtcNode = -1;
+    int32_t rtcNode  = -1;
     ASSERT_EQ(vfs.open("/dev/null", kOpenReadWrite, nullNode), 0LL);
     ASSERT_EQ(vfs.open("/dev/zero", kOpenReadWrite, zeroNode), 0LL);
     ASSERT_EQ(vfs.open("/dev/rtc0", kOpenReadOnly, rtc0Node), 0LL);
@@ -229,7 +229,7 @@ TEST(VfsTest, SupportsDevicesSymlinksRenameRmdirChmodTruncateLinkAndUnlinkedOpen
     EXPECT_EQ(vfs.nodeDeviceKind(zeroNode), DeviceKind::Zero);
     EXPECT_EQ(vfs.nodeDeviceKind(rtc0Node), DeviceKind::Rtc);
     EXPECT_EQ(vfs.nodeDeviceKind(rtcNode), DeviceKind::Rtc);
-    int32_t ptmxNode = -1;
+    int32_t ptmxNode   = -1;
     int32_t ptsDirNode = -1;
     ASSERT_EQ(vfs.open("/dev/ptmx", kOpenReadWrite, ptmxNode), 0LL);
     ASSERT_EQ(vfs.open("/dev/pts", kOpenReadOnly | kOpenDirectory, ptsDirNode), 0LL);
@@ -369,25 +369,40 @@ TEST(VfsTest, UpdatesOwnershipAndTimestampsOnFilesSymlinksAndOpenNodes)
     EXPECT_EQ(st.gid, 2000U);
 
     // Timestamps: update both, then atime-only, then mtime-only, then omit-both.
-    ASSERT_EQ(vfs->utimens("/tmp/meta.txt", 1700000100LL, true, 1700000200LL, true, 1700000300LL), 0LL);
+    ASSERT_EQ(vfs->utimens("/tmp/meta.txt",
+                  victorios::fs::UtimensSpec { .atimeSec = 1700000100LL,
+                      .updateAtime                       = true,
+                      .mtimeSec                          = 1700000200LL,
+                      .updateMtime                       = true,
+                      .ctimeSec                          = 1700000300LL }),
+        0LL);
     ASSERT_EQ(vfs->stat("/tmp/meta.txt", st), 0LL);
     EXPECT_EQ(st.atimeSec, 1700000100LL);
     EXPECT_EQ(st.mtimeSec, 1700000200LL);
     EXPECT_EQ(st.ctimeSec, 1700000300LL);
 
-    ASSERT_EQ(vfs->futimens(fd, 1700000400LL, true, 0LL, false, 1700000500LL), 0LL);
+    ASSERT_EQ(
+        vfs->futimens(
+            fd, victorios::fs::UtimensSpec { .atimeSec = 1700000400LL, .updateAtime = true, .ctimeSec = 1700000500LL }),
+        0LL);
     ASSERT_EQ(vfs->statNode(fd, st), 0LL);
     EXPECT_EQ(st.atimeSec, 1700000400LL);
     EXPECT_EQ(st.mtimeSec, 1700000200LL);
     EXPECT_EQ(st.ctimeSec, 1700000500LL);
 
-    ASSERT_EQ(vfs->utimens("/tmp/meta.lnk", 0LL, false, 1700000600LL, true, 1700000700LL, false), 0LL);
+    ASSERT_EQ(
+        vfs->utimens("/tmp/meta.lnk",
+            victorios::fs::UtimensSpec { .mtimeSec = 1700000600LL, .updateMtime = true, .ctimeSec = 1700000700LL },
+            false),
+        0LL);
     ASSERT_EQ(vfs->lstat("/tmp/meta.lnk", lst), 0LL);
     EXPECT_EQ(lst.atimeSec, 0LL);
     EXPECT_EQ(lst.mtimeSec, 1700000600LL);
     EXPECT_EQ(lst.ctimeSec, 1700000700LL);
 
-    ASSERT_EQ(vfs->futimens(fd, 1LL, false, 2LL, false, 9999999999LL), 0LL);
+    ASSERT_EQ(
+        vfs->futimens(fd, victorios::fs::UtimensSpec { .atimeSec = 1LL, .mtimeSec = 2LL, .ctimeSec = 9999999999LL }),
+        0LL);
     ASSERT_EQ(vfs->statNode(fd, st), 0LL);
     EXPECT_EQ(st.ctimeSec, 1700000500LL);
 
@@ -395,9 +410,12 @@ TEST(VfsTest, UpdatesOwnershipAndTimestampsOnFilesSymlinksAndOpenNodes)
     EXPECT_EQ(vfs->chown("/tmp/missing", 1U, 1U), kErrNoEnt);
     EXPECT_EQ(vfs->fchown(-1, 1U, 1U), kErrBadCap);
     EXPECT_EQ(vfs->fchown(500, 1U, 1U), kErrBadCap);
-    EXPECT_EQ(vfs->utimens("/tmp/missing", 1LL, true, 1LL, true, 1LL), kErrNoEnt);
-    EXPECT_EQ(vfs->futimens(-1, 1LL, true, 1LL, true, 1LL), kErrBadCap);
-    EXPECT_EQ(vfs->futimens(500, 1LL, true, 1LL, true, 1LL), kErrBadCap);
+    const victorios::fs::UtimensSpec errSpec {
+        .atimeSec = 1LL, .updateAtime = true, .mtimeSec = 1LL, .updateMtime = true, .ctimeSec = 1LL
+    };
+    EXPECT_EQ(vfs->utimens("/tmp/missing", errSpec), kErrNoEnt);
+    EXPECT_EQ(vfs->futimens(-1, errSpec), kErrBadCap);
+    EXPECT_EQ(vfs->futimens(500, errSpec), kErrBadCap);
 
     EXPECT_EQ(vfs->closeNode(fd), 0LL);
 }
@@ -410,17 +428,17 @@ TEST(VfsTest, EnforcesDacStickyBitAndSetuidBitsForNonRootCallers)
     using victorios::sys::kModeSticky;
     using victorios::sys::ProcessCredentials;
 
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
     ProcessCredentials user = ProcessCredentials::root();
-    user.uid = 1000U;
-    user.euid = 1000U;
-    user.suid = 1000U;
-    user.gid = 100U;
-    user.egid = 100U;
-    user.sgid = 100U;
+    user.uid                = 1000U;
+    user.euid               = 1000U;
+    user.suid               = 1000U;
+    user.gid                = 100U;
+    user.egid               = 100U;
+    user.sgid               = 100U;
 
     // Root creates a 0600 file owned by root and a sticky world-writable directory.
     int32_t node = -1;
@@ -466,25 +484,23 @@ TEST(VfsTest, EnforcesDacStickyBitAndSetuidBitsForNonRootCallers)
     ASSERT_EQ(vfs.closeNode(node), 0LL);
     EXPECT_EQ(vfs.unlink("/tmp/sticky/other.txt", user), kErrPermission);
     ProcessCredentials owner = user;
-    owner.uid = 0U;
-    owner.euid = 0U;
+    owner.uid                = 0U;
+    owner.euid               = 0U;
     EXPECT_EQ(vfs.unlink("/tmp/sticky/other.txt", owner), 0LL);
 
     // Directory without write permission rejects creation for non-root.
     ASSERT_EQ(vfs.mkdir("/tmp/nowrite", victorios::sys::kRootCreds), 0LL);
     ASSERT_EQ(vfs.chmod("/tmp/nowrite", 0555U), 0LL);
-    EXPECT_EQ(vfs.open("/tmp/nowrite/x", kOpenCreate | kOpenWriteOnly, node, 0644U, user),
-        kErrPermission);
+    EXPECT_EQ(vfs.open("/tmp/nowrite/x", kOpenCreate | kOpenWriteOnly, node, 0644U, user), kErrPermission);
     EXPECT_EQ(vfs.mkdir("/tmp/nowrite/d", user), kErrPermission);
     // Search permission denial on a parent blocks access.
     ASSERT_EQ(vfs.chmod("/tmp/nowrite", 0111U), 0LL);
-    ASSERT_EQ(vfs.open("/tmp/nowrite/x", kOpenCreate | kOpenWriteOnly, node, 0644U, user),
-        kErrPermission);
+    ASSERT_EQ(vfs.open("/tmp/nowrite/x", kOpenCreate | kOpenWriteOnly, node, 0644U, user), kErrPermission);
 }
 
 TEST(VfsTest, HardLinksShareOneInodeWithAccurateNlinkAndDev)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
@@ -544,7 +560,7 @@ TEST(VfsTest, HardLinksShareOneInodeWithAccurateNlinkAndDev)
 
 TEST(VfsTest, HardLinkUnlinkWhileOpenKeepsDataUntilLastClose)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
@@ -574,7 +590,7 @@ TEST(VfsTest, HardLinkUnlinkWhileOpenKeepsDataUntilLastClose)
 
 TEST(VfsTest, HardLinkToDirectoryFailsAndRenameKeepsSharedInode)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
     ASSERT_EQ(vfs.mkdir("/tmp/dir"), 0LL);
@@ -604,7 +620,7 @@ TEST(VfsTest, HardLinkToDirectoryFailsAndRenameKeepsSharedInode)
 
 TEST(VfsTest, ConfinesSymlinksWithinChrootDirectory)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
     ASSERT_EQ(vfs.mkdir("/jail"), 0LL);
@@ -646,7 +662,7 @@ TEST(VfsTest, ConfinesSymlinksWithinChrootDirectory)
 
 TEST(VfsTest, EnforcesTmpStickyRtcModeAndClearsSetuidOnWriteTruncateChown)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
@@ -659,10 +675,10 @@ TEST(VfsTest, EnforcesTmpStickyRtcModeAndClearsSetuidOnWriteTruncateChown)
     EXPECT_EQ(st.mode, 0644U);
 
     victorios::sys::ProcessCredentials user { };
-    user.uid = 1000U;
+    user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
-    user.gid = 1000U;
+    user.gid  = 1000U;
     user.egid = 1000U;
     user.sgid = 1000U;
 
@@ -700,15 +716,15 @@ TEST(VfsTest, EnforcesTmpStickyRtcModeAndClearsSetuidOnWriteTruncateChown)
 
 TEST(VfsTest, EnforcesStatSearchPermSubtreeRenameAndCycleRejection)
 {
-    auto vfsPtr = std::make_unique<VfsCore>();
+    auto vfsPtr  = std::make_unique<VfsCore>();
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
     victorios::sys::ProcessCredentials user { };
-    user.uid = 1000U;
+    user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
-    user.gid = 1000U;
+    user.gid  = 1000U;
     user.egid = 1000U;
     user.sgid = 1000U;
 

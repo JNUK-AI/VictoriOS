@@ -1,37 +1,73 @@
 #!/usr/bin/env python3
+"""Boot VictoriOS with four virtual CPUs under QEMU and verify SMP output."""
+
 import pathlib
 import shutil
 import subprocess
 import sys
 
+EXPECTED_EXIT = (0x10 << 1) | 1
+OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
+OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        print("usage: test_smp_boot.py <build_dir>", file=sys.stderr)
-        return 2
+REQUIRED_LINES = (
+    "[VICTORIOS] Microkernel booted",
+    "BootInfo: valid",
+    "KernelVirtBase: 0xffffffff80000000",
+    "[VICTORIOS] PMM: OK",
+    "[VICTORIOS] Heap: OK",
+    "[VICTORIOS] IDT int3: OK",
+    "[VICTORIOS] LAPIC timer: OK",
+    "[VICTORIOS] IOAPIC: OK",
+    "[VICTORIOS] IOMMU VT-d: OK",
+    "[VICTORIOS] SMP CPUs online: 4/4",
+    "[VICTORIOS] SMP TLB shootdown: OK",
+    "[VICTORIOS] SMP IPI + SpinLock: OK",
+    "[VICTORIOS] SMP AP user sched: OK",
+    "[VICTORIOS] Preempt: OK",
+    "[VICTORIOS] Ring-3 syscall: OK",
+    "[VICTORIOS] Ring-3 exit: OK",
+    "[VICTORIOS] M3 self-test PASS",
+    "[VICTORIOS] Init server: OK",
+    "[VICTORIOS] Ring-3 IPC: OK",
+    "[VICTORIOS] M4 self-test PASS",
+    "[VICTORIOS] M5 self-test PASS",
+    "[XCU] self-test PASS",
+    "[VICTORIOS] M6 self-test PASS",
+)
 
-    build_dir = pathlib.Path(sys.argv[1]).resolve()
+
+def _prepare_boot_images(
+    build_dir: pathlib.Path,
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path] | None:
+    """Validate required images and copy writable SMP test artefacts."""
     esp_img = build_dir / "victorios-esp.img"
     disk_src = build_dir / "victorios-disk.img"
     disk_img = build_dir / "test-smp-disk.img"
-    ovmf_code = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
-    ovmf_vars_src = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
     ovmf_vars = build_dir / "OVMF_VARS_SMP.fd"
 
     if not esp_img.exists():
         print(f"Missing ESP disk image: {esp_img}", file=sys.stderr)
-        return 1
+        return None
     if not disk_src.exists():
         print(f"Missing ext2 disk image: {disk_src}", file=sys.stderr)
-        return 1
-    if not ovmf_code.exists() or not ovmf_vars_src.exists():
+        return None
+    if not OVMF_CODE.exists() or not OVMF_VARS_SRC.exists():
         print("Missing OVMF firmware files under /usr/share/edk2/ovmf", file=sys.stderr)
-        return 1
+        return None
 
-    shutil.copyfile(ovmf_vars_src, ovmf_vars)
+    shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
     shutil.copyfile(disk_src, disk_img)
+    return esp_img, disk_img, ovmf_vars
 
-    cmd = [
+
+def _build_qemu_cmd(
+    esp_img: pathlib.Path,
+    disk_img: pathlib.Path,
+    ovmf_vars: pathlib.Path,
+) -> list[str]:
+    """Assemble the QEMU SMP-4 UEFI boot command line."""
+    return [
         "qemu-system-x86_64",
         "-machine",
         "q35",
@@ -48,7 +84,7 @@ def main() -> int:
         "-device",
         "e1000,netdev=net0",
         "-drive",
-        f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+        f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
         "-drive",
         f"if=pflash,format=raw,file={ovmf_vars}",
         "-drive",
@@ -61,6 +97,9 @@ def main() -> int:
         "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ]
 
+
+def _run_qemu(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
+    """Execute QEMU and verify the debug-exit status code."""
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired as exc:
@@ -69,51 +108,49 @@ def main() -> int:
             print(exc.stdout, file=sys.stderr)
         if exc.stderr:
             print(exc.stderr, file=sys.stderr)
-        return 1
+        return None
 
-    expected_exit = (0x10 << 1) | 1
-    if proc.returncode != expected_exit:
+    if proc.returncode != EXPECTED_EXIT:
         print(
-            f"Unexpected QEMU exit code: got {proc.returncode}, expected {expected_exit}",
+            f"Unexpected QEMU exit code: got {proc.returncode}, expected {EXPECTED_EXIT}",
             file=sys.stderr,
         )
         print(proc.stdout, file=sys.stderr)
         print(proc.stderr, file=sys.stderr)
+        return None
+    return proc
+
+
+def _check_serial_output(stdout: str) -> bool:
+    """Verify all required SMP boot markers appear without errors."""
+    for marker in REQUIRED_LINES:
+        if marker not in stdout:
+            print(f"Missing serial output marker: {marker!r}", file=sys.stderr)
+            print(stdout, file=sys.stderr)
+            return False
+    if "not found" in stdout:
+        print("Unexpected 'not found' error in QEMU serial output", file=sys.stderr)
+        print(stdout, file=sys.stderr)
+        return False
+    return True
+
+
+def main() -> int:
+    """Run the SMP-4 UEFI boot test and return the process exit code."""
+    if len(sys.argv) != 2:
+        print("usage: test_smp_boot.py <build_dir>", file=sys.stderr)
+        return 2
+
+    build_dir = pathlib.Path(sys.argv[1]).resolve()
+    images = _prepare_boot_images(build_dir)
+    if images is None:
         return 1
 
-    required_lines = [
-        "[VICTORIOS] Microkernel booted",
-        "BootInfo: valid",
-        "KernelVirtBase: 0xffffffff80000000",
-        "[VICTORIOS] PMM: OK",
-        "[VICTORIOS] Heap: OK",
-        "[VICTORIOS] IDT int3: OK",
-        "[VICTORIOS] LAPIC timer: OK",
-        "[VICTORIOS] IOAPIC: OK",
-        "[VICTORIOS] IOMMU VT-d: OK",
-        "[VICTORIOS] SMP CPUs online: 4/4",
-        "[VICTORIOS] SMP TLB shootdown: OK",
-        "[VICTORIOS] SMP IPI + SpinLock: OK",
-        "[VICTORIOS] SMP AP user sched: OK",
-        "[VICTORIOS] Preempt: OK",
-        "[VICTORIOS] Ring-3 syscall: OK",
-        "[VICTORIOS] Ring-3 exit: OK",
-        "[VICTORIOS] M3 self-test PASS",
-        "[VICTORIOS] Init server: OK",
-        "[VICTORIOS] Ring-3 IPC: OK",
-        "[VICTORIOS] M4 self-test PASS",
-        "[VICTORIOS] M5 self-test PASS",
-        "[XCU] self-test PASS",
-        "[VICTORIOS] M6 self-test PASS",
-    ]
-    for marker in required_lines:
-        if marker not in proc.stdout:
-            print(f"Missing serial output marker: {marker!r}", file=sys.stderr)
-            print(proc.stdout, file=sys.stderr)
-            return 1
-    if "not found" in proc.stdout:
-        print("Unexpected 'not found' error in QEMU serial output", file=sys.stderr)
-        print(proc.stdout, file=sys.stderr)
+    esp_img, disk_img, ovmf_vars = images
+    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
+    if proc is None:
+        return 1
+    if not _check_serial_output(proc.stdout):
         return 1
 
     print("QEMU SMP-4 UEFI boot test passed.")

@@ -1,7 +1,7 @@
 #include "common.h"
 #include <pthread.h>
 static pthread_key_t g_k = 0U;
-static int g_dtor = 0;
+static int g_dtor        = 0;
 static void dtor_cb(void* v)
 {
     if (v != NULL)

@@ -16,7 +16,8 @@ int main()
 
     const char* start = nullptr;
     size_t len = 0U;
-    const bool found = victorios::xcu::extractJoinField(line, 1U, ':', true, start, len);
+    const victorios::xcu::JoinFieldSpec spec { line, 1U, ':', true };
+    const bool found = victorios::xcu::extractJoinField(spec, start, len);
     if (found) {
         assert(start != nullptr);
         assert(len <= 5U);
@@ -32,7 +33,11 @@ int main()
     assert(victorios::xcu::parsePrPageSpec("+3", firstPage, cols) && firstPage == 3);
     assert(victorios::xcu::parsePrPageSpec("-2", firstPage, cols) && cols == 2);
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

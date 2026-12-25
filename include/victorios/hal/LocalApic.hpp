@@ -78,8 +78,7 @@ inline constexpr uint32_t kLapicTimerDivideBy16 = 0x00000003U;
 
 /// @brief Remap both legacy 8259 PIC chips out of exception vectors and mask all interrupt lines.
 /// @tparam Io Port I/O backend that satisfies PortIoDevice.
-template <PortIoDevice Io>
-inline void maskLegacyPic() noexcept
+template <PortIoDevice Io> inline void maskLegacyPic() noexcept
 {
     Io::writeByte(kPic1CommandPort, 0x11U);
     Io::writeByte(kPic2CommandPort, 0x11U);
@@ -115,7 +114,7 @@ struct VolatileMmio {
     /// @return 32-bit register value.
     static inline uint32_t read32(uintptr_t base, uint32_t offset) noexcept
     {
-        return *reinterpret_cast<const volatile uint32_t*>(base + offset);
+        return *__builtin_bit_cast(const volatile uint32_t*, static_cast<uintptr_t>(base + offset));
     }
 
     /// @brief Write a 32-bit register at base + offset using volatile semantics.
@@ -124,7 +123,7 @@ struct VolatileMmio {
     /// @param value 32-bit value to write.
     static inline void write32(uintptr_t base, uint32_t offset, uint32_t value) noexcept
     {
-        *reinterpret_cast<volatile uint32_t*>(base + offset) = value;
+        *__builtin_bit_cast(volatile uint32_t*, static_cast<uintptr_t>(base + offset)) = value;
     }
 
     /// @brief Read a 64-bit register from base + offset using volatile semantics.
@@ -133,7 +132,7 @@ struct VolatileMmio {
     /// @return 64-bit register value.
     static inline uint64_t read64(uintptr_t base, uint32_t offset) noexcept
     {
-        return *reinterpret_cast<const volatile uint64_t*>(base + offset);
+        return *__builtin_bit_cast(const volatile uint64_t*, static_cast<uintptr_t>(base + offset));
     }
 
     /// @brief Write a 64-bit register at base + offset using volatile semantics.
@@ -142,7 +141,7 @@ struct VolatileMmio {
     /// @param value 64-bit value to write.
     static inline void write64(uintptr_t base, uint32_t offset, uint64_t value) noexcept
     {
-        *reinterpret_cast<volatile uint64_t*>(base + offset) = value;
+        *__builtin_bit_cast(volatile uint64_t*, static_cast<uintptr_t>(base + offset)) = value;
     }
 };
 
@@ -151,8 +150,7 @@ static_assert(Mmio64Device<VolatileMmio>, "VolatileMmio must satisfy Mmio64Devic
 
 /// @brief Concept-parameterized Local APIC driver supporting host unit testing.
 /// @tparam Mmio Register access backend that satisfies MmioDevice.
-template <MmioDevice Mmio>
-class LocalApic {
+template <MmioDevice Mmio> class LocalApic {
 public:
     /// @brief Construct a LocalApic driver bound to a mapped virtual MMIO base address.
     /// @param baseAddress Mapped virtual base address of the LAPIC register page.
@@ -165,20 +163,19 @@ public:
     /// @param spuriousVector Interrupt vector number for spurious APIC events.
     void initialize(uint8_t spuriousVector = 0xFFU) const noexcept
     {
-        Mmio::write32(m_baseAddress, kLapicRegSpurious,
-            kLapicSpuriousEnableBit | static_cast<uint32_t>(spuriousVector));
+        Mmio::write32(
+            m_baseAddress, kLapicRegSpurious, kLapicSpuriousEnableBit | static_cast<uint32_t>(spuriousVector));
     }
 
     /// @brief Start the LAPIC timer in periodic mode with a given vector and initial count.
     /// @param vector Interrupt vector number delivered on each timer expiration.
     /// @param initialCount Countdown ticks per period.
     /// @param divideConfig Timer clock divider register value; defaults to divide-by-16.
-    void startPeriodicTimer(uint8_t vector, uint32_t initialCount,
-        uint32_t divideConfig = kLapicTimerDivideBy16) const noexcept
+    void startPeriodicTimer(
+        uint8_t vector, uint32_t initialCount, uint32_t divideConfig = kLapicTimerDivideBy16) const noexcept
     {
         Mmio::write32(m_baseAddress, kLapicRegTimerDivide, divideConfig);
-        Mmio::write32(m_baseAddress, kLapicRegTimerLvt,
-            kLapicTimerPeriodicBit | static_cast<uint32_t>(vector));
+        Mmio::write32(m_baseAddress, kLapicRegTimerLvt, kLapicTimerPeriodicBit | static_cast<uint32_t>(vector));
         Mmio::write32(m_baseAddress, kLapicRegTimerInitialCount, initialCount);
     }
 
@@ -207,8 +204,8 @@ public:
     void sendInitIpi(uint8_t destApicId) const noexcept
     {
         Mmio::write32(m_baseAddress, kLapicRegIcrHigh, static_cast<uint32_t>(destApicId) << 24U);
-        Mmio::write32(m_baseAddress, kLapicRegIcrLow,
-            kLapicIcrDeliveryInit | kLapicIcrLevelAssert | kLapicIcrTriggerLevel);
+        Mmio::write32(
+            m_baseAddress, kLapicRegIcrLow, kLapicIcrDeliveryInit | kLapicIcrLevelAssert | kLapicIcrTriggerLevel);
     }
 
     /// @brief Send a startup `SIPI` interrupt referencing 4 kB page `startPageVector`.
@@ -217,8 +214,8 @@ public:
     void sendStartupIpi(uint8_t destApicId, uint8_t startPageVector) const noexcept
     {
         Mmio::write32(m_baseAddress, kLapicRegIcrHigh, static_cast<uint32_t>(destApicId) << 24U);
-        Mmio::write32(m_baseAddress, kLapicRegIcrLow,
-            kLapicIcrDeliveryStartup | static_cast<uint32_t>(startPageVector));
+        Mmio::write32(
+            m_baseAddress, kLapicRegIcrLow, kLapicIcrDeliveryStartup | static_cast<uint32_t>(startPageVector));
     }
 
     /// @brief Send a fixed-vector inter-processor interrupt (`IPI`) to `destApicId`.

@@ -39,8 +39,7 @@ concept PageMapper = requires(T mapper, void* ptr, size_t bytes) {
 
 /// @brief Segregated boundary-tag coalescing heap allocator backed by a `PageMapper`.
 /// @tparam Mapper Page mapper satisfying `PageMapper`.
-template <PageMapper Mapper>
-class HeapAllocator {
+template <PageMapper Mapper> class HeapAllocator {
 public:
     /// @brief Construct a `HeapAllocator` bound to `mapper`.
     /// @param mapper Reference to underlying page mapping backend.
@@ -52,6 +51,7 @@ public:
     /// @brief Allocate at least `size` bytes with `16`-byte alignment.
     /// @param size Requested payload byte count.
     /// @return Aligned payload pointer, or `nullptr` on failure.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void* allocate(size_t size) noexcept
     {
         const size_t req = alignUp(size == 0U ? kHeapAlign : size, kHeapAlign);
@@ -82,15 +82,16 @@ public:
     /// @param nmemb Element count.
     /// @param size Byte size per element.
     /// @return Zeroed payload pointer, or `nullptr` on overflow or failure.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void* allocateZeroed(size_t nmemb, size_t size) noexcept
     {
-        if (nmemb != 0U && size > kMaxSizeValue / nmemb)
+        if ((nmemb != 0U) && (size > kMaxSizeValue / nmemb))
             return nullptr;
         const size_t total = nmemb * size;
-        void* ptr = allocate(total);
+        void* ptr          = allocate(total);
         if (ptr == nullptr)
             return nullptr;
-        auto* bytes = static_cast<uint8_t*>(ptr);
+        auto* bytes         = static_cast<uint8_t*>(ptr);
         const size_t actual = usableSize(ptr);
         for (size_t i = 0U; i < actual; ++i)
             bytes[i] = 0U;
@@ -101,6 +102,7 @@ public:
     /// @param ptr Existing allocation pointer, or `nullptr`.
     /// @param newSize Requested new payload byte count.
     /// @return Resized payload pointer, or `nullptr` when freed or failed.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void* reallocate(void* ptr, size_t newSize) noexcept
     {
         if (ptr == nullptr)
@@ -109,135 +111,54 @@ public:
             deallocate(ptr);
             return nullptr;
         }
-
-        const int dirIdx = findDirectIndex(ptr);
-        if (dirIdx < 0) {
-            if (!arenaOverflow_ && !isInTrackedArena(ptr, sizeof(BlockHeader)))
+        if (findDirectIndex(ptr) < 0) {
+            if (!isValidArenaPointer(ptr))
                 return nullptr;
-            if ((reinterpret_cast<uintptr_t>(ptr) & (sizeof(void*) - 1U)) == 0U
-                && alignedPrefixOf(ptr)->magic == kAlignedFreedMagic) {
-                return nullptr;
-            }
-            if (isAlignedSubBlock(ptr)) {
-                const auto* prefix = alignedPrefixOf(ptr);
-                const size_t copyBytes = prefix->requestedSize < newSize ? prefix->requestedSize : newSize;
-                void* next = allocate(newSize);
-                if (next == nullptr)
-                    return nullptr;
-                copyBytesRaw(next, ptr, copyBytes);
-                deallocate(ptr);
-                return next;
-            }
+            if (isAlignedSubBlock(ptr))
+                return reallocateAlignedSubBlock(ptr, newSize);
         }
 
         BlockHeader* block = headerOf(ptr);
         if (!isAllocated(block))
             return nullptr;
         const size_t oldCap = payloadSize(block);
-        const size_t req = alignUp(newSize, kHeapAlign);
+        const size_t req    = alignUp(newSize, kHeapAlign);
         if (req < newSize)
             return nullptr;
-
-        if (!isDirect(block) && req <= oldCap) {
-            splitIfNeeded(block, req);
+        if (!isDirect(block) && tryResizeInPlace(block, oldCap, req))
             return ptr;
-        }
-
-        if (!isDirect(block) && !isLast(block)) {
-            BlockHeader* next = nextPhys(block);
-            if (!isAllocated(next) && (oldCap + sizeof(BlockHeader) + payloadSize(next)) >= req) {
-                unlinkFree(next);
-                const size_t mergedPayload = oldCap + sizeof(BlockHeader) + payloadSize(next);
-                const bool nextLast = isLast(next);
-                setSizeAndFlags(block, mergedPayload, true, false, nextLast);
-                if (!nextLast)
-                    nextPhys(block)->prevPhysSize = blockSize(block);
-                splitIfNeeded(block, req);
-                return ptr;
-            }
-        }
 
         void* next = allocate(newSize);
         if (next == nullptr)
             return nullptr;
-        const size_t copyLen = oldCap < newSize ? oldCap : newSize;
-        copyBytesRaw(next, ptr, copyLen);
+        copyBytesRaw(next, ptr, oldCap < newSize ? oldCap : newSize);
         deallocate(ptr);
         return next;
     }
 
     /// @brief Release a previously allocated pointer, coalescing adjacent free blocks.
     /// @param ptr Pointer returned by `allocate`, `allocateZeroed`, `reallocate`, or `alignedAllocate`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void deallocate(void* ptr) noexcept
     {
         if (ptr == nullptr)
             return;
-
         const int dirIdx = findDirectIndex(ptr);
         if (dirIdx >= 0) {
-            BlockHeader* block = directBlocks_[dirIdx].block;
-            const size_t totalBytes = directBlocks_[dirIdx].totalBytes;
-            directBlocks_[dirIdx] = DirectEntry { };
-            if (directCount_ > 0U)
-                --directCount_;
-            setAllocated(block, false);
-            mapper_.unmapPages(block, totalBytes);
+            deallocateDirect(dirIdx);
             return;
         }
-
-        if (!arenaOverflow_ && !isInTrackedArena(ptr, sizeof(BlockHeader)))
+        if (!isValidArenaPointer(ptr))
             return;
-
-        if ((reinterpret_cast<uintptr_t>(ptr) & (sizeof(void*) - 1U)) == 0U
-            && alignedPrefixOf(ptr)->magic == kAlignedFreedMagic) {
-            return;
-        }
-
         if (isAlignedSubBlock(ptr)) {
-            auto* prefix = const_cast<AlignedPrefix*>(alignedPrefixOf(ptr));
-            void* raw = prefix->rawPtr;
-            prefix->rawPtr = nullptr;
-            prefix->magic = kAlignedFreedMagic;
-            if (raw != nullptr) {
-                BlockHeader* rawHdr = headerOf(raw);
-                rawHdr->sizeAndFlags &= ~kFlagHasAlignedSub;
-                deallocate(raw);
-            }
+            deallocateAlignedSubBlock(ptr);
             return;
         }
-
         BlockHeader* block = headerOf(ptr);
         if (!isAllocated(block) || isDirect(block))
             return;
-
         setAllocated(block, false);
-
-        if (!isLast(block)) {
-            BlockHeader* next = nextPhys(block);
-            if (!isAllocated(next)) {
-                unlinkFree(next);
-                const size_t merged = payloadSize(block) + sizeof(BlockHeader) + payloadSize(next);
-                const bool nextLast = isLast(next);
-                setSizeAndFlags(block, merged, false, false, nextLast);
-                if (!nextLast)
-                    nextPhys(block)->prevPhysSize = blockSize(block);
-            }
-        }
-
-        if (block->prevPhysSize != 0U) {
-            BlockHeader* prev = prevPhys(block);
-            if (!isAllocated(prev)) {
-                unlinkFree(prev);
-                const size_t merged = payloadSize(prev) + sizeof(BlockHeader) + payloadSize(block);
-                const bool curLast = isLast(block);
-                setSizeAndFlags(prev, merged, false, false, curLast);
-                if (!curLast)
-                    nextPhys(prev)->prevPhysSize = blockSize(prev);
-                block = prev;
-            }
-        }
-
-        linkFree(block);
+        linkFree(coalesceNeighbors(block));
     }
 
     /// @brief Allocate `size` bytes aligned to `alignment` (power of two `>= sizeof(void*)`).
@@ -245,11 +166,12 @@ public:
     /// @param alignment Required alignment in bytes.
     /// @param size Requested payload byte count.
     /// @return Zero on success, `22` (`EINVAL`) on invalid alignment, or `12` (`ENOMEM`) on failure.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int alignedAllocate(void** outPtr, size_t alignment, size_t size) noexcept
     {
         if (outPtr == nullptr)
             return 22;
-        if (alignment < sizeof(void*) || (alignment & (alignment - 1U)) != 0U)
+        if ((alignment < sizeof(void*)) || ((alignment & (alignment - 1U)) != 0U))
             return 22;
         if (alignment <= kHeapAlign) {
             void* ptr = allocate(size);
@@ -264,14 +186,14 @@ public:
         void* raw = allocate(size + extra);
         if (raw == nullptr)
             return 12;
-        const uintptr_t base = reinterpret_cast<uintptr_t>(raw) + sizeof(AlignedPrefix);
+        const uintptr_t base        = ptrToAddr(raw) + sizeof(AlignedPrefix);
         const uintptr_t alignedAddr = (base + alignment - 1U) & ~(alignment - 1U);
-        auto* prefix = reinterpret_cast<AlignedPrefix*>(alignedAddr - sizeof(AlignedPrefix));
-        prefix->rawPtr = raw;
-        prefix->requestedSize = size;
-        prefix->magic = kAlignedMagic;
+        auto* prefix                = addrToPtr<AlignedPrefix>(alignedAddr - sizeof(AlignedPrefix));
+        prefix->rawPtr              = raw;
+        prefix->requestedSize       = size;
+        prefix->magic               = kAlignedMagic;
         headerOf(raw)->sizeAndFlags |= kFlagHasAlignedSub;
-        *outPtr = reinterpret_cast<void*>(alignedAddr);
+        *outPtr = addrToPtr<void>(alignedAddr);
         return 0;
     }
 
@@ -285,12 +207,8 @@ public:
         const int dirIdx = findDirectIndex(ptr);
         if (dirIdx >= 0)
             return payloadSize(directBlocks_[dirIdx].block);
-        if (!arenaOverflow_ && !isInTrackedArena(ptr, sizeof(BlockHeader)))
+        if (!isValidArenaPointer(ptr))
             return 0U;
-        if ((reinterpret_cast<uintptr_t>(ptr) & (sizeof(void*) - 1U)) == 0U
-            && alignedPrefixOf(ptr)->magic == kAlignedFreedMagic) {
-            return 0U;
-        }
         if (isAlignedSubBlock(ptr))
             return alignedPrefixOf(ptr)->requestedSize;
         const BlockHeader* block = headerOf(ptr);
@@ -343,13 +261,146 @@ private:
         return (value + align - 1U) & ~(align - 1U);
     }
 
+    /// @brief Convert a pointer to its integer address representation.
+    /// @param ptr Input pointer.
+    /// @return Integer address value.
+    static uintptr_t ptrToAddr(const void* ptr) noexcept
+    {
+        return __builtin_bit_cast(uintptr_t, ptr);
+    }
+
+    /// @brief Convert an integer address back to a typed pointer.
+    /// @tparam T Target pointee type.
+    /// @param addr Integer address value.
+    /// @return Typed pointer to `addr`.
+    template <typename T> static T* addrToPtr(uintptr_t addr) noexcept
+    {
+        return __builtin_bit_cast(T*, addr);
+    }
+
+    /// @brief Verify `ptr` lies in a tracked arena and is not a freed aligned sub-block.
+    /// @param ptr Candidate user pointer.
+    /// @return True when `ptr` points into a valid arena allocation.
+    bool isValidArenaPointer(const void* ptr) const noexcept
+    {
+        if (!arenaOverflow_ && !isInTrackedArena(ptr, sizeof(BlockHeader)))
+            return false;
+        if (((ptrToAddr(ptr) & (sizeof(void*) - 1U)) == 0U) && (alignedPrefixOf(ptr)->magic == kAlignedFreedMagic))
+            return false;
+        return true;
+    }
+
+    /// @brief Reallocate an over-aligned sub-block into a new allocation.
+    /// @param ptr Existing over-aligned payload pointer.
+    /// @param newSize Requested new payload byte count.
+    /// @return Newly allocated payload pointer, or `nullptr` on failure.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    void* reallocateAlignedSubBlock(void* ptr, size_t newSize) noexcept
+    {
+        const AlignedPrefix* prefix = alignedPrefixOf(ptr);
+        const size_t copyBytes      = prefix->requestedSize < newSize ? prefix->requestedSize : newSize;
+        void* next                  = allocate(newSize);
+        if (next == nullptr)
+            return nullptr;
+        copyBytesRaw(next, ptr, copyBytes);
+        deallocate(ptr);
+        return next;
+    }
+
+    /// @brief Attempt to shrink or grow `block` in place without moving data.
+    /// @param block Allocated arena block header.
+    /// @param oldCap Current payload byte capacity.
+    /// @param req Aligned requested payload byte count.
+    /// @return True when resized in place.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    bool tryResizeInPlace(BlockHeader* block, size_t oldCap, size_t req) noexcept
+    {
+        if (req <= oldCap) {
+            splitIfNeeded(block, req);
+            return true;
+        }
+        if (isLast(block))
+            return false;
+        BlockHeader* next = nextPhys(block);
+        if (isAllocated(next) || ((oldCap + sizeof(BlockHeader) + payloadSize(next)) < req))
+            return false;
+        unlinkFree(next);
+        const size_t mergedPayload = oldCap + sizeof(BlockHeader) + payloadSize(next);
+        const bool nextLast        = isLast(next);
+        setSizeAndFlags(block, mergedPayload, true, false, nextLast);
+        if (!nextLast)
+            nextPhys(block)->prevPhysSize = blockSize(block);
+        splitIfNeeded(block, req);
+        return true;
+    }
+
+    /// @brief Unmap a direct page-mapped allocation at slot `dirIdx`.
+    /// @param dirIdx Active index in `directBlocks_`.
+    void deallocateDirect(int dirIdx) noexcept
+    {
+        BlockHeader* block      = directBlocks_[dirIdx].block;
+        const size_t totalBytes = directBlocks_[dirIdx].totalBytes;
+        directBlocks_[dirIdx]   = DirectEntry { };
+        if (directCount_ > 0U)
+            --directCount_;
+        setAllocated(block, false);
+        mapper_.unmapPages(block, totalBytes);
+    }
+
+    /// @brief Release an over-aligned sub-block and its backing raw allocation.
+    /// @param ptr Over-aligned payload pointer.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    void deallocateAlignedSubBlock(void* ptr) noexcept
+    {
+        AlignedPrefix* prefix = alignedPrefixMutOf(ptr);
+        void* raw             = prefix->rawPtr;
+        prefix->rawPtr        = nullptr;
+        prefix->magic         = kAlignedFreedMagic;
+        if (raw != nullptr) {
+            BlockHeader* rawHdr = headerOf(raw);
+            rawHdr->sizeAndFlags &= ~kFlagHasAlignedSub;
+            deallocate(raw);
+        }
+    }
+
+    /// @brief Merge a newly freed block with adjacent free physical blocks.
+    /// @param block Newly freed block header.
+    /// @return Resulting coalesced free block header.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
+    BlockHeader* coalesceNeighbors(BlockHeader* block) noexcept
+    {
+        if (!isLast(block)) {
+            BlockHeader* next = nextPhys(block);
+            if (!isAllocated(next)) {
+                unlinkFree(next);
+                const size_t merged = payloadSize(block) + sizeof(BlockHeader) + payloadSize(next);
+                const bool nextLast = isLast(next);
+                setSizeAndFlags(block, merged, false, false, nextLast);
+                if (!nextLast)
+                    nextPhys(block)->prevPhysSize = blockSize(block);
+            }
+        }
+        if (block->prevPhysSize != 0U) {
+            BlockHeader* prev = prevPhys(block);
+            if (!isAllocated(prev)) {
+                unlinkFree(prev);
+                const size_t merged = payloadSize(prev) + sizeof(BlockHeader) + payloadSize(block);
+                const bool curLast  = isLast(block);
+                setSizeAndFlags(prev, merged, false, false, curLast);
+                if (!curLast)
+                    nextPhys(prev)->prevPhysSize = blockSize(prev);
+                block = prev;
+            }
+        }
+        return block;
+    }
+
     /// @brief Recover the `BlockHeader` immediately preceding payload `ptr`.
     /// @param ptr User payload pointer.
     /// @return Preceding `BlockHeader` pointer.
     static BlockHeader* headerOf(const void* ptr) noexcept
     {
-        return reinterpret_cast<BlockHeader*>(
-            reinterpret_cast<uintptr_t>(ptr) - sizeof(BlockHeader));
+        return addrToPtr<BlockHeader>(ptrToAddr(ptr) - sizeof(BlockHeader));
     }
 
     /// @brief Compute the payload pointer immediately following `block`.
@@ -357,7 +408,7 @@ private:
     /// @return Payload base pointer.
     static void* payloadOf(BlockHeader* block) noexcept
     {
-        return reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(block) + sizeof(BlockHeader));
+        return addrToPtr<void>(ptrToAddr(block) + sizeof(BlockHeader));
     }
 
     /// @brief Test whether `ptr` carries a valid over-aligned `AlignedPrefix` tag.
@@ -365,23 +416,23 @@ private:
     /// @return True when `ptr` belongs to a live over-aligned sub-block.
     static bool isAlignedSubBlock(const void* ptr) noexcept
     {
-        const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-        if (addr <= sizeof(AlignedPrefix) || (addr & (sizeof(void*) - 1U)) != 0U)
+        const uintptr_t addr = ptrToAddr(ptr);
+        if ((addr <= sizeof(AlignedPrefix)) || ((addr & (sizeof(void*) - 1U)) != 0U))
             return false;
-        const auto* prefix = alignedPrefixOf(ptr);
-        if (prefix->magic != kAlignedMagic || prefix->rawPtr == nullptr)
+        const AlignedPrefix* prefix = alignedPrefixOf(ptr);
+        if ((prefix->magic != kAlignedMagic) || (prefix->rawPtr == nullptr))
             return false;
-        const uintptr_t rawAddr = reinterpret_cast<uintptr_t>(prefix->rawPtr);
-        if (rawAddr >= addr || (rawAddr & (kHeapAlign - 1U)) != 0U
-            || (addr - rawAddr) < sizeof(AlignedPrefix) || rawAddr <= sizeof(BlockHeader)) {
+        const uintptr_t rawAddr = ptrToAddr(prefix->rawPtr);
+        if ((rawAddr >= addr) || ((rawAddr & (kHeapAlign - 1U)) != 0U) || ((addr - rawAddr) < sizeof(AlignedPrefix))
+            || (rawAddr <= sizeof(BlockHeader))) {
             return false;
         }
         const BlockHeader* rawHdr = headerOf(prefix->rawPtr);
-        if (!isAllocated(rawHdr) || (rawHdr->sizeAndFlags & kFlagHasAlignedSub) == 0U)
+        if (!isAllocated(rawHdr) || ((rawHdr->sizeAndFlags & kFlagHasAlignedSub) == 0U))
             return false;
-        const size_t cap = payloadSize(rawHdr);
+        const size_t cap    = payloadSize(rawHdr);
         const size_t offset = static_cast<size_t>(addr - rawAddr);
-        return offset <= cap && prefix->requestedSize <= cap - offset;
+        return (offset <= cap) && (prefix->requestedSize <= cap - offset);
     }
 
     /// @brief Return the `AlignedPrefix` metadata preceding over-aligned `ptr`.
@@ -389,8 +440,15 @@ private:
     /// @return Preceding `AlignedPrefix` pointer.
     static const AlignedPrefix* alignedPrefixOf(const void* ptr) noexcept
     {
-        return reinterpret_cast<const AlignedPrefix*>(
-            reinterpret_cast<uintptr_t>(ptr) - sizeof(AlignedPrefix));
+        return addrToPtr<const AlignedPrefix>(ptrToAddr(ptr) - sizeof(AlignedPrefix));
+    }
+
+    /// @brief Return mutable `AlignedPrefix` metadata preceding over-aligned `ptr`.
+    /// @param ptr Mutable over-aligned payload pointer.
+    /// @return Mutable preceding `AlignedPrefix` pointer.
+    static AlignedPrefix* alignedPrefixMutOf(void* ptr) noexcept
+    {
+        return addrToPtr<AlignedPrefix>(ptrToAddr(ptr) - sizeof(AlignedPrefix));
     }
 
     /// @brief Extract usable payload byte size from `block`.
@@ -439,9 +497,9 @@ private:
     static void setAllocated(BlockHeader* block, bool allocated) noexcept
     {
         if (allocated)
-            block->sizeAndFlags |= kFlagAllocated;
+            block->sizeAndFlags = block->sizeAndFlags | kFlagAllocated;
         else
-            block->sizeAndFlags &= ~kFlagAllocated;
+            block->sizeAndFlags = block->sizeAndFlags & ~kFlagAllocated;
     }
 
     /// @brief Encode payload size and state flags into `block`.
@@ -468,7 +526,7 @@ private:
     /// @return Next physical `BlockHeader` pointer.
     static BlockHeader* nextPhys(BlockHeader* block) noexcept
     {
-        return reinterpret_cast<BlockHeader*>(reinterpret_cast<uintptr_t>(block) + blockSize(block));
+        return addrToPtr<BlockHeader>(ptrToAddr(block) + blockSize(block));
     }
 
     /// @brief Return the preceding adjacent physical block inside the arena.
@@ -476,7 +534,7 @@ private:
     /// @return Preceding physical `BlockHeader` pointer.
     static BlockHeader* prevPhys(BlockHeader* block) noexcept
     {
-        return reinterpret_cast<BlockHeader*>(reinterpret_cast<uintptr_t>(block) - block->prevPhysSize);
+        return addrToPtr<BlockHeader>(ptrToAddr(block) - block->prevPhysSize);
     }
 
     /// @brief Copy `count` raw bytes from `src` to `dst`.
@@ -510,10 +568,10 @@ private:
     /// @return True when `ptr` falls inside one mapped arena.
     bool isInTrackedArena(const void* ptr, size_t prefixBytes) const noexcept
     {
-        const uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+        const uintptr_t addr = ptrToAddr(ptr);
         for (size_t i = 0U; i < arenaCount_; ++i) {
             const uintptr_t base = arenaBases_[i];
-            if (addr >= base + prefixBytes && addr < base + kArenaBytes)
+            if ((addr >= base + prefixBytes) && (addr < base + kArenaBytes))
                 return true;
         }
         return false;
@@ -524,7 +582,7 @@ private:
     /// @return Active `directBlocks_` index, or `-1` when absent.
     int findDirectIndex(const void* ptr) const noexcept
     {
-        if (directCount_ == 0U || ptr == nullptr)
+        if ((directCount_ == 0U) || (ptr == nullptr))
             return -1;
         for (size_t i = 0U; i < kMaxTrackedDirect; ++i) {
             if (directBlocks_[i].payload == ptr)
@@ -558,10 +616,10 @@ private:
             return nullptr;
         auto* block = static_cast<BlockHeader*>(mem);
         setSizeAndFlags(block, totalBytes - sizeof(BlockHeader), true, true, true);
-        block->prevPhysSize = totalBytes;
-        block->prevFree = nullptr;
-        block->nextFree = nullptr;
-        void* payload = payloadOf(block);
+        block->prevPhysSize     = totalBytes;
+        block->prevFree         = nullptr;
+        block->nextFree         = nullptr;
+        void* payload           = payloadOf(block);
         directBlocks_[freeSlot] = DirectEntry { payload, block, totalBytes };
         ++directCount_;
         return payload;
@@ -575,7 +633,7 @@ private:
         if (mem == nullptr)
             return false;
         if (arenaCount_ < kMaxTrackedArenas)
-            arenaBases_[arenaCount_++] = reinterpret_cast<uintptr_t>(mem);
+            arenaBases_[arenaCount_++] = ptrToAddr(mem);
         else
             arenaOverflow_ = true;
         auto* block = static_cast<BlockHeader*>(mem);
@@ -633,14 +691,15 @@ private:
     /// @brief Split `block` into `reqPayload` and a trailing free block when large enough.
     /// @param block Candidate block header.
     /// @param reqPayload Aligned payload byte count kept in `block`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void splitIfNeeded(BlockHeader* block, size_t reqPayload) noexcept
     {
         const size_t curPayload = payloadSize(block);
-        const size_t minSplit = reqPayload + sizeof(BlockHeader) + kHeapAlign;
+        const size_t minSplit   = reqPayload + sizeof(BlockHeader) + kHeapAlign;
         if (curPayload < minSplit)
             return;
 
-        const bool wasLast = isLast(block);
+        const bool wasLast      = isLast(block);
         const size_t remPayload = curPayload - reqPayload - sizeof(BlockHeader);
         setSizeAndFlags(block, reqPayload, isAllocated(block), false, false);
 

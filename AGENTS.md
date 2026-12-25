@@ -18,6 +18,7 @@ This guide defines mandatory rules for contributors and automated agents working
 - **TDD:** Write host GoogleTest (`GTest`) unit tests alongside freestanding code. Keep `gcov` at `>= 90%` lines, `>= 95%` functions, and `>= 70%` branches under `include/victorios/` (per-file `>= 80%` lines, `>= 60%` branches).
 - **Zero Host STL:** Never include host C++ STL headers in `include/victorios/`, `boot/`, `kernel/`, `libc/`, or core Ring-3 servers under `userspace/{init,drv,blk,vfs,net,posix,lib}/`. Use `<stdint.h>`, `<stddef.h>`, and `victorios::types`. External libraries under `userspace/libs/` stay outside this branch.
 - **WebKit Formatting:** Format all `.hpp`, `.cpp`, `.h`, and `.c` files with `clang-format -i` using `.clang-format`.
+- **Clean Code, Object-Oriented Programming (`OOP`), and `MISRA` C++:2023:** Follow `tools/vanguard/rules/CODING_STANDARDS.md` across Python and C++23 sources. Keep functions within `<= 50` body lines, `<= 5` parameters, `<= 4` nesting levels, and `<= 12` cyclomatic complexity. Apply `OOP` with encapsulated state, `const` defaults, obvious-only `auto`, `explicit`, `override`, `final`, virtual base destructors, and Rule of Zero or Five. Match C++23 namespaces to directory paths (`MISRA-M23-022`). Annotate unavoidable C++23 conflicts inline with `// misra-cpp23-exempt: <RULE-ID> (<feature-key>) - <rationale>`.
 - **Doxygen Documentation:** Add `///` Doxygen comments to every namespace, struct, class, enum, field, method, function, concept, type alias, and constant.
 - **Simplified Technical English (`ASD-STE100`), British English, and SI Units:** Write active British English sentences of `<= 25` words (`<= 20` procedural) using metric SI units. Expand specialised acronyms on first use; acronyms in [docs/acronym-allowlist.json](docs/acronym-allowlist.json) need no expansion.
 
@@ -71,6 +72,7 @@ All existing gates must pass before finishing a task:
 9. `qemu_smp4_boot_test` boots with `-smp 4` and checks AP startup and `TLB` shootdowns.
 10. `host_sanitisers_and_fuzz_check` runs `ASan`/`UBSan` host tests and bounded `libFuzzer` smoke checks.
 11. `test_matrix_check` runs the 11-discipline full-spectrum testing matrix.
+12. `code_standards_check` enforces Clean Code bounds, `OOP` discipline, directory-aligned namespaces, and `MISRA` C++:2023 rules via native `libclang`.
 
 ## Repository Layout
 

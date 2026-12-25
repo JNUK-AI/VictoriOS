@@ -3,7 +3,7 @@
 int main(void)
 {
     const char* path = "/tmp/ansi_rwplus.txt";
-    FILE* f = fopen(path, "w+");
+    FILE* f          = fopen(path, "w+");
     CHECK(f != NULL);
     fputs("hello", f);
     fseek(f, 0, SEEK_SET);

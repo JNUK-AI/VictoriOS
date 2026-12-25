@@ -24,7 +24,7 @@ TEST(LinkMapTableTest, AddStoresObjectFields)
 {
     LinkMapTable table;
     DynamicInfo dyn { };
-    dyn.strTab = 0x1234ULL;
+    dyn.strTab     = 0x1234ULL;
     uint32_t index = 99U;
     EXPECT_EQ(table.add(StringView("libc.so"), 0x500000ULL, dyn, 3ULL, index), LinkMapError::Ok);
     EXPECT_EQ(index, 0U);
@@ -39,7 +39,7 @@ TEST(LinkMapTableTest, AddStoresObjectFields)
 TEST(LinkMapTableTest, FindMatchesLoadedObjects)
 {
     LinkMapTable table;
-    uint32_t first = 0U;
+    uint32_t first  = 0U;
     uint32_t second = 0U;
     ASSERT_EQ(addObject(table, "libc.so", first), LinkMapError::Ok);
     ASSERT_EQ(addObject(table, "libfoo.so", second), LinkMapError::Ok);
@@ -63,8 +63,7 @@ TEST(LinkMapTableTest, AddRejectsLongSoname)
     LinkMapTable table;
     uint32_t index = 0U;
     const std::string tooLong(kLinkMapSonameMax + 1U, 'x');
-    EXPECT_EQ(table.add(StringView(tooLong.c_str()), 0ULL, DynamicInfo { }, 0ULL, index),
-        LinkMapError::SonameTooLong);
+    EXPECT_EQ(table.add(StringView(tooLong.c_str()), 0ULL, DynamicInfo { }, 0ULL, index), LinkMapError::SonameTooLong);
     const std::string exactMax(kLinkMapSonameMax, 'y');
     EXPECT_EQ(table.add(StringView(exactMax.c_str()), 0ULL, DynamicInfo { }, 0ULL, index), LinkMapError::Ok);
 }
@@ -74,7 +73,7 @@ TEST(LinkMapTableTest, AddRejectsFullTable)
     LinkMapTable table;
     for (uint32_t i = 0U; i < kLinkMapCapacity; ++i) {
         const std::string name = "obj" + std::to_string(i);
-        uint32_t index = 0U;
+        uint32_t index         = 0U;
         ASSERT_EQ(table.add(StringView(name.c_str()), 0ULL, DynamicInfo { }, 0ULL, index), LinkMapError::Ok);
     }
     uint32_t index = 0U;
@@ -132,7 +131,7 @@ TEST(LinkMapTableTest, RemoveBlockedByDependentObject)
 {
     LinkMapTable table;
     uint32_t libc = 0U;
-    uint32_t foo = 0U;
+    uint32_t foo  = 0U;
     ASSERT_EQ(addObject(table, "libc.so", libc), LinkMapError::Ok);
     ASSERT_EQ(addObject(table, "libfoo.so", foo), LinkMapError::Ok);
     const StringView needed[1] = { StringView("libc.so") };
@@ -151,7 +150,7 @@ TEST(LinkMapTableTest, LinkDependenciesResolvesIndices)
     LinkMapTable table;
     uint32_t libc = 0U;
     uint32_t libm = 0U;
-    uint32_t foo = 0U;
+    uint32_t foo  = 0U;
     ASSERT_EQ(addObject(table, "libc.so", libc), LinkMapError::Ok);
     ASSERT_EQ(addObject(table, "libm.so", libm), LinkMapError::Ok);
     ASSERT_EQ(addObject(table, "libfoo.so", foo), LinkMapError::Ok);

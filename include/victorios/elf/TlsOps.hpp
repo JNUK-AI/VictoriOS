@@ -74,36 +74,21 @@ public:
     /// @return TlsError::Ok on success, or the validation error code.
     static constexpr TlsError parseTlsSegment(victorios::types::Span<const uint8_t> image, TlsSegmentInfo& out) noexcept
     {
-        if (image.size() < sizeof(Elf64Header))
-            return TlsError::BufferTooSmall;
-        const Elf64Header header = readElfStruct<Elf64Header>(image, 0U);
-        if (header.ident[0] != kElfMagic0 || header.ident[1] != kElfMagic1 || header.ident[2] != kElfMagic2
-            || header.ident[3] != kElfMagic3)
-            return TlsError::InvalidMagic;
-        if (header.phentsize != sizeof(Elf64ProgramHeader) || header.phnum == 0U)
-            return TlsError::InvalidProgramTable;
-
-        const uint64_t tableBytes = static_cast<uint64_t>(header.phnum) * header.phentsize;
-        if (header.phoff > image.size() || tableBytes > image.size() - header.phoff)
-            return TlsError::InvalidProgramTable;
+        Elf64Header header { };
+        const TlsError headerErr = validateImageHeader(image, header);
+        if (headerErr != TlsError::Ok)
+            return headerErr;
 
         TlsSegmentInfo info { };
         for (uint16_t i = 0U; i < header.phnum; ++i) {
-            const size_t phOffset = static_cast<size_t>(header.phoff) + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
+            const size_t phOffset
+                = static_cast<size_t>(header.phoff) + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
             const Elf64ProgramHeader ph = readElfStruct<Elf64ProgramHeader>(image, phOffset);
             if (ph.type != kProgramTypeTls)
                 continue;
-            if (ph.filesz > ph.memsz || ph.vaddr > UINT64_MAX - ph.memsz)
-                return TlsError::SizeOverflow;
-            if (ph.offset > image.size() || ph.filesz > image.size() - ph.offset)
-                return TlsError::BufferTooSmall;
-            if (ph.align != 0ULL && (ph.align & (ph.align - 1ULL)) != 0ULL)
-                return TlsError::InvalidAlignment;
-            info.vaddr = ph.vaddr;
-            info.memsz = ph.memsz;
-            info.filesz = ph.filesz;
-            info.align = ph.align;
-            info.present = true;
+            const TlsError segErr = populateTlsInfo(ph, image.size(), info);
+            if (segErr != TlsError::Ok)
+                return segErr;
             break;
         }
         out = info;
@@ -114,22 +99,22 @@ public:
     /// @param phdrs Program header entries of one loaded object.
     /// @param out Output TlsSegmentInfo populated when parsing succeeds.
     /// @return TlsError::Ok on success, or the validation error code.
-    static constexpr TlsError parseTlsSegmentPhdrs(victorios::types::Span<const Elf64ProgramHeader> phdrs,
-        TlsSegmentInfo& out) noexcept
+    static constexpr TlsError parseTlsSegmentPhdrs(
+        victorios::types::Span<const Elf64ProgramHeader> phdrs, TlsSegmentInfo& out) noexcept
     {
         TlsSegmentInfo info { };
         for (size_t i = 0U; i < phdrs.size(); ++i) {
-            const auto& ph = phdrs[i];
+            const Elf64ProgramHeader& ph = phdrs[i];
             if (ph.type != kProgramTypeTls)
                 continue;
-            if (ph.filesz > ph.memsz || ph.vaddr > UINT64_MAX - ph.memsz)
+            if ((ph.filesz > ph.memsz) || (ph.vaddr > UINT64_MAX - ph.memsz))
                 return TlsError::SizeOverflow;
-            if (ph.align != 0ULL && (ph.align & (ph.align - 1ULL)) != 0ULL)
+            if ((ph.align != 0ULL) && ((ph.align & (ph.align - 1ULL)) != 0ULL))
                 return TlsError::InvalidAlignment;
-            info.vaddr = ph.vaddr;
-            info.memsz = ph.memsz;
-            info.filesz = ph.filesz;
-            info.align = ph.align;
+            info.vaddr   = ph.vaddr;
+            info.memsz   = ph.memsz;
+            info.filesz  = ph.filesz;
+            info.align   = ph.align;
             info.present = true;
             break;
         }
@@ -155,11 +140,11 @@ public:
     static constexpr TlsError alignedModuleSize(const TlsSegmentInfo& module, uint64_t& outSize) noexcept
     {
         outSize = 0ULL;
-        if (!module.present || module.memsz == 0ULL)
+        if (!module.present || (module.memsz == 0ULL))
             return TlsError::Ok;
-        if (module.align != 0ULL && (module.align & (module.align - 1ULL)) != 0ULL)
+        if ((module.align != 0ULL) && ((module.align & (module.align - 1ULL)) != 0ULL))
             return TlsError::InvalidAlignment;
-        if (module.align > 1ULL && module.memsz > UINT64_MAX - (module.align - 1ULL))
+        if ((module.align > 1ULL) && (module.memsz > UINT64_MAX - (module.align - 1ULL)))
             return TlsError::SizeOverflow;
         outSize = alignUp(module.memsz, module.align);
         return TlsError::Ok;
@@ -174,7 +159,7 @@ public:
     {
         uint64_t total = 0ULL;
         for (size_t i = 0U; i < modules.size(); ++i) {
-            uint64_t size = 0ULL;
+            uint64_t size      = 0ULL;
             const TlsError err = alignedModuleSize(modules[i], size);
             if (err != TlsError::Ok)
                 return err;
@@ -198,21 +183,9 @@ public:
             return TlsError::SizeOverflow;
         uint64_t cursor = 0ULL;
         for (size_t i = 0U; i < modules.size(); ++i) {
-            const auto& mod = modules[i];
-            if (!mod.present || mod.memsz == 0ULL)
-                continue;
-            if (mod.align != 0ULL && (mod.align & (mod.align - 1ULL)) != 0ULL)
-                return TlsError::InvalidAlignment;
-            const uint64_t a = mod.align > 0ULL ? mod.align : 1ULL;
-            if (a > out.maxAlign)
-                out.maxAlign = a;
-            if (mod.memsz > UINT64_MAX - cursor)
-                return TlsError::SizeOverflow;
-            const uint64_t next = cursor + mod.memsz;
-            if (a > 1ULL && next > UINT64_MAX - (a - 1ULL))
-                return TlsError::SizeOverflow;
-            cursor = alignUp(next, a);
-            out.moduleOffsets[i] = cursor;
+            const TlsError err = appendStaticModule(modules[i], cursor, out.maxAlign, out.moduleOffsets[i]);
+            if (err != TlsError::Ok)
+                return err;
         }
         if (cursor > UINT64_MAX - (out.maxAlign - 1ULL))
             return TlsError::SizeOverflow;
@@ -220,6 +193,77 @@ public:
         return TlsError::Ok;
     }
 
+private:
+    /// @brief Validate ELF64 header magic and program header table bounds.
+    /// @param image Raw bytes of the ELF64 file.
+    /// @param outHeader Receives the deserialized header on success.
+    /// @return TlsError::Ok on success, or the validation error code.
+    static constexpr TlsError validateImageHeader(
+        victorios::types::Span<const uint8_t> image, Elf64Header& outHeader) noexcept
+    {
+        if (image.size() < sizeof(Elf64Header))
+            return TlsError::BufferTooSmall;
+        outHeader = readElfStruct<Elf64Header>(image, 0U);
+        if ((outHeader.ident[0] != kElfMagic0) || (outHeader.ident[1] != kElfMagic1)
+            || (outHeader.ident[2] != kElfMagic2) || (outHeader.ident[3] != kElfMagic3))
+            return TlsError::InvalidMagic;
+        if ((outHeader.phentsize != sizeof(Elf64ProgramHeader)) || (outHeader.phnum == 0U))
+            return TlsError::InvalidProgramTable;
+        const uint64_t tableBytes = static_cast<uint64_t>(outHeader.phnum) * outHeader.phentsize;
+        if ((outHeader.phoff > image.size()) || (tableBytes > image.size() - outHeader.phoff))
+            return TlsError::InvalidProgramTable;
+        return TlsError::Ok;
+    }
+
+    /// @brief Validate one PT_TLS program header and populate TlsSegmentInfo.
+    /// @param ph Candidate PT_TLS program header.
+    /// @param imageSize Total byte size of the ELF64 image.
+    /// @param outInfo Receives the validated TLS segment fields.
+    /// @return TlsError::Ok on success, or the validation error code.
+    static constexpr TlsError populateTlsInfo(
+        const Elf64ProgramHeader& ph, size_t imageSize, TlsSegmentInfo& outInfo) noexcept
+    {
+        if ((ph.filesz > ph.memsz) || (ph.vaddr > UINT64_MAX - ph.memsz))
+            return TlsError::SizeOverflow;
+        if ((ph.offset > imageSize) || (ph.filesz > imageSize - ph.offset))
+            return TlsError::BufferTooSmall;
+        if ((ph.align != 0ULL) && ((ph.align & (ph.align - 1ULL)) != 0ULL))
+            return TlsError::InvalidAlignment;
+        outInfo.vaddr   = ph.vaddr;
+        outInfo.memsz   = ph.memsz;
+        outInfo.filesz  = ph.filesz;
+        outInfo.align   = ph.align;
+        outInfo.present = true;
+        return TlsError::Ok;
+    }
+
+    /// @brief Place one module into the Variant 2 static TLS block cursor.
+    /// @param mod Parsed segment info for one object.
+    /// @param cursor Running byte cursor below the thread pointer.
+    /// @param maxAlign Running maximum alignment requirement.
+    /// @param outOffset Receives the placed module offset below the thread pointer.
+    /// @return TlsError::Ok on success, or an alignment or overflow error.
+    static constexpr TlsError appendStaticModule(
+        const TlsSegmentInfo& mod, uint64_t& cursor, uint64_t& maxAlign, uint64_t& outOffset) noexcept
+    {
+        if (!mod.present || (mod.memsz == 0ULL))
+            return TlsError::Ok;
+        if ((mod.align != 0ULL) && ((mod.align & (mod.align - 1ULL)) != 0ULL))
+            return TlsError::InvalidAlignment;
+        const uint64_t a = mod.align > 0ULL ? mod.align : 1ULL;
+        if (a > maxAlign)
+            maxAlign = a;
+        if (mod.memsz > UINT64_MAX - cursor)
+            return TlsError::SizeOverflow;
+        const uint64_t next = cursor + mod.memsz;
+        if ((a > 1ULL) && (next > UINT64_MAX - (a - 1ULL)))
+            return TlsError::SizeOverflow;
+        cursor    = alignUp(next, a);
+        outOffset = cursor;
+        return TlsError::Ok;
+    }
+
+public:
     /// @brief Compute the dynamic thread vector byte size for a module count.
     /// @param moduleCount Number of assigned module identifiers, including the main object.
     /// @return Byte size with one reserved header entry plus one entry per module.

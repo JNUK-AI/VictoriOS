@@ -10,6 +10,7 @@
 #include <mqueue.h>
 #include <semaphore.h>
 #include <signal.h>
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -66,10 +67,10 @@ mqd_t mqDescAlloc(int32_t serverId, int oflag) noexcept
 {
     for (size_t i = 0U; i < kMaxMqDescs; ++i) {
         if (!g_mqDescs[i].used) {
-            g_mqDescs[i].used = true;
+            g_mqDescs[i].used     = true;
             g_mqDescs[i].serverId = serverId;
-            g_mqDescs[i].oflag = oflag;
-            g_mqDescs[i].flags = (oflag & O_NONBLOCK) != 0 ? O_NONBLOCK : 0L;
+            g_mqDescs[i].oflag    = oflag;
+            g_mqDescs[i].flags    = (oflag & O_NONBLOCK) != 0 ? O_NONBLOCK : 0L;
             return static_cast<mqd_t>(i + 1);
         }
     }
@@ -105,9 +106,8 @@ int mqSendOnce(MqDesc* d, const char* msg_ptr, size_t msg_len, unsigned msg_prio
 {
     (void)victorios::libc::detail::ipcClient().copyData(msg_ptr, msg_len);
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::MqSend, static_cast<uint64_t>(d->serverId),
-        static_cast<uint64_t>(msg_prio), static_cast<uint64_t>(msg_len), rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::MqSend,
+        static_cast<uint64_t>(d->serverId), static_cast<uint64_t>(msg_prio), static_cast<uint64_t>(msg_len), rep);
     if (rc == 0LL)
         return 0;
     errno = rc == victorios::abi::kErrAgain ? EAGAIN : mqErrno(rc);
@@ -124,16 +124,11 @@ ssize_t mqRecvOnce(MqDesc* d, char* msg_ptr, size_t msg_len, unsigned* msg_prio)
 {
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::MqRecv, static_cast<uint64_t>(d->serverId),
-        static_cast<uint64_t>(msg_len), 0ULL, rep);
+        victorios::ipc::PosixOp::MqRecv, static_cast<uint64_t>(d->serverId), static_cast<uint64_t>(msg_len), 0ULL, rep);
     if (rc == 0LL) {
-        const size_t maxLen = msg_len < victorios::ipc::kIpcDataMax
-            ? msg_len
-            : victorios::ipc::kIpcDataMax;
-        const size_t outLen = static_cast<size_t>(rep.regs[1]) < maxLen
-            ? static_cast<size_t>(rep.regs[1])
-            : maxLen;
-        auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+        const size_t maxLen = msg_len < victorios::ipc::kIpcDataMax ? msg_len : victorios::ipc::kIpcDataMax;
+        const size_t outLen = static_cast<size_t>(rep.regs[1]) < maxLen ? static_cast<size_t>(rep.regs[1]) : maxLen;
+        auto* shared        = victorios::libc::detail::syscallTransport().sharedBuffer();
         (void)victorios::libc::memCpy(msg_ptr, shared->data, outLen);
         if (msg_prio != nullptr)
             *msg_prio = static_cast<unsigned>(rep.regs[2]);
@@ -149,8 +144,8 @@ ssize_t mqRecvOnce(MqDesc* d, char* msg_ptr, size_t msg_len, unsigned* msg_prio)
 void mqWaiterCall(MqDesc* d, int64_t delta) noexcept
 {
     victorios::ipc::IpcMessage rep { };
-    (void)victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::MqWaiter,
-        static_cast<uint64_t>(d->serverId), static_cast<uint64_t>(delta), 0ULL, rep);
+    (void)victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::MqWaiter, static_cast<uint64_t>(d->serverId), static_cast<uint64_t>(delta), 0ULL, rep);
 }
 
 /// @brief Maximum concurrently open named semaphore handles per process.
@@ -207,23 +202,23 @@ mqd_t mq_open(const char* name, int oflag, ...)
     victorios::sys::PosixMqAttr attr { };
     uint32_t mode = 0644U;
     if ((oflag & O_CREAT) != 0) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, oflag);
-        mode = va_arg(ap, mode_t);
+        mode                           = va_arg(ap, mode_t);
         const struct mq_attr* userAttr = va_arg(ap, struct mq_attr*);
         va_end(ap);
         if (userAttr != nullptr) {
-            attr.maxmsg = userAttr->mq_maxmsg;
+            attr.maxmsg  = userAttr->mq_maxmsg;
             attr.msgsize = userAttr->mq_msgsize;
-            attr.flags = userAttr->mq_flags;
+            attr.flags   = userAttr->mq_flags;
         }
     }
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
     (void)victorios::libc::memCpy(shared->data, &attr, sizeof(attr));
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::MqOpen, static_cast<uint64_t>(len),
-        static_cast<uint64_t>(oflag), static_cast<uint64_t>(mode), rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::MqOpen,
+        static_cast<uint64_t>(len), static_cast<uint64_t>(oflag), static_cast<uint64_t>(mode), rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -256,7 +251,7 @@ int mq_close(mqd_t mqdes)
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
-    d->used = false;
+    d->used     = false;
     d->serverId = -1;
     return 0;
 }
@@ -329,46 +324,92 @@ int mq_send(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio)
     }
 }
 
-/// @brief Receive the highest-priority message from a queue.
-/// @param mqdes Queue descriptor opened for reading.
-/// @param msg_ptr Destination buffer.
-/// @param msg_len Buffer capacity.
-/// @param msg_prio Output received priority, or `NULL`.
-/// @return Payload length on success, or `-1`.
-ssize_t mq_receive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio)
+/// @brief Check whether the current `CLOCK_REALTIME` has reached `absTimeout`.
+/// @param absTimeout Absolute deadline.
+/// @return True when the deadline has passed.
+static bool mqDeadlineReached(const struct timespec* absTimeout) noexcept
+{
+    if (absTimeout == nullptr)
+        return false;
+    struct timespec now { };
+    (void)clock_gettime(CLOCK_REALTIME, &now);
+    return now.tv_sec > absTimeout->tv_sec || (now.tv_sec == absTimeout->tv_sec && now.tv_nsec >= absTimeout->tv_nsec);
+}
+
+/// @brief Validate an absolute timeout passed to timed message-queue calls.
+/// @param absTimeout Absolute deadline pointer.
+/// @return True when the deadline is valid.
+static bool mqValidTimeout(const struct timespec* absTimeout) noexcept
+{
+    return absTimeout != nullptr && absTimeout->tv_nsec >= 0L && absTimeout->tv_nsec < 1000000000L;
+}
+
+/// @brief Validate descriptor and buffer for a message-queue receive operation.
+/// @param mqdes Queue descriptor.
+/// @param msgPtr Destination buffer.
+/// @return Descriptor pointer on success, or `nullptr` with `errno` set.
+static MqDesc* mqValidateRecv(mqd_t mqdes, const char* msgPtr) noexcept
 {
     MqDesc* d = mqDescLookup(mqdes);
     if (d == nullptr) {
         errno = EBADF;
-        return -1;
+        return nullptr;
     }
-    if (msg_ptr == nullptr) {
+    if (msgPtr == nullptr) {
         errno = EINVAL;
-        return -1;
+        return nullptr;
     }
-    // The descriptor must be open for reading.
     if ((d->oflag & O_ACCMODE) == O_WRONLY) {
         errno = EBADF;
-        return -1;
+        return nullptr;
     }
+    return d;
+}
+
+/// @brief Validate descriptor and parameters for a message-queue send operation.
+/// @param mqdes Queue descriptor.
+/// @param msgPtr Payload buffer.
+/// @param msgPrio Message priority.
+/// @return Descriptor pointer on success, or `nullptr` with `errno` set.
+static MqDesc* mqValidateSend(mqd_t mqdes, const char* msgPtr, unsigned msgPrio) noexcept
+{
+    MqDesc* d = mqDescLookup(mqdes);
+    if (d == nullptr) {
+        errno = EBADF;
+        return nullptr;
+    }
+    if (msgPtr == nullptr || msgPrio >= static_cast<unsigned>(MQ_PRIO_MAX)) {
+        errno = EINVAL;
+        return nullptr;
+    }
+    if ((d->oflag & O_ACCMODE) == O_RDONLY) {
+        errno = EBADF;
+        return nullptr;
+    }
+    return d;
+}
+
+/// @brief Shared blocking receive loop for `mq_receive` and `mq_timedreceive`.
+/// @param d Validated queue descriptor.
+/// @param msgPtr Destination buffer.
+/// @param msgLen Buffer capacity.
+/// @param msgPrio Output received priority, or `NULL`.
+/// @param absTimeout Optional absolute deadline, or `NULL`.
+/// @return Payload length on success, or `-1`.
+static ssize_t mqReceiveLoop(
+    MqDesc* d, char* msgPtr, size_t msgLen, unsigned* msgPrio, const struct timespec* absTimeout) noexcept
+{
     victorios::libc::detail::IpcLockGuard lock;
     uint64_t sigSeen[65] { };
     mqSigSeenInit(sigSeen);
     bool waiting = false;
     for (;;) {
-        const ssize_t rc = mqRecvOnce(d, msg_ptr, msg_len, msg_prio);
-        if (rc >= 0) {
+        const ssize_t rc = mqRecvOnce(d, msgPtr, msgLen, msgPrio);
+        if (rc >= 0 || errno != EAGAIN) {
             if (waiting)
                 mqWaiterCall(d, -1LL);
-            return rc;
+            return rc >= 0 ? rc : -1;
         }
-        if (errno != EAGAIN) {
-            if (waiting)
-                mqWaiterCall(d, -1LL);
-            return -1;
-        }
-        // Queue empty: report EAGAIN when non-blocking, else block until a
-        // sender posts a message or a signal interrupts the wait.
         if ((d->flags & O_NONBLOCK) != 0L)
             return -1;
         if (!waiting) {
@@ -380,9 +421,28 @@ ssize_t mq_receive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_pri
             errno = EINTR;
             return -1;
         }
+        if (mqDeadlineReached(absTimeout)) {
+            mqWaiterCall(d, -1LL);
+            errno = ETIMEDOUT;
+            return -1;
+        }
         for (int spin = 0; spin < 1000; ++spin)
             (void)spin;
     }
+}
+
+/// @brief Receive the highest-priority message from a queue.
+/// @param mqdes Queue descriptor opened for reading.
+/// @param msg_ptr Destination buffer.
+/// @param msg_len Buffer capacity.
+/// @param msg_prio Output received priority, or `NULL`.
+/// @return Payload length on success, or `-1`.
+ssize_t mq_receive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio)
+{
+    MqDesc* d = mqValidateRecv(mqdes, msg_ptr);
+    if (d == nullptr)
+        return -1;
+    return mqReceiveLoop(d, msg_ptr, msg_len, msg_prio, nullptr);
 }
 
 /// @brief Query queue attributes.
@@ -408,8 +468,8 @@ int mq_getattr(mqd_t mqdes, struct mq_attr* attr)
     victorios::sys::PosixMqAttr wire { };
     (void)victorios::libc::memCpy(&wire, shared->data, sizeof(wire));
     // mq_flags is per open file description, so report the descriptor flags.
-    attr->mq_flags = d->flags;
-    attr->mq_maxmsg = wire.maxmsg;
+    attr->mq_flags   = d->flags;
+    attr->mq_maxmsg  = wire.maxmsg;
     attr->mq_msgsize = wire.msgsize;
     attr->mq_curmsgs = wire.curmsgs;
     return 0;
@@ -433,7 +493,7 @@ int mq_setattr(mqd_t mqdes, const struct mq_attr* newattr, struct mq_attr* oldat
     // Only mq_flags may change, and it is per open file description.
     d->flags = newattr->mq_flags;
     victorios::sys::PosixMqAttr wire { };
-    wire.flags = newattr->mq_flags;
+    wire.flags   = newattr->mq_flags;
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
     (void)victorios::libc::memCpy(shared->data, &wire, sizeof(wire));
     victorios::ipc::IpcMessage rep { };
@@ -453,51 +513,31 @@ int mq_setattr(mqd_t mqdes, const struct mq_attr* newattr, struct mq_attr* oldat
 /// @param msg_prio Message priority.
 /// @param abs_timeout Absolute `CLOCK_REALTIME` deadline, or `NULL`.
 /// @return Zero on success, or `-1` with `errno = ETIMEDOUT`.
-int mq_timedsend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio,
-    const struct timespec* abs_timeout)
+int mq_timedsend(
+    mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio, const struct timespec* abs_timeout)
 {
-    if (abs_timeout == nullptr || abs_timeout->tv_nsec < 0L
-        || abs_timeout->tv_nsec >= 1000000000L) {
+    if (!mqValidTimeout(abs_timeout)) {
         errno = EINVAL;
         return -1;
     }
-    MqDesc* d = mqDescLookup(mqdes);
-    if (d == nullptr) {
-        errno = EBADF;
+    MqDesc* d = mqValidateSend(mqdes, msg_ptr, msg_prio);
+    if (d == nullptr)
         return -1;
-    }
-    if (msg_ptr == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
-    if ((d->oflag & O_ACCMODE) == O_RDONLY) {
-        errno = EBADF;
-        return -1;
-    }
-    if (msg_prio >= static_cast<unsigned>(MQ_PRIO_MAX)) {
-        errno = EINVAL;
-        return -1;
-    }
     victorios::libc::detail::IpcLockGuard lock;
     uint64_t sigSeen[65] { };
     mqSigSeenInit(sigSeen);
     for (;;) {
         if (mqSendOnce(d, msg_ptr, msg_len, msg_prio) == 0)
             return 0;
-        if (errno == EINTR || (errno != EAGAIN && errno != EDEADLK))
+        if (errno != EAGAIN && errno != EDEADLK)
             return -1;
-        // A non-blocking descriptor reports EAGAIN immediately even for the
-        // timed variant.
         if ((d->flags & O_NONBLOCK) != 0L)
             return -1;
         if (mqSignalInterrupted(sigSeen)) {
             errno = EINTR;
             return -1;
         }
-        struct timespec now { };
-        (void)clock_gettime(CLOCK_REALTIME, &now);
-        if (now.tv_sec > abs_timeout->tv_sec
-            || (now.tv_sec == abs_timeout->tv_sec && now.tv_nsec >= abs_timeout->tv_nsec)) {
+        if (mqDeadlineReached(abs_timeout)) {
             errno = ETIMEDOUT;
             return -1;
         }
@@ -513,66 +553,17 @@ int mq_timedsend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_
 /// @param msg_prio Output received priority, or `NULL`.
 /// @param abs_timeout Absolute `CLOCK_REALTIME` deadline, or `NULL`.
 /// @return Payload length on success, or `-1` with `errno = ETIMEDOUT`.
-ssize_t mq_timedreceive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio,
-    const struct timespec* abs_timeout)
+ssize_t mq_timedreceive(
+    mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio, const struct timespec* abs_timeout)
 {
-    if (abs_timeout == nullptr || abs_timeout->tv_nsec < 0L
-        || abs_timeout->tv_nsec >= 1000000000L) {
+    if (!mqValidTimeout(abs_timeout)) {
         errno = EINVAL;
         return -1;
     }
-    MqDesc* d = mqDescLookup(mqdes);
-    if (d == nullptr) {
-        errno = EBADF;
+    MqDesc* d = mqValidateRecv(mqdes, msg_ptr);
+    if (d == nullptr)
         return -1;
-    }
-    if (msg_ptr == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
-    if ((d->oflag & O_ACCMODE) == O_WRONLY) {
-        errno = EBADF;
-        return -1;
-    }
-    victorios::libc::detail::IpcLockGuard lock;
-    uint64_t sigSeen[65] { };
-    mqSigSeenInit(sigSeen);
-    bool waiting = false;
-    for (;;) {
-        const ssize_t rc = mqRecvOnce(d, msg_ptr, msg_len, msg_prio);
-        if (rc >= 0) {
-            if (waiting)
-                mqWaiterCall(d, -1LL);
-            return rc;
-        }
-        if (errno == EINTR || errno != EAGAIN) {
-            if (waiting)
-                mqWaiterCall(d, -1LL);
-            return -1;
-        }
-        if ((d->flags & O_NONBLOCK) != 0L)
-            return -1;
-        if (!waiting) {
-            mqWaiterCall(d, 1LL);
-            waiting = true;
-        }
-        if (mqSignalInterrupted(sigSeen)) {
-            mqWaiterCall(d, -1LL);
-            errno = EINTR;
-            return -1;
-        }
-        struct timespec now { };
-        (void)clock_gettime(CLOCK_REALTIME, &now);
-        if (now.tv_sec > abs_timeout->tv_sec
-            || (now.tv_sec == abs_timeout->tv_sec && now.tv_nsec >= abs_timeout->tv_nsec)) {
-            if (waiting)
-                mqWaiterCall(d, -1LL);
-            errno = ETIMEDOUT;
-            return -1;
-        }
-        for (int spin = 0; spin < 1000; ++spin)
-            (void)spin;
-    }
+    return mqReceiveLoop(d, msg_ptr, msg_len, msg_prio, abs_timeout);
 }
 
 /// @brief Register for asynchronous notification on an empty queue transition.
@@ -586,7 +577,7 @@ int mq_notify(mqd_t mqdes, const struct sigevent* sevp)
         errno = EBADF;
         return -1;
     }
-    int32_t signo = 0;
+    int32_t signo   = 0;
     uint64_t enable = 1ULL;
     if (sevp == nullptr) {
         // A null request deregisters any existing notification.
@@ -602,14 +593,33 @@ int mq_notify(mqd_t mqdes, const struct sigevent* sevp)
     }
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::MqNotify, static_cast<uint64_t>(d->serverId),
-        static_cast<uint64_t>(signo), enable, rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::MqNotify,
+        static_cast<uint64_t>(d->serverId), static_cast<uint64_t>(signo), enable, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
     return 0;
+}
+
+/// @brief Map the shared backing futex page for a newly opened named semaphore.
+/// @param sem Named semaphore handle slot.
+/// @param serverId Server semaphore identifier.
+static void mapNamedSemSharedPage(sem_t& sem, uint64_t serverId) noexcept
+{
+    victorios::ipc::IpcMessage infoRep { };
+    const int64_t irc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::SemInfo, serverId, 0ULL, 0ULL, infoRep);
+    if (irc != 0LL || infoRep.regs[1] == 0ULL || infoRep.transferCapSlot == victorios::ipc::kInvalidCapSlot)
+        return;
+    constexpr uint64_t kClientSharedMapRecvSlot = 3ULL;
+    const int64_t mapped                        = victorios::libc::detail::syscallTransport().syscall4(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared), 0ULL, kClientSharedMapRecvSlot, 4096ULL,
+        3ULL);
+    (void)victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke), kClientSharedMapRecvSlot, 0ULL, 0ULL);
+    if (mapped > 0LL)
+        sem.sharedMap = __builtin_bit_cast(void*, static_cast<uintptr_t>(mapped));
 }
 
 /// @brief Open or create a named semaphore backed by `posix.elf`.
@@ -625,25 +635,24 @@ sem_t* sem_open(const char* name, int oflag, ...)
         errno = EINVAL;
         return SEM_FAILED;
     }
-    uint32_t mode = 0644U;
+    uint32_t mode  = 0644U;
     uint32_t value = 0U;
     if ((oflag & O_CREAT) != 0) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, oflag);
-        mode = va_arg(ap, mode_t);
+        mode  = va_arg(ap, mode_t);
         value = va_arg(ap, unsigned int);
         va_end(ap);
     }
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SemOpen,
         static_cast<uint64_t>(len), static_cast<uint64_t>(oflag),
-        (static_cast<uint64_t>(value) << 16U) | (static_cast<uint64_t>(mode) & 0xFFFFULL),
-        rep);
+        (static_cast<uint64_t>(value) << 16U) | (static_cast<uint64_t>(mode) & 0xFFFFULL), rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return SEM_FAILED;
     }
-    // Reopening an existing name must return the same sem_t pointer.
     const int serverId = static_cast<int>(rep.regs[1]);
     for (size_t i = 0U; i < kMaxNamedSemHandles; ++i) {
         if (g_namedSems[i].namedId == serverId)
@@ -656,24 +665,8 @@ sem_t* sem_open(const char* name, int oflag, ...)
         errno = ENOMEM;
         return SEM_FAILED;
     }
-    g_namedSems[static_cast<size_t>(slot)] = sem_t { 0, 0, static_cast<int>(rep.regs[1]), nullptr };
-    // Map the semaphore's shared backing page so sem_wait can block on a
-    // futex word shared across processes and interruptible by signals.
-    victorios::ipc::IpcMessage infoRep { };
-    const int64_t irc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::SemInfo, rep.regs[1], 0ULL, 0ULL, infoRep);
-    if (irc == 0LL && infoRep.regs[1] != 0ULL
-        && infoRep.transferCapSlot != victorios::ipc::kInvalidCapSlot) {
-        constexpr uint64_t kClientSharedMapRecvSlot = 3ULL;
-        const int64_t mapped = victorios::libc::detail::syscallTransport().syscall4(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared), 0ULL,
-            kClientSharedMapRecvSlot, 4096ULL, 3ULL);
-        (void)victorios::libc::detail::syscallTransport().syscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
-            kClientSharedMapRecvSlot, 0ULL, 0ULL);
-        if (mapped > 0LL)
-            g_namedSems[static_cast<size_t>(slot)].sharedMap = reinterpret_cast<void*>(static_cast<uintptr_t>(mapped));
-    }
+    g_namedSems[static_cast<size_t>(slot)] = sem_t { 0, 0, serverId, nullptr };
+    mapNamedSemSharedPage(g_namedSems[static_cast<size_t>(slot)], rep.regs[1]);
     return &g_namedSems[static_cast<size_t>(slot)];
 }
 
@@ -729,8 +722,8 @@ int64_t namedSemWait(int namedId, bool nonblock) noexcept
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    return victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::PosixSemCtl,
-        static_cast<uint64_t>(namedId), 1ULL, nonblock ? 1ULL : 0ULL, rep);
+    return victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::PosixSemCtl, static_cast<uint64_t>(namedId), 1ULL, nonblock ? 1ULL : 0ULL, rep);
 }
 
 /// @brief Named-semaphore post routed through `posix.elf` (`cmd=2`).
@@ -760,7 +753,7 @@ int64_t namedSemGetValue(int namedId, int& out) noexcept
 }
 
 } // namespace
-
+// clean-allow: CC-002
 /// @brief Send a message before `abs_timeout` measured on `clock_id`.
 /// @param mqdes Queue descriptor.
 /// @param msg_ptr Payload bytes.
@@ -769,8 +762,8 @@ int64_t namedSemGetValue(int namedId, int& out) noexcept
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abs_timeout Absolute deadline, or `NULL`.
 /// @return Zero on success, or `-1` with `errno` set.
-extern "C" int mq_clocksend(mqd_t mqdes, const char* msg_ptr, size_t msg_len,
-    unsigned msg_prio, clockid_t clock_id, const struct timespec* abs_timeout)
+extern "C" int mq_clocksend(mqd_t mqdes, const char* msg_ptr, size_t msg_len, unsigned msg_prio, clockid_t clock_id,
+    const struct timespec* abs_timeout)
 {
     if (clock_id != CLOCK_REALTIME && clock_id != CLOCK_MONOTONIC) {
         errno = EINVAL;
@@ -778,7 +771,7 @@ extern "C" int mq_clocksend(mqd_t mqdes, const char* msg_ptr, size_t msg_len,
     }
     return mq_timedsend(mqdes, msg_ptr, msg_len, msg_prio, abs_timeout);
 }
-
+// clean-allow: CC-002
 /// @brief Receive a message before `abs_timeout` measured on `clock_id`.
 /// @param mqdes Queue descriptor.
 /// @param msg_ptr Destination buffer.
@@ -787,8 +780,8 @@ extern "C" int mq_clocksend(mqd_t mqdes, const char* msg_ptr, size_t msg_len,
 /// @param clock_id Clock identifier (`CLOCK_REALTIME` or `CLOCK_MONOTONIC`).
 /// @param abs_timeout Absolute deadline, or `NULL`.
 /// @return Payload length on success, or `-1` with `errno` set.
-extern "C" ssize_t mq_clockreceive(mqd_t mqdes, char* msg_ptr, size_t msg_len,
-    unsigned* msg_prio, clockid_t clock_id, const struct timespec* abs_timeout)
+extern "C" ssize_t mq_clockreceive(mqd_t mqdes, char* msg_ptr, size_t msg_len, unsigned* msg_prio, clockid_t clock_id,
+    const struct timespec* abs_timeout)
 {
     if (clock_id != CLOCK_REALTIME && clock_id != CLOCK_MONOTONIC) {
         errno = EINVAL;

@@ -11,12 +11,12 @@ namespace {
 ProcessCredentials makeCreds(uint32_t uid, uint32_t gid)
 {
     ProcessCredentials c = ProcessCredentials::root();
-    c.uid = uid;
-    c.euid = uid;
-    c.suid = uid;
-    c.gid = gid;
-    c.egid = gid;
-    c.sgid = gid;
+    c.uid                = uid;
+    c.euid               = uid;
+    c.suid               = uid;
+    c.gid                = gid;
+    c.egid               = gid;
+    c.sgid               = gid;
     return c;
 }
 
@@ -48,9 +48,9 @@ TEST(CredentialsTest, OwnerGroupOtherPermissionSelection)
 TEST(CredentialsTest, SupplementaryGroupsGrantGroupBits)
 {
     ProcessCredentials c = makeCreds(1000U, 100U);
-    c.ngroups = 2U;
-    c.groups[0] = 200U;
-    c.groups[1] = 300U;
+    c.ngroups            = 2U;
+    c.groups[0]          = 200U;
+    c.groups[1]          = 300U;
     EXPECT_TRUE(c.inGroup(200U));
     EXPECT_TRUE(c.inGroup(300U));
     EXPECT_TRUE(c.inGroup(100U));
@@ -63,7 +63,7 @@ TEST(CredentialsTest, StickyBitRestrictsRemovalToOwnerAndRoot)
 {
     const ProcessCredentials owner = makeCreds(1000U, 100U);
     const ProcessCredentials other = makeCreds(1001U, 100U);
-    const ProcessCredentials root = ProcessCredentials::root();
+    const ProcessCredentials root  = ProcessCredentials::root();
     EXPECT_TRUE(canRemoveInDir(owner, 01777U, 1000U, 1000U));
     EXPECT_FALSE(canRemoveInDir(other, 01777U, 1000U, 1000U));
     EXPECT_TRUE(canRemoveInDir(other, 01777U, 1000U, 1001U));
@@ -83,7 +83,7 @@ TEST(CredentialsTest, PrivilegedSetuidSetsAllThreeIdentifiers)
 TEST(CredentialsTest, UnprivilegedTransitionsFollowSavedAndRealIds)
 {
     ProcessCredentials c = makeCreds(1000U, 100U);
-    c.suid = 0U;
+    c.suid               = 0U;
     ASSERT_EQ(applyCredChange(c, CredChange::SetEuid, 0U, 0U), 0LL);
     EXPECT_EQ(c.euid, 0U);
     EXPECT_EQ(c.uid, 1000U);
@@ -98,7 +98,7 @@ TEST(CredentialsTest, UnprivilegedTransitionsFollowSavedAndRealIds)
 TEST(CredentialsTest, SetReuidUnprivilegedKeepsSavedIdSynchronized)
 {
     ProcessCredentials c = makeCreds(1000U, 100U);
-    c.suid = 1000U;
+    c.suid               = 1000U;
     ASSERT_EQ(applyCredChange(c, CredChange::SetReuid, 1000U, 1000U), 0LL);
     EXPECT_EQ(applyCredChange(c, CredChange::SetReuid, 1001U, kNoId), kErrPerm);
     EXPECT_EQ(applyCredChange(c, CredChange::SetReuid, kNoId, 1001U), kErrPerm);
@@ -140,9 +140,9 @@ TEST(CredentialsTest, ProcessTableInheritsCredentialsAndRootDirOnFork)
     ProcessEntry* init = table.findProcess(1);
     ASSERT_NE(init, nullptr);
     EXPECT_TRUE(init->creds.isRoot());
-    init->creds.uid = 1000U;
-    init->creds.euid = 1000U;
-    init->creds.ngroups = 1U;
+    init->creds.uid       = 1000U;
+    init->creds.euid      = 1000U;
+    init->creds.ngroups   = 1U;
     init->creds.groups[0] = 100U;
     ASSERT_TRUE(table.setRootDir(1, "/tmp/jail", 9U));
     const int32_t child = table.forkProcess(1);
@@ -166,12 +166,9 @@ TEST(CredentialsTest, ComputesStandardSha256Digests)
 
     Sha256Digest empty { };
     Sha256::compute(nullptr, 0U, empty);
-    const uint8_t expEmpty[32] {
-        0xE3U, 0xB0U, 0xC4U, 0x42U, 0x98U, 0xFCU, 0x1CU, 0x14U,
-        0x9AU, 0xFBU, 0xF4U, 0xC8U, 0x99U, 0x6FU, 0xB9U, 0x24U,
-        0x27U, 0xAEU, 0x41U, 0xE4U, 0x64U, 0x9BU, 0x93U, 0x4CU,
-        0xA4U, 0x95U, 0x99U, 0x1BU, 0x78U, 0x52U, 0xB8U, 0x55U
-    };
+    const uint8_t expEmpty[32] { 0xE3U, 0xB0U, 0xC4U, 0x42U, 0x98U, 0xFCU, 0x1CU, 0x14U, 0x9AU, 0xFBU, 0xF4U, 0xC8U,
+        0x99U, 0x6FU, 0xB9U, 0x24U, 0x27U, 0xAEU, 0x41U, 0xE4U, 0x64U, 0x9BU, 0x93U, 0x4CU, 0xA4U, 0x95U, 0x99U, 0x1BU,
+        0x78U, 0x52U, 0xB8U, 0x55U };
     Sha256Digest expEmptyD { };
     for (size_t i = 0U; i < 32U; ++i)
         expEmptyD.bytes[i] = expEmpty[i];
@@ -180,12 +177,9 @@ TEST(CredentialsTest, ComputesStandardSha256Digests)
     const uint8_t abc[] = "abc";
     Sha256Digest abcDigest { };
     Sha256::compute(abc, 3U, abcDigest);
-    const uint8_t expAbc[32] {
-        0xBAU, 0x78U, 0x16U, 0xBFU, 0x8FU, 0x01U, 0xCFU, 0xEAU,
-        0x41U, 0x41U, 0x40U, 0xDEU, 0x5DU, 0xAEU, 0x22U, 0x23U,
-        0xB0U, 0x03U, 0x61U, 0xA3U, 0x96U, 0x17U, 0x7AU, 0x9CU,
-        0xB4U, 0x10U, 0xFFU, 0x61U, 0xF2U, 0x00U, 0x15U, 0xADU
-    };
+    const uint8_t expAbc[32] { 0xBAU, 0x78U, 0x16U, 0xBFU, 0x8FU, 0x01U, 0xCFU, 0xEAU, 0x41U, 0x41U, 0x40U, 0xDEU,
+        0x5DU, 0xAEU, 0x22U, 0x23U, 0xB0U, 0x03U, 0x61U, 0xA3U, 0x96U, 0x17U, 0x7AU, 0x9CU, 0xB4U, 0x10U, 0xFFU, 0x61U,
+        0xF2U, 0x00U, 0x15U, 0xADU };
     Sha256Digest expAbcD { };
     for (size_t i = 0U; i < 32U; ++i)
         expAbcD.bytes[i] = expAbc[i];

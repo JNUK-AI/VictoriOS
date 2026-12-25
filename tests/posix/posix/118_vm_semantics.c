@@ -35,7 +35,7 @@ int main(void)
     CHECK(sigaction(SIGSEGV, &sa, NULL) == 0);
     if (setjmp(g_jmp) == 0) {
         volatile char* vp = page;
-        *vp = 'x'; /* Must fault. */
+        *vp               = 'x'; /* Must fault. */
         CHECK(0 && "write to PROT_READ page did not fault");
     }
     CHECK(g_segvCount == 1);

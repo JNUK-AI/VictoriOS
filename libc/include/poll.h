@@ -61,8 +61,7 @@ int poll(struct pollfd* fds, nfds_t nfds, int timeout);
 /// @param timeout_ts Optional timeout specification, or `NULL`.
 /// @param sigmask Optional temporary signal mask, or `NULL`.
 /// @return Number of ready descriptors, `0` on timeout, or `-1`.
-int ppoll(struct pollfd* fds, nfds_t nfds, const struct timespec* timeout_ts,
-    const sigset_t* sigmask);
+int ppoll(struct pollfd* fds, nfds_t nfds, const struct timespec* timeout_ts, const sigset_t* sigmask);
 
 #ifdef __cplusplus
 }

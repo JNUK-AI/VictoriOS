@@ -28,8 +28,8 @@ public:
     /// @param counter 32-bit block counter value.
     /// @param nonce Three 32-bit little-endian nonce words.
     /// @param out Output buffer receiving 64 keystream bytes.
-    static constexpr void chacha20Block(const uint32_t key[8], uint32_t counter,
-        const uint32_t nonce[3], uint8_t out[kChaChaBlockBytes]) noexcept
+    static constexpr void chacha20Block(
+        const uint32_t key[8], uint32_t counter, const uint32_t nonce[3], uint8_t out[kChaChaBlockBytes]) noexcept
     {
         uint32_t state[16] {
             0x61707865U,
@@ -74,12 +74,12 @@ public:
     /// @param len Byte length of `seed`.
     void reseedBytes(const uint8_t* seed, size_t len) noexcept
     {
-        if (seed == nullptr || len == 0U)
+        if ((seed == nullptr) || (len == 0U))
             return;
         size_t offset = 0U;
         while (offset < len) {
             uint8_t chunk[kEntropyKeyBytes] { };
-            const size_t rem = len - offset;
+            const size_t rem  = len - offset;
             const size_t take = rem < kEntropyKeyBytes ? rem : kEntropyKeyBytes;
             for (size_t i = 0U; i < take; ++i)
                 chunk[i] = seed[offset + i];
@@ -137,11 +137,11 @@ public:
             nextNonce[w] = loadLe32(keyBlock + 32U + w * 4U);
 
         uint8_t outBlock[kChaChaBlockBytes] { };
-        size_t offset = 0U;
+        size_t offset    = 0U;
         uint32_t counter = 1U;
         while (offset < len) {
             chacha20Block(key_, counter++, nonce_, outBlock);
-            const size_t rem = len - offset;
+            const size_t rem  = len - offset;
             const size_t take = rem < kChaChaBlockBytes ? rem : kChaChaBlockBytes;
             for (size_t i = 0U; i < take; ++i)
                 dst[offset + i] = outBlock[i];
@@ -183,7 +183,10 @@ public:
 
     /// @brief Return total count of seed absorption rounds performed.
     /// @return Monotonic reseed counter.
-    constexpr uint64_t reseedCount() const noexcept { return reseedCount_; }
+    constexpr uint64_t reseedCount() const noexcept
+    {
+        return reseedCount_;
+    }
 
 private:
     /// @brief Rotate a 32-bit integer left by `bits` positions.
@@ -200,6 +203,7 @@ private:
     /// @param b Second state word.
     /// @param c Third state word.
     /// @param d Fourth state word.
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates a through pointer, reference, or compound operator
     static constexpr void quarterRound(uint32_t& a, uint32_t& b, uint32_t& c, uint32_t& d) noexcept
     {
         a += b;
@@ -221,10 +225,8 @@ private:
     /// @return Decoded 32-bit unsigned integer.
     static constexpr uint32_t loadLe32(const uint8_t* src) noexcept
     {
-        return static_cast<uint32_t>(src[0])
-            | (static_cast<uint32_t>(src[1]) << 8U)
-            | (static_cast<uint32_t>(src[2]) << 16U)
-            | (static_cast<uint32_t>(src[3]) << 24U);
+        return static_cast<uint32_t>(src[0]) | (static_cast<uint32_t>(src[1]) << 8U)
+            | (static_cast<uint32_t>(src[2]) << 16U) | (static_cast<uint32_t>(src[3]) << 24U);
     }
 
     /// @brief Store a little-endian 32-bit word into `dst`.
@@ -241,6 +243,7 @@ private:
     /// @brief Clear sensitive stack bytes using volatile stores.
     /// @param ptr Start of byte buffer to clear.
     /// @param len Byte count to overwrite with zero.
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates ptr through volatile pointer
     static void wipeBytes(uint8_t* ptr, size_t len) noexcept
     {
         volatile uint8_t* vptr = ptr;

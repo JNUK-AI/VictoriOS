@@ -82,10 +82,9 @@ struct ExitCallback {
     }
 };
 
-template <typename T>
-int classifyValueCategory(T&& arg) noexcept
+template <typename T> int classifyValueCategory(T&& arg) noexcept
 {
-    auto consume = [](int&) { return 1; };
+    auto consume     = [](int&) { return 1; };
     auto consumeRval = [](int&&) { return 2; };
     if constexpr (std::is_lvalue_reference_v<T>)
         return consume(forward<T>(arg));
@@ -133,7 +132,7 @@ TEST(OwnershipTest, MoveForwardAndExchangeWorkFreestanding)
 TEST(OwnershipTest, UniquePtrEnforcesExclusiveOwnershipAndDeleterInvocation)
 {
     StatelessIntDeleter::calls = 0;
-    int statelessTarget = 7;
+    int statelessTarget        = 7;
     {
         UniquePtr<int, StatelessIntDeleter> ptr(&statelessTarget);
         EXPECT_TRUE(static_cast<bool>(ptr));
@@ -163,7 +162,7 @@ TEST(OwnershipTest, UniquePtrEnforcesExclusiveOwnershipAndDeleterInvocation)
         ASSERT_EQ(empty.get(), &first);
 
         auto& selfAlias = empty;
-        empty = move(selfAlias);
+        empty           = move(selfAlias);
         ASSERT_EQ(empty.get(), &first);
 
         empty.reset(&second);
@@ -216,7 +215,7 @@ TEST(OwnershipTest, OwnedResourceManagesNonPointerHandles)
         EXPECT_EQ(empty.get(), 0x1000ULL);
 
         auto& selfAlias = empty;
-        empty = move(selfAlias);
+        empty           = move(selfAlias);
         EXPECT_EQ(empty.get(), 0x1000ULL);
 
         empty.reset(0x2000ULL);

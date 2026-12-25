@@ -112,13 +112,13 @@ extern const struct in6_addr in6addr_any;
 /// @brief Loopback IPv6 address object.
 extern const struct in6_addr in6addr_loopback;
 /// @brief Well-known IPv6 address initializers.
-#define IN6ADDR_ANY_INIT                        \
-    {                                           \
-        { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 } } \
+#define IN6ADDR_ANY_INIT                                                                                               \
+    {                                                                                                                  \
+        { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 } }                                                                        \
     }
-#define IN6ADDR_LOOPBACK_INIT                   \
-    {                                           \
-        { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 } } \
+#define IN6ADDR_LOOPBACK_INIT                                                                                          \
+    {                                                                                                                  \
+        { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 } }                                                                        \
     }
 
 /// @brief IPv6 multicast membership request.

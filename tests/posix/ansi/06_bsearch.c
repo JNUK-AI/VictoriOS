@@ -7,8 +7,8 @@ static int cmp_int(const void* a, const void* b)
 }
 int main(void)
 {
-    int arr[] = { -10, -2, 0, 3, 7, 15, 42 };
-    int key = 15;
+    int arr[]  = { -10, -2, 0, 3, 7, 15, 42 };
+    int key    = 15;
     int* found = (int*)bsearch(&key, arr, 7U, sizeof(int), cmp_int);
     CHECK(found != NULL && *found == 15);
     key = 14;

@@ -889,7 +889,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "awk";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-AWK rules for its assigned source file. */
+        doc /* The program core shall parse awk field splitters, pattern actions, and expressions within bounded buffers. */
     }
 
     requirement def <'POSIX-2024-XCU-AWK-02'> XcuAwkUtilityLeaf02 {
@@ -899,7 +899,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "awk";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-AWK rules for its assigned source file. */
+        doc /* The awk frontend shall execute POSIX awk scripts across input streams and return compliant exit codes. */
     }
 
     requirement def <'POSIX-2024-XCU-GENCAT-01'> XcuGencatUtilityLeaf01 {
@@ -909,7 +909,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "gencat";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-GENCAT rules for its assigned source file. */
+        doc /* The parser core shall validate message catalog directives, set identifiers, and quoted strings safely. */
     }
 
     requirement def <'POSIX-2024-XCU-GENCAT-02'> XcuGencatUtilityLeaf02 {
@@ -919,7 +919,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "gencat";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-GENCAT rules for its assigned source file. */
+        doc /* The gencat utility shall merge formatted message catalogs and write binary output files safely. */
     }
 
     requirement def <'POSIX-2024-XCU-GETCONF-01'> XcuGetconfUtilityLeaf01 {
@@ -929,7 +929,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "getconf";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-GETCONF rules for its assigned source file. */
+        doc /* The system-utility core shall resolve POSIX configuration variable names and pathconf keys safely. */
     }
 
     requirement def <'POSIX-2024-XCU-GETCONF-02'> XcuGetconfUtilityLeaf02 {
@@ -939,7 +939,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "getconf";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-GETCONF rules for its assigned source file. */
+        doc /* The getconf utility shall print POSIX system or path configuration values and report unknown keys. */
     }
 
     requirement def <'POSIX-2024-XCU-GETTEXT-01'> XcuGettextUtilityLeaf01 {
@@ -949,7 +949,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "gettext";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-GETTEXT rules for its assigned source file. */
+        doc /* The system-utility core shall parse gettext domain options, message keys, and escape sequences safely. */
     }
 
     requirement def <'POSIX-2024-XCU-GETTEXT-02'> XcuGettextUtilityLeaf02 {
@@ -959,7 +959,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "gettext";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-GETTEXT rules for its assigned source file. */
+        doc /* The gettext utility shall look up translated strings from the active message domain safely. */
     }
 
     requirement def <'POSIX-2024-XCU-GREP-01'> XcuGrepUtilityLeaf01 {
@@ -969,7 +969,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "grep";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-GREP rules for its assigned source file. */
+        doc /* The search core shall compile regular expressions and match bounded lines without backtracking overflow. */
     }
 
     requirement def <'POSIX-2024-XCU-GREP-02'> XcuGrepUtilityLeaf02 {
@@ -979,7 +979,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "grep";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-GREP rules for its assigned source file. */
+        doc /* The grep frontend shall scan input files, format matching lines, and return POSIX match status. */
     }
 
     requirement def <'POSIX-2024-XCU-ICONV-01'> XcuIconvUtilityLeaf01 {
@@ -989,7 +989,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "iconv";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-ICONV rules for its assigned source file. */
+        doc /* The system-utility core shall validate iconv encoding names, option flags, and byte-conversion bounds. */
     }
 
     requirement def <'POSIX-2024-XCU-ICONV-02'> XcuIconvUtilityLeaf02 {
@@ -999,7 +999,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "iconv";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-ICONV rules for its assigned source file. */
+        doc /* The iconv utility shall transcode character streams between supported encodings and report invalid bytes. */
     }
 
     requirement def <'POSIX-2024-XCU-JOIN-01'> XcuJoinUtilityLeaf01 {
@@ -1009,7 +1009,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "join";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-JOIN rules for its assigned source file. */
+        doc /* The parser core shall parse join field options, output formats, and delimited key comparisons safely. */
     }
 
     requirement def <'POSIX-2024-XCU-JOIN-02'> XcuJoinUtilityLeaf02 {
@@ -1019,7 +1019,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "join";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-JOIN rules for its assigned source file. */
+        doc /* The join utility shall merge sorted input files on matching key fields with POSIX formatting. */
     }
 
     requirement def <'POSIX-2024-XCU-LOCALE-01'> XcuLocaleUtilityLeaf01 {
@@ -1029,7 +1029,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "locale";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-LOCALE rules for its assigned source file. */
+        doc /* The system-utility core shall format POSIX locale categories, charmap metadata, and keyword tables. */
     }
 
     requirement def <'POSIX-2024-XCU-LOCALE-02'> XcuLocaleUtilityLeaf02 {
@@ -1039,7 +1039,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "locale";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-LOCALE rules for its assigned source file. */
+        doc /* The locale utility shall print active locale environment variables and category keywords safely. */
     }
 
     requirement def <'POSIX-2024-XCU-LOCALEDEF-01'> XcuLocaledefUtilityLeaf01 {
@@ -1049,7 +1049,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "localedef";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-LOCALEDEF rules for its assigned source file. */
+        doc /* The system-utility core shall validate localedef category definitions, charmap symbols, and bounds. */
     }
 
     requirement def <'POSIX-2024-XCU-LOCALEDEF-02'> XcuLocaledefUtilityLeaf02 {
@@ -1059,7 +1059,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "localedef";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-LOCALEDEF rules for its assigned source file. */
+        doc /* The localedef utility shall compile POSIX locale definitions and report syntax errors cleanly. */
     }
 
     requirement def <'POSIX-2024-XCU-LOGGER-01'> XcuLoggerUtilityLeaf01 {
@@ -1069,7 +1069,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "logger";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-LOGGER rules for its assigned source file. */
+        doc /* The system-utility core shall format syslog facility priorities, tags, and bounded message payloads. */
     }
 
     requirement def <'POSIX-2024-XCU-LOGGER-02'> XcuLoggerUtilityLeaf02 {
@@ -1079,7 +1079,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "logger";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-LOGGER rules for its assigned source file. */
+        doc /* The logger utility shall submit command-line or standard-input messages to the system log safely. */
     }
 
     requirement def <'POSIX-2024-XCU-LP-01'> XcuLpUtilityLeaf01 {
@@ -1089,7 +1089,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "lp";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-LP rules for its assigned source file. */
+        doc /* The system-utility core shall validate lp destination names, copy counts, and job-title limits. */
     }
 
     requirement def <'POSIX-2024-XCU-LP-02'> XcuLpUtilityLeaf02 {
@@ -1099,7 +1099,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "lp";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-LP rules for its assigned source file. */
+        doc /* The lp utility shall queue print jobs for input files and report job identifiers safely. */
     }
 
     requirement def <'POSIX-2024-XCU-LS-01'> XcuLsUtilityLeaf01 {
@@ -1109,7 +1109,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "ls";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-LS rules for its assigned source file. */
+        doc /* The filesystem core shall format directory entries, permission strings, and sorted listings safely. */
     }
 
     requirement def <'POSIX-2024-XCU-LS-02'> XcuLsUtilityLeaf02 {
@@ -1119,7 +1119,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "ls";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-LS rules for its assigned source file. */
+        doc /* The filesystem frontend shall list directory contents and honour POSIX ls display options. */
     }
 
     requirement def <'POSIX-2024-XCU-M4-01'> XcuM4UtilityLeaf01 {
@@ -1129,7 +1129,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "m4";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-M4 rules for its assigned source file. */
+        doc /* The parser core shall expand m4 macros, quoted strings, and recursion depth within fixed bounds. */
     }
 
     requirement def <'POSIX-2024-XCU-M4-02'> XcuM4UtilityLeaf02 {
@@ -1139,7 +1139,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "m4";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-M4 rules for its assigned source file. */
+        doc /* The m4 utility shall preprocess input streams and report macro errors with compliant status. */
     }
 
     requirement def <'POSIX-2024-XCU-NGETTEXT-01'> XcuNgettextUtilityLeaf01 {
@@ -1149,7 +1149,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "ngettext";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-NGETTEXT rules for its assigned source file. */
+        doc /* The system-utility core shall select singular or plural gettext templates using numeric counts. */
     }
 
     requirement def <'POSIX-2024-XCU-NGETTEXT-02'> XcuNgettextUtilityLeaf02 {
@@ -1159,7 +1159,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "ngettext";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-NGETTEXT rules for its assigned source file. */
+        doc /* The ngettext utility shall print plural-form translations for the requested domain and count. */
     }
 
     requirement def <'POSIX-2024-XCU-NROFF-01'> XcuNroffUtilityLeaf01 {
@@ -1169,7 +1169,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "man";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-NROFF rules for its assigned source file. */
+        doc /* The mdoc parser shall decode FreeBSD manual macros into bounded formatted text lines safely. */
     }
 
     requirement def <'POSIX-2024-XCU-NROFF-02'> XcuNroffUtilityLeaf02 {
@@ -1179,7 +1179,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "man";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-NROFF rules for its assigned source file. */
+        doc /* The nroff utility shall render manual pages to standard output without buffer overruns. */
     }
 
     requirement def <'POSIX-2024-XCU-PATHCHK-01'> XcuPathchkUtilityLeaf01 {
@@ -1189,7 +1189,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "pathchk";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-PATHCHK rules for its assigned source file. */
+        doc /* The parser core shall validate pathname lengths, component limits, and portable character sets. */
     }
 
     requirement def <'POSIX-2024-XCU-PATHCHK-02'> XcuPathchkUtilityLeaf02 {
@@ -1199,7 +1199,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "pathchk";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-PATHCHK rules for its assigned source file. */
+        doc /* The pathchk utility shall verify path portability rules and return non-zero status on violations. */
     }
 
     requirement def <'POSIX-2024-XCU-PAX-01'> XcuPaxUtilityLeaf01 {
@@ -1209,7 +1209,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "pax";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-PAX rules for its assigned source file. */
+        doc /* The parser core shall validate pax archive headers, paths, and record sizes without overflow. */
     }
 
     requirement def <'POSIX-2024-XCU-PAX-02'> XcuPaxUtilityLeaf02 {
@@ -1219,7 +1219,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "pax";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-PAX rules for its assigned source file. */
+        doc /* The pax utility shall list, archive, and extract portable file sets safely. */
     }
 
     requirement def <'POSIX-2024-XCU-PR-01'> XcuPrUtilityLeaf01 {
@@ -1229,7 +1229,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "pr";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-PR rules for its assigned source file. */
+        doc /* The parser core shall compute pr page headers, column widths, and line pagination within bounds. */
     }
 
     requirement def <'POSIX-2024-XCU-PR-02'> XcuPrUtilityLeaf02 {
@@ -1239,7 +1239,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "pr";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-PR rules for its assigned source file. */
+        doc /* The pr utility shall paginate input files into formatted output pages safely. */
     }
 
     requirement def <'POSIX-2024-XCU-SH-01'> XcuShUtilityLeaf01 {
@@ -1249,7 +1249,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "Sec. 2 / sh";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-SH rules for its assigned source file. */
+        doc /* The shell core shall tokenise pipelines, expand parameters, and parse control structures within bounds. */
     }
 
     requirement def <'POSIX-2024-XCU-SH-02'> XcuShUtilityLeaf02 {
@@ -1259,7 +1259,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "Sec. 2 / sh";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-SH rules for its assigned source file. */
+        doc /* The utility dispatch header shall declare sovereign XCU entry points and shared command tables. */
     }
 
     requirement def <'POSIX-2024-XCU-SH-03'> XcuShUtilityLeaf03 {
@@ -1269,7 +1269,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "Sec. 2 / sh";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce POSIX-2024-XCU-SH rules for its assigned source file. */
+        doc /* The multi-call entry point shall dispatch argv[0] basenames to the matching sovereign XCU utility. */
     }
 
     requirement def <'POSIX-2024-XCU-SH-04'> XcuShUtilityLeaf04 {
@@ -1279,7 +1279,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "Sec. 2 / sh";
             normType = "shall";
         }
-        doc /* Component leaf 04 shall enforce POSIX-2024-XCU-SH rules for its assigned source file. */
+        doc /* The shell frontend shall execute commands, redirections, traps, and pipelines per POSIX sh rules. */
     }
 
     requirement def <'POSIX-2024-XCU-TEST-01'> XcuTestUtilityLeaf01 {
@@ -1289,7 +1289,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "test";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-TEST rules for its assigned source file. */
+        doc /* The program core shall evaluate POSIX test file, string, and integer expressions without overflow. */
     }
 
     requirement def <'POSIX-2024-XCU-TEST-02'> XcuTestUtilityLeaf02 {
@@ -1299,7 +1299,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "test";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-TEST rules for its assigned source file. */
+        doc /* The system-utility frontend shall invoke test and bracket expressions with compliant exit codes. */
     }
 
     requirement def <'POSIX-2024-XCU-WC-01'> XcuWcUtilityLeaf01 {
@@ -1309,7 +1309,7 @@ package VictoriosPosix2024XcuRequirements {
             clause = "wc";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce POSIX-2024-XCU-WC rules for its assigned source file. */
+        doc /* The text core shall count lines, words, bytes, and characters without integer overflow. */
     }
 
     requirement def <'POSIX-2024-XCU-WC-02'> XcuWcUtilityLeaf02 {
@@ -1319,6 +1319,6 @@ package VictoriosPosix2024XcuRequirements {
             clause = "wc";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce POSIX-2024-XCU-WC rules for its assigned source file. */
+        doc /* The text frontend shall report POSIX wc counts for files and standard input safely. */
     }
 }

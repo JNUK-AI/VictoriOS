@@ -138,7 +138,7 @@ TEST(KernelHeapTest, AllocateOwnedAndCreateUniqueManageLifetimesAutomatically)
 
     // Exhaust heap capacity with createUnique.
     provider.failNext = true;
-    auto largeOwned = heap.createUnique<std::array<uint8_t, 8192U>>();
+    auto largeOwned   = heap.createUnique<std::array<uint8_t, 8192U>>();
     EXPECT_FALSE(static_cast<bool>(largeOwned));
     EXPECT_EQ(heap.usedBytes(), 0U);
 }

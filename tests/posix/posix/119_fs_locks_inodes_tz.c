@@ -70,17 +70,17 @@ int main(void)
     CHECK(lk >= 0);
     struct flock fl;
     memset(&fl, 0, sizeof(fl));
-    fl.l_type = F_WRLCK;
+    fl.l_type   = F_WRLCK;
     fl.l_whence = SEEK_SET;
-    fl.l_start = 0;
-    fl.l_len = 0;
+    fl.l_start  = 0;
+    fl.l_len    = 0;
     CHECK(fcntl(lk, F_SETLK, &fl) == 0);
     /* F_GETLK from the same process sees no conflict. */
     memset(&fl, 0, sizeof(fl));
-    fl.l_type = F_WRLCK;
+    fl.l_type   = F_WRLCK;
     fl.l_whence = SEEK_SET;
-    fl.l_start = 0;
-    fl.l_len = 0;
+    fl.l_start  = 0;
+    fl.l_len    = 0;
     CHECK(fcntl(lk, F_GETLK, &fl) == 0);
     CHECK(fl.l_type == F_UNLCK);
 
@@ -90,21 +90,21 @@ int main(void)
         /* Child holds an inherited fd but not the parent's lock. */
         struct flock cfl;
         memset(&cfl, 0, sizeof(cfl));
-        cfl.l_type = F_WRLCK;
+        cfl.l_type   = F_WRLCK;
         cfl.l_whence = SEEK_SET;
-        cfl.l_start = 0;
-        cfl.l_len = 0;
-        errno = 0;
+        cfl.l_start  = 0;
+        cfl.l_len    = 0;
+        errno        = 0;
         if (fcntl(lk, F_SETLK, &cfl) == 0)
             _exit(2); /* must conflict */
         if (errno != EAGAIN)
             _exit(3);
         /* F_GETLK reports the conflicting owner. */
         memset(&cfl, 0, sizeof(cfl));
-        cfl.l_type = F_WRLCK;
+        cfl.l_type   = F_WRLCK;
         cfl.l_whence = SEEK_SET;
-        cfl.l_start = 0;
-        cfl.l_len = 0;
+        cfl.l_start  = 0;
+        cfl.l_len    = 0;
         if (fcntl(lk, F_GETLK, &cfl) != 0)
             _exit(4);
         if (cfl.l_type != F_WRLCK)
@@ -120,20 +120,20 @@ int main(void)
 
     /* Unlock the whole file; a new child can then lock it. */
     memset(&fl, 0, sizeof(fl));
-    fl.l_type = F_UNLCK;
+    fl.l_type   = F_UNLCK;
     fl.l_whence = SEEK_SET;
-    fl.l_start = 0;
-    fl.l_len = 0;
+    fl.l_start  = 0;
+    fl.l_len    = 0;
     CHECK(fcntl(lk, F_SETLK, &fl) == 0);
     pid = fork();
     CHECK(pid >= 0);
     if (pid == 0) {
         struct flock cfl;
         memset(&cfl, 0, sizeof(cfl));
-        cfl.l_type = F_WRLCK;
+        cfl.l_type   = F_WRLCK;
         cfl.l_whence = SEEK_SET;
-        cfl.l_start = 0;
-        cfl.l_len = 0;
+        cfl.l_start  = 0;
+        cfl.l_len    = 0;
         if (fcntl(lk, F_SETLK, &cfl) != 0)
             _exit(7);
         _exit(0);
@@ -143,10 +143,10 @@ int main(void)
 
     /* Closing any descriptor releases the process locks on that file. */
     memset(&fl, 0, sizeof(fl));
-    fl.l_type = F_WRLCK;
+    fl.l_type   = F_WRLCK;
     fl.l_whence = SEEK_SET;
-    fl.l_start = 0;
-    fl.l_len = 0;
+    fl.l_start  = 0;
+    fl.l_len    = 0;
     CHECK(fcntl(lk, F_SETLK, &fl) == 0);
     CHECK(close(lk) == 0);
     lk = open("/tmp/lock.bin", O_RDWR);
@@ -156,10 +156,10 @@ int main(void)
     if (pid == 0) {
         struct flock cfl;
         memset(&cfl, 0, sizeof(cfl));
-        cfl.l_type = F_WRLCK;
+        cfl.l_type   = F_WRLCK;
         cfl.l_whence = SEEK_SET;
-        cfl.l_start = 0;
-        cfl.l_len = 0;
+        cfl.l_start  = 0;
+        cfl.l_len    = 0;
         if (fcntl(lk, F_SETLK, &cfl) != 0)
             _exit(8); /* close released the lock */
         _exit(0);
@@ -194,12 +194,12 @@ int main(void)
     CHECK(tmv.tm_year == 125);
     /* mktime resolves local 2026-06-21 12:00:00 EDT to 16:00:00Z. */
     memset(&tmv, 0, sizeof(tmv));
-    tmv.tm_year = 126;
-    tmv.tm_mon = 5;
-    tmv.tm_mday = 21;
-    tmv.tm_hour = 12;
+    tmv.tm_year  = 126;
+    tmv.tm_mon   = 5;
+    tmv.tm_mday  = 21;
+    tmv.tm_hour  = 12;
     tmv.tm_isdst = -1;
-    time_t back = mktime(&tmv);
+    time_t back  = mktime(&tmv);
     CHECK(back == (time_t)1782057600);
     CHECK(tmv.tm_isdst == 1);
     /* strftime renders the zone name and numeric offset. */

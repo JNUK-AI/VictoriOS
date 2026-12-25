@@ -47,8 +47,7 @@ int getopt(int argc, char* const argv[], const char* optstring);
 /// @param longopts `NULL`-terminated array of `struct option`.
 /// @param longindex Optional output pointer receiving matched long option index.
 /// @return Option character, `0` when `flag` is set, `'?'`, `':'`, or `-1`.
-int getopt_long(int argc, char* const argv[], const char* optstring, const struct option* longopts,
-    int* longindex);
+int getopt_long(int argc, char* const argv[], const char* optstring, const struct option* longopts, int* longindex);
 
 /// @brief Parse short and single-dash long options in `argv`.
 /// @param argc Argument count.
@@ -57,8 +56,8 @@ int getopt_long(int argc, char* const argv[], const char* optstring, const struc
 /// @param longopts `NULL`-terminated array of `struct option`.
 /// @param longindex Optional output pointer receiving matched long option index.
 /// @return Option character, `0` when `flag` is set, `'?'`, `':'`, or `-1`.
-int getopt_long_only(int argc, char* const argv[], const char* optstring,
-    const struct option* longopts, int* longindex);
+int getopt_long_only(
+    int argc, char* const argv[], const char* optstring, const struct option* longopts, int* longindex);
 
 #ifdef __cplusplus
 }

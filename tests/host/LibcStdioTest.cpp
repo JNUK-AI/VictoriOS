@@ -22,20 +22,70 @@ std::string formatHelper(const char* fmt, ...)
     return out;
 }
 
-int scanHelper(const char* input, const char* fmt, ...)
+std::wstring wfmtHelper(const wchar_t* fmt, ...)
 {
-    size_t pos = 0U;
-    const size_t len = std::strlen(input);
+    std::wstring o;
     va_list ap;
     va_start(ap, fmt);
-    const int rc = victorios::libc::parseScanf(
-        [&]() -> int { return pos < len ? static_cast<uint8_t>(input[pos++]) : -1; },
-        [&](int) {
-            if (pos > 0U)
-                --pos;
-        },
-        [](size_t bytes) -> void* { return std::malloc(bytes); },
-        [](void* p) { std::free(p); }, fmt, ap);
+    victorios::libc::formatWPrintf([&](wchar_t wc) { o.push_back(wc); }, fmt, ap);
+    va_end(ap);
+    return o;
+}
+
+struct ScanfTestIoState {
+    const char* input { nullptr };
+    size_t pos { 0U };
+    size_t len { 0U };
+    size_t* allocCount { nullptr };
+    size_t* freeCount { nullptr };
+    size_t* liveAllocs { nullptr };
+    size_t failAfter { ~static_cast<size_t>(0U) };
+    size_t calls { 0U };
+};
+
+int runScanfWithStateVa(ScanfTestIoState& st, const char* fmt, va_list ap)
+{
+    return victorios::libc::parseScanf(
+        victorios::libc::makeScanfIo(
+            [&]() -> int { return st.pos < st.len ? static_cast<uint8_t>(st.input[st.pos++]) : -1; },
+            [&](int) {
+                if (st.pos > 0U)
+                    --st.pos;
+            },
+            [&](size_t bytes) -> void* {
+                if (st.calls++ >= st.failAfter)
+                    return nullptr;
+                if (st.allocCount != nullptr)
+                    ++(*st.allocCount);
+                if (st.liveAllocs != nullptr)
+                    ++(*st.liveAllocs);
+                return std::malloc(bytes);
+            },
+            [&](void* p) {
+                if (st.freeCount != nullptr)
+                    ++(*st.freeCount);
+                if (p != nullptr && st.liveAllocs != nullptr)
+                    --(*st.liveAllocs);
+                std::free(p);
+            }),
+        fmt, ap);
+}
+
+int runScanfWithState(ScanfTestIoState& st, const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    const int rc = runScanfWithStateVa(st, fmt, ap);
+    va_end(ap);
+    return rc;
+}
+
+int scanHelper(const char* input, const char* fmt, ...)
+{
+    ScanfTestIoState st { input, 0U, std::strlen(input), nullptr, nullptr, nullptr, ~static_cast<size_t>(0U), 0U };
+    va_list ap;
+    va_start(ap, fmt);
+    const int rc = runScanfWithStateVa(st, fmt, ap);
     va_end(ap);
     return rc;
 }
@@ -51,7 +101,7 @@ public:
         if (readPos >= fileData.size())
             return 0LL;
         const size_t avail = fileData.size() - readPos;
-        const size_t n = count < avail ? count : avail;
+        const size_t n     = count < avail ? count : avail;
         std::memcpy(dst, fileData.data() + readPos, n);
         readPos += n;
         return static_cast<int64_t>(n);
@@ -115,7 +165,7 @@ public:
         if (num == static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall)) {
             auto* req = reinterpret_cast<const victorios::ipc::IpcMessage*>(a1);
             auto* rep = reinterpret_cast<victorios::ipc::IpcMessage*>(a2);
-            lastOp = req->label;
+            lastOp    = req->label;
             if (req->label == static_cast<uint64_t>(victorios::ipc::PosixOp::Read)) {
                 const char msg[] = "hello";
                 std::memcpy(buffer.data, msg, 5U);
@@ -147,48 +197,40 @@ public:
 
 TEST(LibcStdioTest, FormatsAllPrintfSpecifiersAndFlags)
 {
-    EXPECT_EQ(formatHelper("%d %i %u %o %x %#X", -42, 7, 42U, 077U, 0xabU, 0xabU),
-        "-42 7 42 77 ab 0XAB");
-    EXPECT_EQ(formatHelper("%+05d %-5s %.3s %*d", 12, "hi", "abcdef", 4, 9),
-        "+0012 hi    abc    9");
-    EXPECT_EQ(formatHelper("%p %p %c %%", nullptr, reinterpret_cast<void*>(0x1234ULL), 'Z'),
-        "(nil) 0x1234 Z %");
+    EXPECT_EQ(formatHelper("%d %i %u %o %x %#X", -42, 7, 42U, 077U, 0xabU, 0xabU), "-42 7 42 77 ab 0XAB");
+    EXPECT_EQ(formatHelper("%+05d %-5s %.3s %*d", 12, "hi", "abcdef", 4, 9), "+0012 hi    abc    9");
+    EXPECT_EQ(formatHelper("%p %p %c %%", nullptr, reinterpret_cast<void*>(0x1234ULL), 'Z'), "(nil) 0x1234 Z %");
 
     int countPos = 0;
     EXPECT_EQ(formatHelper("abc%ndef", &countPos), "abcdef");
     EXPECT_EQ(countPos, 3);
 
-    EXPECT_EQ(formatHelper("%.2f %.1e %g %g", 3.14159, 1250.0, 0.00001, 42.5),
-        "3.14 1.2e+03 1e-05 42.5");
+    EXPECT_EQ(formatHelper("%.2f %.1e %g %g", 3.14159, 1250.0, 0.00001, 42.5), "3.14 1.2e+03 1e-05 42.5");
     EXPECT_EQ(formatHelper("%f %f", __builtin_huge_val(), __builtin_nan("")), "inf nan");
-    EXPECT_EQ(formatHelper("%F %E %G", __builtin_huge_val(), 1e105, 0.0005),
-        "INF 1.000000E+105 0.0005");
+    EXPECT_EQ(formatHelper("%F %E %G", __builtin_huge_val(), 1e105, 0.0005), "INF 1.000000E+105 0.0005");
     EXPECT_EQ(formatHelper("%#.0f %#g %06.2f", 4.0, 4.0, -1.5), "4. 4.00000 -01.50");
-    EXPECT_EQ(formatHelper("% d %#o %#x %-6d %#08x %.0d", 5, 8U, 0x1aU, 3, 0x1aU, 0),
-        " 5 010 0x1a 3      0x00001a ");
-    EXPECT_EQ(formatHelper("%*.*s %s %-3c %-7p", -5, 2, "abcd", nullptr, 'A', nullptr),
-        "ab    (null) A   (nil)  ");
-    EXPECT_EQ(formatHelper("%hhd %hd %ld %lld %zu %td %jd",
-                  static_cast<int>(static_cast<signed char>(-5)),
-                  static_cast<int>(static_cast<short>(-12)), -100L, -200LL,
-                  static_cast<size_t>(7U), static_cast<ptrdiff_t>(8), static_cast<intmax_t>(9)),
+    EXPECT_EQ(formatHelper("% d %#o %#x %-6d %#08x %.0d", 5, 8U, 0x1aU, 3, 0x1aU, 0), " 5 010 0x1a 3      0x00001a ");
+    EXPECT_EQ(formatHelper("%*.*s %s %-3c %-7p", -5, 2, "abcd", nullptr, 'A', nullptr), "ab    (null) A   (nil)  ");
+    EXPECT_EQ(formatHelper("%hhd %hd %ld %lld %zu %td %jd", static_cast<int>(static_cast<signed char>(-5)),
+                  static_cast<int>(static_cast<short>(-12)), -100L, -200LL, static_cast<size_t>(7U),
+                  static_cast<ptrdiff_t>(8), static_cast<intmax_t>(9)),
         "-5 -12 -100 -200 7 8 9");
-    EXPECT_EQ(formatHelper("%hhu %hu %lu %llu %q",
-                  static_cast<unsigned int>(250U), static_cast<unsigned int>(1000U), 2000UL, 3000ULL),
+    EXPECT_EQ(formatHelper("%hhu %hu %lu %llu %q", static_cast<unsigned int>(250U), static_cast<unsigned int>(1000U),
+                  2000UL, 3000ULL),
         "250 1000 2000 3000 %q");
 }
 
 TEST(LibcStdioTest, ParsesAllScanfSpecifiersIncludingSuppressionAndAlloc)
 {
-    int a = 0;
+    int a          = 0;
     unsigned int b = 0U;
     char word[16] { };
-    char* mStr = nullptr;
-    double d = 0.0;
+    char* mStr    = nullptr;
+    double d      = 0.0;
     int charsRead = 0;
 
-    const int n = scanHelper("99 -12 0x1f hello world 2.5", "%*d %d %x %15s %ms %lf%n",
-        &a, &b, word, &mStr, &d, &charsRead);
+    const int n
+        = scanHelper("99 -12 0x1f hello world 2.5", "%*d %d %x %15s %ms %lf%n", &a, &b, word, &mStr, &d, &charsRead);
     EXPECT_EQ(n, 5);
     EXPECT_EQ(a, -12);
     EXPECT_EQ(b, 0x1FU);
@@ -207,24 +249,24 @@ TEST(LibcStdioTest, ParsesAllScanfSpecifiersIncludingSuppressionAndAlloc)
     EXPECT_EQ(scanHelper("]ab", "%[]a-z]", scanBuf), 1);
     EXPECT_STREQ(scanBuf, "]ab");
 
-    signed char sc = 0;
-    short sh = 0;
-    long sl = 0;
-    long long sll = 0;
-    unsigned char uc = 0U;
-    unsigned short uh = 0U;
-    unsigned long ul = 0UL;
+    signed char sc         = 0;
+    short sh               = 0;
+    long sl                = 0;
+    long long sll          = 0;
+    unsigned char uc       = 0U;
+    unsigned short uh      = 0U;
+    unsigned long ul       = 0UL;
     unsigned long long ull = 0ULL;
-    unsigned int uo = 0U;
-    void* ptrOut = nullptr;
+    unsigned int uo        = 0U;
+    void* ptrOut           = nullptr;
     char ch3[4] { };
-    int i1 = 0;
-    int i2 = 0;
-    int i3 = 0;
+    int i1    = 0;
+    int i2    = 0;
+    int i3    = 0;
     float flt = 0.0f;
     EXPECT_EQ(scanHelper("-1 -2 -3 -4 5 6 7 8 77 0x1234 XYZ % 42 077 0x1a 1.5e+2",
-                  "%hhd %hd %ld %lld %hhu %hu %lu %llu %o %p %3c %% %i %i %i %f",
-                  &sc, &sh, &sl, &sll, &uc, &uh, &ul, &ull, &uo, &ptrOut, ch3, &i1, &i2, &i3, &flt),
+                  "%hhd %hd %ld %lld %hhu %hu %lu %llu %o %p %3c %% %i %i %i %f", &sc, &sh, &sl, &sll, &uc, &uh, &ul,
+                  &ull, &uo, &ptrOut, ch3, &i1, &i2, &i3, &flt),
         15);
     EXPECT_EQ(sc, -1);
     EXPECT_EQ(sh, -2);
@@ -266,16 +308,15 @@ TEST(LibcStdioTest, FormatsFloatsExactlyAndSupportsAllNLengths)
     EXPECT_EQ(formatHelper("%+07.2f", 3.14159), "+003.14");
 
     // %n with every length modifier.
-    int ni = -1;
-    long nl = -1;
-    long long nll = -1;
-    short nh = -1;
+    int ni          = -1;
+    long nl         = -1;
+    long long nll   = -1;
+    short nh        = -1;
     signed char nhh = -1;
-    size_t nz = 0U;
-    uintmax_t nj = 0U;
-    const int total = static_cast<int>(formatHelper("%3d%n%ln%lln%hn%hhn%zn%jn", 42, &ni, &nl, &nll,
-        &nh, &nhh, &nz, &nj)
-            .size());
+    size_t nz       = 0U;
+    uintmax_t nj    = 0U;
+    const int total
+        = static_cast<int>(formatHelper("%3d%n%ln%lln%hn%hhn%zn%jn", 42, &ni, &nl, &nll, &nh, &nhh, &nz, &nj).size());
     EXPECT_EQ(ni, 3);
     EXPECT_EQ(nl, 3);
     EXPECT_EQ(nll, 3);
@@ -307,12 +348,12 @@ TEST(LibcStdioTest, FormatsHexFloatsExactly)
             uint16_t se;
         } i;
     } ld80 { };
-    ld80.f = 0.0L;
+    ld80.f   = 0.0L;
     ld80.i.m = 1ULL << 63U;
     EXPECT_EQ(formatHelper("%La", ld80.f), "0x1p-16382");
     ld80.i.m = (1ULL << 63U) + 1ULL;
     EXPECT_EQ(formatHelper("%La", ld80.f), "0x1.0000000000000002p-16382");
-    ld80.f = 1.0L;
+    ld80.f   = 1.0L;
     ld80.i.m = 0ULL;
     EXPECT_EQ(formatHelper("%La", ld80.f), "nan");
     EXPECT_EQ(formatHelper("%LA", ld80.f), "NAN");
@@ -331,18 +372,10 @@ TEST(LibcStdioTest, FormatsHexFloatsExactly)
 
 TEST(LibcStdioTest, FormatsWideStringsAndWideChars)
 {
-    auto wfmt = [](const wchar_t* fmt, ...) {
-        std::wstring o;
-        va_list ap;
-        va_start(ap, fmt);
-        victorios::libc::formatWPrintf([&](wchar_t wc) { o.push_back(wc); }, fmt, ap);
-        va_end(ap);
-        return o;
-    };
-    EXPECT_EQ(wfmt(L"%d", 123), L"123");
-    EXPECT_EQ(wfmt(L"%lc", 0x20ac), std::wstring(L"\x20ac"));
-    EXPECT_EQ(wfmt(L"%s", "hi"), L"hi");
-    EXPECT_EQ(wfmt(L"%5.1f", 3.14159), L"  3.1");
+    EXPECT_EQ(wfmtHelper(L"%d", 123), L"123");
+    EXPECT_EQ(wfmtHelper(L"%lc", 0x20ac), std::wstring(L"\x20ac"));
+    EXPECT_EQ(wfmtHelper(L"%s", "hi"), L"hi");
+    EXPECT_EQ(wfmtHelper(L"%5.1f", 3.14159), L"  3.1");
 }
 
 TEST(LibcStdioTest, CoversScanfAndFormatEdgeBranches)
@@ -368,24 +401,16 @@ TEST(LibcStdioTest, CoversScanfAndFormatEdgeBranches)
     EXPECT_EQ(scanHelper("Infinity", "%lf", &d), 1);
     EXPECT_TRUE(__builtin_isinf(d));
     // Wide %ls and precision-limited %s.
-    auto wfmt = [](const wchar_t* fmt, ...) {
-        std::wstring o;
-        va_list ap;
-        va_start(ap, fmt);
-        victorios::libc::formatWPrintf([&](wchar_t wc) { o.push_back(wc); }, fmt, ap);
-        va_end(ap);
-        return o;
-    };
-    EXPECT_EQ(wfmt(L"%ls", L"hello"), L"hello");
-    EXPECT_EQ(wfmt(L"%.2ls", L"hello"), L"he");
-    EXPECT_EQ(wfmt(L"%ls", static_cast<const wchar_t*>(nullptr)), L"(null)");
-    EXPECT_EQ(wfmt(L"%20.3a|%-8.1f|", 0.5, 2.0), L"          0x1.000p-1|2.0     |");
+    EXPECT_EQ(wfmtHelper(L"%ls", L"hello"), L"hello");
+    EXPECT_EQ(wfmtHelper(L"%.2ls", L"hello"), L"he");
+    EXPECT_EQ(wfmtHelper(L"%ls", static_cast<const wchar_t*>(nullptr)), L"(null)");
+    EXPECT_EQ(wfmtHelper(L"%20.3a|%-8.1f|", 0.5, 2.0), L"          0x1.000p-1|2.0     |");
 }
 
 TEST(LibcStdioTest, ParsesScanfFloatsWithHexAndEdgeCases)
 {
     double d = 0.0;
-    int n = -1;
+    int n    = -1;
     // Hex float parses fully.
     EXPECT_EQ(scanHelper("0x1234p56", "%lf", &d), 1);
     EXPECT_DOUBLE_EQ(d, 0x1234p56);
@@ -405,9 +430,9 @@ TEST(LibcStdioTest, ParsesScanfFloatsWithHexAndEdgeCases)
 TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
 {
     int flags = 0;
-    bool r = false;
-    bool w = false;
-    bool a = false;
+    bool r    = false;
+    bool w    = false;
+    bool a    = false;
     EXPECT_TRUE(victorios::libc::parseOpenMode("r+b", flags, r, w, a));
     EXPECT_TRUE(r && w && !a);
     EXPECT_TRUE(victorios::libc::parseOpenMode("w+", flags, r, w, a));
@@ -425,10 +450,8 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
     victorios::libc::StreamOps<MockFileIo> ops(io, &std::realloc, &std::free);
 
     uint8_t rbuf[64] { };
-    victorios::libc::FileStream rstream {
-        3, true, false, false, false, false, false, victorios::libc::BufferMode::Full, rbuf, sizeof(rbuf),
-        0U, 0U, 0U, false, 0U, nullptr
-    };
+    victorios::libc::FileStream rstream { 3, true, false, false, false, false, false, victorios::libc::BufferMode::Full,
+        rbuf, sizeof(rbuf), 0U, 0U, 0U, false, 0U, nullptr };
 
     int err = 0;
     char line[32] { };
@@ -438,9 +461,9 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
     EXPECT_EQ(ops.ungetChar(&rstream, 'X'), 'X');
     EXPECT_EQ(ops.getChar(&rstream, err), 'X');
 
-    char* dynLine = nullptr;
-    size_t dynCap = 0U;
-    const int64_t gLen = ops.getDelim(&dynLine, &dynCap, '\n', &rstream, std::realloc, err);
+    char* dynLine      = nullptr;
+    size_t dynCap      = 0U;
+    const int64_t gLen = ops.getDelim({ &dynLine, &dynCap }, '\n', &rstream, std::realloc, err);
     EXPECT_EQ(gLen, 6LL);
     EXPECT_STREQ(dynLine, "line2\n");
     std::free(dynLine);
@@ -454,10 +477,8 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
     EXPECT_TRUE(io.closed);
 
     // Unbuffered stream + error paths.
-    victorios::libc::FileStream ustream {
-        3, true, true, false, false, false, false, victorios::libc::BufferMode::Unbuffered, nullptr, 0U,
-        0U, 0U, 0U, false, 0U, nullptr
-    };
+    victorios::libc::FileStream ustream { 3, true, true, false, false, false, false,
+        victorios::libc::BufferMode::Unbuffered, nullptr, 0U, 0U, 0U, 0U, false, 0U, nullptr };
     EXPECT_EQ(ops.writeBytes(&ustream, "ub", 2U, err), 2U);
     io.readPos = 0U;
     char ubuf[4] { };
@@ -470,9 +491,9 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
     longLine.push_back('\n');
     io.fileData.assign(longLine.begin(), longLine.end());
     io.readPos = 0U;
-    dynLine = nullptr;
-    dynCap = 0U;
-    EXPECT_EQ(ops.getDelim(&dynLine, &dynCap, '\n', &ustream, std::realloc, err), 161LL);
+    dynLine    = nullptr;
+    dynCap     = 0U;
+    EXPECT_EQ(ops.getDelim({ &dynLine, &dynCap }, '\n', &ustream, std::realloc, err), 161LL);
     std::free(dynLine);
 
     victorios::libc::FileStream badStream { };
@@ -485,10 +506,8 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
 
     io.writtenData.clear();
     uint8_t wbuf[16] { };
-    victorios::libc::FileStream wstream {
-        3, false, true, false, false, false, false, victorios::libc::BufferMode::Line, wbuf, sizeof(wbuf),
-        0U, 0U, 0U, false, 0U, nullptr
-    };
+    victorios::libc::FileStream wstream { 3, false, true, false, false, false, false, victorios::libc::BufferMode::Line,
+        wbuf, sizeof(wbuf), 0U, 0U, 0U, false, 0U, nullptr };
     EXPECT_EQ(ops.writeBytes(&wstream, "hi", 2U, err), 2U);
     EXPECT_TRUE(io.writtenData.empty());
     EXPECT_EQ(ops.putChar(&wstream, '\n', err), '\n');
@@ -508,11 +527,11 @@ TEST(LibcStdioTest, MemoryStreamsSupportFmemopenAndOpenMemstreamSemantics)
     victorios::libc::FileStream fmem { };
     fmem.readable = true;
     fmem.writable = true;
-    fmem.mode = victorios::libc::BufferMode::Unbuffered;
-    fmem.mem = reinterpret_cast<uint8_t*>(buf);
-    fmem.memCap = 10U;
-    fmem.memLen = 5U;
-    fmem.memPos = 0LL;
+    fmem.mode     = victorios::libc::BufferMode::Unbuffered;
+    fmem.mem      = reinterpret_cast<uint8_t*>(buf);
+    fmem.memCap   = 10U;
+    fmem.memLen   = 5U;
+    fmem.memPos   = 0LL;
 
     char line[10] = { 't', 'e', 's', 't' };
     ASSERT_NE(ops.getLineFixed(line, sizeof(line), &fmem, err), nullptr);
@@ -539,16 +558,16 @@ TEST(LibcStdioTest, MemoryStreamsSupportFmemopenAndOpenMemstreamSemantics)
     // open_memstream-style growable buffer publishes pointer and length.
     uint8_t* grow = static_cast<uint8_t*>(std::malloc(128U));
     ASSERT_NE(grow, nullptr);
-    char* outPtr = nullptr;
+    char* outPtr   = nullptr;
     size_t outSize = 0U;
     victorios::libc::FileStream ms { };
-    ms.readable = true;
-    ms.writable = true;
-    ms.mode = victorios::libc::BufferMode::Unbuffered;
-    ms.mem = grow;
-    ms.memCap = 128U;
-    ms.memGrow = true;
-    ms.memOutPtr = &outPtr;
+    ms.readable   = true;
+    ms.writable   = true;
+    ms.mode       = victorios::libc::BufferMode::Unbuffered;
+    ms.mem        = grow;
+    ms.memCap     = 128U;
+    ms.memGrow    = true;
+    ms.memOutPtr  = &outPtr;
     ms.memOutSize = &outSize;
     EXPECT_EQ(ops.seek(&ms, 1LL, 1, err), 0);
     EXPECT_EQ(ops.putChar(&ms, 'q', err), 'q');
@@ -590,32 +609,11 @@ TEST(LibcStdioTest, ExercisesIpcClientOpenReadSeekClose)
 TEST(LibcStdioTest, ScanfPercentMFreesOldBuffersOnGrowthAndMismatch)
 {
     size_t allocCount = 0U;
-    size_t freeCount = 0U;
-    auto runTracked = [&](const char* input, const char* fmt, char** outPtr) -> int {
-        size_t pos = 0U;
-        const size_t len = std::strlen(input);
-        auto call = [&](const char* f, ...) -> int {
-            va_list ap;
-            va_start(ap, f);
-            const int rc = victorios::libc::parseScanf(
-                [&]() -> int { return pos < len ? static_cast<uint8_t>(input[pos++]) : -1; },
-                [&](int) {
-                    if (pos > 0U)
-                        --pos;
-                },
-                [&](size_t bytes) -> void* {
-                    ++allocCount;
-                    return std::malloc(bytes);
-                },
-                [&](void* p) {
-                    ++freeCount;
-                    std::free(p);
-                },
-                f, ap);
-            va_end(ap);
-            return rc;
-        };
-        return call(fmt, outPtr);
+    size_t freeCount  = 0U;
+    auto runTracked   = [&](const char* input, const char* fmt, char** outPtr) -> int {
+        ScanfTestIoState st { input, 0U, std::strlen(input), &allocCount, &freeCount, nullptr, ~static_cast<size_t>(0U),
+            0U };
+        return runScanfWithState(st, fmt, outPtr);
     };
 
     const std::string longWord(80U, 'x');
@@ -627,8 +625,8 @@ TEST(LibcStdioTest, ScanfPercentMFreesOldBuffersOnGrowthAndMismatch)
     EXPECT_EQ(freeCount + 1U, allocCount);
     std::free(resStr);
 
-    allocCount = 0U;
-    freeCount = 0U;
+    allocCount   = 0U;
+    freeCount    = 0U;
     char* resSet = nullptr;
     ASSERT_EQ(runTracked(longWord.c_str(), "%m[x]", &resSet), 1);
     ASSERT_NE(resSet, nullptr);
@@ -638,15 +636,15 @@ TEST(LibcStdioTest, ScanfPercentMFreesOldBuffersOnGrowthAndMismatch)
 
     // Match failure frees initial allocation immediately.
     allocCount = 0U;
-    freeCount = 0U;
+    freeCount  = 0U;
     char* miss = nullptr;
     EXPECT_EQ(runTracked("12345", "%m[a-z]", &miss), 0);
     EXPECT_EQ(allocCount, 1U);
     EXPECT_EQ(freeCount, 1U);
 
     // %mc and %4mc allocate dynamic buffers instead of corrupting char**.
-    allocCount = 0U;
-    freeCount = 0U;
+    allocCount  = 0U;
+    freeCount   = 0U;
     char* mcBuf = nullptr;
     ASSERT_EQ(runTracked("ABCD", "%4mc", &mcBuf), 1);
     ASSERT_NE(mcBuf, nullptr);
@@ -654,10 +652,10 @@ TEST(LibcStdioTest, ScanfPercentMFreesOldBuffersOnGrowthAndMismatch)
     std::free(mcBuf);
 
     // Short read on %4mc frees the allocated buffer and leaves caller pointer untouched.
-    allocCount = 0U;
-    freeCount = 0U;
+    allocCount     = 0U;
+    freeCount      = 0U;
     char* sentinel = reinterpret_cast<char*>(static_cast<uintptr_t>(0x1234ULL));
-    char* shortMc = sentinel;
+    char* shortMc  = sentinel;
     EXPECT_EQ(runTracked("AB", "%4mc", &shortMc), -1);
     EXPECT_EQ(shortMc, sentinel);
     EXPECT_EQ(allocCount, 1U);
@@ -667,42 +665,15 @@ TEST(LibcStdioTest, ScanfPercentMFreesOldBuffersOnGrowthAndMismatch)
 TEST(LibcStdioTest, ScanfPercentMFailsClosedOnOomAndLongDoubleSyncsVaList)
 {
     // Allocator failing on first or growth call must not assign nullptr or leak.
-    size_t failAfter = 0U;
+    size_t failAfter  = 0U;
     size_t liveAllocs = 0U;
-    auto runOom = [&](const char* input, const char* fmt, char** outPtr) -> int {
-        size_t pos = 0U;
-        const size_t len = std::strlen(input);
-        size_t calls = 0U;
-        auto call = [&](const char* f, ...) -> int {
-            va_list ap;
-            va_start(ap, f);
-            const int rc = victorios::libc::parseScanf(
-                [&]() -> int { return pos < len ? static_cast<uint8_t>(input[pos++]) : -1; },
-                [&](int) {
-                    if (pos > 0U)
-                        --pos;
-                },
-                [&](size_t bytes) -> void* {
-                    if (calls++ >= failAfter)
-                        return nullptr;
-                    ++liveAllocs;
-                    return std::malloc(bytes);
-                },
-                [&](void* p) {
-                    if (p != nullptr) {
-                        --liveAllocs;
-                        std::free(p);
-                    }
-                },
-                f, ap);
-            va_end(ap);
-            return rc;
-        };
-        return call(fmt, outPtr);
+    auto runOom       = [&](const char* input, const char* fmt, char** outPtr) -> int {
+        ScanfTestIoState st { input, 0U, std::strlen(input), nullptr, nullptr, &liveAllocs, failAfter, 0U };
+        return runScanfWithState(st, fmt, outPtr);
     };
 
     char* untouched = reinterpret_cast<char*>(static_cast<uintptr_t>(0xBEEFULL));
-    failAfter = 0U;
+    failAfter       = 0U;
     EXPECT_EQ(runOom("hello", "%ms", &untouched), -1);
     EXPECT_EQ(untouched, reinterpret_cast<char*>(static_cast<uintptr_t>(0xBEEFULL)));
     EXPECT_EQ(liveAllocs, 0U);
@@ -723,36 +694,13 @@ TEST(LibcStdioTest, ScanfPercentMFailsClosedOnOomAndLongDoubleSyncsVaList)
     EXPECT_EQ(liveAllocs, 0U);
 
     // %Lf in formatPrintf pops long double from va_list without desyncing trailing %s.
-    auto fmtStr = [](const char* fmt, ...) -> std::string {
-        std::string out;
-        va_list ap;
-        va_start(ap, fmt);
-        (void)victorios::libc::formatPrintf([&](char c) { out.push_back(c); }, fmt, ap);
-        va_end(ap);
-        return out;
-    };
     const long double ldVal = 3.25L;
-    EXPECT_EQ(fmtStr("%.2Lf|%s", ldVal, "ok"), "3.25|ok");
+    EXPECT_EQ(formatHelper("%.2Lf|%s", ldVal, "ok"), "3.25|ok");
 
     // %Lf in parseScanf parses into long double*.
     long double parsedLd = 0.0L;
     char tail[8] { };
-    auto scanLd = [&](const char* input, const char* fmt, ...) -> int {
-        size_t pos = 0U;
-        const size_t len = std::strlen(input);
-        va_list ap;
-        va_start(ap, fmt);
-        const int rc = victorios::libc::parseScanf(
-            [&]() -> int { return pos < len ? static_cast<uint8_t>(input[pos++]) : -1; },
-            [&](int) {
-                if (pos > 0U)
-                    --pos;
-            },
-            [](size_t b) { return std::malloc(b); }, fmt, ap);
-        va_end(ap);
-        return rc;
-    };
-    ASSERT_EQ(scanLd("6.5 tail", "%Lf %7s", &parsedLd, tail), 2);
+    ASSERT_EQ(scanHelper("6.5 tail", "%Lf %7s", &parsedLd, tail), 2);
     EXPECT_DOUBLE_EQ(static_cast<double>(parsedLd), 6.5);
     EXPECT_STREQ(tail, "tail");
 
@@ -763,11 +711,11 @@ TEST(LibcStdioTest, ScanfPercentMFailsClosedOnOomAndLongDoubleSyncsVaList)
     victorios::libc::FileStream ms { };
     ms.readable = true;
     ms.writable = true;
-    ms.mem = memBuf;
-    ms.memCap = sizeof(memBuf);
-    ms.memLen = 8U;
-    ms.memPos = 8LL;
-    int err = 0;
+    ms.mem      = memBuf;
+    ms.memCap   = sizeof(memBuf);
+    ms.memLen   = 8U;
+    ms.memPos   = 8LL;
+    int err     = 0;
     EXPECT_EQ(ops.seek(&ms, INT64_MAX, 1, err), -1);
     EXPECT_EQ(err, 75);
     err = 0;

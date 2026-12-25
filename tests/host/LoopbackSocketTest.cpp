@@ -68,7 +68,7 @@ TEST(LoopbackSocketTest, RejectsInvalidIdsExhaustionAndFaultPaths)
     socks.reset();
 
     uint16_t port = 0U;
-    uint32_t ev = 0U;
+    uint32_t ev   = 0U;
     uint8_t buf[16] { };
     const int32_t badIds[] = { -1, static_cast<int32_t>(kMaxLoopbackSockets), 0 };
     for (const int32_t id : badIds) {
@@ -125,7 +125,7 @@ TEST(LoopbackSocketTest, HandlesBacklogLimitBufferFullWrapAroundAndCloseWithPend
     socks.reset();
 
     const int32_t srv = static_cast<int32_t>(socks.create(kAfInet, kSockStream));
-    uint16_t srvPort = 0U;
+    uint16_t srvPort  = 0U;
     ASSERT_EQ(socks.bind(srv, 0U, srvPort), 0LL);
     ASSERT_EQ(socks.listen(srv), 0LL);
 
@@ -161,8 +161,7 @@ TEST(LoopbackSocketTest, HandlesBacklogLimitBufferFullWrapAroundAndCloseWithPend
     uint8_t payload[kSocketBufferBytes] { };
     for (size_t i = 0U; i < sizeof(payload); ++i)
         payload[i] = static_cast<uint8_t>(i & 0xFFU);
-    ASSERT_EQ(socks.send(clients[0], payload, sizeof(payload)),
-        static_cast<int64_t>(kSocketBufferBytes));
+    ASSERT_EQ(socks.send(clients[0], payload, sizeof(payload)), static_cast<int64_t>(kSocketBufferBytes));
     EXPECT_EQ(socks.send(clients[0], payload, 1U), kErrAgain);
     ASSERT_EQ(socks.pollEvents(clients[0], ev), 0LL);
     EXPECT_EQ(ev, 0U);
@@ -171,8 +170,7 @@ TEST(LoopbackSocketTest, HandlesBacklogLimitBufferFullWrapAroundAndCloseWithPend
     uint8_t rx[kSocketBufferBytes] { };
     ASSERT_EQ(socks.recv(acc, rx, 100U), 100LL);
     ASSERT_EQ(socks.send(clients[0], payload, 100U), 100LL);
-    ASSERT_EQ(socks.recv(acc, rx + 100U, kSocketBufferBytes - 100U),
-        static_cast<int64_t>(kSocketBufferBytes - 100U));
+    ASSERT_EQ(socks.recv(acc, rx + 100U, kSocketBufferBytes - 100U), static_cast<int64_t>(kSocketBufferBytes - 100U));
     ASSERT_EQ(socks.recv(acc, rx, 100U), 100LL);
 
     // Peer close clears peerId and causes kErrNotConn on send.

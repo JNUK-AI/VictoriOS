@@ -60,6 +60,23 @@ inline constexpr bool isNan(double x) noexcept
     return b > 0x7FF0000000000000ULL;
 }
 
+/// @brief Test whether `x` is positive or negative zero.
+/// @param x Input `double` value.
+/// @return True when `x` equals zero.
+inline constexpr bool isZero(double x) noexcept
+{
+    return (doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL) == 0ULL;
+}
+
+/// @brief Test whether two finite `double` values are numerically equal.
+/// @param a First `double` value.
+/// @param b Second `double` value.
+/// @return True when `a` and `b` represent the same value.
+inline constexpr bool doubleEq(double a, double b) noexcept
+{
+    return !isNan(a) && !isNan(b) && !(a < b) && !(b < a);
+}
+
 /// @brief Test whether `x` is positive or negative infinity.
 /// @param x Input `double` value.
 /// @return True when `x` is infinite.
@@ -92,7 +109,7 @@ inline constexpr bool signBit(double x) noexcept
 /// @return Combined `double` value.
 inline constexpr double copySign(double x, double y) noexcept
 {
-    const uint64_t mag = doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL;
+    const uint64_t mag  = doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL;
     const uint64_t sign = doubleToBits(y) & 0x8000000000000000ULL;
     return bitsToDouble(mag | sign);
 }
@@ -113,7 +130,7 @@ inline double fTrunc(double x) noexcept
     if (!isFinite(x))
         return x;
     const uint64_t bits = doubleToBits(x);
-    const int exp = static_cast<int>((bits >> 52U) & 0x7FFULL) - 1023;
+    const int exp       = static_cast<int>((bits >> 52U) & 0x7FFULL) - 1023;
     if (exp < 0)
         return copySign(0.0, x);
     if (exp >= 52)
@@ -130,7 +147,7 @@ inline double fFloor(double x) noexcept
     if (!isFinite(x))
         return x;
     const double t = fTrunc(x);
-    if (x < 0.0 && t != x)
+    if ((x < 0.0) && !doubleEq(t, x))
         return t - 1.0;
     return t;
 }
@@ -143,7 +160,7 @@ inline double fCeil(double x) noexcept
     if (!isFinite(x))
         return x;
     const double t = fTrunc(x);
-    if (x > 0.0 && t != x)
+    if ((x > 0.0) && !doubleEq(t, x))
         return t + 1.0;
     return t;
 }
@@ -164,13 +181,13 @@ inline double fRound(double x) noexcept
 /// @return Remainder with sign of `x`, or `NaN` on domain error.
 inline double fMod(double x, double y) noexcept
 {
-    if (isNan(x) || isNan(y) || isInf(x) || y == 0.0)
+    if (isNan(x) || isNan(y) || isInf(x) || isZero(y))
         return bitsToDouble(0x7FF8000000000000ULL);
     if (isInf(y))
         return x;
     const double q = fTrunc(x / y);
     const double r = x - q * y;
-    return r == 0.0 ? copySign(0.0, x) : r;
+    return isZero(r) ? copySign(0.0, x) : r;
 }
 
 /// @brief Multiply `x` by two raised to integer power `exp`.
@@ -179,16 +196,16 @@ inline double fMod(double x, double y) noexcept
 /// @return Scaled floating-point value.
 inline double fLdexp(double x, int exp) noexcept
 {
-    if (!isFinite(x) || x == 0.0 || exp == 0)
+    if (!isFinite(x) || isZero(x) || (exp == 0))
         return x;
-    double factor = exp > 0 ? 2.0 : 0.5;
-    int rem = exp > 0 ? exp : -exp;
-    double res = x;
-    while (rem > 0) {
-        if ((rem & 1) != 0)
+    double factor    = exp > 0 ? 2.0 : 0.5;
+    unsigned int rem = static_cast<unsigned int>(exp > 0 ? exp : -exp);
+    double res       = x;
+    while (rem > 0U) {
+        if ((rem & 1U) != 0U)
             res *= factor;
-        rem >>= 1;
-        if (rem > 0)
+        rem >>= 1U;
+        if (rem > 0U)
             factor *= factor;
     }
     return res;
@@ -200,17 +217,17 @@ inline double fLdexp(double x, int exp) noexcept
 /// @return Normalised significand, or `x` when zero or non-finite.
 inline double fFrexp(double x, int* expOut) noexcept
 {
-    if (!isFinite(x) || x == 0.0) {
+    if (!isFinite(x) || isZero(x)) {
         if (expOut != nullptr)
             *expOut = 0;
         return x;
     }
     uint64_t bits = doubleToBits(x);
-    int exp = static_cast<int>((bits >> 52U) & 0x7FFULL) - 1022;
+    int exp       = static_cast<int>((bits >> 52U) & 0x7FFULL) - 1022;
     if ((bits & 0x7FF0000000000000ULL) == 0ULL) {
         double scaled = x * bitsToDouble(0x4350000000000000ULL);
-        bits = doubleToBits(scaled);
-        exp = static_cast<int>((bits >> 52U) & 0x7FFULL) - 1022 - 54;
+        bits          = doubleToBits(scaled);
+        exp           = static_cast<int>((bits >> 52U) & 0x7FFULL) - 1022 - 54;
     }
     if (expOut != nullptr)
         *expOut = exp;
@@ -223,13 +240,13 @@ inline double fFrexp(double x, int* expOut) noexcept
 /// @return Square root of `x`, or `NaN` for negative inputs.
 inline double fSqrt(double x) noexcept
 {
-    if (isNan(x) || x < 0.0)
+    if (isNan(x) || (x < 0.0))
         return bitsToDouble(0x7FF8000000000000ULL);
-    if (x == 0.0 || isInf(x))
+    if (isZero(x) || isInf(x))
         return x;
-    int e = 0;
+    int e    = 0;
     double m = fFrexp(x, &e);
-    if ((e & 1) != 0) {
+    if ((static_cast<unsigned int>(e) & 1U) != 0) {
         m *= 2.0;
         --e;
     }
@@ -251,10 +268,10 @@ inline double fExp(double x) noexcept
     if (x < -745.133219101941)
         return 0.0;
     const double kReal = fRound(x * kLog2E);
-    const int k = static_cast<int>(kReal);
-    const double r = x - kReal * kLn2;
-    double term = 1.0;
-    double sum = 1.0;
+    const int k        = static_cast<int>(kReal);
+    const double r     = x - kReal * kLn2;
+    double term        = 1.0;
+    double sum         = 1.0;
     for (int i = 1; i <= 18; ++i) {
         term *= r / static_cast<double>(i);
         sum += term;
@@ -267,22 +284,22 @@ inline double fExp(double x) noexcept
 /// @return Natural logarithm, `-Inf` at zero, or `NaN` when negative.
 inline double fLog(double x) noexcept
 {
-    if (isNan(x) || x < 0.0)
+    if (isNan(x) || (x < 0.0))
         return bitsToDouble(0x7FF8000000000000ULL);
-    if (x == 0.0)
+    if (isZero(x))
         return bitsToDouble(0xFFF0000000000000ULL);
     if (isInf(x))
         return x;
-    int e = 0;
+    int e    = 0;
     double m = fFrexp(x, &e);
     if (m < kSqrt2 * 0.5) {
         m *= 2.0;
         --e;
     }
-    const double t = (m - 1.0) / (m + 1.0);
+    const double t  = (m - 1.0) / (m + 1.0);
     const double t2 = t * t;
-    double p = t;
-    double sum = 0.0;
+    double p        = t;
+    double sum      = 0.0;
     for (int i = 1; i <= 25; i += 2) {
         sum += p / static_cast<double>(i);
         p *= t2;
@@ -306,27 +323,37 @@ inline double fLog2(double x) noexcept
     return fLog(x) * kLog2E;
 }
 
+/// @brief Compute zero raised to power `expVal` following `IEEE` 754 sign rules.
+/// @param base Signed zero base value.
+/// @param expVal Exponent floating-point value.
+/// @param isOddInt True when `expVal` is an odd integer.
+/// @return Signed zero or infinity result.
+inline double fPowZeroBase(double base, double expVal, bool isOddInt) noexcept
+{
+    if (expVal < 0.0) {
+        const double inf = bitsToDouble(0x7FF0000000000000ULL);
+        return isOddInt ? copySign(inf, base) : inf;
+    }
+    return isOddInt ? copySign(0.0, base) : 0.0;
+}
+
 /// @brief Compute `base` raised to power `expVal`.
 /// @param base Base floating-point value.
 /// @param expVal Exponent floating-point value.
 /// @return Power result following `IEEE` 754 special cases.
 inline double fPow(double base, double expVal) noexcept
 {
-    if (expVal == 0.0 || base == 1.0)
+    if (isZero(expVal) || doubleEq(base, 1.0))
         return 1.0;
     if (isNan(base) || isNan(expVal))
         return bitsToDouble(0x7FF8000000000000ULL);
-    if (base == -1.0 && isInf(expVal))
+    if (doubleEq(base, -1.0) && isInf(expVal))
         return 1.0;
     const double expInt = fTrunc(expVal);
-    const bool isInt = (expVal == expInt);
-    const bool isOddInt = isInt && (fMod(fAbs(expInt), 2.0) == 1.0);
-    if (base == 0.0) {
-        if (expVal < 0.0)
-            return isOddInt ? copySign(bitsToDouble(0x7FF0000000000000ULL), base)
-                            : bitsToDouble(0x7FF0000000000000ULL);
-        return isOddInt ? copySign(0.0, base) : 0.0;
-    }
+    const bool isInt    = doubleEq(expVal, expInt);
+    const bool isOddInt = isInt && doubleEq(fMod(fAbs(expInt), 2.0), 1.0);
+    if (isZero(base))
+        return fPowZeroBase(base, expVal, isOddInt);
     if (base < 0.0) {
         if (!isInt)
             return bitsToDouble(0x7FF8000000000000ULL);
@@ -344,13 +371,13 @@ inline double fSin(double x) noexcept
     if (!isFinite(x))
         return bitsToDouble(0x7FF8000000000000ULL);
     const double qReal = fRound(x / kPiOver2);
-    const long q = static_cast<long>(qReal);
-    const double r = x - qReal * kPiOver2;
-    const double r2 = r * r;
-    const int quad = static_cast<int>(q & 3L);
-    if ((quad & 1) == 0) {
+    const long q       = static_cast<long>(qReal);
+    const double r     = x - qReal * kPiOver2;
+    const double r2    = r * r;
+    const int quad     = static_cast<int>(static_cast<unsigned long>(q) & 3LU);
+    if ((static_cast<unsigned int>(quad) & 1U) == 0) {
         double term = r;
-        double sum = r;
+        double sum  = r;
         for (int i = 1; i <= 8; ++i) {
             term *= -r2 / static_cast<double>((2 * i) * (2 * i + 1));
             sum += term;
@@ -358,7 +385,7 @@ inline double fSin(double x) noexcept
         return (quad == 2) ? -sum : sum;
     }
     double term = 1.0;
-    double sum = 1.0;
+    double sum  = 1.0;
     for (int i = 1; i <= 8; ++i) {
         term *= -r2 / static_cast<double>((2 * i - 1) * (2 * i));
         sum += term;
@@ -394,24 +421,24 @@ inline double fAtan(double x) noexcept
     if (isInf(x))
         return copySign(kPiOver2, x);
     const bool neg = x < 0.0;
-    double a = neg ? -x : x;
-    bool inv = false;
+    double a       = neg ? -x : x;
+    bool inv       = false;
     if (a > 1.0) {
-        a = 1.0 / a;
+        a   = 1.0 / a;
         inv = true;
     }
-    bool reduced = false;
+    bool reduced                  = false;
     constexpr double kTanPiOver12 = 0.26794919243112270647;
-    constexpr double kSqrt3 = 1.73205080756887729353;
-    constexpr double kPiOver6 = 0.52359877559829887308;
+    constexpr double kSqrt3       = 1.73205080756887729353;
+    constexpr double kPiOver6     = 0.52359877559829887308;
     if (a > kTanPiOver12) {
-        a = (a * kSqrt3 - 1.0) / (kSqrt3 + a);
+        a       = (a * kSqrt3 - 1.0) / (kSqrt3 + a);
         reduced = true;
     }
     const double a2 = a * a;
-    double p = a;
-    double sum = 0.0;
-    double sign = 1.0;
+    double p        = a;
+    double sum      = 0.0;
+    double sign     = 1.0;
     for (int i = 1; i <= 19; i += 2) {
         sum += sign * p / static_cast<double>(i);
         p *= a2;

@@ -60,8 +60,8 @@ public:
     /// @param capSlot Endpoint capability slot delegated to the service.
     /// @param maxRestarts Maximum abnormal restarts allowed before latching `Failed`.
     /// @return True when the service was registered without colliding or overflowing.
-    constexpr bool registerService(uint32_t serviceId, uint32_t capSlot,
-        uint32_t maxRestarts) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    constexpr bool registerService(uint32_t serviceId, uint32_t capSlot, uint32_t maxRestarts) noexcept
     {
         if (serviceId == 0U)
             return false;
@@ -73,19 +73,20 @@ public:
             } else if (freeIdx == kMaxSupervisedServices) {
                 freeIdx = i;
             }
+            // else: intentionally unhandled
         }
         if (freeIdx == kMaxSupervisedServices)
             return false;
         SupervisedService& slot = m_services[freeIdx];
-        slot.serviceId = serviceId;
-        slot.capSlot = capSlot;
-        slot.tid = 0ULL;
-        slot.restartCount = 0U;
-        slot.maxRestarts = maxRestarts;
-        slot.nextRestartTick = 0ULL;
-        slot.lastExitCode = 0LL;
-        slot.state = ServiceState::Stopped;
-        slot.used = true;
+        slot.serviceId          = serviceId;
+        slot.capSlot            = capSlot;
+        slot.tid                = 0ULL;
+        slot.restartCount       = 0U;
+        slot.maxRestarts        = maxRestarts;
+        slot.nextRestartTick    = 0ULL;
+        slot.lastExitCode       = 0LL;
+        slot.state              = ServiceState::Stopped;
+        slot.used               = true;
         return true;
     }
 
@@ -97,9 +98,9 @@ public:
     constexpr bool markStarted(uint32_t serviceId, uint64_t tid) noexcept
     {
         SupervisedService* svc = findMutable(serviceId);
-        if (svc == nullptr || tid == 0ULL || svc->state == ServiceState::Failed)
+        if ((svc == nullptr) || (tid == 0ULL) || (svc->state == ServiceState::Failed))
             return false;
-        svc->tid = tid;
+        svc->tid   = tid;
         svc->state = ServiceState::Running;
         return true;
     }
@@ -112,38 +113,35 @@ public:
     /// @param outShouldRestart Output flag set true when a restart is scheduled.
     /// @param outNextTick Output earliest tick permitted for restart.
     /// @return True when `serviceId` exists and state updated cleanly.
-    constexpr bool recordExit(uint32_t serviceId, int64_t exitCode, uint64_t nowTick,
-        bool& outShouldRestart, uint64_t& outNextTick) noexcept
+    constexpr bool recordExit(
+        uint32_t serviceId, int64_t exitCode, uint64_t nowTick, bool& outShouldRestart, uint64_t& outNextTick) noexcept
     {
-        outShouldRestart = false;
-        outNextTick = 0ULL;
+        outShouldRestart       = false;
+        outNextTick            = 0ULL;
         SupervisedService* svc = findMutable(serviceId);
         if (svc == nullptr)
             return false;
-        svc->tid = 0ULL;
+        svc->tid          = 0ULL;
         svc->lastExitCode = exitCode;
         if (exitCode == 0LL) {
-            svc->state = ServiceState::Stopped;
+            svc->state           = ServiceState::Stopped;
             svc->nextRestartTick = 0ULL;
             return true;
         }
         if (svc->restartCount >= svc->maxRestarts) {
-            svc->state = ServiceState::Failed;
+            svc->state           = ServiceState::Failed;
             svc->nextRestartTick = 0ULL;
             return true;
         }
-        const uint32_t shift = svc->restartCount < kServiceMaxBackoffShift
-            ? svc->restartCount
-            : kServiceMaxBackoffShift;
-        const uint64_t backoff = kServiceBaseBackoffTicks << shift;
-        const uint64_t targetTick = (nowTick <= UINT64_MAX - backoff)
-            ? (nowTick + backoff)
-            : UINT64_MAX;
+        const uint32_t shift
+            = svc->restartCount < kServiceMaxBackoffShift ? svc->restartCount : kServiceMaxBackoffShift;
+        const uint64_t backoff    = kServiceBaseBackoffTicks << shift;
+        const uint64_t targetTick = (nowTick <= UINT64_MAX - backoff) ? (nowTick + backoff) : UINT64_MAX;
         ++svc->restartCount;
         svc->nextRestartTick = targetTick;
-        svc->state = ServiceState::Restarting;
-        outShouldRestart = true;
-        outNextTick = targetTick;
+        svc->state           = ServiceState::Restarting;
+        outShouldRestart     = true;
+        outNextTick          = targetTick;
         return true;
     }
 
@@ -155,8 +153,7 @@ public:
     constexpr bool canRestartNow(uint32_t serviceId, uint64_t nowTick) const noexcept
     {
         const SupervisedService* svc = findConst(serviceId);
-        return svc != nullptr && svc->state == ServiceState::Restarting
-            && nowTick >= svc->nextRestartTick;
+        return (svc != nullptr) && (svc->state == ServiceState::Restarting) && (nowTick >= svc->nextRestartTick);
     }
 
     /// @brief Query the lifecycle state of a registered service.
@@ -195,7 +192,7 @@ public:
     {
         size_t total = 0U;
         for (size_t i = 0U; i < kMaxSupervisedServices; ++i) {
-            if (m_services[i].used && m_services[i].state == ServiceState::Failed)
+            if (m_services[i].used && (m_services[i].state == ServiceState::Failed))
                 ++total;
         }
         return total;
@@ -205,10 +202,11 @@ private:
     /// @brief Look up a mutable service entry by identifier.
     /// @param serviceId Registered service identifier.
     /// @return Pointer to matching entry, or `nullptr`.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - returns mutable pointer to internal storage
     constexpr SupervisedService* findMutable(uint32_t serviceId) noexcept
     {
         for (size_t i = 0U; i < kMaxSupervisedServices; ++i) {
-            if (m_services[i].used && m_services[i].serviceId == serviceId)
+            if (m_services[i].used && (m_services[i].serviceId == serviceId))
                 return &m_services[i];
         }
         return nullptr;
@@ -220,7 +218,7 @@ private:
     constexpr const SupervisedService* findConst(uint32_t serviceId) const noexcept
     {
         for (size_t i = 0U; i < kMaxSupervisedServices; ++i) {
-            if (m_services[i].used && m_services[i].serviceId == serviceId)
+            if (m_services[i].used && (m_services[i].serviceId == serviceId))
                 return &m_services[i];
         }
         return nullptr;

@@ -25,7 +25,8 @@ int main()
     sym[3] = '\0';
 
     AwkField fields[3] { };
-    const size_t nf = splitAwkFields(sym, 3U, ':', false, fields, 3U);
+    const victorios::xcu::AwkSplitRequest awkReq { sym, 3U, ':', false };
+    const size_t nf = splitAwkFields(awkReq, fields, 3U);
     assert(nf <= 3U);
     for (size_t i = 0U; i < nf; ++i) {
         assert(fields[i].start >= sym);
@@ -49,7 +50,11 @@ int main()
     assert(classifyFindPredicate(nullptr) == FindPredKind::Unknown);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

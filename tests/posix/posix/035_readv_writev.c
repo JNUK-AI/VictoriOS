@@ -5,10 +5,10 @@
 int main(void)
 {
     const char* p = "/tmp/p_iov.txt";
-    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    int fd        = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
     CHECK(fd >= 0);
-    char a[] = "foo";
-    char b[] = "bar";
+    char a[]           = "foo";
+    char b[]           = "bar";
     struct iovec wv[2] = { { a, 3U }, { b, 3U } };
     CHECK(writev(fd, wv, 2) == 6);
     lseek(fd, 0, SEEK_SET);

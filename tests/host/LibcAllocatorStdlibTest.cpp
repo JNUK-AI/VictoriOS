@@ -168,7 +168,7 @@ TEST(LibcAllocatorStdlibTest, AllocatesCoalescesReallocatesAndAlignsHeapBlocks)
 
 TEST(LibcAllocatorStdlibTest, ParsesIntegersAndDoublesWithEdgeCases)
 {
-    int err = 0;
+    int err   = 0;
     char* end = nullptr;
 
     EXPECT_EQ(victorios::libc::strToLL("  -42abc", &end, 10, err), -42LL);
@@ -210,7 +210,7 @@ TEST(LibcAllocatorStdlibTest, ParsesIntegersAndDoublesWithEdgeCases)
 TEST(LibcAllocatorStdlibTest, ParsesFloatsExactlyWithBignum)
 {
     char* end = nullptr;
-    int err = 0;
+    int err   = 0;
     // Long decimal round-trip: 0.1 parsed then printed with %.300f must match.
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("0.1", &end, err), 0.1);
     // 999-digit fraction starting with 0.111... must round to nearest double.
@@ -227,10 +227,8 @@ TEST(LibcAllocatorStdlibTest, ParsesFloatsExactlyWithBignum)
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("0x1.8p1", &end, err), 3.0);
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("-0xA.8p-1", &end, err), -5.25);
     // Smallest and largest subnormal doubles.
-    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("4.9406564584124654e-324", &end, err),
-        4.9406564584124654e-324);
-    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("2.2250738585072014e-308", &end, err),
-        2.2250738585072014e-308);
+    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("4.9406564584124654e-324", &end, err), 4.9406564584124654e-324);
+    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("2.2250738585072014e-308", &end, err), 2.2250738585072014e-308);
     // Overflow and underflow.
     err = 0;
     EXPECT_TRUE(__builtin_isinf(victorios::libc::strToDouble("1e400", &end, err)));
@@ -241,23 +239,21 @@ TEST(LibcAllocatorStdlibTest, ParsesFloatsExactlyWithBignum)
     // Float and long double variants.
     err = 0;
     EXPECT_FLOAT_EQ(victorios::libc::strToFloat("3.14159265", &end, err), 3.14159265f);
-    EXPECT_DOUBLE_EQ(static_cast<double>(victorios::libc::strToLongDouble("0.1", &end, err)),
-        static_cast<double>(0.1L));
-    const long double ld = victorios::libc::strToLongDouble("123456789012345678901234567890.5",
-        &end, err);
+    EXPECT_DOUBLE_EQ(
+        static_cast<double>(victorios::libc::strToLongDouble("0.1", &end, err)), static_cast<double>(0.1L));
+    const long double ld = victorios::libc::strToLongDouble("123456789012345678901234567890.5", &end, err);
     EXPECT_EQ(ld, 1.2345678901234567890123456789e29L);
 }
 
 TEST(LibcAllocatorStdlibTest, ParsesFloatEdgeBranchesForCoverage)
 {
     char* end = nullptr;
-    int err = 0;
+    int err   = 0;
     // Subnormal boundaries for double: below half, at half, above half.
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("2.4e-324", &end, err), 0.0);
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("2.5e-324", &end, err), 4.9406564584124654e-324);
     // Subnormal rounding up into the normal range (carry into be == 1).
-    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("2.2250738585072011e-308", &end, err),
-        2.2250738585072014e-308);
+    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("2.2250738585072011e-308", &end, err), 2.2250738585072014e-308);
     // Float subnormal boundary and overflow.
     err = 0;
     EXPECT_FLOAT_EQ(victorios::libc::strToFloat("7e-46", &end, err), 0.0f);
@@ -267,8 +263,8 @@ TEST(LibcAllocatorStdlibTest, ParsesFloatEdgeBranchesForCoverage)
     EXPECT_EQ(err, victorios::libc::kErrRangePositive);
     // Long double subnormal and 64-bit rounding overflow to the next binade.
     EXPECT_EQ(victorios::libc::strToLongDouble("3.6e-4951", &end, err), 0x1p-16445L);
-    EXPECT_EQ(victorios::libc::strToLongDouble("18446744073709551615.9999999999999999", &end, err),
-        18446744073709551616.0L);
+    EXPECT_EQ(
+        victorios::libc::strToLongDouble("18446744073709551615.9999999999999999", &end, err), 18446744073709551616.0L);
     // Hex float forms: bare "0x", fraction, negative binary exponent.
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("0x", &end, err), 0.0);
     EXPECT_EQ(*end, 'x');
@@ -294,13 +290,12 @@ TEST(LibcAllocatorStdlibTest, ParsesFloatEdgeBranchesForCoverage)
         EXPECT_EQ(err, victorios::libc::kErrRangePositive);
     }
     // No digits at all: endptr stays at the start of the input.
-    err = 0;
+    err                  = 0;
     const char* noDigits = "  .e3";
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble(noDigits, &end, err), 0.0);
     EXPECT_EQ(end, noDigits);
     // Quotient fills the whole 64-bit window: remainder supplies the guard bit.
-    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("9999999999999999999.9", &end, err),
-        9999999999999999999.9);
+    EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("9999999999999999999.9", &end, err), 9999999999999999999.9);
     // Rounding carry into the next binade for double.
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("0.99999999999999999999", &end, err), 1.0);
     // Long double overflow clamp and float subnormal tie.
@@ -339,7 +334,7 @@ TEST(LibcAllocatorStdlibTest, SortsSearchesGeneratesPrngAndManagesEnvironment)
     for (int i = 0; i < 10; ++i)
         EXPECT_EQ(arr[i], i);
 
-    const int key = 6;
+    const int key     = 6;
     const void* found = victorios::libc::binarySearch(&key, arr, 10U, sizeof(int), cmpInt);
     ASSERT_NE(found, nullptr);
     EXPECT_EQ(*static_cast<const int*>(found), 6);
@@ -359,7 +354,7 @@ TEST(LibcAllocatorStdlibTest, SortsSearchesGeneratesPrngAndManagesEnvironment)
     AllocatorEnvAdapter envAlloc(heap);
     victorios::libc::EnvironmentTable<AllocatorEnvAdapter> env(envAlloc);
 
-    char init0[] = "HOME=/root";
+    char init0[]    = "HOME=/root";
     char* initial[] = { init0, nullptr };
     env.importInitial(initial);
     EXPECT_STREQ(env.get("HOME"), "/root");
@@ -455,7 +450,7 @@ TEST(LibcAllocatorStdlibTest, ReturnsNullAndStaysConsistentUnderTotalExhaustion)
     // realloc of a live pointer under exhaustion must not crash or corrupt.
     ASSERT_FALSE(ptrs.empty());
     void* first = ptrs.front();
-    void* r = alloc.reallocate(first, 8U * 1024U * 1024U);
+    void* r     = alloc.reallocate(first, 8U * 1024U * 1024U);
     EXPECT_EQ(r, nullptr);
     // Original pointer must still be valid after failed realloc.
     std::memset(first, 0x5A, 16U);
@@ -478,8 +473,8 @@ TEST(LibcAllocatorStdlibTest, CheckedMulAndQuickSortWithArg)
     EXPECT_FALSE(victorios::libc::checkedMulSize(SIZE_MAX, 2U, product));
 
     auto cmpWithOrder = [](const void* lhs, const void* rhs, void* arg) -> int {
-        const int a = *static_cast<const int*>(lhs);
-        const int b = *static_cast<const int*>(rhs);
+        const int a           = *static_cast<const int*>(lhs);
+        const int b           = *static_cast<const int*>(rhs);
         const bool descending = *static_cast<const bool*>(arg);
         if (a == b)
             return 0;

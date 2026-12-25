@@ -44,55 +44,48 @@ enum class RelocError : uint8_t {
     Overflow = 4U
 };
 
+/// @brief Input parameters for applying one standard x86_64 ELF64 relocation.
+struct RelocRequest {
+    /// @brief Relocation type constant such as kRelocAbsolute64.
+    uint32_t type { 0U };
+    /// @brief Explicit addend A from the relocation entry.
+    int64_t addend { 0LL };
+    /// @brief Resolved symbol address S, or zero for kRelocRelative.
+    uint64_t symbolValue { 0ULL };
+    /// @brief Load bias B of the object that owns the target.
+    uint64_t base { 0ULL };
+    /// @brief Runtime address P of the relocation target.
+    uint64_t place { 0ULL };
+};
+
+/// @brief Input parameters for applying one x86_64 TLS ELF64 relocation.
+struct TlsRelocRequest {
+    /// @brief TLS relocation type constant.
+    uint32_t type { 0U };
+    /// @brief Explicit addend A from the relocation entry.
+    int64_t addend { 0LL };
+    /// @brief Assigned dynamic thread vector (`DTV`) module identifier of the defining object.
+    uint64_t moduleId { 0ULL };
+    /// @brief Symbol value relative to the start of its `PT_TLS` block.
+    uint64_t symTlsOffset { 0ULL };
+    /// @brief Signed offset of the defining module block from the thread pointer.
+    int64_t tpOffset { 0LL };
+};
+
 /// @brief Freestanding application of elf64 Rela relocations to loaded objects.
 class RelocateOps {
 public:
     /// @brief Apply one relocation value to a target byte span.
-    /// @param type Relocation type constant such as kRelocAbsolute64.
-    /// @param addend Explicit addend A from the relocation entry.
-    /// @param symbolValue Resolved symbol address S, or zero for kRelocRelative.
-    /// @param base Load bias B of the object that owns the target.
-    /// @param place Runtime address P of the relocation target.
+    /// @param req Relocation type, addend, symbol, base, and place parameters.
     /// @param target Writable bytes at the relocation target.
     /// @return RelocError::Ok on success, or the failure reason.
-    static constexpr RelocError applyOne(uint32_t type, int64_t addend, uint64_t symbolValue, uint64_t base,
-        uint64_t place, victorios::types::Span<uint8_t> target) noexcept
+    static constexpr RelocError applyOne(RelocRequest req, victorios::types::Span<uint8_t> target) noexcept
     {
-        switch (type) {
-        case kRelocNone:
+        if (req.type == kRelocNone)
             return RelocError::Ok;
-        case kRelocAbsolute64:
-        case kRelocJumpSlot: {
-            if (target.size() < 8U)
-                return RelocError::TargetOutOfBounds;
-            writeU64(target, symbolValue + static_cast<uint64_t>(addend));
-            return RelocError::Ok;
-        }
-        case kRelocGlobDat: {
-            if (target.size() < 8U)
-                return RelocError::TargetOutOfBounds;
-            writeU64(target, symbolValue);
-            return RelocError::Ok;
-        }
-        case kRelocRelative: {
-            if (target.size() < 8U)
-                return RelocError::TargetOutOfBounds;
-            writeU64(target, base + static_cast<uint64_t>(addend));
-            return RelocError::Ok;
-        }
-        case kRelocPc32:
-        case kRelocPlt32: {
-            if (target.size() < 4U)
-                return RelocError::TargetOutOfBounds;
-            const int64_t value = static_cast<int64_t>(symbolValue) + addend - static_cast<int64_t>(place);
-            if (value < INT32_MIN || value > INT32_MAX)
-                return RelocError::Overflow;
-            writeU32(target, static_cast<uint32_t>(static_cast<int32_t>(value)));
-            return RelocError::Ok;
-        }
-        default:
-            return RelocError::UnsupportedType;
-        }
+        if ((req.type == kRelocPc32) || (req.type == kRelocPlt32))
+            return applyPcRelative32(req, target);
+        return applyWidth64(req, target);
     }
 
     /// @brief Check whether `type` is an `x86_64` `TLS` relocation.
@@ -100,31 +93,26 @@ public:
     /// @return True for `DTPMOD64`, `DTPOFF64`, and `TPOFF64`.
     static constexpr bool isTlsRelocation(uint32_t type) noexcept
     {
-        return type == kRelocDtpMod64 || type == kRelocDtpOff64 || type == kRelocTpOff64;
+        return (type == kRelocDtpMod64) || (type == kRelocDtpOff64) || (type == kRelocTpOff64);
     }
 
     /// @brief Apply one `x86_64` `TLS` relocation to a target byte span.
-    /// @param type `TLS` relocation type constant.
-    /// @param addend Explicit addend `A` from the relocation entry.
-    /// @param moduleId Assigned `DTV` module identifier of the defining object.
-    /// @param symTlsOffset Symbol value relative to the start of its `PT_TLS` block.
-    /// @param tpOffset Signed offset of the defining module block from `TP` (negative in Variant 2).
+    /// @param req TLS relocation type, addend, module, and offset parameters.
     /// @param target Writable bytes at the relocation target.
     /// @return `RelocError::Ok` on success, or the failure reason.
-    static constexpr RelocError applyTlsOne(uint32_t type, int64_t addend, uint64_t moduleId,
-        uint64_t symTlsOffset, int64_t tpOffset, victorios::types::Span<uint8_t> target) noexcept
+    static constexpr RelocError applyTlsOne(TlsRelocRequest req, victorios::types::Span<uint8_t> target) noexcept
     {
         if (target.size() < 8U)
             return RelocError::TargetOutOfBounds;
-        switch (type) {
+        switch (req.type) {
         case kRelocDtpMod64:
-            writeU64(target, moduleId);
+            writeU64(target, req.moduleId);
             return RelocError::Ok;
         case kRelocDtpOff64:
-            writeU64(target, symTlsOffset + static_cast<uint64_t>(addend));
+            writeU64(target, req.symTlsOffset + static_cast<uint64_t>(req.addend));
             return RelocError::Ok;
         case kRelocTpOff64:
-            writeU64(target, static_cast<uint64_t>(tpOffset + static_cast<int64_t>(symTlsOffset) + addend));
+            writeU64(target, static_cast<uint64_t>(req.tpOffset + static_cast<int64_t>(req.symTlsOffset) + req.addend));
             return RelocError::Ok;
         default:
             return RelocError::UnsupportedType;
@@ -147,15 +135,15 @@ public:
             return RelocError::RelaOutOfBounds;
         const size_t count = relaBytes.size() / sizeof(Elf64Rela);
         for (size_t i = 0U; i < count; ++i) {
-            const Elf64Rela rela = readElfStruct<Elf64Rela>(relaBytes, i * sizeof(Elf64Rela));
-            const uint32_t type = static_cast<uint32_t>(rela.info & 0xFFFFFFFFU);
-            const uint32_t symbolIndex = static_cast<uint32_t>(rela.info >> 32);
-            uint64_t symbolValue = 0ULL;
-            if (type != kRelocNone && type != kRelocRelative)
+            const Elf64Rela rela       = readElfStruct<Elf64Rela>(relaBytes, i * sizeof(Elf64Rela));
+            const uint32_t type        = static_cast<uint32_t>(rela.info & 0xFFFFFFFFU);
+            const uint32_t symbolIndex = static_cast<uint32_t>(rela.info >> 32U);
+            uint64_t symbolValue       = 0ULL;
+            if ((type != kRelocNone) && (type != kRelocRelative))
                 symbolValue = resolve(symbolIndex);
-            const uint64_t place = objectBias + rela.offset;
-            const auto target = objectBytes.subspan(static_cast<size_t>(rela.offset), 8U);
-            const RelocError err = applyOne(type, rela.addend, symbolValue, base, place, target);
+            const RelocRequest req { type, rela.addend, symbolValue, base, objectBias + rela.offset };
+            const victorios::types::Span<uint8_t> target = objectBytes.subspan(static_cast<size_t>(rela.offset), 8U);
+            const RelocError err                         = applyOne(req, target);
             if (err != RelocError::Ok)
                 return err;
         }
@@ -163,6 +151,47 @@ public:
     }
 
 private:
+    /// @brief Apply one 64-bit relocation to an 8-byte target span.
+    /// @param req Relocation request parameters.
+    /// @param target Writable bytes at the relocation target.
+    /// @return RelocError::Ok on success, or an error code.
+    static constexpr RelocError applyWidth64(RelocRequest req, victorios::types::Span<uint8_t> target) noexcept
+    {
+        uint64_t value = 0ULL;
+        switch (req.type) {
+        case kRelocAbsolute64:
+        case kRelocJumpSlot:
+            value = req.symbolValue + static_cast<uint64_t>(req.addend);
+            break;
+        case kRelocGlobDat:
+            value = req.symbolValue;
+            break;
+        case kRelocRelative:
+            value = req.base + static_cast<uint64_t>(req.addend);
+            break;
+        default:
+            return RelocError::UnsupportedType;
+        }
+        if (target.size() < 8U)
+            return RelocError::TargetOutOfBounds;
+        writeU64(target, value);
+        return RelocError::Ok;
+    }
+
+    /// @brief Apply one signed 32-bit program-counter-relative relocation.
+    /// @param req Relocation request parameters.
+    /// @param target Writable bytes at the relocation target.
+    /// @return RelocError::Ok on success, or an error code.
+    static constexpr RelocError applyPcRelative32(RelocRequest req, victorios::types::Span<uint8_t> target) noexcept
+    {
+        if (target.size() < 4U)
+            return RelocError::TargetOutOfBounds;
+        const int64_t value = static_cast<int64_t>(req.symbolValue) + req.addend - static_cast<int64_t>(req.place);
+        if ((value < INT32_MIN) || (value > INT32_MAX))
+            return RelocError::Overflow;
+        writeU32(target, static_cast<uint32_t>(static_cast<int32_t>(value)));
+        return RelocError::Ok;
+    }
     /// @brief Write one little-endian 64-bit word into a target span.
     /// @param target Writable bytes at the relocation target.
     /// @param value Value to write.

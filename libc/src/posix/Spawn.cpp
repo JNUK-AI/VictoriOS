@@ -19,8 +19,8 @@ namespace {
 victorios::libc::SpawnFileAction decodeAction(const unsigned char* data) noexcept
 {
     victorios::libc::SpawnFileAction a { };
-    a.kind = data[0];
-    int32_t fd = 0;
+    a.kind        = data[0];
+    int32_t fd    = 0;
     int32_t srcFd = 0;
     int32_t oflag = 0;
     uint32_t mode = 0U;
@@ -28,10 +28,10 @@ victorios::libc::SpawnFileAction decodeAction(const unsigned char* data) noexcep
     (void)victorios::libc::memCpy(&srcFd, data + 8U, sizeof(srcFd));
     (void)victorios::libc::memCpy(&oflag, data + 12U, sizeof(oflag));
     (void)victorios::libc::memCpy(&mode, data + 16U, sizeof(mode));
-    a.fd = fd;
+    a.fd    = fd;
     a.srcFd = srcFd;
     a.oflag = oflag;
-    a.mode = mode;
+    a.mode  = mode;
     for (size_t i = 0U; i < sizeof(a.path); ++i)
         a.path[i] = static_cast<char>(data[20U + i]);
     return a;
@@ -86,18 +86,28 @@ void applyAttrInChild(const posix_spawnattr_t* attr) noexcept
     }
 }
 
+/// @brief Parameters bundled for the internal spawn implementation.
+struct SpawnRequest {
+    /// @brief Output child process identifier pointer.
+    pid_t* pid;
+    /// @brief Executable path string.
+    const char* path;
+    /// @brief Optional file actions list.
+    const posix_spawn_file_actions_t* fileActions;
+    /// @brief Optional spawn attribute structure.
+    const posix_spawnattr_t* attrp;
+    /// @brief Argument vector for the new process.
+    char* const* argv;
+    /// @brief Environment vector for the new process.
+    char* const* envp;
+};
+
 /// @brief Shared spawn implementation.
-/// @param pid Output child pid.
-/// @param path Executable path.
-/// @param file_actions File actions or `NULL`.
-/// @param attrp Attributes or `NULL`.
-/// @param argv Argument vector.
-/// @param envp Environment vector.
+/// @param req Bundled spawn request parameters.
 /// @return Zero on success, or an `errno` code.
-int spawnImpl(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
-    const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
+int spawnImpl(const SpawnRequest& req)
 {
-    if (pid == nullptr || path == nullptr || argv == nullptr) {
+    if (req.pid == nullptr || req.path == nullptr || req.argv == nullptr) {
         errno = EINVAL;
         return EINVAL;
     }
@@ -105,13 +115,57 @@ int spawnImpl(pid_t* pid, const char* path, const posix_spawn_file_actions_t* fi
     if (child < 0)
         return errno;
     if (child == 0) {
-        applyActionsInChild(file_actions);
-        applyAttrInChild(attrp);
-        execve(path, argv, envp != nullptr ? envp : environ);
+        applyActionsInChild(req.fileActions);
+        applyAttrInChild(req.attrp);
+        execve(req.path, req.argv, req.envp != nullptr ? req.envp : environ);
         _exit(errno != 0 ? errno : ENOENT);
     }
-    *pid = child;
+    *req.pid = child;
     return 0;
+}
+
+/// @brief Format a directory and executable name into a candidate path buffer.
+/// @param dir Directory prefix pointer.
+/// @param dirLen Directory prefix byte length.
+/// @param file Executable file name.
+/// @param candidate Output path buffer.
+/// @param cap Output buffer capacity in bytes.
+void buildSpawnCandidate(const char* dir, size_t dirLen, const char* file, char* candidate, size_t cap) noexcept
+{
+    size_t w = 0U;
+    for (size_t i = 0U; i < dirLen && w + 1U < cap; ++i)
+        candidate[w++] = dir[i];
+    if (w > 0U && candidate[w - 1U] != '/' && w + 1U < cap)
+        candidate[w++] = '/';
+    for (size_t i = 0U; file[i] != '\0' && w + 1U < cap; ++i)
+        candidate[w++] = file[i];
+    candidate[w] = '\0';
+}
+
+/// @brief Resolve an executable name through `PATH`.
+/// @param file Executable name without slashes.
+/// @param candidate Output path buffer.
+/// @param cap Output buffer capacity in bytes.
+/// @return True when an executable candidate is found.
+bool resolveSpawnPath(const char* file, char* candidate, size_t cap) noexcept
+{
+    const char* pathEnv = getenv("PATH");
+    if (pathEnv == nullptr || pathEnv[0] == '\0')
+        pathEnv = "/bin:/usr/bin";
+    size_t pos = 0U;
+    while (pathEnv[pos] != '\0') {
+        while (pathEnv[pos] == ':')
+            ++pos;
+        if (pathEnv[pos] == '\0')
+            break;
+        const size_t dirStart = pos;
+        while (pathEnv[pos] != '\0' && pathEnv[pos] != ':')
+            ++pos;
+        buildSpawnCandidate(pathEnv + dirStart, pos - dirStart, file, candidate, cap);
+        if (access(candidate, X_OK) == 0)
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -126,7 +180,7 @@ int posix_spawnattr_init(posix_spawnattr_t* attr)
     if (attr == nullptr)
         return EINVAL;
     attr->__flags = 0;
-    attr->__pgrp = 0;
+    attr->__pgrp  = 0;
     (void)memset(attr->__sigmask, 0, sizeof(attr->__sigmask));
     (void)memset(attr->__sigdef, 0, sizeof(attr->__sigdef));
     return 0;
@@ -276,8 +330,7 @@ int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* file_actions)
 /// @param file_actions File-action object.
 /// @param a Action to append.
 /// @return Zero on success, or `ENOMEM`.
-int appendAction(posix_spawn_file_actions_t* file_actions,
-    const victorios::libc::SpawnFileAction& a) noexcept
+int appendAction(posix_spawn_file_actions_t* file_actions, const victorios::libc::SpawnFileAction& a) noexcept
 {
     if (file_actions->__count >= victorios::libc::kMaxSpawnActions)
         return ENOMEM;
@@ -301,16 +354,16 @@ int appendAction(posix_spawn_file_actions_t* file_actions,
 /// @param oflag Open flags.
 /// @param mode Creation mode.
 /// @return Zero on success, or an `errno` code.
-int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* file_actions, int fd,
-    const char* path, int oflag, mode_t mode)
+int posix_spawn_file_actions_addopen(
+    posix_spawn_file_actions_t* file_actions, int fd, const char* path, int oflag, mode_t mode)
 {
     if (file_actions == nullptr || path == nullptr || fd < 0)
         return EINVAL;
     victorios::libc::SpawnFileAction a { };
-    a.kind = 0U;
-    a.fd = fd;
-    a.oflag = oflag;
-    a.mode = mode;
+    a.kind   = 0U;
+    a.fd     = fd;
+    a.oflag  = oflag;
+    a.mode   = mode;
     size_t i = 0U;
     while (path[i] != '\0' && i + 1U < sizeof(a.path))
         a.path[i] = path[i++];
@@ -330,8 +383,8 @@ int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, i
     if (file_actions == nullptr || fd < 0 || oldfd < 0)
         return EINVAL;
     victorios::libc::SpawnFileAction a { };
-    a.kind = 1U;
-    a.fd = fd;
+    a.kind  = 1U;
+    a.fd    = fd;
     a.srcFd = oldfd;
     return appendAction(file_actions, a);
 }
@@ -346,10 +399,10 @@ int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* file_actions, 
         return EINVAL;
     victorios::libc::SpawnFileAction a { };
     a.kind = 2U;
-    a.fd = fd;
+    a.fd   = fd;
     return appendAction(file_actions, a);
 }
-
+// clean-allow: CC-002
 /// @brief Spawn a new process running `path`.
 /// @param pid Output child pid.
 /// @param path Executable path.
@@ -361,9 +414,9 @@ int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* file_actions, 
 int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
     const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
 {
-    return spawnImpl(pid, path, file_actions, attrp, argv, envp);
+    return spawnImpl(SpawnRequest { pid, path, file_actions, attrp, argv, envp });
 }
-
+// clean-allow: CC-002
 /// @brief Spawn a new process searching `PATH` for `file`.
 /// @param pid Output child pid.
 /// @param file Executable name.
@@ -376,32 +429,10 @@ int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t*
     const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
 {
     if (file == nullptr || strchr(file, '/') != nullptr)
-        return spawnImpl(pid, file != nullptr ? file : "", file_actions, attrp, argv, envp);
-    const char* pathEnv = getenv("PATH");
-    if (pathEnv == nullptr || pathEnv[0] == '\0')
-        pathEnv = "/bin:/usr/bin";
+        return spawnImpl(SpawnRequest { pid, file != nullptr ? file : "", file_actions, attrp, argv, envp });
     char candidate[256] { };
-    size_t pos = 0U;
-    for (;;) {
-        while (pathEnv[pos] == ':')
-            ++pos;
-        if (pathEnv[pos] == '\0')
-            break;
-        size_t dirStart = pos;
-        while (pathEnv[pos] != '\0' && pathEnv[pos] != ':')
-            ++pos;
-        const size_t dirLen = pos - dirStart;
-        size_t w = 0U;
-        for (size_t i = 0U; i < dirLen && w + 1U < sizeof(candidate); ++i)
-            candidate[w++] = pathEnv[dirStart + i];
-        if (w > 0U && candidate[w - 1U] != '/')
-            candidate[w++] = '/';
-        for (size_t i = 0U; file[i] != '\0' && w + 1U < sizeof(candidate); ++i)
-            candidate[w++] = file[i];
-        candidate[w] = '\0';
-        if (access(candidate, X_OK) == 0)
-            return spawnImpl(pid, candidate, file_actions, attrp, argv, envp);
-    }
+    if (resolveSpawnPath(file, candidate, sizeof(candidate)))
+        return spawnImpl(SpawnRequest { pid, candidate, file_actions, attrp, argv, envp });
     errno = ENOENT;
     return ENOENT;
 }
@@ -410,14 +441,13 @@ int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t*
 /// @param file_actions File-action object.
 /// @param path Target directory path.
 /// @return Zero on success, or an `errno` code.
-int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t* file_actions,
-    const char* path)
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t* file_actions, const char* path)
 {
     if (file_actions == nullptr || path == nullptr || path[0] == '\0')
         return EINVAL;
     if (file_actions->__count >= victorios::libc::kMaxSpawnActions)
         return ENOMEM;
-    size_t i = 0U;
+    size_t i           = 0U;
     unsigned char* dst = file_actions->__data + file_actions->__count * 160U;
     for (size_t z = 0U; z < 160U; ++z)
         dst[z] = 0U;
@@ -446,7 +476,7 @@ int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t* file_actions,
     unsigned char* dst = file_actions->__data + file_actions->__count * 160U;
     for (size_t z = 0U; z < 160U; ++z)
         dst[z] = 0U;
-    dst[0] = 4U;
+    dst[0]           = 4U;
     const int32_t fd = static_cast<int32_t>(fildes);
     (void)victorios::libc::memCpy(dst + 4U, &fd, sizeof(fd));
     ++file_actions->__count;

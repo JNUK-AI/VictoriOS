@@ -97,7 +97,7 @@ constexpr uint32_t fenvFlagsFromMxcsr(uint32_t mxcsr) noexcept
 /// @return FE_* flag bits (x87 status word mirrors the low control bits).
 constexpr uint32_t fenvFlagsFromX87(uint16_t cw) noexcept
 {
-    return static_cast<uint32_t>(cw & kX87ExcAll);
+    return static_cast<uint32_t>(static_cast<unsigned int>(cw) & static_cast<unsigned int>(kX87ExcAll));
 }
 
 /// @brief Merge x87 and `MXCSR` flags into one FE_* set.
@@ -114,7 +114,7 @@ constexpr uint32_t fenvMergeFlags(uint16_t cw, uint32_t mxcsr) noexcept
 /// @return FE_* rounding code.
 constexpr uint32_t fenvRoundFromX87(uint16_t cw) noexcept
 {
-    const uint16_t rc = static_cast<uint16_t>((cw >> kX87RoundShift) & 0x3U);
+    const uint16_t rc = static_cast<uint16_t>((static_cast<unsigned int>(cw) >> kX87RoundShift) & 0x3U);
     return rc;
 }
 
@@ -141,7 +141,8 @@ constexpr uint32_t fenvRaiseMxcsr(uint32_t mxcsr, uint32_t flags) noexcept
 /// @return Updated control word.
 constexpr uint16_t fenvRaiseX87(uint16_t cw, uint32_t flags) noexcept
 {
-    return static_cast<uint16_t>(cw & ~static_cast<uint16_t>(flags & kX87ExcAll));
+    return static_cast<uint16_t>(
+        static_cast<unsigned int>(cw) & ~static_cast<unsigned int>(static_cast<uint16_t>(flags & kX87ExcAll)));
 }
 
 /// @brief Set the `MXCSR` rounding field from a FE_* round code.

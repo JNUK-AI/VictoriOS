@@ -25,14 +25,14 @@ struct MockAhciMmio {
         std::memset(identifyWords, 0, sizeof(identifyWords));
         disk.assign(static_cast<size_t>(sectors) * kAhciSectorSize, 0U);
         forceTaskFileError = false;
-        lastCommand = 0U;
-        commandCount = 0U;
+        lastCommand        = 0U;
+        commandCount       = 0U;
 
         // Default active SATA disk on port 1.
-        regs[kAhciRegPi / 4U] = (1U << 1U);
-        const uint32_t p1 = (kAhciPortBase + 1U * kAhciPortStride) / 4U;
+        regs[kAhciRegPi / 4U]         = (1U << 1U);
+        const uint32_t p1             = (kAhciPortBase + 1U * kAhciPortStride) / 4U;
         regs[p1 + kAhciPortSsts / 4U] = 0x00000113U;
-        regs[p1 + kAhciPortSig / 4U] = kAhciSigSata;
+        regs[p1 + kAhciPortSig / 4U]  = kAhciSigSata;
 
         identifyWords[100] = static_cast<uint16_t>(sectors & 0xFFFFU);
         identifyWords[101] = static_cast<uint16_t>((sectors >> 16U) & 0xFFFFU);
@@ -80,14 +80,12 @@ struct MockAhciMmio {
         if (dmaBase == nullptr)
             return;
         ++commandCount;
-        const auto* hdr = reinterpret_cast<const AhciCmdHeader*>(dmaBase);
-        const uint64_t ctPhys = static_cast<uint64_t>(hdr->ctba)
-            | (static_cast<uint64_t>(hdr->ctbau) << 32U);
-        const auto* tbl = reinterpret_cast<const AhciCmdTable*>(
-            dmaBase + static_cast<size_t>(ctPhys - dmaPhysBase));
+        const auto* hdr       = reinterpret_cast<const AhciCmdHeader*>(dmaBase);
+        const uint64_t ctPhys = static_cast<uint64_t>(hdr->ctba) | (static_cast<uint64_t>(hdr->ctbau) << 32U);
+        const auto* tbl = reinterpret_cast<const AhciCmdTable*>(dmaBase + static_cast<size_t>(ctPhys - dmaPhysBase));
 
         const uint8_t cmd = tbl->cfis[2];
-        lastCommand = cmd;
+        lastCommand       = cmd;
         const uint32_t p1 = (kAhciPortBase + 1U * kAhciPortStride) / 4U;
         if (forceTaskFileError) {
             regs[p1 + kAhciPortIs / 4U] |= kAhciPortIsTfes;
@@ -96,24 +94,26 @@ struct MockAhciMmio {
         }
 
         if (cmd == kAtaCmdIdentify) {
-            uint8_t* dst = dmaBase + static_cast<size_t>((static_cast<uint64_t>(tbl->prdt[0].dba) | (static_cast<uint64_t>(tbl->prdt[0].dbau) << 32U)) - dmaPhysBase);
+            uint8_t* dst = dmaBase
+                + static_cast<size_t>(
+                    (static_cast<uint64_t>(tbl->prdt[0].dba) | (static_cast<uint64_t>(tbl->prdt[0].dbau) << 32U))
+                    - dmaPhysBase);
             std::memcpy(dst, identifyWords, kAhciSectorSize);
             return;
         }
         if (cmd == kAtaCmdFlushCacheExt)
             return;
 
-        const uint64_t lba = static_cast<uint64_t>(tbl->cfis[4])
-            | (static_cast<uint64_t>(tbl->cfis[5]) << 8U)
-            | (static_cast<uint64_t>(tbl->cfis[6]) << 16U)
-            | (static_cast<uint64_t>(tbl->cfis[8]) << 24U)
-            | (static_cast<uint64_t>(tbl->cfis[9]) << 32U)
-            | (static_cast<uint64_t>(tbl->cfis[10]) << 40U);
-        const uint32_t sectors = static_cast<uint32_t>(tbl->cfis[12])
-            | (static_cast<uint32_t>(tbl->cfis[13]) << 8U);
-        uint8_t* buf = dmaBase + static_cast<size_t>((static_cast<uint64_t>(tbl->prdt[0].dba) | (static_cast<uint64_t>(tbl->prdt[0].dbau) << 32U)) - dmaPhysBase);
+        const uint64_t lba = static_cast<uint64_t>(tbl->cfis[4]) | (static_cast<uint64_t>(tbl->cfis[5]) << 8U)
+            | (static_cast<uint64_t>(tbl->cfis[6]) << 16U) | (static_cast<uint64_t>(tbl->cfis[8]) << 24U)
+            | (static_cast<uint64_t>(tbl->cfis[9]) << 32U) | (static_cast<uint64_t>(tbl->cfis[10]) << 40U);
+        const uint32_t sectors = static_cast<uint32_t>(tbl->cfis[12]) | (static_cast<uint32_t>(tbl->cfis[13]) << 8U);
+        uint8_t* buf           = dmaBase
+            + static_cast<size_t>(
+                (static_cast<uint64_t>(tbl->prdt[0].dba) | (static_cast<uint64_t>(tbl->prdt[0].dbau) << 32U))
+                - dmaPhysBase);
         const size_t diskOff = static_cast<size_t>(lba) * kAhciSectorSize;
-        const size_t bytes = static_cast<size_t>(sectors) * kAhciSectorSize;
+        const size_t bytes   = static_cast<size_t>(sectors) * kAhciSectorSize;
 
         if (cmd == kAtaCmdReadDmaExt) {
             std::memcpy(buf, disk.data() + diskOff, bytes);
@@ -131,7 +131,7 @@ TEST(AhciBlockTest, InitializesReadsWritesMultiChunkAndFlushesSectors)
 {
     alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] { };
     MockAhciMmio::reset(64ULL);
-    MockAhciMmio::dmaBase = dma;
+    MockAhciMmio::dmaBase     = dma;
     MockAhciMmio::dmaPhysBase = 0x20000000ULL;
 
     AhciBlock<MockAhciMmio> blk;
@@ -163,14 +163,14 @@ TEST(AhciBlockTest, Supports28BitFallbackAndRejectsInvalidPortsOrErrors)
 {
     alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] { };
     MockAhciMmio::reset(32ULL);
-    MockAhciMmio::dmaBase = dma;
+    MockAhciMmio::dmaBase     = dma;
     MockAhciMmio::dmaPhysBase = 0x30000000ULL;
 
     // Force 28-bit fallback by zeroing LBA48 words 100..103 and setting words 60..61.
     MockAhciMmio::identifyWords[100] = 0U;
     MockAhciMmio::identifyWords[101] = 0U;
-    MockAhciMmio::identifyWords[60] = 32U;
-    MockAhciMmio::identifyWords[61] = 0U;
+    MockAhciMmio::identifyWords[60]  = 32U;
+    MockAhciMmio::identifyWords[61]  = 0U;
 
     AhciBlock<MockAhciMmio> blk;
     EXPECT_FALSE(blk.initialize(0U, dma, 0x30000000ULL, 1U));
@@ -196,7 +196,7 @@ TEST(AhciBlockTest, Supports28BitFallbackAndRejectsInvalidPortsOrErrors)
 
     // Wrong signature fails initialization.
     MockAhciMmio::reset(32ULL);
-    const uint32_t p1 = (kAhciPortBase + 1U * kAhciPortStride) / 4U;
+    const uint32_t p1                          = (kAhciPortBase + 1U * kAhciPortStride) / 4U;
     MockAhciMmio::regs[p1 + kAhciPortSig / 4U] = 0xEB140101U;
     EXPECT_FALSE(blk.initialize(0x100000ULL, dma, 0x30000000ULL, 1U));
 }

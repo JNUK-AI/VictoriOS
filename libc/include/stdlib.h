@@ -112,8 +112,7 @@ void* reallocarray(void* ptr, size_t nmemb, size_t size);
 /// @param size Byte size of each element.
 /// @param compar Comparison callback receiving `arg`.
 /// @param arg Opaque caller context pointer.
-void qsort_r(void* base, size_t nmemb, size_t size,
-    int (*compar)(const void*, const void*, void*), void* arg);
+void qsort_r(void* base, size_t nmemb, size_t size, int (*compar)(const void*, const void*, void*), void* arg);
 
 /// @brief Register a callback executed by `quick_exit`.
 /// @param func Callback function.
@@ -204,8 +203,7 @@ void qsort(void* base, size_t nmemb, size_t size, int (*compar)(const void*, con
 /// @param size Byte size of each element.
 /// @param compar Comparison callback.
 /// @return Matching element pointer, or `NULL`.
-void* bsearch(const void* key, const void* base, size_t nmemb, size_t size,
-    int (*compar)(const void*, const void*));
+void* bsearch(const void* key, const void* base, size_t nmemb, size_t size, int (*compar)(const void*, const void*));
 
 /// @brief Compute absolute value of `int` `j`.
 /// @param j Input integer.

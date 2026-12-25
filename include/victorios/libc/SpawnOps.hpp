@@ -39,7 +39,7 @@ struct SpawnFileAction {
     /// @brief Open flags for open actions.
     int32_t oflag { 0 };
     /// @brief Open mode for open actions.
-    uint32_t mode { 0644U };
+    uint32_t mode { 0x1A4U };
 };
 
 /// @brief Spawn attribute state mirroring `posix_spawnattr_t`.
@@ -69,19 +69,18 @@ struct SpawnFileActions {
 /// @param oflag Open flags.
 /// @param mode Creation mode.
 /// @return Zero on success, or -1 when full / invalid.
-inline int spawnAddOpen(SpawnFileActions& fa, int fd, const char* path, int oflag,
-    uint32_t mode) noexcept
+inline int spawnAddOpen(SpawnFileActions& fa, int fd, const char* path, int oflag, uint32_t mode) noexcept
 {
-    if (fa.count >= kMaxSpawnActions || path == nullptr || fd < 0)
+    if ((fa.count >= kMaxSpawnActions) || (path == nullptr) || (fd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a = SpawnFileAction { };
-    a.kind = 0U;
-    a.fd = fd;
-    a.oflag = oflag;
-    a.mode = mode;
-    size_t i = 0U;
-    while (path[i] != '\0' && i + 1U < sizeof(a.path)) {
+    a                  = SpawnFileAction { };
+    a.kind             = 0U;
+    a.fd               = fd;
+    a.oflag            = oflag;
+    a.mode             = mode;
+    size_t i           = 0U;
+    while ((path[i] != '\0') && (i + 1U < sizeof(a.path))) {
         a.path[i] = path[i];
         ++i;
     }
@@ -98,13 +97,13 @@ inline int spawnAddOpen(SpawnFileActions& fa, int fd, const char* path, int ofla
 /// @return Zero on success, or -1 when full.
 inline int spawnAddDup2(SpawnFileActions& fa, int fd, int srcFd) noexcept
 {
-    if (fa.count >= kMaxSpawnActions || fd < 0 || srcFd < 0)
+    if ((fa.count >= kMaxSpawnActions) || (fd < 0) || (srcFd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a = SpawnFileAction { };
-    a.kind = 1U;
-    a.fd = fd;
-    a.srcFd = srcFd;
+    a                  = SpawnFileAction { };
+    a.kind             = 1U;
+    a.fd               = fd;
+    a.srcFd            = srcFd;
     return 0;
 }
 
@@ -114,12 +113,12 @@ inline int spawnAddDup2(SpawnFileActions& fa, int fd, int srcFd) noexcept
 /// @return Zero on success, or -1 when full.
 inline int spawnAddClose(SpawnFileActions& fa, int fd) noexcept
 {
-    if (fa.count >= kMaxSpawnActions || fd < 0)
+    if ((fa.count >= kMaxSpawnActions) || (fd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a = SpawnFileAction { };
-    a.kind = 2U;
-    a.fd = fd;
+    a                  = SpawnFileAction { };
+    a.kind             = 2U;
+    a.fd               = fd;
     return 0;
 }
 
@@ -129,18 +128,18 @@ inline int spawnAddClose(SpawnFileActions& fa, int fd) noexcept
 /// @return Zero on success, or `-1` when full, null, empty, or overlong.
 inline int spawnAddChdir(SpawnFileActions& fa, const char* path) noexcept
 {
-    if (fa.count >= kMaxSpawnActions || path == nullptr || path[0] == '\0')
+    if ((fa.count >= kMaxSpawnActions) || (path == nullptr) || (path[0] == '\0'))
         return -1;
     SpawnFileAction tmp { };
     tmp.kind = 3U;
     size_t i = 0U;
-    while (path[i] != '\0' && i + 1U < sizeof(tmp.path)) {
+    while ((path[i] != '\0') && (i + 1U < sizeof(tmp.path))) {
         tmp.path[i] = path[i];
         ++i;
     }
     if (path[i] != '\0')
         return -1;
-    tmp.path[i] = '\0';
+    tmp.path[i]          = '\0';
     fa.items[fa.count++] = tmp;
     return 0;
 }
@@ -151,12 +150,12 @@ inline int spawnAddChdir(SpawnFileActions& fa, const char* path) noexcept
 /// @return Zero on success, or `-1` when full or negative.
 inline int spawnAddFchdir(SpawnFileActions& fa, int fd) noexcept
 {
-    if (fa.count >= kMaxSpawnActions || fd < 0)
+    if ((fa.count >= kMaxSpawnActions) || (fd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a = SpawnFileAction { };
-    a.kind = 4U;
-    a.fd = fd;
+    a                  = SpawnFileAction { };
+    a.kind             = 4U;
+    a.fd               = fd;
     return 0;
 }
 
@@ -180,7 +179,7 @@ inline int spawnApplyActions(const SpawnFileActions& fa, const SpawnFdSink& sink
 {
     for (size_t i = 0U; i < fa.count; ++i) {
         const SpawnFileAction& a = fa.items[i];
-        int rc = 0;
+        int rc                   = 0;
         if (a.kind == 0U) {
             if (sink.openFn != nullptr)
                 rc = sink.openFn(sink.ctx, a.fd, a.path, a.oflag, a.mode);
@@ -203,22 +202,23 @@ inline int spawnApplyActions(const SpawnFileActions& fa, const SpawnFdSink& sink
 /// @return True when the mask bit is set.
 inline bool spawnAttrHasSig(const SpawnAttr& attr, int sig) noexcept
 {
-    if (sig < 1 || sig > 64)
+    if ((sig < 1) || (sig > 64))
         return false;
-    const size_t word = static_cast<size_t>((sig - 1) / 64U);
-    const unsigned bit = static_cast<unsigned>((sig - 1) % 64U);
+    const size_t word  = static_cast<size_t>(static_cast<unsigned int>((sig - 1)) / 64U);
+    const unsigned bit = static_cast<unsigned>(static_cast<unsigned int>((sig - 1)) % 64U);
     return (attr.sigmask[word] & (1ULL << bit)) != 0ULL;
 }
 
 /// @brief Set a signal bit in the attribute mask.
 /// @param attr Target attributes.
 /// @param sig Signal number (`1..64`).
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates attr through pointer, reference, or compound operator
 inline void spawnAttrSetSig(SpawnAttr& attr, int sig) noexcept
 {
-    if (sig < 1 || sig > 64)
+    if ((sig < 1) || (sig > 64))
         return;
-    const size_t word = static_cast<size_t>((sig - 1) / 64U);
-    const unsigned bit = static_cast<unsigned>((sig - 1) % 64U);
+    const size_t word  = static_cast<size_t>(static_cast<unsigned int>((sig - 1)) / 64U);
+    const unsigned bit = static_cast<unsigned>(static_cast<unsigned int>((sig - 1)) % 64U);
     attr.sigmask[word] |= (1ULL << bit);
 }
 

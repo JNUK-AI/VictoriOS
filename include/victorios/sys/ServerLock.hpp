@@ -22,7 +22,7 @@ struct NullFutexPolicy {
     /// @brief No-op wait stub.
     /// @param word Ignored futex word pointer.
     /// @param expected Ignored expected value.
-    static void wait(volatile uint32_t* word, uint32_t expected) noexcept
+    static void wait(const volatile uint32_t* word, uint32_t expected) noexcept
     {
         (void)word;
         (void)expected;
@@ -31,7 +31,7 @@ struct NullFutexPolicy {
     /// @brief No-op wake stub.
     /// @param word Ignored futex word pointer.
     /// @param count Ignored maximum wake count.
-    static void wake(volatile uint32_t* word, uint32_t count) noexcept
+    static void wake(const volatile uint32_t* word, uint32_t count) noexcept
     {
         (void)word;
         (void)count;
@@ -48,28 +48,28 @@ inline void serverLockPause() noexcept
 
 /// @brief Mutual-exclusion lock combining a bounded spin loop with futex fallback.
 /// @tparam FutexPolicy Policy providing static `wait(word, expected)` and `wake(word, count)`.
-template <typename FutexPolicy = NullFutexPolicy>
-class UserSpinMutex {
+template <typename FutexPolicy = NullFutexPolicy> class UserSpinMutex {
 public:
     /// @brief Construct an unlocked mutex (`state = 0`).
     constexpr UserSpinMutex() noexcept = default;
 
     /// @brief Attempt to acquire the mutex without blocking.
     /// @return True when ownership transferred to the caller.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     bool tryLock() noexcept
     {
         uint32_t expected = 0U;
-        return __atomic_compare_exchange_n(&m_state, &expected, 1U, false,
-            __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+        return __atomic_compare_exchange_n(&m_state, &expected, 1U, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
     }
 
     /// @brief Acquire the mutex using bounded spinning followed by futex wait.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     void lock() noexcept
     {
         if (tryLock())
             return;
         for (uint32_t spin = 0U; spin < kServerLockSpinLimit; ++spin) {
-            if (__atomic_load_n(&m_state, __ATOMIC_RELAXED) == 0U && tryLock())
+            if ((__atomic_load_n(&m_state, __ATOMIC_RELAXED) == 0U) && tryLock())
                 return;
             serverLockPause();
         }
@@ -78,6 +78,7 @@ public:
     }
 
     /// @brief Release the mutex and wake one waiter when contended.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     void unlock() noexcept
     {
         const uint32_t prev = __atomic_exchange_n(&m_state, 0U, __ATOMIC_RELEASE);
@@ -87,7 +88,10 @@ public:
 
     /// @brief Return raw lock state word for diagnostics and formal assertions.
     /// @return `0` when unlocked, `1` when locked, or `2` when contended.
-    uint32_t state() const noexcept { return __atomic_load_n(&m_state, __ATOMIC_RELAXED); }
+    uint32_t state() const noexcept
+    {
+        return __atomic_load_n(&m_state, __ATOMIC_RELAXED);
+    }
 
 private:
     /// @brief Futex-backed lock state (`0` unlocked, `1` locked, `2` contended).
@@ -96,14 +100,14 @@ private:
 
 /// @brief Reader-writer lock allowing concurrent readers and exclusive writers.
 /// @tparam FutexPolicy Policy providing static `wait(word, expected)` and `wake(word, count)`.
-template <typename FutexPolicy = NullFutexPolicy>
-class UserRwLock {
+template <typename FutexPolicy = NullFutexPolicy> class UserRwLock {
 public:
     /// @brief Construct an unlocked reader-writer lock (`state = 0`).
     constexpr UserRwLock() noexcept = default;
 
     /// @brief Attempt to acquire a shared read lock without blocking.
     /// @return True when the reader count incremented cleanly.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     bool tryLockRead() noexcept
     {
         uint32_t cur = __atomic_load_n(&m_state, __ATOMIC_RELAXED);
@@ -112,8 +116,7 @@ public:
                 return false;
             if ((cur & kRwReaderMask) >= kRwReaderMask)
                 return false;
-            if (__atomic_compare_exchange_n(&m_state, &cur, cur + 1U, false,
-                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            if (__atomic_compare_exchange_n(&m_state, &cur, cur + 1U, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
                 return true;
             }
         }
@@ -121,6 +124,7 @@ public:
     }
 
     /// @brief Acquire a shared read lock using bounded spinning and futex wait.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     void lockRead() noexcept
     {
         if (tryLockRead())
@@ -132,10 +136,10 @@ public:
         }
         for (;;) {
             uint32_t cur = __atomic_load_n(&m_state, __ATOMIC_RELAXED);
-            if ((cur & kRwWriterBit) == 0U && (cur & kRwReaderMask) < kRwReaderMask) {
+            if (((cur & kRwWriterBit) == 0U) && ((cur & kRwReaderMask) < kRwReaderMask)) {
                 if ((cur & kRwWaiterBit) == 0U) {
-                    if (__atomic_compare_exchange_n(&m_state, &cur, cur + 1U, false,
-                            __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                    if (__atomic_compare_exchange_n(
+                            &m_state, &cur, cur + 1U, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
                         return;
                     }
                     continue;
@@ -144,8 +148,8 @@ public:
                 continue;
             }
             if ((cur & kRwWaiterBit) == 0U) {
-                if (__atomic_compare_exchange_n(&m_state, &cur, cur | kRwWaiterBit, false,
-                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                if (__atomic_compare_exchange_n(
+                        &m_state, &cur, cur | kRwWaiterBit, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
                     FutexPolicy::wait(&m_state, cur | kRwWaiterBit);
                 }
             } else {
@@ -155,13 +159,13 @@ public:
     }
 
     /// @brief Release one shared read lock and wake waiters when the last reader leaves.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     void unlockRead() noexcept
     {
         const uint32_t prev = __atomic_fetch_sub(&m_state, 1U, __ATOMIC_RELEASE);
-        if ((prev & kRwReaderMask) == 1U && (prev & kRwWaiterBit) != 0U) {
+        if (((prev & kRwReaderMask) == 1U) && ((prev & kRwWaiterBit) != 0U)) {
             uint32_t expected = kRwWaiterBit;
-            if (__atomic_compare_exchange_n(&m_state, &expected, 0U, false,
-                    __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+            if (__atomic_compare_exchange_n(&m_state, &expected, 0U, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
                 FutexPolicy::wake(&m_state, 0x7FFFFFFFU);
             }
         }
@@ -169,35 +173,37 @@ public:
 
     /// @brief Attempt to acquire an exclusive write lock without blocking.
     /// @return True when ownership transferred exclusively to the caller.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     bool tryLockWrite() noexcept
     {
         uint32_t expected = 0U;
-        return __atomic_compare_exchange_n(&m_state, &expected, kRwWriterBit, false,
-            __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+        return __atomic_compare_exchange_n(
+            &m_state, &expected, kRwWriterBit, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
     }
 
     /// @brief Acquire an exclusive write lock using bounded spinning and futex wait.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     void lockWrite() noexcept
     {
         if (tryLockWrite())
             return;
         for (uint32_t spin = 0U; spin < kServerLockSpinLimit; ++spin) {
-            if (__atomic_load_n(&m_state, __ATOMIC_RELAXED) == 0U && tryLockWrite())
+            if ((__atomic_load_n(&m_state, __ATOMIC_RELAXED) == 0U) && tryLockWrite())
                 return;
             serverLockPause();
         }
         for (;;) {
             uint32_t cur = __atomic_load_n(&m_state, __ATOMIC_RELAXED);
             if (cur == 0U) {
-                if (__atomic_compare_exchange_n(&m_state, &cur, kRwWriterBit, false,
-                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                if (__atomic_compare_exchange_n(
+                        &m_state, &cur, kRwWriterBit, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
                     return;
                 }
                 continue;
             }
             if ((cur & kRwWaiterBit) == 0U) {
-                if (__atomic_compare_exchange_n(&m_state, &cur, cur | kRwWaiterBit, false,
-                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                if (__atomic_compare_exchange_n(
+                        &m_state, &cur, cur | kRwWaiterBit, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
                     FutexPolicy::wait(&m_state, cur | kRwWaiterBit);
                 }
             } else {
@@ -207,6 +213,7 @@ public:
     }
 
     /// @brief Release an exclusive write lock and wake contended waiters.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_state via atomic builtin
     void unlockWrite() noexcept
     {
         const uint32_t prev = __atomic_exchange_n(&m_state, 0U, __ATOMIC_RELEASE);
@@ -216,7 +223,10 @@ public:
 
     /// @brief Return raw reader-writer lock state word for diagnostics and proofs.
     /// @return Packed state word containing reader count, writer bit, and waiter bit.
-    uint32_t state() const noexcept { return __atomic_load_n(&m_state, __ATOMIC_RELAXED); }
+    uint32_t state() const noexcept
+    {
+        return __atomic_load_n(&m_state, __ATOMIC_RELAXED);
+    }
 
 private:
     /// @brief Packed reader count (`[29:0]`), writer bit (`30`), and waiter bit (`31`).
@@ -225,8 +235,8 @@ private:
 
 /// @brief Scoped RAII guard acquiring a `UserSpinMutex`.
 /// @tparam FutexPolicy Futex policy parameter forwarded to `UserSpinMutex`.
-template <typename FutexPolicy = NullFutexPolicy>
-class ScopedSpinLock {
+// misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
+template <typename FutexPolicy = NullFutexPolicy> class ScopedSpinLock {
 public:
     /// @brief Acquire `lock` on construction.
     /// @param lock Target mutex reference.
@@ -237,12 +247,21 @@ public:
     }
 
     /// @brief Release the held mutex on destruction.
-    ~ScopedSpinLock() noexcept { m_lock.unlock(); }
+    ~ScopedSpinLock() noexcept
+    {
+        m_lock.unlock();
+    }
 
     /// @brief Deleted copy constructor.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - copy constructor of class template cannot be explicit
     ScopedSpinLock(const ScopedSpinLock&) = delete;
     /// @brief Deleted copy assignment operator.
     ScopedSpinLock& operator=(const ScopedSpinLock&) = delete;
+    /// @brief Deleted move constructor.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - move constructor of class template cannot be explicit
+    ScopedSpinLock(ScopedSpinLock&&) = delete;
+    /// @brief Deleted move assignment operator.
+    ScopedSpinLock& operator=(ScopedSpinLock&&) = delete;
 
 private:
     /// @brief Reference to the guarded mutex.
@@ -251,8 +270,8 @@ private:
 
 /// @brief Scoped RAII guard acquiring a shared read lock on `UserRwLock`.
 /// @tparam FutexPolicy Futex policy parameter forwarded to `UserRwLock`.
-template <typename FutexPolicy = NullFutexPolicy>
-class ScopedReadLock {
+// misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
+template <typename FutexPolicy = NullFutexPolicy> class ScopedReadLock {
 public:
     /// @brief Acquire a shared read lock on construction.
     /// @param lock Target reader-writer lock reference.
@@ -263,12 +282,21 @@ public:
     }
 
     /// @brief Release the shared read lock on destruction.
-    ~ScopedReadLock() noexcept { m_lock.unlockRead(); }
+    ~ScopedReadLock() noexcept
+    {
+        m_lock.unlockRead();
+    }
 
     /// @brief Deleted copy constructor.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - copy constructor of class template cannot be explicit
     ScopedReadLock(const ScopedReadLock&) = delete;
     /// @brief Deleted copy assignment operator.
     ScopedReadLock& operator=(const ScopedReadLock&) = delete;
+    /// @brief Deleted move constructor.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - move constructor of class template cannot be explicit
+    ScopedReadLock(ScopedReadLock&&) = delete;
+    /// @brief Deleted move assignment operator.
+    ScopedReadLock& operator=(ScopedReadLock&&) = delete;
 
 private:
     /// @brief Reference to the guarded reader-writer lock.
@@ -277,8 +305,8 @@ private:
 
 /// @brief Scoped RAII guard acquiring an exclusive write lock on `UserRwLock`.
 /// @tparam FutexPolicy Futex policy parameter forwarded to `UserRwLock`.
-template <typename FutexPolicy = NullFutexPolicy>
-class ScopedWriteLock {
+// misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
+template <typename FutexPolicy = NullFutexPolicy> class ScopedWriteLock {
 public:
     /// @brief Acquire an exclusive write lock on construction.
     /// @param lock Target reader-writer lock reference.
@@ -289,12 +317,21 @@ public:
     }
 
     /// @brief Release the exclusive write lock on destruction.
-    ~ScopedWriteLock() noexcept { m_lock.unlockWrite(); }
+    ~ScopedWriteLock() noexcept
+    {
+        m_lock.unlockWrite();
+    }
 
     /// @brief Deleted copy constructor.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - copy constructor of class template cannot be explicit
     ScopedWriteLock(const ScopedWriteLock&) = delete;
     /// @brief Deleted copy assignment operator.
     ScopedWriteLock& operator=(const ScopedWriteLock&) = delete;
+    /// @brief Deleted move constructor.
+    // misra-cpp23-exempt: MISRA-M23-014 (constexpr-cpp23) - move constructor of class template cannot be explicit
+    ScopedWriteLock(ScopedWriteLock&&) = delete;
+    /// @brief Deleted move assignment operator.
+    ScopedWriteLock& operator=(ScopedWriteLock&&) = delete;
 
 private:
     /// @brief Reference to the guarded reader-writer lock.

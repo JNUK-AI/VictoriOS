@@ -30,53 +30,46 @@ extern "C" void __VERIFIER_assert(int condition);
 /// @return Zero when every assertion holds.
 int main()
 {
-    VICTORIOS_VERIFY_ASSERT(sizeof(victorios::arch::Tss64) == 104U);
-    VICTORIOS_VERIFY_ASSERT(sizeof(victorios::arch::GdtDescriptor) == 10U);
-    VICTORIOS_VERIFY_ASSERT(sizeof(victorios::arch::IdtEntry) == 16U);
+    VICTORIOS_VERIFY_ASSERT(sizeof(victorios::arch::x86_64::Tss64) == 104U);
+    VICTORIOS_VERIFY_ASSERT(sizeof(victorios::arch::x86_64::GdtDescriptor) == 10U);
+    VICTORIOS_VERIFY_ASSERT(sizeof(victorios::arch::x86_64::IdtEntry) == 16U);
 
     const uint64_t tssAddr = __VERIFIER_nondet_ulong();
-    victorios::arch::GdtTable gdt;
+    victorios::arch::x86_64::GdtTable gdt;
     gdt.initialize(tssAddr);
 
     // Verify 64-bit TSS base splits cleanly across slots 5 and 6.
     const uint64_t low = gdt.entries[5];
     const uint64_t high = gdt.entries[6];
-    const uint64_t decodedBase = ((low >> 16U) & 0xFFFFULL)
-        | (((low >> 32U) & 0xFFULL) << 16U)
-        | (((low >> 56U) & 0xFFULL) << 24U)
-        | ((high & 0xFFFFFFFFULL) << 32U);
+    const uint64_t decodedBase = ((low >> 16U) & 0xFFFFULL) | (((low >> 32U) & 0xFFULL) << 16U)
+        | (((low >> 56U) & 0xFFULL) << 24U) | ((high & 0xFFFFFFFFULL) << 32U);
     VICTORIOS_VERIFY_ASSERT(decodedBase == tssAddr);
 
     // Verify IDT gate handler address and IST index encoding.
     const uint64_t handler = __VERIFIER_nondet_ulong();
     const uint8_t ist = __VERIFIER_nondet_uchar();
-    victorios::arch::IdtTable idt;
-    idt.setGate(
-        victorios::arch::kVectorDoubleFault,
-        handler,
-        victorios::arch::kSelectorKernelCode,
-        victorios::arch::kIdtAttrInterruptGate,
-        ist);
-    const victorios::arch::IdtEntry& entry = idt.entries[victorios::arch::kVectorDoubleFault];
+    victorios::arch::x86_64::IdtTable idt;
+    idt.setGate(victorios::arch::x86_64::kVectorDoubleFault, handler, victorios::arch::x86_64::kSelectorKernelCode,
+        victorios::arch::x86_64::kIdtAttrInterruptGate, ist);
+    const victorios::arch::x86_64::IdtEntry& entry = idt.entries[victorios::arch::x86_64::kVectorDoubleFault];
 
     const uint64_t decodedHandler = static_cast<uint64_t>(entry.offsetLow)
-        | (static_cast<uint64_t>(entry.offsetMid) << 16U)
-        | (static_cast<uint64_t>(entry.offsetHigh) << 32U);
+        | (static_cast<uint64_t>(entry.offsetMid) << 16U) | (static_cast<uint64_t>(entry.offsetHigh) << 32U);
     VICTORIOS_VERIFY_ASSERT(decodedHandler == handler);
-    VICTORIOS_VERIFY_ASSERT(entry.selector == victorios::arch::kSelectorKernelCode);
+    VICTORIOS_VERIFY_ASSERT(entry.selector == victorios::arch::x86_64::kSelectorKernelCode);
     VICTORIOS_VERIFY_ASSERT(entry.ist == (ist & 0x07U));
 
-    idt.setGate(
-        victorios::arch::kVectorDebug,
-        handler,
-        victorios::arch::kSelectorKernelCode,
-        victorios::arch::kIdtAttrInterruptGate,
-        4U);
-    VICTORIOS_VERIFY_ASSERT(victorios::arch::kVectorDebug == 1U);
-    VICTORIOS_VERIFY_ASSERT(idt.entries[victorios::arch::kVectorDebug].ist == 4U);
+    idt.setGate(victorios::arch::x86_64::kVectorDebug, handler, victorios::arch::x86_64::kSelectorKernelCode,
+        victorios::arch::x86_64::kIdtAttrInterruptGate, 4U);
+    VICTORIOS_VERIFY_ASSERT(victorios::arch::x86_64::kVectorDebug == 1U);
+    VICTORIOS_VERIFY_ASSERT(idt.entries[victorios::arch::x86_64::kVectorDebug].ist == 4U);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    VICTORIOS_VERIFY_ASSERT(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
 
     return 0;

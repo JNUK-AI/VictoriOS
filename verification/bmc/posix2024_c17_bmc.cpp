@@ -46,7 +46,8 @@ int scanTwoMc(const char* input, bool allowAlloc, uint8_t* scratch, size_t scrat
     auto callHelper = [&](const char* fmt, ...) noexcept -> int {
         va_list ap;
         va_start(ap, fmt);
-        const int rc = victorios::libc::parseScanf(getcFn, ungetcFn, allocFn, freeFn, fmt, ap);
+        const int rc = victorios::libc::parseScanf(
+            victorios::libc::makeScanfIo(getcFn, ungetcFn, allocFn, freeFn), fmt, ap);
         va_end(ap);
         return rc;
     };
@@ -87,7 +88,11 @@ int main()
     assert(okRc == 1 && outBuf != nullptr && outBuf[0] == 'x' && outBuf[1] == 'y');
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
-    assert(false);
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
 #endif
     return 0;
 }

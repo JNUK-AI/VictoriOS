@@ -69,7 +69,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SRV-VFS-001 rules for its assigned source file. */
+        doc /* The VFS server shall authenticate IPC callers and dispatch bounded filesystem operations in Ring 3. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001-02'> VfsPathnameAndDacSafetyLeaf02 {
@@ -79,7 +79,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SRV-VFS-001 rules for its assigned source file. */
+        doc /* The ext2 driver shall validate superblocks, enforce block bounds, and flush dirty write-back cache sectors. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001-03'> VfsPathnameAndDacSafetyLeaf03 {
@@ -89,7 +89,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-SRV-VFS-001 rules for its assigned source file. */
+        doc /* The pipe implementation shall enforce bounded circular buffers, reader-writer counts, and broken-pipe semantics. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001-04'> VfsPathnameAndDacSafetyLeaf04 {
@@ -99,7 +99,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Component leaf 04 shall enforce VICTORIOS-SRV-VFS-001 rules for its assigned source file. */
+        doc /* The TAR archive parser shall validate USTAR headers, octal sizes, and bounds before exposing entries. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001-05'> VfsPathnameAndDacSafetyLeaf05 {
@@ -109,7 +109,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Component leaf 05 shall enforce VICTORIOS-SRV-VFS-001 rules for its assigned source file. */
+        doc /* The VFS core shall normalise paths, resolve bounded symbolic links, and enforce discretionary access control. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001-06'> VfsPathnameAndDacSafetyLeaf06 {
@@ -119,7 +119,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Component leaf 06 shall enforce VICTORIOS-SRV-VFS-001 rules for its assigned source file. */
+        doc /* The file lock table shall track advisory byte-range locks and detect conflicting read-write owners. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001-07'> VfsPathnameAndDacSafetyLeaf07 {
@@ -129,7 +129,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 4.16";
             normType = "shall";
         }
-        doc /* Component leaf 07 shall enforce VICTORIOS-SRV-VFS-001 rules for its assigned source file. */
+        doc /* The procfs generator shall confine per-process status inspection to root or matching process identifiers. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-01'> PosixServerStateMachinesLeaf01 {
@@ -139,7 +139,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The POSIX server shall authenticate client badges and dispatch isolated process and descriptor operations. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-02'> PosixServerStateMachinesLeaf02 {
@@ -149,7 +149,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The credentials module shall enforce setuid transitions, supplementary group checks, and sticky-bit ownership rules. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-03'> PosixServerStateMachinesLeaf03 {
@@ -159,7 +159,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The loopback socket table shall isolate local stream and datagram queues within bounded buffer limits. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-04'> PosixServerStateMachinesLeaf04 {
@@ -169,7 +169,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 04 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The message queue table shall enforce POSIX message priorities, capacity bounds, and access permissions. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-05'> PosixServerStateMachinesLeaf05 {
@@ -179,7 +179,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 05 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The process table shall track process groups, sessions, parent-child links, and inherited credentials safely. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-06'> PosixServerStateMachinesLeaf06 {
@@ -189,7 +189,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 06 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The pseudoterminal module shall enforce canonical line editing, job-control signals, and bounded ring buffers. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-07'> PosixServerStateMachinesLeaf07 {
@@ -199,7 +199,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 07 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The signal state table shall queue pending signals, enforce uncatchable masks, and compute signal frames. */
     }
 
     requirement def <'VICTORIOS-SRV-POSIX-001-08'> PosixServerStateMachinesLeaf08 {
@@ -209,7 +209,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.4";
             normType = "shall";
         }
-        doc /* Component leaf 08 shall enforce VICTORIOS-SRV-POSIX-001 rules for its assigned source file. */
+        doc /* The System V IPC table shall isolate shared memory, semaphores, and message queues within fixed limits. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001-01'> NetServerProtocolSafetyLeaf01 {
@@ -219,7 +219,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SRV-NET-001 rules for its assigned source file. */
+        doc /* The network server shall validate socket capabilities and isolate packet processing in Ring 3. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001-02'> NetServerProtocolSafetyLeaf02 {
@@ -229,7 +229,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SRV-NET-001 rules for its assigned source file. */
+        doc /* The e1000 driver shall bound descriptor rings, packet lengths, and DMA buffer offsets safely. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001-03'> NetServerProtocolSafetyLeaf03 {
@@ -239,7 +239,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-SRV-NET-001 rules for its assigned source file. */
+        doc /* The PCI enumerator shall validate configuration-space offsets, BAR masks, and bus-device-function bounds. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001-04'> NetServerProtocolSafetyLeaf04 {
@@ -249,7 +249,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Component leaf 04 shall enforce VICTORIOS-SRV-NET-001 rules for its assigned source file. */
+        doc /* The network protocol codec shall validate Ethernet, ARP, IPv4, ICMP, UDP, and TCP packet headers. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001-05'> NetServerProtocolSafetyLeaf05 {
@@ -259,7 +259,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Component leaf 05 shall enforce VICTORIOS-SRV-NET-001 rules for its assigned source file. */
+        doc /* The network stack shall manage TCP states, routing tables, and bounded socket queues without overflow. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001-06'> NetServerProtocolSafetyLeaf06 {
@@ -269,7 +269,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Component leaf 06 shall enforce VICTORIOS-SRV-NET-001 rules for its assigned source file. */
+        doc /* The hostname resolver shall parse IPv4 addresses and hosts entries within caller buffer limits. */
     }
 
     requirement def <'VICTORIOS-SRV-NET-001-07'> NetServerProtocolSafetyLeaf07 {
@@ -279,7 +279,7 @@ package VictoriosServerRequirements {
             clause = "Sec. 2.10";
             normType = "shall";
         }
-        doc /* Component leaf 07 shall enforce VICTORIOS-SRV-NET-001 rules for its assigned source file. */
+        doc /* The socket client library shall marshal socket syscalls, address lengths, and timeout options safely. */
     }
 
     requirement def <'VICTORIOS-SRV-BLK-001-01'> BlkServerAhciSafetyLeaf01 {
@@ -289,7 +289,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-BLK-001";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SRV-BLK-001 rules for its assigned source file. */
+        doc /* The block server shall authenticate VFS requests and enforce sector bounds on storage IPC. */
     }
 
     requirement def <'VICTORIOS-SRV-BLK-001-02'> BlkServerAhciSafetyLeaf02 {
@@ -299,7 +299,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-BLK-001";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SRV-BLK-001 rules for its assigned source file. */
+        doc /* The AHCI driver shall validate port slots, LBA ranges, DMA transfer sizes, and cache flushes. */
     }
 
     requirement def <'VICTORIOS-SRV-DRV-001-01'> DrvServerHardwareIsolationLeaf01 {
@@ -309,7 +309,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-DRV-001";
             normType = "shall";
         }
-        doc /* Component leaf 01 shall enforce VICTORIOS-SRV-DRV-001 rules for its assigned source file. */
+        doc /* The driver server shall isolate serial console, RTC, and ramdisk access behind Ring-3 IPC. */
     }
 
     requirement def <'VICTORIOS-SRV-DRV-001-02'> DrvServerHardwareIsolationLeaf02 {
@@ -319,7 +319,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-DRV-001";
             normType = "shall";
         }
-        doc /* Component leaf 02 shall enforce VICTORIOS-SRV-DRV-001 rules for its assigned source file. */
+        doc /* The CMOS RTC driver shall decode binary and BCD calendar registers with rollover retry protection. */
     }
 
     requirement def <'VICTORIOS-SRV-DRV-001-03'> DrvServerHardwareIsolationLeaf03 {
@@ -329,6 +329,6 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-DRV-001";
             normType = "shall";
         }
-        doc /* Component leaf 03 shall enforce VICTORIOS-SRV-DRV-001 rules for its assigned source file. */
+        doc /* The serial console driver shall enforce bounded character transfers on COM1 port registers. */
     }
 }

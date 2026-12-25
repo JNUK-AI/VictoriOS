@@ -20,182 +20,170 @@ inline constexpr size_t kSyslogLineMax = 1024U;
 /// @return True when the mask contains the priority bit.
 constexpr bool syslogMaskAllows(int mask, int priority) noexcept
 {
-    const int pri = priority & 7;
-    return (mask & (1 << pri)) != 0;
+    const int pri = static_cast<int>(static_cast<unsigned int>(priority) & 7U);
+    return (static_cast<unsigned int>(mask) & (1U << static_cast<unsigned int>(pri))) != 0;
 }
 
-namespace detail {
-
-    /// @brief Append one character to a bounded buffer.
-    /// @param out Buffer base pointer.
-    /// @param cap Buffer capacity in bytes.
-    /// @param pos Current write position.
-    /// @param ch Character to append.
-    /// @return True when the character was appended.
-    constexpr bool syslogPut(char* out, size_t cap, size_t& pos, char ch) noexcept
-    {
-        if (pos + 1U >= cap)
-            return false;
-        out[pos++] = ch;
-        return true;
-    }
-
-    /// @brief Append a null-terminated string to a bounded buffer.
-    /// @param out Buffer base pointer.
-    /// @param cap Buffer capacity in bytes.
-    /// @param pos Current write position.
-    /// @param s String to append.
-    /// @return True when the whole string was appended.
-    constexpr bool syslogPutStr(char* out, size_t cap, size_t& pos, const char* s) noexcept
-    {
-        if (s == nullptr)
-            return true;
-        while (*s != '\0') {
-            if (!syslogPut(out, cap, pos, *s))
-                return false;
-            ++s;
-        }
-        return true;
-    }
-
-    /// @brief Append a decimal integer to a bounded buffer.
-    /// @param out Buffer base pointer.
-    /// @param cap Buffer capacity in bytes.
-    /// @param pos Current write position.
-    /// @param value Unsigned value to append.
-    /// @param width Minimum digit count, padded with `padChar`.
-    /// @param padChar Padding character (`' '` for the day field, `'0'` for time fields).
-    /// @return True when the number was appended.
-    constexpr bool syslogPutNum(char* out, size_t cap, size_t& pos, uint64_t value, size_t width,
-        char padChar = ' ') noexcept
-    {
-        char digits[20] { };
-        size_t n = 0U;
-        do {
-            digits[n++] = static_cast<char>('0' + (value % 10ULL));
-            value /= 10ULL;
-        } while (value != 0ULL && n < sizeof(digits));
-        for (size_t pad = n; pad < width; ++pad) {
-            if (!syslogPut(out, cap, pos, padChar))
-                return false;
-        }
-        while (n > 0U) {
-            if (!syslogPut(out, cap, pos, digits[--n]))
-                return false;
-        }
-        return true;
-    }
-
-    /// @brief Append one formatted line to the guest syslog sink file (defined in `libc/src/posix/Syslog.cpp`).
-    /// @param line null-terminated line including its trailing newline.
-    void appendSyslogLine(const char* line);
-
-} // namespace detail
+/// @brief Structured fields for one formatted syslog line.
+struct SyslogRecord {
+    /// @brief Full priority value; the `<pri>` header uses `priority & 0xFF`.
+    int priority { 0 };
+    /// @brief Month in `[1, 12]`.
+    int month { 1 };
+    /// @brief Day of month in `[1, 31]`.
+    int day { 1 };
+    /// @brief Hour in `[0, 23]`.
+    int hour { 0 };
+    /// @brief Minute in `[0, 59]`.
+    int minute { 0 };
+    /// @brief Second in `[0, 60]`.
+    int second { 0 };
+    /// @brief Program identifier, or empty string.
+    const char* ident { nullptr };
+    /// @brief Process identifier appended when `withPid` is true.
+    uint64_t pid { 0ULL };
+    /// @brief True to append `[pid]` after the tag.
+    bool withPid { false };
+    /// @brief Null-terminated message body.
+    const char* message { nullptr };
+};
 
 /// @brief Three-letter month abbreviation for a 1-based month.
 /// @param mon Month number in `[1, 12]`.
 /// @return Static month label, or `"???"` when out of range.
 constexpr const char* syslogMonthLabel(int mon) noexcept
 {
-    switch (mon) {
-    case 1:
-        return "Jan";
-    case 2:
-        return "Feb";
-    case 3:
-        return "Mar";
-    case 4:
-        return "Apr";
-    case 5:
-        return "May";
-    case 6:
-        return "Jun";
-    case 7:
-        return "Jul";
-    case 8:
-        return "Aug";
-    case 9:
-        return "Sep";
-    case 10:
-        return "Oct";
-    case 11:
-        return "Nov";
-    case 12:
-        return "Dec";
-    default:
+    constexpr const char* kMonths[12]
+        = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    if ((mon < 1) || (mon > 12))
         return "???";
-    }
+    return kMonths[mon - 1];
 }
 
-/// @brief Format one syslog-style syslog line.
+/// @brief Internal formatting helpers for `SyslogOps.hpp`.
+namespace detail {
+
+/// @brief Mutable bounded output cursor for syslog formatting.
+struct SyslogBuf {
+    /// @brief Output buffer base pointer.
+    char* out { nullptr };
+    /// @brief Buffer capacity in bytes.
+    size_t cap { 0U };
+    /// @brief Current write position.
+    size_t pos { 0U };
+};
+
+/// @brief Append a single character to a bounded buffer.
+/// @param buf Target bounded buffer.
+/// @param c Character to append.
+/// @return True when space remained for `c` plus the trailing null byte.
+constexpr bool syslogPut(SyslogBuf& buf, char c) noexcept
+{
+    if (buf.pos + 1U >= buf.cap)
+        return false;
+    buf.out[buf.pos++] = c;
+    return true;
+}
+
+/// @brief Append a null-terminated string to a bounded buffer.
+/// @param buf Target bounded buffer.
+/// @param s String to append.
+/// @return True when the whole string was appended.
+constexpr bool syslogPutStr(SyslogBuf& buf, const char* s) noexcept
+{
+    if (s == nullptr)
+        return true;
+    while (*s != '\0') {
+        if (!syslogPut(buf, *s))
+            return false;
+        ++s;
+    }
+    return true;
+}
+
+/// @brief Append a decimal integer to a bounded buffer.
+/// @param buf Target bounded buffer.
+/// @param value Unsigned value to append.
+/// @param width Minimum digit count, padded with `padChar`.
+/// @param padChar Padding character (`' '` for day, `'0'` for time fields).
+/// @return True when the number was appended.
+constexpr bool syslogPutNum(SyslogBuf& buf, uint64_t value, size_t width, char padChar = ' ') noexcept
+{
+    char digits[20] { };
+    size_t n = 0U;
+    do {
+        digits[n++] = static_cast<char>(static_cast<unsigned long long>('0') + (value % 10ULL));
+        value /= 10ULL;
+    } while ((value != 0ULL) && (n < sizeof(digits)));
+    for (size_t pad = n; pad < width; ++pad) {
+        if (!syslogPut(buf, padChar))
+            return false;
+    }
+    while (n > 0U) {
+        if (!syslogPut(buf, digits[--n]))
+            return false;
+    }
+    return true;
+}
+
+/// @brief Append the `<pri>Mon DD HH:MM:SS` syslog header.
+/// @param buf Target bounded buffer.
+/// @param rec Syslog record fields.
+/// @return True when the full header fits.
+inline bool syslogWriteHeader(SyslogBuf& buf, const SyslogRecord& rec) noexcept
+{
+    return syslogPut(buf, '<')
+        && syslogPutNum(buf, static_cast<uint64_t>(static_cast<unsigned int>(rec.priority) & 0xFFU), 1U)
+        && syslogPut(buf, '>') && syslogPutStr(buf, syslogMonthLabel(rec.month)) && syslogPut(buf, ' ')
+        && syslogPutNum(buf, static_cast<uint64_t>(rec.day), 2U) && syslogPut(buf, ' ')
+        && syslogPutNum(buf, static_cast<uint64_t>(rec.hour), 2U, '0') && syslogPut(buf, ':')
+        && syslogPutNum(buf, static_cast<uint64_t>(rec.minute), 2U, '0') && syslogPut(buf, ':')
+        && syslogPutNum(buf, static_cast<uint64_t>(rec.second), 2U, '0');
+}
+
+/// @brief Append the optional ` ident[pid]` syslog tag.
+/// @param buf Target bounded buffer.
+/// @param rec Syslog record fields.
+/// @return True when the tag fits or is omitted.
+inline bool syslogWriteTag(SyslogBuf& buf, const SyslogRecord& rec) noexcept
+{
+    const bool hasIdent = (rec.ident != nullptr) && (rec.ident[0] != '\0');
+    if (!hasIdent && !rec.withPid)
+        return true;
+    if (!syslogPut(buf, ' '))
+        return false;
+    if (hasIdent && !syslogPutStr(buf, rec.ident))
+        return false;
+    if (rec.withPid)
+        return syslogPut(buf, '[') && syslogPutNum(buf, rec.pid, 1U) && syslogPut(buf, ']');
+    return true;
+}
+
+/// @brief Append one formatted line to the guest syslog sink file (defined in `libc/src/posix/Syslog.cpp`).
+/// @param line Null-terminated line including its trailing newline.
+void appendSyslogLine(const char* line);
+
+} // namespace detail
+
+/// @brief Format one syslog-style line into `out`.
 /// @param out Output buffer.
 /// @param cap Capacity of `out` in bytes.
-/// @param pri Full priority value; the `<pri>` header uses `pri & 0xFF`.
-/// @param mon Month in `[1, 12]`.
-/// @param mday Day of month in `[1, 31]`.
-/// @param hour Hour in `[0, 23]`.
-/// @param min Minute in `[0, 59]`.
-/// @param sec Second in `[0, 60]`.
-/// @param ident Program identifier, or empty string.
-/// @param pid Process id appended as `[pid]` when `withPid` is true.
-/// @param withPid True to include the `[pid]` field (`LOG_PID`).
-/// @param msg null-terminated message body.
+/// @param rec Structured syslog line fields.
 /// @return Bytes written excluding the null terminator, or `0` on invalid input or overflow.
-inline size_t formatSyslogLine(char* out, size_t cap, int pri, int mon, int mday, int hour, int min,
-    int sec, const char* ident, uint64_t pid, bool withPid, const char* msg) noexcept
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates out through pointer, reference, or compound operator
+inline size_t formatSyslogLine(char* out, size_t cap, const SyslogRecord& rec) noexcept
 {
-    if (out == nullptr || cap == 0U || msg == nullptr)
+    if ((out == nullptr) || (cap == 0U) || (rec.message == nullptr))
         return 0U;
-    size_t pos = 0U;
-    if (!detail::syslogPut(out, cap, pos, '<'))
+    detail::SyslogBuf buf { out, cap, 0U };
+    if (!detail::syslogWriteHeader(buf, rec))
         return 0U;
-    if (!detail::syslogPutNum(out, cap, pos, static_cast<uint64_t>(pri & 0xFF), 1U))
+    if (!detail::syslogWriteTag(buf, rec))
         return 0U;
-    if (!detail::syslogPut(out, cap, pos, '>'))
+    if (!detail::syslogPut(buf, ':') || !detail::syslogPut(buf, ' ') || !detail::syslogPutStr(buf, rec.message))
         return 0U;
-    if (!detail::syslogPutStr(out, cap, pos, syslogMonthLabel(mon)))
-        return 0U;
-    if (!detail::syslogPut(out, cap, pos, ' '))
-        return 0U;
-    if (!detail::syslogPutNum(out, cap, pos, static_cast<uint64_t>(mday), 2U))
-        return 0U;
-    if (!detail::syslogPut(out, cap, pos, ' '))
-        return 0U;
-    if (!detail::syslogPutNum(out, cap, pos, static_cast<uint64_t>(hour), 2U, '0'))
-        return 0U;
-    if (!detail::syslogPut(out, cap, pos, ':'))
-        return 0U;
-    if (!detail::syslogPutNum(out, cap, pos, static_cast<uint64_t>(min), 2U, '0'))
-        return 0U;
-    if (!detail::syslogPut(out, cap, pos, ':'))
-        return 0U;
-    if (!detail::syslogPutNum(out, cap, pos, static_cast<uint64_t>(sec), 2U, '0'))
-        return 0U;
-    const bool hasTag = (ident != nullptr && ident[0] != '\0') || withPid;
-    if (hasTag) {
-        if (!detail::syslogPut(out, cap, pos, ' '))
-            return 0U;
-        if (ident != nullptr && ident[0] != '\0') {
-            if (!detail::syslogPutStr(out, cap, pos, ident))
-                return 0U;
-        }
-        if (withPid) {
-            if (!detail::syslogPut(out, cap, pos, '['))
-                return 0U;
-            if (!detail::syslogPutNum(out, cap, pos, pid, 1U))
-                return 0U;
-            if (!detail::syslogPut(out, cap, pos, ']'))
-                return 0U;
-        }
-    }
-    if (!detail::syslogPut(out, cap, pos, ':'))
-        return 0U;
-    if (!detail::syslogPut(out, cap, pos, ' '))
-        return 0U;
-    if (!detail::syslogPutStr(out, cap, pos, msg))
-        return 0U;
-    out[pos] = '\0';
-    return pos;
+    buf.out[buf.pos] = '\0';
+    return buf.pos;
 }
 
 } // namespace victorios::libc

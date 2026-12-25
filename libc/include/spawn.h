@@ -112,16 +112,15 @@ int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* file_actions);
 /// @param oflag Open flags.
 /// @param mode Creation mode.
 /// @return Zero on success, or an `errno` code.
-int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* file_actions, int fd,
-    const char* path, int oflag, mode_t mode);
+int posix_spawn_file_actions_addopen(
+    posix_spawn_file_actions_t* file_actions, int fd, const char* path, int oflag, mode_t mode);
 
 /// @brief Queue a dup2 action: duplicate `newfd` from `oldfd` in the child.
 /// @param file_actions File-action object.
 /// @param fd Target descriptor.
 /// @param oldfd Source descriptor.
 /// @return Zero on success, or an `errno` code.
-int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, int fd,
-    int oldfd);
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, int fd, int oldfd);
 
 /// @brief Queue a close action: close `fd` in the child.
 /// @param file_actions File-action object.
@@ -133,8 +132,7 @@ int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* file_actions, 
 /// @param file_actions File-action object.
 /// @param path Target directory path.
 /// @return Zero on success, or an `errno` code.
-int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t* file_actions,
-    const char* path);
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t* file_actions, const char* path);
 
 /// @brief Queue an `fchdir` action: change directory to `fildes` in the child.
 /// @param file_actions File-action object.
@@ -150,9 +148,8 @@ int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t* file_actions,
 /// @param argv Null-terminated argument vector.
 /// @param envp Null-terminated environment vector.
 /// @return Zero on success, or an `errno` code.
-int posix_spawn(pid_t* pid, const char* path,
-    const posix_spawn_file_actions_t* file_actions, const posix_spawnattr_t* attrp,
-    char* const argv[], char* const envp[]);
+int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
+    const posix_spawnattr_t* attrp, char* const argv[], char* const envp[]);
 
 /// @brief Spawn a new process searching `PATH` for `file`.
 /// @param pid Output child process identifier.
@@ -162,9 +159,8 @@ int posix_spawn(pid_t* pid, const char* path,
 /// @param argv Null-terminated argument vector.
 /// @param envp Null-terminated environment vector.
 /// @return Zero on success, or an `errno` code.
-int posix_spawnp(pid_t* pid, const char* file,
-    const posix_spawn_file_actions_t* file_actions, const posix_spawnattr_t* attrp,
-    char* const argv[], char* const envp[]);
+int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* file_actions,
+    const posix_spawnattr_t* attrp, char* const argv[], char* const envp[]);
 
 #ifdef __cplusplus
 }

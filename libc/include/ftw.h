@@ -45,8 +45,7 @@ struct FTW {
 typedef int (*ftw_fn)(const char* path, const struct stat* sb, int typeflag);
 
 /// @brief Callback type for `nftw`.
-typedef int (*nftw_fn)(const char* path, const struct stat* sb, int typeflag,
-    struct FTW* ftwbuf);
+typedef int (*nftw_fn)(const char* path, const struct stat* sb, int typeflag, struct FTW* ftwbuf);
 
 #ifdef _VICTORIOS_LEGACY_ISSUE7
 /// @brief Walk the file tree rooted at `path`.

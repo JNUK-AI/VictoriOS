@@ -22,72 +22,134 @@ void __victorios_sigrestorer(void);
 /// @brief Shared flag tracking whether `SIGCHLD` disposition is `SIG_IGN`.
 int __victorios_sigchld_ignored = 0;
 
-/// @brief Per-signal assembly thunk defined in `sigrestorer.S`.
-#define SIGTHUNK_DECL(n) void __victorios_sig_thunk_##n(void);
-SIGTHUNK_DECL(1)
-SIGTHUNK_DECL(2)
-SIGTHUNK_DECL(3)
-SIGTHUNK_DECL(4)
-SIGTHUNK_DECL(5)
-SIGTHUNK_DECL(6)
-SIGTHUNK_DECL(7)
-SIGTHUNK_DECL(8)
-SIGTHUNK_DECL(9)
-SIGTHUNK_DECL(10)
-SIGTHUNK_DECL(11)
-SIGTHUNK_DECL(12)
-SIGTHUNK_DECL(13)
-SIGTHUNK_DECL(14)
-SIGTHUNK_DECL(15)
-SIGTHUNK_DECL(16)
-SIGTHUNK_DECL(17)
-SIGTHUNK_DECL(18)
-SIGTHUNK_DECL(19)
-SIGTHUNK_DECL(20)
-SIGTHUNK_DECL(21)
-SIGTHUNK_DECL(22)
-SIGTHUNK_DECL(23)
-SIGTHUNK_DECL(24)
-SIGTHUNK_DECL(25)
-SIGTHUNK_DECL(26)
-SIGTHUNK_DECL(27)
-SIGTHUNK_DECL(28)
-SIGTHUNK_DECL(29)
-SIGTHUNK_DECL(30)
-SIGTHUNK_DECL(31)
-SIGTHUNK_DECL(32)
-SIGTHUNK_DECL(33)
-SIGTHUNK_DECL(34)
-SIGTHUNK_DECL(35)
-SIGTHUNK_DECL(36)
-SIGTHUNK_DECL(37)
-SIGTHUNK_DECL(38)
-SIGTHUNK_DECL(39)
-SIGTHUNK_DECL(40)
-SIGTHUNK_DECL(41)
-SIGTHUNK_DECL(42)
-SIGTHUNK_DECL(43)
-SIGTHUNK_DECL(44)
-SIGTHUNK_DECL(45)
-SIGTHUNK_DECL(46)
-SIGTHUNK_DECL(47)
-SIGTHUNK_DECL(48)
-SIGTHUNK_DECL(49)
-SIGTHUNK_DECL(50)
-SIGTHUNK_DECL(51)
-SIGTHUNK_DECL(52)
-SIGTHUNK_DECL(53)
-SIGTHUNK_DECL(54)
-SIGTHUNK_DECL(55)
-SIGTHUNK_DECL(56)
-SIGTHUNK_DECL(57)
-SIGTHUNK_DECL(58)
-SIGTHUNK_DECL(59)
-SIGTHUNK_DECL(60)
-SIGTHUNK_DECL(61)
-SIGTHUNK_DECL(62)
-SIGTHUNK_DECL(63)
-SIGTHUNK_DECL(64)
+/// @brief Per-signal assembly thunks defined in `sigrestorer.S`.
+void __victorios_sig_thunk_1(void);
+/// @brief Assembly signal thunk 2.
+void __victorios_sig_thunk_2(void);
+/// @brief Assembly signal thunk 3.
+void __victorios_sig_thunk_3(void);
+/// @brief Assembly signal thunk 4.
+void __victorios_sig_thunk_4(void);
+/// @brief Assembly signal thunk 5.
+void __victorios_sig_thunk_5(void);
+/// @brief Assembly signal thunk 6.
+void __victorios_sig_thunk_6(void);
+/// @brief Assembly signal thunk 7.
+void __victorios_sig_thunk_7(void);
+/// @brief Assembly signal thunk 8.
+void __victorios_sig_thunk_8(void);
+/// @brief Assembly signal thunk 9.
+void __victorios_sig_thunk_9(void);
+/// @brief Assembly signal thunk 10.
+void __victorios_sig_thunk_10(void);
+/// @brief Assembly signal thunk 11.
+void __victorios_sig_thunk_11(void);
+/// @brief Assembly signal thunk 12.
+void __victorios_sig_thunk_12(void);
+/// @brief Assembly signal thunk 13.
+void __victorios_sig_thunk_13(void);
+/// @brief Assembly signal thunk 14.
+void __victorios_sig_thunk_14(void);
+/// @brief Assembly signal thunk 15.
+void __victorios_sig_thunk_15(void);
+/// @brief Assembly signal thunk 16.
+void __victorios_sig_thunk_16(void);
+/// @brief Assembly signal thunk 17.
+void __victorios_sig_thunk_17(void);
+/// @brief Assembly signal thunk 18.
+void __victorios_sig_thunk_18(void);
+/// @brief Assembly signal thunk 19.
+void __victorios_sig_thunk_19(void);
+/// @brief Assembly signal thunk 20.
+void __victorios_sig_thunk_20(void);
+/// @brief Assembly signal thunk 21.
+void __victorios_sig_thunk_21(void);
+/// @brief Assembly signal thunk 22.
+void __victorios_sig_thunk_22(void);
+/// @brief Assembly signal thunk 23.
+void __victorios_sig_thunk_23(void);
+/// @brief Assembly signal thunk 24.
+void __victorios_sig_thunk_24(void);
+/// @brief Assembly signal thunk 25.
+void __victorios_sig_thunk_25(void);
+/// @brief Assembly signal thunk 26.
+void __victorios_sig_thunk_26(void);
+/// @brief Assembly signal thunk 27.
+void __victorios_sig_thunk_27(void);
+/// @brief Assembly signal thunk 28.
+void __victorios_sig_thunk_28(void);
+/// @brief Assembly signal thunk 29.
+void __victorios_sig_thunk_29(void);
+/// @brief Assembly signal thunk 30.
+void __victorios_sig_thunk_30(void);
+/// @brief Assembly signal thunk 31.
+void __victorios_sig_thunk_31(void);
+/// @brief Assembly signal thunk 32.
+void __victorios_sig_thunk_32(void);
+/// @brief Assembly signal thunk 33.
+void __victorios_sig_thunk_33(void);
+/// @brief Assembly signal thunk 34.
+void __victorios_sig_thunk_34(void);
+/// @brief Assembly signal thunk 35.
+void __victorios_sig_thunk_35(void);
+/// @brief Assembly signal thunk 36.
+void __victorios_sig_thunk_36(void);
+/// @brief Assembly signal thunk 37.
+void __victorios_sig_thunk_37(void);
+/// @brief Assembly signal thunk 38.
+void __victorios_sig_thunk_38(void);
+/// @brief Assembly signal thunk 39.
+void __victorios_sig_thunk_39(void);
+/// @brief Assembly signal thunk 40.
+void __victorios_sig_thunk_40(void);
+/// @brief Assembly signal thunk 41.
+void __victorios_sig_thunk_41(void);
+/// @brief Assembly signal thunk 42.
+void __victorios_sig_thunk_42(void);
+/// @brief Assembly signal thunk 43.
+void __victorios_sig_thunk_43(void);
+/// @brief Assembly signal thunk 44.
+void __victorios_sig_thunk_44(void);
+/// @brief Assembly signal thunk 45.
+void __victorios_sig_thunk_45(void);
+/// @brief Assembly signal thunk 46.
+void __victorios_sig_thunk_46(void);
+/// @brief Assembly signal thunk 47.
+void __victorios_sig_thunk_47(void);
+/// @brief Assembly signal thunk 48.
+void __victorios_sig_thunk_48(void);
+/// @brief Assembly signal thunk 49.
+void __victorios_sig_thunk_49(void);
+/// @brief Assembly signal thunk 50.
+void __victorios_sig_thunk_50(void);
+/// @brief Assembly signal thunk 51.
+void __victorios_sig_thunk_51(void);
+/// @brief Assembly signal thunk 52.
+void __victorios_sig_thunk_52(void);
+/// @brief Assembly signal thunk 53.
+void __victorios_sig_thunk_53(void);
+/// @brief Assembly signal thunk 54.
+void __victorios_sig_thunk_54(void);
+/// @brief Assembly signal thunk 55.
+void __victorios_sig_thunk_55(void);
+/// @brief Assembly signal thunk 56.
+void __victorios_sig_thunk_56(void);
+/// @brief Assembly signal thunk 57.
+void __victorios_sig_thunk_57(void);
+/// @brief Assembly signal thunk 58.
+void __victorios_sig_thunk_58(void);
+/// @brief Assembly signal thunk 59.
+void __victorios_sig_thunk_59(void);
+/// @brief Assembly signal thunk 60.
+void __victorios_sig_thunk_60(void);
+/// @brief Assembly signal thunk 61.
+void __victorios_sig_thunk_61(void);
+/// @brief Assembly signal thunk 62.
+void __victorios_sig_thunk_62(void);
+/// @brief Assembly signal thunk 63.
+void __victorios_sig_thunk_63(void);
+/// @brief Assembly signal thunk 64.
+void __victorios_sig_thunk_64(void);
 
 } // extern "C"
 
@@ -205,9 +267,9 @@ void __victorios_sig_trampoline(int sig, void* info, void* ctx)
     if (slot.fn <= 1ULL)
         return;
     if ((slot.flags & SA_SIGINFO) != 0)
-        reinterpret_cast<void (*)(int, void*, void*)>(static_cast<uintptr_t>(slot.fn))(sig, info, ctx);
+        __builtin_bit_cast(void (*)(int, void*, void*), static_cast<uintptr_t>(slot.fn))(sig, info, ctx);
     else
-        reinterpret_cast<void (*)(int)>(static_cast<uintptr_t>(slot.fn))(sig);
+        __builtin_bit_cast(void (*)(int), static_cast<uintptr_t>(slot.fn))(sig);
 }
 
 } // extern "C"
@@ -217,12 +279,11 @@ namespace victorios::libc {
 /// @brief Check for freshly delivered non-`SA_RESTART` signals (documented in `SignalOps.hpp`).
 bool sigCheckEintr(uint64_t& seen) noexcept
 {
-    const uint64_t now = sigDeliveredMask;
+    const uint64_t now   = sigDeliveredMask;
     const uint64_t fresh = now & ~seen;
-    seen = now;
+    seen                 = now;
     for (int s = 1; s <= 64; ++s) {
-        if ((fresh & (1ULL << static_cast<unsigned>(s))) != 0ULL
-            && (g_sigSlots[s].flags & SA_RESTART) == 0U)
+        if ((fresh & (1ULL << static_cast<unsigned>(s))) != 0ULL && (g_sigSlots[s].flags & SA_RESTART) == 0U)
             return true;
     }
     return false;
@@ -231,13 +292,12 @@ bool sigCheckEintr(uint64_t& seen) noexcept
 /// @brief Check for freshly delivered signals and consume their bits (documented in `SignalOps.hpp`).
 bool sigConsumeEintr(uint64_t& seen) noexcept
 {
-    const uint64_t now = sigDeliveredMask;
+    const uint64_t now   = sigDeliveredMask;
     const uint64_t fresh = now & ~seen;
-    seen = now;
-    uint64_t eintrBits = 0ULL;
+    seen                 = now;
+    uint64_t eintrBits   = 0ULL;
     for (int s = 1; s <= 64; ++s) {
-        if ((fresh & (1ULL << static_cast<unsigned>(s))) != 0ULL
-            && (g_sigSlots[s].flags & SA_RESTART) == 0U)
+        if ((fresh & (1ULL << static_cast<unsigned>(s))) != 0ULL && (g_sigSlots[s].flags & SA_RESTART) == 0U)
             eintrBits |= (1ULL << static_cast<unsigned>(s));
     }
     if (eintrBits != 0ULL)
@@ -310,9 +370,8 @@ uint64_t timespecToTicks(const struct timespec* ts, bool& valid) noexcept
         valid = false;
         return 0ULL;
     }
-    const uint64_t totalNs = static_cast<uint64_t>(ts->tv_sec) * 1000000000ULL
-        + static_cast<uint64_t>(ts->tv_nsec);
-    const uint64_t ticks = (totalNs + victorios::abi::kNsPerTick - 1ULL) / victorios::abi::kNsPerTick;
+    const uint64_t totalNs = static_cast<uint64_t>(ts->tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts->tv_nsec);
+    const uint64_t ticks   = (totalNs + victorios::abi::kNsPerTick - 1ULL) / victorios::abi::kNsPerTick;
     return ticks > 0ULL ? ticks : 1ULL;
 }
 
@@ -326,8 +385,7 @@ extern "C" int kill(pid_t pid, int sig)
 {
     auto& transport = victorios::libc::detail::syscallTransport();
     // Stop/continue signals must also update posix.elf job-control state.
-    const bool jobControl = sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN
-        || sig == SIGTTOU || sig == SIGCONT;
+    const bool jobControl = sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU || sig == SIGCONT;
     if (!jobControl && pid > 0 && pid == getpid()) {
         // Process-directed: address the process identifier, not the calling
         // thread, so the kernel delivers the signal to every thread of the
@@ -373,15 +431,58 @@ extern "C" int raise(int sig)
         return kill(getpid(), sig); // Job-control signals stay process-directed.
     // POSIX `raise()` targets the calling thread so new threads start with an
     // empty pending set.
-    auto& transport = victorios::libc::detail::syscallTransport();
+    auto& transport  = victorios::libc::detail::syscallTransport();
     const int64_t rc = transport.syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid),
-        0ULL, static_cast<uint64_t>(sig), (1ULL << 32U));
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid), 0ULL, static_cast<uint64_t>(sig), (1ULL << 32U));
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
     return 0;
+}
+
+/// @brief Populate the kernel wire struct and local slot for `sigaction`.
+/// @param signum Signal number in `[1, 64]`.
+/// @param act New user signal action.
+/// @param newAct Output wire structure for the kernel syscall.
+static void prepareKernelSigAction(int signum, const struct sigaction* act, KernelSigActionWire& newAct) noexcept
+{
+    const uint64_t fn = (act->sa_flags & SA_SIGINFO) != 0 ? __builtin_bit_cast(uint64_t, act->sa_sigaction)
+                                                          : __builtin_bit_cast(uint64_t, act->sa_handler);
+    newAct.handler    = fn;
+    newAct.flags      = static_cast<uint32_t>(act->sa_flags);
+    newAct.mask
+        = sigsetToMask(&act->sa_mask) & ~(victorios::libc::sigMaskBit(SIGKILL) | victorios::libc::sigMaskBit(SIGSTOP));
+    g_sigSlots[signum].fn    = fn;
+    g_sigSlots[signum].flags = static_cast<uint32_t>(act->sa_flags);
+    g_sigSlots[signum].mask  = newAct.mask;
+    if (fn != __builtin_bit_cast(uint64_t, SIG_DFL) && fn != __builtin_bit_cast(uint64_t, SIG_IGN)) {
+        newAct.handler  = __builtin_bit_cast(uint64_t, g_sigThunks[signum]);
+        newAct.restorer = ((act->sa_flags & SA_RESTORER) != 0 && act->sa_restorer != nullptr)
+            ? __builtin_bit_cast(uint64_t, act->sa_restorer)
+            : __builtin_bit_cast(uint64_t, &__victorios_sigrestorer);
+        newAct.flags |= static_cast<uint32_t>(SA_RESTORER);
+    }
+}
+
+/// @brief Update custom signal handler count and `SIGCHLD` server state after `sigaction`.
+/// @param signum Signal number in `[1, 64]`.
+/// @param act Newly installed signal action.
+static void commitSigActionState(int signum, const struct sigaction* act) noexcept
+{
+    uint32_t customCount = 0U;
+    for (int s = 1; s <= 64; ++s) {
+        if (s != 9 && s != 19 && s != 32 && s != 33 && g_sigSlots[s].fn > 1ULL)
+            ++customCount;
+    }
+    victorios::libc::detail::setCustomSignalHandlerCount(customCount);
+    if (signum == SIGCHLD) {
+        __victorios_sigchld_ignored = (act->sa_handler == SIG_IGN) ? 1 : 0;
+        victorios::libc::detail::IpcLockGuard lock;
+        victorios::ipc::IpcMessage nRep { };
+        (void)victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::SetNoCldWait, (act->sa_flags & SA_NOCLDWAIT) != 0 ? 1ULL : 0ULL, 0ULL, 0ULL, nRep);
+    }
 }
 
 /// @brief Inspect or modify signal disposition for `signum`.
@@ -398,66 +499,26 @@ extern "C" int sigaction(int signum, const struct sigaction* act, struct sigacti
     KernelSigActionWire newAct { };
     KernelSigActionWire oldAct { };
     const SigSlot prevSlot = g_sigSlots[signum];
-    if (act != nullptr) {
-        const uint64_t fn = (act->sa_flags & SA_SIGINFO) != 0
-            ? reinterpret_cast<uint64_t>(act->sa_sigaction)
-            : reinterpret_cast<uint64_t>(act->sa_handler);
-        newAct.handler = fn;
-        newAct.flags = static_cast<uint32_t>(act->sa_flags);
-        newAct.mask = sigsetToMask(&act->sa_mask);
-        // SIGKILL and SIGSTOP are never blocked, even inside handlers.
-        newAct.mask &= ~(victorios::libc::sigMaskBit(SIGKILL) | victorios::libc::sigMaskBit(SIGSTOP));
-        if (fn != reinterpret_cast<uint64_t>(SIG_DFL) && fn != reinterpret_cast<uint64_t>(SIG_IGN)) {
-            // Route delivery through the per-signal thunk so libc can track it.
-            newAct.handler = reinterpret_cast<uint64_t>(g_sigThunks[signum]);
-            g_sigSlots[signum].fn = fn;
-            g_sigSlots[signum].flags = static_cast<uint32_t>(act->sa_flags);
-            g_sigSlots[signum].mask = newAct.mask;
-            newAct.restorer = ((act->sa_flags & SA_RESTORER) != 0 && act->sa_restorer != nullptr)
-                ? reinterpret_cast<uint64_t>(act->sa_restorer)
-                : reinterpret_cast<uint64_t>(&__victorios_sigrestorer);
-            newAct.flags |= static_cast<uint32_t>(SA_RESTORER);
-        } else {
-            g_sigSlots[signum].fn = fn;
-            g_sigSlots[signum].flags = static_cast<uint32_t>(act->sa_flags);
-            g_sigSlots[signum].mask = newAct.mask;
-        }
-    }
+    if (act != nullptr)
+        prepareKernelSigAction(signum, act, newAct);
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::SigAction),
         static_cast<uint64_t>(static_cast<int64_t>(signum)),
-        act != nullptr ? reinterpret_cast<uint64_t>(&newAct) : 0ULL,
-        oldact != nullptr ? reinterpret_cast<uint64_t>(&oldAct) : 0ULL);
+        act != nullptr ? __builtin_bit_cast(uint64_t, &newAct) : 0ULL,
+        oldact != nullptr ? __builtin_bit_cast(uint64_t, &oldAct) : 0ULL);
     if (rc < 0LL) {
         if (act != nullptr)
             g_sigSlots[signum] = prevSlot;
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
-    if (act != nullptr) {
-        uint32_t customCount = 0U;
-        for (int s = 1; s <= 64; ++s) {
-            if (s == 9 || s == 19 || s == 32 || s == 33)
-                continue;
-            if (g_sigSlots[s].fn > 1ULL)
-                ++customCount;
-        }
-        victorios::libc::detail::setCustomSignalHandlerCount(customCount);
-    }
-    if (signum == SIGCHLD && act != nullptr) {
-        __victorios_sigchld_ignored = (act->sa_handler == SIG_IGN) ? 1 : 0;
-        victorios::libc::detail::IpcLockGuard lock;
-        victorios::ipc::IpcMessage nRep { };
-        (void)victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::SetNoCldWait, (act->sa_flags & SA_NOCLDWAIT) != 0 ? 1ULL : 0ULL, 0ULL, 0ULL,
-            nRep);
-    }
+    if (act != nullptr)
+        commitSigActionState(signum, act);
     if (oldact != nullptr) {
-        // Report the previous user disposition, not the internal thunk address.
         (void)memset(oldact, 0, sizeof(*oldact));
-        oldact->sa_handler = reinterpret_cast<void (*)(int)>(static_cast<uintptr_t>(prevSlot.fn));
-        oldact->sa_flags = static_cast<int>(prevSlot.flags);
-        oldact->sa_restorer = reinterpret_cast<void (*)(void)>(static_cast<uintptr_t>(oldAct.restorer));
+        oldact->sa_handler  = __builtin_bit_cast(void (*)(int), static_cast<uintptr_t>(prevSlot.fn));
+        oldact->sa_flags    = static_cast<int>(prevSlot.flags);
+        oldact->sa_restorer = __builtin_bit_cast(void (*)(void), static_cast<uintptr_t>(oldAct.restorer));
         maskToSigset(prevSlot.mask, &oldact->sa_mask);
     }
     return 0;
@@ -472,7 +533,7 @@ extern "C" void (*signal(int signum, void (*handler)(int)))(int)
     struct sigaction act { };
     struct sigaction old { };
     act.sa_handler = handler;
-    act.sa_flags = SA_RESTART;
+    act.sa_flags   = SA_RESTART;
     (void)sigemptyset(&act.sa_mask);
     if (sigaction(signum, &act, &old) != 0)
         return SIG_ERR;
@@ -489,7 +550,7 @@ extern "C" int sigsetjmp(sigjmp_buf env, int savemask)
         sigset_t cur { };
         if (sigprocmask(SIG_BLOCK, nullptr, &cur) != 0)
             return -1;
-        env[0].__mask = cur;
+        env[0].__mask       = cur;
         env[0].__mask_saved = 1;
     } else {
         env[0].__mask_saved = 0;
@@ -516,12 +577,12 @@ extern "C" void siglongjmp(sigjmp_buf env, int val)
 /// @return Zero on success, or `-1`.
 extern "C" int sigprocmask(int how, const sigset_t* set, sigset_t* oldset)
 {
-    uint64_t inMask = sigsetToMask(set) & ~0x0000000180000000ULL;
+    uint64_t inMask  = sigsetToMask(set) & ~0x0000000180000000ULL;
     uint64_t outMask = 0ULL;
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::SigProcMask), static_cast<uint64_t>(how),
-        set != nullptr ? reinterpret_cast<uint64_t>(&inMask) : 0ULL,
-        oldset != nullptr ? reinterpret_cast<uint64_t>(&outMask) : 0ULL);
+        set != nullptr ? __builtin_bit_cast(uint64_t, &inMask) : 0ULL,
+        oldset != nullptr ? __builtin_bit_cast(uint64_t, &outMask) : 0ULL);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -540,10 +601,10 @@ extern "C" int sigsuspend(const sigset_t* mask)
         errno = EINVAL;
         return -1;
     }
-    uint64_t raw = sigsetToMask(mask);
+    uint64_t raw     = sigsetToMask(mask);
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigSuspend),
-        reinterpret_cast<uint64_t>(&raw), 0ULL, 0ULL);
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigSuspend), __builtin_bit_cast(uint64_t, &raw), 0ULL,
+        0ULL);
     errno = victorios::libc::toErrno(rc);
     return -1;
 }
@@ -557,10 +618,10 @@ extern "C" int sigpending(sigset_t* set)
         errno = EINVAL;
         return -1;
     }
-    uint64_t mask = 0ULL;
+    uint64_t mask    = 0ULL;
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigPending),
-        reinterpret_cast<uint64_t>(&mask), 0ULL, 0ULL);
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigPending), __builtin_bit_cast(uint64_t, &mask), 0ULL,
+        0ULL);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -577,8 +638,8 @@ extern "C" int sigaltstack(const stack_t* ss, stack_t* old_ss)
 {
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::SigAltStack),
-        ss != nullptr ? reinterpret_cast<uint64_t>(ss) : 0ULL,
-        old_ss != nullptr ? reinterpret_cast<uint64_t>(old_ss) : 0ULL, 0ULL);
+        ss != nullptr ? __builtin_bit_cast(uint64_t, ss) : 0ULL,
+        old_ss != nullptr ? __builtin_bit_cast(uint64_t, old_ss) : 0ULL, 0ULL);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -607,9 +668,8 @@ extern "C" int sigtimedwait(const sigset_t* set, siginfo_t* info, const struct t
     uint64_t waitMask = sigsetToMask(set);
     siginfo_t localInfo { };
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigTimedWait),
-        reinterpret_cast<uint64_t>(&waitMask),
-        reinterpret_cast<uint64_t>(info != nullptr ? info : &localInfo), ticks);
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigTimedWait), __builtin_bit_cast(uint64_t, &waitMask),
+        __builtin_bit_cast(uint64_t, info != nullptr ? info : &localInfo), ticks);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -658,10 +718,9 @@ extern "C" int sigqueue(pid_t pid, int sig, const union sigval value)
     // thread and kill()-style permission checks apply.
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::SigQueueVal, static_cast<uint64_t>(static_cast<int64_t>(pid)),
-        static_cast<uint64_t>(static_cast<int64_t>(sig)), reinterpret_cast<uint64_t>(value.sival_ptr),
-        rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SigQueueVal,
+        static_cast<uint64_t>(static_cast<int64_t>(pid)), static_cast<uint64_t>(static_cast<int64_t>(sig)),
+        __builtin_bit_cast(uint64_t, value.sival_ptr), rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -816,7 +875,7 @@ extern "C" void (*sigset(int signum, void (*disp)(int)))(int)
     // SVR4/POSIX sigset semantics: SIG_HOLD blocks the signal instead of
     // installing a handler; any other disposition also releases the signal.
     static uint64_t heldMask = 0ULL;
-    const uint64_t bit = victorios::libc::sigMaskBit(signum);
+    const uint64_t bit       = victorios::libc::sigMaskBit(signum);
     if (bit == 0ULL) {
         errno = EINVAL;
         return SIG_ERR;
@@ -834,14 +893,14 @@ extern "C" void (*sigset(int signum, void (*disp)(int)))(int)
         sigset_t cur { };
         (void)sigprocmask(SIG_BLOCK, nullptr, &cur);
         const bool wasHeld = (heldMask & bit) != 0ULL || sigismember(&cur, signum) == 1;
-        void (*prev)(int) = wasHeld ? SIG_HOLD : old.sa_handler;
+        void (*prev)(int)  = wasHeld ? SIG_HOLD : old.sa_handler;
         heldMask |= bit;
         return prev;
     }
     struct sigaction sa { };
     sigemptyset(&sa.sa_mask);
     sa.sa_handler = disp;
-    sa.sa_flags = 0;
+    sa.sa_flags   = 0;
     if (sigaction(signum, &sa, &old) != 0)
         return SIG_ERR;
     sigset_t set { };

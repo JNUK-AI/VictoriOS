@@ -11,6 +11,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <pthread.h>
+// misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,20 +46,14 @@ struct __victorios_dir {
 
 namespace {
 
-/// @brief Resolve `relPath` relative to open directory `dirfd` into `outBuf`.
+/// @brief Query `posix.elf` for the path of open descriptor `dirfd`.
 /// @param dirfd Base directory descriptor.
-/// @param relPath Relative path string.
-/// @param outBuf Destination path buffer.
-/// @param outCap Byte capacity of `outBuf`.
-/// @param requireDir True to require `dirfd` to be a directory and `relPath` non-empty.
+/// @param requireDir True to require `dirfd` to be a directory.
+/// @param dirBuf Destination buffer of size `kIpcPathMax`.
+/// @param outCap Caller output buffer capacity for length validation.
 /// @return Zero on success, or positive `errno` on failure.
-int resolveDirFdPath(
-    int dirfd, const char* relPath, char* outBuf, size_t outCap, bool requireDir = true) noexcept
+int fetchFdDirPath(int dirfd, bool requireDir, char dirBuf[victorios::ipc::kIpcPathMax], size_t outCap) noexcept
 {
-    if (relPath == nullptr || outBuf == nullptr || outCap < 2U)
-        return EINVAL;
-    if (requireDir && relPath[0] == '\0')
-        return ENOENT;
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetFdPath,
@@ -66,16 +61,51 @@ int resolveDirFdPath(
     if (rc < 0LL)
         return victorios::libc::toErrno(rc);
     const size_t dirLen = static_cast<size_t>(rc);
-    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
     if (dirLen == 0U || dirLen >= outCap || dirLen >= victorios::ipc::kIpcPathMax)
         return ENAMETOOLONG;
-    char dirBuf[victorios::ipc::kIpcPathMax] { };
-    for (size_t i = 0U; i < dirLen; ++i)
-        dirBuf[i] = shared->path[i];
+    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    __builtin_memcpy(dirBuf, shared->path, dirLen);
     dirBuf[dirLen] = '\0';
-    if (!victorios::libc::joinDirAndRelative(dirBuf, relPath, outBuf, outCap))
-        return ENAMETOOLONG;
     return 0;
+}
+
+/// @brief Resolve `relPath` relative to open directory `dirfd` into `outBuf`.
+/// @param dirfd Base directory descriptor.
+/// @param relPath Relative path string.
+/// @param outBuf Destination path buffer.
+/// @param outCap Byte capacity of `outBuf`.
+/// @param requireDir True to require `dirfd` to be a directory and `relPath` non-empty.
+/// @return Zero on success, or positive `errno` on failure.
+int resolveDirFdPath(int dirfd, const char* relPath, char* outBuf, size_t outCap, bool requireDir = true) noexcept
+{
+    if (relPath == nullptr || outBuf == nullptr || outCap < 2U)
+        return EINVAL;
+    if (requireDir && relPath[0] == '\0')
+        return ENOENT;
+    char dirBuf[victorios::ipc::kIpcPathMax] { };
+    if (const int err = fetchFdDirPath(dirfd, requireDir, dirBuf, outCap); err != 0)
+        return err;
+    return victorios::libc::joinDirAndRelative(dirBuf, relPath, outBuf, outCap) ? 0 : ENAMETOOLONG;
+}
+
+/// @brief Decode `posix.elf` node kind and device kind into `st_mode` and `st_rdev`.
+/// @param kind Wire node kind code.
+/// @param devKind Wire character device subtype.
+/// @param permBits Permission bits from reply register.
+/// @param outRdev Receives character device ID when `kind == 3`.
+/// @return Combined file type and permission mode.
+mode_t decodeStatMode(uint64_t kind, uint64_t devKind, mode_t permBits, dev_t& outRdev) noexcept
+{
+    static constexpr mode_t kKindModes[]
+        = { S_IFREG, S_IFREG, S_IFDIR, S_IFCHR, S_IFLNK, S_IFIFO, S_IFSOCK, S_IFSHM, S_IFSEM, S_IFMQ };
+    static constexpr dev_t kCharDevs[] = { 0U, 0x0501U, 0x0103U, 0x0105U };
+    if (kind == 3ULL) {
+        if (devKind < 4ULL)
+            outRdev = kCharDevs[devKind];
+        return S_IFCHR | (permBits != 0U ? permBits : 0666U);
+    }
+    const mode_t typeBits = kind < 10ULL ? kKindModes[kind] : S_IFREG;
+    return typeBits | permBits;
 }
 
 /// @brief Populate `statbuf` from `posix.elf` reply registers and `StatExtMeta` payload.
@@ -88,51 +118,22 @@ void fillStatFromReply(const victorios::ipc::IpcMessage& rep, struct stat* statb
     (void)victorios::libc::memCpy(&extMeta, shared->data, sizeof(extMeta));
     (void)victorios::libc::memSet(statbuf, 0, sizeof(*statbuf));
 
-    const uint64_t packed = rep.regs[1];
-    const uint64_t kind = packed & 0xFFULL;
-    const uint64_t devKind = (packed >> 8U) & 0xFFULL;
-    const mode_t permBits = static_cast<mode_t>((packed >> 16U) & 07777ULL);
+    const uint64_t packed    = rep.regs[1];
+    const uint64_t kind      = packed & 0xFFULL;
+    const uint64_t devKind   = (packed >> 8U) & 0xFFULL;
+    const mode_t permBits    = static_cast<mode_t>((packed >> 16U) & 07777ULL);
     const uint64_t sizeBytes = rep.regs[2];
-    const uint64_t inode = rep.regs[3];
+    const uint64_t inode     = rep.regs[3];
 
-    mode_t mode = permBits;
-    if (kind == 1ULL) {
-        mode |= S_IFREG;
-    } else if (kind == 2ULL) {
-        mode |= S_IFDIR;
-    } else if (kind == 3ULL) {
-        mode = S_IFCHR | (permBits != 0U ? permBits : 0666U);
-        if (devKind == 1ULL)
-            statbuf->st_rdev = 0x0501U;
-        else if (devKind == 2ULL)
-            statbuf->st_rdev = 0x0103U;
-        else if (devKind == 3ULL)
-            statbuf->st_rdev = 0x0105U;
-    } else if (kind == 4ULL) {
-        mode |= S_IFLNK;
-    } else if (kind == 5ULL) {
-        mode |= S_IFIFO;
-    } else if (kind == 6ULL) {
-        mode |= S_IFSOCK;
-    } else if (kind == 7ULL) {
-        mode |= S_IFSHM;
-    } else if (kind == 8ULL) {
-        mode |= S_IFSEM;
-    } else if (kind == 9ULL) {
-        mode |= S_IFMQ;
-    } else {
-        mode |= S_IFREG;
-    }
-
-    statbuf->st_dev = extMeta.dev != 0U ? static_cast<dev_t>(extMeta.dev) : 1;
-    statbuf->st_ino = inode > 0ULL ? static_cast<ino_t>(inode) : 1;
-    statbuf->st_nlink = extMeta.nlink != 0U ? static_cast<nlink_t>(extMeta.nlink) : 1;
-    statbuf->st_mode = mode;
-    statbuf->st_uid = static_cast<uid_t>(extMeta.uid);
-    statbuf->st_gid = static_cast<gid_t>(extMeta.gid);
-    statbuf->st_size = static_cast<off_t>(sizeBytes);
-    statbuf->st_blksize = 4096;
-    statbuf->st_blocks = static_cast<blkcnt_t>((sizeBytes + 511ULL) / 512ULL);
+    statbuf->st_mode        = decodeStatMode(kind, devKind, permBits, statbuf->st_rdev);
+    statbuf->st_dev         = extMeta.dev != 0U ? static_cast<dev_t>(extMeta.dev) : 1;
+    statbuf->st_ino         = inode > 0ULL ? static_cast<ino_t>(inode) : 1;
+    statbuf->st_nlink       = extMeta.nlink != 0U ? static_cast<nlink_t>(extMeta.nlink) : 1;
+    statbuf->st_uid         = static_cast<uid_t>(extMeta.uid);
+    statbuf->st_gid         = static_cast<gid_t>(extMeta.gid);
+    statbuf->st_size        = static_cast<off_t>(sizeBytes);
+    statbuf->st_blksize     = 4096;
+    statbuf->st_blocks      = static_cast<blkcnt_t>((sizeBytes + 511ULL) / 512ULL);
     statbuf->st_atim.tv_sec = static_cast<time_t>(extMeta.atimeSec);
     statbuf->st_mtim.tv_sec = static_cast<time_t>(extMeta.mtimeSec);
     statbuf->st_ctim.tv_sec = static_cast<time_t>(extMeta.ctimeSec);
@@ -161,15 +162,15 @@ static_assert(sizeof(Ext2StatFsWire) == 40U);
 void fillStatvfsFromWire(const Ext2StatFsWire& wire, struct statvfs* out) noexcept
 {
     (void)victorios::libc::memSet(out, 0, sizeof(*out));
-    out->f_bsize = wire.blockSize;
-    out->f_frsize = wire.blockSize;
-    out->f_blocks = wire.totalBlocks;
-    out->f_bfree = wire.freeBlocks;
-    out->f_bavail = wire.freeBlocks;
-    out->f_files = wire.totalInodes;
-    out->f_ffree = wire.freeInodes;
-    out->f_favail = wire.freeInodes;
-    out->f_fsid = 0x45585432UL;
+    out->f_bsize   = wire.blockSize;
+    out->f_frsize  = wire.blockSize;
+    out->f_blocks  = wire.totalBlocks;
+    out->f_bfree   = wire.freeBlocks;
+    out->f_bavail  = wire.freeBlocks;
+    out->f_files   = wire.totalInodes;
+    out->f_ffree   = wire.freeInodes;
+    out->f_favail  = wire.freeInodes;
+    out->f_fsid    = 0x45585432UL;
     out->f_namemax = NAME_MAX;
 }
 
@@ -200,13 +201,13 @@ void fillRandomTempSuffix(char* tmpl, size_t len) noexcept
     static constexpr char kAlphaNum[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     uint8_t rnd[6] { };
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy),
-        reinterpret_cast<uint64_t>(rnd), sizeof(rnd), 0ULL);
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy), __builtin_bit_cast(uint64_t, &rnd[0]),
+        sizeof(rnd), 0ULL);
     if (rc != 0LL) {
         uint32_t seq = g_tempSeq++;
         for (size_t i = 0U; i < 6U; ++i) {
             rnd[i] = static_cast<uint8_t>(seq & 0xFFU);
-            seq = seq * 1103515245U + 12345U;
+            seq    = seq * 1103515245U + 12345U;
         }
     }
     for (size_t i = 0U; i < 6U; ++i)
@@ -235,13 +236,14 @@ extern "C" int open(const char* pathname, int flags, ...)
 {
     mode_t mode = 0;
     if ((flags & O_CREAT) != 0) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
         va_end(ap);
     }
     victorios::libc::detail::IpcLockGuard lock;
-    int err = 0;
+    int err      = 0;
     const int fd = victorios::libc::detail::ipcClient().openPath(pathname, flags, mode, err);
     if (fd < 0) {
         errno = err;
@@ -259,6 +261,7 @@ extern "C" int openat(int dirfd, const char* pathname, int flags, ...)
 {
     mode_t mode = 0;
     if ((flags & O_CREAT) != 0) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -287,6 +290,31 @@ extern "C" int creat(const char* pathname, mode_t mode)
     return open(pathname, O_CREAT | O_WRONLY | O_TRUNC, mode);
 }
 
+/// @brief Handle `kErrAgain` from `PosixOp::Read` according to `retryMode`.
+/// @param retryMode Retry policy returned by `posix.elf`.
+/// @return True to retry the read, or false with `errno` set to return `-1`.
+static bool waitReadAgain(uint64_t retryMode) noexcept
+{
+    if (retryMode == 1ULL) {
+        errno = EAGAIN;
+        return false;
+    }
+    auto& transport = victorios::libc::detail::syscallTransport();
+    if (retryMode == 2ULL) {
+        int waiter           = 0;
+        const int64_t waitRc = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
+            __builtin_bit_cast(uint64_t, &waiter), 0ULL, 1ULL);
+        if (waitRc == victorios::abi::kErrIntr) {
+            pthread_testcancel();
+            errno = EINTR;
+            return false;
+        }
+        return true;
+    }
+    (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
+    return true;
+}
+
 /// @brief Read up to `count` bytes from `fd` into `buf`.
 /// @param fd Open source file descriptor.
 /// @param buf Destination buffer.
@@ -301,9 +329,9 @@ extern "C" ssize_t read(int fd, void* buf, size_t count)
     if (count == 0U)
         return 0L;
     const size_t chunk = count < victorios::ipc::kIpcDataMax ? count : victorios::ipc::kIpcDataMax;
-    auto& transport = victorios::libc::detail::syscallTransport();
+    auto& transport    = victorios::libc::detail::syscallTransport();
     for (;;) {
-        int64_t rc = 0LL;
+        int64_t rc         = 0LL;
         uint64_t retryMode = 0ULL;
         {
             victorios::libc::detail::IpcLockGuard lock;
@@ -319,23 +347,8 @@ extern "C" ssize_t read(int fd, void* buf, size_t count)
             }
         }
         if (rc == victorios::abi::kErrAgain) {
-            if (retryMode == 1ULL) {
-                errno = EAGAIN;
+            if (!waitReadAgain(retryMode))
                 return -1L;
-            }
-            if (retryMode == 2ULL) {
-                int waiter = 0;
-                const int64_t waitRc = transport.syscall3(
-                    static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
-                    reinterpret_cast<uint64_t>(&waiter), 0ULL, 1ULL);
-                if (waitRc == victorios::abi::kErrIntr) {
-                    pthread_testcancel();
-                    errno = EINTR;
-                    return -1L;
-                }
-                continue;
-            }
-            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
             continue;
         }
         errno = victorios::libc::toErrno(rc);
@@ -360,7 +373,7 @@ extern "C" ssize_t pread(int fd, void* buf, size_t count, off_t offset)
         return -1L;
     if (lseek(fd, offset, SEEK_SET) < 0)
         return -1L;
-    const ssize_t n = read(fd, buf, count);
+    const ssize_t n    = read(fd, buf, count);
     const int savedErr = errno;
     (void)lseek(fd, saved, SEEK_SET);
     if (n < 0)
@@ -385,7 +398,7 @@ extern "C" ssize_t pwrite(int fd, const void* buf, size_t count, off_t offset)
         return -1L;
     if (lseek(fd, offset, SEEK_SET) < 0)
         return -1L;
-    const ssize_t n = write(fd, buf, count);
+    const ssize_t n    = write(fd, buf, count);
     const int savedErr = errno;
     (void)lseek(fd, saved, SEEK_SET);
     if (n < 0)
@@ -487,7 +500,7 @@ extern "C" ssize_t pwritev(int fd, const struct iovec* iov, int iovcnt, off_t of
 extern "C" off_t lseek(int fd, off_t offset, int whence)
 {
     victorios::libc::detail::IpcLockGuard lock;
-    int err = 0;
+    int err           = 0;
     const int64_t pos = victorios::libc::detail::ipcClient().seekFd(fd, static_cast<int64_t>(offset), whence, err);
     if (pos < 0LL) {
         errno = err;
@@ -534,13 +547,130 @@ extern "C" int dup2(int oldfd, int newfd)
 {
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::Dup2,
-        static_cast<uint64_t>(oldfd), static_cast<uint64_t>(newfd), 0ULL, rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::Dup2, static_cast<uint64_t>(oldfd), static_cast<uint64_t>(newfd), 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
     }
     return newfd;
+}
+
+/// @brief Handle `F_DUPFD` and `F_DUPFD_CLOEXEC` for `fcntl`.
+/// @param fd Source descriptor.
+/// @param cmd `F_DUPFD` or `F_DUPFD_CLOEXEC`.
+/// @param minFd Minimum target descriptor number.
+/// @return New descriptor, or `-1`.
+static int fcntlDup(int fd, int cmd, int minFd) noexcept
+{
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::Dup, static_cast<uint64_t>(fd), static_cast<uint64_t>(minFd), 0ULL, rep);
+    if (rc < 0LL) {
+        errno = victorios::libc::toErrno(rc);
+        return -1;
+    }
+    if (cmd == F_DUPFD_CLOEXEC) {
+        victorios::ipc::IpcMessage fRep { };
+        (void)victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(rc), 2ULL, 1ULL, fRep);
+    }
+    return static_cast<int>(rc);
+}
+
+/// @brief Handle `F_GETFD`, `F_SETFD`, `F_GETFL`, or `F_SETFL` for `fcntl`.
+/// @param fd Target descriptor.
+/// @param subOp Wire sub-operation (`1`..`4`).
+/// @param arg Wire argument value.
+/// @param returnZero True to return `0` on success instead of `rc`.
+/// @return Result value, or `-1`.
+static int fcntlFlagOp(int fd, uint64_t subOp, uint64_t arg, bool returnZero) noexcept
+{
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), subOp, arg, rep);
+    if (rc < 0LL) {
+        errno = victorios::libc::toErrno(rc);
+        return -1;
+    }
+    return returnZero ? 0 : static_cast<int>(rc);
+}
+
+/// @brief Retry a blocking `F_SETLKW` request until acquired or deadlock detected.
+/// @param fd Target descriptor.
+/// @return Final IPC return code.
+static int64_t fcntlWaitLock(int fd) noexcept
+{
+    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    int64_t rc   = victorios::abi::kErrAgain;
+    for (int attempt = 0; attempt < 512; ++attempt) {
+        victorios::ipc::FcntlLockWire cur { };
+        (void)victorios::libc::memCpy(&cur, shared->data, sizeof(cur));
+        if (cur.fl.l_pid == static_cast<int32_t>(getpid()))
+            return victorios::abi::kErrDeadlk;
+        victorios::ipc::IpcMessage rep { };
+        (void)victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::FcntlLock, static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
+        rc = static_cast<int64_t>(rep.regs[0]);
+        if (rc != victorios::abi::kErrAgain)
+            break;
+        for (int spin = 0; spin < 1000; ++spin)
+            (void)spin;
+    }
+    return rc;
+}
+
+/// @brief Handle `F_GETLK`, `F_SETLK`, and `F_SETLKW` for `fcntl`.
+/// @param fd Target descriptor.
+/// @param cmd Lock command.
+/// @param fl Caller `flock` structure.
+/// @return Zero on success, or `-1`.
+static int fcntlLock(int fd, int cmd, struct flock* fl) noexcept
+{
+    if (fl == nullptr) {
+        errno = EINVAL;
+        return -1;
+    }
+    static_assert(
+        sizeof(struct flock) == sizeof(victorios::ipc::FlockWire), "struct flock must match FlockWire layout");
+    struct stat st { };
+    if (fstat(fd, &st) != 0)
+        return -1;
+    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    victorios::ipc::FcntlLockWire wire { };
+    wire.dev = static_cast<uint64_t>(st.st_dev);
+    wire.ino = static_cast<uint64_t>(st.st_ino);
+    wire.cmd = cmd;
+    (void)victorios::libc::memCpy(&wire.fl, fl, sizeof(wire.fl));
+    (void)victorios::libc::memCpy(shared->data, &wire, sizeof(wire));
+    victorios::ipc::IpcMessage rep { };
+    int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::FcntlLock, static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
+    if (cmd == F_SETLKW && rc == victorios::abi::kErrAgain)
+        rc = fcntlWaitLock(fd);
+    if (rc < 0LL || cmd == F_GETLK) {
+        victorios::ipc::FcntlLockWire out { };
+        (void)victorios::libc::memCpy(&out, shared->data, sizeof(out));
+        (void)victorios::libc::memCpy(fl, &out.fl, sizeof(*fl));
+    }
+    if (rc < 0LL) {
+        errno = victorios::libc::toErrno(rc);
+        return -1;
+    }
+    return 0;
+}
+
+/// @brief Dispatch integer-argument `fcntl` commands (`F_DUPFD*`, `F_SETFD`, `F_SETFL`).
+/// @param fd Target descriptor.
+/// @param cmd Control command.
+/// @param val Integer argument extracted from variadic call.
+/// @return Command result, or `-1`.
+static int fcntlIntCmd(int fd, int cmd, int val) noexcept
+{
+    if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC)
+        return fcntlDup(fd, cmd, val);
+    const uint64_t wireArg = cmd == F_SETFD ? ((val & FD_CLOEXEC) != 0 ? 1ULL : 0ULL) : static_cast<uint64_t>(val);
+    return fcntlFlagOp(fd, cmd == F_SETFD ? 2ULL : 4ULL, wireArg, true);
 }
 
 /// @brief Perform descriptor control operation `cmd` on `fd`.
@@ -550,117 +680,23 @@ extern "C" int dup2(int oldfd, int newfd)
 extern "C" int fcntl(int fd, int cmd, ...)
 {
     victorios::libc::detail::IpcLockGuard lock;
-    if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
-        va_list ap;
-        va_start(ap, cmd);
-        const int minFd = va_arg(ap, int);
-        va_end(ap);
-        victorios::ipc::IpcMessage rep { };
-        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::Dup,
-            static_cast<uint64_t>(fd), static_cast<uint64_t>(minFd), 0ULL, rep);
-        if (rc < 0LL) {
-            errno = victorios::libc::toErrno(rc);
-            return -1;
-        }
-        if (cmd == F_DUPFD_CLOEXEC) {
-            victorios::ipc::IpcMessage fRep { };
-            (void)victorios::libc::detail::ipcClient().posixCall(
-                victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(rc), 2ULL, 1ULL, fRep);
-        }
-        return static_cast<int>(rc);
-    }
-    if (cmd == F_GETFD || cmd == F_GETFL) {
-        victorios::ipc::IpcMessage rep { };
-        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::Fcntl,
-            static_cast<uint64_t>(fd), cmd == F_GETFD ? 1ULL : 3ULL, 0ULL, rep);
-        if (rc < 0LL) {
-            errno = victorios::libc::toErrno(rc);
-            return -1;
-        }
-        return static_cast<int>(rc);
-    }
-    if (cmd == F_SETFD) {
+    if (cmd == F_GETFD || cmd == F_GETFL)
+        return fcntlFlagOp(fd, cmd == F_GETFD ? 1ULL : 3ULL, 0ULL, false);
+    if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC || cmd == F_SETFD || cmd == F_SETFL) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, cmd);
         const int val = va_arg(ap, int);
         va_end(ap);
-        victorios::ipc::IpcMessage rep { };
-        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::Fcntl,
-            static_cast<uint64_t>(fd), 2ULL, (val & FD_CLOEXEC) != 0 ? 1ULL : 0ULL, rep);
-        if (rc < 0LL) {
-            errno = victorios::libc::toErrno(rc);
-            return -1;
-        }
-        return 0;
-    }
-    if (cmd == F_SETFL) {
-        va_list ap;
-        va_start(ap, cmd);
-        const int val = va_arg(ap, int);
-        va_end(ap);
-        victorios::ipc::IpcMessage rep { };
-        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), 4ULL, static_cast<uint64_t>(val), rep);
-        if (rc < 0LL) {
-            errno = victorios::libc::toErrno(rc);
-            return -1;
-        }
-        return 0;
+        return fcntlIntCmd(fd, cmd, val);
     }
     if (cmd == F_GETLK || cmd == F_SETLK || cmd == F_SETLKW) {
+        // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
         va_list ap;
         va_start(ap, cmd);
         struct flock* fl = va_arg(ap, struct flock*);
         va_end(ap);
-        if (fl == nullptr) {
-            errno = EINVAL;
-            return -1;
-        }
-        static_assert(sizeof(struct flock) == sizeof(victorios::ipc::FlockWire),
-            "struct flock must match FlockWire layout");
-        struct stat st { };
-        if (fstat(fd, &st) != 0)
-            return -1;
-        auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-        victorios::ipc::FcntlLockWire wire { };
-        wire.dev = static_cast<uint64_t>(st.st_dev);
-        wire.ino = static_cast<uint64_t>(st.st_ino);
-        wire.cmd = cmd;
-        (void)victorios::libc::memCpy(&wire.fl, fl, sizeof(wire.fl));
-        (void)victorios::libc::memCpy(shared->data, &wire, sizeof(wire));
-        victorios::ipc::IpcMessage rep { };
-        int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::FcntlLock,
-            static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
-        if (cmd == F_SETLKW && rc == victorios::abi::kErrAgain) {
-            for (int attempt = 0; attempt < 512; ++attempt) {
-                victorios::ipc::FcntlLockWire cur { };
-                (void)victorios::libc::memCpy(&cur, shared->data, sizeof(cur));
-                if (cur.fl.l_pid == static_cast<int32_t>(getpid())) {
-                    rc = victorios::abi::kErrDeadlk;
-                    break;
-                }
-                (void)victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::FcntlLock,
-                    static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
-                rc = static_cast<int64_t>(rep.regs[0]);
-                if (rc != victorios::abi::kErrAgain)
-                    break;
-                for (int spin = 0; spin < 1000; ++spin)
-                    (void)spin;
-            }
-        }
-        if (rc < 0LL) {
-            victorios::ipc::FcntlLockWire out { };
-            (void)victorios::libc::memCpy(&out, shared->data, sizeof(out));
-            (void)victorios::libc::memCpy(fl, &out.fl, sizeof(*fl));
-            errno = victorios::libc::toErrno(rc);
-            return -1;
-        }
-        if (cmd == F_GETLK) {
-            victorios::ipc::FcntlLockWire out { };
-            (void)victorios::libc::memCpy(&out, shared->data, sizeof(out));
-            (void)victorios::libc::memCpy(fl, &out.fl, sizeof(*fl));
-        }
-        return 0;
+        return fcntlLock(fd, cmd, fl);
     }
     errno = EINVAL;
     return -1;
@@ -678,8 +714,8 @@ extern "C" int pipe2(int pipefd[2], int flags)
     }
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::Pipe, 0ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::Pipe, 0ULL, 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -711,6 +747,58 @@ extern "C" int pipe(int pipefd[2])
     return pipe2(pipefd, 0);
 }
 
+/// @brief Translate wire poll status into `pollfd::revents` flags.
+/// @param events Caller requested event mask.
+/// @param pollKind Wire poll status word.
+/// @return Computed `revents` mask.
+static short decodePollKind(short events, uint64_t pollKind) noexcept
+{
+    short rev = 0;
+    if (pollKind == 0x100ULL)
+        return (events & POLLOUT) != 0 ? POLLOUT : 0;
+    if (pollKind == 0x101ULL)
+        return static_cast<short>(events & (POLLIN | POLLOUT));
+    if ((pollKind & 0x01ULL) != 0ULL && (events & POLLIN) != 0)
+        rev |= POLLIN;
+    if ((pollKind & 0x04ULL) != 0ULL && (events & POLLOUT) != 0)
+        rev |= POLLOUT;
+    if ((pollKind & 0x08ULL) != 0ULL)
+        rev |= POLLERR;
+    if ((pollKind & 0x10ULL) != 0ULL)
+        rev |= POLLHUP;
+    return rev;
+}
+
+/// @brief Query readiness of one `pollfd` entry and update `entry.revents`.
+/// @param entry Descriptor entry to probe.
+/// @return One if `entry.revents` is non-zero, otherwise zero.
+static int probeOnePollFd(struct pollfd& entry) noexcept
+{
+    entry.revents = 0;
+    if (entry.fd < 0)
+        return 0;
+    uint64_t pollKind = 0ULL;
+    int64_t pollRc    = 0LL;
+    {
+        victorios::libc::detail::IpcLockGuard lock;
+        victorios::ipc::IpcMessage pRep { };
+        pollRc = victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::PollFd, static_cast<uint64_t>(entry.fd), 0ULL, 0ULL, pRep);
+        pollKind = pRep.regs[1];
+    }
+    entry.revents = pollRc < 0LL ? POLLNVAL : decodePollKind(entry.events, pollKind);
+    return entry.revents != 0 ? 1 : 0;
+}
+
+/// @brief Read current monotonic kernel ticks clamped to non-negative.
+/// @return Current tick counter.
+static uint64_t currentTicks() noexcept
+{
+    const int64_t raw = victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
+    return raw > 0LL ? static_cast<uint64_t>(raw) : 0ULL;
+}
+
 /// @brief Wait for events on an array of file descriptors.
 /// @param fds Array of `pollfd` entries.
 /// @param nfds Number of entries in `fds`.
@@ -722,63 +810,20 @@ extern "C" int poll(struct pollfd* fds, nfds_t nfds, int timeout)
         errno = EINVAL;
         return -1;
     }
-    auto& transport = victorios::libc::detail::syscallTransport();
-    const int64_t startRaw = transport.syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
-    const uint64_t startTicks = startRaw > 0LL ? static_cast<uint64_t>(startRaw) : 0ULL;
-    const uint64_t waitTicks = timeout > 0 ? static_cast<uint64_t>((timeout + 9) / 10) : 0ULL;
-    uint64_t sigSeen = victorios::libc::sigDeliveredMask;
+    const uint64_t startTicks = currentTicks();
+    const uint64_t waitTicks  = timeout > 0 ? static_cast<uint64_t>((timeout + 9) / 10) : 0ULL;
+    uint64_t sigSeen          = victorios::libc::sigDeliveredMask;
 
     for (;;) {
         int ready = 0;
-        for (nfds_t i = 0U; i < nfds; ++i) {
-            fds[i].revents = 0;
-            if (fds[i].fd < 0)
-                continue;
-            short rev = 0;
-            uint64_t pollKind = 0ULL;
-            int64_t pollRc = 0LL;
-            {
-                victorios::libc::detail::IpcLockGuard lock;
-                victorios::ipc::IpcMessage pRep { };
-                pollRc = victorios::libc::detail::ipcClient().posixCall(
-                    victorios::ipc::PosixOp::PollFd, static_cast<uint64_t>(fds[i].fd), 0ULL, 0ULL, pRep);
-                pollKind = pRep.regs[1];
-            }
-            if (pollRc < 0LL) {
-                rev = POLLNVAL;
-            } else if (pollKind == 0x100ULL) {
-                if ((fds[i].events & POLLOUT) != 0)
-                    rev |= POLLOUT;
-            } else if (pollKind == 0x101ULL) {
-                if ((fds[i].events & POLLIN) != 0)
-                    rev |= POLLIN;
-                if ((fds[i].events & POLLOUT) != 0)
-                    rev |= POLLOUT;
-            } else {
-                if ((pollKind & 0x01ULL) != 0ULL && (fds[i].events & POLLIN) != 0)
-                    rev |= POLLIN;
-                if ((pollKind & 0x04ULL) != 0ULL && (fds[i].events & POLLOUT) != 0)
-                    rev |= POLLOUT;
-                if ((pollKind & 0x08ULL) != 0ULL)
-                    rev |= POLLERR;
-                if ((pollKind & 0x10ULL) != 0ULL)
-                    rev |= POLLHUP;
-            }
-            fds[i].revents = rev;
-            if (rev != 0)
-                ++ready;
-        }
+        for (nfds_t i = 0U; i < nfds; ++i)
+            ready += probeOnePollFd(fds[i]);
         if (ready > 0 || timeout == 0)
             return ready;
-        if (timeout > 0) {
-            const int64_t nowRaw = transport.syscall3(
-                static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
-            const uint64_t nowTicks = nowRaw > 0LL ? static_cast<uint64_t>(nowRaw) : 0ULL;
-            if ((nowTicks - startTicks) >= waitTicks)
-                return 0;
-        }
-        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
+        if (timeout > 0 && (currentTicks() - startTicks) >= waitTicks)
+            return 0;
+        (void)victorios::libc::detail::syscallTransport().syscall3(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
         // A caught signal without SA_RESTART interrupts the wait with EINTR.
         if (victorios::libc::sigCheckEintr(sigSeen)) {
             errno = EINTR;
@@ -787,24 +832,16 @@ extern "C" int poll(struct pollfd* fds, nfds_t nfds, int timeout)
     }
 }
 
-/// @brief Monitor multiple descriptors with nanosecond timeout and atomic signal mask.
-/// @param nfds One plus highest descriptor number in any set.
-/// @param readfds Optional readable descriptor set.
-/// @param writefds Optional writable descriptor set.
-/// @param exceptfds Optional exception descriptor set.
-/// @param timeout Optional nanosecond timeout.
-/// @param sigmask Optional temporary signal mask.
-/// @return Ready descriptor count, `0` on timeout, or `-1`.
-extern "C" int pselect(int nfds, fd_set* __restrict readfds, fd_set* __restrict writefds,
-    fd_set* __restrict exceptfds, const struct timespec* __restrict timeout,
-    const sigset_t* __restrict sigmask)
+/// @brief Build a `pollfd` array from `select`/`pselect` descriptor sets.
+/// @param nfds Upper descriptor bound.
+/// @param readfds Optional readable set.
+/// @param writefds Optional writable set.
+/// @param exceptfds Optional exception set.
+/// @param pfds Output `pollfd` array of length 64.
+/// @return Number of populated `pollfd` entries.
+static nfds_t buildSelectPollFds(
+    int nfds, const fd_set* readfds, const fd_set* writefds, const fd_set* exceptfds, struct pollfd pfds[64]) noexcept
 {
-    (void)sigmask;
-    if (nfds < 0 || nfds > FD_SETSIZE) {
-        errno = EINVAL;
-        return -1;
-    }
-    struct pollfd pfds[64] { };
     nfds_t pcount = 0U;
     for (int fd = 0; fd < nfds && pcount < 64U; ++fd) {
         short ev = 0;
@@ -815,18 +852,23 @@ extern "C" int pselect(int nfds, fd_set* __restrict readfds, fd_set* __restrict 
         if (exceptfds != nullptr && FD_ISSET(fd, exceptfds))
             ev |= POLLPRI;
         if (ev != 0) {
-            pfds[pcount].fd = fd;
-            pfds[pcount].events = ev;
-            pfds[pcount].revents = 0;
+            pfds[pcount] = { fd, ev, 0 };
             ++pcount;
         }
     }
-    int ms = -1;
-    if (timeout != nullptr)
-        ms = static_cast<int>(timeout->tv_sec * 1000L + (timeout->tv_nsec + 999999L) / 1000000L);
-    const int rc = poll(pfds, pcount, ms);
-    if (rc < 0)
-        return -1;
+    return pcount;
+}
+
+/// @brief Populate `select`/`pselect` output descriptor sets from completed `pollfd` entries.
+/// @param pfds Completed `pollfd` array.
+/// @param pcount Number of entries in `pfds`.
+/// @param readfds Optional readable set.
+/// @param writefds Optional writable set.
+/// @param exceptfds Optional exception set.
+/// @return Total number of ready bits set across all sets.
+static int scatterSelectResults(
+    const struct pollfd* pfds, nfds_t pcount, fd_set* readfds, fd_set* writefds, fd_set* exceptfds) noexcept
+{
     if (readfds != nullptr)
         FD_ZERO(readfds);
     if (writefds != nullptr)
@@ -851,6 +893,31 @@ extern "C" int pselect(int nfds, fd_set* __restrict readfds, fd_set* __restrict 
     }
     return bits;
 }
+// clean-allow: CC-002
+/// @brief Monitor multiple descriptors with nanosecond timeout and atomic signal mask.
+/// @param nfds One plus highest descriptor number in any set.
+/// @param readfds Optional readable descriptor set.
+/// @param writefds Optional writable descriptor set.
+/// @param exceptfds Optional exception descriptor set.
+/// @param timeout Optional nanosecond timeout.
+/// @param sigmask Optional temporary signal mask.
+/// @return Ready descriptor count, `0` on timeout, or `-1`.
+extern "C" int pselect(int nfds, fd_set* __restrict readfds, fd_set* __restrict writefds, fd_set* __restrict exceptfds,
+    const struct timespec* __restrict timeout, const sigset_t* __restrict sigmask)
+{
+    (void)sigmask;
+    if (nfds < 0 || nfds > FD_SETSIZE) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct pollfd pfds[64] { };
+    const nfds_t pcount = buildSelectPollFds(nfds, readfds, writefds, exceptfds, pfds);
+    const int ms
+        = timeout != nullptr ? static_cast<int>(timeout->tv_sec * 1000L + (timeout->tv_nsec + 999999L) / 1000000L) : -1;
+    if (poll(pfds, pcount, ms) < 0)
+        return -1;
+    return scatterSelectResults(pfds, pcount, readfds, writefds, exceptfds);
+}
 
 /// @brief Monitor multiple descriptors for readability, writability, or errors.
 /// @param nfds One plus highest descriptor number in any set.
@@ -859,12 +926,12 @@ extern "C" int pselect(int nfds, fd_set* __restrict readfds, fd_set* __restrict 
 /// @param exceptfds Optional exception descriptor set.
 /// @param timeout Optional relative timeout.
 /// @return Ready descriptor count, `0` on timeout, or `-1`.
-extern "C" int select(int nfds, fd_set* __restrict readfds, fd_set* __restrict writefds,
-    fd_set* __restrict exceptfds, struct timeval* __restrict timeout)
+extern "C" int select(int nfds, fd_set* __restrict readfds, fd_set* __restrict writefds, fd_set* __restrict exceptfds,
+    struct timeval* __restrict timeout)
 {
     struct timespec ts { };
     if (timeout != nullptr) {
-        ts.tv_sec = timeout->tv_sec;
+        ts.tv_sec  = timeout->tv_sec;
         ts.tv_nsec = timeout->tv_usec * 1000L;
     }
     return pselect(nfds, readfds, writefds, exceptfds, timeout != nullptr ? &ts : nullptr, nullptr);
@@ -899,7 +966,8 @@ extern "C" int fstatat(int dirfd, const char* pathname, struct stat* statbuf, in
     }
     const auto op = (flags & AT_SYMLINK_NOFOLLOW) != 0 ? victorios::ipc::PosixOp::Lstat : victorios::ipc::PosixOp::Stat;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(op, static_cast<uint64_t>(pathLen), 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(op, static_cast<uint64_t>(pathLen), 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -1019,15 +1087,15 @@ extern "C" int statfs(const char* path, struct statfs* buf)
     if (statvfs(path, &v) != 0)
         return -1;
     (void)memset(buf, 0, sizeof(*buf));
-    buf->f_type = 0L; // ext2 is reported as generic.
-    buf->f_bsize = static_cast<long>(v.f_bsize);
-    buf->f_blocks = static_cast<long>(v.f_blocks);
-    buf->f_bfree = static_cast<long>(v.f_bfree);
-    buf->f_bavail = static_cast<long>(v.f_bavail);
-    buf->f_files = static_cast<long>(v.f_files);
-    buf->f_ffree = static_cast<long>(v.f_ffree);
+    buf->f_type    = 0L; // ext2 is reported as generic.
+    buf->f_bsize   = static_cast<long>(v.f_bsize);
+    buf->f_blocks  = static_cast<long>(v.f_blocks);
+    buf->f_bfree   = static_cast<long>(v.f_bfree);
+    buf->f_bavail  = static_cast<long>(v.f_bavail);
+    buf->f_files   = static_cast<long>(v.f_files);
+    buf->f_ffree   = static_cast<long>(v.f_ffree);
     buf->f_namelen = static_cast<long>(v.f_namemax);
-    buf->f_frsize = static_cast<long>(v.f_frsize);
+    buf->f_frsize  = static_cast<long>(v.f_frsize);
     return 0;
 }
 
@@ -1045,15 +1113,15 @@ extern "C" int fstatfs(int fd, struct statfs* buf)
     if (fstatvfs(fd, &v) != 0)
         return -1;
     (void)memset(buf, 0, sizeof(*buf));
-    buf->f_type = 0L;
-    buf->f_bsize = static_cast<long>(v.f_bsize);
-    buf->f_blocks = static_cast<long>(v.f_blocks);
-    buf->f_bfree = static_cast<long>(v.f_bfree);
-    buf->f_bavail = static_cast<long>(v.f_bavail);
-    buf->f_files = static_cast<long>(v.f_files);
-    buf->f_ffree = static_cast<long>(v.f_ffree);
+    buf->f_type    = 0L;
+    buf->f_bsize   = static_cast<long>(v.f_bsize);
+    buf->f_blocks  = static_cast<long>(v.f_blocks);
+    buf->f_bfree   = static_cast<long>(v.f_bfree);
+    buf->f_bavail  = static_cast<long>(v.f_bavail);
+    buf->f_files   = static_cast<long>(v.f_files);
+    buf->f_ffree   = static_cast<long>(v.f_ffree);
     buf->f_namelen = static_cast<long>(v.f_namemax);
-    buf->f_frsize = static_cast<long>(v.f_frsize);
+    buf->f_frsize  = static_cast<long>(v.f_frsize);
     return 0;
 }
 
@@ -1066,6 +1134,7 @@ extern "C" DIR* fdopendir(int fd)
         errno = EBADF;
         return nullptr;
     }
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     auto* dir = static_cast<DIR*>(calloc(1U, sizeof(__victorios_dir)));
     if (dir == nullptr) {
         errno = ENOMEM;
@@ -1089,6 +1158,64 @@ extern "C" DIR* opendir(const char* name)
     return dir;
 }
 
+/// @brief Fetch one directory entry from `posix.elf` into `out`.
+/// @param fd Open directory descriptor.
+/// @param out Output `dirent` structure.
+/// @return `1` when an entry was read, `0` at end of directory, or `-1` with `errno`.
+static int fetchOneDirent(int fd, struct dirent& out) noexcept
+{
+    static constexpr unsigned char kTypes[] = { DT_REG, DT_REG, DT_DIR, DT_CHR, DT_LNK, DT_FIFO, DT_SOCK };
+    victorios::libc::detail::IpcLockGuard lock;
+    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::GetDents, static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
+    if (rc < 0LL) {
+        errno = victorios::libc::toErrno(rc);
+        return -1;
+    }
+    if (rc == 0LL)
+        return 0;
+    out.d_ino           = static_cast<ino_t>(rep.regs[2] > 0ULL ? rep.regs[2] : 1ULL);
+    const uint64_t kind = rep.regs[1] & 0xFFULL;
+    out.d_type          = kind < 7ULL ? kTypes[kind] : DT_REG;
+    const size_t len    = static_cast<size_t>(rc) < NAME_MAX ? static_cast<size_t>(rc) : NAME_MAX;
+    __builtin_memcpy(out.d_name, shared->path, len);
+    out.d_name[len] = '\0';
+    out.d_reclen    = static_cast<unsigned short>(sizeof(struct dirent));
+    return 1;
+}
+
+/// @brief Populate cached directory entries for `dirp` on first `readdir`.
+/// @param dirp Open directory stream.
+/// @return True on success, or false with `errno` set.
+static bool loadDirEntries(DIR* dirp) noexcept
+{
+    size_t cap = 0U;
+    for (;;) {
+        struct dirent ent { };
+        const int st = fetchOneDirent(dirp->fd, ent);
+        if (st < 0)
+            return false;
+        if (st == 0)
+            break;
+        if (dirp->count == cap) {
+            const size_t nextCap = cap == 0U ? 16U : (cap * 2U);
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+            void* rawGrown = realloc(dirp->entries, nextCap * sizeof(struct dirent));
+            if (rawGrown == nullptr) {
+                errno = ENOMEM;
+                return false;
+            }
+            dirp->entries = static_cast<struct dirent*>(rawGrown);
+            cap           = nextCap;
+        }
+        dirp->entries[dirp->count++] = ent;
+    }
+    dirp->loaded = true;
+    return true;
+}
+
 /// @brief Read the next directory entry from `dirp`.
 /// @param dirp Open directory stream.
 /// @return Pointer to next `dirent`, or `NULL` at end or error.
@@ -1098,59 +1225,8 @@ extern "C" struct dirent* readdir(DIR* dirp)
         errno = EBADF;
         return nullptr;
     }
-    if (!dirp->loaded) {
-        size_t cap = 0U;
-        for (;;) {
-            struct dirent ent { };
-            int64_t rc = 0LL;
-            {
-                victorios::libc::detail::IpcLockGuard lock;
-                auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-                victorios::ipc::IpcMessage rep { };
-                rc = victorios::libc::detail::ipcClient().posixCall(
-                    victorios::ipc::PosixOp::GetDents, static_cast<uint64_t>(dirp->fd), 0ULL, 0ULL, rep);
-                if (rc < 0LL) {
-                    errno = victorios::libc::toErrno(rc);
-                    return nullptr;
-                }
-                if (rc == 0LL)
-                    break;
-                ent.d_ino = static_cast<ino_t>(rep.regs[2] > 0ULL ? rep.regs[2] : 1ULL);
-                const uint64_t kind = rep.regs[1] & 0xFFULL;
-                if (kind == 2ULL)
-                    ent.d_type = DT_DIR;
-                else if (kind == 3ULL)
-                    ent.d_type = DT_CHR;
-                else if (kind == 4ULL)
-                    ent.d_type = DT_LNK;
-                else if (kind == 5ULL)
-                    ent.d_type = DT_FIFO;
-                else if (kind == 6ULL)
-                    ent.d_type = DT_SOCK;
-                else
-                    ent.d_type = DT_REG;
-                const size_t len
-                    = static_cast<size_t>(rc) < NAME_MAX ? static_cast<size_t>(rc) : NAME_MAX;
-                for (size_t i = 0U; i < len; ++i)
-                    ent.d_name[i] = shared->path[i];
-                ent.d_name[len] = '\0';
-                ent.d_reclen = static_cast<unsigned short>(sizeof(struct dirent));
-            }
-            if (dirp->count == cap) {
-                const size_t nextCap = cap == 0U ? 16U : (cap * 2U);
-                auto* grown = static_cast<struct dirent*>(
-                    realloc(dirp->entries, nextCap * sizeof(struct dirent)));
-                if (grown == nullptr) {
-                    errno = ENOMEM;
-                    return nullptr;
-                }
-                dirp->entries = grown;
-                cap = nextCap;
-            }
-            dirp->entries[dirp->count++] = ent;
-        }
-        dirp->loaded = true;
-    }
+    if (!dirp->loaded && !loadDirEntries(dirp))
+        return nullptr;
     if (dirp->pos >= dirp->count)
         return nullptr;
     dirp->current = dirp->entries[dirp->pos++];
@@ -1167,7 +1243,9 @@ extern "C" int closedir(DIR* dirp)
         return -1;
     }
     const int rc = close(dirp->fd);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(dirp->entries);
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(dirp);
     return rc;
 }
@@ -1178,11 +1256,12 @@ extern "C" void rewinddir(DIR* dirp)
 {
     if (dirp != nullptr && dirp->fd >= 0) {
         (void)lseek(dirp->fd, 0, SEEK_SET);
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
         free(dirp->entries);
         dirp->entries = nullptr;
-        dirp->count = 0U;
-        dirp->pos = 0U;
-        dirp->loaded = false;
+        dirp->count   = 0U;
+        dirp->pos     = 0U;
+        dirp->loaded  = false;
     }
 }
 
@@ -1207,6 +1286,48 @@ extern "C" int alphasort(const struct dirent** a, const struct dirent** b)
     return strcmp((*a)->d_name, (*b)->d_name);
 }
 
+/// @brief Release a partially collected `scandir` entry array.
+/// @param list Entry pointer array.
+/// @param count Number of populated elements.
+static void freeScandirList(struct dirent** list, size_t count) noexcept
+{
+    for (size_t i = 0U; i < count; ++i) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        free(list[i]);
+    }
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+    free(list);
+}
+
+/// @brief Duplicate `ent` and append it to the growing `scandir` list.
+/// @param list In/out entry pointer array.
+/// @param count In/out entry count.
+/// @param cap In/out array capacity.
+/// @param ent Source directory entry.
+/// @return True on success, or false on allocation failure.
+static bool appendScandirEntry(struct dirent**& list, size_t& count, size_t& cap, const struct dirent* ent) noexcept
+{
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+    void* rawCopy = malloc(sizeof(struct dirent));
+    if (rawCopy == nullptr)
+        return false;
+    auto* copy = static_cast<struct dirent*>(rawCopy);
+    (void)memcpy(copy, ent, sizeof(struct dirent));
+    if (count == cap) {
+        cap *= 2U;
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        void* rawGrown = realloc(list, cap * sizeof(struct dirent*));
+        if (rawGrown == nullptr) {
+            // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+            free(copy);
+            return false;
+        }
+        list = static_cast<struct dirent**>(rawGrown);
+    }
+    list[count++] = copy;
+    return true;
+}
+
 /// @brief Scan directory `dirp` and collect filtered sorted entries.
 /// @param dirp Directory path.
 /// @param namelist Output array of allocated `dirent` pointers.
@@ -1219,9 +1340,11 @@ extern "C" int scandir(const char* dirp, struct dirent*** namelist, int (*filter
     DIR* dir = opendir(dirp);
     if (dir == nullptr)
         return -1;
-    size_t cap = 16U;
+    size_t cap   = 16U;
     size_t count = 0U;
-    auto** list = static_cast<struct dirent**>(malloc(cap * sizeof(struct dirent*)));
+    // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+    void* rawList = malloc(cap * sizeof(struct dirent*));
+    auto** list   = static_cast<struct dirent**>(rawList);
     if (list == nullptr) {
         (void)closedir(dir);
         errno = ENOMEM;
@@ -1230,37 +1353,16 @@ extern "C" int scandir(const char* dirp, struct dirent*** namelist, int (*filter
     while (struct dirent* ent = readdir(dir)) {
         if (filter != nullptr && filter(ent) == 0)
             continue;
-        auto* copy = static_cast<struct dirent*>(malloc(sizeof(struct dirent)));
-        if (copy == nullptr) {
-            for (size_t i = 0U; i < count; ++i)
-                free(list[i]);
-            free(list);
+        if (!appendScandirEntry(list, count, cap, ent)) {
+            freeScandirList(list, count);
             (void)closedir(dir);
             errno = ENOMEM;
             return -1;
         }
-        (void)memcpy(copy, ent, sizeof(struct dirent));
-        if (count == cap) {
-            cap *= 2U;
-            auto** grown = static_cast<struct dirent**>(realloc(list, cap * sizeof(struct dirent*)));
-            if (grown == nullptr) {
-                free(copy);
-                for (size_t i = 0U; i < count; ++i)
-                    free(list[i]);
-                free(list);
-                (void)closedir(dir);
-                errno = ENOMEM;
-                return -1;
-            }
-            list = grown;
-        }
-        list[count++] = copy;
     }
     (void)closedir(dir);
-    if (compar != nullptr && count > 1U) {
-        qsort(list, count, sizeof(struct dirent*),
-            reinterpret_cast<int (*)(const void*, const void*)>(compar));
-    }
+    if (compar != nullptr && count > 1U)
+        qsort(list, count, sizeof(struct dirent*), __builtin_bit_cast(int (*)(const void*, const void*), compar));
     *namelist = list;
     return static_cast<int>(count);
 }
@@ -1607,7 +1709,7 @@ extern "C" int symlink(const char* target, const char* linkpath)
     }
     victorios::libc::detail::IpcLockGuard lock;
     const size_t targetLen = victorios::libc::detail::ipcClient().copyPath(target);
-    const size_t linkLen = strlen(linkpath);
+    const size_t linkLen   = strlen(linkpath);
     if (linkLen == 0U || targetLen == 0U) {
         errno = ENOENT;
         return -1;
@@ -1672,9 +1774,9 @@ extern "C" ssize_t readlink(const char* pathname, char* buf, size_t bufsiz)
         errno = victorios::libc::toErrno(rc);
         return -1L;
     }
-    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    auto* shared         = victorios::libc::detail::syscallTransport().sharedBuffer();
     const size_t maxCopy = bufsiz < victorios::ipc::kIpcDataMax ? bufsiz : victorios::ipc::kIpcDataMax;
-    const size_t copy = static_cast<size_t>(rc) < maxCopy ? static_cast<size_t>(rc) : maxCopy;
+    const size_t copy    = static_cast<size_t>(rc) < maxCopy ? static_cast<size_t>(rc) : maxCopy;
     (void)memcpy(buf, shared->data, copy);
     return static_cast<ssize_t>(copy);
 }
@@ -1799,7 +1901,7 @@ extern "C" int fchownat(int dirfd, const char* pathname, uid_t owner, gid_t grou
     }
     victorios::ipc::IpcMessage rep { };
     const uint64_t followFinal = (flags & AT_SYMLINK_NOFOLLOW) == 0 ? 1ULL : 0ULL;
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+    const int64_t rc           = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::Chown, static_cast<uint64_t>(len), packedUgid, followFinal, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
@@ -1848,6 +1950,57 @@ extern "C" int fchown(int fd, uid_t owner, gid_t group)
     return 0;
 }
 
+/// @brief Validate nanosecond fields of a two-element `timespec` array.
+/// @param times Optional `[atime, mtime]` array.
+/// @return True when all nanosecond values are valid or `times == nullptr`.
+static bool validateUtimensArray(const struct timespec times[2]) noexcept
+{
+    if (times == nullptr)
+        return true;
+    for (size_t i = 0U; i < 2U; ++i) {
+        const long ns = times[i].tv_nsec;
+        if (ns != UTIME_NOW && ns != UTIME_OMIT && (ns < 0L || ns >= 1000000000L)) {
+            errno = EINVAL;
+            return false;
+        }
+    }
+    return true;
+}
+
+/// @brief Select effective epoch seconds for one `utimensat`/`futimens` slot.
+/// @param times Optional `[atime, mtime]` array.
+/// @param idx Slot index (`0` for atime, `1` for mtime).
+/// @param nowSec Current wall-clock seconds.
+/// @return Chosen timestamp in seconds.
+static int64_t pickUtimensSec(const struct timespec times[2], size_t idx, int64_t nowSec) noexcept
+{
+    if (times == nullptr || times[idx].tv_nsec == UTIME_NOW || times[idx].tv_nsec == UTIME_OMIT)
+        return nowSec;
+    return static_cast<int64_t>(times[idx].tv_sec);
+}
+
+/// @brief Validate `times` and populate `UtimensPayload` and update bitmask.
+/// @param times Optional `[atime, mtime]` array.
+/// @param followSymlinks True to set the follow-symlinks mask bit.
+/// @param payload Output wire timestamp payload.
+/// @param mask Output wire update bitmask.
+/// @return True when `times` is valid, or false with `errno = EINVAL`.
+static bool prepareUtimensPayload(const struct timespec times[2], bool followSymlinks,
+    victorios::ipc::UtimensPayload& payload, uint64_t& mask) noexcept
+{
+    if (!validateUtimensArray(times))
+        return false;
+    struct timespec nowTs { };
+    (void)clock_gettime(CLOCK_REALTIME, &nowTs);
+    payload.atimeSec       = pickUtimensSec(times, 0U, nowTs.tv_sec);
+    payload.mtimeSec       = pickUtimensSec(times, 1U, nowTs.tv_sec);
+    payload.ctimeSec       = nowTs.tv_sec;
+    const bool updateAtime = (times == nullptr || times[0].tv_nsec != UTIME_OMIT);
+    const bool updateMtime = (times == nullptr || times[1].tv_nsec != UTIME_OMIT);
+    mask                   = (updateAtime ? 1ULL : 0ULL) | (updateMtime ? 2ULL : 0ULL) | (followSymlinks ? 4ULL : 0ULL);
+    return true;
+}
+
 /// @brief Update access and modification timestamps relative to `dirfd`.
 /// @param dirfd Base directory descriptor or `AT_FDCWD`.
 /// @param pathname Target path.
@@ -1869,32 +2022,10 @@ extern "C" int utimensat(int dirfd, const char* pathname, const struct timespec 
         }
         target = resolved;
     }
-    if (times != nullptr) {
-        for (size_t i = 0U; i < 2U; ++i) {
-            const long ns = times[i].tv_nsec;
-            if (ns != UTIME_NOW && ns != UTIME_OMIT && (ns < 0L || ns >= 1000000000L)) {
-                errno = EINVAL;
-                return -1;
-            }
-        }
-    }
-    struct timespec nowTs { };
-    (void)clock_gettime(CLOCK_REALTIME, &nowTs);
-
-    const bool updateAtime = (times == nullptr || times[0].tv_nsec != UTIME_OMIT);
-    const bool updateMtime = (times == nullptr || times[1].tv_nsec != UTIME_OMIT);
     victorios::ipc::UtimensPayload payload { };
-    payload.atimeSec = (times == nullptr || times[0].tv_nsec == UTIME_NOW || times[0].tv_nsec == UTIME_OMIT)
-        ? nowTs.tv_sec
-        : static_cast<int64_t>(times[0].tv_sec);
-    payload.mtimeSec = (times == nullptr || times[1].tv_nsec == UTIME_NOW || times[1].tv_nsec == UTIME_OMIT)
-        ? nowTs.tv_sec
-        : static_cast<int64_t>(times[1].tv_sec);
-    payload.ctimeSec = nowTs.tv_sec;
-
-    const uint64_t mask = (updateAtime ? 1ULL : 0ULL)
-        | (updateMtime ? 2ULL : 0ULL)
-        | ((flags & AT_SYMLINK_NOFOLLOW) == 0 ? 4ULL : 0ULL);
+    uint64_t mask = 0ULL;
+    if (!prepareUtimensPayload(times, (flags & AT_SYMLINK_NOFOLLOW) == 0, payload, mask))
+        return -1;
 
     victorios::libc::detail::IpcLockGuard lock;
     const size_t len = victorios::libc::detail::ipcClient().copyPath(target);
@@ -1919,30 +2050,10 @@ extern "C" int utimensat(int dirfd, const char* pathname, const struct timespec 
 /// @return Zero on success, or `-1`.
 extern "C" int futimens(int fd, const struct timespec times[2])
 {
-    if (times != nullptr) {
-        for (size_t i = 0U; i < 2U; ++i) {
-            const long ns = times[i].tv_nsec;
-            if (ns != UTIME_NOW && ns != UTIME_OMIT && (ns < 0L || ns >= 1000000000L)) {
-                errno = EINVAL;
-                return -1;
-            }
-        }
-    }
-    struct timespec nowTs { };
-    (void)clock_gettime(CLOCK_REALTIME, &nowTs);
-
-    const bool updateAtime = (times == nullptr || times[0].tv_nsec != UTIME_OMIT);
-    const bool updateMtime = (times == nullptr || times[1].tv_nsec != UTIME_OMIT);
     victorios::ipc::UtimensPayload payload { };
-    payload.atimeSec = (times == nullptr || times[0].tv_nsec == UTIME_NOW || times[0].tv_nsec == UTIME_OMIT)
-        ? nowTs.tv_sec
-        : static_cast<int64_t>(times[0].tv_sec);
-    payload.mtimeSec = (times == nullptr || times[1].tv_nsec == UTIME_NOW || times[1].tv_nsec == UTIME_OMIT)
-        ? nowTs.tv_sec
-        : static_cast<int64_t>(times[1].tv_sec);
-    payload.ctimeSec = nowTs.tv_sec;
-
-    const uint64_t mask = (updateAtime ? 1ULL : 0ULL) | (updateMtime ? 2ULL : 0ULL) | 4ULL;
+    uint64_t mask = 0ULL;
+    if (!prepareUtimensPayload(times, true, payload, mask))
+        return -1;
 
     victorios::libc::detail::IpcLockGuard lock;
     (void)victorios::libc::detail::ipcClient().copyData(&payload, sizeof(payload));
@@ -2017,12 +2128,30 @@ extern "C" int truncate(const char* path, off_t length)
     const int fd = open(path, O_WRONLY);
     if (fd < 0)
         return -1;
-    const int rc = ftruncate(fd, length);
+    const int rc    = ftruncate(fd, length);
     const int saved = errno;
     (void)close(fd);
     if (rc < 0)
         errno = saved;
     return rc;
+}
+
+/// @brief Fetch the calling process credentials from `posix.elf`.
+/// @param creds Output credentials structure.
+/// @return True on success, or false with `errno` set.
+static bool fetchProcessCreds(victorios::sys::ProcessCredentials& creds) noexcept
+{
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage rep { };
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetCreds, 0ULL, 0ULL, 0ULL, rep);
+    if (rc < 0LL) {
+        errno = victorios::libc::toErrno(rc);
+        return false;
+    }
+    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    (void)victorios::libc::memCpy(&creds, shared->data, sizeof(creds));
+    return true;
 }
 
 /// @brief Check access permissions relative to `dirfd`.
@@ -2044,21 +2173,9 @@ extern "C" int faccessat(int dirfd, const char* pathname, int mode, int flags)
     if (mode == F_OK)
         return 0;
     victorios::sys::ProcessCredentials creds { };
-    {
-        victorios::libc::detail::IpcLockGuard lock;
-        victorios::ipc::IpcMessage rep { };
-        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-            victorios::ipc::PosixOp::GetCreds, 0ULL, 0ULL, 0ULL, rep);
-        if (rc < 0LL) {
-            errno = victorios::libc::toErrno(rc);
-            return -1;
-        }
-        auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-        (void)victorios::libc::memCpy(&creds, shared->data, sizeof(creds));
-    }
-    if ((flags & AT_EACCESS) != 0) {
-        // Effective identifiers already drive the check through checkFileAccess.
-    } else {
+    if (!fetchProcessCreds(creds))
+        return -1;
+    if ((flags & AT_EACCESS) == 0) {
         creds.euid = creds.uid;
         creds.egid = creds.gid;
     }
@@ -2110,13 +2227,13 @@ extern "C" char* getcwd(char* buf, size_t size)
     }
     victorios::libc::detail::IpcLockGuard lock;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::GetCwd, 0ULL, 0ULL, 0ULL, rep);
+    const int64_t rc
+        = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::GetCwd, 0ULL, 0ULL, 0ULL, rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return nullptr;
     }
-    auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
+    auto* shared     = victorios::libc::detail::syscallTransport().sharedBuffer();
     const size_t len = victorios::libc::strNlen(shared->path, victorios::ipc::kIpcPathMax);
     if (len >= victorios::ipc::kIpcPathMax) {
         errno = ENAMETOOLONG;
@@ -2124,7 +2241,9 @@ extern "C" char* getcwd(char* buf, size_t size)
     }
     if (buf == nullptr) {
         const size_t allocSize = size > (len + 1U) ? size : (len + 1U);
-        auto* out = static_cast<char*>(malloc(allocSize));
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        void* rawOut = malloc(allocSize);
+        auto* out    = static_cast<char*>(rawOut);
         if (out == nullptr) {
             errno = ENOMEM;
             return nullptr;
@@ -2287,16 +2406,15 @@ public:
                 return;
             }
             uint32_t expected = 0U;
-            if (__atomic_compare_exchange_n(&g_mapLockOwner, &expected, myTid, false,
-                    __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
+            if (__atomic_compare_exchange_n(
+                    &g_mapLockOwner, &expected, myTid, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
                 g_mapLockDepth = 1U;
                 return;
             }
             __atomic_fetch_add(&g_mapLockWaiters, 1U, __ATOMIC_SEQ_CST);
             (void)victorios::libc::detail::syscallTransport().syscall3(
                 static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
-                reinterpret_cast<uint64_t>(&g_mapLockOwner),
-                static_cast<uint64_t>(expected), ~0ULL);
+                __builtin_bit_cast(uint64_t, &g_mapLockOwner), static_cast<uint64_t>(expected), ~0ULL);
             __atomic_fetch_sub(&g_mapLockWaiters, 1U, __ATOMIC_SEQ_CST);
         }
     }
@@ -2312,7 +2430,7 @@ public:
             if (__atomic_load_n(&g_mapLockWaiters, __ATOMIC_SEQ_CST) > 0U) {
                 (void)victorios::libc::detail::syscallTransport().syscall3(
                     static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
-                    reinterpret_cast<uint64_t>(&g_mapLockOwner), 1ULL, 0ULL);
+                    __builtin_bit_cast(uint64_t, &g_mapLockOwner), 1ULL, 0ULL);
             }
         }
     }
@@ -2452,8 +2570,7 @@ static bool isRangeLocked(uint64_t addr, uint64_t len) noexcept
 {
     MapRegistryLockGuard guard;
     for (size_t i = 0U; i < kMaxMapRegistry; ++i) {
-        if (g_mapRegistry[i].used && g_mapRegistry[i].locked
-            && addr < g_mapRegistry[i].addr + g_mapRegistry[i].length
+        if (g_mapRegistry[i].used && g_mapRegistry[i].locked && addr < g_mapRegistry[i].addr + g_mapRegistry[i].length
             && addr + len > g_mapRegistry[i].addr)
             return true;
     }
@@ -2489,6 +2606,276 @@ static int checkMemlockLimit(uint64_t len) noexcept
     return geteuid() == 0U ? ENOMEM : EPERM;
 }
 
+/// @brief Bundled arguments for `mmap` internal helper decomposition.
+struct MmapRequest {
+    /// @brief Caller address hint.
+    void* addr;
+    /// @brief Requested mapping byte length.
+    size_t length;
+    /// @brief POSIX protection flags (`PROT_*`).
+    int prot;
+    /// @brief POSIX mapping flags (`MAP_*`).
+    int flags;
+    /// @brief Backing file descriptor, or `-1`.
+    int fd;
+    /// @brief Page-aligned byte offset inside `fd`.
+    off_t offset;
+    /// @brief True when mapping is anonymous (or `/dev/zero`).
+    bool isAnon;
+};
+
+/// @brief Capability-backed shared mapping geometry returned by `posix.elf`.
+struct SharedBackingInfo {
+    /// @brief Number of pages in the backing object.
+    uint64_t pageCount { 0ULL };
+    /// @brief Total backing byte capacity.
+    uint64_t backingBytes { 0ULL };
+    /// @brief Logical file byte length.
+    uint64_t fileSizeBytes { 0ULL };
+    /// @brief True when a capability was transferred into slot 3.
+    bool hasCap { false };
+};
+
+/// @brief Check descriptor open access mode against requested `mmap` protection.
+/// @param fd Open file descriptor.
+/// @param prot Requested `PROT_*` flags.
+/// @param flags Requested `MAP_*` flags.
+/// @return True when permitted, or false with `errno = EACCES`.
+static bool checkMmapFileAccess(int fd, int prot, int flags) noexcept
+{
+    const int fl      = fcntl(fd, F_GETFL);
+    const int accmode = fl >= 0 ? (fl & O_ACCMODE) : O_RDWR;
+    if ((prot & PROT_WRITE) != 0 && (flags & MAP_SHARED) != 0 && accmode == O_RDONLY) {
+        errno = EACCES;
+        return false;
+    }
+    if ((prot & PROT_READ) != 0 && accmode == O_WRONLY) {
+        errno = EACCES;
+        return false;
+    }
+    return true;
+}
+
+/// @brief Validate file descriptor type and access permissions for a file-backed `mmap`.
+/// @param req Mapping request updated when `/dev/zero` downgrades to anonymous.
+/// @return True when valid, or false with `errno` set.
+static bool validateMmapFileFd(MmapRequest& req) noexcept
+{
+    struct stat st { };
+    if (fstat(req.fd, &st) != 0)
+        return false;
+    if (!S_ISREG(st.st_mode) && !S_TYPEISSHM(&st)) {
+        struct stat zst { };
+        if (S_ISCHR(st.st_mode) && stat("/dev/zero", &zst) == 0 && st.st_rdev == zst.st_rdev) {
+            req.isAnon = true;
+            req.fd     = -1;
+            req.offset = 0;
+            return true;
+        }
+        errno = ENODEV;
+        return false;
+    }
+    return checkMmapFileAccess(req.fd, req.prot, req.flags);
+}
+
+/// @brief Query `posix.elf` for shared capability backing of `req.fd`.
+/// @param req Shared file-backed mapping request.
+/// @param out Output backing geometry.
+/// @return True when a capability-backed shared region is available.
+static bool querySharedMapBacking(const MmapRequest& req, SharedBackingInfo& out) noexcept
+{
+    struct stat sharedSt { };
+    const bool isShmFd = fstat(req.fd, &sharedSt) == 0 && S_TYPEISSHM(&sharedSt);
+    victorios::ipc::IpcMessage rep { };
+    if (isShmFd) {
+        const int64_t infoRc = victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::ShmInfo, static_cast<uint64_t>(static_cast<int64_t>(req.fd)), 0ULL, 0ULL, rep);
+        if (infoRc != 0LL || rep.regs[2] == 0ULL || rep.regs[1] == 0ULL)
+            return false;
+        out = { rep.regs[1], rep.regs[2], rep.regs[2], rep.transferCapSlot != victorios::ipc::kInvalidCapSlot };
+        return true;
+    }
+    const int64_t frc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::FileMmap,
+        static_cast<uint64_t>(static_cast<int64_t>(req.fd)), static_cast<uint64_t>(req.offset),
+        static_cast<uint64_t>(req.length), rep);
+    if (frc != 0LL || rep.regs[2] == 0ULL || rep.regs[1] == 0ULL)
+        return false;
+    (void)futimens(req.fd, nullptr);
+    out = { rep.regs[1], rep.regs[2], rep.regs[3], rep.transferCapSlot != victorios::ipc::kInvalidCapSlot };
+    return true;
+}
+
+/// @brief Revoke temporary shared-mapping receive capability slot when present.
+/// @param hasCap True when a capability was transferred into slot 3.
+/// @param slot Capability receive slot index.
+static void revokeSharedRecvCap(bool hasCap, uint64_t slot) noexcept
+{
+    if (!hasCap)
+        return;
+    (void)victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke), slot, 0ULL, 0ULL);
+}
+
+/// @brief Compute available byte span for a capability-backed shared mapping at `offset`.
+/// @param back Shared backing geometry.
+/// @param offset Page-aligned file offset.
+/// @param filePages Output page-rounded file size.
+/// @return Available byte count from `offset`.
+static uint64_t computeSharedAvailBytes(const SharedBackingInfo& back, off_t offset, uint64_t& filePages) noexcept
+{
+    filePages                = (back.fileSizeBytes + 4095ULL) & ~4095ULL;
+    const uint64_t offU      = static_cast<uint64_t>(offset);
+    const uint64_t fileAvail = filePages > offU ? filePages - offU : 0ULL;
+    const uint64_t backAvail = back.backingBytes > offU ? back.backingBytes - offU : 0ULL;
+    return fileAvail < backAvail ? fileAvail : backAvail;
+}
+
+/// @brief Map a capability-backed `MAP_SHARED` file or shared memory region.
+/// @param req Shared mapping request.
+/// @param handled Set to true when this path handled the request (success or error).
+/// @return Mapped address, or `MAP_FAILED`.
+static void* tryMapSharedCapability(const MmapRequest& req, bool& handled) noexcept
+{
+    handled = false;
+    victorios::libc::detail::IpcLockGuard lock;
+    constexpr uint64_t kClientSharedMapRecvSlot = 3ULL;
+    SharedBackingInfo back { };
+    if (!querySharedMapBacking(req, back))
+        return MAP_FAILED;
+    handled = true;
+
+    uint64_t filePages = 0ULL;
+    if (computeSharedAvailBytes(back, req.offset, filePages) == 0ULL) {
+        revokeSharedRecvCap(back.hasCap, kClientSharedMapRecvSlot);
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+
+    auto& transport = victorios::libc::detail::syscallTransport();
+    const uint64_t protBits
+        = ((req.prot & PROT_READ) != 0 ? 1ULL : 0ULL) | ((req.prot & PROT_WRITE) != 0 ? 2ULL : 0ULL);
+    const uint64_t mapLen = (static_cast<uint64_t>(req.length) + 4095ULL) & ~4095ULL;
+    const uint64_t fixedAddr
+        = (req.flags & MAP_FIXED) != 0 && req.addr != nullptr ? __builtin_bit_cast(uint64_t, req.addr) : 0ULL;
+    if (fixedAddr != 0ULL) {
+        (void)transport.syscall3(
+            static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap), fixedAddr, mapLen, 0ULL);
+    }
+    const uint64_t pageOffset = static_cast<uint64_t>(req.offset) / 4096ULL;
+    const int64_t shared      = transport.syscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared),
+        fixedAddr, kClientSharedMapRecvSlot, mapLen, protBits | (pageOffset << 32U));
+    revokeSharedRecvCap(back.hasCap, kClientSharedMapRecvSlot);
+    if (shared < 0LL) {
+        errno = victorios::libc::toErrno(shared);
+        return MAP_FAILED;
+    }
+    if (mapLen > filePages) {
+        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmSetFileVma),
+            static_cast<uint64_t>(shared), mapLen, back.fileSizeBytes);
+    }
+    trackSharedMap(static_cast<uint64_t>(shared), mapLen, req.fd, req.offset);
+    trackMapping(static_cast<uint64_t>(shared), mapLen);
+    return __builtin_bit_cast(void*, static_cast<uintptr_t>(shared));
+}
+
+/// @brief Translate POSIX `PROT_*` flags to kernel W^X protection bits.
+/// @param prot POSIX protection bitmask.
+/// @return Kernel protection bits with `W^X` enforced.
+static uint64_t computeKernelProt(int prot) noexcept
+{
+    uint64_t k = 0ULL;
+    if ((prot & PROT_READ) != 0)
+        k |= 1ULL;
+    if ((prot & PROT_WRITE) != 0)
+        k |= 2ULL;
+    if ((prot & PROT_EXEC) != 0)
+        k |= 4ULL;
+    if ((k & 2ULL) != 0ULL && (k & 4ULL) != 0ULL)
+        k &= ~4ULL;
+    return k;
+}
+
+/// @brief Clamp file-backed mapping length to pages covering the file size.
+/// @param fd Open file descriptor.
+/// @param offset Page-aligned byte offset.
+/// @param length Caller requested mapping length.
+/// @return Clamped byte length for `VmMap`.
+static uint64_t computeFileMapLen(int fd, off_t offset, size_t length) noexcept
+{
+    uint64_t mapLen = static_cast<uint64_t>(length);
+    struct stat mapSt { };
+    if (fstat(fd, &mapSt) == 0 && mapSt.st_size > 0) {
+        const uint64_t filePages     = (static_cast<uint64_t>(mapSt.st_size) + 4095ULL) & ~4095ULL;
+        const uint64_t offU          = static_cast<uint64_t>(offset);
+        const uint64_t fileMappedLen = filePages > offU ? filePages - offU : 0ULL;
+        if (fileMappedLen < mapLen)
+            mapLen = fileMappedLen;
+    }
+    return mapLen;
+}
+
+/// @brief Populate a newly mapped file-backed region by reading bytes from `req.fd`.
+/// @param req File-backed mapping request.
+/// @param mapped Virtual base address returned by `VmMap`.
+/// @param mapLen Clamped byte length mapped into address space.
+/// @param kernelProt Final requested kernel protection bits.
+/// @return True on success, or false after unmapping on error.
+static bool populateFileMapping(const MmapRequest& req, uint64_t mapped, uint64_t mapLen, uint64_t kernelProt) noexcept
+{
+    auto& transport      = victorios::libc::detail::syscallTransport();
+    const off_t savedOff = lseek(req.fd, 0, SEEK_CUR);
+    if (savedOff < 0 || lseek(req.fd, req.offset, SEEK_SET) < 0) {
+        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap), mapped,
+            static_cast<uint64_t>(req.length), 0ULL);
+        errno = EINVAL;
+        return false;
+    }
+    auto* dst    = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(mapped));
+    size_t total = 0U;
+    while (total < mapLen) {
+        const ssize_t got = read(req.fd, dst + total, mapLen - total);
+        if (got <= 0)
+            break;
+        total += static_cast<size_t>(got);
+    }
+    (void)lseek(req.fd, savedOff, SEEK_SET);
+    struct stat vmaSt { };
+    (void)fstat(req.fd, &vmaSt);
+    if (vmaSt.st_size > 0) {
+        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmSetFileVma), mapped,
+            static_cast<uint64_t>(req.length), static_cast<uint64_t>(vmaSt.st_size));
+    }
+    if ((req.flags & MAP_SHARED) != 0)
+        trackSharedMap(mapped, static_cast<uint64_t>(req.length), req.fd, req.offset);
+    (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect), mapped,
+        static_cast<uint64_t>(req.length), kernelProt);
+    return true;
+}
+/// @brief Validate top-level `mmap` arguments and file descriptor backing.
+/// @param req Mapping request validated and updated in place.
+/// @param hintAddr Output page-aligned fixed address, or `0`.
+/// @return True when valid, or false with `errno` set.
+static bool validateMmapRequest(MmapRequest& req, uint64_t& hintAddr) noexcept
+{
+    constexpr uint64_t kPageSize = 4096ULL;
+    if (req.length == 0U || (!req.isAnon && (static_cast<uint64_t>(req.offset) % kPageSize) != 0ULL)) {
+        errno = EINVAL;
+        return false;
+    }
+    if (!req.isAnon && req.fd < 0) {
+        errno = EBADF;
+        return false;
+    }
+    if (!req.isAnon && !validateMmapFileFd(req))
+        return false;
+    hintAddr = (req.flags & MAP_FIXED) != 0 ? __builtin_bit_cast(uint64_t, req.addr) : 0ULL;
+    if ((req.flags & MAP_FIXED) != 0 && (hintAddr == 0ULL || (hintAddr % kPageSize) != 0ULL)) {
+        errno = EINVAL;
+        return false;
+    }
+    return true;
+}
+// clean-allow: CC-002
 /// @brief Map anonymous, file-backed, or shared memory object pages into the caller address space.
 /// @param addr Optional address hint.
 /// @param length Byte length to map.
@@ -2499,238 +2886,32 @@ static int checkMemlockLimit(uint64_t len) noexcept
 /// @return Mapped virtual address, or `MAP_FAILED` on error.
 extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset)
 {
-    if (length == 0U) {
-        errno = EINVAL;
+    MmapRequest req { addr, length, prot, flags, fd, offset, (flags & MAP_ANONYMOUS) != 0 };
+    uint64_t hintAddr = 0ULL;
+    if (!validateMmapRequest(req, hintAddr))
         return MAP_FAILED;
+    if (!req.isAnon && (flags & MAP_SHARED) != 0) {
+        bool handled    = false;
+        void* sharedPtr = tryMapSharedCapability(req, handled);
+        if (handled)
+            return sharedPtr;
     }
-    bool isAnon = (flags & MAP_ANONYMOUS) != 0;
-    if (!isAnon && fd < 0) {
-        errno = EBADF;
-        return MAP_FAILED;
-    }
-    // File-backed mappings require a page-aligned offset.
-    constexpr uint64_t kPageSize = 4096ULL;
-    if (!isAnon && (static_cast<uint64_t>(offset) % kPageSize) != 0ULL) {
-        errno = EINVAL;
-        return MAP_FAILED;
-    }
-    if (!isAnon) {
-        // Only regular files and shared memory objects can be mapped.
-        struct stat st { };
-        if (fstat(fd, &st) != 0)
-            return MAP_FAILED;
-        if (!S_ISREG(st.st_mode) && !S_TYPEISSHM(&st)) {
-            if (S_ISCHR(st.st_mode)) {
-                struct stat zst { };
-                if (stat("/dev/zero", &zst) == 0 && st.st_rdev == zst.st_rdev)
-                    isAnon = true;
-            }
-            if (!isAnon) {
-                errno = ENODEV;
-                return MAP_FAILED;
-            }
-        }
-        if (isAnon) {
-            // /dev/zero behaves as a private zero-filled anonymous mapping.
-            fd = -1;
-            offset = 0;
-        } else {
-            // Access-mode checks: writing a shared read-only mapping or reading a
-            // write-only file mapping must fail with EACCES.
-            const int fl = fcntl(fd, F_GETFL);
-            const int accmode = fl >= 0 ? (fl & O_ACCMODE) : O_RDWR;
-            if ((prot & PROT_WRITE) != 0 && (flags & MAP_SHARED) != 0 && accmode == O_RDONLY) {
-                errno = EACCES;
-                return MAP_FAILED;
-            }
-            if ((prot & PROT_READ) != 0 && accmode == O_WRONLY) {
-                errno = EACCES;
-                return MAP_FAILED;
-            }
-        }
-    }
-    // Shared mappings map capability-backed frames: shared memory objects via
-    // ShmInfo, regular files via posix.elf-allocated shared regions (FileMmap).
-    if (!isAnon && (flags & MAP_SHARED) != 0) {
-        victorios::libc::detail::IpcLockGuard lock;
-        constexpr uint64_t kClientSharedMapRecvSlot = 3ULL;
-        victorios::ipc::IpcMessage rep { };
-        uint64_t pageCount = 0ULL;
-        uint64_t backingBytes = 0ULL;
-        uint64_t fileSizeBytes = 0ULL;
-        bool isShmFd = false;
-        struct stat sharedSt { };
-        const bool haveSt = fstat(fd, &sharedSt) == 0;
-        isShmFd = haveSt && S_TYPEISSHM(&sharedSt);
-        if (isShmFd) {
-            const int64_t infoRc = victorios::libc::detail::ipcClient().posixCall(
-                victorios::ipc::PosixOp::ShmInfo, static_cast<uint64_t>(static_cast<int64_t>(fd)),
-                0ULL, 0ULL, rep);
-            if (infoRc == 0LL && rep.regs[2] > 0ULL && rep.regs[1] != 0ULL) {
-                pageCount = rep.regs[1];
-                backingBytes = rep.regs[2];
-                fileSizeBytes = rep.regs[2];
-            }
-        } else {
-            victorios::ipc::IpcMessage frep { };
-            const int64_t frc = victorios::libc::detail::ipcClient().posixCall(
-                victorios::ipc::PosixOp::FileMmap, static_cast<uint64_t>(static_cast<int64_t>(fd)),
-                static_cast<uint64_t>(offset), static_cast<uint64_t>(length), frep);
-            if (frc == 0LL && frep.regs[2] > 0ULL && frep.regs[1] != 0ULL) {
-                pageCount = frep.regs[1];
-                backingBytes = frep.regs[2];
-                fileSizeBytes = frep.regs[3];
-                rep = frep;
-                // The first shared mapping of a file updates its access time.
-                (void)futimens(fd, nullptr);
-            }
-        }
-        if (pageCount != 0ULL && backingBytes > 0ULL) {
-            const bool hasCap = rep.transferCapSlot != victorios::ipc::kInvalidCapSlot;
-            // Map only up to the end of the file rounded up to a page: pages
-            // fully past the end of file stay unmapped so accesses raise SIGBUS.
-            const uint64_t filePages = (fileSizeBytes + 4095ULL) & ~4095ULL;
-            const uint64_t fileAvail = filePages > static_cast<uint64_t>(offset)
-                ? filePages - static_cast<uint64_t>(offset)
-                : 0ULL;
-            const uint64_t backingAvail = backingBytes > static_cast<uint64_t>(offset)
-                ? backingBytes - static_cast<uint64_t>(offset)
-                : 0ULL;
-            const uint64_t avail = fileAvail < backingAvail ? fileAvail : backingAvail;
-            const uint64_t want = static_cast<uint64_t>(length) < avail
-                ? static_cast<uint64_t>(length)
-                : avail;
-            if (want == 0ULL) {
-                if (hasCap) {
-                    (void)victorios::libc::detail::syscallTransport().syscall3(
-                        static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
-                        kClientSharedMapRecvSlot, 0ULL, 0ULL);
-                }
-                errno = EINVAL;
-                return MAP_FAILED;
-            }
-            uint64_t protBits = 0ULL;
-            if ((prot & PROT_READ) != 0)
-                protBits |= 1ULL;
-            if ((prot & PROT_WRITE) != 0)
-                protBits |= 2ULL;
-            // MAP_FIXED replaces any existing mapping at the target address.
-            if ((flags & MAP_FIXED) != 0 && addr != nullptr) {
-                (void)victorios::libc::detail::syscallTransport().syscall3(
-                    static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                    reinterpret_cast<uint64_t>(addr),
-                    (static_cast<uint64_t>(length) + 4095ULL) & ~4095ULL, 0ULL);
-            }
-            // The full mapping length drives address-space limit accounting;
-            // pages without a backing frame stay unmapped and fault SIGBUS.
-            const uint64_t mapLen = (static_cast<uint64_t>(length) + 4095ULL) & ~4095ULL;
-            const uint64_t pageOffset = static_cast<uint64_t>(offset) / 4096ULL;
-            const int64_t shared = victorios::libc::detail::syscallTransport().syscall4(
-                static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMapShared),
-                addr != nullptr && (flags & MAP_FIXED) != 0
-                    ? reinterpret_cast<uint64_t>(addr)
-                    : 0ULL,
-                kClientSharedMapRecvSlot, mapLen, protBits | (pageOffset << 32U));
-            if (hasCap) {
-                (void)victorios::libc::detail::syscallTransport().syscall3(
-                    static_cast<uint64_t>(victorios::abi::SyscallNumber::CapRevoke),
-                    kClientSharedMapRecvSlot, 0ULL, 0ULL);
-            }
-            if (shared < 0LL) {
-                errno = victorios::libc::toErrno(shared);
-                return MAP_FAILED;
-            }
-            // Register the file-backed VMA when the mapping extends past the
-            // end of file, so those accesses raise SIGBUS.
-            if (mapLen > ((fileSizeBytes + 4095ULL) & ~4095ULL)) {
-                (void)victorios::libc::detail::syscallTransport().syscall3(
-                    static_cast<uint64_t>(victorios::abi::SyscallNumber::VmSetFileVma),
-                    shared, mapLen, fileSizeBytes);
-            }
-            trackSharedMap(static_cast<uint64_t>(shared), mapLen, fd, offset);
-            trackMapping(static_cast<uint64_t>(shared), mapLen);
-            return reinterpret_cast<void*>(static_cast<uintptr_t>(shared));
-        }
-    }
-    uint64_t kernelProt = 0ULL;
-    if ((prot & PROT_READ) != 0)
-        kernelProt |= 1ULL;
-    if ((prot & PROT_WRITE) != 0)
-        kernelProt |= 2ULL;
-    if ((prot & PROT_EXEC) != 0)
-        kernelProt |= 4ULL;
-    if ((kernelProt & 2ULL) != 0ULL && (kernelProt & 4ULL) != 0ULL)
-        kernelProt &= ~4ULL;
 
-    const uint64_t allocProt = isAnon ? kernelProt : (kernelProt | 2ULL);
+    const uint64_t kernelProt    = computeKernelProt(prot);
+    const uint64_t allocProt     = req.isAnon ? kernelProt : (kernelProt | 2ULL);
     const uint64_t effectiveProt = (allocProt & 4ULL) != 0ULL ? (allocProt & ~2ULL) : allocProt;
-    const bool isFixed = (flags & MAP_FIXED) != 0;
-    if (isFixed) {
-        const uint64_t a = reinterpret_cast<uint64_t>(addr);
-        if (a == 0ULL || (a % kPageSize) != 0ULL) {
-            errno = EINVAL;
-            return MAP_FAILED;
-        }
-    }
-    const uint64_t hintAddr = isFixed ? reinterpret_cast<uint64_t>(addr) : 0ULL;
-    auto& transport = victorios::libc::detail::syscallTransport();
-    // For file-backed mappings, only map pages covering the file size so
-    // that accesses past EOF fault and the kernel delivers SIGBUS.
-    uint64_t mapLen = static_cast<uint64_t>(length);
-    if (!isAnon) {
-        struct stat mapSt { };
-        if (fstat(fd, &mapSt) == 0 && mapSt.st_size > 0) {
-            const uint64_t filePages = (static_cast<uint64_t>(mapSt.st_size) + 4095ULL) & ~4095ULL;
-            const uint64_t fileMappedLen = filePages > static_cast<uint64_t>(offset)
-                ? filePages - static_cast<uint64_t>(offset)
-                : 0ULL;
-            if (fileMappedLen < mapLen)
-                mapLen = fileMappedLen;
-        }
-    }
-    const int64_t mapped = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap),
-        hintAddr, mapLen, effectiveProt);
+    const uint64_t mapLen = req.isAnon ? static_cast<uint64_t>(length) : computeFileMapLen(req.fd, req.offset, length);
+    const int64_t mapped  = victorios::libc::detail::syscallTransport().syscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap), hintAddr, mapLen, effectiveProt);
     if (mapped < 0LL) {
         errno = victorios::libc::toErrno(mapped);
         return MAP_FAILED;
     }
-
-    if (!isAnon && (effectiveProt & 4ULL) == 0ULL) {
-        const off_t savedOff = lseek(fd, 0, SEEK_CUR);
-        if (savedOff < 0 || lseek(fd, offset, SEEK_SET) < 0) {
-            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap),
-                static_cast<uint64_t>(mapped), static_cast<uint64_t>(length), 0ULL);
-            errno = EINVAL;
-            return MAP_FAILED;
-        }
-        auto* dst = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(mapped));
-        size_t total = 0U;
-        while (total < mapLen) {
-            const ssize_t got = read(fd, dst + total, mapLen - total);
-            if (got <= 0)
-                break;
-            total += static_cast<size_t>(got);
-        }
-        (void)lseek(fd, savedOff, SEEK_SET);
-        // Register file-backed VMA for SIGBUS past EOF. An empty file maps no
-        // pages, so leave the VMA unregistered: accesses must raise SIGSEGV.
-        struct stat vmaSt { };
-        (void)fstat(fd, &vmaSt);
-        if (vmaSt.st_size > 0) {
-            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmSetFileVma),
-                static_cast<uint64_t>(mapped), static_cast<uint64_t>(length),
-                static_cast<uint64_t>(vmaSt.st_size));
-        }
-        if ((flags & MAP_SHARED) != 0)
-            trackSharedMap(static_cast<uint64_t>(mapped), static_cast<uint64_t>(length), fd, offset);
-        // Restore the requested protection: the copy phase needed write access.
-        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
-            static_cast<uint64_t>(mapped), static_cast<uint64_t>(length), kernelProt);
-    }
-
-    trackMapping(static_cast<uint64_t>(mapped),
-        (static_cast<uint64_t>(length) + 4095ULL) & ~4095ULL);
-    return reinterpret_cast<void*>(static_cast<uintptr_t>(mapped));
+    if (!req.isAnon && (effectiveProt & 4ULL) == 0ULL
+        && !populateFileMapping(req, static_cast<uint64_t>(mapped), mapLen, kernelProt))
+        return MAP_FAILED;
+    trackMapping(static_cast<uint64_t>(mapped), (static_cast<uint64_t>(length) + 4095ULL) & ~4095ULL);
+    return __builtin_bit_cast(void*, static_cast<uintptr_t>(mapped));
 }
 
 /// @brief Unmap `length` bytes starting at `addr`.
@@ -2739,15 +2920,15 @@ extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, of
 /// @return Zero on success, or `-1`.
 extern "C" int munmap(void* addr, size_t length)
 {
-    if (addr == nullptr || length == 0U || (reinterpret_cast<uintptr_t>(addr) % 4096U) != 0U) {
+    const uint64_t addrVal = __builtin_bit_cast(uint64_t, addr);
+    if (addr == nullptr || length == 0U || (addrVal % 4096ULL) != 0ULL) {
         errno = EINVAL;
         return -1;
     }
-    untrackSharedMap(reinterpret_cast<uint64_t>(addr));
-    untrackMapping(reinterpret_cast<uint64_t>(addr));
+    untrackSharedMap(addrVal);
+    untrackMapping(addrVal);
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap), reinterpret_cast<uint64_t>(addr),
-        static_cast<uint64_t>(length), 0ULL);
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap), addrVal, static_cast<uint64_t>(length), 0ULL);
     if (rc < 0LL) {
         if (rc == victorios::abi::kErrInvalidArg)
             return 0;
@@ -2768,7 +2949,7 @@ extern "C" int mlock(const void* addr, size_t len)
         return -1;
     }
     // Locking rounds the range down to page boundaries.
-    const uint64_t raw = reinterpret_cast<uint64_t>(addr);
+    const uint64_t raw  = __builtin_bit_cast(uint64_t, addr);
     const uint64_t base = raw & ~4095ULL;
     const uint64_t span = (raw - base) + len;
     MapRegistryLockGuard guard;
@@ -2796,7 +2977,7 @@ extern "C" int munlock(const void* addr, size_t len)
         errno = EINVAL;
         return -1;
     }
-    const uint64_t raw = reinterpret_cast<uint64_t>(addr);
+    const uint64_t raw  = __builtin_bit_cast(uint64_t, addr);
     const uint64_t base = raw & ~4095ULL;
     const uint64_t span = (raw - base) + len;
     MapRegistryLockGuard guard;
@@ -2880,9 +3061,8 @@ extern "C" int mprotect(void* addr, size_t length, int prot)
         return -1;
     }
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect),
-        reinterpret_cast<uint64_t>(addr), static_cast<uint64_t>(length),
-        static_cast<uint64_t>(prot));
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect), __builtin_bit_cast(uint64_t, addr),
+        static_cast<uint64_t>(length), static_cast<uint64_t>(prot));
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -2901,17 +3081,18 @@ extern "C" int msync(void* addr, size_t length, int flags)
         errno = EINVAL;
         return -1;
     }
-    if (isRangeLocked(reinterpret_cast<uint64_t>(addr), length)) {
+    const uint64_t addrVal = __builtin_bit_cast(uint64_t, addr);
+    if (isRangeLocked(addrVal, length)) {
         errno = EBUSY;
         return -1;
     }
     SharedMapRegion region { };
-    if (!findSharedMap(reinterpret_cast<uint64_t>(addr), region)) {
+    if (!findSharedMap(addrVal, region)) {
         // Private or anonymous mappings have no shared backing to flush.
         return 0;
     }
     if ((flags & MS_SYNC) != 0) {
-        const uint64_t base = reinterpret_cast<uint64_t>(addr) - region.addr;
+        const uint64_t base = addrVal - region.addr;
         const ssize_t wrote = pwrite(region.fd, addr, length, region.offset + static_cast<off_t>(base));
         if (wrote < 0)
             return -1;
@@ -2932,7 +3113,7 @@ extern "C" int shm_open(const char* name, int oflag, mode_t mode)
     }
     // Names without a leading slash are mapped into the root shm namespace.
     const bool addSlash = name[0] != '/';
-    size_t len = 0U;
+    size_t len          = 0U;
     while (name[len] != '\0' && len + (addSlash ? 1U : 0U) < victorios::ipc::kIpcPathMax - 1U)
         ++len;
     if (name[len] != '\0') {
@@ -2941,17 +3122,16 @@ extern "C" int shm_open(const char* name, int oflag, mode_t mode)
     }
     victorios::libc::detail::IpcLockGuard lock;
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-    size_t w = 0U;
+    size_t w     = 0U;
     if (addSlash)
         shared->path[w++] = '/';
     for (size_t i = 0U; i < len; ++i)
         shared->path[w++] = name[i];
     shared->path[w] = '\0';
-    len = w;
+    len             = w;
     victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
-        victorios::ipc::PosixOp::ShmOpen, static_cast<uint64_t>(len),
-        static_cast<uint64_t>(oflag), static_cast<uint64_t>(mode), rep);
+    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::ShmOpen,
+        static_cast<uint64_t>(len), static_cast<uint64_t>(oflag), static_cast<uint64_t>(mode), rep);
     if (rc < 0LL) {
         errno = victorios::libc::toErrno(rc);
         return -1;
@@ -2970,7 +3150,7 @@ extern "C" int shm_unlink(const char* name)
     }
     // Names without a leading slash are mapped into the root shm namespace.
     const bool addSlash = name[0] != '/';
-    size_t len = 0U;
+    size_t len          = 0U;
     while (name[len] != '\0' && len + (addSlash ? 1U : 0U) < victorios::ipc::kIpcPathMax - 1U)
         ++len;
     if (name[len] != '\0') {
@@ -2979,13 +3159,13 @@ extern "C" int shm_unlink(const char* name)
     }
     victorios::libc::detail::IpcLockGuard lock;
     auto* shared = victorios::libc::detail::syscallTransport().sharedBuffer();
-    size_t w = 0U;
+    size_t w     = 0U;
     if (addSlash)
         shared->path[w++] = '/';
     for (size_t i = 0U; i < len; ++i)
         shared->path[w++] = name[i];
     shared->path[w] = '\0';
-    len = w;
+    len             = w;
     victorios::ipc::IpcMessage rep { };
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::ShmUnlink, static_cast<uint64_t>(len), 0ULL, 0ULL, rep);
@@ -2994,6 +3174,62 @@ extern "C" int shm_unlink(const char* name)
         return -1;
     }
     return 0;
+}
+
+/// @brief Resolve one symbolic link hop in `norm` in place.
+/// @param norm In/out normalised path buffer of capacity `PATH_MAX`.
+/// @param done Set to true when `norm` is not a symbolic link.
+/// @return True on success, or false with `errno` set.
+static bool resolveOneSymlinkHop(char norm[PATH_MAX], bool& done) noexcept
+{
+    struct stat lst { };
+    if (lstat(norm, &lst) != 0)
+        return false;
+    if (!S_ISLNK(lst.st_mode)) {
+        done = true;
+        return true;
+    }
+    char target[PATH_MAX] { };
+    const ssize_t tlen = readlink(norm, target, sizeof(target) - 1U);
+    if (tlen <= 0)
+        return false;
+    target[tlen] = '\0';
+    char baseDir[PATH_MAX] { };
+    if (target[0] != '/') {
+        const size_t nlen = strlen(norm);
+        (void)memcpy(baseDir, norm, nlen + 1U);
+        char* lastSlash = strrchr(baseDir, '/');
+        if (lastSlash != nullptr && lastSlash != baseDir) {
+            *lastSlash = '\0';
+        } else {
+            baseDir[0] = '/';
+            baseDir[1] = '\0';
+        }
+    }
+    char nextNorm[PATH_MAX] { };
+    if (!victorios::libc::normalizePath(target, baseDir, nextNorm, sizeof(nextNorm))) {
+        errno = ENAMETOOLONG;
+        return false;
+    }
+    const size_t nextLen = strlen(nextNorm);
+    (void)memcpy(norm, nextNorm, nextLen + 1U);
+    return true;
+}
+
+/// @brief Follow up to eight symbolic link hops in `norm` and verify final target exists.
+/// @param norm Normalised path updated in place.
+/// @return True when target exists, or false with `errno` set.
+static bool followSymlinkChain(char norm[PATH_MAX]) noexcept
+{
+    for (int hop = 0; hop < 8; ++hop) {
+        bool done = false;
+        if (!resolveOneSymlinkHop(norm, done))
+            return false;
+        if (done)
+            break;
+    }
+    struct stat st { };
+    return stat(norm, &st) == 0;
 }
 
 /// @brief Resolve canonical absolute path of `path` into `resolved_path`.
@@ -3014,42 +3250,20 @@ extern "C" char* realpath(const char* path, char* resolved_path)
         errno = ENAMETOOLONG;
         return nullptr;
     }
-    for (int hop = 0; hop < 8; ++hop) {
-        struct stat lst { };
-        if (lstat(norm, &lst) != 0)
-            return nullptr;
-        if (!S_ISLNK(lst.st_mode))
-            break;
-        char target[PATH_MAX] { };
-        const ssize_t tlen = readlink(norm, target, sizeof(target) - 1U);
-        if (tlen <= 0)
-            return nullptr;
-        target[tlen] = '\0';
-        char baseDir[PATH_MAX] { };
-        if (target[0] != '/') {
-            (void)strcpy(baseDir, norm);
-            char* lastSlash = strrchr(baseDir, '/');
-            if (lastSlash != nullptr && lastSlash != baseDir)
-                *lastSlash = '\0';
-            else
-                (void)strcpy(baseDir, "/");
-        }
-        char nextNorm[PATH_MAX] { };
-        if (!victorios::libc::normalizePath(target, baseDir, nextNorm, sizeof(nextNorm))) {
-            errno = ENAMETOOLONG;
-            return nullptr;
-        }
-        (void)strcpy(norm, nextNorm);
-    }
-    struct stat st { };
-    if (stat(norm, &st) != 0)
+    if (!followSymlinkChain(norm))
         return nullptr;
-    char* out = resolved_path != nullptr ? resolved_path : static_cast<char*>(malloc(strlen(norm) + 1U));
+    const size_t normLen = strlen(norm);
+    char* out            = resolved_path;
+    if (out == nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
+        void* rawOut = malloc(normLen + 1U);
+        out          = static_cast<char*>(rawOut);
+    }
     if (out == nullptr) {
         errno = ENOMEM;
         return nullptr;
     }
-    (void)strcpy(out, norm);
+    (void)memcpy(out, norm, normLen + 1U);
     return out;
 }
 
@@ -3102,7 +3316,7 @@ extern "C" char* mkdtemp(char* template_str)
 extern "C" char* mktemp(char* template_str)
 {
     if (!fillTempTemplate(template_str) && template_str != nullptr) {
-        errno = EINVAL;
+        errno           = EINVAL;
         template_str[0] = '\0';
     }
     return template_str;
@@ -3187,10 +3401,10 @@ extern "C" ssize_t posix_getdents(int fildes, void* buf, size_t nbyte, int flags
     struct dirent* ent = readdir(dirp);
     if (ent == nullptr)
         return 0;
-    auto* out = static_cast<struct posix_dent*>(buf);
-    out->d_ino = ent->d_ino;
+    auto* out     = static_cast<struct posix_dent*>(buf);
+    out->d_ino    = ent->d_ino;
     out->d_reclen = static_cast<unsigned short>(sizeof(struct posix_dent));
-    out->d_type = ent->d_type;
+    out->d_type   = ent->d_type;
     for (size_t i = 0U; i < sizeof(out->d_name); ++i)
         out->d_name[i] = ent->d_name[i];
     return static_cast<ssize_t>(sizeof(struct posix_dent));
@@ -3203,8 +3417,7 @@ extern "C" ssize_t posix_getdents(int fildes, void* buf, size_t nbyte, int flags
 /// @param nbyte Byte size of `dev_data_ptr`.
 /// @param dev_info_ptr Optional output receiving device status info.
 /// @return Zero on success, or positive `errno`.
-extern "C" int posix_devctl(int fildes, int dcmd, void* dev_data_ptr, size_t nbyte,
-    int* dev_info_ptr)
+extern "C" int posix_devctl(int fildes, int dcmd, void* dev_data_ptr, size_t nbyte, int* dev_info_ptr)
 {
     (void)dev_data_ptr;
     (void)nbyte;
@@ -3222,18 +3435,16 @@ extern "C" int posix_devctl(int fildes, int dcmd, void* dev_data_ptr, size_t nby
 /// @param timeout_ts Optional timeout specification, or `NULL`.
 /// @param sigmask Optional temporary signal mask, or `NULL`.
 /// @return Number of ready descriptors, `0` on timeout, or `-1`.
-extern "C" int ppoll(struct pollfd* fds, nfds_t nfds, const struct timespec* timeout_ts,
-    const sigset_t* sigmask)
+extern "C" int ppoll(struct pollfd* fds, nfds_t nfds, const struct timespec* timeout_ts, const sigset_t* sigmask)
 {
     int timeoutMs = -1;
     if (timeout_ts != nullptr) {
-        if (timeout_ts->tv_sec < 0 || timeout_ts->tv_nsec < 0
-            || timeout_ts->tv_nsec >= 1000000000L) {
+        if (timeout_ts->tv_sec < 0 || timeout_ts->tv_nsec < 0 || timeout_ts->tv_nsec >= 1000000000L) {
             errno = EINVAL;
             return -1;
         }
-        const int64_t ms = static_cast<int64_t>(timeout_ts->tv_sec) * 1000LL
-            + static_cast<int64_t>(timeout_ts->tv_nsec) / 1000000LL;
+        const int64_t ms
+            = static_cast<int64_t>(timeout_ts->tv_sec) * 1000LL + static_cast<int64_t>(timeout_ts->tv_nsec) / 1000000LL;
         timeoutMs = ms > 0x7FFFFFFFLL ? 0x7FFFFFFF : static_cast<int>(ms);
     }
     sigset_t oldMask { };

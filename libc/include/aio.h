@@ -103,8 +103,7 @@ int aio_fsync(int op, struct aiocb* aiocbp);
 /// @param nent Number of entries in `list`.
 /// @param sig Optional batch completion signal event.
 /// @return Zero on success, or `-1` on error.
-int lio_listio(int mode, struct aiocb* const __restrict list[], int nent,
-    struct sigevent* __restrict sig);
+int lio_listio(int mode, struct aiocb* const __restrict list[], int nent, struct sigevent* __restrict sig);
 
 #ifdef __cplusplus
 }

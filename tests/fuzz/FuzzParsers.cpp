@@ -70,9 +70,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode = static_cast<uint8_t>(data[0] % 16U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 16U);
     const uint8_t* payload = data + 1U;
-    const size_t len = size - 1U;
+    const size_t len       = size - 1U;
     const victorios::types::Span<const uint8_t> span(payload, len);
 
     char text[128] { };
@@ -88,8 +88,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         break;
     }
     case 1U: {
-        (void)victorios::fs::TarArchive::forEachEntry(
-            span, [](const victorios::fs::TarEntryView&) noexcept { });
+        (void)victorios::fs::TarArchive::forEachEntry(span, [](const victorios::fs::TarEntryView&) noexcept { });
         break;
     }
     case 2U: {
@@ -162,7 +161,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     case 9U: {
         victorios::xcu::AwkField fields[8] { };
-        (void)victorios::xcu::splitAwkFields(text, copyLen, ':', false, fields, 8U);
+        const victorios::xcu::AwkSplitRequest awkReq { text, copyLen, ':', false };
+        (void)victorios::xcu::splitAwkFields(awkReq, fields, 8U);
         int64_t val = 0;
         (void)victorios::xcu::evalBcIntegerExpr(text, val);
         victorios::xcu::PrintfSpec spec { };

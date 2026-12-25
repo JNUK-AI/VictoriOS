@@ -10,7 +10,7 @@ int main(void)
     int tx = socket(AF_UNIX, SOCK_DGRAM, 0);
     CHECK(rx >= 0 && tx >= 0);
     struct sockaddr_un addr = { 0 };
-    addr.sun_family = AF_UNIX;
+    addr.sun_family         = AF_UNIX;
     strcpy(addr.sun_path, sp);
     CHECK(bind(rx, (struct sockaddr*)&addr, sizeof(addr)) == 0);
     CHECK(sendto(tx, "dg", 2U, 0, (struct sockaddr*)&addr, sizeof(addr)) == 2);

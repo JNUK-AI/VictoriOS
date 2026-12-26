@@ -18,7 +18,7 @@ satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK
 valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5"]
 require_planned_evidence = true
 impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports"]
-extensions = [".hpp", ".cpp", ".h", ".c", ".S"]
+extensions = [".hpp", ".cpp", ".h", ".c", ".S", ".cl"]
 tcb_files = ["verification/tcb_assumptions.md"]
 tcb_globs = ["userspace/**/verification/tcb_assumptions.md"]
 strict_tcb_paths = true
@@ -192,6 +192,12 @@ include_regex = '^\s*#\s*include\s+"victorios/([^/]+)/[^"]+"'
 module_path_regex = '(?:^|/)include/victorios/([a-z0-9_]+)/'
 extensions = [".hpp"]
 
+[dag.library_isolation]
+lib_dir = "userspace/libs"
+forbidden_prefixes = ["victorios/", "herald/", "kernel/", "boot/"]
+forbidden_substrings = ["/include/victorios/", "/include/herald/", "/kernel/", "/boot/"]
+extensions = [".h", ".hpp", ".cpp", ".cc", ".cl"]
+
 [format]
 [[format.targets]]
 dir = "include"
@@ -207,7 +213,7 @@ extensions = [".hpp", ".cpp"]
 
 [[format.targets]]
 dir = "userspace"
-extensions = [".hpp", ".cpp"]
+extensions = [".hpp", ".cpp", ".cl"]
 
 [[format.targets]]
 dir = "tests"
@@ -255,6 +261,61 @@ flags = [
 ]
 
 [[doxygen.ast_profiles]]
+name = "userspace_libs_protocols"
+umbrella_header_dirs = [
+    "userspace/libs/sse/include",
+    "userspace/libs/json/include",
+    "userspace/libs/http/include",
+]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/libs/sse/include",
+    "-I{source_root}/userspace/libs/json/include",
+    "-I{source_root}/userspace/libs/http/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_libs_models"
+umbrella_header_dirs = [
+    "userspace/libs/gguf/include",
+    "userspace/libs/tokenizer/include",
+    "userspace/libs/speculative/include",
+]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/libs/gguf/include",
+    "-I{source_root}/userspace/libs/tokenizer/include",
+    "-I{source_root}/userspace/libs/speculative/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_libs_compute"
+umbrella_header_dirs = [
+    "userspace/libs/compute/include",
+    "userspace/libs/opencl/include",
+]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/libs/gguf/include",
+    "-I{source_root}/userspace/libs/compute/include",
+    "-I{source_root}/userspace/libs/opencl/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_libs_compute_kernels"
+umbrella_header_dirs = [
+    "userspace/libs/compute/kernels/generic",
+    "userspace/libs/compute/kernels/x86_64/generic",
+    "userspace/libs/compute/kernels/amd/zen3",
+]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/libs/gguf/include",
+    "-I{source_root}/userspace/libs/compute/include",
+    "-I{source_root}/userspace/libs/compute/kernels",
+]
+
+[[doxygen.ast_profiles]]
 name = "libc"
 tu_dirs = ["libc/src"]
 flags = [
@@ -284,7 +345,7 @@ british_english_allowlist = [
 ]
 si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md", "docs/quality-gates.md"]
-markdown_dirs = ["docs/adr", "docs/reports", "docs/uml"]
+markdown_dirs = ["docs/adr", "docs/reports", "docs/uml", "userspace/libs"]
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
@@ -297,6 +358,7 @@ python_roots = [
     "tools/victorios_verify_hooks.py",
     "tests/qemu",
     "verification/smt",
+    "userspace/libs",
 ]
 
 [[ste100.comment_targets]]
@@ -313,7 +375,7 @@ extensions = [".hpp", ".cpp"]
 
 [[ste100.comment_targets]]
 dir = "userspace"
-extensions = [".hpp", ".cpp"]
+extensions = [".hpp", ".cpp", ".cl"]
 
 [[ste100.comment_targets]]
 dir = "libc"
@@ -338,7 +400,18 @@ binary_name = "victorios_host_cov"
 compiler = "/usr/bin/clang++"
 timeout_s = 180.0
 require_all_glob = "tests/host/*.cpp"
-include_dirs = ["include"]
+include_dirs = [
+    "include",
+    "userspace/libs/sse/include",
+    "userspace/libs/json/include",
+    "userspace/libs/http/include",
+    "userspace/libs/gguf/include",
+    "userspace/libs/tokenizer/include",
+    "userspace/libs/speculative/include",
+    "userspace/libs/compute/include",
+    "userspace/libs/compute/kernels",
+    "userspace/libs/opencl/include",
+]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_parsers"
@@ -349,6 +422,30 @@ run_args = ["-runs=5000", "-max_len=512", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_core_subsystems"
 source = "tests/fuzz/FuzzCoreSubsystems.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_sse"
+source = "userspace/libs/sse/verification/fuzz/fuzz_sse.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=512", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_http"
+source = "userspace/libs/http/verification/fuzz/fuzz_http.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_json"
+source = "userspace/libs/json/verification/fuzz/fuzz_json.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_gguf"
+source = "userspace/libs/gguf/verification/fuzz/fuzz_gguf.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
@@ -450,6 +547,156 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 [sanitisers.test_suites.env]
 ASAN_OPTIONS = "detect_leaks=0"
 
+[[sanitisers.test_suites]]
+name = "sse_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/libs/sse/src/SSEEncoder.cpp",
+    "userspace/libs/sse/tests/SSEEncoderTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "json_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/libs/json/src/Value.cpp",
+    "userspace/libs/json/src/Parser.cpp",
+    "userspace/libs/json/src/Serializer.cpp",
+    "userspace/libs/json/src/Schema.cpp",
+    "userspace/libs/json/src/Constraint.cpp",
+    "userspace/libs/json/src/ConstraintSchema.cpp",
+    "userspace/libs/json/src/ConstraintMask.cpp",
+    "userspace/libs/json/tests/JsonTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "http_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/libs/http/src/Types.cpp",
+    "userspace/libs/http/src/Parser.cpp",
+    "userspace/libs/http/src/ResponseWriter.cpp",
+    "userspace/libs/http/tests/HttpTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "gguf_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/libs/gguf/src/Reader.cpp",
+    "userspace/libs/gguf/src/ReaderMetadata.cpp",
+    "userspace/libs/gguf/src/MappedFile.cpp",
+    "userspace/libs/gguf/src/Quant.cpp",
+    "userspace/libs/gguf/src/QuantIq.cpp",
+    "userspace/libs/gguf/src/ShardedFile.cpp",
+    "userspace/libs/gguf/tests/GgufTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "tokenizer_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/libs/tokenizer/src/BpeTokenizer.cpp",
+    "userspace/libs/gguf/src/Reader.cpp",
+    "userspace/libs/gguf/src/ReaderMetadata.cpp",
+    "userspace/libs/gguf/src/MappedFile.cpp",
+    "userspace/libs/gguf/src/Quant.cpp",
+    "userspace/libs/gguf/src/QuantIq.cpp",
+    "userspace/libs/gguf/src/ShardedFile.cpp",
+    "userspace/libs/tokenizer/tests/TokenizerTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "speculative_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/libs/speculative/src/NgramProposer.cpp",
+    "userspace/libs/speculative/tests/SpeculativeTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "compute_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/libs/gguf/src/Quant.cpp",
+    "userspace/libs/gguf/src/QuantIq.cpp",
+    "userspace/libs/compute/src/CpuBackend.cpp",
+    "userspace/libs/compute/src/CpuBackendMatMul.cpp",
+    "userspace/libs/compute/src/CpuBackendMatMulIq.cpp",
+    "userspace/libs/compute/src/CpuBackendAttention.cpp",
+    "userspace/libs/compute/src/CpuBackendPrefill.cpp",
+    "userspace/libs/compute/src/CpuBackendRouting.cpp",
+    "userspace/libs/compute/src/CpuBackendMoeOps.cpp",
+    "userspace/libs/compute/kernels/generic/CoreKernels.cpp",
+    "userspace/libs/compute/kernels/generic/QuantKernels.cpp",
+    "userspace/libs/compute/kernels/generic/qwen/qwen35/Qwen35Kernels.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/ThreadPool.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/X8664Kernels.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/X8664QuantKernels.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/Zen3QuantKernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp",
+    "userspace/libs/compute/tests/ComputeTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "opencl_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined",
+    "-Wno-overlength-strings",
+    "-Iuserspace/libs/opencl/generated",
+    "-Ibuild/userspace/libs/opencl/generated",
+]
+sources = [
+    "userspace/libs/gguf/src/Quant.cpp",
+    "userspace/libs/gguf/src/QuantIq.cpp",
+    "userspace/libs/compute/src/CpuBackend.cpp",
+    "userspace/libs/compute/src/CpuBackendMatMul.cpp",
+    "userspace/libs/compute/src/CpuBackendMatMulIq.cpp",
+    "userspace/libs/compute/src/CpuBackendAttention.cpp",
+    "userspace/libs/compute/src/CpuBackendPrefill.cpp",
+    "userspace/libs/compute/src/CpuBackendRouting.cpp",
+    "userspace/libs/compute/src/CpuBackendMoeOps.cpp",
+    "userspace/libs/compute/kernels/generic/CoreKernels.cpp",
+    "userspace/libs/compute/kernels/generic/QuantKernels.cpp",
+    "userspace/libs/compute/kernels/generic/qwen/qwen35/Qwen35Kernels.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/ThreadPool.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/X8664Kernels.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/X8664QuantKernels.cpp",
+    "userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/Zen3QuantKernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp",
+    "userspace/libs/opencl/src/Loader.cpp",
+    "userspace/libs/opencl/src/Kernels.cpp",
+    "userspace/libs/opencl/src/OpenCLBackend.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendTransfer.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendKernels.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendMatMul.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendAttention.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendAttentionBatch.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendQwen35.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendMoe.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendOps.cpp",
+    "userspace/libs/opencl/src/OpenCLBackendNormRope.cpp",
+    "userspace/libs/opencl/tests/OpenCLTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread", "-ldl"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
+
 [testing]
 profile = "full"
 default_timeout_s = 120.0
@@ -460,7 +707,7 @@ id = "unit_all"
 category = "unit"
 driver = "ctest"
 label = "unit"
-min_tests = 1
+min_tests = 9
 
 [[testing.gates]]
 id = "smoke_qemu_boot"
@@ -528,6 +775,7 @@ scan_roots = [
     "userspace/net",
     "userspace/posix",
     "userspace/lib",
+    "userspace/libs",
     "tools/make_ramdisk.py",
     "tools/run_qemu.py",
     "tools/victorios_verify_hooks.py",
@@ -556,7 +804,7 @@ mode = "accessibility"
 entrypoint = "tools/run_qemu.py"
 
 [code_standards]
-python_roots = ["tools", "tests/qemu", "verification/smt"]
+python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/libs"]
 cpp_roots = [
     "include",
     "boot",
@@ -568,6 +816,23 @@ cpp_roots = [
     "userspace/vfs",
     "userspace/net",
     "userspace/posix",
+    "userspace/libs/sse/include",
+    "userspace/libs/sse/src",
+    "userspace/libs/json/include",
+    "userspace/libs/json/src",
+    "userspace/libs/http/include",
+    "userspace/libs/http/src",
+    "userspace/libs/gguf/include",
+    "userspace/libs/gguf/src",
+    "userspace/libs/tokenizer/include",
+    "userspace/libs/tokenizer/src",
+    "userspace/libs/speculative/include",
+    "userspace/libs/speculative/src",
+    "userspace/libs/compute/include",
+    "userspace/libs/compute/src",
+    "userspace/libs/compute/kernels",
+    "userspace/libs/opencl/include",
+    "userspace/libs/opencl/src",
 ]
 include_dirs = [
     "include",
@@ -575,6 +840,16 @@ include_dirs = [
     "kernel",
     "userspace/lib",
     "userspace/posix",
+    "userspace/libs/sse/include",
+    "userspace/libs/json/include",
+    "userspace/libs/http/include",
+    "userspace/libs/gguf/include",
+    "userspace/libs/tokenizer/include",
+    "userspace/libs/speculative/include",
+    "userspace/libs/compute/include",
+    "userspace/libs/compute/kernels",
+    "userspace/libs/opencl/include",
+    "build/userspace/libs/opencl/generated",
 ]
 exclude_globs = [
     "**/build/**",
@@ -607,5 +882,18 @@ enforce_namespace_matches_directory = true
 namespace_root_prefix = ""
 namespace_strip_prefix = "victorios"
 architecture_sysml = "models/sysml/architecture/system.sysml"
-architecture_modules = ["uefi"]
+architecture_modules = [
+    "uefi",
+    "sse",
+    "json",
+    "http",
+    "gguf",
+    "tokenizer",
+    "speculative",
+    "compute",
+    "opencl",
+    "generic",
+    "x86_64",
+    "amd",
+]
 enforce_in_sysml_verify = true

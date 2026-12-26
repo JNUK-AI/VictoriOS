@@ -1742,6 +1742,8 @@ add_custom_target(esp_image ALL DEPENDS "${ESP_IMG}")
 # ---------------------------------------------------------------------------
 enable_testing()
 
+add_subdirectory(userspace/libs)
+
 add_test(NAME host_unit_tests COMMAND victorios_host_tests)
 
 add_test(
@@ -1769,6 +1771,14 @@ vanguard_register_gates(
 )
 
 set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")
+set_tests_properties(sse_tests DIRECTORY userspace/libs/sse PROPERTIES LABELS "unit")
+set_tests_properties(json_tests DIRECTORY userspace/libs/json PROPERTIES LABELS "unit")
+set_tests_properties(http_tests DIRECTORY userspace/libs/http PROPERTIES LABELS "unit")
+set_tests_properties(gguf_tests DIRECTORY userspace/libs/gguf PROPERTIES LABELS "unit")
+set_tests_properties(tokenizer_tests DIRECTORY userspace/libs/tokenizer PROPERTIES LABELS "unit")
+set_tests_properties(speculative_tests DIRECTORY userspace/libs/speculative PROPERTIES LABELS "unit")
+set_tests_properties(compute_tests DIRECTORY userspace/libs/compute PROPERTIES LABELS "unit")
+set_tests_properties(opencl_tests DIRECTORY userspace/libs/opencl PROPERTIES LABELS "unit")
 set_tests_properties(qemu_uefi_boot_test PROPERTIES LABELS "smoke" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)

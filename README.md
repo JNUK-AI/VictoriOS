@@ -5,7 +5,8 @@
 **VictoriOS** is a formally verified `x86_64` Symmetric Multiprocessing (`SMP`) reference microkernel operating system (`OS`) written in C++23.
 It runs a sovereign, self-assessed base `POSIX.1-2024` (Issue 8) userland with zero third-party runtime dependencies.
 Every kernel module, server, and library function traces back to `SysML` v2 models and automated proofs.
-Branch `beagle` always contains the Core OS of VictoriOS, without external `userspace/libs/` packages.
+Branch `beagle` always contains the Core OS of VictoriOS.
+This branch (`bulldog`) builds on `beagle` and carries external userspace libraries (`userspace/libs/`) and programs (`userspace/programs/`).
 
 ---
 
@@ -196,12 +197,17 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 
 ---
 
-## Core OS Branch (`beagle`) and Naming
+## Branch Structure (`beagle` and `bulldog`) and Naming
 
-![HMS Beagle](docs/assets/hms-beagle.webp)
+| Core OS (`beagle`) | Userspace (`bulldog`) |
+| :---: | :---: |
+| ![HMS Beagle](docs/assets/hms-beagle.webp) | ![HMS Bulldog](docs/assets/hms-bulldog.webp) |
+| Microkernel, `6` `Ring-3` servers, `libc`, and `XCU` userland | `beagle` Core OS plus `userspace/libs/` and `userspace/programs/` |
 
-Branch `beagle` is the branch that always contains the Core OS of VictoriOS.
-External libraries & programs under `userspace/libs+programs` stay outside this branch.
+Branch `beagle` always contains the Core OS of VictoriOS, without external userspace packages.
+Branch `bulldog` extends `beagle` with external userspace libraries and programs.
+It currently carries `8` verified libraries under `userspace/libs/`: `compute`, `gguf`, `http`, `json`, `opencl`, `speculative`, `sse`, and `tokenizer`.
+Each library keeps its own `SysML` v2 models, formal proofs, and unit tests, with zero dependencies on Core OS internals.
 
 **`HMS` Victory (`1765`):** Chatham Dockyard launched `HMS` Victory in `1765` as a `104`-gun first-rate Royal Navy ship of the line.
 She served as Admiral Horatio Nelson's flagship at the Battle of Trafalgar (`1805`), securing British naval supremacy.
@@ -210,3 +216,7 @@ Still in commission at Portsmouth as the world's oldest commissioned warship, sh
 **`HMS` Beagle (`1820`):** Woolwich Dockyard launched `HMS` Beagle in `1820` as a Cherokee-class brig-sloop, later refitted as a survey barque.
 Under Captain Robert FitzRoy, her second voyage (`1831`–`1836`) circumnavigated the globe and charted South American coasts with precision chronometers.
 Carrying naturalist Charles Darwin, that expedition inspired *On the Origin of Species* and reshaped modern science.
+
+**`HMS` Bulldog (`1930`):** Swan Hunter built `HMS` Bulldog (`H91`) as a Royal Navy B-class destroyer, launched in `1930`.
+On `1941-05-09`, her boarding party captured an intact German Enigma machine and naval codebooks from submarine `U-110`.
+That capture gave Bletchley Park vital naval cipher keys during the Battle of the Atlantic.

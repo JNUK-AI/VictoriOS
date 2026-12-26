@@ -4,6 +4,14 @@ package VictoriosArchitecture {
     private import VictoriosSmpArchitecture::*;
     private import VictoriosSyscallAbi::*;
     private import VictoriosIpcProtocol::*;
+    private import SSEBlocks::*;
+    private import JsonBlocks::*;
+    private import HttpBlocks::*;
+    private import GgufBlocks::*;
+    private import TokenizerBlocks::*;
+    private import SpeculativeBlocks::*;
+    private import ComputeBlocks::*;
+    private import OpenCLBlocks::*;
 
     port def SyscallPort {
         doc /* Fast x86_64 syscall/sysret entry port into the microkernel. */
@@ -126,6 +134,18 @@ package VictoriosArchitecture {
         doc /* Sovereign static-PIE multi-call XCU utilities, /bin/sh, and POSIX.1-2024 userland applications. */
     }
 
+    part def ExternalUserspaceLibraries {
+        doc /* Isolated hosted C++23 libraries under userspace/libs/ with local models and proofs. */
+        part sse : SSEStreamEncoder;
+        part json : JsonCodecAndValidator;
+        part http : HttpCodec;
+        part gguf : GgufReader;
+        part tokenizer : BpeTokenizerComponent;
+        part speculative : NgramProposerComponent;
+        part compute : ComputeHal;
+        part opencl : OpenCLComputeBackend;
+    }
+
     part def ModuleDagSpec {
         doc /* Acyclic dependency graph across the 15 header modules under include/victorios/. */
         attribute typesDeps : String = "";
@@ -153,6 +173,7 @@ package VictoriosArchitecture {
         part servers : UserspaceServers;
         part libc : InTreeLibc;
         part userland : PosixUserland;
+        part libs : ExternalUserspaceLibraries;
     }
 
     part victorios : VictoriOsSystem;

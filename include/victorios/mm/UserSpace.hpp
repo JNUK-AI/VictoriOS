@@ -410,6 +410,7 @@ public:
         const uint64_t dstPml4 = create(kernelPml4Phys);
         if (dstPml4 == 0ULL)
             return 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         auto cleanupFn = [&]() noexcept { (void)destroyUserSpace(dstPml4); };
         victorios::types::ScopeExit cleanup(victorios::types::move(cleanupFn));
 
@@ -442,6 +443,7 @@ public:
         const uint64_t dstPml4 = create(kernelPml4Phys);
         if (dstPml4 == 0ULL)
             return 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         auto cleanupFn = [&]() noexcept { (void)destroyUserSpace(dstPml4); };
         victorios::types::ScopeExit cleanup(victorios::types::move(cleanupFn));
 

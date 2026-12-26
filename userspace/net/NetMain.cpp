@@ -124,6 +124,7 @@ static void initializeNicHardware(NetServerState& state) noexcept
     }
 
     static const char kNicOk[] = "[VICTORIOS] Net e1000: OK\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)victorios::user::sysWriteDebug(kNicOk, sizeof(kNicOk) - 1U);
     if (victorios::user::sysIrqAck(5U) == 0LL) {
         state.nic.enableInterrupts(victorios::hal::kE1000ImsRxt0 | victorios::hal::kE1000ImsTxdw);
@@ -138,10 +139,12 @@ static void initializeNicHardware(NetServerState& state) noexcept
 static void acknowledgeNicIrq(NetServerState& state) noexcept
 {
     (void)state.nic.readAndClearInterrupts();
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)victorios::user::sysIrqAck(5U);
     if (!state.irqVerified) {
         state.irqVerified          = true;
         static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
     }
 }
@@ -418,6 +421,7 @@ static bool dispatchAdminOp(NetServerState& state, victorios::ipc::SharedIpcBuff
         if (state.irqEnabled)
             state.nic.disableInterrupts();
         rep.regs[0] = 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysIpcReply(&rep);
         victorios::user::sysExit(0LL);
     default:

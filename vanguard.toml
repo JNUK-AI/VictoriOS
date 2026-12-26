@@ -159,6 +159,65 @@ tla_globs = ["userspace/**/verification/tla/*.tla"]
 bmc_dirs = ["verification/bmc"]
 bmc_globs = ["userspace/**/verification/bmc/*.cpp"]
 bmc_include_dirs = ["include"]
+bmc_overflow_check = true
+bmc_unsigned_overflow_check = false
+require_bmc_mutator_coverage = true
+bmc_mutator_waivers = [
+    "include/victorios/elf/Elf64.hpp",
+    "include/victorios/elf/ExecOps.hpp",
+    "include/victorios/elf/RelocateOps.hpp",
+    "include/victorios/fs/Ext2Alloc.hpp",
+    "include/victorios/fs/Ext2Cache.hpp",
+    "include/victorios/fs/Ext2Dir.hpp",
+    "include/victorios/fs/Ext2Fs.hpp",
+    "include/victorios/fs/Ext2Types.hpp",
+    "include/victorios/fs/VfsCore.hpp",
+    "include/victorios/fs/VfsOps.hpp",
+    "include/victorios/fs/VfsTypes.hpp",
+    "include/victorios/hal/CmosRtc.hpp",
+    "include/victorios/hal/Pci.hpp",
+    "include/victorios/hal/Ps2Keyboard.hpp",
+    "include/victorios/hal/SerialConsole.hpp",
+    "include/victorios/hal/Vt100Terminal.hpp",
+    "include/victorios/ipc/CNode.hpp",
+    "include/victorios/ipc/ServiceProtocol.hpp",
+    "include/victorios/libc/FloatParseOps.hpp",
+    "include/victorios/libc/FormatSpec.hpp",
+    "include/victorios/libc/MemStreamOps.hpp",
+    "include/victorios/libc/PatternOps.hpp",
+    "include/victorios/libc/PrintfScanf.hpp",
+    "include/victorios/libc/RegexCompile.hpp",
+    "include/victorios/libc/RegexExec.hpp",
+    "include/victorios/libc/Runtime.hpp",
+    "include/victorios/libc/SearchOps.hpp",
+    "include/victorios/libc/StringOps.hpp",
+    "include/victorios/libc/SyncOps.hpp",
+    "include/victorios/libc/SyslogOps.hpp",
+    "include/victorios/libc/WordexpOps.hpp",
+    "include/victorios/mm/PageTableWalk.hpp",
+    "include/victorios/mm/PhysicalAllocator.hpp",
+    "include/victorios/mm/UserSpace.hpp",
+    "include/victorios/mm/UserSpaceCow.hpp",
+    "include/victorios/mm/VmSyscallOps.hpp",
+    "include/victorios/net/NetIpUdp.hpp",
+    "include/victorios/net/NetProtocols.hpp",
+    "include/victorios/net/NetStack.hpp",
+    "include/victorios/net/NetTcpEngine.hpp",
+    "include/victorios/smp/SpinLock.hpp",
+    "include/victorios/sys/Credentials.hpp",
+    "include/victorios/sys/FileLockTable.hpp",
+    "include/victorios/sys/InitSupervision.hpp",
+    "include/victorios/sys/LoopbackSocket.hpp",
+    "include/victorios/sys/PosixMqTable.hpp",
+    "include/victorios/sys/ProcessTable.hpp",
+    "include/victorios/sys/Pty.hpp",
+    "include/victorios/sys/PtyLineDiscipline.hpp",
+    "include/victorios/sys/ServerLock.hpp",
+    "include/victorios/sys/SignalState.hpp",
+    "include/victorios/xcu/ShellArithExpand.hpp",
+    "include/victorios/xcu/XcuTextCore.hpp",
+]
+max_bmc_mutator_waivers = 53
 vacuity_macro = "VICTORIOS_BMC_VACUITY_PROBE"
 vacuity_probe_id = "VANGUARD_VACUITY_PROBE"
 smt_max_mem_mb = 4096
@@ -338,23 +397,29 @@ binary_name = "victorios_host_cov"
 compiler = "/usr/bin/clang++"
 timeout_s = 180.0
 require_all_glob = "tests/host/*.cpp"
+require_fuzz_assertions = true
+forbid_ndebug_in_sanitisers = true
+require_unsigned_overflow_sanitiser = true
+require_stateful_differential_fuzz = true
+min_stateful_fuzz_runs = 5000
 include_dirs = ["include"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_parsers"
 source = "tests/fuzz/FuzzParsers.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=512", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_core_subsystems"
+kind = "stateful_differential"
 source = "tests/fuzz/FuzzCoreSubsystems.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.test_suites]]
 name = "sanitizer_host_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "tests/host/AcpiIoApicTest.cpp",
     "tests/host/AhciBlockTest.cpp",
@@ -385,7 +450,7 @@ ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "sanitizer_host_sys_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "tests/host/CredentialsTest.cpp",
     "tests/host/Ext2FsTest.cpp",
@@ -426,7 +491,7 @@ ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "sanitizer_host_libc_xcu_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "tests/host/CoreReadinessTest.cpp",
     "tests/host/CxxAbiLandingTest.cpp",
@@ -454,6 +519,8 @@ ASAN_OPTIONS = "detect_leaks=0"
 profile = "full"
 default_timeout_s = 120.0
 require_explicit_waivers = true
+require_resilience_rollback_gates = true
+min_resilience_fault_gates = 1
 
 [[testing.gates]]
 id = "unit_all"
@@ -497,10 +564,13 @@ id = "fuzz_core_smoke"
 category = "fuzz"
 driver = "cpp_sanitisers"
 timeout_s = 120.0
+require_fuzz_assertions = true
+forbid_ndebug_in_sanitisers = true
+require_unsigned_overflow_sanitiser = true
 test_suites = []
 fuzz_targets = [
-    { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
-    { name = "fuzz_core_subsystems", source = "tests/fuzz/FuzzCoreSubsystems.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"], run_args = ["-runs=1000", "-max_len=1024", "-close_fd_mask=3"] },
+    { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
+    { name = "fuzz_core_subsystems", kind = "stateful_differential", source = "tests/fuzz/FuzzCoreSubsystems.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"] },
 ]
 
 [[testing.gates]]
@@ -537,6 +607,7 @@ scan_roots = [
 id = "resilience_fault_paths"
 category = "resilience"
 driver = "command"
+fault_injection = true
 cmd = ["{build_dir}/victorios_host_tests", "--gtest_filter=*Reject*:*Invalid*:*Error*:*Fail*:*Overflow*:*OutOf*:*Fault*:*Guard*:*Rollback*:*Bounds*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
 tests_run = 98
@@ -603,6 +674,9 @@ clang_timeout_s = 90.0
 clang_workers = 0
 clang_max_json_mb = 2048
 use_clang_ast = true
+forbid_void_cast_calls = true
+forbid_overflow_prone_ceil_div = true
+extra_cpp23_features = ["best-effort-cleanup"]
 enforce_namespace_matches_directory = true
 namespace_root_prefix = ""
 namespace_strip_prefix = "victorios"

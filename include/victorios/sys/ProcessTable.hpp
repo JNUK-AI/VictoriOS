@@ -649,6 +649,7 @@ public:
             return victorios::abi::kErrNoEnt;
 
         if (sig == kSigKill) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
             (void)markExited(targetPid, 128 + static_cast<int32_t>(kSigKill));
             return 0LL;
         }

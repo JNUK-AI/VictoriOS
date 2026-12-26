@@ -272,6 +272,7 @@ bool handleUserCpuException(victorios::arch::x86_64::InterruptFrame* frame) noex
     frame->rflags &= ~((1ULL << 8U) | (1ULL << 18U));
     int32_t sig  = victorios::sys::kSigNumSegv;
     int32_t code = 1;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - return status intentionally unused on best-effort path
     (void)victorios::sys::mapUserExceptionToSignal(frame->vector, sig, code);
     victorios::sched::ThreadControlBlock* cur = st.scheduler.currentThreadForCpu(currentCpuId());
     if ((cur != nullptr) && cur->isUser && (cur->signalTableIdx < kMaxSignalTables)) {
@@ -635,6 +636,7 @@ bool kernelRandomBytes(uint8_t* dst, size_t len) noexcept
 uint64_t kernelRandomU64() noexcept
 {
     uint64_t val = 0ULL;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort entropy fill on fallback path
     (void)kernelRandomBytes(static_cast<uint8_t*>(static_cast<void*>(&val)), sizeof(val));
     return val;
 }

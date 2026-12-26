@@ -33,42 +33,63 @@ public:
         m_chrootDir[0] = '/';
         m_chrootDir[1] = '\0';
         m_chrootLen    = 1U;
+        initBootstrapDirs();
+    }
 
-        (void)createNodeRaw("/", NodeKind::Directory, false, 0x1EDU);
-        (void)createNodeRaw("/dev", NodeKind::Directory, false, 0x1EDU);
-        const int32_t conIdx = createNodeRaw("/dev/console", NodeKind::CharDevice, false, 0x1B6U);
-        if (conIdx >= 0)
-            m_nodes[static_cast<size_t>(conIdx)].deviceKind = DeviceKind::Console;
-        const int32_t nullIdx = createNodeRaw("/dev/null", NodeKind::CharDevice, false, 0x1B6U);
-        if (nullIdx >= 0)
-            m_nodes[static_cast<size_t>(nullIdx)].deviceKind = DeviceKind::Null;
-        const int32_t zeroIdx = createNodeRaw("/dev/zero", NodeKind::CharDevice, false, 0x1B6U);
-        if (zeroIdx >= 0)
-            m_nodes[static_cast<size_t>(zeroIdx)].deviceKind = DeviceKind::Zero;
-        const int32_t rtc0Idx = createNodeRaw("/dev/rtc0", NodeKind::CharDevice, false, 0x1A4U);
-        if (rtc0Idx >= 0)
-            m_nodes[static_cast<size_t>(rtc0Idx)].deviceKind = DeviceKind::Rtc;
-        const int32_t rtcIdx = createNodeRaw("/dev/rtc", NodeKind::CharDevice, false, 0x1A4U);
-        if (rtcIdx >= 0)
-            m_nodes[static_cast<size_t>(rtcIdx)].deviceKind = DeviceKind::Rtc;
-        const int32_t ptmxIdx = createNodeRaw("/dev/ptmx", NodeKind::CharDevice, false, 0x1B6U);
-        if (ptmxIdx >= 0)
-            m_nodes[static_cast<size_t>(ptmxIdx)].deviceKind = DeviceKind::Ptmx;
-        const int32_t fbIdx = createNodeRaw("/dev/fb0", NodeKind::CharDevice, false, 0x1B0U);
-        if (fbIdx >= 0)
-            m_nodes[static_cast<size_t>(fbIdx)].deviceKind = DeviceKind::Framebuffer;
-        const int32_t inputIdx = createNodeRaw("/dev/input0", NodeKind::CharDevice, false, 0x1B0U);
-        if (inputIdx >= 0)
-            m_nodes[static_cast<size_t>(inputIdx)].deviceKind = DeviceKind::Input;
-        (void)createNodeRaw("/dev/pts", NodeKind::Directory, false, 0x1EDU);
-        (void)createNodeRaw("/etc", NodeKind::Directory, false, 0x1EDU);
-        (void)createNodeRaw("/bin", NodeKind::Directory, false, 0x1EDU);
-        (void)createNodeRaw("/tmp", NodeKind::Directory, false, 0x1FFU | victorios::sys::kModeSticky);
-        (void)createNodeRaw("/root", NodeKind::Directory, false, 0x1EDU);
-        (void)createNodeRaw("/proc", NodeKind::Directory, false, 0x16DU);
-        (void)createNodeRaw("/usr", NodeKind::Directory, false, 0x1EDU);
-        (void)createNodeRaw("/usr/lib", NodeKind::Directory, false, 0x1EDU);
-        (void)createNodeRaw("/usr/lib/locale", NodeKind::Directory, false, 0x1EDU);
+    /// @brief Static bootstrap directory entry.
+    /// @satisfies VICTORIOS-SRV-VFS-001-05
+    struct BootstrapDir {
+        /// @brief Absolute directory path.
+        const char* path;
+        /// @brief Permission mode bits.
+        uint32_t mode;
+    };
+    /// @brief Static bootstrap device entry.
+    /// @satisfies VICTORIOS-SRV-VFS-001-05
+    struct BootstrapDev {
+        /// @brief Absolute device node path.
+        const char* path;
+        /// @brief Permission mode bits.
+        uint32_t mode;
+        /// @brief Device dispatch kind.
+        DeviceKind kind;
+    };
+
+    /// @brief Create fixed root directories and standard character device nodes.
+    void initBootstrapDirs() noexcept
+    {
+        static constexpr BootstrapDir kDirs[] = {
+            { "/", 0x1EDU },
+            { "/dev", 0x1EDU },
+            { "/dev/pts", 0x1EDU },
+            { "/etc", 0x1EDU },
+            { "/bin", 0x1EDU },
+            { "/tmp", 0x1FFU | victorios::sys::kModeSticky },
+            { "/root", 0x1EDU },
+            { "/proc", 0x16DU },
+            { "/usr", 0x1EDU },
+            { "/usr/lib", 0x1EDU },
+            { "/usr/lib/locale", 0x1EDU },
+        };
+        static constexpr BootstrapDev kDevs[] = {
+            { "/dev/console", 0x1B6U, DeviceKind::Console },
+            { "/dev/null", 0x1B6U, DeviceKind::Null },
+            { "/dev/zero", 0x1B6U, DeviceKind::Zero },
+            { "/dev/rtc0", 0x1A4U, DeviceKind::Rtc },
+            { "/dev/rtc", 0x1A4U, DeviceKind::Rtc },
+            { "/dev/ptmx", 0x1B6U, DeviceKind::Ptmx },
+            { "/dev/fb0", 0x1B0U, DeviceKind::Framebuffer },
+            { "/dev/input0", 0x1B0U, DeviceKind::Input },
+        };
+        for (size_t i = 0U; i < (sizeof(kDirs) / sizeof(kDirs[0])); ++i) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - static bootstrap VFS node creation
+            (void)createNodeRaw(kDirs[i].path, NodeKind::Directory, false, kDirs[i].mode);
+        }
+        for (size_t i = 0U; i < (sizeof(kDevs) / sizeof(kDevs[0])); ++i) {
+            const int32_t idx = createNodeRaw(kDevs[i].path, NodeKind::CharDevice, false, kDevs[i].mode);
+            if (idx >= 0)
+                m_nodes[static_cast<size_t>(idx)].deviceKind = kDevs[i].kind;
+        }
     }
 
     /// @brief Populate read-only nodes from an in-memory Uniform Standard Tape Archive (USTAR) image.
@@ -77,6 +98,7 @@ public:
     size_t mountTarArchive(victorios::types::Span<const uint8_t> archive) noexcept
     {
         size_t imported = 0U;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - callback return count unused by caller
         (void)TarArchive::forEachEntry(archive, [&](const TarEntryView& entry) {
             if (importTarEntry(entry))
                 ++imported;
@@ -390,6 +412,7 @@ public:
             size_t baseLen   = 0U;
             if (!matchDirectChild(m_nodes[i].path, dirView, baseStart, baseLen) || (matched++ != entryIndex))
                 continue;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)statNode(static_cast<int32_t>(i), outStat);
             return static_cast<int64_t>(copyChildName(m_nodes[i].path + baseStart, baseLen, outName, outCap));
         }

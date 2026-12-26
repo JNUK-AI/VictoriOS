@@ -48,6 +48,7 @@ struct TlbShootdownState {
         vaStart             = virtualStart;
         pageCount           = pages;
         const uint32_t mask = (onlineMask & kAllSmpCpusMask) & ~(1U << initiator);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - atomic side effect return value unused
         (void)__atomic_add_fetch(&generation, 1ULL, __ATOMIC_ACQ_REL);
         __atomic_store_n(&pendingMask, mask, __ATOMIC_RELEASE);
         __atomic_store_n(&active, true, __ATOMIC_RELEASE);

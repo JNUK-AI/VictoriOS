@@ -104,6 +104,7 @@ public:
 
         m_initialized = true;
         for (uint8_t pin = 0U; pin < m_entryCount; ++pin)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)routeIrq(pin, IoApicRouteConfig { static_cast<uint8_t>(0x20U + pin), 0U, false, false, true });
         return true;
     }

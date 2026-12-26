@@ -34,6 +34,7 @@ static void initializeAhciController() noexcept
     if (ahciDriver().initialize(
             static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys), 1U)) {
         static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysWriteDebug(kBlkOk, sizeof(kBlkOk) - 1U);
     }
 }
@@ -99,6 +100,7 @@ static victorios::ipc::IpcMessage dispatchBlkRequest(
         if (ahci.isInitialized())
             (void)ahci.flush();
         rep.regs[0] = 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysIpcReply(&rep);
         victorios::user::sysExit(0LL);
     default:

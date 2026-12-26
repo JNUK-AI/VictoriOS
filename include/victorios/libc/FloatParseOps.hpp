@@ -16,9 +16,10 @@ namespace victorios::libc {
 constexpr uint64_t bigDivSmall(BigInt& a, uint64_t d) noexcept
 {
     uint64_t rem = 0ULL;
-    for (size_t i = a.len; i-- > 0U;) {
-        const uint64_t cur = (rem << 32U) | a.limb[i];
-        a.limb[i]          = static_cast<uint32_t>(cur / d);
+    for (size_t i = a.len; i > 0U; --i) {
+        const size_t idx   = i - 1U;
+        const uint64_t cur = (rem << 32U) | a.limb[idx];
+        a.limb[idx]        = static_cast<uint32_t>(cur / d);
         rem                = cur % d;
     }
     while ((a.len > 0U) && (a.limb[a.len - 1U] == 0U))
@@ -435,10 +436,11 @@ constexpr void bigRound(const BigFloat64& bf, int keepBits, uint64_t& outMant, i
         uint64_t r = bf.mant;
         int exp2   = bf.exp2;
         if (bf.guard && (bf.sticky || ((r & 1ULL) != 0ULL))) {
-            ++r;
-            if (r == 0ULL) {
+            if (r == UINT64_MAX) {
                 r = 1ULL << 63U;
                 ++exp2;
+            } else {
+                ++r;
             }
         }
         outMant = r;

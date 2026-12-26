@@ -1,3 +1,4 @@
+// @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/ipc/Capability.hpp"
 
 #include <stddef.h>

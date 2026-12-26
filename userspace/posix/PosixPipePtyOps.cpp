@@ -367,6 +367,7 @@ static void handlePtyTcsetattr(RequestContext& ctx, const victorios::sys::FdEntr
         victorios::ipc::IpcMessage vRep {};
         vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::ConsoleSetMode);
         vReq.regs[0] = (t.c_lflag & victorios::sys::kICanon) != 0U ? 1ULL : 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep);
         ctx.rep.regs[0] = 0ULL;
         ctx.rep.regs[1] = 1ULL;

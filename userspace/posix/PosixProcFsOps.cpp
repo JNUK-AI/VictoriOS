@@ -87,6 +87,7 @@ static size_t renderPerPidProcFile(victorios::sys::ProcPathKind kind, int32_t pi
     if (kind == victorios::sys::ProcPathKind::PidStatus) {
         uint64_t sigIgn = 0ULL;
         if (target->kernelTid != 0ULL)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
             (void)victorios::user::sysQuerySigIgn(target->kernelTid, sigIgn);
         return victorios::sys::ProcFs::renderPidStatus(*target, out, cap, sigIgn);
     }
@@ -512,6 +513,7 @@ static int64_t populateFileMmapCache(RequestContext& ctx, int32_t pid, int32_t n
     const int64_t readRc = readVfsFileIntoBuffer(
         ctx.vfsBuf, nodeIdx, __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(mapped)), allocBytes, copied);
     if ((readRc < 0LL) || (copied == 0ULL)) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), allocBytes);
         return readRc < 0LL ? readRc : 1LL;
     }
@@ -524,10 +526,12 @@ static int64_t populateFileMmapCache(RequestContext& ctx, int32_t pid, int32_t n
     const uint32_t capSlot = freeSlot >= 0 ? (kFileMmapCapSlotBase + static_cast<uint32_t>(freeSlot)) : 0U;
     bool capFailed         = (freeSlot < 0);
     if (!capFailed) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysCapRevoke(capSlot);
         capFailed = (victorios::user::sysVmCreateSharedCap(static_cast<uint64_t>(mapped), reportPages, capSlot) != 0LL);
     }
     if (capFailed) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), allocBytes);
         return victorios::abi::kErrNoMem;
     }
@@ -599,16 +603,20 @@ static void handleShutdown(RequestContext& ctx) noexcept
     victorios::ipc::IpcMessage iReq {};
     victorios::ipc::IpcMessage iRep {};
     iReq.label = 0x1103ULL;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(7U, &iReq, &iRep);
     victorios::ipc::IpcMessage vReq {};
     victorios::ipc::IpcMessage vRep {};
     vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::Shutdown);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep);
     victorios::ipc::IpcMessage nReq {};
     victorios::ipc::IpcMessage nRep {};
     nReq.label = static_cast<uint64_t>(victorios::ipc::NetOp::ServerShutdown);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(st.activeNetEp, &nReq, &nRep);
     ctx.rep.regs[0] = 0ULL;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)victorios::user::sysIpcReply(&ctx.rep);
     victorios::user::sysExit(0LL);
 }

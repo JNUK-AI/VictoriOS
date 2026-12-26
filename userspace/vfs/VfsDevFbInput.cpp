@@ -48,6 +48,7 @@ bool forwardFbOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcMess
         dReq.label   = static_cast<uint64_t>(victorios::ipc::DriverOp::FbGetMapCap);
         dReq.regs[0] = req.regs[0];
         dReq.regs[1] = kVfsFbRelayCapSlot;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysCapRevoke(kVfsFbRelayCapSlot);
         break;
     case victorios::ipc::VfsOp::FbRelease:

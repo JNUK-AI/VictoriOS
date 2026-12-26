@@ -164,6 +164,7 @@ static void armPendingSetIdExec(RequestContext& ctx, size_t execResolved, const 
     victorios::ipc::IpcMessage cRep {};
     cReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Close);
     cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(execNode));
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(st.activeVfsEp, &cReq, &cRep);
     st.hasLastVfsCreds[ctx.workerId] = false;
     syncVfsCallerCreds(ctx.workerId, *ctx.vfsBuf, ctx.proc->creds);
@@ -311,10 +312,12 @@ static void handleSetRlimit(RequestContext& ctx) noexcept
     ctx.proc->rlimCur[resIdx] = ctx.req.regs[2];
     ctx.proc->rlimMax[resIdx] = ctx.req.regs[3];
     if ((ctx.proc->kernelTid != 0ULL) && (resIdx == 9U)) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitAs),
             ctx.req.regs[2], ctx.req.regs[3], ctx.proc->kernelTid);
     }
     if ((ctx.proc->kernelTid != 0ULL) && (resIdx == 8U)) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SetRlimitMemlock),
             ctx.req.regs[2], ctx.req.regs[3], ctx.proc->kernelTid);
     }
@@ -425,6 +428,7 @@ static void handleSetScheduler(RequestContext& ctx) noexcept
     target->schedPolicy   = policy;
     target->schedPriority = prio;
     if (target->kernelTid != 0ULL) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SchedSetPolicy),
             target->kernelTid, static_cast<uint64_t>(policy), static_cast<uint64_t>(prio));
     }
@@ -468,6 +472,7 @@ static void handleSetParam(RequestContext& ctx) noexcept
     }
     target->schedPriority = prio;
     if (target->kernelTid != 0ULL) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SchedSetPolicy),
             target->kernelTid, static_cast<uint64_t>(target->schedPolicy), static_cast<uint64_t>(prio));
     }

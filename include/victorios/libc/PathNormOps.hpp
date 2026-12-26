@@ -68,10 +68,11 @@ constexpr int daysInMonth(int64_t year, int mon) noexcept
 constexpr int64_t daysFromCivil(int64_t y, unsigned m, unsigned d) noexcept
 {
     y -= m <= 2U;
-    const int64_t era  = (y >= 0LL ? y : y - 399LL) / 400LL;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400LL);
-    const unsigned doy = (153U * (m + (m > 2U ? -3U : 9U)) + 2U) / 5U + d - 1U;
-    const unsigned doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+    const int64_t era       = (y >= 0LL ? y : y - 399LL) / 400LL;
+    const unsigned yoe      = static_cast<unsigned>(y - era * 400LL);
+    const unsigned shiftedM = (m > 2U) ? (m - 3U) : (m + 9U);
+    const unsigned doy      = (153U * shiftedM + 2U) / 5U + d - 1U;
+    const unsigned doe      = yoe * 365U + yoe / 4U - yoe / 100U + doy;
     return era * 146097LL + static_cast<int64_t>(doe) - 719468LL;
 }
 
@@ -91,7 +92,7 @@ constexpr void civilFromDays(int64_t z, int64_t& y, unsigned& m, unsigned& d) no
     const unsigned doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
     const unsigned mp  = (5U * doy + 2U) / 153U;
     d                  = doy - (153U * mp + 2U) / 5U + 1U;
-    m                  = mp + (mp < 10U ? 3U : -9U);
+    m                  = (mp < 10U) ? (mp + 3U) : (mp - 9U);
     y += (m <= 2U);
 }
 
@@ -287,6 +288,7 @@ inline bool combineInputPath(const char* inputPath, const char* cwd, char* combi
     if (inputPath[0] == '/') {
         if (strLen(inputPath) >= cap)
             return false;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded copy into pre-validated destination buffer
         (void)strCpy(combined, inputPath);
         return true;
     }
@@ -642,6 +644,7 @@ inline bool parseTzSpec(const char* s, TzRule& out) noexcept
     if (*p == '\0') {
         out.hasDst = false;
         out.valid  = true;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded copy into pre-validated destination buffer
         (void)strCpy(out.dstName, out.stdName);
         out.dstWestSec = out.stdWestSec;
         return true;

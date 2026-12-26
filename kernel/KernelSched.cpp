@@ -213,6 +213,7 @@ void applyDeliveredSignalMask(victorios::sched::ThreadControlBlock* cur, const v
     if (((act.flags & victorios::sys::kSigFlagResetHand) != 0U) && (cur->signalTableIdx < kMaxSignalTables)) {
         victorios::sys::KernelSigAction resetAct {};
         victorios::smp::ScopedLockGuard sigGuard(kernelState().signalLock);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
         (void)kernelState().signalTables[cur->signalTableIdx].setAction(sigInfo.sig, resetAct);
     }
 }

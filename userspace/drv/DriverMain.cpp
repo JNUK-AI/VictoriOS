@@ -18,6 +18,7 @@ static void writeSerialChunked(victorios::types::StringView text) noexcept
     while (off < text.size()) {
         const size_t rem   = text.size() - off;
         const size_t chunk = rem < victorios::abi::kMaxDebugWriteBytes ? rem : victorios::abi::kMaxDebugWriteBytes;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysWriteDebug(text.data() + off, chunk);
         off += chunk;
     }
@@ -546,6 +547,7 @@ static victorios::ipc::IpcMessage dispatchDriverRequest(
     // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
     case DriverOp::Shutdown:
         rep.regs[0] = 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysIpcReply(&rep);
         victorios::user::sysExit(0LL);
     default:
@@ -602,6 +604,7 @@ static int64_t replyAndReceiveDriver(
         return victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req);
     if (victorios::user::sysIpcReply(&pendingRep) != 0LL)
         return victorios::abi::kErrIo;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
     return victorios::user::sysIpcReceive(1U, &req);
 }
@@ -628,6 +631,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
     const victorios::types::Span<const uint8_t> tarSpan(ctx.ramdisk, static_cast<size_t>(ctx.ramdiskBytes));
     ctx.interactiveMode = victorios::fs::TarArchive::findEntry(tarSpan, "etc/interactive", interactiveEntry);
     if (ctx.interactiveMode) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::rawSyscall3(
             static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole), 0ULL, 0ULL, 2ULL);
     }

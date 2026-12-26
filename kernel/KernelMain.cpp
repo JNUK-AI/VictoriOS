@@ -712,6 +712,7 @@ extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::
     victorios::kernel::enableCpuSecurityFeatures();
     victorios::kernel::seedKernelEntropy(bootInfo);
     uint64_t guard = 0ULL;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort entropy fill on fallback path
     (void)victorios::kernel::kernelRandomBytes(static_cast<uint8_t*>(static_cast<void*>(&guard)), sizeof(guard));
     guard &= ~0xFFULL;
     if (guard != 0ULL) {

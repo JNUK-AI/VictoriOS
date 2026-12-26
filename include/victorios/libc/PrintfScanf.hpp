@@ -101,7 +101,7 @@ inline void buildHexFloatText(const HexFloatArgs& hf, int precision, HexFloatTex
 inline int formatExponentRev(int expVal, int minDigits, char& expSign, char* expBuf) noexcept
 {
     expSign     = (expVal < 0) ? '-' : '+';
-    uint32_t ae = (expVal < 0) ? (0U - static_cast<uint32_t>(expVal)) : static_cast<uint32_t>(expVal);
+    uint32_t ae = (expVal < 0) ? (static_cast<uint32_t>(-(expVal + 1)) + 1U) : static_cast<uint32_t>(expVal);
     int len     = 0;
     if (ae == 0U)
         expBuf[len++] = '0';
@@ -473,7 +473,7 @@ inline void emitPrintfSigned(EmitFn& emit, const PrintfSpec& sp, VarArgs& args, 
             sval = static_cast<short>(sval);
     }
     const bool neg     = sval < 0LL;
-    const uint64_t mag = neg ? (0ULL - static_cast<uint64_t>(sval)) : static_cast<uint64_t>(sval);
+    const uint64_t mag = neg ? (static_cast<uint64_t>(-(sval + 1LL)) + 1ULL) : static_cast<uint64_t>(sval);
     PrintfSpec intSp   = sp;
     intSp.altForm      = false;
     emitInteger(emit, IntFormatArgs { mag, neg, 10U, false }, intSp, total);

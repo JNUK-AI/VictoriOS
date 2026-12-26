@@ -6,6 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VICTORIOS_ALLOW_UNSIGNED_WRAP
+#if defined(__clang__)
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP [[clang::no_sanitize("unsigned-integer-overflow")]]
+#else
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP
+#endif
+#endif
+
 namespace victorios::sys {
 
 /// @brief Maximum supplementary group identifiers tracked per process (`NGROUPS_MAX` bound).
@@ -427,6 +435,7 @@ private:
     /// @brief Expand a 64-byte input block into 64 `SHA-256` message schedule words.
     /// @param block Pointer to 64 input bytes.
     /// @param w Output array of 64 schedule words.
+    VICTORIOS_ALLOW_UNSIGNED_WRAP
     static void prepareSchedule(const uint8_t* block, uint32_t (&w)[64]) noexcept
     {
         for (size_t i = 0U; i < 16U; ++i) {
@@ -443,6 +452,7 @@ private:
     /// @brief Execute one 64-round `SHA-256` block compression.
     /// @param block Pointer to 64 input bytes.
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    VICTORIOS_ALLOW_UNSIGNED_WRAP
     void compress(const uint8_t* block) noexcept
     {
         static constexpr uint32_t kRound[64] { 0x428A2F98U, 0x71374491U, 0xB5C0FBCFU, 0xE9B5DBA5U, 0x3956C25BU,

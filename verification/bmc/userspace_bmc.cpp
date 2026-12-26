@@ -1,3 +1,4 @@
+// @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/elf/UserElfLoader.hpp"
 #include "victorios/mm/SharedRegion.hpp"
 #include "victorios/mm/UserSpace.hpp"

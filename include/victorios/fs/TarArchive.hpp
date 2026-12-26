@@ -192,6 +192,7 @@ public:
             return false;
 
         bool found = false;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - callback return count unused by caller
         (void)forEachEntry(archive, [&](const TarEntryView& entry) {
             if (!found && equalStrings(entry.name, want)) {
                 outEntry = entry;
@@ -209,6 +210,7 @@ private:
     static TarEntryView buildEntryView(const TarHeader& hdr, victorios::types::Span<const uint8_t> payload) noexcept
     {
         uint64_t parsedMode = 0x1A4ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
         (void)parseOctal(hdr.mode, sizeof(hdr.mode), parsedMode);
         const bool isSym = (hdr.typeflag == '2');
         return TarEntryView {

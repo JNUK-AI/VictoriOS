@@ -116,6 +116,7 @@ protected:
         Ext2Inode parent {};
         if (readInodeRaw(parentIno, parent)) {
             ++parent.linksCount;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeInodeRaw(parentIno, parent);
         }
         return 0LL;
@@ -129,6 +130,7 @@ protected:
     {
         const uint32_t oldBlocks = m_sectorsPerBlock > 0U ? (target.blocks / m_sectorsPerBlock) : 0U;
         if (oldBlocks > kExt2DirectBlocks)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)freeIndirectRange(target, kExt2DirectBlocks, oldBlocks);
         for (uint32_t i = 0U; i < kExt2DirectBlocks; ++i) {
             if (target.blockPtr[i] != 0U) {
@@ -140,12 +142,14 @@ protected:
         target.size       = 0U;
         target.blocks     = 0U;
         target.dtime      = kExt2DeletedTime;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
         (void)writeInodeRaw(targetIno, target);
         freeInode(targetIno, true);
 
         Ext2Inode parent {};
         if (readInodeRaw(parentIno, parent) && (parent.linksCount > 0U)) {
             --parent.linksCount;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeInodeRaw(parentIno, parent);
         }
     }

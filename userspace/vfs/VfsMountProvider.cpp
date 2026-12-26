@@ -160,7 +160,9 @@ static int32_t allocExtMountHandle(uint32_t mountId, uint64_t provHandle, uint32
         h.providerHandle      = provHandle;
         h.refCount            = 1U;
         h.kind                = kind != 0U ? kind : 1U;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded copy into pre-validated destination buffer
         (void)copyBoundedStr(h.fullPath, sizeof(h.fullPath), fullPath);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded copy into pre-validated destination buffer
         (void)copyBoundedStr(h.relPath, sizeof(h.relPath), relPath);
         return victorios::fs::kExtMountHandleBase + static_cast<int32_t>(i);
     }

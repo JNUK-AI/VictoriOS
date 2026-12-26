@@ -177,7 +177,7 @@ TEST(Ext2FsTest, PersistsIndirectFilesTruncatesAndMaintainsStatFs)
     MockBlockDevice dev = makeFormattedExt2(256U, 64U);
     Ext2Fs<MockBlockDevice> fs;
 
-    Ext2StatFs sfs { };
+    Ext2StatFs sfs {};
     EXPECT_EQ(fs.statFs(sfs), victorios::abi::kErrNoDev);
     ASSERT_TRUE(fs.mount(dev));
     ASSERT_TRUE(fs.isMounted());
@@ -204,7 +204,7 @@ TEST(Ext2FsTest, PersistsIndirectFilesTruncatesAndMaintainsStatFs)
     EXPECT_FALSE(fs.isMounted());
     ASSERT_TRUE(fs.mount(dev));
 
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(fs.stat("/big.bin", st), 0LL);
     EXPECT_EQ(st.kind, NodeKind::File);
     EXPECT_EQ(st.sizeBytes, payload.size());
@@ -248,21 +248,21 @@ TEST(Ext2FsTest, ManagesDirectoriesRenamesHardLinksSymlinksAndChmod)
     // Rename directory across parents and verify child accessibility + chmod.
     ASSERT_EQ(fs.rename("/dirA/sub", "/dirB/moved"), 0LL);
     ASSERT_EQ(fs.chmod("/dirB/moved/f.txt", 0750U), 0LL);
-    VfsStat fst { };
+    VfsStat fst {};
     ASSERT_EQ(fs.stat("/dirB/moved/f.txt", fst), 0LL);
     EXPECT_EQ(fst.mode, 0750U);
 
     // Hard link & unlink preserve file content while link count > 0.
     ASSERT_EQ(fs.link("/dirB/moved/f.txt", "/hard.txt"), 0LL);
-    VfsStat hst { };
+    VfsStat hst {};
     ASSERT_EQ(fs.stat("/hard.txt", hst), 0LL);
-    VfsStat ost { };
+    VfsStat ost {};
     ASSERT_EQ(fs.stat("/dirB/moved/f.txt", ost), 0LL);
     EXPECT_EQ(hst.inode, ost.inode);
     EXPECT_EQ(hst.nlink, 2U);
     EXPECT_EQ(hst.dev, kExt2Dev);
     EXPECT_EQ(fs.unlink("/dirB/moved/f.txt"), 0LL);
-    uint8_t buf[32] { };
+    uint8_t buf[32] {};
     uint32_t hardIno = 0U;
     ASSERT_EQ(fs.openPath("/hard.txt", kOpenReadOnly, 0U, hardIno), 0LL);
     ASSERT_EQ(fs.readInode(hardIno, 0ULL, victorios::types::Span<uint8_t>(buf, sizeof(buf))),
@@ -277,13 +277,13 @@ TEST(Ext2FsTest, ManagesDirectoriesRenamesHardLinksSymlinksAndChmod)
     const std::string longTarget = "/dirB/moved/../../hard.txt_padding_012345678901234567890123456789012345";
     ASSERT_EQ(fs.symlink(victorios::types::StringView(longTarget.data(), longTarget.size()), "/long.lnk"), 0LL);
 
-    VfsStat lst { };
+    VfsStat lst {};
     ASSERT_EQ(fs.lstat("/fast.lnk", lst), 0LL);
     EXPECT_EQ(lst.kind, NodeKind::Symlink);
     ASSERT_EQ(fs.stat("/fast.lnk", fst), 0LL);
     EXPECT_EQ(fst.kind, NodeKind::File);
 
-    char linkBuf[256] { };
+    char linkBuf[256] {};
     const int64_t l1 = fs.readlink("/fast.lnk", linkBuf, sizeof(linkBuf));
     ASSERT_EQ(l1, 9LL);
     EXPECT_EQ(std::string(linkBuf, static_cast<size_t>(l1)), "/hard.txt");
@@ -297,8 +297,8 @@ TEST(Ext2FsTest, ManagesDirectoriesRenamesHardLinksSymlinksAndChmod)
     EXPECT_EQ(fs.stat("/loopA", fst), victorios::abi::kErrLoop);
 
     // ReadDir skips "." and ".." and enumerates children returning copied byte length.
-    char childName[64] { };
-    VfsStat childStat { };
+    char childName[64] {};
+    VfsStat childStat {};
     size_t count = 0U;
     for (;;) {
         const int64_t rc = fs.readDir(kExt2RootInode, count, childName, sizeof(childName), childStat);
@@ -329,7 +329,7 @@ TEST(Ext2FsTest, HandlesInvalidSuperblockAndMalformedOperations)
 
     MockBlockDevice dev = makeFormattedExt2(64U, 32U);
     ASSERT_TRUE(fs.mount(dev));
-    VfsStat st { };
+    VfsStat st {};
     EXPECT_EQ(fs.stat("/does/not/exist", st), victorios::abi::kErrNoEnt);
     EXPECT_EQ(fs.openPath("/does/not/exist", kOpenReadOnly, 0U, st.inode), victorios::abi::kErrNoEnt);
     EXPECT_EQ(fs.unlink("/"), victorios::abi::kErrIsDir);
@@ -340,7 +340,7 @@ TEST(Ext2FsTest, HandlesInvalidSuperblockAndMalformedOperations)
     EXPECT_FALSE(unmounted.sync());
     EXPECT_EQ(unmounted.stat("/", st), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.openPath("/", kOpenReadOnly, 0U, st.inode), victorios::abi::kErrIo);
-    uint8_t byteBuf[16] { };
+    uint8_t byteBuf[16] {};
     EXPECT_EQ(unmounted.readInode(2U, 0ULL, victorios::types::Span<uint8_t>(byteBuf, sizeof(byteBuf))),
         victorios::abi::kErrIo);
     EXPECT_EQ(
@@ -352,7 +352,7 @@ TEST(Ext2FsTest, HandlesInvalidSuperblockAndMalformedOperations)
     EXPECT_EQ(unmounted.rename("/x", "/y"), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.link("/x", "/y"), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.symlink("/x", "/y"), victorios::abi::kErrIo);
-    char lbuf[16] { };
+    char lbuf[16] {};
     EXPECT_EQ(unmounted.readlink("/x", lbuf, sizeof(lbuf)), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.chmodInode(2U, 0644U), victorios::abi::kErrIo);
     EXPECT_EQ(unmounted.readDir(2U, 0U, lbuf, sizeof(lbuf), st), victorios::abi::kErrIo);
@@ -374,7 +374,7 @@ TEST(Ext2FsTest, CoversEdgeCasesSparseReadsDirGrowthAndRenames)
     EXPECT_EQ(fs.openPath("/sparse.bin", kOpenDirectory, 0U, rootIno), victorios::abi::kErrNotDir);
     const uint8_t tailByte = 0x5AU;
     ASSERT_EQ(fs.writeInode(fIno, 2050ULL, victorios::types::Span<const uint8_t>(&tailByte, 1U)), 1LL);
-    uint8_t holeBuf[2060] { };
+    uint8_t holeBuf[2060] {};
     ASSERT_EQ(fs.readInode(fIno, 0ULL, victorios::types::Span<uint8_t>(holeBuf, sizeof(holeBuf))), 2051LL);
     EXPECT_EQ(holeBuf[0], 0U);
     EXPECT_EQ(holeBuf[1024], 0U);
@@ -383,7 +383,7 @@ TEST(Ext2FsTest, CoversEdgeCasesSparseReadsDirGrowthAndRenames)
     // Truncate flag on existing writable file resets size to 0.
     uint32_t truncIno = 0U;
     ASSERT_EQ(fs.openPath("/sparse.bin", kOpenWriteOnly | kOpenTrunc, 0U, truncIno), 0LL);
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(fs.stat("/sparse.bin", st), 0LL);
     EXPECT_EQ(st.sizeBytes, 0ULL);
 
@@ -394,7 +394,7 @@ TEST(Ext2FsTest, CoversEdgeCasesSparseReadsDirGrowthAndRenames)
     EXPECT_EQ(fs.rmdir("/sparse.bin"), victorios::abi::kErrNotDir);
     EXPECT_EQ(fs.rmdir("/missing_dir"), victorios::abi::kErrNoEnt);
     EXPECT_EQ(fs.unlink("/missing_file"), victorios::abi::kErrNoEnt);
-    char nm[32] { };
+    char nm[32] {};
     EXPECT_EQ(fs.readDir(fIno, 0U, nm, sizeof(nm), st), victorios::abi::kErrNotDir);
     EXPECT_EQ(
         fs.readInode(kExt2RootInode, 0ULL, victorios::types::Span<uint8_t>(holeBuf, 4U)), victorios::abi::kErrIsDir);
@@ -420,7 +420,7 @@ TEST(Ext2FsTest, CoversEdgeCasesSparseReadsDirGrowthAndRenames)
 
     // Force directory expansion beyond one 1024-byte block (many long names in /d2).
     for (int i = 0; i < 40; ++i) {
-        char path[64] { };
+        char path[64] {};
         std::snprintf(path, sizeof(path), "/d2/long_directory_entry_name_%02d", i);
         uint32_t ci = 0U;
         ASSERT_EQ(fs.openPath(path, kOpenCreate | kOpenWriteOnly, 0644U, ci), 0LL);
@@ -431,7 +431,7 @@ TEST(Ext2FsTest, CoversEdgeCasesSparseReadsDirGrowthAndRenames)
     ASSERT_EQ(fs.stat("/d2", st), 0LL);
     EXPECT_GE(st.sizeBytes, 2048ULL);
     size_t d2Idx = 0U;
-    VfsStat entryStat { };
+    VfsStat entryStat {};
     for (;;) {
         const int64_t rc = fs.readDir(st.inode, d2Idx, nm, sizeof(nm), entryStat);
         if (rc == 0LL)
@@ -484,7 +484,7 @@ TEST(Ext2FsTest, PersistsOwnershipAndTimestampsAcrossUnmountAndMount)
 
     // Remount and verify persisted on-disk inode metadata.
     ASSERT_TRUE(fs.mount(dev));
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(fs.stat("/meta.dat", st), 0LL);
     EXPECT_EQ(st.uid, 1000U);
     EXPECT_EQ(st.gid, 1001U);
@@ -492,7 +492,7 @@ TEST(Ext2FsTest, PersistsOwnershipAndTimestampsAcrossUnmountAndMount)
     EXPECT_EQ(st.mtimeSec, 1700000200LL);
     EXPECT_EQ(st.ctimeSec, 1700000500LL);
 
-    VfsStat lst { };
+    VfsStat lst {};
     ASSERT_EQ(fs.lstat("/meta.lnk", lst), 0LL);
     EXPECT_EQ(lst.uid, 77U);
     EXPECT_EQ(lst.gid, 88U);
@@ -533,7 +533,7 @@ TEST(Ext2FsTest, RejectsBadInodeSizeDanglingSymlinkCreateAndOffsetWraparound)
         fs.openPath("/dangling", kOpenCreate | kOpenExcl | kOpenReadWrite, 0644U, symIno), victorios::abi::kErrExist);
 
     // Locate symlink inode directly and ensure raw read/write/truncate reject it.
-    VfsStat symSt { };
+    VfsStat symSt {};
     ASSERT_EQ(fs.lstat("/dangling", symSt), 0LL);
     uint8_t byte = 0x41U;
     EXPECT_EQ(
@@ -563,23 +563,23 @@ TEST(Ext2FsTest, DefersUnlinkUntilReleaseAndEnforcesDacAndSetuidClearing)
     ASSERT_EQ(fs.writeInode(ino, 0ULL, victorios::types::Span<const uint8_t>(msg, 10U)), 10LL);
     ASSERT_TRUE(fs.retainInode(ino));
     ASSERT_EQ(fs.unlink("/open.bin"), 0LL);
-    VfsStat st { };
+    VfsStat st {};
     EXPECT_EQ(fs.stat("/open.bin", st), victorios::abi::kErrNoEnt);
 
-    uint8_t readBack[16] { };
+    uint8_t readBack[16] {};
     ASSERT_EQ(fs.readInode(ino, 0ULL, victorios::types::Span<uint8_t>(readBack, sizeof(readBack))), 10LL);
     EXPECT_EQ(std::memcmp(readBack, msg, 10U), 0);
 
-    Ext2StatFs before { };
+    Ext2StatFs before {};
     ASSERT_EQ(fs.statFs(before), 0LL);
     fs.releaseInode(ino);
-    Ext2StatFs after { };
+    Ext2StatFs after {};
     ASSERT_EQ(fs.statFs(after), 0LL);
     EXPECT_EQ(after.freeInodes, before.freeInodes + 1ULL);
     EXPECT_EQ(after.freeBlocks, before.freeBlocks + 1ULL);
 
     // Non-root DAC: ownership on create, +x traversal check, and setuid clearing.
-    victorios::sys::ProcessCredentials user { };
+    victorios::sys::ProcessCredentials user {};
     user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
@@ -769,7 +769,7 @@ TEST(Ext2FsTest, CachedBlockDeviceBuffersWritesHandlesEvictionAndFlushes)
     const uint8_t payload[] = "hello cached ext2";
     ASSERT_EQ(fs.writeInode(ino, 0ULL, victorios::types::Span<const uint8_t>(payload, sizeof(payload))),
         static_cast<int64_t>(sizeof(payload)));
-    uint8_t rx[sizeof(payload)] { };
+    uint8_t rx[sizeof(payload)] {};
     ASSERT_EQ(fs.readInode(ino, 0ULL, rx), static_cast<int64_t>(sizeof(rx)));
     EXPECT_EQ(std::memcmp(rx, payload, sizeof(payload)), 0);
     ASSERT_TRUE(fs.sync());

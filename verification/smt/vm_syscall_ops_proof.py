@@ -30,74 +30,40 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/mm/VmSyscallOps.hpp...")
-
-    # 1. RLIMIT_AS and MCL_FUTURE checks prevent 64-bit wraparound bypass.
+def _prove_rlimits() -> tuple[z3.IntNumRef, z3.BoolRef]:
     mapped = z3.Int("mapped")
     aligned = z3.Int("aligned")
     rlimit_as = z3.Int("rlimit_as")
     rlimit_mlock = z3.Int("rlimit_mlock")
     mlock_future = z3.Bool("mlock_future")
     in_u64 = z3.And(
-        mapped >= 0,
-        mapped <= U64_MAX,
-        aligned >= 0,
-        aligned <= U64_MAX,
-        rlimit_as >= 0,
-        rlimit_as <= U64_MAX,
-        rlimit_mlock >= 0,
-        rlimit_mlock <= U64_MAX,
+        mapped >= 0, mapped <= U64_MAX, aligned >= 0, aligned <= U64_MAX,
+        rlimit_as >= 0, rlimit_as <= U64_MAX, rlimit_mlock >= 0, rlimit_mlock <= U64_MAX,
     )
     as_reject = z3.And(rlimit_as != U64_MAX, z3.Or(aligned > rlimit_as, mapped > rlimit_as - aligned))
-    mlock_reject = z3.And(
-        mlock_future,
-        rlimit_mlock != U64_MAX,
-        z3.Or(aligned > rlimit_mlock, mapped > rlimit_mlock - aligned),
-    )
-    prove(
-        "rlimit_as_exact_no_wraparound_bypass",
-        z3.Implies(
-            z3.And(in_u64, rlimit_as != U64_MAX),
-            as_reject == (mapped + aligned > rlimit_as),
-        ),
-    )
+    mlock_reject = z3.And(mlock_future, rlimit_mlock != U64_MAX, z3.Or(aligned > rlimit_mlock, mapped > rlimit_mlock - aligned))
+    prove("rlimit_as_exact_no_wraparound_bypass", z3.Implies(z3.And(in_u64, rlimit_as != U64_MAX), as_reject == (mapped + aligned > rlimit_as)))
     prove(
         "rlimit_memlock_exact_no_wraparound_bypass",
-        z3.Implies(
-            z3.And(in_u64, mlock_future, rlimit_mlock != U64_MAX),
-            mlock_reject == (mapped + aligned > rlimit_mlock),
-        ),
+        z3.Implies(z3.And(in_u64, mlock_future, rlimit_mlock != U64_MAX), mlock_reject == (mapped + aligned > rlimit_mlock)),
     )
+    return aligned, z3.And(in_u64, as_reject)
 
-    # 2. Bump allocator never overflows or escapes [kUserMmapBase, kUserMmapLimit).
+
+def _prove_bump_and_shared(aligned: z3.ArithRef) -> tuple[z3.BoolRef, z3.BoolRef]:
     cursor = z3.Int("cursor")
     cursor_u64 = z3.And(cursor >= 0, cursor <= U64_MAX, aligned >= 0, aligned <= U64_MAX)
     eff_cursor = z3.If(cursor == 0, K_USER_MMAP_BASE, cursor)
-    bump_ok = z3.And(
-        aligned > 0,
-        eff_cursor >= K_USER_MMAP_BASE,
-        eff_cursor < K_USER_MMAP_LIMIT,
-        aligned <= K_USER_MMAP_LIMIT - eff_cursor,
-    )
+    bump_ok = z3.And(aligned > 0, eff_cursor >= K_USER_MMAP_BASE, eff_cursor < K_USER_MMAP_LIMIT, aligned <= K_USER_MMAP_LIMIT - eff_cursor)
     prove(
         "bump_allocator_confined_and_no_wrap",
-        z3.Implies(
-            z3.And(cursor_u64, bump_ok),
-            z3.And(
-                eff_cursor >= K_USER_MMAP_BASE,
-                eff_cursor + aligned <= K_USER_MMAP_LIMIT,
-                eff_cursor + aligned > eff_cursor,
-            ),
-        ),
+        z3.Implies(z3.And(cursor_u64, bump_ok), z3.And(eff_cursor >= K_USER_MMAP_BASE, eff_cursor + aligned <= K_USER_MMAP_LIMIT, eff_cursor + aligned > eff_cursor)),
     )
-
-    # 3. VmMapShared protection and alignment invariants (bitvector).
     map_len = z3.BitVec("map_len", 64)
     prot_and_off = z3.BitVec("prot_and_off", 64)
     prot_bits = prot_and_off & z3.BitVecVal(0x7, 64)
     max_span = z3.BitVecVal(K_USER_MMAP_LIMIT - K_USER_MMAP_BASE, 64)
-    valid_shared = z3.And(
+    accepted_shared = z3.And(
         map_len != z3.BitVecVal(0, 64),
         z3.ULE(map_len, max_span),
         (prot_and_off & z3.BitVecVal(0xFFFFFFF8, 64)) == z3.BitVecVal(0, 64),
@@ -105,42 +71,37 @@ def main() -> int:
     )
     aligned_bv = (map_len + z3.BitVecVal(4095, 64)) & ~z3.BitVecVal(4095, 64)
     prove(
-        "vm_map_shared_wx_and_page_alignment",
-        z3.Implies(
-            valid_shared,
-            z3.And(
-                (prot_bits & z3.BitVecVal(6, 64)) != z3.BitVecVal(6, 64),
-                (aligned_bv & z3.BitVecVal(4095, 64)) == z3.BitVecVal(0, 64),
-                z3.UGE(aligned_bv, map_len),
-                z3.ULE(aligned_bv, max_span),
+        "vm_map_shared_rejects_wx_and_aligns",
+        z3.And(
+            z3.Implies((prot_bits & z3.BitVecVal(6, 64)) == z3.BitVecVal(6, 64), z3.Not(accepted_shared)),
+            z3.Implies(
+                accepted_shared,
+                z3.And((aligned_bv & z3.BitVecVal(4095, 64)) == z3.BitVecVal(0, 64), z3.UGE(aligned_bv, map_len), z3.ULE(aligned_bv, max_span)),
             ),
         ),
     )
+    return z3.And(cursor_u64, bump_ok), accepted_shared
 
-    # 4. Saturating subtraction never underflows and matches exact clamped arithmetic.
+
+def _prove_saturating_sub() -> None:
     cur_bytes = z3.Int("cur_bytes")
     unmap_pages = z3.Int("unmap_pages")
     sub_u64 = z3.And(cur_bytes >= 0, cur_bytes <= U64_MAX, unmap_pages >= 0, unmap_pages <= U64_MAX)
     ovf_pages = unmap_pages > (U64_MAX // K_PAGE_SIZE)
-    sub_res = z3.If(
-        ovf_pages,
-        0,
-        z3.If(cur_bytes >= unmap_pages * K_PAGE_SIZE, cur_bytes - unmap_pages * K_PAGE_SIZE, 0),
-    )
+    sub_res = z3.If(ovf_pages, 0, z3.If(cur_bytes >= unmap_pages * K_PAGE_SIZE, cur_bytes - unmap_pages * K_PAGE_SIZE, 0))
     exact_clamped = z3.If(cur_bytes >= unmap_pages * K_PAGE_SIZE, cur_bytes - unmap_pages * K_PAGE_SIZE, 0)
-    prove(
-        "saturating_sub_exact_and_bounded",
-        z3.Implies(
-            sub_u64,
-            z3.And(sub_res >= 0, sub_res <= cur_bytes, sub_res == exact_clamped),
-        ),
-    )
+    prove("saturating_sub_exact_and_bounded", z3.Implies(sub_u64, z3.And(sub_res >= 0, sub_res <= cur_bytes, sub_res == exact_clamped)))
 
-    # 5. Non-vacuity checks.
-    check_sat("non_vacuous_rlimit_as_reject", z3.And(in_u64, as_reject))
-    check_sat("non_vacuous_bump_ok", z3.And(cursor_u64, bump_ok))
-    check_sat("non_vacuous_valid_shared", valid_shared)
 
+def main() -> int:
+    """Run all Z3 SMT proofs for VmSyscallOps.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/mm/VmSyscallOps.hpp...")
+    aligned, rlimit_sat = _prove_rlimits()
+    bump_sat, shared_sat = _prove_bump_and_shared(aligned)
+    _prove_saturating_sub()
+    check_sat("non_vacuous_rlimit_as_reject", rlimit_sat)
+    check_sat("non_vacuous_bump_ok", bump_sat)
+    check_sat("non_vacuous_valid_shared", shared_sat)
     print("All Z3 SMT proofs for VmSyscallOps.hpp passed.")
     return 0
 

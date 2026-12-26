@@ -1,6 +1,15 @@
 ------------------------ MODULE CapabilityDelegation ------------------------
 EXTENDS Naturals, FiniteSets
 
+(*
+ * Refinement mapping to production C++ (include/victorios/ipc/Capability.hpp & CNode.hpp):
+ *   State table[s] -> CNode::m_slots[s] (kind, rights.mask, badge)
+ *   InsertRoot     -> CNode::insert(s, cap)
+ *   Mint           -> CNode::mint(dst, srcNode, src, reqMask, newBadge)
+ *   Revoke         -> CNode::revoke(s)
+ *   Synchronization -> cnodeLock (L5)
+ *)
+
 CONSTANTS NumSlots, MaxBadge
 
 Slots == 1..NumSlots
@@ -61,7 +70,10 @@ Next ==
     \/ \E src \in Slots, dst \in Slots, m \in RightsMask, b \in Badges : Mint(src, dst, m, b)
     \/ \E s \in Slots : Revoke(s)
 
-Spec == Init /\ [][Next]_vars
+Spec ==
+    /\ Init
+    /\ [][Next]_vars
+    /\ \A s \in Slots : WF_vars(Revoke(s))
 
 NoRightsEscalation ==
     \A s \in Slots :
@@ -72,5 +84,8 @@ BadgeAndAttenuationInv == badgeOk
 RevokedSlotIsNull ==
     \A s \in Slots :
         ~table[s].valid => (table[s].rights = 0 /\ table[s].badge = 0)
+
+SlotsEventuallyRevocable ==
+    \A s \in Slots : [](table[s].valid => <>(~table[s].valid))
 
 =============================================================================

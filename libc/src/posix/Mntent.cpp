@@ -9,6 +9,7 @@
 namespace {
 
 /// @brief Static parse buffers backing the returned `mntent` record.
+/// @satisfies POSIX-2024-FD-001-03
 struct MntentStorage {
     /// @brief Line buffer for the raw mounts line.
     char line[1024];
@@ -23,13 +24,14 @@ struct MntentStorage {
 };
 
 /// @brief Single static storage for `getmntent` results.
-MntentStorage g_storage { };
+MntentStorage g_storage {};
 
 /// @brief Return the static `mntent` record pointing into `g_storage`.
 /// @return Pointer to the static record.
+/// @satisfies POSIX-2024-FD-001-03
 struct mntent* storageRecord() noexcept
 {
-    static struct mntent rec { };
+    static struct mntent rec {};
     rec.mnt_fsname = g_storage.fsname;
     rec.mnt_dir    = g_storage.dir;
     rec.mnt_type   = g_storage.type;
@@ -44,6 +46,7 @@ struct mntent* storageRecord() noexcept
 /// @param dst Destination buffer.
 /// @param cap Destination capacity in bytes.
 /// @return Pointer just past the token in `src`.
+/// @satisfies POSIX-2024-FD-001-03
 const char* copyToken(const char* src, char* dst, size_t cap) noexcept
 {
     size_t i = 0U;
@@ -65,6 +68,7 @@ const char* copyToken(const char* src, char* dst, size_t cap) noexcept
 /// @param filename Path of the mounts file, for example `/proc/mounts`.
 /// @param type Open mode string, for example `"r"`.
 /// @return Open `FILE` pointer, or `NULL` on error.
+/// @satisfies POSIX-2024-FD-001-03
 extern "C" FILE* setmntent(const char* filename, const char* type)
 {
     if (filename == nullptr || type == nullptr)
@@ -75,6 +79,7 @@ extern "C" FILE* setmntent(const char* filename, const char* type)
 /// @brief Read the next mount table entry from a mounts file.
 /// @param stream `FILE` pointer returned by `setmntent`.
 /// @return Pointer to a static `mntent` record, or `NULL` at end of file.
+/// @satisfies POSIX-2024-FD-001-03
 extern "C" struct mntent* getmntent(FILE* stream)
 {
     if (stream == nullptr)
@@ -93,6 +98,7 @@ extern "C" struct mntent* getmntent(FILE* stream)
 /// @param stream `FILE` pointer opened for writing.
 /// @param mnt Entry to append.
 /// @return Zero on success, or nonzero on error.
+/// @satisfies POSIX-2024-FD-001-03
 extern "C" int addmntent(FILE* stream, const struct mntent* mnt)
 {
     if (stream == nullptr || mnt == nullptr)
@@ -107,6 +113,7 @@ extern "C" int addmntent(FILE* stream, const struct mntent* mnt)
 /// @brief Close a mounts file opened by `setmntent`.
 /// @param stream `FILE` pointer to close.
 /// @return Zero on success, or nonzero on error.
+/// @satisfies POSIX-2024-FD-001-03
 extern "C" int endmntent(FILE* stream)
 {
     if (stream == nullptr)
@@ -118,6 +125,7 @@ extern "C" int endmntent(FILE* stream)
 /// @param mnt Mount table entry to inspect.
 /// @param opt Option name to find.
 /// @return Pointer to the option inside `mnt->mnt_opts`, or `NULL`.
+/// @satisfies POSIX-2024-FD-001-03
 extern "C" char* hasmntopt(const struct mntent* mnt, const char* opt)
 {
     if (mnt == nullptr || mnt->mnt_opts == nullptr || opt == nullptr)

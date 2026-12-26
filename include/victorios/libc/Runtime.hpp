@@ -3,6 +3,7 @@
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/ipc/Endpoint.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
+#include "victorios/libc/ThreadAtExit.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -27,6 +28,7 @@ inline constexpr uint64_t kSigPipeNumber = 13ULL;
 inline constexpr int kErrFaultPositive = 14;
 
 /// @brief Thread Control Block (`TCB`) pointed to by `IA32_FS_BASE` for Variant 2 `TLS`.
+/// @satisfies VICTORIOS-CXXABI-002-02
 struct ThreadControlBlock {
     /// @brief Self-pointer at offset zero required by `x86_64` `%fs:0` addressing.
     ThreadControlBlock* self { nullptr };
@@ -61,7 +63,7 @@ struct ThreadControlBlock {
     /// @brief Pending cancellation request flag.
     int cancelPending { 0 };
     /// @brief Per-thread Thread-Specific Data (`TSD`) value slots.
-    void* tsd[64] { };
+    void* tsd[64] {};
     /// @brief Active thread-local `locale_t` pointer, or `nullptr` for global locale.
     void* threadLocale { nullptr };
     /// @brief Per-thread resolver error number (`h_errno`).
@@ -80,12 +82,16 @@ struct ThreadControlBlock {
     void* stackAllocBase { nullptr };
     /// @brief Total mapped byte length of `stackAllocBase` including guard pages.
     size_t stackAllocSize { 0U };
+    /// @brief Per-thread `LIFO` destructor registry preserving fixed `%fs:0` and `%fs:0x28` offsets.
+    /// @satisfies VICTORIOS-CXXABI-002-02
+    ThreadAtExitRegistry tlsAtExit {};
 };
 
 static_assert(offsetof(ThreadControlBlock, self) == 0U, "TCB self pointer must sit at offset 0");
 static_assert(offsetof(ThreadControlBlock, stackGuard) == 0x28U, "TCB stackGuard must sit at %fs:0x28");
 
 /// @brief Auxiliary vector key-value pair placed on the initial System V stack.
+/// @satisfies VICTORIOS-CXXABI-002-02
 struct AuxVectorEntry {
     /// @brief Auxiliary entry tag (`AT_*`).
     uint64_t type { 0ULL };
@@ -94,6 +100,7 @@ struct AuxVectorEntry {
 };
 
 /// @brief Parsed initial System V `AMD64` startup stack frame.
+/// @satisfies VICTORIOS-CXXABI-002-02
 struct StartupStackInfo {
     /// @brief Argument count (`argc`).
     int argc { 0 };
@@ -125,9 +132,10 @@ struct StartupStackInfo {
 /// @brief Parse `argc`, `argv`, `envp`, and `auxv` from the raw startup stack pointer.
 /// @param rawStack Stack pointer at `_start` entry.
 /// @return Populated `StartupStackInfo` structure.
+/// @satisfies VICTORIOS-CXXABI-002-02
 inline StartupStackInfo parseStartupStack(const uintptr_t* rawStack) noexcept
 {
-    StartupStackInfo info { };
+    StartupStackInfo info {};
     if (rawStack == nullptr)
         return info;
     const int64_t rawArgc = static_cast<int64_t>(rawStack[0]);
@@ -147,6 +155,7 @@ inline StartupStackInfo parseStartupStack(const uintptr_t* rawStack) noexcept
 }
 
 /// @brief Registered exit callback entry supporting simple `atexit` and `__cxa_atexit` handlers.
+/// @satisfies VICTORIOS-CXXABI-002-02
 struct AtExitEntry {
     /// @brief Zero-argument handler registered through `atexit`.
     void (*simpleFunc)(void) { nullptr };
@@ -159,6 +168,7 @@ struct AtExitEntry {
 };
 
 /// @brief Fixed-capacity Last-In First-Out (`LIFO`) registry for process exit handlers.
+/// @satisfies VICTORIOS-CXXABI-002-02
 class AtExitRegistry {
 public:
     /// @brief Register a zero-argument `atexit` handler.
@@ -193,11 +203,14 @@ public:
         while (count_ > 0U) {
             --count_;
             const AtExitEntry entry = entries_[count_];
-            entries_[count_]        = AtExitEntry { };
-            if (entry.simpleFunc != nullptr)
+            entries_[count_]        = AtExitEntry {};
+            if (entry.simpleFunc != nullptr) {
                 entry.simpleFunc();
-            else if (entry.cxaFunc != nullptr)
+            } else if (entry.cxaFunc != nullptr) {
                 entry.cxaFunc(entry.arg);
+            } else {
+                // Intentionally empty slot.
+            }
         }
     }
 
@@ -212,13 +225,13 @@ public:
     void reset() noexcept
     {
         for (size_t i = 0U; i < count_; ++i)
-            entries_[i] = AtExitEntry { };
+            entries_[i] = AtExitEntry {};
         count_ = 0U;
     }
 
 private:
     /// @brief Fixed table of pending exit handlers.
-    AtExitEntry entries_[kAtExitCapacity] { };
+    AtExitEntry entries_[kAtExitCapacity] {};
     /// @brief Active handler count.
     size_t count_ { 0U };
 };
@@ -235,6 +248,7 @@ concept SyscallTransport = requires(T transport, uint64_t a0, uint64_t a1, uint6
 /// @brief Convert a signed kernel or server status into a non-negative `errno` code.
 /// @param rc Signed return status (`< 0` for negative `errno`).
 /// @return Positive `errno` on failure, or zero on success.
+/// @satisfies VICTORIOS-CXXABI-002-02
 constexpr int toErrno(int64_t rc) noexcept
 {
     return rc < 0LL ? static_cast<int>(-rc) : 0;
@@ -243,15 +257,17 @@ constexpr int toErrno(int64_t rc) noexcept
 /// @brief Initialise the primary thread `ThreadControlBlock` for `FS`-base `TLS`.
 /// @param tcb Target control block instance.
 /// @param tid Kernel thread identifier assigned to the main thread.
+/// @satisfies VICTORIOS-CXXABI-002-02
 inline void initMainTcb(ThreadControlBlock& tcb, uint64_t tid) noexcept
 {
-    tcb      = ThreadControlBlock { };
+    tcb      = ThreadControlBlock {};
     tcb.self = &tcb;
     tcb.tid  = tid;
 }
 
 /// @brief High-level `IPC` and system-call client parameterized on a `SyscallTransport`.
 /// @tparam Transport Concrete transport satisfying `SyscallTransport`.
+/// @satisfies VICTORIOS-CXXABI-002-02
 template <SyscallTransport Transport> class IpcClient {
 public:
     /// @brief Construct an `IpcClient` bound to a transport instance.
@@ -270,6 +286,26 @@ public:
             static_cast<uint64_t>(kClientFrameCapSlot), victorios::ipc::kClientPosixBufAddr, 1ULL);
     }
 
+    /// @brief Return true when `op` can delegate a `MemoryFrame` capability in its reply.
+    /// @param op Operation tag (`PosixOp`).
+    /// @return True for capability-returning POSIX RPCs requiring full `IpcCall`.
+    static constexpr bool opMayDelegateCap(victorios::ipc::PosixOp op) noexcept
+    {
+        return (op == victorios::ipc::PosixOp::ShmCtl) || (op == victorios::ipc::PosixOp::ShmInfo)
+            || (op == victorios::ipc::PosixOp::SemInfo) || (op == victorios::ipc::PosixOp::FileMmap)
+            || (op == victorios::ipc::PosixOp::PollEpochMap) || (op == victorios::ipc::PosixOp::FbGetMapCap)
+            || (op == victorios::ipc::PosixOp::MountProvider);
+    }
+
+    /// @brief Register the shared read-only wake-epoch futex word used by deferred Remote Procedure Call (`RPC`)
+    /// retries.
+    /// @param word Pointer to the mapped wake-epoch word, or `nullptr` to fall back to local sleep.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
+    void setWakeWord(const volatile uint32_t* word) noexcept
+    {
+        __atomic_store_n(&wakeWord_, word, __ATOMIC_RELEASE);
+    }
+
     /// @brief Send a synchronous `IPC` request to `posix.elf` and unpack its status.
     /// @param op Operation tag (`PosixOp`).
     /// @param r1 First argument placed in `regs[1]`.
@@ -280,29 +316,19 @@ public:
     int64_t posixCall(
         victorios::ipc::PosixOp op, uint64_t r1, uint64_t r2, uint64_t r3, victorios::ipc::IpcMessage& rep) noexcept
     {
-        if constexpr (requires {
-                          transport_.ipcCallFast(
-                              static_cast<uint32_t>(kPosixEpCapSlot), static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
-                      }) {
-            // else: intentionally unhandled
-            const int64_t rc = transport_.ipcCallFast(
-                static_cast<uint32_t>(kPosixEpCapSlot), static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
-            if (rc != 0LL)
-                return rc;
-            return static_cast<int64_t>(rep.regs[0]);
-        } else {
-            victorios::ipc::IpcMessage req { };
-            req.label        = static_cast<uint64_t>(op);
-            req.regs[0]      = 0ULL;
-            req.regs[1]      = r1;
-            req.regs[2]      = r2;
-            req.regs[3]      = r3;
-            const int64_t rc = transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall),
-                static_cast<uint64_t>(kPosixEpCapSlot), __builtin_bit_cast(uint64_t, &req),
-                __builtin_bit_cast(uint64_t, &rep));
-            if (rc != 0LL)
-                return rc;
-            return static_cast<int64_t>(rep.regs[0]);
+        for (;;) {
+            const int64_t status = posixCallOnce(op, r1, r2, r3, rep);
+            if (status != victorios::ipc::kDeferredRpcWaitStatus)
+                return status;
+            const volatile uint32_t* word = __atomic_load_n(&wakeWord_, __ATOMIC_ACQUIRE);
+            uint32_t fallbackWord         = 0U;
+            const uint64_t waitAddr
+                = word != nullptr ? __builtin_bit_cast(uint64_t, word) : __builtin_bit_cast(uint64_t, &fallbackWord);
+            const uint64_t expected = word != nullptr ? static_cast<uint32_t>(rep.regs[3]) : 0ULL;
+            const int64_t waitRc    = transport_.syscall3(
+                static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait), waitAddr, expected, 2ULL);
+            if (waitRc == victorios::abi::kErrIntr)
+                return victorios::abi::kErrIntr;
         }
     }
 
@@ -314,7 +340,7 @@ public:
         const int64_t tid
             = transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
         if (tid > 0LL) {
-            victorios::ipc::IpcMessage rep { };
+            victorios::ipc::IpcMessage rep {};
             (void)posixCall(victorios::ipc::PosixOp::RegisterTid, static_cast<uint64_t>(tid), 0ULL, 0ULL, rep);
         }
         return tid;
@@ -375,7 +401,7 @@ public:
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t getPid() noexcept
     {
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         const int64_t rc = posixCall(victorios::ipc::PosixOp::GetPid, 0ULL, 0ULL, 0ULL, rep);
         return rc > 0LL ? rc : 1LL;
     }
@@ -398,7 +424,7 @@ public:
             outErrno = static_cast<int>(-victorios::abi::kErrNoEnt);
             return -1;
         }
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         const int64_t rc = posixCall(victorios::ipc::PosixOp::Open, static_cast<uint64_t>(pathLen),
             static_cast<uint64_t>(flags), static_cast<uint64_t>(mode & 0x1FFU), rep);
         if (rc < 0LL) {
@@ -406,7 +432,7 @@ public:
             return -1;
         }
         if ((static_cast<unsigned int>(flags) & 0x80000U) != 0) {
-            victorios::ipc::IpcMessage fRep { };
+            victorios::ipc::IpcMessage fRep {};
             (void)posixCall(victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(rc), 2ULL, 1ULL, fRep);
         }
         return static_cast<int>(rc);
@@ -428,7 +454,7 @@ public:
             return -1LL;
         }
         const size_t chunk = count > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : count;
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         const int64_t rc = posixCall(victorios::ipc::PosixOp::Read, static_cast<uint64_t>(static_cast<int64_t>(fd)),
             static_cast<uint64_t>(chunk), 0ULL, rep);
         if (rc < 0LL) {
@@ -454,7 +480,7 @@ public:
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int64_t seekFd(int fd, int64_t offset, int whence, int& outErrno) noexcept
     {
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         const int64_t rc = posixCall(victorios::ipc::PosixOp::Lseek, static_cast<uint64_t>(static_cast<int64_t>(fd)),
             static_cast<uint64_t>(offset), static_cast<uint64_t>(whence), rep);
         if (rc < 0LL) {
@@ -471,7 +497,7 @@ public:
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     int closeFd(int fd, int& outErrno) noexcept
     {
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         const int64_t rc = posixCall(
             victorios::ipc::PosixOp::Close, static_cast<uint64_t>(static_cast<int64_t>(fd)), 0ULL, 0ULL, rep);
         if (rc < 0LL) {
@@ -505,7 +531,7 @@ public:
             // payload bytes per Write call.
             const size_t chunk = rem > victorios::ipc::kIpcPayloadMax ? victorios::ipc::kIpcPayloadMax : rem;
             (void)copyData(src + total, chunk);
-            victorios::ipc::IpcMessage rep { };
+            victorios::ipc::IpcMessage rep {};
             const int64_t rc = posixCall(victorios::ipc::PosixOp::Write,
                 static_cast<uint64_t>(static_cast<int64_t>(fd)), static_cast<uint64_t>(chunk), 0ULL, rep);
             if (rc < 0LL) {
@@ -538,7 +564,7 @@ public:
         uint64_t cpuTicks[2] { 0ULL, 0ULL };
         (void)transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks),
             __builtin_bit_cast(uint64_t, &cpuTicks[0]), 0ULL, 0ULL);
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         (void)posixCall(victorios::ipc::PosixOp::ExitProc, static_cast<uint64_t>(static_cast<int64_t>(status)),
             cpuTicks[0], cpuTicks[1], rep);
         if (pid == 1LL)
@@ -548,8 +574,46 @@ public:
     }
 
 private:
+    /// @brief Execute one synchronous `IPC` round-trip to `posix.elf` without deferred retry.
+    /// @param op Operation tag (`PosixOp`).
+    /// @param r1 First argument placed in `regs[1]`.
+    /// @param r2 Second argument placed in `regs[2]`.
+    /// @param r3 Third argument placed in `regs[3]`.
+    /// @param rep Output `IpcMessage` populated with reply registers.
+    /// @return Signed server status (`>= 0` on success, negative `errno` on failure).
+    int64_t posixCallOnce(
+        victorios::ipc::PosixOp op, uint64_t r1, uint64_t r2, uint64_t r3, victorios::ipc::IpcMessage& rep) noexcept
+    {
+        if constexpr (requires {
+                          transport_.ipcCallFast(
+                              static_cast<uint32_t>(kPosixEpCapSlot), static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
+                      }) {
+            if (!opMayDelegateCap(op)) {
+                const int64_t rc = transport_.ipcCallFast(
+                    static_cast<uint32_t>(kPosixEpCapSlot), static_cast<uint64_t>(op), 0ULL, r1, r2, r3, rep);
+                if (rc != 0LL)
+                    return rc;
+                return static_cast<int64_t>(rep.regs[0]);
+            }
+        }
+        victorios::ipc::IpcMessage req {};
+        req.label        = static_cast<uint64_t>(op);
+        req.regs[0]      = 0ULL;
+        req.regs[1]      = r1;
+        req.regs[2]      = r2;
+        req.regs[3]      = r3;
+        const int64_t rc = transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcCall),
+            static_cast<uint64_t>(kPosixEpCapSlot), __builtin_bit_cast(uint64_t, &req),
+            __builtin_bit_cast(uint64_t, &rep));
+        if (rc != 0LL)
+            return rc;
+        return static_cast<int64_t>(rep.regs[0]);
+    }
+
     /// @brief Underlying system-call and shared-buffer transport.
     Transport& transport_;
+    /// @brief Optional mapped shared wake-epoch futex word for deferred Remote Procedure Call (`RPC`) wakeups.
+    const volatile uint32_t* wakeWord_ { nullptr };
 };
 
 } // namespace victorios::libc
@@ -569,5 +633,13 @@ const StartupStackInfo& startupInfo() noexcept;
 /// @brief Return the raw initial stack pointer captured by earlyInit.
 /// @return Initial stack pointer at process entry, or nullptr before earlyInit.
 uintptr_t* initialStack() noexcept;
+
+/// @brief Execute and clear all per-thread C++ destructors on the calling thread.
+void drainCurrentThreadAtExit() noexcept;
+
+/// @brief Execute per-thread C++ destructors matching `[rangeStart, rangeEnd)` on the calling thread.
+/// @param rangeStart Inclusive lower virtual address of the unloading segment.
+/// @param rangeEnd Exclusive upper virtual address of the unloading segment.
+void drainCurrentThreadRangeAtExit(uint64_t rangeStart, uint64_t rangeEnd) noexcept;
 
 } // namespace victorios::libc::detail

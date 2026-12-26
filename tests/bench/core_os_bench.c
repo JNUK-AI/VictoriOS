@@ -76,7 +76,7 @@ static inline uint64_t readTscEnd(void)
 /// @return Signed 64-bit kernel return code.
 static inline int64_t rawSyscall3(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2)
 {
-    int64_t result  = (int64_t)number;
+    int64_t result = (int64_t)number;
     uint64_t rdiVal = arg0;
     uint64_t rsiVal = arg1;
     uint64_t rdxVal = arg2;
@@ -101,12 +101,13 @@ static void benchStart(const char* name)
 /// @param totalCycles Elapsed `RDTSC` cycles across all timed iterations.
 /// @param bytesPerOp Bytes processed per iteration, or 0 for latency tests.
 /// @param rc Zero on success, non-zero on failure.
-static void benchReport(const char* name, uint64_t iters, uint64_t totalCycles, uint64_t bytesPerOp, int rc)
+static void benchReport(
+    const char* name, uint64_t iters, uint64_t totalCycles, uint64_t bytesPerOp, int rc)
 {
     const uint64_t perOp = iters > 0ULL ? (totalCycles / iters) : 0ULL;
-    printf("[BENCH] RESULT %s iters=%llu total_cycles=%llu cycles_per_op=%llu bytes_per_op=%llu rc=%d\n", name,
-        (unsigned long long)iters, (unsigned long long)totalCycles, (unsigned long long)perOp,
-        (unsigned long long)bytesPerOp, rc);
+    printf("[BENCH] RESULT %s iters=%llu total_cycles=%llu cycles_per_op=%llu bytes_per_op=%llu rc=%d\n",
+        name, (unsigned long long)iters, (unsigned long long)totalCycles,
+        (unsigned long long)perOp, (unsigned long long)bytesPerOp, rc);
     fflush(stdout);
     if (rc == 0)
         ++g_passed;
@@ -122,7 +123,7 @@ static void benchReport(const char* name, uint64_t iters, uint64_t totalCycles, 
 static int writeAll(int fd, const void* buf, size_t len)
 {
     const uint8_t* ptr = (const uint8_t*)buf;
-    size_t done        = 0U;
+    size_t done = 0U;
     while (done < len) {
         const ssize_t n = write(fd, ptr + done, len - done);
         if (n < 0) {
@@ -145,7 +146,7 @@ static int writeAll(int fd, const void* buf, size_t len)
 static int readAll(int fd, void* buf, size_t len)
 {
     uint8_t* ptr = (uint8_t*)buf;
-    size_t done  = 0U;
+    size_t done = 0U;
     while (done < len) {
         const ssize_t n = read(fd, ptr + done, len - done);
         if (n < 0) {
@@ -164,7 +165,7 @@ static int readAll(int fd, void* buf, size_t len)
 static void benchCalibAluLoop(void)
 {
     const uint64_t iters = 20000ULL;
-    uint64_t state       = 0x9E3779B97F4A7C15ULL;
+    uint64_t state = 0x9E3779B97F4A7C15ULL;
     benchStart("calib_alu_loop");
 
     for (uint64_t i = 0ULL; i < 64ULL; ++i) {
@@ -194,8 +195,8 @@ static void benchCalibMemSweep64k(void)
 {
     const uint64_t iters = 2000ULL;
     const uint64_t words = (uint64_t)(sizeof(g_copySrc) / sizeof(uint64_t));
-    const uint64_t* ptr  = (const uint64_t*)(const void*)g_copySrc;
-    uint64_t acc         = 0ULL;
+    const uint64_t* ptr = (const uint64_t*)(const void*)g_copySrc;
+    uint64_t acc = 0ULL;
     benchStart("calib_mem_sweep_64k");
 
     for (uint64_t i = 0ULL; i < 8ULL; ++i) {
@@ -314,10 +315,10 @@ static void benchIpcPosixGetuid(void)
 /// @brief Measure aggregate parallel throughput of `4` processes calling `getuid()` concurrently.
 static void benchIpcParallel4ProcGetuid(void)
 {
-    const uint64_t procs        = 4ULL;
+    const uint64_t procs = 4ULL;
     const uint64_t itersPerProc = 1000ULL;
-    int startPipe[2]            = { -1, -1 };
-    int readyPipe[2]            = { -1, -1 };
+    int startPipe[2] = { -1, -1 };
+    int readyPipe[2] = { -1, -1 };
     benchStart("ipc_parallel_4proc_getuid");
     if (pipe(startPipe) != 0 || pipe(readyPipe) != 0) {
         if (startPipe[0] >= 0) {
@@ -329,7 +330,7 @@ static void benchIpcParallel4ProcGetuid(void)
     }
 
     pid_t pids[4] = { -1, -1, -1, -1 };
-    int rc        = 0;
+    int rc = 0;
     for (uint64_t p = 0ULL; p < procs; ++p) {
         const pid_t pid = fork();
         if (pid < 0) {
@@ -409,10 +410,10 @@ static void benchIpcVfsStat(void)
 /// @brief Measure aggregate parallel throughput of `4` processes calling `stat("/etc/motd")`.
 static void benchIpcParallel4ProcVfsStat(void)
 {
-    const uint64_t procs        = 4ULL;
+    const uint64_t procs = 4ULL;
     const uint64_t itersPerProc = 500ULL;
-    int startPipe[2]            = { -1, -1 };
-    int readyPipe[2]            = { -1, -1 };
+    int startPipe[2] = { -1, -1 };
+    int readyPipe[2] = { -1, -1 };
     benchStart("ipc_parallel_4proc_vfs_stat");
     if (pipe(startPipe) != 0 || pipe(readyPipe) != 0) {
         if (startPipe[0] >= 0) {
@@ -424,7 +425,7 @@ static void benchIpcParallel4ProcVfsStat(void)
     }
 
     pid_t pids[4] = { -1, -1, -1, -1 };
-    int rc        = 0;
+    int rc = 0;
     for (uint64_t p = 0ULL; p < procs; ++p) {
         const pid_t pid = fork();
         if (pid < 0) {
@@ -441,7 +442,7 @@ static void benchIpcParallel4ProcVfsStat(void)
             close(startPipe[0]);
             struct stat st;
             uint64_t acc = 0ULL;
-            int childRc  = 0;
+            int childRc = 0;
             for (uint64_t i = 0ULL; i < itersPerProc; ++i) {
                 if (stat("/etc/motd", &st) != 0) {
                     childRc = 1;
@@ -486,8 +487,8 @@ static void benchIpcParallel4ProcVfsStat(void)
 static void benchPthreadMutexUncontended(void)
 {
     const uint64_t iters = 10000ULL;
-    pthread_mutex_t mtx  = PTHREAD_MUTEX_INITIALIZER;
-    int rc               = 0;
+    pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
+    int rc = 0;
     benchStart("pthread_mutex_uncontended");
 
     for (uint64_t i = 0ULL; i < 64ULL; ++i) {
@@ -552,13 +553,13 @@ static void* condPingPongWorker(void* arg)
 static void benchPthreadCondPingpong(void)
 {
     const uint64_t warmup = 8ULL;
-    const uint64_t iters  = 200ULL;
+    const uint64_t iters = 200ULL;
     struct CondPingPongState st;
     pthread_mutex_init(&st.mtx, NULL);
     pthread_cond_init(&st.cond, NULL);
-    st.turn        = 0;
+    st.turn = 0;
     st.totalRounds = warmup + iters;
-    st.err         = 0;
+    st.err = 0;
 
     pthread_t worker;
     benchStart("pthread_cond_pingpong");
@@ -608,7 +609,7 @@ static void* noopWorker(void* arg)
 static void benchPthreadCreateJoin(void)
 {
     const uint64_t iters = 30ULL;
-    int rc               = 0;
+    int rc = 0;
     benchStart("pthread_create_join");
 
     pthread_t th;
@@ -637,8 +638,8 @@ static void benchPthreadCreateJoin(void)
 static void benchMmapMunmap4k(void)
 {
     const uint64_t iters = 300ULL;
-    const size_t size    = 4096U;
-    int rc               = 0;
+    const size_t size = 4096U;
+    int rc = 0;
     benchStart("mmap_munmap_4k");
 
     for (uint64_t i = 0ULL; i < 8ULL; ++i) {
@@ -678,8 +679,8 @@ static void benchMmapMunmap4k(void)
 static void benchMmapMunmap64k(void)
 {
     const uint64_t iters = 100ULL;
-    const size_t size    = 65536U;
-    int rc               = 0;
+    const size_t size = 65536U;
+    int rc = 0;
     benchStart("mmap_munmap_64k");
 
     void* warm = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -718,8 +719,8 @@ static void benchMmapMunmap64k(void)
 static void benchMprotect4k(void)
 {
     const uint64_t iters = 500ULL;
-    const size_t size    = 4096U;
-    int rc               = 0;
+    const size_t size = 4096U;
+    int rc = 0;
     benchStart("mprotect_4k");
 
     void* p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -759,7 +760,7 @@ static void benchMprotect4k(void)
 static void benchForkWaitCow(void)
 {
     const uint64_t iters = 20ULL;
-    int rc               = 0;
+    int rc = 0;
     benchStart("fork_wait_cow");
 
     pid_t wp = fork();
@@ -792,9 +793,9 @@ static void benchForkWaitCow(void)
 static void benchForkExecTrue(void)
 {
     const uint64_t iters = 10ULL;
-    char* const argv[]   = { (char*)"/bin/true", NULL };
-    char* const envp[]   = { (char*)"PATH=/bin:/usr/bin", NULL };
-    int rc               = 0;
+    char* const argv[] = { (char*)"/bin/true", NULL };
+    char* const envp[] = { (char*)"PATH=/bin:/usr/bin", NULL };
+    int rc = 0;
     benchStart("fork_exec_true");
 
     pid_t wp = fork();
@@ -865,9 +866,9 @@ static void* fdPingPongWorker(void* arg)
 static void benchPipePingpong1b(void)
 {
     const uint64_t warmup = 8ULL;
-    const uint64_t iters  = 200ULL;
-    int p2w[2]            = { -1, -1 };
-    int w2p[2]            = { -1, -1 };
+    const uint64_t iters = 200ULL;
+    int p2w[2] = { -1, -1 };
+    int w2p[2] = { -1, -1 };
     benchStart("pipe_pingpong_1b");
     if (pipe(p2w) != 0 || pipe(w2p) != 0) {
         if (p2w[0] >= 0) {
@@ -894,8 +895,8 @@ static void benchPipePingpong1b(void)
     }
 
     uint8_t byte = 0x42U;
-    uint8_t rx   = 0U;
-    int rc       = 0;
+    uint8_t rx = 0U;
+    int rc = 0;
     for (uint64_t i = 0ULL; i < warmup; ++i) {
         if (writeAll(p2w[1], &byte, 1U) != 0 || readAll(w2p[0], &rx, 1U) != 0) {
             rc = -1;
@@ -926,9 +927,9 @@ static void benchPipePingpong1b(void)
 static void benchPipeRw2k(void)
 {
     const uint64_t iters = 500ULL;
-    const size_t chunk   = 2048U;
-    int fds[2]           = { -1, -1 };
-    int rc               = 0;
+    const size_t chunk = 2048U;
+    int fds[2] = { -1, -1 };
+    int rc = 0;
     benchStart("pipe_rw_2k");
     if (pipe(fds) != 0) {
         benchReport("pipe_rw_2k", iters, 0ULL, (uint64_t)chunk, -1);
@@ -964,7 +965,7 @@ static void benchPipeRw2k(void)
 static void benchFileRw4k(const char* name, const char* path, uint64_t iters)
 {
     const size_t chunk = 4096U;
-    int rc             = 0;
+    int rc = 0;
     benchStart(name);
 
     const int fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644);
@@ -974,8 +975,8 @@ static void benchFileRw4k(const char* name, const char* path, uint64_t iters)
     }
 
     for (uint64_t i = 0ULL; i < 4ULL; ++i) {
-        if (lseek(fd, 0, SEEK_SET) != 0 || writeAll(fd, g_ioBuf, chunk) != 0 || lseek(fd, 0, SEEK_SET) != 0
-            || readAll(fd, g_ioRxBuf, chunk) != 0) {
+        if (lseek(fd, 0, SEEK_SET) != 0 || writeAll(fd, g_ioBuf, chunk) != 0
+            || lseek(fd, 0, SEEK_SET) != 0 || readAll(fd, g_ioRxBuf, chunk) != 0) {
             rc = -1;
             break;
         }
@@ -983,8 +984,8 @@ static void benchFileRw4k(const char* name, const char* path, uint64_t iters)
 
     const uint64_t t0 = readTscStart();
     for (uint64_t i = 0ULL; i < iters && rc == 0; ++i) {
-        if (lseek(fd, 0, SEEK_SET) != 0 || writeAll(fd, g_ioBuf, chunk) != 0 || lseek(fd, 0, SEEK_SET) != 0
-            || readAll(fd, g_ioRxBuf, chunk) != 0) {
+        if (lseek(fd, 0, SEEK_SET) != 0 || writeAll(fd, g_ioBuf, chunk) != 0
+            || lseek(fd, 0, SEEK_SET) != 0 || readAll(fd, g_ioRxBuf, chunk) != 0) {
             rc = -1;
             break;
         }
@@ -1001,9 +1002,9 @@ static void benchFileRw4k(const char* name, const char* path, uint64_t iters)
 static void benchUnixSockPingpong64b(void)
 {
     const uint64_t warmup = 8ULL;
-    const uint64_t iters  = 200ULL;
+    const uint64_t iters = 200ULL;
     const size_t msgBytes = 64U;
-    int sv[2]             = { -1, -1 };
+    int sv[2] = { -1, -1 };
     benchStart("unix_sock_pingpong_64b");
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
         benchReport("unix_sock_pingpong_64b", iters, 0ULL, (uint64_t)msgBytes, -1);
@@ -1044,13 +1045,14 @@ static void benchUnixSockPingpong64b(void)
     pthread_join(worker, NULL);
     close(sv[0]);
     close(sv[1]);
-    benchReport("unix_sock_pingpong_64b", iters, t1 - t0, (uint64_t)msgBytes, (rc != 0 || st.err != 0) ? -1 : 0);
+    benchReport("unix_sock_pingpong_64b", iters, t1 - t0, (uint64_t)msgBytes,
+        (rc != 0 || st.err != 0) ? -1 : 0);
 }
 
 /// @brief Measure `AF_INET` `SOCK_DGRAM` 64-byte loopback round-trip latency via `net.elf`.
 static void benchUdpLoopback64b(void)
 {
-    const uint64_t iters  = 200ULL;
+    const uint64_t iters = 200ULL;
     const size_t msgBytes = 64U;
     benchStart("udp_loopback_64b");
 
@@ -1062,8 +1064,8 @@ static void benchUdpLoopback64b(void)
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
-    addr.sin_family      = AF_INET;
-    addr.sin_port        = 0U;
+    addr.sin_family = AF_INET;
+    addr.sin_port = 0U;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(fd, (const struct sockaddr*)&addr, (socklen_t)sizeof(addr)) != 0) {
         close(fd);
@@ -1084,7 +1086,8 @@ static void benchUdpLoopback64b(void)
     int rc = 0;
 
     for (uint64_t i = 0ULL; i < 8ULL; ++i) {
-        if (sendto(fd, tx, msgBytes, 0, (const struct sockaddr*)&addr, addrLen) != (ssize_t)msgBytes
+        if (sendto(fd, tx, msgBytes, 0, (const struct sockaddr*)&addr, addrLen)
+                != (ssize_t)msgBytes
             || recvfrom(fd, rx, msgBytes, 0, NULL, NULL) != (ssize_t)msgBytes) {
             rc = -1;
             break;
@@ -1094,7 +1097,8 @@ static void benchUdpLoopback64b(void)
     const uint64_t t0 = readTscStart();
     for (uint64_t i = 0ULL; i < iters && rc == 0; ++i) {
         tx[0] = (uint8_t)i;
-        if (sendto(fd, tx, msgBytes, 0, (const struct sockaddr*)&addr, addrLen) != (ssize_t)msgBytes
+        if (sendto(fd, tx, msgBytes, 0, (const struct sockaddr*)&addr, addrLen)
+                != (ssize_t)msgBytes
             || recvfrom(fd, rx, msgBytes, 0, NULL, NULL) != (ssize_t)msgBytes) {
             rc = -1;
             break;
@@ -1111,7 +1115,7 @@ static void benchUdpLoopback64b(void)
 static void benchLibcMallocFree64b(void)
 {
     const uint64_t iters = 10000ULL;
-    int rc               = 0;
+    int rc = 0;
     benchStart("libc_malloc_free_64b");
 
     for (uint64_t i = 0ULL; i < 64ULL; ++i) {
@@ -1145,7 +1149,7 @@ static void benchLibcMallocFree64b(void)
 static void benchLibcMemcpy64k(void)
 {
     const uint64_t iters = 2000ULL;
-    const size_t size    = sizeof(g_copySrc);
+    const size_t size = sizeof(g_copySrc);
     benchStart("libc_memcpy_64k");
 
     for (uint64_t i = 0ULL; i < 16ULL; ++i) {
@@ -1168,7 +1172,7 @@ static void benchLibcMemcpy64k(void)
 static void benchLibcMemset64k(void)
 {
     const uint64_t iters = 2000ULL;
-    const size_t size    = sizeof(g_copyDst);
+    const size_t size = sizeof(g_copyDst);
     benchStart("libc_memset_64k");
 
     for (uint64_t i = 0ULL; i < 16ULL; ++i) {
@@ -1196,8 +1200,8 @@ static void benchLibcSnprintf(void)
     benchStart("libc_snprintf");
 
     for (uint64_t i = 0ULL; i < 16ULL; ++i) {
-        const int n
-            = snprintf(buf, sizeof(buf), "pid=%d val=%llu str=%s", 42, (unsigned long long)(i * 12345ULL), "victorios");
+        const int n = snprintf(buf, sizeof(buf), "pid=%d val=%llu str=%s", 42,
+            (unsigned long long)(i * 12345ULL), "victorios");
         if (n <= 0)
             rc = -1;
     }

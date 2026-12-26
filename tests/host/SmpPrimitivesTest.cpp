@@ -36,7 +36,7 @@ struct MockIrqPolicy {
 
 struct MockLapicMmio {
     static inline uint32_t lastOffset { 0U };
-    static inline uint32_t regs[256] { };
+    static inline uint32_t regs[256] {};
 
     static uint32_t read32(uintptr_t base, uint32_t offset) noexcept
     {
@@ -72,12 +72,15 @@ TEST(SmpPrimitivesTest, LockHierarchyAndTicketSpinLocks)
     using victorios::smp::SpinLock;
 
     EXPECT_EQ(lockLevelBit(LockLevel::L1_ProcessTable), 1U << 0U);
-    EXPECT_EQ(lockLevelBit(LockLevel::L7_HardwareIo), 1U << 6U);
+    EXPECT_EQ(lockLevelBit(LockLevel::L2b_TlbShootdown), 1U << 2U);
+    EXPECT_EQ(lockLevelBit(LockLevel::L7_HardwareIo), 1U << 7U);
     EXPECT_EQ(lockLevelBit(static_cast<LockLevel>(0U)), 0U);
-    EXPECT_EQ(lockLevelBit(static_cast<LockLevel>(8U)), 0U);
+    EXPECT_EQ(lockLevelBit(static_cast<LockLevel>(9U)), 0U);
 
     EXPECT_TRUE(canAcquireLockLevel(0U, LockLevel::L1_ProcessTable));
     EXPECT_TRUE(canAcquireLockLevel(lockLevelBit(LockLevel::L1_ProcessTable), LockLevel::L2_AddressSpace));
+    EXPECT_TRUE(canAcquireLockLevel(lockLevelBit(LockLevel::L2_AddressSpace), LockLevel::L2b_TlbShootdown));
+    EXPECT_FALSE(canAcquireLockLevel(lockLevelBit(LockLevel::L2b_TlbShootdown), LockLevel::L2_AddressSpace));
     EXPECT_FALSE(canAcquireLockLevel(lockLevelBit(LockLevel::L2_AddressSpace), LockLevel::L2_AddressSpace));
     EXPECT_FALSE(canAcquireLockLevel(lockLevelBit(LockLevel::L3_EndpointAndFutex), LockLevel::L1_ProcessTable));
     EXPECT_FALSE(canAcquireLockLevel(0U, static_cast<LockLevel>(0U)));
@@ -264,4 +267,71 @@ TEST(SmpPrimitivesTest, TlbShootdownStateExposesTargetRange)
     EXPECT_EQ(cr3, 0x456000ULL);
     EXPECT_TRUE(state.abort());
     EXPECT_FALSE(state.targetRange(va, pages, cr3));
+}
+
+TEST(SmpPrimitivesTest, TlbShootdownGenerationIgnoresStaleAcknowledgements)
+{
+    victorios::smp::TlbShootdownState state;
+    uint64_t va    = 0ULL;
+    uint64_t pages = 0ULL;
+    uint64_t cr3   = 0ULL;
+    uint64_t gen1  = 0ULL;
+
+    ASSERT_TRUE(state.begin(0U, 0x6U, 0x100000ULL, 0x200000ULL, 2ULL));
+    ASSERT_TRUE(state.targetRangeGen(va, pages, cr3, gen1));
+    EXPECT_GT(gen1, 0ULL);
+    EXPECT_FALSE(state.acknowledgeGen(1U, gen1 + 1ULL));
+    EXPECT_FALSE(state.isComplete());
+    EXPECT_TRUE(state.acknowledgeGen(1U, gen1));
+    EXPECT_TRUE(state.acknowledgeGen(2U, gen1));
+    EXPECT_TRUE(state.finish());
+
+    uint64_t gen2 = 0ULL;
+    ASSERT_TRUE(state.begin(0U, 0x2U, 0x100000ULL, 0x300000ULL, 1ULL));
+    ASSERT_TRUE(state.targetRangeGen(va, pages, cr3, gen2));
+    EXPECT_GT(gen2, gen1);
+    EXPECT_FALSE(state.acknowledgeGen(1U, gen1));
+    EXPECT_FALSE(state.isComplete());
+    EXPECT_TRUE(state.acknowledgeGen(1U, gen2));
+    EXPECT_TRUE(state.finish());
+}
+
+TEST(SmpPrimitivesTest, PreDisabledAndOptionalIrqSpinLockGuardsSkipFlagSaves)
+{
+    using victorios::smp::IrqSpinLock;
+    using victorios::smp::LockLevel;
+    using victorios::smp::OptionalPreDisabledLockGuard;
+    using victorios::smp::ScopedPreDisabledLockGuard;
+
+    MockIrqPolicy::reset();
+    IrqSpinLock<LockLevel::L3_EndpointAndFutex, MockIrqPolicy> lock;
+
+    lock.lockPreDisabled();
+    EXPECT_TRUE(lock.isLocked());
+    EXPECT_EQ(MockIrqPolicy::saveCalls, 0U);
+    lock.unlockPreDisabled();
+    EXPECT_FALSE(lock.isLocked());
+    EXPECT_EQ(MockIrqPolicy::restoreCalls, 0U);
+
+    {
+        ScopedPreDisabledLockGuard<IrqSpinLock<LockLevel::L3_EndpointAndFutex, MockIrqPolicy>> guard(lock);
+        EXPECT_TRUE(lock.isLocked());
+        EXPECT_EQ(MockIrqPolicy::saveCalls, 0U);
+    }
+    EXPECT_FALSE(lock.isLocked());
+    EXPECT_EQ(MockIrqPolicy::restoreCalls, 0U);
+
+    {
+        OptionalPreDisabledLockGuard<IrqSpinLock<LockLevel::L3_EndpointAndFutex, MockIrqPolicy>> skip(lock, false);
+        EXPECT_FALSE(lock.isLocked());
+    }
+    EXPECT_FALSE(lock.isLocked());
+
+    {
+        OptionalPreDisabledLockGuard<IrqSpinLock<LockLevel::L3_EndpointAndFutex, MockIrqPolicy>> take(lock, true);
+        EXPECT_TRUE(lock.isLocked());
+        EXPECT_EQ(MockIrqPolicy::saveCalls, 0U);
+    }
+    EXPECT_FALSE(lock.isLocked());
+    EXPECT_EQ(MockIrqPolicy::restoreCalls, 0U);
 }

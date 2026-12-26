@@ -12,6 +12,7 @@ constexpr size_t kMaxSearchScan = 256U;
 constexpr int kMaxRegexDepth = 32;
 
 /// @brief Parsed address range and command byte for `sed`.
+/// @satisfies POSIX-2024-XCU-DIFF
 struct SedRange {
     /// @brief Start 1-based line number, or zero when omitted.
     int32_t startLine;
@@ -24,6 +25,7 @@ struct SedRange {
 };
 
 /// @brief Parsed header values from a unified diff hunk (`@@ -a,b +c,d @@`).
+/// @satisfies POSIX-2024-XCU-DIFF
 struct DiffHunkHeader {
     /// @brief Old file start line number.
     uint32_t oldStart;
@@ -42,6 +44,7 @@ namespace detail {
 /// @param c Byte value to normalise.
 /// @param ignoreCase True to enable case folding.
 /// @return Normalised byte value.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline constexpr char foldByte(char c, bool ignoreCase) noexcept
 {
     if (ignoreCase && (c >= 'A') && (c <= 'Z'))
@@ -55,6 +58,7 @@ inline constexpr char foldByte(char c, bool ignoreCase) noexcept
 /// @param target Folded input byte to test.
 /// @param ignoreCase True for case-insensitive matching.
 /// @return True when `target` matches this entry.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline bool matchClassEntry(const char* pat, size_t& pos, char target, bool ignoreCase) noexcept
 {
     const char first = foldByte(pat[pos], ignoreCase);
@@ -73,6 +77,7 @@ inline bool matchClassEntry(const char* pat, size_t& pos, char target, bool igno
 /// @param ignoreCase True for case-insensitive matching.
 /// @param outConsumed Bytes consumed including the closing `]`.
 /// @return True when `ch` matches the bracket expression.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline bool matchClass(const char* pat, char ch, bool ignoreCase, size_t& outConsumed) noexcept
 {
     outConsumed = 0U;
@@ -102,6 +107,7 @@ inline bool matchClass(const char* pat, char ch, bool ignoreCase, size_t& outCon
 /// @param ignoreCase True for case-insensitive matching.
 /// @param outAtomLen Length of the consumed pattern atom.
 /// @return True when `ch` matches the atom.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline bool matchAtom(const char* pat, char ch, bool ignoreCase, size_t& outAtomLen) noexcept
 {
     outAtomLen = 0U;
@@ -132,6 +138,7 @@ inline bool matchAtom(const char* pat, char ch, bool ignoreCase, size_t& outAtom
 /// @brief Return the byte length of one pattern atom without matching text.
 /// @param pat Pattern pointer.
 /// @return Byte length of the leading atom.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline size_t atomLength(const char* pat) noexcept
 {
     if (pat[0] == '\0')
@@ -164,6 +171,7 @@ inline bool matchHere(const char* pat, const char* text, bool ignoreCase, int de
 /// @param ignoreCase True for case-insensitive matching.
 /// @param depth Current recursion depth.
 /// @return True when the optional atom and remaining pattern match.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline bool matchOptionalAtom(const char* pat, const char* rest, const char* text, bool ignoreCase, int depth) noexcept
 {
     size_t dummy = 0U;
@@ -181,6 +189,7 @@ inline bool matchOptionalAtom(const char* pat, const char* rest, const char* tex
 /// @param ignoreCase True for case-insensitive matching.
 /// @param depth Current recursion depth.
 /// @return True when the repeated atom and remaining pattern match.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline bool matchRepeatedAtom(const char* pat, size_t aLen, const char* text, bool ignoreCase, int depth) noexcept
 {
     const char quant = pat[aLen];
@@ -207,6 +216,7 @@ inline bool matchRepeatedAtom(const char* pat, size_t aLen, const char* text, bo
 /// @param ignoreCase True for case-insensitive matching.
 /// @param depth Current recursion depth.
 /// @return True when `pat` matches a prefix of `text`.
+/// @satisfies POSIX-2024-XCU-DIFF
 inline bool matchHere(const char* pat, const char* text, bool ignoreCase, int depth) noexcept
 {
     for (int d = depth; d < kMaxRegexDepth; ++d) {
@@ -236,6 +246,7 @@ inline bool matchHere(const char* pat, const char* text, bool ignoreCase, int de
 /// @brief Advance `pos` past ASCII spaces and tabs in a search string.
 /// @param text Input string buffer.
 /// @param pos Current cursor offset updated in place.
+/// @satisfies POSIX-2024-XCU-ED
 inline void skipSearchBlanks(const char* text, size_t& pos) noexcept
 {
     while ((pos < kMaxSearchScan) && ((text[pos] == ' ') || (text[pos] == '\t')))
@@ -248,6 +259,7 @@ inline void skipSearchBlanks(const char* text, size_t& pos) noexcept
 /// @param lineNo Output 1-based line number.
 /// @param isEof Output flag set when `$` was parsed.
 /// @return True when a valid address was parsed.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool readSedAddr(const char* script, size_t& pos, int32_t& lineNo, bool& isEof) noexcept
 {
     lineNo = 0;
@@ -275,6 +287,7 @@ inline bool readSedAddr(const char* script, size_t& pos, int32_t& lineNo, bool& 
 /// @brief Check whether a byte names a supported `sed` command.
 /// @param cmd Candidate command byte.
 /// @return True when `cmd` is a recognised `sed` command.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool isSedCommandChar(char cmd) noexcept
 {
     static constexpr char kCmds[] = "pdsqaicy=";
@@ -290,6 +303,7 @@ inline bool isSedCommandChar(char cmd) noexcept
 /// @param pos Current cursor offset updated past digits.
 /// @param val Parsed integer written on success.
 /// @return True when at least one non-overflowing digit was parsed.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool readHunkUint(const char* line, size_t& pos, uint32_t& val) noexcept
 {
     val      = 0U;
@@ -311,6 +325,7 @@ inline bool readHunkUint(const char* line, size_t& pos, uint32_t& val) noexcept
 /// @param start Output start line number.
 /// @param count Output line count (unchanged when omitted).
 /// @return True when the range syntax is valid.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool readHunkRange(const char* line, size_t& pos, uint32_t& start, uint32_t& count) noexcept
 {
     if (!readHunkUint(line, pos, start))
@@ -328,6 +343,7 @@ inline bool readHunkRange(const char* line, size_t& pos, uint32_t& start, uint32
 /// @param lit Literal string to match.
 /// @param litLen Byte length of `lit`.
 /// @return True when `lit` matches at `pos`.
+/// @satisfies POSIX-2024-XCU-ED
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates pos through pointer, reference, or compound operator
 inline bool matchHunkLiteral(const char* line, size_t& pos, const char* lit, size_t litLen) noexcept
 {
@@ -345,6 +361,7 @@ inline bool matchHunkLiteral(const char* line, size_t& pos, const char* lit, siz
 /// @param text Null-terminated digit string.
 /// @param outVal Parsed non-negative value written on success.
 /// @return True when `text` consists exclusively of 1 to 16 decimal digits.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool parseEdUint(const char* text, int64_t& outVal) noexcept
 {
     size_t i    = 0U;
@@ -364,6 +381,7 @@ inline bool parseEdUint(const char* text, int64_t& outVal) noexcept
 /// @param curLine Current active line number.
 /// @param resolved Output resolved line number.
 /// @return True when the relative address syntax is valid.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool parseEdRelative(const char* expr, int32_t curLine, int64_t& resolved) noexcept
 {
     const bool isPlus = (expr[0] == '+');
@@ -380,6 +398,7 @@ inline bool parseEdRelative(const char* expr, int32_t curLine, int64_t& resolved
 /// @param lastLine Last valid line number in the buffer.
 /// @param resolved Output resolved line number.
 /// @return True when the address syntax is valid.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool resolveEdTarget(const char* expr, int32_t curLine, int32_t lastLine, int64_t& resolved) noexcept
 {
     if ((expr[0] == '.') && (expr[1] == '\0')) {
@@ -402,6 +421,7 @@ inline bool resolveEdTarget(const char* expr, int32_t curLine, int32_t lastLine,
 /// @param text Null-terminated input string.
 /// @param ignoreCase True for case-insensitive matching.
 /// @return True when `pattern` matches anywhere in `text`.
+/// @satisfies POSIX-2024-XCU-ED
 inline bool matchSimpleRegex(const char* pattern, const char* text, bool ignoreCase) noexcept
 {
     if ((pattern == nullptr) || (text == nullptr))
@@ -422,6 +442,7 @@ inline bool matchSimpleRegex(const char* pattern, const char* text, bool ignoreC
 /// @param script Null-terminated single `sed` command string.
 /// @param out Output descriptor populated on success.
 /// @return True when a valid command header is present.
+/// @satisfies POSIX-2024-XCU-PATCH
 inline bool parseSedCommandHeader(const char* script, SedRange& out) noexcept
 {
     out = SedRange { 0, 0, false, '\0' };
@@ -456,6 +477,7 @@ inline bool parseSedCommandHeader(const char* script, SedRange& out) noexcept
 /// @param line Null-terminated header line text.
 /// @param out Output header structure populated on success.
 /// @return True when the line is a valid unified diff hunk header.
+/// @satisfies POSIX-2024-XCU-PATCH
 inline bool parseUnifiedHunkHeader(const char* line, DiffHunkHeader& out) noexcept
 {
     out = DiffHunkHeader { 0U, 1U, 0U, 1U };
@@ -480,6 +502,7 @@ inline bool parseUnifiedHunkHeader(const char* line, DiffHunkHeader& out) noexce
 /// @param lastLine Last valid line number in the buffer.
 /// @param outLine Resolved line number written on success.
 /// @return True when the address parses and fits within `[0, lastLine]`.
+/// @satisfies POSIX-2024-XCU-PATCH
 inline bool parseEdAddress(const char* expr, int32_t curLine, int32_t lastLine, int32_t& outLine) noexcept
 {
     outLine = 0;

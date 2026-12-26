@@ -21,7 +21,7 @@ namespace {
 constexpr size_t kMaxUtmpx = 32U;
 
 /// @brief In-memory utmpx database.
-struct utmpx g_utmpxDb[kMaxUtmpx] { };
+struct utmpx g_utmpxDb[kMaxUtmpx] {};
 
 /// @brief Current utmpx cursor.
 size_t g_utmpxCursor = 0U;
@@ -36,27 +36,29 @@ constexpr size_t kMaxCatalogEntries = 32U;
 constexpr size_t kMaxCatalogText = 128U;
 
 /// @brief One parsed message entry from a catalogue file.
+/// @satisfies POSIX-2024-FS-001-04
 struct CatalogEntry {
     /// @brief Message set identifier.
     int setId { 0 };
     /// @brief Message identifier within the set.
     int msgId { 0 };
     /// @brief Null-terminated message text.
-    char text[kMaxCatalogText] { };
+    char text[kMaxCatalogText] {};
 };
 
 /// @brief Slot holding parsed entries for one open message catalogue.
+/// @satisfies POSIX-2024-FS-001-04
 struct CatalogSlot {
     /// @brief True when this slot is in use.
     bool used { false };
     /// @brief Number of valid entries in `entries`.
     size_t count { 0U };
     /// @brief Parsed message entries.
-    CatalogEntry entries[kMaxCatalogEntries] { };
+    CatalogEntry entries[kMaxCatalogEntries] {};
 };
 
 /// @brief Process-local open message catalogue table.
-CatalogSlot g_catalogs[kMaxCatalogs] { };
+CatalogSlot g_catalogs[kMaxCatalogs] {};
 
 /// @brief Last `dlerror` message storage, empty when no error is pending.
 char g_dlError[96] = "";
@@ -86,6 +88,7 @@ __attribute__((weak)) bool closeObject(int32_t tableIndex) noexcept;
 extern "C" {
 
 /// @brief Output cursor for monetary string formatting.
+/// @satisfies POSIX-2024-FS-001-04
 struct MonetaryBuf {
     /// @brief Destination character buffer.
     char* s;
@@ -98,6 +101,7 @@ struct MonetaryBuf {
 /// @brief Append a single character to buffer `out` when space remains.
 /// @param out Output cursor.
 /// @param ch Character to append.
+/// @satisfies POSIX-2024-FS-001-04
 static void appendCharSafe(MonetaryBuf& out, char ch) noexcept
 {
     if (out.pos + 1U < out.max)
@@ -109,11 +113,12 @@ static void appendCharSafe(MonetaryBuf& out, char ch) noexcept
 /// @param value Monetary value to format.
 /// @param sym Currency symbol character (or `'\0'` for international).
 /// @param decChar Decimal separator character.
+/// @satisfies POSIX-2024-FS-001-04
 static void appendMonetaryDigits(MonetaryBuf& out, double value, char sym, char decChar) noexcept
 {
     const double mag = value < 0.0 ? -value : value;
     uint64_t cents   = static_cast<uint64_t>(mag * 100.0 + 0.5);
-    char digits[32] { };
+    char digits[32] {};
     int dlen = 0;
     if (cents == 0ULL)
         digits[dlen++] = '0';
@@ -138,6 +143,7 @@ static void appendMonetaryDigits(MonetaryBuf& out, double value, char sym, char 
 /// @param str Candidate string pointer.
 /// @param fallback Default character.
 /// @return Selected character.
+/// @satisfies POSIX-2024-FS-001-04
 static char firstCharOr(const char* str, char fallback) noexcept
 {
     return (str != nullptr && str[0] != '\0') ? str[0] : fallback;
@@ -150,6 +156,7 @@ static char firstCharOr(const char* str, char fallback) noexcept
 /// @param value Monetary value to format.
 /// @param intl True for `%i`, false for `%n`.
 /// @return True on success, or false when capacity is exceeded.
+/// @satisfies POSIX-2024-FS-001-04
 static bool appendMonetaryValue(char* s, size_t max, size_t& pos, double value, bool intl) noexcept
 {
     struct lconv* lc   = localeconv();
@@ -175,6 +182,7 @@ static bool appendMonetaryValue(char* s, size_t max, size_t& pos, double value, 
 /// @param line Mutable null-terminated line buffer.
 /// @param curSet Active message set identifier, updated on `$set`.
 /// @param slot Target catalogue slot.
+/// @satisfies POSIX-2024-FS-001-04
 static void parseCatalogLine(char* line, int& curSet, CatalogSlot& slot) noexcept
 {
     size_t len = strlen(line);
@@ -207,6 +215,7 @@ static void parseCatalogLine(char* line, int& curSet, CatalogSlot& slot) noexcep
 /// @param format Format containing `%n` or `%i`.
 /// @param ... `double` monetary value.
 /// @return Bytes written excluding null, or `-1`.
+/// @satisfies POSIX-2024-FS-001-04
 ssize_t strfmon(char* s, size_t max, const char* format, ...)
 {
     if (s == nullptr || max == 0U || format == nullptr) {
@@ -243,7 +252,6 @@ ssize_t strfmon(char* s, size_t max, const char* format, ...)
     s[pos] = '\0';
     return static_cast<ssize_t>(pos);
 }
-// clean-allow: CC-002
 /// @brief Format and print a classified error message.
 /// @param classification `MM_*` class/severity labels.
 /// @param label Label string.
@@ -252,6 +260,7 @@ ssize_t strfmon(char* s, size_t max, const char* format, ...)
 /// @param action Suggested action.
 /// @param tag Unique tag.
 /// @return `MM_OK` when printed, `MM_NOTOK` on bad arguments.
+/// @satisfies POSIX-2024-FS-001-04
 int fmtmsg(long classification, const char* label, int severity, const char* text, const char* action, const char* tag)
 {
     if (text == nullptr || (classification & 0xFF) == 0U)
@@ -268,6 +277,7 @@ int fmtmsg(long classification, const char* label, int severity, const char* tex
 /// @param name Catalogue name or file path.
 /// @param oflag Flags (ignored).
 /// @return Catalogue descriptor, or `-1`.
+/// @satisfies POSIX-2024-FS-001-17
 nl_catd nl_catopen(const char* name, int oflag)
 {
     (void)oflag;
@@ -291,7 +301,7 @@ nl_catd nl_catopen(const char* name, int oflag)
     slot.used         = true;
     slot.count        = 0U;
     int curSet        = 0;
-    char line[256] { };
+    char line[256] {};
     while (fgets(line, static_cast<int>(sizeof(line)), f) != nullptr)
         parseCatalogLine(line, curSet, slot);
     (void)fclose(f);
@@ -304,6 +314,7 @@ nl_catd nl_catopen(const char* name, int oflag)
 /// @param msg Message number.
 /// @param s Default string.
 /// @return Matching catalogue text, or default string `s`.
+/// @satisfies POSIX-2024-FS-001-17
 const char* nl_catgets(nl_catd catalog, int set, int msg, const char* s)
 {
     if (catalog >= 2 && static_cast<size_t>(catalog - 2) < kMaxCatalogs) {
@@ -321,6 +332,7 @@ const char* nl_catgets(nl_catd catalog, int set, int msg, const char* s)
 /// @brief Close a message catalogue.
 /// @param catalog Catalogue descriptor.
 /// @return Zero on success.
+/// @satisfies POSIX-2024-FS-001-17
 int nl_catclose(nl_catd catalog)
 {
     if (catalog >= 2 && static_cast<size_t>(catalog - 2) < kMaxCatalogs) {
@@ -335,6 +347,7 @@ int nl_catclose(nl_catd catalog)
 /// @param name Catalogue name.
 /// @param oflag Flags (ignored).
 /// @return Catalogue descriptor, or `-1`.
+/// @satisfies POSIX-2024-FS-001-17
 nl_catd catopen(const char* name, int oflag)
 {
     return nl_catopen(name, oflag);
@@ -346,6 +359,7 @@ nl_catd catopen(const char* name, int oflag)
 /// @param msg_id Message identifier.
 /// @param s Default string.
 /// @return The default string `s`.
+/// @satisfies POSIX-2024-FS-001-17
 char* catgets(nl_catd catalog, int set_id, int msg_id, const char* s)
 {
     return victorios::libc::unconstChar(nl_catgets(catalog, set_id, msg_id, s));
@@ -354,12 +368,14 @@ char* catgets(nl_catd catalog, int set_id, int msg_id, const char* s)
 /// @brief Close a `C`-locale message catalogue.
 /// @param catalog Catalogue descriptor.
 /// @return Zero on success.
+/// @satisfies POSIX-2024-FS-001-17
 int catclose(nl_catd catalog)
 {
     return nl_catclose(catalog);
 }
 
 /// @brief Rewind the utmpx database cursor.
+/// @satisfies POSIX-2024-FS-001-17
 void setutxent(void)
 {
     g_utmpxCursor = 0U;
@@ -367,6 +383,7 @@ void setutxent(void)
 
 /// @brief Return the next utmpx entry.
 /// @return Pointer to the static next entry, or `NULL` at end.
+/// @satisfies POSIX-2024-FS-001-17
 struct utmpx* getutxent(void)
 {
     while (g_utmpxCursor < kMaxUtmpx && g_utmpxDb[g_utmpxCursor].ut_type == EMPTY)
@@ -379,6 +396,7 @@ struct utmpx* getutxent(void)
 /// @brief Find the next entry matching `ut` by id.
 /// @param ut Template entry.
 /// @return Matching entry, or `NULL`.
+/// @satisfies POSIX-2024-FS-001-17
 struct utmpx* getutxid(const struct utmpx* ut)
 {
     if (ut == nullptr)
@@ -393,6 +411,7 @@ struct utmpx* getutxid(const struct utmpx* ut)
 /// @brief Find the next entry matching `ut` by line.
 /// @param ut Template entry.
 /// @return Matching entry, or `NULL`.
+/// @satisfies POSIX-2024-FS-001-17
 struct utmpx* getutxline(const struct utmpx* ut)
 {
     if (ut == nullptr)
@@ -407,6 +426,7 @@ struct utmpx* getutxline(const struct utmpx* ut)
 /// @brief Append an entry to the utmpx database.
 /// @param ut Entry to write.
 /// @return Pointer to the written entry, or `NULL` when full.
+/// @satisfies POSIX-2024-FS-001-18
 struct utmpx* pututxline(const struct utmpx* ut)
 {
     if (ut == nullptr)
@@ -421,6 +441,7 @@ struct utmpx* pututxline(const struct utmpx* ut)
 }
 
 /// @brief Close the utmpx database.
+/// @satisfies POSIX-2024-FS-001-18
 void endutxent(void)
 {
     g_utmpxCursor = 0U;
@@ -429,6 +450,7 @@ void endutxent(void)
 /// @brief Change the database file (no-op for the in-memory database).
 /// @param file Ignored path.
 /// @return Zero on success.
+/// @satisfies POSIX-2024-FS-001-18
 int utmpxname(const char* file)
 {
     (void)file;
@@ -439,6 +461,7 @@ int utmpxname(const char* file)
 /// @param file Shared object path or soname, or `NULL` for the main program.
 /// @param mode `RTLD_*` flags.
 /// @return Opaque handle, or `NULL` with `dlerror` set.
+/// @satisfies POSIX-2024-FS-001-18
 void* dlopen(const char* file, int mode)
 {
     if (victorios::libc::loader::isActive == nullptr || !victorios::libc::loader::isActive()) {
@@ -463,6 +486,7 @@ void* dlopen(const char* file, int mode)
 /// @param handle Handle from `dlopen`, `RTLD_DEFAULT`, or `RTLD_NEXT`.
 /// @param name Symbol name.
 /// @return Symbol address, or `NULL` with `dlerror` set.
+/// @satisfies POSIX-2024-FS-001-18
 void* dlsym(void* handle, const char* name)
 {
     if (name == nullptr) {
@@ -487,6 +511,7 @@ void* dlsym(void* handle, const char* name)
 /// @brief Release a handle and unload the object when unreferenced.
 /// @param handle Handle from `dlopen`.
 /// @return Zero on success, or non-zero on error.
+/// @satisfies POSIX-2024-FS-001-18
 int dlclose(void* handle)
 {
     if (handle == nullptr || handle == RTLD_NEXT) {
@@ -509,6 +534,7 @@ int dlclose(void* handle)
 
 /// @brief Return and clear the last dynamic-linking error message.
 /// @return Static error string, or `NULL` when no error is pending.
+/// @satisfies POSIX-2024-FS-001-18
 char* dlerror(void)
 {
     if (g_dlError[0] == '\0')
@@ -522,6 +548,7 @@ char* dlerror(void)
 /// @param addr Code or data address to look up.
 /// @param info Output `Dl_info` record.
 /// @return Non-zero on match, or `0` when unresolved.
+/// @satisfies POSIX-2024-FS-001-18
 int dladdr(const void* addr, Dl_info* info)
 {
     (void)addr;
@@ -538,6 +565,7 @@ int dladdr(const void* addr, Dl_info* info)
 /// @param buffer Destination buffer pointer.
 /// @param length Requested byte count (maximum `256`).
 /// @return Zero on success, or `-1` with `errno` set.
+/// @satisfies POSIX-2024-FS-001-18
 int getentropy(void* buffer, size_t length)
 {
     if (length > 256U) {

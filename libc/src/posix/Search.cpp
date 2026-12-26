@@ -8,15 +8,16 @@
 namespace {
 
 /// @brief Global hash table backing `hsearch`/`hcreate`/`hdestroy`.
-victorios::libc::SearchHashTable g_hash { };
+victorios::libc::SearchHashTable g_hash {};
 
 /// @brief Global binary search tree root backing `tsearch` and friends.
-victorios::libc::SearchTree g_tree { };
+victorios::libc::SearchTree g_tree {};
 
 /// @brief String comparison for search keys.
 /// @param a First key string.
 /// @param b Second key string.
 /// @return Sign of the lexicographic difference.
+/// @satisfies POSIX-2024-STR-001-13
 int strCmpWrap(const void* a, const void* b) noexcept
 {
     return victorios::libc::strCmp(static_cast<const char*>(a), static_cast<const char*>(b));
@@ -25,6 +26,7 @@ int strCmpWrap(const void* a, const void* b) noexcept
 /// @brief String hash adapter matching `SearchOps::searchHashStr`.
 /// @param key Key string.
 /// @return 64-bit hash.
+/// @satisfies POSIX-2024-STR-001-13
 uint64_t strHashWrap(const void* key) noexcept
 {
     return victorios::libc::searchHashStr(key);
@@ -37,35 +39,38 @@ extern "C" {
 /// @brief Create a hash table with `nel` expected entries.
 /// @param nel Expected entry count.
 /// @return Non-zero on success, or `0` with `errno = ENOMEM`.
+/// @satisfies POSIX-2024-STR-001-13
 int hcreate(size_t nel)
 {
     if (nel > victorios::libc::kMaxSearchEntries) {
         errno = ENOMEM;
         return 0;
     }
-    g_hash      = victorios::libc::SearchHashTable { };
+    g_hash      = victorios::libc::SearchHashTable {};
     g_hash.hash = &strHashWrap;
     g_hash.cmp  = &strCmpWrap;
     return 1;
 }
 
 /// @brief Destroy the hash table.
+/// @satisfies POSIX-2024-STR-001-13
 void hdestroy(void)
 {
-    g_hash = victorios::libc::SearchHashTable { };
+    g_hash = victorios::libc::SearchHashTable {};
 }
 
 /// @brief Search or insert an entry in the global hash table.
 /// @param item Entry with `key` set (`data` used on `ENTER`).
 /// @param action `FIND` or `ENTER`.
 /// @return Entry pointer on success, or `NULL` on failure.
+/// @satisfies POSIX-2024-STR-001-13
 ENTRY* hsearch(ENTRY item, ACTION action)
 {
     if (item.key == nullptr || g_hash.hash == nullptr) {
         errno = EINVAL;
         return nullptr;
     }
-    static ENTRY s_entry { };
+    static ENTRY s_entry {};
     bool found = false;
     // POSIX `ENTER` on an existing key keeps the original data.
     const int32_t idx
@@ -88,6 +93,7 @@ ENTRY* hsearch(ENTRY item, ACTION action)
 /// @param rootp Root pointer (ignored; the global tree is used).
 /// @param compar Comparison function.
 /// @return Node payload pointer, or `NULL` on failure.
+/// @satisfies POSIX-2024-STR-001-13
 void* tsearch(const void* key, void** rootp, tcmp_fn compar)
 {
     (void)rootp;
@@ -116,6 +122,7 @@ void* tsearch(const void* key, void** rootp, tcmp_fn compar)
 /// @param rootp Root pointer (ignored).
 /// @param compar Comparison function.
 /// @return Node payload pointer, or `NULL` when missing.
+/// @satisfies POSIX-2024-STR-001-13
 void* tfind(const void* key, void* const* rootp, tcmp_fn compar)
 {
     (void)rootp;
@@ -134,6 +141,7 @@ void* tfind(const void* key, void* const* rootp, tcmp_fn compar)
 /// @param t Search tree being edited.
 /// @param n Node index to remove.
 /// @return Index of the node that took `n`'s tree position (for parent lookup).
+/// @satisfies POSIX-2024-STR-001-13
 static int32_t treeUnlink(victorios::libc::SearchTree& t, int32_t n) noexcept
 {
     const size_t idx    = static_cast<size_t>(n);
@@ -165,6 +173,7 @@ static int32_t treeUnlink(victorios::libc::SearchTree& t, int32_t n) noexcept
 /// @param rootp Root pointer; updated to the root key-slot address.
 /// @param compar Comparison function.
 /// @return Key-slot address of the removed node's parent, or `NULL` when missing.
+/// @satisfies POSIX-2024-STR-001-13
 void* tdelete(const void* key, void** rootp, tcmp_fn compar)
 {
     if (key == nullptr || compar == nullptr) {
@@ -204,17 +213,19 @@ void* tdelete(const void* key, void** rootp, tcmp_fn compar)
 }
 
 /// @brief Walk adapter bridging `twalk_fn` onto `treeWalk`.
+/// @satisfies POSIX-2024-STR-001-13
 struct WalkBridge {
     /// @brief User callback.
     twalk_fn fn { nullptr };
 };
 
 /// @brief Static bridge instance for the current walk.
-WalkBridge g_walkBridge { };
+WalkBridge g_walkBridge {};
 
 /// @brief Recursive full-order walk passing the address of each key slot.
 /// @param node Current node index.
 /// @param depth Current depth.
+/// @satisfies POSIX-2024-STR-001-63
 void walkFullRec(int32_t node, int depth) noexcept
 {
     if (node < 0 || g_walkBridge.fn == nullptr)
@@ -237,6 +248,7 @@ void walkFullRec(int32_t node, int depth) noexcept
 /// @brief Walk the global binary search tree in order.
 /// @param root Root pointer (ignored).
 /// @param action Callback.
+/// @satisfies POSIX-2024-STR-001-63
 void twalk(const void* root, twalk_fn action)
 {
     (void)root;
@@ -250,6 +262,7 @@ void twalk(const void* root, twalk_fn action)
 /// @brief Destroy all tree nodes.
 /// @param root Root pointer (ignored).
 /// @param freef Function applied to each payload.
+/// @satisfies POSIX-2024-STR-001-63
 void tdestroy(void* root, void (*freef)(void* datap))
 {
     (void)root;
@@ -259,7 +272,7 @@ void tdestroy(void* root, void (*freef)(void* datap))
                 freef(g_tree.data[i]);
         }
     }
-    g_tree = victorios::libc::SearchTree { };
+    g_tree = victorios::libc::SearchTree {};
 }
 
 /// @brief Linear search with append (`lsearch`).
@@ -269,6 +282,7 @@ void tdestroy(void* root, void (*freef)(void* datap))
 /// @param size Element size.
 /// @param compar Comparison function.
 /// @return Pointer to the element.
+/// @satisfies POSIX-2024-STR-001-63
 void* lsearch(const void* key, void* base, size_t* nelp, size_t size, tcmp_fn compar)
 {
     if (key == nullptr || base == nullptr || nelp == nullptr || compar == nullptr || size == 0U) {
@@ -292,6 +306,7 @@ void* lsearch(const void* key, void* base, size_t* nelp, size_t size, tcmp_fn co
 /// @param size Element size.
 /// @param compar Comparison function.
 /// @return Pointer to the element, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-63
 void* lfind(const void* key, const void* base, size_t* nelp, size_t size, tcmp_fn compar)
 {
     if (key == nullptr || base == nullptr || nelp == nullptr || compar == nullptr || size == 0U) {
@@ -307,6 +322,7 @@ void* lfind(const void* key, const void* base, size_t* nelp, size_t size, tcmp_f
 /// @brief Insert `elem` after `prev` in a queue.
 /// @param elem Element to insert.
 /// @param prev Predecessor element.
+/// @satisfies POSIX-2024-STR-001-63
 void insque(void* elem, void* prev)
 {
     auto* e = static_cast<qelem*>(elem);
@@ -328,6 +344,7 @@ void insque(void* elem, void* prev)
 
 /// @brief Remove `elem` from its queue.
 /// @param elem Element to remove.
+/// @satisfies POSIX-2024-STR-001-63
 void remque(void* elem)
 {
     auto* e = static_cast<qelem*>(elem);

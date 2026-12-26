@@ -1,3 +1,5 @@
+#include "victorios/mm/MemoryPrimitives.hpp"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -23,6 +25,16 @@ extern "C" void* memcpy(void* dst, const void* src, size_t count)
     return dst;
 }
 
+/// @brief Copy bytes between potentially overlapping buffers in freestanding Ring-3 binaries.
+/// @param dst Destination memory buffer.
+/// @param src Source memory buffer.
+/// @param count Number of bytes to copy.
+/// @return Pointer to dst.
+extern "C" void* memmove(void* dst, const void* src, size_t count)
+{
+    return victorios::mm::memMoveBytes(dst, src, count);
+}
+
 /// @brief Fill a Ring-3 memory buffer with a constant byte value.
 /// @param dst Destination memory buffer.
 /// @param value Byte value written across dst.
@@ -43,5 +55,14 @@ extern "C" void* memset(void* dst, int value, size_t count)
         : "a"(fill), [rem] "r"(rem)
         : "memory");
     return dst;
+}
+/// @brief Compare two memory buffers as unsigned bytes in freestanding Ring-3 binaries.
+/// @param lhs First memory buffer.
+/// @param rhs Second memory buffer.
+/// @param count Maximum byte count to compare.
+/// @return Negative, zero, or positive integer matching standard `memcmp` ordering.
+extern "C" int memcmp(const void* lhs, const void* rhs, size_t count)
+{
+    return victorios::mm::memCmpBytes(lhs, rhs, count);
 }
 /// @endcond

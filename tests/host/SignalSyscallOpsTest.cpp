@@ -33,7 +33,7 @@ TEST(SignalSyscallOpsTest, ValidatesSigReturnAddrFrameHardeningAndThreadRestore)
     EXPECT_TRUE(computeSigReturnFrameAddr(0x7FFF0000ULL, ufAddr));
     EXPECT_EQ(ufAddr, 0x7FFF0000ULL - sizeof(uint64_t));
 
-    UserSignalFrame uf { };
+    UserSignalFrame uf {};
     uf.rax    = 1ULL;
     uf.rbx    = 2ULL;
     uf.rcx    = 3ULL;
@@ -53,7 +53,7 @@ TEST(SignalSyscallOpsTest, ValidatesSigReturnAddrFrameHardeningAndThreadRestore)
     uf.rsp    = 0x7FFF1000ULL;
     uf.rflags = ~0ULL;
 
-    victorios::arch::x86_64::InterruptFrame iret { };
+    victorios::arch::x86_64::InterruptFrame iret {};
     buildSanitizedSigReturnFrame(uf, iret);
     EXPECT_EQ(iret.rax, 1ULL);
     EXPECT_EQ(iret.r15, 15ULL);
@@ -64,7 +64,7 @@ TEST(SignalSyscallOpsTest, ValidatesSigReturnAddrFrameHardeningAndThreadRestore)
     EXPECT_EQ(iret.rflags & 0x0000000000077100ULL, 0ULL);
     EXPECT_EQ(iret.rflags & victorios::abi::kUserRflagsForced, victorios::abi::kUserRflagsForced);
 
-    victorios::sched::ThreadControlBlock thr { };
+    victorios::sched::ThreadControlBlock thr {};
     thr.inSigSuspend  = true;
     thr.altStackFlags = kAltStackOnStack;
     thr.altStackDepth = 2U;
@@ -83,8 +83,8 @@ TEST(SignalSyscallOpsTest, ValidatesSigReturnAddrFrameHardeningAndThreadRestore)
 
 TEST(SignalSyscallOpsTest, AppliesAltStackEnforcesCanonicalRangeAndDecodesQueueAndItimer)
 {
-    victorios::sched::ThreadControlBlock thr { };
-    UserAltStack ss { };
+    victorios::sched::ThreadControlBlock thr {};
+    UserAltStack ss {};
 
     ss.flags = 0x4;
     EXPECT_EQ(applyUserAltStack(thr, ss), victorios::abi::kErrInvalidArg);

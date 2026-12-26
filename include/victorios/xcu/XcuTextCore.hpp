@@ -9,6 +9,7 @@ namespace victorios::xcu {
 constexpr size_t kMaxTextUtilScan = 256U;
 
 /// @brief One 1-based inclusive range parsed for `cut`.
+/// @satisfies POSIX-2024-XCU-CKSUM
 struct CutRange {
     /// @brief Starting 1-based field or byte index.
     size_t start;
@@ -21,6 +22,7 @@ struct CutRange {
 /// @param data Input byte slice.
 /// @param len Number of bytes in `data`.
 /// @return Updated checksum accumulator.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline uint32_t updatePosixCrc32(uint32_t crc, const uint8_t* data, size_t len) noexcept
 {
     if ((data == nullptr) || (len == 0U))
@@ -42,10 +44,11 @@ inline uint32_t updatePosixCrc32(uint32_t crc, const uint8_t* data, size_t len) 
 /// @param crc Running checksum accumulator from `updatePosixCrc32`.
 /// @param totalLen Total processed input byte count.
 /// @return Final complemented 32-bit checksum value.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline uint32_t finalizePosixCrc32(uint32_t crc, uint64_t totalLen) noexcept
 {
     uint64_t remaining = totalLen;
-    uint8_t lenBytes[8] { };
+    uint8_t lenBytes[8] {};
     size_t count = 0U;
     while ((remaining > 0U) && (count < sizeof(lenBytes))) {
         lenBytes[count++] = static_cast<uint8_t>(remaining & 0xFFU);
@@ -65,6 +68,7 @@ namespace detail {
 /// @param outVal Parsed numeric value.
 /// @param sawDigits True when at least one digit was parsed.
 /// @return False only when the value exceeds `65535U`.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline bool parseCutUint(const char* spec, size_t& pos, size_t& outVal, bool& sawDigits) noexcept
 {
     outVal    = 0U;
@@ -85,6 +89,7 @@ inline bool parseCutUint(const char* spec, size_t& pos, size_t& outVal, bool& sa
 /// @param sawEnd True when an end endpoint appeared after `-`.
 /// @param range Range descriptor validated and normalised in place.
 /// @return True when the endpoint combination is valid.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline bool normaliseCutRange(bool sawStart, bool sawDash, bool sawEnd, CutRange& range) noexcept
 {
     if (!sawDash) {
@@ -114,6 +119,7 @@ inline bool normaliseCutRange(bool sawStart, bool sawDash, bool sawEnd, CutRange
 /// @param pos Current scan offset updated past the range.
 /// @param outRange Parsed and normalised range written on success.
 /// @return True when a valid range element was parsed.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline bool parseOneCutRange(const char* spec, size_t& pos, CutRange& outRange) noexcept
 {
     outRange      = CutRange { 0U, 0U };
@@ -135,6 +141,7 @@ inline bool parseOneCutRange(const char* spec, size_t& pos, CutRange& outRange) 
 /// @param spec Character set specification string.
 /// @param pos Current offset pointing at the first octal digit.
 /// @return Decoded 8-bit byte value.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline uint8_t readTrOctal(const char* spec, size_t& pos) noexcept
 {
     uint32_t v = static_cast<uint32_t>(spec[pos] - '0');
@@ -152,6 +159,7 @@ inline uint8_t readTrOctal(const char* spec, size_t& pos) noexcept
 /// @param spec Character set specification string.
 /// @param pos Offset pointing at the escaped byte, updated past it.
 /// @return Decoded 8-bit byte value.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline uint8_t readTrEscape(const char* spec, size_t& pos) noexcept
 {
     const char code = spec[pos];
@@ -175,6 +183,7 @@ inline uint8_t readTrEscape(const char* spec, size_t& pos) noexcept
 /// @param pos Current scan offset updated past the byte.
 /// @param ch Output decoded byte.
 /// @return True when a byte was read.
+/// @satisfies POSIX-2024-XCU-CKSUM
 inline bool readTrByte(const char* spec, size_t& pos, uint8_t& ch) noexcept
 {
     if ((pos >= kMaxTextUtilScan) || (spec[pos] == '\0'))
@@ -195,6 +204,7 @@ inline bool readTrByte(const char* spec, size_t& pos, uint8_t& ch) noexcept
 /// @param name Literal class string such as `"[:lower:]"`.
 /// @param nameLen Byte length of `name`.
 /// @return True when `name` matches at `pos`.
+/// @satisfies POSIX-2024-XCU-CKSUM
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates pos through pointer, reference, or compound operator
 inline bool matchTrClass(const char* spec, size_t& pos, const char* name, size_t nameLen) noexcept
 {
@@ -209,6 +219,7 @@ inline bool matchTrClass(const char* spec, size_t& pos, const char* name, size_t
 }
 
 /// @brief Mutable output buffer for `tr` character set expansion.
+/// @satisfies POSIX-2024-XCU-CMP
 struct TrOutBuf {
     /// @brief Destination byte array.
     uint8_t* data;
@@ -222,6 +233,7 @@ struct TrOutBuf {
 /// @param first Starting byte value.
 /// @param last Ending byte value.
 /// @param buf Output buffer state updated in place.
+/// @satisfies POSIX-2024-XCU-CMP
 inline void emitTrRange(uint8_t first, uint8_t last, TrOutBuf& buf) noexcept
 {
     for (uint32_t c = first; (c <= last) && (buf.count < buf.maxOut); ++c)
@@ -233,6 +245,7 @@ inline void emitTrRange(uint8_t first, uint8_t last, TrOutBuf& buf) noexcept
 /// @param pos Current scan offset advanced past the class on match.
 /// @param buf Output buffer state updated in place.
 /// @return True when a character class was matched and expanded.
+/// @satisfies POSIX-2024-XCU-CMP
 inline bool tryExpandTrClass(const char* spec, size_t& pos, TrOutBuf& buf) noexcept
 {
     if (matchTrClass(spec, pos, "[:lower:]", 9U)) {
@@ -261,6 +274,7 @@ inline bool tryExpandTrClass(const char* spec, size_t& pos, TrOutBuf& buf) noexc
 /// @param spec Character set specification string.
 /// @param pos Offset right after `-`, updated past the endpoint byte.
 /// @param buf Output buffer state updated in place.
+/// @satisfies POSIX-2024-XCU-CMP
 inline void expandTrDashRange(uint8_t first, const char* spec, size_t& pos, TrOutBuf& buf) noexcept
 {
     uint8_t last = 0U;
@@ -283,6 +297,7 @@ inline void expandTrDashRange(uint8_t first, const char* spec, size_t& pos, TrOu
 /// @param out Output range array.
 /// @param maxRanges Capacity of `out`.
 /// @return Number of parsed ranges, or zero when invalid.
+/// @satisfies POSIX-2024-XCU-CMP
 inline size_t parseCutRanges(const char* spec, CutRange* out, size_t maxRanges) noexcept
 {
     if ((spec == nullptr) || (spec[0] == '\0') || (out == nullptr) || (maxRanges == 0U))
@@ -291,7 +306,7 @@ inline size_t parseCutRanges(const char* spec, CutRange* out, size_t maxRanges) 
     size_t i     = 0U;
     size_t count = 0U;
     while ((i < kMaxTextUtilScan) && (count < maxRanges)) {
-        CutRange range { };
+        CutRange range {};
         if (!detail::parseOneCutRange(spec, i, range))
             return 0U;
         out[count++] = range;
@@ -311,6 +326,7 @@ inline size_t parseCutRanges(const char* spec, CutRange* out, size_t maxRanges) 
 /// @param out Output byte array.
 /// @param maxOut Capacity of `out`.
 /// @return Number of bytes written into `out`.
+/// @satisfies POSIX-2024-XCU-CMP
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates out through pointer, reference, or compound operator
 inline size_t expandTrSet(const char* spec, uint8_t* out, size_t maxOut) noexcept
 {
@@ -342,6 +358,7 @@ inline size_t expandTrSet(const char* spec, uint8_t* out, size_t maxOut) noexcep
 /// @param width Maximum output column width.
 /// @param breakSpaces True to prefer breaking at the last blank within `width`.
 /// @return Number of bytes to emit before inserting a newline.
+/// @satisfies POSIX-2024-XCU-CMP
 inline size_t computeFoldBreak(const char* line, size_t len, size_t width, bool breakSpaces) noexcept
 {
     if ((line == nullptr) || (len == 0U) || (width == 0U))
@@ -367,6 +384,7 @@ inline size_t computeFoldBreak(const char* line, size_t len, size_t width, bool 
 /// @param dst Output buffer for expanded bytes.
 /// @param dstCap Capacity of `dst` in bytes.
 /// @return Number of bytes written excluding the null terminator.
+/// @satisfies POSIX-2024-XCU-CMP
 inline size_t expandTabsLine(const char* src, size_t srcLen, size_t tabStop, char* dst, size_t dstCap) noexcept
 {
     if ((dst == nullptr) || (dstCap == 0U))

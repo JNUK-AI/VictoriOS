@@ -55,6 +55,7 @@ inline constexpr uint16_t kPciCmdMemorySpace = static_cast<unsigned short>(1U <<
 inline constexpr uint16_t kPciCmdBusMaster = static_cast<unsigned short>(1U << 2U);
 
 /// @brief Discovered `PCI` device coordinates, identifiers, `BAR0`, and `IRQ` line.
+/// @satisfies VICTORIOS-SRV-NET-001-03
 struct PciDeviceLocation {
     /// @brief Zero-based `PCI` bus number.
     uint8_t bus { 0U };
@@ -78,6 +79,7 @@ struct PciDeviceLocation {
 
 /// @brief Concept-parameterized `PCI` configuration space reader and scanner.
 /// @tparam Io 32-bit port IO transport satisfying `PortIo32Device`.
+/// @satisfies VICTORIOS-SRV-NET-001-03
 template <PortIo32Device Io> class PciConfigSpace {
 public:
     /// @brief Encode a `CONFIG_ADDRESS` value for `PCI` mechanism 1 access.

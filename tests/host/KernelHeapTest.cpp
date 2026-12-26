@@ -15,7 +15,7 @@ using victorios::mm::kHeapPageSize;
 
 struct MockHeapProvider {
     static constexpr size_t kMaxBackingPages = 4U;
-    alignas(kHeapPageSize) std::array<uint8_t, kHeapPageSize * kMaxBackingPages> arena { };
+    alignas(kHeapPageSize) std::array<uint8_t, kHeapPageSize * kMaxBackingPages> arena {};
     size_t mapped { 0U };
     bool failNext { false };
 

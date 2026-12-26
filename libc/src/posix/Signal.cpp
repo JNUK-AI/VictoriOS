@@ -14,141 +14,220 @@ namespace victorios::libc {
 void timerSignalHook(int sig) noexcept;
 } // namespace victorios::libc
 
+#pragma GCC visibility push(hidden)
+/// @brief Internal signal helper declarations shared across signal translation units.
+namespace victorios::libc::sig_internal {
+
+/// @brief Convert a POSIX signal set pointer into a 64-bit kernel mask.
+uint64_t sigsetToMask(const sigset_t* set) noexcept;
+/// @brief Convert a 64-bit kernel mask into a POSIX signal set.
+void maskToSigset(uint64_t mask, sigset_t* out) noexcept;
+/// @brief Convert a relative timespec duration into kernel timer ticks.
+uint64_t timespecToTicks(const struct timespec* ts, bool& valid) noexcept;
+
+} // namespace victorios::libc::sig_internal
+#pragma GCC visibility pop
+
 extern "C" {
 
 /// @brief Signal trampoline assembly helper defined in `sigrestorer.S`.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sigrestorer(void);
 
 /// @brief Shared flag tracking whether `SIGCHLD` disposition is `SIG_IGN`.
 int __victorios_sigchld_ignored = 0;
 
 /// @brief Per-signal assembly thunks defined in `sigrestorer.S`.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_1(void);
 /// @brief Assembly signal thunk 2.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_2(void);
 /// @brief Assembly signal thunk 3.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_3(void);
 /// @brief Assembly signal thunk 4.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_4(void);
 /// @brief Assembly signal thunk 5.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_5(void);
 /// @brief Assembly signal thunk 6.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_6(void);
 /// @brief Assembly signal thunk 7.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_7(void);
 /// @brief Assembly signal thunk 8.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_8(void);
 /// @brief Assembly signal thunk 9.
+/// @satisfies POSIX-2024-SIG-001-02
 void __victorios_sig_thunk_9(void);
 /// @brief Assembly signal thunk 10.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_10(void);
 /// @brief Assembly signal thunk 11.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_11(void);
 /// @brief Assembly signal thunk 12.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_12(void);
 /// @brief Assembly signal thunk 13.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_13(void);
 /// @brief Assembly signal thunk 14.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_14(void);
 /// @brief Assembly signal thunk 15.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_15(void);
 /// @brief Assembly signal thunk 16.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_16(void);
 /// @brief Assembly signal thunk 17.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_17(void);
 /// @brief Assembly signal thunk 18.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_18(void);
 /// @brief Assembly signal thunk 19.
+/// @satisfies POSIX-2024-SIG-001-04
 void __victorios_sig_thunk_19(void);
 /// @brief Assembly signal thunk 20.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_20(void);
 /// @brief Assembly signal thunk 21.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_21(void);
 /// @brief Assembly signal thunk 22.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_22(void);
 /// @brief Assembly signal thunk 23.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_23(void);
 /// @brief Assembly signal thunk 24.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_24(void);
 /// @brief Assembly signal thunk 25.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_25(void);
 /// @brief Assembly signal thunk 26.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_26(void);
 /// @brief Assembly signal thunk 27.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_27(void);
 /// @brief Assembly signal thunk 28.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_28(void);
 /// @brief Assembly signal thunk 29.
+/// @satisfies POSIX-2024-SIG-001-05
 void __victorios_sig_thunk_29(void);
 /// @brief Assembly signal thunk 30.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_30(void);
 /// @brief Assembly signal thunk 31.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_31(void);
 /// @brief Assembly signal thunk 32.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_32(void);
 /// @brief Assembly signal thunk 33.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_33(void);
 /// @brief Assembly signal thunk 34.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_34(void);
 /// @brief Assembly signal thunk 35.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_35(void);
 /// @brief Assembly signal thunk 36.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_36(void);
 /// @brief Assembly signal thunk 37.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_37(void);
 /// @brief Assembly signal thunk 38.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_38(void);
 /// @brief Assembly signal thunk 39.
+/// @satisfies POSIX-2024-SIG-001-06
 void __victorios_sig_thunk_39(void);
 /// @brief Assembly signal thunk 40.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_40(void);
 /// @brief Assembly signal thunk 41.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_41(void);
 /// @brief Assembly signal thunk 42.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_42(void);
 /// @brief Assembly signal thunk 43.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_43(void);
 /// @brief Assembly signal thunk 44.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_44(void);
 /// @brief Assembly signal thunk 45.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_45(void);
 /// @brief Assembly signal thunk 46.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_46(void);
 /// @brief Assembly signal thunk 47.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_47(void);
 /// @brief Assembly signal thunk 48.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_48(void);
 /// @brief Assembly signal thunk 49.
+/// @satisfies POSIX-2024-SIG-001-07
 void __victorios_sig_thunk_49(void);
 /// @brief Assembly signal thunk 50.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_50(void);
 /// @brief Assembly signal thunk 51.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_51(void);
 /// @brief Assembly signal thunk 52.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_52(void);
 /// @brief Assembly signal thunk 53.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_53(void);
 /// @brief Assembly signal thunk 54.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_54(void);
 /// @brief Assembly signal thunk 55.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_55(void);
 /// @brief Assembly signal thunk 56.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_56(void);
 /// @brief Assembly signal thunk 57.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_57(void);
 /// @brief Assembly signal thunk 58.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_58(void);
 /// @brief Assembly signal thunk 59.
+/// @satisfies POSIX-2024-SIG-001-08
 void __victorios_sig_thunk_59(void);
 /// @brief Assembly signal thunk 60.
+/// @satisfies POSIX-2024-SIG-001-09
 void __victorios_sig_thunk_60(void);
 /// @brief Assembly signal thunk 61.
+/// @satisfies POSIX-2024-SIG-001-09
 void __victorios_sig_thunk_61(void);
 /// @brief Assembly signal thunk 62.
+/// @satisfies POSIX-2024-SIG-001-09
 void __victorios_sig_thunk_62(void);
 /// @brief Assembly signal thunk 63.
+/// @satisfies POSIX-2024-SIG-001-09
 void __victorios_sig_thunk_63(void);
 /// @brief Assembly signal thunk 64.
+/// @satisfies POSIX-2024-SIG-001-09
 void __victorios_sig_thunk_64(void);
 
 } // extern "C"
@@ -158,13 +237,14 @@ namespace victorios::libc {
 /// @brief Bitmask of delivered signals, updated by `__victorios_sig_trampoline`.
 volatile uint64_t sigDeliveredMask = 0ULL;
 /// @brief Per-signal delivery counters indexed by signal number (see `SignalOps.hpp`).
-volatile uint64_t sigDeliveredCounts[65] { };
+volatile uint64_t sigDeliveredCounts[65] {};
 
 } // namespace victorios::libc
 
 namespace {
 
 /// @brief Stored user signal disposition for one signal number.
+/// @satisfies POSIX-2024-SIG-001-09
 struct SigSlot {
     /// @brief User handler address, `SIG_DFL` (`0`), or `SIG_IGN` (`1`).
     uint64_t fn;
@@ -175,7 +255,7 @@ struct SigSlot {
 };
 
 /// @brief User dispositions indexed by signal number `[1, 64]`.
-SigSlot g_sigSlots[65] { };
+SigSlot g_sigSlots[65] {};
 
 /// @brief Assembly thunk addresses indexed by signal number `[1, 64]`.
 void (*const g_sigThunks[65])(void) = {
@@ -251,9 +331,7 @@ void (*const g_sigThunks[65])(void) = {
 extern "C" {
 
 /// @brief Common signal trampoline reached from the per-signal assembly thunks.
-/// @param sig Signal number.
-/// @param info `siginfo_t` pointer for `SA_SIGINFO` handlers.
-/// @param ctx `ucontext_t` pointer for `SA_SIGINFO` handlers.
+/// @satisfies POSIX-2024-SIG-001-09
 void __victorios_sig_trampoline(int sig, void* info, void* ctx)
 {
     victorios::libc::sigDeliveredMask |= (1ULL << static_cast<unsigned>(sig));
@@ -277,6 +355,7 @@ void __victorios_sig_trampoline(int sig, void* info, void* ctx)
 namespace victorios::libc {
 
 /// @brief Check for freshly delivered non-`SA_RESTART` signals (documented in `SignalOps.hpp`).
+/// @satisfies POSIX-2024-SIG-001-09
 bool sigCheckEintr(uint64_t& seen) noexcept
 {
     const uint64_t now   = sigDeliveredMask;
@@ -290,6 +369,7 @@ bool sigCheckEintr(uint64_t& seen) noexcept
 }
 
 /// @brief Check for freshly delivered signals and consume their bits (documented in `SignalOps.hpp`).
+/// @satisfies POSIX-2024-SIG-001-09
 bool sigConsumeEintr(uint64_t& seen) noexcept
 {
     const uint64_t now   = sigDeliveredMask;
@@ -306,6 +386,7 @@ bool sigConsumeEintr(uint64_t& seen) noexcept
 }
 
 /// @brief Compare per-signal delivery counters (documented in `SignalOps.hpp`).
+/// @satisfies POSIX-2024-SIG-001-09
 bool sigConsumeEintrCounts(uint64_t* seen) noexcept
 {
     if (seen == nullptr)
@@ -327,6 +408,7 @@ bool sigConsumeEintrCounts(uint64_t* seen) noexcept
 namespace {
 
 /// @brief Microkernel `sigaction` wire payload matching `KernelSigAction`.
+/// @satisfies POSIX-2024-SIG-001-10
 struct KernelSigActionWire {
     /// @brief Signal handler address, `SIG_DFL`, or `SIG_IGN`.
     uint64_t handler;
@@ -340,27 +422,30 @@ struct KernelSigActionWire {
     uint64_t mask;
 };
 
-/// @brief Convert a `sigset_t` pointer into a 64-bit kernel bitmask.
-/// @param set Signal set pointer, or `nullptr`.
-/// @return 64-bit signal mask.
+} // namespace
+
+#pragma GCC visibility push(hidden)
+/// @brief Internal signal mask and timeout conversions.
+namespace victorios::libc::sig_internal {
+
+/// @brief Convert a `sigset_t` pointer into a 64-bit kernel bitmask. @param set Input. @return Result.
+/// @satisfies POSIX-2024-SIG-001-10
 uint64_t sigsetToMask(const sigset_t* set) noexcept
 {
     return set != nullptr ? static_cast<uint64_t>(*set) : 0ULL;
 }
 
-/// @brief Convert a 64-bit kernel signal mask into `sigset_t`.
-/// @param mask 64-bit signal mask.
-/// @param out Output `sigset_t` pointer.
+/// @brief Convert a 64-bit kernel signal mask into `sigset_t`. @param mask Input. @param out Input.
+/// @satisfies POSIX-2024-SIG-001-10
 void maskToSigset(uint64_t mask, sigset_t* out) noexcept
 {
     if (out != nullptr)
         *out = static_cast<sigset_t>(mask);
 }
 
-/// @brief Convert `timespec` into microkernel timer ticks (`kTimerHz` Hz).
-/// @param ts Input timeout, or `nullptr`.
-/// @param valid Output flag set to false on negative seconds or invalid nanoseconds.
-/// @return Non-zero tick count when `ts` is non-null, or `0` for unbounded wait.
+/// @brief Convert `timespec` into microkernel timer ticks (`kTimerHz` Hz). @param ts Input. @param valid Input. @return
+/// Result.
+/// @satisfies POSIX-2024-SIG-001-10
 uint64_t timespecToTicks(const struct timespec* ts, bool& valid) noexcept
 {
     valid = true;
@@ -375,12 +460,13 @@ uint64_t timespecToTicks(const struct timespec* ts, bool& valid) noexcept
     return ticks > 0ULL ? ticks : 1ULL;
 }
 
-} // namespace
+} // namespace victorios::libc::sig_internal
+#pragma GCC visibility pop
+
+using namespace victorios::libc::sig_internal;
 
 /// @brief Send signal `sig` to process or process group `pid`.
-/// @param pid Target process or group identifier.
-/// @param sig Signal number (`0` to check existence).
-/// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-SIG-001-10
 extern "C" int kill(pid_t pid, int sig)
 {
     auto& transport = victorios::libc::detail::syscallTransport();
@@ -399,7 +485,7 @@ extern "C" int kill(pid_t pid, int sig)
         return 0;
     }
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::Kill,
         static_cast<uint64_t>(static_cast<int64_t>(pid)), static_cast<uint64_t>(sig), 0ULL, rep);
     if (rc < 0LL) {
@@ -410,9 +496,7 @@ extern "C" int kill(pid_t pid, int sig)
 }
 
 /// @brief Send signal `sig` to process group `pgrp`.
-/// @param pgrp Target process group ID.
-/// @param sig Signal number.
-/// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-SIG-001-10
 extern "C" int killpg(pid_t pgrp, int sig)
 {
     if (pgrp < 0) {
@@ -423,8 +507,7 @@ extern "C" int killpg(pid_t pgrp, int sig)
 }
 
 /// @brief Send signal `sig` to the calling thread.
-/// @param sig Signal number.
-/// @return Zero on success, or `-1` on error.
+/// @satisfies POSIX-2024-SIG-001-10
 extern "C" int raise(int sig)
 {
     if (sig == SIGSTOP || sig == SIGCONT || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU)
@@ -442,9 +525,7 @@ extern "C" int raise(int sig)
 }
 
 /// @brief Populate the kernel wire struct and local slot for `sigaction`.
-/// @param signum Signal number in `[1, 64]`.
-/// @param act New user signal action.
-/// @param newAct Output wire structure for the kernel syscall.
+/// @satisfies POSIX-2024-SIG-001-10
 static void prepareKernelSigAction(int signum, const struct sigaction* act, KernelSigActionWire& newAct) noexcept
 {
     const uint64_t fn = (act->sa_flags & SA_SIGINFO) != 0 ? __builtin_bit_cast(uint64_t, act->sa_sigaction)
@@ -466,8 +547,7 @@ static void prepareKernelSigAction(int signum, const struct sigaction* act, Kern
 }
 
 /// @brief Update custom signal handler count and `SIGCHLD` server state after `sigaction`.
-/// @param signum Signal number in `[1, 64]`.
-/// @param act Newly installed signal action.
+/// @satisfies POSIX-2024-SIG-001-10
 static void commitSigActionState(int signum, const struct sigaction* act) noexcept
 {
     uint32_t customCount = 0U;
@@ -479,25 +559,22 @@ static void commitSigActionState(int signum, const struct sigaction* act) noexce
     if (signum == SIGCHLD) {
         __victorios_sigchld_ignored = (act->sa_handler == SIG_IGN) ? 1 : 0;
         victorios::libc::detail::IpcLockGuard lock;
-        victorios::ipc::IpcMessage nRep { };
+        victorios::ipc::IpcMessage nRep {};
         (void)victorios::libc::detail::ipcClient().posixCall(
             victorios::ipc::PosixOp::SetNoCldWait, (act->sa_flags & SA_NOCLDWAIT) != 0 ? 1ULL : 0ULL, 0ULL, 0ULL, nRep);
     }
 }
 
 /// @brief Inspect or modify signal disposition for `signum`.
-/// @param signum Signal number.
-/// @param act Optional new disposition, or `NULL`.
-/// @param oldact Optional previous disposition output, or `NULL`.
-/// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-SIG-001-10
 extern "C" int sigaction(int signum, const struct sigaction* act, struct sigaction* oldact)
 {
     if (signum < 1 || signum > 64) {
         errno = EINVAL;
         return -1;
     }
-    KernelSigActionWire newAct { };
-    KernelSigActionWire oldAct { };
+    KernelSigActionWire newAct {};
+    KernelSigActionWire oldAct {};
     const SigSlot prevSlot = g_sigSlots[signum];
     if (act != nullptr)
         prepareKernelSigAction(signum, act, newAct);
@@ -525,13 +602,10 @@ extern "C" int sigaction(int signum, const struct sigaction* act, struct sigacti
 }
 
 /// @brief Install simple signal handler `handler` for `signum`.
-/// @param signum Signal number.
-/// @param handler Signal handler function or `SIG_DFL`/`SIG_IGN`.
-/// @return Previous handler, or `SIG_ERR` on error.
 extern "C" void (*signal(int signum, void (*handler)(int)))(int)
 {
-    struct sigaction act { };
-    struct sigaction old { };
+    struct sigaction act {};
+    struct sigaction old {};
     act.sa_handler = handler;
     act.sa_flags   = SA_RESTART;
     (void)sigemptyset(&act.sa_mask);
@@ -541,13 +615,11 @@ extern "C" void (*signal(int signum, void (*handler)(int)))(int)
 }
 
 /// @brief Save execution context and optionally the signal mask.
-/// @param env Jump buffer.
-/// @param savemask Non-zero to save the signal mask.
-/// @return Zero on direct return, or the value passed to `siglongjmp`.
+/// @satisfies POSIX-2024-SIG-001-11
 extern "C" int sigsetjmp(sigjmp_buf env, int savemask)
 {
     if (savemask != 0) {
-        sigset_t cur { };
+        sigset_t cur {};
         if (sigprocmask(SIG_BLOCK, nullptr, &cur) != 0)
             return -1;
         env[0].__mask       = cur;
@@ -559,8 +631,7 @@ extern "C" int sigsetjmp(sigjmp_buf env, int savemask)
 }
 
 /// @brief Restore execution context and signal mask.
-/// @param env Jump buffer from `sigsetjmp`.
-/// @param val Value delivered to `sigsetjmp`.
+/// @satisfies POSIX-2024-SIG-001-11
 extern "C" void siglongjmp(sigjmp_buf env, int val)
 {
     if (env[0].__mask_saved != 0) {
@@ -571,10 +642,7 @@ extern "C" void siglongjmp(sigjmp_buf env, int val)
 }
 
 /// @brief Inspect or update blocked signal mask.
-/// @param how Mask operation (`SIG_BLOCK`, `SIG_UNBLOCK`, `SIG_SETMASK`).
-/// @param set Optional input mask, or `NULL`.
-/// @param oldset Optional previous mask output, or `NULL`.
-/// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-SIG-001-11
 extern "C" int sigprocmask(int how, const sigset_t* set, sigset_t* oldset)
 {
     uint64_t inMask  = sigsetToMask(set) & ~0x0000000180000000ULL;
@@ -593,8 +661,7 @@ extern "C" int sigprocmask(int how, const sigset_t* set, sigset_t* oldset)
 }
 
 /// @brief Replace signal mask and sleep until an unblocked signal arrives.
-/// @param mask Temporary signal mask.
-/// @return Always `-1` with `errno = EINTR`.
+/// @satisfies POSIX-2024-SIG-001-11
 extern "C" int sigsuspend(const sigset_t* mask)
 {
     if (mask == nullptr) {
@@ -610,8 +677,7 @@ extern "C" int sigsuspend(const sigset_t* mask)
 }
 
 /// @brief Query pending blocked signals for the calling thread.
-/// @param set Output signal mask.
-/// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-SIG-001-11
 extern "C" int sigpending(sigset_t* set)
 {
     if (set == nullptr) {
@@ -631,9 +697,7 @@ extern "C" int sigpending(sigset_t* set)
 }
 
 /// @brief Inspect or install alternate signal stack.
-/// @param ss Optional new stack descriptor.
-/// @param old_ss Optional previous stack descriptor output.
-/// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-SIG-001-11
 extern "C" int sigaltstack(const stack_t* ss, stack_t* old_ss)
 {
     const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
@@ -645,352 +709,4 @@ extern "C" int sigaltstack(const stack_t* ss, stack_t* old_ss)
         return -1;
     }
     return 0;
-}
-
-/// @brief Wait up to `timeout` for a signal in `set`.
-/// @param set Target signal mask.
-/// @param info Optional signal metadata output.
-/// @param timeout Optional relative timeout, or `NULL`.
-/// @return Signal number on success, or `-1`.
-extern "C" int sigtimedwait(const sigset_t* set, siginfo_t* info, const struct timespec* timeout)
-{
-    if (set == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
-    bool valid = true;
-    // A null timeout waits indefinitely; the kernel treats tick count 0 as EAGAIN.
-    const uint64_t ticks = timeout != nullptr ? timespecToTicks(timeout, valid) : UINT64_MAX;
-    if (!valid) {
-        errno = EINVAL;
-        return -1;
-    }
-    uint64_t waitMask = sigsetToMask(set);
-    siginfo_t localInfo { };
-    const int64_t rc = victorios::libc::detail::syscallTransport().syscall3(
-        static_cast<uint64_t>(victorios::abi::SyscallNumber::SigTimedWait), __builtin_bit_cast(uint64_t, &waitMask),
-        __builtin_bit_cast(uint64_t, info != nullptr ? info : &localInfo), ticks);
-    if (rc < 0LL) {
-        errno = victorios::libc::toErrno(rc);
-        return -1;
-    }
-    return static_cast<int>(rc);
-}
-
-/// @brief Synchronously wait for a signal in `set`.
-/// @param set Target signal mask.
-/// @param sig Output signal number.
-/// @return Zero on success, or an `errno` code.
-extern "C" int sigwait(const sigset_t* set, int* sig)
-{
-    if (set == nullptr || sig == nullptr) {
-        return EINVAL;
-    }
-    siginfo_t info { };
-    const int rc = sigtimedwait(set, &info, nullptr);
-    if (rc < 0)
-        return errno;
-    *sig = rc;
-    return 0;
-}
-
-/// @brief Synchronously wait for a signal in `set` and report metadata.
-/// @param set Target signal mask.
-/// @param info Signal metadata output.
-/// @return Signal number on success, or `-1`.
-extern "C" int sigwaitinfo(const sigset_t* set, siginfo_t* info)
-{
-    if (set == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
-    return sigtimedwait(set, info, nullptr);
-}
-
-/// @brief Queue signal `sig` with payload `value` to process `pid`.
-/// @param pid Target process ID.
-/// @param sig Signal number.
-/// @param value Queued signal payload.
-/// @return Zero on success, or `-1`.
-extern "C" int sigqueue(pid_t pid, int sig, const union sigval value)
-{
-    // Route through posix.elf so the target pid is resolved to a kernel
-    // thread and kill()-style permission checks apply.
-    victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
-    const int64_t rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::SigQueueVal,
-        static_cast<uint64_t>(static_cast<int64_t>(pid)), static_cast<uint64_t>(static_cast<int64_t>(sig)),
-        __builtin_bit_cast(uint64_t, value.sival_ptr), rep);
-    if (rc < 0LL) {
-        errno = victorios::libc::toErrno(rc);
-        return -1;
-    }
-    return 0;
-}
-
-/// @brief Suspend calling thread until a signal arrives.
-/// @return Always `-1` with `errno = EINTR`.
-extern "C" int pause(void)
-{
-    sigset_t cur { };
-    if (sigprocmask(SIG_BLOCK, nullptr, &cur) != 0)
-        return -1;
-    return sigsuspend(&cur);
-}
-
-/// @brief Clear all signals from `set`.
-/// @param set Target signal mask.
-/// @return Zero on success, or `-1`.
-extern "C" int sigemptyset(sigset_t* set)
-{
-    if (set == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
-    *set = 0UL;
-    return 0;
-}
-
-/// @brief Add all signals to `set`.
-/// @param set Target signal mask.
-/// @return Zero on success, or `-1`.
-extern "C" int sigfillset(sigset_t* set)
-{
-    if (set == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
-    // POSIX: sigfillset adds every valid signal, including SIGKILL/SIGSTOP
-    // (they can be members of a set; only blocking/catching them is barred).
-    *set = 0ULL;
-    for (int sig = 1; sig <= 64; ++sig)
-        *set |= static_cast<sigset_t>(victorios::libc::sigMaskBit(sig));
-    return 0;
-}
-
-/// @brief Add `signum` to `set`.
-/// @param set Target signal mask.
-/// @param signum Signal number.
-/// @return Zero on success, or `-1`.
-extern "C" int sigaddset(sigset_t* set, int signum)
-{
-    const uint64_t bit = victorios::libc::sigMaskBit(signum);
-    // Reject invalid signal numbers and internal reserved RT signals (32..33).
-    if (set == nullptr || bit == 0ULL || (signum >= 32 && signum < SIGRTMIN)) {
-        errno = EINVAL;
-        return -1;
-    }
-    *set |= static_cast<sigset_t>(bit);
-    return 0;
-}
-
-/// @brief Remove `signum` from `set`.
-/// @param set Target signal mask.
-/// @param signum Signal number.
-/// @return Zero on success, or `-1`.
-extern "C" int sigdelset(sigset_t* set, int signum)
-{
-    const uint64_t bit = victorios::libc::sigMaskBit(signum);
-    if (set == nullptr || bit == 0ULL || (signum >= 32 && signum < SIGRTMIN)) {
-        errno = EINVAL;
-        return -1;
-    }
-    *set &= ~static_cast<sigset_t>(bit);
-    return 0;
-}
-
-/// @brief Test whether `signum` is a member of `set`.
-/// @param set Signal mask.
-/// @param signum Signal number.
-/// @return `1` if present, `0` if absent, or `-1` on error.
-extern "C" int sigismember(const sigset_t* set, int signum)
-{
-    const uint64_t bit = victorios::libc::sigMaskBit(signum);
-    if (set == nullptr || bit == 0ULL || (signum >= 32 && signum < SIGRTMIN)) {
-        errno = EINVAL;
-        return -1;
-    }
-    return (*set & static_cast<sigset_t>(bit)) != 0UL ? 1 : 0;
-}
-
-/// @brief Test whether `set` contains zero signals.
-/// @param set Signal mask.
-/// @return `1` if empty, `0` if non-empty, or `-1` on error.
-extern "C" int sigisemptyset(const sigset_t* set)
-{
-    if (set == nullptr) {
-        errno = EINVAL;
-        return -1;
-    }
-    return *set == 0UL ? 1 : 0;
-}
-
-/// @brief Add `signum` to the current signal mask (Single UNIX Specification `sighold`).
-/// @param signum Signal number.
-/// @return `0` on success, or `-1`.
-extern "C" int sighold(int signum)
-{
-    if (victorios::libc::sigMaskBit(signum) == 0ULL) {
-        errno = EINVAL;
-        return -1;
-    }
-    sigset_t set { };
-    sigemptyset(&set);
-    sigaddset(&set, signum);
-    return sigprocmask(SIG_BLOCK, &set, nullptr);
-}
-
-/// @brief Remove `signum` from the current signal mask (Single UNIX Specification `sigrelse`).
-/// @param signum Signal number.
-/// @return `0` on success, or `-1`.
-extern "C" int sigrelse(int signum)
-{
-    if (victorios::libc::sigMaskBit(signum) == 0ULL) {
-        errno = EINVAL;
-        return -1;
-    }
-    sigset_t set { };
-    sigemptyset(&set);
-    sigaddset(&set, signum);
-    return sigprocmask(SIG_UNBLOCK, &set, nullptr);
-}
-
-/// @brief Set the disposition of `signum` to `SIG_IGN` (Single UNIX Specification `sigignore`).
-/// @param signum Signal number.
-/// @return `0` on success, or `-1`.
-extern "C" int sigignore(int signum)
-{
-    struct sigaction sa { };
-    sa.sa_handler = SIG_IGN;
-    sigemptyset(&sa.sa_mask);
-    return sigaction(signum, &sa, nullptr);
-}
-
-/// @brief Set the disposition of `signum` (Single UNIX Specification `sigset`).
-/// @param signum Signal number.
-/// @param disp Disposition (`SIG_DFL`, `SIG_IGN`, or handler).
-/// @return Previous disposition, or `SIG_ERR`.
-extern "C" void (*sigset(int signum, void (*disp)(int)))(int)
-{
-    // SVR4/POSIX sigset semantics: SIG_HOLD blocks the signal instead of
-    // installing a handler; any other disposition also releases the signal.
-    static uint64_t heldMask = 0ULL;
-    const uint64_t bit       = victorios::libc::sigMaskBit(signum);
-    if (bit == 0ULL) {
-        errno = EINVAL;
-        return SIG_ERR;
-    }
-    struct sigaction old { };
-    if (sigaction(signum, nullptr, &old) != 0)
-        return SIG_ERR;
-    if (disp == SIG_HOLD) {
-        sigset_t set { };
-        sigemptyset(&set);
-        sigaddset(&set, signum);
-        if (sigprocmask(SIG_BLOCK, &set, nullptr) != 0)
-            return SIG_ERR;
-        // A signal counts as held when it was held by sigset or is blocked.
-        sigset_t cur { };
-        (void)sigprocmask(SIG_BLOCK, nullptr, &cur);
-        const bool wasHeld = (heldMask & bit) != 0ULL || sigismember(&cur, signum) == 1;
-        void (*prev)(int)  = wasHeld ? SIG_HOLD : old.sa_handler;
-        heldMask |= bit;
-        return prev;
-    }
-    struct sigaction sa { };
-    sigemptyset(&sa.sa_mask);
-    sa.sa_handler = disp;
-    sa.sa_flags   = 0;
-    if (sigaction(signum, &sa, &old) != 0)
-        return SIG_ERR;
-    sigset_t set { };
-    sigemptyset(&set);
-    sigaddset(&set, signum);
-    (void)sigprocmask(SIG_UNBLOCK, &set, nullptr);
-    heldMask &= ~bit;
-    return old.sa_handler;
-}
-
-/// @brief Wait for a signal (Single UNIX Specification `sigpause`).
-/// @param signum Signal number to wait for (or mask).
-/// @return `-1` with `errno = EINTR`.
-extern "C" int sigpause(int signum)
-{
-    // POSIX: remove signum from the signal mask, suspend until a signal is
-    // caught, then restore the previous mask and return -1/EINTR.
-    sigset_t cur { };
-    if (sigprocmask(SIG_BLOCK, nullptr, &cur) != 0)
-        return -1;
-    if (sigdelset(&cur, signum) != 0)
-        return -1;
-    sigset_t old { };
-    if (sigprocmask(SIG_SETMASK, &cur, &old) != 0)
-        return -1;
-    (void)pause();
-    (void)sigprocmask(SIG_SETMASK, &old, nullptr);
-    errno = EINTR;
-    return -1;
-}
-
-/// @brief Convert signal number `signum` to its name without `"SIG"` prefix.
-/// @param signum Signal number.
-/// @param str Destination buffer of size `SIG2STR_MAX`.
-/// @return Zero on success, or `-1` on invalid input.
-extern "C" int sig2str(int signum, char* str)
-{
-    return victorios::libc::sig2strCore(signum, str, SIG2STR_MAX);
-}
-
-/// @brief Convert signal name `str` (without `"SIG"` prefix) to its signal number.
-/// @param str Input signal name string.
-/// @param pnum Output signal number pointer.
-/// @return Zero on success, or `-1` on unknown name.
-extern "C" int str2sig(const char* str, int* pnum)
-{
-    if (pnum == nullptr)
-        return -1;
-    return victorios::libc::str2sigCore(str, *pnum);
-}
-
-/// @brief Print a signal description for `sig` to `stderr`.
-/// @param sig Signal number.
-/// @param s Optional prefix message, or `NULL`.
-extern "C" void psignal(int sig, const char* s)
-{
-    if (s != nullptr && s[0] != '\0') {
-        (void)write(STDERR_FILENO, s, strlen(s));
-        (void)write(STDERR_FILENO, ": ", 2U);
-    }
-    char name[SIG2STR_MAX] { };
-    if (sig2str(sig, name) == 0) {
-        (void)write(STDERR_FILENO, "SIG", 3U);
-        (void)write(STDERR_FILENO, name, strlen(name));
-    } else {
-        (void)write(STDERR_FILENO, "Unknown signal", 14U);
-    }
-    (void)write(STDERR_FILENO, "\n", 1U);
-}
-
-/// @brief Print a signal description for `pinfo` to `stderr`.
-/// @param pinfo Signal information pointer, or `NULL`.
-/// @param s Optional prefix message, or `NULL`.
-extern "C" void psiginfo(const siginfo_t* pinfo, const char* s)
-{
-    psignal(pinfo != nullptr ? pinfo->si_signo : 0, s);
-}
-
-/// @brief Allow or forbid signals to interrupt system calls.
-/// @param sig Signal number.
-/// @param flag Non-zero to interrupt calls, or zero to restart them.
-/// @return Zero on success, or `-1` on error.
-extern "C" int siginterrupt(int sig, int flag)
-{
-    struct sigaction act { };
-    if (sigaction(sig, nullptr, &act) != 0)
-        return -1;
-    if (flag != 0)
-        act.sa_flags &= ~SA_RESTART;
-    else
-        act.sa_flags |= SA_RESTART;
-    return sigaction(sig, &act, nullptr);
 }

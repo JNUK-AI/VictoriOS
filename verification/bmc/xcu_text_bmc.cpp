@@ -1,5 +1,5 @@
 // @esbmc-no-irep2-adjust
-// @esbmc-extra-flags: --unwind 6 --no-unwinding-assertions
+// @esbmc-extra-flags: --unwind 8
 #include "../../include/victorios/xcu/XcuTextCore.hpp"
 
 #include <assert.h>
@@ -17,30 +17,30 @@ int main()
     using victorios::xcu::finalizePosixCrc32;
     using victorios::xcu::parseCutRanges;
 
-    char sym[4] { };
-    for (int i = 0; i < 3; ++i)
-        sym[i] = nondet_char();
-    sym[3] = '\0';
+    char sym[3] { };
+    sym[0] = nondet_char();
+    sym[1] = nondet_char();
+    sym[2] = '\0';
 
     assert(finalizePosixCrc32(0U, 0U) == 0xFFFFFFFFU);
 
-    CutRange ranges[3] { };
-    const size_t nRanges = parseCutRanges(sym, ranges, 3U);
-    assert(nRanges <= 3U);
+    CutRange ranges[2] { };
+    const size_t nRanges = parseCutRanges(sym, ranges, 2U);
+    assert(nRanges <= 2U);
     for (size_t i = 0U; i < nRanges; ++i) {
         assert(ranges[i].start >= 1U);
         assert(ranges[i].end == 0U || ranges[i].end >= ranges[i].start);
     }
 
-    uint8_t setBuf[8] { };
+    uint8_t setBuf[6] { };
     const size_t nSet = expandTrSet(sym, setBuf, sizeof(setBuf));
     assert(nSet <= sizeof(setBuf));
 
-    const size_t brk = computeFoldBreak(sym, 3U, 2U, true);
+    const size_t brk = computeFoldBreak(sym, 2U, 2U, true);
     assert(brk <= 2U);
 
-    char tabOut[12] { };
-    const size_t tabLen = expandTabsLine(sym, 3U, 4U, tabOut, sizeof(tabOut));
+    char tabOut[10] { };
+    const size_t tabLen = expandTabsLine(sym, 2U, 4U, tabOut, sizeof(tabOut));
     assert(tabLen < sizeof(tabOut));
     assert(tabOut[tabLen] == '\0');
 

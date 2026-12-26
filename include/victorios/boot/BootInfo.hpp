@@ -14,7 +14,74 @@ namespace victorios::boot {
 inline constexpr uint64_t kBootInfoMagic = 0x504F5349584F5331ULL;
 
 /// @brief Application Binary Interface (ABI) version of the BootInfo structure.
-inline constexpr uint32_t kBootInfoVersion = 4U;
+/// @satisfies VICTORIOS-VTY-001-01
+inline constexpr uint32_t kBootInfoVersion = 5U;
+
+/// @brief Maximum accepted linear framebuffer size in bytes (32 MB).
+/// @satisfies VICTORIOS-VTY-001-01
+inline constexpr uint64_t kMaxFramebufferBytes = 32ULL * 1024ULL * 1024ULL;
+
+/// @brief Linear 32-bit pixel channel ordering reported by firmware `GOP`.
+/// @satisfies VICTORIOS-VTY-001-01
+enum class FramebufferPixelFormat : uint32_t {
+    /// @brief No linear framebuffer present (headless serial mode).
+    None = 0U,
+    /// @brief Red-green-blue-reserved 32-bit little-endian pixel format (`RGBX32`).
+    Rgbx32 = 1U,
+    /// @brief Blue-green-red-reserved 32-bit little-endian pixel format (`BGRX32`).
+    Bgrx32 = 2U
+};
+
+/// @brief Validated linear framebuffer geometry handed off by `UEFI` `GOP`.
+/// @satisfies VICTORIOS-VTY-001-01
+struct FramebufferInfo {
+    /// @brief Page-aligned physical base address of the linear framebuffer, or zero when absent.
+    uint64_t physicalBase { 0ULL };
+    /// @brief Total mapped byte span of the linear framebuffer.
+    uint64_t sizeBytes { 0ULL };
+    /// @brief Horizontal resolution in visible pixels.
+    uint32_t width { 0U };
+    /// @brief Vertical resolution in visible pixels.
+    uint32_t height { 0U };
+    /// @brief Stride of one scan line in 32-bit pixels.
+    uint32_t pixelsPerScanLine { 0U };
+    /// @brief Channel layout for 32-bit pixels.
+    FramebufferPixelFormat pixelFormat { FramebufferPixelFormat::None };
+
+    /// @brief Return true when firmware supplied a linear framebuffer base address.
+    /// @return True when `physicalBase` is non-zero.
+    constexpr bool isPresent() const noexcept
+    {
+        return physicalBase != 0ULL;
+    }
+
+    /// @brief Validate zeroed headless state or bounded 32-bit linear framebuffer geometry.
+    /// @return True when absent and fully zeroed, or present within alignment, stride, and 32 MB limits.
+    constexpr bool isValid() const noexcept
+    {
+        if (physicalBase == 0ULL) {
+            return (sizeBytes == 0ULL) && (width == 0U) && (height == 0U) && (pixelsPerScanLine == 0U)
+                && (pixelFormat == FramebufferPixelFormat::None);
+        }
+        return isValidPresent();
+    }
+
+    /// @brief Validate geometry invariants when `physicalBase` is non-zero.
+    /// @return True when alignment, format, dimensions, stride, and size ceiling hold.
+    constexpr bool isValidPresent() const noexcept
+    {
+        const bool validFmt
+            = (pixelFormat == FramebufferPixelFormat::Rgbx32) || (pixelFormat == FramebufferPixelFormat::Bgrx32);
+        const bool geomOk = ((physicalBase & 0xFFFULL) == 0ULL) && validFmt && (width >= 8U) && (height >= 16U)
+            && (pixelsPerScanLine >= width);
+        if (!geomOk || (sizeBytes == 0ULL) || (sizeBytes > kMaxFramebufferBytes)) {
+            return false;
+        }
+        const uint64_t rowBytes = static_cast<uint64_t>(pixelsPerScanLine) * 4ULL;
+        const uint64_t minBytes = rowBytes * static_cast<uint64_t>(height);
+        return (minBytes <= sizeBytes) && (physicalBase <= (UINT64_MAX - sizeBytes));
+    }
+};
 
 /// @brief Byte count of bootloader entropy passed to seed the kernel `CSPRNG`.
 inline constexpr size_t kBootEntropyBytes = 32U;
@@ -29,6 +96,7 @@ inline constexpr uint32_t kMaxBootModules = 16U;
 inline constexpr size_t kMaxModuleNameLength = 32U;
 
 /// @brief Classification of a physical memory range from the bootloader.
+/// @satisfies VICTORIOS-SMP-001-02
 enum class MemoryKind : uint32_t {
     /// @brief Conventional Random Access Memory (RAM) free for general physical page allocation.
     Usable = 0U,
@@ -43,6 +111,7 @@ enum class MemoryKind : uint32_t {
 };
 
 /// @brief Normalised physical memory region descriptor.
+/// @satisfies VICTORIOS-SMP-001-02
 struct MemoryRegion {
     /// @brief Starting physical byte address of the region.
     uint64_t baseAddress { 0ULL };
@@ -55,6 +124,7 @@ struct MemoryRegion {
 };
 
 /// @brief Descriptor for an ELF64 userspace binary preloaded by the UEFI bootloader.
+/// @satisfies VICTORIOS-SMP-001-02
 struct BootModule {
     /// @brief Starting physical byte address of the preloaded module image.
     uint64_t physicalBase { 0ULL };
@@ -63,10 +133,11 @@ struct BootModule {
     /// @brief Exact byte size of the loaded module file.
     uint64_t sizeBytes { 0ULL };
     /// @brief Null-terminated ASCII module filename.
-    char name[kMaxModuleNameLength] { };
+    char name[kMaxModuleNameLength] {};
 };
 
 /// @brief Bootloader-to-microkernel handoff structure in register RDI.
+/// @satisfies VICTORIOS-SMP-001-02
 struct BootInfo {
     /// @brief Magic value that must equal kBootInfoMagic.
     uint64_t magic { 0ULL };
@@ -97,10 +168,12 @@ struct BootInfo {
     /// @brief Pointer to the array of preloaded userspace BootModule entries.
     const BootModule* modules { nullptr };
     /// @brief Boot-time entropy gathered by the UEFI loader to seed the kernel `CSPRNG`.
-    uint8_t bootEntropy[kBootEntropyBytes] { };
+    uint8_t bootEntropy[kBootEntropyBytes] {};
+    /// @brief Optional validated linear framebuffer geometry from `UEFI` `GOP`.
+    FramebufferInfo framebuffer {};
 
     /// @brief Validate BootInfo header fields, memory region invariants, and module metadata.
-    /// @return True when magic, version, hhdmOffset, regions, and module fields pass validation.
+    /// @return True when magic, version, hhdmOffset, regions, module, and framebuffer fields pass validation.
     constexpr bool isValid() const noexcept
     {
         if (magic != kBootInfoMagic)
@@ -117,7 +190,16 @@ struct BootInfo {
             return false;
         if ((moduleCount > 0U) && (modules == nullptr))
             return false;
+        if (!framebuffer.isValid())
+            return false;
         return true;
+    }
+
+    /// @brief Return true when BootInfo is valid and carries a usable linear framebuffer.
+    /// @return True when `isValid()` and `framebuffer.isPresent()` both hold.
+    constexpr bool hasFramebuffer() const noexcept
+    {
+        return isValid() && framebuffer.isPresent();
     }
 
     /// @brief Find a preloaded boot module matching name.
@@ -166,6 +248,7 @@ struct BootInfo {
 
 static_assert(sizeof(MemoryRegion) == 24U, "MemoryRegion ABI size mismatch");
 static_assert(sizeof(BootModule) == 56U, "BootModule ABI size mismatch");
-static_assert(sizeof(BootInfo) == 128U, "BootInfo ABI size mismatch");
+static_assert(sizeof(FramebufferInfo) == 32U, "FramebufferInfo ABI size mismatch");
+static_assert(sizeof(BootInfo) == 160U, "BootInfo ABI size mismatch");
 
 } // namespace victorios::boot

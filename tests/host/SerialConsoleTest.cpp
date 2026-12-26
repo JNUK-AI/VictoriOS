@@ -8,8 +8,8 @@
 namespace {
 
 struct MockPortIo {
-    static inline std::vector<std::pair<uint16_t, uint8_t>> writes { };
-    static inline std::vector<uint8_t> statusSequence { };
+    static inline std::vector<std::pair<uint16_t, uint8_t>> writes {};
+    static inline std::vector<uint8_t> statusSequence {};
     static inline size_t statusIndex = 0U;
 
     static void reset()
@@ -33,7 +33,7 @@ struct MockPortIo {
             return rxSequence[rxIndex++];
         return victorios::hal::kUartLsrTransmitEmpty;
     }
-    static inline std::vector<uint8_t> rxSequence { };
+    static inline std::vector<uint8_t> rxSequence {};
     static inline size_t rxIndex = 0U;
 };
 

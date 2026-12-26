@@ -1,7 +1,6 @@
 #include "common.h"
 #include <regex.h>
-int main(void)
-{
+int main(void) {
     regex_t re;
     regmatch_t rm[2];
     CHECK(regcomp(&re, "(foo|bar)+[0-9]+", REG_EXTENDED) == 0);

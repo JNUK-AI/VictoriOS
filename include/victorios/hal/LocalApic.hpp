@@ -78,6 +78,7 @@ inline constexpr uint32_t kLapicTimerDivideBy16 = 0x00000003U;
 
 /// @brief Remap both legacy 8259 PIC chips out of exception vectors and mask all interrupt lines.
 /// @tparam Io Port I/O backend that satisfies PortIoDevice.
+/// @satisfies VICTORIOS-SMP-002
 template <PortIoDevice Io> inline void maskLegacyPic() noexcept
 {
     Io::writeByte(kPic1CommandPort, 0x11U);
@@ -107,6 +108,7 @@ concept Mmio64Device = MmioDevice<T> && requires(uintptr_t base, uint32_t offset
 };
 
 /// @brief Native volatile 32-bit and 64-bit MMIO backend for hardware registers.
+/// @satisfies VICTORIOS-SMP-002
 struct VolatileMmio {
     /// @brief Read a 32-bit register from base + offset using volatile semantics.
     /// @param base Virtual base address of the MMIO page.
@@ -150,6 +152,7 @@ static_assert(Mmio64Device<VolatileMmio>, "VolatileMmio must satisfy Mmio64Devic
 
 /// @brief Concept-parameterized Local APIC driver supporting host unit testing.
 /// @tparam Mmio Register access backend that satisfies MmioDevice.
+/// @satisfies VICTORIOS-SMP-002
 template <MmioDevice Mmio> class LocalApic {
 public:
     /// @brief Construct a LocalApic driver bound to a mapped virtual MMIO base address.
@@ -223,8 +226,20 @@ public:
     /// @param vector Interrupt descriptor table vector number delivered to the target core.
     void sendFixedIpi(uint8_t destApicId, uint8_t vector) const noexcept
     {
+#if defined(__x86_64__) && (__STDC_HOSTED__ == 0)
+        uint64_t savedFlags = 0ULL;
+        asm volatile("pushfq; popq %0; cli" : "=r"(savedFlags) : : "memory");
+        for (uint32_t wait = 0U; (wait < 65536U) && isIpiPending(); ++wait) {
+            asm volatile("pause");
+        }
+#endif
         Mmio::write32(m_baseAddress, kLapicRegIcrHigh, static_cast<uint32_t>(destApicId) << 24U);
         Mmio::write32(m_baseAddress, kLapicRegIcrLow, static_cast<uint32_t>(vector));
+#if defined(__x86_64__) && (__STDC_HOSTED__ == 0)
+        if ((savedFlags & (1ULL << 9U)) != 0ULL) {
+            asm volatile("sti" : : : "memory");
+        }
+#endif
     }
 
     /// @brief Check whether the previous `IPI` command is still pending delivery.

@@ -1,6 +1,7 @@
 #ifndef _VICTORIOS_STRINGS_H
 #define _VICTORIOS_STRINGS_H
 
+#include <features.h>
 #include <locale.h>
 #include <stddef.h>
 
@@ -26,6 +27,7 @@ int strncasecmp(const char* lhs, const char* rhs, size_t count);
 /// @return Bit position (`1..32`), or `0` when `value == 0`.
 int ffs(int value);
 
+#ifdef _VICTORIOS_LEGACY_ISSUE7
 /// @brief Zero `count` bytes at `dst`.
 /// @param dst Destination memory buffer.
 /// @param count Byte count to zero.
@@ -37,6 +39,7 @@ void bzero(void* dst, size_t count);
 /// @param count Number of bytes to compare.
 /// @return Zero if equal, non-zero if different.
 int bcmp(const void* lhs, const void* rhs, size_t count);
+#endif
 
 /// @brief Locale-aware case-insensitive compare.
 /// @param a First string.

@@ -1,9 +1,8 @@
 #include "common.h"
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     const char* path = "/tmp/ansi_fgets.txt";
-    FILE* f          = fopen(path, "w");
+    FILE* f = fopen(path, "w");
     CHECK(f != NULL && fputs("first\nsecond\n", f) >= 0);
     fclose(f);
     f = fopen(path, "r");

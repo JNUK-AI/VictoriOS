@@ -39,59 +39,53 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/smp/SpinLock.hpp...")
+def _valid_level(level: z3.BitVecRef) -> z3.BoolRef:
+    return z3.And(z3.UGE(level, ONE32), z3.ULE(level, z3.BitVecVal(7, 32)))
 
+
+def _prove_order_axioms() -> z3.BoolRef:
     held = z3.BitVec("held", 32)
     l1 = z3.BitVec("l1", 32)
     l2 = z3.BitVec("l2", 32)
     l3 = z3.BitVec("l3", 32)
-    valid_l = lambda l: z3.And(z3.UGE(l, ONE32), z3.ULE(l, z3.BitVecVal(7, 32)))
-
-    # Irreflexive: cannot re-acquire an already held level.
     prove(
         "lock_order_irreflexive",
-        z3.Implies(valid_l(l1), z3.Not(can_acquire(level_bit(l1), l1))),
+        z3.Implies(_valid_level(l1), z3.Not(can_acquire(level_bit(l1), l1))),
     )
-
-    # Asymmetric: if l2 can follow l1, l1 cannot follow l2.
     prove(
         "lock_order_asymmetric",
         z3.Implies(
-            z3.And(valid_l(l1), valid_l(l2), can_acquire(level_bit(l1), l2)),
+            z3.And(_valid_level(l1), _valid_level(l2), can_acquire(level_bit(l1), l2)),
             z3.Not(can_acquire(level_bit(l2), l1)),
         ),
     )
-
-    # Acyclic 3-cycle impossibility.
     prove(
         "lock_order_no_3_cycle",
         z3.Implies(
             z3.And(
-                valid_l(l1),
-                valid_l(l2),
-                valid_l(l3),
+                _valid_level(l1),
+                _valid_level(l2),
+                _valid_level(l3),
                 can_acquire(level_bit(l1), l2),
                 can_acquire(level_bit(l2), l3),
             ),
             z3.Not(can_acquire(level_bit(l3), l1)),
         ),
     )
-
-    # Strictly ascending acquisition: held < target implies no higher bits set.
     prove(
         "lock_order_strictly_ascending",
         z3.Implies(
-            z3.And(valid_l(l1), valid_l(l2), can_acquire(held | level_bit(l1), l2)),
+            z3.And(_valid_level(l1), _valid_level(l2), can_acquire(held | level_bit(l1), l2)),
             z3.ULT(l1, l2),
         ),
     )
+    return z3.And(_valid_level(l1), _valid_level(l2), can_acquire(level_bit(l1), l2))
 
-    check_sat(
-        "non_vacuous_ascending_pair",
-        z3.And(valid_l(l1), valid_l(l2), can_acquire(level_bit(l1), l2)),
-    )
 
+def main() -> int:
+    """Run all Z3 SMT proofs for SpinLock.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/smp/SpinLock.hpp...")
+    check_sat("non_vacuous_ascending_pair", _prove_order_axioms())
     print("All Z3 SMT proofs for SpinLock.hpp passed.")
     return 0
 

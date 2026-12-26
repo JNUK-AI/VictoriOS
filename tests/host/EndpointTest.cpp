@@ -48,7 +48,7 @@ TEST(EndpointTest, TransfersReceiverFirstAndSenderFirstMessagesWithBadges)
     EXPECT_EQ(ep.id(), 7ULL);
 
     // Receiver arrives first: blocks on empty send queue.
-    IpcMessage rxMsg { };
+    IpcMessage rxMsg {};
     ASSERT_EQ(sched.scheduleNext(), &server);
     EXPECT_EQ(ep.receive(&server, rxMsg, sched), IpcResult::Blocked);
     EXPECT_EQ(server.state, ThreadState::Blocked);
@@ -77,7 +77,7 @@ TEST(EndpointTest, TransfersReceiverFirstAndSenderFirstMessagesWithBadges)
     EXPECT_EQ(client.state, ThreadState::Blocked);
     EXPECT_EQ(ep.sendWaiterCount(), 1U);
 
-    IpcMessage rxMsg2 { };
+    IpcMessage rxMsg2 {};
     ASSERT_EQ(sched.scheduleNext(), &server);
     EXPECT_EQ(ep.receive(&server, rxMsg2, sched), IpcResult::Delivered);
     EXPECT_EQ(client.state, ThreadState::Ready);
@@ -109,7 +109,7 @@ TEST(EndpointTest, ExecutesCallAndReplyAcrossBothArrivalOrdersAndHandlesCapabili
     Endpoint ep(1ULL);
 
     // 1. Server waiting first, client calls with Grant capability transfer, server replies.
-    IpcMessage serverReq { };
+    IpcMessage serverReq {};
     ASSERT_EQ(sched.scheduleNext(), &server);
     EXPECT_EQ(ep.receive(&server, serverReq, sched), IpcResult::Blocked);
 
@@ -120,7 +120,7 @@ TEST(EndpointTest, ExecutesCallAndReplyAcrossBothArrivalOrdersAndHandlesCapabili
         .transferCapSlot = 4U,
         .recvCapSlot     = 5U,
     };
-    IpcMessage clientRep { };
+    IpcMessage clientRep {};
 
     // Attempting grant transfer without Grant right is denied without popping receiver.
     ASSERT_EQ(sched.scheduleNext(), &client);
@@ -169,7 +169,7 @@ TEST(EndpointTest, ExecutesCallAndReplyAcrossBothArrivalOrdersAndHandlesCapabili
     EXPECT_EQ(ep.sendWaiterCount(), 1U);
 
     ASSERT_EQ(sched.scheduleNext(), &server);
-    IpcMessage serverReq2 { };
+    IpcMessage serverReq2 {};
     EXPECT_EQ(ep.receive(&server, serverReq2, sched), IpcResult::Delivered);
     EXPECT_EQ(serverReq2.badge, 0x20ULL);
     EXPECT_EQ(client.state, ThreadState::Blocked);
@@ -184,11 +184,11 @@ TEST(EndpointTest, RejectsInvalidArgsAndEnforcesQueueCapacity)
     ASSERT_TRUE(sched.initialize(&idle));
 
     Endpoint ep(3ULL);
-    IpcMessage msg { };
+    IpcMessage msg {};
 
-    EXPECT_EQ(ep.send(nullptr, msg, IpcSendOptions { }, sched), IpcResult::InvalidArg);
+    EXPECT_EQ(ep.send(nullptr, msg, IpcSendOptions {}, sched), IpcResult::InvalidArg);
     EXPECT_EQ(ep.receive(nullptr, msg, sched), IpcResult::InvalidArg);
-    EXPECT_EQ(ep.call(nullptr, msg, msg, IpcCallOptions { }, sched), IpcResult::InvalidArg);
+    EXPECT_EQ(ep.call(nullptr, msg, msg, IpcCallOptions {}, sched), IpcResult::InvalidArg);
     EXPECT_EQ(ep.reply(nullptr, msg, sched), IpcResult::NoWaiter);
     EXPECT_EQ(sched.findThread(kInvalidTid), nullptr);
     EXPECT_EQ(sched.findThread(999ULL), nullptr);
@@ -208,13 +208,13 @@ TEST(EndpointTest, RejectsInvalidArgsAndEnforcesQueueCapacity)
         senders[i].tid = 100ULL + i;
         ASSERT_TRUE(sched.addThread(&senders[i]));
         ASSERT_EQ(sched.scheduleNext(), &senders[i]);
-        EXPECT_EQ(ep.send(&senders[i], msg, IpcSendOptions { }, sched), IpcResult::Blocked);
+        EXPECT_EQ(ep.send(&senders[i], msg, IpcSendOptions {}, sched), IpcResult::Blocked);
     }
     EXPECT_EQ(ep.sendWaiterCount(), kEndpointQueueCapacity);
     senders[kEndpointQueueCapacity].tid = 250ULL;
     ASSERT_TRUE(sched.addThread(&senders[kEndpointQueueCapacity]));
     ASSERT_EQ(sched.scheduleNext(), &senders[kEndpointQueueCapacity]);
-    EXPECT_EQ(ep.send(&senders[kEndpointQueueCapacity], msg, IpcSendOptions { }, sched), IpcResult::QueueFull);
+    EXPECT_EQ(ep.send(&senders[kEndpointQueueCapacity], msg, IpcSendOptions {}, sched), IpcResult::QueueFull);
 
     // Also test receive queue capacity exhaustion on a fresh Endpoint.
     Endpoint rxEp(4ULL);
@@ -268,19 +268,19 @@ TEST(EndpointTest, ReplyTransfersAttenuatedCapabilityAndProtectsExistingSlots)
     ASSERT_TRUE(sched.addThread(&server));
 
     Endpoint ep(77ULL);
-    IpcMessage req { };
-    IpcMessage rep { };
+    IpcMessage req {};
+    IpcMessage rep {};
     ASSERT_EQ(sched.scheduleNext(), &client);
     EXPECT_EQ(ep.call(&client, req, rep, IpcCallOptions { .senderBadge = 0x100ULL }, sched), IpcResult::Blocked);
     ASSERT_EQ(sched.scheduleNext(), &server);
-    IpcMessage rx { };
+    IpcMessage rx {};
     EXPECT_EQ(ep.receive(&server, rx, sched), IpcResult::Delivered);
 
     // Reject missing grant right, missing source slot, and clobbering an Endpoint slot.
     IpcMessage badReply {
         .label           = 1ULL,
         .badge           = 0ULL,
-        .regs            = { },
+        .regs            = {},
         .transferCapSlot = 11U,
         .recvCapSlot     = 3U,
     };
@@ -295,7 +295,7 @@ TEST(EndpointTest, ReplyTransfersAttenuatedCapabilityAndProtectsExistingSlots)
     IpcMessage goodReply {
         .label           = 2ULL,
         .badge           = 0ULL,
-        .regs            = { },
+        .regs            = {},
         .transferCapSlot = 10U,
         .recvCapSlot     = 3U,
     };
@@ -340,7 +340,7 @@ TEST(EndpointTest, UnlinksWaitersFromQueuesAndAllEndpointsAndRejectsExitedReply)
     EXPECT_EQ(table.endpointAt(2U), nullptr);
 
     IpcMessage msg { .label = 1ULL };
-    IpcMessage rep { };
+    IpcMessage rep {};
     EXPECT_FALSE(ep1->unlinkThread(nullptr));
     EXPECT_EQ(table.unlinkThreadFromAllEndpoints(nullptr), 0U);
 
@@ -365,7 +365,7 @@ TEST(EndpointTest, UnlinksWaitersFromQueuesAndAllEndpointsAndRejectsExitedReply)
     EXPECT_FALSE(ep1->unlinkThread(&s2));
 
     // Block r1, r2, r3 on ep2 receive queue, then let server drain ep1 in FIFO order (s1 then s3).
-    IpcMessage rx { };
+    IpcMessage rx {};
     ASSERT_EQ(sched.scheduleNext(), &r1);
     EXPECT_EQ(ep2->receive(&r1, rx, sched), IpcResult::Blocked);
     ASSERT_EQ(sched.scheduleNext(), &r2);
@@ -412,7 +412,7 @@ TEST(EndpointTest, StampsAuthenticatedSenderTidAndTgidAndClearsOnReply)
     ASSERT_TRUE(sched.addThread(&worker));
 
     Endpoint ep(9ULL);
-    IpcMessage rx { };
+    IpcMessage rx {};
     ASSERT_EQ(sched.scheduleNext(), &server);
     EXPECT_EQ(ep.receive(&server, rx, sched), IpcResult::Blocked);
 
@@ -424,7 +424,7 @@ TEST(EndpointTest, StampsAuthenticatedSenderTidAndTgidAndClearsOnReply)
         .senderTid  = 9999ULL,
         .senderTgid = 8888ULL,
     };
-    IpcMessage clientRep { };
+    IpcMessage clientRep {};
     ThreadControlBlock* wokenReceiver = nullptr;
     EXPECT_EQ(ep.call(&worker, forgedReq, clientRep,
                   IpcCallOptions { .senderBadge = 0x105ULL, .outWokenReceiver = &wokenReceiver }, sched),
@@ -458,14 +458,14 @@ TEST(EndpointTest, SupportsDeferredWakeCachedReplyTargetAndStalePointerFallback)
     ASSERT_TRUE(sched.addThread(&client));
 
     Endpoint ep(12ULL);
-    IpcMessage rx { };
+    IpcMessage rx {};
     ASSERT_EQ(sched.scheduleNext(), &server);
     EXPECT_EQ(ep.receive(&server, rx, sched), IpcResult::Blocked);
 
     // deferWake = true leaves the matched receiver Blocked for directHandoff.
     ASSERT_EQ(sched.scheduleNext(), &client);
     IpcMessage req { .label = 0x55ULL };
-    IpcMessage rep { };
+    IpcMessage rep {};
     ThreadControlBlock* wokenReceiver = nullptr;
     EXPECT_EQ(
         ep.call(&client, req, rep,
@@ -515,7 +515,7 @@ TEST(EndpointTest, SelectsCpuLocalWaitingWorkerWithFifoFallback)
     ASSERT_TRUE(sched.addThread(&client));
 
     Endpoint ep(20ULL);
-    IpcMessage rx { };
+    IpcMessage rx {};
     ASSERT_EQ(sched.scheduleNext(), &w0);
     EXPECT_EQ(ep.receive(&w0, rx, sched), IpcResult::Blocked);
     ASSERT_EQ(sched.scheduleNext(), &w1);
@@ -526,7 +526,7 @@ TEST(EndpointTest, SelectsCpuLocalWaitingWorkerWithFifoFallback)
     // Caller on CPU 1 wakes w1 ahead of FIFO head w0.
     ASSERT_EQ(sched.scheduleNext(), &client);
     IpcMessage req { .label = 0x77ULL };
-    IpcMessage rep { };
+    IpcMessage rep {};
     ThreadControlBlock* woken = nullptr;
     EXPECT_EQ(
         ep.call(&client, req, rep,
@@ -544,4 +544,68 @@ TEST(EndpointTest, SelectsCpuLocalWaitingWorkerWithFifoFallback)
         IpcResult::Delivered);
     EXPECT_EQ(w0.state, ThreadState::Ready);
     EXPECT_EQ(ep.receiveWaiterCount(), 1U);
+}
+
+TEST(EndpointTest, AbortsBlockedCallersWhenAwaitedServerExits)
+{
+    Scheduler sched;
+    ThreadControlBlock idle   = makeThread(1ULL, nullptr);
+    ThreadControlBlock server = makeThread(2ULL, nullptr);
+    ThreadControlBlock client = makeThread(3ULL, nullptr);
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&server));
+    ASSERT_TRUE(sched.addThread(&client));
+
+    Endpoint ep(30ULL);
+    IpcMessage rx {};
+    ASSERT_EQ(sched.scheduleNext(), &server);
+    ASSERT_EQ(ep.receive(&server, rx, sched), IpcResult::Blocked);
+
+    ASSERT_EQ(sched.scheduleNext(), &client);
+    IpcMessage req { .label = 0x55ULL };
+    IpcMessage rep {};
+    ASSERT_EQ(ep.call(&client, req, rep, IpcCallOptions { .senderBadge = 0x9ULL }, sched), IpcResult::Blocked);
+    EXPECT_EQ(client.awaitedServerTid, server.tid);
+    EXPECT_FALSE(client.ipcPeerExited);
+
+    sched.exitThread(&server, -1LL);
+    EXPECT_EQ(client.state, ThreadState::Ready);
+    EXPECT_FALSE(client.waitingForReply);
+    EXPECT_TRUE(client.ipcPeerExited);
+}
+
+TEST(EndpointTest, ReportsWhetherFrontSenderRequestsCapabilityGrant)
+{
+    Scheduler sched;
+    CNode cnode;
+    ASSERT_TRUE(cnode.insert(2U,
+        Capability {
+            .kind     = CapabilityKind::MemoryFrame,
+            .rights   = CapabilityRights { kRightRead },
+            .objectId = 777ULL,
+            .badge    = 0ULL,
+        }));
+    ThreadControlBlock idle    = makeThread(1ULL, nullptr);
+    ThreadControlBlock senderA = makeThread(2ULL, &cnode);
+    ThreadControlBlock senderB = makeThread(3ULL, &cnode);
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&senderA));
+    ASSERT_TRUE(sched.addThread(&senderB));
+
+    Endpoint ep(40ULL);
+    EXPECT_FALSE(ep.frontSenderHasCapGrant());
+
+    IpcMessage noGrant { .label = 1ULL, .transferCapSlot = kInvalidCapSlot, .recvCapSlot = kInvalidCapSlot };
+    IpcMessage withGrant { .label = 2ULL, .transferCapSlot = 2U, .recvCapSlot = 4U };
+    ASSERT_EQ(sched.scheduleNext(), &senderA);
+    ASSERT_EQ(ep.send(&senderA, noGrant, IpcSendOptions {}, sched), IpcResult::Blocked);
+    EXPECT_FALSE(ep.frontSenderHasCapGrant());
+
+    IpcMessage rx {};
+    ASSERT_EQ(sched.scheduleNext(), &senderB);
+    ASSERT_EQ(ep.receive(&senderB, rx, sched), IpcResult::Delivered);
+    EXPECT_FALSE(ep.frontSenderHasCapGrant());
+
+    ASSERT_EQ(ep.send(&senderB, withGrant, IpcSendOptions { .canGrant = true }, sched), IpcResult::Blocked);
+    EXPECT_TRUE(ep.frontSenderHasCapGrant());
 }

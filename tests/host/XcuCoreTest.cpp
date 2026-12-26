@@ -13,7 +13,7 @@ TEST(XcuCoreTest, ShellLexerDecodesOperatorsQuotesAndRedirections)
     using victorios::xcu::ShellToken;
     using victorios::xcu::ShellTokKind;
 
-    ShellToken toks[32] { };
+    ShellToken toks[32] {};
     EXPECT_EQ(lexShellLine(nullptr, 10U, toks, 32U), 0U);
     EXPECT_EQ(lexShellLine("echo", 4U, nullptr, 32U), 0U);
     EXPECT_EQ(lexShellLine("echo", 4U, toks, 0U), 0U);
@@ -49,7 +49,7 @@ TEST(XcuCoreTest, ShellAnsiCStringAndArithmeticAndParamWork)
     using victorios::xcu::ParamSpec;
     using victorios::xcu::parseParamExpansion;
 
-    char buf[64] { };
+    char buf[64] {};
     EXPECT_EQ(decodeAnsiCString(nullptr, 4U, buf, sizeof(buf)), 0U);
     EXPECT_EQ(decodeAnsiCString("abc", 3U, nullptr, 0U), 0U);
     const std::string esc = "\\a\\b\\e\\f\\n\\r\\t\\v\\\\\\'\\\"\\x41\\102\\q\\x";
@@ -78,7 +78,7 @@ TEST(XcuCoreTest, ShellAnsiCStringAndArithmeticAndParamWork)
     EXPECT_TRUE(evalShellArith("(2 <= 2) && (3 >= 2) && (2 < 3) && (2 != 3)", val) && val == 1);
     EXPECT_TRUE(evalShellArith("-(+5) + 10 / 2 + 7 % 4", val) && val == 3);
 
-    ParamSpec spec { };
+    ParamSpec spec {};
     EXPECT_FALSE(parseParamExpansion(nullptr, 0U, spec));
     EXPECT_FALSE(parseParamExpansion("", 0U, spec));
     EXPECT_FALSE(parseParamExpansion("+", 1U, spec));
@@ -137,7 +137,7 @@ TEST(XcuCoreTest, FsCoreParsesChmodDdLsModeBasenameAndDirname)
     EXPECT_TRUE(parseDdSize("2k", bytes) && bytes == 2048U);
     EXPECT_TRUE(parseDdSize("2M", bytes) && bytes == 2097152U);
 
-    char modeBuf[11] { };
+    char modeBuf[11] {};
     formatLsMode(0040755U, modeBuf);
     EXPECT_STREQ(modeBuf, "drwxr-xr-x");
     formatLsMode(0120777U, modeBuf);
@@ -189,7 +189,7 @@ TEST(XcuCoreTest, TextCoreCrcCutTrFoldAndExpandWork)
     const uint32_t crc     = finalizePosixCrc32(updatePosixCrc32(0U, sample, 9U), 9U);
     EXPECT_EQ(crc, 930766865U);
 
-    CutRange ranges[8] { };
+    CutRange ranges[8] {};
     EXPECT_EQ(parseCutRanges(nullptr, ranges, 8U), 0U);
     EXPECT_EQ(parseCutRanges("", ranges, 8U), 0U);
     EXPECT_EQ(parseCutRanges("-", ranges, 8U), 0U);
@@ -208,7 +208,7 @@ TEST(XcuCoreTest, TextCoreCrcCutTrFoldAndExpandWork)
     EXPECT_EQ(ranges[3].start, 8U);
     EXPECT_EQ(ranges[3].end, 0U);
 
-    uint8_t setBuf[64] { };
+    uint8_t setBuf[64] {};
     EXPECT_EQ(expandTrSet(nullptr, setBuf, sizeof(setBuf)), 0U);
     EXPECT_EQ(expandTrSet("a-d\\n\\t\\r\\\\\\101\\x", setBuf, sizeof(setBuf)), 10U);
     EXPECT_EQ(setBuf[0], 'a');
@@ -227,7 +227,7 @@ TEST(XcuCoreTest, TextCoreCrcCutTrFoldAndExpandWork)
     EXPECT_EQ(computeFoldBreak("alpha beta gamma", 16U, 8U, true), 6U);
     EXPECT_EQ(computeFoldBreak("abcdefghij", 10U, 4U, false), 4U);
 
-    char tabOut[32] { };
+    char tabOut[32] {};
     EXPECT_EQ(expandTabsLine(nullptr, 4U, 4U, tabOut, sizeof(tabOut)), 0U);
     EXPECT_EQ(expandTabsLine("a\tb\nc\td", 7U, 4U, tabOut, sizeof(tabOut)), 11U);
     EXPECT_STREQ(tabOut, "a   b\nc   d");
@@ -251,7 +251,7 @@ TEST(XcuCoreTest, SearchCoreRegexSedDiffAndEdWork)
     EXPECT_TRUE(matchSimpleRegex("\\[ok\\]", "[ok]", false));
     EXPECT_FALSE(matchSimpleRegex("^xyz", "abc", false));
 
-    SedRange sed { };
+    SedRange sed {};
     EXPECT_FALSE(parseSedCommandHeader(nullptr, sed));
     EXPECT_FALSE(parseSedCommandHeader("", sed));
     EXPECT_FALSE(parseSedCommandHeader("1,x", sed));
@@ -262,7 +262,7 @@ TEST(XcuCoreTest, SearchCoreRegexSedDiffAndEdWork)
     EXPECT_TRUE(parseSedCommandHeader("$q", sed) && sed.toEof && sed.cmd == 'q');
     EXPECT_TRUE(parseSedCommandHeader("s/a/b/", sed) && sed.cmd == 's');
 
-    DiffHunkHeader hunk { };
+    DiffHunkHeader hunk {};
     EXPECT_FALSE(parseUnifiedHunkHeader(nullptr, hunk));
     EXPECT_FALSE(parseUnifiedHunkHeader("invalid", hunk));
     EXPECT_FALSE(parseUnifiedHunkHeader("@@ -a,1 +1,1 @@", hunk));
@@ -295,7 +295,7 @@ TEST(XcuCoreTest, ProgCoreAwkBcPrintfTestAndFindWork)
     using victorios::xcu::PrintfSpec;
     using victorios::xcu::splitAwkFields;
 
-    AwkField fields[8] { };
+    AwkField fields[8] {};
     EXPECT_EQ(splitAwkFields(AwkSplitRequest { nullptr, 5U, ':', false }, fields, 8U), 0U);
     EXPECT_EQ(splitAwkFields(AwkSplitRequest { "a  b\tc", 6U, ' ', true }, fields, 8U), 3U);
     EXPECT_EQ(std::string(fields[1].start, fields[1].len), "b");
@@ -318,7 +318,7 @@ TEST(XcuCoreTest, ProgCoreAwkBcPrintfTestAndFindWork)
     EXPECT_TRUE(evalBcIntegerExpr("1 < 2", val) && val == 1);
     EXPECT_TRUE(evalBcIntegerExpr("3 > 2", val) && val == 1);
 
-    PrintfSpec spec { };
+    PrintfSpec spec {};
     EXPECT_FALSE(parsePrintfSpec(nullptr, spec));
     EXPECT_FALSE(parsePrintfSpec("no", spec));
     EXPECT_FALSE(parsePrintfSpec("%q", spec));

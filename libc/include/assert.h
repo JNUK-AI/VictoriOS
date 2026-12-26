@@ -6,7 +6,11 @@ extern "C" {
 #endif
 
 /// @brief Abort execution after printing failed assertion diagnostics.
+#if defined(__cplusplus) || (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L))
+[[noreturn]] void abort(void);
+#else
 void abort(void);
+#endif
 
 #ifdef NDEBUG
 /// @brief Disabled runtime assertion macro under `NDEBUG`.

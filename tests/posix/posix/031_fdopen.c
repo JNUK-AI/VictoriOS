@@ -1,7 +1,6 @@
 #include "common.h"
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     int fds[2];
     CHECK(pipe(fds) == 0);
     FILE* fw = fdopen(fds[1], "w");

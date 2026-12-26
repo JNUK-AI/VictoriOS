@@ -9,7 +9,7 @@ using namespace victorios::hal;
 
 struct MockPciPortIo {
     static inline uint32_t lastAddress { 0U };
-    static inline std::unordered_map<uint32_t, uint32_t> regs { };
+    static inline std::unordered_map<uint32_t, uint32_t> regs {};
 
     static void reset()
     {
@@ -64,7 +64,7 @@ TEST(PciTest, EncodesAddressAndScansMultiFunctionAnd64BitBars)
     setPciReg(5U, 0U, kPciRegVendorDevice, (0x8139U << 16U) | 0x10ECU);
     setPciReg(5U, 0U, kPciRegBar0, 0x0000C001U);
 
-    PciDeviceLocation loc { };
+    PciDeviceLocation loc {};
     ASSERT_TRUE(PciConfigSpace<MockPciPortIo>::findDevice(0x8086U, 0x100EU, loc));
     EXPECT_EQ(loc.bus, 0U);
     EXPECT_EQ(loc.device, 3U);
@@ -82,7 +82,7 @@ TEST(PciTest, EncodesAddressAndScansMultiFunctionAnd64BitBars)
     const uint32_t cmd = PciConfigSpace<MockPciPortIo>::readConfig32(0U, 3U, 2U, kPciRegCommandStatus);
     EXPECT_EQ(cmd, 0x00000007U);
 
-    PciDeviceLocation missing { };
+    PciDeviceLocation missing {};
     EXPECT_FALSE(PciConfigSpace<MockPciPortIo>::findDevice(0x1AF4U, 0x1000U, missing));
 }
 
@@ -93,7 +93,7 @@ TEST(PciTest, Decodes32BitBar0Properly)
     setPciReg(4U, 0U, kPciRegHeaderType, 0x00000000U);
     setPciReg(4U, 0U, kPciRegBar0, 0xFEB80000U);
 
-    PciDeviceLocation loc { };
+    PciDeviceLocation loc {};
     ASSERT_TRUE(PciConfigSpace<MockPciPortIo>::findDevice(0x8086U, 0x100EU, loc));
     EXPECT_EQ(loc.device, 4U);
     EXPECT_EQ(loc.function, 0U);
@@ -113,7 +113,7 @@ TEST(PciTest, FindsAhciControllerByClassAndDecodesBar5)
     setPciReg(31U, 2U, kPciRegBar5, 0xFEBF0000U);
     setPciReg(31U, 2U, kPciRegInterrupt, 0x0000020EU);
 
-    PciDeviceLocation ahciLoc { };
+    PciDeviceLocation ahciLoc {};
     ASSERT_TRUE(
         PciConfigSpace<MockPciPortIo>::findDeviceByClass(kPciClassStorage, kPciSubclassSata, kPciProgIfAhci, ahciLoc));
     EXPECT_EQ(ahciLoc.device, 31U);
@@ -124,6 +124,6 @@ TEST(PciTest, FindsAhciControllerByClassAndDecodesBar5)
     EXPECT_EQ(ahciLoc.bar5, 0x00000000FEBF0000ULL);
     EXPECT_EQ(PciConfigSpace<MockPciPortIo>::readBar(0U, 31U, 2U, 5U), 0x00000000FEBF0000ULL);
 
-    PciDeviceLocation missing { };
+    PciDeviceLocation missing {};
     EXPECT_FALSE(PciConfigSpace<MockPciPortIo>::findDeviceByClass(0x02U, 0x00U, 0x00U, missing));
 }

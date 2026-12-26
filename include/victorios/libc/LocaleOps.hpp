@@ -9,6 +9,7 @@
 namespace victorios::libc {
 
 /// @brief Supported native character encoding modes.
+/// @satisfies POSIX-2024-STR-001-03
 enum class LocaleMode : uint8_t {
     /// @brief Classic 8-bit `C` / `POSIX` byte locale (`MB_CUR_MAX = 1`).
     PosixC = 0,
@@ -17,6 +18,7 @@ enum class LocaleMode : uint8_t {
 };
 
 /// @brief Incremental multibyte conversion state matching `mbstate_t`.
+/// @satisfies POSIX-2024-STR-001-03
 struct Utf8State {
     /// @brief Accumulated Unicode code point during partial multibyte decoding.
     uint32_t codepoint { 0U };
@@ -30,6 +32,7 @@ struct Utf8State {
 /// @param name Input locale string (`"C"`, `"POSIX"`, `"C.utf8"`, `"en_US.utf8"`).
 /// @param outMode Output locale mode set on valid names.
 /// @return Canonical locale name string, or `nullptr` when unsupported.
+/// @satisfies POSIX-2024-STR-001-03
 inline const char* parseLocaleName(const char* name, LocaleMode& outMode) noexcept
 {
     if (name == nullptr)
@@ -53,6 +56,7 @@ inline const char* parseLocaleName(const char* name, LocaleMode& outMode) noexce
 namespace detail {
 
 /// @brief Inclusive Unicode scalar range for width lookup tables.
+/// @satisfies POSIX-2024-STR-001-03
 struct CodepointRange {
     /// @brief Lower bound of the range.
     uint32_t lo { 0U };
@@ -64,6 +68,7 @@ struct CodepointRange {
 /// @param lead First byte of a multi-byte sequence.
 /// @param state Shift state to populate.
 /// @return True when `lead` is a valid multi-byte lead byte.
+/// @satisfies POSIX-2024-STR-001-03
 inline bool utf8StartLead(uint8_t lead, Utf8State& state) noexcept
 {
     if ((lead >= 0xC2U) && (lead <= 0xDFU)) {
@@ -91,6 +96,7 @@ inline bool utf8StartLead(uint8_t lead, Utf8State& state) noexcept
 /// @param cp Decoded Unicode code point.
 /// @param exp Expected UTF-8 byte length (`2..4`).
 /// @return True when the decoded scalar is valid.
+/// @satisfies POSIX-2024-STR-001-03
 constexpr bool utf8IsValidScalar(uint32_t cp, uint8_t exp) noexcept
 {
     if (exp == 2U)
@@ -107,6 +113,7 @@ constexpr bool utf8IsValidScalar(uint32_t cp, uint8_t exp) noexcept
 /// @param ranges Sorted range table.
 /// @param count Number of entries in `ranges`.
 /// @return True when `cp` falls within any range.
+/// @satisfies POSIX-2024-STR-001-03
 constexpr bool inCodepointRanges(uint32_t cp, const CodepointRange* ranges, size_t count) noexcept
 {
     for (size_t i = 0U; i < count; ++i) {
@@ -122,6 +129,7 @@ constexpr bool inCodepointRanges(uint32_t cp, const CodepointRange* ranges, size
 /// @param consumed Current input offset; advanced as bytes are consumed.
 /// @param state Active shift state.
 /// @return `0` when complete, `static_cast<size_t>(-2)` when incomplete, or `static_cast<size_t>(-1)` on error.
+/// @satisfies POSIX-2024-STR-001-03
 inline size_t utf8ConsumeContinuations(const char* s, size_t n, size_t& consumed, Utf8State& state) noexcept
 {
     while (state.remaining > 0U) {
@@ -129,7 +137,7 @@ inline size_t utf8ConsumeContinuations(const char* s, size_t n, size_t& consumed
             return static_cast<size_t>(-2);
         const uint8_t cont = static_cast<uint8_t>(s[consumed]);
         if ((cont & 0xC0U) != 0x80U) {
-            state = Utf8State { };
+            state = Utf8State {};
             return static_cast<size_t>(-1);
         }
         state.codepoint = (state.codepoint << 6U) | static_cast<uint32_t>(cont & 0x3FU);
@@ -149,16 +157,17 @@ inline size_t utf8ConsumeContinuations(const char* s, size_t n, size_t& consumed
 /// @param utf8Mode True for `UTF-8` decoding, or false for `PosixC` single-byte mode.
 /// @return `0` for `NUL`, `1..4` bytes consumed, `static_cast<size_t>(-2)` when incomplete, or
 /// `static_cast<size_t>(-1)` on error.
+/// @satisfies POSIX-2024-STR-001-03
 inline size_t utf8DecodeStep(uint32_t& outCp, const char* s, size_t n, Utf8State& state, bool utf8Mode) noexcept
 {
     if (s == nullptr) {
-        state = Utf8State { };
+        state = Utf8State {};
         return 0U;
     }
     if (n == 0U)
         return static_cast<size_t>(-2);
     if (!utf8Mode) {
-        state           = Utf8State { };
+        state           = Utf8State {};
         const uint8_t b = static_cast<uint8_t>(s[0]);
         outCp           = static_cast<uint32_t>(b);
         return b == 0U ? 0U : 1U;
@@ -172,7 +181,7 @@ inline size_t utf8DecodeStep(uint32_t& outCp, const char* s, size_t n, Utf8State
             return lead == 0U ? 0U : 1U;
         }
         if (!detail::utf8StartLead(lead, state)) {
-            state = Utf8State { };
+            state = Utf8State {};
             return static_cast<size_t>(-1);
         }
         consumed = 1U;
@@ -184,7 +193,7 @@ inline size_t utf8DecodeStep(uint32_t& outCp, const char* s, size_t n, Utf8State
 
     const uint32_t cp = state.codepoint;
     const uint8_t exp = state.expected;
-    state             = Utf8State { };
+    state             = Utf8State {};
     if (!detail::utf8IsValidScalar(cp, exp))
         return static_cast<size_t>(-1);
     outCp = cp;
@@ -196,6 +205,7 @@ inline size_t utf8DecodeStep(uint32_t& outCp, const char* s, size_t n, Utf8State
 /// @param cp Unicode scalar value to encode.
 /// @param utf8Mode True for `UTF-8` encoding, or false for single-byte `PosixC` mode.
 /// @return Byte count written (`1..4`), or `static_cast<size_t>(-1)` on invalid code point.
+/// @satisfies POSIX-2024-STR-001-03
 inline size_t utf8Encode(char* out, uint32_t cp, bool utf8Mode) noexcept
 {
     if (out == nullptr)
@@ -233,6 +243,7 @@ inline size_t utf8Encode(char* out, uint32_t cp, bool utf8Mode) noexcept
 /// @brief Test whether wide code point `cp` is an uppercase letter in the `C` locale.
 /// @param cp Unicode code point.
 /// @return True only for `'A'..'Z'`; Latin-1 letters are not alphabetic in the `C` locale.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWUpper(uint32_t cp) noexcept
 {
     return (cp >= U'A') && (cp <= U'Z');
@@ -241,6 +252,7 @@ inline bool isWUpper(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is a lowercase letter in the `C` locale.
 /// @param cp Unicode code point.
 /// @return True only for `'a'..'z'`; Latin-1 letters are not alphabetic in the `C` locale.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWLower(uint32_t cp) noexcept
 {
     return (cp >= U'a') && (cp <= U'z');
@@ -249,6 +261,7 @@ inline bool isWLower(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is alphabetic in the `C` locale.
 /// @param cp Unicode code point.
 /// @return True only for ASCII letters.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWAlpha(uint32_t cp) noexcept
 {
     return isWUpper(cp) || isWLower(cp);
@@ -257,6 +270,7 @@ inline bool isWAlpha(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is an ASCII decimal digit.
 /// @param cp Unicode code point.
 /// @return True for `'0'..'9'`.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWDigit(uint32_t cp) noexcept
 {
     return (cp >= U'0') && (cp <= U'9');
@@ -265,6 +279,7 @@ inline bool isWDigit(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is a hexadecimal digit.
 /// @param cp Unicode code point.
 /// @return True for `'0'..'9'`, `'a'..'f'`, or `'A'..'F'`.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWXDigit(uint32_t cp) noexcept
 {
     return isWDigit(cp) || ((cp >= U'a') && (cp <= U'f')) || ((cp >= U'A') && (cp <= U'F'));
@@ -273,6 +288,7 @@ inline bool isWXDigit(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is alphanumeric.
 /// @param cp Unicode code point.
 /// @return True when `cp` is alphabetic or a decimal digit.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWAlnum(uint32_t cp) noexcept
 {
     return isWAlpha(cp) || isWDigit(cp);
@@ -281,6 +297,7 @@ inline bool isWAlnum(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is a blank character in the `C` locale.
 /// @param cp Unicode code point.
 /// @return True only for space (`0x20`) and tab (`0x09`); `0xA0` is not blank in the `C` locale.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWBlank(uint32_t cp) noexcept
 {
     return (cp == U' ') || (cp == U'\t');
@@ -289,6 +306,7 @@ inline bool isWBlank(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is whitespace in the `C` locale.
 /// @param cp Unicode code point.
 /// @return True only for `0x09..0x0D` and `0x20`; `0xA0` is not whitespace in the `C` locale.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWSpace(uint32_t cp) noexcept
 {
     return (cp == U' ') || ((cp >= U'\t') && (cp <= U'\r'));
@@ -297,6 +315,7 @@ inline bool isWSpace(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is a control character.
 /// @param cp Unicode code point.
 /// @return True for `C0` (`0x00..0x1F`) and `0x7F` controls in the `C` locale.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWCntrl(uint32_t cp) noexcept
 {
     return (cp <= 0x1FU) || (cp == 0x7FU);
@@ -305,6 +324,7 @@ inline bool isWCntrl(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is printable.
 /// @param cp Unicode code point.
 /// @return True for valid non-control Unicode code points.
+/// @satisfies POSIX-2024-STR-001-30
 inline bool isWPrint(uint32_t cp) noexcept
 {
     // C locale printable range: 0x20..0x7E.
@@ -314,6 +334,7 @@ inline bool isWPrint(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` has a visible glyph.
 /// @param cp Unicode code point.
 /// @return True when `cp` is printable and not whitespace.
+/// @satisfies POSIX-2024-STR-001-31
 inline bool isWGraph(uint32_t cp) noexcept
 {
     return isWPrint(cp) && !isWSpace(cp);
@@ -322,6 +343,7 @@ inline bool isWGraph(uint32_t cp) noexcept
 /// @brief Test whether wide code point `cp` is punctuation.
 /// @param cp Unicode code point.
 /// @return True for printable non-space, non-alphanumeric code points.
+/// @satisfies POSIX-2024-STR-001-31
 inline bool isWPunct(uint32_t cp) noexcept
 {
     return isWGraph(cp) && !isWAlnum(cp);
@@ -330,6 +352,7 @@ inline bool isWPunct(uint32_t cp) noexcept
 /// @brief Convert uppercase code point `cp` to lowercase.
 /// @param cp Unicode code point.
 /// @return Lowercase code point, or `cp` unchanged.
+/// @satisfies POSIX-2024-STR-001-31
 inline uint32_t toWLower(uint32_t cp) noexcept
 {
     if ((cp >= U'A') && (cp <= U'Z'))
@@ -342,6 +365,7 @@ inline uint32_t toWLower(uint32_t cp) noexcept
 /// @brief Convert lowercase code point `cp` to uppercase.
 /// @param cp Unicode code point.
 /// @return Uppercase code point, or `cp` unchanged.
+/// @satisfies POSIX-2024-STR-001-31
 inline uint32_t toWUpper(uint32_t cp) noexcept
 {
     if ((cp >= U'a') && (cp <= U'z'))
@@ -354,6 +378,7 @@ inline uint32_t toWUpper(uint32_t cp) noexcept
 /// @brief Compute terminal display column width of Unicode code point `cp`.
 /// @param cp Unicode code point.
 /// @return `0` for `NUL`/combining marks, `1` for narrow, `2` for wide `CJK`/emoji, or `-1` for controls.
+/// @satisfies POSIX-2024-STR-001-31
 inline int wcWidth(uint32_t cp) noexcept
 {
     if (cp == 0U)
@@ -387,6 +412,7 @@ inline int wcWidth(uint32_t cp) noexcept
 /// @brief Return element count of null-terminated wide string `s`.
 /// @param s Wide string pointer.
 /// @return Wide character count before `NUL` terminator.
+/// @satisfies POSIX-2024-STR-001-31
 inline size_t wcsLen(const wchar_t* s) noexcept
 {
     size_t len = 0U;
@@ -399,6 +425,7 @@ inline size_t wcsLen(const wchar_t* s) noexcept
 /// @param s Wide string pointer.
 /// @param maxlen Maximum elements to inspect.
 /// @return Wide character count before `NUL` or `maxlen`.
+/// @satisfies POSIX-2024-STR-001-31
 inline size_t wcsNLen(const wchar_t* s, size_t maxlen) noexcept
 {
     size_t len = 0U;
@@ -411,6 +438,7 @@ inline size_t wcsNLen(const wchar_t* s, size_t maxlen) noexcept
 /// @param lhs First wide string.
 /// @param rhs Second wide string.
 /// @return Negative, zero, or positive ordering difference.
+/// @satisfies POSIX-2024-STR-001-31
 inline int wcsCmp(const wchar_t* lhs, const wchar_t* rhs) noexcept
 {
     size_t i = 0U;
@@ -424,6 +452,7 @@ inline int wcsCmp(const wchar_t* lhs, const wchar_t* rhs) noexcept
 /// @param rhs Second wide string.
 /// @param n Maximum wide character count.
 /// @return Negative, zero, or positive ordering difference.
+/// @satisfies POSIX-2024-STR-001-31
 inline int wcsNCmp(const wchar_t* lhs, const wchar_t* rhs, size_t n) noexcept
 {
     for (size_t i = 0U; i < n; ++i) {
@@ -437,6 +466,7 @@ inline int wcsNCmp(const wchar_t* lhs, const wchar_t* rhs, size_t n) noexcept
 /// @param dst Destination wide buffer.
 /// @param src Source null-terminated wide string.
 /// @return `dst`.
+/// @satisfies POSIX-2024-STR-001-31
 inline wchar_t* wcsCpy(wchar_t* dst, const wchar_t* src) noexcept
 {
     size_t i = 0U;
@@ -453,6 +483,7 @@ inline wchar_t* wcsCpy(wchar_t* dst, const wchar_t* src) noexcept
 /// @param src Source wide string.
 /// @param n Maximum wide characters written to `dst`.
 /// @return `dst`.
+/// @satisfies POSIX-2024-STR-001-32
 inline wchar_t* wcsNCpy(wchar_t* dst, const wchar_t* src, size_t n) noexcept
 {
     size_t i = 0U;
@@ -467,6 +498,7 @@ inline wchar_t* wcsNCpy(wchar_t* dst, const wchar_t* src, size_t n) noexcept
 /// @param s Wide string pointer.
 /// @param wc Wide character to locate.
 /// @return Pointer to matching element, or `nullptr`.
+/// @satisfies POSIX-2024-STR-001-32
 inline const wchar_t* wcsChr(const wchar_t* s, wchar_t wc) noexcept
 {
     if (s == nullptr)
@@ -483,6 +515,7 @@ inline const wchar_t* wcsChr(const wchar_t* s, wchar_t wc) noexcept
 /// @param s Wide string pointer.
 /// @param wc Wide character to locate.
 /// @return Pointer to matching element, or `nullptr`.
+/// @satisfies POSIX-2024-STR-001-32
 inline const wchar_t* wcsRChr(const wchar_t* s, wchar_t wc) noexcept
 {
     if (s == nullptr)
@@ -501,6 +534,7 @@ inline const wchar_t* wcsRChr(const wchar_t* s, wchar_t wc) noexcept
 /// @param rhs Second wide buffer.
 /// @param n Number of wide elements to compare.
 /// @return Negative, zero, or positive ordering difference.
+/// @satisfies POSIX-2024-STR-001-32
 inline int wMemCmp(const wchar_t* lhs, const wchar_t* rhs, size_t n) noexcept
 {
     for (size_t i = 0U; i < n; ++i) {
@@ -515,6 +549,7 @@ inline int wMemCmp(const wchar_t* lhs, const wchar_t* rhs, size_t n) noexcept
 /// @param src Source wide buffer.
 /// @param n Wide character count.
 /// @return `dst`.
+/// @satisfies POSIX-2024-STR-001-32
 inline wchar_t* wMemCpy(wchar_t* dst, const wchar_t* src, size_t n) noexcept
 {
     for (size_t i = 0U; i < n; ++i)
@@ -527,6 +562,7 @@ inline wchar_t* wMemCpy(wchar_t* dst, const wchar_t* src, size_t n) noexcept
 /// @param src Source wide buffer.
 /// @param n Wide character count.
 /// @return `dst`.
+/// @satisfies POSIX-2024-STR-001-32
 inline wchar_t* wMemMove(wchar_t* dst, const wchar_t* src, size_t n) noexcept
 {
     if (dst < src) {
@@ -545,6 +581,7 @@ inline wchar_t* wMemMove(wchar_t* dst, const wchar_t* src, size_t n) noexcept
 /// @param wc Fill wide character.
 /// @param n Wide character count.
 /// @return `dst`.
+/// @satisfies POSIX-2024-STR-001-32
 inline wchar_t* wMemSet(wchar_t* dst, wchar_t wc, size_t n) noexcept
 {
     for (size_t i = 0U; i < n; ++i)
@@ -557,6 +594,7 @@ inline wchar_t* wMemSet(wchar_t* dst, wchar_t wc, size_t n) noexcept
 /// @param wc Target wide character.
 /// @param n Wide character count.
 /// @return Pointer to first match, or `nullptr`.
+/// @satisfies POSIX-2024-STR-001-32
 inline const wchar_t* wMemChr(const wchar_t* s, wchar_t wc, size_t n) noexcept
 {
     for (size_t i = 0U; i < n; ++i) {
@@ -571,6 +609,7 @@ inline const wchar_t* wMemChr(const wchar_t* s, wchar_t wc, size_t n) noexcept
 /// @param plural Plural form string.
 /// @param n Item count.
 /// @return `singular` when `n == 1`, otherwise `plural`.
+/// @satisfies POSIX-2024-STR-001-32
 inline constexpr const char* selectPluralMessage(const char* singular, const char* plural, unsigned long n) noexcept
 {
     return n == 1UL ? singular : plural;

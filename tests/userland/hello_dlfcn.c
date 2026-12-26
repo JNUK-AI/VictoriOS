@@ -1,6 +1,51 @@
 #include <dlfcn.h>
+#include <errno.h>
+#include <link.h>
 #include <stddef.h>
+#include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
+
+extern int __cxa_thread_atexit_impl(void (*func)(void*), void* obj, void* dsoToken);
+
+struct PhdrWalkState {
+    int sawMain;
+    int sawLibc;
+    int sawPlugin;
+    unsigned long long adds;
+    unsigned long long subs;
+};
+
+static int visitPhdr(struct dl_phdr_info* info, size_t size, void* data)
+{
+    struct PhdrWalkState* st = (struct PhdrWalkState*)data;
+    if (size < sizeof(*info) || info->dlpi_phdr == NULL || info->dlpi_phnum == 0U)
+        return 1;
+    st->adds = info->dlpi_adds;
+    st->subs = info->dlpi_subs;
+    if (info->dlpi_name[0] == '\0')
+        st->sawMain = 1;
+    else if (strstr(info->dlpi_name, "libc.so") != NULL)
+        st->sawLibc = 1;
+    else if (strstr(info->dlpi_name, "libhello.so") != NULL)
+        st->sawPlugin = 1;
+    return 0;
+}
+
+static int stopEarlyCb(struct dl_phdr_info* info, size_t size, void* data)
+{
+    (void)info;
+    (void)size;
+    (void)data;
+    return 77;
+}
+
+static void recordPluginTlsDtor(void* raw)
+{
+    int* counter = (int*)raw;
+    if (counter != NULL)
+        ++(*counter);
+}
 
 /// @brief Smoke test for the Phase 10 `dlfcn` API in a dynamically linked process.
 /// @return Zero on success, or a nonzero step code when a check fails.
@@ -28,8 +73,40 @@ int main(void)
     int (*answerFn)(void) = (int (*)(void))dlsym(plugin, "dlfcn_answer");
     if (answerFn == NULL || answerFn() != 42)
         return 7;
+
+    struct PhdrWalkState walk = { 0, 0, 0, 0ULL, 0ULL };
+    if (dl_iterate_phdr(visitPhdr, &walk) != 0 || !walk.sawMain || !walk.sawLibc || !walk.sawPlugin)
+        return 18;
+    if (dl_iterate_phdr(stopEarlyCb, NULL) != 77)
+        return 19;
+
+    int pluginTlsDrained = 0;
+    if (__cxa_thread_atexit_impl(recordPluginTlsDtor, &pluginTlsDrained, (void*)answerFn) != 0)
+        return 20;
+    const unsigned long long subsBefore = walk.subs;
+
     if (dlclose(plugin) != 0)
         return 8;
+    if (pluginTlsDrained != 1)
+        return 21;
+
+    struct PhdrWalkState walkAfter = { 0, 0, 0, 0ULL, 0ULL };
+    if (dl_iterate_phdr(visitPhdr, &walkAfter) != 0 || walkAfter.subs <= subsBefore)
+        return 22;
+
+    void* page = mmap(NULL, 4096U, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED)
+        return 23;
+    if (madvise(page, 4096U, MADV_RANDOM) != 0) {
+        munmap(page, 4096U);
+        return 24;
+    }
+    errno = 0;
+    if (madvise((char*)page + 1, 4096U, MADV_RANDOM) != -1 || errno != EINVAL) {
+        munmap(page, 4096U);
+        return 25;
+    }
+    munmap(page, 4096U);
 
     void* pluginAgain = dlopen("libhello.so", RTLD_NOW);
     if (pluginAgain == NULL)

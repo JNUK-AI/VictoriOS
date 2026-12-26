@@ -138,7 +138,7 @@ TEST(LibcPhase4Test, FnmatchAndIpv4AndGetopt)
     uint32_t ip = 0U;
     EXPECT_TRUE(parseIpv4("10.0.2.15", ip));
     EXPECT_EQ(ip, 0x0A00020FU);
-    char ipBuf[16] { };
+    char ipBuf[16] {};
     EXPECT_TRUE(formatIpv4(ip, ipBuf, sizeof(ipBuf)));
     EXPECT_STREQ(ipBuf, "10.0.2.15");
     EXPECT_TRUE(parseIpv4("127.1", ip));
@@ -162,7 +162,7 @@ TEST(LibcPhase4Test, FnmatchAndIpv4AndGetopt)
         { "flag", 0, &flagOut, 99 },
         { nullptr, 0, nullptr, 0 },
     };
-    GetoptState st { };
+    GetoptState st {};
     int lidx = -1;
     const GetoptRequest req { 6, argv, "ab:", longOpts, &lidx };
     EXPECT_EQ(getoptStep(req, st), 'a');
@@ -181,8 +181,8 @@ TEST(LibcPhase4Test, PosixBreAndEreRegex)
 {
     using namespace victorios::libc;
 
-    RegexProgram prog { };
-    RegexMatch m[4] { };
+    RegexProgram prog {};
+    RegexMatch m[4] {};
 
     ASSERT_EQ(compileRegex(prog, "^([a-z]+)-([0-9]{2,4})$", kRegExtended), 0);
     EXPECT_EQ(execRegex(prog, "abc-123", 4U, m, 0), 0);
@@ -225,7 +225,7 @@ TEST(LibcPhase4Test, RegexIcaseNegatedBracketAndUtf8EscapedHighByte)
 {
     using namespace victorios::libc;
 
-    RegexProgram prog { };
+    RegexProgram prog {};
     // Case folding applies to the bracket set itself, not just the input.
     ASSERT_EQ(compileRegex(prog, "[^aBcC]", kRegIcase), 0);
     EXPECT_EQ(execRegex(prog, "A", 1U, nullptr, 0), kRegNoMatch);
@@ -252,7 +252,7 @@ TEST(LibcPhase4Test, RejectsInvalidIntervalsAndRunsLinearNfaWithoutStackOverflow
 {
     using namespace victorios::libc;
 
-    RegexProgram prog { };
+    RegexProgram prog {};
     EXPECT_EQ(compileRegex(prog, "a{5,2}", kRegExtended), kRegBadPat);
     EXPECT_EQ(compileRegex(prog, "a{300}", kRegExtended), kRegBadPat);
     ASSERT_EQ(compileRegex(prog, "a{2,4}", kRegExtended), 0);
@@ -261,7 +261,7 @@ TEST(LibcPhase4Test, RejectsInvalidIntervalsAndRunsLinearNfaWithoutStackOverflow
 
     // Long .* match must run iteratively without exhausting a 32 KiB stack.
     std::string longStr(500U, 'x');
-    RegexMatch m[2] { };
+    RegexMatch m[2] {};
     ASSERT_EQ(compileRegex(prog, ".*", kRegExtended), 0);
     EXPECT_EQ(execRegex(prog, longStr.c_str(), 1U, m, 0), 0);
     EXPECT_EQ(m[0].rmSo, 0);

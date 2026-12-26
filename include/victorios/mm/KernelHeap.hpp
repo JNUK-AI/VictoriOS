@@ -23,6 +23,7 @@ concept HeapPageProvider = requires(T& provider, uint64_t virtualAddress) {
 
 /// @brief Concept-parameterized free-list dynamic allocator for kernel objects.
 /// @tparam Provider Page mapper satisfying HeapPageProvider.
+/// @satisfies VICTORIOS-SEC-RES-001
 template <HeapPageProvider Provider> class KernelHeap {
 public:
     /// @brief Construct a KernelHeap bound to a virtual page provider.
@@ -52,6 +53,7 @@ public:
 
     /// @brief Deleter functor returning KernelHeap objects to their owning heap.
     /// @tparam T Managed object type or `void`.
+    /// @satisfies VICTORIOS-SEC-RES-001
     template <typename T> struct HeapDeleter {
         /// @brief Owning KernelHeap instance that releases the allocation.
         KernelHeap* heap { nullptr };
@@ -93,7 +95,7 @@ public:
         void* raw = allocate(sizeof(T));
         if (raw == nullptr)
             return OwnedPtr<T>(nullptr, HeapDeleter<T> { this });
-        T* obj = new (raw, victorios::types::PlacementTag { }) T(victorios::types::forward<Args>(args)...);
+        T* obj = new (raw, victorios::types::PlacementTag {}) T(victorios::types::forward<Args>(args)...);
         return OwnedPtr<T>(obj, HeapDeleter<T> { this });
     }
 
@@ -103,11 +105,13 @@ public:
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void* allocate(size_t bytes) noexcept
     {
-        if ((m_head == nullptr) || (bytes == 0U))
+        if ((m_head == nullptr) || (bytes == 0U) || (bytes > (SIZE_MAX - (kHeapAlignment - 1U))))
             return nullptr;
 
         const size_t alignedSize = alignUp(bytes);
-        BlockHeader* block       = findFreeBlock(alignedSize);
+        if (alignedSize > (SIZE_MAX - sizeof(BlockHeader) - (kHeapPageSize - 1U)))
+            return nullptr;
+        BlockHeader* block = findFreeBlock(alignedSize);
         if (block == nullptr) {
             const size_t needed      = alignedSize + sizeof(BlockHeader);
             const size_t pagesNeeded = (needed + kHeapPageSize - 1U) / kHeapPageSize;
@@ -173,6 +177,7 @@ public:
 
 private:
     /// @brief Metadata header placed immediately before each heap allocation payload.
+    /// @satisfies VICTORIOS-SEC-RES-001
     struct alignas(kHeapAlignment) BlockHeader {
         /// @brief Payload size in bytes excluding this BlockHeader.
         size_t payloadSize;
@@ -253,8 +258,14 @@ private:
         const uint64_t newStart = m_baseAddress + static_cast<uint64_t>(m_mappedPages) * kHeapPageSize;
         for (size_t i = 0U; i < pageCount; ++i) {
             const uint64_t pageVirt = newStart + static_cast<uint64_t>(i) * kHeapPageSize;
-            if (!m_provider.mapHeapPage(pageVirt))
+            if (!m_provider.mapHeapPage(pageVirt)) {
+                if constexpr (requires(Provider& p, uint64_t va) { p.unmapHeapPage(va); }) {
+                    for (size_t r = 0U; r < i; ++r) {
+                        m_provider.unmapHeapPage(newStart + static_cast<uint64_t>(r) * kHeapPageSize);
+                    }
+                }
                 return false;
+            }
         }
 
         const size_t addedBytes = pageCount * kHeapPageSize;

@@ -12,6 +12,7 @@ namespace victorios::sys {
 inline constexpr size_t kMaxFileLocks = 64U;
 
 /// @brief Advisory lock type matching `F_RDLCK`, `F_WRLCK`, and `F_UNLCK`.
+/// @satisfies VICTORIOS-SRV-VFS-001-06
 enum class FileLockType : int16_t {
     /// @brief Read lock (`F_RDLCK`).
     Read = 0,
@@ -22,6 +23,7 @@ enum class FileLockType : int16_t {
 };
 
 /// @brief One advisory byte-range lock record.
+/// @satisfies VICTORIOS-SRV-VFS-001-06
 struct FileLock {
     /// @brief True when this slot holds an active lock.
     bool used { false };
@@ -40,6 +42,7 @@ struct FileLock {
 };
 
 /// @brief Fixed-capacity advisory record lock table with range split and merge.
+/// @satisfies VICTORIOS-SRV-VFS-001-06
 class FileLockTable {
 public:
     /// @brief Construct an empty lock table.
@@ -109,7 +112,7 @@ public:
     {
         for (size_t i = 0U; i < kMaxFileLocks; ++i) {
             if (!m_locks[i].used) {
-                m_locks[i] = FileLock { };
+                m_locks[i] = FileLock {};
                 return &m_locks[i];
             }
         }
@@ -117,6 +120,7 @@ public:
     }
 
     /// @brief Parameters identifying a byte-range file lock request.
+    /// @satisfies VICTORIOS-SRV-VFS-001-06
     struct LockRequest {
         /// @brief Device identifier of the target file.
         uint64_t dev { 0ULL };
@@ -144,7 +148,7 @@ public:
         if (req.type == static_cast<int16_t>(FileLockType::Unlock))
             return unlock(req.dev, req.ino, req.pid, req.start, req.len);
 
-        FileLock cand { };
+        FileLock cand {};
         cand.dev   = req.dev;
         cand.ino   = req.ino;
         cand.pid   = req.pid;
@@ -152,7 +156,7 @@ public:
         cand.start = req.start;
         cand.len   = req.len;
 
-        FileLock conflict { };
+        FileLock conflict {};
         if (findConflict(cand, conflict)) {
             outConflict = conflict;
             if (blocking && (conflict.pid == req.pid))
@@ -179,18 +183,18 @@ public:
     {
         if ((req.start < 0LL) || (req.len < 0LL))
             return victorios::abi::kErrInvalidArg;
-        FileLock cand { };
+        FileLock cand {};
         cand.dev   = req.dev;
         cand.ino   = req.ino;
         cand.pid   = req.pid;
         cand.type  = req.type;
         cand.start = req.start;
         cand.len   = req.len;
-        FileLock conflict { };
+        FileLock conflict {};
         if (findConflict(cand, conflict)) {
             out = conflict;
         } else {
-            out      = FileLock { };
+            out      = FileLock {};
             out.type = static_cast<int16_t>(FileLockType::Unlock);
         }
         return 0LL;
@@ -233,7 +237,7 @@ private:
         const int64_t leftLen  = keepLeft ? (start - orig.start) : 0LL;
         const int64_t rightLen = (lEnd == kRangeInf) ? 0LL : (lEnd - uEnd);
         if (!keepRight) {
-            lock = FileLock { };
+            lock = FileLock {};
             if (m_activeCount > 0U)
                 --m_activeCount;
         } else {
@@ -262,7 +266,7 @@ public:
             FileLock& lock = m_locks[i];
             if (lock.used && (lock.dev == dev) && (lock.ino == ino) && (lock.pid == pid)) {
                 lock.used = false;
-                lock      = FileLock { };
+                lock      = FileLock {};
                 if (m_activeCount > 0U)
                     --m_activeCount;
             }
@@ -277,7 +281,7 @@ public:
             FileLock& lock = m_locks[i];
             if (lock.used && (lock.pid == pid)) {
                 lock.used = false;
-                lock      = FileLock { };
+                lock      = FileLock {};
                 if (m_activeCount > 0U)
                     --m_activeCount;
             }
@@ -313,7 +317,7 @@ private:
     size_t m_activeCount { 0U };
 
     /// @brief Fixed pool of advisory lock records.
-    FileLock m_locks[kMaxFileLocks] { };
+    FileLock m_locks[kMaxFileLocks] {};
 };
 
 } // namespace victorios::sys

@@ -33,6 +33,52 @@ extern "C" void __VERIFIER_assert(int condition);
 
 using namespace victorios::ipc;
 
+/// @brief Assert that lock-free snapshot resolution matches the reference capability lookup.
+/// @param cnode Capability node under verification.
+/// @param slot Raw 64-bit slot handle supplied by a caller.
+/// @param rights Required capability rights mask.
+static void assertSnapshotMatchesReference(const CNode& cnode, uint64_t slot, uint32_t rights)
+{
+    Capability snap {};
+    int64_t snapErr         = 0LL;
+    const bool snapResolved = tryResolveCapabilitySnapshot(
+        &cnode, slot, CapabilityRequirement { CapabilityKind::Endpoint, rights }, snap, snapErr);
+    VICTORIOS_VERIFY_ASSERT(snapResolved);
+    int64_t refErr           = 0LL;
+    const Capability* refCap = resolveCapability(&cnode, slot, CapabilityKind::Endpoint, rights, refErr);
+    VICTORIOS_VERIFY_ASSERT(snapErr == refErr);
+    VICTORIOS_VERIFY_ASSERT(snap.isValid() == (refCap != nullptr));
+    if (refCap != nullptr) {
+        VICTORIOS_VERIFY_ASSERT(snap.objectId == refCap->objectId);
+        VICTORIOS_VERIFY_ASSERT(snap.badge == refCap->badge);
+        VICTORIOS_VERIFY_ASSERT(snap.rights.mask == refCap->rights.mask);
+    }
+}
+
+/// @brief Verify seqlock parity and snapshot equivalence across representative and out-of-bounds slots.
+/// @param cnode Capability node populated with test entries.
+/// @param symSlot Symbolic 64-bit slot handle.
+static void verifyCapabilitySnapshotEquivalence(const CNode& cnode, uint64_t symSlot)
+{
+    VICTORIOS_VERIFY_ASSERT((cnode.writeSequence() & 1U) == 0U);
+    const uint32_t symRights = __VERIFIER_nondet_uint();
+    Capability nullSnap {};
+    int64_t nullErr         = 0LL;
+    const bool nullResolved = tryResolveCapabilitySnapshot(
+        nullptr, symSlot, CapabilityRequirement { CapabilityKind::Endpoint, symRights }, nullSnap, nullErr);
+    VICTORIOS_VERIFY_ASSERT(nullResolved);
+    VICTORIOS_VERIFY_ASSERT(!nullSnap.isValid());
+    VICTORIOS_VERIFY_ASSERT(nullErr == victorios::abi::kErrBadCap);
+    if (symSlot >= kCNodeSlots) {
+        assertSnapshotMatchesReference(cnode, symSlot, symRights);
+    }
+    assertSnapshotMatchesReference(cnode, 0ULL, symRights);
+    assertSnapshotMatchesReference(cnode, 1ULL, symRights);
+    assertSnapshotMatchesReference(cnode, 3ULL, symRights);
+    assertSnapshotMatchesReference(cnode, 5ULL, symRights);
+    assertSnapshotMatchesReference(cnode, (1ULL << 32U) | 0ULL, symRights);
+}
+
 /// @brief Verify capability slot bounds, mint attenuation, revoke cleanup, and port/IRQ checks.
 static void verifyCapabilitiesAndResources()
 {
@@ -53,7 +99,7 @@ static void verifyCapabilitiesAndResources()
     VICTORIOS_VERIFY_ASSERT(cnode.insert(4U, irqCap));
 
     const uint64_t symSlot = __VERIFIER_nondet_ulong();
-    int64_t err = 0LL;
+    int64_t err            = 0LL;
     if (symSlot >= kCNodeSlots) {
         VICTORIOS_VERIFY_ASSERT(
             resolveCapability(&cnode, symSlot, CapabilityKind::Endpoint, kRightRead, err) == nullptr);
@@ -92,10 +138,12 @@ static void verifyCapabilitiesAndResources()
     VICTORIOS_VERIFY_ASSERT(delegRevoke.status == 0LL);
     VICTORIOS_VERIFY_ASSERT(!delegRevoke.destroySharedRegion);
 
-    const uint64_t symPort = __VERIFIER_nondet_ulong();
+    verifyCapabilitySnapshotEquivalence(cnode, symSlot);
+
+    const uint64_t symPort  = __VERIFIER_nondet_ulong();
     const uint64_t symWrite = __VERIFIER_nondet_ulong();
-    uint16_t outPort = 0U;
-    const int64_t portErr = validatePortIoCap(&cnode, 3ULL, symPort, symWrite, outPort);
+    uint16_t outPort        = 0U;
+    const int64_t portErr   = validatePortIoCap(&cnode, 3ULL, symPort, symWrite, outPort);
     if (symPort > 0xFFFFULL || (symWrite != 0ULL && symWrite != 1ULL)) {
         VICTORIOS_VERIFY_ASSERT(portErr == victorios::abi::kErrInvalidArg);
     } else if (symWrite == 1ULL) {
@@ -119,17 +167,26 @@ static void verifyCapabilitiesAndResources()
 static void verifyFastIpcTimeoutAndSched()
 {
     victorios::abi::SyscallFrame frame {};
-    frame.arg1 = __VERIFIER_nondet_ulong();
-    frame.arg2 = __VERIFIER_nondet_ulong();
-    frame.arg3 = __VERIFIER_nondet_ulong();
-    frame.arg4 = __VERIFIER_nondet_ulong();
-    frame.arg5 = __VERIFIER_nondet_ulong();
+    frame.arg1               = __VERIFIER_nondet_ulong();
+    frame.arg2               = __VERIFIER_nondet_ulong();
+    frame.arg3               = __VERIFIER_nondet_ulong();
+    frame.arg4               = __VERIFIER_nondet_ulong();
+    frame.arg5               = __VERIFIER_nondet_ulong();
     const IpcMessage fastMsg = packFastIpcMessage(frame);
     VICTORIOS_VERIFY_ASSERT(fastMsg.transferCapSlot == kInvalidCapSlot);
     VICTORIOS_VERIFY_ASSERT(fastMsg.recvCapSlot == kInvalidCapSlot);
     VICTORIOS_VERIFY_ASSERT(fastMsg.label == frame.arg1);
     VICTORIOS_VERIFY_ASSERT(fastMsg.regs[0] == frame.arg2);
+    VICTORIOS_VERIFY_ASSERT(fastMsg.regs[1] == frame.arg3);
+    VICTORIOS_VERIFY_ASSERT(fastMsg.regs[2] == frame.arg4);
     VICTORIOS_VERIFY_ASSERT(fastMsg.regs[3] == frame.arg5);
+    victorios::abi::SyscallFrame unpacked {};
+    unpackFastCallReply(fastMsg, unpacked);
+    VICTORIOS_VERIFY_ASSERT(unpacked.arg1 == fastMsg.label);
+    VICTORIOS_VERIFY_ASSERT(unpacked.arg2 == fastMsg.regs[0]);
+    VICTORIOS_VERIFY_ASSERT(unpacked.arg3 == fastMsg.regs[1]);
+    VICTORIOS_VERIFY_ASSERT(unpacked.arg4 == fastMsg.regs[2]);
+    VICTORIOS_VERIFY_ASSERT(unpacked.arg5 == fastMsg.regs[3]);
 
     VICTORIOS_VERIFY_ASSERT(computeAbsRealRemainingTicks(0ULL, 10LL, 0LL) == 1ULL);
     VICTORIOS_VERIFY_ASSERT(computeAbsRealRemainingTicks(UINT64_MAX, INT64_MAX, 0LL) == 1ULL);
@@ -137,9 +194,9 @@ static void verifyFastIpcTimeoutAndSched()
     VICTORIOS_VERIFY_ASSERT(computeAbsRealRemainingTicks(0ULL, -1LL, -1LL) == 1ULL);
 
     const int32_t symPolicy = __VERIFIER_nondet_int();
-    const int32_t symPrio = __VERIFIER_nondet_int();
-    const bool symPosix = __VERIFIER_nondet_bool();
-    const int64_t schedErr = validateSchedSetPolicyArgs(symPolicy, symPrio, symPosix);
+    const int32_t symPrio   = __VERIFIER_nondet_int();
+    const bool symPosix     = __VERIFIER_nondet_bool();
+    const int64_t schedErr  = validateSchedSetPolicyArgs(symPolicy, symPrio, symPosix);
     if (symPrio < 0 || symPrio > victorios::sched::kSchedPriorityMax) {
         VICTORIOS_VERIFY_ASSERT(schedErr == victorios::abi::kErrInvalidArg);
     } else if (!symPosix && symPolicy != victorios::sched::kSchedOther) {

@@ -14,11 +14,12 @@ This guide defines mandatory rules for contributors and automated agents working
 - **SMP Safety and Lock Hierarchy:** Protect shared kernel state with typed `IrqSpinLock` or `SpinLock` in documented lock order. Isolate per-CPU state via `GS`, use explicit atomic memory ordering, and keep QEMU `-smp 4` tests green.
 - **Security and Zeroization:** Enforce `W^X`, `SMEP`, `SMAP`, and `copyFromUser`/`copyToUser`. Zero recycled memory and `FPU`/`SSE` state before reuse.
 - **Fail-Closed and Bounded Ring-0 Code:** Prove rollback on allocation failure with zero leaks. Bound every Ring-0 loop statically.
-- **Proof Integrity and Toolchain Pinning:** Keep `verification/toolchain.lock` current. Keep `vanguard.toml` strict hygiene, `[granularity]`, `strict_tcb_paths`, vacuity checks, host sanitisers, `libFuzzer` targets, and `test_matrix_check` green.
+- **Proof Integrity and Toolchain Pinning:** Keep `verification/toolchain.lock` current. Keep `vanguard.toml` schema-valid (fail-closed; put project extensions under `[custom]`), `[granularity]`, `strict_tcb_paths`, vacuity checks, host sanitisers, `libFuzzer` targets, and `test_matrix_check` green.
+- **Module Architecture (`ARCH-001`):** Declare subsystem dependencies in a `ModuleDagSpec` `SysML` v2 model and keep all header graphs acyclic via `vanguard.py dag`.
 - **TDD:** Write host GoogleTest (`GTest`) unit tests alongside freestanding code. Keep `gcov` at `>= 90%` lines, `>= 95%` functions, and `>= 70%` branches under `include/victorios/` (per-file `>= 80%` lines, `>= 60%` branches).
 - **Zero Host STL:** Never include host C++ STL headers in `include/victorios/`, `boot/`, `kernel/`, `libc/`, or core Ring-3 servers under `userspace/{init,drv,blk,vfs,net,posix,lib}/`. Use `<stdint.h>`, `<stddef.h>`, and `victorios::types`. External libraries under `userspace/libs/` stay outside this branch.
 - **WebKit Formatting:** Format all `.hpp`, `.cpp`, `.h`, and `.c` files with `clang-format -i` using `.clang-format`.
-- **Clean Code, Object-Oriented Programming (`OOP`), and `MISRA` C++:2023:** Follow `tools/vanguard/rules/CODING_STANDARDS.md` across Python and C++23 sources. Keep functions within `<= 50` body lines, `<= 5` parameters, `<= 4` nesting levels, and `<= 12` cyclomatic complexity. Apply `OOP` with encapsulated state, `const` defaults, obvious-only `auto`, `explicit`, `override`, `final`, virtual base destructors, and Rule of Zero or Five. Match C++23 namespaces to directory paths (`MISRA-M23-022`). Annotate unavoidable C++23 conflicts inline with `// misra-cpp23-exempt: <RULE-ID> (<feature-key>) - <rationale>`.
+- **Clean Code, Object-Oriented Programming (`OOP`), and `MISRA` C++:2023:** Follow `tools/vanguard/rules/CODING_STANDARDS.md` across Python and C++23 sources. Keep files within `<= 800` lines (`CC-009`), functions within `<= 50` body lines, `<= 5` parameters, `<= 4` nesting levels, and `<= 12` cyclomatic complexity. Apply `OOP` with encapsulated state, `const` defaults, obvious-only `auto`, `explicit`, `override`, `final`, virtual base destructors, and Rule of Zero or Five. Match C++23 namespaces to directory paths (`MISRA-M23-022`). Annotate unavoidable C++23 conflicts inline with `// misra-cpp23-exempt: <RULE-ID> (<feature-key>) - <rationale>`.
 - **Doxygen Documentation:** Add `///` Doxygen comments to every namespace, struct, class, enum, field, method, function, concept, type alias, and constant.
 - **Simplified Technical English (`ASD-STE100`), British English, and SI Units:** Write active British English sentences of `<= 25` words (`<= 20` procedural) using metric SI units. Expand specialised acronyms on first use; acronyms in [docs/acronym-allowlist.json](docs/acronym-allowlist.json) need no expansion.
 
@@ -57,6 +58,23 @@ ctest --test-dir build --output-on-failure -V
 
 Never run two QEMU suites at once. A killed run can leave a stale `qemu-system-x86_64` process holding the lock on `build/posix_compliance/compliance-esp.img`. Check with `pgrep -f "qemu-system-x86_64 -machine"` and kill stale processes first.
 
+Run Vanguard governance gates directly when iterating:
+
+```bash
+python3 tools/vanguard/vanguard.py dag .
+python3 tools/vanguard/vanguard.py ste100 . build
+python3 tools/vanguard/vanguard.py code-standards . build
+python3 tools/vanguard/vanguard.py test-matrix . build
+python3 tools/vanguard/vanguard.py sysml-verify . build
+```
+
+## Agent Skills
+
+Follow the upstream Vanguard requirements-capture skills before large changes:
+
+- [greenfield-requirements-capture](tools/vanguard/.agents/skills/greenfield-requirements-capture/SKILL.md) governs new greenfield subsystems and formal model creation.
+- [feature-requirements-capture](tools/vanguard/.agents/skills/feature-requirements-capture/SKILL.md) governs brownfield feature changes, migrations, and multi-phase plans.
+
 ## Quality Gates
 
 All existing gates must pass before finishing a task:
@@ -73,6 +91,7 @@ All existing gates must pass before finishing a task:
 10. `host_sanitisers_and_fuzz_check` runs `ASan`/`UBSan` host tests and bounded `libFuzzer` smoke checks.
 11. `test_matrix_check` runs the 11-discipline full-spectrum testing matrix.
 12. `code_standards_check` enforces Clean Code bounds, `OOP` discipline, directory-aligned namespaces, and `MISRA` C++:2023 rules via native `libclang`.
+13. `module_dag_check` verifies the acyclic header dependency graph against `ModuleDagSpec`.
 
 ## Repository Layout
 

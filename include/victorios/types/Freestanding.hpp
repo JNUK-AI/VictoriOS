@@ -9,6 +9,7 @@ namespace victorios::types {
 /// @brief Compile-time type identity trait that evaluates to false for distinct types.
 /// @tparam T First type to compare.
 /// @tparam U Second type to compare.
+/// @satisfies VICTORIOS-SEC-MEM-003-02
 template <typename T, typename U> struct IsSame {
     /// @brief False value when T and U are distinct types.
     static constexpr bool value = false;
@@ -16,6 +17,7 @@ template <typename T, typename U> struct IsSame {
 
 /// @brief Compile-time type identity trait specialisation that evaluates to true for identical types.
 /// @tparam T Type to compare against itself.
+/// @satisfies VICTORIOS-SEC-MEM-003-02
 template <typename T> struct IsSame<T, T> {
     /// @brief True value when both template arguments are identical.
     static constexpr bool value = true;
@@ -38,6 +40,7 @@ concept ContiguousRangeFor = requires(Container& c) {
 
 /// @brief Non-owning view over a contiguous sequence of elements.
 /// @tparam T Element type referenced by the span.
+/// @satisfies VICTORIOS-SEC-MEM-003-02
 template <typename T> class Span {
 public:
     /// @brief Construct an empty Span that references no elements.
@@ -139,7 +142,7 @@ public:
     constexpr Span<T> subspan(size_t offset, size_t count) const noexcept
     {
         if (offset >= m_size)
-            return Span<T> { };
+            return Span<T> {};
         const size_t available = m_size - offset;
         const size_t clamped   = count < available ? count : available;
         return Span<T>(m_data + offset, clamped);
@@ -153,6 +156,7 @@ private:
 };
 
 /// @brief Non-owning view over a contiguous character buffer.
+/// @satisfies VICTORIOS-SEC-MEM-003-02
 class StringView {
 public:
     /// @brief Construct an empty StringView.

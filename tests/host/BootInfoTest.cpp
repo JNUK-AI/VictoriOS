@@ -4,9 +4,12 @@
 
 using victorios::boot::BootInfo;
 using victorios::boot::BootModule;
+using victorios::boot::FramebufferInfo;
+using victorios::boot::FramebufferPixelFormat;
 using victorios::boot::kBootInfoMagic;
 using victorios::boot::kBootInfoVersion;
 using victorios::boot::kMaxBootModules;
+using victorios::boot::kMaxFramebufferBytes;
 using victorios::boot::kMaxMemoryRegions;
 using victorios::boot::MemoryKind;
 using victorios::boot::MemoryRegion;
@@ -41,13 +44,16 @@ TEST(BootInfoTest, ValidBootInfoComputesUsableBytes)
         .reserved0          = 0U,
         .modules            = modules,
         .bootEntropy        = { 0x11U, 0x22U, 0x33U, 0x44U },
+        .framebuffer        = {},
     };
 
-    EXPECT_EQ(sizeof(BootInfo), 128U);
-    EXPECT_EQ(kBootInfoVersion, 4U);
+    EXPECT_EQ(sizeof(BootInfo), 160U);
+    EXPECT_EQ(sizeof(FramebufferInfo), 32U);
+    EXPECT_EQ(kBootInfoVersion, 5U);
     EXPECT_EQ(info.bootEntropy[0], 0x11U);
     EXPECT_EQ(info.bootEntropy[3], 0x44U);
     EXPECT_TRUE(info.isValid());
+    EXPECT_FALSE(info.hasFramebuffer());
     EXPECT_EQ(info.computeUsableBytes(), 0x600000ULL);
     ASSERT_NE(info.findModule("init.elf"), nullptr);
     EXPECT_EQ(info.findModule("init.elf")->physicalBase, 0x2000000ULL);
@@ -60,7 +66,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
 {
     const MemoryRegion region { 0x100000ULL, 0x100000ULL, MemoryKind::Usable, 0U };
 
-    BootInfo badMagic { };
+    BootInfo badMagic {};
     badMagic.magic       = 0xDEADBEEFULL;
     badMagic.version     = kBootInfoVersion;
     badMagic.hhdmOffset  = 0xFFFF800000000000ULL;
@@ -69,7 +75,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     EXPECT_FALSE(badMagic.isValid());
     EXPECT_EQ(badMagic.computeUsableBytes(), 0ULL);
 
-    BootInfo badVersion { };
+    BootInfo badVersion {};
     badVersion.magic       = kBootInfoMagic;
     badVersion.version     = kBootInfoVersion + 1U;
     badVersion.hhdmOffset  = 0xFFFF800000000000ULL;
@@ -77,7 +83,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     badVersion.regions     = &region;
     EXPECT_FALSE(badVersion.isValid());
 
-    BootInfo missingHhdm { };
+    BootInfo missingHhdm {};
     missingHhdm.magic       = kBootInfoMagic;
     missingHhdm.version     = kBootInfoVersion;
     missingHhdm.hhdmOffset  = 0ULL;
@@ -85,7 +91,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     missingHhdm.regions     = &region;
     EXPECT_FALSE(missingHhdm.isValid());
 
-    BootInfo zeroRegions { };
+    BootInfo zeroRegions {};
     zeroRegions.magic       = kBootInfoMagic;
     zeroRegions.version     = kBootInfoVersion;
     zeroRegions.hhdmOffset  = 0xFFFF800000000000ULL;
@@ -93,7 +99,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     zeroRegions.regions     = &region;
     EXPECT_FALSE(zeroRegions.isValid());
 
-    BootInfo tooManyRegions { };
+    BootInfo tooManyRegions {};
     tooManyRegions.magic       = kBootInfoMagic;
     tooManyRegions.version     = kBootInfoVersion;
     tooManyRegions.hhdmOffset  = 0xFFFF800000000000ULL;
@@ -101,7 +107,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     tooManyRegions.regions     = &region;
     EXPECT_FALSE(tooManyRegions.isValid());
 
-    BootInfo nullRegions { };
+    BootInfo nullRegions {};
     nullRegions.magic       = kBootInfoMagic;
     nullRegions.version     = kBootInfoVersion;
     nullRegions.hhdmOffset  = 0xFFFF800000000000ULL;
@@ -110,7 +116,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     EXPECT_FALSE(nullRegions.isValid());
     EXPECT_EQ(nullRegions.findModule("init.elf"), nullptr);
 
-    BootInfo tooManyModules { };
+    BootInfo tooManyModules {};
     tooManyModules.magic       = kBootInfoMagic;
     tooManyModules.version     = kBootInfoVersion;
     tooManyModules.hhdmOffset  = 0xFFFF800000000000ULL;
@@ -119,7 +125,7 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     tooManyModules.moduleCount = kMaxBootModules + 1U;
     EXPECT_FALSE(tooManyModules.isValid());
 
-    BootInfo nullModules { };
+    BootInfo nullModules {};
     nullModules.magic       = kBootInfoMagic;
     nullModules.version     = kBootInfoVersion;
     nullModules.hhdmOffset  = 0xFFFF800000000000ULL;
@@ -128,4 +134,65 @@ TEST(BootInfoTest, RejectsInvalidHeaderFields)
     nullModules.moduleCount = 1U;
     nullModules.modules     = nullptr;
     EXPECT_FALSE(nullModules.isValid());
+}
+
+TEST(BootInfoTest, ValidatesAndRejectsFramebufferInfo)
+{
+    const MemoryRegion region { 0x100000ULL, 0x100000ULL, MemoryKind::Usable, 0U };
+    BootInfo info {};
+    info.magic       = kBootInfoMagic;
+    info.version     = kBootInfoVersion;
+    info.hhdmOffset  = 0xFFFF800000000000ULL;
+    info.regionCount = 1U;
+    info.regions     = &region;
+
+    info.framebuffer = FramebufferInfo {
+        .physicalBase      = 0xE0000000ULL,
+        .sizeBytes         = 1024ULL * 768ULL * 4ULL,
+        .width             = 1024U,
+        .height            = 768U,
+        .pixelsPerScanLine = 1024U,
+        .pixelFormat       = FramebufferPixelFormat::Bgrx32,
+    };
+    EXPECT_TRUE(info.isValid());
+    EXPECT_TRUE(info.hasFramebuffer());
+
+    info.framebuffer.pixelFormat = FramebufferPixelFormat::Rgbx32;
+    EXPECT_TRUE(info.isValid());
+
+    FramebufferInfo bad = info.framebuffer;
+    bad.physicalBase    = 0xE0000100ULL;
+    EXPECT_FALSE(bad.isValid());
+
+    bad             = info.framebuffer;
+    bad.pixelFormat = FramebufferPixelFormat::None;
+    EXPECT_FALSE(bad.isValid());
+
+    bad       = info.framebuffer;
+    bad.width = 4U;
+    EXPECT_FALSE(bad.isValid());
+
+    bad                   = info.framebuffer;
+    bad.pixelsPerScanLine = bad.width - 1U;
+    EXPECT_FALSE(bad.isValid());
+
+    bad           = info.framebuffer;
+    bad.sizeBytes = kMaxFramebufferBytes + 4096ULL;
+    EXPECT_FALSE(bad.isValid());
+
+    bad           = info.framebuffer;
+    bad.sizeBytes = 1024ULL;
+    EXPECT_FALSE(bad.isValid());
+
+    bad              = info.framebuffer;
+    bad.physicalBase = UINT64_MAX - 4095ULL;
+    EXPECT_FALSE(bad.isValid());
+
+    FramebufferInfo dirtyHeadless {};
+    dirtyHeadless.width = 800U;
+    EXPECT_FALSE(dirtyHeadless.isValid());
+
+    info.framebuffer = bad;
+    EXPECT_FALSE(info.isValid());
+    EXPECT_FALSE(info.hasFramebuffer());
 }

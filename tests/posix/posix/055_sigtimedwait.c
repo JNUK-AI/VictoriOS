@@ -2,8 +2,7 @@
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     sigset_t set;
     sigemptyset(&set);
     sigaddset(&set, SIGUSR1);

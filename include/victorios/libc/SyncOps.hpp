@@ -54,6 +54,7 @@ inline constexpr int kMutexRobust = 1;
 /// @brief Check whether `clockId` is valid for `POSIX.1-2024` `*clockwait`/`*clocklock` APIs.
 /// @param clockId Clock identifier (`0` for `CLOCK_REALTIME`, `1` for `CLOCK_MONOTONIC`).
 /// @return True when `clockId` is `0` or `1`.
+/// @satisfies POSIX-2024-SYNC-001-01
 constexpr bool isValidSyncClockId(int clockId) noexcept
 {
     return (clockId == 0) || (clockId == 1);
@@ -67,6 +68,7 @@ concept FutexOps = requires(TOps ops, int* addr, int val, uint64_t ticks) {
 };
 
 /// @brief Futex-backed mutual exclusion lock supporting normal, recursive, and error-checking modes.
+/// @satisfies POSIX-2024-SYNC-001-01
 struct MutexState {
     /// @brief Atomic lock state (`0` unlocked, `1` locked uncontended, `2` locked contended).
     int state { 0 };
@@ -292,6 +294,7 @@ struct MutexState {
 };
 
 /// @brief Futex-backed condition variable using monotonic sequence numbers.
+/// @satisfies POSIX-2024-SYNC-001-01
 struct CondState {
     /// @brief Monotonic wakeup generation counter.
     int seq { 0 };
@@ -347,6 +350,7 @@ struct CondState {
 };
 
 /// @brief One-time initialisation control block for `pthread_once`.
+/// @satisfies POSIX-2024-SYNC-001-01
 struct OnceState {
     /// @brief Initialisation state (`0` uninitialized, `1` running, `2` complete).
     int state { 0 };
@@ -377,6 +381,7 @@ struct OnceState {
 };
 
 /// @brief Futex-backed shared-reader / exclusive-writer lock.
+/// @satisfies POSIX-2024-SYNC-001-01
 struct RwLockState {
     /// @brief Lock state (`0` free, positive reader count, `-1` active writer).
     int state { 0 };
@@ -493,6 +498,7 @@ struct RwLockState {
 };
 
 /// @brief Reusable thread synchronisation barrier.
+/// @satisfies POSIX-2024-SYNC-001-01
 struct BarrierState {
     /// @brief Target participant thread count per generation.
     unsigned int count { 0U };
@@ -525,7 +531,7 @@ struct BarrierState {
     {
         if (count == 0U)
             return kSyncErrInval;
-        while (__atomic_exchange_n(&lockWord, 1, __ATOMIC_ACQUIRE) != 0) { }
+        while (__atomic_exchange_n(&lockWord, 1, __ATOMIC_ACQUIRE) != 0) {}
         const int myGen = __atomic_load_n(&generation, __ATOMIC_RELAXED);
         ++arrived;
         if (arrived == count) {
@@ -543,6 +549,7 @@ struct BarrierState {
 };
 
 /// @brief Futex-backed counting semaphore.
+/// @satisfies POSIX-2024-SYNC-001-01
 struct SemState {
     /// @brief Current available semaphore permit count.
     int count { 0 };
@@ -628,6 +635,7 @@ struct SemState {
 };
 
 /// @brief Lightweight atomic spinlock for short critical sections.
+/// @satisfies POSIX-2024-SYNC-001-01
 struct SpinState {
     /// @brief Atomic lock flag (`0` unlocked, `1` locked).
     int locked { 0 };
@@ -653,7 +661,7 @@ struct SpinState {
     /// @brief Spin until the spinlock is acquired.
     void lock() noexcept
     {
-        while (tryLock() != 0) { }
+        while (tryLock() != 0) {}
     }
 
     /// @brief Release the spinlock.

@@ -6,7 +6,7 @@ using namespace victorios::arch::x86_64;
 
 TEST(DescriptorsTest, BuildsGdtWithKernelUserSegmentsAnd64BitTss)
 {
-    alignas(16) Tss64 tss { };
+    alignas(16) Tss64 tss {};
     tss.rsp0      = 0xFFFFFFFF80010000ULL;
     tss.ist1      = 0xFFFFFFFF80020000ULL;
     tss.iomapBase = sizeof(Tss64);

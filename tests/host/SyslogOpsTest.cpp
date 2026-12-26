@@ -19,7 +19,7 @@ TEST(SyslogOpsTest, MaskAllowsOnlySetPriorities)
 
 TEST(SyslogOpsTest, FormatsRfc3164Line)
 {
-    char buf[kSyslogLineMax] { };
+    char buf[kSyslogLineMax] {};
     const size_t n = formatSyslogLine(
         buf, sizeof(buf), { LOG_USER | LOG_INFO, 3, 5, 9, 7, 42, "myapp", 1234, true, "hello world" });
     ASSERT_GT(n, 0U);
@@ -29,7 +29,7 @@ TEST(SyslogOpsTest, FormatsRfc3164Line)
 
 TEST(SyslogOpsTest, OmitsPidAndIdentWhenNotRequested)
 {
-    char buf[kSyslogLineMax] { };
+    char buf[kSyslogLineMax] {};
     const size_t n = formatSyslogLine(buf, sizeof(buf), { LOG_ERR, 12, 31, 23, 59, 60, "", 0, false, "boom" });
     ASSERT_GT(n, 0U);
     EXPECT_STREQ(buf, "<3>Dec 31 23:59:60: boom");
@@ -37,10 +37,10 @@ TEST(SyslogOpsTest, OmitsPidAndIdentWhenNotRequested)
 
 TEST(SyslogOpsTest, RejectsBadInputAndOverflow)
 {
-    char buf[8] { };
+    char buf[8] {};
     EXPECT_EQ(formatSyslogLine(nullptr, sizeof(buf), { LOG_INFO, 1, 1, 0, 0, 0, "x", 1, false, "m" }), 0U);
     EXPECT_EQ(formatSyslogLine(buf, sizeof(buf), { LOG_INFO, 1, 1, 0, 0, 0, "x", 1, false, nullptr }), 0U);
-    char tiny[12] { };
+    char tiny[12] {};
     EXPECT_EQ(formatSyslogLine(tiny, sizeof(tiny),
                   { LOG_INFO, 1, 1, 0, 0, 0, "ident", 1, true, "a message that will not fit at all" }),
         0U);
@@ -58,7 +58,7 @@ TEST(SyslogOpsTest, CoversAllMonthsTagsAndTruncationBounds)
     EXPECT_STREQ(syslogMonthLabel(0), "???");
     EXPECT_STREQ(syslogMonthLabel(13), "???");
 
-    char full[kSyslogLineMax] { };
+    char full[kSyslogLineMax] {};
     // PID-only tag (ident == nullptr).
     const size_t pidOnlyLen
         = formatSyslogLine(full, sizeof(full), { LOG_INFO, 1, 2, 3, 4, 5, nullptr, 42, true, "ok" });
@@ -76,17 +76,17 @@ TEST(SyslogOpsTest, CoversAllMonthsTagsAndTruncationBounds)
     const size_t taggedLen = formatSyslogLine(full, sizeof(full), taggedRec);
     ASSERT_GT(taggedLen, 0U);
     for (size_t cap = 0U; cap <= taggedLen; ++cap) {
-        char trunc[kSyslogLineMax] { };
+        char trunc[kSyslogLineMax] {};
         EXPECT_EQ(formatSyslogLine(trunc, cap, taggedRec), 0U);
     }
-    char exact[kSyslogLineMax] { };
+    char exact[kSyslogLineMax] {};
     EXPECT_EQ(formatSyslogLine(exact, taggedLen + 1U, taggedRec), taggedLen);
 
     const SyslogRecord untaggedRec { LOG_ERR, 2, 3, 4, 5, 6, "", 0, false, "m" };
     const size_t untaggedLen = formatSyslogLine(full, sizeof(full), untaggedRec);
     ASSERT_GT(untaggedLen, 0U);
     for (size_t cap = 0U; cap <= untaggedLen; ++cap) {
-        char trunc[kSyslogLineMax] { };
+        char trunc[kSyslogLineMax] {};
         EXPECT_EQ(formatSyslogLine(trunc, cap, untaggedRec), 0U);
     }
     EXPECT_EQ(formatSyslogLine(exact, untaggedLen + 1U, untaggedRec), untaggedLen);

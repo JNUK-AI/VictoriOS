@@ -14,6 +14,7 @@ namespace detail {
 /// @brief Compute bounded length of a null-terminated filesystem string.
 /// @param s Null-terminated string pointer.
 /// @return Byte count up to `kMaxFsUtilScan`.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline size_t fsBoundedLen(const char* s) noexcept
 {
     size_t len = 0U;
@@ -26,6 +27,7 @@ inline size_t fsBoundedLen(const char* s) noexcept
 /// @param spec Null-terminated octal digit string.
 /// @param outMode Resulting permission bits written on success.
 /// @return True when `spec` holds valid octal digits.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline bool parseChmodOctal(const char* spec, uint32_t& outMode) noexcept
 {
     uint32_t val = 0U;
@@ -46,6 +48,7 @@ inline bool parseChmodOctal(const char* spec, uint32_t& outMode) noexcept
 /// @param spec Mode specification string.
 /// @param pos Current scan offset updated past who-letters.
 /// @return Resulting bitmask, defaulting to `07777U`.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline uint32_t parseChmodWhoMask(const char* spec, size_t& pos) noexcept
 {
     uint32_t who = 0U;
@@ -72,6 +75,7 @@ inline uint32_t parseChmodWhoMask(const char* spec, size_t& pos) noexcept
 /// @param currentMode Original file type and permission bits.
 /// @param mode Working permission bits.
 /// @return Accumulated permission bitmask.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline uint32_t parseChmodPermBits(const char* spec, size_t& pos, uint32_t currentMode, uint32_t mode) noexcept
 {
     uint32_t bits = 0U;
@@ -103,6 +107,7 @@ inline uint32_t parseChmodPermBits(const char* spec, size_t& pos, uint32_t curre
 /// @param who Target permission mask.
 /// @param bits Requested permission bits.
 /// @param mode Working permission bits updated in place.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline void applyChmodOp(char op, uint32_t who, uint32_t bits, uint32_t& mode) noexcept
 {
     const uint32_t masked = bits & who;
@@ -120,6 +125,7 @@ inline void applyChmodOp(char op, uint32_t who, uint32_t bits, uint32_t& mode) n
 /// @param currentMode Original file type and permission bits.
 /// @param mode Working permission bits updated in place.
 /// @return True when the clause contains at least one operator.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline bool parseChmodClause(const char* spec, size_t& pos, uint32_t currentMode, uint32_t& mode) noexcept
 {
     const uint32_t who = parseChmodWhoMask(spec, pos);
@@ -140,6 +146,7 @@ inline bool parseChmodClause(const char* spec, size_t& pos, uint32_t currentMode
 /// @param suffix Pointer to the trailing suffix string.
 /// @param outMult Multiplier written on success.
 /// @return True when the suffix is empty or recognised.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline bool parseDdMultiplier(const char* suffix, uint64_t& outMult) noexcept
 {
     outMult = 1U;
@@ -161,6 +168,7 @@ inline bool parseDdMultiplier(const char* suffix, uint64_t& outMult) noexcept
 /// @brief Map POSIX file type bits to the leading `ls -l` character.
 /// @param mode File type and permission bits.
 /// @return Single-character file type indicator.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline char lsFileTypeChar(uint32_t mode) noexcept
 {
     /// @brief Mapping from file type mask to `ls -l` character.
@@ -181,6 +189,7 @@ inline char lsFileTypeChar(uint32_t mode) noexcept
 }
 
 /// @brief Descriptor for one `ls -l` permission triad.
+/// @satisfies POSIX-2024-XCU-BASENAME
 struct LsTriadSpec {
     /// @brief Read permission bitmask.
     uint32_t readBit;
@@ -200,6 +209,7 @@ struct LsTriadSpec {
 /// @param mode File permission bits.
 /// @param spec Bitmask specification for this triad.
 /// @param dst Destination buffer of at least three bytes.
+/// @satisfies POSIX-2024-XCU-BASENAME
 inline void formatLsTriad(uint32_t mode, const LsTriadSpec& spec, char* dst) noexcept
 {
     dst[0]             = (mode & spec.readBit) != 0U ? 'r' : '-';
@@ -216,6 +226,7 @@ inline void formatLsTriad(uint32_t mode, const LsTriadSpec& spec, char* dst) noe
 /// @param baseLen Length of the base component.
 /// @param suffix Optional trailing suffix string.
 /// @return Adjusted component length in bytes.
+/// @satisfies POSIX-2024-XCU-CAT
 inline size_t stripBasenameSuffix(const char* base, size_t baseLen, const char* suffix) noexcept
 {
     if ((suffix == nullptr) || (suffix[0] == '\0'))
@@ -237,6 +248,7 @@ inline size_t stripBasenameSuffix(const char* base, size_t baseLen, const char* 
 /// @param currentMode Existing permission bits.
 /// @param outMode Resulting permission bits written on success.
 /// @return True when the specification is valid.
+/// @satisfies POSIX-2024-XCU-CAT
 inline bool parseChmodMode(const char* spec, uint32_t currentMode, uint32_t& outMode) noexcept
 {
     outMode = currentMode & 0xFFFU;
@@ -265,6 +277,7 @@ inline bool parseChmodMode(const char* spec, uint32_t currentMode, uint32_t& out
 /// @param text Null-terminated size string.
 /// @param outBytes Computed byte count written on success.
 /// @return True when the string holds a valid non-overflowing size.
+/// @satisfies POSIX-2024-XCU-CAT
 inline bool parseDdSize(const char* text, uint64_t& outBytes) noexcept
 {
     outBytes = 0U;
@@ -292,6 +305,7 @@ inline bool parseDdSize(const char* text, uint64_t& outBytes) noexcept
 /// @brief Format a 10-character POSIX `ls -l` mode string with null terminator.
 /// @param mode File type and permission bits.
 /// @param out Output buffer of at least 11 bytes.
+/// @satisfies POSIX-2024-XCU-CAT
 inline void formatLsMode(uint32_t mode, char out[11]) noexcept
 {
     if (out == nullptr)
@@ -309,6 +323,7 @@ inline void formatLsMode(uint32_t mode, char out[11]) noexcept
 /// @param suffix Optional trailing suffix to remove, or null.
 /// @param outStart Output pointer to the start of the result slice.
 /// @return Length of the result slice in bytes.
+/// @satisfies POSIX-2024-XCU-CAT
 inline size_t computeBasename(const char* path, const char* suffix, const char*& outStart) noexcept
 {
     static constexpr char kDot[]   = ".";
@@ -338,6 +353,7 @@ inline size_t computeBasename(const char* path, const char* suffix, const char*&
 /// @param path Input path string.
 /// @param outStart Output pointer to the start of the result slice.
 /// @return Length of the result slice in bytes.
+/// @satisfies POSIX-2024-XCU-CAT
 inline size_t computeDirname(const char* path, const char*& outStart) noexcept
 {
     static constexpr char kDot[]   = ".";

@@ -9,6 +9,7 @@
 namespace {
 
 /// @brief Heap-free conversion descriptor: kind plus padding.
+/// @satisfies POSIX-2024-STR-001-11
 struct IconvHandle {
     /// @brief Conversion kind.
     victorios::libc::IconvKind kind { victorios::libc::IconvKind::Unsupported };
@@ -17,10 +18,11 @@ struct IconvHandle {
 /// @brief Static pool size of conversion descriptors (no dynamic allocation).
 constexpr size_t kMaxIconvHandles = 8U;
 /// @brief Static pool of conversion descriptors.
-IconvHandle g_iconvHandles[kMaxIconvHandles] { };
+IconvHandle g_iconvHandles[kMaxIconvHandles] {};
 
 /// @brief Return the sentinel invalid `iconv_t` handle value.
 /// @return Invalid conversion descriptor `(iconv_t)-1`.
+/// @satisfies POSIX-2024-STR-001-11
 iconv_t invalidIconvHandle() noexcept
 {
     return __builtin_bit_cast(iconv_t, ~uintptr_t { 0U });
@@ -34,6 +36,7 @@ extern "C" {
 /// @param tocode Destination codeset name.
 /// @param fromcode Source codeset name.
 /// @return Conversion descriptor, or `(iconv_t)-1` when unsupported.
+/// @satisfies POSIX-2024-STR-001-11
 iconv_t iconv_open(const char* tocode, const char* fromcode)
 {
     const victorios::libc::IconvKind kind = victorios::libc::iconvPairKind(fromcode, tocode);
@@ -58,6 +61,7 @@ iconv_t iconv_open(const char* tocode, const char* fromcode)
 /// @param outbuf Output buffer pointer (advanced).
 /// @param outbytesleft Remaining output bytes (decremented).
 /// @return Non-reversible conversion count (always zero here), or `(size_t)-1`.
+/// @satisfies POSIX-2024-STR-001-11
 size_t iconv(iconv_t cd, char** inbuf, size_t* inbytesleft, char** outbuf, size_t* outbytesleft)
 {
     if (cd == invalidIconvHandle() || inbuf == nullptr || *inbuf == nullptr || inbytesleft == nullptr
@@ -89,6 +93,7 @@ size_t iconv(iconv_t cd, char** inbuf, size_t* inbytesleft, char** outbuf, size_
 /// @brief Close a conversion descriptor.
 /// @param cd Conversion descriptor.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-STR-001-11
 int iconv_close(iconv_t cd)
 {
     if (cd == invalidIconvHandle() || cd == nullptr) {

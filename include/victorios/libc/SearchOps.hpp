@@ -10,6 +10,7 @@ namespace victorios::libc {
 inline constexpr size_t kMaxSearchEntries = 256U;
 
 /// @brief Search-table entry action codes for `twalk`.
+/// @satisfies POSIX-2024-STR-001-05
 enum class TwalkAction : uint8_t {
     /// @brief Pre-order visit.
     Preorder = 0U,
@@ -28,11 +29,12 @@ using SearchCmp = int (*)(const void*, const void*);
 using TwalkFn = void (*)(const void* key, TwalkAction action, int depth);
 
 /// @brief Fixed-capacity open-addressing hash table with chaining via indices.
+/// @satisfies POSIX-2024-STR-001-05
 struct SearchHashTable {
     /// @brief Entry keys; nullptr marks an empty slot.
-    const void* keys[kMaxSearchEntries] { };
+    const void* keys[kMaxSearchEntries] {};
     /// @brief Entry payloads parallel to keys.
-    void* data[kMaxSearchEntries] { };
+    void* data[kMaxSearchEntries] {};
     /// @brief Active entry count.
     size_t count { 0U };
     /// @brief Hash function over a key.
@@ -42,19 +44,20 @@ struct SearchHashTable {
 };
 
 /// @brief Fixed-capacity binary search tree node pool.
+/// @satisfies POSIX-2024-STR-001-05
 struct SearchTree {
     /// @brief Node keys; nullptr marks a free node.
-    const void* keys[kMaxSearchEntries] { };
+    const void* keys[kMaxSearchEntries] {};
     /// @brief Node payloads.
-    void* data[kMaxSearchEntries] { };
+    void* data[kMaxSearchEntries] {};
     /// @brief Left child index, or -1.
-    int32_t left[kMaxSearchEntries] { };
+    int32_t left[kMaxSearchEntries] {};
     /// @brief Right child index, or -1.
-    int32_t right[kMaxSearchEntries] { };
+    int32_t right[kMaxSearchEntries] {};
     /// @brief Parent index, or -1 for the root.
-    int32_t parent[kMaxSearchEntries] { };
+    int32_t parent[kMaxSearchEntries] {};
     /// @brief True when the node slot is allocated.
-    bool used[kMaxSearchEntries] { };
+    bool used[kMaxSearchEntries] {};
     /// @brief Root index, or -1 when empty.
     int32_t root { -1 };
     /// @brief Key comparison function.
@@ -64,6 +67,7 @@ struct SearchTree {
 /// @brief Compute a string hash (`FNV`-1a) for `key`.
 /// @param key Null-terminated string key.
 /// @return 64-bit hash value.
+/// @satisfies POSIX-2024-STR-001-05
 constexpr uint64_t searchHashStr(const void* key) noexcept
 {
     const char* s = static_cast<const char*>(key);
@@ -82,6 +86,7 @@ constexpr uint64_t searchHashStr(const void* key) noexcept
 /// @param a First key.
 /// @param b Second key.
 /// @return Sign of the pointer difference.
+/// @satisfies POSIX-2024-STR-001-05
 inline int searchCmpPtr(const void* a, const void* b) noexcept
 {
     const uintptr_t ua = __builtin_bit_cast(uintptr_t, a);
@@ -96,6 +101,7 @@ inline int searchCmpPtr(const void* a, const void* b) noexcept
 /// @param found Output true when the key already existed.
 /// @param updateData True to replace the payload of an existing key (`ENTER` semantics).
 /// @return Slot index, or -1 when full.
+/// @satisfies POSIX-2024-STR-001-05
 inline int32_t searchHashInsert(SearchHashTable& t, const void* key,
     // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores non-const data handle
     void* data, bool& found, bool updateData = true) noexcept
@@ -128,6 +134,7 @@ inline int32_t searchHashInsert(SearchHashTable& t, const void* key,
 /// @param t Source table.
 /// @param key Key to find.
 /// @return Payload pointer, or nullptr when missing.
+/// @satisfies POSIX-2024-STR-001-05
 inline void* searchHashFind(const SearchHashTable& t, const void* key) noexcept
 {
     if ((t.hash == nullptr) || (t.cmp == nullptr))
@@ -147,6 +154,7 @@ inline void* searchHashFind(const SearchHashTable& t, const void* key) noexcept
 /// @param t Target table.
 /// @param key Key to remove.
 /// @return True when an entry was removed.
+/// @satisfies POSIX-2024-STR-001-05
 inline bool searchHashDelete(SearchHashTable& t, const void* key) noexcept
 {
     if ((t.hash == nullptr) || (t.cmp == nullptr))
@@ -181,6 +189,7 @@ inline bool searchHashDelete(SearchHashTable& t, const void* key) noexcept
 /// @brief Allocate a tree node from the pool.
 /// @param t Target tree.
 /// @return Node index, or -1 when full.
+/// @satisfies POSIX-2024-STR-001-05
 inline int32_t treeAlloc(SearchTree& t) noexcept
 {
     for (size_t i = 0U; i < kMaxSearchEntries; ++i) {
@@ -202,6 +211,7 @@ inline int32_t treeAlloc(SearchTree& t) noexcept
 /// @param key Entry key.
 /// @param data Entry payload.
 /// @return Node index, or -1 when full.
+/// @satisfies POSIX-2024-STR-001-05
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores or mutates non-const data handle
 inline int32_t treeInsert(SearchTree& t, const void* key, void* data) noexcept
 {
@@ -246,6 +256,7 @@ inline int32_t treeInsert(SearchTree& t, const void* key, void* data) noexcept
 /// @param t Source tree.
 /// @param key Key to find.
 /// @return Node index, or -1 when missing.
+/// @satisfies POSIX-2024-STR-001-40
 inline int32_t treeFind(const SearchTree& t, const void* key) noexcept
 {
     if (t.cmp == nullptr)
@@ -263,6 +274,7 @@ inline int32_t treeFind(const SearchTree& t, const void* key) noexcept
 /// @brief Walk the whole tree in order without recursion.
 /// @param t Source tree.
 /// @param fn Walk callback.
+/// @satisfies POSIX-2024-STR-001-40
 inline void treeWalk(const SearchTree& t, TwalkFn fn) noexcept
 {
     if ((t.root < 0) || (fn == nullptr))
@@ -272,7 +284,7 @@ inline void treeWalk(const SearchTree& t, TwalkFn fn) noexcept
         int depth;
         bool visitedLeft;
     };
-    WalkFrame stack[kMaxSearchEntries] { };
+    WalkFrame stack[kMaxSearchEntries] {};
     size_t sp   = 0U;
     int32_t cur = t.root;
     int depth   = 0;
@@ -299,6 +311,7 @@ inline void treeWalk(const SearchTree& t, TwalkFn fn) noexcept
 /// @param key Key to compare.
 /// @param cmp Comparison function.
 /// @return Element index, or -1 when missing.
+/// @satisfies POSIX-2024-STR-001-40
 inline int64_t lsearchIdx(const void* base, size_t count, size_t size, const void* key, SearchCmp cmp) noexcept
 {
     if ((base == nullptr) || (cmp == nullptr))

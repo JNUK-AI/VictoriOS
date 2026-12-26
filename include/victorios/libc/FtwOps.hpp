@@ -37,6 +37,7 @@ inline constexpr uint32_t kFtwDepth = 0x02U;
 inline constexpr int kFtwMaxDepthArg = 32;
 
 /// @brief File information record passed to the `nftw` callback.
+/// @satisfies POSIX-2024-FS-001-02
 struct FtwInfo {
     /// @brief Base name offset inside the full path.
     size_t baseOffset { 0U };
@@ -48,6 +49,7 @@ struct FtwInfo {
 using NftwFn = int (*)(const char* path, uint32_t typeFlags, const FtwInfo& info, void* ctx);
 
 /// @brief Abstract filesystem hooks so the walk core stays host-testable.
+/// @satisfies POSIX-2024-FS-001-02
 struct FtwFsHooks {
     /// @brief Stat a path, returning `FTW_*` type flags (negative errno on failure).
     int64_t (*statFn)(void* ctx, const char* path, uint32_t& typeFlags) { nullptr };
@@ -63,6 +65,7 @@ struct FtwFsHooks {
 /// @param out Destination buffer.
 /// @param outCap Capacity of out.
 /// @return True on success.
+/// @satisfies POSIX-2024-FS-001-02
 inline bool ftwJoinPath(const char* parent, const char* child, char* out, size_t outCap) noexcept
 {
     if ((parent == nullptr) || (child == nullptr) || (out == nullptr) || (outCap < 2U))
@@ -92,6 +95,7 @@ inline bool ftwJoinPath(const char* parent, const char* child, char* out, size_t
 /// @brief Compute the base-name offset inside a path.
 /// @param path Full path.
 /// @return Offset of the final path component.
+/// @satisfies POSIX-2024-FS-001-02
 inline size_t ftwBaseOffset(const char* path) noexcept
 {
     if (path == nullptr)
@@ -107,6 +111,7 @@ inline size_t ftwBaseOffset(const char* path) noexcept
 }
 
 /// @brief Parameters controlling one recursive file-tree walk invocation.
+/// @satisfies POSIX-2024-FS-001-02
 struct FtwWalkRequest {
     /// @brief User callback invoked for each entry.
     NftwFn fn { nullptr };
@@ -129,16 +134,17 @@ namespace detail {
 /// @param path Parent directory path.
 /// @param req Current walk parameters.
 /// @return Callback stop code, or zero when all children complete.
+/// @satisfies POSIX-2024-FS-001-02
 inline int ftwWalkChildren(const FtwFsHooks& hooks, const char* path, const FtwWalkRequest& req) noexcept
 {
     if ((req.depth >= req.maxDepth) || (hooks.listFn == nullptr))
         return 0;
-    char names[32][64] { };
+    char names[32][64] {};
     const int64_t n         = hooks.listFn(hooks.ctx, path, names, 32U);
     FtwWalkRequest childReq = req;
     childReq.depth          = req.depth + 1;
     for (int64_t i = 0; i < n; ++i) {
-        char childPath[kMaxFtwPath] { };
+        char childPath[kMaxFtwPath] {};
         if (!ftwJoinPath(path, names[i], childPath, sizeof(childPath)))
             continue;
         const int rc = ftwWalkRec(hooks, childPath, sizeof(childPath), childReq);
@@ -156,6 +162,7 @@ inline int ftwWalkChildren(const FtwFsHooks& hooks, const char* path, const FtwW
 /// @param pathCap Capacity of `path` in bytes.
 /// @param req Walk callback, depth, and flag options.
 /// @return Callback result that stopped the walk, or zero.
+/// @satisfies POSIX-2024-FS-001-02
 inline int ftwWalkRec(const FtwFsHooks& hooks, char* path, size_t pathCap, const FtwWalkRequest& req) noexcept
 {
     (void)pathCap;
@@ -166,7 +173,7 @@ inline int ftwWalkRec(const FtwFsHooks& hooks, char* path, size_t pathCap, const
         type = kFtwNs;
     const bool phys  = (req.flags & kFtwPhys) != 0U;
     const bool isDir = (type & kFtwD) != 0U;
-    FtwInfo info { };
+    FtwInfo info {};
     info.baseOffset = ftwBaseOffset(path);
     info.depth      = req.depth;
 

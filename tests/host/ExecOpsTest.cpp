@@ -11,7 +11,7 @@ namespace {
 void appendTarEntry(
     std::vector<uint8_t>& tar, const char* name, char typeFlag, const char* linkName, const std::vector<uint8_t>& body)
 {
-    uint8_t hdr[512] { };
+    uint8_t hdr[512] {};
     std::memcpy(hdr, name, std::strlen(name));
     hdr[156] = static_cast<uint8_t>(typeFlag);
     if (linkName != nullptr) {
@@ -58,20 +58,20 @@ TEST(ExecOpsTest, ResolvesTarElfImagesAndRejectsTruncationAndLoops)
     std::vector<uint8_t> textBytes(64U, 'A');
 
     std::vector<uint8_t> tar;
-    appendTarEntry(tar, "bin", '5', nullptr, { });
+    appendTarEntry(tar, "bin", '5', nullptr, {});
     appendTarEntry(tar, "bin/xcu", '0', nullptr, elfBytes);
     appendTarEntry(tar, "bin/notelf", '0', nullptr, textBytes);
-    appendTarEntry(tar, "bin/sh", '2', "xcu", { });
-    appendTarEntry(tar, "bin/abs_sh", '2', "/bin/xcu", { });
-    appendTarEntry(tar, "bin/loop_a", '2', "loop_b", { });
-    appendTarEntry(tar, "bin/loop_b", '2', "loop_a", { });
-    appendTarEntry(tar, "bin/empty_link", '2', "", { });
+    appendTarEntry(tar, "bin/sh", '2', "xcu", {});
+    appendTarEntry(tar, "bin/abs_sh", '2', "/bin/xcu", {});
+    appendTarEntry(tar, "bin/loop_a", '2', "loop_b", {});
+    appendTarEntry(tar, "bin/loop_b", '2', "loop_a", {});
+    appendTarEntry(tar, "bin/empty_link", '2', "", {});
     tar.insert(tar.end(), 1024U, 0U);
 
     const victorios::types::Span<const uint8_t> tarSpan(tar.data(), tar.size());
-    victorios::types::Span<const uint8_t> outSpan { };
+    victorios::types::Span<const uint8_t> outSpan {};
 
-    EXPECT_FALSE(resolveTarElfImage({ }, "/bin/xcu", outSpan));
+    EXPECT_FALSE(resolveTarElfImage({}, "/bin/xcu", outSpan));
     EXPECT_FALSE(resolveTarElfImage(tarSpan, "", outSpan));
     EXPECT_FALSE(resolveTarElfImage(tarSpan, "/bin", outSpan));
     EXPECT_FALSE(resolveTarElfImage(tarSpan, "/bin/notelf", outSpan));
@@ -89,7 +89,7 @@ TEST(ExecOpsTest, ResolvesTarElfImagesAndRejectsTruncationAndLoops)
     std::string overlong(300U, 'a');
     EXPECT_FALSE(resolveTarElfImage(tarSpan, victorios::types::StringView(overlong.data(), overlong.size()), outSpan));
 
-    char buf[8] { };
+    char buf[8] {};
     size_t len = 0U;
     EXPECT_FALSE(appendBoundedPathStrict(nullptr, len, 8U, "a"));
     EXPECT_FALSE(appendBoundedPathStrict(buf, len, 0U, "a"));
@@ -97,7 +97,7 @@ TEST(ExecOpsTest, ResolvesTarElfImagesAndRejectsTruncationAndLoops)
     EXPECT_FALSE(appendBoundedPathStrict(buf, len, 8U, "12345"));
     EXPECT_EQ(len, 3U);
 
-    char symPath[kExecPathCapacity] { };
+    char symPath[kExecPathCapacity] {};
     size_t symLen = 0U;
     EXPECT_FALSE(resolveExecSymlinkStep("", symPath, symLen));
     EXPECT_FALSE(resolveExecSymlinkStep("///", symPath, symLen));
@@ -110,8 +110,8 @@ TEST(ExecOpsTest, ResolvesTarElfImagesAndRejectsTruncationAndLoops)
 
 TEST(ExecOpsTest, SecureExecDigestAuxvAndFrameScrubbing)
 {
-    victorios::sched::ThreadControlBlock thr { };
-    victorios::sys::Sha256Digest actual { };
+    victorios::sched::ThreadControlBlock thr {};
+    victorios::sys::Sha256Digest actual {};
     actual.bytes[0]  = 0x11U;
     actual.bytes[31] = 0x22U;
     EXPECT_FALSE(consumeSecureExecState(thr, true, actual));
@@ -139,12 +139,12 @@ TEST(ExecOpsTest, SecureExecDigestAuxvAndFrameScrubbing)
     armSecureExecState(thr, false, actual.bytes);
     EXPECT_FALSE(thr.pendingSecureExec);
 
-    victorios::mm::ElfLoadInfo info { };
+    victorios::mm::ElfLoadInfo info {};
     info.phdrVaddr    = 0x400040ULL;
     info.phentSize    = 56U;
     info.phnum        = 5U;
     info.entryAddress = 0x401234ULL;
-    AuxEntry auxv[kMaxExecAuxEntries] { };
+    AuxEntry auxv[kMaxExecAuxEntries] {};
     EXPECT_EQ(buildExecAuxVector(info, 0ULL, false, auxv), 6U);
     EXPECT_EQ(auxv[5].type, kAtSecure);
     EXPECT_EQ(auxv[5].value, 0ULL);
@@ -153,7 +153,7 @@ TEST(ExecOpsTest, SecureExecDigestAuxvAndFrameScrubbing)
     EXPECT_EQ(auxv[6].type, kAtBase);
     EXPECT_EQ(auxv[6].value, 0x20000000ULL);
 
-    victorios::abi::SyscallFrame frame { };
+    victorios::abi::SyscallFrame frame {};
     frame.rbx  = 1ULL;
     frame.rbp  = 2ULL;
     frame.r12  = 3ULL;

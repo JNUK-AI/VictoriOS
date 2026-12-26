@@ -100,6 +100,7 @@ inline constexpr size_t kItimerProf = 2U;
 /// @brief Default signal number for an interval timer slot.
 /// @param which Interval timer slot index in `[0, 2]`.
 /// @return `SIGALRM`, `SIGVTALRM`, or `SIGPROF` for the slot.
+/// @satisfies VICTORIOS-SRV-POSIX-001-07
 constexpr int32_t defaultItimerSignal(size_t which) noexcept
 {
     if (which == kItimerVirtual)
@@ -128,6 +129,7 @@ inline constexpr int32_t kSigNumUrg = 23;
 inline constexpr int32_t kSigNumWinch = 28;
 
 /// @brief Kernel representation of one POSIX `sigaction` entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-07
 struct KernelSigAction {
     /// @brief Handler address, `kSigActionDefault`, or `kSigActionIgnore`.
     uint64_t handler { kSigActionDefault };
@@ -142,6 +144,7 @@ struct KernelSigAction {
 };
 
 /// @brief Queued signal payload metadata for `siginfo_t` delivery.
+/// @satisfies VICTORIOS-SRV-POSIX-001-07
 struct PendingSigInfo {
     /// @brief Signal number in range `[1, 64]`, or zero when free.
     int32_t sig { 0 };
@@ -158,6 +161,7 @@ struct PendingSigInfo {
 };
 
 /// @brief Ring-3 stack frame pushed by the microkernel when entering a signal handler.
+/// @satisfies VICTORIOS-SRV-POSIX-001-07
 struct UserSignalFrame {
     /// @brief User return address pointing to the `SigReturn` restorer stub.
     uint64_t restorerAddr { 0ULL };
@@ -202,14 +206,15 @@ struct UserSignalFrame {
     /// @brief Saved `inSigSuspend` state flag.
     uint64_t savedInSigSuspend { 0ULL };
     /// @brief ABI-compatible 128-byte `siginfo_t` block passed as handler `arg1`.
-    alignas(16) uint8_t sigInfoBytes[128] { };
+    alignas(16) uint8_t sigInfoBytes[128] {};
     /// @brief ABI-compatible `ucontext_t` block passed as handler `arg2`.
-    alignas(16) uint8_t ucontextBytes[1024] { };
+    alignas(16) uint8_t ucontextBytes[1024] {};
 };
 
 /// @brief Convert a 1-based signal number to its single-bit mask (`0` when out of range).
 /// @param sig Signal number in `[1, 64]`.
 /// @return Bitmask with bit `sig - 1` set, or zero for invalid numbers.
+/// @satisfies VICTORIOS-SRV-POSIX-001-07
 constexpr uint64_t signalBit(int32_t sig) noexcept
 {
     if ((sig < 1) || (sig > kMaxSignalNumber))
@@ -218,6 +223,7 @@ constexpr uint64_t signalBit(int32_t sig) noexcept
 }
 
 /// @brief Fixed-capacity per-process signal disposition, pending queue, and timer state.
+/// @satisfies VICTORIOS-SRV-POSIX-001-07
 class ProcessSignalTable {
 public:
     /// @brief Construct a default-initialised ProcessSignalTable.
@@ -227,9 +233,9 @@ public:
     constexpr void resetAll() noexcept
     {
         for (size_t i = 0U; i < static_cast<size_t>(kMaxSignalNumber); ++i)
-            m_actions[i] = KernelSigAction { };
+            m_actions[i] = KernelSigAction {};
         for (size_t i = 0U; i < kMaxSignalQueue; ++i)
-            m_queue[i] = PendingSigInfo { };
+            m_queue[i] = PendingSigInfo {};
         m_processPending = 0ULL;
         for (size_t i = 0U; i < kItimerCount; ++i) {
             m_itimerDeadlineTick[i]  = 0ULL;
@@ -242,7 +248,7 @@ public:
     constexpr void clearPending() noexcept
     {
         for (size_t i = 0U; i < kMaxSignalQueue; ++i)
-            m_queue[i] = PendingSigInfo { };
+            m_queue[i] = PendingSigInfo {};
         m_processPending = 0ULL;
     }
 
@@ -251,7 +257,7 @@ public:
     {
         for (size_t i = 0U; i < static_cast<size_t>(kMaxSignalNumber); ++i) {
             if (m_actions[i].handler != kSigActionIgnore)
-                m_actions[i] = KernelSigAction { };
+                m_actions[i] = KernelSigAction {};
         }
         for (size_t i = 0U; i < kItimerCount; ++i) {
             m_itimerDeadlineTick[i]  = 0ULL;
@@ -265,7 +271,7 @@ public:
     constexpr KernelSigAction getAction(int32_t sig) const noexcept
     {
         if ((sig < 1) || (sig > kMaxSignalNumber))
-            return KernelSigAction { };
+            return KernelSigAction {};
         return m_actions[static_cast<size_t>(sig - 1)];
     }
 
@@ -347,7 +353,7 @@ public:
         m_processPending &= ~bit;
         for (size_t i = 0U; i < kMaxSignalQueue; ++i) {
             if (m_queue[i].sig == sig)
-                m_queue[i] = PendingSigInfo { };
+                m_queue[i] = PendingSigInfo {};
         }
     }
 
@@ -446,7 +452,7 @@ public:
             if ((combined & bit) == 0ULL)
                 continue;
             if (!popQueuedInfo(sig, callerTid, outInfo)) {
-                outInfo     = PendingSigInfo { };
+                outInfo     = PendingSigInfo {};
                 outInfo.sig = sig;
             }
             if ((threadPending & bit) != 0ULL) {
@@ -474,7 +480,7 @@ private:
             if ((m_queue[i].sig == sig)
                 && ((m_queue[i].targetTid == 0ULL) || (callerTid == 0ULL) || (m_queue[i].targetTid == callerTid))) {
                 outInfo    = m_queue[i];
-                m_queue[i] = PendingSigInfo { };
+                m_queue[i] = PendingSigInfo {};
                 return true;
             }
         }
@@ -510,6 +516,7 @@ public:
     }
 
     /// @brief Parameters for arming or cancelling one per-process interval timer.
+    /// @satisfies VICTORIOS-SRV-POSIX-001-07
     struct ItimerSpec {
         /// @brief Interval timer slot (`kItimerReal`, `kItimerVirtual`, `kItimerProf`).
         size_t which { 0U };
@@ -550,7 +557,7 @@ public:
             const uint64_t base = (w == kItimerReal) ? nowTick : (w == kItimerVirtual) ? cpuUserTicks : cpuTotalTicks;
             if ((m_itimerDeadlineTick[w] == 0ULL) || (base < m_itimerDeadlineTick[w]))
                 continue;
-            PendingSigInfo alrm { };
+            PendingSigInfo alrm {};
             alrm.sig  = m_itimerSig[w];
             alrm.code = -2;
             (void)enqueueSignal(alrm);
@@ -631,15 +638,15 @@ public:
 
 private:
     /// @brief Installed disposition entries for signals `1..64`.
-    KernelSigAction m_actions[kMaxSignalNumber] { };
+    KernelSigAction m_actions[kMaxSignalNumber] {};
     /// @brief Pending `siginfo_t` queue entries.
-    PendingSigInfo m_queue[kMaxSignalQueue] { };
+    PendingSigInfo m_queue[kMaxSignalQueue] {};
     /// @brief Process-wide pending signal bitmask (`bit = sig - 1`).
     uint64_t m_processPending { 0ULL };
     /// @brief Next expiration baseline tick per interval timer slot (`0` when disarmed).
-    uint64_t m_itimerDeadlineTick[kItimerCount] { };
+    uint64_t m_itimerDeadlineTick[kItimerCount] {};
     /// @brief Periodic reload interval in ticks per interval timer slot.
-    uint64_t m_itimerIntervalTicks[kItimerCount] { };
+    uint64_t m_itimerIntervalTicks[kItimerCount] {};
     /// @brief Signal number delivered when each interval timer slot fires.
     int32_t m_itimerSig[kItimerCount] { kSigNumAlrm, kSigNumVtAlrm, kSigNumProf };
 };

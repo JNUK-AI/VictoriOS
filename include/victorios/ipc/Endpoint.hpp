@@ -15,6 +15,7 @@ inline constexpr size_t kEndpointQueueCapacity = 128U;
 static_assert(sizeof(IpcMessage) == 72U, "IpcMessage ABI size mismatch");
 
 /// @brief Status code returned by kernel Endpoint rendezvous operations.
+/// @satisfies VICTORIOS-IPC-001-01
 enum class IpcResult : uint8_t {
     /// @brief Message transfer succeeded immediately without blocking the caller.
     Delivered = 0U,
@@ -31,6 +32,7 @@ enum class IpcResult : uint8_t {
 };
 
 /// @brief Delivery metadata for Endpoint::send() operations.
+/// @satisfies VICTORIOS-IPC-001-01
 struct IpcSendOptions {
     /// @brief Kernel badge stamped onto the delivered message.
     uint64_t senderBadge { 0ULL };
@@ -41,6 +43,7 @@ struct IpcSendOptions {
 };
 
 /// @brief Delivery and handoff options for Endpoint::call() operations.
+/// @satisfies VICTORIOS-IPC-001-01
 struct IpcCallOptions {
     /// @brief Kernel badge stamped onto the request message.
     uint64_t senderBadge { 0ULL };
@@ -55,6 +58,7 @@ struct IpcCallOptions {
 };
 
 /// @brief Synchronous IPC rendezvous channel coordinating threads and CNode capability grants.
+/// @satisfies VICTORIOS-IPC-001-01
 class Endpoint {
 public:
     /// @brief Construct an unassigned Endpoint with object identifier zero.
@@ -88,6 +92,15 @@ public:
         return m_recvQueue.count;
     }
 
+    /// @brief Return true when the head queued sender requests a capability grant transfer.
+    /// @return True when a waiting sender exists and specifies a valid `transferCapSlot`.
+    constexpr bool frontSenderHasCapGrant() const noexcept
+    {
+        const victorios::sched::ThreadControlBlock* headSender = m_sendQueue.peekHead();
+        return (headSender != nullptr) && (headSender->pendingSend != nullptr)
+            && (headSender->pendingSend->transferCapSlot != kInvalidCapSlot);
+    }
+
     /// @brief Send a message synchronously to a waiting receiver or block the sender.
     /// @param sender Calling ThreadControlBlock sending msg.
     /// @param msg Outgoing payload buffered or copied directly to a peer.
@@ -102,6 +115,12 @@ public:
             return preCheck;
 
         if (!m_recvQueue.empty()) {
+            if (msg.transferCapSlot != kInvalidCapSlot) {
+                const victorios::sched::ThreadControlBlock* peekRecv = m_recvQueue.peekMatchingCpu(opts.callerCpuId);
+                const IpcResult grantCheck                           = canAcceptCapGrant(sender, msg, peekRecv);
+                if (grantCheck != IpcResult::Delivered)
+                    return grantCheck;
+            }
             victorios::sched::ThreadControlBlock* receiver = m_recvQueue.popMatchingCpu(opts.callerCpuId);
             const IpcResult xfer = deliverMessage(sender, msg, opts, receiver, *receiver->pendingIpc);
             receiver->pendingIpc = nullptr;
@@ -116,6 +135,8 @@ public:
         sender->pendingSendBadge    = opts.senderBadge;
         sender->pendingSendCanGrant = opts.canGrant;
         sender->waitingForReply     = false;
+        sender->awaitedServerTid    = victorios::sched::kInvalidTid;
+        sender->ipcPeerExited       = false;
         m_sendQueue.push(sender);
         scheduler.blockThread(sender);
         return IpcResult::Blocked;
@@ -129,7 +150,8 @@ public:
     IpcResult receive(victorios::sched::ThreadControlBlock* receiver, IpcMessage& outMsg,
         victorios::sched::Scheduler& scheduler) noexcept
     {
-        if ((receiver == nullptr) || (receiver->tid == victorios::sched::kInvalidTid))
+        if ((receiver == nullptr) || (receiver->tid == victorios::sched::kInvalidTid)
+            || (receiver->state != victorios::sched::ThreadState::Running))
             return IpcResult::InvalidArg;
 
         if (!m_sendQueue.empty()) {
@@ -144,9 +166,15 @@ public:
             if ((xfer == IpcResult::Delivered) && sender->waitingForReply) {
                 receiver->replyTargetTid = sender->tid;
                 receiver->replyTargetPtr = sender;
+                sender->awaitedServerTid = receiver->tid;
+                sender->ipcPeerExited    = false;
             } else {
-                sender->waitingForReply = false;
-                sender->pendingIpc      = nullptr;
+                if (sender->waitingForReply) {
+                    sender->ipcPeerExited = true;
+                }
+                sender->waitingForReply  = false;
+                sender->awaitedServerTid = victorios::sched::kInvalidTid;
+                sender->pendingIpc       = nullptr;
                 scheduler.wakeThread(sender->tid);
             }
             return xfer;
@@ -188,6 +216,8 @@ public:
         caller->pendingSendBadge    = opts.senderBadge;
         caller->pendingSendCanGrant = opts.canGrant;
         caller->waitingForReply     = true;
+        caller->awaitedServerTid    = victorios::sched::kInvalidTid;
+        caller->ipcPeerExited       = false;
         m_sendQueue.push(caller);
         scheduler.blockThread(caller);
         return IpcResult::Blocked;
@@ -221,6 +251,7 @@ public:
         replyBuf->senderTid       = 0ULL;
         replyBuf->senderTgid      = 0ULL;
         caller->waitingForReply   = false;
+        caller->awaitedServerTid  = victorios::sched::kInvalidTid;
         caller->pendingIpc        = nullptr;
         if (!deferWake)
             (void)scheduler.wakeThreadDirect(caller);
@@ -239,9 +270,10 @@ public:
         const bool removedSend = m_sendQueue.remove(thread);
         const bool removedRecv = m_recvQueue.remove(thread);
         if (removedSend || removedRecv) {
-            thread->pendingSend     = nullptr;
-            thread->pendingIpc      = nullptr;
-            thread->waitingForReply = false;
+            thread->pendingSend      = nullptr;
+            thread->pendingIpc       = nullptr;
+            thread->waitingForReply  = false;
+            thread->awaitedServerTid = victorios::sched::kInvalidTid;
             return true;
         }
         return false;
@@ -249,9 +281,10 @@ public:
 
 private:
     /// @brief Bounded First-In, First-Out (FIFO) wait queue of blocked ThreadControlBlock pointers.
+    /// @satisfies VICTORIOS-IPC-001-01
     struct ThreadQueue {
         /// @brief Circular array storing queued waiter pointers.
-        victorios::sched::ThreadControlBlock* slots[kEndpointQueueCapacity] { };
+        victorios::sched::ThreadControlBlock* slots[kEndpointQueueCapacity] {};
         /// @brief Index of the next waiter returned by pop().
         size_t head { 0U };
         /// @brief Current count of queued waiter pointers.
@@ -292,6 +325,32 @@ private:
             return front;
         }
 
+        /// @brief Inspect the oldest waiter at `head` without removing it.
+        /// @return Head waiter pointer, or `nullptr` when empty.
+        constexpr const victorios::sched::ThreadControlBlock* peekHead() const noexcept
+        {
+            return count > 0U ? slots[head] : nullptr;
+        }
+
+        /// @brief Inspect the waiter that `popMatchingCpu(cpuId)` would select without removing it.
+        /// @param cpuId Logical `CPU` index of the calling client thread.
+        /// @return Selected waiting receiver pointer, or nullptr when empty.
+        victorios::sched::ThreadControlBlock* peekMatchingCpu(uint32_t cpuId) const noexcept
+        {
+            if (count == 0U)
+                return nullptr;
+            if (count > 1U) {
+                for (size_t i = 0U; i < count; ++i) {
+                    const size_t idx                            = (head + i) % kEndpointQueueCapacity;
+                    victorios::sched::ThreadControlBlock* entry = slots[idx];
+                    if ((entry != nullptr) && (entry->affinityCpu == cpuId)
+                        && (__atomic_load_n(&entry->onCpu, __ATOMIC_ACQUIRE) == 0U))
+                        return entry;
+                }
+            }
+            return slots[head];
+        }
+
         /// @brief Pop the first waiter pinned to `cpuId` and idle off-CPU, else FIFO head.
         /// @param cpuId Logical `CPU` index of the calling client thread.
         /// @return Selected waiting receiver pointer.
@@ -325,7 +384,7 @@ private:
         {
             if ((thread == nullptr) || (count == 0U))
                 return false;
-            victorios::sched::ThreadControlBlock* kept[kEndpointQueueCapacity] { };
+            victorios::sched::ThreadControlBlock* kept[kEndpointQueueCapacity] {};
             size_t keptCount = 0U;
             bool removed     = false;
             for (size_t i = 0U; i < count; ++i) {
@@ -354,14 +413,33 @@ private:
     static IpcResult validateSendRequest(
         const victorios::sched::ThreadControlBlock* sender, const IpcMessage& msg, bool canGrant) noexcept
     {
-        if ((sender == nullptr) || (sender->tid == victorios::sched::kInvalidTid))
+        if ((sender == nullptr) || (sender->tid == victorios::sched::kInvalidTid)
+            || (sender->state != victorios::sched::ThreadState::Running))
             return IpcResult::InvalidArg;
         if (msg.transferCapSlot == kInvalidCapSlot)
             return IpcResult::Delivered;
         if (!canGrant)
             return IpcResult::PermissionDenied;
-        if ((sender->rootCNode == nullptr) || (sender->rootCNode->lookup(msg.transferCapSlot) == nullptr)
-            || (msg.recvCapSlot == kInvalidCapSlot))
+        if ((sender->rootCNode == nullptr) || (msg.transferCapSlot >= kCNodeSlots)
+            || (asCNode(sender->rootCNode)->lookup(msg.transferCapSlot) == nullptr)
+            || (msg.recvCapSlot == kInvalidCapSlot) || (msg.recvCapSlot >= kCNodeSlots))
+            return IpcResult::InvalidArg;
+        return IpcResult::Delivered;
+    }
+
+    /// @brief Verify that `receiver` can accept any requested capability grant before popping it.
+    /// @param sender Sending ThreadControlBlock.
+    /// @param msg Outgoing message containing optional transfer/receive slots.
+    /// @param receiver Candidate waiting receiver thread.
+    /// @return Delivered when eligible, or InvalidArg when destination slot cannot accept the grant.
+    static IpcResult canAcceptCapGrant(const victorios::sched::ThreadControlBlock* sender, const IpcMessage& msg,
+        const victorios::sched::ThreadControlBlock* receiver) noexcept
+    {
+        if (msg.transferCapSlot == kInvalidCapSlot)
+            return IpcResult::Delivered;
+        if ((sender == nullptr) || (receiver == nullptr) || (sender->rootCNode == nullptr)
+            || (receiver->rootCNode == nullptr) || (msg.recvCapSlot >= kCNodeSlots)
+            || (asCNode(receiver->rootCNode)->lookup(msg.recvCapSlot) != nullptr))
             return IpcResult::InvalidArg;
         return IpcResult::Delivered;
     }
@@ -377,6 +455,12 @@ private:
         // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores reply into replyOut
         IpcMessage& replyOut, IpcCallOptions opts, victorios::sched::Scheduler& scheduler) noexcept
     {
+        if (reqMsg.transferCapSlot != kInvalidCapSlot) {
+            const victorios::sched::ThreadControlBlock* peekRecv = m_recvQueue.peekMatchingCpu(opts.callerCpuId);
+            const IpcResult grantCheck                           = canAcceptCapGrant(caller, reqMsg, peekRecv);
+            if (grantCheck != IpcResult::Delivered)
+                return grantCheck;
+        }
         victorios::sched::ThreadControlBlock* receiver = m_recvQueue.popMatchingCpu(opts.callerCpuId);
         const IpcSendOptions sendOpts {
             .senderBadge = opts.senderBadge,
@@ -393,6 +477,8 @@ private:
         receiver->replyTargetPtr = caller;
         caller->pendingIpc       = &replyOut;
         caller->waitingForReply  = true;
+        caller->awaitedServerTid = receiver->tid;
+        caller->ipcPeerExited    = false;
         if (!opts.deferWake)
             (void)scheduler.wakeThreadDirect(receiver);
         scheduler.blockThread(caller);
@@ -423,6 +509,22 @@ private:
         return caller;
     }
 
+    /// @brief Validate and clear an existing reply destination slot when safe to overwrite.
+    /// @param dstCNode Receiving thread's root capability node.
+    /// @param recvSlot Destination capability slot index.
+    /// @param isProtectedServer True when the receiver is a privileged system server relay.
+    /// @return True when `recvSlot` is empty or cleared for overwrite.
+    static bool prepareReplySlot(CNode& dstCNode, uint32_t recvSlot, bool isProtectedServer) noexcept
+    {
+        const Capability* existing = dstCNode.lookup(recvSlot);
+        if (existing == nullptr)
+            return true;
+        if ((existing->kind != CapabilityKind::MemoryFrame) || (!isProtectedServer && existing->hasRights(kRightGrant)))
+            return false;
+        (void)dstCNode.revoke(recvSlot);
+        return true;
+    }
+
     /// @brief Delegate an optional attenuated capability during Endpoint::reply().
     /// @param responder Server ThreadControlBlock granting the capability.
     /// @param caller Blocked caller ThreadControlBlock receiving the capability.
@@ -436,22 +538,19 @@ private:
         if ((responder->rootCNode == nullptr) || (caller->rootCNode == nullptr)
             || (replyMsg.recvCapSlot == kInvalidCapSlot))
             return IpcResult::InvalidArg;
-        const Capability* src = responder->rootCNode->lookup(replyMsg.transferCapSlot);
+        const Capability* src = asCNode(responder->rootCNode)->lookup(replyMsg.transferCapSlot);
         if (src == nullptr)
             return IpcResult::InvalidArg;
         if (!src->hasRights(kRightGrant))
             return IpcResult::PermissionDenied;
-        const Capability delegated = src->mint(src->rights.mask & ~kRightGrant, 0ULL);
+        const uint32_t targetRights = caller->isProtectedServer ? src->rights.mask : (src->rights.mask & ~kRightGrant);
+        const Capability delegated  = src->mint(targetRights, 0ULL);
         if (!delegated.isValid())
             return IpcResult::PermissionDenied;
-        const Capability* existing = caller->rootCNode->lookup(replyMsg.recvCapSlot);
-        if (existing != nullptr) {
-            if ((existing->kind != CapabilityKind::MemoryFrame) || existing->hasRights(kRightGrant))
-                return IpcResult::InvalidArg;
-            (void)caller->rootCNode->revoke(replyMsg.recvCapSlot);
-        }
-        return caller->rootCNode->insert(replyMsg.recvCapSlot, delegated) ? IpcResult::Delivered
-                                                                          : IpcResult::InvalidArg;
+        CNode* dstCNode = asCNode(caller->rootCNode);
+        if (!prepareReplySlot(*dstCNode, replyMsg.recvCapSlot, caller->isProtectedServer))
+            return IpcResult::InvalidArg;
+        return dstCNode->insert(replyMsg.recvCapSlot, delegated) ? IpcResult::Delivered : IpcResult::InvalidArg;
     }
 
     /// @brief Copy message registers, stamp senderBadge, and optionally grant one capability slot.
@@ -472,7 +571,8 @@ private:
             if (!opts.canGrant)
                 return IpcResult::PermissionDenied;
             if ((sender->rootCNode == nullptr) || (receiver->rootCNode == nullptr)
-                || !receiver->rootCNode->copy(src.recvCapSlot, *sender->rootCNode, src.transferCapSlot))
+                || !asCNode(receiver->rootCNode)
+                    ->copy(src.recvCapSlot, *asCNode(sender->rootCNode), src.transferCapSlot))
                 return IpcResult::InvalidArg;
         }
         return IpcResult::Delivered;
@@ -481,9 +581,9 @@ private:
     /// @brief Kernel object identifier of this Endpoint.
     uint64_t m_id { 0ULL };
     /// @brief FIFO queue of threads blocked in send() or call().
-    ThreadQueue m_sendQueue { };
+    ThreadQueue m_sendQueue {};
     /// @brief FIFO queue of threads blocked in receive().
-    ThreadQueue m_recvQueue { };
+    ThreadQueue m_recvQueue {};
 };
 
 } // namespace victorios::ipc

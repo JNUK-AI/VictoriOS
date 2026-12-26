@@ -59,7 +59,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-DRV-001";
             normType = "shall";
         }
-        doc /* The driver server shall restrict port input-output, serial console, clock, and ramdisk access. */
+        doc /* The driver server shall restrict port input-output, framebuffer terminal, keyboard, clock, and ramdisk access. */
     }
 
     requirement def <'VICTORIOS-SRV-VFS-001-01'> VfsPathnameAndDacSafetyLeaf01 {
@@ -309,7 +309,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-DRV-001";
             normType = "shall";
         }
-        doc /* The driver server shall isolate serial console, RTC, and ramdisk access behind Ring-3 IPC. */
+        doc /* The driver server shall isolate serial, framebuffer terminal, keyboard, RTC, and ramdisk access behind Ring-3 IPC. */
     }
 
     requirement def <'VICTORIOS-SRV-DRV-001-02'> DrvServerHardwareIsolationLeaf02 {
@@ -330,5 +330,295 @@ package VictoriosServerRequirements {
             normType = "shall";
         }
         doc /* The serial console driver shall enforce bounded character transfers on COM1 port registers. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-09'> PosixServerStateMachinesLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX server internal header shall declare shared server state and lock order. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-10'> PosixServerStateMachinesLeaf10 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX descriptor unit shall dispatch file descriptor lifecycle IPC operations. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-11'> PosixServerStateMachinesLeaf11 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX filesystem unit shall forward validated filesystem IPC requests. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-12'> PosixServerStateMachinesLeaf12 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX helper unit shall validate shared server request fields and credentials. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-13'> PosixServerStateMachinesLeaf13 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX IPC unit shall dispatch message queue and System V IPC requests. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-14'> PosixServerStateMachinesLeaf14 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX network unit shall route socket and loopback IPC requests safely. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-15'> PosixServerStateMachinesLeaf15 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX pipe unit shall dispatch pipe and pseudoterminal IPC operations. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-16'> PosixServerStateMachinesLeaf16 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX procfs unit shall serve authorised process inspection IPC queries. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-17'> PosixServerStateMachinesLeaf17 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX process unit shall dispatch fork, exec, exit, wait, and signal operations. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-08'> VfsPathnameAndDacSafetyLeaf08 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XBD";
+            clause = "Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The ext2 layout header shall define superblock, group-descriptor, inode, and directory entry structures with static bounds. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-09'> VfsPathnameAndDacSafetyLeaf09 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XBD";
+            clause = "Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The ext2 sector cache shall bound dirty buffers, coalesce block writes, and flush sectors deterministically. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-10'> VfsPathnameAndDacSafetyLeaf10 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XBD";
+            clause = "Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The ext2 allocator shall manage block bitmaps, inode bitmaps, and indirect block chains without out-of-bounds access. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-11'> VfsPathnameAndDacSafetyLeaf11 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XBD";
+            clause = "Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The ext2 directory module shall look up entries, insert records, and unlink names within block boundaries. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-12'> VfsPathnameAndDacSafetyLeaf12 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XBD";
+            clause = "Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The VFS type header shall define bounded inode, mount-point, descriptor, and file-attribute records. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-13'> VfsPathnameAndDacSafetyLeaf13 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XBD";
+            clause = "Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The VFS path resolver shall normalise relative components, cross mount points, and bound symbolic-link depth. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-14'> VfsPathnameAndDacSafetyLeaf14 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XBD";
+            clause = "Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The VFS mutation module shall execute file creation, directory updates, and size truncation with rollback safety. */
+    }
+
+    requirement def <'VICTORIOS-SRV-NET-001-08'> NetServerProtocolSafetyLeaf08 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "Sec. 2.10";
+            normType = "shall";
+        }
+        doc /* The network wire header shall define Ethernet, ARP, IPv4, ICMP, UDP, and TCP packet layouts. */
+    }
+
+    requirement def <'VICTORIOS-SRV-NET-001-09'> NetServerProtocolSafetyLeaf09 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "Sec. 2.10";
+            normType = "shall";
+        }
+        doc /* The network socket-types header shall define bounded packet rings, ARP entries, route records, and socket descriptors. */
+    }
+
+    requirement def <'VICTORIOS-SRV-NET-001-10'> NetServerProtocolSafetyLeaf10 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "Sec. 2.10";
+            normType = "shall";
+        }
+        doc /* The TCP state engine shall validate sequence windows, advance connection states, and construct outbound segments. */
+    }
+
+    requirement def <'VICTORIOS-SRV-NET-001-11'> NetServerProtocolSafetyLeaf11 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "Sec. 2.10";
+            normType = "shall";
+        }
+        doc /* The IPv4 and UDP module shall resolve ARP neighbours, route datagrams, and enqueue bounded socket payloads. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-18'> PosixServerStateMachinesLeaf18 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "Sec. 2.4";
+            normType = "shall";
+        }
+        doc /* The message-queue types header shall define bounded priority nodes, queue attributes, and descriptor limits. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-19'> PosixServerStateMachinesLeaf19 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "Sec. 2.4";
+            normType = "shall";
+        }
+        doc /* The pseudoterminal line discipline shall process canonical editing, echo formatting, and job-control signal characters. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-20'> PosixServerStateMachinesLeaf20 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "Sec. 2.4";
+            normType = "shall";
+        }
+        doc /* The System V semaphore and message module shall enforce atomic semaphore updates and bounded message queues. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-15'> VfsPathnameAndDacSafetyLeaf15 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The VFS handler unit shall execute directory traversal, metadata mutation, and ext2 flush IPC requests. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-21'> PosixServerStateMachinesLeaf21 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX poll-and-lock unit shall execute descriptor readiness polling, fcntl advisory locks, and descriptor duplication. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-22'> PosixServerStateMachinesLeaf22 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX path-stat unit shall resolve directory-relative paths and forward metadata IPC requests to VFS. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-23'> PosixServerStateMachinesLeaf23 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX wait-signal unit shall coordinate child reaping, process-group transitions, and inter-process signal delivery. */
+    }
+
+    requirement def <'VICTORIOS-SRV-NET-001-12'> NetServerProtocolSafetyLeaf12 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The host-database unit shall parse static host files, service entries, and local network interface records. */
+    }
+
+    requirement def <'VICTORIOS-SRV-NET-001-13'> NetServerProtocolSafetyLeaf13 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The socket `I/O` unit shall marshal `sendmsg`, `recvmsg`, scatter-gather vectors, `SCM_RIGHTS` control payloads, and network byte-order conversions. */
     }
 }

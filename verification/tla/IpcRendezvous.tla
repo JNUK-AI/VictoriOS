@@ -1,6 +1,15 @@
 --------------------------- MODULE IpcRendezvous ----------------------------
 EXTENDS Naturals, Sequences, FiniteSets
 
+(*
+ * Refinement mapping to production C++ (include/victorios/ipc/Endpoint.hpp):
+ *   State state[t]       -> ThreadControlBlock::state & waitingForReply
+ *   State sendQ / recvQ  -> Endpoint::m_sendQueue / m_recvQueue
+ *   State replyTarget[s] -> ThreadControlBlock::replyTargetTid
+ *   Send / Call / Receive / Reply -> Endpoint::send / call / receive / reply
+ *   Synchronization      -> endpointLocks[i] (L3) -> schedLock (L4) -> cnodeLock (L5)
+ *)
+
 CONSTANTS NumClients, NumServers
 
 Clients == 1..NumClients
@@ -89,7 +98,10 @@ Next ==
     \/ (\E c \in Clients : Send(c) \/ Call(c))
     \/ (\E s \in Servers : Receive(s) \/ Reply(s))
 
-Spec == Init /\ [][Next]_vars
+Spec ==
+    /\ Init
+    /\ [][Next]_vars
+    /\ \A s \in Servers : WF_vars(Reply(s))
 
 QueuesBounded ==
     /\ Len(sendQ) <= Cardinality(Threads)
@@ -101,5 +113,8 @@ DisjointWaitQueues ==
 NoOrphanedReply ==
     \A t \in Threads :
         replyTarget[t] /= 0 => state[replyTarget[t]] = "WaitingReply"
+
+ActiveReplyEventuallyCompletes ==
+    \A s \in Servers : [](replyTarget[s] /= 0 => <>(replyTarget[s] = 0))
 
 =============================================================================

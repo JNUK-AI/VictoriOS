@@ -25,7 +25,7 @@ TEST(PosixCoreTest, ManagesStdioDupDup2CloexecAndTableCapacity)
     EXPECT_FALSE(table.close(-1));
 
     // Reject closed entry allocation and allocate lowest free fd=3.
-    EXPECT_EQ(table.allocate(FdEntry { }), -1);
+    EXPECT_EQ(table.allocate(FdEntry {}), -1);
     const int32_t fd = table.allocate(FdEntry { FdKind::VfsFile, 5, 0ULL, 0U, true });
     EXPECT_EQ(fd, 3);
     EXPECT_EQ(table.openCount(), 4U);
@@ -52,7 +52,7 @@ TEST(PosixCoreTest, ManagesStdioDupDup2CloexecAndTableCapacity)
     FdTable cloned;
     cloned.cloneFrom(table);
     EXPECT_EQ(cloned.openCount(), table.openCount());
-    while (cloned.allocate(FdEntry { FdKind::PipeRead, 1, 0ULL, 0U, false }) >= 0) { }
+    while (cloned.allocate(FdEntry { FdKind::PipeRead, 1, 0ULL, 0U, false }) >= 0) {}
     EXPECT_EQ(cloned.openCount(), kMaxFds);
     EXPECT_EQ(cloned.dup(0), -1);
 
@@ -112,7 +112,7 @@ TEST(PosixCoreTest, TracksForkWaitpidSignalsAndReapsChildSlots)
         ASSERT_TRUE(procs.markExited(tmpChild, 0));
         ASSERT_EQ(procs.waitChild(1, tmpChild, status), tmpChild);
     }
-    while (procs.forkProcess(1) > 0) { }
+    while (procs.forkProcess(1) > 0) {}
     EXPECT_EQ(procs.activeCount(), kMaxProcesses);
     EXPECT_EQ(procs.forkProcess(1), -1);
 
@@ -304,7 +304,7 @@ TEST(PosixCoreTest, EntropyPoolAndSyncClockValidation)
         0x1F1E1D1CU,
     };
     const uint32_t nonce[3] { 0x09000000U, 0x4A000000U, 0x00000000U };
-    uint8_t block[victorios::sys::kChaChaBlockBytes] { };
+    uint8_t block[victorios::sys::kChaChaBlockBytes] {};
     EntropyPool::chacha20Block(key, 1U, nonce, block);
     EXPECT_EQ(block[0], 0x10U);
     EXPECT_EQ(block[1], 0xF1U);
@@ -316,8 +316,8 @@ TEST(PosixCoreTest, EntropyPoolAndSyncClockValidation)
     EXPECT_EQ(block[63], 0x4EU);
 
     EntropyPool pool;
-    uint8_t buf[32] { };
-    uint8_t buf2[32] { };
+    uint8_t buf[32] {};
+    uint8_t buf2[32] {};
     EXPECT_FALSE(pool.fillBytes(nullptr, 8U));
     EXPECT_FALSE(pool.fillBytes(buf, kMaxGetEntropyBytes + 1U));
     EXPECT_TRUE(pool.fillBytes(buf, 0U));
@@ -517,7 +517,7 @@ TEST(PosixCoreTest, ProtectsSystemServersSubtreePathsMqForkRefsAndPtyChown)
     PosixMqTable mqs;
     PosixSemTable sems;
     ProcessCredentials root = ProcessCredentials::root();
-    ProcessCredentials user { };
+    ProcessCredentials user {};
     user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
@@ -580,7 +580,7 @@ TEST(PosixCoreTest, ProtectsSystemServersSubtreePathsMqForkRefsAndPtyChown)
     EXPECT_FALSE(canApplyKernelRlimit(300ULL, 200ULL, 500ULL, false));
     EXPECT_FALSE(canApplyKernelRlimit(100ULL, 600ULL, 500ULL, false));
     EXPECT_TRUE(canApplyKernelRlimit(100ULL, 600ULL, 500ULL, true));
-    EXPECT_TRUE(isValidVmProtectRequest(4096ULL, 1ULL | kVmProtSealRelro, 8192ULL));
-    EXPECT_FALSE(isValidVmProtectRequest(4096ULL, 3ULL | kVmProtSealRelro, 8192ULL));
-    EXPECT_FALSE(isValidVmProtectRequest(4096ULL, kVmProtSealRelro, 8192ULL));
+    EXPECT_TRUE(isValidVmProtectRequest(4096ULL, 1ULL | victorios::abi::kVmProtSealRelro, 8192ULL));
+    EXPECT_FALSE(isValidVmProtectRequest(4096ULL, 3ULL | victorios::abi::kVmProtSealRelro, 8192ULL));
+    EXPECT_FALSE(isValidVmProtectRequest(4096ULL, victorios::abi::kVmProtSealRelro, 8192ULL));
 }

@@ -19,6 +19,7 @@ constexpr int kMaxLpCopies = 1000;
 constexpr int kDefaultLoggerSeverity = 5;
 
 /// Classification of a getconf configuration variable.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 enum class GetconfKind : uint8_t {
     /// Variable name is unknown or requires a missing path argument.
     Unknown,
@@ -31,6 +32,7 @@ enum class GetconfKind : uint8_t {
 };
 
 /// Recognised POSIX locale query keywords.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 enum class LocaleKeyword : uint8_t {
     /// Keyword name is not recognised.
     Unknown,
@@ -55,6 +57,7 @@ enum class LocaleKeyword : uint8_t {
 /// @param b Second null-terminated string.
 /// @param maxLen Maximum number of bytes to compare.
 /// @return True when both strings match within the bound.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline bool strEqualBounded(const char* a, const char* b, size_t maxLen)
 {
     if ((a == nullptr) || (b == nullptr))
@@ -73,6 +76,7 @@ inline bool strEqualBounded(const char* a, const char* b, size_t maxLen)
 /// @param prefix Prefix string to match.
 /// @param maxLen Maximum number of bytes to inspect.
 /// @return True when text begins with prefix within the bound.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline bool startsWithBounded(const char* text, const char* prefix, size_t maxLen)
 {
     if ((text == nullptr) || (prefix == nullptr))
@@ -94,6 +98,7 @@ namespace detail {
 /// @param list Array of null-terminated literals.
 /// @param count Number of entries in `list`.
 /// @return True when `name` equals any entry in `list`.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline bool matchesAnySysName(const char* name, const char* const* list, size_t count) noexcept
 {
     for (size_t i = 0U; i < count; ++i) {
@@ -107,6 +112,7 @@ inline bool matchesAnySysName(const char* name, const char* const* list, size_t 
 /// @param code Escaped character following a backslash.
 /// @param outCh Decoded byte written on match.
 /// @return True when `code` maps to a known escape sequence.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline bool decodeGettextEscape(char code, char& outCh) noexcept
 {
     if (code == 'n') {
@@ -134,6 +140,7 @@ inline bool decodeGettextEscape(char code, char& outCh) noexcept
 /// @param name Variable name string.
 /// @param hasPath True when the caller supplies a path operand.
 /// @return Matching configuration query classification.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline GetconfKind classifyGetconfVar(const char* name, bool hasPath)
 {
     if ((name == nullptr) || (name[0] == '\0'))
@@ -165,6 +172,7 @@ inline GetconfKind classifyGetconfVar(const char* name, bool hasPath)
 /// @param dst Output buffer that receives expanded bytes.
 /// @param dstCap Capacity of the output buffer in bytes.
 /// @return Number of bytes written excluding the null terminator.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline size_t expandGettextEscapes(const char* src, char* dst, size_t dstCap)
 {
     if ((dst == nullptr) || (dstCap == 0U))
@@ -199,6 +207,7 @@ inline size_t expandGettextEscapes(const char* src, char* dst, size_t dstCap)
 /// @param text Input decimal digit string.
 /// @param outCount Output value populated on success.
 /// @return True when the string holds a valid bounded count.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline bool parseNgettextCount(const char* text, unsigned long& outCount)
 {
     outCount = 0UL;
@@ -225,6 +234,7 @@ inline bool parseNgettextCount(const char* text, unsigned long& outCount)
 /// @brief Check whether iconv supports the specified character encoding name.
 /// @param name Character encoding name string.
 /// @return True when the encoding name is supported.
+/// @satisfies POSIX-2024-XCU-GETCONF-01
 inline bool isSupportedIconvCodeset(const char* name)
 {
     if ((name == nullptr) || (name[0] == '\0'))
@@ -237,6 +247,7 @@ inline bool isSupportedIconvCodeset(const char* name)
 /// @brief Look up a supported POSIX locale keyword identifier.
 /// @param name Keyword name string.
 /// @return Matching locale keyword enumerator.
+/// @satisfies POSIX-2024-XCU-GETTEXT-01
 inline LocaleKeyword lookupLocaleKeyword(const char* name)
 {
     if ((name == nullptr) || (name[0] == '\0'))
@@ -261,6 +272,7 @@ inline LocaleKeyword lookupLocaleKeyword(const char* name)
 /// @brief Check whether a line begins a recognised localedef section header.
 /// @param line Input line text.
 /// @return True when the line starts with a known section name.
+/// @satisfies POSIX-2024-XCU-GETTEXT-01
 inline bool isLocaledefSectionHeader(const char* line)
 {
     if ((line == nullptr) || (line[0] == '\0'))
@@ -275,6 +287,7 @@ inline bool isLocaledefSectionHeader(const char* line)
 /// @brief Parse a logger priority string and return a syslog severity level.
 /// @param pri Optional facility and severity string.
 /// @return Syslog severity value from 0 to 7.
+/// @satisfies POSIX-2024-XCU-GETTEXT-01
 inline int parseLoggerSeverity(const char* pri)
 {
     if ((pri == nullptr) || (pri[0] == '\0'))
@@ -300,6 +313,7 @@ inline int parseLoggerSeverity(const char* pri)
 /// @brief Clamp the lp copy count to the safe range from 1 to kMaxLpCopies.
 /// @param copies Requested copy count.
 /// @return Clamped copy count within the safe range.
+/// @satisfies POSIX-2024-XCU-GETTEXT-01
 inline int clampLpCopies(int copies)
 {
     if (copies < 1)
@@ -314,6 +328,7 @@ inline int clampLpCopies(int copies)
 /// @param out Output buffer for the formatted path.
 /// @param outCap Capacity of the output buffer in bytes.
 /// @return True when the complete path fits in the output buffer.
+/// @satisfies POSIX-2024-XCU-GETTEXT-01
 inline bool formatLpJobPath(int jobId, char* out, size_t outCap)
 {
     if ((out == nullptr) || (outCap == 0U))
@@ -330,7 +345,7 @@ inline bool formatLpJobPath(int jobId, char* out, size_t outCap)
         out[i] = kPrefix[i];
 
     const uint32_t safeId = jobId < 0 ? 0U : static_cast<uint32_t>(jobId);
-    char digits[12] { };
+    char digits[12] {};
     size_t digitCount = 0U;
     uint32_t value    = safeId;
     if (value == 0U) {

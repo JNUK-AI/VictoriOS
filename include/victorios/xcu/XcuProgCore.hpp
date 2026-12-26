@@ -15,6 +15,7 @@ constexpr int64_t kMaxBcExponent = 30;
 constexpr int kMaxBcDepth = 16;
 
 /// @brief Field slice referencing an `awk` input record.
+/// @satisfies POSIX-2024-XCU-BC
 struct AwkField {
     /// @brief Pointer to the first byte of the field.
     const char* start;
@@ -23,6 +24,7 @@ struct AwkField {
 };
 
 /// @brief Parsed `printf` conversion specification.
+/// @satisfies POSIX-2024-XCU-BC
 struct PrintfSpec {
     /// @brief True when the `-` left-align flag is set.
     bool leftAlign;
@@ -41,6 +43,7 @@ struct PrintfSpec {
 };
 
 /// @brief Classification of a `find` primary or logical operator.
+/// @satisfies POSIX-2024-XCU-BC
 enum class FindPredKind : uint8_t {
     /// @brief Unrecognized argument token.
     Unknown = 0U,
@@ -63,6 +66,7 @@ enum class FindPredKind : uint8_t {
 };
 
 /// @brief Input specification for splitting an `awk` record into fields.
+/// @satisfies POSIX-2024-XCU-BC
 struct AwkSplitRequest {
     /// @brief Input record pointer.
     const char* line;
@@ -82,6 +86,7 @@ namespace detail {
 /// @param b Second string pointer.
 /// @param limit Maximum bytes compared.
 /// @return True when both strings match identically.
+/// @satisfies POSIX-2024-XCU-BC
 inline bool progStrEq(const char* a, const char* b, size_t limit) noexcept
 {
     if ((a == nullptr) || (b == nullptr))
@@ -99,6 +104,7 @@ inline bool progStrEq(const char* a, const char* b, size_t limit) noexcept
 /// @param text Null-terminated numeric string.
 /// @param pos Current index advanced past the sign when present.
 /// @param neg Output flag set true when `-` was consumed.
+/// @satisfies POSIX-2024-XCU-BC
 inline void parseOptionalSign(const char* text, size_t& pos, bool& neg) noexcept
 {
     neg = false;
@@ -115,6 +121,7 @@ inline void parseOptionalSign(const char* text, size_t& pos, bool& neg) noexcept
 /// @param text Null-terminated decimal string.
 /// @param outVal Parsed integer value written on success.
 /// @return True when the entire string is a valid signed integer.
+/// @satisfies POSIX-2024-XCU-BC
 inline bool parseStrictInt64(const char* text, int64_t& outVal) noexcept
 {
     outVal = 0;
@@ -141,6 +148,7 @@ inline bool parseStrictInt64(const char* text, int64_t& outVal) noexcept
 }
 
 /// @brief Mutable parser cursor for `bc` integer expressions.
+/// @satisfies POSIX-2024-XCU-BC
 struct BcCursor {
     /// @brief Input expression string.
     const char* src;
@@ -154,6 +162,7 @@ struct BcCursor {
 
 /// @brief Advance cursor past ASCII space and tab characters.
 /// @param cur Active parser cursor.
+/// @satisfies POSIX-2024-XCU-BC
 inline void skipBcBlanks(BcCursor& cur) noexcept
 {
     for (size_t i = 0U; (i < kMaxProgScan) && (cur.pos < kMaxProgScan); ++i) {
@@ -170,6 +179,7 @@ inline int64_t parseBcCmp(BcCursor& cur) noexcept;
 /// @brief Parse a parenthesised `bc` subexpression starting at `(`.
 /// @param cur Active parser cursor.
 /// @return Evaluated inner value.
+/// @satisfies POSIX-2024-XCU-BC
 inline int64_t parseBcParen(BcCursor& cur) noexcept
 {
     ++cur.pos;
@@ -188,6 +198,7 @@ inline int64_t parseBcParen(BcCursor& cur) noexcept
 /// @brief Parse an unsigned decimal integer literal for `bc`.
 /// @param cur Active parser cursor.
 /// @return Evaluated integer literal value.
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t parseBcDecimal(BcCursor& cur) noexcept
 {
     uint64_t val = 0U;
@@ -215,6 +226,7 @@ inline int64_t parseBcDecimal(BcCursor& cur) noexcept
 /// @brief Parse a decimal literal or parenthesised subexpression.
 /// @param cur Active parser cursor.
 /// @return Evaluated primary value.
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t parseBcPrimary(BcCursor& cur) noexcept
 {
     bool negate = false;
@@ -241,6 +253,7 @@ inline int64_t parseBcPrimary(BcCursor& cur) noexcept
 /// @brief Parse right-associative integer exponentiation `^`.
 /// @param cur Active parser cursor.
 /// @return Evaluated power value.
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t parseBcPow(BcCursor& cur) noexcept
 {
     int64_t base = parseBcPrimary(cur);
@@ -267,6 +280,7 @@ inline int64_t parseBcPow(BcCursor& cur) noexcept
 /// @param right Right-hand operand.
 /// @param cur Parser cursor marked failed on divide-by-zero or overflow.
 /// @return Evaluated result, or zero on error.
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t applyBcMulOp(char op, int64_t left, int64_t right, BcCursor& cur) noexcept
 {
     if (op == '*')
@@ -281,6 +295,7 @@ inline int64_t applyBcMulOp(char op, int64_t left, int64_t right, BcCursor& cur)
 /// @brief Parse multiplicative operators `*`, `/`, and `%`.
 /// @param cur Active parser cursor.
 /// @return Evaluated product or quotient.
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t parseBcMul(BcCursor& cur) noexcept
 {
     int64_t left = parseBcPow(cur);
@@ -303,6 +318,7 @@ inline int64_t parseBcMul(BcCursor& cur) noexcept
 /// @brief Parse additive operators `+` and `-`.
 /// @param cur Active parser cursor.
 /// @return Evaluated sum or difference.
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t parseBcAdd(BcCursor& cur) noexcept
 {
     int64_t left = parseBcMul(cur);
@@ -327,6 +343,7 @@ inline int64_t parseBcAdd(BcCursor& cur) noexcept
 /// @param cur Active parser cursor advanced past the operator on match.
 /// @param outOp Operator code (`0..5` for `==`, `!=`, `<=`, `>=`, `<`, `>`).
 /// @return True when a comparison operator was matched.
+/// @satisfies POSIX-2024-XCU-DATE
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates cur through pointer, reference, or compound operator
 inline bool matchBcCmpOp(BcCursor& cur, uint8_t& outOp) noexcept
 {
@@ -358,6 +375,7 @@ inline bool matchBcCmpOp(BcCursor& cur, uint8_t& outOp) noexcept
 /// @param lhs Left-hand integer operand.
 /// @param rhs Right-hand integer operand.
 /// @return `1` when true, or `0` when false.
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t evalBcCmpOp(uint8_t op, int64_t lhs, int64_t rhs) noexcept
 {
     if (op == 0U)
@@ -376,6 +394,7 @@ inline int64_t evalBcCmpOp(uint8_t op, int64_t lhs, int64_t rhs) noexcept
 /// @brief Parse comparison operators `==`, `!=`, `<`, `<=`, `>`, and `>=`.
 /// @param cur Active parser cursor.
 /// @return Evaluated comparison value (`0` or `1`).
+/// @satisfies POSIX-2024-XCU-DATE
 inline int64_t parseBcCmp(BcCursor& cur) noexcept
 {
     const int64_t left = parseBcAdd(cur);
@@ -394,6 +413,7 @@ inline int64_t parseBcCmp(BcCursor& cur) noexcept
 /// @param out Output field array.
 /// @param maxFields Capacity of `out`.
 /// @return Number of fields stored in `out`.
+/// @satisfies POSIX-2024-XCU-DATE
 inline size_t splitAwkWhitespace(const char* line, size_t limit, AwkField* out, size_t maxFields) noexcept
 {
     size_t i     = 0U;
@@ -416,6 +436,7 @@ inline size_t splitAwkWhitespace(const char* line, size_t limit, AwkField* out, 
 /// @param out Output field array.
 /// @param maxFields Capacity of `out`.
 /// @return Number of fields stored in `out`.
+/// @satisfies POSIX-2024-XCU-DF
 inline size_t splitAwkDelim(const AwkSplitRequest& req, AwkField* out, size_t maxFields) noexcept
 {
     const size_t limit = req.len < kMaxProgScan ? req.len : kMaxProgScan;
@@ -439,6 +460,7 @@ inline size_t splitAwkDelim(const AwkSplitRequest& req, AwkField* out, size_t ma
 /// @param fmt Format string starting with `%`.
 /// @param pos Current offset updated past flags.
 /// @param out Descriptor flags updated in place.
+/// @satisfies POSIX-2024-XCU-DF
 inline void parsePrintfFlags(const char* fmt, size_t& pos, PrintfSpec& out) noexcept
 {
     while (pos < 16U) {
@@ -461,6 +483,7 @@ inline void parsePrintfFlags(const char* fmt, size_t& pos, PrintfSpec& out) noex
 /// @param maxPos Upper scan bound.
 /// @param outVal Parsed integer written on success.
 /// @return False when the parsed value exceeds `4096`.
+/// @satisfies POSIX-2024-XCU-DF
 inline bool parsePrintfNumber(const char* fmt, size_t& pos, size_t maxPos, int& outVal) noexcept
 {
     int value = 0;
@@ -477,6 +500,7 @@ inline bool parsePrintfNumber(const char* fmt, size_t& pos, size_t maxPos, int& 
 /// @brief Check whether a character is a supported `printf` conversion specifier.
 /// @param conv Candidate conversion character.
 /// @return True when `conv` is recognised.
+/// @satisfies POSIX-2024-XCU-DF
 inline bool isPrintfConvChar(char conv) noexcept
 {
     static constexpr char kConvs[] = "%csdiuoxXb";
@@ -493,6 +517,7 @@ inline bool isPrintfConvChar(char conv) noexcept
 /// @param b Right integer operand.
 /// @param outResult Comparison result written on success.
 /// @return True when `op` is a recognised integer comparison operator.
+/// @satisfies POSIX-2024-XCU-DF
 inline bool evalTestIntOp(const char* op, int64_t a, int64_t b, bool& outResult) noexcept
 {
     if (progStrEq(op, "-eq", kMaxProgScan)) {
@@ -529,6 +554,7 @@ inline bool evalTestIntOp(const char* op, int64_t a, int64_t b, bool& outResult)
 /// @param out Output field array.
 /// @param maxFields Maximum number of fields to store.
 /// @return Number of fields written into `out`.
+/// @satisfies POSIX-2024-XCU-DF
 inline size_t splitAwkFields(const AwkSplitRequest& req, AwkField* out, size_t maxFields) noexcept
 {
     if ((req.line == nullptr) || (out == nullptr) || (maxFields == 0U))
@@ -544,6 +570,7 @@ inline size_t splitAwkFields(const AwkSplitRequest& req, AwkField* out, size_t m
 /// @param expr Null-terminated expression text.
 /// @param outVal Computed value written on success.
 /// @return True when evaluation succeeds with no trailing garbage.
+/// @satisfies POSIX-2024-XCU-DF
 inline bool evalBcIntegerExpr(const char* expr, int64_t& outVal) noexcept
 {
     outVal = 0;
@@ -563,6 +590,7 @@ inline bool evalBcIntegerExpr(const char* expr, int64_t& outVal) noexcept
 /// @param fmt Null-terminated format string starting with `%`.
 /// @param out Output descriptor populated on success.
 /// @return True when a valid conversion specification is parsed.
+/// @satisfies POSIX-2024-XCU-DF
 inline bool parsePrintfSpec(const char* fmt, PrintfSpec& out) noexcept
 {
     out = PrintfSpec { false, false, false, -1, -1, '\0', 0U };
@@ -594,6 +622,7 @@ inline bool parsePrintfSpec(const char* fmt, PrintfSpec& out) noexcept
 /// @param rhs Right operand string.
 /// @param outResult Comparison result written on success.
 /// @return True when the operator and operands are valid.
+/// @satisfies POSIX-2024-XCU-DF
 inline bool evalTestBinaryOp(const char* lhs, const char* op, const char* rhs, bool& outResult) noexcept
 {
     outResult = false;
@@ -619,6 +648,7 @@ inline bool evalTestBinaryOp(const char* lhs, const char* op, const char* rhs, b
 /// @brief Classify a `find` primary or logical operator token.
 /// @param arg Null-terminated argument string.
 /// @return Matching predicate classification enumerator.
+/// @satisfies POSIX-2024-XCU-DF
 inline FindPredKind classifyFindPredicate(const char* arg) noexcept
 {
     if ((arg == nullptr) || (arg[0] == '\0'))

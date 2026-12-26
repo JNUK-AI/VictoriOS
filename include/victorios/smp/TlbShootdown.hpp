@@ -12,6 +12,7 @@ inline constexpr size_t kMaxSmpCpus = 16U;
 inline constexpr uint32_t kAllSmpCpusMask = (1U << kMaxSmpCpus) - 1U;
 
 /// @brief Pure state machine tracking synchronous inter-core `TLB` shootdown requests.
+/// @satisfies VICTORIOS-SMP-005
 struct TlbShootdownState {
     /// @brief True while a shootdown request awaits remote core acknowledgments.
     bool active { false };
@@ -25,6 +26,8 @@ struct TlbShootdownState {
     uint64_t vaStart { 0ULL };
     /// @brief Positive count of contiguous 4 kB pages invalidated.
     uint64_t pageCount { 0ULL };
+    /// @brief Monotonic generation counter preventing stale acknowledgements.
+    uint64_t generation { 0ULL };
 
     /// @brief Start a synchronous shootdown across online cores except `initiator`.
     /// @param initiator Zero-based CPU index starting the shootdown.
@@ -45,9 +48,33 @@ struct TlbShootdownState {
         vaStart             = virtualStart;
         pageCount           = pages;
         const uint32_t mask = (onlineMask & kAllSmpCpusMask) & ~(1U << initiator);
+        (void)__atomic_add_fetch(&generation, 1ULL, __ATOMIC_ACQ_REL);
         __atomic_store_n(&pendingMask, mask, __ATOMIC_RELEASE);
         __atomic_store_n(&active, true, __ATOMIC_RELEASE);
         return true;
+    }
+
+    /// @brief Return the current monotonic shootdown generation identifier.
+    /// @return Current generation number.
+    uint64_t currentGeneration() const noexcept
+    {
+        return __atomic_load_n(&generation, __ATOMIC_ACQUIRE);
+    }
+
+    /// @brief Record a single target CPU acknowledgment matching `gen` atomically.
+    /// @param cpuId Zero-based CPU index acknowledging invalidation.
+    /// @param gen Expected shootdown generation observed when reading the range.
+    /// @return True when `cpuId` was pending under `gen` and cleared, or false otherwise.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via atomic builtin
+    bool acknowledgeGen(uint32_t cpuId, uint64_t gen) noexcept
+    {
+        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE) || (cpuId >= kMaxSmpCpus)
+            || (__atomic_load_n(&generation, __ATOMIC_ACQUIRE) != gen)) {
+            return false;
+        }
+        const uint32_t bit  = 1U << cpuId;
+        const uint32_t prev = __atomic_fetch_and(&pendingMask, ~bit, __ATOMIC_ACQ_REL);
+        return (prev & bit) != 0U;
     }
 
     /// @brief Record a single target CPU acknowledgment atomically.
@@ -87,6 +114,23 @@ struct TlbShootdownState {
         outPages = pageCount;
         outCr3   = cr3;
         return true;
+    }
+
+    /// @brief Read the active shootdown range, `CR3`, and generation using acquire semantics.
+    /// @param outVa Output receiving `vaStart` while a shootdown is active.
+    /// @param outPages Output receiving `pageCount` while a shootdown is active.
+    /// @param outCr3 Output receiving target `CR3` while a shootdown is active.
+    /// @param outGen Output receiving `generation` while a shootdown is active.
+    /// @return True when a shootdown is active and outputs are populated.
+    bool targetRangeGen(uint64_t& outVa, uint64_t& outPages, uint64_t& outCr3, uint64_t& outGen) const noexcept
+    {
+        if (!__atomic_load_n(&active, __ATOMIC_ACQUIRE))
+            return false;
+        outGen   = __atomic_load_n(&generation, __ATOMIC_ACQUIRE);
+        outVa    = vaStart;
+        outPages = pageCount;
+        outCr3   = cr3;
+        return __atomic_load_n(&active, __ATOMIC_ACQUIRE) && (__atomic_load_n(&generation, __ATOMIC_ACQUIRE) == outGen);
     }
 
     /// @brief Check whether every target CPU acknowledged the active shootdown.

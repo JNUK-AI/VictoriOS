@@ -14,6 +14,7 @@
 #include "victorios/xcu/XcuSearchCore.hpp"
 #include "victorios/xcu/XcuTextCore.hpp"
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -26,7 +27,7 @@ struct FuzzAcpiMem {
     /// @brief Minimum readable table window required by `AcpiMadtParser` (`65536` bytes).
     static constexpr size_t kTableWindowBytes = 65536U;
     /// @brief Zero-padded physical memory backing store for ACPI fuzzing.
-    static inline uint8_t mem[kMaxPayloadBytes + kTableWindowBytes] { };
+    static inline uint8_t mem[kMaxPayloadBytes + kTableWindowBytes] {};
     /// @brief Active fuzzed payload length in bytes (`<= kMaxPayloadBytes`).
     static inline size_t activeLen { 0U };
 
@@ -75,31 +76,31 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     const size_t len       = size - 1U;
     const victorios::types::Span<const uint8_t> span(payload, len);
 
-    char text[128] { };
+    char text[128] {};
     const size_t copyLen = len < 127U ? len : 127U;
     for (size_t i = 0U; i < copyLen; ++i)
         text[i] = static_cast<char>(payload[i]);
 
     switch (mode) {
     case 0U: {
-        victorios::elf::LoadSpan outSpan { };
+        victorios::elf::LoadSpan outSpan {};
         (void)victorios::elf::Elf64Parser::validate(span);
         (void)victorios::elf::Elf64Parser::computeLoadSpan(span, outSpan);
         break;
     }
     case 1U: {
-        (void)victorios::fs::TarArchive::forEachEntry(span, [](const victorios::fs::TarEntryView&) noexcept { });
+        (void)victorios::fs::TarArchive::forEachEntry(span, [](const victorios::fs::TarEntryView&) noexcept {});
         break;
     }
     case 2U: {
-        victorios::net::EthernetView eth { };
+        victorios::net::EthernetView eth {};
         if (victorios::net::parseEthernet(span, eth)) {
-            victorios::net::ArpPacket arp { };
+            victorios::net::ArpPacket arp {};
             (void)victorios::net::parseArp(eth.payload, arp);
-            victorios::net::Ipv4View ip { };
+            victorios::net::Ipv4View ip {};
             if (victorios::net::parseIpv4(eth.payload, ip)) {
-                victorios::net::UdpView udp { };
-                victorios::net::TcpView tcp { };
+                victorios::net::UdpView udp {};
+                victorios::net::TcpView tcp {};
                 (void)victorios::net::parseUdp(ip.srcIp, ip.dstIp, ip.payload, udp);
                 (void)victorios::net::parseTcp(ip.srcIp, ip.dstIp, ip.payload, tcp);
             }
@@ -107,8 +108,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         break;
     }
     case 3U: {
-        char pat[64] { };
-        char str[64] { };
+        char pat[64] {};
+        char str[64] {};
         const size_t half = len / 2U;
         const size_t pLen = half < 63U ? half : 63U;
         const size_t sLen = (len - half) < 63U ? (len - half) : 63U;
@@ -120,18 +121,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         break;
     }
     case 4U: {
-        victorios::libc::WordexpResult res { };
+        victorios::libc::WordexpResult res {};
         (void)victorios::libc::wordexpSplitWords(text, res);
         break;
     }
     case 5U: {
-        victorios::xcu::ShellToken toks[32] { };
-        (void)victorios::xcu::lexShellLine(text, copyLen, toks, 32U);
-        char decoded[64] { };
+        victorios::xcu::ShellToken toks[32] {};
+        const size_t nToks = victorios::xcu::lexShellLine(text, copyLen, toks, 32U);
+        assert(nToks <= 32U);
+        char decoded[64] {};
         (void)victorios::xcu::decodeAnsiCString(text, copyLen, decoded, sizeof(decoded));
         int64_t val = 0;
         (void)victorios::xcu::evalShellArith(text, val);
-        victorios::xcu::ParamSpec spec { };
+        victorios::xcu::ParamSpec spec {};
         (void)victorios::xcu::parseParamExpansion(text, copyLen, spec);
         break;
     }
@@ -143,29 +145,30 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         break;
     }
     case 7U: {
-        victorios::xcu::CutRange ranges[8] { };
+        victorios::xcu::CutRange ranges[8] {};
         (void)victorios::xcu::parseCutRanges(text, ranges, 8U);
-        uint8_t setBuf[64] { };
+        uint8_t setBuf[64] {};
         (void)victorios::xcu::expandTrSet(text, setBuf, sizeof(setBuf));
         break;
     }
     case 8U: {
         (void)victorios::xcu::matchSimpleRegex(text, "sample input", false);
-        victorios::xcu::SedRange sed { };
+        victorios::xcu::SedRange sed {};
         (void)victorios::xcu::parseSedCommandHeader(text, sed);
-        victorios::xcu::DiffHunkHeader hunk { };
+        victorios::xcu::DiffHunkHeader hunk {};
         (void)victorios::xcu::parseUnifiedHunkHeader(text, hunk);
         int32_t line = 0;
         (void)victorios::xcu::parseEdAddress(text, 1, 100, line);
         break;
     }
     case 9U: {
-        victorios::xcu::AwkField fields[8] { };
+        victorios::xcu::AwkField fields[8] {};
         const victorios::xcu::AwkSplitRequest awkReq { text, copyLen, ':', false };
-        (void)victorios::xcu::splitAwkFields(awkReq, fields, 8U);
+        const size_t nFields = victorios::xcu::splitAwkFields(awkReq, fields, 8U);
+        assert(nFields <= 8U);
         int64_t val = 0;
         (void)victorios::xcu::evalBcIntegerExpr(text, val);
-        victorios::xcu::PrintfSpec spec { };
+        victorios::xcu::PrintfSpec spec {};
         (void)victorios::xcu::parsePrintfSpec(text, spec);
         break;
     }
@@ -177,14 +180,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         break;
     }
     case 11U: {
-        victorios::xcu::MdocToken toks[16] { };
-        (void)victorios::xcu::splitMdocTokens(text, copyLen, toks, 16U);
+        victorios::xcu::MdocToken toks[16] {};
+        const size_t nMdoc = victorios::xcu::splitMdocTokens(text, copyLen, toks, 16U);
+        assert(nMdoc <= 16U);
         break;
     }
     case 12U: {
-        victorios::net::IcmpEchoView icmp { };
+        victorios::net::IcmpEchoView icmp {};
         (void)victorios::net::parseIcmpEcho(span, icmp);
-        char dnsName[256] { };
+        char dnsName[256] {};
         size_t nextOff = 0U;
         (void)victorios::net::decodeDnsName(span, 0U, dnsName, sizeof(dnsName), nextOff);
         uint32_t outIp = 0U;
@@ -192,18 +196,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         break;
     }
     case 13U: {
-        victorios::elf::TlsSegmentInfo tlsInfo { };
+        victorios::elf::TlsSegmentInfo tlsInfo {};
         (void)victorios::elf::TlsOps::parseTlsSegment(span, tlsInfo);
         break;
     }
     case 14U: {
-        victorios::elf::DynamicInfo dynInfo { };
+        victorios::elf::DynamicInfo dynInfo {};
         (void)victorios::elf::DynamicSectionParser::parse(span, dynInfo);
         break;
     }
     default: {
         FuzzAcpiMem::load(payload, len);
-        victorios::hal::MadtInfo madtInfo { };
+        victorios::hal::MadtInfo madtInfo {};
         (void)victorios::hal::AcpiMadtParser<FuzzAcpiMem>::parse(1ULL, madtInfo);
         FuzzAcpiMem::clear();
         break;

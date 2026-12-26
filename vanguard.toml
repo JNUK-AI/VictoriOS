@@ -14,6 +14,7 @@ strict_hygiene = true
 
 [traceability]
 normative_ref_fields = ["standard", "volume", "clause", "normType"]
+satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK)-[A-Z0-9.\\-]+\\b"
 valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5"]
 require_planned_evidence = true
 impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports"]
@@ -94,7 +95,7 @@ label = "SyscallAbiConstants"
 sysml_file = "models/sysml/abi/syscalls.sysml"
 sysml_part = "SyscallAbiConstants"
 cpp_file = "include/victorios/abi/Syscall.hpp"
-constexpr = ["kTimerHz", "kDefaultRlimitAs", "kMaxDebugWriteBytes", "kMaxExecImageBytes"]
+constexpr = ["kTimerHz", "kDefaultRlimitAs", "kMaxDebugWriteBytes", "kMaxExecImageBytes", "kFallbackExecImageBytes", "kMaxVmMapBytes"]
 
 [abi.constants.sizeof]
 kSyscallFrameBytes = "SyscallFrame"
@@ -166,16 +167,30 @@ tla_max_heap = "2g"
 tla_timeout_s = 300
 bmc_max_mem_mb = 6144
 bmc_timeout_s = 300
+forbid_no_unwinding_assertions = true
+unwinding_waivers = []
 
 [hooks]
 module = "tools/victorios_verify_hooks.py"
+build_dir = "build"
 
 [hooks.pre_commit]
-gates = ["format", "ste100", "code-standards"]
+gates = ["format", "ste100", "code-standards", "dag"]
+
+[hooks.commit_msg]
+gates = []
 
 [hooks.pre_push]
-gates = ["sysml-verify"]
+gates = ["doxygen", "coverage", "sanitisers", "sysml-verify"]
 build_dir = "build"
+
+[dag]
+sysml_file = "models/sysml/architecture/system.sysml"
+spec_name = "ModuleDagSpec"
+scan_roots = ["include/victorios"]
+include_regex = '^\s*#\s*include\s+"victorios/([^/]+)/[^"]+"'
+module_path_regex = '(?:^|/)include/victorios/([a-z0-9_]+)/'
+extensions = [".hpp"]
 
 [format]
 [[format.targets]]
@@ -270,6 +285,19 @@ british_english_allowlist = [
 si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md"]
 markdown_dirs = ["docs/adr", "docs/reports", "docs/uml"]
+python_roots = [
+    "tools/bench_core_os.py",
+    "tools/bench_core_os_report.py",
+    "tools/gen_math_tables.py",
+    "tools/make_ramdisk.py",
+    "tools/posix_conformance_runner.py",
+    "tools/run_qemu.py",
+    "tools/verify_posix_compliance.py",
+    "tools/verify_posix_conformance.py",
+    "tools/victorios_verify_hooks.py",
+    "tests/qemu",
+    "verification/smt",
+]
 
 [[ste100.comment_targets]]
 dir = "include"
@@ -376,7 +404,10 @@ sources = [
     "tests/host/ProcFsTest.cpp",
     "tests/host/PtyTest.cpp",
     "tests/host/SchedulerTest.cpp",
+    "tests/host/FramebufferConsoleTest.cpp",
+    "tests/host/Ps2KeyboardTest.cpp",
     "tests/host/SerialConsoleTest.cpp",
+    "tests/host/Vt100TerminalTest.cpp",
     "tests/host/ServerLockTest.cpp",
     "tests/host/SignalSyscallOpsTest.cpp",
     "tests/host/SignalTest.cpp",
@@ -385,6 +416,7 @@ sources = [
     "tests/host/TarArchiveTest.cpp",
     "tests/host/VdsoTest.cpp",
     "tests/host/VfsTest.cpp",
+    "tests/host/MemoryPrimitivesTest.cpp",
     "tests/host/VmSyscallOpsTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
@@ -396,6 +428,8 @@ ASAN_OPTIONS = "detect_leaks=0"
 name = "sanitizer_host_libc_xcu_tests"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
 sources = [
+    "tests/host/CoreReadinessTest.cpp",
+    "tests/host/CxxAbiLandingTest.cpp",
     "tests/host/FtwOpsTest.cpp",
     "tests/host/IconvFenvTest.cpp",
     "tests/host/LibcAllocatorStdlibTest.cpp",
@@ -505,7 +539,7 @@ category = "resilience"
 driver = "command"
 cmd = ["{build_dir}/victorios_host_tests", "--gtest_filter=*Reject*:*Invalid*:*Error*:*Fail*:*Overflow*:*OutOf*:*Fault*:*Guard*:*Rollback*:*Bounds*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
-tests_run = 78
+tests_run = 98
 
 [[testing.gates]]
 id = "usability_qemu_cli"
@@ -522,7 +556,7 @@ mode = "accessibility"
 entrypoint = "tools/run_qemu.py"
 
 [code_standards]
-python_roots = ["tools", "tests/qemu"]
+python_roots = ["tools", "tests/qemu", "verification/smt"]
 cpp_roots = [
     "include",
     "boot",
@@ -548,12 +582,15 @@ exclude_globs = [
     "**/.cache/**",
     "**/tests/**",
     "tools/vanguard/**",
-    "**/verification/**",
+    "**/verification/bmc/**",
+    "**/verification/fuzz/**",
 ]
+py_max_file_lines = 800
 py_max_function_lines = 50
 py_max_parameters = 5
 py_max_nesting_depth = 4
 py_max_cyclomatic_complexity = 12
+cpp_max_file_lines = 800
 cpp_max_function_lines = 50
 cpp_max_parameters = 5
 cpp_max_nesting_depth = 4
@@ -568,4 +605,7 @@ clang_max_json_mb = 2048
 use_clang_ast = true
 enforce_namespace_matches_directory = true
 namespace_root_prefix = ""
+namespace_strip_prefix = "victorios"
+architecture_sysml = "models/sysml/architecture/system.sysml"
+architecture_modules = ["uefi"]
 enforce_in_sysml_verify = true

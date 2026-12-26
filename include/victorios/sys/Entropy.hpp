@@ -18,6 +18,7 @@ inline constexpr size_t kEntropyNonceBytes = 12U;
 inline constexpr size_t kChaChaBlockBytes = 64U;
 
 /// @brief Freestanding `RFC` 8439 256-bit `ChaCha20` `CSPRNG` with fast key erasure.
+/// @satisfies POSIX-2024-SEC-001-02
 class EntropyPool {
 public:
     /// @brief Construct an entropy pool with domain-separated initial constants.
@@ -49,7 +50,7 @@ public:
             nonce[1],
             nonce[2],
         };
-        uint32_t work[16] { };
+        uint32_t work[16] {};
         for (size_t i = 0U; i < 16U; ++i)
             work[i] = state[i];
 
@@ -78,7 +79,7 @@ public:
             return;
         size_t offset = 0U;
         while (offset < len) {
-            uint8_t chunk[kEntropyKeyBytes] { };
+            uint8_t chunk[kEntropyKeyBytes] {};
             const size_t rem  = len - offset;
             const size_t take = rem < kEntropyKeyBytes ? rem : kEntropyKeyBytes;
             for (size_t i = 0U; i < take; ++i)
@@ -91,7 +92,7 @@ public:
             nonce_[1] ^= static_cast<uint32_t>(reseedCount_ >> 32U);
             nonce_[2] ^= static_cast<uint32_t>(len);
 
-            uint8_t block[kChaChaBlockBytes] { };
+            uint8_t block[kChaChaBlockBytes] {};
             chacha20Block(key_, 0U, nonce_, block);
             for (size_t w = 0U; w < 8U; ++w)
                 key_[w] = loadLe32(block + w * 4U);
@@ -107,7 +108,7 @@ public:
     /// @param seed Fresh entropy word (for example timestamp counter or timer ticks).
     void reseed(uint64_t seed) noexcept
     {
-        uint8_t bytes[8] { };
+        uint8_t bytes[8] {};
         for (size_t i = 0U; i < 8U; ++i)
             bytes[i] = static_cast<uint8_t>((seed >> (i * 8U)) & 0xFFU);
         reseedBytes(bytes, sizeof(bytes));
@@ -127,16 +128,16 @@ public:
         if (dst == nullptr)
             return false;
 
-        uint8_t keyBlock[kChaChaBlockBytes] { };
+        uint8_t keyBlock[kChaChaBlockBytes] {};
         chacha20Block(key_, 0U, nonce_, keyBlock);
-        uint32_t nextKey[8] { };
-        uint32_t nextNonce[3] { };
+        uint32_t nextKey[8] {};
+        uint32_t nextNonce[3] {};
         for (size_t w = 0U; w < 8U; ++w)
             nextKey[w] = loadLe32(keyBlock + w * 4U);
         for (size_t w = 0U; w < 3U; ++w)
             nextNonce[w] = loadLe32(keyBlock + 32U + w * 4U);
 
-        uint8_t outBlock[kChaChaBlockBytes] { };
+        uint8_t outBlock[kChaChaBlockBytes] {};
         size_t offset    = 0U;
         uint32_t counter = 1U;
         while (offset < len) {
@@ -161,7 +162,7 @@ public:
     /// @return Cryptographically mixed 64-bit value.
     uint64_t nextU64() noexcept
     {
-        uint8_t buf[8] { };
+        uint8_t buf[8] {};
         (void)fillBytes(buf, sizeof(buf));
         uint64_t val = 0ULL;
         for (size_t i = 0U; i < 8U; ++i)
@@ -174,7 +175,7 @@ public:
     /// @return Cryptographically mixed 32-bit value.
     uint32_t nextU32() noexcept
     {
-        uint8_t buf[4] { };
+        uint8_t buf[4] {};
         (void)fillBytes(buf, sizeof(buf));
         const uint32_t val = loadLe32(buf);
         wipeBytes(buf, sizeof(buf));

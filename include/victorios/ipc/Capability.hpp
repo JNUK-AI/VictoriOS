@@ -22,6 +22,7 @@ inline constexpr uint32_t kRightGrant = 1U << 2U;
 inline constexpr uint32_t kRightAll = kRightRead | kRightWrite | kRightGrant;
 
 /// @brief Classification of kernel objects referenced by a Capability handle.
+/// @satisfies VICTORIOS-SEC-CAP-001
 enum class CapabilityKind : uint8_t {
     /// @brief Unpopulated capability slot holding no kernel object.
     Null = 0U,
@@ -43,6 +44,7 @@ enum class CapabilityKind : uint8_t {
 /// @param basePort Starting 16-bit IO port number.
 /// @param count Contiguous port count (`1..65535`).
 /// @return Packed 64-bit object identifier (`(basePort << 16) | count`).
+/// @satisfies VICTORIOS-SEC-CAP-001
 constexpr uint64_t encodeIoPortRange(uint16_t basePort, uint16_t count) noexcept
 {
     return (static_cast<uint64_t>(basePort) << 16U) | static_cast<uint64_t>(count);
@@ -52,6 +54,7 @@ constexpr uint64_t encodeIoPortRange(uint16_t basePort, uint16_t count) noexcept
 /// @param encoded Packed 64-bit object identifier from encodeIoPortRange().
 /// @param port Candidate 16-bit IO port number.
 /// @return True when port is within `[basePort, basePort + count)`.
+/// @satisfies VICTORIOS-SEC-CAP-001
 constexpr bool ioPortRangeContains(uint64_t encoded, uint16_t port) noexcept
 {
     const uint32_t basePort = static_cast<uint32_t>((encoded >> 16U) & 0xFFFFULL);
@@ -63,6 +66,7 @@ constexpr bool ioPortRangeContains(uint64_t encoded, uint16_t port) noexcept
 /// @brief Encode a Global System Interrupt (`GSI`) number into a non-zero capability objectId.
 /// @param gsi Zero-based Input/Output Advanced Programmable Interrupt Controller (`IOAPIC`) interrupt line (`0..23`).
 /// @return Non-zero 64-bit capability object identifier (`gsi + 1`).
+/// @satisfies VICTORIOS-SEC-CAP-001
 constexpr uint64_t encodeIrqGsi(uint32_t gsi) noexcept
 {
     return static_cast<uint64_t>(gsi) + 1ULL;
@@ -71,12 +75,14 @@ constexpr uint64_t encodeIrqGsi(uint32_t gsi) noexcept
 /// @brief Decode a Global System Interrupt (`GSI`) number from an IRQ capability objectId.
 /// @param objectId Capability `objectId` produced by `encodeIrqGsi()`.
 /// @return Decoded zero-based GSI number, or `0xFFFFFFFF` when `objectId` is zero.
+/// @satisfies VICTORIOS-SEC-CAP-001
 constexpr uint32_t decodeIrqGsi(uint64_t objectId) noexcept
 {
     return objectId > 0ULL ? static_cast<uint32_t>(objectId - 1ULL) : 0xFFFFFFFFU;
 }
 
 /// @brief Bitmask of access permissions attached to a kernel Capability.
+/// @satisfies VICTORIOS-SEC-CAP-001
 struct CapabilityRights {
     /// @brief Raw permission bits composed of kRightRead, kRightWrite, and kRightGrant.
     uint32_t mask { kRightNone };
@@ -120,6 +126,7 @@ struct CapabilityRights {
 };
 
 /// @brief Unforgeable kernel capability descriptor binding an object identifier, rights, and badge.
+/// @satisfies VICTORIOS-SEC-CAP-001
 struct Capability {
     /// @brief Kernel object kind targeted by this capability.
     CapabilityKind kind { CapabilityKind::Null };
@@ -145,6 +152,25 @@ struct Capability {
         return isValid() && rights.contains(required);
     }
 
+    /// @brief Clear all fields back to an unpopulated `Null` capability descriptor.
+    constexpr void reset() noexcept
+    {
+        kind        = CapabilityKind::Null;
+        rights.mask = kRightNone;
+        objectId    = 0ULL;
+        badge       = 0ULL;
+    }
+
+    /// @brief Copy all scalar capability fields from `src` without struct-wide assignment.
+    /// @param src Source capability descriptor to copy.
+    constexpr void copyFrom(const Capability& src) noexcept
+    {
+        kind        = src.kind;
+        rights.mask = src.rights.mask;
+        objectId    = src.objectId;
+        badge       = src.badge;
+    }
+
     /// @brief Derive a copy with monotonically attenuated rights and an optional initial badge.
     /// @param rightsMask Bitmask restricting the derived capability permissions.
     /// @param newBadge Sender badge applied only when this capability currently carries badge zero.
@@ -152,13 +178,15 @@ struct Capability {
     constexpr Capability mint(uint32_t rightsMask, uint64_t newBadge) const noexcept
     {
         if (!isValid())
-            return Capability { };
+            return Capability {};
 
+        const bool supportsBadge   = (kind == CapabilityKind::Endpoint) || (kind == CapabilityKind::MemoryFrame);
+        const uint64_t mintedBadge = supportsBadge ? ((badge != 0ULL) ? badge : newBadge) : 0ULL;
         return Capability {
             .kind     = kind,
             .rights   = rights.attenuate(rightsMask),
             .objectId = objectId,
-            .badge    = (badge != 0ULL) ? badge : newBadge,
+            .badge    = mintedBadge,
         };
     }
 };

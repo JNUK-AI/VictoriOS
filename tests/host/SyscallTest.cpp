@@ -1,5 +1,6 @@
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/arch/x86_64/Descriptors.hpp"
+#include "victorios/mm/UserSpace.hpp"
 
 #include <gtest/gtest.h>
 

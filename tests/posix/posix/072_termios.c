@@ -1,7 +1,6 @@
 #include "common.h"
 #include <termios.h>
-int main(void)
-{
+int main(void) {
     struct termios t;
     memset(&t, 0, sizeof(t));
     CHECK(cfsetispeed(&t, B115200) == 0 && cfgetispeed(&t) == B115200);

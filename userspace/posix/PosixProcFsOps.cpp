@@ -1,6 +1,7 @@
 #include "PosixInternal.hpp"
 
 /// @brief Format a `/proc` directory path for `ProcDir` descriptor handles.
+/// @satisfies VICTORIOS-SRV-POSIX-001-52
 size_t formatProcDirPath(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
 {
     size_t pos = 0U;
@@ -15,6 +16,7 @@ size_t formatProcDirPath(victorios::sys::ProcPathKind kind, int32_t pid, char* o
 }
 
 /// @brief Check whether a parsed virtual `/proc` path resolves to a valid target.
+/// @satisfies VICTORIOS-SRV-POSIX-001-52
 bool isProcTargetValid(victorios::sys::ProcPathKind kind, int32_t pid, int32_t fd) noexcept
 {
     if (kind == victorios::sys::ProcPathKind::None)
@@ -33,6 +35,7 @@ bool isProcTargetValid(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
 }
 
 /// @brief Snapshot aggregate process counters for global `/proc` virtual files.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
 struct ProcSummaryCounters {
     /// @brief Count of running or zombie processes.
     size_t activeProcs { 0U };
@@ -46,9 +49,10 @@ struct ProcSummaryCounters {
 
 /// @brief Collect aggregate process table statistics for `/proc`.
 /// @return Populated `ProcSummaryCounters` snapshot.
+/// @satisfies VICTORIOS-SRV-POSIX-001-52
 static ProcSummaryCounters collectProcSummary() noexcept
 {
-    ProcSummaryCounters sum { };
+    ProcSummaryCounters sum {};
     PosixServerState& st = posixState();
     for (size_t i = 0U; i < victorios::sys::kMaxProcesses; ++i) {
         const victorios::sys::ProcessEntry* entry = st.procs.entryAt(i);
@@ -72,6 +76,7 @@ static ProcSummaryCounters collectProcSummary() noexcept
 /// @param out Destination character buffer.
 /// @param cap Byte capacity of `out`.
 /// @return Byte count written excluding trailing null byte.
+/// @satisfies VICTORIOS-SRV-POSIX-001-52
 static size_t renderPerPidProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
 {
     const victorios::sys::ProcessEntry* target = posixState().procs.findProcess(pid);
@@ -89,6 +94,7 @@ static size_t renderPerPidProcFile(victorios::sys::ProcPathKind kind, int32_t pi
 }
 
 /// @brief Render one `/proc` virtual file into `out` from live counters.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
 size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
 {
     const int64_t rawTicks        = victorios::user::sysGetTicks();
@@ -117,6 +123,7 @@ size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out,
 /// @param fd Target descriptor number.
 /// @param followLinks True for `stat`, false for `lstat`.
 /// @param rep Destination IPC reply message.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
 static void fillProcFdStatReply(int32_t pid, int32_t fd, bool followLinks, victorios::ipc::IpcMessage& rep) noexcept
 {
     if (!followLinks) {
@@ -157,6 +164,7 @@ static void fillProcFdStatReply(int32_t pid, int32_t fd, bool followLinks, victo
 /// @param kind Parsed `/proc` target kind.
 /// @param followLinks True for `stat`, false for `lstat`.
 /// @return True when `kind` presents as a directory.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
 static bool isProcDirectoryKind(victorios::sys::ProcPathKind kind, bool followLinks) noexcept
 {
     return (kind == victorios::sys::ProcPathKind::RootDir) || (kind == victorios::sys::ProcPathKind::PidDir)
@@ -165,6 +173,7 @@ static bool isProcDirectoryKind(victorios::sys::ProcPathKind kind, bool followLi
 }
 
 /// @brief Populate an IPC metadata reply for a `/proc` path.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
 void fillProcStatReply(victorios::sys::ProcPathKind kind, int32_t pid, int32_t fd, bool followLinks,
     victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -204,7 +213,7 @@ void fillProcStatReply(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
         rep.regs[3] = 11000ULL + static_cast<uint64_t>(kind) + static_cast<uint64_t>(pid) * 16ULL;
         return;
     }
-    char tmp[512] { };
+    char tmp[512] {};
     rep.regs[0] = 0ULL;
     rep.regs[1] = static_cast<uint64_t>(victorios::fs::NodeKind::File) | (0x124ULL << 16U);
     rep.regs[2] = static_cast<uint64_t>(renderProcFile(kind, pid, tmp, sizeof(tmp)));
@@ -213,6 +222,7 @@ void fillProcStatReply(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
 
 /// @brief Handle `PosixOp::RtcTime`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
 static void handleRtcTime(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry
@@ -225,8 +235,8 @@ static void handleRtcTime(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNotTty);
         return;
     }
-    victorios::ipc::IpcMessage vReq { };
-    victorios::ipc::IpcMessage vRep { };
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
     if (ctx.req.regs[2] == 0ULL) {
         vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::RtcRead);
         if (victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep) != 0LL) {
@@ -254,6 +264,7 @@ static void handleRtcTime(RequestContext& ctx) noexcept
 /// @param ctx Active request context.
 /// @param slot Existing shared memory object slot index.
 /// @param oflag POSIX open flags.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static void openExistingShm(RequestContext& ctx, int32_t slot, uint64_t oflag) noexcept
 {
     if (((oflag & 0x40ULL) != 0ULL) && ((oflag & 0x80ULL) != 0ULL)) {
@@ -291,6 +302,7 @@ static void openExistingShm(RequestContext& ctx, int32_t slot, uint64_t oflag) n
 /// @param name Validated shared memory name starting with `'/'`.
 /// @param oflag POSIX open flags.
 /// @param mode Requested permission bits before umask.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static void createNewShm(RequestContext& ctx, victorios::types::StringView name, uint64_t oflag, uint32_t mode) noexcept
 {
     PosixServerState& st = posixState();
@@ -306,7 +318,7 @@ static void createNewShm(RequestContext& ctx, victorios::types::StringView name,
         return;
     }
     ShmObject& obj = st.shm[static_cast<size_t>(freeSlot)];
-    obj            = ShmObject { };
+    obj            = ShmObject {};
     obj.used       = true;
     obj.refs       = 1U;
     obj.mode       = mode & 0x1FFU & ~ctx.proc->umask;
@@ -317,7 +329,7 @@ static void createNewShm(RequestContext& ctx, victorios::types::StringView name,
     const int32_t fd      = ctx.proc->fds.allocate(
         victorios::sys::FdEntry { victorios::sys::FdKind::Shm, freeSlot, 0ULL, static_cast<uint32_t>(oflag), true });
     if (fd < 0) {
-        obj             = ShmObject { };
+        obj             = ShmObject {};
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrMFile);
         return;
     }
@@ -326,6 +338,7 @@ static void createNewShm(RequestContext& ctx, victorios::types::StringView name,
 
 /// @brief Handle `PosixOp::ShmOpen`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static void handleShmOpen(RequestContext& ctx) noexcept
 {
     if ((ctx.proc == nullptr) || (ctx.clientBuf == nullptr)) {
@@ -354,6 +367,7 @@ static void handleShmOpen(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::ShmUnlink`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static void handleShmUnlink(RequestContext& ctx) noexcept
 {
     if (ctx.clientBuf == nullptr) {
@@ -377,13 +391,14 @@ static void handleShmUnlink(RequestContext& ctx) noexcept
     obj.unlinked = true;
     if (obj.refs == 0U) {
         freeShmBacking(static_cast<size_t>(slot));
-        obj = ShmObject { };
+        obj = ShmObject {};
     }
     ctx.rep.regs[0] = 0ULL;
 }
 
 /// @brief Handle `PosixOp::ShmInfo`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static void handleShmInfo(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry
@@ -425,13 +440,14 @@ static void handleShmInfo(RequestContext& ctx) noexcept
 /// @param allocBytes Maximum bytes to read.
 /// @param outCopied Output byte count copied.
 /// @return Zero on success, or negative errno.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static int64_t readVfsFileIntoBuffer(victorios::ipc::SharedIpcBuffer* vfsBuf, int32_t nodeIdx, uint8_t* dst,
     uint64_t allocBytes, uint64_t& outCopied) noexcept
 {
     uint64_t copied = 0ULL;
     while (copied < allocBytes) {
-        victorios::ipc::IpcMessage vReq { };
-        victorios::ipc::IpcMessage vRep { };
+        victorios::ipc::IpcMessage vReq {};
+        victorios::ipc::IpcMessage vRep {};
         vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Read);
         vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(nodeIdx));
         vReq.regs[1] = copied;
@@ -452,6 +468,7 @@ static int64_t readVfsFileIntoBuffer(victorios::ipc::SharedIpcBuffer* vfsBuf, in
 
 /// @brief Find the first unused `FileMmapCache` slot.
 /// @return Free slot index, or `-1` when the cache is full.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static int32_t findFreeFileMmapSlot() noexcept
 {
     PosixServerState& st = posixState();
@@ -465,13 +482,16 @@ static int32_t findFreeFileMmapSlot() noexcept
 /// @brief Compute page-aligned backing size for a `FileMmap` request.
 /// @param req Incoming `FileMmap` IPC request.
 /// @return Page-aligned backing allocation size in bytes.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static uint64_t computeFileMmapAllocBytes(const victorios::ipc::IpcMessage& req) noexcept
 {
-    constexpr uint64_t kMaxFileMmapBytes = 1024ULL * 1024ULL;
+    constexpr uint64_t kMaxFileMmapBytes = kMaxSharedInfoPages * 4096ULL;
     const uint64_t mapLen                = req.regs[3] != 0ULL ? req.regs[3] : 4096ULL;
-    const uint64_t reqEnd                = req.regs[2] + mapLen;
+    const uint64_t boundedLen            = mapLen <= kMaxFileMmapBytes ? mapLen : kMaxFileMmapBytes;
+    const uint64_t reqEnd
+        = req.regs[2] <= (kMaxFileMmapBytes - boundedLen) ? (req.regs[2] + boundedLen) : kMaxFileMmapBytes;
 
-    const uint64_t wantBytes = ((reqEnd < kMaxFileMmapBytes) && (reqEnd != 0ULL)) ? reqEnd : kMaxFileMmapBytes;
+    const uint64_t wantBytes = reqEnd != 0ULL ? reqEnd : 4096ULL;
     return (wantBytes + 4095ULL) & ~4095ULL;
 }
 
@@ -481,6 +501,7 @@ static uint64_t computeFileMmapAllocBytes(const victorios::ipc::IpcMessage& req)
 /// @param nodeIdx VFS file node identifier.
 /// @param outCacheIdx Output cache slot index on success.
 /// @return Zero on success, positive `1` for empty file, or negative errno.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static int64_t populateFileMmapCache(RequestContext& ctx, int32_t pid, int32_t nodeIdx, int32_t& outCacheIdx) noexcept
 {
     const uint64_t allocBytes = computeFileMmapAllocBytes(ctx.req);
@@ -518,6 +539,7 @@ static int64_t populateFileMmapCache(RequestContext& ctx, int32_t pid, int32_t n
 
 /// @brief Handle `PosixOp::FileMmap`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-51
 static void handleFileMmap(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry
@@ -557,6 +579,7 @@ static void handleFileMmap(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetWallClock`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-52
 static void handleSetWallClock(RequestContext& ctx) noexcept
 {
     if (!ctx.proc->creds.isRoot()) {
@@ -569,19 +592,20 @@ static void handleSetWallClock(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::Shutdown`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-52
 static void handleShutdown(RequestContext& ctx) noexcept
 {
     PosixServerState& st = posixState();
-    victorios::ipc::IpcMessage iReq { };
-    victorios::ipc::IpcMessage iRep { };
+    victorios::ipc::IpcMessage iReq {};
+    victorios::ipc::IpcMessage iRep {};
     iReq.label = 0x1103ULL;
     (void)victorios::user::sysIpcCallFast(7U, &iReq, &iRep);
-    victorios::ipc::IpcMessage vReq { };
-    victorios::ipc::IpcMessage vRep { };
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
     vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::Shutdown);
     (void)victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep);
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label = static_cast<uint64_t>(victorios::ipc::NetOp::ServerShutdown);
     (void)victorios::user::sysIpcCallFast(st.activeNetEp, &nReq, &nRep);
     ctx.rep.regs[0] = 0ULL;
@@ -590,6 +614,7 @@ static void handleShutdown(RequestContext& ctx) noexcept
 }
 
 /// @brief Dispatch shared memory, file mmap, clock, and shutdown operations.
+/// @satisfies VICTORIOS-SRV-POSIX-001-52
 bool dispatchProcFsMiscOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
 {
     static constexpr PosixOpRoute kRoutes[] = {

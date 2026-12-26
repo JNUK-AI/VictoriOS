@@ -1,10 +1,12 @@
-#include "KernelInternal.hpp"
+#include "KernelDeclarations.hpp"
+#include "victorios/elf/UserElfLoader.hpp"
 
 namespace victorios::kernel {
 
 namespace {
 
 /// @brief Allocated kernel endpoints and shared IPC frame IDs for one Milestone 6 (`M6`) pass.
+/// @satisfies VICTORIOS-ABI-001-06
 struct M6IpcResources {
     /// @brief Driver server endpoint ID.
     uint64_t drvEpId { 0ULL };
@@ -27,9 +29,9 @@ struct M6IpcResources {
     /// @brief VFS-to-block shared buffer frame ID.
     uint64_t vfsBlkFrameId { 0ULL };
     /// @brief Extra VFS worker buffer frame IDs.
-    uint64_t extraVfsFrameIds[victorios::ipc::kMaxServerWorkers - 1U] { };
+    uint64_t extraVfsFrameIds[victorios::ipc::kMaxServerWorkers - 1U] {};
     /// @brief Extra network worker buffer frame IDs.
-    uint64_t extraNetFrameIds[victorios::ipc::kMaxServerWorkers - 1U] { };
+    uint64_t extraNetFrameIds[victorios::ipc::kMaxServerWorkers - 1U] {};
 };
 
 /// @brief Build a capability descriptor from its kind, rights, object ID, and badge.
@@ -38,6 +40,7 @@ struct M6IpcResources {
 /// @param id Kernel object identifier.
 /// @param badge Optional endpoint badge.
 /// @return Constructed `Capability`.
+/// @satisfies VICTORIOS-ABI-001-06
 victorios::ipc::Capability makeM6Cap(
     victorios::ipc::CapabilityKind kind, uint32_t rights, uint64_t id, uint64_t badge) noexcept
 {
@@ -53,6 +56,7 @@ victorios::ipc::Capability makeM6Cap(
 /// @param pageBackend Active physical page backend.
 /// @param outFrameId Output registered ObjectTable frame ID.
 /// @return True when allocated and registered cleanly.
+/// @satisfies VICTORIOS-ABI-001-06
 bool allocateRegisteredIpcBuf(const KernelPageBackend& pageBackend, uint64_t& outFrameId) noexcept
 {
     const uint64_t phys = pageBackend.allocateZeroedIpcBuffer();
@@ -63,6 +67,7 @@ bool allocateRegisteredIpcBuf(const KernelPageBackend& pageBackend, uint64_t& ou
 /// @brief Allocate all 6 M6 server endpoints in `objectTable`.
 /// @param out Output resource structure receiving endpoint IDs.
 /// @return True when all 6 endpoints created cleanly.
+/// @satisfies VICTORIOS-ABI-001-06
 bool allocateM6Endpoints(M6IpcResources& out) noexcept
 {
     victorios::ipc::ObjectTable& tbl = kernelState().objectTable;
@@ -75,6 +80,7 @@ bool allocateM6Endpoints(M6IpcResources& out) noexcept
 /// @param pageBackend Active physical page backend.
 /// @param out Output resource identifiers.
 /// @return True when all endpoints and frames allocated cleanly.
+/// @satisfies VICTORIOS-ABI-001-06
 bool allocateM6IpcResources(const KernelPageBackend& pageBackend, M6IpcResources& out) noexcept
 {
     if (!allocateM6Endpoints(out)) {
@@ -96,6 +102,7 @@ bool allocateM6IpcResources(const KernelPageBackend& pageBackend, M6IpcResources
 }
 
 /// @brief Single capability table entry for table-driven M6 CNode initialisation.
+/// @satisfies VICTORIOS-ABI-001-06
 struct M6CapEntry {
     /// @brief Target CNode index in `m6CNodes[0..6]`.
     uint8_t cnodeIdx;
@@ -114,6 +121,7 @@ struct M6CapEntry {
 /// @brief Insert a slice of `M6CapEntry` descriptors into `m6CNodes`.
 /// @param entries Span of capability entries to insert.
 /// @return True when every entry inserted cleanly.
+/// @satisfies VICTORIOS-ABI-001-06
 bool insertM6CapEntries(victorios::types::Span<const M6CapEntry> entries) noexcept
 {
     KernelState& st = kernelState();
@@ -129,11 +137,12 @@ bool insertM6CapEntries(victorios::types::Span<const M6CapEntry> entries) noexce
 /// @param res Allocated M6 endpoint and frame IDs.
 /// @param ramdiskFrameId Ramdisk boot module frame ID.
 /// @return True when all capabilities inserted cleanly.
+/// @satisfies VICTORIOS-ABI-001-06
 bool populateM6CoreCNodes(const M6IpcResources& res, uint64_t ramdiskFrameId) noexcept
 {
     KernelState& st = kernelState();
     for (size_t i = 0U; i < 7U; ++i) {
-        st.m6CNodes[i] = victorios::ipc::CNode { };
+        st.m6CNodes[i] = victorios::ipc::CNode {};
     }
     constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
     constexpr uint32_t kAll                       = victorios::ipc::kRightAll;
@@ -172,13 +181,40 @@ bool populateM6CoreCNodes(const M6IpcResources& res, uint64_t ramdiskFrameId) no
     return insertM6CapEntries(entries);
 }
 
-/// @brief Populate AHCI and e1000 MMIO/DMA/IRQ capabilities into `m6CNodes[1]` and `m6CNodes[3]`.
+/// @brief Mint `PS/2` single-port and optional framebuffer capabilities into `drv.elf` (`CNode[0]`).
+/// @param cnode Target driver server CNode.
+/// @return True when all capabilities inserted cleanly.
+/// @satisfies VICTORIOS-VTY-002-03
+bool populateDrvVtyCapsM6(victorios::ipc::CNode& cnode) noexcept
+{
+    KernelState& st                               = kernelState();
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr uint32_t kRd                        = victorios::ipc::kRightRead;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    constexpr victorios::ipc::CapabilityKind kIo  = victorios::ipc::CapabilityKind::IoPort;
+    if (!cnode.insert(7U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0060U, 1U), 0ULL))
+        || !cnode.insert(8U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U), 0ULL))) {
+        return false;
+    }
+    constexpr uint32_t kAll = victorios::ipc::kRightAll;
+    if ((st.fbMmioFrameId == 0ULL) || (st.fbInfoFrameId == 0ULL)) {
+        return true;
+    }
+    return cnode.insert(5U, makeM6Cap(kMem, kAll, st.fbMmioFrameId, 0ULL))
+        && cnode.insert(6U, makeM6Cap(kMem, kRd, st.fbInfoFrameId, 0ULL));
+}
+
+/// @brief Populate framebuffer, `PS/2`, `AHCI`, and `e1000` capabilities into `drv.elf`, `blk.elf`, and `net.elf`.
 /// @return True when all device capabilities inserted cleanly.
+/// @satisfies VICTORIOS-VTY-002-03
 bool populateM6DeviceCNodes() noexcept
 {
     KernelState& st                               = kernelState();
     constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
     constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    if (!populateDrvVtyCapsM6(st.m6CNodes[0])) {
+        return false;
+    }
     if ((st.blkMmioFrameId != 0ULL) && (st.blkDmaFrameId != 0ULL)) {
         if (!st.m6CNodes[1].insert(3U, makeM6Cap(kMem, kRw, st.blkMmioFrameId, 0ULL))
             || !st.m6CNodes[1].insert(4U, makeM6Cap(kMem, kRw, st.blkDmaFrameId, 0ULL))) {
@@ -204,6 +240,7 @@ bool populateM6DeviceCNodes() noexcept
 /// @brief Populate client pool and extra server worker capabilities into `m6CNodes`.
 /// @param res Allocated M6 endpoint and frame IDs.
 /// @return True when all pool and worker capabilities inserted cleanly.
+/// @satisfies VICTORIOS-ABI-001-06
 bool populateM6PoolAndWorkerCNodes(const M6IpcResources& res) noexcept
 {
     KernelState& st                               = kernelState();
@@ -245,6 +282,7 @@ bool populateM6PoolAndWorkerCNodes(const M6IpcResources& res) noexcept
 /// @param cfg Launch configuration holding `argv` and `envp`.
 /// @param outRsp Output initial Ring-3 stack pointer.
 /// @return True when the stack mapped and built cleanly.
+/// @satisfies VICTORIOS-ABI-001-06
 bool buildM6ClientStack(KernelPageBackend& pageBackend, uint64_t cliPml4, const victorios::mm::ElfLoadInfo& cliInfo,
     const M6ProgramConfig& cfg, uint64_t& outRsp) noexcept
 {
@@ -256,7 +294,11 @@ bool buildM6ClientStack(KernelPageBackend& pageBackend, uint64_t cliPml4, const 
     for (size_t i = 0U; i < kCliStackPages; ++i) {
         const uint64_t pv = cliStackTop - static_cast<uint64_t>(kCliStackPages - i) * victorios::mm::kPageSize4K;
         const uint64_t fp = pageBackend.allocateZeroedFrame();
-        if ((fp == 0ULL) || !mapper.mapPage4K(cliPml4, pv, fp, stackFlags)) {
+        if (fp == 0ULL) {
+            return false;
+        }
+        if (!mapper.mapPage4K(cliPml4, pv, fp, stackFlags)) {
+            (void)pageBackend.freeFrame(fp);
             return false;
         }
         if (i + 1U == kCliStackPages) {
@@ -271,7 +313,7 @@ bool buildM6ClientStack(KernelPageBackend& pageBackend, uint64_t cliPml4, const 
         { victorios::elf::kAtPagesz, victorios::mm::kPageSize4K },
         { victorios::elf::kAtEntry, cliInfo.entryAddress },
     };
-    uint8_t atRandom[16] { };
+    uint8_t atRandom[16] {};
     (void)kernelRandomBytes(atRandom, sizeof(atRandom));
     const bool ok = (topVirt != nullptr)
         && victorios::elf::UserStackBuilder::build(
@@ -293,18 +335,20 @@ bool buildM6ClientStack(KernelPageBackend& pageBackend, uint64_t cliPml4, const 
 /// @param userSpace Active `UserAddressSpace` helper.
 /// @param cfg Milestone 6 launch configuration.
 /// @return True when the client address space and TCB initialised cleanly.
+/// @satisfies VICTORIOS-VTY-002-03
 bool initM6ClientThread(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const M6ProgramConfig& cfg) noexcept
 {
     KernelState& st        = kernelState();
     const uint64_t cliPml4 = userSpace.create(st.kernelPml4Phys);
     uint64_t cliBias       = 0ULL;
-    victorios::mm::ElfLoadInfo cliInfo { };
+    victorios::mm::ElfLoadInfo cliInfo {};
     uint64_t initialRsp = 0ULL;
     const victorios::mm::SharedRegionSpec ipcSpec { victorios::ipc::kClientPosixBufAddr, st.clientPoolFrames[0],
         sizeof(victorios::ipc::SharedIpcBuffer), true, false };
+    const victorios::elf::UserElfLoader<KernelPageBackend> elfLoader(pageBackend);
     if ((cliPml4 == 0ULL) || !computeInitialImageLoadBias(cfg.elfSpan, cliBias)
-        || !userSpace.loadElf64WithInfo(
+        || !elfLoader.loadElf64WithInfo(
             cliPml4, cfg.elfSpan, cliInfo, victorios::mm::ElfLoadOptions { cliBias, nullptr, st.zeroPagePhys })
         || !buildM6ClientStack(pageBackend, cliPml4, cliInfo, cfg, initialRsp)
         || !userSpace.mapSharedRegion(cliPml4, ipcSpec) || !mapVdsoIntoUserSpace(userSpace, cliPml4)) {
@@ -312,7 +356,7 @@ bool initM6ClientThread(KernelPageBackend& pageBackend, victorios::mm::UserAddre
     }
 
     victorios::sched::ThreadControlBlock& cli = st.m6Threads[5];
-    cli                                       = victorios::sched::ThreadControlBlock { };
+    cli                                       = victorios::sched::ThreadControlBlock {};
     cli.tid                                   = st.nextUserTid++;
     cli.tgid                                  = cli.tid;
     cli.isUser                                = true;
@@ -342,6 +386,7 @@ bool initM6ClientThread(KernelPageBackend& pageBackend, victorios::mm::UserAddre
 /// @param thread Server thread control block.
 /// @param pcid Hardware `PCID` assigned to this server.
 /// @param pinToBsp True to pin server execution to CPU 0.
+/// @satisfies VICTORIOS-VTY-002-03
 void configureProtectedServerThread(victorios::sched::ThreadControlBlock& thread, uint16_t pcid, bool pinToBsp) noexcept
 {
     KernelState& st          = kernelState();
@@ -363,6 +408,7 @@ void configureProtectedServerThread(victorios::sched::ThreadControlBlock& thread
 /// @param initMod Init supervisor boot module.
 /// @param m6Supervisor Supervisor instance to populate.
 /// @return True when all 6 server/init threads initialised cleanly.
+/// @satisfies VICTORIOS-VTY-002-03
 bool initM6ServerThreads(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const victorios::boot::BootModule* const (&serverMods)[5], const victorios::boot::BootModule* initMod,
     victorios::sys::InitSupervisor& m6Supervisor) noexcept
@@ -376,7 +422,7 @@ bool initM6ServerThreads(victorios::mm::UserAddressSpace<KernelPageBackend>& use
         if (!initUserModuleThread(st.m6Threads[i], userSpace, spec)) {
             return false;
         }
-        configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), ((i != 2U) && (i != 4U)));
+        configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), i < 2U);
         (void)m6Supervisor.registerService(static_cast<uint32_t>(i + 1U), static_cast<uint32_t>(i + 1U), 3U);
         (void)m6Supervisor.markStarted(static_cast<uint32_t>(i + 1U), st.m6Threads[i].tid);
     }
@@ -389,10 +435,45 @@ bool initM6ServerThreads(victorios::mm::UserAddressSpace<KernelPageBackend>& use
     return true;
 }
 
+/// @brief Stop and reclaim any sibling threads sharing `oldPml4`.
+/// @param oldPml4 Physical `PML4` address of the exiting server thread.
+/// @param exitCode Exit status propagated to terminated siblings.
+/// @return True when no sibling runs on a CPU and `oldPml4` is safe to free.
+/// @satisfies VICTORIOS-VTY-002-03
+bool drainM6ServerSiblings(uint64_t oldPml4, int64_t exitCode) noexcept
+{
+    if (oldPml4 == 0ULL) {
+        return true;
+    }
+    KernelState& st        = kernelState();
+    bool siblingStillOnCpu = false;
+    victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
+    victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+    for (size_t j = 0U; j < kMaxSpawnedUserThreads; ++j) {
+        if (!st.spawnedSlotUsed[j] || (st.spawnedThreads[j].pml4Physical != oldPml4)) {
+            continue;
+        }
+        if (st.spawnedThreads[j].state != victorios::sched::ThreadState::Exited) {
+            (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.spawnedThreads[j]);
+            st.scheduler.exitThread(&st.spawnedThreads[j], exitCode);
+        }
+        if (__atomic_load_n(&st.spawnedThreads[j].onCpu, __ATOMIC_ACQUIRE) != 0U) {
+            siblingStillOnCpu = true;
+        } else {
+            discardFpuOwnerIfMatching(&st.spawnedThreads[j]);
+            (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.spawnedThreads[j]);
+            (void)st.scheduler.removeExitedThread(st.spawnedThreads[j].tid);
+            st.spawnedSlotUsed[j] = false;
+        }
+    }
+    return !siblingStillOnCpu;
+}
+
 /// @brief Restart any crashed `M6` server thread eligible under `m6Supervisor`.
 /// @param userSpace Active `UserAddressSpace` helper.
 /// @param serverMods Array of 5 server boot modules.
 /// @param m6Supervisor Active `InitSupervisor` instance.
+/// @satisfies VICTORIOS-VTY-002-03
 void superviseM6Servers(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const victorios::boot::BootModule* const (&serverMods)[5], victorios::sys::InitSupervisor& m6Supervisor) noexcept
 {
@@ -408,22 +489,28 @@ void superviseM6Servers(victorios::mm::UserAddressSpace<KernelPageBackend>& user
             uint64_t nextTick  = 0ULL;
             (void)m6Supervisor.recordExit(svcId, st.m6Threads[i].exitCode, nowTick, shouldRestart, nextTick);
         }
-        if (!m6Supervisor.canRestartNow(svcId, nowTick)) {
+        if (!m6Supervisor.canRestartNow(svcId, nowTick)
+            || (__atomic_load_n(&st.m6Threads[i].onCpu, __ATOMIC_ACQUIRE) != 0U)) {
             continue;
         }
-        if (st.m6Threads[i].pml4Physical != 0ULL) {
-            enqueueDestroyPml4(st.m6Threads[i].pml4Physical);
+        const uint64_t oldPml4 = st.m6Threads[i].pml4Physical;
+        if (!drainM6ServerSiblings(oldPml4, st.m6Threads[i].exitCode)) {
+            continue;
+        }
+        if (oldPml4 != 0ULL) {
+            enqueueDestroyPml4(oldPml4);
         }
         {
             victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+            discardFpuOwnerIfMatching(&st.m6Threads[i]);
             (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.m6Threads[i]);
             (void)st.scheduler.removeExitedThread(st.m6Threads[i].tid);
         }
         const UserModuleInitSpec spec { st.nextUserTid++, st.kernelPml4Phys, serverMods[i], &st.m6CNodes[i],
             kernelBss().m6KernelStacks[i].top() };
         if (initUserModuleThread(st.m6Threads[i], userSpace, spec)) {
-            configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), ((i != 2U) && (i != 4U)));
+            configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), i < 2U);
             (void)m6Supervisor.markStarted(svcId, st.m6Threads[i].tid);
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
             (void)st.scheduler.addThread(&st.m6Threads[i]);
@@ -434,6 +521,7 @@ void superviseM6Servers(victorios::mm::UserAddressSpace<KernelPageBackend>& user
 /// @brief Check whether any `M6` server or client thread is still running or restarting.
 /// @param m6Supervisor Active `InitSupervisor` instance.
 /// @return True when the `M6` pass must continue running.
+/// @satisfies VICTORIOS-VTY-002-03
 bool isM6EnsembleActive(const victorios::sys::InitSupervisor& m6Supervisor) noexcept
 {
     KernelState& st = kernelState();
@@ -451,6 +539,7 @@ bool isM6EnsembleActive(const victorios::sys::InitSupervisor& m6Supervisor) noex
 
 /// @brief Wait for all Application Processors to return to their idle threads after `M6` completion.
 /// @param onlineCpus Number of online logical CPUs.
+/// @satisfies VICTORIOS-ABI-001-11
 void drainApsAfterM6(uint32_t onlineCpus) noexcept
 {
     KernelState& st = kernelState();
@@ -485,6 +574,7 @@ void drainApsAfterM6(uint32_t onlineCpus) noexcept
 /// @brief Reset all dynamic thread, signal, and shared-region pools before launching an `M6` pass.
 /// @param pageBackend Active physical page backend.
 /// @param posixEpId Newly allocated POSIX server endpoint ID.
+/// @satisfies VICTORIOS-ABI-001-11
 void resetM6RuntimePools(KernelPageBackend& pageBackend, uint64_t posixEpId) noexcept
 {
     KernelState& st    = kernelState();
@@ -514,6 +604,7 @@ void resetM6RuntimePools(KernelPageBackend& pageBackend, uint64_t posixEpId) noe
 /// @brief Register AP idle threads and all 7 `M6` threads in the global scheduler.
 /// @param onlineCpus Number of online logical CPUs.
 /// @return True when the scheduler accepted all threads cleanly.
+/// @satisfies VICTORIOS-ABI-001-11
 bool populateM6Scheduler(uint32_t onlineCpus) noexcept
 {
     KernelState& st = kernelState();
@@ -522,7 +613,7 @@ bool populateM6Scheduler(uint32_t onlineCpus) noexcept
     }
     st.scheduler.setCpuCount(onlineCpus);
     for (uint32_t cpu = 1U; (cpu < onlineCpus) && (cpu < victorios::smp::kMaxSmpCpus); ++cpu) {
-        st.apIdleThreads[cpu]                = victorios::sched::ThreadControlBlock { };
+        st.apIdleThreads[cpu]                = victorios::sched::ThreadControlBlock {};
         st.apIdleThreads[cpu].tid            = 0x10000ULL + static_cast<uint64_t>(cpu);
         st.apIdleThreads[cpu].pml4Physical   = st.kernelPml4Phys;
         st.apIdleThreads[cpu].kernelStackTop = kernelBss().apKernelStacks[cpu].top();
@@ -542,6 +633,7 @@ bool populateM6Scheduler(uint32_t onlineCpus) noexcept
 /// @param userSpace Active `UserAddressSpace` helper.
 /// @param serverMods Array of 5 server boot modules.
 /// @param m6Supervisor Active `InitSupervisor` instance.
+/// @satisfies VICTORIOS-ABI-001-11
 void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const victorios::boot::BootModule* const (&serverMods)[5], victorios::sys::InitSupervisor& m6Supervisor) noexcept
 {
@@ -580,6 +672,7 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
 
 /// @brief Verify all 7 M6 threads exited with status zero.
 /// @return True when every thread in `m6Threads[0..6]` exited cleanly.
+/// @satisfies VICTORIOS-ABI-001-11
 bool verifyAllM6ThreadsExitedZero() noexcept
 {
     KernelState& st = kernelState();
@@ -594,16 +687,17 @@ bool verifyAllM6ThreadsExitedZero() noexcept
 } // namespace
 
 /// @brief Launch the Milestone 6 (`M6`) server ensemble and execute the configured program.
+/// @satisfies VICTORIOS-ABI-001-11
 bool runM6Program(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const M6ProgramConfig& cfg) noexcept
 {
-    M6IpcResources res { };
+    M6IpcResources res {};
     if ((cfg.blkMod == nullptr) || (cfg.initMod == nullptr) || !allocateM6IpcResources(pageBackend, res)) {
         return false;
     }
     resetM6RuntimePools(pageBackend, res.posixEpId);
     const victorios::boot::BootModule* serverMods[5] { cfg.drvMod, cfg.blkMod, cfg.vfsMod, cfg.netMod, cfg.posixMod };
-    victorios::sys::InitSupervisor m6Supervisor { };
+    victorios::sys::InitSupervisor m6Supervisor {};
     const bool ready = populateM6CoreCNodes(res, cfg.ramdiskFrameId) && populateM6DeviceCNodes()
         && populateM6PoolAndWorkerCNodes(res) && initM6ServerThreads(userSpace, serverMods, cfg.initMod, m6Supervisor)
         && initM6ClientThread(pageBackend, userSpace, cfg);

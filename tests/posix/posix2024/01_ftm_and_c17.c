@@ -6,9 +6,12 @@
 #include <stdlib.h>
 #include <stdnoreturn.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/time.h>
 #include <time.h>
 #include <uchar.h>
 #include <unistd.h>
+#include <utime.h>
 
 #ifdef _VICTORIOS_LEGACY_ISSUE7
 #error "_VICTORIOS_LEGACY_ISSUE7 must stay undefined under strict _POSIX_C_SOURCE=202405L"

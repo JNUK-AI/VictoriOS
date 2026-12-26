@@ -103,7 +103,7 @@ def _run_qemu(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired as exc:
-        print("QEMU SMP-4 boot test timed out after 60s", file=sys.stderr)
+        print("QEMU SMP-4 boot test timed out after 60 s", file=sys.stderr)
         if exc.stdout:
             print(exc.stdout, file=sys.stderr)
         if exc.stderr:

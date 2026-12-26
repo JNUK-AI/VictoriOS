@@ -24,8 +24,16 @@ typedef enum memory_order {
     memory_order_seq_cst = __ATOMIC_SEQ_CST
 } memory_order;
 
+#ifdef __cplusplus
+/// @brief Internal boolean alias for C++23 `<stdatomic.h>` compatibility.
+typedef bool __victorios_atomic_bool_t;
+#else
+/// @brief Internal boolean alias for C11/C17 `<stdatomic.h>`.
+typedef _Bool __victorios_atomic_bool_t;
+#endif
+
 /// @brief Atomic boolean type.
-typedef _Atomic(_Bool) atomic_bool;
+typedef _Atomic(__victorios_atomic_bool_t) atomic_bool;
 /// @brief Atomic character type.
 typedef _Atomic(char) atomic_char;
 /// @brief Atomic signed character type.
@@ -60,11 +68,15 @@ typedef _Atomic(uintptr_t) atomic_uintptr_t;
 /// @brief Atomic flag structure for lock-free test-and-set operations.
 typedef struct atomic_flag {
     /// @brief Backing atomic byte storage.
-    _Atomic(_Bool) _value;
+    _Atomic(__victorios_atomic_bool_t) _value;
 } atomic_flag;
 
 /// @brief Static initialiser for a cleared `atomic_flag`.
+#ifdef __cplusplus
+#define ATOMIC_FLAG_INIT { false }
+#else
 #define ATOMIC_FLAG_INIT { 0 }
+#endif
 
 /// @brief Initialise atomic object `obj` non-atomically with `value`.
 #define atomic_init(obj, value) __c11_atomic_init((obj), (value))
@@ -104,7 +116,7 @@ typedef struct atomic_flag {
 /// @brief Atomically set `flag` and return its previous value.
 /// @param flag Target atomic flag pointer.
 /// @return Previous flag state.
-static inline _Bool atomic_flag_test_and_set(volatile atomic_flag* flag)
+static inline __victorios_atomic_bool_t atomic_flag_test_and_set(volatile atomic_flag* flag)
 {
     return __c11_atomic_exchange(&flag->_value, 1, memory_order_seq_cst);
 }

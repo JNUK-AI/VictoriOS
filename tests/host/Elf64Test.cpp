@@ -24,7 +24,7 @@ std::vector<uint8_t> makeSyntheticElf()
 {
     std::vector<uint8_t> image(512U, 0U);
 
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -41,7 +41,7 @@ std::vector<uint8_t> makeSyntheticElf()
     hdr.phentsize = sizeof(Elf64ProgramHeader);
     hdr.phnum     = 2U;
 
-    Elf64ProgramHeader seg0 { };
+    Elf64ProgramHeader seg0 {};
     seg0.type   = kProgramTypeLoad;
     seg0.flags  = 5U;
     seg0.offset = 256U;
@@ -51,7 +51,7 @@ std::vector<uint8_t> makeSyntheticElf()
     seg0.memsz  = 64U;
     seg0.align  = 4096ULL;
 
-    Elf64ProgramHeader seg1 { };
+    Elf64ProgramHeader seg1 {};
     seg1.type   = kProgramTypeLoad;
     seg1.flags  = 6U;
     seg1.offset = 320U;
@@ -74,7 +74,7 @@ std::vector<uint8_t> makeSyntheticElf()
 TEST(Elf64Test, ParsesValidLoadSpanAndIteratesSegments)
 {
     const auto image = makeSyntheticElf();
-    LoadSpan span { };
+    LoadSpan span {};
     EXPECT_EQ(Elf64Parser::computeLoadSpan(image, span), ParseError::Ok);
     EXPECT_EQ(span.physicalStart, 0x1000000ULL);
     EXPECT_EQ(span.physicalEnd, 0x1004000ULL);
@@ -116,7 +116,7 @@ TEST(Elf64Test, DetectsAllMalformedHeaderAndSegmentErrors)
     EXPECT_EQ(Elf64Parser::validate(badEndian), ParseError::UnsupportedEndian);
 
     auto badMachine = makeSyntheticElf();
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     std::memcpy(&hdr, badMachine.data(), sizeof(hdr));
     hdr.machine = 3U;
     std::memcpy(badMachine.data(), &hdr, sizeof(hdr));
@@ -129,7 +129,7 @@ TEST(Elf64Test, DetectsAllMalformedHeaderAndSegmentErrors)
     EXPECT_EQ(Elf64Parser::validate(badPh), ParseError::InvalidProgramHeaderTable);
 
     auto noLoad = makeSyntheticElf();
-    Elf64ProgramHeader seg { };
+    Elf64ProgramHeader seg {};
     std::memcpy(&seg, noLoad.data() + sizeof(Elf64Header), sizeof(seg));
     seg.type = 0U;
     std::memcpy(noLoad.data() + sizeof(Elf64Header), &seg, sizeof(seg));
@@ -166,23 +166,23 @@ TEST(Elf64Test, DetectsAllMalformedHeaderAndSegmentErrors)
     seg.memsz  = 0ULL;
     std::memcpy(zeroMem.data() + sizeof(Elf64Header), &seg, sizeof(seg));
     std::memcpy(zeroMem.data() + sizeof(Elf64Header) + sizeof(seg), &seg, sizeof(seg));
-    LoadSpan unusedSpan { };
+    LoadSpan unusedSpan {};
     EXPECT_EQ(Elf64Parser::computeLoadSpan(zeroMem, unusedSpan), ParseError::NoLoadableSegments);
 
     EXPECT_EQ(Elf64Parser::computeLoadSpan(tiny, unusedSpan), ParseError::BufferTooSmall);
     EXPECT_EQ(
-        Elf64Parser::forEachLoadSegment(tiny, [](const Elf64ProgramHeader&, victorios::types::Span<const uint8_t>) { }),
+        Elf64Parser::forEachLoadSegment(tiny, [](const Elf64ProgramHeader&, victorios::types::Span<const uint8_t>) {}),
         ParseError::BufferTooSmall);
 }
 
 TEST(Elf64Test, SkipsNonLoadableSegmentsWhenMixedWithLoadSegments)
 {
     auto mixed = makeSyntheticElf();
-    Elf64ProgramHeader noteSeg { };
+    Elf64ProgramHeader noteSeg {};
     noteSeg.type = 4U; // PT_NOTE
     std::memcpy(mixed.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &noteSeg, sizeof(noteSeg));
 
-    LoadSpan span { };
+    LoadSpan span {};
     EXPECT_EQ(Elf64Parser::computeLoadSpan(mixed, span), ParseError::Ok);
     EXPECT_EQ(span.loadableCount, 1U);
 
@@ -207,7 +207,7 @@ std::vector<uint8_t> makeInterpElf(uint16_t objectType, bool withInterp, const c
     const size_t pathLen = withInterp ? std::strlen(interpPath) + 1U : 0U;
     std::vector<uint8_t> image(sizeof(Elf64Header) + 2U * sizeof(Elf64ProgramHeader) + 64U + pathLen, 0U);
 
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -224,7 +224,7 @@ std::vector<uint8_t> makeInterpElf(uint16_t objectType, bool withInterp, const c
     hdr.phnum     = withInterp ? 2U : 1U;
     std::memcpy(image.data(), &hdr, sizeof(hdr));
 
-    Elf64ProgramHeader load { };
+    Elf64ProgramHeader load {};
     load.type   = kProgramTypeLoad;
     load.flags  = kSegmentFlagRead | kSegmentFlagExec;
     load.offset = sizeof(Elf64Header) + hdr.phnum * sizeof(Elf64ProgramHeader);
@@ -236,7 +236,7 @@ std::vector<uint8_t> makeInterpElf(uint16_t objectType, bool withInterp, const c
     std::memcpy(image.data() + sizeof(Elf64Header), &load, sizeof(load));
 
     if (withInterp) {
-        Elf64ProgramHeader interp { };
+        Elf64ProgramHeader interp {};
         interp.type   = kProgramTypeInterp;
         interp.flags  = kSegmentFlagRead;
         interp.offset = load.offset + 64U;
@@ -273,7 +273,7 @@ TEST(Elf64InterpTest, ReadsObjectTypeFromHeader)
 TEST(Elf64InterpTest, ExtractsInterpPathWhenPresent)
 {
     const auto image = makeInterpElf(kObjectTypeDyn, true, "/lib/ld-victorios.so.1");
-    victorios::types::Span<const uint8_t> interp { };
+    victorios::types::Span<const uint8_t> interp {};
     ASSERT_EQ(Elf64Parser::extractInterpSpan(image, interp), ParseError::Ok);
     ASSERT_EQ(interp.size(), std::strlen("/lib/ld-victorios.so.1") + 1U);
     EXPECT_STREQ(reinterpret_cast<const char*>(interp.data()), "/lib/ld-victorios.so.1");
@@ -282,14 +282,14 @@ TEST(Elf64InterpTest, ExtractsInterpPathWhenPresent)
 TEST(Elf64InterpTest, ReportsEmptySpanWithoutInterpSegment)
 {
     const auto image = makeInterpElf(kObjectTypeExec, false, nullptr);
-    victorios::types::Span<const uint8_t> interp { };
+    victorios::types::Span<const uint8_t> interp {};
     EXPECT_EQ(Elf64Parser::extractInterpSpan(image, interp), ParseError::Ok);
     EXPECT_TRUE(interp.empty());
 }
 
 TEST(Elf64InterpTest, RejectsInvalidInterpPaths)
 {
-    victorios::types::Span<const uint8_t> interp { };
+    victorios::types::Span<const uint8_t> interp {};
 
     auto noNull                = makeInterpElf(kObjectTypeDyn, true, "/lib/ld.so");
     noNull[noNull.size() - 1U] = 'X';
@@ -299,7 +299,7 @@ TEST(Elf64InterpTest, RejectsInvalidInterpPaths)
     EXPECT_EQ(Elf64Parser::extractInterpSpan(emptyPath, interp), ParseError::InvalidInterpPath);
 
     auto badOffset = makeInterpElf(kObjectTypeDyn, true, "/lib/ld.so");
-    Elf64ProgramHeader interpPh { };
+    Elf64ProgramHeader interpPh {};
     std::memcpy(&interpPh, badOffset.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), sizeof(interpPh));
     interpPh.offset = 100000ULL;
     std::memcpy(badOffset.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &interpPh, sizeof(interpPh));
@@ -312,7 +312,7 @@ TEST(Elf64InterpTest, RejectsInvalidInterpPaths)
 TEST(Elf64Test, RejectsVaddrWraparoundAlignOverflowAndOverlappingLoadSegments)
 {
     auto vaddrWrap = makeSyntheticElf();
-    Elf64ProgramHeader seg { };
+    Elf64ProgramHeader seg {};
     std::memcpy(&seg, vaddrWrap.data() + sizeof(Elf64Header), sizeof(seg));
     seg.vaddr = UINT64_MAX - 16ULL;
     std::memcpy(vaddrWrap.data() + sizeof(Elf64Header), &seg, sizeof(seg));
@@ -342,7 +342,7 @@ TEST(Elf64Test, ExtractProgramHeaderInfoValidatesPtPhdrInsidePtLoad)
     using victorios::elf::ProgramHeaderInfo;
 
     std::vector<uint8_t> image(sizeof(Elf64Header) + 2U * sizeof(Elf64ProgramHeader) + 256U, 0U);
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -359,7 +359,7 @@ TEST(Elf64Test, ExtractProgramHeaderInfoValidatesPtPhdrInsidePtLoad)
     hdr.phnum     = 2U;
     std::memcpy(image.data(), &hdr, sizeof(hdr));
 
-    Elf64ProgramHeader load { };
+    Elf64ProgramHeader load {};
     load.type   = kProgramTypeLoad;
     load.flags  = kSegmentFlagRead | kSegmentFlagExec;
     load.offset = 0ULL;
@@ -370,7 +370,7 @@ TEST(Elf64Test, ExtractProgramHeaderInfoValidatesPtPhdrInsidePtLoad)
     load.align  = 4096ULL;
     std::memcpy(image.data() + sizeof(Elf64Header), &load, sizeof(load));
 
-    Elf64ProgramHeader phdrSeg { };
+    Elf64ProgramHeader phdrSeg {};
     phdrSeg.type   = kProgramTypePhdr;
     phdrSeg.flags  = kSegmentFlagRead;
     phdrSeg.offset = sizeof(Elf64Header);
@@ -380,7 +380,7 @@ TEST(Elf64Test, ExtractProgramHeaderInfoValidatesPtPhdrInsidePtLoad)
     phdrSeg.align  = 8ULL;
     std::memcpy(image.data() + sizeof(Elf64Header) + sizeof(Elf64ProgramHeader), &phdrSeg, sizeof(phdrSeg));
 
-    ProgramHeaderInfo info { };
+    ProgramHeaderInfo info {};
     ASSERT_EQ(Elf64Parser::extractProgramHeaderInfo(image, info), ParseError::Ok);
     EXPECT_EQ(info.phdrVaddr, 0x400000ULL + sizeof(Elf64Header));
 

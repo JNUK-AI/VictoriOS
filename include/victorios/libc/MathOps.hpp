@@ -22,6 +22,7 @@ inline constexpr double kSqrt2 = 1.41421356237309504880;
 /// @brief Reinterpret `double` bits as an unsigned 64-bit integer.
 /// @param x Input floating-point value.
 /// @return Raw `IEEE` 754 bit representation.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr uint64_t doubleToBits(double x) noexcept
 {
     return __builtin_bit_cast(uint64_t, x);
@@ -30,6 +31,7 @@ inline constexpr uint64_t doubleToBits(double x) noexcept
 /// @brief Reinterpret an unsigned 64-bit integer as `double`.
 /// @param bits Raw `IEEE` 754 bit representation.
 /// @return Resulting `double` value.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr double bitsToDouble(uint64_t bits) noexcept
 {
     return __builtin_bit_cast(double, bits);
@@ -38,6 +40,7 @@ inline constexpr double bitsToDouble(uint64_t bits) noexcept
 /// @brief Reinterpret `float` bits as an unsigned 32-bit integer.
 /// @param x Input single-precision floating-point value.
 /// @return Raw `IEEE` 754 bit representation.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr uint32_t floatToBits(float x) noexcept
 {
     return __builtin_bit_cast(uint32_t, x);
@@ -46,6 +49,7 @@ inline constexpr uint32_t floatToBits(float x) noexcept
 /// @brief Reinterpret an unsigned 32-bit integer as `float`.
 /// @param bits Raw `IEEE` 754 bit representation.
 /// @return Resulting `float` value.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr float bitsToFloat(uint32_t bits) noexcept
 {
     return __builtin_bit_cast(float, bits);
@@ -54,6 +58,7 @@ inline constexpr float bitsToFloat(uint32_t bits) noexcept
 /// @brief Test whether `x` is Not-a-Number (`NaN`).
 /// @param x Input `double` value.
 /// @return True when `x` is `NaN`.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr bool isNan(double x) noexcept
 {
     const uint64_t b = doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL;
@@ -63,6 +68,7 @@ inline constexpr bool isNan(double x) noexcept
 /// @brief Test whether `x` is positive or negative zero.
 /// @param x Input `double` value.
 /// @return True when `x` equals zero.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr bool isZero(double x) noexcept
 {
     return (doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL) == 0ULL;
@@ -72,6 +78,7 @@ inline constexpr bool isZero(double x) noexcept
 /// @param a First `double` value.
 /// @param b Second `double` value.
 /// @return True when `a` and `b` represent the same value.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr bool doubleEq(double a, double b) noexcept
 {
     return !isNan(a) && !isNan(b) && !(a < b) && !(b < a);
@@ -80,6 +87,7 @@ inline constexpr bool doubleEq(double a, double b) noexcept
 /// @brief Test whether `x` is positive or negative infinity.
 /// @param x Input `double` value.
 /// @return True when `x` is infinite.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr bool isInf(double x) noexcept
 {
     const uint64_t b = doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL;
@@ -89,6 +97,7 @@ inline constexpr bool isInf(double x) noexcept
 /// @brief Test whether `x` is finite (neither `NaN` nor infinite).
 /// @param x Input `double` value.
 /// @return True when `x` is finite.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr bool isFinite(double x) noexcept
 {
     const uint64_t b = doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL;
@@ -98,6 +107,7 @@ inline constexpr bool isFinite(double x) noexcept
 /// @brief Return sign bit of `x` (`true` when negative).
 /// @param x Input `double` value.
 /// @return True when the sign bit is set.
+/// @satisfies POSIX-2024-C17-001-103
 inline constexpr bool signBit(double x) noexcept
 {
     return (doubleToBits(x) >> 63U) != 0ULL;
@@ -107,6 +117,7 @@ inline constexpr bool signBit(double x) noexcept
 /// @param x Magnitude source value.
 /// @param y Sign source value.
 /// @return Combined `double` value.
+/// @satisfies POSIX-2024-C17-001-122
 inline constexpr double copySign(double x, double y) noexcept
 {
     const uint64_t mag  = doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL;
@@ -117,6 +128,7 @@ inline constexpr double copySign(double x, double y) noexcept
 /// @brief Compute absolute value of `x`.
 /// @param x Input `double` value.
 /// @return Non-negative magnitude of `x`.
+/// @satisfies POSIX-2024-C17-001-122
 inline constexpr double fAbs(double x) noexcept
 {
     return bitsToDouble(doubleToBits(x) & 0x7FFFFFFFFFFFFFFFULL);
@@ -125,6 +137,7 @@ inline constexpr double fAbs(double x) noexcept
 /// @brief Truncate `x` toward zero to an integral `double`.
 /// @param x Input `double` value.
 /// @return Integral part of `x`.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fTrunc(double x) noexcept
 {
     if (!isFinite(x))
@@ -142,6 +155,7 @@ inline double fTrunc(double x) noexcept
 /// @brief Compute largest integral value not greater than `x`.
 /// @param x Input `double` value.
 /// @return Floor of `x`.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fFloor(double x) noexcept
 {
     if (!isFinite(x))
@@ -155,6 +169,7 @@ inline double fFloor(double x) noexcept
 /// @brief Compute smallest integral value not less than `x`.
 /// @param x Input `double` value.
 /// @return Ceiling of `x`.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fCeil(double x) noexcept
 {
     if (!isFinite(x))
@@ -168,6 +183,7 @@ inline double fCeil(double x) noexcept
 /// @brief Round `x` to nearest integer, rounding halfway cases away from zero.
 /// @param x Input `double` value.
 /// @return Rounded integral value.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fRound(double x) noexcept
 {
     if (!isFinite(x))
@@ -179,6 +195,7 @@ inline double fRound(double x) noexcept
 /// @param x Dividend value.
 /// @param y Divisor value.
 /// @return Remainder with sign of `x`, or `NaN` on domain error.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fMod(double x, double y) noexcept
 {
     if (isNan(x) || isNan(y) || isInf(x) || isZero(y))
@@ -194,6 +211,7 @@ inline double fMod(double x, double y) noexcept
 /// @param x Significand value.
 /// @param exp Binary exponent adjustment.
 /// @return Scaled floating-point value.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fLdexp(double x, int exp) noexcept
 {
     if (!isFinite(x) || isZero(x) || (exp == 0))
@@ -215,6 +233,7 @@ inline double fLdexp(double x, int exp) noexcept
 /// @param x Input `double` value.
 /// @param expOut Output binary exponent pointer.
 /// @return Normalised significand, or `x` when zero or non-finite.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fFrexp(double x, int* expOut) noexcept
 {
     if (!isFinite(x) || isZero(x)) {
@@ -238,6 +257,7 @@ inline double fFrexp(double x, int* expOut) noexcept
 /// @brief Compute square root of `x`.
 /// @param x Non-negative input value.
 /// @return Square root of `x`, or `NaN` for negative inputs.
+/// @satisfies POSIX-2024-C17-001-122
 inline double fSqrt(double x) noexcept
 {
     if (isNan(x) || (x < 0.0))
@@ -259,6 +279,7 @@ inline double fSqrt(double x) noexcept
 /// @brief Compute base-`e` exponential `e^x`.
 /// @param x Exponent value.
 /// @return Exponential of `x`.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fExp(double x) noexcept
 {
     if (isNan(x))
@@ -282,6 +303,7 @@ inline double fExp(double x) noexcept
 /// @brief Compute natural logarithm `ln(x)`.
 /// @param x Positive input value.
 /// @return Natural logarithm, `-Inf` at zero, or `NaN` when negative.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fLog(double x) noexcept
 {
     if (isNan(x) || (x < 0.0))
@@ -310,6 +332,7 @@ inline double fLog(double x) noexcept
 /// @brief Compute base-10 logarithm of `x`.
 /// @param x Positive input value.
 /// @return Base-10 logarithm of `x`.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fLog10(double x) noexcept
 {
     return fLog(x) * kLog10E;
@@ -318,6 +341,7 @@ inline double fLog10(double x) noexcept
 /// @brief Compute base-2 logarithm of `x`.
 /// @param x Positive input value.
 /// @return Base-2 logarithm of `x`.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fLog2(double x) noexcept
 {
     return fLog(x) * kLog2E;
@@ -328,6 +352,7 @@ inline double fLog2(double x) noexcept
 /// @param expVal Exponent floating-point value.
 /// @param isOddInt True when `expVal` is an odd integer.
 /// @return Signed zero or infinity result.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fPowZeroBase(double base, double expVal, bool isOddInt) noexcept
 {
     if (expVal < 0.0) {
@@ -341,6 +366,7 @@ inline double fPowZeroBase(double base, double expVal, bool isOddInt) noexcept
 /// @param base Base floating-point value.
 /// @param expVal Exponent floating-point value.
 /// @return Power result following `IEEE` 754 special cases.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fPow(double base, double expVal) noexcept
 {
     if (isZero(expVal) || doubleEq(base, 1.0))
@@ -366,6 +392,7 @@ inline double fPow(double base, double expVal) noexcept
 /// @brief Compute sine of `x` in radians.
 /// @param x Angle in radians.
 /// @return Sine in `[-1, 1]`, or `NaN` for non-finite inputs.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fSin(double x) noexcept
 {
     if (!isFinite(x))
@@ -396,6 +423,7 @@ inline double fSin(double x) noexcept
 /// @brief Compute cosine of `x` in radians.
 /// @param x Angle in radians.
 /// @return Cosine in `[-1, 1]`, or `NaN` for non-finite inputs.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fCos(double x) noexcept
 {
     if (!isFinite(x))
@@ -406,6 +434,7 @@ inline double fCos(double x) noexcept
 /// @brief Compute tangent of `x` in radians.
 /// @param x Angle in radians.
 /// @return Tangent `sin(x) / cos(x)`.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fTan(double x) noexcept
 {
     return fSin(x) / fCos(x);
@@ -414,6 +443,7 @@ inline double fTan(double x) noexcept
 /// @brief Compute principal arc tangent of `x` in `[-pi/2, pi/2]`.
 /// @param x Input value.
 /// @return Angle in radians.
+/// @satisfies POSIX-2024-C17-001-123
 inline double fAtan(double x) noexcept
 {
     if (isNan(x))
@@ -455,6 +485,7 @@ inline double fAtan(double x) noexcept
 /// @param y Vertical coordinate.
 /// @param x Horizontal coordinate.
 /// @return Angle in radians.
+/// @satisfies POSIX-2024-C17-001-124
 inline double fAtan2(double y, double x) noexcept
 {
     if (isNan(x) || isNan(y))

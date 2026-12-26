@@ -4,7 +4,7 @@
 import sys
 import z3
 
-K_CNODE_SLOTS = z3.BitVecVal(208, 64)
+K_CNODE_SLOTS = z3.BitVecVal(216, 64)
 
 
 def prove(name: str, prop: z3.BoolRef) -> None:
@@ -26,23 +26,30 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/ipc/SyscallOps.hpp...")
-
+def _prove_cap_slot_and_packing() -> tuple[z3.BoolRef, z3.BoolRef]:
     # 1. 64-bit capability slot check prevents 64->32 truncation aliasing.
     slot = z3.BitVec("slot", 64)
     slot_ok = z3.ULT(slot, K_CNODE_SLOTS)
     low32 = z3.Extract(31, 0, slot)
     high32 = z3.Extract(63, 32, slot)
-    prove(
-        "cap_slot_rejects_high32_alias",
-        z3.Implies(high32 != z3.BitVecVal(0, 32), z3.Not(slot_ok)),
-    )
-    prove(
-        "cap_slot_exact_when_accepted",
-        z3.Implies(slot_ok, z3.ZeroExt(32, low32) == slot),
-    )
+    prove("cap_slot_rejects_high32_alias", z3.Implies(high32 != z3.BitVecVal(0, 32), z3.Not(slot_ok)))
+    prove("cap_slot_exact_when_accepted", z3.Implies(slot_ok, z3.ZeroExt(32, low32) == slot))
 
+    # 3. Fast IPC reply-recv 32-bit packing preserves both halves cleanly.
+    badge = z3.BitVec("badge", 64)
+    label = z3.BitVec("label", 64)
+    packed = (badge << 32) | (label & z3.BitVecVal(0xFFFFFFFF, 64))
+    prove(
+        "fast_ipc_packing_preserves_halves",
+        z3.And(
+            z3.Extract(63, 32, packed) == z3.Extract(31, 0, badge),
+            z3.Extract(31, 0, packed) == z3.Extract(31, 0, label),
+        ),
+    )
+    return slot_ok, z3.And(high32 != z3.BitVecVal(0, 32), z3.ULT(low32, z3.BitVecVal(216, 32)))
+
+
+def _prove_abs_real_ticks() -> z3.BoolRef:
     # 2. Overflow-free absolute realtime tick computation over the full 64-bit unsigned domain.
     u64_max = (1 << 64) - 1
     ns_per_sec = 1_000_000_000
@@ -66,7 +73,6 @@ def main() -> int:
     whole_i = rem_ns_i / ns_per_tick
     extra_i = z3.If(rem_ns_i % ns_per_tick != 0, 1, 0)
     ticks_i = z3.If(z3.Or(z3.Not(no_now_ovf_i), abs_ns_i <= rt_now_i), 1, whole_i + extra_i)
-
     prove(
         "abs_real_ticks_always_positive_and_no_u64_overflow",
         z3.Implies(
@@ -88,24 +94,17 @@ def main() -> int:
             ),
         ),
     )
+    return z3.And(in_bounds, no_now_ovf_i, abs_ns_i > rt_now_i, ticks_i > 1)
 
-    # 3. Fast IPC reply-recv 32-bit packing preserves both halves cleanly.
-    badge = z3.BitVec("badge", 64)
-    label = z3.BitVec("label", 64)
-    packed = (badge << 32) | (label & z3.BitVecVal(0xFFFFFFFF, 64))
-    prove(
-        "fast_ipc_packing_preserves_halves",
-        z3.And(
-            z3.Extract(63, 32, packed) == z3.Extract(31, 0, badge),
-            z3.Extract(31, 0, packed) == z3.Extract(31, 0, label),
-        ),
-    )
 
-    # 4. Non-vacuity checks.
+def main() -> int:
+    """Run all Z3 SMT proofs for SyscallOps.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/ipc/SyscallOps.hpp...")
+    slot_ok, alias_sat = _prove_cap_slot_and_packing()
+    ticks_sat = _prove_abs_real_ticks()
     check_sat("non_vacuous_valid_cap_slot", slot_ok)
-    check_sat("non_vacuous_high32_alias_rejected", z3.And(high32 != z3.BitVecVal(0, 32), z3.ULT(low32, z3.BitVecVal(208, 32))))
-    check_sat("non_vacuous_future_abs_real_ticks", z3.And(in_bounds, no_now_ovf_i, abs_ns_i > rt_now_i, ticks_i > 1))
-
+    check_sat("non_vacuous_high32_alias_rejected", alias_sat)
+    check_sat("non_vacuous_future_abs_real_ticks", ticks_sat)
     print("All Z3 SMT proofs for SyscallOps.hpp passed.")
     return 0
 

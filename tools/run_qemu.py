@@ -65,6 +65,27 @@ def patch_ramdisk(
     dst_tar.write_bytes(buf.getvalue())
 
 
+def add_display_args(parser: argparse.ArgumentParser) -> None:
+    """Register graphical window, display backend, and SMP arguments."""
+    parser.add_argument(
+        "--window",
+        action="store_true",
+        help="Open a graphical QEMU window (GTK by default) with mirrored stdio serial output",
+    )
+    parser.add_argument(
+        "--display",
+        choices=("none", "gtk", "sdl"),
+        default="none",
+        help="QEMU display backend (default: none for headless serial mode)",
+    )
+    parser.add_argument(
+        "--smp",
+        type=int,
+        default=1,
+        help="Number of virtual CPUs (default: 1)",
+    )
+
+
 def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
     """Parse command-line arguments for QEMU boot."""
     parser = argparse.ArgumentParser(description="Boot victorios in QEMU with OVMF.")
@@ -100,6 +121,7 @@ def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
         action="store_true",
         help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible",
     )
+    add_display_args(parser)
     return parser.parse_args()
 
 
@@ -149,16 +171,27 @@ def build_qemu_command(
     esp_run: pathlib.Path,
     disk_run: pathlib.Path,
 ) -> list[str]:
-    """Build the QEMU command-line invocation."""
+    """Build the QEMU command-line invocation.
+
+    @satisfies VICTORIOS-VTY-005-01
+    """
     cpu_model = "host" if (args.kvm and args.cpu == "Haswell") else args.cpu
+    display = "gtk" if (args.window and args.display == "none") else args.display
     cmd = ["qemu-system-x86_64", "-machine", "q35"]
     if args.kvm:
         cmd.append("-enable-kvm")
+    if args.smp > 1:
+        cmd.extend(["-smp", str(args.smp)])
     cmd.extend([
         "-device", "intel-iommu,intremap=off",
         "-cpu", cpu_model,
         "-m", args.memory,
-        "-nographic",
+    ])
+    if display == "none":
+        cmd.append("-nographic")
+    else:
+        cmd.extend(["-vga", "std", "-display", display, "-serial", "stdio"])
+    cmd.extend([
         "-no-reboot",
         "-netdev", "user,id=net0",
         "-device", "e1000,netdev=net0",

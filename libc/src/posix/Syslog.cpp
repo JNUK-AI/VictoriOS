@@ -11,9 +11,10 @@ namespace {
 
 /// @brief Create each missing parent directory of the sink path.
 /// @param path null-terminated sink file path starting with `/`.
+/// @satisfies POSIX-2024-STR-001-14
 void ensureSinkParents(const char* path) noexcept
 {
-    char buf[128] { };
+    char buf[128] {};
     size_t len = 0U;
     while (path[len] != '\0' && len + 1U < sizeof(buf)) {
         buf[len] = path[len];
@@ -29,6 +30,7 @@ void ensureSinkParents(const char* path) noexcept
 } // namespace
 
 /// @brief Append one formatted line to the guest syslog sink file.
+/// @satisfies POSIX-2024-STR-001-14
 void appendSyslogLine(const char* line)
 {
     if (line == nullptr)

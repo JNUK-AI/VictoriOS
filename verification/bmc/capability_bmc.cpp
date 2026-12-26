@@ -21,34 +21,17 @@ uint32_t __VERIFIER_nondet_uint(void);
 uint64_t __VERIFIER_nondet_ulong(void);
 }
 
-#if defined(__ESBMC__)
-extern "C" void __VERIFIER_assume(int condition);
-extern "C" void __VERIFIER_assert(int condition);
+extern "C" void __ESBMC_assume(bool);
+extern "C" void __ESBMC_assert(bool, const char*);
 /// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __VERIFIER_assume(condition)
+#define VICTORIOS_VERIFY_ASSUME(condition) __ESBMC_assume(static_cast<bool>(condition))
 /// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
-#elif defined(CPROVER)
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __CPROVER_assume(condition)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __CPROVER_assert((condition), #condition)
-#else
-#include <assert.h>
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) \
-    do {                                   \
-        if (!(condition))                  \
-            return;                        \
-    } while (0)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
-#endif
+#define VICTORIOS_VERIFY_ASSERT(condition) __ESBMC_assert(static_cast<bool>(condition), #condition)
 
 /// @brief Verify monotonic attenuation and query helpers on CapabilityRights.
 static void verifyCapabilityRights()
 {
-    const uint32_t mask = __VERIFIER_nondet_uint();
+    const uint32_t mask     = __VERIFIER_nondet_uint();
     const uint32_t allowed1 = __VERIFIER_nondet_uint();
     const uint32_t allowed2 = __VERIFIER_nondet_uint();
     const uint32_t required = __VERIFIER_nondet_uint();
@@ -77,15 +60,15 @@ static void verifyCapabilityMint()
     VICTORIOS_VERIFY_ASSUME(rawKind <= static_cast<uint8_t>(victorios::ipc::CapabilityKind::IoPort));
 
     const victorios::ipc::Capability input {
-        .kind = static_cast<victorios::ipc::CapabilityKind>(rawKind),
-        .rights = victorios::ipc::CapabilityRights { __VERIFIER_nondet_uint() },
+        .kind     = static_cast<victorios::ipc::CapabilityKind>(rawKind),
+        .rights   = victorios::ipc::CapabilityRights { __VERIFIER_nondet_uint() },
         .objectId = __VERIFIER_nondet_ulong(),
-        .badge = __VERIFIER_nondet_ulong(),
+        .badge    = __VERIFIER_nondet_ulong(),
     };
 
-    const uint32_t mask1 = __VERIFIER_nondet_uint();
+    const uint32_t mask1  = __VERIFIER_nondet_uint();
     const uint64_t badge1 = __VERIFIER_nondet_ulong();
-    const uint32_t mask2 = __VERIFIER_nondet_uint();
+    const uint32_t mask2  = __VERIFIER_nondet_uint();
     const uint64_t badge2 = __VERIFIER_nondet_ulong();
 
     const victorios::ipc::Capability derived1 = input.mint(mask1, badge1);
@@ -110,7 +93,11 @@ static void verifyCapabilityMint()
     VICTORIOS_VERIFY_ASSERT((derived2.rights.mask & ~input.rights.mask) == 0U);
     VICTORIOS_VERIFY_ASSERT((derived2.rights.mask & ~derived1.rights.mask) == 0U);
 
-    if (input.badge != 0ULL) {
+    if ((input.kind != victorios::ipc::CapabilityKind::Endpoint)
+        && (input.kind != victorios::ipc::CapabilityKind::MemoryFrame)) {
+        VICTORIOS_VERIFY_ASSERT(derived1.badge == 0ULL);
+        VICTORIOS_VERIFY_ASSERT(derived2.badge == 0ULL);
+    } else if (input.badge != 0ULL) {
         VICTORIOS_VERIFY_ASSERT(derived1.badge == input.badge);
         VICTORIOS_VERIFY_ASSERT(derived2.badge == input.badge);
     } else {
@@ -124,19 +111,19 @@ static void verifyCapabilityMint()
 static void verifyIoPortEncoding()
 {
     const uint16_t basePort = __VERIFIER_nondet_ushort();
-    const uint16_t count = __VERIFIER_nondet_ushort();
-    const uint16_t port = __VERIFIER_nondet_ushort();
+    const uint16_t count    = __VERIFIER_nondet_ushort();
+    const uint16_t port     = __VERIFIER_nondet_ushort();
 
     const uint64_t encoded = victorios::ipc::encodeIoPortRange(basePort, count);
-    const bool contains = victorios::ipc::ioPortRangeContains(encoded, port);
+    const bool contains    = victorios::ipc::ioPortRangeContains(encoded, port);
 
     if (count == 0U) {
         VICTORIOS_VERIFY_ASSERT(!contains);
     } else {
-        const uint32_t base32 = static_cast<uint32_t>(basePort);
+        const uint32_t base32  = static_cast<uint32_t>(basePort);
         const uint32_t count32 = static_cast<uint32_t>(count);
-        const uint32_t port32 = static_cast<uint32_t>(port);
-        const bool expected = port32 >= base32 && port32 < (base32 + count32);
+        const uint32_t port32  = static_cast<uint32_t>(port);
+        const bool expected    = port32 >= base32 && port32 < (base32 + count32);
         VICTORIOS_VERIFY_ASSERT(contains == expected);
     }
 }

@@ -34,7 +34,7 @@ TEST(LoopbackSocketTest, ConnectsAcceptsTransfersAndClosesStreamSockets)
     EXPECT_EQ(dupPort, port);
 
     const uint8_t tx[] = "ping";
-    uint8_t rx[16] { };
+    uint8_t rx[16] {};
     EXPECT_EQ(socks.recv(static_cast<int32_t>(acc), rx, sizeof(rx)), kErrAgain);
     EXPECT_EQ(socks.send(static_cast<int32_t>(cli), tx, sizeof(tx)), static_cast<int64_t>(sizeof(tx)));
     EXPECT_EQ(socks.recv(static_cast<int32_t>(acc), rx, sizeof(rx)), static_cast<int64_t>(sizeof(tx)));
@@ -69,7 +69,7 @@ TEST(LoopbackSocketTest, RejectsInvalidIdsExhaustionAndFaultPaths)
 
     uint16_t port = 0U;
     uint32_t ev   = 0U;
-    uint8_t buf[16] { };
+    uint8_t buf[16] {};
     const int32_t badIds[] = { -1, static_cast<int32_t>(kMaxLoopbackSockets), 0 };
     for (const int32_t id : badIds) {
         EXPECT_EQ(socks.bind(id, 0U, port), kErrBadCap);
@@ -84,7 +84,7 @@ TEST(LoopbackSocketTest, RejectsInvalidIdsExhaustionAndFaultPaths)
     }
 
     // Fill all slots to test kErrMFile and createPair rollback with 1 slot free.
-    int32_t ids[kMaxLoopbackSockets] { };
+    int32_t ids[kMaxLoopbackSockets] {};
     for (size_t i = 0U; i < kMaxLoopbackSockets; ++i) {
         const int64_t id = socks.create(kAfInet, kSockStream);
         ASSERT_GE(id, 0LL);
@@ -134,7 +134,7 @@ TEST(LoopbackSocketTest, HandlesBacklogLimitBufferFullWrapAroundAndCloseWithPend
     EXPECT_EQ(ev, 0U);
 
     // Fill backlog completely and confirm 5th client is refused.
-    int32_t clients[kMaxSocketBacklog + 1U] { };
+    int32_t clients[kMaxSocketBacklog + 1U] {};
     for (size_t i = 0U; i < kMaxSocketBacklog; ++i) {
         clients[i] = static_cast<int32_t>(socks.create(kAfInet, kSockStream));
         ASSERT_GE(clients[i], 0);
@@ -158,7 +158,7 @@ TEST(LoopbackSocketTest, HandlesBacklogLimitBufferFullWrapAroundAndCloseWithPend
     EXPECT_EQ(socks.send(clients[0], nullptr, 4U), kErrFault);
     EXPECT_EQ(socks.recv(acc, nullptr, 4U), kErrFault);
 
-    uint8_t payload[kSocketBufferBytes] { };
+    uint8_t payload[kSocketBufferBytes] {};
     for (size_t i = 0U; i < sizeof(payload); ++i)
         payload[i] = static_cast<uint8_t>(i & 0xFFU);
     ASSERT_EQ(socks.send(clients[0], payload, sizeof(payload)), static_cast<int64_t>(kSocketBufferBytes));
@@ -167,7 +167,7 @@ TEST(LoopbackSocketTest, HandlesBacklogLimitBufferFullWrapAroundAndCloseWithPend
     EXPECT_EQ(ev, 0U);
 
     // Partial drain + send exercises circular wrap-around.
-    uint8_t rx[kSocketBufferBytes] { };
+    uint8_t rx[kSocketBufferBytes] {};
     ASSERT_EQ(socks.recv(acc, rx, 100U), 100LL);
     ASSERT_EQ(socks.send(clients[0], payload, 100U), 100LL);
     ASSERT_EQ(socks.recv(acc, rx + 100U, kSocketBufferBytes - 100U), static_cast<int64_t>(kSocketBufferBytes - 100U));

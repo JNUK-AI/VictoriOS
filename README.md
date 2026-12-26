@@ -5,6 +5,7 @@
 **VictoriOS** is a formally verified `x86_64` Symmetric Multiprocessing (`SMP`) reference microkernel operating system (`OS`) written in C++23.
 It runs a sovereign, self-assessed base `POSIX.1-2024` (Issue 8) userland with zero third-party runtime dependencies.
 Every kernel module, server, and library function traces back to `SysML` v2 models and automated proofs.
+Branch `beagle` always contains the Core OS of VictoriOS, without external `userspace/libs/` packages.
 
 ---
 
@@ -17,7 +18,7 @@ Every kernel module, server, and library function traces back to `SysML` v2 mode
 | **C Library & Linker** | Freestanding C++23 `libc.a`, `libm.a`, `libc.so`, and static position-independent executable (`PIE`) `ld-victorios.so` |
 | **Interactive Userland** | Sovereign `/bin/sh` shell, `89` base `POSIX.1-2024` `XCU` utilities, and `89` `mdoc(7)` manual pages |
 | **Boot, Storage & Net** | Custom `UEFI` loader, Intel VT-d `IOMMU`, `TAR` ramdisk, cached `ext2` on `AHCI`/`SATA`, and `IPv4` on `e1000` `NIC` |
-| **Formal Verification** | `504` concrete `SysML` v2 reqs, `6` `TLA+`, `13` `Z3` `SMT`, `55` `ESBMC`, `72` `GTest` suites, `0` orphans |
+| **Formal Verification** | `888` concrete `SysML` v2 reqs, `8` `TLA+`, `17` `Z3` `SMT`, `69` `ESBMC`, `78` `GTest` suites, `0` orphans |
 
 *Acronyms introduced here: virtual Dynamic Shared Object (`vDSO`), Satisfiability Modulo Theories (`SMT`).*
 
@@ -98,7 +99,8 @@ For low-level internal symbols and lock ordering, see [ARCHITECTURE.md](ARCHITEC
 
 - Load static and dynamic `ELF64` binaries with `ld-victorios.so`, shared libraries (`libc.so`), and `dlopen`.
 - Run multi-threaded workloads with `POSIX` threads, mutexes, condition variables, signals, `AIO`, and `mmap`.
-- Exchange data over pipes, `POSIX`/`SysV` `IPC`, and loopback or `e1000` `IPv4` sockets (`UDP`/`TCP`).
+- Exchange data over pipes, `POSIX`/`SysV` `IPC`, batched futex-sleeping `poll`, `256 MB` shared regions, and `AF_UNIX` `SCM_RIGHTS`.
+- Support loopback and `e1000` `IPv4` sockets (`UDP`/`TCP`), mount providers, and a hosted-`ABI` landing pad (`dl_iterate_phdr`, `__cxa_thread_atexit_impl`).
 
 ### 3. Contain Faults Behind Capability-Checked Servers
 
@@ -115,8 +117,8 @@ For low-level internal symbols and lock ordering, see [ARCHITECTURE.md](ARCHITEC
 ### 5. Prove Code Against Formal Models
 
 - Tag every `SysML` v2 requirement with an authoritative `@NormativeRef` standard and clause.
-- Check models and C++23 code with `6` `TLA+` models, `13` `Z3` `SMT` proofs, and `55` `ESBMC` vacuity probes.
-- Run `72` host `GTest` suites (`394` tests), `gcov` coverage, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
+- Check models and C++23 code with `8` `TLA+` models, `17` `Z3` `SMT` proofs, and `69` `ESBMC` vacuity probes.
+- Run `78` host `GTest` suites (`435` tests), `gcov` coverage, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
 
 ---
 
@@ -197,7 +199,7 @@ VictoriOS is a verified reference OS, not a general-purpose desktop distribution
 | **Hardware Drivers** | `AHCI`/`SATA`, `e1000`, `PCI`, `COM1` `UART`, `CMOS` `RTC`, `LAPIC`/`IOAPIC` | `NVMe`, `VirtIO`, `USB`, `Wi-Fi`, `GPU`, audio, `PS/2`, `ACPI` `AML` |
 | **Filesystems** | `ext2`, in-memory `VFS`, `TAR` ramdisk, `procfs` | `ext4`, runtime `FAT32`, `ZFS`, `Btrfs`, `NTFS`, `NFS`, journaling |
 | **Net & Security** | `IPv4`, `W^X`, `SMEP`/`SMAP`, `IOMMU`, `ChaCha20`, sealed `RELRO` | `IPv6`, `TLS`, firewall, `DHCP` daemon, `SSH`, `KASLR`, `MAC` |
-| **User Interface** | Serial console and `PTY` terminal sessions | Display server, window manager, `PAM`, login or package manager |
+| **User Interface** | Serial console, `PTY`, optional `UEFI` `GOP` framebuffer `VT100` `VTY`, `/dev/fb0`, and `/dev/input0` (`PS/2`) | Display server, window manager, `PAM`, login or package manager |
 | **Standards & Add-Ons** | Self-assessed base `POSIX.1-2024`; external `userspace/{drivers,libs,programs}/` | Formal certification; `CD`/`SD`/`UP` groups, `libcrypt` ([exclusions](docs/posix-exclusions.md)) |
 
 ---
@@ -206,7 +208,7 @@ VictoriOS is a verified reference OS, not a general-purpose desktop distribution
 
 Install host tools: `clang`, `clang++`, `lld-link`, `ld.lld`, `g++`, `gcov`, `cmake`, `ninja`, `gtest`, `clang-format`, `doxygen`, `qemu-system-x86_64`, `edk2-ovmf`, `dosfstools`, `mtools`, `python3`, and `curl`.
 
-Configure, build, and run all `12` CMake Test (`CTest`) quality gates:
+Configure, build, and run all `13` CMake Test (`CTest`) quality gates:
 
 ```bash
 cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
@@ -214,10 +216,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure -V
 ```
 
-Boot the interactive `/bin/sh` shell in `QEMU` (pass `--with-selftests` or `--kvm` as needed):
+Boot the interactive `/bin/sh` shell in `QEMU`.
+Pass `--window` for the framebuffer `VTY` window, `--with-selftests` for boot checks, or `--kvm` for acceleration:
 
 ```bash
 python3 tools/run_qemu.py
+python3 tools/run_qemu.py --window
 ```
 
 Run the calibrated Core OS benchmark suite (supports `--skip-selftests`, `--kvm`, and `--compare-rev <git-ref>`):
@@ -245,6 +249,7 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 | `host_sanitisers_and_fuzz_check` | `ASan`/`UBSan` core suites plus `2` `libFuzzer` targets | Clang (`tools/vanguard`) |
 | `test_matrix_check` | `11`-discipline full-spectrum testing matrix with zero waivers | Python (`tools/vanguard`) |
 | `code_standards_check` | Clean Code, Object-Oriented Programming (`OOP`), namespaces, and `MISRA` C++:2023 rules | `libclang` + Python (`tools/vanguard`) |
+| `module_dag_check` | Acyclic header dependency graph matching `ModuleDagSpec` | Python (`tools/vanguard`) |
 
 ---
 
@@ -281,7 +286,11 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 
 ---
 
-## Naming
+## Core OS Branch (`beagle`) and Naming
 
+![HMS Beagle](docs/assets/hms-beagle.webp)
+
+Branch `beagle` is the branch that always contains the Core OS of VictoriOS.
+External libraries under `userspace/libs/` stay outside this branch.
 The OS honours `HMS` Victory, flagship at the Battle of Trafalgar (1805).
 Branch `beagle` honours `HMS` Beagle, a Royal Navy survey brig-sloop (1820).

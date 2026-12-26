@@ -5,6 +5,6 @@
 int main(void)
 {
     static const char message[] = "[VICTORIOS] dynamic hello: OK\n";
-    const ssize_t written       = write(1, message, sizeof(message) - 1U);
+    const ssize_t written = write(1, message, sizeof(message) - 1U);
     return written == (ssize_t)(sizeof(message) - 1U) ? 0 : 1;
 }

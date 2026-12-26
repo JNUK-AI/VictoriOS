@@ -16,14 +16,14 @@ using victorios::types::StringView;
 
 LinkMapError addObject(LinkMapTable& table, const char* soname, uint32_t& outIndex)
 {
-    const DynamicInfo dyn { };
+    const DynamicInfo dyn {};
     return table.add(StringView(soname), 0x400000ULL, dyn, 1ULL, outIndex);
 }
 
 TEST(LinkMapTableTest, AddStoresObjectFields)
 {
     LinkMapTable table;
-    DynamicInfo dyn { };
+    DynamicInfo dyn {};
     dyn.strTab     = 0x1234ULL;
     uint32_t index = 99U;
     EXPECT_EQ(table.add(StringView("libc.so"), 0x500000ULL, dyn, 3ULL, index), LinkMapError::Ok);
@@ -63,9 +63,9 @@ TEST(LinkMapTableTest, AddRejectsLongSoname)
     LinkMapTable table;
     uint32_t index = 0U;
     const std::string tooLong(kLinkMapSonameMax + 1U, 'x');
-    EXPECT_EQ(table.add(StringView(tooLong.c_str()), 0ULL, DynamicInfo { }, 0ULL, index), LinkMapError::SonameTooLong);
+    EXPECT_EQ(table.add(StringView(tooLong.c_str()), 0ULL, DynamicInfo {}, 0ULL, index), LinkMapError::SonameTooLong);
     const std::string exactMax(kLinkMapSonameMax, 'y');
-    EXPECT_EQ(table.add(StringView(exactMax.c_str()), 0ULL, DynamicInfo { }, 0ULL, index), LinkMapError::Ok);
+    EXPECT_EQ(table.add(StringView(exactMax.c_str()), 0ULL, DynamicInfo {}, 0ULL, index), LinkMapError::Ok);
 }
 
 TEST(LinkMapTableTest, AddRejectsFullTable)
@@ -74,7 +74,7 @@ TEST(LinkMapTableTest, AddRejectsFullTable)
     for (uint32_t i = 0U; i < kLinkMapCapacity; ++i) {
         const std::string name = "obj" + std::to_string(i);
         uint32_t index         = 0U;
-        ASSERT_EQ(table.add(StringView(name.c_str()), 0ULL, DynamicInfo { }, 0ULL, index), LinkMapError::Ok);
+        ASSERT_EQ(table.add(StringView(name.c_str()), 0ULL, DynamicInfo {}, 0ULL, index), LinkMapError::Ok);
     }
     uint32_t index = 0U;
     EXPECT_EQ(addObject(table, "overflow.so", index), LinkMapError::TableFull);
@@ -105,7 +105,7 @@ TEST(LinkMapTableTest, InvalidIndicesReturnNotFound)
     EXPECT_EQ(table.retain(99U), LinkMapError::NotFound);
     EXPECT_EQ(table.release(99U, unload), LinkMapError::NotFound);
     EXPECT_EQ(table.remove(99U), LinkMapError::NotFound);
-    EXPECT_EQ(table.linkDependencies(99U, { }), LinkMapError::NotFound);
+    EXPECT_EQ(table.linkDependencies(99U, {}), LinkMapError::NotFound);
     EXPECT_EQ(table.release(0U, unload), LinkMapError::NotFound);
 }
 
@@ -185,7 +185,7 @@ TEST(LinkMapTableTest, LinkDependenciesRejectsTooManyNames)
     LinkMapTable table;
     uint32_t foo = 0U;
     ASSERT_EQ(addObject(table, "libfoo.so", foo), LinkMapError::Ok);
-    const StringView many[kLinkMapNeededMax + 1U] = { };
+    const StringView many[kLinkMapNeededMax + 1U] = {};
     EXPECT_EQ(table.linkDependencies(foo, many), LinkMapError::TooManyDependencies);
 }
 

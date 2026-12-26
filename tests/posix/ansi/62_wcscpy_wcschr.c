@@ -1,7 +1,6 @@
 #include "common.h"
 #include <wchar.h>
-int main(void)
-{
+int main(void) {
     wchar_t buf[16];
     wcscpy(buf, L"banana");
     CHECK(wcschr(buf, L'n') == buf + 2);

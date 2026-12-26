@@ -72,7 +72,7 @@ public:
         return &buffer;
     }
 
-    victorios::ipc::SharedIpcBuffer buffer { };
+    victorios::ipc::SharedIpcBuffer buffer {};
     std::vector<SyscallCall> calls;
     std::vector<uint64_t> ipcOps;
     std::vector<int64_t> writeReplies;
@@ -226,7 +226,7 @@ TEST(LibcPhase1Test, CopiesBuffersAndHandlesPosixCallErrors)
     EXPECT_EQ(transport.buffer.data[3], 4U);
     EXPECT_EQ(client.copyData(nullptr, 4U), 0U);
 
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     transport.ipcTransportRc = -5LL;
     EXPECT_EQ(client.posixCall(victorios::ipc::PosixOp::GetPid, 0ULL, 0ULL, 0ULL, rep), -5LL);
     transport.ipcTransportRc = 0LL;

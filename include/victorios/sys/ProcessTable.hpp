@@ -76,6 +76,7 @@ inline constexpr uint8_t kStopRunning = 0U;
 inline constexpr uint8_t kStopStopped = 1U;
 
 /// @brief Execution lifecycle state of a POSIX process table entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-05
 enum class ProcessState : uint8_t {
     /// @brief Free slot containing no process record.
     Unused = 0U,
@@ -88,6 +89,7 @@ enum class ProcessState : uint8_t {
 };
 
 /// @brief Process descriptor holding Process Identifier (PID), parent PID, signals, and open file descriptors.
+/// @satisfies VICTORIOS-SRV-POSIX-001-05
 struct ProcessEntry {
     /// @brief Positive unique POSIX process identifier.
     int32_t pid { 0 };
@@ -112,15 +114,15 @@ struct ProcessEntry {
     /// @brief One-time token authenticating a forked child's first `RegisterTid` bind.
     uint64_t forkBindToken { 0ULL };
     /// @brief Per-process open reference count for each named POSIX message queue slot.
-    uint32_t mqOpenRefs[kProcessMaxMqs] { };
+    uint32_t mqOpenRefs[kProcessMaxMqs] {};
     /// @brief Per-process observed generation identifier for each message queue slot.
-    uint64_t mqOpenGen[kProcessMaxMqs] { };
+    uint64_t mqOpenGen[kProcessMaxMqs] {};
     /// @brief Per-process granted access mask (`kAccessRead` / `kAccessWrite`) per message queue slot.
-    uint8_t mqAccessMask[kProcessMaxMqs] { };
+    uint8_t mqAccessMask[kProcessMaxMqs] {};
     /// @brief Per-process open reference count for each named POSIX semaphore slot.
-    uint32_t semOpenRefs[kProcessMaxSems] { };
+    uint32_t semOpenRefs[kProcessMaxSems] {};
     /// @brief Per-process observed generation identifier for each semaphore slot.
-    uint64_t semOpenGen[kProcessMaxSems] { };
+    uint64_t semOpenGen[kProcessMaxSems] {};
     /// @brief True when a verified `setuid` elevation awaits kernel confirmation.
     bool pendingSetUidValid { false };
     /// @brief Target effective and saved `UID` awaiting kernel confirmation.
@@ -138,11 +140,11 @@ struct ProcessEntry {
     /// @brief File creation permission mask (`umask`).
     uint32_t umask { 0x12U };
     /// @brief Soft resource limits indexed by `RLIMIT_*`.
-    uint64_t rlimCur[kMaxRlimitSlots] { };
+    uint64_t rlimCur[kMaxRlimitSlots] {};
     /// @brief Hard resource limits indexed by `RLIMIT_*`.
-    uint64_t rlimMax[kMaxRlimitSlots] { };
+    uint64_t rlimMax[kMaxRlimitSlots] {};
     /// @brief Current working directory string initialised to "/".
-    char cwd[kMaxCwdLen] { };
+    char cwd[kMaxCwdLen] {};
     /// @brief Per-process POSIX credentials inherited from the parent on `fork()`.
     ProcessCredentials creds { ProcessCredentials::root() };
     /// @brief Per-process `chroot` root directory path initialised to "/".
@@ -172,7 +174,7 @@ struct ProcessEntry {
     /// @brief Short executable name reported in `/proc/<pid>/stat`.
     char comm[kMaxCommLen] { 's', 'h', '\0' };
     /// @brief Per-process open file descriptor table.
-    FdTable fds { };
+    FdTable fds {};
 
     /// @brief Initialise default POSIX resource limits on a process entry.
     constexpr void initDefaultLimits() noexcept
@@ -190,6 +192,7 @@ struct ProcessEntry {
 inline constexpr int32_t kMaxProcessPid = 0xFFFFFE;
 
 /// @brief Fixed-capacity POSIX process hierarchy, wait, and signal table.
+/// @satisfies VICTORIOS-SRV-POSIX-001-05
 class ProcessTable {
 public:
     /// @brief Construct an uninitialized ProcessTable.
@@ -200,7 +203,7 @@ public:
     int32_t createInitProcess() noexcept
     {
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
-            m_procs[i]        = ProcessEntry { };
+            m_procs[i]        = ProcessEntry {};
             m_byClientSlot[i] = nullptr;
         }
 
@@ -351,7 +354,7 @@ public:
             if ((m_procs[i].clientSlot < kMaxProcesses) && (m_byClientSlot[m_procs[i].clientSlot] == &m_procs[i]))
                 m_byClientSlot[m_procs[i].clientSlot] = nullptr;
             ProcessEntry& child = m_procs[i];
-            child               = ProcessEntry { };
+            child               = ProcessEntry {};
             child.pid           = allocatedPid;
             child.ppid          = parentPid;
             child.state         = ProcessState::Running;
@@ -456,7 +459,7 @@ public:
             if ((parent != nullptr) && (parent->state == ProcessState::Running)) {
                 parent->pendingSignals |= (1U << kSigChld);
                 if (parent->noCldWait)
-                    *proc = ProcessEntry { };
+                    *proc = ProcessEntry {};
             }
         }
         return true;
@@ -737,9 +740,9 @@ private:
     }
 
     /// @brief Fixed array of POSIX process slots.
-    ProcessEntry m_procs[kMaxProcesses] { };
+    ProcessEntry m_procs[kMaxProcesses] {};
     /// @brief Direct `O(1)` lookup table mapping client `IPC` pool slots to active entries.
-    ProcessEntry* m_byClientSlot[kMaxProcesses] { };
+    ProcessEntry* m_byClientSlot[kMaxProcesses] {};
     /// @brief Next monotonic process identifier cursor wrapping within `[2, kMaxProcessPid]`.
     int32_t m_nextPid { 1 };
 };

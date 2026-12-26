@@ -10,7 +10,7 @@ namespace {
 using namespace victorios::hal;
 
 struct MockPhysMem {
-    static inline std::unordered_map<uint64_t, const uint8_t*> regions { };
+    static inline std::unordered_map<uint64_t, const uint8_t*> regions {};
 
     static void reset()
     {
@@ -57,7 +57,7 @@ void finalizeRsdpChecksums(AcpiRsdp& rsdp)
 
 struct MockIoApicMmio {
     static inline uint32_t sel { 0U };
-    static inline std::unordered_map<uint32_t, uint32_t> regs { };
+    static inline std::unordered_map<uint32_t, uint32_t> regs {};
 
     static void reset(uint8_t id, uint8_t ver, uint8_t maxRedir)
     {
@@ -96,7 +96,7 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     MockPhysMem::reset();
 
     // Build MADT containing Local APIC (2 CPUs, 1 disabled), IOAPIC, ISO, and 64-bit LAPIC override.
-    uint8_t madtBuf[sizeof(AcpiMadtHeader) + 8U + 8U + 12U + 10U + 12U] { };
+    uint8_t madtBuf[sizeof(AcpiMadtHeader) + 8U + 8U + 12U + 10U + 12U] {};
     auto* madt = reinterpret_cast<AcpiMadtHeader*>(madtBuf);
     std::memcpy(madt->sdt.signature, "APIC", 4U);
     madt->sdt.length   = static_cast<uint32_t>(sizeof(madtBuf));
@@ -145,11 +145,11 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     finalizeSdtChecksum(madtBuf, sizeof(madtBuf));
 
     // Build unrelated DSDT + MADT pointers inside XSDT.
-    uint8_t dummySdt[sizeof(AcpiSdtHeader)] { };
+    uint8_t dummySdt[sizeof(AcpiSdtHeader)] {};
     std::memcpy(dummySdt, "FACP", 4U);
     reinterpret_cast<AcpiSdtHeader*>(dummySdt)->length = sizeof(AcpiSdtHeader);
 
-    uint8_t xsdtBuf[sizeof(AcpiSdtHeader) + 16U] { };
+    uint8_t xsdtBuf[sizeof(AcpiSdtHeader) + 16U] {};
     auto* xsdt = reinterpret_cast<AcpiSdtHeader*>(xsdtBuf);
     std::memcpy(xsdt->signature, "XSDT", 4U);
     xsdt->length              = static_cast<uint32_t>(sizeof(xsdtBuf));
@@ -157,7 +157,7 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     std::memcpy(xsdtBuf + sizeof(AcpiSdtHeader), entries, sizeof(entries));
     finalizeSdtChecksum(xsdtBuf, sizeof(xsdtBuf));
 
-    AcpiRsdp rsdp { };
+    AcpiRsdp rsdp {};
     std::memcpy(rsdp.signature, "RSD PTR ", 8U);
     rsdp.revision    = 2U;
     rsdp.length      = sizeof(AcpiRsdp);
@@ -169,7 +169,7 @@ TEST(AcpiIoApicTest, ParsesXsdtAndMadtTopologyAndResolvesIsaOverrides)
     MockPhysMem::mapRegion(0x300000ULL, xsdtBuf);
     MockPhysMem::mapRegion(0x400000ULL, &rsdp);
 
-    MadtInfo info { };
+    MadtInfo info {};
     ASSERT_TRUE(AcpiMadtParser<MockPhysMem>::parse(0x400000ULL, info));
     EXPECT_EQ(info.lapicAddress, 0x00000001FEE00000ULL);
     ASSERT_EQ(info.cpuCount, 1U);
@@ -196,14 +196,14 @@ TEST(AcpiIoApicTest, SupportsRsdtFallbackAndRejectsInvalidTables)
 {
     MockPhysMem::reset();
 
-    uint8_t madtBuf[sizeof(AcpiMadtHeader)] { };
+    uint8_t madtBuf[sizeof(AcpiMadtHeader)] {};
     auto* madt = reinterpret_cast<AcpiMadtHeader*>(madtBuf);
     std::memcpy(madt->sdt.signature, "APIC", 4U);
     madt->sdt.length   = sizeof(AcpiMadtHeader);
     madt->lapicAddress = 0xFEE00000U;
     finalizeSdtChecksum(madtBuf, sizeof(madtBuf));
 
-    uint8_t rsdtBuf[sizeof(AcpiSdtHeader) + 8U] { };
+    uint8_t rsdtBuf[sizeof(AcpiSdtHeader) + 8U] {};
     auto* rsdt = reinterpret_cast<AcpiSdtHeader*>(rsdtBuf);
     std::memcpy(rsdt->signature, "RSDT", 4U);
     rsdt->length              = sizeof(rsdtBuf);
@@ -211,7 +211,7 @@ TEST(AcpiIoApicTest, SupportsRsdtFallbackAndRejectsInvalidTables)
     std::memcpy(rsdtBuf + sizeof(AcpiSdtHeader), entries, sizeof(entries));
     finalizeSdtChecksum(rsdtBuf, sizeof(rsdtBuf));
 
-    AcpiRsdp rsdp { };
+    AcpiRsdp rsdp {};
     std::memcpy(rsdp.signature, "RSD PTR ", 8U);
     rsdp.revision    = 0U;
     rsdp.rsdtAddress = 0x300000U;
@@ -221,7 +221,7 @@ TEST(AcpiIoApicTest, SupportsRsdtFallbackAndRejectsInvalidTables)
     MockPhysMem::mapRegion(0x300000ULL, rsdtBuf);
     MockPhysMem::mapRegion(0x400000ULL, &rsdp);
 
-    MadtInfo info { };
+    MadtInfo info {};
     EXPECT_TRUE(AcpiMadtParser<MockPhysMem>::parse(0x400000ULL, info));
     EXPECT_EQ(info.lapicAddress, 0xFEE00000ULL);
 
@@ -234,7 +234,7 @@ TEST(AcpiIoApicTest, SupportsRsdtFallbackAndRejectsInvalidTables)
     madtBuf[10] ^= 0x55U;
 
     // Corrupt MADT record length and verify bounded parser rejects overrun.
-    uint8_t badRecMadt[sizeof(AcpiMadtHeader) + 4U] { };
+    uint8_t badRecMadt[sizeof(AcpiMadtHeader) + 4U] {};
     std::memcpy(badRecMadt, madtBuf, sizeof(AcpiMadtHeader));
     reinterpret_cast<AcpiMadtHeader*>(badRecMadt)->sdt.length = sizeof(badRecMadt);
     badRecMadt[sizeof(AcpiMadtHeader) + 0]                    = 1U;

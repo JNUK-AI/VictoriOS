@@ -2,13 +2,11 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (pid == 0) {
-        for (;;)
-            usleep(10000);
+        for (;;) usleep(10000);
     }
     CHECK(kill(pid, SIGTERM) == 0);
     int st = 0;

@@ -11,9 +11,7 @@
 #include <complex.h>
 #include <math.h>
 
-#ifdef __cplusplus
-#error "tgmath.h is a C-only header; use math.h/complex.h in C++"
-#endif
+#ifndef __cplusplus
 
 /* Helper macros for type-generic dispatch.  The order of _Generic
    associations matters: more specific types must appear before general
@@ -149,5 +147,7 @@
 #define conj(z) __tgmath_unary_real(conj, z)
 #define creal(z) __tgmath_unary_real(creal, z)
 #define cproj(z) __tgmath_unary_real(cproj, z)
+
+#endif /* !__cplusplus */
 
 #endif /* _VICTORIOS_TGMATH_H */

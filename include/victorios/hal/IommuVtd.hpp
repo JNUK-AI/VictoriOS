@@ -119,6 +119,7 @@ inline constexpr uint8_t kVtdMaxPciDevices = 32U;
 inline constexpr uint8_t kVtdMaxPciFunctions = 8U;
 
 /// @brief Packed `ACPI` `DMAR` header preceding remapping structure records.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 struct [[gnu::packed]] AcpiDmarHeader {
     /// @brief Standard 36-byte `ACPI` `SDT` header (`"DMAR"`).
     AcpiSdtHeader sdt;
@@ -133,6 +134,7 @@ struct [[gnu::packed]] AcpiDmarHeader {
 static_assert(sizeof(AcpiDmarHeader) == 48U, "AcpiDmarHeader must be 48 bytes");
 
 /// @brief Discovered `DRHD` hardware remapping unit from `ACPI` `DMAR`.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 struct DrhdUnit {
     /// @brief Page-aligned physical `MMIO` base address of the VT-d unit.
     uint64_t registerBase { 0ULL };
@@ -145,9 +147,10 @@ struct DrhdUnit {
 };
 
 /// @brief Aggregated `DRHD` topology parsed from the `ACPI` `DMAR` table.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 struct DmarInfo {
     /// @brief Parsed `DRHD` unit descriptors.
-    DrhdUnit units[kMaxDmarUnits] { };
+    DrhdUnit units[kMaxDmarUnits] {};
     /// @brief Count of valid descriptors stored in `units`.
     size_t unitCount { 0U };
     /// @brief Host address width minus one reported by the `DMAR` header.
@@ -155,6 +158,7 @@ struct DmarInfo {
 };
 
 /// @brief 16-byte Intel VT-d root table entry mapping one `PCI` bus to a context table.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 struct VtdRootEntry {
     /// @brief Low 64-bit word holding present bit and context-table physical address.
     uint64_t lo { 0ULL };
@@ -165,6 +169,7 @@ struct VtdRootEntry {
 static_assert(sizeof(VtdRootEntry) == 16U, "VtdRootEntry must be 16 bytes");
 
 /// @brief 16-byte Intel VT-d context table entry binding one `PCI` function to a domain.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 struct VtdContextEntry {
     /// @brief Low 64-bit word holding present bit and `SLPT` root physical address.
     uint64_t lo { 0ULL };
@@ -176,6 +181,7 @@ static_assert(sizeof(VtdContextEntry) == 16U, "VtdContextEntry must be 16 bytes"
 
 /// @brief Concept-parameterized `ACPI` `DMAR` parser locating Intel VT-d units.
 /// @tparam Mem Physical memory reader satisfying `PhysReadBackend`.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 template <PhysReadBackend Mem> class AcpiDmarParser {
 public:
     /// @brief Locate and parse the `ACPI` `DMAR` table starting from `rsdpPhys`.
@@ -185,7 +191,7 @@ public:
     /// @return True when valid `RSDP`, `RSDT`/`XSDT`, and `DMAR` tables parse cleanly.
     static bool parse(uint64_t rsdpPhys, DmarInfo& outInfo) noexcept
     {
-        outInfo                    = DmarInfo { };
+        outInfo                    = DmarInfo {};
         const AcpiDmarHeader* dmar = locateDmar(rsdpPhys);
         if (dmar == nullptr)
             return false;
@@ -364,6 +370,7 @@ private:
 
 /// @brief Builder for Intel VT-d root, context, and second-level translation tables.
 /// @tparam Backend Frame allocator satisfying `victorios::mm::PageFrameBackend`.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 template <victorios::mm::PageFrameBackend Backend> class VtdDomainTable {
 public:
     /// @brief Construct a domain table builder bound to `backend`.
@@ -636,6 +643,7 @@ private:
 
 /// @brief Concept-parameterized Intel VT-d hardware register controller.
 /// @tparam Mmio Register access backend satisfying `Mmio64Device`.
+/// @satisfies VICTORIOS-SEC-IOMMU-001
 template <Mmio64Device Mmio> class IommuVtd {
 public:
     /// @brief Probe VT-d capability registers and compute the `IOTLB` register offset.

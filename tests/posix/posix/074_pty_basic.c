@@ -2,8 +2,7 @@
 #include <fcntl.h>
 #include <pty.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     int m = posix_openpt(O_RDWR | O_NOCTTY);
     CHECK(m >= 0 && grantpt(m) == 0 && unlockpt(m) == 0);
     char sname[64];

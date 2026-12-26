@@ -1,4 +1,6 @@
 #include "victorios/mm/Zeroize.hpp"
+#include "victorios/types/Freestanding.hpp"
+#include "victorios/types/Ownership.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -49,6 +51,15 @@ int main()
     VICTORIOS_VERIFY_ASSERT(fx[26] == 0U);
     VICTORIOS_VERIFY_ASSERT(fx[27] == 0U);
     VICTORIOS_VERIFY_ASSERT(fx[511] == 0U);
+
+    const victorios::types::Span<uint8_t> sp(buf, sizeof(buf));
+    VICTORIOS_VERIFY_ASSERT(sp.size() == 8U && !sp.empty());
+    bool cleaned = false;
+    {
+        auto guard = victorios::types::makeScopeExit([&]() noexcept { cleaned = true; });
+        (void)guard;
+    }
+    VICTORIOS_VERIFY_ASSERT(cleaned);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

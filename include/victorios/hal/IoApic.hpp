@@ -45,6 +45,7 @@ inline constexpr uint64_t kIoApicFlagMasked = 1ULL << 16U;
 /// @param levelTriggered True for level-triggered signalling, or false for edge-triggered.
 /// @param masked True to mask pin delivery initially.
 /// @return Encoded 64-bit IOAPIC redirection entry word.
+/// @satisfies VICTORIOS-SMP-001-03
 constexpr uint64_t encodeIoApicRedirEntry(
     uint8_t vector, uint8_t destApicId, bool activeLow, bool levelTriggered, bool masked) noexcept
 {
@@ -59,6 +60,7 @@ constexpr uint64_t encodeIoApicRedirEntry(
 }
 
 /// @brief Configuration parameters for routing one IOAPIC input pin.
+/// @satisfies VICTORIOS-SMP-001-03
 struct IoApicRouteConfig {
     /// @brief Target CPU Interrupt Descriptor Table (`IDT`) interrupt vector.
     uint8_t vector { 0U };
@@ -74,6 +76,7 @@ struct IoApicRouteConfig {
 
 /// @brief Concept-parameterized x86_64 IOAPIC controller driver supporting host unit testing.
 /// @tparam Mmio 32-bit MMIO transport satisfying `MmioDevice`.
+/// @satisfies VICTORIOS-SMP-001-03
 template <MmioDevice Mmio> class IoApic {
 public:
     /// @brief Construct an uninitialized IOAPIC driver instance.

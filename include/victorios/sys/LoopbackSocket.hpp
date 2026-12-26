@@ -29,6 +29,7 @@ inline constexpr int32_t kSockStream = 1;
 inline constexpr int32_t kSockDgram = 2;
 
 /// @brief Lifecycle connection state of one LoopbackSocket slot.
+/// @satisfies VICTORIOS-SRV-POSIX-001-03
 enum class SocketState : uint8_t {
     /// @brief Unallocated socket slot.
     Unused = 0U,
@@ -45,6 +46,7 @@ enum class SocketState : uint8_t {
 };
 
 /// @brief State record for one loopback stream or datagram socket.
+/// @satisfies VICTORIOS-SRV-POSIX-001-03
 struct LoopbackSocket {
     /// @brief Allocation and connection state.
     SocketState state { SocketState::Unused };
@@ -67,10 +69,11 @@ struct LoopbackSocket {
     /// @brief Unread byte count inside `rxBuf`.
     size_t rxCount { 0U };
     /// @brief Circular receive byte storage.
-    uint8_t rxBuf[kSocketBufferBytes] { };
+    uint8_t rxBuf[kSocketBufferBytes] {};
 };
 
 /// @brief Fixed-capacity loopback socket state machine supporting `AF_INET` and `AF_UNIX`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-03
 class LoopbackSocketTable {
 public:
     /// @brief Construct an empty LoopbackSocketTable.
@@ -80,7 +83,7 @@ public:
     constexpr void reset() noexcept
     {
         for (size_t i = 0U; i < kMaxLoopbackSockets; ++i)
-            m_sockets[i] = LoopbackSocket { };
+            m_sockets[i] = LoopbackSocket {};
         m_nextEphemeralPort = 49152U;
     }
 
@@ -95,7 +98,7 @@ public:
 
         for (size_t i = 0U; i < kMaxLoopbackSockets; ++i) {
             if (m_sockets[i].state == SocketState::Unused) {
-                m_sockets[i]        = LoopbackSocket { };
+                m_sockets[i]        = LoopbackSocket {};
                 m_sockets[i].state  = SocketState::Unbound;
                 m_sockets[i].domain = domain;
                 m_sockets[i].type   = type;
@@ -310,9 +313,9 @@ public:
         for (size_t i = 0U; i < sock->backlogCount; ++i) {
             const int32_t pendingId = sock->backlog[i];
             if ((pendingId >= 0) && (static_cast<size_t>(pendingId) < kMaxLoopbackSockets))
-                m_sockets[static_cast<size_t>(pendingId)] = LoopbackSocket { };
+                m_sockets[static_cast<size_t>(pendingId)] = LoopbackSocket {};
         }
-        *sock = LoopbackSocket { };
+        *sock = LoopbackSocket {};
     }
 
     /// @brief Query the local bound port of `sockId`.
@@ -386,7 +389,7 @@ private:
     }
 
     /// @brief Fixed pool of loopback socket slots.
-    LoopbackSocket m_sockets[kMaxLoopbackSockets] { };
+    LoopbackSocket m_sockets[kMaxLoopbackSockets] {};
     /// @brief Next ephemeral port assigned on `bind(..., 0)`.
     uint16_t m_nextEphemeralPort { 49152U };
 };

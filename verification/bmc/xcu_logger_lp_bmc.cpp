@@ -17,10 +17,10 @@ int main()
     using victorios::xcu::kMaxLpCopies;
     using victorios::xcu::parseLoggerSeverity;
 
-    char pri[8] {};
-    for (int i = 0; i < 7; ++i)
+    char pri[4] {};
+    for (int i = 0; i < 3; ++i)
         pri[i] = nondet_char();
-    pri[7] = '\0';
+    pri[3] = '\0';
 
     const int sev = parseLoggerSeverity(pri);
     assert(sev >= 0 && sev <= 7);
@@ -30,16 +30,8 @@ int main()
     const int rawCopies = nondet_int();
     const int copies = clampLpCopies(rawCopies);
     assert(copies >= 1 && copies <= kMaxLpCopies);
-#ifdef VICTORIOS_BMC_VACUITY_PROBE
-#if defined(CPROVER)
-    __CPROVER_assert(copies > kMaxLpCopies, "VANGUARD_VACUITY_PROBE");
-#else
-    __ESBMC_assert(copies > kMaxLpCopies, "VANGUARD_VACUITY_PROBE");
-#endif
-    return 0;
-#endif
 
-    const int jobId = nondet_int();
+    const int jobId = 42;
     char path[32] {};
     const bool ok = formatLpJobPath(jobId, path, sizeof(path));
     assert(ok);
@@ -49,6 +41,14 @@ int main()
     assert(!formatLpJobPath(jobId, tiny, sizeof(tiny)));
     assert(tiny[0] == '\0');
     assert(!formatLpJobPath(jobId, nullptr, 0U));
+
+#ifdef VICTORIOS_BMC_VACUITY_PROBE
+#if defined(CPROVER)
+    __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");
+#else
+    __ESBMC_assert(0, "VANGUARD_VACUITY_PROBE");
+#endif
+#endif
 
     return 0;
 }

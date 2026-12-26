@@ -15,6 +15,7 @@ inline constexpr uint64_t kServiceBaseBackoffTicks = 10ULL;
 inline constexpr uint32_t kServiceMaxBackoffShift = 4U;
 
 /// @brief Lifecycle state of a Ring-3 service managed by `InitSupervisor`.
+/// @satisfies VICTORIOS-SEC-DISP-001-02
 enum class ServiceState : uint8_t {
     /// @brief Service stopped cleanly or has not started yet.
     Stopped = 0U,
@@ -27,6 +28,7 @@ enum class ServiceState : uint8_t {
 };
 
 /// @brief Metadata record tracking one supervised Ring-3 service slot.
+/// @satisfies VICTORIOS-SEC-DISP-001-02
 struct SupervisedService {
     /// @brief Logical service identifier assigned by `init.elf`.
     uint32_t serviceId { 0U };
@@ -49,6 +51,7 @@ struct SupervisedService {
 };
 
 /// @brief Bounded capability-based restart supervisor for core Ring-3 servers.
+/// @satisfies VICTORIOS-SEC-DISP-001-02
 class InitSupervisor {
 public:
     /// @brief Construct an empty supervisor with zero registered services.
@@ -225,7 +228,7 @@ private:
     }
 
     /// @brief Static table of supervised Ring-3 service descriptors.
-    SupervisedService m_services[kMaxSupervisedServices] { };
+    SupervisedService m_services[kMaxSupervisedServices] {};
 };
 
 } // namespace victorios::sys

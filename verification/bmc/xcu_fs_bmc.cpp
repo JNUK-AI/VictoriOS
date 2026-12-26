@@ -1,5 +1,5 @@
 // @esbmc-no-irep2-adjust
-// @esbmc-extra-flags: --unwind 8 --no-unwinding-assertions
+// @esbmc-extra-flags: --unwind 8
 #include "../../include/victorios/xcu/XcuFsCore.hpp"
 
 #include <assert.h>
@@ -17,10 +17,10 @@ int main()
     using victorios::xcu::parseChmodMode;
     using victorios::xcu::parseDdSize;
 
-    char spec[4] { };
-    for (int i = 0; i < 3; ++i)
-        spec[i] = nondet_char();
-    spec[3] = '\0';
+    char spec[3] { };
+    spec[0] = nondet_char();
+    spec[1] = nondet_char();
+    spec[2] = '\0';
 
     const uint32_t curMode = nondet_uint();
     uint32_t outMode = 0U;

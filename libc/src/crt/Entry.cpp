@@ -7,6 +7,7 @@
 extern "C" {
 
 /// @brief Weak legacy `.init` hook emitted by `crti.S` and `crtn.S`.
+/// @satisfies POSIX-2024-C17-001-107
 __attribute__((weak)) void _init(void);
 
 /// @brief Constructor function pointer type stored in `.init_array`.
@@ -26,7 +27,7 @@ __attribute__((weak)) extern InitArrayFn __init_array_end[];
 namespace {
 
 /// @brief Parsed startup stack information captured by earlyInit.
-victorios::libc::StartupStackInfo g_startupInfo { };
+victorios::libc::StartupStackInfo g_startupInfo {};
 
 /// @brief Raw initial stack pointer captured by earlyInit.
 uintptr_t* g_initialStack = nullptr;
@@ -41,6 +42,7 @@ namespace {
 /// @brief Derive a non-zero stack canary value from `AT_RANDOM` auxiliary vector bytes.
 /// @param info Parsed startup stack metadata containing `auxv`.
 /// @return Canary word with its lowest byte cleared to stop string overflows.
+/// @satisfies POSIX-2024-C17-001-107
 __attribute__((no_stack_protector)) uint64_t readStackGuardFromAuxv(const StartupStackInfo& info) noexcept
 {
     uint64_t atRandomPtr = 0ULL;
@@ -60,6 +62,7 @@ __attribute__((no_stack_protector)) uint64_t readStackGuardFromAuxv(const Startu
 /// @param safeTid Registered thread identifier.
 /// @param stackGuard Active stack-protector canary value.
 /// @return True when an existing loader TLS block was adopted.
+/// @satisfies POSIX-2024-C17-001-107
 __attribute__((no_stack_protector)) bool tryAdoptLoaderTls(uint64_t safeTid, uint64_t stackGuard) noexcept
 {
     uint64_t atBase = 0ULL;
@@ -80,6 +83,7 @@ __attribute__((no_stack_protector)) bool tryAdoptLoaderTls(uint64_t safeTid, uin
 /// @param phSpan Span of ELF program headers.
 /// @param phdrAddr Runtime virtual address of the program header table.
 /// @return Computed static load bias in bytes.
+/// @satisfies POSIX-2024-C17-001-107
 __attribute__((no_stack_protector)) uint64_t findStaticPhdrBias(
     victorios::types::Span<const victorios::elf::Elf64ProgramHeader> phSpan, uint64_t phdrAddr) noexcept
 {
@@ -93,6 +97,7 @@ __attribute__((no_stack_protector)) uint64_t findStaticPhdrBias(
 /// @brief Allocate and activate a static TLS block from `AT_PHDR` when present.
 /// @param safeTid Registered thread identifier.
 /// @param stackGuard Active stack-protector canary value.
+/// @satisfies POSIX-2024-C17-001-107
 __attribute__((no_stack_protector)) void initStaticTlsFromAuxv(uint64_t safeTid, uint64_t stackGuard) noexcept
 {
     uint64_t phdrAddr = 0ULL;
@@ -103,7 +108,7 @@ __attribute__((no_stack_protector)) void initStaticTlsFromAuxv(uint64_t safeTid,
     }
     const auto* phdrs = __builtin_bit_cast(const victorios::elf::Elf64ProgramHeader*, static_cast<uintptr_t>(phdrAddr));
     const victorios::types::Span<const victorios::elf::Elf64ProgramHeader> phSpan(phdrs, static_cast<size_t>(phnum));
-    victorios::elf::TlsSegmentInfo tlsInfo { };
+    victorios::elf::TlsSegmentInfo tlsInfo {};
     if (victorios::elf::TlsOps::parseTlsSegmentPhdrs(phSpan, tlsInfo) != victorios::elf::TlsError::Ok
         || !tlsInfo.present || tlsInfo.memsz == 0ULL) {
         return;
@@ -120,6 +125,7 @@ __attribute__((no_stack_protector)) void initStaticTlsFromAuxv(uint64_t safeTid,
 /// @brief Initialise early C runtime state for the calling thread and capture the startup stack.
 /// @param entryStack Raw initial stack pointer at process entry.
 /// @param checkExistingTls True when called from `__victorios_libc_start` after possible loader setup.
+/// @satisfies POSIX-2024-C17-001-107
 __attribute__((no_stack_protector)) void earlyInitImpl(uintptr_t* entryStack, bool checkExistingTls) noexcept
 {
     auto& client = ipcClient();
@@ -147,18 +153,21 @@ __attribute__((no_stack_protector)) void earlyInitImpl(uintptr_t* entryStack, bo
 } // namespace
 
 /// @brief Initialise early C runtime state for the calling thread and capture the startup stack.
+/// @satisfies POSIX-2024-C17-001-107
 __attribute__((no_stack_protector)) void earlyInit(uintptr_t* entryStack) noexcept
 {
     earlyInitImpl(entryStack, false);
 }
 
 /// @brief Return the startup stack info captured by earlyInit.
+/// @satisfies POSIX-2024-C17-001-107
 const StartupStackInfo& startupInfo() noexcept
 {
     return g_startupInfo;
 }
 
 /// @brief Return the raw initial stack pointer captured by earlyInit.
+/// @satisfies POSIX-2024-C17-001-107
 uintptr_t* initialStack() noexcept
 {
     return g_initialStack;
@@ -169,6 +178,7 @@ uintptr_t* initialStack() noexcept
 /// @brief Primary C runtime (`CRT`) entry point invoked by `crt0.S` before `main()`.
 /// @param entryStack Initial System V stack pointer holding `argc`, `argv`, `envp`, and `auxv`.
 /// @param mainFn Application `main(argc, argv, envp)` entry pointer.
+/// @satisfies POSIX-2024-C17-001-107
 extern "C" __attribute__((no_stack_protector)) void __victorios_libc_start(
     uintptr_t* entryStack, int (*mainFn)(int, char**, char**))
 {

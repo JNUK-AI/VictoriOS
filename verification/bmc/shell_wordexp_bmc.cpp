@@ -1,5 +1,9 @@
+// @esbmc-no-irep2-adjust
+// @esbmc-extra-flags: -ffreestanding -Ilibc/include
 #include "victorios/libc/PatternOps.hpp"
 #include "victorios/libc/WordexpOps.hpp"
+
+#include <wordexp.h>
 
 #include <assert.h>
 
@@ -29,23 +33,26 @@ int main()
     // 2. Wordexp limits and error codes remain strictly positive and distinct.
     assert(kMaxWordexpWords == 64U && kMaxWordexpWord == 256U);
     assert(kWrdeNoSpace == 1 && kWrdeCmdSubst == 4 && kWrdeSyntax == 5);
+    assert(WRDE_NOSPACE == kWrdeNoSpace && sizeof(wordexp_t) > 0U);
+    static_assert(sizeof(victorios::libc::WordexpResult) > 0U);
+    assert(victorios::libc::detail::isWordexpSpace(' '));
+    assert(!victorios::libc::detail::isWordexpNameChar('-'));
     const int symFlags = __VERIFIER_nondet_int();
     assert(fnMatch("", "", symFlags) == 0);
 
     // 3. Symbolic verification of RegexParser group depth and count guards.
     const unsigned long symDepth = __VERIFIER_nondet_ulong();
-    const unsigned long symSub = __VERIFIER_nondet_ulong();
-    const bool allowed = victorios::libc::canEnterRegexGroup(symDepth, symSub);
+    const unsigned long symSub   = __VERIFIER_nondet_ulong();
+    const bool allowed           = victorios::libc::canEnterRegexGroup(symDepth, symSub);
     if (symDepth >= victorios::libc::kMaxRegexDepth || symSub >= victorios::libc::kMaxRegexNodes)
         assert(!allowed);
     else
         assert(allowed);
 
     // 4. Single-step inductive check: parseAtom rejects '(' at kMaxRegexDepth without recursing.
-    victorios::libc::RegexProgram prog { };
-    victorios::libc::detail::RegexParser parser {
-        prog, "(a)", true, false, false, 0, false, victorios::libc::kMaxRegexDepth
-    };
+    victorios::libc::RegexProgram prog {};
+    victorios::libc::detail::RegexParser parser { prog, "(a)", true, false, false, 0, false,
+        victorios::libc::kMaxRegexDepth };
     assert(parser.parseAtom() == -1 && parser.error);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE

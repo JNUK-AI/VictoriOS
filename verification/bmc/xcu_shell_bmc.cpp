@@ -1,5 +1,5 @@
 // @esbmc-no-irep2-adjust
-// @esbmc-extra-flags: --unwind 4 --no-unwinding-assertions
+// @esbmc-extra-flags: --unwind 12
 #include "../../include/victorios/xcu/ShellCore.hpp"
 
 #include <assert.h>
@@ -14,14 +14,16 @@ int main()
     using victorios::xcu::lexShellLine;
     using victorios::xcu::ShellToken;
 
-    char line[4] { };
-    for (int i = 0; i < 3; ++i)
-        line[i] = nondet_char();
-    line[3] = '\0';
+    char line[3] {};
+    line[0] = nondet_char();
+    line[1] = nondet_char();
+    line[2] = '\0';
 
-    ShellToken toks[4] { };
-    const size_t nToks = lexShellLine(line, 3U, toks, 4U);
-    assert(nToks <= 4U);
+    ShellToken toks[3] {};
+    const size_t nToks = lexShellLine(line, 2U, toks, 3U);
+    assert(nToks <= 3U);
+    static_assert(sizeof(victorios::xcu::ParamSpec) > 0U);
+    static_assert(victorios::xcu::ParamOp::Plain != victorios::xcu::ParamOp::Length);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

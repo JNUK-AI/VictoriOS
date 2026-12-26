@@ -76,7 +76,7 @@ std::vector<uint8_t> makeGnuHashSection()
 uint32_t addObject(LinkMapTable& table, const char* soname)
 {
     uint32_t index = 99U;
-    EXPECT_EQ(table.add(StringView(soname), 0x400000ULL, victorios::elf::DynamicInfo { }, 1ULL, index),
+    EXPECT_EQ(table.add(StringView(soname), 0x400000ULL, victorios::elf::DynamicInfo {}, 1ULL, index),
         victorios::elf::LinkMapError::Ok);
     return index;
 }
@@ -101,7 +101,7 @@ TEST(LoaderOpsTest, InitOrderChainPlacesDependenciesFirst)
     ASSERT_EQ(table.linkDependencies(libm, needLibc), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(foo, needLibm), victorios::elf::LinkMapError::Ok);
 
-    uint32_t order[kLinkMapCapacity] = { };
+    uint32_t order[kLinkMapCapacity] = {};
     size_t count                     = 0U;
     ASSERT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::Ok);
     ASSERT_EQ(count, 3U);
@@ -123,7 +123,7 @@ TEST(LoaderOpsTest, InitOrderDiamondRespectsAllDependencies)
     ASSERT_EQ(table.linkDependencies(c, needA), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(d, needBC), victorios::elf::LinkMapError::Ok);
 
-    uint32_t order[kLinkMapCapacity] = { };
+    uint32_t order[kLinkMapCapacity] = {};
     size_t count                     = 0U;
     ASSERT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::Ok);
     ASSERT_EQ(count, 4U);
@@ -143,7 +143,7 @@ TEST(LoaderOpsTest, InitOrderDetectsCycle)
     ASSERT_EQ(table.linkDependencies(a, needB), victorios::elf::LinkMapError::Ok);
     ASSERT_EQ(table.linkDependencies(b, needA), victorios::elf::LinkMapError::Ok);
 
-    uint32_t order[kLinkMapCapacity] = { };
+    uint32_t order[kLinkMapCapacity] = {};
     size_t count                     = 0U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::DependencyCycle);
 }
@@ -154,7 +154,7 @@ TEST(LoaderOpsTest, InitOrderRejectsInvalidDependency)
     addObject(table, "a.so");
     table.entries[0].neededCount      = 1U;
     table.entries[0].neededIndices[0] = 99U;
-    uint32_t order[kLinkMapCapacity]  = { };
+    uint32_t order[kLinkMapCapacity]  = {};
     size_t count                      = 0U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::InvalidDependency);
 }
@@ -162,7 +162,7 @@ TEST(LoaderOpsTest, InitOrderRejectsInvalidDependency)
 TEST(LoaderOpsTest, InitOrderHandlesEmptyAndSingleTables)
 {
     LinkMapTable table;
-    uint32_t order[kLinkMapCapacity] = { };
+    uint32_t order[kLinkMapCapacity] = {};
     size_t count                     = 99U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, kLinkMapCapacity, count), LoaderError::Ok);
     EXPECT_EQ(count, 0U);
@@ -178,7 +178,7 @@ TEST(LoaderOpsTest, InitOrderRejectsSmallOutput)
     LinkMapTable table;
     addObject(table, "a.so");
     addObject(table, "b.so");
-    uint32_t order[1] = { };
+    uint32_t order[1] = {};
     size_t count      = 0U;
     EXPECT_EQ(LoaderOps::computeInitOrder(table, order, 1U, count), LoaderError::OutputTooSmall);
 }
@@ -256,7 +256,7 @@ TEST(LoaderOpsTest, ResolveSkipsInvalidViews)
     const ObjectSymbolView views[3]     = {
         { badHash, strTab, symTab, 0x100000ULL, true },
         { goodHash, strTab, symTab, 0x500000ULL, true },
-        { { }, { }, { }, 0x900000ULL, true },
+        { {}, {}, {}, 0x900000ULL, true },
     };
     uint64_t address = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbol(views, 3U, StringView("foo"), address), LoaderError::Ok);
@@ -305,7 +305,7 @@ TEST(LoaderOpsTest, ScopedResolvePrefersRootObject)
     const std::vector<uint8_t> hash          = makeGnuHashSection();
     const std::vector<uint8_t> strTab        = makeStringTab();
     const std::vector<uint8_t> symTab        = makeSymbolTab(values);
-    ObjectSymbolView views[kLinkMapCapacity] = { };
+    ObjectSymbolView views[kLinkMapCapacity] = {};
     views[root]                              = { hash, strTab, symTab, 0x500000ULL, true };
     views[libc]                              = { hash, strTab, symTab, 0x700000ULL, true };
     uint64_t address                         = 0ULL;
@@ -331,7 +331,7 @@ TEST(LoaderOpsTest, ScopedResolveWalksDependenciesTransitively)
     symTabUndef[30]                          = 0U;
     symTabUndef[31]                          = 0U;
     const std::vector<uint8_t> symTabDef     = makeSymbolTab(values);
-    ObjectSymbolView views[kLinkMapCapacity] = { };
+    ObjectSymbolView views[kLinkMapCapacity] = {};
     views[root]                              = { hash, strTab, symTabUndef, 0x500000ULL, true };
     views[libc]                              = { hash, strTab, symTabUndef, 0x700000ULL, true };
     views[libm]                              = { hash, strTab, symTabDef, 0x900000ULL, true };
@@ -348,7 +348,7 @@ TEST(LoaderOpsTest, ScopedResolveReportsNotFoundAndInvalidRoot)
     const std::vector<uint8_t> hash          = makeGnuHashSection();
     const std::vector<uint8_t> strTab        = makeStringTab();
     const std::vector<uint8_t> symTab        = makeSymbolTab(values);
-    ObjectSymbolView views[kLinkMapCapacity] = { };
+    ObjectSymbolView views[kLinkMapCapacity] = {};
     views[root]                              = { hash, strTab, symTab, 0x500000ULL, true };
     uint64_t address                         = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, root, StringView("missing"), address),
@@ -369,7 +369,7 @@ TEST(LoaderOpsTest, ScopedResolveRejectsInvalidDependency)
     const std::vector<uint8_t> hash          = makeGnuHashSection();
     const std::vector<uint8_t> strTab        = makeStringTab();
     const std::vector<uint8_t> symTab        = makeSymbolTab(values);
-    ObjectSymbolView views[kLinkMapCapacity] = { };
+    ObjectSymbolView views[kLinkMapCapacity] = {};
     views[root]                              = { hash, strTab, symTab, 0x500000ULL, true };
     uint64_t address                         = 0ULL;
     EXPECT_EQ(LoaderOps::resolveSymbolScoped(views, table, root, StringView("missing"), address),

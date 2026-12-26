@@ -37,6 +37,7 @@ inline constexpr uint32_t kDefaultMaxRestarts = 3U;
 inline constexpr uint32_t kCoreServiceCount = 5U;
 
 /// @brief Write the init server failure banner to the debug console.
+/// @satisfies VICTORIOS-SRV-INIT-001
 static void logInitFailure() noexcept
 {
     static const char kFailMsg[] = "[VICTORIOS] Init server: FAIL\n";
@@ -46,6 +47,7 @@ static void logInitFailure() noexcept
 /// @brief Register all core Ring-3 services with the init supervisor.
 /// @param supervisor Target supervisor registry instance.
 /// @return True when all core services register successfully.
+/// @satisfies VICTORIOS-SRV-INIT-001
 static bool registerCoreServices(victorios::sys::InitSupervisor& supervisor) noexcept
 {
     for (uint32_t id = 1U; id <= kCoreServiceCount; ++id) {
@@ -58,6 +60,7 @@ static bool registerCoreServices(victorios::sys::InitSupervisor& supervisor) noe
 /// @brief Mark all core Ring-3 services as started in the supervisor.
 /// @param supervisor Target supervisor registry instance.
 /// @return Zero on success, or minus one on error.
+/// @satisfies VICTORIOS-SRV-INIT-001
 static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& supervisor) noexcept
 {
     bool ok = true;
@@ -68,6 +71,7 @@ static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& superviso
 
 /// @brief Process the Milestone 4 self-test request and exit.
 /// @param req Received Inter-Process Communication (`IPC`) request message.
+/// @satisfies VICTORIOS-SRV-INIT-001
 [[noreturn]] static void handleSelfTestRequest(const victorios::ipc::IpcMessage& req) noexcept
 {
     if ((req.badge != kExpectedClientBadge) || (req.regs[0] != kExpectedRequestArg)) {
@@ -75,7 +79,7 @@ static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& superviso
         victorios::user::sysExit(2LL);
     }
 
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     rep.label   = kReplyLabel;
     rep.regs[0] = req.regs[0] + 1ULL;
     rep.regs[1] = req.badge;
@@ -92,10 +96,11 @@ static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& superviso
 /// @brief Dispatch one privileged supervision control request and send a reply.
 /// @param supervisor Supervisor state instance.
 /// @param req Received `IPC` request message.
+/// @satisfies VICTORIOS-SRV-INIT-001
 static void handleSupervisorOp(
     victorios::sys::InitSupervisor& supervisor, const victorios::ipc::IpcMessage& req) noexcept
 {
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     rep.label = req.label;
     if (req.badge != kSupervisorCallerBadge) {
         rep.regs[0] = static_cast<uint64_t>(-1LL);
@@ -128,6 +133,7 @@ static void handleSupervisorOp(
 }
 
 /// @brief Ring-3 entry point for the initial bootstrap and supervision server (`init.elf`).
+/// @satisfies VICTORIOS-SRV-INIT-001
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void initServerEntry()
 {
     victorios::user::initServerStackGuard();
@@ -139,7 +145,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void initServerEntry
     }
 
     for (;;) {
-        victorios::ipc::IpcMessage req { };
+        victorios::ipc::IpcMessage req {};
         if (victorios::user::sysIpcReceive(1U, &req) != 0LL) {
             logInitFailure();
             victorios::user::sysExit(1LL);

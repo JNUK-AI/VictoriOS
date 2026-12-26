@@ -1,3 +1,4 @@
+#include "victorios/elf/UserElfLoader.hpp"
 #include "victorios/mm/SharedRegion.hpp"
 #include "victorios/mm/UserSpace.hpp"
 
@@ -92,6 +93,9 @@ int main()
 
     // Null kernel PML4 must fail closed.
     VICTORIOS_VERIFY_ASSERT(space.create(0ULL) == 0ULL);
+    victorios::elf::UserElfLoader<MockUserFrameBackend> elfLoader(backend);
+    uint64_t dummyEntry = 0ULL;
+    VICTORIOS_VERIFY_ASSERT(!elfLoader.loadElf64(0ULL, {}, dummyEntry));
 
     const uint64_t userPml4 = space.create(kernelPml4);
     VICTORIOS_VERIFY_ASSERT(userPml4 == 0x2000ULL);

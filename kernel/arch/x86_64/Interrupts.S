@@ -44,8 +44,23 @@ isr_stub_\vec:
 
 isrCommon:
     testb $3, 24(%rsp)
-    jz 1f
+    jz .Lring0_check_gs
     swapgs
+    jmp 1f
+.Lring0_check_gs:
+    pushq %rax
+    pushq %rcx
+    pushq %rdx
+    movl $0xC0000101, %ecx
+    rdmsr
+    testl %edx, %edx
+    js .Lring0_gs_ok
+    swapgs
+    btsq $63, 24(%rsp)
+.Lring0_gs_ok:
+    popq %rdx
+    popq %rcx
+    popq %rax
 1:
     cld
     cmpb $0, g_smapEnabled(%rip)
@@ -88,7 +103,12 @@ isrCommon:
     popq %rax
     cli
     testb $3, 24(%rsp)
-    jz 3f
+    jz .Lring0_exit_gs
+    swapgs
+    jmp 3f
+.Lring0_exit_gs:
+    btcq $63, 0(%rsp)
+    jnc 3f
     swapgs
 3:
     addq $16, %rsp
@@ -98,7 +118,6 @@ isrCommon:
 .type sigReturnIretq, @function
 sigReturnIretq:
     cli
-    swapgs
     movq %rdi, %rsp
     popq %r15
     popq %r14
@@ -116,6 +135,7 @@ sigReturnIretq:
     popq %rbx
     popq %rax
     addq $16, %rsp
+    swapgs
     iretq
 .size sigReturnIretq, . - sigReturnIretq
 

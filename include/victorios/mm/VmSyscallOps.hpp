@@ -7,7 +7,6 @@
 #include "victorios/mm/SharedRegion.hpp"
 #include "victorios/mm/UserSpace.hpp"
 #include "victorios/sched/Thread.hpp"
-#include "victorios/sys/SignalState.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +15,7 @@
 namespace victorios::mm {
 
 /// @brief Process virtual-memory accounting and resource limits checked before new mappings.
+/// @satisfies VICTORIOS-CORE-002-02
 struct ProcessVmLimits {
     /// @brief Current byte count of tracked user mappings for the process.
     uint64_t mappedBytes { 0ULL };
@@ -28,6 +28,7 @@ struct ProcessVmLimits {
 };
 
 /// @brief Parsed and validated parameters for a `VmMapShared` request.
+/// @satisfies VICTORIOS-CORE-002-02
 struct VmMapSharedRequest {
     /// @brief Lower 3-bit protection mask (`1=R`, `2=W`, `4=X`) obeying `W^X`.
     uint64_t protBits { 0ULL };
@@ -42,9 +43,10 @@ struct VmMapSharedRequest {
 };
 
 /// @brief Signal number and `si_code` produced for an unresolved Ring-3 page fault.
+/// @satisfies VICTORIOS-CORE-002-02
 struct PageFaultSignal {
-    /// @brief Target POSIX signal number (`kSigNumSegv` or `kSigNumBus`).
-    int32_t sigNum { victorios::sys::kSigNumSegv };
+    /// @brief Target POSIX signal number (`kAbiSigSegv` or `kAbiSigBus`).
+    int32_t sigNum { victorios::abi::kAbiSigSegv };
     /// @brief Signal fault code (`1` for unmapped, `2` for permission or bus error).
     int32_t sigCode { 1 };
 };
@@ -77,14 +79,14 @@ constexpr int64_t reserveMmapBumpAddress(uint64_t& nextMmapAddr, uint64_t aligne
 {
     if (ioVirtBase != 0ULL)
         return 0LL;
-    if (nextMmapAddr == 0ULL)
-        nextMmapAddr = kUserMmapBase;
-    if ((alignedBytes == 0ULL) || (nextMmapAddr < kUserMmapBase) || (nextMmapAddr >= kUserMmapLimit)
-        || (alignedBytes > (kUserMmapLimit - nextMmapAddr))) {
+    if (alignedBytes == 0ULL)
+        return victorios::abi::kErrNoMem;
+    const uint64_t candidate = (nextMmapAddr == 0ULL) ? kUserMmapBase : nextMmapAddr;
+    if ((candidate < kUserMmapBase) || (candidate >= kUserMmapLimit) || (alignedBytes > (kUserMmapLimit - candidate))) {
         return victorios::abi::kErrNoMem;
     }
-    ioVirtBase = nextMmapAddr;
-    nextMmapAddr += alignedBytes;
+    ioVirtBase   = candidate;
+    nextMmapAddr = candidate + alignedBytes;
     return 0LL;
 }
 
@@ -96,7 +98,7 @@ constexpr int64_t reserveMmapBumpAddress(uint64_t& nextMmapAddr, uint64_t aligne
 /// @return Zero on success, or `kErrInvalidArg`.
 constexpr int64_t parseVmMapSharedArgs(uint64_t mapLen, uint64_t protAndOffset, VmMapSharedRequest& outReq) noexcept
 {
-    outReq                          = VmMapSharedRequest { };
+    outReq                          = VmMapSharedRequest {};
     const uint64_t protBits         = protAndOffset & 0x7ULL;
     const uint64_t pageOffset       = protAndOffset >> 32U;
     constexpr uint64_t kMaxMmapSpan = kUserMmapLimit - kUserMmapBase;
@@ -114,6 +116,43 @@ constexpr int64_t parseVmMapSharedArgs(uint64_t mapLen, uint64_t protAndOffset, 
     return 0LL;
 }
 
+/// @brief Minimum free boot memory required to reserve the dynamic `256 MB` shared-region frame pool (`128 MB`).
+/// @satisfies VICTORIOS-CORE-002-02
+inline constexpr uint64_t kMinSharedRegionPoolRamBytes = 128ULL * 1024ULL * 1024ULL;
+
+/// @brief Select the active per-region page ceiling from free boot memory.
+/// @satisfies VICTORIOS-CORE-002-02
+/// @param freeBytes Free physical memory available during kernel boot.
+/// @return `kMaxSharedRegionPages` when memory allows, or `kFallbackSharedRegionPages`.
+constexpr size_t selectSharedRegionMaxPages(uint64_t freeBytes) noexcept
+{
+    return freeBytes >= kMinSharedRegionPoolRamBytes ? kMaxSharedRegionPages : kFallbackSharedRegionPages;
+}
+
+/// @brief Validate `VmCreateSharedCap` virtual range, dynamic page limit, and destination `CNode` slot.
+/// @satisfies VICTORIOS-CORE-002-02
+/// @param rootCNode Caller root `CNode` pointer.
+/// @param virtBase Page-aligned virtual start address inside the user `mmap` window.
+/// @param pageCount Requested number of 4 kB pages (`1..maxRegionPages`).
+/// @param dstCapSlot Raw 64-bit destination capability slot index.
+/// @param maxRegionPages Active shared-region page ceiling (`<= kMaxSharedRegionPages`).
+/// @return Zero on success, `kErrBadCap`, or `kErrInvalidArg`.
+constexpr int64_t validateVmCreateSharedCapArgsWithLimit(const victorios::ipc::CNode* rootCNode, uint64_t virtBase,
+    uint64_t pageCount, uint64_t dstCapSlot, uint64_t maxRegionPages) noexcept
+{
+    if (rootCNode == nullptr)
+        return victorios::abi::kErrBadCap;
+    if ((maxRegionPages == 0ULL) || (maxRegionPages > kMaxSharedRegionPages) || (pageCount == 0ULL)
+        || (pageCount > maxRegionPages) || ((virtBase & (kPageSize4K - 1ULL)) != 0ULL) || (virtBase < kUserMmapBase)
+        || (virtBase >= kUserMmapLimit) || (pageCount > ((kUserMmapLimit - virtBase) / kPageSize4K))) {
+        return victorios::abi::kErrInvalidArg;
+    }
+    if ((dstCapSlot >= victorios::ipc::kCNodeSlots)
+        || (rootCNode->lookup(static_cast<uint32_t>(dstCapSlot)) != nullptr))
+        return victorios::abi::kErrInvalidArg;
+    return 0LL;
+}
+
 /// @brief Validate `VmCreateSharedCap` virtual range, page count, and 64-bit destination `CNode` slot.
 /// @satisfies `VICTORIOS-MM-003`
 /// @param rootCNode Caller root `CNode` pointer.
@@ -124,17 +163,7 @@ constexpr int64_t parseVmMapSharedArgs(uint64_t mapLen, uint64_t protAndOffset, 
 constexpr int64_t validateVmCreateSharedCapArgs(
     const victorios::ipc::CNode* rootCNode, uint64_t virtBase, uint64_t pageCount, uint64_t dstCapSlot) noexcept
 {
-    if (rootCNode == nullptr)
-        return victorios::abi::kErrBadCap;
-    if ((pageCount == 0ULL) || (pageCount > kMaxSharedRegionPages) || ((virtBase & (kPageSize4K - 1ULL)) != 0ULL)
-        || (virtBase < kUserMmapBase) || (virtBase >= kUserMmapLimit)
-        || (pageCount * kPageSize4K > (kUserMmapLimit - virtBase))) {
-        return victorios::abi::kErrInvalidArg;
-    }
-    if ((dstCapSlot >= victorios::ipc::kCNodeSlots)
-        || (rootCNode->lookup(static_cast<uint32_t>(dstCapSlot)) != nullptr))
-        return victorios::abi::kErrInvalidArg;
-    return 0LL;
+    return validateVmCreateSharedCapArgsWithLimit(rootCNode, virtBase, pageCount, dstCapSlot, kMaxSharedRegionPages);
 }
 
 /// @brief Record a canonical, overflow-safe file-backed virtual memory area on `thread`.
@@ -175,7 +204,7 @@ constexpr int64_t registerFileBackedVma(
 constexpr PageFaultSignal classifyUserPageFault(
     const victorios::sched::ThreadControlBlock& thread, uint64_t cr2, uint64_t errorCode) noexcept
 {
-    PageFaultSignal result { victorios::sys::kSigNumSegv, (errorCode & 1ULL) != 0ULL ? 2 : 1 };
+    PageFaultSignal result { victorios::abi::kAbiSigSegv, (errorCode & 1ULL) != 0ULL ? 2 : 1 };
     for (const victorios::sched::ThreadControlBlock::VmaEntry& vma : thread.vmas) {
         if (!vma.fileBacked || (cr2 < vma.virtStart))
             continue;
@@ -185,7 +214,7 @@ constexpr PageFaultSignal classifyUserPageFault(
         if (vma.fileSize <= UINT64_MAX - (kPageSize4K - 1ULL)) {
             const uint64_t eofPage = (vma.fileSize + (kPageSize4K - 1ULL)) & ~(kPageSize4K - 1ULL);
             if (relOff >= eofPage) {
-                result.sigNum  = victorios::sys::kSigNumBus;
+                result.sigNum  = victorios::abi::kAbiSigBus;
                 result.sigCode = 2;
             }
         }
@@ -214,6 +243,21 @@ constexpr uint64_t saturatingSubMappedBytes(uint64_t currentBytes, uint64_t unma
 constexpr bool isProtectedVdsoAddress(uint64_t virtAddr) noexcept
 {
     return virtAddr == kUserVdsoPageAddr;
+}
+
+/// @brief Return true when `[virtAddr, virtAddr + sizeBytes)` overlaps the protected `vDSO` page.
+/// @satisfies `VICTORIOS-MM-003`
+/// @param virtAddr Starting Ring-3 virtual address.
+/// @param sizeBytes Byte length of the target mapping range.
+/// @return True when any byte overlaps `[kUserVdsoPageAddr, kUserVdsoPageAddr + kPageSize4K)`.
+constexpr bool overlapsProtectedVdso(uint64_t virtAddr, uint64_t sizeBytes) noexcept
+{
+    if (sizeBytes == 0ULL)
+        return isProtectedVdsoAddress(virtAddr);
+    const uint64_t vdsoEnd = kUserVdsoPageAddr + kPageSize4K;
+    if (virtAddr >= vdsoEnd)
+        return false;
+    return (sizeBytes > (kUserVdsoPageAddr - virtAddr));
 }
 
 } // namespace victorios::mm

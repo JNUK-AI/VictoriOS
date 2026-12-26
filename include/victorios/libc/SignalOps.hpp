@@ -37,6 +37,7 @@ bool sigConsumeEintr(uint64_t& seen) noexcept;
 inline constexpr size_t kSig2StrMax = 32U;
 
 /// @brief Entry mapping a POSIX signal number to its short name without `"SIG"`.
+/// @satisfies POSIX-2024-SIG-001-01
 struct SignalNameEntry {
     /// @brief Numeric POSIX signal identifier.
     int number;
@@ -85,6 +86,7 @@ inline constexpr size_t kSignalNameCount = sizeof(kSignalNames) / sizeof(kSignal
 /// @param outBuf Destination character buffer.
 /// @param outCap Capacity of `outBuf` in bytes.
 /// @return Zero on success, or `-1` on invalid signal or undersized buffer.
+/// @satisfies POSIX-2024-SIG-001-01
 constexpr int sig2strCore(int signum, char* outBuf, size_t outCap) noexcept
 {
     if ((outBuf == nullptr) || (outCap == 0U))
@@ -110,6 +112,7 @@ constexpr int sig2strCore(int signum, char* outBuf, size_t outCap) noexcept
 /// @param name Null-terminated signal name string.
 /// @param outSignum Output receiving the resolved signal number.
 /// @return Zero on success, or `-1` when `name` is null or unknown.
+/// @satisfies POSIX-2024-SIG-001-01
 constexpr int str2sigCore(const char* name, int& outSignum) noexcept
 {
     if ((name == nullptr) || (name[0] == '\0'))

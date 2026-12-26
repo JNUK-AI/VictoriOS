@@ -1,6 +1,6 @@
 #pragma once
 
-#include "victorios/ipc/CNode.hpp"
+#include "victorios/abi/Syscall.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +15,7 @@ inline constexpr size_t kMaxThreads = 256U;
 inline constexpr uint64_t kInvalidTid = 0ULL;
 
 /// @brief Lifecycle execution state of a kernel or Ring-3 thread.
+/// @satisfies VICTORIOS-SMP-006
 enum class ThreadState : uint8_t {
     /// @brief Slot does not hold an active thread.
     Unused = 0U,
@@ -29,6 +30,7 @@ enum class ThreadState : uint8_t {
 };
 
 /// @brief Thread Control Block (TCB) storing register context and address space metadata.
+/// @satisfies VICTORIOS-SMP-006
 struct ThreadControlBlock {
     /// @brief Unique non-zero thread identifier.
     uint64_t tid { kInvalidTid };
@@ -67,11 +69,11 @@ struct ThreadControlBlock {
     /// @brief Exit status recorded when the thread exits.
     int64_t exitCode { 0LL };
     /// @brief Root capability table owned by this thread.
-    victorios::ipc::CNode* rootCNode { nullptr };
+    victorios::abi::CNodeTag* rootCNode { nullptr };
     /// @brief Pointer to an outgoing Inter-Process Communication (IPC) message buffered while blocked on an Endpoint.
-    const victorios::ipc::IpcMessage* pendingSend { nullptr };
+    const victorios::abi::IpcMessage* pendingSend { nullptr };
     /// @brief Pointer to a destination buffer awaiting an incoming IPC message or reply.
-    victorios::ipc::IpcMessage* pendingIpc { nullptr };
+    victorios::abi::IpcMessage* pendingIpc { nullptr };
     /// @brief Immutable sender badge buffered while blocked in a send queue.
     uint64_t pendingSendBadge { 0ULL };
     /// @brief True when a queued sender holds capability grant permission.
@@ -82,6 +84,10 @@ struct ThreadControlBlock {
     uint64_t replyTargetTid { kInvalidTid };
     /// @brief Cached pointer to the blocked caller paired with `replyTargetTid` for `O(1)` reply.
     ThreadControlBlock* replyTargetPtr { nullptr };
+    /// @brief Thread identifier of the server expected to reply to this blocked caller.
+    uint64_t awaitedServerTid { kInvalidTid };
+    /// @brief True when the server exited while this caller was waiting for an IPC reply.
+    bool ipcPeerExited { false };
     /// @brief Cached slot index inside `Scheduler::m_threads` for `O(1)` lookup on `CPU 0`.
     size_t schedIndex { 0U };
     /// @brief Logical `CPU` index holding live un-flushed `FPU`/`SSE` state, or `-1` when saved.
@@ -129,6 +135,7 @@ struct ThreadControlBlock {
     /// @brief Pool slot index `[0..31]` identifying this user process inside `posix.elf`.
     uint32_t clientSlot { 0U };
     /// @brief Virtual Memory Area table for file-backed mappings (bus error past end of file).
+    /// @satisfies VICTORIOS-SMP-006
     struct VmaEntry {
         /// @brief Base virtual address of the mapping.
         uint64_t virtStart { 0ULL };
@@ -140,7 +147,7 @@ struct ThreadControlBlock {
         bool fileBacked { false };
     };
     /// @brief Fixed-capacity Virtual Memory Area table (64 entries per process).
-    VmaEntry vmas[64] { };
+    VmaEntry vmas[64] {};
     /// @brief Global System Interrupt (`GSI`) number awaited while `waitingIrq` is true.
     uint32_t waitingIrqGsi { 0U };
     /// @brief True once a parent collected this exited thread via `WaitTid`.
@@ -174,9 +181,9 @@ struct ThreadControlBlock {
     /// @brief True after `ExecImage` matched `expectedExecDigest`.
     bool execVerified { false };
     /// @brief Expected `SHA-256` digest for the next armed `ExecImage`.
-    uint8_t expectedExecDigest[32] { };
+    uint8_t expectedExecDigest[32] {};
     /// @brief 512-byte `FXSAVE` / `FXRSTOR` state area aligned to 16 bytes.
-    alignas(16) uint8_t fxState[512] { };
+    alignas(16) uint8_t fxState[512] {};
 };
 
 /// @brief Build an initial 7-qword switchContext stack frame for a new kernel thread.
@@ -185,6 +192,7 @@ struct ThreadControlBlock {
 /// @param entryAddr Kernel thread C++ entry function pointer.
 /// @param arg Single 64-bit argument passed to entryAddr in RDI.
 /// @return Resulting savedRsp value for ThreadControlBlock::savedRsp, or zero on invalid input.
+/// @satisfies VICTORIOS-SMP-006
 inline uint64_t prepareKernelThreadStack(
     uint64_t stackTop, uint64_t trampolineAddr, uint64_t entryAddr, uint64_t arg) noexcept
 {

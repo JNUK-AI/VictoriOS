@@ -31,7 +31,7 @@ bool g_hasMultiThread = false;
 uint32_t g_customSigHandlerCount = 0U;
 
 /// @brief Global `x86_64` system-call transport instance.
-X8664SyscallTransport g_transport { };
+X8664SyscallTransport g_transport {};
 
 /// @brief Global `IpcClient` instance bound to `g_transport`.
 victorios::libc::IpcClient<X8664SyscallTransport> g_ipcClient(g_transport);
@@ -39,19 +39,21 @@ victorios::libc::IpcClient<X8664SyscallTransport> g_ipcClient(g_transport);
 } // namespace
 
 /// @brief Mark `FS.base` as initialised to a valid `ThreadControlBlock` pointer.
+/// @satisfies POSIX-2024-C17-001-109
 void markFsBaseReady() noexcept
 {
     __atomic_store_n(&g_fsBaseReady, true, __ATOMIC_RELEASE);
 }
 
 /// @brief Mark the process as multi-threaded so `IpcLockGuard` enables full atomic locking.
+/// @satisfies POSIX-2024-C17-001-109
 void markMultiThreaded() noexcept
 {
     __atomic_store_n(&g_hasMultiThread, true, __ATOMIC_RELEASE);
 }
 
 /// @brief Record the active count of installed custom Ring-3 signal handlers.
-/// @param count Number of signals (`1..64`) with a custom handler address (`> 1`).
+/// @satisfies POSIX-2024-C17-001-109
 void setCustomSignalHandlerCount(uint32_t count) noexcept
 {
     __atomic_store_n(&g_customSigHandlerCount, count, __ATOMIC_RELEASE);
@@ -59,6 +61,7 @@ void setCustomSignalHandlerCount(uint32_t count) noexcept
 
 /// @brief Return calling thread kernel `TID`, using `%fs:0` cache when initialised.
 /// @return Positive thread identifier.
+/// @satisfies POSIX-2024-C17-001-109
 uint32_t fastSelfTid() noexcept
 {
     if (__atomic_load_n(&g_fsBaseReady, __ATOMIC_ACQUIRE)) {
@@ -108,7 +111,6 @@ int64_t X8664SyscallTransport::syscall4(uint64_t num, uint64_t a0, uint64_t a1, 
         : "rcx", "r8", "r9", "r11", "memory");
     return res;
 }
-// clean-allow: CC-002
 /// @brief Execute a register-only `IpcCallFast` without user-buffer copies.
 /// @param capSlot Caller capability slot index.
 /// @param label Operation opcode label.
@@ -213,6 +215,7 @@ IpcLockGuard::~IpcLockGuard() noexcept
 }
 
 /// @brief Reset the client `SharedIpcBuffer` lock after `fork` in the child process.
+/// @satisfies POSIX-2024-C17-001-109
 void resetIpcLock() noexcept
 {
     g_ipcLockDepth = 0U;
@@ -231,6 +234,7 @@ void resetIpcLock() noexcept
 
 /// @brief Return the process-wide `X8664SyscallTransport` singleton.
 /// @return Reference to the global transport instance.
+/// @satisfies POSIX-2024-C17-001-109
 X8664SyscallTransport& syscallTransport() noexcept
 {
     return g_transport;
@@ -238,6 +242,7 @@ X8664SyscallTransport& syscallTransport() noexcept
 
 /// @brief Return the process-wide `IpcClient` singleton.
 /// @return Reference to the global `IpcClient` instance.
+/// @satisfies POSIX-2024-C17-001-109
 victorios::libc::IpcClient<X8664SyscallTransport>& ipcClient() noexcept
 {
     return g_ipcClient;
@@ -250,6 +255,7 @@ victorios::libc::IpcClient<X8664SyscallTransport>& ipcClient() noexcept
 /// @param buf Source byte buffer.
 /// @param count Number of bytes to write.
 /// @return Bytes written on success, or `-1` with `errno` set.
+/// @satisfies POSIX-2024-C17-001-109
 extern "C" ssize_t write(int fd, const void* buf, size_t count)
 {
     int err         = 0;
@@ -288,6 +294,7 @@ extern "C" ssize_t write(int fd, const void* buf, size_t count)
 
 /// @brief Query the numeric process identifier (`PID`) of the calling process.
 /// @return Positive process identifier.
+/// @satisfies POSIX-2024-C17-001-109
 extern "C" pid_t getpid(void)
 {
     const int32_t cached = __atomic_load_n(&victorios::libc::detail::g_cachedPid, __ATOMIC_ACQUIRE);

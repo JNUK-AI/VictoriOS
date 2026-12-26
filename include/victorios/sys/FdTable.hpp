@@ -10,6 +10,7 @@ namespace victorios::sys {
 inline constexpr size_t kMaxFds = 288U;
 
 /// @brief Backend resource kind referenced by one open file descriptor entry.
+/// @satisfies POSIX-2024-FD-001-01
 enum class FdKind : uint8_t {
     /// @brief Unallocated file descriptor slot.
     Closed = 0U,
@@ -37,7 +38,13 @@ enum class FdKind : uint8_t {
     /// @brief Pseudo-Terminal (`PTY`) slave Teletype (`TTY`) descriptor opened on `/dev/pts/N`.
     PtySlave = 11U,
     /// @brief Named shared memory object descriptor managed by `posix.elf`.
-    Shm = 12U
+    Shm = 12U,
+    /// @brief Linear framebuffer scanout device descriptor (`/dev/fb0`).
+    Framebuffer = 13U,
+    /// @brief Raw keyboard and `PS/2` mouse input stream descriptor (`/dev/input0`).
+    InputDevice = 14U,
+    /// @brief Pollable external Ring-3 `VFS` mount-provider descriptor.
+    MountProvider = 15U
 };
 
 /// @brief Seek origin constant matching `SEEK_SET`.
@@ -50,6 +57,7 @@ inline constexpr int32_t kSeekCur = 1;
 inline constexpr int32_t kSeekEnd = 2;
 
 /// @brief Per-descriptor state stored inside a process FdTable.
+/// @satisfies POSIX-2024-FD-001-01
 struct FdEntry {
     /// @brief Resource type bound to this descriptor slot.
     FdKind kind { FdKind::Closed };
@@ -66,6 +74,7 @@ struct FdEntry {
 };
 
 /// @brief Fixed-capacity per-process file descriptor table with dup and fork cloning.
+/// @satisfies POSIX-2024-FD-001-01
 class FdTable {
 public:
     /// @brief Construct an empty FdTable with all descriptor slots closed.
@@ -76,7 +85,7 @@ public:
     constexpr void initializeStdio() noexcept
     {
         for (size_t i = 0U; i < kMaxFds; ++i)
-            m_entries[i] = FdEntry { };
+            m_entries[i] = FdEntry {};
 
         m_entries[0] = FdEntry { FdKind::Console, -1, 0ULL, 0U, false };
         m_entries[1] = FdEntry { FdKind::Console, -1, 0ULL, 1U, false };
@@ -161,7 +170,7 @@ public:
         FdEntry* slot = get(fd);
         if (slot == nullptr)
             return false;
-        *slot = FdEntry { };
+        *slot = FdEntry {};
         return true;
     }
 
@@ -253,7 +262,7 @@ public:
     {
         for (size_t i = 0U; i < kMaxFds; ++i) {
             if ((parent.m_entries[i].kind != FdKind::Closed) && parent.m_entries[i].clofork)
-                m_entries[i] = FdEntry { };
+                m_entries[i] = FdEntry {};
             else
                 m_entries[i] = parent.m_entries[i];
         }
@@ -265,7 +274,7 @@ public:
     {
         for (size_t i = 0U; i < kMaxFds; ++i) {
             if ((m_entries[i].kind != FdKind::Closed) && m_entries[i].cloexec)
-                m_entries[i] = FdEntry { };
+                m_entries[i] = FdEntry {};
         }
     }
 
@@ -283,7 +292,7 @@ public:
 
 private:
     /// @brief Fixed descriptor slot array.
-    FdEntry m_entries[kMaxFds] { };
+    FdEntry m_entries[kMaxFds] {};
 };
 
 } // namespace victorios::sys

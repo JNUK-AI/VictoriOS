@@ -11,6 +11,7 @@ namespace victorios::libc::detail {
 namespace {
 
 /// @brief Virtual page mapper delegating anonymous allocations to microkernel `VmMap` and `VmUnmap`.
+/// @satisfies POSIX-2024-C17-001-114
 class KernelPageMapper {
 public:
     /// @brief Map `bytes` of read-write anonymous virtual memory.
@@ -50,12 +51,13 @@ uint32_t g_heapLockWaiters = 0U;
 uint32_t g_heapLockDepth = 0U;
 
 /// @brief Global kernel page mapper instance.
-KernelPageMapper g_pageMapper { };
+KernelPageMapper g_pageMapper {};
 
 /// @brief Global `HeapAllocator` instance.
 victorios::libc::HeapAllocator<KernelPageMapper> g_heapAllocator(g_pageMapper);
 
 /// @brief Reentrant spin-yield guard serialising heap operations.
+/// @satisfies POSIX-2024-C17-001-114
 class HeapLockGuard {
 public:
     /// @brief Acquire the heap lock for the calling thread.
@@ -105,6 +107,7 @@ public:
 } // namespace
 
 /// @brief Reset the heap lock state after `fork` in the child process.
+/// @satisfies POSIX-2024-C17-001-114
 void resetHeapLock() noexcept
 {
     g_heapLockDepth = 0U;
@@ -117,6 +120,7 @@ void resetHeapLock() noexcept
 /// @brief Allocate `size` bytes of uninitialized heap storage.
 /// @param size Byte count to allocate.
 /// @return Allocated pointer, or `NULL` with `errno = ENOMEM`.
+/// @satisfies POSIX-2024-C17-001-114
 // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" __attribute__((weak)) void* malloc(size_t size)
 {
@@ -131,6 +135,7 @@ extern "C" __attribute__((weak)) void* malloc(size_t size)
 /// @param nmemb Element count.
 /// @param size Byte size per element.
 /// @return Zeroed pointer, or `NULL` with `errno = ENOMEM`.
+/// @satisfies POSIX-2024-C17-001-114
 // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" __attribute__((weak)) void* calloc(size_t nmemb, size_t size)
 {
@@ -145,6 +150,7 @@ extern "C" __attribute__((weak)) void* calloc(size_t nmemb, size_t size)
 /// @param ptr Existing heap pointer, or `NULL`.
 /// @param size Requested new byte size.
 /// @return Resized pointer, or `NULL` when freed or out of memory.
+/// @satisfies POSIX-2024-C17-001-114
 // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" __attribute__((weak)) void* realloc(void* ptr, size_t size)
 {
@@ -157,6 +163,7 @@ extern "C" __attribute__((weak)) void* realloc(void* ptr, size_t size)
 
 /// @brief Release a previously allocated heap pointer.
 /// @param ptr Pointer returned by `malloc`, `calloc`, `realloc`, `posix_memalign`, or `aligned_alloc`.
+/// @satisfies POSIX-2024-C17-001-114
 // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" __attribute__((weak)) void free(void* ptr)
 {
@@ -169,6 +176,7 @@ extern "C" __attribute__((weak)) void free(void* ptr)
 /// @param alignment Power-of-two alignment at least `sizeof(void*)`.
 /// @param size Requested byte count.
 /// @return Zero on success, or positive `errno` (`EINVAL` or `ENOMEM`).
+/// @satisfies POSIX-2024-C17-001-114
 extern "C" __attribute__((weak)) int posix_memalign(void** memptr, size_t alignment, size_t size)
 {
     victorios::libc::detail::HeapLockGuard lock;
@@ -179,6 +187,7 @@ extern "C" __attribute__((weak)) int posix_memalign(void** memptr, size_t alignm
 /// @param alignment Power-of-two alignment.
 /// @param size Requested byte count.
 /// @return Aligned pointer, or `NULL` with `errno` set.
+/// @satisfies POSIX-2024-C17-001-114
 extern "C" __attribute__((weak)) void* aligned_alloc(size_t alignment, size_t size)
 {
     void* out    = nullptr;
@@ -195,6 +204,7 @@ extern "C" __attribute__((weak)) void* aligned_alloc(size_t alignment, size_t si
 /// @param nmemb Element count.
 /// @param size Byte size of each element.
 /// @return Resized pointer, or `NULL` with `errno` set to `ENOMEM`.
+/// @satisfies POSIX-2024-C17-001-114
 extern "C" __attribute__((weak)) void* reallocarray(void* ptr, size_t nmemb, size_t size)
 {
     size_t total = 0U;

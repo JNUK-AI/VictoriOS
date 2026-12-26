@@ -7,6 +7,7 @@ extern "C" uint64_t __stack_chk_guard;
 /// @param snapshot Loader state snapshot owned by the runtime linker.
 /// @note The runtime linker never runs again after control transfer, so the
 /// mirrored state stays authoritative for all later `dlfcn` calls.
+/// @satisfies VICTORIOS-ELF-001-10
 extern "C" __attribute__((no_stack_protector)) void __victorios_libc_loader_adopt(
     const victorios::libc::loader::LoaderSnapshot* snapshot) noexcept
 {

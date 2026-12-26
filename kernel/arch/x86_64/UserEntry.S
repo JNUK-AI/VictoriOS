@@ -4,6 +4,13 @@
 .type enterUserspace, @function
 enterUserspace:
     cli
+    /* Save IA32_GS_BASE before clearing %gs zeroes the MSR on x86_64. */
+    movq %rdx, %r10
+    movl $0xC0000101, %ecx
+    rdmsr
+    movl %eax, %r8d
+    movl %edx, %r9d
+
     movw $0x1B, %ax
     movw %ax, %ds
     movw %ax, %es
@@ -11,10 +18,17 @@ enterUserspace:
     movw %ax, %fs
     movw %ax, %gs
 
+    /* Restore IA32_GS_BASE (kernel GS) so swapgs before iretq preserves it in IA32_KERNEL_GS_BASE. */
+    movl $0xC0000101, %ecx
+    movl %r8d, %eax
+    movl %r9d, %edx
+    wrmsr
+
     /* Write IA32_FS_BASE after clearing %fs so Ring-3 TLS base survives entry. */
     movl $0xC0000100, %ecx
-    movl %edx, %eax
-    shrq $32, %rdx
+    movl %r10d, %eax
+    shrq $32, %r10
+    movl %r10d, %edx
     wrmsr
 
     /* Hardware Ring-3 iretq frame: SS, RSP, RFLAGS, CS, RIP */
@@ -40,5 +54,6 @@ enterUserspace:
     xorq %r14, %r14
     xorq %r15, %r15
 
+    swapgs
     iretq
 .size enterUserspace, . - enterUserspace

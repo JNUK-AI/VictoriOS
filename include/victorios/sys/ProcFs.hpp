@@ -10,6 +10,7 @@
 namespace victorios::sys {
 
 /// @brief Virtual `/proc` node target classification.
+/// @satisfies VICTORIOS-SRV-VFS-001-07
 enum class ProcPathKind : uint8_t {
     /// @brief Path does not reside beneath `/proc`.
     None = 0U,
@@ -42,6 +43,7 @@ enum class ProcPathKind : uint8_t {
 };
 
 /// @brief Freestanding `/proc` path parser and text formatter for `top`, `ps`, `free`, and `uptime`.
+/// @satisfies VICTORIOS-SRV-VFS-001-07
 class ProcFs {
 public:
     /// @brief Append a null-terminated text slice into `dst` without overflowing `cap`.
@@ -67,7 +69,7 @@ public:
     {
         if ((dst == nullptr) || (cap == 0U))
             return;
-        char rev[24] { };
+        char rev[24] {};
         size_t len = 0U;
         if (value == 0ULL) {
             rev[len++] = '0';
@@ -477,6 +479,7 @@ public:
     }
 
     /// @brief Output metadata for one `/proc` root directory entry.
+    /// @satisfies VICTORIOS-SRV-VFS-001-07
     struct RootEntryOut {
         /// @brief Destination filename buffer.
         char* name { nullptr };

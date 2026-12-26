@@ -1,8 +1,7 @@
 #include "common.h"
 #include <fcntl.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     int fds[2];
     CHECK(pipe2(fds, O_CLOEXEC | O_NONBLOCK) == 0);
     CHECK((fcntl(fds[0], F_GETFD) & FD_CLOEXEC) != 0);

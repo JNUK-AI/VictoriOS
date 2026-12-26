@@ -1,4 +1,5 @@
 #include "victorios/mm/UserSpace.hpp"
+#include "victorios/elf/UserElfLoader.hpp"
 #include "victorios/mm/SharedRegion.hpp"
 
 #include <array>
@@ -123,7 +124,7 @@ TEST(UserSpaceTest, RejectsInvalidInputsAndAllocationExhaustion)
     const uint8_t codeBytes[] = { 0x90U };
     EXPECT_EQ(space.create(0ULL), 0ULL);
     EXPECT_FALSE(space.mapUserCode(0ULL, kUserCodeBase, codeBytes));
-    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase, { }));
+    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase, {}));
     EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase + 1ULL, codeBytes));
     EXPECT_FALSE(space.mapUserCode(userPml4, kUserCanonicalLimit, codeBytes));
 
@@ -146,7 +147,7 @@ std::vector<uint8_t> buildSyntheticElf(
 {
     std::vector<uint8_t> image(256U, 0U);
 
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -170,7 +171,7 @@ std::vector<uint8_t> buildSyntheticElf(
     image[dataOffset + 0U]  = 0xAAU;
     image[dataOffset + 1U]  = 0x55U;
 
-    Elf64ProgramHeader phCode { };
+    Elf64ProgramHeader phCode {};
     phCode.type   = kProgramTypeLoad;
     phCode.flags  = codeFlags;
     phCode.offset = codeOffset;
@@ -180,7 +181,7 @@ std::vector<uint8_t> buildSyntheticElf(
     phCode.memsz  = 2U;
     phCode.align  = kPageSize4K;
 
-    Elf64ProgramHeader phData { };
+    Elf64ProgramHeader phData {};
     phData.type   = kProgramTypeLoad;
     phData.flags  = dataFlags;
     phData.offset = dataOffset;
@@ -209,7 +210,8 @@ TEST(UserSpaceTest, LoadsValidElf64SegmentsWithWxEnforcementAndRejectsInvalidIma
     const auto elf = buildSyntheticElf(0x400000ULL, 0x400000ULL, kSegmentFlagRead | kSegmentFlagExec, 0x401000ULL,
         kSegmentFlagRead | kSegmentFlagWrite);
     uint64_t entry = 0ULL;
-    ASSERT_TRUE(space.loadElf64(userPml4, elf, entry));
+    victorios::elf::UserElfLoader<MockUserPageBackend> elfLoader(backend);
+    ASSERT_TRUE(elfLoader.loadElf64(userPml4, elf, entry));
     EXPECT_EQ(entry, 0x400000ULL);
 
     PageTableMapper<MockUserPageBackend> mapper(backend);
@@ -232,20 +234,20 @@ TEST(UserSpaceTest, LoadsValidElf64SegmentsWithWxEnforcementAndRejectsInvalidIma
     // Reject W^X executable+writable segment, kernel-half segment, bad ELF, and exhaustion.
     const auto wxElf = buildSyntheticElf(0x400000ULL, 0x400000ULL,
         kSegmentFlagRead | kSegmentFlagWrite | kSegmentFlagExec, 0x401000ULL, kSegmentFlagRead);
-    EXPECT_FALSE(space.loadElf64(userPml4, wxElf, entry));
+    EXPECT_FALSE(elfLoader.loadElf64(userPml4, wxElf, entry));
 
     const auto highElf
         = buildSyntheticElf(0x400000ULL, 0x400000ULL, kSegmentFlagExec, kUserCanonicalLimit, kSegmentFlagWrite);
-    EXPECT_FALSE(space.loadElf64(userPml4, highElf, entry));
+    EXPECT_FALSE(elfLoader.loadElf64(userPml4, highElf, entry));
 
     const auto badEntryElf = buildSyntheticElf(0ULL, 0x400000ULL, kSegmentFlagExec, 0x401000ULL, kSegmentFlagWrite);
-    EXPECT_FALSE(space.loadElf64(userPml4, badEntryElf, entry));
+    EXPECT_FALSE(elfLoader.loadElf64(userPml4, badEntryElf, entry));
 
-    EXPECT_FALSE(space.loadElf64(0ULL, elf, entry));
-    EXPECT_FALSE(space.loadElf64(userPml4, { }, entry));
+    EXPECT_FALSE(elfLoader.loadElf64(0ULL, elf, entry));
+    EXPECT_FALSE(elfLoader.loadElf64(userPml4, {}, entry));
 
     backend.allocLimit = backend.nextIndex;
-    EXPECT_FALSE(space.loadElf64(userPml4, elf, entry));
+    EXPECT_FALSE(elfLoader.loadElf64(userPml4, elf, entry));
 }
 
 TEST(UserSpaceTest, MapsAndUnmapsSharedFramesWithWindowAndNxChecks)
@@ -583,9 +585,99 @@ TEST(UserSpaceTest, ReleasesAllocatedFramesWhenMidOperationMappingExhaustsPool)
     ph->filesz    = 64U;
     ph->memsz     = 64U;
 
-    ElfLoadInfo info { };
+    ElfLoadInfo info {};
     backend.allocLimit = backend.liveFrames + 2U;
-    EXPECT_FALSE(space.loadElf64WithInfo(userPml4, victorios::types::Span<const uint8_t>(elfImage), info));
+    victorios::elf::UserElfLoader<MockUserPageBackend> elfLoader(backend);
+    EXPECT_FALSE(elfLoader.loadElf64WithInfo(userPml4, victorios::types::Span<const uint8_t>(elfImage), info));
+
+    backend.allocLimit = MockUserPageBackend::kMaxFrames;
+    EXPECT_TRUE(space.destroyUserSpace(userPml4));
+    EXPECT_TRUE(backend.freeFrame(kernelPml4));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, RollsBackMultiPageMappingsOnMidLoopExhaustion)
+{
+    MockUserPageBackend backend;
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    ASSERT_NE(kernelPml4, 0ULL);
+    UserAddressSpace<MockUserPageBackend> space(backend);
+    const uint64_t userPml4 = space.create(kernelPml4);
+    ASSERT_NE(userPml4, 0ULL);
+    PageTableMapper<MockUserPageBackend> mapper(backend);
+
+    // Pre-populate PT frames for code/stack/mmap so exhaustion hits on page 2 data frame, not PT allocation.
+    std::vector<uint8_t> twoPageCode(2U * kPageSize4K, 0x90U);
+    ASSERT_TRUE(space.mapUserCode(userPml4, kUserCodeBase, twoPageCode));
+    uint64_t outPhys  = 0ULL;
+    uint64_t outFlags = 0ULL;
+    for (uint64_t off = 0ULL; off < 2U * kPageSize4K; off += kPageSize4K) {
+        ASSERT_TRUE(mapper.clearLeaf4KAndGetPhys(userPml4, kUserCodeBase + off, outPhys, outFlags));
+        ASSERT_TRUE(backend.freeFrame(outPhys));
+    }
+    const size_t codeBaseLive = backend.liveFrames;
+    backend.allocLimit        = codeBaseLive + 1U;
+    EXPECT_FALSE(space.mapUserCode(userPml4, kUserCodeBase, twoPageCode));
+    EXPECT_EQ(backend.liveFrames, codeBaseLive);
+    EXPECT_FALSE(mapper.translate(userPml4, kUserCodeBase, outPhys, outFlags));
+
+    backend.allocLimit = MockUserPageBackend::kMaxFrames;
+    ASSERT_TRUE(space.mapUserStack(userPml4, kUserStackTop, 2U));
+    for (uint64_t off = 0ULL; off < 2U * kPageSize4K; off += kPageSize4K) {
+        ASSERT_TRUE(mapper.clearLeaf4KAndGetPhys(userPml4, kUserStackTop - 2U * kPageSize4K + off, outPhys, outFlags));
+        ASSERT_TRUE(backend.freeFrame(outPhys));
+    }
+    const size_t stackBaseLive = backend.liveFrames;
+    backend.allocLimit         = stackBaseLive + 1U;
+    EXPECT_FALSE(space.mapUserStack(userPml4, kUserStackTop, 2U));
+    EXPECT_EQ(backend.liveFrames, stackBaseLive);
+    EXPECT_FALSE(mapper.translate(userPml4, kUserStackTop - 2U * kPageSize4K, outPhys, outFlags));
+
+    backend.allocLimit = MockUserPageBackend::kMaxFrames;
+    ASSERT_TRUE(
+        space.mapAnonymousRegion(userPml4, AnonymousRegionSpec { kUserMmapBase, 2U * kPageSize4K, true, false }));
+    ASSERT_TRUE(space.unmapAnonymousRegion(userPml4, kUserMmapBase, 2U * kPageSize4K));
+    const size_t mmapBaseLive = backend.liveFrames;
+    backend.allocLimit        = mmapBaseLive + 1U;
+    EXPECT_FALSE(
+        space.mapAnonymousRegion(userPml4, AnonymousRegionSpec { kUserMmapBase, 2U * kPageSize4K, true, false }));
+    EXPECT_EQ(backend.liveFrames, mmapBaseLive);
+    EXPECT_FALSE(mapper.translate(userPml4, kUserMmapBase, outPhys, outFlags));
+
+    // Fixed overwrite rollback preserves pre-existing page 0 if page 1 allocation fails.
+    backend.allocLimit = MockUserPageBackend::kMaxFrames;
+    ASSERT_TRUE(space.mapAnonymousRegion(userPml4, AnonymousRegionSpec { kUserMmapBase, kPageSize4K, true, false }));
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, outPhys, outFlags));
+    const uint64_t origPhys    = outPhys;
+    const size_t fixedBaseLive = backend.liveFrames;
+    backend.allocLimit         = fixedBaseLive + 1U;
+    EXPECT_FALSE(
+        space.mapAnonymousRegion(userPml4, AnonymousRegionSpec { kUserMmapBase, 2U * kPageSize4K, true, false }));
+    EXPECT_EQ(backend.liveFrames, fixedBaseLive);
+    ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, outPhys, outFlags));
+    EXPECT_EQ(outPhys, origPhys);
+    EXPECT_FALSE(mapper.translate(userPml4, kUserMmapBase + kPageSize4K, outPhys, outFlags));
+
+    // Test ELF64 mid-load exhaustion rollback on a fresh user PML4 with 2 PT_LOAD pages.
+    backend.allocLimit         = MockUserPageBackend::kMaxFrames;
+    const uint64_t elfUserPml4 = space.create(kernelPml4);
+    ASSERT_NE(elfUserPml4, 0ULL);
+    const auto twoSegElf = buildSyntheticElf(0x400000ULL, 0x400000ULL, kSegmentFlagRead | kSegmentFlagExec, 0x401000ULL,
+        kSegmentFlagRead | kSegmentFlagWrite);
+    uint64_t elfEntry    = 0ULL;
+    victorios::elf::UserElfLoader<MockUserPageBackend> elfLoader(backend);
+    ASSERT_TRUE(elfLoader.loadElf64(elfUserPml4, twoSegElf, elfEntry));
+    for (uint64_t off = 0ULL; off < 2U * kPageSize4K; off += kPageSize4K) {
+        ASSERT_TRUE(mapper.clearLeaf4KAndGetPhys(elfUserPml4, 0x400000ULL + off, outPhys, outFlags));
+        ASSERT_TRUE(backend.freeFrame(outPhys));
+    }
+    const size_t elfBaseLive = backend.liveFrames;
+    backend.allocLimit       = elfBaseLive + 1U;
+    EXPECT_FALSE(elfLoader.loadElf64(elfUserPml4, twoSegElf, elfEntry));
+    EXPECT_EQ(backend.liveFrames, elfBaseLive);
+    EXPECT_FALSE(mapper.translate(elfUserPml4, 0x400000ULL, outPhys, outFlags));
+    backend.allocLimit = MockUserPageBackend::kMaxFrames;
+    EXPECT_TRUE(space.destroyUserSpace(elfUserPml4));
 
     backend.allocLimit = MockUserPageBackend::kMaxFrames;
     EXPECT_TRUE(space.destroyUserSpace(userPml4));
@@ -709,7 +801,7 @@ namespace {
 std::vector<uint8_t> makeBiasElf()
 {
     std::vector<uint8_t> image(256U, 0U);
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -726,7 +818,7 @@ std::vector<uint8_t> makeBiasElf()
     hdr.phnum     = 1U;
     std::memcpy(image.data(), &hdr, sizeof(hdr));
 
-    Elf64ProgramHeader load { };
+    Elf64ProgramHeader load {};
     load.type   = kProgramTypeLoad;
     load.flags  = kSegmentFlagRead | kSegmentFlagExec;
     load.offset = 0U;
@@ -752,8 +844,9 @@ TEST(UserSpaceTest, LoadsElfAtLoadBiasAndReportsBiasedGeometry)
 
     const auto elfImage = makeBiasElf();
     const uint64_t bias = kUserMmapBase;
-    ElfLoadInfo info { };
-    ASSERT_TRUE(space.loadElf64WithInfo(
+    ElfLoadInfo info {};
+    victorios::elf::UserElfLoader<MockUserPageBackend> elfLoader(backend);
+    ASSERT_TRUE(elfLoader.loadElf64WithInfo(
         userPml4, victorios::types::Span<const uint8_t>(elfImage), info, ElfLoadOptions { bias }));
     EXPECT_EQ(info.loadBias, bias);
     EXPECT_EQ(info.entryAddress, 0x1100ULL + bias);
@@ -783,12 +876,13 @@ TEST(UserSpaceTest, RejectsMisalignedAndExcessiveLoadBias)
     ASSERT_NE(userPml4, 0ULL);
 
     const auto elfImage = makeBiasElf();
-    ElfLoadInfo info { };
-    EXPECT_FALSE(space.loadElf64WithInfo(
+    ElfLoadInfo info {};
+    victorios::elf::UserElfLoader<MockUserPageBackend> elfLoader(backend);
+    EXPECT_FALSE(elfLoader.loadElf64WithInfo(
         userPml4, victorios::types::Span<const uint8_t>(elfImage), info, ElfLoadOptions { 0x123ULL }));
-    EXPECT_FALSE(space.loadElf64WithInfo(
+    EXPECT_FALSE(elfLoader.loadElf64WithInfo(
         userPml4, victorios::types::Span<const uint8_t>(elfImage), info, ElfLoadOptions { kUserCanonicalLimit }));
-    EXPECT_FALSE(space.loadElf64WithInfo(userPml4, victorios::types::Span<const uint8_t>(elfImage), info,
+    EXPECT_FALSE(elfLoader.loadElf64WithInfo(userPml4, victorios::types::Span<const uint8_t>(elfImage), info,
         ElfLoadOptions { kUserCanonicalLimit - 0x1000ULL }));
 }
 
@@ -992,11 +1086,11 @@ TEST(UserSpaceTest, ProtectRegionEnforcesWxAndAtomicityAndSharedBounds)
     const uint64_t shm   = backend.allocateZeroedFrame();
     const uint64_t arr[] = { shm };
     EXPECT_FALSE(space.mapSharedPhysArray(
-        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, true, true, true }, [](uint64_t) noexcept { }));
+        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, true, true, true }, [](uint64_t) noexcept {}));
     EXPECT_FALSE(space.mapSharedPhysArray(userPml4,
-        SharedPhysArraySpec { kUserMmapBase, nullptr, 1U, 1U, false, false, false }, [](uint64_t) noexcept { }));
+        SharedPhysArraySpec { kUserMmapBase, nullptr, 1U, 1U, false, false, false }, [](uint64_t) noexcept {}));
     EXPECT_TRUE(space.mapSharedPhysArray(userPml4,
-        SharedPhysArraySpec { kUserMmapBase, nullptr, 0U, 2U, false, false, false }, [](uint64_t) noexcept { }));
+        SharedPhysArraySpec { kUserMmapBase, nullptr, 0U, 2U, false, false, false }, [](uint64_t) noexcept {}));
 
     uint64_t oldPhys = 0ULL;
     ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, oldPhys, flags));
@@ -1013,49 +1107,49 @@ TEST(UserSpaceTest, ProtectRegionEnforcesWxAndAtomicityAndSharedBounds)
     // Read-only shared capability (maxWritable = false) cannot upgrade to PROT_WRITE via protectRegion,
     // even across PROT_NONE transitions or CoW fork; writable capability (maxWritable = true) can.
     EXPECT_FALSE(space.mapSharedPhysArray(
-        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, true, false, false }, [](uint64_t) noexcept { }));
+        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, true, false, false }, [](uint64_t) noexcept {}));
     ASSERT_TRUE(space.mapSharedPhysArray(
-        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, false, false, false }, [](uint64_t) noexcept { }));
+        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, false, false, false }, [](uint64_t) noexcept {}));
     bool permDenied = false;
-    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_TRUE(permDenied);
-    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 0U, [](uint64_t) noexcept { }, &permDenied));
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 0U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_FALSE(permDenied);
-    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_TRUE(permDenied);
-    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 1U, [](uint64_t) noexcept { }, &permDenied));
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 1U, [](uint64_t) noexcept {}, &permDenied));
 
     const uint64_t childPml4 = space.cloneUserSpaceCow(userPml4, kernelPml4, 0ULL);
     ASSERT_NE(childPml4, 0ULL);
     bool childDenied = false;
     EXPECT_FALSE(
-        space.protectRegion(childPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &childDenied));
+        space.protectRegion(childPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept {}, &childDenied));
     EXPECT_TRUE(childDenied);
     EXPECT_TRUE(space.destroyUserSpace(childPml4));
 
     // Mapping initially PROT_READ with maxWritable = true (O_RDWR capability) allows PROT_WRITE upgrade.
     ASSERT_TRUE(space.mapSharedPhysArray(
-        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, false, false, true }, [](uint64_t) noexcept { }));
-    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+        userPml4, SharedPhysArraySpec { kUserMmapBase, arr, 1U, 1U, false, false, true }, [](uint64_t) noexcept {}));
+    ASSERT_TRUE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_FALSE(permDenied);
     ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
     EXPECT_NE(flags & kFlagWritable, 0ULL);
 
     // Sealing PT_GNU_RELRO via kVmProtSealRelro blocks PROT_WRITE and PROT_EXEC across fork.
     ASSERT_TRUE(
-        space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 1U | 8U, [](uint64_t) noexcept { }, &permDenied));
+        space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 1U | 8U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_FALSE(permDenied);
     ASSERT_TRUE(mapper.translate(userPml4, kUserMmapBase, phys, flags));
     EXPECT_NE(flags & kFlagRelroSealed, 0ULL);
     EXPECT_EQ(flags & kFlagWritable, 0ULL);
-    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_TRUE(permDenied);
-    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 4U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(space.protectRegion(userPml4, kUserMmapBase, kPageSize4K, 4U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_TRUE(permDenied);
     const uint64_t relroChild = space.cloneUserSpaceCow(userPml4, kernelPml4, 0ULL);
     ASSERT_NE(relroChild, 0ULL);
     EXPECT_FALSE(
-        space.protectRegion(relroChild, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept { }, &childDenied));
+        space.protectRegion(relroChild, kUserMmapBase, kPageSize4K, 3U, [](uint64_t) noexcept {}, &childDenied));
     EXPECT_TRUE(childDenied);
     EXPECT_TRUE(space.destroyUserSpace(relroChild));
 
@@ -1090,7 +1184,7 @@ std::vector<uint8_t> makeStaticPieElf(const StaticPieOptions& opts)
     std::vector<uint8_t> image(0x2000U, 0U);
 
     const uint16_t phnum = opts.omitRelro ? 3U : 4U;
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -1108,7 +1202,7 @@ std::vector<uint8_t> makeStaticPieElf(const StaticPieOptions& opts)
     hdr.phnum     = phnum;
     std::memcpy(image.data(), &hdr, sizeof(hdr));
 
-    Elf64ProgramHeader phText { };
+    Elf64ProgramHeader phText {};
     phText.type   = kProgramTypeLoad;
     phText.flags  = kSegmentFlagRead | kSegmentFlagExec;
     phText.offset = 0U;
@@ -1118,7 +1212,7 @@ std::vector<uint8_t> makeStaticPieElf(const StaticPieOptions& opts)
     phText.memsz  = 0x1000U;
     phText.align  = kPageSize4K;
 
-    Elf64ProgramHeader phData { };
+    Elf64ProgramHeader phData {};
     phData.type   = kProgramTypeLoad;
     phData.flags  = kSegmentFlagRead | kSegmentFlagWrite;
     phData.offset = 0x1000U;
@@ -1128,7 +1222,7 @@ std::vector<uint8_t> makeStaticPieElf(const StaticPieOptions& opts)
     phData.memsz  = dataMemSz;
     phData.align  = kPageSize4K;
 
-    Elf64ProgramHeader phDyn { };
+    Elf64ProgramHeader phDyn {};
     phDyn.type   = victorios::elf::kProgramTypeDynamic;
     phDyn.flags  = kSegmentFlagRead | kSegmentFlagWrite;
     phDyn.offset = opts.dynOutOfBounds ? 0x1FF0U : 0x1000U;
@@ -1143,7 +1237,7 @@ std::vector<uint8_t> makeStaticPieElf(const StaticPieOptions& opts)
     std::memcpy(image.data() + sizeof(Elf64Header) + 2U * sizeof(phText), &phDyn, sizeof(phDyn));
 
     if (!opts.omitRelro) {
-        Elf64ProgramHeader phRelro { };
+        Elf64ProgramHeader phRelro {};
         phRelro.type   = victorios::elf::kProgramTypeGnuRelro;
         phRelro.flags  = kSegmentFlagRead;
         phRelro.offset = 0x1000U;
@@ -1179,11 +1273,12 @@ TEST(UserSpaceTest, LoadsStaticPieRelocatesRelativeAndSealsRelro)
     for (const bool exact : { true, false }) {
         const uint64_t userPml4 = space.create(kernelPml4);
         ASSERT_NE(userPml4, 0ULL);
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.exactRelroMatch = exact;
         const auto elf       = makeStaticPieElf(opts);
-        ElfLoadInfo info { };
-        ASSERT_TRUE(space.loadElf64WithInfo(
+        ElfLoadInfo info {};
+        victorios::elf::UserElfLoader<MockCowUserPageBackend> elfLoader(backend);
+        ASSERT_TRUE(elfLoader.loadElf64WithInfo(
             userPml4, victorios::types::Span<const uint8_t>(elf), info, ElfLoadOptions { bias }));
         EXPECT_EQ(info.entryAddress, bias + 0x1200ULL);
 
@@ -1222,84 +1317,85 @@ TEST(UserSpaceTest, RejectsInvalidStaticPieDynamicRelaAndRelroBounds)
         const uint64_t userPml4 = space.create(kernelPml4);
         ASSERT_NE(userPml4, 0ULL);
         const auto elf = makeStaticPieElf(opts);
-        ElfLoadInfo info { };
-        EXPECT_FALSE(space.loadElf64WithInfo(
+        ElfLoadInfo info {};
+        victorios::elf::UserElfLoader<MockCowUserPageBackend> elfLoader(backend);
+        EXPECT_FALSE(elfLoader.loadElf64WithInfo(
             userPml4, victorios::types::Span<const uint8_t>(elf), info, ElfLoadOptions { bias }));
         EXPECT_TRUE(space.destroyUserSpace(userPml4));
     };
 
     // PT_DYNAMIC out-of-bounds filesz/offset.
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.dynOutOfBounds = true;
         expectRejected(opts);
     }
     // Missing DT_NULL fails DynamicSectionParser::parse.
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.dynMissingNull = true;
         expectRejected(opts);
     }
     // Invalid DT_RELAENT and unaligned DT_RELASZ.
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaEntrySize = 8ULL;
         expectRejected(opts);
     }
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaSize = 16ULL;
         expectRejected(opts);
     }
     // relaTab + loadBias overflow and unmapped relaTab page.
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaTab = UINT64_MAX - 0x100ULL;
         expectRejected(opts);
     }
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaTab = 0x9000ULL;
         expectRejected(opts);
     }
     // Unsupported relocation type (R_X86_64_64).
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaType = victorios::elf::kRelocAbsolute64;
         expectRejected(opts);
     }
     // rela.offset + loadBias overflow, non-writable (RX) target, and unmapped target.
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaOffset = UINT64_MAX - 0x10ULL;
         expectRejected(opts);
     }
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaOffset = 0x1100ULL;
         expectRejected(opts);
     }
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relaOffset = 0x9000ULL;
         expectRejected(opts);
     }
     // Invalid PT_GNU_RELRO bounds and unmapped RELRO page.
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relroVaddr = UINT64_MAX - 0x100ULL;
         opts.relroMemsz = 0x1000ULL;
         expectRejected(opts);
     }
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relroVaddr = 0x9000ULL;
         opts.relroMemsz = 0x1000ULL;
         expectRejected(opts);
     }
     // PT_GNU_RELRO relroEnd + loadBias overflow with zero-size RELRO skipped.
     {
-        StaticPieOptions opts { };
+        StaticPieOptions opts {};
         opts.relroVaddr         = 0x2000ULL;
         opts.relroMemsz         = 0x100ULL;
         opts.exactRelroMatch    = true;
@@ -1307,13 +1403,14 @@ TEST(UserSpaceTest, RejectsInvalidStaticPieDynamicRelaAndRelroBounds)
         ASSERT_NE(userPml4, 0ULL);
         auto elf = makeStaticPieElf(opts);
         // Set phRelro.vaddr = UINT64_MAX - 0x2000ULL so relroEnd wraps past loadBias.
-        victorios::elf::Elf64ProgramHeader phRelro { };
+        victorios::elf::Elf64ProgramHeader phRelro {};
         std::memcpy(&phRelro, elf.data() + sizeof(Elf64Header) + 3U * sizeof(Elf64ProgramHeader), sizeof(phRelro));
         phRelro.vaddr = 0xFFFFFFFFFFFFE000ULL - bias;
         phRelro.memsz = 0x3000ULL;
         std::memcpy(elf.data() + sizeof(Elf64Header) + 3U * sizeof(Elf64ProgramHeader), &phRelro, sizeof(phRelro));
-        ElfLoadInfo info { };
-        EXPECT_FALSE(space.loadElf64WithInfo(
+        ElfLoadInfo info {};
+        victorios::elf::UserElfLoader<MockCowUserPageBackend> elfLoader(backend);
+        EXPECT_FALSE(elfLoader.loadElf64WithInfo(
             userPml4, victorios::types::Span<const uint8_t>(elf), info, ElfLoadOptions { bias }));
         EXPECT_TRUE(space.destroyUserSpace(userPml4));
     }
@@ -1479,7 +1576,7 @@ TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
 {
     // Build a minimal ET_DYN image with one RX segment (0x1000) and one RW segment (0x2000).
     std::vector<uint8_t> image(512U, 0U);
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -1496,7 +1593,7 @@ TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
     hdr.phnum     = 2U;
     std::memcpy(image.data(), &hdr, sizeof(hdr));
 
-    Elf64ProgramHeader rxSeg { };
+    Elf64ProgramHeader rxSeg {};
     rxSeg.type   = kProgramTypeLoad;
     rxSeg.flags  = kSegmentFlagRead | kSegmentFlagExec;
     rxSeg.offset = 0U;
@@ -1507,7 +1604,7 @@ TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
     rxSeg.align  = 4096ULL;
     std::memcpy(image.data() + sizeof(Elf64Header), &rxSeg, sizeof(rxSeg));
 
-    Elf64ProgramHeader rwSeg { };
+    Elf64ProgramHeader rwSeg {};
     rwSeg.type   = kProgramTypeLoad;
     rwSeg.flags  = kSegmentFlagRead | kSegmentFlagWrite;
     rwSeg.offset = 256U;
@@ -1523,7 +1620,7 @@ TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
     const uint64_t kRoot = backend.allocateZeroedFrame();
     ASSERT_NE(kRoot, 0ULL);
     UserAddressSpace<MockCowUserPageBackend> space(backend);
-    ElfRoPageCache roCache { };
+    ElfRoPageCache roCache {};
 
     const uint64_t pml4A = space.create(kRoot);
     const uint64_t pml4B = space.create(kRoot);
@@ -1532,11 +1629,12 @@ TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
 
     const uint64_t biasA = kUserMmapBase;
     const uint64_t biasB = kUserMmapBase + 0x100000ULL;
-    ElfLoadInfo infoA { };
-    ElfLoadInfo infoB { };
-    ASSERT_TRUE(space.loadElf64WithInfo(
+    ElfLoadInfo infoA {};
+    ElfLoadInfo infoB {};
+    victorios::elf::UserElfLoader<MockCowUserPageBackend> elfLoader(backend);
+    ASSERT_TRUE(elfLoader.loadElf64WithInfo(
         pml4A, victorios::types::Span<const uint8_t>(image), infoA, ElfLoadOptions { biasA, &roCache, 0ULL }));
-    ASSERT_TRUE(space.loadElf64WithInfo(
+    ASSERT_TRUE(elfLoader.loadElf64WithInfo(
         pml4B, victorios::types::Span<const uint8_t>(image), infoB, ElfLoadOptions { biasB, &roCache, 0ULL }));
 
     PageTableMapper<MockCowUserPageBackend> mapper(backend);
@@ -1562,8 +1660,7 @@ TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
 
     // Cached read-only shared page rejects PROT_WRITE.
     bool permDenied = false;
-    EXPECT_FALSE(
-        space.protectRegion(pml4A, biasA + 0x1000ULL, kPageSize4K, 3U, [](uint64_t) noexcept { }, &permDenied));
+    EXPECT_FALSE(space.protectRegion(pml4A, biasA + 0x1000ULL, kPageSize4K, 3U, [](uint64_t) noexcept {}, &permDenied));
     EXPECT_TRUE(permDenied);
 
     EXPECT_TRUE(space.destroyUserSpace(pml4A));
@@ -1577,7 +1674,7 @@ TEST(UserSpaceTest, SharesCachedReadOnlyFramesAcrossEtDynLoadsAndProtectsWrites)
 TEST(UserSpaceTest, LoadsPureZeroBssPagesAsCowZeroPage)
 {
     std::vector<uint8_t> image(512U, 0U);
-    Elf64Header hdr { };
+    Elf64Header hdr {};
     hdr.ident[0]  = kElfMagic0;
     hdr.ident[1]  = kElfMagic1;
     hdr.ident[2]  = kElfMagic2;
@@ -1594,7 +1691,7 @@ TEST(UserSpaceTest, LoadsPureZeroBssPagesAsCowZeroPage)
     hdr.phnum     = 2U;
     std::memcpy(image.data(), &hdr, sizeof(hdr));
 
-    Elf64ProgramHeader rxSeg { };
+    Elf64ProgramHeader rxSeg {};
     rxSeg.type   = kProgramTypeLoad;
     rxSeg.flags  = kSegmentFlagRead | kSegmentFlagExec;
     rxSeg.offset = 0U;
@@ -1605,7 +1702,7 @@ TEST(UserSpaceTest, LoadsPureZeroBssPagesAsCowZeroPage)
     rxSeg.align  = 4096ULL;
     std::memcpy(image.data() + sizeof(Elf64Header), &rxSeg, sizeof(rxSeg));
 
-    Elf64ProgramHeader rwSeg { };
+    Elf64ProgramHeader rwSeg {};
     rwSeg.type   = kProgramTypeLoad;
     rwSeg.flags  = kSegmentFlagRead | kSegmentFlagWrite;
     rwSeg.offset = 256U;
@@ -1628,8 +1725,9 @@ TEST(UserSpaceTest, LoadsPureZeroBssPagesAsCowZeroPage)
     const uint64_t pml4 = space.create(kRoot);
     ASSERT_NE(pml4, 0ULL);
     const uint64_t bias = kUserMmapBase;
-    ElfLoadInfo info { };
-    ASSERT_TRUE(space.loadElf64WithInfo(
+    ElfLoadInfo info {};
+    victorios::elf::UserElfLoader<MockCowUserPageBackend> elfLoader(backend);
+    ASSERT_TRUE(elfLoader.loadElf64WithInfo(
         pml4, victorios::types::Span<const uint8_t>(image), info, ElfLoadOptions { bias, nullptr, zeroPage }));
 
     PageTableMapper<MockCowUserPageBackend> mapper(backend);

@@ -57,7 +57,7 @@ void incrementOnceCounter()
 TEST(LibcPhase5Test, MutexSupportsNormalRecursiveErrorCheckAndContention)
 {
     MockFutexOps ops;
-    victorios::libc::MutexState mtx { };
+    victorios::libc::MutexState mtx {};
 
     EXPECT_EQ(mtx.init(99), victorios::libc::kSyncErrInval);
     EXPECT_EQ(mtx.init(victorios::libc::kMutexErrorCheck), 0);
@@ -90,7 +90,7 @@ TEST(LibcPhase5Test, MutexSupportsNormalRecursiveErrorCheckAndContention)
 TEST(LibcPhase5Test, RobustMutexReportsOwnerDeadAndRecovers)
 {
     MockFutexOps ops;
-    victorios::libc::MutexState mtx { };
+    victorios::libc::MutexState mtx {};
 
     EXPECT_EQ(mtx.init(victorios::libc::kMutexNormal, 99), victorios::libc::kSyncErrInval);
     EXPECT_EQ(mtx.init(victorios::libc::kMutexNormal, victorios::libc::kMutexRobust), 0);
@@ -132,8 +132,8 @@ TEST(LibcPhase5Test, RobustMutexReportsOwnerDeadAndRecovers)
 TEST(LibcPhase5Test, CondOnceRwLockBarrierSemaphoreAndSpinWork)
 {
     MockFutexOps ops;
-    victorios::libc::MutexState mtx { };
-    victorios::libc::CondState cond { };
+    victorios::libc::MutexState mtx {};
+    victorios::libc::CondState cond {};
     mtx.init(victorios::libc::kMutexNormal);
     cond.init();
 
@@ -146,14 +146,14 @@ TEST(LibcPhase5Test, CondOnceRwLockBarrierSemaphoreAndSpinWork)
     cond.broadcast(ops);
     EXPECT_EQ(mtx.unlock(1ULL, ops), 0);
 
-    victorios::libc::OnceState once { };
+    victorios::libc::OnceState once {};
     g_onceCounter = 0;
     EXPECT_EQ(once.callOnce(nullptr, ops), victorios::libc::kSyncErrInval);
     EXPECT_EQ(once.callOnce(incrementOnceCounter, ops), 0);
     EXPECT_EQ(once.callOnce(incrementOnceCounter, ops), 0);
     EXPECT_EQ(g_onceCounter, 1);
 
-    victorios::libc::RwLockState rw { };
+    victorios::libc::RwLockState rw {};
     rw.init();
     EXPECT_EQ(rw.tryRdLock(), 0);
     EXPECT_EQ(rw.tryRdLock(), 0);
@@ -166,12 +166,12 @@ TEST(LibcPhase5Test, CondOnceRwLockBarrierSemaphoreAndSpinWork)
     EXPECT_EQ(rw.unlock(5ULL, ops), 0);
     EXPECT_EQ(rw.unlock(5ULL, ops), victorios::libc::kSyncErrPerm);
 
-    victorios::libc::BarrierState bar { };
+    victorios::libc::BarrierState bar {};
     EXPECT_EQ(bar.init(0U), victorios::libc::kSyncErrInval);
     EXPECT_EQ(bar.init(1U), 0);
     EXPECT_EQ(bar.wait(ops), victorios::libc::kBarrierSerialThread);
 
-    victorios::libc::SemState sem { };
+    victorios::libc::SemState sem {};
     EXPECT_EQ(sem.init(-1), victorios::libc::kSyncErrInval);
     EXPECT_EQ(sem.init(1), 0);
     int semVal = -1;
@@ -184,7 +184,7 @@ TEST(LibcPhase5Test, CondOnceRwLockBarrierSemaphoreAndSpinWork)
     EXPECT_EQ(sem.post(ops), 0);
     EXPECT_EQ(sem.wait(ops, 0ULL), 0);
 
-    victorios::libc::SpinState spin { };
+    victorios::libc::SpinState spin {};
     spin.init();
     EXPECT_EQ(spin.tryLock(), 0);
     EXPECT_EQ(spin.tryLock(), victorios::libc::kSyncErrBusy);
@@ -207,7 +207,7 @@ TEST(LibcPhase5Test, LocaleOpsDecodesEncodesAndClassifiesUtf8AndPosixC)
     EXPECT_EQ(victorios::libc::parseLocaleName("xx_INVALID", mode), nullptr);
 
     // 1, 2, 3, and 4-byte UTF-8 round-trip.
-    victorios::libc::Utf8State st { };
+    victorios::libc::Utf8State st {};
     uint32_t cp         = 0U;
     const char sample[] = "A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
     EXPECT_EQ(victorios::libc::utf8DecodeStep(cp, sample, 10U, st, true), 1U);
@@ -236,7 +236,7 @@ TEST(LibcPhase5Test, LocaleOpsDecodesEncodesAndClassifiesUtf8AndPosixC)
     EXPECT_EQ(cp, 0xE9U);
 
     // Encode round-trip.
-    char out[8] { };
+    char out[8] {};
     EXPECT_EQ(victorios::libc::utf8Encode(out, 0x1F600U, true), 4U);
     EXPECT_EQ(static_cast<uint8_t>(out[0]), 0xF0U);
     EXPECT_EQ(static_cast<uint8_t>(out[3]), 0x80U);
@@ -269,7 +269,7 @@ TEST(LibcPhase5Test, LocaleOpsDecodesEncodesAndClassifiesUtf8AndPosixC)
 
 TEST(LibcPhase5Test, WideStringAndMemoryHelpersWork)
 {
-    wchar_t buf[16] { };
+    wchar_t buf[16] {};
     EXPECT_EQ(victorios::libc::wcsCpy(buf, L"hello"), buf);
     EXPECT_EQ(victorios::libc::wcsLen(buf), 5U);
     EXPECT_EQ(victorios::libc::wcsNLen(buf, 3U), 3U);
@@ -279,7 +279,7 @@ TEST(LibcPhase5Test, WideStringAndMemoryHelpersWork)
     EXPECT_EQ(victorios::libc::wcsRChr(buf, L'l'), buf + 3);
     EXPECT_EQ(victorios::libc::wcsChr(buf, L'x'), nullptr);
 
-    wchar_t copy[8] { };
+    wchar_t copy[8] {};
     EXPECT_EQ(victorios::libc::wcsNCpy(copy, L"abc", 6U), copy);
     EXPECT_EQ(victorios::libc::wMemCmp(copy, L"abc\0\0", 5U), 0);
     EXPECT_EQ(victorios::libc::wMemSet(copy, L'z', 3U), copy);

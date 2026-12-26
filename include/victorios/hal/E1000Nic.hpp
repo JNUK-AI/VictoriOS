@@ -166,6 +166,7 @@ inline constexpr uint8_t kE1000TxCmdRs = static_cast<unsigned char>(1U << 3U);
 inline constexpr uint8_t kE1000TxStatDd = static_cast<unsigned char>(1U << 0U);
 
 /// @brief Hardware 16-byte `e1000` legacy receive descriptor layout.
+/// @satisfies VICTORIOS-SRV-NET-001-02
 struct E1000RxDesc {
     /// @brief Physical 64-bit address of the receive `DMA` packet buffer.
     uint64_t addr { 0ULL };
@@ -184,6 +185,7 @@ struct E1000RxDesc {
 static_assert(sizeof(E1000RxDesc) == 16U, "E1000RxDesc must be 16 bytes");
 
 /// @brief Hardware 16-byte `e1000` legacy transmit descriptor layout.
+/// @satisfies VICTORIOS-SRV-NET-001-02
 struct E1000TxDesc {
     /// @brief Physical 64-bit address of the transmit `DMA` packet buffer.
     uint64_t addr { 0ULL };
@@ -205,6 +207,7 @@ static_assert(sizeof(E1000TxDesc) == 16U, "E1000TxDesc must be 16 bytes");
 
 /// @brief Concept-parameterized Intel `82540EM` (`e1000`) Network Interface Controller (`NIC`) driver.
 /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
+/// @satisfies VICTORIOS-SRV-NET-001-02
 template <MmioDevice Mmio> class E1000Nic {
 public:
     /// @brief Construct an uninitialized `E1000Nic` driver instance.
@@ -391,11 +394,11 @@ private:
             = m_dmaPhys + 4096ULL + (static_cast<uint64_t>(kE1000RxDescCount) * kE1000PacketBufSize);
 
         for (uint16_t i = 0U; i < kE1000RxDescCount; ++i) {
-            m_rxRing[i]      = E1000RxDesc { };
+            m_rxRing[i]      = E1000RxDesc {};
             m_rxRing[i].addr = rxBufPhys + static_cast<uint64_t>(i) * kE1000PacketBufSize;
         }
         for (uint16_t i = 0U; i < kE1000TxDescCount; ++i) {
-            m_txRing[i]        = E1000TxDesc { };
+            m_txRing[i]        = E1000TxDesc {};
             m_txRing[i].addr   = txBufPhys + static_cast<uint64_t>(i) * kE1000PacketBufSize;
             m_txRing[i].status = kE1000TxStatDd;
         }
@@ -485,7 +488,7 @@ private:
     /// @brief Base virtual pointer for transmit `DMA` packet buffers.
     uint8_t* m_txBufBase { nullptr };
     /// @brief Learned 6-byte hardware `MAC` address.
-    uint8_t m_mac[6] { };
+    uint8_t m_mac[6] {};
     /// @brief Next software receive descriptor index.
     uint16_t m_rxCur { 0U };
     /// @brief Next software transmit descriptor index.

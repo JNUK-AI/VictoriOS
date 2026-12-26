@@ -1,8 +1,7 @@
 #include "common.h"
 #include <sys/wait.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     pid_t me = getpid();
     CHECK(me > 0 && getppid() >= 0);
     pid_t child = fork();

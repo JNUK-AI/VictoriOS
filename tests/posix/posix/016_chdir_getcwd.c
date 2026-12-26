@@ -1,8 +1,7 @@
 #include "common.h"
 #include <fcntl.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     char orig[256];
     CHECK(getcwd(orig, sizeof(orig)) != NULL);
     CHECK(chdir("/tmp") == 0);

@@ -90,6 +90,9 @@ typedef unsigned int socklen_t;
 #define MSG_DONTWAIT 0x40
 /// @brief Wait until full requested byte count arrives.
 #define MSG_WAITALL 0x100
+/// @brief Set close-on-exec flag on received control message descriptors.
+/// @satisfies VICTORIOS-CORE-002-07
+#define MSG_CMSG_CLOEXEC 0x40000000
 /// @brief Set close-on-fork flag on received control message descriptors.
 #define MSG_CMSG_CLOFORK 0x80000000U
 /// @brief Suppress `SIGPIPE` on peer disconnect.
@@ -145,6 +148,7 @@ struct msghdr {
 };
 
 /// @brief Ancillary control message header inside `msg_control`.
+/// @satisfies VICTORIOS-CORE-002-07
 struct cmsghdr {
     /// @brief Byte length including header and payload.
     socklen_t cmsg_len;
@@ -304,20 +308,34 @@ int setsockopt(int sockfd, int level, int optname, const void* optval, socklen_t
 /// @return Zero on success, or `-1`.
 int socketpair(int domain, int type, int protocol, int sv[2]);
 
-/// @brief Socket control message types.
+/// @brief Socket control message type for passing open file descriptors.
+/// @satisfies VICTORIOS-CORE-002-07
 #define SCM_RIGHTS 0x01
+/// @brief Socket control message type for passing process credentials.
 #define SCM_CREDENTIALS 0x02
+/// @brief Socket control message type for passing peer process-identifier descriptors.
 #define SCM_PEERPIDFD 0x03
 
 /// @brief Iterate to the next control message header.
+/// @satisfies VICTORIOS-CORE-002-07
 /// @param mhdr Message header being walked.
 /// @param cmsg Current control message header.
 /// @return Next header, or `NULL` at the end.
-#define CMSG_NXTHDR(mhdr, cmsg)                                                                                                     \
-    ((cmsg) == NULL ? CMSG_FIRSTHDR(mhdr) \
-        : (CMSG_ALIGN((cmsg)->cmsg_len) + sizeof(struct cmsghdr) >= (mhdr)->msg_controllen \
-            || CMSG_ALIGN((cmsg)->cmsg_len) + sizeof(struct cmsghdr) + CMSG_ALIGN((cmsg)->cmsg_len) > (mhdr)->msg_controllen ? NULL \
-            : (struct cmsghdr*)((unsigned char*)(cmsg) + CMSG_ALIGN((cmsg)->cmsg_len)))
+#define CMSG_NXTHDR(mhdr, cmsg)                                                                                        \
+    ((cmsg) == (struct cmsghdr*)0                                                                                      \
+            ? CMSG_FIRSTHDR(mhdr)                                                                                      \
+            : (((cmsg)->cmsg_len < sizeof(struct cmsghdr))                                                             \
+                          || ((unsigned char*)(cmsg) < (unsigned char*)(mhdr)->msg_control)                            \
+                          || ((size_t)((unsigned char*)(cmsg) - (unsigned char*)(mhdr)->msg_control)                   \
+                              > (size_t)(mhdr)->msg_controllen)                                                        \
+                          || (CMSG_ALIGN((size_t)(cmsg)->cmsg_len) > (size_t)(mhdr)->msg_controllen                    \
+                                  - (size_t)((unsigned char*)(cmsg) - (unsigned char*)(mhdr)->msg_control))            \
+                          || (((size_t)(mhdr)->msg_controllen                                                          \
+                                  - (size_t)((unsigned char*)(cmsg) - (unsigned char*)(mhdr)->msg_control)             \
+                                  - CMSG_ALIGN((size_t)(cmsg)->cmsg_len))                                              \
+                              < sizeof(struct cmsghdr))                                                                \
+                      ? (struct cmsghdr*)0                                                                             \
+                      : (struct cmsghdr*)((unsigned char*)(cmsg) + CMSG_ALIGN((size_t)(cmsg)->cmsg_len))))
 
 /// @brief `SO_LINGER` option value.
 struct linger {
@@ -327,14 +345,18 @@ struct linger {
     int l_linger;
 };
 
-/// @brief Socket option constants.
+/// @brief Enable socket-level debugging output.
 #define SO_DEBUG 1
+/// @brief Bypass routing tables for outbound packets.
 #define SO_DONTROUTE 5
+/// @brief Deliver out-of-band data inline with normal stream bytes.
 #define SO_OOBINLINE 10
+/// @brief Configure close linger behaviour (`struct linger`).
 #define SO_LINGER 13
 
-/// @brief Socket low-water marks.
+/// @brief Configure receive low-water mark in bytes.
 #define SO_RCVLOWAT 18
+/// @brief Configure transmit low-water mark in bytes.
 #define SO_SNDLOWAT 19
 
 /// @brief Listen backlog maximum.
@@ -344,10 +366,14 @@ struct linger {
 /// @return `1` at the mark, `0` otherwise, `-1` with `errno` set.
 int sockatmark(int sockfd);
 
-/// @brief Message flags.
+/// @brief Process out-of-band data flag.
 #define MSG_OOB 0x1
+/// @brief Bypass routing for this send operation.
 #define MSG_DONTROUTE 0x4
+/// @brief Control data was truncated due to insufficient buffer capacity.
+/// @satisfies VICTORIOS-CORE-002-07
 #define MSG_CTRUNC 0x8
+/// @brief End-of-record marker flag.
 #define MSG_EOR 0x80
 
 #ifdef __cplusplus

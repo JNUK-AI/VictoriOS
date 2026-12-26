@@ -24,7 +24,7 @@ void writeOctal(char* dst, size_t width, uint64_t value)
 
 void appendTarEntry(std::vector<uint8_t>& archive, const char* name, char typeflag, const std::string& content)
 {
-    TarHeader hdr { };
+    TarHeader hdr {};
     std::memset(&hdr, 0, sizeof(hdr));
     std::strncpy(hdr.name, name, sizeof(hdr.name) - 1U);
     writeOctal(hdr.mode, sizeof(hdr.mode), typeflag == '5' ? 0755ULL : 0644ULL);
@@ -70,7 +70,7 @@ TEST(TarArchiveTest, ParsesUstarEntriesAndFindsFilesByPath)
     EXPECT_EQ(TarArchive::forEachEntry(archive, [&](const TarEntryView&) { ++count; }), 3U);
     EXPECT_EQ(count, 3U);
 
-    TarEntryView found { };
+    TarEntryView found {};
     ASSERT_TRUE(TarArchive::findEntry(archive, "/etc/motd", found));
     EXPECT_FALSE(found.isDirectory);
     ASSERT_EQ(found.data.size(), 24U);
@@ -83,7 +83,7 @@ TEST(TarArchiveTest, ParsesUstarEntriesAndFindsFilesByPath)
     EXPECT_FALSE(TarArchive::findEntry(archive, "/missing/file", found));
     EXPECT_FALSE(TarArchive::findEntry(archive, "/", found));
 
-    TarHeader symHdr { };
+    TarHeader symHdr {};
     std::memset(&symHdr, 0, sizeof(symHdr));
     std::strncpy(symHdr.name, "bin/sh", sizeof(symHdr.name) - 1U);
     std::strncpy(symHdr.linkname, "xcu", sizeof(symHdr.linkname) - 1U);
@@ -128,12 +128,12 @@ TEST(TarArchiveTest, RejectsInvalidOctalChecksumsAndTruncatedPayloads)
     std::vector<uint8_t> badChecksum;
     appendTarEntry(badChecksum, "etc/motd", '0', "abc");
     badChecksum[10] ^= 0xFFU;
-    EXPECT_EQ(TarArchive::forEachEntry(badChecksum, [](const TarEntryView&) { }), 0U);
+    EXPECT_EQ(TarArchive::forEachEntry(badChecksum, [](const TarEntryView&) {}), 0U);
 
     std::vector<uint8_t> badSize;
     appendTarEntry(badSize, "etc/motd", '0', "abc");
     // Corrupt checksum cleanly using invalid size octals via direct edit.
-    TarHeader hdr { };
+    TarHeader hdr {};
     std::memset(&hdr, 0, sizeof(hdr));
     std::memcpy(hdr.name, "bad", 4U);
     std::memcpy(hdr.size, "zzzzzzzzzzz", 12U);
@@ -145,11 +145,11 @@ TEST(TarArchiveTest, RejectsInvalidOctalChecksumsAndTruncatedPayloads)
     writeOctal(hdr.chksum, sizeof(hdr.chksum), sum);
     std::vector<uint8_t> badSizeBuf(kTarBlockSize, 0U);
     std::memcpy(badSizeBuf.data(), &hdr, kTarBlockSize);
-    EXPECT_EQ(TarArchive::forEachEntry(badSizeBuf, [](const TarEntryView&) { }), 0U);
+    EXPECT_EQ(TarArchive::forEachEntry(badSizeBuf, [](const TarEntryView&) {}), 0U);
 
     // Truncated payload beyond archive bounds stops parsing safely.
     std::vector<uint8_t> truncated;
     appendTarEntry(truncated, "big.bin", '0', std::string(1024U, 'x'));
     truncated.resize(kTarBlockSize + 100U);
-    EXPECT_EQ(TarArchive::forEachEntry(truncated, [](const TarEntryView&) { }), 0U);
+    EXPECT_EQ(TarArchive::forEachEntry(truncated, [](const TarEntryView&) {}), 0U);
 }

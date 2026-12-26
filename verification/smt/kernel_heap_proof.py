@@ -34,9 +34,7 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/mm/KernelHeap.hpp...")
-
+def _prove_align_and_split() -> z3.BoolRef:
     req = z3.BitVec("req", 64)
     aligned = align_up(req)
     prove(
@@ -50,7 +48,6 @@ def main() -> int:
             ),
         ),
     )
-
     total = z3.BitVec("total", 64)
     rem = total - aligned - K_HEADER_BYTES
     can_split = z3.UGE(total, aligned + K_HEADER_BYTES + K_ALIGN)
@@ -58,21 +55,23 @@ def main() -> int:
         "heap_split_conserves_bytes",
         z3.Implies(
             z3.And(z3.ULE(aligned, z3.BitVecVal(1 << 40, 64)), z3.ULE(total, z3.BitVecVal(1 << 40, 64)), can_split),
-            z3.And(
-                aligned + K_HEADER_BYTES + rem == total,
-                z3.UGE(rem, K_ALIGN),
-            ),
+            z3.And(aligned + K_HEADER_BYTES + rem == total, z3.UGE(rem, K_ALIGN)),
         ),
     )
-
     b1 = z3.BitVec("b1", 64)
     b2 = z3.BitVec("b2", 64)
     merged = b1 + K_HEADER_BYTES + b2
     prove(
-        "heap_coalesce_restores_split_bytes",
+        "heap_coalesce_inverts_split",
         z3.Implies(
-            z3.And(z3.ULE(aligned, z3.BitVecVal(1 << 40, 64)), z3.ULE(total, z3.BitVecVal(1 << 40, 64)), can_split),
-            (aligned + K_HEADER_BYTES + rem) == total,
+            z3.And(
+                z3.ULE(aligned, z3.BitVecVal(1 << 40, 64)),
+                z3.ULE(total, z3.BitVecVal(1 << 40, 64)),
+                can_split,
+                b1 == aligned,
+                b2 == rem,
+            ),
+            merged == total,
         ),
     )
     prove(
@@ -82,28 +81,36 @@ def main() -> int:
             z3.And(z3.UGT(merged, b1), z3.UGT(merged, b2)),
         ),
     )
+    return z3.And(z3.UGT(req, ZERO64), z3.ULE(req, z3.BitVecVal(1024, 64)), can_split, z3.ULE(total, z3.BitVecVal(4096, 64)))
 
+
+def _prove_expand_rollback() -> None:
     mapped_pages = z3.BitVec("mapped_pages", 64)
     max_pages = z3.BitVec("max_pages", 64)
     pages_needed = z3.BitVec("pages_needed", 64)
+    avail_pages = z3.BitVec("avail_pages", 64)
     remaining = max_pages - mapped_pages
-    mapped_after = z3.If(z3.ULE(pages_needed, remaining), mapped_pages + pages_needed, mapped_pages)
+    mapped_partial = z3.If(z3.ULT(avail_pages, pages_needed), mapped_pages, mapped_pages + pages_needed)
+    mapped_after = z3.If(z3.ULE(pages_needed, remaining), mapped_partial, mapped_pages)
     prove(
-        "heap_expand_fail_closed",
+        "heap_expand_fail_closed_and_rollback",
         z3.Implies(
             z3.ULE(mapped_pages, max_pages),
             z3.And(
                 z3.ULE(mapped_after, max_pages),
                 z3.Implies(z3.UGT(pages_needed, remaining), mapped_after == mapped_pages),
+                z3.Implies(z3.ULT(avail_pages, pages_needed), mapped_after == mapped_pages),
             ),
         ),
     )
 
-    check_sat(
-        "non_vacuous_split",
-        z3.And(z3.UGT(req, ZERO64), z3.ULE(req, z3.BitVecVal(1024, 64)), can_split, z3.ULE(total, z3.BitVecVal(4096, 64))),
-    )
 
+def main() -> int:
+    """Run all Z3 SMT proofs for KernelHeap.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/mm/KernelHeap.hpp...")
+    split_sat = _prove_align_and_split()
+    _prove_expand_rollback()
+    check_sat("non_vacuous_split", split_sat)
     print("All Z3 SMT proofs for KernelHeap.hpp passed.")
     return 0
 

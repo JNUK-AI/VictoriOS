@@ -45,6 +45,7 @@ inline constexpr uint8_t kMadtEntryLocalApicOverride = 5U;
 inline constexpr uint32_t kMadtLocalApicEnabled = 1U << 0U;
 
 /// @brief Packed ACPI Root System Description Pointer (`RSDP`) layout (`ACPI` 1.0 and 2.0+).
+/// @satisfies VICTORIOS-SMP-001-01
 struct [[gnu::packed]] AcpiRsdp {
     /// @brief Eight-byte ASCII signature `"RSD PTR "`.
     char signature[8];
@@ -69,6 +70,7 @@ struct [[gnu::packed]] AcpiRsdp {
 static_assert(sizeof(AcpiRsdp) == 36U, "AcpiRsdp must be 36 bytes");
 
 /// @brief Common packed header shared by all ACPI System Description Table (`SDT`) structures.
+/// @satisfies VICTORIOS-SMP-001-01
 struct [[gnu::packed]] AcpiSdtHeader {
     /// @brief Four-byte ASCII table signature such as `"RSDT"`, `"XSDT"`, or `"APIC"`.
     char signature[4];
@@ -93,6 +95,7 @@ struct [[gnu::packed]] AcpiSdtHeader {
 static_assert(sizeof(AcpiSdtHeader) == 36U, "AcpiSdtHeader must be 36 bytes");
 
 /// @brief Packed ACPI MADT header preceding variable-length interrupt controller records.
+/// @satisfies VICTORIOS-SMP-001-01
 struct [[gnu::packed]] AcpiMadtHeader {
     /// @brief Standard 36-byte ACPI SDT header (`"APIC"`).
     AcpiSdtHeader sdt;
@@ -105,11 +108,12 @@ struct [[gnu::packed]] AcpiMadtHeader {
 static_assert(sizeof(AcpiMadtHeader) == 44U, "AcpiMadtHeader must be 44 bytes");
 
 /// @brief Discovered hardware IOAPIC descriptor parsed from MADT.
+/// @satisfies VICTORIOS-SMP-001-01
 struct IoApicDesc {
     /// @brief Hardware IOAPIC controller identifier.
     uint8_t id { 0U };
     /// @brief Reserved alignment bytes.
-    uint8_t reserved[3] { };
+    uint8_t reserved[3] {};
     /// @brief Base physical Memory-Mapped Input/Output (`MMIO`) address of the IOAPIC.
     uint64_t mmioAddress { 0ULL };
     /// @brief First Global System Interrupt (`GSI`) number handled by this IOAPIC.
@@ -117,6 +121,7 @@ struct IoApicDesc {
 };
 
 /// @brief Mapped ISA interrupt source override mapping ISA IRQ numbers to GSI pins.
+/// @satisfies VICTORIOS-SMP-001-01
 struct InterruptSourceOverride {
     /// @brief Source bus identifier (`0` denotes ISA).
     uint8_t busSource { 0U };
@@ -129,19 +134,20 @@ struct InterruptSourceOverride {
 };
 
 /// @brief Aggregated interrupt topology parsed from the ACPI MADT.
+/// @satisfies VICTORIOS-SMP-001-01
 struct MadtInfo {
     /// @brief Physical address of the Local `APIC` register block.
     uint64_t lapicAddress { 0ULL };
     /// @brief Parsed hardware IOAPIC controller descriptors.
-    IoApicDesc ioApics[kMaxMadtIoApics] { };
+    IoApicDesc ioApics[kMaxMadtIoApics] {};
     /// @brief Number of valid entries in `ioApics`.
     size_t ioApicCount { 0U };
     /// @brief Parsed Interrupt Source Override records.
-    InterruptSourceOverride isos[kMaxMadtIsos] { };
+    InterruptSourceOverride isos[kMaxMadtIsos] {};
     /// @brief Number of valid entries in `isos`.
     size_t isoCount { 0U };
     /// @brief Enabled CPU Local `APIC` identifiers.
-    uint8_t cpuApicIds[kMaxMadtCpus] { };
+    uint8_t cpuApicIds[kMaxMadtCpus] {};
     /// @brief Number of valid entries in `cpuApicIds`.
     size_t cpuCount { 0U };
 
@@ -170,6 +176,7 @@ struct MadtInfo {
 
 /// @brief Concept-parameterized ACPI RSDP, RSDT/XSDT, and MADT table parser.
 /// @tparam Mem Physical memory reader satisfying `PhysReadBackend`.
+/// @satisfies VICTORIOS-SMP-001-01
 template <PhysReadBackend Mem> class AcpiMadtParser {
 public:
     /// @brief Locate and parse the ACPI MADT starting from physical RSDP address `rsdpPhys`.
@@ -178,7 +185,7 @@ public:
     /// @return True when valid RSDP, RSDT/XSDT, and MADT checksums and records parse cleanly.
     static bool parse(uint64_t rsdpPhys, MadtInfo& outInfo) noexcept
     {
-        outInfo                    = MadtInfo { };
+        outInfo                    = MadtInfo {};
         const AcpiMadtHeader* madt = locateMadt(rsdpPhys);
         if (madt == nullptr)
             return false;

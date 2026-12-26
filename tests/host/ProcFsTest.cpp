@@ -62,7 +62,7 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_FALSE(procs.setComm(999, "/bin/top", 8U));
     EXPECT_FALSE(procs.setComm(child, "/", 1U));
 
-    char buf[512] { };
+    char buf[512] {};
     const size_t statLen = ProcFs::renderStat(1000ULL, 120ULL, 30ULL, buf, sizeof(buf));
     EXPECT_GT(statLen, 10U);
     EXPECT_NE(std::string(buf).find("cpu  120 0 30 850"), std::string::npos);
@@ -93,7 +93,7 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_EQ(cmdLen, 4U);
     EXPECT_STREQ(buf, "top");
 
-    char name[32] { };
+    char name[32] {};
     ProcFs::RootEntryOut rootOut { name, sizeof(name), false, 0ULL };
     EXPECT_EQ(ProcFs::listRootEntry(procs, 0U, rootOut), 4LL);
     EXPECT_STREQ(name, "stat");

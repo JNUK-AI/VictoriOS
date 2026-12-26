@@ -24,7 +24,7 @@ void writeOctalVfs(char* dst, size_t width, uint64_t value)
 std::vector<uint8_t> buildTestTar(const char* name, const std::string& body)
 {
     std::vector<uint8_t> out(kTarBlockSize, 0U);
-    TarHeader hdr { };
+    TarHeader hdr {};
     std::memset(&hdr, 0, sizeof(hdr));
     std::strncpy(hdr.name, name, sizeof(hdr.name) - 1U);
     writeOctalVfs(hdr.mode, sizeof(hdr.mode), 0644ULL);
@@ -56,7 +56,7 @@ std::vector<uint8_t> buildTestTar(const char* name, const std::string& body)
 
 TEST(VfsTest, NormalizesPathsMountsTarAndSupportsCreateReadWriteUnlink)
 {
-    char norm[kMaxVfsPathLen] { };
+    char norm[kMaxVfsPathLen] {};
     size_t normLen = 0U;
     EXPECT_FALSE(VfsCore::normalizePath("", norm, sizeof(norm), normLen));
     EXPECT_FALSE(VfsCore::normalizePath("/etc", norm, 1U, normLen));
@@ -74,7 +74,7 @@ TEST(VfsTest, NormalizesPathsMountsTarAndSupportsCreateReadWriteUnlink)
     const auto tar = buildTestTar("etc/motd", "Welcome to victorios M5\n");
     EXPECT_GE(vfs.mountTarArchive(tar), 1U);
 
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(vfs.stat("/etc/motd", st), 0LL);
     EXPECT_EQ(st.kind, NodeKind::File);
     EXPECT_EQ(st.sizeBytes, 24ULL);
@@ -84,7 +84,7 @@ TEST(VfsTest, NormalizesPathsMountsTarAndSupportsCreateReadWriteUnlink)
     ASSERT_EQ(vfs.open("/etc/motd", kOpenReadOnly, motdNode), 0LL);
     EXPECT_FALSE(vfs.isConsoleNode(motdNode));
 
-    uint8_t buf[32] { };
+    uint8_t buf[32] {};
     EXPECT_EQ(vfs.read(motdNode, 0ULL, buf), 24LL);
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(buf), 24U), "Welcome to victorios M5\n");
     EXPECT_EQ(vfs.read(motdNode, 100ULL, buf), 0LL);
@@ -142,7 +142,7 @@ TEST(VfsTest, ManagesPipePoolAndRejectsInvalidIndices)
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
-    int32_t pipes[kMaxVfsPipes] { };
+    int32_t pipes[kMaxVfsPipes] {};
     for (size_t i = 0U; i < kMaxVfsPipes; ++i)
         ASSERT_EQ(vfs.createPipe(pipes[i]), 0LL);
 
@@ -150,7 +150,7 @@ TEST(VfsTest, ManagesPipePoolAndRejectsInvalidIndices)
     EXPECT_EQ(vfs.createPipe(overflowPipe), kErrNoMem);
 
     const uint8_t msg[3] = { 'x', 'y', 'z' };
-    uint8_t out[4] { };
+    uint8_t out[4] {};
     EXPECT_EQ(vfs.pipeWrite(pipes[0], msg), 3LL);
     EXPECT_EQ(vfs.pipeRead(pipes[0], out), 3LL);
     EXPECT_EQ(out[1], 'y');
@@ -176,7 +176,7 @@ TEST(VfsTest, ManagesPipePoolAndRejectsInvalidIndices)
 
 TEST(VfsTest, ResolvesRelativePathsListsDirectoriesAndFollowsSymlinks)
 {
-    char out[kMaxVfsPathLen] { };
+    char out[kMaxVfsPathLen] {};
     size_t outLen = 0U;
     ASSERT_TRUE(VfsCore::resolvePath("/etc", "motd", out, sizeof(out), outLen));
     EXPECT_EQ(std::string(out, outLen), "/etc/motd");
@@ -192,20 +192,20 @@ TEST(VfsTest, ResolvesRelativePathsListsDirectoriesAndFollowsSymlinks)
 
     int32_t dirNode = -1;
     ASSERT_EQ(vfs.open("/etc", kOpenReadOnly | kOpenDirectory, dirNode), 0LL);
-    VfsStat dirSt { };
+    VfsStat dirSt {};
     ASSERT_EQ(vfs.statNode(dirNode, dirSt), 0LL);
     EXPECT_EQ(dirSt.kind, NodeKind::Directory);
     EXPECT_EQ(vfs.statNode(-1, dirSt), kErrBadCap);
 
-    char nodePathBuf[64] { };
+    char nodePathBuf[64] {};
     EXPECT_EQ(vfs.nodePath(dirNode, nodePathBuf, sizeof(nodePathBuf)), 4LL);
     EXPECT_EQ(std::string(nodePathBuf), "/etc");
     EXPECT_EQ(vfs.nodePath(-1, nodePathBuf, sizeof(nodePathBuf)), kErrBadCap);
     EXPECT_EQ(vfs.nodePath(dirNode, nullptr, sizeof(nodePathBuf)), kErrInvalidArg);
     EXPECT_EQ(vfs.nodePath(dirNode, nodePathBuf, 2U), kErrRange);
 
-    char childName[64] { };
-    VfsStat childSt { };
+    char childName[64] {};
+    VfsStat childSt {};
     ASSERT_GT(vfs.readDirEntry(dirNode, 0U, childName, sizeof(childName), childSt), 0LL);
     EXPECT_EQ(std::string(childName), "motd");
     EXPECT_EQ(vfs.readDirEntry(dirNode, 1U, childName, sizeof(childName), childSt), 0LL);
@@ -258,17 +258,17 @@ TEST(VfsTest, SupportsDevicesSymlinksRenameRmdirChmodTruncateLinkAndUnlinkedOpen
     ASSERT_EQ(vfs.truncateNode(f1, 3ULL), 0LL);
     ASSERT_EQ(vfs.chmod("/tmp/d2/file.txt", 0600U), 0LL);
 
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(vfs.stat("/tmp/d2/file.txt", st), 0LL);
     EXPECT_EQ(st.sizeBytes, 3ULL);
     EXPECT_EQ(st.mode, 0600U);
 
     ASSERT_EQ(vfs.symlink("../d2/file.txt", "/tmp/d1/sym"), 0LL);
-    char targetBuf[64] { };
+    char targetBuf[64] {};
     ASSERT_EQ(vfs.readlink("/tmp/d1/sym", targetBuf, sizeof(targetBuf)), 14LL);
     EXPECT_EQ(std::string(targetBuf), "../d2/file.txt");
 
-    VfsStat lst { };
+    VfsStat lst {};
     ASSERT_EQ(vfs.lstat("/tmp/d1/sym", lst), 0LL);
     EXPECT_EQ(lst.kind, NodeKind::Symlink);
     ASSERT_EQ(vfs.stat("/tmp/d1/sym", st), 0LL);
@@ -279,7 +279,7 @@ TEST(VfsTest, SupportsDevicesSymlinksRenameRmdirChmodTruncateLinkAndUnlinkedOpen
     ASSERT_EQ(vfs.unlink("/tmp/d2/file.txt"), 0LL);
     EXPECT_EQ(vfs.stat("/tmp/d2/file.txt", st), kErrNoEnt);
     EXPECT_FALSE(vfs.isNodeUnused(f1));
-    uint8_t rbuf[4] { };
+    uint8_t rbuf[4] {};
     EXPECT_EQ(vfs.read(f1, 0ULL, rbuf), 3LL);
     EXPECT_EQ(vfs.closeNode(f1), 0LL);
     EXPECT_FALSE(vfs.isNodeUnused(f1));
@@ -340,7 +340,7 @@ TEST(VfsTest, UpdatesOwnershipAndTimestampsOnFilesSymlinksAndOpenNodes)
     ASSERT_EQ(vfs->open("/tmp/meta.txt", kOpenCreate | kOpenReadWrite, fd), 0LL);
     ASSERT_EQ(vfs->symlink("/tmp/meta.txt", "/tmp/meta.lnk"), 0LL);
 
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(vfs->statNode(fd, st), 0LL);
     EXPECT_EQ(st.uid, 0U);
     EXPECT_EQ(st.gid, 0U);
@@ -360,7 +360,7 @@ TEST(VfsTest, UpdatesOwnershipAndTimestampsOnFilesSymlinksAndOpenNodes)
     EXPECT_EQ(st.gid, 2000U);
 
     ASSERT_EQ(vfs->chown("/tmp/meta.lnk", 42U, 43U, false), 0LL);
-    VfsStat lst { };
+    VfsStat lst {};
     ASSERT_EQ(vfs->lstat("/tmp/meta.lnk", lst), 0LL);
     EXPECT_EQ(lst.uid, 42U);
     EXPECT_EQ(lst.gid, 43U);
@@ -446,7 +446,7 @@ TEST(VfsTest, EnforcesDacStickyBitAndSetuidBitsForNonRootCallers)
     ASSERT_EQ(vfs.closeNode(node), 0LL);
     ASSERT_EQ(vfs.mkdir("/tmp/sticky", victorios::sys::kRootCreds), 0LL);
     ASSERT_EQ(vfs.chmod("/tmp/sticky", 01777U), 0LL);
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(vfs.stat("/tmp/sticky", st), 0LL);
     EXPECT_NE(st.mode & kModeSticky, 0U);
 
@@ -510,8 +510,8 @@ TEST(VfsTest, HardLinksShareOneInodeWithAccurateNlinkAndDev)
     ASSERT_EQ(vfs.write(a, 0ULL, victorios::types::Span<const uint8_t>(msg, 12U)), 12LL);
     ASSERT_EQ(vfs.link("/tmp/a.txt", "/tmp/b.txt"), 0LL);
 
-    VfsStat sa { };
-    VfsStat sb { };
+    VfsStat sa {};
+    VfsStat sb {};
     ASSERT_EQ(vfs.stat("/tmp/a.txt", sa), 0LL);
     ASSERT_EQ(vfs.stat("/tmp/b.txt", sb), 0LL);
     EXPECT_EQ(sa.inode, sb.inode);
@@ -526,7 +526,7 @@ TEST(VfsTest, HardLinksShareOneInodeWithAccurateNlinkAndDev)
     ASSERT_EQ(vfs.open("/tmp/b.txt", kOpenReadWrite, b), 0LL);
     const uint8_t patch[] = "PATCH";
     ASSERT_EQ(vfs.write(b, 0ULL, victorios::types::Span<const uint8_t>(patch, 5U)), 5LL);
-    uint8_t rbuf[16] { };
+    uint8_t rbuf[16] {};
     EXPECT_EQ(vfs.read(a, 0ULL, victorios::types::Span<uint8_t>(rbuf, 12U)), 12LL);
     EXPECT_EQ(std::memcmp(rbuf, "PATCHd-bytes", 12U), 0);
 
@@ -543,11 +543,11 @@ TEST(VfsTest, HardLinksShareOneInodeWithAccurateNlinkAndDev)
     ASSERT_EQ(vfs.stat("/tmp/b.txt", sb), 0LL);
     EXPECT_EQ(sb.nlink, 1U);
     EXPECT_EQ(sb.inode, sharedIno);
-    uint8_t rbuf2[8] { };
+    uint8_t rbuf2[8] {};
     EXPECT_EQ(vfs.read(b, 0ULL, victorios::types::Span<uint8_t>(rbuf2, 4U)), 4LL);
 
     // fstat through either descriptor reports the same inode.
-    VfsStat fa { };
+    VfsStat fa {};
     ASSERT_EQ(vfs.statNode(a, fa), 0LL);
     EXPECT_EQ(fa.inode, sb.inode);
     EXPECT_EQ(fa.nlink, 1U);
@@ -572,15 +572,15 @@ TEST(VfsTest, HardLinkUnlinkWhileOpenKeepsDataUntilLastClose)
     ASSERT_EQ(vfs.unlink("/tmp/x"), 0LL);
     ASSERT_EQ(vfs.unlink("/tmp/y"), 0LL);
 
-    VfsStat st { };
+    VfsStat st {};
     EXPECT_EQ(vfs.stat("/tmp/x", st), kErrNoEnt);
     EXPECT_EQ(vfs.stat("/tmp/y", st), kErrNoEnt);
     // The open descriptor still reads the shared inode.
     EXPECT_FALSE(vfs.isNodeUnused(a));
-    uint8_t rbuf[8] { };
+    uint8_t rbuf[8] {};
     EXPECT_EQ(vfs.read(a, 0ULL, victorios::types::Span<uint8_t>(rbuf, 6U)), 6LL);
     EXPECT_EQ(std::memcmp(rbuf, "keepme", 6U), 0);
-    VfsStat fst { };
+    VfsStat fst {};
     ASSERT_EQ(vfs.statNode(a, fst), 0LL);
     EXPECT_EQ(fst.nlink, 0U);
     EXPECT_EQ(fst.sizeBytes, 6ULL);
@@ -602,8 +602,8 @@ TEST(VfsTest, HardLinkToDirectoryFailsAndRenameKeepsSharedInode)
     ASSERT_EQ(vfs.write(f, 0ULL, victorios::types::Span<const uint8_t>(msg, 2U)), 2LL);
     ASSERT_EQ(vfs.link("/tmp/f", "/tmp/g"), 0LL);
     ASSERT_EQ(vfs.rename("/tmp/g", "/tmp/h"), 0LL);
-    VfsStat s1 { };
-    VfsStat s2 { };
+    VfsStat s1 {};
+    VfsStat s2 {};
     ASSERT_EQ(vfs.stat("/tmp/f", s1), 0LL);
     ASSERT_EQ(vfs.stat("/tmp/h", s2), 0LL);
     EXPECT_EQ(s1.inode, s2.inode);
@@ -646,7 +646,7 @@ TEST(VfsTest, ConfinesSymlinksWithinChrootDirectory)
     EXPECT_FALSE(vfs.isPathWithinChroot("/secret"));
     EXPECT_FALSE(vfs.isPathWithinChroot("/jail2/file"));
 
-    VfsStat st { };
+    VfsStat st {};
     EXPECT_EQ(vfs.stat("/jail/abslink", st), 0LL);
     EXPECT_EQ(st.sizeBytes, 4U);
     EXPECT_EQ(vfs.stat("/jail/escapeabs", st), kErrNoEnt);
@@ -666,7 +666,7 @@ TEST(VfsTest, EnforcesTmpStickyRtcModeAndClearsSetuidOnWriteTruncateChown)
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
-    VfsStat st { };
+    VfsStat st {};
     ASSERT_EQ(vfs.stat("/tmp", st), 0LL);
     EXPECT_EQ(st.mode, 01777U);
     ASSERT_EQ(vfs.stat("/dev/rtc0", st), 0LL);
@@ -674,7 +674,7 @@ TEST(VfsTest, EnforcesTmpStickyRtcModeAndClearsSetuidOnWriteTruncateChown)
     ASSERT_EQ(vfs.stat("/dev/rtc", st), 0LL);
     EXPECT_EQ(st.mode, 0644U);
 
-    victorios::sys::ProcessCredentials user { };
+    victorios::sys::ProcessCredentials user {};
     user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
@@ -720,7 +720,7 @@ TEST(VfsTest, EnforcesStatSearchPermSubtreeRenameAndCycleRejection)
     VfsCore& vfs = *vfsPtr;
     vfs.initialize();
 
-    victorios::sys::ProcessCredentials user { };
+    victorios::sys::ProcessCredentials user {};
     user.uid  = 1000U;
     user.euid = 1000U;
     user.suid = 1000U;
@@ -738,8 +738,8 @@ TEST(VfsTest, EnforcesStatSearchPermSubtreeRenameAndCycleRejection)
     ASSERT_EQ(vfs.symlink("/shared/vault/secret", "/shared/vault/link"), 0LL);
 
     // stat, lstat, and readlink enforce +x search permission on /shared/vault.
-    VfsStat st { };
-    char target[64] { };
+    VfsStat st {};
+    char target[64] {};
     EXPECT_EQ(vfs.stat("/shared/vault/secret", st, user), kErrPermission);
     EXPECT_EQ(vfs.lstat("/shared/vault/link", st, user), kErrPermission);
     EXPECT_EQ(vfs.readlink("/shared/vault/link", target, sizeof(target), user), kErrPermission);

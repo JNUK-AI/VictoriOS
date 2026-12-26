@@ -9,29 +9,12 @@ extern "C" {
 uint32_t __VERIFIER_nondet_uint(void);
 }
 
-#if defined(__ESBMC__)
-extern "C" void __VERIFIER_assume(int condition);
-extern "C" void __VERIFIER_assert(int condition);
+extern "C" void __ESBMC_assume(bool);
+extern "C" void __ESBMC_assert(bool, const char*);
 /// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __VERIFIER_assume(condition)
+#define VICTORIOS_VERIFY_ASSUME(condition) __ESBMC_assume(static_cast<bool>(condition))
 /// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
-#elif defined(CPROVER)
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __CPROVER_assume(condition)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __CPROVER_assert((condition), #condition)
-#else
-#include <assert.h>
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) \
-    do {                                   \
-        if (!(condition))                  \
-            return;                        \
-    } while (0)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
-#endif
+#define VICTORIOS_VERIFY_ASSERT(condition) __ESBMC_assert(static_cast<bool>(condition), #condition)
 
 /// @brief Verify TlbShootdownState fail-closed guards and completion protocol.
 static void verifyShootdown()
@@ -64,9 +47,9 @@ static void verifyShootdown()
     VICTORIOS_VERIFY_ASSERT(!state.active);
 
     // Timeout recovery via abort() clears active state and allows reuse.
-    uint64_t vaOut = 0ULL;
+    uint64_t vaOut    = 0ULL;
     uint64_t pagesOut = 0ULL;
-    uint64_t cr3Out = 0ULL;
+    uint64_t cr3Out   = 0ULL;
     VICTORIOS_VERIFY_ASSERT(!state.targetVa(vaOut));
     VICTORIOS_VERIFY_ASSERT(!state.targetRange(vaOut, pagesOut, cr3Out));
     VICTORIOS_VERIFY_ASSERT(!state.abort());

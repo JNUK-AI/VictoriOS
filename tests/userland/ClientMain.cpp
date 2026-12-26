@@ -26,7 +26,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void ipcClientEntry(
     static const char kOkMsg[]   = "[VICTORIOS] Ring-3 IPC: OK\n";
     static const char kFailMsg[] = "[VICTORIOS] Ring-3 IPC: FAIL\n";
 
-    IpcMessage req { };
+    IpcMessage req {};
     req.label   = kClientRequestLabel;
     req.regs[0] = kClientRequestArg;
 
@@ -47,7 +47,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void ipcClientEntry(
     }
 
     // Slot 1 holds write right with badge 0x10; synchronous RPC must succeed.
-    IpcMessage rep { };
+    IpcMessage rep {};
     if (sysIpcCall(1U, &req, &rep) != 0LL) {
         (void)sysWriteDebug(kFailMsg, sizeof(kFailMsg) - 1U);
         sysExit(4LL);

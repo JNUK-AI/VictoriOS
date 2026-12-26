@@ -13,15 +13,13 @@
 static jmp_buf g_jmp;
 static volatile sig_atomic_t g_segvCount = 0;
 
-static void segvHandler(int sig)
-{
+static void segvHandler(int sig) {
     (void)sig;
     ++g_segvCount;
     longjmp(g_jmp, 1);
 }
 
-int main(void)
-{
+int main(void) {
     /* mprotect: PROT_READ makes writes fault with a catchable SIGSEGV. */
     char* page = mmap(NULL, 4096U, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(page != MAP_FAILED);
@@ -35,7 +33,7 @@ int main(void)
     CHECK(sigaction(SIGSEGV, &sa, NULL) == 0);
     if (setjmp(g_jmp) == 0) {
         volatile char* vp = page;
-        *vp               = 'x'; /* Must fault. */
+        *vp = 'x'; /* Must fault. */
         CHECK(0 && "write to PROT_READ page did not fault");
     }
     CHECK(g_segvCount == 1);

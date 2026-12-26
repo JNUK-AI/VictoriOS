@@ -268,9 +268,11 @@ int unsetenv(const char* name);
 /// @return Zero on success, or `-1`.
 int putenv(char* string);
 
+#ifdef _VICTORIOS_LEGACY_ISSUE7
 /// @brief Clear all environment variables.
 /// @return Zero on success, or `-1`.
 int clearenv(void);
+#endif
 
 /// @brief Open an unused pseudo-terminal master device.
 /// @param flags Open flags (`O_RDWR`, `O_NOCTTY`, `O_CLOEXEC`).
@@ -315,10 +317,12 @@ int mkstemp(char* template_str);
 /// @return `template_str` on success, or `NULL`.
 char* mkdtemp(char* template_str);
 
+#ifdef _VICTORIOS_LEGACY_ISSUE7
 /// @brief Generate a unique temporary filename from `template_str`.
 /// @param template_str Mutable path template ending in `"XXXXXX"`.
 /// @return `template_str` pointer.
 char* mktemp(char* template_str);
+#endif
 /// @brief Parse a sub-option string against an option table.
 /// @param optionp Pointer to the current option substring.
 /// @param tokens Null-terminated array of recognised option names.

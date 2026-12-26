@@ -17,7 +17,16 @@ def prove_unsat(name: str, formula: z3.BoolRef) -> None:
     print(f"[PASS] {name}")
 
 
-def main() -> int:
+def _check_witness(name: str, expr: z3.BoolRef) -> None:
+    ws = z3.Solver()
+    ws.add(expr)
+    if ws.check() != z3.sat:
+        print(f"[FAIL] {name}: expected sat", file=sys.stderr)
+        sys.exit(1)
+    print(f"[PASS] {name} (sat, non-vacuous)")
+
+
+def _prove_segment_and_pc32() -> tuple[z3.BoolRef, z3.BitVecRef, z3.BitVecRef, z3.BitVecRef, z3.BoolRef, z3.BitVecRef, z3.BitVecRef, z3.BitVecRef]:
     # 1. ELF64 segment bounds: guarded arithmetic prevents wraparound and OOB reads.
     image_size = z3.BitVec("image_size", 64)
     offset = z3.BitVec("offset", 64)
@@ -25,7 +34,6 @@ def main() -> int:
     memsz = z3.BitVec("memsz", 64)
     paddr = z3.BitVec("paddr", 64)
     max_u64 = z3.BitVecVal((1 << 64) - 1, 64)
-
     seg_pre = z3.And(
         z3.ULE(filesz, memsz),
         z3.ULE(offset, image_size),
@@ -45,7 +53,6 @@ def main() -> int:
             ),
         ),
     )
-
     # 2. PC32 / PLT32 signed truncation preserves value inside [INT32_MIN, INT32_MAX].
     sym_val = z3.BitVec("sym_val", 64)
     addend = z3.BitVec("addend", 64)
@@ -55,18 +62,15 @@ def main() -> int:
     int32_max = z3.BitVecVal((1 << 31) - 1, 64)
     in_i32 = z3.And(pc_delta >= int32_min, pc_delta <= int32_max)
     roundtrip_i32 = z3.SignExt(32, z3.Extract(31, 0, pc_delta))
-    prove_unsat(
-        "reloc_pc32_roundtrip_exact",
-        z3.And(in_i32, roundtrip_i32 != pc_delta),
-    )
+    prove_unsat("reloc_pc32_roundtrip_exact", z3.And(in_i32, roundtrip_i32 != pc_delta))
+    return seg_pre, filesz, memsz, offset, in_i32, sym_val, place, addend
 
-    # 3. 64-bit little-endian serialization round-trips R_X86_64_64 and R_X86_64_RELATIVE.
+
+def _prove_reloc_encoding_and_tls() -> tuple[z3.BoolRef, z3.BitVecRef, z3.BitVecRef, z3.BitVecRef]:
+    # 3. 64-bit little-endian serialisation round-trips R_X86_64_64 and R_X86_64_RELATIVE.
     val64 = z3.BitVec("val64", 64)
     rebuilt = z3.Concat(*[z3.Extract(8 * i + 7, 8 * i, val64) for i in range(7, -1, -1)])
-    prove_unsat(
-        "reloc_le64_roundtrip_lossless",
-        rebuilt != val64,
-    )
+    prove_unsat("reloc_le64_roundtrip_lossless", rebuilt != val64)
 
     # 4. Variant-2 TLS R_X86_64_TPOFF64 stays strictly negative for valid TLS blocks.
     sym_tls_off = z3.BitVec("sym_tls_off", 64)
@@ -81,12 +85,27 @@ def main() -> int:
         sym_tls_off + tls_addend < -tp_offset,
     )
     tp_rel = tp_offset + sym_tls_off + tls_addend
-    prove_unsat(
-        "reloc_tpoff64_variant2_strictly_negative",
-        z3.And(tls_pre, tp_rel >= zero),
-    )
+    prove_unsat("reloc_tpoff64_variant2_strictly_negative", z3.And(tls_pre, tp_rel >= zero))
+    return tls_pre, tp_offset, sym_tls_off, tls_addend
 
-    print("[PASS] elf_reloc_proof: all 4 Z3 invariants verified.")
+
+def main() -> int:
+    """Run all Z3 proofs for ELF64 segment bounds and relocation arithmetic."""
+    seg_pre, filesz, memsz, offset, in_i32, sym_val, place, addend = _prove_segment_and_pc32()
+    tls_pre, tp_offset, sym_tls_off, tls_addend = _prove_reloc_encoding_and_tls()
+
+    _check_witness("witness_valid_elf_segment", z3.And(seg_pre, filesz == 4096, memsz == 8192, offset == 64))
+    _check_witness("witness_valid_pc32_reloc", z3.And(in_i32, sym_val == 0x402000, place == 0x401000, addend == -4))
+    _check_witness("witness_valid_tpoff64", z3.And(tls_pre, tp_offset == -64, sym_tls_off == 16, tls_addend == 0))
+
+    # 6. Overflow-safe R_X86_64_RELATIVE relocation target stays inside user canonical space.
+    load_bias = z3.BitVec("load_bias", 64)
+    rel_addend = z3.BitVec("rel_addend", 64)
+    user_lim = z3.BitVecVal(0x0000800000000000, 64)
+    rel_ok = z3.And(z3.ULT(load_bias, user_lim), z3.ULT(rel_addend, user_lim - load_bias))
+    prove_unsat("reloc_relative_no_wrap_into_kernel", z3.And(rel_ok, z3.UGE(load_bias + rel_addend, user_lim)))
+
+    print("[PASS] elf_reloc_proof: all Z3 invariants and witnesses verified.")
     return 0
 
 

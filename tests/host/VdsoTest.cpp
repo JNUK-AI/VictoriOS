@@ -7,8 +7,8 @@ using namespace victorios::abi;
 
 TEST(VdsoTest, SeqlockPublishesAndReadsConsistentSnapshots)
 {
-    VdsoClockData page { };
-    VdsoSnapshot snap { };
+    VdsoClockData page {};
+    VdsoSnapshot snap {};
 
     // Reject null pointer, bad magic, bad version, and stuck odd sequence.
     EXPECT_FALSE(readVdsoSnapshot(nullptr, snap));
@@ -42,13 +42,13 @@ TEST(VdsoTest, SeqlockPublishesAndReadsConsistentSnapshots)
 
 TEST(VdsoTest, ComputesMonotonicAndRealtimeTimespecsWithRolloverAndGuards)
 {
-    VdsoSnapshot bad { };
+    VdsoSnapshot bad {};
     int64_t sec  = -1LL;
     int64_t nsec = -1LL;
     EXPECT_FALSE(computeMonotonicTimespec(bad, sec, nsec));
     EXPECT_FALSE(computeRealtimeTimespec(bad, sec, nsec));
 
-    VdsoSnapshot snap { };
+    VdsoSnapshot snap {};
     snap.timerHz    = 100ULL;
     snap.timerTicks = 255ULL;
     ASSERT_TRUE(computeMonotonicTimespec(snap, sec, nsec));

@@ -83,7 +83,7 @@ TEST(FtwOpsTest, WalksTreePreOrderAndReportsTypes)
     tree.types["/root/b/c"]  = kFtwF;
     tree.types["/root/link"] = kFtwSl;
 
-    FtwFsHooks hooks { };
+    FtwFsHooks hooks {};
     hooks.statFn = &fakeStat;
     hooks.listFn = &fakeList;
     WalkRec rec;
@@ -109,7 +109,7 @@ TEST(FtwOpsTest, DepthFirstMarksDirectoriesPostOrder)
     tree.types["/d"]   = kFtwD;
     tree.types["/d/x"] = kFtwF;
 
-    FtwFsHooks hooks { };
+    FtwFsHooks hooks {};
     hooks.statFn = &fakeStat;
     hooks.listFn = &fakeList;
     WalkRec rec;
@@ -130,7 +130,7 @@ TEST(FtwOpsTest, PhysFlagDoesNotDescendIntoSymlinkedDirsAndJoinWorks)
     tree.types["/top"]    = kFtwD;
     tree.types["/top/ln"] = kFtwSl;
 
-    FtwFsHooks hooks { };
+    FtwFsHooks hooks {};
     hooks.statFn = &fakeStat;
     hooks.listFn = &fakeList;
     WalkRec rec;
@@ -141,7 +141,7 @@ TEST(FtwOpsTest, PhysFlagDoesNotDescendIntoSymlinkedDirsAndJoinWorks)
     ASSERT_EQ(rec.seen.size(), 2U);
     EXPECT_EQ(rec.seen[1].second & kFtwSl, kFtwSl);
 
-    char joined[64] { };
+    char joined[64] {};
     EXPECT_TRUE(victorios::libc::ftwJoinPath("/a/b", "c", joined, sizeof(joined)));
     EXPECT_STREQ(joined, "/a/b/c");
     EXPECT_TRUE(victorios::libc::ftwJoinPath("/", "c", joined, sizeof(joined)));
@@ -151,19 +151,19 @@ TEST(FtwOpsTest, PhysFlagDoesNotDescendIntoSymlinkedDirsAndJoinWorks)
 
 TEST(FtwOpsTest, HandlesJoinPathBoundsAndBaseOffsetEdgeCases)
 {
-    char out[16] { };
+    char out[16] {};
     EXPECT_FALSE(victorios::libc::ftwJoinPath(nullptr, "a", out, sizeof(out)));
     EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", nullptr, out, sizeof(out)));
     EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "b", nullptr, sizeof(out)));
     EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "b", out, 1U));
     // Overflow during parent copy.
-    char tiny[3] { };
+    char tiny[3] {};
     EXPECT_FALSE(victorios::libc::ftwJoinPath("/abc", "d", tiny, sizeof(tiny)));
     // Overflow at slash insertion.
-    char exactParent[3] { };
+    char exactParent[3] {};
     EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "b", exactParent, sizeof(exactParent)));
     // Overflow during child copy.
-    char tightChild[5] { };
+    char tightChild[5] {};
     EXPECT_FALSE(victorios::libc::ftwJoinPath("/a", "bcd", tightChild, sizeof(tightChild)));
     // Trailing slash in parent does not duplicate '/'.
     EXPECT_TRUE(victorios::libc::ftwJoinPath("/dir/", "file", out, sizeof(out)));
@@ -210,7 +210,7 @@ TEST(FtwOpsTest, RejectsInvalidWalkHooksAndPropagatesEarlyAborts)
     WalkRec rec;
     Bridge bridge { &tree, &rec };
 
-    FtwFsHooks hooks { };
+    FtwFsHooks hooks {};
     hooks.ctx   = &bridge;
     char root[] = "/r";
     // Null statFn, null fn, and excessive depth return -1.

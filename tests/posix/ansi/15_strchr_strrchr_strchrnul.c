@@ -1,6 +1,5 @@
 #include "common.h"
-int main(void)
-{
+int main(void) {
     const char* s = "abracadabra";
     CHECK(strchr(s, 'c') == s + 4);
     CHECK(strrchr(s, 'a') == s + 10);

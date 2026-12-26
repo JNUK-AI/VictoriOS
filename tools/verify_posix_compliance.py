@@ -178,7 +178,7 @@ def prepare_base_esp() -> pathlib.Path:
 def run_qemu_with_ramdisk(
     base_esp: pathlib.Path,
     ramdisk_path: pathlib.Path,
-    timeout_sec: int,
+    timeout_s: int,
     smp_cpus: int = 1,
 ) -> tuple[bool, int | None, str]:
     esp_img = OUT_DIR / "compliance-esp.img"
@@ -204,7 +204,7 @@ def run_qemu_with_ramdisk(
         "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout_sec)
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout_s)
         return False, proc.returncode, proc.stdout.replace("\r\n", "\n").replace("\r", "")
     except subprocess.TimeoutExpired as exc:
         out = ""
@@ -300,7 +300,7 @@ class BatchExecSpec:
     begin_prefix: str
     end_prefix: str
     make_batch_inputs: Any
-    timeout_sec: int
+    timeout_s: int
     include_locales: bool = True
 
 
@@ -403,7 +403,7 @@ def execute_batch_with_isolation(
             continue
         extra_files, init_script, helpers = spec.make_batch_inputs(queue)
         build_temp_ramdisk(ramdisk_path, init_script, extra_files, helpers, include_locales=spec.include_locales)
-        timeout = spec.timeout_sec if len(queue) > 1 else max(spec.timeout_sec, 30)
+        timeout = spec.timeout_s if len(queue) > 1 else max(spec.timeout_s, 30)
         outcome = run_qemu_with_ramdisk(base_esp, ramdisk_path, timeout)
         timed_out, rc, stdout = outcome
         state = _parse_batch_stdout(stdout, spec, results)
@@ -495,7 +495,7 @@ def _evaluate_posix_records(
 def run_posix_suites(base_esp: pathlib.Path, clang_res: str) -> dict[str, Any]:
     """Compile and execute the in-tree ANSI and POSIX compliance suites in QEMU."""
     compiled_items, all_records = _compile_posix_sources(clang_res)
-    spec = BatchExecSpec("===POSIX_BEGIN", "===POSIX_END", _make_posix_batch_inputs, timeout_sec=28)
+    spec = BatchExecSpec("===POSIX_BEGIN", "===POSIX_END", _make_posix_batch_inputs, timeout_s=28)
     batch_size = 8
     raw_exec: dict[str, dict[str, Any]] = {}
     total_batches = (len(compiled_items) + batch_size - 1) // batch_size
@@ -507,7 +507,7 @@ def run_posix_suites(base_esp: pathlib.Path, clang_res: str) -> dict[str, Any]:
 
     all_records.extend(_evaluate_posix_records(compiled_items, raw_exec))
     all_records.sort(key=lambda x: x["id"])
-    return summarize_records(all_records, ("ansi", "posix"))
+    return summarise_records(all_records, ("ansi", "posix"))
 
 
 def _collect_script_records(
@@ -562,9 +562,9 @@ def run_posix2024_shell_suite(base_esp: pathlib.Path) -> dict[str, Any]:
         lines.append('echo "===BATCH_DONE==="')
         return extra, ("\n".join(lines) + "\n").encode("utf-8"), None
 
-    spec = BatchExecSpec("===SH24_BEGIN", "===SH24_END", make_batch_inputs, timeout_sec=30, include_locales=False)
+    spec = BatchExecSpec("===SH24_BEGIN", "===SH24_END", make_batch_inputs, timeout_s=30, include_locales=False)
     raw = execute_batch_with_isolation(base_esp, items, spec)
-    return summarize_records(_collect_script_records(items, raw, "posix2024_shell"), ("posix2024_shell",))
+    return summarise_records(_collect_script_records(items, raw, "posix2024_shell"), ("posix2024_shell",))
 
 
 _POSIX2024_XCU_ITEMS: tuple[dict[str, str], ...] = (
@@ -626,15 +626,15 @@ def _make_xcu_batch_inputs(
 def run_posix2024_xcu_suite(base_esp: pathlib.Path) -> dict[str, Any]:
     """Verify all 14 first-party POSIX.1-2024 base XCU utilities in QEMU."""
     items = list(_POSIX2024_XCU_ITEMS)
-    spec = BatchExecSpec("===XCU_BEGIN", "===XCU_END", _make_xcu_batch_inputs, timeout_sec=35, include_locales=False)
+    spec = BatchExecSpec("===XCU_BEGIN", "===XCU_END", _make_xcu_batch_inputs, timeout_s=35, include_locales=False)
     raw: dict[str, dict[str, Any]] = {}
     batch_size = 7
     for idx in range(0, len(items), batch_size):
         raw.update(execute_batch_with_isolation(base_esp, items[idx : idx + batch_size], spec))
-    return summarize_records(_collect_script_records(items, raw, "posix2024_xcu"), ("posix2024_xcu",))
+    return summarise_records(_collect_script_records(items, raw, "posix2024_xcu"), ("posix2024_xcu",))
 
 
-def summarize_records(records: list[dict[str, Any]], suites: tuple[str, ...]) -> dict[str, Any]:
+def summarise_records(records: list[dict[str, Any]], suites: tuple[str, ...]) -> dict[str, Any]:
     by_suite: dict[str, dict[str, int]] = {}
     totals: dict[str, int] = {}
     for s in suites:

@@ -31,8 +31,36 @@ inline constexpr uint16_t kForkPcidBase = 7U;
 /// @brief Number of distinct `PCID` slots cycled across forked user processes.
 inline constexpr uint32_t kForkPcidModulus = 128U;
 
+/// @brief Select dynamic boot staging capacity up to `256 MB` from free memory.
+/// @satisfies VICTORIOS-CXXABI-001-02
+/// @param freeBytes Total free physical memory bytes reported at boot.
+/// @return Selected staging buffer byte size, at least `kFallbackExecImageBytes`.
+constexpr uint64_t selectExecStagingBytes(uint64_t freeBytes) noexcept
+{
+    constexpr uint64_t kTier1024Mb = 1073741824ULL;
+    constexpr uint64_t kTier512Mb  = 536870912ULL;
+    constexpr uint64_t kTier256Mb  = 268435456ULL;
+    constexpr uint64_t kTier128Mb  = 134217728ULL;
+    constexpr uint64_t kTier64Mb   = 67108864ULL;
+    constexpr uint64_t kTier32Mb   = 33554432ULL;
+
+    if (freeBytes >= kTier1024Mb) {
+        return victorios::abi::kMaxExecImageBytes;
+    }
+    if (freeBytes >= kTier512Mb) {
+        return kTier128Mb;
+    }
+    if (freeBytes >= kTier256Mb) {
+        return kTier64Mb;
+    }
+    if (freeBytes >= kTier128Mb) {
+        return kTier32Mb;
+    }
+    return victorios::abi::kFallbackExecImageBytes;
+}
+
 /// @brief Check whether `data` starts with the 4-byte `ELF` magic header and meets minimum length.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param data Candidate executable payload bytes.
 /// @return True when `data` holds at least 64 bytes beginning with `0x7F 'E' 'L' 'F'`.
 constexpr bool hasElfHeaderMagic(victorios::types::Span<const uint8_t> data) noexcept
@@ -41,7 +69,7 @@ constexpr bool hasElfHeaderMagic(victorios::types::Span<const uint8_t> data) noe
 }
 
 /// @brief Append `src` into `dst` without silent truncation, reserving one null-terminator byte.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param dst Destination path buffer.
 /// @param dstLen In/out current byte length inside `dst`.
 /// @param cap Total byte capacity of `dst`.
@@ -58,7 +86,7 @@ constexpr bool appendBoundedPathStrict(char* dst, size_t& dstLen, size_t cap, vi
 }
 
 /// @brief Resolve one symbolic-link target relative to `current` without silent truncation.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param target Symbolic-link target string view.
 /// @param current In/out path buffer updated on success.
 /// @param curLen In/out byte length of `current`.
@@ -68,7 +96,7 @@ inline bool resolveExecSymlinkStep(
 {
     if (target.empty())
         return false;
-    char next[kExecPathCapacity] { };
+    char next[kExecPathCapacity] {};
     size_t nextLen = 0U;
     if (target[0] == '/') {
         size_t tStart = 0U;
@@ -97,7 +125,7 @@ inline bool resolveExecSymlinkStep(
 }
 
 /// @brief Strip leading slashes from `rawPath` and copy the result strictly into `outPath`.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param rawPath Requested absolute or relative executable path.
 /// @param outPath Destination fixed-capacity path buffer.
 /// @param outLen Output copied byte length.
@@ -114,7 +142,7 @@ constexpr bool copyStrippedExecPath(
 }
 
 /// @brief Resolve a ramdisk path to its embedded `ELF64` byte span within `kMaxExecSymlinkHops` hops.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param tarSpan Read-only ramdisk `TAR` archive bytes.
 /// @param rawPath Requested absolute or relative executable path.
 /// @param outSpan Output `ELF64` byte span on success.
@@ -122,13 +150,13 @@ constexpr bool copyStrippedExecPath(
 inline bool resolveTarElfImage(victorios::types::Span<const uint8_t> tarSpan, victorios::types::StringView rawPath,
     victorios::types::Span<const uint8_t>& outSpan) noexcept
 {
-    char current[kExecPathCapacity] { };
+    char current[kExecPathCapacity] {};
     size_t curLen = 0U;
     if (tarSpan.empty() || !copyStrippedExecPath(rawPath, current, curLen))
         return false;
 
     for (size_t hop = 0U; hop < kMaxExecSymlinkHops; ++hop) {
-        victorios::fs::TarEntryView entry { };
+        victorios::fs::TarEntryView entry {};
         if (!victorios::fs::TarArchive::findEntry(tarSpan, victorios::types::StringView(current, curLen), entry)
             || entry.isDirectory) {
             return false;
@@ -146,7 +174,7 @@ inline bool resolveTarElfImage(victorios::types::Span<const uint8_t> tarSpan, vi
 }
 
 /// @brief Arm or clear `pendingSecureExec` `SHA-256` verification state on `target`.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param target Target Ring-3 thread control block.
 /// @param enable True to arm secure-exec with `digestBytes`, or false to disarm and zeroize.
 /// @param digestBytes Optional 32-byte expected `SHA-256` digest when `enable` is true.
@@ -161,7 +189,7 @@ constexpr void armSecureExecState(
 }
 
 /// @brief Verify `pendingSecureExec` against `actualDigest`, always zeroing `expectedExecDigest`.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param cur Active thread completing `ExecImage`.
 /// @param needSecureDigest True when `actualDigest` holds a computed `SHA-256` digest.
 /// @param actualDigest Computed `SHA-256` digest of the loaded `ELF64` image.
@@ -173,7 +201,7 @@ constexpr bool consumeSecureExecState(victorios::sched::ThreadControlBlock& cur,
         cur.execVerified = false;
         return false;
     }
-    victorios::sys::Sha256Digest expected { };
+    victorios::sys::Sha256Digest expected {};
     for (size_t i = 0U; i < victorios::sys::kSha256DigestBytes; ++i) {
         expected.bytes[i]         = cur.expectedExecDigest[i];
         cur.expectedExecDigest[i] = 0U;
@@ -185,7 +213,7 @@ constexpr bool consumeSecureExecState(victorios::sched::ThreadControlBlock& cur,
 }
 
 /// @brief Populate the System V `AMD64` auxiliary vector entries for `ExecImage`.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param elfInfo Main `ELF64` program header and entry metadata.
 /// @param interpBias Dynamic linker load bias (`0` for static executables).
 /// @param isSecureExec True to set `AT_SECURE = 1`.
@@ -207,7 +235,7 @@ constexpr size_t buildExecAuxVector(const victorios::mm::ElfLoadInfo& elfInfo, u
 }
 
 /// @brief Scrub callee-saved registers and install new `ExecImage` entry registers in `frame`.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-01`
 /// @param frame Saved syscall register frame updated in place.
 /// @param entryPoint New Ring-3 instruction pointer.
 /// @param initialRsp New Ring-3 stack pointer.
@@ -227,7 +255,7 @@ constexpr void resetExecReturnFrame(
 }
 
 /// @brief Compute the overflow-safe `mmap` cursor above a position-independent executable image.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-02`
 /// @param mainBias Base load bias of the main `ET_DYN` image.
 /// @param spanSize Page-aligned byte span of the main image.
 /// @param randomGapByte Entropy byte choosing a `1..256` page guard gap.
@@ -244,7 +272,7 @@ constexpr uint64_t computeExecLoadCursor(uint64_t mainBias, uint64_t spanSize, u
 }
 
 /// @brief Compute a bounded `PCID` in `[7, 134]` for a forked user process.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-02`
 /// @param clientSlot Assigned client IPC pool slot index.
 /// @return Non-zero `PCID` above reserved kernel and system-server `PCID`s.
 constexpr uint16_t computeForkChildPcid(uint32_t clientSlot) noexcept
@@ -253,7 +281,7 @@ constexpr uint16_t computeForkChildPcid(uint32_t clientSlot) noexcept
 }
 
 /// @brief Choose a bounded initial `CPU` affinity for a newly forked or spawned user thread.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-02`
 /// @param apSchedEnabled True when application-processor scheduling is active.
 /// @param onlineCpus Count of online logical `CPU` cores.
 /// @param cpu0QueueCount Number of runnable threads queued on `CPU` 0.
@@ -271,7 +299,7 @@ constexpr uint32_t selectUserThreadAffinityCpu(
 }
 
 /// @brief Validate Ring-3 `ProcSpawn` entry pointer, stack pointer, and `IA32_FS_BASE` register.
-/// @satisfies `VICTORIOS-ELF-002`
+/// @satisfies `VICTORIOS-ELF-002-02`
 /// @param callerIsUser True when the calling thread runs in Ring 3.
 /// @param entryAddr Requested Ring-3 instruction pointer.
 /// @param stackAddr Requested Ring-3 stack pointer.

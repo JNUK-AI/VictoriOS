@@ -2,13 +2,18 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pty.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/fb.h>
+#include <sys/input.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -574,8 +579,154 @@ static int test_at_and_metadata(void)
     return 0;
 }
 
+static int check_static_phdr_cb(struct dl_phdr_info* info, size_t size, void* data)
+{
+    int* seen = (int*)data;
+    if (size >= sizeof(*info) && info->dlpi_phdr != NULL && info->dlpi_phnum > 0U && info->dlpi_name[0] == '\0')
+        *seen = 1;
+    return 0;
+}
+
+/// @brief Verify sleeping `poll()` wakes promptly when a child writes to a pipe. @satisfies VICTORIOS-CORE-005-03
+static int test_sleeping_poll(void)
+{
+    int fds[2] = { -1, -1 };
+    if (pipe(fds) != 0)
+        return 180;
+    pid_t pid = fork();
+    if (pid < 0)
+        return 181;
+    if (pid == 0) {
+        const char ch = 'P';
+        close(fds[0]);
+        usleep(30000U);
+        (void)write(fds[1], &ch, 1U);
+        close(fds[1]);
+        _exit(0);
+    }
+    struct pollfd pfd = { fds[0], POLLIN, 0 };
+    char ch           = 0;
+    int status        = 0;
+    close(fds[1]);
+    ssize_t n = (poll(&pfd, 1U, 2000) == 1 && (pfd.revents & POLLIN) != 0) ? read(fds[0], &ch, 1U) : -1;
+    close(fds[0]);
+    (void)waitpid(pid, &status, 0);
+    return (n == 1 && ch == 'P') ? 0 : 182;
+}
+
+/// @brief Verify `16 MB` `shm_open` mapping and `AF_UNIX` `SCM_RIGHTS` transfer. @satisfies VICTORIOS-CORE-005-03
+static int test_shm_and_scm_rights(void)
+{
+    const size_t kSize = 16U * 1024U * 1024U;
+    int sv[2]          = { -1, -1 };
+    int shm            = shm_open("/cr_smoke", O_CREAT | O_RDWR, 0600);
+    if (shm < 0 || ftruncate(shm, (off_t)kSize) != 0)
+        return 183;
+    unsigned char* p = (unsigned char*)mmap(NULL, kSize, PROT_READ | PROT_WRITE, MAP_SHARED, shm, 0);
+    if (p == MAP_FAILED)
+        return 184;
+    p[0]             = 0x5AU;
+    p[kSize - 4096U] = 0xA5U;
+    (void)munmap(p, kSize);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+        return 185;
+    char sbuf[CMSG_SPACE(sizeof(int))] = { 0 };
+    char rbuf[CMSG_SPACE(sizeof(int))] = { 0 };
+    char byte = 'S', rbyte = 0;
+    struct iovec siov = { &byte, 1U }, riov = { &rbyte, 1U };
+    struct msghdr smsg = { .msg_iov = &siov, .msg_iovlen = 1U, .msg_control = sbuf, .msg_controllen = sizeof(sbuf) };
+    struct msghdr rmsg = { .msg_iov = &riov, .msg_iovlen = 1U, .msg_control = rbuf, .msg_controllen = sizeof(rbuf) };
+    struct cmsghdr* sc = CMSG_FIRSTHDR(&smsg);
+    sc->cmsg_level     = SOL_SOCKET;
+    sc->cmsg_type      = SCM_RIGHTS;
+    sc->cmsg_len       = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(sc), &shm, sizeof(int));
+    if (sendmsg(sv[0], &smsg, 0) != 1)
+        return 186;
+    close(shm);
+    if (recvmsg(sv[1], &rmsg, 0) != 1 || rbyte != 'S')
+        return 187;
+    struct cmsghdr* rc = CMSG_FIRSTHDR(&rmsg);
+    int rfd            = -1;
+    if (rc && rc->cmsg_type == SCM_RIGHTS)
+        memcpy(&rfd, CMSG_DATA(rc), sizeof(int));
+    close(sv[0]);
+    close(sv[1]);
+    unsigned char* q = (rfd >= 0) ? (unsigned char*)mmap(NULL, kSize, PROT_READ, MAP_SHARED, rfd, 0) : MAP_FAILED;
+    int ok           = (q != MAP_FAILED && q[0] == 0x5AU && q[kSize - 4096U] == 0xA5U);
+    if (q != MAP_FAILED)
+        (void)munmap(q, kSize);
+    if (rfd >= 0)
+        close(rfd);
+    (void)shm_unlink("/cr_smoke");
+    return ok ? 0 : 189;
+}
+
+/// @brief Verify `/dev/input0` non-blocking reads and `/dev/fb0` info or headless `ENODEV`. @satisfies
+/// VICTORIOS-CORE-005-03
+static int test_fb_and_input(void)
+{
+    int infd = open("/dev/input0", O_RDONLY | O_NONBLOCK);
+    struct input_event ev;
+    if (infd < 0)
+        return 190;
+    ssize_t n = read(infd, &ev, sizeof(ev));
+    int e     = errno;
+    close(infd);
+    if (n < 0 && e != EAGAIN)
+        return 191;
+    int fbfd = open("/dev/fb0", O_RDWR);
+    struct fb_info info;
+    if (fbfd < 0)
+        return (errno == ENODEV) ? 0 : 192;
+    int irc = ioctl(fbfd, FBIOGET_INFO, &info);
+    close(fbfd);
+    return (irc == 0) ? 0 : 193;
+}
+
+/// @brief Verify external `mount_provider` request delegation and `umount2` cleanup. @satisfies VICTORIOS-CORE-005-03
+static int test_mount_provider_smoke(void)
+{
+    void* win   = NULL;
+    size_t wlen = 0U;
+    int mfd     = mount_provider("/mnt/smoke_ext", 0U, &win, &wlen);
+    if (mfd < 0 || win == NULL || wlen != MOUNT_TRANSFER_WINDOW_BYTES)
+        return 194;
+    struct stat st;
+    if (stat("/mnt/smoke_ext/self", &st) != -1 || errno != EDEADLK)
+        return 195;
+    pid_t pid = fork();
+    if (pid < 0)
+        return 196;
+    if (pid == 0) {
+        close(mfd);
+        int crc = stat("/mnt/smoke_ext/probe", &st);
+        _exit((crc == -1 && errno == ENOSYS) ? 0 : 1);
+    }
+    struct pollfd pfd = { mfd, POLLIN, 0 };
+    struct MountProviderReq req;
+    struct MountProviderRep rep = { 0 };
+    int served                  = 0;
+    if (poll(&pfd, 1U, 2000) == 1 && read(mfd, &req, sizeof(req)) == (ssize_t)sizeof(req)) {
+        rep.req_id = req.req_id;
+        rep.status = -ENOSYS;
+        served     = (write(mfd, &rep, sizeof(rep)) == (ssize_t)sizeof(rep));
+    }
+    int status = 0;
+    (void)waitpid(pid, &status, 0);
+    int urc = umount2("/mnt/smoke_ext", 0);
+    (void)munmap(win, wlen);
+    close(mfd);
+    return (served && urc == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : 197;
+}
+
 int main(void)
 {
+    int staticPhdrSeen = 0;
+    if (dl_iterate_phdr(check_static_phdr_cb, &staticPhdrSeen) != 0 || !staticPhdrSeen) {
+        return 170;
+    }
+
     char* heap = (char*)malloc(128U);
     if (!heap) {
         return 1;
@@ -605,40 +756,21 @@ int main(void)
         return 4;
     }
 
-    int sockRc = test_sockets();
-    if (sockRc != 0) {
+    int rc = test_sockets();
+    rc     = (rc == 0) ? test_ext2_storage() : rc;
+    rc     = (rc == 0) ? test_hardware_rtc() : rc;
+    rc     = (rc == 0) ? test_pty() : rc;
+    rc     = (rc == 0) ? test_cow_fork() : rc;
+    rc     = (rc == 0) ? test_at_and_metadata() : rc;
+    rc     = (rc == 0) ? test_sleeping_poll() : rc;
+    rc     = (rc == 0) ? test_shm_and_scm_rights() : rc;
+    rc     = (rc == 0) ? test_fb_and_input() : rc;
+    rc     = (rc == 0) ? test_mount_provider_smoke() : rc;
+    if (rc != 0) {
+        printf("[VICTORIOS] libc smoke FAIL rc=%d errno=%d\n", rc, errno);
+        fflush(stdout);
         free(heap);
-        return sockRc;
-    }
-
-    int ext2Rc = test_ext2_storage();
-    if (ext2Rc != 0) {
-        free(heap);
-        return ext2Rc;
-    }
-
-    int rtcRc = test_hardware_rtc();
-    if (rtcRc != 0) {
-        free(heap);
-        return rtcRc;
-    }
-
-    int ptyRc = test_pty();
-    if (ptyRc != 0) {
-        free(heap);
-        return ptyRc;
-    }
-
-    int cowRc = test_cow_fork();
-    if (cowRc != 0) {
-        free(heap);
-        return cowRc;
-    }
-
-    int atRc = test_at_and_metadata();
-    if (atRc != 0) {
-        free(heap);
-        return atRc;
+        return rc;
     }
 
     printf("[VICTORIOS] libc smoke: OK (%s)\n", heap);

@@ -10,6 +10,7 @@
 namespace victorios::elf {
 
 /// @brief Error codes that SymbolHash operations return.
+/// @satisfies VICTORIOS-ELF-001-07
 enum class HashError : uint8_t {
     /// @brief Lookup finished with a symbol match or a clean not-found result.
     Ok = 0U,
@@ -26,6 +27,7 @@ enum class HashError : uint8_t {
 /// @brief Compute the System V ELF hash for a symbol name.
 /// @param name Symbol name bytes without a terminator.
 /// @return 32-bit hash value for bucket and chain selection.
+/// @satisfies VICTORIOS-ELF-001-07
 constexpr uint32_t sysVHash(victorios::types::StringView name) noexcept
 {
     uint32_t hash = 0U;
@@ -42,6 +44,7 @@ constexpr uint32_t sysVHash(victorios::types::StringView name) noexcept
 /// @brief Compute the GNU ELF hash for a symbol name.
 /// @param name Symbol name bytes without a terminator.
 /// @return 32-bit hash value for bloom, bucket, and chain selection.
+/// @satisfies VICTORIOS-ELF-001-07
 constexpr uint32_t gnuHash(victorios::types::StringView name) noexcept
 {
     uint32_t hash = 5381U;
@@ -51,6 +54,7 @@ constexpr uint32_t gnuHash(victorios::types::StringView name) noexcept
 }
 
 /// @brief Freestanding lookup into ELF64 System V and GNU hash sections.
+/// @satisfies VICTORIOS-ELF-001-07
 class SymbolHash {
 public:
     /// @brief Look up a name in a System V hash section.
@@ -107,7 +111,7 @@ public:
         victorios::types::Span<const uint8_t> strTab, victorios::types::Span<const uint8_t> symTab,
         victorios::types::StringView name, uint32_t& outIndex) noexcept
     {
-        GnuHashLayout layout { };
+        GnuHashLayout layout {};
         const HashError headerErr = parseGnuHeader(hashBytes, layout);
         if (headerErr != HashError::Ok)
             return headerErr;
@@ -125,16 +129,18 @@ public:
 
 private:
     /// @brief Byte spans required to walk a GNU hash chain.
+    /// @satisfies VICTORIOS-ELF-001-07
     struct GnuTableSpans {
         /// @brief Raw bytes of the GNU hash section.
-        victorios::types::Span<const uint8_t> hashBytes { };
+        victorios::types::Span<const uint8_t> hashBytes {};
         /// @brief String table bytes.
-        victorios::types::Span<const uint8_t> strTab { };
+        victorios::types::Span<const uint8_t> strTab {};
         /// @brief Symbol table bytes.
-        victorios::types::Span<const uint8_t> symTab { };
+        victorios::types::Span<const uint8_t> symTab {};
     };
 
     /// @brief Parsed header and section offsets for one GNU hash table.
+    /// @satisfies VICTORIOS-ELF-001-07
     struct GnuHashLayout {
         /// @brief Number of hash buckets.
         uint32_t bucketCount { 0U };
@@ -153,13 +159,14 @@ private:
     };
 
     /// @brief Query parameters for walking a GNU hash chain.
+    /// @satisfies VICTORIOS-ELF-001-07
     struct GnuChainQuery {
         /// @brief Precomputed GNU hash of the symbol name.
         uint32_t hash { 0U };
         /// @brief Starting symbol table index from the bucket.
         uint32_t startIndex { 0U };
         /// @brief Exact symbol name to match.
-        victorios::types::StringView name { };
+        victorios::types::StringView name {};
     };
 
     /// @brief Parse and validate a GNU hash table header.

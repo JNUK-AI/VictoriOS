@@ -27,7 +27,7 @@ int main(void)
 
     /* setgroups requires privilege: EPERM after the drop. */
     gid_t g[1] = { 1000 };
-    errno      = 0;
+    errno = 0;
     CHECK(setgroups(1, g) == -1 && errno == EPERM);
     CHECK(getgroups(0, NULL) >= 0);
 

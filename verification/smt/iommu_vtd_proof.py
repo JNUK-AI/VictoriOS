@@ -34,15 +34,12 @@ def disjoint(b1: z3.BitVecRef, n1: z3.BitVecRef, b2: z3.BitVecRef, n2: z3.BitVec
     return z3.Or(z3.ULE(b1 + n1, b2), z3.ULE(b2 + n2, b1))
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/hal/IommuVtd.hpp...")
-
+def _prove_dma_disjointness() -> z3.BoolRef:
     # 1. Disjoint device DMA windows cannot alias each other or kernel memory.
     b1, n1 = z3.BitVecs("b1 n1", 64)
     b2, n2 = z3.BitVecs("b2 n2", 64)
     k, nk = z3.BitVecs("k nk", 64)
     a1, a2, ak = z3.BitVecs("a1 a2 ak", 64)
-
     valid_ranges = z3.And(
         z3.UGT(n1, ZERO64),
         z3.UGT(n2, ZERO64),
@@ -57,12 +54,22 @@ def main() -> int:
     in_r1 = z3.And(z3.ULE(b1, a1), z3.ULT(a1, b1 + n1))
     in_r2 = z3.And(z3.ULE(b2, a2), z3.ULT(a2, b2 + n2))
     in_rk = z3.And(z3.ULE(k, ak), z3.ULT(ak, k + nk))
-
     prove(
         "disjoint_dma_domains_no_aliasing",
         z3.Implies(z3.And(valid_ranges, in_r1, in_r2, in_rk), z3.And(a1 != a2, a1 != ak, a2 != ak)),
     )
+    return z3.And(
+        valid_ranges,
+        b1 == z3.BitVecVal(0x200000, 64),
+        n1 == K_PAGE_SIZE * z3.BitVecVal(4, 64),
+        b2 == z3.BitVecVal(0x210000, 64),
+        n2 == K_PAGE_SIZE * z3.BitVecVal(4, 64),
+        k == z3.BitVecVal(0x100000, 64),
+        nk == K_PAGE_SIZE * z3.BitVecVal(16, 64),
+    )
 
+
+def _prove_slpt_and_mask() -> None:
     # 2. 39-bit 3-level SLPT page-index extraction is injective and preserves page alignment.
     v1, v2 = z3.BitVecs("v1 v2", 64)
     aligned_39 = lambda v: z3.And(z3.ULT(v, K_LIMIT_39), (v & z3.BitVecVal(0xFFF, 64)) == ZERO64)
@@ -79,7 +86,6 @@ def main() -> int:
             v1 == v2,
         ),
     )
-
     # 3. 48-bit 4-level SLPT page-index extraction is injective and preserves page alignment.
     aligned_48 = lambda v: z3.And(z3.ULT(v, K_LIMIT_48), (v & z3.BitVecVal(0xFFF, 64)) == ZERO64)
     prove(
@@ -96,7 +102,6 @@ def main() -> int:
             v1 == v2,
         ),
     )
-
     # 4. Page-aligned physical address is preserved by kVtdAddrMask.
     phys = z3.BitVec("phys", 64)
     prove(
@@ -107,19 +112,13 @@ def main() -> int:
         ),
     )
 
-    check_sat(
-        "non_vacuous_disjoint_e1000_ahci_kernel",
-        z3.And(
-            valid_ranges,
-            b1 == z3.BitVecVal(0x200000, 64),
-            n1 == K_PAGE_SIZE * z3.BitVecVal(4, 64),
-            b2 == z3.BitVecVal(0x210000, 64),
-            n2 == K_PAGE_SIZE * z3.BitVecVal(4, 64),
-            k == z3.BitVecVal(0x100000, 64),
-            nk == K_PAGE_SIZE * z3.BitVecVal(16, 64),
-        ),
-    )
 
+def main() -> int:
+    """Run all Z3 SMT proofs for IommuVtd.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/hal/IommuVtd.hpp...")
+    witness = _prove_dma_disjointness()
+    _prove_slpt_and_mask()
+    check_sat("non_vacuous_disjoint_e1000_ahci_kernel", witness)
     print("All Z3 SMT proofs for IommuVtd.hpp passed.")
     return 0
 

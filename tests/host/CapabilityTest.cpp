@@ -48,7 +48,7 @@ TEST(CapabilityTest, EnforcesRightsAttenuationAndImmutableBadgeOnMint)
     EXPECT_EQ(reMinted.rights.mask, kRightRead);
 
     // Invalid capabilities cannot be minted or validated.
-    const Capability invalid { };
+    const Capability invalid {};
     EXPECT_FALSE(invalid.isValid());
     EXPECT_FALSE(invalid.hasRights(kRightRead));
     EXPECT_FALSE(invalid.mint(kRightAll, 1ULL).isValid());
@@ -71,7 +71,7 @@ TEST(CapabilityTest, ManagesCNodeInsertLookupMintCopyAndRevoke)
 
     // Reject duplicate slot insertion, invalid capabilities, and out-of-range slots.
     EXPECT_FALSE(serverNode.insert(1U, rootEndpoint));
-    EXPECT_FALSE(serverNode.insert(2U, Capability { }));
+    EXPECT_FALSE(serverNode.insert(2U, Capability {}));
     EXPECT_FALSE(serverNode.insert(static_cast<uint32_t>(kCNodeSlots), rootEndpoint));
     EXPECT_EQ(serverNode.lookup(static_cast<uint32_t>(kCNodeSlots)), nullptr);
     EXPECT_EQ(serverNode.lookupMutable(static_cast<uint32_t>(kCNodeSlots)), nullptr);
@@ -125,4 +125,49 @@ TEST(CapabilityTest, ManagesCNodeInsertLookupMintCopyAndRevoke)
     };
     EXPECT_TRUE(irqCap.isValid());
     EXPECT_TRUE(irqCap.hasRights(kRightRead | kRightWrite));
+
+    const Capability frameCap {
+        .kind     = CapabilityKind::MemoryFrame,
+        .rights   = CapabilityRights { kRightAll },
+        .objectId = 0x10000001ULL,
+        .badge    = 0ULL,
+    };
+    const Capability mintedFrame = frameCap.mint(kRightRead | kRightWrite, 0xCAFEBABEULL);
+    EXPECT_TRUE(mintedFrame.isValid());
+    EXPECT_EQ(mintedFrame.badge, 0xCAFEBABEULL);
+    EXPECT_EQ(mintedFrame.rights.mask, kRightRead | kRightWrite);
+    EXPECT_EQ(mintedFrame.mint(kRightRead, 0x1111ULL).badge, 0xCAFEBABEULL);
+    EXPECT_EQ(irqCap.mint(kRightRead, 0x1234ULL).badge, 0ULL);
+}
+
+TEST(CapabilityTest, CNodeSeqlockTracksMutationsAndReadsSnapshots)
+{
+    CNode node;
+    EXPECT_EQ(node.writeSequence(), 0U);
+
+    Capability snap {};
+    EXPECT_TRUE(node.tryReadSlotSnapshot(0U, snap));
+    EXPECT_FALSE(snap.isValid());
+
+    EXPECT_TRUE(node.tryReadSlotSnapshot(static_cast<uint32_t>(kCNodeSlots), snap));
+    EXPECT_FALSE(snap.isValid());
+
+    const Capability epCap {
+        .kind     = CapabilityKind::Endpoint,
+        .rights   = CapabilityRights { kRightRead | kRightWrite },
+        .objectId = 123ULL,
+        .badge    = 7ULL,
+    };
+    ASSERT_TRUE(node.insert(3U, epCap));
+    EXPECT_EQ(node.writeSequence(), 2U);
+
+    EXPECT_TRUE(node.tryReadSlotSnapshot(3U, snap));
+    EXPECT_TRUE(snap.isValid());
+    EXPECT_EQ(snap.objectId, 123ULL);
+    EXPECT_EQ(snap.badge, 7ULL);
+
+    ASSERT_TRUE(node.revoke(3U));
+    EXPECT_EQ(node.writeSequence(), 4U);
+    EXPECT_TRUE(node.tryReadSlotSnapshot(3U, snap));
+    EXPECT_FALSE(snap.isValid());
 }

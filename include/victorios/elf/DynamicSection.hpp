@@ -53,6 +53,7 @@ inline constexpr int64_t kDynFlags = 30;
 inline constexpr int64_t kDynGnuHash = 0x6FFFFEF5;
 
 /// @brief Error codes that DynamicSectionParser operations return.
+/// @satisfies VICTORIOS-ELF-001-03
 enum class DynamicError : uint8_t {
     /// @brief Dynamic section passed parsing and validation.
     Ok = 0U,
@@ -67,6 +68,7 @@ enum class DynamicError : uint8_t {
 };
 
 /// @brief Parsed view of one ELF64 dynamic section for the runtime linker.
+/// @satisfies VICTORIOS-ELF-001-03
 struct DynamicInfo {
     /// @brief Virtual address of the string table from `DT_STRTAB`.
     uint64_t strTab { 0ULL };
@@ -103,6 +105,7 @@ struct DynamicInfo {
 };
 
 /// @brief Freestanding parser for ELF64 dynamic section byte arrays.
+/// @satisfies VICTORIOS-ELF-001-03
 class DynamicSectionParser {
 public:
     /// @brief Parse a raw dynamic section into a DynamicInfo query struct.
@@ -116,7 +119,7 @@ public:
         if (dynBytes.size() % sizeof(Elf64DynamicEntry) != 0U)
             return DynamicError::InvalidEntrySize;
 
-        DynamicInfo info { };
+        DynamicInfo info {};
         bool sawNull       = false;
         const size_t count = dynBytes.size() / sizeof(Elf64DynamicEntry);
         for (size_t i = 0U; i < count; ++i) {

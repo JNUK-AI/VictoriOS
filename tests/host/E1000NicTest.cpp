@@ -9,7 +9,7 @@ namespace {
 using namespace victorios::hal;
 
 struct MockE1000Mmio {
-    static inline std::unordered_map<uint32_t, uint32_t> regs { };
+    static inline std::unordered_map<uint32_t, uint32_t> regs {};
     static inline uint16_t eepromWords[3] { 0x5452U, 0x1200U, 0x5634U };
     static inline bool failEeprom { false };
 
@@ -60,9 +60,9 @@ TEST(E1000NicTest, InitializesFromRalRahAndTransmitsReceivesWithWraparound)
     EXPECT_FALSE(nic.isInitialized());
     EXPECT_FALSE(nic.isLinkUp());
 
-    const uint8_t emptyFrame[4] { };
+    const uint8_t emptyFrame[4] {};
     EXPECT_FALSE(nic.transmitFrame(emptyFrame));
-    uint8_t rxOut[1518] { };
+    uint8_t rxOut[1518] {};
     size_t rxLen = 0U;
     EXPECT_FALSE(nic.receiveFrame(rxOut, rxLen));
 

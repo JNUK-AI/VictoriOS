@@ -23,6 +23,7 @@ inline constexpr size_t kFxsaveMxcsrOffset = 24U;
 /// @brief Clear a memory range to zero using volatile stores to prevent elision.
 /// @param ptr Destination buffer pointer, ignored when null.
 /// @param len Number of bytes to overwrite with zero.
+/// @satisfies VICTORIOS-SEC-MEM-003-01
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates ptr through volatile pointer
 inline void zeroizeBytes(void* ptr, size_t len) noexcept
 {
@@ -35,6 +36,7 @@ inline void zeroizeBytes(void* ptr, size_t len) noexcept
 
 /// @brief Clear one 4 kB memory page to zero before reuse.
 /// @param page Pointer to the 4096-byte page buffer, ignored when null.
+/// @satisfies VICTORIOS-SEC-MEM-003-01
 inline void zeroizePage4K(void* page) noexcept
 {
     if (page == nullptr)
@@ -50,6 +52,7 @@ inline void zeroizePage4K(void* page) noexcept
 
 /// @brief Clear a 512-byte `FXSAVE` buffer and initialise default `FCW` and `MXCSR`.
 /// @param fxState Reference to a 512-byte `FXSAVE` state array.
+/// @satisfies VICTORIOS-SEC-MEM-003-01
 inline void zeroizeFxState(uint8_t (&fxState)[kFxsaveSize]) noexcept
 {
     zeroizeBytes(fxState, kFxsaveSize);

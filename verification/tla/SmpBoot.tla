@@ -1,6 +1,13 @@
 ------------------------------ MODULE SmpBoot -------------------------------
 EXTENDS Naturals, FiniteSets
 
+(*
+ * Refinement mapping to production C++ (kernel/KernelSmp.cpp):
+ *   State cpuState[c] -> KernelState::cpuOnline[c] & INIT/SIPI handshake stage
+ *   SendInit / SendSipi -> LocalApic::sendInitIpi / sendStartupIpi
+ *   ApOnline          -> apKernelEntry setting cpuOnline[cpuId] = 1
+ *)
+
 CONSTANTS NumAps
 
 Aps == 1..NumAps
@@ -48,7 +55,10 @@ Next ==
     \/ \E a \in Aps : SendInit(a) \/ SendSipi(a) \/ ApOnline(a)
     \/ AllOnline
 
-Spec == Init /\ [][Next]_vars
+Spec ==
+    /\ Init
+    /\ [][Next]_vars
+    /\ \A a \in Aps : WF_vars(SendInit(a)) /\ WF_vars(SendSipi(a)) /\ WF_vars(ApOnline(a))
 
 BspAlwaysOnline == cpuState[0] = "Online"
 
@@ -58,5 +68,8 @@ OnlineCountBounded ==
 ApOnlineRequiresSipi ==
     \A a \in Aps :
         cpuState[a] = "Online" => (initDone[a] /\ sipiDone[a])
+
+AllApsEventuallyOnline ==
+    <>(\A c \in AllCpus : cpuState[c] = "Online")
 
 =============================================================================

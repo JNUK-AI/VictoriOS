@@ -16,6 +16,7 @@ inline constexpr uint64_t kFrameSize = 4096ULL;
 inline constexpr uint64_t kLowReservedLimit = 0x100000ULL;
 
 /// @brief Bitmap-backed physical 4 kB page-frame allocator.
+/// @satisfies VICTORIOS-MM-001
 class PhysicalAllocator {
 public:
     /// @brief Construct an uninitialized PhysicalAllocator with zero free frames.

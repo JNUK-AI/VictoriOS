@@ -13,6 +13,7 @@ inline constexpr size_t kMaxSpawnActions = 16U;
 inline constexpr size_t kMaxSpawnSigMask = 8U; // 64 signals / 8 per word
 
 /// @brief Spawn attribute flags (POSIX_SPAWN_*).
+/// @satisfies POSIX-2024-FS-001-01
 enum class SpawnFlags : uint16_t {
     /// @brief No flags.
     None = 0U,
@@ -27,6 +28,7 @@ enum class SpawnFlags : uint16_t {
 };
 
 /// @brief One queued file action for `posix_spawn_file_actions_t`.
+/// @satisfies POSIX-2024-FS-001-01
 struct SpawnFileAction {
     /// @brief Action kind (`0` = open, `1` = dup2, `2` = close, `3` = chdir, `4` = fchdir).
     uint8_t kind { 0U };
@@ -35,7 +37,7 @@ struct SpawnFileAction {
     /// @brief Source descriptor for dup2.
     int32_t srcFd { -1 };
     /// @brief Path buffer for open actions.
-    char path[128] { };
+    char path[128] {};
     /// @brief Open flags for open actions.
     int32_t oflag { 0 };
     /// @brief Open mode for open actions.
@@ -43,21 +45,23 @@ struct SpawnFileAction {
 };
 
 /// @brief Spawn attribute state mirroring `posix_spawnattr_t`.
+/// @satisfies POSIX-2024-FS-001-01
 struct SpawnAttr {
     /// @brief Active flag bits (`SpawnFlags`).
     uint16_t flags { 0U };
     /// @brief Process group for `POSIX_SPAWN_SETPGROUP`.
     int32_t pgroup { 0 };
     /// @brief Signal mask words for `POSIX_SPAWN_SETSIGMASK`.
-    uint64_t sigmask[kMaxSpawnSigMask] { };
+    uint64_t sigmask[kMaxSpawnSigMask] {};
     /// @brief Signal numbers to reset for `POSIX_SPAWN_SETSIGDEF`.
-    uint8_t sigdef[64] { };
+    uint8_t sigdef[64] {};
 };
 
 /// @brief File-action list mirroring `posix_spawn_file_actions_t`.
+/// @satisfies POSIX-2024-FS-001-01
 struct SpawnFileActions {
     /// @brief Queued actions.
-    SpawnFileAction items[kMaxSpawnActions] { };
+    SpawnFileAction items[kMaxSpawnActions] {};
     /// @brief Active action count.
     size_t count { 0U };
 };
@@ -69,12 +73,13 @@ struct SpawnFileActions {
 /// @param oflag Open flags.
 /// @param mode Creation mode.
 /// @return Zero on success, or -1 when full / invalid.
+/// @satisfies POSIX-2024-FS-001-01
 inline int spawnAddOpen(SpawnFileActions& fa, int fd, const char* path, int oflag, uint32_t mode) noexcept
 {
     if ((fa.count >= kMaxSpawnActions) || (path == nullptr) || (fd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a                  = SpawnFileAction { };
+    a                  = SpawnFileAction {};
     a.kind             = 0U;
     a.fd               = fd;
     a.oflag            = oflag;
@@ -95,12 +100,13 @@ inline int spawnAddOpen(SpawnFileActions& fa, int fd, const char* path, int ofla
 /// @param fd Target descriptor.
 /// @param srcFd Source descriptor.
 /// @return Zero on success, or -1 when full.
+/// @satisfies POSIX-2024-FS-001-01
 inline int spawnAddDup2(SpawnFileActions& fa, int fd, int srcFd) noexcept
 {
     if ((fa.count >= kMaxSpawnActions) || (fd < 0) || (srcFd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a                  = SpawnFileAction { };
+    a                  = SpawnFileAction {};
     a.kind             = 1U;
     a.fd               = fd;
     a.srcFd            = srcFd;
@@ -111,12 +117,13 @@ inline int spawnAddDup2(SpawnFileActions& fa, int fd, int srcFd) noexcept
 /// @param fa Target list.
 /// @param fd Descriptor to close in the child.
 /// @return Zero on success, or -1 when full.
+/// @satisfies POSIX-2024-FS-001-01
 inline int spawnAddClose(SpawnFileActions& fa, int fd) noexcept
 {
     if ((fa.count >= kMaxSpawnActions) || (fd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a                  = SpawnFileAction { };
+    a                  = SpawnFileAction {};
     a.kind             = 2U;
     a.fd               = fd;
     return 0;
@@ -126,11 +133,12 @@ inline int spawnAddClose(SpawnFileActions& fa, int fd) noexcept
 /// @param fa Target list.
 /// @param path Target directory path for the child process.
 /// @return Zero on success, or `-1` when full, null, empty, or overlong.
+/// @satisfies POSIX-2024-FS-001-01
 inline int spawnAddChdir(SpawnFileActions& fa, const char* path) noexcept
 {
     if ((fa.count >= kMaxSpawnActions) || (path == nullptr) || (path[0] == '\0'))
         return -1;
-    SpawnFileAction tmp { };
+    SpawnFileAction tmp {};
     tmp.kind = 3U;
     size_t i = 0U;
     while ((path[i] != '\0') && (i + 1U < sizeof(tmp.path))) {
@@ -148,18 +156,20 @@ inline int spawnAddChdir(SpawnFileActions& fa, const char* path) noexcept
 /// @param fa Target list.
 /// @param fd Open directory descriptor for the child process.
 /// @return Zero on success, or `-1` when full or negative.
+/// @satisfies POSIX-2024-FS-001-01
 inline int spawnAddFchdir(SpawnFileActions& fa, int fd) noexcept
 {
     if ((fa.count >= kMaxSpawnActions) || (fd < 0))
         return -1;
     SpawnFileAction& a = fa.items[fa.count++];
-    a                  = SpawnFileAction { };
+    a                  = SpawnFileAction {};
     a.kind             = 4U;
     a.fd               = fd;
     return 0;
 }
 
 /// @brief Abstract descriptor sink used to apply file actions in tests.
+/// @satisfies POSIX-2024-FS-001-01
 struct SpawnFdSink {
     /// @brief Open a path onto fd (returns 0 or negative errno).
     int (*openFn)(void* ctx, int fd, const char* path, int oflag, uint32_t mode) { nullptr };
@@ -175,6 +185,7 @@ struct SpawnFdSink {
 /// @param fa Action list.
 /// @param sink Descriptor sink callbacks.
 /// @return Zero on success, or the first negative errno from a sink.
+/// @satisfies POSIX-2024-FS-001-12
 inline int spawnApplyActions(const SpawnFileActions& fa, const SpawnFdSink& sink) noexcept
 {
     for (size_t i = 0U; i < fa.count; ++i) {
@@ -200,6 +211,7 @@ inline int spawnApplyActions(const SpawnFileActions& fa, const SpawnFdSink& sink
 /// @param attr Source attributes.
 /// @param sig Signal number (`1..64`).
 /// @return True when the mask bit is set.
+/// @satisfies POSIX-2024-FS-001-12
 inline bool spawnAttrHasSig(const SpawnAttr& attr, int sig) noexcept
 {
     if ((sig < 1) || (sig > 64))
@@ -212,6 +224,7 @@ inline bool spawnAttrHasSig(const SpawnAttr& attr, int sig) noexcept
 /// @brief Set a signal bit in the attribute mask.
 /// @param attr Target attributes.
 /// @param sig Signal number (`1..64`).
+/// @satisfies POSIX-2024-FS-001-12
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates attr through pointer, reference, or compound operator
 inline void spawnAttrSetSig(SpawnAttr& attr, int sig) noexcept
 {

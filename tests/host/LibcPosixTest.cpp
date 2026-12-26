@@ -11,7 +11,7 @@ TEST(LibcPosixTest, ConvertsEpochToCalendarAndBackAcrossLeapAndNegativeYears)
     EXPECT_EQ(victorios::libc::daysInMonth(2025LL, 1), 28);
     EXPECT_EQ(victorios::libc::daysInMonth(2025LL, 99), 30);
 
-    victorios::libc::CalendarTime tm { };
+    victorios::libc::CalendarTime tm {};
     victorios::libc::epochToCalendar(0LL, tm);
     EXPECT_EQ(tm.year, 70);
     EXPECT_EQ(tm.mon, 0);
@@ -52,7 +52,7 @@ TEST(LibcPosixTest, ConvertsEpochToCalendarAndBackAcrossLeapAndNegativeYears)
     // Extreme years use the closed-form conversion (no per-year loop).
     victorios::libc::CalendarTime huge { 0, 0, 0, 1, 0, 2147483647, 3, 0, 0 };
     EXPECT_EQ(victorios::libc::calendarToEpoch(huge), 67768036160140800LL);
-    victorios::libc::CalendarTime back { };
+    victorios::libc::CalendarTime back {};
     victorios::libc::epochToCalendar(67768036160140800LL, back);
     EXPECT_EQ(back.year, 2147483647);
     EXPECT_EQ(back.mon, 0);
@@ -62,10 +62,10 @@ TEST(LibcPosixTest, ConvertsEpochToCalendarAndBackAcrossLeapAndNegativeYears)
 
 TEST(LibcPosixTest, FormatsAllStrftimeSpecifiersAndHandlesOverflow)
 {
-    victorios::libc::CalendarTime tm { };
+    victorios::libc::CalendarTime tm {};
     victorios::libc::epochToCalendar(1797253505LL, tm); // 2026-12-14 13:05:05Z (Mon)
 
-    char buf[128] { };
+    char buf[128] {};
     const size_t n = victorios::libc::formatStrftime(
         buf, sizeof(buf), "%Y-%y-%m-%d %e %H:%I:%M:%S %p %a %b %j %w %u %Z %z %% %n%t", tm);
     EXPECT_GT(n, 0U);
@@ -73,7 +73,7 @@ TEST(LibcPosixTest, FormatsAllStrftimeSpecifiersAndHandlesOverflow)
 
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%F %T %R %x %X %c %A %B %s %q", tm), 0U);
 
-    char tiny[4] { };
+    char tiny[4] {};
     EXPECT_EQ(victorios::libc::formatStrftime(tiny, sizeof(tiny), "%Y-%m-%d", tm), 0U);
     EXPECT_EQ(victorios::libc::formatStrftime(nullptr, 10U, "%Y", tm), 0U);
 
@@ -86,7 +86,7 @@ TEST(LibcPosixTest, FormatsAllStrftimeSpecifiersAndHandlesOverflow)
     EXPECT_STREQ(buf, "+20");
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%+10F", tm), 0U);
 
-    victorios::libc::CalendarTime tmNeg { };
+    victorios::libc::CalendarTime tmNeg {};
     tmNeg.year = -2023;
     tmNeg.mon  = 0;
     tmNeg.mday = 1;
@@ -114,7 +114,7 @@ TEST(LibcPosixTest, FormatsAllStrftimeSpecifiersAndHandlesOverflow)
 
 TEST(LibcPosixTest, JoinsAndNormalizesPathsAndComputesSigMaskBits)
 {
-    char out[128] { };
+    char out[128] {};
     EXPECT_TRUE(victorios::libc::joinDirAndRelative("/tmp", "sub/a.txt", out, sizeof(out)));
     EXPECT_STREQ(out, "/tmp/sub/a.txt");
     EXPECT_TRUE(victorios::libc::joinDirAndRelative("/tmp/", "", out, sizeof(out)));
@@ -138,20 +138,20 @@ TEST(LibcPosixTest, ParsesPosixTzStringsWithOffsetsNamesAndRules)
     using victorios::libc::parseTzSpec;
     using victorios::libc::TzRule;
 
-    TzRule utc { };
+    TzRule utc {};
     EXPECT_TRUE(parseTzSpec("UTC0", utc));
     EXPECT_STREQ(utc.stdName, "UTC");
     EXPECT_EQ(utc.stdWestSec, 0LL);
     EXPECT_FALSE(utc.hasDst);
     EXPECT_TRUE(utc.valid);
 
-    TzRule est { };
+    TzRule est {};
     EXPECT_TRUE(parseTzSpec("EST5", est));
     EXPECT_STREQ(est.stdName, "EST");
     EXPECT_EQ(est.stdWestSec, 18000LL);
     EXPECT_FALSE(est.hasDst);
 
-    TzRule est5edt { };
+    TzRule est5edt {};
     EXPECT_TRUE(parseTzSpec("EST5EDT,M3.2.0/2,M11.1.0/2", est5edt));
     EXPECT_STREQ(est5edt.stdName, "EST");
     EXPECT_STREQ(est5edt.dstName, "EDT");
@@ -166,7 +166,7 @@ TEST(LibcPosixTest, ParsesPosixTzStringsWithOffsetsNamesAndRules)
     EXPECT_EQ(est5edt.endKind, 2);
     EXPECT_EQ(est5edt.endA, 11);
 
-    TzRule quoted { };
+    TzRule quoted {};
     EXPECT_TRUE(parseTzSpec("<+03>-3<+04>,J60/0,J300/0", quoted));
     EXPECT_STREQ(quoted.stdName, "+03");
     EXPECT_EQ(quoted.stdWestSec, -10800LL);
@@ -177,24 +177,24 @@ TEST(LibcPosixTest, ParsesPosixTzStringsWithOffsetsNamesAndRules)
     EXPECT_EQ(quoted.endKind, 0);
     EXPECT_EQ(quoted.endA, 300);
 
-    TzRule jan { };
+    TzRule jan {};
     EXPECT_TRUE(parseTzSpec("AAA1BBB,J1,365", jan));
     EXPECT_EQ(jan.startKind, 0);
     EXPECT_EQ(jan.endKind, 1);
     EXPECT_EQ(jan.endA, 365);
 
-    TzRule neg { };
+    TzRule neg {};
     EXPECT_TRUE(parseTzSpec("<X-IY>-1:30:15", neg));
     EXPECT_STREQ(neg.stdName, "X-IY");
     EXPECT_EQ(neg.stdWestSec, -(3600LL + 1800LL + 15LL));
 
-    TzRule bad1 { };
+    TzRule bad1 {};
     EXPECT_FALSE(parseTzSpec("E5", bad1)); // name too short
-    TzRule bad2 { };
+    TzRule bad2 {};
     EXPECT_FALSE(parseTzSpec("EST", bad2)); // missing offset
-    TzRule bad3 { };
+    TzRule bad3 {};
     EXPECT_FALSE(parseTzSpec("EST5EDT,M13.1.0", bad3)); // month out of range
-    TzRule bad4 { };
+    TzRule bad4 {};
     EXPECT_FALSE(parseTzSpec("EST25", bad4)); // hour out of range
 }
 
@@ -207,7 +207,7 @@ TEST(LibcPosixTest, ComputesDstTransitionsAndLocalOffsetsForTzRules)
     using victorios::libc::TzRule;
     using victorios::libc::tzTransitionUtc;
 
-    TzRule est { };
+    TzRule est {};
     ASSERT_TRUE(parseTzSpec("EST5EDT,M3.2.0/2,M11.1.0/2", est));
 
     // 2026 DST starts 2026-03-08 02:00 EST = 07:00 UTC = epoch 1772953200.
@@ -235,7 +235,7 @@ TEST(LibcPosixTest, ComputesDstTransitionsAndLocalOffsetsForTzRules)
     EXPECT_EQ(east, -14400LL);
 
     // Local-to-UTC conversion: 2026-06-21 12:00:00 EDT = 16:00:00Z.
-    CalendarTime local { };
+    CalendarTime local {};
     local.year       = 126;
     local.mon        = 5;
     local.mday       = 21;
@@ -246,7 +246,7 @@ TEST(LibcPosixTest, ComputesDstTransitionsAndLocalOffsetsForTzRules)
     EXPECT_EQ(usedEast, -14400LL);
 
     // Southern hemisphere style rule wraps across the year boundary.
-    TzRule south { };
+    TzRule south {};
     ASSERT_TRUE(parseTzSpec("AEST-10AEDT,M10.1.0/2,M4.1.0/3", south));
     // January is daylight in the southern rule.
     EXPECT_TRUE(tzLocalInfo(south, 1767225600LL, east, zone));
@@ -260,11 +260,11 @@ TEST(LibcPosixTest, ComputesDstTransitionsAndLocalOffsetsForTzRules)
 
 TEST(LibcPosixTest, FormatsZoneNameAndOffsetWithStrftime)
 {
-    victorios::libc::CalendarTime tm { };
+    victorios::libc::CalendarTime tm {};
     victorios::libc::epochToCalendar(1782057600LL, tm); // 2026-06-21 16:00:00Z
     tm.gmtoff = -14400L;
     (void)victorios::libc::strCpy(tm.zone, "EDT");
-    char buf[64] { };
+    char buf[64] {};
     const size_t n = victorios::libc::formatStrftime(buf, sizeof(buf), "%Z %z", tm);
     EXPECT_GT(n, 0U);
     EXPECT_STREQ(buf, "EDT -0400");
@@ -272,15 +272,15 @@ TEST(LibcPosixTest, FormatsZoneNameAndOffsetWithStrftime)
 
 TEST(LibcPosixTest, StrftimeCoversAllCompositeAndIsoSpecifiers)
 {
-    victorios::libc::CalendarTime tm { };
+    victorios::libc::CalendarTime tm {};
     victorios::libc::epochToCalendar(1797253505LL, tm);
-    char buf[128] { };
+    char buf[128] {};
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%D %x %r %U %W %V %G %g", tm), 0U);
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%c", tm), 0U);
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%+", tm), 0U);
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%EY %OY %Ez", tm), 0U);
     EXPECT_GT(victorios::libc::formatStrftime(buf, sizeof(buf), "%Y-%m-%d", tm), 0U);
-    victorios::libc::CalendarTime neg { };
+    victorios::libc::CalendarTime neg {};
     neg.year = -1900;
     neg.mon  = 0;
     neg.mday = 1;

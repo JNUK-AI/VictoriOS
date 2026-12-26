@@ -14,6 +14,7 @@ inline constexpr size_t kMaxEndpoints = 48U;
 inline constexpr size_t kMaxSharedFrames = 192U;
 
 /// @brief Descriptor binding a kernel object identifier to a physical shared memory range.
+/// @satisfies VICTORIOS-IPC-001-04
 struct SharedFrame {
     /// @brief Unique non-zero kernel object identifier referenced by Capability::objectId.
     uint64_t objectId { 0ULL };
@@ -28,6 +29,7 @@ struct SharedFrame {
 };
 
 /// @brief Fixed-capacity registry of kernel Endpoint and shared MemoryFrame objects.
+/// @satisfies VICTORIOS-IPC-001-04
 class ObjectTable {
 public:
     /// @brief Construct an empty ObjectTable with sequential object ID allocation starting at 1.
@@ -155,9 +157,9 @@ public:
 
 private:
     /// @brief Fixed pool of synchronous Endpoint objects.
-    Endpoint m_endpoints[kMaxEndpoints] { };
+    Endpoint m_endpoints[kMaxEndpoints] {};
     /// @brief Fixed pool of shared physical MemoryFrame descriptors.
-    SharedFrame m_frames[kMaxSharedFrames] { };
+    SharedFrame m_frames[kMaxSharedFrames] {};
     /// @brief Number of populated slots in m_endpoints.
     size_t m_endpointCount { 0U };
     /// @brief Number of populated slots in m_frames.

@@ -1,4 +1,4 @@
-#include "KernelInternal.hpp"
+#include "KernelDeclarations.hpp"
 
 /// @brief Non-zero after `CR4.SMAP` is enabled so `Interrupts.S` clears `AC` on entry.
 // misra-cpp23-exempt: MISRA-M23-015 (constexpr-cpp23) - assembly ABI symbol
@@ -9,6 +9,7 @@ extern "C" uint8_t g_smapEnabled = 0U;
 extern "C" uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
 
 /// @brief Halt the system cleanly when kernel stack-protector canary verification fails.
+/// @satisfies POSIX-2024-SEC-001-01
 extern "C" [[noreturn]] void __stack_chk_fail(void)
 {
     victorios::kernel::g_console.writeString("[VICTORIOS] PANIC: kernel stack smashing detected\n");
@@ -18,45 +19,60 @@ extern "C" [[noreturn]] void __stack_chk_fail(void)
 namespace victorios::kernel {
 
 /// @brief Return the single mutable `KernelState` instance owned by the microkernel.
+/// @satisfies POSIX-2024-SEC-001-01
 KernelState& kernelState() noexcept
 {
-    static KernelState state { };
+    static KernelState state {};
     return state;
 }
 
 /// @brief Return the single zero-initialised `.bss` buffer container owned by the microkernel.
+/// @satisfies POSIX-2024-SEC-001-01
 KernelBssStorage& kernelBss() noexcept
 {
-    static KernelBssStorage bss { };
+    static KernelBssStorage bss {};
     return bss;
 }
 
-namespace {
-
-/// @brief Print a boot failure diagnostic and exit QEMU with failure status.
-/// @param msg Null-terminated failure message.
+/// @brief Log fatal boot diagnostic and shut down QEMU with failure code.
+/// @satisfies POSIX-2024-SEC-001-01
 [[noreturn]] void failBoot(const char* msg) noexcept
 {
     g_console.writeString(msg);
     shutdownWithExitCode(victorios::hal::kQemuExitFailureCode);
 }
 
+/// @brief Compute the clamped highest usable physical address within the 64 GB identity map.
+/// @param bootInfo Validated boot handoff descriptor.
+/// @return Highest usable physical byte address capped at 64 GB.
+/// @satisfies POSIX-2024-SEC-001-01
+uint64_t computeHighestUsablePhys(const victorios::boot::BootInfo* bootInfo) noexcept
+{
+    constexpr uint64_t kMaxIdentityMappedPhys = 64ULL * 1024ULL * 1024ULL * 1024ULL;
+    uint64_t highestUsable                    = 0ULL;
+    for (uint32_t i = 0U; i < bootInfo->regionCount; ++i) {
+        const victorios::boot::MemoryRegion& r = bootInfo->regions[i];
+        if ((r.kind != victorios::boot::MemoryKind::Usable) || (r.lengthBytes == 0ULL)
+            || (r.baseAddress >= kMaxIdentityMappedPhys)) {
+            continue;
+        }
+        const uint64_t maxLen = kMaxIdentityMappedPhys - r.baseAddress;
+        const uint64_t end    = r.baseAddress + (r.lengthBytes < maxLen ? r.lengthBytes : maxLen);
+        if (end > highestUsable) {
+            highestUsable = end;
+        }
+    }
+    return highestUsable;
+}
+
 /// @brief Initialise the physical memory allocator and CoW reference count table from `bootInfo`.
 /// @param bootInfo Validated boot handoff descriptor.
 /// @param pmm PhysicalAllocator instance to initialise.
+/// @satisfies POSIX-2024-SEC-001-01
 void initPhysicalAllocator(const victorios::boot::BootInfo* bootInfo, victorios::mm::PhysicalAllocator& pmm) noexcept
 {
-    KernelBssStorage& bss  = kernelBss();
-    uint64_t highestUsable = 0ULL;
-    for (uint32_t i = 0U; i < bootInfo->regionCount; ++i) {
-        const victorios::boot::MemoryRegion& r = bootInfo->regions[i];
-        if ((r.kind == victorios::boot::MemoryKind::Usable) && (r.lengthBytes != 0ULL)) {
-            const uint64_t end = r.baseAddress + r.lengthBytes;
-            if (end > highestUsable) {
-                highestUsable = end;
-            }
-        }
-    }
+    KernelBssStorage& bss          = kernelBss();
+    const uint64_t highestUsable   = computeHighestUsablePhys(bootInfo);
     const size_t discoveredFrames  = static_cast<size_t>(highestUsable / victorios::mm::kFrameSize);
     const size_t neededBitmapBytes = (discoveredFrames + 7U) / 8U;
     victorios::types::Span<uint8_t> bitmapSpan(bss.pmmBitmap, sizeof(bss.pmmBitmap));
@@ -93,6 +109,7 @@ void initPhysicalAllocator(const victorios::boot::BootInfo* bootInfo, victorios:
 /// @param pmm Initialised PhysicalAllocator.
 /// @param mapper Kernel page table mapper.
 /// @param pageBackend Active physical page backend.
+/// @satisfies POSIX-2024-SEC-001-01
 void verifyPmmAndHeap(victorios::mm::PhysicalAllocator& pmm, victorios::mm::PageTableMapper<KernelPageBackend>& mapper,
     KernelPageBackend& pageBackend) noexcept
 {
@@ -131,6 +148,7 @@ void verifyPmmAndHeap(victorios::mm::PhysicalAllocator& pmm, victorios::mm::Page
 }
 
 /// @brief Populate the 256-entry IDT with IST assignments and verify `int3`.
+/// @satisfies POSIX-2024-SEC-001-01
 void initAndVerifyIdt() noexcept
 {
     KernelState& st = kernelState();
@@ -142,8 +160,6 @@ void initAndVerifyIdt() noexcept
             ist = 2U;
         } else if (i == victorios::arch::x86_64::kVectorMachineCheck) {
             ist = 3U;
-        } else if (i == victorios::arch::x86_64::kVectorDebug) {
-            ist = 4U;
         }
         // else: intentionally unhandled
         const uint8_t attr = (i == victorios::arch::x86_64::kVectorBreakpoint)
@@ -162,6 +178,7 @@ void initAndVerifyIdt() noexcept
 }
 
 /// @brief Initialise BSP GDT, TSS, per-CPU GS state, and the 256-entry IDT, then verify `int3`.
+/// @satisfies POSIX-2024-SEC-001-01
 void initBspDescriptorsAndIdt() noexcept
 {
     KernelState& st                   = kernelState();
@@ -195,6 +212,7 @@ void initBspDescriptorsAndIdt() noexcept
 /// @param bootInfo Validated boot descriptor.
 /// @param mapper Kernel page table mapper.
 /// @param outMadtInfo Output parsed ACPI MADT table.
+/// @satisfies POSIX-2024-SEC-001-01
 void initLapicAndIoApic(const victorios::boot::BootInfo* bootInfo,
     victorios::mm::PageTableMapper<KernelPageBackend>& mapper, victorios::hal::MadtInfo& outMadtInfo) noexcept
 {
@@ -241,6 +259,7 @@ void initLapicAndIoApic(const victorios::boot::BootInfo* bootInfo,
 }
 
 /// @brief Execute the Milestone 3 preemptive worker self-test.
+/// @satisfies VICTORIOS-SMP-001-06
 void runM3PreemptSelfTest() noexcept
 {
     KernelState& st       = kernelState();
@@ -273,8 +292,8 @@ void runM3PreemptSelfTest() noexcept
     g_console.writeString("[VICTORIOS] Preempt: OK\n");
 }
 
-/// @brief Execute the Milestone 3 Ring-3 syscall smoke test.
-/// @param userSpace Active `UserAddressSpace` helper.
+/// @brief Run Milestone 3 Ring-3 transition self-test.
+/// @satisfies VICTORIOS-SMP-001-06
 void runM3Ring3SelfTest(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept
 {
     KernelState& st         = kernelState();
@@ -308,6 +327,7 @@ void runM3Ring3SelfTest(victorios::mm::UserAddressSpace<KernelPageBackend>& user
 }
 
 /// @brief Initialise the Milestone 4 endpoint and capability nodes for `init.elf` and `client.elf`.
+/// @satisfies VICTORIOS-SMP-001-06
 void setupM4Capabilities() noexcept
 {
     KernelState& st = kernelState();
@@ -329,10 +349,8 @@ void setupM4Capabilities() noexcept
     }
 }
 
-/// @brief Execute the Milestone 4 isolated capability IPC self-test (`init.elf` + `client.elf`).
-/// @param userSpace Active `UserAddressSpace` helper.
-/// @param initMod BootModule for `init.elf`.
-/// @param clientMod BootModule for `client.elf`.
+/// @brief Run Milestone 4 initial server capability self-test.
+/// @satisfies VICTORIOS-SMP-001-06
 void runM4SelfTest(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const victorios::boot::BootModule* initMod, const victorios::boot::BootModule* clientMod) noexcept
 {
@@ -369,6 +387,7 @@ void runM4SelfTest(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace
 
 /// @brief Configure IOAPIC routing for the probed Intel e1000 NIC when IOAPIC is ready.
 /// @param nicLoc Probed PCI device location for the e1000 NIC.
+/// @satisfies VICTORIOS-SMP-001-06
 void routeE1000IoApicIrq(const victorios::hal::PciDeviceLocation& nicLoc) noexcept
 {
     KernelState& st = kernelState();
@@ -392,42 +411,62 @@ void routeE1000IoApicIrq(const victorios::hal::PciDeviceLocation& nicLoc) noexce
     }
 }
 
+/// @brief Free contiguous 4 kB physical frames allocated for a failed `DMA` probe.
+/// @param pageBackend Active physical page backend.
+/// @param dmaPhys Base physical address of the contiguous allocation.
+/// @param pageCount Number of contiguous 4 kB frames to release.
+/// @satisfies VICTORIOS-SMP-001-06
+void freeContiguousDmaFrames(KernelPageBackend& pageBackend, uint64_t dmaPhys, size_t pageCount) noexcept
+{
+    for (size_t i = 0U; i < pageCount; ++i) {
+        (void)pageBackend.freeFrame(dmaPhys + (static_cast<uint64_t>(i) * victorios::mm::kPageSize4K));
+    }
+}
+
 /// @brief Probe PCI for Intel e1000 NIC, allocate DMA, attach VT-d, and route IOAPIC IRQ.
 /// @param pageBackend Active physical page backend.
 /// @param vtdTables Active Intel VT-d domain table.
+/// @param requireVtd True when hardware `DMAR` units were detected and translation is mandatory.
 /// @param vtdReady In/out flag tracking VT-d table validity.
+/// @satisfies VICTORIOS-SMP-001-06
 void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables,
-    bool& vtdReady) noexcept
+    bool requireVtd, bool& vtdReady) noexcept
 {
+    if (requireVtd && !vtdReady) {
+        return;
+    }
     KernelState& st = kernelState();
-    victorios::hal::PciDeviceLocation nicLoc { };
+    victorios::hal::PciDeviceLocation nicLoc {};
     if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDevice(
             victorios::hal::kE1000VendorId, victorios::hal::kE1000DeviceId, nicLoc)
         || (nicLoc.bar0 == 0ULL)) {
         return;
     }
-    victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
-        nicLoc.bus, nicLoc.device, nicLoc.function);
     const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(victorios::hal::kE1000DmaPages);
     if (dmaPhys == 0ULL) {
         return;
     }
     const uint64_t dmaBytes = static_cast<uint64_t>(victorios::hal::kE1000DmaPages) * victorios::mm::kPageSize4K;
     memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
-    if (!st.objectTable.registerFrame(nicLoc.bar0, victorios::hal::kE1000MmioSize, st.nicMmioFrameId, true)
-        || !st.objectTable.registerFrame(dmaPhys, dmaBytes, st.nicDmaFrameId, false)) {
-        st.nicMmioFrameId = 0ULL;
-        st.nicDmaFrameId  = 0ULL;
-        return;
-    }
     if (vtdReady) {
         uint64_t nicSlpt = 0ULL;
         if (!vtdTables.createDomain(1U, nicSlpt)
             || !vtdTables.mapDmaRange(nicSlpt, dmaPhys, dmaPhys, victorios::hal::kE1000DmaPages, true)
             || !vtdTables.attachDevice(nicLoc.bus, nicLoc.device, nicLoc.function, 1U, nicSlpt)) {
             vtdReady = false;
+            freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kE1000DmaPages);
+            return;
         }
     }
+    if (!st.objectTable.registerFrame(nicLoc.bar0, victorios::hal::kE1000MmioSize, st.nicMmioFrameId, true)
+        || !st.objectTable.registerFrame(dmaPhys, dmaBytes, st.nicDmaFrameId, false)) {
+        st.nicMmioFrameId = 0ULL;
+        st.nicDmaFrameId  = 0ULL;
+        freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kE1000DmaPages);
+        return;
+    }
+    victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
+        nicLoc.bus, nicLoc.device, nicLoc.function);
     routeE1000IoApicIrq(nicLoc);
     g_console.writeString("[VICTORIOS] PCI e1000: OK\n");
 }
@@ -435,46 +474,129 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
 /// @brief Probe PCI for AHCI SATA controller, allocate DMA, and attach VT-d domain.
 /// @param pageBackend Active physical page backend.
 /// @param vtdTables Active Intel VT-d domain table.
+/// @param requireVtd True when hardware `DMAR` units were detected and translation is mandatory.
 /// @param vtdReady In/out flag tracking VT-d table validity.
+/// @satisfies VICTORIOS-SMP-001-06
 void probeAhciController(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables,
-    bool& vtdReady) noexcept
+    bool requireVtd, bool& vtdReady) noexcept
 {
+    if (requireVtd && !vtdReady) {
+        return;
+    }
     KernelState& st = kernelState();
-    victorios::hal::PciDeviceLocation ahciLoc { };
+    victorios::hal::PciDeviceLocation ahciLoc {};
     if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDeviceByClass(
             victorios::hal::kPciClassStorage, victorios::hal::kPciSubclassSata, victorios::hal::kPciProgIfAhci, ahciLoc)
         || (ahciLoc.bar5 == 0ULL)) {
         return;
     }
-    victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
-        ahciLoc.bus, ahciLoc.device, ahciLoc.function);
     const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(victorios::hal::kAhciDmaPages);
     if (dmaPhys == 0ULL) {
         return;
     }
     const uint64_t dmaBytes = static_cast<uint64_t>(victorios::hal::kAhciDmaPages) * victorios::mm::kPageSize4K;
     memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
-    if (!st.objectTable.registerFrame(ahciLoc.bar5, victorios::hal::kAhciMmioSize, st.blkMmioFrameId, true)
-        || !st.objectTable.registerFrame(dmaPhys, dmaBytes, st.blkDmaFrameId, false)) {
-        st.blkMmioFrameId = 0ULL;
-        st.blkDmaFrameId  = 0ULL;
-        return;
-    }
     if (vtdReady) {
         uint64_t blkSlpt = 0ULL;
         if (!vtdTables.createDomain(2U, blkSlpt)
             || !vtdTables.mapDmaRange(blkSlpt, dmaPhys, dmaPhys, victorios::hal::kAhciDmaPages, true)
             || !vtdTables.attachDevice(ahciLoc.bus, ahciLoc.device, ahciLoc.function, 2U, blkSlpt)) {
             vtdReady = false;
+            freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kAhciDmaPages);
+            return;
         }
     }
+    if (!st.objectTable.registerFrame(ahciLoc.bar5, victorios::hal::kAhciMmioSize, st.blkMmioFrameId, true)
+        || !st.objectTable.registerFrame(dmaPhys, dmaBytes, st.blkDmaFrameId, false)) {
+        st.blkMmioFrameId = 0ULL;
+        st.blkDmaFrameId  = 0ULL;
+        freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kAhciDmaPages);
+        return;
+    }
+    victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
+        ahciLoc.bus, ahciLoc.device, ahciLoc.function);
     g_console.writeString("[VICTORIOS] PCI AHCI: OK\n");
 }
 
-/// @brief Seed `CMOS` `RTC`, discover Intel VT-d `DMAR`, probe PCI devices, and activate `IOMMU`.
-/// @param bootInfo Validated boot descriptor.
+/// @brief Map and probe all discovered Intel VT-d `DRHD` units and initialise `vtdTables`.
+/// @param dmarInfo Parsed `ACPI` `DMAR` structure.
 /// @param mapper Kernel page table mapper.
-/// @param pageBackend Active physical page backend.
+/// @param vtdTables Domain table controller to initialise.
+/// @return True when every unit mapped, probed, and initialised cleanly.
+/// @satisfies VICTORIOS-SMP-001-06
+bool mapAndProbeDmarUnits(const victorios::hal::DmarInfo& dmarInfo,
+    victorios::mm::PageTableMapper<KernelPageBackend>& mapper,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables) noexcept
+{
+    KernelState& st               = kernelState();
+    constexpr uint64_t kMmioFlags = victorios::mm::kFlagWritable | victorios::mm::kFlagCacheDisable
+        | victorios::mm::kFlagWriteThrough | victorios::mm::kFlagNoExecute;
+    st.iommuCount = 0U;
+    for (size_t u = 0U; (u < dmarInfo.unitCount) && (u < victorios::hal::kMaxDmarUnits); ++u) {
+        const uint64_t iommuVirt = victorios::mm::kMmioRemapBase + ((2ULL + u) * victorios::mm::kPageSize4K);
+        if (!mapper.mapPage4K(st.kernelPml4Phys, iommuVirt, dmarInfo.units[u].registerBase, kMmioFlags)) {
+            return false;
+        }
+        asm volatile("invlpg (%0)" : : "r"(iommuVirt) : "memory");
+        if (!st.iommus[u].probe(static_cast<uintptr_t>(iommuVirt))) {
+            return false;
+        }
+        ++st.iommuCount;
+    }
+    return (st.iommuCount > 0U) && vtdTables.initialize(st.iommus[0].addressWidthCode());
+}
+
+/// @brief Latch `rootPhys`, invalidate globally, and enable translation on every probed `DRHD` unit.
+/// @param rootPhys Physical address of the VT-d root table.
+/// @satisfies VICTORIOS-SMP-001-06
+void enableAllDmarUnits(uint64_t rootPhys) noexcept
+{
+    KernelState& st  = kernelState();
+    st.iommuRootPhys = rootPhys;
+    for (size_t u = 0U; u < st.iommuCount; ++u) {
+        if (!st.iommus[u].setRootTable(st.iommuRootPhys) || !st.iommus[u].invalidateGlobal()
+            || !st.iommus[u].enableTranslation() || st.iommus[u].hasPendingFault()) {
+            return;
+        }
+    }
+    st.iommuReady = true;
+    g_console.writeString("[VICTORIOS] IOMMU VT-d: OK\n");
+}
+
+/// @brief Register validated `GOP` linear framebuffer `MMIO` and read-only metadata frames for `drv.elf`.
+/// @param bootInfo Validated boot descriptor supplied by `BOOTX64.EFI`.
+/// @param pageBackend Active physical page allocator backend.
+/// @satisfies VICTORIOS-VTY-002-02
+void initFramebufferCapabilities(const victorios::boot::BootInfo* bootInfo, KernelPageBackend& pageBackend) noexcept
+{
+    if ((bootInfo == nullptr) || !bootInfo->hasFramebuffer()) {
+        return;
+    }
+    KernelState& st         = kernelState();
+    const uint64_t infoPhys = pageBackend.allocateZeroedFrame();
+    if (infoPhys == 0ULL) {
+        return;
+    }
+    void* const infoVirt = pageBackend.physToVirt(infoPhys);
+    if (infoVirt == nullptr) {
+        (void)pageBackend.freeFrame(infoPhys);
+        return;
+    }
+    *static_cast<victorios::boot::FramebufferInfo*>(infoVirt) = bootInfo->framebuffer;
+    const bool ok                                             = st.objectTable.registerFrame(
+                                                                    bootInfo->framebuffer.physicalBase, bootInfo->framebuffer.sizeBytes, st.fbMmioFrameId, true)
+        && st.objectTable.registerFrame(infoPhys, victorios::mm::kPageSize4K, st.fbInfoFrameId, false);
+    if (!ok) {
+        st.fbMmioFrameId = 0ULL;
+        st.fbInfoFrameId = 0ULL;
+        (void)pageBackend.freeFrame(infoPhys);
+        return;
+    }
+    g_console.writeString("[VICTORIOS] GOP framebuffer: OK\n");
+}
+
+/// @brief Probe PCI network/storage devices and initialise `IOMMU` domains.
+/// @satisfies VICTORIOS-VTY-002-02
 void probeHardwareAndIommu(const victorios::boot::BootInfo* bootInfo,
     victorios::mm::PageTableMapper<KernelPageBackend>& mapper, KernelPageBackend& pageBackend) noexcept
 {
@@ -484,342 +606,27 @@ void probeHardwareAndIommu(const victorios::boot::BootInfo* bootInfo,
         setKernelRealtime(rtcEpoch, 0LL);
         g_console.writeString("[VICTORIOS] CMOS RTC: OK\n");
     }
-    victorios::hal::DmarInfo dmarInfo { };
+    initFramebufferCapabilities(bootInfo, pageBackend);
+    victorios::hal::DmarInfo dmarInfo {};
     victorios::hal::VtdDomainTable<KernelPageBackend> vtdTables(pageBackend);
-    bool vtdReady = false;
+    bool requireVtd = false;
+    bool vtdReady   = false;
+    st.iommuCount   = 0U;
     if (victorios::hal::AcpiDmarParser<KernelPhysReader>::parse(bootInfo->acpiRsdpPhysical, dmarInfo)
         && (dmarInfo.unitCount > 0U)) {
-        const uint64_t iommuVirt      = victorios::mm::kMmioRemapBase + (2ULL * victorios::mm::kPageSize4K);
-        constexpr uint64_t kMmioFlags = victorios::mm::kFlagWritable | victorios::mm::kFlagCacheDisable
-            | victorios::mm::kFlagWriteThrough | victorios::mm::kFlagNoExecute;
-        if (mapper.mapPage4K(st.kernelPml4Phys, iommuVirt, dmarInfo.units[0].registerBase, kMmioFlags)) {
-            asm volatile("invlpg (%0)" : : "r"(iommuVirt) : "memory");
-            if (st.iommu.probe(static_cast<uintptr_t>(iommuVirt))
-                && vtdTables.initialize(st.iommu.addressWidthCode())) {
-                vtdReady = true;
-            }
-        }
+        requireVtd = true;
+        vtdReady   = mapAndProbeDmarUnits(dmarInfo, mapper, vtdTables);
     }
-    probeE1000Nic(pageBackend, vtdTables, vtdReady);
-    probeAhciController(pageBackend, vtdTables, vtdReady);
-    if (vtdReady) {
-        st.iommuRootPhys = vtdTables.rootTablePhys();
-        if (st.iommu.setRootTable(st.iommuRootPhys) && st.iommu.invalidateGlobal() && st.iommu.enableTranslation()
-            && !st.iommu.hasPendingFault()) {
-            st.iommuReady = true;
-            g_console.writeString("[VICTORIOS] IOMMU VT-d: OK\n");
-        }
+    probeE1000Nic(pageBackend, vtdTables, requireVtd, vtdReady);
+    probeAhciController(pageBackend, vtdTables, requireVtd, vtdReady);
+    if (vtdReady && (st.iommuCount > 0U)) {
+        enableAllDmarUnits(vtdTables.rootTablePhys());
     }
-}
-
-/// @brief Table entry describing one Milestone 5 (`M5`) CNode capability insertion.
-struct M5CapEntry {
-    /// @brief Target CNode index in `m5CNodes[0..5]`.
-    uint8_t cnodeIdx;
-    /// @brief Target slot index inside the CNode.
-    uint32_t slot;
-    /// @brief Capability kind.
-    victorios::ipc::CapabilityKind kind;
-    /// @brief Permission bitmask.
-    uint32_t rights;
-    /// @brief Kernel object identifier.
-    uint64_t objectId;
-    /// @brief Optional endpoint badge.
-    uint64_t badge;
-};
-
-/// @brief Attach optional AHCI and e1000 hardware capabilities to `m5CNodes`.
-/// @return True when all device capabilities inserted cleanly.
-bool populateM5DeviceCNodes() noexcept
-{
-    KernelState& st                               = kernelState();
-    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
-    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
-    if ((st.blkMmioFrameId != 0ULL) && (st.blkDmaFrameId != 0ULL)) {
-        const victorios::ipc::Capability mmio { kMem, victorios::ipc::CapabilityRights { kRw }, st.blkMmioFrameId,
-            0ULL };
-        const victorios::ipc::Capability dma { kMem, victorios::ipc::CapabilityRights { kRw }, st.blkDmaFrameId, 0ULL };
-        if (!st.m5CNodes[1].insert(3U, mmio) || !st.m5CNodes[1].insert(4U, dma)) {
-            return false;
-        }
-    }
-    if ((st.nicMmioFrameId == 0ULL) || (st.nicDmaFrameId == 0ULL)) {
-        return true;
-    }
-    const victorios::ipc::Capability mmio { kMem, victorios::ipc::CapabilityRights { kRw }, st.nicMmioFrameId, 0ULL };
-    const victorios::ipc::Capability dma { kMem, victorios::ipc::CapabilityRights { kRw }, st.nicDmaFrameId, 0ULL };
-    if (!st.m5CNodes[3].insert(3U, mmio) || !st.m5CNodes[3].insert(4U, dma)) {
-        return false;
-    }
-    if (st.ioApicReady && (st.nicIrqGsi < victorios::arch::x86_64::kMaxIoApicIrqs)) {
-        const victorios::ipc::Capability irqCap { victorios::ipc::CapabilityKind::Irq,
-            victorios::ipc::CapabilityRights { kRw }, victorios::ipc::encodeIrqGsi(st.nicIrqGsi), 0ULL };
-        return st.m5CNodes[3].insert(5U, irqCap);
-    }
-    return true;
-}
-
-/// @brief Populate `m5CNodes[0..5]` with endpoints, IPC frames, and optional device capabilities.
-/// @param eps Endpoint IDs `[drv, blk, vfs, net, posix]`.
-/// @param fids Frame IDs `[cliPosix, posixVfs, vfsDrv, posixNet, vfsBlk]`.
-/// @param ramdiskFrameId Registered ramdisk frame ID.
-/// @return True when all capabilities inserted cleanly.
-bool populateM5CNodes(const uint64_t (&eps)[5], const uint64_t (&fids)[5], uint64_t ramdiskFrameId) noexcept
-{
-    KernelState& st                               = kernelState();
-    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
-    constexpr uint32_t kAll                       = victorios::ipc::kRightAll;
-    constexpr uint32_t kRd                        = victorios::ipc::kRightRead;
-    constexpr uint32_t kWr                        = victorios::ipc::kRightWrite;
-    constexpr victorios::ipc::CapabilityKind kEp  = victorios::ipc::CapabilityKind::Endpoint;
-    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
-
-    const uint64_t cmosPort = victorios::ipc::encodeIoPortRange(victorios::hal::kCmosIndexPort, 2U);
-    const M5CapEntry entries[] {
-        { 0U, 1U, kEp, kAll, eps[0], 0ULL },
-        { 0U, 2U, kMem, kRw, fids[2], 0ULL },
-        { 0U, 3U, kMem, kRd, ramdiskFrameId, 0ULL },
-        { 0U, 4U, victorios::ipc::CapabilityKind::IoPort, kRw, cmosPort, 0ULL },
-        { 1U, 1U, kEp, kAll, eps[1], 0ULL },
-        { 1U, 2U, kMem, kRw, fids[4], 0ULL },
-        { 2U, 1U, kEp, kAll, eps[2], 0ULL },
-        { 2U, 2U, kEp, kWr, eps[0], 0x02ULL },
-        { 2U, 3U, kMem, kRw, fids[1], 0ULL },
-        { 2U, 4U, kMem, kRw, fids[2], 0ULL },
-        { 2U, 5U, kEp, kWr, eps[1], 0x05ULL },
-        { 2U, 6U, kMem, kRw, fids[4], 0ULL },
-        { 3U, 1U, kEp, kAll, eps[3], 0ULL },
-        { 3U, 2U, kMem, kRw, fids[3], 0ULL },
-        { 4U, 1U, kEp, kAll, eps[4], 0ULL },
-        { 4U, 2U, kEp, kWr, eps[2], 0x03ULL },
-        { 4U, 3U, kMem, kRw, fids[0], 0ULL },
-        { 4U, 4U, kMem, kRw, fids[1], 0ULL },
-        { 4U, 5U, kEp, kWr, eps[3], 0x04ULL },
-        { 4U, 6U, kMem, kRw, fids[3], 0ULL },
-        { 5U, 1U, kEp, kWr, eps[4], 0x10ULL },
-        { 5U, 2U, kMem, kRw, fids[0], 0ULL },
-    };
-    for (const M5CapEntry& e : entries) {
-        const victorios::ipc::Capability cap { e.kind, victorios::ipc::CapabilityRights { e.rights }, e.objectId,
-            e.badge };
-        if (!st.m5CNodes[e.cnodeIdx].insert(e.slot, cap)) {
-            return false;
-        }
-    }
-    return populateM5DeviceCNodes();
-}
-
-/// @brief Load all 6 Milestone 5 threads into their address spaces and configure server priorities.
-/// @param userSpace Active `UserAddressSpace` helper.
-/// @param mods Boot modules `[drv, blk, vfs, net, posix, m5client]`.
-/// @param clientPosixPhys Physical base of the client-to-POSIX IPC buffer.
-void loadM5Threads(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
-    const victorios::boot::BootModule* const (&mods)[6], uint64_t clientPosixPhys) noexcept
-{
-    KernelState& st       = kernelState();
-    KernelBssStorage& bss = kernelBss();
-    for (size_t i = 0U; i < 6U; ++i) {
-        const UserModuleInitSpec spec { 10ULL + static_cast<uint64_t>(i), st.kernelPml4Phys, mods[i], &st.m5CNodes[i],
-            bss.m5KernelStacks[i].top() };
-        if (!initUserModuleThread(st.m5Threads[i], userSpace, spec)) {
-            failBoot("[VICTORIOS] M5 load: FAIL\n");
-        }
-        if (i < 5U) {
-            st.m5Threads[i].isProtectedServer = true;
-            st.m5Threads[i].pinToBsp          = true;
-            st.m5Threads[i].schedPolicy       = victorios::sched::kSchedRr;
-            st.m5Threads[i].schedPriority     = victorios::sched::kSchedPriorityMax;
-        }
-        st.m5Threads[i].signalTableIdx = allocateSignalTable();
-        if ((st.m5Threads[i].signalTableIdx < kMaxSignalTables)
-            && (st.m5Threads[i].nextMmapAddr > st.processNextMmapAddr[st.m5Threads[i].signalTableIdx])) {
-            st.processNextMmapAddr[st.m5Threads[i].signalTableIdx] = st.m5Threads[i].nextMmapAddr;
-        }
-    }
-    st.m5Threads[5].ipcFramePhys = clientPosixPhys;
-}
-
-/// @brief Schedule and verify all 6 Milestone 5 threads exit with status zero.
-void executeAndVerifyM5Threads() noexcept
-{
-    KernelState& st = kernelState();
-    if (!st.scheduler.initialize(&st.bootstrapThread)) {
-        failBoot("[VICTORIOS] M5 sched: FAIL\n");
-    }
-    for (size_t i = 0U; i < 6U; ++i) {
-        if (!st.scheduler.addThread(&st.m5Threads[i])) {
-            failBoot("[VICTORIOS] M5 sched: FAIL\n");
-        }
-    }
-    victorios::sched::ThreadControlBlock* m5First = st.scheduler.scheduleNext();
-    if ((m5First == nullptr) || (m5First == &st.bootstrapThread)) {
-        failBoot("[VICTORIOS] M5 sched: FAIL\n");
-    }
-    switchToThread(&st.bootstrapThread, m5First);
-    for (size_t i = 0U; i < 6U; ++i) {
-        if ((st.m5Threads[i].state != victorios::sched::ThreadState::Exited) || (st.m5Threads[i].exitCode != 0LL)) {
-            failBoot("[VICTORIOS] M5 self-test FAIL\n");
-        }
-    }
-    g_console.writeString("[VICTORIOS] M5 self-test PASS\n");
-}
-
-/// @brief Execute the Milestone 5 multi-server Ring-3 integration self-test.
-/// @param pageBackend Active physical page backend.
-/// @param userSpace Active `UserAddressSpace` helper.
-/// @param mods Boot modules `[drv, blk, vfs, net, posix, m5client]`.
-/// @param ramdiskFrameId Registered ramdisk frame ID.
-void runM5SelfTest(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
-    const victorios::boot::BootModule* const (&mods)[6], uint64_t ramdiskFrameId) noexcept
-{
-    KernelState& st = kernelState();
-    uint64_t eps[5] { };
-    uint64_t fids[5] { };
-    uint64_t phys[5] { };
-    for (size_t i = 0U; i < 5U; ++i) {
-        phys[i] = pageBackend.allocateZeroedIpcBuffer();
-        if ((phys[i] == 0ULL) || (st.objectTable.createEndpoint(eps[i]) == nullptr)
-            || !st.objectTable.registerFrame(phys[i], sizeof(victorios::ipc::SharedIpcBuffer), fids[i])) {
-            failBoot("[VICTORIOS] M5 objects: FAIL\n");
-        }
-    }
-    if (!populateM5CNodes(eps, fids, ramdiskFrameId)) {
-        failBoot("[VICTORIOS] M5 load: FAIL\n");
-    }
-    loadM5Threads(userSpace, mods, phys[0]);
-    executeAndVerifyM5Threads();
-}
-
-/// @brief Reset console editing state and detect interactive mode from `ramdisk.tar`.
-/// @param tarSpan Read-only view of `ramdisk.tar`.
-void configureBootConsoleMode(victorios::types::Span<const uint8_t> tarSpan) noexcept
-{
-    KernelState& st = kernelState();
-    victorios::fs::TarEntryView interactiveEntry { };
-    st.interactiveConsole = victorios::fs::TarArchive::findEntry(tarSpan, "etc/interactive", interactiveEntry);
-    st.consoleLineLen     = 0U;
-    st.consoleLinePos     = 0U;
-    st.consoleLineReady   = false;
-    st.consoleRawMode     = false;
-    st.consoleRawCount    = 0U;
-    st.consoleRawPos      = 0U;
-}
-
-/// @brief Allocate the client IPC buffer pool and launch `M6` `hello_libc.elf` and `/bin/sh`.
-/// @param pageBackend Active physical page backend.
-/// @param userSpace Active `UserAddressSpace` helper.
-/// @param baseCfg Base `M6` configuration with server modules and ramdiskFrameId.
-/// @param tarSpan Read-only view of `ramdisk.tar`.
-/// @param skipBootSelfTests True when fast-boot skips `hello_libc.elf`.
-void runM6BootPrograms(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
-    M6ProgramConfig baseCfg, victorios::types::Span<const uint8_t> tarSpan, bool skipBootSelfTests) noexcept
-{
-    KernelState& st = kernelState();
-    for (size_t s = 0U; s < kMaxClientPoolSlots; ++s) {
-        st.clientPoolFrames[s] = pageBackend.allocateZeroedIpcBuffer();
-        if ((st.clientPoolFrames[s] == 0ULL)
-            || !st.objectTable.registerFrame(
-                st.clientPoolFrames[s], sizeof(victorios::ipc::SharedIpcBuffer), st.clientPoolFrameIds[s])) {
-            failBoot("[VICTORIOS] M6 pool: FAIL\n");
-        }
-    }
-    st.ramdiskTarSpan = tarSpan;
-    if (!skipBootSelfTests) {
-        victorios::fs::TarEntryView libcEntry { };
-        if (victorios::fs::TarArchive::findEntry(tarSpan, "bin/hello_libc.elf", libcEntry)) {
-            const victorios::types::StringView helloArgv[] = { "/bin/hello_libc.elf" };
-            const victorios::types::StringView helloEnvp[] = { "PATH=/bin", "HOME=/" };
-            baseCfg.elfSpan                                = libcEntry.data;
-            baseCfg.argv                                   = helloArgv;
-            baseCfg.envp                                   = helloEnvp;
-            if (!runM6Program(pageBackend, userSpace, baseCfg)) {
-                failBoot("[VICTORIOS] libc smoke: FAIL\n");
-            }
-            if ((st.cowForkCount > 0ULL) && (st.cowFaultCount > 0ULL)) {
-                g_console.writeString("[VICTORIOS] CoW fork: OK\n");
-            }
-        }
-    }
-    configureBootConsoleMode(tarSpan);
-    victorios::fs::TarEntryView xcuEntry { };
-    if (victorios::fs::TarArchive::findEntry(tarSpan, "bin/xcu", xcuEntry)) {
-        const victorios::types::StringView xcuArgv[] = { "/bin/sh", "/etc/init.sh" };
-        const victorios::types::StringView xcuEnvp[] = { "PATH=/bin", "HOME=/", "TERM=vt100" };
-        baseCfg.elfSpan                              = xcuEntry.data;
-        baseCfg.argv                                 = xcuArgv;
-        baseCfg.envp                                 = xcuEnvp;
-        if (!runM6Program(pageBackend, userSpace, baseCfg)) {
-            failBoot("[VICTORIOS] M6 self-test FAIL\n");
-        }
-        g_console.writeString("[VICTORIOS] M6 self-test PASS\n");
-    }
-}
-
-/// @brief Configure fast `SYSCALL`/`SYSRET` MSRs and `SSE2` on the BSP.
-void initBspSyscallMsrs() noexcept
-{
-    enableSse2();
-    writeMsr(victorios::abi::kMsrEfer,
-        readMsr(victorios::abi::kMsrEfer) | victorios::abi::kEferSceBit | victorios::abi::kEferNxeBit);
-    writeMsr(victorios::abi::kMsrStar,
-        victorios::abi::encodeStarMsr(
-            victorios::arch::x86_64::kSelectorKernelCode, victorios::arch::x86_64::kSelectorKernelData));
-    writeMsr(victorios::abi::kMsrLstar, funcToAddr(&syscallEntry));
-    writeMsr(victorios::abi::kMsrFmask, victorios::abi::kFmaskValue);
-}
-
-/// @brief Execute post-SMP boot stages: `M3`/`M4`/`M5` self-tests, PCI/IOMMU probe, and `M6` launch.
-/// @param bootInfo Validated boot descriptor.
-/// @param mapper Kernel page table mapper.
-/// @param pageBackend Active physical page backend.
-/// @param tarSpan Read-only view of `ramdisk.tar`.
-/// @param skipBootSelfTests True when fast-boot skips self-tests.
-void runPostSmpBootStages(const victorios::boot::BootInfo* bootInfo,
-    victorios::mm::PageTableMapper<KernelPageBackend>& mapper, KernelPageBackend& pageBackend,
-    victorios::types::Span<const uint8_t> tarSpan, bool skipBootSelfTests) noexcept
-{
-    if (!skipBootSelfTests) {
-        runM3PreemptSelfTest();
-    }
-    initBspSyscallMsrs();
-    victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(pageBackend);
-    if (!skipBootSelfTests) {
-        runM3Ring3SelfTest(userSpace);
-    }
-    const victorios::boot::BootModule* initMod   = bootInfo->findModule("init.elf");
-    const victorios::boot::BootModule* clientMod = bootInfo->findModule("client.elf");
-    if ((initMod == nullptr) || (!skipBootSelfTests && (clientMod == nullptr))) {
-        failBoot("[VICTORIOS] M4 modules: FAIL\n");
-    }
-    if (!skipBootSelfTests) {
-        runM4SelfTest(userSpace, initMod, clientMod);
-    }
-    probeHardwareAndIommu(bootInfo, mapper, pageBackend);
-
-    const victorios::boot::BootModule* m5Mods[6] {
-        bootInfo->findModule("drv.elf"),
-        bootInfo->findModule("blk.elf"),
-        bootInfo->findModule("vfs.elf"),
-        bootInfo->findModule("net.elf"),
-        bootInfo->findModule("posix.elf"),
-        bootInfo->findModule("m5client.elf"),
-    };
-    const victorios::boot::BootModule* ramdiskMod = bootInfo->findModule("ramdisk.tar");
-    uint64_t ramdiskFrameId                       = 0ULL;
-    if ((m5Mods[1] == nullptr) || (ramdiskMod == nullptr)
-        || !kernelState().objectTable.registerFrame(ramdiskMod->physicalBase, ramdiskMod->sizeBytes, ramdiskFrameId)) {
-        failBoot("[VICTORIOS] M5 objects: FAIL\n");
-    }
-    if (!skipBootSelfTests) {
-        runM5SelfTest(pageBackend, userSpace, m5Mods, ramdiskFrameId);
-    }
-    const M6ProgramConfig baseCfg { m5Mods[0], m5Mods[1], m5Mods[2], m5Mods[3], m5Mods[4], initMod, ramdiskFrameId, { },
-        { }, { } };
-    runM6BootPrograms(pageBackend, userSpace, baseCfg, tarSpan, skipBootSelfTests);
 }
 
 /// @brief Validate `bootInfo` and print early boot banner and address metadata.
 /// @param bootInfo Boot descriptor handed off by the UEFI bootloader.
+/// @satisfies VICTORIOS-VTY-002-02
 void logAndValidateBootInfo(const victorios::boot::BootInfo* bootInfo) noexcept
 {
     g_console.initialize();
@@ -837,22 +644,51 @@ void logAndValidateBootInfo(const victorios::boot::BootInfo* bootInfo) noexcept
     g_console.writeString("\n");
 }
 
+/// @brief Reserve dynamic `ExecImage` staging frames from free boot memory with `4 MB` fallback.
+/// @param pmm Initialised `PhysicalAllocator`.
+/// @param pageBackend Active physical page backend translating physical addresses into `HHDM`.
+/// @satisfies VICTORIOS-VTY-002-02
+void initExecStagingBuffer(victorios::mm::PhysicalAllocator& pmm, KernelPageBackend& pageBackend) noexcept
+{
+    KernelState& st            = kernelState();
+    st.execStagingPtr          = kernelBss().execElfBuf;
+    st.execStagingCap          = victorios::abi::kFallbackExecImageBytes;
+    const uint64_t freeBytes   = static_cast<uint64_t>(pmm.freeFrames()) * victorios::mm::kPageSize4K;
+    const uint64_t targetBytes = victorios::elf::selectExecStagingBytes(freeBytes);
+    if (targetBytes <= victorios::abi::kFallbackExecImageBytes) {
+        return;
+    }
+    const size_t frameCount = static_cast<size_t>(targetBytes / victorios::mm::kPageSize4K);
+    const uint64_t phys     = pmm.allocateContiguousFrames(frameCount);
+    if (phys == 0ULL) {
+        return;
+    }
+    void* const virt = pageBackend.physToVirt(phys);
+    if (virt == nullptr) {
+        freeContiguousDmaFrames(pageBackend, phys, frameCount);
+        return;
+    }
+    st.execStagingPtr = static_cast<uint8_t*>(virt);
+    st.execStagingCap = targetBytes;
+}
+
 /// @brief Complete SMP bring-up and execute all boot stages after `initBspDescriptorsAndIdt`.
 /// @param bootInfo Validated boot descriptor.
 /// @param mapper Kernel page table mapper.
 /// @param pageBackend Active physical page backend.
+/// @satisfies VICTORIOS-VTY-002-02
 void completeBootAfterDescriptors(const victorios::boot::BootInfo* bootInfo,
     victorios::mm::PageTableMapper<KernelPageBackend>& mapper, KernelPageBackend& pageBackend) noexcept
 {
-    victorios::hal::MadtInfo madtInfo { };
+    victorios::hal::MadtInfo madtInfo {};
     initLapicAndIoApic(bootInfo, mapper, madtInfo);
     const victorios::boot::BootModule* ramdiskMod = bootInfo->findModule("ramdisk.tar");
-    victorios::types::Span<const uint8_t> tarSpan { };
+    victorios::types::Span<const uint8_t> tarSpan {};
     if (ramdiskMod != nullptr) {
         tarSpan = victorios::types::Span<const uint8_t>(
             addrToConstPtr<uint8_t>(ramdiskMod->virtualAddress), static_cast<size_t>(ramdiskMod->sizeBytes));
     }
-    victorios::fs::TarEntryView skipEntry { };
+    victorios::fs::TarEntryView skipEntry {};
     const bool skipBootSelfTests
         = !tarSpan.empty() && victorios::fs::TarArchive::findEntry(tarSpan, "etc/skip_selftests", skipEntry);
     if (skipBootSelfTests) {
@@ -863,16 +699,15 @@ void completeBootAfterDescriptors(const victorios::boot::BootInfo* bootInfo,
     runPostSmpBootStages(bootInfo, mapper, pageBackend, tarSpan, skipBootSelfTests);
 }
 
-} // namespace
-
 } // namespace victorios::kernel
 
 /// @brief Run C++23 microkernel initialisation in the higher-half address space.
 /// @param bootInfo Validated BootInfo structure from the UEFI bootloader.
+/// @satisfies VICTORIOS-VTY-002-02
 extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::boot::BootInfo* bootInfo)
 {
     victorios::kernel::logAndValidateBootInfo(bootInfo);
-    victorios::mm::PhysicalAllocator pmm { };
+    victorios::mm::PhysicalAllocator pmm {};
     victorios::kernel::initPhysicalAllocator(bootInfo, pmm);
     victorios::kernel::enableCpuSecurityFeatures();
     victorios::kernel::seedKernelEntropy(bootInfo);
@@ -899,6 +734,8 @@ extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::
     mapper.clearRootEntry(st.kernelPml4Phys, 0U);
     victorios::kernel::unmapKernelStackGuards(mapper);
     victorios::kernel::verifyPmmAndHeap(pmm, mapper, pageBackend);
+    victorios::kernel::initExecStagingBuffer(pmm, pageBackend);
+    victorios::kernel::initSharedRegionPool(pmm, pageBackend);
     victorios::kernel::initBspDescriptorsAndIdt();
     victorios::kernel::completeBootAfterDescriptors(bootInfo, mapper, pageBackend);
     victorios::kernel::shutdownWithExitCode(victorios::hal::kQemuExitSuccessCode);

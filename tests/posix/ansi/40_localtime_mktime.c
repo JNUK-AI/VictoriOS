@@ -1,12 +1,11 @@
 #include "common.h"
 #include <time.h>
-int main(void)
-{
-    struct tm t  = { 0 };
-    t.tm_year    = 124;
-    t.tm_mon     = 5;
-    t.tm_mday    = 15;
-    t.tm_hour    = 12;
+int main(void) {
+    struct tm t = { 0 };
+    t.tm_year = 124;
+    t.tm_mon = 5;
+    t.tm_mday = 15;
+    t.tm_hour = 12;
     time_t epoch = mktime(&t);
     CHECK(epoch > 0);
     struct tm back;

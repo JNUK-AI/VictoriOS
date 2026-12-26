@@ -10,22 +10,24 @@
 namespace victorios::elf {
 
 /// @brief Parameters required to populate an initial System V AMD64 Ring-3 stack frame.
+/// @satisfies VICTORIOS-ELF-001-09
 struct UserStackRequest {
     /// @brief Contiguous backing buffer representing the top stack pages.
-    victorios::types::Span<uint8_t> stackBuf { };
+    victorios::types::Span<uint8_t> stackBuf {};
     /// @brief Exclusive upper virtual address corresponding to the end of `stackBuf`.
     uint64_t stackTopVirt { 0ULL };
     /// @brief Ordered array of argument strings starting with the program path.
-    victorios::types::Span<const victorios::types::StringView> argv { };
+    victorios::types::Span<const victorios::types::StringView> argv {};
     /// @brief Ordered array of environment variable strings.
-    victorios::types::Span<const victorios::types::StringView> envp { };
+    victorios::types::Span<const victorios::types::StringView> envp {};
     /// @brief Additional auxiliary vector pairs appended before `kAtNull`.
-    victorios::types::Span<const AuxEntry> auxv { };
+    victorios::types::Span<const AuxEntry> auxv {};
     /// @brief Optional 16-byte caller entropy copied into `AT_RANDOM`.
-    victorios::types::Span<const uint8_t> randomBytes { };
+    victorios::types::Span<const uint8_t> randomBytes {};
 };
 
 /// @brief Builder for initial System V AMD64 Ring-3 stack frames (`argc`, `argv`, `envp`, `auxv`).
+/// @satisfies VICTORIOS-ELF-001-09
 class UserStackBuilder {
 public:
     /// @brief Push arguments, environment strings, random bytes, and auxiliary vectors onto the stack buffer.
@@ -37,8 +39,8 @@ public:
         if (!isValidRequest(req))
             return false;
 
-        uint64_t argvVirt[kMaxArgs] { };
-        uint64_t envpVirt[kMaxArgs] { };
+        uint64_t argvVirt[kMaxArgs] {};
+        uint64_t envpVirt[kMaxArgs] {};
         size_t cursor       = req.stackBuf.size();
         uint64_t randomVirt = 0ULL;
         if (!pushRandomSeed(req, cursor, randomVirt))
@@ -182,6 +184,7 @@ private:
     }
 
     /// @brief Precomputed pointer-table addresses and alignment offset.
+    /// @satisfies VICTORIOS-ELF-001-09
     struct PointerTableLayout {
         /// @brief Recorded virtual addresses of `argv` strings.
         const uint64_t (&argvVirt)[kMaxArgs];

@@ -524,9 +524,9 @@ package VictoriosPosix2024XcuRequirements {
 
     requirement def <'POSIX-2024-XCU-NROFF'> XcuNroffUtility {
         @NormativeRef {
-            'standard' = "IEEE Std 1003.1-2024";
-            volume = "XCU";
-            clause = "man";
+            'standard' = "VICTORIOS-DOC";
+            volume = "Manual Formatter";
+            clause = "mdoc / man roff subset";
             normType = "shall";
         }
         doc /* The nroff utility shall format FreeBSD mdoc(7) manual page sources into wrapped plain text for man(1). */
@@ -1164,9 +1164,9 @@ package VictoriosPosix2024XcuRequirements {
 
     requirement def <'POSIX-2024-XCU-NROFF-01'> XcuNroffUtilityLeaf01 {
         @NormativeRef {
-            'standard' = "IEEE Std 1003.1-2024";
-            volume = "XCU";
-            clause = "man";
+            'standard' = "VICTORIOS-DOC";
+            volume = "Manual Formatter";
+            clause = "mdoc / man roff subset";
             normType = "shall";
         }
         doc /* The mdoc parser shall decode FreeBSD manual macros into bounded formatted text lines safely. */
@@ -1174,9 +1174,9 @@ package VictoriosPosix2024XcuRequirements {
 
     requirement def <'POSIX-2024-XCU-NROFF-02'> XcuNroffUtilityLeaf02 {
         @NormativeRef {
-            'standard' = "IEEE Std 1003.1-2024";
-            volume = "XCU";
-            clause = "man";
+            'standard' = "VICTORIOS-DOC";
+            volume = "Manual Formatter";
+            clause = "mdoc / man roff subset";
             normType = "shall";
         }
         doc /* The nroff utility shall render manual pages to standard output without buffer overruns. */
@@ -1282,6 +1282,16 @@ package VictoriosPosix2024XcuRequirements {
         doc /* The shell frontend shall execute commands, redirections, traps, and pipelines per POSIX sh rules. */
     }
 
+    requirement def <'POSIX-2024-XCU-SH-05'> XcuShUtilityLeaf05 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XCU";
+            clause = "Sec. 2 / sh";
+            normType = "shall";
+        }
+        doc /* The shell expansion module shall evaluate parameter substitutions, quote removal, and bounded 64-bit arithmetic expressions. */
+    }
+
     requirement def <'POSIX-2024-XCU-TEST-01'> XcuTestUtilityLeaf01 {
         @NormativeRef {
             'standard' = "IEEE Std 1003.1-2024";
@@ -1320,5 +1330,55 @@ package VictoriosPosix2024XcuRequirements {
             normType = "shall";
         }
         doc /* The text frontend shall report POSIX wc counts for files and standard input safely. */
+    }
+
+    requirement def <'POSIX-2024-XCU-LS-03'> XcuLsUtilityLeaf03 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XCU";
+            clause = "chmod / chown / ln / mkdir / df / du / touch";
+            normType = "shall";
+        }
+        doc /* The filesystem-metadata CLI unit shall execute chmod, chown, ln, mkdir, df, du, and touch utilities. */
+    }
+
+    requirement def <'POSIX-2024-XCU-SH-06'> XcuShUtilityLeaf06 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XCU";
+            clause = "sh built-ins / getopts";
+            normType = "shall";
+        }
+        doc /* The shell built-ins unit shall execute POSIX special built-ins, regular built-ins, and getopts option parsing. */
+    }
+
+    requirement def <'POSIX-2024-XCU-SH-07'> XcuShUtilityLeaf07 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XCU";
+            clause = "sh job control / trap";
+            normType = "shall";
+        }
+        doc /* The shell job-control unit shall manage background jobs, process groups, and signal trap handlers. */
+    }
+
+    requirement def <'POSIX-2024-XCU-TEST-03'> XcuTestUtilityLeaf03 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XCU";
+            clause = "date / sleep / timeout / time / uname / nohup / xargs";
+            normType = "shall";
+        }
+        doc /* The system-time CLI unit shall execute date, sleep, timeout, time, uname, nohup, and xargs utilities. */
+    }
+
+    requirement def <'POSIX-2024-XCU-WC-03'> XcuWcUtilityLeaf03 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XCU";
+            clause = "sort / uniq / comm / fold / expand / unexpand / nl / od";
+            normType = "shall";
+        }
+        doc /* The text-sorting CLI unit shall execute sort, uniq, comm, fold, expand, unexpand, nl, and od utilities. */
     }
 }

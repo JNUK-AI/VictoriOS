@@ -27,9 +27,10 @@ inline constexpr int kWrdeCmdSubst = 4;
 inline constexpr int kWrdeSyntax = 5;
 
 /// @brief Expansion result container mirroring `wordexp_t`.
+/// @satisfies POSIX-2024-STR-001-08
 struct WordexpResult {
     /// @brief Expanded word strings.
-    char words[kMaxWordexpWords][kMaxWordexpWord] { };
+    char words[kMaxWordexpWords][kMaxWordexpWord] {};
     /// @brief Active word count (`we_wordc`).
     size_t count { 0U };
     /// @brief Offset of the first word (`we_offs` reserves leading nulls).
@@ -41,6 +42,7 @@ struct WordexpResult {
 /// @param out Destination buffer for the value.
 /// @param outCap Capacity of out.
 /// @return True when the variable exists and fit.
+/// @satisfies POSIX-2024-STR-001-08
 inline bool wordexpGetEnv(const char* name, char* out, size_t outCap) noexcept
 {
     if ((name == nullptr) || (out == nullptr) || (outCap == 0U))
@@ -70,6 +72,7 @@ inline bool wordexpGetEnv(const char* name, char* out, size_t outCap) noexcept
 /// @param res Result container.
 /// @param ch Character to append.
 /// @return Zero on success, `kWrdeNoSpace` when full.
+/// @satisfies POSIX-2024-STR-001-08
 inline int wordexpAppendChar(WordexpResult& res, char ch) noexcept
 {
     if (res.count == 0U) {
@@ -88,6 +91,7 @@ inline int wordexpAppendChar(WordexpResult& res, char ch) noexcept
 /// @brief Start a new empty word.
 /// @param res Result container.
 /// @return Zero on success, `kWrdeNoSpace` when full.
+/// @satisfies POSIX-2024-STR-001-08
 inline int wordexpNewWord(WordexpResult& res) noexcept
 {
     if (res.count >= kMaxWordexpWords)
@@ -101,6 +105,7 @@ inline int wordexpNewWord(WordexpResult& res) noexcept
 /// @param res Result container.
 /// @param s Null-terminated string.
 /// @return Zero on success, or the first error code.
+/// @satisfies POSIX-2024-STR-001-08
 inline int wordexpAppendStr(WordexpResult& res, const char* s) noexcept
 {
     if (s == nullptr)
@@ -119,6 +124,7 @@ namespace detail {
 /// @brief Test whether a character is valid in an unbraced shell variable name.
 /// @param c Character to classify.
 /// @return True for ASCII letters, digits, or underscore.
+/// @satisfies POSIX-2024-STR-001-08
 constexpr bool isWordexpNameChar(char c) noexcept
 {
     return ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_');
@@ -127,6 +133,7 @@ constexpr bool isWordexpNameChar(char c) noexcept
 /// @brief Test whether a character is an unquoted word separator.
 /// @param c Character to classify.
 /// @return True for space, tab, or newline.
+/// @satisfies POSIX-2024-STR-001-08
 constexpr bool isWordexpSpace(char c) noexcept
 {
     return (c == ' ') || (c == '\t') || (c == '\n');
@@ -139,6 +146,7 @@ constexpr bool isWordexpSpace(char c) noexcept
 /// @param nameCap Capacity of `name` in bytes.
 /// @param outLen Output length of the parsed name.
 /// @return Zero on success, or `kWrdeSyntax` on malformed syntax.
+/// @satisfies POSIX-2024-STR-001-08
 inline int wordexpReadVarName(const char* input, size_t& i, char* name, size_t nameCap, size_t& outLen) noexcept
 {
     outLen = 0U;
@@ -168,16 +176,17 @@ inline int wordexpReadVarName(const char* input, size_t& i, char* name, size_t n
 /// @param i Current index; advanced past the token.
 /// @param res Result container receiving expanded characters.
 /// @return Zero on success, `kWrdeSyntax`, or `kWrdeNoSpace`.
+/// @satisfies POSIX-2024-STR-001-08
 inline int wordexpExpandOneVar(const char* input, size_t& i, WordexpResult& res) noexcept
 {
-    char name[64] { };
+    char name[64] {};
     size_t nlen      = 0U;
     const int nameRc = wordexpReadVarName(input, i, name, sizeof(name), nlen);
     if (nameRc != 0)
         return nameRc;
     if (nlen == 0U)
         return wordexpAppendChar(res, '$');
-    char value[kMaxWordexpWord] { };
+    char value[kMaxWordexpWord] {};
     if (wordexpGetEnv(name, value, sizeof(value)))
         return wordexpAppendStr(res, value);
     return 0;
@@ -190,6 +199,7 @@ inline int wordexpExpandOneVar(const char* input, size_t& i, WordexpResult& res)
 /// @param res Result container; expansion appends to the current word.
 /// @param allowCmd Output true when backquote/`$(` command substitution was seen.
 /// @return Zero on success, `kWrdeSyntax` on unbalanced braces, `kWrdeNoSpace` when full.
+/// @satisfies POSIX-2024-STR-001-08
 inline int wordexpExpandVars(const char* input, WordexpResult& res, bool& allowCmd) noexcept
 {
     if (input == nullptr)
@@ -221,11 +231,12 @@ inline int wordexpExpandVars(const char* input, WordexpResult& res, bool& allowC
 /// @param input Input string.
 /// @param res Result container.
 /// @return Zero on success, or `kWrdeNoSpace`.
+/// @satisfies POSIX-2024-SH-001-03
 inline int wordexpSplitWords(const char* input, WordexpResult& res) noexcept
 {
     if (input == nullptr)
         return kWrdeSyntax;
-    res         = WordexpResult { };
+    res         = WordexpResult {};
     bool inWord = false;
     for (size_t i = 0U; input[i] != '\0'; ++i) {
         const char c = input[i];

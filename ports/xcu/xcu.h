@@ -2,6 +2,7 @@
 #ifndef VICTORIOS_XCU_H
 #define VICTORIOS_XCU_H
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -98,5 +99,72 @@ int xcu_xargs(int argc, char** argv);
 /* Shared dispatch helper for in-process invocation from sh. */
 typedef int (*XcuMainFn)(int argc, char** argv);
 XcuMainFn xcu_lookup(const char* name);
+
+/* Shared shell state and helpers across xcu_sh*.c translation units. */
+#define SH_MAX_ARGS 128
+#define SH_MAX_REDIRS 16
+#define SH_MAX_VARS 128
+#define SH_MAX_FUNCS 32
+#define SH_MAX_POS 64
+#define SH_BUF_SIZE 8192
+
+typedef struct {
+    char* name;
+    char* value;
+    int exported;
+    int readonly;
+} ShVar;
+
+typedef struct {
+    char* name;
+    char* body;
+} ShFunc;
+
+typedef struct {
+    int lastStatus;
+    int optErrexit;
+    int optNounset;
+    int optXtrace;
+    int optNoglob;
+    int optPipefail;
+    int interactive;
+    int exitRequested;
+    int exitCode;
+    int returnRequested;
+    int returnCode;
+    int breakCount;
+    int continueCount;
+    char* arg0;
+    char* posArgs[SH_MAX_POS];
+    int posCount;
+    ShVar vars[SH_MAX_VARS];
+    int varCount;
+    ShFunc funcs[SH_MAX_FUNCS];
+    int funcCount;
+    char* trapExit;
+} ShState;
+
+typedef struct {
+    int fd;
+    int targetFd;
+    char target[PATH_MAX];
+    int mode;
+} ShRedir;
+
+extern ShState g_sh;
+
+void sh_set_var(const char* name, const char* value, int doExport);
+const char* sh_get_var(const char* name);
+void sh_unset_var(const char* name);
+void sh_set_func(const char* name, const char* body);
+const char* sh_get_func(const char* name);
+int sh_hex_val(char c);
+int sh_is_name_start(char c);
+int sh_is_name_char(char c);
+int sh_eval_script(const char* script);
+void sh_append(char* dst, size_t* pos, size_t cap, const char* s);
+int sh_eval_arith_str(const char* expr, long long* out);
+int sh_expand_word(const char* raw, char* out, size_t outCap, int* hasUnquotedGlob);
+int sh_run_builtin(int argc, char** argv, int* handled);
 
 #endif

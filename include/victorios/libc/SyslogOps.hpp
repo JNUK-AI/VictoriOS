@@ -18,6 +18,7 @@ inline constexpr size_t kSyslogLineMax = 1024U;
 /// @param mask Priority bitmask from `setlogmask`.
 /// @param priority Message priority (`LOG_*`); only the low three bits select the level.
 /// @return True when the mask contains the priority bit.
+/// @satisfies POSIX-2024-STR-001-06
 constexpr bool syslogMaskAllows(int mask, int priority) noexcept
 {
     const int pri = static_cast<int>(static_cast<unsigned int>(priority) & 7U);
@@ -25,6 +26,7 @@ constexpr bool syslogMaskAllows(int mask, int priority) noexcept
 }
 
 /// @brief Structured fields for one formatted syslog line.
+/// @satisfies POSIX-2024-STR-001-06
 struct SyslogRecord {
     /// @brief Full priority value; the `<pri>` header uses `priority & 0xFF`.
     int priority { 0 };
@@ -51,6 +53,7 @@ struct SyslogRecord {
 /// @brief Three-letter month abbreviation for a 1-based month.
 /// @param mon Month number in `[1, 12]`.
 /// @return Static month label, or `"???"` when out of range.
+/// @satisfies POSIX-2024-STR-001-06
 constexpr const char* syslogMonthLabel(int mon) noexcept
 {
     constexpr const char* kMonths[12]
@@ -64,6 +67,7 @@ constexpr const char* syslogMonthLabel(int mon) noexcept
 namespace detail {
 
 /// @brief Mutable bounded output cursor for syslog formatting.
+/// @satisfies POSIX-2024-STR-001-06
 struct SyslogBuf {
     /// @brief Output buffer base pointer.
     char* out { nullptr };
@@ -77,6 +81,7 @@ struct SyslogBuf {
 /// @param buf Target bounded buffer.
 /// @param c Character to append.
 /// @return True when space remained for `c` plus the trailing null byte.
+/// @satisfies POSIX-2024-STR-001-06
 constexpr bool syslogPut(SyslogBuf& buf, char c) noexcept
 {
     if (buf.pos + 1U >= buf.cap)
@@ -89,6 +94,7 @@ constexpr bool syslogPut(SyslogBuf& buf, char c) noexcept
 /// @param buf Target bounded buffer.
 /// @param s String to append.
 /// @return True when the whole string was appended.
+/// @satisfies POSIX-2024-STR-001-06
 constexpr bool syslogPutStr(SyslogBuf& buf, const char* s) noexcept
 {
     if (s == nullptr)
@@ -107,9 +113,10 @@ constexpr bool syslogPutStr(SyslogBuf& buf, const char* s) noexcept
 /// @param width Minimum digit count, padded with `padChar`.
 /// @param padChar Padding character (`' '` for day, `'0'` for time fields).
 /// @return True when the number was appended.
+/// @satisfies POSIX-2024-STR-001-06
 constexpr bool syslogPutNum(SyslogBuf& buf, uint64_t value, size_t width, char padChar = ' ') noexcept
 {
-    char digits[20] { };
+    char digits[20] {};
     size_t n = 0U;
     do {
         digits[n++] = static_cast<char>(static_cast<unsigned long long>('0') + (value % 10ULL));
@@ -130,6 +137,7 @@ constexpr bool syslogPutNum(SyslogBuf& buf, uint64_t value, size_t width, char p
 /// @param buf Target bounded buffer.
 /// @param rec Syslog record fields.
 /// @return True when the full header fits.
+/// @satisfies POSIX-2024-STR-001-06
 inline bool syslogWriteHeader(SyslogBuf& buf, const SyslogRecord& rec) noexcept
 {
     return syslogPut(buf, '<')
@@ -145,6 +153,7 @@ inline bool syslogWriteHeader(SyslogBuf& buf, const SyslogRecord& rec) noexcept
 /// @param buf Target bounded buffer.
 /// @param rec Syslog record fields.
 /// @return True when the tag fits or is omitted.
+/// @satisfies POSIX-2024-STR-001-06
 inline bool syslogWriteTag(SyslogBuf& buf, const SyslogRecord& rec) noexcept
 {
     const bool hasIdent = (rec.ident != nullptr) && (rec.ident[0] != '\0');
@@ -170,6 +179,7 @@ void appendSyslogLine(const char* line);
 /// @param cap Capacity of `out` in bytes.
 /// @param rec Structured syslog line fields.
 /// @return Bytes written excluding the null terminator, or `0` on invalid input or overflow.
+/// @satisfies POSIX-2024-STR-001-06
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates out through pointer, reference, or compound operator
 inline size_t formatSyslogLine(char* out, size_t cap, const SyslogRecord& rec) noexcept
 {

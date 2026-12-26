@@ -3,6 +3,7 @@
 /// @brief Check whether the caller has reached its `RLIMIT_NPROC` process quota.
 /// @param proc Calling process entry.
 /// @return True when spawning one more process exceeds `RLIMIT_NPROC`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static bool exceedsNprocLimit(const victorios::sys::ProcessEntry& proc) noexcept
 {
     const uint64_t nprocLimit = proc.rlimCur[victorios::sys::kRlimitNProc];
@@ -20,6 +21,7 @@ static bool exceedsNprocLimit(const victorios::sys::ProcessEntry& proc) noexcept
 
 /// @brief Clone inherited POSIX message queue and semaphore reference counts for a forked child.
 /// @param childProc Newly created child process entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static void cloneChildIpcRefs(victorios::sys::ProcessEntry& childProc) noexcept
 {
     PosixServerState& st = posixState();
@@ -49,6 +51,7 @@ static void cloneChildIpcRefs(victorios::sys::ProcessEntry& childProc) noexcept
 
 /// @brief Handle `PosixOp::Fork`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static void handleFork(RequestContext& ctx) noexcept
 {
     const int32_t parentPid
@@ -79,263 +82,11 @@ static void handleFork(RequestContext& ctx) noexcept
     ctx.rep.regs[1] = bindToken;
 }
 
-/// @brief Infer the fatal signal number from a child's pending signal mask.
-/// @param pendingSignals Bitmask of pending signals.
-/// @return Fatal signal number, defaulting to `SIGABRT` (`6`).
-static int32_t findFatalSignal(uint32_t pendingSignals) noexcept
-{
-    for (uint32_t bit = 1U; bit < 32U; ++bit) {
-        if ((bit == victorios::sys::kSigChld) || (bit == 18U) || (bit == 23U) || (bit == 28U))
-            continue;
-        if ((pendingSignals & (1U << bit)) != 0U)
-            return static_cast<int32_t>(bit);
-    }
-    return 6;
-}
-
-/// @brief Synchronise kernel exit state for running children of `parentPid`.
-/// @param parentPid Parent process identifier.
-/// @param releaseBackendRefs True to release pooled-client backend references.
-static void pollRunningChildrenExit(int32_t parentPid, bool releaseBackendRefs) noexcept
-{
-    PosixServerState& st = posixState();
-    for (size_t idx = 0U; idx < victorios::sys::kMaxProcesses; ++idx) {
-        victorios::sys::ProcessEntry* child = st.procs.entryAt(idx);
-        if ((child == nullptr) || (child->state != victorios::sys::ProcessState::Running) || (child->ppid != parentPid)
-            || (child->kernelTid == 0ULL))
-            continue;
-        const int64_t q = victorios::user::sysQueryTidExit(child->kernelTid);
-        if (q > 0LL) {
-            teardownProcessResources(*child, releaseBackendRefs);
-            (void)st.procs.markExited(child->pid, static_cast<int32_t>(q - 1LL));
-        } else if (q < 0LL) {
-            const int32_t fatalSig = findFatalSignal(child->pendingSignals);
-            teardownProcessResources(*child, releaseBackendRefs);
-            (void)st.procs.markExited(child->pid, 128 + fatalSig);
-        }
-        // else: intentionally unhandled
-    }
-}
-
-/// @brief Handle `PosixOp::WaitPid`.
-/// @param ctx Active request context.
-static void handleWaitPid(RequestContext& ctx) noexcept
-{
-    PosixServerState& st = posixState();
-    const int32_t parentPid
-        = ctx.isM6Caller && (ctx.proc != nullptr) ? ctx.proc->pid : static_cast<int32_t>(ctx.req.regs[0]);
-    pollRunningChildrenExit(parentPid, ctx.isM6Caller);
-    int32_t status   = 0;
-    const int32_t rc = st.procs.waitChild(
-        parentPid, static_cast<int32_t>(ctx.req.regs[1]), status, static_cast<uint32_t>(ctx.req.regs[2]));
-    ctx.rep.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(rc));
-    ctx.rep.regs[1] = static_cast<uint64_t>(static_cast<int64_t>(status));
-    ctx.rep.regs[2] = 0ULL;
-    ctx.rep.regs[3] = 0ULL;
-    if (rc <= 0)
-        return;
-    for (size_t idx = 0U; idx < victorios::sys::kMaxProcesses; ++idx) {
-        const victorios::sys::ProcessEntry* done = st.procs.entryAt(idx);
-        if ((done != nullptr) && (done->pid == rc)) {
-            ctx.rep.regs[2] = done->exitUserTicks;
-            ctx.rep.regs[3] = done->exitSysTicks;
-            break;
-        }
-    }
-}
-
-/// @brief Return true when `sig` is a job-control stop or continue signal.
-/// @param sig POSIX signal number.
-/// @return True for `SIGCONT`, `SIGSTOP`, `SIGTSTP`, `SIGTTIN`, or `SIGTTOU`.
-static bool isStopOrContSignal(uint32_t sig) noexcept
-{
-    return (sig == 18U) || (sig == 19U) || (sig == 20U) || (sig == 21U) || (sig == 22U);
-}
-
-/// @brief Deliver `sig` to `targetProc` in both kernel and `ProcessTable`.
-/// @param targetProc Running target process entry.
-/// @param sig Non-zero POSIX signal number.
-/// @param releaseBackendRefs True to tear down backend references on `SIGKILL`.
-/// @return Zero on success, or negative errno.
-static int64_t deliverSignalToProc(
-    victorios::sys::ProcessEntry& targetProc, uint32_t sig, bool releaseBackendRefs) noexcept
-{
-    const int32_t pid = targetProc.pid;
-    if (targetProc.kernelTid != 0ULL)
-        (void)victorios::user::sysKillTid(targetProc.kernelTid, sig);
-    if (sig == victorios::sys::kSigKill)
-        teardownProcessResources(targetProc, releaseBackendRefs);
-    return sig < 32U ? posixState().procs.sendSignal(pid, sig) : 0LL;
-}
-
-/// @brief Deliver a signal to a single target process identifier (`targetPid > 0`).
-/// @param ctx Active request context.
-/// @param targetPid Positive target process identifier.
-/// @param sig Validated POSIX signal number.
-static void killSinglePid(RequestContext& ctx, int32_t targetPid, uint32_t sig) noexcept
-{
-    PosixServerState& st                     = posixState();
-    victorios::sys::ProcessEntry* targetProc = st.procs.findProcess(targetPid);
-    if ((targetProc == nullptr) || (targetProc->state != victorios::sys::ProcessState::Running)) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrSrch);
-        return;
-    }
-    if (!canSendSignal(ctx.proc, *targetProc, sig)) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
-        return;
-    }
-    if (sig == 0U) {
-        ctx.rep.regs[0] = 0ULL;
-        return;
-    }
-    const int32_t targetPpid = targetProc->ppid;
-    ctx.rep.regs[0]          = static_cast<uint64_t>(deliverSignalToProc(*targetProc, sig, ctx.isM6Caller));
-    if (isStopOrContSignal(sig)) {
-        victorios::sys::ProcessEntry* parent = st.procs.findProcess(targetPpid);
-        if ((parent != nullptr) && (parent->state == victorios::sys::ProcessState::Running)
-            && (parent->kernelTid != 0ULL)) {
-            const int32_t cldCode = (sig == 18U) ? 6 : 5;
-            (void)victorios::user::sysSigQueue(
-                parent->kernelTid, victorios::sys::kSigChld, cldCode, static_cast<uint32_t>(targetPid));
-        }
-    }
-}
-
-/// @brief Check whether a running process matches a process-group or broadcast kill selector.
-/// @param target Candidate process entry.
-/// @param groupSel `-1` for broadcast excluding process `1`, or target process group identifier.
-/// @return True when `target` is selected.
-static bool matchesKillSelector(const victorios::sys::ProcessEntry* target, int32_t groupSel) noexcept
-{
-    if ((target == nullptr) || (target->state != victorios::sys::ProcessState::Running))
-        return false;
-    return groupSel == -1 ? (target->pid != 1) : (target->pgid == groupSel);
-}
-
-/// @brief Deliver a signal across a process group or broadcast selector (`targetPid <= 0`).
-/// @param ctx Active request context.
-/// @param groupSel `-1` for broadcast, or target process group identifier.
-/// @param sig Validated POSIX signal number.
-static void killProcessGroup(RequestContext& ctx, int32_t groupSel, uint32_t sig) noexcept
-{
-    PosixServerState& st  = posixState();
-    const bool isStopCont = isStopOrContSignal(sig);
-    bool found            = false;
-    bool denied           = false;
-    for (size_t idx = 0U; idx < victorios::sys::kMaxProcesses; ++idx) {
-        victorios::sys::ProcessEntry* target = st.procs.entryAt(idx);
-        if (!matchesKillSelector(target, groupSel))
-            continue;
-        if (!canSendSignal(ctx.proc, *target, sig)) {
-            denied = true;
-            continue;
-        }
-        found = true;
-        const bool isSelf
-            = (ctx.proc != nullptr) && (target->kernelTid != 0ULL) && (target->kernelTid == ctx.proc->kernelTid);
-        if ((sig != 0U) && !(isStopCont && isSelf))
-            (void)deliverSignalToProc(*target, sig, ctx.isM6Caller);
-    }
-    ctx.rep.regs[0] = !found ? static_cast<uint64_t>(victorios::abi::kErrSrch)
-                             : (denied ? static_cast<uint64_t>(victorios::abi::kErrPerm) : 0ULL);
-}
-
-/// @brief Handle `PosixOp::Kill`.
-/// @param ctx Active request context.
-static void handleKill(RequestContext& ctx) noexcept
-{
-    const int32_t targetPid = static_cast<int32_t>(ctx.isM6Caller ? ctx.req.regs[1] : ctx.req.regs[0]);
-    const uint32_t sig      = static_cast<uint32_t>(ctx.isM6Caller ? ctx.req.regs[2] : ctx.req.regs[1]);
-    if (sig > 64U) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
-        return;
-    }
-    if (targetPid > 0) {
-        killSinglePid(ctx, targetPid, sig);
-        return;
-    }
-    const int32_t groupSel
-        = (targetPid == 0) && (ctx.proc != nullptr) ? ctx.proc->pgid : (targetPid == -1 ? -1 : -targetPid);
-    killProcessGroup(ctx, groupSel, sig);
-}
-
-/// @brief Handle `PosixOp::SigQueueVal`.
-/// @param ctx Active request context.
-static void handleSigQueueVal(RequestContext& ctx) noexcept
-{
-    const int32_t targetPid = static_cast<int32_t>(ctx.req.regs[1]);
-    const uint32_t sig      = static_cast<uint32_t>(ctx.req.regs[2]);
-    const uint64_t value    = ctx.req.regs[3];
-    victorios::sys::ProcessEntry* targetProc
-        = (targetPid == 0) && (ctx.proc != nullptr) ? ctx.proc : posixState().procs.findProcess(targetPid);
-    if ((targetProc == nullptr) || (targetProc->state != victorios::sys::ProcessState::Running)) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrSrch);
-        return;
-    }
-    if (!canSendSignal(ctx.proc, *targetProc, sig)) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
-        return;
-    }
-    if (targetProc->kernelTid == 0ULL) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrSrch);
-        return;
-    }
-    if (sig == 0U) {
-        ctx.rep.regs[0] = 0ULL;
-        return;
-    }
-    const int32_t callerPid = ctx.proc != nullptr ? ctx.proc->pid : 0;
-    ctx.rep.regs[0]         = static_cast<uint64_t>(
-        victorios::user::sysSigQueueVal(targetProc->kernelTid, sig, -1, static_cast<uint32_t>(callerPid), value));
-}
-
-/// @brief Handle `PosixOp::SetNoCldWait`.
-/// @param ctx Active request context.
-static void handleSetNoCldWait(RequestContext& ctx) noexcept
-{
-    if (ctx.proc != nullptr)
-        ctx.proc->noCldWait = (ctx.req.regs[1] != 0ULL);
-    ctx.rep.regs[0] = 0ULL;
-}
-
-/// @brief Handle `PosixOp::ExitProc`.
-/// @param ctx Active request context.
-static void handleExitProc(RequestContext& ctx) noexcept
-{
-    PosixServerState& st = posixState();
-    victorios::sys::ProcessEntry* target
-        = ctx.isM6Caller ? ctx.proc : st.procs.findProcess(static_cast<int32_t>(ctx.req.regs[0]));
-    if (target == nullptr) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-        return;
-    }
-    teardownProcessResources(*target, ctx.isM6Caller);
-    target->exitUserTicks = ctx.req.regs[2];
-    target->exitSysTicks  = ctx.req.regs[3];
-    const bool ok         = st.procs.markExited(target->pid, static_cast<int32_t>(ctx.req.regs[1]));
-    ctx.rep.regs[0]       = ok ? 0ULL : static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-}
-
-/// @brief Handle `PosixOp::GetPid`.
-/// @param ctx Active request context.
-static void handleGetPid(RequestContext& ctx) noexcept
-{
-    ctx.rep.regs[0]
-        = ctx.proc != nullptr ? static_cast<uint64_t>(ctx.proc->pid) : static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-}
-
-/// @brief Handle `PosixOp::GetPpid`.
-/// @param ctx Active request context.
-static void handleGetPpid(RequestContext& ctx) noexcept
-{
-    ctx.rep.regs[0] = ctx.proc != nullptr ? static_cast<uint64_t>(ctx.proc->ppid)
-                                          : static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-}
-
 /// @brief Check whether four captured header bytes contain the ELF magic signature.
 /// @param magic Captured prefix bytes.
 /// @param magicGot Number of captured prefix bytes.
 /// @return True when `magic` begins with `0x7F 'E' 'L' 'F'`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static bool hasElfMagic(const uint8_t (&magic)[4], size_t magicGot) noexcept
 {
     return (magicGot == 4U) && (magic[0] == 0x7FU) && (magic[1] == 'E') && (magic[2] == 'L') && (magic[3] == 'F');
@@ -346,17 +97,18 @@ static bool hasElfMagic(const uint8_t (&magic)[4], size_t magicGot) noexcept
 /// @param execNode Open VFS file node identifier.
 /// @param digest Output `SHA-256` digest on success.
 /// @return True when the file is a non-empty valid ELF binary.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static bool hashOpenVfsElf(
     victorios::ipc::SharedIpcBuffer* vfsBuf, int32_t execNode, victorios::sys::Sha256Digest& digest) noexcept
 {
     victorios::sys::Sha256 hasher;
     uint64_t offset = 0ULL;
-    uint8_t magic[4] { };
+    uint8_t magic[4] {};
     size_t magicGot = 0U;
     bool readOk     = true;
     while (offset <= victorios::abi::kMaxExecImageBytes) {
-        victorios::ipc::IpcMessage rReq { };
-        victorios::ipc::IpcMessage rRep { };
+        victorios::ipc::IpcMessage rReq {};
+        victorios::ipc::IpcMessage rRep {};
         rReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Read);
         rReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(execNode));
         rReq.regs[1] = offset;
@@ -388,14 +140,15 @@ static bool hashOpenVfsElf(
 /// @param meta Extended stat metadata of the executable.
 /// @param wantsSetUid True when set-user-ID bit requires elevation.
 /// @param wantsSetGid True when set-group-ID bit requires elevation.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static void armPendingSetIdExec(RequestContext& ctx, size_t execResolved, const victorios::ipc::StatExtMeta& meta,
     bool wantsSetUid, bool wantsSetGid) noexcept
 {
     PosixServerState& st             = posixState();
     st.hasLastVfsCreds[ctx.workerId] = false;
-    victorios::ipc::writeCallerCreds(*ctx.vfsBuf, victorios::sys::kRootCreds);
-    victorios::ipc::IpcMessage oReq { };
-    victorios::ipc::IpcMessage oRep { };
+    victorios::sys::writeCallerCreds(*ctx.vfsBuf, victorios::sys::kRootCreds);
+    victorios::ipc::IpcMessage oReq {};
+    victorios::ipc::IpcMessage oRep {};
     oReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Open);
     oReq.regs[0] = static_cast<uint64_t>(execResolved);
     if ((victorios::user::sysIpcCallFast(st.activeVfsEp, &oReq, &oRep) != 0LL)
@@ -405,10 +158,10 @@ static void armPendingSetIdExec(RequestContext& ctx, size_t execResolved, const 
         return;
     }
     const int32_t execNode = static_cast<int32_t>(oRep.regs[1]);
-    victorios::sys::Sha256Digest digest { };
+    victorios::sys::Sha256Digest digest {};
     const bool hashed = hashOpenVfsElf(ctx.vfsBuf, execNode, digest);
-    victorios::ipc::IpcMessage cReq { };
-    victorios::ipc::IpcMessage cRep { };
+    victorios::ipc::IpcMessage cReq {};
+    victorios::ipc::IpcMessage cRep {};
     cReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Close);
     cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(execNode));
     (void)victorios::user::sysIpcCallFast(st.activeVfsEp, &cReq, &cRep);
@@ -428,6 +181,7 @@ static void armPendingSetIdExec(RequestContext& ctx, size_t execResolved, const 
 
 /// @brief Update `ctx.proc->kernelTid` from the `ExecNotify` sender metadata.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static void updateExecKernelTid(RequestContext& ctx) noexcept
 {
     if (ctx.isM6Caller) {
@@ -445,6 +199,7 @@ static void updateExecKernelTid(RequestContext& ctx) noexcept
 /// @param execResolved Resolved path length in `ctx.vfsBuf->path`.
 /// @param fileMode Mode bits of the executable.
 /// @param meta Extended stat metadata of the executable.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static void commitExecTransition(RequestContext& ctx, victorios::types::StringView execPath, size_t execResolved,
     uint32_t fileMode, const victorios::ipc::StatExtMeta& meta) noexcept
 {
@@ -468,6 +223,7 @@ static void commitExecTransition(RequestContext& ctx, victorios::types::StringVi
 
 /// @brief Handle `PosixOp::ExecNotify`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static void handleExecNotify(RequestContext& ctx) noexcept
 {
     ctx.proc->pendingSetUidValid = false;
@@ -483,8 +239,8 @@ static void handleExecNotify(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return;
     }
-    victorios::ipc::IpcMessage sReq { };
-    victorios::ipc::IpcMessage sRep { };
+    victorios::ipc::IpcMessage sReq {};
+    victorios::ipc::IpcMessage sRep {};
     sReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Stat);
     sReq.regs[0] = static_cast<uint64_t>(execResolved);
     if ((victorios::user::sysIpcCallFast(posixState().activeVfsEp, &sReq, &sRep) != 0LL)
@@ -494,7 +250,7 @@ static void handleExecNotify(RequestContext& ctx) noexcept
     }
     const victorios::fs::NodeKind execKind = static_cast<victorios::fs::NodeKind>(sRep.regs[1] & 0xFFULL);
     const uint32_t fileMode                = static_cast<uint32_t>((sRep.regs[1] >> 16U) & 0xFFFULL);
-    victorios::ipc::StatExtMeta meta { };
+    victorios::ipc::StatExtMeta meta {};
     copyToObject(meta, ctx.vfsBuf->data);
     if ((execKind != victorios::fs::NodeKind::File)
         || !victorios::sys::checkFileAccess(
@@ -506,31 +262,9 @@ static void handleExecNotify(RequestContext& ctx) noexcept
     ctx.rep.regs[0] = 0ULL;
 }
 
-/// @brief Handle `PosixOp::ReportReaped`.
-/// @param ctx Active request context.
-static void handleReportReaped(RequestContext& ctx) noexcept
-{
-    const uint64_t reapedTid = ctx.req.regs[1];
-    const int32_t exitStatus = static_cast<int32_t>(static_cast<int64_t>(ctx.req.regs[2]));
-    PosixServerState& st     = posixState();
-    for (size_t idx = 0U; idx < victorios::sys::kMaxProcesses; ++idx) {
-        victorios::sys::ProcessEntry* target = st.procs.entryAt(idx);
-        if ((target != nullptr) && (target->state == victorios::sys::ProcessState::Running)
-            && (target->kernelTid == reapedTid) && (target->ppid == ctx.proc->pid)) {
-            if (victorios::user::sysQueryTidExit(reapedTid) == 0LL) {
-                ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
-                return;
-            }
-            teardownProcessResources(*target, ctx.isM6Caller);
-            (void)st.procs.markExited(target->pid, exitStatus);
-            break;
-        }
-    }
-    ctx.rep.regs[0] = 0ULL;
-}
-
 /// @brief Handle `PosixOp::Umask`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-17
 static void handleUmask(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -545,6 +279,7 @@ static void handleUmask(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetRlimit`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleGetRlimit(RequestContext& ctx) noexcept
 {
     const size_t resIdx = static_cast<size_t>(ctx.req.regs[1]);
@@ -559,6 +294,7 @@ static void handleGetRlimit(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetRlimit`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleSetRlimit(RequestContext& ctx) noexcept
 {
     const size_t resIdx = static_cast<size_t>(ctx.req.regs[1]);
@@ -587,6 +323,7 @@ static void handleSetRlimit(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetPriority`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleGetPriority(RequestContext& ctx) noexcept
 {
     const int32_t who                    = static_cast<int32_t>(ctx.req.regs[2]);
@@ -601,6 +338,7 @@ static void handleGetPriority(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetPriority`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleSetPriority(RequestContext& ctx) noexcept
 {
     const int32_t who                    = static_cast<int32_t>(ctx.req.regs[2]);
@@ -629,6 +367,7 @@ static void handleSetPriority(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetScheduler`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleGetScheduler(RequestContext& ctx) noexcept
 {
     const int32_t pidArg                 = static_cast<int32_t>(ctx.req.regs[1]);
@@ -644,6 +383,7 @@ static void handleGetScheduler(RequestContext& ctx) noexcept
 /// @param caller Calling process entry.
 /// @param target Target process entry.
 /// @return True when caller is self, root, or shares user identifier with `target`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static bool canModifySchedTarget(
     const victorios::sys::ProcessEntry* caller, const victorios::sys::ProcessEntry* target) noexcept
 {
@@ -654,6 +394,7 @@ static bool canModifySchedTarget(
 /// @brief Check whether `policy` is a recognised POSIX scheduling policy value.
 /// @param policy Candidate scheduling policy integer.
 /// @return True for `SCHED_OTHER`, `SCHED_FIFO`, `SCHED_RR`, or `SCHED_SPORADIC`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static bool isKnownSchedPolicy(int32_t policy) noexcept
 {
     return (policy == 0) || (policy == 1) || (policy == 2) || (policy == 4);
@@ -661,6 +402,7 @@ static bool isKnownSchedPolicy(int32_t policy) noexcept
 
 /// @brief Handle `PosixOp::SetScheduler`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleSetScheduler(RequestContext& ctx) noexcept
 {
     const int32_t pidArg                 = static_cast<int32_t>(ctx.req.regs[1]);
@@ -691,6 +433,7 @@ static void handleSetScheduler(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetParam`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleGetParam(RequestContext& ctx) noexcept
 {
     const int32_t pidArg                 = static_cast<int32_t>(ctx.req.regs[1]);
@@ -705,6 +448,7 @@ static void handleGetParam(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetParam`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-53
 static void handleSetParam(RequestContext& ctx) noexcept
 {
     const int32_t pidArg                 = static_cast<int32_t>(ctx.req.regs[1]);
@@ -734,6 +478,7 @@ static void handleSetParam(RequestContext& ctx) noexcept
 /// @param target Process entry being bound.
 /// @param tid Candidate kernel thread identifier.
 /// @return True when `tid` conflicts with another running process or `target`'s existing thread identifier.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static bool hasTidConflict(const victorios::sys::ProcessEntry* target, uint64_t tid) noexcept
 {
     if ((target->kernelTid != 0ULL) && (target->kernelTid != tid))
@@ -750,6 +495,7 @@ static bool hasTidConflict(const victorios::sys::ProcessEntry* target, uint64_t 
 
 /// @brief Bind an unbound forked child's client slot and kernel thread identifier.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void registerUnboundForkChild(RequestContext& ctx) noexcept
 {
     const uint64_t requestedTid = ctx.req.regs[1];
@@ -780,6 +526,7 @@ static void registerUnboundForkChild(RequestContext& ctx) noexcept
 /// @param requestedTid Requested kernel thread identifier.
 /// @param bindToken Fork bind authentication token.
 /// @return True when `M6` binding rules allow the registration.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static bool authoriseM6ExplicitTid(const RequestContext& ctx, const victorios::sys::ProcessEntry* target,
     uint64_t requestedTid, uint64_t bindToken) noexcept
 {
@@ -794,6 +541,7 @@ static bool authoriseM6ExplicitTid(const RequestContext& ctx, const victorios::s
 
 /// @brief Register a kernel thread identifier for an explicit target process (`targetPid != 0`).
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void registerExplicitTargetTid(RequestContext& ctx) noexcept
 {
     const uint64_t requestedTid = ctx.req.regs[1];
@@ -821,6 +569,7 @@ static void registerExplicitTargetTid(RequestContext& ctx) noexcept
 
 /// @brief Apply or discard pending setuid/setgid credentials after kernel exec verification.
 /// @param proc Active process entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void resolvePendingSetIdCreds(victorios::sys::ProcessEntry& proc) noexcept
 {
     if (!proc.pendingSetUidValid && !proc.pendingSetGidValid)
@@ -846,6 +595,7 @@ static void resolvePendingSetIdCreds(victorios::sys::ProcessEntry& proc) noexcep
 
 /// @brief Handle `PosixOp::RegisterTid`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void handleRegisterTid(RequestContext& ctx) noexcept
 {
     if (ctx.isM6Caller && (ctx.proc == nullptr)) {
@@ -874,6 +624,7 @@ static void handleRegisterTid(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetCreds`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void handleGetCreds(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -896,6 +647,7 @@ static void handleGetCreds(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetCreds`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void handleSetCreds(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -912,6 +664,7 @@ static void handleSetCreds(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetGroups`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void handleGetGroups(RequestContext& ctx) noexcept
 {
     if ((ctx.proc == nullptr) || (ctx.clientBuf == nullptr)) {
@@ -927,6 +680,7 @@ static void handleGetGroups(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetGroups`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-54
 static void handleSetGroups(RequestContext& ctx) noexcept
 {
     if ((ctx.proc == nullptr) || (ctx.clientBuf == nullptr)) {
@@ -950,6 +704,7 @@ static void handleSetGroups(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetHostname`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-55
 static void handleGetHostname(RequestContext& ctx) noexcept
 {
     if (ctx.clientBuf == nullptr) {
@@ -964,6 +719,7 @@ static void handleGetHostname(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetHostname`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-55
 static void handleSetHostname(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -986,73 +742,8 @@ static void handleSetHostname(RequestContext& ctx) noexcept
     ctx.rep.regs[0]          = 0ULL;
 }
 
-/// @brief Handle `PosixOp::SetPgid`.
-/// @param ctx Active request context.
-static void handleSetPgid(RequestContext& ctx) noexcept
-{
-    if (ctx.proc == nullptr) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-        return;
-    }
-    const int32_t pid  = static_cast<int32_t>(ctx.isM6Caller ? ctx.req.regs[1] : ctx.req.regs[0]);
-    const int32_t pgid = static_cast<int32_t>(ctx.isM6Caller ? ctx.req.regs[2] : ctx.req.regs[1]);
-    ctx.rep.regs[0]    = static_cast<uint64_t>(posixState().procs.setPgid(pid, pgid, ctx.proc->pid));
-}
-
-/// @brief Handle `PosixOp::GetPgid`.
-/// @param ctx Active request context.
-static void handleGetPgid(RequestContext& ctx) noexcept
-{
-    if (ctx.proc == nullptr) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-        return;
-    }
-    const int32_t pid = static_cast<int32_t>(ctx.isM6Caller ? ctx.req.regs[1] : ctx.req.regs[0]);
-    ctx.rep.regs[0]   = static_cast<uint64_t>(posixState().procs.getPgidOf(pid, ctx.proc->pid));
-}
-
-/// @brief Handle `PosixOp::SetSid`.
-/// @param ctx Active request context.
-static void handleSetSid(RequestContext& ctx) noexcept
-{
-    if (ctx.proc == nullptr) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-        return;
-    }
-    ctx.rep.regs[0] = static_cast<uint64_t>(posixState().procs.setSid(ctx.proc->pid));
-}
-
-/// @brief Handle `PosixOp::GetSid`.
-/// @param ctx Active request context.
-static void handleGetSid(RequestContext& ctx) noexcept
-{
-    if (ctx.proc == nullptr) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-        return;
-    }
-    const int32_t pid = static_cast<int32_t>(ctx.isM6Caller ? ctx.req.regs[1] : ctx.req.regs[0]);
-    ctx.rep.regs[0]   = static_cast<uint64_t>(posixState().procs.getSidOf(pid, ctx.proc->pid));
-}
-
-/// @brief Handle `PosixOp::GetRusage`.
-/// @param ctx Active request context.
-static void handleGetRusage(RequestContext& ctx) noexcept
-{
-    if (ctx.proc == nullptr) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoEnt);
-        return;
-    }
-    const int32_t who = static_cast<int32_t>(static_cast<int64_t>(ctx.req.regs[1]));
-    if (who == -1) {
-        ctx.rep.regs[0] = 0ULL;
-        ctx.rep.regs[1] = ctx.proc->childUserTicks;
-        ctx.rep.regs[2] = ctx.proc->childSysTicks;
-    } else {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
-    }
-}
-
 /// @brief Dispatch process, signal, scheduling, and credential operations.
+/// @satisfies VICTORIOS-SRV-POSIX-001-55
 bool dispatchProcOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
 {
     static constexpr PosixOpRoute kRoutes[] = {

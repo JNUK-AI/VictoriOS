@@ -8,7 +8,7 @@ using namespace victorios::sched;
 
 TEST(SchedulerTest, PreparesAlignedInitialKernelThreadStack)
 {
-    alignas(16) std::array<uint8_t, 4096U> stack { };
+    alignas(16) std::array<uint8_t, 4096U> stack {};
     const uint64_t top = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stack.data() + stack.size()));
 
     EXPECT_EQ(prepareKernelThreadStack(32ULL, 0x1000ULL, 0x2000ULL, 1ULL), 0ULL);
@@ -85,7 +85,7 @@ TEST(SchedulerTest, SchedulesRoundRobinBlocksWakesAndExitsCleanly)
 TEST(SchedulerTest, RejectsThreadsBeyondMaxCapacity)
 {
     Scheduler sched;
-    ThreadControlBlock pool[kMaxThreads + 1U] { };
+    ThreadControlBlock pool[kMaxThreads + 1U] {};
     for (size_t i = 0U; i <= kMaxThreads; ++i)
         pool[i].tid = i + 1U;
 
@@ -181,7 +181,7 @@ TEST(SchedulerTest, PrefersHigherPriorityRealTimeThreads)
 
 TEST(SchedulerTest, ThreadHasVmaTableForFileBackedMappings)
 {
-    victorios::sched::ThreadControlBlock t { };
+    victorios::sched::ThreadControlBlock t {};
     EXPECT_EQ(t.vmas[0].virtStart, 0ULL);
     EXPECT_EQ(t.vmas[0].fileBacked, false);
     t.vmas[0].virtStart  = 0x10000ULL;
@@ -422,4 +422,23 @@ TEST(SchedulerTest, DirectHandoffAndWakeDirectEnforceGuards)
     EXPECT_TRUE(sched.directHandoff(1U, &u1, &worker));
     EXPECT_EQ(worker.affinityCpu, 1U);
     EXPECT_EQ(sched.currentThreadForCpu(1U), &worker);
+}
+
+TEST(SchedulerTest, ReportsWhetherAnyPerCpuRunQueueHasQueuedThreads)
+{
+    using namespace victorios::sched;
+    Scheduler sched;
+    sched.setCpuCount(2U);
+    ThreadControlBlock idle0 { .tid = 1U };
+    ThreadControlBlock idle1 { .tid = 2U };
+    ThreadControlBlock t1 { .tid = 3U };
+    ASSERT_TRUE(sched.initialize(&idle0));
+    ASSERT_TRUE(sched.setCpuIdleThread(1U, &idle1));
+    EXPECT_FALSE(sched.hasAnyQueuedReady());
+
+    t1.state = ThreadState::Ready;
+    ASSERT_TRUE(sched.enqueueReadyOnCpu(1U, &t1));
+    EXPECT_TRUE(sched.hasAnyQueuedReady());
+    EXPECT_EQ(sched.scheduleNextForCpu(1U), &t1);
+    EXPECT_FALSE(sched.hasAnyQueuedReady());
 }

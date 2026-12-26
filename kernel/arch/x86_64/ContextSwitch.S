@@ -25,6 +25,7 @@ switchContext:
 .global kernelThreadTrampoline
 .type kernelThreadTrampoline, @function
 kernelThreadTrampoline:
+    call finishContextSwitchAsm
     sti
     movq %r13, %rdi
     call *%r12

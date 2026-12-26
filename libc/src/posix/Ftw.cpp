@@ -15,10 +15,11 @@ namespace {
 /// @param path Path to stat.
 /// @param typeFlags Output type flags.
 /// @return Zero on success, or negative errno.
+/// @satisfies POSIX-2024-FS-001-03
 int64_t ftwStatHook(void* ctx, const char* path, uint32_t& typeFlags) noexcept
 {
     (void)ctx;
-    struct stat st { };
+    struct stat st {};
     if (stat(path, &st) != 0)
         return -static_cast<int64_t>(errno);
     if (S_ISDIR(st.st_mode))
@@ -36,6 +37,7 @@ int64_t ftwStatHook(void* ctx, const char* path, uint32_t& typeFlags) noexcept
 /// @param names Output name array.
 /// @param cap Maximum names.
 /// @return Child count, or negative errno.
+/// @satisfies POSIX-2024-FS-001-03
 int64_t ftwListHook(void* ctx, const char* dirPath, char (*names)[64], size_t cap) noexcept
 {
     (void)ctx;
@@ -64,6 +66,7 @@ int64_t ftwListHook(void* ctx, const char* dirPath, char (*names)[64], size_t ca
 }
 
 /// @brief Bridge context passed to the `nftw` callback.
+/// @satisfies POSIX-2024-FS-001-03
 struct FtwBridge {
     /// @brief User `nftw` callback.
     nftw_fn nfn { nullptr };
@@ -79,12 +82,13 @@ struct FtwBridge {
 /// @param info Walk info.
 /// @param ctx Bridge pointer.
 /// @return Callback stop value.
+/// @satisfies POSIX-2024-FS-001-03
 int nftwTrampoline(const char* path, uint32_t typeFlags, const victorios::libc::FtwInfo& info, void* ctx) noexcept
 {
     auto* bridge = static_cast<FtwBridge*>(ctx);
-    struct stat st { };
+    struct stat st {};
     (void)stat(path, &st);
-    struct FTW ftwbuf { };
+    struct FTW ftwbuf {};
     ftwbuf.base  = static_cast<int>(info.baseOffset);
     ftwbuf.level = info.depth;
     int type     = FTW_F;
@@ -110,6 +114,7 @@ extern "C" {
 /// @param fn Callback invoked for each entry.
 /// @param nopenfd Maximum simultaneously open directories (ignored).
 /// @return Zero on success, callback stop value, or `-1`.
+/// @satisfies POSIX-2024-FS-001-03
 int ftw(const char* path, ftw_fn fn, int nopenfd)
 {
     (void)nopenfd;
@@ -117,13 +122,13 @@ int ftw(const char* path, ftw_fn fn, int nopenfd)
         errno = EINVAL;
         return -1;
     }
-    FtwBridge bridge { };
+    FtwBridge bridge {};
     bridge.ffn = fn;
-    victorios::libc::FtwFsHooks hooks { };
+    victorios::libc::FtwFsHooks hooks {};
     hooks.statFn = &ftwStatHook;
     hooks.listFn = &ftwListHook;
     hooks.ctx    = &bridge;
-    char root[victorios::libc::kMaxFtwPath] { };
+    char root[victorios::libc::kMaxFtwPath] {};
     size_t i = 0U;
     while (path[i] != '\0' && i + 1U < sizeof(root)) {
         root[i] = path[i];
@@ -140,6 +145,7 @@ int ftw(const char* path, ftw_fn fn, int nopenfd)
 /// @param nopenfd Maximum simultaneously open directories (ignored).
 /// @param flags `FTW_PHYS`, `FTW_DEPTH`, or `FTW_CHDIR`.
 /// @return Zero on success, callback stop value, or `-1`.
+/// @satisfies POSIX-2024-FS-001-03
 int nftw(const char* path, nftw_fn fn, int nopenfd, int flags)
 {
     (void)nopenfd;
@@ -147,14 +153,14 @@ int nftw(const char* path, nftw_fn fn, int nopenfd, int flags)
         errno = EINVAL;
         return -1;
     }
-    FtwBridge bridge { };
+    FtwBridge bridge {};
     bridge.nfn   = fn;
     bridge.flags = static_cast<uint32_t>(flags);
-    victorios::libc::FtwFsHooks hooks { };
+    victorios::libc::FtwFsHooks hooks {};
     hooks.statFn = &ftwStatHook;
     hooks.listFn = &ftwListHook;
     hooks.ctx    = &bridge;
-    char root[victorios::libc::kMaxFtwPath] { };
+    char root[victorios::libc::kMaxFtwPath] {};
     size_t i = 0U;
     while (path[i] != '\0' && i + 1U < sizeof(root)) {
         root[i] = path[i];

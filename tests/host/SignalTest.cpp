@@ -80,7 +80,7 @@ TEST(SignalTest, QueuesPopsSignalsTicksItimerAndComputesAltStackFrame)
     EXPECT_EQ(tbl.processPendingMask(), signalBit(kSigNumUsr1) | signalBit(40));
 
     uint64_t threadPending = signalBit(kSigNumInt);
-    PendingSigInfo popped { };
+    PendingSigInfo popped {};
     EXPECT_FALSE(tbl.popDeliverable(threadPending, 0ULL, popped));
 
     ASSERT_TRUE(tbl.popDeliverable(threadPending, ~0ULL, popped));
@@ -187,7 +187,7 @@ TEST(SignalTest, SignalBitAndItimerMapping)
 TEST(SignalTest, QueueFullReturnsFalseAndThreadPendingBitSurvivesQueueDrain)
 {
     victorios::sys::ProcessSignalTable tbl;
-    victorios::sys::PendingSigInfo info { };
+    victorios::sys::PendingSigInfo info {};
     info.sig  = 40;
     info.code = -1;
     info.pid  = 5;
@@ -199,7 +199,7 @@ TEST(SignalTest, QueueFullReturnsFalseAndThreadPendingBitSurvivesQueueDrain)
     // Thread-directed: the pending bit stays while queued instances remain,
     // so the SigReturn cascade can deliver them all.
     victorios::sys::ProcessSignalTable tbl2;
-    victorios::sys::PendingSigInfo tinfo { };
+    victorios::sys::PendingSigInfo tinfo {};
     tinfo.sig       = 41;
     tinfo.code      = -6;
     tinfo.pid       = 7;
@@ -207,7 +207,7 @@ TEST(SignalTest, QueueFullReturnsFalseAndThreadPendingBitSurvivesQueueDrain)
     ASSERT_TRUE(tbl2.enqueueThreadSignal(tinfo));
     ASSERT_TRUE(tbl2.enqueueThreadSignal(tinfo));
     uint64_t threadPending = victorios::sys::signalBit(41);
-    victorios::sys::PendingSigInfo popped { };
+    victorios::sys::PendingSigInfo popped {};
     ASSERT_TRUE(tbl2.popDeliverable(threadPending, ~0ULL, popped, 77ULL));
     EXPECT_NE(threadPending & victorios::sys::signalBit(41), 0ULL); // one remains
     ASSERT_TRUE(tbl2.popDeliverable(threadPending, ~0ULL, popped, 77ULL));
@@ -217,7 +217,7 @@ TEST(SignalTest, QueueFullReturnsFalseAndThreadPendingBitSurvivesQueueDrain)
 
 TEST(SignalTest, Sig2StrAndStr2SigRoundTrip)
 {
-    char name[victorios::libc::kSig2StrMax] { };
+    char name[victorios::libc::kSig2StrMax] {};
     EXPECT_EQ(victorios::libc::sig2strCore(2, nullptr, sizeof(name)), -1);
     EXPECT_EQ(victorios::libc::sig2strCore(2, name, 2U), -1);
     EXPECT_EQ(victorios::libc::sig2strCore(999, name, sizeof(name)), -1);
@@ -237,7 +237,7 @@ TEST(SignalTest, Sig2StrAndStr2SigRoundTrip)
 TEST(SignalTest, SigContAndStopDiscardEachOther)
 {
     victorios::sys::ProcessSignalTable tbl;
-    victorios::sys::PendingSigInfo info { };
+    victorios::sys::PendingSigInfo info {};
     info.sig = victorios::sys::kSigNumStop;
     ASSERT_TRUE(tbl.enqueueSignal(info));
     info.sig = victorios::sys::kSigNumTstp;
@@ -246,7 +246,7 @@ TEST(SignalTest, SigContAndStopDiscardEachOther)
     ASSERT_TRUE(tbl.enqueueSignal(info));
 
     uint64_t threadPending = 0ULL;
-    victorios::sys::PendingSigInfo popped { };
+    victorios::sys::PendingSigInfo popped {};
     ASSERT_TRUE(tbl.popDeliverable(threadPending, ~0ULL, popped));
     EXPECT_EQ(popped.sig, victorios::sys::kSigNumCont);
     EXPECT_FALSE(tbl.popDeliverable(threadPending, ~0ULL, popped));

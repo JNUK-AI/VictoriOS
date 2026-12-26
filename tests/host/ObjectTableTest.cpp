@@ -25,7 +25,7 @@ TEST(ObjectTableTest, CreatesEndpointsAndRegistersSharedFramesWithinCapacity)
     EXPECT_EQ(table.findFrame(0ULL), nullptr);
     EXPECT_EQ(table.findFrame(99ULL), nullptr);
 
-    uint64_t epIds[kMaxEndpoints] { };
+    uint64_t epIds[kMaxEndpoints] {};
     for (size_t i = 0U; i < kMaxEndpoints; ++i) {
         Endpoint* ep = table.createEndpoint(epIds[i]);
         ASSERT_NE(ep, nullptr);
@@ -44,7 +44,7 @@ TEST(ObjectTableTest, CreatesEndpointsAndRegistersSharedFramesWithinCapacity)
     EXPECT_FALSE(table.registerFrame(0x1000ULL, 0ULL, badFrameId));
     EXPECT_FALSE(table.registerFrame(0x1001ULL, 4096ULL, badFrameId));
 
-    uint64_t frameIds[kMaxSharedFrames] { };
+    uint64_t frameIds[kMaxSharedFrames] {};
     for (size_t i = 0U; i < kMaxSharedFrames; ++i) {
         const uint64_t phys = 0x200000ULL + (static_cast<uint64_t>(i) * 4096ULL);
         const bool uncached = (i == 0U);
@@ -64,7 +64,7 @@ TEST(ObjectTableTest, CopiesAndReadsBoundedPathsInsideSharedIpcBuffer)
 {
     auto asStd = [](victorios::types::StringView sv) { return std::string_view(sv.data(), sv.size()); };
 
-    SharedIpcBuffer buf { };
+    SharedIpcBuffer buf {};
     const size_t n1 = copyPathToBuffer(buf, "/etc/motd");
     EXPECT_EQ(n1, 9U);
     EXPECT_EQ(asStd(readPathFromBuffer(buf, n1)), "/etc/motd");

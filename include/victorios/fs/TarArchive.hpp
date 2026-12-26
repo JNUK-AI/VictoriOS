@@ -12,6 +12,7 @@ namespace victorios::fs {
 inline constexpr size_t kTarBlockSize = 512U;
 
 /// @brief 512-byte Uniform Standard Tape Archive (USTAR) file header layout.
+/// @satisfies VICTORIOS-SRV-VFS-001-04
 struct [[gnu::packed]] TarHeader {
     /// @brief Null-terminated entry path relative to archive root.
     char name[100];
@@ -52,13 +53,14 @@ struct [[gnu::packed]] TarHeader {
 static_assert(sizeof(TarHeader) == kTarBlockSize, "TarHeader must be 512 bytes");
 
 /// @brief Read-only descriptor of one parsed entry inside an in-memory TAR image.
+/// @satisfies VICTORIOS-SRV-VFS-001-04
 struct TarEntryView {
     /// @brief Entry path slice relative to archive root.
     victorios::types::StringView name;
     /// @brief Payload byte slice inside the archive backing buffer.
     victorios::types::Span<const uint8_t> data;
     /// @brief Optional normalised link target path when isSymlink is true.
-    victorios::types::StringView linkTarget { };
+    victorios::types::StringView linkTarget {};
     /// @brief Unix permission mode bits parsed from the TAR header.
     uint32_t mode { 0x1A4U };
     /// @brief True when this TAR entry represents a directory ('5').
@@ -68,6 +70,7 @@ struct TarEntryView {
 };
 
 /// @brief Zero-allocation POSIX USTAR archive validator and reader.
+/// @satisfies VICTORIOS-SRV-VFS-001-04
 class TarArchive {
 public:
     /// @brief Parse an ASCII octal field bounded by spaces or null bytes.
@@ -212,7 +215,7 @@ private:
             .name = normalizeEntryName(hdr.name, sizeof(hdr.name)),
             .data = payload,
             .linkTarget
-            = isSym ? normalizeRawName(hdr.linkname, sizeof(hdr.linkname)) : victorios::types::StringView { },
+            = isSym ? normalizeRawName(hdr.linkname, sizeof(hdr.linkname)) : victorios::types::StringView {},
             .mode        = static_cast<uint32_t>(parsedMode & 0xFFFULL),
             .isDirectory = (hdr.typeflag == '5'),
             .isSymlink   = isSym,

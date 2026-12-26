@@ -1,6 +1,5 @@
 #include "common.h"
-int main(void)
-{
+int main(void) {
     unsigned char buf[16];
     memset(buf, 0x42, sizeof(buf));
     buf[9] = 0x99;

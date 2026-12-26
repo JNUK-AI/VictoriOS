@@ -30,7 +30,7 @@ TEST(LibcStringTest, ClassifiesAndConvertsCharacters)
 
 TEST(LibcStringTest, PerformsMemoryCopyMoveSetCmpAndSearch)
 {
-    char buf[16] { };
+    char buf[16] {};
     EXPECT_EQ(victorios::libc::memSet(buf, 'x', 6U), buf);
     buf[6] = '\0';
     EXPECT_STREQ(buf, "xxxxxx");
@@ -41,7 +41,7 @@ TEST(LibcStringTest, PerformsMemoryCopyMoveSetCmpAndSearch)
     victorios::libc::memMove(overlap, overlap + 2, 4U);
     EXPECT_STREQ(overlap, "abcDCD" == nullptr ? "" : "abcdd" == nullptr ? "" : "abcdcd");
 
-    char dst[8] { };
+    char dst[8] {};
     victorios::libc::memCpy(dst, "hello", 6U);
     EXPECT_EQ(victorios::libc::memCmp(dst, "hello", 6U), 0);
     EXPECT_LT(victorios::libc::memCmp("abc", "abd", 3U), 0);
@@ -55,8 +55,8 @@ TEST(LibcStringTest, PerformsMemoryCopyMoveSetCmpAndSearch)
 
 TEST(LibcStringTest, HandlesWordAlignedAndUnalignedMemoryOperations)
 {
-    alignas(16) uint8_t src[320] { };
-    alignas(16) uint8_t dst[320] { };
+    alignas(16) uint8_t src[320] {};
+    alignas(16) uint8_t dst[320] {};
     for (size_t i = 0U; i < sizeof(src); ++i)
         src[i] = static_cast<uint8_t>((i * 37U + 11U) & 0xFFU);
 
@@ -105,12 +105,12 @@ TEST(LibcStringTest, PerformsStringCopyConcatCompareSearchAndTokenize)
     EXPECT_EQ(victorios::libc::strLen("hello"), 5U);
     EXPECT_EQ(victorios::libc::strNlen("hello", 3U), 3U);
 
-    char buf[32] { };
+    char buf[32] {};
     EXPECT_EQ(victorios::libc::strCpy(buf, "foo"), buf);
     EXPECT_EQ(victorios::libc::strCat(buf, "bar"), buf);
     EXPECT_STREQ(buf, "foobar");
 
-    char pad[8] { };
+    char pad[8] {};
     victorios::libc::strNcpy(pad, "hi", 5U);
     EXPECT_EQ(pad[2], '\0');
     EXPECT_EQ(pad[4], '\0');
@@ -202,7 +202,7 @@ TEST(LibcStringTest, MapsErrnoAndSignalsToDescriptions)
 
 TEST(LibcStringTest, ExplicitBzeroOverwritesBufferSafely)
 {
-    uint8_t buf[16] { };
+    uint8_t buf[16] {};
     for (size_t i = 0U; i < sizeof(buf); ++i)
         buf[i] = static_cast<uint8_t>(0xA0U + i);
 

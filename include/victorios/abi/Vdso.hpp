@@ -19,6 +19,7 @@ inline constexpr uint32_t kVdsoMaxReadRetries = 64U;
 inline constexpr uint64_t kVdsoNsPerSecond = 1000000000ULL;
 
 /// @brief Cache-line-aligned clock snapshot published read-only into every Ring-3 address space.
+/// @satisfies VICTORIOS-MK-VDSO
 struct alignas(64) VdsoClockData {
     /// @brief Magic signature equal to `kVdsoMagic`.
     uint64_t magic { 0ULL };
@@ -55,6 +56,7 @@ static_assert(offsetof(VdsoClockData, wallNsecBase) == 40U, "VdsoClockData::wall
 static_assert(offsetof(VdsoClockData, wallTickBase) == 48U, "VdsoClockData::wallTickBase offset mismatch");
 
 /// @brief Torn-read-free local copy of `VdsoClockData` fields returned to callers.
+/// @satisfies VICTORIOS-MK-VDSO
 struct VdsoSnapshot {
     /// @brief Monotonic kernel timer ticks.
     uint64_t timerTicks { 0ULL };
@@ -76,18 +78,22 @@ struct VdsoSnapshot {
 
 /// @brief Open a seqlock write window on `page` by advancing `seq` to an odd value.
 /// @param page Writable kernel-side alias of the shared `vDSO` page.
+/// @satisfies VICTORIOS-MK-VDSO
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates page via atomic builtin
 inline void vdsoWriteBegin(VdsoClockData& page) noexcept
 {
     const uint32_t cur = __atomic_load_n(&page.seq, __ATOMIC_RELAXED);
-    __atomic_store_n(&page.seq, cur + 1U, __ATOMIC_RELEASE);
+    __atomic_store_n(&page.seq, cur + 1U, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
 }
 
 /// @brief Close a seqlock write window on `page` by advancing `seq` to an even value.
 /// @param page Writable kernel-side alias of the shared `vDSO` page.
+/// @satisfies VICTORIOS-MK-VDSO
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates page via atomic builtin
 inline void vdsoWriteEnd(VdsoClockData& page) noexcept
 {
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     const uint32_t cur = __atomic_load_n(&page.seq, __ATOMIC_RELAXED);
     __atomic_store_n(&page.seq, cur + 1U, __ATOMIC_RELEASE);
 }
@@ -96,6 +102,7 @@ inline void vdsoWriteEnd(VdsoClockData& page) noexcept
 /// @param page Pointer to the mapped `VdsoClockData` page.
 /// @param out Output snapshot filled on success.
 /// @return True when a consistent snapshot was read, or false to fall back to a syscall.
+/// @satisfies VICTORIOS-MK-VDSO
 inline bool readVdsoSnapshot(const volatile VdsoClockData* page, VdsoSnapshot& out) noexcept
 {
     if (page == nullptr)
@@ -139,6 +146,7 @@ inline bool readVdsoSnapshot(const volatile VdsoClockData* page, VdsoSnapshot& o
 /// @param outSec Output monotonic seconds since boot.
 /// @param outNsec Output nanoseconds within the second (`0..999999999`).
 /// @return True on success, or false when `timerHz` is zero.
+/// @satisfies VICTORIOS-MK-VDSO
 inline bool computeMonotonicTimespec(const VdsoSnapshot& snap, int64_t& outSec, int64_t& outNsec) noexcept
 {
     if (snap.timerHz == 0ULL)
@@ -159,6 +167,7 @@ inline bool computeMonotonicTimespec(const VdsoSnapshot& snap, int64_t& outSec, 
 /// @param outSec Output epoch seconds clamped to non-negative values.
 /// @param outNsec Output nanoseconds within the second (`0..999999999`).
 /// @return True on success, or false when `timerHz` is zero or values overflow.
+/// @satisfies VICTORIOS-MK-VDSO
 inline bool computeRealtimeTimespec(const VdsoSnapshot& snap, int64_t& outSec, int64_t& outNsec) noexcept
 {
     if (snap.timerHz == 0ULL)

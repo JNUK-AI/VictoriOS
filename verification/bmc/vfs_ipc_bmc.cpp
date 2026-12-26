@@ -21,7 +21,9 @@ using victorios::types::Span;
 
 int main()
 {
-    // 1. DAC permission checks across root, owner, and other callers.
+    // 1. IPC shared buffer covers payload and DAC checks across root, owner, and other callers.
+    static_assert(sizeof(victorios::ipc::SharedIpcBuffer) >= victorios::ipc::kIpcDataMax,
+        "IPC buffer covers payload");
     const uint32_t mode = __VERIFIER_nondet_uint() & 07777U;
     const uint32_t mask = __VERIFIER_nondet_uint() & 7U;
     assert(checkFileAccess(kRootCreds, mode, 1000U, 1000U, 0U));

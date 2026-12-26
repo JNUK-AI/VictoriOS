@@ -1,8 +1,7 @@
 #include "common.h"
 #include <sys/select.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     int fds[2];
     CHECK(pipe(fds) == 0);
     CHECK(write(fds[1], "s", 1U) == 1);

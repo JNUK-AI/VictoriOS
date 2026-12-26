@@ -1,7 +1,6 @@
 #include "common.h"
 #include <time.h>
-int main(void)
-{
+int main(void) {
     time_t t = 86400;
     struct tm tmVal;
     gmtime_r(&t, &tmVal);

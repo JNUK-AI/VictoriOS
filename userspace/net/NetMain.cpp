@@ -9,13 +9,14 @@
 #include <stdint.h>
 
 /// @brief Encapsulated runtime state owned by the Ring-3 network server (`net.elf`).
+/// @satisfies VICTORIOS-SRV-NET-001-01
 struct NetServerState {
     /// @brief Freestanding network stack instance.
     victorios::net::NetStack stack;
     /// @brief Intel `82540EM` (`e1000`) `NIC` driver instance.
     victorios::hal::E1000Nic<victorios::hal::VolatileMmio> nic;
     /// @brief Shared `IPC` buffers indexed by worker slot.
-    victorios::ipc::SharedIpcBuffer* workerBufs[victorios::ipc::kMaxServerWorkers] { };
+    victorios::ipc::SharedIpcBuffer* workerBufs[victorios::ipc::kMaxServerWorkers] {};
     /// @brief True when hardware `NIC` interrupts are enabled.
     bool irqEnabled { false };
     /// @brief True once the server logs its first verified `NIC` interrupt.
@@ -24,6 +25,7 @@ struct NetServerState {
 
 /// @brief Return the singleton runtime state owned by `net.elf`.
 /// @return Mutable reference to the network server state.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static NetServerState& netState() noexcept
 {
     static NetServerState state;
@@ -33,6 +35,7 @@ static NetServerState& netState() noexcept
 /// @brief Convert a 64-bit `IPC` register word into a signed 32-bit argument.
 /// @param value Raw 64-bit register word.
 /// @return Signed 32-bit value.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static int32_t regToInt32(uint64_t value) noexcept
 {
     return static_cast<int32_t>(static_cast<int64_t>(value));
@@ -41,9 +44,10 @@ static int32_t regToInt32(uint64_t value) noexcept
 /// @brief Read a `NetEndpointAddr` value from `SharedIpcBuffer::path`.
 /// @param buf Shared `IPC` page holding serialised address bytes.
 /// @return Deserialised `NetEndpointAddr`.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static victorios::net::NetEndpointAddr readEndpoint(const victorios::ipc::SharedIpcBuffer& buf) noexcept
 {
-    victorios::net::NetEndpointAddr addr { };
+    victorios::net::NetEndpointAddr addr {};
     uint8_t* dst = static_cast<uint8_t*>(static_cast<void*>(&addr));
     for (size_t i = 0U; i < sizeof(addr); ++i)
         dst[i] = static_cast<uint8_t>(buf.path[i]);
@@ -56,6 +60,7 @@ static victorios::net::NetEndpointAddr readEndpoint(const victorios::ipc::Shared
 /// @brief Write a `NetEndpointAddr` value into `SharedIpcBuffer::path`.
 /// @param buf Target shared `IPC` page.
 /// @param addr Address record to serialise.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static void writeEndpoint(victorios::ipc::SharedIpcBuffer& buf, const victorios::net::NetEndpointAddr& addr) noexcept
 {
     const uint8_t* src = static_cast<const uint8_t*>(static_cast<const void*>(&addr));
@@ -65,9 +70,10 @@ static void writeEndpoint(victorios::ipc::SharedIpcBuffer& buf, const victorios:
 
 /// @brief Seed the network stack entropy pool from the kernel and wipe the local buffer.
 /// @param stack Target network stack instance.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static void seedNetworkEntropy(victorios::net::NetStack& stack) noexcept
 {
-    uint8_t netSeed[victorios::sys::kEntropyKeyBytes] { };
+    uint8_t netSeed[victorios::sys::kEntropyKeyBytes] {};
     if (victorios::user::sysGetEntropy(netSeed, sizeof(netSeed)) == 0LL)
         stack.seedEntropy(victorios::types::Span<const uint8_t>(netSeed, sizeof(netSeed)));
     volatile uint8_t* wipePtr = netSeed;
@@ -77,6 +83,7 @@ static void seedNetworkEntropy(victorios::net::NetStack& stack) noexcept
 
 /// @brief Map the primary and per-worker shared `IPC` buffer pages for `net.elf`.
 /// @param state Server state receiving mapped buffer pointers.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static void mapWorkerBuffers(NetServerState& state) noexcept
 {
     if (victorios::user::sysMapFrame(2U, victorios::ipc::kPosixNetBufAddr, true) != 0LL)
@@ -99,6 +106,7 @@ static void mapWorkerBuffers(NetServerState& state) noexcept
 
 /// @brief Map `e1000` `MMIO` and `DMA` regions, initialise the `NIC`, and send an initial `ARP` probe.
 /// @param state Server state owning the `NIC` and network stack.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static void initializeNicHardware(NetServerState& state) noexcept
 {
     const int64_t dmaPhys = victorios::user::sysQueryFramePhys(4U);
@@ -126,6 +134,7 @@ static void initializeNicHardware(NetServerState& state) noexcept
 
 /// @brief Clear hardware `NIC` interrupt status, acknowledge the `IRQ`, and log the first verified interrupt.
 /// @param state Server state owning the `NIC` driver.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static void acknowledgeNicIrq(NetServerState& state) noexcept
 {
     (void)state.nic.readAndClearInterrupts();
@@ -142,6 +151,7 @@ static void acknowledgeNicIrq(NetServerState& state) noexcept
 /// @param op Incoming network operation opcode.
 /// @param sockId Target socket identifier from the request.
 /// @return True when the server must poll the `NIC` before handling `op`.
+/// @satisfies VICTORIOS-SRV-NET-001-01
 static bool operationNeedsNicPoll(
     const victorios::net::NetStack& stack, victorios::ipc::NetOp op, int32_t sockId) noexcept
 {
@@ -170,6 +180,7 @@ static bool operationNeedsNicPoll(
 /// @param op Incoming network operation opcode.
 /// @param sockId Target socket identifier from the request.
 /// @return Current kernel tick count, or zero when polling was skipped.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static uint64_t pollNicIfNeeded(NetServerState& state, victorios::ipc::NetOp op, int32_t sockId) noexcept
 {
     if (!operationNeedsNicPoll(state.stack, op, sockId))
@@ -189,6 +200,7 @@ static uint64_t pollNicIfNeeded(NetServerState& state, victorios::ipc::NetOp op,
 /// @param netBuf Shared `IPC` page receiving payload and source address.
 /// @param req Incoming `IPC` request message.
 /// @param rep Reply message populated with received byte count or timeout metadata.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static void handleRecvFrom(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
     const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -196,11 +208,11 @@ static void handleRecvFrom(NetServerState& state, victorios::ipc::SharedIpcBuffe
     const size_t maxBytes
         = req.regs[1] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[1]) : victorios::ipc::kIpcDataMax;
     const bool peek = req.regs[2] != 0ULL;
-    victorios::net::NetEndpointAddr src { };
+    victorios::net::NetEndpointAddr src {};
     int64_t rc = state.stack.recvFrom(sockId, victorios::types::Span<uint8_t>(netBuf.data, maxBytes), &src, peek);
 
     if ((rc == victorios::abi::kErrAgain) && state.irqEnabled && state.nic.isInitialized()
-        && state.stack.needsHardwareRx(sockId) && (victorios::user::sysIrqWait(5U, 15ULL, 0ULL) > 0LL)) {
+        && state.stack.needsHardwareRx(sockId) && (victorios::user::sysIrqWait(5U, 0ULL, 1ULL) > 0LL)) {
         acknowledgeNicIrq(state);
         const int64_t retryTicksRaw = victorios::user::sysGetTicks();
         const uint64_t retryTicks   = retryTicksRaw > 0LL ? static_cast<uint64_t>(retryTicksRaw) : 0ULL;
@@ -220,11 +232,12 @@ static void handleRecvFrom(NetServerState& state, victorios::ipc::SharedIpcBuffe
 /// @param netBuf Shared `IPC` page carrying endpoint addresses.
 /// @param req Incoming `IPC` request message.
 /// @return Zero on success, or a negative error code cast to `uint64_t`.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static uint64_t handleBind(victorios::net::NetStack& stack, victorios::ipc::SharedIpcBuffer& netBuf,
     const victorios::ipc::IpcMessage& req) noexcept
 {
     const victorios::net::NetEndpointAddr addr = readEndpoint(netBuf);
-    victorios::net::NetEndpointAddr bound { };
+    victorios::net::NetEndpointAddr bound {};
     // else: intentionally unhandled
     const int64_t rc = stack.bind(
         regToInt32(req.regs[0]), addr, bound, (req.regs[1] & 1ULL) != 0ULL, static_cast<uint32_t>(req.regs[1] >> 1U));
@@ -238,10 +251,11 @@ static uint64_t handleBind(victorios::net::NetStack& stack, victorios::ipc::Shar
 /// @param netBuf Shared `IPC` page receiving the peer endpoint.
 /// @param sockId Listening socket identifier.
 /// @return Accepted socket identifier, or a negative error code cast to `uint64_t`.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static uint64_t handleAccept(
     victorios::net::NetStack& stack, victorios::ipc::SharedIpcBuffer& netBuf, int32_t sockId) noexcept
 {
-    victorios::net::NetEndpointAddr peer { };
+    victorios::net::NetEndpointAddr peer {};
     const int64_t rc = stack.accept(sockId, peer);
     if (rc >= 0LL)
         writeEndpoint(netBuf, peer);
@@ -255,6 +269,7 @@ static uint64_t handleAccept(
 /// @param nowTicks Current kernel tick count.
 /// @param rep Reply message populated when handled.
 /// @return True when `req.label` matched a lifecycle operation.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static bool dispatchLifecycleOp(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
     const victorios::ipc::IpcMessage& req, uint64_t nowTicks, victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -299,6 +314,7 @@ static bool dispatchLifecycleOp(NetServerState& state, victorios::ipc::SharedIpc
 /// @param req Incoming `IPC` request message.
 /// @param rep Reply message populated when handled.
 /// @return True when `req.label` matched a data or poll operation.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static bool dispatchDataOp(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
     const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -309,11 +325,12 @@ static bool dispatchDataOp(NetServerState& state, victorios::ipc::SharedIpcBuffe
         const size_t len   = req.regs[1] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[1])
                                                                        : victorios::ipc::kIpcDataMax;
         const bool hasAddr = req.regs[2] != 0ULL;
-        const victorios::net::NetEndpointAddr dst
-            = hasAddr ? readEndpoint(netBuf) : victorios::net::NetEndpointAddr { };
+        const victorios::net::NetEndpointAddr dst = hasAddr ? readEndpoint(netBuf) : victorios::net::NetEndpointAddr {};
 
-        rep.regs[0] = static_cast<uint64_t>(state.stack.sendTo(state.nic, regToInt32(req.regs[0]),
-            victorios::types::Span<const uint8_t>(netBuf.data, len), hasAddr ? &dst : nullptr));
+        int32_t unixTargetId = -1;
+        rep.regs[0]          = static_cast<uint64_t>(state.stack.sendToWithTarget(state.nic, regToInt32(req.regs[0]),
+            victorios::types::Span<const uint8_t>(netBuf.data, len), hasAddr ? &dst : nullptr, unixTargetId));
+        rep.regs[1]          = static_cast<uint64_t>(static_cast<int64_t>(unixTargetId));
         return true;
     }
     case NetOp::RecvFrom:
@@ -323,10 +340,12 @@ static bool dispatchDataOp(NetServerState& state, victorios::ipc::SharedIpcBuffe
         rep.regs[0]
             = static_cast<uint64_t>(state.stack.shutdown(state.nic, regToInt32(req.regs[0]), regToInt32(req.regs[1])));
         return true;
-    case NetOp::Close:
-        state.stack.release(state.nic, regToInt32(req.regs[0]));
-        rep.regs[0] = 0ULL;
+    case NetOp::Close: {
+        const bool closedLast = state.stack.release(state.nic, regToInt32(req.regs[0]));
+        rep.regs[0]           = 0ULL;
+        rep.regs[1]           = closedLast ? 1ULL : 0ULL;
         return true;
+    }
     case NetOp::AddRef:
         rep.regs[0] = static_cast<uint64_t>(state.stack.addRef(regToInt32(req.regs[0])));
         return true;
@@ -348,10 +367,11 @@ static bool dispatchDataOp(NetServerState& state, victorios::ipc::SharedIpcBuffe
 /// @param sockId Target socket identifier.
 /// @param queryPeer True to query the peer endpoint, or false for the local endpoint.
 /// @return Zero on success, or a negative error code cast to `uint64_t`.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static uint64_t handleEndpointNameQuery(
     victorios::net::NetStack& stack, victorios::ipc::SharedIpcBuffer& netBuf, int32_t sockId, bool queryPeer) noexcept
 {
-    victorios::net::NetEndpointAddr addr { };
+    victorios::net::NetEndpointAddr addr {};
     const int64_t rc = queryPeer ? stack.getPeerName(sockId, addr) : stack.getSockName(sockId, addr);
     if (rc == 0LL)
         writeEndpoint(netBuf, addr);
@@ -364,6 +384,7 @@ static uint64_t handleEndpointNameQuery(
 /// @param req Incoming `IPC` request message.
 /// @param rep Reply message populated when handled.
 /// @return True when `req.label` matched an option or administrative operation.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static bool dispatchAdminOp(NetServerState& state, victorios::ipc::SharedIpcBuffer& netBuf,
     const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -408,6 +429,7 @@ static bool dispatchAdminOp(NetServerState& state, victorios::ipc::SharedIpcBuff
 /// @param state Server state holding mapped worker buffers.
 /// @param badge Sender capability badge from the `IPC` message.
 /// @return Pointer to the selected shared `IPC` buffer.
+/// @satisfies VICTORIOS-SRV-NET-001-14
 static victorios::ipc::SharedIpcBuffer* selectWorkerBuffer(const NetServerState& state, uint64_t badge) noexcept
 {
     size_t bufIdx = 0U;
@@ -419,6 +441,7 @@ static victorios::ipc::SharedIpcBuffer* selectWorkerBuffer(const NetServerState&
 }
 
 /// @brief Ring-3 entry point for the network stack and `NIC` driver server (`net.elf`).
+/// @satisfies VICTORIOS-SRV-NET-001-14
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry()
 {
     victorios::user::initServerStackGuard();
@@ -430,9 +453,9 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
     initializeNicHardware(state);
 
     bool hasPendingReply = false;
-    victorios::ipc::IpcMessage pendingRep { };
+    victorios::ipc::IpcMessage pendingRep {};
     for (;;) {
-        victorios::ipc::IpcMessage req { };
+        victorios::ipc::IpcMessage req {};
         const int64_t rc = hasPendingReply ? victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req)
                                            : victorios::user::sysIpcReceive(1U, &req);
         if (rc != 0LL)
@@ -442,7 +465,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
         const uint64_t nowTicks
             = pollNicIfNeeded(state, static_cast<victorios::ipc::NetOp>(req.label), regToInt32(req.regs[0]));
 
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         rep.label          = req.label;
         const bool handled = dispatchLifecycleOp(state, *netBuf, req, nowTicks, rep)
             || dispatchDataOp(state, *netBuf, req, rep) || dispatchAdminOp(state, *netBuf, req, rep);

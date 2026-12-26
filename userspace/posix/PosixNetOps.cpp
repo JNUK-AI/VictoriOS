@@ -3,6 +3,7 @@
 /// @brief Look up a socket descriptor for `ctx`, setting `EBADF` or `ENOTSOCK` on failure.
 /// @param ctx Active request context.
 /// @return Pointer to socket `FdEntry`, or `nullptr` after populating `ctx.rep.regs[0]`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static const victorios::sys::FdEntry* requireSocketFd(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry
@@ -20,10 +21,11 @@ static const victorios::sys::FdEntry* requireSocketFd(RequestContext& ctx) noexc
 
 /// @brief Close a `net.elf` socket handle on rollback paths.
 /// @param sockId Backend socket identifier.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void closeNetSocket(int64_t sockId) noexcept
 {
-    victorios::ipc::IpcMessage cReq { };
-    victorios::ipc::IpcMessage cRep { };
+    victorios::ipc::IpcMessage cReq {};
+    victorios::ipc::IpcMessage cRep {};
     cReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Close);
     cReq.regs[0] = static_cast<uint64_t>(sockId);
     (void)victorios::user::sysIpcCallFast(posixState().activeNetEp, &cReq, &cRep);
@@ -31,6 +33,7 @@ static void closeNetSocket(int64_t sockId) noexcept
 
 /// @brief Handle `PosixOp::Socket`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void handleSocket(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -46,8 +49,8 @@ static void handleSocket(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Socket);
     nReq.regs[0] = ctx.req.regs[1];
     nReq.regs[1] = static_cast<uint64_t>(rawType & 0xFFU);
@@ -76,6 +79,7 @@ static void handleSocket(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::Bind`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void handleBind(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -87,7 +91,7 @@ static void handleBind(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return;
     }
-    victorios::net::NetEndpointAddr bindAddr { };
+    victorios::net::NetEndpointAddr bindAddr {};
     copyToObject(bindAddr, ctx.netBuf->path);
     const int64_t uRc
         = checkAfUnixParentAccess(ctx.proc, ctx.vfsBuf, bindAddr, bindAddr.family == victorios::net::kAfUnix);
@@ -100,8 +104,8 @@ static void handleBind(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPermission);
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Bind);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     nReq.regs[1] = (static_cast<uint64_t>(ctx.proc->creds.euid) << 1U) | (ctx.proc->creds.isRoot() ? 1ULL : 0ULL);
@@ -116,6 +120,7 @@ static void handleBind(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::Listen`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void handleListen(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -126,8 +131,8 @@ static void handleListen(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label      = static_cast<uint64_t>(victorios::ipc::NetOp::Listen);
     nReq.regs[0]    = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     ctx.rep.regs[0] = victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep) == 0LL
@@ -137,6 +142,7 @@ static void handleListen(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::Accept`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void handleAccept(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -147,8 +153,8 @@ static void handleAccept(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Accept);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     if (victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep) != 0LL) {
@@ -176,6 +182,7 @@ static void handleAccept(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::Connect`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void handleConnect(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -190,15 +197,15 @@ static void handleConnect(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return;
     }
-    victorios::net::NetEndpointAddr connAddr { };
+    victorios::net::NetEndpointAddr connAddr {};
     copyToObject(connAddr, ctx.netBuf->path);
     const int64_t uRc = checkAfUnixParentAccess(ctx.proc, ctx.vfsBuf, connAddr, false);
     if (uRc != 0LL) {
         ctx.rep.regs[0] = static_cast<uint64_t>(uRc);
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label      = static_cast<uint64_t>(victorios::ipc::NetOp::Connect);
     nReq.regs[0]    = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     ctx.rep.regs[0] = victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep) == 0LL
@@ -208,6 +215,7 @@ static void handleConnect(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SockSend`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void handleSockSend(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -227,7 +235,7 @@ static void handleSockSend(RequestContext& ctx) noexcept
             ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
             return;
         }
-        victorios::net::NetEndpointAddr dstAddr { };
+        victorios::net::NetEndpointAddr dstAddr {};
         copyToObject(dstAddr, ctx.netBuf->path);
         const int64_t uRc = checkAfUnixParentAccess(ctx.proc, ctx.vfsBuf, dstAddr, false);
         if (uRc != 0LL) {
@@ -236,8 +244,8 @@ static void handleSockSend(RequestContext& ctx) noexcept
         }
     }
     copySpan(ctx.netBuf->data, ctx.clientBuf->data, len);
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label      = static_cast<uint64_t>(victorios::ipc::NetOp::SendTo);
     nReq.regs[0]    = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     nReq.regs[1]    = static_cast<uint64_t>(len);
@@ -248,8 +256,20 @@ static void handleSockSend(RequestContext& ctx) noexcept
     ctx.rep.regs[1] = (entry->flags & victorios::fs::kOpenNonBlock) != 0U ? 1ULL : 0ULL;
 }
 
+/// @brief Drop queued `SCM_RIGHTS` bundles when a plain non-peeking `recv()` consumes data.
+/// @param backendId Receiving socket backend identifier.
+/// @param got Bytes received from `handleSockRecv`.
+/// @param peek True when `MSG_PEEK` leaves payload and rights queued.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
+static void drainScmOnPlainRecv(int32_t backendId, int64_t got, bool peek) noexcept
+{
+    if ((got >= 0LL) && !peek && hasPendingUnixScmRights(backendId))
+        drainUnixScmQueue(backendId);
+}
+
 /// @brief Handle `PosixOp::SockRecv`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-14
 static void handleSockRecv(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -257,13 +277,14 @@ static void handleSockRecv(RequestContext& ctx) noexcept
         return;
     const size_t maxBytes = ctx.req.regs[2] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(ctx.req.regs[2])
                                                                           : victorios::ipc::kIpcDataMax;
+    const bool peek       = (ctx.req.regs[3] & 0x02ULL) != 0ULL;
     size_t end            = 0U;
     LocalUnixPair* pair   = getLocalUnixPair(entry->backendId, end);
     if (pair != nullptr) {
-        const bool peek   = (ctx.req.regs[3] & 0x02ULL) != 0ULL;
         const int64_t got = localUnixRead(*pair, end, ctx.clientBuf->data, maxBytes, peek);
+        drainScmOnPlainRecv(entry->backendId, got, peek);
         if (got >= 0LL) {
-            victorios::net::NetEndpointAddr unixAddr { };
+            victorios::net::NetEndpointAddr unixAddr {};
             unixAddr.family = static_cast<uint16_t>(victorios::net::kAfUnix);
             copyNetEndpointToBuf(ctx.clientBuf->path, &unixAddr);
         } else if (got == victorios::abi::kErrAgain) {
@@ -274,8 +295,8 @@ static void handleSockRecv(RequestContext& ctx) noexcept
         ctx.rep.regs[1] = (entry->flags & victorios::fs::kOpenNonBlock) != 0U ? 1ULL : 0ULL;
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::RecvFrom);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     nReq.regs[1] = static_cast<uint64_t>(maxBytes);
@@ -285,6 +306,7 @@ static void handleSockRecv(RequestContext& ctx) noexcept
         return;
     }
     const int64_t got = static_cast<int64_t>(nRep.regs[0]);
+    drainScmOnPlainRecv(entry->backendId, got, peek);
     if (got >= 0LL) {
         copyNetEndpointToBuf(ctx.clientBuf->path, ctx.netBuf->path);
         if (got > 0LL)
@@ -299,6 +321,7 @@ static void handleSockRecv(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SockShutdown`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-66
 static void handleSockShutdown(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -322,8 +345,8 @@ static void handleSockShutdown(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = 0ULL;
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label      = static_cast<uint64_t>(victorios::ipc::NetOp::Shutdown);
     nReq.regs[0]    = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     nReq.regs[1]    = ctx.req.regs[2];
@@ -335,6 +358,7 @@ static void handleSockShutdown(RequestContext& ctx) noexcept
 /// @brief Shared implementation for `getsockname` and `getpeername`.
 /// @param ctx Active request context.
 /// @param netOp Target `NetOp::SockName` or `NetOp::PeerName`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static void handleSockOrPeerName(RequestContext& ctx, victorios::ipc::NetOp netOp) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -342,14 +366,14 @@ static void handleSockOrPeerName(RequestContext& ctx, victorios::ipc::NetOp netO
         return;
     size_t end = 0U;
     if (getLocalUnixPair(entry->backendId, end) != nullptr) {
-        victorios::net::NetEndpointAddr unixAddr { };
+        victorios::net::NetEndpointAddr unixAddr {};
         unixAddr.family = static_cast<uint16_t>(victorios::net::kAfUnix);
         copyNetEndpointToBuf(ctx.clientBuf->path, &unixAddr);
         ctx.rep.regs[0] = 0ULL;
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(netOp);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     if (victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep) != 0LL) {
@@ -363,6 +387,7 @@ static void handleSockOrPeerName(RequestContext& ctx, victorios::ipc::NetOp netO
 
 /// @brief Handle `PosixOp::SockName`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static void handleSockName(RequestContext& ctx) noexcept
 {
     handleSockOrPeerName(ctx, victorios::ipc::NetOp::SockName);
@@ -370,6 +395,7 @@ static void handleSockName(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::PeerName`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static void handlePeerName(RequestContext& ctx) noexcept
 {
     handleSockOrPeerName(ctx, victorios::ipc::NetOp::PeerName);
@@ -377,6 +403,7 @@ static void handlePeerName(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::GetSockOpt`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static void handleGetSockOpt(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -401,8 +428,8 @@ static void handleGetSockOpt(RequestContext& ctx) noexcept
         }
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::GetSockOpt);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     nReq.regs[1] = ctx.req.regs[2];
@@ -417,6 +444,7 @@ static void handleGetSockOpt(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SetSockOpt`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static void handleSetSockOpt(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry = requireSocketFd(ctx);
@@ -436,8 +464,8 @@ static void handleSetSockOpt(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = 0ULL;
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label      = static_cast<uint64_t>(victorios::ipc::NetOp::SetSockOpt);
     nReq.regs[0]    = static_cast<uint64_t>(static_cast<int64_t>(entry->backendId));
     nReq.regs[1]    = ctx.req.regs[2];
@@ -453,6 +481,7 @@ static void handleSetSockOpt(RequestContext& ctx) noexcept
 /// @param fdFlags Open flags applied to both descriptors.
 /// @param cloexec Close-on-exec flag applied to both descriptors.
 /// @return True when handled locally (success or `EMFILE`).
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static bool tryAllocLocalSocketPair(RequestContext& ctx, uint32_t fdFlags, bool cloexec) noexcept
 {
     PosixServerState& st = posixState();
@@ -486,10 +515,11 @@ static bool tryAllocLocalSocketPair(RequestContext& ctx, uint32_t fdFlags, bool 
 /// @param rawType Raw socket type and flags word.
 /// @param fdFlags Open flags applied to both descriptors.
 /// @param cloexec Close-on-exec flag applied to both descriptors.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static void allocNetSocketPair(RequestContext& ctx, uint32_t rawType, uint32_t fdFlags, bool cloexec) noexcept
 {
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::SocketPair);
     nReq.regs[0] = ctx.req.regs[1];
     nReq.regs[1] = static_cast<uint64_t>(rawType & 0xFFU);
@@ -523,6 +553,7 @@ static void allocNetSocketPair(RequestContext& ctx, uint32_t rawType, uint32_t f
 
 /// @brief Handle `PosixOp::SocketPair`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 static void handleSocketPair(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -551,6 +582,7 @@ static void handleSocketPair(RequestContext& ctx) noexcept
 }
 
 /// @brief Dispatch socket and loopback networking operations.
+/// @satisfies VICTORIOS-SRV-POSIX-001-46
 bool dispatchNetOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
 {
     static constexpr PosixOpRoute kRoutes[] = {
@@ -561,6 +593,8 @@ bool dispatchNetOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
         { victorios::ipc::PosixOp::Connect, &handleConnect },
         { victorios::ipc::PosixOp::SockSend, &handleSockSend },
         { victorios::ipc::PosixOp::SockRecv, &handleSockRecv },
+        { victorios::ipc::PosixOp::SockSendMsg, &handleSockSendMsg },
+        { victorios::ipc::PosixOp::SockRecvMsg, &handleSockRecvMsg },
         { victorios::ipc::PosixOp::SockShutdown, &handleSockShutdown },
         { victorios::ipc::PosixOp::SockName, &handleSockName },
         { victorios::ipc::PosixOp::PeerName, &handlePeerName },

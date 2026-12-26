@@ -18,7 +18,7 @@ int main(void)
 
     int fd = open("/var/log/messages", O_RDONLY);
     CHECK(fd >= 0);
-    char buf[4096]  = { 0 };
+    char buf[4096] = { 0 };
     const ssize_t n = read(fd, buf, sizeof(buf) - 1U);
     close(fd);
     CHECK(n > 0);

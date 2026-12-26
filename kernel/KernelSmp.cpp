@@ -1,10 +1,11 @@
-#include "KernelInternal.hpp"
+#include "KernelDeclarations.hpp"
 
 namespace victorios::kernel {
 
 namespace {
 
 /// @brief Configure `RDRAND` and `CR4.PCIDE` from `CPUID` leaf 1.
+/// @satisfies VICTORIOS-SMP-001-09
 void probeCpuidLeaf1() noexcept
 {
     KernelState& st = kernelState();
@@ -29,6 +30,7 @@ void probeCpuidLeaf1() noexcept
 }
 
 /// @brief Configure `RDSEED`, `UMIP`, `SMEP`, and `SMAP` from `CPUID` leaf 7.
+/// @satisfies VICTORIOS-SMP-001-09
 void probeCpuidLeaf7() noexcept
 {
     KernelState& st = kernelState();
@@ -63,6 +65,7 @@ void probeCpuidLeaf7() noexcept
 /// @param selfCpu Logical index of the initiating CPU.
 /// @param targetCr3 Physical `CR3` root modified, or zero for all CPUs.
 /// @return Bitmask of peer CPU indices to interrupt.
+/// @satisfies VICTORIOS-SMP-001-09
 uint32_t collectShootdownTargets(uint32_t selfCpu, uint64_t targetCr3) noexcept
 {
     KernelState& st         = kernelState();
@@ -72,22 +75,25 @@ uint32_t collectShootdownTargets(uint32_t selfCpu, uint64_t targetCr3) noexcept
         if ((cpu == selfCpu) || (__atomic_load_n(&st.cpuOnline[cpu], __ATOMIC_ACQUIRE) == 0U)) {
             continue;
         }
-        if (broadcastAll || (__atomic_load_n(&st.cpuActiveCr3[cpu], __ATOMIC_SEQ_CST) == targetCr3)) {
-            targetMask |= (1U << cpu);
-        } else if (st.hasPcid && (targetCr3 != 0ULL)) {
+        // Clear cached PCID mappings BEFORE reading cpuActiveCr3 (pairs with loadCr3AndTrack Dekker order).
+        if (st.hasPcid && (targetCr3 != 0ULL)) {
+            const bool clearAll = (targetCr3 == st.kernelPml4Phys);
             for (size_t p = 1U; p < kTrackedPcidCount; ++p) {
-                if (__atomic_load_n(&st.cpuPcidCr3[cpu][p], __ATOMIC_SEQ_CST) == targetCr3) {
+                if (clearAll || (__atomic_load_n(&st.cpuPcidCr3[cpu][p], __ATOMIC_SEQ_CST) == targetCr3)) {
                     __atomic_store_n(&st.cpuPcidCr3[cpu][p], 0ULL, __ATOMIC_SEQ_CST);
                 }
             }
         }
-        // else: intentionally unhandled
+        if (broadcastAll || (__atomic_load_n(&st.cpuActiveCr3[cpu], __ATOMIC_SEQ_CST) == targetCr3)) {
+            targetMask |= (1U << cpu);
+        }
     }
     return targetMask;
 }
 
 /// @brief Configure descriptors, MSRs, and LAPIC state for an Application Processor.
 /// @param idx Logical CPU index for the booting Application Processor.
+/// @satisfies VICTORIOS-SMP-001-09
 void initApCpuState(uint32_t idx) noexcept
 {
     KernelState& st          = kernelState();
@@ -101,6 +107,11 @@ void initApCpuState(uint32_t idx) noexcept
     st.cpuGdt[idx].initialize(ptrToAddr(&st.cpuTss[idx]));
     const victorios::arch::x86_64::GdtDescriptor apGdtr = st.cpuGdt[idx].descriptor();
     loadGdtAndTss(&apGdtr, victorios::arch::x86_64::kSelectorTss);
+
+    st.perCpu[idx].cpuId = static_cast<uint64_t>(idx);
+    writeMsr(victorios::abi::kMsrGsBase, ptrToAddr(&st.perCpu[idx]));
+    writeMsr(victorios::abi::kMsrKernelGsBase, 0ULL);
+
     const victorios::arch::x86_64::IdtDescriptor idtr = st.idt.descriptor();
     loadIdt(&idtr);
 
@@ -114,15 +125,12 @@ void initApCpuState(uint32_t idx) noexcept
     writeMsr(victorios::abi::kMsrLstar, funcToAddr(&syscallEntry));
     writeMsr(victorios::abi::kMsrFmask, victorios::abi::kFmaskValue);
 
-    st.perCpu[idx].cpuId = static_cast<uint64_t>(idx);
     __atomic_store_n(&st.cpuActiveCr3[idx], st.kernelPml4Phys, __ATOMIC_SEQ_CST);
     st.cpuActiveFsBaseValid[idx] = false;
     __atomic_store_n(&st.cpuFpuOwner[idx], nullptr, __ATOMIC_RELEASE);
     for (size_t p = 1U; p < kTrackedPcidCount; ++p) {
         __atomic_store_n(&st.cpuPcidCr3[idx][p], 0ULL, __ATOMIC_RELEASE);
     }
-    writeMsr(victorios::abi::kMsrGsBase, ptrToAddr(&st.perCpu[idx]));
-    writeMsr(victorios::abi::kMsrKernelGsBase, 0ULL);
     st.lapic.initialize(victorios::arch::x86_64::kVectorSpurious);
     __atomic_store_n(&st.cpuOnline[idx], static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     __atomic_fetch_add(&st.onlineCpuCount, 1U, __ATOMIC_ACQ_REL);
@@ -131,6 +139,7 @@ void initApCpuState(uint32_t idx) noexcept
 /// @brief Execute one scheduling poll step inside an Application Processor idle loop.
 /// @param idx Logical CPU index of the executing Application Processor.
 /// @param apTimerStarted In/out flag tracking whether this CPU started its LAPIC timer.
+/// @satisfies VICTORIOS-SMP-001-09
 void runApScheduleStep(uint32_t idx, bool& apTimerStarted) noexcept
 {
     KernelState& st = kernelState();
@@ -158,6 +167,7 @@ void runApScheduleStep(uint32_t idx, bool& apTimerStarted) noexcept
 /// @param cpuId Logical CPU index being started.
 /// @param maxPolls Maximum pause iterations to wait.
 /// @return True when the processor came online within `maxPolls`.
+/// @satisfies VICTORIOS-SMP-001-09
 bool waitForApOnline(uint32_t cpuId, uint64_t maxPolls) noexcept
 {
     KernelState& st = kernelState();
@@ -174,7 +184,9 @@ bool waitForApOnline(uint32_t cpuId, uint64_t maxPolls) noexcept
 /// @param mailbox Pointer to the 4-qword trampoline mailbox.
 /// @param cpuId Logical CPU index to assign.
 /// @param targetApicId Hardware LAPIC identifier of the target processor.
-void startSingleAp(volatile uint64_t* mailbox, uint32_t cpuId, uint8_t targetApicId) noexcept
+/// @return True when the processor came online within bounded polls.
+/// @satisfies VICTORIOS-SMP-001-09
+bool startSingleAp(volatile uint64_t* mailbox, uint32_t cpuId, uint8_t targetApicId) noexcept
 {
     KernelState& st               = kernelState();
     st.cpuLapicIds[cpuId]         = targetApicId;
@@ -189,10 +201,11 @@ void startSingleAp(volatile uint64_t* mailbox, uint32_t cpuId, uint8_t targetApi
     spinDelay(200000ULL);
     const uint8_t startPage = static_cast<uint8_t>(kApTrampolinePhys >> 12U);
     st.lapic.sendStartupIpi(targetApicId, startPage);
-    if (!waitForApOnline(cpuId, 1000000ULL)) {
-        st.lapic.sendStartupIpi(targetApicId, startPage);
-        (void)waitForApOnline(cpuId, 2000000ULL);
+    if (waitForApOnline(cpuId, 1000000ULL)) {
+        return true;
     }
+    st.lapic.sendStartupIpi(targetApicId, startPage);
+    return waitForApOnline(cpuId, 2000000ULL);
 }
 
 /// @brief Copy the real-mode trampoline, wake all APs, and unmap the trampoline page.
@@ -200,6 +213,7 @@ void startSingleAp(volatile uint64_t* mailbox, uint32_t cpuId, uint8_t targetApi
 /// @param pageBackend Active physical page backend.
 /// @param apLapicIds Array of target AP LAPIC identifiers.
 /// @param apTargetCount Number of target APs in `apLapicIds`.
+/// @satisfies VICTORIOS-SMP-001-09
 void launchApplicationProcessors(victorios::mm::PageTableMapper<KernelPageBackend>& mapper,
     const KernelPageBackend& pageBackend, const uint8_t* apLapicIds, uint32_t apTargetCount) noexcept
 {
@@ -217,7 +231,10 @@ void launchApplicationProcessors(victorios::mm::PageTableMapper<KernelPageBacken
         asm volatile("invlpg (%0)" : : "r"(kApTrampolinePhys) : "memory");
         volatile uint64_t* mailbox = static_cast<volatile uint64_t*>(pageBackend.physToVirt(kApMailboxPhys));
         for (uint32_t idx = 0U; idx < apTargetCount; ++idx) {
-            startSingleAp(mailbox, idx + 1U, apLapicIds[idx]);
+            if (!startSingleAp(mailbox, idx + 1U, apLapicIds[idx])) {
+                g_console.writeString("[VICTORIOS] SMP AP bring-up timeout; stopping further AP startup\n");
+                break;
+            }
         }
         (void)mapper.unmapPage4K(st.kernelPml4Phys, kApTrampolinePhys);
         mapper.clearRootEntry(st.kernelPml4Phys, 0U);
@@ -228,6 +245,7 @@ void launchApplicationProcessors(victorios::mm::PageTableMapper<KernelPageBacken
 
 /// @brief Verify cross-CPU TLB shootdowns, reschedule IPIs, and spinlock exclusion.
 /// @param online Number of online logical CPUs.
+/// @satisfies VICTORIOS-SMP-001-09
 void runSmpBootSelfTests(uint32_t online) noexcept
 {
     KernelState& st = kernelState();
@@ -271,24 +289,45 @@ void runSmpBootSelfTests(uint32_t online) noexcept
     }
 }
 
+/// @brief Invalidate a bounded contiguous range of 4 kB pages on the local CPU.
+/// @param alignedVa Page-aligned starting virtual address.
+/// @param effectivePages Positive count of contiguous 4 kB pages.
+/// @satisfies VICTORIOS-SMP-001-09
+void invlpgLocalRange(uint64_t alignedVa, uint64_t effectivePages) noexcept
+{
+    for (uint64_t i = 0ULL; i < effectivePages; ++i) {
+        asm volatile("invlpg (%0)" : : "r"(alignedVa + i * victorios::mm::kPageSize4K) : "memory");
+    }
+}
+
 /// @brief Perform local CPU TLB invalidation for a range or full CR3.
 /// @param targetCr3 Physical `CR3` root modified, or zero for all CPUs.
 /// @param alignedVa Page-aligned starting virtual address, or zero for full flush.
 /// @param effectivePages Positive count of contiguous 4 kB pages.
+/// @satisfies VICTORIOS-SMP-001-18
 void flushLocalTlbRange(uint64_t targetCr3, uint64_t alignedVa, uint64_t effectivePages) noexcept
 {
     constexpr uint64_t kFullFlushPageThreshold = 32ULL;
-    if ((alignedVa == 0ULL) || (effectivePages >= kFullFlushPageThreshold)) {
+    KernelState& st                            = kernelState();
+    const bool smallRange                      = (alignedVa != 0ULL) && (effectivePages < kFullFlushPageThreshold);
+    if (smallRange && (targetCr3 != 0ULL)) {
+        const uint64_t cachedCr3 = __atomic_load_n(&st.cpuActiveCr3[currentCpuId()], __ATOMIC_RELAXED);
+        if ((cachedCr3 == targetCr3) || (targetCr3 == st.kernelPml4Phys)) {
+            invlpgLocalRange(alignedVa, effectivePages);
+            return;
+        }
+    }
+    uint64_t cr3 = 0ULL;
+    asm volatile("mov %%cr3, %0" : "=r"(cr3));
+    const uint64_t pureLocalCr3 = cr3 & ~0xFFFULL & ~(1ULL << 63U);
+    const bool cr3Matches = (targetCr3 == 0ULL) || (targetCr3 == st.kernelPml4Phys) || (pureLocalCr3 == targetCr3);
+    if (!smallRange || !cr3Matches) {
         invalidatePcidCache(targetCr3);
-        uint64_t cr3 = 0ULL;
-        asm volatile("mov %%cr3, %0" : "=r"(cr3));
         cr3 &= ~(1ULL << 63U);
         asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
         return;
     }
-    for (uint64_t i = 0ULL; i < effectivePages; ++i) {
-        asm volatile("invlpg (%0)" : : "r"(alignedVa + i * victorios::mm::kPageSize4K) : "memory");
-    }
+    invlpgLocalRange(alignedVa, effectivePages);
 }
 
 /// @brief Attempt to wake the preferred affinity CPU for `target`.
@@ -296,6 +335,7 @@ void flushLocalTlbRange(uint64_t targetCr3, uint64_t alignedVa, uint64_t effecti
 /// @param selfCpu Logical index of the executing CPU.
 /// @param online Total number of online logical CPUs.
 /// @return True when handled (either sent IPI or no kick needed).
+/// @satisfies VICTORIOS-SMP-001-18
 bool tryKickPreferredCpu(const victorios::sched::ThreadControlBlock* target, uint32_t selfCpu, uint32_t online) noexcept
 {
     KernelState& st = kernelState();
@@ -318,6 +358,7 @@ bool tryKickPreferredCpu(const victorios::sched::ThreadControlBlock* target, uin
 } // namespace
 
 /// @brief Read a 64-bit Model-Specific Register (MSR).
+/// @satisfies VICTORIOS-SMP-001-18
 uint64_t readMsr(uint32_t msr) noexcept
 {
     uint32_t low  = 0U;
@@ -327,6 +368,7 @@ uint64_t readMsr(uint32_t msr) noexcept
 }
 
 /// @brief Write a 64-bit value to a Model-Specific Register (MSR).
+/// @satisfies VICTORIOS-SMP-001-18
 void writeMsr(uint32_t msr, uint64_t value) noexcept
 {
     const uint32_t low  = static_cast<uint32_t>(value);
@@ -335,6 +377,7 @@ void writeMsr(uint32_t msr, uint64_t value) noexcept
 }
 
 /// @brief Clear cached `PCID` mappings matching `pml4` (or all when `pml4` is zero or kernel).
+/// @satisfies VICTORIOS-SMP-001-18
 void invalidatePcidCache(uint64_t pml4) noexcept
 {
     KernelState& st = kernelState();
@@ -349,6 +392,7 @@ void invalidatePcidCache(uint64_t pml4) noexcept
 }
 
 /// @brief Load `CR3` (with `PCID` `NOFLUSH` when valid) and publish the active root.
+/// @satisfies VICTORIOS-SMP-001-18
 void loadCr3AndTrack(uint64_t targetPml4, uint16_t pcid, bool forceFlush) noexcept
 {
     KernelState& st         = kernelState();
@@ -371,6 +415,7 @@ void loadCr3AndTrack(uint64_t targetPml4, uint16_t pcid, bool forceFlush) noexce
 }
 
 /// @brief Write `IA32_FS_BASE` only when it differs from the per-CPU cached value.
+/// @satisfies VICTORIOS-SMP-001-18
 void writeFsBaseIfNeeded(uint64_t fsBase) noexcept
 {
     KernelState& st      = kernelState();
@@ -384,6 +429,7 @@ void writeFsBaseIfNeeded(uint64_t fsBase) noexcept
 }
 
 /// @brief Load CR3 when the target Page Map Level 4 (PML4) differs from the currently active page table root.
+/// @satisfies VICTORIOS-SMP-001-18
 void switchAddressSpaceIfNeeded(uint64_t targetPml4, uint16_t pcid) noexcept
 {
     if (targetPml4 == 0ULL) {
@@ -407,6 +453,7 @@ void switchAddressSpaceIfNeeded(uint64_t targetPml4, uint16_t pcid) noexcept
 }
 
 /// @brief Enable `CR0.WP`, `EFER.NXE`, `CR4.SMEP`, `CR4.SMAP`, and `CR4.UMIP` when supported.
+/// @satisfies VICTORIOS-SMP-001-18
 void enableCpuSecurityFeatures() noexcept
 {
     uint64_t cr0 = 0ULL;
@@ -430,6 +477,7 @@ void enableCpuSecurityFeatures() noexcept
 }
 
 /// @brief Enable `x87` and `SSE2` in `CR0`/`CR4`, restricting `XCR0` to `0x3`.
+/// @satisfies VICTORIOS-SMP-001-18
 void enableSse2() noexcept
 {
     uint64_t cr0 = 0ULL;
@@ -464,6 +512,7 @@ void enableSse2() noexcept
 }
 
 /// @brief Set `CR0.TS` so any unexpected `FPU`/`SSE` instruction traps `#NM`.
+/// @satisfies VICTORIOS-SMP-001-19
 void setCr0Ts() noexcept
 {
     uint64_t cr0 = 0ULL;
@@ -475,12 +524,14 @@ void setCr0Ts() noexcept
 }
 
 /// @brief Clear `CR0.TS` enabling `FPU`/`SSE` register access.
+/// @satisfies VICTORIOS-SMP-001-19
 void clearCr0Ts() noexcept
 {
     asm volatile("clts" : : : "memory");
 }
 
 /// @brief Clear any per-CPU lazy `FPU` ownership pointer referencing `thread`.
+/// @satisfies VICTORIOS-SMP-001-19
 void discardFpuOwnerIfMatching(victorios::sched::ThreadControlBlock* thread) noexcept
 {
     if (thread == nullptr) {
@@ -496,6 +547,7 @@ void discardFpuOwnerIfMatching(victorios::sched::ThreadControlBlock* thread) noe
 }
 
 /// @brief Activate or lazily defer hardware `FPU`/`SSE` ownership for `next`.
+/// @satisfies VICTORIOS-SMP-001-19
 void activateFpuForThread(uint32_t cpuId, victorios::sched::ThreadControlBlock* next) noexcept
 {
     if ((next == nullptr) || !next->isUser || next->isProtectedServer) {
@@ -510,21 +562,45 @@ void activateFpuForThread(uint32_t cpuId, victorios::sched::ThreadControlBlock* 
     }
     clearCr0Ts();
     if ((owner != nullptr) && owner->isUser) {
-        asm volatile("fxsave64 %0" : "=m"(owner->fxState));
-        owner->hasFxState  = true;
-        owner->fpuOwnerCpu = static_cast<signed char>(-1);
+        asm volatile("fxsave64 %0" : "=m"(owner->fxState) : : "memory");
+        __atomic_store_n(&owner->hasFxState, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&owner->fpuOwnerCpu, static_cast<signed char>(-1), __ATOMIC_RELEASE);
     }
-    if (next->hasFxState) {
-        asm volatile("fxrstor64 %0" : : "m"(next->fxState));
+    if (__atomic_load_n(&next->hasFxState, __ATOMIC_ACQUIRE)) {
+        asm volatile("fxrstor64 %0" : : "m"(next->fxState) : "memory");
     } else {
         victorios::mm::zeroizeFxState(next->fxState);
-        asm volatile("fxrstor64 %0" : : "m"(next->fxState));
+        asm volatile("fxrstor64 %0" : : "m"(next->fxState) : "memory");
     }
-    next->fpuOwnerCpu = static_cast<int8_t>(cpuId);
+    __atomic_store_n(&next->fpuOwnerCpu, static_cast<int8_t>(cpuId), __ATOMIC_RELEASE);
     __atomic_store_n(&st.cpuFpuOwner[cpuId], next, __ATOMIC_RELEASE);
 }
 
+/// @brief Wait bounded rounds for all target CPUs to acknowledge the active `TLB` shootdown.
+/// @satisfies VICTORIOS-SMP-001-19
+static void awaitTlbShootdownTargets() noexcept
+{
+    KernelState& st                   = kernelState();
+    constexpr uint64_t kMaxWaitSpins  = 5000000ULL;
+    constexpr uint32_t kMaxWaitRounds = 64U;
+    for (uint32_t round = 0U; (round < kMaxWaitRounds) && !st.tlbShootdown.isComplete(); ++round) {
+        for (uint64_t spin = 0ULL; (spin < kMaxWaitSpins) && !st.tlbShootdown.isComplete(); ++spin) {
+            asm volatile("pause");
+        }
+        if (st.tlbShootdown.isComplete()) {
+            break;
+        }
+        for (uint32_t cpu = 0U; cpu < victorios::smp::kMaxSmpCpus; ++cpu) {
+            if (((st.tlbShootdown.pendingMask & (1U << cpu)) != 0U)
+                && (__atomic_load_n(&st.cpuOnline[cpu], __ATOMIC_ACQUIRE) == 0U)) {
+                (void)st.tlbShootdown.acknowledge(cpu);
+            }
+        }
+    }
+}
+
 /// @brief Invalidate a page range (or full `CR3`) locally and across matching peer CPUs.
+/// @satisfies VICTORIOS-SMP-001-19
 void broadcastTlbShootdownRange(uint64_t targetCr3, uint64_t virtualStart, uint64_t pageCount) noexcept
 {
     KernelState& st               = kernelState();
@@ -551,22 +627,21 @@ void broadcastTlbShootdownRange(uint64_t targetCr3, uint64_t virtualStart, uint6
             st.lapic.sendFixedIpi(st.cpuLapicIds[cpu], victorios::arch::x86_64::kVectorIpiTlbShootdown);
         }
     }
-    constexpr uint64_t kMaxWaitSpins = 5000000ULL;
-    for (uint64_t spin = 0ULL; (spin < kMaxWaitSpins) && !st.tlbShootdown.isComplete(); ++spin) {
-        asm volatile("pause");
-    }
+    awaitTlbShootdownTargets();
     if (!st.tlbShootdown.finish()) {
         (void)st.tlbShootdown.abort();
     }
 }
 
 /// @brief Invalidate one page (or full `CR3` when zero) locally and across all online `AP` cores.
+/// @satisfies VICTORIOS-SMP-001-19
 void broadcastTlbShootdown(uint64_t virtualAddress) noexcept
 {
     broadcastTlbShootdownRange(kernelState().kernelPml4Phys, virtualAddress, 1ULL);
 }
 
 /// @brief Wait approximately `iterations` pause cycles for `AP` startup delays.
+/// @satisfies VICTORIOS-SMP-001-19
 void spinDelay(uint64_t iterations) noexcept
 {
     for (uint64_t i = 0ULL; i < iterations; ++i) {
@@ -575,6 +650,7 @@ void spinDelay(uint64_t iterations) noexcept
 }
 
 /// @brief Send a reschedule `IPI` to all online Application Processors (`AP`).
+/// @satisfies VICTORIOS-SMP-001-19
 void kickAllAps() noexcept
 {
     KernelState& st = kernelState();
@@ -591,6 +667,7 @@ void kickAllAps() noexcept
 }
 
 /// @brief Send a reschedule `IPI` to an idle CPU best suited to run `target`.
+/// @satisfies VICTORIOS-SMP-001-19
 void kickIdleCpuForThread(const victorios::sched::ThreadControlBlock* target) noexcept
 {
     KernelState& st = kernelState();
@@ -615,12 +692,14 @@ void kickIdleCpuForThread(const victorios::sched::ThreadControlBlock* target) no
 }
 
 /// @brief Send a reschedule `IPI` to any idle peer CPU when `AP` scheduling is active.
+/// @satisfies VICTORIOS-SMP-001-20
 void kickIdleApIfNeeded() noexcept
 {
     kickIdleCpuForThread(nullptr);
 }
 
 /// @brief Discover and boot enabled Application Processors (`AP`) from `ACPI` `MADT`.
+/// @satisfies VICTORIOS-SMP-001-20
 void bringUpSmpProcessors(victorios::mm::PageTableMapper<KernelPageBackend>& mapper, KernelPageBackend& pageBackend,
     const victorios::hal::MadtInfo& madtInfo, bool runSelfTests) noexcept
 {
@@ -635,7 +714,7 @@ void bringUpSmpProcessors(victorios::mm::PageTableMapper<KernelPageBackend>& map
     __atomic_store_n(&st.onlineCpuCount, 1U, __ATOMIC_RELEASE);
 
     uint32_t enabledCount = 1U;
-    uint8_t apLapicIds[victorios::smp::kMaxSmpCpus] { };
+    uint8_t apLapicIds[victorios::smp::kMaxSmpCpus] {};
     uint32_t apTargetCount = 0U;
     for (size_t i = 0U; (i < madtInfo.cpuCount) && (enabledCount < victorios::smp::kMaxSmpCpus); ++i) {
         const uint8_t apicId = madtInfo.cpuApicIds[i];
@@ -665,6 +744,7 @@ void bringUpSmpProcessors(victorios::mm::PageTableMapper<KernelPageBackend>& map
 } // namespace victorios::kernel
 
 /// @brief Application Processor entry point invoked by the real-mode trampoline.
+/// @satisfies VICTORIOS-SMP-001-20
 extern "C" [[noreturn]] void apKernelEntry(uint64_t cpuId)
 {
     victorios::kernel::KernelState& st = victorios::kernel::kernelState();

@@ -83,7 +83,7 @@ TEST(IpcSyscallOpsTest, MintAndRevokeEnforceBoundsAndSharedRegionOwnership)
 
 TEST(IpcSyscallOpsTest, FastIpcPackingAndUnpackingPreservePayloadWithoutCapGrants)
 {
-    victorios::abi::SyscallFrame frame { };
+    victorios::abi::SyscallFrame frame {};
     frame.arg1 = 0x1234ULL;
     frame.arg2 = 0xAAAULL;
     frame.arg3 = 0xBBBULL;
@@ -99,7 +99,7 @@ TEST(IpcSyscallOpsTest, FastIpcPackingAndUnpackingPreservePayloadWithoutCapGrant
     EXPECT_EQ(packed.transferCapSlot, kInvalidCapSlot);
     EXPECT_EQ(packed.recvCapSlot, kInvalidCapSlot);
 
-    IpcMessage reply { };
+    IpcMessage reply {};
     reply.label   = 0x5555ULL;
     reply.regs[0] = 1ULL;
     reply.regs[1] = 2ULL;
@@ -112,7 +112,7 @@ TEST(IpcSyscallOpsTest, FastIpcPackingAndUnpackingPreservePayloadWithoutCapGrant
     EXPECT_EQ(frame.arg4, 3ULL);
     EXPECT_EQ(frame.arg5, 4ULL);
 
-    IpcMessage req { };
+    IpcMessage req {};
     req.badge      = 0x12ULL;
     req.label      = 0xABCDULL;
     req.senderTgid = 7ULL;
@@ -176,14 +176,14 @@ TEST(IpcSyscallOpsTest, ComputeAbsRealRemainingTicksIsOverflowSafeAndPositive)
 TEST(IpcSyscallOpsTest, SelectBestFutexWaiterHandoffAndSchedPolicyValidation)
 {
     victorios::sched::Scheduler sched;
-    victorios::sched::ThreadControlBlock idle { };
+    victorios::sched::ThreadControlBlock idle {};
     idle.tid       = 100ULL;
     idle.isCpuIdle = true;
     ASSERT_TRUE(sched.initialize(&idle));
 
-    victorios::sched::ThreadControlBlock t1 { };
-    victorios::sched::ThreadControlBlock t2 { };
-    victorios::sched::ThreadControlBlock t3 { };
+    victorios::sched::ThreadControlBlock t1 {};
+    victorios::sched::ThreadControlBlock t2 {};
+    victorios::sched::ThreadControlBlock t3 {};
     t1.tid             = 1ULL;
     t1.futexKey        = 0x2000ULL;
     t1.schedPriority   = 5;
@@ -229,4 +229,47 @@ TEST(IpcSyscallOpsTest, SelectBestFutexWaiterHandoffAndSchedPolicyValidation)
     EXPECT_EQ(validateSchedSetPolicyArgs(victorios::sched::kSchedOther, -1, true), victorios::abi::kErrInvalidArg);
     EXPECT_EQ(validateSchedSetPolicyArgs(victorios::sched::kSchedOther, victorios::sched::kSchedPriorityMax + 1, true),
         victorios::abi::kErrInvalidArg);
+}
+
+TEST(IpcSyscallOpsTest, TryResolveCapabilitySnapshotMatchesResolveCapability)
+{
+    CNode cnode;
+    const Capability epCap { CapabilityKind::Endpoint, CapabilityRights { kRightRead | kRightWrite }, 55ULL, 9ULL };
+    ASSERT_TRUE(cnode.insert(4U, epCap));
+
+    Capability out {};
+    int64_t err = 0LL;
+
+    EXPECT_TRUE(tryResolveCapabilitySnapshot(
+        nullptr, 4ULL, CapabilityRequirement { CapabilityKind::Endpoint, kRightRead }, out, err));
+    EXPECT_EQ(err, victorios::abi::kErrBadCap);
+    EXPECT_FALSE(out.isValid());
+
+    EXPECT_TRUE(tryResolveCapabilitySnapshot(
+        &cnode, kCNodeSlots, CapabilityRequirement { CapabilityKind::Endpoint, kRightRead }, out, err));
+    EXPECT_EQ(err, victorios::abi::kErrBadCap);
+
+    EXPECT_TRUE(tryResolveCapabilitySnapshot(
+        &cnode, 0ULL, CapabilityRequirement { CapabilityKind::Endpoint, kRightRead }, out, err));
+    EXPECT_EQ(err, victorios::abi::kErrBadCap);
+
+    EXPECT_TRUE(tryResolveCapabilitySnapshot(
+        &cnode, 4ULL, CapabilityRequirement { CapabilityKind::MemoryFrame, kRightRead }, out, err));
+    EXPECT_EQ(err, victorios::abi::kErrBadCap);
+
+    EXPECT_TRUE(tryResolveCapabilitySnapshot(
+        &cnode, 4ULL, CapabilityRequirement { CapabilityKind::Endpoint, kRightGrant }, out, err));
+    EXPECT_EQ(err, victorios::abi::kErrPermission);
+    EXPECT_FALSE(out.isValid());
+
+    EXPECT_TRUE(tryResolveCapabilitySnapshot(
+        &cnode, 4ULL, CapabilityRequirement { CapabilityKind::Endpoint, kRightRead }, out, err));
+    EXPECT_EQ(err, 0LL);
+    EXPECT_TRUE(out.isValid());
+    EXPECT_EQ(out.objectId, 55ULL);
+    EXPECT_EQ(out.badge, 9ULL);
+
+    EXPECT_EQ(validateCapabilitySnapshot(epCap, CapabilityKind::Endpoint, kRightWrite), 0LL);
+    EXPECT_EQ(validateCapabilitySnapshot(epCap, CapabilityKind::Endpoint, kRightGrant), victorios::abi::kErrPermission);
+    EXPECT_EQ(validateCapabilitySnapshot(Capability {}, CapabilityKind::Endpoint, 0U), victorios::abi::kErrBadCap);
 }

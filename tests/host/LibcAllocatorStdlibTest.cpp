@@ -377,7 +377,7 @@ TEST(LibcAllocatorStdlibTest, SortsSearchesGeneratesPrngAndManagesEnvironment)
     EXPECT_EQ(env.get("FOO"), nullptr);
 
     for (int i = 0; i < 20; ++i) {
-        char k[16] { };
+        char k[16] {};
         std::snprintf(k, sizeof(k), "K%d", i);
         EXPECT_EQ(env.set(k, "val", 1, err), 0);
     }

@@ -18,6 +18,7 @@ namespace victorios::types {
 
 /// @brief Trait that removes lvalue or rvalue reference qualifiers from type `T`.
 /// @tparam T Candidate type with or without reference qualifiers.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 template <typename T> struct RemoveReference {
     /// @brief Underlying non-reference type.
     using Type = T;
@@ -25,6 +26,7 @@ template <typename T> struct RemoveReference {
 
 /// @brief Specialisation that strips lvalue reference qualification from `T&`.
 /// @tparam T Underlying referenced type.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 template <typename T> struct RemoveReference<T&> {
     /// @brief Underlying non-reference type.
     using Type = T;
@@ -32,6 +34,7 @@ template <typename T> struct RemoveReference<T&> {
 
 /// @brief Specialisation that strips rvalue reference qualification from `T&&`.
 /// @tparam T Underlying referenced type.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 template <typename T> struct RemoveReference<T&&> {
     /// @brief Underlying non-reference type.
     using Type = T;
@@ -45,6 +48,7 @@ template <typename T> using RemoveReferenceT = typename RemoveReference<T>::Type
 /// @tparam T Deduced value type.
 /// @param value Source object to move from.
 /// @return Rvalue reference bound to `value`.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - forwarding reference parameter required by move
 template <typename T> constexpr RemoveReferenceT<T>&& move(T&& value) noexcept
 {
@@ -55,6 +59,7 @@ template <typename T> constexpr RemoveReferenceT<T>&& move(T&& value) noexcept
 /// @tparam T Explicit template argument encoding the original value category.
 /// @param value Lvalue reference to forward.
 /// @return Reference cast to `T&&`.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - forwarding reference parameter required by forward
 template <typename T> constexpr T&& forward(RemoveReferenceT<T>& value) noexcept
 {
@@ -65,6 +70,7 @@ template <typename T> constexpr T&& forward(RemoveReferenceT<T>& value) noexcept
 /// @tparam T Explicit template argument encoding the original value category.
 /// @param value Rvalue reference to forward.
 /// @return Reference cast to `T&&`.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 template <typename T> constexpr T&& forward(RemoveReferenceT<T>&& value) noexcept
 {
     return static_cast<T&&>(value);
@@ -76,6 +82,7 @@ template <typename T> constexpr T&& forward(RemoveReferenceT<T>&& value) noexcep
 /// @param target Object whose value gets updated.
 /// @param newValue Replacement value moved or copied into `target`.
 /// @return Previous value held by `target`.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 template <typename T, typename U = T> constexpr T exchange(T& target, U&& newValue) noexcept
 {
     T previous = victorios::types::move(target);
@@ -85,6 +92,7 @@ template <typename T, typename U = T> constexpr T exchange(T& target, U&& newVal
 
 /// @brief Primary trait detecting raw object pointers and exposing their pointee type.
 /// @tparam T Candidate type inspected by PointerType.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 template <typename T> struct PointerElement {
     /// @brief False value for non-pointer types.
     static constexpr bool isPointer = false;
@@ -94,6 +102,7 @@ template <typename T> struct PointerElement {
 
 /// @brief Partial specialisation matching raw pointer types `T*`.
 /// @tparam T Pointee type referenced by the pointer.
+/// @satisfies VICTORIOS-SEC-MEM-003-03
 template <typename T> struct PointerElement<T*> {
     /// @brief True value confirming `T*` is a raw pointer type.
     static constexpr bool isPointer = true;
@@ -107,11 +116,13 @@ template <typename T>
 concept PointerType = PointerElement<T>::isPointer;
 
 /// @brief Empty tag type disambiguating freestanding placement `new` calls.
-struct PlacementTag { };
+/// @satisfies VICTORIOS-SEC-MEM-003-03
+struct PlacementTag {};
 
 /// @brief Move-only exclusive owner for a heap or firmware object pointer.
 /// @tparam T Managed object type or `void`.
 /// @tparam Deleter Callable invoked with `T*` when releasing ownership.
+/// @satisfies VICTORIOS-SEC-MEM-003-04
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
 template <typename T, typename Deleter> class UniquePtr {
 public:
@@ -241,15 +252,16 @@ private:
     /// @brief Owned raw pointer, or `nullptr` when empty.
     T* m_ptr { nullptr };
     /// @brief Policy deleter invoked when resetting or destroying a non-null pointer.
-    VICTORIOS_NO_UNIQUE_ADDRESS Deleter m_deleter { };
+    VICTORIOS_NO_UNIQUE_ADDRESS Deleter m_deleter {};
 };
 
 /// @brief Move-only exclusive owner for non-pointer resources such as physical frames.
 /// @tparam Handle Resource handle type such as `uint64_t`.
 /// @tparam Deleter Callable invoked with `Handle` when releasing ownership.
 /// @tparam InvalidValue Sentinel handle value representing an empty state.
+/// @satisfies VICTORIOS-SEC-MEM-003-04
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
-template <typename Handle, typename Deleter, Handle InvalidValue = Handle { }> class OwnedResource {
+template <typename Handle, typename Deleter, Handle InvalidValue = Handle {}> class OwnedResource {
 public:
     /// @brief Construct an empty OwnedResource holding `InvalidValue`.
     constexpr OwnedResource() noexcept = default;
@@ -356,11 +368,12 @@ private:
     /// @brief Owned resource handle, or `InvalidValue` when empty.
     Handle m_handle { InvalidValue };
     /// @brief Policy deleter invoked when resetting or destroying a valid handle.
-    VICTORIOS_NO_UNIQUE_ADDRESS Deleter m_deleter { };
+    VICTORIOS_NO_UNIQUE_ADDRESS Deleter m_deleter {};
 };
 
 /// @brief Non-owning pointer wrapper forbidding default and `nullptr` construction at compile time.
 /// @tparam Ptr Raw pointer type satisfying `PointerType`.
+/// @satisfies VICTORIOS-SEC-MEM-003-04
 template <PointerType Ptr> class NotNull {
 public:
     /// @brief Pointee type underlying `Ptr`.
@@ -451,6 +464,7 @@ private:
 
 /// @brief Scope-bound cleanup guard invoking a callable on scope exit unless dismissed.
 /// @tparam Fn Callable type taking zero arguments.
+/// @satisfies VICTORIOS-SEC-MEM-003-04
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
 template <typename Fn> class ScopeExit {
 public:
@@ -511,6 +525,7 @@ private:
 /// @tparam Fn Deduced callable type.
 /// @param fn Cleanup callable moved into the returned ScopeExit guard.
 /// @return Active ScopeExit guard managing `fn`.
+/// @satisfies VICTORIOS-SEC-MEM-003-04
 template <typename Fn> [[nodiscard]] constexpr ScopeExit<RemoveReferenceT<Fn>> makeScopeExit(Fn&& fn) noexcept
 {
     return ScopeExit<RemoveReferenceT<Fn>>(victorios::types::forward<Fn>(fn));
@@ -523,6 +538,7 @@ template <typename Fn> [[nodiscard]] constexpr ScopeExit<RemoveReferenceT<Fn>> m
 /// @param ptr Target storage address.
 /// @param tag Disambiguating freestanding placement tag.
 /// @return Unchanged storage pointer `ptr`.
+/// @satisfies VICTORIOS-SEC-MEM-003-04
 // misra-cpp23-exempt: MISRA-M23-004 (constexpr-cpp23) - freestanding placement new without host STL
 inline void* operator new(size_t size, void* ptr, victorios::types::PlacementTag tag) noexcept
 {

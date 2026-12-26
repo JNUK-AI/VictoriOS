@@ -1,9 +1,8 @@
 #include "common.h"
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     const char* path = "/tmp/ansi_fopen.txt";
-    FILE* f          = fopen(path, "w");
+    FILE* f = fopen(path, "w");
     CHECK(f != NULL);
     CHECK(fprintf(f, "line=%d\n", 9) > 0);
     CHECK(fclose(f) == 0);

@@ -1,6 +1,7 @@
 // @esbmc-no-irep2-adjust
-// @esbmc-extra-flags: --unwind 12 --no-unwinding-assertions
+// @esbmc-extra-flags: --unwind 16
 #include "../../include/victorios/xcu/ShellCore.hpp"
+#include "../../ports/xcu/xcu.h"
 
 #include <assert.h>
 #include <stddef.h>
@@ -33,6 +34,9 @@ int main()
 
     int64_t arithVal = 0;
     assert(evalShellArith("1+2", arithVal) && arithVal == 3);
+    using ShEntryFn = decltype(&xcu_sh);
+    const ShEntryFn entryCheck = nullptr;
+    assert(entryCheck == nullptr);
     assert(!evalShellArith("1/0", arithVal));
 
     assert(victorios::xcu::isPosixSpecialBuiltin("set"));

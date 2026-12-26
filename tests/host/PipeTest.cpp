@@ -14,7 +14,7 @@ TEST(PipeTest, TransfersBytesInFifoOrderWithWrapAroundAndCapLimits)
     EXPECT_FALSE(pipe.isActive());
 
     const uint8_t sample[4] = { 'p', 'i', 'p', 'e' };
-    uint8_t out[4] { };
+    uint8_t out[4] {};
     EXPECT_EQ(pipe.write(sample), kErrBadCap);
     EXPECT_EQ(pipe.read(out), kErrBadCap);
 
@@ -70,7 +70,7 @@ TEST(PipeTest, HandlesRefcountsEofOnWriterCloseAndEpipeOnReaderClose)
     EXPECT_EQ(pipe.writerCount(), 0U);
     EXPECT_TRUE(pipe.isActive());
 
-    uint8_t out[8] { };
+    uint8_t out[8] {};
     EXPECT_EQ(pipe.peek(victorios::types::Span<uint8_t>(out, 2U)), 2LL);
     EXPECT_EQ(out[0], 'o');
     EXPECT_EQ(out[1], 'k');

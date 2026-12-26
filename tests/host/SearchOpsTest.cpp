@@ -24,7 +24,7 @@ uint64_t strHash(const void* key)
 
 TEST(SearchOpsTest, HashTableInsertFindAndDelete)
 {
-    SearchHashTable t { };
+    SearchHashTable t {};
     t.hash     = &strHash;
     t.cmp      = &strCmp;
     bool found = false;
@@ -59,7 +59,7 @@ TEST(SearchOpsTest, HashTableInsertFindAndDelete)
 
 TEST(SearchOpsTest, TreeInsertFindWalkAndDelete)
 {
-    SearchTree t { };
+    SearchTree t {};
     t.cmp              = &strCmp;
     const char* keys[] = { "delta", "bravo", "alpha", "charlie", "echo" };
     for (size_t i = 0U; i < 5U; ++i)

@@ -10,11 +10,11 @@ using namespace victorios::hal;
 
 struct MockAhciMmio {
     static constexpr uint32_t kMaxRegs = 0x400U;
-    static inline uint32_t regs[kMaxRegs] { };
+    static inline uint32_t regs[kMaxRegs] {};
     static inline uint8_t* dmaBase { nullptr };
     static inline uint64_t dmaPhysBase { 0ULL };
-    static inline std::vector<uint8_t> disk { };
-    static inline uint16_t identifyWords[256] { };
+    static inline std::vector<uint8_t> disk {};
+    static inline uint16_t identifyWords[256] {};
     static inline bool forceTaskFileError { false };
     static inline uint32_t lastCommand { 0U };
     static inline uint32_t commandCount { 0U };
@@ -129,7 +129,7 @@ static_assert(MmioDevice<MockAhciMmio>);
 
 TEST(AhciBlockTest, InitializesReadsWritesMultiChunkAndFlushesSectors)
 {
-    alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] { };
+    alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] {};
     MockAhciMmio::reset(64ULL);
     MockAhciMmio::dmaBase     = dma;
     MockAhciMmio::dmaPhysBase = 0x20000000ULL;
@@ -161,7 +161,7 @@ TEST(AhciBlockTest, InitializesReadsWritesMultiChunkAndFlushesSectors)
 
 TEST(AhciBlockTest, Supports28BitFallbackAndRejectsInvalidPortsOrErrors)
 {
-    alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] { };
+    alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] {};
     MockAhciMmio::reset(32ULL);
     MockAhciMmio::dmaBase     = dma;
     MockAhciMmio::dmaPhysBase = 0x30000000ULL;
@@ -184,7 +184,7 @@ TEST(AhciBlockTest, Supports28BitFallbackAndRejectsInvalidPortsOrErrors)
     ASSERT_TRUE(blk.initialize(0x100000ULL, dma, 0x30000000ULL, 1U));
     EXPECT_EQ(blk.sectorCount(), 32ULL);
 
-    uint8_t oneSec[kAhciSectorSize] { };
+    uint8_t oneSec[kAhciSectorSize] {};
     EXPECT_FALSE(blk.readSectors(30ULL, 4U, victorios::types::Span<uint8_t>(oneSec, sizeof(oneSec))));
     EXPECT_FALSE(blk.readSectors(0ULL, 1U, victorios::types::Span<uint8_t>(oneSec, 128U)));
     EXPECT_FALSE(blk.writeSectors(32ULL, 1U, victorios::types::Span<const uint8_t>(oneSec, sizeof(oneSec))));

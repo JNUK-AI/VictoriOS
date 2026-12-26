@@ -1,6 +1,8 @@
+#include "victorios/ipc/Capability.hpp"
 #include "victorios/ipc/CNode.hpp"
 #include "victorios/ipc/Endpoint.hpp"
 #include "victorios/ipc/ObjectTable.hpp"
+#include "victorios/ipc/ServiceProtocol.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -45,32 +47,34 @@ static void verifyEndpoint()
 
     victorios::ipc::Endpoint ep(10ULL);
     const victorios::ipc::IpcMessage invalidGrant {
-        .label = 1ULL,
-        .badge = 0ULL,
-        .regs = { 0ULL, 0ULL, 0ULL, 0ULL },
+        .label           = 1ULL,
+        .badge           = 0ULL,
+        .regs            = { 0ULL, 0ULL, 0ULL, 0ULL },
         .transferCapSlot = 1U,
-        .recvCapSlot = 1U,
+        .recvCapSlot     = 1U,
     };
     VICTORIOS_VERIFY_ASSERT(ep.send(nullptr, invalidGrant, victorios::ipc::IpcSendOptions {}, sched)
         == victorios::ipc::IpcResult::InvalidArg);
     VICTORIOS_VERIFY_ASSERT(ep.send(&client, invalidGrant, victorios::ipc::IpcSendOptions {}, sched)
-        == victorios::ipc::IpcResult::PermissionDenied);
+        == victorios::ipc::IpcResult::InvalidArg);
 
     // Server receives first and blocks, then client sends and delivers immediately.
     victorios::ipc::IpcMessage recvMsg {};
     VICTORIOS_VERIFY_ASSERT(ep.receive(&server, recvMsg, sched) == victorios::ipc::IpcResult::Blocked);
     VICTORIOS_VERIFY_ASSERT(ep.receiveWaiterCount() == 1U);
     VICTORIOS_VERIFY_ASSERT(sched.scheduleNext() == &client);
+    VICTORIOS_VERIFY_ASSERT(ep.send(&client, invalidGrant, victorios::ipc::IpcSendOptions {}, sched)
+        == victorios::ipc::IpcResult::PermissionDenied);
 
     const uint64_t label = __VERIFIER_nondet_ulong();
-    const uint64_t arg0 = __VERIFIER_nondet_ulong();
+    const uint64_t arg0  = __VERIFIER_nondet_ulong();
     const uint64_t badge = __VERIFIER_nondet_ulong();
     const victorios::ipc::IpcMessage sendMsg {
-        .label = label,
-        .badge = 0ULL,
-        .regs = { arg0, 2ULL, 3ULL, 4ULL },
+        .label           = label,
+        .badge           = 0ULL,
+        .regs            = { arg0, 2ULL, 3ULL, 4ULL },
         .transferCapSlot = victorios::ipc::kInvalidCapSlot,
-        .recvCapSlot = victorios::ipc::kInvalidCapSlot,
+        .recvCapSlot     = victorios::ipc::kInvalidCapSlot,
     };
     VICTORIOS_VERIFY_ASSERT(ep.send(&client, sendMsg, victorios::ipc::IpcSendOptions { .senderBadge = badge }, sched)
         == victorios::ipc::IpcResult::Delivered);
@@ -95,11 +99,11 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == &client);
 
     const victorios::ipc::IpcMessage replyMsg {
-        .label = 0x99ULL,
-        .badge = 0ULL,
-        .regs = { 42ULL, 0ULL, 0ULL, 0ULL },
+        .label           = 0x99ULL,
+        .badge           = 0ULL,
+        .regs            = { 42ULL, 0ULL, 0ULL, 0ULL },
         .transferCapSlot = victorios::ipc::kInvalidCapSlot,
-        .recvCapSlot = victorios::ipc::kInvalidCapSlot,
+        .recvCapSlot     = victorios::ipc::kInvalidCapSlot,
     };
     VICTORIOS_VERIFY_ASSERT(ep.reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(replyBuf.label == 0x99ULL);
@@ -111,11 +115,11 @@ static void verifyEndpoint()
 
     // Queue capacity constant and stale replyTargetPtr fallback check.
     VICTORIOS_VERIFY_ASSERT(victorios::ipc::kEndpointQueueCapacity == 128U);
-    server.replyTargetTid = client.tid;
-    server.replyTargetPtr = &idle; // stale pointer with mismatched tid
+    server.replyTargetTid  = client.tid;
+    server.replyTargetPtr  = &idle; // stale pointer with mismatched tid
     client.waitingForReply = true;
-    client.pendingIpc = &replyBuf;
-    client.state = victorios::sched::ThreadState::Blocked;
+    client.pendingIpc      = &replyBuf;
+    client.state           = victorios::sched::ThreadState::Blocked;
     VICTORIOS_VERIFY_ASSERT(victorios::ipc::Endpoint::reply(&server, replyMsg, sched, nullptr, true)
         == victorios::ipc::IpcResult::Delivered);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetPtr == nullptr);
@@ -124,7 +128,7 @@ static void verifyEndpoint()
 
     // Unlink blocked caller through ObjectTable and verify O(1) lookup plus Exited rejection.
     victorios::ipc::ObjectTable table;
-    uint64_t objId = 0ULL;
+    uint64_t objId                  = 0ULL;
     victorios::ipc::Endpoint* tblEp = table.createEndpoint(objId);
     VICTORIOS_VERIFY_ASSERT(tblEp != nullptr);
     VICTORIOS_VERIFY_ASSERT(table.findEndpoint(objId) == tblEp);
@@ -139,11 +143,11 @@ static void verifyEndpoint()
     VICTORIOS_VERIFY_ASSERT(tblEp->sendWaiterCount() == 0U);
     VICTORIOS_VERIFY_ASSERT(client.pendingSend == nullptr && !client.waitingForReply);
 
-    server.replyTargetTid = client.tid;
-    server.replyTargetPtr = &client;
+    server.replyTargetTid  = client.tid;
+    server.replyTargetPtr  = &client;
     client.waitingForReply = true;
-    client.pendingIpc = &replyBuf;
-    client.state = victorios::sched::ThreadState::Exited;
+    client.pendingIpc      = &replyBuf;
+    client.state           = victorios::sched::ThreadState::Exited;
     VICTORIOS_VERIFY_ASSERT(
         victorios::ipc::Endpoint::reply(&server, replyMsg, sched) == victorios::ipc::IpcResult::NoWaiter);
     VICTORIOS_VERIFY_ASSERT(server.replyTargetTid == victorios::sched::kInvalidTid);
@@ -151,10 +155,10 @@ static void verifyEndpoint()
 
     // CPU-local worker selection picks waiting receiver on caller CPU ahead of FIFO head.
     victorios::sched::ThreadControlBlock srvCpu1;
-    srvCpu1.tid = 4ULL;
+    srvCpu1.tid         = 4ULL;
     srvCpu1.affinityCpu = 1U;
     victorios::sched::ThreadControlBlock client2;
-    client2.tid = 5ULL;
+    client2.tid         = 5ULL;
     client2.affinityCpu = 1U;
     VICTORIOS_VERIFY_ASSERT(sched.addThread(&srvCpu1));
     VICTORIOS_VERIFY_ASSERT(sched.addThread(&client2));
@@ -179,6 +183,15 @@ static void verifyEndpoint()
 int main()
 {
     verifyEndpoint();
+    const victorios::ipc::Capability cap {
+        .kind     = victorios::ipc::CapabilityKind::Endpoint,
+        .rights   = victorios::ipc::CapabilityRights { victorios::ipc::kRightRead | victorios::ipc::kRightWrite },
+        .objectId = 10ULL,
+        .badge    = 1ULL,
+    };
+    VICTORIOS_VERIFY_ASSERT(cap.hasRights(victorios::ipc::kRightWrite));
+    VICTORIOS_VERIFY_ASSERT(sizeof(victorios::ipc::SharedIpcBuffer) >= victorios::ipc::kIpcDataMax);
+    VICTORIOS_VERIFY_ASSERT(victorios::ipc::kIpcPathMax > 0U);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

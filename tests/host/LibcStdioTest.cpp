@@ -188,7 +188,7 @@ public:
         return &buffer;
     }
 
-    victorios::ipc::SharedIpcBuffer buffer { };
+    victorios::ipc::SharedIpcBuffer buffer {};
     uint64_t lastOp { 0ULL };
     int64_t nextReply { 3LL };
 };
@@ -224,7 +224,7 @@ TEST(LibcStdioTest, ParsesAllScanfSpecifiersIncludingSuppressionAndAlloc)
 {
     int a          = 0;
     unsigned int b = 0U;
-    char word[16] { };
+    char word[16] {};
     char* mStr    = nullptr;
     double d      = 0.0;
     int charsRead = 0;
@@ -241,7 +241,7 @@ TEST(LibcStdioTest, ParsesAllScanfSpecifiersIncludingSuppressionAndAlloc)
     EXPECT_DOUBLE_EQ(d, 2.5);
     EXPECT_EQ(charsRead, 27);
 
-    char scanBuf[16] { };
+    char scanBuf[16] {};
     EXPECT_EQ(scanHelper("abc123", "%[a-z]", scanBuf), 1);
     EXPECT_STREQ(scanBuf, "abc");
     EXPECT_EQ(scanHelper("123abc", "%[^a-z]", scanBuf), 1);
@@ -259,7 +259,7 @@ TEST(LibcStdioTest, ParsesAllScanfSpecifiersIncludingSuppressionAndAlloc)
     unsigned long long ull = 0ULL;
     unsigned int uo        = 0U;
     void* ptrOut           = nullptr;
-    char ch3[4] { };
+    char ch3[4] {};
     int i1    = 0;
     int i2    = 0;
     int i3    = 0;
@@ -347,7 +347,7 @@ TEST(LibcStdioTest, FormatsHexFloatsExactly)
             uint64_t m;
             uint16_t se;
         } i;
-    } ld80 { };
+    } ld80 {};
     ld80.f   = 0.0L;
     ld80.i.m = 1ULL << 63U;
     EXPECT_EQ(formatHelper("%La", ld80.f), "0x1p-16382");
@@ -449,12 +449,12 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
     io.fileData.assign(text, text + sizeof(text) - 1U);
     victorios::libc::StreamOps<MockFileIo> ops(io, &std::realloc, &std::free);
 
-    uint8_t rbuf[64] { };
+    uint8_t rbuf[64] {};
     victorios::libc::FileStream rstream { 3, true, false, false, false, false, false, victorios::libc::BufferMode::Full,
         rbuf, sizeof(rbuf), 0U, 0U, 0U, false, 0U, nullptr };
 
     int err = 0;
-    char line[32] { };
+    char line[32] {};
     ASSERT_NE(ops.getLineFixed(line, sizeof(line), &rstream, err), nullptr);
     EXPECT_STREQ(line, "line1\n");
     EXPECT_EQ(ops.tell(&rstream, err), 6LL);
@@ -481,7 +481,7 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
         victorios::libc::BufferMode::Unbuffered, nullptr, 0U, 0U, 0U, 0U, false, 0U, nullptr };
     EXPECT_EQ(ops.writeBytes(&ustream, "ub", 2U, err), 2U);
     io.readPos = 0U;
-    char ubuf[4] { };
+    char ubuf[4] {};
     EXPECT_EQ(ops.readBytes(&ustream, ubuf, 4U, err), 4U);
     EXPECT_EQ(ops.ungetChar(&ustream, 'Q'), 'Q');
     EXPECT_EQ(ops.ungetChar(&ustream, 'Z'), -1);
@@ -496,7 +496,7 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
     EXPECT_EQ(ops.getDelim({ &dynLine, &dynCap }, '\n', &ustream, std::realloc, err), 161LL);
     std::free(dynLine);
 
-    victorios::libc::FileStream badStream { };
+    victorios::libc::FileStream badStream {};
     EXPECT_EQ(ops.flush(&badStream, err), -1);
     EXPECT_EQ(ops.writeBytes(&badStream, "x", 1U, err), 0U);
     EXPECT_EQ(ops.readBytes(&badStream, ubuf, 1U, err), 0U);
@@ -505,7 +505,7 @@ TEST(LibcStdioTest, StreamsBufferFlushSeekUngetAndGetdelim)
     EXPECT_EQ(ops.close(&badStream, err), -1);
 
     io.writtenData.clear();
-    uint8_t wbuf[16] { };
+    uint8_t wbuf[16] {};
     victorios::libc::FileStream wstream { 3, false, true, false, false, false, false, victorios::libc::BufferMode::Line,
         wbuf, sizeof(wbuf), 0U, 0U, 0U, false, 0U, nullptr };
     EXPECT_EQ(ops.writeBytes(&wstream, "hi", 2U, err), 2U);
@@ -522,9 +522,9 @@ TEST(LibcStdioTest, MemoryStreamsSupportFmemopenAndOpenMemstreamSemantics)
 
     // fmemopen-style fixed buffer: reads stop at the content end, and a
     // read at EOF leaves the caller's buffer untouched.
-    char buf[16] { };
+    char buf[16] {};
     std::memcpy(buf, "hello", 6U);
-    victorios::libc::FileStream fmem { };
+    victorios::libc::FileStream fmem {};
     fmem.readable = true;
     fmem.writable = true;
     fmem.mode     = victorios::libc::BufferMode::Unbuffered;
@@ -560,7 +560,7 @@ TEST(LibcStdioTest, MemoryStreamsSupportFmemopenAndOpenMemstreamSemantics)
     ASSERT_NE(grow, nullptr);
     char* outPtr   = nullptr;
     size_t outSize = 0U;
-    victorios::libc::FileStream ms { };
+    victorios::libc::FileStream ms {};
     ms.readable   = true;
     ms.writable   = true;
     ms.mode       = victorios::libc::BufferMode::Unbuffered;
@@ -598,7 +598,7 @@ TEST(LibcStdioTest, ExercisesIpcClientOpenReadSeekClose)
     EXPECT_EQ(client.openPath("", 0, 0644U, err), -1);
     EXPECT_EQ(client.openPath(nullptr, 0, 0644U, err), -1);
 
-    char buf[8] { };
+    char buf[8] {};
     EXPECT_EQ(client.readFd(3, buf, 5U, err), 5LL);
     EXPECT_EQ(std::memcmp(buf, "hello", 5U), 0);
     EXPECT_EQ(client.seekFd(3, 0LL, 0, err), 3LL);
@@ -699,7 +699,7 @@ TEST(LibcStdioTest, ScanfPercentMFailsClosedOnOomAndLongDoubleSyncsVaList)
 
     // %Lf in parseScanf parses into long double*.
     long double parsedLd = 0.0L;
-    char tail[8] { };
+    char tail[8] {};
     ASSERT_EQ(scanHelper("6.5 tail", "%Lf %7s", &parsedLd, tail), 2);
     EXPECT_DOUBLE_EQ(static_cast<double>(parsedLd), 6.5);
     EXPECT_STREQ(tail, "tail");
@@ -707,8 +707,8 @@ TEST(LibcStdioTest, ScanfPercentMFailsClosedOnOomAndLongDoubleSyncsVaList)
     // Memory stream seek/write overflow guards fail closed with EOVERFLOW (75).
     MockFileIo io;
     victorios::libc::StreamOps<MockFileIo> ops(io, &std::realloc, &std::free);
-    uint8_t memBuf[16] { };
-    victorios::libc::FileStream ms { };
+    uint8_t memBuf[16] {};
+    victorios::libc::FileStream ms {};
     ms.readable = true;
     ms.writable = true;
     ms.mem      = memBuf;

@@ -15,6 +15,7 @@ namespace victorios::user {
 /// @param arg1 Second argument passed in RSI.
 /// @param arg2 Third argument passed in RDX.
 /// @return Signed 64-bit return code from the microkernel in RAX.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t rawSyscall3(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2) noexcept
 {
     int64_t result  = static_cast<int64_t>(number);
@@ -35,6 +36,7 @@ inline int64_t rawSyscall3(uint64_t number, uint64_t arg0, uint64_t arg1, uint64
 /// @param arg2 Third argument passed in RDX.
 /// @param arg3 Fourth argument passed in R10.
 /// @return Signed 64-bit return code from the microkernel in RAX.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t rawSyscall4(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2, uint64_t arg3) noexcept
 {
     int64_t result                      = static_cast<int64_t>(number);
@@ -53,6 +55,7 @@ inline int64_t rawSyscall4(uint64_t number, uint64_t arg0, uint64_t arg1, uint64
 /// @param text Null-terminated ASCII string literal or buffer.
 /// @param length Exact byte length to write excluding null terminator.
 /// @return Byte count written on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t sysWriteDebug(const char* text, size_t length) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WriteDebug),
@@ -61,6 +64,7 @@ inline int64_t sysWriteDebug(const char* text, size_t length) noexcept
 
 /// @brief Yield execution from the calling Ring-3 thread.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t sysYield() noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
@@ -68,6 +72,7 @@ inline int64_t sysYield() noexcept
 
 /// @brief Query the numeric thread identifier of the calling Ring-3 thread.
 /// @return Positive thread identifier, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t sysGetTid() noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
@@ -75,17 +80,19 @@ inline int64_t sysGetTid() noexcept
 
 /// @brief Stop execution of the calling Ring-3 thread with an exit status code.
 /// @param exitCode Signed exit code recorded in ThreadControlBlock::exitCode.
+/// @satisfies VICTORIOS-ABI-001-03
 [[noreturn]] inline void sysExit(int64_t exitCode) noexcept
 {
     (void)rawSyscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::Exit), static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
-    for (;;) { }
+    for (;;) {}
 }
 
 /// @brief Send a synchronous Inter-Process Communication (IPC) message through an Endpoint slot.
 /// @param capSlot Caller CNode slot index holding an Endpoint write capability.
 /// @param msg Valid pointer to the outgoing IpcMessage payload.
 /// @return Zero on delivery, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t sysIpcSend(uint32_t capSlot, const victorios::ipc::IpcMessage* msg) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcSend), static_cast<uint64_t>(capSlot),
@@ -96,6 +103,7 @@ inline int64_t sysIpcSend(uint32_t capSlot, const victorios::ipc::IpcMessage* ms
 /// @param capSlot Caller CNode slot index holding an Endpoint read capability.
 /// @param outMsg Valid pointer receiving the delivered IpcMessage payload.
 /// @return Zero on delivery, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t sysIpcReceive(uint32_t capSlot, victorios::ipc::IpcMessage* outMsg) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReceive), static_cast<uint64_t>(capSlot),
@@ -107,6 +115,7 @@ inline int64_t sysIpcReceive(uint32_t capSlot, victorios::ipc::IpcMessage* outMs
 /// @param reqMsg Valid pointer to the outgoing request payload.
 /// @param replyOut Valid pointer receiving the server reply payload.
 /// @return Zero when the reply arrives, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t sysIpcCall(
     uint32_t capSlot, const victorios::ipc::IpcMessage* reqMsg, victorios::ipc::IpcMessage* replyOut) noexcept
 {
@@ -117,6 +126,7 @@ inline int64_t sysIpcCall(
 /// @brief Reply to the blocked caller waiting on the last received Endpoint request.
 /// @param replyMsg Valid pointer to the outgoing reply payload.
 /// @return Zero when delivered, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-03
 inline int64_t sysIpcReply(const victorios::ipc::IpcMessage* replyMsg) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReply),
@@ -128,6 +138,7 @@ inline int64_t sysIpcReply(const victorios::ipc::IpcMessage* replyMsg) noexcept
 /// @param replyMsg Valid pointer to the outgoing reply payload.
 /// @param outMsg Valid pointer receiving the next delivered IpcMessage payload.
 /// @return Zero on delivery, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysIpcReplyRecv(
     uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg, victorios::ipc::IpcMessage* outMsg) noexcept
 {
@@ -140,6 +151,7 @@ inline int64_t sysIpcReplyRecv(
 /// @param reqMsg Outgoing payload (falls back to `sysIpcCall` when transferring capabilities).
 /// @param replyOut Destination payload filled from returned registers.
 /// @return Zero when the reply arrives, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysIpcCallFast(
     uint32_t capSlot, const victorios::ipc::IpcMessage* reqMsg, victorios::ipc::IpcMessage* replyOut) noexcept
 {
@@ -178,6 +190,7 @@ inline int64_t sysIpcCallFast(
 /// @param replyMsg Outgoing reply payload (falls back when transferring capabilities).
 /// @param outMsg Destination payload unpacked from returned registers.
 /// @return Zero on delivery, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysIpcReplyRecvFast(
     uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg, victorios::ipc::IpcMessage* outMsg) noexcept
 {
@@ -217,6 +230,7 @@ inline int64_t sysIpcReplyRecvFast(
 /// @param rightsMask Bitmask restricting permissions in the new capability.
 /// @param badge Optional sender badge applied when the source capability has badge zero.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysCapMint(uint32_t srcSlot, uint32_t dstSlot, uint32_t rightsMask, uint64_t badge) noexcept
 {
     return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::CapMint), static_cast<uint64_t>(srcSlot),
@@ -228,6 +242,7 @@ inline int64_t sysCapMint(uint32_t srcSlot, uint32_t dstSlot, uint32_t rightsMas
 /// @param virtAddr 4 kB-aligned target virtual address in the shared buffer window.
 /// @param writable Non-zero to map writable, or zero for read-only access.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysMapFrame(uint32_t capSlot, uint64_t virtAddr, bool writable) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::MapFrame), static_cast<uint64_t>(capSlot),
@@ -237,6 +252,7 @@ inline int64_t sysMapFrame(uint32_t capSlot, uint64_t virtAddr, bool writable) n
 /// @brief Unmap a shared MemoryFrame page from caller virtual space.
 /// @param virtAddr 4 kB-aligned shared buffer virtual address to unmap.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysUnmapFrame(uint64_t virtAddr) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::UnmapFrame), virtAddr, 0ULL, 0ULL);
@@ -246,6 +262,7 @@ inline int64_t sysUnmapFrame(uint64_t virtAddr) noexcept
 /// @param entryAddr Canonical Ring-3 entry instruction address.
 /// @param userStackTop Canonical 16-byte-offset Ring-3 stack pointer for the child thread.
 /// @return Positive thread identifier on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysProcSpawn(uint64_t entryAddr, uint64_t userStackTop) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ProcSpawn), entryAddr, userStackTop, 0ULL);
@@ -257,6 +274,7 @@ inline int64_t sysProcSpawn(uint64_t entryAddr, uint64_t userStackTop) noexcept
 /// @param fsBase Optional `IA32_FS_BASE` pointer (`0` when unused).
 /// @param targetCpu Logical `CPU` index hosting the spawned worker.
 /// @return Positive thread identifier on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysProcSpawnPinned(
     uint64_t entryAddr, uint64_t userStackTop, uint64_t fsBase, uint32_t targetCpu) noexcept
 {
@@ -269,6 +287,7 @@ inline int64_t sysProcSpawnPinned(
 /// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @param prot Bitmask (`1 = R`, `2 = W`, `4 = X`).
 /// @return Mapped virtual base address on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysVmMap(uint64_t virtHint, uint64_t sizeBytes, uint64_t prot) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap), virtHint, sizeBytes, prot);
@@ -278,6 +297,7 @@ inline int64_t sysVmMap(uint64_t virtHint, uint64_t sizeBytes, uint64_t prot) no
 /// @param virtAddr Page-aligned starting virtual address.
 /// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-15
 inline int64_t sysVmUnmap(uint64_t virtAddr, uint64_t sizeBytes) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap), virtAddr, sizeBytes, 0ULL);
@@ -288,6 +308,7 @@ inline int64_t sysVmUnmap(uint64_t virtAddr, uint64_t sizeBytes) noexcept
 /// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @param prot Bitmask (`1 = R`, `2 = W`, `4 = X`, `0 = PROT_NONE`).
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysVmProtect(uint64_t virtAddr, uint64_t sizeBytes, uint64_t prot) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect), virtAddr, sizeBytes, prot);
@@ -299,6 +320,7 @@ inline int64_t sysVmProtect(uint64_t virtAddr, uint64_t sizeBytes, uint64_t prot
 /// @param sizeBytes Byte length rounded upward to 4 kB pages.
 /// @param protAndOffset Protection bits in `[2:0]` and page offset in `[63:32]`.
 /// @return Mapped virtual base address on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysVmMapShared(
     uint64_t virtHint, uint32_t capSlot, uint64_t sizeBytes, uint64_t protAndOffset = 3ULL) noexcept
 {
@@ -311,6 +333,7 @@ inline int64_t sysVmMapShared(
 /// @param pageCount Positive number of contiguous virtual pages to retain.
 /// @param dstCapSlot Empty caller `CNode` slot receiving the owner capability.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysVmCreateSharedCap(uint64_t virtBase, uint64_t pageCount, uint32_t dstCapSlot) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmCreateSharedCap), virtBase, pageCount,
@@ -320,6 +343,7 @@ inline int64_t sysVmCreateSharedCap(uint64_t virtBase, uint64_t pageCount, uint3
 /// @brief Revoke a caller `CNode` slot and destroy owner-backed shared regions.
 /// @param capSlot Caller `CNode` slot index to revoke.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysCapRevoke(uint32_t capSlot) noexcept
 {
     return rawSyscall3(
@@ -329,6 +353,7 @@ inline int64_t sysCapRevoke(uint32_t capSlot) noexcept
 /// @brief Deprecated physical-address query; Ring-3 callers receive `kErrPermission`.
 /// @param virtAddr Ignored virtual address argument.
 /// @return Negative errno code (`kErrPermission`).
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysQueryVirtPhys(uint64_t virtAddr) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::QueryVirtPhys), virtAddr, 0ULL, 0ULL);
@@ -337,6 +362,7 @@ inline int64_t sysQueryVirtPhys(uint64_t virtAddr) noexcept
 /// @brief Set user Thread-Local Storage (`TLS`) base in `IA32_FS_BASE`.
 /// @param fsBase Canonical lower-half virtual pointer stored in `IA32_FS_BASE`.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysSetFsBase(uint64_t fsBase) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SetFsBase), fsBase, 0ULL, 0ULL);
@@ -345,6 +371,7 @@ inline int64_t sysSetFsBase(uint64_t fsBase) noexcept
 /// @brief Clone the calling process into a new isolated Ring-3 child bound to poolSlot.
 /// @param poolSlot Pre-allocated client IPC pool slot in `[1..15]`.
 /// @return Child thread identifier in parent, zero in child, or negative errno on failure.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysForkProcess(uint32_t poolSlot) noexcept
 {
     return rawSyscall3(
@@ -357,6 +384,7 @@ inline int64_t sysForkProcess(uint32_t poolSlot) noexcept
 /// @param argv Null-terminated array of argument string pointers.
 /// @param envp Null-terminated array of environment string pointers.
 /// @return Does not return on success; negative errno on failure.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysExecImage(
     const void* elfData, size_t elfBytes, const char* const* argv, const char* const* envp) noexcept
 {
@@ -370,6 +398,7 @@ inline int64_t sysExecImage(
 /// @param outStatus Optional output pointer receiving child exit status.
 /// @param flags Wait flags (`1 = WNOHANG`).
 /// @return Reaped child thread identifier, zero when `WNOHANG` sees no exit, or negative errno.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysWaitTid(uint64_t targetTid, int64_t* outStatus, uint64_t flags) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WaitTid), targetTid,
@@ -378,6 +407,7 @@ inline int64_t sysWaitTid(uint64_t targetTid, int64_t* outStatus, uint64_t flags
 
 /// @brief Read the monotonic microkernel Local Advanced Programmable Interrupt Controller (`LAPIC`) timer tick counter.
 /// @return Current tick count since boot.
+/// @satisfies VICTORIOS-ABI-001-16
 inline int64_t sysGetTicks() noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
@@ -387,6 +417,7 @@ inline int64_t sysGetTicks() noexcept
 /// @param dst Canonical user buffer receiving input bytes.
 /// @param cap Maximum byte count to read.
 /// @return Bytes read (`0` when idle), or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysReadConsole(char* dst, size_t cap) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole),
@@ -397,6 +428,7 @@ inline int64_t sysReadConsole(char* dst, size_t cap) noexcept
 /// @param targetTid Target thread identifier.
 /// @param sig Signal number stored in exit status.
 /// @return Zero on success, or negative errno on error.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysKillTid(uint64_t targetTid, uint32_t sig) noexcept
 {
     return rawSyscall3(
@@ -409,6 +441,7 @@ inline int64_t sysKillTid(uint64_t targetTid, uint32_t sig) noexcept
 /// @param code Signal info code (si_code).
 /// @param pid Sender process identifier (si_pid).
 /// @return Zero on success, or negative errno on error.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysSigQueue(uint64_t targetTid, uint32_t sig, int32_t code, uint32_t pid) noexcept
 {
     const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(code)) << 32U) | static_cast<uint64_t>(pid);
@@ -423,6 +456,7 @@ inline int64_t sysSigQueue(uint64_t targetTid, uint32_t sig, int32_t code, uint3
 /// @param pid Sender process identifier (si_pid).
 /// @param value Queued signal payload (`si_value`).
 /// @return Zero on success, or negative errno on error.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysSigQueueVal(uint64_t targetTid, uint32_t sig, int32_t code, uint32_t pid, uint64_t value) noexcept
 {
     const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(code)) << 32U) | static_cast<uint64_t>(pid);
@@ -433,6 +467,7 @@ inline int64_t sysSigQueueVal(uint64_t targetTid, uint32_t sig, int32_t code, ui
 /// @brief Query the mapped byte size of a `MemoryFrame` capability slot.
 /// @param capSlot Caller CNode slot index holding a MemoryFrame capability.
 /// @return Mapped byte length on success, or negative errno on error.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysQueryFrameSize(uint32_t capSlot) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::QueryFrameSize),
@@ -442,6 +477,7 @@ inline int64_t sysQueryFrameSize(uint32_t capSlot) noexcept
 /// @brief Query the physical base address of a writable `MemoryFrame` capability slot.
 /// @param capSlot Caller `CNode` slot index holding a writable `MemoryFrame` capability.
 /// @return Physical base address on success, or negative errno on error.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysQueryFramePhys(uint32_t capSlot) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::QueryFramePhys),
@@ -453,6 +489,7 @@ inline int64_t sysQueryFramePhys(uint32_t capSlot) noexcept
 /// @param expected Expected 32-bit value before blocking.
 /// @param timeoutTicks Relative tick timeout, or zero for unbounded wait.
 /// @return Zero on wake, `-EAGAIN` on mismatch, `-ETIMEDOUT`, or `-EINTR`.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysFutexWait(const volatile uint32_t* uaddr, uint32_t expected, uint64_t timeoutTicks) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWait),
@@ -463,6 +500,7 @@ inline int64_t sysFutexWait(const volatile uint32_t* uaddr, uint32_t expected, u
 /// @param uaddr Canonical 4-byte aligned Ring-3 futex word address.
 /// @param maxWake Maximum number of waiters to wake.
 /// @return Number of woken threads, or negative errno on invalid pointer.
+/// @satisfies VICTORIOS-ABI-001-17
 inline int64_t sysFutexWake(const volatile uint32_t* uaddr, uint64_t maxWake) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake),
@@ -470,6 +508,7 @@ inline int64_t sysFutexWake(const volatile uint32_t* uaddr, uint64_t maxWake) no
 }
 
 /// @brief Futex policy forwarding `ServerLock.hpp` contention paths to kernel futex syscalls.
+/// @satisfies VICTORIOS-ABI-001-17
 struct ServerFutexPolicy {
     /// @brief Block the calling server worker while `*word == expected`.
     /// @param word Futex word pointer.
@@ -490,16 +529,18 @@ struct ServerFutexPolicy {
 
 /// @brief Exit only the calling Ring-3 thread without stopping sibling threads.
 /// @param exitCode Signed thread exit code.
+/// @satisfies VICTORIOS-ABI-001-17
 [[noreturn]] inline void sysThreadExit(int64_t exitCode) noexcept
 {
     (void)rawSyscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::ThreadExit), static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
-    for (;;) { }
+    for (;;) {}
 }
 
 /// @brief Query the exit status of a user thread without sending a signal.
 /// @param targetTid Target thread identifier.
 /// @return Zero while running, `exitCode + 1` after exit, or `-ESRCH`.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysQueryTidExit(uint64_t targetTid) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid), targetTid, 0ULL, 2ULL);
@@ -508,6 +549,7 @@ inline int64_t sysQueryTidExit(uint64_t targetTid) noexcept
 /// @brief Query the parent thread identifier of a user process leader (`posix.elf` only).
 /// @param targetTid Candidate child process leader thread identifier.
 /// @return Positive parent thread identifier, or negative errno when invalid or unauthorised.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysQueryParentTid(uint64_t targetTid) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::KillTid), targetTid, 0ULL, 3ULL);
@@ -517,6 +559,7 @@ inline int64_t sysQueryParentTid(uint64_t targetTid) noexcept
 /// @param kernelTid Target kernel thread identifier (`0` queries the caller).
 /// @param outMask Output bitmask of signals with disposition `SIG_IGN`.
 /// @return Zero on success, or negative errno on failure.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysQuerySigIgn(uint64_t kernelTid, uint64_t& outMask) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::SigAction), 0ULL, kernelTid,
@@ -527,6 +570,7 @@ inline int64_t sysQuerySigIgn(uint64_t kernelTid, uint64_t& outMask) noexcept
 /// @param capSlot Caller `CNode` slot index holding a readable `IoPort` capability.
 /// @param port 16-bit x86 `IO` port number within the capability bounds.
 /// @return Non-negative byte value (`0..255`), or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysPortReadByte(uint32_t capSlot, uint16_t port) noexcept
 {
     return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::PortIo), static_cast<uint64_t>(capSlot),
@@ -538,6 +582,7 @@ inline int64_t sysPortReadByte(uint32_t capSlot, uint16_t port) noexcept
 /// @param port 16-bit x86 `IO` port number within the capability bounds.
 /// @param value Byte value written to the target port.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysPortWriteByte(uint32_t capSlot, uint16_t port, uint8_t value) noexcept
 {
     return rawSyscall4(static_cast<uint64_t>(victorios::abi::SyscallNumber::PortIo), static_cast<uint64_t>(capSlot),
@@ -548,6 +593,7 @@ inline int64_t sysPortWriteByte(uint32_t capSlot, uint16_t port, uint8_t value) 
 /// @param outSec Output wall-clock seconds.
 /// @param outNsec Output nanoseconds within the second (`0..999999999`).
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysGetWallClock(int64_t& outSec, int64_t& outNsec) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock), 0ULL,
@@ -558,6 +604,7 @@ inline int64_t sysGetWallClock(int64_t& outSec, int64_t& outNsec) noexcept
 /// @param sec Non-negative Coordinated Universal Time (`UTC`) epoch seconds.
 /// @param nsec Nanoseconds within the second (`0..999999999`).
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysSetWallClock(int64_t sec, int64_t nsec) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::WallClock), 1ULL,
@@ -569,6 +616,7 @@ inline int64_t sysSetWallClock(int64_t sec, int64_t nsec) noexcept
 /// @param timeoutTicks Relative tick timeout, or zero for unbounded wait.
 /// @param flags Wait option bits (`1` requests non-blocking poll returning `-EAGAIN` when idle).
 /// @return Pending interrupt count consumed (`>= 1`), or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysIrqWait(uint32_t capSlot, uint64_t timeoutTicks, uint64_t flags) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IrqWait), static_cast<uint64_t>(capSlot),
@@ -578,6 +626,7 @@ inline int64_t sysIrqWait(uint32_t capSlot, uint64_t timeoutTicks, uint64_t flag
 /// @brief Unmask a `CapabilityKind::Irq` hardware interrupt pin after clearing device status.
 /// @param capSlot Caller `CNode` slot index holding a writable `Irq` capability.
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysIrqAck(uint32_t capSlot) noexcept
 {
     return rawSyscall3(
@@ -588,6 +637,7 @@ inline int64_t sysIrqAck(uint32_t capSlot) noexcept
 /// @param dst Output buffer receiving random bytes.
 /// @param len Byte count requested (`<= 256`).
 /// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-18
 inline int64_t sysGetEntropy(void* dst, size_t len) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetEntropy),
@@ -599,6 +649,7 @@ inline int64_t sysGetEntropy(void* dst, size_t len) noexcept
 extern "C" __attribute__((weak)) uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;
 
 /// @brief Weak stack-smashing failure handler for freestanding Ring-3 servers.
+/// @satisfies VICTORIOS-ABI-001-19
 extern "C" __attribute__((weak, noreturn)) void __stack_chk_fail(void)
 {
     static const char kMsg[] = "[VICTORIOS] server stack smashing detected\n";
@@ -607,6 +658,7 @@ extern "C" __attribute__((weak, noreturn)) void __stack_chk_fail(void)
 }
 
 /// @brief Seed `__stack_chk_guard` from `sysGetEntropy` at server entry.
+/// @satisfies VICTORIOS-ABI-001-19
 __attribute__((no_stack_protector)) inline void initServerStackGuard() noexcept
 {
     uint64_t seed = 0ULL;

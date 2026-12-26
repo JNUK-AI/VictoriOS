@@ -10,6 +10,7 @@
 namespace victorios::elf {
 
 /// @brief Error codes that TlsOps operations return.
+/// @satisfies VICTORIOS-ELF-001-08
 enum class TlsError : uint8_t {
     /// @brief Operation finished without errors.
     Ok = 0U,
@@ -26,6 +27,7 @@ enum class TlsError : uint8_t {
 };
 
 /// @brief Parsed view of one ELF64 `PT_TLS` thread-local storage segment.
+/// @satisfies VICTORIOS-ELF-001-08
 struct TlsSegmentInfo {
     /// @brief Virtual address of the segment inside the object.
     uint64_t vaddr { 0ULL };
@@ -40,6 +42,7 @@ struct TlsSegmentInfo {
 };
 
 /// @brief One dynamic thread vector (`DTV`) entry with a module pointer and generation counter.
+/// @satisfies VICTORIOS-ELF-001-08
 struct DtvEntry {
     /// @brief Module pointer, or zero when the module uses the static block.
     uint64_t pointer { 0ULL };
@@ -53,16 +56,18 @@ static_assert(sizeof(DtvEntry) == 16U, "DtvEntry must be 16 bytes");
 inline constexpr size_t kTlsStaticModuleCapacity = 16U;
 
 /// @brief Computed Variant 2 static `TLS` layout below the thread pointer.
+/// @satisfies VICTORIOS-ELF-001-08
 struct TlsStaticLayout {
     /// @brief Total bytes reserved below the thread pointer, aligned to `maxAlign`.
     uint64_t totalSize { 0ULL };
     /// @brief Maximum alignment across all static modules and the `TCB`, at least `16`.
     uint64_t maxAlign { 16ULL };
     /// @brief Positive byte offset below the thread pointer for each module slot.
-    uint64_t moduleOffsets[kTlsStaticModuleCapacity] { };
+    uint64_t moduleOffsets[kTlsStaticModuleCapacity] {};
 };
 
 /// @brief Freestanding `PT_TLS` parsing and dynamic thread vector layout math.
+/// @satisfies VICTORIOS-ELF-001-08
 class TlsOps {
 public:
     /// @brief Module identifier of the main executable in the thread vector.
@@ -74,12 +79,12 @@ public:
     /// @return TlsError::Ok on success, or the validation error code.
     static constexpr TlsError parseTlsSegment(victorios::types::Span<const uint8_t> image, TlsSegmentInfo& out) noexcept
     {
-        Elf64Header header { };
+        Elf64Header header {};
         const TlsError headerErr = validateImageHeader(image, header);
         if (headerErr != TlsError::Ok)
             return headerErr;
 
-        TlsSegmentInfo info { };
+        TlsSegmentInfo info {};
         for (uint16_t i = 0U; i < header.phnum; ++i) {
             const size_t phOffset
                 = static_cast<size_t>(header.phoff) + static_cast<size_t>(i) * sizeof(Elf64ProgramHeader);
@@ -102,7 +107,7 @@ public:
     static constexpr TlsError parseTlsSegmentPhdrs(
         victorios::types::Span<const Elf64ProgramHeader> phdrs, TlsSegmentInfo& out) noexcept
     {
-        TlsSegmentInfo info { };
+        TlsSegmentInfo info {};
         for (size_t i = 0U; i < phdrs.size(); ++i) {
             const Elf64ProgramHeader& ph = phdrs[i];
             if (ph.type != kProgramTypeTls)
@@ -178,7 +183,7 @@ public:
     static constexpr TlsError computeStaticLayout(
         victorios::types::Span<const TlsSegmentInfo> modules, TlsStaticLayout& out) noexcept
     {
-        out = TlsStaticLayout { };
+        out = TlsStaticLayout {};
         if (modules.size() > kTlsStaticModuleCapacity)
             return TlsError::SizeOverflow;
         uint64_t cursor = 0ULL;

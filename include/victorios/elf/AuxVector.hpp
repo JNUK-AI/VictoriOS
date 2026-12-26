@@ -34,6 +34,7 @@ inline constexpr uint64_t kAtSecure = 23ULL;
 inline constexpr uint64_t kAtRandom = 25ULL;
 
 /// @brief Single System V AMD64 auxiliary vector tag-value pair.
+/// @satisfies VICTORIOS-ELF-001-02
 struct AuxEntry {
     /// @brief Auxiliary vector tag identifier such as `kAtPagesz` or `kAtPhdr`.
     uint64_t type { 0ULL };

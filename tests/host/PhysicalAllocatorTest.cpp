@@ -38,7 +38,7 @@ TEST(PhysicalAllocatorTest, ReservesLowKernelAndBitmapAndAllocatesCleanly)
         .modules            = mods,
     };
 
-    std::array<uint8_t, 64U> bitmap { };
+    std::array<uint8_t, 64U> bitmap {};
     PhysicalAllocator alloc;
     ASSERT_TRUE(alloc.initialize(info, bitmap, 0x104000ULL));
 
@@ -66,8 +66,8 @@ TEST(PhysicalAllocatorTest, ExhaustsAndRejectsInvalidInitialize)
     PhysicalAllocator alloc;
     EXPECT_EQ(alloc.allocateFrame(), 0ULL);
 
-    BootInfo bad { };
-    std::array<uint8_t, 64U> bitmap { };
+    BootInfo bad {};
+    std::array<uint8_t, 64U> bitmap {};
     EXPECT_FALSE(alloc.initialize(bad, bitmap, 0ULL));
 
     const MemoryRegion region { 0x100000ULL, 0x2000ULL, MemoryKind::Usable, 0U };
@@ -107,7 +107,7 @@ TEST(PhysicalAllocatorTest, AllocatesContiguousRunsAroundGaps)
         .regions            = &region,
     };
 
-    std::array<uint8_t, 64U> bitmap { };
+    std::array<uint8_t, 64U> bitmap {};
     PhysicalAllocator alloc;
     ASSERT_TRUE(alloc.initialize(info, bitmap, 0ULL));
     EXPECT_EQ(alloc.allocateContiguousFrames(0U), 0ULL);
@@ -138,12 +138,12 @@ TEST(PhysicalAllocatorTest, TracksFrameRefCountsAndDefersReleaseUntilZero)
     };
 
     PhysicalAllocator uninit;
-    std::array<uint16_t, 512U> refCounts { };
+    std::array<uint16_t, 512U> refCounts {};
     EXPECT_FALSE(uninit.attachRefCounts(refCounts, 0ULL));
     EXPECT_FALSE(uninit.retainFrame(0x100000ULL));
     EXPECT_EQ(uninit.frameRefCount(0x100000ULL), 0U);
 
-    std::array<uint8_t, 64U> bitmap { };
+    std::array<uint8_t, 64U> bitmap {};
     PhysicalAllocator alloc;
     ASSERT_TRUE(alloc.initialize(info, bitmap, 0ULL));
     alloc.reserveRange(0x100000ULL, 0x1000ULL);
@@ -153,7 +153,7 @@ TEST(PhysicalAllocatorTest, TracksFrameRefCountsAndDefersReleaseUntilZero)
     EXPECT_FALSE(alloc.retainFrame(untracked));
     EXPECT_TRUE(alloc.freeFrame(untracked));
 
-    EXPECT_FALSE(alloc.attachRefCounts(victorios::types::Span<uint16_t> { }, 0ULL));
+    EXPECT_FALSE(alloc.attachRefCounts(victorios::types::Span<uint16_t> {}, 0ULL));
     ASSERT_TRUE(alloc.attachRefCounts(refCounts, 0x10F000ULL));
     // Pre-reserved frames keep refCount 0 and reject retain/free.
     const size_t freeBeforeReserved = alloc.freeFrames();
@@ -222,12 +222,12 @@ TEST(PhysicalAllocatorTest, ScansMultiWordBitmapsWithWrapAroundAndTailBytes)
     };
 
     // Total tracked frames = (0x100000 / 4096) + 140 = 256 + 140 = 396 (not divisible by 8).
-    std::array<uint8_t, 64U> bitmap { };
+    std::array<uint8_t, 64U> bitmap {};
     PhysicalAllocator alloc;
     ASSERT_TRUE(alloc.initialize(info, bitmap, 0ULL));
     ASSERT_EQ(alloc.freeFrames(), kUsableFrames);
 
-    std::array<uint64_t, kUsableFrames> frames { };
+    std::array<uint64_t, kUsableFrames> frames {};
     for (size_t i = 0U; i < kUsableFrames; ++i) {
         frames[i] = alloc.allocateFrame();
         ASSERT_NE(frames[i], 0ULL);

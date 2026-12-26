@@ -2,8 +2,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     DIR* d = opendir("/etc");
     CHECK(d != NULL);
     int found = 0;

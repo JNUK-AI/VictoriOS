@@ -1,7 +1,6 @@
 #include "common.h"
 #include <pthread.h>
-int main(void)
-{
+int main(void) {
     pthread_mutexattr_t attr;
     pthread_mutex_t m;
     CHECK(pthread_mutexattr_init(&attr) == 0);

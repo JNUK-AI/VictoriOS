@@ -10,8 +10,11 @@ extern "C" int __VERIFIER_nondet_int(void);
 namespace {
 
 struct StaticPageMapper {
-    void* mapPages(size_t) noexcept { return nullptr; }
-    void unmapPages(void*, size_t) noexcept { }
+    void* mapPages(size_t) noexcept
+    {
+        return nullptr;
+    }
+    void unmapPages(void*, size_t) noexcept {}
 };
 
 } // namespace
@@ -26,9 +29,9 @@ static int cmpIntAsc(const void* lhs, const void* rhs, void*) noexcept
 int main()
 {
     // 1. checkedMulSize prevents size_t multiplication wraparound.
-    const size_t nmemb = __VERIFIER_nondet_ulong();
+    const size_t nmemb    = __VERIFIER_nondet_ulong();
     const size_t elemSize = __VERIFIER_nondet_ulong();
-    size_t product = 0U;
+    size_t product        = 0U;
     if (victorios::libc::checkedMulSize(nmemb, elemSize, product)) {
         if (elemSize != 0U)
             assert(nmemb <= SIZE_MAX / elemSize);
@@ -57,6 +60,15 @@ int main()
     alloc.deallocate(nullptr);
     assert(alloc.usableSize(nullptr) == 0U);
     assert(alloc.allocate(64U) == nullptr);
+
+    // 4. Verify StdlibOps integer parser prefix helper and FloatParseOps BigFloat64 representation.
+    const char* intCur = "0x1A";
+    int intBase        = 0;
+    bool intNeg        = false;
+    victorios::libc::detail::parseIntPrefix(intCur, intBase, intNeg);
+    assert(intBase == 16 && !intNeg && *intCur == '1');
+    victorios::libc::BigFloat64 bf {};
+    assert(bf.mant == 0ULL && bf.exp2 == 0 && !bf.guard && !bf.sticky);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

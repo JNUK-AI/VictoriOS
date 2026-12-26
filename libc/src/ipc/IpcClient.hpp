@@ -10,6 +10,7 @@
 namespace victorios::libc::detail {
 
 /// @brief Concrete `x86_64` system-call transport using `syscall` instructions.
+/// @satisfies POSIX-2024-C17-001-110
 class X8664SyscallTransport {
 public:
     /// @brief Execute a three-argument `x86_64` `syscall` instruction.
@@ -47,6 +48,7 @@ public:
 };
 
 /// @brief Reentrant spin-yield guard serialising access to `SharedIpcBuffer`.
+/// @satisfies POSIX-2024-C17-001-110
 class IpcLockGuard {
 public:
     /// @brief Acquire the client `SharedIpcBuffer` lock for the calling thread.
@@ -136,6 +138,7 @@ victorios::libc::AtExitRegistry& atExitRegistry() noexcept;
 void setStaticTlsSegment(const victorios::elf::TlsSegmentInfo& info, uint64_t loadBias) noexcept;
 
 /// @brief Parameters describing static `TLS` modules for `TCB` allocation.
+/// @satisfies POSIX-2024-C17-001-110
 struct TlsTcbSpec {
     /// @brief Array of `PT_TLS` segment descriptors.
     const victorios::elf::TlsSegmentInfo* mods;

@@ -171,7 +171,7 @@ std::vector<uint8_t> makeDynamicSection()
 std::vector<uint8_t> makeTlsImage(bool withTls, uint64_t tlsAlign)
 {
     std::vector<uint8_t> image(512U, 0U);
-    Elf64Header header { };
+    Elf64Header header {};
     header.ident[0]  = kElfMagic0;
     header.ident[1]  = kElfMagic1;
     header.ident[2]  = kElfMagic2;
@@ -182,7 +182,7 @@ std::vector<uint8_t> makeTlsImage(bool withTls, uint64_t tlsAlign)
     header.phnum     = withTls ? 2U : 1U;
     std::memcpy(image.data(), &header, sizeof(header));
 
-    Elf64ProgramHeader load { };
+    Elf64ProgramHeader load {};
     load.type   = kProgramTypeLoad;
     load.flags  = 5U;
     load.offset = 256U;
@@ -194,7 +194,7 @@ std::vector<uint8_t> makeTlsImage(bool withTls, uint64_t tlsAlign)
     std::memcpy(image.data() + sizeof(Elf64Header), &load, sizeof(load));
 
     if (withTls) {
-        Elf64ProgramHeader tls { };
+        Elf64ProgramHeader tls {};
         tls.type   = kProgramTypeTls;
         tls.flags  = 4U;
         tls.offset = 256U;
@@ -211,7 +211,7 @@ std::vector<uint8_t> makeTlsImage(bool withTls, uint64_t tlsAlign)
 TEST(DynamicSectionTest, ParsesFullSection)
 {
     const std::vector<uint8_t> dyn = makeDynamicSection();
-    DynamicInfo info { };
+    DynamicInfo info {};
     EXPECT_EQ(DynamicSectionParser::parse(dyn, info), DynamicError::Ok);
     EXPECT_EQ(info.neededCount, 2U);
     EXPECT_EQ(info.strTab, 0x1000ULL);
@@ -234,7 +234,7 @@ TEST(DynamicSectionTest, StopsAtNullTerminator)
 {
     std::vector<uint8_t> dyn = makeDynamicSection();
     appendDyn(dyn, kDynStrTab, 0xDEADULL);
-    DynamicInfo info { };
+    DynamicInfo info {};
     EXPECT_EQ(DynamicSectionParser::parse(dyn, info), DynamicError::Ok);
     EXPECT_EQ(info.strTab, 0x1000ULL);
 }
@@ -244,7 +244,7 @@ TEST(DynamicSectionTest, IgnoresUnknownTags)
     std::vector<uint8_t> dyn;
     appendDyn(dyn, 0x1234, 0x55U);
     appendDyn(dyn, kDynNull, 0U);
-    DynamicInfo info { };
+    DynamicInfo info {};
     EXPECT_EQ(DynamicSectionParser::parse(dyn, info), DynamicError::Ok);
     EXPECT_EQ(info.neededCount, 0U);
 }
@@ -253,7 +253,7 @@ TEST(DynamicSectionTest, RejectsShortBuffer)
 {
     const std::vector<uint8_t> empty;
     const std::vector<uint8_t> shortBytes(8U, 0U);
-    DynamicInfo info { };
+    DynamicInfo info {};
     EXPECT_EQ(DynamicSectionParser::parse(empty, info), DynamicError::BufferTooSmall);
     EXPECT_EQ(DynamicSectionParser::parse(shortBytes, info), DynamicError::BufferTooSmall);
 }
@@ -261,7 +261,7 @@ TEST(DynamicSectionTest, RejectsShortBuffer)
 TEST(DynamicSectionTest, RejectsMisalignedSpan)
 {
     const std::vector<uint8_t> bytes(24U, 0U);
-    DynamicInfo info { };
+    DynamicInfo info {};
     EXPECT_EQ(DynamicSectionParser::parse(bytes, info), DynamicError::InvalidEntrySize);
 }
 
@@ -269,7 +269,7 @@ TEST(DynamicSectionTest, RejectsMissingNullTerminator)
 {
     std::vector<uint8_t> dyn;
     appendDyn(dyn, kDynStrTab, 0x1000U);
-    DynamicInfo info { };
+    DynamicInfo info {};
     EXPECT_EQ(DynamicSectionParser::parse(dyn, info), DynamicError::MissingNullTerminator);
 }
 
@@ -278,7 +278,7 @@ TEST(DynamicSectionTest, RejectsBadRelaEntrySize)
     std::vector<uint8_t> dyn;
     appendDyn(dyn, kDynRelaEntrySize, 16U);
     appendDyn(dyn, kDynNull, 0U);
-    DynamicInfo info { };
+    DynamicInfo info {};
     EXPECT_EQ(DynamicSectionParser::parse(dyn, info), DynamicError::InvalidRelaEntrySize);
 }
 
@@ -584,7 +584,7 @@ TEST(RelocateOpsTest, ApplyAllRejectsTargetOutOfBounds)
 TEST(TlsOpsTest, ParsesTlsSegment)
 {
     const std::vector<uint8_t> image = makeTlsImage(true, 8U);
-    TlsSegmentInfo info { };
+    TlsSegmentInfo info {};
     EXPECT_EQ(TlsOps::parseTlsSegment(image, info), TlsError::Ok);
     EXPECT_TRUE(info.present);
     EXPECT_EQ(info.vaddr, 0x7000ULL);
@@ -595,21 +595,21 @@ TEST(TlsOpsTest, ParsesTlsSegment)
 TEST(TlsOpsTest, ReportsAbsentSegment)
 {
     const std::vector<uint8_t> image = makeTlsImage(false, 8U);
-    TlsSegmentInfo info { };
+    TlsSegmentInfo info {};
     EXPECT_EQ(TlsOps::parseTlsSegment(image, info), TlsError::Ok);
     EXPECT_FALSE(info.present);
 }
 
 TEST(TlsOpsTest, ParsesTlsSegmentFromProgramHeaders)
 {
-    Elf64ProgramHeader phdrs[2] = { };
+    Elf64ProgramHeader phdrs[2] = {};
     phdrs[0].type               = kProgramTypeLoad;
     phdrs[1].type               = kProgramTypeTls;
     phdrs[1].vaddr              = 0x7000U;
     phdrs[1].filesz             = 0x41U;
     phdrs[1].memsz              = 0x82U;
     phdrs[1].align              = 8U;
-    TlsSegmentInfo info { };
+    TlsSegmentInfo info {};
     const victorios::types::Span<const Elf64ProgramHeader> span(phdrs, 2U);
     EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(span, info), TlsError::Ok);
     EXPECT_TRUE(info.present);
@@ -621,9 +621,9 @@ TEST(TlsOpsTest, ParsesTlsSegmentFromProgramHeaders)
 
 TEST(TlsOpsTest, ProgramHeaderParseHandlesAbsentAndInvalid)
 {
-    Elf64ProgramHeader phdrs[1] = { };
+    Elf64ProgramHeader phdrs[1] = {};
     phdrs[0].type               = kProgramTypeLoad;
-    TlsSegmentInfo info { };
+    TlsSegmentInfo info {};
     const victorios::types::Span<const Elf64ProgramHeader> span(phdrs, 1U);
     EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(span, info), TlsError::Ok);
     EXPECT_FALSE(info.present);
@@ -639,7 +639,7 @@ TEST(TlsOpsTest, ProgramHeaderParseHandlesAbsentAndInvalid)
 
 TEST(TlsOpsTest, RejectsInvalidImages)
 {
-    TlsSegmentInfo info { };
+    TlsSegmentInfo info {};
     const std::vector<uint8_t> shortImage(32U, 0U);
     EXPECT_EQ(TlsOps::parseTlsSegment(shortImage, info), TlsError::BufferTooSmall);
 
@@ -736,7 +736,7 @@ TEST(TlsOpsTest, ComputeStaticLayoutAlignsModulesAndTotalSize)
         { 0ULL, 0ULL, 0ULL, false, 0ULL },
         { 0x2000ULL, 16ULL, 4096ULL, true, 8ULL },
     };
-    victorios::elf::TlsStaticLayout layout { };
+    victorios::elf::TlsStaticLayout layout {};
     EXPECT_EQ(TlsOps::computeStaticLayout(modules, layout), TlsError::Ok);
     EXPECT_EQ(layout.maxAlign, 4096ULL);
     EXPECT_EQ(layout.moduleOffsets[0], 64ULL);
@@ -747,7 +747,7 @@ TEST(TlsOpsTest, ComputeStaticLayoutAlignsModulesAndTotalSize)
 
 TEST(TlsOpsTest, ComputeStaticLayoutRejectsInvalidInputs)
 {
-    victorios::elf::TlsStaticLayout layout { };
+    victorios::elf::TlsStaticLayout layout {};
     const TlsSegmentInfo badAlign[1] = { { 0x1000ULL, 8ULL, 3ULL, true, 8ULL } };
     EXPECT_EQ(TlsOps::computeStaticLayout(badAlign, layout), TlsError::InvalidAlignment);
 
@@ -757,7 +757,7 @@ TEST(TlsOpsTest, ComputeStaticLayoutRejectsInvalidInputs)
     };
     EXPECT_EQ(TlsOps::computeStaticLayout(overflow, layout), TlsError::SizeOverflow);
 
-    const TlsSegmentInfo tooMany[17] { };
+    const TlsSegmentInfo tooMany[17] {};
     EXPECT_EQ(TlsOps::computeStaticLayout(tooMany, layout), TlsError::SizeOverflow);
 }
 
@@ -807,18 +807,18 @@ TEST(DynamicSectionTest, ParsesStrSizeAndTlsRejectsOverflowOrFileszAboveMemsz)
     pushEntry(victorios::elf::kDynStrSize, 0x180ULL);
     pushEntry(victorios::elf::kDynNull, 0ULL);
 
-    DynamicInfo info { };
+    DynamicInfo info {};
     ASSERT_EQ(DynamicSectionParser::parse(bytes, info), DynamicError::Ok);
     EXPECT_EQ(info.strTab, 0x2000ULL);
     EXPECT_EQ(info.strSize, 0x180ULL);
 
-    Elf64ProgramHeader bad { };
+    Elf64ProgramHeader bad {};
     bad.type   = victorios::elf::kProgramTypeTls;
     bad.vaddr  = 0x1000ULL;
     bad.filesz = 64ULL;
     bad.memsz  = 32ULL;
     bad.align  = 8ULL;
-    TlsSegmentInfo tls { };
+    TlsSegmentInfo tls {};
     EXPECT_EQ(TlsOps::parseTlsSegmentPhdrs(victorios::types::Span<const Elf64ProgramHeader>(&bad, 1U), tls),
         TlsError::SizeOverflow);
 }

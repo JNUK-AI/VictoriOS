@@ -108,12 +108,30 @@ int mlockall(int flags);
 /// @brief Unlock all locked mappings.
 /// @return Zero on success, or `-1` with `errno` set.
 int munlockall(void);
+/// @brief `madvise` advice: normal paging behaviour.
+#define MADV_NORMAL 0
+/// @brief `madvise` advice: expect random page access.
+#define MADV_RANDOM 1
+/// @brief `madvise` advice: expect sequential page access.
+#define MADV_SEQUENTIAL 2
+/// @brief `madvise` advice: expect access soon.
+#define MADV_WILLNEED 3
+/// @brief `madvise` advice: pages are not needed soon.
+#define MADV_DONTNEED 4
+
 /// @brief Give the kernel advice about a memory range.
 /// @param addr Start address.
 /// @param len Byte length.
 /// @param advice `POSIX_MADV_*` advice value.
 /// @return Zero on success, or an `errno` code.
 int posix_madvise(void* addr, size_t len, int advice);
+
+/// @brief Validate and accept memory-access advice for a page-aligned range.
+/// @param addr Page-aligned starting virtual address.
+/// @param len Byte length of the advised region.
+/// @param advice `MADV_*` advice constant.
+/// @return Zero on success, or `-1` with `errno` set to `EINVAL`.
+int madvise(void* addr, size_t len, int advice);
 #ifdef __cplusplus
 }
 #endif

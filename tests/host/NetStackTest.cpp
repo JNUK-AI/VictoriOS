@@ -12,7 +12,7 @@ using namespace victorios::net;
 struct MockWireNic {
     uint8_t mac[6] { 0x52U, 0x54U, 0x00U, 0x12U, 0x34U, 0x56U };
     bool initialized { true };
-    std::deque<std::vector<uint8_t>> rxQueue { };
+    std::deque<std::vector<uint8_t>> rxQueue {};
     MockWireNic* peer { nullptr };
 
     bool transmitFrame(victorios::types::Span<const uint8_t> frame) noexcept
@@ -51,7 +51,7 @@ static_assert(NetFrameDevice<MockWireNic>);
 
 NetEndpointAddr makeInetAddr(uint32_t ip, uint16_t port)
 {
-    NetEndpointAddr a { };
+    NetEndpointAddr a {};
     a.family = static_cast<uint16_t>(kAfInet);
     a.ipv4   = ip;
     a.port   = port;
@@ -60,7 +60,7 @@ NetEndpointAddr makeInetAddr(uint32_t ip, uint16_t port)
 
 NetEndpointAddr makeUnixAddr(const char* path)
 {
-    NetEndpointAddr a { };
+    NetEndpointAddr a {};
     a.family         = static_cast<uint16_t>(kAfUnix);
     const size_t len = std::strlen(path);
     a.pathLen        = static_cast<uint32_t>(len);
@@ -83,13 +83,13 @@ TEST(NetStackTest, HandlesLoopbackTcpUdpUnixAndSocketOptions)
     const int32_t srv = static_cast<int32_t>(srvRaw);
     const int32_t cli = static_cast<int32_t>(cliRaw);
 
-    NetEndpointAddr bound { };
+    NetEndpointAddr bound {};
     ASSERT_EQ(stack.bind(srv, makeInetAddr(kLoopbackIp, 8080U), bound), 0LL);
     EXPECT_EQ(bound.port, 8080U);
     EXPECT_EQ(stack.bind(cli, makeInetAddr(kLoopbackIp, 8080U), bound), victorios::abi::kErrAddrInUse);
     ASSERT_EQ(stack.listen(srv), 0LL);
 
-    NetEndpointAddr peer { };
+    NetEndpointAddr peer {};
     EXPECT_EQ(stack.accept(srv, peer), victorios::abi::kErrAgain);
     ASSERT_EQ(stack.connect(nullDev, cli, makeInetAddr(kLoopbackIp, 8080U), 0ULL), 0LL);
 
@@ -98,7 +98,7 @@ TEST(NetStackTest, HandlesLoopbackTcpUdpUnixAndSocketOptions)
     const int32_t acc = static_cast<int32_t>(accRaw);
     EXPECT_EQ(peer.ipv4, kLoopbackIp);
 
-    NetEndpointAddr localInfo { };
+    NetEndpointAddr localInfo {};
     ASSERT_EQ(stack.getSockName(cli, localInfo), 0LL);
     EXPECT_EQ(localInfo.ipv4, kLoopbackIp);
     EXPECT_NE(localInfo.port, 0U);
@@ -107,7 +107,7 @@ TEST(NetStackTest, HandlesLoopbackTcpUdpUnixAndSocketOptions)
 
     const uint8_t msg[4] = { 'p', 'i', 'n', 'g' };
     ASSERT_EQ(stack.sendTo(nullDev, cli, msg, nullptr), 4LL);
-    uint8_t rx[16] { };
+    uint8_t rx[16] {};
     ASSERT_EQ(stack.recvFrom(acc, victorios::types::Span<uint8_t>(rx, sizeof(rx)), nullptr), 4LL);
     EXPECT_EQ(std::memcmp(rx, msg, 4U), 0);
 
@@ -157,7 +157,7 @@ TEST(NetStackTest, HandlesLoopbackTcpUdpUnixAndSocketOptions)
     ASSERT_EQ(stack.bind(udpSrv, makeInetAddr(0U, 5353U), bound), 0LL);
     const NetEndpointAddr dst = makeInetAddr(kLoopbackIp, 5353U);
     ASSERT_EQ(stack.sendTo(nullDev, udpCli, msg, &dst), 4LL);
-    NetEndpointAddr srcOut { };
+    NetEndpointAddr srcOut {};
     ASSERT_EQ(stack.recvFrom(udpSrv, victorios::types::Span<uint8_t>(rx, sizeof(rx)), &srcOut), 4LL);
     EXPECT_EQ(srcOut.ipv4, kLoopbackIp);
     EXPECT_NE(srcOut.port, 0U);
@@ -194,7 +194,7 @@ TEST(NetStackTest, ExchangesArpIcmpUdpAndTcpAcrossTwoSimulatedNics)
 
     // 2. Remote UDP sendto/recvfrom across wire.
     const int32_t gwUdp = static_cast<int32_t>(gateway.create(kAfInet, kSockDgram));
-    NetEndpointAddr gwBound { };
+    NetEndpointAddr gwBound {};
     ASSERT_EQ(gateway.bind(gwUdp, makeInetAddr(kDefaultGatewayIp, 53U), gwBound), 0LL);
 
     const int32_t cliUdp        = static_cast<int32_t>(client.create(kAfInet, kSockDgram));
@@ -203,8 +203,8 @@ TEST(NetStackTest, ExchangesArpIcmpUdpAndTcpAcrossTwoSimulatedNics)
     ASSERT_EQ(client.sendTo(clientNic, cliUdp, dnsQuery, &gwDst), 4LL);
     gateway.pollRx(gwNic, 5ULL);
 
-    uint8_t udpRx[64] { };
-    NetEndpointAddr udpSrc { };
+    uint8_t udpRx[64] {};
+    NetEndpointAddr udpSrc {};
     ASSERT_EQ(gateway.recvFrom(gwUdp, victorios::types::Span<uint8_t>(udpRx, sizeof(udpRx)), &udpSrc), 4LL);
     EXPECT_EQ(udpSrc.ipv4, kDefaultLocalIp);
     EXPECT_EQ(std::memcmp(udpRx, dnsQuery, 4U), 0);
@@ -223,9 +223,9 @@ TEST(NetStackTest, ExchangesArpIcmpUdpAndTcpAcrossTwoSimulatedNics)
     ASSERT_EQ(gwNic.rxQueue.size(), 1U);
 
     // Verify SYN segment arrived at gateway wire and craft SYN+ACK back.
-    EthernetView synEth { };
-    Ipv4View synIp { };
-    TcpView synTcp { };
+    EthernetView synEth {};
+    Ipv4View synIp {};
+    TcpView synTcp {};
     const auto synFrame = gwNic.rxQueue.front();
     gwNic.rxQueue.pop_front();
     ASSERT_TRUE(parseEthernet(synFrame, synEth));
@@ -234,14 +234,14 @@ TEST(NetStackTest, ExchangesArpIcmpUdpAndTcpAcrossTwoSimulatedNics)
     EXPECT_EQ(synTcp.flags, kTcpFlagSyn);
     EXPECT_EQ(synTcp.dstPort, 80U);
 
-    uint8_t tcpSeg[128] { };
+    uint8_t tcpSeg[128] {};
     size_t segLen = encodeTcp({ 0x08080808U, kDefaultLocalIp, 80U, synTcp.srcPort, 0x50000000U, synTcp.seqNum + 1U,
                                   kTcpFlagSyn | kTcpFlagAck, 8192U },
-        { }, tcpSeg);
-    uint8_t ipPkt[160] { };
+        {}, tcpSeg);
+    uint8_t ipPkt[160] {};
     size_t ipLen = encodeIpv4({ 0x08080808U, kDefaultLocalIp, kIpProtoTcp, 1U },
         victorios::types::Span<const uint8_t>(tcpSeg, segLen), ipPkt);
-    uint8_t ethFrame[200] { };
+    uint8_t ethFrame[200] {};
     size_t ethLen = encodeEthernet(
         clientNic.mac, gwNic.mac, kEthTypeIpv4, victorios::types::Span<const uint8_t>(ipPkt, ipLen), ethFrame);
     clientNic.rxQueue.emplace_back(ethFrame, ethFrame + ethLen);
@@ -270,7 +270,7 @@ TEST(NetStackTest, ExchangesArpIcmpUdpAndTcpAcrossTwoSimulatedNics)
     clientNic.rxQueue.emplace_back(ethFrame, ethFrame + ethLen);
 
     client.pollRx(clientNic, 12ULL);
-    uint8_t httpRx[16] { };
+    uint8_t httpRx[16] {};
     ASSERT_EQ(client.recvFrom(tcpCli, victorios::types::Span<uint8_t>(httpRx, sizeof(httpRx)), nullptr), 3LL);
     EXPECT_EQ(std::memcmp(httpRx, httpResp, 3U), 0);
     EXPECT_EQ(client.recvFrom(tcpCli, victorios::types::Span<uint8_t>(httpRx, sizeof(httpRx)), nullptr), 0LL);
@@ -310,7 +310,7 @@ TEST(NetStackTest, ExercisesErrorPathsOptionsSynTimeoutAndResetHandling)
     EXPECT_EQ(stack.addRef(-1), victorios::abi::kErrBadCap);
 
     const int32_t s = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
-    NetEndpointAddr bound { };
+    NetEndpointAddr bound {};
     EXPECT_EQ(stack.bind(-1, makeInetAddr(kLoopbackIp, 1000U), bound), victorios::abi::kErrBadCap);
     EXPECT_EQ(stack.bind(s, makeUnixAddr("/tmp/x"), bound), victorios::abi::kErrAfNoSupport);
     EXPECT_EQ(stack.bind(s, makeInetAddr(0x01020304U, 1000U), bound), victorios::abi::kErrAddrNotAvail);
@@ -325,7 +325,7 @@ TEST(NetStackTest, ExercisesErrorPathsOptionsSynTimeoutAndResetHandling)
     EXPECT_EQ(stack.connect(nic, s, makeInetAddr(kLoopbackIp, 9999U), 0ULL), victorios::abi::kErrConnRefused);
     EXPECT_EQ(stack.connect(nic, s, makeInetAddr(kLoopbackIp, 0U), 0ULL), victorios::abi::kErrConnRefused);
 
-    uint8_t buf[8] { };
+    uint8_t buf[8] {};
     EXPECT_EQ(stack.sendTo(nic, -1, buf, nullptr), victorios::abi::kErrBadCap);
     EXPECT_EQ(stack.sendTo(nic, s, buf, nullptr), victorios::abi::kErrNotConn);
     EXPECT_EQ(
@@ -411,22 +411,22 @@ TEST(NetStackTest, ExercisesErrorPathsOptionsSynTimeoutAndResetHandling)
     const int32_t t2 = static_cast<int32_t>(stack.create(kAfInet, kSockStream));
     EXPECT_EQ(stack.connect(nic, t2, remote, 10ULL), victorios::abi::kErrInProgress);
     ASSERT_FALSE(peer.rxQueue.empty());
-    EthernetView synEth { };
-    Ipv4View synIp { };
-    TcpView synTcp { };
+    EthernetView synEth {};
+    Ipv4View synIp {};
+    TcpView synTcp {};
     ASSERT_TRUE(parseEthernet(peer.rxQueue.front(), synEth));
     ASSERT_TRUE(parseIpv4(synEth.payload, synIp));
     ASSERT_TRUE(parseTcp(synIp.srcIp, synIp.dstIp, synIp.payload, synTcp));
     peer.rxQueue.clear();
 
-    uint8_t rstSeg[64] { };
+    uint8_t rstSeg[64] {};
     const size_t rstLen = encodeTcp(
         { 0x08080808U, kDefaultLocalIp, 443U, synTcp.srcPort, 0U, synTcp.seqNum + 1U, kTcpFlagRst | kTcpFlagAck, 0U },
-        { }, rstSeg);
-    uint8_t ipPkt[128] { };
+        {}, rstSeg);
+    uint8_t ipPkt[128] {};
     const size_t ipLen = encodeIpv4({ 0x08080808U, kDefaultLocalIp, kIpProtoTcp, 1U },
         victorios::types::Span<const uint8_t>(rstSeg, rstLen), ipPkt);
-    uint8_t ethFrame[160] { };
+    uint8_t ethFrame[160] {};
     const size_t ethLen = encodeEthernet(
         nic.mac, peer.mac, kEthTypeIpv4, victorios::types::Span<const uint8_t>(ipPkt, ipLen), ethFrame);
     nic.rxQueue.emplace_back(ethFrame, ethFrame + ethLen);
@@ -488,28 +488,28 @@ TEST(NetStackTest, SupportsRawIcmpSocketsRemotePassiveTcpAndExtendedOptions)
     ASSERT_EQ(client.getSockOpt(rawSock, kIpProtoTcp, kTcpNoDelay, val), 0LL);
     EXPECT_EQ(val, 1);
 
-    NetEndpointAddr boundRaw { };
+    NetEndpointAddr boundRaw {};
     ASSERT_EQ(client.bind(rawSock, makeInetAddr(kLoopbackIp, 999U), boundRaw), 0LL);
     EXPECT_EQ(boundRaw.port, 0U);
 
     // Raw ICMP echo over loopback AND over simulated e1000 wire to gateway.
     const uint8_t echoPayload[4] = { 'p', 'i', 'n', 'g' };
-    uint8_t icmpPkt[16] { };
+    uint8_t icmpPkt[16] {};
     const size_t icmpLen          = encodeIcmpEcho(kIcmpTypeEchoRequest, 0x1234U, 1U, echoPayload, icmpPkt);
     const NetEndpointAddr loopDst = makeInetAddr(kLoopbackIp, 0U);
     ASSERT_EQ(client.sendTo(cliNic, rawSock, victorios::types::Span<const uint8_t>(icmpPkt, icmpLen), &loopDst),
         static_cast<int64_t>(icmpLen));
 
-    uint8_t rxFrame[128] { };
-    NetEndpointAddr rxSrc { };
+    uint8_t rxFrame[128] {};
+    NetEndpointAddr rxSrc {};
     const int64_t loopRxLen
         = client.recvFrom(rawSock, victorios::types::Span<uint8_t>(rxFrame, sizeof(rxFrame)), &rxSrc);
     ASSERT_GE(loopRxLen, 32LL);
-    Ipv4View loopIp { };
+    Ipv4View loopIp {};
     ASSERT_TRUE(parseIpv4(victorios::types::Span<const uint8_t>(rxFrame, static_cast<size_t>(loopRxLen)), loopIp));
     EXPECT_EQ(loopIp.protocol, kIpProtoIcmp);
     EXPECT_EQ(loopIp.srcIp, kLoopbackIp);
-    IcmpEchoView loopIcmp { };
+    IcmpEchoView loopIcmp {};
     ASSERT_TRUE(parseIcmpEcho(loopIp.payload, loopIcmp));
     EXPECT_EQ(loopIcmp.type, kIcmpTypeEchoReply);
     EXPECT_EQ(loopIcmp.identifier, 0x1234U);
@@ -528,16 +528,16 @@ TEST(NetStackTest, SupportsRawIcmpSocketsRemotePassiveTcpAndExtendedOptions)
         = client.recvFrom(rawSock, victorios::types::Span<uint8_t>(rxFrame, sizeof(rxFrame)), &rxSrc);
     ASSERT_GE(wireRxLen, 32LL);
     EXPECT_EQ(rxSrc.ipv4, kDefaultGatewayIp);
-    Ipv4View wireIp { };
+    Ipv4View wireIp {};
     ASSERT_TRUE(parseIpv4(victorios::types::Span<const uint8_t>(rxFrame, static_cast<size_t>(wireRxLen)), wireIp));
-    IcmpEchoView wireIcmp { };
+    IcmpEchoView wireIcmp {};
     ASSERT_TRUE(parseIcmpEcho(wireIp.payload, wireIcmp));
     EXPECT_EQ(wireIcmp.type, kIcmpTypeEchoReply);
     client.release(cliNic, rawSock);
 
     // Remote passive TCP server on gateway (listen -> SYN -> SYN+ACK -> ACK -> accept -> data + FIN).
     const int32_t srv = static_cast<int32_t>(gateway.create(kAfInet, kSockStream));
-    NetEndpointAddr srvBound { };
+    NetEndpointAddr srvBound {};
     ASSERT_EQ(gateway.bind(srv, makeInetAddr(kDefaultGatewayIp, 8080U), srvBound), 0LL);
     ASSERT_EQ(gateway.listen(srv), 0LL);
 
@@ -548,7 +548,7 @@ TEST(NetStackTest, SupportsRawIcmpSocketsRemotePassiveTcpAndExtendedOptions)
     client.pollRx(cliNic, 12ULL); // receives SYN+ACK, sends ACK
     gateway.pollRx(gwNic, 13ULL); // receives ACK, moves to Connected and enqueues backlog
 
-    NetEndpointAddr acceptedPeer { };
+    NetEndpointAddr acceptedPeer {};
     const int32_t acc = static_cast<int32_t>(gateway.accept(srv, acceptedPeer));
     ASSERT_GE(acc, 0);
     EXPECT_EQ(acceptedPeer.ipv4, kDefaultLocalIp);
@@ -556,14 +556,14 @@ TEST(NetStackTest, SupportsRawIcmpSocketsRemotePassiveTcpAndExtendedOptions)
     const uint8_t httpGet[4] = { 'G', 'E', 'T', '!' };
     ASSERT_EQ(client.sendTo(cliNic, cli, httpGet, nullptr), 4LL);
     gateway.pollRx(gwNic, 14ULL);
-    uint8_t srvRx[16] { };
+    uint8_t srvRx[16] {};
     ASSERT_EQ(gateway.recvFrom(acc, victorios::types::Span<uint8_t>(srvRx, sizeof(srvRx)), nullptr), 4LL);
     EXPECT_EQ(std::memcmp(srvRx, httpGet, 4U), 0);
 
     const uint8_t httpResp[3] = { '2', '0', '0' };
     ASSERT_EQ(gateway.sendTo(gwNic, acc, httpResp, nullptr), 3LL);
     client.pollRx(cliNic, 15ULL);
-    uint8_t cliRx[16] { };
+    uint8_t cliRx[16] {};
     ASSERT_EQ(client.recvFrom(cli, victorios::types::Span<uint8_t>(cliRx, sizeof(cliRx)), nullptr), 3LL);
     EXPECT_EQ(std::memcmp(cliRx, httpResp, 3U), 0);
 
@@ -590,7 +590,7 @@ TEST(NetStackTest, UnixDgramSocketPairEnforcesBufferBackpressure)
     int32_t b = -1;
     ASSERT_EQ(stack.createPair(kAfUnix, kSockDgram, a, b), 0LL);
 
-    uint8_t payload[1024] { };
+    uint8_t payload[1024] {};
     for (size_t i = 0U; i < sizeof(payload); ++i)
         payload[i] = static_cast<uint8_t>(i & 0xFFU);
 
@@ -600,7 +600,7 @@ TEST(NetStackTest, UnixDgramSocketPairEnforcesBufferBackpressure)
     EXPECT_EQ(stack.sendTo(nullDev, a, payload, nullptr), victorios::abi::kErrAgain);
 
     // Draining one datagram frees room for another send.
-    uint8_t rx[1024] { };
+    uint8_t rx[1024] {};
     ASSERT_EQ(stack.recvFrom(b, victorios::types::Span<uint8_t>(rx, sizeof(rx)), nullptr), 1024LL);
     EXPECT_EQ(stack.sendTo(nullDev, a, payload, nullptr), 1024LL);
 
@@ -621,7 +621,7 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
     EXPECT_EQ(stack.create(kAfInet, kSockRaw, kIpProtoIcmp, false), victorios::abi::kErrPerm);
     const int32_t unprivTcp = static_cast<int32_t>(stack.create(kAfInet, kSockStream, 0, false));
     ASSERT_GE(unprivTcp, 0);
-    NetEndpointAddr bound { };
+    NetEndpointAddr bound {};
     EXPECT_EQ(stack.bind(unprivTcp, makeInetAddr(kLoopbackIp, 80U), bound, false), victorios::abi::kErrPermission);
     EXPECT_EQ(stack.bind(unprivTcp, makeInetAddr(kLoopbackIp, 8080U), bound, false), 0LL);
     stack.release(nic, unprivTcp);
@@ -632,12 +632,12 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
             .opcode    = op,
             .senderMac = { sMac[0], sMac[1], sMac[2], sMac[3], sMac[4], sMac[5] },
             .senderIp  = sIp,
-            .targetMac = { },
+            .targetMac = {},
             .targetIp  = tIp,
         };
-        uint8_t aBuf[kArpPacketLen] { };
+        uint8_t aBuf[kArpPacketLen] {};
         (void)encodeArp(pkt, aBuf);
-        uint8_t eBuf[64] { };
+        uint8_t eBuf[64] {};
         const size_t eLen = encodeEthernet(nic.mac, sMac, kEthTypeArp, aBuf, eBuf);
         nic.rxQueue.emplace_back(eBuf, eBuf + eLen);
     };
@@ -656,7 +656,7 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
     pushArp(kArpOpRequest, evilMac, kDefaultGatewayIp, kDefaultLocalIp);
     stack.pollRx(nic, 3ULL);
     ASSERT_FALSE(peer.rxQueue.empty());
-    EthernetView replyEth { };
+    EthernetView replyEth {};
     ASSERT_TRUE(parseEthernet(peer.rxQueue.front(), replyEth));
     peer.rxQueue.clear();
 
@@ -668,9 +668,9 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
     ASSERT_EQ(stack.connect(nic, c1, makeInetAddr(0x08080808U, 80U), 10ULL), victorios::abi::kErrInProgress);
     ASSERT_EQ(stack.connect(nic, c2, makeInetAddr(0x08080808U, 80U), 10ULL), victorios::abi::kErrInProgress);
     ASSERT_EQ(peer.rxQueue.size(), 2U);
-    EthernetView e1 { }, e2 { };
-    Ipv4View i1 { }, i2 { };
-    TcpView t1 { }, t2 { };
+    EthernetView e1 {}, e2 {};
+    Ipv4View i1 {}, i2 {};
+    TcpView t1 {}, t2 {};
     ASSERT_TRUE(parseEthernet(peer.rxQueue[0], e1));
     ASSERT_TRUE(parseIpv4(e1.payload, i1));
     ASSERT_TRUE(parseTcp(i1.srcIp, i1.dstIp, i1.payload, t1));
@@ -682,13 +682,13 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
 
     // Off-path RST on SynSent with wrong ACK is ignored.
     auto pushTcp = [&](uint16_t srcPort, uint16_t dstPort, uint32_t seq, uint32_t ack, uint8_t flags) {
-        uint8_t seg[64] { };
+        uint8_t seg[64] {};
         const size_t sLen
-            = encodeTcp({ 0x08080808U, kDefaultLocalIp, srcPort, dstPort, seq, ack, flags, 4096U }, { }, seg);
-        uint8_t ip[128] { };
+            = encodeTcp({ 0x08080808U, kDefaultLocalIp, srcPort, dstPort, seq, ack, flags, 4096U }, {}, seg);
+        uint8_t ip[128] {};
         const size_t iLen = encodeIpv4(
             { 0x08080808U, kDefaultLocalIp, kIpProtoTcp, 1U }, victorios::types::Span<const uint8_t>(seg, sLen), ip);
-        uint8_t eth[160] { };
+        uint8_t eth[160] {};
         const size_t eLen
             = encodeEthernet(nic.mac, peer.mac, kEthTypeIpv4, victorios::types::Span<const uint8_t>(ip, iLen), eth);
         nic.rxQueue.emplace_back(eth, eth + eLen);
@@ -710,7 +710,7 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
     peer.rxQueue.clear();
     pushTcp(80U, t1.srcPort, 0x70000000U + 10U, t1.seqNum + 1U, kTcpFlagFin | kTcpFlagAck);
     stack.pollRx(nic, 14ULL);
-    uint8_t rxBuf[8] { };
+    uint8_t rxBuf[8] {};
     EXPECT_EQ(
         stack.recvFrom(c1, victorios::types::Span<uint8_t>(rxBuf, sizeof(rxBuf)), nullptr), victorios::abi::kErrAgain);
     stack.release(nic, c1);
@@ -721,14 +721,14 @@ TEST(NetStackTest, HardensTcpIsnRstFinSynFloodArpAndPrivilegedBinds)
     ASSERT_EQ(stack.bind(srv, makeInetAddr(kDefaultLocalIp, 9090U), bound), 0LL);
     ASSERT_EQ(stack.listen(srv), 0LL);
     for (uint16_t p = 0U; p < 31U; ++p) {
-        uint8_t seg[64] { };
+        uint8_t seg[64] {};
         const size_t sLen = encodeTcp({ 0x08080808U, kDefaultLocalIp, static_cast<uint16_t>(40000U + p), 9090U,
                                           0x1000U + p, 0U, kTcpFlagSyn, 4096U },
-            { }, seg);
-        uint8_t ip[128] { };
+            {}, seg);
+        uint8_t ip[128] {};
         const size_t iLen = encodeIpv4(
             { 0x08080808U, kDefaultLocalIp, kIpProtoTcp, p }, victorios::types::Span<const uint8_t>(seg, sLen), ip);
-        uint8_t eth[160] { };
+        uint8_t eth[160] {};
         const size_t eLen
             = encodeEthernet(nic.mac, peer.mac, kEthTypeIpv4, victorios::types::Span<const uint8_t>(ip, iLen), eth);
         nic.rxQueue.emplace_back(eth, eth + eLen);
@@ -803,7 +803,7 @@ TEST(NetStackTest, NeedsHardwareRxFiltersLocalAndInvalidSockets)
     ASSERT_GE(inetDgram, 0);
     EXPECT_TRUE(stack.needsHardwareRx(inetDgram));
 
-    NetEndpointAddr bound { };
+    NetEndpointAddr bound {};
     ASSERT_EQ(stack.bind(inetDgram, makeInetAddr(kDefaultLocalIp, 15000U), bound), 0LL);
     EXPECT_TRUE(stack.needsHardwareRx(inetDgram));
     stack.release(nullDev, inetDgram);
@@ -825,11 +825,43 @@ TEST(NetStackTest, NeedsHardwareRxFiltersLocalAndInvalidSockets)
     ASSERT_EQ(stack.listen(srv), 0LL);
     ASSERT_EQ(stack.connect(nullDev, cli, makeInetAddr(kLoopbackIp, 15002U), 0ULL), 0LL);
     EXPECT_FALSE(stack.needsHardwareRx(cli));
-    NetEndpointAddr peer { };
+    NetEndpointAddr peer {};
     const int32_t acc = static_cast<int32_t>(stack.accept(srv, peer));
     ASSERT_GE(acc, 0);
     EXPECT_FALSE(stack.needsHardwareRx(acc));
     stack.release(nullDev, acc);
     stack.release(nullDev, cli);
     stack.release(nullDev, srv);
+}
+
+TEST(NetStackTest, CloseListenerResetsBacklogClientsAndPreventsSlotReuseInjection)
+{
+    NetStack stack;
+    NullFrameDevice nullDev;
+
+    const int32_t srv = static_cast<int32_t>(stack.create(kAfUnix, kSockStream));
+    const int32_t cli = static_cast<int32_t>(stack.create(kAfUnix, kSockStream));
+    ASSERT_GE(srv, 0);
+    ASSERT_GE(cli, 0);
+
+    const NetEndpointAddr path = makeUnixAddr("/tmp/s1");
+    NetEndpointAddr bound {};
+    ASSERT_EQ(stack.bind(srv, path, bound), 0LL);
+    ASSERT_EQ(stack.listen(srv), 0LL);
+    ASSERT_EQ(stack.connect(nullDev, cli, path, 0ULL), 0LL);
+
+    // Close listener without calling accept(): backlog client must be reset.
+    stack.release(nullDev, srv);
+
+    // Reusing a socket slot must not receive data written by the orphaned client.
+    const int32_t reused = static_cast<int32_t>(stack.create(kAfUnix, kSockStream));
+    ASSERT_GE(reused, 0);
+    const uint8_t payload[] = { 'X', 'Y', 'Z' };
+    const int64_t sendRc    = stack.sendTo(nullDev, cli, payload, nullptr);
+    EXPECT_LT(sendRc, 0LL);
+
+    uint8_t rx[8] {};
+    EXPECT_LE(stack.recvFrom(reused, victorios::types::Span<uint8_t>(rx, sizeof(rx)), nullptr), 0LL);
+    stack.release(nullDev, reused);
+    stack.release(nullDev, cli);
 }

@@ -59,6 +59,11 @@ syscallEntry:
 .Lsyscall_iret_return:
     /* Build a canonical 5-qword Ring-3 iretq frame (SS, RSP, RFLAGS, CS, RIP=0). */
     movq 16(%rsp), %r10
+    movq %r10, %r11
+    shrq $47, %r11
+    jz 1f
+    xorq %r10, %r10
+1:
     movq 8(%rsp), %r11
     andq $0x00200CD5, %r11
     orq $0x00000202, %r11
@@ -107,6 +112,11 @@ forkReturnSysret:
 
 .Lfork_iret_return:
     movq 16(%rsp), %r10
+    movq %r10, %r11
+    shrq $47, %r11
+    jz 1f
+    xorq %r10, %r10
+1:
     movq 8(%rsp), %r11
     andq $0x00200CD5, %r11
     orq $0x00000202, %r11

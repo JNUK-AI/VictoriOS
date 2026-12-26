@@ -11,6 +11,7 @@ namespace {
 /// @brief Reset the word-expansion result buffer before storing new words.
 /// @param pwordexp Output result container.
 /// @param reqOffs Requested leading null offset.
+/// @satisfies POSIX-2024-STR-001-15
 void resetWordexpBuffer(wordexp_t* pwordexp, size_t reqOffs) noexcept
 {
     (void)memset(pwordexp->__storage, 0, sizeof(pwordexp->__storage));
@@ -25,6 +26,7 @@ void resetWordexpBuffer(wordexp_t* pwordexp, size_t reqOffs) noexcept
 /// @param flags `WRDE_*` control flags.
 /// @param expanded Output expanded word list.
 /// @return Zero on success, or a `WRDE_*` error code.
+/// @satisfies POSIX-2024-STR-001-15
 int expandSplitWords(
     const victorios::libc::WordexpResult& split, int flags, victorios::libc::WordexpResult& expanded) noexcept
 {
@@ -47,6 +49,7 @@ int expandSplitWords(
 /// @param offs Leading null pointer offset.
 /// @param effectiveAppend True when appending to existing words.
 /// @return Zero on success, or `WRDE_NOSPACE`.
+/// @satisfies POSIX-2024-STR-001-15
 int storeExpandedWords(
     const victorios::libc::WordexpResult& expanded, wordexp_t* pwordexp, size_t offs, bool effectiveAppend) noexcept
 {
@@ -82,6 +85,7 @@ extern "C" {
 /// @param pwordexp Output result container.
 /// @param flags `WRDE_*` flags.
 /// @return Zero on success, or a `WRDE_*` error code.
+/// @satisfies POSIX-2024-STR-001-15
 int wordexp(const char* words, wordexp_t* pwordexp, int flags)
 {
     if (words == nullptr || pwordexp == nullptr)
@@ -92,12 +96,12 @@ int wordexp(const char* words, wordexp_t* pwordexp, int flags)
     if (!append || reuse || pwordexp->we_wordv == nullptr)
         resetWordexpBuffer(pwordexp, reqOffs);
 
-    victorios::libc::WordexpResult res { };
+    victorios::libc::WordexpResult res {};
     const int splitRc = victorios::libc::wordexpSplitWords(words, res);
     if (splitRc != 0)
         return splitRc;
 
-    victorios::libc::WordexpResult expanded { };
+    victorios::libc::WordexpResult expanded {};
     const int expandRc = expandSplitWords(res, flags, expanded);
     if (expandRc != 0)
         return expandRc;
@@ -107,6 +111,7 @@ int wordexp(const char* words, wordexp_t* pwordexp, int flags)
 
 /// @brief Free a `wordexp_t` result.
 /// @param pwordexp Result container to release.
+/// @satisfies POSIX-2024-STR-001-15
 void wordfree(wordexp_t* pwordexp)
 {
     if (pwordexp == nullptr)

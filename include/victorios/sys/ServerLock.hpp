@@ -18,6 +18,7 @@ inline constexpr uint32_t kRwWaiterBit = 0x80000000U;
 inline constexpr uint32_t kRwReaderMask = 0x3FFFFFFFU;
 
 /// @brief Default no-op futex policy used for single-threaded tests and spin-only proofs.
+/// @satisfies VICTORIOS-SMP-009
 struct NullFutexPolicy {
     /// @brief No-op wait stub.
     /// @param word Ignored futex word pointer.
@@ -39,6 +40,7 @@ struct NullFutexPolicy {
 };
 
 /// @brief Emit one architecture pause hint inside bounded contention loops.
+/// @satisfies VICTORIOS-SMP-009
 inline void serverLockPause() noexcept
 {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -48,6 +50,7 @@ inline void serverLockPause() noexcept
 
 /// @brief Mutual-exclusion lock combining a bounded spin loop with futex fallback.
 /// @tparam FutexPolicy Policy providing static `wait(word, expected)` and `wake(word, count)`.
+/// @satisfies VICTORIOS-SMP-009
 template <typename FutexPolicy = NullFutexPolicy> class UserSpinMutex {
 public:
     /// @brief Construct an unlocked mutex (`state = 0`).
@@ -100,6 +103,7 @@ private:
 
 /// @brief Reader-writer lock allowing concurrent readers and exclusive writers.
 /// @tparam FutexPolicy Policy providing static `wait(word, expected)` and `wake(word, count)`.
+/// @satisfies VICTORIOS-SMP-009
 template <typename FutexPolicy = NullFutexPolicy> class UserRwLock {
 public:
     /// @brief Construct an unlocked reader-writer lock (`state = 0`).
@@ -235,6 +239,7 @@ private:
 
 /// @brief Scoped RAII guard acquiring a `UserSpinMutex`.
 /// @tparam FutexPolicy Futex policy parameter forwarded to `UserSpinMutex`.
+/// @satisfies VICTORIOS-SMP-009
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
 template <typename FutexPolicy = NullFutexPolicy> class ScopedSpinLock {
 public:
@@ -270,6 +275,7 @@ private:
 
 /// @brief Scoped RAII guard acquiring a shared read lock on `UserRwLock`.
 /// @tparam FutexPolicy Futex policy parameter forwarded to `UserRwLock`.
+/// @satisfies VICTORIOS-SMP-009
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
 template <typename FutexPolicy = NullFutexPolicy> class ScopedReadLock {
 public:
@@ -305,6 +311,7 @@ private:
 
 /// @brief Scoped RAII guard acquiring an exclusive write lock on `UserRwLock`.
 /// @tparam FutexPolicy Futex policy parameter forwarded to `UserRwLock`.
+/// @satisfies VICTORIOS-SMP-009
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
 template <typename FutexPolicy = NullFutexPolicy> class ScopedWriteLock {
 public:

@@ -32,6 +32,7 @@ concept PortIo32Device = requires(uint16_t port, uint32_t value) {
 };
 
 /// @brief Native x86_64 port I/O implementation that runs `inb`, `outb`, `inl`, and `outl` instructions.
+/// @satisfies VICTORIOS-SMP-001-04
 struct X86PortIo {
     /// @brief Write a single byte to an x86 I/O port.
     /// @param port 16-bit I/O port address.

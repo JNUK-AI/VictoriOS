@@ -16,9 +16,10 @@ namespace {
 /// @brief Decode a serialised file-action record.
 /// @param data Serialised action bytes.
 /// @return Decoded action.
+/// @satisfies POSIX-2024-FD-002-02
 victorios::libc::SpawnFileAction decodeAction(const unsigned char* data) noexcept
 {
-    victorios::libc::SpawnFileAction a { };
+    victorios::libc::SpawnFileAction a {};
     a.kind        = data[0];
     int32_t fd    = 0;
     int32_t srcFd = 0;
@@ -39,6 +40,7 @@ victorios::libc::SpawnFileAction decodeAction(const unsigned char* data) noexcep
 
 /// @brief Apply queued file actions inside the child before `execve`.
 /// @param fa Serialised file-action object.
+/// @satisfies POSIX-2024-FD-002-02
 void applyActionsInChild(const posix_spawn_file_actions_t* fa) noexcept
 {
     if (fa == nullptr)
@@ -65,6 +67,7 @@ void applyActionsInChild(const posix_spawn_file_actions_t* fa) noexcept
 
 /// @brief Apply attribute settings inside the child before `execve`.
 /// @param attr Attribute object, or `NULL`.
+/// @satisfies POSIX-2024-FD-002-02
 void applyAttrInChild(const posix_spawnattr_t* attr) noexcept
 {
     if (attr == nullptr)
@@ -87,6 +90,7 @@ void applyAttrInChild(const posix_spawnattr_t* attr) noexcept
 }
 
 /// @brief Parameters bundled for the internal spawn implementation.
+/// @satisfies POSIX-2024-FD-002-02
 struct SpawnRequest {
     /// @brief Output child process identifier pointer.
     pid_t* pid;
@@ -105,6 +109,7 @@ struct SpawnRequest {
 /// @brief Shared spawn implementation.
 /// @param req Bundled spawn request parameters.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-02
 int spawnImpl(const SpawnRequest& req)
 {
     if (req.pid == nullptr || req.path == nullptr || req.argv == nullptr) {
@@ -130,6 +135,7 @@ int spawnImpl(const SpawnRequest& req)
 /// @param file Executable file name.
 /// @param candidate Output path buffer.
 /// @param cap Output buffer capacity in bytes.
+/// @satisfies POSIX-2024-FD-002-02
 void buildSpawnCandidate(const char* dir, size_t dirLen, const char* file, char* candidate, size_t cap) noexcept
 {
     size_t w = 0U;
@@ -147,6 +153,7 @@ void buildSpawnCandidate(const char* dir, size_t dirLen, const char* file, char*
 /// @param candidate Output path buffer.
 /// @param cap Output buffer capacity in bytes.
 /// @return True when an executable candidate is found.
+/// @satisfies POSIX-2024-FD-002-02
 bool resolveSpawnPath(const char* file, char* candidate, size_t cap) noexcept
 {
     const char* pathEnv = getenv("PATH");
@@ -175,6 +182,7 @@ extern "C" {
 /// @brief Initialise a spawn attribute object to defaults.
 /// @param attr Attribute object.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-02
 int posix_spawnattr_init(posix_spawnattr_t* attr)
 {
     if (attr == nullptr)
@@ -189,6 +197,7 @@ int posix_spawnattr_init(posix_spawnattr_t* attr)
 /// @brief Destroy a spawn attribute object.
 /// @param attr Attribute object.
 /// @return Zero on success.
+/// @satisfies POSIX-2024-FD-002-02
 int posix_spawnattr_destroy(posix_spawnattr_t* attr)
 {
     (void)attr;
@@ -199,6 +208,7 @@ int posix_spawnattr_destroy(posix_spawnattr_t* attr)
 /// @param attr Attribute object.
 /// @param flags `POSIX_SPAWN_*` bits.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-02
 int posix_spawnattr_setflags(posix_spawnattr_t* attr, short flags)
 {
     if (attr == nullptr)
@@ -211,6 +221,7 @@ int posix_spawnattr_setflags(posix_spawnattr_t* attr, short flags)
 /// @param attr Attribute object.
 /// @param flags Output flags.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawnattr_getflags(const posix_spawnattr_t* attr, short* flags)
 {
     if (attr == nullptr || flags == nullptr)
@@ -223,6 +234,7 @@ int posix_spawnattr_getflags(const posix_spawnattr_t* attr, short* flags)
 /// @param attr Attribute object.
 /// @param pgrp Process group id.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawnattr_setpgroup(posix_spawnattr_t* attr, pid_t pgrp)
 {
     if (attr == nullptr)
@@ -236,6 +248,7 @@ int posix_spawnattr_setpgroup(posix_spawnattr_t* attr, pid_t pgrp)
 /// @param attr Attribute object.
 /// @param pgrp Output process group id.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawnattr_getpgroup(const posix_spawnattr_t* attr, pid_t* pgrp)
 {
     if (attr == nullptr || pgrp == nullptr)
@@ -248,6 +261,7 @@ int posix_spawnattr_getpgroup(const posix_spawnattr_t* attr, pid_t* pgrp)
 /// @param attr Attribute object.
 /// @param sigmask Signal set.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawnattr_setsigmask(posix_spawnattr_t* attr, const sigset_t* sigmask)
 {
     if (attr == nullptr || sigmask == nullptr)
@@ -262,6 +276,7 @@ int posix_spawnattr_setsigmask(posix_spawnattr_t* attr, const sigset_t* sigmask)
 /// @param attr Attribute object.
 /// @param sigmask Output signal set.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawnattr_getsigmask(const posix_spawnattr_t* attr, sigset_t* sigmask)
 {
     if (attr == nullptr || sigmask == nullptr)
@@ -274,6 +289,7 @@ int posix_spawnattr_getsigmask(const posix_spawnattr_t* attr, sigset_t* sigmask)
 /// @param attr Attribute object.
 /// @param sigdefault Signal set to reset.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawnattr_setsigdefault(posix_spawnattr_t* attr, const sigset_t* sigdefault)
 {
     if (attr == nullptr || sigdefault == nullptr)
@@ -291,6 +307,7 @@ int posix_spawnattr_setsigdefault(posix_spawnattr_t* attr, const sigset_t* sigde
 /// @param attr Attribute object.
 /// @param sigdefault Output signal set.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawnattr_getsigdefault(const posix_spawnattr_t* attr, sigset_t* sigdefault)
 {
     if (attr == nullptr || sigdefault == nullptr)
@@ -306,6 +323,7 @@ int posix_spawnattr_getsigdefault(const posix_spawnattr_t* attr, sigset_t* sigde
 /// @brief Initialise an empty file-action object.
 /// @param file_actions File-action object.
 /// @return Zero on success, or `EINVAL`.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawn_file_actions_init(posix_spawn_file_actions_t* file_actions)
 {
     if (file_actions == nullptr)
@@ -318,6 +336,7 @@ int posix_spawn_file_actions_init(posix_spawn_file_actions_t* file_actions)
 /// @brief Destroy a file-action object.
 /// @param file_actions File-action object.
 /// @return Zero on success.
+/// @satisfies POSIX-2024-FD-002-04
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* file_actions)
 {
     if (file_actions == nullptr)
@@ -330,6 +349,7 @@ int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* file_actions)
 /// @param file_actions File-action object.
 /// @param a Action to append.
 /// @return Zero on success, or `ENOMEM`.
+/// @satisfies POSIX-2024-FD-002-04
 int appendAction(posix_spawn_file_actions_t* file_actions, const victorios::libc::SpawnFileAction& a) noexcept
 {
     if (file_actions->__count >= victorios::libc::kMaxSpawnActions)
@@ -354,12 +374,13 @@ int appendAction(posix_spawn_file_actions_t* file_actions, const victorios::libc
 /// @param oflag Open flags.
 /// @param mode Creation mode.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-05
 int posix_spawn_file_actions_addopen(
     posix_spawn_file_actions_t* file_actions, int fd, const char* path, int oflag, mode_t mode)
 {
     if (file_actions == nullptr || path == nullptr || fd < 0)
         return EINVAL;
-    victorios::libc::SpawnFileAction a { };
+    victorios::libc::SpawnFileAction a {};
     a.kind   = 0U;
     a.fd     = fd;
     a.oflag  = oflag;
@@ -378,11 +399,12 @@ int posix_spawn_file_actions_addopen(
 /// @param fd Target descriptor.
 /// @param oldfd Source descriptor.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-05
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, int fd, int oldfd)
 {
     if (file_actions == nullptr || fd < 0 || oldfd < 0)
         return EINVAL;
-    victorios::libc::SpawnFileAction a { };
+    victorios::libc::SpawnFileAction a {};
     a.kind  = 1U;
     a.fd    = fd;
     a.srcFd = oldfd;
@@ -393,16 +415,16 @@ int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* file_actions, i
 /// @param file_actions File-action object.
 /// @param fd Descriptor to close.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-05
 int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* file_actions, int fd)
 {
     if (file_actions == nullptr || fd < 0)
         return EINVAL;
-    victorios::libc::SpawnFileAction a { };
+    victorios::libc::SpawnFileAction a {};
     a.kind = 2U;
     a.fd   = fd;
     return appendAction(file_actions, a);
 }
-// clean-allow: CC-002
 /// @brief Spawn a new process running `path`.
 /// @param pid Output child pid.
 /// @param path Executable path.
@@ -411,12 +433,12 @@ int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* file_actions, 
 /// @param argv Argument vector.
 /// @param envp Environment vector.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-05
 int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* file_actions,
     const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
 {
     return spawnImpl(SpawnRequest { pid, path, file_actions, attrp, argv, envp });
 }
-// clean-allow: CC-002
 /// @brief Spawn a new process searching `PATH` for `file`.
 /// @param pid Output child pid.
 /// @param file Executable name.
@@ -425,12 +447,13 @@ int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* 
 /// @param argv Argument vector.
 /// @param envp Environment vector.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-05
 int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* file_actions,
     const posix_spawnattr_t* attrp, char* const argv[], char* const envp[])
 {
     if (file == nullptr || strchr(file, '/') != nullptr)
         return spawnImpl(SpawnRequest { pid, file != nullptr ? file : "", file_actions, attrp, argv, envp });
-    char candidate[256] { };
+    char candidate[256] {};
     if (resolveSpawnPath(file, candidate, sizeof(candidate)))
         return spawnImpl(SpawnRequest { pid, candidate, file_actions, attrp, argv, envp });
     errno = ENOENT;
@@ -441,6 +464,7 @@ int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t*
 /// @param file_actions File-action object.
 /// @param path Target directory path.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-05
 int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t* file_actions, const char* path)
 {
     if (file_actions == nullptr || path == nullptr || path[0] == '\0')
@@ -467,6 +491,7 @@ int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t* file_actions, 
 /// @param file_actions File-action object.
 /// @param fildes Open directory descriptor.
 /// @return Zero on success, or an `errno` code.
+/// @satisfies POSIX-2024-FD-002-05
 int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t* file_actions, int fildes)
 {
     if (file_actions == nullptr || fildes < 0)

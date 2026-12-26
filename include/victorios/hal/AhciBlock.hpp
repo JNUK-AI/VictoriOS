@@ -129,6 +129,7 @@ inline constexpr size_t kAhciDmaCmdTableOffset = 0x0800U;
 inline constexpr size_t kAhciDmaDataOffset = 0x1000U;
 
 /// @brief Hardware 32-byte `AHCI` command list header entry.
+/// @satisfies VICTORIOS-SRV-BLK-001-02
 struct AhciCmdHeader {
     /// @brief Control flags including `CFL` (bits `0..4`), `W` (bit `6`), and `C` (bit `10`).
     uint16_t flags { 0U };
@@ -141,12 +142,13 @@ struct AhciCmdHeader {
     /// @brief Upper 32 bits of the command table base physical address.
     uint32_t ctbau { 0U };
     /// @brief Reserved hardware dwords.
-    uint32_t reserved[4] { };
+    uint32_t reserved[4] {};
 };
 
 static_assert(sizeof(AhciCmdHeader) == 32U, "AhciCmdHeader must be 32 bytes");
 
 /// @brief Hardware 16-byte `PRDT` scatter-gather entry inside an `AHCI` command table.
+/// @satisfies VICTORIOS-SRV-BLK-001-02
 struct AhciPrdtEntry {
     /// @brief Lower 32 bits of the data buffer physical address (2-byte aligned).
     uint32_t dba { 0U };
@@ -161,15 +163,16 @@ struct AhciPrdtEntry {
 static_assert(sizeof(AhciPrdtEntry) == 16U, "AhciPrdtEntry must be 16 bytes");
 
 /// @brief Hardware 144-byte `AHCI` command table with `CFIS`, `ACMD`, and one `PRDT` slot.
+/// @satisfies VICTORIOS-SRV-BLK-001-02
 struct AhciCmdTable {
     /// @brief Command `FIS` payload bytes (`H2D` register `FIS` occupies first 20 bytes).
-    uint8_t cfis[64] { };
+    uint8_t cfis[64] {};
     /// @brief Packet interface `ATAPI` command buffer.
-    uint8_t acmd[16] { };
+    uint8_t acmd[16] {};
     /// @brief Reserved padding up to offset `0x80`.
-    uint8_t reserved[48] { };
+    uint8_t reserved[48] {};
     /// @brief Single `PRDT` descriptor describing the contiguous bounce buffer.
-    AhciPrdtEntry prdt[1] { };
+    AhciPrdtEntry prdt[1] {};
 };
 
 static_assert(sizeof(AhciCmdTable) == 144U, "AhciCmdTable must be 144 bytes");
@@ -180,6 +183,7 @@ inline constexpr uint8_t kAhciMaxMappedPorts = 30U;
 
 /// @brief Concept-parameterized `AHCI` `SATA` block driver.
 /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
+/// @satisfies VICTORIOS-SRV-BLK-001-02
 template <MmioDevice Mmio> class AhciBlock {
 public:
     /// @brief Construct an uninitialized `AhciBlock` driver instance.

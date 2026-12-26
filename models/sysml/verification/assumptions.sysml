@@ -43,10 +43,11 @@ package VictoriosTcbAssumptions {
             clause = "Sec. 7.2 / 7.4";
             normType = "shall";
         }
-        doc /* The bootloader shall capture memory maps, seed entropy, and launch the kernel. */
+        doc /* The bootloader shall capture memory maps, graphics modes, and entropy before launching the kernel. */
         assume constraint uefiMemoryMapCaptureIntegrity;
         assume constraint uefiElfLoadAndHandoff;
         assume constraint uefiTypesMatchSpecAbi;
+        assume constraint uefiGopFramebufferDiscovery;
     }
 
     requirement def <'VICTORIOS-TCB-004'> HardwareSemanticsTcb {
@@ -63,5 +64,18 @@ package VictoriosTcbAssumptions {
         assume constraint pciAhciE1000DmaSemantics;
         assume constraint rtcAndCom1PortIoSemantics;
         assume constraint iommuVtdDmaEnforcement;
+        assume constraint ps2AndFramebufferMmioSemantics;
+    }
+
+    requirement def <'VICTORIOS-TCB-005'> IntegrationOrchestrationBoundary {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* Kernel, server, and runtime orchestration files shall enforce lock ordering, sanitisers, and runtime integration checks. */
+        assume constraint kernelOrchestrationRefinementGap;
+        assume constraint serverDispatchRefinementGap;
     }
 }

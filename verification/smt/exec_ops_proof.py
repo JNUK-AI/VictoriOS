@@ -32,9 +32,7 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/elf/ExecOps.hpp...")
-
+def _prove_pcid_and_affinity() -> z3.BoolRef:
     # 1. Fork child PCID stays strictly in [7, 134] and below 4096.
     slot = z3.Int("slot")
     pcid = K_FORK_PCID_BASE + (slot % K_FORK_PCID_MOD)
@@ -62,7 +60,10 @@ def main() -> int:
         "affinity_cpu_always_in_online_range",
         z3.Implies(aff_bounds, z3.And(chosen >= 0, chosen < online)),
     )
+    return z3.And(aff_bounds, ap_sched, online == 4, chosen >= 1)
 
+
+def _prove_cursor_and_path() -> tuple[z3.BoolRef, z3.BoolRef]:
     # 3. Exec load cursor never wraps and is clamped to kUserMmapLimit.
     bias = z3.Int("bias")
     span = z3.Int("span")
@@ -100,12 +101,20 @@ def main() -> int:
             z3.And(dst_len + src_len <= cap - 1, dst_len + src_len < cap),
         ),
     )
+    return (
+        z3.And(cur_bounds, bias < K_USER_MMAP_LIMIT, cursor < K_USER_MMAP_LIMIT),
+        z3.And(path_bounds, cap == 256, dst_len == 200, src_len == 60, z3.Not(append_ok)),
+    )
 
-    # 5. Non-vacuity checks.
-    check_sat("non_vacuous_ap_affinity", z3.And(aff_bounds, ap_sched, online == 4, chosen >= 1))
-    check_sat("non_vacuous_load_cursor", z3.And(cur_bounds, bias < K_USER_MMAP_LIMIT, cursor < K_USER_MMAP_LIMIT))
-    check_sat("non_vacuous_strict_append_reject", z3.And(path_bounds, cap == 256, dst_len == 200, src_len == 60, z3.Not(append_ok)))
 
+def main() -> int:
+    """Run all Z3 SMT proofs for ExecOps.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/elf/ExecOps.hpp...")
+    aff_sat = _prove_pcid_and_affinity()
+    cursor_sat, append_sat = _prove_cursor_and_path()
+    check_sat("non_vacuous_ap_affinity", aff_sat)
+    check_sat("non_vacuous_load_cursor", cursor_sat)
+    check_sat("non_vacuous_strict_append_reject", append_sat)
     print("All Z3 SMT proofs for ExecOps.hpp passed.")
     return 0
 

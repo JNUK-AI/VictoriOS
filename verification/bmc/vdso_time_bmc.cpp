@@ -18,40 +18,23 @@ uint64_t __VERIFIER_nondet_ulong(void);
 int64_t __VERIFIER_nondet_long(void);
 }
 
-#if defined(__ESBMC__)
-extern "C" void __VERIFIER_assume(int condition);
-extern "C" void __VERIFIER_assert(int condition);
+extern "C" void __ESBMC_assume(bool);
+extern "C" void __ESBMC_assert(bool, const char*);
 /// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __VERIFIER_assume(condition)
+#define VICTORIOS_VERIFY_ASSUME(condition) __ESBMC_assume(static_cast<bool>(condition))
 /// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
-#elif defined(CPROVER)
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __CPROVER_assume(condition)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __CPROVER_assert((condition), #condition)
-#else
-#include <assert.h>
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) \
-    do {                                   \
-        if (!(condition))                  \
-            return;                        \
-    } while (0)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
-#endif
+#define VICTORIOS_VERIFY_ASSERT(condition) __ESBMC_assert(static_cast<bool>(condition), #condition)
 
 /// @brief Verify seqlock write framing, rejection of odd states, and ABI layout invariants.
 static void verifyVdsoSeqlock()
 {
     victorios::abi::VdsoClockData page {};
-    page.magic = victorios::abi::kVdsoMagic;
+    page.magic   = victorios::abi::kVdsoMagic;
     page.version = victorios::abi::kVdsoVersion;
     page.timerHz = 100ULL;
 
-    const uint64_t t0 = __VERIFIER_nondet_ulong();
-    const int64_t wallSec = __VERIFIER_nondet_long();
+    const uint64_t t0      = __VERIFIER_nondet_ulong();
+    const int64_t wallSec  = __VERIFIER_nondet_long();
     const int64_t wallNsec = __VERIFIER_nondet_long();
     VICTORIOS_VERIFY_ASSUME(t0 <= 1000000000ULL);
     VICTORIOS_VERIFY_ASSUME(wallSec >= 0LL && wallSec <= 4000000000LL);
@@ -59,9 +42,9 @@ static void verifyVdsoSeqlock()
 
     victorios::abi::vdsoWriteBegin(page);
     VICTORIOS_VERIFY_ASSERT((page.seq & 1U) == 1U);
-    page.timerTicks = t0;
+    page.timerTicks   = t0;
     page.wallTickBase = t0;
-    page.wallSecBase = wallSec;
+    page.wallSecBase  = wallSec;
     page.wallNsecBase = wallNsec;
     victorios::abi::vdsoWriteEnd(page);
     VICTORIOS_VERIFY_ASSERT((page.seq & 1U) == 0U);
@@ -81,9 +64,9 @@ static void verifyVdsoSeqlock()
 /// @brief Verify overflow safety, bounds, and monotonicity of vDSO time conversions.
 static void verifyVdsoArithmetic()
 {
-    const uint64_t t1 = __VERIFIER_nondet_ulong();
-    const uint64_t t2 = __VERIFIER_nondet_ulong();
-    const int64_t baseSec = __VERIFIER_nondet_long();
+    const uint64_t t1      = __VERIFIER_nondet_ulong();
+    const uint64_t t2      = __VERIFIER_nondet_ulong();
+    const int64_t baseSec  = __VERIFIER_nondet_long();
     const int64_t baseNsec = __VERIFIER_nondet_long();
     VICTORIOS_VERIFY_ASSUME(t1 <= 1000000000ULL);
     VICTORIOS_VERIFY_ASSUME(t2 >= t1 && t2 <= 1000000000ULL);
@@ -91,18 +74,18 @@ static void verifyVdsoArithmetic()
     VICTORIOS_VERIFY_ASSUME(baseNsec >= 0LL && baseNsec < 1000000000LL);
 
     victorios::abi::VdsoSnapshot s1 {};
-    s1.timerTicks = t1;
-    s1.timerHz = 100ULL;
+    s1.timerTicks   = t1;
+    s1.timerHz      = 100ULL;
     s1.wallTickBase = t1;
-    s1.wallSecBase = baseSec;
+    s1.wallSecBase  = baseSec;
     s1.wallNsecBase = baseNsec;
 
     victorios::abi::VdsoSnapshot s2 = s1;
-    s2.timerTicks = t2;
+    s2.timerTicks                   = t2;
 
-    int64_t m1Sec = 0LL;
+    int64_t m1Sec  = 0LL;
     int64_t m1Nsec = 0LL;
-    int64_t m2Sec = 0LL;
+    int64_t m2Sec  = 0LL;
     int64_t m2Nsec = 0LL;
     VICTORIOS_VERIFY_ASSERT(victorios::abi::computeMonotonicTimespec(s1, m1Sec, m1Nsec));
     VICTORIOS_VERIFY_ASSERT(victorios::abi::computeMonotonicTimespec(s2, m2Sec, m2Nsec));
@@ -110,9 +93,9 @@ static void verifyVdsoArithmetic()
     VICTORIOS_VERIFY_ASSERT(m2Nsec >= 0LL && m2Nsec < 1000000000LL);
     VICTORIOS_VERIFY_ASSERT(m2Sec > m1Sec || (m2Sec == m1Sec && m2Nsec >= m1Nsec));
 
-    int64_t r1Sec = 0LL;
+    int64_t r1Sec  = 0LL;
     int64_t r1Nsec = 0LL;
-    int64_t r2Sec = 0LL;
+    int64_t r2Sec  = 0LL;
     int64_t r2Nsec = 0LL;
     VICTORIOS_VERIFY_ASSERT(victorios::abi::computeRealtimeTimespec(s1, r1Sec, r1Nsec));
     VICTORIOS_VERIFY_ASSERT(victorios::abi::computeRealtimeTimespec(s2, r2Sec, r2Nsec));

@@ -164,38 +164,38 @@ TEST(CredentialsTest, ComputesStandardSha256Digests)
     using victorios::sys::Sha256;
     using victorios::sys::Sha256Digest;
 
-    Sha256Digest empty { };
+    Sha256Digest empty {};
     Sha256::compute(nullptr, 0U, empty);
     const uint8_t expEmpty[32] { 0xE3U, 0xB0U, 0xC4U, 0x42U, 0x98U, 0xFCU, 0x1CU, 0x14U, 0x9AU, 0xFBU, 0xF4U, 0xC8U,
         0x99U, 0x6FU, 0xB9U, 0x24U, 0x27U, 0xAEU, 0x41U, 0xE4U, 0x64U, 0x9BU, 0x93U, 0x4CU, 0xA4U, 0x95U, 0x99U, 0x1BU,
         0x78U, 0x52U, 0xB8U, 0x55U };
-    Sha256Digest expEmptyD { };
+    Sha256Digest expEmptyD {};
     for (size_t i = 0U; i < 32U; ++i)
         expEmptyD.bytes[i] = expEmpty[i];
     EXPECT_TRUE(empty.equals(expEmptyD));
 
     const uint8_t abc[] = "abc";
-    Sha256Digest abcDigest { };
+    Sha256Digest abcDigest {};
     Sha256::compute(abc, 3U, abcDigest);
     const uint8_t expAbc[32] { 0xBAU, 0x78U, 0x16U, 0xBFU, 0x8FU, 0x01U, 0xCFU, 0xEAU, 0x41U, 0x41U, 0x40U, 0xDEU,
         0x5DU, 0xAEU, 0x22U, 0x23U, 0xB0U, 0x03U, 0x61U, 0xA3U, 0x96U, 0x17U, 0x7AU, 0x9CU, 0xB4U, 0x10U, 0xFFU, 0x61U,
         0xF2U, 0x00U, 0x15U, 0xADU };
-    Sha256Digest expAbcD { };
+    Sha256Digest expAbcD {};
     for (size_t i = 0U; i < 32U; ++i)
         expAbcD.bytes[i] = expAbc[i];
     EXPECT_TRUE(abcDigest.equals(expAbcD));
     EXPECT_FALSE(abcDigest.equals(empty));
 
     // Streaming update across 64-byte block boundary matches single-shot compute.
-    uint8_t msg[70] { };
+    uint8_t msg[70] {};
     for (size_t i = 0U; i < sizeof(msg); ++i)
         msg[i] = static_cast<uint8_t>('a' + (i % 26U));
-    Sha256Digest single { };
+    Sha256Digest single {};
     Sha256::compute(msg, sizeof(msg), single);
     Sha256 stream;
     stream.update(msg, 30U);
     stream.update(msg + 30U, 40U);
-    Sha256Digest streamed { };
+    Sha256Digest streamed {};
     stream.finalize(streamed);
     EXPECT_TRUE(single.equals(streamed));
 }

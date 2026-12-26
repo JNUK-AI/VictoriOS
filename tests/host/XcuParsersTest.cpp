@@ -111,7 +111,7 @@ TEST(XcuParsersTest, M4EvalTranslitAndSubstrWork)
     EXPECT_FALSE(evalM4Expr("1 + x", val));
     EXPECT_FALSE(evalM4Expr(nullptr, val));
 
-    char buf[32] { };
+    char buf[32] {};
     EXPECT_EQ(translitM4("hello world", "lo", "LO", buf, sizeof(buf)), 11U);
     EXPECT_STREQ(buf, "heLLO wOrLd");
     EXPECT_EQ(translitM4("a-b-c", "-", "", buf, sizeof(buf)), 3U);
@@ -135,12 +135,12 @@ TEST(XcuParsersTest, PaxChecksumOctalAndSubstWork)
     using victorios::xcu::parseOctalField;
     using victorios::xcu::PaxSubstSpec;
 
-    uint8_t hdr[512] { };
+    uint8_t hdr[512] {};
     hdr[0] = 'a';
     EXPECT_EQ(computeUstarChecksum(hdr), static_cast<uint32_t>('a') + 8U * static_cast<uint32_t>(' '));
     EXPECT_EQ(computeUstarChecksum(nullptr), 0U);
 
-    char field[8] { };
+    char field[8] {};
     EXPECT_TRUE(formatOctalField(field, sizeof(field), 0755ULL));
     uint64_t parsed = 0ULL;
     EXPECT_TRUE(parseOctalField(field, sizeof(field), parsed) && parsed == 0755ULL);
@@ -149,7 +149,7 @@ TEST(XcuParsersTest, PaxChecksumOctalAndSubstWork)
     EXPECT_TRUE(parseOctalField("   ", 3U, parsed) && parsed == 0ULL);
     EXPECT_FALSE(parseOctalField("xyz", 3U, parsed));
 
-    char out[64] { };
+    char out[64] {};
     EXPECT_TRUE(applyPaxSubst(PaxSubstSpec { "foo/bar/foo", "foo", "baz", false }, out, sizeof(out)));
     EXPECT_STREQ(out, "baz/bar/foo");
     EXPECT_TRUE(applyPaxSubst(PaxSubstSpec { "foo/bar/foo", "foo", "baz", true }, out, sizeof(out)));
@@ -182,7 +182,7 @@ TEST(XcuParsersTest, MdocParserTokenizesResolvesAndWraps)
     EXPECT_STREQ(resolveMdocStandard("-p1003.1-2008", 13U), "IEEE Std 1003.1-2008");
     EXPECT_EQ(resolveMdocStandard("-p1003.1-1990", 13U), nullptr);
 
-    MdocToken toks[8] { };
+    MdocToken toks[8] {};
     EXPECT_EQ(splitMdocTokens(nullptr, 5U, toks, 8U), 0U);
     EXPECT_EQ(splitMdocTokens("Nm", 2U, nullptr, 8U), 0U);
     EXPECT_EQ(splitMdocTokens("Nm", 2U, toks, 0U), 0U);
@@ -253,14 +253,14 @@ TEST(XcuParsersTest, GettextEscapeExpansionHandlesEscapesAndBounds)
 {
     using victorios::xcu::expandGettextEscapes;
 
-    char dst[16] { };
+    char dst[16] {};
     EXPECT_EQ(expandGettextEscapes("a\\nb\\tc\\rd\\\\e\\x", dst, sizeof(dst)), 11U);
     EXPECT_STREQ(dst, "a\nb\tc\rd\\e\\x");
     EXPECT_EQ(expandGettextEscapes(nullptr, dst, sizeof(dst)), 0U);
     EXPECT_STREQ(dst, "");
     EXPECT_EQ(expandGettextEscapes("abc", nullptr, 0U), 0U);
 
-    char small[4] { };
+    char small[4] {};
     EXPECT_EQ(expandGettextEscapes("abcdef", small, sizeof(small)), 3U);
     EXPECT_STREQ(small, "abc");
 }
@@ -345,7 +345,7 @@ TEST(XcuParsersTest, LoggerAndLpHelpersValidateAndFormat)
     EXPECT_EQ(clampLpCopies(7), 7);
     EXPECT_EQ(clampLpCopies(5000), kMaxLpCopies);
 
-    char path[32] { };
+    char path[32] {};
     EXPECT_FALSE(formatLpJobPath(1, nullptr, 0U));
     EXPECT_FALSE(formatLpJobPath(1, path, 8U));
     EXPECT_STREQ(path, "");

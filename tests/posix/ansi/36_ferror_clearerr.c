@@ -1,9 +1,8 @@
 #include "common.h"
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     const char* path = "/tmp/ansi_ferror.txt";
-    FILE* f          = fopen(path, "w");
+    FILE* f = fopen(path, "w");
     CHECK(f != NULL);
     fclose(f);
     f = fopen(path, "r");

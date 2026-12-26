@@ -36,7 +36,9 @@ add_executable(victorios_host_tests
     tests/host/BootInfoTest.cpp
     tests/host/CapabilityTest.cpp
     tests/host/CmosRtcTest.cpp
+    tests/host/CoreReadinessTest.cpp
     tests/host/CredentialsTest.cpp
+    tests/host/CxxAbiLandingTest.cpp
     tests/host/DescriptorsTest.cpp
     tests/host/DynamicLinkTest.cpp
     tests/host/E1000NicTest.cpp
@@ -79,7 +81,10 @@ add_executable(victorios_host_tests
     tests/host/ProcFsTest.cpp
     tests/host/PtyTest.cpp
     tests/host/SchedulerTest.cpp
+    tests/host/FramebufferConsoleTest.cpp
+    tests/host/Ps2KeyboardTest.cpp
     tests/host/SerialConsoleTest.cpp
+    tests/host/Vt100TerminalTest.cpp
     tests/host/ServerLockTest.cpp
     tests/host/SignalSyscallOpsTest.cpp
     tests/host/SignalTest.cpp
@@ -92,6 +97,7 @@ add_executable(victorios_host_tests
     tests/host/UserStackTest.cpp
     tests/host/VdsoTest.cpp
     tests/host/VfsTest.cpp
+    tests/host/MemoryPrimitivesTest.cpp
     tests/host/VmSyscallOpsTest.cpp
 )
 target_include_directories(victorios_host_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
@@ -102,6 +108,7 @@ target_link_libraries(victorios_host_tests PRIVATE GTest::gtest_main)
 # Custom UEFI x86_64 Bootloader (BOOTX64.EFI)
 # ---------------------------------------------------------------------------
 set(UEFI_OBJ "${CMAKE_BINARY_DIR}/uefi_main.obj")
+set(UEFI_PAGING_OBJ "${CMAKE_BINARY_DIR}/uefi_paging.obj")
 set(BOOTX64_EFI "${CMAKE_BINARY_DIR}/BOOTX64.EFI")
 
 add_custom_command(
@@ -135,6 +142,36 @@ add_custom_command(
 )
 
 add_custom_command(
+    OUTPUT "${UEFI_PAGING_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-windows
+        -std=c++23
+        -O2
+        -ffreestanding
+        -fno-exceptions
+        -fno-rtti
+        -fno-stack-protector
+        -mno-stack-arg-probe
+        -fshort-wchar
+        -mno-red-zone
+        -Wall -Wextra -Werror -Wpedantic
+        -I "${CMAKE_SOURCE_DIR}/include"
+        -I "${CMAKE_SOURCE_DIR}/boot/uefi"
+        -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiPaging.cpp"
+        -o "${UEFI_PAGING_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/boot/uefi/EfiPaging.cpp"
+        "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
+    COMMENT "Compiling x86_64 UEFI bootloader EfiPaging.cpp"
+    VERBATIM
+)
+
+add_custom_command(
     OUTPUT "${BOOTX64_EFI}"
     COMMAND "${LLD_LINK}"
         /subsystem:efi_application
@@ -142,7 +179,8 @@ add_custom_command(
         /nodefaultlib
         /out:${BOOTX64_EFI}
         "${UEFI_OBJ}"
-    DEPENDS "${UEFI_OBJ}"
+        "${UEFI_PAGING_OBJ}"
+    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}"
     COMMENT "Linking BOOTX64.EFI"
     VERBATIM
 )
@@ -162,14 +200,21 @@ set(KERNEL_AP_TRAMP_OBJ "${CMAKE_BINARY_DIR}/kernel_ap_trampoline.o")
 set(KERNEL_MEMOPS_OBJ "${CMAKE_BINARY_DIR}/kernel_memops.o")
 set(KERNEL_CPP_UNITS
     KernelMain
+    KernelBootServers
     KernelMm
+    KernelSharedMm
     KernelSmp
     KernelSched
+    KernelThreadLifecycle
     KernelIpc
+    KernelFutex
     KernelSignal
+    KernelTimerSignal
     KernelExec
+    KernelFork
     KernelM6
     KernelSyscall
+    KernelDeviceSyscall
     KernelIrq
 )
 set(KERNEL_CPP_OBJS "")
@@ -288,6 +333,7 @@ add_custom_command(
 
 set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/kernel/KernelInternal.hpp"
+    "${CMAKE_SOURCE_DIR}/kernel/KernelDeclarations.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
@@ -328,6 +374,7 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/smp/SpinLock.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/smp/TlbShootdown.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/Credentials.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/PollBatchOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/InitSupervision.hpp"
@@ -581,9 +628,11 @@ function(add_user_elf TARGET_VAR OUT_PATH ENTRY_SYM SRC_PATH)
                 "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/net/NetProtocols.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/net/NetStack.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/net/ScmRightsOps.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/sched/Scheduler.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/sys/Credentials.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/PollBatchOps.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/sys/FdTable.hpp"
@@ -631,9 +680,18 @@ set(POSIX_ELF "${CMAKE_BINARY_DIR}/posix.elf")
 set(M5CLIENT_ELF "${CMAKE_BINARY_DIR}/m5client.elf")
 set(RAMDISK_TAR "${CMAKE_BINARY_DIR}/ramdisk.tar")
 
-add_user_elf(drv "${DRV_ELF}" driverServerEntry "${CMAKE_SOURCE_DIR}/userspace/drv/DriverMain.cpp")
+add_user_elf(drv "${DRV_ELF}" driverServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverFbInput.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverInternal.hpp"
+)
 add_user_elf(blk "${BLK_ELF}" blkServerEntry "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp")
-add_user_elf(vfs "${VFS_ELF}" vfsServerEntry "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMain.cpp")
+add_user_elf(vfs "${VFS_ELF}" vfsServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsIpcHandlers.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsDevFbInput.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMountProvider.cpp"
+)
 add_user_elf(net "${NET_ELF}" netServerEntry "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp")
 add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp"
@@ -643,8 +701,15 @@ add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixProcOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPipePtyOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixNetOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixScmOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixDevFbInput.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMountOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixIpcOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixProcFsOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPollLockOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPollBatchOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPathStatOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixWaitSignalOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixInternal.hpp"
 )
 add_user_elf(m5client "${M5CLIENT_ELF}" m5ClientEntry "${CMAKE_SOURCE_DIR}/tests/userland/M5ClientMain.cpp")
@@ -679,21 +744,47 @@ set(NATIVE_STRING_O "${LIBC_OUT_DIR}/string.o")
 set(NATIVE_MALLOC_O "${LIBC_OUT_DIR}/malloc.o")
 set(NATIVE_STDLIB_O "${LIBC_OUT_DIR}/stdlib.o")
 set(NATIVE_STDIO_O "${LIBC_OUT_DIR}/stdio.o")
+set(NATIVE_STDIO_FMT_O "${LIBC_OUT_DIR}/stdio_fmt.o")
 set(NATIVE_POSIX_FS_O "${LIBC_OUT_DIR}/posix_fs.o")
+set(NATIVE_POSIX_FS_STAT_O "${LIBC_OUT_DIR}/posix_fs_stat.o")
+set(NATIVE_POSIX_FS_DIR_O "${LIBC_OUT_DIR}/posix_fs_dir.o")
+set(NATIVE_POSIX_FS_POLL_O "${LIBC_OUT_DIR}/posix_fs_poll.o")
+set(NATIVE_POSIX_FS_GLOB_O "${LIBC_OUT_DIR}/posix_fs_glob.o")
+set(NATIVE_POSIX_POLL_SELECT_O "${LIBC_OUT_DIR}/posix_poll_select.o")
 set(NATIVE_POSIX_PROCESS_O "${LIBC_OUT_DIR}/posix_process.o")
+set(NATIVE_POSIX_PROCESS_IDS_O "${LIBC_OUT_DIR}/posix_process_ids.o")
+set(NATIVE_POSIX_PROCESS_SYS_O "${LIBC_OUT_DIR}/posix_process_sys.o")
 set(NATIVE_POSIX_SIGNAL_O "${LIBC_OUT_DIR}/posix_signal.o")
+set(NATIVE_POSIX_SIGNAL_SET_O "${LIBC_OUT_DIR}/posix_signal_set.o")
 set(NATIVE_POSIX_TTYPTY_O "${LIBC_OUT_DIR}/posix_ttypty.o")
 set(NATIVE_POSIX_TIMESYSV_O "${LIBC_OUT_DIR}/posix_timesysv.o")
+set(NATIVE_POSIX_CALTIME_O "${LIBC_OUT_DIR}/posix_caltime.o")
+set(NATIVE_POSIX_SYSVIPC_O "${LIBC_OUT_DIR}/posix_sysvipc.o")
 set(NATIVE_POSIX_UTILS_O "${LIBC_OUT_DIR}/posix_utils.o")
+set(NATIVE_POSIX_PASSWD_O "${LIBC_OUT_DIR}/posix_passwd.o")
 set(NATIVE_NET_SOCKET_O "${LIBC_OUT_DIR}/net_socket.o")
+set(NATIVE_NET_SOCKET_IO_O "${LIBC_OUT_DIR}/net_socket_io.o")
 set(NATIVE_NET_RESOLVER_O "${LIBC_OUT_DIR}/net_resolver.o")
+set(NATIVE_NET_HOSTDB_O "${LIBC_OUT_DIR}/net_hostdb.o")
 set(NATIVE_THREAD_PTHREAD_O "${LIBC_OUT_DIR}/thread_pthread.o")
+set(NATIVE_THREAD_MUTEX_O "${LIBC_OUT_DIR}/thread_mutex.o")
+set(NATIVE_THREAD_RW_O "${LIBC_OUT_DIR}/thread_rw.o")
+set(NATIVE_THREAD_SEM_O "${LIBC_OUT_DIR}/thread_sem.o")
 set(NATIVE_THREAD_AIO_O "${LIBC_OUT_DIR}/thread_aio.o")
 set(NATIVE_LOCALE_O "${LIBC_OUT_DIR}/locale.o")
+set(NATIVE_LOCALE_CAT_O "${LIBC_OUT_DIR}/locale_cat.o")
+set(NATIVE_LOCALE_WCHAR_O "${LIBC_OUT_DIR}/locale_wchar.o")
 set(NATIVE_LOCALE_ICONV_O "${LIBC_OUT_DIR}/locale_iconv.o")
 set(NATIVE_MATH_O "${LIBC_OUT_DIR}/math.o")
+set(NATIVE_MATH_EXPLOG_O "${LIBC_OUT_DIR}/math_explog.o")
+set(NATIVE_MATH_TRIG_O "${LIBC_OUT_DIR}/math_trig.o")
+set(NATIVE_MATH_HYP_O "${LIBC_OUT_DIR}/math_hyp.o")
+set(NATIVE_MATH_FLT_O "${LIBC_OUT_DIR}/math_flt.o")
+set(NATIVE_MATH_LDBL_O "${LIBC_OUT_DIR}/math_ldbl.o")
+set(NATIVE_MATH_CMPLX_O "${LIBC_OUT_DIR}/math_cmplx.o")
 set(NATIVE_MATH_FENV_O "${LIBC_OUT_DIR}/math_fenv.o")
 set(NATIVE_POSIX_MQ_O "${LIBC_OUT_DIR}/posix_mq.o")
+set(NATIVE_POSIX_MQ_TIMED_O "${LIBC_OUT_DIR}/posix_mq_timed.o")
 set(NATIVE_POSIX_MNTENT_O "${LIBC_OUT_DIR}/posix_mntent.o")
 set(NATIVE_POSIX_SPAWN_O "${LIBC_OUT_DIR}/posix_spawn.o")
 set(NATIVE_POSIX_SEARCH_O "${LIBC_OUT_DIR}/posix_search.o")
@@ -701,6 +792,7 @@ set(NATIVE_POSIX_FTW_O "${LIBC_OUT_DIR}/posix_ftw.o")
 set(NATIVE_POSIX_WORDEXP_O "${LIBC_OUT_DIR}/posix_wordexp.o")
 set(NATIVE_POSIX_MISC_O "${LIBC_OUT_DIR}/posix_misc.o")
 set(NATIVE_POSIX_SYSLOG_O "${LIBC_OUT_DIR}/posix_syslog.o")
+set(NATIVE_LOADER_PHDR_O "${LIBC_OUT_DIR}/loader_phdr.o")
 set(NATIVE_LIBC_A "${LIBC_OUT_DIR}/libc.a")
 set(NATIVE_LIBM_A "${LIBC_OUT_DIR}/libm.a")
 set(NATIVE_LIBC_SMOKE_O "${LIBC_OUT_DIR}/native_libc_smoke.o")
@@ -749,6 +841,7 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/LinkMap.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/LoaderOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/elf/PhdrWalkOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/RelocateOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/SymbolHash.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/TlsOps.hpp"
@@ -761,6 +854,7 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/FtwOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/IconvOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/LocaleOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/libc/MadviseOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/MathOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/PatternOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/PrintfScanf.hpp"
@@ -773,6 +867,7 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/StringOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/SyncOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/SyslogOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/libc/ThreadAtExit.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/TimeAndPath.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/WordexpOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
@@ -780,9 +875,11 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/UserSpace.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/net/NetProtocols.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/net/NetStack.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/net/ScmRightsOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sched/Scheduler.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sched/Thread.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/Credentials.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/PollBatchOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/PosixMqTable.hpp"
@@ -791,7 +888,14 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
     "${CMAKE_SOURCE_DIR}/libc/include/stdlib.h"
     "${CMAKE_SOURCE_DIR}/libc/include/unistd.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/bits/confname.h"
     "${CMAKE_SOURCE_DIR}/libc/include/dlfcn.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/elf.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/link.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/sys/socket.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/sys/fb.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/sys/input.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/sys/mount.h"
     "${CMAKE_SOURCE_DIR}/libc/src/ipc/IpcClient.hpp"
 )
 
@@ -829,21 +933,49 @@ add_custom_command(
 add_libc_cxx("${NATIVE_MALLOC_O}" "${CMAKE_SOURCE_DIR}/libc/src/stdlib/Malloc.cpp")
 add_libc_cxx("${NATIVE_STDLIB_O}" "${CMAKE_SOURCE_DIR}/libc/src/stdlib/Stdlib.cpp")
 add_libc_cxx("${NATIVE_STDIO_O}" "${CMAKE_SOURCE_DIR}/libc/src/stdio/Stdio.cpp")
+add_libc_cxx("${NATIVE_STDIO_FMT_O}" "${CMAKE_SOURCE_DIR}/libc/src/stdio/StdioFormatMem.cpp")
 add_libc_cxx("${NATIVE_POSIX_FS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Fs.cpp")
+add_libc_cxx("${NATIVE_POSIX_FS_STAT_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/FsStatPerm.cpp")
+add_libc_cxx("${NATIVE_POSIX_FS_DIR_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/FsDirLink.cpp")
+add_libc_cxx("${NATIVE_POSIX_FS_POLL_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/FsPollMmap.cpp")
+add_libc_cxx("${NATIVE_POSIX_FS_GLOB_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/FsGlobTemp.cpp")
+add_libc_cxx("${NATIVE_POSIX_POLL_SELECT_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/PollSelect.cpp")
+set(NATIVE_POSIX_MOUNT_O "${LIBC_OUT_DIR}/Mount.o")
+add_libc_cxx("${NATIVE_POSIX_MOUNT_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Mount.cpp")
 add_libc_cxx("${NATIVE_POSIX_PROCESS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Process.cpp")
+add_libc_cxx("${NATIVE_POSIX_PROCESS_IDS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/ProcessIds.cpp")
+add_libc_cxx("${NATIVE_POSIX_PROCESS_SYS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/ProcessSystem.cpp")
 add_libc_cxx("${NATIVE_POSIX_SIGNAL_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Signal.cpp")
+add_libc_cxx("${NATIVE_POSIX_SIGNAL_SET_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/SignalSetWait.cpp")
 add_libc_cxx("${NATIVE_POSIX_TTYPTY_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/TtyPty.cpp")
 add_libc_cxx("${NATIVE_POSIX_TIMESYSV_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/TimeSysv.cpp")
+add_libc_cxx("${NATIVE_POSIX_CALTIME_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/CalendarTime.cpp")
+add_libc_cxx("${NATIVE_POSIX_SYSVIPC_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/SysvIpcLibc.cpp")
 add_libc_cxx("${NATIVE_POSIX_UTILS_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Utils.cpp")
+add_libc_cxx("${NATIVE_POSIX_PASSWD_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/PasswdUtmp.cpp")
 add_libc_cxx("${NATIVE_NET_SOCKET_O}" "${CMAKE_SOURCE_DIR}/libc/src/net/Socket.cpp")
+add_libc_cxx("${NATIVE_NET_SOCKET_IO_O}" "${CMAKE_SOURCE_DIR}/libc/src/net/SocketIo.cpp")
 add_libc_cxx("${NATIVE_NET_RESOLVER_O}" "${CMAKE_SOURCE_DIR}/libc/src/net/Resolver.cpp")
+add_libc_cxx("${NATIVE_NET_HOSTDB_O}" "${CMAKE_SOURCE_DIR}/libc/src/net/HostDb.cpp")
 add_libc_cxx("${NATIVE_THREAD_PTHREAD_O}" "${CMAKE_SOURCE_DIR}/libc/src/thread/Pthread.cpp")
+add_libc_cxx("${NATIVE_THREAD_MUTEX_O}" "${CMAKE_SOURCE_DIR}/libc/src/thread/PthreadMutexCond.cpp")
+add_libc_cxx("${NATIVE_THREAD_RW_O}" "${CMAKE_SOURCE_DIR}/libc/src/thread/PthreadRwBarrier.cpp")
+add_libc_cxx("${NATIVE_THREAD_SEM_O}" "${CMAKE_SOURCE_DIR}/libc/src/thread/PosixSemC11Thrd.cpp")
 add_libc_cxx("${NATIVE_THREAD_AIO_O}" "${CMAKE_SOURCE_DIR}/libc/src/thread/Aio.cpp")
 add_libc_cxx("${NATIVE_LOCALE_O}" "${CMAKE_SOURCE_DIR}/libc/src/locale/Locale.cpp")
+add_libc_cxx("${NATIVE_LOCALE_CAT_O}" "${CMAKE_SOURCE_DIR}/libc/src/locale/LocaleCatalog.cpp")
+add_libc_cxx("${NATIVE_LOCALE_WCHAR_O}" "${CMAKE_SOURCE_DIR}/libc/src/locale/LocaleWchar.cpp")
 add_libc_cxx("${NATIVE_LOCALE_ICONV_O}" "${CMAKE_SOURCE_DIR}/libc/src/locale/Iconv.cpp")
 add_libc_cxx("${NATIVE_MATH_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/Math.cpp")
+add_libc_cxx("${NATIVE_MATH_EXPLOG_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/MathExpLog.cpp")
+add_libc_cxx("${NATIVE_MATH_TRIG_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/MathTrig.cpp")
+add_libc_cxx("${NATIVE_MATH_HYP_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/MathHypSpec.cpp")
+add_libc_cxx("${NATIVE_MATH_FLT_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/MathFloat.cpp")
+add_libc_cxx("${NATIVE_MATH_LDBL_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/MathLongDouble.cpp")
+add_libc_cxx("${NATIVE_MATH_CMPLX_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/MathComplex.cpp")
 add_libc_cxx("${NATIVE_MATH_FENV_O}" "${CMAKE_SOURCE_DIR}/libc/src/math/Fenv.cpp")
 add_libc_cxx("${NATIVE_POSIX_MQ_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Mq.cpp")
+add_libc_cxx("${NATIVE_POSIX_MQ_TIMED_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/MqTimedIo.cpp")
 add_libc_cxx("${NATIVE_POSIX_MNTENT_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Mntent.cpp")
 add_libc_cxx("${NATIVE_POSIX_SPAWN_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Spawn.cpp")
 add_libc_cxx("${NATIVE_POSIX_SEARCH_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Search.cpp")
@@ -851,6 +983,7 @@ add_libc_cxx("${NATIVE_POSIX_FTW_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Ftw.cpp
 add_libc_cxx("${NATIVE_POSIX_WORDEXP_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Wordexp.cpp")
 add_libc_cxx("${NATIVE_POSIX_MISC_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Misc.cpp")
 add_libc_cxx("${NATIVE_POSIX_SYSLOG_O}" "${CMAKE_SOURCE_DIR}/libc/src/posix/Syslog.cpp")
+add_libc_cxx("${NATIVE_LOADER_PHDR_O}" "${CMAKE_SOURCE_DIR}/libc/src/loader/LoaderPhdr.cpp")
 
 add_custom_command(
     OUTPUT "${NATIVE_LIBC_A}"
@@ -866,20 +999,41 @@ add_custom_command(
         "${NATIVE_MALLOC_O}"
         "${NATIVE_STDLIB_O}"
         "${NATIVE_STDIO_O}"
+        "${NATIVE_STDIO_FMT_O}"
         "${NATIVE_POSIX_FS_O}"
+        "${NATIVE_POSIX_FS_STAT_O}"
+        "${NATIVE_POSIX_FS_DIR_O}"
+        "${NATIVE_POSIX_FS_POLL_O}"
+        "${NATIVE_POSIX_FS_GLOB_O}"
+        "${NATIVE_POSIX_POLL_SELECT_O}"
+        "${NATIVE_POSIX_MOUNT_O}"
         "${NATIVE_POSIX_PROCESS_O}"
+        "${NATIVE_POSIX_PROCESS_IDS_O}"
+        "${NATIVE_POSIX_PROCESS_SYS_O}"
         "${NATIVE_POSIX_SIGNAL_O}"
+        "${NATIVE_POSIX_SIGNAL_SET_O}"
         "${NATIVE_POSIX_TTYPTY_O}"
         "${NATIVE_POSIX_TIMESYSV_O}"
+        "${NATIVE_POSIX_CALTIME_O}"
+        "${NATIVE_POSIX_SYSVIPC_O}"
         "${NATIVE_POSIX_UTILS_O}"
+        "${NATIVE_POSIX_PASSWD_O}"
         "${NATIVE_NET_SOCKET_O}"
+        "${NATIVE_NET_SOCKET_IO_O}"
         "${NATIVE_NET_RESOLVER_O}"
+        "${NATIVE_NET_HOSTDB_O}"
         "${NATIVE_THREAD_PTHREAD_O}"
+        "${NATIVE_THREAD_MUTEX_O}"
+        "${NATIVE_THREAD_RW_O}"
+        "${NATIVE_THREAD_SEM_O}"
         "${NATIVE_THREAD_AIO_O}"
         "${NATIVE_LOCALE_O}"
+        "${NATIVE_LOCALE_CAT_O}"
+        "${NATIVE_LOCALE_WCHAR_O}"
         "${NATIVE_LOCALE_ICONV_O}"
         "${NATIVE_MATH_FENV_O}"
         "${NATIVE_POSIX_MQ_O}"
+        "${NATIVE_POSIX_MQ_TIMED_O}"
         "${NATIVE_POSIX_MNTENT_O}"
         "${NATIVE_POSIX_SPAWN_O}"
         "${NATIVE_POSIX_SEARCH_O}"
@@ -887,6 +1041,7 @@ add_custom_command(
         "${NATIVE_POSIX_WORDEXP_O}"
         "${NATIVE_POSIX_MISC_O}"
         "${NATIVE_POSIX_SYSLOG_O}"
+        "${NATIVE_LOADER_PHDR_O}"
     DEPENDS
         "${NATIVE_SIGRESTORER_O}"
         "${NATIVE_THREAD_ENTRY_O}"
@@ -898,20 +1053,41 @@ add_custom_command(
         "${NATIVE_MALLOC_O}"
         "${NATIVE_STDLIB_O}"
         "${NATIVE_STDIO_O}"
+        "${NATIVE_STDIO_FMT_O}"
         "${NATIVE_POSIX_FS_O}"
+        "${NATIVE_POSIX_FS_STAT_O}"
+        "${NATIVE_POSIX_FS_DIR_O}"
+        "${NATIVE_POSIX_FS_POLL_O}"
+        "${NATIVE_POSIX_FS_GLOB_O}"
+        "${NATIVE_POSIX_POLL_SELECT_O}"
+        "${NATIVE_POSIX_MOUNT_O}"
         "${NATIVE_POSIX_PROCESS_O}"
+        "${NATIVE_POSIX_PROCESS_IDS_O}"
+        "${NATIVE_POSIX_PROCESS_SYS_O}"
         "${NATIVE_POSIX_SIGNAL_O}"
+        "${NATIVE_POSIX_SIGNAL_SET_O}"
         "${NATIVE_POSIX_TTYPTY_O}"
         "${NATIVE_POSIX_TIMESYSV_O}"
+        "${NATIVE_POSIX_CALTIME_O}"
+        "${NATIVE_POSIX_SYSVIPC_O}"
         "${NATIVE_POSIX_UTILS_O}"
+        "${NATIVE_POSIX_PASSWD_O}"
         "${NATIVE_NET_SOCKET_O}"
+        "${NATIVE_NET_SOCKET_IO_O}"
         "${NATIVE_NET_RESOLVER_O}"
+        "${NATIVE_NET_HOSTDB_O}"
         "${NATIVE_THREAD_PTHREAD_O}"
+        "${NATIVE_THREAD_MUTEX_O}"
+        "${NATIVE_THREAD_RW_O}"
+        "${NATIVE_THREAD_SEM_O}"
         "${NATIVE_THREAD_AIO_O}"
         "${NATIVE_LOCALE_O}"
+        "${NATIVE_LOCALE_CAT_O}"
+        "${NATIVE_LOCALE_WCHAR_O}"
         "${NATIVE_LOCALE_ICONV_O}"
         "${NATIVE_MATH_FENV_O}"
         "${NATIVE_POSIX_MQ_O}"
+        "${NATIVE_POSIX_MQ_TIMED_O}"
         "${NATIVE_POSIX_MNTENT_O}"
         "${NATIVE_POSIX_SPAWN_O}"
         "${NATIVE_POSIX_SEARCH_O}"
@@ -919,6 +1095,7 @@ add_custom_command(
         "${NATIVE_POSIX_WORDEXP_O}"
         "${NATIVE_POSIX_MISC_O}"
         "${NATIVE_POSIX_SYSLOG_O}"
+        "${NATIVE_LOADER_PHDR_O}"
     COMMENT "Archiving in-tree libc.a"
     VERBATIM
 )
@@ -926,8 +1103,22 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${NATIVE_LIBM_A}"
     COMMAND ${CMAKE_COMMAND} -E remove -f "${NATIVE_LIBM_A}"
-    COMMAND "${LLVM_AR}" rcs "${NATIVE_LIBM_A}" "${NATIVE_MATH_O}"
-    DEPENDS "${NATIVE_MATH_O}"
+    COMMAND "${LLVM_AR}" rcs "${NATIVE_LIBM_A}"
+        "${NATIVE_MATH_O}"
+        "${NATIVE_MATH_EXPLOG_O}"
+        "${NATIVE_MATH_TRIG_O}"
+        "${NATIVE_MATH_HYP_O}"
+        "${NATIVE_MATH_FLT_O}"
+        "${NATIVE_MATH_LDBL_O}"
+        "${NATIVE_MATH_CMPLX_O}"
+    DEPENDS
+        "${NATIVE_MATH_O}"
+        "${NATIVE_MATH_EXPLOG_O}"
+        "${NATIVE_MATH_TRIG_O}"
+        "${NATIVE_MATH_HYP_O}"
+        "${NATIVE_MATH_FLT_O}"
+        "${NATIVE_MATH_LDBL_O}"
+        "${NATIVE_MATH_CMPLX_O}"
     COMMENT "Archiving in-tree libm.a"
     VERBATIM
 )
@@ -976,21 +1167,48 @@ set(LIBC_PIC_SOURCES
     "stdlib/Malloc.cpp"
     "stdlib/Stdlib.cpp"
     "stdio/Stdio.cpp"
+    "stdio/StdioFormatMem.cpp"
     "posix/Fs.cpp"
+    "posix/FsStatPerm.cpp"
+    "posix/FsDirLink.cpp"
+    "posix/FsPollMmap.cpp"
+    "posix/FsGlobTemp.cpp"
+    "posix/PollSelect.cpp"
+    "posix/Mount.cpp"
     "posix/Process.cpp"
+    "posix/ProcessIds.cpp"
+    "posix/ProcessSystem.cpp"
     "posix/Signal.cpp"
+    "posix/SignalSetWait.cpp"
     "posix/TtyPty.cpp"
     "posix/TimeSysv.cpp"
+    "posix/CalendarTime.cpp"
+    "posix/SysvIpcLibc.cpp"
     "posix/Utils.cpp"
+    "posix/PasswdUtmp.cpp"
     "net/Socket.cpp"
+    "net/SocketIo.cpp"
     "net/Resolver.cpp"
+    "net/HostDb.cpp"
     "thread/Pthread.cpp"
+    "thread/PthreadMutexCond.cpp"
+    "thread/PthreadRwBarrier.cpp"
+    "thread/PosixSemC11Thrd.cpp"
     "thread/Aio.cpp"
     "locale/Locale.cpp"
+    "locale/LocaleCatalog.cpp"
+    "locale/LocaleWchar.cpp"
     "locale/Iconv.cpp"
     "math/Math.cpp"
+    "math/MathExpLog.cpp"
+    "math/MathTrig.cpp"
+    "math/MathHypSpec.cpp"
+    "math/MathFloat.cpp"
+    "math/MathLongDouble.cpp"
+    "math/MathComplex.cpp"
     "math/Fenv.cpp"
     "posix/Mq.cpp"
+    "posix/MqTimedIo.cpp"
     "posix/Mntent.cpp"
     "posix/Spawn.cpp"
     "posix/Search.cpp"
@@ -999,6 +1217,8 @@ set(LIBC_PIC_SOURCES
     "posix/Misc.cpp"
     "posix/Syslog.cpp"
     "loader/LoaderCore.cpp"
+    "loader/LoaderDlopen.cpp"
+    "loader/LoaderPhdr.cpp"
     "loader/LoaderAdopt.cpp"
 )
 set(LIBC_PIC_OBJS)
@@ -1132,10 +1352,12 @@ add_custom_command(
         -o "${LD_SO}"
         "${LOADER_ENTRY_O}"
         "${LIBC_OUT_DIR}/pic_LoaderCore.o"
+        "${LIBC_OUT_DIR}/pic_LoaderDlopen.o"
         "${NATIVE_LIBC_PIC_A}"
     DEPENDS
         "${LOADER_ENTRY_O}"
         "${LIBC_OUT_DIR}/pic_LoaderCore.o"
+        "${LIBC_OUT_DIR}/pic_LoaderDlopen.o"
         "${NATIVE_LIBC_PIC_A}"
     COMMENT "Linking ld-victorios.so runtime linker"
     VERBATIM
@@ -1323,7 +1545,7 @@ add_custom_target(dynamic_loader ALL
 
 # --- Sovereign multi-call POSIX.1-2024 base XCU binary (xcu.elf) ---
 set(XCU_CORE_SRCS
-    xcu_main xcu_sh xcu_fs xcu_text xcu_search xcu_prog xcu_sys
+    xcu_main xcu_sh xcu_sh_builtins xcu_sh_jobs xcu_fs xcu_fs_meta xcu_text xcu_text_sort xcu_search xcu_prog xcu_sys xcu_sys_time
 )
 set(XCU_SINGLE_SRCS
     gencat getconf gettext ngettext iconv locale localedef
@@ -1541,6 +1763,7 @@ include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
     CONFIG "${CMAKE_SOURCE_DIR}/vanguard.toml"
+    ENABLE_DAG
     ENABLE_TEST_MATRIX
     ENABLE_CODE_STANDARDS
 )
@@ -1549,4 +1772,5 @@ set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")
 set_tests_properties(qemu_uefi_boot_test PROPERTIES LABELS "smoke" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)
-set_tests_properties(sysml_verify test_matrix_check PROPERTIES DEPENDS host_coverage_check RESOURCE_LOCK qemu)
+set_tests_properties(sysml_verify PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu)
+set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu)

@@ -1,5 +1,5 @@
 // @esbmc-no-irep2-adjust
-// @esbmc-extra-flags: --unwind 8 --no-unwinding-assertions
+// @esbmc-extra-flags: --unwind 16
 #include "../../include/victorios/xcu/XcuSearchCore.hpp"
 
 #include <assert.h>

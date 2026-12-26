@@ -1,9 +1,8 @@
 #include "common.h"
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     char ftmpl[] = "/tmp/p_tmp_XXXXXX";
-    int fd       = mkstemp(ftmpl);
+    int fd = mkstemp(ftmpl);
     CHECK(fd >= 0 && access(ftmpl, F_OK) == 0);
     close(fd);
     unlink(ftmpl);

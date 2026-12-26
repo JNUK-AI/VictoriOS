@@ -22,6 +22,7 @@ inline constexpr uint64_t kSigReturnUserSs = 0x1BULL;
 inline constexpr uint64_t kMinAltStackBytes = 2048ULL;
 
 /// @brief User-space `stack_t` layout for `SyscallNumber::SigAltStack`.
+/// @satisfies VICTORIOS-SIG-001-01
 struct UserAltStack {
     /// @brief Base pointer of the alternate signal stack.
     uint64_t sp { 0ULL };
@@ -34,6 +35,7 @@ struct UserAltStack {
 };
 
 /// @brief Decoded `SetItimer` `arg0` fields.
+/// @satisfies VICTORIOS-SIG-001-01
 struct DecodedItimerArgs {
     /// @brief Interval timer selector (`ITIMER_REAL`, `ITIMER_VIRTUAL`, `ITIMER_PROF`).
     size_t which { 0U };
@@ -44,7 +46,7 @@ struct DecodedItimerArgs {
 };
 
 /// @brief Validate a 64-bit signal number without 64-to-32-bit truncation aliasing.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-01`
 /// @param rawSig Raw 64-bit signal argument from user space.
 /// @param allowZero True when signal zero is accepted as a probe.
 /// @param outSig Output validated 32-bit signal number.
@@ -61,7 +63,7 @@ constexpr bool validateSignalNumber64(uint64_t rawSig, bool allowZero, int32_t& 
 }
 
 /// @brief Clear uncatchable `SIGKILL` and `SIGSTOP` bits from `rawMask`.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-01`
 /// @param rawMask Candidate 64-bit signal bitmask.
 /// @return Sanitised signal mask with `SIGKILL` and `SIGSTOP` cleared.
 constexpr uint64_t sanitizeSignalMask(uint64_t rawMask) noexcept
@@ -70,7 +72,7 @@ constexpr uint64_t sanitizeSignalMask(uint64_t rawMask) noexcept
 }
 
 /// @brief Compute and bounds-check the Ring-3 `UserSignalFrame` address for `SigReturn`.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-01`
 /// @param rawRsp Caller stack pointer passed in `frame->arg0`.
 /// @param outFrameAddr Output canonical user address of `UserSignalFrame`.
 /// @return True when `rawRsp - 8` and the entire `UserSignalFrame` fit in canonical user space.
@@ -87,7 +89,7 @@ constexpr bool computeSigReturnFrameAddr(uint64_t rawRsp, uint64_t& outFrameAddr
 }
 
 /// @brief Build a Ring-3 `InterruptFrame` from a validated `UserSignalFrame` with sanitised selectors and `RFLAGS`.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-01`
 /// @param uf Restored user signal frame.
 /// @param outFrame Output interrupt frame ready for `sigReturnIretq`.
 constexpr void buildSanitizedSigReturnFrame(
@@ -116,7 +118,7 @@ constexpr void buildSanitizedSigReturnFrame(
 }
 
 /// @brief Restore signal mask, `sigsuspend` state, and alternate-stack nesting depth on `SigReturn`.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-01`
 /// @param cur Active Ring-3 thread control block.
 /// @param savedSigMask Saved signal mask read from `UserSignalFrame`.
 constexpr void restoreSigReturnThreadState(victorios::sched::ThreadControlBlock& cur, uint64_t savedSigMask) noexcept
@@ -131,7 +133,7 @@ constexpr void restoreSigReturnThreadState(victorios::sched::ThreadControlBlock&
 }
 
 /// @brief Validate and apply a new Ring-3 alternate signal stack without address wraparound.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-01`
 /// @param cur Active Ring-3 thread control block.
 /// @param ss User-provided `UserAltStack` descriptor.
 /// @return Zero on success, `kErrInvalidArg`, `kErrPerm`, `kErrNoMem`, or `kErrFault`.
@@ -159,7 +161,7 @@ constexpr int64_t applyUserAltStack(victorios::sched::ThreadControlBlock& cur, c
 }
 
 /// @brief Build a `PendingSigInfo` descriptor from `SigQueue` syscall arguments.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-01`
 /// @param valueArg Payload value from `frame->arg2`.
 /// @param metaArg Packed `(code << 32) | pid` metadata from `frame->arg3`.
 /// @param callerTgid Caller thread-group identifier used when `pid` is zero.
@@ -170,7 +172,7 @@ constexpr PendingSigInfo buildSigQueuePendingInfo(
 {
     const uint32_t rawCode = static_cast<uint32_t>(metaArg >> 32U);
     const uint32_t rawPid  = static_cast<uint32_t>(metaArg & 0xFFFFFFFFULL);
-    PendingSigInfo info { };
+    PendingSigInfo info {};
     info.sig         = sig;
     info.code        = rawCode != 0U ? static_cast<int32_t>(rawCode) : -1;
     info.pid         = rawPid != 0U ? static_cast<int32_t>(rawPid) : static_cast<int32_t>(callerTgid);
@@ -179,7 +181,7 @@ constexpr PendingSigInfo buildSigQueuePendingInfo(
 }
 
 /// @brief Decode the packed `SetItimer` `arg0` bit-fields into timer selector, signal, and ticks.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-02`
 /// @param arg0 Packed `SetItimer` first syscall argument.
 /// @return Decoded `which`, `sig`, and `valueTicks` fields.
 constexpr DecodedItimerArgs decodeSetItimerArg0(uint64_t arg0) noexcept
@@ -192,7 +194,7 @@ constexpr DecodedItimerArgs decodeSetItimerArg0(uint64_t arg0) noexcept
 }
 
 /// @brief Check whether `frameAddr` lies inside the thread's active alternate signal stack without overflow.
-/// @satisfies `VICTORIOS-SIG-001`
+/// @satisfies `VICTORIOS-SIG-001-02`
 /// @param frameAddr Computed Ring-3 signal frame address.
 /// @param altBase Alternate stack base pointer.
 /// @param altSize Alternate stack byte length.

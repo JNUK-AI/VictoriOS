@@ -39,6 +39,7 @@ concept PageMapper = requires(T mapper, void* ptr, size_t bytes) {
 
 /// @brief Segregated boundary-tag coalescing heap allocator backed by a `PageMapper`.
 /// @tparam Mapper Page mapper satisfying `PageMapper`.
+/// @satisfies POSIX-2024-C17-001-101
 template <PageMapper Mapper> class HeapAllocator {
 public:
     /// @brief Construct a `HeapAllocator` bound to `mapper`.
@@ -228,6 +229,7 @@ private:
     static constexpr size_t kSizeMask = ~static_cast<size_t>(0xFU);
 
     /// @brief Boundary-tag header preceding every arena or direct block payload.
+    /// @satisfies POSIX-2024-C17-001-101
     struct alignas(kHeapAlign) BlockHeader {
         /// @brief Payload size in upper bits and block state flags in low 3 bits.
         size_t sizeAndFlags { 0U };
@@ -240,6 +242,7 @@ private:
     };
 
     /// @brief Metadata placed immediately before an over-aligned payload pointer.
+    /// @satisfies POSIX-2024-C17-001-101
     struct AlignedPrefix {
         /// @brief Original pointer returned by `allocate`.
         void* rawPtr { nullptr };
@@ -340,7 +343,7 @@ private:
     {
         BlockHeader* block      = directBlocks_[dirIdx].block;
         const size_t totalBytes = directBlocks_[dirIdx].totalBytes;
-        directBlocks_[dirIdx]   = DirectEntry { };
+        directBlocks_[dirIdx]   = DirectEntry {};
         if (directCount_ > 0U)
             --directCount_;
         setAllocated(block, false);
@@ -553,6 +556,7 @@ private:
     static constexpr size_t kMaxTrackedDirect = 256U;
 
     /// @brief Tracking record for one active direct page-mapped allocation.
+    /// @satisfies POSIX-2024-C17-001-101
     struct DirectEntry {
         /// @brief Returned payload pointer (`payloadOf(block)`).
         void* payload { nullptr };
@@ -716,13 +720,13 @@ private:
     /// @brief Head of the doubly-linked free block list.
     BlockHeader* freeHead_ { nullptr };
     /// @brief Base virtual addresses of active `kArenaBytes` arenas.
-    uintptr_t arenaBases_[kMaxTrackedArenas] { };
+    uintptr_t arenaBases_[kMaxTrackedArenas] {};
     /// @brief Count of tracked arena bases in `arenaBases_`.
     size_t arenaCount_ { 0U };
     /// @brief Set when arena count exceeds `kMaxTrackedArenas`.
     bool arenaOverflow_ { false };
     /// @brief Active direct page-mapped allocation registry preventing unmapped double-free faults.
-    DirectEntry directBlocks_[kMaxTrackedDirect] { };
+    DirectEntry directBlocks_[kMaxTrackedDirect] {};
     /// @brief Count of occupied slots in `directBlocks_` for constant-time empty lookup.
     size_t directCount_ { 0U };
 };

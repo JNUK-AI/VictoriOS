@@ -134,9 +134,9 @@ package VictoriosMicrokernelRequirements {
 
     requirement def <'VICTORIOS-SEC-MEM-001-03'> MemoryProtectionAndHardeningLeaf03 {
         @NormativeRef {
-            'standard' = "Intel SDM";
-            volume = "Vol. 3A";
-            clause = "Sec. 4.6 / 4.13";
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Freestanding C++23";
+            clause = "Sec. 16.4.2.5";
             normType = "shall";
         }
         doc /* The kernel memory primitives shall implement freestanding copy, move, fill, and compare without UB. */
@@ -154,9 +154,9 @@ package VictoriosMicrokernelRequirements {
 
     requirement def <'VICTORIOS-SEC-MEM-003-02'> MemoryAndStateZeroizationLeaf02 {
         @NormativeRef {
-            'standard' = "VICTORIOS-SEC";
-            volume = "Microkernel";
-            clause = "VICTORIOS-SEC-MEM-003";
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Freestanding C++23";
+            clause = "Sec. 16.4.2.5";
             normType = "shall";
         }
         doc /* The freestanding types module shall provide bounds-checked spans and string views without host STL. */
@@ -164,9 +164,9 @@ package VictoriosMicrokernelRequirements {
 
     requirement def <'VICTORIOS-SEC-MEM-003-03'> MemoryAndStateZeroizationLeaf03 {
         @NormativeRef {
-            'standard' = "VICTORIOS-SEC";
-            volume = "Microkernel";
-            clause = "VICTORIOS-SEC-MEM-003";
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Freestanding C++23";
+            clause = "Sec. 16.4.2.5";
             normType = "shall";
         }
         doc /* The ownership helpers shall guarantee deterministic scope-exit cleanup and rollback on allocation failure. */
@@ -269,7 +269,7 @@ package VictoriosMicrokernelRequirements {
             clause = "Sec. A.2";
             normType = "shall";
         }
-        doc /* The syscall ABI header shall define register frames, MSR encodings, and canonical user-range validators. */
+        doc /* The syscall ABI header shall define register frames, MSR encodings, resource ceilings, and canonical user-range validators. */
     }
 
     requirement def <'VICTORIOS-ABI-001-02'> SyscallEntryAndFrameAbiLeaf02 {
@@ -460,5 +460,165 @@ package VictoriosMicrokernelRequirements {
             normType = "shall";
         }
         doc /* Signal syscall operations shall validate signal numbers, sanitise return frames, and bound alternate stacks without integer overflow. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-001-04'> MemoryProtectionAndHardeningLeaf04 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "Freestanding C++23";
+            clause = "Sec. 16.4.2.5";
+            normType = "shall";
+        }
+        doc /* The kernel memory unit shall export freestanding copy, move, fill, and compare symbols. */
+    }
+
+    requirement def <'VICTORIOS-MM-002-03'> PageTableAndCowInvariantsLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel memory manager shall coordinate address spaces, page faults, and lock ordering. */
+    }
+
+    requirement def <'VICTORIOS-IPC-001-06'> SynchronousEndpointRendezvousLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel IPC unit shall orchestrate endpoint rendezvous, futexes, and lock ordering. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-04'> SyscallEntryAndFrameAbiLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel syscall dispatcher shall validate user frames and invoke subsystem handlers. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-05'> SyscallEntryAndFrameAbiLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel signal unit shall coordinate pending signal delivery and frame restoration. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-06'> SyscallEntryAndFrameAbiLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel bring-up unit shall execute early Ring-3 service integration checks. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-13'> Elf64AndTlsValidationLeaf13 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel exec unit shall load executables, interpreters, and initial user stacks. */
+    }
+
+    requirement def <'VICTORIOS-SEC-MEM-001-05'> MemoryProtectionAndHardeningLeaf05 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.6 / 4.13";
+            normType = "shall";
+        }
+        doc /* The page-table walker shall traverse 4-level hierarchies, inspect leaf permissions, and release empty intermediate tables. */
+    }
+
+    requirement def <'VICTORIOS-MM-002-04'> PageTableAndCowInvariantsLeaf04 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.5";
+            normType = "shall";
+        }
+        doc /* The copy-on-write helper shall duplicate shared user frames, update reference counts, and resolve write faults atomically. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-14'> Elf64AndTlsValidationLeaf14 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Object Files";
+            clause = "Sec. 4 / 5";
+            normType = "shall";
+        }
+        doc /* The user ELF loader shall validate loadable segments, enforce write-xor-execute permissions, and map biased images. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-15'> Elf64AndTlsValidationLeaf15 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel fork unit shall clone user address spaces, duplicate capability tables, and initialise child contexts. */
+    }
+
+    requirement def <'VICTORIOS-IPC-001-07'> SynchronousEndpointRendezvousLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel futex unit shall key wait queues by physical address and wake highest-priority waiters. */
+    }
+
+    requirement def <'VICTORIOS-MM-002-05'> PageTableAndCowInvariantsLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel shared-memory unit shall allocate frame capabilities, map shared regions, and release unreferenced backing pages. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-07'> SyscallEntryAndFrameAbiLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel device-syscall unit shall validate console, port-I/O, interrupt, clock, and scheduling-policy requests. */
+    }
+
+    requirement def <'VICTORIOS-ABI-001-08'> SyscallEntryAndFrameAbiLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel timer-signal unit shall advance interval timers, enqueue alarm signals, and restore sigsuspend masks. */
+    }
+
+    requirement def <'VICTORIOS-ELF-001-16'> Elf64AndTlsValidationLeaf16 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The dynamic-handle unit shall execute dlopen, dlsym, dlclose, and dlerror symbol lookups across loaded objects. */
     }
 }

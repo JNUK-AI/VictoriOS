@@ -1,8 +1,7 @@
 #include "common.h"
 #include <fcntl.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     int pfd[2];
     CHECK(pipe(pfd) == 0 && isatty(pfd[0]) == 0 && errno == ENOTTY);
     close(pfd[0]);

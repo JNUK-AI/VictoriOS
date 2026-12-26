@@ -1,4 +1,5 @@
 // @esbmc-no-irep2-adjust
+#include "victorios/abi/Syscall.hpp"
 #include "victorios/sys/Credentials.hpp"
 #include "victorios/sys/FdTable.hpp"
 #include "victorios/sys/FileLockTable.hpp"
@@ -22,7 +23,9 @@ using victorios::sys::kMaxFds;
 
 int main()
 {
-    // 1. FdTable bounds checking and stdio/allocation invariants.
+    // 1. ABI EMSGSIZE and FdTable bounds checking plus stdio/allocation invariants.
+    static_assert(victorios::abi::kErrMsgSize == -90LL, "EMSGSIZE ABI");
+    static_assert(victorios::sys::kMaxPosixMqs > 0U, "POSIX MQ capacity");
     FdTable fds;
     fds.initializeStdio();
     assert(fds.getConst(0) != nullptr && fds.getConst(0)->kind == FdKind::Console);

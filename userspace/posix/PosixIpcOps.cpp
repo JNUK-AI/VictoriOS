@@ -5,6 +5,7 @@
 /// @param rc Queue slot index returned by `mqOpen`.
 /// @param mqMask Requested read/write access mask.
 /// @return Slot index on success, or `kErrMFile` when reference count overflows.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static int64_t recordProcessMqOpen(victorios::sys::ProcessEntry& proc, int64_t rc, uint32_t mqMask) noexcept
 {
     if ((rc < 0LL) || (static_cast<size_t>(rc) >= victorios::sys::kProcessMaxMqs))
@@ -28,6 +29,7 @@ static int64_t recordProcessMqOpen(victorios::sys::ProcessEntry& proc, int64_t r
 
 /// @brief Handle `PosixOp::MqOpen`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqOpen(RequestContext& ctx) noexcept
 {
     const bool create     = (ctx.req.regs[2] & 0x40ULL) != 0ULL;
@@ -35,7 +37,7 @@ static void handleMqOpen(RequestContext& ctx) noexcept
     const uint32_t mqMask = (mqAcc == 2U)
         ? (victorios::sys::kAccessRead | victorios::sys::kAccessWrite)
         : ((mqAcc == 1U) ? victorios::sys::kAccessWrite : victorios::sys::kAccessRead);
-    victorios::sys::PosixMqAttr attr { };
+    victorios::sys::PosixMqAttr attr {};
     if (create && (ctx.clientBuf != nullptr))
         copyToObject(attr, ctx.clientBuf->data);
     int64_t rc      = posixState().posixMqs.mqOpen(victorios::sys::PosixMqTable::OpenParams {
@@ -54,6 +56,7 @@ static void handleMqOpen(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MqClose`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqClose(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -72,6 +75,7 @@ static void handleMqClose(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MqUnlink`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqUnlink(RequestContext& ctx) noexcept
 {
     ctx.rep.regs[0] = static_cast<uint64_t>(
@@ -80,6 +84,7 @@ static void handleMqUnlink(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MqSend`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqSend(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -110,6 +115,7 @@ static void handleMqSend(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MqRecv`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqRecv(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -130,6 +136,7 @@ static void handleMqRecv(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MqGetAttr`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqGetAttr(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -137,7 +144,7 @@ static void handleMqGetAttr(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrBadCap);
         return;
     }
-    victorios::sys::PosixMqAttr attr { };
+    victorios::sys::PosixMqAttr attr {};
     const int64_t rc = posixState().posixMqs.mqGetAttr(id, attr);
     if ((rc == 0LL) && (ctx.clientBuf != nullptr))
         copyFromObject(ctx.clientBuf->data, attr);
@@ -146,6 +153,7 @@ static void handleMqGetAttr(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MqSetAttr`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqSetAttr(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -153,13 +161,14 @@ static void handleMqSetAttr(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrBadCap);
         return;
     }
-    victorios::sys::PosixMqAttr attr { };
+    victorios::sys::PosixMqAttr attr {};
     copyToObject(attr, ctx.clientBuf->data);
     ctx.rep.regs[0] = static_cast<uint64_t>(posixState().posixMqs.mqSetAttr(id, attr.flags));
 }
 
 /// @brief Handle `PosixOp::MqNotify`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqNotify(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -173,6 +182,7 @@ static void handleMqNotify(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MqWaiter`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-13
 static void handleMqWaiter(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -185,6 +195,7 @@ static void handleMqWaiter(RequestContext& ctx) noexcept
 
 /// @brief Allocate and attach a shared futex backing page for semaphore `id` on first use.
 /// @param id Semaphore table index.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void ensureSemSharedBacking(int32_t id) noexcept
 {
     PosixServerState& st = posixState();
@@ -209,6 +220,7 @@ static void ensureSemSharedBacking(int32_t id) noexcept
 
 /// @brief Handle `PosixOp::SemOpen`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleSemOpen(RequestContext& ctx) noexcept
 {
     PosixServerState& st = posixState();
@@ -242,6 +254,7 @@ static void handleSemOpen(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SemInfo`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleSemInfo(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -268,6 +281,7 @@ static void handleSemInfo(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SemClose`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleSemClose(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -291,10 +305,11 @@ static void handleSemClose(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SemUnlink`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleSemUnlink(RequestContext& ctx) noexcept
 {
     PosixServerState& st = posixState();
-    uint64_t oldBackings[victorios::sys::kMaxPosixSems] { };
+    uint64_t oldBackings[victorios::sys::kMaxPosixSems] {};
     for (size_t i = 0U; i < victorios::sys::kMaxPosixSems; ++i)
         oldBackings[i] = st.posixSems.semBacking(static_cast<int32_t>(i));
     const int64_t rc
@@ -312,6 +327,7 @@ static void handleSemUnlink(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::PosixSemCtl`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handlePosixSemCtl(RequestContext& ctx) noexcept
 {
     const int32_t id = static_cast<int32_t>(ctx.req.regs[1]);
@@ -342,6 +358,7 @@ static void handlePosixSemCtl(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MsgGet`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleMsgGet(RequestContext& ctx) noexcept
 {
     ctx.rep.regs[0] = static_cast<uint64_t>(posixState().sysv.msgget(static_cast<int32_t>(ctx.req.regs[1]),
@@ -350,9 +367,10 @@ static void handleMsgGet(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MsgCtl`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleMsgCtl(RequestContext& ctx) noexcept
 {
-    victorios::sys::SysvMsgQueue q { };
+    victorios::sys::SysvMsgQueue q {};
     q.mode           = static_cast<uint32_t>(ctx.req.regs[3] & 0x1FFULL);
     q.qbytes         = ctx.req.regs[3] >> 16U;
     const int64_t rc = posixState().sysv.msgctl(static_cast<int32_t>(ctx.req.regs[1]),
@@ -372,6 +390,7 @@ static void handleMsgCtl(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MsgSnd`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleMsgSnd(RequestContext& ctx) noexcept
 {
     const victorios::sys::SysvIpcTable::CallerContext caller { ctx.proc->pid, currentEpochSeconds(), &ctx.proc->creds };
@@ -381,6 +400,7 @@ static void handleMsgSnd(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::MsgRcv`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-43
 static void handleMsgRcv(RequestContext& ctx) noexcept
 {
     const int32_t msqid      = static_cast<int32_t>(ctx.req.regs[1] & 0xFFFFFFFFULL);
@@ -398,6 +418,7 @@ static void handleMsgRcv(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SemGet`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
 static void handleSemGet(RequestContext& ctx) noexcept
 {
     ctx.rep.regs[0] = static_cast<uint64_t>(
@@ -407,6 +428,7 @@ static void handleSemGet(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SemOp`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
 static void handleSemOp(RequestContext& ctx) noexcept
 {
     const uint16_t semNum = static_cast<uint16_t>(ctx.req.regs[2] & 0xFFFFULL);
@@ -419,13 +441,14 @@ static void handleSemOp(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::SemCtl`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
 static void handleSemCtl(RequestContext& ctx) noexcept
 {
     const int32_t semid  = static_cast<int32_t>(ctx.req.regs[1] & 0xFFFFFFFFULL);
     const int32_t semNum = static_cast<int32_t>(ctx.req.regs[1] >> 32U);
     const int32_t cmd    = static_cast<int32_t>(ctx.req.regs[2]);
     const int32_t argVal = static_cast<int32_t>(static_cast<int64_t>(ctx.req.regs[3]));
-    victorios::sys::SysvSemSet semInfo { };
+    victorios::sys::SysvSemSet semInfo {};
     const victorios::sys::SysvIpcTable::SemCtlArgs ctlArgs { semid, semNum, cmd, argVal };
     const victorios::sys::SysvIpcTable::CallerContext caller { ctx.proc->pid, currentEpochSeconds(), &ctx.proc->creds };
     const int64_t rc = posixState().sysv.semctl(ctlArgs, semInfo, caller);
@@ -439,6 +462,7 @@ static void handleSemCtl(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::ShmGet`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
 static void handleShmGet(RequestContext& ctx) noexcept
 {
     PosixServerState& st    = posixState();
@@ -464,7 +488,7 @@ static void handleShmGet(RequestContext& ctx) noexcept
             if (!ok) {
                 if (mapped > 0LL)
                     (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), pages * 4096ULL);
-                victorios::sys::SysvShmSeg dummy { };
+                victorios::sys::SysvShmSeg dummy {};
                 const victorios::sys::SysvIpcTable::CallerContext rmCtx { callerPid, currentEpochSeconds(), nullptr };
                 (void)st.sysv.shmctl(static_cast<int32_t>(shmid), victorios::sys::kIpcRmid, 0U, dummy, rmCtx);
                 ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoMem);
@@ -481,6 +505,7 @@ static void handleShmGet(RequestContext& ctx) noexcept
 /// @param shmid Target SysV shared memory identifier.
 /// @param creds Caller process credentials.
 /// @return Zero when authorised and cleaned up, or negative errno.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
 static int64_t prepareRemoveSysvShm(int32_t shmid, const victorios::sys::ProcessCredentials& creds) noexcept
 {
     PosixServerState& st = posixState();
@@ -496,42 +521,92 @@ static int64_t prepareRemoveSysvShm(int32_t shmid, const victorios::sys::Process
     return 0LL;
 }
 
-/// @brief Handle `PosixOp::ShmCtl`.
+/// @brief Validate `IPC_RMID` or `SHM_DETACH` backing release before `sysv.shmctl`.
 /// @param ctx Active request context.
-static void handleShmCtl(RequestContext& ctx) noexcept
+/// @param shmid Target System V shared memory identifier.
+/// @param cmd Control command.
+/// @param outReleaseOnDetach Output flag set true when final detach releases backing.
+/// @return True when caller can proceed into `sysv.shmctl`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
+static bool checkShmCtlPrecondition(RequestContext& ctx, int32_t shmid, int32_t cmd, bool& outReleaseOnDetach) noexcept
 {
     PosixServerState& st = posixState();
+    outReleaseOnDetach   = false;
+    if (cmd == victorios::sys::kIpcRmid) {
+        const victorios::sys::SysvShmSeg* preSeg = st.sysv.shmAt(shmid);
+        if ((preSeg == nullptr) || !st.sysv.canRemoveShm(shmid, &ctx.proc->creds)) {
+            ctx.rep.regs[0]
+                = static_cast<uint64_t>(preSeg != nullptr ? victorios::abi::kErrPerm : victorios::abi::kErrInvalidArg);
+            return false;
+        }
+        if (preSeg->nattch == 0ULL) {
+            const int64_t rmRc = prepareRemoveSysvShm(shmid, ctx.proc->creds);
+            if (rmRc != 0LL) {
+                ctx.rep.regs[0] = static_cast<uint64_t>(rmRc);
+                return false;
+            }
+        }
+        return true;
+    }
+    if (cmd == victorios::sys::kShmDetach) {
+        const victorios::sys::SysvShmSeg* preSeg = st.sysv.shmAt(shmid);
+        outReleaseOnDetach = (preSeg != nullptr) && preSeg->markedRemove && (preSeg->nattch == 1ULL);
+    }
+    return true;
+}
+
+/// @brief Populate `ShmCtl` reply registers and shared capability attachment on `IPC_STAT` or `SHM_ATTACH`.
+/// @param ctx Active request context.
+/// @param shmid Target System V shared memory identifier.
+/// @param cmd Control command.
+/// @param seg Snapshot returned by `sysv.shmctl`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
+static void fillShmCtlReply(
+    RequestContext& ctx, int32_t shmid, int32_t cmd, const victorios::sys::SysvShmSeg& seg) noexcept
+{
+    if ((cmd != victorios::sys::kIpcStat) && (cmd != victorios::sys::kShmAttach)) {
+        return;
+    }
+    ctx.rep.regs[1] = static_cast<uint64_t>(seg.mode) | (static_cast<uint64_t>(seg.nattch) << 16U);
+    ctx.rep.regs[2] = seg.sizeBytes;
+    ctx.rep.regs[3] = static_cast<uint64_t>(static_cast<uint32_t>(seg.cpid))
+        | (static_cast<uint64_t>(static_cast<uint32_t>(seg.lpid)) << 32U);
+    if (ctx.clientBuf != nullptr) {
+        copyFromObject(ctx.clientBuf->data, seg.atime);
+        copyFromObject(ctx.clientBuf->data + 8U, seg.dtime);
+        copyFromObject(ctx.clientBuf->data + 16U, seg.ctime);
+    }
+    if ((cmd == victorios::sys::kShmAttach) && (seg.virtBacking != 0ULL) && (seg.sizeBytes > 0ULL)) {
+        const uint32_t capSlot = kSysvShmCapSlotBase + static_cast<uint32_t>(shmid);
+        (void)attachReplySharedCap(ctx.rep, capSlot, (ctx.req.regs[3] & 0x1000ULL) == 0ULL);
+    }
+}
+
+/// @brief Handle `PosixOp::ShmCtl`.
+/// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
+static void handleShmCtl(RequestContext& ctx) noexcept
+{
     const int32_t cmd    = static_cast<int32_t>(ctx.req.regs[2]);
     const int32_t shmid  = static_cast<int32_t>(ctx.req.regs[1]);
-    if (cmd == victorios::sys::kIpcRmid) {
-        const int64_t rmRc = prepareRemoveSysvShm(shmid, ctx.proc->creds);
-        if (rmRc != 0LL) {
-            ctx.rep.regs[0] = static_cast<uint64_t>(rmRc);
-            return;
-        }
+    bool releaseOnDetach = false;
+    if (!checkShmCtlPrecondition(ctx, shmid, cmd, releaseOnDetach)) {
+        return;
     }
-    victorios::sys::SysvShmSeg seg { };
+    victorios::sys::SysvShmSeg seg {};
     const victorios::sys::SysvIpcTable::CallerContext caller { ctx.proc->pid, currentEpochSeconds(), &ctx.proc->creds };
-    const int64_t rc = st.sysv.shmctl(shmid, cmd, static_cast<uint32_t>(ctx.req.regs[3]), seg, caller);
-    ctx.rep.regs[0]  = static_cast<uint64_t>(rc);
-    if ((rc == 0LL) && ((cmd == victorios::sys::kIpcStat) || (cmd == victorios::sys::kShmAttach))) {
-        ctx.rep.regs[1] = static_cast<uint64_t>(seg.mode) | (static_cast<uint64_t>(seg.nattch) << 16U);
-        ctx.rep.regs[2] = seg.sizeBytes;
-        ctx.rep.regs[3] = static_cast<uint64_t>(static_cast<uint32_t>(seg.cpid))
-            | (static_cast<uint64_t>(static_cast<uint32_t>(seg.lpid)) << 32U);
-        if (ctx.clientBuf != nullptr) {
-            copyFromObject(ctx.clientBuf->data, seg.atime);
-            copyFromObject(ctx.clientBuf->data + 8U, seg.dtime);
-            copyFromObject(ctx.clientBuf->data + 16U, seg.ctime);
-        }
-        if ((cmd == victorios::sys::kShmAttach) && (seg.virtBacking != 0ULL) && (seg.sizeBytes > 0ULL)) {
-            const uint32_t capSlot = kSysvShmCapSlotBase + static_cast<uint32_t>(shmid);
-            (void)attachReplySharedCap(ctx.rep, capSlot, (ctx.req.regs[3] & 0x1000ULL) == 0ULL);
-        }
+    const int64_t rc = posixState().sysv.shmctl(shmid, cmd, static_cast<uint32_t>(ctx.req.regs[3]), seg, caller);
+    if ((rc == 0LL) && releaseOnDetach) {
+        (void)victorios::user::sysCapRevoke(kSysvShmCapSlotBase + static_cast<uint32_t>(shmid));
+    }
+    ctx.rep.regs[0] = static_cast<uint64_t>(rc);
+    if (rc == 0LL) {
+        fillShmCtlReply(ctx, shmid, cmd, seg);
     }
 }
 
 /// @brief Dispatch POSIX message queue, semaphore, and System V IPC operations.
+/// @satisfies VICTORIOS-SRV-POSIX-001-44
 bool dispatchIpcOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
 {
     static constexpr PosixOpRoute kRoutes[] = {

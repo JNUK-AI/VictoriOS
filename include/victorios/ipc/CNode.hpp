@@ -1,5 +1,6 @@
 #pragma once
 
+#include "victorios/abi/Syscall.hpp"
 #include "victorios/ipc/Capability.hpp"
 
 #include <stddef.h>
@@ -8,13 +9,17 @@
 namespace victorios::ipc {
 
 /// @brief Fixed slot count per root capability table (CNode).
-inline constexpr size_t kCNodeSlots = 208U;
+inline constexpr size_t kCNodeSlots = 216U;
 
-/// @brief Sentinel capability slot index representing no capability transfer.
-inline constexpr uint32_t kInvalidCapSlot = 0xFFFFFFFFU;
+/// @brief Re-exported sentinel capability slot index representing no capability transfer.
+using victorios::abi::kInvalidCapSlot;
+
+/// @brief Maximum bounded retry iterations for a lock-free `CNode` seqlock slot read.
+inline constexpr uint32_t kCNodeMaxReadRetries = 8U;
 
 /// @brief Fixed-capacity capability node storing per-process kernel object handles.
-class CNode {
+/// @satisfies VICTORIOS-IPC-001-02
+class CNode final : public victorios::abi::CNodeTag {
 public:
     /// @brief Construct an empty CNode with all capability slots initialised to Null.
     constexpr CNode() noexcept = default;
@@ -23,12 +28,48 @@ public:
     /// @param slot Zero-based slot index smaller than kCNodeSlots.
     /// @param cap Valid Capability descriptor to store.
     /// @return True on success, or false when slot is out of range, occupied, or cap is invalid.
-    constexpr bool insert(uint32_t slot, const Capability& cap) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates CNode seqlock via atomic builtin
+    bool insert(uint32_t slot, const Capability& cap) noexcept
     {
         if ((slot >= kCNodeSlots) || !cap.isValid() || m_slots[slot].isValid())
             return false;
+        writeBegin();
         m_slots[slot] = cap;
+        writeEnd();
         return true;
+    }
+
+    /// @brief Return the current seqlock generation counter for lock-free snapshot readers.
+    /// @return Monotonic sequence counter (odd while a writer modifies a slot).
+    uint32_t writeSequence() const noexcept
+    {
+        return __atomic_load_n(&m_writeSeq, __ATOMIC_ACQUIRE);
+    }
+
+    /// @brief Read a consistent copy of `slot` without acquiring `cnodeLock`.
+    /// @param slot Zero-based capability slot index.
+    /// @param outCap Destination capability copy populated on success.
+    /// @return True when a tear-free snapshot was read, or false after concurrent writer retries.
+    bool tryReadSlotSnapshot(uint32_t slot, Capability& outCap) const noexcept
+    {
+        if (slot >= kCNodeSlots) {
+            outCap.reset();
+            return true;
+        }
+        for (uint32_t attempt = 0U; attempt < kCNodeMaxReadRetries; ++attempt) {
+            const uint32_t seq0 = __atomic_load_n(&m_writeSeq, __ATOMIC_ACQUIRE);
+            if ((seq0 & 1U) != 0U)
+                continue;
+            Capability snap {};
+            snap.copyFrom(m_slots[slot]);
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            const uint32_t seq1 = __atomic_load_n(&m_writeSeq, __ATOMIC_RELAXED);
+            if (seq0 == seq1) {
+                outCap.copyFrom(snap);
+                return true;
+            }
+        }
+        return false;
     }
 
     /// @brief Look up a valid capability in the given slot.
@@ -58,8 +99,8 @@ public:
     /// @param rightsMask Bitmask restricting permissions in the minted capability.
     /// @param badge Optional initial sender badge applied when the source capability has badge zero.
     /// @return True when dstSlot was empty and derivation succeeded.
-    constexpr bool mint(
-        uint32_t dstSlot, const CNode& srcNode, uint32_t srcSlot, uint32_t rightsMask, uint64_t badge) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates CNode seqlock via atomic builtin
+    bool mint(uint32_t dstSlot, const CNode& srcNode, uint32_t srcSlot, uint32_t rightsMask, uint64_t badge) noexcept
     {
         const Capability* src = srcNode.lookup(srcSlot);
         if (src == nullptr)
@@ -73,7 +114,8 @@ public:
     /// @param srcNode Source capability node containing srcSlot.
     /// @param srcSlot Source capability slot index.
     /// @return True when dstSlot was empty and copy succeeded.
-    constexpr bool copy(uint32_t dstSlot, const CNode& srcNode, uint32_t srcSlot) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates CNode seqlock via atomic builtin
+    bool copy(uint32_t dstSlot, const CNode& srcNode, uint32_t srcSlot) noexcept
     {
         const Capability* src = srcNode.lookup(srcSlot);
         if (src == nullptr)
@@ -84,12 +126,15 @@ public:
     /// @brief Clear a populated capability slot back to the Null state.
     /// @param slot Zero-based capability slot index.
     /// @return True when a valid capability was cleared, or false when empty or out of bounds.
-    constexpr bool revoke(uint32_t slot) noexcept
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates CNode seqlock via atomic builtin
+    bool revoke(uint32_t slot) noexcept
     {
         if ((slot >= kCNodeSlots) || !m_slots[slot].isValid())
             return false;
-        const Capability empty { };
+        const Capability empty {};
+        writeBegin();
         m_slots[slot] = empty;
+        writeEnd();
         return true;
     }
 
@@ -106,29 +151,52 @@ public:
     }
 
 private:
+    /// @brief Open a seqlock write window by advancing `m_writeSeq` to an odd value.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates CNode seqlock via atomic builtin
+    void writeBegin() noexcept
+    {
+        const uint32_t cur = __atomic_load_n(&m_writeSeq, __ATOMIC_RELAXED);
+        __atomic_store_n(&m_writeSeq, cur + 1U, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+    }
+
+    /// @brief Close a seqlock write window by advancing `m_writeSeq` to an even value.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates CNode seqlock via atomic builtin
+    void writeEnd() noexcept
+    {
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        const uint32_t cur = __atomic_load_n(&m_writeSeq, __ATOMIC_RELAXED);
+        __atomic_store_n(&m_writeSeq, cur + 1U, __ATOMIC_RELEASE);
+    }
+
     /// @brief Fixed array of capability slots indexed by Ring-3 handle number.
-    Capability m_slots[kCNodeSlots] { };
+    Capability m_slots[kCNodeSlots] {};
+    /// @brief Seqlock generation counter incremented before and after slot mutations.
+    uint32_t m_writeSeq { 0U };
 };
 
-/// @brief Number of inline 64-bit payload registers carried inside one IpcMessage.
-inline constexpr size_t kIpcRegisterCount = 4U;
+/// @brief Re-exported inline register count carried inside one `IpcMessage`.
+using victorios::abi::kIpcRegisterCount;
 
-/// @brief Register-carried synchronous Inter-Process Communication (IPC) payload.
-struct IpcMessage {
-    /// @brief Operation tag or protocol opcode defined by user servers.
-    uint64_t label { 0ULL };
-    /// @brief Kernel-stamped capability badge identifying the sending client.
-    uint64_t badge { 0ULL };
-    /// @brief Inline 64-bit message argument or return registers.
-    uint64_t regs[kIpcRegisterCount] { };
-    /// @brief Kernel-stamped thread identifier of the sending thread.
-    uint64_t senderTid { 0ULL };
-    /// @brief Kernel-stamped thread-group identifier of the sending process.
-    uint64_t senderTgid { 0ULL };
-    /// @brief Optional source capability slot in the sender CNode to delegate.
-    uint32_t transferCapSlot { kInvalidCapSlot };
-    /// @brief Destination capability slot in the receiver CNode when delegating a handle.
-    uint32_t recvCapSlot { kInvalidCapSlot };
-};
+/// @brief Re-exported synchronous Inter-Process Communication (IPC) payload struct.
+using victorios::abi::IpcMessage;
+
+/// @brief Recover a mutable `CNode*` from the ABI tag pointer stored in a thread control block.
+/// @param tag Tag pointer originating from a `CNode` instance, or `nullptr`.
+/// @return Typed `CNode*`, or `nullptr`.
+/// @satisfies VICTORIOS-IPC-001-02
+constexpr CNode* asCNode(victorios::abi::CNodeTag* tag) noexcept
+{
+    return static_cast<CNode*>(tag);
+}
+
+/// @brief Recover an immutable `const CNode*` from the ABI tag pointer stored in a thread control block.
+/// @param tag Tag pointer originating from a `CNode` instance, or `nullptr`.
+/// @return Typed `const CNode*`, or `nullptr`.
+/// @satisfies VICTORIOS-IPC-001-02
+constexpr const CNode* asCNode(const victorios::abi::CNodeTag* tag) noexcept
+{
+    return static_cast<const CNode*>(tag);
+}
 
 } // namespace victorios::ipc

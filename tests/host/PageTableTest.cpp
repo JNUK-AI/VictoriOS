@@ -72,7 +72,8 @@ TEST(PageTableTest, MapsTranslatesAndUnmaps4KAnd2MPages)
 
     constexpr uint64_t kHugeVirt = kHhdmBase + 0x200000ULL;
     constexpr uint64_t kHugePhys = 0x0000000000200000ULL;
-    ASSERT_TRUE(mapper.mapPage2M(pml4, kHugeVirt, kHugePhys, kFlagWritable | kFlagCacheDisable | kFlagWriteThrough));
+    ASSERT_TRUE(mapper.mapPage2M(
+        pml4, kHugeVirt, kHugePhys, kFlagWritable | kFlagNoExecute | kFlagCacheDisable | kFlagWriteThrough));
     ASSERT_TRUE(mapper.translate(pml4, kHugeVirt + 0x12345ULL, outPhys, outFlags));
     EXPECT_EQ(outPhys, kHugePhys + 0x12345ULL);
     EXPECT_NE(outFlags & kFlagHugePage, 0ULL);
@@ -210,15 +211,15 @@ TEST(PageTableTest, MapsContiguousPagesViaCachedLeafTable)
     const uint64_t pml4 = backend.allocateZeroedFrame();
     PageTableMapper<MockPageBackend> mapper(backend);
 
-    LeafTableCache cache { };
+    LeafTableCache cache {};
     EXPECT_FALSE(mapper.mapPage4KCached(0ULL, 0x400000ULL, 0x1000ULL, kFlagUser, cache));
     EXPECT_FALSE(mapper.mapPage4KCached(pml4, 0x400001ULL, 0x1000ULL, kFlagUser, cache));
 
     const uint64_t f0 = backend.allocateZeroedFrame();
     const uint64_t f1 = backend.allocateZeroedFrame();
     const uint64_t f2 = backend.allocateZeroedFrame();
-    ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x400000ULL, f0, kFlagUser | kFlagWritable, cache));
-    ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x401000ULL, f1, kFlagUser | kFlagWritable, cache));
+    ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x400000ULL, f0, kFlagUser | kFlagWritable | kFlagNoExecute, cache));
+    ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x401000ULL, f1, kFlagUser | kFlagWritable | kFlagNoExecute, cache));
     // Next 2 MiB PD region refreshes cache.pt cleanly.
     ASSERT_TRUE(mapper.mapPage4KCached(pml4, 0x600000ULL, f2, kFlagUser, cache));
 
@@ -230,4 +231,42 @@ TEST(PageTableTest, MapsContiguousPagesViaCachedLeafTable)
     EXPECT_EQ(outPhys, f1);
     ASSERT_TRUE(mapper.translate(pml4, 0x600000ULL, outPhys, outFlags));
     EXPECT_EQ(outPhys, f2);
+}
+
+TEST(PageTableTest, EnforcesWxAndCanonical48BitAddresses)
+{
+    MockPageBackend backend;
+    const uint64_t pml4 = backend.allocateZeroedFrame();
+    PageTableMapper<MockPageBackend> mapper(backend);
+    const uint64_t f0 = backend.allocateZeroedFrame();
+    const uint64_t f1 = backend.allocateZeroedFrame();
+    LeafTableCache cache {};
+
+    constexpr uint64_t kNonCanonLow  = 0x0000800000000000ULL;
+    constexpr uint64_t kNonCanonHigh = 0x7FFFFFFFFFFFF000ULL;
+    constexpr uint64_t kCanonHigh    = 0xFFFF800000200000ULL;
+    constexpr uint64_t kRwxFlags     = kFlagPresent | kFlagWritable | kFlagUser;
+
+    EXPECT_FALSE(mapper.mapPage4K(pml4, 0x400000ULL, f0, kRwxFlags));
+    EXPECT_FALSE(mapper.mapPage4KCached(pml4, 0x400000ULL, f0, kRwxFlags, cache));
+    EXPECT_FALSE(mapper.mapPage2M(pml4, 0x600000ULL, 0x200000ULL, kRwxFlags));
+    EXPECT_FALSE(mapper.mapPage4K(pml4, kNonCanonLow, f0, kFlagUser));
+    EXPECT_FALSE(mapper.mapPage4K(pml4, kNonCanonHigh, f0, kFlagNoExecute));
+    EXPECT_FALSE(mapper.mapPage4KCached(pml4, kNonCanonLow, f0, kFlagNoExecute, cache));
+    EXPECT_FALSE(mapper.mapPage2M(pml4, kNonCanonLow, 0x200000ULL, kFlagNoExecute));
+
+    uint64_t outPhys  = 0ULL;
+    uint64_t outFlags = 0ULL;
+    EXPECT_FALSE(mapper.translate(pml4, kNonCanonLow, outPhys, outFlags));
+    EXPECT_FALSE(mapper.unmapPage4K(pml4, kNonCanonLow));
+
+    ASSERT_TRUE(mapper.mapPage4K(pml4, 0x400000ULL, f0, kFlagUser | kFlagNoExecute));
+    EXPECT_FALSE(mapper.updateLeaf4K(pml4, 0x400000ULL, f1, kRwxFlags));
+    EXPECT_FALSE(mapper.updateLeaf4KFlags(pml4, 0x400000ULL, f0, kRwxFlags));
+    EXPECT_FALSE(mapper.updateLeaf4K(pml4, kNonCanonLow, f1, kFlagUser | kFlagNoExecute));
+    EXPECT_FALSE(mapper.updateLeaf4KFlags(pml4, kNonCanonLow, f0, kFlagUser | kFlagNoExecute));
+
+    ASSERT_TRUE(mapper.mapPage4K(pml4, kCanonHigh, f1, kFlagWritable | kFlagNoExecute));
+    EXPECT_TRUE(mapper.translate(pml4, kCanonHigh, outPhys, outFlags));
+    EXPECT_EQ(outPhys, f1);
 }

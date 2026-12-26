@@ -28,6 +28,15 @@ package VictoriosIpcProtocol {
         attribute ConsoleRead : Integer = 260; // 0x104
         attribute RtcRead : Integer = 261; // 0x105
         attribute RtcWrite : Integer = 262; // 0x106
+        attribute ConsolePoll : Integer = 263; // 0x107
+        attribute ConsoleSetMode : Integer = 264; // 0x108
+        attribute ConsoleGetWinsize : Integer = 265; // 0x109
+        attribute FbGetInfo : Integer = 266; // 0x10a
+        attribute FbSetMode : Integer = 267; // 0x10b
+        attribute FbGetMapCap : Integer = 268; // 0x10c
+        attribute FbRelease : Integer = 269; // 0x10d
+        attribute InputRead : Integer = 270; // 0x10e
+        attribute InputPoll : Integer = 271; // 0x10f
         attribute Shutdown : Integer = 511; // 0x1ff
     }
 
@@ -70,6 +79,17 @@ package VictoriosIpcProtocol {
         attribute Utimens : Integer = 547; // 0x223
         attribute Futimens : Integer = 548; // 0x224
         attribute SetChroot : Integer = 549; // 0x225
+        attribute ConsolePoll : Integer = 550; // 0x226
+        attribute ConsoleSetMode : Integer = 551; // 0x227
+        attribute ConsoleGetWinsize : Integer = 552; // 0x228
+        attribute FbGetInfo : Integer = 553; // 0x229
+        attribute FbSetMode : Integer = 554; // 0x22a
+        attribute FbGetMapCap : Integer = 555; // 0x22b
+        attribute FbRelease : Integer = 556; // 0x22c
+        attribute InputRead : Integer = 557; // 0x22d
+        attribute InputPoll : Integer = 558; // 0x22e
+        attribute MountRegister : Integer = 559; // 0x22f
+        attribute MountUnregister : Integer = 560; // 0x230
         attribute Shutdown : Integer = 767; // 0x2ff
     }
 
@@ -190,6 +210,16 @@ package VictoriosIpcProtocol {
         attribute SemInfo : Integer = 888; // 0x378
         attribute SetNoCldWait : Integer = 889; // 0x379
         attribute SetWallClock : Integer = 890; // 0x37a
+        attribute Pread : Integer = 891; // 0x37b
+        attribute Pwrite : Integer = 892; // 0x37c
+        attribute PollBatch : Integer = 893; // 0x37d
+        attribute PollEpochMap : Integer = 894; // 0x37e
+        attribute SockSendMsg : Integer = 895; // 0x37f
+        attribute SockRecvMsg : Integer = 896; // 0x380
+        attribute FbIoctl : Integer = 897; // 0x381
+        attribute FbGetMapCap : Integer = 898; // 0x382
+        attribute MountProvider : Integer = 899; // 0x383
+        attribute Umount : Integer = 900; // 0x384
         attribute Shutdown : Integer = 1023; // 0x3ff
     }
 

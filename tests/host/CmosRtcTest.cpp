@@ -6,7 +6,7 @@
 namespace {
 
 struct MockRtcState {
-    uint8_t regs[128] { };
+    uint8_t regs[128] {};
     uint8_t indexReg { 0U };
     uint32_t uipBusyRemaining { 0U };
     bool forceUipStuck { false };
@@ -19,11 +19,11 @@ struct MockRtcState {
 };
 
 struct MockRtcPortIo {
-    static inline MockRtcState state { };
+    static inline MockRtcState state {};
 
     static void reset() noexcept
     {
-        state = MockRtcState { };
+        state = MockRtcState {};
     }
 
     static void writeByte(uint16_t port, uint8_t value) noexcept
@@ -107,7 +107,7 @@ TEST(CmosRtcTest, ConvertsBcdCalendarAndEpochHelpers)
     ASSERT_TRUE(dateTimeToEpochSeconds(RtcDateTime { 2026U, 12U, 14U, 12U, 55U, 57U }, epoch));
     EXPECT_EQ(epoch, 1797252957LL);
 
-    RtcDateTime roundTrip { };
+    RtcDateTime roundTrip {};
     EXPECT_FALSE(epochSecondsToDateTime(-1LL, roundTrip));
     EXPECT_FALSE(epochSecondsToDateTime(253402300800LL, roundTrip));
     ASSERT_TRUE(epochSecondsToDateTime(epoch, roundTrip));
@@ -128,7 +128,7 @@ TEST(CmosRtcTest, ConvertsBcdCalendarAndEpochHelpers)
     EXPECT_EQ(roundTrip.day, 29U);
     EXPECT_EQ(roundTrip.weekday, 2U);
 
-    char iso[32] { };
+    char iso[32] {};
     EXPECT_EQ(formatIso8601(roundTrip, nullptr, sizeof(iso)), 0U);
     EXPECT_EQ(formatIso8601(roundTrip, iso, kRtcIso8601Length - 1U), 0U);
     EXPECT_EQ(formatIso8601(RtcDateTime { 1969U, 1U, 1U, 0U, 0U, 0U }, iso, sizeof(iso)), 0U);
@@ -159,7 +159,7 @@ TEST(CmosRtcTest, ReadsBcdAndBinaryAndTwelveHourModesWithRolloverRetry)
     MockRtcPortIo::state.uipBusyRemaining     = 2U;
     MockRtcPortIo::state.flipSecondOnce       = true;
 
-    RtcDateTime dt { };
+    RtcDateTime dt {};
     ASSERT_TRUE(Rtc::readDateTime(dt, 100U));
     EXPECT_EQ(dt.year, 2026U);
     EXPECT_EQ(dt.month, 12U);
@@ -224,7 +224,7 @@ TEST(CmosRtcTest, WritesDateTimeAndEpochInBcdAndBinaryTwelveHourModes)
     EXPECT_EQ(MockRtcPortIo::state.writtenVals.front(), static_cast<uint8_t>(kRtcStatusB24Hour | kRtcStatusBSet));
     EXPECT_EQ(MockRtcPortIo::state.writtenVals.back(), kRtcStatusB24Hour);
 
-    RtcDateTime verify { };
+    RtcDateTime verify {};
     ASSERT_TRUE(Rtc::readDateTime(verify));
     EXPECT_EQ(verify.year, 2026U);
     EXPECT_EQ(verify.month, 12U);

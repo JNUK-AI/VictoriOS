@@ -1,4 +1,5 @@
 #include "victorios/mm/VmSyscallOps.hpp"
+#include "victorios/sys/SignalState.hpp"
 
 #include <gtest/gtest.h>
 
@@ -6,7 +7,7 @@ using namespace victorios::mm;
 
 TEST(VmSyscallOpsTest, CheckVmResourceLimitsPreventsWraparoundBypass)
 {
-    ProcessVmLimits lim { };
+    ProcessVmLimits lim {};
     lim.mappedBytes   = 4096ULL;
     lim.rlimitAs      = 8192ULL;
     lim.rlimitMemlock = 8192ULL;
@@ -55,11 +56,16 @@ TEST(VmSyscallOpsTest, ReserveMmapBumpAddressEnforcesMmapWindowBounds)
 
     vbase = 0ULL;
     EXPECT_EQ(reserveMmapBumpAddress(nearEnd, 4096ULL, vbase), victorios::abi::kErrNoMem);
+
+    uint64_t stableCursor = kUserMmapBase + 8192ULL;
+    vbase                 = 0ULL;
+    EXPECT_EQ(reserveMmapBumpAddress(stableCursor, 0ULL, vbase), victorios::abi::kErrNoMem);
+    EXPECT_EQ(stableCursor, kUserMmapBase + 8192ULL);
 }
 
 TEST(VmSyscallOpsTest, ParseVmMapSharedArgsEnforcesWxAndAlignment)
 {
-    VmMapSharedRequest req { };
+    VmMapSharedRequest req {};
     EXPECT_EQ(parseVmMapSharedArgs(0ULL, 1ULL, req), victorios::abi::kErrInvalidArg);
     EXPECT_EQ(parseVmMapSharedArgs((kUserMmapLimit - kUserMmapBase) + 1ULL, 1ULL, req), victorios::abi::kErrInvalidArg);
     EXPECT_EQ(parseVmMapSharedArgs(4096ULL, 0x8ULL, req), victorios::abi::kErrInvalidArg);
@@ -101,7 +107,7 @@ TEST(VmSyscallOpsTest, ValidateVmCreateSharedCapArgsChecksBoundsAnd64BitSlots)
 
 TEST(VmSyscallOpsTest, RegisterFileVmaClassifyPageFaultAndSaturatingUnmap)
 {
-    victorios::sched::ThreadControlBlock thr { };
+    victorios::sched::ThreadControlBlock thr {};
     EXPECT_EQ(registerFileBackedVma(thr, kUserMmapBase, 4096ULL, 100ULL), victorios::abi::kErrBadCap);
 
     thr.isUser = true;
@@ -137,4 +143,8 @@ TEST(VmSyscallOpsTest, RegisterFileVmaClassifyPageFaultAndSaturatingUnmap)
     EXPECT_EQ(saturatingSubMappedBytes(4096ULL, UINT64_MAX), 0ULL);
     EXPECT_TRUE(isProtectedVdsoAddress(kUserVdsoPageAddr));
     EXPECT_FALSE(isProtectedVdsoAddress(kUserMmapBase));
+    EXPECT_TRUE(overlapsProtectedVdso(kUserVdsoPageAddr - 4096ULL, 8192ULL));
+    EXPECT_TRUE(overlapsProtectedVdso(kUserVdsoPageAddr, 4096ULL));
+    EXPECT_FALSE(overlapsProtectedVdso(kUserVdsoPageAddr - 4096ULL, 4096ULL));
+    EXPECT_FALSE(overlapsProtectedVdso(kUserVdsoPageAddr + 4096ULL, 4096ULL));
 }

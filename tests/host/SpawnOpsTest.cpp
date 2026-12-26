@@ -12,7 +12,7 @@ using victorios::libc::WordexpResult;
 
 TEST(SpawnOpsTest, QueuesAndAppliesFileActionsInOrder)
 {
-    SpawnFileActions fa { };
+    SpawnFileActions fa {};
     EXPECT_EQ(victorios::libc::spawnAddOpen(fa, 3, "/tmp/x", 0x41, 0644U), 0);
     EXPECT_EQ(victorios::libc::spawnAddDup2(fa, 1, 0), 0);
     EXPECT_EQ(victorios::libc::spawnAddClose(fa, 5), 0);
@@ -29,7 +29,7 @@ TEST(SpawnOpsTest, QueuesAndAppliesFileActionsInOrder)
         std::string ops;
     };
     Log log;
-    SpawnFdSink sink { };
+    SpawnFdSink sink {};
     sink.ctx    = &log;
     sink.openFn = [](void* ctx, int fd, const char* path, int oflag, uint32_t) {
         auto* l = static_cast<Log*>(ctx);
@@ -50,13 +50,13 @@ TEST(SpawnOpsTest, QueuesAndAppliesFileActionsInOrder)
     EXPECT_EQ(log.ops, "open3/tmp/x65;dup21<0;close5;");
 
     // A failing action stops the sequence with its errno.
-    SpawnFdSink bad { };
+    SpawnFdSink bad {};
     bad.ctx    = nullptr;
     bad.openFn = [](void*, int, const char*, int, uint32_t) { return -13; };
     EXPECT_EQ(victorios::libc::spawnApplyActions(fa, bad), -13);
 
     // Full list rejects extra actions.
-    SpawnFileActions full { };
+    SpawnFileActions full {};
     for (size_t i = 0U; i < victorios::libc::kMaxSpawnActions; ++i)
         EXPECT_EQ(victorios::libc::spawnAddClose(full, static_cast<int>(i)), 0);
     EXPECT_EQ(victorios::libc::spawnAddClose(full, 99), -1);
@@ -64,7 +64,7 @@ TEST(SpawnOpsTest, QueuesAndAppliesFileActionsInOrder)
 
 TEST(SpawnOpsTest, ChdirAndFchdirActionsValidateBounds)
 {
-    SpawnFileActions fa { };
+    SpawnFileActions fa {};
     EXPECT_EQ(victorios::libc::spawnAddChdir(fa, nullptr), -1);
     EXPECT_EQ(victorios::libc::spawnAddChdir(fa, ""), -1);
     std::string tooLong(130U, 'a');
@@ -85,7 +85,7 @@ TEST(SpawnOpsTest, ChdirAndFchdirActionsValidateBounds)
 
 TEST(SpawnOpsTest, AttributeSignalMaskHelpers)
 {
-    SpawnAttr attr { };
+    SpawnAttr attr {};
     EXPECT_FALSE(victorios::libc::spawnAttrHasSig(attr, 9));
     victorios::libc::spawnAttrSetSig(attr, 9);
     EXPECT_TRUE(victorios::libc::spawnAttrHasSig(attr, 9));
@@ -98,7 +98,7 @@ TEST(SpawnOpsTest, AttributeSignalMaskHelpers)
 
 TEST(WordexpOpsTest, SplitsWordsAndExpandsVariables)
 {
-    WordexpResult res { };
+    WordexpResult res {};
     EXPECT_EQ(victorios::libc::wordexpSplitWords("  one  two\tthree ", res), 0);
     ASSERT_EQ(res.count, 3U);
     EXPECT_STREQ(res.words[0], "one");
@@ -106,7 +106,7 @@ TEST(WordexpOpsTest, SplitsWordsAndExpandsVariables)
     EXPECT_STREQ(res.words[2], "three");
 
     // Variable expansion appends the environment value.
-    WordexpResult out { };
+    WordexpResult out {};
     bool cmd = false;
     EXPECT_EQ(victorios::libc::wordexpExpandVars("pre$HOME", out, cmd), 0);
     EXPECT_FALSE(cmd);
@@ -116,18 +116,18 @@ TEST(WordexpOpsTest, SplitsWordsAndExpandsVariables)
     EXPECT_STREQ(out.words[out.count - 1U], expect.c_str());
 
     // Brace form and unknown variables expand to empty.
-    WordexpResult out2 { };
+    WordexpResult out2 {};
     EXPECT_EQ(victorios::libc::wordexpExpandVars("x${DEFINITELY_UNSET_VAR_12345}y", out2, cmd), 0);
     ASSERT_GE(out2.count, 1U);
     EXPECT_STREQ(out2.words[out2.count - 1U], "xy");
 
     // Command substitution is reported for WRDE_NOCMD handling.
-    WordexpResult out3 { };
+    WordexpResult out3 {};
     EXPECT_EQ(victorios::libc::wordexpExpandVars("a`ls`b", out3, cmd), 0);
     EXPECT_TRUE(cmd);
 
     // Unbalanced brace is a syntax error.
-    WordexpResult out4 { };
+    WordexpResult out4 {};
     EXPECT_EQ(victorios::libc::wordexpExpandVars("a${BAD", out4, cmd), victorios::libc::kWrdeSyntax);
     EXPECT_EQ(victorios::libc::kWrdeCmdSubst, 4);
     EXPECT_EQ(victorios::libc::kWrdeSyntax, 5);

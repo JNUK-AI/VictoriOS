@@ -52,7 +52,7 @@ package VictoriosSmpRequirements {
         doc /* The kernel shall complete synchronous translation-buffer shootdowns before reusing any memory frame. */
     }
 
-    requirement def <'VICTORIOS-SMP-006'> EagerFxsaveContextSwitch {
+    requirement def <'VICTORIOS-SMP-006'> LazyFxsaveContextSwitch {
         @NormativeRef {
             'standard' = "Intel SDM";
             volume = "Vol. 3A";
@@ -84,9 +84,9 @@ package VictoriosSmpRequirements {
 
     requirement def <'VICTORIOS-SMP-001-02'> AcpiMadtCpuDiscoveryLeaf02 {
         @NormativeRef {
-            'standard' = "ACPI 6.5";
-            volume = "System Description Tables";
-            clause = "Sec. 5.2.12";
+            'standard' = "UEFI 2.10";
+            volume = "Boot Services";
+            clause = "Sec. 7.2";
             normType = "shall";
         }
         doc /* The boot handoff validator shall check magic signatures, version fields, memory regions, and module bounds. */
@@ -96,7 +96,7 @@ package VictoriosSmpRequirements {
         @NormativeRef {
             'standard' = "ACPI 6.5";
             volume = "System Description Tables";
-            clause = "Sec. 5.2.12";
+            clause = "Sec. 5.2.12.3 IOAPIC";
             normType = "shall";
         }
         doc /* The IOAPIC controller shall mask, unmask, and route hardware interrupts within valid pin bounds. */
@@ -104,9 +104,9 @@ package VictoriosSmpRequirements {
 
     requirement def <'VICTORIOS-SMP-001-04'> AcpiMadtCpuDiscoveryLeaf04 {
         @NormativeRef {
-            'standard' = "ACPI 6.5";
-            volume = "System Description Tables";
-            clause = "Sec. 5.2.12";
+            'standard' = "Intel SDM";
+            volume = "Vol. 2";
+            clause = "IN / OUT Instructions";
             normType = "shall";
         }
         doc /* The port input-output wrapper shall isolate raw x86 port reads and writes from pure kernel logic. */
@@ -120,5 +120,105 @@ package VictoriosSmpRequirements {
             normType = "shall";
         }
         doc /* Server locks shall enforce mutual exclusion and reader-writer exclusion with bounded spins and futex fallback. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-05'> AcpiMadtCpuDiscoveryLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel internal header shall declare shared SMP state and lock hierarchy types. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-06'> AcpiMadtCpuDiscoveryLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel main unit shall initialise BSP descriptors, timers, and boot services. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-07'> AcpiMadtCpuDiscoveryLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel interrupt unit shall route APIC, IPI, and device interrupts safely. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-08'> AcpiMadtCpuDiscoveryLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel scheduler unit shall dispatch threads across per-CPU run queues safely. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-09'> AcpiMadtCpuDiscoveryLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel SMP unit shall bring up secondary cores and run TLB shootdowns. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-10'> AcpiMadtCpuDiscoveryLeaf10 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel declaration header shall expose cross-unit syscall, scheduler, memory, and interrupt interfaces cleanly. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-11'> AcpiMadtCpuDiscoveryLeaf11 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The bootstrap loader unit shall spawn initial Ring-3 servers and provision root endpoint capabilities. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-12'> AcpiMadtCpuDiscoveryLeaf12 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The thread lifecycle unit shall execute thread creation, exit teardown, and waiter wakeups under scheduler locks. */
+    }
+
+    requirement def <'VICTORIOS-SMP-007-01'> SmpSchedulerAndSysconfLeaf01 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "sysconf";
+            normType = "shall";
+        }
+        doc /* The scheduler shall dispatch per-processor threads, account preemption ticks, and balance runnable workloads. */
+    }
+
+    requirement def <'VICTORIOS-SMP-007-02'> SmpSchedulerAndSysconfLeaf02 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "sysconf";
+            normType = "shall";
+        }
+        doc /* The run-queue container shall maintain priority bitmaps, clamp processor indices, and enqueue runnable threads. */
     }
 }

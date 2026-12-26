@@ -37,6 +37,7 @@ inline constexpr uint8_t kUartLsrTransmitEmpty = 0x20U;
 
 /// @brief Parameterized 16550 UART serial console driver that supports host mock testing.
 /// @tparam Io Port I/O backend that satisfies PortIoDevice.
+/// @satisfies VICTORIOS-SRV-DRV-001-03
 template <PortIoDevice Io> class SerialConsole {
 public:
     /// @brief Construct a SerialConsole bound to a UART base I/O port.
@@ -107,7 +108,7 @@ private:
     void writeRawByte(uint8_t byte) const noexcept
     {
         const uint16_t lsrPort = static_cast<uint16_t>(m_basePort + kUartRegLineStatus);
-        while ((Io::readByte(lsrPort) & kUartLsrTransmitEmpty) == 0U) { }
+        while ((Io::readByte(lsrPort) & kUartLsrTransmitEmpty) == 0U) {}
         Io::writeByte(static_cast<uint16_t>(m_basePort + kUartRegData), byte);
     }
 

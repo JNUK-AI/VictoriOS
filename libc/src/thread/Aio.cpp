@@ -15,6 +15,7 @@ namespace {
 constexpr size_t kMaxAioActive = 256U;
 
 /// @brief First-in, first-out queue entry for one asynchronous I/O operation.
+/// @satisfies POSIX-2024-SYNC-001-03
 struct AioQueueEntry {
     /// @brief Control block pointer.
     struct aiocb* cb { nullptr };
@@ -27,11 +28,11 @@ struct AioQueueEntry {
 };
 
 /// @brief Global first-in, first-out operation queue guarded by `g_aioMutex`.
-AioQueueEntry g_aioQueue[kMaxAioActive] { };
+AioQueueEntry g_aioQueue[kMaxAioActive] {};
 /// @brief Number of valid entries in `g_aioQueue`.
 size_t g_aioCount = 0U;
 /// @brief File descriptors that currently have an active worker thread.
-int g_aioWorkerFds[kMaxAioActive] { };
+int g_aioWorkerFds[kMaxAioActive] {};
 /// @brief Number of active descriptors in `g_aioWorkerFds`.
 size_t g_aioWorkerCount = 0U;
 /// @brief Mutex guarding `g_aioQueue` and `g_aioWorkerFds`.
@@ -39,16 +40,18 @@ pthread_mutex_t g_aioMutex = PTHREAD_MUTEX_INITIALIZER;
 
 /// @brief Remove one entry at `index` from `g_aioQueue` (caller holds `g_aioMutex`).
 /// @param index Queue index to remove.
+/// @satisfies POSIX-2024-SYNC-001-03
 void removeAioAtLocked(size_t index) noexcept
 {
     for (size_t i = index; i + 1U < g_aioCount; ++i)
         g_aioQueue[i] = g_aioQueue[i + 1U];
     if (g_aioCount > 0U)
-        g_aioQueue[--g_aioCount] = AioQueueEntry { };
+        g_aioQueue[--g_aioCount] = AioQueueEntry {};
 }
 
 /// @brief Remove descriptor `fd` from `g_aioWorkerFds` (caller holds `g_aioMutex`).
 /// @param fd File descriptor whose worker is exiting.
+/// @satisfies POSIX-2024-SYNC-001-03
 void removeWorkerFdLocked(int fd) noexcept
 {
     for (size_t i = 0U; i < g_aioWorkerCount; ++i) {
@@ -65,6 +68,7 @@ void removeWorkerFdLocked(int fd) noexcept
 /// @param op Operation opcode (`LIO_READ` or `LIO_WRITE`).
 /// @param err Output errno value on failure.
 /// @return Transferred byte count, or `-1` on error.
+/// @satisfies POSIX-2024-SYNC-001-03
 ssize_t executeAioReadWrite(struct aiocb* cb, int op, int& err) noexcept
 {
     // misra-cpp23-exempt: MISRA-M23-003 (std-byteswap-unreachable) - POSIX C ABI
@@ -103,6 +107,7 @@ ssize_t executeAioReadWrite(struct aiocb* cb, int op, int& err) noexcept
 /// @param fd File descriptor owned by this worker.
 /// @param op Output operation opcode.
 /// @return Control block pointer, or `nullptr` when queue is drained.
+/// @satisfies POSIX-2024-SYNC-001-03
 struct aiocb* dequeueAioForFd(int fd, int& op) noexcept
 {
     (void)pthread_mutex_lock(&g_aioMutex);
@@ -124,6 +129,7 @@ struct aiocb* dequeueAioForFd(int fd, int& op) noexcept
 /// @param cb Completed control block.
 /// @param res Transfer result value.
 /// @param err Completion errno value.
+/// @satisfies POSIX-2024-SYNC-001-03
 void finishAioEntry(struct aiocb* cb, ssize_t res, int err) noexcept
 {
     if (__atomic_load_n(&cb->__cancelled, __ATOMIC_ACQUIRE) == 0) {
@@ -151,6 +157,7 @@ void finishAioEntry(struct aiocb* cb, ssize_t res, int err) noexcept
 /// @brief Drain queued asynchronous I/O requests for one file descriptor in order.
 /// @param rawArg Heap-allocated file descriptor pointer.
 /// @return Always `nullptr`.
+/// @satisfies POSIX-2024-SYNC-001-03
 void* runAioFdWorker(void* rawArg)
 {
     const int fd = *static_cast<int*>(rawArg);
@@ -176,6 +183,7 @@ void* runAioFdWorker(void* rawArg)
 /// @brief Validate parameters for an AIO read or write request.
 /// @param cb Non-null control block.
 /// @return Zero on valid input, or `-1` with `errno` set.
+/// @satisfies POSIX-2024-SYNC-001-03
 int validateAioRwFields(const struct aiocb* cb) noexcept
 {
     if (cb->aio_reqprio < 0) {
@@ -200,6 +208,7 @@ int validateAioRwFields(const struct aiocb* cb) noexcept
 /// @param cb Target control block.
 /// @param op Operation opcode.
 /// @return Zero on valid input, or `-1` with `errno` set.
+/// @satisfies POSIX-2024-SYNC-001-03
 int validateAioRequest(struct aiocb* cb, int op) noexcept
 {
     if (cb == nullptr || (op != LIO_READ && op != LIO_WRITE && op != LIO_NOP)) {
@@ -219,6 +228,7 @@ int validateAioRequest(struct aiocb* cb, int op) noexcept
 /// @brief Roll back a queued AIO entry and worker registration after thread-spawn failure.
 /// @param cb Failed control block.
 /// @param errCode Error code to record.
+/// @satisfies POSIX-2024-SYNC-001-03
 void rollbackAioSubmission(struct aiocb* cb, int errCode) noexcept
 {
     (void)pthread_mutex_lock(&g_aioMutex);
@@ -238,6 +248,7 @@ void rollbackAioSubmission(struct aiocb* cb, int errCode) noexcept
 /// @brief Spawn a detached worker thread for `cb->aio_fildes`.
 /// @param cb Triggering control block.
 /// @return Zero on success, or `-1` with rollback applied.
+/// @satisfies POSIX-2024-SYNC-001-08
 int spawnAioWorker(struct aiocb* cb) noexcept
 {
     // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
@@ -247,7 +258,7 @@ int spawnAioWorker(struct aiocb* cb) noexcept
         return -1;
     }
     *fdArg = cb->aio_fildes;
-    pthread_attr_t attr { };
+    pthread_attr_t attr {};
     (void)pthread_attr_init(&attr);
     (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     pthread_t th = 0U;
@@ -266,6 +277,7 @@ int spawnAioWorker(struct aiocb* cb) noexcept
 /// @param cb Target asynchronous I/O control block.
 /// @param op Operation opcode (`LIO_READ`, `LIO_WRITE`, or `LIO_NOP`).
 /// @return Zero on queue success, or `-1` with `errno` set.
+/// @satisfies POSIX-2024-SYNC-001-08
 int submitAio(struct aiocb* cb, int op) noexcept
 {
     if (validateAioRequest(cb, op) != 0)
@@ -302,18 +314,21 @@ int submitAio(struct aiocb* cb, int op) noexcept
 }
 
 /// @brief Watcher argument for a `lio_listio` batch completion signal.
+/// @satisfies POSIX-2024-SYNC-001-08
 struct LioBatch {
     /// @brief Number of control blocks in `list`.
     int nent { 0 };
     /// @brief Heap copy of the control block pointer array.
     struct aiocb** list { nullptr };
     /// @brief Batch completion signal event.
-    struct sigevent sig { };
+    /// @satisfies POSIX-2024-SYNC-001-08
+    struct sigevent sig {};
 };
 
 /// @brief Wait for a `lio_listio` batch and raise its `SIGEV_SIGNAL` notification.
 /// @param rawArg Heap-allocated `LioBatch` pointer.
 /// @return Always `nullptr`.
+/// @satisfies POSIX-2024-SYNC-001-08
 void* runLioWatcher(void* rawArg)
 {
     auto* batch = static_cast<LioBatch*>(rawArg);
@@ -337,6 +352,7 @@ void* runLioWatcher(void* rawArg)
 /// @param hasTimeout Output flag set to true when `timeout != nullptr`.
 /// @param ticksLeft Output tick budget.
 /// @return True when valid, or false on invalid `timespec`.
+/// @satisfies POSIX-2024-SYNC-001-08
 bool parseAioTimeout(const struct timespec* timeout, bool& hasTimeout, uint64_t& ticksLeft) noexcept
 {
     hasTimeout = false;
@@ -357,6 +373,7 @@ bool parseAioTimeout(const struct timespec* timeout, bool& hasTimeout, uint64_t&
 /// @param nent Entry count.
 /// @param firstPending Output first incomplete control block.
 /// @return True when at least one entry is already done.
+/// @satisfies POSIX-2024-SYNC-001-08
 bool scanAioSuspendList(const struct aiocb* const list[], int nent, const struct aiocb*& firstPending) noexcept
 {
     firstPending = nullptr;
@@ -376,6 +393,7 @@ bool scanAioSuspendList(const struct aiocb* const list[], int nent, const struct
 /// @param fildes Target descriptor or `-1`.
 /// @param aiocbp Specific control block or `nullptr`.
 /// @return True when the entry requires cancellation.
+/// @satisfies POSIX-2024-SYNC-001-08
 bool matchesCancelTarget(const AioQueueEntry& entry, int fildes, const struct aiocb* aiocbp) noexcept
 {
     if (aiocbp != nullptr)
@@ -385,6 +403,7 @@ bool matchesCancelTarget(const AioQueueEntry& entry, int fildes, const struct ai
 
 /// @brief Mark a queued AIO entry cancelled, wake waiters, and raise its signal.
 /// @param cb Target control block.
+/// @satisfies POSIX-2024-SYNC-001-08
 void markAioCancelled(struct aiocb* cb) noexcept
 {
     __atomic_store_n(&cb->__cancelled, 1, __ATOMIC_RELEASE);
@@ -403,6 +422,7 @@ void markAioCancelled(struct aiocb* cb) noexcept
 /// @param nent Entry count.
 /// @param sig Batch signal event.
 /// @return Zero on success, or `-1` with `errno` set.
+/// @satisfies POSIX-2024-SYNC-001-08
 int spawnLioWatcher(struct aiocb* const __restrict list[], int nent, const struct sigevent* sig) noexcept
 {
     // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
@@ -422,7 +442,7 @@ int spawnLioWatcher(struct aiocb* const __restrict list[], int nent, const struc
     batch->nent = nent;
     batch->list = copy;
     batch->sig  = *sig;
-    pthread_attr_t attr { };
+    pthread_attr_t attr {};
     (void)pthread_attr_init(&attr);
     (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     pthread_t th = 0U;
@@ -443,6 +463,7 @@ int spawnLioWatcher(struct aiocb* const __restrict list[], int nent, const struc
 /// @param list Control block array.
 /// @param nent Entry count.
 /// @return True when any wait failed.
+/// @satisfies POSIX-2024-SYNC-001-09
 bool waitLioBatch(struct aiocb* const __restrict list[], int nent) noexcept
 {
     bool anyFailed = false;
@@ -464,6 +485,7 @@ bool waitLioBatch(struct aiocb* const __restrict list[], int nent) noexcept
 /// @param list Control block array.
 /// @param nent Entry count.
 /// @return True when any submission failed.
+/// @satisfies POSIX-2024-SYNC-001-09
 bool submitLioBatch(struct aiocb* const __restrict list[], int nent) noexcept
 {
     bool anyFailed = false;
@@ -488,6 +510,7 @@ bool submitLioBatch(struct aiocb* const __restrict list[], int nent) noexcept
 /// @param aiocbp Specific control block or `nullptr`.
 /// @param canceled Output count of cancelled entries.
 /// @param notCanceled Output count of in-flight matching entries.
+/// @satisfies POSIX-2024-SYNC-001-09
 void cancelQueuedAioLocked(int fildes, struct aiocb* aiocbp, int& canceled, int& notCanceled) noexcept
 {
     size_t i = 0U;
@@ -516,6 +539,7 @@ extern "C" {
 /// @brief Queue an asynchronous read operation for `aiocbp`.
 /// @param aiocbp Asynchronous I/O control block pointer.
 /// @return Zero on queue success, or `-1` on error.
+/// @satisfies POSIX-2024-SYNC-001-09
 int aio_read(struct aiocb* aiocbp)
 {
     return submitAio(aiocbp, LIO_READ);
@@ -524,6 +548,7 @@ int aio_read(struct aiocb* aiocbp)
 /// @brief Queue an asynchronous write operation for `aiocbp`.
 /// @param aiocbp Asynchronous I/O control block pointer.
 /// @return Zero on queue success, or `-1` on error.
+/// @satisfies POSIX-2024-SYNC-001-09
 int aio_write(struct aiocb* aiocbp)
 {
     return submitAio(aiocbp, LIO_WRITE);
@@ -532,6 +557,7 @@ int aio_write(struct aiocb* aiocbp)
 /// @brief Query completion error status of `aiocbp`.
 /// @param aiocbp Asynchronous I/O control block pointer.
 /// @return Zero on success, `EINPROGRESS` while pending, or positive `errno`.
+/// @satisfies POSIX-2024-SYNC-001-09
 int aio_error(const struct aiocb* aiocbp)
 {
     if (aiocbp == nullptr)
@@ -547,6 +573,7 @@ int aio_error(const struct aiocb* aiocbp)
 /// @brief Collect return value of completed asynchronous operation `aiocbp`.
 /// @param aiocbp Asynchronous I/O control block pointer.
 /// @return Byte count on success, or `-1` on error.
+/// @satisfies POSIX-2024-SYNC-001-09
 ssize_t aio_return(struct aiocb* aiocbp)
 {
     if (aiocbp == nullptr) {
@@ -577,6 +604,7 @@ ssize_t aio_return(struct aiocb* aiocbp)
 /// @param nent Number of elements in `list`.
 /// @param timeout Optional relative timeout, or `NULL`.
 /// @return Zero on completion, or `-1` with `errno = EAGAIN` on timeout.
+/// @satisfies POSIX-2024-SYNC-001-09
 int aio_suspend(const struct aiocb* const list[], int nent, const struct timespec* timeout)
 {
     if (list == nullptr || nent < 0) {
@@ -610,6 +638,7 @@ int aio_suspend(const struct aiocb* const list[], int nent, const struct timespe
 /// @param fildes Target file descriptor.
 /// @param aiocbp Specific control block to cancel, or `NULL`.
 /// @return `AIO_CANCELED`, `AIO_NOTCANCELED`, `AIO_ALLDONE`, or `-1`.
+/// @satisfies POSIX-2024-SYNC-001-09
 int aio_cancel(int fildes, struct aiocb* aiocbp)
 {
     if (fildes < -1 || (fildes == -1 && aiocbp == nullptr)) {
@@ -632,6 +661,7 @@ int aio_cancel(int fildes, struct aiocb* aiocbp)
 /// @param op Sync mode (`O_SYNC` or `O_DSYNC`).
 /// @param aiocbp Asynchronous I/O control block pointer.
 /// @return Zero on queue success, or `-1` on error.
+/// @satisfies POSIX-2024-SYNC-001-09
 int aio_fsync(int op, struct aiocb* aiocbp)
 {
     if (op != O_SYNC && op != O_DSYNC) {
@@ -647,6 +677,7 @@ int aio_fsync(int op, struct aiocb* aiocbp)
 /// @param nent Number of entries in `list`.
 /// @param sig Optional batch completion signal event.
 /// @return Zero on success, or `-1` on error.
+/// @satisfies POSIX-2024-SYNC-001-10
 int lio_listio(int mode, struct aiocb* const __restrict list[], int nent, struct sigevent* __restrict sig)
 {
     if (list == nullptr || nent < 0 || (mode != LIO_WAIT && mode != LIO_NOWAIT)) {

@@ -12,6 +12,7 @@ package VictoriosSmpArchitecture {
         doc /* Strict ascending global kernel lock hierarchy levels. */
         L1_ProcessTable;
         L2_AddressSpace;
+        L2b_TlbShootdown;
         L3_EndpointAndFutex;
         L4_Scheduler;
         L5_KernelHeap;
@@ -40,7 +41,7 @@ package VictoriosSmpArchitecture {
         attribute istMachineCheck : Integer = 3;
         attribute istDebug : Integer = 4;
         attribute hasKernelStackGuardPage : Boolean = true;
-        attribute hasEagerFxsaveArea : Boolean = true;
+        attribute hasLazyFxsaveArea : Boolean = true;
     }
 
     part def SmpTopology {
@@ -59,8 +60,12 @@ package VictoriosSmpArchitecture {
          * L4_Scheduler < L5_KernelHeap < L6_PhysicalAllocator < L7_HardwareIo.
          * Per-endpoint g_endpointLocks[kMaxEndpoints] sit at L3_EndpointAndFutex;
          * kernel paths never hold two L3 locks simultaneously.
-         * Non-IRQ striped g_vmLocks[16] precede g_tlbShootdownLock at L2_AddressSpace with IF=1;
+         * Non-IRQ striped g_vmLocks[16] precede g_tlbShootdownLock at L2b_TlbShootdown with IF=1;
          * kernel paths never hold two stripes simultaneously.
+         * Per-CNode seqlock m_writeSeq enables lock-free capability snapshots on IPC lookup.
+         * L5_KernelHeap cnodeLock serialises CNode writers and capability-granting IPC.
+         * Pre-disabled IrqSpinLock guards avoid redundant flag saves inside IF=0 sections.
+         * Register-only syscalls (GetTid, GetTicks, IpcCallFast, IpcReplyRecvFast) run with IF=0.
          * Non-IRQ g_execLock serialises ExecImage loading at L1_ProcessTable with IF=1.
          * g_consoleLock serialises WriteDebug console output at L7_HardwareIo.
          * Scheduler tracks per-CPU idle and current threads, guarding handoff via onCpu.

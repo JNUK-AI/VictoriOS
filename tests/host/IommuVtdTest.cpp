@@ -207,7 +207,7 @@ TEST(IommuVtdTest, ParsesXsdtAndRsdtDmarTablesAndRejectsInvalidTables)
     std::memcpy(rsdt.data() + sizeof(AcpiSdtHeader), &dmarPhys32, sizeof(dmarPhys32));
     rsdtHdr->checksum = acpiChecksum(rsdt.data(), rsdt.size());
 
-    AcpiRsdp rsdp { };
+    AcpiRsdp rsdp {};
     std::memcpy(rsdp.signature, "RSD PTR ", 8U);
     rsdp.revision    = 2U;
     rsdp.length      = sizeof(AcpiRsdp);
@@ -221,7 +221,7 @@ TEST(IommuVtdTest, ParsesXsdtAndRsdtDmarTablesAndRejectsInvalidTables)
     MockAcpiBus::add(0x2100ULL, xsdt.data());
     MockAcpiBus::add(dmarPhys, dmar.data());
 
-    DmarInfo info { };
+    DmarInfo info {};
     ASSERT_TRUE(AcpiDmarParser<MockAcpiBus>::parse(0x1000ULL, info));
     EXPECT_EQ(info.hostAddressWidth, 38U);
     ASSERT_EQ(info.unitCount, 1U);
@@ -230,7 +230,7 @@ TEST(IommuVtdTest, ParsesXsdtAndRsdtDmarTablesAndRejectsInvalidTables)
     EXPECT_EQ(info.units[0].segment, 0U);
 
     // RSDT fallback with RSDP v1.
-    AcpiRsdp rsdpV1 { };
+    AcpiRsdp rsdpV1 {};
     std::memcpy(rsdpV1.signature, "RSD PTR ", 8U);
     rsdpV1.revision    = 0U;
     rsdpV1.rsdtAddress = 0x2000U;

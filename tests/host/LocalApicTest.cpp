@@ -9,7 +9,7 @@ namespace {
 using namespace victorios::hal;
 
 struct MockPicPortIo {
-    static inline std::vector<std::pair<uint16_t, uint8_t>> writes { };
+    static inline std::vector<std::pair<uint16_t, uint8_t>> writes {};
 
     static void reset()
     {
@@ -30,7 +30,7 @@ struct MockPicPortIo {
 static_assert(PortIoDevice<MockPicPortIo>);
 
 struct MockMmio {
-    static inline std::vector<std::pair<uint32_t, uint32_t>> writes { };
+    static inline std::vector<std::pair<uint32_t, uint32_t>> writes {};
     static inline uint32_t fakeIdReg { 0x03000000U };
     static inline uint32_t fakeCurrentCount { 12345U };
 

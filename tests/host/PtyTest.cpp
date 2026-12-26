@@ -13,7 +13,7 @@ TEST(PtyTest, ManagesOpenUnlockRefcountsPathHelpersAndCapacity)
     auto ptysPtr   = std::make_unique<PtyTable>();
     PtyTable& ptys = *ptysPtr;
 
-    int32_t ids[kMaxPtys] { };
+    int32_t ids[kMaxPtys] {};
     for (size_t i = 0U; i < kMaxPtys; ++i) {
         ASSERT_EQ(ptys.openMaster(ids[i]), 0LL);
         EXPECT_EQ(ids[i], static_cast<int32_t>(i));
@@ -53,7 +53,7 @@ TEST(PtyTest, ManagesOpenUnlockRefcountsPathHelpersAndCapacity)
     EXPECT_EQ(reused, 0);
 
     // Path formatting and parsing cover single and two-digit minors plus rejections.
-    char pathBuf[32] { };
+    char pathBuf[32] {};
     EXPECT_EQ(PtyTable::formatPtsPath(0, pathBuf, sizeof(pathBuf)), 10U);
     EXPECT_STREQ(pathBuf, "/dev/pts/0");
     EXPECT_EQ(PtyTable::formatPtsPath(15, pathBuf, sizeof(pathBuf)), 11U);
@@ -97,13 +97,13 @@ TEST(PtyTest, ExecutesCanonicalEditingEchoOutputTranslationAndPollStates)
     ASSERT_EQ(ptys.writeMaster(id, typed, sig), 5LL);
     EXPECT_EQ(sig, 0U);
 
-    uint8_t sBuf[32] { };
+    uint8_t sBuf[32] {};
     const int64_t sRead = ptys.readSlave(id, sBuf);
     ASSERT_EQ(sRead, 3LL);
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(sBuf), 3U), "ab\n");
     EXPECT_EQ(ptys.readSlave(id, sBuf), kErrAgain);
 
-    uint8_t mBuf[64] { };
+    uint8_t mBuf[64] {};
     const int64_t mEcho = ptys.readMaster(id, mBuf);
     ASSERT_EQ(mEcho, 8LL);
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(mBuf), 8U), "abx\b \b\r\n");
@@ -124,7 +124,7 @@ TEST(PtyTest, ExecutesCanonicalEditingEchoOutputTranslationAndPollStates)
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(mBuf), static_cast<size_t>(mOut)).substr(mOut - 4), "ok\r\n");
 
     // ECHONL, INLCR, IGNCR, OCRNL variants.
-    PtyTermios t { };
+    PtyTermios t {};
     ASSERT_EQ(ptys.getTermios(id, t), 0LL);
     t.c_iflag     = kInlCr;
     t.c_oflag     = kOPost | kOCrNl;
@@ -169,7 +169,7 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
 
     PtyWinsize ws { 40U, 120U, 800U, 600U };
     ASSERT_EQ(ptys.setWinsize(id, ws), 0LL);
-    PtyWinsize gotWs { };
+    PtyWinsize gotWs {};
     ASSERT_EQ(ptys.getWinsize(id, gotWs), 0LL);
     EXPECT_EQ(gotWs.ws_row, 40U);
     EXPECT_EQ(gotWs.ws_col, 120U);
@@ -181,7 +181,7 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
     const uint8_t sigChars[] = { 3U };
     EXPECT_EQ(ptys.writeMaster(id, sigChars, sig), 1LL);
     EXPECT_EQ(sig, 2U);
-    uint8_t sBuf[16] { };
+    uint8_t sBuf[16] {};
     EXPECT_EQ(ptys.readSlave(id, sBuf), kErrAgain); // NOFLSH clear flushed canon
 
     const uint8_t quitChar[] = { 28U };
@@ -194,7 +194,7 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
     // Switching from canonical to raw flushes staged canon without flushInput, and VMIN=0 returns 0 immediately.
     const uint8_t staged[] = { 'r', 'a' };
     ASSERT_EQ(ptys.writeMaster(id, staged, sig), 2LL);
-    PtyTermios t { };
+    PtyTermios t {};
     ASSERT_EQ(ptys.getTermios(id, t), 0LL);
     t.c_lflag     = 0U;
     t.c_cc[kVMin] = 0U;
@@ -210,8 +210,8 @@ TEST(PtyTest, HandlesSignalsRawModeWinsizeAndHangupSemantics)
     EXPECT_EQ(sBuf[0], 'Z');
 
     // Drain echo then close slave -> pollMaster shows POLLHUP and readMaster returns kErrIo.
-    uint8_t mDrain[64] { };
-    while (ptys.readMaster(id, mDrain) > 0LL) { }
+    uint8_t mDrain[64] {};
+    while (ptys.readMaster(id, mDrain) > 0LL) {}
     ptys.closeSlave(id);
     uint32_t mEvents = 0U;
     ASSERT_EQ(ptys.pollMaster(id, mEvents), 0LL);
@@ -247,12 +247,12 @@ TEST(PtyTest, EnforcesOwnerCredentialsAndDacOnSlaveOpen)
 {
     auto ptysPtr   = std::make_unique<PtyTable>();
     PtyTable& ptys = *ptysPtr;
-    victorios::sys::ProcessCredentials owner { };
+    victorios::sys::ProcessCredentials owner {};
     owner.uid  = 1000U;
     owner.euid = 1000U;
     owner.gid  = 1000U;
     owner.egid = 1000U;
-    victorios::sys::ProcessCredentials other { };
+    victorios::sys::ProcessCredentials other {};
     other.uid  = 2000U;
     other.euid = 2000U;
     other.gid  = 2000U;

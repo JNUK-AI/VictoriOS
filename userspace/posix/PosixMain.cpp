@@ -1,10 +1,18 @@
 #include "PosixInternal.hpp"
 
+/// @brief Return true when any external mount slot is active.
+/// @satisfies POSIX-2024-FD-002-01
+bool hasActivePosixMounts() noexcept;
+/// @brief Stamp `callerPid` into the reserved tail bytes of `vfsBuf->data`.
+/// @satisfies POSIX-2024-FD-002-01
+void stampVfsCallerPid(victorios::ipc::SharedIpcBuffer* vfsBuf, int32_t pid) noexcept;
+
 /// @brief Execute the shared-read fast path for `GetPid`, `GetPpid`, and `GetCreds`.
 /// @param op Incoming POSIX operation opcode.
 /// @param req Incoming IPC request message.
 /// @param rep Outgoing IPC reply message.
 /// @return True when the fast path handled the request.
+/// @satisfies POSIX-2024-FD-002-01
 static bool tryFastReadOp(
     victorios::ipc::PosixOp op, const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -43,6 +51,18 @@ static bool tryFastReadOp(
     return true;
 }
 
+/// @brief Return true when `proc` and global VFS state permit the unchrooted parallel `Stat` fast path.
+/// @param st Global POSIX server state.
+/// @param proc Calling process entry.
+/// @return True when neither `chroot` nor external mount providers are active.
+/// @satisfies POSIX-2024-FD-002-01
+static bool isUnchrootedFastStatEligible(const PosixServerState& st, const victorios::sys::ProcessEntry& proc) noexcept
+{
+    const size_t rootLen = boundedLength(proc.rootDir, victorios::sys::kMaxCwdLen);
+    return (rootLen == 1U) && (proc.rootDir[0] == '/') && !st.vfsChrootEverUsed && st.vfsChrootIsRoot
+        && !hasActivePosixMounts();
+}
+
 /// @brief Resolve an unchrooted VFS stat path under the shared reader lock.
 /// @param workerId Logical worker index.
 /// @param vfsBuf Worker-private VFS IPC buffer.
@@ -50,6 +70,7 @@ static bool tryFastReadOp(
 /// @param outClientBuf Output caller IPC buffer pointer.
 /// @param outCopied Output byte length written into `vfsBuf->path`.
 /// @return True when the request qualifies for parallel VFS `Stat`.
+/// @satisfies POSIX-2024-FD-002-01
 static bool prepareFastStatPath(uint32_t workerId, victorios::ipc::SharedIpcBuffer* vfsBuf,
     const victorios::ipc::IpcMessage& req, victorios::ipc::SharedIpcBuffer*& outClientBuf, size_t& outCopied) noexcept
 {
@@ -61,10 +82,10 @@ static bool prepareFastStatPath(uint32_t workerId, victorios::ipc::SharedIpcBuff
         || (vfsBuf == nullptr)) {
         return false;
     }
-    const size_t rootLen = boundedLength(proc->rootDir, victorios::sys::kMaxCwdLen);
-    if ((rootLen != 1U) || (proc->rootDir[0] != '/') || st.vfsChrootEverUsed || !st.vfsChrootIsRoot)
+    if (!isUnchrootedFastStatEligible(st, *proc))
         return false;
     syncVfsCallerCreds(workerId, *vfsBuf, proc->creds);
+    stampVfsCallerPid(vfsBuf, proc->pid);
     const size_t lenIdx = isM6Caller ? 1U : 0U;
     outCopied           = resolveClientPathToVfs(proc, outClientBuf, static_cast<size_t>(req.regs[lenIdx]), vfsBuf);
     if (outCopied == 0U)
@@ -85,6 +106,7 @@ static bool prepareFastStatPath(uint32_t workerId, victorios::ipc::SharedIpcBuff
 /// @param req Incoming IPC request message.
 /// @param rep Outgoing IPC reply message.
 /// @return True when the fast path handled the request.
+/// @satisfies POSIX-2024-FD-002-01
 static bool tryFastStatOp(uint32_t workerId, victorios::ipc::SharedIpcBuffer* vfsBuf, uint32_t vfsEp,
     const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -92,16 +114,25 @@ static bool tryFastStatOp(uint32_t workerId, victorios::ipc::SharedIpcBuffer* vf
     size_t statCopied                          = 0U;
     if (!prepareFastStatPath(workerId, vfsBuf, req, clientBuf, statCopied))
         return false;
-    victorios::ipc::IpcMessage vReq { };
-    victorios::ipc::IpcMessage vRep { };
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
     vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Stat);
     vReq.regs[0] = static_cast<uint64_t>(statCopied);
     if (victorios::user::sysIpcCallFast(vfsEp, &vReq, &vRep) != 0LL) {
         rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return true;
     }
-    if (static_cast<int64_t>(vRep.regs[0]) == 0LL)
-        copySpan(clientBuf->data, vfsBuf->data, sizeof(victorios::ipc::StatExtMeta));
+    if (static_cast<int64_t>(vRep.regs[0]) == 0LL) {
+        PosixServerState& st = posixState();
+        bool dummyM6         = false;
+        victorios::sys::ScopedReadLock<victorios::user::ServerFutexPolicy> readGuard(st.procsLock);
+        victorios::ipc::SharedIpcBuffer* recheckedBuf = nullptr;
+        const victorios::sys::ProcessEntry* rechecked = resolveCallerProcess(req, recheckedBuf, dummyM6);
+        if ((rechecked != nullptr) && (rechecked->state == victorios::sys::ProcessState::Running)
+            && (recheckedBuf == clientBuf)) {
+            copySpan(clientBuf->data, vfsBuf->data, sizeof(victorios::ipc::StatExtMeta));
+        }
+    }
     rep.regs[0] = vRep.regs[0];
     rep.regs[1] = vRep.regs[1];
     rep.regs[2] = vRep.regs[2];
@@ -109,13 +140,48 @@ static bool tryFastStatOp(uint32_t workerId, victorios::ipc::SharedIpcBuffer* vf
     return true;
 }
 
+/// @brief Return true when `op` can change descriptor or process readiness for `poll()`.
+/// @param op Dispatched POSIX operation opcode.
+/// @return True when sleeping `poll()` waiters require wake-up after `op`.
+/// @satisfies POSIX-2024-FD-002-01
+static bool isPollStateChangingOp(victorios::ipc::PosixOp op) noexcept
+{
+    static constexpr victorios::ipc::PosixOp kWakeOps[] = {
+        victorios::ipc::PosixOp::Write,
+        victorios::ipc::PosixOp::Pwrite,
+        victorios::ipc::PosixOp::Read,
+        victorios::ipc::PosixOp::Pread,
+        victorios::ipc::PosixOp::Close,
+        victorios::ipc::PosixOp::Dup2,
+        victorios::ipc::PosixOp::SockSend,
+        victorios::ipc::PosixOp::SockRecv,
+        victorios::ipc::PosixOp::SockSendMsg,
+        victorios::ipc::PosixOp::SockRecvMsg,
+        victorios::ipc::PosixOp::SockShutdown,
+        victorios::ipc::PosixOp::Accept,
+        victorios::ipc::PosixOp::Connect,
+        victorios::ipc::PosixOp::PtyCtl,
+        victorios::ipc::PosixOp::ExitProc,
+        victorios::ipc::PosixOp::Kill,
+        victorios::ipc::PosixOp::ReportReaped,
+    };
+    for (size_t i = 0U; i < (sizeof(kWakeOps) / sizeof(kWakeOps[0])); ++i) {
+        if (op == kWakeOps[i])
+            return true;
+    }
+    return false;
+}
+
 /// @brief Dispatch one validated POSIX request under the exclusive server lock.
 /// @param op Incoming POSIX operation opcode.
 /// @param ctx Active request context.
+/// @satisfies POSIX-2024-FD-002-01
 static void dispatchPosixOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
 {
     if (dispatchFdOp(op, ctx) || dispatchFsOp(op, ctx) || dispatchProcOp(op, ctx) || dispatchPipePtyOp(op, ctx)
         || dispatchNetOp(op, ctx) || dispatchIpcOp(op, ctx) || dispatchProcFsMiscOp(op, ctx)) {
+        if (isPollStateChangingOp(op))
+            notifyPollWaiters();
         return;
     }
     ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoSys);
@@ -127,6 +193,7 @@ static void dispatchPosixOp(victorios::ipc::PosixOp op, RequestContext& ctx) noe
 /// @param proc Resolved caller process entry, or `nullptr`.
 /// @param isM6Caller True for badged pooled-client callers.
 /// @return True when the caller can proceed with `op`.
+/// @satisfies POSIX-2024-FD-002-01
 static bool authorizeWorkerCaller(victorios::ipc::PosixOp op, const victorios::ipc::IpcMessage& req,
     const victorios::sys::ProcessEntry* proc, bool isM6Caller) noexcept
 {
@@ -143,10 +210,124 @@ static bool authorizeWorkerCaller(victorios::ipc::PosixOp op, const victorios::i
     return (proc != nullptr) && (proc->state == victorios::sys::ProcessState::Running);
 }
 
+/// @brief Perform a locked read from an in-process anonymous pipe slot.
+/// @param idx Local pipe slot index in `[0, kMaxPosixLocalPipes)`.
+/// @param entry Validated descriptor entry from the caller process table.
+/// @param clientBuf Caller shared IPC buffer receiving read bytes.
+/// @param req Incoming IPC request message.
+/// @param rep Outgoing IPC reply message.
+/// @satisfies POSIX-2024-FD-002-01
+static void readLocalPipeFast(size_t idx, const victorios::sys::FdEntry& entry,
+    victorios::ipc::SharedIpcBuffer& clientBuf, const victorios::ipc::IpcMessage& req,
+    victorios::ipc::IpcMessage& rep) noexcept
+{
+    const size_t bytes
+        = req.regs[2] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[2]) : victorios::ipc::kIpcDataMax;
+    const bool isM6Caller = (req.badge >= 0x100ULL) && (req.badge < 0x100ULL + kMaxPosixClientSlots);
+    PosixServerState& st  = posixState();
+    victorios::sys::ScopedSpinLock<victorios::user::ServerFutexPolicy> pipeGuard(st.localPipeLocks[idx]);
+    int64_t readRc = st.localPipes[idx].read(victorios::types::Span<uint8_t>(clientBuf.data, bytes));
+    if (isM6Caller && (readRc == 0LL) && (st.localPipes[idx].writerCount() > 0U)) {
+        readRc      = victorios::abi::kErrAgain;
+        rep.regs[1] = (entry.flags & victorios::fs::kOpenNonBlock) != 0U ? 1ULL : 0ULL;
+    }
+    rep.regs[0] = static_cast<uint64_t>(readRc);
+}
+
+/// @brief Execute a shared-read fast path for in-process anonymous pipe reads and writes under `S3` locking.
+/// @param op Incoming POSIX operation (`Read` or `Write`).
+/// @param entry Validated descriptor entry from the caller process table.
+/// @param clientBuf Caller shared IPC buffer carrying payload bytes.
+/// @param req Incoming IPC request message.
+/// @param rep Outgoing IPC reply message.
+/// @return True when handled directly on a local pipe.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
+static bool tryFastLocalPipeIo(victorios::ipc::PosixOp op, const victorios::sys::FdEntry& entry,
+    victorios::ipc::SharedIpcBuffer& clientBuf, const victorios::ipc::IpcMessage& req,
+    victorios::ipc::IpcMessage& rep) noexcept
+{
+    if (entry.backendId < kLocalPipeIdBase)
+        return false;
+    const size_t idx = static_cast<size_t>(entry.backendId - kLocalPipeIdBase);
+    if (idx >= kMaxPosixLocalPipes)
+        return false;
+    if ((op == victorios::ipc::PosixOp::Read) && (entry.kind == victorios::sys::FdKind::PipeRead)) {
+        readLocalPipeFast(idx, entry, clientBuf, req, rep);
+        return true;
+    }
+    if ((op == victorios::ipc::PosixOp::Write) && (entry.kind == victorios::sys::FdKind::PipeWrite)) {
+        const size_t bytes   = req.regs[2] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[2])
+                                                                         : victorios::ipc::kIpcDataMax;
+        PosixServerState& st = posixState();
+        victorios::sys::ScopedSpinLock<victorios::user::ServerFutexPolicy> pipeGuard(st.localPipeLocks[idx]);
+        rep.regs[0] = static_cast<uint64_t>(
+            st.localPipes[idx].write(victorios::types::Span<const uint8_t>(clientBuf.data, bytes)));
+        return true;
+    }
+    return false;
+}
+
+/// @brief Execute a shared-read fast path for in-process `AF_UNIX` socketpair reads and writes under `S3` locking.
+/// @param op Incoming POSIX operation (`Read` or `Write`).
+/// @param entry Validated descriptor entry from the caller process table.
+/// @param clientBuf Caller shared IPC buffer carrying payload bytes.
+/// @param req Incoming IPC request message.
+/// @param rep Outgoing IPC reply message.
+/// @return True when handled directly on a local socketpair.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
+static bool tryFastLocalUnixIo(victorios::ipc::PosixOp op, const victorios::sys::FdEntry& entry,
+    victorios::ipc::SharedIpcBuffer& clientBuf, const victorios::ipc::IpcMessage& req,
+    victorios::ipc::IpcMessage& rep) noexcept
+{
+    if (entry.kind != victorios::sys::FdKind::Socket)
+        return false;
+    if ((op == victorios::ipc::PosixOp::Read) && hasPendingUnixScmRights(entry.backendId))
+        return false;
+    size_t end          = 0U;
+    LocalUnixPair* pair = getLocalUnixPair(entry.backendId, end);
+    if (pair == nullptr)
+        return false;
+    const size_t slot = static_cast<size_t>(entry.backendId - kLocalUnixSockIdBase) >> 1U;
+    const size_t bytes
+        = req.regs[2] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[2]) : victorios::ipc::kIpcDataMax;
+    victorios::sys::ScopedSpinLock<victorios::user::ServerFutexPolicy> sockGuard(posixState().localUnixLocks[slot]);
+    const int64_t rc = (op == victorios::ipc::PosixOp::Read) ? localUnixRead(*pair, end, clientBuf.data, bytes, false)
+                                                             : localUnixWrite(*pair, end, clientBuf.data, bytes);
+    if ((rc == victorios::abi::kErrAgain) && ((entry.flags & victorios::fs::kOpenNonBlock) != 0U))
+        rep.regs[1] = 1ULL;
+    rep.regs[0] = static_cast<uint64_t>(rc);
+    return true;
+}
+
+/// @brief Execute shared-read `S1` + per-object `S3` fast paths for local pipe and `AF_UNIX` stream I/O.
+/// @param op Incoming POSIX operation opcode.
+/// @param req Incoming IPC request message.
+/// @param rep Outgoing IPC reply message.
+/// @return True when the fast path handled the request.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
+static bool tryFastLocalStreamIo(
+    victorios::ipc::PosixOp op, const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+{
+    if ((op != victorios::ipc::PosixOp::Read) && (op != victorios::ipc::PosixOp::Write))
+        return false;
+    PosixServerState& st                       = posixState();
+    victorios::ipc::SharedIpcBuffer* clientBuf = st.defaultClientBuf;
+    bool isM6Caller                            = false;
+    victorios::sys::ScopedReadLock<victorios::user::ServerFutexPolicy> readGuard(st.procsLock);
+    victorios::sys::ProcessEntry* proc = resolveCallerProcess(req, clientBuf, isM6Caller);
+    if ((proc == nullptr) || (proc->state != victorios::sys::ProcessState::Running) || (clientBuf == nullptr))
+        return false;
+    const victorios::sys::FdEntry* entry = proc->fds.getConst(static_cast<int32_t>(req.regs[1]));
+    if (entry == nullptr)
+        return false;
+    return tryFastLocalPipeIo(op, *entry, *clientBuf, req, rep) || tryFastLocalUnixIo(op, *entry, *clientBuf, req, rep);
+}
+
 /// @brief Handle one incoming IPC message for worker `workerId`.
 /// @param workerId Logical worker index.
 /// @param req Incoming IPC request message.
 /// @param rep Outgoing IPC reply message.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
 static void handleWorkerRequest(
     uint32_t workerId, const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
 {
@@ -159,6 +340,11 @@ static void handleWorkerRequest(
     const victorios::ipc::PosixOp op = static_cast<victorios::ipc::PosixOp>(req.label);
     if (tryFastReadOp(op, req, rep))
         return;
+    if (tryFastLocalStreamIo(op, req, rep)) {
+        if (static_cast<int64_t>(rep.regs[0]) > 0LL)
+            notifyPollWaiters();
+        return;
+    }
     if ((op == victorios::ipc::PosixOp::Stat) && tryFastStatOp(workerId, vfsBuf, vfsEp, req, rep))
         return;
 
@@ -176,6 +362,7 @@ static void handleWorkerRequest(
     }
     if (proc != nullptr) {
         syncVfsCallerCreds(workerId, *vfsBuf, proc->creds);
+        stampVfsCallerPid(vfsBuf, proc->pid);
         syncVfsChroot(vfsBuf, proc);
     }
     RequestContext ctx { req, rep, proc, clientBuf, vfsBuf, netBuf, workerId, isM6Caller };
@@ -184,13 +371,14 @@ static void handleWorkerRequest(
 
 /// @brief Execute the `posix.elf` request loop for logical worker `workerId`.
 /// @param workerId Worker index in `[0..kMaxServerWorkers-1]`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
 [[noreturn]] static void posixWorkerLoop(uint32_t workerId) noexcept
 {
     const uint32_t scratchCap = kPosixScratchCapSlot + workerId;
     bool hasPendingReply      = false;
-    victorios::ipc::IpcMessage pendingRep { };
+    victorios::ipc::IpcMessage pendingRep {};
     for (;;) {
-        victorios::ipc::IpcMessage req { };
+        victorios::ipc::IpcMessage req {};
         if (hasPendingReply) {
             if (pendingRep.transferCapSlot == scratchCap) {
                 if (victorios::user::sysIpcReply(&pendingRep) != 0LL)
@@ -205,7 +393,7 @@ static void handleWorkerRequest(
             victorios::user::sysExit(2LL);
         }
         // else: intentionally unhandled
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         handleWorkerRequest(workerId, req, rep);
         pendingRep      = rep;
         hasPendingReply = true;
@@ -213,24 +401,28 @@ static void handleWorkerRequest(
 }
 
 /// @brief Entry trampoline for `posix.elf` worker thread `1`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
 [[noreturn]] static void posixWorkerEntry1() noexcept
 {
     posixWorkerLoop(1U);
 }
 
 /// @brief Entry trampoline for `posix.elf` worker thread `2`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
 [[noreturn]] static void posixWorkerEntry2() noexcept
 {
     posixWorkerLoop(2U);
 }
 
 /// @brief Entry trampoline for `posix.elf` worker thread `3`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
 [[noreturn]] static void posixWorkerEntry3() noexcept
 {
     posixWorkerLoop(3U);
 }
 
 /// @brief Map shared IPC buffers for workers and pooled clients during startup.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
 static void mapServerIpcBuffers() noexcept
 {
     if ((victorios::user::sysMapFrame(3U, victorios::ipc::kClientPosixBufAddr, true) != 0LL)
@@ -268,10 +460,11 @@ static void mapServerIpcBuffers() noexcept
 }
 
 /// @brief Spawn pinned worker threads on additional online CPUs.
+/// @satisfies VICTORIOS-SRV-POSIX-001-01
 static void spawnPosixWorkers() noexcept
 {
     uint32_t onlineCpus = 1U;
-    victorios::abi::VdsoSnapshot vdsoSnap { };
+    victorios::abi::VdsoSnapshot vdsoSnap {};
     const volatile victorios::abi::VdsoClockData* vdso = __builtin_bit_cast(
         const volatile victorios::abi::VdsoClockData*, static_cast<uintptr_t>(victorios::mm::kUserVdsoPageAddr));
     if (victorios::abi::readVdsoSnapshot(vdso, vdsoSnap) && (vdsoSnap.onlineCpus > 1U))
@@ -298,6 +491,7 @@ static void spawnPosixWorkers() noexcept
 }
 
 /// @brief Ring-3 entry point for the POSIX personality server (`posix.elf`).
+/// @satisfies VICTORIOS-SRV-POSIX-001-45
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntry()
 {
     victorios::user::initServerStackGuard();
@@ -307,9 +501,10 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
     st.consoleTermios    = victorios::sys::PtyTermios::defaults();
     (void)st.procs.createInitProcess();
     st.sysv.reset();
+    initPollWakeEpoch();
     {
-        victorios::ipc::IpcMessage initReq { };
-        victorios::ipc::IpcMessage initRep { };
+        victorios::ipc::IpcMessage initReq {};
+        victorios::ipc::IpcMessage initRep {};
         initReq.label = 0x1100ULL;
         (void)victorios::user::sysIpcCallFast(7U, &initReq, &initRep);
     }

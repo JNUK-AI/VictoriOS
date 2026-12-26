@@ -10,7 +10,7 @@ using victorios::sys::PosixSemTable;
 TEST(PosixMqTableTest, OpenSendPriorityRecvAndUnlink)
 {
     PosixMqTable mq;
-    PosixMqAttr attr { };
+    PosixMqAttr attr {};
     attr.maxmsg      = 4;
     attr.msgsize     = 32;
     const int64_t id = mq.mqOpen({ "/q1", true, false, 0644U, &attr });
@@ -28,7 +28,7 @@ TEST(PosixMqTableTest, OpenSendPriorityRecvAndUnlink)
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 1U, m1, 3U), 0LL);
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 9U, m2, 4U), 0LL);
 
-    uint8_t buf[32] { };
+    uint8_t buf[32] {};
     size_t outLen = 0U;
     uint32_t prio = 0U;
     ASSERT_EQ(mq.mqRecv(static_cast<int32_t>(id), buf, sizeof(buf), outLen, prio), 0LL);
@@ -39,7 +39,7 @@ TEST(PosixMqTableTest, OpenSendPriorityRecvAndUnlink)
     EXPECT_EQ(prio, 1U);
     EXPECT_EQ(mq.mqRecv(static_cast<int32_t>(id), buf, sizeof(buf), outLen, prio), victorios::abi::kErrAgain);
 
-    PosixMqAttr got { };
+    PosixMqAttr got {};
     ASSERT_EQ(mq.mqGetAttr(static_cast<int32_t>(id), got), 0LL);
     EXPECT_EQ(got.maxmsg, 4LL);
     EXPECT_EQ(got.curmsgs, 0LL);
@@ -56,7 +56,7 @@ TEST(PosixMqTableTest, OpenSendPriorityRecvAndUnlink)
 TEST(PosixMqTableTest, QueueFullAndOversizeAreRejected)
 {
     PosixMqTable mq;
-    PosixMqAttr attr { };
+    PosixMqAttr attr {};
     attr.maxmsg      = 2;
     attr.msgsize     = 8;
     const int64_t id = mq.mqOpen({ "/q2", true, false, 0644U, &attr });
@@ -65,7 +65,7 @@ TEST(PosixMqTableTest, QueueFullAndOversizeAreRejected)
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 0U, m, 4U), 0LL);
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 0U, m, 4U), 0LL);
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 0U, m, 4U), victorios::abi::kErrAgain);
-    const uint8_t big[16] = { };
+    const uint8_t big[16] = {};
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 0U, big, 16U), victorios::abi::kErrMsgSize);
     // Bad name and bad id handling.
     EXPECT_EQ(mq.mqOpen({ "no-slash", true, false, 0U, nullptr }), victorios::abi::kErrInvalidArg);
@@ -75,7 +75,7 @@ TEST(PosixMqTableTest, QueueFullAndOversizeAreRejected)
 TEST(PosixMqTableTest, InvalidAttrRejectedBeforeSlotAllocated)
 {
     PosixMqTable mq;
-    PosixMqAttr attr { };
+    PosixMqAttr attr {};
     attr.msgsize = 40;
     // A rejected mq_open must not leave a phantom queue behind: the same
     // name must be creatable afterwards with a valid attribute.
@@ -95,12 +95,12 @@ TEST(PosixMqTableTest, InvalidAttrRejectedBeforeSlotAllocated)
     const int64_t id = mq.mqOpen({ "/q25", true, false, 0644U, &attr });
     ASSERT_GE(id, 0LL);
     // Large-but-legal attributes are accepted (limits are ceilings, not storage).
-    PosixMqAttr big { };
+    PosixMqAttr big {};
     big.maxmsg        = 666;
     big.msgsize       = 777;
     const int64_t id2 = mq.mqOpen({ "/qbig", true, false, 0644U, &big });
     ASSERT_GE(id2, 0LL);
-    PosixMqAttr got { };
+    PosixMqAttr got {};
     ASSERT_EQ(mq.mqGetAttr(static_cast<int32_t>(id2), got), 0LL);
     EXPECT_EQ(got.maxmsg, 666LL);
     EXPECT_EQ(got.msgsize, 777LL);
@@ -115,14 +115,14 @@ TEST(PosixMqTableTest, InvalidAttrRejectedBeforeSlotAllocated)
 TEST(PosixMqTableTest, RecvBufferSmallerThanMsgsizeIsMsgSize)
 {
     PosixMqTable mq;
-    PosixMqAttr attr { };
+    PosixMqAttr attr {};
     attr.maxmsg      = 4;
     attr.msgsize     = 32;
     const int64_t id = mq.mqOpen({ "/q3", true, false, 0644U, &attr });
     ASSERT_GE(id, 0LL);
     const uint8_t m[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 0U, m, 8U), 0LL);
-    uint8_t buf[32] { };
+    uint8_t buf[32] {};
     size_t outLen = 0U;
     uint32_t prio = 0U;
     // Buffer smaller than mq_msgsize must fail with EMSGSIZE and keep the message.
@@ -134,7 +134,7 @@ TEST(PosixMqTableTest, RecvBufferSmallerThanMsgsizeIsMsgSize)
 TEST(PosixMqTableTest, EqualPrioritiesAreFifo)
 {
     PosixMqTable mq;
-    PosixMqAttr attr { };
+    PosixMqAttr attr {};
     attr.maxmsg      = 8;
     attr.msgsize     = 8;
     const int64_t id = mq.mqOpen({ "/q4", true, false, 0644U, &attr });
@@ -145,7 +145,7 @@ TEST(PosixMqTableTest, EqualPrioritiesAreFifo)
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 5U, a, 1U), 0LL);
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 5U, b, 1U), 0LL);
     EXPECT_EQ(mq.mqSend(static_cast<int32_t>(id), 5U, c, 1U), 0LL);
-    uint8_t buf[8] { };
+    uint8_t buf[8] {};
     size_t outLen = 0U;
     uint32_t prio = 0U;
     ASSERT_EQ(mq.mqRecv(static_cast<int32_t>(id), buf, sizeof(buf), outLen, prio), 0LL);
@@ -159,7 +159,7 @@ TEST(PosixMqTableTest, EqualPrioritiesAreFifo)
 TEST(PosixMqTableTest, NotifyRegistrationAndDeliveryTrigger)
 {
     PosixMqTable mq;
-    PosixMqAttr attr { };
+    PosixMqAttr attr {};
     attr.maxmsg      = 4;
     attr.msgsize     = 8;
     const int64_t id = mq.mqOpen({ "/q5", true, false, 0644U, &attr });
@@ -186,7 +186,7 @@ TEST(PosixMqTableTest, NotifyRegistrationAndDeliveryTrigger)
     EXPECT_FALSE(mq.takeNotify(qid, pid, sig));
     // After re-registering and draining, a send to the empty queue fires again.
     EXPECT_EQ(mq.mqNotify(qid, 42, 10, true), 0LL);
-    uint8_t buf[8] { };
+    uint8_t buf[8] {};
     size_t outLen = 0U;
     uint32_t prio = 0U;
     ASSERT_EQ(mq.mqRecv(qid, buf, sizeof(buf), outLen, prio), 0LL);
@@ -201,7 +201,7 @@ TEST(PosixMqTableTest, NotifyRegistrationAndDeliveryTrigger)
 TEST(PosixMqTableTest, BlockedReceiverSuppressesNotification)
 {
     PosixMqTable mq;
-    PosixMqAttr attr { };
+    PosixMqAttr attr {};
     attr.maxmsg      = 4;
     attr.msgsize     = 8;
     const int64_t id = mq.mqOpen({ "/q6", true, false, 0644U, &attr });
@@ -219,7 +219,7 @@ TEST(PosixMqTableTest, BlockedReceiverSuppressesNotification)
     EXPECT_EQ(mq.mqNotify(qid, 7, 12, true), victorios::abi::kErrBusy);
     // Once no waiter remains, an empty-queue send arms the notification again.
     EXPECT_EQ(mq.mqWaiter(qid, -1LL), 0LL);
-    uint8_t buf[8] { };
+    uint8_t buf[8] {};
     size_t outLen = 0U;
     uint32_t prio = 0U;
     ASSERT_EQ(mq.mqRecv(qid, buf, sizeof(buf), outLen, prio), 0LL);
@@ -295,12 +295,12 @@ TEST(PosixSemTableTest, ReopenDacEnforcesReadWriteOnExistingSemaphore)
 TEST(PosixMqTableTest, EnforcesDacOnReopenAndUnlink)
 {
     PosixMqTable mq;
-    victorios::sys::ProcessCredentials owner { };
+    victorios::sys::ProcessCredentials owner {};
     owner.uid  = 1000U;
     owner.euid = 1000U;
     owner.gid  = 1000U;
     owner.egid = 1000U;
-    victorios::sys::ProcessCredentials other { };
+    victorios::sys::ProcessCredentials other {};
     other.uid  = 2000U;
     other.euid = 2000U;
     other.gid  = 2000U;

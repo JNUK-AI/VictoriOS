@@ -1,3 +1,6 @@
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
 #include "victorios/libc/StdlibOps.hpp"
 
 #include <errno.h>
@@ -8,6 +11,7 @@
 namespace {
 
 /// @brief Allocator adapter bridging `EnvironmentTable` to `malloc` and `free`.
+/// @satisfies POSIX-2024-C17-001-115
 class LibcEnvAllocator {
 public:
     /// @brief Allocate `bytes` from the C heap.
@@ -29,15 +33,16 @@ public:
 };
 
 /// @brief Global `LibcEnvAllocator` instance.
-LibcEnvAllocator g_envAlloc { };
+LibcEnvAllocator g_envAlloc {};
 
 /// @brief Global `EnvironmentTable` managing `environ`.
 victorios::libc::EnvironmentTable<LibcEnvAllocator> g_envTable(g_envAlloc);
 
 /// @brief Global pseudo-random generator state.
-victorios::libc::PrngState g_prngState { };
+victorios::libc::PrngState g_prngState {};
 
 /// @brief Import startup `environ` into `g_envTable` before reads or mutations.
+/// @satisfies POSIX-2024-C17-001-115
 void ensureEnvImported() noexcept
 {
     g_envTable.importInitial(environ);
@@ -51,6 +56,7 @@ void ensureEnvImported() noexcept
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @param base Numeric radix (`0` or `2..36`).
 /// @return Parsed `long` integer.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" long strtol(const char* nptr, char** endptr, int base)
 {
     int err        = errno;
@@ -64,6 +70,7 @@ extern "C" long strtol(const char* nptr, char** endptr, int base)
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @param base Numeric radix (`0` or `2..36`).
 /// @return Parsed `long long` integer.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" long long strtoll(const char* nptr, char** endptr, int base)
 {
     int err             = errno;
@@ -77,6 +84,7 @@ extern "C" long long strtoll(const char* nptr, char** endptr, int base)
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @param base Numeric radix (`0` or `2..36`).
 /// @return Parsed `unsigned long` integer.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" unsigned long strtoul(const char* nptr, char** endptr, int base)
 {
     int err                 = errno;
@@ -90,6 +98,7 @@ extern "C" unsigned long strtoul(const char* nptr, char** endptr, int base)
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @param base Numeric radix (`0` or `2..36`).
 /// @return Parsed `unsigned long long` integer.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" unsigned long long strtoull(const char* nptr, char** endptr, int base)
 {
     int err                      = errno;
@@ -103,6 +112,7 @@ extern "C" unsigned long long strtoull(const char* nptr, char** endptr, int base
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @param base Numeric radix (`0` or `2..36`).
 /// @return Parsed `intmax_t`.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" intmax_t strtoimax(const char* nptr, char** endptr, int base)
 {
     return static_cast<intmax_t>(strtoll(nptr, endptr, base));
@@ -113,6 +123,7 @@ extern "C" intmax_t strtoimax(const char* nptr, char** endptr, int base)
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @param base Numeric radix (`0` or `2..36`).
 /// @return Parsed `uintmax_t`.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" uintmax_t strtoumax(const char* nptr, char** endptr, int base)
 {
     return static_cast<uintmax_t>(strtoull(nptr, endptr, base));
@@ -121,6 +132,7 @@ extern "C" uintmax_t strtoumax(const char* nptr, char** endptr, int base)
 /// @brief Convert string `nptr` to `int`.
 /// @param nptr Input numeric string.
 /// @return Parsed `int`.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" int atoi(const char* nptr)
 {
     return static_cast<int>(strtol(nptr, nullptr, 10));
@@ -129,6 +141,7 @@ extern "C" int atoi(const char* nptr)
 /// @brief Convert string `nptr` to `long`.
 /// @param nptr Input numeric string.
 /// @return Parsed `long`.
+/// @satisfies POSIX-2024-C17-001-115
 extern "C" long atol(const char* nptr)
 {
     return strtol(nptr, nullptr, 10);
@@ -137,6 +150,7 @@ extern "C" long atol(const char* nptr)
 /// @brief Convert string `nptr` to `long long`.
 /// @param nptr Input numeric string.
 /// @return Parsed `long long`.
+/// @satisfies POSIX-2024-C17-001-169
 extern "C" long long atoll(const char* nptr)
 {
     return strtoll(nptr, nullptr, 10);
@@ -146,6 +160,7 @@ extern "C" long long atoll(const char* nptr)
 /// @param nptr Input numeric string.
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @return Parsed `double`.
+/// @satisfies POSIX-2024-C17-001-169
 extern "C" double strtod(const char* nptr, char** endptr)
 {
     int err          = errno;
@@ -158,6 +173,7 @@ extern "C" double strtod(const char* nptr, char** endptr)
 /// @param nptr Input numeric string.
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @return Parsed `float`.
+/// @satisfies POSIX-2024-C17-001-169
 extern "C" float strtof(const char* nptr, char** endptr)
 {
     int err         = errno;
@@ -170,6 +186,7 @@ extern "C" float strtof(const char* nptr, char** endptr)
 /// @param nptr Input numeric string.
 /// @param endptr Optional pointer receiving first unparsed byte.
 /// @return Parsed `long double`.
+/// @satisfies POSIX-2024-C17-001-169
 extern "C" long double strtold(const char* nptr, char** endptr)
 {
     int err               = errno;
@@ -184,13 +201,14 @@ namespace {
 uint64_t g_rand48State = 0ULL;
 
 /// @brief Advance the 48-bit state.
+/// @satisfies POSIX-2024-C17-001-169
 void rand48Advance() noexcept
 {
     g_rand48State = (g_rand48State * 0x5DEECE66DULL + 0xBULL) & 0xFFFFFFFFFFFFULL;
 }
 
 /// @brief TYPE_3 additive-feedback generator state (glibc-compatible, 31-word ring).
-int32_t g_randomR[31] { };
+int32_t g_randomR[31] {};
 /// @brief Front pointer into the 31-word ring buffer.
 int32_t* g_randomF = g_randomR + 3;
 /// @brief Rear pointer into the 31-word ring buffer.
@@ -200,6 +218,7 @@ bool g_randomInitialized = false;
 
 /// @brief Advance the TYPE_3 generator one step.
 /// @return The next pseudo-random value.
+/// @satisfies POSIX-2024-C17-001-169
 int32_t randomStep() noexcept
 {
     int32_t val = *g_randomF + *g_randomRr;
@@ -215,6 +234,7 @@ int32_t randomStep() noexcept
 
 /// @brief Initialise the TYPE_3 generator with a seed.
 /// @param seed Seed value (0 is treated as 1).
+/// @satisfies POSIX-2024-C17-001-169
 void randomInit(unsigned seed) noexcept
 {
     g_randomR[0] = static_cast<int32_t>(seed);
@@ -236,6 +256,7 @@ void randomInit(unsigned seed) noexcept
 
 /// @brief Seed the `random` generator.
 /// @param seed Seed value.
+/// @satisfies POSIX-2024-C17-001-169
 extern "C" void srandom(unsigned seed)
 {
     if (seed == 0U)
@@ -246,6 +267,7 @@ extern "C" void srandom(unsigned seed)
 
 /// @brief Pseudo-random `long` in `[0, 2^31)`.
 /// @return The pseudo-random value.
+/// @satisfies POSIX-2024-C17-001-169
 extern "C" long random(void)
 {
     if (!g_randomInitialized) {
@@ -260,6 +282,7 @@ extern "C" long random(void)
 /// @param state State buffer of at least 32 bytes.
 /// @param n State buffer size in bytes.
 /// @return Pointer to the previous state, or `NULL`.
+/// @satisfies POSIX-2024-C17-001-169
 extern "C" char* initstate(unsigned seed, char* state, size_t n)
 {
     if (state == nullptr || n < 32U)
@@ -282,6 +305,7 @@ extern "C" char* initstate(unsigned seed, char* state, size_t n)
 /// @brief Switch the `random` generator to a given state.
 /// @param state State buffer from `initstate`.
 /// @return Pointer to the previous state, or `NULL`.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" char* setstate(char* state)
 {
     if (state == nullptr)
@@ -305,6 +329,7 @@ extern "C" char* setstate(char* state)
 
 /// @brief Pseudo-random `double` in `[0.0, 1.0)`.
 /// @return The pseudo-random value.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" double drand48(void)
 {
     rand48Advance();
@@ -313,6 +338,7 @@ extern "C" double drand48(void)
 
 /// @brief Seed the 48-bit generator.
 /// @param seed48 48-bit seed value.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" void srand48(long seed48)
 {
     g_rand48State = (static_cast<uint64_t>(seed48) & 0xFFFFFFFFFFFFULL) << 16U | 0x330EULL;
@@ -321,9 +347,10 @@ extern "C" void srand48(long seed48)
 /// @brief Return the current 48-bit state words.
 /// @param xsubi Copy of the three 16-bit state words.
 /// @return Pointer to the previous state.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" unsigned short* seed48(unsigned short xsubi[3])
 {
-    static unsigned short prev[3] { };
+    static unsigned short prev[3] {};
     if (xsubi != nullptr) {
         prev[0]       = xsubi[0];
         prev[1]       = xsubi[1];
@@ -335,6 +362,7 @@ extern "C" unsigned short* seed48(unsigned short xsubi[3])
 
 /// @brief Set the 48-bit generator state.
 /// @param xsubi New state words.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" void lcong48(unsigned short xsubi[3])
 {
     (void)seed48(xsubi);
@@ -343,6 +371,7 @@ extern "C" void lcong48(unsigned short xsubi[3])
 /// @brief Pseudo-random `double` from a 48-bit state.
 /// @param xsubi Three 16-bit state words.
 /// @return The pseudo-random value in `[0.0, 1.0)`.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" double erand48(unsigned short xsubi[3])
 {
     (void)seed48(xsubi);
@@ -351,6 +380,7 @@ extern "C" double erand48(unsigned short xsubi[3])
 
 /// @brief Pseudo-random `long` in `[0, 2^31)`.
 /// @return The pseudo-random value.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" long lrand48(void)
 {
     rand48Advance();
@@ -359,6 +389,7 @@ extern "C" long lrand48(void)
 
 /// @brief Pseudo-random `long` in `[-2^31, 2^31)`.
 /// @return The pseudo-random value.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" long mrand48(void)
 {
     rand48Advance();
@@ -368,6 +399,7 @@ extern "C" long mrand48(void)
 /// @brief Pseudo-random `long` in `[0, 2^31)` from a 48-bit state.
 /// @param xsubi Three 16-bit state words.
 /// @return The pseudo-random value.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" long nrand48(unsigned short xsubi[3])
 {
     (void)seed48(xsubi);
@@ -378,6 +410,7 @@ extern "C" long nrand48(unsigned short xsubi[3])
 /// @brief Pseudo-random `long` in `[0, 2^31)` from a 48-bit state.
 /// @param xsubi Three 16-bit state words.
 /// @return The pseudo-random value.
+/// @satisfies POSIX-2024-C17-001-170
 extern "C" long jrand48(unsigned short xsubi[3])
 {
     (void)seed48(xsubi);
@@ -388,6 +421,7 @@ extern "C" long jrand48(unsigned short xsubi[3])
 /// @brief Convert string `nptr` to `double`.
 /// @param nptr Input numeric string.
 /// @return Parsed `double`.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" double atof(const char* nptr)
 {
     return strtod(nptr, nullptr);
@@ -398,6 +432,7 @@ extern "C" double atof(const char* nptr)
 /// @param nmemb Element count.
 /// @param size Byte size of each element.
 /// @param compar Comparison callback.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" void qsort(void* base, size_t nmemb, size_t size, int (*compar)(const void*, const void*))
 {
     victorios::libc::quickSort(base, nmemb, size, compar);
@@ -413,6 +448,7 @@ using BsearchCmpFn = int (*)(const void*, const void*);
 /// @param size Byte size of each element.
 /// @param compar Comparison callback.
 /// @return Matching element pointer, or `NULL`.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" void* bsearch(const void* key, const void* base, size_t nmemb, size_t size, BsearchCmpFn compar)
 {
     return victorios::libc::binarySearch(key, base, nmemb, size, compar);
@@ -421,6 +457,7 @@ extern "C" void* bsearch(const void* key, const void* base, size_t nmemb, size_t
 /// @brief Compute absolute value of `int` `j`.
 /// @param j Input integer.
 /// @return Non-negative magnitude.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" int abs(int j)
 {
     return j < 0 ? -j : j;
@@ -429,6 +466,7 @@ extern "C" int abs(int j)
 /// @brief Compute absolute value of `long` `j`.
 /// @param j Input integer.
 /// @return Non-negative magnitude.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" long labs(long j)
 {
     return j < 0L ? -j : j;
@@ -437,6 +475,7 @@ extern "C" long labs(long j)
 /// @brief Compute absolute value of `long long` `j`.
 /// @param j Input integer.
 /// @return Non-negative magnitude.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" long long llabs(long long j)
 {
     return j < 0LL ? -j : j;
@@ -446,6 +485,7 @@ extern "C" long long llabs(long long j)
 /// @param numer Dividend.
 /// @param denom Divisor.
 /// @return `div_t` result.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" div_t div(int numer, int denom)
 {
     return div_t { numer / denom, numer % denom };
@@ -455,6 +495,7 @@ extern "C" div_t div(int numer, int denom)
 /// @param numer Dividend.
 /// @param denom Divisor.
 /// @return `ldiv_t` result.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" ldiv_t ldiv(long numer, long denom)
 {
     return ldiv_t { numer / denom, numer % denom };
@@ -464,6 +505,7 @@ extern "C" ldiv_t ldiv(long numer, long denom)
 /// @param numer Dividend.
 /// @param denom Divisor.
 /// @return `lldiv_t` result.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" lldiv_t lldiv(long long numer, long long denom)
 {
     return lldiv_t { numer / denom, numer % denom };
@@ -471,6 +513,7 @@ extern "C" lldiv_t lldiv(long long numer, long long denom)
 
 /// @brief Generate next pseudo-random integer in `[0, RAND_MAX]`.
 /// @return Pseudo-random integer.
+/// @satisfies POSIX-2024-C17-001-171
 extern "C" int rand(void)
 {
     return g_prngState.next();
@@ -478,6 +521,7 @@ extern "C" int rand(void)
 
 /// @brief Seed the pseudo-random number generator.
 /// @param seed New generator seed.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" void srand(unsigned int seed)
 {
     g_prngState.seed(seed);
@@ -486,6 +530,7 @@ extern "C" void srand(unsigned int seed)
 /// @brief Look up value of environment variable `name`.
 /// @param name Variable name.
 /// @return Value string, or `NULL`.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" char* getenv(const char* name)
 {
     ensureEnvImported();
@@ -497,6 +542,7 @@ extern "C" char* getenv(const char* name)
 /// @param value Variable value.
 /// @param overwrite Non-zero to replace existing entry.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" int setenv(const char* name, const char* value, int overwrite)
 {
     ensureEnvImported();
@@ -510,6 +556,7 @@ extern "C" int setenv(const char* name, const char* value, int overwrite)
 /// @brief Remove environment variable `name`.
 /// @param name Variable name.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" int unsetenv(const char* name)
 {
     ensureEnvImported();
@@ -523,6 +570,7 @@ extern "C" int unsetenv(const char* name)
 /// @brief Install caller-owned `NAME=VALUE` environment string.
 /// @param string Environment entry string.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" int putenv(char* string)
 {
     ensureEnvImported();
@@ -535,6 +583,7 @@ extern "C" int putenv(char* string)
 
 /// @brief Clear all environment variables.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" int clearenv(void)
 {
     const int rc = g_envTable.clear();
@@ -546,7 +595,7 @@ extern "C" int clearenv(void)
 static constexpr size_t kMaxQuickExitHandlers = 32U;
 
 /// @brief Registered `at_quick_exit` handler slots.
-static void (*g_quickExitHandlers[kMaxQuickExitHandlers])(void) { };
+static void (*g_quickExitHandlers[kMaxQuickExitHandlers])(void) {};
 
 /// @brief Number of registered `at_quick_exit` handlers.
 static size_t g_quickExitCount = 0U;
@@ -560,6 +609,7 @@ using QsortRCmpFn = int (*)(const void*, const void*, void*);
 /// @param size Byte size of each element.
 /// @param compar Comparison callback receiving `arg`.
 /// @param arg Opaque caller context pointer.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" void qsort_r(void* base, size_t nmemb, size_t size, QsortRCmpFn compar, void* arg)
 {
     victorios::libc::quickSortWithArg(base, nmemb, size, compar, arg);
@@ -568,6 +618,7 @@ extern "C" void qsort_r(void* base, size_t nmemb, size_t size, QsortRCmpFn compa
 /// @brief Register a callback executed by `quick_exit`.
 /// @param func Callback function.
 /// @return Zero on success, or `-1` when full or null.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" int at_quick_exit(void (*func)(void))
 {
     if (func == nullptr || g_quickExitCount >= kMaxQuickExitHandlers)
@@ -578,6 +629,7 @@ extern "C" int at_quick_exit(void (*func)(void))
 
 /// @brief Stop the process after invoking `at_quick_exit` handlers in reverse order.
 /// @param status Exit status code.
+/// @satisfies POSIX-2024-C17-001-172
 extern "C" [[noreturn]] void quick_exit(int status)
 {
     while (g_quickExitCount > 0U) {

@@ -12,19 +12,19 @@ static void onUsr(int s)
 int main(void)
 {
     struct sigaction sa = { 0 };
-    sa.sa_handler       = onUsr;
+    sa.sa_handler = onUsr;
     sigemptyset(&sa.sa_mask);
     CHECK(sigaction(SIGUSR1, &sa, NULL) == 0);
 
     struct sigevent sev = { 0 };
-    sev.sigev_notify    = SIGEV_SIGNAL;
-    sev.sigev_signo     = SIGUSR1;
-    timer_t tid         = 0;
+    sev.sigev_notify = SIGEV_SIGNAL;
+    sev.sigev_signo = SIGUSR1;
+    timer_t tid = 0;
     CHECK(timer_create(CLOCK_PROCESS_CPUTIME_ID, &sev, &tid) == 0);
 
     struct itimerspec ts = { 0 };
-    ts.it_value.tv_sec   = 0;
-    ts.it_value.tv_nsec  = 100000000L; /* 100 ms of process CPU time */
+    ts.it_value.tv_sec = 0;
+    ts.it_value.tv_nsec = 100000000L; /* 100 ms of process CPU time */
     CHECK(timer_settime(tid, 0, &ts, NULL) == 0);
     struct itimerspec cur = { 0 };
     CHECK(timer_gettime(tid, &cur) == 0);

@@ -5,9 +5,11 @@ package VictoriosSyscallAbi {
     part def SyscallAbiConstants {
         doc /* Exact kernel/userspace ABI constants verified against include/victorios/abi/Syscall.hpp. */
         attribute kTimerHz : Integer = 100;
-        attribute kDefaultRlimitAs : Integer = 268435456;
+        attribute kDefaultRlimitAs : Integer = 70368744177664;
         attribute kMaxDebugWriteBytes : Integer = 4096;
-        attribute kMaxExecImageBytes : Integer = 4194304;
+        attribute kMaxExecImageBytes : Integer = 268435456;
+        attribute kFallbackExecImageBytes : Integer = 4194304;
+        attribute kMaxVmMapBytes : Integer = 70368744177664;
         attribute kSyscallFrameBytes : Integer = 128;
         attribute kPerCpuKernelRspOffset : Integer = 0;
         attribute kPerCpuUserRspScratchOffset : Integer = 8;
@@ -93,16 +95,13 @@ package VictoriosSyscallAbi {
     }
 
     part def SyscallErrorNumbers {
-        doc /*
-         * Audit note for Phase 2/3 alignment: Syscall.hpp defines kErrMsgSize = -7,
-         * which matches -E2BIG (-7) instead of -EMSGSIZE (-90) in libc/include/errno.h.
-         */
+        doc /* Negative errno ABI values matching libc/include/errno.h (including kErrMsgSize = -90 for -EMSGSIZE). */
         attribute kErrPerm : Integer = -1;
         attribute kErrNoEnt : Integer = -2;
         attribute kErrSrch : Integer = -3;
         attribute kErrIntr : Integer = -4;
         attribute kErrIo : Integer = -5;
-        attribute kErrMsgSize : Integer = -7;
+        attribute kErrMsgSize : Integer = -90;
         attribute kErrNoExec : Integer = -8;
         attribute kErrBadCap : Integer = -9;
         attribute kErrChild : Integer = -10;

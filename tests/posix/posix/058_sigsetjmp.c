@@ -2,8 +2,7 @@
 #include <setjmp.h>
 #include <signal.h>
 static jmp_buf g_jb;
-int main(void)
-{
+int main(void) {
     sigset_t set, cur;
     sigemptyset(&set);
     sigaddset(&set, SIGUSR1);

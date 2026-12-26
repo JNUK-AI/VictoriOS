@@ -1,4 +1,4 @@
-#include "KernelInternal.hpp"
+#include "KernelDeclarations.hpp"
 
 namespace victorios::kernel {
 
@@ -6,6 +6,7 @@ namespace {
 
 /// @brief Advance all active process interval timers for one monotonic timer tick.
 /// @param ticks Current monotonic kernel timer tick count.
+/// @satisfies VICTORIOS-SMP-001-07
 void tickProcessItimers(uint64_t ticks) noexcept
 {
     KernelState& st = kernelState();
@@ -22,7 +23,7 @@ void tickProcessItimers(uint64_t ticks) noexcept
         uint64_t cpuTotal = 0ULL;
         sumCpuTicksForSignalTable(s, cpuUser, cpuTotal);
         uint64_t firedItimers = 0ULL;
-        int32_t itimerSigs[victorios::sys::kItimerCount] { };
+        int32_t itimerSigs[victorios::sys::kItimerCount] {};
         {
             victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
             if (st.signalTableUsed[s]) {
@@ -42,6 +43,7 @@ void tickProcessItimers(uint64_t ticks) noexcept
 
 /// @brief Wake any blocked threads whose sleep deadline expired by `ticks` (caller holds `schedLock`).
 /// @param ticks Current monotonic kernel timer tick count.
+/// @satisfies VICTORIOS-SMP-001-07
 void wakeExpiredSleepersUnlocked(uint64_t ticks) noexcept
 {
     KernelState& st     = kernelState();
@@ -62,6 +64,7 @@ void wakeExpiredSleepersUnlocked(uint64_t ticks) noexcept
 /// @brief Charge one timer tick to the active thread running on `cpuId`.
 /// @param cpuId Executing logical CPU index.
 /// @param fromUser True when the interrupt interrupted Ring-3 execution.
+/// @satisfies VICTORIOS-SMP-001-07
 void chargeTimerTick(uint32_t cpuId, bool fromUser) noexcept
 {
     KernelState& st = kernelState();
@@ -82,6 +85,7 @@ void chargeTimerTick(uint32_t cpuId, bool fromUser) noexcept
 /// @param fromUser True when the interrupt interrupted Ring-3 execution.
 /// @param outPrev Output outgoing thread pointer.
 /// @param outNext Output incoming thread pointer.
+/// @satisfies VICTORIOS-SMP-001-07
 void selectTimerPreemption(uint32_t cpuId, bool fromUser, victorios::sched::ThreadControlBlock*& outPrev,
     victorios::sched::ThreadControlBlock*& outNext) noexcept
 {
@@ -108,6 +112,7 @@ void selectTimerPreemption(uint32_t cpuId, bool fromUser, victorios::sched::Thre
 
 /// @brief Handle the periodic Local Advanced Programmable Interrupt Controller (`LAPIC`) timer interrupt on vector 32.
 /// @param frame Saved interrupt stack frame.
+/// @satisfies VICTORIOS-SMP-001-07
 void handleTimerInterrupt(victorios::arch::x86_64::InterruptFrame* frame) noexcept
 {
     KernelState& st      = kernelState();
@@ -134,6 +139,7 @@ void handleTimerInterrupt(victorios::arch::x86_64::InterruptFrame* frame) noexce
 }
 
 /// @brief Handle a cross-CPU `TLB` shootdown IPI.
+/// @satisfies VICTORIOS-SMP-001-07
 void handleTlbShootdownIpi() noexcept
 {
     KernelState& st                            = kernelState();
@@ -141,14 +147,21 @@ void handleTlbShootdownIpi() noexcept
     uint64_t targetAddr                        = 0ULL;
     uint64_t pageCount                         = 0ULL;
     uint64_t targetCr3                         = 0ULL;
-    if (st.tlbShootdown.targetRange(targetAddr, pageCount, targetCr3)) {
-        if ((targetAddr == 0ULL) || (pageCount >= kFullFlushPageThreshold)) {
-            const uint32_t selfCpu = currentCpuId();
-            for (size_t p = 1U; p < kTrackedPcidCount; ++p) {
-                __atomic_store_n(&st.cpuPcidCr3[selfCpu][p], 0ULL, __ATOMIC_RELEASE);
+    uint64_t gen                               = 0ULL;
+    if (st.tlbShootdown.targetRangeGen(targetAddr, pageCount, targetCr3, gen)) {
+        const uint32_t selfCpu = currentCpuId();
+        const bool clearAll    = (targetCr3 == 0ULL) || (targetCr3 == st.kernelPml4Phys);
+        for (size_t p = 1U; p < kTrackedPcidCount; ++p) {
+            if (clearAll || (__atomic_load_n(&st.cpuPcidCr3[selfCpu][p], __ATOMIC_SEQ_CST) == targetCr3)) {
+                __atomic_store_n(&st.cpuPcidCr3[selfCpu][p], 0ULL, __ATOMIC_SEQ_CST);
             }
-            uint64_t cr3 = 0ULL;
-            asm volatile("mov %%cr3, %0" : "=r"(cr3));
+        }
+        uint64_t cr3 = 0ULL;
+        asm volatile("mov %%cr3, %0" : "=r"(cr3));
+        const uint64_t pureCr3 = cr3 & ~0xFFFULL & ~(1ULL << 63U);
+        const bool canInvlpg
+            = (targetAddr != 0ULL) && (pageCount < kFullFlushPageThreshold) && (clearAll || (pureCr3 == targetCr3));
+        if (!canInvlpg) {
             cr3 &= ~(1ULL << 63U);
             asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
         } else {
@@ -156,12 +169,13 @@ void handleTlbShootdownIpi() noexcept
                 asm volatile("invlpg (%0)" : : "r"(targetAddr + i * victorios::mm::kPageSize4K) : "memory");
             }
         }
-        (void)st.tlbShootdown.acknowledge(currentCpuId());
+        (void)st.tlbShootdown.acknowledgeGen(selfCpu, gen);
     }
     st.lapic.sendEndOfInterrupt();
 }
 
 /// @brief Handle a lazy `FPU`/`SSE` `#NM` device-not-available exception.
+/// @satisfies VICTORIOS-SMP-001-07
 void handleDeviceNotAvailable() noexcept
 {
     KernelState& st                           = kernelState();
@@ -170,18 +184,18 @@ void handleDeviceNotAvailable() noexcept
     clearCr0Ts();
     victorios::sched::ThreadControlBlock* owner = __atomic_load_n(&st.cpuFpuOwner[cpuId], __ATOMIC_ACQUIRE);
     if ((owner != nullptr) && (owner != cur) && owner->isUser) {
-        asm volatile("fxsave64 %0" : "=m"(owner->fxState));
-        owner->hasFxState  = true;
-        owner->fpuOwnerCpu = static_cast<signed char>(-1);
+        asm volatile("fxsave64 %0" : "=m"(owner->fxState) : : "memory");
+        __atomic_store_n(&owner->hasFxState, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&owner->fpuOwnerCpu, static_cast<signed char>(-1), __ATOMIC_RELEASE);
     }
     if ((cur != nullptr) && cur->isUser) {
-        if (cur->hasFxState) {
-            asm volatile("fxrstor64 %0" : : "m"(cur->fxState));
+        if (__atomic_load_n(&cur->hasFxState, __ATOMIC_ACQUIRE)) {
+            asm volatile("fxrstor64 %0" : : "m"(cur->fxState) : "memory");
         } else {
             victorios::mm::zeroizeFxState(cur->fxState);
-            asm volatile("fxrstor64 %0" : : "m"(cur->fxState));
+            asm volatile("fxrstor64 %0" : : "m"(cur->fxState) : "memory");
         }
-        cur->fpuOwnerCpu = static_cast<int8_t>(cpuId);
+        __atomic_store_n(&cur->fpuOwnerCpu, static_cast<int8_t>(cpuId), __ATOMIC_RELEASE);
         __atomic_store_n(&st.cpuFpuOwner[cpuId], cur, __ATOMIC_RELEASE);
     } else {
         __atomic_store_n(&st.cpuFpuOwner[cpuId], nullptr, __ATOMIC_RELEASE);
@@ -190,6 +204,7 @@ void handleDeviceNotAvailable() noexcept
 
 /// @brief Handle a reschedule inter-processor interrupt.
 /// @param frame Saved interrupt stack frame.
+/// @satisfies VICTORIOS-SMP-001-07
 void handleRescheduleIpi(const victorios::arch::x86_64::InterruptFrame* frame) noexcept
 {
     KernelState& st      = kernelState();
@@ -204,7 +219,9 @@ void handleRescheduleIpi(const victorios::arch::x86_64::InterruptFrame* frame) n
     {
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         prev = st.scheduler.currentThreadForCpu(cpuId);
-        if ((prev != nullptr) && !prev->isCpuIdle && (prev->state == victorios::sched::ThreadState::Exited)) {
+        if ((prev != nullptr) && !prev->isCpuIdle
+            && ((prev->state == victorios::sched::ThreadState::Exited)
+                || st.scheduler.hasHigherPriorityReadyOnCpu(cpuId, prev))) {
             next = st.scheduler.scheduleNextForCpu(cpuId);
         }
     }
@@ -215,6 +232,7 @@ void handleRescheduleIpi(const victorios::arch::x86_64::InterruptFrame* frame) n
 
 /// @brief Handle an IOAPIC hardware device interrupt and wake waiting driver threads.
 /// @param vector Hardware interrupt vector in `[kVectorIrqBase, kVectorIrqBase + kMaxIoApicIrqs)`.
+/// @satisfies VICTORIOS-SMP-001-07
 void handleHardwareIrq(uint64_t vector) noexcept
 {
     KernelState& st    = kernelState();
@@ -247,6 +265,7 @@ void handleHardwareIrq(uint64_t vector) noexcept
 /// @brief Handle a synchronous CPU exception raised while executing Ring-3 code.
 /// @param frame Saved interrupt stack frame.
 /// @return True when handled by signal delivery or thread termination.
+/// @satisfies VICTORIOS-SMP-001-07
 bool handleUserCpuException(victorios::arch::x86_64::InterruptFrame* frame) noexcept
 {
     KernelState& st = kernelState();
@@ -256,7 +275,7 @@ bool handleUserCpuException(victorios::arch::x86_64::InterruptFrame* frame) noex
     (void)victorios::sys::mapUserExceptionToSignal(frame->vector, sig, code);
     victorios::sched::ThreadControlBlock* cur = st.scheduler.currentThreadForCpu(currentCpuId());
     if ((cur != nullptr) && cur->isUser && (cur->signalTableIdx < kMaxSignalTables)) {
-        victorios::sys::PendingSigInfo faultInfo { };
+        victorios::sys::PendingSigInfo faultInfo {};
         faultInfo.sig         = sig;
         faultInfo.code        = code;
         faultInfo.valueOrAddr = frame->rip;
@@ -286,6 +305,7 @@ bool handleUserCpuException(victorios::arch::x86_64::InterruptFrame* frame) noex
 /// @param ch Received ASCII byte.
 /// @param outEof Output flag set true on Ctrl-D at line start.
 /// @return True when the line is complete or EOF was signalled.
+/// @satisfies VICTORIOS-SMP-001-15
 bool processCanonicalInputChar(char ch, bool& outEof) noexcept
 {
     KernelState& st   = kernelState();
@@ -331,6 +351,7 @@ bool processCanonicalInputChar(char ch, bool& outEof) noexcept
 /// @brief Dispatch system vectors (`#BP`, timer, spurious, IPIs, `#NM`) and return true when handled.
 /// @param frame Saved interrupt stack frame.
 /// @return True when the vector was handled.
+/// @satisfies VICTORIOS-SMP-001-15
 bool dispatchSystemVector(victorios::arch::x86_64::InterruptFrame* frame) noexcept
 {
     KernelState& st = kernelState();
@@ -367,6 +388,7 @@ bool dispatchSystemVector(victorios::arch::x86_64::InterruptFrame* frame) noexce
 } // namespace
 
 /// @brief Read current `CLOCK_REALTIME` seconds and nanoseconds from ticks and wall-clock offset.
+/// @satisfies VICTORIOS-SMP-001-15
 void readKernelRealtime(int64_t& outSec, int64_t& outNsec) noexcept
 {
     KernelState& st = kernelState();
@@ -389,6 +411,7 @@ void readKernelRealtime(int64_t& outSec, int64_t& outNsec) noexcept
 }
 
 /// @brief Publish current monotonic and wall-clock time to the shared read-only `vDSO` page.
+/// @satisfies VICTORIOS-SMP-001-15
 void publishVdsoClockUnlocked(uint64_t ticks) noexcept
 {
     KernelState& st = kernelState();
@@ -426,6 +449,7 @@ void publishVdsoClockUnlocked(uint64_t ticks) noexcept
 }
 
 /// @brief Lock `wallClockLock` and publish `vDSO` clock state safely.
+/// @satisfies VICTORIOS-SMP-001-15
 void publishVdsoClock(uint64_t ticks) noexcept
 {
     victorios::smp::ScopedLockGuard guard(kernelState().wallClockLock);
@@ -433,6 +457,7 @@ void publishVdsoClock(uint64_t ticks) noexcept
 }
 
 /// @brief Update the kernel `CLOCK_REALTIME` offset relative to current monotonic ticks.
+/// @satisfies VICTORIOS-SMP-001-15
 void setKernelRealtime(int64_t targetSec, int64_t targetNsec) noexcept
 {
     KernelState& st = kernelState();
@@ -452,6 +477,7 @@ void setKernelRealtime(int64_t targetSec, int64_t targetNsec) noexcept
 }
 
 /// @brief Poll canonical line input into `consoleLineBuf` and report end-of-file when `Ctrl-D` arrives.
+/// @satisfies VICTORIOS-SMP-001-15
 void pollCanonicalConsoleInput(bool& outEof) noexcept
 {
     KernelState& st = kernelState();
@@ -468,9 +494,10 @@ void pollCanonicalConsoleInput(bool& outEof) noexcept
 }
 
 /// @brief Print an unsigned 32-bit integer in decimal to `COM1`.
+/// @satisfies VICTORIOS-SMP-001-15
 void writeDecimalU32(uint32_t value) noexcept
 {
-    char buf[12] { };
+    char buf[12] {};
     size_t len = 0U;
     if (value == 0U) {
         g_console.writeChar('0');
@@ -486,6 +513,7 @@ void writeDecimalU32(uint32_t value) noexcept
 }
 
 /// @brief Halt the CPU forever with interrupts disabled.
+/// @satisfies VICTORIOS-SMP-001-15
 [[noreturn]] void haltForever() noexcept
 {
     for (;;) {
@@ -494,6 +522,7 @@ void writeDecimalU32(uint32_t value) noexcept
 }
 
 /// @brief Write the QEMU isa-debug-exit status code and halt the machine.
+/// @satisfies VICTORIOS-SMP-001-15
 [[noreturn]] void shutdownWithExitCode(uint8_t exitCode) noexcept
 {
     victorios::hal::X86PortIo::writeByte(victorios::hal::kQemuDebugExitPort, exitCode);
@@ -501,6 +530,7 @@ void writeDecimalU32(uint32_t value) noexcept
 }
 
 /// @brief Read one 64-bit random word using `CPUID`-verified `RDSEED` or `RDRAND`.
+/// @satisfies VICTORIOS-SMP-001-16
 bool readHardwareRandom64(uint64_t& out) noexcept
 {
     KernelState& st = kernelState();
@@ -530,6 +560,7 @@ bool readHardwareRandom64(uint64_t& out) noexcept
 }
 
 /// @brief Read the current `RDTSC` timestamp counter value.
+/// @satisfies VICTORIOS-SMP-001-16
 uint64_t readTsc64() noexcept
 {
     uint32_t lo = 0U;
@@ -539,6 +570,7 @@ uint64_t readTsc64() noexcept
 }
 
 /// @brief Fold interrupt arrival timestamp jitter into `irqJitterAccum` without locks.
+/// @satisfies VICTORIOS-SMP-001-16
 void mixInterruptJitter() noexcept
 {
     KernelState& st      = kernelState();
@@ -549,6 +581,7 @@ void mixInterruptJitter() noexcept
 }
 
 /// @brief Seed the global kernel `ChaCha20` `CSPRNG` from `BootInfo`, hardware randomness, and jitter.
+/// @satisfies VICTORIOS-SMP-001-16
 void seedKernelEntropy(const victorios::boot::BootInfo* bootInfo) noexcept
 {
     KernelState& st = kernelState();
@@ -562,7 +595,7 @@ void seedKernelEntropy(const victorios::boot::BootInfo* bootInfo) noexcept
         };
         st.entropyPool.reseedBytes(static_cast<const uint8_t*>(static_cast<const void*>(meta)), sizeof(meta));
     }
-    uint64_t hwWords[4] { };
+    uint64_t hwWords[4] {};
     for (size_t i = 0U; i < 4U; ++i) {
         uint64_t val = 0ULL;
         hwWords[i]   = readHardwareRandom64(val) ? val : readTsc64();
@@ -572,6 +605,7 @@ void seedKernelEntropy(const victorios::boot::BootInfo* bootInfo) noexcept
 }
 
 /// @brief Fill `dst[0..len)` from the kernel `ChaCha20` `CSPRNG` under `entropyLock`.
+/// @satisfies VICTORIOS-SMP-001-16
 bool kernelRandomBytes(uint8_t* dst, size_t len) noexcept
 {
     KernelState& st = kernelState();
@@ -597,6 +631,7 @@ bool kernelRandomBytes(uint8_t* dst, size_t len) noexcept
 }
 
 /// @brief Return one 64-bit random integer from the kernel `ChaCha20` `CSPRNG`.
+/// @satisfies VICTORIOS-SMP-001-16
 uint64_t kernelRandomU64() noexcept
 {
     uint64_t val = 0ULL;
@@ -605,6 +640,7 @@ uint64_t kernelRandomU64() noexcept
 }
 
 /// @brief Compute a page-aligned randomized anonymous `mmap` or position-independent base address.
+/// @satisfies VICTORIOS-SMP-001-16
 uint64_t randomizeMmapBase() noexcept
 {
     const uint64_t pageOffset = kernelRandomU64() & 0xFFFFFFULL;
@@ -612,6 +648,7 @@ uint64_t randomizeMmapBase() noexcept
 }
 
 /// @brief Compute a page-aligned randomized Ring-3 stack top inside the demand-growth window.
+/// @satisfies VICTORIOS-SMP-001-16
 uint64_t randomizeUserStackTop() noexcept
 {
     const uint64_t slidePages = kernelRandomU64() & 0x3FULL;
@@ -620,25 +657,63 @@ uint64_t randomizeUserStackTop() noexcept
 
 } // namespace victorios::kernel
 
+/// @brief Verify canonical Ring-3 `CS`, `SS`, `RIP`, and `RSP` before returning from an interrupt.
+/// @param frame Saved CPU interrupt frame from assembly entry.
+/// @satisfies VICTORIOS-SMP-001-16
+static void ensureCanonicalUserReturn(const victorios::arch::x86_64::InterruptFrame* frame) noexcept
+{
+    if ((frame->cs & 3ULL) != 3ULL) {
+        return;
+    }
+    const bool badSelectors = (frame->cs != (victorios::arch::x86_64::kSelectorUserCode | 3U))
+        || (frame->ss != (victorios::arch::x86_64::kSelectorUserData | 3U));
+    if (!badSelectors && victorios::abi::isCanonicalUserAddress(frame->rip)
+        && (frame->rsp < victorios::mm::kUserCanonicalLimit)) {
+        return;
+    }
+    victorios::kernel::KernelState& st        = victorios::kernel::kernelState();
+    victorios::sched::ThreadControlBlock* cur = st.scheduler.currentThreadForCpu(victorios::kernel::currentCpuId());
+    if ((cur == nullptr) || !cur->isUser) {
+        return;
+    }
+    victorios::kernel::terminateThreadGroup(cur, 128LL + static_cast<int64_t>(victorios::sys::kSigNumSegv));
+    asm volatile("cli" : : : "memory");
+    victorios::sched::ThreadControlBlock* next = nullptr;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        next = st.scheduler.scheduleNextForCpu(victorios::kernel::currentCpuId());
+    }
+    victorios::kernel::switchToThread(cur, next);
+    victorios::kernel::haltForever();
+}
+
 /// @brief Dispatch an x86-64 hardware interrupt, exception, or system vector.
 /// @param frame Saved CPU interrupt frame from assembly entry.
+/// @satisfies VICTORIOS-SMP-001-16
 extern "C" void interruptDispatch(victorios::arch::x86_64::InterruptFrame* frame)
 {
+    const uint64_t savedGsFlag = frame->vector & (1ULL << 63U);
+    frame->vector &= 0xFFULL;
+    victorios::types::ScopeExit restoreGsFlag([frame, savedGsFlag]() noexcept { frame->vector |= savedGsFlag; });
     victorios::kernel::KernelState& st = victorios::kernel::kernelState();
     if (victorios::kernel::dispatchSystemVector(frame)) {
+        ensureCanonicalUserReturn(frame);
         return;
     }
     const uint64_t irqEnd
         = static_cast<uint64_t>(victorios::arch::x86_64::kVectorIrqBase) + victorios::arch::x86_64::kMaxIoApicIrqs;
     if ((frame->vector >= victorios::arch::x86_64::kVectorIrqBase) && (frame->vector < irqEnd)) {
         victorios::kernel::handleHardwareIrq(frame->vector);
+        ensureCanonicalUserReturn(frame);
         return;
     }
     if ((frame->vector == victorios::arch::x86_64::kVectorPageFault) && (st.activePageBackend != nullptr)
         && victorios::kernel::handlePageFaultInterrupt(frame)) {
+        ensureCanonicalUserReturn(frame);
         return;
     }
     if (((frame->cs & 3ULL) == 3ULL) && (frame->vector < 32ULL) && victorios::kernel::handleUserCpuException(frame)) {
+        ensureCanonicalUserReturn(frame);
         return;
     }
     victorios::kernel::g_console.writeString("[VICTORIOS] Unexpected interrupt vector=");

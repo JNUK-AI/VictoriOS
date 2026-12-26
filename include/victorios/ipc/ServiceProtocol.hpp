@@ -1,6 +1,6 @@
 #pragma once
 
-#include "victorios/sys/Credentials.hpp"
+#include "victorios/abi/Syscall.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -19,6 +19,14 @@ inline constexpr uint64_t kVfsDrvBufAddr = 0x0000700000004000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the read-only Tape Archive (TAR) ramdisk frame inside drv.elf.
 inline constexpr uint64_t kDrvRamdiskAddr = 0x0000700000010000ULL;
+
+/// @brief Fixed Ring-3 virtual address mapping the read-only framebuffer metadata page inside `drv.elf`.
+/// @satisfies VICTORIOS-VTY-002-01
+inline constexpr uint64_t kDrvFbInfoAddr = 0x000070000000C000ULL;
+
+/// @brief Fixed Ring-3 virtual address mapping the uncached linear framebuffer aperture inside `drv.elf`.
+/// @satisfies VICTORIOS-VTY-002-01
+inline constexpr uint64_t kDrvFramebufferAddr = 0x0000700004000000ULL;
 
 /// @brief Fixed Ring-3 virtual address mapping the POSIX-to-network shared frame.
 inline constexpr uint64_t kPosixNetBufAddr = 0x0000700000006000ULL;
@@ -63,16 +71,18 @@ inline constexpr size_t kIpcPathMax = 256U;
 inline constexpr size_t kIpcDataMax = 7936U;
 
 /// @brief Shared 8 kB Ring-3 transfer layout used across client, POSIX, VFS, and driver servers.
+/// @satisfies VICTORIOS-CORE-001-02
 struct SharedIpcBuffer {
     /// @brief Null-terminated path or control string transferred by offset-zero RPCs.
-    char path[kIpcPathMax] { };
+    char path[kIpcPathMax] {};
     /// @brief Bulk byte payload transferred between servers.
-    uint8_t data[kIpcDataMax] { };
+    uint8_t data[kIpcDataMax] {};
 };
 
 static_assert(sizeof(SharedIpcBuffer) == 8192U, "SharedIpcBuffer must fill exactly two 4 KiB pages");
 
 /// @brief Extended file ownership, device, link count, and timestamp payload for stat calls.
+/// @satisfies VICTORIOS-CORE-001-02
 struct StatExtMeta {
     /// @brief Owner user identifier (`uid`).
     uint32_t uid { 0U };
@@ -95,6 +105,7 @@ struct StatExtMeta {
 static_assert(sizeof(StatExtMeta) == 48U, "StatExtMeta must stay fixed at 48 bytes inside data");
 
 /// @brief Freestanding mirror of `struct flock` for advisory lock transfer.
+/// @satisfies VICTORIOS-CORE-001-02
 struct FlockWire {
     /// @brief Lock type (`F_RDLCK`, `F_WRLCK`, `F_UNLCK`).
     int16_t l_type { 0 };
@@ -113,6 +124,7 @@ struct FlockWire {
 static_assert(sizeof(FlockWire) == 32U, "FlockWire must match struct flock layout");
 
 /// @brief Advisory record lock request transferred in `SharedIpcBuffer::data` for `PosixOp::FcntlLock`.
+/// @satisfies VICTORIOS-CORE-001-02
 struct FcntlLockWire {
     /// @brief Device identifier (`st_dev`) of the target file.
     uint64_t dev { 0ULL };
@@ -125,12 +137,13 @@ struct FcntlLockWire {
     /// @brief Current file size for `SEEK_END`.
     uint64_t fileSize { 0ULL };
     /// @brief Lock descriptor; `l_pid` returns the conflicting owner on `F_GETLK`.
-    FlockWire fl { };
+    FlockWire fl {};
 };
 
 static_assert(sizeof(FcntlLockWire) == 72U, "FcntlLockWire must be 72 bytes");
 
 /// @brief Timestamp update payload transferred in `SharedIpcBuffer::data` for `utimensat` and `futimens`.
+/// @satisfies VICTORIOS-CORE-001-02
 struct UtimensPayload {
     /// @brief Target access timestamp in seconds.
     int64_t atimeSec { 0LL };
@@ -143,6 +156,7 @@ struct UtimensPayload {
 static_assert(sizeof(UtimensPayload) == 24U, "UtimensPayload must be 24 bytes");
 
 /// @brief Caller credentials packed into the tail of `SharedIpcBuffer::data` on `VfsOp` requests.
+/// @satisfies VICTORIOS-CORE-001-02
 struct VfsCallerCreds {
     /// @brief Real user identifier of the calling process.
     uint32_t uid { 0U };
@@ -155,7 +169,7 @@ struct VfsCallerCreds {
     /// @brief Count of valid entries in `groups`.
     uint32_t ngroups { 0U };
     /// @brief Supplementary group identifiers of the calling process.
-    uint32_t groups[victorios::sys::kMaxGroups] { };
+    uint32_t groups[victorios::abi::kMaxSuppGroups] {};
 };
 
 /// @brief Reserved byte size of the `VfsCallerCreds` area at the tail of `SharedIpcBuffer::data`.
@@ -166,46 +180,12 @@ static_assert(sizeof(VfsCallerCreds) <= kVfsCallerCredsBytes, "VfsCallerCreds mu
 /// @brief Maximum bulk payload bytes in `SharedIpcBuffer::data` with the credentials tail reserved.
 inline constexpr size_t kIpcPayloadMax = kIpcDataMax - kVfsCallerCredsBytes;
 
-/// @brief Serialise caller credentials into the tail area of a shared transfer buffer.
-/// @param buf Target 8 kB shared communication buffer.
-/// @param creds Caller credentials to serialise.
-// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates buf through pointer, reference, or compound operator
-inline void writeCallerCreds(SharedIpcBuffer& buf, const victorios::sys::ProcessCredentials& creds) noexcept
-{
-    VfsCallerCreds wire { };
-    wire.uid     = creds.uid;
-    wire.euid    = creds.euid;
-    wire.gid     = creds.gid;
-    wire.egid    = creds.egid;
-    wire.ngroups = creds.ngroups < victorios::sys::kMaxGroups ? creds.ngroups : victorios::sys::kMaxGroups;
-    for (uint32_t i = 0U; i < wire.ngroups; ++i)
-        wire.groups[i] = creds.groups[i];
-    const auto* src = static_cast<const uint8_t*>(static_cast<const void*>(&wire));
-    uint8_t* dst    = buf.data + kIpcPayloadMax;
-    for (size_t i = 0U; i < kVfsCallerCredsBytes; ++i)
-        dst[i] = static_cast<unsigned char>(i < sizeof(wire) ? src[i] : 0U);
-}
-
-/// @brief Deserialize caller credentials from the tail area of a shared transfer buffer.
-/// @param buf Source 8 kB shared communication buffer.
-/// @return Caller credentials decoded from the reserved tail area.
-inline victorios::sys::ProcessCredentials readCallerCreds(const SharedIpcBuffer& buf) noexcept
-{
-    VfsCallerCreds wire { };
-    __builtin_memcpy(&wire, buf.data + kIpcPayloadMax, sizeof(wire));
-    victorios::sys::ProcessCredentials creds = victorios::sys::ProcessCredentials::root();
-    creds.uid                                = wire.uid;
-    creds.euid                               = wire.euid;
-    creds.gid                                = wire.gid;
-    creds.egid                               = wire.egid;
-
-    creds.ngroups = wire.ngroups < victorios::sys::kMaxGroups ? wire.ngroups : victorios::sys::kMaxGroups;
-    for (uint32_t i = 0U; i < creds.ngroups; ++i)
-        creds.groups[i] = wire.groups[i];
-    return creds;
-}
+/// @brief Non-blocking deferred Remote Procedure Call (`RPC`) retry status returned while waiting on a Ring-3
+/// provider.
+inline constexpr int64_t kDeferredRpcWaitStatus = -512LL;
 
 /// @brief Operation labels handled by the Ring-3 device driver server (drv.elf).
+/// @satisfies VICTORIOS-CORE-001-02
 enum class DriverOp : uint64_t {
     /// @brief Write byte payload bytes from SharedIpcBuffer::data to the serial console.
     ConsoleWrite = 0x101ULL,
@@ -220,11 +200,35 @@ enum class DriverOp : uint64_t {
     RtcRead = 0x105ULL,
     /// @brief Write CMOS `RTC` registers from an RtcDateTime payload in SharedIpcBuffer::data.
     RtcWrite = 0x106ULL,
+    /// @brief Poll merged serial and `PS/2` keyboard input readiness (`1` ready, `0` idle).
+    /// @satisfies VICTORIOS-VTY-002-01
+    ConsolePoll = 0x107ULL,
+    /// @brief Switch console input line mode (`1` canonical, `0` raw).
+    /// @satisfies VICTORIOS-VTY-002-01
+    ConsoleSetMode = 0x108ULL,
+    /// @brief Query active console window size packed as `(rows << 16) | cols`.
+    /// @satisfies VICTORIOS-VTY-002-01
+    ConsoleGetWinsize = 0x109ULL,
+    /// @brief Query validated linear framebuffer geometry and presence metadata.
+    /// @satisfies VICTORIOS-CORE-001-02
+    FbGetInfo = 0x10AULL,
+    /// @brief Switch framebuffer ownership between text terminal and graphics mode.
+    FbSetMode = 0x10BULL,
+    /// @brief Delegate a non-grantable framebuffer `MemoryFrame` capability handle.
+    FbGetMapCap = 0x10CULL,
+    /// @brief Release exclusive graphics ownership and restore `VT100` blits.
+    FbRelease = 0x10DULL,
+    /// @brief Read queued 16-byte raw keyboard and `PS/2` mouse input events.
+    /// @satisfies VICTORIOS-CORE-001-02
+    InputRead = 0x10EULL,
+    /// @brief Query readiness of raw keyboard and mouse input event queue.
+    InputPoll = 0x10FULL,
     /// @brief Stop the device driver server loop cleanly.
     Shutdown = 0x1FFULL
 };
 
 /// @brief Operation labels handled by the Virtual File System (VFS) server (vfs.elf).
+/// @satisfies VICTORIOS-CORE-001-02
 enum class VfsOp : uint64_t {
     /// @brief Open or create a path and return a VFS node index.
     Open = 0x201ULL,
@@ -300,11 +304,39 @@ enum class VfsOp : uint64_t {
     Futimens = 0x224ULL,
     /// @brief Set the active `chroot` directory confining symlink expansion inside `vfs.elf`.
     SetChroot = 0x225ULL,
+    /// @brief Query merged console input readiness from `drv.elf`.
+    /// @satisfies VICTORIOS-VTY-002-01
+    ConsolePoll = 0x226ULL,
+    /// @brief Forward console canonical or raw mode switch to `drv.elf`.
+    /// @satisfies VICTORIOS-VTY-002-01
+    ConsoleSetMode = 0x227ULL,
+    /// @brief Query active console window dimensions from `drv.elf`.
+    /// @satisfies VICTORIOS-VTY-002-01
+    ConsoleGetWinsize = 0x228ULL,
+    /// @brief Forward framebuffer geometry query to `drv.elf`.
+    /// @satisfies VICTORIOS-CORE-001-02
+    FbGetInfo = 0x229ULL,
+    /// @brief Forward framebuffer mode switch request to `drv.elf`.
+    FbSetMode = 0x22AULL,
+    /// @brief Forward framebuffer capability handoff request to `drv.elf`.
+    FbGetMapCap = 0x22BULL,
+    /// @brief Forward framebuffer release notification to `drv.elf`.
+    FbRelease = 0x22CULL,
+    /// @brief Forward raw input-event read request to `drv.elf`.
+    InputRead = 0x22DULL,
+    /// @brief Forward raw input-event poll request to `drv.elf`.
+    InputPoll = 0x22EULL,
+    /// @brief Register an external Ring-3 filesystem mount prefix.
+    /// @satisfies VICTORIOS-CORE-001-02
+    MountRegister = 0x22FULL,
+    /// @brief Unregister an external Ring-3 filesystem mount prefix.
+    MountUnregister = 0x230ULL,
     /// @brief Forward shutdown to blk.elf and drv.elf and stop the VFS server cleanly.
     Shutdown = 0x2FFULL
 };
 
 /// @brief Operation labels handled by the POSIX personality server (posix.elf).
+/// @satisfies VICTORIOS-CORE-001-02
 enum class PosixOp : uint64_t {
     /// @brief Open or create a path inside the calling process file descriptor table.
     Open = 0x301ULL,
@@ -537,11 +569,36 @@ enum class PosixOp : uint64_t {
     SetNoCldWait = 0x379ULL,
     /// @brief Set kernel `CLOCK_REALTIME` seconds and nanoseconds for privileged callers.
     SetWallClock = 0x37AULL,
+    /// @brief Read bytes from a seekable descriptor at an explicit offset without mutating offset.
+    Pread = 0x37BULL,
+    /// @brief Write bytes to a seekable descriptor at an explicit offset without mutating offset.
+    Pwrite = 0x37CULL,
+    /// @brief Evaluate up to 64 `poll()` descriptors in one batched request.
+    /// @satisfies VICTORIOS-CORE-001-02
+    PollBatch = 0x37DULL,
+    /// @brief Map the read-only shared futex poll wake-epoch page.
+    /// @satisfies VICTORIOS-CORE-001-02
+    PollEpochMap = 0x37EULL,
+    /// @brief Transmit payload and `SCM_RIGHTS` control descriptors on a local Unix socket.
+    /// @satisfies VICTORIOS-CORE-001-02
+    SockSendMsg = 0x37FULL,
+    /// @brief Receive payload and `SCM_RIGHTS` control descriptors from a local Unix socket.
+    SockRecvMsg = 0x380ULL,
+    /// @brief Execute framebuffer geometry or mode control `ioctl` on `/dev/fb0`.
+    FbIoctl = 0x381ULL,
+    /// @brief Request a delegated framebuffer capability for `MAP_SHARED` mapping.
+    FbGetMapCap = 0x382ULL,
+    /// @brief Register a Ring-3 filesystem mount provider and return its descriptor.
+    /// @satisfies VICTORIOS-CORE-001-02
+    MountProvider = 0x383ULL,
+    /// @brief Unmount an active external Ring-3 filesystem mount prefix.
+    Umount = 0x384ULL,
     /// @brief Forward shutdown through vfs.elf and stop the POSIX server cleanly.
     Shutdown = 0x3FFULL
 };
 
 /// @brief Operation labels handled by the Ring-3 network stack server (`net.elf`).
+/// @satisfies VICTORIOS-CORE-001-02
 enum class NetOp : uint64_t {
     /// @brief Allocate a new stream or datagram socket slot.
     Socket = 0x401ULL,
@@ -582,6 +639,7 @@ enum class NetOp : uint64_t {
 };
 
 /// @brief Operation labels handled by the Ring-3 `AHCI` block storage server (`blk.elf`).
+/// @satisfies VICTORIOS-IPC-001-05
 enum class BlkOp : uint64_t {
     /// @brief Query initialised block device presence and total 512-byte sector count.
     Info = 0x501ULL,
@@ -599,6 +657,7 @@ enum class BlkOp : uint64_t {
 /// @param buf Target 4 kB shared communication buffer.
 /// @param path Input path string slice.
 /// @return Number of path bytes copied excluding the trailing null byte.
+/// @satisfies VICTORIOS-IPC-001-05
 inline size_t copyPathToBuffer(SharedIpcBuffer& buf, victorios::types::StringView path) noexcept
 {
     const size_t limit = kIpcPathMax - 1U;
@@ -613,6 +672,7 @@ inline size_t copyPathToBuffer(SharedIpcBuffer& buf, victorios::types::StringVie
 /// @param buf Source 4 kB shared communication buffer.
 /// @param maxLen Maximum path byte length supplied by the caller message register.
 /// @return Safe StringView bounded by kIpcPathMax - 1 and null termination.
+/// @satisfies VICTORIOS-IPC-001-05
 inline victorios::types::StringView readPathFromBuffer(const SharedIpcBuffer& buf, size_t maxLen) noexcept
 {
     const size_t limit = maxLen < (kIpcPathMax - 1U) ? maxLen : (kIpcPathMax - 1U);

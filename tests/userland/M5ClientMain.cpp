@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /// @brief Dedicated 4 KiB Ring-3 stack for the spawned child thread in m5client.elf.
-alignas(16) static uint8_t g_childStack[4096] { };
+alignas(16) static uint8_t g_childStack[4096] {};
 
 /// @brief Child Process Identifier (PID) reported to the spawned worker thread.
 static volatile int32_t g_spawnedChildPid = 0;
@@ -40,8 +40,8 @@ static void spawnedChildEntry()
     using namespace victorios::ipc;
     using namespace victorios::user;
 
-    IpcMessage req { };
-    IpcMessage rep { };
+    IpcMessage req {};
+    IpcMessage rep {};
     req.label   = static_cast<uint64_t>(PosixOp::ExitProc);
     req.regs[0] = static_cast<uint64_t>(g_spawnedChildPid);
     req.regs[1] = 7ULL;
@@ -64,8 +64,8 @@ extern "C" [[noreturn]] void m5ClientEntry()
 
     // 1. Open and read /etc/motd from the TAR ramdisk mounted by vfs.elf via drv.elf.
     const size_t pathLen = copyPathToBuffer(*buf, "/etc/motd");
-    IpcMessage req { };
-    IpcMessage rep { };
+    IpcMessage req {};
+    IpcMessage rep {};
     req.label   = static_cast<uint64_t>(PosixOp::Open);
     req.regs[0] = 1ULL;
     req.regs[1] = static_cast<uint64_t>(pathLen);
@@ -74,8 +74,8 @@ extern "C" [[noreturn]] void m5ClientEntry()
         sysExit(2LL);
     const uint64_t motdFd = rep.regs[0];
 
-    req         = IpcMessage { };
-    rep         = IpcMessage { };
+    req         = IpcMessage {};
+    rep         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Read);
     req.regs[0] = 1ULL;
     req.regs[1] = motdFd;
@@ -85,7 +85,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
     if (!equalsLiteral(buf->data, static_cast<size_t>(rep.regs[0]), "Welcome to victorios M5\n"))
         sysExit(4LL);
 
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Close);
     req.regs[0] = 1ULL;
     req.regs[1] = motdFd;
@@ -97,7 +97,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
     const size_t bannerLen      = sizeof(kBanner) - 1U;
     for (size_t i = 0U; i < bannerLen; ++i)
         buf->data[i] = static_cast<uint8_t>(kBanner[i]);
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Write);
     req.regs[0] = 1ULL;
     req.regs[1] = 1ULL;
@@ -106,7 +106,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
         sysExit(6LL);
 
     // 3. Create a POSIX pipe, transfer bytes, verify contents, and close both descriptors.
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Pipe);
     req.regs[0] = 1ULL;
     if (sysIpcCall(1U, &req, &rep) != 0LL || static_cast<int64_t>(rep.regs[0]) != 0LL)
@@ -118,7 +118,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
     const size_t pipeLen          = sizeof(kPipeText) - 1U;
     for (size_t i = 0U; i < pipeLen; ++i)
         buf->data[i] = static_cast<uint8_t>(kPipeText[i]);
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Write);
     req.regs[0] = 1ULL;
     req.regs[1] = wfd;
@@ -126,7 +126,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
     if (sysIpcCall(1U, &req, &rep) != 0LL || static_cast<size_t>(rep.regs[0]) != pipeLen)
         sysExit(8LL);
 
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Read);
     req.regs[0] = 1ULL;
     req.regs[1] = rfd;
@@ -134,7 +134,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
     if (sysIpcCall(1U, &req, &rep) != 0LL || !equalsLiteral(buf->data, static_cast<size_t>(rep.regs[0]), "pipe-ok"))
         sysExit(9LL);
 
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Close);
     req.regs[0] = 1ULL;
     req.regs[1] = wfd;
@@ -143,7 +143,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
     (void)sysIpcCall(1U, &req, &rep);
 
     // 4. Fork child record, spawn Ring-3 child thread, and waitpid for status 7.
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Fork);
     req.regs[0] = 1ULL;
     if (sysIpcCall(1U, &req, &rep) != 0LL || static_cast<int32_t>(rep.regs[0]) <= 1)
@@ -159,7 +159,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
 
     int32_t waitPidRc = 0;
     for (;;) {
-        req         = IpcMessage { };
+        req         = IpcMessage {};
         req.label   = static_cast<uint64_t>(PosixOp::WaitPid);
         req.regs[0] = 1ULL;
         req.regs[1] = static_cast<uint64_t>(g_spawnedChildPid);
@@ -174,21 +174,21 @@ extern "C" [[noreturn]] void m5ClientEntry()
         sysExit(13LL);
 
     // 5. Fork a second child, terminate via SIGKILL, and reap 128 + SIGKILL status.
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Fork);
     req.regs[0] = 1ULL;
     if (sysIpcCall(1U, &req, &rep) != 0LL || static_cast<int32_t>(rep.regs[0]) <= 1)
         sysExit(14LL);
     const int32_t child2Pid = static_cast<int32_t>(rep.regs[0]);
 
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Kill);
     req.regs[0] = static_cast<uint64_t>(child2Pid);
     req.regs[1] = static_cast<uint64_t>(kSigKill);
     if (sysIpcCall(1U, &req, &rep) != 0LL || static_cast<int64_t>(rep.regs[0]) != 0LL)
         sysExit(15LL);
 
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::WaitPid);
     req.regs[0] = 1ULL;
     req.regs[1] = static_cast<uint64_t>(child2Pid);
@@ -197,7 +197,7 @@ extern "C" [[noreturn]] void m5ClientEntry()
         sysExit(16LL);
 
     // 6. Cleanly shut down posix.elf -> vfs.elf -> drv.elf and unmap shared frame.
-    req         = IpcMessage { };
+    req         = IpcMessage {};
     req.label   = static_cast<uint64_t>(PosixOp::Shutdown);
     req.regs[0] = 1ULL;
     if (sysIpcCall(1U, &req, &rep) != 0LL)

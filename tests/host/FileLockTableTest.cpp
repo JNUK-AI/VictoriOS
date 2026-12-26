@@ -17,11 +17,11 @@ constexpr int16_t kUn = static_cast<int16_t>(FileLockType::Unlock);
 TEST(FileLockTableTest, SetAndGetLockWithoutConflicts)
 {
     FileLockTable locks;
-    FileLock conflict { };
+    FileLock conflict {};
     EXPECT_EQ(locks.setLock({ 1ULL, 100ULL, 10, kWr, 0LL, 0LL }, false, conflict), 0LL);
     EXPECT_EQ(locks.activeCount(), 1U);
 
-    FileLock found { };
+    FileLock found {};
     EXPECT_EQ(locks.getLock({ 1ULL, 100ULL, 20, kWr, 0LL, 0LL }, found), 0LL);
     EXPECT_TRUE(found.used);
     EXPECT_EQ(found.pid, 10);
@@ -40,7 +40,7 @@ TEST(FileLockTableTest, SetAndGetLockWithoutConflicts)
 TEST(FileLockTableTest, ReadLocksAreCompatibleWithEachOther)
 {
     FileLockTable locks;
-    FileLock conflict { };
+    FileLock conflict {};
     EXPECT_EQ(locks.setLock({ 2ULL, 7ULL, 1, kRd, 0LL, 100LL }, false, conflict), 0LL);
     EXPECT_EQ(locks.setLock({ 2ULL, 7ULL, 2, kRd, 50LL, 100LL }, false, conflict), 0LL);
     EXPECT_EQ(locks.activeCount(), 2U);
@@ -52,7 +52,7 @@ TEST(FileLockTableTest, ReadLocksAreCompatibleWithEachOther)
 TEST(FileLockTableTest, UnlockSplitsMergesAndClearsRanges)
 {
     FileLockTable locks;
-    FileLock conflict { };
+    FileLock conflict {};
     ASSERT_EQ(locks.setLock({ 1ULL, 1ULL, 5, kWr, 0LL, 100LL }, false, conflict), 0LL);
     // Unlock the middle [40, 60): left [0,40) and right [60,100) remain.
     EXPECT_EQ(locks.setLock({ 1ULL, 1ULL, 5, kUn, 40LL, 20LL }, false, conflict), 0LL);
@@ -73,7 +73,7 @@ TEST(FileLockTableTest, UnlockSplitsMergesAndClearsRanges)
 TEST(FileLockTableTest, BlockingConflictReportsAgainAndSelfRelockSucceeds)
 {
     FileLockTable locks;
-    FileLock conflict { };
+    FileLock conflict {};
     ASSERT_EQ(locks.setLock({ 9ULL, 9ULL, 42, kWr, 0LL, 0LL }, false, conflict), 0LL);
     // A blocking request from the same process merges with its own lock.
     EXPECT_EQ(locks.setLock({ 9ULL, 9ULL, 42, kWr, 0LL, 10LL }, true, conflict), 0LL);
@@ -86,7 +86,7 @@ TEST(FileLockTableTest, BlockingConflictReportsAgainAndSelfRelockSucceeds)
 TEST(FileLockTableTest, ReleaseFileAndReleaseProcessDropLocks)
 {
     FileLockTable locks;
-    FileLock conflict { };
+    FileLock conflict {};
     EXPECT_FALSE(locks.hasLocksForProcess(7));
     ASSERT_EQ(locks.setLock({ 1ULL, 1ULL, 7, kWr, 0LL, 10LL }, false, conflict), 0LL);
     ASSERT_EQ(locks.setLock({ 1ULL, 2ULL, 7, kRd, 0LL, 0LL }, false, conflict), 0LL);
@@ -120,7 +120,7 @@ TEST(FileLockTableTest, RangeOverlapHandlesOpenEndedAndInvalidInput)
     EXPECT_FALSE(FileLockTable::rangesOverlap(0LL, 10LL, 10LL, 0LL));
     EXPECT_TRUE(FileLockTable::rangesOverlap(0LL, 10LL, 9LL, 0LL));
     FileLockTable locks;
-    FileLock conflict { };
+    FileLock conflict {};
     EXPECT_EQ(locks.setLock({ 1ULL, 1ULL, 1, kWr, -1LL, 0LL }, false, conflict), victorios::abi::kErrInvalidArg);
     EXPECT_EQ(locks.setLock({ 1ULL, 1ULL, 1, kWr, 0LL, -5LL }, false, conflict), victorios::abi::kErrInvalidArg);
     EXPECT_EQ(locks.getLock({ 1ULL, 1ULL, 1, kWr, -1LL, 0LL }, conflict), victorios::abi::kErrInvalidArg);

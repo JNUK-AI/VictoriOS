@@ -1,6 +1,7 @@
 #include "victorios/ipc/CNode.hpp"
 #include "victorios/ipc/Capability.hpp"
 #include "victorios/ipc/Endpoint.hpp"
+#include "victorios/sys/InitSupervision.hpp"
 
 #include <assert.h>
 #include <stdint.h>
@@ -71,6 +72,11 @@ int main()
         assert(shouldRestartServer(false, count, kMaxRestarts));
     else
         assert(!shouldRestartServer(false, count, kMaxRestarts));
+
+    static_assert(victorios::sys::kMaxSupervisedServices > 0U, "Supervised service table non-empty");
+    victorios::sys::SupervisedService svc {};
+    svc.state = victorios::sys::ServiceState::Running;
+    assert(svc.state == victorios::sys::ServiceState::Running);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

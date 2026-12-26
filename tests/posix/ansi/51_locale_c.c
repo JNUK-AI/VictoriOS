@@ -1,7 +1,6 @@
 #include "common.h"
 #include <locale.h>
-int main(void)
-{
+int main(void) {
     CHECK(strcmp(setlocale(LC_ALL, NULL), "C") == 0);
     CHECK(MB_CUR_MAX == 1U);
     struct lconv* lc = localeconv();

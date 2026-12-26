@@ -9,6 +9,7 @@
 namespace victorios::libc {
 
 /// @brief Supported conversion descriptor kinds.
+/// @satisfies POSIX-2024-STR-001-02
 enum class IconvKind : uint8_t {
     /// @brief UTF-8 to UTF-8 passthrough.
     Utf8 = 0U,
@@ -30,6 +31,7 @@ enum class IconvKind : uint8_t {
 /// @param cp Output code point.
 /// @param used Output consumed byte count.
 /// @return True when a valid sequence was decoded.
+/// @satisfies POSIX-2024-STR-001-02
 inline bool utf8Decode(const uint8_t* s, size_t avail, uint32_t& cp, size_t& used) noexcept
 {
     if ((s == nullptr) || (avail == 0U))
@@ -71,6 +73,7 @@ inline bool utf8Decode(const uint8_t* s, size_t avail, uint32_t& cp, size_t& use
 /// @param outCap Output capacity.
 /// @param cp Code point.
 /// @return Bytes written, or zero on invalid code point or overflow.
+/// @satisfies POSIX-2024-STR-001-02
 inline size_t utf8Encode(uint8_t* out, size_t outCap, uint32_t cp) noexcept
 {
     if ((out == nullptr) || (outCap == 0U))
@@ -107,6 +110,7 @@ inline size_t utf8Encode(uint8_t* out, size_t outCap, uint32_t cp) noexcept
 }
 
 /// @brief Parameters for one codeset conversion call.
+/// @satisfies POSIX-2024-STR-001-02
 struct IconvRequest {
     /// @brief Conversion kind from codeset pair classification.
     IconvKind kind { IconvKind::Unsupported };
@@ -124,6 +128,7 @@ struct IconvRequest {
 namespace detail {
 
 /// @brief Normalised codeset identifier for pair classification.
+/// @satisfies POSIX-2024-STR-001-02
 enum class CodesetId : uint8_t {
     /// @brief Unknown or unsupported codeset.
     Unknown = 0U,
@@ -139,6 +144,7 @@ enum class CodesetId : uint8_t {
 /// @param a First string.
 /// @param b Second string.
 /// @return True when both strings match case-insensitively.
+/// @satisfies POSIX-2024-STR-001-02
 inline bool iconvEqIgnoreCase(const char* a, const char* b) noexcept
 {
     if ((a == nullptr) || (b == nullptr))
@@ -157,6 +163,7 @@ inline bool iconvEqIgnoreCase(const char* a, const char* b) noexcept
 /// @brief Map a codeset name to a `CodesetId`.
 /// @param name Codeset name string.
 /// @return Matching `CodesetId`, or `CodesetId::Unknown`.
+/// @satisfies POSIX-2024-STR-001-02
 inline CodesetId iconvClassifyCodec(const char* name) noexcept
 {
     if (iconvEqIgnoreCase(name, "utf-8") || iconvEqIgnoreCase(name, "utf8"))
@@ -174,6 +181,7 @@ inline CodesetId iconvClassifyCodec(const char* name) noexcept
 /// @param ip Current input offset; advanced on success.
 /// @param outLen Current output length; advanced on success.
 /// @return Zero on success, 1 on invalid input, or 2 on overflow.
+/// @satisfies POSIX-2024-STR-001-02
 inline int iconvStepUtf8(const IconvRequest& req, size_t& ip, size_t& outLen) noexcept
 {
     uint32_t cp = 0U;
@@ -194,6 +202,7 @@ inline int iconvStepUtf8(const IconvRequest& req, size_t& ip, size_t& outLen) no
 /// @param ip Current input offset; advanced on success.
 /// @param outLen Current output length; advanced on success.
 /// @return Zero on success, 1 on invalid input, or 2 on overflow.
+/// @satisfies POSIX-2024-STR-001-02
 inline int iconvStepUtf8ToLatin1(const IconvRequest& req, size_t& ip, size_t& outLen) noexcept
 {
     uint32_t cp = 0U;
@@ -212,6 +221,7 @@ inline int iconvStepUtf8ToLatin1(const IconvRequest& req, size_t& ip, size_t& ou
 /// @param ip Current input offset; advanced on success.
 /// @param outLen Current output length; advanced on success.
 /// @return Zero on success, 1 on invalid input, or 2 on overflow.
+/// @satisfies POSIX-2024-STR-001-02
 inline int iconvStep(const IconvRequest& req, size_t& ip, size_t& outLen) noexcept
 {
     if (req.kind == IconvKind::Utf8)
@@ -249,6 +259,7 @@ inline int iconvStep(const IconvRequest& req, size_t& ip, size_t& outLen) noexce
 /// @param req Conversion buffers and mode.
 /// @param outLen Output produced byte count.
 /// @return 0 on success, 1 on invalid input (`EILSEQ`), 2 on output overflow (`E2BIG`).
+/// @satisfies POSIX-2024-STR-001-29
 inline int iconvConvert(const IconvRequest& req, size_t& outLen) noexcept
 {
     outLen = 0U;
@@ -267,6 +278,7 @@ inline int iconvConvert(const IconvRequest& req, size_t& outLen) noexcept
 /// @param from Source codeset name.
 /// @param to Destination codeset name.
 /// @return Conversion kind, or `IconvKind::Unsupported` when not supported.
+/// @satisfies POSIX-2024-STR-001-29
 inline IconvKind iconvPairKind(const char* from, const char* to) noexcept
 {
     const detail::CodesetId src = detail::iconvClassifyCodec(from);

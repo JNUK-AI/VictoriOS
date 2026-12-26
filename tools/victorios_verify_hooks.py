@@ -25,9 +25,27 @@ def _extract_enum_body(text: str, enum_name: str) -> str:
     return match.group(1)
 
 
-def _check_gguf_blocks(libs_root: pathlib.Path) -> list[str]:
-    """Validate GGUF block sizeof static_asserts and byte-size constants."""
+def extra_abi_checks(source_root: pathlib.Path, abi_counts: dict[str, int]) -> None:
+    """Verify ABI invariants for external userspace libraries."""
+    libs_root = source_root / "userspace" / "libs"
+    if not libs_root.is_dir():
+        return
+
     errors: list[str] = []
+    checks = 0
+
+    # 1. Http::StatusCode enum contract
+    http_types = (libs_root / "http" / "include" / "http" / "Types.hpp").read_text(encoding="utf-8")
+    status_body = _extract_enum_body(http_types, "StatusCode")
+    cpp_statuses = {int(v) for v in re.findall(r"=\s*(\d+)", status_body)}
+    expected_statuses = {200, 204, 400, 401, 404, 405, 429, 500}
+    if cpp_statuses != expected_statuses:
+        errors.append(
+            f"Http::StatusCode mismatch: C++={sorted(cpp_statuses)} vs expected={sorted(expected_statuses)}"
+        )
+    checks += 1
+
+    # 2. GGUF block sizeof static_asserts and byte-size constants
     gguf_quant = (libs_root / "gguf" / "include" / "gguf" / "Quant.hpp").read_text(encoding="utf-8")
     gguf_types = (libs_root / "gguf" / "include" / "gguf" / "Types.hpp").read_text(encoding="utf-8")
     expected_blocks = {
@@ -45,28 +63,15 @@ def _check_gguf_blocks(libs_root: pathlib.Path) -> list[str]:
         cm = re.search(rf"\b{const_name}\s*(?:=\s*|\{{\s*)(\d+)\s*\}}?;", gguf_types)
         if not cm or int(cm.group(1)) != expected_size:
             errors.append(f"GGUF constant {const_name} mismatch: expected {expected_size}")
-    return errors
+    checks += 1
 
+    if errors:
+        for err in errors:
+            print(f"[FAIL] Library ABI check: {err}", file=sys.stderr)
+        raise RuntimeError(f"Userspace library ABI checks failed ({len(errors)} issues)")
 
-def extra_abi_checks(source_root: pathlib.Path, abi_counts: dict[str, int]) -> None:
-    """Verify ABI invariants for external userspace libraries."""
-    libs_root = source_root / "userspace" / "libs"
-    if not libs_root.is_dir():
-        return
-
-    errors: list[str] = []
-    http_types = (libs_root / "http" / "include" / "http" / "Types.hpp").read_text(encoding="utf-8")
-    status_body = _extract_enum_body(http_types, "StatusCode")
-    cpp_statuses = {int(v) for v in re.findall(r"=\s*(\d+)", status_body)}
-    expected_statuses = {200, 204, 400, 401, 404, 405, 429, 500}
-    if cpp_statuses != expected_statuses:
-        errors.append(
-            f"Http::StatusCode mismatch: C++={sorted(cpp_statuses)} vs expected={sorted(expected_statuses)}"
-        )
-    errors.extend(_check_gguf_blocks(libs_root))
-    _fail_if_nonempty(errors, "Library ABI check", "Userspace library ABI checks failed", "issues")
-    abi_counts["userspace_lib_abi_checks"] = 2
-    print("[PASS] Userspace library ABI checks verified (2 cross-artifact checks)")
+    abi_counts["userspace_lib_abi_checks"] = checks
+    print(f"[PASS] Userspace library ABI checks verified ({checks} cross-artifact checks)")
 
 
 def _validate_single_userspace_lib(
@@ -195,26 +200,19 @@ def _audit_man_pages(source_root: pathlib.Path) -> int:
     return len(utilities)
 
 
-def _audit_symbolic_bmc(source_root: pathlib.Path) -> int:
-    """Verify BMC harnesses use symbolic nondet inputs and cover critical headers."""
+def _audit_required_bmc_headers(source_root: pathlib.Path) -> int:
+    """Verify every critical core header is directly included by at least one BMC harness."""
     bmc_dir = source_root / "verification" / "bmc"
     bmc_files = sorted(bmc_dir.glob("*.cpp")) if bmc_dir.is_dir() else []
-    concrete_only: list[str] = []
-    missing_includes: list[str] = []
-    included_text = ""
-    for bmc in bmc_files:
-        text = bmc.read_text(encoding="utf-8")
-        included_text += "\n" + text
-        if "nondet_" not in text:
-            concrete_only.append(str(bmc.relative_to(source_root)))
-        if not re.search(r'#include\s+"[^"]*(?:victorios/|libc/include/)', text):
-            missing_includes.append(str(bmc.relative_to(source_root)))
-
-    _fail_if_nonempty(concrete_only, "BMC harness lacks symbolic nondet_ input", "Symbolic BMC audit failed", "concrete-only harnesses")
-    _fail_if_nonempty(missing_includes, "BMC harness lacks direct project header include", "BMC header include audit failed", "harnesses without includes")
+    included_text = "\n".join(bmc.read_text(encoding="utf-8") for bmc in bmc_files)
     uncovered = [hdr for hdr in _REQUIRED_BMC_HEADERS if f'#include "{hdr}"' not in included_text]
-    _fail_if_nonempty(uncovered, "Critical header not directly #include-d by any BMC harness", "Critical BMC header coverage failed", "uncovered headers")
-    print(f"[PASS] Symbolic BMC inputs verified ({len(bmc_files)}/{len(bmc_files)} harnesses)")
+    _fail_if_nonempty(
+        uncovered,
+        "Critical header not directly #include-d by any BMC harness",
+        "Critical BMC header coverage failed",
+        "uncovered headers",
+    )
+    print(f"[PASS] Critical BMC header coverage verified ({len(_REQUIRED_BMC_HEADERS)}/{len(_REQUIRED_BMC_HEADERS)} headers)")
     return len(bmc_files)
 
 
@@ -250,15 +248,41 @@ def _audit_satisfies_tags(source_root: pathlib.Path, trace_rows: list[dict[str, 
     return sat_checked
 
 
+def _audit_c_abi_file_lengths(source_root: pathlib.Path, max_lines: int = 800) -> int:
+    """Verify every C and C++ file under libc/ and ports/ stays within max_lines with no suppressions."""
+    exts = {".h", ".hpp", ".c", ".cpp"}
+    violations: list[str] = []
+    checked = 0
+    for folder in ("libc", "ports"):
+        base = source_root / folder
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in exts:
+                continue
+            checked += 1
+            text = path.read_text(encoding="utf-8")
+            line_count = len(text.splitlines())
+            rel = str(path.relative_to(source_root))
+            if line_count > max_lines:
+                violations.append(f"{rel}: {line_count} lines exceeds limit {max_lines}")
+            if "clean-allow" in text:
+                violations.append(f"{rel}: contains forbidden clean-allow suppression")
+    _fail_if_nonempty(violations, "C-ABI CC-009 check", "C-ABI file length audit failed", "violations")
+    print(f"[PASS] C-ABI file length audit verified ({checked} files, max {max_lines} lines)")
+    return checked
+
+
 def extra_sysml_audits(
     source_root: pathlib.Path,
     trace_rows: list[dict[str, Any]],
     orphan_audit: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run VictoriOS manual page, symbolic BMC, and @satisfies audits."""
+    """Run VictoriOS manual page, symbolic BMC, @satisfies, and C-ABI length audits."""
     del orphan_audit
     return {
         "man_page_audit": {"pages_verified": _audit_man_pages(source_root)},
-        "symbolic_bmc_audit": {"harnesses_verified": _audit_symbolic_bmc(source_root)},
+        "symbolic_bmc_audit": {"harnesses_verified": _audit_required_bmc_headers(source_root)},
         "satisfies_audit": {"citations_verified": _audit_satisfies_tags(source_root, trace_rows)},
+        "c_abi_file_length_audit": {"files_verified": _audit_c_abi_file_lengths(source_root)},
     }

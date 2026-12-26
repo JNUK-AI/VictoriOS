@@ -153,7 +153,7 @@ constexpr bool canCreateSocketType(int32_t sockType, bool callerIsRoot) noexcept
 }
 
 /// @brief Check whether a caller can bind an `AF_INET` port number.
-/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @satisfies `VICTORIOS-SEC-DISP-001-03`
 /// @param port Host-order `AF_INET` port number (`0` requests ephemeral allocation).
 /// @param callerIsRoot True when caller holds root credentials.
 /// @return True when binding is authorised.
@@ -163,7 +163,7 @@ constexpr bool canBindInetPort(uint16_t port, bool callerIsRoot) noexcept
 }
 
 /// @brief Validate a `setrlimit` transition for soft and hard limits.
-/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @satisfies `VICTORIOS-SEC-DISP-001-03`
 /// @param newCur Requested soft limit (`rlim_cur`).
 /// @param newMax Requested hard limit (`rlim_max`).
 /// @param oldMax Existing hard limit (`rlim_max`).
@@ -177,7 +177,7 @@ constexpr bool canUpdateRlimit(uint64_t newCur, uint64_t newMax, uint64_t oldMax
 }
 
 /// @brief Compute overflow-safe page bounds for `PT_GNU_RELRO` protection.
-/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @satisfies `VICTORIOS-SEC-DISP-001-03`
 /// @param relroVaddr Unbiased `PT_GNU_RELRO` virtual start address.
 /// @param relroMemsz `PT_GNU_RELRO` memory size in bytes.
 /// @param exactLoadMatch True when a dedicated `PT_LOAD` matches `[vaddr, memsz)`.
@@ -203,7 +203,7 @@ constexpr bool computeRelroProtectionBounds(
 }
 
 /// @brief Check whether absolute normalised `path` stays confined inside `rootDir`.
-/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @satisfies `VICTORIOS-SEC-DISP-001-03`
 /// @param path Absolute normalised path to validate.
 /// @param rootDir Process `chroot` root directory prefix.
 /// @return True when `path` equals `rootDir` or lies strictly beneath it.
@@ -221,7 +221,7 @@ constexpr bool isPathWithinRoot(victorios::types::StringView path, victorios::ty
 }
 
 /// @brief Check whether a `ProcSpawn` `IA32_FS_BASE` address is canonical for Ring 3.
-/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @satisfies `VICTORIOS-SEC-DISP-001-03`
 /// @param fsBase Candidate user `FS` base register value.
 /// @param canonicalLimit Exclusive upper canonical user address limit.
 /// @return True when `fsBase` lies strictly below `canonicalLimit`.
@@ -231,7 +231,7 @@ constexpr bool isValidUserFsBase(uint64_t fsBase, uint64_t canonicalLimit) noexc
 }
 
 /// @brief Map a Ring-3 CPU exception vector (`0..31`) to a POSIX signal and code.
-/// @satisfies `VICTORIOS-SEC-DISP-001-01`
+/// @satisfies `VICTORIOS-SEC-DISP-001-03`
 /// @param vector Hardware exception vector number.
 /// @param outSig Output POSIX signal number.
 /// @param outCode Output signal code (`si_code`).

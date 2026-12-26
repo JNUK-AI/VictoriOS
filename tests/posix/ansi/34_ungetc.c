@@ -1,9 +1,8 @@
 #include "common.h"
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     const char* path = "/tmp/ansi_ungetc.txt";
-    FILE* f          = fopen(path, "w");
+    FILE* f = fopen(path, "w");
     CHECK(f != NULL);
     fputs("xyz", f);
     fclose(f);

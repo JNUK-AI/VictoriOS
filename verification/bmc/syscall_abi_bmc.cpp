@@ -13,61 +13,43 @@ uint16_t __VERIFIER_nondet_ushort(void);
 uint64_t __VERIFIER_nondet_ulong(void);
 }
 
-#if defined(__ESBMC__)
-extern "C" void __VERIFIER_assume(int condition);
-extern "C" void __VERIFIER_assert(int condition);
+extern "C" void __ESBMC_assume(bool);
+extern "C" void __ESBMC_assert(bool, const char*);
 /// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __VERIFIER_assume(condition)
+#define VICTORIOS_VERIFY_ASSUME(condition) __ESBMC_assume(static_cast<bool>(condition))
 /// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
-#elif defined(CPROVER)
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __CPROVER_assume(condition)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __CPROVER_assert((condition), #condition)
-#else
-#include <assert.h>
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) \
-    do {                                   \
-        if (!(condition))                  \
-            return;                        \
-    } while (0)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
-#endif
+#define VICTORIOS_VERIFY_ASSERT(condition) __ESBMC_assert(static_cast<bool>(condition), #condition)
 
 /// @brief Verify canonical user address checks and overflow-free buffer bounds.
 static void verifyUserBounds()
 {
-    const uint64_t addr = __VERIFIER_nondet_ulong();
+    const uint64_t addr  = __VERIFIER_nondet_ulong();
     const bool canonical = victorios::abi::isCanonicalUserAddress(addr);
-    VICTORIOS_VERIFY_ASSERT(
-        canonical == (addr != 0ULL && addr <= 0x00007FFFFFFFFFFFULL));
+    VICTORIOS_VERIFY_ASSERT(canonical == (addr != 0ULL && addr <= 0x00007FFFFFFFFFFFULL));
 
-    const uint64_t base = __VERIFIER_nondet_ulong();
-    const uint64_t length = __VERIFIER_nondet_ulong();
+    const uint64_t base     = __VERIFIER_nondet_ulong();
+    const uint64_t length   = __VERIFIER_nondet_ulong();
     const uint64_t maxBytes = __VERIFIER_nondet_ulong();
     if (victorios::abi::isValidUserRange(base, length, maxBytes)) {
         VICTORIOS_VERIFY_ASSERT(base != 0ULL);
         VICTORIOS_VERIFY_ASSERT(length != 0ULL);
         VICTORIOS_VERIFY_ASSERT(length <= maxBytes);
         VICTORIOS_VERIFY_ASSERT(base + length >= base);
-        VICTORIOS_VERIFY_ASSERT(base + length <= victorios::mm::kUserCanonicalLimit);
+        VICTORIOS_VERIFY_ASSERT(base + length <= victorios::abi::kUserCanonicalLimit);
     }
 
     if (victorios::abi::isValidUserBuffer(base, length)) {
         VICTORIOS_VERIFY_ASSERT(length <= victorios::abi::kMaxDebugWriteBytes);
-        VICTORIOS_VERIFY_ASSERT(base + length <= victorios::mm::kUserCanonicalLimit);
+        VICTORIOS_VERIFY_ASSERT(base + length <= victorios::abi::kUserCanonicalLimit);
     }
 }
 
 /// @brief Verify IA32_STAR MSR encoding and ABI layout constants.
 static void verifyStarAndLayout()
 {
-    const uint16_t kernelCs = __VERIFIER_nondet_ushort();
+    const uint16_t kernelCs   = __VERIFIER_nondet_ushort();
     const uint16_t sysretBase = __VERIFIER_nondet_ushort();
-    const uint64_t star = victorios::abi::encodeStarMsr(kernelCs, sysretBase);
+    const uint64_t star       = victorios::abi::encodeStarMsr(kernelCs, sysretBase);
     VICTORIOS_VERIFY_ASSERT((star & 0xFFFFFFFFULL) == 0ULL);
     VICTORIOS_VERIFY_ASSERT(static_cast<uint16_t>((star >> 32U) & 0xFFFFULL) == kernelCs);
     VICTORIOS_VERIFY_ASSERT(static_cast<uint16_t>((star >> 48U) & 0xFFFFULL) == sysretBase);

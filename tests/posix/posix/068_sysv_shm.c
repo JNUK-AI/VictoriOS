@@ -1,7 +1,6 @@
 #include "common.h"
 #include <sys/shm.h>
-int main(void)
-{
+int main(void) {
     int shmid = shmget(IPC_PRIVATE, 4096U, IPC_CREAT | 0666);
     CHECK(shmid >= 0);
     char* p = (char*)shmat(shmid, NULL, 0);

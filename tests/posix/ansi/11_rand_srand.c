@@ -1,6 +1,5 @@
 #include "common.h"
-int main(void)
-{
+int main(void) {
     srand(12345U);
     int a1 = rand();
     int a2 = rand();

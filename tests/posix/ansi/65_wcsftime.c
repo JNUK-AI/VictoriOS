@@ -1,8 +1,7 @@
 #include "common.h"
 #include <time.h>
 #include <wchar.h>
-int main(void)
-{
+int main(void) {
     time_t t = 0;
     struct tm tm0;
     gmtime_r(&t, &tm0);

@@ -29,7 +29,7 @@ package VictoriosArchitecture {
     }
 
     part def UefiBootloader {
-        doc /* Custom PE/COFF UEFI bootloader (boot/uefi/EfiMain.cpp, BOOTX64.EFI). */
+        doc /* Custom PE/COFF UEFI bootloader (boot/uefi/EfiMain.cpp, BOOTX64.EFI) with BootInfo v5 GOP framebuffer discovery. */
     }
 
     part def IommuController {
@@ -37,7 +37,7 @@ package VictoriosArchitecture {
     }
 
     part def Microkernel {
-        doc /* Higher-half -O2 -flto x86_64 microkernel (10 modular units under kernel/ with KernelInternal.hpp, pure-zero KernelBssStorage .bss layout, and include/victorios/ including verified SyscallOps.hpp, VmSyscallOps.hpp, ExecOps.hpp, and SignalSyscallOps.hpp) with inline currentCpuId(), dispatchHotSyscall(), shared read-only vDSO clock page (seqlock-synchronised), lock-free syscall exit signal check, register-only IpcCallFast (59) and IpcReplyRecvFast (60), direct-switch IPC handoff, O(1) ObjectTable endpoint lookup, 128-slot endpoint queues, 128-entry pending destroy PML4 pool, 136-entry PCID pool, true blocking WaitTid, striped g_vmLocks[16], epoch-gated reclaim, adaptive CPU 0 co-scheduling, same-CPU server FPU deferral, CPU-local IPC dispatch, split isProtectedServer and pinToBsp server roles, -fstack-protector-strong, %gs:16 cpuId, batched CR3-filtered TLB shootdowns with PCID NOFLUSH switching, per-endpoint L3 locks, multi-core AP scheduling with onCpu handoff, IF=1 g_execLock, g_consoleLock, ElfRoPageCache, lazy CoW zero-page .bss, IpcReplyRecv (58), lockstep CoW cloning, raw full-page ELF loads, per-CPU FS_BASE/CR3 caches, conditional secure-exec SHA-256, cached ELF64 relocations, zeroised 8 kB SharedIpcBuffer pools, etc/skip_selftests, kFlagRelroSealed, 4 MB shared regions, and RLIMIT hard ceilings. */
+        doc /* Higher-half -O2 x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with shared read-only vDSO clock page (seqlock-synchronised), lock-free syscall exit signal check, IF=0 register-only IpcCallFast (59) and IpcReplyRecvFast (60), per-CNode seqlock capability snapshots, direct-switch IPC handoff, O(1) ObjectTable endpoint lookup, 128-slot endpoint queues, 128-entry pending destroy PML4 pool, 136-entry PCID pool, true blocking WaitTid, striped g_vmLocks[16], epoch-gated reclaim, adaptive CPU 0 co-scheduling, same-CPU server FPU deferral, -fstack-protector-strong, %gs:16 cpuId, batched CR3-filtered TLB shootdowns with PCID NOFLUSH switching, per-endpoint L3 locks, multi-core AP scheduling with onCpu handoff, IF=1 g_execLock, g_consoleLock, ElfRoPageCache, lazy CoW zero-page .bss, IpcReplyRecv (58), lockstep CoW cloning, raw full-page ELF loads, per-CPU FS_BASE/CR3 caches, conditional secure-exec SHA-256, cached ELF64 relocations, zeroised 8 kB SharedIpcBuffer pools, etc/skip_selftests, kFlagRelroSealed, 256 MB shared regions, and RLIMIT hard ceilings. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part layout : UserAddressSpaceLayout;
@@ -61,7 +61,7 @@ package VictoriosArchitecture {
     }
 
     part def DriverServer {
-        doc /* Hardware console, CMOS RTC, and read-only ramdisk server (userspace/drv/DriverMain.cpp). */
+        doc /* Hardware serial console, GOP framebuffer VT100 VTY with /dev/fb0 handoff, UK PS/2 keyboard and mouse /dev/input0 events, Copilot diagnostics, CMOS RTC, and read-only ramdisk server (userspace/drv/DriverMain.cpp). */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         port supervise : SupervisionPort;
@@ -76,14 +76,14 @@ package VictoriosArchitecture {
     }
 
     part def VfsServer {
-        doc /* Virtual File System server (userspace/vfs/VfsMain.cpp): up to 4 pinned worker threads guarded by ServerLock UserRwLock, badge-keyed per-worker SharedIpcBuffer pools, ext2 with bounded 256-sector write-back cache, 8-sector read-ahead, 15-sector blk.elf transfers over 8 kB SharedIpcBuffer, tar, FIFOs, and DAC. */
+        doc /* Virtual File System server (userspace/vfs/VfsMain.cpp): ext2 with bounded 256-sector write-back cache, 8-sector read-ahead, 15-sector blk.elf transfers over 8 KiB SharedIpcBuffer, tar, FIFOs, DAC, device forwarding, and Ring-3 mount delegation. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part ops : VfsOps;
     }
 
     part def NetServer {
-        doc /* Network stack server (userspace/net/NetMain.cpp): e1000, loopback sockets, badge-keyed per-worker SharedIpcBuffer pools, SO_RCVTIMEO forwarding on kErrAgain in NetOp::RecvFrom, and needsHardwareRx bypass for local and AF_UNIX sockets. */
+        doc /* Network stack server (userspace/net/NetMain.cpp): e1000, loopback sockets, SO_RCVTIMEO forwarding on kErrAgain in NetOp::RecvFrom, and needsHardwareRx bypass for local and AF_UNIX sockets. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         port supervise : SupervisionPort;
@@ -91,7 +91,7 @@ package VictoriosArchitecture {
     }
 
     part def PosixServer {
-        doc /* POSIX personality server (9 modular -flto units under userspace/posix/ with PosixInternal.hpp): up to 4 pinned worker threads guarded by ServerLock UserRwLock, per-worker VFS and net SharedIpcBuffer pools, processes, FDs, locks with O(1) lock-free close bypass, SEEK_END-only lseek size probes, IPC, in-process anonymous pipes and AF_UNIX stream socketpairs, socket flag forwarding, sysIpcReplyRecv loops, cached VFS credentials/chroot, and 8 kB client pool buffers. */
+        doc /* POSIX personality server (userspace/posix/PosixMain.cpp): processes, FDs, locks with O(1) lock-free close bypass, batched futex-backed PollBatch, SEEK_END-only lseek size probes, IPC, in-process anonymous pipes and AF_UNIX stream socketpairs with S3 spinlock shared-read fast paths, SCM_RIGHTS descriptor passing, socket flag forwarding, sysIpcReplyRecv loops, cached VFS credentials/chroot, and 8 KiB client pool buffers. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part ops : PosixOps;
@@ -117,7 +117,7 @@ package VictoriosArchitecture {
     }
 
     part def InTreeLibc {
-        doc /* Optimised (-O2) freestanding C++23 C library (libc.a, libm.a, libc.so, static-PIE ld-victorios.so) with read-only vDSO clock_gettime/gettimeofday reads, AT_SECURE loading, sealed PT_GNU_RELRO, pre-constructor canaries, %fs:0 TLS TID caching, SIGCANCEL-excluded IpcLockGuard, O(1) HeapAllocator direct lookup, fast decimal/hex/octal PrintfScanf, zero-extra-IPC Socket paths, ramdisk execve probe fast-path, SSE2/unaligned StringOps memcpy, wait4 yield fast-path, bounded 2-stack pthread recycling cache, pthread guard pages, and futex stdio locks. */
+        doc /* Optimised (-O2) freestanding C++23 C library (libc.a, libm.a, libc.so, static-PIE ld-victorios.so) with AT_SECURE loading, sealed PT_GNU_RELRO, pre-constructor canaries, %fs:0 TLS TID caching, SIGCANCEL-excluded IpcLockGuard, O(1) HeapAllocator direct lookup, fast decimal/hex/octal PrintfScanf, zero-extra-IPC Socket paths, ramdisk execve probe fast-path, SSE2/unaligned StringOps memcpy, wait4 yield fast-path, bounded 2-stack pthread recycling cache, pthread guard pages, futex stdio locks, __cxa_thread_atexit_impl, dl_iterate_phdr, batched sleeping poll, and madvise validation. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
     }
@@ -126,8 +126,28 @@ package VictoriosArchitecture {
         doc /* Sovereign static-PIE multi-call XCU utilities, /bin/sh, and POSIX.1-2024 userland applications. */
     }
 
+    part def ModuleDagSpec {
+        doc /* Acyclic dependency graph across the 15 header modules under include/victorios/. */
+        attribute typesDeps : String = "";
+        attribute archDeps : String = "";
+        attribute abiDeps : String = "";
+        attribute xcuDeps : String = "";
+        attribute schedDeps : String = "abi";
+        attribute bootDeps : String = "types";
+        attribute smpDeps : String = "types";
+        attribute ipcDeps : String = "abi, sched, types";
+        attribute libcDeps : String = "abi, ipc, types";
+        attribute mmDeps : String = "abi, boot, ipc, sched, types";
+        attribute halDeps : String = "mm, types";
+        attribute sysDeps : String = "abi, arch, ipc, mm, sched, types";
+        attribute fsDeps : String = "abi, sys, types";
+        attribute netDeps : String = "abi, sys, types";
+        attribute elfDeps : String = "abi, fs, mm, sched, sys, types";
+    }
+
     part def VictoriOsSystem {
         doc /* Complete VictoriOS system composed from bootloader through userland. */
+        part moduleDag : ModuleDagSpec;
         part bootloader : UefiBootloader;
         part kernel : Microkernel;
         part servers : UserspaceServers;

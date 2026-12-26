@@ -17,6 +17,7 @@ inline constexpr size_t kLinkMapSonameMax = 63U;
 inline constexpr size_t kLinkMapNeededMax = 8U;
 
 /// @brief Error codes that link map table operations return.
+/// @satisfies VICTORIOS-ELF-001-04
 enum class LinkMapError : uint8_t {
     /// @brief Operation finished without errors.
     Ok = 0U,
@@ -46,6 +47,7 @@ enum class LinkMapError : uint8_t {
 /// @param a First string view.
 /// @param b Second string view.
 /// @return True when both views hold identical bytes.
+/// @satisfies VICTORIOS-ELF-001-04
 constexpr bool stringViewEquals(victorios::types::StringView a, victorios::types::StringView b) noexcept
 {
     if (a.size() != b.size())
@@ -58,15 +60,16 @@ constexpr bool stringViewEquals(victorios::types::StringView a, victorios::types
 }
 
 /// @brief One loaded object record with load bias, dependencies, and reference count.
+/// @satisfies VICTORIOS-ELF-001-04
 struct LinkMapEntry {
     /// @brief Non-zero when the entry slot holds a loaded object.
     bool used { false };
     /// @brief Null-terminated object name for dependency matching.
-    char soname[kLinkMapSonameMax + 1U] { };
+    char soname[kLinkMapSonameMax + 1U] {};
     /// @brief Load bias chosen for this object.
     uint64_t loadBias { 0ULL };
     /// @brief Parsed dynamic section of the object.
-    DynamicInfo dyn { };
+    DynamicInfo dyn {};
     /// @brief Thread vector module identifier assigned to the object.
     uint64_t tlsModuleId { 0ULL };
     /// @brief Outstanding handle count from dlopen callers.
@@ -74,13 +77,14 @@ struct LinkMapEntry {
     /// @brief Count of resolved dependency entries.
     uint32_t neededCount { 0U };
     /// @brief Table indices of resolved dependencies.
-    uint32_t neededIndices[kLinkMapNeededMax] { };
+    uint32_t neededIndices[kLinkMapNeededMax] {};
 };
 
 /// @brief Fixed-capacity registry of loaded objects for the runtime linker.
+/// @satisfies VICTORIOS-ELF-001-04
 struct LinkMapTable {
     /// @brief Entry slots, one per loaded object slot.
-    LinkMapEntry entries[kLinkMapCapacity] { };
+    LinkMapEntry entries[kLinkMapCapacity] {};
 
     /// @brief Add a newly loaded object and return its table index.
     /// @param soname Object name used for dependency matching.
@@ -108,7 +112,7 @@ struct LinkMapTable {
             return LinkMapError::TableFull;
 
         LinkMapEntry& entry = entries[slot];
-        entry               = LinkMapEntry { };
+        entry               = LinkMapEntry {};
         entry.used          = true;
         for (size_t i = 0U; i < soname.size(); ++i)
             entry.soname[i] = soname[i];
@@ -183,7 +187,7 @@ struct LinkMapTable {
                     return LinkMapError::StillReferenced;
             }
         }
-        entries[index] = LinkMapEntry { };
+        entries[index] = LinkMapEntry {};
         return LinkMapError::Ok;
     }
 
@@ -217,14 +221,15 @@ struct LinkMapTable {
     void clear() noexcept
     {
         for (uint32_t i = 0U; i < kLinkMapCapacity; ++i)
-            entries[i] = LinkMapEntry { };
+            entries[i] = LinkMapEntry {};
     }
 };
 
 /// @brief Ordered list of table indices visible to global symbol lookup.
+/// @satisfies VICTORIOS-ELF-001-04
 struct GlobalScope {
     /// @brief Table indices in scope, in lookup order.
-    uint32_t indices[kLinkMapCapacity] { };
+    uint32_t indices[kLinkMapCapacity] {};
     /// @brief Count of active scope entries.
     size_t count { 0U };
 

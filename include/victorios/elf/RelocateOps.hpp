@@ -31,6 +31,7 @@ inline constexpr uint32_t kRelocDtpOff64 = 17U;
 inline constexpr uint32_t kRelocTpOff64 = 18U;
 
 /// @brief Error codes that RelocateOps operations return.
+/// @satisfies VICTORIOS-ELF-001-06
 enum class RelocError : uint8_t {
     /// @brief Relocation applied without errors.
     Ok = 0U,
@@ -45,6 +46,7 @@ enum class RelocError : uint8_t {
 };
 
 /// @brief Input parameters for applying one standard x86_64 ELF64 relocation.
+/// @satisfies VICTORIOS-ELF-001-06
 struct RelocRequest {
     /// @brief Relocation type constant such as kRelocAbsolute64.
     uint32_t type { 0U };
@@ -59,6 +61,7 @@ struct RelocRequest {
 };
 
 /// @brief Input parameters for applying one x86_64 TLS ELF64 relocation.
+/// @satisfies VICTORIOS-ELF-001-06
 struct TlsRelocRequest {
     /// @brief TLS relocation type constant.
     uint32_t type { 0U };
@@ -73,6 +76,7 @@ struct TlsRelocRequest {
 };
 
 /// @brief Freestanding application of elf64 Rela relocations to loaded objects.
+/// @satisfies VICTORIOS-ELF-001-06
 class RelocateOps {
 public:
     /// @brief Apply one relocation value to a target byte span.

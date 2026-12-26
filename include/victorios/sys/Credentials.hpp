@@ -1,6 +1,7 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/ipc/ServiceProtocol.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -35,6 +36,7 @@ inline constexpr uint32_t kModeSetGid = 0x400U;
 inline constexpr uint32_t kModeSticky = 0x200U;
 
 /// @brief Per-process POSIX credentials: real, effective, and saved user and group identifiers.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 struct ProcessCredentials {
     /// @brief Real user identifier set at login.
     uint32_t uid { kRootUid };
@@ -51,7 +53,7 @@ struct ProcessCredentials {
     /// @brief Count of valid entries in `groups`.
     uint32_t ngroups { 0U };
     /// @brief Supplementary group identifier list.
-    uint32_t groups[kMaxGroups] { };
+    uint32_t groups[kMaxGroups] {};
 
     /// @brief Check whether the effective user identifier is root.
     /// @return True when `euid == 0`.
@@ -78,7 +80,7 @@ struct ProcessCredentials {
     /// @return ProcessCredentials with every identifier equal to zero.
     static constexpr ProcessCredentials root() noexcept
     {
-        ProcessCredentials creds { };
+        ProcessCredentials creds {};
         creds.uid     = kRootUid;
         creds.euid    = kRootUid;
         creds.suid    = kRootUid;
@@ -100,6 +102,7 @@ inline constexpr ProcessCredentials kRootCreds = ProcessCredentials::root();
 /// @param fileGid Owner group identifier of the target file.
 /// @param accessMask Bitmask of `kAccessRead`, `kAccessWrite`, and `kAccessExec`.
 /// @return True when every requested access bit is granted.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr bool checkFileAccess(
     const ProcessCredentials& creds, uint32_t mode, uint32_t fileUid, uint32_t fileGid, uint32_t accessMask) noexcept
 {
@@ -127,6 +130,7 @@ constexpr bool checkFileAccess(
 /// @param dirUid Owner user identifier of the parent directory.
 /// @param fileUid Owner user identifier of the entry being removed.
 /// @return True when the caller can unlink or remove the entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr bool canRemoveInDir(
     const ProcessCredentials& creds, uint32_t dirMode, uint32_t dirUid, uint32_t fileUid) noexcept
 {
@@ -138,6 +142,7 @@ constexpr bool canRemoveInDir(
 }
 
 /// @brief Kind of identifier transition requested through `PosixOp::SetCreds`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 enum class CredChange : uint64_t {
     /// @brief `setuid()` transition applying real, effective, and saved user IDs.
     SetUid = 0ULL,
@@ -158,6 +163,7 @@ enum class CredChange : uint64_t {
 /// @param id Candidate user identifier.
 /// @param privileged True when the caller holds root privilege.
 /// @return True when the transition to `id` is permitted.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr bool isUidTransitionAllowed(const ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
 {
     return privileged || (id == creds.uid) || (id == creds.euid) || (id == creds.suid);
@@ -168,6 +174,7 @@ constexpr bool isUidTransitionAllowed(const ProcessCredentials& creds, uint32_t 
 /// @param id Candidate group identifier.
 /// @param privileged True when the caller holds root privilege.
 /// @return True when the transition to `id` is permitted.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr bool isGidTransitionAllowed(const ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
 {
     return privileged || (id == creds.gid) || (id == creds.egid) || (id == creds.sgid);
@@ -178,6 +185,7 @@ constexpr bool isGidTransitionAllowed(const ProcessCredentials& creds, uint32_t 
 /// @param id New user identifier.
 /// @param privileged True when the caller holds root privilege.
 /// @return Zero on success, or `kErrPerm`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr int64_t applySetUid(ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
 {
     if (privileged) {
@@ -198,6 +206,7 @@ constexpr int64_t applySetUid(ProcessCredentials& creds, uint32_t id, bool privi
 /// @param id New group identifier.
 /// @param privileged True when the caller holds root privilege.
 /// @return Zero on success, or `kErrPerm`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr int64_t applySetGid(ProcessCredentials& creds, uint32_t id, bool privileged) noexcept
 {
     if (privileged) {
@@ -219,6 +228,7 @@ constexpr int64_t applySetGid(ProcessCredentials& creds, uint32_t id, bool privi
 /// @param effId New effective user identifier, or `kNoId`.
 /// @param privileged True when the caller holds root privilege.
 /// @return Zero on success, or `kErrPerm`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr int64_t applySetReuid(ProcessCredentials& creds, uint32_t realId, uint32_t effId, bool privileged) noexcept
 {
     const bool realOk = (realId == kNoId) || isUidTransitionAllowed(creds, realId, privileged);
@@ -241,6 +251,7 @@ constexpr int64_t applySetReuid(ProcessCredentials& creds, uint32_t realId, uint
 /// @param effId New effective group identifier, or `kNoId`.
 /// @param privileged True when the caller holds root privilege.
 /// @return Zero on success, or `kErrPerm`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-02
 constexpr int64_t applySetRegid(ProcessCredentials& creds, uint32_t realId, uint32_t effId, bool privileged) noexcept
 {
     const bool realOk = (realId == kNoId) || isGidTransitionAllowed(creds, realId, privileged);
@@ -263,6 +274,7 @@ constexpr int64_t applySetRegid(ProcessCredentials& creds, uint32_t realId, uint
 /// @param a First argument (new real or effective identifier, or `kNoId`).
 /// @param b Second argument (new effective identifier for `setreuid`/`setregid`).
 /// @return Zero on success, or `kErrPerm` when the unprivileged caller lacks rights.
+/// @satisfies VICTORIOS-SRV-POSIX-001-57
 constexpr int64_t applyCredChange(ProcessCredentials& creds, CredChange change, uint32_t a, uint32_t b) noexcept
 {
     const bool priv = creds.euid == kRootUid;
@@ -294,9 +306,10 @@ constexpr int64_t applyCredChange(ProcessCredentials& creds, CredChange change, 
 inline constexpr size_t kSha256DigestBytes = 32U;
 
 /// @brief Fixed 256-bit `SHA-256` digest value.
+/// @satisfies VICTORIOS-SRV-POSIX-001-57
 struct Sha256Digest {
     /// @brief Raw digest bytes in big-endian order.
-    uint8_t bytes[kSha256DigestBytes] { };
+    uint8_t bytes[kSha256DigestBytes] {};
 
     /// @brief Compare two digests in constant time.
     /// @param other Digest to compare against this value.
@@ -312,6 +325,7 @@ struct Sha256Digest {
 };
 
 /// @brief Freestanding streaming `SHA-256` hasher (`FIPS 180-4`).
+/// @satisfies VICTORIOS-SRV-POSIX-001-57
 class Sha256 {
 public:
     /// @brief Construct an initialised `SHA-256` state.
@@ -440,7 +454,7 @@ private:
             0xD6990624U, 0xF40E3585U, 0x106AA070U, 0x19A4C116U, 0x1E376C08U, 0x2748774CU, 0x34B0BCB5U, 0x391C0CB3U,
             0x4ED8AA4AU, 0x5B9CCA4FU, 0x682E6FF3U, 0x748F82EEU, 0x78A5636FU, 0x84C87814U, 0x8CC70208U, 0x90BEFFFAU,
             0xA4506CEBU, 0xBEF9A3F7U, 0xC67178F2U };
-        uint32_t w[64] { };
+        uint32_t w[64] {};
         prepareSchedule(block, w);
         uint32_t a = m_state[0];
         uint32_t b = m_state[1];
@@ -477,13 +491,53 @@ private:
     }
 
     /// @brief Eight 32-bit chaining state words.
-    uint32_t m_state[8] { };
+    uint32_t m_state[8] {};
     /// @brief Total input length absorbed in bits.
     uint64_t m_bitCount { 0ULL };
     /// @brief Pending partial 64-byte input block.
-    uint8_t m_buf[64] { };
+    uint8_t m_buf[64] {};
     /// @brief Valid byte count inside `m_buf`.
     size_t m_bufLen { 0U };
 };
+
+/// @brief Serialise caller credentials into the tail area of a shared transfer buffer.
+/// @param buf Target 8 kB shared communication buffer.
+/// @param creds Caller credentials to serialise.
+/// @satisfies VICTORIOS-SRV-POSIX-001-57
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates buf through pointer, reference, or compound operator
+inline void writeCallerCreds(victorios::ipc::SharedIpcBuffer& buf, const ProcessCredentials& creds) noexcept
+{
+    victorios::ipc::VfsCallerCreds wire {};
+    wire.uid     = creds.uid;
+    wire.euid    = creds.euid;
+    wire.gid     = creds.gid;
+    wire.egid    = creds.egid;
+    wire.ngroups = creds.ngroups < kMaxGroups ? creds.ngroups : kMaxGroups;
+    for (uint32_t i = 0U; i < wire.ngroups; ++i)
+        wire.groups[i] = creds.groups[i];
+    const auto* src = static_cast<const uint8_t*>(static_cast<const void*>(&wire));
+    uint8_t* dst    = buf.data + victorios::ipc::kIpcPayloadMax;
+    for (size_t i = 0U; i < victorios::ipc::kVfsCallerCredsBytes; ++i)
+        dst[i] = static_cast<unsigned char>(i < sizeof(wire) ? src[i] : 0U);
+}
+
+/// @brief Deserialise caller credentials from the tail area of a shared transfer buffer.
+/// @param buf Source 8 kB shared communication buffer.
+/// @return Caller credentials decoded from the reserved tail area.
+/// @satisfies VICTORIOS-SRV-POSIX-001-57
+inline ProcessCredentials readCallerCreds(const victorios::ipc::SharedIpcBuffer& buf) noexcept
+{
+    victorios::ipc::VfsCallerCreds wire {};
+    __builtin_memcpy(&wire, buf.data + victorios::ipc::kIpcPayloadMax, sizeof(wire));
+    ProcessCredentials creds = ProcessCredentials::root();
+    creds.uid                = wire.uid;
+    creds.euid               = wire.euid;
+    creds.gid                = wire.gid;
+    creds.egid               = wire.egid;
+    creds.ngroups            = wire.ngroups < kMaxGroups ? wire.ngroups : kMaxGroups;
+    for (uint32_t i = 0U; i < creds.ngroups; ++i)
+        creds.groups[i] = wire.groups[i];
+    return creds;
+}
 
 } // namespace victorios::sys

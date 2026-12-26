@@ -1,13 +1,22 @@
 #include "PosixInternal.hpp"
 
+/// @brief Track open descriptor references for `/dev/fb0` and restore text mode on final close.
+/// @satisfies VICTORIOS-SRV-POSIX-001-58
+void updateDevFbRef(bool increment) noexcept;
+/// @brief Update open descriptor references on a mount provider and unmount at zero refs.
+/// @satisfies VICTORIOS-SRV-POSIX-001-58
+void closeMountProvider(int32_t slotId, bool increment) noexcept;
+
 /// @brief Return the singleton `PosixServerState` instance.
+/// @satisfies VICTORIOS-SRV-POSIX-001-58
 PosixServerState& posixState() noexcept
 {
-    static PosixServerState state { };
+    static PosixServerState state {};
     return state;
 }
 
 /// @brief Return the local `AF_UNIX` socketpair and endpoint index matching `backendId`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-72
 LocalUnixPair* getLocalUnixPair(int32_t backendId, size_t& outEnd) noexcept
 {
     if (backendId < kLocalUnixSockIdBase)
@@ -22,6 +31,7 @@ LocalUnixPair* getLocalUnixPair(int32_t backendId, size_t& outEnd) noexcept
 }
 
 /// @brief Read from one endpoint of a local `AF_UNIX` socketpair.
+/// @satisfies VICTORIOS-SRV-POSIX-001-72
 int64_t localUnixRead(LocalUnixPair& pair, size_t end, uint8_t* dst, size_t maxBytes, bool peek) noexcept
 {
     const size_t peer = 1U - end;
@@ -36,6 +46,7 @@ int64_t localUnixRead(LocalUnixPair& pair, size_t end, uint8_t* dst, size_t maxB
 }
 
 /// @brief Write to one endpoint of a local `AF_UNIX` socketpair.
+/// @satisfies VICTORIOS-SRV-POSIX-001-72
 int64_t localUnixWrite(LocalUnixPair& pair, size_t end, const uint8_t* src, size_t len) noexcept
 {
     const size_t peer = 1U - end;
@@ -51,6 +62,7 @@ int64_t localUnixWrite(LocalUnixPair& pair, size_t end, const uint8_t* src, size
 }
 
 /// @brief Return the local anonymous pipe slot matching `backendId`, or `nullptr`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-58
 victorios::fs::PipeBuffer* getLocalPipe(int32_t backendId) noexcept
 {
     if (backendId < kLocalPipeIdBase)
@@ -60,6 +72,7 @@ victorios::fs::PipeBuffer* getLocalPipe(int32_t backendId) noexcept
 }
 
 /// @brief Check whether a `StringView` path matches a static null-terminated literal.
+/// @satisfies VICTORIOS-SRV-POSIX-001-58
 bool isExactPath(victorios::types::StringView a, const char* b) noexcept
 {
     size_t bLen = 0U;
@@ -75,6 +88,7 @@ bool isExactPath(victorios::types::StringView a, const char* b) noexcept
 }
 
 /// @brief Check whether the sender can signal the target process.
+/// @satisfies VICTORIOS-SRV-POSIX-001-12
 bool canSignal(const victorios::sys::ProcessCredentials& sender, const victorios::sys::ProcessEntry& target) noexcept
 {
     return (sender.euid == victorios::sys::kRootUid) || (sender.euid == target.creds.uid)
@@ -82,6 +96,7 @@ bool canSignal(const victorios::sys::ProcessCredentials& sender, const victorios
 }
 
 /// @brief Check whether `senderProc` can send `sig` to `target`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-12
 bool canSendSignal(
     const victorios::sys::ProcessEntry* senderProc, const victorios::sys::ProcessEntry& target, uint32_t sig) noexcept
 {
@@ -93,6 +108,7 @@ bool canSendSignal(
 }
 
 /// @brief Deliver a terminal job-control or window signal to the foreground group.
+/// @satisfies VICTORIOS-SRV-POSIX-001-62
 void deliverPtySignal(int32_t ptyId, int32_t fgPgid, uint32_t sig) noexcept
 {
     PosixServerState& st = posixState();
@@ -112,6 +128,7 @@ void deliverPtySignal(int32_t ptyId, int32_t fgPgid, uint32_t sig) noexcept
 }
 
 /// @brief Attach an attenuated shared memory capability to an IPC reply message.
+/// @satisfies VICTORIOS-SRV-POSIX-001-73
 bool attachReplySharedCap(victorios::ipc::IpcMessage& rep, uint32_t ownerCapSlot, bool writable) noexcept
 {
     const uint32_t scratch = posixState().activeScratchCap;
@@ -127,6 +144,7 @@ bool attachReplySharedCap(victorios::ipc::IpcMessage& rep, uint32_t ownerCapSlot
 }
 
 /// @brief Find a cached file mapping for a process and VFS node.
+/// @satisfies VICTORIOS-SRV-POSIX-001-73
 int32_t findFileMmapCache(int32_t pid, int32_t nodeIdx) noexcept
 {
     PosixServerState& st = posixState();
@@ -138,6 +156,7 @@ int32_t findFileMmapCache(int32_t pid, int32_t nodeIdx) noexcept
 }
 
 /// @brief Drop cached file mappings owned by a process or VFS node.
+/// @satisfies VICTORIOS-SRV-POSIX-001-73
 void dropFileMmapCache(int32_t pid, int32_t nodeIdx) noexcept
 {
     PosixServerState& st = posixState();
@@ -150,7 +169,7 @@ void dropFileMmapCache(int32_t pid, int32_t nodeIdx) noexcept
                 (void)victorios::user::sysCapRevoke(slot.capSlot);
             if (slot.virtBacking != 0ULL)
                 (void)victorios::user::sysVmUnmap(slot.virtBacking, slot.allocBytes);
-            slot = FileMmapCache { };
+            slot = FileMmapCache {};
         }
     }
 }
@@ -160,6 +179,7 @@ void dropFileMmapCache(int32_t pid, int32_t nodeIdx) noexcept
 /// @param rhs Second character buffer.
 /// @param len Byte length to compare.
 /// @return True when all `len` bytes match.
+/// @satisfies VICTORIOS-SRV-POSIX-001-62
 static bool bytesEqual(const char* lhs, const char* rhs, size_t len) noexcept
 {
     for (size_t i = 0U; i < len; ++i) {
@@ -170,6 +190,7 @@ static bool bytesEqual(const char* lhs, const char* rhs, size_t len) noexcept
 }
 
 /// @brief Find a shared memory object slot by name.
+/// @satisfies VICTORIOS-SRV-POSIX-001-73
 int32_t findShmByName(const char* name, size_t len) noexcept
 {
     PosixServerState& st = posixState();
@@ -184,6 +205,7 @@ int32_t findShmByName(const char* name, size_t len) noexcept
 }
 
 /// @brief Release the backing frames of a shared memory object slot.
+/// @satisfies VICTORIOS-SRV-POSIX-001-62
 void freeShmBacking(size_t slot) noexcept
 {
     ShmObject& obj = posixState().shm[slot];
@@ -198,6 +220,7 @@ void freeShmBacking(size_t slot) noexcept
 }
 
 /// @brief Zero extended stat metadata bytes inside `clientBuf->data`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-62
 void clearStatExtMeta(victorios::ipc::SharedIpcBuffer* clientBuf) noexcept
 {
     if (clientBuf == nullptr)
@@ -207,6 +230,7 @@ void clearStatExtMeta(victorios::ipc::SharedIpcBuffer* clientBuf) noexcept
 }
 
 /// @brief Compute length of a bounded null-terminated C string.
+/// @satisfies VICTORIOS-SRV-POSIX-001-62
 size_t boundedLength(const char* str, size_t cap) noexcept
 {
     size_t len = 0U;
@@ -216,14 +240,15 @@ size_t boundedLength(const char* str, size_t cap) noexcept
 }
 
 /// @brief Resolve `/dev/console` node index from `vfs.elf` on first console write.
+/// @satisfies VICTORIOS-SRV-POSIX-001-29
 int32_t ensureConsoleNode(victorios::ipc::SharedIpcBuffer* vfsBuf) noexcept
 {
     PosixServerState& st = posixState();
     if (st.consoleNode >= 0)
         return st.consoleNode;
     const size_t pathLen = victorios::ipc::copyPathToBuffer(*vfsBuf, "/dev/console");
-    victorios::ipc::IpcMessage req { };
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage req {};
+    victorios::ipc::IpcMessage rep {};
     req.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Open);
     req.regs[0] = static_cast<uint64_t>(pathLen);
     req.regs[1] = 1ULL;
@@ -236,6 +261,7 @@ int32_t ensureConsoleNode(victorios::ipc::SharedIpcBuffer* vfsBuf) noexcept
 }
 
 /// @brief Return current Coordinated Universal Time (`UTC`) POSIX epoch seconds from kernel wall clock or ticks.
+/// @satisfies VICTORIOS-SRV-POSIX-001-63
 int64_t currentEpochSeconds() noexcept
 {
     int64_t sec  = 0LL;
@@ -249,6 +275,7 @@ int64_t currentEpochSeconds() noexcept
 /// @brief Update pipe reference counts for a local or VFS-backed pipe descriptor.
 /// @param entry Pipe file descriptor entry.
 /// @param increment True to add one reference, or false to release one reference.
+/// @satisfies VICTORIOS-SRV-POSIX-001-63
 static void updatePipeBackendRef(const victorios::sys::FdEntry& entry, bool increment) noexcept
 {
     const bool isWrite            = (entry.kind == victorios::sys::FdKind::PipeWrite);
@@ -266,8 +293,8 @@ static void updatePipeBackendRef(const victorios::sys::FdEntry& entry, bool incr
         }
         return;
     }
-    victorios::ipc::IpcMessage vReq { };
-    victorios::ipc::IpcMessage vRep { };
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
     vReq.label   = static_cast<uint64_t>(increment ? victorios::ipc::VfsOp::PipeRef : victorios::ipc::VfsOp::PipeClose);
     vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
     vReq.regs[1] = isWrite ? 1ULL : 0ULL;
@@ -277,6 +304,7 @@ static void updatePipeBackendRef(const victorios::sys::FdEntry& entry, bool incr
 /// @brief Update socket reference counts for a local socketpair or `net.elf` socket.
 /// @param entry Socket file descriptor entry.
 /// @param increment True to add one reference, or false to release one reference.
+/// @satisfies VICTORIOS-SRV-POSIX-001-63
 static void updateSocketBackendRef(const victorios::sys::FdEntry& entry, bool increment) noexcept
 {
     size_t end          = 0U;
@@ -286,22 +314,28 @@ static void updateSocketBackendRef(const victorios::sys::FdEntry& entry, bool in
             ++pair->refs[end];
         } else if (pair->refs[end] > 0U) {
             --pair->refs[end];
+            if (pair->refs[end] == 0U)
+                drainUnixScmQueue(entry.backendId);
             if ((pair->refs[0] == 0U) && (pair->refs[1] == 0U))
                 pair->reset();
         }
         // else: intentionally unhandled
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(increment ? victorios::ipc::NetOp::AddRef : victorios::ipc::NetOp::Close);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
-    (void)victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep);
+    if ((victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep) == 0LL) && !increment
+        && (nRep.regs[1] != 0ULL)) {
+        drainUnixScmQueue(entry.backendId);
+    }
 }
 
 /// @brief Update shared memory descriptor reference counts and reclaim unlinked slots.
 /// @param entry Shared memory file descriptor entry.
 /// @param increment True to add one reference, or false to release one reference.
+/// @satisfies VICTORIOS-SRV-POSIX-001-63
 static void updateShmBackendRef(const victorios::sys::FdEntry& entry, bool increment) noexcept
 {
     const size_t slot    = static_cast<size_t>(entry.backendId);
@@ -316,7 +350,7 @@ static void updateShmBackendRef(const victorios::sys::FdEntry& entry, bool incre
         --st.shm[slot].refs;
         if ((st.shm[slot].refs == 0U) && st.shm[slot].unlinked) {
             freeShmBacking(slot);
-            st.shm[slot] = ShmObject { };
+            st.shm[slot] = ShmObject {};
         }
     }
 }
@@ -324,6 +358,7 @@ static void updateShmBackendRef(const victorios::sys::FdEntry& entry, bool incre
 /// @brief Update reference counts for a PTY master or slave descriptor.
 /// @param entry PTY file descriptor entry.
 /// @param increment True to add one reference, or false to close one reference.
+/// @satisfies VICTORIOS-SRV-POSIX-001-63
 static void updatePtyBackendRef(const victorios::sys::FdEntry& entry, bool increment) noexcept
 {
     const bool isMaster = (entry.kind == victorios::sys::FdKind::PtyMaster);
@@ -335,35 +370,50 @@ static void updatePtyBackendRef(const victorios::sys::FdEntry& entry, bool incre
         posixState().ptys.closeSlave(entry.backendId);
 }
 
+/// @brief Forward reference updates for `VfsFile`, `Directory`, and `Rtc` descriptors.
+/// @param entry Descriptor entry being duplicated or closed.
+/// @param increment True on reference increment, false on close.
+/// @return True when handled as a VFS node descriptor.
+/// @satisfies VICTORIOS-SRV-POSIX-001-30
+static bool tryUpdateVfsNodeRef(const victorios::sys::FdEntry& entry, bool increment) noexcept
+{
+    if ((entry.kind != victorios::sys::FdKind::VfsFile) && (entry.kind != victorios::sys::FdKind::Directory)
+        && (entry.kind != victorios::sys::FdKind::Rtc)) {
+        return false;
+    }
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
+    vReq.label   = static_cast<uint64_t>(increment ? victorios::ipc::VfsOp::AddRef : victorios::ipc::VfsOp::Close);
+    vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
+    (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep);
+    return true;
+}
+
 /// @brief Forward close or duplicate reference updates to backend tables and servers.
+/// @satisfies VICTORIOS-SRV-POSIX-001-30
 void updateVfsPipeRef(const victorios::sys::FdEntry& entry, bool increment) noexcept
 {
+    if (tryUpdateVfsNodeRef(entry, increment))
+        return;
     if ((entry.kind == victorios::sys::FdKind::PipeRead) || (entry.kind == victorios::sys::FdKind::PipeWrite)) {
         updatePipeBackendRef(entry, increment);
-        return;
-    }
-    if ((entry.kind == victorios::sys::FdKind::VfsFile) || (entry.kind == victorios::sys::FdKind::Directory)
-        || (entry.kind == victorios::sys::FdKind::Rtc)) {
-        victorios::ipc::IpcMessage vReq { };
-        victorios::ipc::IpcMessage vRep { };
-        vReq.label   = static_cast<uint64_t>(increment ? victorios::ipc::VfsOp::AddRef : victorios::ipc::VfsOp::Close);
-        vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
-        (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep);
-        return;
-    }
-    if (entry.kind == victorios::sys::FdKind::Socket) {
+    } else if (entry.kind == victorios::sys::FdKind::Socket) {
         updateSocketBackendRef(entry, increment);
-        return;
-    }
-    if ((entry.kind == victorios::sys::FdKind::PtyMaster) || (entry.kind == victorios::sys::FdKind::PtySlave)) {
+    } else if ((entry.kind == victorios::sys::FdKind::PtyMaster) || (entry.kind == victorios::sys::FdKind::PtySlave)) {
         updatePtyBackendRef(entry, increment);
-        return;
-    }
-    if (entry.kind == victorios::sys::FdKind::Shm)
+    } else if (entry.kind == victorios::sys::FdKind::Shm) {
         updateShmBackendRef(entry, increment);
+    } else if (entry.kind == victorios::sys::FdKind::Framebuffer) {
+        updateDevFbRef(increment);
+    } else if (entry.kind == victorios::sys::FdKind::MountProvider) {
+        closeMountProvider(entry.backendId, increment);
+    } else {
+        // Console, ProcDir, ProcFile, and InputDevice need no reference callback.
+    }
 }
 
 /// @brief Map a resolved real-namespace path into the caller's `chroot` root when active.
+/// @satisfies VICTORIOS-SRV-POSIX-001-30
 bool applyChrootRoot(const victorios::sys::ProcessEntry* proc, victorios::types::StringView inPath, char* outBuf,
     size_t outCap, size_t& outLen) noexcept
 {
@@ -392,6 +442,7 @@ bool applyChrootRoot(const victorios::sys::ProcessEntry* proc, victorios::types:
 }
 
 /// @brief Resolve a pair of client paths into `vfsBuf->path` and `vfsBuf->data`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-30
 bool resolveDualPathsToVfs(
     const RequestContext& ctx, size_t len1, size_t len2, size_t& outLen1, size_t& outLen2) noexcept
 {
@@ -402,14 +453,14 @@ bool resolveDualPathsToVfs(
     const size_t limit2 = len2 < (victorios::ipc::kIpcPathMax - 1U) ? len2 : (victorios::ipc::kIpcPathMax - 1U);
     const char* dataStr = asConstCharPtr(ctx.clientBuf->data);
     const victorios::types::StringView p2(dataStr, boundedLength(dataStr, limit2));
-    char resolved1[victorios::fs::kMaxVfsPathLen] { };
+    char resolved1[victorios::fs::kMaxVfsPathLen] {};
     size_t resolvedLen1 = 0U;
     if (!victorios::fs::VfsCore::resolvePath(cwd, p1, resolved1, sizeof(resolved1), resolvedLen1))
         return false;
     if (!applyChrootRoot(ctx.proc, victorios::types::StringView(resolved1, resolvedLen1), ctx.vfsBuf->path,
             victorios::ipc::kIpcPathMax, outLen1))
         return false;
-    char resolved2[victorios::fs::kMaxVfsPathLen] { };
+    char resolved2[victorios::fs::kMaxVfsPathLen] {};
     size_t resolvedLen2 = 0U;
     if (!victorios::fs::VfsCore::resolvePath(cwd, p2, resolved2, sizeof(resolved2), resolvedLen2))
         return false;
@@ -418,6 +469,7 @@ bool resolveDualPathsToVfs(
 }
 
 /// @brief Adjust backend reference counts for every descriptor inside `table`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-30
 void updateTablePipeRefs(victorios::sys::FdTable& table, bool increment) noexcept
 {
     for (int32_t fd = 0; fd < static_cast<int32_t>(victorios::sys::kMaxFds); ++fd) {
@@ -431,6 +483,7 @@ void updateTablePipeRefs(victorios::sys::FdTable& table, bool increment) noexcep
 }
 
 /// @brief Release close-on-exec descriptors in `table` while notifying backends.
+/// @satisfies VICTORIOS-SRV-POSIX-001-64
 void closeCloexecWithNotify(victorios::sys::FdTable& table) noexcept
 {
     for (int32_t fd = 0; fd < static_cast<int32_t>(victorios::sys::kMaxFds); ++fd) {
@@ -448,6 +501,7 @@ void closeCloexecWithNotify(victorios::sys::FdTable& table) noexcept
 /// @param creds Active caller credentials.
 /// @param ng Bounded supplementary group count.
 /// @return True when all credential fields and groups match.
+/// @satisfies VICTORIOS-SRV-POSIX-001-64
 static bool credsMatchCache(
     const victorios::ipc::VfsCallerCreds& cached, const victorios::sys::ProcessCredentials& creds, uint32_t ng) noexcept
 {
@@ -462,11 +516,12 @@ static bool credsMatchCache(
 }
 
 /// @brief Write caller credentials into `vfsBuf` when they differ from the worker cache.
+/// @satisfies VICTORIOS-SRV-POSIX-001-74
 void syncVfsCallerCreds(uint32_t workerId, victorios::ipc::SharedIpcBuffer& vfsBuf,
     const victorios::sys::ProcessCredentials& creds) noexcept
 {
     if (workerId >= victorios::ipc::kMaxServerWorkers) {
-        victorios::ipc::writeCallerCreds(vfsBuf, creds);
+        victorios::sys::writeCallerCreds(vfsBuf, creds);
         return;
     }
     PosixServerState& st = posixState();
@@ -475,7 +530,7 @@ void syncVfsCallerCreds(uint32_t workerId, victorios::ipc::SharedIpcBuffer& vfsB
     victorios::ipc::VfsCallerCreds& cached = st.lastVfsCreds[workerId];
     if (st.hasLastVfsCreds[workerId] && credsMatchCache(cached, creds, ng))
         return;
-    victorios::ipc::writeCallerCreds(vfsBuf, creds);
+    victorios::sys::writeCallerCreds(vfsBuf, creds);
     cached.uid     = creds.uid;
     cached.euid    = creds.euid;
     cached.gid     = creds.gid;
@@ -489,12 +544,14 @@ void syncVfsCallerCreds(uint32_t workerId, victorios::ipc::SharedIpcBuffer& vfsB
 /// @brief Return the effective chroot root string for `proc`.
 /// @param proc Active calling process entry, or `nullptr`.
 /// @return Non-empty root path string, defaulting to `"/"`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-64
 static const char* effectiveChrootPath(const victorios::sys::ProcessEntry* proc) noexcept
 {
     return ((proc != nullptr) && (proc->rootDir[0] != '\0')) ? proc->rootDir : "/";
 }
 
 /// @brief Synchronise `vfs.elf` symlink confinement root with `proc->rootDir`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-74
 void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf, const victorios::sys::ProcessEntry* proc) noexcept
 {
     if (vfsBuf == nullptr)
@@ -508,8 +565,8 @@ void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf, const victorios::sys
     if ((wantLen == curLen) && bytesEqual(want, st.activeVfsChroot, wantLen))
         return;
     const size_t copied = victorios::ipc::copyPathToBuffer(*vfsBuf, victorios::types::StringView(want, wantLen));
-    victorios::ipc::IpcMessage req { };
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage req {};
+    victorios::ipc::IpcMessage rep {};
     req.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::SetChroot);
     req.regs[0] = static_cast<uint64_t>(copied);
     if (victorios::user::sysIpcCallFast(st.activeVfsEp, &req, &rep) == 0LL) {
@@ -520,6 +577,7 @@ void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf, const victorios::sys
 }
 
 /// @brief Check whether a real-namespace path lies strictly inside `proc->rootDir`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-64
 bool isPathInsideRootDir(const victorios::sys::ProcessEntry* proc, const char* path, size_t pathLen) noexcept
 {
     if (proc == nullptr)
@@ -530,6 +588,7 @@ bool isPathInsideRootDir(const victorios::sys::ProcessEntry* proc, const char* p
 }
 
 /// @brief Copy a `NetEndpointAddr` into an IPC path buffer and zero trailing bytes.
+/// @satisfies VICTORIOS-SRV-POSIX-001-64
 void copyNetEndpointToBuf(char (&dst)[victorios::ipc::kIpcPathMax], const void* src) noexcept
 {
     constexpr size_t kAddrBytes = sizeof(victorios::net::NetEndpointAddr);
@@ -539,10 +598,11 @@ void copyNetEndpointToBuf(char (&dst)[victorios::ipc::kIpcPathMax], const void* 
 }
 
 /// @brief Copy a `NetEndpointAddr` from `clientBuf` to `netBuf`, confining `AF_UNIX` paths.
+/// @satisfies VICTORIOS-SRV-POSIX-001-31
 bool copyConfinedSocketAddr(const victorios::sys::ProcessEntry* proc, const victorios::ipc::SharedIpcBuffer* clientBuf,
     victorios::ipc::SharedIpcBuffer* netBuf) noexcept
 {
-    victorios::net::NetEndpointAddr addr { };
+    victorios::net::NetEndpointAddr addr {};
     copyToObject(addr, clientBuf->path);
     if (addr.family == victorios::net::kAfUnix) {
         const size_t maxLen = victorios::net::kUnixPathMax - 1U;
@@ -550,12 +610,12 @@ bool copyConfinedSocketAddr(const victorios::sys::ProcessEntry* proc, const vict
         const size_t actual = boundedLength(addr.unixPath, len);
         const char* cwdRaw  = proc != nullptr ? proc->cwd : "/";
         const victorios::types::StringView cwd(cwdRaw, boundedLength(cwdRaw, victorios::sys::kMaxCwdLen));
-        char resolved[victorios::fs::kMaxVfsPathLen] { };
+        char resolved[victorios::fs::kMaxVfsPathLen] {};
         size_t resolvedLen = 0U;
         if (!victorios::fs::VfsCore::resolvePath(
                 cwd, victorios::types::StringView(addr.unixPath, actual), resolved, sizeof(resolved), resolvedLen))
             return false;
-        char jailed[victorios::net::kUnixPathMax] { };
+        char jailed[victorios::net::kUnixPathMax] {};
         size_t jailedLen = 0U;
         if (!applyChrootRoot(
                 proc, victorios::types::StringView(resolved, resolvedLen), jailed, sizeof(jailed), jailedLen))
@@ -572,6 +632,7 @@ bool copyConfinedSocketAddr(const victorios::sys::ProcessEntry* proc, const vict
 /// @param path Absolute socket path.
 /// @param pathLen Bounded byte length of `path`.
 /// @return Parent directory byte length, or `0` when invalid.
+/// @satisfies VICTORIOS-SRV-POSIX-001-31
 static size_t unixParentDirLength(const char* path, size_t pathLen) noexcept
 {
     if ((pathLen <= 1U) || (path[0] != '/'))
@@ -583,6 +644,7 @@ static size_t unixParentDirLength(const char* path, size_t pathLen) noexcept
 }
 
 /// @brief Check VFS parent directory DAC permissions for an `AF_UNIX` socket address.
+/// @satisfies VICTORIOS-SRV-POSIX-001-31
 int64_t checkAfUnixParentAccess(const victorios::sys::ProcessEntry* proc, victorios::ipc::SharedIpcBuffer* vfsBuf,
     const victorios::net::NetEndpointAddr& addr, bool requireWrite) noexcept
 {
@@ -595,8 +657,8 @@ int64_t checkAfUnixParentAccess(const victorios::sys::ProcessEntry* proc, victor
         return victorios::abi::kErrInvalidArg;
     const size_t copied
         = victorios::ipc::copyPathToBuffer(*vfsBuf, victorios::types::StringView(addr.unixPath, parentLen));
-    victorios::ipc::IpcMessage sReq { };
-    victorios::ipc::IpcMessage sRep { };
+    victorios::ipc::IpcMessage sReq {};
+    victorios::ipc::IpcMessage sRep {};
     sReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Stat);
     sReq.regs[0] = static_cast<uint64_t>(copied);
     if (victorios::user::sysIpcCallFast(posixState().activeVfsEp, &sReq, &sRep) != 0LL)
@@ -607,7 +669,7 @@ int64_t checkAfUnixParentAccess(const victorios::sys::ProcessEntry* proc, victor
     if (static_cast<victorios::fs::NodeKind>(sRep.regs[1] & 0xFFULL) != victorios::fs::NodeKind::Directory)
         return victorios::abi::kErrNotDir;
     const uint32_t mode = static_cast<uint32_t>((sRep.regs[1] >> 16U) & 0xFFFULL);
-    victorios::ipc::StatExtMeta meta { };
+    victorios::ipc::StatExtMeta meta {};
     copyToObject(meta, vfsBuf->data);
     const uint32_t need
         = requireWrite ? (victorios::sys::kAccessWrite | victorios::sys::kAccessExec) : victorios::sys::kAccessExec;
@@ -617,6 +679,7 @@ int64_t checkAfUnixParentAccess(const victorios::sys::ProcessEntry* proc, victor
 }
 
 /// @brief Check whether `proc` holds a live generation-matched reference to queue `id`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-65
 bool hasValidMqRef(const victorios::sys::ProcessEntry& proc, int32_t id) noexcept
 {
     if ((id < 0) || (static_cast<size_t>(id) >= victorios::sys::kProcessMaxMqs))
@@ -628,6 +691,7 @@ bool hasValidMqRef(const victorios::sys::ProcessEntry& proc, int32_t id) noexcep
 }
 
 /// @brief Check whether `proc` holds a live generation-matched reference to semaphore `id`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-65
 bool hasValidSemRef(const victorios::sys::ProcessEntry& proc, int32_t id) noexcept
 {
     if ((id < 0) || (static_cast<size_t>(id) >= victorios::sys::kProcessMaxSems))
@@ -639,6 +703,7 @@ bool hasValidSemRef(const victorios::sys::ProcessEntry& proc, int32_t id) noexce
 }
 
 /// @brief Release all POSIX message queue and semaphore handles owned by `proc`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-65
 void releaseProcIpcHandles(victorios::sys::ProcessEntry& proc) noexcept
 {
     PosixServerState& st = posixState();
@@ -671,6 +736,7 @@ void releaseProcIpcHandles(victorios::sys::ProcessEntry& proc) noexcept
 }
 
 /// @brief Tear down all descriptors, IPC handles, locks, and mmap caches for `target`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-65
 void teardownProcessResources(victorios::sys::ProcessEntry& target, bool releaseBackendRefs) noexcept
 {
     if (releaseBackendRefs) {
@@ -682,6 +748,7 @@ void teardownProcessResources(victorios::sys::ProcessEntry& target, bool release
 }
 
 /// @brief Generate a non-zero 64-bit entropy token authenticating a forked child bind.
+/// @satisfies VICTORIOS-SRV-POSIX-001-32
 uint64_t nextForkBindToken() noexcept
 {
     uint64_t tok = 0ULL;
@@ -691,6 +758,7 @@ uint64_t nextForkBindToken() noexcept
 }
 
 /// @brief Resolve active `ProcessEntry` and client IPC buffer from sender badge.
+/// @satisfies VICTORIOS-SRV-POSIX-001-32
 victorios::sys::ProcessEntry* resolveCallerProcess(
     const victorios::ipc::IpcMessage& req, victorios::ipc::SharedIpcBuffer*& outBuf, bool& outIsM6) noexcept
 {
@@ -707,13 +775,14 @@ victorios::sys::ProcessEntry* resolveCallerProcess(
 }
 
 /// @brief Resolve client path relative to `proc` working directory into `vfsBuf->path`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-32
 size_t resolveClientPathToVfs(const victorios::sys::ProcessEntry* proc,
     const victorios::ipc::SharedIpcBuffer* clientBuf, size_t rawLen, victorios::ipc::SharedIpcBuffer* vfsBuf) noexcept
 {
     const victorios::types::StringView raw = victorios::ipc::readPathFromBuffer(*clientBuf, rawLen);
     const char* cwdRaw                     = proc != nullptr ? proc->cwd : "/";
     const victorios::types::StringView cwd(cwdRaw, boundedLength(cwdRaw, victorios::sys::kMaxCwdLen));
-    char resolved[victorios::fs::kMaxVfsPathLen] { };
+    char resolved[victorios::fs::kMaxVfsPathLen] {};
     size_t resolvedLen = 0U;
     if (!victorios::fs::VfsCore::resolvePath(cwd, raw, resolved, sizeof(resolved), resolvedLen))
         return 0U;

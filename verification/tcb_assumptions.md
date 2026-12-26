@@ -16,6 +16,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/arch/x86_64/UserEntry.S` | `userEntryDropsToRing3` | Clears segment selectors, writes `IA32_FS_BASE`, sanitizes registers, and enters Ring 3. |
 | `kernel/arch/x86_64/UserSmokeTest.S` | `userSmokeTestIsolation` | Static Ring-3 smoke test stub for kernel bring-up checks. |
 | `kernel/arch/x86_64/linker.ld` | `kernelLinkerScriptLayout` | Places kernel text, read-only data, data, and BSS at higher-half addresses. |
+| `kernel/MemoryOps.cpp` | `kernelMemoryOpsInlineAsm` | Wraps `rep movsq`/`rep stosq` inline assembly while pure logic is verified in `MemoryPrimitives.hpp`. |
 
 ### `VICTORIOS-TCB-002` — Userspace Assembly and Linker Script
 
@@ -30,6 +31,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `libc/arch/x86_64/sigrestorer.S` | `sigrestorerInvokesSigReturn` | Signal trampoline invoking `SigReturn` after handler return. |
 | `libc/arch/x86_64/thread_entry.S` | `threadEntryStackAlignment` | Aligns new `pthread` stacks and invokes start routine. |
 | `userspace/user.ld` | `userLinkerScriptLayout` | Places static `ET_EXEC` compliance segments in three page-disjoint `PT_LOAD` mappings; servers, `xcu.elf`, and `ld-victorios.so` use static position-independent executable (PIE) linking with `-z separate-code -z relro -z now` and kernel-sealed `PT_GNU_RELRO`. |
+| `userspace/lib/MemoryOps.cpp` | `userMemoryOpsInlineAsm` | Wraps `rep movsq`/`rep stosq` inline assembly for Ring-3 freestanding binaries. |
 
 ### `VICTORIOS-TCB-003` — UEFI Bootloader
 
@@ -38,6 +40,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `boot/uefi/EfiMain.cpp` | `uefiMemoryMapCaptureIntegrity` | Captures firmware memory map and exits UEFI boot services. |
 | `boot/uefi/EfiMain.cpp` | `uefiElfLoadAndHandoff` | Loads `kernel.elf`, allocates page tables below `4 GiB`, maps full RAM in `HHDM` with read-only kernel code, gathers entropy, and enters Ring 0. |
 | `boot/uefi/UefiTypes.hpp` | `uefiTypesMatchSpecAbi` | Matches UEFI 2.10 structure layouts and calling conventions. |
+| `boot/uefi/EfiPaging.cpp` | `uefiPagingAndEntropySetup` | Builds page tables, maps RAM in `HHDM`, gathers entropy, and populates boot metadata. |
+| `boot/uefi/EfiMain.cpp` | `uefiGopFramebufferDiscovery` | Queries `UEFI` `GOP` modes, selects `1024x768` linear 32-bit mode when present, and falls back to serial-only headless boot. |
 
 ### `VICTORIOS-TCB-004` — Hardware Semantics
 
@@ -49,6 +53,157 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | Storage and network | `pciAhciE1000DmaSemantics` | Honors PCI BAR decoding and `DMA` bounds for `AHCI` and `e1000`. |
 | Ring-3 bus-master `DMA` | `iommuVtdDmaEnforcement` | Assumes Intel VT-d hardware enforces per-device `DMA` isolation when `ACPI` `DMAR` is present; hosts without `DMAR` leave `DMA` unconfined. |
 | Legacy peripherals | `rtcAndCom1PortIoSemantics` | Honors `CMOS` `RTC` and `COM1` `UART` `IO` port semantics. |
+| Display and keyboard | `ps2AndFramebufferMmioSemantics` | Honors linear 32-bit `GOP` framebuffer `MMIO` writes and `i8042` `PS/2` keyboard and auxiliary mouse ports `0x60` and `0x64`. |
+| Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
+
+### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary
+
+| File | Scope |
+| :--- | :--- |
+| `kernel/KernelInternal.hpp` | Shared Ring-0 kernel state, lock-hierarchy declarations, and per-CPU helpers. |
+| `kernel/KernelDeclarations.hpp` | Cross-unit Ring-0 syscall, scheduler, memory, and interrupt declarations. |
+| `kernel/KernelBootServers.cpp` | Initial Ring-3 server bring-up and root endpoint capability provisioning. |
+| `kernel/KernelThreadLifecycle.cpp` | Thread entry trampolines, signal-table allocation, and group exit teardown. |
+| `kernel/KernelFork.cpp` | Process fork cloning, capability duplication, and thread spawn helpers. |
+| `kernel/KernelFutex.cpp` | Capability revocation and physical-address futex wait and wake orchestration. |
+| `kernel/KernelSharedMm.cpp` | Frame reclamation, shared-memory capabilities, and address-space teardown. |
+| `kernel/KernelDeviceSyscall.cpp` | Console, port-I/O, wall-clock, interrupt, entropy, and policy syscalls. |
+| `kernel/KernelTimerSignal.cpp` | Interval timer updates, `sigtimedwait`, `sigqueue`, and `sigsuspend` handlers. |
+| `userspace/vfs/VfsIpcHandlers.cpp` | Ring-3 `VFS` query, namespace, metadata, pipe, and `ext2` flush handlers. |
+| `userspace/vfs/VfsDevFbInput.cpp` | Ring-3 `VFS` forwarding handlers for `/dev/fb0` and `/dev/input0` driver operations. |
+| `userspace/vfs/VfsMountProvider.cpp` | Ring-3 `VFS` external mount-prefix registration, handle routing, and disconnect cleanup handlers. |
+| `userspace/posix/PosixPollLockOps.cpp` | Ring-3 `POSIX` descriptor close, duplication, `fcntl` lock, and seek handlers. |
+| `userspace/posix/PosixPollBatchOps.cpp` | Ring-3 `POSIX` batched descriptor poll and shared futex wake-epoch handlers. |
+| `userspace/posix/PosixScmOps.cpp` | Ring-3 `POSIX` `AF_UNIX` `SCM_RIGHTS` ancillary descriptor passing and teardown handlers. |
+| `userspace/posix/PosixDevFbInput.cpp` | Ring-3 `POSIX` `/dev/fb0` and `/dev/input0` access control, `ioctl`, capability `mmap`, and crash-safe release handlers. |
+| `userspace/posix/PosixMountOps.cpp` | Ring-3 `POSIX` pollable mount-provider descriptors, `64 kB` shared transfer windows, client wake-ups, and exit unmount handlers. |
+| `userspace/posix/PosixPathStatOps.cpp` | Ring-3 `POSIX` pathname stat, truncate, permission, and `chroot` handlers. |
+| `userspace/posix/PosixWaitSignalOps.cpp` | Ring-3 `POSIX` child reaping, process-group, session, and signal handlers. |
+| `kernel/KernelMain.cpp` | Boot initialisation, descriptor setup, timer bring-up, and `getentropy` seeding. |
+| `kernel/KernelExec.cpp` | `execve` ELF64 and interpreter orchestration across user address spaces. |
+| `kernel/KernelIpc.cpp` | Endpoint rendezvous, futex wait/wake, and `L3`/`L4` lock orchestration. |
+| `kernel/KernelIrq.cpp` | `APIC`, `IPI`, and device interrupt routing handlers. |
+| `kernel/KernelM6.cpp` | Early Ring-3 bring-up and integration self-test orchestration. |
+| `kernel/KernelMm.cpp` | Address-space lifecycle, `CoW` page faults, `mmap`/`munmap`, and `TLB` hooks. |
+| `kernel/KernelSched.cpp` | Per-CPU run-queue scheduling, work stealing, and context switching. |
+| `kernel/KernelSignal.cpp` | Signal delivery, masking, and trampoline frame restoration. |
+| `kernel/KernelSmp.cpp` | Secondary `AP` bring-up and synchronous `TLB` shootdown coordination. |
+| `kernel/KernelSyscall.cpp` | System-call dispatch table and frame validation orchestration. |
+| `userspace/init/InitMain.cpp` | Ring-3 `init` server IPC loop and capability minting orchestration. |
+| `userspace/drv/DriverMain.cpp` | Ring-3 driver server IPC dispatch and console/RTC/ramdisk wrappers. |
+| `userspace/drv/DriverInternal.hpp` | Shared driver server context, Ring-3 port-I/O adapters, and framebuffer/input handler declarations. |
+| `userspace/drv/DriverFbInput.cpp` | Ring-3 driver server framebuffer capability handoff, mode control, and multiplexed keyboard/mouse input handlers. |
+| `userspace/blk/BlkMain.cpp` | Ring-3 block server IPC dispatch and `AHCI` device orchestration. |
+| `userspace/vfs/VfsMain.cpp` | Ring-3 virtual filesystem server IPC dispatch loop. |
+| `userspace/net/NetMain.cpp` | Ring-3 network server IPC dispatch and `e1000` polling loop. |
+| `userspace/posix/PosixMain.cpp` | Ring-3 `POSIX` server IPC entry loop and worker pool dispatch. |
+| `userspace/posix/PosixInternal.hpp` | Shared `POSIX` server state and `S1`/`S2`/`S3` lock declarations. |
+| `userspace/posix/PosixFdOps.cpp` | `POSIX` server file descriptor IPC dispatch handlers. |
+| `userspace/posix/PosixFsOps.cpp` | `POSIX` server filesystem forwarding IPC handlers. |
+| `userspace/posix/PosixHelpers.cpp` | `POSIX` server credential and request validation helpers. |
+| `userspace/posix/PosixIpcOps.cpp` | `POSIX` server message queue and System V IPC handlers. |
+| `userspace/posix/PosixNetOps.cpp` | `POSIX` server socket and loopback IPC handlers. |
+| `userspace/posix/PosixPipePtyOps.cpp` | `POSIX` server pipe and pseudoterminal IPC handlers. |
+| `userspace/posix/PosixProcFsOps.cpp` | `POSIX` server `procfs` query IPC handlers. |
+| `userspace/posix/PosixProcOps.cpp` | `POSIX` server process lifecycle and signal IPC handlers. |
+| `userspace/lib/SyscallStubs.hpp` | Inline `syscall` instruction wrappers for Ring-3 system servers. |
+| `libc/src/crt/Entry.cpp` | `libc` process startup and `main()` invocation wrapper. |
+| `libc/src/crt/Runtime.cpp` | `libc` runtime teardown and `errno` TLS wrapper. |
+| `libc/src/ipc/IpcClient.hpp` | `libc` server IPC client declaration wrapper. |
+| `libc/src/ipc/IpcClient.cpp` | `libc` server IPC call marshalling wrapper. |
+| `libc/src/loader/LoaderCore.hpp` | Dynamic linker orchestration interface declarations. |
+| `libc/src/loader/LoaderCore.cpp` | Dynamic linker ELF loading and relocation orchestration. |
+| `libc/src/loader/LoaderPhdr.cpp` | Program-header `dl_iterate_phdr` dynamic and static `PIE` traversal wrapper. |
+| `libc/src/loader/LoaderAdopt.cpp` | Dynamic linker initial image adoption wrapper. |
+| `libc/src/math/Fenv.cpp` | Floating-point environment register access wrappers. |
+| `libc/src/math/Math.cpp` | `libm` public entry-point wrappers. |
+| `libc/src/stdio/Stdio.cpp` | Buffered `stdio` syscall-backed stream wrappers. |
+| `libc/src/stdlib/Malloc.cpp` | `malloc`/`free` arena syscall wrapper. |
+| `libc/src/stdlib/Stdlib.cpp` | `stdlib` environment, process, and conversion wrappers. |
+| `libc/src/locale/Iconv.cpp` | `iconv` public API wrapper. |
+| `libc/src/locale/Locale.cpp` | `locale` global state wrapper. |
+| `libc/src/posix/Search.cpp` | `hsearch`/`lsearch`/`tsearch` public wrappers. |
+| `libc/src/posix/Syslog.cpp` | `syslog` IPC logging wrapper. |
+| `libc/src/posix/Wordexp.cpp` | `wordexp` public wrapper. |
+| `libc/src/string/String.cpp` | `string.h` and `strings.h` public C entry wrappers. |
+| `libc/src/posix/Fs.cpp` | `POSIX` filesystem syscall and IPC wrappers. |
+| `libc/src/posix/Mount.cpp` | `mount_provider` and `umount2` path validation, shared window mapping, and `IPC` wrappers. |
+| `libc/src/posix/Mntent.cpp` | `mntent` table parser file-stream wrappers. |
+| `libc/src/posix/Process.cpp` | `fork`/`exec`/`wait` IPC wrappers. |
+| `libc/src/posix/TtyPty.cpp` | Terminal and `pty` `ioctl`/IPC wrappers. |
+| `libc/src/posix/Spawn.cpp` | `posix_spawn` orchestration wrapper. |
+| `libc/src/posix/Ftw.cpp` | `ftw`/`nftw` directory-stream traversal wrapper. |
+| `libc/src/posix/Misc.cpp` | Miscellaneous `POSIX` IPC wrappers. |
+| `libc/src/posix/Mq.cpp` | `POSIX` message queue IPC wrappers. |
+| `libc/src/posix/TimeSysv.cpp` | Clocks, timers, and System V IPC wrappers. |
+| `libc/src/posix/Utils.cpp` | `POSIX` user, group, and configuration wrappers. |
+| `libc/src/thread/Aio.cpp` | Asynchronous I/O thread-backed wrappers. |
+| `libc/src/thread/Pthread.cpp` | `pthread` creation, futex, and cancellation wrappers. |
+| `libc/src/posix/Signal.cpp` | Signal mask, action, and `sig2str` wrappers. |
+| `libc/src/net/Resolver.cpp` | DNS and host database lookup wrappers. |
+| `libc/src/net/Socket.cpp` | Socket syscall and network-server IPC wrappers. |
+| `ports/xcu/xcu_prog.c` | `awk`, `bc`, `find`, and `printf` CLI frontends. |
+| `ports/xcu/gencat.c` | `gencat` CLI frontend. |
+| `ports/xcu/getconf.c` | `getconf` CLI frontend. |
+| `ports/xcu/gettext.c` | `gettext` CLI frontend. |
+| `ports/xcu/xcu_search.c` | `grep`, `sed`, `diff`, and `ed` CLI frontends. |
+| `ports/xcu/iconv.c` | `iconv` CLI frontend. |
+| `ports/xcu/join.c` | `join` CLI frontend. |
+| `ports/xcu/locale.c` | `locale` CLI frontend. |
+| `ports/xcu/localedef.c` | `localedef` CLI frontend. |
+| `ports/xcu/logger.c` | `logger` CLI frontend. |
+| `ports/xcu/lp.c` | `lp` CLI frontend. |
+| `ports/xcu/xcu_fs.c` | Filesystem `XCU` utility CLI frontends. |
+| `ports/xcu/m4.c` | `m4` CLI frontend. |
+| `ports/xcu/ngettext.c` | `ngettext` CLI frontend. |
+| `ports/xcu/nroff.c` | `nroff` CLI frontend. |
+| `ports/xcu/pathchk.c` | `pathchk` CLI frontend. |
+| `ports/xcu/pax.c` | `pax` CLI frontend. |
+| `ports/xcu/pr.c` | `pr` CLI frontend. |
+| `ports/xcu/xcu_main.c` | `xcu.elf` multi-call dispatcher entrypoint. |
+| `ports/xcu/xcu_sh.c` | `sh` execution and job-control frontend. |
+| `ports/xcu/xcu_sys.c` | System `XCU` utility CLI frontends. |
+| `ports/xcu/xcu_text.c` | Text-processing `XCU` utility CLI frontends. |
+| `libc/src/loader/LoaderDlopen.cpp` | Dynamic handle `dlopen`/`dlsym`/`dlclose`/`dlerror` wrappers. |
+| `libc/src/locale/LocaleCatalog.cpp` | Locale catalogue `catopen`/`catgets`/`gettext`/`nl_langinfo` wrappers. |
+| `libc/src/locale/LocaleWchar.cpp` | Wide-character classification, case conversion, and collation wrappers. |
+| `libc/src/stdio/StdioFormatMem.cpp` | Formatted memory stream `stdio` wrappers. |
+| `libc/src/math/MathExpLog.cpp` | Exponential, logarithmic, power, and root `libm` entrypoints. |
+| `libc/src/math/MathTrig.cpp` | Trigonometric and inverse-trigonometric `libm` entrypoints. |
+| `libc/src/math/MathHypSpec.cpp` | Hyperbolic, error-function, and gamma `libm` entrypoints. |
+| `libc/src/math/MathFloat.cpp` | Single-precision float `libm` entrypoints. |
+| `libc/src/math/MathLongDouble.cpp` | Extended-precision long-double `libm` entrypoints. |
+| `libc/src/math/MathComplex.cpp` | Complex `C17` arithmetic and transcendental `libm` entrypoints. |
+| `libc/src/net/HostDb.cpp` | Static host, service, and interface database wrappers. |
+| `libc/src/net/SocketIo.cpp` | Socket scatter-gather I/O, `SCM_RIGHTS` control payloads, and byte-order conversion wrappers. |
+| `libc/src/posix/FsStatPerm.cpp` | File metadata, permission, ownership, and timestamp wrappers. |
+| `libc/src/posix/FsDirLink.cpp` | Directory stream, rename, and symbolic-link wrappers. |
+| `libc/src/posix/FsPollMmap.cpp` | Descriptor polling, `select`, `mmap`, and `mprotect` wrappers. |
+| `libc/src/posix/FsGlobTemp.cpp` | Pathname `glob`, temporary-file, and canonical path wrappers. |
+| `libc/src/posix/PollSelect.cpp` | Batched futex-sleeping `poll`, `ppoll`, `select`, and `pselect` wrappers. |
+| `libc/src/posix/ProcessIds.cpp` | Process-group, session, credential, and resource-limit wrappers. |
+| `libc/src/posix/ProcessSystem.cpp` | Command execution `system`, `popen`, and `PATH`-resolved `exec` wrappers. |
+| `libc/src/posix/MqTimedIo.cpp` | Timed and untimed `POSIX` message-queue transfer wrappers. |
+| `libc/src/posix/CalendarTime.cpp` | Thread-safe calendar time, `strftime`, and `strptime` wrappers. |
+| `libc/src/posix/SysvIpcLibc.cpp` | System V shared-memory, semaphore, and message-queue wrappers. |
+| `libc/src/posix/PasswdUtmp.cpp` | Re-entrant `passwd`, `group`, and `utmpx` database wrappers. |
+| `libc/src/posix/SignalSetWait.cpp` | Signal-set bitmask, `sigtimedwait`, `sigqueue`, and `sig2str` wrappers. |
+| `libc/src/thread/PthreadMutexCond.cpp` | Futex-backed mutex, condition variable, and `pthread_once` wrappers. |
+| `libc/src/thread/PthreadRwBarrier.cpp` | Reader-writer lock, barrier, and spinlock wrappers. |
+| `libc/src/thread/PosixSemC11Thrd.cpp` | `POSIX` semaphore and `ISO` `C17` thread wrappers. |
+| `ports/xcu/xcu_fs_meta.c` | `chmod`, `chown`, `ln`, `mkdir`, `df`, `du`, and `touch` CLI frontends. |
+| `ports/xcu/xcu_sh_builtins.c` | Shell special built-ins, regular built-ins, and `getopts` frontend. |
+| `ports/xcu/xcu_sh_jobs.c` | Shell job-control, process-group, and trap frontend. |
+| `ports/xcu/xcu_sys_time.c` | `date`, `sleep`, `timeout`, `time`, `uname`, `nohup`, and `xargs` frontends. |
+| `ports/xcu/xcu_text_sort.c` | `sort`, `uniq`, `comm`, `fold`, `expand`, `unexpand`, `nl`, and `od` frontends. |
+
+## Three-Tier Assurance Boundary
+
+VictoriOS separates verification claims into three explicit assurance tiers:
+
+1. **Explicitly Trusted Components (`TCB`):** Assembly stubs, linker scripts, `UEFI` firmware handoff, and hardware/MMIO semantics documented below.
+2. **Symbolically Verified Shared Production Headers:** Pure freestanding C++23 modules under `include/victorios/` checked with `ESBMC`, `Z3`, and host `GTest` within documented loop and input bounds.
+3. **Integration Orchestration Boundary:** Ring-0 kernel orchestration units and Ring-3 server dispatch units verified through lock-hierarchy checks, sanitiser/fuzzer suites, and `SMP` `QEMU` integration tests. End-to-end refinement proofs between orchestration code and abstract `TLA+` models remain an explicit future obligation.
 
 ## Maintenance Rules
 

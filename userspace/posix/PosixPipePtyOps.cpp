@@ -1,10 +1,18 @@
 #include "PosixInternal.hpp"
 
+/// @brief Evaluate `poll()` wire readiness for `/dev/fb0` and `/dev/input0`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
+uint64_t pollDevFbInputFd(const victorios::sys::FdEntry& entry, bool& outExternal, int64_t& outRc) noexcept;
+/// @brief Evaluate `poll()` wire readiness for a `MountProvider` descriptor.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
+uint64_t pollMountProviderFd(const victorios::sys::FdEntry& entry, bool& outExternal, int64_t& outRc) noexcept;
+
 /// @brief Roll back partially allocated pipe descriptors on `EMFILE`.
 /// @param proc Calling process entry.
 /// @param pipeIdx Allocated local or VFS pipe identifier.
 /// @param rfd Read descriptor number, or `-1`.
 /// @param wfd Write descriptor number, or `-1`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
 static void rollbackPipeAlloc(victorios::sys::ProcessEntry& proc, int32_t pipeIdx, int32_t rfd, int32_t wfd) noexcept
 {
     if (rfd >= 0) {
@@ -31,6 +39,7 @@ static void rollbackPipeAlloc(victorios::sys::ProcessEntry& proc, int32_t pipeId
 
 /// @brief Handle `PosixOp::Pipe`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
 static void handlePipe(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -51,8 +60,8 @@ static void handlePipe(RequestContext& ctx) noexcept
         }
     }
     if (pipeIdx < 0) {
-        victorios::ipc::IpcMessage vReq { };
-        victorios::ipc::IpcMessage vRep { };
+        victorios::ipc::IpcMessage vReq {};
+        victorios::ipc::IpcMessage vRep {};
         vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::PipeCreate);
         if ((victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep) != 0LL)
             || (static_cast<int64_t>(vRep.regs[0]) != 0LL)) {
@@ -78,6 +87,7 @@ static void handlePipe(RequestContext& ctx) noexcept
 /// @brief Compute `poll` readiness events for a pipe descriptor.
 /// @param ctx Active request context.
 /// @param entry Pipe file descriptor entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
 static void pollPipeFd(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     const victorios::fs::PipeBuffer* lp = getLocalPipe(entry.backendId);
@@ -103,8 +113,8 @@ static void pollPipeFd(RequestContext& ctx, const victorios::sys::FdEntry& entry
         ctx.rep.regs[1] = static_cast<uint64_t>(events);
         return;
     }
-    victorios::ipc::IpcMessage vReq { };
-    victorios::ipc::IpcMessage vRep { };
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
     vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::PipePoll);
     vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
     vReq.regs[1] = (entry.kind == victorios::sys::FdKind::PipeWrite) ? 1ULL : 0ULL;
@@ -120,6 +130,7 @@ static void pollPipeFd(RequestContext& ctx, const victorios::sys::FdEntry& entry
 /// @param pair Active local socketpair.
 /// @param end Endpoint index (`0` or `1`).
 /// @return True when writes do not block and peer remains open.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
 static bool isLocalUnixTxReady(const LocalUnixPair& pair, size_t end) noexcept
 {
     const size_t peer                      = 1U - end;
@@ -132,6 +143,7 @@ static bool isLocalUnixTxReady(const LocalUnixPair& pair, size_t end) noexcept
 /// @param pair Active local socketpair.
 /// @param end Endpoint index (`0` or `1`).
 /// @return Readiness event bitmask.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
 static uint32_t pollLocalUnixPair(const LocalUnixPair& pair, size_t end) noexcept
 {
     const size_t peer                      = 1U - end;
@@ -150,17 +162,21 @@ static uint32_t pollLocalUnixPair(const LocalUnixPair& pair, size_t end) noexcep
 /// @brief Compute `poll` readiness events for a socket descriptor.
 /// @param ctx Active request context.
 /// @param entry Socket file descriptor entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
 static void pollSocketFd(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     size_t end                = 0U;
     const LocalUnixPair* pair = getLocalUnixPair(entry.backendId, end);
     if (pair != nullptr) {
+        uint32_t ev = pollLocalUnixPair(*pair, end);
+        if (hasPendingUnixScmRights(entry.backendId))
+            ev |= 0x01U;
         ctx.rep.regs[0] = 0ULL;
-        ctx.rep.regs[1] = static_cast<uint64_t>(pollLocalUnixPair(*pair, end));
+        ctx.rep.regs[1] = static_cast<uint64_t>(ev);
         return;
     }
-    victorios::ipc::IpcMessage nReq { };
-    victorios::ipc::IpcMessage nRep { };
+    victorios::ipc::IpcMessage nReq {};
+    victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::PollFd);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
     if (victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep) != 0LL) {
@@ -169,10 +185,80 @@ static void pollSocketFd(RequestContext& ctx, const victorios::sys::FdEntry& ent
     }
     ctx.rep.regs[0] = nRep.regs[0];
     ctx.rep.regs[1] = nRep.regs[1];
+    if ((static_cast<int64_t>(nRep.regs[0]) == 0LL) && hasPendingUnixScmRights(entry.backendId))
+        ctx.rep.regs[1] |= 0x01ULL;
+}
+
+/// @brief Poll a console or pipe descriptor for wire readiness.
+/// @param ctx Active request context.
+/// @param entry Open descriptor entry.
+/// @param outExternal Set true when external polling is required.
+/// @param outRc Receives status code (`0` or negative errno).
+/// @param outHandled Set true when `entry.kind` matched console or pipe.
+/// @return Wire readiness mask.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
+static uint64_t pollConsoleOrPipe(RequestContext& ctx, const victorios::sys::FdEntry& entry, bool& outExternal,
+    int64_t& outRc, bool& outHandled) noexcept
+{
+    outHandled = true;
+    if (entry.kind == victorios::sys::FdKind::Console) {
+        outExternal = true;
+        victorios::ipc::IpcMessage vReq {};
+        victorios::ipc::IpcMessage vRep {};
+        vReq.label          = static_cast<uint64_t>(victorios::ipc::VfsOp::ConsolePoll);
+        const bool ok       = (victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep) == 0LL);
+        const int64_t ready = ok ? static_cast<int64_t>(vRep.regs[0]) : 0LL;
+        return ready > 0LL ? 0x101ULL : 0x100ULL;
+    }
+    if ((entry.kind == victorios::sys::FdKind::PipeRead) || (entry.kind == victorios::sys::FdKind::PipeWrite)) {
+        if (getLocalPipe(entry.backendId) == nullptr)
+            outExternal = true;
+        pollPipeFd(ctx, entry);
+        outRc = static_cast<int64_t>(ctx.rep.regs[0]);
+        return ctx.rep.regs[1];
+    }
+    outHandled = false;
+    return 0ULL;
+}
+
+/// @brief Evaluate wire `pollKind` readiness for one open descriptor entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-15
+uint64_t evaluateFdPollKind(
+    RequestContext& ctx, const victorios::sys::FdEntry& entry, bool& outExternal, int64_t& outRc) noexcept
+{
+    outExternal      = false;
+    outRc            = 0LL;
+    bool handled     = false;
+    const uint64_t r = pollConsoleOrPipe(ctx, entry, outExternal, outRc, handled);
+    if (handled)
+        return r;
+    if (entry.kind == victorios::sys::FdKind::Socket) {
+        size_t end = 0U;
+        if (getLocalUnixPair(entry.backendId, end) == nullptr)
+            outExternal = true;
+        pollSocketFd(ctx, entry);
+        outRc = static_cast<int64_t>(ctx.rep.regs[0]);
+        return ctx.rep.regs[1];
+    }
+    if ((entry.kind == victorios::sys::FdKind::PtyMaster) || (entry.kind == victorios::sys::FdKind::PtySlave)) {
+        uint32_t events = 0U;
+        if (entry.kind == victorios::sys::FdKind::PtyMaster)
+            outRc = posixState().ptys.pollMaster(entry.backendId, events);
+        else
+            outRc = posixState().ptys.pollSlave(entry.backendId, events);
+        return static_cast<uint64_t>(events);
+    }
+    if ((entry.kind == victorios::sys::FdKind::Framebuffer) || (entry.kind == victorios::sys::FdKind::InputDevice)) {
+        return pollDevFbInputFd(entry, outExternal, outRc);
+    }
+    if (entry.kind == victorios::sys::FdKind::MountProvider)
+        return pollMountProviderFd(entry, outExternal, outRc);
+    return 0x05ULL;
 }
 
 /// @brief Handle `PosixOp::PollFd`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePollFd(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry
@@ -181,39 +267,18 @@ static void handlePollFd(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrBadCap);
         return;
     }
-    if (entry->kind == victorios::sys::FdKind::Console) {
-        const int64_t ready = victorios::user::rawSyscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole), 0ULL, 0ULL, 1ULL);
-        ctx.rep.regs[0] = 0ULL;
-        ctx.rep.regs[1] = ready > 0LL ? 0x101ULL : 0x100ULL;
-        return;
-    }
-    if ((entry->kind == victorios::sys::FdKind::PipeRead) || (entry->kind == victorios::sys::FdKind::PipeWrite)) {
-        pollPipeFd(ctx, *entry);
-        return;
-    }
-    if (entry->kind == victorios::sys::FdKind::Socket) {
-        pollSocketFd(ctx, *entry);
-        return;
-    }
-    if ((entry->kind == victorios::sys::FdKind::PtyMaster) || (entry->kind == victorios::sys::FdKind::PtySlave)) {
-        uint32_t events      = 0U;
-        PosixServerState& st = posixState();
-        const int64_t rc     = (entry->kind == victorios::sys::FdKind::PtyMaster)
-            ? st.ptys.pollMaster(entry->backendId, events)
-            : st.ptys.pollSlave(entry->backendId, events);
-        ctx.rep.regs[0]      = static_cast<uint64_t>(rc);
-        ctx.rep.regs[1]      = static_cast<uint64_t>(events);
-        return;
-    }
-    ctx.rep.regs[0] = 0ULL;
-    ctx.rep.regs[1] = 0x05ULL;
+    bool external       = false;
+    int64_t rc          = 0LL;
+    const uint64_t kind = evaluateFdPollKind(ctx, *entry, external, rc);
+    ctx.rep.regs[0]     = static_cast<uint64_t>(rc);
+    ctx.rep.regs[1]     = kind;
 }
 
 /// @brief Handler signature for one `PtyCtlOp` sub-operation.
 using PtyCtlHandler = void (*)(RequestContext&, const victorios::sys::FdEntry&) noexcept;
 
 /// @brief Route entry pairing one `PtyCtlOp` with its handler function.
+/// @satisfies VICTORIOS-VTY-004-03
 struct PtyCtlRoute {
     /// @brief Target PTY control sub-operation.
     victorios::sys::PtyCtlOp op;
@@ -224,13 +289,14 @@ struct PtyCtlRoute {
 /// @brief Handle `PtyCtlOp::Ptsname`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyPtsname(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     if ((entry.kind != victorios::sys::FdKind::PtyMaster) || !posixState().ptys.isActive(entry.backendId)) {
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNotTty);
         return;
     }
-    char pBuf[32] { };
+    char pBuf[32] {};
     const size_t pLen = victorios::sys::PtyTable::formatPtsPath(entry.backendId, pBuf, sizeof(pBuf));
     if (pLen == 0U) {
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
@@ -244,6 +310,7 @@ static void handlePtyPtsname(RequestContext& ctx, const victorios::sys::FdEntry&
 /// @brief Handle `PtyCtlOp::Unlockpt`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyUnlockpt(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     if (entry.kind != victorios::sys::FdKind::PtyMaster) {
@@ -256,6 +323,7 @@ static void handlePtyUnlockpt(RequestContext& ctx, const victorios::sys::FdEntry
 /// @brief Handle `PtyCtlOp::GetPtn`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyGetPtn(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     if ((entry.kind != victorios::sys::FdKind::PtyMaster) || !posixState().ptys.isActive(entry.backendId)) {
@@ -269,10 +337,11 @@ static void handlePtyGetPtn(RequestContext& ctx, const victorios::sys::FdEntry& 
 /// @brief Handle `PtyCtlOp::Tcgetattr`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyTcgetattr(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     PosixServerState& st = posixState();
-    victorios::sys::PtyTermios t { };
+    victorios::sys::PtyTermios t {};
     int64_t rc = 0LL;
     if (entry.kind == victorios::sys::FdKind::Console)
         t = st.consoleTermios;
@@ -286,16 +355,19 @@ static void handlePtyTcgetattr(RequestContext& ctx, const victorios::sys::FdEntr
 /// @brief Handle `PtyCtlOp::Tcsetattr`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyTcsetattr(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     PosixServerState& st = posixState();
-    victorios::sys::PtyTermios t { };
+    victorios::sys::PtyTermios t {};
     copyToObject(t, ctx.clientBuf->data);
     if (entry.kind == victorios::sys::FdKind::Console) {
-        st.consoleTermios      = t;
-        const uint64_t modeCmd = (t.c_lflag & victorios::sys::kICanon) != 0U ? 3ULL : 2ULL;
-        (void)victorios::user::rawSyscall3(
-            static_cast<uint64_t>(victorios::abi::SyscallNumber::ReadConsole), 0ULL, 0ULL, modeCmd);
+        st.consoleTermios = t;
+        victorios::ipc::IpcMessage vReq {};
+        victorios::ipc::IpcMessage vRep {};
+        vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::ConsoleSetMode);
+        vReq.regs[0] = (t.c_lflag & victorios::sys::kICanon) != 0U ? 1ULL : 0ULL;
+        (void)victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep);
         ctx.rep.regs[0] = 0ULL;
         ctx.rep.regs[1] = 1ULL;
         return;
@@ -308,15 +380,26 @@ static void handlePtyTcsetattr(RequestContext& ctx, const victorios::sys::FdEntr
 /// @brief Handle `PtyCtlOp::Tcgetwinsize`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyTcgetwinsize(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     PosixServerState& st = posixState();
-    victorios::sys::PtyWinsize ws { };
+    victorios::sys::PtyWinsize ws {};
     int64_t rc = 0LL;
-    if (entry.kind == victorios::sys::FdKind::Console)
+    if (entry.kind == victorios::sys::FdKind::Console) {
         ws = st.consoleWinsize;
-    else
+        if (!st.consoleWinsizeOverridden) {
+            victorios::ipc::IpcMessage vReq {};
+            victorios::ipc::IpcMessage vRep {};
+            vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::ConsoleGetWinsize);
+            if ((victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep) == 0LL) && (vRep.regs[0] > 0ULL)) {
+                ws.ws_col = static_cast<uint16_t>(vRep.regs[0] & 0xFFFFULL);
+                ws.ws_row = static_cast<uint16_t>((vRep.regs[0] >> 16U) & 0xFFFFULL);
+            }
+        }
+    } else {
         rc = st.ptys.getWinsize(entry.backendId, ws);
+    }
     if (rc == 0LL)
         copyFromObject(ctx.clientBuf->data, ws);
     ctx.rep.regs[0] = static_cast<uint64_t>(rc);
@@ -325,14 +408,16 @@ static void handlePtyTcgetwinsize(RequestContext& ctx, const victorios::sys::FdE
 /// @brief Handle `PtyCtlOp::Tcsetwinsize`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyTcsetwinsize(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     PosixServerState& st = posixState();
-    victorios::sys::PtyWinsize ws { };
+    victorios::sys::PtyWinsize ws {};
     copyToObject(ws, ctx.clientBuf->data);
     if (entry.kind == victorios::sys::FdKind::Console) {
-        st.consoleWinsize = ws;
-        ctx.rep.regs[0]   = 0ULL;
+        st.consoleWinsize           = ws;
+        st.consoleWinsizeOverridden = true;
+        ctx.rep.regs[0]             = 0ULL;
         return;
     }
     const int64_t rc = st.ptys.setWinsize(entry.backendId, ws);
@@ -344,9 +429,12 @@ static void handlePtyTcsetwinsize(RequestContext& ctx, const victorios::sys::FdE
 /// @brief Handle `PtyCtlOp::Tiocsctty`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-VTY-004-03
 static void handlePtyTiocsctty(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     if (entry.kind == victorios::sys::FdKind::Console) {
+        if (ctx.proc != nullptr)
+            ctx.proc->cttyPtyId = -2;
         ctx.rep.regs[0] = 0ULL;
         return;
     }
@@ -370,6 +458,7 @@ static void handlePtyTiocsctty(RequestContext& ctx, const victorios::sys::FdEntr
 /// @brief Handle `PtyCtlOp::Tcgetpgrp`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
 static void handlePtyTcgetpgrp(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     const int32_t fallback = ctx.proc != nullptr ? ctx.proc->pid : 1;
@@ -387,6 +476,7 @@ static void handlePtyTcgetpgrp(RequestContext& ctx, const victorios::sys::FdEntr
 /// @param pgrp Target process group identifier.
 /// @param sid Session identifier.
 /// @return True when `pgrp` exists inside session `sid`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
 static bool hasProcessGroupInSession(int32_t pgrp, int32_t sid) noexcept
 {
     PosixServerState& st = posixState();
@@ -405,9 +495,12 @@ static bool hasProcessGroupInSession(int32_t pgrp, int32_t sid) noexcept
 /// @brief Handle `PtyCtlOp::Tcsetpgrp`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
 static void handlePtyTcsetpgrp(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
     if (entry.kind == victorios::sys::FdKind::Console) {
+        if (ctx.proc != nullptr)
+            ctx.proc->cttyPtyId = -2;
         ctx.rep.regs[0] = 0ULL;
         return;
     }
@@ -432,9 +525,10 @@ static void handlePtyTcsetpgrp(RequestContext& ctx, const victorios::sys::FdEntr
 /// @brief Handle `PtyCtlOp::Ttyname`.
 /// @param ctx Active request context.
 /// @param entry Open terminal descriptor entry.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
 static void handlePtyTtyname(RequestContext& ctx, const victorios::sys::FdEntry& entry) noexcept
 {
-    char nBuf[32] { };
+    char nBuf[32] {};
     size_t nLen = 0U;
     if (entry.kind == victorios::sys::FdKind::Console) {
         victorios::sys::ProcFs::appendText(nBuf, sizeof(nBuf), nLen, "/dev/console");
@@ -454,6 +548,7 @@ static void handlePtyTtyname(RequestContext& ctx, const victorios::sys::FdEntry&
 
 /// @brief Handle `PosixOp::PtyCtl`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
 static void handlePtyCtl(RequestContext& ctx) noexcept
 {
     const victorios::sys::FdEntry* entry
@@ -493,6 +588,7 @@ static void handlePtyCtl(RequestContext& ctx) noexcept
 
 /// @brief Handle `PosixOp::Tcgetsid`.
 /// @param ctx Active request context.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
 static void handleTcgetsid(RequestContext& ctx) noexcept
 {
     if (ctx.proc == nullptr) {
@@ -509,7 +605,7 @@ static void handleTcgetsid(RequestContext& ctx) noexcept
         ptyId = -2;
     else if ((entry->kind == victorios::sys::FdKind::PtyMaster) || (entry->kind == victorios::sys::FdKind::PtySlave))
         ptyId = entry->backendId;
-    if (ptyId < 0) {
+    if (ptyId == -1) {
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNotTty);
         return;
     }
@@ -518,11 +614,14 @@ static void handleTcgetsid(RequestContext& ctx) noexcept
 }
 
 /// @brief Dispatch pipe, polling, and pseudo-terminal operations.
+/// @satisfies VICTORIOS-SRV-POSIX-001-48
 bool dispatchPipePtyOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
 {
     static constexpr PosixOpRoute kRoutes[] = {
         { victorios::ipc::PosixOp::Pipe, &handlePipe },
         { victorios::ipc::PosixOp::PollFd, &handlePollFd },
+        { victorios::ipc::PosixOp::PollBatch, &handlePollBatch },
+        { victorios::ipc::PosixOp::PollEpochMap, &handlePollEpochMap },
         { victorios::ipc::PosixOp::PtyCtl, &handlePtyCtl },
         { victorios::ipc::PosixOp::Tcgetsid, &handleTcgetsid },
     };

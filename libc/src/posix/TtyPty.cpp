@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/fb.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -16,6 +17,7 @@
 namespace {
 
 /// @brief Compact `RTC` wire payload matching `victorios::hal::RtcDateTime`.
+/// @satisfies POSIX-2024-FD-001-05
 struct RtcWireTime {
     /// @brief Four-digit calendar year.
     uint16_t year;
@@ -47,10 +49,11 @@ static_assert(sizeof(struct winsize) == 8U);
 /// @param arg Third register argument.
 /// @param repOut Optional output `IPC` reply message.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int ptyCtlCall(int fd, uint64_t subCmd, uint64_t arg, victorios::ipc::IpcMessage* repOut) noexcept
 {
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), subCmd, arg, rep);
     if (repOut)
@@ -62,17 +65,18 @@ int ptyCtlCall(int fd, uint64_t subCmd, uint64_t arg, victorios::ipc::IpcMessage
 /// @param fd Open `/dev/rtc0` descriptor.
 /// @param tmOut Destination `9`-integer `rtc_time` buffer.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int rtcReadIoctl(int fd, void* tmOut) noexcept
 {
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::RtcTime, static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
     if (rc < 0LL)
         return victorios::libc::toErrno(rc);
-    RtcWireTime wire { };
+    RtcWireTime wire {};
     memcpy(&wire, victorios::libc::detail::syscallTransport().sharedBuffer()->data, sizeof(wire));
-    int rtcTm[9] { };
+    int rtcTm[9] {};
     rtcTm[0] = static_cast<int>(wire.second);
     rtcTm[1] = static_cast<int>(wire.minute);
     rtcTm[2] = static_cast<int>(wire.hour);
@@ -89,6 +93,7 @@ int rtcReadIoctl(int fd, void* tmOut) noexcept
 /// @brief Validate calendar fields inside an `rtc_time` integer array.
 /// @param rtcTm Nine-integer `rtc_time` array.
 /// @return True when all fields are within valid ranges.
+/// @satisfies POSIX-2024-FD-001-05
 bool isValidRtcTm(const int rtcTm[9]) noexcept
 {
     const int year = rtcTm[5] + 1900;
@@ -103,13 +108,14 @@ bool isValidRtcTm(const int rtcTm[9]) noexcept
 /// @param fd Open `/dev/rtc0` descriptor.
 /// @param tmIn Source `9`-integer `rtc_time` buffer.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int rtcWriteIoctl(int fd, const void* tmIn) noexcept
 {
-    int rtcTm[9] { };
+    int rtcTm[9] {};
     memcpy(rtcTm, tmIn, sizeof(rtcTm));
     if (!isValidRtcTm(rtcTm))
         return EINVAL;
-    RtcWireTime wire { };
+    RtcWireTime wire {};
     wire.year     = static_cast<uint16_t>(rtcTm[5] + 1900);
     wire.month    = static_cast<uint8_t>(rtcTm[4] + 1);
     wire.day      = static_cast<uint8_t>(rtcTm[3]);
@@ -121,7 +127,7 @@ int rtcWriteIoctl(int fd, const void* tmIn) noexcept
     wire.reserved = 0U;
     victorios::libc::detail::IpcLockGuard lock;
     memcpy(victorios::libc::detail::syscallTransport().sharedBuffer()->data, &wire, sizeof(wire));
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::RtcTime, static_cast<uint64_t>(fd), 1ULL, 0ULL, rep);
     return victorios::libc::toErrno(rc);
@@ -132,12 +138,13 @@ int rtcWriteIoctl(int fd, const void* tmIn) noexcept
 /// @param request Encoded `ioctl` request number.
 /// @param arg Pointer to `struct winsize`.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int ioctlWinSize(int fd, unsigned long request, void* arg) noexcept
 {
     if (!arg)
         return EINVAL;
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     if (request == TIOCGWINSZ) {
         const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
             victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 5ULL, 0ULL, rep);
@@ -156,13 +163,14 @@ int ioctlWinSize(int fd, unsigned long request, void* arg) noexcept
 /// @param fd Open file descriptor.
 /// @param arg Pointer to non-zero enable flag.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int ioctlNonBlock(int fd, void* arg) noexcept
 {
     if (!arg)
         return EINVAL;
     const int nonBlock = *static_cast<const int*>(arg);
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage gRep { };
+    victorios::ipc::IpcMessage gRep {};
     const int64_t curFlags = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), 3ULL, 0ULL, gRep);
     if (curFlags < 0LL)
@@ -172,7 +180,7 @@ int ioctlNonBlock(int fd, void* arg) noexcept
         nextFlags |= static_cast<uint64_t>(O_NONBLOCK);
     else
         nextFlags &= ~static_cast<uint64_t>(O_NONBLOCK);
-    victorios::ipc::IpcMessage sRep { };
+    victorios::ipc::IpcMessage sRep {};
     const int64_t sRc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(fd), 4ULL, nextFlags, sRep);
     return victorios::libc::toErrno(sRc);
@@ -184,6 +192,7 @@ int ioctlNonBlock(int fd, void* arg) noexcept
 /// @param arg Optional pointer argument.
 /// @param handled Set to true when the request was matched.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int ioctlPgrp(int fd, unsigned long request, void* arg, bool& handled) noexcept
 {
     handled = true;
@@ -210,6 +219,7 @@ int ioctlPgrp(int fd, unsigned long request, void* arg, bool& handled) noexcept
 /// @param arg Optional pointer argument.
 /// @param handled Set to true when the request was matched.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int ioctlPtyCtl(int fd, unsigned long request, void* arg, bool& handled) noexcept
 {
     constexpr unsigned long kTiocgptn   = 0x80045430UL;
@@ -218,7 +228,7 @@ int ioctlPtyCtl(int fd, unsigned long request, void* arg, bool& handled) noexcep
     if (request == kTiocgptn) {
         if (!arg)
             return EINVAL;
-        victorios::ipc::IpcMessage rep { };
+        victorios::ipc::IpcMessage rep {};
         const int err = ptyCtlCall(fd, 11ULL, 0ULL, &rep);
         if (err != 0)
             return err;
@@ -240,6 +250,7 @@ int ioctlPtyCtl(int fd, unsigned long request, void* arg, bool& handled) noexcep
 /// @param arg Pointer to `struct termios`.
 /// @param handled Set to true when the request was matched.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-05
 int ioctlTermios(int fd, unsigned long request, void* arg, bool& handled) noexcept
 {
     handled = true;
@@ -253,12 +264,39 @@ int ioctlTermios(int fd, unsigned long request, void* arg, bool& handled) noexce
     return 0;
 }
 
-/// @brief Handle `FIONBIO`, `FIONREAD`, and `RTC` ioctl requests.
+/// @brief Handle `FBIOGET_INFO` and `FBIOSET_MODE` framebuffer control requests.
+/// @param fd Open `/dev/fb0` descriptor.
+/// @param request Encoded `ioctl` request number.
+/// @param arg Optional pointer argument (`struct fb_info*` or `const uint32_t*`).
+/// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-27
+int ioctlFramebuffer(int fd, unsigned long request, void* arg) noexcept
+{
+    if (!arg)
+        return EINVAL;
+    victorios::libc::detail::IpcLockGuard lock;
+    victorios::ipc::IpcMessage rep {};
+    if (request == FBIOGET_INFO) {
+        const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
+            victorios::ipc::PosixOp::FbIoctl, static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
+        if (rc < 0LL)
+            return victorios::libc::toErrno(rc);
+        memcpy(arg, victorios::libc::detail::syscallTransport().sharedBuffer()->data, sizeof(struct fb_info));
+        return 0;
+    }
+    const uint32_t mode = *static_cast<const uint32_t*>(arg);
+    const int64_t rc    = victorios::libc::detail::ipcClient().posixCall(
+        victorios::ipc::PosixOp::FbIoctl, static_cast<uint64_t>(fd), 1ULL, static_cast<uint64_t>(mode), rep);
+    return victorios::libc::toErrno(rc);
+}
+
+/// @brief Handle `FIONBIO`, `FIONREAD`, `FBIO*`, and `RTC` ioctl requests.
 /// @param fd Open device descriptor.
 /// @param request Encoded `ioctl` request number.
 /// @param arg Optional pointer argument.
 /// @param handled Set to true when the request was matched.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-27
 int ioctlMiscDevice(int fd, unsigned long request, void* arg, bool& handled) noexcept
 {
     constexpr unsigned long kRtcRdTime  = 0x80247009UL;
@@ -272,6 +310,8 @@ int ioctlMiscDevice(int fd, unsigned long request, void* arg, bool& handled) noe
         *static_cast<int*>(arg) = 0;
         return 0;
     }
+    if (request == FBIOGET_INFO || request == FBIOSET_MODE)
+        return ioctlFramebuffer(fd, request, arg);
     if (request == kRtcRdTime)
         return arg ? rtcReadIoctl(fd, arg) : EINVAL;
     if (request == kRtcSetTime)
@@ -285,6 +325,7 @@ int ioctlMiscDevice(int fd, unsigned long request, void* arg, bool& handled) noe
 /// @param request Encoded `ioctl` request number.
 /// @param arg Optional pointer argument.
 /// @return Zero on success, or positive `errno` on failure.
+/// @satisfies POSIX-2024-FD-001-27
 int ioctlImpl(int fd, unsigned long request, void* arg) noexcept
 {
     if (request == TIOCGWINSZ || request == TIOCSWINSZ)
@@ -312,10 +353,11 @@ extern "C" {
 /// @brief Check whether descriptor `fd` refers to a terminal device.
 /// @param fd Open descriptor to test.
 /// @return `1` when `fd` is a terminal, or `0` with `errno` set.
+/// @satisfies POSIX-2024-FD-001-27
 int isatty(int fd)
 {
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::Isatty, static_cast<uint64_t>(fd), 0ULL, 0ULL, rep);
     if (rc < 0LL) {
@@ -330,12 +372,13 @@ int isatty(int fd)
 /// @param buf Destination string buffer.
 /// @param buflen Byte capacity of `buf`.
 /// @return Zero on success, or positive error number on failure.
+/// @satisfies POSIX-2024-FD-001-27
 int ttyname_r(int fd, char* buf, size_t buflen)
 {
     if (!buf || buflen == 0U)
         return EINVAL;
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 10ULL, 0ULL, rep);
     if (rc < 0LL)
@@ -350,9 +393,10 @@ int ttyname_r(int fd, char* buf, size_t buflen)
 /// @brief Return static terminal device pathname for `fd`.
 /// @param fd Open terminal descriptor.
 /// @return Static pathname string, or `NULL` on failure.
+/// @satisfies POSIX-2024-FD-001-27
 char* ttyname(int fd)
 {
-    static char sTtyBuf[128] { };
+    static char sTtyBuf[128] {};
     const int err = ttyname_r(fd, sTtyBuf, sizeof(sTtyBuf));
     if (err != 0) {
         errno = err;
@@ -365,6 +409,7 @@ char* ttyname(int fd)
 /// @param fd Open terminal descriptor.
 /// @param termios_p Output `termios` structure.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-27
 int tcgetattr(int fd, struct termios* termios_p)
 {
     if (!termios_p) {
@@ -372,7 +417,7 @@ int tcgetattr(int fd, struct termios* termios_p)
         return -1;
     }
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 3ULL, 0ULL, rep);
     if (rc < 0LL) {
@@ -388,6 +433,7 @@ int tcgetattr(int fd, struct termios* termios_p)
 /// @param optional_actions Application timing (`TCSANOW`, `TCSADRAIN`, `TCSAFLUSH`).
 /// @param termios_p Input `termios` structure.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-27
 int tcsetattr(int fd, int optional_actions, const struct termios* termios_p)
 {
     if (!termios_p) {
@@ -400,7 +446,7 @@ int tcsetattr(int fd, int optional_actions, const struct termios* termios_p)
     }
     victorios::libc::detail::IpcLockGuard lock;
     memcpy(victorios::libc::detail::syscallTransport().sharedBuffer()->data, termios_p, sizeof(*termios_p));
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const uint64_t flushFlag = (optional_actions == TCSAFLUSH) ? 1ULL : 0ULL;
     const int64_t rc         = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 4ULL, flushFlag, rep);
@@ -415,6 +461,7 @@ int tcsetattr(int fd, int optional_actions, const struct termios* termios_p)
 /// @param fd Open terminal descriptor.
 /// @param queue_selector Queue selector (`TCIFLUSH`, `TCOFLUSH`, `TCIOFLUSH`).
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-27
 int tcflush(int fd, int queue_selector)
 {
     if (queue_selector != TCIFLUSH && queue_selector != TCOFLUSH && queue_selector != TCIOFLUSH) {
@@ -429,6 +476,7 @@ int tcflush(int fd, int queue_selector)
 /// @brief Wait until all output written to `fd` transmits.
 /// @param fd Open terminal descriptor.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-27
 int tcdrain(int fd)
 {
     if (isatty(fd) == 0)
@@ -439,6 +487,7 @@ int tcdrain(int fd)
 /// @brief Extract input baud rate from `termios_p`.
 /// @param termios_p Terminal structure pointer.
 /// @return Input baud rate.
+/// @satisfies POSIX-2024-FD-001-28
 speed_t cfgetispeed(const struct termios* termios_p)
 {
     return termios_p ? termios_p->c_ispeed : B0;
@@ -447,6 +496,7 @@ speed_t cfgetispeed(const struct termios* termios_p)
 /// @brief Extract output baud rate from `termios_p`.
 /// @param termios_p Terminal structure pointer.
 /// @return Output baud rate.
+/// @satisfies POSIX-2024-FD-001-28
 speed_t cfgetospeed(const struct termios* termios_p)
 {
     return termios_p ? termios_p->c_ospeed : B0;
@@ -456,6 +506,7 @@ speed_t cfgetospeed(const struct termios* termios_p)
 /// @param termios_p Terminal structure pointer.
 /// @param speed New input baud rate.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-28
 int cfsetispeed(struct termios* termios_p, speed_t speed)
 {
     if (!termios_p) {
@@ -470,6 +521,7 @@ int cfsetispeed(struct termios* termios_p, speed_t speed)
 /// @param termios_p Terminal structure pointer.
 /// @param speed New output baud rate.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-28
 int cfsetospeed(struct termios* termios_p, speed_t speed)
 {
     if (!termios_p) {
@@ -482,6 +534,7 @@ int cfsetospeed(struct termios* termios_p, speed_t speed)
 
 /// @brief Configure `termios_p` for raw non-canonical input and output.
 /// @param termios_p Terminal structure pointer.
+/// @satisfies POSIX-2024-FD-001-28
 void cfmakeraw(struct termios* termios_p)
 {
     if (!termios_p)
@@ -498,9 +551,10 @@ void cfmakeraw(struct termios* termios_p)
 /// @brief Query foreground process group ID of terminal `fd`.
 /// @param fd Open terminal descriptor.
 /// @return Foreground process group ID, or `-1`.
+/// @satisfies POSIX-2024-FD-001-28
 pid_t tcgetpgrp(int fd)
 {
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int err = ptyCtlCall(fd, 8ULL, 0ULL, &rep);
     if (err != 0) {
         errno = err;
@@ -513,6 +567,7 @@ pid_t tcgetpgrp(int fd)
 /// @param fd Open terminal descriptor.
 /// @param pgrp Target foreground process group ID.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-28
 int tcsetpgrp(int fd, pid_t pgrp)
 {
     const int err = ptyCtlCall(fd, 9ULL, static_cast<uint64_t>(static_cast<int64_t>(pgrp)), nullptr);
@@ -526,10 +581,11 @@ int tcsetpgrp(int fd, pid_t pgrp)
 /// @brief Query session ID of the controlling terminal of `fd`.
 /// @param fd Open terminal descriptor.
 /// @return Session ID, or `-1`.
+/// @satisfies POSIX-2024-FD-001-28
 pid_t tcgetsid(int fd)
 {
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::Tcgetsid, static_cast<uint64_t>(static_cast<int64_t>(fd)), 0ULL, 0ULL, rep);
     if (rc < 0LL) {
@@ -543,6 +599,7 @@ pid_t tcgetsid(int fd)
 /// @param fd Open device or terminal descriptor.
 /// @param request Encoded `ioctl` request number.
 /// @return Zero or request-specific non-negative value, or `-1`.
+/// @satisfies POSIX-2024-FD-001-28
 int ioctl(int fd, unsigned long request, ...)
 {
     // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
@@ -561,6 +618,7 @@ int ioctl(int fd, unsigned long request, ...)
 /// @brief Open a new pseudoterminal master device.
 /// @param flags Open flags (`O_RDWR`, `O_NOCTTY`, `O_CLOEXEC`).
 /// @return Master file descriptor, or `-1`.
+/// @satisfies POSIX-2024-FD-001-28
 int posix_openpt(int flags)
 {
     return open("/dev/ptmx", flags, 0);
@@ -569,9 +627,10 @@ int posix_openpt(int flags)
 /// @brief Grant access to the slave pseudoterminal for `fd`.
 /// @param fd Master pseudoterminal descriptor.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-29
 int grantpt(int fd)
 {
-    char slaveName[64] { };
+    char slaveName[64] {};
     const int err = ptsname_r(fd, slaveName, sizeof(slaveName));
     if (err != 0) {
         errno = err;
@@ -583,6 +642,7 @@ int grantpt(int fd)
 /// @brief Unlock the slave pseudoterminal for `fd`.
 /// @param fd Master pseudoterminal descriptor.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-29
 int unlockpt(int fd)
 {
     const int err = ptyCtlCall(fd, 2ULL, 0ULL, nullptr);
@@ -598,12 +658,13 @@ int unlockpt(int fd)
 /// @param buf Destination buffer.
 /// @param buflen Byte capacity of `buf`.
 /// @return Zero on success, or positive error number on failure.
+/// @satisfies POSIX-2024-FD-001-29
 int ptsname_r(int fd, char* buf, size_t buflen)
 {
     if (!buf || buflen == 0U)
         return EINVAL;
     victorios::libc::detail::IpcLockGuard lock;
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     const int64_t rc = victorios::libc::detail::ipcClient().posixCall(
         victorios::ipc::PosixOp::PtyCtl, static_cast<uint64_t>(fd), 1ULL, 0ULL, rep);
     if (rc < 0LL)
@@ -618,9 +679,10 @@ int ptsname_r(int fd, char* buf, size_t buflen)
 /// @brief Return static slave pseudoterminal pathname for `fd`.
 /// @param fd Master pseudoterminal descriptor.
 /// @return Static slave pathname string, or `NULL` on failure.
+/// @satisfies POSIX-2024-FD-001-29
 char* ptsname(int fd)
 {
-    static char sPtsBuf[128] { };
+    static char sPtsBuf[128] {};
     const int err = ptsname_r(fd, sPtsBuf, sizeof(sPtsBuf));
     if (err != 0) {
         errno = err;
@@ -636,6 +698,7 @@ char* ptsname(int fd)
 /// @param termp Optional initial terminal attributes.
 /// @param winp Optional initial window dimensions.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-29
 int openpty(int* amaster, int* aslave, char* name, const struct termios* termp, const struct winsize* winp)
 {
     if (!amaster || !aslave) {
@@ -645,7 +708,7 @@ int openpty(int* amaster, int* aslave, char* name, const struct termios* termp, 
     const int master = posix_openpt(O_RDWR | O_NOCTTY);
     if (master < 0)
         return -1;
-    char slavePath[128] { };
+    char slavePath[128] {};
     if (grantpt(master) != 0 || unlockpt(master) != 0) {
         const int savedErr = errno;
         close(master);
@@ -679,6 +742,7 @@ int openpty(int* amaster, int* aslave, char* name, const struct termios* termp, 
 /// @brief Make `fd` the controlling terminal and standard streams of this process.
 /// @param fd Open slave pseudoterminal or terminal descriptor.
 /// @return Zero on success, or `-1`.
+/// @satisfies POSIX-2024-FD-001-29
 int login_tty(int fd)
 {
     (void)setsid();
@@ -697,6 +761,7 @@ int login_tty(int fd)
 /// @param termp Optional initial terminal attributes.
 /// @param winp Optional initial window dimensions.
 /// @return Child `PID` in parent, `0` in child, or `-1`.
+/// @satisfies POSIX-2024-FD-001-29
 pid_t forkpty(int* amaster, char* name, const struct termios* termp, const struct winsize* winp)
 {
     if (!amaster) {

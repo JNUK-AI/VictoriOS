@@ -25,7 +25,7 @@ TEST(IconvOpsTest, ConvertsUtf8Latin1AndAscii)
 {
     // Latin-1 "caf\xE9" -> UTF-8 "caf\xC3\xA9"
     const uint8_t latin[] = { 'c', 'a', 'f', 0xE9 };
-    uint8_t out[16] { };
+    uint8_t out[16] {};
     size_t outLen = 0U;
     EXPECT_EQ(iconvConvert({ IconvKind::Latin1ToUtf8, latin, sizeof(latin), out, sizeof(out) }, outLen), 0);
     EXPECT_EQ(outLen, 5U);
@@ -51,7 +51,7 @@ TEST(IconvOpsTest, ConvertsUtf8Latin1AndAscii)
     EXPECT_EQ(outLen, 2U);
 
     // Output overflow reports E2BIG (2).
-    uint8_t tiny[1] { };
+    uint8_t tiny[1] {};
     EXPECT_EQ(iconvConvert({ IconvKind::Latin1ToUtf8, latin, sizeof(latin), tiny, sizeof(tiny) }, outLen), 2);
 }
 
@@ -63,7 +63,7 @@ TEST(IconvOpsTest, Utf8CodecRoundTrips)
     ASSERT_TRUE(utf8Decode(euro, sizeof(euro), cp, used));
     EXPECT_EQ(cp, 0x20ACU);
     EXPECT_EQ(used, 3U);
-    uint8_t enc[4] { };
+    uint8_t enc[4] {};
     EXPECT_EQ(utf8Encode(enc, sizeof(enc), cp), 3U);
     EXPECT_EQ(std::memcmp(enc, euro, 3U), 0);
     const uint8_t ascii[] = { 'A' };
@@ -97,7 +97,7 @@ TEST(IconvOpsTest, HandlesFourByteUtf8PassthroughUnsupportedNullsAndOverflow)
     ASSERT_TRUE(utf8Decode(emoji, sizeof(emoji), cp, used));
     EXPECT_EQ(cp, 0x1F600U);
     EXPECT_EQ(used, 4U);
-    uint8_t enc[4] { };
+    uint8_t enc[4] {};
     EXPECT_EQ(utf8Encode(enc, sizeof(enc), 0x1F600U), 4U);
     EXPECT_EQ(std::memcmp(enc, emoji, 4U), 0);
 
@@ -115,7 +115,7 @@ TEST(IconvOpsTest, HandlesFourByteUtf8PassthroughUnsupportedNullsAndOverflow)
     EXPECT_EQ(utf8Encode(enc, 4U, 0x110000U), 0U);
 
     // Passthrough, Unsupported, null pointers, and E2BIG overflow paths.
-    uint8_t out[8] { };
+    uint8_t out[8] {};
     size_t outLen       = 0U;
     const uint8_t raw[] = { 'x', 0xC3, 0xA9 };
     EXPECT_EQ(iconvConvert({ IconvKind::Passthrough, raw, sizeof(raw), out, sizeof(out) }, outLen), 0);

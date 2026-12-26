@@ -1,18 +1,65 @@
 #pragma once
 
-#include "victorios/mm/UserSpace.hpp"
-
 #include <stddef.h>
 #include <stdint.h>
 
 /// @brief Fast x86_64 syscall/sysret Application Binary Interface (ABI) definitions and validators.
 namespace victorios::abi {
 
+/// @brief Exclusive upper canonical virtual address bound for Ring-3 user space.
+inline constexpr uint64_t kUserCanonicalLimit = 0x0000800000000000ULL;
+
+/// @brief `VmProtect` extension flag sealing `PT_GNU_RELRO` pages permanently read-only.
+inline constexpr uint64_t kVmProtSealRelro = 0x8ULL;
+
+/// @brief ABI signal number for bus errors (`SIGBUS`).
+inline constexpr int32_t kAbiSigBus = 7;
+
+/// @brief ABI signal number for invalid memory accesses (`SIGSEGV`).
+inline constexpr int32_t kAbiSigSegv = 11;
+
+/// @brief Maximum supplementary group identifiers tracked in IPC credentials (`NGROUPS_MAX`).
+inline constexpr uint32_t kMaxSuppGroups = 16U;
+
+/// @brief Sentinel capability slot index representing no capability transfer.
+inline constexpr uint32_t kInvalidCapSlot = 0xFFFFFFFFU;
+
+/// @brief Number of inline 64-bit payload registers carried inside one `IpcMessage`.
+inline constexpr size_t kIpcRegisterCount = 4U;
+
+/// @brief Empty tag base identifying a thread root capability table without coupling `sched` to `ipc`.
+/// @satisfies VICTORIOS-CXXABI-001-01
+struct CNodeTag {};
+
+/// @brief Register-carried synchronous Inter-Process Communication (IPC) payload.
+/// @satisfies VICTORIOS-CXXABI-001-01
+struct IpcMessage {
+    /// @brief Operation tag or protocol opcode defined by user servers.
+    uint64_t label { 0ULL };
+    /// @brief Kernel-stamped capability badge identifying the sending client.
+    uint64_t badge { 0ULL };
+    /// @brief Inline 64-bit message argument or return registers.
+    uint64_t regs[kIpcRegisterCount] {};
+    /// @brief Kernel-stamped thread identifier of the sending thread.
+    uint64_t senderTid { 0ULL };
+    /// @brief Kernel-stamped thread-group identifier of the sending process.
+    uint64_t senderTgid { 0ULL };
+    /// @brief Optional source capability slot in the sender CNode to delegate.
+    uint32_t transferCapSlot { kInvalidCapSlot };
+    /// @brief Destination capability slot in the receiver CNode when delegating a handle.
+    uint32_t recvCapSlot { kInvalidCapSlot };
+};
+
 /// @brief Kernel timer tick rate in hertz, shared by the kernel and `libc` tick conversions.
 inline constexpr uint64_t kTimerHz = 100ULL;
 
-/// @brief Default `RLIMIT_AS` current limit in bytes (256 MB), shared by the kernel and the posix server.
-inline constexpr uint64_t kDefaultRlimitAs = 268435456ULL;
+/// @brief Default `RLIMIT_AS` limit in bytes (`70.37 TB` user virtual arena).
+/// @satisfies VICTORIOS-CXXABI-001-01
+inline constexpr uint64_t kDefaultRlimitAs = 70368744177664ULL;
+
+/// @brief Maximum single anonymous `VmMap` request size in bytes (`70.37 TB` user arena).
+/// @satisfies VICTORIOS-CXXABI-001-01
+inline constexpr uint64_t kMaxVmMapBytes = 70368744177664ULL;
 
 /// @brief Nanoseconds per kernel timer tick (`1e9 / kTimerHz`).
 inline constexpr uint64_t kNsPerTick = 1000000000ULL / kTimerHz;
@@ -59,8 +106,13 @@ inline constexpr uint32_t kMsrKernelGsBase = 0xC0000102U;
 /// @brief Maximum byte length accepted by kSysWriteDebug in one call.
 inline constexpr uint64_t kMaxDebugWriteBytes = 4096ULL;
 
-/// @brief Maximum byte length accepted by `ExecImage` for a Ring-3 executable image.
-inline constexpr uint64_t kMaxExecImageBytes = 4194304ULL;
+/// @brief Maximum byte length accepted by `ExecImage` for a Ring-3 executable (`256 MB`).
+/// @satisfies VICTORIOS-CXXABI-001-01
+inline constexpr uint64_t kMaxExecImageBytes = 268435456ULL;
+
+/// @brief Static `.bss` fallback staging buffer size for `ExecImage` (`4 MB`).
+/// @satisfies VICTORIOS-CXXABI-001-01
+inline constexpr uint64_t kFallbackExecImageBytes = 4194304ULL;
 
 /// @brief Negative errno return value when an operation is not permitted (`-EPERM`).
 inline constexpr int64_t kErrPerm = -1LL;
@@ -165,7 +217,7 @@ inline constexpr int64_t kErrNotSock = -88LL;
 inline constexpr int64_t kErrDestAddrReq = -89LL;
 
 /// @brief Negative errno return value when a message exceeds buffer bounds (`-EMSGSIZE`).
-inline constexpr int64_t kErrMsgSize = -7LL;
+inline constexpr int64_t kErrMsgSize = -90LL;
 
 /// @brief Negative errno return value when a socket option is unsupported (`-ENOPROTOOPT`).
 inline constexpr int64_t kErrNoProtoOpt = -92LL;
@@ -210,6 +262,7 @@ inline constexpr int64_t kErrAlready = -114LL;
 inline constexpr int64_t kErrInProgress = -115LL;
 
 /// @brief System call numbers implemented across Milestones 3 through 5.
+/// @satisfies VICTORIOS-CXXABI-001-01
 enum class SyscallNumber : uint64_t {
     /// @brief Write a canonical Ring-3 string buffer to the kernel debug console.
     WriteDebug = 1ULL,
@@ -328,6 +381,7 @@ enum class SyscallNumber : uint64_t {
 };
 
 /// @brief Per-CPU scratch block referenced through GS after SWAPGS.
+/// @satisfies VICTORIOS-CXXABI-001-01
 struct PerCpuData {
     /// @brief Ring-0 kernel stack pointer loaded at %gs:0 on syscall entry.
     uint64_t kernelRsp { 0ULL };
@@ -342,6 +396,7 @@ static_assert(offsetof(PerCpuData, userRspScratch) == 8U, "PerCpuData::userRspSc
 static_assert(offsetof(PerCpuData, cpuId) == 16U, "PerCpuData::cpuId must be at offset 16");
 
 /// @brief Saved register and argument frame pushed by Syscall.S for syscallDispatch.
+/// @satisfies VICTORIOS-ABI-001-01
 struct [[gnu::packed]] SyscallFrame {
     /// @brief Saved callee register R15.
     uint64_t r15;
@@ -383,6 +438,7 @@ static_assert(sizeof(SyscallFrame) == 128U, "SyscallFrame must be 128 bytes");
 /// @param kernelCs Ring-0 code selector placed in bits [47:32].
 /// @param sysretBase Selector base placed in bits [63:48] (user SS = base+8, CS = base+16).
 /// @return Encoded 64-bit IA32_STAR MSR value.
+/// @satisfies VICTORIOS-CXXABI-001-01
 constexpr uint64_t encodeStarMsr(uint16_t kernelCs, uint16_t sysretBase) noexcept
 {
     return (static_cast<uint64_t>(sysretBase) << 48U) | (static_cast<uint64_t>(kernelCs) << 32U);
@@ -391,9 +447,10 @@ constexpr uint64_t encodeStarMsr(uint16_t kernelCs, uint16_t sysretBase) noexcep
 /// @brief Check whether addr lies strictly inside lower-half canonical user space.
 /// @param addr Virtual byte address to validate.
 /// @return True when addr is non-zero and below kUserCanonicalLimit.
+/// @satisfies VICTORIOS-SEC-MEM-002
 constexpr bool isCanonicalUserAddress(uint64_t addr) noexcept
 {
-    return (addr != 0ULL) && (addr < victorios::mm::kUserCanonicalLimit);
+    return (addr != 0ULL) && (addr < kUserCanonicalLimit);
 }
 
 /// @brief Validate that a Ring-3 memory buffer lies inside canonical user space within maxBytes.
@@ -401,19 +458,21 @@ constexpr bool isCanonicalUserAddress(uint64_t addr) noexcept
 /// @param length Byte count of the user buffer.
 /// @param maxBytes Inclusive maximum allowed buffer length in bytes.
 /// @return True when non-null, positive, within maxBytes, and free of overflow into kernel space.
+/// @satisfies VICTORIOS-SEC-MEM-002
 constexpr bool isValidUserRange(uint64_t base, uint64_t length, uint64_t maxBytes) noexcept
 {
     if ((base == 0ULL) || (length == 0ULL) || (length > maxBytes))
         return false;
-    if (base >= victorios::mm::kUserCanonicalLimit)
+    if (base >= kUserCanonicalLimit)
         return false;
-    return length <= (victorios::mm::kUserCanonicalLimit - base);
+    return length <= (kUserCanonicalLimit - base);
 }
 
 /// @brief Validate that a Ring-3 memory buffer lies entirely within canonical user space.
 /// @param base Virtual base address of the user buffer.
 /// @param length Byte count of the user buffer.
 /// @return True when non-null, within kMaxDebugWriteBytes, and free of overflow into kernel space.
+/// @satisfies VICTORIOS-SEC-MEM-002
 constexpr bool isValidUserBuffer(uint64_t base, uint64_t length) noexcept
 {
     return isValidUserRange(base, length, kMaxDebugWriteBytes);

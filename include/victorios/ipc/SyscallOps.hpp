@@ -16,6 +16,7 @@ namespace victorios::ipc {
 inline constexpr uint64_t kNsPerSecond = 1000000000ULL;
 
 /// @brief Outcome of a `CapRevoke` slot operation including optional shared-region cleanup.
+/// @satisfies VICTORIOS-IPC-002-01
 struct CapRevokeOutcome {
     /// @brief Signed syscall status (`0` on success, or `kErrBadCap`).
     int64_t status { 0LL };
@@ -26,7 +27,7 @@ struct CapRevokeOutcome {
 };
 
 /// @brief Validate a 64-bit capability slot index, kind, and required rights without 32-bit truncation.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-01`
 /// @param rootCNode Caller root `CNode` pointer.
 /// @param capSlot Raw 64-bit capability slot index from user space.
 /// @param expectedKind Expected capability object kind.
@@ -53,15 +54,69 @@ constexpr const Capability* resolveCapability(const CNode* rootCNode, uint64_t c
     return cap;
 }
 
+/// @brief Validate a capability snapshot against an expected object kind and required rights bitmask.
+/// @satisfies `VICTORIOS-IPC-002-01`
+/// @param cap Capability value snapshot read from a `CNode`.
+/// @param expectedKind Expected capability object kind.
+/// @param requiredRights Bitmask of rights required on the capability.
+/// @return Zero on success, `kErrBadCap`, or `kErrPermission`.
+constexpr int64_t validateCapabilitySnapshot(
+    const Capability& cap, CapabilityKind expectedKind, uint32_t requiredRights) noexcept
+{
+    if (!cap.isValid() || (cap.kind != expectedKind))
+        return victorios::abi::kErrBadCap;
+    if (!cap.hasRights(requiredRights))
+        return victorios::abi::kErrPermission;
+    return 0LL;
+}
+
+/// @brief Expected object kind and required permission mask for capability lookup.
+/// @satisfies VICTORIOS-IPC-002-01
+struct CapabilityRequirement {
+    /// @brief Expected capability object kind.
+    CapabilityKind expectedKind { CapabilityKind::Null };
+    /// @brief Bitmask of rights required on the capability.
+    uint32_t requiredRights { 0U };
+};
+
+/// @brief Attempt a lock-free seqlock capability lookup and rights validation.
+/// @satisfies `VICTORIOS-IPC-002-01`
+/// @param rootCNode Caller root `CNode` pointer.
+/// @param capSlot Raw 64-bit capability slot index from user space.
+/// @param req Expected object kind and required rights bitmask.
+/// @param outCap Output validated capability snapshot on success.
+/// @param outErr Output error code (`0`, `kErrBadCap`, or `kErrPermission`).
+/// @return True when resolved without contention, or false when caller must fall back to `cnodeLock`.
+inline bool tryResolveCapabilitySnapshot(
+    const CNode* rootCNode, uint64_t capSlot, CapabilityRequirement req, Capability& outCap, int64_t& outErr) noexcept
+{
+    if ((rootCNode == nullptr) || (capSlot >= kCNodeSlots)) {
+        outCap.reset();
+        outErr = victorios::abi::kErrBadCap;
+        return true;
+    }
+    Capability snap {};
+    if (!rootCNode->tryReadSlotSnapshot(static_cast<uint32_t>(capSlot), snap))
+        return false;
+    outErr = validateCapabilitySnapshot(snap, req.expectedKind, req.requiredRights);
+    if (outErr == 0LL) {
+        outCap.copyFrom(snap);
+    } else {
+        outCap.reset();
+    }
+    return true;
+}
+
 /// @brief Mint a derived capability with bounds-checked 64-bit source and destination slot indices.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-01`
 /// @param rootCNode Caller root `CNode` pointer.
 /// @param srcSlot Raw 64-bit source capability slot index.
 /// @param dstSlot Raw 64-bit destination capability slot index.
 /// @param rightsMask Bitmask restricting permissions in the minted capability.
 /// @param badge Optional initial sender badge when the source badge is zero.
 /// @return Zero on success, `kErrBadCap`, or `kErrInvalidArg`.
-constexpr int64_t mintCapabilitySlot(
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates CNode seqlock via atomic builtin
+inline int64_t mintCapabilitySlot(
     CNode* rootCNode, uint64_t srcSlot, uint64_t dstSlot, uint32_t rightsMask, uint64_t badge) noexcept
 {
     if (rootCNode == nullptr)
@@ -76,11 +131,12 @@ constexpr int64_t mintCapabilitySlot(
 
 /// @brief Revoke a bounds-checked capability slot and report whether the kernel must destroy an owner-backed shared
 /// region.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-01`
 /// @param rootCNode Caller root `CNode` pointer.
 /// @param capSlot Raw 64-bit capability slot index to revoke.
 /// @return Revoke status and shared-region destruction metadata.
-constexpr CapRevokeOutcome revokeCapabilitySlot(CNode* rootCNode, uint64_t capSlot) noexcept
+// misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates CNode seqlock via atomic builtin
+inline CapRevokeOutcome revokeCapabilitySlot(CNode* rootCNode, uint64_t capSlot) noexcept
 {
     if ((rootCNode == nullptr) || (capSlot >= kCNodeSlots))
         return CapRevokeOutcome { victorios::abi::kErrBadCap, false, 0ULL };
@@ -96,12 +152,12 @@ constexpr CapRevokeOutcome revokeCapabilitySlot(CNode* rootCNode, uint64_t capSl
 }
 
 /// @brief Pack a register-only fast-path `IpcMessage` from `frame` with capability grants disabled.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-01`
 /// @param frame Saved syscall register frame holding label and four inline registers.
 /// @return Packed `IpcMessage` with invalid capability transfer slots.
 constexpr IpcMessage packFastIpcMessage(const victorios::abi::SyscallFrame& frame) noexcept
 {
-    IpcMessage msg { };
+    IpcMessage msg {};
     msg.label           = frame.arg1;
     msg.regs[0]         = frame.arg2;
     msg.regs[1]         = frame.arg3;
@@ -113,7 +169,7 @@ constexpr IpcMessage packFastIpcMessage(const victorios::abi::SyscallFrame& fram
 }
 
 /// @brief Unpack a fast-path `IpcCallFast` reply into `frame` output registers.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-01`
 /// @param reply Completed reply message from the server.
 /// @param frame Saved syscall register frame updated in place.
 constexpr void unpackFastCallReply(const IpcMessage& reply, victorios::abi::SyscallFrame& frame) noexcept
@@ -126,7 +182,7 @@ constexpr void unpackFastCallReply(const IpcMessage& reply, victorios::abi::Sysc
 }
 
 /// @brief Unpack a fast-path `IpcReplyRecvFast` received request into `frame` output registers.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-02`
 /// @param msg Received request message.
 /// @param frame Saved syscall register frame updated in place.
 constexpr void unpackFastReplyRecvRequest(const IpcMessage& msg, victorios::abi::SyscallFrame& frame) noexcept
@@ -140,7 +196,7 @@ constexpr void unpackFastReplyRecvRequest(const IpcMessage& msg, victorios::abi:
 }
 
 /// @brief Validate an `IoPort` capability, port range, direction flag, and read/write right.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-02`
 /// @param rootCNode Caller root `CNode` pointer.
 /// @param capSlot Raw 64-bit capability slot index.
 /// @param rawPort Raw 64-bit x86 `IO` port number.
@@ -168,7 +224,7 @@ constexpr int64_t validatePortIoCap(
 }
 
 /// @brief Validate an `Irq` capability and decode its bounded Global System Interrupt (`GSI`) number.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-02`
 /// @param rootCNode Caller root `CNode` pointer.
 /// @param capSlot Raw 64-bit capability slot index.
 /// @param requiredRight Required capability right (`kRightRead` or `kRightWrite`).
@@ -188,7 +244,7 @@ constexpr int64_t validateIrqCapGsi(
 }
 
 /// @brief Compute remaining positive monotonic ticks until `absRealNs` without 64-bit overflow.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-02`
 /// @param absRealNs Target absolute `CLOCK_REALTIME` deadline in nanoseconds.
 /// @param rtSec Current `CLOCK_REALTIME` seconds.
 /// @param rtNsec Current `CLOCK_REALTIME` nanoseconds (`0..999999999`).
@@ -211,7 +267,7 @@ constexpr uint64_t computeAbsRealRemainingTicks(uint64_t absRealNs, int64_t rtSe
 
 /// @brief Select the highest-priority blocked futex waiter on `phys`, breaking ties by First-In, First-Out (`FIFO`)
 /// sequence.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-02`
 /// @param scheduler Active scheduler containing thread control blocks.
 /// @param phys Physical futex key address.
 /// @return Highest-priority blocked waiter pointer, or `nullptr` when none wait on `phys`.
@@ -235,7 +291,7 @@ inline victorios::sched::ThreadControlBlock* selectBestFutexWaiter(
 }
 
 /// @brief Select the next runnable thread after an IPC block, preferring direct handoff to `woken`.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-02`
 /// @param scheduler Active scheduler instance.
 /// @param cpuId Executing logical `CPU` index.
 /// @param cur Outgoing blocked thread.
@@ -256,7 +312,7 @@ inline victorios::sched::ThreadControlBlock* selectHandoffNext(victorios::sched:
 }
 
 /// @brief Validate `SchedSetPolicy` policy, priority range, and real-time authorisation.
-/// @satisfies `VICTORIOS-IPC-002`
+/// @satisfies `VICTORIOS-IPC-002-02`
 /// @param policy Requested scheduling policy identifier.
 /// @param prio Requested scheduling priority.
 /// @param isPosixServer True when the caller is the authoritative `posix.elf` server.

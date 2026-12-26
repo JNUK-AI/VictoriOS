@@ -76,6 +76,7 @@ inline constexpr uint32_t kRtcSnapshotAttempts = 16U;
 
 /// @brief Calendar date and time snapshot exchanged across Ring-3 Inter-Process Communication (`IPC`) and Virtual File
 /// System (`VFS`) interfaces.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 struct RtcDateTime {
     /// @brief Full four-digit Gregorian year (`1970..9999`).
     uint16_t year { 1970U };
@@ -102,6 +103,7 @@ static_assert(sizeof(RtcDateTime) == 12U, "RtcDateTime must remain 12 bytes acro
 /// @brief Convert a two-digit BCD byte into plain unsigned binary.
 /// @param value Packed BCD byte (`0x00..0x99`).
 /// @return Decoded integer (`0..99`), or `0xFFU` when either nibble exceeds `9`.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr uint8_t bcdToBinary(uint8_t value) noexcept
 {
     const uint8_t high = static_cast<uint8_t>(static_cast<unsigned int>(value) >> 4U);
@@ -114,6 +116,7 @@ constexpr uint8_t bcdToBinary(uint8_t value) noexcept
 /// @brief Encode an unsigned value (`0..99`) into packed BCD representation.
 /// @param value Plain binary value (`0..99`).
 /// @return Packed BCD byte, or `0xFFU` when value exceeds `99`.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr uint8_t binaryToBcd(uint8_t value) noexcept
 {
     if (value > 99U)
@@ -124,6 +127,7 @@ constexpr uint8_t binaryToBcd(uint8_t value) noexcept
 /// @brief Determine whether a Gregorian year contains February 29.
 /// @param year Full four-digit Gregorian year.
 /// @return True when year is a leap year.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr bool isLeapYear(uint16_t year) noexcept
 {
     return ((year % 4U == 0U) && (year % 100U != 0U)) || (year % 400U == 0U);
@@ -133,6 +137,7 @@ constexpr bool isLeapYear(uint16_t year) noexcept
 /// @param year Full four-digit Gregorian year.
 /// @param month One-based month index (`1..12`).
 /// @return Number of days (`28..31`), or zero when month is out of bounds.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr uint8_t daysInMonth(uint16_t year, uint8_t month) noexcept
 {
     if ((month < 1U) || (month > 12U))
@@ -146,6 +151,7 @@ constexpr uint8_t daysInMonth(uint16_t year, uint8_t month) noexcept
 /// @brief Validate calendar and clock fields in RtcDateTime.
 /// @param dt Date and time record to check.
 /// @return True when year (`1970..9999`), month, day, hour, minute, and second lie in range.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr bool isValidDateTime(const RtcDateTime& dt) noexcept
 {
     if ((dt.year < 1970U) || (dt.year > 9999U))
@@ -162,6 +168,7 @@ constexpr bool isValidDateTime(const RtcDateTime& dt) noexcept
 /// @param dt UTC calendar date and time (`year >= 1970`).
 /// @param outEpoch Output seconds since `1970-01-01T00:00:00Z`.
 /// @return True when dt holds a valid post-epoch timestamp.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr bool dateTimeToEpochSeconds(const RtcDateTime& dt, int64_t& outEpoch) noexcept
 {
     if (!isValidDateTime(dt))
@@ -188,6 +195,7 @@ constexpr bool dateTimeToEpochSeconds(const RtcDateTime& dt, int64_t& outEpoch) 
 /// @param epochSec Seconds since `1970-01-01T00:00:00Z`.
 /// @param outDt Destination calendar date, time, weekday, and yearday structure.
 /// @return True when epochSec converts cleanly into `[1970..9999]`.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr bool epochSecondsToDateTime(int64_t epochSec, RtcDateTime& outDt) noexcept
 {
     if (epochSec < 0LL)
@@ -231,6 +239,7 @@ constexpr bool epochSecondsToDateTime(int64_t epochSec, RtcDateTime& outDt) noex
 /// @param out Destination ASCII character buffer.
 /// @param cap Byte capacity of out (must hold at least kRtcIso8601Length bytes).
 /// @return Byte count `kRtcIso8601Length` written, or zero on invalid input or small buffer.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 constexpr size_t formatIso8601(const RtcDateTime& dt, char* out, size_t cap) noexcept
 {
     if ((out == nullptr) || (cap < kRtcIso8601Length) || !isValidDateTime(dt))
@@ -262,6 +271,7 @@ constexpr size_t formatIso8601(const RtcDateTime& dt, char* out, size_t cap) noe
 
 /// @brief Freestanding CMOS RTC driver parameterized on a PortIoDevice transport.
 /// @tparam Io Static port I/O transport satisfying PortIoDevice.
+/// @satisfies VICTORIOS-SRV-DRV-001-02
 template <PortIoDevice Io> class CmosRtc {
 public:
     /// @brief Read one CMOS RTC register byte cleanly without disabling NMI.
@@ -298,11 +308,11 @@ public:
     /// @return True on valid consistent snapshot, or false on timeout or corrupt register data.
     static bool readDateTime(RtcDateTime& outDt, uint32_t maxPolls = 10000U) noexcept
     {
-        RawSnapshot curr { };
+        RawSnapshot curr {};
         if (!captureConsistentSnapshot(maxPolls, curr))
             return false;
 
-        RtcDateTime parsed { };
+        RtcDateTime parsed {};
         if (!decodeSnapshot(curr, parsed))
             return false;
 
@@ -318,7 +328,7 @@ public:
     /// @return True when the RTC snapshot validates and converts cleanly.
     static bool readEpochSeconds(int64_t& outEpoch, uint32_t maxPolls = 10000U) noexcept
     {
-        RtcDateTime dt { };
+        RtcDateTime dt {};
         if (!readDateTime(dt, maxPolls))
             return false;
         return dateTimeToEpochSeconds(dt, outEpoch);
@@ -333,7 +343,7 @@ public:
         if (!dateTimeToEpochSeconds(dt, epoch))
             return false;
 
-        RtcDateTime norm { };
+        RtcDateTime norm {};
         if (!epochSecondsToDateTime(epoch, norm))
             return false;
 
@@ -376,7 +386,7 @@ public:
     /// @return True on valid timestamp write, or false when epochSec is out of bounds.
     static bool writeEpochSeconds(int64_t epochSec) noexcept
     {
-        RtcDateTime dt { };
+        RtcDateTime dt {};
         if (!epochSecondsToDateTime(epochSec, dt))
             return false;
         return writeDateTime(dt);
@@ -384,6 +394,7 @@ public:
 
 private:
     /// @brief Raw register sample captured before and after rollover stability checks.
+    /// @satisfies VICTORIOS-SRV-DRV-001-06
     struct RawSnapshot {
         /// @brief Raw seconds byte (`0x00`).
         uint8_t second { 0U };

@@ -9,48 +9,31 @@ extern "C" {
 uint64_t __VERIFIER_nondet_ulong(void);
 }
 
-#if defined(__ESBMC__)
-extern "C" void __VERIFIER_assume(int condition);
-extern "C" void __VERIFIER_assert(int condition);
+extern "C" void __ESBMC_assume(bool);
+extern "C" void __ESBMC_assert(bool, const char*);
 /// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __VERIFIER_assume(condition)
+#define VICTORIOS_VERIFY_ASSUME(condition) __ESBMC_assume(static_cast<bool>(condition))
 /// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
-#elif defined(CPROVER)
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) __CPROVER_assume(condition)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) __CPROVER_assert((condition), #condition)
-#else
-#include <assert.h>
-/// @brief Constrain symbolic execution to paths where condition holds.
-#define VICTORIOS_VERIFY_ASSUME(condition) \
-    do {                                   \
-        if (!(condition))                  \
-            return;                        \
-    } while (0)
-/// @brief Assert that condition holds on every feasible execution path.
-#define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
-#endif
+#define VICTORIOS_VERIFY_ASSERT(condition) __ESBMC_assert(static_cast<bool>(condition), #condition)
 
 /// @brief Minimal fixed-pool PageFrameBackend for bounded model checking.
 struct MockFrameBackend {
     /// @brief Maximum number of synthetic 4 KiB page-table frames.
     static constexpr size_t kPoolSize = 7U;
     /// @brief Separate 1D table buffers to avoid 2D array pointer-aliasing blowup in Z3.
-    alignas(4096) static inline uint64_t t0[victorios::mm::kTableEntryCount] { };
+    alignas(4096) static inline uint64_t t0[victorios::mm::kTableEntryCount] {};
     /// @brief Synthetic page-table frame 1.
-    alignas(4096) static inline uint64_t t1[victorios::mm::kTableEntryCount] { };
+    alignas(4096) static inline uint64_t t1[victorios::mm::kTableEntryCount] {};
     /// @brief Synthetic page-table frame 2.
-    alignas(4096) static inline uint64_t t2[victorios::mm::kTableEntryCount] { };
+    alignas(4096) static inline uint64_t t2[victorios::mm::kTableEntryCount] {};
     /// @brief Synthetic page-table frame 3.
-    alignas(4096) static inline uint64_t t3[victorios::mm::kTableEntryCount] { };
+    alignas(4096) static inline uint64_t t3[victorios::mm::kTableEntryCount] {};
     /// @brief Synthetic page-table frame 4.
-    alignas(4096) static inline uint64_t t4[victorios::mm::kTableEntryCount] { };
+    alignas(4096) static inline uint64_t t4[victorios::mm::kTableEntryCount] {};
     /// @brief Synthetic page-table frame 5.
-    alignas(4096) static inline uint64_t t5[victorios::mm::kTableEntryCount] { };
+    alignas(4096) static inline uint64_t t5[victorios::mm::kTableEntryCount] {};
     /// @brief Synthetic page-table frame 6.
-    alignas(4096) static inline uint64_t t6[victorios::mm::kTableEntryCount] { };
+    alignas(4096) static inline uint64_t t6[victorios::mm::kTableEntryCount] {};
     /// @brief Bump allocation cursor inside the pool.
     size_t nextIndex { 0U };
 
@@ -114,12 +97,10 @@ static void verifyPageTableMapUnmap()
     VICTORIOS_VERIFY_ASSERT(!mapper.mapPage4K(pml4Phys, 0x400001ULL, 0x100000ULL, victorios::mm::kFlagUser));
     VICTORIOS_VERIFY_ASSERT(!mapper.mapPage4K(pml4Phys, 0x400000ULL, 0x100001ULL, victorios::mm::kFlagUser));
 
-    const uint64_t phys = 0x0000000000200000ULL;
+    const uint64_t phys     = 0x0000000000200000ULL;
     const uint64_t codePhys = 0x0000000000300000ULL;
 
-    const uint64_t rwNxFlags = victorios::mm::kFlagUser
-        | victorios::mm::kFlagWritable
-        | victorios::mm::kFlagNoExecute;
+    const uint64_t rwNxFlags = victorios::mm::kFlagUser | victorios::mm::kFlagWritable | victorios::mm::kFlagNoExecute;
 
     const uint64_t virt = 0x0000200000401000ULL;
     VICTORIOS_VERIFY_ASSERT(mapper.mapPage4K(pml4Phys, virt, phys, rwNxFlags));
@@ -147,11 +128,24 @@ static void verifyPageTableMapUnmap()
     VICTORIOS_VERIFY_ASSERT(mapper.updateLeaf4KFlags(
         pml4Phys, codeVirt, codePhys, victorios::mm::kFlagUser | victorios::mm::kFlagNoExecute));
     VICTORIOS_VERIFY_ASSERT(!mapper.translate(pml4Phys, codeVirt, resolved, outFlags));
-    uint64_t clearedPhys = 0ULL;
+    uint64_t clearedPhys  = 0ULL;
     uint64_t clearedFlags = 0ULL;
     VICTORIOS_VERIFY_ASSERT(mapper.clearLeaf4KAndGetPhys(pml4Phys, codeVirt, clearedPhys, clearedFlags));
     VICTORIOS_VERIFY_ASSERT(clearedPhys == codePhys);
     VICTORIOS_VERIFY_ASSERT((clearedFlags & victorios::mm::kFlagPresent) == 0ULL);
+
+    // Symbolic W^X and non-canonical 48-bit rejection (placed last to keep table SSA guards clean).
+    const uint64_t symFlags = __VERIFIER_nondet_ulong();
+    const bool rwxAttempt   = ((symFlags & victorios::mm::kFlagWritable) != 0ULL)
+        && ((symFlags & victorios::mm::kFlagNoExecute) == 0ULL);
+    if (rwxAttempt)
+        VICTORIOS_VERIFY_ASSERT(!mapper.mapPage4K(pml4Phys, 0x400000ULL, 0x100000ULL, symFlags));
+    VICTORIOS_VERIFY_ASSERT(
+        !mapper.mapPage4K(pml4Phys, 0x0000800000000000ULL, 0x100000ULL, victorios::mm::kFlagUser));
+    VICTORIOS_VERIFY_ASSERT(
+        !mapper.mapPage4K(pml4Phys, 0xFFFF7FFFFFFFE000ULL, 0x100000ULL, victorios::mm::kFlagNoExecute));
+    VICTORIOS_VERIFY_ASSERT(
+        !mapper.mapPage2M(pml4Phys, 0x0000800000000000ULL, 0x200000ULL, victorios::mm::kFlagNoExecute));
 }
 
 /// @brief Bounded model checking entry point for PageTable.hpp.

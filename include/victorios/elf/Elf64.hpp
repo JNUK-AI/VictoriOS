@@ -42,6 +42,12 @@ inline constexpr uint32_t kProgramTypeDynamic = 2U;
 inline constexpr uint32_t kProgramTypeInterp = 3U;
 /// @brief ELF64 program header type for thread-local storage (`TLS`) segments (`PT_TLS`).
 inline constexpr uint32_t kProgramTypeTls = 7U;
+/// @brief ELF64 program header type for unwind exception frames (`PT_GNU_EH_FRAME`).
+/// @satisfies VICTORIOS-CXXABI-003-01
+inline constexpr uint32_t kProgramTypeGnuEhFrame = 0x6474E550U;
+/// @brief ELF64 program header type for stack executability flags (`PT_GNU_STACK`).
+/// @satisfies VICTORIOS-CXXABI-003-01
+inline constexpr uint32_t kProgramTypeGnuStack = 0x6474E551U;
 /// @brief ELF64 program header type for read-only-after-relocation (`PT_GNU_RELRO`).
 inline constexpr uint32_t kProgramTypeGnuRelro = 0x6474E552U;
 
@@ -63,6 +69,7 @@ inline constexpr uint32_t kSegmentFlagRead = 4U;
 inline constexpr uint64_t kPageSize = 4096ULL;
 
 /// @brief ELF64 file header that matches the System V AMD64 Application Binary Interface (ABI).
+/// @satisfies VICTORIOS-CXXABI-003-01
 struct Elf64Header {
     /// @brief ELF64 magic, class, data encoding, version, and Operating System (OS) ABI bytes.
     uint8_t ident[16];
@@ -95,6 +102,7 @@ struct Elf64Header {
 };
 
 /// @brief ELF64 program header that describes a segment in the file and memory.
+/// @satisfies VICTORIOS-CXXABI-003-01
 struct Elf64ProgramHeader {
     /// @brief Segment type, such as kProgramTypeLoad.
     uint32_t type;
@@ -115,6 +123,7 @@ struct Elf64ProgramHeader {
 };
 
 /// @brief ELF64 symbol table entry that matches the System V AMD64 Application Binary Interface (`ABI`).
+/// @satisfies VICTORIOS-CXXABI-003-01
 struct Elf64Symbol {
     /// @brief Byte offset of the symbol name inside the string table.
     uint32_t nameOffset;
@@ -131,6 +140,7 @@ struct Elf64Symbol {
 };
 
 /// @brief ELF64 relocation entry with explicit addend for the `Rela` format.
+/// @satisfies VICTORIOS-CXXABI-003-01
 struct Elf64Rela {
     /// @brief Offset of the relocation target inside the object.
     uint64_t offset;
@@ -141,6 +151,7 @@ struct Elf64Rela {
 };
 
 /// @brief ELF64 dynamic section entry that pairs a tag with a value.
+/// @satisfies VICTORIOS-CXXABI-003-01
 struct Elf64DynamicEntry {
     /// @brief Dynamic tag such as `kDynStrTab`.
     int64_t tag;
@@ -159,17 +170,19 @@ static_assert(sizeof(Elf64DynamicEntry) == 16U, "Elf64DynamicEntry must be 16 by
 /// @param bytes Source byte buffer that covers the full structure.
 /// @param offset Starting byte offset inside bytes.
 /// @return Deserialized value of type T.
+/// @satisfies VICTORIOS-CXXABI-003-01
 template <typename T> constexpr T readElfStruct(victorios::types::Span<const uint8_t> bytes, size_t offset) noexcept
 {
     struct Wrapper {
         uint8_t raw[sizeof(T)];
-    } buf { };
+    } buf {};
     for (size_t i = 0U; i < sizeof(T); ++i)
         buf.raw[i] = bytes[offset + i];
     return __builtin_bit_cast(T, buf);
 }
 
 /// @brief Error codes that Elf64Parser operations return.
+/// @satisfies VICTORIOS-CXXABI-003-01
 enum class ParseError : uint8_t {
     /// @brief ELF64 image passed validation and parsing.
     Ok = 0U,
@@ -194,6 +207,7 @@ enum class ParseError : uint8_t {
 };
 
 /// @brief Program header metadata passed in ELF auxiliary vectors.
+/// @satisfies VICTORIOS-ELF-001-01
 struct ProgramHeaderInfo {
     /// @brief Virtual address of the ELF64 program header table in memory.
     uint64_t phdrVaddr { 0ULL };
@@ -204,6 +218,7 @@ struct ProgramHeaderInfo {
 };
 
 /// @brief Page-aligned physical and virtual memory span for an ELF64 image.
+/// @satisfies VICTORIOS-ELF-001-01
 struct LoadSpan {
     /// @brief Page-aligned lowest physical address across all PT_LOAD segments.
     uint64_t physicalStart { 0ULL };
@@ -220,6 +235,7 @@ struct LoadSpan {
 };
 
 /// @brief Freestanding parser and validator for x86_64 ELF64 images.
+/// @satisfies VICTORIOS-ELF-001-01
 class Elf64Parser {
 private:
     /// @brief Read a trivially copyable little-endian structure from an unaligned byte offset.
@@ -408,7 +424,7 @@ public:
             return err;
 
         const Elf64Header header = readStruct<Elf64Header>(image, 0U);
-        LoadSpan span { };
+        LoadSpan span {};
         span.physicalStart = UINT64_MAX;
         span.virtualStart  = UINT64_MAX;
         span.entryAddress  = header.entry;
@@ -505,7 +521,7 @@ public:
     static constexpr ParseError extractInterpSpan(
         victorios::types::Span<const uint8_t> image, victorios::types::Span<const uint8_t>& outInterp) noexcept
     {
-        outInterp            = { };
+        outInterp            = {};
         const ParseError err = validate(image);
         if (err != ParseError::Ok)
             return err;
@@ -556,5 +572,24 @@ public:
         return ParseError::Ok;
     }
 };
+
+/// @brief Locate the first non-empty `PT_GNU_EH_FRAME` entry in a bounded header table.
+/// @satisfies VICTORIOS-CXXABI-003-01
+/// @param phdrs Program header table base pointer.
+/// @param phnum Entry count in `phdrs` (bounded to `64`).
+/// @return Matching program header pointer, or `nullptr` when absent or invalid.
+constexpr const Elf64ProgramHeader* findEhFramePhdr(const Elf64ProgramHeader* phdrs, uint16_t phnum) noexcept
+{
+    constexpr uint16_t kMaxScanEntries = 64U;
+    if ((phdrs == nullptr) || (phnum == 0U) || (phnum > kMaxScanEntries)) {
+        return nullptr;
+    }
+    for (uint16_t i = 0U; i < phnum; ++i) {
+        if ((phdrs[i].type == kProgramTypeGnuEhFrame) && (phdrs[i].memsz > 0ULL)) {
+            return &phdrs[i];
+        }
+    }
+    return nullptr;
+}
 
 } // namespace victorios::elf

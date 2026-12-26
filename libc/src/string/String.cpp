@@ -1,3 +1,6 @@
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
 #include "victorios/libc/StringOps.hpp"
 
 #include <ctype.h>
@@ -17,6 +20,7 @@ char* g_strtokCursor = nullptr;
 /// @param src Source memory buffer.
 /// @param count Number of bytes to copy.
 /// @return Pointer immediately past last copied byte in `dst`.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" void* mempcpy(void* dst, const void* src, size_t count)
 {
     (void)victorios::libc::memCpy(dst, src, count);
@@ -26,6 +30,7 @@ extern "C" void* mempcpy(void* dst, const void* src, size_t count)
 /// @brief Test whether `ch` is an alphanumeric character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when alphanumeric.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int isalnum(int ch)
 {
     return victorios::libc::isAlnum(ch);
@@ -34,6 +39,7 @@ extern "C" int isalnum(int ch)
 /// @brief Test whether `ch` is an alphabetic character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when alphabetic.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int isalpha(int ch)
 {
     return victorios::libc::isAlpha(ch);
@@ -42,6 +48,7 @@ extern "C" int isalpha(int ch)
 /// @brief Test whether `ch` fits in 7-bit ASCII.
 /// @param ch Integer character code.
 /// @return Non-zero when 7-bit ASCII.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int isascii(int ch)
 {
     return victorios::libc::isAscii(ch);
@@ -50,6 +57,7 @@ extern "C" int isascii(int ch)
 /// @brief Test whether `ch` is a blank character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when blank.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int isblank(int ch)
 {
     return victorios::libc::isBlank(ch);
@@ -58,6 +66,7 @@ extern "C" int isblank(int ch)
 /// @brief Test whether `ch` is a control character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when control character.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int iscntrl(int ch)
 {
     return victorios::libc::isCntrl(ch);
@@ -66,6 +75,7 @@ extern "C" int iscntrl(int ch)
 /// @brief Test whether `ch` is a decimal digit.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when decimal digit.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int isdigit(int ch)
 {
     return victorios::libc::isDigit(ch);
@@ -74,6 +84,7 @@ extern "C" int isdigit(int ch)
 /// @brief Test whether `ch` is a printable non-space character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when graphic.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int isgraph(int ch)
 {
     return victorios::libc::isGraph(ch);
@@ -82,6 +93,7 @@ extern "C" int isgraph(int ch)
 /// @brief Test whether `ch` is a lowercase letter.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when lowercase.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int islower(int ch)
 {
     return victorios::libc::isLower(ch);
@@ -90,6 +102,7 @@ extern "C" int islower(int ch)
 /// @brief Test whether `ch` is a printable character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when printable.
+/// @satisfies POSIX-2024-STR-001-17
 extern "C" int isprint(int ch)
 {
     return victorios::libc::isPrint(ch);
@@ -98,6 +111,7 @@ extern "C" int isprint(int ch)
 /// @brief Test whether `ch` is a punctuation character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when punctuation.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" int ispunct(int ch)
 {
     return victorios::libc::isPunct(ch);
@@ -106,6 +120,7 @@ extern "C" int ispunct(int ch)
 /// @brief Test whether `ch` is a whitespace character.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when whitespace.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" int isspace(int ch)
 {
     return victorios::libc::isSpace(ch);
@@ -114,6 +129,7 @@ extern "C" int isspace(int ch)
 /// @brief Test whether `ch` is an uppercase letter.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when uppercase.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" int isupper(int ch)
 {
     return victorios::libc::isUpper(ch);
@@ -122,6 +138,7 @@ extern "C" int isupper(int ch)
 /// @brief Test whether `ch` is a hexadecimal digit.
 /// @param ch Unsigned character value or `EOF`.
 /// @return Non-zero when hex digit.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" int isxdigit(int ch)
 {
     return victorios::libc::isXdigit(ch);
@@ -130,6 +147,7 @@ extern "C" int isxdigit(int ch)
 /// @brief Convert uppercase letter `ch` to lowercase.
 /// @param ch Input character code.
 /// @return Lowercase character or `ch`.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" int tolower(int ch)
 {
     return victorios::libc::toLower(ch);
@@ -138,6 +156,7 @@ extern "C" int tolower(int ch)
 /// @brief Convert lowercase letter `ch` to uppercase.
 /// @param ch Input character code.
 /// @return Uppercase character or `ch`.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" int toupper(int ch)
 {
     return victorios::libc::toUpper(ch);
@@ -220,6 +239,7 @@ extern "C" int memcmp(const void* lhs, const void* rhs, size_t count)
 /// @param ch Target byte value.
 /// @param count Number of bytes to scan.
 /// @return Pointer to matching byte, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" void* memchr(const void* ptr, int ch, size_t count)
 {
     return victorios::libc::memChr(ptr, ch, count);
@@ -230,6 +250,7 @@ extern "C" void* memchr(const void* ptr, int ch, size_t count)
 /// @param ch Target byte value.
 /// @param count Number of bytes to scan.
 /// @return Pointer to matching byte, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" void* memrchr(const void* ptr, int ch, size_t count)
 {
     return victorios::libc::memRchr(ptr, ch, count);
@@ -238,6 +259,7 @@ extern "C" void* memrchr(const void* ptr, int ch, size_t count)
 /// @brief Compute length of null-terminated string `str`.
 /// @param str Input string.
 /// @return Byte count excluding null terminator.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" size_t strlen(const char* str)
 {
     return victorios::libc::strLen(str);
@@ -247,6 +269,7 @@ extern "C" size_t strlen(const char* str)
 /// @param str Input string.
 /// @param maxlen Maximum bytes to scan.
 /// @return Length before null terminator or `maxlen`.
+/// @satisfies POSIX-2024-STR-001-68
 extern "C" size_t strnlen(const char* str, size_t maxlen)
 {
     return victorios::libc::strNlen(str, maxlen);
@@ -256,6 +279,7 @@ extern "C" size_t strnlen(const char* str, size_t maxlen)
 /// @param dst Destination buffer.
 /// @param src Source string.
 /// @return Original `dst` pointer.
+/// @satisfies POSIX-2024-STR-001-69
 // misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" char* strcpy(char* dst, const char* src)
 {
@@ -267,6 +291,7 @@ extern "C" char* strcpy(char* dst, const char* src)
 /// @param src Source string.
 /// @param count Destination capacity.
 /// @return Original `dst` pointer.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" char* strncpy(char* dst, const char* src, size_t count)
 {
     return victorios::libc::strNcpy(dst, src, count);
@@ -276,6 +301,7 @@ extern "C" char* strncpy(char* dst, const char* src, size_t count)
 /// @param dst Destination buffer.
 /// @param src Source string.
 /// @return Pointer to terminating null byte.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" char* stpcpy(char* dst, const char* src)
 {
     return victorios::libc::stpCpy(dst, src);
@@ -286,6 +312,7 @@ extern "C" char* stpcpy(char* dst, const char* src)
 /// @param src Source string.
 /// @param count Destination capacity.
 /// @return Pointer to null terminator or `dst + count`.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" char* stpncpy(char* dst, const char* src, size_t count)
 {
     return victorios::libc::stpNcpy(dst, src, count);
@@ -295,6 +322,7 @@ extern "C" char* stpncpy(char* dst, const char* src, size_t count)
 /// @param dst Destination string buffer.
 /// @param src Source string.
 /// @return Original `dst` pointer.
+/// @satisfies POSIX-2024-STR-001-69
 // misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
 extern "C" char* strcat(char* dst, const char* src)
 {
@@ -306,6 +334,7 @@ extern "C" char* strcat(char* dst, const char* src)
 /// @param src Source string.
 /// @param count Maximum bytes to append.
 /// @return Original `dst` pointer.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" char* strncat(char* dst, const char* src, size_t count)
 {
     return victorios::libc::strNcat(dst, src, count);
@@ -315,6 +344,7 @@ extern "C" char* strncat(char* dst, const char* src, size_t count)
 /// @param lhs Left string.
 /// @param rhs Right string.
 /// @return Negative, zero, or positive difference.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" int strcmp(const char* lhs, const char* rhs)
 {
     return victorios::libc::strCmp(lhs, rhs);
@@ -325,6 +355,7 @@ extern "C" int strcmp(const char* lhs, const char* rhs)
 /// @param rhs Right string.
 /// @param count Maximum bytes to compare.
 /// @return Negative, zero, or positive difference.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" int strncmp(const char* lhs, const char* rhs, size_t count)
 {
     return victorios::libc::strNcmp(lhs, rhs, count);
@@ -334,6 +365,7 @@ extern "C" int strncmp(const char* lhs, const char* rhs, size_t count)
 /// @param lhs Left string.
 /// @param rhs Right string.
 /// @return Negative, zero, or positive difference.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" int strcasecmp(const char* lhs, const char* rhs)
 {
     return victorios::libc::strCaseCmp(lhs, rhs);
@@ -344,6 +376,7 @@ extern "C" int strcasecmp(const char* lhs, const char* rhs)
 /// @param rhs Right string.
 /// @param count Maximum bytes to compare.
 /// @return Negative, zero, or positive difference.
+/// @satisfies POSIX-2024-STR-001-69
 extern "C" int strncasecmp(const char* lhs, const char* rhs, size_t count)
 {
     return victorios::libc::strNcaseCmp(lhs, rhs, count);
@@ -353,6 +386,7 @@ extern "C" int strncasecmp(const char* lhs, const char* rhs, size_t count)
 /// @param str Input string.
 /// @param ch Target character.
 /// @return Pointer to match or `NULL`.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strchr(const char* str, int ch)
 {
     return victorios::libc::strChr(str, ch);
@@ -362,6 +396,7 @@ extern "C" char* strchr(const char* str, int ch)
 /// @param str Input string.
 /// @param ch Target character.
 /// @return Pointer to match or `NULL`.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strrchr(const char* str, int ch)
 {
     return victorios::libc::strRchr(str, ch);
@@ -371,6 +406,7 @@ extern "C" char* strrchr(const char* str, int ch)
 /// @param str Input string.
 /// @param ch Target character.
 /// @return Pointer to match or terminating null byte.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strchrnul(const char* str, int ch)
 {
     return victorios::libc::strChrNul(str, ch);
@@ -380,6 +416,7 @@ extern "C" char* strchrnul(const char* str, int ch)
 /// @param haystack String to search.
 /// @param needle Substring to locate.
 /// @return Pointer to match start, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strstr(const char* haystack, const char* needle)
 {
     return victorios::libc::strStr(haystack, needle);
@@ -389,6 +426,7 @@ extern "C" char* strstr(const char* haystack, const char* needle)
 /// @param haystack String to search.
 /// @param needle Substring to locate.
 /// @return Pointer to match start, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strcasestr(const char* haystack, const char* needle)
 {
     return victorios::libc::strCaseStr(haystack, needle);
@@ -398,6 +436,7 @@ extern "C" char* strcasestr(const char* haystack, const char* needle)
 /// @param str Input string.
 /// @param accept Accepted byte set.
 /// @return Pointer to matched byte, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strpbrk(const char* str, const char* accept)
 {
     return victorios::libc::strPbrk(str, accept);
@@ -407,6 +446,7 @@ extern "C" char* strpbrk(const char* str, const char* accept)
 /// @param str Input string.
 /// @param accept Accepted byte set.
 /// @return Prefix byte length.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" size_t strspn(const char* str, const char* accept)
 {
     return victorios::libc::strSpn(str, accept);
@@ -416,6 +456,7 @@ extern "C" size_t strspn(const char* str, const char* accept)
 /// @param str Input string.
 /// @param reject Rejected byte set.
 /// @return Prefix byte length.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" size_t strcspn(const char* str, const char* reject)
 {
     return victorios::libc::strCspn(str, reject);
@@ -426,6 +467,7 @@ extern "C" size_t strcspn(const char* str, const char* reject)
 /// @param delim Delimiter byte set.
 /// @param saveptr Caller cursor pointer.
 /// @return Next token pointer, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strtok_r(char* str, const char* delim, char** saveptr)
 {
     return victorios::libc::strTokR(str, delim, saveptr);
@@ -435,6 +477,7 @@ extern "C" char* strtok_r(char* str, const char* delim, char** saveptr)
 /// @param str Input string or `NULL` to resume.
 /// @param delim Delimiter byte set.
 /// @return Next token pointer, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-70
 extern "C" char* strtok(char* str, const char* delim)
 {
     return victorios::libc::strTokR(str, delim, &g_strtokCursor);
@@ -444,6 +487,7 @@ extern "C" char* strtok(char* str, const char* delim)
 /// @param stringp Pointer to cursor string.
 /// @param delim Delimiter byte set.
 /// @return Extracted field start, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" char* strsep(char** stringp, const char* delim)
 {
     return victorios::libc::strSep(stringp, delim);
@@ -453,6 +497,7 @@ extern "C" char* strsep(char** stringp, const char* delim)
 /// @param lhs Left version string.
 /// @param rhs Right version string.
 /// @return Negative, zero, or positive version ordering.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" int strverscmp(const char* lhs, const char* rhs)
 {
     return victorios::libc::strVersCmp(lhs, rhs);
@@ -461,6 +506,7 @@ extern "C" int strverscmp(const char* lhs, const char* rhs)
 /// @brief Duplicate `str` into newly allocated heap storage.
 /// @param str Input null-terminated string.
 /// @return Heap-allocated copy, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" char* strdup(const char* str)
 {
     const size_t len = victorios::libc::strLen(str);
@@ -476,6 +522,7 @@ extern "C" char* strdup(const char* str)
 /// @param str Input string.
 /// @param maxlen Maximum source bytes to copy.
 /// @return Null-terminated heap copy, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" char* strndup(const char* str, size_t maxlen)
 {
     const size_t len = victorios::libc::strNlen(str, maxlen);
@@ -491,6 +538,7 @@ extern "C" char* strndup(const char* str, size_t maxlen)
 /// @brief Return human-readable diagnostic string for `errnum`.
 /// @param errnum Positive `errno` value.
 /// @return Static null-terminated error description.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" char* strerror(int errnum)
 {
     return victorios::libc::unconstChar(victorios::libc::strError(errnum));
@@ -501,6 +549,7 @@ extern "C" char* strerror(int errnum)
 /// @param src Source string.
 /// @param size Destination buffer size.
 /// @return Length of `src`.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" size_t strlcpy(char* dst, const char* src, size_t size)
 {
     const size_t srcLen = victorios::libc::strLen(src != nullptr ? src : "");
@@ -518,6 +567,7 @@ extern "C" size_t strlcpy(char* dst, const char* src, size_t size)
 /// @param src Source string.
 /// @param size Destination buffer size.
 /// @return Total length of `dst` plus `src`.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" size_t strlcat(char* dst, const char* src, size_t size)
 {
     const size_t srcLen = victorios::libc::strLen(src != nullptr ? src : "");
@@ -540,6 +590,7 @@ extern "C" size_t strlcat(char* dst, const char* src, size_t size)
 /// @param needle Substring to find.
 /// @param needlelen Substring length in bytes.
 /// @return Pointer to the first match, or `NULL`.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" void* memmem(const void* haystack, size_t haystacklen, const void* needle, size_t needlelen)
 {
     if (needlelen == 0U)
@@ -565,6 +616,7 @@ extern "C" void* memmem(const void* haystack, size_t haystacklen, const void* ne
 /// @brief Return human-readable description for signal `sig`.
 /// @param sig Signal number.
 /// @return Static null-terminated signal name.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" char* strsignal(int sig)
 {
     return victorios::libc::unconstChar(victorios::libc::strSignal(sig));
@@ -573,6 +625,7 @@ extern "C" char* strsignal(int sig)
 /// @brief Find 1-based index of the least significant set bit in `value`.
 /// @param value Input integer.
 /// @return Bit position (`1..32`), or `0` when `value == 0`.
+/// @satisfies POSIX-2024-STR-001-71
 extern "C" int ffs(int value)
 {
     if (value == 0)
@@ -583,6 +636,7 @@ extern "C" int ffs(int value)
 /// @brief Zero `count` bytes at `dst`.
 /// @param dst Destination memory buffer.
 /// @param count Byte count to zero.
+/// @satisfies POSIX-2024-STR-001-72
 extern "C" void bzero(void* dst, size_t count)
 {
     (void)victorios::libc::memSet(dst, 0, count);
@@ -591,6 +645,7 @@ extern "C" void bzero(void* dst, size_t count)
 /// @brief Zero `count` bytes without compiler dead-store elimination.
 /// @param dst Destination memory buffer.
 /// @param count Byte count to zero.
+/// @satisfies POSIX-2024-STR-001-72
 extern "C" void explicit_bzero(void* dst, size_t count)
 {
     victorios::libc::explicitBzero(dst, count);
@@ -601,6 +656,7 @@ extern "C" void explicit_bzero(void* dst, size_t count)
 /// @param rhs Right buffer.
 /// @param count Number of bytes to compare.
 /// @return Zero if equal, non-zero if different.
+/// @satisfies POSIX-2024-STR-001-72
 extern "C" int bcmp(const void* lhs, const void* rhs, size_t count)
 {
     return victorios::libc::memCmp(lhs, rhs, count);

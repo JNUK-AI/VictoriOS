@@ -79,6 +79,7 @@ inline constexpr uint8_t kVectorIpiHalt = 242U;
 inline constexpr uint8_t kVectorSpurious = 255U;
 
 /// @brief 64-bit Task State Segment (TSS) layout matching the x86_64 hardware ABI.
+/// @satisfies VICTORIOS-SMP-003
 struct [[gnu::packed]] Tss64 {
     /// @brief Reserved field at offset 0.
     uint32_t reserved0;
@@ -115,6 +116,7 @@ struct [[gnu::packed]] Tss64 {
 static_assert(sizeof(Tss64) == 104U, "Tss64 must be 104 bytes");
 
 /// @brief Descriptor pointer operand passed to the lgdt instruction.
+/// @satisfies VICTORIOS-SMP-003
 struct [[gnu::packed]] GdtDescriptor {
     /// @brief Byte limit of the GDT minus one.
     uint16_t limit;
@@ -125,9 +127,10 @@ struct [[gnu::packed]] GdtDescriptor {
 static_assert(sizeof(GdtDescriptor) == 10U, "GdtDescriptor must be 10 bytes");
 
 /// @brief Global Descriptor Table (GDT) containing null, kernel, user, and 64-bit TSS entries.
+/// @satisfies VICTORIOS-SMP-003
 struct GdtTable {
     /// @brief Raw 64-bit GDT segment descriptor slots.
-    uint64_t entries[kGdtSlotCount] { };
+    uint64_t entries[kGdtSlotCount] {};
 
     /// @brief Populate null, Ring-0/Ring-3 code/data descriptors, and the 16-byte TSS descriptor.
     /// @param tssAddress Linear virtual address of an initialised Tss64 instance.
@@ -160,6 +163,7 @@ struct GdtTable {
 };
 
 /// @brief Single 16-byte 64-bit gate descriptor in the Interrupt Descriptor Table (IDT).
+/// @satisfies VICTORIOS-SMP-003
 struct [[gnu::packed]] IdtEntry {
     /// @brief Lower 16 bits [15:0] of the handler address.
     uint16_t offsetLow { 0U };
@@ -180,6 +184,7 @@ struct [[gnu::packed]] IdtEntry {
 static_assert(sizeof(IdtEntry) == 16U, "IdtEntry must be 16 bytes");
 
 /// @brief Descriptor pointer operand passed to the lidt instruction.
+/// @satisfies VICTORIOS-SMP-003
 struct [[gnu::packed]] IdtDescriptor {
     /// @brief Byte limit of the IDT minus one.
     uint16_t limit;
@@ -190,9 +195,10 @@ struct [[gnu::packed]] IdtDescriptor {
 static_assert(sizeof(IdtDescriptor) == 10U, "IdtDescriptor must be 10 bytes");
 
 /// @brief 256-entry x86_64 Interrupt Descriptor Table (IDT).
+/// @satisfies VICTORIOS-SMP-003
 struct IdtTable {
     /// @brief Array of 256 hardware and software interrupt gate descriptors.
-    IdtEntry entries[kIdtEntryCount] { };
+    IdtEntry entries[kIdtEntryCount] {};
 
     /// @brief Configure a single IDT gate descriptor.
     /// @param vector Interrupt vector index in range 0 to 255.
@@ -226,6 +232,7 @@ struct IdtTable {
 };
 
 /// @brief Saved General-Purpose Register (GPR) and hardware interrupt stack frame passed to interruptDispatch.
+/// @satisfies VICTORIOS-SMP-003
 struct [[gnu::packed]] InterruptFrame {
     /// @brief Saved register R15.
     uint64_t r15;

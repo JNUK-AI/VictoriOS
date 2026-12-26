@@ -12,6 +12,7 @@ namespace victorios::fs {
 inline constexpr size_t kPipeCapacity = 4096U;
 
 /// @brief Bounded First-In, First-Out (FIFO) circular byte buffer implementing POSIX pipes.
+/// @satisfies VICTORIOS-SRV-VFS-001-03
 class PipeBuffer {
 public:
     /// @brief Construct an inactive empty PipeBuffer.
@@ -171,7 +172,7 @@ public:
 
 private:
     /// @brief Fixed 4 kB circular byte storage.
-    uint8_t m_data[kPipeCapacity] { };
+    uint8_t m_data[kPipeCapacity] {};
     /// @brief Index of oldest unread byte in m_data.
     size_t m_head { 0U };
     /// @brief Current number of buffered unread bytes.

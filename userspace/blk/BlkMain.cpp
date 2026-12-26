@@ -12,6 +12,7 @@ using AhciController = victorios::hal::AhciBlock<victorios::hal::VolatileMmio>;
 
 /// @brief Return the singleton `AHCI` block device driver owned by `blk.elf`.
 /// @return Mutable reference to the block driver instance.
+/// @satisfies VICTORIOS-SRV-BLK-001-01
 static AhciController& ahciDriver() noexcept
 {
     static AhciController driver;
@@ -19,6 +20,7 @@ static AhciController& ahciDriver() noexcept
 }
 
 /// @brief Map `AHCI` `MMIO` and `DMA` regions and initialise the block controller.
+/// @satisfies VICTORIOS-SRV-BLK-001-01
 static void initializeAhciController() noexcept
 {
     const int64_t dmaPhys = victorios::user::sysQueryFramePhys(4U);
@@ -42,6 +44,7 @@ static void initializeAhciController() noexcept
 /// @param count Number of 512-byte sectors requested.
 /// @param isWrite True for a sector write, or false for a sector read.
 /// @return Transferred sector count on success, or a negative error code cast to `uint64_t`.
+/// @satisfies VICTORIOS-SRV-BLK-001-01
 static uint64_t handleSectorTransfer(
     victorios::ipc::SharedIpcBuffer& blkBuf, uint64_t lba, uint32_t count, bool isWrite) noexcept
 {
@@ -63,13 +66,14 @@ static uint64_t handleSectorTransfer(
 /// @param blkBuf Shared `IPC` page between `vfs.elf` and `blk.elf`.
 /// @param req Incoming `IPC` request message.
 /// @return Reply message to return to the caller.
+/// @satisfies VICTORIOS-SRV-BLK-001-01
 static victorios::ipc::IpcMessage dispatchBlkRequest(
     victorios::ipc::SharedIpcBuffer& blkBuf, const victorios::ipc::IpcMessage& req) noexcept
 {
     using victorios::ipc::BlkOp;
 
     AhciController& ahci = ahciDriver();
-    victorios::ipc::IpcMessage rep { };
+    victorios::ipc::IpcMessage rep {};
     rep.label = req.label;
 
     switch (static_cast<BlkOp>(req.label)) {
@@ -105,6 +109,7 @@ static victorios::ipc::IpcMessage dispatchBlkRequest(
 }
 
 /// @brief Ring-3 entry point for the `AHCI` persistent block storage server (`blk.elf`).
+/// @satisfies VICTORIOS-SRV-BLK-001-01
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry()
 {
     victorios::user::initServerStackGuard();
@@ -117,9 +122,9 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
     initializeAhciController();
 
     bool hasPendingReply = false;
-    victorios::ipc::IpcMessage pendingRep { };
+    victorios::ipc::IpcMessage pendingRep {};
     for (;;) {
-        victorios::ipc::IpcMessage req { };
+        victorios::ipc::IpcMessage req {};
         const int64_t rc = hasPendingReply ? victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req)
                                            : victorios::user::sysIpcReceive(1U, &req);
         if (rc != 0LL)

@@ -48,16 +48,13 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/abi/Syscall.hpp...")
-
+def _prove_ranges() -> tuple[z3.BoolRef, z3.BoolRef]:
     addr = z3.BitVec("addr", 64)
     prove(
         "canonical_user_address_exact",
         is_canonical_user_address(addr)
         == z3.And(addr != ZERO64, z3.ULE(addr, z3.BitVecVal(0x00007FFFFFFFFFFF, 64))),
     )
-
     base = z3.BitVec("base", 64)
     length = z3.BitVec("length", 64)
     max_bytes = z3.BitVec("max_bytes", 64)
@@ -75,13 +72,12 @@ def main() -> int:
             ),
         ),
     )
-
     valid_dbg = is_valid_user_range(base, length, K_MAX_DEBUG_WRITE_BYTES)
-    prove(
-        "valid_user_buffer_bounded_by_4096",
-        z3.Implies(valid_dbg, z3.ULE(length, K_MAX_DEBUG_WRITE_BYTES)),
-    )
+    prove("valid_user_buffer_bounded_by_4096", z3.Implies(valid_dbg, z3.ULE(length, K_MAX_DEBUG_WRITE_BYTES)))
+    return valid_dbg, z3.And(z3.UGE(base, K_USER_CANONICAL_LIMIT), z3.Not(valid_range))
 
+
+def _prove_msrs_and_flags() -> None:
     kernel_cs = z3.BitVec("kernel_cs", 16)
     sysret_base = z3.BitVec("sysret_base", 16)
     star = encode_star_msr(kernel_cs, sysret_base)
@@ -93,27 +89,22 @@ def main() -> int:
             z3.Extract(63, 48, star) == sysret_base,
         ),
     )
-
-    check_sat("non_vacuous_valid_user_buffer", valid_dbg)
-    check_sat(
-        "non_vacuous_rejected_kernel_buffer",
-        z3.And(z3.UGE(base, K_USER_CANONICAL_LIMIT), z3.Not(valid_range)),
-    )
-
     k_fmask = z3.BitVecVal(0x0000000000047700, 64)
     k_user_rflags_mask = z3.BitVecVal(0x0000000000200CD5, 64)
-    k_priv_trap_bits = z3.BitVecVal(0x0000000000047700, 64)  # TF, IF, DF, IOPL, NT, AC
-    k_forbidden_user_bits = z3.BitVecVal(0x0000000000077100, 64)  # TF, IOPL, NT, RF, VM, AC
+    k_priv_trap_bits = z3.BitVecVal(0x0000000000047700, 64)
+    k_forbidden_user_bits = z3.BitVecVal(0x0000000000077100, 64)
     raw_flags = z3.BitVec("raw_flags", 64)
-    prove(
-        "fmask_clears_privileged_and_trap_flags",
-        (k_fmask & k_priv_trap_bits) == k_priv_trap_bits,
-    )
-    prove(
-        "user_rflags_mask_strips_trap_and_privileged_bits",
-        ((raw_flags & k_user_rflags_mask) & k_forbidden_user_bits) == ZERO64,
-    )
+    prove("fmask_clears_privileged_and_trap_flags", (k_fmask & k_priv_trap_bits) == k_priv_trap_bits)
+    prove("user_rflags_mask_strips_trap_and_privileged_bits", ((raw_flags & k_user_rflags_mask) & k_forbidden_user_bits) == ZERO64)
 
+
+def main() -> int:
+    """Run all Z3 SMT proofs for Syscall.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/abi/Syscall.hpp...")
+    valid_dbg, rejected_kern = _prove_ranges()
+    _prove_msrs_and_flags()
+    check_sat("non_vacuous_valid_user_buffer", valid_dbg)
+    check_sat("non_vacuous_rejected_kernel_buffer", rejected_kern)
     print("All Z3 SMT proofs for Syscall.hpp passed.")
     return 0
 

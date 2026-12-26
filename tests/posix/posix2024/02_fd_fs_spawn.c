@@ -31,7 +31,7 @@ int main(void)
         return 7;
 
     char tmpl[] = "/tmp/p24_XXXXXX";
-    int tfd     = mkostemp(tmpl, O_CLOEXEC);
+    int tfd = mkostemp(tmpl, O_CLOEXEC);
     if (tfd < 0)
         return 8;
     (void)posix_close(tfd, 0);

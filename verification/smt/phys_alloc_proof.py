@@ -38,9 +38,7 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/mm/PhysicalAllocator.hpp...")
-
+def _prove_alignment_and_counts() -> z3.BoolRef:
     x = z3.BitVec("x", 64)
     ad = align_down(x)
     au = align_up(x)
@@ -57,19 +55,14 @@ def main() -> int:
             ),
         ),
     )
-
     f1 = z3.BitVec("f1", 52)
     f2 = z3.BitVec("f2", 52)
     a1 = z3.ZeroExt(12, f1) * K_FRAME_SIZE
     a2 = z3.ZeroExt(12, f2) * K_FRAME_SIZE
     prove(
         "distinct_frames_are_disjoint",
-        z3.Implies(
-            f1 != f2,
-            z3.Or(z3.ULE(a1 + K_FRAME_SIZE, a2), z3.ULE(a2 + K_FRAME_SIZE, a1)),
-        ),
+        z3.Implies(f1 != f2, z3.Or(z3.ULE(a1 + K_FRAME_SIZE, a2), z3.ULE(a2 + K_FRAME_SIZE, a1))),
     )
-
     free_before = z3.BitVec("free_before", 64)
     total = z3.BitVec("total", 64)
     free_after_alloc = free_before - z3.BitVecVal(1, 64)
@@ -81,7 +74,10 @@ def main() -> int:
             z3.And(z3.ULT(free_after_alloc, free_before), free_after_free == free_before),
         ),
     )
+    return z3.And(f1 != f2, z3.UGE(a1, K_LOW_RESERVED), z3.UGE(a2, K_LOW_RESERVED))
 
+
+def _prove_cow_and_double_free() -> z3.BoolRef:
     ref_count = z3.BitVec("ref_count", 16)
     prove(
         "cow_refcount_retain_release_exact",
@@ -93,12 +89,27 @@ def main() -> int:
             ),
         ),
     )
-
-    check_sat(
-        "non_vacuous_disjoint_usable_frames",
-        z3.And(f1 != f2, z3.UGE(a1, K_LOW_RESERVED), z3.UGE(a2, K_LOW_RESERVED)),
+    is_free = z3.Bool("is_free")
+    rc = z3.BitVec("rc", 16)
+    free_accepted = z3.And(z3.Not(is_free), rc > z3.BitVecVal(0, 16))
+    rc_after = z3.If(free_accepted, rc - z3.BitVecVal(1, 16), rc)
+    free_after = z3.If(free_accepted, rc_after == z3.BitVecVal(0, 16), is_free)
+    prove(
+        "double_free_rejected_and_cow_kept_live",
+        z3.And(
+            z3.Implies(is_free, z3.Not(free_accepted)),
+            z3.Implies(z3.And(free_accepted, rc > z3.BitVecVal(1, 16)), z3.Not(free_after)),
+            z3.Implies(z3.And(free_accepted, rc == z3.BitVecVal(1, 16)), free_after),
+        ),
     )
+    return z3.And(free_accepted, rc == z3.BitVecVal(1, 16), free_after)
 
+
+def main() -> int:
+    """Run all Z3 SMT proofs for PhysicalAllocator.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/mm/PhysicalAllocator.hpp...")
+    check_sat("non_vacuous_disjoint_usable_frames", _prove_alignment_and_counts())
+    check_sat("non_vacuous_cow_final_release", _prove_cow_and_double_free())
     print("All Z3 SMT proofs for PhysicalAllocator.hpp passed.")
     return 0
 

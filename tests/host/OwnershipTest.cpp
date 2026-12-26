@@ -57,7 +57,7 @@ struct TrackingVoidDeleter {
 };
 
 struct StatelessHandleDeleter {
-    void operator()(uint64_t) const noexcept { }
+    void operator()(uint64_t) const noexcept {}
 };
 
 struct TrackingHandleDeleter {
@@ -260,8 +260,8 @@ TEST(OwnershipTest, NotNullScopeExitAndTaggedPlacementNewBehaveAsSpecified)
     }
     EXPECT_EQ(hits, 1);
 
-    alignas(SampleObject) uint8_t rawStorage[sizeof(SampleObject)] { };
-    SampleObject* constructed = new (rawStorage, PlacementTag { }) SampleObject { 77, 88 };
+    alignas(SampleObject) uint8_t rawStorage[sizeof(SampleObject)] {};
+    SampleObject* constructed = new (rawStorage, PlacementTag {}) SampleObject { 77, 88 };
     ASSERT_NE(constructed, nullptr);
     EXPECT_EQ(constructed->value, 77);
     EXPECT_EQ(constructed->extra, 88);

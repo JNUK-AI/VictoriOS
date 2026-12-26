@@ -34,33 +34,22 @@ def check_sat(name: str, constraint: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
-def main() -> int:
-    print("Running Z3 SMT proofs for include/victorios/sys/SignalSyscallOps.hpp...")
-
+def _prove_signal_number_and_masks() -> z3.BoolRef:
     # 1. 64-bit signal number validation prevents high-32-bit truncation aliasing.
     raw_sig = z3.BitVec("raw_sig", 64)
     sig_ok = z3.ULE(raw_sig, z3.BitVecVal(K_MAX_SIG, 64))
     high32 = z3.Extract(63, 32, raw_sig)
     low32 = z3.Extract(31, 0, raw_sig)
-    prove(
-        "signal_number_rejects_high32_alias",
-        z3.Implies(high32 != z3.BitVecVal(0, 32), z3.Not(sig_ok)),
-    )
-    prove(
-        "signal_number_exact_when_accepted",
-        z3.Implies(sig_ok, z3.ZeroExt(32, low32) == raw_sig),
-    )
+    prove("signal_number_rejects_high32_alias", z3.Implies(high32 != z3.BitVecVal(0, 32), z3.Not(sig_ok)))
+    prove("signal_number_exact_when_accepted", z3.Implies(sig_ok, z3.ZeroExt(32, low32) == raw_sig))
 
-    # 2. Sanitized signal mask never blocks SIGKILL or SIGSTOP.
+    # 2. Sanitised signal mask never blocks SIGKILL or SIGSTOP.
     raw_mask = z3.BitVec("raw_mask", 64)
     uncatchable = z3.BitVecVal(K_SIGKILL_BIT | K_SIGSTOP_BIT, 64)
     clean_mask = raw_mask & ~uncatchable
-    prove(
-        "sanitize_mask_never_blocks_kill_or_stop",
-        (clean_mask & uncatchable) == z3.BitVecVal(0, 64),
-    )
+    prove("sanitise_mask_never_blocks_kill_or_stop", (clean_mask & uncatchable) == z3.BitVecVal(0, 64))
 
-    # 3. SigReturn RFLAGS sanitization strips forbidden bits and enforces IF + bit 1.
+    # 3. SigReturn RFLAGS sanitisation strips forbidden bits and enforces IF + bit 1.
     raw_rflags = z3.BitVec("raw_rflags", 64)
     clean_rflags = (raw_rflags & z3.BitVecVal(K_USER_RFLAGS_MASK, 64)) | z3.BitVecVal(K_USER_RFLAGS_FORCED, 64)
     prove(
@@ -70,30 +59,33 @@ def main() -> int:
             (clean_rflags & z3.BitVecVal(K_USER_RFLAGS_FORCED, 64)) == z3.BitVecVal(K_USER_RFLAGS_FORCED, 64),
         ),
     )
+    return z3.And(high32 != z3.BitVecVal(0, 32), low32 == z3.BitVecVal(9, 32), z3.Not(sig_ok))
 
+
+def _prove_alt_stack() -> tuple[z3.BoolRef, z3.BoolRef]:
     # 4. Alternate signal stack range never overflows or enters kernel address space.
     sp = z3.Int("sp")
     sz = z3.Int("sz")
     alt_u64 = z3.And(sp >= 0, sp <= U64_MAX, sz >= 0, sz <= U64_MAX)
-    alt_ok = z3.And(
-        sz >= K_MIN_ALT_STACK,
-        sp > 0,
-        sp < K_USER_CANONICAL_LIMIT,
-        sz <= K_USER_CANONICAL_LIMIT - sp,
-    )
+    alt_ok = z3.And(sz >= K_MIN_ALT_STACK, sp > 0, sp < K_USER_CANONICAL_LIMIT, sz <= K_USER_CANONICAL_LIMIT - sp)
     prove(
         "alt_stack_range_canonical_and_no_wrap",
-        z3.Implies(
-            z3.And(alt_u64, alt_ok),
-            z3.And(sp > 0, sp + sz <= K_USER_CANONICAL_LIMIT, sp + sz > sp),
-        ),
+        z3.Implies(z3.And(alt_u64, alt_ok), z3.And(sp > 0, sp + sz <= K_USER_CANONICAL_LIMIT, sp + sz > sp)),
+    )
+    return (
+        z3.And(alt_u64, alt_ok),
+        z3.And(alt_u64, sp > 0, sp < K_USER_CANONICAL_LIMIT, sz >= K_MIN_ALT_STACK, z3.Not(alt_ok)),
     )
 
-    # 5. Non-vacuity checks.
-    check_sat("non_vacuous_high32_sig_alias_rejected", z3.And(high32 != z3.BitVecVal(0, 32), low32 == z3.BitVecVal(9, 32), z3.Not(sig_ok)))
-    check_sat("non_vacuous_alt_stack_accepted", z3.And(alt_u64, alt_ok))
-    check_sat("non_vacuous_alt_stack_wrap_rejected", z3.And(alt_u64, sp > 0, sp < K_USER_CANONICAL_LIMIT, sz >= K_MIN_ALT_STACK, z3.Not(alt_ok)))
 
+def main() -> int:
+    """Run all Z3 SMT proofs for SignalSyscallOps.hpp."""
+    print("Running Z3 SMT proofs for include/victorios/sys/SignalSyscallOps.hpp...")
+    alias_sat = _prove_signal_number_and_masks()
+    alt_ok_sat, alt_wrap_sat = _prove_alt_stack()
+    check_sat("non_vacuous_high32_sig_alias_rejected", alias_sat)
+    check_sat("non_vacuous_alt_stack_accepted", alt_ok_sat)
+    check_sat("non_vacuous_alt_stack_wrap_rejected", alt_wrap_sat)
     print("All Z3 SMT proofs for SignalSyscallOps.hpp passed.")
     return 0
 

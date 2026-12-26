@@ -1,7 +1,6 @@
 #include "common.h"
 #include <math.h>
-int main(void)
-{
+int main(void) {
     CHECK(fabs(sqrt(81.0) - 9.0) < 1e-9);
     CHECK(fabs(exp(0.0) - 1.0) < 1e-9);
     CHECK(fabs(log(exp(2.0)) - 2.0) < 1e-6);

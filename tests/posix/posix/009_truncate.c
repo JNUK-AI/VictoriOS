@@ -2,10 +2,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-int main(void)
-{
+int main(void) {
     const char* p = "/tmp/p_trunc.txt";
-    int fd        = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
     CHECK(fd >= 0 && write(fd, "1234567890", 10U) == 10);
     CHECK(ftruncate(fd, 4) == 0);
     close(fd);

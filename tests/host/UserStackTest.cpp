@@ -9,7 +9,7 @@ using victorios::types::StringView;
 
 TEST(UserStackTest, BuildsAlignedSystemVStackWithArgsEnvAndAuxv)
 {
-    std::array<uint8_t, 4096U> stack { };
+    std::array<uint8_t, 4096U> stack {};
     const uint64_t stackTop  = victorios::mm::kUserStackTop;
     const uint64_t stackBase = stackTop - stack.size();
 
@@ -69,31 +69,31 @@ TEST(UserStackTest, BuildsAlignedSystemVStackWithArgsEnvAndAuxv)
 
 TEST(UserStackTest, RejectsInvalidBuffersOverflowAndTooManyArguments)
 {
-    std::array<uint8_t, 64U> tinyStack { };
+    std::array<uint8_t, 64U> tinyStack {};
     const StringView argv[] = { "a_very_long_argument_that_exceeds_64_bytes_easily_with_pointers" };
     uint64_t rsp            = 0ULL;
 
     EXPECT_FALSE(UserStackBuilder::build(
         UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = victorios::mm::kUserStackTop, .argv = argv }, rsp));
     EXPECT_FALSE(UserStackBuilder::build(
-        UserStackRequest { .stackBuf = { }, .stackTopVirt = victorios::mm::kUserStackTop }, rsp));
+        UserStackRequest { .stackBuf = {}, .stackTopVirt = victorios::mm::kUserStackTop }, rsp));
     EXPECT_FALSE(UserStackBuilder::build(
         UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = victorios::mm::kUserCanonicalLimit + 16ULL }, rsp));
     EXPECT_FALSE(UserStackBuilder::build(
         UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = victorios::mm::kUserStackTop + 8ULL }, rsp));
     EXPECT_FALSE(UserStackBuilder::build(UserStackRequest { .stackBuf = tinyStack, .stackTopVirt = 32ULL }, rsp));
 
-    std::array<StringView, 65U> manyArgs { };
+    std::array<StringView, 65U> manyArgs {};
     for (auto& a : manyArgs)
         a = "x";
-    std::array<uint8_t, 4096U> okStack { };
+    std::array<uint8_t, 4096U> okStack {};
     EXPECT_FALSE(UserStackBuilder::build(
         UserStackRequest { .stackBuf = okStack, .stackTopVirt = victorios::mm::kUserStackTop, .argv = manyArgs }, rsp));
 }
 
 TEST(UserStackTest, CopiesCallerRandomBytesIntoAtRandom)
 {
-    std::array<uint8_t, 4096U> stack { };
+    std::array<uint8_t, 4096U> stack {};
     const uint64_t stackTop  = victorios::mm::kUserStackTop;
     const uint64_t stackBase = stackTop - stack.size();
     const std::array<uint8_t, 16U> entropy {

@@ -12,6 +12,7 @@
 namespace victorios::elf {
 
 /// @brief Error codes that LoaderOps operations return.
+/// @satisfies VICTORIOS-ELF-001-05
 enum class LoaderError : uint8_t {
     /// @brief Operation finished without errors.
     Ok = 0U,
@@ -26,13 +27,14 @@ enum class LoaderError : uint8_t {
 };
 
 /// @brief Per-object symbol lookup data supplied by the loader.
+/// @satisfies VICTORIOS-ELF-001-05
 struct ObjectSymbolView {
     /// @brief Raw bytes of the object hash section, SysV or GNU layout.
-    victorios::types::Span<const uint8_t> hashBytes { };
+    victorios::types::Span<const uint8_t> hashBytes {};
     /// @brief String table bytes that hold symbol names.
-    victorios::types::Span<const uint8_t> strTab { };
+    victorios::types::Span<const uint8_t> strTab {};
     /// @brief Symbol table bytes of consecutive Elf64Symbol records.
-    victorios::types::Span<const uint8_t> symTab { };
+    victorios::types::Span<const uint8_t> symTab {};
     /// @brief Load bias added to the matched symbol value.
     uint64_t loadBias { 0ULL };
     /// @brief Non-zero when hashBytes uses the GNU layout.
@@ -40,6 +42,7 @@ struct ObjectSymbolView {
 };
 
 /// @brief Freestanding dependency ordering and symbol resolution operations.
+/// @satisfies VICTORIOS-ELF-001-05
 class LoaderOps {
 public:
     /// @brief Compute init order with dependencies before dependents.
@@ -57,8 +60,8 @@ public:
         if (capacity < countUsedEntries(table))
             return LoaderError::OutputTooSmall;
 
-        uint8_t state[kLinkMapCapacity]  = { };
-        uint32_t stack[kLinkMapCapacity] = { };
+        uint8_t state[kLinkMapCapacity]  = {};
+        uint32_t stack[kLinkMapCapacity] = {};
         InitWalkState walk { state, stack, outOrder, outCount };
         for (uint32_t root = 0U; root < kLinkMapCapacity; ++root) {
             if (!table.entries[root].used || (state[root] != 0U))
@@ -72,6 +75,7 @@ public:
 
 private:
     /// @brief Scratch traversal buffers for post-order dependency walking.
+    /// @satisfies VICTORIOS-ELF-001-05
     struct InitWalkState {
         /// @brief Per-node visit states (0 unvisited, 1 active, 2 done).
         uint8_t* state;
@@ -206,8 +210,8 @@ public:
     {
         if ((rootIndex >= kLinkMapCapacity) || !table.entries[rootIndex].used)
             return LoaderError::InvalidDependency;
-        uint32_t queue[kLinkMapCapacity] = { };
-        uint8_t seen[kLinkMapCapacity]   = { };
+        uint32_t queue[kLinkMapCapacity] = {};
+        uint8_t seen[kLinkMapCapacity]   = {};
         size_t head                      = 0U;
         size_t tail                      = 0U;
         queue[tail++]                    = rootIndex;

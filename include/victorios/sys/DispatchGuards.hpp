@@ -127,7 +127,7 @@ constexpr bool computeShmBackingPages(uint64_t newLen, uint64_t maxPages, uint64
         return false;
     if (newLen > maxPages * kDispatchPageSize)
         return false;
-    outPages = (newLen + (kDispatchPageSize - 1ULL)) / kDispatchPageSize;
+    outPages = (newLen / kDispatchPageSize) + ((newLen % kDispatchPageSize) != 0ULL ? 1ULL : 0ULL);
     return true;
 }
 

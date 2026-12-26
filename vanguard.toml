@@ -400,7 +400,9 @@ require_all_glob = "tests/host/*.cpp"
 require_fuzz_assertions = true
 forbid_ndebug_in_sanitisers = true
 require_unsigned_overflow_sanitiser = true
+unsigned_overflow_ignorelist = ["/usr/include/*", "/usr/lib/*"]
 require_stateful_differential_fuzz = true
+forbid_unconditional_fuzz_error_accept = true
 min_stateful_fuzz_runs = 5000
 include_dirs = ["include"]
 
@@ -567,6 +569,8 @@ timeout_s = 120.0
 require_fuzz_assertions = true
 forbid_ndebug_in_sanitisers = true
 require_unsigned_overflow_sanitiser = true
+unsigned_overflow_ignorelist = ["/usr/include/*", "/usr/lib/*"]
+forbid_unconditional_fuzz_error_accept = true
 test_suites = []
 fuzz_targets = [
     { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
@@ -610,6 +614,7 @@ driver = "command"
 fault_injection = true
 cmd = ["{build_dir}/victorios_host_tests", "--gtest_filter=*Reject*:*Invalid*:*Error*:*Fail*:*Overflow*:*OutOf*:*Fault*:*Guard*:*Rollback*:*Bounds*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
+tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests"
 tests_run = 98
 
 [[testing.gates]]
@@ -625,6 +630,19 @@ category = "accessibility"
 driver = "cli_ux_a11y"
 mode = "accessibility"
 entrypoint = "tools/run_qemu.py"
+
+[[testing.gates]]
+id = "accessibility_svg_diagrams"
+category = "accessibility"
+driver = "svg_accessibility"
+svg_roots = ["docs/assets"]
+require_aria = true
+check_cvd = true
+min_font_px = 10.5
+min_text_contrast = 4.5
+min_large_text_contrast = 3.0
+min_ui_contrast = 3.0
+min_cvd_delta = 30.0
 
 [code_standards]
 python_roots = ["tools", "tests/qemu", "verification/smt"]
@@ -676,6 +694,8 @@ clang_max_json_mb = 2048
 use_clang_ast = true
 forbid_void_cast_calls = true
 forbid_overflow_prone_ceil_div = true
+forbid_lossy_status_collapse = true
+forbid_inclusive_span_overflow = true
 extra_cpp23_features = ["best-effort-cleanup"]
 enforce_namespace_matches_directory = true
 namespace_root_prefix = ""

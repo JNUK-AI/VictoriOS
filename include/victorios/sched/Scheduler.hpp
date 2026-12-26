@@ -188,6 +188,7 @@ public:
                 t->awaitedServerTid = kInvalidTid;
                 t->pendingIpc       = nullptr;
                 t->ipcPeerExited    = true;
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)wakeThreadDirect(t);
             }
         }

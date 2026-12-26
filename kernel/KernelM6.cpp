@@ -314,6 +314,7 @@ bool buildM6ClientStack(KernelPageBackend& pageBackend, uint64_t cliPml4, const 
         { victorios::elf::kAtEntry, cliInfo.entryAddress },
     };
     uint8_t atRandom[16] {};
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort entropy fill on fallback path
     (void)kernelRandomBytes(atRandom, sizeof(atRandom));
     const bool ok = (topVirt != nullptr)
         && victorios::elf::UserStackBuilder::build(

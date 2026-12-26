@@ -109,17 +109,21 @@ static int64_t growShmBacking(ShmObject& obj, size_t slot, uint64_t pages) noexc
     }
     const uint64_t capPages = pages <= kMaxSharedInfoPages ? pages : kMaxSharedInfoPages;
     const uint32_t capSlot  = kShmCapSlotBase + static_cast<uint32_t>(slot);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(capSlot);
     if (victorios::user::sysVmCreateSharedCap(static_cast<uint64_t>(mapped), capPages, capSlot) != 0LL) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), needBytes);
         if ((oldVirt != 0ULL) && (oldAlloc != 0ULL)) {
             const uint64_t oldPages    = oldAlloc / 4096ULL;
             const uint64_t oldCapPages = oldPages <= kMaxSharedInfoPages ? oldPages : kMaxSharedInfoPages;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
             (void)victorios::user::sysVmCreateSharedCap(oldVirt, oldCapPages, capSlot);
         }
         return victorios::abi::kErrNoMem;
     }
     if ((oldVirt != 0ULL) && (oldAlloc != 0ULL))
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(oldVirt, oldAlloc);
     obj.virtBacking = static_cast<uint64_t>(mapped);
     obj.allocBytes  = needBytes;

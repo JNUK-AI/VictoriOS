@@ -3,6 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VICTORIOS_ALLOW_UNSIGNED_WRAP
+#if defined(__clang__)
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP [[clang::no_sanitize("unsigned-integer-overflow")]]
+#else
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP
+#endif
+#endif
+
 namespace victorios::xcu {
 
 /// @brief Maximum bytes scanned by bounded programmable utility helpers.
@@ -122,6 +130,7 @@ inline void parseOptionalSign(const char* text, size_t& pos, bool& neg) noexcept
 /// @param outVal Parsed integer value written on success.
 /// @return True when the entire string is a valid signed integer.
 /// @satisfies POSIX-2024-XCU-BC
+VICTORIOS_ALLOW_UNSIGNED_WRAP
 inline bool parseStrictInt64(const char* text, int64_t& outVal) noexcept
 {
     outVal = 0;
@@ -227,6 +236,7 @@ inline int64_t parseBcDecimal(BcCursor& cur) noexcept
 /// @param cur Active parser cursor.
 /// @return Evaluated primary value.
 /// @satisfies POSIX-2024-XCU-DATE
+VICTORIOS_ALLOW_UNSIGNED_WRAP
 inline int64_t parseBcPrimary(BcCursor& cur) noexcept
 {
     bool negate = false;
@@ -319,6 +329,7 @@ inline int64_t parseBcMul(BcCursor& cur) noexcept
 /// @param cur Active parser cursor.
 /// @return Evaluated sum or difference.
 /// @satisfies POSIX-2024-XCU-DATE
+VICTORIOS_ALLOW_UNSIGNED_WRAP
 inline int64_t parseBcAdd(BcCursor& cur) noexcept
 {
     int64_t left = parseBcMul(cur);

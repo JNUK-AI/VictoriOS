@@ -509,6 +509,7 @@ public:
             uint32_t childIno = 0U;
             victorios::types::StringView childName {};
             if (scanDirBlockForIndex(blkBuf, entryIndex, seen, childIno, childName)) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)statInode(childIno, outStat);
                 return static_cast<int64_t>(copyNameTruncated(childName, outName, nameCap));
             }
@@ -723,15 +724,18 @@ private:
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
     void reparentMovedDir(uint32_t oldIno, uint32_t oldParent, uint32_t newParent) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
         (void)updateDotDotParent(oldIno, newParent);
         Ext2Inode op {};
         if (readInodeRaw(oldParent, op) && (op.linksCount > 0U)) {
             --op.linksCount;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeInodeRaw(oldParent, op);
         }
         Ext2Inode np {};
         if (readInodeRaw(newParent, np)) {
             ++np.linksCount;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeInodeRaw(newParent, np);
         }
     }

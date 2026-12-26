@@ -151,6 +151,7 @@ void handleFbGetMapCap(
         rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return;
     }
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(kDrvFbScratchCapSlot);
     const uint32_t rwRights
         = writable ? (victorios::ipc::kRightRead | victorios::ipc::kRightWrite) : victorios::ipc::kRightRead;

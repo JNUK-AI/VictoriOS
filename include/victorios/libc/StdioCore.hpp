@@ -370,6 +370,7 @@ private:
             written += chunk;
         }
         if ((stream->mode == BufferMode::Line) && sawNewline)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)flush(stream, outErrno);
         return written;
     }

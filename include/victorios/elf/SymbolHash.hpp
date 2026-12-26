@@ -6,6 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VICTORIOS_ALLOW_UNSIGNED_WRAP
+#if defined(__clang__)
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP [[clang::no_sanitize("unsigned-integer-overflow")]]
+#else
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP
+#endif
+#endif
+
 /// @brief Symbol name hashing and lookup for ELF64 System V and GNU hash sections.
 namespace victorios::elf {
 
@@ -45,6 +53,7 @@ constexpr uint32_t sysVHash(victorios::types::StringView name) noexcept
 /// @param name Symbol name bytes without a terminator.
 /// @return 32-bit hash value for bloom, bucket, and chain selection.
 /// @satisfies VICTORIOS-ELF-001-07
+VICTORIOS_ALLOW_UNSIGNED_WRAP
 constexpr uint32_t gnuHash(victorios::types::StringView name) noexcept
 {
     uint32_t hash = 5381U;

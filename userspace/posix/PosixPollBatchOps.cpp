@@ -24,8 +24,10 @@ void notifyPollWaiters() noexcept
     PosixServerState& st = posixState();
     if (st.pollWakeWord == nullptr)
         return;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - atomic side effect return value unused
     (void)__atomic_fetch_add(st.pollWakeWord, 1U, __ATOMIC_SEQ_CST);
     if (__atomic_exchange_n(&st.pollWaitersArmed, 0U, __ATOMIC_SEQ_CST) != 0U)
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysFutexWake(st.pollWakeWord, 128ULL);
 }
 

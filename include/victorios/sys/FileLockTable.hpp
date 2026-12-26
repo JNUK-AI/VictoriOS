@@ -165,6 +165,7 @@ public:
         }
 
         // Merge with or replace this process's own overlapping locks first.
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)unlock(req.dev, req.ino, req.pid, req.start, req.len);
         FileLock* slot = allocSlot();
         if (slot == nullptr)

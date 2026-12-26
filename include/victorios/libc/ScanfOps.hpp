@@ -200,6 +200,7 @@ private:
             auto* grown          = static_cast<char*>(io_.alloc(nextCap));
             if (grown == nullptr)
                 return false;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)memCpy(grown, sink.dynBuf, sink.len);
             io_.freeFn(sink.dynBuf);
             sink.dynBuf = grown;

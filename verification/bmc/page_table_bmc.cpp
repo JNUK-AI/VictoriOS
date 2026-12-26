@@ -1,3 +1,4 @@
+// @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/mm/PageTable.hpp"
 
 #include <stddef.h>

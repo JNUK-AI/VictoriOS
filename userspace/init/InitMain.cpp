@@ -41,6 +41,7 @@ inline constexpr uint32_t kCoreServiceCount = 5U;
 static void logInitFailure() noexcept
 {
     static const char kFailMsg[] = "[VICTORIOS] Init server: FAIL\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)victorios::user::sysWriteDebug(kFailMsg, sizeof(kFailMsg) - 1U);
 }
 
@@ -89,6 +90,7 @@ static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& superviso
     }
 
     static const char kOkMsg[] = "[VICTORIOS] Init server: OK\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)victorios::user::sysWriteDebug(kOkMsg, sizeof(kOkMsg) - 1U);
     victorios::user::sysExit(0LL);
 }
@@ -104,6 +106,7 @@ static void handleSupervisorOp(
     rep.label = req.label;
     if (req.badge != kSupervisorCallerBadge) {
         rep.regs[0] = static_cast<uint64_t>(-1LL);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysIpcReply(&rep);
         return;
     }
@@ -124,11 +127,13 @@ static void handleSupervisorOp(
         rep.regs[1]              = static_cast<uint64_t>(supervisor.restartCountOf(serviceId));
     } else if (req.label == kInitOpShutdown) {
         rep.regs[0] = 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysIpcReply(&rep);
         victorios::user::sysExit(0LL);
     } else {
         rep.regs[0] = static_cast<uint64_t>(-1LL);
     }
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)victorios::user::sysIpcReply(&rep);
 }
 

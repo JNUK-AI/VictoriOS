@@ -3,6 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VICTORIOS_ALLOW_UNSIGNED_WRAP
+#if defined(__clang__)
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP [[clang::no_sanitize("unsigned-integer-overflow")]]
+#else
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP
+#endif
+#endif
+
 /// @brief Freestanding hash-table, binary-tree, and list search primitives for `search.h`.
 namespace victorios::libc {
 
@@ -68,6 +76,7 @@ struct SearchTree {
 /// @param key Null-terminated string key.
 /// @return 64-bit hash value.
 /// @satisfies POSIX-2024-STR-001-05
+VICTORIOS_ALLOW_UNSIGNED_WRAP
 constexpr uint64_t searchHashStr(const void* key) noexcept
 {
     const char* s = static_cast<const char*>(key);
@@ -177,6 +186,7 @@ inline bool searchHashDelete(SearchHashTable& t, const void* key) noexcept
                 t.data[next]  = nullptr;
                 --t.count;
                 bool found = false;
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)searchHashInsert(t, k, d, found);
                 next = (next + 1U) % kMaxSearchEntries;
             }

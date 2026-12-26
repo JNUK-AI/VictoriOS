@@ -340,6 +340,7 @@ public:
     {
         if (!m_initialized)
             return;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - hardware register read-to-clear side effect
         (void)Mmio::read32(m_mmioBase, kE1000RegIcr);
         Mmio::write32(m_mmioBase, kE1000RegIms, mask);
     }
@@ -350,6 +351,7 @@ public:
         if (!m_initialized)
             return;
         Mmio::write32(m_mmioBase, kE1000RegImc, 0xFFFFFFFFU);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - hardware register read-to-clear side effect
         (void)Mmio::read32(m_mmioBase, kE1000RegIcr);
     }
 
@@ -373,6 +375,7 @@ private:
                 break;
         }
         Mmio::write32(m_mmioBase, kE1000RegImc, 0xFFFFFFFFU);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - hardware register read-to-clear side effect
         (void)Mmio::read32(m_mmioBase, kE1000RegIcr);
         Mmio::write32(
             m_mmioBase, kE1000RegCtrl, (Mmio::read32(m_mmioBase, kE1000RegCtrl) | kE1000CtrlSlu) & ~(1U << 31U));

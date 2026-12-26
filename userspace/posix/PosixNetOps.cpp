@@ -28,6 +28,7 @@ static void closeNetSocket(int64_t sockId) noexcept
     victorios::ipc::IpcMessage cRep {};
     cReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Close);
     cReq.regs[0] = static_cast<uint64_t>(sockId);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(posixState().activeNetEp, &cReq, &cRep);
 }
 

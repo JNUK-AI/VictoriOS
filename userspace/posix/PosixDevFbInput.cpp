@@ -192,6 +192,7 @@ void handleFbIoctl(RequestContext& ctx) noexcept
 static int64_t requestVfsFbCap(bool wantsWrite, uint64_t reqLen, uint64_t& outSizeBytes) noexcept
 {
     PosixServerState& st = posixState();
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(st.activeScratchCap);
     victorios::ipc::IpcMessage vReq {};
     victorios::ipc::IpcMessage vRep {};
@@ -204,6 +205,7 @@ static int64_t requestVfsFbCap(bool wantsWrite, uint64_t reqLen, uint64_t& outSi
     if ((vRc != 0LL) || (vRep.transferCapSlot == victorios::ipc::kInvalidCapSlot))
         return vRc != 0LL ? vRc : victorios::abi::kErrNoDev;
     if (reqLen > vRep.regs[1]) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysCapRevoke(st.activeScratchCap);
         return victorios::abi::kErrInvalidArg;
     }
@@ -251,6 +253,7 @@ void releaseFbIfOwned() noexcept
     victorios::ipc::IpcMessage vReq {};
     victorios::ipc::IpcMessage vRep {};
     vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::FbRelease);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep);
 }
 

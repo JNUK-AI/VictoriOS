@@ -1,3 +1,4 @@
+// @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/mm/PhysicalAllocator.hpp"
 
 #include <stddef.h>

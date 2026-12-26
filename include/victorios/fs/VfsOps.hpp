@@ -434,6 +434,7 @@ protected:
             if (normPath[i] == '/') {
                 const victorios::types::StringView prefix(normPath.data(), i);
                 if (findNodeIndex(prefix) < 0)
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - static bootstrap VFS node creation
                     (void)createNodeRaw(prefix, NodeKind::Directory, false, 0x1EDU);
             }
         }

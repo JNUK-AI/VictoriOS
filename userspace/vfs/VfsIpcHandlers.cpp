@@ -340,8 +340,7 @@ static bool handleVfsConsoleControl(VfsReqCtx& ctx, victorios::ipc::VfsOp op) no
     else
         return false;
 
-    victorios::ipc::IpcMessage dReq {};
-    victorios::ipc::IpcMessage dRep {};
+    victorios::ipc::IpcMessage dReq {}, dRep {};
     dReq.label   = drvOp;
     dReq.regs[0] = ctx.req.regs[0];
     if (victorios::user::sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
@@ -530,6 +529,7 @@ static void handleVfsTruncate(VfsReqCtx& ctx) noexcept
                 ctx.state.dynBuffers[static_cast<size_t>(nodeIdx)] = DynBufferSlot { dynPtr, kMaxDynamicVfsFileBytes };
                 rc = ctx.state.vfs.truncateNode(nodeIdx, ctx.req.regs[1], ctx.creds);
             } else {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), kMaxDynamicVfsFileBytes);
             }
         }
@@ -731,8 +731,7 @@ static void handleVfsRtcOp(VfsReqCtx& ctx, bool isWrite) noexcept
     }
     if (isWrite)
         copyBytes(ctx.state.drvBuf->data, ctx.posixBuf->data, sizeof(victorios::hal::RtcDateTime));
-    victorios::ipc::IpcMessage dReq {};
-    victorios::ipc::IpcMessage dRep {};
+    victorios::ipc::IpcMessage dReq {}, dRep {};
     dReq.label
         = static_cast<uint64_t>(isWrite ? victorios::ipc::DriverOp::RtcWrite : victorios::ipc::DriverOp::RtcRead);
     if (victorios::user::sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
@@ -752,15 +751,16 @@ static void handleVfsRtcOp(VfsReqCtx& ctx, bool isWrite) noexcept
 {
     if (ctx.state.ext2Mounted)
         (void)ctx.state.ext2.sync();
-    victorios::ipc::IpcMessage bReq {};
-    victorios::ipc::IpcMessage bRep {};
+    victorios::ipc::IpcMessage bReq {}, bRep {};
     bReq.label = static_cast<uint64_t>(victorios::ipc::BlkOp::Shutdown);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(5U, &bReq, &bRep);
-    victorios::ipc::IpcMessage dReq {};
-    victorios::ipc::IpcMessage dRep {};
+    victorios::ipc::IpcMessage dReq {}, dRep {};
     dReq.label = static_cast<uint64_t>(victorios::ipc::DriverOp::Shutdown);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(2U, &dReq, &dRep);
     ctx.rep.regs[0] = 0ULL;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
     (void)victorios::user::sysIpcReply(&ctx.rep);
     victorios::user::sysExit(0LL);
 }

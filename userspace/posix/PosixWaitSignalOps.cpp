@@ -86,6 +86,7 @@ static int64_t deliverSignalToProc(
 {
     const int32_t pid = targetProc.pid;
     if (targetProc.kernelTid != 0ULL)
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
         (void)victorios::user::sysKillTid(targetProc.kernelTid, sig);
     if (sig == victorios::sys::kSigKill)
         teardownProcessResources(targetProc, releaseBackendRefs);
@@ -120,6 +121,7 @@ static void killSinglePid(RequestContext& ctx, int32_t targetPid, uint32_t sig) 
         if ((parent != nullptr) && (parent->state == victorios::sys::ProcessState::Running)
             && (parent->kernelTid != 0ULL)) {
             const int32_t cldCode = (sig == 18U) ? 6 : 5;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
             (void)victorios::user::sysSigQueue(
                 parent->kernelTid, victorios::sys::kSigChld, cldCode, static_cast<uint32_t>(targetPid));
         }
@@ -161,6 +163,7 @@ static void killProcessGroup(RequestContext& ctx, int32_t groupSel, uint32_t sig
         const bool isSelf
             = (ctx.proc != nullptr) && (target->kernelTid != 0ULL) && (target->kernelTid == ctx.proc->kernelTid);
         if ((sig != 0U) && !(isStopCont && isSelf))
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
             (void)deliverSignalToProc(*target, sig, ctx.isM6Caller);
     }
     ctx.rep.regs[0] = !found ? static_cast<uint64_t>(victorios::abi::kErrSrch)

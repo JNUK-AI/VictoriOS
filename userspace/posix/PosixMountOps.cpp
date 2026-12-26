@@ -99,8 +99,10 @@ void stampVfsCallerPid(victorios::ipc::SharedIpcBuffer* vfsBuf, int32_t pid) noe
 static void releaseMountWindow(size_t slotIdx) noexcept
 {
     MountProviderSlot& slot = mountState().slots[slotIdx];
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(kMountCapSlotBase + static_cast<uint32_t>(slotIdx));
     if (slot.windowPtr != nullptr) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(
             __builtin_bit_cast(uint64_t, slot.windowPtr), victorios::fs::kMountTransferBytes);
         slot.windowPtr = nullptr;
@@ -130,6 +132,7 @@ static void unregisterVfsMountSlot(size_t slotIdx) noexcept
     vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::MountUnregister);
     vReq.regs[0] = 1ULL;
     vReq.regs[1] = static_cast<uint64_t>(slotIdx);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep);
 }
 
@@ -139,7 +142,9 @@ static void unregisterVfsMountSlot(size_t slotIdx) noexcept
 /// @satisfies VICTORIOS-CORE-004-04
 static void releaseMappedCap(uint32_t capSlot, uint64_t mapped) noexcept
 {
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(capSlot);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysVmUnmap(mapped, victorios::fs::kMountTransferBytes);
 }
 
@@ -177,10 +182,12 @@ static int64_t allocateAndRegisterMount(
     if (mapped <= 0LL)
         return victorios::abi::kErrNoMem;
     const uint32_t capSlot = kMountCapSlotBase + static_cast<uint32_t>(slotIdx);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(capSlot);
     if (victorios::user::sysVmCreateSharedCap(
             static_cast<uint64_t>(mapped), victorios::fs::kMountTransferPages, capSlot)
         != 0LL) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), victorios::fs::kMountTransferBytes);
         return victorios::abi::kErrNoMem;
     }
@@ -363,6 +370,7 @@ void closeMountProvider(int32_t slotId, bool increment) noexcept
         vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::MountUnregister);
         vReq.regs[0] = 1ULL;
         vReq.regs[1] = static_cast<uint64_t>(slotIdx);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep);
     }
     slot.disconnected = true;

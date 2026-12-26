@@ -166,6 +166,7 @@ public:
             const size_t chunk    = blockChunkLen(curPos, src.size() - written);
             const int64_t wrc     = writeInodeChunk(inode, curPos, src.data() + written, chunk);
             if (wrc < 0LL) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)writeInodeRaw(inodeNum, inode);
                 return wrc;
             }
@@ -327,7 +328,9 @@ protected:
                         return false;
                     --gd.freeBlocksCount;
                     --m_sb.freeBlocksCount;
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                     (void)writeGroupDesc(g, gd);
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                     (void)writeSuperblock();
                     outBlockNum = blk;
                     return true;
@@ -358,7 +361,9 @@ protected:
         if (writeBlock(gd.blockBitmap, bmp)) {
             ++gd.freeBlocksCount;
             ++m_sb.freeBlocksCount;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeGroupDesc(g, gd);
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeSuperblock();
         }
     }
@@ -395,7 +400,9 @@ protected:
                     if (isDir)
                         ++gd.usedDirsCount;
                     --m_sb.freeInodesCount;
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                     (void)writeGroupDesc(g, gd);
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                     (void)writeSuperblock();
                     outInode = ino;
                     return true;
@@ -429,7 +436,9 @@ protected:
             if (wasDir && (gd.usedDirsCount > 0U))
                 --gd.usedDirsCount;
             ++m_sb.freeInodesCount;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeGroupDesc(g, gd);
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeSuperblock();
         }
     }
@@ -519,9 +528,11 @@ protected:
         const uint16_t type = static_cast<unsigned short>(
             static_cast<unsigned int>(target.mode) & static_cast<unsigned int>(kExt2ModeTypeMask));
         if (type == kExt2ModeReg)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)truncateInode(inodeNum, 0ULL);
         else if ((type == kExt2ModeLnk) && (target.blocks > 0U) && (target.blockPtr[0] != 0U))
             freeBlock(target.blockPtr[0]);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
         (void)readInodeRaw(inodeNum, target);
         target.linksCount = 0U;
         target.size       = 0U;
@@ -529,6 +540,7 @@ protected:
         target.dtime      = kExt2DeletedTime;
         for (size_t i = 0U; i < 15U; ++i)
             target.blockPtr[i] = 0U;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
         (void)writeInodeRaw(inodeNum, target);
         freeInode(inodeNum, false);
     }
@@ -547,6 +559,7 @@ protected:
             return writeInodeRaw(inodeNum, target) ? 0LL : victorios::abi::kErrIo;
         }
         target.linksCount = 0U;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
         (void)writeInodeRaw(inodeNum, target);
         for (size_t i = 0U; i < kMaxOpenInodes; ++i) {
             if ((m_openInodes[i].inode == inodeNum) && (m_openInodes[i].refs > 0U)) {
@@ -607,7 +620,8 @@ protected:
         const uint64_t endOffset = offset + len;
         if (endOffset > 0xFFFFFFFFULL)
             return false;
-        return (endOffset + m_sb.blockSize - 1ULL) / m_sb.blockSize <= maxLogicalBlocks;
+        return ((endOffset / m_sb.blockSize) + ((endOffset % m_sb.blockSize) != 0ULL ? 1ULL : 0ULL))
+            <= maxLogicalBlocks;
     }
 
     /// @brief Write one block-bounded chunk into `inode` at `curPos`.
@@ -666,6 +680,7 @@ protected:
             if (inode.blocks >= m_sectorsPerBlock)
                 inode.blocks -= m_sectorsPerBlock;
         } else {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)writeBlock(indBlock, indBuf);
         }
         return true;

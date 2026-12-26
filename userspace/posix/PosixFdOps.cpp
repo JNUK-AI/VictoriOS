@@ -31,6 +31,7 @@ void closeVfsNode(int32_t nodeIdx) noexcept
     victorios::ipc::IpcMessage cRep {};
     cReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Close);
     cReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(nodeIdx));
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &cReq, &cRep);
 }
 
@@ -62,6 +63,7 @@ static int64_t verifyProcVfsWriteOpen(int32_t backendId, size_t pLen, uint32_t o
         tReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Truncate);
         tReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(backendId));
         tReq.regs[1] = 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::sysIpcCallFast(vfsEp, &tReq, &tRep);
     }
     return 0LL;

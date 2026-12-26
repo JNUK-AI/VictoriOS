@@ -69,6 +69,7 @@ protected:
             } else if (dev.isInitialized()) {
                 ++sock.tcpRetries;
                 sock.tcpLastTxTick = nowTicks;
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
                 (void)sendTcpSegment(
                     dev, makeSocketTcpHdr(sock, sock.tcpIss, 0U, kTcpFlagSyn), victorios::types::Span<const uint8_t>());
             }
@@ -156,6 +157,7 @@ protected:
             const TcpHeaderSpec hdr = makeSocketTcpHdr(sock, sock.tcpSndNxt, sock.tcpRcvNxt,
                 static_cast<unsigned char>(
                     static_cast<unsigned int>(kTcpFlagFin) | static_cast<unsigned int>(kTcpFlagAck)));
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
             (void)sendTcpSegment(dev, hdr, victorios::types::Span<const uint8_t>());
             sock.tcpSndNxt += 1U;
         }
@@ -248,6 +250,7 @@ protected:
             const TcpHeaderSpec hdr = makeSocketTcpHdr(*sock, sock->tcpSndNxt, sock->tcpRcvNxt,
                 static_cast<unsigned char>(
                     static_cast<unsigned int>(kTcpFlagFin) | static_cast<unsigned int>(kTcpFlagAck)));
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
             (void)sendTcpSegment(dev, hdr, victorios::types::Span<const uint8_t>());
         }
         if (sock->peerId >= 0) {
@@ -407,6 +410,7 @@ protected:
             .flags   = rstFlags,
             .window  = static_cast<uint16_t>(kNetStreamBufBytes),
         };
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
         (void)sendTcpSegment(dev, hdr, victorios::types::Span<const uint8_t>());
     }
 
@@ -430,6 +434,7 @@ protected:
         if (seg.seqNum != match.tcpRcvNxt) {
             if (static_cast<uint32_t>(seg.seqNum - match.tcpRcvNxt) < kNetStreamBufBytes) {
                 const TcpHeaderSpec hdr = makeSocketTcpHdr(match, match.tcpSndNxt, match.tcpRcvNxt, kTcpFlagAck);
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
                 (void)sendTcpSegment(dev, hdr, victorios::types::Span<const uint8_t>());
             }
             return;
@@ -461,6 +466,7 @@ protected:
         match.tcpPeerWin        = seg.window;
         match.state             = NetSocketState::Connected;
         const TcpHeaderSpec hdr = makeSocketTcpHdr(match, match.tcpSndNxt, match.tcpRcvNxt, kTcpFlagAck);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
         (void)sendTcpSegment(dev, hdr, victorios::types::Span<const uint8_t>());
     }
 
@@ -528,6 +534,7 @@ protected:
         }
         if (ackNeeded) {
             const TcpHeaderSpec hdr = makeSocketTcpHdr(match, match.tcpSndNxt, match.tcpRcvNxt, kTcpFlagAck);
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
             (void)sendTcpSegment(dev, hdr, victorios::types::Span<const uint8_t>());
         }
     }

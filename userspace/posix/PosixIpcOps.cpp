@@ -106,6 +106,7 @@ static void handleMqSend(RequestContext& ctx) noexcept
             victorios::sys::ProcessEntry* target = st.procs.findProcess(notifyPid);
             if ((target != nullptr) && (target->state == victorios::sys::ProcessState::Running)) {
                 if (target->kernelTid != 0ULL)
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                     (void)victorios::user::sysKillTid(target->kernelTid, static_cast<uint32_t>(notifySig));
                 (void)st.procs.sendSignal(notifyPid, static_cast<uint32_t>(notifySig));
             }
@@ -207,6 +208,7 @@ static void ensureSemSharedBacking(int32_t id) noexcept
     if (mapped <= 0LL)
         return;
     const uint32_t semSlot = kPosixSemCapSlotBase + static_cast<uint32_t>(id);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
     (void)victorios::user::sysCapRevoke(semSlot);
     if (victorios::user::sysVmCreateSharedCap(static_cast<uint64_t>(mapped), 1ULL, semSlot) == 0LL) {
         int32_t* page = __builtin_bit_cast(int32_t*, static_cast<uintptr_t>(mapped));
@@ -214,6 +216,7 @@ static void ensureSemSharedBacking(int32_t id) noexcept
         page[1]       = 0;
         (void)st.posixSems.semAttachBacking(id, static_cast<uint64_t>(mapped), curValue);
     } else {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), 4096ULL);
     }
 }
@@ -297,7 +300,9 @@ static void handleSemClose(RequestContext& ctx) noexcept
     const uint64_t oldBacking = st.posixSems.semBacking(id);
     const int64_t rc          = st.posixSems.semClose(id);
     if ((rc == 0LL) && (oldBacking != 0ULL) && (st.posixSems.semBacking(id) == 0ULL)) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysCapRevoke(kPosixSemCapSlotBase + static_cast<uint32_t>(id));
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(oldBacking, 4096ULL);
     }
     ctx.rep.regs[0] = static_cast<uint64_t>(rc);
@@ -317,7 +322,9 @@ static void handleSemUnlink(RequestContext& ctx) noexcept
     if (rc == 0LL) {
         for (size_t i = 0U; i < victorios::sys::kMaxPosixSems; ++i) {
             if ((oldBackings[i] != 0ULL) && (st.posixSems.semBacking(static_cast<int32_t>(i)) == 0ULL)) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)victorios::user::sysCapRevoke(kPosixSemCapSlotBase + static_cast<uint32_t>(i));
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)victorios::user::sysVmUnmap(oldBackings[i], 4096ULL);
             }
         }
@@ -343,6 +350,7 @@ static void handlePosixSemCtl(RequestContext& ctx) noexcept
         ctx.rep.regs[0]        = static_cast<uint64_t>(st.posixSems.semPost(id));
         const uint64_t backing = st.posixSems.semBacking(id);
         if (backing != 0ULL) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
             (void)victorios::user::rawSyscall3(
                 static_cast<uint64_t>(victorios::abi::SyscallNumber::FutexWake), backing, 1ULL, 0ULL);
         }
@@ -481,12 +489,14 @@ static void handleShmGet(RequestContext& ctx) noexcept
             bool ok                 = seg->sizeBytes <= maxBytes;
             if (ok) {
                 mapped = victorios::user::sysVmMap(0ULL, pages * 4096ULL, 3ULL);
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)victorios::user::sysCapRevoke(capSlot);
                 ok = (mapped > 0LL)
                     && (victorios::user::sysVmCreateSharedCap(static_cast<uint64_t>(mapped), capPages, capSlot) == 0LL);
             }
             if (!ok) {
                 if (mapped > 0LL)
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                     (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), pages * 4096ULL);
                 victorios::sys::SysvShmSeg dummy {};
                 const victorios::sys::SysvIpcTable::CallerContext rmCtx { callerPid, currentEpochSeconds(), nullptr };
@@ -514,8 +524,10 @@ static int64_t prepareRemoveSysvShm(int32_t shmid, const victorios::sys::Process
     }
     victorios::sys::SysvShmSeg* oldSeg = st.sysv.shmAt(shmid);
     if ((oldSeg != nullptr) && (oldSeg->virtBacking != 0ULL)) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysCapRevoke(kSysvShmCapSlotBase + static_cast<uint32_t>(shmid));
         const uint64_t pages = (oldSeg->sizeBytes + 4095ULL) / 4096ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(oldSeg->virtBacking, pages * 4096ULL);
     }
     return 0LL;
@@ -578,6 +590,7 @@ static void fillShmCtlReply(
     }
     if ((cmd == victorios::sys::kShmAttach) && (seg.virtBacking != 0ULL) && (seg.sizeBytes > 0ULL)) {
         const uint32_t capSlot = kSysvShmCapSlotBase + static_cast<uint32_t>(shmid);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
         (void)attachReplySharedCap(ctx.rep, capSlot, (ctx.req.regs[3] & 0x1000ULL) == 0ULL);
     }
 }
@@ -597,6 +610,7 @@ static void handleShmCtl(RequestContext& ctx) noexcept
     const victorios::sys::SysvIpcTable::CallerContext caller { ctx.proc->pid, currentEpochSeconds(), &ctx.proc->creds };
     const int64_t rc = posixState().sysv.shmctl(shmid, cmd, static_cast<uint32_t>(ctx.req.regs[3]), seg, caller);
     if ((rc == 0LL) && releaseOnDetach) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysCapRevoke(kSysvShmCapSlotBase + static_cast<uint32_t>(shmid));
     }
     ctx.rep.regs[0] = static_cast<uint64_t>(rc);

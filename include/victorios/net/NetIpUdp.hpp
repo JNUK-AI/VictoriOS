@@ -34,6 +34,7 @@ public:
             .targetIp  = targetIp,
         };
         uint8_t arpBuf[kArpPacketLen] {};
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
         (void)encodeArp(pkt, arpBuf);
         uint8_t ethBuf[64] {};
         const size_t ethLen = encodeEthernet(kBcast, mac, kEthTypeArp, arpBuf, ethBuf);
@@ -548,6 +549,7 @@ protected:
                 .targetIp  = arp.senderIp,
             };
             uint8_t arpBuf[kArpPacketLen] {};
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
             (void)encodeArp(reply, arpBuf);
             uint8_t ethBuf[64] {};
             const size_t ethLen = encodeEthernet(arp.senderMac, mac, kEthTypeArp, arpBuf, ethBuf);
@@ -578,6 +580,7 @@ protected:
             const size_t len
                 = encodeIcmpEcho(kIcmpTypeEchoReply, icmp.identifier, icmp.sequence, icmp.payload, replyBuf);
             if (len > 0U)
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort network frame transmission
                 (void)sendIpv4Packet(dev, ip.srcIp, kIpProtoIcmp, victorios::types::Span<const uint8_t>(replyBuf, len));
         } else if (icmp.type == kIcmpTypeEchoReply) {
             m_lastPingReplyValid = true;

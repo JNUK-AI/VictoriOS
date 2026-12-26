@@ -121,6 +121,7 @@ void deliverPtySignal(int32_t ptyId, int32_t fgPgid, uint32_t sig) noexcept
             continue;
         if ((target->pgid == fgPgid) && (target->sid == ptySid)) {
             if (target->kernelTid != 0ULL)
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal notification
                 (void)victorios::user::sysKillTid(target->kernelTid, sig);
             (void)st.procs.sendSignal(target->pid, sig);
         }
@@ -132,6 +133,7 @@ void deliverPtySignal(int32_t ptyId, int32_t fgPgid, uint32_t sig) noexcept
 bool attachReplySharedCap(victorios::ipc::IpcMessage& rep, uint32_t ownerCapSlot, bool writable) noexcept
 {
     const uint32_t scratch = posixState().activeScratchCap;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - cleanup path
     (void)victorios::user::sysCapRevoke(scratch);
     const uint32_t rwRights
         = writable ? (victorios::ipc::kRightRead | victorios::ipc::kRightWrite) : victorios::ipc::kRightRead;
@@ -166,8 +168,10 @@ void dropFileMmapCache(int32_t pid, int32_t nodeIdx) noexcept
             continue;
         if (((pid < 0) || (slot.pid == pid)) && ((nodeIdx < 0) || (slot.nodeIdx == nodeIdx))) {
             if (slot.capSlot != victorios::ipc::kInvalidCapSlot)
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - cleanup path
                 (void)victorios::user::sysCapRevoke(slot.capSlot);
             if (slot.virtBacking != 0ULL)
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)victorios::user::sysVmUnmap(slot.virtBacking, slot.allocBytes);
             slot = FileMmapCache {};
         }
@@ -210,8 +214,10 @@ void freeShmBacking(size_t slot) noexcept
 {
     ShmObject& obj = posixState().shm[slot];
     if (obj.capSlot != victorios::ipc::kInvalidCapSlot)
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - cleanup path
         (void)victorios::user::sysCapRevoke(obj.capSlot);
     if ((obj.virtBacking != 0ULL) && (obj.allocBytes != 0ULL))
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysVmUnmap(obj.virtBacking, obj.allocBytes);
     obj.virtBacking = 0ULL;
     obj.allocBytes  = 0ULL;
@@ -247,14 +253,12 @@ int32_t ensureConsoleNode(victorios::ipc::SharedIpcBuffer* vfsBuf) noexcept
     if (st.consoleNode >= 0)
         return st.consoleNode;
     const size_t pathLen = victorios::ipc::copyPathToBuffer(*vfsBuf, "/dev/console");
-    victorios::ipc::IpcMessage req {};
-    victorios::ipc::IpcMessage rep {};
+    victorios::ipc::IpcMessage req {}, rep {};
     req.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Open);
     req.regs[0] = static_cast<uint64_t>(pathLen);
     req.regs[1] = 1ULL;
-    if (victorios::user::sysIpcCallFast(st.activeVfsEp, &req, &rep) != 0LL)
-        return -1;
-    if (static_cast<int64_t>(rep.regs[0]) != 0LL)
+    if ((victorios::user::sysIpcCallFast(st.activeVfsEp, &req, &rep) != 0LL)
+        || (static_cast<int64_t>(rep.regs[0]) != 0LL))
         return -1;
     st.consoleNode = static_cast<int32_t>(rep.regs[1]);
     return st.consoleNode;
@@ -293,11 +297,11 @@ static void updatePipeBackendRef(const victorios::sys::FdEntry& entry, bool incr
         }
         return;
     }
-    victorios::ipc::IpcMessage vReq {};
-    victorios::ipc::IpcMessage vRep {};
+    victorios::ipc::IpcMessage vReq {}, vRep {};
     vReq.label   = static_cast<uint64_t>(increment ? victorios::ipc::VfsOp::PipeRef : victorios::ipc::VfsOp::PipeClose);
     vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
     vReq.regs[1] = isWrite ? 1ULL : 0ULL;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep);
 }
 
@@ -322,8 +326,7 @@ static void updateSocketBackendRef(const victorios::sys::FdEntry& entry, bool in
         // else: intentionally unhandled
         return;
     }
-    victorios::ipc::IpcMessage nReq {};
-    victorios::ipc::IpcMessage nRep {};
+    victorios::ipc::IpcMessage nReq {}, nRep {};
     nReq.label   = static_cast<uint64_t>(increment ? victorios::ipc::NetOp::AddRef : victorios::ipc::NetOp::Close);
     nReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
     if ((victorios::user::sysIpcCallFast(posixState().activeNetEp, &nReq, &nRep) == 0LL) && !increment
@@ -381,10 +384,10 @@ static bool tryUpdateVfsNodeRef(const victorios::sys::FdEntry& entry, bool incre
         && (entry.kind != victorios::sys::FdKind::Rtc)) {
         return false;
     }
-    victorios::ipc::IpcMessage vReq {};
-    victorios::ipc::IpcMessage vRep {};
+    victorios::ipc::IpcMessage vReq {}, vRep {};
     vReq.label   = static_cast<uint64_t>(increment ? victorios::ipc::VfsOp::AddRef : victorios::ipc::VfsOp::Close);
     vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep);
     return true;
 }
@@ -565,8 +568,7 @@ void syncVfsChroot(victorios::ipc::SharedIpcBuffer* vfsBuf, const victorios::sys
     if ((wantLen == curLen) && bytesEqual(want, st.activeVfsChroot, wantLen))
         return;
     const size_t copied = victorios::ipc::copyPathToBuffer(*vfsBuf, victorios::types::StringView(want, wantLen));
-    victorios::ipc::IpcMessage req {};
-    victorios::ipc::IpcMessage rep {};
+    victorios::ipc::IpcMessage req {}, rep {};
     req.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::SetChroot);
     req.regs[0] = static_cast<uint64_t>(copied);
     if (victorios::user::sysIpcCallFast(st.activeVfsEp, &req, &rep) == 0LL) {
@@ -657,8 +659,7 @@ int64_t checkAfUnixParentAccess(const victorios::sys::ProcessEntry* proc, victor
         return victorios::abi::kErrInvalidArg;
     const size_t copied
         = victorios::ipc::copyPathToBuffer(*vfsBuf, victorios::types::StringView(addr.unixPath, parentLen));
-    victorios::ipc::IpcMessage sReq {};
-    victorios::ipc::IpcMessage sRep {};
+    victorios::ipc::IpcMessage sReq {}, sRep {};
     sReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Stat);
     sReq.regs[0] = static_cast<uint64_t>(copied);
     if (victorios::user::sysIpcCallFast(posixState().activeVfsEp, &sReq, &sRep) != 0LL)
@@ -727,7 +728,9 @@ void releaseProcIpcHandles(victorios::sys::ProcessEntry& proc) noexcept
                 continue;
             const uint64_t oldBack = st.posixSems.semBacking(id);
             if ((st.posixSems.semClose(id) == 0LL) && (oldBack != 0ULL) && (st.posixSems.semBacking(id) == 0ULL)) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)victorios::user::sysCapRevoke(kPosixSemCapSlotBase + static_cast<uint32_t>(i));
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - cleanup path
                 (void)victorios::user::sysVmUnmap(oldBack, 4096ULL);
             }
         }

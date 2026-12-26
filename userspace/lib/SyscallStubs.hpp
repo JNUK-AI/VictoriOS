@@ -83,6 +83,7 @@ inline int64_t sysGetTid() noexcept
 /// @satisfies VICTORIOS-ABI-001-03
 [[noreturn]] inline void sysExit(int64_t exitCode) noexcept
 {
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)rawSyscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::Exit), static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
     for (;;) {}
@@ -515,6 +516,7 @@ struct ServerFutexPolicy {
     /// @param expected Expected value before blocking.
     static void wait(volatile uint32_t* word, uint32_t expected) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)sysFutexWait(word, expected, 0ULL);
     }
 
@@ -523,6 +525,7 @@ struct ServerFutexPolicy {
     /// @param count Maximum waiter count to wake.
     static void wake(volatile uint32_t* word, uint32_t count) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)sysFutexWake(word, static_cast<uint64_t>(count));
     }
 };
@@ -532,6 +535,7 @@ struct ServerFutexPolicy {
 /// @satisfies VICTORIOS-ABI-001-17
 [[noreturn]] inline void sysThreadExit(int64_t exitCode) noexcept
 {
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
     (void)rawSyscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::ThreadExit), static_cast<uint64_t>(exitCode), 0ULL, 0ULL);
     for (;;) {}
@@ -653,6 +657,7 @@ extern "C" __attribute__((weak)) uint64_t __stack_chk_guard = 0x595E9FBD94FDA766
 extern "C" __attribute__((weak, noreturn)) void __stack_chk_fail(void)
 {
     static const char kMsg[] = "[VICTORIOS] server stack smashing detected\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)sysWriteDebug(kMsg, sizeof(kMsg) - 1U);
     sysExit(134LL);
 }

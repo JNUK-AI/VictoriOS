@@ -1,4 +1,4 @@
-// @esbmc-extra-flags: --unwind 6
+// @esbmc-extra-flags: --unwind 6 --unsigned-overflow-check
 #include "victorios/mm/KernelHeap.hpp"
 #include "victorios/mm/Zeroize.hpp"
 

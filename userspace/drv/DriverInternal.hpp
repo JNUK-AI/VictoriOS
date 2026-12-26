@@ -35,6 +35,7 @@ struct Ring3RtcPortIo {
     /// @param value Byte value to emit on the port.
     static void writeByte(uint16_t port, uint8_t value) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysPortWriteByte(kRtcCapSlot, port, value);
     }
 
@@ -63,8 +64,10 @@ struct Ring3Ps2PortIo {
     static void writeByte(uint16_t port, uint8_t value) noexcept
     {
         if (port == victorios::hal::kPs2DataPort)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)victorios::user::sysPortWriteByte(kDataCapSlot, port, value);
         else if (port == victorios::hal::kPs2StatusPort)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)victorios::user::sysPortWriteByte(kStatusCapSlot, port, value);
         else {
             // Ignore unauthorised port writes.

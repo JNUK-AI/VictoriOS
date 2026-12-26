@@ -441,6 +441,7 @@ int64_t handleSchedGetPolicy(
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         (void)st.objectTable.unlinkThreadFromAllEndpoints(cur);
         st.scheduler.exitThread(cur, code);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
         (void)wakeWaitingParentUnlocked(cur->parentTid, cur->tid);
         __atomic_fetch_add(&st.reclaimEpoch, 1ULL, __ATOMIC_RELEASE);
         bool pml4StillUsed = false;

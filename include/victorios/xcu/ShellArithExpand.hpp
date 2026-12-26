@@ -3,6 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VICTORIOS_ALLOW_UNSIGNED_WRAP
+#if defined(__clang__)
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP [[clang::no_sanitize("unsigned-integer-overflow")]]
+#else
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP
+#endif
+#endif
+
 /// @brief Shell arithmetic evaluation, `ANSI-C` decoding, and parameter expansion.
 namespace victorios::xcu {
 
@@ -199,6 +207,7 @@ inline int64_t parseArithPrimary(ArithCursor& cur) noexcept
 /// @param op Unary operator character.
 /// @param val Operand value.
 /// @return Evaluated result. @satisfies POSIX-2024-XCU-SH-08
+VICTORIOS_ALLOW_UNSIGNED_WRAP
 inline int64_t applyArithUnaryOp(char op, int64_t val) noexcept
 {
     if (op == '-')
@@ -284,6 +293,7 @@ inline int64_t parseArithMul(ArithCursor& cur) noexcept
 /// @brief Parse additive operators `+` and `-`.
 /// @param cur Active arithmetic cursor.
 /// @return Evaluated sum or difference. @satisfies POSIX-2024-XCU-SH-08
+VICTORIOS_ALLOW_UNSIGNED_WRAP
 inline int64_t parseArithAdd(ArithCursor& cur) noexcept
 {
     int64_t left = parseArithMul(cur);

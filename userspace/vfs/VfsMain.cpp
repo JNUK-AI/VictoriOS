@@ -7,7 +7,6 @@
 #include "victorios/ipc/ServiceProtocol.hpp"
 #include "victorios/mm/Layout.hpp"
 #include "victorios/sys/ServerLock.hpp"
-
 #include <stddef.h>
 #include <stdint.h>
 
@@ -73,7 +72,6 @@ private:
     /// @brief Initialisation state flag.
     bool m_initialized { false };
 };
-
 static_assert(victorios::fs::BlockDevice<IpcBlockDevice>);
 
 /// @brief Query `blk.elf` via `BlkOp::Info` and bind `buf` for sector transfers.
@@ -84,8 +82,7 @@ bool IpcBlockDevice::initialize(victorios::ipc::SharedIpcBuffer* const buf) noex
     m_initialized = false;
     if (m_buf == nullptr)
         return false;
-    victorios::ipc::IpcMessage req {};
-    victorios::ipc::IpcMessage rep {};
+    victorios::ipc::IpcMessage req {}, rep {};
     req.label = static_cast<uint64_t>(victorios::ipc::BlkOp::Info);
     if ((victorios::user::sysIpcCallFast(5U, &req, &rep) != 0LL) || (static_cast<int64_t>(rep.regs[0]) != 0LL)
         || (rep.regs[1] == 0ULL)) {
@@ -161,8 +158,7 @@ bool IpcBlockDevice::flush() const noexcept
 {
     if (!m_initialized)
         return false;
-    victorios::ipc::IpcMessage req {};
-    victorios::ipc::IpcMessage rep {};
+    victorios::ipc::IpcMessage req {}, rep {};
     req.label = static_cast<uint64_t>(victorios::ipc::BlkOp::Flush);
     return (victorios::user::sysIpcCallFast(5U, &req, &rep) == 0LL) && (static_cast<int64_t>(rep.regs[0]) == 0LL);
 }
@@ -339,6 +335,7 @@ void reclaimClosedDynBuffers() noexcept
             continue;
         const int32_t owner = state.vfs.dataOwnerOf(static_cast<int32_t>(i));
         if (state.vfs.isNodeUnused(owner)) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
             (void)victorios::user::sysVmUnmap(
                 __builtin_bit_cast(uint64_t, state.dynBuffers[i].ptr), state.dynBuffers[i].cap);
             state.dynBuffers[i].ptr = nullptr;
@@ -363,12 +360,10 @@ void copyBytes(uint8_t* dst, const uint8_t* src, size_t count) noexcept
 static bool fetchAndMountRamdisk(const victorios::ipc::SharedIpcBuffer* drvBuf) noexcept
 {
     VfsServerState& state = vfsState();
-    victorios::ipc::IpcMessage req {};
-    victorios::ipc::IpcMessage rep {};
+    victorios::ipc::IpcMessage req {}, rep {};
     req.label = static_cast<uint64_t>(victorios::ipc::DriverOp::RamdiskSize);
     if ((victorios::user::sysIpcCallFast(2U, &req, &rep) != 0LL) || (rep.regs[0] == 0ULL))
         return false;
-
     const size_t total = static_cast<size_t>(rep.regs[0]);
     uint8_t* target    = state.ramdiskFallback;
     if (total > sizeof(state.ramdiskFallback)) {
@@ -442,13 +437,15 @@ void ensureDynBuffer(VfsServerState& state, int32_t idx, uint64_t end) noexcept
     const int64_t mapped = victorios::user::sysVmMap(0ULL, want, 3ULL);
     if (mapped <= 0LL)
         return;
-    uint8_t* const dynPtr = __builtin_bit_cast(uint8_t*, static_cast<uint64_t>(mapped));
-    if (state.vfs.attachDynamicBuffer(idx, dynPtr, want)) {
-        if (slot.ptr != nullptr)
-            (void)victorios::user::sysVmUnmap(__builtin_bit_cast(uint64_t, slot.ptr), slot.cap);
+    uint8_t* const dynPtr    = __builtin_bit_cast(uint8_t*, static_cast<uint64_t>(mapped));
+    const bool attached      = state.vfs.attachDynamicBuffer(idx, dynPtr, want);
+    const uint64_t unmapAddr = attached ? __builtin_bit_cast(uint64_t, slot.ptr) : static_cast<uint64_t>(mapped);
+    const uint64_t unmapSize = attached ? slot.cap : want;
+    if (attached)
         slot = DynBufferSlot { dynPtr, static_cast<size_t>(want) };
-    } else {
-        (void)victorios::user::sysVmUnmap(static_cast<uint64_t>(mapped), want);
+    if (unmapAddr != 0ULL) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
+        (void)victorios::user::sysVmUnmap(unmapAddr, unmapSize);
     }
 }
 
@@ -671,6 +668,7 @@ static void dispatchVfsWriteLocked(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noe
         if (hasPendingReply && (pendingRep.transferCapSlot != victorios::ipc::kInvalidCapSlot)) {
             if (victorios::user::sysIpcReply(&pendingRep) != 0LL)
                 victorios::user::sysExit(3LL);
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
             (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
             ipcRc = victorios::user::sysIpcReceive(1U, &req);
         } else {
@@ -751,6 +749,7 @@ static void mountExt2Filesystem(VfsServerState& state) noexcept
     if (state.ext2.mount(state.cachedBlkDev)) {
         state.ext2Mounted            = true;
         static const char kMountOk[] = "[VICTORIOS] VFS ext2 /mnt: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysWriteDebug(kMountOk, sizeof(kMountOk) - 1U);
     }
 }
@@ -764,7 +763,6 @@ static void spawnVfsWorkers(const VfsServerState& state) noexcept
         = __builtin_bit_cast(const volatile victorios::abi::VdsoClockData*, victorios::mm::kUserVdsoPageAddr);
     if (victorios::abi::readVdsoSnapshot(vdso, vdsoSnap) && (vdsoSnap.onlineCpus > 1U))
         onlineCpus = vdsoSnap.onlineCpus;
-
     const uint32_t maxWorkers  = static_cast<uint32_t>(victorios::ipc::kMaxServerWorkers);
     const uint32_t workerCount = onlineCpus > maxWorkers ? maxWorkers : onlineCpus;
     const uint64_t entries[victorios::ipc::kMaxServerWorkers - 1U] = {
@@ -778,6 +776,7 @@ static void spawnVfsWorkers(const VfsServerState& state) noexcept
             const int64_t stackBase = victorios::user::sysVmMap(0ULL, kVfsWorkerStackBytes, 3ULL);
             if (stackBase > 0LL) {
                 const uint64_t stackTop = static_cast<uint64_t>(stackBase) + kVfsWorkerStackBytes - 8ULL;
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
                 (void)victorios::user::sysProcSpawnPinned(entries[w - 1U], stackTop, 0ULL, w);
             }
         }

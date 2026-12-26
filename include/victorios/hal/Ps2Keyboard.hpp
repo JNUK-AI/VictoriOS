@@ -388,6 +388,7 @@ public:
             const uint32_t status = static_cast<uint32_t>(Io::readByte(kPs2StatusPort));
             if ((status & static_cast<uint32_t>(kPs2StatusOutputFull)) == 0U)
                 break;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - hardware register read-to-clear side effect
             (void)Io::readByte(kPs2DataPort);
         }
         m_decoder.reset();

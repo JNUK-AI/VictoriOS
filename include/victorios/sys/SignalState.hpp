@@ -560,6 +560,7 @@ public:
             PendingSigInfo alrm {};
             alrm.sig  = m_itimerSig[w];
             alrm.code = -2;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
             (void)enqueueSignal(alrm);
             if (m_itimerIntervalTicks[w] > 0ULL)
                 m_itimerDeadlineTick[w] = base + m_itimerIntervalTicks[w];

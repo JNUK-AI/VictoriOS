@@ -341,6 +341,7 @@ public:
             = transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTid), 0ULL, 0ULL, 0ULL);
         if (tid > 0LL) {
             victorios::ipc::IpcMessage rep {};
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
             (void)posixCall(victorios::ipc::PosixOp::RegisterTid, static_cast<uint64_t>(tid), 0ULL, 0ULL, rep);
         }
         return tid;
@@ -433,6 +434,7 @@ public:
         }
         if ((static_cast<unsigned int>(flags) & 0x80000U) != 0) {
             victorios::ipc::IpcMessage fRep {};
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
             (void)posixCall(victorios::ipc::PosixOp::Fcntl, static_cast<uint64_t>(rc), 2ULL, 1ULL, fRep);
         }
         return static_cast<int>(rc);
@@ -530,6 +532,7 @@ public:
             // buffer is reserved, so the server consumes at most this many
             // payload bytes per Write call.
             const size_t chunk = rem > victorios::ipc::kIpcPayloadMax ? victorios::ipc::kIpcPayloadMax : rem;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
             (void)copyData(src + total, chunk);
             victorios::ipc::IpcMessage rep {};
             const int64_t rc = posixCall(victorios::ipc::PosixOp::Write,
@@ -565,9 +568,11 @@ public:
         (void)transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks),
             __builtin_bit_cast(uint64_t, &cpuTicks[0]), 0ULL, 0ULL);
         victorios::ipc::IpcMessage rep {};
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)posixCall(victorios::ipc::PosixOp::ExitProc, static_cast<uint64_t>(static_cast<int64_t>(status)),
             cpuTicks[0], cpuTicks[1], rep);
         if (pid == 1LL)
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
             (void)posixCall(victorios::ipc::PosixOp::Shutdown, 0ULL, 0ULL, 0ULL, rep);
         (void)transport_.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Exit),
             static_cast<uint64_t>(static_cast<int64_t>(status)), 0ULL, 0ULL);

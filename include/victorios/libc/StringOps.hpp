@@ -511,6 +511,7 @@ inline char* stpNcpy(char* dst, const char* src, size_t count) noexcept
 /// @satisfies POSIX-2024-STR-001-43
 inline char* strCat(char* dst, const char* src) noexcept
 {
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded copy into pre-validated destination buffer
     (void)strCpy(dst + strLen(dst), src);
     return dst;
 }

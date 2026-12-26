@@ -114,7 +114,7 @@ public:
         BlockHeader* block = findFreeBlock(alignedSize);
         if (block == nullptr) {
             const size_t needed      = alignedSize + sizeof(BlockHeader);
-            const size_t pagesNeeded = (needed + kHeapPageSize - 1U) / kHeapPageSize;
+            const size_t pagesNeeded = (needed / kHeapPageSize) + ((needed % kHeapPageSize) != 0U ? 1U : 0U);
             if (!expandByPages(pagesNeeded))
                 return nullptr;
             block = findFreeBlock(alignedSize);

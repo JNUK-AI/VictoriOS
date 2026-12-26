@@ -15,7 +15,7 @@ uint8_t acpiChecksum(const void* data, size_t len)
     uint8_t sum       = 0U;
     for (size_t i = 0U; i < len; ++i)
         sum = static_cast<uint8_t>(sum + bytes[i]);
-    return static_cast<uint8_t>(0U - sum);
+    return static_cast<uint8_t>(256U - sum);
 }
 
 struct MockAcpiBus {

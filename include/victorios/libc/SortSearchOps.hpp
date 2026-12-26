@@ -6,6 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VICTORIOS_ALLOW_UNSIGNED_WRAP
+#if defined(__clang__)
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP [[clang::no_sanitize("unsigned-integer-overflow")]]
+#else
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP
+#endif
+#endif
+
 /// @brief Freestanding `BigInt`, sorting, binary search, `PRNG`, and environment table helpers.
 namespace victorios::libc {
 
@@ -126,9 +134,10 @@ constexpr int bigCmp(const BigInt& a, const BigInt& b) noexcept
 {
     if (a.len != b.len)
         return a.len < b.len ? -1 : 1;
-    for (size_t i = a.len; i-- > 0U;) {
-        if (a.limb[i] != b.limb[i])
-            return a.limb[i] < b.limb[i] ? -1 : 1;
+    for (size_t i = a.len; i > 0U; --i) {
+        const size_t idx = i - 1U;
+        if (a.limb[idx] != b.limb[idx])
+            return a.limb[idx] < b.limb[idx] ? -1 : 1;
     }
     return 0;
 }
@@ -141,10 +150,15 @@ constexpr void bigSub(BigInt& a, const BigInt& b) noexcept
 {
     uint64_t borrow = 0ULL;
     for (size_t i = 0U; i < a.len; ++i) {
-        const uint64_t cur
-            = static_cast<uint64_t>(a.limb[i]) - (i < b.len ? static_cast<uint64_t>(b.limb[i]) : 0ULL) - borrow;
-        a.limb[i] = static_cast<uint32_t>(cur & 0xFFFFFFFFULL);
-        borrow    = (cur >> 32U) & 1ULL;
+        const uint64_t sub = (i < b.len ? static_cast<uint64_t>(b.limb[i]) : 0ULL) + borrow;
+        const uint64_t lhs = static_cast<uint64_t>(a.limb[i]);
+        if (lhs >= sub) {
+            a.limb[i] = static_cast<uint32_t>(lhs - sub);
+            borrow    = 0ULL;
+        } else {
+            a.limb[i] = static_cast<uint32_t>((0x100000000ULL + lhs) - sub);
+            borrow    = 1ULL;
+        }
     }
     while ((a.len > 0U) && (a.limb[a.len - 1U] == 0U))
         --a.len;
@@ -224,9 +238,10 @@ constexpr void bigDivMod(const BigInt& a, const BigInt& b, BigInt& quot, BigInt&
     quot              = BigInt {};
     rem               = BigInt {};
     const size_t bits = bigBitLen(a);
-    for (size_t i = bits; i-- > 0U;) {
+    for (size_t i = bits; i > 0U; --i) {
+        const size_t idx = i - 1U;
         // rem = rem * 2 + bit_i(a)
-        uint32_t carry = (a.limb[i / 32U] >> (i % 32U)) & 1U;
+        uint32_t carry = (a.limb[idx / 32U] >> (idx % 32U)) & 1U;
         for (size_t j = 0U; j < rem.len; ++j) {
             const uint32_t next = rem.limb[j] >> 31U;
             rem.limb[j]         = (rem.limb[j] << 1U) | carry;
@@ -236,13 +251,13 @@ constexpr void bigDivMod(const BigInt& a, const BigInt& b, BigInt& quot, BigInt&
             rem.limb[rem.len++] = carry;
         if (bigCmp(rem, b) >= 0) {
             bigSub(rem, b);
-            const size_t qi = i / 32U;
+            const size_t qi = idx / 32U;
             if (qi >= quot.len) {
                 for (size_t z = quot.len; z < qi; ++z)
                     quot.limb[z] = 0U;
                 quot.len = qi + 1U;
             }
-            quot.limb[qi] |= (1U << (i % 32U));
+            quot.limb[qi] |= (1U << (idx % 32U));
         }
     }
     while ((quot.len > 0U) && (quot.limb[quot.len - 1U] == 0U))
@@ -264,10 +279,11 @@ constexpr void bigShl(BigInt& a, size_t s) noexcept
         return;
     }
     const size_t oldLen = a.len;
-    for (size_t i = oldLen; i-- > 0U;) {
-        const uint32_t v = a.limb[i];
-        a.limb[i]        = 0U;
-        const size_t dst = i + limbShift;
+    for (size_t i = oldLen; i > 0U; --i) {
+        const size_t idx = i - 1U;
+        const uint32_t v = a.limb[idx];
+        a.limb[idx]      = 0U;
+        const size_t dst = idx + limbShift;
         if (bitShift == 0U) {
             if (dst < kBigLimbs)
                 a.limb[dst] = v;
@@ -391,6 +407,7 @@ public:
 
     /// @brief Generate the next non-negative 31-bit pseudo-random integer.
     /// @return Value in `[0, 2147483647]`.
+    VICTORIOS_ALLOW_UNSIGNED_WRAP
     int next() noexcept
     {
         state_ = state_ * 6364136223846793005ULL + 1ULL;
@@ -484,8 +501,10 @@ public:
             outErrno = kErrNomemPositive;
             return -1;
         }
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded copy into pre-validated destination buffer
         (void)memCpy(pair, name, nlen);
         pair[nlen] = '=';
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded copy into pre-validated destination buffer
         (void)memCpy(pair + nlen + 1U, value, vlen + 1U);
 
         if (idx < count_) {

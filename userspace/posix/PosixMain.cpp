@@ -383,6 +383,7 @@ static void handleWorkerRequest(
             if (pendingRep.transferCapSlot == scratchCap) {
                 if (victorios::user::sysIpcReply(&pendingRep) != 0LL)
                     victorios::user::sysExit(3LL);
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best effort
                 (void)victorios::user::sysCapRevoke(scratchCap);
                 if (victorios::user::sysIpcReceive(1U, &req) != 0LL)
                     victorios::user::sysExit(2LL);
@@ -484,6 +485,7 @@ static void spawnPosixWorkers() noexcept
             const int64_t stackBase = victorios::user::sysVmMap(0ULL, kPosixWorkerStackBytes, 3ULL);
             if (stackBase > 0LL) {
                 const uint64_t stackTop = static_cast<uint64_t>(stackBase) + kPosixWorkerStackBytes - 8ULL;
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
                 (void)victorios::user::sysProcSpawnPinned(entries[w - 1U], stackTop, 0ULL, w);
             }
         }
@@ -506,6 +508,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void posixServerEntr
         victorios::ipc::IpcMessage initReq {};
         victorios::ipc::IpcMessage initRep {};
         initReq.label = 0x1100ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::sysIpcCallFast(7U, &initReq, &initRep);
     }
     spawnPosixWorkers();

@@ -3,6 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef VICTORIOS_ALLOW_UNSIGNED_WRAP
+#if defined(__clang__)
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP [[clang::no_sanitize("unsigned-integer-overflow")]]
+#else
+#define VICTORIOS_ALLOW_UNSIGNED_WRAP
+#endif
+#endif
+
 namespace victorios::sys {
 
 /// @brief Maximum byte count accepted by `getentropy` in a single request.
@@ -29,6 +37,7 @@ public:
     /// @param counter 32-bit block counter value.
     /// @param nonce Three 32-bit little-endian nonce words.
     /// @param out Output buffer receiving 64 keystream bytes.
+    VICTORIOS_ALLOW_UNSIGNED_WRAP
     static constexpr void chacha20Block(
         const uint32_t key[8], uint32_t counter, const uint32_t nonce[3], uint8_t out[kChaChaBlockBytes]) noexcept
     {
@@ -163,6 +172,7 @@ public:
     uint64_t nextU64() noexcept
     {
         uint8_t buf[8] {};
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort entropy fill on fallback path
         (void)fillBytes(buf, sizeof(buf));
         uint64_t val = 0ULL;
         for (size_t i = 0U; i < 8U; ++i)
@@ -176,6 +186,7 @@ public:
     uint32_t nextU32() noexcept
     {
         uint8_t buf[4] {};
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort entropy fill on fallback path
         (void)fillBytes(buf, sizeof(buf));
         const uint32_t val = loadLe32(buf);
         wipeBytes(buf, sizeof(buf));
@@ -205,6 +216,7 @@ private:
     /// @param c Third state word.
     /// @param d Fourth state word.
     // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates a through pointer, reference, or compound operator
+    VICTORIOS_ALLOW_UNSIGNED_WRAP
     static constexpr void quarterRound(uint32_t& a, uint32_t& b, uint32_t& c, uint32_t& d) noexcept
     {
         a += b;

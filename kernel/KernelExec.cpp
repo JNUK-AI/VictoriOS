@@ -315,6 +315,7 @@ bool finalizeExecStackAndRegions(const victorios::sched::ThreadControlBlock* cur
     victorios::elf::AuxEntry auxv[victorios::elf::kMaxExecAuxEntries] {};
     const size_t auxvCount = victorios::elf::buildExecAuxVector(out.elfInfo, out.interpBias, isSecureExec, auxv);
     uint8_t atRandom[16] {};
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort entropy fill on fallback path
     (void)kernelRandomBytes(atRandom, sizeof(atRandom));
     const bool stackOk = (topVirt != nullptr)
         && victorios::elf::UserStackBuilder::build(

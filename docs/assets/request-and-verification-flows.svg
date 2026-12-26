@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-labelledby="flows-title flows-desc">
+  <title id="flows-title">VictoriOS Request and Verification Flows</title>
+  <desc id="flows-desc">Two-panel diagram showing fast-path IPC with zero-syscall vDSO clock reads on top, and the five-stage model-driven verification pipeline on the bottom.</desc>
+
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b121c"/>
+      <stop offset="50%" stop-color="#0f1a28"/>
+      <stop offset="100%" stop-color="#0a111a"/>
+    </linearGradient>
+    <linearGradient id="panel-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#132539"/>
+      <stop offset="100%" stop-color="#0e1b2a"/>
+    </linearGradient>
+    <linearGradient id="panel-pipe-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#142135"/>
+      <stop offset="100%" stop-color="#0f1827"/>
+    </linearGradient>
+    <linearGradient id="card-cyan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#18344e"/>
+      <stop offset="100%" stop-color="#112538"/>
+    </linearGradient>
+    <linearGradient id="card-slate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b2c42"/>
+      <stop offset="100%" stop-color="#131f2f"/>
+    </linearGradient>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrow-steel" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.8" markerHeight="5.8" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#7aa6c4"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#f5b041"/>
+    </marker>
+    <style>
+      .sans { font-family: "Inter", "Segoe UI", "DejaVu Sans", system-ui, -apple-system, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #e6f4ff; letter-spacing: 0.4px; }
+      .subtitle { font-size: 11px; font-weight: 500; fill: #7fa6c4; }
+      .legend { font-size: 10.5px; fill: #9ec0d8; }
+      .panel-tag { font-size: 10px; font-weight: 700; fill: #38bdf8; letter-spacing: 0.9px; }
+      .panel-tag-amber { font-size: 10px; font-weight: 700; fill: #f5b041; letter-spacing: 0.9px; }
+      .panel-title { font-size: 12.5px; font-weight: 700; fill: #eaf4ff; }
+      .actor-title { font-size: 11.5px; font-weight: 700; fill: #f0f8ff; }
+      .msg-cyan { font-size: 10px; fill: #8ce0ff; font-weight: 600; }
+      .msg-steel { font-size: 10px; fill: #b4cfe2; font-weight: 500; }
+      .msg-amber { font-size: 10px; fill: #f7c976; font-weight: 600; }
+      .step-num { font-size: 9px; font-weight: 700; fill: #0a111a; }
+      .stage-num { font-size: 9.5px; font-weight: 700; fill: #38bdf8; letter-spacing: 0.6px; }
+      .stage-title { font-size: 12px; font-weight: 700; fill: #f0f8ff; }
+      .stage-sub { font-size: 10px; fill: #9ec2dc; }
+    </style>
+  </defs>
+
+  <!-- Outer background and cyber-nautical frame -->
+  <rect x="0" y="0" width="1200" height="440" rx="14" fill="url(#bg-grad)"/>
+  <rect x="8" y="8" width="1184" height="424" rx="10" fill="none" stroke="#2a516e" stroke-width="1.5"/>
+  <path d="M 8 34 L 8 18 Q 8 8 18 8 L 42 8" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 1158 8 L 1182 8 Q 1192 8 1192 18 L 1192 34" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 8 406 L 8 422 Q 8 432 18 432 L 42 432" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 1158 432 L 1182 432 Q 1192 432 1192 422 L 1192 406" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Top Header -->
+  <text x="28" y="34" class="sans title">Request &amp; Verification Flows</text>
+  <text x="288" y="34" class="mono subtitle">fast-path IPC · zero-syscall vDSO · SysML v2 proof pipeline</text>
+
+  <!-- Legend -->
+  <line x1="806" y1="30" x2="838" y2="30" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-cyan)"/>
+  <text x="845" y="33.5" class="sans legend">Fast IPC</text>
+  <line x1="910" y1="30" x2="942" y2="30" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-cyan)"/>
+  <text x="949" y="33.5" class="sans legend">RO vDSO</text>
+  <line x1="1018" y1="30" x2="1050" y2="30" stroke="#f5b041" stroke-width="1.8" marker-end="url(#arrow-amber)"/>
+  <text x="1057" y="33.5" class="sans legend">Direct Reply</text>
+
+  <!-- ===================================================================== -->
+  <!-- TOP PANEL: Fast-Path IPC & Zero-Syscall vDSO Sequence                 -->
+  <!-- ===================================================================== -->
+  <rect x="22" y="48" width="1156" height="254" rx="8" fill="url(#panel-grad)" stroke="#2b5876" stroke-width="1.2"/>
+  <rect x="22" y="48" width="5" height="254" rx="2.5" fill="#38bdf8"/>
+
+  <text x="40" y="69" class="sans panel-tag">RUNTIME FLOW</text>
+  <text x="148" y="69" class="sans panel-title">Fast-Path IPC &amp; Zero-Syscall vDSO Reads</text>
+  <text x="1156" y="69" text-anchor="end" class="mono subtitle">same CPU k · zero extra IPIs</text>
+
+  <!-- Participant lifelines -->
+  <line x1="136" y1="115" x2="136" y2="292" stroke="#2c4e69" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <line x1="368" y1="115" x2="368" y2="292" stroke="#2c4e69" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <line x1="600" y1="115" x2="600" y2="292" stroke="#2c4e69" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <line x1="832" y1="115" x2="832" y2="292" stroke="#2c4e69" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <line x1="1064" y1="115" x2="1064" y2="292" stroke="#2c4e69" stroke-width="1.2" stroke-dasharray="4,4"/>
+
+  <!-- 5 Participant Header Boxes -->
+  <rect x="47" y="81" width="178" height="34" rx="6" fill="url(#card-cyan)" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="136" y="102" text-anchor="middle" class="sans actor-title">Ring-3 App</text>
+
+  <rect x="279" y="81" width="178" height="34" rx="6" fill="url(#card-cyan)" stroke="#38bdf8" stroke-width="1.1" stroke-dasharray="4,2"/>
+  <text x="368" y="102" text-anchor="middle" class="mono actor-title">vDSO Page (RO)</text>
+
+  <rect x="511" y="81" width="178" height="34" rx="6" fill="url(#card-slate)" stroke="#3b7ca1" stroke-width="1.2"/>
+  <text x="600" y="102" text-anchor="middle" class="sans actor-title">Microkernel (CPU k)</text>
+
+  <rect x="743" y="81" width="178" height="34" rx="6" fill="url(#card-cyan)" stroke="#3b7ca1" stroke-width="1.2"/>
+  <text x="832" y="102" text-anchor="middle" class="mono actor-title">posix Worker k</text>
+
+  <rect x="975" y="81" width="178" height="34" rx="6" fill="url(#card-cyan)" stroke="#3b7ca1" stroke-width="1.2"/>
+  <text x="1064" y="102" text-anchor="middle" class="mono actor-title">vfs Worker k</text>
+
+  <!-- Step 1: App -> vDSO -->
+  <line x1="138" y1="138" x2="365" y2="138" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arrow-cyan)"/>
+  <circle cx="136" cy="138" r="8" fill="#38bdf8"/>
+  <text x="136" y="141" text-anchor="middle" class="sans step-num">1</text>
+  <rect x="166" y="122" width="172" height="14" rx="3" fill="#0f1e2e"/>
+  <text x="252" y="132" text-anchor="middle" class="mono msg-cyan">clock_gettime() seqlock</text>
+
+  <!-- Step 2: vDSO --> App -->
+  <line x1="366" y1="162" x2="139" y2="162" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow-cyan)"/>
+  <circle cx="368" cy="162" r="8" fill="#38bdf8"/>
+  <text x="368" y="165" text-anchor="middle" class="sans step-num">2</text>
+  <rect x="176" y="146" width="152" height="14" rx="3" fill="#0f1e2e"/>
+  <text x="252" y="156" text-anchor="middle" class="sans msg-cyan">Timestamp (0 syscalls)</text>
+
+  <!-- Step 3: App -> Kernel -->
+  <line x1="138" y1="186" x2="597" y2="186" stroke="#38bdf8" stroke-width="1.7" marker-end="url(#arrow-cyan)"/>
+  <circle cx="136" cy="186" r="8" fill="#38bdf8"/>
+  <text x="136" y="189" text-anchor="middle" class="sans step-num">3</text>
+  <rect x="262" y="170" width="212" height="14" rx="3" fill="#0f1e2e"/>
+  <text x="368" y="180" text-anchor="middle" class="mono msg-cyan">IpcCallFast in regs (RDI..R9)</text>
+
+  <!-- Step 4: Kernel -> posix -->
+  <line x1="602" y1="210" x2="829" y2="210" stroke="#38bdf8" stroke-width="1.7" marker-end="url(#arrow-cyan)"/>
+  <circle cx="600" cy="210" r="8" fill="#38bdf8"/>
+  <text x="600" y="213" text-anchor="middle" class="sans step-num">4</text>
+  <rect x="634" y="194" width="164" height="14" rx="3" fill="#0f1e2e"/>
+  <text x="716" y="204" text-anchor="middle" class="sans msg-cyan">CPU-local direct handoff</text>
+
+  <!-- Step 5: posix -> vfs -->
+  <line x1="834" y1="234" x2="1061" y2="234" stroke="#7aa6c4" stroke-width="1.6" marker-end="url(#arrow-steel)"/>
+  <circle cx="832" cy="234" r="8" fill="#7aa6c4"/>
+  <text x="832" y="237" text-anchor="middle" class="sans step-num">5</text>
+  <rect x="854" y="218" width="188" height="14" rx="3" fill="#0f1e2e"/>
+  <text x="948" y="228" text-anchor="middle" class="mono msg-steel">IpcCallFast (worker buf)</text>
+
+  <!-- Step 6: vfs --> posix -->
+  <line x1="1062" y1="258" x2="835" y2="258" stroke="#7aa6c4" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow-steel)"/>
+  <circle cx="1064" cy="258" r="8" fill="#7aa6c4"/>
+  <text x="1064" y="261" text-anchor="middle" class="sans step-num">6</text>
+  <rect x="868" y="242" width="160" height="14" rx="3" fill="#0f1e2e"/>
+  <text x="948" y="252" text-anchor="middle" class="sans msg-steel">Cached metadata reply</text>
+
+  <!-- Step 7: posix --> App -->
+  <line x1="830" y1="282" x2="139" y2="282" stroke="#f5b041" stroke-width="1.8" marker-end="url(#arrow-amber)"/>
+  <circle cx="832" cy="282" r="8" fill="#f5b041"/>
+  <text x="832" y="285" text-anchor="middle" class="sans step-num">7</text>
+  <rect x="380" y="266" width="208" height="14" rx="3" fill="#0f1e2e"/>
+  <text x="484" y="276" text-anchor="middle" class="mono msg-amber">IpcReplyRecvFast on CPU k</text>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM PANEL: Model-Driven Verification Pipeline                      -->
+  <!-- ===================================================================== -->
+  <rect x="22" y="316" width="1156" height="104" rx="8" fill="url(#panel-pipe-grad)" stroke="#2b5876" stroke-width="1.2"/>
+  <rect x="22" y="316" width="5" height="104" rx="2.5" fill="#f5b041"/>
+
+  <text x="40" y="337" class="sans panel-tag-amber">PROOF PIPELINE</text>
+  <text x="160" y="337" class="sans panel-title">Model-Driven Verification Pipeline</text>
+  <text x="1156" y="337" text-anchor="end" class="mono subtitle">13/13 CTest gates · 0 waivers</text>
+
+  <!-- Stage 1 -->
+  <rect x="42" y="348" width="206" height="58" rx="6" fill="url(#card-slate)" stroke="#3b7ca1" stroke-width="1.1"/>
+  <text x="145" y="365" text-anchor="middle" class="sans stage-num">STAGE 1 · SPEC</text>
+  <text x="145" y="382" text-anchor="middle" class="sans stage-title">SysML v2 Models</text>
+  <text x="145" y="397" text-anchor="middle" class="sans stage-sub">888 reqs · @NormativeRef</text>
+
+  <!-- Stage 2 -->
+  <rect x="269" y="348" width="206" height="58" rx="6" fill="url(#card-slate)" stroke="#3b7ca1" stroke-width="1.1"/>
+  <text x="372" y="365" text-anchor="middle" class="sans stage-num">STAGE 2 · TRACE</text>
+  <text x="372" y="382" text-anchor="middle" class="sans stage-title">Vanguard Trace &amp; ABI</text>
+  <text x="372" y="397" text-anchor="middle" class="sans stage-sub">5,580 symbols · 0 orphans</text>
+
+  <!-- Stage 3 -->
+  <rect x="496" y="348" width="206" height="58" rx="6" fill="url(#card-cyan)" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="599" y="365" text-anchor="middle" class="sans stage-num">STAGE 3 · PROOFS</text>
+  <text x="599" y="382" text-anchor="middle" class="sans stage-title">Formal Proofs</text>
+  <text x="599" y="397" text-anchor="middle" class="sans stage-sub">8 TLA+ · 17 Z3 · 69 ESBMC</text>
+
+  <!-- Stage 4 -->
+  <rect x="723" y="348" width="206" height="58" rx="6" fill="url(#card-slate)" stroke="#3b7ca1" stroke-width="1.1"/>
+  <text x="826" y="365" text-anchor="middle" class="sans stage-num">STAGE 4 · HOST</text>
+  <text x="826" y="382" text-anchor="middle" class="sans stage-title">Host &amp; Sanitiser Gates</text>
+  <text x="826" y="397" text-anchor="middle" class="sans stage-sub">435 GTest · ASan/UBSan · gcov</text>
+
+  <!-- Stage 5 -->
+  <rect x="950" y="348" width="206" height="58" rx="6" fill="url(#card-slate)" stroke="#f5b041" stroke-width="1.2"/>
+  <text x="1053" y="365" text-anchor="middle" class="sans stage-num" style="fill:#f5b041">STAGE 5 · BOOT</text>
+  <text x="1053" y="382" text-anchor="middle" class="sans stage-title">QEMU OVMF</text>
+  <text x="1053" y="397" text-anchor="middle" class="sans stage-sub">-smp 1 &amp; -smp 4 · 89 XCU</text>
+
+  <!-- Connectors between pipeline stages -->
+  <line x1="248" y1="377" x2="267" y2="377" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-cyan)"/>
+  <line x1="475" y1="377" x2="494" y2="377" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-cyan)"/>
+  <line x1="702" y1="377" x2="721" y2="377" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-cyan)"/>
+  <line x1="929" y1="377" x2="948" y2="377" stroke="#f5b041" stroke-width="1.8" marker-end="url(#arrow-amber)"/>
+</svg>

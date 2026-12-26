@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(victorios LANGUAGES CXX ASM)
+project(victorios VERSION 1.1.0 LANGUAGES CXX ASM)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

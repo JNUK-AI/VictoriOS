@@ -15,6 +15,7 @@ Branch `beagle` always contains the Core OS of VictoriOS, without external `user
 | :--- | :--- |
 | **Architecture** | `64`-bit `x86_64` microkernel (`Ring 0`) with `6` isolated `Ring-3` servers (`init`, `drv`, `blk`, `vfs`, `net`, `posix`) |
 | **Multi-Core (`SMP`)** | Up to `16` cores, register-only fast `IPC`, zero-syscall `vDSO` clock reads, and multi-worker `posix.elf` and `vfs.elf` |
+| **`IPC` Latency (`QEMU` `TCG`)** | `18.37 µs` single-hop `posix.elf`, `6.18 µs/op` (`3.78x` `4`-core scale, `94.5%` efficiency), `0.10 µs` `vDSO` |
 | **C Library & Linker** | Freestanding C++23 `libc.a`, `libm.a`, `libc.so`, and static position-independent executable (`PIE`) `ld-victorios.so` |
 | **Interactive Userland** | Sovereign `/bin/sh` shell, `89` base `POSIX.1-2024` `XCU` utilities, and `89` `mdoc(7)` manual pages |
 | **Boot, Storage & Net** | Custom `UEFI` loader, Intel VT-d `IOMMU`, `TAR` ramdisk, cached `ext2` on `AHCI`/`SATA`, and `IPv4` on `e1000` `NIC` |
@@ -28,57 +29,7 @@ Branch `beagle` always contains the Core OS of VictoriOS, without external `user
 
 VictoriOS separates low-level hardware control from user-facing OS services across four clear layers.
 
-```mermaid
-flowchart TB
-    subgraph L4["Interactive POSIX.1-2024 Userland (Ring 3)"]
-        Sh["/bin/sh + 89 XCU Utilities + man"]
-        Apps["Native Static & Dynamic ELF64 Apps"]
-        Libc["In-Tree libc + ld-victorios.so"]
-        Vdso["Read-Only vDSO Clock Page"]
-    end
-
-    subgraph L3["Capability-Isolated System Servers (Ring 3)"]
-        Posix["posix.elf (<= 4 Workers)"]
-        Vfs["vfs.elf (<= 4 Workers, ext2 Cache)"]
-        Net["net.elf (IPv4 / e1000)"]
-        Blk["blk.elf (AHCI / SATA)"]
-        Drv["drv.elf (UART / RTC / Ramdisk)"]
-        Init["init.elf (Supervisor)"]
-    end
-
-    subgraph L2["Hardened SMP Microkernel (Ring 0)"]
-        Ipc["Fast-Path IPC & Direct Handoff"]
-        Sched["Per-CPU Scheduler (<= 16 Cores)"]
-        Mm["W^X, SMEP, SMAP, CoW, PCID TLB"]
-        Iommu["Intel VT-d IOMMU"]
-    end
-
-    subgraph L1["UEFI Boot & x86_64 Hardware (TCB)"]
-        Boot["BOOTX64.EFI (ChaCha20 Entropy)"]
-        Hw["Multi-Core x86_64 (QEMU / OVMF / KVM)"]
-    end
-
-    Sh --> Libc
-    Apps --> Libc
-    Libc -. "0 syscalls" .-> Vdso
-    Libc --> Posix
-    Posix --> Vfs
-    Posix --> Net
-    Vfs --> Blk
-    Vfs --> Drv
-    Init -. "restart backoff" .-> Net
-    Init -. "restart backoff" .-> Drv
-    Posix --> Ipc
-    Vfs --> Ipc
-    Net --> Ipc
-    Blk --> Ipc
-    Drv --> Ipc
-    Ipc --> Sched
-    Sched --> Mm
-    Mm --> Iommu
-    Boot --> Ipc
-    Iommu --> Hw
-```
+![VictoriOS Architecture](docs/assets/architecture.svg)
 
 *Acronyms introduced here: Process-Context Identifier (`PCID`), Kernel-based Virtual Machine (`KVM`), Trusted Computing Base (`TCB`).*
 
@@ -122,41 +73,23 @@ For low-level internal symbols and lock ordering, see [ARCHITECTURE.md](ARCHITEC
 
 ---
 
+## Live Console & Bosun Diagnostics
+
+Boot the native `UEFI` `GOP` framebuffer `VTY` with `python3 tools/run_qemu.py --window`.
+Press `F23` (or `Ctrl+Shift+Alt+Super`) to open Bosun's Instant Diagnostics without modifying the shell buffer.
+
+| Native `GOP` `VT100` `VTY` | Bosun's Instant Diagnostics |
+| :---: | :---: |
+| ![VictoriOS GOP Framebuffer VTY](docs/assets/vty-shell.webp) | ![Bosun's Instant Diagnostics Overlay](docs/assets/vty-bosun.webp) |
+| Live `/bin/sh` (`128x48`, `COM1` mirrored, UK `PS/2`) | Live `RTC`, geometry, and input counters (`ESC` returns) |
+
+---
+
 ## Request and Verification Flows
 
-### Fast-Path `IPC` and Zero-Syscall `vDSO` Reads
+Clock reads stay inside `Ring 3`, system calls hand off directly on CPU `k`, and changes pass five verification stages.
 
-Routine clock calls stay inside `Ring 3`, while system requests hand off directly to a local worker thread.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant App as Ring-3 App
-    participant Vdso as vDSO Page (RO)
-    participant Kernel as Microkernel (CPU k)
-    participant Posix as posix Worker k
-    participant Vfs as vfs Worker k
-
-    App->>Vdso: clock_gettime() seqlock read
-    Vdso-->>App: Timestamp (0 syscalls)
-    App->>Kernel: IpcCallFast in registers (RDI..R9)
-    Kernel->>Posix: CPU-local direct handoff
-    Posix->>Vfs: IpcCallFast over per-worker buffer
-    Vfs-->>Posix: Cached metadata reply
-    Posix-->>App: IpcReplyRecvFast on CPU k
-```
-
-### Model-Driven Verification Pipeline
-
-Every change passes from normative specifications through formal proofs down to booted `QEMU` multi-core tests.
-
-```mermaid
-flowchart LR
-    Spec["SysML v2 Models (@NormativeRef)"] --> Trace["Vanguard Trace & ABI Checks (0 Orphans)"]
-    Trace --> Proofs["TLA+, Z3 SMT & Symbolic ESBMC"]
-    Proofs --> Host["GTest, ASan/UBSan, libFuzzer & gcov"]
-    Host --> Qemu["QEMU OVMF (-smp 1 & -smp 4)"]
-```
+![VictoriOS Request and Verification Flows](docs/assets/request-and-verification-flows.svg)
 
 ---
 
@@ -164,15 +97,11 @@ flowchart LR
 
 All numbers compare baseline `fcb2ff9` against the optimised tree on the exact same host.
 Tests ran on `AMD` Ryzen 7 5800X with `QEMU` `10.2.2` Tiny Code Generator (`TCG`), `--runs 3` medians.
+Single-hop `posix.elf` `IPC` completes in `18.37 µs` (`68,151 cyc`), while `4`-core parallel `IPC` scales `3.78x` (`6.18 µs/op`, `94.5%` efficiency).
+Two-hop parallel `vfs.elf` `stat` scales `3.20x` (`16.95 µs/op`), and software `TCG` figures are conservative compared with `--kvm`.
 See the full report: [Core OS Performance Optimisation](docs/reports/core-os-performance-optimization.md).
 
-```mermaid
-xychart-beta
-    title "Same-Host Optimised Speedups (x, Higher is Better)"
-    x-axis ["gettid", "vDSO clk", "getuid-4", "4p getuid", "4p stat", "mprot-4", "memcpy", "memset"]
-    y-axis "Speedup (x)" 0 --> 60
-    bar [2.78, 9.59, 3.40, 12.53, 10.08, 14.19, 23.23, 56.28]
-```
+![VictoriOS Performance Highlights](docs/assets/performance-highlights.svg)
 
 | Metric (`-smp 4` unless noted) | Baseline (`fcb2ff9`) | Optimised (`HEAD`) | Speedup / Change |
 | :--- | ---: | ---: | ---: |
@@ -208,7 +137,7 @@ VictoriOS is a verified reference OS, not a general-purpose desktop distribution
 
 Install host tools: `clang`, `clang++`, `lld-link`, `ld.lld`, `g++`, `gcov`, `cmake`, `ninja`, `gtest`, `clang-format`, `doxygen`, `qemu-system-x86_64`, `edk2-ovmf`, `dosfstools`, `mtools`, `python3`, and `curl`.
 
-Configure, build, and run all `13` CMake Test (`CTest`) quality gates:
+Configure, build, and run all `13` CMake Test (`CTest`) quality gates (see [docs/quality-gates.md](docs/quality-gates.md)):
 
 ```bash
 cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
@@ -233,26 +162,6 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 
 ---
 
-## Automated Quality Gates
-
-| CTest Target | Verification Scope | Tooling |
-| :--- | :--- | :--- |
-| `host_unit_tests` | Core headers, memory, `IPC`, `VFS`, networking, `vDSO`, locks, and `libc` | `GTest` (`victorios_host_tests`) |
-| `qemu_uefi_boot_test` | Headless `UEFI` boot, higher-half kernel, `Ring-3` servers, and init script | `QEMU` + `OVMF` (`tests/qemu/test_boot.py`) |
-| `qemu_xcu_utilities_test` | Functional checks across all `89` sovereign `XCU` utilities, `sh`, and `man` | `QEMU` + `OVMF` (`tests/qemu/test_xcu_utilities.py`) |
-| `webkit_format_check` | WebKit style across all C and C++ files | `clang-format` (`tools/vanguard`) |
-| `doxygen_coverage_check` | Doxygen generation and AST comment coverage | `doxygen` (`tools/vanguard`) |
-| `ste100_style_check` | `ASD-STE100`, British English, metric SI units, and [docs/acronym-allowlist.json](docs/acronym-allowlist.json) | Python (`tools/vanguard`) |
-| `host_coverage_check` | Line (`>= 90%`), function (`>= 95%`), branch (`>= 70%`), and per-file coverage | `g++` + `gcov` (`tools/vanguard`) |
-| `sysml_verify` | Core `SysML` v2 models, hygiene, granularity, zero-orphan-code, `ABI`, proofs, and matrix | `syster`, `TLC`, `Z3`, `ESBMC` |
-| `qemu_smp4_boot_test` | Multi-core (`-smp 4`) boot, `AP` startup, and `TLB` shootdown checks | `QEMU` + `OVMF` (`tests/qemu/test_smp_boot.py`) |
-| `host_sanitisers_and_fuzz_check` | `ASan`/`UBSan` core suites plus `2` `libFuzzer` targets | Clang (`tools/vanguard`) |
-| `test_matrix_check` | `11`-discipline full-spectrum testing matrix with zero waivers | Python (`tools/vanguard`) |
-| `code_standards_check` | Clean Code, Object-Oriented Programming (`OOP`), namespaces, and `MISRA` C++:2023 rules | `libclang` + Python (`tools/vanguard`) |
-| `module_dag_check` | Acyclic header dependency graph matching `ModuleDagSpec` | Python (`tools/vanguard`) |
-
----
-
 ## `POSIX.1-2024` Verification Summary (`-smp 4`)
 
 | Suite | Passed | Total | Notes |
@@ -273,6 +182,7 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 ## Documentation
 
 - System Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Automated Quality Gates: [docs/quality-gates.md](docs/quality-gates.md)
 - Agent Engineering Rules: [AGENTS.md](AGENTS.md)
 - Acronym Allowlist: [docs/acronym-allowlist.json](docs/acronym-allowlist.json)
 - Conformance Exclusions: [docs/posix-exclusions.md](docs/posix-exclusions.md)
@@ -291,6 +201,12 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 ![HMS Beagle](docs/assets/hms-beagle.webp)
 
 Branch `beagle` is the branch that always contains the Core OS of VictoriOS.
-External libraries under `userspace/libs/` stay outside this branch.
-The OS honours `HMS` Victory, flagship at the Battle of Trafalgar (1805).
-Branch `beagle` honours `HMS` Beagle, a Royal Navy survey brig-sloop (1820).
+External libraries & programs under `userspace/libs+programs` stay outside this branch.
+
+**`HMS` Victory (`1765`):** Chatham Dockyard launched `HMS` Victory in `1765` as a `104`-gun first-rate Royal Navy ship of the line.
+She served as Admiral Horatio Nelson's flagship at the Battle of Trafalgar (`1805`), securing British naval supremacy.
+Still in commission at Portsmouth as the world's oldest commissioned warship, she stands for endurance and disciplined engineering.
+
+**`HMS` Beagle (`1820`):** Woolwich Dockyard launched `HMS` Beagle in `1820` as a Cherokee-class brig-sloop, later refitted as a survey barque.
+Under Captain Robert FitzRoy, her second voyage (`1831`–`1836`) circumnavigated the globe and charted South American coasts with precision chronometers.
+Carrying naturalist Charles Darwin, that expedition inspired *On the Origin of Species* and reshaped modern science.

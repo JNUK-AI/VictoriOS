@@ -415,7 +415,7 @@ extern "C" int uname(struct utsname* buf)
     (void)memset(buf, 0, sizeof(*buf));
     (void)memcpy(buf->sysname, "victorios", 10U);
     (void)gethostname(buf->nodename, sizeof(buf->nodename));
-    (void)memcpy(buf->release, "0.6.0", 6U);
+    (void)memcpy(buf->release, "1.1.0", 6U);
     (void)memcpy(buf->version, "victorios C++23", 16U);
     (void)memcpy(buf->machine, "x86_64", 7U);
     (void)memcpy(buf->domainname, "localdomain", 12U);

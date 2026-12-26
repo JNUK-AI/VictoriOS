@@ -283,7 +283,7 @@ british_english_allowlist = [
     "tokenizer",
 ]
 si_units_allowlist = ["maxwell"]
-markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md"]
+markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md", "docs/quality-gates.md"]
 markdown_dirs = ["docs/adr", "docs/reports", "docs/uml"]
 python_roots = [
     "tools/bench_core_os.py",

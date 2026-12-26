@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-labelledby="perf-title perf-desc">
+  <title id="perf-title">VictoriOS Same-Host Core OS Speedups</title>
+  <desc id="perf-desc">KPI cards and bar chart showing same-host benchmark speedups from baseline fcb2ff9 to HEAD on AMD Ryzen 7 5800X under QEMU 10.2.2 TCG with 3-run medians.</desc>
+
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b121c"/>
+      <stop offset="50%" stop-color="#0f1a28"/>
+      <stop offset="100%" stop-color="#0a111a"/>
+    </linearGradient>
+    <linearGradient id="panel-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#132539"/>
+      <stop offset="100%" stop-color="#0d1927"/>
+    </linearGradient>
+    <linearGradient id="kpi-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#17324b"/>
+      <stop offset="100%" stop-color="#102234"/>
+    </linearGradient>
+    <linearGradient id="bar-cyan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#56ccf2"/>
+      <stop offset="100%" stop-color="#1e6fa8"/>
+    </linearGradient>
+    <linearGradient id="bar-hero" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7c976"/>
+      <stop offset="100%" stop-color="#d48824"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: "Inter", "Segoe UI", "DejaVu Sans", system-ui, -apple-system, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #e6f4ff; letter-spacing: 0.4px; }
+      .subtitle { font-size: 10.5px; font-weight: 500; fill: #7fa6c4; }
+      .kpi-val { font-size: 22px; font-weight: 800; fill: #38bdf8; }
+      .kpi-val-amber { font-size: 22px; font-weight: 800; fill: #f5b041; }
+      .kpi-label { font-size: 10.5px; font-weight: 600; fill: #e6f4ff; }
+      .kpi-sub { font-size: 9.8px; fill: #8cb0cc; }
+      .axis-label { font-size: 10.5px; fill: #8cb0cc; }
+      .bar-label { font-size: 11px; font-weight: 700; fill: #d7f2ff; }
+      .bar-label-hero { font-size: 11.5px; font-weight: 800; fill: #f7c976; }
+      .x-label { font-size: 11px; font-weight: 600; fill: #cde3f5; }
+      .chart-title { font-size: 11px; font-weight: 700; fill: #7dd3fc; letter-spacing: 0.8px; }
+    </style>
+  </defs>
+
+  <!-- Outer background and cyber-nautical frame -->
+  <rect x="0" y="0" width="1200" height="400" rx="14" fill="url(#bg-grad)"/>
+  <rect x="8" y="8" width="1184" height="384" rx="10" fill="none" stroke="#2a516e" stroke-width="1.5"/>
+  <path d="M 8 34 L 8 18 Q 8 8 18 8 L 42 8" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 1158 8 L 1182 8 Q 1192 8 1192 18 L 1192 34" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 8 366 L 8 382 Q 8 392 18 392 L 42 392" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M 1158 392 L 1182 392 Q 1192 392 1192 382 L 1192 366" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Top Header -->
+  <text x="28" y="34" class="sans title">IPC Latency &amp; Same-Host Core OS Speedups</text>
+  <text x="410" y="34" class="mono subtitle">QEMU TCG · higher speedup is better</text>
+  <text x="1172" y="34" text-anchor="end" class="mono subtitle">fcb2ff9 → HEAD · Ryzen 7 5800X · QEMU 10.2.2 · --runs 3</text>
+
+  <!-- ===================================================================== -->
+  <!-- KPI Strip (4 cards)                                                   -->
+  <!-- ===================================================================== -->
+  <rect x="22" y="49" width="277" height="68" rx="8" fill="url(#kpi-grad)" stroke="#38bdf8" stroke-width="1.2"/>
+  <rect x="22" y="49" width="4.5" height="68" rx="2.2" fill="#38bdf8"/>
+  <text x="42" y="80" class="mono kpi-val">18.37 µs</text>
+  <text x="42" y="96" class="sans kpi-label">Single-Hop IPC (posix.elf)</text>
+  <text x="42" y="109" class="mono kpi-sub">68.2k cyc · 3.40× vs base (-smp 4)</text>
+
+  <rect x="315" y="49" width="277" height="68" rx="8" fill="url(#kpi-grad)" stroke="#6c5830" stroke-width="1.2"/>
+  <rect x="315" y="49" width="4.5" height="68" rx="2.2" fill="#f5b041"/>
+  <text x="335" y="80" class="mono kpi-val-amber">6.18 µs/op</text>
+  <text x="335" y="96" class="sans kpi-label">4-Core Parallel IPC (getuid)</text>
+  <text x="335" y="109" class="mono kpi-sub">3.78× scale (94.5% eff) · 12.53×</text>
+
+  <rect x="608" y="49" width="277" height="68" rx="8" fill="url(#kpi-grad)" stroke="#2b5876" stroke-width="1.2"/>
+  <rect x="608" y="49" width="4.5" height="68" rx="2.2" fill="#38bdf8"/>
+  <text x="628" y="80" class="mono kpi-val">16.95 µs/op</text>
+  <text x="628" y="96" class="sans kpi-label">4-Core 2-Hop IPC (vfs stat)</text>
+  <text x="628" y="109" class="mono kpi-sub">3.20× scale · 10.08× vs base</text>
+
+  <rect x="901" y="49" width="277" height="68" rx="8" fill="url(#kpi-grad)" stroke="#2b5876" stroke-width="1.2"/>
+  <rect x="901" y="49" width="4.5" height="68" rx="2.2" fill="#38bdf8"/>
+  <text x="921" y="80" class="mono kpi-val">9.18×</text>
+  <text x="921" y="96" class="sans kpi-label">28-Bench Wall · 0.10 µs vDSO</text>
+  <text x="921" y="109" class="mono kpi-sub">77.6 s → 8.45 s · -25.6% boot</text>
+
+  <!-- ===================================================================== -->
+  <!-- Bar Chart Panel (0x to 60x)                                           -->
+  <!-- ===================================================================== -->
+  <rect x="22" y="131" width="1156" height="247" rx="8" fill="url(#panel-grad)" stroke="#2b5876" stroke-width="1.2"/>
+  <text x="40" y="152" class="sans chart-title">SPEEDUP FACTOR (×) — BASELINE fcb2ff9 VS HEAD</text>
+
+  <!-- Horizontal Gridlines (y = 336 - v * 168 / 60 = 336 - 2.8*v) -->
+  <line x1="78" y1="168" x2="1152" y2="168" stroke="#1f3b54" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="68" y="172" text-anchor="end" class="mono axis-label">60×</text>
+
+  <line x1="78" y1="196" x2="1152" y2="196" stroke="#1f3b54" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="68" y="200" text-anchor="end" class="mono axis-label">50×</text>
+
+  <line x1="78" y1="224" x2="1152" y2="224" stroke="#1f3b54" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="68" y="228" text-anchor="end" class="mono axis-label">40×</text>
+
+  <line x1="78" y1="252" x2="1152" y2="252" stroke="#1f3b54" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="68" y="256" text-anchor="end" class="mono axis-label">30×</text>
+
+  <line x1="78" y1="280" x2="1152" y2="280" stroke="#1f3b54" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="68" y="284" text-anchor="end" class="mono axis-label">20×</text>
+
+  <line x1="78" y1="308" x2="1152" y2="308" stroke="#1f3b54" stroke-width="1" stroke-dasharray="4,4"/>
+  <text x="68" y="312" text-anchor="end" class="mono axis-label">10×</text>
+
+  <line x1="78" y1="336" x2="1152" y2="336" stroke="#3b7ca1" stroke-width="1.4"/>
+  <text x="68" y="340" text-anchor="end" class="mono axis-label">0×</text>
+
+  <!-- 8 Bars across x=78..1152 (width 1074, slot 134.25, bar width 68) -->
+  <!-- 1: gettid = 2.78x -> h=7.8, y=328.2 -->
+  <rect x="111" y="328.2" width="68" height="7.8" rx="3" fill="url(#bar-cyan)"/>
+  <text x="145" y="321" text-anchor="middle" class="mono bar-label">2.78×</text>
+  <text x="145" y="358" text-anchor="middle" class="mono x-label">gettid</text>
+
+  <!-- 2: vDSO clk = 9.59x -> h=26.9, y=309.1 -->
+  <rect x="245" y="309.1" width="68" height="26.9" rx="3" fill="url(#bar-cyan)"/>
+  <text x="279" y="302" text-anchor="middle" class="mono bar-label">9.59×</text>
+  <text x="279" y="358" text-anchor="middle" class="mono x-label">vDSO clk</text>
+
+  <!-- 3: getuid-4 = 3.40x -> h=9.5, y=326.5 -->
+  <rect x="380" y="326.5" width="68" height="9.5" rx="3" fill="url(#bar-cyan)"/>
+  <text x="414" y="319" text-anchor="middle" class="mono bar-label">3.40×</text>
+  <text x="414" y="358" text-anchor="middle" class="mono x-label">getuid-4</text>
+
+  <!-- 4: 4p getuid = 12.53x -> h=35.1, y=300.9 -->
+  <rect x="514" y="300.9" width="68" height="35.1" rx="3" fill="url(#bar-cyan)"/>
+  <text x="548" y="294" text-anchor="middle" class="mono bar-label">12.53×</text>
+  <text x="548" y="358" text-anchor="middle" class="mono x-label">4p getuid</text>
+
+  <!-- 5: 4p stat = 10.08x -> h=28.2, y=307.8 -->
+  <rect x="648" y="307.8" width="68" height="28.2" rx="3" fill="url(#bar-cyan)"/>
+  <text x="682" y="301" text-anchor="middle" class="mono bar-label">10.08×</text>
+  <text x="682" y="358" text-anchor="middle" class="mono x-label">4p stat</text>
+
+  <!-- 6: mprot-4 = 14.19x -> h=39.7, y=296.3 -->
+  <rect x="782" y="296.3" width="68" height="39.7" rx="3" fill="url(#bar-cyan)"/>
+  <text x="816" y="289" text-anchor="middle" class="mono bar-label">14.19×</text>
+  <text x="816" y="358" text-anchor="middle" class="mono x-label">mprot-4</text>
+
+  <!-- 7: memcpy = 23.23x -> h=65.0, y=271.0 -->
+  <rect x="917" y="271.0" width="68" height="65.0" rx="3" fill="url(#bar-cyan)"/>
+  <text x="951" y="264" text-anchor="middle" class="mono bar-label">23.23×</text>
+  <text x="951" y="358" text-anchor="middle" class="mono x-label">memcpy</text>
+
+  <!-- 8: memset = 56.28x -> h=157.6, y=178.4 -->
+  <rect x="1051" y="178.4" width="68" height="157.6" rx="3" fill="url(#bar-hero)"/>
+  <text x="1085" y="171" text-anchor="middle" class="mono bar-label-hero">56.28×</text>
+  <text x="1085" y="358" text-anchor="middle" class="mono x-label">memset</text>
+</svg>

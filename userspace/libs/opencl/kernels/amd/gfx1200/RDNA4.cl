@@ -24,6 +24,23 @@ static inline float herald_amd_gfx1200_wave32_sum(float v)
     return v;
 }
 
+/// @brief Reduce one wave for a single consumer in lane zero.
+/// @details Preserve the order of the Wave32 butterfly for lane zero only (`OCL-005-11`).
+/// @param[in] v Partial sum from each lane of a complete wave.
+/// @return The ordered sum in lane zero. Other lanes contain partial results.
+/// @satisfies OCL-005-11
+static inline float herald_amd_gfx1200_mix_lane_zero(float v)
+{
+    uint lane = (uint)get_local_id(0) & 31u;
+    v += as_float(__builtin_amdgcn_ds_bpermute((int)((lane ^ 16u) << 2), as_int(v)));
+    // AMD RDNA4 ISA. For each row shift N, lanes below N read lane + N, identical to lane XOR N.
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x108, 15, 15, true));
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x104, 15, 15, true));
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x102, 15, 15, true));
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x101, 15, 15, true));
+    return v;
+}
+
 /// @brief Branchless inline helper unpacking two `(scale, min)` pairs for a `Q4_K`/`Q5_K` chunk (`AMD RDNA4 ISA`,
 /// `REQ-019`).
 /// @details Avoids `when (chunk < 2u)` EXEC-mask divergence across Wave32 lanes (`chunk in [0, 3]`),
@@ -235,10 +252,58 @@ __kernel void herald_amd_gfx1200_matvec_q6_k(
     }
 }
 
-/// @brief Computes dequantized `Q8_0` matrix-vector product `dst = weights * vec` (`REQ-008`, `REQ-009`, `OCL-002`).
-/// @details Uses 2-byte-aligned `ushort2` loads (`OpenCL C 1.2 §6.12.7`) and zero-LDS `ds_bpermute` reduction.
-///          Processes 4 rows/Wave32 for `cols == 512 && rows >= 1024` (avoids an RDNA 4 `2048x512` latency cliff:
-///          `38.9 -> 7.6 us` GPU 0, `21.4 -> 9.1 us` GPU 1) and 2 rows/Wave32 for all other shapes.
+/// @brief Project two adjacent output rows using one complete wave.
+/// @details Preserve lane and block order for the 2048 by 4096 projection (`OCL-005-13`, OpenCL C 1.2 section 6.12.7).
+/// @param[out] dst Output vector of 2048 floats.
+/// @param[in] weights Packed rows of 128 blocks with 34 bytes per block.
+/// @param[in] vec Input vector of 4096 floats.
+/// @param[in] rows Required output height of 2048.
+/// @param[in] cols Required input width of 4096.
+/// @satisfies OCL-005-13
+__kernel void herald_amd_gfx1200_output_pair(
+    __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
+{
+    uint pair = (uint)get_group_id(0);
+    if (rows != 2048u || cols != 4096u || get_local_size(0) != 32u || pair >= 1024u) {
+        return;
+    }
+    uint lane                 = (uint)get_local_id(0);
+    uint sub                  = (lane & 7u) * 4u;
+    uint first                = lane >> 3;
+    uint row_bytes            = 128u * 34u;
+    __global const uchar* row = weights + pair * 2u * row_bytes + first * 34u;
+    __global const float* x   = vec + lane * 4u;
+    float a                   = 0.0f;
+    float b                   = 0.0f;
+    // Pair complete rows and retain the two-byte alignment of every packed load.
+#pragma unroll 4
+    for (uint i = 0u; i < 32u; ++i) {
+        float4 v                = vload4(0, x + i * 128u);
+        __global const uchar* p = row + i * 136u;
+        __global const uchar* q = p + row_bytes;
+        float da                = vload_half(0, (__global const half*)p);
+        float db                = vload_half(0, (__global const half*)q);
+        ushort2 pa              = vload2(0, (__global const ushort*)(p + 2u + sub));
+        ushort2 pb              = vload2(0, (__global const ushort*)(q + 2u + sub));
+        float4 wa = (float4)((float)(char)(pa.x & 0xFFu), (float)(char)(pa.x >> 8), (float)(char)(pa.y & 0xFFu),
+            (float)(char)(pa.y >> 8));
+        float4 wb = (float4)((float)(char)(pb.x & 0xFFu), (float)(char)(pb.x >> 8), (float)(char)(pb.y & 0xFFu),
+            (float)(char)(pb.y >> 8));
+        a         = fma(da, dot(wa, v), a);
+        b         = fma(db, dot(wb, v), b);
+    }
+    a = herald_amd_gfx1200_mix_lane_zero(a);
+    b = herald_amd_gfx1200_mix_lane_zero(b);
+    if (lane == 0u) {
+        dst[pair * 2u]      = a;
+        dst[pair * 2u + 1u] = b;
+    }
+}
+
+/// @brief Compute a packed `Q8_0` matrix-vector product with Wave32 reductions.
+/// @details Use two independent waves per 64-item group for selected tall projections under `OCL-005-01`.
+///          Each wave keeps the original lane order and 2-byte aligned loads (OpenCL C 1.2 §6.12.7).
+///          A 32-item group handles four rows for 512 columns and at least 1024 rows, otherwise two.
 /// @param[out] dst Output vector of length `rows` floats.
 /// @param[in] weights Row-major `Q8_0` weight tensor (`rows * (cols / 32) * 34` bytes).
 /// @param[in] vec Input FP32 activation vector of length `cols` floats (`cols` multiple of `32`).
@@ -248,7 +313,7 @@ __kernel void herald_amd_gfx1200_matvec_q6_k(
 __kernel void herald_amd_gfx1200_matvec_q8_0(
     __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
 {
-    uint l              = (uint)get_local_id(0);
+    uint l              = (uint)get_local_id(0) & 31u;
     uint blk_lane       = l >> 3;
     uint sub            = (l & 7u) * 4u;
     uint blocks_per_row = cols / 32u;
@@ -332,12 +397,14 @@ __kernel void herald_amd_gfx1200_matvec_q8_0(
         return;
     }
 
-    uint r0 = (uint)get_group_id(0) * 2u;
+    // OCL-005-01. Two independent waves cover adjacent rows without changing lane arithmetic.
+    bool single_row = get_local_size(0) == 64u;
+    uint r0         = single_row ? (uint)get_global_id(0) >> 5 : (uint)get_group_id(0) * 2u;
     if (r0 >= rows) {
         return;
     }
     uint r1                        = r0 + 1u;
-    bool has_r1                    = (r1 < rows);
+    bool has_r1                    = !single_row && (r1 < rows);
     float acc0                     = 0.0f;
     float acc1                     = 0.0f;
     __global const uchar* row_ptr0 = weights + ((size_t)r0 * (size_t)blocks_per_row * 34u);
@@ -385,6 +452,7 @@ __kernel void herald_amd_gfx1200_matvec_q8_0(
 /// @param[in] rows Number of output rows.
 /// @param[in] cols Inner dimension (must be a multiple of `32`).
 /// @satisfies OCL-005-01
+/// @satisfies OCL-005-11
 __kernel void herald_amd_gfx1200_matvec_q8_0_splitk(
     __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
 {
@@ -411,7 +479,7 @@ __kernel void herald_amd_gfx1200_matvec_q8_0_splitk(
         float4 v4 = vload4(0, vec + b * 32u + sub);
         acc       = fma(d, dot(w4, v4), acc);
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
+    acc = herald_amd_gfx1200_mix_lane_zero(acc);
     if (lane == 0u) {
         wave_sums[wave] = acc;
     }
@@ -1292,30 +1360,48 @@ __kernel void herald_amd_gfx1200_matmat_small_q8_0(
     }
 }
 
-/// @brief Stage 1 of Split-K FlashDecoding GQA attention for `head_dim == 256` (`REQ-009`, `OCL-002`).
-/// @brief Stage 1 of Wave32 `ds_bpermute` GQA-grouped Split-K FlashDecoding (`REQ-009`, `REQ-019`, `OCL-005`).
-/// @details Partitions `[0, seq_len)` across `split_k` workgroups per query head using zero LDS and
-///          zero barriers per KV token via `__builtin_amdgcn_ds_bpermute`. Each Wave32 holds all 256
-///          elements of one query head (`8` floats/lane). Grouping `waves_per_wg` query heads that
-///          share the same KV head inside one workgroup lets them share L1 KV cache reads automatically.
-///          Launch as `global = (num_q_heads * 32, split_k), local = (waves_per_wg * 32, 1)`.
-/// @param[out] partial_out Unnormalized numerator buffer `[num_q_heads, split_k, 256]`.
-/// @param[out] partial_max Per-split running max buffer `[num_q_heads, split_k]`.
-/// @param[out] partial_denom Per-split running denominator buffer `[num_q_heads, split_k]`.
-/// @param[in] q Query tensor of shape `[num_q_heads, 256]` floats.
-/// @param[in] k_cache Byte-addressed token-major key cache `[max_seq, num_kv_heads, 256]`.
-/// @param[in] v_cache Byte-addressed token-major value cache `[max_seq, num_kv_heads, 256]`.
-/// @param[in] num_q_heads Number of query heads.
-/// @param[in] num_kv_heads Number of key/value heads (divides `num_q_heads`).
-/// @param[in] seq_len Total cached sequence length (`>= 1`).
-/// @param[in] split_k Number of sequence-axis partitions per head.
-/// @param[in] scale Attention scaling factor (`1 / sqrt(256)`).
-/// @param[in] kv_type Active KV cache storage format (`0 = F32, 1 = F16, 2 = Q8_0, 3 = Q4_0`).
-/// @satisfies OCL-005-02
-__kernel void herald_amd_gfx1200_gqa_splitk_stage1(__global float* partial_out, __global float* partial_max,
+/// @brief Sum sparse attention scores in every lane of a complete Wave32.
+/// @details Data parallel primitives preserve each butterfly operand (`AMD RDNA4 ISA`, `OCL-005-14`).
+/// @param[in] v Partial score for this lane.
+/// @return The same ordered sum as the five cross-lane exchanges.
+/// @satisfies OCL-005-14
+static inline float herald_amd_gfx1200_sparse_sum(float v)
+{
+    const uint lane = (uint)get_local_id(0) & 31u;
+    v += as_float(__builtin_amdgcn_ds_bpermute((int)((lane ^ 16u) << 2), as_int(v)));
+    // Rotate each 16-lane row by eight. Reverse eight lanes then four to exchange adjacent quads.
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x128, 15, 15, true));
+    const int mirrored = __builtin_amdgcn_mov_dpp(as_int(v), 0x141, 15, 15, true);
+    v += as_float(__builtin_amdgcn_mov_dpp(mirrored, 0x1b, 15, 15, true));
+    // The quad permutations select lanes [2,3,0,1] and [1,0,3,2].
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x4e, 15, 15, true));
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0xb1, 15, 15, true));
+    return v;
+}
+
+/// @brief Accumulate one ordered range of dense or selected positions.
+/// @details Read cache and index buffers from global memory under `OCL-005-10`.
+///          Inline the format and dense index choice before the Wave32 loop.
+///          Empty splits retain the zero denominator sentinel for stage two.
+/// @param[out] partial_out Per-split weighted values.
+/// @param[out] partial_max Per-split maximum scores.
+/// @param[out] partial_denom Per-split sums of weights.
+/// @param[in] q Query heads with 256 components each.
+/// @param[in] k_cache Token-major key storage.
+/// @param[in] v_cache Token-major value storage.
+/// @param[in] selected_indices Ordered sparse positions or a null pointer for dense attention.
+/// @param[in] num_q_heads Query head count.
+/// @param[in] num_kv_heads Key and value head count.
+/// @param[in] seq_len Number of positions in the active sequence or selection.
+/// @param[in] split_k Partition count.
+/// @param[in] scale Score multiplier.
+/// @param[in] kv_type Cache storage format.
+/// @param[in] sparse Select indexed positions and the full-wave sparse reduction at compile time.
+/// @satisfies OCL-005-10
+static inline void herald_amd_gfx1200_gqa_range(__global float* partial_out, __global float* partial_max,
     __global float* partial_denom, __global const float* q, __global const uchar* k_cache,
-    __global const uchar* v_cache, uint num_q_heads, uint num_kv_heads, uint seq_len, uint split_k, float scale,
-    uint kv_type)
+    __global const uchar* v_cache, __global const uint* selected_indices, uint num_q_heads, uint num_kv_heads,
+    uint seq_len, uint split_k, float scale, uint kv_type, bool sparse)
 {
     uint lid          = (uint)get_local_id(0);
     uint lane         = lid & 31u;
@@ -1359,10 +1445,12 @@ __kernel void herald_amd_gfx1200_gqa_splitk_stage1(__global float* partial_out, 
     float running_denom = 0.0f;
 
     for (uint t = t_start; t < t_end; ++t) {
-        size_t head_off = (size_t)t * row_bytes + kvh_byte_off;
+        uint position   = sparse ? selected_indices[t] : t;
+        size_t head_off = (size_t)position * row_bytes + kvh_byte_off;
         float4 k_lo     = herald_kv_load4_256(k_cache, head_off, lane, kv_type);
         float4 k_hi     = herald_kv_load4_256(k_cache, head_off, lane + 32u, kv_type);
-        float score     = herald_amd_gfx1200_wave32_sum(dot(q_lo, k_lo) + dot(q_hi, k_hi)) * scale;
+        float part      = dot(q_lo, k_lo) + dot(q_hi, k_hi);
+        float score     = (sparse ? herald_amd_gfx1200_sparse_sum(part) : herald_amd_gfx1200_wave32_sum(part)) * scale;
         float new_max   = (t == t_start) ? score : fmax(running_max, score);
         float rescale   = (t == t_start) ? 0.0f : exp(running_max - new_max);
         float w         = exp(score - new_max);
@@ -1380,6 +1468,41 @@ __kernel void herald_amd_gfx1200_gqa_splitk_stage1(__global float* partial_out, 
     if (lane == 0u) {
         partial_max[meta_idx]   = running_max;
         partial_denom[meta_idx] = running_denom;
+    }
+}
+
+/// @brief Stage 1 of Split-K FlashDecoding GQA attention for `head_dim == 256` (`REQ-009`, `OCL-002`).
+/// @brief Stage 1 of Wave32 `ds_bpermute` GQA-grouped Split-K FlashDecoding (`REQ-009`, `REQ-019`, `OCL-005`).
+/// @details Partitions `[0, seq_len)` across `split_k` workgroups per query head using zero LDS and
+///          zero barriers per KV token via `__builtin_amdgcn_ds_bpermute`. Each Wave32 holds all 256
+///          elements of one query head (`8` floats/lane). Grouping `waves_per_wg` query heads that
+///          share the same KV head inside one workgroup lets them share L1 KV cache reads automatically.
+///          Launch as `global = (num_q_heads * 32, split_k), local = (waves_per_wg * 32, 1)`.
+/// @param[out] partial_out Unnormalized numerator buffer `[num_q_heads, split_k, 256]`.
+/// @param[out] partial_max Per-split running max buffer `[num_q_heads, split_k]`.
+/// @param[out] partial_denom Per-split running denominator buffer `[num_q_heads, split_k]`.
+/// @param[in] q Query tensor of shape `[num_q_heads, 256]` floats.
+/// @param[in] k_cache Byte-addressed token-major key cache `[max_seq, num_kv_heads, 256]`.
+/// @param[in] v_cache Byte-addressed token-major value cache `[max_seq, num_kv_heads, 256]`.
+/// @param[in] num_q_heads Number of query heads.
+/// @param[in] num_kv_heads Number of key/value heads (divides `num_q_heads`).
+/// @param[in] seq_len Total cached sequence length (`>= 1`).
+/// @param[in] split_k Number of sequence-axis partitions per head.
+/// @param[in] scale Attention scaling factor (`1 / sqrt(256)`).
+/// @param[in] kv_type Active KV cache storage format (`0 = F32, 1 = F16, 2 = Q8_0, 3 = Q4_0`).
+/// @satisfies OCL-005-02
+__kernel void herald_amd_gfx1200_gqa_splitk_stage1(__global float* partial_out, __global float* partial_max,
+    __global float* partial_denom, __global const float* q, __global const uchar* k_cache,
+    __global const uchar* v_cache, uint num_q_heads, uint num_kv_heads, uint seq_len, uint split_k, float scale,
+    uint kv_type)
+{
+    // OCL-005-02 keeps position order. A uniform Q4_0 branch removes format tests from each cache read.
+    if (kv_type == 3u) {
+        herald_amd_gfx1200_gqa_range(partial_out, partial_max, partial_denom, q, k_cache, v_cache,
+            (__global const uint*)0, num_q_heads, num_kv_heads, seq_len, split_k, scale, 3u, false);
+    } else {
+        herald_amd_gfx1200_gqa_range(partial_out, partial_max, partial_denom, q, k_cache, v_cache,
+            (__global const uint*)0, num_q_heads, num_kv_heads, seq_len, split_k, scale, kv_type, false);
     }
 }
 
@@ -1624,7 +1747,7 @@ __kernel void herald_amd_gfx1200_hc_up_combine(__global float* dst, __global con
 /// @brief Wave32 RDNA 4 fused `hcActivateLo` + `Q8_0` `hc_*_up` + `hcCombineStreams` (`REQ-008`, `REQ-019`, `OCL-005`).
 /// @details Zero LDS, zero barriers (`global = (hidden_dim * 32, batch), local = (32, 1)`). Specialises
 ///          `lo_dim == 256 && hc_count == 4` with 8-lane-per-block coalesced `Q8_0` `ushort2` loads,
-///          VGPR-cached activated `lo`, and overlapped 4-stream accumulation before `ds_bpermute` + `exp()`.
+///          VGPR-cached activated `lo`, and overlapped 4-stream accumulation before lane-zero reduction and `exp()`.
 /// @param[out] dst Output combined hidden matrix `[batch, hidden_dim]` floats.
 /// @param[in] res_hc Normed residual streams `[batch, hc_count, hidden_dim]` floats.
 /// @param[in] up_weights_q8_0 Row-major `Q8_0` up-projection weights `[hc_count * hidden_dim, lo_dim]`.
@@ -1634,6 +1757,7 @@ __kernel void herald_amd_gfx1200_hc_up_combine(__global float* dst, __global con
 /// @param[in] lo_dim Active low-rank width (multiple of `32`).
 /// @param[in] batch Token count.
 /// @satisfies OCL-005-03
+/// @satisfies OCL-005-11
 __kernel void herald_amd_gfx1200_hc_up_combine_q8_0(__global float* dst, __global const float* res_hc,
     __global const uchar* up_weights_q8_0, __global float* lo_inject, uint hc_count, uint hidden_dim, uint lo_dim,
     uint batch)
@@ -1724,10 +1848,10 @@ __kernel void herald_amd_gfx1200_hc_up_combine_q8_0(__global float* dst, __globa
             g3                          = fma(vload_half(0, (__global const half*)b_hi3), dot(w_hi3, v_hi), g3);
         }
 
-        g0 = herald_amd_gfx1200_wave32_sum(g0);
-        g1 = herald_amd_gfx1200_wave32_sum(g1);
-        g2 = herald_amd_gfx1200_wave32_sum(g2);
-        g3 = herald_amd_gfx1200_wave32_sum(g3);
+        g0 = herald_amd_gfx1200_mix_lane_zero(g0);
+        g1 = herald_amd_gfx1200_mix_lane_zero(g1);
+        g2 = herald_amd_gfx1200_mix_lane_zero(g2);
+        g3 = herald_amd_gfx1200_mix_lane_zero(g3);
         if (lane == 0u) {
             sum = fma(1.0f / (1.0f + exp(-g0)), rh[d], sum);
             sum = fma(1.0f / (1.0f + exp(-g1)), rh[(size_t)hidden_dim + d], sum);
@@ -1752,7 +1876,7 @@ __kernel void herald_amd_gfx1200_hc_up_combine_q8_0(__global float* dst, __globa
                     (float)(char)(p.y >> 8));
                 acc       = fma(dq, dot(w4, v4), acc);
             }
-            float gate = herald_amd_gfx1200_wave32_sum(acc);
+            float gate = herald_amd_gfx1200_mix_lane_zero(acc);
             if (lane == 0u) {
                 float sig = 1.0f / (1.0f + exp(-gate));
                 sum       = fma(sig, rh[(size_t)s * (size_t)hidden_dim + (size_t)d], sum);
@@ -1821,6 +1945,10 @@ __kernel void herald_amd_gfx1200_moe_topk_router(__global uint* expert_ids, __gl
         }
     }
 
+    // OCL-005-03. Lane k retains rank k. Keep the serial FP32 addition order.
+    float top_sum         = 0.0f;
+    float selected_weight = 0.0f;
+    uint selected_id      = 0u;
     for (uint k = 0u; k < top_k; ++k) {
         float bv = p[0];
         uint bi  = lane;
@@ -1841,23 +1969,26 @@ __kernel void herald_amd_gfx1200_moe_topk_router(__global uint* expert_ids, __gl
                 bi = ri;
             }
         }
-        if ((bi & 31u) == lane) {
-            p[bi >> 5] = -1.0f;
+        // Constant subscripts keep the eight candidates in registers.
+#pragma unroll
+        for (uint j = 0u; j < 8u; ++j) {
+            if (bi == lane + j * 32u) {
+                p[j] = -1.0f;
+            }
         }
-        if (lane == 0u) {
-            id_out[k] = bi;
-            w_out[k]  = bv;
+        // Keep lane zero authoritative even for unordered comparisons.
+        bv          = as_float(__builtin_amdgcn_readfirstlane(as_int(bv)));
+        uint winner = (uint)__builtin_amdgcn_readfirstlane((int)bi);
+        top_sum += bv;
+        if (lane == k) {
+            selected_id     = winner;
+            selected_weight = bv;
         }
     }
-    if (lane == 0u) {
-        float top_sum = 0.0f;
-        for (uint k = 0u; k < top_k; ++k) {
-            top_sum += w_out[k];
-        }
+    if (lane < top_k) {
         float inv_top = (top_sum > 0.0f) ? (1.0f / top_sum) : 0.0f;
-        for (uint k = 0u; k < top_k; ++k) {
-            w_out[k] *= inv_top;
-        }
+        id_out[lane]  = selected_id;
+        w_out[lane]   = selected_weight * inv_top;
     }
 }
 
@@ -1944,7 +2075,7 @@ __kernel void herald_amd_gfx1200_gated_deltanet_step(__global float* out, __glob
 }
 
 /// @brief Wave32 RDNA 4 fused HC residual inject and grouped RMSNorm (`REQ-008`, `REQ-019`, `OCL-005`).
-/// @details Replaces the 7-barrier LDS tree reduction with `ds_bpermute` intra-wave reduction plus a
+/// @details Replaces the 7-barrier LDS tree reduction with a lane-zero sum in each wave and a
 ///          single 4-float cross-wave LDS barrier (`global = batch * hc_count * 128, local = 128`).
 /// @param[in,out] res_hc Residual streams `[batch, hc_count * hidden_dim]` floats.
 /// @param[out] norm_out Normalised residual streams `[batch, hc_count * hidden_dim]` floats.
@@ -1959,6 +2090,7 @@ __kernel void herald_amd_gfx1200_gated_deltanet_step(__global float* out, __glob
 /// @param[in] weight_groups Number of repeating weight groups in `norm_weight`.
 /// @param[in] batch Number of tokens.
 /// @satisfies OCL-005-03
+/// @satisfies OCL-005-11
 __kernel void herald_amd_gfx1200_hc_residual_inject_and_norm(__global float* res_hc, __global float* norm_out,
     __global const float* block_out, __global const float* lo_inject, __global const float* norm_weight, uint lo_dim,
     uint hc_count, uint hidden_dim, uint weight_broadcast, float eps, uint weight_groups, uint batch)
@@ -1992,7 +2124,7 @@ __kernel void herald_amd_gfx1200_hc_residual_inject_and_norm(__global float* res
         vstore4(v2, lid + 256u, rp);
         vstore4(v3, lid + 384u, rp);
         float sum_sq = dot(v0, v0) + dot(v1, v1) + dot(v2, v2) + dot(v3, v3);
-        sum_sq       = herald_amd_gfx1200_wave32_sum(sum_sq);
+        sum_sq       = herald_amd_gfx1200_mix_lane_zero(sum_sq);
         if (lane == 0u) {
             wave_sums[wave] = sum_sq;
         }
@@ -2012,7 +2144,7 @@ __kernel void herald_amd_gfx1200_hc_residual_inject_and_norm(__global float* res
         res_hc[base + i] = v;
         sum_sq           = fma(v, v, sum_sq);
     }
-    sum_sq = herald_amd_gfx1200_wave32_sum(sum_sq);
+    sum_sq = herald_amd_gfx1200_mix_lane_zero(sum_sq);
     if (lane == 0u) {
         wave_sums[wave] = sum_sq;
     }
@@ -3104,6 +3236,9 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q4_k(__global float* dst, __gl
     float acc_g                 = 0.0f;
     float acc_u                 = 0.0f;
 
+    // OCL-005-04. Overlap independent block loads without reassociating the FP32 accumulators.
+    // One group covers the eight super-blocks in a 2048-column row.
+#pragma unroll 8
     for (uint b = 0u; b < blocks_per_row; ++b) {
         __global const uchar* gblk = g_ptr + (size_t)b * 144u;
         __global const uchar* ublk = u_ptr + (size_t)b * 144u;
@@ -3146,6 +3281,20 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q4_k(__global float* dst, __gl
     }
 }
 
+/// @brief Reconstruct four unsigned Q5_K expert weights together.
+/// @details Preserve the byte order and exact integer values before each dot product (`OCL-005-04`, `OCL-005-06`).
+/// @param[in] low Low nibbles aligned to bit zero of each byte.
+/// @param[in] high Fifth bits aligned to bit zero of each byte.
+/// @return Four FP32 weights in increasing byte order.
+/// @satisfies OCL-005-12
+static inline float4 herald_amd_gfx1200_expert_bytes(uint low, uint high)
+{
+    // Mask after shifting so adjacent bytes cannot contribute to a weight.
+    uint packed = (low & 0x0F0F0F0Fu) | ((high & 0x01010101u) << 4);
+    return (float4)((float)(packed & 255u), (float)((packed >> 8) & 255u), (float)((packed >> 16) & 255u),
+        (float)(packed >> 24));
+}
+
 /// @brief Wave32 fused expert-indexed `Q5_K` SwiGLU projection (`REQ-008`, `REQ-019`, `OCL-002`, `OCL-005`).
 /// @details Launch as `global = (rows * 32, active), local = (32, 1)`.
 /// @param[out] dst Output buffer `[active * rows]` floats.
@@ -3178,6 +3327,9 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q5_k(__global float* dst, __gl
     float acc_g                 = 0.0f;
     float acc_u                 = 0.0f;
 
+    // OCL-005-04. Overlap independent block loads without reassociating the FP32 accumulators.
+    // Four blocks limit register pressure from the additional high bits.
+#pragma unroll 4
     for (uint b = 0u; b < blocks_per_row; ++b) {
         __global const uchar* gblk = g_ptr + (size_t)b * 176u;
         __global const uchar* ublk = u_ptr + (size_t)b * 176u;
@@ -3193,14 +3345,8 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q5_k(__global float* dst, __gl
             herald_amd_gfx1200_unpack_k4_chunk(gblk + 4u, chunk, &gsc0, &gm0, &gsc1, &gm1);
             uint gqhw   = ((__global const uint*)(gblk + 16u))[l8];
             uint gqlw   = ((__global const uint*)(gblk + 48u))[l];
-            float4 gwlo = (float4)((float)((gqlw & 0x0Fu) | (((gqhw >> sh0) & 1u) << 4)),
-                (float)(((gqlw >> 8) & 0x0Fu) | (((gqhw >> (8u + sh0)) & 1u) << 4)),
-                (float)(((gqlw >> 16) & 0x0Fu) | (((gqhw >> (16u + sh0)) & 1u) << 4)),
-                (float)(((gqlw >> 24) & 0x0Fu) | (((gqhw >> (24u + sh0)) & 1u) << 4)));
-            float4 gwhi = (float4)((float)(((gqlw >> 4) & 0x0Fu) | (((gqhw >> sh1) & 1u) << 4)),
-                (float)(((gqlw >> 12) & 0x0Fu) | (((gqhw >> (8u + sh1)) & 1u) << 4)),
-                (float)(((gqlw >> 20) & 0x0Fu) | (((gqhw >> (16u + sh1)) & 1u) << 4)),
-                (float)(((gqlw >> 28) & 0x0Fu) | (((gqhw >> (24u + sh1)) & 1u) << 4)));
+            float4 gwlo = herald_amd_gfx1200_expert_bytes(gqlw, gqhw >> sh0);
+            float4 gwhi = herald_amd_gfx1200_expert_bytes(gqlw >> 4, gqhw >> sh1);
             acc_g       = fma(gd * (float)gsc0, dot(gwlo, vlo), fma(-(gm * (float)gm0), sum_lo, acc_g));
             acc_g       = fma(gd * (float)gsc1, dot(gwhi, vhi), fma(-(gm * (float)gm1), sum_hi, acc_g));
         }
@@ -3211,14 +3357,8 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q5_k(__global float* dst, __gl
             herald_amd_gfx1200_unpack_k4_chunk(ublk + 4u, chunk, &usc0, &um0, &usc1, &um1);
             uint uqhw   = ((__global const uint*)(ublk + 16u))[l8];
             uint uqlw   = ((__global const uint*)(ublk + 48u))[l];
-            float4 uwlo = (float4)((float)((uqlw & 0x0Fu) | (((uqhw >> sh0) & 1u) << 4)),
-                (float)(((uqlw >> 8) & 0x0Fu) | (((uqhw >> (8u + sh0)) & 1u) << 4)),
-                (float)(((uqlw >> 16) & 0x0Fu) | (((uqhw >> (16u + sh0)) & 1u) << 4)),
-                (float)(((uqlw >> 24) & 0x0Fu) | (((uqhw >> (24u + sh0)) & 1u) << 4)));
-            float4 uwhi = (float4)((float)(((uqlw >> 4) & 0x0Fu) | (((uqhw >> sh1) & 1u) << 4)),
-                (float)(((uqlw >> 12) & 0x0Fu) | (((uqhw >> (8u + sh1)) & 1u) << 4)),
-                (float)(((uqlw >> 20) & 0x0Fu) | (((uqhw >> (16u + sh1)) & 1u) << 4)),
-                (float)(((uqlw >> 28) & 0x0Fu) | (((uqhw >> (24u + sh1)) & 1u) << 4)));
+            float4 uwlo = herald_amd_gfx1200_expert_bytes(uqlw, uqhw >> sh0);
+            float4 uwhi = herald_amd_gfx1200_expert_bytes(uqlw >> 4, uqhw >> sh1);
             acc_u       = fma(ud * (float)usc0, dot(uwlo, vlo), fma(-(um * (float)um0), sum_lo, acc_u));
             acc_u       = fma(ud * (float)usc1, dot(uwhi, vhi), fma(-(um * (float)um1), sum_hi, acc_u));
         }
@@ -4936,28 +5076,16 @@ __kernel void herald_amd_gfx1200_moe_matvec_q5_k_smallk(__global float* dst, __g
             {
                 uint qhw   = ((__global const uint*)(blk0 + 16u))[q_idx];
                 uint qlw   = ((__global const uint*)(blk0 + 48u))[chunk * 8u + q_idx];
-                float4 wlo = (float4)((float)((qlw & 0x0Fu) | (((qhw >> sh0) & 1u) << 4)),
-                    (float)(((qlw >> 8) & 0x0Fu) | (((qhw >> (8u + sh0)) & 1u) << 4)),
-                    (float)(((qlw >> 16) & 0x0Fu) | (((qhw >> (16u + sh0)) & 1u) << 4)),
-                    (float)(((qlw >> 24) & 0x0Fu) | (((qhw >> (24u + sh0)) & 1u) << 4)));
-                float4 whi = (float4)((float)(((qlw >> 4) & 0x0Fu) | (((qhw >> sh1) & 1u) << 4)),
-                    (float)(((qlw >> 12) & 0x0Fu) | (((qhw >> (8u + sh1)) & 1u) << 4)),
-                    (float)(((qlw >> 20) & 0x0Fu) | (((qhw >> (16u + sh1)) & 1u) << 4)),
-                    (float)(((qlw >> 28) & 0x0Fu) | (((qhw >> (24u + sh1)) & 1u) << 4)));
+                float4 wlo = herald_amd_gfx1200_expert_bytes(qlw, qhw >> sh0);
+                float4 whi = herald_amd_gfx1200_expert_bytes(qlw >> 4, qhw >> sh1);
                 acc0       = fma(d0 * (float)sc0_a, dot(wlo, vlo), fma(-(m0_s * (float)m0_a), sum_lo, acc0));
                 acc0       = fma(d0 * (float)sc1_a, dot(whi, vhi), fma(-(m0_s * (float)m1_a), sum_hi, acc0));
             }
             if (has_r1) {
                 uint qhw   = ((__global const uint*)(blk1 + 16u))[q_idx];
                 uint qlw   = ((__global const uint*)(blk1 + 48u))[chunk * 8u + q_idx];
-                float4 wlo = (float4)((float)((qlw & 0x0Fu) | (((qhw >> sh0) & 1u) << 4)),
-                    (float)(((qlw >> 8) & 0x0Fu) | (((qhw >> (8u + sh0)) & 1u) << 4)),
-                    (float)(((qlw >> 16) & 0x0Fu) | (((qhw >> (16u + sh0)) & 1u) << 4)),
-                    (float)(((qlw >> 24) & 0x0Fu) | (((qhw >> (24u + sh0)) & 1u) << 4)));
-                float4 whi = (float4)((float)(((qlw >> 4) & 0x0Fu) | (((qhw >> sh1) & 1u) << 4)),
-                    (float)(((qlw >> 12) & 0x0Fu) | (((qhw >> (8u + sh1)) & 1u) << 4)),
-                    (float)(((qlw >> 20) & 0x0Fu) | (((qhw >> (16u + sh1)) & 1u) << 4)),
-                    (float)(((qlw >> 28) & 0x0Fu) | (((qhw >> (24u + sh1)) & 1u) << 4)));
+                float4 wlo = herald_amd_gfx1200_expert_bytes(qlw, qhw >> sh0);
+                float4 whi = herald_amd_gfx1200_expert_bytes(qlw >> 4, qhw >> sh1);
                 acc1       = fma(d1 * (float)sc0_b, dot(wlo, vlo), fma(-(m1_s * (float)m0_b), sum_lo, acc1));
                 acc1       = fma(d1 * (float)sc1_b, dot(whi, vhi), fma(-(m1_s * (float)m1_b), sum_hi, acc1));
             }
@@ -6172,70 +6300,13 @@ __kernel void herald_amd_gfx1200_gqa_sparse_splitk_stage1(__global float* partia
     __global const uchar* v_cache, __global const uint* selected_indices, __global const uint* selected_count,
     uint num_q_heads, uint num_kv_heads, uint split_k, float scale, uint kv_type)
 {
-    uint lid          = (uint)get_local_id(0);
-    uint lane         = lid & 31u;
-    uint wave         = lid >> 5;
-    uint waves_per_wg = (uint)get_local_size(0) >> 5;
-    uint qh           = (uint)get_group_id(0) * waves_per_wg + wave;
-    if (qh >= num_q_heads) {
-        return;
-    }
-    uint s          = (uint)get_group_id(1);
-    uint count      = selected_count[0];
-    uint group_size = num_q_heads / num_kv_heads;
-    uint kvh        = qh / group_size;
-    uint chunk      = (count + split_k - 1u) / split_k;
-    uint i_start    = s * chunk;
-    uint i_end      = min(count, i_start + chunk);
-    size_t meta_idx = (size_t)qh * (size_t)split_k + (size_t)s;
-
-    if (i_start >= i_end) {
-        __global float4* p4             = (__global float4*)partial_out;
-        p4[meta_idx * 64u + lane]       = (float4)(0.0f);
-        p4[meta_idx * 64u + 32u + lane] = (float4)(0.0f);
-        if (lane == 0u) {
-            partial_max[meta_idx]   = -FLT_MAX;
-            partial_denom[meta_idx] = 0.0f;
-        }
-        return;
-    }
-
-    __global const float4* q4 = (__global const float4*)q;
-    size_t q4_base            = (size_t)qh * 64u;
-    size_t row_bytes          = herald_kv_bytes(kv_type, (size_t)num_kv_heads * 256u);
-    size_t head_bytes         = herald_kv_bytes(kv_type, 256u);
-    size_t kvh_byte_off       = (size_t)kvh * head_bytes;
-
-    float4 q_lo         = q4[q4_base + lane];
-    float4 q_hi         = q4[q4_base + 32u + lane];
-    float4 acc_lo       = (float4)(0.0f);
-    float4 acc_hi       = (float4)(0.0f);
-    float running_max   = -FLT_MAX;
-    float running_denom = 0.0f;
-
-    for (uint i = i_start; i < i_end; ++i) {
-        uint pos        = selected_indices[i];
-        size_t head_off = (size_t)pos * row_bytes + kvh_byte_off;
-        float4 k_lo     = herald_kv_load4_256(k_cache, head_off, lane, kv_type);
-        float4 k_hi     = herald_kv_load4_256(k_cache, head_off, lane + 32u, kv_type);
-        float score     = herald_amd_gfx1200_wave32_sum(dot(q_lo, k_lo) + dot(q_hi, k_hi)) * scale;
-        float new_max   = (i == i_start) ? score : fmax(running_max, score);
-        float rescale   = (i == i_start) ? 0.0f : exp(running_max - new_max);
-        float w         = exp(score - new_max);
-        running_denom   = fma(running_denom, rescale, w);
-        running_max     = new_max;
-        float4 v_lo     = herald_kv_load4_256(v_cache, head_off, lane, kv_type);
-        float4 v_hi     = herald_kv_load4_256(v_cache, head_off, lane + 32u, kv_type);
-        acc_lo          = fma(acc_lo, (float4)(rescale), (float4)(w)*v_lo);
-        acc_hi          = fma(acc_hi, (float4)(rescale), (float4)(w)*v_hi);
-    }
-
-    __global float4* p4             = (__global float4*)partial_out;
-    p4[meta_idx * 64u + lane]       = acc_lo;
-    p4[meta_idx * 64u + 32u + lane] = acc_hi;
-    if (lane == 0u) {
-        partial_max[meta_idx]   = running_max;
-        partial_denom[meta_idx] = running_denom;
+    // OCL-005-07 keeps position order. A uniform Q4_0 branch removes format tests from each cache read.
+    if (kv_type == 3u) {
+        herald_amd_gfx1200_gqa_range(partial_out, partial_max, partial_denom, q, k_cache, v_cache, selected_indices,
+            num_q_heads, num_kv_heads, selected_count[0], split_k, scale, 3u, true);
+    } else {
+        herald_amd_gfx1200_gqa_range(partial_out, partial_max, partial_denom, q, k_cache, v_cache, selected_indices,
+            num_q_heads, num_kv_heads, selected_count[0], split_k, scale, kv_type, true);
     }
 }
 
@@ -6359,6 +6430,136 @@ __kernel void herald_amd_gfx1200_qsa_score_pools_wmma(__global float* scores, __
             }
         }
     }
+}
+
+/// @brief Compute an inclusive prefix and a group total for 256 work items.
+/// @details Each wave publishes one sum. Callers synchronise before reusing the eight entries (`OCL-005-15`).
+/// @param[in] value Unsigned count or two packed counts for this lane.
+/// @param[out] totals Local storage for eight wave sums.
+/// @return Inclusive prefix and total for all eight waves.
+/// @satisfies OCL-005-15
+static inline uint2 herald_amd_gfx1200_pool_scan(uint value, __local uint* totals)
+{
+    const uint lid  = (uint)get_local_id(0);
+    const uint wave = lid >> 5;
+    const uint lane = lid & 31u;
+    // Scan two independent rows. The upper row then adds the lower row total.
+    value += as_uint(__builtin_amdgcn_mov_dpp(as_int(value), 0x111, 15, 15, true));
+    value += as_uint(__builtin_amdgcn_mov_dpp(as_int(value), 0x112, 15, 15, true));
+    value += as_uint(__builtin_amdgcn_mov_dpp(as_int(value), 0x114, 15, 15, true));
+    value += as_uint(__builtin_amdgcn_mov_dpp(as_int(value), 0x118, 15, 15, true));
+    const uint lower = as_uint(__builtin_amdgcn_ds_bpermute(15 * 4, as_int(value)));
+    value += lane >= 16u ? lower : 0u;
+    if (lane == 31u)
+        totals[wave] = value;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    uint sum = 0u;
+#pragma unroll
+    for (uint i = 0u; i < 8u; ++i) {
+        const uint count = totals[i];
+        value += i < wave ? count : 0u;
+        sum += count;
+    }
+    return (uint2)(value, sum);
+}
+
+/// @brief Find the score threshold and the remaining quota for equal scores.
+/// @details Scan the histogram in descending digit order. Only the bin containing the rank updates the state
+/// (`OCL-005-15`).
+/// @param[in] scores Non-negative pool scores for the current token.
+/// @param[in] count Complete pool count.
+/// @param[in] top Number of pools to retain.
+/// @param[in,out] scratch Local histogram, eight wave sums, score key and rank.
+/// @return Threshold key and number of ties to include.
+/// @satisfies OCL-005-15
+static inline uint2 herald_amd_gfx1200_pool_threshold(
+    __global const float* scores, uint count, uint top, __local uint* scratch)
+{
+    const uint lid   = (uint)get_local_id(0);
+    const uint digit = 255u - lid;
+    uint prefix      = 0u;
+    uint rank        = top;
+    uint mask        = 0u;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        scratch[lid] = 0u;
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (size_t i = lid; i < count; i += 256u) {
+            const float score = scores[i];
+            const uint key    = score > 0.0f ? as_uint(score) : 0u;
+            if ((key & mask) == prefix)
+                atomic_inc(&scratch[(key >> shift) & 255u]);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        const uint bin = scratch[digit];
+        const uint end = herald_amd_gfx1200_pool_scan(bin, scratch + 256u).x;
+        if (end >= rank && end - bin < rank) {
+            scratch[264] = prefix | (digit << shift);
+            scratch[265] = rank - (end - bin);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        prefix = scratch[264];
+        rank   = scratch[265];
+        mask |= 255u << shift;
+    }
+    return (uint2)(prefix, rank);
+}
+
+/// @brief Select sparse attention pools for one token per 256-item group.
+/// @details Preserve ascending positions and resolve equal keys by the lower pool index (`OCL-005-15`).
+/// @param[out] out_indices Selected positions with one row per token.
+/// @param[out] out_counts Number of valid positions in each row.
+/// @param[in] scores Pool score rows.
+/// @param[in] pos_start First token position.
+/// @param[in] max_pools Score row stride.
+/// @param[in] compress_ratio Positions per complete pool.
+/// @param[in] top_pools Number of complete pools to keep.
+/// @param[in] max_selected Output row stride.
+/// @satisfies OCL-005-15
+__kernel void herald_amd_gfx1200_qsa_select_topk_pools(__global uint* out_indices, __global uint* out_counts,
+    __global const float* scores, uint pos_start, uint max_pools, uint compress_ratio, uint top_pools,
+    uint max_selected)
+{
+    const uint t       = (uint)get_group_id(0);
+    const uint lid     = (uint)get_local_id(0);
+    const uint length  = pos_start + t + 1u;
+    const uint count   = length / compress_ratio;
+    __global uint* dst = out_indices + (size_t)t * max_selected;
+    if (count <= top_pools) {
+        for (size_t i = lid; i < length; i += 256u)
+            dst[i] = (uint)i;
+        if (lid == 0u)
+            out_counts[t] = length;
+        return;
+    }
+
+    __local uint scratch[266];
+    __global const float* row = scores + (size_t)t * max_pools;
+    const uint2 cutoff        = herald_amd_gfx1200_pool_threshold(row, count, top_pools, scratch);
+    uint greater              = 0u;
+    uint equal                = 0u;
+    for (size_t base = 0; base < count; base += 256u) {
+        const size_t i    = base + lid;
+        const float score = i < count ? row[i] : 0.0f;
+        const uint key    = score > 0.0f ? as_uint(score) : 0u;
+        // Each field sums at most 256 flags. Unpack before accumulating across chunks.
+        const uint flags = i >= count ? 0u : (uint)(key > cutoff.x) + ((uint)(key == cutoff.x) << 16);
+        const uint2 scan = herald_amd_gfx1200_pool_scan(flags, scratch + 256u);
+        const uint ties  = equal + (scan.x >> 16);
+        if (flags == 1u || (flags != 0u && ties <= cutoff.y)) {
+            const uint block = greater + (scan.x & 65535u) + min(ties, cutoff.y) - 1u;
+            for (uint m = 0u; m < compress_ratio; ++m)
+                dst[block * compress_ratio + m] = (uint)i * compress_ratio + m;
+        }
+        greater += scan.y & 65535u;
+        equal += scan.y >> 16;
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    const uint tail = length - count * compress_ratio;
+    const uint kept = top_pools * compress_ratio;
+    for (size_t i = lid; i < tail; i += 256u)
+        dst[kept + i] = count * compress_ratio + (uint)i;
+    if (lid == 0u)
+        out_counts[t] = kept + tail;
 }
 
 /// @brief Wave32 coalesced QSA pooled-key indexer scorer for small batches (`REQ-008`, `REQ-019`, `OCL-005`).

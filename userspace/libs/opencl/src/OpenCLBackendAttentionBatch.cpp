@@ -220,6 +220,20 @@ struct QsaScoreKernels {
 
 } // namespace
 
+/// @brief Choose the workgroup size for sparse Split-K decode.
+/// @details Group eight query heads that share a cache head on the profiled `Q4_0` shape (`OCL-003-16`).
+/// @param[in] params Validated sparse attention dimensions and storage format.
+/// @return Number of Wave32 groups per workgroup.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-16
+std::size_t detail::sparseLocalWaves(const compute::GqaAttentionSparseParams& params) noexcept
+{
+    if ((params.numQHeads == 16U) && (params.numKVHeads == 2U) && (params.headDim == 256U)
+        && (params.kvType == compute::KvCacheType::Q4_0) && (params.maxSelected >= 2048U))
+        return 8U;
+    return std::min<std::size_t>(params.numQHeads, 4U);
+}
+
 std::expected<void, compute::ErrorCode> OpenCLBackend::gqaAttentionSparse(
     const compute::GqaAttentionSparseParams& params)
 {
@@ -243,7 +257,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::gqaAttentionSparse(
     const ClUInt kvt  = static_cast<ClUInt>(params.kvType);
     if (canUseSparseGqaSplitK(m_kGqaSparseSplitKStage1RDNA4, m_kGqaSplitKCombine, params)) {
         const ClUInt splitK          = (params.maxSelected >= 1024) ? 16U : 8U;
-        const std::size_t localWaves = std::min<std::size_t>(params.numQHeads, 4U);
+        const std::size_t localWaves = detail::sparseLocalWaves(params);
         const std::size_t groupHeads = ((params.numQHeads + localWaves - 1U) / localWaves) * localWaves;
         if (!detail::setArgs(m_lib.api(), m_kGqaSparseSplitKStage1RDNA4, 0, m_gqaPartialOut, m_gqaPartialMax,
                 m_gqaPartialDenom, b[1], b[2], b[3], b[4], b[5], nqh, nkvh, splitK, params.scale, kvt))

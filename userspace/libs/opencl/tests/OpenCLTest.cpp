@@ -1,17 +1,21 @@
 // REQ-007, REQ-008, REQ-009, REQ-010, REQ-011 / OCL-001, OCL-002, OCL-003.
+#include "../src/OpenCLBackendInternal.hpp"
 #include "compute/CpuBackend.hpp"
 #include "gguf/Quant.hpp"
 #include "opencl/Kernels.hpp"
 #include "opencl/OpenCLBackend.hpp"
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -756,6 +760,40 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
     checkParity(
         downloadFloats(gpu, gq8Out, 3 * q8Rows), downloadFloats(cpu, cq8Out, 3 * q8Rows), "matMatQ80 batch=3 parity");
 
+    // OCL-003-23 and OCL-005-13. Exercise both endpoints with exact binary weights.
+    const std::array<std::pair<std::size_t, std::size_t>, 3> projections { { { 8192, 2048 }, { 12288, 2048 },
+        { 2048, 4096 } } };
+    for (const auto [rows, cols] : projections) {
+        const std::size_t blocks = cols / 32;
+        std::vector<gguf::BlockQ80> matrix(rows * blocks);
+        for (std::size_t row = 0; row < rows; ++row) {
+            auto& first = matrix[row * blocks];
+            auto& last  = matrix[(row + 1) * blocks - 1];
+            first.d     = 0x3C00U;
+            last.d      = 0x3C00U;
+            first.qs[0] = static_cast<std::int8_t>(row % 128);
+            last.qs[31] = static_cast<std::int8_t>(row / 128);
+        }
+        std::vector<float> input(cols, 1.0F);
+        input.back()       = 128.0F;
+        const auto packed  = std::as_bytes(std::span(matrix));
+        const auto weights = *gpu.allocate(packed.size());
+        const auto vector  = uploadFloats(gpu, input);
+        const auto result  = *gpu.allocate(rows * sizeof(float));
+        expect(gpu.upload(weights, packed).has_value(), "upload Q8_0 projection");
+        expect(gpu.matVecQ80(result, weights, vector, rows, cols).has_value(), "Q8_0 projection");
+        const auto output = downloadFloats(gpu, result, rows);
+        for (std::size_t row = 0; row < rows; ++row)
+            expect(approx(output[row], static_cast<float>(row), 0.0001F), "Q8_0 row ownership");
+        const auto bounds = std::unexpected(compute::ErrorCode::OutOfBounds);
+        expect(gpu.matVecQ80(gq8Out, weights, vector, rows, cols) == bounds, "short Q8_0 destination");
+        expect(gpu.matVecQ80(result, gq8, vector, rows, cols) == bounds, "short Q8_0 weights");
+        expect(gpu.matVecQ80(result, weights, gq8In, rows, cols) == bounds, "short Q8_0 input");
+        (void)gpu.free(result);
+        (void)gpu.free(vector);
+        (void)gpu.free(weights);
+    }
+
     std::vector<float> sbIn(4 * mvCols);
     for (std::size_t i = 0; i < sbIn.size(); ++i)
         sbIn[i] = 0.05F * std::cos(static_cast<float>(i) * 0.07F);
@@ -1337,25 +1375,39 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
         checkParity(
             downloadFloats(gpu, gComb, moeRows), downloadFloats(cpu, cComb, moeRows), "moeWeightedCombine parity");
 
-        auto testMoeFused = [&](gguf::TensorType type, std::span<const std::byte> bytes, std::string_view label) {
+        auto testMoeFused = [&](gguf::TensorType type, std::span<const std::byte> bytes, std::string_view label,
+                                std::size_t blocks = 1) {
+            // OCL-005-04 exercises one block, the Qwen4 decode width and an incomplete final group.
+            std::vector<std::byte> packed;
+            std::vector<float> input;
+            for (std::size_t b = 0; b < blocks; ++b) {
+                packed.insert(packed.end(), bytes.begin(), bytes.end());
+                for (float x : moeX)
+                    input.push_back(x / static_cast<float>(b + 1U));
+            }
+            bytes         = std::span<const std::byte>(packed);
+            const auto cx = uploadFloats(cpu, input);
+            const auto gx = uploadFloats(gpu, input);
             auto cg = *cpu.allocate(bytes.size()), cu = *cpu.allocate(bytes.size());
             auto gg = *gpu.allocate(bytes.size()), gu = *gpu.allocate(bytes.size());
             expect(cpu.upload(cg, bytes).has_value() && cpu.upload(cu, bytes).has_value()
                     && gpu.upload(gg, bytes).has_value() && gpu.upload(gu, bytes).has_value(),
                 label);
-            expect(cpu.moeFusedSwiGlu({ cMout, cg, cu, type, cMx, cIds, moeRows, moeCols, topK }).has_value()
-                    && gpu.moeFusedSwiGlu({ gMout, gg, gu, type, gMx, gIds, moeRows, moeCols, topK }).has_value(),
+            expect(cpu.moeFusedSwiGlu({ cMout, cg, cu, type, cx, cIds, moeRows, input.size(), topK }).has_value()
+                    && gpu.moeFusedSwiGlu({ gMout, gg, gu, type, gx, gIds, moeRows, input.size(), topK }).has_value(),
                 label);
             const auto got = downloadFloats(gpu, gMout, topK * moeRows);
             const auto ref = downloadFloats(cpu, cMout, topK * moeRows);
             for (std::size_t i = 0; i < got.size(); ++i) {
                 const float tol = std::max(1e-3F, 1e-4F * std::abs(ref[i]));
-                if (std::abs(got[i] - ref[i]) > tol) {
+                if (!std::isfinite(got[i]) || (std::abs(got[i] - ref[i]) > tol)) {
                     std::cerr << label << " idx=" << i << " got=" << got[i] << " ref=" << ref[i]
                               << " diff=" << std::abs(got[i] - ref[i]) << " tol=" << tol << '\n';
                     expect(false, label);
                 }
             }
+            (void)cpu.free(cx);
+            (void)gpu.free(gx);
             (void)cpu.free(cg);
             (void)cpu.free(cu);
             (void)gpu.free(gg);
@@ -1364,6 +1416,11 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
         testMoeFused(gguf::TensorType::Q4_K, std::as_bytes(std::span(mq4)), "moeFusedSwiGlu Q4_K parity");
         testMoeFused(gguf::TensorType::Q5_K, std::as_bytes(std::span(mq5)), "moeFusedSwiGlu Q5_K parity");
         testMoeFused(gguf::TensorType::IQ4_XS, std::as_bytes(std::span(miq4)), "moeFusedSwiGlu IQ4_XS parity");
+
+        for (const std::size_t blocks : { 8U, 9U }) {
+            testMoeFused(gguf::TensorType::Q4_K, std::as_bytes(std::span(mq4)), "Q4_K expert block order", blocks);
+            testMoeFused(gguf::TensorType::Q5_K, std::as_bytes(std::span(mq5)), "Q5_K expert block order", blocks);
+        }
 
         // Grouped MoE CSR schedule + RDNA 4 WMMA multi-tile parity (batch=48, topK=4, numExperts=8).
         // Distribution: expert 0=0, 1=5 (<=16), 2=19 (17..32), 3=40 (>32 multi-tile), 4..7=remainder.
@@ -2778,8 +2835,9 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
 
                 // Test matVecQ80 split-K (260x2048), odd-row 2-row (513x2048), 4-row cols=512 tails (1025x512,
                 // 1027x512), and 2-row (2048x256, 4096x2048)
-                const std::array<std::pair<std::size_t, std::size_t>, 6> q8Shapes { { { 260, 2048 }, { 513, 2048 },
-                    { 1025, 512 }, { 1027, 512 }, { 2048, 256 }, { 4096, 2048 } } };
+                const std::array<std::pair<std::size_t, std::size_t>, 10> q8Shapes { { { 2048, 4096 }, { 2049, 4096 },
+                    { 2048, 4064 }, { 260, 8192 }, { 260, 2048 }, { 513, 2048 }, { 1025, 512 }, { 1027, 512 },
+                    { 2048, 256 }, { 4096, 2048 } } };
                 for (const auto [rowsQ, colsQ] : q8Shapes) {
                     const std::size_t bprQ = colsQ / 32;
                     std::vector<std::uint8_t> wq(rowsQ * bprQ * 34ULL, 0);
@@ -3143,10 +3201,10 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
         // Wave 2 parity tests: hcUpCombineQ80, moeTopKRouter (with ties), Q5_K/Q6_K MoE odd rows,
         // moeFusedSwiGlu, gatedDeltaNetStep (128), hcResidualInjectAndNorm (2048), headRmsNormSigmoidMul (128).
         {
-            const std::size_t hc     = 4;
-            const std::size_t hidden = 256;
-            const std::array<std::size_t, 2> loDims { { 256, 64 } };
-            for (const std::size_t loDim : loDims) {
+            const std::size_t hc = 4;
+            const std::array<std::pair<std::size_t, std::size_t>, 3> shapes { { { 2048, 256 }, { 256, 256 },
+                { 256, 64 } } };
+            for (const auto [hidden, loDim] : shapes) {
                 const std::size_t bpr      = loDim / 32;
                 const std::size_t rowBytes = bpr * 34;
                 std::vector<float> resHc(hc * hidden);
@@ -3194,9 +3252,9 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
                     (void)gpu.free(id);
             }
         }
-        {
-            const std::size_t nExp  = 256;
-            const std::size_t topK  = 8;
+        // OCL-005-03 covers a partial wave, the production shape and both rank limits.
+        for (const std::size_t topK : { 1U, 8U, 16U }) {
+            const std::size_t nExp  = topK == 8U ? 256U : 201U;
             const std::size_t batch = 2;
             std::vector<float> logits(batch * nExp);
             for (std::size_t t = 0; t < batch; ++t) {
@@ -3241,7 +3299,7 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
             for (std::size_t i = 0; i < xv.size(); ++i)
                 xv[i] = 0.04F * static_cast<float>(static_cast<int>(i % 13) - 6);
             const std::uint16_t dH = gguf::float32ToFp16(0.125F);
-            const std::array<std::size_t, 2> rowCounts { { 33, 64 } };
+            const std::array<std::size_t, 4> rowCounts { { 33, 34, 35, 64 } };
             for (const std::size_t rows : rowCounts) {
                 // Q5_K small-K (4 rows/Wave32)
                 {
@@ -3252,6 +3310,14 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
                             for (std::size_t b = 0; b < cols / 256; ++b) {
                                 const std::size_t off = (e * rows + r) * rowBytes + b * 176ULL;
                                 std::memcpy(w.data() + off, &dH, 2);
+                                // OCL-005-06 exercises every fifth bit in partial and complete waves.
+                                for (std::size_t j = 0; j < 4; ++j) {
+                                    w[off + 4 + j]  = 1U;
+                                    w[off + 12 + j] = 1U;
+                                }
+                                for (std::size_t j = 0; j < 32; ++j)
+                                    w[off + 16 + j]
+                                        = static_cast<std::uint8_t>((j + e + r + b) % 2 == 0 ? 0xAAU : 0x55U);
                                 w[off + 4] = static_cast<std::uint8_t>(1 + ((e + r) & 3));
                                 w[off + 48 + ((e + r + b) & 127)]
                                     = static_cast<std::uint8_t>(0x13 + ((r * 5 + e) & 0x3F));
@@ -4056,7 +4122,260 @@ void testMultiDeviceIfAvailable()
     expect(dev0.liveBufferCount() == 0 && dev1.liveBufferCount() == 0, "no leaked buffers across dual OpenCL devices");
 }
 
+/// @brief Check pool ties and incomplete tails across several wave and workgroup boundaries.
+/// @details One late pool outranks all equal earlier pools. Preserve position order under `OCL-005-15`.
+/// @param[in,out] backend Reference or device backend for this selection.
+/// @param[in] length Sequence length including the final partial pool.
+/// @throws std::bad_alloc on host allocation failure.
+/// @satisfies OCL-005-15
+void checkPoolOrder(compute::Backend& backend, std::size_t length)
+{
+    constexpr std::size_t ratio    = 4;
+    constexpr std::size_t top      = 2048;
+    constexpr std::size_t dim      = 128;
+    constexpr std::size_t heads    = 4;
+    constexpr std::size_t capacity = top + ratio - 1;
+    const std::size_t pools        = length / ratio;
+    std::vector<std::uint16_t> keys(pools * dim, 0);
+    keys[(pools - 1) * dim] = 0x3c00U;
+    const auto cache        = backend.allocate(keys.size() * sizeof(std::uint16_t));
+    const auto indices      = backend.allocate(capacity * sizeof(std::uint32_t));
+    const auto count        = backend.allocate(sizeof(std::uint32_t));
+    ASSERT_TRUE(cache && indices && count);
+    ASSERT_TRUE(backend.upload(*cache, std::as_bytes(std::span(keys))));
+    const auto query = uploadFloats(backend, std::vector<float>(heads * dim, 1.0F));
+    ASSERT_TRUE(
+        backend.qsaScoreAndSelectTopK({ *indices, *count, query, *cache, length - 1, 1, heads, dim, ratio, top }));
+    std::uint32_t size = 0;
+    std::array<std::uint32_t, capacity> result {};
+    ASSERT_TRUE(backend.download(*count, std::as_writable_bytes(std::span(&size, 1))));
+    ASSERT_TRUE(backend.download(*indices, std::as_writable_bytes(std::span(result))));
+    ASSERT_EQ(size, std::min(pools, top / ratio) * ratio + length % ratio);
+    for (std::size_t i = 0; i < size; ++i) {
+        const std::size_t skipped = i < top - ratio ? 0 : length - size;
+        ASSERT_EQ(result.at(i), i + skipped);
+    }
+    EXPECT_TRUE(backend.free(query));
+    EXPECT_TRUE(backend.free(*cache));
+    EXPECT_TRUE(backend.free(*indices));
+    EXPECT_TRUE(backend.free(*count));
+}
+
 } // namespace
+
+/// @brief Verify the sparse pool selector on the host and on available OpenCL devices.
+/// @details Exercise full selection, a late winner, tied zeros and incomplete tails (`OCL-005-15`).
+TEST(OpenCLTest, SparsePoolOrder)
+{
+    const auto rdna                 = opencl::kernelSourcesForProfile("amd/gfx1200");
+    constexpr std::string_view name = "__kernel void herald_amd_gfx1200_qsa_select_topk_pools(";
+    ASSERT_FALSE(rdna.empty());
+    ASSERT_NE(rdna.back().find(name), std::string_view::npos);
+    for (const auto source : opencl::kernelSourcesForProfile("generic"))
+        EXPECT_EQ(source.find(name), std::string_view::npos);
+
+    compute::CpuBackend cpu;
+    constexpr std::array<std::size_t, 5> lengths { 2047, 2051, 2052, 5319, 8192 };
+    for (const auto length : lengths)
+        checkPoolOrder(cpu, length);
+    if (opencl::OpenCLBackend::enumerateDeviceCount({}) == 0)
+        return;
+    auto device = opencl::OpenCLBackend::create({});
+    ASSERT_TRUE(device);
+    for (const auto length : lengths)
+        checkPoolOrder(**device, length);
+}
+
+/// @brief Check every sparse score exchange against its ordered Wave32 partner.
+/// @details The score feeds every lane, including the upper half of each row (`OCL-005-14`).
+TEST(OpenCLTest, SparseScorePartners)
+{
+    const auto rdna = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(rdna.empty());
+    const std::size_t start = rdna.back().find("static inline float herald_amd_gfx1200_sparse_sum(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto body = rdna.back().substr(start, rdna.back().find('}', start) - start);
+    std::size_t pos = 0;
+    for (const auto control : { "lane ^ 16u", "0x128", "0x141", "0x1b", "0x4e", "0xb1" }) {
+        pos = body.find(control, pos);
+        ASSERT_NE(pos, std::string_view::npos);
+    }
+    for (unsigned lane = 0; lane < 32; ++lane) {
+        const unsigned row      = lane & ~15U;
+        const unsigned quad     = lane & ~3U;
+        const unsigned reversed = quad + ((0x1bU >> (2U * (lane & 3U))) & 3U);
+        EXPECT_EQ(row + ((lane + 8U) & 15U), lane ^ 8U);
+        EXPECT_EQ((reversed & ~7U) + 7U - (reversed & 7U), lane ^ 4U);
+        EXPECT_EQ(quad + ((0x4eU >> (2U * (lane & 3U))) & 3U), lane ^ 2U);
+        EXPECT_EQ(quad + ((0xb1U >> (2U * (lane & 3U))) & 3U), lane ^ 1U);
+    }
+}
+
+/// @brief Verify sparse launch geometry and fallback shapes.
+/// @details Each wave writes one complete partial per split under OCL-003-16.
+TEST(OpenCLTest, SparseWaveGroups)
+{
+    compute::GqaAttentionSparseParams params {};
+    params.numQHeads        = 16;
+    params.numKVHeads       = 2;
+    params.headDim          = 256;
+    params.maxSelected      = 2048;
+    params.kvType           = compute::KvCacheType::Q4_0;
+    const std::size_t waves = opencl::detail::sparseLocalWaves(params);
+    ASSERT_EQ(waves, 8U);
+    std::array<unsigned, 256> visits {};
+    for (std::size_t group = 0; group < 2; ++group) {
+        for (std::size_t wave = 0; wave < waves; ++wave) {
+            const std::size_t head = group * waves + wave;
+            ASSERT_EQ(head / 8, group);
+            for (std::size_t split = 0; split < 16; ++split)
+                ++visits.at(head * 16 + split);
+        }
+    }
+    for (const unsigned count : visits)
+        EXPECT_EQ(count, 1U);
+    params.maxSelected = 2047;
+    EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 4U);
+    params.maxSelected = 2051;
+    EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 8U);
+    params.kvType = compute::KvCacheType::Q8_0;
+    EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 4U);
+    params.kvType     = compute::KvCacheType::Q4_0;
+    params.numKVHeads = 4;
+    EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 4U);
+    params.numQHeads  = 2;
+    params.numKVHeads = 1;
+    EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 2U);
+}
+
+/// @brief Verify coverage and last accesses for the paired output projection.
+/// @details Check the exact launch and packed block bounds (`OCL-003-23`, `OCL-005-13`).
+TEST(OpenCLTest, OutputProjectionLayout)
+{
+    const auto generic                = opencl::kernelSourcesForProfile("generic");
+    const auto rdna                   = opencl::kernelSourcesForProfile("amd/gfx1200");
+    constexpr std::string_view kernel = "__kernel void herald_amd_gfx1200_output_pair(";
+    ASSERT_FALSE(rdna.empty());
+    ASSERT_NE(rdna.back().find(kernel), std::string_view::npos);
+    for (const auto source : generic)
+        EXPECT_EQ(source.find(kernel), std::string_view::npos);
+
+    constexpr std::size_t rows     = 2048;
+    constexpr std::size_t cols     = 4096;
+    constexpr std::size_t rowBytes = (cols / 32) * sizeof(gguf::BlockQ80);
+    std::array<unsigned int, cols> visits {};
+    for (std::size_t lane = 0; lane < 32; ++lane) {
+        for (std::size_t i = 0; i < 32; ++i) {
+            const std::size_t block  = (lane >> 3) + 4 * i;
+            const std::size_t offset = (lane & 7U) * 4;
+            const std::size_t input  = lane * 4 + 128 * i;
+            ASSERT_EQ(input, block * 32 + offset);
+            ASSERT_LE(input + 4, cols);
+            ASSERT_LE(block * 34 + 2 + offset + 4, rowBytes);
+            for (std::size_t j = 0; j < 4; ++j)
+                ++visits[input + j];
+        }
+    }
+    for (const auto count : visits)
+        EXPECT_EQ(count, 1U);
+    EXPECT_EQ(rows * rowBytes, 8912896U);
+    EXPECT_EQ(1024U * 2U * sizeof(float), 8192U);
+}
+
+/// @brief Check the ordered lane-zero reduction against the full wave butterfly.
+/// @details Use unique leaf sequences to detect missing lanes or reordered additions (`OCL-005-11`).
+TEST(OpenCLTest, HyperConnectionLaneZero)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("static inline float herald_amd_gfx1200_mix_lane_zero(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto helper = sources.back().substr(start, end - start);
+    std::array<std::string, 32> reference {};
+    for (std::size_t lane = 0; lane < reference.size(); ++lane)
+        reference[lane] = static_cast<char>('A' + lane);
+    auto shifted = reference;
+    auto cursor  = helper.find("lane ^ 16u");
+    ASSERT_NE(cursor, std::string_view::npos);
+    constexpr std::array<std::string_view, 4> controls { "0x108", "0x104", "0x102", "0x101" };
+    for (std::size_t step = 16; step != 0; step >>= 1) {
+        if (step < 16) {
+            const auto control = controls[3U - std::countr_zero(step)];
+            cursor             = helper.find(control, cursor);
+            ASSERT_NE(cursor, std::string_view::npos);
+        }
+        const auto old      = reference;
+        const auto previous = shifted;
+        for (std::size_t lane = 0; lane < reference.size(); ++lane) {
+            reference[lane] += old[lane ^ step];
+            if (step == 16)
+                shifted[lane] += previous[lane ^ step];
+            else if ((lane % 16) + step < 16)
+                shifted[lane] += previous[lane + step];
+            if (lane < step)
+                ASSERT_EQ(shifted[lane], reference[lane]);
+        }
+    }
+    EXPECT_EQ(shifted.front().size(), 32U);
+}
+
+/// @brief Compare packed fifth bits with the GGUF decoder without an OpenCL device.
+/// @details OCL-005-12 covers all eight sub-blocks and adjacent byte boundaries.
+TEST(OpenCLTest, ExpertQ5PackedWeights)
+{
+    gguf::BlockQ5K block {};
+    block.d = gguf::float32ToFp16(1.0F);
+    for (std::size_t i = 0; i < 4; ++i) {
+        block.scales[i]     = 1U;
+        block.scales[i + 8] = 1U;
+    }
+    std::array<float, gguf::superBlockElements> decoded {};
+    for (std::uint32_t pattern = 0; pattern < 256U; ++pattern) {
+        for (std::size_t i = 0; i < 32; ++i)
+            block.qh[i] = static_cast<std::uint8_t>(pattern ^ (i * 85U));
+        for (std::size_t i = 0; i < 128; ++i)
+            block.qs[i] = static_cast<std::uint8_t>((i * 37U + pattern) & 255U);
+        gguf::dequantizeQ5K(block, decoded);
+        for (std::size_t group = 0; group < 8; ++group) {
+            for (std::size_t i = 0; i < 32; i += 4) {
+                std::uint32_t low  = 0U;
+                std::uint32_t high = 0U;
+                std::memcpy(&low, &block.qs[(group / 2) * 32 + i], sizeof(low));
+                std::memcpy(&high, &block.qh[i], sizeof(high));
+                low >>= (group % 2) * 4;
+                high >>= group;
+                const std::uint32_t packed = (low & 0x0F0F0F0FU) | ((high & 0x01010101U) << 4);
+                for (std::size_t j = 0; j < 4; ++j)
+                    ASSERT_EQ(decoded[group * 32 + i + j], static_cast<float>((packed >> (8 * j)) & 255U));
+            }
+        }
+    }
+}
+
+/// @brief Check the embedded single-write router contract without an OpenCL device.
+/// @details OCL-005-03 keeps all temporary weights private until each rank owns its final pair.
+TEST(OpenCLTest, RouterRankStores)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const std::string_view source = sources.back();
+    const auto start              = source.find("__kernel void herald_amd_gfx1200_moe_topk_router(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = source.find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto router = source.substr(start, end - start);
+    const auto guard  = router.find("if (lane < top_k)");
+    ASSERT_NE(guard, std::string_view::npos);
+    for (const std::string_view output : { "id_out[", "w_out[" }) {
+        const auto store = router.find(output);
+        ASSERT_NE(store, std::string_view::npos);
+        EXPECT_GT(store, guard);
+        EXPECT_TRUE(router.substr(store + output.size()).starts_with("lane]"));
+        EXPECT_EQ(router.rfind(output), store);
+    }
+}
 
 TEST(OpenCLTest, OfflineLoaderAndKernelSource)
 {

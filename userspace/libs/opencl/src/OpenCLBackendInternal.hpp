@@ -10,6 +10,14 @@
 
 namespace opencl::detail {
 
+/// @brief Choose the workgroup size for sparse Split-K decode.
+/// @details Group eight query heads that share a cache head on the profiled `Q4_0` shape (`OCL-003-16`).
+/// @param[in] params Validated sparse attention dimensions and storage format.
+/// @return Number of Wave32 groups per workgroup.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-16
+[[nodiscard]] std::size_t sparseLocalWaves(const compute::GqaAttentionSparseParams& params) noexcept;
+
 /// @brief Describes one required OpenCL buffer binding for batch validation.
 /// @satisfies OCL-003-22
 struct BufferSpec {

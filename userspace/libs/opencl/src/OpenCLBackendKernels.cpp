@@ -138,7 +138,8 @@ struct KernelRegistry {
     } };
 
     /// @brief AMD `gfx1200` override bindings replacing generic kernel slots.
-    static constexpr std::array<KernelBinding, 35> kGfx1200Overrides { {
+    static constexpr std::array<KernelBinding, 36> kGfx1200Overrides { {
+        { "herald_amd_gfx1200_qsa_select_topk_pools", &OpenCLBackend::m_kQsaSelectTopKPools },
         { "herald_amd_gfx1200_matvec_q4_k", &OpenCLBackend::m_kMatVecQ4K },
         { "herald_amd_gfx1200_matvec_f16", &OpenCLBackend::m_kMatVecF16 },
         { "herald_amd_gfx1200_hc_up_combine", &OpenCLBackend::m_kHcUpCombine },
@@ -177,10 +178,11 @@ struct KernelRegistry {
     } };
 
     /// @brief Additional AMD `gfx1200` specialised kernel bindings.
-    static constexpr std::array<KernelBinding, 46> kGfx1200Extras { {
+    static constexpr std::array<KernelBinding, 47> kGfx1200Extras { {
         { "herald_amd_gfx1200_moe_topk_router", &OpenCLBackend::m_kMoeTopKRouterRDNA4 },
         { "herald_amd_gfx1200_gated_deltanet_step", &OpenCLBackend::m_kGatedDeltaNetRDNA4 },
         { "herald_amd_gfx1200_matvec_f32_splitk", &OpenCLBackend::m_kMatVecF32SplitK },
+        { "herald_amd_gfx1200_output_pair", &OpenCLBackend::m_kOutputPair },
         { "herald_amd_gfx1200_matvec_q8_0_splitk", &OpenCLBackend::m_kMatVecQ80SplitK },
         { "herald_amd_gfx1200_matmat_small_q4_k", &OpenCLBackend::m_kMatMatSmallQ4K },
         { "herald_amd_gfx1200_matmat_small_q5_k", &OpenCLBackend::m_kMatMatSmallQ5K },

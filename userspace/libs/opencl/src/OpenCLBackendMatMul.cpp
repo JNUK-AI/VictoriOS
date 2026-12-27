@@ -179,6 +179,36 @@ struct MatVecDims {
     return (params.rows != 0) && (params.cols != 0) && (params.batch != 0) && ((params.cols % colAlign) == 0);
 }
 
+/// @brief Select independent waves for the two measured tall projections.
+/// @details Use two waves per group only for complete row pairs under `OCL-003-06` and OpenCL 1.2 §5.8.
+/// @param[in] rows Output row count.
+/// @param[in] cols Input column count.
+/// @param[in] twoRow Whether the device uses the RDNA 4 row layout.
+/// @return True when each wave owns one row of a two-row group.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-06
+[[nodiscard]] bool useIndependentQ80Waves(std::size_t rows, std::size_t cols, bool twoRow) noexcept
+{
+    return twoRow && (cols == 2048U) && ((rows == 8192U) || (rows == 12288U));
+}
+
+/// @brief Select a direct packed matrix-vector kernel after buffer validation.
+/// @details Only the `gfx1200` registry provides the specialised slot (`OCL-003-23`, OpenCL 1.2 section 5.8).
+/// @param[in] standardKernel Default kernel for this device.
+/// @param[in] outputKernel Optional paired output kernel.
+/// @param[in] rows Output row count.
+/// @param[in] cols Input column count.
+/// @return The paired kernel for the exact shape or the default kernel.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-23
+[[nodiscard]] ClKernel directQ80Kernel(
+    ClKernel standardKernel, ClKernel outputKernel, std::size_t rows, std::size_t cols) noexcept
+{
+    if ((outputKernel != nullptr) && (rows == 2048U) && (cols == 4096U))
+        return outputKernel;
+    return standardKernel;
+}
+
 /// @brief Computes workgroup global size for Wave32 Q8_0 row dispatch.
 /// @param[in] rows Output row count.
 /// @param[in] cols Input column count.
@@ -387,6 +417,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matVecIQ4XS(compute::Buff
     return dispatchWave32MatVec(m_lib.api(), m_queue, m_kMatVecIQ4XS, bufs, MatVecDims { rows, cols });
 }
 
+/// @details Check all byte extents before selecting a workgroup under `OCL-003-06` and OpenCL 1.2 §5.8.
 std::expected<void, compute::ErrorCode> OpenCLBackend::matVecQ80(compute::BufferId dst, compute::BufferId q80Weights,
     compute::BufferId vec, std::size_t rows, std::size_t cols) noexcept
 {
@@ -405,11 +436,14 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matVecQ80(compute::Buffer
         !ok)
         return ok;
     const bool useSplitK = (m_kMatVecQ80SplitK != nullptr) && (rows <= 320) && (cols >= 2048);
-    const ClKernel k     = useSplitK ? m_kMatVecQ80SplitK : m_kMatVecQ80;
+    const ClKernel k     = useSplitK ? m_kMatVecQ80SplitK : directQ80Kernel(m_kMatVecQ80, m_kOutputPair, rows, cols);
     if (!detail::setArgs(m_lib.api(), k, 0, dBuf, wBuf, vBuf, static_cast<ClUInt>(rows), static_cast<ClUInt>(cols)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     if (useSplitK)
         return launch1DWithLocal(k, rows * 128, 128);
+    // OCL-003-06. Each 64-item group still owns two rows. Keep the measured shapes even and bounded.
+    if (useIndependentQ80Waves(rows, cols, m_matVecQ80TwoRow))
+        return launch1DWithLocal(k, rows * 32U, 64U);
     return launch1DWithLocal(k, q80Wave32GlobalSize(rows, cols, m_matVecQ80TwoRow), 32);
 }
 

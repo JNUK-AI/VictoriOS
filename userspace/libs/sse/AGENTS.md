@@ -19,10 +19,10 @@ Follow root rules in [AGENTS.md](../../../AGENTS.md) alongside these library rul
 
 ## Build and Verification Commands
 
-1. Configure VictoriOS with Clang, CMake, and Ninja:
+1. Configure VictoriOS from the repository root with Clang, CMake and Ninja:
 
 ```bash
-cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
+cmake -B build -G Ninja -DBUILD_TESTING=ON -DVICTORIOS_LIBS_BUILD_TESTS=ON -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
 ```
 
 2. Build the `sse_tests` target:
@@ -34,14 +34,12 @@ cmake --build build --target sse_tests
 3. Run `sse_tests` in `CTest`:
 
 ```bash
-ctest --test-dir build -R "^sse_tests$" --output-on-failure -V
+ctest --test-dir build --no-tests=error -R "^sse_tests$" --output-on-failure -V
 ```
 
-4. Run the root `Vanguard` quality gates after changes:
-
-```bash
-ctest --test-dir build --output-on-failure -V
-```
+4. For library-only changes, repeat the targeted tests for each affected sibling library.
+5. Complete the [root library-only verification](../../../AGENTS.md#library-only-verification) gates and proofs. Do not run OS or QEMU tests.
+6. Use [full verification](../../../AGENTS.md#full-verification) when the change also affects the OS or shared project infrastructure.
 
 ## Dependencies
 

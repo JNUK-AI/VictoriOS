@@ -31,7 +31,70 @@ Configure the project with Clang, CMake, and Ninja:
 cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
 ```
 
-Build all targets:
+### Library-only verification
+
+Use this workflow when only libraries under `userspace/libs/` change, including their tests, models, proofs and documentation.
+Include each changed library and every library that the change affects through direct or indirect dependencies.
+Check the CMake links and public interfaces. For example, a shared `gguf` contract can affect `tokenizer`, `compute` and `opencl`.
+Use full verification for changes that affect the OS, shared project infrastructure or an uncertain scope.
+
+1. Configure from the repository root as above. Enable `BUILD_TESTING` and `VICTORIOS_LIBS_BUILD_TESTS`.
+2. Follow each affected library guide. Build only its named test target and run its exact CTest entry.
+3. Run these Vanguard gates once for the change. They scan shared sources without executing OS tests.
+
+```bash
+ctest --test-dir build --no-tests=error --output-on-failure -R '^(webkit_format_check|doxygen_coverage_check|ste100_style_check|module_dag_check|code_standards_check)$'
+```
+
+4. Check that all five gates passed. Stop on any failure or missing test.
+5. Run the Vanguard model audits and local proofs below. Replace `opencl` with the space-separated list of affected libraries.
+
+```bash
+PYTHONPATH=tools/vanguard python3 - opencl <<'PY'
+from pathlib import Path
+import sys
+from vanguard.config import load_config
+from vanguard.hooks import load_hook_module
+from vanguard.proof_hygiene import audit_proof_hygiene
+from vanguard.proofs import run_bmc_proofs, run_smt_proofs, run_tla_checks, verify_executed_proofs
+from vanguard.sysml import validate_sysml_models
+from vanguard.toolchain import verify_toolchain_lock
+from vanguard.traceability import audit_requirements_and_traceability, audit_zero_orphan_code
+
+config = load_config(Path.cwd())
+tools = verify_toolchain_lock(config)
+models = validate_sysml_models(config, tools)
+_, rows = audit_requirements_and_traceability(config, models)
+audit = audit_zero_orphan_code(config, rows, Path("build/docs/doxygen/xml").resolve())
+hooks = load_hook_module(config)
+hooks.post_traceability_audit(config.source_root, rows, audit)
+audit_proof_hygiene(config, rows)
+
+for name in sys.argv[1:]:
+    prefix = f"userspace/libs/{name}/"
+    local = [row for row in rows if prefix in row["component"]]
+    if not local:
+        raise SystemExit(f"No verification traces for {name}")
+    # Narrow only proof discovery in memory. Keep Vanguard's solver limits and checks.
+    for kind in ("smt", "tla", "bmc"):
+        directory = f"{prefix}verification/{kind}"
+        config.proofs[kind + "_dirs"] = [directory] if Path(directory).is_dir() else []
+        config.proofs[kind + "_globs"] = []
+    results = run_smt_proofs(config, tools) + run_tla_checks(config, tools) + run_bmc_proofs(config, tools)
+    verify_executed_proofs(local, {result["file"] for result in results})
+PY
+```
+
+Report the selected libraries, tests, proofs and gate results. Identify any missing evidence. Never claim full verification from this workflow.
+
+Do not run unfiltered CTest, OS host tests, OS coverage, OS sanitiser suites or QEMU for library-only checks.
+Both `sysml_verify` and `test_matrix_check` invoke the OS test matrix, including QEMU. Avoid their direct Vanguard commands here.
+
+Keep the configured Git hooks and continuous integration gates intact. The pre-push hook still requires full verification.
+
+### Full verification
+
+Build all targets for full verification:
 
 ```bash
 cmake --build build
@@ -50,7 +113,7 @@ python3 tools/bench_core_os.py --smp 1 --compare build/benchmarks/baseline_smp1.
 python3 tools/bench_core_os.py --smp 4 --compare build/benchmarks/baseline_smp4.json
 ```
 
-Run all CMake Test (`CTest`) quality gates after every change:
+Run all CTest entries for full verification:
 
 ```bash
 ctest --test-dir build --output-on-failure -V
@@ -58,7 +121,7 @@ ctest --test-dir build --output-on-failure -V
 
 Never run two QEMU suites at once. A killed run can leave a stale `qemu-system-x86_64` process holding the lock on `build/posix_compliance/compliance-esp.img`. Check with `pgrep -f "qemu-system-x86_64 -machine"` and kill stale processes first.
 
-Run Vanguard governance gates directly when iterating:
+Use these direct Vanguard commands only during full verification:
 
 ```bash
 python3 tools/vanguard/vanguard.py dag .
@@ -77,7 +140,8 @@ Follow the upstream Vanguard requirements-capture skills before large changes:
 
 ## Quality Gates
 
-All existing gates must pass before finishing a task:
+For library-only work, complete [library-only verification](#library-only-verification).
+For full verification, pass all library tests and the following gates:
 
 1. `host_unit_tests` runs the host `GTest` suite.
 2. `qemu_uefi_boot_test` boots `BOOTX64.EFI` and `kernel.elf` in QEMU with OVMF.

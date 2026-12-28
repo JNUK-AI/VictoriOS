@@ -4363,6 +4363,79 @@ TEST(OpenCLTest, SparsePoolOrder)
         checkPoolOrder(**device, length);
 }
 
+/// @brief Verify every signed Q4_0 level at both ends of each 256-element head.
+/// @details OCL-005-26 preserves GGUF Q4_0 nibble order with paired, two-byte aligned loads.
+TEST(OpenCLTest, SparseBatchPackedFragments)
+{
+    for (unsigned int part = 0; part < 64; ++part) {
+        const unsigned int block  = (part >> 3) * 18U;
+        const unsigned int offset = block + 2U + 4U * (part & 3U);
+        ASSERT_EQ(offset % 2U, 0U);
+        ASSERT_LE(offset + 4U, block + 18U);
+        ASSERT_LE(block + 18U, 144U);
+        for (unsigned int byte = 0; byte < 4; ++byte) {
+            const unsigned int col = part * 4U + byte;
+            EXPECT_EQ(offset + byte, (col / 32U) * 18U + 2U + col % 16U);
+            for (unsigned int value = 0; value < 256; ++value) {
+                const unsigned int bits     = 8U * byte;
+                const unsigned int packed   = (value << bits) | ~(255U << bits);
+                const unsigned int levels   = (packed >> (part & 4U)) & 0x0f0f0f0fU;
+                const unsigned int original = (col % 32U < 16U) ? (value & 15U) : (value >> 4);
+                EXPECT_EQ((levels >> bits) & 255U, original);
+            }
+        }
+    }
+}
+
+/// @brief Verify sparse tile producers for every final tile length.
+/// @details OCL-005-26 requires one writer per consumed fragment and no selected index outside the valid range.
+TEST(OpenCLTest, SparseBatchTileOwnership)
+{
+    constexpr unsigned int width = 8;
+    for (unsigned int count = 0; count <= width * 2U + 1U; ++count) {
+        unsigned int consumed = 0;
+        for (unsigned int base = 0; base < count; base += width) {
+            const unsigned int span = std::min(width, count - base);
+            std::array<unsigned int, width * 128U> writes {};
+            for (unsigned int lid = 0; lid < 256U; ++lid) {
+                for (unsigned int j = lid >> 7; j < span; j += 2U) {
+                    ASSERT_LT(base + j, count);
+                    ++writes.at(j * 128U + (lid & 127U));
+                }
+            }
+            for (unsigned int j = 0; j < span; ++j) {
+                EXPECT_EQ(base + j, consumed);
+                ++consumed;
+                for (unsigned int item = 0; item < 128U; ++item)
+                    EXPECT_EQ(writes.at(j * 128U + item), 1U);
+            }
+        }
+        EXPECT_EQ(consumed, count);
+    }
+}
+
+/// @brief Verify the packed sparse branch and both workgroup barriers.
+/// @details OCL-005-26 and OCL-005-14 preserve valid prefix loads, score reduction and ordered softmax updates.
+TEST(OpenCLTest, SparseBatchSelectedRange)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto source = sources.back();
+    const auto start  = source.find("__kernel void herald_amd_gfx1200_gqa_batch_sparse(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = source.find("else if (waves_per_wg == 1u)", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto path = source.substr(start, end - start);
+    std::size_t pos = 0;
+    for (const auto token : { "tile[8 * 128]", "kv_type == 3u && waves_per_wg == 8u", "min(8u, count - base)",
+             "j < span", "tok_idx[base + j]", "sparse_q4(cache, head_off, item & 63u)", "barrier(CLK_LOCAL_MEM_FENCE)",
+             "j < span", "sparse_sum(", "fma(running_denom, rescale, w)", "tile[idx + 96u]",
+             "barrier(CLK_LOCAL_MEM_FENCE)", "base += span" }) {
+        pos = path.find(token, pos);
+        ASSERT_NE(pos, std::string_view::npos) << token;
+    }
+}
+
 /// @brief Check every sparse score exchange against its ordered Wave32 partner.
 /// @details The score feeds every lane, including the upper half of each row (`OCL-005-14`).
 TEST(OpenCLTest, SparseScorePartners)

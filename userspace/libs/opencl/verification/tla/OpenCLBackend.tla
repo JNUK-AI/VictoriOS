@@ -3,7 +3,7 @@
  * Standalone formal specification for the reusable lib/opencl dlopen runtime
  * and device resource lifecycle.
  * Scoped strictly to Herald requirements: REQ-008, REQ-009, REQ-010, REQ-011.
- * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-003-24, OCL-003-25, OCL-002-18, OCL-002-19, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16, OCL-005-17, OCL-005-18, OCL-005-19, OCL-005-20, OCL-005-21, OCL-005-22, OCL-005-23, OCL-005-24, OCL-005-25, OCL-003-27.
+ * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-003-24, OCL-003-25, OCL-002-18, OCL-002-19, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16, OCL-005-17, OCL-005-18, OCL-005-19, OCL-005-20, OCL-005-21, OCL-005-22, OCL-005-23, OCL-005-24, OCL-005-25, OCL-005-26, OCL-003-27.
  *
  * Normative references:
  *   - POSIX.1-2024 (dlopen / dlsym / dlclose)
@@ -410,6 +410,40 @@ SparseWaveInv ==
          IN /\ head = q
             /\ head \div 8 = (group*waves) \div 8
             /\ (head*16 + split)*256 + 255 < 16*16*256
+
+(* OCL-005-26. SparseWaveInv supplies the ordered reduction partners.
+   Each lane reads four nibbles in each half of a 256-element head.
+   Each 18-byte block holds a two-byte scale and sixteen packed bytes. *)
+SparseBatchInv ==
+    /\ \A lane \in 0..31, half \in 0..1, elem \in 0..3 :
+        LET col == 128 * half + 4 * lane + elem
+            block == 4 * half + (lane \div 8)
+            payload == 4 * (lane % 4) + elem
+            shift == 4 * ((lane \div 4) % 2)
+        IN /\ block = col \div 32
+           /\ payload = col % 16
+           /\ shift = IF col % 32 < 16 THEN 0 ELSE 4
+           /\ 18 * block + 2 + payload < 144
+    /\ \A heads \in {1,2,4,8,16}, q \in 0..15, pos \in {0,1,131071,131073} :
+        LET kv == q \div (16 \div heads)
+            offset == (pos * heads + kv) * 144
+        IN /\ kv < heads
+           /\ offset + 144 <= (pos + 1) * heads * 144
+           /\ offset = pos * (heads * 144) + kv * 144
+
+    (* A group of 256 lanes fills two positions per pass. Each valid
+       position has exactly one writer for each key and value fragment. *)
+    /\ \A width \in {2,4,8} : \A i \in 0..(width-1), item \in 0..127 :
+        LET lid == (i % 2) * 128 + item
+            pass == i \div 2
+        IN /\ lid < 256
+           /\ 2 * pass + (lid \div 128) = i
+           /\ lid % 64 = item % 64
+           /\ i * 128 + (lid % 128) = 256 * pass + lid
+           /\ 256 * pass + lid < width * 128
+    /\ \A width \in {2,4,8}, count \in 0..17, i \in 0..16 :
+        LET base == (i \div width) * width
+        IN (i < count) <=> (base < count /\ (i % width) < (count - base))
 
 (* OCL-005-23. SparseWaveInv proves the partners at strides below 16.
    Each lane retains exactly the four elements it can overwrite after the sum. *)

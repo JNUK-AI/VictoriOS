@@ -646,6 +646,16 @@ package OpenCLRequirements {
         doc /* The gfx1200 Q8_0 prefill kernel shall preserve each ordered eight-element fragment across local memory transfers, including zero padding at tile edges. */
     }
 
+    requirement def <'OCL-005-26'> RDNA4OCL005Leaf26 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "OpenCL C";
+            clause = "Vector Data Load and Store Functions";
+            normType = "shall";
+        }
+        doc /* The gfx1200 sparse prefill kernel shall preserve each query head's ordered Q4_0 key and value fragments within the selected token count. */
+    }
+
     requirement def <'OCL-002-07'> CommonOCL002Leaf07 {
         @NormativeRef {
             'standard' = "OpenCL 3.0";
@@ -1905,6 +1915,25 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : RDNA4OCL005Leaf25;
+        }
+    }
+
+    verification def TraceOCL00526 {
+        doc /* Traces leaf requirement OCL-005-26 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-26";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf26;
         }
     }
 

@@ -6780,11 +6780,29 @@ __kernel void herald_amd_gfx1200_qsa_score_pools_wave32(__global float* scores, 
     }
 }
 
+/// @brief Decode four contiguous values from a packed Q4_0 attention head.
+/// @details OpenCL C 1.2 section 6.12.7 permits two-byte alignment for the paired unsigned short load.
+///          GGUF Q4_0 stores the second group of sixteen values in the upper nibbles (OCL-005-26).
+/// @param[in] cache Packed key or value cache.
+/// @param[in] head_off Byte offset of the selected 256-element head.
+/// @param[in] part Four-element fragment index in the range 0 to 63.
+/// @return Four scaled values in column order.
+/// @satisfies OCL-005-26
+static inline float4 herald_amd_gfx1200_sparse_q4(__global const uchar* cache, size_t head_off, uint part)
+{
+    __global const uchar* block = cache + head_off + (part >> 3) * 18u;
+    float d                     = vload_half(0, (__global const half*)block);
+    uint packed                 = as_uint(vload2(part & 3u, (__global const ushort*)(block + 2u)));
+    // Each byte contributes one nibble. Mask after the shift to discard bits from its neighbour.
+    uchar4 levels = as_uchar4((packed >> (part & 4u)) & 0x0f0f0f0fu);
+    return d * (convert_float4(levels) - 8.0f);
+}
+
 /// @brief Wave32 GQA-tiled batched sparse attention for `head_dim == 256` (`REQ-008`, `REQ-019`, `OCL-005`).
 /// @details Groups up to 8 query heads sharing the same KV head per workgroup (`local = (local_waves * 32, 1)`,
 ///          `global = (num_q_heads * 32, batch)` where `local_waves` divides `num_q_heads / num_kv_heads`).
-///          Cooperatively loads and dequantizes K/V once into `2 kB` of LDS when `waves_per_wg > 1`, falling
-///          back to a zero-barrier direct-register fast path when `waves_per_wg == 1`.
+///          Eight waves share packed Q4_0 rows and preserve the ordered score reduction (OCL-005-14).
+///          Other formats share local memory when the group contains multiple waves.
 /// @param[out] out Output tensor `[batch, num_q_heads, 256]` (`float`).
 /// @param[in] q Query tensor `[batch, num_q_heads, 256]` (`float`).
 /// @param[in] k_cache Byte-addressed key cache `[max_seq, num_kv_heads, 256]`.
@@ -6797,6 +6815,7 @@ __kernel void herald_amd_gfx1200_qsa_score_pools_wave32(__global float* scores, 
 /// @param[in] scale Attention scaling factor (`1 / sqrt(256)`).
 /// @param[in] kv_type Active KV cache storage format (`0 = F32, 1 = F16, 2 = Q8_0, 3 = Q4_0`).
 /// @satisfies OCL-005-07
+/// @satisfies OCL-005-26
 __kernel void herald_amd_gfx1200_gqa_batch_sparse(__global float* out, __global const float* q,
     __global const uchar* k_cache, __global const uchar* v_cache, __global const uint* selected_indices,
     __global const uint* selected_counts, uint max_selected, uint num_q_heads, uint num_kv_heads, float scale,
@@ -6826,10 +6845,45 @@ __kernel void herald_amd_gfx1200_gqa_batch_sparse(__global float* out, __global 
     float running_max         = -FLT_MAX;
     float running_denom       = 0.0f;
 
-    __local float4 k_lds[64];
-    __local float4 v_lds[64];
+    __local float4 tile[8 * 128];
+    __local float4* k_lds = tile;
+    __local float4* v_lds = tile + 64;
 
-    if (waves_per_wg == 1u) {
+    if (kv_type == 3u && waves_per_wg == 8u) {
+        // OCL-005-26. Each pair of waves reads one head. Four waves supply both operands for one position.
+        uint item                   = lid & 127u;
+        __global const uchar* cache = item < 64u ? k_cache : v_cache;
+        for (uint base = 0u; base < count;) {
+            uint span = min(8u, count - base);
+#pragma unroll
+            for (uint j = lid >> 7; j < 8u; j += 2u) {
+                if (j < span) {
+                    uint pos              = tok_idx[base + j];
+                    size_t head_off       = (size_t)pos * row_bytes + kvh_byte_off;
+                    tile[j * 128u + item] = herald_amd_gfx1200_sparse_q4(cache, head_off, item & 63u);
+                }
+            }
+            barrier(CLK_LOCAL_MEM_FENCE);
+            // Keep the original online softmax order. Only the workgroup-uniform valid prefix has producers.
+            for (uint j = 0u; j < span; ++j) {
+                uint idx      = j * 128u + lane;
+                float4 k_lo   = tile[idx];
+                float4 k_hi   = tile[idx + 32u];
+                float score   = herald_amd_gfx1200_sparse_sum(dot(q_lo, k_lo) + dot(q_hi, k_hi)) * scale;
+                float new_max = (base + j == 0u) ? score : fmax(running_max, score);
+                float rescale = (base + j == 0u) ? 0.0f : exp(running_max - new_max);
+                float w       = exp(score - new_max);
+                running_denom = fma(running_denom, rescale, w);
+                running_max   = new_max;
+                float4 v_lo   = tile[idx + 64u];
+                float4 v_hi   = tile[idx + 96u];
+                acc_lo        = fma(acc_lo, (float4)(rescale), (float4)(w)*v_lo);
+                acc_hi        = fma(acc_hi, (float4)(rescale), (float4)(w)*v_hi);
+            }
+            barrier(CLK_LOCAL_MEM_FENCE);
+            base += span;
+        }
+    } else if (waves_per_wg == 1u) {
         for (uint i = 0u; i < count; ++i) {
             uint pos        = tok_idx[i];
             size_t head_off = (size_t)pos * row_bytes + kvh_byte_off;

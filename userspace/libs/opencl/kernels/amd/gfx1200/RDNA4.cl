@@ -2958,18 +2958,18 @@ __kernel void herald_amd_gfx1200_matmat_wmma_q6_k(
     herald_amd_gfx1200_store_wmma_tile(dst, acc11, t0 + 16u, r0 + 16u, rows, batch);
 }
 
-/// @brief Native RDNA 4 `v_wmma_f32_16x16x16_f16` batched `Q8_0` matrix multiplication (`REQ-008`, `REQ-019`,
-/// `OCL-002`, `OCL-005`).
-/// @details Computes `dst = mat * weights^T` using a `64x64` output tile (`128` work-items = `4` Wave32s)
-///          and `K = 64` (2 `Q8_0` blocks) per iteration. Each work-item loads 32 FP32 activations into
-///          `As[64][64]` (`half`) and dequantizes 32 `Q8_0` weights (`8 x vload4(char)`) into `Bs[64][64]` (`half`).
-///          Launch as `global = (ceil(rows/64)*128, ceil(batch/64)), local = (128, 1)` with `cols % 64 == 0`.
+/// @brief Multiply batched inputs by packed Q8_0 rows on RDNA 4.
+/// @details Each 128-item group produces a 64 by 64 tile with four Wave32 matrix operations per inner step.
+///          Eight adjacent lanes share a row. Each lane supplies eight columns for four rows (OCL-005-25).
+///          Keep the original half conversions and ordered 16-column products (AMD RDNA 4 instruction set, WMMA).
+///          Launch with local size (128, 1) and one group per tile. Zero-fill partial rows and tokens.
 /// @param[out] dst Token-major output matrix `[batch, rows]` floats.
 /// @param[in] weights Row-major `Q8_0` weight tensor (`rows * (cols / 32) * 34` bytes).
 /// @param[in] mat Token-major FP32 input matrix `[batch, cols]` floats.
 /// @param[in] rows Number of output rows.
 /// @param[in] cols Inner dimension (must be a multiple of `64`).
 /// @param[in] batch Number of tokens in the batch.
+/// @satisfies OCL-005-25
 /// @satisfies OCL-005-04
 __kernel void herald_amd_gfx1200_matmat_wmma_q8_0(
     __global float* dst, __global const uchar* weights, __global const float* mat, uint rows, uint cols, uint batch)
@@ -2984,68 +2984,53 @@ __kernel void herald_amd_gfx1200_matmat_wmma_q8_0(
     uint wt     = wave >> 1;
     uint wr     = wave & 1u;
 
-    __local half As[64][64];
-    __local half Bs[64][64];
+    __local half8 As[64][8];
+    __local half8 Bs[64][8];
 
     float8 acc00 = (float8)(0.0f);
     float8 acc01 = (float8)(0.0f);
     float8 acc10 = (float8)(0.0f);
     float8 acc11 = (float8)(0.0f);
 
-    uint at             = lid >> 1;
-    uint ak             = (lid & 1u) * 32u;
-    uint gt             = wg_t + at;
-    uint lr             = lid >> 1;
-    uint bk             = (lid & 1u) * 32u;
-    uint gr             = wg_r + lr;
-    uint blocks_per_row = cols / 32u;
-
+    uint part  = lid & 7u;
+    uint first = lid >> 3;
+    // OCL-005-25. Rotate the eight vector slots to spread reads from successive rows across local memory banks.
+    uint slot = (first + part) & 7u;
     for (uint k_base = 0u; k_base < cols; k_base += 64u) {
-        if (gt < batch) {
-            __global const float* mp = mat + (size_t)gt * (size_t)cols + k_base + ak;
 #pragma unroll
-            for (uint i = 0u; i < 8u; ++i) {
-                float4 v = vload4(i, mp);
-                vstore4(convert_half4(v), 0, &As[at][ak + i * 4u]);
+        for (uint row = first; row < 64u; row += 16u) {
+            uint gt       = wg_t + row;
+            uint gr       = wg_r + row;
+            half8 values  = (half8)(0.0h);
+            half8 decoded = (half8)(0.0h);
+            if (gt < batch) {
+                values = convert_half8(vload8(part, mat + (size_t)gt * cols + k_base));
             }
-        } else {
-            half4 z = (half4)(0.0h);
-#pragma unroll
-            for (uint i = 0u; i < 8u; ++i) {
-                vstore4(z, 0, &As[at][ak + i * 4u]);
+            if (gr < rows) {
+                size_t block              = (size_t)gr * (cols / 32u) + k_base / 32u + (part >> 2);
+                __global const uchar* blk = weights + block * 34u;
+                half d                    = (half)vload_half(0, (__global const half*)blk);
+                // OpenCL C 1.2 section 6.12.7. The packed payload only guarantees two-byte alignment.
+                char8 q = as_char8(vload4(part & 3u, (__global const ushort*)(blk + 2u)));
+                decoded = convert_half8(q) * d;
             }
-        }
-
-        if (gr < rows) {
-            uint b                    = (k_base + bk) / 32u;
-            __global const uchar* blk = weights + (((size_t)gr * (size_t)blocks_per_row + (size_t)b) * 34u);
-            half d                    = (half)vload_half(0, (__global const half*)blk);
-#pragma unroll
-            for (uint i = 0u; i < 8u; ++i) {
-                char4 q4 = vload4(i, (__global const char*)(blk + 2u));
-                half4 h4 = (half4)((half)q4.x, (half)q4.y, (half)q4.z, (half)q4.w) * d;
-                vstore4(h4, 0, &Bs[lr][bk + i * 4u]);
-            }
-        } else {
-            half4 z = (half4)(0.0h);
-#pragma unroll
-            for (uint i = 0u; i < 8u; ++i) {
-                vstore4(z, 0, &Bs[lr][bk + i * 4u]);
-            }
+            As[row][slot] = values;
+            Bs[row][slot] = decoded;
         }
         barrier(CLK_LOCAL_MEM_FENCE);
 
 #pragma unroll
-        for (uint kk = 0u; kk < 64u; kk += 16u) {
-            uint k_off = kk + hgrp * 8u;
-            half8 a0   = vload8(0, &As[wt * 32u + lane16][k_off]);
-            half8 a1   = vload8(0, &As[wt * 32u + 16u + lane16][k_off]);
-            half8 b0   = vload8(0, &Bs[wr * 32u + lane16][k_off]);
-            half8 b1   = vload8(0, &Bs[wr * 32u + 16u + lane16][k_off]);
-            acc00      = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, b0, acc00);
-            acc01      = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, b1, acc01);
-            acc10      = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, b0, acc10);
-            acc11      = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, b1, acc11);
+        for (uint kk = 0u; kk < 8u; kk += 2u) {
+            // All four operand rows differ from lane16 by multiples of 16, so they share the rotation.
+            uint src = (lane16 + kk + hgrp) & 7u;
+            half8 a0 = As[wt * 32u + lane16][src];
+            half8 a1 = As[wt * 32u + 16u + lane16][src];
+            half8 b0 = Bs[wr * 32u + lane16][src];
+            half8 b1 = Bs[wr * 32u + 16u + lane16][src];
+            acc00    = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, b0, acc00);
+            acc01    = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, b1, acc01);
+            acc10    = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, b0, acc10);
+            acc11    = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, b1, acc11);
         }
         barrier(CLK_LOCAL_MEM_FENCE);
     }

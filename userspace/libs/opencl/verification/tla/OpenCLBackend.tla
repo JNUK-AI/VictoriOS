@@ -3,7 +3,7 @@
  * Standalone formal specification for the reusable lib/opencl dlopen runtime
  * and device resource lifecycle.
  * Scoped strictly to Herald requirements: REQ-008, REQ-009, REQ-010, REQ-011.
- * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-003-24, OCL-003-25, OCL-002-18, OCL-002-19, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16, OCL-005-17, OCL-005-18, OCL-005-19, OCL-005-20, OCL-005-21, OCL-005-22, OCL-005-23, OCL-005-24, OCL-003-27.
+ * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-003-24, OCL-003-25, OCL-002-18, OCL-002-19, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16, OCL-005-17, OCL-005-18, OCL-005-19, OCL-005-20, OCL-005-21, OCL-005-22, OCL-005-23, OCL-005-24, OCL-005-25, OCL-003-27.
  *
  * Normative references:
  *   - POSIX.1-2024 (dlopen / dlsym / dlclose)
@@ -12,6 +12,28 @@
 EXTENDS Naturals, TLC, Sequences
 
 CONSTANT MaxBuffers, MaxOps
+
+(* OCL-005-25. Each of four passes writes 16 rows of eight fragments.
+   Invert the rotation and bound the last input and packed weight bytes.
+   The same slot supplies the two row halves of each matrix operand. *)
+Q80FragmentInv ==
+    /\ \A lid \in 0..127, pass \in 0..3 :
+        LET row == (lid \div 8) + 16 * pass
+            part == lid % 8
+            slot == (row + part) % 8
+            offset == 34 * (part \div 4) + 2 + 8 * (part % 4)
+        IN /\ row * 8 + slot < 512
+           /\ (slot + 8 - (row % 8)) % 8 = part
+           /\ (row % 16) * 8 + part = lid
+           /\ row \div 16 = pass
+           /\ offset % 2 = 0
+           /\ offset + 8 <= 68
+           /\ part * 8 + 8 <= 64
+    /\ \A lane \in 0..31, step \in 0..3, band \in 0..3 :
+        LET row == (lane % 16) + band * 16
+            part == 2 * step + (lane \div 16)
+        IN /\ (row + part) % 8 = ((lane % 16) + part) % 8
+           /\ 8 * part = 16 * step + 8 * (lane \div 16)
 
 (* OCL-005-21. A pair in one wave owns a whole column.
    The inverse mapping proves unique ownership of both ordered halves. *)

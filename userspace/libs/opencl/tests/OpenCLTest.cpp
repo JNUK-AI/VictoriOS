@@ -4425,6 +4425,50 @@ TEST(OpenCLTest, SparseWaveGroups)
     EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 2U);
 }
 
+/// @brief Check packed weight bounds and unique local writes for all tile heights.
+/// @details OCL-005-25 preserves zero padding and eight ordered values per fragment (OpenCL C 1.2 section 6.12.7).
+TEST(OpenCLTest, Q80PrefillFragmentLayout)
+{
+    for (unsigned int valid = 1; valid <= 64; ++valid) {
+        std::array<std::array<unsigned int, 8>, 64> tile {};
+        for (unsigned int lid = 0; lid < 128; ++lid) {
+            const unsigned int part = lid % 8;
+            const unsigned int slot = (lid / 8 + part) % 8;
+            for (unsigned int row = lid / 8; row < 64; row += 16) {
+                ASSERT_EQ(tile[row][slot], 0U);
+                const unsigned int offset = (row * 2 + part / 4) * 34 + 2 + 8 * (part % 4);
+                ASSERT_EQ(offset % 2, 0U);
+                ASSERT_EQ(offset + 8 <= valid * 68, row < valid);
+                ASSERT_EQ(row * 64 + part * 8 + 8 <= valid * 64, row < valid);
+                tile[row][slot] = row < valid ? offset : 0U;
+            }
+        }
+        for (unsigned int row = 0; row < 64; ++row) {
+            for (unsigned int col = 0; col < 64; col += 8) {
+                const unsigned int src      = (row % 16 + col / 8) % 8;
+                const unsigned int original = (row * 2 + col / 32) * 34 + 2 + col % 32;
+                EXPECT_EQ(tile[row][src], row < valid ? original : 0U);
+            }
+        }
+    }
+}
+
+/// @brief Check that the embedded gfx1200 kernel uses matching fragment rotations.
+/// @details OCL-005-25 requires both bounds checks before reading an incomplete tile.
+TEST(OpenCLTest, Q80PrefillFragmentSource)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_matmat_wmma_q8_0(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    for (const auto token : { "(first + part) & 7u", "(lane16 + kk + hgrp) & 7u", "As[row][slot]", "Bs[row][slot]",
+             "if (gt < batch)", "if (gr < rows)", "vload8(part,", "vload4(part & 3u,", "convert_half8(q) * d" })
+        EXPECT_NE(kernel.find(token), std::string_view::npos) << token;
+}
+
 /// @brief Verify the tall projection shape and profile limits.
 /// @details Exercise each boundary and the missing kernel fallback (OCL-003-23).
 TEST(OpenCLTest, TallProjectionDispatch)

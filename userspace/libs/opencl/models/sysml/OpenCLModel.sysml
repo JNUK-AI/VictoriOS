@@ -636,6 +636,16 @@ package OpenCLRequirements {
         doc /* The 512-column Q5_K expert down projection shall preserve each ordered 16-lane sum in its first lane for every valid output row. */
     }
 
+    requirement def <'OCL-005-25'> RDNA4OCL005Leaf25 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "OpenCL C";
+            clause = "Vector Data Load and Store Functions and Synchronization Functions";
+            normType = "shall";
+        }
+        doc /* The gfx1200 Q8_0 prefill kernel shall preserve each ordered eight-element fragment across local memory transfers, including zero padding at tile edges. */
+    }
+
     requirement def <'OCL-002-07'> CommonOCL002Leaf07 {
         @NormativeRef {
             'standard' = "OpenCL 3.0";
@@ -1876,6 +1886,25 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : RDNA4OCL005Leaf24;
+        }
+    }
+
+    verification def TraceOCL00525 {
+        doc /* Traces leaf requirement OCL-005-25 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-25";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf25;
         }
     }
 

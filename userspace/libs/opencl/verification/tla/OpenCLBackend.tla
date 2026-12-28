@@ -507,6 +507,15 @@ VocabularyPairInv ==
                  /\ lane*4 + 128*i = block*32 + sub
                  /\ (lane*4 + 128*i + 4)*4 <= 8192
 
+(* OCL-005-16. Two adjacent quartets share a loop pass.
+   Flatten each pass in source order at both block strides. *)
+PairedScaleInv ==
+    \A stride \in {4, 16} : \A lane \in 0..(8 * stride - 1) :
+        LET blocks(pass, half) ==
+                [j \in 1..4 |-> lane \div 8 + stride * (8 * pass + 4 * half + j - 1)]
+            pair(pass) == blocks(pass, 0) \o blocks(pass, 1)
+        IN pair(0) \o pair(1) = [i \in 1..16 |-> lane \div 8 + stride * (i - 1)]
+
 (* OCL-005-01, OCL-005-16. Both waves use the same four selector bytes.
    MixLaneZeroInv covers the reduction. Q80WaveInv bounds the row pair. *)
 TallScaleInv ==

@@ -553,7 +553,7 @@ package OpenCLRequirements {
             clause = "6.12.7";
             normType = "shall";
         }
-        doc /* The Q8_0 accumulator shall preserve the sixteen ordered block products per item when four lanes share scales at either block stride. */
+        doc /* The Q8_0 accumulator shall preserve sixteen ordered block products per item across paired four-scale groups at both block strides. */
     }
 
     requirement def <'OCL-005-17'> RDNA4OCL005Leaf17 {

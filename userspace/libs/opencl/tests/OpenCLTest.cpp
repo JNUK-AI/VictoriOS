@@ -4489,6 +4489,9 @@ TEST(OpenCLTest, SharedProjectionSelectors)
     const auto end = sources.back().find("\n}", start);
     ASSERT_NE(end, std::string_view::npos);
     const auto kernel = sources.back().substr(start, end - start);
+    // OCL-005-16. Each pair consumes eight consecutive products, including the last quartet.
+    ASSERT_NE(
+        kernel.find("#pragma unroll 2\n    for (uint base = 0u; base < 16u; base += 4u)"), std::string_view::npos);
     constexpr std::array<std::string_view, 4> selectors { "0x00", "0x55", "0xaa", "0xff" };
     std::size_t cursor = 0;
     for (const auto selector : selectors) {

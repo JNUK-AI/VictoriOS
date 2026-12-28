@@ -341,7 +341,8 @@ static inline float herald_amd_gfx1200_q80_accumulate16(
     float sum                   = 0.0f;
     // Each quartet stays within one eight-lane block. Lane j supplies the scale for iteration j.
     // RDNA4 quad_perm repeats a two-bit selector across all four destination lanes.
-#pragma unroll 1
+    // OCL-005-16. Pair adjacent scale groups so loads can overlap without reordering the sixteen products.
+#pragma unroll 2
     for (uint base = 0u; base < 16u; base += 4u) {
         __global const uchar* scale = start + (base + (item & 3u)) * (stride * 34u);
         int bits                    = as_int(vload_half(0, (__global const half*)scale));

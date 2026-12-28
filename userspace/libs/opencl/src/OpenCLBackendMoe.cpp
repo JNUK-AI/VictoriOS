@@ -304,8 +304,8 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeTopKRouter(
         return ok;
     const bool useRdna4 = (m_kMoeTopKRouterRDNA4 != nullptr) && (params.numExperts <= 256);
     const ClKernel k    = useRdna4 ? m_kMoeTopKRouterRDNA4 : m_kMoeTopKRouter;
-    if (!detail::setArgs(
-            m_lib.api(), k, 0, iB, wB, lB, static_cast<ClUInt>(params.numExperts), static_cast<ClUInt>(params.topK)))
+    if (!m_decodeBindings.router.bind(
+            m_lib.api(), k, iB, wB, lB, static_cast<ClUInt>(params.numExperts), static_cast<ClUInt>(params.topK)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     const std::size_t local = static_cast<unsigned long>(useRdna4 ? 32 : 256);
     return launch2DWithLocal(k, local, params.batch, local, 1);
@@ -368,7 +368,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeWeightedCombine(
             { params.sharedGateLogit, params.batch * sizeof(float), &sgB } });
         !ok)
         return ok;
-    if (!detail::setArgs(m_lib.api(), m_kMoeWeightedCombine, 0, dB, eoB, ewB, sB, sgB,
+    if (!m_decodeBindings.combine.bind(m_lib.api(), m_kMoeWeightedCombine, dB, eoB, ewB, sB, sgB,
             static_cast<ClUInt>(params.hiddenDim), static_cast<ClUInt>(params.topK), static_cast<ClUInt>(params.batch)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     return launch1D(m_kMoeWeightedCombine, params.batch * params.hiddenDim);

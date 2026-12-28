@@ -503,7 +503,7 @@ package OpenCLRequirements {
             clause = "OCL-005-11";
             normType = "shall";
         }
-        doc /* The RDNA4 hyper-connection reductions shall preserve the ordered floating point addition tree for lane zero. */
+        doc /* The RDNA4 hyper-connection and fused Q4_K and Q5_K expert reductions shall preserve the ordered floating point addition tree for lane zero. */
     }
 
     requirement def <'OCL-005-12'> RDNA4OCL005Leaf12 {
@@ -523,7 +523,7 @@ package OpenCLRequirements {
             clause = "OCL-005-13";
             normType = "shall";
         }
-        doc /* The RDNA4 output projection shall share paired scales within each lane quartet while preserving ordered products, sums and original buffer bounds. */
+        doc /* The RDNA4 output and vocabulary projections shall share paired scales within each lane quartet while preserving ordered products, sums and buffer bounds. */
     }
 
     requirement def <'OCL-005-14'> RDNA4OCL005Leaf14 {
@@ -554,6 +554,76 @@ package OpenCLRequirements {
             normType = "shall";
         }
         doc /* The Q8_0 accumulator shall preserve the sixteen ordered block products per item when four lanes share scales at either block stride. */
+    }
+
+    requirement def <'OCL-005-17'> RDNA4OCL005Leaf17 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.3";
+            normType = "shall";
+        }
+        doc /* The RDNA4 expert decoder shall recover both six-bit scales and both minima from each Q4_K or Q5_K chunk in sub-block order. */
+    }
+
+    requirement def <'OCL-005-18'> RDNA4OCL005Leaf18 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.12.7";
+            normType = "shall";
+        }
+        doc /* Each four-lane group shall preserve both ordered Q8_0 block scales per stream during the four-stream hyper-connection up projection. */
+    }
+
+    requirement def <'OCL-005-19'> RDNA4OCL005Leaf19 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.3";
+            normType = "shall";
+        }
+        doc /* The fused IQ4_XS expert projection shall decode each nibble to its original signed table value in byte order. */
+    }
+
+    requirement def <'OCL-005-20'> RDNA4OCL005Leaf20 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.12.5";
+            normType = "shall";
+        }
+        doc /* The 256-row FP32 router shall preserve sixteen ordered four-element products per lane for 2048 input columns. */
+    }
+
+    requirement def <'OCL-005-21'> RDNA4OCL005Leaf21 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.12.8";
+            normType = "shall";
+        }
+        doc /* The 128-wide DeltaNet decode step shall pair two ordered 64-row sums per column within one wave after one workgroup barrier. */
+    }
+
+    requirement def <'OCL-005-22'> RDNA4OCL005Leaf22 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.12.2";
+            normType = "shall";
+        }
+        doc /* The 128-wide DeltaNet preparation kernel shall preserve the ordered 64-item norm reduction within one wave. */
+    }
+
+    requirement def <'OCL-005-23'> RDNA4OCL005Leaf23 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.12.7";
+            normType = "shall";
+        }
+        doc /* The 128-wide contiguous recurrent gate shall reuse each activation vector after the ordered wave reduction for in-place and separate outputs. */
     }
 
     requirement def <'OCL-002-07'> CommonOCL002Leaf07 {
@@ -604,6 +674,26 @@ package OpenCLRequirements {
             normType = "shall";
         }
         doc /* The Core module in opencl shall implement assigned library symbols for group 11. */
+    }
+
+    requirement def <'OCL-002-18'> SingleKeyOCL002Leaf18 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "Work-items";
+            normType = "shall";
+        }
+        doc /* The pooling kernel shall store the current raw key in its ring slot when single-token fusion is active. */
+    }
+
+    requirement def <'OCL-002-19'> FourTapOCL002Leaf19 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.12.7";
+            normType = "shall";
+        }
+        doc /* The four-tap decode convolution shall reuse each packed history triple for the ordered products and the subsequent channel update. */
     }
 
     requirement def <'OCL-002-12'> QuantOCL002Leaf12 {
@@ -713,7 +803,47 @@ package OpenCLRequirements {
             clause = "OCL-003-23";
             normType = "shall";
         }
-        doc /* The gfx1200 wrapper shall restrict specialised projections to output (2048 × 4096), attention (8192 × 2048) and recurrent (12288 × 2048) matrices. */
+        doc /* The gfx1200 wrapper shall specialise only 2048 × 4096 and 2048-column projections with 8192, 12288, 99328, 124160 or 148992 rows. */
+    }
+
+    requirement def <'OCL-003-24'> OpenCLDecodeBindingsOCL003Leaf24 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "clSetKernelArg";
+            normType = "shall";
+        }
+        doc /* The backend shall reuse only identical arguments from successful bindings to the same kernel within the current buffer lifetime. */
+    }
+
+    requirement def <'OCL-003-25'> SingleKeyOCL003Leaf25 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "clEnqueueCopyBuffer";
+            normType = "shall";
+        }
+        doc /* The backend shall submit one ordered command for each single raw key with a distinct ring buffer. */
+    }
+
+    requirement def <'OCL-003-26'> StagedUploadOCLLeaf003Leaf26 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "clEnqueueWriteBuffer";
+            normType = "shall";
+        }
+        doc /* The backend shall protect each staged upload range until the last ordered write completes. */
+    }
+
+    requirement def <'OCL-003-27'> DeltaPrepareOCLLeaf003Leaf27 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "clEnqueueNDRangeKernel";
+            normType = "shall";
+        }
+        doc /* The backend shall select single-wave DeltaNet preparation only for validated 128-wide decode inputs with the specialised kernel. */
     }
 
     requirement def <'OCL-003-18'> OpenCLBackendMoeOCL003Leaf18 {
@@ -1587,6 +1717,139 @@ package OpenCLVerification {
         }
     }
 
+    verification def TraceOCL00517 {
+        doc /* Traces leaf requirement OCL-005-17 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-17";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf17;
+        }
+    }
+
+    verification def TraceOCL00518 {
+        doc /* Traces leaf requirement OCL-005-18 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-18";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf18;
+        }
+    }
+
+    verification def TraceOCL00519 {
+        doc /* Traces leaf requirement OCL-005-19 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-19";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf19;
+        }
+    }
+
+    verification def TraceOCL00520 {
+        doc /* Traces leaf requirement OCL-005-20 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-20";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf20;
+        }
+    }
+
+    verification def TraceOCL00521 {
+        doc /* Traces leaf requirement OCL-005-21 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-21";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf21;
+        }
+    }
+
+    verification def TraceOCL00522 {
+        doc /* Traces leaf requirement OCL-005-22 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-22";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf22;
+        }
+    }
+
+    verification def TraceOCL00523 {
+        doc /* Traces leaf requirement OCL-005-23 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-23";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf23;
+        }
+    }
+
     verification def TraceOCL00207 {
         doc /* Traces leaf requirement OCL-002-07 to userspace/libs/opencl/kernels/generic/Common.cl. */
         @VerificationTrace {
@@ -1679,6 +1942,44 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : CoreOCL002Leaf11;
+        }
+    }
+
+    verification def TraceOCL00218 {
+        doc /* Traces leaf requirement OCL-002-18 to userspace/libs/opencl/kernels/generic/Core.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-002-18";
+            parentRequirementId = "OCL-002";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/generic/Core.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : SingleKeyOCL002Leaf18;
+        }
+    }
+
+    verification def TraceOCL00219 {
+        doc /* Traces leaf requirement OCL-002-19 to userspace/libs/opencl/kernels/generic/qwen/qwen35/Qwen35.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-002-19";
+            parentRequirementId = "OCL-002";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/generic/qwen/qwen35/Qwen35.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : FourTapOCL002Leaf19;
         }
     }
 
@@ -1888,6 +2189,82 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : OpenCLBackendMatMulOCL003Leaf23;
+        }
+    }
+
+    verification def TraceOCL00324 {
+        doc /* Traces leaf requirement OCL-003-24 to userspace/libs/opencl/include/opencl/OpenCLDeviceTypes.hpp. */
+        @VerificationTrace {
+            requirementId = "OCL-003-24";
+            parentRequirementId = "OCL-003";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/include/opencl/OpenCLDeviceTypes.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : OpenCLDecodeBindingsOCL003Leaf24;
+        }
+    }
+
+    verification def TraceOCL00325 {
+        doc /* Traces leaf requirement OCL-003-25 to userspace/libs/opencl/src/OpenCLBackendAttentionBatch.cpp. */
+        @VerificationTrace {
+            requirementId = "OCL-003-25";
+            parentRequirementId = "OCL-003";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/src/OpenCLBackendAttentionBatch.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : SingleKeyOCL003Leaf25;
+        }
+    }
+
+    verification def TraceOCL00326 {
+        doc /* Traces leaf requirement OCL-003-26 to userspace/libs/opencl/src/OpenCLBackendTransfer.cpp. */
+        @VerificationTrace {
+            requirementId = "OCL-003-26";
+            parentRequirementId = "OCL-003";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/src/OpenCLBackendTransfer.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : StagedUploadOCLLeaf003Leaf26;
+        }
+    }
+
+    verification def TraceOCL00327 {
+        doc /* Traces leaf requirement OCL-003-27 to userspace/libs/opencl/src/OpenCLBackendQwen35.cpp. */
+        @VerificationTrace {
+            requirementId = "OCL-003-27";
+            parentRequirementId = "OCL-003";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/src/OpenCLBackendQwen35.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : DeltaPrepareOCLLeaf003Leaf27;
         }
     }
 

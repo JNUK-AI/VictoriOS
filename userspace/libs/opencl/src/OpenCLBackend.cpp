@@ -437,27 +437,10 @@ void OpenCLBackend::initPinnedStaging() noexcept
         (void)api.releaseMemObject(pinBuf);
 }
 
-void OpenCLBackend::waitAndResetPinnedWriteEvent() const noexcept
-{
-    if (m_pinnedWriteEvent == nullptr)
-        return;
-    const ApiTable& api = m_lib.api();
-    if (api.waitForEvents != nullptr) {
-        (void)api.waitForEvents(1, &m_pinnedWriteEvent);
-    } else if ((m_queue != nullptr) && (api.finish != nullptr)) {
-        (void)api.finish(m_queue);
-    } else {
-        // No active wait or finish entry point; release event directly.
-    }
-    if (api.releaseEvent != nullptr)
-        (void)api.releaseEvent(m_pinnedWriteEvent);
-    m_pinnedWriteEvent = nullptr;
-}
-
 void OpenCLBackend::releaseScratchBuffers() noexcept
 {
     const ApiTable& api = m_lib.api();
-    waitAndResetPinnedWriteEvent();
+    (void)m_stagedWrites.drain(api);
     if ((m_qsaScoresBuf != nullptr) && api.releaseMemObject)
         (void)api.releaseMemObject(m_qsaScoresBuf);
     m_qsaScoresBuf = nullptr;
@@ -543,6 +526,8 @@ compute::DeviceTopologyInfo OpenCLBackend::deviceTopology() const noexcept
 
 OpenCLBackend::~OpenCLBackend() noexcept
 {
+    // OCL-003-24. The driver can recycle a released handle.
+    m_decodeBindings = {};
     releaseBuffersAndFences();
     releaseKernels();
     releaseScratchBuffers();
@@ -613,6 +598,8 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::free(compute::BufferId id
     // Ensure queued kernels finish using this cl_mem before releasing it (OCL-003).
     if ((m_queue != nullptr) && m_lib.api().finish)
         (void)m_lib.api().finish(m_queue);
+    // OCL-003-24. The driver can recycle a released handle.
+    m_decodeBindings = {};
     (void)m_lib.api().releaseMemObject(entry->handle);
     if (entry->isPinned) {
         m_pinnedAllocatedBytes

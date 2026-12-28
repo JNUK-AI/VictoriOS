@@ -253,31 +253,35 @@ __kernel void herald_amd_gfx1200_matvec_q6_k(
 }
 
 /// @brief Project two adjacent output rows using one complete wave.
-/// @details Preserve lane and block order for the 2048 by 4096 projection (`OCL-005-13`, OpenCL C 1.2 section 6.12.7).
-/// @param[out] dst Output vector of 2048 floats.
-/// @param[in] weights Packed rows of 128 blocks with 34 bytes per block.
-/// @param[in] vec Input vector of 4096 floats.
-/// @param[in] rows Required output height of 2048.
-/// @param[in] cols Required input width of 4096.
+/// @details Preserve lane and block order for output and vocabulary pairs (`OCL-005-13`, OpenCL C 1.2 section 6.12.7).
+/// @param[out] dst Output vector with one float per row.
+/// @param[in] weights Packed rows of 64 or 128 blocks with 34 bytes per block.
+/// @param[in] vec Input vector with one float per column.
+/// @param[in] rows Output height of 2048 or vocabulary partition height of 99328, 124160 or 148992.
+/// @param[in] cols Input width of 4096 for output or 2048 for vocabulary.
 /// @satisfies OCL-005-13
 __kernel void herald_amd_gfx1200_output_pair(
     __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
 {
-    uint pair = (uint)get_group_id(0);
-    if (rows != 2048u || cols != 4096u || get_local_size(0) != 32u || pair >= 1024u) {
+    size_t pair     = get_group_id(0);
+    bool output     = rows == 2048u && cols == 4096u;
+    bool vocabulary = (rows == 99328u || rows == 124160u || rows == 148992u) && cols == 2048u;
+    if ((!output && !vocabulary) || get_local_size(0) != 32u || pair >= rows / 2u) {
         return;
     }
-    uint lane                 = (uint)get_local_id(0);
-    uint sub                  = (lane & 7u) * 4u;
-    uint first                = lane >> 3;
-    uint row_bytes            = 128u * 34u;
+    uint lane  = (uint)get_local_id(0);
+    uint sub   = (lane & 7u) * 4u;
+    uint first = lane >> 3;
+    // OCL-005-13. Each lane visits one of four blocks per iteration in both adjacent rows.
+    uint iterations           = output ? 32u : 16u;
+    uint row_bytes            = iterations * 4u * 34u;
     __global const uchar* row = weights + pair * 2u * row_bytes + first * 34u;
     __global const float* x   = vec + lane * 4u;
     float a                   = 0.0f;
     float b                   = 0.0f;
     // Each quad stays within one eight-lane block. Lane j supplies both row scales for iteration j.
     // RDNA4 quad_perm repeats the two-bit selector in every field. Keep all lanes active.
-    for (uint base = 0u; base < 32u; base += 4u) {
+    for (uint base = 0u; base < iterations; base += 4u) {
         __global const uchar* scale = row + (base + (lane & 3u)) * 136u;
         ushort2 pair_bits = (ushort2)(*(__global const ushort*)scale, *(__global const ushort*)(scale + row_bytes));
         int bits          = as_int(pair_bits);
@@ -620,14 +624,15 @@ __kernel void herald_amd_gfx1200_fused_swiglu_q8_0(__global float* dst, __global
 /// @brief Wave32 RDNA 4 override for row-major FP32 matrix-vector product `dst = weights * vec` (`REQ-008`, `REQ-019`,
 /// `OCL-005`).
 /// @details One 32-lane Wave32 computes one output row (`global = rows * 32, local = 32`) with zero LDS
-///          and zero barriers, using `float4` vectorized reads and `ds_bpermute` reduction. Optimal for
-///          medium-row FP32 GEMVs such as the Qwen4 MoE router (`256x2048`).
+///          and zero barriers. The 256 by 2048 router retains sixteen ordered dot products per lane.
+///          Only lane zero consumes the final sum (OCL-005-20).
 /// @param[out] dst Output vector of length `rows` floats.
 /// @param[in] weights Row-major matrix of shape `[rows, cols]` floats.
 /// @param[in] vec Input vector of length `cols` floats.
 /// @param[in] rows Number of output rows.
 /// @param[in] cols Inner dimension (columns per row).
 /// @satisfies OCL-005-01
+/// @satisfies OCL-005-20
 __kernel void herald_amd_gfx1200_matvec_f32(
     __global float* dst, __global const float* weights, __global const float* vec, uint rows, uint cols)
 {
@@ -639,7 +644,16 @@ __kernel void herald_amd_gfx1200_matvec_f32(
     size_t row_offset = (size_t)r * (size_t)cols;
     float acc         = 0.0f;
 
-    if ((cols & 3u) == 0u) {
+    if (rows == 256u && cols == 2048u) {
+        // OCL-005-20. Expose independent loads without splitting the FP32 accumulator.
+        __global const float4* w4 = (__global const float4*)weights + r * 512u;
+        __global const float4* v4 = (__global const float4*)vec;
+#pragma unroll 4
+        for (uint i = 0u; i < 16u; ++i) {
+            uint c = l + 32u * i;
+            acc += dot(w4[c], v4[c]);
+        }
+    } else if ((cols & 3u) == 0u) {
         uint cols4                = cols >> 2;
         __global const float4* w4 = (__global const float4*)(weights + row_offset);
         __global const float4* v4 = (__global const float4*)vec;
@@ -651,7 +665,7 @@ __kernel void herald_amd_gfx1200_matvec_f32(
             acc = fma(weights[row_offset + c], vec[c], acc);
         }
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
+    acc = herald_amd_gfx1200_mix_lane_zero(acc);
     if (l == 0u) {
         dst[r] = acc;
     }
@@ -1835,6 +1849,7 @@ __kernel void herald_amd_gfx1200_hc_up_combine(__global float* dst, __global con
 /// @param[in] batch Token count.
 /// @satisfies OCL-005-03
 /// @satisfies OCL-005-11
+/// @satisfies OCL-005-18
 __kernel void herald_amd_gfx1200_hc_up_combine_q8_0(__global float* dst, __global const float* res_hc,
     __global const uchar* up_weights_q8_0, __global float* lo_inject, uint hc_count, uint hidden_dim, uint lo_dim,
     uint batch)
@@ -1868,67 +1883,33 @@ __kernel void herald_amd_gfx1200_hc_up_combine_q8_0(__global float* dst, __globa
         size_t row_bytes            = 8u * 34u;
         size_t stream_bytes         = (size_t)hidden_dim * row_bytes;
         __global const uchar* base0 = up_weights_q8_0 + (size_t)d * row_bytes + (size_t)blk_lane * 34u;
-        __global const uchar* base1 = base0 + stream_bytes;
-        __global const uchar* base2 = base1 + stream_bytes;
-        __global const uchar* base3 = base2 + stream_bytes;
-
-        float g0 = 0.0f;
-        float g1 = 0.0f;
-        float g2 = 0.0f;
-        float g3 = 0.0f;
-        {
-            __global const uchar* b_lo0 = base0;
-            __global const uchar* b_hi0 = base0 + 4u * 34u;
-            ushort2 p_lo0               = vload2(0, (__global const ushort*)(b_lo0 + 2u + sub));
-            ushort2 p_hi0               = vload2(0, (__global const ushort*)(b_hi0 + 2u + sub));
-            float4 w_lo0                = (float4)((float)(char)(p_lo0.x & 0xFFu), (float)(char)(p_lo0.x >> 8),
-                (float)(char)(p_lo0.y & 0xFFu), (float)(char)(p_lo0.y >> 8));
-            float4 w_hi0                = (float4)((float)(char)(p_hi0.x & 0xFFu), (float)(char)(p_hi0.x >> 8),
-                (float)(char)(p_hi0.y & 0xFFu), (float)(char)(p_hi0.y >> 8));
-            g0                          = fma(vload_half(0, (__global const half*)b_lo0), dot(w_lo0, v_lo), g0);
-            g0                          = fma(vload_half(0, (__global const half*)b_hi0), dot(w_hi0, v_hi), g0);
-        }
-        {
-            __global const uchar* b_lo1 = base1;
-            __global const uchar* b_hi1 = base1 + 4u * 34u;
-            ushort2 p_lo1               = vload2(0, (__global const ushort*)(b_lo1 + 2u + sub));
-            ushort2 p_hi1               = vload2(0, (__global const ushort*)(b_hi1 + 2u + sub));
-            float4 w_lo1                = (float4)((float)(char)(p_lo1.x & 0xFFu), (float)(char)(p_lo1.x >> 8),
-                (float)(char)(p_lo1.y & 0xFFu), (float)(char)(p_lo1.y >> 8));
-            float4 w_hi1                = (float4)((float)(char)(p_hi1.x & 0xFFu), (float)(char)(p_hi1.x >> 8),
-                (float)(char)(p_hi1.y & 0xFFu), (float)(char)(p_hi1.y >> 8));
-            g1                          = fma(vload_half(0, (__global const half*)b_lo1), dot(w_lo1, v_lo), g1);
-            g1                          = fma(vload_half(0, (__global const half*)b_hi1), dot(w_hi1, v_hi), g1);
-        }
-        {
-            __global const uchar* b_lo2 = base2;
-            __global const uchar* b_hi2 = base2 + 4u * 34u;
-            ushort2 p_lo2               = vload2(0, (__global const ushort*)(b_lo2 + 2u + sub));
-            ushort2 p_hi2               = vload2(0, (__global const ushort*)(b_hi2 + 2u + sub));
-            float4 w_lo2                = (float4)((float)(char)(p_lo2.x & 0xFFu), (float)(char)(p_lo2.x >> 8),
-                (float)(char)(p_lo2.y & 0xFFu), (float)(char)(p_lo2.y >> 8));
-            float4 w_hi2                = (float4)((float)(char)(p_hi2.x & 0xFFu), (float)(char)(p_hi2.x >> 8),
-                (float)(char)(p_hi2.y & 0xFFu), (float)(char)(p_hi2.y >> 8));
-            g2                          = fma(vload_half(0, (__global const half*)b_lo2), dot(w_lo2, v_lo), g2);
-            g2                          = fma(vload_half(0, (__global const half*)b_hi2), dot(w_hi2, v_hi), g2);
-        }
-        {
-            __global const uchar* b_lo3 = base3;
-            __global const uchar* b_hi3 = base3 + 4u * 34u;
-            ushort2 p_lo3               = vload2(0, (__global const ushort*)(b_lo3 + 2u + sub));
-            ushort2 p_hi3               = vload2(0, (__global const ushort*)(b_hi3 + 2u + sub));
-            float4 w_lo3                = (float4)((float)(char)(p_lo3.x & 0xFFu), (float)(char)(p_lo3.x >> 8),
-                (float)(char)(p_lo3.y & 0xFFu), (float)(char)(p_lo3.y >> 8));
-            float4 w_hi3                = (float4)((float)(char)(p_hi3.x & 0xFFu), (float)(char)(p_hi3.x >> 8),
-                (float)(char)(p_hi3.y & 0xFFu), (float)(char)(p_hi3.y >> 8));
-            g3                          = fma(vload_half(0, (__global const half*)b_lo3), dot(w_lo3, v_lo), g3);
-            g3                          = fma(vload_half(0, (__global const half*)b_hi3), dot(w_hi3, v_hi), g3);
+        // OCL-005-18. Each quartet stays inside one eight-lane block. Lane j supplies
+        // both half scales for stream j. Broadcast before the lane-zero reduction.
+        __global const uchar* owner = base0 + (size_t)(lane & 3u) * stream_bytes;
+        ushort2 pair_bits = (ushort2)(*(__global const ushort*)owner, *(__global const ushort*)(owner + 4u * 34u));
+        int bits          = as_int(pair_bits);
+        int scales[4]     = { __builtin_amdgcn_mov_dpp(bits, 0x00, 15, 15, true),
+            __builtin_amdgcn_mov_dpp(bits, 0x55, 15, 15, true), __builtin_amdgcn_mov_dpp(bits, 0xaa, 15, 15, true),
+            __builtin_amdgcn_mov_dpp(bits, 0xff, 15, 15, true) };
+        float gates[4];
+#pragma unroll 4
+        for (uint stream = 0u; stream < 4u; ++stream) {
+            __global const uchar* weights = base0 + (size_t)stream * stream_bytes + 2u + sub;
+            ushort2 p_lo                  = vload2(0, (__global const ushort*)weights);
+            ushort2 p_hi                  = vload2(0, (__global const ushort*)(weights + 4u * 34u));
+            float4 w_lo                   = (float4)((float)(char)(p_lo.x & 0xFFu), (float)(char)(p_lo.x >> 8),
+                (float)(char)(p_lo.y & 0xFFu), (float)(char)(p_lo.y >> 8));
+            float4 w_hi                   = (float4)((float)(char)(p_hi.x & 0xFFu), (float)(char)(p_hi.x >> 8),
+                (float)(char)(p_hi.y & 0xFFu), (float)(char)(p_hi.y >> 8));
+            float2 scale                  = vload_half2(0, (__private const half*)&scales[stream]);
+            float low                     = fma(scale.x, dot(w_lo, v_lo), 0.0f);
+            gates[stream]                 = fma(scale.y, dot(w_hi, v_hi), low);
         }
 
-        g0 = herald_amd_gfx1200_mix_lane_zero(g0);
-        g1 = herald_amd_gfx1200_mix_lane_zero(g1);
-        g2 = herald_amd_gfx1200_mix_lane_zero(g2);
-        g3 = herald_amd_gfx1200_mix_lane_zero(g3);
+        float g0 = herald_amd_gfx1200_mix_lane_zero(gates[0]);
+        float g1 = herald_amd_gfx1200_mix_lane_zero(gates[1]);
+        float g2 = herald_amd_gfx1200_mix_lane_zero(gates[2]);
+        float g3 = herald_amd_gfx1200_mix_lane_zero(gates[3]);
         if (lane == 0u) {
             sum = fma(1.0f / (1.0f + exp(-g0)), rh[d], sum);
             sum = fma(1.0f / (1.0f + exp(-g1)), rh[(size_t)hidden_dim + d], sum);
@@ -2069,11 +2050,88 @@ __kernel void herald_amd_gfx1200_moe_topk_router(__global uint* expert_ids, __gl
     }
 }
 
+/// @brief Prepare one 128-wide DeltaNet value head per wave.
+/// @details OCL-005-22 preserves cyclic head selection and the portable reduction tree.
+///          OpenCL 1.2 section 6.12.2 defines the fused operations and square roots.
+/// @param[out] q_out Normalised, scaled query vectors of shape `[num_v_heads, state_dim]`.
+/// @param[out] k_out Normalised key vectors of shape `[num_v_heads, state_dim]`.
+/// @param[out] v_out Value vectors copied per head of shape `[num_v_heads, state_dim]`.
+/// @param[out] decay_out Per-head multiplicative state decay factor of length `num_v_heads`.
+/// @param[out] beta_out Per-head delta-rule learning rate of length `num_v_heads`.
+/// @param[in] conv_qkv Concatenated `[Q, K, V]` output of causal conv1d (`2 * num_k_heads * state_dim + num_v_heads *
+/// state_dim`).
+/// @param[in] alpha_raw Raw projection with at least `alpha_offset + num_v_heads` elements.
+/// @param[in] beta_raw Raw per-head beta projection of length `num_v_heads`.
+/// @param[in] dt_bias Learned per-head softplus bias of length `num_v_heads`.
+/// @param[in] ssm_a Learned per-head negative log-decay multiplier of length `num_v_heads`.
+/// @param[in] num_k_heads Number of key/query heads before cyclic tiling.
+/// @param[in] num_v_heads Number of value/state heads.
+/// @param[in] state_dim Vector dimension per head (`S`).
+/// @param[in] eps Small positive epsilon inside L2-norm square root.
+/// @param[in] alpha_offset Starting float element offset inside `alpha_raw`.
+/// @satisfies OCL-005-22
+__kernel void herald_amd_gfx1200_deltanet_prepare(__global float* q_out, __global float* k_out, __global float* v_out,
+    __global float* decay_out, __global float* beta_out, __global const float* conv_qkv,
+    __global const float* alpha_raw, __global const float* beta_raw, __global const float* dt_bias,
+    __global const float* ssm_a, uint num_k_heads, uint num_v_heads, uint state_dim, float eps, uint alpha_offset)
+{
+    uint vh = (uint)get_group_id(0);
+    if (vh >= num_v_heads || num_k_heads == 0u || state_dim != 128u || get_local_size(0) != 32u) {
+        return;
+    }
+    uint lid = (uint)get_local_id(0);
+    // Cyclic Q/K head mapping matches Qwen3.5 GGUF layout (num_v_heads is a multiple of num_k_heads).
+    uint kh         = vh % num_k_heads;
+    uint k_total    = num_k_heads * state_dim;
+    uint q_src_base = kh * state_dim;
+    uint k_src_base = k_total + kh * state_dim;
+    uint v_src_base = 2u * k_total + vh * state_dim;
+    uint dst_base   = vh * state_dim;
+
+    float q[4];
+    float k[4];
+#pragma unroll
+    for (uint i = 0u; i < 4u; ++i) {
+        uint d = lid + 32u * i;
+        q[i]   = conv_qkv[q_src_base + d];
+        k[i]   = conv_qkv[k_src_base + d];
+    }
+    // OCL-005-22. Pair positions 64 apart before the original stride-32 addition.
+    float q0    = fma(q[2], q[2], q[0] * q[0]);
+    float q1    = fma(q[3], q[3], q[1] * q[1]);
+    float k0    = fma(k[2], k[2], k[0] * k[0]);
+    float k1    = fma(k[3], k[3], k[1] * k[1]);
+    float q_sum = herald_amd_gfx1200_mix_lane_zero(q0 + q1);
+    float k_sum = herald_amd_gfx1200_mix_lane_zero(k0 + k1);
+    // Only lane zero has the complete ordered sum. Broadcast before normalisation.
+    q_sum         = as_float(__builtin_amdgcn_readfirstlane(as_int(q_sum)));
+    k_sum         = as_float(__builtin_amdgcn_readfirstlane(as_int(k_sum)));
+    float q_scale = 1.0f / sqrt((float)state_dim);
+    float q_inv   = q_scale / sqrt(q_sum + eps);
+    float k_inv   = 1.0f / sqrt(k_sum + eps);
+#pragma unroll
+    for (uint i = 0u; i < 4u; ++i) {
+        uint d              = lid + 32u * i;
+        q_out[dst_base + d] = q[i] * q_inv;
+        k_out[dst_base + d] = k[i] * k_inv;
+        v_out[dst_base + d] = conv_qkv[v_src_base + d];
+    }
+
+    if (lid == 0u) {
+        float x = alpha_raw[alpha_offset + vh] + dt_bias[vh];
+        // Clamp softplus linearly above 20.0f to avoid exp(x) overflow while keeping error < 2e-9.
+        float softplus = (x > 20.0f) ? x : log1p(exp(x));
+        decay_out[vh]  = exp(ssm_a[vh] * softplus);
+        beta_out[vh]   = 1.0f / (1.0f + exp(-beta_raw[vh]));
+    }
+}
+
 /// @brief Wave32 RDNA 4 single-pass VGPR-resident Gated DeltaNet decode step (`head_dim == 128`, `REQ-008`, `REQ-019`,
-/// `OCL-005`).
+/// `OCL-005-21`).
 /// @details Keeps each head's 128x128 state tile in per-thread `float s[64]` registers across 256 lanes
 ///          (`global = num_heads * 256, local = 256`), reading and writing global state exactly once
-///          instead of twice.
+///          instead of twice. The ds_bpermute instruction joins the two 64-row sums in one wave.
+///          OpenCL 1.2 section 6.12.8 orders the shared key and query loads.
 /// @param[out] out Output tensor `[num_heads, 128]` floats.
 /// @param[in,out] state Recurrent state tensor `[num_heads, 128, 128]` floats.
 /// @param[in] q Query vectors `[num_heads, 128]` floats.
@@ -2083,19 +2141,22 @@ __kernel void herald_amd_gfx1200_moe_topk_router(__global uint* expert_ids, __gl
 /// @param[in] beta Per-head update rates `[num_heads]`.
 /// @param[in] num_heads Number of linear-attention heads.
 /// @param[in] head_dim State dimension (must be `128`).
-/// @satisfies OCL-005-03
+/// @satisfies OCL-005-21
 __kernel void herald_amd_gfx1200_gated_deltanet_step(__global float* out, __global float* state,
     __global const float* q, __global const float* k, __global const float* v, __global const float* decay,
     __global const float* beta, uint num_heads, uint head_dim)
 {
     uint h = (uint)get_group_id(0);
-    if (h >= num_heads || head_dim != 128u) {
+    if (h >= num_heads || head_dim != 128u || get_local_size(0) != 256u) {
         return;
     }
-    uint lid        = (uint)get_local_id(0);
-    uint j          = lid & 127u;
-    uint half_r     = lid >> 7;
+    uint lid = (uint)get_local_id(0);
+    // OCL-005-21. Each Wave32 owns sixteen columns. Lane pairs keep the original row order.
+    uint lane       = lid & 31u;
+    uint j          = (lid >> 5) * 16u + (lane & 15u);
+    uint half_r     = lane >> 4;
     uint r_base     = half_r * 64u;
+    int peer        = (int)((lane ^ 16u) * sizeof(float));
     size_t vec_base = (size_t)h * 128u;
     size_t s_base   = (size_t)h * (size_t)(128u * 128u);
     float g         = decay[h];
@@ -2103,13 +2164,13 @@ __kernel void herald_amd_gfx1200_gated_deltanet_step(__global float* out, __glob
 
     __local float k_loc[128];
     __local float q_loc[128];
-    __local float half_pred[128];
-    __local float half_acc[128];
-
-    if (half_r == 0u) {
-        k_loc[j] = k[vec_base + j];
+    // Store the two halves in adjacent banks for each simultaneous pair of reads.
+    uint index = lid & 127u;
+    uint slot  = 2u * (index & 63u) + (index >> 6);
+    if (lid < 128u) {
+        k_loc[slot] = k[vec_base + index];
     } else {
-        q_loc[j] = q[vec_base + j];
+        q_loc[slot] = q[vec_base + index];
     }
     float s[64];
 #pragma unroll
@@ -2121,33 +2182,25 @@ __kernel void herald_amd_gfx1200_gated_deltanet_step(__global float* out, __glob
     float pred_part = 0.0f;
 #pragma unroll
     for (uint i = 0u; i < 64u; ++i) {
-        pred_part = fma(s[i] * g, k_loc[r_base + i], pred_part);
+        pred_part = fma(s[i] * g, k_loc[2u * i + half_r], pred_part);
     }
-    if (half_r == 1u) {
-        half_pred[j] = pred_part;
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-
+    // Keep all lanes active for each exchange. Only the lower partner computes the correction.
+    float other = as_float(__builtin_amdgcn_ds_bpermute(peer, as_int(pred_part)));
+    float err   = 0.0f;
     if (half_r == 0u) {
-        half_pred[j] = b * (v[vec_base + j] - (pred_part + half_pred[j]));
+        err = b * (v[vec_base + j] - (pred_part + other));
     }
-    barrier(CLK_LOCAL_MEM_FENCE);
-
-    float b_err    = half_pred[j];
+    float b_err    = as_float(__builtin_amdgcn_ds_bpermute((int)((lane & 15u) * sizeof(float)), as_int(err)));
     float acc_part = 0.0f;
 #pragma unroll
     for (uint i = 0u; i < 64u; ++i) {
-        float sn                                                = fma(s[i], g, b_err * k_loc[r_base + i]);
+        float sn                                                = fma(s[i], g, b_err * k_loc[2u * i + half_r]);
         state[s_base + (size_t)(r_base + i) * 128u + (size_t)j] = sn;
-        acc_part                                                = fma(sn, q_loc[r_base + i], acc_part);
+        acc_part                                                = fma(sn, q_loc[2u * i + half_r], acc_part);
     }
-    if (half_r == 1u) {
-        half_acc[j] = acc_part;
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-
+    float upper = as_float(__builtin_amdgcn_ds_bpermute(peer, as_int(acc_part)));
     if (half_r == 0u) {
-        out[vec_base + j] = acc_part + half_acc[j];
+        out[vec_base + j] = acc_part + upper;
     }
 }
 
@@ -2233,9 +2286,10 @@ __kernel void herald_amd_gfx1200_hc_residual_inject_and_norm(__global float* res
     }
 }
 
-/// @brief Wave32 RDNA 4 fused per-head RMSNorm and sigmoid gating (`REQ-008`, `REQ-019`, `OCL-005`).
-/// @details Zero LDS, zero barriers (`global = num_heads * 32, local = 32`). Uses `float4` vectorized
-///          loads/stores when `(head_dim & 3u) == 0u` and honours `gate_offset` for zero-copy slice reads.
+/// @brief Apply per-head normalisation and sigmoid gating in one wave.
+/// @details `OCL-005-23` retains four activations per lane for a contiguous 128-wide head.
+///          OpenCL 1.2 section 6.12.7 permits scalar alignment at the gate offset.
+///          Each workgroup has 32 items. Other shapes retain the general loops.
 /// @param[out] dst Output buffer (`num_heads * head_dim` floats; can alias `src`).
 /// @param[in] src Input activation buffer (`num_heads * head_dim` floats).
 /// @param[in] gate Pre-sigmoid gate buffer.
@@ -2246,17 +2300,30 @@ __kernel void herald_amd_gfx1200_hc_residual_inject_and_norm(__global float* res
 /// @param[in] gate_offset Starting float element offset inside `gate`.
 /// @param[in] gate_row_stride Optional per-token row stride in `gate` (`0` = contiguous).
 /// @param[in] heads_per_token Heads per token when `gate_row_stride > 0`.
-/// @satisfies OCL-005-03
+/// @satisfies OCL-005-23
 __kernel void herald_amd_gfx1200_head_rms_norm_sigmoid_mul(__global float* dst, __global const float* src,
     __global const float* gate, __global const float* weight, uint num_heads, uint head_dim, float eps,
     uint gate_offset, uint gate_row_stride, uint heads_per_token)
 {
     uint h = (uint)get_group_id(0);
-    if (h >= num_heads) {
+    if (h >= num_heads || get_local_size(0) != 32u) {
         return;
     }
-    uint lane     = (uint)get_local_id(0);
-    size_t base   = (size_t)h * (size_t)head_dim;
+    uint lane   = (uint)get_local_id(0);
+    size_t base = (size_t)h * (size_t)head_dim;
+    if (head_dim == 128u && gate_row_stride == 0u) {
+        // OCL-005-23. Each lane owns its vector even when the output replaces the input.
+        float4 activation = vload4(lane, src + base);
+        float4 logits     = vload4(lane, gate + base + gate_offset);
+        float4 scale      = vload4(lane, weight);
+        // The sparse reduction preserves the original butterfly partner in every lane.
+        float sum  = herald_amd_gfx1200_sparse_sum(dot(activation, activation));
+        float inv  = rsqrt(sum / 128.0f + eps);
+        float4 sig = 1.0f / (1.0f + exp(-logits));
+        vstore4(activation * inv * scale * sig, lane, dst + base);
+        return;
+    }
+
     size_t g_base = (gate_row_stride > 0u && heads_per_token > 0u)
         ? ((size_t)(h / heads_per_token) * (size_t)gate_row_stride + (size_t)gate_offset
               + (size_t)(h % heads_per_token) * (size_t)head_dim)
@@ -3282,6 +3349,29 @@ __kernel void herald_amd_gfx1200_moe_matvec_iq4_xs(__global float* dst, __global
     }
 }
 
+/// @brief Decode two scale and minimum pairs for a Q4_K or Q5_K expert.
+/// @details OCL-005-17. GGUF uses the upper two bits of the first eight bytes for groups four to seven.
+///          OpenCL C 1.2 section 6.3 defines the operators. Both block strides preserve word alignment.
+/// @param[in] header Twelve packed bytes at offset four within the super-block.
+/// @param[in] chunk Index from zero to three of the two adjacent groups.
+/// @return Two scales followed by their respective minima, each in the range zero to 63.
+/// @satisfies OCL-005-17
+static inline float4 herald_amd_gfx1200_expert_scales(__global const uchar* header, uint chunk)
+{
+    __global const uint* words = (__global const uint*)header;
+    uint shift                 = (chunk & 1u) * 16u;
+    uint pair                  = ((words[0] >> shift) & 0xffffu) | ((words[1] >> shift) << 16u);
+    uint tail                  = words[2] >> shift;
+    // OCL-005-17. Move the upper nibbles into the minimum bytes. Keep the scale nibbles in place.
+    uint low  = (tail & 0x0f0fu) | ((tail & 0xf0f0u) << 12u);
+    uint high = (pair >> 2u) & 0x30303030u;
+    // Chunks zero and one use the direct fields. The other two use the reconstructed fields.
+    uint mask   = 0u - (chunk >> 1u);
+    uint packed = bitselect(pair & 0x3f3f3f3fu, low | high, mask);
+    return (float4)((float)(packed & 255u), (float)((packed >> 8) & 255u), (float)((packed >> 16) & 255u),
+        (float)(packed >> 24));
+}
+
 /// @brief Wave32 fused expert-indexed `Q4_K` SwiGLU projection (`REQ-008`, `REQ-019`, `OCL-002`, `OCL-005`).
 /// @details Reads `vlo`/`vhi` once per super-block and accumulates both gate and up rows before applying
 ///          `silu(g) * u` on lane 0, eliminating one dispatch and global gate/up materialization.
@@ -3325,34 +3415,33 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q4_k(__global float* dst, __gl
         float sum_lo               = vlo.x + vlo.y + vlo.z + vlo.w;
         float sum_hi               = vhi.x + vhi.y + vhi.z + vhi.w;
         {
-            float gd  = vload_half(0, (__global const half*)gblk);
-            float gm  = vload_half(1, (__global const half*)gblk);
-            uint gsc0 = 0u, gm0 = 0u, gsc1 = 0u, gm1 = 0u;
-            herald_amd_gfx1200_unpack_k4_chunk(gblk + 4u, chunk, &gsc0, &gm0, &gsc1, &gm1);
-            uint gq4    = ((__global const uint*)(gblk + 16u))[l];
-            float4 gwlo = (float4)((float)(gq4 & 0x0Fu), (float)((gq4 >> 8) & 0x0Fu), (float)((gq4 >> 16) & 0x0Fu),
+            float gd         = vload_half(0, (__global const half*)gblk);
+            float gm         = vload_half(1, (__global const half*)gblk);
+            float4 gate_meta = herald_amd_gfx1200_expert_scales(gblk + 4u, chunk);
+            uint gq4         = ((__global const uint*)(gblk + 16u))[l];
+            float4 gwlo      = (float4)((float)(gq4 & 0x0Fu), (float)((gq4 >> 8) & 0x0Fu), (float)((gq4 >> 16) & 0x0Fu),
                 (float)((gq4 >> 24) & 0x0Fu));
-            float4 gwhi = (float4)((float)((gq4 >> 4) & 0x0Fu), (float)((gq4 >> 12) & 0x0Fu),
+            float4 gwhi      = (float4)((float)((gq4 >> 4) & 0x0Fu), (float)((gq4 >> 12) & 0x0Fu),
                 (float)((gq4 >> 20) & 0x0Fu), (float)((gq4 >> 28) & 0x0Fu));
-            acc_g       = fma(gd * (float)gsc0, dot(gwlo, vlo), fma(-(gm * (float)gm0), sum_lo, acc_g));
-            acc_g       = fma(gd * (float)gsc1, dot(gwhi, vhi), fma(-(gm * (float)gm1), sum_hi, acc_g));
+            acc_g            = fma(gd * gate_meta.x, dot(gwlo, vlo), fma(-(gm * gate_meta.z), sum_lo, acc_g));
+            acc_g            = fma(gd * gate_meta.y, dot(gwhi, vhi), fma(-(gm * gate_meta.w), sum_hi, acc_g));
         }
         {
-            float ud  = vload_half(0, (__global const half*)ublk);
-            float um  = vload_half(1, (__global const half*)ublk);
-            uint usc0 = 0u, um0 = 0u, usc1 = 0u, um1 = 0u;
-            herald_amd_gfx1200_unpack_k4_chunk(ublk + 4u, chunk, &usc0, &um0, &usc1, &um1);
-            uint uq4    = ((__global const uint*)(ublk + 16u))[l];
-            float4 uwlo = (float4)((float)(uq4 & 0x0Fu), (float)((uq4 >> 8) & 0x0Fu), (float)((uq4 >> 16) & 0x0Fu),
+            float ud       = vload_half(0, (__global const half*)ublk);
+            float um       = vload_half(1, (__global const half*)ublk);
+            float4 up_meta = herald_amd_gfx1200_expert_scales(ublk + 4u, chunk);
+            uint uq4       = ((__global const uint*)(ublk + 16u))[l];
+            float4 uwlo    = (float4)((float)(uq4 & 0x0Fu), (float)((uq4 >> 8) & 0x0Fu), (float)((uq4 >> 16) & 0x0Fu),
                 (float)((uq4 >> 24) & 0x0Fu));
-            float4 uwhi = (float4)((float)((uq4 >> 4) & 0x0Fu), (float)((uq4 >> 12) & 0x0Fu),
+            float4 uwhi    = (float4)((float)((uq4 >> 4) & 0x0Fu), (float)((uq4 >> 12) & 0x0Fu),
                 (float)((uq4 >> 20) & 0x0Fu), (float)((uq4 >> 28) & 0x0Fu));
-            acc_u       = fma(ud * (float)usc0, dot(uwlo, vlo), fma(-(um * (float)um0), sum_lo, acc_u));
-            acc_u       = fma(ud * (float)usc1, dot(uwhi, vhi), fma(-(um * (float)um1), sum_hi, acc_u));
+            acc_u          = fma(ud * up_meta.x, dot(uwlo, vlo), fma(-(um * up_meta.z), sum_lo, acc_u));
+            acc_u          = fma(ud * up_meta.y, dot(uwhi, vhi), fma(-(um * up_meta.w), sum_hi, acc_u));
         }
     }
-    acc_g = herald_amd_gfx1200_wave32_sum(acc_g);
-    acc_u = herald_amd_gfx1200_wave32_sum(acc_u);
+    // OCL-005-11. Only lane zero consumes these two ordered sums.
+    acc_g = herald_amd_gfx1200_mix_lane_zero(acc_g);
+    acc_u = herald_amd_gfx1200_mix_lane_zero(acc_u);
     if (l == 0u) {
         dst[(size_t)k * (size_t)rows + (size_t)r] = (acc_g / (1.0f + exp(-acc_g))) * acc_u;
     }
@@ -3416,35 +3505,51 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q5_k(__global float* dst, __gl
         float sum_lo               = vlo.x + vlo.y + vlo.z + vlo.w;
         float sum_hi               = vhi.x + vhi.y + vhi.z + vhi.w;
         {
-            float gd  = vload_half(0, (__global const half*)gblk);
-            float gm  = vload_half(1, (__global const half*)gblk);
-            uint gsc0 = 0u, gm0 = 0u, gsc1 = 0u, gm1 = 0u;
-            herald_amd_gfx1200_unpack_k4_chunk(gblk + 4u, chunk, &gsc0, &gm0, &gsc1, &gm1);
-            uint gqhw   = ((__global const uint*)(gblk + 16u))[l8];
-            uint gqlw   = ((__global const uint*)(gblk + 48u))[l];
-            float4 gwlo = herald_amd_gfx1200_expert_bytes(gqlw, gqhw >> sh0);
-            float4 gwhi = herald_amd_gfx1200_expert_bytes(gqlw >> 4, gqhw >> sh1);
-            acc_g       = fma(gd * (float)gsc0, dot(gwlo, vlo), fma(-(gm * (float)gm0), sum_lo, acc_g));
-            acc_g       = fma(gd * (float)gsc1, dot(gwhi, vhi), fma(-(gm * (float)gm1), sum_hi, acc_g));
+            float gd         = vload_half(0, (__global const half*)gblk);
+            float gm         = vload_half(1, (__global const half*)gblk);
+            float4 gate_meta = herald_amd_gfx1200_expert_scales(gblk + 4u, chunk);
+            uint gqhw        = ((__global const uint*)(gblk + 16u))[l8];
+            uint gqlw        = ((__global const uint*)(gblk + 48u))[l];
+            float4 gwlo      = herald_amd_gfx1200_expert_bytes(gqlw, gqhw >> sh0);
+            float4 gwhi      = herald_amd_gfx1200_expert_bytes(gqlw >> 4, gqhw >> sh1);
+            acc_g            = fma(gd * gate_meta.x, dot(gwlo, vlo), fma(-(gm * gate_meta.z), sum_lo, acc_g));
+            acc_g            = fma(gd * gate_meta.y, dot(gwhi, vhi), fma(-(gm * gate_meta.w), sum_hi, acc_g));
         }
         {
-            float ud  = vload_half(0, (__global const half*)ublk);
-            float um  = vload_half(1, (__global const half*)ublk);
-            uint usc0 = 0u, um0 = 0u, usc1 = 0u, um1 = 0u;
-            herald_amd_gfx1200_unpack_k4_chunk(ublk + 4u, chunk, &usc0, &um0, &usc1, &um1);
-            uint uqhw   = ((__global const uint*)(ublk + 16u))[l8];
-            uint uqlw   = ((__global const uint*)(ublk + 48u))[l];
-            float4 uwlo = herald_amd_gfx1200_expert_bytes(uqlw, uqhw >> sh0);
-            float4 uwhi = herald_amd_gfx1200_expert_bytes(uqlw >> 4, uqhw >> sh1);
-            acc_u       = fma(ud * (float)usc0, dot(uwlo, vlo), fma(-(um * (float)um0), sum_lo, acc_u));
-            acc_u       = fma(ud * (float)usc1, dot(uwhi, vhi), fma(-(um * (float)um1), sum_hi, acc_u));
+            float ud       = vload_half(0, (__global const half*)ublk);
+            float um       = vload_half(1, (__global const half*)ublk);
+            float4 up_meta = herald_amd_gfx1200_expert_scales(ublk + 4u, chunk);
+            uint uqhw      = ((__global const uint*)(ublk + 16u))[l8];
+            uint uqlw      = ((__global const uint*)(ublk + 48u))[l];
+            float4 uwlo    = herald_amd_gfx1200_expert_bytes(uqlw, uqhw >> sh0);
+            float4 uwhi    = herald_amd_gfx1200_expert_bytes(uqlw >> 4, uqhw >> sh1);
+            acc_u          = fma(ud * up_meta.x, dot(uwlo, vlo), fma(-(um * up_meta.z), sum_lo, acc_u));
+            acc_u          = fma(ud * up_meta.y, dot(uwhi, vhi), fma(-(um * up_meta.w), sum_hi, acc_u));
         }
     }
-    acc_g = herald_amd_gfx1200_wave32_sum(acc_g);
-    acc_u = herald_amd_gfx1200_wave32_sum(acc_u);
+    // OCL-005-11. Only lane zero consumes these two ordered sums.
+    acc_g = herald_amd_gfx1200_mix_lane_zero(acc_g);
+    acc_u = herald_amd_gfx1200_mix_lane_zero(acc_u);
     if (l == 0u) {
         dst[(size_t)k * (size_t)rows + (size_t)r] = (acc_g / (1.0f + exp(-acc_g))) * acc_u;
     }
+}
+
+/// @brief Decode four IQ4_XS indices from the low nibbles of a packed word.
+/// @details RDNA 4 V_PERM_B32 selects bytes 0 to 3 from the second operand and 4 to 7 from the first.
+///          Keep byte positions fixed when bit three selects the upper table bank (OCL-005-19).
+/// @param[in] indices Four byte positions containing independent four-bit indices.
+/// @return Signed table entries in the original dot product order.
+/// @satisfies OCL-005-19
+static inline float4 herald_amd_gfx1200_expert_iq4_values(uint indices)
+{
+    uint pick   = indices & 0x07070707u;
+    uint lower  = __builtin_amdgcn_perm(as_uint(vload4(1, k_iq4_nl_lut)), as_uint(vload4(0, k_iq4_nl_lut)), pick);
+    uint upper  = __builtin_amdgcn_perm(as_uint(vload4(3, k_iq4_nl_lut)), as_uint(vload4(2, k_iq4_nl_lut)), pick);
+    uint bank   = 0x03020100u | ((indices >> 1) & 0x04040404u);
+    uint packed = __builtin_amdgcn_perm(upper, lower, bank);
+    return (float4)((float)(char)(packed & 0xffu), (float)(char)((packed >> 8) & 0xffu),
+        (float)(char)((packed >> 16) & 0xffu), (float)(char)(packed >> 24));
 }
 
 /// @brief Wave32 fused expert-indexed `IQ4_XS` SwiGLU projection (`REQ-008`, `REQ-019`, `OCL-002`, `OCL-005`).
@@ -3458,6 +3563,7 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_q5_k(__global float* dst, __gl
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] top_k Active experts per token.
 /// @satisfies OCL-005-05
+/// @satisfies OCL-005-19
 __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq4_xs(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_ids, uint rows, uint cols,
     uint top_k)
@@ -3473,14 +3579,8 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq4_xs(__global float* dst, __
     __global const uchar* g_ptr = gate_weights + row_off;
     __global const uchar* u_ptr = up_weights + row_off;
     __global const float* x_tok = x + (size_t)(k / top_k) * (size_t)cols;
-    __local float lut[16];
-    if (l < 16u) {
-        lut[l] = (float)k_iq4_nl_lut[l];
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-
-    float acc_g = 0.0f;
-    float acc_u = 0.0f;
+    float acc_g                 = 0.0f;
+    float acc_u                 = 0.0f;
     for (uint b = 0u; b < blocks_per_row; ++b) {
         __global const uchar* gblk = g_ptr + (size_t)b * 136u;
         __global const uchar* ublk = u_ptr + (size_t)b * 136u;
@@ -3495,10 +3595,8 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq4_xs(__global float* dst, __
             int gls     = (int)(((gsl_b >> (4u * (ib & 1u))) & 0x0Fu) | (((gsh >> (2u * ib)) & 3u) << 4));
             float gdl   = gd * (float)(gls - 32);
             uint gq4    = ((__global const uint*)(gblk + 8u))[l];
-            float4 gwlo = (float4)(lut[gq4 & 0x0Fu], lut[(gq4 >> 8) & 0x0Fu], lut[(gq4 >> 16) & 0x0Fu],
-                lut[(gq4 >> 24) & 0x0Fu]);
-            float4 gwhi = (float4)(lut[(gq4 >> 4) & 0x0Fu], lut[(gq4 >> 12) & 0x0Fu], lut[(gq4 >> 20) & 0x0Fu],
-                lut[(gq4 >> 28) & 0x0Fu]);
+            float4 gwlo = herald_amd_gfx1200_expert_iq4_values(gq4);
+            float4 gwhi = herald_amd_gfx1200_expert_iq4_values(gq4 >> 4);
             acc_g       = fma(gdl, dot(gwlo, vlo) + dot(gwhi, vhi), acc_g);
         }
         {
@@ -3509,15 +3607,13 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq4_xs(__global float* dst, __
             int uls     = (int)(((usl_b >> (4u * (ib & 1u))) & 0x0Fu) | (((ush >> (2u * ib)) & 3u) << 4));
             float udl   = ud * (float)(uls - 32);
             uint uq4    = ((__global const uint*)(ublk + 8u))[l];
-            float4 uwlo = (float4)(lut[uq4 & 0x0Fu], lut[(uq4 >> 8) & 0x0Fu], lut[(uq4 >> 16) & 0x0Fu],
-                lut[(uq4 >> 24) & 0x0Fu]);
-            float4 uwhi = (float4)(lut[(uq4 >> 4) & 0x0Fu], lut[(uq4 >> 12) & 0x0Fu], lut[(uq4 >> 20) & 0x0Fu],
-                lut[(uq4 >> 28) & 0x0Fu]);
+            float4 uwlo = herald_amd_gfx1200_expert_iq4_values(uq4);
+            float4 uwhi = herald_amd_gfx1200_expert_iq4_values(uq4 >> 4);
             acc_u       = fma(udl, dot(uwlo, vlo) + dot(uwhi, vhi), acc_u);
         }
     }
-    acc_g = herald_amd_gfx1200_wave32_sum(acc_g);
-    acc_u = herald_amd_gfx1200_wave32_sum(acc_u);
+    acc_g = herald_amd_gfx1200_mix_lane_zero(acc_g);
+    acc_u = herald_amd_gfx1200_mix_lane_zero(acc_u);
     if (l == 0u) {
         dst[(size_t)k * (size_t)rows + (size_t)r] = (acc_g / (1.0f + exp(-acc_g))) * acc_u;
     }
@@ -5130,17 +5226,16 @@ __kernel void herald_amd_gfx1200_moe_matvec_q5_k_smallk(__global float* dst, __g
         __global const uchar* blk0 = row_ptr0 + (size_t)b * 176u;
         float d0                   = vload_half(0, (__global const half*)blk0);
         float m0_s                 = vload_half(1, (__global const half*)blk0);
-        uint sc0_a = 0u, m0_a = 0u, sc1_a = 0u, m1_a = 0u;
-        herald_amd_gfx1200_unpack_k4_chunk(blk0 + 4u, chunk, &sc0_a, &m0_a, &sc1_a, &m1_a);
+        float4 meta_a              = herald_amd_gfx1200_expert_scales(blk0 + 4u, chunk);
 
-        float d1   = 0.0f;
-        float m1_s = 0.0f;
-        uint sc0_b = 0u, m0_b = 0u, sc1_b = 0u, m1_b = 0u;
+        float d1                   = 0.0f;
+        float m1_s                 = 0.0f;
+        float4 meta_b              = (float4)(0.0f);
         __global const uchar* blk1 = row_ptr1 + (size_t)b * 176u;
         if (has_r1) {
-            d1   = vload_half(0, (__global const half*)blk1);
-            m1_s = vload_half(1, (__global const half*)blk1);
-            herald_amd_gfx1200_unpack_k4_chunk(blk1 + 4u, chunk, &sc0_b, &m0_b, &sc1_b, &m1_b);
+            d1     = vload_half(0, (__global const half*)blk1);
+            m1_s   = vload_half(1, (__global const half*)blk1);
+            meta_b = herald_amd_gfx1200_expert_scales(blk1 + 4u, chunk);
         }
 #pragma unroll
         for (uint half_q = 0u; half_q < 2u; ++half_q) {
@@ -5155,16 +5250,16 @@ __kernel void herald_amd_gfx1200_moe_matvec_q5_k_smallk(__global float* dst, __g
                 uint qlw   = ((__global const uint*)(blk0 + 48u))[chunk * 8u + q_idx];
                 float4 wlo = herald_amd_gfx1200_expert_bytes(qlw, qhw >> sh0);
                 float4 whi = herald_amd_gfx1200_expert_bytes(qlw >> 4, qhw >> sh1);
-                acc0       = fma(d0 * (float)sc0_a, dot(wlo, vlo), fma(-(m0_s * (float)m0_a), sum_lo, acc0));
-                acc0       = fma(d0 * (float)sc1_a, dot(whi, vhi), fma(-(m0_s * (float)m1_a), sum_hi, acc0));
+                acc0       = fma(d0 * meta_a.x, dot(wlo, vlo), fma(-(m0_s * meta_a.z), sum_lo, acc0));
+                acc0       = fma(d0 * meta_a.y, dot(whi, vhi), fma(-(m0_s * meta_a.w), sum_hi, acc0));
             }
             if (has_r1) {
                 uint qhw   = ((__global const uint*)(blk1 + 16u))[q_idx];
                 uint qlw   = ((__global const uint*)(blk1 + 48u))[chunk * 8u + q_idx];
                 float4 wlo = herald_amd_gfx1200_expert_bytes(qlw, qhw >> sh0);
                 float4 whi = herald_amd_gfx1200_expert_bytes(qlw >> 4, qhw >> sh1);
-                acc1       = fma(d1 * (float)sc0_b, dot(wlo, vlo), fma(-(m1_s * (float)m0_b), sum_lo, acc1));
-                acc1       = fma(d1 * (float)sc1_b, dot(whi, vhi), fma(-(m1_s * (float)m1_b), sum_hi, acc1));
+                acc1       = fma(d1 * meta_b.x, dot(wlo, vlo), fma(-(m1_s * meta_b.z), sum_lo, acc1));
+                acc1       = fma(d1 * meta_b.y, dot(whi, vhi), fma(-(m1_s * meta_b.w), sum_hi, acc1));
             }
         }
     }

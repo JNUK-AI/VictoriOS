@@ -76,25 +76,6 @@ using detail::floatBytes;
         return false;
     return (params.thetaBase > 0.0F) && (params.eps > 0.0F);
 }
-/// @brief Finds the first completed QSA pool block index within `(posStart, endPos]`.
-/// @param[in] posStart Starting token position.
-/// @param[in] endPos Ending token position (`posStart + batch`).
-/// @param[in] compressRatio Tokens per pooled block.
-/// @param[in] numPoolsAfter Total completed pool count at `endPos`.
-/// @return First pool block index to compute, or `numPoolsAfter` when none complete.
-/// @throws None (noexcept).
-/// @satisfies OCL-003-12
-[[nodiscard]] std::size_t findFirstPoolBlock(
-    std::size_t posStart, std::size_t endPos, std::size_t compressRatio, std::size_t numPoolsAfter) noexcept
-{
-    const std::size_t firstBlock = posStart / compressRatio;
-    for (std::size_t b = firstBlock; b < numPoolsAfter; ++b) {
-        const std::size_t bEnd = (b + 1) * compressRatio;
-        if ((bEnd > posStart) && (bEnd <= endPos))
-            return b;
-    }
-    return numPoolsAfter;
-}
 /// @brief Selects the largest divisor of `groupSize` in `[1, 8]` for shared-LDS GQA workgroups (`REQ-008`, `OCL-002`).
 /// @details Guarantees every Wave32 in a workgroup shares the same KV head and `numQHeads * 32` divides evenly.
 /// @param[in] groupSize Query-to-KV head ratio (`numQHeads / numKVHeads`).
@@ -314,13 +295,34 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::gqaAttentionBatchSparse(
     return launch2DWithLocal(m_kGqaAttentionBatchSparse, params.numQHeads * 64, params.batch, 64, 1);
 }
 
+/// @brief Plan raw key storage and completed pools before validating buffer extents.
+/// @details `OCL-003-25` uses the in-order queue for both the copy and fused paths.
+/// @param[in] params Key shape, absolute position and buffer identities.
+/// @return The submission range or no value for invalid dimensions.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-25
+std::optional<detail::KeySubmission> detail::planKeySubmission(
+    const compute::QsaAppendAndPoolKeysParams& params) noexcept
+{
+    constexpr std::size_t limit = std::numeric_limits<ClUInt>::max();
+    if (!validQsaPoolParams(params) || (params.posStart > limit) || (params.batch > limit - params.posStart))
+        return std::nullopt;
+    // OCL-003-25. The first unfinished pool before this append starts the half-open range.
+    KeySubmission plan { params.posStart / params.compressRatio,
+        (params.posStart + params.batch) / params.compressRatio, std::nullopt };
+    if ((params.batch == 1) && (params.idxKRawRing != params.kRaw) && (params.idxKRawRing != params.idxKPoolCache)
+        && (params.idxKRawRing != params.kNorm))
+        plan.ringOffset = (params.posStart % 16U) * params.idxDim * sizeof(float);
+    return plan;
+}
+
 std::expected<void, compute::ErrorCode> OpenCLBackend::qsaAppendAndPoolKeys(
     const compute::QsaAppendAndPoolKeysParams& params) noexcept
 {
-    if (!validQsaPoolParams(params))
+    const std::optional<detail::KeySubmission> plan = detail::planKeySubmission(params);
+    if (!plan)
         return std::unexpected(compute::ErrorCode::InvalidShape);
-    const std::size_t endPos                   = params.posStart + params.batch;
-    const std::size_t numPoolsAfter            = endPos / params.compressRatio;
+    const std::size_t numPoolsAfter            = plan->poolEnd;
     const std::optional<std::size_t> poolElems = checkedMul(numPoolsAfter, params.idxDim);
     const std::optional<std::size_t> poolBytes
         = poolElems ? checkedMul(*poolElems, sizeof(std::uint16_t)) : std::nullopt;
@@ -331,21 +333,24 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::qsaAppendAndPoolKeys(
         return std::unexpected(compute::ErrorCode::InvalidSize);
     ClMem b[4] {};
     if (const std::expected<void, compute::ErrorCode> ok
-        = requireBuffers({ { params.idxKPoolCache, numPoolsAfter == 0 ? 0 : *poolBytes, &b[0] },
-            { params.idxKRawRing, *ringBytes, &b[1] }, { params.kRaw, *kRawBytes, &b[2] },
-            { params.kNorm, *normBytes, &b[3] } });
+        = requireBuffers({ { params.idxKPoolCache, *poolBytes, &b[0] }, { params.idxKRawRing, *ringBytes, &b[1] },
+            { params.kRaw, *kRawBytes, &b[2] }, { params.kNorm, *normBytes, &b[3] } });
         !ok)
         return ok;
-    const std::size_t poolStart = findFirstPoolBlock(params.posStart, endPos, params.compressRatio, numPoolsAfter);
+    const std::size_t poolStart = plan->poolStart;
+    if ((poolStart == numPoolsAfter) && plan->ringOffset.has_value()) {
+        // OCL-003-25. Keep the raw copy behind its projection on the same in-order queue.
+        return copyBuffer(params.idxKRawRing, params.kRaw, *kRawBytes, *plan->ringOffset, 0);
+    }
     if (poolStart < numPoolsAfter) {
         if (!detail::setArgs(m_lib.api(), m_kQsaPoolKeys, 0, b[0], b[1], b[2], b[3], static_cast<ClUInt>(poolStart),
                 static_cast<ClUInt>(params.posStart), static_cast<ClUInt>(params.idxDim),
                 static_cast<ClUInt>(params.compressRatio), static_cast<ClUInt>(params.ropePosOffset), params.thetaBase,
-                static_cast<ClUInt>(params.rotaryDim), params.eps))
+                static_cast<ClUInt>(params.rotaryDim), params.eps, static_cast<ClUInt>(plan->ringOffset.has_value())))
             return std::unexpected(compute::ErrorCode::BackendFailure);
-        if (const std::expected<void, compute::ErrorCode> ok
+        const std::expected<void, compute::ErrorCode> ok
             = launch1DWithLocal(m_kQsaPoolKeys, (numPoolsAfter - poolStart) * 64, 64);
-            !ok)
+        if (!ok || plan->ringOffset.has_value())
             return ok;
     }
     const std::size_t copyCount = std::min<std::size_t>(params.batch, 16);

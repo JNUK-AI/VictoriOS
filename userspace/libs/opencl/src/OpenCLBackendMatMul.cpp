@@ -194,7 +194,7 @@ struct MatVecDims {
 {
     if (useTall)
         return tallKernel;
-    if ((outputKernel != nullptr) && (dims.rows == 2048U) && (dims.cols == 4096U))
+    if (detail::usePairedQ80(dims.rows, dims.cols, outputKernel != nullptr))
         return outputKernel;
     return standardKernel;
 }
@@ -264,6 +264,21 @@ struct MatVecDims {
 }
 
 } // namespace
+
+/// @brief Select the two-row output or vocabulary kernel after buffer validation.
+/// @details `OCL-003-23` limits this path to complete row pairs on gfx1200 (OpenCL 1.2 section 5.8).
+/// @param[in] rows Output rows on this device.
+/// @param[in] cols Input column count.
+/// @param[in] available Whether the profile supplies the paired kernel.
+/// @return True for the output projection or either vocabulary partition.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-23
+bool detail::usePairedQ80(std::size_t rows, std::size_t cols, bool available) noexcept
+{
+    const bool output     = (rows == 2048U) && (cols == 4096U);
+    const bool vocabulary = ((rows == 99328U) || (rows == 124160U) || (rows == 148992U)) && (cols == 2048U);
+    return available && (output || vocabulary);
+}
 
 /// @brief Select the tall matrix path after buffer validation.
 /// @details The same predicate controls kernel selection and the two-wave launch (OCL-003-23, OpenCL 1.2 section 5.8).
@@ -342,7 +357,9 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matVecF32(compute::Buffer
         return ok;
     const bool useSplitK = m_matVecF32Wave32 && (rows < 64) && (m_kMatVecF32SplitK != nullptr);
     const ClKernel k     = useSplitK ? m_kMatVecF32SplitK : m_kMatVecF32;
-    if (!detail::setArgs(m_lib.api(), k, 0, dBuf, wBuf, vBuf, static_cast<ClUInt>(rows), static_cast<ClUInt>(cols)))
+    // OCL-003-24. Keep alternating kernel argument lists independent.
+    detail::DecodeBindings::Projection& bindings = useSplitK ? m_decodeBindings.small : m_decodeBindings.dense;
+    if (!bindings.bind(m_lib.api(), k, dBuf, wBuf, vBuf, static_cast<ClUInt>(rows), static_cast<ClUInt>(cols)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     const std::size_t local = static_cast<unsigned long>((m_matVecF32Wave32 && !useSplitK) ? 32 : 128);
     return launch1DWithLocal(k, rows * local, local);
@@ -444,7 +461,9 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matVecQ80(compute::Buffer
     const ClKernel k   = useSplitK
         ? m_kMatVecQ80SplitK
         : directQ80Kernel(m_kMatVecQ80, m_kOutputPair, m_kTallQ80, MatVecDims { rows, cols }, useTall);
-    if (!detail::setArgs(m_lib.api(), k, 0, dBuf, wBuf, vBuf, static_cast<ClUInt>(rows), static_cast<ClUInt>(cols)))
+    // OCL-003-24. Keep alternating kernel argument lists independent.
+    detail::DecodeBindings::Projection& bindings = m_decodeBindings.quantised(useSplitK, useTall, k == m_kOutputPair);
+    if (!bindings.bind(m_lib.api(), k, dBuf, wBuf, vBuf, static_cast<ClUInt>(rows), static_cast<ClUInt>(cols)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     if (useSplitK)
         return launch1DWithLocal(k, rows * 128, 128);

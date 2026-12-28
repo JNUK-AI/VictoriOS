@@ -5,7 +5,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 /// @brief OpenCL device selection options and internal state descriptors.
@@ -17,6 +20,130 @@ namespace detail {
 struct KernelRegistry;
 /// @brief Describes one required OpenCL buffer binding for batch validation.
 struct BufferSpec;
+
+/// @brief Protect consecutive pinned writes on one compute queue.
+/// @satisfies OCL-003-26
+class StagedWrites {
+public:
+    /// @brief Append bytes without borrowing the caller's source after return.
+    /// @details `OCL-003-26` protects all pending ranges with the last event on one in-order queue.
+    /// @param[in] api Driver entry points with event support.
+    /// @param[in] queue In-order compute queue.
+    /// @param[in] dst Destination buffer.
+    /// @param[in,out] storage Mapped staging area that stays live until the queue drains.
+    /// @param[in] src Validated input bytes.
+    /// @return True on successful submission.
+    /// @throws None (noexcept).
+    /// @satisfies OCL-003-26
+    [[nodiscard]] bool append(const ApiTable& api, ClCommandQueue queue, ClMem dst, std::span<std::byte> storage,
+        std::span<const std::byte> src) noexcept;
+
+    /// @brief Wait for the last write before reusing staging memory.
+    /// @details `OCL-003-26` keeps the event and cursor on wait failure.
+    /// @param[in] api Driver entry points with event support.
+    /// @return True when the complete staging area is available.
+    /// @throws None (noexcept).
+    /// @satisfies OCL-003-26
+    [[nodiscard]] bool drain(const ApiTable& api) noexcept;
+
+    /// @brief Reclaim the staging window after confirmed queue completion.
+    /// @details `OCL-003-26` requires a successful wait or a later blocking read on the same in-order queue.
+    /// @param[in] api Driver entry points with event support.
+    /// @throws None (noexcept).
+    /// @satisfies OCL-003-26
+    void retireCompleted(const ApiTable& api) noexcept;
+
+private:
+    ClEvent m_last { nullptr }; ///< Completion of all earlier writes in queue order.
+    std::size_t m_used { 0 }; ///< Bytes reserved in this staging window.
+};
+
+/// @brief Keep one typed argument list for a serialised kernel dispatch site.
+/// @details OpenCL 3.0 clSetKernelArg retains values until the next setter. Each kernel has one binding site.
+/// @tparam Args Fixed buffer and scalar types in kernel order.
+/// @satisfies OCL-003-24
+template <typename... Args> class KernelBindings {
+public:
+    /// @brief Submit changed values after the caller validates all buffer extents.
+    /// @details `OCL-003-24`. A partial failure invalidates the entire list before the next attempt.
+    /// @param[in] api Resolved driver functions.
+    /// @param[in] kernel Selected kernel.
+    /// @param[in] args Validated values in declaration order.
+    /// @return True if all arguments match the requested values.
+    /// @throws None (noexcept).
+    /// @satisfies OCL-003-24
+    [[nodiscard]] bool bind(const ApiTable& api, ClKernel kernel, const Args&... args) noexcept
+    {
+        ClUInt index = 0;
+        const bool success
+            = std::apply([&](Args&... prior) { return (update(api, kernel, index++, prior, args) && ...); }, m_values);
+        m_kernel = success ? kernel : nullptr;
+        return success;
+    }
+
+private:
+    /// @brief Compare the exact argument bytes, including floating-point sign bits.
+    /// @details `OCL-003-24`. Only successful setters populate the saved values.
+    /// @tparam T Argument type.
+    /// @param[in] api Resolved driver functions.
+    /// @param[in] kernel Selected kernel.
+    /// @param[in] index Argument position.
+    /// @param[in,out] prior Saved value.
+    /// @param[in] value Requested value.
+    /// @return True on a match or a successful setter.
+    /// @throws None (noexcept).
+    /// @satisfies OCL-003-24
+    template <typename T>
+    [[nodiscard]] bool update(
+        const ApiTable& api, ClKernel kernel, ClUInt index, T& prior, const T& value) const noexcept
+    {
+        if ((kernel == m_kernel) && (std::memcmp(&prior, &value, sizeof(T)) == 0))
+            return true;
+        if (api.setKernelArg(kernel, index, sizeof(T), &value) != clSuccess)
+            return false;
+        prior = value;
+        return true;
+    }
+
+    ClKernel m_kernel { nullptr }; ///< Kernel with a complete binding.
+    std::tuple<Args...> m_values {}; ///< Last successful values in signature order.
+};
+
+/// @brief Group the per-device decode bindings for invalidation before buffer release.
+/// @satisfies OCL-003-24
+struct DecodeBindings {
+    /// @brief Three buffers and two unsigned dimensions.
+    using Projection = KernelBindings<ClMem, ClMem, ClMem, ClUInt, ClUInt>;
+    Projection router {}; ///< Expert selection.
+    Projection dense {}; ///< Dense floating-point projection.
+    Projection small {}; ///< Split floating-point projection.
+    Projection split {}; ///< Split quantised projection.
+    Projection direct {}; ///< Direct quantised projection.
+    Projection tall {}; ///< Tall quantised projection.
+    Projection output {}; ///< Paired output projection.
+    KernelBindings<ClMem, ClMem, ClMem, ClMem, ClUInt, ClUInt, ClUInt, ClUInt> up {}; ///< Stream expansion.
+    KernelBindings<ClMem, ClMem, ClMem, ClMem, ClMem, ClUInt, ClUInt, ClUInt> combine {}; ///< Expert combination.
+    /// @brief Residual injection and normalisation.
+    KernelBindings<ClMem, ClMem, ClMem, ClMem, ClMem, ClUInt, ClUInt, ClUInt, ClUInt, float, ClUInt, ClUInt>
+        residual {};
+
+    /// @brief Select the argument list for the chosen quantised kernel.
+    /// @details `OCL-003-24` keeps separate lists for alternating projections.
+    /// @param[in] useSplit True for split reductions.
+    /// @param[in] useTall True for tall projections.
+    /// @param[in] useOutput True for paired output projections.
+    /// @return The binding state for the selected kernel.
+    /// @throws None (noexcept).
+    /// @satisfies OCL-003-24
+    [[nodiscard]] Projection& quantised(bool useSplit, bool useTall, bool useOutput) noexcept
+    {
+        if (useSplit)
+            return split;
+        if (useTall)
+            return tall;
+        return useOutput ? output : direct;
+    }
+};
 } // namespace detail
 
 /// @brief Runtime device selection options for `OpenCLBackend::create` (`REQ-008`, `OCL-001`, `OCL-005`).
@@ -181,6 +308,7 @@ protected:
     ClKernel m_kKvCacheAppend { nullptr }; ///< `herald_kv_cache_append` kernel.
     ClKernel m_kKvCacheAppendQuant { nullptr }; ///< `herald_kv_cache_append_quant` kernel.
     ClKernel m_kCausalConv1dSilu { nullptr }; ///< `herald_causal_conv1d_silu` kernel.
+    ClKernel m_kDeltaPrepareWave { nullptr }; ///< Single-wave DeltaNet preparation (OCL-003-27).
     ClKernel m_kDeltaNetPrepare { nullptr }; ///< `herald_deltanet_prepare` kernel.
     ClKernel m_kGatedRmsNormSilu { nullptr }; ///< `herald_gated_rms_norm_silu` kernel.
     ClKernel m_kAddRmsNorm { nullptr }; ///< `herald_add_rms_norm` kernel.
@@ -316,7 +444,7 @@ protected:
     ClMem m_pinnedBuf { nullptr }; ///< Persistent host-accessible `CL_MEM_ALLOC_HOST_PTR` staging buffer.
     std::byte* m_pinnedPtr { nullptr }; ///< Mapped host pointer for `m_pinnedBuf`, or `nullptr` if unavailable.
     std::size_t m_pinnedSize { 0 }; ///< Size of `m_pinnedBuf` in bytes.
-    mutable ClEvent m_pinnedWriteEvent { nullptr }; ///< In-flight async H2D write event guarding `m_pinnedPtr`.
+    mutable detail::StagedWrites m_stagedWrites {}; ///< Ordered writes into the mapped staging area.
     /// @brief `herald_amd_gfx1200_moe_matvec_q5_k_smallk` half-warp K=512 kernel (`OCL-005`).
     ClKernel m_kMoeMatVecQ5KSmallK { nullptr };
     /// @brief `herald_amd_gfx1200_moe_dedup_swiglu_q4_k` CSR small-batch kernel (`OCL-005`).
@@ -346,6 +474,7 @@ protected:
     std::string m_buildLog {}; ///< OpenCL program build log.
     std::size_t m_liveBuffers { 0 }; ///< Count of currently live `cl_mem` entries in `m_buffers`.
     std::vector<std::uint32_t> m_freeSlots {}; ///< Reusable free-list indices into `m_buffers`.
+    detail::DecodeBindings m_decodeBindings {}; ///< Bindings for live buffers only (OCL-003-24).
     std::vector<BufferEntry> m_buffers {}; ///< `O(1)` generation-tagged `cl_mem` buffer slot table.
 };
 

@@ -568,7 +568,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::hcResidualInjectAndNorm(
                 { params.normWeight, wElems * sizeof(float), &b[4] } });
         !ok)
         return ok;
-    if (!detail::setArgs(m_lib.api(), m_kHcResidualInjectAndNorm, 0, b[0], b[1], b[2], b[3], b[4],
+    if (!m_decodeBindings.residual.bind(m_lib.api(), m_kHcResidualInjectAndNorm, b[0], b[1], b[2], b[3], b[4],
             static_cast<ClUInt>(params.loDim), static_cast<ClUInt>(params.hcCount),
             static_cast<ClUInt>(params.hiddenDim), params.weightBroadcast ? ClUInt { 1U } : ClUInt { 0U }, params.eps,
             static_cast<ClUInt>(groups), static_cast<ClUInt>(params.batch)))

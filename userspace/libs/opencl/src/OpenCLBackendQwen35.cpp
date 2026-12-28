@@ -184,11 +184,11 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::deltaNetPrepare(
         return std::unexpected(compute::ErrorCode::InvalidShape);
     if (!std::isfinite(params.eps) || (params.eps <= 0.0F))
         return std::unexpected(compute::ErrorCode::InvalidParameter);
-    if (params.alphaOffset > std::numeric_limits<std::size_t>::max() - params.numVHeads)
-        return std::unexpected(compute::ErrorCode::InvalidSize);
     const std::optional<std::size_t> qkvElems = deltaNetQkvElems(params.numKHeads, params.numVHeads, params.stateDim);
+    if (!detail::validDeltaPrepareExtent(qkvElems, params.alphaOffset, params.numVHeads))
+        return std::unexpected(compute::ErrorCode::InvalidSize);
     const std::optional<std::size_t> vBytes   = floatBytes2D(params.numVHeads, params.stateDim);
-    const std::optional<std::size_t> qkvBytes = qkvElems ? floatBytes(*qkvElems) : std::nullopt;
+    const std::optional<std::size_t> qkvBytes = floatBytes(*qkvElems);
     const std::optional<std::size_t> hBytes   = floatBytes(params.numVHeads);
     const std::optional<std::size_t> aBytes   = floatBytes(params.alphaOffset + params.numVHeads);
     if (!vBytes || !qkvBytes || !hBytes || !aBytes)
@@ -201,11 +201,14 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::deltaNetPrepare(
             { params.betaRaw, *hBytes, &b[7] }, { params.dtBias, *hBytes, &b[8] }, { params.ssmA, *hBytes, &b[9] } });
         !ok)
         return ok;
-    if (!detail::setArgs(m_lib.api(), m_kDeltaNetPrepare, 0, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
+    // OCL-003-27. The generic reduction needs both waves, even for a 128-wide head.
+    const std::size_t local = detail::deltaPrepareLocalSize(params.stateDim, m_kDeltaPrepareWave != nullptr);
+    const ClKernel kernel   = local == 32U ? m_kDeltaPrepareWave : m_kDeltaNetPrepare;
+    if (!detail::setArgs(m_lib.api(), kernel, 0, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
             static_cast<ClUInt>(params.numKHeads), static_cast<ClUInt>(params.numVHeads),
             static_cast<ClUInt>(params.stateDim), params.eps, static_cast<ClUInt>(params.alphaOffset)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
-    return launch1DWithLocal(m_kDeltaNetPrepare, params.numVHeads * 64, 64);
+    return launch1DWithLocal(kernel, params.numVHeads * local, local);
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::gatedRmsNormSilu(

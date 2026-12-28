@@ -151,6 +151,7 @@ __kernel void herald_sigmoid_mul(__global float* dst, __global const float* a, _
 /// @param[in] conv_dim Number of independent convolution channels.
 /// @param[in] kernel_size Convolution kernel width (`>= 2`; typically `4` for Qwen3.5).
 /// @satisfies OCL-002-06
+/// @satisfies OCL-002-19
 __kernel void herald_causal_conv1d_silu(__global float* out, __global float* conv_state, __global const float* input,
     __global const float* weights, uint conv_dim, uint kernel_size)
 {
@@ -158,10 +159,24 @@ __kernel void herald_causal_conv1d_silu(__global float* out, __global float* con
     if (c >= conv_dim) {
         return;
     }
+    // OCL-002-19. OpenCL 1.2 section 6.12.7 gives vload3 and vstore3 a packed stride of three.
+    float x = input[c];
+    if (kernel_size == 4u) {
+        float3 history = vload3(c, conv_state);
+        float4 taps    = vload4(c, weights);
+        // Keep the original accumulation order. Each channel owns its three samples.
+        float sum = 0.0f;
+        sum += history.x * taps.x;
+        sum += history.y * taps.y;
+        sum += history.z * taps.z;
+        sum += x * taps.w;
+        vstore3((float3)(history.y, history.z, x), c, conv_state);
+        out[c] = sum / (1.0f + exp(-sum));
+        return;
+    }
     uint state_width = kernel_size - 1u;
     size_t s_base    = (size_t)c * (size_t)state_width;
     size_t w_base    = (size_t)c * (size_t)kernel_size;
-    float x          = input[c];
 
     float acc = 0.0f;
     for (uint k = 0u; k < state_width; ++k) {

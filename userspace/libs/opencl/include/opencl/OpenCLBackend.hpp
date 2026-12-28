@@ -121,6 +121,10 @@ public:
     [[nodiscard]] std::expected<void, compute::ErrorCode> upload(
         compute::BufferId dst, std::span<const std::byte> src, std::size_t dstOffset = 0) noexcept override;
 
+    /// @copydoc compute::Backend::uploadStaged
+    [[nodiscard]] std::expected<void, compute::ErrorCode> uploadStaged(
+        compute::BufferId dst, std::span<const std::byte> src) noexcept override;
+
     /// @copydoc compute::Backend::uploadAsync
     [[nodiscard]] std::expected<void, compute::ErrorCode> uploadAsync(
         compute::BufferId dst, std::span<const std::byte> src, std::size_t dstOffset = 0) noexcept override;
@@ -586,10 +590,6 @@ private:
     /// @brief Allocates and maps the optional pinned PCIe staging buffer.
     /// @throws None (noexcept).
     void initPinnedStaging() noexcept;
-
-    /// @brief Waits for any in-flight async pinned H2D DMA event and releases it (`OCL-003`).
-    /// @throws None (noexcept).
-    void waitAndResetPinnedWriteEvent() const noexcept;
 
     /// @brief Releases all internal scratch and pinned staging buffers.
     /// @throws None (noexcept).

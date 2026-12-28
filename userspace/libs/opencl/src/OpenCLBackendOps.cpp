@@ -321,9 +321,9 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::hcUpCombineQ80(
             { params.upWeightsQ80, *wBytes, &b[2] }, { params.loInjectInOut, *lBytes, &b[3] } });
         !ok)
         return ok;
-    if (!detail::setArgs(m_lib.api(), m_kHcUpCombineQ80, 0, b[0], b[1], b[2], b[3], static_cast<ClUInt>(params.hcCount),
-            static_cast<ClUInt>(params.hiddenDim), static_cast<ClUInt>(params.loDim),
-            static_cast<ClUInt>(params.batch)))
+    if (!m_decodeBindings.up.bind(m_lib.api(), m_kHcUpCombineQ80, b[0], b[1], b[2], b[3],
+            static_cast<ClUInt>(params.hcCount), static_cast<ClUInt>(params.hiddenDim),
+            static_cast<ClUInt>(params.loDim), static_cast<ClUInt>(params.batch)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     return launch2DWithLocal(m_kHcUpCombineQ80, params.hiddenDim * 32, params.batch, 32, 1);
 }

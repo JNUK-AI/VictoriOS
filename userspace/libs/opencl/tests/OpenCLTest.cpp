@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -527,6 +528,15 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
         downloadFloats(gpu, gddec, qwenVHeads), downloadFloats(cpu, cddec, qwenVHeads), "deltaNetPrepare decay parity");
     checkParity(
         downloadFloats(gpu, gdbet, qwenVHeads), downloadFloats(cpu, cdbet, qwenVHeads), "deltaNetPrepare beta parity");
+
+    // OCL-002-19. A second step consumes the packed history produced by the first.
+    expect(cpu.causalConv1dSilu({ cco, ccs, cci, ccw, qwenConvDim, qwenConvK }).has_value()
+            && gpu.causalConv1dSilu({ gco, gcs, gci, gcw, qwenConvDim, qwenConvK }).has_value(),
+        "causal convolution second step");
+    checkParity(
+        downloadFloats(gpu, gco, qwenConvDim), downloadFloats(cpu, cco, qwenConvDim), "second convolution output");
+    expect(downloadFloats(gpu, gcs, ccState.size()) == downloadFloats(cpu, ccs, ccState.size()),
+        "second convolution history");
 
     // 7. gatedRmsNormSilu (32 x 128).
     std::vector<float> grnW(qwenSsmDim);
@@ -3486,6 +3496,10 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
             expect(gpu.headRmsNormSigmoidMul({ gO, gS, gG, gW, nh, hd, 1e-6F, gOff }).has_value(), "gpu hrmnsm 128 ok");
             checkParity(downloadFloats(gpu, gO, src.size()), downloadFloats(cpu, cO, src.size()),
                 "hrmnsm 128 wave32 parity", 1e-4F);
+            // OCL-005-23. The runner overwrites the recurrent result before projection.
+            expect(gpu.headRmsNormSigmoidMul({ gS, gS, gG, gW, nh, hd, 1e-6F, gOff }).has_value(),
+                "in-place recurrent gate");
+            expect(downloadFloats(gpu, gS, src.size()) == downloadFloats(gpu, gO, src.size()), "in-place gate parity");
             for (auto id : { cS, cG, cW, cO })
                 (void)cpu.free(id);
             for (auto id : { gS, gG, gW, gO })
@@ -4163,6 +4177,169 @@ void checkPoolOrder(compute::Backend& backend, std::size_t length)
 
 } // namespace
 
+/// @brief Check ownership, wraparound and event failures with a delayed mock queue.
+/// @details `OCL-003-26` protects both submitted spans until the last event completes.
+TEST(OpenCLTest, StagedWrites)
+{
+    static unsigned writes, waits, releases;
+    static bool failWait, failWrite;
+    static int event;
+    static const void* submitted;
+    writes = waits = releases = 0;
+    failWait = failWrite = false;
+    opencl::ApiTable api {};
+    api.enqueueWriteBuffer
+        = [](opencl::ClCommandQueue, opencl::ClMem, opencl::ClBool blocking, std::size_t offset, std::size_t size,
+              const void* ptr, opencl::ClUInt, const opencl::ClEvent*, opencl::ClEvent* out) -> opencl::ClInt {
+        EXPECT_EQ(blocking, opencl::clFalse);
+        EXPECT_EQ(offset, 0U);
+        EXPECT_EQ(size, 4U);
+        if (failWrite)
+            return -1;
+        submitted = ptr;
+        ++writes;
+        *out = reinterpret_cast<opencl::ClEvent>(&event);
+        return opencl::clSuccess;
+    };
+    api.waitForEvents = [](opencl::ClUInt, const opencl::ClEvent*) -> opencl::ClInt {
+        ++waits;
+        return failWait ? -1 : opencl::clSuccess;
+    };
+    api.releaseEvent = [](opencl::ClEvent) -> opencl::ClInt {
+        ++releases;
+        return opencl::clSuccess;
+    };
+    opencl::detail::StagedWrites state {};
+    std::array<std::byte, 8> storage {};
+    std::array<std::byte, 4> row { std::byte { 1 } };
+    const auto append = [&] { return state.append(api, nullptr, nullptr, storage, row); };
+    EXPECT_FALSE(state.append(api, nullptr, nullptr, std::span(storage).first(3), row));
+    ASSERT_TRUE(append());
+    EXPECT_EQ(submitted, storage.data());
+    row[0]    = std::byte { 2 };
+    failWrite = true;
+    EXPECT_FALSE(append());
+    EXPECT_EQ(releases, 0U);
+    failWrite = false;
+    ASSERT_TRUE(append());
+    EXPECT_EQ(submitted, storage.data() + 4);
+    EXPECT_EQ(releases, 1U);
+    EXPECT_EQ(waits, 0U);
+    row[0]   = std::byte { 3 };
+    failWait = true;
+    EXPECT_FALSE(append());
+    EXPECT_EQ(writes, 2U);
+    EXPECT_EQ(storage[0], std::byte { 1 });
+    EXPECT_EQ(storage[4], std::byte { 2 });
+    failWait = false;
+    ASSERT_TRUE(append());
+    EXPECT_EQ(storage[0], row[0]);
+    ASSERT_TRUE(state.drain(api));
+    ASSERT_TRUE(state.drain(api));
+    EXPECT_EQ(waits, 3U);
+    EXPECT_EQ(releases, 3U);
+    ASSERT_TRUE(append());
+    state.retireCompleted(api);
+    state.retireCompleted(api);
+    ASSERT_TRUE(append());
+    EXPECT_EQ(submitted, storage.data());
+    EXPECT_EQ(waits, 3U);
+    state.retireCompleted(api);
+    EXPECT_EQ(releases, 5U);
+}
+
+/// @brief Check ordered single-key submissions across ring and pool boundaries.
+/// @details `OCL-003-25` and `OCL-002-18` preserve each older slot until pooling finishes.
+TEST(OpenCLTest, SingleKeySubmission)
+{
+    compute::QsaAppendAndPoolKeysParams p { { 1 }, { 2 }, { 3 }, { 4 }, 0, 1, 128, 4, 0, 10000.0F, 0, 1e-6F };
+    for (const std::size_t ratio : { 1U, 2U, 4U, 8U }) {
+        p.compressRatio = ratio;
+        for (p.posStart = 0; p.posStart < 48; ++p.posStart) {
+            const auto plan = opencl::detail::planKeySubmission(p);
+            ASSERT_TRUE(plan);
+            ASSERT_TRUE(plan->ringOffset);
+            EXPECT_EQ(*plan->ringOffset, (p.posStart % 16) * 128 * sizeof(float));
+            EXPECT_EQ(plan->poolEnd - plan->poolStart, ((p.posStart + 1) % ratio == 0) ? 1U : 0U);
+            for (std::size_t old = plan->poolStart * ratio; old < p.posStart; ++old)
+                EXPECT_NE(old % 16, p.posStart % 16);
+        }
+    }
+}
+
+/// @brief Check the batched path, aliases and invalid ranges before submission.
+/// @details `OCL-003-25` requires a separate raw ring for the single-command path.
+TEST(OpenCLTest, SingleKeyFallback)
+{
+    compute::QsaAppendAndPoolKeysParams p { { 1 }, { 2 }, { 3 }, { 4 }, 15, 18, 256, 4, 0, 10000.0F, 0, 1e-6F };
+    const auto batch = opencl::detail::planKeySubmission(p);
+    ASSERT_TRUE(batch);
+    EXPECT_FALSE(batch->ringOffset);
+    EXPECT_EQ(batch->poolStart, 3U);
+    EXPECT_EQ(batch->poolEnd, 8U);
+    p.batch = 1;
+    for (const auto id : { p.idxKPoolCache, p.kRaw, p.kNorm }) {
+        p.idxKRawRing    = id;
+        const auto alias = opencl::detail::planKeySubmission(p);
+        ASSERT_TRUE(alias);
+        EXPECT_FALSE(alias->ringOffset);
+    }
+    p.idxKRawRing = { 2 };
+    p.posStart    = std::numeric_limits<std::size_t>::max();
+    EXPECT_FALSE(opencl::detail::planKeySubmission(p));
+    p.posStart = 0;
+    p.batch    = 0;
+    EXPECT_FALSE(opencl::detail::planKeySubmission(p));
+    p.batch  = 1;
+    p.idxDim = 258;
+    EXPECT_FALSE(opencl::detail::planKeySubmission(p));
+    p.idxDim        = 128;
+    p.compressRatio = 0;
+    EXPECT_FALSE(opencl::detail::planKeySubmission(p));
+}
+
+/// @brief Check exact argument reuse and complete retries without a driver.
+/// @details OCL-003-24. Record each setter index, including the failing argument.
+TEST(OpenCLTest, DecodeBindings)
+{
+    static unsigned mask {};
+    static bool fail {};
+    opencl::ApiTable api {};
+    api.setKernelArg = [](opencl::ClKernel, opencl::ClUInt index, std::size_t, const void*) -> opencl::ClInt {
+        mask |= 1U << index;
+        return (fail && (index == 1U)) ? -1 : opencl::clSuccess;
+    };
+    std::array<int, 4> objects {};
+    const auto first  = reinterpret_cast<opencl::ClKernel>(&objects[0]);
+    const auto second = reinterpret_cast<opencl::ClKernel>(&objects[1]);
+    const auto a      = reinterpret_cast<opencl::ClMem>(&objects[2]);
+    const auto b      = reinterpret_cast<opencl::ClMem>(&objects[3]);
+    opencl::detail::KernelBindings<opencl::ClMem, opencl::ClUInt, float> bindings {};
+    mask = 0;
+    ASSERT_TRUE(bindings.bind(api, first, a, 32U, 0.0F));
+    EXPECT_EQ(mask, 7U);
+    mask = 0;
+    ASSERT_TRUE(bindings.bind(api, first, a, 32U, 0.0F));
+    EXPECT_EQ(mask, 0U);
+    ASSERT_TRUE(bindings.bind(api, first, b, 32U, -0.0F));
+    EXPECT_EQ(mask, 5U);
+    mask = 0;
+    fail = true;
+    EXPECT_FALSE(bindings.bind(api, first, a, 64U, 1.0F));
+    fail = false;
+    EXPECT_EQ(mask, 3U);
+    mask = 0;
+    ASSERT_TRUE(bindings.bind(api, first, b, 32U, -0.0F));
+    EXPECT_EQ(mask, 7U);
+    mask = 0;
+    ASSERT_TRUE(bindings.bind(api, second, b, 32U, -0.0F));
+    EXPECT_EQ(mask, 7U);
+    mask     = 0;
+    bindings = {};
+    ASSERT_TRUE(bindings.bind(api, second, b, 32U, -0.0F));
+    EXPECT_EQ(mask, 7U);
+}
+
 /// @brief Verify the sparse pool selector on the host and on available OpenCL devices.
 /// @details Exercise full selection, a late winner, tied zeros and incomplete tails (`OCL-005-15`).
 TEST(OpenCLTest, SparsePoolOrder)
@@ -4322,6 +4499,273 @@ TEST(OpenCLTest, SharedProjectionSelectors)
     }
 }
 
+/// @brief Verify the contiguous gate and its general fallback in the embedded profile.
+/// @details `OCL-005-23` reuses the input after the ordered reduction before replacing it.
+TEST(OpenCLTest, RecurrentGateReuse)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_head_rms_norm_sigmoid_mul(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel  = sources.back().substr(start, end - start);
+    std::size_t cursor = 0;
+    for (const auto marker : { "get_local_size(0) != 32u", "head_dim == 128u && gate_row_stride == 0u",
+             "vload4(lane, src + base)", "vload4(lane, gate + base + gate_offset)", "vload4(lane, weight)",
+             "herald_amd_gfx1200_sparse_sum(dot(activation, activation))", "vstore4(activation * inv * scale * sig",
+             "return;", "gate_row_stride > 0u", "herald_amd_gfx1200_wave32_sum" }) {
+        cursor = kernel.find(marker, cursor);
+        ASSERT_NE(cursor, std::string_view::npos);
+    }
+}
+
+/// @brief Check the in-place vector partition and final gate address.
+/// @details `OCL-005-23` permits any scalar offset, including an offset between vector boundaries.
+TEST(OpenCLTest, RecurrentGateBounds)
+{
+    for (const std::size_t offset : { 0U, 1U, 8192U }) {
+        std::array<unsigned int, 4096> visits {};
+        for (std::size_t head = 0; head < 32; ++head) {
+            for (std::size_t lane = 0; lane < 32; ++lane) {
+                const std::size_t first = head * 128 + lane * 4;
+                ASSERT_LE(first + 4, visits.size());
+                ASSERT_LE(offset + first + 4, offset + visits.size());
+                ASSERT_LE(lane * 4 + 4, 128U);
+                for (std::size_t i = first; i < first + 4; ++i)
+                    ++visits[i];
+            }
+        }
+        for (const auto count : visits)
+            EXPECT_EQ(count, 1U);
+    }
+}
+
+/// @brief Check launch selection and device index limits before binding buffers.
+/// @details OCL-003-27 keeps both generic fallbacks and rejects truncated argument ranges.
+TEST(OpenCLTest, DeltaPrepareLaunch)
+{
+    EXPECT_EQ(opencl::detail::deltaPrepareLocalSize(128, true), 32U);
+    EXPECT_EQ(opencl::detail::deltaPrepareLocalSize(128, false), 64U);
+    for (const auto width : { 64U, 127U, 129U, 256U })
+        EXPECT_EQ(opencl::detail::deltaPrepareLocalSize(width, true), 64U);
+    constexpr std::size_t limit = std::numeric_limits<opencl::ClUInt>::max();
+    EXPECT_FALSE(opencl::detail::validDeltaPrepareExtent(std::nullopt, 0, 32));
+    EXPECT_TRUE(opencl::detail::validDeltaPrepareExtent(8192, 32, 32));
+    EXPECT_TRUE(opencl::detail::validDeltaPrepareExtent(limit, limit - 32, 32));
+    EXPECT_FALSE(opencl::detail::validDeltaPrepareExtent(8192, limit - 31, 32));
+    EXPECT_FALSE(opencl::detail::validDeltaPrepareExtent(8192, std::numeric_limits<std::size_t>::max(), 1));
+    if constexpr (sizeof(std::size_t) > sizeof(opencl::ClUInt))
+        EXPECT_FALSE(opencl::detail::validDeltaPrepareExtent(limit + 1U, 0, 1));
+}
+
+/// @brief Compare both reduction orders using nonuniform values.
+/// @details OCL-005-22 preserves each ordered pair before the final five reduction levels.
+TEST(OpenCLTest, DeltaPrepareOrder)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_deltanet_prepare(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    EXPECT_EQ(kernel.find("barrier("), std::string_view::npos);
+    EXPECT_NE(kernel.find("get_local_size(0) != 32u"), std::string_view::npos);
+    EXPECT_NE(kernel.find("herald_amd_gfx1200_mix_lane_zero(q0 + q1)"), std::string_view::npos);
+    EXPECT_NE(kernel.find("herald_amd_gfx1200_mix_lane_zero(k0 + k1)"), std::string_view::npos);
+    std::array<float, 128> input {};
+    std::array<float, 64> generic {};
+    std::array<float, 32> wave {};
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = static_cast<float>((i * 71U) % 97U) / 31.0F;
+    for (std::size_t i = 0; i < generic.size(); ++i)
+        generic[i] = std::fma(input[i + 64], input[i + 64], input[i] * input[i]);
+    for (std::size_t i = 0; i < wave.size(); ++i) {
+        const float lower = std::fma(input[i + 64], input[i + 64], input[i] * input[i]);
+        const float upper = std::fma(input[i + 96], input[i + 96], input[i + 32] * input[i + 32]);
+        wave[i]           = lower + upper;
+    }
+    for (std::size_t stride = 32; stride > 0; stride /= 2) {
+        for (std::size_t i = 0; i < stride; ++i) {
+            generic[i] += generic[i + stride];
+            if (stride < 32)
+                wave[i] += wave[i ^ stride];
+            EXPECT_EQ(generic[i], wave[i]);
+        }
+    }
+}
+
+/// @brief Check the embedded single-token DeltaNet specialisation.
+/// @details OCL-005-21 requires one shared load barrier and three full-wave exchanges.
+TEST(OpenCLTest, DeltaStepExchanges)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_gated_deltanet_step(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    const auto fence  = kernel.find("barrier(CLK_LOCAL_MEM_FENCE)");
+    ASSERT_NE(fence, std::string_view::npos);
+    EXPECT_EQ(kernel.find("barrier(", fence + 1U), std::string_view::npos);
+    EXPECT_LT(kernel.find("get_local_size(0) != 256u"), fence);
+    EXPECT_LT(kernel.find("head_dim != 128u"), fence);
+    auto cursor = fence;
+    for (const auto exchange : { "ds_bpermute(peer, as_int(pred_part))",
+             "ds_bpermute((int)((lane & 15u) * sizeof(float)), as_int(err))", "ds_bpermute(peer, as_int(acc_part))" }) {
+        cursor = kernel.find(exchange, cursor);
+        ASSERT_NE(cursor, std::string_view::npos);
+    }
+}
+
+/// @brief Check all state addresses and the two shared vector layouts.
+/// @details OCL-005-21 keeps both partners in the same wave and writes each output once.
+TEST(OpenCLTest, DeltaColumnOwnership)
+{
+    std::array<unsigned int, 16384> visits {};
+    std::array<unsigned int, 128> outputs {};
+    for (unsigned int lid = 0; lid < 256; ++lid) {
+        const unsigned int lane   = lid & 31U;
+        const unsigned int side   = lane >> 4;
+        const unsigned int column = (lid >> 5) * 16U + (lane & 15U);
+        const unsigned int peer   = lid ^ 16U;
+        ASSERT_EQ(peer / 32, lid / 32);
+        ASSERT_EQ((peer / 32) * 16 + peer % 16, column);
+        ASSERT_EQ((peer / 16) % 2, 1U - side);
+        ASSERT_LT(column, outputs.size());
+        if (side == 0U)
+            ++outputs[column];
+        for (unsigned int i = 0; i < 64; ++i) {
+            const unsigned int row  = side * 64 + i;
+            const unsigned int slot = 2 * (row & 63U) + (row >> 6);
+            ASSERT_EQ(slot, 2 * i + side);
+            ASSERT_LT(slot, 128U);
+            const unsigned int address = row * 128 + column;
+            ASSERT_LT(address, visits.size());
+            ++visits[address];
+        }
+    }
+    for (const auto count : visits)
+        EXPECT_EQ(count, 1U);
+    for (const auto count : outputs)
+        EXPECT_EQ(count, 1U);
+}
+
+/// @brief Check the specialised router schedule and the final permitted addresses.
+/// @details OCL-005-20 keeps the vector order in every lane and uses the verified lane-zero tree.
+TEST(OpenCLTest, RouterScoreOrder)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_matvec_f32(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    EXPECT_NE(kernel.find("rows == 256u && cols == 2048u"), std::string_view::npos);
+    EXPECT_NE(kernel.find("weights + r * 512u"), std::string_view::npos);
+    EXPECT_NE(kernel.find("#pragma unroll 4"), std::string_view::npos);
+    EXPECT_NE(kernel.find("i < 16u"), std::string_view::npos);
+    EXPECT_NE(kernel.find("l + 32u * i"), std::string_view::npos);
+    EXPECT_NE(kernel.find("herald_amd_gfx1200_mix_lane_zero(acc)"), std::string_view::npos);
+    EXPECT_NE(kernel.find("else if ((cols & 3u) == 0u)"), std::string_view::npos);
+    std::array<unsigned int, 2048> visits {};
+    for (unsigned int lane = 0; lane < 32; ++lane) {
+        unsigned int original = lane;
+        for (unsigned int i = 0; i < 16; ++i) {
+            const unsigned int vector = lane + 32 * i;
+            ASSERT_EQ(vector, original);
+            ASSERT_LE((255 * 512 + vector + 1) * 4, 256 * 2048U);
+            ASSERT_LE(4 * vector + 4, visits.size());
+            for (unsigned int element = 0; element < 4; ++element)
+                ++visits[4 * vector + element];
+            original += 32;
+        }
+        EXPECT_GE(original, 512U);
+    }
+    for (const auto count : visits)
+        EXPECT_EQ(count, 1U);
+}
+
+/// @brief Verify both lookup banks for every four-bit IQ4_XS expert weight.
+/// @details OCL-005-19 keeps the GGUF table order for both nibbles of each byte.
+TEST(OpenCLTest, ExpertIq4RegisterLookup)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("static inline float4 herald_amd_gfx1200_expert_iq4_values(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto helper = sources.back().substr(start, end - start);
+    ASSERT_NE(helper.find("indices & 0x07070707u"), std::string_view::npos);
+    ASSERT_NE(helper.find("0x03020100u | ((indices >> 1) & 0x04040404u)"), std::string_view::npos);
+    ASSERT_NE(helper.find("__builtin_amdgcn_perm(upper, lower, bank)"), std::string_view::npos);
+    const auto kernelStart = sources.back().find("__kernel void herald_amd_gfx1200_moe_fused_swiglu_iq4_xs(");
+    ASSERT_NE(kernelStart, std::string_view::npos);
+    const auto kernel = sources.back().substr(kernelStart, sources.back().find("\n}", kernelStart) - kernelStart);
+    ASSERT_EQ(kernel.find("__local"), std::string_view::npos);
+    ASSERT_EQ(kernel.find("barrier("), std::string_view::npos);
+    for (unsigned int value = 0; value < 256; ++value) {
+        const unsigned int word = (value * 0x01010101U) ^ 0x81f07800U;
+        for (const unsigned int shift : { 0U, 4U }) {
+            const unsigned int indices = word >> shift;
+            const unsigned int pick    = indices & 0x07070707U;
+            const unsigned int bank    = 0x03020100U | ((indices >> 1) & 0x04040404U);
+            for (unsigned int pos = 0; pos < 4; ++pos) {
+                const unsigned int selector = (bank >> (8 * pos)) & 255U;
+                ASSERT_LT(selector, 8U);
+                ASSERT_EQ(selector % 4, pos);
+                const unsigned int index    = (selector / 4) * 8 + ((pick >> (8 * (selector % 4))) & 7U);
+                const unsigned int expected = (word >> (8 * pos + shift)) & 15U;
+                ASSERT_EQ(gguf::iq4NlValues[index], gguf::iq4NlValues[expected]);
+            }
+        }
+    }
+}
+
+/// @brief Check both ordered Q8_0 scales for every stream in a four-lane group.
+/// @details Exercise all Wave32 selectors and the last packed row under OCL-005-18.
+TEST(OpenCLTest, HyperConnectionUpScales)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_hc_up_combine_q8_0(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    ASSERT_NE(kernel.find("lo_dim == 256u && hc_count == 4u"), std::string_view::npos);
+    ASSERT_NE(kernel.find("base0 + (size_t)(lane & 3u) * stream_bytes"), std::string_view::npos);
+    ASSERT_NE(kernel.find("owner + 4u * 34u"), std::string_view::npos);
+    ASSERT_NE(kernel.find("vload_half2(0, (__private const half*)&scales[stream])"), std::string_view::npos);
+    const std::array<std::string_view, 4> selectors { "0x00", "0x55", "0xaa", "0xff" };
+    std::size_t cursor = 0;
+    for (const auto selector : selectors) {
+        cursor = kernel.find("__builtin_amdgcn_mov_dpp(bits, " + std::string(selector), cursor);
+        ASSERT_NE(cursor, std::string_view::npos);
+        ++cursor;
+    }
+    constexpr unsigned int hidden = 2048;
+    for (unsigned int lane = 0; lane < 32; ++lane) {
+        for (unsigned int stream = 0; stream < 4; ++stream) {
+            const unsigned int control = 0x55U * stream;
+            const unsigned int owner   = (lane & ~3U) | ((control >> (2 * (lane & 3U))) & 3U);
+            ASSERT_EQ(owner / 8, lane / 8);
+            for (unsigned int part = 0; part < 2; ++part) {
+                const unsigned int block  = owner / 8 + 4 * part;
+                const unsigned int row    = (owner % 4 + 1) * hidden - 1;
+                const unsigned int column = 4 * lane + 128 * part;
+                ASSERT_EQ(row * 8 + block, ((stream + 1) * hidden - 1) * 8 + column / 32);
+                ASSERT_LE((row * 8 + block) * sizeof(gguf::BlockQ80) + 2 + column % 32 + 4, 2228224U);
+                ASSERT_LE(column + 4, 256U);
+            }
+        }
+    }
+}
+
 /// @brief Verify the four-wave projection against the original block schedule.
 /// @details Exercise the final row and every input position for both hyper-connection projections (OCL-005-11,
 /// OCL-005-16).
@@ -4390,6 +4834,66 @@ TEST(OpenCLTest, OutputProjectionLayout)
         EXPECT_EQ(count, 1U);
     EXPECT_EQ(rows * rowBytes, 8912896U);
     EXPECT_EQ(1024U * 2U * sizeof(float), 8192U);
+}
+
+/// @brief Restrict the paired projection to complete output and vocabulary shapes.
+/// @details OCL-003-23 keeps missing kernels, unsplit heads and adjacent shapes on their previous paths.
+TEST(OpenCLTest, PairedProjectionDispatch)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_output_pair(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    EXPECT_TRUE(opencl::detail::usePairedQ80(2048U, 4096U, true));
+    EXPECT_FALSE(opencl::detail::usePairedQ80(2048U, 4096U, false));
+    for (const std::size_t rows : { 99328U, 124160U, 148992U }) {
+        EXPECT_TRUE(opencl::detail::usePairedQ80(rows, 2048U, true));
+        EXPECT_NE(kernel.find("rows == " + std::to_string(rows) + "u"), std::string_view::npos);
+        EXPECT_FALSE(opencl::detail::usePairedQ80(rows, 2048U, false));
+        EXPECT_FALSE(opencl::detail::useTallQ80(rows, 2048U, true));
+        EXPECT_FALSE(opencl::detail::usePairedQ80(rows - 1U, 2048U, true));
+        EXPECT_FALSE(opencl::detail::usePairedQ80(rows + 1U, 2048U, true));
+        EXPECT_FALSE(opencl::detail::usePairedQ80(rows, 2016U, true));
+        EXPECT_FALSE(opencl::detail::usePairedQ80(rows, 2080U, true));
+        EXPECT_FALSE(opencl::detail::usePairedQ80(rows, 4096U, true));
+    }
+    for (const std::size_t rows : { 260U, 2048U, 8192U, 12288U, 248320U })
+        EXPECT_FALSE(opencl::detail::usePairedQ80(rows, 2048U, true));
+}
+
+/// @brief Check the last row pair in each packed vocabulary partition.
+/// @details OCL-005-13 requires exact input coverage and bounds for both weight rows and the two logits.
+TEST(OpenCLTest, VocabularyProjectionLayout)
+{
+    constexpr std::size_t rowBytes = 64U * sizeof(gguf::BlockQ80);
+    for (const std::size_t rows : { 99328U, 124160U, 148992U }) {
+        const std::size_t weights = rows == 99328U ? 216137728U : (rows == 124160U ? 270172160U : 324206592U);
+        const std::size_t logits  = rows == 99328U ? 397312U : (rows == 124160U ? 496640U : 595968U);
+        const std::size_t pair    = rows / 2 - 1;
+        ASSERT_EQ((2 * pair + 2) * rowBytes, weights);
+        ASSERT_EQ((2 * pair + 2) * sizeof(float), logits);
+        std::array<unsigned int, 2048> visits {};
+        for (std::size_t lane = 0; lane < 32; ++lane) {
+            for (std::size_t i = 0; i < 16; ++i) {
+                const auto owner  = 4 * (lane / 4) + i % 4;
+                const auto block  = owner / 8 + 4 * (i - i % 4 + owner % 4);
+                const auto input  = lane * 4 + i * 128;
+                const auto offset = (lane % 8) * 4;
+                ASSERT_EQ(input, block * 32 + offset);
+                ASSERT_LE(input + 4, visits.size());
+                const auto first = 2 * pair * rowBytes + block * sizeof(gguf::BlockQ80);
+                ASSERT_LE(first + 2 + offset + 4, (rows - 1) * rowBytes);
+                ASSERT_LE(first + rowBytes + 2 + offset + 4, weights);
+                for (std::size_t j = 0; j < 4; ++j)
+                    ++visits[input + j];
+            }
+        }
+        for (const auto count : visits)
+            EXPECT_EQ(count, 1U);
+    }
 }
 
 /// @brief Check both scale indices for every lane and iteration of the paired projection.
@@ -4467,6 +4971,76 @@ TEST(OpenCLTest, HyperConnectionLaneZero)
     EXPECT_EQ(shifted.front().size(), 32U);
 }
 
+/// @brief Check every bit of the packed expert header against the GGUF decoders.
+/// @details OCL-005-17. A zero weight isolates the minimum. A unit weight also exposes the scale.
+TEST(OpenCLTest, ExpertScalePairs)
+{
+    gguf::BlockQ4K four {};
+    gguf::BlockQ5K five {};
+    four.d    = gguf::float32ToFp16(1.0F);
+    four.dmin = four.d;
+    five.d    = four.d;
+    five.dmin = four.d;
+    for (std::size_t index = 1; index < 128; index += 32) {
+        four.qs[index] = 0x11U;
+        five.qs[index] = 0x11U;
+    }
+    std::array<float, gguf::superBlockElements> decodedFour {};
+    std::array<float, gguf::superBlockElements> decodedFive {};
+    for (std::size_t bit = 0; bit < 96; ++bit) {
+        for (const std::uint32_t fill : { 0U, 0xffffffffU }) {
+            std::array<std::uint32_t, 3> words { fill, fill, fill };
+            words[bit / 32] ^= 1U << (bit % 32);
+            std::memcpy(four.scales, words.data(), sizeof(four.scales));
+            std::memcpy(five.scales, words.data(), sizeof(five.scales));
+            gguf::dequantizeQ4K(four, decodedFour);
+            gguf::dequantizeQ5K(five, decodedFive);
+            for (std::size_t chunk = 0; chunk < 4; ++chunk) {
+                const auto shift  = (chunk % 2) * 16;
+                const auto pair   = ((words[0] >> shift) & 0xffffU) | ((words[1] >> shift) << 16);
+                const auto tail   = words[2] >> shift;
+                const auto low    = (tail & 0x0f0fU) | ((tail & 0xf0f0U) << 12);
+                const auto upper  = (pair >> 2) & 0x30303030U;
+                const auto packed = chunk < 2 ? pair & 0x3f3f3f3fU : low | upper;
+                for (std::size_t side = 0; side < 2; ++side) {
+                    const auto index   = chunk * 64 + side * 32;
+                    const auto scale   = static_cast<float>((packed >> (8 * side)) & 255U);
+                    const auto minimum = static_cast<float>((packed >> (16 + 8 * side)) & 255U);
+                    ASSERT_EQ(decodedFour[index], -minimum);
+                    ASSERT_EQ(decodedFour[index + 1], scale - minimum);
+                    ASSERT_EQ(decodedFive[index], -minimum);
+                    ASSERT_EQ(decodedFive[index + 1], scale - minimum);
+                }
+            }
+        }
+    }
+}
+
+/// @brief Check the embedded expert paths without a device.
+/// @details OCL-005-17 requires both rows to decode packed fields. OCL-005-11 restricts the fused sums to lane zero.
+TEST(OpenCLTest, ExpertScaleConsumers)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto source = sources.back();
+    for (const std::string_view name : { "moe_fused_swiglu_q4_k", "moe_fused_swiglu_q5_k", "moe_matvec_q5_k_smallk" }) {
+        const auto start = source.find("__kernel void herald_amd_gfx1200_" + std::string(name) + "(");
+        ASSERT_NE(start, std::string_view::npos);
+        const auto end = source.find("\n}", start);
+        ASSERT_NE(end, std::string_view::npos);
+        const auto kernel = source.substr(start, end - start);
+        const auto first  = kernel.find("herald_amd_gfx1200_expert_scales(");
+        ASSERT_NE(first, std::string_view::npos);
+        EXPECT_NE(kernel.find("herald_amd_gfx1200_expert_scales(", first + 1), std::string_view::npos);
+        EXPECT_EQ(kernel.find("unpack_k4_chunk("), std::string_view::npos);
+        if (name.starts_with("moe_fused")) {
+            EXPECT_NE(kernel.find("herald_amd_gfx1200_mix_lane_zero(acc_g)"), std::string_view::npos);
+            EXPECT_NE(kernel.find("herald_amd_gfx1200_mix_lane_zero(acc_u)"), std::string_view::npos);
+            EXPECT_NE(kernel.find("if (l == 0u)"), std::string_view::npos);
+        }
+    }
+}
+
 /// @brief Compare packed fifth bits with the GGUF decoder without an OpenCL device.
 /// @details OCL-005-12 covers all eight sub-blocks and adjacent byte boundaries.
 TEST(OpenCLTest, ExpertQ5PackedWeights)
@@ -4520,6 +5094,52 @@ TEST(OpenCLTest, RouterRankStores)
         EXPECT_GT(store, guard);
         EXPECT_TRUE(router.substr(store + output.size()).starts_with("lane]"));
         EXPECT_EQ(router.rfind(output), store);
+    }
+}
+
+/// @brief Check the embedded four-tap specialisation and fallback.
+/// @details `OCL-002-19` preserves channel bounds, tap order and the oldest-first shift.
+TEST(OpenCLTest, FourTapDecode)
+{
+    for (const auto profile : { "generic", "amd/gfx1200" }) {
+        const auto sources = opencl::kernelSourcesForProfile(profile);
+        ASSERT_GE(sources.size(), 4U);
+        const std::string_view source = sources[3];
+        const auto start              = source.find("__kernel void herald_causal_conv1d_silu(");
+        ASSERT_NE(start, std::string_view::npos);
+        const auto end = source.find("\n}", start);
+        ASSERT_NE(end, std::string_view::npos);
+        const auto kernel  = source.substr(start, end - start);
+        std::size_t cursor = 0;
+        for (const auto marker : { "c >= conv_dim", "kernel_size == 4u", "vload3(c, conv_state)", "vload4(c, weights)",
+                 "history.x * taps.x", "history.y * taps.y", "history.z * taps.z", "x * taps.w",
+                 "vstore3((float3)(history.y, history.z, x), c, conv_state)", "return;", "kernel_size - 1u" }) {
+            cursor = kernel.find(marker, cursor);
+            ASSERT_NE(cursor, std::string_view::npos);
+        }
+    }
+}
+
+/// @brief Check the three-sample window over consecutive tokens and adjacent channels.
+/// @details `OCL-002-19` uses packed triples with no padding before the next channel.
+TEST(OpenCLTest, FourTapHistory)
+{
+    constexpr std::size_t channels = 8192;
+    std::vector<float> history(3 * channels, 0.0F);
+    std::vector<float> expected(history);
+    for (std::size_t token = 0; token < 6; ++token) {
+        for (std::size_t channel = 0; channel < channels; ++channel) {
+            const std::size_t base = 3 * channel;
+            const float sample     = static_cast<float>(token * channels + channel + 1);
+            const std::array<float, 3> next { history[base + 1], history[base + 2], sample };
+            std::copy(next.begin(), next.end(), history.data() + base);
+            for (std::size_t tap = 0; tap < 3; ++tap) {
+                const std::size_t age = 2U - tap;
+                if (token >= age)
+                    expected[base + tap] = static_cast<float>((token - age) * channels + channel + 1);
+            }
+        }
+        EXPECT_EQ(history, expected);
     }
 }
 

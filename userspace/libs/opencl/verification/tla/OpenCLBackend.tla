@@ -3,7 +3,7 @@
  * Standalone formal specification for the reusable lib/opencl dlopen runtime
  * and device resource lifecycle.
  * Scoped strictly to Herald requirements: REQ-008, REQ-009, REQ-010, REQ-011.
- * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16.
+ * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-003-24, OCL-003-25, OCL-002-18, OCL-002-19, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16, OCL-005-17, OCL-005-18, OCL-005-19, OCL-005-20, OCL-005-21, OCL-005-22, OCL-005-23, OCL-003-27.
  *
  * Normative references:
  *   - POSIX.1-2024 (dlopen / dlsym / dlclose)
@@ -12,6 +12,72 @@
 EXTENDS Naturals, TLC, Sequences
 
 CONSTANT MaxBuffers, MaxOps
+
+(* OCL-005-21. A pair in one wave owns a whole column.
+   The inverse mapping proves unique ownership of both ordered halves. *)
+DeltaColumnInv ==
+    \A lid \in 0..255 :
+        LET wave == lid \div 32
+            side == (lid \div 16) % 2
+            col == wave * 16 + (lid % 16)
+            peer == wave * 32 + (1 - side) * 16 + (lid % 16)
+            owner == wave * 32 + (lid % 16)
+            slot == 2 * (col % 64) + (col \div 64)
+        IN /\ peer \div 32 = wave
+           /\ peer % 16 = lid % 16
+           /\ (peer \div 16) % 2 = 1 - side
+           /\ col < 128
+           /\ (col \div 16) * 32 + side * 16 + (col % 16) = lid
+           /\ (side * 64 + 63) * 128 + col < 16384
+           /\ owner = IF side = 0 THEN lid ELSE peer
+           /\ slot < 128
+           /\ 64 * (slot % 2) + (slot \div 2) = col
+
+(* OCL-005-22. Preserve each pair of squares and the order of both
+   children at every node of the original shared reduction. *)
+RECURSIVE SharedLeaves(_, _), WaveLeaves(_, _)
+SharedLeaves(lane, stride) ==
+    IF stride = 64 THEN <<lane, lane + 64>>
+    ELSE SharedLeaves(lane, 2 * stride) \o SharedLeaves(lane + stride, 2 * stride)
+WaveLeaves(lane, stride) ==
+    IF stride = 32 THEN <<lane, lane + 64, lane + 32, lane + 96>>
+    ELSE WaveLeaves(lane, 2 * stride) \o WaveLeaves(lane + stride, 2 * stride)
+
+DeltaPrepareInv ==
+    /\ SharedLeaves(0, 1) = WaveLeaves(0, 1)
+    /\ \A lane \in 0..31, part \in 0..3 :
+        LET index == lane + 32 * part
+        IN /\ index < 128
+           /\ index % 32 = lane
+           /\ index \div 32 = part
+    /\ \A keys \in {1, 2, 8, 16, 32}, head \in 0..31 :
+        /\ (keys + (head % keys)) * 128 + 127 < 2 * keys * 128
+        /\ (2 * keys + head) * 128 + 127 < (2 * keys + 32) * 128
+
+(* OCL-003-27. Leave the generic launch intact for all other shapes. *)
+DeltaLaunchInv ==
+    \A width \in {64, 127, 128, 129, 256}, available \in BOOLEAN :
+        LET localSize == IF available /\ width = 128 THEN 32 ELSE 64
+        IN /\ (localSize = 32 => available /\ width = 128)
+           /\ (localSize = 64 => ~available \/ width # 128)
+           /\ (32 * localSize) \div localSize = 32
+
+(* OCL-002-19. One packed triple and four coefficients belong to each channel.
+   Compare the retained samples with the sequential shift for all binary windows. *)
+FourTapInv ==
+    /\ \A n \in {1, 31, 32, 33, 8192} : \A c \in {0, n-1} :
+        LET stateBase == 3 * c
+            weightBase == 4 * c
+        IN /\ stateBase + 2 < 3 * n
+           /\ weightBase + 3 < 4 * n
+           /\ \A k \in 0..2 : (stateBase + k) \div 3 = c
+           /\ \A k \in 0..3 : (weightBase + k) \div 4 = c
+    /\ \A h \in [1..3 -> 0..1], x \in 0..1 :
+        LET taps == <<h[1], h[2], h[3], x>>
+            first == [h EXCEPT ![1] = h[2]]
+            second == [first EXCEPT ![2] = first[3]]
+        IN /\ taps = Append(h, x)
+           /\ <<h[2], h[3], x>> = [second EXCEPT ![3] = x]
 
 Phases == {"Unloaded", "Loaded", "Ready", "Closed"}
 
@@ -236,6 +302,24 @@ ExpertOrderedInv ==
         \A n \in 1..17 :
             OrderedBlocks(n, width) = [i \in 0..(n-1) |-> i]
 
+(* OCL-005-17. Label every output bit by its source in the 12-byte GGUF header.
+   The packed word orders the two scales before the two minima. *)
+ExpertScaleInv ==
+    \A chunk \in 0..3, field \in 0..3, bit \in 0..5 :
+        LET kind == field \div 2
+            group == 2*chunk + (field % 2)
+            pair == 2*(chunk % 2) + (field % 2)
+            direct == 8*(4*kind + pair) + bit
+            packed == IF chunk < 2 THEN direct
+                      ELSE IF bit < 4 THEN 64 + 8*pair + 4*kind + bit
+                      ELSE direct + 2
+            reference == IF group < 4 THEN 32*kind + 8*group + bit
+                         ELSE IF bit >= 4 THEN 32*kind + 8*(group-4) + bit + 2
+                         ELSE 8*(group+4) + 4*kind + bit
+        IN /\ packed = reference
+           /\ packed \in 0..95
+           /\ 8*field + bit < 32
+
 ExpertBlockOrderInv ==
     /\ ExpertPackedInv
     /\ ExpertOrderedInv
@@ -272,7 +356,7 @@ Q80WaveInv ==
         [i \in 0..15 |-> ((lid % 32) \div 8) + 4 * i]
         = [i \in 0..15 |-> ((lid \div 8) % 4) + 4 * i]
 
-(* OCL-005-11. Each pair represents an ordered binary addition.
+(* OCL-005-11. Mixing and fused expert projections only consume lane zero. Each pair represents an ordered binary addition.
    A row shift only needs to match the butterfly on surviving lanes. *)
 MixPair(tree, step, shift) ==
     [lane \in 0..31 |->
@@ -305,6 +389,24 @@ SparseWaveInv ==
             /\ head \div 8 = (group*waves) \div 8
             /\ (head*16 + split)*256 + 255 < 16*16*256
 
+(* OCL-005-23. SparseWaveInv proves the partners at strides below 16.
+   Each lane retains exactly the four elements it can overwrite after the sum. *)
+RecurrentGateInv ==
+    /\ \A width \in {127,128,129,256}, stride \in {0,12288} :
+         LET direct == width = 128 /\ stride = 0
+         IN direct => width = 4 * 32 /\ stride = 0
+    /\ \A lane \in 0..31, part \in 0..3 :
+         LET d == lane * 4 + part
+         IN /\ d < 128
+            /\ d \div 4 = lane
+            /\ d % 4 = part
+            /\ (IF lane < 16 THEN lane + 16 ELSE lane - 16) \in 0..31
+    /\ \A head \in 0..31, offset \in {0,1,8192} :
+         LET last == head * 128 + 127
+         IN /\ last < 4096
+            /\ offset + last < offset + 4096
+            /\ (offset = 8192 => offset + last < 12288)
+
 MixLaneZeroInv ==
     LET inputTree == [i \in 0..31 |-> i]
         a == MixPair(inputTree, 16, FALSE)
@@ -320,14 +422,17 @@ MixLaneZeroInv ==
 (* OCL-003-23. Only the RDNA4 registry supplies the extra slots.
    Include split reductions and neighbouring shapes in the fallback checks. *)
 OutputDispatchInv ==
-    \A extra \in BOOLEAN, rows \in {260, 2047, 2048, 2049, 8191, 8192, 8193, 12287, 12288, 12289},
+    \A extra \in BOOLEAN, rows \in {260, 2047, 2048, 2049, 8191, 8192, 8193, 12287, 12288, 12289,
+                                    99327, 99328, 99329, 124159, 124160, 124161, 148991, 148992, 148993, 248320},
        cols \in {512, 2016, 2048, 2080, 4064, 4096, 4128} :
         LET selected == IF rows <= 320 /\ cols >= 2048 /\ extra THEN "split"
-                        ELSE IF rows = 2048 /\ cols = 4096 /\ extra THEN "pair"
+                        ELSE IF extra /\ ((rows = 2048 /\ cols = 4096)
+                                          \/ (rows \in {99328, 124160, 148992} /\ cols = 2048)) THEN "pair"
                         ELSE IF rows \in {8192, 12288} /\ cols = 2048 /\ extra THEN "tall"
                         ELSE "general"
         IN /\ (selected = "tall") <=> (extra /\ <<rows, cols>> \in {<<8192, 2048>>, <<12288, 2048>>})
-           /\ (selected = "pair") <=> (extra /\ <<rows, cols>> = <<2048, 4096>>)
+           /\ (selected = "pair") <=> (extra /\ <<rows, cols>> \in
+                    {<<2048, 4096>>, <<99328, 2048>>, <<124160, 2048>>, <<148992, 2048>>})
 
 (* OCL-005-13. Each group writes one pair. The last possible
    group, block and byte bound all earlier addresses by monotonicity.
@@ -365,6 +470,27 @@ OutputScaleInv ==
                LET address == (128 * row + block) * 34
                IN /\ address % 2 = 0
                   /\ address + 2 <= 8912896
+
+(* OCL-005-13. OutputScaleInv proves the same quartet mapping for iterations 0..15.
+   The final pair bounds earlier pairs because the packed stride is positive. *)
+VocabularyPairInv ==
+    \A rows \in {99328, 124160, 148992} :
+        LET groups == rows \div 2
+            weightBytes == IF rows = 99328 THEN 216137728 ELSE IF rows = 124160 THEN 270172160 ELSE 324206592
+            outputBytes == IF rows = 99328 THEN 397312 ELSE IF rows = 124160 THEN 496640 ELSE 595968
+        IN /\ groups * 2 = rows
+           /\ groups * 32 = rows * 16
+           /\ rows * 2176 = weightBytes
+           /\ rows * 4 = outputBytes
+           /\ \A lane \in 0..31, i \in 0..15 :
+              LET block == lane \div 8 + 4*i
+                  sub == 4*(lane % 8)
+                  address == (groups-1)*4352 + 2176 + 34*block
+              IN /\ block < 64
+                 /\ address % 2 = 0
+                 /\ address + 2 + sub + 4 <= weightBytes
+                 /\ lane*4 + 128*i = block*32 + sub
+                 /\ (lane*4 + 128*i + 4)*4 <= 8192
 
 (* OCL-005-01, OCL-005-16. Both waves use the same four selector bytes.
    MixLaneZeroInv covers the reduction. Q80WaveInv bounds the row pair. *)
@@ -405,6 +531,86 @@ MixDownScaleInv ==
            /\ (4 * lid + i * 512 + 4) * 4 <= 32768
     /\ {lid \div 32 : lid \in {0, 32, 64, 96}} = 0..3
     /\ (259 + 1) * 4 = 1040
+
+(* OCL-005-18. Each quartet broadcasts two half scales per stream.
+   The last output coordinate bounds all earlier rows. *)
+MixUpScaleInv ==
+    \A lane \in 0..31, stream \in 0..3, part \in 0..1 :
+        LET owner == 4 * (lane \div 4) + stream
+            block == owner \div 8 + 4 * part
+            offset == 4 * (lane % 8)
+            row == (owner % 4) * 2048 + 2047
+            address == 272 * row + 34 * block
+        IN /\ owner \in 0..31
+           /\ owner \div 4 = lane \div 4
+           /\ row = stream * 2048 + 2047
+           /\ block = lane \div 8 + 4 * part
+           /\ address % 2 = 0
+           /\ address + 2 + offset + 4 <= 2228224
+           /\ 32 * block + offset + 4 <= 256
+
+(* OCL-005-19. The first two permutations select one byte in each
+   eight-entry bank. The last selects the same position in the chosen bank.
+   MixLaneZeroInv covers the unchanged lane-zero addition tree. *)
+ExpertNibbleInv ==
+    \A byte \in 0..255, pos \in 0..3, half \in 0..1 :
+        LET idx == IF half = 0 THEN byte % 16 ELSE byte \div 16
+            pick == idx % 8
+            selector == pos + 4 * (idx \div 8)
+        IN /\ pick \in 0..7
+           /\ selector \in 0..7
+           /\ selector % 4 = pos
+           /\ 8 * (selector \div 4) + pick = idx
+
+(* OCL-005-20. Check the ordered vector offsets and bounds for every lane.
+   MixLaneZeroInv checks the addition tree that produces the score. *)
+RouterScoreInv ==
+    \A lane \in 0..31, i \in 0..15 :
+        LET column == 4 * lane + i * 128
+            last == 255 * 2048 + column + 3
+        IN /\ column = 4 * (lane + 32 * i)
+           /\ column % 4 = 0
+           /\ column + 3 < 2048
+           /\ last < 524288
+           /\ (column \div 4) % 32 = lane
+           /\ column \div 128 = i
+
+(* OCL-003-24: two argument slots. A failed prefix, a different kernel
+   or a released buffer forces every slot through the setter again. *)
+DecodeBindingInv ==
+    \A prior, requested \in [1..2 -> 0..1], completed \in 0..2,
+       sameKernel, live \in BOOLEAN :
+        LET valid == completed = 2 /\ sameKernel /\ live
+            writes == {i \in 1..2 : ~valid \/ prior[i] # requested[i]}
+            result == [i \in 1..2 |-> IF i \in writes THEN requested[i] ELSE prior[i]]
+        IN result = requested /\ (~valid => writes = 1..2)
+
+(* OCL-003-25 and OCL-002-18. Check two full ring turns, including
+   all supported compression ratios. The closing key comes from input. *)
+SingleKeyInv ==
+    \A pos \in 0..31, ratio \in {1,2,4,8} :
+        LET complete == (pos + 1) % ratio = 0
+            start == (pos \div ratio) * ratio
+            reads == {p % 16 : p \in {q \in start..pos : q < pos}}
+            dest == pos % 16
+            groups == ((pos + 1) \div ratio) - (pos \div ratio)
+            copies == IF complete THEN 0 ELSE 1
+        IN /\ groups + copies = 1
+           /\ dest \in 0..15
+           /\ complete => (dest \notin reads /\ start + ratio = pos + 1)
+
+(* OCL-003-26. A successful in-order blocking read retires prior writes.
+   Wrap otherwise requires a wait. An enqueue failure retains the cursor. *)
+UploadInv ==
+    \A used \in 0..4, size \in 1..4, readDone, waited, success \in BOOLEAN :
+        LET pending == IF readDone THEN 0 ELSE used
+            wrap == pending + size > 4
+            base == IF wrap THEN 0 ELSE pending
+            allowed == ~wrap \/ waited
+            cursor == IF allowed /\ success THEN base + size ELSE pending
+        IN /\ cursor <= 4
+           /\ (allowed => (readDone \/ waited \/ base >= used))
+           /\ ((~allowed \/ ~success) => cursor = pending)
 
 (* -------------------- Temporal Properties -------------------- *)
 

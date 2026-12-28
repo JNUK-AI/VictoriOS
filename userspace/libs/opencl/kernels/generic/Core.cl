@@ -2089,7 +2089,7 @@ __kernel void herald_mtp_concat_hc(__global float* dst, __global const float* e_
 ///          applying RMSNorm(`k_norm`, `eps`), half-split NeoX partial RoPE at `b * compress_ratio + rope_pos_offset`,
 ///          and storing `F16` via `vstore_half_rte`.
 /// @param[out] idx_k_pool_cache Pooled indexer key cache `[max_pools, idx_dim]` (`half`).
-/// @param[in] idx_k_raw_ring Raw indexer key ring `[16, idx_dim]` (`float`).
+/// @param[in,out] idx_k_raw_ring Raw indexer key ring `[16, idx_dim]` (`float`).
 /// @param[in] k_raw Newly computed raw indexer keys `[batch, idx_dim]` (`float`).
 /// @param[in] k_norm Indexer key RMSNorm scale `[idx_dim]` (`float`).
 /// @param[in] first_block First block index to pool in this launch.
@@ -2100,10 +2100,11 @@ __kernel void herald_mtp_concat_hc(__global float* dst, __global const float* e_
 /// @param[in] theta_base RoPE frequency base (`> 0`).
 /// @param[in] rotary_dim Leading rotated dimensions (`0` means `idx_dim`).
 /// @param[in] eps Positive RMSNorm stability epsilon (`> 0`).
-/// @satisfies OCL-002-11
-__kernel void herald_qsa_pool_keys(__global half* idx_k_pool_cache, __global const float* idx_k_raw_ring,
+/// @param[in] append_key Store the single closing key when the ring has distinct storage.
+/// @satisfies OCL-002-18
+__kernel void herald_qsa_pool_keys(__global half* idx_k_pool_cache, __global float* idx_k_raw_ring,
     __global const float* k_raw, __global const float* k_norm, uint first_block, uint pos_start, uint idx_dim,
-    uint compress_ratio, uint rope_pos_offset, float theta_base, uint rotary_dim, float eps)
+    uint compress_ratio, uint rope_pos_offset, float theta_base, uint rotary_dim, float eps, uint append_key)
 {
     uint b        = first_block + (uint)get_group_id(0);
     uint lid      = (uint)get_local_id(0);
@@ -2124,6 +2125,9 @@ __kernel void herald_qsa_pool_keys(__global half* idx_k_pool_cache, __global con
                                           : k_raw[(size_t)(pos - pos_start) * (size_t)idx_dim + (size_t)d];
             acc += val;
         }
+        // OCL-002-18. The last key comes from input. Earlier keys occupy distinct slots in this group.
+        if (append_key != 0u)
+            idx_k_raw_ring[(size_t)(pos_start & 15u) * (size_t)idx_dim + (size_t)d] = k_raw[d];
         float mean_v = acc * inv_cr;
         if (d < 256u) {
             shared_buf[d] = mean_v;

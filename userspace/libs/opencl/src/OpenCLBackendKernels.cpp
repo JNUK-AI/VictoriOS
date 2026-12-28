@@ -178,8 +178,9 @@ struct KernelRegistry {
     } };
 
     /// @brief Additional AMD `gfx1200` specialised kernel bindings.
-    static constexpr std::array<KernelBinding, 48> kGfx1200Extras { {
+    static constexpr std::array<KernelBinding, 49> kGfx1200Extras { {
         { "herald_amd_gfx1200_moe_topk_router", &OpenCLBackend::m_kMoeTopKRouterRDNA4 },
+        { "herald_amd_gfx1200_deltanet_prepare", &OpenCLBackend::m_kDeltaPrepareWave },
         { "herald_amd_gfx1200_gated_deltanet_step", &OpenCLBackend::m_kGatedDeltaNetRDNA4 },
         { "herald_amd_gfx1200_matvec_f32_splitk", &OpenCLBackend::m_kMatVecF32SplitK },
         { "herald_amd_gfx1200_tall_q8_0", &OpenCLBackend::m_kTallQ80 },

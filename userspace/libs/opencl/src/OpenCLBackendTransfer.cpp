@@ -97,23 +97,47 @@ constexpr std::size_t kMaxInlineAsyncUploadBytes = 64ULL * 1024ULL;
     }
     return true;
 }
-/// @brief Checks whether `src` qualifies for non-blocking pinned staging DMA (`OCL-003`).
-/// @param[in] api Resolved OpenCL API table.
-/// @param[in] isPinned Whether the destination buffer is itself pinned host memory.
-/// @param[in] pinnedSize Size of the reusable pinned staging buffer in bytes.
-/// @param[in] srcSize Transfer size in bytes.
-/// @return `true` when non-blocking pinned DMA is safe and available.
-/// @throws None (noexcept).
-/// @satisfies OCL-003-11
-[[nodiscard]] bool canUsePinnedAsyncWrite(
-    const ApiTable& api, bool isPinned, std::size_t pinnedSize, std::size_t srcSize) noexcept
+} // namespace
+
+bool detail::StagedWrites::drain(const ApiTable& api) noexcept
 {
-    const bool hasEventApi = (api.waitForEvents != nullptr) && (api.releaseEvent != nullptr);
-    return !isPinned && (pinnedSize > 0U) && (srcSize > kMaxInlineAsyncUploadBytes) && (srcSize <= pinnedSize)
-        && hasEventApi;
+    if (m_last == nullptr)
+        return true;
+    if (api.waitForEvents(1, &m_last) != clSuccess)
+        return false;
+    retireCompleted(api);
+    return true;
 }
 
-} // namespace
+void detail::StagedWrites::retireCompleted(const ApiTable& api) noexcept
+{
+    if (m_last != nullptr)
+        (void)api.releaseEvent(m_last);
+    m_last = nullptr;
+    m_used = 0;
+}
+
+bool detail::StagedWrites::append(const ApiTable& api, ClCommandQueue queue, ClMem dst, std::span<std::byte> storage,
+    std::span<const std::byte> src) noexcept
+{
+    if (src.empty() || (src.size() > storage.size()) || (m_used > storage.size()))
+        return false;
+    const bool wrap = src.size() > storage.size() - m_used;
+    if (wrap && (api.waitForEvents(1, &m_last) != clSuccess))
+        return false;
+    const std::size_t start = wrap ? 0U : m_used;
+    std::byte* target       = storage.subspan(start, src.size()).data();
+    std::memcpy(target, src.data(), src.size());
+    ClEvent next = nullptr;
+    if (api.enqueueWriteBuffer(queue, dst, clFalse, 0, src.size(), target, 0, nullptr, &next) != clSuccess)
+        return false;
+    // OCL-003-26. A later event covers earlier writes only on this same in-order queue.
+    if (m_last != nullptr)
+        (void)api.releaseEvent(m_last);
+    m_last = next;
+    m_used = start + src.size();
+    return true;
+}
 
 compute::FenceId OpenCLBackend::storeFence(ClEvent event) noexcept
 {
@@ -260,7 +284,8 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::upload(
             return {};
     }
     if ((m_pinnedPtr != nullptr) && (m_pinnedSize > 0U)) {
-        waitAndResetPinnedWriteEvent();
+        if (!m_stagedWrites.drain(api))
+            return std::unexpected(compute::ErrorCode::BackendFailure);
         // Stream through pinned staging so the OpenCL runtime never pins caller mmap pages (e.g. GGUF shards).
         if (!streamPinnedUpload(api, m_queue, entry->handle, { m_pinnedPtr, m_pinnedSize }, { dstOffset, src }))
             return std::unexpected(compute::ErrorCode::BackendFailure);
@@ -268,6 +293,25 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::upload(
     }
     if (api.enqueueWriteBuffer(m_queue, entry->handle, clTrue, dstOffset, src.size(), src.data(), 0, nullptr, nullptr)
         != clSuccess)
+        return std::unexpected(compute::ErrorCode::BackendFailure);
+    return {};
+}
+
+std::expected<void, compute::ErrorCode> OpenCLBackend::uploadStaged(
+    compute::BufferId dst, std::span<const std::byte> src) noexcept
+{
+    const BufferEntry* entry = findBuffer(dst);
+    if (entry == nullptr)
+        return std::unexpected(compute::ErrorCode::InvalidBuffer);
+    if (src.size() > entry->byteSize)
+        return std::unexpected(compute::ErrorCode::OutOfBounds);
+    if (src.empty())
+        return {};
+    const ApiTable& api = m_lib.api();
+    if (entry->isPinned || (m_pinnedPtr == nullptr) || (src.size() > m_pinnedSize) || (api.waitForEvents == nullptr)
+        || (api.releaseEvent == nullptr))
+        return upload(dst, src);
+    if (!m_stagedWrites.append(api, m_queue, entry->handle, { m_pinnedPtr, m_pinnedSize }, src))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     return {};
 }
@@ -282,17 +326,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::uploadAsync(
         return std::unexpected(compute::ErrorCode::OutOfBounds);
     if (src.empty())
         return {};
-    const ApiTable& api   = m_lib.api();
-    const std::size_t cap = (m_pinnedPtr != nullptr) ? m_pinnedSize : 0U;
-    if (canUsePinnedAsyncWrite(api, entry->isPinned, cap, src.size())) {
-        // OCL-003: Reuse persistent pinned staging for true non-blocking H2D DMA up to 4 MiB.
-        waitAndResetPinnedWriteEvent();
-        std::memcpy(m_pinnedPtr, src.data(), src.size());
-        const ClInt err = api.enqueueWriteBuffer(
-            m_queue, entry->handle, clFalse, dstOffset, src.size(), m_pinnedPtr, 0, nullptr, &m_pinnedWriteEvent);
-        return (err == clSuccess) ? std::expected<void, compute::ErrorCode> {}
-                                  : std::unexpected(compute::ErrorCode::BackendFailure);
-    }
+    const ApiTable& api = m_lib.api();
     // Caller keeps small host buffers (<= 64 kB) alive until queue completion so we skip staging copies.
     if (!entry->isPinned && (src.size() <= kMaxInlineAsyncUploadBytes)) {
         if (api.enqueueWriteBuffer(
@@ -319,6 +353,8 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::download(
     if (api.enqueueReadBuffer(m_queue, entry->handle, clTrue, srcOffset, dst.size(), dst.data(), 0, nullptr, nullptr)
         != clSuccess)
         return std::unexpected(compute::ErrorCode::BackendFailure);
+    // OCL-003-26. The completed read already covers every preceding write on this in-order queue.
+    m_stagedWrites.retireCompleted(api);
     return {};
 }
 

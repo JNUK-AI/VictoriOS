@@ -10,6 +10,61 @@
 
 namespace opencl::detail {
 
+/// @brief Describe complete pools and an optional single-key write.
+/// @satisfies OCL-003-25
+struct KeySubmission {
+    std::size_t poolStart {}; ///< First pool that needs computation.
+    std::size_t poolEnd {}; ///< Exclusive end of completed pools.
+    std::optional<std::size_t> ringOffset {}; ///< Destination byte offset for a distinct single-key ring.
+};
+
+/// @brief Plan raw key storage and completed pools before validating buffer extents.
+/// @details `OCL-003-25` uses the in-order queue for both the copy and fused paths.
+/// @param[in] params Key shape, absolute position and buffer identities.
+/// @return The submission range or no value for invalid dimensions.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-25
+[[nodiscard]] std::optional<KeySubmission> planKeySubmission(
+    const compute::QsaAppendAndPoolKeysParams& params) noexcept;
+
+/// @brief Choose the DeltaNet preparation workgroup size.
+/// @details `OCL-003-27` retains the portable reduction for all other widths and profiles.
+/// @param[in] width Elements per head.
+/// @param[in] available True when the specialised kernel exists.
+/// @return Work items per value head.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-27
+[[nodiscard]] inline std::size_t deltaPrepareLocalSize(std::size_t width, bool available) noexcept
+{
+    return ((width == 128U) && available) ? 32U : 64U;
+}
+
+/// @brief Check device indices before narrowing the kernel arguments.
+/// @details `OCL-003-27` bounds both input ranges and the global work size for OpenCL 1.2.
+/// @param[in] elements Convolution element count or no value on overflow.
+/// @param[in] offset First alpha element.
+/// @param[in] heads Number of value heads.
+/// @return True when all indices and the largest launch fit.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-27
+[[nodiscard]] inline bool validDeltaPrepareExtent(
+    std::optional<std::size_t> elements, std::size_t offset, std::size_t heads) noexcept
+{
+    constexpr std::size_t limit = std::numeric_limits<ClUInt>::max();
+    return elements.has_value() && (*elements <= limit) && (offset <= limit) && (heads <= limit - offset)
+        && (heads <= std::numeric_limits<std::size_t>::max() / 64U);
+}
+
+/// @brief Select the two-row output or vocabulary kernel after buffer validation.
+/// @details `OCL-003-23` limits this path to complete row pairs on gfx1200 (OpenCL 1.2 section 5.8).
+/// @param[in] rows Output rows on this device.
+/// @param[in] cols Input column count.
+/// @param[in] available Whether the profile supplies the paired kernel.
+/// @return True for the output projection or either vocabulary partition.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-23
+[[nodiscard]] bool usePairedQ80(std::size_t rows, std::size_t cols, bool available) noexcept;
+
 /// @brief Select the tall matrix path after buffer validation.
 /// @details The same predicate controls kernel selection and the two-wave launch (OCL-003-23, OpenCL 1.2 section 5.8).
 /// @param[in] rows Output row count.

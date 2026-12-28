@@ -137,6 +137,12 @@ TypeOK ==
 DepthBoundedInv ==
     depth <= MaxDepth
 
+(* JSON-001. Syntax errors cannot reach schema checks or serialisation. *)
+ParseIsolationInv ==
+    (~syntax_ok \/ trailing_tokens) =>
+        /\ phase \notin {"Validating", "Serializing"}
+        /\ (phase = "Done" => outcome = "ParseError")
+
 AcceptedSoundnessInv ==
     outcome = "Accepted" =>
         /\ syntax_ok

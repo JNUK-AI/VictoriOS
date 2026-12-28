@@ -469,3 +469,137 @@ TEST(JsonTest, Constraints)
 {
     testConstraints();
 }
+
+namespace {
+/// @brief Frozen single observation from the assurance history pilot (JSON-001).
+constexpr std::string_view singleObservation = R"({"observation_id":"OBS-1","escapes_total":3,"escapes_prevented":2})";
+
+/// @brief Second valid observation with all optional measures (JSON-001).
+constexpr std::string_view fullObservation
+    = R"({"observation_id":"OBS-2","escapes_total":2,"escapes_prevented":1,"escapes_closed":4,"escapes_reopened":1,)"
+      R"("negative_fixtures_total":5,"negative_fixtures_killed":4,"confirmed_defects":3,"false_positives":1,)"
+      R"("mutants_killed":7,"mutants_survived":2,"prevention_samples":2,"time_to_prevention_s":3.5,"cost_samples":2,)"
+      R"("wall_time_s":0.25,"peak_rss_kb":16384,"consumers_eligible":4,"consumers_detecting":3,"debt_open":2,)"
+      R"("obligations_expected":10,"obligations_completed":9})";
+
+/// @brief Check an exact signed integer without coercing booleans or floating point numbers.
+void checkCounter(const json::Value& record, std::string_view key, std::int64_t expected)
+{
+    SCOPED_TRACE(key);
+    const auto* field = record.find(key);
+    ASSERT_NE(field, nullptr);
+    ASSERT_EQ(field->kind(), json::ValueKind::Integer);
+    EXPECT_EQ(field->asInt64(), expected);
+}
+
+/// @brief Check the two valid records and all numeric fields (JSON-001).
+TEST(JsonHistory, Valid)
+{
+    const auto first  = json::parse(singleObservation);
+    const auto second = json::parse(fullObservation);
+    ASSERT_TRUE(first && first->isObject());
+    ASSERT_TRUE(second && second->isObject());
+    EXPECT_EQ(first->asObject().size(), 3U);
+    EXPECT_EQ(second->asObject().size(), 21U);
+    ASSERT_NE(first->find("observation_id"), nullptr);
+    ASSERT_NE(second->find("observation_id"), nullptr);
+    EXPECT_EQ(first->find("observation_id")->asString(), "OBS-1");
+    EXPECT_EQ(second->find("observation_id")->asString(), "OBS-2");
+    checkCounter(*first, "escapes_total", 3);
+    checkCounter(*first, "escapes_prevented", 2);
+    checkCounter(*second, "escapes_total", 2);
+    checkCounter(*second, "escapes_prevented", 1);
+    checkCounter(*second, "escapes_closed", 4);
+    checkCounter(*second, "escapes_reopened", 1);
+    checkCounter(*second, "negative_fixtures_total", 5);
+    checkCounter(*second, "negative_fixtures_killed", 4);
+    checkCounter(*second, "confirmed_defects", 3);
+    checkCounter(*second, "false_positives", 1);
+    checkCounter(*second, "mutants_killed", 7);
+    checkCounter(*second, "mutants_survived", 2);
+    checkCounter(*second, "prevention_samples", 2);
+    checkCounter(*second, "cost_samples", 2);
+    checkCounter(*second, "peak_rss_kb", 16384);
+    checkCounter(*second, "consumers_eligible", 4);
+    checkCounter(*second, "consumers_detecting", 3);
+    checkCounter(*second, "debt_open", 2);
+    checkCounter(*second, "obligations_expected", 10);
+    checkCounter(*second, "obligations_completed", 9);
+    ASSERT_NE(second->find("time_to_prevention_s"), nullptr);
+    ASSERT_NE(second->find("wall_time_s"), nullptr);
+    EXPECT_DOUBLE_EQ(second->find("time_to_prevention_s")->asNumber(), 3.5);
+    EXPECT_DOUBLE_EQ(second->find("wall_time_s")->asNumber(), 0.25);
+}
+
+/// @brief Leave identity and missing identifier policy to the caller (JSON-001).
+TEST(JsonHistory, RecordPolicy)
+{
+    const auto first     = json::parse(singleObservation);
+    const auto duplicate = json::parse(singleObservation);
+    const auto conflict  = json::parse(R"({"observation_id":"OBS-1","escapes_total":4,"escapes_prevented":2})");
+    const auto missing   = json::parse(R"({"escapes_total":1})");
+    ASSERT_TRUE(first && duplicate && conflict && missing);
+    EXPECT_EQ(*first, *duplicate);
+    EXPECT_NE(*first, *conflict);
+    ASSERT_NE(conflict->find("observation_id"), nullptr);
+    EXPECT_EQ(conflict->find("observation_id")->asString(), "OBS-1");
+    checkCounter(*conflict, "escapes_total", 4);
+    checkCounter(*conflict, "escapes_prevented", 2);
+    EXPECT_EQ(missing->find("observation_id"), nullptr);
+    checkCounter(*missing, "escapes_total", 1);
+    const auto array = json::parse("[]");
+    ASSERT_TRUE(array);
+    EXPECT_FALSE(array->isObject());
+}
+
+/// @brief Model the caller's character offset for a validated history document (JSON-001).
+/// @details The parser points at the closing brace. The pilot points at the preceding comma.
+std::size_t historyPosition(std::string_view text, const json::ParseError& error)
+{
+    std::string_view prefix = text.substr(0, error.offset);
+    if (error.code == json::ParseErrorCode::UnexpectedCharacter && error.offset < text.size()
+        && text[error.offset] == '}') {
+        const auto last = prefix.find_last_not_of(" \r\n\t");
+        if (last != std::string_view::npos && prefix[last] == ',')
+            prefix = prefix.substr(0, last);
+    }
+    std::size_t position = 0;
+    for (const char byte : prefix) {
+        if ((static_cast<unsigned char>(byte) & 0xC0U) != 0x80U)
+            ++position;
+    }
+    return position;
+}
+
+/// @brief Check both malformed variants from `VO-01-3-2` and the host diagnostic position.
+TEST(JsonHistory, Malformed)
+{
+    constexpr std::string_view comma     = R"({"observation_id":"OBS-1","escapes_total":3,"escapes_prevented":2,})";
+    constexpr std::string_view truncated = R"({"observation_id":"OBS-1","escapes_total":3,"escapes_prevented":2)";
+    const auto extra                     = json::parse(comma);
+    const auto incomplete                = json::parse(truncated);
+    ASSERT_FALSE(extra);
+    ASSERT_FALSE(incomplete);
+    EXPECT_EQ(extra.error().code, json::ParseErrorCode::UnexpectedCharacter);
+    EXPECT_EQ(extra.error().offset, 66U);
+    EXPECT_EQ(incomplete.error().code, json::ParseErrorCode::UnexpectedEndOfInput);
+    EXPECT_EQ(incomplete.error().offset, 65U);
+    EXPECT_EQ(historyPosition(comma, extra.error()), 65U);
+    EXPECT_EQ(historyPosition(truncated, incomplete.error()), 65U);
+    EXPECT_TRUE(json::parse(singleObservation));
+}
+
+/// @brief Count Unicode scalar values only after the host validates the input.
+TEST(JsonHistory, DiagnosticUnits)
+{
+    constexpr std::string_view text = R"({"id":"⚓",  })";
+    const auto bad                  = json::parse(text);
+    ASSERT_FALSE(bad);
+    EXPECT_EQ(bad.error().offset, 14U);
+    EXPECT_EQ(historyPosition(text, bad.error()), 9U);
+    constexpr std::string_view invalid = R"({"a":})";
+    const auto other                   = json::parse(invalid);
+    ASSERT_FALSE(other);
+    EXPECT_EQ(historyPosition(invalid, other.error()), 5U);
+}
+}

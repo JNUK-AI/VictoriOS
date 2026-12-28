@@ -417,7 +417,7 @@ package JsonVerification {
     }
 
     verification def TraceJSON00102 {
-        doc /* Traces leaf requirement JSON-001-02 to Parser.cpp. */
+        doc /* Traces JSON-001-02 to Parser.cpp. The history tests check valid records, incomplete objects and trailing commas. */
         @VerificationTrace {
             requirementId = "JSON-001-02";
             parentRequirementId = "JSON-001";

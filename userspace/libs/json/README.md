@@ -33,6 +33,7 @@ Set `-DVICTORIOS_LIBS_BUILD_TESTS=OFF` when embedding this library in another `C
 
 ## Documentation
 
+- [Assurance history evaluation (VO-01)](verification/VO-01.md)
 - Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
 - Engineering Rules: [AGENTS.md](AGENTS.md)
 - `SysML` v2 Model: `models/sysml/`

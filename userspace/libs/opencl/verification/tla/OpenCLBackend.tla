@@ -3,7 +3,7 @@
  * Standalone formal specification for the reusable lib/opencl dlopen runtime
  * and device resource lifecycle.
  * Scoped strictly to Herald requirements: REQ-008, REQ-009, REQ-010, REQ-011.
- * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-003-24, OCL-003-25, OCL-002-18, OCL-002-19, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16, OCL-005-17, OCL-005-18, OCL-005-19, OCL-005-20, OCL-005-21, OCL-005-22, OCL-005-23, OCL-003-27.
+ * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-003-24, OCL-003-25, OCL-002-18, OCL-002-19, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16, OCL-005-17, OCL-005-18, OCL-005-19, OCL-005-20, OCL-005-21, OCL-005-22, OCL-005-23, OCL-005-24, OCL-003-27.
  *
  * Normative references:
  *   - POSIX.1-2024 (dlopen / dlsym / dlclose)
@@ -406,6 +406,21 @@ RecurrentGateInv ==
          IN /\ last < 4096
             /\ offset + last < offset + 4096
             /\ (offset = 8192 => offset + last < 12288)
+
+(* OCL-005-24. Each half-wave owns two adjacent rows. The second
+   accumulator is active only when its entire half-wave owns a second row. *)
+ExpertRowInv ==
+    LET leaves == [lane \in 0..31 |-> lane]
+        a(v) == MixPair(leaves, 8, v)
+        b(v) == MixPair(a(v), 4, v)
+        c(v) == MixPair(b(v), 2, v)
+        d(v) == MixPair(c(v), 1, v)
+    IN /\ \A first \in {0, 16} : d(TRUE)[first] = d(FALSE)[first]
+       /\ \A rows \in {1, 2, 3, 4, 33, 34, 35, 2048} :
+           LET lastGroup == (rows - 1) \div 4
+               base == 4 * lastGroup
+           IN {base + 2 * (lane \div 16) + index :
+                  lane \in {0,16}, index \in 0..1} \cap (0..(rows-1)) = base..(rows-1)
 
 MixLaneZeroInv ==
     LET inputTree == [i \in 0..31 |-> i]

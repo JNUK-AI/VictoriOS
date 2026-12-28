@@ -4949,11 +4949,16 @@ TEST(OpenCLTest, HyperConnectionLaneZero)
     auto shifted = reference;
     auto cursor  = helper.find("lane ^ 16u");
     ASSERT_NE(cursor, std::string_view::npos);
+    ASSERT_NE(helper.find("return herald_amd_gfx1200_row_lane_zero(v)", cursor), std::string_view::npos);
+    const auto row = sources.back().find("static inline float herald_amd_gfx1200_row_lane_zero(");
+    ASSERT_NE(row, std::string_view::npos);
+    const auto shifts = sources.back().substr(row, sources.back().find("\n}", row) - row);
+    cursor            = 0;
     constexpr std::array<std::string_view, 4> controls { "0x108", "0x104", "0x102", "0x101" };
     for (std::size_t step = 16; step != 0; step >>= 1) {
         if (step < 16) {
             const auto control = controls[3U - std::countr_zero(step)];
-            cursor             = helper.find(control, cursor);
+            cursor             = shifts.find(control, cursor);
             ASSERT_NE(cursor, std::string_view::npos);
         }
         const auto old      = reference;
@@ -4969,6 +4974,43 @@ TEST(OpenCLTest, HyperConnectionLaneZero)
         }
     }
     EXPECT_EQ(shifted.front().size(), 32U);
+}
+
+/// @brief Verify both independent expert sums and the final partial group.
+/// @details `OCL-005-24` requires the same ordered operands at lanes zero and sixteen.
+TEST(OpenCLTest, ExpertRowSums)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_moe_matvec_q5_k_smallk(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    auto cursor       = kernel.find("herald_amd_gfx1200_row_lane_zero(acc0)");
+    ASSERT_NE(cursor, std::string_view::npos);
+    for (const auto marker :
+        { "if (l16 == 0u)", "if (has_r1)", "herald_amd_gfx1200_row_lane_zero(acc1)", "if (l16 == 0u)" }) {
+        cursor = kernel.find(marker, cursor);
+        ASSERT_NE(cursor, std::string_view::npos);
+    }
+    std::array<std::string, 32> reference {};
+    for (std::size_t lane = 0; lane < reference.size(); ++lane)
+        reference[lane] = static_cast<char>('A' + lane);
+    auto shifted = reference;
+    for (std::size_t step = 8; step > 0; step >>= 1) {
+        const auto old      = reference;
+        const auto previous = shifted;
+        for (std::size_t lane = 0; lane < reference.size(); ++lane) {
+            reference[lane] += old[lane ^ step];
+            if ((lane % 16) + step < 16)
+                shifted[lane] += previous[lane + step];
+            if ((lane % 16) < step)
+                ASSERT_EQ(shifted[lane], reference[lane]);
+        }
+    }
+    EXPECT_EQ(shifted[0].size(), 16U);
+    EXPECT_EQ(shifted[16].size(), 16U);
 }
 
 /// @brief Check every bit of the packed expert header against the GGUF decoders.

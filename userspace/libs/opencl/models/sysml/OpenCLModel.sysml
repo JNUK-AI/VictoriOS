@@ -626,6 +626,16 @@ package OpenCLRequirements {
         doc /* The 128-wide contiguous recurrent gate shall reuse each activation vector after the ordered wave reduction for in-place and separate outputs. */
     }
 
+    requirement def <'OCL-005-24'> RDNA4OCL005Leaf24 {
+        @NormativeRef {
+            'standard' = "AMD RDNA4 ISA";
+            volume = "Vector ALU";
+            clause = "Data Parallel Primitives";
+            normType = "shall";
+        }
+        doc /* The 512-column Q5_K expert down projection shall preserve each ordered 16-lane sum in its first lane for every valid output row. */
+    }
+
     requirement def <'OCL-002-07'> CommonOCL002Leaf07 {
         @NormativeRef {
             'standard' = "OpenCL 3.0";
@@ -1847,6 +1857,25 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : RDNA4OCL005Leaf23;
+        }
+    }
+
+    verification def TraceOCL00524 {
+        doc /* Traces leaf requirement OCL-005-24 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-24";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf24;
         }
     }
 

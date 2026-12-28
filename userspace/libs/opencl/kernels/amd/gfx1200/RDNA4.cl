@@ -24,6 +24,22 @@ static inline float herald_amd_gfx1200_wave32_sum(float v)
     return v;
 }
 
+/// @brief Reduce two independent rows of sixteen lanes.
+/// @details `OCL-005-24` preserves the ordered butterfly at lanes zero and sixteen.
+///          The caller can disable a whole row. Each participating row must have all sixteen lanes active.
+/// @param[in] v Partial sum from the current lane.
+/// @return The ordered sum in the first lane of each row. Other lanes contain partial results.
+/// @satisfies OCL-005-24
+static inline float herald_amd_gfx1200_row_lane_zero(float v)
+{
+    // AMD RDNA4 ISA. For each row shift N, lanes below N read lane + N, identical to lane XOR N.
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x108, 15, 15, true));
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x104, 15, 15, true));
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x102, 15, 15, true));
+    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x101, 15, 15, true));
+    return v;
+}
+
 /// @brief Reduce one wave for a single consumer in lane zero.
 /// @details Preserve the order of the Wave32 butterfly for lane zero only (`OCL-005-11`).
 /// @param[in] v Partial sum from each lane of a complete wave.
@@ -33,12 +49,7 @@ static inline float herald_amd_gfx1200_mix_lane_zero(float v)
 {
     uint lane = (uint)get_local_id(0) & 31u;
     v += as_float(__builtin_amdgcn_ds_bpermute((int)((lane ^ 16u) << 2), as_int(v)));
-    // AMD RDNA4 ISA. For each row shift N, lanes below N read lane + N, identical to lane XOR N.
-    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x108, 15, 15, true));
-    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x104, 15, 15, true));
-    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x102, 15, 15, true));
-    v += as_float(__builtin_amdgcn_mov_dpp(as_int(v), 0x101, 15, 15, true));
-    return v;
+    return herald_amd_gfx1200_row_lane_zero(v);
 }
 
 /// @brief Branchless inline helper unpacking two `(scale, min)` pairs for a `Q4_K`/`Q5_K` chunk (`AMD RDNA4 ISA`,
@@ -5163,30 +5174,10 @@ __kernel void herald_amd_gfx1200_gqa_flash_wmma_256(__global float* out, __globa
     }
 }
 
-/// @brief Half-wave (16-lane) Wave32 butterfly sum with zero LDS (`REQ-008`, `REQ-019`, `OCL-005`).
-/// @param[in] v Per-lane partial value inside one 16-lane half-wave.
-/// @return Sum across all 16 lanes in the calling half-wave.
-/// @satisfies OCL-005-06
-static inline float herald_amd_gfx1200_halfwave16_sum(float v)
-{
-    uint lid = (uint)get_local_id(0);
-    uint hw  = lid & 16u;
-    uint l16 = lid & 15u;
-    uint p8  = (hw | (l16 ^ 8u)) << 2;
-    v += as_float(__builtin_amdgcn_ds_bpermute((int)p8, as_int(v)));
-    uint p4 = (hw | (l16 ^ 4u)) << 2;
-    v += as_float(__builtin_amdgcn_ds_bpermute((int)p4, as_int(v)));
-    uint p2 = (hw | (l16 ^ 2u)) << 2;
-    v += as_float(__builtin_amdgcn_ds_bpermute((int)p2, as_int(v)));
-    uint p1 = (hw | (l16 ^ 1u)) << 2;
-    v += as_float(__builtin_amdgcn_ds_bpermute((int)p1, as_int(v)));
-    return v;
-}
-
 /// @brief Half-warp (4 rows/Wave32) small-K `Q5_K` MoE GEMV specialised for `cols == 512` (`REQ-008`, `REQ-019`,
 /// `OCL-005`).
 /// @details Each 16-lane half-wave computes 2 adjacent rows with coalesced `q_idx = half_q * 4u + l4`,
-///          sharing `vload4` activations across both rows and reducing in 4 `ds_bpermute` steps with zero LDS.
+///          sharing input vectors across the two outputs. Only the first lane consumes each sum (`OCL-005-24`).
 ///          Launch as `global = (((rows + 3) / 4) * 32, active), local = (32, 1)`.
 /// @param[out] dst Output buffer `[active * rows]` floats.
 /// @param[in] weights Contiguous 3D `Q5_K` expert weight tensor bytes (`176` B / `256` elems).
@@ -5196,6 +5187,7 @@ static inline float herald_amd_gfx1200_halfwave16_sum(float v)
 /// @param[in] cols Inner dimension per expert (must be `512`).
 /// @param[in] x_group_size Number of consecutive expert slots sharing one input slice.
 /// @satisfies OCL-005-06
+/// @satisfies OCL-005-24
 __kernel void herald_amd_gfx1200_moe_matvec_q5_k_smallk(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_ids, uint rows, uint cols, uint x_group_size)
 {
@@ -5263,12 +5255,12 @@ __kernel void herald_amd_gfx1200_moe_matvec_q5_k_smallk(__global float* dst, __g
             }
         }
     }
-    acc0 = herald_amd_gfx1200_halfwave16_sum(acc0);
+    acc0 = herald_amd_gfx1200_row_lane_zero(acc0);
     if (l16 == 0u) {
         dst[(size_t)k * (size_t)rows + (size_t)r0] = acc0;
     }
     if (has_r1) {
-        acc1 = herald_amd_gfx1200_halfwave16_sum(acc1);
+        acc1 = herald_amd_gfx1200_row_lane_zero(acc1);
         if (l16 == 0u) {
             dst[(size_t)k * (size_t)rows + (size_t)r1] = acc1;
         }

@@ -5,6 +5,8 @@ package VictoriosArchitecture {
     private import VictoriosSyscallAbi::*;
     private import VictoriosIpcProtocol::*;
     private import SSEBlocks::*;
+    private import WsbcBlocks::*;
+    private import DiagramBlocks::*;
     private import JsonBlocks::*;
     private import HttpBlocks::*;
     private import GgufBlocks::*;
@@ -137,6 +139,8 @@ package VictoriosArchitecture {
     part def ExternalUserspaceLibraries {
         doc /* Isolated hosted C++23 libraries under userspace/libs/ with local models and proofs. */
         part sse : SSEStreamEncoder;
+        part wsbc : BytecodeRuntime;
+        part diagram : PortableDiagram;
         part json : JsonCodecAndValidator;
         part http : HttpCodec;
         part gguf : GgufReader;

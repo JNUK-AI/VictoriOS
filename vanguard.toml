@@ -23,7 +23,7 @@ tcb_files = ["verification/tcb_assumptions.md"]
 tcb_globs = ["userspace/**/verification/tcb_assumptions.md"]
 strict_tcb_paths = true
 tcb_path_regex = '`((?:boot|kernel|include|userspace|libc|ports)/[^`\s]+)`'
-component_model_globs = ["userspace/drivers/*", "userspace/libs/*", "userspace/programs/*"]
+component_model_globs = ["userspace/drivers/*/*/*", "userspace/libs/*", "userspace/programs/*"]
 
 [granularity]
 enabled = true

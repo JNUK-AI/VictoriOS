@@ -133,8 +133,9 @@ python3 tools/vanguard/vanguard.py sysml-verify . build
 
 ## Agent Skills
 
-Follow the upstream Vanguard requirements-capture skills before large changes:
+Follow the project and upstream Vanguard skills before large changes:
 
+- [driver-development](.agents/skills/driver-development/SKILL.md) governs device-by-device hardware driver development under `userspace/drivers/` and `include/victorios/hal/`.
 - [greenfield-requirements-capture](tools/vanguard/.agents/skills/greenfield-requirements-capture/SKILL.md) governs new greenfield subsystems and formal model creation.
 - [feature-requirements-capture](tools/vanguard/.agents/skills/feature-requirements-capture/SKILL.md) governs brownfield feature changes, migrations, and multi-phase plans.
 

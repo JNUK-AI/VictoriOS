@@ -131,6 +131,20 @@ public:
     [[nodiscard]] virtual std::expected<void, ErrorCode> upload(
         BufferId dst, std::span<const std::byte> src, std::size_t dstOffset = 0) noexcept = 0;
 
+    /// @brief Upload bytes at offset zero and allow immediate reuse of the source.
+    /// @details `COMP-001-18` orders subsequent compute work after the upload. The default implementation completes the
+    /// copy synchronously.
+    /// @param[in] dst Destination buffer.
+    /// @param[in] src Bytes available only for the duration of this call.
+    /// @return Success on submission or the first upload error.
+    /// @throws None (noexcept).
+    /// @satisfies COMP-001-18
+    [[nodiscard]] virtual std::expected<void, ErrorCode> uploadStaged(
+        BufferId dst, std::span<const std::byte> src) noexcept
+    {
+        return upload(dst, src);
+    }
+
     /// @brief Enqueues a non-blocking host-to-device upload for small persistent buffers (`REQ-008`, `COMP-001`).
     /// @details Defaults to synchronous `upload` on backends without asynchronous write support.
     /// @param dst Destination device buffer handle.

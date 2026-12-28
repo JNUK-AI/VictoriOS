@@ -1514,6 +1514,25 @@ void testFusedHyperConnectionOps()
 
 } // namespace
 
+/// @brief Check that the default staged upload owns the input after return.
+/// @details `COMP-001-18` preserves the synchronous fallback and its bounds errors.
+TEST(ComputeTest, StagedUpload)
+{
+    compute::CpuBackend cpu;
+    const auto buffer = cpu.allocate(4);
+    ASSERT_TRUE(buffer);
+    std::vector<std::byte> source(4, std::byte { 42 });
+    const auto expected = source;
+    ASSERT_TRUE(cpu.uploadStaged(*buffer, source));
+    source.assign(5, std::byte {});
+    EXPECT_FALSE(cpu.uploadStaged(*buffer, source));
+    source.resize(4);
+    ASSERT_TRUE(cpu.download(*buffer, source));
+    EXPECT_EQ(source, expected);
+    ASSERT_TRUE(cpu.free(*buffer));
+    EXPECT_FALSE(cpu.uploadStaged(*buffer, source));
+}
+
 TEST(ComputeTest, BufferSafety)
 {
     testBufferSafety();

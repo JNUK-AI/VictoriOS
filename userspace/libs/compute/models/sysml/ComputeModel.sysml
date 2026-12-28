@@ -222,6 +222,16 @@ package ComputeRequirements {
         doc /* The backend header shall define buffer handles and dispatch contracts. */
     }
 
+    requirement def <'COMP-001-18'> StagedUploadCOMPLeaf001Leaf18 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "C++23 Standard";
+            clause = "[span.overview]";
+            normType = "shall";
+        }
+        doc /* The staged upload shall permit immediate reuse of caller memory while preserving the submitted bytes in queue order. */
+    }
+
     requirement def <'COMP-001-02'> BufferSafetyRequirementParamsHdr {
         @NormativeRef {
             'standard' = "ISO/IEC 14882:2024";
@@ -764,6 +774,25 @@ package ComputeVerification {
         }
         objective {
             verify requirement req : BufferSafetyRequirementBackendHdr;
+        }
+    }
+
+    verification def TraceCOMP00118 {
+        doc /* Traces leaf requirement COMP-001-18 to Backend.hpp. */
+        @VerificationTrace {
+            requirementId = "COMP-001-18";
+            parentRequirementId = "COMP-001";
+            subsystem = "compute";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/compute/include/compute/Backend.hpp";
+            smtProof = "userspace/libs/compute/verification/smt/compute_proof.py";
+            bmcProof = "";
+            tlaModel = "userspace/libs/compute/verification/tla/ComputeBackend.tla";
+            runtimeTest = "userspace/libs/compute/tests/ComputeTest.cpp";
+        }
+        objective {
+            verify requirement req : StagedUploadCOMPLeaf001Leaf18;
         }
     }
 

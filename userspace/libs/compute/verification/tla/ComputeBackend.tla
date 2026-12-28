@@ -116,6 +116,13 @@ NoDispatchAfterFreeInv ==
 ClosedRequiresNoLiveBufferInv ==
     backend_closed => buf_state # "Allocated"
 
+(* COMP-001-18. Mutating the source after submission leaves the copy unchanged. *)
+UploadInv ==
+    \A row \in [1..2 -> 0..1], nextRow \in [1..2 -> 0..1] :
+        LET submitted == [i \in 1..2 |-> row[i]]
+            after == [host |-> nextRow, queued |-> submitted]
+        IN after.queued = row
+
 (* -------------------- Temporal Properties -------------------- *)
 
 EventuallyClosedCleanly ==

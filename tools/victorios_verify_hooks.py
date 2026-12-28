@@ -127,6 +127,195 @@ def _audit_external_userspace_libs(
     print(f"[PASS] External userspace library models, proofs, and docs verified ({len(lib_dirs)} libraries)")
 
 
+_DRIVER_SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_CPP_RESERVED_SLUGS = frozenset(
+    {
+        "alignas",
+        "alignof",
+        "asm",
+        "auto",
+        "bool",
+        "break",
+        "case",
+        "catch",
+        "char",
+        "class",
+        "const",
+        "constexpr",
+        "continue",
+        "default",
+        "delete",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "explicit",
+        "export",
+        "extern",
+        "false",
+        "float",
+        "for",
+        "friend",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "mutable",
+        "namespace",
+        "new",
+        "noexcept",
+        "nullptr",
+        "operator",
+        "private",
+        "protected",
+        "public",
+        "register",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "struct",
+        "switch",
+        "template",
+        "this",
+        "throw",
+        "true",
+        "try",
+        "typedef",
+        "typename",
+        "union",
+        "unsigned",
+        "using",
+        "virtual",
+        "void",
+        "volatile",
+        "while",
+    }
+)
+
+
+def _is_valid_driver_slug(slug: str) -> bool:
+    """Return true when a driver path segment is a safe C++23 namespace slug."""
+    return bool(_DRIVER_SLUG_RE.match(slug)) and slug not in _CPP_RESERVED_SLUGS
+
+
+def _scan_driver_children(
+    parent_dir: pathlib.Path,
+    drivers_root: pathlib.Path,
+    depth_label: str,
+) -> tuple[list[pathlib.Path], list[str]]:
+    """List valid subdirectories below a driver hierarchy level and flag layout errors."""
+    subdirs = sorted(p for p in parent_dir.iterdir() if p.is_dir())
+    stray_files = sorted(p for p in parent_dir.iterdir() if p.is_file() and p.name != "CMakeLists.txt")
+    rel_parent = parent_dir.relative_to(drivers_root).as_posix()
+    errors: list[str] = []
+    if stray_files or not subdirs:
+        errors.append(
+            f"userspace/drivers/{rel_parent}/: expected <category>/<vendor>/<device>/ hierarchy"
+        )
+    valid_dirs: list[pathlib.Path] = []
+    for subdir in subdirs:
+        if not _is_valid_driver_slug(subdir.name):
+            errors.append(
+                f"userspace/drivers/{rel_parent}/{subdir.name}/: invalid {depth_label} slug"
+            )
+            continue
+        valid_dirs.append(subdir)
+    return valid_dirs, errors
+
+
+def _discover_userspace_drivers(
+    drivers_root: pathlib.Path,
+) -> tuple[list[pathlib.Path], list[str]]:
+    """Discover leaf driver directories matching userspace/drivers/<category>/<vendor>/<device>/."""
+    driver_dirs: list[pathlib.Path] = []
+    errors: list[str] = []
+    for category_dir in sorted(p for p in drivers_root.iterdir() if p.is_dir()):
+        if not _is_valid_driver_slug(category_dir.name):
+            errors.append(f"userspace/drivers/{category_dir.name}/: invalid category slug")
+            continue
+        vendor_dirs, vendor_errors = _scan_driver_children(category_dir, drivers_root, "vendor")
+        errors.extend(vendor_errors)
+        for vendor_dir in vendor_dirs:
+            device_dirs, device_errors = _scan_driver_children(vendor_dir, drivers_root, "device")
+            errors.extend(device_errors)
+            driver_dirs.extend(device_dirs)
+    return driver_dirs, errors
+
+
+def _validate_single_userspace_driver(
+    source_root: pathlib.Path,
+    drv_dir: pathlib.Path,
+    trace_rows: list[dict[str, Any]],
+) -> list[str]:
+    """Validate SysML models, proofs, docs, CMake, and traces for one driver."""
+    errors: list[str] = []
+    rel_prefix = f"{drv_dir.relative_to(source_root).as_posix()}/"
+    sysml_dir = drv_dir / "models" / "sysml"
+    if not sysml_dir.is_dir() or not any(sysml_dir.glob("*.sysml")):
+        errors.append(f"{rel_prefix}: missing models/sysml/*.sysml")
+
+    errors.extend(_validate_driver_proofs(drv_dir, rel_prefix))
+
+    req_files = (
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md",
+        "CMakeLists.txt",
+        "verification/tcb_assumptions.md",
+    )
+    for req_file in req_files:
+        if not (drv_dir / req_file).is_file():
+            errors.append(f"{rel_prefix}: missing {req_file}")
+
+    has_trace = any(rel_prefix in row.get("component", "") for row in trace_rows)
+    if not has_trace:
+        errors.append(f"{rel_prefix}: no traced requirements found in traceability matrix")
+    return errors
+
+
+def _validate_driver_proofs(drv_dir: pathlib.Path, rel_prefix: str) -> list[str]:
+    """Verify at least one local proof exists and every TLA+ file has a sibling cfg."""
+    errors: list[str] = []
+    bmc_dir = drv_dir / "verification" / "bmc"
+    smt_dir = drv_dir / "verification" / "smt"
+    tla_dir = drv_dir / "verification" / "tla"
+    bmc_files = sorted(bmc_dir.glob("*.cpp")) if bmc_dir.is_dir() else []
+    smt_files = sorted(smt_dir.glob("*.py")) if smt_dir.is_dir() else []
+    tla_files = sorted(tla_dir.glob("*.tla")) if tla_dir.is_dir() else []
+    if not (bmc_files or smt_files or tla_files):
+        errors.append(f"{rel_prefix}: missing proof under verification/{{bmc,smt,tla}}/")
+    for tla in tla_files:
+        if not tla.with_suffix(".cfg").is_file():
+            errors.append(f"{rel_prefix}verification/tla/{tla.name}: missing sibling .cfg")
+    return errors
+
+
+def _audit_external_userspace_drivers(
+    source_root: pathlib.Path,
+    trace_rows: list[dict[str, Any]],
+    orphan_audit: dict[str, Any],
+) -> None:
+    """Verify every driver under userspace/drivers/<category>/<vendor>/<device>/ is complete."""
+    drivers_root = source_root / "userspace" / "drivers"
+    if not drivers_root.is_dir():
+        return
+
+    driver_dirs, errors = _discover_userspace_drivers(drivers_root)
+    for drv_dir in driver_dirs:
+        errors.extend(_validate_single_userspace_driver(source_root, drv_dir, trace_rows))
+
+    if errors:
+        for err in errors:
+            print(f"[FAIL] {err}", file=sys.stderr)
+        raise RuntimeError(f"External userspace driver audit failed ({len(errors)} issues)")
+
+    orphan_audit["userspace_drivers_verified"] = len(driver_dirs)
+    print(f"[PASS] External userspace driver models, proofs, and docs verified ({len(driver_dirs)} drivers)")
+
+
 def post_traceability_audit(
     source_root: pathlib.Path,
     trace_rows: list[dict[str, Any]],
@@ -151,6 +340,7 @@ def post_traceability_audit(
     orphan_audit["utilities_traced"] = len(utilities)
     print(f"[PASS] Sovereign /bin utility traceability verified ({len(utilities)} utilities traced)")
     _audit_external_userspace_libs(source_root, trace_rows, orphan_audit)
+    _audit_external_userspace_drivers(source_root, trace_rows, orphan_audit)
 
 
 _REQUIRED_MDOC_MARKERS = (

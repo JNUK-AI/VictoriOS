@@ -16,12 +16,14 @@ Develop one hardware device (or one defined stage for large devices such as AMD 
 - Host hardware backlog and status: [host-hardware-roadmap.md](./references/host-hardware-roadmap.md)
 - Component layout, SysML, C++23, proof, and Vanguard templates: [driver-template-and-wiring.md](./references/driver-template-and-wiring.md)
 - Scaffold validator: [check_driver_scaffold.py](./scripts/check_driver_scaffold.py)
+- `lspci` parser and triage helper: [parse_lspci.py](./scripts/parse_lspci.py)
 
 ## Seven-Phase Device Loop
 
 ### Phase 0 — Device Selection, Hardware Capture, and Prerequisite Audit
 
 1. Select one pending item or stage from [host-hardware-roadmap.md](./references/host-hardware-roadmap.md), or use the device named by the user.
+   Run `python3 .agents/skills/driver-development/scripts/parse_lspci.py lspci.log` (or `--triage all` / `--format json`) to triage `lspci` or `lspci -nn` captures.
 2. Confirm exact hardware identifiers before writing register code.
    `~/lspci.log` lacks numeric IDs (`-nn`), so request or capture `lspci -nnvvv -s <BDF>` to lock Vendor:Device IDs, Subsystem IDs, BAR types/sizes, and MSI/MSI-X capabilities.
 3. Audit core prerequisites:
@@ -78,22 +80,14 @@ Pair the driver with local proofs under `userspace/drivers/<category>/<vendor>/<
 
 ### Phase 5 — Build, `vanguard.toml`, and Quality-Gate Wiring
 
-1. Wire `CMakeLists.txt`, `userspace/drivers/CMakeLists.txt`, `vanguard.toml`, `docs/acronym-allowlist.json` (if introducing new hardware acronyms), and `tools/victorios_verify_hooks.py` (when introducing the first driver) following [driver-template-and-wiring.md](./references/driver-template-and-wiring.md).
+1. Update per-driver entries in `userspace/drivers/CMakeLists.txt`, root `CMakeLists.txt`, `vanguard.toml`, and `docs/acronym-allowlist.json` (if introducing new hardware acronyms) following [driver-template-and-wiring.md](./references/driver-template-and-wiring.md). Root `userspace/drivers/` CMake wiring, `vanguard.toml` directory roots, and `_audit_external_userspace_drivers` in `tools/victorios_verify_hooks.py` are already pre-wired.
 2. Run the scaffold check:
    ```bash
    python3 .agents/skills/driver-development/scripts/check_driver_scaffold.py userspace/drivers/<category>/<vendor>/<device>
    ```
 3. Format modified C/C++ files with `clang-format -i`.
-4. Build and run all required gates:
-   ```bash
-   cmake --build build
-   ctest --test-dir build --output-on-failure -V
-   python3 tools/vanguard/vanguard.py dag .
-   python3 tools/vanguard/vanguard.py ste100 . build
-   python3 tools/vanguard/vanguard.py code-standards . build
-   python3 tools/vanguard/vanguard.py test-matrix . build
-   python3 tools/vanguard/vanguard.py sysml-verify . build
-   ```
+4. For driver-only changes, run [Driver-only verification](../../../AGENTS.md#driver-only-verification) (targeted `<device>_tests`, the five shared static Vanguard gates, and local proofs without OS/QEMU suites).
+   For changes affecting `include/victorios/hal/`, `kernel/`, core `models/sysml/`, or `tests/qemu/`, run [Full verification](../../../AGENTS.md#full-verification).
 
 ### Phase 6 — Roadmap Update and Handoff
 

@@ -365,23 +365,25 @@ Do **not** duplicate these — `vanguard.toml` already scans them automatically:
 - `[format].targets`: `userspace` (`.hpp`, `.cpp`, `.cl`)
 - `[ste100.comment_targets]`: `userspace` (`.hpp`, `.cpp`, `.cl`)
 
+### Already Pre-Wired (Repository-Level)
+
+- `userspace/drivers/CMakeLists.txt` (with `VICTORIOS_DRIVERS_BUILD_TESTS`) and root `CMakeLists.txt` `add_subdirectory(userspace/drivers)`.
+- `vanguard.toml`: `DRV` in `satisfies_id_regex`, `"userspace/drivers"` in `[ste100]` (`markdown_dirs`, `python_roots`), `security_static_scan` (`scan_roots`), and `[code_standards]` (`python_roots`).
+- `tools/victorios_verify_hooks.py`: `_audit_external_userspace_drivers` enforcing `<category>/<vendor>/<device>/`, valid non-keyword slugs, `models/sysml/*.sysml`, proofs, sibling `.cfg` files, docs, `CMakeLists.txt`, `verification/tcb_assumptions.md`, and traceability.
+
 ### Must Be Updated When Adding a Driver
 
 Let `<rel>` be `<category>/<vendor>/<device>` and `<drv>` be `userspace/drivers/<rel>`.
 
-1. **`userspace/drivers/CMakeLists.txt`** (create on first driver): `add_subdirectory(<rel>)` (or chain through category/vendor `CMakeLists.txt`).
+1. **`userspace/drivers/CMakeLists.txt`**: `add_subdirectory(<rel>)` (or chain through category/vendor `CMakeLists.txt`).
 2. **Root `CMakeLists.txt`**:
-   - Call `add_subdirectory(userspace/drivers)` (on first driver).
    - Add `set_tests_properties(<device>_tests DIRECTORY <drv> PROPERTIES LABELS "unit")`.
    - When adding a Ring-3 server ELF, add its build rule and copy it into `victorios-esp.img`.
 3. **`vanguard.toml`**:
    - `[doxygen.ast_profiles]`: add or extend a freestanding driver profile (`umbrella_header_dirs`, `tu_dirs`, `-ffreestanding`, `-I{source_root}/include`, `-I{source_root}/<drv>/include`).
-   - `[ste100]`: add `"userspace/drivers"` to `markdown_dirs` and `python_roots` (on first driver).
    - `[sanitisers]`: add `"<drv>/include"` to `include_dirs`; add a `[[sanitisers.test_suites]]` entry for `<device>_asan_tests`; add `[[sanitisers.fuzz_targets]]` when `verification/fuzz/fuzz_<device>.cpp` exists.
-   - `[testing.gates]` (`security_static_scan`): add `"userspace/drivers"` to `scan_roots` (on first driver).
-   - `[code_standards]`: add `<drv>/include`, `<drv>/src`, and `<drv>/server` (if present) to `cpp_roots` and `<drv>/include` to `include_dirs`; add `"userspace/drivers"` to `python_roots` (on first driver); add `<category>`, `<vendor>`, and `<device>` to `architecture_modules` as needed for namespace alignment.
-4. **`tools/victorios_verify_hooks.py`**: on the first driver, add `_audit_external_userspace_drivers` mirroring `_audit_external_userspace_libs` (scanning `userspace/drivers/*/*/*` for `models/sysml/*.sysml`, proofs, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `verification/tcb_assumptions.md`, and traceability entries).
-5. **`docs/acronym-allowlist.json`**: add any newly introduced hardware acronyms (for example `ECAM`, `MCFG`, `MSI`, `MSIX`, `XHCI`, `EHCI`, `HDA`, `SMBUS`, `GART`, `TRB`, `PM4`, `SDMA`, `DCE`) if they should not be expanded everywhere.
+   - `[code_standards]`: add `<drv>/include`, `<drv>/src`, and `<drv>/server` (if present) to `cpp_roots` and `<drv>/include` to `include_dirs`; add `<category>`, `<vendor>`, and `<device>` to `architecture_modules` as needed for namespace alignment.
+4. **`docs/acronym-allowlist.json`**: add any newly introduced hardware acronyms (for example `ECAM`, `MCFG`, `MSI`, `MSIX`, `XHCI`, `EHCI`, `HDA`, `SMBUS`, `GART`, `TRB`, `PM4`, `SDMA`, `DCE`) if they should not be expanded everywhere.
 
 ## 6. QEMU 10.x Emulation Matrix
 

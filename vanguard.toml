@@ -14,7 +14,7 @@ strict_hygiene = true
 
 [traceability]
 normative_ref_fields = ["standard", "volume", "clause", "normType"]
-satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK)-[A-Z0-9.\\-]+\\b"
+satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|DRV|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK)-[A-Z0-9.\\-]+\\b"
 valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5"]
 require_planned_evidence = true
 impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports"]
@@ -417,7 +417,7 @@ british_english_allowlist = [
 ]
 si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md", "docs/quality-gates.md"]
-markdown_dirs = ["docs/adr", "docs/reports", "docs/uml", "userspace/libs"]
+markdown_dirs = ["docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "userspace/libs"]
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
@@ -430,6 +430,7 @@ python_roots = [
     "tools/victorios_verify_hooks.py",
     "tests/qemu",
     "verification/smt",
+    "userspace/drivers",
     "userspace/libs",
 ]
 
@@ -879,6 +880,7 @@ scan_roots = [
     "userspace/net",
     "userspace/posix",
     "userspace/lib",
+    "userspace/drivers",
     "userspace/libs",
     "tools/make_ramdisk.py",
     "tools/run_qemu.py",
@@ -923,7 +925,7 @@ min_ui_contrast = 3.0
 min_cvd_delta = 30.0
 
 [code_standards]
-python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/libs"]
+python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs"]
 cpp_roots = [
     "include",
     "boot",

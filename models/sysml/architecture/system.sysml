@@ -14,6 +14,7 @@ package VictoriosArchitecture {
     private import SpeculativeBlocks::*;
     private import ComputeBlocks::*;
     private import OpenCLBlocks::*;
+    private import I801Blocks::*;
 
     port def SyscallPort {
         doc /* Fast x86_64 syscall/sysret entry port into the microkernel. */
@@ -164,6 +165,11 @@ package VictoriosArchitecture {
         doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py) and parallel CTest gate scheduler (CMakeLists.txt) with dependency, QEMU lock, processor slot, and verified matrix reuse controls. */
     }
 
+    part def ExternalUserspaceDrivers {
+        doc /* Isolated freestanding Ring-3 device drivers under userspace/drivers/ with local models and proofs. */
+        part i801 : I801SmbusController;
+    }
+
     part def ModuleDagSpec {
         doc /* Acyclic dependency graph across the 15 header modules under include/victorios/. */
         attribute typesDeps : String = "";
@@ -193,6 +199,7 @@ package VictoriosArchitecture {
         part userland : PosixUserland;
         part libs : ExternalUserspaceLibraries;
         part verificationHarness : VerificationHarness;
+        part drivers : ExternalUserspaceDrivers;
     }
 
     part victorios : VictoriOsSystem;

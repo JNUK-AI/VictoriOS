@@ -14,8 +14,19 @@ import tarfile
 import tempfile
 import time
 
-OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
-OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
+def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    candidates = (
+        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
+        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    )
+    for code_path, vars_path in candidates:
+        if code_path.exists() and vars_path.exists():
+            return code_path, vars_path
+    return candidates[0]
+
+
+OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
 
 INIT_SCRIPT = (
     b"export PATH=/bin\n"

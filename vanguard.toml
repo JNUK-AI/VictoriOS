@@ -321,6 +321,18 @@ flags = [
 ]
 
 [[doxygen.ast_profiles]]
+name = "userspace_drivers_i801"
+tu_dirs = ["userspace/drivers/smbus/intel/i801/src"]
+umbrella_header_dirs = ["userspace/drivers/smbus/intel/i801/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
+]
+
+[[doxygen.ast_profiles]]
 name = "userspace_libs_diagram"
 tu_dirs = ["userspace/libs/diagram/src"]
 umbrella_header_dirs = ["userspace/libs/diagram/include"]
@@ -495,6 +507,7 @@ include_dirs = [
     "userspace/libs/diagram/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
+    "userspace/drivers/smbus/intel/i801/include",
 ]
 
 [[sanitisers.fuzz_targets]]
@@ -795,6 +808,15 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread", "-ldl"]
 [sanitisers.test_suites.env]
 ASAN_OPTIONS = "detect_leaks=0"
 
+[[sanitisers.test_suites]]
+name = "i801_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/smbus/intel/i801/src/I801Types.cpp",
+    "userspace/drivers/smbus/intel/i801/tests/I801Test.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120.0
@@ -925,7 +947,7 @@ min_ui_contrast = 3.0
 min_cvd_delta = 30.0
 
 [code_standards]
-python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs"]
+python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs", ".agents/skills/driver-development/scripts"]
 cpp_roots = [
     "include",
     "boot",
@@ -958,6 +980,8 @@ cpp_roots = [
     "userspace/libs/diagram/src",
     "userspace/libs/wsbc/src",
     "userspace/libs/opencl/src",
+    "userspace/drivers/smbus/intel/i801/include",
+    "userspace/drivers/smbus/intel/i801/src",
 ]
 include_dirs = [
     "include",
@@ -977,6 +1001,7 @@ include_dirs = [
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "build/userspace/libs/opencl/generated",
+    "userspace/drivers/smbus/intel/i801/include",
 ]
 exclude_globs = [
     "**/build/**",
@@ -1031,6 +1056,9 @@ architecture_modules = [
     "generic",
     "x86_64",
     "amd",
+    "smbus",
+    "intel",
+    "i801",
 ]
 enforce_in_sysml_verify = true
 forbid_maybe_unused_call_discard = true

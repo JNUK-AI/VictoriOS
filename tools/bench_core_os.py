@@ -36,9 +36,20 @@ from bench_core_os_report import (
     read_mb_per_s,
 )
 
-OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
-OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
-LD_LLD = "/usr/bin/ld.lld"
+def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    candidates = (
+        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
+        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    )
+    for code_path, vars_path in candidates:
+        if code_path.exists() and vars_path.exists():
+            return code_path, vars_path
+    return candidates[0]
+
+
+OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
+LD_LLD = shutil.which("ld.lld") or shutil.which("ld.lld-22") or shutil.which("ld.lld-19") or "/usr/bin/ld.lld"
 QEMU_SUCCESS_EXIT = (0x10 << 1) | 1
 
 RESULT_RE = re.compile(

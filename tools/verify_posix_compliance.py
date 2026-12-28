@@ -26,10 +26,21 @@ POSIX_TESTS_DIR = ROOT / "tests" / "posix"
 OUT_DIR = BUILD_DIR / "posix_compliance"
 BINS_DIR = OUT_DIR / "posix_bins"
 
+def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    candidates = (
+        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
+        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    )
+    for code_path, vars_path in candidates:
+        if code_path.exists() and vars_path.exists():
+            return code_path, vars_path
+    return candidates[0]
+
+
 CLANG = "/usr/bin/clang"
-LD_LLD = "/usr/bin/ld.lld"
-OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
-OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
+LD_LLD = shutil.which("ld.lld") or shutil.which("ld.lld-22") or shutil.which("ld.lld-19") or "/usr/bin/ld.lld"
+OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
 
 
 def add_bytes_entry(tar: tarfile.TarFile, name: str, payload: bytes, mode: int = 0o644) -> None:
@@ -156,7 +167,8 @@ def prepare_base_esp() -> pathlib.Path:
     if base_esp.exists():
         base_esp.unlink()
     subprocess.run(["truncate", "-s", "64M", str(base_esp)], check=True)
-    subprocess.run(["mkfs.fat", "-F", "32", str(base_esp)], check=True, capture_output=True)
+    mkfs_fat = shutil.which("mkfs.fat") or "/usr/sbin/mkfs.fat"
+    subprocess.run([mkfs_fat, "-F", "32", str(base_esp)], check=True, capture_output=True)
     subprocess.run(["mmd", "-i", str(base_esp), "::/EFI", "::/EFI/BOOT", "::/EFI/VICTORIOS"], check=True)
     copies = [
         (BUILD_DIR / "BOOTX64.EFI", "::/EFI/BOOT/BOOTX64.EFI"),

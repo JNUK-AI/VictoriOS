@@ -205,5 +205,27 @@
     "WMMA",
     "WY",
     "XGETBV"
+  ],
+  "userspace_drivers": [
+    "BAR",
+    "BAR0",
+    "BAR4",
+    "BDF",
+    "C610",
+    "CRC",
+    "EEPROM",
+    "I2C",
+    "I801",
+    "ICH9",
+    "LSB",
+    "MSB",
+    "NACK",
+    "PCH",
+    "PEC",
+    "SMBUS",
+    "SMI",
+    "SMM",
+    "SPD",
+    "X99"
   ]
 }

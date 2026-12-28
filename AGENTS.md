@@ -97,16 +97,17 @@ Keep the configured Git hooks and continuous integration gates intact. The pre-p
 Use this workflow when only freestanding drivers under `userspace/drivers/<category>/<vendor>/<device>/` change, including tests, models, proofs and documentation.
 Use full verification when changes affect the OS, shared project infrastructure or an uncertain scope.
 
-1. Configure from the repository root with `-DBUILD_TESTING=ON` and `-DVICTORIOS_DRIVERS_BUILD_TESTS=ON`.
-2. Build only `<device>_tests` and run its exact CTest entry.
-3. Run these five shared Vanguard gates once without executing OS tests.
+1. Confirm `tools/vanguard/vanguard.py` exists before verification; initialise `tools/vanguard` first when absent.
+2. Configure from the repository root with `-DBUILD_TESTING=ON` and `-DVICTORIOS_DRIVERS_BUILD_TESTS=ON`.
+3. Build only `<device>_tests` and run its exact CTest entry.
+4. Run these five shared Vanguard gates once without executing OS tests.
 
 ```bash
 ctest --test-dir build --no-tests=error --output-on-failure -R '^(webkit_format_check|doxygen_coverage_check|ste100_style_check|module_dag_check|code_standards_check)$'
 ```
 
-4. Check that all five gates passed. Stop on any failure or missing test.
-5. Run the Vanguard model audits and local proofs below. Pass `<category>/<vendor>/<device>` paths such as `smbus/intel/i801`.
+5. Check that all five gates passed. Stop on any failure or missing test.
+6. Run the Vanguard model audits and local proofs below. Pass `<category>/<vendor>/<device>` paths such as `smbus/intel/i801`.
 
 ```bash
 PYTHONPATH=tools/vanguard python3 - smbus/intel/i801 <<'PY'

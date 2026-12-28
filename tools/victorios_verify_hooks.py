@@ -74,6 +74,74 @@ def extra_abi_checks(source_root: pathlib.Path, abi_counts: dict[str, int]) -> N
     print(f"[PASS] Userspace library ABI checks verified ({checks} cross-artifact checks)")
 
 
+_LOCAL_REQ_DEF_RE = re.compile(r"requirement\s+def\s+<'([^']+)'>")
+_LOCAL_TRACE_BLOCK_RE = re.compile(r"@VerificationTrace\s*\{([^}]*)\}", re.DOTALL)
+_LOCAL_TRACE_REQ_ID_RE = re.compile(r'\brequirementId\s*=\s*"([^"]+)"')
+_PCI_CMD_WRITE_RE = re.compile(r"writeConfig32\s*\([^;]*kPciRegCommandStatus\s*,\s*([^;]+)\)")
+_PCI_READ_BDF_RE = re.compile(r"readConfig32\s*\(\s*bus\s*,\s*device\s*,\s*function\s*,")
+_MOCK_INUSE_MUTATE_RE = re.compile(r"\.inUse\s*=\s*false\b")
+
+
+def _audit_local_sysml_trace_bijection(sysml_dir: pathlib.Path, rel_prefix: str) -> list[str]:
+    """Verify every requirement definition in a local SysML folder has a local trace."""
+    req_ids: set[str] = set()
+    traced_ids: set[str] = set()
+    for sysml_file in sorted(sysml_dir.glob("*.sysml")):
+        text = sysml_file.read_text(encoding="utf-8")
+        req_ids.update(_LOCAL_REQ_DEF_RE.findall(text))
+        for block in _LOCAL_TRACE_BLOCK_RE.finditer(text):
+            traced_ids.update(_LOCAL_TRACE_REQ_ID_RE.findall(block.group(1)))
+    missing = sorted(req_ids - traced_ids)
+    return [f"{rel_prefix}: requirement '{rid}' lacks local @VerificationTrace" for rid in missing]
+
+
+def _check_driver_pci_safety(path: pathlib.Path, rel_path: str) -> list[str]:
+    """Check PCI command writes mask R/W1C status bits and probes bound device and function."""
+    text = path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    for match in _PCI_CMD_WRITE_RE.finditer(text):
+        expr_upper = match.group(1).upper()
+        if "0X0000FFFF" not in expr_upper and "0XFFFFU" not in expr_upper and "0XFFFF)" not in expr_upper:
+            errors.append(f"{rel_path}: kPciRegCommandStatus write must mask upper 16-bit R/W1C STATUS bits")
+    if _PCI_READ_BDF_RE.search(text):
+        has_dev_guard = bool(re.search(r"\bdevice\s*(?:>=|>)\s*32U?\b|\bdevice\s*<\s*32U?\b", text))
+        has_fn_guard = bool(re.search(r"\bfunction\s*(?:>=|>)\s*8U?\b|\bfunction\s*<\s*8U?\b", text))
+        if not (has_dev_guard and has_fn_guard):
+            errors.append(f"{rel_path}: PCI probe lacks device (< 32) or function (< 8) bounds check")
+    return errors
+
+
+def _check_driver_mock_backdoors(tests_dir: pathlib.Path, rel_prefix: str) -> list[str]:
+    """Reject direct test-body resets of mock hardware INUSE_STS ownership flags."""
+    errors: list[str] = []
+    if not tests_dir.is_dir():
+        return errors
+    for test_file in sorted(tests_dir.glob("*Test.cpp")):
+        text = test_file.read_text(encoding="utf-8")
+        first_test = re.search(r"^\s*TEST(?:_F)?\s*\(", text, flags=re.MULTILINE)
+        body = text[first_test.start() :] if first_test is not None else ""
+        if _MOCK_INUSE_MUTATE_RE.search(body):
+            errors.append(
+                f"{rel_prefix}tests/{test_file.name}: direct mock '.inUse = false' mutation hides semaphore leaks"
+            )
+    return errors
+
+
+def _audit_driver_hardware_hygiene(drv_dir: pathlib.Path, rel_prefix: str) -> list[str]:
+    """Run static PCI R/W1C, BDF bounds, and mock-fidelity audits for one driver."""
+    errors: list[str] = []
+    for folder_name in ("include", "src"):
+        folder = drv_dir / folder_name
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and path.suffix in (".hpp", ".cpp"):
+                rel_path = f"{rel_prefix}{path.relative_to(drv_dir).as_posix()}"
+                errors.extend(_check_driver_pci_safety(path, rel_path))
+    errors.extend(_check_driver_mock_backdoors(drv_dir / "tests", rel_prefix))
+    return errors
+
+
 def _validate_single_userspace_lib(
     lib_dir: pathlib.Path,
     trace_rows: list[dict[str, Any]],
@@ -84,6 +152,8 @@ def _validate_single_userspace_lib(
     sysml_dir = lib_dir / "models" / "sysml"
     if not sysml_dir.is_dir() or not any(sysml_dir.glob("*.sysml")):
         errors.append(f"{rel_prefix}: missing models/sysml/*.sysml")
+    else:
+        errors.extend(_audit_local_sysml_trace_bijection(sysml_dir, rel_prefix))
 
     tla_dir = lib_dir / "verification" / "tla"
     tla_files = sorted(tla_dir.glob("*.tla")) if tla_dir.is_dir() else []
@@ -256,8 +326,11 @@ def _validate_single_userspace_driver(
     sysml_dir = drv_dir / "models" / "sysml"
     if not sysml_dir.is_dir() or not any(sysml_dir.glob("*.sysml")):
         errors.append(f"{rel_prefix}: missing models/sysml/*.sysml")
+    else:
+        errors.extend(_audit_local_sysml_trace_bijection(sysml_dir, rel_prefix))
 
     errors.extend(_validate_driver_proofs(drv_dir, rel_prefix))
+    errors.extend(_audit_driver_hardware_hygiene(drv_dir, rel_prefix))
 
     req_files = (
         "AGENTS.md",

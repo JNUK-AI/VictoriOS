@@ -4,4 +4,4 @@
 option(VICTORIOS_DRIVERS_BUILD_TESTS "Build userspace driver GTest suites" ON)
 
 # Register each driver leaf directory below:
-# add_subdirectory(<category>/<vendor>/<device>)
+add_subdirectory(smbus/intel/i801)

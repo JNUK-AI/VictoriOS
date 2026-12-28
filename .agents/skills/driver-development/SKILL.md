@@ -57,6 +57,10 @@ Develop one hardware device (or one defined stage for large devices such as AMD 
    - Statically bounded loops with explicit timeout counters.
    - Fail-closed initialisation and rollback on allocation or hardware failure with zero leaks.
    - Zero recycled DMA buffers before reuse.
+   - Mask upper 16-bit R/W1C PCI `STATUS` bits (`0x0000FFFFU`) during 32-bit `kPciRegCommandStatus` writes.
+   - Validate `device < 32` and `function < 8` in PCI probe functions.
+   - Check both `BUSY == 0` and a terminal status bit when polling hardware transfers after `START`.
+   - Release hardware read-to-claim semaphores (such as `INUSE_STS`) at the end of `initialize()`.
    - Explicit atomic memory ordering for rings and shared state.
    - VT-d IOMMU domain attachment for every bus-master DMA device in `kernel/KernelMain.cpp`.
    - Capability-bounded Ring-3 mapping (`sysQueryFramePhys`, `sysMapFrame`, `sysPortIo`, `sysIrqWait`, `sysIrqAck`, `sysIpcReplyRecv` / `sysIpcReplyRecvFast`) with static-PIE hardening flags.
@@ -74,19 +78,21 @@ Pair the driver with local proofs under `userspace/drivers/<category>/<vendor>/<
 ### Phase 4 — Host TDD, Sanitisers, Fuzzing, and QEMU Verification
 
 1. Add host `GTest` suites in `userspace/drivers/<category>/<vendor>/<device>/tests/<Device>Test.cpp` covering initialisation, happy paths, invalid/reject/error/fail/overflow/bounds/timeout/rollback paths, and zeroisation using deterministic mocks.
+   Never mutate mock hardware flags directly inside test bodies to hide driver state leaks.
 2. Add `verification/fuzz/fuzz_<device>.cpp` whenever parsing untrusted hardware or firmware structures (VBIOS/AtomBIOS, USB descriptors, HDA verb responses, Ethernet frames, or descriptor rings).
 3. Add or extend a QEMU test under `tests/qemu/` when QEMU 10.x emulates the device (see the matrix in [driver-template-and-wiring.md](./references/driver-template-and-wiring.md)).
 4. Never run two QEMU suites concurrently. Before starting QEMU, check `pgrep -f "qemu-system-x86_64 -machine"` and kill stale processes first.
 
 ### Phase 5 — Build, `vanguard.toml`, and Quality-Gate Wiring
 
-1. Update per-driver entries in `userspace/drivers/CMakeLists.txt`, root `CMakeLists.txt`, `vanguard.toml`, and `docs/acronym-allowlist.json` (if introducing new hardware acronyms) following [driver-template-and-wiring.md](./references/driver-template-and-wiring.md). Root `userspace/drivers/` CMake wiring, `vanguard.toml` directory roots, and `_audit_external_userspace_drivers` in `tools/victorios_verify_hooks.py` are already pre-wired.
-2. Run the scaffold check:
+1. Confirm `tools/vanguard/vanguard.py` exists; initialise `tools/vanguard` first when absent.
+2. Update per-driver entries in `userspace/drivers/CMakeLists.txt`, root `CMakeLists.txt`, `vanguard.toml`, and `docs/acronym-allowlist.json` (if introducing new hardware acronyms) following [driver-template-and-wiring.md](./references/driver-template-and-wiring.md). Root `userspace/drivers/` CMake wiring, `vanguard.toml` directory roots, and `_audit_external_userspace_drivers` in `tools/victorios_verify_hooks.py` are already pre-wired.
+3. Run the scaffold check:
    ```bash
    python3 .agents/skills/driver-development/scripts/check_driver_scaffold.py userspace/drivers/<category>/<vendor>/<device>
    ```
-3. Format modified C/C++ files with `clang-format -i`.
-4. For driver-only changes, run [Driver-only verification](../../../AGENTS.md#driver-only-verification) (targeted `<device>_tests`, the five shared static Vanguard gates, and local proofs without OS/QEMU suites).
+4. Format modified C/C++ files with `clang-format -i`.
+5. For driver-only changes, run [Driver-only verification](../../../AGENTS.md#driver-only-verification) (targeted `<device>_tests`, the five shared static Vanguard gates, and local proofs without OS/QEMU suites).
    For changes affecting `include/victorios/hal/`, `kernel/`, core `models/sysml/`, or `tests/qemu/`, run [Full verification](../../../AGENTS.md#full-verification).
 
 ### Phase 6 — Roadmap Update and Handoff

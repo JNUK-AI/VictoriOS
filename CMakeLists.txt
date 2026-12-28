@@ -117,8 +117,13 @@ add_custom_target(
 )
 
 set(CLANG_CXX "/usr/bin/clang++")
-set(LLD_LINK "/usr/bin/lld-link")
-set(LD_LLD "/usr/bin/ld.lld")
+find_program(LLD_LINK NAMES lld-link lld-link-22 lld-link-19 REQUIRED)
+find_program(LD_LLD NAMES ld.lld ld.lld-22 ld.lld-19 REQUIRED)
+find_program(MKFS_EXT2 NAMES mkfs.ext2 PATHS /usr/sbin /sbin REQUIRED)
+find_program(MKFS_FAT_BIN NAMES mkfs.fat PATHS /usr/sbin /sbin)
+if(NOT MKFS_FAT_BIN)
+    set(MKFS_FAT_BIN "mkfs.fat")
+endif()
 
 # ---------------------------------------------------------------------------
 # Host Unit Tests (Tier 1 TDD)
@@ -1815,7 +1820,7 @@ add_custom_command(
     OUTPUT "${DISK_IMG}"
     COMMAND ${CMAKE_COMMAND} -E remove -f "${DISK_IMG}"
     COMMAND truncate -s 4M "${DISK_IMG}"
-    COMMAND mkfs.ext2 -b 1024 -F -q "${DISK_IMG}"
+    COMMAND "${MKFS_EXT2}" -b 1024 -F -q "${DISK_IMG}"
     COMMENT "Creating 4 MiB ext2 disk image victorios-disk.img"
     VERBATIM
 )
@@ -1831,7 +1836,7 @@ add_custom_command(
     OUTPUT "${ESP_IMG}"
     COMMAND ${CMAKE_COMMAND} -E remove -f "${ESP_IMG}"
     COMMAND truncate -s 64M "${ESP_IMG}"
-    COMMAND mkfs.fat -F 32 "${ESP_IMG}"
+    COMMAND "${MKFS_FAT_BIN}" -F 32 "${ESP_IMG}"
     COMMAND mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/EFI/VICTORIOS
     COMMAND mcopy -i "${ESP_IMG}" "${BOOTX64_EFI}" ::/EFI/BOOT/BOOTX64.EFI
     COMMAND mcopy -i "${ESP_IMG}" "${KERNEL_ELF}" ::/EFI/VICTORIOS/kernel.elf
@@ -1902,6 +1907,7 @@ vanguard_register_gates(
 )
 
 set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")
+set_tests_properties(i801_tests DIRECTORY userspace/drivers/smbus/intel/i801 PROPERTIES LABELS "unit")
 set_tests_properties(sse_tests DIRECTORY userspace/libs/sse PROPERTIES LABELS "unit")
 set_tests_properties(json_tests DIRECTORY userspace/libs/json PROPERTIES LABELS "unit")
 set_tests_properties(http_tests DIRECTORY userspace/libs/http PROPERTIES LABELS "unit")

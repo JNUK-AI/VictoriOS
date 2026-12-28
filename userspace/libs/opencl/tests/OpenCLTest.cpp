@@ -4282,6 +4282,42 @@ TEST(OpenCLTest, OutputProjectionLayout)
     EXPECT_EQ(1024U * 2U * sizeof(float), 8192U);
 }
 
+/// @brief Check both scale indices for every lane and iteration of the paired projection.
+/// @details Compare each four-lane permutation with direct block indexing (OCL-005-13).
+TEST(OpenCLTest, OutputScaleBroadcast)
+{
+    constexpr std::array<unsigned int, 4> controls { 0x00U, 0x55U, 0xaaU, 0xffU };
+    constexpr std::array<std::string_view, 4> selectors { "0x00", "0x55", "0xaa", "0xff" };
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_output_pair(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel  = sources.back().substr(start, end - start);
+    std::size_t cursor = 0;
+    for (const auto selector : selectors) {
+        cursor = kernel.find("__builtin_amdgcn_mov_dpp(bits, ", cursor);
+        ASSERT_NE(cursor, std::string_view::npos);
+        cursor += std::string_view("__builtin_amdgcn_mov_dpp(bits, ").size();
+        ASSERT_TRUE(kernel.substr(cursor).starts_with(selector));
+    }
+
+    for (unsigned int lane = 0; lane < 32; ++lane) {
+        for (unsigned int i = 0; i < 32; ++i) {
+            const unsigned int source = (lane & ~3U) + ((controls[i % 4] >> (2 * (lane % 4))) & 3U);
+            const unsigned int block  = source / 8 + 4 * (i - i % 4 + source % 4);
+            ASSERT_EQ(block, lane / 8 + 4 * i);
+            ASSERT_LT(block, 128U);
+            const std::size_t first  = (2046U * 128U + block) * sizeof(gguf::BlockQ80);
+            const std::size_t second = first + 128U * sizeof(gguf::BlockQ80);
+            EXPECT_EQ(first % 2, 0U);
+            EXPECT_EQ(second % 2, 0U);
+            EXPECT_LE(second + 2, 8912896U);
+        }
+    }
+}
+
 /// @brief Check the ordered lane-zero reduction against the full wave butterfly.
 /// @details Use unique leaf sequences to detect missing lanes or reordered additions (`OCL-005-11`).
 TEST(OpenCLTest, HyperConnectionLaneZero)

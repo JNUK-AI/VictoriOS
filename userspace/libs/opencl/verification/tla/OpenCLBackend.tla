@@ -346,6 +346,24 @@ OutputProjectionInv ==
                [i \in 0..31 |-> first + 4*width*(i \div width) + 4*(i % width)]
                = [i \in 0..31 |-> first + 4*i]
 
+(* OCL-005-13. A quad permutation uses two selector bits per lane.
+   The producer supplies both rows of the consumer's original block. *)
+OutputScaleInv ==
+    \A lane \in 0..31, i \in 0..31 :
+        LET quad == lane \div 4
+            slot == i % 4
+            control == 85 * slot
+            owner == 4 * quad + ((control \div (4 ^ (lane % 4))) % 4)
+            block == (owner \div 8) + 4 * (4 * (i \div 4) + (owner % 4))
+        IN /\ owner \in 0..31
+           /\ owner \div 4 = quad
+           /\ block = (lane \div 8) + 4 * i
+           /\ block < 128
+           /\ \A row \in {2046, 2047} :
+               LET address == (128 * row + block) * 34
+               IN /\ address % 2 = 0
+                  /\ address + 2 <= 8912896
+
 (* -------------------- Temporal Properties -------------------- *)
 
 EventuallyClosedCleanly ==

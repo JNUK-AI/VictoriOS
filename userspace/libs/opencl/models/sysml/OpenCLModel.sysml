@@ -523,7 +523,7 @@ package OpenCLRequirements {
             clause = "OCL-005-13";
             normType = "shall";
         }
-        doc /* The RDNA4 output projection shall preserve the ordered products and sums of both rows within the original buffer bounds. */
+        doc /* The RDNA4 output projection shall share paired scales within each lane quartet while preserving ordered products, sums and original buffer bounds. */
     }
 
     requirement def <'OCL-005-14'> RDNA4OCL005Leaf14 {

@@ -275,22 +275,31 @@ __kernel void herald_amd_gfx1200_output_pair(
     __global const float* x   = vec + lane * 4u;
     float a                   = 0.0f;
     float b                   = 0.0f;
-    // Pair complete rows and retain the two-byte alignment of every packed load.
+    // Each quad stays within one eight-lane block. Lane j supplies both row scales for iteration j.
+    // RDNA4 quad_perm repeats the two-bit selector in every field. Keep all lanes active.
+    for (uint base = 0u; base < 32u; base += 4u) {
+        __global const uchar* scale = row + (base + (lane & 3u)) * 136u;
+        ushort2 pair_bits = (ushort2)(*(__global const ushort*)scale, *(__global const ushort*)(scale + row_bytes));
+        int bits          = as_int(pair_bits);
+        int scales[4]     = { __builtin_amdgcn_mov_dpp(bits, 0x00, 15, 15, true),
+            __builtin_amdgcn_mov_dpp(bits, 0x55, 15, 15, true), __builtin_amdgcn_mov_dpp(bits, 0xaa, 15, 15, true),
+            __builtin_amdgcn_mov_dpp(bits, 0xff, 15, 15, true) };
 #pragma unroll 4
-    for (uint i = 0u; i < 32u; ++i) {
-        float4 v                = vload4(0, x + i * 128u);
-        __global const uchar* p = row + i * 136u;
-        __global const uchar* q = p + row_bytes;
-        float da                = vload_half(0, (__global const half*)p);
-        float db                = vload_half(0, (__global const half*)q);
-        ushort2 pa              = vload2(0, (__global const ushort*)(p + 2u + sub));
-        ushort2 pb              = vload2(0, (__global const ushort*)(q + 2u + sub));
-        float4 wa = (float4)((float)(char)(pa.x & 0xFFu), (float)(char)(pa.x >> 8), (float)(char)(pa.y & 0xFFu),
-            (float)(char)(pa.y >> 8));
-        float4 wb = (float4)((float)(char)(pb.x & 0xFFu), (float)(char)(pb.x >> 8), (float)(char)(pb.y & 0xFFu),
-            (float)(char)(pb.y >> 8));
-        a         = fma(da, dot(wa, v), a);
-        b         = fma(db, dot(wb, v), b);
+        for (uint j = 0u; j < 4u; ++j) {
+            uint i                  = base + j;
+            float2 d                = vload_half2(0, (__private const half*)&scales[j]);
+            float4 v                = vload4(0, x + i * 128u);
+            __global const uchar* p = row + i * 136u;
+            __global const uchar* q = p + row_bytes;
+            ushort2 pa              = vload2(0, (__global const ushort*)(p + 2u + sub));
+            ushort2 pb              = vload2(0, (__global const ushort*)(q + 2u + sub));
+            float4 wa = (float4)((float)(char)(pa.x & 0xFFu), (float)(char)(pa.x >> 8), (float)(char)(pa.y & 0xFFu),
+                (float)(char)(pa.y >> 8));
+            float4 wb = (float4)((float)(char)(pb.x & 0xFFu), (float)(char)(pb.x >> 8), (float)(char)(pb.y & 0xFFu),
+                (float)(char)(pb.y >> 8));
+            a         = fma(d.x, dot(wa, v), a);
+            b         = fma(d.y, dot(wb, v), b);
+        }
     }
     a = herald_amd_gfx1200_mix_lane_zero(a);
     b = herald_amd_gfx1200_mix_lane_zero(b);

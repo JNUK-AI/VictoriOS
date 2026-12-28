@@ -4248,6 +4248,59 @@ TEST(OpenCLTest, SparseWaveGroups)
     EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 2U);
 }
 
+/// @brief Verify the tall projection shape and profile limits.
+/// @details Exercise each boundary and the missing kernel fallback (OCL-003-23).
+TEST(OpenCLTest, TallProjectionDispatch)
+{
+    for (const std::size_t rows : { 8192U, 12288U }) {
+        EXPECT_TRUE(opencl::detail::useTallQ80(rows, 2048U, true));
+        EXPECT_FALSE(opencl::detail::useTallQ80(rows, 2048U, false));
+        EXPECT_FALSE(opencl::detail::useTallQ80(rows - 1U, 2048U, true));
+        EXPECT_FALSE(opencl::detail::useTallQ80(rows + 1U, 2048U, true));
+        EXPECT_FALSE(opencl::detail::useTallQ80(rows, 2016U, true));
+        EXPECT_FALSE(opencl::detail::useTallQ80(rows, 2080U, true));
+    }
+    EXPECT_FALSE(opencl::detail::useTallQ80(2048U, 4096U, true));
+    EXPECT_FALSE(opencl::detail::useTallQ80(260U, 2048U, true));
+}
+
+/// @brief Verify scale selection and input coverage for attention and recurrent projections.
+/// @details Check the last workgroup and every four-lane permutation (OCL-003-23, OCL-005-01).
+TEST(OpenCLTest, TallProjectionScales)
+{
+    constexpr std::string_view entry = "__kernel void herald_amd_gfx1200_tall_q8_0(";
+    const auto sources               = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    for (const auto source : opencl::kernelSourcesForProfile("generic"))
+        EXPECT_EQ(source.find(entry), std::string_view::npos);
+    const auto start = sources.back().find(entry);
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    ASSERT_NE(kernel.find("herald_amd_gfx1200_q80_accumulate16(weights + row * 2176u, vec, lane, 4u)"),
+        std::string_view::npos);
+    std::array<std::array<unsigned int, 2048>, 2> visits {};
+    for (unsigned int lid = 0; lid < 64; ++lid) {
+        const unsigned int wave = lid / 32;
+        const unsigned int lane = lid % 32;
+        for (unsigned int i = 0; i < 16; ++i) {
+            const unsigned int owner = (lid & ~3U) + (i % 4);
+            ASSERT_EQ(owner / 32, wave);
+            const unsigned int block  = (owner % 32) / 8 + 4 * (i - i % 4 + owner % 4);
+            const unsigned int offset = 4 * (lane % 8);
+            ASSERT_EQ(block * 32 + offset, lane * 4 + 128 * i);
+            ASSERT_LE((64 * (8190 + wave) + block) * sizeof(gguf::BlockQ80) + 2 + offset + 4, 17825792U);
+            ASSERT_LE((64 * (12286 + wave) + block) * sizeof(gguf::BlockQ80) + 2 + offset + 4, 26738688U);
+            for (unsigned int j = 0; j < 4; ++j)
+                ++visits[wave][block * 32 + offset + j];
+        }
+    }
+    for (const auto& wave : visits)
+        for (const auto count : wave)
+            EXPECT_EQ(count, 1U);
+}
+
 /// @brief Verify scale broadcasts for both supported block strides.
 /// @details Check the four selector bytes in iteration order (OCL-005-16).
 TEST(OpenCLTest, SharedProjectionSelectors)

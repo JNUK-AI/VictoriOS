@@ -10,6 +10,16 @@
 
 namespace opencl::detail {
 
+/// @brief Select the tall matrix path after buffer validation.
+/// @details The same predicate controls kernel selection and the two-wave launch (OCL-003-23, OpenCL 1.2 section 5.8).
+/// @param[in] rows Output row count.
+/// @param[in] cols Input column count.
+/// @param[in] available Whether the profile supplies the dedicated kernel.
+/// @return True for a supported attention or recurrent matrix.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-23
+[[nodiscard]] bool useTallQ80(std::size_t rows, std::size_t cols, bool available) noexcept;
+
 /// @brief Choose the workgroup size for sparse Split-K decode.
 /// @details Group eight query heads that share a cache head on the profiled `Q4_0` shape (`OCL-003-16`).
 /// @param[in] params Validated sparse attention dimensions and storage format.

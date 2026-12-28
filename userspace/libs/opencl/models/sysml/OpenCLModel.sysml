@@ -403,7 +403,7 @@ package OpenCLRequirements {
             clause = "OCL-005-01";
             normType = "shall";
         }
-        doc /* The RDNA4 matrix-vector kernel shall preserve the lane accumulation order when two independent waves share a workgroup. */
+        doc /* The RDNA4 matrix-vector kernel shall preserve lane accumulation and reduction order for independent waves, including four-lane scale sharing. */
     }
 
     requirement def <'OCL-005-02'> RDNA4OCL005Leaf02 {
@@ -713,7 +713,7 @@ package OpenCLRequirements {
             clause = "OCL-003-23";
             normType = "shall";
         }
-        doc /* The matrix wrapper shall select the dedicated output kernel only for 2048 rows and 4096 columns on the gfx1200 profile. */
+        doc /* The gfx1200 wrapper shall restrict specialised projections to output (2048 × 4096), attention (8192 × 2048) and recurrent (12288 × 2048) matrices. */
     }
 
     requirement def <'OCL-003-18'> OpenCLBackendMoeOCL003Leaf18 {

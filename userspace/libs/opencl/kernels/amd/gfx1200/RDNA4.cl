@@ -348,6 +348,30 @@ static inline float herald_amd_gfx1200_q80_accumulate16(
     return sum;
 }
 
+/// @brief Project a 2048-element vector onto attention or recurrent rows.
+/// @details Keep two independent waves per group and the ordered lane-zero sum (OCL-005-01, OCL-005-11).
+///          Each lane reads four signed bytes per block with two-byte alignment (OpenCL C 1.2 section 6.12.7).
+/// @param[out] dst Output vector of one float per row.
+/// @param[in] weights Packed rows of 64 blocks with 34 bytes per block.
+/// @param[in] vec Input vector of 2048 floats.
+/// @param[in] rows Output height of 8192 or 12288.
+/// @param[in] cols Required input width of 2048.
+/// @satisfies OCL-005-01
+__kernel void herald_amd_gfx1200_tall_q8_0(
+    __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
+{
+    uint lane  = (uint)get_local_id(0) & 31u;
+    size_t row = get_global_id(0) >> 5;
+    if ((rows != 8192u && rows != 12288u) || cols != 2048u || get_local_size(0) != 64u || row >= rows) {
+        return;
+    }
+    float sum = herald_amd_gfx1200_q80_accumulate16(weights + row * 2176u, vec, lane, 4u);
+    sum       = herald_amd_gfx1200_mix_lane_zero(sum);
+    if (lane == 0u) {
+        dst[row] = sum;
+    }
+}
+
 /// @brief Compute a packed `Q8_0` matrix-vector product with Wave32 reductions.
 /// @details Use two independent waves per 64-item group for selected tall projections under `OCL-005-01`.
 ///          Each wave keeps the original lane order and 2-byte aligned loads (OpenCL C 1.2 §6.12.7).

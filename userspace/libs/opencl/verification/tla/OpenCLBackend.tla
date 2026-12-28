@@ -317,15 +317,17 @@ MixLaneZeroInv ==
        /\ \A i \in 0..1 : d(TRUE)[i] = d(FALSE)[i]
        /\ e(TRUE)[0] = e(FALSE)[0]
 
-(* OCL-003-23. Only the RDNA4 registry supplies the extra slot.
+(* OCL-003-23. Only the RDNA4 registry supplies the extra slots.
    Include split reductions and neighbouring shapes in the fallback checks. *)
 OutputDispatchInv ==
-    \A extra \in BOOLEAN, rows \in {260, 2047, 2048, 2049, 8192, 12288},
-       cols \in {512, 2048, 4064, 4096, 4128} :
+    \A extra \in BOOLEAN, rows \in {260, 2047, 2048, 2049, 8191, 8192, 8193, 12287, 12288, 12289},
+       cols \in {512, 2016, 2048, 2080, 4064, 4096, 4128} :
         LET selected == IF rows <= 320 /\ cols >= 2048 /\ extra THEN "split"
                         ELSE IF rows = 2048 /\ cols = 4096 /\ extra THEN "pair"
+                        ELSE IF rows \in {8192, 12288} /\ cols = 2048 /\ extra THEN "tall"
                         ELSE "general"
-        IN (selected = "pair") <=> (extra /\ <<rows, cols>> = <<2048, 4096>>)
+        IN /\ (selected = "tall") <=> (extra /\ <<rows, cols>> \in {<<8192, 2048>>, <<12288, 2048>>})
+           /\ (selected = "pair") <=> (extra /\ <<rows, cols>> = <<2048, 4096>>)
 
 (* OCL-005-13. Each group writes one pair. The last possible
    group, block and byte bound all earlier addresses by monotonicity.
@@ -363,6 +365,22 @@ OutputScaleInv ==
                LET address == (128 * row + block) * 34
                IN /\ address % 2 = 0
                   /\ address + 2 <= 8912896
+
+(* OCL-005-01, OCL-005-16. Both waves use the same four selector bytes.
+   MixLaneZeroInv covers the reduction. Q80WaveInv bounds the row pair. *)
+TallScaleInv ==
+    \A rows \in {8192, 12288}, lid \in 0..63, i \in 0..15 :
+        LET lane == lid % 32
+            control == <<0, 85, 170, 255>>[1 + (i % 4)]
+            source == 4 * (lid \div 4) + ((control \div (4 ^ (lid % 4))) % 4)
+            block == ((source % 32) \div 8) + 4 * (4 * (i \div 4) + (source % 4))
+            address == (rows - 2 + (lid \div 32)) * 2176 + block * 34
+        IN /\ source \div 32 = lid \div 32
+           /\ block = lane \div 8 + 4 * i
+           /\ block < 64
+           /\ address % 2 = 0
+           /\ address + 2 + 4 * (lane % 8) + 4 <= (IF rows = 8192 THEN 17825792 ELSE 26738688)
+           /\ 4 * lane + 128 * i + 4 <= 2048
 
 (* OCL-005-11, OCL-005-16. Each wave owns four blocks per pass.
    Check all 128 items against the direct loop, using the last row for

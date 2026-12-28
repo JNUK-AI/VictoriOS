@@ -223,6 +223,7 @@ protected:
     ClKernel m_kGqaSplitKStage1 { nullptr }; ///< `herald_gqa_splitk_stage1` kernel.
     ClKernel m_kGqaSplitKCombine { nullptr }; ///< `herald_gqa_splitk_combine` kernel.
     ClKernel m_kMatVecQ80 { nullptr }; ///< `herald_matvec_q8_0` kernel.
+    ClKernel m_kTallQ80 { nullptr }; ///< Independent attention and recurrent waves for `gfx1200` (`OCL-003-23`).
     ClKernel m_kOutputPair { nullptr }; ///< Paired output projection for `gfx1200` (`OCL-003-23`).
     ClKernel m_kMatVecQ80SplitK { nullptr }; ///< `herald_amd_gfx1200_matvec_q8_0_splitk` kernel (`OCL-005`).
     bool m_matVecQ80TwoRow { false }; ///< `true` when `m_kMatVecQ80` computes 2 rows per single Wave32.

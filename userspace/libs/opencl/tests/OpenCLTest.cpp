@@ -4248,6 +4248,63 @@ TEST(OpenCLTest, SparseWaveGroups)
     EXPECT_EQ(opencl::detail::sparseLocalWaves(params), 2U);
 }
 
+/// @brief Verify scale broadcasts for both supported block strides.
+/// @details Check the four selector bytes in iteration order (OCL-005-16).
+TEST(OpenCLTest, SharedProjectionSelectors)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("static inline float herald_amd_gfx1200_q80_accumulate16(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    constexpr std::array<std::string_view, 4> selectors { "0x00", "0x55", "0xaa", "0xff" };
+    std::size_t cursor = 0;
+    for (const auto selector : selectors) {
+        cursor = kernel.find("__builtin_amdgcn_mov_dpp(bits, ", cursor);
+        ASSERT_NE(cursor, std::string_view::npos);
+        cursor += std::string_view("__builtin_amdgcn_mov_dpp(bits, ").size();
+        ASSERT_TRUE(kernel.substr(cursor).starts_with(selector));
+    }
+}
+
+/// @brief Verify the four-wave projection against the original block schedule.
+/// @details Exercise the final row and every input position for both hyper-connection projections (OCL-005-11,
+/// OCL-005-16).
+TEST(OpenCLTest, HyperConnectionSplitScales)
+{
+    const auto sources = opencl::kernelSourcesForProfile("amd/gfx1200");
+    ASSERT_FALSE(sources.empty());
+    const auto start = sources.back().find("__kernel void herald_amd_gfx1200_matvec_q8_0_splitk(");
+    ASSERT_NE(start, std::string_view::npos);
+    const auto end = sources.back().find("\n}", start);
+    ASSERT_NE(end, std::string_view::npos);
+    const auto kernel = sources.back().substr(start, end - start);
+    ASSERT_NE(kernel.find("rows == 260u && cols == 8192u"), std::string_view::npos);
+    ASSERT_NE(kernel.find("herald_amd_gfx1200_q80_accumulate16(row_ptr, vec, lid, 16u)"), std::string_view::npos);
+    std::array<unsigned int, 8192> visits {};
+    for (unsigned int lid = 0; lid < 128; ++lid) {
+        const unsigned int lane = lid % 32;
+        const unsigned int wave = lid / 32;
+        for (unsigned int i = 0; i < 16; ++i) {
+            const unsigned int source = (lid & ~3U) + i % 4;
+            const unsigned int block  = source / 8 + 16 * (i - i % 4 + source % 4);
+            ASSERT_EQ(source / 32, wave);
+            ASSERT_EQ(block, wave * 4 + lane / 8 + i * 16);
+            const unsigned int offset = (lane % 8) * 4;
+            const unsigned int input  = lid * 4 + i * 512;
+            ASSERT_EQ(input, block * 32 + offset);
+            ASSERT_LE((259 * 256 + block) * sizeof(gguf::BlockQ80) + 2 + offset + 4, 2263040U);
+            ASSERT_LE(input + 4, visits.size());
+            for (unsigned int j = 0; j < 4; ++j)
+                ++visits[input + j];
+        }
+    }
+    for (const auto count : visits)
+        EXPECT_EQ(count, 1U);
+}
+
 /// @brief Verify coverage and last accesses for the paired output projection.
 /// @details Check the exact launch and packed block bounds (`OCL-003-23`, `OCL-005-13`).
 TEST(OpenCLTest, OutputProjectionLayout)

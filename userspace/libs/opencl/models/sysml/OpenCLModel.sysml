@@ -546,6 +546,16 @@ package OpenCLRequirements {
         doc /* The RDNA4 pool selector shall emit the highest scoring pools in position order with earlier positions winning ties. */
     }
 
+    requirement def <'OCL-005-16'> RDNA4OCL005Leaf16 {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2";
+            volume = "Khronos Standard";
+            clause = "6.12.7";
+            normType = "shall";
+        }
+        doc /* The Q8_0 accumulator shall preserve the sixteen ordered block products per item when four lanes share scales at either block stride. */
+    }
+
     requirement def <'OCL-002-07'> CommonOCL002Leaf07 {
         @NormativeRef {
             'standard' = "OpenCL 3.0";
@@ -1555,6 +1565,25 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : RDNA4OCL005Leaf15;
+        }
+    }
+
+    verification def TraceOCL00516 {
+        doc /* Traces leaf requirement OCL-005-16 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-16";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : RDNA4OCL005Leaf16;
         }
     }
 

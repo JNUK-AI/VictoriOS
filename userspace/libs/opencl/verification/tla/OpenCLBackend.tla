@@ -3,7 +3,7 @@
  * Standalone formal specification for the reusable lib/opencl dlopen runtime
  * and device resource lifecycle.
  * Scoped strictly to Herald requirements: REQ-008, REQ-009, REQ-010, REQ-011.
- * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15.
+ * Covers library requirements: OCL-001, OCL-002, OCL-003, OCL-003-06, OCL-003-23, OCL-005-01, OCL-005-02, OCL-005-03, OCL-005-04, OCL-005-06, OCL-005-07, OCL-005-10, OCL-005-11, OCL-005-12, OCL-005-13, OCL-005-14, OCL-005-15, OCL-005-16.
  *
  * Normative references:
  *   - POSIX.1-2024 (dlopen / dlsym / dlclose)
@@ -363,6 +363,30 @@ OutputScaleInv ==
                LET address == (128 * row + block) * 34
                IN /\ address % 2 = 0
                   /\ address + 2 <= 8912896
+
+(* OCL-005-11, OCL-005-16. Each wave owns four blocks per pass.
+   Check all 128 items against the direct loop, using the last row for
+   the byte bound. MixLaneZeroInv covers the ordered wave reduction. *)
+MixDownScaleInv ==
+    /\ \A lid \in 0..127, i \in 0..15 :
+        LET wave == lid \div 32
+            lane == lid % 32
+            selector == <<0, 85, 170, 255>>[1 + (i % 4)]
+            owner == 4 * (lid \div 4) + ((selector \div (4 ^ (lane % 4))) % 4)
+            scaleBlock == owner \div 8 + 16 * (4 * (i \div 4) + (owner % 4))
+            original == 4 * wave + lane \div 8 + 16 * i
+            offset == 4 * (lane % 8)
+            address == 259 * 8704 + 34 * scaleBlock
+        IN /\ wave \in 0..3
+           /\ owner \div 32 = wave
+           /\ scaleBlock = original
+           /\ scaleBlock < 256
+           /\ address % 2 = 0
+           /\ address + 2 + offset + 4 <= 2263040
+           /\ 4 * lid + i * 512 = 32 * original + offset
+           /\ (4 * lid + i * 512 + 4) * 4 <= 32768
+    /\ {lid \div 32 : lid \in {0, 32, 64, 96}} = 0..3
+    /\ (259 + 1) * 4 = 1040
 
 (* -------------------- Temporal Properties -------------------- *)
 

@@ -309,6 +309,45 @@ __kernel void herald_amd_gfx1200_output_pair(
     }
 }
 
+/// @brief Accumulate sixteen ordered four-element products per work item.
+/// @details Each group of eight items consumes one block per step. Two quartets broadcast the same scales.
+///          Preserve the original block order and alignment (OCL-005-16, OpenCL C 1.2 section 6.12.7).
+/// @param[in] row Packed row containing sixteen times stride blocks.
+/// @param[in] vec Input vector with 32 floats per packed block.
+/// @param[in] item Lane in a tall row or local index in a split row.
+/// @param[in] stride Block increment of four for one wave or sixteen for four waves.
+/// @return Ordered partial sum before the lane-zero reduction.
+/// @satisfies OCL-005-16
+static inline float herald_amd_gfx1200_q80_accumulate16(
+    __global const uchar* row, __global const float* vec, uint item, uint stride)
+{
+    uint sub                    = (item & 7u) * 4u;
+    __global const uchar* start = row + (item >> 3) * 34u;
+    float sum                   = 0.0f;
+    // Each quartet stays within one eight-lane block. Lane j supplies the scale for iteration j.
+    // RDNA4 quad_perm repeats a two-bit selector across all four destination lanes.
+#pragma unroll 1
+    for (uint base = 0u; base < 16u; base += 4u) {
+        __global const uchar* scale = start + (base + (item & 3u)) * (stride * 34u);
+        int bits                    = as_int(vload_half(0, (__global const half*)scale));
+        int scales[4]               = { __builtin_amdgcn_mov_dpp(bits, 0x00, 15, 15, true),
+            __builtin_amdgcn_mov_dpp(bits, 0x55, 15, 15, true), __builtin_amdgcn_mov_dpp(bits, 0xaa, 15, 15, true),
+            __builtin_amdgcn_mov_dpp(bits, 0xff, 15, 15, true) };
+#pragma unroll 4
+        for (uint j = 0u; j < 4u; ++j) {
+            uint i                      = base + j;
+            float d                     = as_float(scales[j]);
+            __global const uchar* block = start + i * (stride * 34u);
+            float4 v                    = vload4(0, vec + item * 4u + i * (stride * 32u));
+            ushort2 p                   = vload2(0, (__global const ushort*)(block + 2u + sub));
+            float4 w = (float4)((float)(char)(p.x & 0xFFu), (float)(char)(p.x >> 8), (float)(char)(p.y & 0xFFu),
+                (float)(char)(p.y >> 8));
+            sum      = fma(d, dot(w, v), sum);
+        }
+    }
+    return sum;
+}
+
 /// @brief Compute a packed `Q8_0` matrix-vector product with Wave32 reductions.
 /// @details Use two independent waves per 64-item group for selected tall projections under `OCL-005-01`.
 ///          Each wave keeps the original lane order and 2-byte aligned loads (OpenCL C 1.2 §6.12.7).
@@ -460,13 +499,13 @@ __kernel void herald_amd_gfx1200_matvec_q8_0(
 /// @param[in] vec Input FP32 activation vector of length `cols` floats (`cols` multiple of `32`).
 /// @param[in] rows Number of output rows.
 /// @param[in] cols Inner dimension (must be a multiple of `32`).
-/// @satisfies OCL-005-01
+/// @satisfies OCL-005-16
 /// @satisfies OCL-005-11
 __kernel void herald_amd_gfx1200_matvec_q8_0_splitk(
     __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
 {
-    uint r = (uint)get_group_id(0);
-    if (r >= rows) {
+    size_t r = get_group_id(0);
+    if (r >= rows || get_local_size(0) != 128u) {
         return;
     }
     uint lid                      = (uint)get_local_id(0);
@@ -479,14 +518,19 @@ __kernel void herald_amd_gfx1200_matvec_q8_0_splitk(
     __global const uchar* row_ptr = weights + ((size_t)r * (size_t)blocks_per_row * 34u);
     __local float wave_sums[4];
 
-    for (uint b = blk_lane; b < blocks_per_row; b += 16u) {
-        __global const uchar* blk = row_ptr + (size_t)b * 34u;
-        float d                   = vload_half(0, (__global const half*)blk);
-        ushort2 p                 = vload2(0, (__global const ushort*)(blk + 2u + sub));
-        float4 w4 = (float4)((float)(char)(p.x & 0xFFu), (float)(char)(p.x >> 8), (float)(char)(p.y & 0xFFu),
-            (float)(char)(p.y >> 8));
-        float4 v4 = vload4(0, vec + b * 32u + sub);
-        acc       = fma(d, dot(w4, v4), acc);
+    // All four waves reach the same barrier. Keep the variable-length loop for other shapes.
+    if (rows == 260u && cols == 8192u) {
+        acc = herald_amd_gfx1200_q80_accumulate16(row_ptr, vec, lid, 16u);
+    } else {
+        for (uint b = blk_lane; b < blocks_per_row; b += 16u) {
+            __global const uchar* blk = row_ptr + (size_t)b * 34u;
+            float d                   = vload_half(0, (__global const half*)blk);
+            ushort2 p                 = vload2(0, (__global const ushort*)(blk + 2u + sub));
+            float4 w4 = (float4)((float)(char)(p.x & 0xFFu), (float)(char)(p.x >> 8), (float)(char)(p.y & 0xFFu),
+                (float)(char)(p.y >> 8));
+            float4 v4 = vload4(0, vec + b * 32u + sub);
+            acc       = fma(d, dot(w4, v4), acc);
+        }
     }
     acc = herald_amd_gfx1200_mix_lane_zero(acc);
     if (lane == 0u) {

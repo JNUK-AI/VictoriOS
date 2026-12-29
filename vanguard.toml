@@ -405,6 +405,42 @@ flags = [
 ]
 
 [[doxygen.ast_profiles]]
+name = "userspace_drivers_xeon_iio_ras"
+tu_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/src"]
+umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_iio_ras/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_xeon_imc_edac"
+tu_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/src"]
+umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_imc_edac/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_xeon_pcu_ras"
+tu_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/src"]
+umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_pcu_ras/include",
+]
+
+[[doxygen.ast_profiles]]
 name = "userspace_libs_diagram"
 tu_dirs = ["userspace/libs/diagram/src"]
 umbrella_header_dirs = ["userspace/libs/diagram/include"]
@@ -586,6 +622,9 @@ include_dirs = [
     "userspace/drivers/usb/generic/ehci/include",
     "userspace/drivers/audio/generic/hda/include",
     "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/include",
 ]
 
 [[sanitisers.fuzz_targets]]
@@ -654,6 +693,7 @@ sources = [
     "tests/host/LinkMapTest.cpp",
     "tests/host/LoaderOpsTest.cpp",
     "tests/host/LocalApicTest.cpp",
+    "tests/host/MachineCheckTest.cpp",
     "tests/host/PageTableTest.cpp",
     "tests/host/PhysicalAllocatorTest.cpp",
     "tests/host/SmpPrimitivesTest.cpp",
@@ -967,6 +1007,33 @@ sources = [
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
+[[sanitisers.test_suites]]
+name = "xeon_iio_ras_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/ras/intel/xeon_iio_ras/src/XeonIioRasTypes.cpp",
+    "userspace/drivers/ras/intel/xeon_iio_ras/tests/XeonIioRasTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "xeon_imc_edac_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/ras/intel/xeon_imc_edac/src/XeonImcEdacTypes.cpp",
+    "userspace/drivers/ras/intel/xeon_imc_edac/tests/XeonImcEdacTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "xeon_pcu_ras_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/ras/intel/xeon_pcu_ras/src/XeonPcuRasTypes.cpp",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/tests/XeonPcuRasTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120.0
@@ -979,7 +1046,7 @@ id = "unit_all"
 category = "unit"
 driver = "ctest"
 label = "unit"
-min_tests = 16
+min_tests = 21
 
 [[testing.gates]]
 id = "smoke_qemu_boot"
@@ -1144,6 +1211,12 @@ cpp_roots = [
     "userspace/drivers/audio/generic/hda/src",
     "userspace/drivers/gpu/amd/ellesmere/include",
     "userspace/drivers/gpu/amd/ellesmere/src",
+    "userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "userspace/drivers/ras/intel/xeon_iio_ras/src",
+    "userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "userspace/drivers/ras/intel/xeon_imc_edac/src",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/include",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/src",
 ]
 include_dirs = [
     "include",
@@ -1170,6 +1243,9 @@ include_dirs = [
     "userspace/drivers/usb/generic/ehci/include",
     "userspace/drivers/audio/generic/hda/include",
     "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/include",
 ]
 exclude_globs = [
     "**/build/**",
@@ -1238,6 +1314,10 @@ architecture_modules = [
     "hda",
     "gpu",
     "ellesmere",
+    "ras",
+    "xeon_iio_ras",
+    "xeon_imc_edac",
+    "xeon_pcu_ras",
 ]
 enforce_in_sysml_verify = true
 forbid_maybe_unused_call_discard = true

@@ -64,6 +64,10 @@ def _prove_msix_decode() -> None:
     size = z3.ZeroExt(16, ctrl & z3.BitVecVal(0x07FF, 16)) + z3.BitVecVal(1, 32)
     prove("msix_table_size_bounded", z3.And(z3.UGE(size, 1), z3.ULE(size, 2048)))
 
+    ext_hdr = z3.BitVec("ext_hdr", 32)
+    next_ptr = (z3.LShR(ext_hdr, 20)) & z3.BitVecVal(0x0FFC, 32)
+    prove("ext_cap_next_aligned_bounded", z3.And((next_ptr & 3) == 0, z3.ULE(next_ptr, 0x0FFC)))
+
 
 def main() -> int:
     """Run all Z3 SMT proofs for PcieEcam.hpp."""

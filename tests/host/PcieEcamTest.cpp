@@ -201,3 +201,45 @@ TEST(PcieEcamTest, EncodesLapicMsiDecodesMsixAndProgramsMaskedFirst)
     EXPECT_EQ(MockEcamDevice::mem[32U + 8U], msg.data);
     EXPECT_EQ(MockEcamDevice::mem[32U + 12U], kMsixVectorCtrlMask);
 }
+
+TEST(PcieEcamTest, WalksExtendedCapabilitiesAndSnapshotsClearsAer)
+{
+    MockEcamDevice::reset();
+    const McfgSegment seg { 0xE0000000ULL, 0U, 0U, 7U };
+    const PciBdf bdf { 0U, 3U, 2U, 0U };
+    const uint32_t base = static_cast<uint32_t>((3ULL << 20U) | (2ULL << 15U));
+
+    // Chain: 0x100 (cap 0x0002) -> 0x140 (AER 0x0001) -> end.
+    MockEcamDevice::mem[base + 0x100U] = (0x140U << 20U) | 0x0002U;
+    MockEcamDevice::mem[base + 0x140U] = 0x0001U;
+    MockEcamDevice::mem[base + 0x144U] = 0x00004000U; // Uncorrectable completion timeout
+    MockEcamDevice::mem[base + 0x14CU] = 0x00004000U; // Severity
+    MockEcamDevice::mem[base + 0x150U] = 0x00000001U; // Correctable receiver error
+    MockEcamDevice::mem[base + 0x158U] = 0x0000000EU; // First error pointer = 14
+    MockEcamDevice::mem[base + 0x170U] = 0x00000005U; // Root error status
+    MockEcamDevice::mem[base + 0x174U] = 0x01000100U; // Error source ID
+
+    uint16_t aerOff = 0U;
+    ASSERT_TRUE(PcieEcamSpace<MockEcamDevice>::findExtendedCapability(seg, 0x1000ULL, bdf, kPcieExtCapIdAer, aerOff));
+    EXPECT_EQ(aerOff, 0x140U);
+
+    AerSnapshot snap {};
+    ASSERT_TRUE(PcieAerInspector::readSnapshot<MockEcamDevice>(seg, 0x1000ULL, bdf, aerOff, snap));
+    EXPECT_TRUE(snap.valid);
+    EXPECT_EQ(snap.uncorrStatus, 0x00004000U);
+    EXPECT_EQ(snap.corrStatus, 0x00000001U);
+    EXPECT_EQ(snap.rootErrStatus, 0x00000005U);
+    EXPECT_EQ(snap.errSrcId, 0x01000100U);
+    EXPECT_EQ(snap.firstErrorPtr, 14U);
+
+    ASSERT_TRUE(PcieAerInspector::clearErrors<MockEcamDevice>(seg, 0x1000ULL, bdf, snap));
+    EXPECT_EQ(MockEcamDevice::mem[base + 0x144U], 0x00004000U);
+
+    // Reject out-of-range offset and cyclic chain.
+    EXPECT_FALSE(PcieAerInspector::readSnapshot<MockEcamDevice>(seg, 0x1000ULL, bdf, 0x00F0U, snap));
+    EXPECT_FALSE(PcieAerInspector::clearErrors<MockEcamDevice>(seg, 0x1000ULL, bdf, snap));
+    MockEcamDevice::mem[base + 0x140U] = (0x100U << 20U) | 0x0003U;
+    EXPECT_FALSE(PcieEcamSpace<MockEcamDevice>::findExtendedCapability(seg, 0x1000ULL, bdf, kPcieExtCapIdAer, aerOff));
+    MockEcamDevice::mem[base + 0x100U] = 0xFFFFFFFFU;
+    EXPECT_FALSE(PcieEcamSpace<MockEcamDevice>::findExtendedCapability(seg, 0x1000ULL, bdf, kPcieExtCapIdAer, aerOff));
+}

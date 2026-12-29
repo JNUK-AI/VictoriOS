@@ -139,6 +139,19 @@ def _classify_entry(pci_class: str, class_hex: str, desc: str) -> tuple[str, str
     """Classify an lspci entry into triage category and roadmap category slug."""
     cls_low = pci_class.lower()
     desc_low = desc.lower()
+    if "iio ras" in desc_low:
+        return "actionable", "ras"
+    if any(
+        token in desc_low
+        for token in (
+            "memory controller",
+            "target address/thermal/ras",
+            "channel target address decoder",
+            "ddrio",
+            "power control unit",
+        )
+    ):
+        return "actionable", "ras"
     if class_hex.lower() == "ffff":
         return "kernel_tcb", "platform"
     if any(token in desc_low for token in _KERNEL_TCB_TOKENS):
@@ -163,8 +176,15 @@ def _match_generic_protocol(desc: str, category: str) -> tuple[str, str] | None:
 
 
 def _match_intel_chipset_target(vendor: str, normalised: str, category: str) -> str | None:
-    """Return canonical Intel chipset device slugs for SMBus and AHCI controllers."""
+    """Return canonical Intel chipset device slugs for SMBus, AHCI, and RAS controllers."""
     low = normalised.lower()
+    if category == "ras" and vendor == "intel":
+        if "iio ras" in low:
+            return "xeon_iio_ras"
+        if "power control unit" in low:
+            return "xeon_pcu_ras"
+        if any(k in low for k in ("memory controller", "target address/thermal/ras", "channel target address decoder", "ddrio")):
+            return "xeon_imc_edac"
     if category == "smbus" and vendor == "intel" and any(k in low for k in ("c610", "ich", "x99")):
         return "i801"
     chipset_match = _CHIPSET_RE.search(normalised)

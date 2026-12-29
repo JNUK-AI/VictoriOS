@@ -168,6 +168,7 @@ add_executable(victorios_host_tests
     tests/host/LinkMapTest.cpp
     tests/host/LoaderOpsTest.cpp
     tests/host/LocalApicTest.cpp
+    tests/host/MachineCheckTest.cpp
     tests/host/LoopbackSocketTest.cpp
     tests/host/NetProtocolsTest.cpp
     tests/host/NetStackTest.cpp
@@ -447,6 +448,7 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/MachineCheck.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/AuxVector.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/DynamicSection.hpp"
@@ -1915,6 +1917,9 @@ set_tests_properties(xhci_tests DIRECTORY userspace/drivers/usb/generic/xhci PRO
 set_tests_properties(ehci_tests DIRECTORY userspace/drivers/usb/generic/ehci PROPERTIES LABELS "unit")
 set_tests_properties(hda_tests DIRECTORY userspace/drivers/audio/generic/hda PROPERTIES LABELS "unit")
 set_tests_properties(ellesmere_tests DIRECTORY userspace/drivers/gpu/amd/ellesmere PROPERTIES LABELS "unit")
+set_tests_properties(xeon_iio_ras_tests DIRECTORY userspace/drivers/ras/intel/xeon_iio_ras PROPERTIES LABELS "unit")
+set_tests_properties(xeon_imc_edac_tests DIRECTORY userspace/drivers/ras/intel/xeon_imc_edac PROPERTIES LABELS "unit")
+set_tests_properties(xeon_pcu_ras_tests DIRECTORY userspace/drivers/ras/intel/xeon_pcu_ras PROPERTIES LABELS "unit")
 set_tests_properties(sse_tests DIRECTORY userspace/libs/sse PROPERTIES LABELS "unit")
 set_tests_properties(json_tests DIRECTORY userspace/libs/json PROPERTIES LABELS "unit")
 set_tests_properties(http_tests DIRECTORY userspace/libs/http PROPERTIES LABELS "unit")

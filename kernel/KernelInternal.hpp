@@ -5,6 +5,7 @@
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/abi/Vdso.hpp"
 #include "victorios/arch/x86_64/Descriptors.hpp"
+#include "victorios/arch/x86_64/MachineCheck.hpp"
 #include "victorios/boot/BootInfo.hpp"
 #include "victorios/elf/ExecOps.hpp"
 #include "victorios/elf/UserStack.hpp"

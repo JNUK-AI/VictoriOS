@@ -21,6 +21,9 @@ package VictoriosArchitecture {
     private import EhciBlocks::*;
     private import HdaBlocks::*;
     private import EllesmereBlocks::*;
+    private import XeonIioRasBlocks::*;
+    private import XeonImcEdacBlocks::*;
+    private import XeonPcuRasBlocks::*;
 
     port def SyscallPort {
         doc /* Fast x86_64 syscall/sysret entry port into the microkernel. */
@@ -180,6 +183,9 @@ package VictoriosArchitecture {
         part ehci : EhciController;
         part hda : HdaController;
         part ellesmere : EllesmereController;
+        part xeon_iio_ras : XeonIioRasController;
+        part xeon_imc_edac : XeonImcEdacController;
+        part xeon_pcu_ras : XeonPcuRasController;
     }
 
     part def ModuleDagSpec {

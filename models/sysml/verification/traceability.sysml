@@ -11342,6 +11342,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceSmp00125 {
+        doc /* Traces leaf requirement VICTORIOS-SMP-001-25 to kernel/KernelIrq.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SMP-001-25";
+            parentRequirementId = "VICTORIOS-SMP-001";
+            subsystem = "SMP";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelIrq.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "";
+        }
+        objective {
+            verify requirement req : KernelIrqMcaLeaf25;
+        }
+    }
+
     verification def TraceCore00308 {
         doc /* Traces leaf requirement VICTORIOS-CORE-003-08 to userspace/drv/DriverFbInput.cpp. */
         @VerificationTrace {
@@ -17430,6 +17449,100 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : PcieEcamAndMsiFrameworkLeaf03;
+        }
+    }
+
+    verification def TraceHalPcie00104 {
+        doc /* Traces leaf requirement VICTORIOS-HAL-PCIE-001-04 to extended capabilities and PcieAerInspector. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-HAL-PCIE-001-04";
+            parentRequirementId = "VICTORIOS-HAL-PCIE-001";
+            subsystem = "HAL";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/PcieEcam.hpp";
+            smtProof = "verification/smt/pcie_ecam_proof.py";
+            bmcProof = "verification/bmc/pcie_ecam_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/PcieEcamTest.cpp";
+        }
+        objective {
+            verify requirement req : PcieEcamAndMsiFrameworkLeaf04;
+        }
+    }
+
+    verification def TraceArchMca001 {
+        doc /* Traces requirement VICTORIOS-ARCH-MCA-001 to MachineCheck header, proofs, and host tests. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-ARCH-MCA-001";
+            subsystem = "arch";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/arch/x86_64/MachineCheck.hpp";
+            smtProof = "verification/smt/machine_check_proof.py";
+            bmcProof = "verification/bmc/machine_check_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/MachineCheckTest.cpp";
+        }
+        objective {
+            verify requirement req : MachineCheckArchitectureDecoder;
+        }
+    }
+
+    verification def TraceArchMca00101 {
+        doc /* Traces leaf requirement VICTORIOS-ARCH-MCA-001-01 to MachineCheck MSR constants. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-ARCH-MCA-001-01";
+            parentRequirementId = "VICTORIOS-ARCH-MCA-001";
+            subsystem = "arch";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/arch/x86_64/MachineCheck.hpp";
+            smtProof = "verification/smt/machine_check_proof.py";
+            bmcProof = "verification/bmc/machine_check_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/MachineCheckTest.cpp";
+        }
+        objective {
+            verify requirement req : MachineCheckArchitectureDecoderLeaf01;
+        }
+    }
+
+    verification def TraceArchMca00102 {
+        doc /* Traces leaf requirement VICTORIOS-ARCH-MCA-001-02 to MachineCheck fault decoder. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-ARCH-MCA-001-02";
+            parentRequirementId = "VICTORIOS-ARCH-MCA-001";
+            subsystem = "arch";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/arch/x86_64/MachineCheck.hpp";
+            smtProof = "verification/smt/machine_check_proof.py";
+            bmcProof = "verification/bmc/machine_check_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/MachineCheckTest.cpp";
+        }
+        objective {
+            verify requirement req : MachineCheckArchitectureDecoderLeaf02;
+        }
+    }
+
+    verification def TraceArchMca00103 {
+        doc /* Traces leaf requirement VICTORIOS-ARCH-MCA-001-03 to MachineCheck scanner and MSR reader. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-ARCH-MCA-001-03";
+            parentRequirementId = "VICTORIOS-ARCH-MCA-001";
+            subsystem = "arch";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/arch/x86_64/MachineCheck.hpp";
+            smtProof = "verification/smt/machine_check_proof.py";
+            bmcProof = "verification/bmc/machine_check_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/MachineCheckTest.cpp";
+        }
+        objective {
+            verify requirement req : MachineCheckArchitectureDecoderLeaf03;
         }
     }
 }

@@ -321,4 +321,14 @@ package VictoriosBootKernelGranularityRequirements {
         }
         doc /* The kernel startup unit shall map and initialise all discovered IOAPIC controllers safely. */
     }
+
+    requirement def <'VICTORIOS-SMP-001-25'> KernelIrqMcaLeaf25 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 16.3";
+            normType = "shall";
+        }
+        doc /* The kernel interrupt unit shall scan MCA banks and log machine-check records before halting. */
+    }
 }

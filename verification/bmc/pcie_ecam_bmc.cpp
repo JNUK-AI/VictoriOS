@@ -83,6 +83,8 @@ struct MockEcamMmio {
     static uint32_t read32(uintptr_t base, uint32_t offset) noexcept
     {
         (void)base;
+        if ((offset & 0xFFFU) >= 0x100U)
+            return 0U;
         const uint32_t idx = (offset & 0xFFU) >> 2U;
         return (idx < 64U) ? regs[idx] : 0U;
     }
@@ -184,6 +186,16 @@ int main()
         VICTORIOS_VERIFY_ASSERT(PcieMsiEncoder::programMsixEntryMasked<MockEcamMmio>(0x2000U, 0U, 4U, msg));
         VICTORIOS_VERIFY_ASSERT((MockEcamMmio::msixEntry[3] & kMsixVectorCtrlMask) != 0U);
     }
+
+    // Extended capability walk rejects zero/0xFFFFFFFF headers and AER rejects invalid offsets.
+    uint16_t extOff = 0U;
+    VICTORIOS_VERIFY_ASSERT(!PcieEcamSpace<MockEcamMmio>::findExtendedCapability(
+        seg, 0x1000U, PciBdf { 0U, 0U, 0U, 0U }, kPcieExtCapIdAer, extOff));
+    AerSnapshot aerSnap {};
+    VICTORIOS_VERIFY_ASSERT(
+        !PcieAerInspector::readSnapshot<MockEcamMmio>(seg, 0x1000U, PciBdf { 0U, 0U, 0U, 0U }, 0x0080U, aerSnap));
+    VICTORIOS_VERIFY_ASSERT(
+        !PcieAerInspector::clearErrors<MockEcamMmio>(seg, 0x1000U, PciBdf { 0U, 0U, 0U, 0U }, aerSnap));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

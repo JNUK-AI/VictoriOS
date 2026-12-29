@@ -55,6 +55,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | Legacy peripherals | `rtcAndCom1PortIoSemantics` | Honors `CMOS` `RTC` and `COM1` `UART` `IO` port semantics. |
 | Display and keyboard | `ps2AndFramebufferMmioSemantics` | Honors linear 32-bit `GOP` framebuffer `MMIO` writes and `i8042` `PS/2` keyboard and auxiliary mouse ports `0x60` and `0x64`. |
 | PCIe ECAM and MSI/MSI-X | `pcieEcamAndMsiDeliverySemantics` | Honors `MCFG` enhanced configuration space windows and `MSI`/`MSI-X` write-cycle delivery to Local `APIC` addresses. |
+| CPU `MCA` and uncore `RAS` | `mcaAndRasRegisterSemantics` | Honors x86_64 `IA32_MC*` `MSR` semantics and Xeon E5 v4 config-space `IIO`/`IMC`/`PCU` error registers. |
 | Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
 
 ### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary

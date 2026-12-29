@@ -19,6 +19,18 @@ inline constexpr uint64_t kPcieEcamFuncSize = 4096ULL;
 /// @brief Maximum capability list traversal hops before aborting a malformed PCIe chain.
 inline constexpr uint8_t kPcieMaxCapHops = 48U;
 
+/// @brief Starting byte offset of the PCIe extended configuration capability list.
+/// @satisfies VICTORIOS-HAL-PCIE-001-04
+inline constexpr uint16_t kPcieExtCapBase = 0x100U;
+
+/// @brief Extended capability identifier for Advanced Error Reporting (`AER`).
+/// @satisfies VICTORIOS-HAL-PCIE-001-04
+inline constexpr uint16_t kPcieExtCapIdAer = 0x0001U;
+
+/// @brief Maximum extended capability traversal hops before aborting a malformed chain.
+/// @satisfies VICTORIOS-HAL-PCIE-001-04
+inline constexpr uint8_t kPcieMaxExtCapHops = 64U;
+
 /// @brief Standard `PCI` capability identifier for Message Signalled Interrupts (`MSI`).
 inline constexpr uint8_t kPcieCapIdMsi = 0x05U;
 
@@ -360,6 +372,135 @@ public:
             ptr = static_cast<uint8_t>((hdr >> 8U) & 0xFCU);
         }
         return false;
+    }
+
+    /// @brief Walk the PCIe extended capability list (`0x100..0xFFC`) safely to locate `extCapId`.
+    /// @param seg Parsed `MCFG` segment descriptor.
+    /// @param ecamVirtBase Mapped virtual base address of `seg`.
+    /// @param bdf Target PCIe `BDF` coordinate.
+    /// @param extCapId Sixteen-bit extended capability identifier (for example `0x0001` for `AER`).
+    /// @param outOffset Receives the aligned offset in `[0x100..0xFFC]`.
+    /// @return True when `extCapId` is found without cycles or invalid pointers.
+    /// @satisfies VICTORIOS-HAL-PCIE-001-04
+    static bool findExtendedCapability(const McfgSegment& seg, uintptr_t ecamVirtBase, const PciBdf& bdf,
+        uint16_t extCapId, uint16_t& outOffset) noexcept
+    {
+        outOffset    = 0U;
+        uint16_t ptr = kPcieExtCapBase;
+        uint16_t seen[kPcieMaxExtCapHops] {};
+        uint8_t seenCount = 0U;
+        for (uint8_t hop = 0U; hop < kPcieMaxExtCapHops; ++hop) {
+            if ((ptr < kPcieExtCapBase) || (ptr > 0x0FFCU) || ((ptr & 0x3U) != 0U))
+                return false;
+            for (uint8_t s = 0U; s < seenCount; ++s) {
+                if (seen[s] == ptr)
+                    return false;
+            }
+            seen[seenCount++] = ptr;
+            uint32_t hdr      = 0U;
+            if (!readConfig32(seg, ecamVirtBase, bdf, ptr, hdr) || (hdr == 0U) || (hdr == 0xFFFFFFFFU))
+                return false;
+            if (static_cast<uint16_t>(hdr & 0xFFFFU) == extCapId) {
+                outOffset = ptr;
+                return true;
+            }
+            ptr = static_cast<uint16_t>((hdr >> 20U) & 0x0FFCU);
+        }
+        return false;
+    }
+};
+
+/// @brief Captured snapshot of PCIe Advanced Error Reporting (`AER`) registers.
+/// @satisfies VICTORIOS-HAL-PCIE-001-04
+struct AerSnapshot {
+    /// @brief Extended capability offset inside `ECAM` space.
+    uint16_t capOffset { 0U };
+    /// @brief Uncorrectable error status register (`+0x04`).
+    uint32_t uncorrStatus { 0U };
+    /// @brief Uncorrectable error severity register (`+0x0C`).
+    uint32_t uncorrSeverity { 0U };
+    /// @brief Correctable error status register (`+0x10`).
+    uint32_t corrStatus { 0U };
+    /// @brief Root port error status register (`+0x30`, when `includeRootStatus` is set).
+    uint32_t rootErrStatus { 0U };
+    /// @brief Error source identification register (`+0x34`, when `includeRootStatus` is set).
+    uint32_t errSrcId { 0U };
+    /// @brief First error pointer decoded from `AECC` bits `[4:0]` (`+0x18`).
+    uint8_t firstErrorPtr { 0U };
+    /// @brief True when the snapshot was read successfully.
+    bool valid { false };
+};
+
+/// @brief Reader and `R/W1C` clearer for PCIe `AER` extended capability registers.
+/// @satisfies VICTORIOS-HAL-PCIE-001-04
+class PcieAerInspector final {
+public:
+    /// @brief Read `AER` error status, severity, and first-error pointer for one `BDF`.
+    /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
+    /// @param seg Parsed `MCFG` segment descriptor.
+    /// @param ecamVirtBase Mapped virtual base address of `seg`.
+    /// @param bdf Target PCIe `BDF` coordinate.
+    /// @param aerOffset Validated `AER` extended capability offset (`>= 0x100`).
+    /// @param outSnap Receives the decoded `AER` register snapshot.
+    /// @return True when all reads lie inside `[0x100..0xFFC]` and complete.
+    template <MmioDevice Mmio>
+    static bool readSnapshot(const McfgSegment& seg, uintptr_t ecamVirtBase, const PciBdf& bdf, uint16_t aerOffset,
+        AerSnapshot& outSnap) noexcept
+    {
+        outSnap.capOffset      = 0U;
+        outSnap.uncorrStatus   = 0U;
+        outSnap.uncorrSeverity = 0U;
+        outSnap.corrStatus     = 0U;
+        outSnap.rootErrStatus  = 0U;
+        outSnap.errSrcId       = 0U;
+        outSnap.firstErrorPtr  = 0U;
+        outSnap.valid          = false;
+        if ((aerOffset < kPcieExtCapBase) || ((aerOffset & 0x3U) != 0U) || (aerOffset > (0x0FFCU - 0x34U)))
+            return false;
+        using Ecam    = PcieEcamSpace<Mmio>;
+        uint32_t aecc = 0U;
+        if (!Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x04U), outSnap.uncorrStatus)
+            || !Ecam::readConfig32(
+                seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x0CU), outSnap.uncorrSeverity)
+            || !Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x10U), outSnap.corrStatus)
+            || !Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x18U), aecc)
+            || !Ecam::readConfig32(
+                seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x30U), outSnap.rootErrStatus)
+            || !Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x34U), outSnap.errSrcId))
+            return false;
+        outSnap.capOffset     = aerOffset;
+        outSnap.firstErrorPtr = static_cast<uint8_t>(aecc & 0x1FU);
+        outSnap.valid         = true;
+        return true;
+    }
+
+    /// @brief Clear latched `AER` status bits using write-one-to-clear (`R/W1C`) writes.
+    /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
+    /// @param seg Parsed `MCFG` segment descriptor.
+    /// @param ecamVirtBase Mapped virtual base address of `seg`.
+    /// @param bdf Target PCIe `BDF` coordinate.
+    /// @param snap Valid snapshot previously returned by `readSnapshot()`.
+    /// @return True when all non-zero status bits were cleared.
+    template <MmioDevice Mmio>
+    static bool clearErrors(
+        const McfgSegment& seg, uintptr_t ecamVirtBase, const PciBdf& bdf, const AerSnapshot& snap) noexcept
+    {
+        if (!snap.valid || (snap.capOffset < kPcieExtCapBase) || (snap.capOffset > (0x0FFCU - 0x34U)))
+            return false;
+        using Ecam = PcieEcamSpace<Mmio>;
+        if ((snap.uncorrStatus != 0U)
+            && !Ecam::writeConfig32(
+                seg, ecamVirtBase, bdf, static_cast<uint16_t>(snap.capOffset + 0x04U), snap.uncorrStatus))
+            return false;
+        if ((snap.corrStatus != 0U)
+            && !Ecam::writeConfig32(
+                seg, ecamVirtBase, bdf, static_cast<uint16_t>(snap.capOffset + 0x10U), snap.corrStatus))
+            return false;
+        if ((snap.rootErrStatus != 0U)
+            && !Ecam::writeConfig32(
+                seg, ecamVirtBase, bdf, static_cast<uint16_t>(snap.capOffset + 0x30U), snap.rootErrStatus))
+            return false;
+        return true;
     }
 };
 

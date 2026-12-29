@@ -41,22 +41,34 @@ lspci -nnvvv -s <BDF>
 
 ---
 
-## Tier B — Optional Platform Telemetry, RAS, and Firmware-Managed Devices (83 Functions, Deferred)
+## Tier B-RAS — Reliability & Fault-Attribution Roadmap (`36` Functions + `#MC` Core)
 
-These functions are either already handled by core boot/firmware, require no OS driver for baseline operation, or expose vendor-specific Xeon E5 v4 telemetry/RAS/power registers reserved for a future observability phase (under `userspace/drivers/platform/intel/xeon_uncore/` if ever implemented).
+| Order | Item ID | Target Path | PCI BDF(s) | Locked Host ID(s) | Count | Description & Scope | Status |
+| :--- | :--- | :--- | :--- | :--- | ---: | :--- | :--- |
+| `B.0` | `x86_64-mca` | `include/victorios/arch/x86_64/MachineCheck.hpp` + `kernel/KernelIrq.cpp` | *(CPU MSRs)* | Intel SDM Vol. 3B | 0 | Bounded `MCA` bank decoder and `#MC` vector 18 logging before halt. | `Host Verified` |
+| `B.1` | `xeon-iio-ras` | `include/victorios/hal/PcieEcam.hpp` + `userspace/drivers/ras/intel/xeon_iio_ras/` | `00:05.2` (+ root ports) | `8086:6f2a` (`rev 01`) | 1 | `IIO` Global Error registers (`GFERRST`/`GNERRST`) correlated with PCIe `AER` extended capability snapshots. | `Host Verified` |
+| `B.2` | `xeon-imc-edac` | `userspace/drivers/ras/intel/xeon_imc_edac/` | `ff:13.0`–`13.3`, `ff:13.6`–`13.7`, `ff:14.0`–`14.7`, `ff:16.0`–`16.3`, `ff:16.6`–`16.7`, `ff:17.0`–`17.7` | `8086:6fa8/6f71/6faa/6fab/6fae/6faf`, `6fb0..6fb3/6fbc..6fbf`, `6f68/6f79/6f6a/6f6b/6f6e/6f6f`, `6fd0..6fd3/6fb8..6fbb` | 28 | `MC0`/`MC1` `TAD` address decoding, `ECC` corrected/uncorrected counts, and `DIMM` thermal/throttling status. | `Host Verified` |
+| `B.3` | `xeon-pcu-ras` | `userspace/drivers/ras/intel/xeon_pcu_ras/` | `ff:1e.0`–`1e.4`, `ff:1f.0`, `ff:1f.2` | `8086:6f98/6f99/6f9a/6fc0/6f9c/6f88/6f8a` | 7 | `PCU` `CATERR`/`IERR`/`MCERR` error-source attribution, `THERMTRIP`, `PROCHOT`, `VR` hot, and power-limit clipping. | `Host Verified` |
 
-### Bus `00` Platform & System Management (6 Functions)
+**Tier B-RAS function subtotal:** `1 + 28 + 7 = 36` functions.
+
+---
+
+## Tier B (Deferred) — Optional Platform Telemetry and Firmware-Managed Devices (`47` Functions)
+
+These functions are already handled by core boot/firmware, require no OS driver for baseline reliability, or expose pure PMU/debug registers reserved for future observability work.
+
+### Bus `00` Platform & System Management (`5` Functions)
 
 | BDF(s) | Count | Class / Device Description | Disposition |
 | :--- | ---: | :--- | :--- |
 | `00:05.0` | 1 | System peripheral: Xeon E7 v4/E5 v4/E3 v4/D Map/VTd_Misc/System Management (`rev 01`) | VT-d DMA remapping covered by `include/victorios/hal/IommuVtd.hpp` (audited in Phase `0.1`); misc registers deferred. |
 | `00:05.1` | 1 | System peripheral: Xeon E7 v4/E5 v4/E3 v4/D IIO Hot Plug (`rev 01`) | Deferred (optional PCIe hot-plug). |
-| `00:05.2` | 1 | System peripheral: Xeon E7 v4/E5 v4/E3 v4/D IIO RAS/Control Status/Global Errors (`rev 01`) | Deferred (optional RAS/telemetry). |
 | `00:05.4` | 1 | PIC: Xeon E7 v4/E5 v4/E3 v4/D I/O APIC (`rev 01`) | Audited in Phase `0.1` for multi-IOAPIC routing; dedicated driver not required. |
 | `00:11.0` | 1 | Unassigned class `[ff00]`: C610/X99 series chipset SPSR (`rev 05`) | Deferred (firmware-managed server platform services). |
 | `00:16.0` | 1 | Communication controller: C610/X99 series chipset MEI Controller `#1` (`rev 05`) | Deferred (optional Management Engine interface). |
 
-### Bus `ff` Xeon E5 v4 Uncore Functions (77 Functions)
+### Bus `ff` Xeon E5 v4 Uncore Functions (`42` Functions)
 
 | BDF Range(s) | Count | Subsystem / Function Group | Disposition |
 | :--- | ---: | :--- | :--- |
@@ -66,11 +78,8 @@ These functions are either already handled by core boot/firmware, require no OS 
 | `ff:10.0`–`ff:10.1` | 2 | R2PCIe Agent (`10.0`) and performance counters (`10.1`) (`rev 01`) | Deferred (optional uncore PMU/telemetry). |
 | `ff:10.5`–`ff:10.7` | 3 | Ubox (`10.5`, `10.7`) and performance counters (`10.6`) (`rev 01`) | Deferred (optional uncore routing/PMU). |
 | `ff:12.0`–`ff:12.1`, `ff:12.4`–`ff:12.5` | 4 | Home Agent 0 (`12.0`–`12.1`) and Home Agent 1 (`12.4`–`12.5`) with performance counters (`rev 01`) | Deferred (optional memory coherence PMU). |
-| `ff:13.0`–`ff:13.3`, `ff:13.6`–`ff:13.7`, `ff:14.0`–`ff:14.7` | 14 | Memory Controller 0 (`TA/Thermal/RAS`, `Channel TAD`, `Ch 0/1 Thermal & Error`) and DDRIO Channel `0/1` Broadcast/Interface (`rev 01`) | Deferred (optional EDAC/thermal telemetry). |
-| `ff:16.0`–`ff:16.3`, `ff:16.6`–`ff:16.7`, `ff:17.0`–`ff:17.7` | 14 | Memory Controller 1 (`TA/Thermal/RAS`, `Channel TAD`, `Ch 0/1 Thermal & Error`) and DDRIO Channel `2/3` Broadcast/Interface (`rev 01`) | Deferred (optional EDAC/thermal telemetry). |
-| `ff:1e.0`–`ff:1e.4`, `ff:1f.0`, `ff:1f.2` | 7 | Power Control Unit (`5 + 2 = 7`, `rev 01`) | Deferred (firmware-managed power control). |
 
-**Total accounted PCI functions:** `18` (Tier A) `+ 6` (Bus `00` Tier B) `+ 77` (Bus `ff` Tier B) `= 101` functions.
+**Total accounted PCI functions:** `18` (Tier A) `+ 36` (Tier B-RAS) `+ 5` (Bus `00` deferred) `+ 42` (Bus `ff` deferred) `= 101` functions.
 
 ---
 
@@ -86,3 +95,4 @@ These functions are either already handled by core boot/firmware, require no OS 
 | 2026-12-29 | `i210`, `xhci`, `ehci`, `hda` | `Host Verified` | Implemented and verified all four drivers under `userspace/drivers/` with `SysML` v2 models, `Z3`/`TLA+`/`ESBMC` proofs, vacuity probes, `GTest` suites, and Vanguard wiring. |
 | 2026-12-29 | `amd-ellesmere` (`5a`–`5e`) | `Host Verified` | Implemented `userspace/drivers/gpu/amd/ellesmere/` covering AtomBIOS/GOP, `GPUVM`/`VRAM`, `PM4` rings, `DCE` 11.2, and OpenCL bridge with `fuzz_ellesmere_vbios` and full proofs. |
 | 2026-12-29 | `tier-a-audit` | `Host Verified` | Fixed `BAR` alignment checks (`c610_ahci`, `ehci`, `i210`, `ellesmere`), volatile `QTD` polling (`ehci`), `RAH0.AV` arming (`i210`), and 4-byte aligned `MMIO` with `R/W1C` masking (`hda`). All 7/7 drivers pass `parse_lspci.py`, scaffolds, proofs, and tests. |
+| 2026-12-29 | `tier-b-ras` (`B.0`–`B.3`) | `Host Verified` | Locked Broadwell-EP IDs via `lspci -nnvv`. Added `MachineCheck.hpp` + `#MC` logging, `PcieEcam.hpp` extended-cap/`AER` inspector, and `xeon_iio_ras`, `xeon_imc_edac`, and `xeon_pcu_ras` drivers with proofs, `GTest`, and `10/10` `parse_lspci.py` coverage. |

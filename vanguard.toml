@@ -318,6 +318,8 @@ flags = [
     "-I{source_root}/include",
     "-I{source_root}/boot/uefi",
     "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
+    "-I{source_root}/userspace/drivers/net/intel/i210/include",
 ]
 
 [[doxygen.ast_profiles]]

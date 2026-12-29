@@ -20,6 +20,30 @@ struct M5CapEntry {
     uint64_t badge;
 };
 
+/// @brief Probe reachable `PCI` buses for an Intel `e1000` or `I210`/`igb` controller.
+/// @satisfies VICTORIOS-SMP-001-11
+bool findSupportedNic(victorios::hal::PciDeviceLocation& outLoc, size_t& outDmaPages, const char*& outBanner) noexcept
+{
+    using Pci   = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    outDmaPages = 0U;
+    outBanner   = nullptr;
+    if (Pci::findDeviceAllBuses(victorios::hal::kE1000VendorId, victorios::hal::kE1000DeviceId, outLoc)
+        && (outLoc.bar0 != 0ULL)) {
+        outDmaPages = victorios::hal::kE1000DmaPages;
+        outBanner   = "[VICTORIOS] PCI e1000: OK\n";
+        return true;
+    }
+    constexpr uint16_t kI210FamilyIds[3] { 0x1533U, 0x1539U, 0x10C9U };
+    for (uint16_t devId : kI210FamilyIds) {
+        if (Pci::findDeviceAllBuses(0x8086U, devId, outLoc) && (outLoc.bar0 != 0ULL)) {
+            outDmaPages = 18U;
+            outBanner   = "[VICTORIOS] PCI i210/igb: OK\n";
+            return true;
+        }
+    }
+    return false;
+}
+
 /// @brief Mint `PS/2` single-port and optional framebuffer capabilities into `drv.elf` (`CNode[0]`).
 /// @param cnode Target driver server CNode.
 /// @return True when all capabilities inserted cleanly.

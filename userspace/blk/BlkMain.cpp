@@ -1,14 +1,14 @@
 #include "SyscallStubs.hpp"
+#include "storage/intel/c610_ahci/C610AhciDriver.hpp"
 #include "victorios/abi/Syscall.hpp"
-#include "victorios/hal/AhciBlock.hpp"
 #include "victorios/hal/LocalApic.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Alias for the `AHCI` `SATA` block controller driver type.
-using AhciController = victorios::hal::AhciBlock<victorios::hal::VolatileMmio>;
+/// @brief Alias for the `C610` `AHCI` `SATA` block controller driver type.
+using AhciController = storage::intel::c610_ahci::C610AhciDriver<victorios::hal::VolatileMmio>;
 
 /// @brief Return the singleton `AHCI` block device driver owned by `blk.elf`.
 /// @return Mutable reference to the block driver instance.
@@ -30,12 +30,18 @@ static void initializeAhciController() noexcept
         || (victorios::user::sysMapFrame(4U, victorios::ipc::kBlkDmaAddr, true) != 0LL)) {
         return;
     }
-    uint8_t* dmaVirt = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kBlkDmaAddr));
-    if (ahciDriver().initializeFirstAvailable(
-            static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys), 1U)) {
+    uint8_t* dmaVirt       = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kBlkDmaAddr));
+    const int64_t mmioSize = victorios::user::sysQueryFrameSize(3U);
+    const uint32_t apertureLen
+        = (mmioSize > 0LL) ? static_cast<uint32_t>(mmioSize) : storage::intel::c610_ahci::kStdAbarBytes;
+    if (ahciDriver().initializeFirstAvailable(static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), apertureLen,
+            dmaVirt, static_cast<uint64_t>(dmaPhys), 1U)
+        == storage::intel::c610_ahci::AhciStatus::Ok) {
         static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysWriteDebug(kBlkOk, sizeof(kBlkOk) - 1U);
+        static const char kC610Ok[] = "[VICTORIOS] Blk c610_ahci: OK\n";
+        (void)victorios::user::sysWriteDebug(kC610Ok, sizeof(kC610Ok) - 1U);
     }
 }
 
@@ -57,10 +63,12 @@ static uint64_t handleSectorTransfer(
     if ((count == 0U) || (count > kMaxIpcSectors))
         return static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
 
-    const size_t bytes = static_cast<size_t>(count) * victorios::hal::kAhciSectorSize;
-    const bool ok = isWrite ? ahci.writeSectors(lba, count, victorios::types::Span<const uint8_t>(blkBuf.data, bytes))
-                            : ahci.readSectors(lba, count, victorios::types::Span<uint8_t>(blkBuf.data, bytes));
-    return ok ? static_cast<uint64_t>(count) : static_cast<uint64_t>(victorios::abi::kErrIo);
+    const size_t bytes                             = static_cast<size_t>(count) * victorios::hal::kAhciSectorSize;
+    const storage::intel::c610_ahci::AhciStatus st = isWrite
+        ? ahci.writeSectors(lba, count, victorios::types::Span<const uint8_t>(blkBuf.data, bytes))
+        : ahci.readSectors(lba, count, victorios::types::Span<uint8_t>(blkBuf.data, bytes));
+    return (st == storage::intel::c610_ahci::AhciStatus::Ok) ? static_cast<uint64_t>(count)
+                                                             : static_cast<uint64_t>(victorios::abi::kErrIo);
 }
 
 /// @brief Dispatch one block storage `IPC` request and construct its reply.
@@ -93,7 +101,9 @@ static victorios::ipc::IpcMessage dispatchBlkRequest(
         if (!ahci.isInitialized())
             rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoDev);
         else
-            rep.regs[0] = ahci.flush() ? 0ULL : static_cast<uint64_t>(victorios::abi::kErrIo);
+            rep.regs[0] = (ahci.flush() == storage::intel::c610_ahci::AhciStatus::Ok)
+                ? 0ULL
+                : static_cast<uint64_t>(victorios::abi::kErrIo);
         break;
     // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
     case BlkOp::Shutdown:

@@ -75,6 +75,10 @@ struct MockI210Mmio {
             resetPollsRemaining = 2U;
             return;
         }
+        if (offset == kRegMdic) {
+            regs[kRegMdic] = value | kMdicReady;
+            return;
+        }
         regs[offset] = value;
     }
 };
@@ -152,6 +156,11 @@ TEST(I210Test, InitializesTransfersFramesAndZeroesErrors)
 
     I210Driver<MockI210Mmio, 8U> drv;
     ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), I210Status::Ok);
+    EXPECT_NE(MockI210Mmio::regs[kRegCtrl] & kCtrlSlu, 0U);
+    EXPECT_EQ(MockI210Mmio::regs[kRegCtrl] & kCtrlLrst, 0U);
+    EXPECT_EQ(MockI210Mmio::regs[kRegCtrlExt] & kCtrlExtDriverInit, kCtrlExtDriverInit);
+    EXPECT_EQ(MockI210Mmio::regs[kRegMdic], kMdicPhyAutonegRestart | kMdicReady);
+    EXPECT_EQ(MockI210Mmio::regs[kRegSrrctl0], kSrrctlAdvOneBuf2K);
     EXPECT_TRUE(drv.isInitialized());
     EXPECT_TRUE(drv.isLinkUp());
     EXPECT_EQ(drv.macByte(0U), 0x12U);
@@ -163,25 +172,29 @@ TEST(I210Test, InitializesTransfersFramesAndZeroesErrors)
     ASSERT_EQ(drv.transmitFrame(victorios::types::Span<const uint8_t>(frame, sizeof(frame))), I210Status::Ok);
     EXPECT_EQ(MockI210Mmio::regs[kRegTdt0], 1U);
 
-    // Simulate a received frame in RX slot 0.
-    auto* rxRing     = reinterpret_cast<I210RxDesc*>(dma);
-    rxRing[0].length = 64U;
-    rxRing[0].status = static_cast<uint8_t>(kDescStatDd | kDescStatEop);
+    // Simulate an advanced one-buffer received frame write-back in RX slot 0.
+    auto* rxRing          = reinterpret_cast<I210RxDesc*>(dma);
+    rxRing[0].pktAddr     = 0xDEADBEEFULL;
+    rxRing[0].statusError = static_cast<uint32_t>(kDescStatDd | kDescStatEop);
+    rxRing[0].length      = 64U;
     std::memcpy(dma + kRxBufOffset, frame, sizeof(frame));
     uint8_t rxOut[128] {};
     size_t rxLen = 0U;
     ASSERT_EQ(drv.receiveFrame(victorios::types::Span<uint8_t>(rxOut, sizeof(rxOut)), rxLen), I210Status::Ok);
     EXPECT_EQ(rxLen, 64U);
     EXPECT_EQ(std::memcmp(frame, rxOut, 64U), 0);
+    EXPECT_EQ(rxRing[0].pktAddr, 0x200000ULL + kRxBufOffset);
+    EXPECT_EQ(rxRing[0].statusError, 0U);
 
-    // Simulate descriptor error in RX slot 1 and verify buffer zeroing.
-    rxRing[1].length = 64U;
-    rxRing[1].status = static_cast<uint8_t>(kDescStatDd | kDescStatEop);
-    rxRing[1].errors = 0x01U;
+    // Simulate descriptor error in RX slot 1 and verify buffer zeroing and address restoration.
+    rxRing[1].pktAddr     = 0xCAFEBABEULL;
+    rxRing[1].statusError = (1U << 31U) | static_cast<uint32_t>(kDescStatDd | kDescStatEop);
+    rxRing[1].length      = 64U;
     std::memset(dma + kRxBufOffset + kPacketBufBytes, 0xEE, 64U);
     EXPECT_EQ(
         drv.receiveFrame(victorios::types::Span<uint8_t>(rxOut, sizeof(rxOut)), rxLen), I210Status::HardwareError);
     EXPECT_EQ(dma[kRxBufOffset + kPacketBufBytes], 0U);
+    EXPECT_EQ(rxRing[1].pktAddr, 0x200000ULL + kRxBufOffset + kPacketBufBytes);
 
     drv.setInterruptsEnabled(true);
     MockI210Mmio::regs[kRegEicr] = 0x01U;

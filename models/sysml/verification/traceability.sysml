@@ -11532,6 +11532,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceSrvNet00125 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-NET-001-25 to userspace/net/NetMain.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-NET-001-25";
+            parentRequirementId = "VICTORIOS-SRV-NET-001";
+            subsystem = "Server";
+            status = "audited_tcb";
+            targetPhase = "Phase 3";
+            component = "userspace/net/NetMain.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "";
+        }
+        objective {
+            verify requirement req : NetMainNicAdapterLeaf;
+        }
+    }
+
     verification def TraceCore00309 {
         doc /* Traces leaf requirement VICTORIOS-CORE-003-09 to userspace/posix/PosixDevFbInput.cpp. */
         @VerificationTrace {

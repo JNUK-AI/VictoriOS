@@ -178,6 +178,10 @@ inline constexpr uint32_t kRegTxdctl0 = 0x0E028U;
 /// @satisfies VICTORIOS-DRV-I210-002-07
 inline constexpr uint32_t kRegInvmData0 = 0x12120U;
 
+/// @brief `CTRL` Link Reset bit (`LRST`).
+/// @satisfies VICTORIOS-DRV-I210-002-02
+inline constexpr uint32_t kCtrlLrst = 1U << 3U;
+
 /// @brief `CTRL` Set Link Up bit (`SLU`).
 /// @satisfies VICTORIOS-DRV-I210-002-02
 inline constexpr uint32_t kCtrlSlu = 1U << 6U;
@@ -270,21 +274,41 @@ inline constexpr size_t kTxBufOffset = 0x9000U;
 /// @satisfies VICTORIOS-DRV-I210-002-09
 inline constexpr uint32_t kDefaultPollLimit = 64U;
 
-/// @brief Packed 16-byte `I210` receive descriptor entry.
+/// @brief `CTRL_EXT` mask asserting driver load and physical function reset completion.
+/// @satisfies VICTORIOS-DRV-I210-002-09
+inline constexpr uint32_t kCtrlExtDriverInit = (1U << 28U) | (1U << 14U);
+
+/// @brief `MDIC` completion bit signalling the transceiver command finished.
+/// @satisfies VICTORIOS-DRV-I210-002-09
+inline constexpr uint32_t kMdicReady = 1U << 28U;
+
+/// @brief `MDIC` write command restarting transceiver auto-negotiation on `MII_BMCR`.
+/// @satisfies VICTORIOS-DRV-I210-002-09
+inline constexpr uint32_t kMdicPhyAutonegRestart = (1U << 26U) | (1U << 21U) | 0x1340U;
+
+/// @brief Receive queue 0 split-receive control register (`SRRCTL0`) offset.
+/// @satisfies VICTORIOS-DRV-I210-002-09
+inline constexpr uint32_t kRegSrrctl0 = 0x0C00CU;
+
+/// @brief `SRRCTL0` mask selecting advanced one-buffer descriptors with `2 kB` packets.
+/// @satisfies VICTORIOS-DRV-I210-002-08
+inline constexpr uint32_t kSrrctlAdvOneBuf2K = (1U << 25U) | 2U;
+
+/// @brief Error bitmask in the advanced receive descriptor `statusError` field.
+/// @satisfies VICTORIOS-DRV-I210-002-08
+inline constexpr uint32_t kRxAdvErrMask = 0xFFF00000U;
+
+/// @brief Packed 16-byte `I210` advanced one-buffer receive descriptor entry.
 /// @satisfies VICTORIOS-DRV-I210-002-03
 struct [[gnu::packed]] I210RxDesc {
-    /// @brief Physical base address of the receive buffer.
-    uint64_t bufferAddr { 0ULL };
+    /// @brief Physical receive buffer address (read) or `RSS` metadata (write-back).
+    uint64_t pktAddr { 0ULL };
+    /// @brief Extended status (`[19:0]`) and error (`[31:20]`) flags.
+    uint32_t statusError { 0U };
     /// @brief Received frame byte count written by hardware.
     uint16_t length { 0U };
-    /// @brief Checksum field written by hardware.
-    uint16_t checksum { 0U };
-    /// @brief Descriptor completion and end-of-packet status bits.
-    uint8_t status { 0U };
-    /// @brief Descriptor receive error flags.
-    uint8_t errors { 0U };
-    /// @brief VLAN tag information field.
-    uint16_t special { 0U };
+    /// @brief `VLAN` tag information written by hardware.
+    uint16_t vlan { 0U };
 };
 
 static_assert(sizeof(I210RxDesc) == 16U, "I210RxDesc must be 16 bytes");

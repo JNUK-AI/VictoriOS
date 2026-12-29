@@ -781,6 +781,12 @@ bool dispatchSignalAuxSyscall(
 /// @return True when handled.
 bool dispatchDeviceAndSchedSyscall(
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept;
+/// @brief Probe reachable `PCI` buses for an Intel `e1000` or `I210`/`igb` network controller.
+/// @param outLoc Receives the matched `PCI` device location and `BAR0`.
+/// @param outDmaPages Receives the `DMA` pool size in 4 kB pages for the matched controller.
+/// @param outBanner Receives the static boot log line identifying the matched controller.
+/// @return True when a supported `NIC` was discovered.
+bool findSupportedNic(victorios::hal::PciDeviceLocation& outLoc, size_t& outDmaPages, const char*& outBanner) noexcept;
 
 // ---------------------------------------------------------------------------
 // KernelEdac.cpp: configurable software RAM EDAC runtime

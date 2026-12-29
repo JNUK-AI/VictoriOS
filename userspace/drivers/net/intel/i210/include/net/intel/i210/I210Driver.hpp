@@ -117,6 +117,7 @@ public:
         Mmio::write32(m_mmioBase, kRegImc, 0xFFFFFFFFU);
         if (!resetController())
             return I210Status::Timeout;
+        startPhyAutoNeg();
         if (!readMacAddress())
             return I210Status::InvalidMac;
         setupRings();
@@ -124,6 +125,8 @@ public:
             disableQueuesOnFailure();
             return I210Status::Timeout;
         }
+        // Re-arm RX tail after RXDCTL0.ENABLE settles on 82576/I210 silicon.
+        Mmio::write32(m_mmioBase, kRegRdt0, static_cast<uint32_t>(kRingDescCount - 1U));
         m_initialized = true;
         return I210Status::Ok;
     }
@@ -173,15 +176,15 @@ public:
             return I210Status::NotInitialized;
         if (dst.data() == nullptr)
             return I210Status::InvalidArgument;
-        auto* rxRing         = static_cast<volatile I210RxDesc*>(static_cast<void*>(m_dmaVirt));
-        const uint32_t rxSts = static_cast<uint32_t>(rxRing[m_rxNext].status);
-        if ((rxSts & static_cast<uint32_t>(kDescStatDd)) == 0U)
+        auto* rxRing          = static_cast<volatile I210RxDesc*>(static_cast<void*>(m_dmaVirt));
+        const uint32_t stsErr = rxRing[m_rxNext].statusError;
+        if ((stsErr & static_cast<uint32_t>(kDescStatDd)) == 0U)
             return I210Status::WouldBlock;
         const size_t rxIdx = static_cast<size_t>(m_rxNext);
         uint8_t* src       = m_dmaVirt + kRxBufOffset + (rxIdx * kPacketBufBytes);
         const size_t len   = static_cast<size_t>(rxRing[m_rxNext].length);
         I210Status st      = I210Status::Ok;
-        if ((rxRing[m_rxNext].errors != 0U) || ((rxSts & static_cast<uint32_t>(kDescStatEop)) == 0U)
+        if (((stsErr & kRxAdvErrMask) != 0U) || ((stsErr & static_cast<uint32_t>(kDescStatEop)) == 0U)
             || !isValidFrameLength(len) || (len > dst.size())) {
             zeroBytes(src, kPacketBufBytes);
             st = I210Status::HardwareError;
@@ -190,9 +193,10 @@ public:
                 dst[i] = src[i];
             outLen = len;
         }
-        rxRing[m_rxNext].status = 0U;
-        rxRing[m_rxNext].errors = 0U;
-        rxRing[m_rxNext].length = 0U;
+        rxRing[m_rxNext].pktAddr     = m_dmaPhys + kRxBufOffset + (static_cast<uint64_t>(rxIdx) * kPacketBufBytes);
+        rxRing[m_rxNext].statusError = 0U;
+        rxRing[m_rxNext].length      = 0U;
+        rxRing[m_rxNext].vlan        = 0U;
 #if !defined(__ESBMC__) && !defined(CPROVER)
         asm volatile("" ::: "memory");
 #endif
@@ -256,6 +260,14 @@ public:
         return (index < 6U) ? m_mac[index] : static_cast<uint8_t>(0U);
     }
 
+    /// @brief Return a read-only pointer to the 6-byte hardware `MAC` address.
+    /// @return Pointer to the internal 6-byte address array.
+    /// @satisfies VICTORIOS-DRV-I210-003-05
+    const uint8_t* macAddress() const noexcept
+    {
+        return m_mac;
+    }
+
 private:
     /// @brief Issue a bounded software reset and assert link up.
     /// @return True when `CTRL.RST` clears within `PollLimit` reads.
@@ -266,7 +278,8 @@ private:
         Mmio::write32(m_mmioBase, kRegCtrl, ctrl | kCtrlRst);
         for (uint32_t i = 0U; i < PollLimit; ++i) {
             if ((Mmio::read32(m_mmioBase, kRegCtrl) & kCtrlRst) == 0U) {
-                Mmio::write32(m_mmioBase, kRegCtrl, Mmio::read32(m_mmioBase, kRegCtrl) | kCtrlSlu);
+                Mmio::write32(m_mmioBase, kRegCtrl, (Mmio::read32(m_mmioBase, kRegCtrl) & ~kCtrlLrst) | kCtrlSlu);
+                Mmio::write32(m_mmioBase, kRegCtrlExt, Mmio::read32(m_mmioBase, kRegCtrlExt) | kCtrlExtDriverInit);
                 return true;
             }
         }
@@ -301,10 +314,11 @@ private:
         auto* txRing = static_cast<I210TxDesc*>(static_cast<void*>(m_dmaVirt + kTxRingOffset));
         for (uint16_t i = 0U; i < kRingDescCount; ++i) {
             const uint64_t off   = static_cast<uint64_t>(i) * kPacketBufBytes;
-            rxRing[i].bufferAddr = m_dmaPhys + kRxBufOffset + off;
+            rxRing[i].pktAddr    = m_dmaPhys + kRxBufOffset + off;
             txRing[i].bufferAddr = m_dmaPhys + kTxBufOffset + off;
             txRing[i].status     = kDescStatDd;
         }
+        Mmio::write32(m_mmioBase, kRegSrrctl0, kSrrctlAdvOneBuf2K);
         Mmio::write32(m_mmioBase, kRegRdbal0, static_cast<uint32_t>(m_dmaPhys & 0xFFFFFFFFULL));
         Mmio::write32(m_mmioBase, kRegRdbah0, static_cast<uint32_t>(m_dmaPhys >> 32U));
         Mmio::write32(m_mmioBase, kRegRdlen0, static_cast<uint32_t>(kRingDescCount * sizeof(I210RxDesc)));
@@ -337,6 +351,17 @@ private:
                 return true;
         }
         return false;
+    }
+
+    /// @brief Restart transceiver auto-negotiation via the `MDIC` register with bounded polling.
+    /// @satisfies VICTORIOS-DRV-I210-003-05
+    void startPhyAutoNeg() const noexcept
+    {
+        Mmio::write32(m_mmioBase, kRegMdic, kMdicPhyAutonegRestart);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((Mmio::read32(m_mmioBase, kRegMdic) & kMdicReady) != 0U)
+                break;
+        }
     }
 
     /// @brief Disable `RX`/`TX` engines and reset the controller after queue-enable timeout.

@@ -442,7 +442,7 @@ void freeContiguousDmaFrames(KernelPageBackend& pageBackend, uint64_t dmaPhys, s
     }
 }
 
-/// @brief Probe PCI for Intel e1000 NIC, allocate DMA, attach VT-d, and route IOAPIC IRQ.
+/// @brief Probe PCI for Intel e1000 or I210/igb NIC, allocate DMA, attach VT-d, and route IOAPIC IRQ.
 /// @param pageBackend Active physical page backend.
 /// @param vtdTables Active Intel VT-d domain table.
 /// @param requireVtd True when hardware `DMAR` units were detected and translation is mandatory.
@@ -456,24 +456,23 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
     }
     KernelState& st = kernelState();
     victorios::hal::PciDeviceLocation nicLoc {};
-    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDeviceAllBuses(
-            victorios::hal::kE1000VendorId, victorios::hal::kE1000DeviceId, nicLoc)
-        || (nicLoc.bar0 == 0ULL)) {
+    size_t dmaPages       = 0U;
+    const char* nicBanner = nullptr;
+    if (!findSupportedNic(nicLoc, dmaPages, nicBanner)) {
         return;
     }
-    const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(victorios::hal::kE1000DmaPages);
+    const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(dmaPages);
     if (dmaPhys == 0ULL) {
         return;
     }
-    const uint64_t dmaBytes = static_cast<uint64_t>(victorios::hal::kE1000DmaPages) * victorios::mm::kPageSize4K;
+    const uint64_t dmaBytes = static_cast<uint64_t>(dmaPages) * victorios::mm::kPageSize4K;
     memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
     if (vtdReady) {
         uint64_t nicSlpt = 0ULL;
-        if (!vtdTables.createDomain(1U, nicSlpt)
-            || !vtdTables.mapDmaRange(nicSlpt, dmaPhys, dmaPhys, victorios::hal::kE1000DmaPages, true)
+        if (!vtdTables.createDomain(1U, nicSlpt) || !vtdTables.mapDmaRange(nicSlpt, dmaPhys, dmaPhys, dmaPages, true)
             || !vtdTables.attachDevice(nicLoc.bus, nicLoc.device, nicLoc.function, 1U, nicSlpt)) {
             vtdReady = false;
-            freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kE1000DmaPages);
+            freeContiguousDmaFrames(pageBackend, dmaPhys, dmaPages);
             return;
         }
     }
@@ -481,13 +480,13 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
         || !st.objectTable.registerFrame(dmaPhys, dmaBytes, st.nicDmaFrameId, false)) {
         st.nicMmioFrameId = 0ULL;
         st.nicDmaFrameId  = 0ULL;
-        freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kE1000DmaPages);
+        freeContiguousDmaFrames(pageBackend, dmaPhys, dmaPages);
         return;
     }
     victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
         nicLoc.bus, nicLoc.device, nicLoc.function);
     routeE1000IoApicIrq(nicLoc);
-    g_console.writeString("[VICTORIOS] PCI e1000: OK\n");
+    g_console.writeString(nicBanner);
 }
 
 /// @brief Probe PCI for AHCI SATA controller, allocate DMA, and attach VT-d domain.

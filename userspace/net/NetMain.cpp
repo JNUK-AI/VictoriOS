@@ -1,4 +1,5 @@
 #include "SyscallStubs.hpp"
+#include "net/intel/i210/I210Driver.hpp"
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/hal/E1000Nic.hpp"
 #include "victorios/hal/LocalApic.hpp"
@@ -8,15 +9,113 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/// @brief Runtime `NIC` adapter dispatching `NetFrameDevice` across `e1000` and `I210`/`igb`.
+/// @satisfies VICTORIOS-SRV-NET-001-25
+struct ProductionNicAdapter final {
+    /// @brief Initialise either Intel `e1000` or `I210`/`igb` hardware backend.
+    /// @param mmioBase Mapped `BAR0` virtual base address.
+    /// @param dmaVirt Mapped `DMA` pool virtual base address.
+    /// @param dmaPhys Physical base address of `dmaVirt`.
+    /// @param useI210 True to activate `I210Driver`, false for `E1000Nic`.
+    /// @return True when the selected controller initialised cleanly.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    bool initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys, bool useI210) noexcept
+    {
+        m_useI210 = useI210;
+        if (useI210)
+            return m_i210.initialize(mmioBase, dmaVirt, dmaPhys) == net::intel::i210::I210Status::Ok;
+        return m_e1000.initialize(mmioBase, dmaVirt, dmaPhys);
+    }
+
+    /// @brief Toggle hardware receive/transmit interrupt delivery.
+    /// @param enabled True to enable interrupts, false to mask them.
+    /// @param e1000Mask Legacy `e1000` `IMS` mask when active.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    void setInterruptsEnabled(bool enabled, uint32_t e1000Mask) const noexcept
+    {
+        if (m_useI210)
+            m_i210.setInterruptsEnabled(enabled);
+        else if (enabled)
+            m_e1000.enableInterrupts(e1000Mask);
+        else
+            m_e1000.disableInterrupts();
+    }
+
+    /// @brief Read and acknowledge pending hardware interrupt cause flags.
+    /// @return Captured interrupt cause bitmask.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    uint32_t acknowledgeInterrupt() const noexcept
+    {
+        return m_useI210 ? m_i210.acknowledgeInterrupt() : m_e1000.readAndClearInterrupts();
+    }
+
+    /// @brief Report whether the active `NIC` backend initialised cleanly.
+    /// @return True when ready for frame transmission and reception.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    bool isInitialized() const noexcept
+    {
+        return m_useI210 ? m_i210.isInitialized() : m_e1000.isInitialized();
+    }
+
+    /// @brief Report whether the active `NIC` link is up.
+    /// @return True when link status is asserted.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    bool isLinkUp() const noexcept
+    {
+        return m_useI210 ? m_i210.isLinkUp() : m_e1000.isLinkUp();
+    }
+
+    /// @brief Transmit one Ethernet frame via the active `NIC` backend.
+    /// @param frame Source frame bytes.
+    /// @return True when queued for transmission.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    bool transmitFrame(victorios::types::Span<const uint8_t> frame) noexcept
+    {
+        return m_useI210 ? (m_i210.transmitFrame(frame) == net::intel::i210::I210Status::Ok)
+                         : m_e1000.transmitFrame(frame);
+    }
+
+    /// @brief Receive one completed Ethernet frame via the active `NIC` backend.
+    /// @param dst Destination frame buffer.
+    /// @param outLen Receives copied frame length in bytes.
+    /// @return True when a valid frame was copied into `dst`.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    bool receiveFrame(victorios::types::Span<uint8_t> dst, size_t& outLen) noexcept
+    {
+        return m_useI210 ? (m_i210.receiveFrame(dst, outLen) == net::intel::i210::I210Status::Ok)
+                         : m_e1000.receiveFrame(dst, outLen);
+    }
+
+    /// @brief Return a pointer to the active 6-byte hardware `MAC` address.
+    /// @return Pointer to the 6-byte `MAC` array.
+    /// @satisfies VICTORIOS-SRV-NET-001-25
+    const uint8_t* macAddress() const noexcept
+    {
+        return m_useI210 ? m_i210.macAddress() : m_e1000.macAddress();
+    }
+
+private:
+    /// @brief Legacy Intel `82540EM` (`e1000`) backend.
+    victorios::hal::E1000Nic<victorios::hal::VolatileMmio> m_e1000;
+    /// @brief Intel `I210`/`I211`/`82576` (`igb`) backend.
+    net::intel::i210::I210Driver<victorios::hal::VolatileMmio> m_i210;
+    /// @brief True when the `I210`/`igb` backend is selected.
+    bool m_useI210 { false };
+};
+
+static_assert(victorios::net::NetFrameDevice<ProductionNicAdapter>);
+
 /// @brief Encapsulated runtime state owned by the Ring-3 network server (`net.elf`).
 /// @satisfies VICTORIOS-SRV-NET-001-01
 struct NetServerState {
     /// @brief Freestanding network stack instance.
     victorios::net::NetStack stack;
-    /// @brief Intel `82540EM` (`e1000`) `NIC` driver instance.
-    victorios::hal::E1000Nic<victorios::hal::VolatileMmio> nic;
+    /// @brief Active Intel `e1000` or `I210`/`igb` `NIC` adapter instance.
+    ProductionNicAdapter nic;
     /// @brief Shared `IPC` buffers indexed by worker slot.
     victorios::ipc::SharedIpcBuffer* workerBufs[victorios::ipc::kMaxServerWorkers] {};
+    /// @brief True when `I210`/`igb` hardware backend is active.
+    bool useI210 { false };
     /// @brief True when hardware `NIC` interrupts are enabled.
     bool irqEnabled { false };
     /// @brief True once the server logs its first verified `NIC` interrupt.
@@ -117,17 +216,25 @@ static void initializeNicHardware(NetServerState& state) noexcept
         return;
     }
 
-    uint8_t* dmaVirt = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kNetDmaAddr));
-    if (!state.nic.initialize(
-            static_cast<uintptr_t>(victorios::ipc::kNetMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys))) {
+    uint8_t* dmaVirt      = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kNetDmaAddr));
+    const int64_t dmaSize = victorios::user::sysQueryFrameSize(4U);
+    state.useI210         = (dmaSize > static_cast<int64_t>(net::intel::i210::kTotalDmaBytes));
+    if (!state.nic.initialize(static_cast<uintptr_t>(victorios::ipc::kNetMmioAddr), dmaVirt,
+            static_cast<uint64_t>(dmaPhys), state.useI210)) {
         return;
     }
 
-    static const char kNicOk[] = "[VICTORIOS] Net e1000: OK\n";
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
-    (void)victorios::user::sysWriteDebug(kNicOk, sizeof(kNicOk) - 1U);
+    if (state.useI210) {
+        static const char kI210Ok[] = "[VICTORIOS] Net i210: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+        (void)victorios::user::sysWriteDebug(kI210Ok, sizeof(kI210Ok) - 1U);
+    } else {
+        static const char kNicOk[] = "[VICTORIOS] Net e1000: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+        (void)victorios::user::sysWriteDebug(kNicOk, sizeof(kNicOk) - 1U);
+    }
     if (victorios::user::sysIrqAck(5U) == 0LL) {
-        state.nic.enableInterrupts(victorios::hal::kE1000ImsRxt0 | victorios::hal::kE1000ImsTxdw);
+        state.nic.setInterruptsEnabled(true, victorios::hal::kE1000ImsRxt0 | victorios::hal::kE1000ImsTxdw);
         state.irqEnabled = true;
     }
     (void)state.stack.sendArpRequest(state.nic, victorios::net::kDefaultGatewayIp);
@@ -138,14 +245,21 @@ static void initializeNicHardware(NetServerState& state) noexcept
 /// @satisfies VICTORIOS-SRV-NET-001-01
 static void acknowledgeNicIrq(NetServerState& state) noexcept
 {
-    (void)state.nic.readAndClearInterrupts();
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+    (void)state.nic.acknowledgeInterrupt();
     // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
     (void)victorios::user::sysIrqAck(5U);
     if (!state.irqVerified) {
-        state.irqVerified          = true;
-        static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
-        (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
+        state.irqVerified = true;
+        if (state.useI210) {
+            static const char kIrqOk[] = "[VICTORIOS] Net i210 IRQ: OK\n";
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+            (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
+        } else {
+            static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+            (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
+        }
     }
 }
 
@@ -419,7 +533,7 @@ static bool dispatchAdminOp(NetServerState& state, victorios::ipc::SharedIpcBuff
     // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
     case NetOp::ServerShutdown:
         if (state.irqEnabled)
-            state.nic.disableInterrupts();
+            state.nic.setInterruptsEnabled(false, 0U);
         rep.regs[0] = 0ULL;
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysIpcReply(&rep);

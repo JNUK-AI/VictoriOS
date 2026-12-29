@@ -75,6 +75,9 @@ _TLA_SET_ATOM_RE = re.compile(rf"^(.+?)\s*(\\in|\\notin)\s*\{{\s*({_TLA_LIT_PAT}
 _TLA_EQ_ATOM_RE = re.compile(rf"^(.+?)\s*(=|#|/=)\s*({_TLA_LIT_PAT})$")
 _PCI_CMD_WRITE_RE = re.compile(r"writeConfig32\s*\([^;]*kPciRegCommandStatus\s*,\s*([^;]+)\)")
 _PCI_READ_BDF_RE = re.compile(r"readConfig32\s*\(\s*bus\s*,\s*device\s*,\s*function\s*,")
+_SET_TEST_DIR_RE = re.compile(r"set_tests_properties\s*\([^)]*\bDIRECTORY\b", re.DOTALL)
+_SUBMIT_DISPATCH_RE = re.compile(r"\bsubmitDispatch\s*\(")
+_HW_SUBMIT_EVIDENCE_RE = re.compile(r"\b(MmioDevice|Mmio::write32|Unsupported|NotImplemented)\b")
 
 
 def _check_bmc_proofs(driver_dir: pathlib.Path, bmc_files: list[pathlib.Path]) -> list[str]:
@@ -221,16 +224,47 @@ def _check_driver_test_mocks(tests_dir: pathlib.Path) -> list[str]:
     return errors
 
 
+def _check_driver_cmake_labels(driver_dir: pathlib.Path) -> list[str]:
+    """Require local CTest unit labels without CMake 3.28 DIRECTORY syntax."""
+    cmake_path = driver_dir / "CMakeLists.txt"
+    if not cmake_path.is_file():
+        return []
+    text = cmake_path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    if _SET_TEST_DIR_RE.search(text):
+        errors.append("CMakeLists.txt: forbidden set_tests_properties(... DIRECTORY ...)")
+    if "add_test(" in text and ('set_tests_properties(' not in text or 'LABELS "unit"' not in text):
+        errors.append('CMakeLists.txt: missing local set_tests_properties(... LABELS "unit")')
+    return errors
+
+
+def _check_driver_header_dma_and_submit(driver_dir: pathlib.Path, path: pathlib.Path) -> list[str]:
+    """Check one driver header for MMIO submission evidence and volatile DMA descriptors."""
+    text = path.read_text(encoding="utf-8")
+    rel = path.relative_to(driver_dir).as_posix()
+    errors: list[str] = []
+    if _SUBMIT_DISPATCH_RE.search(text) and not _HW_SUBMIT_EVIDENCE_RE.search(text):
+        errors.append(f"{rel}: submitDispatch() lacks MMIO submission or Unsupported fail-closed")
+    has_dma_mmio = "m_dmaVirt" in text and ("write32(" in text or "writeMmio16(" in text)
+    if has_dma_mmio and "volatile" not in text:
+        errors.append(f"{rel}: owns m_dmaVirt with MMIO writes but lacks volatile descriptor access")
+    return errors
+
+
 def _check_hardware_hygiene(driver_dir: pathlib.Path) -> list[str]:
-    """Verify PCI R/W1C masking, BDF bounds checks, and mock ownership fidelity."""
+    """Verify PCI R/W1C masking, BDF bounds, volatile DMA, submission, CMake, and mocks."""
     errors: list[str] = []
     for sub in ("include", "src"):
         base = driver_dir / sub
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*")):
-            if path.is_file() and path.suffix in (".hpp", ".cpp"):
-                errors.extend(_check_driver_source_pci(driver_dir, path))
+            if not path.is_file() or path.suffix not in (".hpp", ".cpp"):
+                continue
+            errors.extend(_check_driver_source_pci(driver_dir, path))
+            if sub == "include":
+                errors.extend(_check_driver_header_dma_and_submit(driver_dir, path))
+    errors.extend(_check_driver_cmake_labels(driver_dir))
     errors.extend(_check_driver_test_mocks(driver_dir / "tests"))
     return errors
 

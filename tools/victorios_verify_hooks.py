@@ -80,6 +80,36 @@ _LOCAL_TRACE_REQ_ID_RE = re.compile(r'\brequirementId\s*=\s*"([^"]+)"')
 _PCI_CMD_WRITE_RE = re.compile(r"writeConfig32\s*\([^;]*kPciRegCommandStatus\s*,\s*([^;]+)\)")
 _PCI_READ_BDF_RE = re.compile(r"readConfig32\s*\(\s*bus\s*,\s*device\s*,\s*function\s*,")
 _MOCK_INUSE_MUTATE_RE = re.compile(r"\.inUse\s*=\s*false\b")
+_CMAKE_MIN_RE = re.compile(r"cmake_minimum_required\s*\(\s*VERSION\s+(\d+)\.(\d+)", re.IGNORECASE)
+_SET_TEST_DIR_RE = re.compile(r"set_tests_properties\s*\([^)]*\bDIRECTORY\b", re.DOTALL)
+_SUBMIT_DISPATCH_RE = re.compile(r"\bsubmitDispatch\s*\(")
+_HW_SUBMIT_EVIDENCE_RE = re.compile(r"\b(MmioDevice|Mmio::write32|Unsupported|NotImplemented)\b")
+
+
+def _check_driver_cmake_labels(drv_dir: pathlib.Path, rel_prefix: str) -> list[str]:
+    """Require local CTest unit labels without CMake 3.28 DIRECTORY syntax."""
+    cmake_path = drv_dir / "CMakeLists.txt"
+    if not cmake_path.is_file():
+        return []
+    text = cmake_path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    if _SET_TEST_DIR_RE.search(text):
+        errors.append(f"{rel_prefix}CMakeLists.txt: forbidden set_tests_properties(... DIRECTORY ...)")
+    if "add_test(" in text and ('set_tests_properties(' not in text or 'LABELS "unit"' not in text):
+        errors.append(f'{rel_prefix}CMakeLists.txt: missing local set_tests_properties(... LABELS "unit")')
+    return errors
+
+
+def _check_driver_dma_and_submit(path: pathlib.Path, rel_path: str) -> list[str]:
+    """Reject CPU-only submitDispatch false success and non-volatile DMA ownership."""
+    text = path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    if _SUBMIT_DISPATCH_RE.search(text) and not _HW_SUBMIT_EVIDENCE_RE.search(text):
+        errors.append(f"{rel_path}: submitDispatch() lacks MMIO/doorbell submission or Unsupported fail-closed path")
+    has_dma_mmio = "m_dmaVirt" in text and ("write32(" in text or "writeMmio16(" in text)
+    if has_dma_mmio and "volatile" not in text:
+        errors.append(f"{rel_path}: driver owns m_dmaVirt with MMIO writes but lacks volatile descriptor access")
+    return errors
 
 
 def _audit_local_sysml_trace_bijection(sysml_dir: pathlib.Path, rel_prefix: str) -> list[str]:
@@ -128,7 +158,7 @@ def _check_driver_mock_backdoors(tests_dir: pathlib.Path, rel_prefix: str) -> li
 
 
 def _audit_driver_hardware_hygiene(drv_dir: pathlib.Path, rel_prefix: str) -> list[str]:
-    """Run static PCI R/W1C, BDF bounds, and mock-fidelity audits for one driver."""
+    """Run static PCI R/W1C, BDF bounds, DMA, submission, CMake, and mock audits for one driver."""
     errors: list[str] = []
     for folder_name in ("include", "src"):
         folder = drv_dir / folder_name
@@ -138,6 +168,9 @@ def _audit_driver_hardware_hygiene(drv_dir: pathlib.Path, rel_prefix: str) -> li
             if path.is_file() and path.suffix in (".hpp", ".cpp"):
                 rel_path = f"{rel_prefix}{path.relative_to(drv_dir).as_posix()}"
                 errors.extend(_check_driver_pci_safety(path, rel_path))
+                if folder_name == "include":
+                    errors.extend(_check_driver_dma_and_submit(path, rel_path))
+    errors.extend(_check_driver_cmake_labels(drv_dir, rel_prefix))
     errors.extend(_check_driver_mock_backdoors(drv_dir / "tests", rel_prefix))
     return errors
 
@@ -536,16 +569,41 @@ def _audit_c_abi_file_lengths(source_root: pathlib.Path, max_lines: int = 800) -
     return checked
 
 
+def _audit_cmake_min_version_compat(source_root: pathlib.Path) -> int:
+    """Reject CMake 3.28 set_tests_properties DIRECTORY syntax when minimum version < 3.28."""
+    root_cmake = source_root / "CMakeLists.txt"
+    if not root_cmake.is_file():
+        return 0
+    match = _CMAKE_MIN_RE.search(root_cmake.read_text(encoding="utf-8"))
+    if match is None or (int(match.group(1)), int(match.group(2))) >= (3, 28):
+        return 1
+    cmake_files = [root_cmake]
+    userspace_dir = source_root / "userspace"
+    if userspace_dir.is_dir():
+        cmake_files.extend(sorted(userspace_dir.rglob("CMakeLists.txt")))
+    violations = [
+        f"{path.relative_to(source_root).as_posix()}: uses CMake 3.28 set_tests_properties(... DIRECTORY ...)"
+        for path in cmake_files
+        if _SET_TEST_DIR_RE.search(path.read_text(encoding="utf-8"))
+    ]
+    _fail_if_nonempty(
+        violations, "CMake minimum-version compatibility", "CMake compatibility audit failed", "violations"
+    )
+    print(f"[PASS] CMake minimum-version compatibility verified ({len(cmake_files)} files)")
+    return len(cmake_files)
+
+
 def extra_sysml_audits(
     source_root: pathlib.Path,
     trace_rows: list[dict[str, Any]],
     orphan_audit: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run VictoriOS manual page, symbolic BMC, @satisfies, and C-ABI length audits."""
+    """Run VictoriOS manual page, symbolic BMC, @satisfies, C-ABI length, and CMake audits."""
     del orphan_audit
     return {
         "man_page_audit": {"pages_verified": _audit_man_pages(source_root)},
         "symbolic_bmc_audit": {"harnesses_verified": _audit_required_bmc_headers(source_root)},
         "satisfies_audit": {"citations_verified": _audit_satisfies_tags(source_root, trace_rows)},
         "c_abi_file_length_audit": {"files_verified": _audit_c_abi_file_lengths(source_root)},
+        "cmake_compat_audit": {"files_verified": _audit_cmake_min_version_compat(source_root)},
     }

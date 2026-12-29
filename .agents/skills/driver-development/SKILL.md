@@ -61,6 +61,13 @@ Develop one hardware device (or one defined stage for large devices such as AMD 
    - Validate `device < 32` and `function < 8` in PCI probe functions.
    - Check both `BUSY == 0` and a terminal status bit when polling hardware transfers after `START`.
    - Release hardware read-to-claim semaphores (such as `INUSE_STS`) at the end of `initialize()`.
+   - Never report submission success without programming a hardware-visible DMA ring, doorbell, and writeback fence.
+   - Populate every multi-page scatter-gather descriptor field (including 64-bit upper pointers) and decode capability requirements such as `HCSPARAMS2` scratchpads before Run.
+   - Quiesce DMA engines (`IAA`, port stop, or `COMRESET`) and confirm hardware ownership ended before zeroing or reusing DMA memory; verify `PRDBC` byte counts on completion.
+   - Track producer/consumer ring capacity (reserving Link TRBs or sentinel slots), use `volatile` descriptor accesses with barriers, and return `RingFull`/`WouldBlock` when full.
+   - Validate shared response-ring tags (codec address, solicited bit), route unsolicited events separately, and drain stale entries after timeouts.
+   - Clear mixed `RW`/`RW1C` registers using explicit masks instead of zero writes.
+   - Place `set_tests_properties(<name>_tests PROPERTIES LABELS "unit")` inside the driver `CMakeLists.txt` (avoid CMake 3.28 `DIRECTORY` syntax).
    - Explicit atomic memory ordering for rings and shared state.
    - VT-d IOMMU domain attachment for every bus-master DMA device in `kernel/KernelMain.cpp`.
    - Capability-bounded Ring-3 mapping (`sysQueryFramePhys`, `sysMapFrame`, `sysPortIo`, `sysIrqWait`, `sysIrqAck`, `sysIpcReplyRecv` / `sysIpcReplyRecvFast`) with static-PIE hardening flags.
@@ -79,6 +86,7 @@ Pair the driver with local proofs under `userspace/drivers/<category>/<vendor>/<
 
 1. Add host `GTest` suites in `userspace/drivers/<category>/<vendor>/<device>/tests/<Device>Test.cpp` covering initialisation, happy paths, invalid/reject/error/fail/overflow/bounds/timeout/rollback paths, and zeroisation using deterministic mocks.
    Never mutate mock hardware flags directly inside test bodies to hide driver state leaks.
+   Include adversarial tests for ring overflow/backpressure, timeout quiesce-before-reuse, short transfers (`PRDBC`), multi-page DMA crossings, capability-driven scratchpads, unsolicited/stale responses, and mixed `RW1C` clears.
 2. Add `verification/fuzz/fuzz_<device>.cpp` whenever parsing untrusted hardware or firmware structures (VBIOS/AtomBIOS, USB descriptors, HDA verb responses, Ethernet frames, or descriptor rings).
 3. Add or extend a QEMU test under `tests/qemu/` when QEMU 10.x emulates the device (see the matrix in [driver-template-and-wiring.md](./references/driver-template-and-wiring.md)).
 4. Never run two QEMU suites concurrently. Before starting QEMU, check `pgrep -f "qemu-system-x86_64 -machine"` and kill stale processes first.
@@ -98,5 +106,5 @@ Pair the driver with local proofs under `userspace/drivers/<category>/<vendor>/<
 ### Phase 6 — Roadmap Update and Handoff
 
 1. Update the device row and Progress Log in [host-hardware-roadmap.md](./references/host-hardware-roadmap.md).
-2. Record exact status (`Planned`, `In Progress`, `QEMU Verified`, `Host Verified`, or `Deferred`), verification evidence (proofs, unit tests, QEMU vs bare-metal), and remaining hardware-only follow-ups.
+2. Record all five evidence columns (`Host Unit`, `Formal Proofs`, `QEMU Device`, `Bare Metal`, `Server Wired`) instead of a single label, along with remaining hardware-only follow-ups.
 3. Summarise changes and propose the next device or stage from the roadmap.

@@ -92,6 +92,16 @@ package VictoriosServersGranularityRequirements {
         doc /* The network server main unit shall process loopback packets and dispatch socket IPC operations safely. */
     }
 
+    requirement def <'VICTORIOS-SRV-NET-001-25'> NetMainNicAdapterLeaf {
+        @NormativeRef {
+            'standard' = "Intel Ethernet Controller I210 Datasheet";
+            volume = "Rev. 3.7";
+            clause = "Sec. 4.6 / 7.1 / 7.2";
+            normType = "shall";
+        }
+        doc /* The network server adapter shall dispatch frame and interrupt operations across e1000 and I210 hardware. */
+    }
+
     requirement def <'VICTORIOS-CORE-003-09'> PosixDevFbInputGranLeaf01 {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

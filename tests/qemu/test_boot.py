@@ -46,6 +46,7 @@ REQUIRED_LINES = (
     "[VICTORIOS] PCI e1000: OK",
     "[VICTORIOS] PCI AHCI: OK",
     "[VICTORIOS] Blk AHCI: OK",
+    "[VICTORIOS] Blk c610_ahci: OK",
     "[VICTORIOS] VFS ext2 /mnt: OK",
     "[VICTORIOS] Net e1000: OK",
     "[VICTORIOS] Net e1000 IRQ: OK",

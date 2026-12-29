@@ -230,3 +230,25 @@ TEST(C610AhciTest, PerformsHandoffIoAndRollbackZeroization)
     MockAhciMmio::handoffTicksBeforeRelease = 100U;
     EXPECT_EQ(drv.initialize(0x100000U, kMinAbarBytes, dma, 0x20000000ULL, 0U), AhciStatus::HandoffTimeout);
 }
+
+TEST(C610AhciTest, FallsBackToFirstAvailableActivePortAndCompletesIo)
+{
+    alignas(4096) uint8_t dma[victorios::hal::kAhciDmaPages * 4096U] {};
+    // Only port 0 populated; preferred port 1 empty -> falls back to port 0.
+    MockAhciMmio::reset(32ULL, 0U, kCapS64a);
+    MockAhciMmio::dmaBase     = dma;
+    MockAhciMmio::dmaPhysBase = 0x20000000ULL;
+
+    C610AhciDriver<MockAhciMmio, 8U> drv;
+    ASSERT_EQ(drv.initializeFirstAvailable(0x100000U, kStdAbarBytes, dma, 0x20000000ULL, 1U), AhciStatus::Ok);
+    EXPECT_TRUE(drv.isInitialized());
+    EXPECT_EQ(drv.sectorCount(), 32ULL);
+
+    uint8_t tx[512] {};
+    tx[0] = 0x3CU;
+    ASSERT_EQ(drv.writeSectors(1ULL, 1U, victorios::types::Span<const uint8_t>(tx, sizeof(tx))), AhciStatus::Ok);
+    uint8_t rx[512] {};
+    ASSERT_EQ(drv.readSectors(1ULL, 1U, victorios::types::Span<uint8_t>(rx, sizeof(rx))), AhciStatus::Ok);
+    EXPECT_EQ(rx[0], 0x3CU);
+    ASSERT_EQ(drv.flush(), AhciStatus::Ok);
+}

@@ -108,6 +108,41 @@ public:
         return AhciStatus::Ok;
     }
 
+    /// @brief Execute handoff, validate aperture and `DMA`, and start the first active `SATA` port.
+    /// @param mmioBase Mapped virtual base address of `ABAR` (`BAR5`).
+    /// @param apertureBytes Mapped byte length (`2 kB` for sSATA or `4 kB` standard).
+    /// @param dmaVirt Virtual base address of the contiguous `DMA` buffer pool.
+    /// @param dmaPhys Physical base address of `dmaVirt`.
+    /// @param preferredPort Preferred port index tried before scanning (`default 1`).
+    /// @return `AhciStatus::Ok` on success, or a typed error code.
+    /// @satisfies VICTORIOS-DRV-C610AHCI-003-02
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - forwards non-const dmaVirt handle
+    AhciStatus initializeFirstAvailable(uintptr_t mmioBase, uint32_t apertureBytes, uint8_t* dmaVirt, uint64_t dmaPhys,
+        uint8_t preferredPort = 1U) noexcept
+    {
+        m_initialized   = false;
+        m_apertureBytes = apertureBytes;
+        m_mmioBase      = mmioBase;
+        if ((mmioBase == 0U) || (dmaVirt == nullptr) || (preferredPort >= maxPortsForAperture(apertureBytes)))
+            return AhciStatus::InvalidArgument;
+        const uint32_t cap = Mmio::read32(mmioBase, kRegCap);
+        const uint64_t len = static_cast<uint64_t>(victorios::hal::kAhciDmaPages) * 4096ULL;
+        if (!isDmaRangeValid(dmaPhys, len, cap))
+            return AhciStatus::DmaRangeError;
+        const AhciStatus hoStatus = performBiosHandoff(mmioBase);
+        if (hoStatus != AhciStatus::Ok)
+            return hoStatus;
+        if (!m_block.initializeFirstAvailable(mmioBase, dmaVirt, dmaPhys, preferredPort)) {
+            if (!m_block.isPortFaulted())
+                zeroDmaBuffer(dmaVirt, len);
+            return AhciStatus::HardwareError;
+        }
+        m_portIndex   = m_block.portIndex();
+        m_dmaVirt     = dmaVirt;
+        m_initialized = true;
+        return AhciStatus::Ok;
+    }
+
     /// @brief Read `count` 512-byte sectors into `dst`, zeroing bounce memory on failure.
     /// @param lba Zero-based starting logical sector index.
     /// @param count Number of sectors to read.

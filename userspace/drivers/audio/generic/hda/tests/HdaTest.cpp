@@ -203,3 +203,104 @@ TEST(HdaTest, FiltersUnsolicitedWrongCodecAndStaleLateRirbEntries)
     ASSERT_EQ(drv.sendVerb(0U, 0U, 0x000F0000U, resp), HdaStatus::Ok);
     EXPECT_EQ(resp, 0x0000000010EC0887ULL);
 }
+
+namespace {
+
+struct MockNativeHdaMmio {
+    static inline std::unordered_map<uint32_t, uint32_t> regs32 {};
+    static inline std::unordered_map<uint32_t, uint16_t> regs16 {};
+    static inline std::unordered_map<uint32_t, uint8_t> regs8 {};
+    static inline std::unordered_map<uint32_t, uint32_t> read16Counts {};
+    static inline std::unordered_map<uint32_t, uint32_t> write16Counts {};
+    static inline std::unordered_map<uint32_t, uint32_t> write8Counts {};
+    static inline uint8_t* dmaBase { nullptr };
+
+    static void reset()
+    {
+        regs32.clear();
+        regs16.clear();
+        regs8.clear();
+        read16Counts.clear();
+        write16Counts.clear();
+        write8Counts.clear();
+        regs16[kRegGcap]     = static_cast<uint16_t>((1U << 12U) | (1U << 8U) | kGcap64Ok);
+        regs16[kRegStateSts] = 0x0001U;
+    }
+
+    static uint32_t read32(uintptr_t, uint32_t offset) noexcept
+    {
+        const auto it = regs32.find(offset);
+        return (it != regs32.end()) ? it->second : 0U;
+    }
+
+    static void write32(uintptr_t, uint32_t offset, uint32_t value) noexcept
+    {
+        regs32[offset] = value;
+    }
+
+    static uint16_t read16(uintptr_t, uint32_t offset) noexcept
+    {
+        ++read16Counts[offset];
+        const auto it = regs16.find(offset);
+        return (it != regs16.end()) ? it->second : 0U;
+    }
+
+    static void write16(uintptr_t, uint32_t offset, uint16_t value) noexcept
+    {
+        ++write16Counts[offset];
+        if (offset == kRegCorbWp) {
+            regs16[kRegCorbWp] = value;
+            if (dmaBase != nullptr) {
+                auto* rirb            = reinterpret_cast<uint64_t*>(dmaBase + 0x0400U);
+                const uint16_t nextWp = static_cast<uint16_t>((regs16[kRegRirbWp] + 1U) & 0xFFU);
+                rirb[nextWp]          = 0x000000001AF40022ULL;
+                regs16[kRegRirbWp]    = nextWp;
+            }
+            return;
+        }
+        if ((offset == kRegRirbWp) && ((value & 0x8000U) != 0U)) {
+            regs16[kRegRirbWp] = 0U;
+            return;
+        }
+        regs16[offset] = value;
+    }
+
+    static void write8(uintptr_t, uint32_t offset, uint8_t value) noexcept
+    {
+        ++write8Counts[offset];
+        regs8[offset] = value;
+    }
+};
+
+} // namespace
+
+TEST(HdaTest, SupportsNativeEightAndSixteenBitMmioAccesses)
+{
+    alignas(128) uint8_t dma[kHdaDmaBytes] {};
+    MockNativeHdaMmio::reset();
+    MockNativeHdaMmio::dmaBase = dma;
+    HdaDriver<MockNativeHdaMmio, 8U> drv;
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), HdaStatus::Ok);
+    EXPECT_EQ(drv.codecMask(), 0x0001U);
+    EXPECT_GT(MockNativeHdaMmio::read16Counts[kRegStateSts], 0U);
+    EXPECT_EQ(MockNativeHdaMmio::regs8[kRegCorbSize], 0x02U);
+    EXPECT_GT(MockNativeHdaMmio::write8Counts[kRegCorbSize], 0U);
+    EXPECT_EQ(MockNativeHdaMmio::regs8[kRegRirbSize], 0x02U);
+    EXPECT_GT(MockNativeHdaMmio::write8Counts[kRegRirbSize], 0U);
+    EXPECT_EQ(MockNativeHdaMmio::regs16[kRegRintCnt], 1U);
+    EXPECT_GT(MockNativeHdaMmio::write16Counts[kRegRintCnt], 0U);
+    EXPECT_GT(MockNativeHdaMmio::write16Counts[kRegRirbWp], 0U);
+
+    uint64_t resp = 0ULL;
+    ASSERT_EQ(drv.sendVerb(0U, 0U, 0x000F0000U, resp), HdaStatus::Ok);
+    EXPECT_EQ(resp, 0x000000001AF40022ULL);
+    EXPECT_GT(MockNativeHdaMmio::write16Counts[kRegCorbWp], 0U);
+    EXPECT_GT(MockNativeHdaMmio::read16Counts[kRegRirbWp], 0U);
+
+    uint16_t fmt = 0U;
+    ASSERT_TRUE(encodePcmFormat(48000U, 2U, 16U, fmt));
+    ASSERT_EQ(drv.configureOutputStream(0x300000ULL, 4096U, 1U, fmt), HdaStatus::Ok);
+    const uint32_t outBase = kRegStreamBase + kStreamStride;
+    EXPECT_EQ(MockNativeHdaMmio::regs16[outBase + 0x0CU], 1U);
+    EXPECT_EQ(MockNativeHdaMmio::regs16[outBase + 0x12U], fmt);
+}

@@ -766,6 +766,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
 
     ctx.keyboard.initialize();
     initOptionalFramebuffer(ctx);
+    initOptionalPlatformDevices();
     if (ctx.interactiveMode || ctx.fbConsole.isActive())
         (void)ctx.mouse.initialize();
 

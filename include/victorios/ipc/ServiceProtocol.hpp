@@ -653,6 +653,25 @@ enum class BlkOp : uint64_t {
     Shutdown = 0x5FFULL
 };
 
+/// @brief Read-only metadata page passing discovered platform device parameters to `drv.elf`.
+/// @satisfies VICTORIOS-SRV-DRV-001-10
+struct PlatformDeviceInfo {
+    /// @brief Decoded 32-byte-aligned `SMBus` `I/O` port base address from `BAR4`.
+    uint16_t i801IoBase { 0U };
+    /// @brief Non-zero when hardware `SPD_WD` protects `DIMM` `SPD` writes.
+    uint8_t i801SpdWriteDisabled { 0U };
+    /// @brief Bitmask of discovered controllers (`0`: `i801`, `1`: `xHCI`, `2`: `EHCI`, `3`: `HDA`).
+    uint8_t presentMask { 0U };
+    /// @brief Page-relative byte offset of `EHCI` `BAR0` inside its mapped `4 kB` frame.
+    uint32_t ehciBarOffset { 0U };
+    /// @brief Byte size allocated for the `xHCI` `DMA` and scratchpad pool.
+    uint32_t xhciDmaBytes { 0U };
+    /// @brief Reserved alignment padding.
+    uint32_t reserved { 0U };
+};
+
+static_assert(sizeof(PlatformDeviceInfo) == 16U, "PlatformDeviceInfo must be 16 bytes");
+
 /// @brief Copy a path string safely into SharedIpcBuffer::path with null termination.
 /// @param buf Target 4 kB shared communication buffer.
 /// @param path Input path string slice.

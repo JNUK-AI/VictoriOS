@@ -7,6 +7,7 @@
 #include "victorios/hal/CmosRtc.hpp"
 #include "victorios/hal/FramebufferConsole.hpp"
 #include "victorios/hal/InputEvent.hpp"
+#include "victorios/hal/LocalApic.hpp"
 #include "victorios/hal/Ps2Keyboard.hpp"
 #include "victorios/hal/Ps2Mouse.hpp"
 #include "victorios/hal/Vt100Terminal.hpp"
@@ -205,3 +206,82 @@ uint64_t handleInputRead(DriverContext& ctx, uint64_t requested) noexcept;
 /// @return `1` when readable, `0` otherwise.
 /// @satisfies VICTORIOS-SRV-DRV-001-04
 uint64_t handleInputPoll(DriverContext& ctx) noexcept;
+
+/// @brief Ring-3 port `I/O` adapter backed by `i801` `SMBus` capability slot `9`.
+/// @satisfies VICTORIOS-SRV-DRV-001-08
+struct Ring3I801PortIo {
+    /// @brief Write one byte to an authorised `SMBus` `I/O` port.
+    /// @param port Target 16-bit `I/O` port number.
+    /// @param value Byte payload to emit.
+    static void writeByte(uint16_t port, uint8_t value) noexcept
+    {
+        (void)victorios::user::sysPortWriteByte(9U, port, value);
+    }
+
+    /// @brief Read one byte from an authorised `SMBus` `I/O` port.
+    /// @param port Target 16-bit `I/O` port number.
+    /// @return Byte value read from hardware, or zero on error.
+    static uint8_t readByte(uint16_t port) noexcept
+    {
+        const int64_t rc = victorios::user::sysPortReadByte(9U, port);
+        return static_cast<unsigned char>(
+            rc >= 0LL ? static_cast<uint8_t>(static_cast<unsigned long long>(rc) & 0xFFLLU) : 0U);
+    }
+};
+
+static_assert(victorios::hal::PortIoDevice<Ring3I801PortIo>, "Ring3I801PortIo must satisfy PortIoDevice");
+
+/// @brief Ring-3 native-width `MMIO` adapter for `HDA` registers.
+/// @satisfies VICTORIOS-SRV-DRV-001-08
+struct Ring3HdaMmio final {
+    /// @brief Read one 32-bit `MMIO` register at the given byte offset.
+    /// @param base Mapped virtual base address.
+    /// @param offset Register byte offset from `base`.
+    /// @return Value read from hardware.
+    static uint32_t read32(uintptr_t base, uint32_t offset) noexcept
+    {
+        return *__builtin_bit_cast(const volatile uint32_t*, base + static_cast<uintptr_t>(offset));
+    }
+
+    /// @brief Write one 32-bit `MMIO` register at the given byte offset.
+    /// @param base Mapped virtual base address.
+    /// @param offset Register byte offset from `base`.
+    /// @param value Value to store.
+    static void write32(uintptr_t base, uint32_t offset, uint32_t value) noexcept
+    {
+        *__builtin_bit_cast(volatile uint32_t*, base + static_cast<uintptr_t>(offset)) = value;
+    }
+
+    /// @brief Read one 16-bit `MMIO` register at the given byte offset.
+    /// @param base Mapped virtual base address.
+    /// @param offset Register byte offset from `base`.
+    /// @return Value read from hardware.
+    static uint16_t read16(uintptr_t base, uint32_t offset) noexcept
+    {
+        return *__builtin_bit_cast(const volatile uint16_t*, base + static_cast<uintptr_t>(offset));
+    }
+
+    /// @brief Write one 16-bit `MMIO` register at the given byte offset.
+    /// @param base Mapped virtual base address.
+    /// @param offset Register byte offset from `base`.
+    /// @param value Value to store.
+    static void write16(uintptr_t base, uint32_t offset, uint16_t value) noexcept
+    {
+        *__builtin_bit_cast(volatile uint16_t*, base + static_cast<uintptr_t>(offset)) = value;
+    }
+
+    /// @brief Write one 8-bit `MMIO` register at the given byte offset.
+    /// @param base Mapped virtual base address.
+    /// @param offset Register byte offset from `base`.
+    /// @param value Value to store.
+    static void write8(uintptr_t base, uint32_t offset, uint8_t value) noexcept
+    {
+        *__builtin_bit_cast(volatile uint8_t*, base + static_cast<uintptr_t>(offset)) = value;
+    }
+};
+
+static_assert(victorios::hal::MmioDevice<Ring3HdaMmio>, "Ring3HdaMmio must satisfy MmioDevice");
+
+/// @brief Probe and initialise optional `SMBus`, `xHCI`, `EHCI`, and `HDA` platform drivers.
+/// @satisfies VICTORIOS-SRV-DRV-001-08
+void initOptionalPlatformDevices() noexcept;

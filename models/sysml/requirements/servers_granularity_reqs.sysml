@@ -751,6 +751,36 @@ package VictoriosServersGranularityRequirements {
         doc /* The DriverMain module shall provide verified helper routines for group 07. */
     }
 
+    requirement def <'VICTORIOS-SRV-DRV-001-08'> DriverPlatformLayoutLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-08";
+            normType = "shall";
+        }
+        doc /* The DriverInternal header shall declare platform capability slots, virtual mappings, and the I801 port I/O adapter. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-09'> DriverPlatformDevicesLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-09";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformDevices module shall initialise SMBus, xHCI, EHCI, and HDA hardware drivers inside Ring-3 drv.elf. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-10'> PlatformDeviceInfoLeaf10 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-10";
+            normType = "shall";
+        }
+        doc /* The ServiceProtocol header shall define a fixed-size read-only metadata record for platform devices. */
+    }
+
     requirement def <'VICTORIOS-SRV-POSIX-001-72'> PosixHelpersSrvPosix001Leaf72 {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

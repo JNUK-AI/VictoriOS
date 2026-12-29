@@ -65,6 +65,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelInternal.hpp` | Shared Ring-0 kernel state, lock-hierarchy declarations, and per-CPU helpers. |
 | `kernel/KernelDeclarations.hpp` | Cross-unit Ring-0 syscall, scheduler, memory, and interrupt declarations. |
 | `kernel/KernelBootServers.cpp` | Initial Ring-3 server bring-up and root endpoint capability provisioning. |
+| `kernel/KernelPlatformDevices.cpp` | Ring-0 `PCI` probing, Intel VT-d isolation, and capability minting for optional platform devices. |
 | `kernel/KernelThreadLifecycle.cpp` | Thread entry trampolines, signal-table allocation, and group exit teardown. |
 | `kernel/KernelFork.cpp` | Process fork cloning, capability duplication, and thread spawn helpers. |
 | `kernel/KernelFutex.cpp` | Capability revocation and physical-address futex wait and wake orchestration. |
@@ -101,6 +102,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/drv/DriverMain.cpp` | Ring-3 driver server IPC dispatch and console/RTC/ramdisk wrappers. |
 | `userspace/drv/DriverInternal.hpp` | Shared driver server context, Ring-3 port-I/O adapters, and framebuffer/input handler declarations. |
 | `userspace/drv/DriverFbInput.cpp` | Ring-3 driver server framebuffer capability handoff, mode control, and multiplexed keyboard/mouse input handlers. |
+| `userspace/drv/DriverPlatformDevices.cpp` | Ring-3 `drv.elf` initialisation for `i801`, `xHCI`, `EHCI`, and `HDA` hardware drivers. |
 | `userspace/blk/BlkMain.cpp` | Ring-3 block server IPC dispatch and `AHCI` device orchestration. |
 | `userspace/vfs/VfsMain.cpp` | Ring-3 virtual filesystem server IPC dispatch loop. |
 | `userspace/net/NetMain.cpp` | Ring-3 network server IPC dispatch and `e1000` polling loop. |

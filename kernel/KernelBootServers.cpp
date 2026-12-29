@@ -59,7 +59,7 @@ bool populateDrvVtyCapsM5(victorios::ipc::CNode& cnode) noexcept
         victorios::ipc::encodeIoPortRange(0x0060U, 1U), 0ULL };
     const victorios::ipc::Capability ps2Status { kIo, victorios::ipc::CapabilityRights { kRw },
         victorios::ipc::encodeIoPortRange(0x0064U, 1U), 0ULL };
-    if (!cnode.insert(7U, ps2Data) || !cnode.insert(8U, ps2Status)) {
+    if (!cnode.insert(7U, ps2Data) || !cnode.insert(8U, ps2Status) || !populateDrvPlatformCaps(cnode)) {
         return false;
     }
     constexpr uint32_t kAll = victorios::ipc::kRightAll;

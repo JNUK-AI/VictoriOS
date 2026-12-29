@@ -787,6 +787,19 @@ bool dispatchDeviceAndSchedSyscall(
 /// @param outBanner Receives the static boot log line identifying the matched controller.
 /// @return True when a supported `NIC` was discovered.
 bool findSupportedNic(victorios::hal::PciDeviceLocation& outLoc, size_t& outDmaPages, const char*& outBanner) noexcept;
+/// @brief Return a contiguous `DMA` frame run back to the physical page allocator.
+void freeContiguousDmaFrames(KernelPageBackend& pageBackend, uint64_t dmaPhys, size_t pageCount) noexcept;
+/// @brief Probe `SMBus`, `xHCI`, `EHCI`, and `HDA` controllers and share metadata with `drv.elf`.
+/// @param pageBackend Active physical page backend.
+/// @param vtdTables Active Intel VT-d domain table.
+/// @param requireVtd True when hardware `DMAR` units were detected and translation is mandatory.
+/// @param vtdReady In/out flag tracking VT-d table validity.
+void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables,
+    bool requireVtd, bool& vtdReady) noexcept;
+/// @brief Mint optional `SMBus`, `xHCI`, `EHCI`, and `HDA` capabilities into `drv.elf`.
+/// @param cnode Target driver server CNode.
+/// @return True when all discovered platform capabilities inserted cleanly.
+bool populateDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept;
 
 // ---------------------------------------------------------------------------
 // KernelEdac.cpp: configurable software RAM EDAC runtime

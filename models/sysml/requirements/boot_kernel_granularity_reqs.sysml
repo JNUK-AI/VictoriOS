@@ -331,4 +331,14 @@ package VictoriosBootKernelGranularityRequirements {
         }
         doc /* The kernel interrupt unit shall scan MCA banks and log machine-check records before halting. */
     }
+
+    requirement def <'VICTORIOS-SMP-001-26'> KernelPlatformDevicesLeaf26 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 10.4 / PCIe / xHCI / EHCI / HDA";
+            normType = "shall";
+        }
+        doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for SMBus, xHCI, EHCI, and HDA devices. */
+    }
 }

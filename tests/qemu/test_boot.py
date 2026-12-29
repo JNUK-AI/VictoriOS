@@ -45,6 +45,8 @@ REQUIRED_LINES = (
     "[VICTORIOS] IOMMU VT-d: OK",
     "[VICTORIOS] PCI e1000: OK",
     "[VICTORIOS] PCI AHCI: OK",
+    "[VICTORIOS] PCI i801_smbus: OK",
+    "[VICTORIOS] Drv i801_smbus: OK",
     "[VICTORIOS] Blk AHCI: OK",
     "[VICTORIOS] Blk c610_ahci: OK",
     "[VICTORIOS] VFS ext2 /mnt: OK",

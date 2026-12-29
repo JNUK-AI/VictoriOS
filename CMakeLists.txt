@@ -321,6 +321,7 @@ set(KERNEL_MEMOPS_OBJ "${CMAKE_BINARY_DIR}/kernel_memops.o")
 set(KERNEL_CPP_UNITS
     KernelMain
     KernelBootServers
+    KernelPlatformDevices
     KernelMm
     KernelEdac
     KernelRedundancy
@@ -594,6 +595,10 @@ set(USER_COMMON_FLAGS
     -I "${CMAKE_SOURCE_DIR}/userspace/lib"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/storage/intel/c610_ahci/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include"
 )
 
 add_custom_command(
@@ -818,7 +823,20 @@ set(RAMDISK_TAR "${CMAKE_BINARY_DIR}/ramdisk.tar")
 add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverMain.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverFbInput.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformDevices.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverInternal.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/src/I801Types.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include/smbus/intel/i801/I801Types.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include/smbus/intel/i801/I801Driver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/src/XhciTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/include/usb/generic/xhci/XhciTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/include/usb/generic/xhci/XhciDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/src/EhciTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include/usb/generic/ehci/EhciTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include/usb/generic/ehci/EhciDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/src/HdaTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaDriver.hpp"
 )
 add_user_elf(blk "${BLK_ELF}" blkServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp"
@@ -1934,6 +1952,11 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_i210_net.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME qemu_platform_drivers_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_platform_drivers.py" "${CMAKE_BINARY_DIR}"
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -1949,6 +1972,7 @@ set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURC
 set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_fault_injection_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_i210_net_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_platform_drivers_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)

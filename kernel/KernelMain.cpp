@@ -637,6 +637,7 @@ void probeHardwareAndIommu(const victorios::boot::BootInfo* bootInfo,
     }
     probeE1000Nic(pageBackend, vtdTables, requireVtd, vtdReady);
     probeAhciController(pageBackend, vtdTables, requireVtd, vtdReady);
+    probePlatformDevices(pageBackend, vtdTables, requireVtd, vtdReady);
     if (vtdReady && (st.iommuCount > 0U)) {
         enableAllDmarUnits(vtdTables.rootTablePhys());
     }

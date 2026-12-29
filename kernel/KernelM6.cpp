@@ -193,7 +193,8 @@ bool populateDrvVtyCapsM6(victorios::ipc::CNode& cnode) noexcept
     constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
     constexpr victorios::ipc::CapabilityKind kIo  = victorios::ipc::CapabilityKind::IoPort;
     if (!cnode.insert(7U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0060U, 1U), 0ULL))
-        || !cnode.insert(8U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U), 0ULL))) {
+        || !cnode.insert(8U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U), 0ULL))
+        || !populateDrvPlatformCaps(cnode)) {
         return false;
     }
     constexpr uint32_t kAll = victorios::ipc::kRightAll;

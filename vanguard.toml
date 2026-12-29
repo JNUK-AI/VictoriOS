@@ -338,6 +338,10 @@ flags = [
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
     "-I{source_root}/userspace/drivers/net/intel/i210/include",
+    "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
+    "-I{source_root}/userspace/drivers/usb/generic/xhci/include",
+    "-I{source_root}/userspace/drivers/usb/generic/ehci/include",
+    "-I{source_root}/userspace/drivers/audio/generic/hda/include",
 ]
 
 [[doxygen.ast_profiles]]

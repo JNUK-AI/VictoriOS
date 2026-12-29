@@ -292,44 +292,56 @@ private:
         return 0xFFFFFFFFU;
     }
 
-    /// @brief Read one 16-bit `HDA` register via a 4-byte aligned `MMIO` access.
+    /// @brief Read one 16-bit `HDA` register natively or via an aligned `MMIO` read.
     /// @param mmioBase Mapped virtual base address of `BAR0`.
     /// @param byteOff Two-byte aligned register byte offset.
     /// @return Extracted 16-bit register value.
     /// @satisfies VICTORIOS-DRV-HDA-003-04
     static uint16_t readMmio16(uintptr_t mmioBase, uint32_t byteOff) noexcept
     {
-        const uint32_t aligned = byteOff & ~0x3U;
-        const uint32_t shift   = (byteOff & 0x2U) * 8U;
-        return static_cast<uint16_t>((Mmio::read32(mmioBase, aligned) >> shift) & 0xFFFFU);
+        if constexpr (requires { Mmio::read16(mmioBase, byteOff); }) {
+            return Mmio::read16(mmioBase, byteOff);
+        } else {
+            const uint32_t aligned = byteOff & ~0x3U;
+            const uint32_t shift   = (byteOff & 0x2U) * 8U;
+            return static_cast<uint16_t>((Mmio::read32(mmioBase, aligned) >> shift) & 0xFFFFU);
+        }
     }
 
-    /// @brief Write one 16-bit `HDA` register via an aligned read-modify-write cycle.
+    /// @brief Write one 16-bit `HDA` register natively or via an aligned read-modify-write.
     /// @param mmioBase Mapped virtual base address of `BAR0`.
     /// @param byteOff Two-byte aligned register byte offset.
     /// @param value Sixteen-bit register value to store.
     /// @satisfies VICTORIOS-DRV-HDA-003-04
     static void writeMmio16(uintptr_t mmioBase, uint32_t byteOff, uint16_t value) noexcept
     {
-        const uint32_t aligned = byteOff & ~0x3U;
-        const uint32_t shift   = (byteOff & 0x2U) * 8U;
-        const uint32_t lane    = 0xFFFFU << shift;
-        const uint32_t cur     = Mmio::read32(mmioBase, aligned) & rw1cPreserveMask(aligned);
-        Mmio::write32(mmioBase, aligned, (cur & ~lane) | (static_cast<uint32_t>(value) << shift));
+        if constexpr (requires { Mmio::write16(mmioBase, byteOff, value); }) {
+            Mmio::write16(mmioBase, byteOff, value);
+        } else {
+            const uint32_t aligned = byteOff & ~0x3U;
+            const uint32_t shift   = (byteOff & 0x2U) * 8U;
+            const uint32_t lane    = 0xFFFFU << shift;
+            const uint32_t cur     = Mmio::read32(mmioBase, aligned) & rw1cPreserveMask(aligned);
+            Mmio::write32(mmioBase, aligned, (cur & ~lane) | (static_cast<uint32_t>(value) << shift));
+        }
     }
 
-    /// @brief Write one 8-bit `HDA` register via an aligned read-modify-write cycle.
+    /// @brief Write one 8-bit `HDA` register natively or via an aligned read-modify-write.
     /// @param mmioBase Mapped virtual base address of `BAR0`.
     /// @param byteOff Register byte offset within `BAR0`.
     /// @param value Eight-bit register value to store.
     /// @satisfies VICTORIOS-DRV-HDA-003-04
     static void writeMmio8(uintptr_t mmioBase, uint32_t byteOff, uint8_t value) noexcept
     {
-        const uint32_t aligned = byteOff & ~0x3U;
-        const uint32_t shift   = (byteOff & 0x3U) * 8U;
-        const uint32_t lane    = 0xFFU << shift;
-        const uint32_t cur     = Mmio::read32(mmioBase, aligned) & rw1cPreserveMask(aligned);
-        Mmio::write32(mmioBase, aligned, (cur & ~lane) | (static_cast<uint32_t>(value) << shift));
+        if constexpr (requires { Mmio::write8(mmioBase, byteOff, value); }) {
+            Mmio::write8(mmioBase, byteOff, value);
+        } else {
+            const uint32_t aligned = byteOff & ~0x3U;
+            const uint32_t shift   = (byteOff & 0x3U) * 8U;
+            const uint32_t lane    = 0xFFU << shift;
+            const uint32_t cur     = Mmio::read32(mmioBase, aligned) & rw1cPreserveMask(aligned);
+            Mmio::write32(mmioBase, aligned, (cur & ~lane) | (static_cast<uint32_t>(value) << shift));
+        }
     }
 
     /// @brief Zero `DMA` memory and enable `CORB` and `RIRB` rings.

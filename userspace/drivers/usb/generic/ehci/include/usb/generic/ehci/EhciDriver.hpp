@@ -200,6 +200,9 @@ public:
                 qh->nextQtd = 1U;
                 return EhciStatus::Ok;
             }
+#if !defined(__ESBMC__) && !defined(CPROVER)
+            asm volatile("pause");
+#endif
         }
         (void)unlinkAndQuiesceAsyncQtd();
         return EhciStatus::Timeout;

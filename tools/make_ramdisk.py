@@ -246,6 +246,130 @@ OPTIONAL_BINARY_ENTRIES: tuple[tuple[str, str], ...] = (
 )
 
 
+RELIABILITY_PROFILES: dict[str, tuple[bytes, bytes]] = {
+    "performance": (
+        b"# VictoriOS profile: performance (EDAC disabled)\n"
+        b"boot.screen = off\n"
+        b"boot.screen_max_frames = 0\n"
+        b"scrub.pages_per_tick = 0\n"
+        b"scrub.clflush = false\n"
+        b"kernel.codec = off\n"
+        b"kernel.enforce = scrub_ro\n"
+        b"kernel.on_ue = log\n"
+        b"servers.codec = off\n"
+        b"servers.enforce = scrub_ro\n"
+        b"servers.ce_threshold = 1\n"
+        b"servers.on_ue = log\n"
+        b"userspace.codec = off\n"
+        b"userspace.enforce = scrub_ro\n"
+        b"userspace.ce_threshold = 1\n"
+        b"userspace.on_ue = log\n",
+        b"# VictoriOS profile: performance (redundancy disabled)\n"
+        b"redundancy.enabled = false\n"
+        b"redundancy.default_heartbeat_ticks = 50\n",
+    ),
+    "aging_ram": (
+        b"# VictoriOS profile: aging_ram\n"
+        b"boot.screen = quick\n"
+        b"boot.screen_max_frames = 128\n"
+        b"scrub.pages_per_tick = 16\n"
+        b"scrub.clflush = true\n"
+        b"kernel.codec = secded64\n"
+        b"kernel.enforce = scrub_ro\n"
+        b"kernel.on_ue = panic\n"
+        b"servers.codec = secded64\n"
+        b"servers.enforce = cold_seal\n"
+        b"servers.ce_threshold = 1\n"
+        b"servers.on_ue = sigbus\n"
+        b"userspace.codec = crc32c\n"
+        b"userspace.enforce = scrub_ro\n"
+        b"userspace.ce_threshold = 2\n"
+        b"userspace.on_ue = sigbus\n",
+        b"# VictoriOS profile: aging_ram\n"
+        b"redundancy.enabled = true\n"
+        b"redundancy.default_heartbeat_ticks = 50\n"
+        b"group.drv.service_id = 1\n"
+        b"group.drv.voters = 1\n"
+        b"group.drv.quorum = 1\n"
+        b"group.drv.standbys = 1\n"
+        b"group.drv.simplex = false\n"
+        b"group.drv.edac_ue_cutover = true\n"
+        b"group.drv.distinct_cpu = true\n"
+        b"group.net.service_id = 4\n"
+        b"group.net.voters = 2\n"
+        b"group.net.quorum = 2\n"
+        b"group.net.standbys = 1\n"
+        b"group.net.simplex = true\n"
+        b"group.net.edac_ue_cutover = true\n"
+        b"group.net.distinct_cpu = true\n"
+        b"group.vfs.service_id = 3\n"
+        b"group.vfs.voters = 1\n"
+        b"group.vfs.quorum = 1\n"
+        b"group.vfs.standbys = 1\n"
+        b"group.vfs.simplex = true\n"
+        b"group.vfs.edac_ue_cutover = true\n"
+        b"group.vfs.distinct_cpu = true\n",
+    ),
+    "extreme_assurance": (
+        b"# VictoriOS profile: extreme_assurance\n"
+        b"boot.screen = march_clflush\n"
+        b"boot.screen_max_frames = 128\n"
+        b"scrub.pages_per_tick = 32\n"
+        b"scrub.clflush = true\n"
+        b"kernel.codec = secded64\n"
+        b"kernel.enforce = scrub_ro\n"
+        b"kernel.on_ue = panic\n"
+        b"servers.codec = replica_crc\n"
+        b"servers.enforce = cold_seal\n"
+        b"servers.ce_threshold = 1\n"
+        b"servers.on_ue = sigbus\n"
+        b"userspace.codec = secded64\n"
+        b"userspace.enforce = cold_seal\n"
+        b"userspace.ce_threshold = 1\n"
+        b"userspace.on_ue = sigbus\n",
+        b"# VictoriOS profile: extreme_assurance\n"
+        b"redundancy.enabled = true\n"
+        b"redundancy.default_heartbeat_ticks = 50\n"
+        b"group.drv.service_id = 1\n"
+        b"group.drv.voters = 1\n"
+        b"group.drv.quorum = 1\n"
+        b"group.drv.standbys = 1\n"
+        b"group.drv.simplex = false\n"
+        b"group.drv.edac_ue_cutover = true\n"
+        b"group.drv.distinct_cpu = true\n"
+        b"group.net.service_id = 4\n"
+        b"group.net.voters = 2\n"
+        b"group.net.quorum = 2\n"
+        b"group.net.standbys = 1\n"
+        b"group.net.simplex = true\n"
+        b"group.net.edac_ue_cutover = true\n"
+        b"group.net.distinct_cpu = true\n"
+        b"group.vfs.service_id = 3\n"
+        b"group.vfs.voters = 3\n"
+        b"group.vfs.quorum = 2\n"
+        b"group.vfs.standbys = 1\n"
+        b"group.vfs.simplex = true\n"
+        b"group.vfs.edac_ue_cutover = true\n"
+        b"group.vfs.distinct_cpu = true\n",
+    ),
+}
+
+
+def resolve_static_payload(name: str, default_payload: bytes, args: argparse.Namespace) -> bytes:
+    """Resolve config overrides for etc/edac.conf and etc/redundancy.conf."""
+    if name == "etc/edac.conf":
+        if args.edac_conf and pathlib.Path(args.edac_conf).is_file():
+            return pathlib.Path(args.edac_conf).read_bytes()
+        if args.reliability_profile in RELIABILITY_PROFILES:
+            return RELIABILITY_PROFILES[args.reliability_profile][0]
+    if name == "etc/redundancy.conf":
+        if args.redundancy_conf and pathlib.Path(args.redundancy_conf).is_file():
+            return pathlib.Path(args.redundancy_conf).read_bytes()
+        if args.reliability_profile in RELIABILITY_PROFILES:
+            return RELIABILITY_PROFILES[args.reliability_profile][1]
+    return default_payload
+
+
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments for ramdisk generation."""
     parser = argparse.ArgumentParser()
@@ -260,6 +384,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hello-shared", default="")
     parser.add_argument("--libhello-so", default="")
     parser.add_argument("--hello-dlfcn", default="")
+    parser.add_argument(
+        "--reliability-profile",
+        choices=("custom", "performance", "aging_ram", "extreme_assurance"),
+        default="custom",
+    )
     parser.add_argument("--edac-conf", default="")
     parser.add_argument("--redundancy-conf", default="")
     return parser.parse_args()
@@ -328,11 +457,8 @@ def main() -> int:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512) as tar:
         for name, payload, mode in STATIC_RAMDISK_ENTRIES:
-            if name == "etc/edac.conf" and args.edac_conf and pathlib.Path(args.edac_conf).is_file():
-                payload = pathlib.Path(args.edac_conf).read_bytes()
-            if name == "etc/redundancy.conf" and args.redundancy_conf and pathlib.Path(args.redundancy_conf).is_file():
-                payload = pathlib.Path(args.redundancy_conf).read_bytes()
-            add_bytes_entry(tar, name, payload, mode=mode)
+            resolved = resolve_static_payload(name, payload, args)
+            add_bytes_entry(tar, name, resolved, mode=mode)
         add_bytes_entry(tar, "etc/init.sh", init_script, mode=0o755)
         add_optional_binaries(tar, args)
         add_man_pages(tar, args.man_dir)

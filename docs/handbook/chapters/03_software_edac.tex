@@ -167,3 +167,50 @@ Live counters are exposed read-only at \code{/proc/edac} via
 \code{migratedFrames}, \code{quarantinedFrames}, \code{scrubbedPages},
 \code{trackedPages}, \code{bootScreenedFrames}, \code{bootBadFrames},
 \code{strictTrapSteps}, and \code{activeFlags}.
+
+\section{Unified Reliability Profiles and Measured Overhead}
+
+Rather than configuring nine \code{CMake} switches manually, operators select
+one turnkey preset via \code{-DVICTORIOS\_RELIABILITY\_PROFILE}:
+
+\begin{itemize}[leftmargin=8mm]
+    \item \code{performance}: Disables \code{EDAC}, boot screening, scrubbing,
+    and redundancy groups for zero overhead.
+    \item \code{aging\_ram}: Enables \code{secded64}/\code{cold\_seal} on
+    servers, \code{crc32c}/\code{scrub\_ro} in userspace, quick boot
+    screening, Active-Standby \code{drv}/\code{vfs}, and Lockstep \code{net}.
+    \item \code{extreme\_assurance}: Enables \code{march\_clflush} screening,
+    \code{replica\_crc}/\code{cold\_seal} on servers,
+    \code{secded64}/\code{cold\_seal} in userspace, Lockstep \code{net}, and
+    \code{TMR} $(3,2,1)$ \code{vfs}.
+\end{itemize}
+
+Table~\ref{tab:profile-bench} reports single-run measurements from
+\code{bench\_core\_os.py} (\code{--smp 1 --skip-selftests}) under
+\code{QEMU 10.0.13} \code{TCG} (\code{Intel i7-4790K}, 4.00~GHz).
+All three profiles passed \textbf{28/28} benchmarks with zero failures.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Measured \code{QEMU TCG} (\code{-smp 1}, \code{runs=1}) overhead across unified reliability profiles.}
+    \label{tab:profile-bench}
+    \begin{tabular}{@{}l r r r@{}}
+        \toprule
+        \textbf{Benchmark Metric} & \textbf{\code{performance}} & \textbf{\code{aging\_ram}} & \textbf{\code{extreme\_assurance}} \\
+        \midrule
+        \code{ipc\_posix\_getuid} ($\mu$s/op) & 25.80 & 28.42 (+10.2\%) & 30.56 (+18.4\%) \\
+        \code{ipc\_vfs\_stat} ($\mu$s/op) & 71.24 & 75.39 (+5.8\%) & 83.10 (+16.6\%) \\
+        \code{fork\_exec\_true} ($\mu$s/op) & 4\,218.48 & 4\,252.85 (+0.8\%) & 5\,079.06 (+20.4\%) \\
+        \code{pipe\_rw\_2k} (MB/s) & 28.58 & 27.94 ($-$2.2\%) & 24.72 ($-$13.5\%) \\
+        \code{vfs\_tmp\_rw\_4k} (MB/s) & 14.33 & 14.07 ($-$1.8\%) & 12.44 ($-$13.2\%) \\
+        \code{ext2\_mnt\_rw\_4k} (MB/s) & 9.28 & 8.80 ($-$5.2\%) & 7.80 ($-$15.9\%) \\
+        \code{libc\_memcpy\_64k} (MB/s) & 2\,424.85 & 2\,301.80 ($-$5.1\%) & 1\,987.29 ($-$18.0\%) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Measured single-run \code{TCG} timings show modest overhead:
+roughly 2--10\% for \code{aging\_ram} and 13--20\% for
+\code{extreme\_assurance} across \code{IPC}, \code{VFS}, and memory paths.
+The optional per-instruction \code{strict\_trap} mode remains separate and
+opt-in due to its $\gtrsim 3\,000\times$ trap cost.

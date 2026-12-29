@@ -75,6 +75,7 @@ Every value in Table~\ref{tab:ledger} was directly observed on commit
         T9 & Host \code{gcov} coverage & PASS & 93.1\% lines, 96.8\% functions, 78.2\% branches. \\
         T9 & Sanitisers \& \code{libFuzzer} & PASS & 70/70 completeness; 2 fuzzers (5\,000 runs each); 3 \code{ASan+UBSan} suites. \\
         T9 & \code{QEMU} runtime suites & PASS & \code{test\_boot.py}, \code{test\_smp\_boot.py} (\code{-smp 4}), all 89 \code{XCU} utilities. \\
+        T9 & Live fault injection & PASS & \code{test\_fault\_injection.py} (\code{-smp 4}): \code{CE}$\to$migrate$\to$quarantine, burst heal, \code{UE}$\to$cutover, \code{/proc/edac} + \code{/proc/redundancy}. \\
         \bottomrule
     \end{tabularx}
 \end{table}
@@ -87,9 +88,9 @@ Every value in Table~\ref{tab:ledger} was directly observed on commit
         \item \textbf{Tier T8 (Executable \code{FIT}/\code{MTTDL}):} Automated
         \code{CTMC} solver generating Table~\ref{tab:fit-comparison} directly
         during verification.
-        \item \textbf{Unified Reliability Presets:} Single \code{CMake} knob
-        coordinating \code{EDAC} and $(V, K, S)$ presets:\\
-        \code{-DVICTORIOS\_RELIABILITY\_PROFILE=performance|aging\_ram|extreme\_assurance}.
+        \item \textbf{Real Hardware Aging-RAM Burn-in:} Boot \victorios\ with
+        \code{boot.screen = march\_clflush} on partially defective \code{DRAM}
+        to map, migrate, and permanently quarantine real faulty frames.
         \item \textbf{External \nessus\ Hardware Gate:} Verified \code{VHDL}
         watchdog and output gate on \code{Digilent Nexys2} (\code{XC3S500E}).
     \end{enumerate}

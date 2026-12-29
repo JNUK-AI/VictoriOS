@@ -17005,7 +17005,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "kernel/KernelRedundancy.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
+            component = "kernel/KernelRedundancy.cpp, kernel/KernelFaultInject.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
             smtProof = "verification/smt/syscall_bounds_proof.py";
             bmcProof = "verification/bmc/syscall_abi_bmc.cpp";
             tlaModel = "verification/tla/RedundancyGroup.tla";
@@ -17070,6 +17070,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf03;
+        }
+    }
+
+    verification def TraceRedund00304 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-003-04 to kernel/KernelFaultInject.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-003-04";
+            parentRequirementId = "VICTORIOS-REDUND-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelFaultInject.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf04;
         }
     }
 }

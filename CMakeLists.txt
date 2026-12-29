@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+set(VICTORIOS_RELIABILITY_PROFILE "custom" CACHE STRING
+    "Unified reliability preset: custom | performance | aging_ram | extreme_assurance")
+set_property(CACHE VICTORIOS_RELIABILITY_PROFILE PROPERTY STRINGS
+    custom performance aging_ram extreme_assurance)
+
 option(VICTORIOS_EDAC_ENABLE "Enable configurable software RAM EDAC subsystem" ON)
 option(VICTORIOS_EDAC_ALLOW_STRICT_TRAP "Allow per-instruction strict_trap EDAC enforcement" ON)
 option(VICTORIOS_EDAC_ALLOW_REPLICA "Allow dual-frame replica_crc EDAC tier" ON)
@@ -19,6 +24,52 @@ option(VICTORIOS_REDUNDANCY_ALLOW_TMR "Allow TMR majority-voting redundancy grou
 option(VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX "Allow Simplex safe fallback mode" ON)
 set(VICTORIOS_REDUNDANCY_CONFIG_FILE "" CACHE FILEPATH "Optional custom /etc/redundancy.conf bundled into ramdisk.tar")
 
+if(VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
+    set(_EFF_VICTORIOS_EDAC_ENABLE ${VICTORIOS_EDAC_ENABLE})
+    set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP ${VICTORIOS_EDAC_ALLOW_STRICT_TRAP})
+    set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ${VICTORIOS_EDAC_ALLOW_REPLICA})
+    set(_EFF_VICTORIOS_EDAC_ALLOW_BOOT_SCREEN ${VICTORIOS_EDAC_ALLOW_BOOT_SCREEN})
+    set(_EFF_VICTORIOS_EDAC_FAULT_INJECT ${VICTORIOS_EDAC_FAULT_INJECT})
+    set(_EFF_VICTORIOS_REDUNDANCY_ENABLE ${VICTORIOS_REDUNDANCY_ENABLE})
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP ${VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP})
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR ${VICTORIOS_REDUNDANCY_ALLOW_TMR})
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX ${VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX})
+elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "performance")
+    set(_EFF_VICTORIOS_EDAC_ENABLE OFF)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP OFF)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA OFF)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_BOOT_SCREEN OFF)
+    set(_EFF_VICTORIOS_EDAC_FAULT_INJECT OFF)
+    set(_EFF_VICTORIOS_REDUNDANCY_ENABLE OFF)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP OFF)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR OFF)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX OFF)
+elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "aging_ram")
+    set(_EFF_VICTORIOS_EDAC_ENABLE ON)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP OFF)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ON)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_BOOT_SCREEN ON)
+    set(_EFF_VICTORIOS_EDAC_FAULT_INJECT ON)
+    set(_EFF_VICTORIOS_REDUNDANCY_ENABLE ON)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP ON)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR OFF)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX ON)
+elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "extreme_assurance")
+    set(_EFF_VICTORIOS_EDAC_ENABLE ON)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP ON)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ON)
+    set(_EFF_VICTORIOS_EDAC_ALLOW_BOOT_SCREEN ON)
+    set(_EFF_VICTORIOS_EDAC_FAULT_INJECT ON)
+    set(_EFF_VICTORIOS_REDUNDANCY_ENABLE ON)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP ON)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR ON)
+    set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX ON)
+else()
+    message(FATAL_ERROR
+        "Unknown VICTORIOS_RELIABILITY_PROFILE='${VICTORIOS_RELIABILITY_PROFILE}'. "
+        "Expected one of: custom, performance, aging_ram, extreme_assurance.")
+endif()
+
 set(EDAC_COMPILE_DEFS "")
 foreach(_edac_opt
     VICTORIOS_EDAC_ENABLE
@@ -27,7 +78,7 @@ foreach(_edac_opt
     VICTORIOS_EDAC_ALLOW_BOOT_SCREEN
     VICTORIOS_EDAC_FAULT_INJECT
 )
-    if(${_edac_opt})
+    if(_EFF_${_edac_opt})
         list(APPEND EDAC_COMPILE_DEFS "-D${_edac_opt}=1")
     else()
         list(APPEND EDAC_COMPILE_DEFS "-D${_edac_opt}=0")
@@ -41,7 +92,7 @@ foreach(_red_opt
     VICTORIOS_REDUNDANCY_ALLOW_TMR
     VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX
 )
-    if(${_red_opt})
+    if(_EFF_${_red_opt})
         list(APPEND REDUNDANCY_COMPILE_DEFS "-D${_red_opt}=1")
     else()
         list(APPEND REDUNDANCY_COMPILE_DEFS "-D${_red_opt}=0")
@@ -248,6 +299,7 @@ set(KERNEL_CPP_UNITS
     KernelMm
     KernelEdac
     KernelRedundancy
+    KernelFaultInject
     KernelSharedMm
     KernelSmp
     KernelSched
@@ -1723,6 +1775,7 @@ add_custom_command(
         --hello-shared "${HELLO_SHARED_ELF}"
         --libhello-so "${LIBHELLO_SO}"
         --hello-dlfcn "${HELLO_DLFCN_ELF}"
+        --reliability-profile "${VICTORIOS_RELIABILITY_PROFILE}"
         ${RAMDISK_EDAC_ARGS}
         ${RAMDISK_REDUNDANCY_ARGS}
     DEPENDS
@@ -1825,6 +1878,11 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_xcu_utilities.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME qemu_fault_injection_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_fault_injection.py" "${CMAKE_BINARY_DIR}"
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -1846,5 +1904,6 @@ set_tests_properties(opencl_tests DIRECTORY userspace/libs/opencl PROPERTIES LAB
 set_tests_properties(qemu_uefi_boot_test PROPERTIES LABELS "smoke" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_fault_injection_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(sysml_verify PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu)
 set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu)

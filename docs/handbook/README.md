@@ -1,7 +1,7 @@
 # VictoriOS Manifesto and Living Assurance Handbook
 
 This directory contains the modular LaTeX source for *Extreme Reliability, When You Need It: The VictoriOS Manifesto and Living Assurance Handbook*.
-Every principle, table, and verification count references concrete artefacts at commit `74a4d46` on branch `origin/assurance`.
+Every principle, table, and verification count references concrete artefacts at commit `74a4d46` on branch `origin/jervis`.
 
 ## Contents
 

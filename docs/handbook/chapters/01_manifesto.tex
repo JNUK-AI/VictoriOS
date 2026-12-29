@@ -4,7 +4,7 @@
 Modern computing stacks ask engineers to choose between fragile speed and rigid,
 single-purpose safety silos.
 \victorios\ rejects that false dichotomy.
-Its thesis is simple: \emph{one formally verified microkernel codebase should
+Its thesis is simple: \emph{one model-driven, mechanically checked microkernel codebase should
 let each operator dial the exact trade-off between performance, assurance, and
 generality required by a specific machine and workload.}
 
@@ -116,7 +116,7 @@ wasteful.
 Field studies of large server fleets show that \code{DRAM} faults are far more
 common than textbook assumptions suggest, and that repeated correctable errors
 strongly correlate with subsequent uncorrectable faults~\cite{schroeder2009dram}.
-Treating memory as \emph{imperfect physical media managed by formally verified
+Treating memory as \emph{imperfect physical media managed by mechanically checked
 software} unlocks two benefits simultaneously:
 
 \begin{enumerate}[leftmargin=8mm]

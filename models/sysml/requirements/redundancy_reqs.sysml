@@ -101,4 +101,14 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The procfs module shall recognise the /proc/redundancy path and format bounded telemetry lines. */
     }
+
+    requirement def <'VICTORIOS-REDUND-003-04'> KernelRedundancyRuntimeAndTelemetryLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel fault-injection runner shall verify live EDAC migration, quarantine, and redundancy cutover under explicit test triggers. */
+    }
 }

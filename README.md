@@ -4,14 +4,14 @@
 
 **Extreme reliability, when you need it.**
 
-**VictoriOS** is a formally verified `x86_64` Symmetric Multiprocessing (`SMP`) reference microkernel operating system (`OS`) written in C++23.
+**VictoriOS** is a model-driven, mechanically checked `x86_64` Symmetric Multiprocessing (`SMP`) reference microkernel operating system (`OS`) written in C++23.
 It runs a sovereign, self-assessed base `POSIX.1-2024` (Issue 8) userland with zero third-party runtime dependencies.
 Every kernel module, server, and library function traces back to `SysML` v2 models and automated proofs.
 Optional software `EDAC` protects aging `DRAM` with configurable `CRC32C`, Hamming `SECDED`, replica failover, frame quarantine, and `/proc/edac` telemetry.
 Configurable `(V, K, S)` redundancy groups add Active-Standby failover, Dual-Core Lockstep, `TMR` voting, Simplex fallback, and `/proc/redundancy` telemetry.
 
 See [docs/handbook/README.md](docs/handbook/README.md) for the living LaTeX manifesto and assurance handbook (`docs/handbook/victorios-handbook.tex`).
-Branch `beagle` always contains the Core OS of VictoriOS, without external `userspace/libs/` packages.
+Branch `jervis` develops configurable software `EDAC`, `(V, K, S)` redundancy groups, unified reliability profiles, and live fault injection on top of the Core OS.
 
 ---
 
@@ -25,7 +25,7 @@ Branch `beagle` always contains the Core OS of VictoriOS, without external `user
 | **C Library & Linker** | Freestanding C++23 `libc.a`, `libm.a`, `libc.so`, and static position-independent executable (`PIE`) `ld-victorios.so` |
 | **Interactive Userland** | Sovereign `/bin/sh` shell, `89` base `POSIX.1-2024` `XCU` utilities, and `89` `mdoc(7)` manual pages |
 | **Boot, Storage & Net** | Custom `UEFI` loader, Intel VT-d `IOMMU`, `TAR` ramdisk, cached `ext2` on `AHCI`/`SATA`, and `IPv4` on `e1000` `NIC` |
-| **Formal Verification** | `888` concrete `SysML` v2 reqs, `8` `TLA+`, `17` `Z3` `SMT`, `69` `ESBMC`, `78` `GTest` suites, `0` orphans |
+| **Formal Assurance** | `910` concrete `SysML` v2 reqs, `10` `TLA+`, `20` `Z3` `SMT`, `74` `ESBMC`, `85` `GTest` suites, `0` orphans |
 
 *Acronyms introduced here: virtual Dynamic Shared Object (`vDSO`), Satisfiability Modulo Theories (`SMT`).*
 
@@ -74,8 +74,8 @@ For low-level internal symbols and lock ordering, see [ARCHITECTURE.md](ARCHITEC
 ### 5. Prove Code Against Formal Models
 
 - Tag every `SysML` v2 requirement with an authoritative `@NormativeRef` standard and clause.
-- Check models and C++23 code with `8` `TLA+` models, `17` `Z3` `SMT` proofs, and `69` `ESBMC` vacuity probes.
-- Run `78` host `GTest` suites (`435` tests), `gcov` coverage, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
+- Check models and C++23 code with `10` `TLA+` models, `20` `Z3` `SMT` proofs, and `74` `ESBMC` vacuity probes.
+- Run `85` host `GTest` suites (`448` tests), `gcov` coverage, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
 
 ---
 
@@ -126,7 +126,7 @@ See the full report: [Core OS Performance Optimisation](docs/reports/core-os-per
 
 ## Scope and Non-Goals
 
-VictoriOS is a verified reference OS, not a general-purpose desktop distribution.
+VictoriOS is an assurance-focused reference OS, not a general-purpose desktop distribution.
 
 | Domain | Included in Reference Baseline | Out of Scope |
 | :--- | :--- | :--- |
@@ -202,26 +202,17 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 
 ---
 
-## Branch Structure (`beagle` and `bulldog`) and Naming
+## Assurance Branch (`jervis`) and Naming
 
-| Core OS (`beagle`) | Userspace (`bulldog`) |
-| :---: | :---: |
-| ![HMS Beagle](docs/assets/hms-beagle.webp) | ![HMS Bulldog](docs/assets/hms-bulldog.webp) |
-| Microkernel, `6` `Ring-3` servers, `libc`, and `XCU` userland | `beagle` Core OS plus `userspace/libs/` and `userspace/programs/` |
+![HMS Jervis](docs/assets/hms-jervis.webp)
 
-Branch `beagle` always contains the Core OS of VictoriOS, without external userspace packages.
-Branch `bulldog` extends `beagle` with external userspace libraries and programs.
-It currently carries `8` verified libraries under `userspace/libs/`: `compute`, `gguf`, `http`, `json`, `opencl`, `speculative`, `sse`, and `tokenizer`.
-Each library keeps its own `SysML` v2 models, formal proofs, and unit tests, with zero dependencies on Core OS internals.
+Branch `jervis` extends the Core OS of VictoriOS with configurable software `EDAC`, `(V, K, S)` redundancy groups, unified reliability profiles, and live fault-injection verification.
+External libraries & programs under `userspace/libs+programs` stay outside this branch.
 
 **`HMS` Victory (`1765`):** Chatham Dockyard launched `HMS` Victory in `1765` as a `104`-gun first-rate Royal Navy ship of the line.
 She served as Admiral Horatio Nelson's flagship at the Battle of Trafalgar (`1805`), securing British naval supremacy.
 Still in commission at Portsmouth as the world's oldest commissioned warship, she stands for endurance and disciplined engineering.
 
-**`HMS` Beagle (`1820`):** Woolwich Dockyard launched `HMS` Beagle in `1820` as a Cherokee-class brig-sloop, later refitted as a survey barque.
-Under Captain Robert FitzRoy, her second voyage (`1831`–`1836`) circumnavigated the globe and charted South American coasts with precision chronometers.
-Carrying naturalist Charles Darwin, that expedition inspired *On the Origin of Species* and reshaped modern science.
-
-**`HMS` Bulldog (`1930`):** Swan Hunter built `HMS` Bulldog (`H91`) as a Royal Navy B-class destroyer, launched in `1930`.
-On `1941-05-09`, her boarding party captured an intact German Enigma machine and naval codebooks from submarine `U-110`.
-That capture gave Bletchley Park vital naval cipher keys during the Battle of the Atlantic.
+**`HMS` Jervis (`1938`):** Hawthorn Leslie launched `HMS` Jervis (`G00`) in `1938` as the J-class destroyer flotilla leader.
+She earned `13` Second World War battle honours across the Mediterranean, Crete, Malta, Sicily, Anzio, and Normandy.
+Across five years of intense combat, not one crew member died from enemy action, earning her the name "Lucky Jervis" for zero-loss resilience.

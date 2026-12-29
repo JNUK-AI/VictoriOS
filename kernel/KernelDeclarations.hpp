@@ -843,4 +843,10 @@ void redundancyHeartbeatTick(uint64_t nowTick) noexcept;
 int64_t handleRedundancyInfo(
     const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
 
+/// @brief Execute the gated live fault-injection suite verifying `EDAC` migration, quarantine, and cutover.
+/// @param pageBackend Active physical page backend.
+/// @param userSpace Active user address-space helper.
+void runLiveReliabilityFaultInjection(
+    KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept;
+
 } // namespace victorios::kernel

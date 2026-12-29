@@ -298,6 +298,21 @@ void initBspSyscallMsrs() noexcept
     writeMsr(victorios::abi::kMsrFmask, victorios::abi::kFmaskValue);
 }
 
+/// @brief Run the live fault-injection suite when `etc/edac_fault_inject` is present in `tarSpan`.
+/// @param tarSpan Read-only view of `ramdisk.tar`.
+/// @param pageBackend Active physical page backend.
+/// @param userSpace Active user address-space helper.
+/// @satisfies VICTORIOS-SMP-001-11
+void maybeRunFaultInjectFromRamdisk(victorios::types::Span<const uint8_t> tarSpan, KernelPageBackend& pageBackend,
+    victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept
+{
+    victorios::fs::TarEntryView faultInjectEntry {};
+    if (!tarSpan.empty()
+        && victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_fault_inject", faultInjectEntry)) {
+        runLiveReliabilityFaultInjection(pageBackend, userSpace);
+    }
+}
+
 /// @brief Execute post-`SMP` bring-up stages and launch Ring-3 servers.
 /// @satisfies VICTORIOS-SMP-001-11
 void runPostSmpBootStages(const victorios::boot::BootInfo* bootInfo,
@@ -339,6 +354,7 @@ void runPostSmpBootStages(const victorios::boot::BootInfo* bootInfo,
     if (!skipBootSelfTests) {
         runM5SelfTest(pageBackend, userSpace, m5Mods, ramdiskFrameId);
     }
+    maybeRunFaultInjectFromRamdisk(tarSpan, pageBackend, userSpace);
     const M6ProgramConfig baseCfg { m5Mods[0], m5Mods[1], m5Mods[2], m5Mods[3], m5Mods[4], initMod, ramdiskFrameId, {},
         {}, {} };
     runM6BootPrograms(pageBackend, userSpace, baseCfg, tarSpan, skipBootSelfTests);

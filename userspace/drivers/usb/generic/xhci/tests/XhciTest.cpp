@@ -153,3 +153,67 @@ TEST(XhciTest, ProbesHost00140EnqueuesCommandsAndPollsEvents)
     EXPECT_NE(drv.acknowledgeInterrupt() & kStsEint, 0U);
     EXPECT_EQ(MockXhciMmio::regs[0x20U + kOpRegUsbSts] & kStsEint, 0U);
 }
+
+TEST(XhciTest, EnforcesCommandRingBackpressureAndScratchpadSetup)
+{
+    alignas(64) uint8_t dma[kXhciDmaBytes] {};
+    MockXhciMmio::reset();
+    // Require 4 scratchpad buffers (lo bits [31:27] = 4).
+    MockXhciMmio::regs[kCapRegHcsParams2] = 4U << 27U;
+    EXPECT_EQ(decodeMaxScratchpadBuffers(MockXhciMmio::regs[kCapRegHcsParams2]), 4U);
+
+    XhciDriver<MockXhciMmio, 8U> drv;
+    // Missing scratchpad pool must fail initialization cleanly.
+    EXPECT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), XhciStatus::DmaLayoutError);
+
+    alignas(64) uint8_t spArray[64] {};
+    alignas(4096) uint8_t spPages[4U * 4096U] {};
+    XhciScratchpadPool pool {};
+    pool.arrayVirt = spArray;
+    pool.arrayPhys = 0x300000ULL;
+    pool.pagesVirt = spPages;
+    pool.pagesPhys = 0x400000ULL;
+    pool.pageCount = 4U;
+
+    // Too few pages must be rejected.
+    XhciScratchpadPool smallPool = pool;
+    smallPool.pageCount          = 2U;
+    EXPECT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL, smallPool), XhciStatus::DmaLayoutError);
+
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL, pool), XhciStatus::Ok);
+    EXPECT_EQ(drv.scratchpadCount(), 4U);
+    const auto* dcbaa = reinterpret_cast<const uint64_t*>(dma);
+    const auto* arr   = reinterpret_cast<const uint64_t*>(spArray);
+    EXPECT_EQ(dcbaa[0], 0x300000ULL);
+    EXPECT_EQ(arr[0], 0x400000ULL);
+    EXPECT_EQ(arr[3], 0x403000ULL);
+
+    // Fill all 15 command slots without completions -> 16th must return RingFull.
+    for (size_t i = 0U; i < kMaxInFlightCmds; ++i) {
+        XhciTrb cmd { static_cast<uint32_t>(i + 1U), 0U, 0U, (9U << 10U) };
+        ASSERT_EQ(drv.enqueueCommand(cmd), XhciStatus::Ok);
+    }
+    EXPECT_EQ(drv.commandsInFlight(), kMaxInFlightCmds);
+    const auto* cmdRing = reinterpret_cast<const XhciTrb*>(dma + 0x0400U);
+    EXPECT_EQ(cmdRing[0].paramLow, 1U);
+    EXPECT_EQ(cmdRing[0].control & 1U, 1U);
+
+    XhciTrb overflowCmd { 99U, 0U, 0U, (9U << 10U) };
+    EXPECT_EQ(drv.enqueueCommand(overflowCmd), XhciStatus::RingFull);
+    EXPECT_EQ(cmdRing[0].paramLow, 1U);
+
+    // Consuming one Command Completion Event frees slot 0 with flipped cycle bit 0.
+    auto* evtRing      = reinterpret_cast<XhciTrb*>(dma + 0x0600U);
+    evtRing[0].control = (kTrbTypeCmdCompletion << 10U) | 1U;
+    XhciTrb evt {};
+    ASSERT_EQ(drv.pollEvent(evt), XhciStatus::Ok);
+    EXPECT_EQ(drv.commandsInFlight(), kMaxInFlightCmds - 1U);
+    ASSERT_EQ(drv.enqueueCommand(overflowCmd), XhciStatus::Ok);
+    EXPECT_EQ(cmdRing[0].paramLow, 99U);
+    EXPECT_EQ(cmdRing[0].control & 1U, 0U);
+
+    // Shutdown halts controller and clears DCBAA[0].
+    MockXhciMmio::regs[0x20U + kOpRegUsbSts] = kStsHalted;
+    ASSERT_EQ(drv.shutdown(), XhciStatus::Ok);
+    EXPECT_EQ(dcbaa[0], 0ULL);
+}

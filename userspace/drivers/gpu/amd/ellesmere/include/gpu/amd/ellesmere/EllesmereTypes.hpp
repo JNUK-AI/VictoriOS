@@ -78,6 +78,42 @@ inline constexpr uint32_t kRegSmcIndData0 = 0x0204U;
 /// @satisfies VICTORIOS-DRV-ELLESMERE-002-01
 inline constexpr uint32_t kRegSrbmSoftReset = 0x0E60U;
 
+/// @brief `SRBM` graphics context selection register byte offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegSrbmGfxCntl = 0x0E44U;
+
+/// @brief Compute `HQD` active enable register byte offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegCpHqdActive = 0xC900U;
+
+/// @brief Compute `HQD` queue base address bits `[39:8]` register offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegCpHqdPqBase = 0xC934U;
+
+/// @brief Compute `HQD` queue base address bits `[63:40]` register offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegCpHqdPqBaseHi = 0xC938U;
+
+/// @brief Compute `HQD` queue read-pointer register byte offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegCpHqdPqRptr = 0xC93CU;
+
+/// @brief Compute `HQD` doorbell control register byte offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegCpHqdPqDoorbellControl = 0xC950U;
+
+/// @brief Compute `HQD` queue write-pointer register byte offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegCpHqdPqWptr = 0xC954U;
+
+/// @brief Compute `HQD` queue control and size register byte offset (`BAR5`).
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kRegCpHqdPqControl = 0xC958U;
+
+/// @brief Default dword offset of the `MEC` doorbell slot inside `BAR2`.
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-05
+inline constexpr uint32_t kMecDoorbellDwordOffset = 0x20U;
+
 /// @brief `SRBM` status register byte offset (`BAR5`).
 /// @satisfies VICTORIOS-DRV-ELLESMERE-002-01
 inline constexpr uint32_t kRegSrbmStatus = 0x0E50U;

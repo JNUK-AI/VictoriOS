@@ -55,7 +55,11 @@ struct MockEcamMmio {
 
     static void write32(uintptr_t, uint32_t offset, uint32_t value) noexcept
     {
-        regs[offset] = value;
+        // Emulate CORRERRCNT mixed attributes: RW1C on overflow bits 15 and 31, RW on counts.
+        const uint32_t prev = regs[offset];
+        const uint32_t ovf  = (prev & kCorrErrCntClearMask) & ~(value & kCorrErrCntClearMask);
+        const uint32_t cnt  = value & ~kCorrErrCntClearMask;
+        regs[offset]        = ovf | cnt;
     }
 };
 

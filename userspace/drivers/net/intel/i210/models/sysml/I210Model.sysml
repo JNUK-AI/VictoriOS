@@ -260,6 +260,16 @@ package I210Requirements {
         doc /* The driver header shall isolate interrupt control, link checks, and private helpers. */
     }
 
+    requirement def <'VICTORIOS-DRV-I210-003-05'> I210QueueRollbackLeaf {
+        @NormativeRef {
+            'standard' = "Intel Ethernet Controller I210 Datasheet";
+            volume = "Rev. 3.7";
+            clause = "Sec. 4.6.5 / 7.2";
+            normType = "shall";
+        }
+        doc /* The driver header shall disable queues and reset on queue-enable timeout. */
+    }
+
     requirement def <'VICTORIOS-DRV-I210-004'> I210Ring3IsoReq {
         doc /* The Ring-3 adapter shall map I210 MMIO and DMA solely via kernel capabilities. */
         @NormativeRef {
@@ -750,6 +760,25 @@ package I210Verification {
         }
         objective {
             verify requirement req : I210MapAdapterLeaf;
+        }
+    }
+
+    verification def TraceI21000305 {
+        doc /* Traces VICTORIOS-DRV-I210-003-05 to I210Driver.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-I210-003-05";
+            parentRequirementId = "VICTORIOS-DRV-I210-003";
+            subsystem = "i210";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/net/intel/i210/include/net/intel/i210/I210Driver.hpp";
+            smtProof = "userspace/drivers/net/intel/i210/verification/smt/i210_proof.py";
+            bmcProof = "userspace/drivers/net/intel/i210/verification/bmc/i210_bmc.cpp";
+            tlaModel = "userspace/drivers/net/intel/i210/verification/tla/I210.tla";
+            runtimeTest = "userspace/drivers/net/intel/i210/tests/I210Test.cpp";
+        }
+        objective {
+            verify requirement req : I210QueueRollbackLeaf;
         }
     }
 }

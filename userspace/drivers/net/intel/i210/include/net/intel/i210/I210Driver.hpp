@@ -120,8 +120,10 @@ public:
         if (!readMacAddress())
             return I210Status::InvalidMac;
         setupRings();
-        if (!enableQueues())
+        if (!enableQueues()) {
+            disableQueuesOnFailure();
             return I210Status::Timeout;
+        }
         m_initialized = true;
         return I210Status::Ok;
     }
@@ -136,18 +138,25 @@ public:
             return I210Status::NotInitialized;
         if ((frame.data() == nullptr) || !isValidFrameLength(frame.size()))
             return I210Status::InvalidArgument;
-        auto* txRing   = static_cast<I210TxDesc*>(static_cast<void*>(m_dmaVirt + kTxRingOffset));
-        I210TxDesc& tx = txRing[m_txTail];
-        if ((static_cast<uint32_t>(tx.status) & static_cast<uint32_t>(kDescStatDd)) == 0U)
+        auto* txRing         = static_cast<volatile I210TxDesc*>(static_cast<void*>(m_dmaVirt + kTxRingOffset));
+        const uint16_t next  = static_cast<uint16_t>((static_cast<uint32_t>(m_txTail) + 1U) % kRingDescCount);
+        const uint32_t ddBit = static_cast<uint32_t>(kDescStatDd);
+        // Reserve one sentinel descriptor so TDT never wraps equal to TDH while full.
+        if (((static_cast<uint32_t>(txRing[m_txTail].status) & ddBit) == 0U)
+            || ((static_cast<uint32_t>(txRing[next].status) & ddBit) == 0U)) {
             return I210Status::WouldBlock;
+        }
         uint8_t* dst = m_dmaVirt + kTxBufOffset + (static_cast<size_t>(m_txTail) * kPacketBufBytes);
         for (size_t i = 0U; i < frame.size(); ++i)
             dst[i] = frame[i];
-        tx.length = static_cast<uint16_t>(frame.size());
-        tx.cmd    = static_cast<uint8_t>(
+        txRing[m_txTail].length = static_cast<uint16_t>(frame.size());
+        txRing[m_txTail].cmd    = static_cast<uint8_t>(
             static_cast<uint32_t>(kTxCmdEop) | static_cast<uint32_t>(kTxCmdIfcs) | static_cast<uint32_t>(kTxCmdRs));
-        tx.status = 0U;
-        m_txTail  = static_cast<uint16_t>((static_cast<uint32_t>(m_txTail) + 1U) % kRingDescCount);
+        txRing[m_txTail].status = 0U;
+#if !defined(__ESBMC__) && !defined(CPROVER)
+        asm volatile("" ::: "memory");
+#endif
+        m_txTail = next;
         Mmio::write32(m_mmioBase, kRegTdt0, static_cast<uint32_t>(m_txTail));
         return I210Status::Ok;
     }
@@ -164,15 +173,15 @@ public:
             return I210Status::NotInitialized;
         if (dst.data() == nullptr)
             return I210Status::InvalidArgument;
-        auto* rxRing   = static_cast<I210RxDesc*>(static_cast<void*>(m_dmaVirt));
-        I210RxDesc& rx = rxRing[m_rxNext];
-        if ((static_cast<uint32_t>(rx.status) & static_cast<uint32_t>(kDescStatDd)) == 0U)
+        auto* rxRing         = static_cast<volatile I210RxDesc*>(static_cast<void*>(m_dmaVirt));
+        const uint32_t rxSts = static_cast<uint32_t>(rxRing[m_rxNext].status);
+        if ((rxSts & static_cast<uint32_t>(kDescStatDd)) == 0U)
             return I210Status::WouldBlock;
         const size_t rxIdx = static_cast<size_t>(m_rxNext);
         uint8_t* src       = m_dmaVirt + kRxBufOffset + (rxIdx * kPacketBufBytes);
-        const size_t len   = static_cast<size_t>(rx.length);
+        const size_t len   = static_cast<size_t>(rxRing[m_rxNext].length);
         I210Status st      = I210Status::Ok;
-        if ((rx.errors != 0U) || ((static_cast<uint32_t>(rx.status) & static_cast<uint32_t>(kDescStatEop)) == 0U)
+        if ((rxRing[m_rxNext].errors != 0U) || ((rxSts & static_cast<uint32_t>(kDescStatEop)) == 0U)
             || !isValidFrameLength(len) || (len > dst.size())) {
             zeroBytes(src, kPacketBufBytes);
             st = I210Status::HardwareError;
@@ -181,9 +190,12 @@ public:
                 dst[i] = src[i];
             outLen = len;
         }
-        rx.status = 0U;
-        rx.errors = 0U;
-        rx.length = 0U;
+        rxRing[m_rxNext].status = 0U;
+        rxRing[m_rxNext].errors = 0U;
+        rxRing[m_rxNext].length = 0U;
+#if !defined(__ESBMC__) && !defined(CPROVER)
+        asm volatile("" ::: "memory");
+#endif
         Mmio::write32(m_mmioBase, kRegRdt0, static_cast<uint32_t>(m_rxNext));
         m_rxNext = static_cast<uint16_t>((static_cast<uint32_t>(m_rxNext) + 1U) % kRingDescCount);
         return st;
@@ -325,6 +337,17 @@ private:
                 return true;
         }
         return false;
+    }
+
+    /// @brief Disable `RX`/`TX` engines and reset the controller after queue-enable timeout.
+    /// @satisfies VICTORIOS-DRV-I210-003-05
+    void disableQueuesOnFailure() const noexcept
+    {
+        Mmio::write32(m_mmioBase, kRegRctl, 0U);
+        Mmio::write32(m_mmioBase, kRegTctl, 0U);
+        Mmio::write32(m_mmioBase, kRegRxdctl0, 0U);
+        Mmio::write32(m_mmioBase, kRegTxdctl0, 0U);
+        (void)resetController();
     }
 
     /// @brief Overwrite a byte buffer with zeros.

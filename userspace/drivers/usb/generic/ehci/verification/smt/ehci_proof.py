@@ -55,6 +55,11 @@ def _prove_dma_and_eecp() -> None:
         "ehci_32bit_dma_below_4gib",
         z3.Implies(z3.And(valid, z3.Not(cap64)), z3.ULE(last, z3.BitVecVal(0xFFFFFFFF, 64))),
     )
+    first_off = z3.BitVec("first_off", 64)
+    qtd_len = z3.BitVec("qtd_len", 64)
+    max_qtd = (z3.BitVecVal(4096, 64) - first_off) + z3.BitVecVal(4 * 4096, 64)
+    qtd_ok = z3.And(z3.ULT(first_off, 4096), z3.ULE(qtd_len, max_qtd))
+    prove("ehci_qtd_five_page_capacity_bounded", z3.Implies(qtd_ok, z3.ULE(qtd_len, z3.BitVecVal(20480, 64))))
 
 
 def main() -> int:

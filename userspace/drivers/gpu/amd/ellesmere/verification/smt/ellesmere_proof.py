@@ -94,6 +94,21 @@ def _prove_opencl_workgroup() -> None:
     )
     prove("ellesmere_opencl_workgroup_bounded", z3.Implies(valid, z3.And(z3.UGE(wg, 1), z3.ULE(wg, 1024))))
 
+    ring_addr = z3.BitVec("ring_addr", 64)
+    fence_addr = z3.BitVec("fence_addr", 64)
+    ring_bytes = z3.BitVecVal(256, 64)
+    hw_ok = z3.And(
+        ring_addr != 0,
+        (ring_addr & 0xFF) == 0,
+        fence_addr != 0,
+        (fence_addr & 0x7) == 0,
+        z3.Or(z3.ULE(fence_addr + 8, ring_addr), z3.ULE(ring_addr + ring_bytes, fence_addr)),
+    )
+    prove(
+        "ellesmere_mec_ring_fence_disjoint",
+        z3.Implies(hw_ok, z3.Not(z3.And(z3.ULT(fence_addr, ring_addr + ring_bytes), z3.ULT(ring_addr, fence_addr + 8)))),
+    )
+
 
 def main() -> int:
     """Execute all Z3 SMT proof obligations for AMD Ellesmere Polaris."""

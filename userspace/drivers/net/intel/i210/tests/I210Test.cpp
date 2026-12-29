@@ -188,3 +188,37 @@ TEST(I210Test, InitializesTransfersFramesAndZeroesErrors)
     EXPECT_EQ(drv.acknowledgeInterrupt(), 0x01U);
     EXPECT_EQ(MockI210Mmio::regs[kRegEicr], 0U);
 }
+
+TEST(I210Test, PreservesTxSentinelSlotAndDisablesQueuesOnEnableTimeout)
+{
+    alignas(128) uint8_t dma[kTotalDmaBytes] {};
+    MockI210Mmio::reset();
+    I210Driver<MockI210Mmio, 4U> drv;
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), I210Status::Ok);
+
+    uint8_t frame[64] {};
+    const auto span = victorios::types::Span<const uint8_t>(frame, sizeof(frame));
+    // Fill kRingDescCount - 1 (15) descriptors; the 16th must return WouldBlock so TDT != TDH.
+    for (uint16_t i = 0U; i < kRingDescCount - 1U; ++i)
+        ASSERT_EQ(drv.transmitFrame(span), I210Status::Ok);
+    EXPECT_EQ(MockI210Mmio::regs[kRegTdt0], static_cast<uint32_t>(kRingDescCount - 1U));
+    EXPECT_EQ(drv.transmitFrame(span), I210Status::WouldBlock);
+    EXPECT_EQ(MockI210Mmio::regs[kRegTdt0], static_cast<uint32_t>(kRingDescCount - 1U));
+
+    // Stuck RXDCTL0/TXDCTL0 readback must trigger disableQueuesOnFailure().
+    struct StuckQueueMmio : MockI210Mmio {
+        static uint32_t read32(uintptr_t base, uint32_t offset) noexcept
+        {
+            if ((offset == kRegRxdctl0) || (offset == kRegTxdctl0))
+                return 0U;
+            return MockI210Mmio::read32(base, offset);
+        }
+    };
+    MockI210Mmio::reset();
+    I210Driver<StuckQueueMmio, 4U> badDrv;
+    EXPECT_EQ(badDrv.initialize(0x100000U, dma, 0x200000ULL), I210Status::Timeout);
+    EXPECT_EQ(MockI210Mmio::regs[kRegRctl], 0U);
+    EXPECT_EQ(MockI210Mmio::regs[kRegTctl], 0U);
+    EXPECT_EQ(MockI210Mmio::regs[kRegRxdctl0], 0U);
+    EXPECT_EQ(MockI210Mmio::regs[kRegTxdctl0], 0U);
+}

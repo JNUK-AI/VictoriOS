@@ -133,8 +133,10 @@ public:
             return EhciStatus::DmaLayoutError;
         if (!haltAndReset())
             return EhciStatus::Timeout;
-        m_dmaVirt = dmaVirt;
-        m_dmaPhys = dmaPhys;
+        m_dmaVirt    = dmaVirt;
+        m_dmaPhys    = dmaPhys;
+        m_ac64       = (hcc & kHcc64Bit) != 0U;
+        m_dmaFaulted = false;
         setupSchedules(hcc);
         Mmio::write32(m_mmioBase, m_opBase + kOpRegConfigFlag, 1U);
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, kCmdRunStop | kCmdAsyncEn | kCmdPeriodicEn);
@@ -151,30 +153,64 @@ public:
     }
 
     /// @brief Submit one bounded `QTD` onto the asynchronous queue head and poll completion.
+    /// @param ep Validated endpoint characteristics written into the `QH`.
     /// @param token `QTD` token including PID, byte count, and active bit.
     /// @param bufPhys Physical address of the transfer payload buffer.
-    /// @return `EhciStatus::Ok`, `TransferError`, `Timeout`, or an uninitialised error status.
+    /// @return `EhciStatus::Ok`, `InvalidArgument`, `DmaLayoutError`, `TransferError`, or `Timeout`.
     /// @satisfies VICTORIOS-DRV-EHCI-003-03
-    EhciStatus submitAsyncQtd(uint32_t token, uint32_t bufPhys) noexcept
+    EhciStatus submitAsyncQtd(const EhciEndpointConfig& ep, uint32_t token, uint64_t bufPhys) noexcept
     {
         if (!m_initialized)
             return EhciStatus::NotInitialized;
-        auto* qh           = static_cast<EhciQh*>(static_cast<void*>(m_dmaVirt + kAsyncQhOffset));
-        auto* qtd          = static_cast<EhciQtd*>(static_cast<void*>(m_dmaVirt + kAsyncQtdOffset));
-        qtd->nextQtd       = 1U;
-        qtd->altNextQtd    = 1U;
-        qtd->token         = token | kQtdTokenActive;
-        qtd->buffer[0]     = bufPhys;
-        qh->nextQtd        = static_cast<uint32_t>((m_dmaPhys + kAsyncQtdOffset) & 0xFFFFFFFFULL);
-        const auto* volQtd = static_cast<const volatile EhciQtd*>(qtd);
-        for (uint32_t i = 0U; i < PollLimit; ++i) {
-            const uint32_t cur = volQtd->token;
-            if ((cur & kQtdTokenHalted) != 0U)
-                return EhciStatus::TransferError;
-            if ((cur & kQtdTokenActive) == 0U)
-                return EhciStatus::Ok;
+        if (m_dmaFaulted)
+            return EhciStatus::TransferError;
+        uint32_t epChars = 0U;
+        uint32_t epCaps  = 0U;
+        if (!encodeEhciQhEndpoint(ep, true, epChars, epCaps))
+            return EhciStatus::InvalidArgument;
+        auto* qh                 = static_cast<volatile EhciQh*>(static_cast<void*>(m_dmaVirt + kAsyncQhOffset));
+        auto* qtd                = static_cast<volatile EhciQtd*>(static_cast<void*>(m_dmaVirt + kAsyncQtdOffset));
+        const uint32_t byteCount = (token >> 16U) & 0x7FFFU;
+        uint32_t bufs[5] {};
+        uint32_t exts[5] {};
+        if (!populateEhciQtdBuffers(bufPhys, byteCount, m_ac64, bufs, exts))
+            return EhciStatus::DmaLayoutError;
+        for (size_t i = 0U; i < kEhciMaxQtdPages; ++i) {
+            qtd->buffer[i]    = bufs[i];
+            qtd->extBuffer[i] = exts[i];
         }
+        qh->epChars     = epChars;
+        qh->epCaps      = epCaps;
+        qh->curQtd      = 0U;
+        qh->token       = 0U;
+        qtd->nextQtd    = 1U;
+        qtd->altNextQtd = 1U;
+        qtd->token      = token | kQtdTokenActive;
+#if !defined(__ESBMC__) && !defined(CPROVER)
+        asm volatile("" ::: "memory");
+#endif
+        qh->nextQtd = static_cast<uint32_t>((m_dmaPhys + kAsyncQtdOffset) & 0xFFFFFFFFULL);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            const uint32_t cur = qtd->token;
+            if ((cur & kQtdTokenHalted) != 0U) {
+                (void)unlinkAndQuiesceAsyncQtd();
+                return EhciStatus::TransferError;
+            }
+            if ((cur & kQtdTokenActive) == 0U) {
+                qh->nextQtd = 1U;
+                return EhciStatus::Ok;
+            }
+        }
+        (void)unlinkAndQuiesceAsyncQtd();
         return EhciStatus::Timeout;
+    }
+
+    /// @brief Report whether the asynchronous `DMA` pool is quiesced and safe to reuse.
+    /// @return True when no unquiesced timeout or halt fault is latched.
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    bool isDmaQuiesced() const noexcept
+    {
+        return !m_dmaFaulted;
     }
 
     /// @brief Reset root port `portIndex` without clearing change status flags.
@@ -275,6 +311,34 @@ private:
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbIntr, kStsUsbInt | kStsUsbErr);
     }
 
+    /// @brief Unlink the active `QTD` and confirm hardware release via `IAA` or schedule stop.
+    /// @return True when hardware ownership ended cleanly; false latches `m_dmaFaulted`.
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    bool unlinkAndQuiesceAsyncQtd() noexcept
+    {
+        auto* qh       = static_cast<volatile EhciQh*>(static_cast<void*>(m_dmaVirt + kAsyncQhOffset));
+        qh->nextQtd    = 1U;
+        qh->altNextQtd = 1U;
+#if !defined(__ESBMC__) && !defined(CPROVER)
+        asm volatile("" ::: "memory");
+#endif
+        const uint32_t cmd = Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbCmd);
+        Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, cmd | kCmdIaad);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbSts) & kStsIaa) != 0U) {
+                Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbSts, kStsIaa);
+                return true;
+            }
+        }
+        Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, cmd & ~kCmdAsyncEn);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbSts) & kStsAsyncSched) == 0U)
+                return true;
+        }
+        m_dmaFaulted = true;
+        return false;
+    }
+
     /// @brief Mapped virtual base address of `BAR0`.
     uintptr_t m_mmioBase { 0U };
     /// @brief Operational register base offset.
@@ -285,6 +349,12 @@ private:
     uint64_t m_dmaPhys { 0ULL };
     /// @brief Root port count read from `HCSPARAMS`.
     uint8_t m_portCount { 0U };
+    /// @brief True when controller advertises 64-bit addressing (`HCCPARAMS.AC64`).
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    bool m_ac64 { false };
+    /// @brief True when timeout/error quiescing failed and `DMA` reuse is blocked.
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    bool m_dmaFaulted { false };
     /// @brief Initialisation state flag.
     bool m_initialized { false };
 };

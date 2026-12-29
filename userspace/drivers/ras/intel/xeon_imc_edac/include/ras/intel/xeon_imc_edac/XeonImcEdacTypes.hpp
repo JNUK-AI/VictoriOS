@@ -42,6 +42,10 @@ inline constexpr uint8_t kImcUncoreBus = 0xFFU;
 /// @satisfies VICTORIOS-DRV-XEONIMCEDAC-001-02
 inline constexpr uint16_t kRegCorrErrCnt0 = 0x0104U;
 
+/// @brief `CORRERRCNT` clear word (`RW1C` overflow bits `15`/`31`, zeroed counts).
+/// @satisfies VICTORIOS-DRV-XEONIMCEDAC-001-02
+inline constexpr uint32_t kCorrErrCntClearMask = 0x80008000U;
+
 /// @brief `CORRERRTHRSHLD` corrected error threshold base offset.
 /// @satisfies VICTORIOS-DRV-XEONIMCEDAC-001-02
 inline constexpr uint16_t kRegCorrErrThrshld0 = 0x0118U;

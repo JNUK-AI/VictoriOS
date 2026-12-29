@@ -177,6 +177,16 @@ package HdaRequirements {
         doc /* The types header shall declare RIRB and stream descriptor register offsets. */
     }
 
+    requirement def <'VICTORIOS-DRV-HDA-002-07'> HdaRirbCorrelationLeaf {
+        @NormativeRef {
+            'standard' = "High Definition Audio Specification";
+            volume = "Rev. 1.0a";
+            clause = "Sec. 3.6.2";
+            normType = "shall";
+        }
+        doc /* The types module shall validate RIRB codec address and unsolicited flags. */
+    }
+
     requirement def <'VICTORIOS-DRV-HDA-003'> HdaDriverOpsReq {
         doc /* The driver shall perform bounded reset, verb exchange, and output stream control. */
         @NormativeRef {
@@ -229,6 +239,16 @@ package HdaRequirements {
             normType = "shall";
         }
         doc /* The driver header shall isolate reset, ring setup, and interrupt helpers. */
+    }
+
+    requirement def <'VICTORIOS-DRV-HDA-003-05'> HdaUnsolQueueLeaf {
+        @NormativeRef {
+            'standard' = "High Definition Audio Specification";
+            volume = "Rev. 1.0a";
+            clause = "Sec. 3.6.2 / 4.4.2";
+            normType = "shall";
+        }
+        doc /* The driver header shall queue unsolicited RIRB entries and drain stale responses. */
     }
 
     requirement def <'VICTORIOS-DRV-HDA-004'> HdaRing3IsoReq {
@@ -664,6 +684,44 @@ package HdaVerification {
         }
         objective {
             verify requirement req : HdaMapAdapterLeaf;
+        }
+    }
+
+    verification def TraceHda00207 {
+        doc /* Traces VICTORIOS-DRV-HDA-002-07 to HdaTypes.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-HDA-002-07";
+            parentRequirementId = "VICTORIOS-DRV-HDA-002";
+            subsystem = "hda";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaTypes.hpp";
+            smtProof = "userspace/drivers/audio/generic/hda/verification/smt/hda_proof.py";
+            bmcProof = "userspace/drivers/audio/generic/hda/verification/bmc/hda_bmc.cpp";
+            tlaModel = "userspace/drivers/audio/generic/hda/verification/tla/Hda.tla";
+            runtimeTest = "userspace/drivers/audio/generic/hda/tests/HdaTest.cpp";
+        }
+        objective {
+            verify requirement req : HdaRirbCorrelationLeaf;
+        }
+    }
+
+    verification def TraceHda00305 {
+        doc /* Traces VICTORIOS-DRV-HDA-003-05 to HdaDriver.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-HDA-003-05";
+            parentRequirementId = "VICTORIOS-DRV-HDA-003";
+            subsystem = "hda";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaDriver.hpp";
+            smtProof = "userspace/drivers/audio/generic/hda/verification/smt/hda_proof.py";
+            bmcProof = "userspace/drivers/audio/generic/hda/verification/bmc/hda_bmc.cpp";
+            tlaModel = "userspace/drivers/audio/generic/hda/verification/tla/Hda.tla";
+            runtimeTest = "userspace/drivers/audio/generic/hda/tests/HdaTest.cpp";
+        }
+        objective {
+            verify requirement req : HdaUnsolQueueLeaf;
         }
     }
 }

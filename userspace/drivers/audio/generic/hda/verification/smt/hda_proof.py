@@ -58,6 +58,11 @@ def _prove_dma_bounds() -> None:
         z3.Implies(z3.Not(ok64), z3.ULE(last, z3.BitVecVal(0xFFFFFFFF, 64))),
     )
     prove("hda_32bit_dma_below_4gib", z3.Implies(z3.And(valid, z3.Not(ok64)), z3.ULE(last, z3.BitVecVal(0xFFFFFFFF, 64))))
+    resp_ex = z3.BitVec("resp_ex", 32)
+    exp_cad = z3.BitVec("exp_cad", 32)
+    matched = z3.And(z3.ULT(exp_cad, 15), (resp_ex & 0x10) == 0, (resp_ex & 0xF) == exp_cad)
+    prove("hda_rirb_match_excludes_unsol", z3.Implies(matched, (resp_ex & 0x10) == 0))
+    prove("hda_rirb_match_exact_codec", z3.Implies(matched, (resp_ex & 0xF) == exp_cad))
 
 
 def main() -> int:

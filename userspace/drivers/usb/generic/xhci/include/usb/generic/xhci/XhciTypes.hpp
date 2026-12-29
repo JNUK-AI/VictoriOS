@@ -66,6 +66,10 @@ inline constexpr uint32_t kCapRegCapLength = 0x00U;
 /// @satisfies VICTORIOS-DRV-XHCI-002-01
 inline constexpr uint32_t kCapRegHcsParams1 = 0x04U;
 
+/// @brief Capability register offset for `HCSPARAMS2`.
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+inline constexpr uint32_t kCapRegHcsParams2 = 0x08U;
+
 /// @brief Capability register offset for `HCCPARAMS1`.
 /// @satisfies VICTORIOS-DRV-XHCI-002-01
 inline constexpr uint32_t kCapRegHccParams1 = 0x10U;
@@ -174,9 +178,17 @@ inline constexpr uint32_t kPortscPreserveMask = 0x0E01C3E1U;
 /// @satisfies VICTORIOS-DRV-XHCI-002-07
 inline constexpr uint32_t kTrbTypeLink = 6U;
 
+/// @brief `TRB` type code identifying a Command Completion Event `TRB`.
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+inline constexpr uint32_t kTrbTypeCmdCompletion = 33U;
+
 /// @brief `TRB` ring capacity including the trailing Link `TRB`.
 /// @satisfies VICTORIOS-DRV-XHCI-002-07
 inline constexpr size_t kRingTrbCount = 16U;
+
+/// @brief Maximum unconsumed command `TRB` entries permitted (excludes Link `TRB`).
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+inline constexpr size_t kMaxInFlightCmds = kRingTrbCount - 1U;
 
 /// @brief Contiguous `DMA` pool byte size covering `DCBAA`, `ERST`, and rings (`4 kB`).
 /// @satisfies VICTORIOS-DRV-XHCI-002-07
@@ -231,6 +243,23 @@ enum class XhciStatus : uint8_t {
     Timeout = 4U,
     /// @brief No completed event `TRB` is currently available.
     WouldBlock = 5U,
+    /// @brief Command ring capacity is saturated by unconsumed commands.
+    RingFull = 6U,
+};
+
+/// @brief Caller-provided scratchpad array and page pool backing `DCBAA[0]`.
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+struct XhciScratchpadPool {
+    /// @brief Virtual address of the `64`-byte aligned scratchpad pointer array.
+    uint8_t* arrayVirt { nullptr };
+    /// @brief Physical address of the scratchpad pointer array.
+    uint64_t arrayPhys { 0ULL };
+    /// @brief Virtual address of contiguous `4 kB` aligned scratchpad pages.
+    uint8_t* pagesVirt { nullptr };
+    /// @brief Physical address of contiguous `4 kB` aligned scratchpad pages.
+    uint64_t pagesPhys { 0ULL };
+    /// @brief Number of allocated `4 kB` scratchpad pages in the pool.
+    uint16_t pageCount { 0U };
 };
 
 /// @brief Fixed-size metadata record for a discovered `XHCI` controller.
@@ -291,5 +320,19 @@ uint8_t decodeMaxSlots(uint32_t hcsParams1) noexcept;
 /// @return Bounded port count fitting inside `kXhciBar0Bytes`.
 /// @satisfies VICTORIOS-DRV-XHCI-002-05
 uint8_t decodeMaxPorts(uint32_t hcsParams1, uint32_t opBase) noexcept;
+
+/// @brief Decode maximum scratchpad buffer count from `HCSPARAMS2`.
+/// @param hcsParams2 Raw `HCSPARAMS2` register word.
+/// @return Combined `10`-bit scratchpad count (`MaxScratchpadBufsHi:Lo`).
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+uint16_t decodeMaxScratchpadBuffers(uint32_t hcsParams2) noexcept;
+
+/// @brief Validate caller-supplied scratchpad pool alignment, capacity, and `AC64` bounds.
+/// @param pool Candidate scratchpad array and page backing descriptor.
+/// @param requiredCount Required count decoded from `HCSPARAMS2`.
+/// @param hccParams1 Raw `HCCPARAMS1` register word.
+/// @return True when zero scratchpads are required or `pool` satisfies every bound.
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+bool validateScratchpadPool(const XhciScratchpadPool& pool, uint16_t requiredCount, uint32_t hccParams1) noexcept;
 
 } // namespace usb::generic::xhci

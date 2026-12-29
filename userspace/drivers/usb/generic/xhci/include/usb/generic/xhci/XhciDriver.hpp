@@ -69,25 +69,31 @@ public:
     /// @brief Construct an uninitialised `XHCI` driver instance.
     constexpr XhciDriver() noexcept = default;
 
-    /// @brief Reset the controller and configure `DCBAA`, command ring, and event ring.
+    /// @brief Halt, reset, and configure `DCBAA`, scratchpads, Command Ring, and Event Ring.
     /// @param mmioBase Mapped virtual base address of `BAR0`.
     /// @param dmaVirt Virtual base address of the contiguous `4 kB` `DMA` pool.
     /// @param dmaPhys Physical base address of `dmaVirt` (`64 B` aligned).
+    /// @param scratchpad Optional scratchpad backing required when `HCSPARAMS2` count is non-zero.
     /// @return `XhciStatus::Ok` on success, or a typed error code.
     /// @satisfies VICTORIOS-DRV-XHCI-003-02
     // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores non-const dmaVirt handle
-    XhciStatus initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
+    XhciStatus initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys,
+        const XhciScratchpadPool& scratchpad = XhciScratchpadPool {}) noexcept
     {
         m_initialized = false;
         if ((mmioBase == 0U) || (dmaVirt == nullptr))
             return XhciStatus::InvalidArgument;
-        m_mmioBase         = mmioBase;
-        m_opBase           = Mmio::read32(mmioBase, kCapRegCapLength) & 0xFFU;
-        m_rtBase           = Mmio::read32(mmioBase, kCapRegRtsoff) & ~0x1FU;
-        m_dbBase           = Mmio::read32(mmioBase, kCapRegDboff) & ~0x3U;
-        const uint32_t hcs = Mmio::read32(mmioBase, kCapRegHcsParams1);
-        const uint32_t hcc = Mmio::read32(mmioBase, kCapRegHccParams1);
+        m_mmioBase          = mmioBase;
+        m_opBase            = Mmio::read32(mmioBase, kCapRegCapLength) & 0xFFU;
+        m_rtBase            = Mmio::read32(mmioBase, kCapRegRtsoff) & ~0x1FU;
+        m_dbBase            = Mmio::read32(mmioBase, kCapRegDboff) & ~0x3U;
+        const uint32_t hcs  = Mmio::read32(mmioBase, kCapRegHcsParams1);
+        const uint32_t hcs2 = Mmio::read32(mmioBase, kCapRegHcsParams2);
+        const uint32_t hcc  = Mmio::read32(mmioBase, kCapRegHccParams1);
         if (!validateXhciDmaLayout(dmaPhys, kXhciDmaBytes, hcc))
+            return XhciStatus::DmaLayoutError;
+        m_scratchpadCount = decodeMaxScratchpadBuffers(hcs2);
+        if (!validateScratchpadPool(scratchpad, m_scratchpadCount, hcc))
             return XhciStatus::DmaLayoutError;
         m_maxSlots = decodeMaxSlots(hcs);
         m_maxPorts = decodeMaxPorts(hcs, m_opBase);
@@ -95,7 +101,7 @@ public:
             return XhciStatus::Timeout;
         m_dmaVirt = dmaVirt;
         m_dmaPhys = dmaPhys;
-        setupRings();
+        setupRings(scratchpad);
         Mmio::write32(m_mmioBase, m_opBase + kOpRegConfig, static_cast<uint32_t>(m_maxSlots));
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, kCmdRunStop | kCmdInte);
         m_initialized = true;
@@ -104,23 +110,30 @@ public:
 
     /// @brief Enqueue one command `TRB` onto the command ring and ring doorbell `0`.
     /// @param trb Command `TRB` payload (`control` cycle bit is filled automatically).
-    /// @return `XhciStatus::Ok` or an uninitialised error status.
+    /// @return `XhciStatus::Ok`, `RingFull`, or an uninitialised error status.
     /// @satisfies VICTORIOS-DRV-XHCI-003-03
     XhciStatus enqueueCommand(const XhciTrb& trb) noexcept
     {
         if (!m_initialized)
             return XhciStatus::NotInitialized;
-        auto* cmdRing     = static_cast<XhciTrb*>(static_cast<void*>(m_dmaVirt + kCmdRingOffset));
-        XhciTrb next      = trb;
-        next.control      = (next.control & ~1U) | static_cast<uint32_t>(m_cmdCycle);
-        cmdRing[m_cmdIdx] = next;
+        if (m_cmdInFlight >= kMaxInFlightCmds)
+            return XhciStatus::RingFull;
+        auto* cmdRing               = static_cast<volatile XhciTrb*>(static_cast<void*>(m_dmaVirt + kCmdRingOffset));
+        const uint32_t nextControl  = (trb.control & ~1U) | static_cast<uint32_t>(m_cmdCycle);
+        cmdRing[m_cmdIdx].paramLow  = trb.paramLow;
+        cmdRing[m_cmdIdx].paramHigh = trb.paramHigh;
+        cmdRing[m_cmdIdx].status    = trb.status;
+        cmdRing[m_cmdIdx].control   = nextControl;
         ++m_cmdIdx;
-        if (m_cmdIdx >= (kRingTrbCount - 1U)) {
-            cmdRing[kRingTrbCount - 1U].control
-                = (kTrbTypeLink << 10U) | (1U << 1U) | static_cast<uint32_t>(m_cmdCycle);
-            m_cmdCycle = static_cast<uint8_t>(static_cast<uint32_t>(m_cmdCycle) ^ 1U);
-            m_cmdIdx   = 0U;
+        if (m_cmdIdx >= kMaxInFlightCmds) {
+            cmdRing[kMaxInFlightCmds].control = (kTrbTypeLink << 10U) | (1U << 1U) | static_cast<uint32_t>(m_cmdCycle);
+            m_cmdCycle                        = static_cast<uint8_t>(static_cast<uint32_t>(m_cmdCycle) ^ 1U);
+            m_cmdIdx                          = 0U;
         }
+        ++m_cmdInFlight;
+#if !defined(__ESBMC__) && !defined(CPROVER)
+        asm volatile("" ::: "memory");
+#endif
         Mmio::write32(m_mmioBase, m_dbBase, 0U);
         return XhciStatus::Ok;
     }
@@ -131,14 +144,23 @@ public:
     /// @satisfies VICTORIOS-DRV-XHCI-003-03
     XhciStatus pollEvent(XhciTrb& outEvent) noexcept
     {
-        outEvent = XhciTrb {};
+        outEvent.paramLow  = 0U;
+        outEvent.paramHigh = 0U;
+        outEvent.status    = 0U;
+        outEvent.control   = 0U;
         if (!m_initialized)
             return XhciStatus::NotInitialized;
-        auto* evtRing        = static_cast<const XhciTrb*>(static_cast<const void*>(m_dmaVirt + kEvtRingOffset));
-        const XhciTrb& entry = evtRing[m_evtIdx];
-        if ((entry.control & 1U) != static_cast<uint32_t>(m_evtCycle))
+        const auto* evtRing
+            = static_cast<const volatile XhciTrb*>(static_cast<const void*>(m_dmaVirt + kEvtRingOffset));
+        const uint32_t ctrl = evtRing[m_evtIdx].control;
+        if ((ctrl & 1U) != static_cast<uint32_t>(m_evtCycle))
             return XhciStatus::WouldBlock;
-        outEvent = entry;
+        outEvent.paramLow  = evtRing[m_evtIdx].paramLow;
+        outEvent.paramHigh = evtRing[m_evtIdx].paramHigh;
+        outEvent.status    = evtRing[m_evtIdx].status;
+        outEvent.control   = ctrl;
+        if ((((ctrl >> 10U) & 0x3FU) == kTrbTypeCmdCompletion) && (m_cmdInFlight > 0U))
+            --m_cmdInFlight;
         ++m_evtIdx;
         if (m_evtIdx >= kRingTrbCount) {
             m_evtIdx   = 0U;
@@ -195,6 +217,47 @@ public:
         return m_maxPorts;
     }
 
+    /// @brief Halt the controller and clear `DCBAA[0]` scratchpad linkage.
+    /// @return `XhciStatus::Ok` when halted cleanly, or a timeout or uninitialised status.
+    /// @satisfies VICTORIOS-DRV-XHCI-003-05
+    XhciStatus shutdown() noexcept
+    {
+        if (!m_initialized)
+            return XhciStatus::NotInitialized;
+        Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, 0U);
+        bool halted = false;
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbSts) & kStsHalted) != 0U) {
+                halted = true;
+                break;
+            }
+        }
+        if (!halted)
+            return XhciStatus::Timeout;
+        auto* dcbaa       = static_cast<volatile uint64_t*>(static_cast<void*>(m_dmaVirt));
+        dcbaa[0]          = 0ULL;
+        m_cmdInFlight     = 0U;
+        m_scratchpadCount = 0U;
+        m_initialized     = false;
+        return XhciStatus::Ok;
+    }
+
+    /// @brief Return the number of unconsumed commands currently on the Command Ring.
+    /// @return In-flight command count in `[0..kMaxInFlightCmds]`.
+    /// @satisfies VICTORIOS-DRV-XHCI-003-05
+    size_t commandsInFlight() const noexcept
+    {
+        return m_cmdInFlight;
+    }
+
+    /// @brief Return the scratchpad buffer count decoded from `HCSPARAMS2`.
+    /// @return Required scratchpad buffer count.
+    /// @satisfies VICTORIOS-DRV-XHCI-003-05
+    uint16_t scratchpadCount() const noexcept
+    {
+        return m_scratchpadCount;
+    }
+
 private:
     /// @brief Byte offset of the Command Ring inside the `4 kB` `DMA` pool.
     static constexpr size_t kCmdRingOffset = 0x0400U;
@@ -228,12 +291,23 @@ private:
         return false;
     }
 
-    /// @brief Zero `DMA` memory and program `DCBAAP`, Command Ring, and Event Ring.
+    /// @brief Zero `DMA` memory and program `DCBAAP`, scratchpads, Command Ring, and Event Ring.
+    /// @param scratchpad Validated scratchpad backing pool.
     /// @satisfies VICTORIOS-DRV-XHCI-003-04
-    void setupRings() noexcept
+    void setupRings(const XhciScratchpadPool& scratchpad) noexcept
     {
         for (size_t i = 0U; i < kXhciDmaBytes; ++i)
             m_dmaVirt[i] = 0U;
+        if (m_scratchpadCount > 0U) {
+            auto* spArray = static_cast<uint64_t*>(static_cast<void*>(scratchpad.arrayVirt));
+            for (uint16_t i = 0U; i < m_scratchpadCount; ++i) {
+                spArray[i] = scratchpad.pagesPhys + (static_cast<uint64_t>(i) * 4096ULL);
+                for (size_t b = 0U; b < 4096U; ++b)
+                    scratchpad.pagesVirt[(static_cast<size_t>(i) * 4096U) + b] = 0U;
+            }
+            auto* dcbaa = static_cast<uint64_t*>(static_cast<void*>(m_dmaVirt));
+            dcbaa[0]    = scratchpad.arrayPhys;
+        }
         const uint64_t cmdPhys                = m_dmaPhys + kCmdRingOffset;
         const uint64_t evtPhys                = m_dmaPhys + kEvtRingOffset;
         const uint64_t erstPhys               = m_dmaPhys + kErstOffset;
@@ -254,10 +328,11 @@ private:
         Mmio::write32(m_mmioBase, m_rtBase + kRtRegErstbaHigh0, static_cast<uint32_t>(erstPhys >> 32U));
         Mmio::write32(m_mmioBase, m_rtBase + kRtRegErdpLow0, static_cast<uint32_t>(evtPhys & 0xFFFFFFFFULL));
         Mmio::write32(m_mmioBase, m_rtBase + kRtRegErdpHigh0, static_cast<uint32_t>(evtPhys >> 32U));
-        m_cmdIdx   = 0U;
-        m_evtIdx   = 0U;
-        m_cmdCycle = 1U;
-        m_evtCycle = 1U;
+        m_cmdIdx      = 0U;
+        m_evtIdx      = 0U;
+        m_cmdInFlight = 0U;
+        m_cmdCycle    = 1U;
+        m_evtCycle    = 1U;
     }
 
     /// @brief Mapped virtual base address of `BAR0`.
@@ -276,6 +351,12 @@ private:
     size_t m_cmdIdx { 0U };
     /// @brief Current Event Ring read index.
     size_t m_evtIdx { 0U };
+    /// @brief Count of unconsumed commands awaiting completion events.
+    /// @satisfies VICTORIOS-DRV-XHCI-003-05
+    size_t m_cmdInFlight { 0U };
+    /// @brief Scratchpad buffer count decoded from `HCSPARAMS2`.
+    /// @satisfies VICTORIOS-DRV-XHCI-003-05
+    uint16_t m_scratchpadCount { 0U };
     /// @brief Producer cycle state for the Command Ring.
     uint8_t m_cmdCycle { 1U };
     /// @brief Consumer cycle state for the Event Ring.

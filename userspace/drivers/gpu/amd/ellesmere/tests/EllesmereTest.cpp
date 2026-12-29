@@ -287,14 +287,57 @@ TEST(EllesmereTest, BridgesOpenClTopologyRejectsStaleHandlesAndResetsBounded)
     desc.boundHandles[0] = handle;
     desc.boundCount      = 1U;
     uint64_t fence       = 0ULL;
-    ASSERT_TRUE(drv.openClBridge().submitDispatch(desc, drv.mecRing(), fence));
+    // Unbound MEC queue must fail closed instead of reporting false submission success.
+    EXPECT_EQ(drv.submitComputeDispatch(desc, fence), EllesmereStatus::NotReady);
+    EXPECT_FALSE(drv.openClBridge().submitDispatch<FakeMmio>(desc, drv.mecRing(), 0x2000U, 0x3000U, fence));
+
+    alignas(256) uint32_t hwRing[kCommandRingDwords] {};
+    alignas(8) uint64_t hwFence = 0ULL;
+    MecQueueBacking backing {};
+    backing.ringVirt     = hwRing;
+    backing.ringGpuAddr  = 0x00A00000ULL;
+    backing.fenceVirt    = &hwFence;
+    backing.fenceGpuAddr = 0x00A00200ULL;
+    backing.doorbellVirt = 0x3000U;
+    FakeMmio::writes.clear();
+    ASSERT_EQ(drv.configureMecQueue(backing), EllesmereStatus::Ok);
+    ASSERT_EQ(FakeMmio::writes.size(), 9U);
+    EXPECT_EQ(FakeMmio::writes[0].first, kRegSrbmGfxCntl);
+    EXPECT_EQ(FakeMmio::writes[1].first, kRegCpHqdActive);
+    EXPECT_EQ(FakeMmio::writes[1].second, 0U);
+    EXPECT_EQ(FakeMmio::writes[2].first, kRegCpHqdPqBase);
+    EXPECT_EQ(FakeMmio::writes[2].second, 0x0000A000U);
+    EXPECT_EQ(FakeMmio::writes[3].first, kRegCpHqdPqBaseHi);
+    EXPECT_EQ(FakeMmio::writes[4].first, kRegCpHqdPqRptr);
+    EXPECT_EQ(FakeMmio::writes[5].first, kRegCpHqdPqWptr);
+    EXPECT_EQ(FakeMmio::writes[6].first, kRegCpHqdPqControl);
+    EXPECT_EQ(FakeMmio::writes[7].first, kRegCpHqdPqDoorbellControl);
+    EXPECT_EQ(FakeMmio::writes[8].first, kRegCpHqdActive);
+    EXPECT_EQ(FakeMmio::writes[8].second, 1U);
+
+    FakeMmio::writes.clear();
+    ASSERT_EQ(drv.submitComputeDispatch(desc, fence), EllesmereStatus::Ok);
     EXPECT_EQ(fence, 1ULL);
+    EXPECT_EQ((hwRing[0] >> 8U) & 0xFFU, kPkt3SetShReg);
+    EXPECT_EQ((hwRing[3] >> 8U) & 0xFFU, kPkt3DispatchDirect);
+    EXPECT_EQ((hwRing[7] >> 8U) & 0xFFU, kPkt3ReleaseMem);
+    EXPECT_EQ(hwRing[10], 0x00A00200U);
+    EXPECT_EQ(hwRing[12], 1U);
+    ASSERT_EQ(FakeMmio::writes.size(), 2U);
+    EXPECT_EQ(FakeMmio::writes[0].first, kRegCpHqdPqWptr);
+    EXPECT_EQ(FakeMmio::writes[1].first, kMecDoorbellDwordOffset * sizeof(uint32_t));
+    EXPECT_EQ(drv.waitComputeFence(fence), EllesmereStatus::Timeout);
+
+    // Simulate GPU writeback completing fence 1.
+    hwFence = 1ULL;
+    EXPECT_EQ(drv.waitComputeFence(fence), EllesmereStatus::Ok);
 
     ASSERT_TRUE(drv.openClBridge().releaseBuffer(handle));
-    EXPECT_FALSE(drv.openClBridge().submitDispatch(desc, drv.mecRing(), fence));
+    EXPECT_EQ(drv.submitComputeDispatch(desc, fence), EllesmereStatus::InvalidArgument);
 
     FakeMmio::srbmBusyPolls = 2U;
     EXPECT_EQ(drv.softResetEngines(), EllesmereStatus::Ok);
+    EXPECT_FALSE(drv.isMecConfigured());
     FakeMmio::srbmBusyPolls = 10U;
     EXPECT_EQ(drv.softResetEngines(), EllesmereStatus::Timeout);
 }

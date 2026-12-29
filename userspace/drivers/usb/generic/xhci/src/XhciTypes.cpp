@@ -57,4 +57,41 @@ uint8_t decodeMaxPorts(uint32_t hcsParams1, uint32_t opBase) noexcept
     return static_cast<uint8_t>((rawPorts < fitPorts) ? rawPorts : fitPorts);
 }
 
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+uint16_t decodeMaxScratchpadBuffers(uint32_t hcsParams2) noexcept
+{
+    const uint32_t hi = (hcsParams2 >> 21U) & 0x1FU;
+    const uint32_t lo = (hcsParams2 >> 27U) & 0x1FU;
+    return static_cast<uint16_t>((hi << 5U) | lo);
+}
+
+/// @brief Verify scratchpad physical address alignment and `AC64` range bounds.
+/// @param pool Candidate scratchpad array and page descriptor.
+/// @param requiredCount Required count decoded from `HCSPARAMS2`.
+/// @param hccParams1 Raw `HCCPARAMS1` register word.
+/// @return True when both ranges are non-zero, aligned, overflow-free, and addressable.
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+static bool isScratchpadRangeValid(const XhciScratchpadPool& pool, uint16_t requiredCount, uint32_t hccParams1) noexcept
+{
+    if ((pool.arrayPhys == 0ULL) || ((pool.arrayPhys & 0x3FULL) != 0ULL))
+        return false;
+    if ((pool.pagesPhys == 0ULL) || ((pool.pagesPhys & 0xFFFULL) != 0ULL))
+        return false;
+    const uint64_t arrayLast = pool.arrayPhys + ((static_cast<uint64_t>(requiredCount) * sizeof(uint64_t)) - 1ULL);
+    const uint64_t pagesLast = pool.pagesPhys + ((static_cast<uint64_t>(requiredCount) * 4096ULL) - 1ULL);
+    if ((arrayLast < pool.arrayPhys) || (pagesLast < pool.pagesPhys))
+        return false;
+    return ((hccParams1 & kHccAc64) != 0U) || ((arrayLast <= 0xFFFFFFFFULL) && (pagesLast <= 0xFFFFFFFFULL));
+}
+
+/// @satisfies VICTORIOS-DRV-XHCI-002-08
+bool validateScratchpadPool(const XhciScratchpadPool& pool, uint16_t requiredCount, uint32_t hccParams1) noexcept
+{
+    if (requiredCount == 0U)
+        return true;
+    if ((pool.pageCount < requiredCount) || (pool.arrayVirt == nullptr) || (pool.pagesVirt == nullptr))
+        return false;
+    return isScratchpadRangeValid(pool, requiredCount, hccParams1);
+}
+
 } // namespace usb::generic::xhci

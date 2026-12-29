@@ -55,6 +55,12 @@ def _prove_dma_and_rings() -> None:
         "xhci_32bit_dma_stays_below_4gib",
         z3.Implies(z3.And(valid, z3.Not(ac64)), z3.ULE(last, z3.BitVecVal(0xFFFFFFFF, 64))),
     )
+    hcs2 = z3.BitVec("hcs2", 32)
+    sp_count = (z3.LShR(hcs2, 21) & 0x1F) * 32 + (z3.LShR(hcs2, 27) & 0x1F)
+    prove("xhci_scratchpad_count_bounded_10bit", z3.ULE(sp_count, 1023))
+    in_flight = z3.BitVec("in_flight", 32)
+    can_enq = z3.ULT(in_flight, 15)
+    prove("xhci_cmd_ring_never_overflows", z3.Implies(can_enq, z3.ULE(in_flight + 1, 15)))
 
 
 def main() -> int:

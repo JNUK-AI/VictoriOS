@@ -113,7 +113,7 @@ struct MockAhciMmio {
             regs[p + victorios::hal::kAhciPortTfd / 4U] |= victorios::hal::kAhciTfdErr;
             return;
         }
-        const auto* hdr       = reinterpret_cast<const victorios::hal::AhciCmdHeader*>(dmaBase);
+        auto* hdr             = reinterpret_cast<victorios::hal::AhciCmdHeader*>(dmaBase);
         const uint64_t ctPhys = static_cast<uint64_t>(hdr->ctba) | (static_cast<uint64_t>(hdr->ctbau) << 32U);
         const auto* tbl       = reinterpret_cast<const victorios::hal::AhciCmdTable*>(
             dmaBase + static_cast<size_t>(ctPhys - dmaPhysBase));
@@ -129,6 +129,7 @@ struct MockAhciMmio {
             const uint64_t secs = disk.size() / victorios::hal::kAhciSectorSize;
             id[100]             = static_cast<uint16_t>(secs & 0xFFFFU);
             std::memcpy(buf, id, sizeof(id));
+            hdr->prdbc = victorios::hal::kAhciSectorSize;
             return;
         }
         const uint64_t lba = static_cast<uint64_t>(tbl->cfis[4]);
@@ -137,6 +138,7 @@ struct MockAhciMmio {
             std::memcpy(buf, disk.data() + (lba * victorios::hal::kAhciSectorSize), bytes);
         else if (cmd == victorios::hal::kAtaCmdWriteDmaExt)
             std::memcpy(disk.data() + (lba * victorios::hal::kAhciSectorSize), buf, bytes);
+        hdr->prdbc = static_cast<uint32_t>(bytes);
     }
 };
 

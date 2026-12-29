@@ -113,7 +113,8 @@ public:
         if ((ch.device >= 32U) || (ch.function >= 8U) || (ch.mc >= kMaxMemoryControllers))
             return ImcEdacStatus::InvalidArgument;
         const victorios::hal::PciBdf bdf { m_seg.segmentGroup, ch.bus, ch.device, ch.function };
-        return victorios::hal::PcieEcamSpace<Mmio>::writeConfig32(m_seg, m_ecamVirtBase, bdf, kRegCorrErrCnt0, 0U)
+        return victorios::hal::PcieEcamSpace<Mmio>::writeConfig32(
+                   m_seg, m_ecamVirtBase, bdf, kRegCorrErrCnt0, kCorrErrCntClearMask)
             ? ImcEdacStatus::Ok
             : ImcEdacStatus::AccessError;
     }

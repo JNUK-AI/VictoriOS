@@ -98,8 +98,17 @@ int main()
     uint64_t fence   = 0ULL;
     desc.shaderGpuVa = 0x1000ULL;
     desc.gridX       = 1U;
-    desc.groupX      = 1025U;
-    assert(!bridge.submitDispatch(desc, ring, fence));
+    desc.groupX      = 64U;
+    // Unbound hardware ring must never report submission success.
+    assert(!bridge.submitDispatch<MockBmcMmio>(desc, ring, 0x1000U, 0x2000U, fence));
+    assert(drv.submitComputeDispatch(desc, fence) == EllesmereStatus::NotReady);
+    assert(drv.waitComputeFence(1ULL) == EllesmereStatus::NotReady);
+    // Reject overlapping ring and fence GPU addresses.
+    volatile uint32_t hwRing[kCommandRingDwords] {};
+    volatile uint64_t hwFence = 0ULL;
+    assert(!ring.bindHardware(hwRing, 0x2000ULL, &hwFence, 0x2010ULL));
+    assert(!ring.isHardwareBound());
+    assert(!ring.emitHardwareFence(fence));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

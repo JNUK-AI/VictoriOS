@@ -187,6 +187,26 @@ package EhciRequirements {
         doc /* The types header shall declare legacy handoff, PORTSC, and QTD constants. */
     }
 
+    requirement def <'VICTORIOS-DRV-EHCI-002-08'> EhciEndpointAndQtdBufLeaf {
+        @NormativeRef {
+            'standard' = "Enhanced Host Controller Interface Specification";
+            volume = "Rev. 1.0";
+            clause = "Sec. 3.5 / 3.6 / Appendix B";
+            normType = "shall";
+        }
+        doc /* The types header shall declare IAA bits, page limits, and endpoint config types. */
+    }
+
+    requirement def <'VICTORIOS-DRV-EHCI-002-09'> EhciQtdBufEncodeLeaf {
+        @NormativeRef {
+            'standard' = "Enhanced Host Controller Interface Specification";
+            volume = "Rev. 1.0";
+            clause = "Sec. 3.5 / 3.6 / Appendix B";
+            normType = "shall";
+        }
+        doc /* The types module shall validate endpoints and build five-page qTD buffer lists. */
+    }
+
     requirement def <'VICTORIOS-DRV-EHCI-003'> EhciDriverOpsReq {
         doc /* The driver shall perform bounded handoff, reset, async transfers, and port routing. */
         @NormativeRef {
@@ -239,6 +259,16 @@ package EhciRequirements {
             normType = "shall";
         }
         doc /* The driver header shall isolate halt, handoff, routing, and IRQ helpers. */
+    }
+
+    requirement def <'VICTORIOS-DRV-EHCI-003-05'> EhciAsyncQuiesceLeaf {
+        @NormativeRef {
+            'standard' = "Enhanced Host Controller Interface Specification";
+            volume = "Rev. 1.0";
+            clause = "Sec. 4.8.2";
+            normType = "shall";
+        }
+        doc /* The driver header shall quiesce async qTDs via IAA before DMA reuse. */
     }
 
     requirement def <'VICTORIOS-DRV-EHCI-004'> EhciRing3IsoReq {
@@ -693,6 +723,63 @@ package EhciVerification {
         }
         objective {
             verify requirement req : EhciMapAdapterLeaf;
+        }
+    }
+
+    verification def TraceEhci00208 {
+        doc /* Traces VICTORIOS-DRV-EHCI-002-08 to EhciTypes.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-EHCI-002-08";
+            parentRequirementId = "VICTORIOS-DRV-EHCI-002";
+            subsystem = "ehci";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/usb/generic/ehci/include/usb/generic/ehci/EhciTypes.hpp";
+            smtProof = "userspace/drivers/usb/generic/ehci/verification/smt/ehci_proof.py";
+            bmcProof = "userspace/drivers/usb/generic/ehci/verification/bmc/ehci_bmc.cpp";
+            tlaModel = "userspace/drivers/usb/generic/ehci/verification/tla/Ehci.tla";
+            runtimeTest = "userspace/drivers/usb/generic/ehci/tests/EhciTest.cpp";
+        }
+        objective {
+            verify requirement req : EhciEndpointAndQtdBufLeaf;
+        }
+    }
+
+    verification def TraceEhci00209 {
+        doc /* Traces VICTORIOS-DRV-EHCI-002-09 to EhciTypes.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-EHCI-002-09";
+            parentRequirementId = "VICTORIOS-DRV-EHCI-002";
+            subsystem = "ehci";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/usb/generic/ehci/include/usb/generic/ehci/EhciTypes.hpp";
+            smtProof = "userspace/drivers/usb/generic/ehci/verification/smt/ehci_proof.py";
+            bmcProof = "userspace/drivers/usb/generic/ehci/verification/bmc/ehci_bmc.cpp";
+            tlaModel = "userspace/drivers/usb/generic/ehci/verification/tla/Ehci.tla";
+            runtimeTest = "userspace/drivers/usb/generic/ehci/tests/EhciTest.cpp";
+        }
+        objective {
+            verify requirement req : EhciQtdBufEncodeLeaf;
+        }
+    }
+
+    verification def TraceEhci00305 {
+        doc /* Traces VICTORIOS-DRV-EHCI-003-05 to EhciDriver.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-EHCI-003-05";
+            parentRequirementId = "VICTORIOS-DRV-EHCI-003";
+            subsystem = "ehci";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/usb/generic/ehci/include/usb/generic/ehci/EhciDriver.hpp";
+            smtProof = "userspace/drivers/usb/generic/ehci/verification/smt/ehci_proof.py";
+            bmcProof = "userspace/drivers/usb/generic/ehci/verification/bmc/ehci_bmc.cpp";
+            tlaModel = "userspace/drivers/usb/generic/ehci/verification/tla/Ehci.tla";
+            runtimeTest = "userspace/drivers/usb/generic/ehci/tests/EhciTest.cpp";
+        }
+        objective {
+            verify requirement req : EhciAsyncQuiesceLeaf;
         }
     }
 }

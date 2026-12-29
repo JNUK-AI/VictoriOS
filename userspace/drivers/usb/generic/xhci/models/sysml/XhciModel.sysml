@@ -187,6 +187,16 @@ package XhciRequirements {
         doc /* The types header shall declare PORTSC masks, link TRB, and ring sizing constants. */
     }
 
+    requirement def <'VICTORIOS-DRV-XHCI-002-08'> XhciScratchpadAndFlowLeaf {
+        @NormativeRef {
+            'standard' = "eXtensible Host Controller Interface Specification";
+            volume = "Rev. 1.2";
+            clause = "Sec. 4.20 / 4.9.3";
+            normType = "shall";
+        }
+        doc /* The types module shall decode HCSPARAMS2 scratchpads and validate pool bounds. */
+    }
+
     requirement def <'VICTORIOS-DRV-XHCI-003'> XhciDriverOpsReq {
         doc /* The driver shall execute bounded BIOS handoff, reset, ring enqueue, and event polling. */
         @NormativeRef {
@@ -239,6 +249,16 @@ package XhciRequirements {
             normType = "shall";
         }
         doc /* The driver header shall isolate private handoff, halt, zeroing, and IRQ helpers. */
+    }
+
+    requirement def <'VICTORIOS-DRV-XHCI-003-05'> XhciFlowAndShutdownLeaf {
+        @NormativeRef {
+            'standard' = "eXtensible Host Controller Interface Specification";
+            volume = "Rev. 1.2";
+            clause = "Sec. 4.9.3 / 4.20";
+            normType = "shall";
+        }
+        doc /* The driver header shall bound in-flight commands and release scratchpads on shutdown. */
     }
 
     requirement def <'VICTORIOS-DRV-XHCI-004'> XhciRing3IsoReq {
@@ -693,6 +713,44 @@ package XhciVerification {
         }
         objective {
             verify requirement req : XhciMapAdapterLeaf;
+        }
+    }
+
+    verification def TraceXhci00208 {
+        doc /* Traces VICTORIOS-DRV-XHCI-002-08 to XhciTypes.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-XHCI-002-08";
+            parentRequirementId = "VICTORIOS-DRV-XHCI-002";
+            subsystem = "xhci";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/usb/generic/xhci/include/usb/generic/xhci/XhciTypes.hpp";
+            smtProof = "userspace/drivers/usb/generic/xhci/verification/smt/xhci_proof.py";
+            bmcProof = "userspace/drivers/usb/generic/xhci/verification/bmc/xhci_bmc.cpp";
+            tlaModel = "userspace/drivers/usb/generic/xhci/verification/tla/Xhci.tla";
+            runtimeTest = "userspace/drivers/usb/generic/xhci/tests/XhciTest.cpp";
+        }
+        objective {
+            verify requirement req : XhciScratchpadAndFlowLeaf;
+        }
+    }
+
+    verification def TraceXhci00305 {
+        doc /* Traces VICTORIOS-DRV-XHCI-003-05 to XhciDriver.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-XHCI-003-05";
+            parentRequirementId = "VICTORIOS-DRV-XHCI-003";
+            subsystem = "xhci";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/usb/generic/xhci/include/usb/generic/xhci/XhciDriver.hpp";
+            smtProof = "userspace/drivers/usb/generic/xhci/verification/smt/xhci_proof.py";
+            bmcProof = "userspace/drivers/usb/generic/xhci/verification/bmc/xhci_bmc.cpp";
+            tlaModel = "userspace/drivers/usb/generic/xhci/verification/tla/Xhci.tla";
+            runtimeTest = "userspace/drivers/usb/generic/xhci/tests/XhciTest.cpp";
+        }
+        objective {
+            verify requirement req : XhciFlowAndShutdownLeaf;
         }
     }
 }

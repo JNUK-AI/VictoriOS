@@ -63,7 +63,8 @@ public:
     {
         m_ready = false;
         if ((ecamVirtBase == 0U) || (info.device >= 32U) || (info.function >= 8U)
-            || !isSupportedIioRasId(info.vendorId, info.deviceId)) {
+            || !isSupportedIioRasId(info.vendorId, info.deviceId) || (info.bus < seg.startBus)
+            || (info.bus > seg.endBus)) {
             return IioRasStatus::InvalidArgument;
         }
         m_seg          = seg;
@@ -108,17 +109,23 @@ public:
                 m_seg, m_ecamVirtBase, rootPortBdf, victorios::hal::kPcieExtCapIdAer, aerOff)) {
             (void)victorios::hal::PcieAerInspector::readSnapshot<Mmio>(m_seg, m_ecamVirtBase, rootPortBdf, aerOff, aer);
         }
-        const bool hasSrc   = aer.valid && (aer.errSrcId != 0U);
-        outReport.bus       = hasSrc ? static_cast<uint8_t>((aer.errSrcId >> 24U) & 0xFFU) : rootPortBdf.bus;
-        outReport.device    = hasSrc ? static_cast<uint8_t>((aer.errSrcId >> 19U) & 0x1FU) : rootPortBdf.device;
-        outReport.function  = hasSrc ? static_cast<uint8_t>((aer.errSrcId >> 16U) & 0x07U) : rootPortBdf.function;
-        outReport.gferrst   = gferrst;
-        outReport.gnerrst   = gnerrst;
-        outReport.vtdUncErr = vtdUnc;
-        outReport.aerUncorr = aer.uncorrStatus;
-        outReport.aerCorr   = aer.corrStatus;
-        outReport.severity  = classifyIioSeverity(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
-        outReport.rootCause = classifyIioRootCause(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
+        // PCIe Base Spec 7.8.4.12: upper 16 bits hold ERR_FATAL/NONFATAL source, lower 16 bits hold ERR_COR source.
+        const uint32_t uncSrc = aer.valid ? ((aer.errSrcId >> 16U) & 0xFFFFU) : 0U;
+        const uint32_t corSrc = aer.valid ? (aer.errSrcId & 0xFFFFU) : 0U;
+        const bool useUnc     = (aer.uncorrStatus != 0U) && (uncSrc != 0U);
+        const bool useCor     = !useUnc && (aer.corrStatus != 0U) && (corSrc != 0U);
+        const uint32_t srcId  = useUnc ? uncSrc : (useCor ? corSrc : 0U);
+        const bool hasSrc     = useUnc || useCor;
+        outReport.bus         = hasSrc ? static_cast<uint8_t>((srcId >> 8U) & 0xFFU) : rootPortBdf.bus;
+        outReport.device      = hasSrc ? static_cast<uint8_t>((srcId >> 3U) & 0x1FU) : rootPortBdf.device;
+        outReport.function    = hasSrc ? static_cast<uint8_t>(srcId & 0x07U) : rootPortBdf.function;
+        outReport.gferrst     = gferrst;
+        outReport.gnerrst     = gnerrst;
+        outReport.vtdUncErr   = vtdUnc;
+        outReport.aerUncorr   = aer.uncorrStatus;
+        outReport.aerCorr     = aer.corrStatus;
+        outReport.severity    = classifyIioSeverity(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
+        outReport.rootCause   = classifyIioRootCause(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
         return IioRasStatus::Ok;
     }
 
@@ -151,7 +158,8 @@ public:
             snap.uncorrStatus = report.aerUncorr;
             snap.corrStatus   = report.aerCorr;
             snap.valid        = true;
-            (void)victorios::hal::PcieAerInspector::clearErrors<Mmio>(m_seg, m_ecamVirtBase, rootPortBdf, snap);
+            if (!victorios::hal::PcieAerInspector::clearErrors<Mmio>(m_seg, m_ecamVirtBase, rootPortBdf, snap))
+                return IioRasStatus::AccessError;
         }
         return IioRasStatus::Ok;
     }

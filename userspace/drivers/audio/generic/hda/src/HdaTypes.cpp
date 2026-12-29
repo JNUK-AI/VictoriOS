@@ -71,4 +71,22 @@ bool validateHdaDmaLayout(uint64_t dmaPhys, size_t byteCount, uint32_t gcap) noe
     return true;
 }
 
+/// @satisfies VICTORIOS-DRV-HDA-002-07
+bool isUnsolicitedRirbEntry(uint64_t rirbEntry) noexcept
+{
+    const uint32_t respEx = static_cast<uint32_t>(rirbEntry >> 32U);
+    return (respEx & kRirbExUnsol) != 0U;
+}
+
+/// @satisfies VICTORIOS-DRV-HDA-002-07
+bool isMatchingSolicitedResponse(uint64_t rirbEntry, uint8_t expectedCodecAddr) noexcept
+{
+    if (expectedCodecAddr >= 15U)
+        return false;
+    const uint32_t respEx = static_cast<uint32_t>(rirbEntry >> 32U);
+    if ((respEx & kRirbExUnsol) != 0U)
+        return false;
+    return (respEx & kRirbExCodecMask) == static_cast<uint32_t>(expectedCodecAddr);
+}
+
 } // namespace audio::generic::hda

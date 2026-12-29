@@ -154,6 +154,18 @@ inline constexpr size_t kHdaDmaBytes = 8192U;
 /// @satisfies VICTORIOS-DRV-HDA-002-02
 inline constexpr uint32_t kDefaultPollLimit = 64U;
 
+/// @brief `RIRB` Response-Ex codec address mask (`bits [3:0]`).
+/// @satisfies VICTORIOS-DRV-HDA-002-07
+inline constexpr uint32_t kRirbExCodecMask = 0x0000000FU;
+
+/// @brief `RIRB` Response-Ex unsolicited event flag (`bit 4`).
+/// @satisfies VICTORIOS-DRV-HDA-002-07
+inline constexpr uint32_t kRirbExUnsol = 1U << 4U;
+
+/// @brief Bounded software queue capacity for unsolicited `RIRB` events.
+/// @satisfies VICTORIOS-DRV-HDA-002-07
+inline constexpr size_t kUnsolQueueDepth = 8U;
+
 /// @brief Packed 16-byte `HDA` Buffer Descriptor List (`BDL`) entry.
 /// @satisfies VICTORIOS-DRV-HDA-002-03
 struct [[gnu::packed]] HdaBdlEntry {
@@ -239,5 +251,18 @@ bool encodePcmFormat(uint32_t sampleRateHz, uint8_t channels, uint8_t bitsPerSam
 /// @return True when the layout is valid and addressable.
 /// @satisfies VICTORIOS-DRV-HDA-002-05
 bool validateHdaDmaLayout(uint64_t dmaPhys, size_t byteCount, uint32_t gcap) noexcept;
+
+/// @brief Test whether a `64`-bit `RIRB` entry is an unsolicited codec event.
+/// @param rirbEntry Raw `64`-bit `RIRB` response entry.
+/// @return True when the `Response-Ex` unsolicited flag (`bit 4`) is set.
+/// @satisfies VICTORIOS-DRV-HDA-002-07
+bool isUnsolicitedRirbEntry(uint64_t rirbEntry) noexcept;
+
+/// @brief Test whether a `RIRB` entry is a solicited response from `expectedCodecAddr`.
+/// @param rirbEntry Raw `64`-bit `RIRB` response entry.
+/// @param expectedCodecAddr Target codec address (`0..14`).
+/// @return True when solicited and codec address matches exactly.
+/// @satisfies VICTORIOS-DRV-HDA-002-07
+bool isMatchingSolicitedResponse(uint64_t rirbEntry, uint8_t expectedCodecAddr) noexcept;
 
 } // namespace audio::generic::hda

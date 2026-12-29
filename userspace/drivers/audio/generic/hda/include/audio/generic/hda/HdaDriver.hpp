@@ -128,11 +128,11 @@ public:
         return HdaStatus::Ok;
     }
 
-    /// @brief Send one codec verb via `CORB` and wait for its `RIRB` response.
+    /// @brief Send one codec verb via `CORB` and wait for its correlated `RIRB` response.
     /// @param codecAddr Target codec address (`0..14`).
     /// @param nodeId Target audio function node (`0..127`).
     /// @param payload20 Twenty-bit verb and parameter payload.
-    /// @param outResponse Receives the 64-bit `RIRB` response entry.
+    /// @param outResponse Receives the matching solicited 64-bit `RIRB` response entry.
     /// @return `HdaStatus::Ok`, `InvalidArgument`, `Timeout`, or an uninitialised error status.
     /// @satisfies VICTORIOS-DRV-HDA-003-03
     HdaStatus sendVerb(uint8_t codecAddr, uint8_t nodeId, uint32_t payload20, uint64_t& outResponse) noexcept
@@ -143,21 +143,46 @@ public:
         uint32_t verb = 0U;
         if (!encodeCodecVerb(codecAddr, nodeId, payload20, verb))
             return HdaStatus::InvalidArgument;
-        auto* corb            = static_cast<uint32_t*>(static_cast<void*>(m_dmaVirt));
-        m_corbWp              = static_cast<uint16_t>((static_cast<uint32_t>(m_corbWp) + 1U) & 0xFFU);
-        corb[m_corbWp]        = verb;
-        const uint16_t prevRp = m_rirbRp;
+        drainPendingRirb();
+        auto* corb     = static_cast<volatile uint32_t*>(static_cast<void*>(m_dmaVirt));
+        m_corbWp       = static_cast<uint16_t>((static_cast<uint32_t>(m_corbWp) + 1U) & 0xFFU);
+        corb[m_corbWp] = verb;
+#if !defined(__ESBMC__) && !defined(CPROVER)
+        asm volatile("" ::: "memory");
+#endif
         writeMmio16(m_mmioBase, kRegCorbWp, m_corbWp);
+        const auto* rirb = static_cast<const volatile uint64_t*>(static_cast<const void*>(m_dmaVirt + kRirbOffset));
         for (uint32_t i = 0U; i < PollLimit; ++i) {
             const uint16_t wp = static_cast<uint16_t>(readMmio16(m_mmioBase, kRegRirbWp) & 0xFFU);
-            if (wp != prevRp) {
-                m_rirbRp    = static_cast<uint16_t>((static_cast<uint32_t>(prevRp) + 1U) & 0xFFU);
-                auto* rirb  = static_cast<const uint64_t*>(static_cast<const void*>(m_dmaVirt + kRirbOffset));
-                outResponse = rirb[m_rirbRp];
-                return HdaStatus::Ok;
+            for (uint32_t step = 0U; (step < 256U) && (m_rirbRp != wp); ++step) {
+                m_rirbRp             = static_cast<uint16_t>((static_cast<uint32_t>(m_rirbRp) + 1U) & 0xFFU);
+                const uint64_t entry = rirb[m_rirbRp];
+                if (isUnsolicitedRirbEntry(entry)) {
+                    pushUnsolicited(entry);
+                } else if (isMatchingSolicitedResponse(entry, codecAddr)) {
+                    outResponse = entry;
+                    return HdaStatus::Ok;
+                } else {
+                    // Discard non-matching solicited responses from other codecs.
+                }
             }
         }
         return HdaStatus::Timeout;
+    }
+
+    /// @brief Pop one queued unsolicited `RIRB` event when available.
+    /// @param outEvent Receives the oldest buffered unsolicited `64`-bit entry.
+    /// @return True when an event was popped, false when the queue is empty.
+    /// @satisfies VICTORIOS-DRV-HDA-003-05
+    bool popUnsolicitedEvent(uint64_t& outEvent) noexcept
+    {
+        outEvent = 0ULL;
+        if (m_unsolCount == 0U)
+            return false;
+        outEvent    = m_unsolQueue[m_unsolHead];
+        m_unsolHead = static_cast<uint8_t>((static_cast<uint32_t>(m_unsolHead) + 1U) % kUnsolQueueDepth);
+        --m_unsolCount;
+        return true;
     }
 
     /// @brief Configure the first output stream descriptor with a `BDL` and format.
@@ -327,8 +352,36 @@ private:
         writeMmio16(m_mmioBase, kRegRintCnt, 1U);
         writeMmio8(m_mmioBase, kRegCorbCtl, static_cast<uint8_t>(kRingCtlRun));
         writeMmio8(m_mmioBase, kRegRirbCtl, static_cast<uint8_t>(kRingCtlRun));
-        m_corbWp = 0U;
-        m_rirbRp = 0U;
+        m_corbWp     = 0U;
+        m_rirbRp     = 0U;
+        m_unsolHead  = 0U;
+        m_unsolCount = 0U;
+    }
+
+    /// @brief Append one unsolicited `RIRB` entry into the bounded ring buffer.
+    /// @param entry Raw `64`-bit unsolicited `RIRB` entry.
+    /// @satisfies VICTORIOS-DRV-HDA-003-05
+    void pushUnsolicited(uint64_t entry) noexcept
+    {
+        if (m_unsolCount >= kUnsolQueueDepth)
+            return;
+        const size_t tail  = (static_cast<size_t>(m_unsolHead) + static_cast<size_t>(m_unsolCount)) % kUnsolQueueDepth;
+        m_unsolQueue[tail] = entry;
+        ++m_unsolCount;
+    }
+
+    /// @brief Drain stale `RIRB` entries before issuing a new verb, keeping unsolicited events.
+    /// @satisfies VICTORIOS-DRV-HDA-003-05
+    void drainPendingRirb() noexcept
+    {
+        const uint16_t wp = static_cast<uint16_t>(readMmio16(m_mmioBase, kRegRirbWp) & 0xFFU);
+        const auto* rirb  = static_cast<const volatile uint64_t*>(static_cast<const void*>(m_dmaVirt + kRirbOffset));
+        for (uint32_t step = 0U; (step < 256U) && (m_rirbRp != wp); ++step) {
+            m_rirbRp             = static_cast<uint16_t>((static_cast<uint32_t>(m_rirbRp) + 1U) & 0xFFU);
+            const uint64_t entry = rirb[m_rirbRp];
+            if (isUnsolicitedRirbEntry(entry))
+                pushUnsolicited(entry);
+        }
     }
 
     /// @brief Mapped virtual base address of `BAR0`.
@@ -337,12 +390,21 @@ private:
     uint8_t* m_dmaVirt { nullptr };
     /// @brief Physical base address of the `8 kB` `DMA` pool.
     uint64_t m_dmaPhys { 0ULL };
+    /// @brief Bounded queue holding unsolicited codec events.
+    /// @satisfies VICTORIOS-DRV-HDA-003-05
+    uint64_t m_unsolQueue[kUnsolQueueDepth] {};
     /// @brief Discovered codec presence bitmask.
     uint16_t m_codecMask { 0U };
     /// @brief Current `CORB` write pointer.
     uint16_t m_corbWp { 0U };
     /// @brief Last consumed `RIRB` read pointer.
     uint16_t m_rirbRp { 0U };
+    /// @brief Head index of `m_unsolQueue`.
+    /// @satisfies VICTORIOS-DRV-HDA-003-05
+    uint8_t m_unsolHead { 0U };
+    /// @brief Occupied entry count in `m_unsolQueue`.
+    /// @satisfies VICTORIOS-DRV-HDA-003-05
+    uint8_t m_unsolCount { 0U };
     /// @brief Number of input stream descriptors.
     uint8_t m_inputStreams { 0U };
     /// @brief Number of output stream descriptors.

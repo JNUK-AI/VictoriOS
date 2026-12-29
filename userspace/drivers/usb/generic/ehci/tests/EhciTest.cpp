@@ -134,9 +134,66 @@ TEST(EhciTest, DiscoversDualControllersPerformsHandoffAndResetsPorts)
     EXPECT_EQ(drv.portCount(), 4U);
 
     // Pre-cleared active bit simulates immediate hardware completion.
-    auto* qtd  = reinterpret_cast<EhciQtd*>(dma + 0x1080U);
-    qtd->token = kQtdTokenHalted;
-    EXPECT_EQ(drv.submitAsyncQtd(0U, 0x300000U), EhciStatus::Timeout);
+    auto* qtd = reinterpret_cast<EhciQtd*>(dma + 0x1080U);
+    auto* qh  = reinterpret_cast<EhciQh*>(dma + 0x1000U);
+    EhciEndpointConfig hsEp {};
+    hsEp.deviceAddr    = 5U;
+    hsEp.endpointNum   = 2U;
+    hsEp.speed         = 2U;
+    hsEp.maxPacketSize = 512U;
+
+    uint32_t epChars = 0U;
+    uint32_t epCaps  = 0U;
+    ASSERT_TRUE(encodeEhciQhEndpoint(hsEp, true, epChars, epCaps));
+    EXPECT_EQ(epChars & 0x7FU, 5U);
+    EXPECT_EQ((epChars >> 8U) & 0x0FU, 2U);
+    EXPECT_EQ((epChars >> 12U) & 0x03U, 2U);
+    EXPECT_EQ((epChars >> 16U) & 0x7FFU, 512U);
+
+    EhciEndpointConfig fsEp {};
+    fsEp.deviceAddr      = 3U;
+    fsEp.endpointNum     = 0U;
+    fsEp.speed           = 0U;
+    fsEp.maxPacketSize   = 8U;
+    fsEp.controlEndpoint = true;
+    fsEp.hubAddr         = 1U;
+    fsEp.hubPort         = 2U;
+    ASSERT_TRUE(encodeEhciQhEndpoint(fsEp, false, epChars, epCaps));
+    EXPECT_NE(epChars & (1U << 27U), 0U);
+    EXPECT_EQ((epCaps >> 16U) & 0x7FU, 1U);
+    EXPECT_EQ((epCaps >> 23U) & 0x7FU, 2U);
+
+    // Invalid endpoint (FS without hub/port or HS with C bit).
+    EhciEndpointConfig badEp = fsEp;
+    badEp.hubAddr            = 0U;
+    EXPECT_FALSE(encodeEhciQhEndpoint(badEp, false, epChars, epCaps));
+
+    // Page-crossing 5-page QTD buffer list + 64-bit extBuffer + overflow rejection.
+    uint32_t bufs[5] {};
+    uint32_t exts[5] {};
+    ASSERT_TRUE(populateEhciQtdBuffers(0x0000000100300800ULL, 18432U, true, bufs, exts));
+    EXPECT_EQ(bufs[0], 0x00300800U);
+    EXPECT_EQ(bufs[1], 0x00301000U);
+    EXPECT_EQ(bufs[2], 0x00302000U);
+    EXPECT_EQ(bufs[3], 0x00303000U);
+    EXPECT_EQ(bufs[4], 0x00304000U);
+    EXPECT_EQ(exts[0], 1U);
+    EXPECT_EQ(exts[4], 1U);
+    EXPECT_FALSE(populateEhciQtdBuffers(0x0000000100300800ULL, 18433U, true, bufs, exts));
+    EXPECT_FALSE(populateEhciQtdBuffers(0x0000000100300800ULL, 512U, false, bufs, exts));
+
+    // Timeout with IAA handshake quiesces QTD cleanly.
+    qtd->token                               = kQtdTokenActive;
+    MockEhciMmio::regs[0x20U + kOpRegUsbSts] = kStsIaa | kStsAsyncSched;
+    EXPECT_EQ(drv.submitAsyncQtd(hsEp, 1024U << 16U, 0x300800ULL), EhciStatus::Timeout);
+    EXPECT_EQ(qh->nextQtd, 1U);
+    EXPECT_TRUE(drv.isDmaQuiesced());
+
+    // Stuck hardware failing both IAA and async-schedule stop blocks further DMA reuse.
+    MockEhciMmio::regs[0x20U + kOpRegUsbSts] = kStsAsyncSched;
+    EXPECT_EQ(drv.submitAsyncQtd(hsEp, 1024U << 16U, 0x300800ULL), EhciStatus::Timeout);
+    EXPECT_FALSE(drv.isDmaQuiesced());
+    EXPECT_EQ(drv.submitAsyncQtd(hsEp, 512U << 16U, 0x300800ULL), EhciStatus::TransferError);
 
     MockEhciMmio::regs[0x20U + kOpRegPortBase] = 0x0000102AU;
     ASSERT_EQ(drv.resetRootPort(0U), EhciStatus::Ok);

@@ -83,6 +83,9 @@ inline constexpr uint32_t kAhciPortSig = 0x24U;
 /// @brief Port register offset for `SATA` Status (`PxSSTS`).
 inline constexpr uint32_t kAhciPortSsts = 0x28U;
 
+/// @brief Port register offset for `SATA` Control (`PxSCTL`).
+inline constexpr uint32_t kAhciPortSctl = 0x2CU;
+
 /// @brief Port register offset for `SATA` Error (`PxSERR`).
 inline constexpr uint32_t kAhciPortSerr = 0x30U;
 
@@ -215,6 +218,7 @@ public:
         m_dmaPhys     = dmaPhys;
         m_portIndex   = portIndex;
         m_sectorCount = 0ULL;
+        m_portFaulted = false;
         m_initialized = false;
 
         if (!dmaRangeAddressable(dmaPhys) || !isSataPortPresent(portIndex) || !stopPort())
@@ -333,7 +337,8 @@ public:
                 = (count - done) < kAhciMaxSectorsPerTransfer ? (count - done) : kAhciMaxSectorsPerTransfer;
             const uint32_t bytes = chunk * kAhciSectorSize;
             if (!issueAtaCommand(kAtaCmdReadDmaExt, lba + done, chunk, false, bytes)) {
-                zeroBounceBuffer();
+                if (!m_portFaulted)
+                    zeroBounceBuffer();
                 return false;
             }
             const uint8_t* dmaData = m_dmaVirt + kAhciDmaDataOffset;
@@ -406,6 +411,13 @@ public:
     bool isInitialized() const noexcept
     {
         return m_initialized;
+    }
+
+    /// @brief Report whether port recovery failed and blocked `DMA` buffer reuse.
+    /// @return True when hardware ownership remains unconfirmed.
+    bool isPortFaulted() const noexcept
+    {
+        return m_portFaulted;
     }
 
 private:
@@ -487,18 +499,22 @@ private:
         return true;
     }
 
-    /// @brief Stop port engines, disable interrupts, and zero `DMA` state on initialisation failure.
+    /// @brief Stop port engines, disable interrupts, and zero `DMA` state when idle.
     void rollbackPort() noexcept
     {
-        (void)stopPort();
+        const bool stopped = stopPort();
         writePort(kAhciPortIe, 0U);
-        writePort(kAhciPortClb, 0U);
-        writePort(kAhciPortClbu, 0U);
-        writePort(kAhciPortFb, 0U);
-        writePort(kAhciPortFbu, 0U);
-        if (m_dmaVirt != nullptr) {
-            for (size_t i = 0U; i < kAhciDmaPages * 4096U; ++i)
-                m_dmaVirt[i] = 0U;
+        if (stopped) {
+            writePort(kAhciPortClb, 0U);
+            writePort(kAhciPortClbu, 0U);
+            writePort(kAhciPortFb, 0U);
+            writePort(kAhciPortFbu, 0U);
+            if (m_dmaVirt != nullptr) {
+                for (size_t i = 0U; i < kAhciDmaPages * 4096U; ++i)
+                    m_dmaVirt[i] = 0U;
+            }
+        } else {
+            m_portFaulted = true;
         }
         m_sectorCount = 0ULL;
         m_initialized = false;
@@ -671,23 +687,65 @@ private:
         return false;
     }
 
+    /// @brief Stop port engines, clear errors, reset stuck hardware, and confirm `PxCI` clears.
+    /// @return True when hardware is quiesced and safe for `DMA` reuse; false latches fault.
+    bool recoverPort() const noexcept
+    {
+        if (!stopPort()) {
+            m_portFaulted = true;
+            return false;
+        }
+        writePort(kAhciPortSerr, 0xFFFFFFFFU);
+        writePort(kAhciPortIs, 0xFFFFFFFFU);
+        const bool needReset
+            = ((readPort(kAhciPortCi) & 1U) != 0U) || ((readPort(kAhciPortTfd) & (kAhciTfdBsy | kAhciTfdDrq)) != 0U);
+        if (needReset) {
+            const uint32_t sctl = readPort(kAhciPortSctl) & ~0xFU;
+            writePort(kAhciPortSctl, sctl | 1U);
+            writePort(kAhciPortSctl, sctl);
+            for (uint32_t i = 0U; i < kPollLimit; ++i) {
+                if ((readPort(kAhciPortCi) & 1U) == 0U)
+                    break;
+            }
+        }
+        if ((readPort(kAhciPortCi) & 1U) != 0U) {
+            m_portFaulted = true;
+            return false;
+        }
+        startPort();
+        if (!waitPortIdle()) {
+            m_portFaulted = true;
+            return false;
+        }
+        return true;
+    }
+
     /// @brief Submit one `H2D` command on slot `0` and poll until completion or error.
     /// @param ataCommand `ATA` command opcode (`0xEC`, `0x25`, `0x35`, `0xEA`).
     /// @param lba 48-bit starting sector number.
     /// @param sectorCount 16-bit sector transfer count.
     /// @param writeTransfer True for host-to-device writes, false for reads.
     /// @param byteCount Payload size in bytes transferred via `PRDT`.
-    /// @return True when slot `0` finishes without task-file errors.
+    /// @return True when slot `0` finishes without errors and `PRDBC` matches `byteCount`.
     bool issueAtaCommand(
         uint8_t ataCommand, uint64_t lba, uint16_t sectorCount, bool writeTransfer, uint32_t byteCount) const noexcept
     {
-        if (!waitPortIdle())
+        if (m_portFaulted || !waitPortIdle() || ((readPort(kAhciPortCi) & 1U) != 0U))
             return false;
         writePort(kAhciPortIs, 0xFFFFFFFFU);
         prepareCommandSlot(writeTransfer, byteCount);
         populateRegH2dFis(ataCommand, lba, sectorCount);
         writePort(kAhciPortCi, 1U);
-        return waitCommandComplete();
+        if (!waitCommandComplete()) {
+            (void)recoverPort();
+            return false;
+        }
+        if (byteCount > 0U) {
+            const auto* cmdHdr = static_cast<const volatile AhciCmdHeader*>(static_cast<const void*>(m_dmaVirt));
+            if (cmdHdr->prdbc != byteCount)
+                return false;
+        }
+        return true;
     }
 
     /// @brief Mapped `AHCI` controller `MMIO` base address.
@@ -700,6 +758,8 @@ private:
     uint64_t m_sectorCount { 0ULL };
     /// @brief Configured `AHCI` controller port index.
     uint8_t m_portIndex { 1U };
+    /// @brief True when port recovery failed and `DMA` memory must stay untouched.
+    mutable bool m_portFaulted { false };
     /// @brief True when initialisation and `IDENTIFY DEVICE` succeeded.
     bool m_initialized { false };
 };

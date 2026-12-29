@@ -79,9 +79,18 @@ int main()
     uint8_t dummy[16] {};
     uint64_t resp = 0ULL;
     assert(!drv.isInitialized());
+    assert(!drv.popUnsolicitedEvent(resp));
     assert(drv.sendVerb(0U, 0U, 0U, resp) == HdaStatus::NotInitialized);
     assert(drv.initialize(0U, dummy, 0x10000ULL) == HdaStatus::InvalidArgument);
     assert(drv.initialize(0x1000U, dummy, 0x100000000ULL) == HdaStatus::DmaLayoutError);
+
+    // 5. Symbolic RIRB correlation never accepts unsolicited or wrong-codec entries.
+    const uint64_t rirbEntry = __VERIFIER_nondet_ulong();
+    if (isMatchingSolicitedResponse(rirbEntry, cad)) {
+        assert(cad < 15U);
+        assert(!isUnsolicitedRirbEntry(rirbEntry));
+        assert(((rirbEntry >> 32U) & kRirbExCodecMask) == cad);
+    }
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

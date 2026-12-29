@@ -94,6 +94,21 @@ template <victorios::hal::PortIo32Device PciIo> bool enableEllesmerePci(const El
     return true;
 }
 
+/// @brief Hardware-visible `DMA` ring, writeback fence, and `BAR2` doorbell backing for `MEC`.
+/// @satisfies VICTORIOS-DRV-ELLESMERE-003-06
+struct MecQueueBacking {
+    /// @brief Mapped virtual pointer to `kCommandRingDwords` contiguous `DMA` dwords.
+    volatile uint32_t* ringVirt { nullptr };
+    /// @brief `256`-byte aligned `GPU` address of the command ring buffer.
+    uint64_t ringGpuAddr { 0ULL };
+    /// @brief Mapped virtual pointer to an `8`-byte writeback fence slot.
+    volatile uint64_t* fenceVirt { nullptr };
+    /// @brief `8`-byte aligned `GPU` address of the writeback fence slot.
+    uint64_t fenceGpuAddr { 0ULL };
+    /// @brief Mapped virtual base address of `BAR2` doorbells.
+    uintptr_t doorbellVirt { 0U };
+};
+
 /// @brief Unified freestanding `AMD` Ellesmere RX 480 driver covering `5a` through `5e`.
 /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
 /// @tparam PollLimit Maximum bounded iterations during engine soft reset.
@@ -184,6 +199,8 @@ public:
     {
         if (!m_ready)
             return EllesmereStatus::NotReady;
+        if (m_mecConfigured)
+            Mmio::write32(m_mmioBase, kRegCpHqdActive, 0U);
         Mmio::write32(m_mmioBase, kRegSrbmSoftReset, kSrbmResetEngines);
         bool idle = false;
         for (uint32_t i = 0U; i < PollLimit; ++i) {
@@ -197,8 +214,76 @@ public:
             return EllesmereStatus::Timeout;
         m_gfxRing.reset();
         m_sdmaRing.reset();
-        m_mecRing.reset();
+        m_mecRing.resetHardwareBinding();
+        m_doorbellVirt  = 0U;
+        m_mecConfigured = false;
         return EllesmereStatus::Ok;
+    }
+
+    /// @brief Bind a hardware-visible `MEC` ring and program `CP_HQD_*` registers.
+    /// @param backing `DMA` ring, writeback fence, and `BAR2` doorbell mapping.
+    /// @return `EllesmereStatus::Ok`, `NotReady`, or `InvalidArgument`.
+    /// @satisfies VICTORIOS-DRV-ELLESMERE-003-06
+    EllesmereStatus configureMecQueue(const MecQueueBacking& backing) noexcept
+    {
+        if (!m_ready)
+            return EllesmereStatus::NotReady;
+        if (backing.doorbellVirt == 0U)
+            return EllesmereStatus::InvalidArgument;
+        if (!m_mecRing.bindHardware(backing.ringVirt, backing.ringGpuAddr, backing.fenceVirt, backing.fenceGpuAddr))
+            return EllesmereStatus::InvalidArgument;
+        Mmio::write32(m_mmioBase, kRegSrbmGfxCntl, 0U);
+        Mmio::write32(m_mmioBase, kRegCpHqdActive, 0U);
+        Mmio::write32(m_mmioBase, kRegCpHqdPqBase, static_cast<uint32_t>(backing.ringGpuAddr >> 8U));
+        Mmio::write32(m_mmioBase, kRegCpHqdPqBaseHi, static_cast<uint32_t>(backing.ringGpuAddr >> 40U));
+        Mmio::write32(m_mmioBase, kRegCpHqdPqRptr, 0U);
+        Mmio::write32(m_mmioBase, kRegCpHqdPqWptr, 0U);
+        Mmio::write32(m_mmioBase, kRegCpHqdPqControl, 5U);
+        Mmio::write32(m_mmioBase, kRegCpHqdPqDoorbellControl, (kMecDoorbellDwordOffset << 2U) | 1U);
+        Mmio::write32(m_mmioBase, kRegCpHqdActive, 1U);
+        m_doorbellVirt  = backing.doorbellVirt;
+        m_mecConfigured = true;
+        return EllesmereStatus::Ok;
+    }
+
+    /// @brief Submit an OpenCL dispatch through the hardware-bound `MEC` queue and doorbell.
+    /// @param desc Validated OpenCL dispatch descriptor.
+    /// @param outFence Receives the allocated hardware writeback fence sequence number.
+    /// @return `EllesmereStatus::Ok`, `NotReady`, or `InvalidArgument`.
+    /// @satisfies VICTORIOS-DRV-ELLESMERE-003-06
+    EllesmereStatus submitComputeDispatch(const OpenClDispatchDesc& desc, uint64_t& outFence) noexcept
+    {
+        outFence = 0ULL;
+        if (!m_ready || !m_mecConfigured)
+            return EllesmereStatus::NotReady;
+        return m_openCl.submitDispatch<Mmio>(desc, m_mecRing, m_mmioBase, m_doorbellVirt, outFence)
+            ? EllesmereStatus::Ok
+            : EllesmereStatus::InvalidArgument;
+    }
+
+    /// @brief Poll the hardware writeback fence until `fence` retires or `PollLimit` expires.
+    /// @param fence Fence sequence number returned by `submitComputeDispatch()`.
+    /// @return `EllesmereStatus::Ok`, `NotReady`, `InvalidArgument`, or `Timeout`.
+    /// @satisfies VICTORIOS-DRV-ELLESMERE-003-06
+    EllesmereStatus waitComputeFence(uint64_t fence) noexcept
+    {
+        if (!m_ready || !m_mecConfigured)
+            return EllesmereStatus::NotReady;
+        if (fence == 0ULL)
+            return EllesmereStatus::InvalidArgument;
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if (m_mecRing.pollHardwareFence() >= fence)
+                return EllesmereStatus::Ok;
+        }
+        return EllesmereStatus::Timeout;
+    }
+
+    /// @brief Report whether the `MEC` hardware queue and doorbell are configured.
+    /// @return True after `configureMecQueue()` succeeds.
+    /// @satisfies VICTORIOS-DRV-ELLESMERE-003-06
+    bool isMecConfigured() const noexcept
+    {
+        return m_mecConfigured;
     }
 
     /// @brief Report whether the driver is ready for submissions.
@@ -212,6 +297,8 @@ public:
 private:
     /// @brief Mapped virtual base address of `BAR5`.
     uintptr_t m_mmioBase { 0U };
+    /// @brief Mapped virtual base address of `BAR2` doorbells.
+    uintptr_t m_doorbellVirt { 0U };
     /// @brief Validated `ATOM` `VBIOS` metadata.
     AtomBiosSummary m_vbios {};
     /// @brief Disjoint `VRAM` carve-out allocator.
@@ -224,6 +311,8 @@ private:
     EllesmereCommandRing m_mecRing {};
     /// @brief OpenCL 1.2 compute submission bridge.
     EllesmereOpenClBridge m_openCl {};
+    /// @brief True when the hardware `MEC` queue and doorbell are armed.
+    bool m_mecConfigured { false };
     /// @brief Readiness state flag.
     bool m_ready { false };
 };

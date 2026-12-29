@@ -98,6 +98,10 @@ inline constexpr uint32_t kCmdPeriodicEn = 1U << 4U;
 /// @satisfies VICTORIOS-DRV-EHCI-002-02
 inline constexpr uint32_t kCmdAsyncEn = 1U << 5U;
 
+/// @brief `USBCMD` Interrupt on Async Advance Doorbell bit (`IAAD`).
+/// @satisfies VICTORIOS-DRV-EHCI-002-08
+inline constexpr uint32_t kCmdIaad = 1U << 6U;
+
 /// @brief `USBSTS` USB interrupt status bit.
 /// @satisfies VICTORIOS-DRV-EHCI-002-02
 inline constexpr uint32_t kStsUsbInt = 1U << 0U;
@@ -106,9 +110,21 @@ inline constexpr uint32_t kStsUsbInt = 1U << 0U;
 /// @satisfies VICTORIOS-DRV-EHCI-002-02
 inline constexpr uint32_t kStsUsbErr = 1U << 1U;
 
+/// @brief `USBSTS` Interrupt on Async Advance status bit (`IAA`).
+/// @satisfies VICTORIOS-DRV-EHCI-002-08
+inline constexpr uint32_t kStsIaa = 1U << 5U;
+
 /// @brief `USBSTS` Host Controller Halted bit (`HCHalted`).
 /// @satisfies VICTORIOS-DRV-EHCI-002-02
 inline constexpr uint32_t kStsHalted = 1U << 12U;
+
+/// @brief `USBSTS` Asynchronous Schedule Status bit.
+/// @satisfies VICTORIOS-DRV-EHCI-002-08
+inline constexpr uint32_t kStsAsyncSched = 1U << 15U;
+
+/// @brief Maximum `4 kB` buffer page pointers per `EHCI` `QTD`.
+/// @satisfies VICTORIOS-DRV-EHCI-002-08
+inline constexpr size_t kEhciMaxQtdPages = 5U;
 
 /// @brief `HCCPARAMS` 64-bit addressing capability bit.
 /// @satisfies VICTORIOS-DRV-EHCI-002-02
@@ -146,7 +162,7 @@ inline constexpr size_t kEhciDmaBytes = 8192U;
 /// @satisfies VICTORIOS-DRV-EHCI-002-07
 inline constexpr uint32_t kDefaultPollLimit = 64U;
 
-/// @brief Packed 32-byte `EHCI` Queue Element Transfer Descriptor (`QTD`).
+/// @brief Packed 64-byte `EHCI` Queue Element Transfer Descriptor (`QTD`, Appendix B).
 /// @satisfies VICTORIOS-DRV-EHCI-002-03
 struct [[gnu::packed]] EhciQtd {
     /// @brief Link pointer to next `QTD`.
@@ -155,13 +171,17 @@ struct [[gnu::packed]] EhciQtd {
     uint32_t altNextQtd { 1U };
     /// @brief Status, PID, toggle, and byte count token.
     uint32_t token { 0U };
-    /// @brief Five 4 kB page buffer pointers.
+    /// @brief Five 4 kB page buffer pointers (low 32 bits).
     uint32_t buffer[5] {};
+    /// @brief Five extended upper 32-bit page pointers (`AC64 = 1`).
+    uint32_t extBuffer[5] {};
+    /// @brief Reserved padding keeping `QTD` aligned to `64` bytes.
+    uint32_t reserved[3] {};
 };
 
-static_assert(sizeof(EhciQtd) == 32U, "EhciQtd must be 32 bytes");
+static_assert(sizeof(EhciQtd) == 64U, "EhciQtd must be 64 bytes");
 
-/// @brief Packed 48-byte `EHCI` Queue Head (`QH`).
+/// @brief Packed 68-byte `EHCI` Queue Head (`QH`, Appendix B).
 /// @satisfies VICTORIOS-DRV-EHCI-002-03
 struct [[gnu::packed]] EhciQh {
     /// @brief Horizontal link pointer to next queue head.
@@ -178,11 +198,36 @@ struct [[gnu::packed]] EhciQh {
     uint32_t altNextQtd { 1U };
     /// @brief Overlay token field.
     uint32_t token { 0U };
-    /// @brief Overlay buffer pointers.
+    /// @brief Overlay buffer pointers (low 32 bits).
     uint32_t buffer[5] {};
+    /// @brief Overlay extended upper 32-bit buffer pointers (`AC64 = 1`).
+    uint32_t extBuffer[5] {};
 };
 
-static_assert(sizeof(EhciQh) == 48U, "EhciQh must be 48 bytes");
+static_assert(sizeof(EhciQh) == 68U, "EhciQh must be 68 bytes");
+
+/// @brief Endpoint characteristics descriptor used to populate an `EHCI` `QH`.
+/// @satisfies VICTORIOS-DRV-EHCI-002-08
+struct EhciEndpointConfig {
+    /// @brief `USB` device address `[0..127]`.
+    uint8_t deviceAddr { 0U };
+    /// @brief Endpoint number `[0..15]`.
+    uint8_t endpointNum { 0U };
+    /// @brief Endpoint speed (`0` = full, `1` = low, `2` = high).
+    uint8_t speed { 2U };
+    /// @brief Maximum packet payload length in bytes `[1..1024]`.
+    uint16_t maxPacketSize { 64U };
+    /// @brief True when initial data toggle comes from the `QTD` token (`DTC`).
+    bool dataToggleControl { true };
+    /// @brief True for full-speed or low-speed control endpoints (`C` flag).
+    bool controlEndpoint { false };
+    /// @brief Parent transaction-translator hub address (full/low speed only).
+    uint8_t hubAddr { 0U };
+    /// @brief Parent transaction-translator hub port number (full/low speed only).
+    uint8_t hubPort { 0U };
+    /// @brief High-bandwidth pipe multiplier `[1..3]`.
+    uint8_t mult { 1U };
+};
 
 /// @brief Typed outcome codes returned by `EhciDriver` operations.
 /// @satisfies VICTORIOS-DRV-EHCI-002-04
@@ -251,5 +296,26 @@ uint8_t extractEhciEecpOffset(uint32_t hccParams) noexcept;
 /// @return True when the layout is valid and addressable.
 /// @satisfies VICTORIOS-DRV-EHCI-002-05
 bool isValidEhciDma(uint64_t dmaPhys, size_t byteCount, uint32_t hccParams) noexcept;
+
+/// @brief Encode `EHCI` `QH` endpoint characteristics and capabilities words.
+/// @param cfg Validated endpoint descriptor parameters.
+/// @param reclaimHead True to assert the head-of-reclamation-list (`H`) bit.
+/// @param outEpChars Receives encoded `QH` endpoint characteristics dword.
+/// @param outEpCaps Receives encoded `QH` endpoint capabilities dword.
+/// @return True when every endpoint parameter is valid.
+/// @satisfies VICTORIOS-DRV-EHCI-002-09
+bool encodeEhciQhEndpoint(
+    const EhciEndpointConfig& cfg, bool reclaimHead, uint32_t& outEpChars, uint32_t& outEpCaps) noexcept;
+
+/// @brief Populate all five `QTD` buffer and extended 64-bit page pointers.
+/// @param bufPhys Physical starting address of the transfer buffer.
+/// @param byteCount Requested transfer length in bytes.
+/// @param ac64 True when the controller advertises `HCCPARAMS.AC64`.
+/// @param outBuf Receives five low 32-bit buffer pointers.
+/// @param outExt Receives five upper 32-bit extended buffer pointers.
+/// @return True when the transfer fits inside five `QTD` pages and addressing limits.
+/// @satisfies VICTORIOS-DRV-EHCI-002-09
+bool populateEhciQtdBuffers(
+    uint64_t bufPhys, uint32_t byteCount, bool ac64, uint32_t (&outBuf)[5], uint32_t (&outExt)[5]) noexcept;
 
 } // namespace usb::generic::ehci

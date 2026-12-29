@@ -77,9 +77,19 @@ int main()
     uint8_t dummy[16] {};
     XhciTrb evt {};
     assert(!drv.isInitialized());
+    assert(drv.commandsInFlight() == 0U);
     assert(drv.pollEvent(evt) == XhciStatus::NotInitialized);
+    assert(drv.shutdown() == XhciStatus::NotInitialized);
     assert(drv.initialize(0U, dummy, 0x10000ULL) == XhciStatus::InvalidArgument);
     assert(drv.initialize(0x1000U, dummy, 0x100000000ULL) == XhciStatus::DmaLayoutError);
+
+    // 5. Symbolic scratchpad count decode is bounded to 10 bits and pool check rejects missing pages.
+    const uint32_t hcs2     = __VERIFIER_nondet_uint();
+    const uint16_t spNeeded = decodeMaxScratchpadBuffers(hcs2);
+    assert(spNeeded <= 1023U);
+    XhciScratchpadPool emptyPool {};
+    if (spNeeded > 0U)
+        assert(!validateScratchpadPool(emptyPool, spNeeded, hcc));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gpu/amd/ellesmere/EllesmereRings.hpp"
+#include "victorios/hal/LocalApic.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -123,17 +124,25 @@ public:
         return true;
     }
 
-    /// @brief Validate an OpenCL dispatch descriptor and lower it onto `mecRing`.
+    /// @brief Validate an OpenCL dispatch, emit `PM4` packets to `DMA`, and ring the doorbell.
+    /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
     /// @param desc Dispatch shader, work-group dimensions, and bound buffer handles.
-    /// @param mecRing Target compute `MEC` command ring.
-    /// @param outFence Receives the allocated `EOP` fence sequence number.
-    /// @return True when every handle is live and the packets were enqueued.
+    /// @param mecRing Hardware-bound compute `MEC` command ring.
+    /// @param mmioBase Mapped virtual base address of `BAR5`.
+    /// @param doorbellBase Mapped virtual base address of `BAR2`.
+    /// @param outFence Receives the allocated hardware writeback fence sequence number.
+    /// @return True when hardware backing is bound, packets fit, and doorbell was rung.
     /// @satisfies VICTORIOS-DRV-ELLESMERE-005-02
-    bool submitDispatch(
-        const OpenClDispatchDesc& desc, EllesmereCommandRing& mecRing, uint64_t& outFence) const noexcept
+    template <victorios::hal::MmioDevice Mmio>
+    bool submitDispatch(const OpenClDispatchDesc& desc, EllesmereCommandRing& mecRing, uintptr_t mmioBase,
+        uintptr_t doorbellBase, uint64_t& outFence) const noexcept
     {
         outFence = 0ULL;
-        if (!validateDispatch(desc))
+        if (!mecRing.isHardwareBound() || (mmioBase == 0U) || (doorbellBase == 0U) || !validateDispatch(desc))
+            return false;
+        (void)mecRing.pollHardwareFence();
+        // Reserve worst-case packet + wrap padding for SET_SH_REG(3), DISPATCH_DIRECT(4), RELEASE_MEM(7).
+        if (!mecRing.canWrite(20U))
             return false;
         const uint32_t shPayload[2U] = { static_cast<uint32_t>(desc.shaderGpuVa & 0xFFFFFFFFULL),
             static_cast<uint32_t>(desc.shaderGpuVa >> 32U) };
@@ -142,7 +151,15 @@ public:
         const uint32_t dispPayload[3U] = { desc.gridX, desc.gridY, desc.gridZ };
         if (!mecRing.appendPacket(kPkt3DispatchDirect, victorios::types::Span<const uint32_t>(dispPayload, 3U)))
             return false;
-        return mecRing.emitFence(outFence);
+        if (!mecRing.emitHardwareFence(outFence))
+            return false;
+#if !defined(__ESBMC__) && !defined(CPROVER)
+        asm volatile("" ::: "memory");
+#endif
+        const uint32_t wptr = static_cast<uint32_t>(mecRing.writePointer());
+        Mmio::write32(mmioBase, kRegCpHqdPqWptr, wptr);
+        Mmio::write32(doorbellBase, kMecDoorbellDwordOffset * sizeof(uint32_t), wptr);
+        return true;
     }
 
 private:

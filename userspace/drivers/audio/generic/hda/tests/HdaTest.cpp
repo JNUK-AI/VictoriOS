@@ -172,3 +172,34 @@ TEST(HdaTest, DiscoversIntelAndAmdControllersAndRunsVerbAndStream)
     EXPECT_EQ(drv.acknowledgeInterrupt(), 0x80000001U);
     EXPECT_EQ(MockHdaMmio::regs[kRegIntSts], 0U);
 }
+
+TEST(HdaTest, FiltersUnsolicitedWrongCodecAndStaleLateRirbEntries)
+{
+    alignas(128) uint8_t dma[kHdaDmaBytes] {};
+    MockHdaMmio::reset();
+    MockHdaMmio::dmaBase = dma;
+    HdaDriver<MockHdaMmio, 8U> drv;
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), HdaStatus::Ok);
+
+    // Pre-stage an unsolicited event (bit 36) and a wrong-codec response (codec 3) before sendVerb(0).
+    auto* rirb                    = reinterpret_cast<uint64_t*>(dma + 0x0400U);
+    rirb[1]                       = (static_cast<uint64_t>(kRirbExUnsol | 0U) << 32U) | 0xAABBCCDDULL;
+    rirb[2]                       = (static_cast<uint64_t>(3U) << 32U) | 0xDEAD0003ULL;
+    MockHdaMmio::regs[kRegRirbWp] = (MockHdaMmio::regs[kRegRirbWp] & 0xFFFF0000U) | 2U;
+
+    uint64_t resp = 0ULL;
+    ASSERT_EQ(drv.sendVerb(0U, 0U, 0x000F0000U, resp), HdaStatus::Ok);
+    EXPECT_EQ(resp, 0x0000000010EC0887ULL);
+
+    // Unsolicited event must be preserved and readable separately.
+    uint64_t unsol = 0ULL;
+    ASSERT_TRUE(drv.popUnsolicitedEvent(unsol));
+    EXPECT_EQ(unsol & 0xFFFFFFFFULL, 0xAABBCCDDULL);
+    EXPECT_FALSE(drv.popUnsolicitedEvent(unsol));
+
+    // Late solicited entry from a prior timed-out verb must be drained before next verb.
+    rirb[4]                       = (static_cast<uint64_t>(0U) << 32U) | 0x11112222ULL;
+    MockHdaMmio::regs[kRegRirbWp] = (MockHdaMmio::regs[kRegRirbWp] & 0xFFFF0000U) | 4U;
+    ASSERT_EQ(drv.sendVerb(0U, 0U, 0x000F0000U, resp), HdaStatus::Ok);
+    EXPECT_EQ(resp, 0x0000000010EC0887ULL);
+}

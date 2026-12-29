@@ -98,7 +98,8 @@ public:
         if (hoStatus != AhciStatus::Ok)
             return hoStatus;
         if (!m_block.initialize(mmioBase, dmaVirt, dmaPhys, portIndex)) {
-            zeroDmaBuffer(dmaVirt, len);
+            if (!m_block.isPortFaulted())
+                zeroDmaBuffer(dmaVirt, len);
             return AhciStatus::HardwareError;
         }
         m_portIndex   = portIndex;
@@ -117,10 +118,7 @@ public:
     {
         if (!m_initialized)
             return AhciStatus::NotInitialized;
-        if (m_block.readSectors(lba, count, dst))
-            return AhciStatus::Ok;
-        zeroDmaBuffer(m_dmaVirt + victorios::hal::kAhciDmaDataOffset, 4096U);
-        return AhciStatus::HardwareError;
+        return m_block.readSectors(lba, count, dst) ? AhciStatus::Ok : AhciStatus::HardwareError;
     }
 
     /// @brief Write `count` 512-byte sectors from `src` to disk.

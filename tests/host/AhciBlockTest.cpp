@@ -18,6 +18,10 @@ struct MockAhciMmio {
     static inline bool forceTaskFileError { false };
     static inline uint32_t lastCommand { 0U };
     static inline uint32_t commandCount { 0U };
+    static inline bool forceShortPrdbc { false };
+    static inline bool stickPortCi { false };
+    static inline bool stickPortCr { false };
+    static inline uint32_t sctlResetCount { 0U };
 
     static void reset(uint64_t sectors = 128ULL, uint8_t port = 1U, uint32_t cap = 0x80000000U)
     {
@@ -25,6 +29,10 @@ struct MockAhciMmio {
         std::memset(identifyWords, 0, sizeof(identifyWords));
         disk.assign(static_cast<size_t>(sectors) * kAhciSectorSize, 0U);
         forceTaskFileError = false;
+        forceShortPrdbc    = false;
+        stickPortCi        = false;
+        stickPortCr        = false;
+        sctlResetCount     = 0U;
         lastCommand        = 0U;
         commandCount       = 0U;
 
@@ -62,11 +70,17 @@ struct MockAhciMmio {
             if (port < kAhciMaxMappedPorts) {
                 if (reg == kAhciPortCmd) {
                     uint32_t next = value & ~(kAhciPortCmdCr | kAhciPortCmdFr);
-                    if ((value & kAhciPortCmdSt) != 0U)
+                    if (stickPortCr || ((value & kAhciPortCmdSt) != 0U))
                         next |= kAhciPortCmdCr;
                     if ((value & kAhciPortCmdFre) != 0U)
                         next |= kAhciPortCmdFr;
                     regs[off / 4U] = next;
+                    return;
+                }
+                if (reg == kAhciPortSctl) {
+                    if ((value & 1U) != 0U)
+                        ++sctlResetCount;
+                    regs[off / 4U] = value;
                     return;
                 }
                 if (reg == kAhciPortIs || reg == kAhciPortSerr) {
@@ -74,6 +88,10 @@ struct MockAhciMmio {
                     return;
                 }
                 if (reg == kAhciPortCi && (value & 1U) != 0U) {
+                    if (stickPortCi) {
+                        regs[off / 4U] = 1U;
+                        return;
+                    }
                     executeCommand(static_cast<uint8_t>(port));
                     regs[off / 4U] = 0U;
                     return;
@@ -88,7 +106,7 @@ struct MockAhciMmio {
         if (dmaBase == nullptr)
             return;
         ++commandCount;
-        const auto* hdr       = reinterpret_cast<const AhciCmdHeader*>(dmaBase);
+        auto* hdr             = reinterpret_cast<AhciCmdHeader*>(dmaBase);
         const uint64_t ctPhys = static_cast<uint64_t>(hdr->ctba) | (static_cast<uint64_t>(hdr->ctbau) << 32U);
         const auto* tbl = reinterpret_cast<const AhciCmdTable*>(dmaBase + static_cast<size_t>(ctPhys - dmaPhysBase));
 
@@ -107,6 +125,7 @@ struct MockAhciMmio {
                     (static_cast<uint64_t>(tbl->prdt[0].dba) | (static_cast<uint64_t>(tbl->prdt[0].dbau) << 32U))
                     - dmaPhysBase);
             std::memcpy(dst, identifyWords, kAhciSectorSize);
+            hdr->prdbc = kAhciSectorSize;
             return;
         }
         if (cmd == kAtaCmdFlushCacheExt)
@@ -128,6 +147,7 @@ struct MockAhciMmio {
         } else if (cmd == kAtaCmdWriteDmaExt) {
             std::memcpy(disk.data() + diskOff, buf, bytes);
         }
+        hdr->prdbc = forceShortPrdbc ? static_cast<uint32_t>(bytes / 2U) : static_cast<uint32_t>(bytes);
     }
 };
 
@@ -255,4 +275,33 @@ TEST(AhciBlockTest, DiscoversPortsFallsBackChecksS64aAndZeroesOnReadFailure)
     // High 64-bit DMA address rejected when CAP.S64A is cleared.
     MockAhciMmio::reset(64ULL, 1U, 0U);
     EXPECT_FALSE(blk.initialize(0x100000ULL, dma, 0x100000000ULL, 1U));
+}
+
+TEST(AhciBlockTest, EnforcesQuiesceBeforeReuseRejectsShortPrdbcAndLatchesStuckPort)
+{
+    alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] {};
+    MockAhciMmio::reset(64ULL, 1U, kAhciCapS64a);
+    MockAhciMmio::dmaBase     = dma;
+    MockAhciMmio::dmaPhysBase = 0x20000000ULL;
+
+    AhciBlock<MockAhciMmio> blk;
+    ASSERT_TRUE(blk.initialize(0x100000ULL, dma, 0x20000000ULL, 1U));
+    EXPECT_FALSE(blk.isPortFaulted());
+
+    // Short DMA transfer reported by PRDBC must be rejected.
+    uint8_t sec[kAhciSectorSize] {};
+    MockAhciMmio::forceShortPrdbc = true;
+    EXPECT_FALSE(blk.readSectors(0ULL, 1U, victorios::types::Span<uint8_t>(sec, sizeof(sec))));
+    MockAhciMmio::forceShortPrdbc = false;
+    EXPECT_TRUE(blk.readSectors(0ULL, 1U, victorios::types::Span<uint8_t>(sec, sizeof(sec))));
+
+    // Stuck PxCI must trigger COMRESET recovery, latch fault, and preserve bounce memory.
+    std::memset(dma + kAhciDmaDataOffset, 0xCC, 4096U);
+    MockAhciMmio::stickPortCi = true;
+    EXPECT_FALSE(blk.readSectors(0ULL, 1U, victorios::types::Span<uint8_t>(sec, sizeof(sec))));
+    EXPECT_GT(MockAhciMmio::sctlResetCount, 0U);
+    EXPECT_TRUE(blk.isPortFaulted());
+    EXPECT_EQ(dma[kAhciDmaDataOffset], 0xCCU);
+    // Subsequent command fails closed while port is faulted.
+    EXPECT_FALSE(blk.writeSectors(0ULL, 1U, victorios::types::Span<const uint8_t>(sec, sizeof(sec))));
 }

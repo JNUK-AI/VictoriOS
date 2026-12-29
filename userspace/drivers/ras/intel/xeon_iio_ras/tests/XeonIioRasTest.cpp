@@ -105,4 +105,21 @@ TEST(XeonIioRasTest, Probes00052AndClassifiesGlobalAndAerFaults)
     ASSERT_EQ(drv.clearErrors(rpBdf, report), IioRasStatus::Ok);
     EXPECT_EQ(MockEcamMmio::regs[iioBase + kRegGferrst], 0U);
     EXPECT_EQ(MockEcamMmio::regs[rpBase + 0x104U], 0U);
+
+    // Reject segment not covering info.bus.
+    const victorios::hal::McfgSegment badSeg { 0xE0000000ULL, 0U, 2U, 7U };
+    XeonIioRasDriver<MockEcamMmio> badDrv;
+    EXPECT_EQ(badDrv.initialize(badSeg, 0x1000U, info), IioRasStatus::InvalidArgument);
+
+    // Correctable-only AER error uses lower 16 bits (ERR_COR source BDF = 05:00.0).
+    MockEcamMmio::reset();
+    MockEcamMmio::regs[rpBase + 0x100U] = 0x0001U;
+    MockEcamMmio::regs[rpBase + 0x110U] = 0x00000001U; // Correctable receiver error
+    MockEcamMmio::regs[rpBase + 0x134U] = 0x00000500U; // ERR_COR = 05:00.0
+    IioFaultAttribution corReport {};
+    ASSERT_EQ(drv.captureAttribution(rpBdf, corReport), IioRasStatus::Ok);
+    EXPECT_EQ(corReport.bus, 5U);
+    EXPECT_EQ(corReport.device, 0U);
+    EXPECT_EQ(corReport.function, 0U);
+    EXPECT_EQ(corReport.severity, IioFaultSeverity::Correctable);
 }

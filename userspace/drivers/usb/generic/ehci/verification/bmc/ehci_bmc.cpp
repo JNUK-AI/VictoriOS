@@ -74,10 +74,22 @@ int main()
 
     EhciDriver<MockBmcMmio, 4U> drv;
     uint8_t dummy[16] {};
+    EhciEndpointConfig ep {};
     assert(!drv.isInitialized());
-    assert(drv.submitAsyncQtd(0U, 0x1000U) == EhciStatus::NotInitialized);
+    assert(drv.isDmaQuiesced());
+    assert(drv.submitAsyncQtd(ep, 0U, 0x1000ULL) == EhciStatus::NotInitialized);
     assert(drv.initialize(0U, dummy, 0x10000ULL) == EhciStatus::InvalidArgument);
     assert(drv.initialize(0x1000U, dummy, 0x100000000ULL) == EhciStatus::DmaLayoutError);
+
+    // 5. Symbolic QTD buffer list respects five-page limit and AC64 cap.
+    const uint64_t bufPhys = __VERIFIER_nondet_ulong();
+    const uint32_t len     = __VERIFIER_nondet_uint();
+    uint32_t bufs[5] {};
+    uint32_t exts[5] {};
+    if (populateEhciQtdBuffers(bufPhys, len, (hcc & kHcc64Bit) != 0U, bufs, exts) && (len > 0U)) {
+        assert(bufPhys != 0ULL);
+        assert(len <= ((4096U - (bufPhys & 0xFFFU)) + (4U * 4096U)));
+    }
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

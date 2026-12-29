@@ -1,0 +1,179 @@
+\chapter{Capability-Gated \texorpdfstring{$(V, K, S)$}{(V, K, S)} Redundancy Groups}
+\label{chap:redundancy}
+
+Software \code{EDAC} protects individual memory pages.
+However, multi-bit \code{DRAM} bursts, \code{CPU} arithmetic-logic transient
+faults, or hung Ring-3 servers require \emph{process- and core-level
+redundancy}.
+Because \victorios\ isolates every server behind explicit \code{IpcMessage}
+endpoints and capability handles, it combines three classical fault-tolerance
+patterns into one unified $(V, K, S)$ abstraction
+(\reqid{VICTORIOS-REDUND-001}--\reqid{003}):
+
+\begin{itemize}[leftmargin=8mm]
+    \item \textbf{Active-Standby (Hot-Shadow) with Output Gating:} Inspired by
+    safety-critical \code{MILCAN}/\allowbreak\code{DDS} architectures, the Primary drives
+    outputs while hot shadows stay synchronised with output capability gated
+    off until cutover.
+    \item \textbf{MINIX 3 Reincarnation Server (\code{RS})~\cite{herder2006minix3}:}
+    Heartbeats, bounded exponential restart backoff (\code{InitSupervision.hpp}),
+    and clean replacement back into \code{HotStandby}.
+    \item \textbf{Simplex Architecture~\cite{sha2001simplex}:} Safe degradation
+    to an exclusive \code{SimplexSafe} survivor when quorum collapses and
+    \code{simplexFallback} is enabled.
+\end{itemize}
+
+\section{The \texorpdfstring{$(V, K, S)$}{(V, K, S)} Group Contract}
+
+\begin{definition}[Valid Redundancy Tuple]
+    A redundancy group specification $(V, K, S) \in \mathbb{N}^3$ is valid
+    (checked by \code{RedundancyConfigParser::isValidTuple}) if and only if:
+    \begin{equation}
+        1 \le V \le 4, \qquad 1 \le K \le V, \qquad 2K > V, \qquad V + S \le 4.
+    \end{equation}
+    Here $V$ denotes active voting replicas, $K$ the commit quorum threshold,
+    and $S$ the hot-standby shadow count with closed output gates.
+\end{definition}
+
+Three operating modes emerge directly from $(V, K, S)$:
+\begin{itemize}[leftmargin=8mm]
+    \item \textbf{Active-Standby} ($V = 1, K = 1, S \ge 0$): One
+    \code{ActivePrimary} holds \code{outputGateOpen = true}; all $S$ shadows
+    remain \code{HotStandby} with \code{outputGateOpen = false}.
+    \item \textbf{Dual-Core Lockstep} ($V = 2, K = 2, S \ge 0$): Two voters on
+    disjoint \code{SMP} cores commit only when both reply digests match
+    identically.
+    \item \textbf{Triple Modular Redundancy (\code{TMR})} ($V \ge 3, 2K > V, S \ge 0$):
+    Majority quorum masks a faulty voter and quarantines the dissenter
+    automatically.
+\end{itemize}
+
+\section{Formal Safety Theorems}
+
+\begin{theorem}[Quorum Uniqueness --- Zero Split-Brain in Voting]
+    For any valid tuple $(V, K, S)$ with $2K > V$, no single voting round can
+    simultaneously achieve $\ge K$ matching votes for two distinct reply
+    payloads $a \neq b$.
+\end{theorem}
+\begin{proof}
+    Let $c(a)$ and $c(b)$ count voters submitting $a$ and $b$ respectively.
+    Because each voter submits at most one reply and $a \neq b$, the sets of
+    voters choosing $a$ and $b$ are disjoint, so $c(a) + c(b) \le V$.
+    If $c(a) \ge K$ and $c(b) \ge K$, then $2K \le c(a) + c(b) \le V$,
+    contradicting $2K > V$.
+    This property is machine-checked in \code{Z3} for every valid $(V, K)$ with
+    $V \in \{1,2,3,4\}$ in \code{verification/smt/redundancy\_quorum\_proof.py}.
+\end{proof}
+
+\begin{theorem}[\code{TMR} Single-Fault Masking and Dissenter Isolation]
+    Under $(3, 2, S)$, if two voters produce the correct digest $g$ and any
+    single voter $f \in \{0,1,2\}$ produces a corrupted digest $b \neq g$, then
+    \code{RedundancyVoter::evaluate} returns \code{Committed} with winning
+    digest $g$ and \code{dissentingMask} equal to $2^f$.
+\end{theorem}
+\begin{proof}
+    The agreeing cluster containing $g$ has cardinality $2 \ge K = 2$, while
+    $b$ has cardinality $1 < 2$.
+    By Quorum Uniqueness, $g$ is the sole winner.
+    The dissenting bitmask marks precisely the valid indices differing from
+    $g$, which is $\{f\}$ (bitmask $2^f$).
+    \code{Z3} proves this across all $f \in \{0,1,2\}$ and arbitrary 64-bit
+    payloads.
+\end{proof}
+
+\begin{invariant}[Revoke-Before-Promote Output Exclusion]
+    Inside \code{RedundancyGroupTable::\allowbreak revokeAndRecover}, a failing
+    replica sets \code{outputGateOpen = false} and \code{role = Quarantined}
+    \emph{before} any \code{HotStandby} is promoted.
+    Consequently, in Active-Standby and Simplex modes, the open output gate
+    count never exceeds~$1$ (\code{NoSplitBrain}, \code{QuarantinedNeverActive},
+    and \code{StandbyGateClosed} verified exhaustively by \code{TLC} in
+    \code{verification/tla/RedundancyGroup.tla}).
+\end{invariant}
+
+\section{Capability-Gated IPC Failover and Voting Topology}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\small,
+        rep/.style={draw=victNavy,rounded corners=2pt,minimum width=2.8cm,minimum height=1.0cm,align=center,line width=0.8pt}
+    ]
+        % Client / IPC source
+        \node[draw=victNavy,fill=victLight,rounded corners=2pt,minimum width=2.4cm,minimum height=1.2cm,align=center,line width=0.8pt]
+            (cli) at (-4.6,1.5) {\textbf{Caller / IPC}\\replicated\\request};
+
+        % Active replicas
+        \node[rep,fill=victTintTeal,draw=victTeal] (r0) at (-0.2,3.0) {\textbf{Voter 0 (CPU 0)}\\disjoint \code{PML4}\textsubscript{0}};
+        \node[rep,fill=victTintTeal,draw=victTeal] (r1) at (-0.2,1.5) {\textbf{Voter 1 (CPU 1)}\\disjoint \code{PML4}\textsubscript{1}};
+        \node[rep,fill=victTintTeal,draw=victTeal] (r2) at (-0.2,0.0) {\textbf{Voter 2 (CPU 2)}\\disjoint \code{PML4}\textsubscript{2}};
+        \node[rep,fill=victTintAmber,draw=victAmber,dashed] (s0) at (-0.6,-1.6) {\textbf{Standby (CPU 3)}\\{\scriptsize\code{outputGateOpen = false}}};
+
+        % Voter / Gate
+        \node[draw=victNavy,fill=victNavy,text=white,rounded corners=2pt,minimum width=2.9cm,minimum height=2.6cm,align=center,line width=0.8pt]
+            (voter) at (4.3,1.5) {\textbf{Quorum Voter}\\\textbf{\& Output Gate}\\[3pt]{\scriptsize\color{victLight}$2K > V$ strict quorum}\\{\scriptsize\color{victLight}Dissenter quarantine}\\{\scriptsize\color{victLight}Simplex fallback}};
+
+        % Output sink
+        \node[draw=victTeal,fill=victTintTeal,rounded corners=2pt,minimum width=2.3cm,minimum height=1.2cm,align=center,line width=0.8pt]
+            (out) at (8.7,1.5) {\textbf{Committed}\\external\\output / TX};
+
+        % EDAC UE trigger
+        \node[draw=victCrimson,fill=victCrimson!10,rounded corners=2pt,minimum width=3.1cm,minimum height=0.9cm,align=center,line width=0.8pt]
+            (ue) at (4.3,-1.6) {\textbf{\code{EDAC UE} / Heartbeat}\\immediate cutover};
+
+        \draw[->,victNavy,thick] (cli.east) -- (r0.west);
+        \draw[->,victNavy,thick] (cli.east) -- (r1.west);
+        \draw[->,victNavy,thick] (cli.east) -- (r2.west);
+        \draw[->,victSlate,dashed] (cli.south east) -- (s0.west);
+
+        \draw[->,victTeal,thick] (r0.east) -- (voter.west);
+        \draw[->,victTeal,thick] (r1.east) -- (voter.west);
+        \draw[->,victTeal,thick] (r2.east) -- (voter.west);
+
+        \draw[->,victNavy,very thick] (voter.east) -- node[above=2pt,font=\sffamily\scriptsize,align=center] {agree\\[-1pt]$\ge K$} (out.west);
+        \draw[->,victCrimson,thick] (ue.north) -- node[right=2pt,font=\sffamily\scriptsize,color=victCrimson] {revoke} (voter.south);
+        \draw[->,victAmber,thick,dashed] (ue.west) -- node[above=2pt,font=\sffamily\scriptsize,color=victAmber] {promote} (s0.east);
+    \end{tikzpicture}
+    \caption{A $(3, 2, 1)$ \code{TMR} redundancy group with disjoint \code{SMP} core affinity, gated hot standby, and \code{EDAC} \code{UE}-triggered revocation.}
+    \label{fig:redundancy-topo}
+\end{figure}
+
+\section{Configuration, \code{init.elf} Supervision, and Telemetry}
+
+Compile-time switches in \code{CMakeLists.txt}
+(\code{VICTORIOS\_REDUNDANCY\_ENABLE}, \code{ALLOW\_LOCKSTEP},
+\code{ALLOW\_TMR}, \code{ALLOW\_SIMPLEX}) clamp runtime policies from
+\code{/etc/redundancy.conf}.
+The disabled build (\code{-DVICTORIOS\_REDUNDANCY\_ENABLE=OFF}) compiles
+cleanly.
+
+\begin{lstlisting}[caption={Default bundled \code{/etc/redundancy.conf} from \code{tools/make\_ramdisk.py}.},label={lst:redundancy-conf}]
+redundancy.enabled = true
+redundancy.default_heartbeat_ticks = 50
+group.drv.service_id = 1
+group.drv.voters = 1
+group.drv.quorum = 1
+group.drv.standbys = 1
+group.drv.simplex = false
+group.drv.edac_ue_cutover = true
+group.drv.distinct_cpu = true
+group.net.service_id = 4
+group.net.voters = 2
+group.net.quorum = 2
+group.net.standbys = 1
+group.net.simplex = true
+group.vfs.service_id = 3
+group.vfs.voters = 3
+group.vfs.quorum = 2
+group.vfs.standbys = 1
+group.vfs.simplex = true
+\end{lstlisting}
+
+Ring-3 supervision in \code{userspace/init/InitMain.cpp} authenticates caller
+badge \code{0x7F} and exposes three control opcodes: \code{0x1104} (heartbeat
+refresh), \code{0x1105} (fault report), and \code{0x1106} (open gate and
+failover query).
+Kernel telemetry is exposed read-only at \code{/proc/redundancy} via
+\code{SyscallNumber::RedundancyInfo} (\code{62}), returning the 80-byte
+\code{RedundancyTelemetry} structure.

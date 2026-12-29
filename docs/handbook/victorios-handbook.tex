@@ -1,0 +1,213 @@
+\documentclass[11pt,a4paper,openany]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[a4paper,margin=23mm,headheight=14pt]{geometry}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,fit,backgrounds}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+
+\input{version}
+
+% ---- Brand palette ----
+\definecolor{victNavy}{HTML}{14243A}
+\definecolor{victTeal}{HTML}{0E6E6E}
+\definecolor{victAmber}{HTML}{B86B14}
+\definecolor{victCrimson}{HTML}{8E2828}
+\definecolor{victSlate}{HTML}{4A5568}
+\definecolor{victLight}{HTML}{F4F6F9}
+\definecolor{victTintTeal}{HTML}{EAF4F4}
+\definecolor{victTintAmber}{HTML}{FBF3E7}
+\definecolor{victBorder}{HTML}{CBD5E0}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=victNavy,
+    citecolor=victTeal,
+    urlcolor=victTeal,
+    pdftitle={Extreme Reliability, When You Need It: The VictoriOS Manifesto and Living Assurance Handbook (v\handbookVersion)},
+    pdfauthor={Jonathan Noble / JNUK-AI},
+    pdfsubject={Formally Verified Microkernel, Software RAM EDAC, and (V, K, S) Redundancy Groups},
+    pdfkeywords={VictoriOS, \handbookDocId, v\handbookVersion, SysML v2, Software EDAC, Redundancy Groups}
+}
+
+% ---- Callout boxes ----
+\newtcolorbox{principlebox}[1]{
+    enhanced,
+    breakable,
+    colback=victLight,
+    colframe=victNavy,
+    coltitle=white,
+    fonttitle=\bfseries\sffamily,
+    title=#1,
+    boxrule=0.8pt,
+    arc=2mm,
+    left=4mm,right=4mm,top=3mm,bottom=3mm
+}
+
+\newtcolorbox{artefactbox}[1]{
+    enhanced,
+    breakable,
+    colback=victTintTeal,
+    colframe=victTeal,
+    coltitle=white,
+    fonttitle=\bfseries\sffamily,
+    title=#1,
+    boxrule=0.7pt,
+    arc=1.5mm,
+    left=4mm,right=4mm,top=2.5mm,bottom=2.5mm
+}
+
+\newtcolorbox{cautionbox}[1]{
+    enhanced,
+    breakable,
+    colback=victTintAmber,
+    colframe=victAmber,
+    coltitle=white,
+    fonttitle=\bfseries\sffamily,
+    title=#1,
+    boxrule=0.7pt,
+    arc=1.5mm,
+    left=4mm,right=4mm,top=2.5mm,bottom=2.5mm
+}
+
+% ---- Theorem environments ----
+\theoremstyle{definition}
+\newtheorem{theorem}{Theorem}[chapter]
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{invariant}[theorem]{Invariant}
+
+% ---- Listings ----
+\lstdefinestyle{victcode}{
+    basicstyle=\ttfamily\footnotesize,
+    backgroundcolor=\color{victLight},
+    frame=single,
+    rulecolor=\color{victBorder},
+    breaklines=true,
+    breakatwhitespace=true,
+    showstringspaces=false,
+    numbers=left,
+    numberstyle=\tiny\color{victSlate},
+    numbersep=6pt,
+    xleftmargin=12pt,
+    framexleftmargin=8pt,
+    aboveskip=8pt,
+    belowskip=8pt,
+    commentstyle=\color{victSlate}\itshape,
+    keywordstyle=\color{victNavy}\bfseries,
+    stringstyle=\color{victTeal}
+}
+\lstset{style=victcode}
+
+% ---- Running headers and footers ----
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{victSlate}\nouppercase{\leftmark}}
+\fancyhead[R]{\small\sffamily\color{victSlate}VictoriOS Living Handbook \textbullet\ v\handbookVersion}
+\fancyfoot[L]{\small\sffamily\color{victSlate}\code{\handbookDocId}}
+\fancyfoot[C]{\small\sffamily\color{victSlate}\thepage}
+\fancyfoot[R]{\small\sffamily\color{victSlate}\handbookDate}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% ---- Convenience macros ----
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\reqid}[1]{\texttt{#1}}
+\newcommand{\victorios}{\textbf{VictoriOS}}
+\newcommand{\vanguard}{\textbf{Vanguard}}
+\newcommand{\centurion}{\textbf{Centurion}}
+\newcommand{\nessus}{\textbf{Nessus}}
+
+\begin{document}
+
+% ---- Title Page ----
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+    \thispagestyle{empty}
+    \begin{tikzpicture}[remember picture,overlay]
+        \fill[victNavy] (current page.north west) rectangle ([yshift=-84mm]current page.north east);
+        \fill[victTeal] ([yshift=-84mm]current page.north west) rectangle ([yshift=-87mm]current page.north east);
+    \end{tikzpicture}
+
+    \vspace*{4mm}
+    {\sffamily\color{white}\large\bfseries JNUK-AI \textbullet\ SOVEREIGN VERIFIED COMPUTING}\par
+    \vspace{9mm}
+    {\sffamily\color{white}\Huge\bfseries Extreme Reliability,\\[4pt] When You Need It}\par
+    \vspace{6mm}
+    {\sffamily\color{victLight}\Large The \victorios\ Manifesto and Living Assurance Handbook}\par
+
+    \vspace{28mm}
+    {\large\color{victSlate}
+    A rigorous engineering blueprint connecting \code{SysML v2} requirements,\\
+    formal proofs, configurable software random-access memory (\code{RAM}) error\\
+    detection and correction (\code{EDAC}), and capability-gated $(V, K, S)$\\
+    redundancy groups across a sovereign vertical computing stack.}\par
+
+    \vspace{16mm}
+    \begin{principlebox}{Living Document Baseline}
+        \begin{tabularx}{\linewidth}{@{}l X@{}}
+            \textbf{Document ID:} & \code{\handbookDocId} \\
+            \textbf{Edition:} & \handbookStatus\ \code{v\handbookVersion} (\handbookDate) \\
+            \textbf{Reference Commit:} & \code{\handbookBaselineCommit} on branch \code{\handbookBaselineBranch} \\
+            \textbf{System:} & \victorios\ \code{x86\_64} symmetric multiprocessing (\code{SMP}) microkernel \\
+            \textbf{Ecosystem:} & \vanguard\ \textbullet\ \centurion\ \textbullet\ \victorios\ \textbullet\ \nessus \\
+            \textbf{Normative Style:} & British English, \code{ASD-STE100}, metric SI units \\
+            \textbf{Author:} & Jonathan Noble (\code{JNUK-AI}) \\
+        \end{tabularx}
+    \end{principlebox}
+
+    \vfill
+    \begin{center}
+        \small\sffamily\color{victSlate}
+        \textit{Human intent at the top. Synthesis in the middle.\\
+        Deterministic formal proofs at the gate. Sovereign hardware and software underneath.}
+    \end{center}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+\pagenumbering{roman}
+\chapter*{Document Control and Revision History}
+\markboth{Document Control}{Document Control}
+
+This handbook follows Semantic Versioning (\code{MAJOR.MINOR.PATCH}).
+A \code{MAJOR} increment marks structural or architectural editions.
+A \code{MINOR} increment adds new chapters or newly verified assurance tiers.
+A \code{PATCH} increment covers clarifications, layout fixes, or refreshed verification ledger numbers.
+The file \code{docs/handbook/version.tex} is the single source of truth for the document identifier, version, status, date, and baseline commit shown across headers, footers, PDF metadata, and chapters.
+
+\vspace{6mm}
+\noindent\begin{tabularx}{\linewidth}{@{}l l l >{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Version} & \textbf{Date} & \textbf{Baseline} & \textbf{Summary of Changes} \\
+    \midrule
+    \code{1.0.0} & \code{2026-12-29} & \code{74a4d46} & Initial living handbook: four-layer manifesto, four-repo sovereign stack, software RAM \code{EDAC}, $(V, K, S)$ redundancy groups, analytical \code{FIT}/\code{MTTDL} bounds, and nine-tier assurance ledger. \\
+    \bottomrule
+\end{tabularx}
+\clearpage
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+\clearpage
+
+\pagenumbering{arabic}
+\input{chapters/01_manifesto}
+\input{chapters/02_sovereign_stack}
+\input{chapters/03_software_edac}
+\input{chapters/04_redundancy_groups}
+\input{chapters/05_reliability_mathematics}
+\input{chapters/06_assurance_ladder}
+\input{chapters/07_bibliography}
+
+\end{document}

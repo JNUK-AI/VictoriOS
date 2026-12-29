@@ -1,0 +1,169 @@
+\chapter{Software RAM Error Detection and Correction}
+\label{chap:edac}
+
+Commodity \code{x86\_64} motherboards frequently omit hardware \code{ECC}
+memory, leaving aging \code{DRAM} modules vulnerable to stuck bits, rowhammer
+disturbs, and cosmic-ray single-event upsets.
+\victorios\ introduces a build- and boot-configurable software \code{EDAC}
+subsystem (\reqid{VICTORIOS-EDAC-001}--\reqid{003}) that protects memory
+transparently at selectable cost per execution domain.
+
+\section{Two-Axis Policy Matrix}
+
+Rather than imposing one global slowdown, \victorios\ separates \emph{error
+coding strength} (\code{EdacCodec}) from \emph{enforcement granularity}
+(\code{EdacEnforce}), configurable independently for \code{kernel},
+\code{servers}, \code{userspace}, and per-executable \code{program.<path>}
+overrides.
+Table~\ref{tab:edac-matrix} summarises both axes and their approximate costs.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Two-axis software \code{EDAC} policy trade-offs. Approximate overheads reflect analytical/QEMU expectations.}
+    \label{tab:edac-matrix}
+    \begin{tabularx}{\linewidth}{@{}l l r >{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Axis / Mode} & \textbf{Capability} & \textbf{Overhead} & \textbf{Primary Use Case} \\
+        \midrule
+        \multicolumn{4}{@{}l}{\textit{Codec Strength (\code{EdacCodec})}} \\
+        \code{off} & None & 0\% RAM & Zero-cost disabled domain or build \\
+        \code{crc32c} & Detect multi-bit burst & 0.1\% RAM & Fast userspace integrity checks \\
+        \code{secded64} & 1-bit fix, 2-bit detect & 12.5\% RAM & Default kernel \& server protection \\
+        \code{replica\_crc} & Multi-bit burst heal & 100\% RAM & Critical server pages on faulty DIMMs \\
+        \midrule
+        \multicolumn{4}{@{}l}{\textit{Enforcement Granularity (\code{EdacEnforce})}} \\
+        \code{scrub\_ro} & Background scrub (RO) & $\approx 0.1\text{--}0.5\%$ CPU & Read-only code/data and kernel \\
+        \code{cold\_seal} & Dirty-bit + bit 53 seal & $\approx 1\text{--}5\%$ CPU & Default for Ring-3 servers \\
+        \code{strict\_trap} & Per-instruction \code{\#PF}+\code{TF}+\code{\#DB} & $\gtrsim 3\,000\times$ & Opt-in zero-window paranoid mode \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{cautionbox}{Honest Cost of Zero-Window Enforcement}
+    Under \code{strict\_trap}, every memory access to a sealed page triggers a
+    Ring-3 \code{\#PF}, unseals up to four pages in \code{EdacStepWindow},
+    arms \code{RFLAGS.TF}, and re-encodes/re-seals on the subsequent \code{\#DB}
+    exception using isolated stack \code{IST4}.
+    That closes the check-to-use window to a single instruction at the cost of
+    roughly $3\,000\times$ or greater slowdown—therefore \code{strict\_trap} is
+    strictly opt-in and never applied to \code{kernel}.
+\end{cautionbox}
+
+\section{Formal Codec Definitions}
+
+\subsection{Castagnoli \code{CRC-32C}}
+
+\code{Crc32c} (\code{include/victorios/mm/EdacCodecs.hpp}) implements the
+reflected Castagnoli polynomial $0\mathrm{x}82\mathrm{F}63\mathrm{B}78$
+standardised in \code{RFC~3720}~\cite{rfc3720} with a direct literal 16-entry
+nibble lookup table.
+Its standard test vector satisfies
+$\mathrm{CRC32C}(\text{``123456789''}) = 0\mathrm{xE3069283}$.
+To avoid byte-pointer aliasing during formal bounded model checking,
+\code{Crc32c::computeWords} hashes little-endian 64-bit words directly.
+
+\subsection{Extended Hamming \texorpdfstring{$(72,64)$}{(72,64)} \code{SECDED}}
+
+\code{SecDed64} encodes each 64-bit word $d \in \{0,1\}^{64}$ into an 8-bit
+check byte $e \in \{0,1\}^8$ following Hamming's single-error correction,
+double-error detection construction~\cite{hamming1950}:
+
+\begin{equation}
+    e_p = \bigoplus_{i :\, (pos(i) \,\&\, 2^p) \neq 0} d_i \quad (p \in \{0,\dots,6\}),
+    \qquad
+    e_7 = \left(\bigoplus_{i=0}^{63} d_i\right) \oplus \left(\bigoplus_{p=0}^{6} e_p\right),
+\end{equation}
+
+where $pos(i) \in \{3,\dots,71\} \setminus \{4,8,16,32,64\}$ maps each data bit
+to its non-power-of-two codeword position.
+On decode, let $s \in \{0,\dots,127\}$ be the 7-bit syndrome and $P \in \{0,1\}$
+the overall even parity across all 72 bits:
+
+\begin{equation}
+    \mathrm{decode}(d, e) = \begin{cases}
+        \text{\code{Clean}} & \text{if } s = 0 \land P = 0,\\
+        \text{\code{Corrected} (flip } e_7\text{)} & \text{if } s = 0 \land P = 1,\\
+        \text{\code{Corrected} (flip bit } s\text{)} & \text{if } s \in [1,71] \land P = 1,\\
+        \text{\code{Uncorrectable}} & \text{otherwise.}
+    \end{cases}
+\end{equation}
+
+In \code{verification/smt/edac\_codecs\_proof.py}, \code{Z3} proves universally
+across arbitrary 64-bit words $d$ that all \textbf{72} single-bit flips recover
+the exact original codeword and all $\binom{72}{2} = \mathbf{2\,556}$
+double-bit flip pairs return \code{Uncorrectable}.
+
+\section{Page Lifecycle, Quarantine, and Live Migration}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\small,
+        state/.style={draw=victNavy,fill=white,rounded corners=3pt,minimum width=2.85cm,minimum height=1.0cm,align=center,line width=0.8pt}
+    ]
+        \node[state,fill=victLight] (free) at (0,2.5) {\textbf{Free Frame}\\(PMM pool)};
+        \node[state,fill=victTintTeal,draw=victTeal] (screen) at (5.1,2.5) {\textbf{Boot Screen}\\\code{CLFLUSH} patterns};
+        \node[state] (tracked) at (10.2,2.5) {\textbf{Tracked / Sealed}\\bit 53 set};
+        \node[state,fill=victTintAmber,draw=victAmber] (heal) at (10.2,0.0) {\textbf{Heal \& Re-encode}\\\code{CE} count++};
+        \node[state] (migrate) at (5.1,0.0) {\textbf{Live Migrate}\\new frame + \code{TLB}};
+        \node[state,fill=victCrimson!12,draw=victCrimson] (quar) at (0,0.0) {\textbf{Quarantined}\\(permanent bitmap)};
+
+        \draw[->,victNavy,thick] (free) -- node[above=2pt,font=\sffamily\scriptsize,align=center] {alloc/boot} (screen);
+        \draw[->,victTeal,thick] (screen) -- node[above=2pt,font=\sffamily\scriptsize] {pass} (tracked);
+        \draw[->,victCrimson,thick] (screen.south west) -- node[above left=0pt,font=\sffamily\scriptsize] {defect} (quar.north east);
+        \draw[->,victAmber,thick] (tracked) -- node[left=2pt,font=\sffamily\scriptsize] {\code{\#PF} / scrub} (heal);
+        \draw[->,victNavy,thick,bend right=34] (heal.east) to node[right=2pt,font=\sffamily\scriptsize,align=left] {below\\[-1pt]thresh} (tracked.east);
+        \draw[->,victAmber,thick] (heal) -- node[above=2pt,font=\sffamily\scriptsize,align=center] {$\ge$\\[-1pt]\code{ce\_threshold}} (migrate);
+        \draw[->,victCrimson,thick] (migrate) -- node[above=2pt,font=\sffamily\scriptsize] {retire old} (quar);
+        \draw[->,victTeal,thick] (migrate.north east) -- node[above left=-1pt,font=\sffamily\scriptsize] {remap clean} (tracked.south west);
+    \end{tikzpicture}
+    \caption{Software \code{EDAC} page lifecycle, permanent bad-frame quarantine, and deferred live migration.}
+    \label{fig:edac-fsm}
+\end{figure}
+
+When \code{verifyAndHealSlot} detects a correctable error and
+$\code{ceCount} \ge \code{ceThreshold}$, it marks the slot for deferred live
+migration.
+Outside timer interrupts, \code{edacDrainPendingMigrations()} allocates a
+clean frame, copies the verified page, updates the \code{PTE}, executes a
+\code{TLB} shootdown across \code{SMP} cores, and permanently marks the old
+physical frame inside \code{pmmQuarantineBitmap}.
+The allocator rejects quarantined frames on allocation, \code{CoW} retention,
+and final release—proven in \code{verification/smt/edac\_quarantine\_proof.py}.
+
+If an uncorrectable error (\code{UE}) strikes a tracked Ring-3 page,
+\code{handleEdacUeAction} releases \code{edacLock} and \code{vmLock} and
+immediately calls \code{redundancyNotifyEdacUe(cur->pml4Physical)}
+(Chapter~\ref{chap:redundancy}) before delivering \code{SIGBUS} or halting.
+
+\section{Build Options, Configuration, and Telemetry}
+
+Compile-time ceilings live in \code{CMakeLists.txt} (verified with
+\code{-DVICTORIOS\_EDAC\_ENABLE=OFF} for zero runtime overhead).
+Runtime policy resides in \code{/etc/edac.conf} inside \code{ramdisk.tar}:
+
+\begin{lstlisting}[caption={Default bundled \code{/etc/edac.conf} from \code{tools/make\_ramdisk.py}.},label={lst:edac-conf}]
+boot.screen = quick
+boot.screen_max_frames = 64
+scrub.pages_per_tick = 16
+scrub.clflush = true
+kernel.codec = secded64
+kernel.enforce = scrub_ro
+kernel.on_ue = panic
+servers.codec = secded64
+servers.enforce = cold_seal
+servers.ce_threshold = 1
+servers.on_ue = sigbus
+userspace.codec = crc32c
+userspace.enforce = scrub_ro
+userspace.ce_threshold = 2
+userspace.on_ue = sigbus
+\end{lstlisting}
+
+Live counters are exposed read-only at \code{/proc/edac} via
+\code{SyscallNumber::EdacInfo} (\code{61}) returning the 80-byte
+\code{EdacTelemetry} fields: \code{totalCe}, \code{totalUe},
+\code{migratedFrames}, \code{quarantinedFrames}, \code{scrubbedPages},
+\code{trackedPages}, \code{bootScreenedFrames}, \code{bootBadFrames},
+\code{strictTrapSteps}, and \code{activeFlags}.

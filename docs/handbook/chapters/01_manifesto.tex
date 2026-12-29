@@ -1,0 +1,141 @@
+\chapter{Manifesto: Extreme Reliability, When You Need It}
+\label{chap:manifesto}
+
+Modern computing stacks ask engineers to choose between fragile speed and rigid,
+single-purpose safety silos.
+\victorios\ rejects that false dichotomy.
+Its thesis is simple: \emph{one formally verified microkernel codebase should
+let each operator dial the exact trade-off between performance, assurance, and
+generality required by a specific machine and workload.}
+
+\begin{principlebox}{The Four-Layer Computing Thesis}
+    Human intent and system architecture sit at the top.
+    Automated synthesis accelerates implementation in the middle.
+    Deterministic formal proofs guard every integration gate.
+    Sovereign, auditable software and hardware execute underneath.
+\end{principlebox}
+
+\section{Three Pillars Backed by Runnable Artefacts}
+
+An engineering manifesto matters only when every claim points directly to
+machine-checked files, reproducible proofs, and live tests.
+
+\begin{description}[style=nextline,leftmargin=12mm]
+    \item[1. Correctness Before Code.]
+    Every subsystem begins in \code{SysML v2}~\cite{sysmlv2} under
+    \code{models/sysml/}.
+    Every requirement carries a normative citation (\code{@NormativeRef}) and
+    satisfies \code{ASD-STE100}~\cite{ste100} clarity rules before C++23 code
+    is written.
+    Verification flows monotonically up the nine-tier \vanguard\ assurance
+    ladder described in Chapter~\ref{chap:ladder}.
+
+    \item[2. Soundness Over Decades, Not Release Cycles.]
+    Closed toolchains, opaque firmware, and undocumented runtime dependencies
+    decay faster than the hardware they serve.
+    \victorios, \centurion, \nessus, and \vanguard\ form a sovereign vertical
+    stack designed to remain rebuildable, auditable, and re-provable for
+    decades without vendor lock-in.
+
+    \item[3. Extreme Reliability, When You Need It.]
+    Not every task needs triple modular redundancy (\code{TMR}) or
+    single-instruction page trapping.
+    Everyday \code{POSIX.1-2024}~\cite{posix2024} utilities run at native
+    speed with minimal overhead, while aging \code{DRAM} machines enable
+    software error detection and correction (\code{EDAC}) and safety-critical
+    servers opt into capability-gated $(V, K, S)$ redundancy groups.
+\end{description}
+
+\section{The Performance--Assurance--Generality Triangle}
+
+Every operating system occupies a point inside a three-vertex design space.
+Improving one vertex without additional hardware typically moves the operating
+point away from at least one other vertex.
+Figure~\ref{fig:triangle} illustrates how \victorios\ covers the interior of
+this triangle through compile-time \code{CMake} switches and boot-time
+configuration files rather than maintaining separate forks.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\small
+    ]
+        % Triangle vertices
+        \coordinate (A) at (0,5.2);      % Extreme Assurance
+        \coordinate (P) at (-4.1,-1.0);  % Peak Performance
+        \coordinate (G) at (4.1,-1.0);   % Broad Generality
+
+        % Soft background gradient fill via layered triangles
+        \fill[victLight] (A) -- (P) -- (G) -- cycle;
+        \fill[victTintTeal,opacity=0.65] ($(A)!0.42!(P)$) -- (A) -- ($(A)!0.42!(G)$) -- cycle;
+        \fill[victTintAmber,opacity=0.45] ($(P)!0.45!(A)$) -- (P) -- ($(P)!0.45!(G)$) -- cycle;
+
+        % Outer border
+        \draw[victNavy,line width=1.2pt] (A) -- (P) -- (G) -- cycle;
+
+        % Inner guide lines (medians)
+        \draw[victBorder,dashed] (A) -- (0,-1.0);
+        \draw[victBorder,dashed] (P) -- ($(A)!0.5!(G)$);
+        \draw[victBorder,dashed] (G) -- ($(A)!0.5!(P)$);
+
+        % Vertex labels
+        \node[above=4pt,align=center,victNavy,font=\sffamily\bfseries] at (A)
+            {Extreme Assurance\\[-1pt]{\normalfont\scriptsize\color{victSlate}Formal proofs, EDAC, TMR, hardware voter}};
+        \node[below=5pt,align=center,victNavy,font=\sffamily\bfseries] at (P)
+            {Peak Performance\\[-1pt]{\normalfont\scriptsize\color{victSlate}Zero-copy IPC, vDSO, low latency}};
+        \node[below=5pt,align=center,victNavy,font=\sffamily\bfseries] at (G)
+            {Broad Generality\\[-1pt]{\normalfont\scriptsize\color{victSlate}POSIX.1-2024, dynamic ELF, sockets}};
+
+        % Operating points
+        \node[circle,fill=victAmber,draw=white,line width=1pt,minimum size=9pt] (opt1) at (0.7,-0.2) {};
+        \node[right=6pt,fill=white,draw=victAmber,rounded corners=2pt,inner sep=3pt,align=left,font=\sffamily\scriptsize]
+            at (opt1.east) {\textbf{Everyday POSIX}\\EDAC off/quick \code{crc32c}\\Fast Ring-3 IPC};
+
+        \node[circle,fill=victTeal,draw=white,line width=1pt,minimum size=9pt] (opt2) at (-0.1,1.75) {};
+        \node[right=6pt,fill=white,draw=victTeal,rounded corners=2pt,inner sep=3pt,align=left,font=\sffamily\scriptsize]
+            at (opt2.east) {\textbf{Aging-RAM Resilience}\\Servers: \code{secded64}/\code{cold\_seal}\\Quarantine + Active-Standby};
+
+        \node[circle,fill=victNavy,draw=white,line width=1pt,minimum size=9pt] (opt3) at (0,3.85) {};
+        \node[left=6pt,fill=white,draw=victNavy,rounded corners=2pt,inner sep=3pt,align=right,font=\sffamily\scriptsize]
+            at (opt3.west) {\textbf{Extreme Assurance}\\\code{replica\_crc} / \code{strict\_trap}\\TMR $(3,2,1)$ + \nessus\ voter};
+
+        % Configuration arrow
+        \draw[->,victNavy,thick,bend left=18] (opt1) to node[left,font=\sffamily\scriptsize,color=victNavy] {CMake + \code{/etc/*.conf}} (opt2);
+        \draw[->,victNavy,thick,bend left=16] (opt2) to (opt3);
+    \end{tikzpicture}
+    \caption{The Performance--Assurance--Generality triangle. One verified \victorios\ codebase spans all three operating regimes through compile-time capability ceilings and boot-time policy files.}
+    \label{fig:triangle}
+\end{figure}
+
+\section{Why Aging Hardware Matters}
+
+Commodity memory prices and hardware longevity concerns make discarding
+otherwise functional machines because of isolated \code{DRAM} cell faults
+wasteful.
+Field studies of large server fleets show that \code{DRAM} faults are far more
+common than textbook assumptions suggest, and that repeated correctable errors
+strongly correlate with subsequent uncorrectable faults~\cite{schroeder2009dram}.
+Treating memory as \emph{imperfect physical media managed by formally verified
+software} unlocks two benefits simultaneously:
+
+\begin{enumerate}[leftmargin=8mm]
+    \item Older, partially degraded machines continue operating reliably once
+    defective physical frames are screened and permanently quarantined.
+    \item High-assurance deployments gain defence in depth against transient
+    soft errors, silent data corruption (\code{SDC}), and single-core faults
+    even when server-grade hardware \code{ECC} memory is unavailable.
+\end{enumerate}
+
+\section{How to Read This Living Handbook}
+
+This document grows alongside the code.
+Chapter~\ref{chap:stack} maps the four-repository sovereign ecosystem.
+Chapter~\ref{chap:edac} specifies the implemented software \code{RAM}
+\code{EDAC} architecture.
+Chapter~\ref{chap:redundancy} develops and proves the $(V, K, S)$ redundancy
+group contract.
+Chapter~\ref{chap:math} derives analytical failure rates and mean time to data
+loss (\code{MTTDL}) bounds.
+Chapter~\ref{chap:ladder} records the nine-tier assurance ladder and the exact
+verified metrics measured at commit \code{\handbookBaselineCommit}.

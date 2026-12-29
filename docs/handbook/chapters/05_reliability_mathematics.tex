@@ -1,0 +1,138 @@
+\chapter{Analytical Reliability, FIT, and MTTDL Derivations}
+\label{chap:math}
+
+Qualitative claims such as ``very reliable'' carry little engineering weight.
+This chapter derives closed-form analytical bounds connecting raw \code{DRAM}
+bit-error rate, background scrub period, software \code{EDAC} coding, and
+$(V, K, S)$ replication to Failures in Time (\code{FIT}, failures per $10^9$
+device-hours) and Mean Time to Data Loss (\code{MTTDL}).
+
+\begin{cautionbox}{Model Assumptions and Common-Cause Caveats}
+    The closed-form bounds below assume independent bit-flip arrivals modelled
+    as a homogeneous Poisson process and independent replica failures except
+    where an explicit common-cause factor $\beta$ is included.
+    On real hardware, shared power rails, rowhammer adjacency, motherboard
+    thermal excursions, and shared software bugs introduce correlated failures.
+    Empirical fault injection and \nessus\ external supervision remain
+    mandatory companions to analytical models.
+\end{cautionbox}
+
+\section{Single-Word Silent Data Corruption Under \code{SECDED}}
+
+Let $\lambda_b$ denote the mean bit-flip rate per \code{DRAM} bit (in
+$\mathrm{h}^{-1}$) and let $T$ denote the background scrub interval (in
+$\mathrm{h}$).
+For one 72-bit Hamming $(72,64)$ codeword (\code{SecDed64}), the probability of
+a single bit failing during one scrub interval is approximately:
+
+\begin{equation}
+    p_1 \approx 72\,\lambda_b T \qquad (\text{for } 72\,\lambda_b T \ll 1).
+\end{equation}
+
+Because \code{SecDed64} corrects any $1$-bit error and detects any $2$-bit
+error, an uncorrectable detected error (\code{DUE}) requires at least $2$ flips
+in the same codeword within one scrub window, while silent data corruption
+(\code{SDC}) requires at least $3$ simultaneous flips that alias to a valid
+distance-$4$ codeword:
+
+\begin{equation}
+    P_{\mathrm{DUE,word}}(T) \approx \binom{72}{2}(\lambda_b T)^2 = 2\,556\,(\lambda_b T)^2,
+    \qquad
+    P_{\mathrm{SDC,word}}(T) \le \binom{72}{3}(\lambda_b T)^3 = 59\,640\,(\lambda_b T)^3.
+\end{equation}
+
+For a system protecting $M$ 64-bit words ($M = 512\,N_{\mathrm{pages}}$), the
+expected annual \code{DUE} rate is approximated by summing over
+$8\,760 / T$ scrub intervals per year:
+
+\begin{equation}
+    \Lambda_{\mathrm{DUE}} \approx M \cdot \frac{2\,556\,(\lambda_b T)^2}{T}
+    = 2\,556\,M\,\lambda_b^2\,T.
+\end{equation}
+
+Shortening the scrub interval $T$ by $10\times$ therefore reduces both the
+multi-bit accumulation risk and $\Lambda_{\mathrm{DUE}}$ by $10\times$, while
+\emph{permanent quarantine} removes stuck cells so recurring defects do not
+inflate $\lambda_b$ permanently.
+
+\section{Replica Failover and \texorpdfstring{$(V, K, S)$}{(V, K, S)} Group \code{MTTDL}}
+
+Consider a continuous-time Markov chain (\code{CTMC}) representing a replica
+group with per-replica failure rate $\lambda_r$ and clean replacement /
+replenishment rate $\mu \gg \lambda_r$.
+
+\begin{itemize}[leftmargin=8mm]
+    \item \textbf{Single Instance ($V=1, S=0$):}
+    $\mathrm{MTTDL}_{1,0} = \frac{1}{\lambda_r}$.
+
+    \item \textbf{Active-Standby ($V=1, S=1$) without common cause:}
+    Starting from $2$ healthy replicas, failing one moves the system to $1$
+    healthy replica at rate $2\lambda_r$.
+    Data loss occurs if the survivor fails before replenishment at rate $\mu$:
+    \begin{equation}
+        \mathrm{MTTDL}_{1,1}^{\mathrm{ind}}
+        = \frac{3\lambda_r + \mu}{2\lambda_r^2}
+        \approx \frac{\mu}{2\lambda_r^2}
+        \qquad (\mu \gg \lambda_r).
+    \end{equation}
+
+    \item \textbf{Triple Modular Redundancy ($V=3, K=2, S=0$):}
+    Under majority voting, a single faulty voter is masked and quarantined
+    immediately.
+    Two concurrent unmasked faults before repair yield:
+    \begin{equation}
+        \mathrm{MTTDL}_{3,2,0}^{\mathrm{ind}}
+        = \frac{5\lambda_r + \mu}{6\lambda_r^2}
+        \approx \frac{\mu}{6\lambda_r^2}
+        \qquad (\mu \gg \lambda_r).
+    \end{equation}
+    Unlike Active-Standby, \code{TMR} additionally masks \emph{silent} value
+    corruption (Byzantine single-voter errors) without trusting the failing
+    replica to self-report.
+
+    \item \textbf{Common-Cause Ceiling ($\beta$-factor model):}
+    If fraction $\beta \in (0,1)$ of failures hit all replicas simultaneously
+    (for instance, a shared power rail or motherboard fault), independent
+    redundancy saturates at:
+    \begin{equation}
+        \lambda_{\mathrm{sys}} \ge \beta\,\lambda_r
+        \implies
+        \mathrm{MTTDL}_{\mathrm{sys}} \le \frac{1}{\beta\,\lambda_r}.
+    \end{equation}
+\end{itemize}
+
+This ceiling is precisely why \victorios\ pairs software redundancy with
+disjoint \code{SMP} cores, disjoint \code{PML4} physical frames, and an
+optional external \nessus\ \code{FPGA} hardware safety gate.
+
+\section{Illustrative Quantitative Comparison}
+
+Table~\ref{tab:fit-comparison} compares representative analytical figures for
+a protected 16~MB server working set ($M = 2^{21}$ 64-bit words) assuming a
+healthy fleet baseline $\lambda_b = 10^{-11}\,\mathrm{h}^{-1}$ versus a
+heavily degraded aging DIMM ($1\,000\times$ higher rate,
+$\lambda_b = 10^{-8}\,\mathrm{h}^{-1}$) scrubbed every $T = 0.01\,\mathrm{h}$
+($36\,\mathrm{s}$).
+These figures illustrate the \emph{scaling law} prior to integrating the
+executable \code{Tier T8} \code{CTMC} verifier.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Illustrative single-word and 16~MB working-set multi-bit error scaling ($T = 36\,\mathrm{s}$).}
+    \label{tab:fit-comparison}
+    \begin{tabular}{@{}l r r r@{}}
+        \toprule
+        \textbf{DRAM Condition} & \textbf{$\lambda_b$ ($\mathrm{h}^{-1}$)} & \textbf{Unprotected 1-bit/yr} & \textbf{\code{SECDED} \code{DUE}/yr} \\
+        \midrule
+        Healthy baseline & $10^{-11}$ & $1.32 \times 10^{1}$ & $4.69 \times 10^{-12}$ \\
+        Moderately aged ($100\times$) & $10^{-9}$ & $1.32 \times 10^{3}$ & $4.69 \times 10^{-8}$ \\
+        Degraded aging DIMM ($1\,000\times$) & $10^{-8}$ & $1.32 \times 10^{4}$ & $4.69 \times 10^{-6}$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Even on a degraded DIMM experiencing over 13\,000 single-bit flips per year in
+a 16~MB server region, active \code{SecDed64} protection with $36\,\mathrm{s}$
+scrubbing drives expected multi-bit \code{DUE} events below
+$5 \times 10^{-6}\,\mathrm{yr}^{-1}$—provided stuck cells are permanently
+quarantined after crossing \code{ce\_threshold}.

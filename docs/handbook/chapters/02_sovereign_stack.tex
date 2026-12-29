@@ -1,0 +1,141 @@
+\chapter{The Four-Repository Sovereign Stack}
+\label{chap:stack}
+
+Long-term assurance requires control over the entire vertical chain from
+requirements specification down to machine instructions and programmable logic.
+\code{JNUK-AI} separates this vertical chain into four cooperating,
+\vanguard-governed repositories, summarised in Table~\ref{tab:stack-repos}.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Roles across the four-repository sovereign computing stack.}
+    \label{tab:stack-repos}
+    \begin{tabularx}{\linewidth}{@{}l l X@{}}
+        \toprule
+        \textbf{Repository} & \textbf{Layer} & \textbf{Primary Responsibility} \\
+        \midrule
+        \vanguard & Governance \& Proofs & Unified \code{SysML v2} validation (\code{syster}), \code{@NormativeRef} traceability, \code{Z3} \code{SMT}, \code{ESBMC}, \code{TLA+}/\code{TLC}, \code{MISRA C++:2023}, \code{ASD-STE100}, coverage, sanitisers, and future \code{Lean 4} theorems. \\
+        \centurion & Sovereign Compiler & Native C++23 compiler toolchain (\code{ccc}) designed to remove external compiler opacity and host optional inline \code{EDAC} and \code{SWIFT} fault-tolerance passes. \\
+        \victorios & Microkernel OS & Verified \code{x86\_64} \code{SMP} microkernel, six isolated Ring-3 servers, freestanding \code{libc}/\code{libm}, sovereign \code{XCU} userland, software \code{RAM} \code{EDAC}, and $(V, K, S)$ redundancy groups. \\
+        \nessus & Sovereign EDA / FPGA & Native C++23 \code{VHDL}-to-bitstream toolchain (\code{lint} $\to$ \code{simulate} $\to$ \code{synthesise} $\to$ \code{pnr} $\to$ \code{bitgen}) targeting open-verified hardware safety voters and watchdogs. \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\section{Stack Architecture and Trust Boundaries}
+
+Figure~\ref{fig:stack} shows how design intent, formal proofs, software
+isolation, and external hardware safety logic interlock.
+Crucially, the trusted computing base (\code{TCB}) is explicitly bounded and
+recorded in \code{verification/tcb\_assumptions.md}.
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\small,
+        box/.style={draw=victNavy,rounded corners=2pt,minimum width=10.8cm,minimum height=1.05cm,align=center,line width=0.8pt},
+        sidebox/.style={draw=victTeal,fill=victTintTeal,rounded corners=2pt,minimum width=3.1cm,minimum height=2.5cm,align=center,line width=0.8pt}
+    ]
+        \node[box,fill=victLight] (reqs) at (0,5.2)
+            {\textbf{Human Intent \& \code{SysML v2} Models}\\[-1pt]{\scriptsize\color{victSlate}\code{models/sysml/} \textbullet\ \code{@NormativeRef} \textbullet\ \code{ModuleDagSpec}}};
+
+        \node[box,fill=victTintTeal,draw=victTeal] (user) at (0,3.8)
+            {\textbf{Ring-3 Sovereign Userland \& \code{libc}}\\[-1pt]{\scriptsize\color{victSlate}\code{/bin/sh}, 89 \code{XCU} utilities, \code{libc.a}/\code{libm.a}/\code{libc.so}, \code{ld-victorios.so}}};
+
+        \node[box,fill=white] (srv) at (0,2.4)
+            {\textbf{Isolated Ring-3 System Servers (PIE, RELRO-sealed)}\\[-1pt]{\scriptsize\color{victSlate}\code{init} \textbullet\ \code{drv} \textbullet\ \code{blk} \textbullet\ \code{vfs} \textbullet\ \code{net} \textbullet\ \code{posix} \textbullet\ $(V,K,S)$ failover \& voting}};
+
+        \node[box,fill=victNavy,text=white] (kern) at (0,1.0)
+            {\textbf{\victorios\ Ring-0 Microkernel (\code{3.0 MB} \code{kernel.elf})}\\[-1pt]{\scriptsize\color{victLight}\code{W\^{}X}, \code{SMEP}, \code{SMAP}, \code{PCID}, \code{VT-d}, \code{EDAC}, \code{RedundancyInfo}}};
+
+        \node[box,fill=victTintAmber,draw=victAmber] (hw) at (0,-0.4)
+            {\textbf{Physical Hardware \& UEFI Bootloader (\code{TCB})}\\[-1pt]{\scriptsize\color{victSlate}\code{BOOTX64.EFI}, multi-core \code{x86\_64} CPU, commodity DRAM, \code{AHCI}, \code{e1000}}};
+
+        % Side governance pillar
+        \node[sidebox,minimum height=6.6cm,font=\sffamily\scriptsize,text=victNavy] (vg) at (7.45,2.4)
+            {{\small\textbf{\vanguard}}\\[3pt]
+            Formal Gatekeeper\\[4pt]
+            \code{syster} (SysML v2)\\
+            \code{Z3} SMT\\
+            \code{ESBMC} BMC\\
+            \code{TLA+} / \code{TLC}\\
+            \code{MISRA C++:2023}\\
+            \code{ASD-STE100}\\
+            \code{gcov} \& Fuzz\\
+            \code{ASan} / \code{UBSan}\\[6pt]
+            \textbf{Roadmap:}\\
+            \code{Lean 4} (T5)\\
+            Refinement (T6)\\
+            Binary/ISA (T7)\\
+            FIT/MTTDL (T8)};
+
+        % External hardware voter node
+        \node[draw=victAmber,fill=victTintAmber,rounded corners=2pt,minimum width=10.8cm,minimum height=0.95cm,align=center,line width=0.8pt]
+            (fpga) at (0,-1.8)
+            {\textbf{Optional External \nessus\ Hardware Voter / Watchdog / Output Gate}\\[-1pt]{\scriptsize\color{victSlate}Verified \code{VHDL} on \code{Digilent Nexys2} (\code{XC3S500E}) today; open verified \code{RISC-V} silicon long-term}};
+
+        % Arrows
+        \draw[->,victNavy,thick] (reqs) -- (user);
+        \draw[->,victNavy,thick] (user) -- (srv);
+        \draw[->,victNavy,thick] (srv) -- (kern);
+        \draw[->,victNavy,thick] (kern) -- (hw);
+        \draw[->,victAmber,thick,dashed] (hw) -- node[right=3pt,font=\sffamily\scriptsize,color=victAmber] {heartbeats / output gate} (fpga);
+
+        % Vanguard arrows
+        \draw[->,victTeal,dashed,thick] (vg.west |- reqs) -- (reqs.east);
+        \draw[->,victTeal,dashed,thick] (vg.west |- srv) -- (srv.east);
+        \draw[->,victTeal,dashed,thick] (vg.west |- kern) -- (kern.east);
+    \end{tikzpicture}
+    \caption{Vertical stack architecture connecting \vanguard\ formal verification, \victorios\ Ring-0/Ring-3 isolation, and optional \nessus\ external hardware supervision.}
+    \label{fig:stack}
+\end{figure}
+
+\section{Microkernel Discipline and Lock Hierarchy}
+
+\victorios\ follows the microkernel minimality principle pioneered by
+\code{seL4}~\cite{klein2009sel4} and \code{MINIX 3}~\cite{herder2006minix3}.
+Hardware drivers, filesystems, networking, and \code{POSIX} personality logic
+execute as isolated, static position-independent executable (\code{PIE})
+Ring-3 servers with kernel-sealed \code{PT\_GNU\_RELRO} segments.
+All cross-domain communication passes through capability-checked synchronous
+\code{IPC} endpoints (\code{IpcMessage}, 72 bytes).
+
+Inside Ring~0, shared state follows a strict, statically typed lock hierarchy
+enforced via \code{IrqSpinLock<LockLevel>} and \code{SpinLock<LockLevel>}:
+
+\begin{itemize}[leftmargin=8mm]
+    \item \code{L2\_AddressSpace}: striped per-process page-table locks (\code{g\_vmLocks[16]}).
+    \item \code{L3\_EndpointAndFutex}: per-endpoint \code{IPC} and futex locks.
+    \item \code{L4\_Scheduler}: per-CPU run-queue scheduling lock.
+    \item \code{L5\_KernelHeap}: capability nodes, \code{edacLock}, and \code{redundancyLock}.
+    \item \code{L6\_PhysicalAllocator}: frame allocator and permanent quarantine bitmap.
+    \item \code{L7\_HardwareIo}: \code{IOAPIC}, entropy pool, wall clock, and console output.
+\end{itemize}
+
+Critically, \code{redundancyLock} is never acquired while holding
+\code{edacLock} or any \code{L2} address-space lock.
+Interrupt-context background tasks (\code{edacScrubTick} and
+\code{redundancyHeartbeatTick}) use non-blocking \code{tryLock()} exclusively
+to prevent deadlocks during timer preemption.
+
+All large zero-initialised kernel structures—including the 64~kB permanent
+quarantine bitmap, the \code{edacTracker} slot array, and the
+\code{redundancyTable}—reside inside \code{KernelBssStorage} (\code{NOBITS}
+\code{.bss}), keeping the on-disk \code{kernel.elf} image at \textbf{3.0~MB}.
+
+\section{Where \nessus\ Fits Today and Tomorrow}
+
+A \code{Spartan-3E XC3S500E} (\code{Digilent Nexys2}, roughly 4\,656 slices /
+10\,000 lookup tables) cannot host a 64-bit \code{SMP} \code{x86\_64}
+operating system directly.
+Its immediate role is therefore \emph{external hardware safety supervision}:
+watching heartbeats from a Primary and Hot-Standby \victorios\ pair over serial
+or \code{GPIO}, physically gating output lines, and enforcing failover even
+after a total \code{CPU}, \code{RAM}, or \code{UEFI} lockup.
+Because \nessus\ synthesises \code{VHDL} through its own sovereign,
+\vanguard-checked toolchain, the decision module carries zero vendor
+\code{EDA} black boxes.
+Long term, extending \nessus\ with a larger open-bitstream \code{FPGA} device
+database enables synthesising an open 64-bit \code{RISC-V} core to remove
+closed \code{x86\_64} silicon and \code{UEFI} from the \code{TCB} entirely.

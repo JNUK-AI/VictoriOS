@@ -9,6 +9,8 @@ It runs a sovereign, self-assessed base `POSIX.1-2024` (Issue 8) userland with z
 Every kernel module, server, and library function traces back to `SysML` v2 models and automated proofs.
 Optional software `EDAC` protects aging `DRAM` with configurable `CRC32C`, Hamming `SECDED`, replica failover, frame quarantine, and `/proc/edac` telemetry.
 Configurable `(V, K, S)` redundancy groups add Active-Standby failover, Dual-Core Lockstep, `TMR` voting, Simplex fallback, and `/proc/redundancy` telemetry.
+
+See [docs/handbook/README.md](docs/handbook/README.md) for the living LaTeX manifesto and assurance handbook (`docs/handbook/victorios-handbook.tex`).
 Branch `beagle` always contains the Core OS of VictoriOS, without external `userspace/libs/` packages.
 
 ---

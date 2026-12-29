@@ -1,0 +1,96 @@
+\chapter{The Nine-Tier Assurance Ladder and Live Verification Ledger}
+\label{chap:ladder}
+
+A single proof tool cannot establish every property an operating system needs.
+\vanguard\ organises assurance into nine complementary tiers (\code{T1}--\code{T9}).
+Each tier tracks two monotonic governance gauges:
+
+\begin{enumerate}[leftmargin=8mm]
+    \item \textbf{Exemplar Floor (Breadth Ratchet):} Once a tier reaches at
+    least one passing, non-vacuous proof in continuous integration, it may
+    never regress to zero.
+    \item \textbf{Depth Percentage (Coverage Ratchet):} Percentage of
+    subsystems, requirements, or \code{TCB} bytes formally proven at each tier
+    rises monotonically over time.
+\end{enumerate}
+
+\section{The Nine-Tier Ladder}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\footnotesize,
+        done/.style={draw=victTeal,fill=victTintTeal,rounded corners=2pt,text width=14.4cm,minimum height=0.68cm,inner xsep=7pt,align=left,line width=0.8pt},
+        road/.style={draw=victAmber,fill=victTintAmber,rounded corners=2pt,text width=14.4cm,minimum height=0.68cm,inner xsep=7pt,align=left,line width=0.7pt,dashed}
+    ]
+        \node[done] (t9) at (0,6.4) {\textbf{T9 \textbullet\ Empirical \& Fault Injection} \hfill \textit{ACTIVE} --- \code{GTest}, \code{ASan}/\code{UBSan}, \code{libFuzzer}, \code{QEMU -smp 4}};
+        \node[road] (t8) at (0,5.6) {\textbf{T8 \textbullet\ Quantitative Reliability / FIT} \hfill \textit{ROADMAP} --- executable \code{CTMC} / \code{PRISM} bounds};
+        \node[road] (t7) at (0,4.8) {\textbf{T7 \textbullet\ Binary / Assembly ISA} \hfill \textit{ROADMAP} --- \code{x86\_64} translation validation \& \code{clflush} stubs};
+        \node[road] (t6) at (0,4.0) {\textbf{T6 \textbullet\ Spec-to-Code Refinement} \hfill \textit{ROADMAP} --- C++23 $\leftrightarrow$ \code{Lean 4} semantic equivalence};
+        \node[road] (t5) at (0,3.2) {\textbf{T5 \textbullet\ Unbounded Theorem Proving} \hfill \textit{ROADMAP} --- \code{sorry}-free \code{Lean 4}~\cite{demoura2021lean4} proofs};
+        \node[done] (t4) at (0,2.4) {\textbf{T4 \textbullet\ Concurrency \& Liveness} \hfill \textit{ACTIVE} --- \code{TLA+} / \code{TLC}~\cite{lamport2002tla} protocol model checks};
+        \node[done] (t3) at (0,1.6) {\textbf{T3 \textbullet\ C++23 Code BMC} \hfill \textit{ACTIVE} --- \code{ESBMC --z3 --unsigned-overflow-check} + vacuity};
+        \node[done] (t2) at (0,0.8) {\textbf{T2 \textbullet\ SMT Bitvector / Algebra} \hfill \textit{ACTIVE} --- \code{Z3} universal \code{unsat}/\code{sat} proofs};
+        \node[done] (t1) at (0,0.0) {\textbf{T1 \textbullet\ SysML v2 \& Traceability} \hfill \textit{ACTIVE} --- \code{syster}, \code{@NormativeRef}, \code{ModuleDagSpec}, 0 orphans};
+    \end{tikzpicture}
+    \caption{The nine-tier \vanguard\ assurance ladder distinguishing active, CI-verified tiers (\code{T1}--\code{T4}, \code{T9}) from roadmap tiers (\code{T5}--\code{T8}).}
+    \label{fig:ladder}
+\end{figure}
+
+\section{Live Verification Ledger (Commit \texorpdfstring{\code{\handbookBaselineCommit}}{\handbookBaselineCommit})}
+
+Every value in Table~\ref{tab:ledger} was directly observed on commit
+\code{\handbookBaselineCommit} of branch \code{\handbookBaselineBranch}.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Observed verification metrics for \victorios\ at commit \code{\handbookBaselineCommit}.}
+    \label{tab:ledger}
+    \begin{tabularx}{\linewidth}{@{}l l r >{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Tier} & \textbf{Gate / Proof Artefact} & \textbf{Status} & \textbf{Observed Evidence} \\
+        \midrule
+        T1 & \code{SysML v2} (\code{syster}) & PASS & 23 files validated; 58 syscalls, 214 \code{IPC} ops, 29 layout constants aligned. \\
+        T1 & Traceability \& zero-orphan & PASS & 909 requirements (100\% cited); 72 parents, 837 leaves; 406 files, 0 orphans. \\
+        T1 & \code{ModuleDagSpec} (\code{dag}) & PASS & Acyclic header graph across all 15 modules under \code{include/victorios/}. \\
+        T1 & \code{ASD-STE100} \& \code{MISRA} & PASS & 404 files (32\,472 sentences); 32 Python + 195 C++23 files, 0 findings. \\
+        \midrule
+        T2 & \code{edac\_codecs\_proof.py} & PASS & All 72 1-bit flips + all 2\,556 2-bit pairs (\code{unsat}), replica \& clamp, non-vacuity. \\
+        T2 & \code{edac\_quarantine\_proof.py} & PASS & Permanent quarantine invariants (\code{unsat}) + non-vacuity \code{sat} witnesses. \\
+        T2 & \code{redundancy\_quorum\_proof.py} & PASS & 12 \code{unsat} (quorum uniqueness, \code{TMR}, lockstep, cutover, clamp) + 2 \code{sat}. \\
+        T2 & \code{syscall\_bounds\_proof.py} & PASS & Canonical user-range and \code{STAR}/\code{FMASK} bounds (\code{unsat} + \code{sat}). \\
+        \midrule
+        T3 & \code{edac\_tracker\_bmc.cpp} & PASS & 0/475 failed (2.2~s) + \code{VANGUARD\_VACUITY\_PROBE} counterexample. \\
+        T3 & \code{edac\_codecs\_bmc.cpp} & PASS & 0/92 failed (5.5~s) + vacuity probe counterexample. \\
+        T3 & \code{edac\_config\_bmc.cpp} & PASS & 0/229 failed (67.0~s) + vacuity probe counterexample. \\
+        T3 & \code{phys\_alloc\_bmc.cpp} & PASS & 0/360 failed (1.1~s) + vacuity probe counterexample. \\
+        T3 & \code{redundancy\_config\_bmc.cpp} & PASS & 0/192 failed (5.5~s) + vacuity probe counterexample. \\
+        T3 & \code{redundancy\_group\_bmc.cpp} & PASS & 0/429 failed (1.2~s) + vacuity probe counterexample. \\
+        \midrule
+        T4 & \code{EdacLifecycle.tla} (\code{TLC}) & PASS & 98 states, 36 distinct, depth 9, 0 errors. \\
+        T4 & \code{RedundancyGroup.tla} (\code{TLC}) & PASS & 57 states, 15 distinct, depth 5, 0 errors. \\
+        \midrule
+        T9 & Host \code{GTest} suite & PASS & 448/448 tests across 85 suites (224~ms). \\
+        T9 & Host \code{gcov} coverage & PASS & 93.1\% lines, 96.8\% functions, 78.2\% branches. \\
+        T9 & Sanitisers \& \code{libFuzzer} & PASS & 70/70 completeness; 2 fuzzers (5\,000 runs each); 3 \code{ASan+UBSan} suites. \\
+        T9 & \code{QEMU} runtime suites & PASS & \code{test\_boot.py}, \code{test\_smp\_boot.py} (\code{-smp 4}), all 89 \code{XCU} utilities. \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{artefactbox}{Next High-Value Assurance Milestones}
+    \begin{enumerate}[leftmargin=7mm,itemsep=2pt]
+        \item \textbf{Tier T5 (\code{Lean 4}):} Unbounded \code{sorry}-free
+        theorems for \code{EdacQuarantine.lean} (arbitrary $N$ frames) and
+        \code{RedundancyQuorum.lean} (arbitrary $(V, K, S)$ groups).
+        \item \textbf{Tier T8 (Executable \code{FIT}/\code{MTTDL}):} Automated
+        \code{CTMC} solver generating Table~\ref{tab:fit-comparison} directly
+        during verification.
+        \item \textbf{Unified Reliability Presets:} Single \code{CMake} knob
+        coordinating \code{EDAC} and $(V, K, S)$ presets:\\
+        \code{-DVICTORIOS\_RELIABILITY\_PROFILE=performance|aging\_ram|extreme\_assurance}.
+        \item \textbf{External \nessus\ Hardware Gate:} Verified \code{VHDL}
+        watchdog and output gate on \code{Digilent Nexys2} (\code{XC3S500E}).
+    \end{enumerate}
+\end{artefactbox}

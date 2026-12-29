@@ -54,3 +54,10 @@ flowchart LR
 - Overview: [README.md](README.md)
 - Engineering Rules: [AGENTS.md](AGENTS.md)
 - Root Architecture: [../../../ARCHITECTURE.md](../../../ARCHITECTURE.md)
+
+## Sparse attention score storage
+
+The backend checks the product of batch size, score stride and element size before it allocates scratch storage.
+It reuses a sufficient buffer. For growth, it bounds rounding and releases its old reference before allocation.
+Pending commands can retain the old storage. If allocation fails, the empty slot allows a later retry.
+See [the storage report](../../../docs/reports/commits/2026-12-29-sparse-score-storage.md) for the limits of `OCL-003-28` and `OCL-003-29`.

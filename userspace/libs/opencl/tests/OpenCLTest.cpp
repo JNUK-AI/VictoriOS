@@ -4461,6 +4461,71 @@ TEST(OpenCLTest, SparseScorePartners)
     }
 }
 
+/// @brief Check release order, failure recovery and reuse of sparse scores.
+/// @details `OCL-003-29` permits one application reference during growth.
+TEST(OpenCLTest, SparseScoreLifetime)
+{
+    static int token {};
+    static unsigned live {};
+    live = 1U;
+    opencl::ApiTable api {};
+    opencl::ClMem buffer = reinterpret_cast<opencl::ClMem>(&token);
+    std::size_t bytes    = 64U;
+    using opencl::detail::ensureQsaScratch;
+    EXPECT_TRUE(ensureQsaScratch(api, nullptr, buffer, bytes, 32U));
+    EXPECT_FALSE(ensureQsaScratch(api, nullptr, buffer, bytes, 128U));
+    api.releaseMemObject = [](opencl::ClMem) -> opencl::ClInt { return -1; };
+    EXPECT_FALSE(ensureQsaScratch(api, nullptr, buffer, bytes, 128U));
+    EXPECT_NE(buffer, nullptr);
+    EXPECT_EQ(bytes, 64U);
+    api.releaseMemObject = [](opencl::ClMem) -> opencl::ClInt {
+        --live;
+        return opencl::clSuccess;
+    };
+    api.createBuffer
+        = [](opencl::ClContext, opencl::ClMemFlags, std::size_t size, void*, opencl::ClInt* error) -> opencl::ClMem {
+        EXPECT_EQ(live, 0U);
+        EXPECT_EQ(size, 128U);
+        *error = -4;
+        return nullptr;
+    };
+    EXPECT_FALSE(ensureQsaScratch(api, nullptr, buffer, bytes, 128U));
+    EXPECT_EQ(bytes, 0U);
+    EXPECT_EQ(buffer, nullptr);
+    api.createBuffer
+        = [](opencl::ClContext, opencl::ClMemFlags, std::size_t, void*, opencl::ClInt* error) -> opencl::ClMem {
+        ++live;
+        *error = opencl::clSuccess;
+        return reinterpret_cast<opencl::ClMem>(&token);
+    };
+    EXPECT_TRUE(ensureQsaScratch(api, nullptr, buffer, bytes, 128U));
+    EXPECT_TRUE(ensureQsaScratch(api, nullptr, buffer, bytes, 128U));
+    EXPECT_EQ(live, 1U);
+    EXPECT_EQ(bytes, 128U);
+    EXPECT_NE(buffer, nullptr);
+}
+
+/// @brief Check cold, incremental and near-limit score allocations.
+/// @details OCL-003-28 bounds transient storage for the 131072-token prefill.
+TEST(OpenCLTest, SparseScoreGrowth)
+{
+    using opencl::detail::scoreCapacity;
+    constexpr std::size_t unit  = 1024U * 1024U;
+    constexpr std::size_t limit = std::numeric_limits<std::size_t>::max();
+    EXPECT_EQ(scoreCapacity(0, 3 * unit), 3 * unit);
+    EXPECT_EQ(scoreCapacity(3 * unit, 4 * unit), 4 * unit);
+    EXPECT_EQ(scoreCapacity(3 * unit, 5 * unit), 6 * unit);
+    EXPECT_EQ(scoreCapacity(96 * unit, 97 * unit), 128 * unit);
+    EXPECT_EQ(scoreCapacity(128 * unit, unit), 128 * unit);
+    EXPECT_EQ(scoreCapacity(limit / 2 + 1, limit), limit);
+    std::size_t capacity = 0;
+    for (std::size_t chunk = 3; chunk <= 128; ++chunk) {
+        capacity = scoreCapacity(capacity, chunk * unit);
+        EXPECT_GE(capacity, chunk * unit);
+        EXPECT_LE(capacity, 128 * unit);
+    }
+}
+
 /// @brief Verify sparse launch geometry and fallback shapes.
 /// @details Each wave writes one complete partial per split under OCL-003-16.
 TEST(OpenCLTest, SparseWaveGroups)

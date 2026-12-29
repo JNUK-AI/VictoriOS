@@ -2,6 +2,7 @@
 #include "OpenCLBackendInternal.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -173,7 +174,11 @@ struct QsaScoreKernels {
 {
     return a.has_value() && b.has_value() && c.has_value() && d.has_value();
 }
+
+} // namespace
+
 /// @brief Grows `buf` to hold at least `needBytes`, reallocating on growth.
+/// @details `OCL-003-29` discards obsolete scores before growth. Queued commands retain their own references.
 /// @param[in] api Resolved OpenCL API table.
 /// @param[in] ctx Active OpenCL context.
 /// @param[in,out] buf Existing scratch buffer handle.
@@ -181,25 +186,44 @@ struct QsaScoreKernels {
 /// @param[in] needBytes Minimum required bytes.
 /// @return `true` on success, or `false` on allocation failure.
 /// @throws None (noexcept).
-/// @satisfies OCL-003-16
-[[nodiscard]] bool ensureQsaScratch(
+/// @satisfies OCL-003-29
+bool detail::ensureQsaScratch(
     const ApiTable& api, ClContext ctx, ClMem& buf, std::size_t& cap, std::size_t needBytes) noexcept
 {
     if (needBytes <= cap)
         return true;
-    const std::size_t newCap = std::max<std::size_t>(needBytes, cap * 2);
-    ClInt err                = clSuccess;
-    ClMem next               = api.createBuffer(ctx, clMemReadWrite, newCap, nullptr, &err);
-    if ((err != clSuccess) || !(next != nullptr))
+    const std::size_t newCap = scoreCapacity(cap, needBytes);
+    // OpenCL clReleaseMemObject. Subsequent dispatches overwrite every required score.
+    if ((buf != nullptr) && (!api.releaseMemObject || (api.releaseMemObject(buf) != clSuccess)))
         return false;
-    if ((buf != nullptr) && api.releaseMemObject)
-        (void)api.releaseMemObject(buf);
+    buf        = nullptr;
+    cap        = 0;
+    ClInt err  = clSuccess;
+    ClMem next = api.createBuffer(ctx, clMemReadWrite, newCap, nullptr, &err);
+    if ((err != clSuccess) || (next == nullptr))
+        return false;
     buf = next;
     cap = newCap;
     return true;
 }
 
-} // namespace
+/// @brief Bound the sparse score allocation without shrinking a live buffer.
+/// @details `OCL-003-28` limits geometric growth to the next power of two when representable.
+/// @param[in] current Existing capacity in bytes.
+/// @param[in] required Checked score matrix size in bytes.
+/// @return Sufficient capacity without arithmetic wrap.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-28
+std::size_t detail::scoreCapacity(std::size_t current, std::size_t required) noexcept
+{
+    if (required <= current)
+        return current;
+    // OCL-003-28. A large jump needs no speculative growth. Guard both doubling and std::bit_ceil.
+    constexpr std::size_t half = std::numeric_limits<std::size_t>::max() / 2U;
+    if ((current > half) || (required > half + 1U) || (required > current * 2U))
+        return required;
+    return std::min(current * 2U, std::bit_ceil(required));
+}
 
 /// @brief Choose the workgroup size for sparse Split-K decode.
 /// @details Group eight query heads that share a cache head on the profiled `Q4_0` shape (`OCL-003-16`).
@@ -380,13 +404,15 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::qsaScoreAndSelectTopK(
     ClMem b[4] {};
     if (const std::expected<void, compute::ErrorCode> ok = requireBuffers(
             { { params.outSelectedIndices, *idxBytes, &b[0] }, { params.outSelectedCounts, *cntBytes, &b[1] },
-                { params.idxQ, *qBytes, &b[2] }, { params.idxKPoolCache, maxPools == 0 ? 0 : *poolBytes, &b[3] } });
+                { params.idxQ, *qBytes, &b[2] }, { params.idxKPoolCache, *poolBytes, &b[3] } });
         !ok)
         return ok;
     const std::size_t scoreStride = std::max<std::size_t>(1, maxPools);
     if (maxPools > topPools) {
-        if (!ensureQsaScratch(
-                m_lib.api(), m_context, m_qsaScoresBuf, m_qsaScoresCap, params.batch * scoreStride * sizeof(float)))
+        const std::optional<std::size_t> bytes = floatBytes3D(params.batch, scoreStride, 1U);
+        if (!bytes)
+            return std::unexpected(compute::ErrorCode::InvalidSize);
+        if (!detail::ensureQsaScratch(m_lib.api(), m_context, m_qsaScoresBuf, m_qsaScoresCap, *bytes))
             return std::unexpected(compute::ErrorCode::BackendFailure);
         const QsaScoreKernels kernels { m_kQsaScorePoolsWmma, m_kQsaScorePoolsWave32, m_kQsaScorePools };
         const ClMem scoreBufs[3] { m_qsaScoresBuf, b[2], b[3] };

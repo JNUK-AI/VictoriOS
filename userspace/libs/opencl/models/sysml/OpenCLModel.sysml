@@ -816,6 +816,26 @@ package OpenCLRequirements {
         doc /* The sparse attention dispatcher shall map each query head to one wave per split within the partial buffer bounds. */
     }
 
+    requirement def <'OCL-003-28'> ScoreScratchOCL003Leaf28 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "clCreateBuffer";
+            normType = "shall";
+        }
+        doc /* The backend shall bound sparse score buffer growth by the next representable power of two covering the required bytes. */
+    }
+
+    requirement def <'OCL-003-29'> ScoreLifetimeOCL003Leaf29 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "clReleaseMemObject";
+            normType = "shall";
+        }
+        doc /* The backend shall release obsolete sparse score storage before replacement and retain an empty slot on allocation failure. */
+    }
+
     requirement def <'OCL-003-17'> OpenCLBackendMatMulOCL003Leaf17 {
         @NormativeRef {
             'standard' = "OpenCL 3.0";
@@ -2238,6 +2258,44 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : OpenCLBackendAttentionBatchOCL003Leaf16;
+        }
+    }
+
+    verification def TraceOCL00328 {
+        doc /* Traces leaf requirement OCL-003-28 to userspace/libs/opencl/src/OpenCLBackendAttentionBatch.cpp. */
+        @VerificationTrace {
+            requirementId = "OCL-003-28";
+            parentRequirementId = "OCL-003";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/src/OpenCLBackendAttentionBatch.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : ScoreScratchOCL003Leaf28;
+        }
+    }
+
+    verification def TraceOCL00329 {
+        doc /* Traces leaf requirement OCL-003-29 to userspace/libs/opencl/src/OpenCLBackendAttentionBatch.cpp. */
+        @VerificationTrace {
+            requirementId = "OCL-003-29";
+            parentRequirementId = "OCL-003";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/src/OpenCLBackendAttentionBatch.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "userspace/libs/opencl/verification/tla/OpenCLBackend.tla";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : ScoreLifetimeOCL003Leaf29;
         }
     }
 

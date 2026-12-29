@@ -75,6 +75,28 @@ struct KeySubmission {
 /// @satisfies OCL-003-23
 [[nodiscard]] bool useTallQ80(std::size_t rows, std::size_t cols, bool available) noexcept;
 
+/// @brief Grows `buf` to hold at least `needBytes`, reallocating on growth.
+/// @details `OCL-003-29` discards obsolete scores before growth. Queued commands retain their own references.
+/// @param[in] api Resolved OpenCL API table.
+/// @param[in] ctx Active OpenCL context.
+/// @param[in,out] buf Existing scratch buffer handle.
+/// @param[in,out] cap Existing capacity in bytes.
+/// @param[in] needBytes Minimum required bytes.
+/// @return `true` on success, or `false` on allocation failure.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-29
+[[nodiscard]] bool ensureQsaScratch(
+    const ApiTable& api, ClContext ctx, ClMem& buf, std::size_t& cap, std::size_t needBytes) noexcept;
+
+/// @brief Bound the sparse score allocation without shrinking a live buffer.
+/// @details `OCL-003-28` limits geometric growth to the next power of two when representable.
+/// @param[in] current Existing capacity in bytes.
+/// @param[in] required Checked score matrix size in bytes.
+/// @return Sufficient capacity without arithmetic wrap.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-28
+[[nodiscard]] std::size_t scoreCapacity(std::size_t current, std::size_t required) noexcept;
+
 /// @brief Choose the workgroup size for sparse Split-K decode.
 /// @details Group eight query heads that share a cache head on the profiled `Q4_0` shape (`OCL-003-16`).
 /// @param[in] params Validated sparse attention dimensions and storage format.

@@ -692,6 +692,33 @@ UploadInv ==
            /\ (allowed => (readDone \/ waited \/ base >= used))
            /\ ((~allowed \/ ~success) => cursor = pending)
 
+(* OCL-003-28. Model byte counts in MiB for the long prefill run. *)
+ScoreScratchInv ==
+    \A need \in {3,4,5,7,9,17,33,65,97,128}, old \in {0,3,4,8,16,32,64,96} :
+        LET powers == {1,2,4,8,16,32,64,128}
+            ceiling == CHOOSE x \in powers : x >= need /\ x < 2 * need
+            target == IF old * 2 < need THEN need ELSE
+                      IF old * 2 < ceiling THEN old * 2 ELSE ceiling
+        IN (need > old) =>
+            /\ need <= target
+            /\ target <= ceiling
+            /\ target <= 128
+            /\ (old = 96 => target = 128)
+
+(* OCL-003-29. Count application references. Commands already in the queue
+   keep their own references until completion. *)
+ScoreLifetimeInv ==
+    \A old \in {0,64,128}, need \in {1,128}, released, allocated \in BOOLEAN :
+        LET grow == need > old
+            canCreate == grow /\ (old = 0 \/ released)
+            retained == IF canCreate THEN 0 ELSE old
+            fresh == IF canCreate /\ allocated THEN need ELSE 0
+            finalCap == retained + fresh
+        IN /\ (fresh > 0 => retained = 0)
+           /\ (canCreate /\ ~allocated => finalCap = 0)
+           /\ (~canCreate => finalCap = old)
+           /\ (canCreate /\ allocated => finalCap >= need)
+
 (* -------------------- Temporal Properties -------------------- *)
 
 EventuallyClosedCleanly ==

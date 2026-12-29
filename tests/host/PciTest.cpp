@@ -127,3 +127,59 @@ TEST(PciTest, FindsAhciControllerByClassAndDecodesBar5)
     PciDeviceLocation missing {};
     EXPECT_FALSE(PciConfigSpace<MockPciPortIo>::findDeviceByClass(0x02U, 0x00U, 0x00U, missing));
 }
+
+TEST(PciTest, PreservesRw1cStatusBitsWhenEnablingBusMaster)
+{
+    MockPciPortIo::reset();
+    // Status upper half contains R/W1C bits (e.g. 0xF900); lower half has IO space enabled (0x0001).
+    setPciReg(2U, 0U, kPciRegCommandStatus, 0xF9000001U);
+    PciConfigSpace<MockPciPortIo>::enableBusMasterAndMemory(0U, 2U, 0U);
+    const uint32_t after = PciConfigSpace<MockPciPortIo>::readConfig32(0U, 2U, 0U, kPciRegCommandStatus);
+    EXPECT_EQ(after, 0x00000007U);
+}
+
+TEST(PciTest, TraversesMultiBusBridgesSafelyAndFindsDualI210)
+{
+    MockPciPortIo::reset();
+    auto setBusReg = [](uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val) {
+        MockPciPortIo::regs[PciConfigSpace<MockPciPortIo>::encodeAddress(bus, dev, fn, off)] = val;
+    };
+
+    // Root port 00:1c.2 -> bus 5 (Intel I210 #1)
+    setBusReg(0U, 0x1CU, 0U, kPciRegVendorDevice, (0x8D10U << 16U) | 0x8086U);
+    setBusReg(0U, 0x1CU, 0U, kPciRegHeaderType, 0x00810000U); // multi-function Type-1 bridge
+    setBusReg(0U, 0x1CU, 0U, kPciRegBusNumbers, 0x00040400U);
+    setBusReg(0U, 0x1CU, 2U, kPciRegVendorDevice, (0x8D14U << 16U) | 0x8086U);
+    setBusReg(0U, 0x1CU, 2U, kPciRegHeaderType, 0x00010000U);
+    setBusReg(0U, 0x1CU, 2U, kPciRegBusNumbers, 0x00050500U);
+    // Root port 00:1c.3 -> bus 6 (Intel I210 #2)
+    setBusReg(0U, 0x1CU, 3U, kPciRegVendorDevice, (0x8D16U << 16U) | 0x8086U);
+    setBusReg(0U, 0x1CU, 3U, kPciRegHeaderType, 0x00010000U);
+    setBusReg(0U, 0x1CU, 3U, kPciRegBusNumbers, 0x00060600U);
+
+    // Malformed cyclic bridge on bus 4 looping back to bus 0.
+    setBusReg(4U, 0U, 0U, kPciRegVendorDevice, (0x1234U << 16U) | 0x8086U);
+    setBusReg(4U, 0U, 0U, kPciRegHeaderType, 0x00010000U);
+    setBusReg(4U, 0U, 0U, kPciRegBusNumbers, 0x00000004U);
+
+    // Dual Intel I210 GbE controllers behind root ports.
+    setBusReg(5U, 0U, 0U, kPciRegVendorDevice, (0x1533U << 16U) | 0x8086U);
+    setBusReg(5U, 0U, 0U, kPciRegBar0, 0xFBD00000U);
+    setBusReg(5U, 0U, 0U, kPciRegInterrupt, 0x00000112U);
+    setBusReg(6U, 0U, 0U, kPciRegVendorDevice, (0x1533U << 16U) | 0x8086U);
+    setBusReg(6U, 0U, 0U, kPciRegBar0, 0xFBC00000U);
+    setBusReg(6U, 0U, 0U, kPciRegInterrupt, 0x00000113U);
+
+    PciDeviceLocation nics[4] {};
+    const size_t count = PciConfigSpace<MockPciPortIo>::findDevicesAllBuses(0x8086U, 0x1533U, nics, 4U);
+    ASSERT_EQ(count, 2U);
+    EXPECT_EQ(nics[0].bus, 5U);
+    EXPECT_EQ(nics[0].bar0, 0xFBD00000ULL);
+    EXPECT_EQ(nics[1].bus, 6U);
+    EXPECT_EQ(nics[1].bar0, 0xFBC00000ULL);
+
+    PciDeviceLocation single {};
+    ASSERT_TRUE(PciConfigSpace<MockPciPortIo>::findDeviceAllBuses(0x8086U, 0x1533U, single));
+    EXPECT_EQ(single.bus, 5U);
+    EXPECT_FALSE(PciConfigSpace<MockPciPortIo>::findDeviceByClassAllBuses(0x03U, 0x00U, 0x00U, single));
+}

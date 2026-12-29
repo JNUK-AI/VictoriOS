@@ -532,4 +532,44 @@ package VictoriosCoreHeadersGranularityRequirements {
         doc /* The ExecOps header shall provide core interface declarations for group 02. */
     }
 
+    requirement def <'VICTORIOS-HAL-PCIE-001'> PcieEcamAndMsiFramework {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The PCIe framework shall parse MCFG segments, walk capabilities, and encode MSI descriptors safely. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-01'> PcieEcamAndMsiFrameworkLeaf01 {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The AcpiMcfgParser type shall decode bounded MCFG segment allocations and reject malformed table lengths. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-02'> PcieEcamAndMsiFrameworkLeaf02 {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The PcieEcamSpace type shall compute bounded ECAM offsets and walk capability lists without cycles. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-03'> PcieEcamAndMsiFrameworkLeaf03 {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The PcieMsiEncoder type shall encode LAPIC MSI messages and mask MSI-X entries before programming. */
+    }
+
 }

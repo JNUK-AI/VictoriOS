@@ -1,0 +1,354 @@
+#pragma once
+
+#include "audio/generic/hda/HdaTypes.hpp"
+#include "victorios/hal/LocalApic.hpp"
+#include "victorios/hal/Pci.hpp"
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace audio::generic::hda {
+
+/// @brief Probe one `PCI` `BDF` slot for an `HDA` controller.
+/// @tparam PciIo 32-bit `PCI` configuration transport satisfying `PortIo32Device`.
+/// @param bus Zero-based `PCI` bus number.
+/// @param device Zero-based `PCI` device slot `[0..31]`.
+/// @param function Zero-based `PCI` function index `[0..7]`.
+/// @param outInfo Populated descriptor on match.
+/// @return True when a valid `HDA` controller is discovered.
+/// @satisfies VICTORIOS-DRV-HDA-003-01
+template <victorios::hal::PortIo32Device PciIo>
+bool probeHdaPci(uint8_t bus, uint8_t device, uint8_t function, HdaDeviceInfo& outInfo) noexcept
+{
+    outInfo = HdaDeviceInfo {};
+    if ((device >= 32U) || (function >= 8U))
+        return false;
+    using Pci          = victorios::hal::PciConfigSpace<PciIo>;
+    const uint32_t ids = Pci::readConfig32(bus, device, function, kPciRegVendorDevice);
+    if (static_cast<uint16_t>(ids & 0xFFFFU) == 0xFFFFU)
+        return false;
+    if (!isHdaPciClass(Pci::readConfig32(bus, device, function, kPciRegClassRev)))
+        return false;
+    const uint64_t bar0 = decodeHdaBar0(Pci::readConfig32(bus, device, function, kPciRegBar0Low),
+        Pci::readConfig32(bus, device, function, kPciRegBar0High));
+    if (bar0 == 0ULL)
+        return false;
+    const uint32_t irqWord = Pci::readConfig32(bus, device, function, kPciRegInterrupt);
+    outInfo.bus            = bus;
+    outInfo.device         = device;
+    outInfo.function       = function;
+    outInfo.irqLine        = static_cast<uint8_t>(irqWord & 0xFFU);
+    outInfo.vendorId       = static_cast<uint16_t>(ids & 0xFFFFU);
+    outInfo.deviceId       = static_cast<uint16_t>(ids >> 16U);
+    outInfo.bar0Phys       = bar0;
+    return true;
+}
+
+/// @brief Discover all `HDA` controllers across reachable `PCI` buses (`00:1b.0`, `01:00.1`).
+/// @tparam PciIo 32-bit `PCI` configuration transport satisfying `PortIo32Device`.
+/// @param outInfos Destination array receiving discovered controller records.
+/// @param maxCount Capacity of `outInfos`.
+/// @return Number of matching controllers written.
+/// @satisfies VICTORIOS-DRV-HDA-003-01
+template <victorios::hal::PortIo32Device PciIo> size_t probeAllHdaPci(HdaDeviceInfo* outInfos, size_t maxCount) noexcept
+{
+    if ((outInfos == nullptr) || (maxCount == 0U))
+        return 0U;
+    using Pci = victorios::hal::PciConfigSpace<PciIo>;
+    uint8_t buses[256] {};
+    const size_t busCount = Pci::discoverReachableBuses(buses, 256U);
+    size_t found          = 0U;
+    for (size_t b = 0U; (b < busCount) && (found < maxCount); ++b) {
+        for (uint8_t dev = 0U; (dev < 32U) && (found < maxCount); ++dev) {
+            const uint32_t id0 = Pci::readConfig32(buses[b], dev, 0U, kPciRegVendorDevice);
+            if (static_cast<uint16_t>(id0 & 0xFFFFU) == 0xFFFFU)
+                continue;
+            const uint32_t hdr  = Pci::readConfig32(buses[b], dev, 0U, victorios::hal::kPciRegHeaderType);
+            const uint8_t maxFn = static_cast<uint8_t>((((hdr >> 16U) & 0x80U) != 0U) ? 8U : 1U);
+            for (uint8_t fn = 0U; (fn < maxFn) && (found < maxCount); ++fn) {
+                HdaDeviceInfo info {};
+                if (probeHdaPci<PciIo>(buses[b], dev, fn, info))
+                    outInfos[found++] = info;
+            }
+        }
+    }
+    return found;
+}
+
+/// @brief Enable `MMIO` decoding and bus mastering without clearing status bits.
+/// @tparam PciIo 32-bit `PCI` configuration transport satisfying `PortIo32Device`.
+/// @param info Validated descriptor from `probeHdaPci()`.
+/// @return True when coordinates are valid and command bits are updated.
+/// @satisfies VICTORIOS-DRV-HDA-003-01
+template <victorios::hal::PortIo32Device PciIo> bool enableHdaPci(const HdaDeviceInfo& info) noexcept
+{
+    if ((info.device >= 32U) || (info.function >= 8U) || (info.bar0Phys == 0ULL))
+        return false;
+    using Pci          = victorios::hal::PciConfigSpace<PciIo>;
+    const uint32_t reg = Pci::readConfig32(info.bus, info.device, info.function, kPciRegCommandStatus);
+    Pci::writeConfig32(
+        info.bus, info.device, info.function, kPciRegCommandStatus, (reg & 0x0000FFFFU) | kPciCmdMemAndBusMaster);
+    return true;
+}
+
+/// @brief Freestanding shared Intel and `AMD` `HDA` controller driver.
+/// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
+/// @tparam PollLimit Maximum bounded iterations during reset and verb polling.
+/// @satisfies VICTORIOS-DRV-HDA-003-01
+template <victorios::hal::MmioDevice Mmio, uint32_t PollLimit = kDefaultPollLimit> class HdaDriver final {
+public:
+    /// @brief Construct an uninitialised `HDA` driver instance.
+    constexpr HdaDriver() noexcept = default;
+
+    /// @brief Reset the controller, discover codecs, and initialise `CORB` and `RIRB`.
+    /// @param mmioBase Mapped virtual base address of `BAR0`.
+    /// @param dmaVirt Virtual base address of the contiguous `8 kB` `DMA` pool.
+    /// @param dmaPhys Physical base address of `dmaVirt` (`128 B` aligned).
+    /// @return `HdaStatus::Ok` on success, or a typed error code.
+    /// @satisfies VICTORIOS-DRV-HDA-003-02
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores non-const dmaVirt handle
+    HdaStatus initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
+    {
+        m_initialized = false;
+        if ((mmioBase == 0U) || (dmaVirt == nullptr))
+            return HdaStatus::InvalidArgument;
+        m_mmioBase          = mmioBase;
+        const uint32_t gcap = static_cast<uint32_t>(readMmio16(mmioBase, kRegGcap));
+        if (!validateHdaDmaLayout(dmaPhys, kHdaDmaBytes, gcap))
+            return HdaStatus::DmaLayoutError;
+        if (!resetController())
+            return HdaStatus::Timeout;
+        m_inputStreams  = static_cast<uint8_t>((gcap >> 8U) & 0x0FU);
+        m_outputStreams = static_cast<uint8_t>((gcap >> 12U) & 0x0FU);
+        m_codecMask     = static_cast<uint16_t>(readMmio16(mmioBase, kRegStateSts) & 0x7FFFU);
+        m_dmaVirt       = dmaVirt;
+        m_dmaPhys       = dmaPhys;
+        setupCommandRings();
+        m_initialized = true;
+        return HdaStatus::Ok;
+    }
+
+    /// @brief Send one codec verb via `CORB` and wait for its `RIRB` response.
+    /// @param codecAddr Target codec address (`0..14`).
+    /// @param nodeId Target audio function node (`0..127`).
+    /// @param payload20 Twenty-bit verb and parameter payload.
+    /// @param outResponse Receives the 64-bit `RIRB` response entry.
+    /// @return `HdaStatus::Ok`, `InvalidArgument`, `Timeout`, or an uninitialised error status.
+    /// @satisfies VICTORIOS-DRV-HDA-003-03
+    HdaStatus sendVerb(uint8_t codecAddr, uint8_t nodeId, uint32_t payload20, uint64_t& outResponse) noexcept
+    {
+        outResponse = 0ULL;
+        if (!m_initialized)
+            return HdaStatus::NotInitialized;
+        uint32_t verb = 0U;
+        if (!encodeCodecVerb(codecAddr, nodeId, payload20, verb))
+            return HdaStatus::InvalidArgument;
+        auto* corb            = static_cast<uint32_t*>(static_cast<void*>(m_dmaVirt));
+        m_corbWp              = static_cast<uint16_t>((static_cast<uint32_t>(m_corbWp) + 1U) & 0xFFU);
+        corb[m_corbWp]        = verb;
+        const uint16_t prevRp = m_rirbRp;
+        writeMmio16(m_mmioBase, kRegCorbWp, m_corbWp);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            const uint16_t wp = static_cast<uint16_t>(readMmio16(m_mmioBase, kRegRirbWp) & 0xFFU);
+            if (wp != prevRp) {
+                m_rirbRp    = static_cast<uint16_t>((static_cast<uint32_t>(prevRp) + 1U) & 0xFFU);
+                auto* rirb  = static_cast<const uint64_t*>(static_cast<const void*>(m_dmaVirt + kRirbOffset));
+                outResponse = rirb[m_rirbRp];
+                return HdaStatus::Ok;
+            }
+        }
+        return HdaStatus::Timeout;
+    }
+
+    /// @brief Configure the first output stream descriptor with a `BDL` and format.
+    /// @param bdlPhys Physical address of the `BDL` (`128 B` aligned).
+    /// @param bufferBytes Total cyclic byte length across all `BDL` entries.
+    /// @param lastValidIndex Zero-based index of the last valid `BDL` entry (`1..255`).
+    /// @param format Encoded stream format word from `encodePcmFormat()`.
+    /// @return `HdaStatus::Ok`, `InvalidArgument`, or an uninitialised error status.
+    /// @satisfies VICTORIOS-DRV-HDA-003-03
+    HdaStatus configureOutputStream(
+        uint64_t bdlPhys, uint32_t bufferBytes, uint8_t lastValidIndex, uint16_t format) const noexcept
+    {
+        if (!m_initialized)
+            return HdaStatus::NotInitialized;
+        if ((m_outputStreams == 0U) || ((bdlPhys & 0x7FULL) != 0ULL) || (bufferBytes == 0U) || (lastValidIndex == 0U))
+            return HdaStatus::InvalidArgument;
+        const uint32_t base = kRegStreamBase + (static_cast<uint32_t>(m_inputStreams) * kStreamStride);
+        Mmio::write32(m_mmioBase, base + 0x00U, 0U);
+        Mmio::write32(m_mmioBase, base + 0x08U, bufferBytes);
+        writeMmio16(m_mmioBase, base + 0x0CU, static_cast<uint16_t>(lastValidIndex));
+        writeMmio16(m_mmioBase, base + 0x12U, format);
+        Mmio::write32(m_mmioBase, base + 0x18U, static_cast<uint32_t>(bdlPhys & 0xFFFFFFFFULL));
+        Mmio::write32(m_mmioBase, base + 0x1CU, static_cast<uint32_t>(bdlPhys >> 32U));
+        return HdaStatus::Ok;
+    }
+
+    /// @brief Start or stop the first output stream engine.
+    /// @param running True to start output `DMA`, false to halt it.
+    /// @satisfies VICTORIOS-DRV-HDA-003-03
+    void setOutputStreamRunning(bool running) const noexcept
+    {
+        if (!m_initialized || (m_outputStreams == 0U))
+            return;
+        const uint32_t base = kRegStreamBase + (static_cast<uint32_t>(m_inputStreams) * kStreamStride);
+        const uint32_t ctl  = Mmio::read32(m_mmioBase, base + 0x00U) & 0x00FFFFFFU;
+        Mmio::write32(m_mmioBase, base + 0x00U, running ? (ctl | kSdCtlRun) : (ctl & ~kSdCtlRun));
+    }
+
+    /// @brief Acknowledge pending global interrupt status flags.
+    /// @return Captured `INTSTS` register value.
+    /// @satisfies VICTORIOS-DRV-HDA-003-04
+    uint32_t acknowledgeInterrupt() const noexcept
+    {
+        if (!m_initialized)
+            return 0U;
+        const uint32_t sts = Mmio::read32(m_mmioBase, kRegIntSts);
+        if (sts != 0U)
+            Mmio::write32(m_mmioBase, kRegIntSts, sts);
+        return sts;
+    }
+
+    /// @brief Report whether controller initialisation succeeded.
+    /// @return True after `initialize()` returns `HdaStatus::Ok`.
+    /// @satisfies VICTORIOS-DRV-HDA-003-01
+    bool isInitialized() const noexcept
+    {
+        return m_initialized;
+    }
+
+    /// @brief Return the discovered codec presence bitmask from `STATESTS`.
+    /// @return Fifteen-bit codec presence mask.
+    /// @satisfies VICTORIOS-DRV-HDA-003-01
+    uint16_t codecMask() const noexcept
+    {
+        return m_codecMask;
+    }
+
+private:
+    /// @brief Byte offset of the `RIRB` ring inside the `8 kB` `DMA` pool.
+    static constexpr size_t kRirbOffset = 0x0400U;
+
+    /// @brief Assert and deassert `GCTL.CRST` within `PollLimit` reads.
+    /// @return True when reset completes cleanly.
+    /// @satisfies VICTORIOS-DRV-HDA-003-04
+    bool resetController() const noexcept
+    {
+        Mmio::write32(m_mmioBase, kRegGctl, 0U);
+        bool down = false;
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((Mmio::read32(m_mmioBase, kRegGctl) & kGctlCrst) == 0U) {
+                down = true;
+                break;
+            }
+        }
+        if (!down)
+            return false;
+        Mmio::write32(m_mmioBase, kRegGctl, kGctlCrst);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((Mmio::read32(m_mmioBase, kRegGctl) & kGctlCrst) != 0U)
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Return a mask preserving read/write-one-to-clear status bits during aligned writes.
+    /// @param alignedOff Four-byte aligned `MMIO` register offset.
+    /// @return Bitmask clearing `R/W1C` byte lanes before merging sub-dword fields.
+    /// @satisfies VICTORIOS-DRV-HDA-003-04
+    static constexpr uint32_t rw1cPreserveMask(uint32_t alignedOff) noexcept
+    {
+        if (alignedOff == 0x0CU)
+            return ~0xFFFF0000U;
+        if ((alignedOff == 0x4CU) || (alignedOff == 0x5CU))
+            return ~0x0000FF00U;
+        if ((alignedOff >= kRegStreamBase) && (((alignedOff - kRegStreamBase) % kStreamStride) == 0U))
+            return ~0xFF000000U;
+        return 0xFFFFFFFFU;
+    }
+
+    /// @brief Read one 16-bit `HDA` register via a 4-byte aligned `MMIO` access.
+    /// @param mmioBase Mapped virtual base address of `BAR0`.
+    /// @param byteOff Two-byte aligned register byte offset.
+    /// @return Extracted 16-bit register value.
+    /// @satisfies VICTORIOS-DRV-HDA-003-04
+    static uint16_t readMmio16(uintptr_t mmioBase, uint32_t byteOff) noexcept
+    {
+        const uint32_t aligned = byteOff & ~0x3U;
+        const uint32_t shift   = (byteOff & 0x2U) * 8U;
+        return static_cast<uint16_t>((Mmio::read32(mmioBase, aligned) >> shift) & 0xFFFFU);
+    }
+
+    /// @brief Write one 16-bit `HDA` register via an aligned read-modify-write cycle.
+    /// @param mmioBase Mapped virtual base address of `BAR0`.
+    /// @param byteOff Two-byte aligned register byte offset.
+    /// @param value Sixteen-bit register value to store.
+    /// @satisfies VICTORIOS-DRV-HDA-003-04
+    static void writeMmio16(uintptr_t mmioBase, uint32_t byteOff, uint16_t value) noexcept
+    {
+        const uint32_t aligned = byteOff & ~0x3U;
+        const uint32_t shift   = (byteOff & 0x2U) * 8U;
+        const uint32_t lane    = 0xFFFFU << shift;
+        const uint32_t cur     = Mmio::read32(mmioBase, aligned) & rw1cPreserveMask(aligned);
+        Mmio::write32(mmioBase, aligned, (cur & ~lane) | (static_cast<uint32_t>(value) << shift));
+    }
+
+    /// @brief Write one 8-bit `HDA` register via an aligned read-modify-write cycle.
+    /// @param mmioBase Mapped virtual base address of `BAR0`.
+    /// @param byteOff Register byte offset within `BAR0`.
+    /// @param value Eight-bit register value to store.
+    /// @satisfies VICTORIOS-DRV-HDA-003-04
+    static void writeMmio8(uintptr_t mmioBase, uint32_t byteOff, uint8_t value) noexcept
+    {
+        const uint32_t aligned = byteOff & ~0x3U;
+        const uint32_t shift   = (byteOff & 0x3U) * 8U;
+        const uint32_t lane    = 0xFFU << shift;
+        const uint32_t cur     = Mmio::read32(mmioBase, aligned) & rw1cPreserveMask(aligned);
+        Mmio::write32(mmioBase, aligned, (cur & ~lane) | (static_cast<uint32_t>(value) << shift));
+    }
+
+    /// @brief Zero `DMA` memory and enable `CORB` and `RIRB` rings.
+    /// @satisfies VICTORIOS-DRV-HDA-003-04
+    void setupCommandRings() noexcept
+    {
+        for (size_t i = 0U; i < kHdaDmaBytes; ++i)
+            m_dmaVirt[i] = 0U;
+        const uint64_t rirbPhys = m_dmaPhys + kRirbOffset;
+        writeMmio8(m_mmioBase, kRegCorbCtl, 0U);
+        writeMmio8(m_mmioBase, kRegRirbCtl, 0U);
+        Mmio::write32(m_mmioBase, kRegCorbLbase, static_cast<uint32_t>(m_dmaPhys & 0xFFFFFFFFULL));
+        Mmio::write32(m_mmioBase, kRegCorbUbase, static_cast<uint32_t>(m_dmaPhys >> 32U));
+        writeMmio8(m_mmioBase, kRegCorbSize, 0x02U); // 256 entries.
+        writeMmio16(m_mmioBase, kRegCorbWp, 0U);
+        Mmio::write32(m_mmioBase, kRegRirbLbase, static_cast<uint32_t>(rirbPhys & 0xFFFFFFFFULL));
+        Mmio::write32(m_mmioBase, kRegRirbUbase, static_cast<uint32_t>(rirbPhys >> 32U));
+        writeMmio8(m_mmioBase, kRegRirbSize, 0x02U); // 256 entries.
+        writeMmio16(m_mmioBase, kRegRirbWp, 0x8000U);
+        writeMmio16(m_mmioBase, kRegRintCnt, 1U);
+        writeMmio8(m_mmioBase, kRegCorbCtl, static_cast<uint8_t>(kRingCtlRun));
+        writeMmio8(m_mmioBase, kRegRirbCtl, static_cast<uint8_t>(kRingCtlRun));
+        m_corbWp = 0U;
+        m_rirbRp = 0U;
+    }
+
+    /// @brief Mapped virtual base address of `BAR0`.
+    uintptr_t m_mmioBase { 0U };
+    /// @brief Virtual base address of the `8 kB` `DMA` pool.
+    uint8_t* m_dmaVirt { nullptr };
+    /// @brief Physical base address of the `8 kB` `DMA` pool.
+    uint64_t m_dmaPhys { 0ULL };
+    /// @brief Discovered codec presence bitmask.
+    uint16_t m_codecMask { 0U };
+    /// @brief Current `CORB` write pointer.
+    uint16_t m_corbWp { 0U };
+    /// @brief Last consumed `RIRB` read pointer.
+    uint16_t m_rirbRp { 0U };
+    /// @brief Number of input stream descriptors.
+    uint8_t m_inputStreams { 0U };
+    /// @brief Number of output stream descriptors.
+    uint8_t m_outputStreams { 0U };
+    /// @brief Initialisation state flag.
+    bool m_initialized { false };
+};
+
+} // namespace audio::generic::hda

@@ -64,10 +64,13 @@ inline constexpr uint8_t kVectorTimer = 32U;
 inline constexpr uint8_t kVectorIrqBase = 48U;
 
 /// @brief Maximum count of IOAPIC Global System Interrupt (`GSI`) lines routed to userspace.
-inline constexpr uint8_t kMaxIoApicIrqs = 24U;
+inline constexpr uint8_t kMaxIoApicIrqs = 64U;
 
 /// @brief Inter-processor interrupt (`IPI`) vector requesting a scheduler check on a target core.
 inline constexpr uint8_t kVectorIpiReschedule = 240U;
+
+static_assert(static_cast<uint32_t>(kVectorIrqBase) + static_cast<uint32_t>(kMaxIoApicIrqs) <= kVectorIpiReschedule,
+    "IOAPIC IRQ vectors must not overlap IPI vectors");
 
 /// @brief Inter-processor interrupt (`IPI`) vector triggering a Translation Lookaside Buffer (`TLB`) flush.
 inline constexpr uint8_t kVectorIpiTlbShootdown = 241U;

@@ -587,10 +587,7 @@ int64_t handleIrqAck(
         return capErr;
     }
     victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
-    if (gsi < st.ioApic.gsiBase()) {
-        return victorios::abi::kErrInvalidArg;
-    }
-    return st.ioApic.unmaskPin(static_cast<uint8_t>(gsi - st.ioApic.gsiBase())) ? 0LL : victorios::abi::kErrInvalidArg;
+    return st.ioApic.unmaskGsi(gsi) ? 0LL : victorios::abi::kErrInvalidArg;
 }
 
 /// @brief Handle `SyscallNumber::GetEntropy`.

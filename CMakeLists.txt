@@ -175,6 +175,7 @@ add_executable(victorios_host_tests
     tests/host/OwnershipTest.cpp
     tests/host/PageTableTest.cpp
     tests/host/PciTest.cpp
+    tests/host/PcieEcamTest.cpp
     tests/host/PhysicalAllocatorTest.cpp
     tests/host/IpcSyscallOpsTest.cpp
     tests/host/PipeTest.cpp
@@ -1908,6 +1909,12 @@ vanguard_register_gates(
 
 set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")
 set_tests_properties(i801_tests DIRECTORY userspace/drivers/smbus/intel/i801 PROPERTIES LABELS "unit")
+set_tests_properties(c610_ahci_tests DIRECTORY userspace/drivers/storage/intel/c610_ahci PROPERTIES LABELS "unit")
+set_tests_properties(i210_tests DIRECTORY userspace/drivers/net/intel/i210 PROPERTIES LABELS "unit")
+set_tests_properties(xhci_tests DIRECTORY userspace/drivers/usb/generic/xhci PROPERTIES LABELS "unit")
+set_tests_properties(ehci_tests DIRECTORY userspace/drivers/usb/generic/ehci PROPERTIES LABELS "unit")
+set_tests_properties(hda_tests DIRECTORY userspace/drivers/audio/generic/hda PROPERTIES LABELS "unit")
+set_tests_properties(ellesmere_tests DIRECTORY userspace/drivers/gpu/amd/ellesmere PROPERTIES LABELS "unit")
 set_tests_properties(sse_tests DIRECTORY userspace/libs/sse PROPERTIES LABELS "unit")
 set_tests_properties(json_tests DIRECTORY userspace/libs/json PROPERTIES LABELS "unit")
 set_tests_properties(http_tests DIRECTORY userspace/libs/http PROPERTIES LABELS "unit")

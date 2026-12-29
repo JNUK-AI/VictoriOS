@@ -333,6 +333,78 @@ flags = [
 ]
 
 [[doxygen.ast_profiles]]
+name = "userspace_drivers_c610_ahci"
+tu_dirs = ["userspace/drivers/storage/intel/c610_ahci/src"]
+umbrella_header_dirs = ["userspace/drivers/storage/intel/c610_ahci/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_i210"
+tu_dirs = ["userspace/drivers/net/intel/i210/src"]
+umbrella_header_dirs = ["userspace/drivers/net/intel/i210/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/net/intel/i210/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_xhci"
+tu_dirs = ["userspace/drivers/usb/generic/xhci/src"]
+umbrella_header_dirs = ["userspace/drivers/usb/generic/xhci/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/usb/generic/xhci/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_ehci"
+tu_dirs = ["userspace/drivers/usb/generic/ehci/src"]
+umbrella_header_dirs = ["userspace/drivers/usb/generic/ehci/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/usb/generic/ehci/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_hda"
+tu_dirs = ["userspace/drivers/audio/generic/hda/src"]
+umbrella_header_dirs = ["userspace/drivers/audio/generic/hda/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/audio/generic/hda/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_ellesmere"
+tu_dirs = ["userspace/drivers/gpu/amd/ellesmere/src"]
+umbrella_header_dirs = ["userspace/drivers/gpu/amd/ellesmere/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/gpu/amd/ellesmere/include",
+]
+
+[[doxygen.ast_profiles]]
 name = "userspace_libs_diagram"
 tu_dirs = ["userspace/libs/diagram/src"]
 umbrella_header_dirs = ["userspace/libs/diagram/include"]
@@ -508,6 +580,12 @@ include_dirs = [
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "userspace/drivers/smbus/intel/i801/include",
+    "userspace/drivers/storage/intel/c610_ahci/include",
+    "userspace/drivers/net/intel/i210/include",
+    "userspace/drivers/usb/generic/xhci/include",
+    "userspace/drivers/usb/generic/ehci/include",
+    "userspace/drivers/audio/generic/hda/include",
+    "userspace/drivers/gpu/amd/ellesmere/include",
 ]
 
 [[sanitisers.fuzz_targets]]
@@ -544,6 +622,12 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_gguf"
 source = "userspace/libs/gguf/verification/fuzz/fuzz_gguf.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_ellesmere_vbios"
+source = "userspace/drivers/gpu/amd/ellesmere/verification/fuzz/fuzz_ellesmere_vbios.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
@@ -596,10 +680,21 @@ sources = [
     "tests/host/ObjectTableTest.cpp",
     "tests/host/OwnershipTest.cpp",
     "tests/host/PciTest.cpp",
+    "tests/host/PcieEcamTest.cpp",
     "tests/host/PipeTest.cpp",
     "tests/host/PosixCoreTest.cpp",
     "tests/host/PosixMqTableTest.cpp",
     "tests/host/ProcFsTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
+
+[[sanitisers.test_suites]]
+name = "sanitizer_host_sys_ext_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
     "tests/host/PtyTest.cpp",
     "tests/host/SchedulerTest.cpp",
     "tests/host/FramebufferConsoleTest.cpp",
@@ -817,6 +912,61 @@ sources = [
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
+[[sanitisers.test_suites]]
+name = "c610_ahci_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/storage/intel/c610_ahci/src/C610AhciTypes.cpp",
+    "userspace/drivers/storage/intel/c610_ahci/tests/C610AhciTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "i210_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/net/intel/i210/src/I210Types.cpp",
+    "userspace/drivers/net/intel/i210/tests/I210Test.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "xhci_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/usb/generic/xhci/src/XhciTypes.cpp",
+    "userspace/drivers/usb/generic/xhci/tests/XhciTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "ehci_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/usb/generic/ehci/src/EhciTypes.cpp",
+    "userspace/drivers/usb/generic/ehci/tests/EhciTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "hda_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/audio/generic/hda/src/HdaTypes.cpp",
+    "userspace/drivers/audio/generic/hda/tests/HdaTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "ellesmere_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/gpu/amd/ellesmere/src/EllesmereTypes.cpp",
+    "userspace/drivers/gpu/amd/ellesmere/src/EllesmereMm.cpp",
+    "userspace/drivers/gpu/amd/ellesmere/tests/EllesmereTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120.0
@@ -829,7 +979,7 @@ id = "unit_all"
 category = "unit"
 driver = "ctest"
 label = "unit"
-min_tests = 9
+min_tests = 16
 
 [[testing.gates]]
 id = "smoke_qemu_boot"
@@ -982,6 +1132,18 @@ cpp_roots = [
     "userspace/libs/opencl/src",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/smbus/intel/i801/src",
+    "userspace/drivers/storage/intel/c610_ahci/include",
+    "userspace/drivers/storage/intel/c610_ahci/src",
+    "userspace/drivers/net/intel/i210/include",
+    "userspace/drivers/net/intel/i210/src",
+    "userspace/drivers/usb/generic/xhci/include",
+    "userspace/drivers/usb/generic/xhci/src",
+    "userspace/drivers/usb/generic/ehci/include",
+    "userspace/drivers/usb/generic/ehci/src",
+    "userspace/drivers/audio/generic/hda/include",
+    "userspace/drivers/audio/generic/hda/src",
+    "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/gpu/amd/ellesmere/src",
 ]
 include_dirs = [
     "include",
@@ -1002,6 +1164,12 @@ include_dirs = [
     "userspace/libs/opencl/include",
     "build/userspace/libs/opencl/generated",
     "userspace/drivers/smbus/intel/i801/include",
+    "userspace/drivers/storage/intel/c610_ahci/include",
+    "userspace/drivers/net/intel/i210/include",
+    "userspace/drivers/usb/generic/xhci/include",
+    "userspace/drivers/usb/generic/ehci/include",
+    "userspace/drivers/audio/generic/hda/include",
+    "userspace/drivers/gpu/amd/ellesmere/include",
 ]
 exclude_globs = [
     "**/build/**",
@@ -1059,6 +1227,17 @@ architecture_modules = [
     "smbus",
     "intel",
     "i801",
+    "storage",
+    "c610_ahci",
+    "net",
+    "i210",
+    "usb",
+    "xhci",
+    "ehci",
+    "audio",
+    "hda",
+    "gpu",
+    "ellesmere",
 ]
 enforce_in_sysml_verify = true
 forbid_maybe_unused_call_discard = true

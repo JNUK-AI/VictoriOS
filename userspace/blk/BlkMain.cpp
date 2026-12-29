@@ -31,7 +31,7 @@ static void initializeAhciController() noexcept
         return;
     }
     uint8_t* dmaVirt = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kBlkDmaAddr));
-    if (ahciDriver().initialize(
+    if (ahciDriver().initializeFirstAvailable(
             static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys), 1U)) {
         static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write

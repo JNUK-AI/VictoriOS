@@ -15,6 +15,12 @@ package VictoriosArchitecture {
     private import ComputeBlocks::*;
     private import OpenCLBlocks::*;
     private import I801Blocks::*;
+    private import C610AhciBlocks::*;
+    private import I210Blocks::*;
+    private import XhciBlocks::*;
+    private import EhciBlocks::*;
+    private import HdaBlocks::*;
+    private import EllesmereBlocks::*;
 
     port def SyscallPort {
         doc /* Fast x86_64 syscall/sysret entry port into the microkernel. */
@@ -168,6 +174,12 @@ package VictoriosArchitecture {
     part def ExternalUserspaceDrivers {
         doc /* Isolated freestanding Ring-3 device drivers under userspace/drivers/ with local models and proofs. */
         part i801 : I801SmbusController;
+        part c610_ahci : C610AhciController;
+        part i210 : I210Controller;
+        part xhci : XhciController;
+        part ehci : EhciController;
+        part hda : HdaController;
+        part ellesmere : EllesmereController;
     }
 
     part def ModuleDagSpec {

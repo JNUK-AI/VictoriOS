@@ -131,7 +131,7 @@ VictoriOS is an assurance-focused reference OS, not a general-purpose desktop di
 | Domain | Included in Reference Baseline | Out of Scope |
 | :--- | :--- | :--- |
 | **Performance** | `-O2`, fast `IPC`, `vDSO` clock, `PCID`, `ext2` cache, multi-worker servers | Lock-free run queues, zero-copy `IPC`/`IO`, `NUMA` scheduling |
-| **Hardware Drivers** | `AHCI`/`SATA`, `e1000`, `PCI`, `COM1` `UART`, `CMOS` `RTC`, `LAPIC`/`IOAPIC` | `NVMe`, `VirtIO`, `USB`, `Wi-Fi`, `GPU`, audio, `PS/2`, `ACPI` `AML` |
+| **Hardware Drivers** | Core `AHCI`/`SATA`, `e1000`, `PCI`/`ECAM`, `COM1`, `RTC`, `LAPIC`/`IOAPIC`; Tier A `userspace/drivers/` (`i801`, `c610_ahci`, `i210`, `xhci`, `ehci`, `hda`, `ellesmere`) | `NVMe`, `VirtIO`, `Wi-Fi`, `PS/2`, `ACPI` `AML`, bare-metal GPU bring-up |
 | **Filesystems** | `ext2`, in-memory `VFS`, `TAR` ramdisk, `procfs` | `ext4`, runtime `FAT32`, `ZFS`, `Btrfs`, `NTFS`, `NFS`, journaling |
 | **Net & Security** | `IPv4`, `W^X`, `SMEP`/`SMAP`, `IOMMU`, `ChaCha20`, sealed `RELRO` | `IPv6`, `TLS`, firewall, `DHCP` daemon, `SSH`, `KASLR`, `MAC` |
 | **User Interface** | Serial console, `PTY`, optional `UEFI` `GOP` framebuffer `VT100` `VTY`, `/dev/fb0`, and `/dev/input0` (`PS/2`) | Display server, window manager, `PAM`, login or package manager |

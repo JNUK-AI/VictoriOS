@@ -36,7 +36,7 @@ python3 tools/vanguard/vanguard.py sysml-verify . build
 | `host_coverage_check` | Line (`>= 90%`), function (`>= 95%`), branch (`>= 70%`), and per-file coverage | `g++` + `gcov` (`tools/vanguard`) |
 | `sysml_verify` | Core `SysML` v2 models, hygiene, granularity, zero-orphan-code, `ABI`, proofs, and matrix | `syster`, `TLC`, `Z3`, `ESBMC` |
 | `qemu_smp4_boot_test` | Multi-core (`-smp 4`) boot, `AP` startup, and `TLB` shootdown checks | `QEMU` + `OVMF` (`tests/qemu/test_smp_boot.py`) |
-| `host_sanitisers_and_fuzz_check` | `ASan`/`UBSan` core suites plus `2` `libFuzzer` targets | Clang (`tools/vanguard`) |
+| `host_sanitisers_and_fuzz_check` | `ASan`/`UBSan` suites (`host`, drivers, libs) plus `7` `libFuzzer` targets | Clang (`tools/vanguard`) |
 | `test_matrix_check` | `11`-discipline full-spectrum testing matrix with zero waivers | Python (`tools/vanguard`) |
 | `code_standards_check` | Clean Code, Object-Oriented Programming (`OOP`), namespaces, and `MISRA` C++:2023 rules | `libclang` + Python (`tools/vanguard`) |
 | `module_dag_check` | Acyclic header dependency graph matching `ModuleDagSpec` | Python (`tools/vanguard`) |

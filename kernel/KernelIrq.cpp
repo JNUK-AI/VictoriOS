@@ -256,8 +256,8 @@ void handleHardwareIrq(uint64_t vector) noexcept
     mixInterruptJitter();
     {
         victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
-        if (st.ioApicReady && (gsi >= st.ioApic.gsiBase())) {
-            (void)st.ioApic.maskPin(static_cast<uint8_t>(gsi - st.ioApic.gsiBase()));
+        if (st.ioApicReady) {
+            (void)st.ioApic.maskGsi(gsi);
         }
         st.irqPendingCount[gsi] = st.irqPendingCount[gsi] + 1ULL;
         st.irqTotalCount[gsi]   = st.irqTotalCount[gsi] + 1ULL;

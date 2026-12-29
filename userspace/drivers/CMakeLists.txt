@@ -5,3 +5,9 @@ option(VICTORIOS_DRIVERS_BUILD_TESTS "Build userspace driver GTest suites" ON)
 
 # Register each driver leaf directory below:
 add_subdirectory(smbus/intel/i801)
+add_subdirectory(storage/intel/c610_ahci)
+add_subdirectory(net/intel/i210)
+add_subdirectory(usb/generic/xhci)
+add_subdirectory(usb/generic/ehci)
+add_subdirectory(audio/generic/hda)
+add_subdirectory(gpu/amd/ellesmere)

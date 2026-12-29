@@ -210,10 +210,40 @@ void initBspDescriptorsAndIdt() noexcept
     initAndVerifyIdt();
 }
 
-/// @brief Initialise Local `APIC` periodic timer and `ACPI` `MADT`/`IOAPIC` controller.
-/// @param bootInfo Validated boot descriptor.
-/// @param mapper Kernel page table mapper.
-/// @param outMadtInfo Output parsed ACPI MADT table.
+/// @brief Map and initialise discovered `IOAPIC` controllers inside `st.ioApic`.
+/// @param mapper Active kernel page table mapper.
+/// @param madtParsed True when `ACPI` `MADT` parsing succeeded.
+/// @param madtInfo Parsed `ACPI` `MADT` controller inventory.
+/// @satisfies VICTORIOS-SMP-001-24
+void initIoApicRouter(victorios::mm::PageTableMapper<KernelPageBackend>& mapper, bool madtParsed,
+    const victorios::hal::MadtInfo& madtInfo) noexcept
+{
+    KernelState& st               = kernelState();
+    constexpr uint64_t kMmioFlags = victorios::mm::kFlagWritable | victorios::mm::kFlagCacheDisable
+        | victorios::mm::kFlagWriteThrough | victorios::mm::kFlagNoExecute;
+    const size_t ioApicTotal = (madtParsed && (madtInfo.ioApicCount > 0U)) ? madtInfo.ioApicCount : 1U;
+    st.ioApic.reset();
+    for (size_t idx = 0U; (idx < ioApicTotal) && (idx < victorios::hal::kMaxRoutedIoApics); ++idx) {
+        const bool hasMadt           = madtParsed && (idx < madtInfo.ioApicCount);
+        const uint64_t ioApicPhys    = hasMadt ? madtInfo.ioApics[idx].mmioAddress : victorios::hal::kIoApicDefaultPhys;
+        const uint32_t ioApicGsiBase = hasMadt ? madtInfo.ioApics[idx].gsiBase : 0U;
+        const uint64_t slotOffset    = (idx == 0U) ? 1ULL : (6ULL + idx);
+        const uint64_t ioApicVirt    = victorios::mm::kMmioRemapBase + (slotOffset * victorios::mm::kPageSize4K);
+        if (mapper.mapPage4K(st.kernelPml4Phys, ioApicVirt, ioApicPhys, kMmioFlags)) {
+            asm volatile("invlpg (%0)" : : "r"(ioApicVirt) : "memory");
+            (void)st.ioApic.addController(static_cast<uintptr_t>(ioApicVirt), ioApicGsiBase);
+        }
+    }
+    if ((st.ioApic.controllerCount() > 0U) && (st.ioApic.totalPins() >= 16U)) {
+        st.ioApicReady = true;
+        g_console.writeString("[VICTORIOS] IOAPIC: OK\n");
+    }
+}
+
+/// @brief Map and initialise the Local `APIC` timer and all discovered `IOAPIC` controllers.
+/// @param bootInfo Boot metadata passed from the UEFI bootloader.
+/// @param mapper Active kernel page table mapper.
+/// @param outMadtInfo Output `ACPI` `MADT` inventory populated during initialisation.
 /// @satisfies POSIX-2024-SEC-001-01
 void initLapicAndIoApic(const victorios::boot::BootInfo* bootInfo,
     victorios::mm::PageTableMapper<KernelPageBackend>& mapper, victorios::hal::MadtInfo& outMadtInfo) noexcept
@@ -246,18 +276,7 @@ void initLapicAndIoApic(const victorios::boot::BootInfo* bootInfo,
 
     const bool madtParsed
         = victorios::hal::AcpiMadtParser<KernelPhysReader>::parse(bootInfo->acpiRsdpPhysical, outMadtInfo);
-    const uint64_t ioApicPhys    = (madtParsed && (outMadtInfo.ioApicCount > 0U)) ? outMadtInfo.ioApics[0].mmioAddress
-                                                                                  : victorios::hal::kIoApicDefaultPhys;
-    const uint32_t ioApicGsiBase = (madtParsed && (outMadtInfo.ioApicCount > 0U)) ? outMadtInfo.ioApics[0].gsiBase : 0U;
-    const uint64_t ioApicVirt    = victorios::mm::kMmioRemapBase + victorios::mm::kPageSize4K;
-    if (mapper.mapPage4K(st.kernelPml4Phys, ioApicVirt, ioApicPhys, kMmioFlags)) {
-        asm volatile("invlpg (%0)" : : "r"(ioApicVirt) : "memory");
-        if (st.ioApic.initialize(static_cast<uintptr_t>(ioApicVirt), ioApicGsiBase)
-            && (st.ioApic.entryCount() >= 16U)) {
-            st.ioApicReady = true;
-            g_console.writeString("[VICTORIOS] IOAPIC: OK\n");
-        }
-    }
+    initIoApicRouter(mapper, madtParsed, outMadtInfo);
 }
 
 /// @brief Execute the Milestone 3 preemptive worker self-test.
@@ -400,15 +419,13 @@ void routeE1000IoApicIrq(const victorios::hal::PciDeviceLocation& nicLoc) noexce
     const uint32_t candGsi = ((nicLoc.irqLine > 0U) && (nicLoc.irqLine < victorios::arch::x86_64::kMaxIoApicIrqs))
         ? static_cast<uint32_t>(nicLoc.irqLine)
         : (16U + ((static_cast<uint32_t>(nicLoc.device) + pciPin) & 3U));
-    if ((candGsi < st.ioApic.gsiBase()) || (candGsi >= st.ioApic.gsiBase() + st.ioApic.entryCount())
-        || (candGsi >= victorios::arch::x86_64::kMaxIoApicIrqs)) {
+    if (!st.ioApic.ownsGsi(candGsi) || (candGsi >= victorios::arch::x86_64::kMaxIoApicIrqs)) {
         return;
     }
-    const uint8_t ioPin = static_cast<uint8_t>(candGsi - st.ioApic.gsiBase());
-    const uint8_t vec   = static_cast<uint8_t>(victorios::arch::x86_64::kVectorIrqBase + candGsi);
+    const uint8_t vec = static_cast<uint8_t>(victorios::arch::x86_64::kVectorIrqBase + candGsi);
     const victorios::hal::IoApicRouteConfig nicRoute { vec, static_cast<uint8_t>(st.lapic.readId()), false, true,
         true };
-    if (st.ioApic.routeIrq(ioPin, nicRoute)) {
+    if (st.ioApic.routeGsi(candGsi, nicRoute)) {
         st.nicIrqGsi = candGsi;
     }
 }
@@ -439,7 +456,7 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
     }
     KernelState& st = kernelState();
     victorios::hal::PciDeviceLocation nicLoc {};
-    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDevice(
+    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDeviceAllBuses(
             victorios::hal::kE1000VendorId, victorios::hal::kE1000DeviceId, nicLoc)
         || (nicLoc.bar0 == 0ULL)) {
         return;
@@ -487,7 +504,7 @@ void probeAhciController(KernelPageBackend& pageBackend, victorios::hal::VtdDoma
     }
     KernelState& st = kernelState();
     victorios::hal::PciDeviceLocation ahciLoc {};
-    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDeviceByClass(
+    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDeviceByClassAllBuses(
             victorios::hal::kPciClassStorage, victorios::hal::kPciSubclassSata, victorios::hal::kPciProgIfAhci, ahciLoc)
         || (ahciLoc.bar5 == 0ULL)) {
         return;

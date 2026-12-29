@@ -311,4 +311,14 @@ package VictoriosBootKernelGranularityRequirements {
         }
         doc /* The kernel BSS header shall hold guarded stacks, cache-flush helpers, and static kernel buffers cleanly. */
     }
+
+    requirement def <'VICTORIOS-SMP-001-24'> KernelMainIoApicRouterLeaf24 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 11.4";
+            normType = "shall";
+        }
+        doc /* The kernel startup unit shall map and initialise all discovered IOAPIC controllers safely. */
+    }
 }

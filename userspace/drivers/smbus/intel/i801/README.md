@@ -26,6 +26,11 @@ cmake --build build --target i801_tests
 ctest --test-dir build --no-tests=error -R "^i801_tests$" --output-on-failure -V
 ```
 
+## Reference Specifications
+
+- [Intel C610 Series Chipset and X99 Chipset Platform Controller Hub Datasheet (Doc. 330788)](https://www.intel.com/content/www/us/en/products/docs/chipsets/c610-x99-chipset-datasheet.html)
+- [System Management Bus Specification, Version 2.0](https://smbus.org/specs/smbus20.pdf)
+
 ## Documentation
 
 - Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)

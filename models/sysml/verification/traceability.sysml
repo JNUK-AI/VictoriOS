@@ -11323,6 +11323,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceSmp00124 {
+        doc /* Traces leaf requirement VICTORIOS-SMP-001-24 to kernel/KernelMain.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SMP-001-24";
+            parentRequirementId = "VICTORIOS-SMP-001";
+            subsystem = "SMP";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelMain.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "";
+        }
+        objective {
+            verify requirement req : KernelMainIoApicRouterLeaf24;
+        }
+    }
+
     verification def TraceCore00308 {
         doc /* Traces leaf requirement VICTORIOS-CORE-003-08 to userspace/drv/DriverFbInput.cpp. */
         @VerificationTrace {
@@ -17336,6 +17355,81 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : RedundancyGroupLifecycleAndSupervisionLeaf04;
+        }
+    }
+
+    verification def TraceHalPcie001 {
+        doc /* Traces requirement VICTORIOS-HAL-PCIE-001 to PcieEcam header, proofs, and host tests. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-HAL-PCIE-001";
+            subsystem = "HAL";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/PcieEcam.hpp";
+            smtProof = "verification/smt/pcie_ecam_proof.py";
+            bmcProof = "verification/bmc/pcie_ecam_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/PcieEcamTest.cpp";
+        }
+        objective {
+            verify requirement req : PcieEcamAndMsiFramework;
+        }
+    }
+
+    verification def TraceHalPcie00101 {
+        doc /* Traces leaf requirement VICTORIOS-HAL-PCIE-001-01 to AcpiMcfgParser. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-HAL-PCIE-001-01";
+            parentRequirementId = "VICTORIOS-HAL-PCIE-001";
+            subsystem = "HAL";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/PcieEcam.hpp";
+            smtProof = "verification/smt/pcie_ecam_proof.py";
+            bmcProof = "verification/bmc/pcie_ecam_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/PcieEcamTest.cpp";
+        }
+        objective {
+            verify requirement req : PcieEcamAndMsiFrameworkLeaf01;
+        }
+    }
+
+    verification def TraceHalPcie00102 {
+        doc /* Traces leaf requirement VICTORIOS-HAL-PCIE-001-02 to PcieEcamSpace. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-HAL-PCIE-001-02";
+            parentRequirementId = "VICTORIOS-HAL-PCIE-001";
+            subsystem = "HAL";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/PcieEcam.hpp";
+            smtProof = "verification/smt/pcie_ecam_proof.py";
+            bmcProof = "verification/bmc/pcie_ecam_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/PcieEcamTest.cpp";
+        }
+        objective {
+            verify requirement req : PcieEcamAndMsiFrameworkLeaf02;
+        }
+    }
+
+    verification def TraceHalPcie00103 {
+        doc /* Traces leaf requirement VICTORIOS-HAL-PCIE-001-03 to PcieMsiEncoder. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-HAL-PCIE-001-03";
+            parentRequirementId = "VICTORIOS-HAL-PCIE-001";
+            subsystem = "HAL";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/PcieEcam.hpp";
+            smtProof = "verification/smt/pcie_ecam_proof.py";
+            bmcProof = "verification/bmc/pcie_ecam_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/PcieEcamTest.cpp";
+        }
+        objective {
+            verify requirement req : PcieEcamAndMsiFrameworkLeaf03;
         }
     }
 }

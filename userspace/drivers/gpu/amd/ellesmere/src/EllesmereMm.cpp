@@ -1,0 +1,72 @@
+#include "gpu/amd/ellesmere/EllesmereMm.hpp"
+
+namespace gpu::amd::ellesmere {
+
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-03
+bool isValidMmioOffset(uint32_t byteOffset) noexcept
+{
+    return ((byteOffset & 0x3U) == 0U) && (byteOffset <= (kBar5MmioBytes - 4U));
+}
+
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-03
+bool encodeGpuVmPte(uint64_t physAddr, uint64_t flags, uint64_t& outPte) noexcept
+{
+    outPte = 0ULL;
+    if (((physAddr & 0xFFFULL) != 0ULL) || ((physAddr & ~kPtePhysMask) != 0ULL))
+        return false;
+    constexpr uint64_t kAllowedFlags
+        = kPteValid | kPteSystem | kPteSnooped | kPteExecutable | kPteReadable | kPteWritable;
+    if ((flags & ~kAllowedFlags) != 0ULL)
+        return false;
+    outPte = (physAddr & kPtePhysMask) | flags;
+    return true;
+}
+
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-03
+bool VramCarveOutAllocator::configure(
+    uint64_t totalVramBytes, uint64_t gopReserveBytes, uint64_t ringReserveBytes) noexcept
+{
+    m_totalBytes               = 0ULL;
+    m_ringBase                 = 0ULL;
+    m_generalBase              = 0ULL;
+    m_cursor                   = 0ULL;
+    const uint64_t gopAligned  = (gopReserveBytes + 0xFFFULL) & ~0xFFFULL;
+    const uint64_t ringAligned = (ringReserveBytes + 0xFFFULL) & ~0xFFFULL;
+    if ((gopAligned < gopReserveBytes) || (ringAligned < ringReserveBytes))
+        return false;
+    if ((gopAligned > totalVramBytes) || (ringAligned > (totalVramBytes - gopAligned)))
+        return false;
+    m_totalBytes  = totalVramBytes;
+    m_ringBase    = gopAligned;
+    m_generalBase = gopAligned + ringAligned;
+    m_cursor      = m_generalBase;
+    return true;
+}
+
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-03
+bool VramCarveOutAllocator::allocate(uint64_t byteCount, uint64_t& outOffset) noexcept
+{
+    outOffset = 0ULL;
+    if (byteCount == 0ULL)
+        return false;
+    const uint64_t aligned = (byteCount + 0xFFFULL) & ~0xFFFULL;
+    if ((aligned < byteCount) || (aligned > (m_totalBytes - m_cursor)))
+        return false;
+    outOffset = m_cursor;
+    m_cursor += aligned;
+    return true;
+}
+
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-03
+uint64_t VramCarveOutAllocator::generalBase() const noexcept
+{
+    return m_generalBase;
+}
+
+/// @satisfies VICTORIOS-DRV-ELLESMERE-002-03
+uint64_t VramCarveOutAllocator::cursor() const noexcept
+{
+    return m_cursor;
+}
+
+} // namespace gpu::amd::ellesmere

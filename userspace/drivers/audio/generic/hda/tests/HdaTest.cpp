@@ -1,0 +1,174 @@
+#include "audio/generic/hda/HdaDriver.hpp"
+
+#include <cstring>
+#include <gtest/gtest.h>
+#include <unordered_map>
+
+namespace {
+
+using namespace audio::generic::hda;
+
+struct MockPciIo {
+    static inline uint32_t lastAddr { 0U };
+    static inline std::unordered_map<uint32_t, uint32_t> regs {};
+
+    static void reset()
+    {
+        lastAddr = 0U;
+        regs.clear();
+    }
+
+    static void set(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val)
+    {
+        regs[victorios::hal::PciConfigSpace<MockPciIo>::encodeAddress(bus, dev, fn, off)] = val;
+    }
+
+    static uint32_t readDword(uint16_t port) noexcept
+    {
+        if (port == victorios::hal::kPciConfigAddressPort)
+            return lastAddr;
+        const auto it = regs.find(lastAddr);
+        return (it != regs.end()) ? it->second : 0xFFFFFFFFU;
+    }
+
+    static void writeDword(uint16_t port, uint32_t val) noexcept
+    {
+        if (port == victorios::hal::kPciConfigAddressPort)
+            lastAddr = val;
+        else if (port == victorios::hal::kPciConfigDataPort)
+            regs[lastAddr] = val;
+    }
+};
+
+struct MockHdaMmio {
+    static inline std::unordered_map<uint32_t, uint32_t> regs {};
+    static inline uint8_t* dmaBase { nullptr };
+
+    static void reset()
+    {
+        regs.clear();
+        regs[kRegGcap] = (1U << 12U) | (1U << 8U) | kGcap64Ok;
+        regs[0x0CU]    = 0x00010000U; // STATESTS occupies bits [31:16] of aligned dword 0x0C.
+    }
+
+    static uint32_t read32(uintptr_t, uint32_t offset) noexcept
+    {
+        EXPECT_EQ(offset & 3U, 0U);
+        const auto it = regs.find(offset);
+        return (it != regs.end()) ? it->second : 0U;
+    }
+
+    static void write32(uintptr_t, uint32_t offset, uint32_t value) noexcept
+    {
+        EXPECT_EQ(offset & 3U, 0U);
+        if (offset == kRegCorbWp) {
+            regs[kRegCorbWp] = value;
+            if (dmaBase != nullptr) {
+                auto* rirb            = reinterpret_cast<uint64_t*>(dmaBase + 0x0400U);
+                const uint32_t rirbWp = regs[kRegRirbWp] & 0xFFFFU;
+                const uint32_t nextWp = (rirbWp + 1U) & 0xFFU;
+                rirb[nextWp]          = 0x0000000010EC0887ULL;
+                regs[kRegRirbWp]      = (regs[kRegRirbWp] & 0xFFFF0000U) | nextWp;
+            }
+            return;
+        }
+        if (offset == kRegRirbWp && ((value & 0x8000U) != 0U)) {
+            regs[kRegRirbWp] = value & 0xFFFF0000U; // Reset RIRBWP while preserving RINTCNT.
+            return;
+        }
+        if (offset == kRegIntSts) {
+            regs[kRegIntSts] &= ~value;
+            return;
+        }
+        regs[offset] = value;
+    }
+};
+
+} // namespace
+
+TEST(HdaTest, ValidatesClassBar0VerbsFormatsAndDma)
+{
+    EXPECT_TRUE(isHdaPciClass(0x04030005U));
+    EXPECT_TRUE(isHdaPciClass(0x04038000U));
+    EXPECT_FALSE(isHdaPciClass(0x04010000U));
+    EXPECT_EQ(decodeHdaBar0(0xFBF10004U, 0U), 0xFBF10000ULL);
+    EXPECT_EQ(decodeHdaBar0(0xFBF11004U, 0U), 0ULL);
+
+    uint32_t verb = 0U;
+    ASSERT_TRUE(encodeCodecVerb(0U, 2U, 0x000F0000U, verb));
+    EXPECT_EQ(verb, 0x002F0000U);
+    EXPECT_FALSE(encodeCodecVerb(15U, 0U, 0U, verb));
+    EXPECT_FALSE(encodeCodecVerb(0U, 128U, 0U, verb));
+
+    uint16_t fmt = 0U;
+    ASSERT_TRUE(encodePcmFormat(48000U, 2U, 16U, fmt));
+    EXPECT_EQ(fmt, 0x0011U);
+    ASSERT_TRUE(encodePcmFormat(44100U, 2U, 24U, fmt));
+    EXPECT_EQ(fmt, 0x4031U);
+    EXPECT_FALSE(encodePcmFormat(96000U, 2U, 16U, fmt));
+    EXPECT_FALSE(encodePcmFormat(48000U, 0U, 16U, fmt));
+
+    EXPECT_TRUE(validateHdaDmaLayout(0x200000ULL, kHdaDmaBytes, 0U));
+    EXPECT_FALSE(validateHdaDmaLayout(0x200040ULL, kHdaDmaBytes, kGcap64Ok));
+    EXPECT_FALSE(validateHdaDmaLayout(0x100000000ULL, kHdaDmaBytes, 0U));
+    EXPECT_TRUE(validateHdaDmaLayout(0x100000000ULL, kHdaDmaBytes, kGcap64Ok));
+}
+
+TEST(HdaTest, DiscoversIntelAndAmdControllersAndRunsVerbAndStream)
+{
+    MockPciIo::reset();
+    MockPciIo::set(0U, 0x03U, 0U, kPciRegVendorDevice, 0x6F088086U);
+    MockPciIo::set(0U, 0x03U, 0U, victorios::hal::kPciRegHeaderType, 0x00810000U);
+    MockPciIo::set(0U, 0x03U, 0U, victorios::hal::kPciRegBusNumbers, 0x00020200U);
+    MockPciIo::set(0U, 0x03U, 2U, kPciRegVendorDevice, 0x6F0A8086U);
+    MockPciIo::set(0U, 0x03U, 2U, victorios::hal::kPciRegHeaderType, 0x00010000U);
+    MockPciIo::set(0U, 0x03U, 2U, victorios::hal::kPciRegBusNumbers, 0x00010100U);
+    MockPciIo::set(0U, 0x1BU, 0U, kPciRegVendorDevice, 0x8D208086U);
+    MockPciIo::set(0U, 0x1BU, 0U, kPciRegClassRev, 0x04030005U);
+    MockPciIo::set(0U, 0x1BU, 0U, kPciRegBar0Low, 0xFBF10004U);
+    MockPciIo::set(0U, 0x1BU, 0U, kPciRegBar0High, 0U);
+    MockPciIo::set(0U, 0x1BU, 0U, kPciRegInterrupt, 0x0000012DU);
+    MockPciIo::set(0U, 0x1BU, 0U, kPciRegCommandStatus, 0xF9000000U);
+
+    MockPciIo::set(1U, 0U, 0U, kPciRegVendorDevice, 0x67DF1002U);
+    MockPciIo::set(1U, 0U, 0U, victorios::hal::kPciRegHeaderType, 0x00800000U);
+    MockPciIo::set(1U, 0U, 1U, kPciRegVendorDevice, 0xAAF01002U);
+    MockPciIo::set(1U, 0U, 1U, kPciRegClassRev, 0x04030000U);
+    MockPciIo::set(1U, 0U, 1U, kPciRegBar0Low, 0xFBE60004U);
+    MockPciIo::set(1U, 0U, 1U, kPciRegBar0High, 0U);
+    MockPciIo::set(1U, 0U, 1U, kPciRegInterrupt, 0x0000022FU);
+
+    HdaDeviceInfo infos[4] {};
+    ASSERT_EQ(probeAllHdaPci<MockPciIo>(infos, 4U), 2U);
+    EXPECT_EQ(infos[0].bus, 0U);
+    EXPECT_EQ(infos[0].device, 0x1BU);
+    EXPECT_EQ(infos[1].bus, 1U);
+    EXPECT_EQ(infos[1].function, 1U);
+    ASSERT_TRUE(enableHdaPci<MockPciIo>(infos[0]));
+    EXPECT_EQ(
+        victorios::hal::PciConfigSpace<MockPciIo>::readConfig32(0U, 0x1BU, 0U, kPciRegCommandStatus), 0x00000006U);
+
+    alignas(128) uint8_t dma[kHdaDmaBytes] {};
+    MockHdaMmio::reset();
+    MockHdaMmio::dmaBase = dma;
+    HdaDriver<MockHdaMmio, 8U> drv;
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), HdaStatus::Ok);
+    EXPECT_EQ(drv.codecMask(), 0x0001U);
+
+    uint64_t resp = 0ULL;
+    ASSERT_EQ(drv.sendVerb(0U, 0U, 0x000F0000U, resp), HdaStatus::Ok);
+    EXPECT_EQ(resp, 0x0000000010EC0887ULL);
+
+    uint16_t fmt = 0U;
+    ASSERT_TRUE(encodePcmFormat(48000U, 2U, 16U, fmt));
+    ASSERT_EQ(drv.configureOutputStream(0x300000ULL, 4096U, 1U, fmt), HdaStatus::Ok);
+    drv.setOutputStreamRunning(true);
+    const uint32_t outBase = kRegStreamBase + kStreamStride;
+    EXPECT_NE(MockHdaMmio::regs[outBase] & kSdCtlRun, 0U);
+    drv.setOutputStreamRunning(false);
+    EXPECT_EQ(MockHdaMmio::regs[outBase] & kSdCtlRun, 0U);
+
+    MockHdaMmio::regs[kRegIntSts] = 0x80000001U;
+    EXPECT_EQ(drv.acknowledgeInterrupt(), 0x80000001U);
+    EXPECT_EQ(MockHdaMmio::regs[kRegIntSts], 0U);
+}

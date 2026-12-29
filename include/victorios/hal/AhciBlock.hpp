@@ -35,8 +35,17 @@ inline constexpr uint32_t kAhciRegIs = 0x08U;
 /// @brief `HBA` register offset for Ports Implemented bitmap (`PI`).
 inline constexpr uint32_t kAhciRegPi = 0x0CU;
 
+/// @brief `CAP` bit reporting 64-bit `DMA` addressing support (`S64A`, bit 31).
+inline constexpr uint32_t kAhciCapS64a = 1U << 31U;
+
+/// @brief `GHC` bit enabling controller interrupts (`IE`, bit 1).
+inline constexpr uint32_t kAhciGhcIe = 1U << 1U;
+
 /// @brief `GHC` bit enabling `AHCI` mode (`AE`, bit 31).
 inline constexpr uint32_t kAhciGhcAe = 1U << 31U;
+
+/// @brief Default `PxIE` interrupt enable mask covering completion and error status bits.
+inline constexpr uint32_t kAhciPortIeDefaultMask = 0x7DC000FFU;
 
 /// @brief Base `MMIO` offset of the `AHCI` per-port register bank.
 inline constexpr uint32_t kAhciPortBase = 0x100U;
@@ -208,22 +217,97 @@ public:
         m_sectorCount = 0ULL;
         m_initialized = false;
 
-        if (!isSataPortPresent(portIndex) || !stopPort())
+        if (!dmaRangeAddressable(dmaPhys) || !isSataPortPresent(portIndex) || !stopPort())
             return false;
 
         configurePortRegisters(portIndex);
         startPort();
 
-        if (!issueAtaCommand(kAtaCmdIdentify, 0ULL, 0U, false, kAhciSectorSize))
+        if (!issueAtaCommand(kAtaCmdIdentify, 0ULL, 0U, false, kAhciSectorSize)) {
+            rollbackPort();
             return false;
+        }
 
         const uint64_t sectors = parseIdentifySectorCount(m_dmaVirt + kAhciDmaDataOffset);
-        if (sectors == 0ULL)
+        if (sectors == 0ULL) {
+            rollbackPort();
             return false;
+        }
 
         m_sectorCount = sectors;
         m_initialized = true;
         return true;
+    }
+
+    /// @brief Discover all implemented `SATA` ports hosting an active drive (`0..29`).
+    /// @param mmioBase Virtual base address mapped to `AHCI` `BAR5`.
+    /// @return Bitmask of active `SATA` ports in `[0..kAhciMaxMappedPorts)`.
+    static uint32_t discoverActivePorts(uintptr_t mmioBase) noexcept
+    {
+        if (mmioBase == 0U)
+            return 0U;
+        const uint32_t ghc = Mmio::read32(mmioBase, kAhciRegGhc);
+        if ((ghc & kAhciGhcAe) == 0U)
+            Mmio::write32(mmioBase, kAhciRegGhc, ghc | kAhciGhcAe);
+        const uint32_t pi = Mmio::read32(mmioBase, kAhciRegPi);
+        uint32_t active   = 0U;
+        for (uint8_t port = 0U; port < kAhciMaxMappedPorts; ++port) {
+            const uint32_t bit = 1U << static_cast<unsigned int>(port);
+            if ((pi & bit) == 0U)
+                continue;
+            const uint32_t base = kAhciPortBase + (static_cast<uint32_t>(port) * kAhciPortStride);
+            const uint32_t ssts = Mmio::read32(mmioBase, base + kAhciPortSsts);
+            const uint32_t sig  = Mmio::read32(mmioBase, base + kAhciPortSig);
+            if (((ssts & 0x0FU) == 3U) && (((ssts >> 8U) & 0x0FU) == 1U) && (sig == kAhciSigSata))
+                active |= bit;
+        }
+        return active;
+    }
+
+    /// @brief Initialise `preferredPort` when active, or fall back to the first active `SATA` port.
+    /// @param mmioBase Virtual base address mapped to `AHCI` `BAR5`.
+    /// @param dmaVirt Virtual base address of the contiguous `kAhciDmaPages` buffer.
+    /// @param dmaPhys Physical base address of `dmaVirt`.
+    /// @param preferredPort Preferred `AHCI` port index tried before scanning (`default 1`).
+    /// @return True when an active `SATA` drive initialised cleanly.
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - forwards non-const dmaVirt handle
+    bool initializeFirstAvailable(
+        uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys, uint8_t preferredPort = 1U) noexcept
+    {
+        if ((preferredPort < kAhciMaxMappedPorts) && initialize(mmioBase, dmaVirt, dmaPhys, preferredPort))
+            return true;
+        const uint32_t active = discoverActivePorts(mmioBase);
+        for (uint8_t port = 0U; port < kAhciMaxMappedPorts; ++port) {
+            if ((port == preferredPort) || ((active & (1U << static_cast<unsigned int>(port))) == 0U))
+                continue;
+            if (initialize(mmioBase, dmaVirt, dmaPhys, port))
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Enable or disable controller and per-port interrupt signalling.
+    /// @param enabled True to enable interrupts, false to mask them.
+    void setInterruptsEnabled(bool enabled) const noexcept
+    {
+        if (!m_initialized)
+            return;
+        writePort(kAhciPortIe, enabled ? kAhciPortIeDefaultMask : 0U);
+        const uint32_t ghc = readHba(kAhciRegGhc);
+        writeHba(kAhciRegGhc, enabled ? (ghc | kAhciGhcIe) : (ghc & ~kAhciGhcIe));
+    }
+
+    /// @brief Read and write-one-clear pending interrupt status bits for the active port.
+    /// @return Captured `PxIS` bitmask before acknowledgement, or zero when uninitialised.
+    uint32_t acknowledgeInterrupt() const noexcept
+    {
+        if (!m_initialized)
+            return 0U;
+        const uint32_t status = readPort(kAhciPortIs);
+        if (status != 0U)
+            writePort(kAhciPortIs, status);
+        writeHba(kAhciRegIs, 1U << static_cast<unsigned int>(m_portIndex));
+        return status;
     }
 
     /// @brief Read `count` 512-byte sectors starting at `lba` into `dst`.
@@ -248,8 +332,10 @@ public:
             const uint32_t chunk
                 = (count - done) < kAhciMaxSectorsPerTransfer ? (count - done) : kAhciMaxSectorsPerTransfer;
             const uint32_t bytes = chunk * kAhciSectorSize;
-            if (!issueAtaCommand(kAtaCmdReadDmaExt, lba + done, chunk, false, bytes))
+            if (!issueAtaCommand(kAtaCmdReadDmaExt, lba + done, chunk, false, bytes)) {
+                zeroBounceBuffer();
                 return false;
+            }
             const uint8_t* dmaData = m_dmaVirt + kAhciDmaDataOffset;
             const size_t dstOff    = static_cast<size_t>(done) * kAhciSectorSize;
             for (size_t i = 0U; i < bytes; ++i)
@@ -375,6 +461,47 @@ private:
         const size_t byteOff = wordIndex * 2U;
         return static_cast<unsigned short>(static_cast<unsigned int>(static_cast<uint16_t>(buf[byteOff]))
             | static_cast<uint16_t>(static_cast<unsigned int>(static_cast<uint16_t>(buf[byteOff + 1U])) << 8U));
+    }
+
+    /// @brief Zero the `4 kB` bounce buffer after a failed transfer.
+    void zeroBounceBuffer() const noexcept
+    {
+        if (m_dmaVirt == nullptr)
+            return;
+        uint8_t* dmaData = m_dmaVirt + kAhciDmaDataOffset;
+        for (size_t i = 0U; i < 4096U; ++i)
+            dmaData[i] = 0U;
+    }
+
+    /// @brief Verify `DMA` pool addresses fit within `HBA` addressing capability (`CAP.S64A`).
+    /// @param dmaPhys Physical base address of the 2-page `DMA` pool.
+    /// @return True when the entire `DMA` pool is addressable by the controller.
+    bool dmaRangeAddressable(uint64_t dmaPhys) const noexcept
+    {
+        const uint64_t dmaBytes = static_cast<uint64_t>(kAhciDmaPages) * 4096ULL;
+        const uint64_t lastByte = dmaPhys + dmaBytes - 1ULL;
+        if (lastByte < dmaPhys)
+            return false;
+        if ((lastByte > 0xFFFFFFFFULL) && ((readHba(kAhciRegCap) & kAhciCapS64a) == 0U))
+            return false;
+        return true;
+    }
+
+    /// @brief Stop port engines, disable interrupts, and zero `DMA` state on initialisation failure.
+    void rollbackPort() noexcept
+    {
+        (void)stopPort();
+        writePort(kAhciPortIe, 0U);
+        writePort(kAhciPortClb, 0U);
+        writePort(kAhciPortClbu, 0U);
+        writePort(kAhciPortFb, 0U);
+        writePort(kAhciPortFbu, 0U);
+        if (m_dmaVirt != nullptr) {
+            for (size_t i = 0U; i < kAhciDmaPages * 4096U; ++i)
+                m_dmaVirt[i] = 0U;
+        }
+        m_sectorCount = 0ULL;
+        m_initialized = false;
     }
 
     /// @brief Stop the port command list and `FIS` receive engines before reconfiguring.

@@ -54,6 +54,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | Ring-3 bus-master `DMA` | `iommuVtdDmaEnforcement` | Assumes Intel VT-d hardware enforces per-device `DMA` isolation when `ACPI` `DMAR` is present; hosts without `DMAR` leave `DMA` unconfined. |
 | Legacy peripherals | `rtcAndCom1PortIoSemantics` | Honors `CMOS` `RTC` and `COM1` `UART` `IO` port semantics. |
 | Display and keyboard | `ps2AndFramebufferMmioSemantics` | Honors linear 32-bit `GOP` framebuffer `MMIO` writes and `i8042` `PS/2` keyboard and auxiliary mouse ports `0x60` and `0x64`. |
+| PCIe ECAM and MSI/MSI-X | `pcieEcamAndMsiDeliverySemantics` | Honors `MCFG` enhanced configuration space windows and `MSI`/`MSI-X` write-cycle delivery to Local `APIC` addresses. |
 | Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
 
 ### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary

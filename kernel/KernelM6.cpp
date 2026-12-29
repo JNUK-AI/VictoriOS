@@ -230,7 +230,7 @@ bool populateM6DeviceCNodes() noexcept
     }
     if (st.ioApicReady && (st.nicIrqGsi < victorios::arch::x86_64::kMaxIoApicIrqs)) {
         st.irqPendingCount[st.nicIrqGsi] = 0ULL;
-        (void)st.ioApic.maskPin(static_cast<uint8_t>(st.nicIrqGsi - st.ioApic.gsiBase()));
+        (void)st.ioApic.maskGsi(st.nicIrqGsi);
         return st.m6CNodes[3].insert(
             5U, makeM6Cap(victorios::ipc::CapabilityKind::Irq, kRw, victorios::ipc::encodeIrqGsi(st.nicIrqGsi), 0ULL));
     }

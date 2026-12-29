@@ -707,8 +707,8 @@ struct KernelState {
     uint64_t nextUserTid { 100ULL };
     /// @brief Active Local Advanced Programmable Interrupt Controller (`LAPIC`) driver instance.
     victorios::hal::LocalApic<victorios::hal::VolatileMmio> lapic {};
-    /// @brief Active IOAPIC driver instance.
-    victorios::hal::IoApic<victorios::hal::VolatileMmio> ioApic {};
+    /// @brief Active IOAPIC router spanning discovered controllers.
+    victorios::hal::IoApicRouter<victorios::hal::VolatileMmio> ioApic {};
     /// @brief True once `ioApic` has mapped and initialised hardware redirection pins.
     bool ioApicReady { false };
     /// @brief Assigned Global System Interrupt (`GSI`) number for the `e1000` `NIC`.

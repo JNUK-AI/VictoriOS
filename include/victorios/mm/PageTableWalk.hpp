@@ -44,6 +44,12 @@ inline constexpr uint64_t kFlagWriteThrough = 1ULL << 3U;
 /// @brief Page table entry Page Cache Disable (PCD) bit (bit 4).
 inline constexpr uint64_t kFlagCacheDisable = 1ULL << 4U;
 
+/// @brief Page table entry Accessed bit set by hardware on read or write (bit 5).
+inline constexpr uint64_t kFlagAccessed = 1ULL << 5U;
+
+/// @brief Page table entry Dirty bit set by hardware on write (bit 6).
+inline constexpr uint64_t kFlagDirty = 1ULL << 6U;
+
 /// @brief Page Directory entry Page Size (PS) bit for 2 MB pages (bit 7).
 inline constexpr uint64_t kFlagHugePage = 1ULL << 7U;
 
@@ -58,6 +64,9 @@ inline constexpr uint64_t kFlagSharedMaxWrite = 1ULL << 11U;
 
 /// @brief Software-available Page Table Entry bit sealing `PT_GNU_RELRO` pages read-only (bit 52).
 inline constexpr uint64_t kFlagRelroSealed = 1ULL << 52U;
+
+/// @brief Software-available Page Table Entry bit tagging `EDAC`-sealed pages (bit 53).
+inline constexpr uint64_t kFlagEdacSealed = 1ULL << 53U;
 
 /// @brief Page table entry No-Execute (NX) bit (bit 63).
 inline constexpr uint64_t kFlagNoExecute = 1ULL << 63U;

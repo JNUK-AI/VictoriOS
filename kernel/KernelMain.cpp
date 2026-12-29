@@ -160,6 +160,8 @@ void initAndVerifyIdt() noexcept
             ist = 2U;
         } else if (i == victorios::arch::x86_64::kVectorMachineCheck) {
             ist = 3U;
+        } else if (i == victorios::arch::x86_64::kVectorDebug) {
+            ist = 4U;
         }
         // else: intentionally unhandled
         const uint8_t attr = (i == victorios::arch::x86_64::kVectorBreakpoint)
@@ -699,6 +701,31 @@ void completeBootAfterDescriptors(const victorios::boot::BootInfo* bootInfo,
     runPostSmpBootStages(bootInfo, mapper, pageBackend, tarSpan, skipBootSelfTests);
 }
 
+/// @brief Initialise software `EDAC` and run its boot self-test when enabled.
+/// @param bootInfo Validated boot descriptor.
+/// @param pmm Initialised `PhysicalAllocator`.
+/// @param pageBackend Active physical page backend.
+/// @satisfies VICTORIOS-VTY-002-02
+void initEdacAtBoot(const victorios::boot::BootInfo* bootInfo, victorios::mm::PhysicalAllocator& pmm,
+    KernelPageBackend& pageBackend) noexcept
+{
+    const victorios::boot::BootModule* ramdiskMod = bootInfo->findModule("ramdisk.tar");
+    victorios::types::Span<const uint8_t> tarSpan {};
+    if (ramdiskMod != nullptr) {
+        tarSpan = victorios::types::Span<const uint8_t>(
+            addrToConstPtr<uint8_t>(ramdiskMod->virtualAddress), static_cast<size_t>(ramdiskMod->sizeBytes));
+    }
+    initEdacSubsystem(bootInfo, tarSpan, pmm, pageBackend);
+    initRedundancySubsystem(tarSpan);
+    victorios::fs::TarEntryView skipEntry {};
+    const bool skipSelfTests
+        = !tarSpan.empty() && victorios::fs::TarArchive::findEntry(tarSpan, "etc/skip_selftests", skipEntry);
+    if (!skipSelfTests) {
+        runEdacBootSelfTest(pageBackend);
+        runRedundancyBootSelfTest();
+    }
+}
+
 } // namespace victorios::kernel
 
 /// @brief Run C++23 microkernel initialisation in the higher-half address space.
@@ -737,6 +764,7 @@ extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::
     victorios::kernel::verifyPmmAndHeap(pmm, mapper, pageBackend);
     victorios::kernel::initExecStagingBuffer(pmm, pageBackend);
     victorios::kernel::initSharedRegionPool(pmm, pageBackend);
+    victorios::kernel::initEdacAtBoot(bootInfo, pmm, pageBackend);
     victorios::kernel::initBspDescriptorsAndIdt();
     victorios::kernel::completeBootAfterDescriptors(bootInfo, mapper, pageBackend);
     victorios::kernel::shutdownWithExitCode(victorios::hal::kQemuExitSuccessCode);

@@ -545,6 +545,8 @@ sources = [
     "tests/host/DescriptorsTest.cpp",
     "tests/host/DynamicLinkTest.cpp",
     "tests/host/E1000NicTest.cpp",
+    "tests/host/EdacTest.cpp",
+    "tests/host/RedundancyTest.cpp",
     "tests/host/Elf64Test.cpp",
     "tests/host/EndpointTest.cpp",
     "tests/host/FreestandingTypesTest.cpp",

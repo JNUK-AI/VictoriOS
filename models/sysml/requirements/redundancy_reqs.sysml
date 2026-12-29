@@ -1,0 +1,104 @@
+package VictoriosRedundancyRequirements {
+    doc /* Configurable server redundancy groups with quorum voting and hot-standby failover. */
+    private import VictoriosNormativeRef::*;
+
+    requirement def <'VICTORIOS-REDUND-001'> RedundancyConfigAndQuorumVoting {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-001";
+            normType = "shall";
+        }
+        doc /* The redundancy subsystem shall validate group policy tuples with deterministic quorum voting. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-001-01'> RedundancyConfigAndQuorumVotingLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-001-01";
+            normType = "shall";
+        }
+        doc /* The configuration parser shall validate redundancy tuples, clamp build ceilings, and reject malformed entries. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-001-02'> RedundancyConfigAndQuorumVotingLeaf02 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "System Interfaces";
+            clause = "Sec. 2.4";
+            normType = "shall";
+        }
+        doc /* The quorum voter shall commit replies matching the threshold while flagging dissenting replicas. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-002'> RedundancyGroupLifecycleAndSupervision {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-002";
+            normType = "shall";
+        }
+        doc /* The redundancy subsystem shall manage capability-gated failover groups with authenticated server supervision. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-002-01'> RedundancyGroupLifecycleAndSupervisionLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-002-01";
+            normType = "shall";
+        }
+        doc /* The group table shall revoke failing replicas before promoting standby shadows or Simplex fallback. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-002-02'> RedundancyGroupLifecycleAndSupervisionLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Supervision";
+            clause = "VICTORIOS-REDUND-002-02";
+            normType = "shall";
+        }
+        doc /* The init server shall handle badge-authenticated redundancy heartbeat, fault, and status operations. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-003'> KernelRedundancyRuntimeAndTelemetry {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-REDUND-003";
+            normType = "shall";
+        }
+        doc /* The microkernel shall integrate redundancy runtime orchestration with read-only telemetry reporting. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-003-01'> KernelRedundancyRuntimeAndTelemetryLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel redundancy runtime shall execute boot self-tests, heartbeat monitoring, and EDAC cutover. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-003-02'> KernelRedundancyRuntimeAndTelemetryLeaf02 {
+        @NormativeRef {
+            'standard' = "System V AMD64 ABI";
+            volume = "Kernel Interface";
+            clause = "Sec. A.2";
+            normType = "shall";
+        }
+        doc /* The syscall ABI shall expose RedundancyInfo with the eighty-byte RedundancyTelemetry structure. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-003-03'> KernelRedundancyRuntimeAndTelemetryLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Diagnostics";
+            clause = "VICTORIOS-REDUND-003-03";
+            normType = "shall";
+        }
+        doc /* The procfs module shall recognise the /proc/redundancy path and format bounded telemetry lines. */
+    }
+}

@@ -21,6 +21,8 @@ bool isProcTargetValid(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
 {
     if (kind == victorios::sys::ProcPathKind::None)
         return false;
+    if ((kind == victorios::sys::ProcPathKind::Edac) || (kind == victorios::sys::ProcPathKind::Redundancy))
+        return true;
     if (kind >= victorios::sys::ProcPathKind::PidDir) {
         const victorios::sys::ProcessEntry* entry = posixState().procs.findProcess(pid);
         if ((entry == nullptr)
@@ -94,6 +96,34 @@ static size_t renderPerPidProcFile(victorios::sys::ProcPathKind kind, int32_t pi
     return victorios::sys::ProcFs::renderPidCmdline(*target, out, cap);
 }
 
+/// @brief Query and format `/proc/edac` telemetry lines into `out`.
+/// @param out Destination character buffer.
+/// @param cap Capacity of `out` in bytes.
+/// @return Formatted byte length excluding trailing null byte.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
+static size_t renderEdacProcFile(char* out, size_t cap) noexcept
+{
+    victorios::abi::EdacTelemetry edacInfo {};
+    if (victorios::user::sysEdacInfo(&edacInfo) != 0LL) {
+        edacInfo = victorios::abi::EdacTelemetry {};
+    }
+    return victorios::sys::ProcFs::formatEdacInfo(edacInfo, out, cap);
+}
+
+/// @brief Query and format `/proc/redundancy` telemetry lines into `out`.
+/// @param out Destination character buffer.
+/// @param cap Capacity of `out` in bytes.
+/// @return Formatted byte length excluding trailing null byte.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
+static size_t renderRedundancyProcFile(char* out, size_t cap) noexcept
+{
+    victorios::abi::RedundancyTelemetry redInfo {};
+    if (victorios::user::sysRedundancyInfo(&redInfo) != 0LL) {
+        redInfo = victorios::abi::RedundancyTelemetry {};
+    }
+    return victorios::sys::ProcFs::formatRedundancyInfo(redInfo, out, cap);
+}
+
 /// @brief Render one `/proc` virtual file into `out` from live counters.
 /// @satisfies VICTORIOS-SRV-POSIX-001-16
 size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
@@ -110,6 +140,10 @@ size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out,
         return victorios::sys::ProcFs::renderLoadAvg(sum.activeProcs, sum.lastPid, out, cap);
     case victorios::sys::ProcPathKind::Uptime:
         return victorios::sys::ProcFs::renderUptime(totalTicks, out, cap);
+    case victorios::sys::ProcPathKind::Edac:
+        return renderEdacProcFile(out, cap);
+    case victorios::sys::ProcPathKind::Redundancy:
+        return renderRedundancyProcFile(out, cap);
     case victorios::sys::ProcPathKind::PidStat:
     case victorios::sys::ProcPathKind::PidStatus:
     case victorios::sys::ProcPathKind::PidCmdline:

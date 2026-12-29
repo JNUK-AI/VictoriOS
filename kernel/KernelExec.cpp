@@ -649,6 +649,8 @@ int64_t handleExecImage(victorios::sched::ThreadControlBlock* cur, victorios::ab
     if ((oldPml4 != 0ULL) && (oldPml4 != st.kernelPml4Phys)) {
         broadcastTlbShootdownRange(oldPml4, 0ULL, 0ULL);
     }
+    edacRegisterUserPages(prepared.newPml4,
+        cur->isProtectedServer ? victorios::mm::EdacDomain::Servers : victorios::mm::EdacDomain::Userspace, "");
     reclaimPendingAddressSpaces();
     victorios::elf::resetExecReturnFrame(*frame, prepared.entryPoint, prepared.initialRsp);
     return 0LL;

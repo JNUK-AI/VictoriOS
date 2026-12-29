@@ -39,7 +39,13 @@ enum class ProcPathKind : uint8_t {
     /// @brief Per-process `/proc/<pid>/fd` or `/dev/fd` directory.
     PidFdDir = 12U,
     /// @brief Per-process `/proc/<pid>/fd/<n>` or `/dev/fd/<n>` descriptor link.
-    PidFdEntry = 13U
+    PidFdEntry = 13U,
+    /// @brief Global `/proc/edac` software `EDAC` telemetry file.
+    /// @satisfies VICTORIOS-EDAC-003-03
+    Edac = 14U,
+    /// @brief Global `/proc/redundancy` redundancy group telemetry file.
+    /// @satisfies VICTORIOS-REDUND-003-03
+    Redundancy = 15U
 };
 
 /// @brief Freestanding `/proc` path parser and text formatter for `top`, `ps`, `free`, and `uptime`.
@@ -194,6 +200,10 @@ public:
             return ProcPathKind::LoadAvg;
         if (viewEquals(rel, "uptime"))
             return ProcPathKind::Uptime;
+        if (viewEquals(rel, "edac"))
+            return ProcPathKind::Edac;
+        if (viewEquals(rel, "redundancy"))
+            return ProcPathKind::Redundancy;
         return ProcPathKind::None;
     }
 
@@ -388,6 +398,72 @@ public:
         return pos;
     }
 
+    /// @brief Format `/proc/edac` key-value lines from kernel `EdacTelemetry`.
+    /// @param info Snapshot returned by `SyscallNumber::EdacInfo`.
+    /// @param out Destination character buffer.
+    /// @param cap Byte capacity of `out`.
+    /// @return Formatted byte length excluding null terminator.
+    /// @satisfies VICTORIOS-EDAC-003-03
+    static size_t formatEdacInfo(const victorios::abi::EdacTelemetry& info, char* out, size_t cap) noexcept
+    {
+        size_t pos = 0U;
+        appendText(out, cap, pos, "EdacFlags:          0x");
+        appendHex64Padded16(out, cap, pos, info.activeFlags);
+        appendText(out, cap, pos, "\nCorrectedErrors:    ");
+        appendU64(out, cap, pos, info.totalCe);
+        appendText(out, cap, pos, "\nUncorrectableErrors: ");
+        appendU64(out, cap, pos, info.totalUe);
+        appendText(out, cap, pos, "\nMigratedFrames:     ");
+        appendU64(out, cap, pos, info.migratedFrames);
+        appendText(out, cap, pos, "\nQuarantinedFrames:  ");
+        appendU64(out, cap, pos, info.quarantinedFrames);
+        appendText(out, cap, pos, "\nScrubbedPages:      ");
+        appendU64(out, cap, pos, info.scrubbedPages);
+        appendText(out, cap, pos, "\nTrackedPages:       ");
+        appendU64(out, cap, pos, info.trackedPages);
+        appendText(out, cap, pos, "\nBootScreenedFrames: ");
+        appendU64(out, cap, pos, info.bootScreenedFrames);
+        appendText(out, cap, pos, "\nBootBadFrames:      ");
+        appendU64(out, cap, pos, info.bootBadFrames);
+        appendText(out, cap, pos, "\nStrictTrapSteps:    ");
+        appendU64(out, cap, pos, info.strictTrapSteps);
+        appendText(out, cap, pos, "\n");
+        return pos;
+    }
+
+    /// @brief Format `/proc/redundancy` key-value lines from kernel `RedundancyTelemetry`.
+    /// @param info Snapshot returned by `SyscallNumber::RedundancyInfo`.
+    /// @param out Destination character buffer.
+    /// @param cap Byte capacity of `out`.
+    /// @return Formatted byte length excluding null terminator.
+    /// @satisfies VICTORIOS-REDUND-003-03
+    static size_t formatRedundancyInfo(const victorios::abi::RedundancyTelemetry& info, char* out, size_t cap) noexcept
+    {
+        size_t pos = 0U;
+        appendText(out, cap, pos, "RedundancyFlags:    0x");
+        appendHex64Padded16(out, cap, pos, info.activeFlags);
+        appendText(out, cap, pos, "\nGroupCount:         ");
+        appendU64(out, cap, pos, info.groupCount);
+        appendText(out, cap, pos, "\nActiveReplicas:     ");
+        appendU64(out, cap, pos, info.activeReplicas);
+        appendText(out, cap, pos, "\nStandbyReplicas:    ");
+        appendU64(out, cap, pos, info.standbyReplicas);
+        appendText(out, cap, pos, "\nVotedCommits:       ");
+        appendU64(out, cap, pos, info.votedCommits);
+        appendText(out, cap, pos, "\nQuorumFailures:     ");
+        appendU64(out, cap, pos, info.quorumFailures);
+        appendText(out, cap, pos, "\nDivergences:        ");
+        appendU64(out, cap, pos, info.divergences);
+        appendText(out, cap, pos, "\nFailovers:          ");
+        appendU64(out, cap, pos, info.failovers);
+        appendText(out, cap, pos, "\nEdacUeCutovers:     ");
+        appendU64(out, cap, pos, info.edacUeCutovers);
+        appendText(out, cap, pos, "\nSimplexFallbacks:   ");
+        appendU64(out, cap, pos, info.simplexFallbacks);
+        appendText(out, cap, pos, "\n");
+        return pos;
+    }
+
     /// @brief Format `/proc/uptime` as `<seconds>.<centisecs>` pairs from `kTimerHz` ticks.
     /// @param totalTicks Elapsed monotonic timer ticks (`kTimerHz` Hz).
     /// @param out Destination buffer.
@@ -500,8 +576,9 @@ public:
     {
         if ((out.name == nullptr) || (out.cap < 16U))
             return victorios::abi::kErrInvalidArg;
-        static constexpr const char* kFixedNames[4] = { "stat", "meminfo", "loadavg", "uptime" };
-        if (entryIndex < 4U) {
+        static constexpr const char* kFixedNames[6] = { "stat", "meminfo", "loadavg", "uptime", "edac",
+            "redundancy" };
+        if (entryIndex < 6U) {
             size_t pos = 0U;
             appendText(out.name, out.cap, pos, kFixedNames[entryIndex]);
             out.isDir = false;
@@ -509,7 +586,7 @@ public:
             return static_cast<int64_t>(pos);
         }
 
-        size_t pidOrdinal = entryIndex - 4U;
+        size_t pidOrdinal = entryIndex - 6U;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             const ProcessEntry* entry = procs.entryAt(i);
             if ((entry == nullptr)

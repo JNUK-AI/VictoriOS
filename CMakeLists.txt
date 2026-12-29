@@ -6,6 +6,48 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(VICTORIOS_EDAC_ENABLE "Enable configurable software RAM EDAC subsystem" ON)
+option(VICTORIOS_EDAC_ALLOW_STRICT_TRAP "Allow per-instruction strict_trap EDAC enforcement" ON)
+option(VICTORIOS_EDAC_ALLOW_REPLICA "Allow dual-frame replica_crc EDAC tier" ON)
+option(VICTORIOS_EDAC_ALLOW_BOOT_SCREEN "Allow boot-time CLFLUSH DRAM pattern screening" ON)
+option(VICTORIOS_EDAC_FAULT_INJECT "Allow boot-time EDAC fault-injection self-test" ON)
+set(VICTORIOS_EDAC_CONFIG_FILE "" CACHE FILEPATH "Optional custom /etc/edac.conf bundled into ramdisk.tar")
+
+option(VICTORIOS_REDUNDANCY_ENABLE "Enable configurable (V, K, S) redundancy groups" ON)
+option(VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP "Allow dual-core lockstep redundancy groups" ON)
+option(VICTORIOS_REDUNDANCY_ALLOW_TMR "Allow TMR majority-voting redundancy groups" ON)
+option(VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX "Allow Simplex safe fallback mode" ON)
+set(VICTORIOS_REDUNDANCY_CONFIG_FILE "" CACHE FILEPATH "Optional custom /etc/redundancy.conf bundled into ramdisk.tar")
+
+set(EDAC_COMPILE_DEFS "")
+foreach(_edac_opt
+    VICTORIOS_EDAC_ENABLE
+    VICTORIOS_EDAC_ALLOW_STRICT_TRAP
+    VICTORIOS_EDAC_ALLOW_REPLICA
+    VICTORIOS_EDAC_ALLOW_BOOT_SCREEN
+    VICTORIOS_EDAC_FAULT_INJECT
+)
+    if(${_edac_opt})
+        list(APPEND EDAC_COMPILE_DEFS "-D${_edac_opt}=1")
+    else()
+        list(APPEND EDAC_COMPILE_DEFS "-D${_edac_opt}=0")
+    endif()
+endforeach()
+
+set(REDUNDANCY_COMPILE_DEFS "")
+foreach(_red_opt
+    VICTORIOS_REDUNDANCY_ENABLE
+    VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP
+    VICTORIOS_REDUNDANCY_ALLOW_TMR
+    VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX
+)
+    if(${_red_opt})
+        list(APPEND REDUNDANCY_COMPILE_DEFS "-D${_red_opt}=1")
+    else()
+        list(APPEND REDUNDANCY_COMPILE_DEFS "-D${_red_opt}=0")
+    endif()
+endforeach()
+
 find_package(GTest REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_program(DOXYGEN_EXECUTABLE doxygen REQUIRED)
@@ -42,6 +84,8 @@ add_executable(victorios_host_tests
     tests/host/DescriptorsTest.cpp
     tests/host/DynamicLinkTest.cpp
     tests/host/E1000NicTest.cpp
+    tests/host/EdacTest.cpp
+    tests/host/RedundancyTest.cpp
     tests/host/Elf64Test.cpp
     tests/host/EndpointTest.cpp
     tests/host/ExecOpsTest.cpp
@@ -202,6 +246,8 @@ set(KERNEL_CPP_UNITS
     KernelMain
     KernelBootServers
     KernelMm
+    KernelEdac
+    KernelRedundancy
     KernelSharedMm
     KernelSmp
     KernelSched
@@ -238,6 +284,8 @@ set(KERNEL_COMMON_FLAGS
     -mno-sse2
     -mcmodel=kernel
     -Wall -Wextra -Werror -Wpedantic
+    ${EDAC_COMPILE_DEFS}
+    ${REDUNDANCY_COMPILE_DEFS}
     -I "${CMAKE_SOURCE_DIR}/include"
 )
 
@@ -361,6 +409,10 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ObjectTable.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SyscallOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacCodecs.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacConfig.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacPageTracker.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacStepState.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/KernelHeap.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
@@ -1647,6 +1699,16 @@ add_custom_target(victorios_libc ALL
         "${NATIVE_LIBC_SMOKE_ELF}"
 )
 
+set(RAMDISK_EDAC_ARGS "")
+if(VICTORIOS_EDAC_CONFIG_FILE AND EXISTS "${VICTORIOS_EDAC_CONFIG_FILE}")
+    list(APPEND RAMDISK_EDAC_ARGS --edac-conf "${VICTORIOS_EDAC_CONFIG_FILE}")
+endif()
+
+set(RAMDISK_REDUNDANCY_ARGS "")
+if(VICTORIOS_REDUNDANCY_CONFIG_FILE AND EXISTS "${VICTORIOS_REDUNDANCY_CONFIG_FILE}")
+    list(APPEND RAMDISK_REDUNDANCY_ARGS --redundancy-conf "${VICTORIOS_REDUNDANCY_CONFIG_FILE}")
+endif()
+
 add_custom_command(
     OUTPUT "${RAMDISK_TAR}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
@@ -1661,6 +1723,8 @@ add_custom_command(
         --hello-shared "${HELLO_SHARED_ELF}"
         --libhello-so "${LIBHELLO_SO}"
         --hello-dlfcn "${HELLO_DLFCN_ELF}"
+        ${RAMDISK_EDAC_ARGS}
+        ${RAMDISK_REDUNDANCY_ARGS}
     DEPENDS
         "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
         "${HELLO_LIBC_ELF}"

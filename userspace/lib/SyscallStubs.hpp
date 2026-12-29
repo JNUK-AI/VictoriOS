@@ -414,6 +414,26 @@ inline int64_t sysGetTicks() noexcept
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::GetTicks), 0ULL, 0ULL, 0ULL);
 }
 
+/// @brief Query read-only software `EDAC` telemetry counters from the microkernel.
+/// @param out Destination `EdacTelemetry` buffer pointer.
+/// @return Zero on success, or negative kernel errno.
+/// @satisfies VICTORIOS-EDAC-003-02
+inline int64_t sysEdacInfo(victorios::abi::EdacTelemetry* out) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::EdacInfo),
+        __builtin_bit_cast(uint64_t, out), 0ULL, 0ULL);
+}
+
+/// @brief Query read-only `(V, K, S)` redundancy telemetry counters from the microkernel.
+/// @param out Destination `RedundancyTelemetry` buffer pointer.
+/// @return Zero on success, or negative kernel errno.
+/// @satisfies VICTORIOS-REDUND-003-02
+inline int64_t sysRedundancyInfo(victorios::abi::RedundancyTelemetry* out) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::RedundancyInfo),
+        __builtin_bit_cast(uint64_t, out), 0ULL, 0ULL);
+}
+
 /// @brief Read available ASCII input bytes from Communication Port 1 (`COM1`).
 /// @param dst Canonical user buffer receiving input bytes.
 /// @param cap Maximum byte count to read.

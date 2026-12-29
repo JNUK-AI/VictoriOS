@@ -1,0 +1,302 @@
+#include "victorios/sys/ProcFs.hpp"
+#include "victorios/sys/RedundancyGroup.hpp"
+
+#include <gtest/gtest.h>
+#include <string>
+
+namespace {
+
+using victorios::abi::RedundancyTelemetry;
+using victorios::sys::FaultReason;
+using victorios::sys::kMaxRedundancyReplicas;
+using victorios::sys::ProcFs;
+using victorios::sys::ProcPathKind;
+using victorios::sys::RedundancyBuildCaps;
+using victorios::sys::RedundancyConfigParser;
+using victorios::sys::RedundancyGroup;
+using victorios::sys::RedundancyGroupSpec;
+using victorios::sys::RedundancyGroupTable;
+using victorios::sys::RedundancyMode;
+using victorios::sys::RedundancyRuntimeConfig;
+using victorios::sys::RedundancyVoter;
+using victorios::sys::ReplicaRole;
+using victorios::sys::VoteDecision;
+using victorios::sys::VoteDigest;
+using victorios::sys::VoteOutcome;
+
+VoteDigest makeDigest(uint64_t label, uint64_t value, uint32_t crc, uint32_t replicaId)
+{
+    VoteDigest d {};
+    d.label         = label;
+    d.regs[0]       = value;
+    d.payloadCrc32c = crc;
+    d.replicaId     = replicaId;
+    d.valid         = true;
+    return d;
+}
+
+victorios::types::Span<const uint8_t> asSpan(const char* text)
+{
+    return victorios::types::Span<const uint8_t>(
+        static_cast<const uint8_t*>(static_cast<const void*>(text)), std::char_traits<char>::length(text));
+}
+
+RedundancyGroupSpec makeSpec(uint32_t serviceId, uint8_t v, uint8_t k, uint8_t s, bool simplex = true)
+{
+    RedundancyGroupSpec spec {};
+    spec.serviceId             = serviceId;
+    spec.voters                = v;
+    spec.quorum                = k;
+    spec.standbys              = s;
+    spec.heartbeatTimeoutTicks = 20ULL;
+    spec.simplexFallback       = simplex;
+    spec.autoCutoverOnEdacUe   = true;
+    spec.distinctCpuAffinity   = true;
+    spec.enabled               = true;
+    return spec;
+}
+
+TEST(RedundancyConfigTest, ValidatesStrictQuorumAndCapacityTuples)
+{
+    EXPECT_TRUE(RedundancyConfigParser::isValidTuple(1U, 1U, 0U));
+    EXPECT_TRUE(RedundancyConfigParser::isValidTuple(1U, 1U, 3U));
+    EXPECT_TRUE(RedundancyConfigParser::isValidTuple(2U, 2U, 2U));
+    EXPECT_TRUE(RedundancyConfigParser::isValidTuple(3U, 2U, 1U));
+    EXPECT_TRUE(RedundancyConfigParser::isValidTuple(4U, 3U, 0U));
+
+    EXPECT_FALSE(RedundancyConfigParser::isValidTuple(0U, 0U, 0U));
+    EXPECT_FALSE(RedundancyConfigParser::isValidTuple(5U, 3U, 0U));
+    EXPECT_FALSE(RedundancyConfigParser::isValidTuple(2U, 1U, 0U));
+    EXPECT_FALSE(RedundancyConfigParser::isValidTuple(3U, 1U, 0U));
+    EXPECT_FALSE(RedundancyConfigParser::isValidTuple(4U, 2U, 0U));
+    EXPECT_FALSE(RedundancyConfigParser::isValidTuple(3U, 2U, 2U));
+    EXPECT_FALSE(RedundancyConfigParser::isValidTuple(2U, 3U, 0U));
+
+    EXPECT_EQ(RedundancyConfigParser::modeForTuple(0U, 0U), RedundancyMode::Off);
+    EXPECT_EQ(RedundancyConfigParser::modeForTuple(1U, 1U), RedundancyMode::ActiveStandby);
+    EXPECT_EQ(RedundancyConfigParser::modeForTuple(2U, 1U), RedundancyMode::Lockstep);
+    EXPECT_EQ(RedundancyConfigParser::modeForTuple(3U, 1U), RedundancyMode::Tmr);
+}
+
+TEST(RedundancyConfigTest, ParsesConfigClampsBuildCapsAndFailsClosed)
+{
+    const RedundancyBuildCaps full { true, true, true, true };
+    const char* cfgText =
+        "# Sample redundancy policy\n"
+        "redundancy.enabled = true\n"
+        "redundancy.default_heartbeat_ticks = 40\n"
+        "group.drv.service_id = 1\n"
+        "group.drv.voters = 1\n"
+        "group.drv.quorum = 1\n"
+        "group.drv.standbys = 2\n"
+        "group.drv.heartbeat_ticks = 25\n"
+        "group.drv.simplex = false\n"
+        "group.drv.edac_ue_cutover = true\n"
+        "group.drv.distinct_cpu = true\n"
+        "group.vfs.service_id = 3\n"
+        "group.vfs.voters = 3\n"
+        "group.vfs.quorum = 2\n"
+        "group.vfs.standbys = 1\n"
+        "group.vfs.simplex = 1\n";
+
+    RedundancyRuntimeConfig parsed {};
+    ASSERT_TRUE(RedundancyConfigParser::parse(asSpan(cfgText), full, parsed));
+    EXPECT_TRUE(parsed.enabled);
+    EXPECT_EQ(parsed.groupCount, 2U);
+    EXPECT_EQ(parsed.groups[0].heartbeatTimeoutTicks, 25ULL);
+    EXPECT_EQ(parsed.groups[1].heartbeatTimeoutTicks, 40ULL);
+    EXPECT_EQ(parsed.groups[1].voters, 3U);
+    EXPECT_EQ(parsed.groups[1].quorum, 2U);
+    EXPECT_TRUE(parsed.groups[1].simplexFallback);
+    EXPECT_NE(RedundancyConfigParser::encodeActiveFlags(parsed), 0ULL);
+
+    // Clamp TMR down to Lockstep and disable Simplex when build forbids both.
+    const RedundancyBuildCaps noTmrNoSimplex { true, true, false, false };
+    ASSERT_TRUE(RedundancyConfigParser::parse(asSpan(cfgText), noTmrNoSimplex, parsed));
+    EXPECT_EQ(parsed.groups[1].voters, 2U);
+    EXPECT_EQ(parsed.groups[1].quorum, 2U);
+    EXPECT_FALSE(parsed.groups[1].simplexFallback);
+
+    // Clamp TMR down to ActiveStandby when both TMR and Lockstep are disabled.
+    const RedundancyBuildCaps activeOnly { true, false, false, false };
+    ASSERT_TRUE(RedundancyConfigParser::parse(asSpan(cfgText), activeOnly, parsed));
+    EXPECT_EQ(parsed.groups[1].voters, 1U);
+    EXPECT_EQ(parsed.groups[1].quorum, 1U);
+    EXPECT_EQ(parsed.groups[1].standbys, 1U);
+
+    // Disabled build clamps every group off.
+    const RedundancyBuildCaps offCaps { false, false, false, false };
+    ASSERT_TRUE(RedundancyConfigParser::parse(asSpan(cfgText), offCaps, parsed));
+    EXPECT_FALSE(parsed.enabled);
+    EXPECT_EQ(parsed.groups[0].voters, 0U);
+
+    // Empty config succeeds with defaults.
+    EXPECT_TRUE(RedundancyConfigParser::parse(asSpan(""), full, parsed));
+    EXPECT_EQ(parsed.groupCount, 3U);
+
+    // Malformed configs fail closed back to defaultConfig(caps).
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("bad_key = 1\n"), full, parsed));
+    EXPECT_EQ(parsed.groupCount, 3U);
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group.x.voters = 3\ngroup.x.quorum = 1\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group.x.service_id = 0\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group.x.unknown = 1\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group.x.simplex = maybe\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("no_equals_line\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group..voters = 1\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("redundancy.default_heartbeat_ticks = 0\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group.x.standbys = 9\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group.x.heartbeat_ticks = 0\n"), full, parsed));
+}
+
+TEST(RedundancyVoterTest, HandlesQuorumLockstepTmrAndSimplex)
+{
+    VoteDigest replies[kMaxRedundancyReplicas] {};
+    // Invalid tuple fails closed.
+    VoteDecision d = RedundancyVoter::evaluate(replies, 3U, 1U, true);
+    EXPECT_EQ(d.outcome, VoteOutcome::DivergedNoQuorum);
+
+    // TMR 2-of-3 commits majority and flags the single dissenter.
+    replies[0] = makeDigest(10U, 100U, 0xAAU, 0U);
+    replies[1] = makeDigest(10U, 999U, 0xBBU, 1U);
+    replies[2] = makeDigest(10U, 100U, 0xAAU, 2U);
+    d          = RedundancyVoter::evaluate(replies, 3U, 2U, false);
+    EXPECT_EQ(d.outcome, VoteOutcome::Committed);
+    EXPECT_EQ(d.agreeCount, 2U);
+    EXPECT_EQ(d.agreeingMask, (1U << 0U) | (1U << 2U));
+    EXPECT_EQ(d.dissentingMask, (1U << 1U));
+    EXPECT_EQ(d.winningDigest.regs[0], 100U);
+
+    // Lockstep 2-of-2 divergence blocks commit when Simplex is disabled.
+    VoteDigest lock[kMaxRedundancyReplicas] {};
+    lock[0] = makeDigest(20U, 1U, 0x11U, 0U);
+    lock[1] = makeDigest(20U, 2U, 0x22U, 1U);
+    d       = RedundancyVoter::evaluate(lock, 2U, 2U, false);
+    EXPECT_EQ(d.outcome, VoteOutcome::DivergedNoQuorum);
+    EXPECT_EQ(d.dissentingMask, 0x3U);
+
+    // Lockstep divergence falls back to Simplex when enabled.
+    d = RedundancyVoter::evaluate(lock, 2U, 2U, true);
+    EXPECT_EQ(d.outcome, VoteOutcome::SimplexFallback);
+    EXPECT_EQ(d.winningIndex, 0U);
+
+    // Pending while quorum remains reachable.
+    VoteDigest partial[kMaxRedundancyReplicas] {};
+    partial[0] = makeDigest(30U, 7U, 0x77U, 0U);
+    d          = RedundancyVoter::evaluate(partial, 3U, 2U, false);
+    EXPECT_EQ(d.outcome, VoteOutcome::Pending);
+
+    // Two distinct replies with one voter still absent remains Pending for TMR (3, 2).
+    partial[1] = makeDigest(30U, 8U, 0x88U, 1U);
+    d          = RedundancyVoter::evaluate(partial, 3U, 2U, false);
+    EXPECT_EQ(d.outcome, VoteOutcome::Pending);
+}
+
+TEST(RedundancyGroupTest, ActiveStandbyEnforcesSingleGateAndEdacUeCutover)
+{
+    RedundancyGroupTable<4U> table {};
+    ASSERT_TRUE(table.configureGroup(makeSpec(1U, 1U, 1U, 1U, false), 4U));
+    const RedundancyGroup* g = table.findGroup(1U);
+    ASSERT_NE(g, nullptr);
+    EXPECT_EQ(g->replicas[0].cpuAffinity, 0U);
+    EXPECT_EQ(g->replicas[1].cpuAffinity, 1U);
+
+    ASSERT_TRUE(table.attachReplica(1U, 0U, 100ULL, 0x1000ULL, 0ULL));
+    ASSERT_TRUE(table.attachReplica(1U, 1U, 101ULL, 0x2000ULL, 0ULL));
+    EXPECT_EQ(table.countOpenOutputGates(1U), 1U);
+    EXPECT_TRUE(g->replicas[0].outputGateOpen);
+    EXPECT_FALSE(g->replicas[1].outputGateOpen);
+    EXPECT_EQ(g->replicas[1].role, ReplicaRole::HotStandby);
+
+    EXPECT_TRUE(table.recordHeartbeat(1U, 0U, 10ULL));
+    EXPECT_EQ(table.checkHeartbeats(25ULL), 0U);
+
+    // EDAC UE immediately revokes primary and promotes HotStandby.
+    EXPECT_EQ(table.reportEdacUeByPml4(0x1000ULL, 26ULL), 1U);
+    EXPECT_EQ(g->replicas[0].role, ReplicaRole::Quarantined);
+    EXPECT_FALSE(g->replicas[0].outputGateOpen);
+    EXPECT_EQ(g->replicas[0].lastFault, FaultReason::EdacUncorrectable);
+    EXPECT_EQ(g->replicas[1].role, ReplicaRole::ActivePrimary);
+    EXPECT_TRUE(g->replicas[1].outputGateOpen);
+    EXPECT_EQ(table.countOpenOutputGates(1U), 1U);
+
+    // Heartbeat timeout revokes replica 1 when no standby remains.
+    EXPECT_EQ(table.checkHeartbeats(100ULL), 1U);
+    EXPECT_EQ(table.countOpenOutputGates(1U), 0U);
+
+    // Replenish returns quarantined replica strictly as HotStandby (gate closed).
+    ASSERT_TRUE(table.replenishStandby(1U, 0U, 102ULL, 0x3000ULL, 101ULL));
+    EXPECT_EQ(g->replicas[0].role, ReplicaRole::HotStandby);
+    EXPECT_FALSE(g->replicas[0].outputGateOpen);
+    EXPECT_FALSE(table.replenishStandby(1U, 0U, 103ULL, 0x4000ULL, 102ULL));
+    EXPECT_TRUE(table.reportReplicaFault(1U, 0U, FaultReason::ManualRevoke, 103ULL));
+}
+
+TEST(RedundancyGroupTest, VotingQuarantinesDissenterPromotesStandbyAndEntersSimplex)
+{
+    RedundancyGroupTable<4U> table {};
+    ASSERT_TRUE(table.configureGroup(makeSpec(3U, 3U, 2U, 1U, true), 4U));
+    ASSERT_TRUE(table.attachReplica(3U, 0U, 200ULL, 0x10000ULL, 0ULL));
+    ASSERT_TRUE(table.attachReplica(3U, 1U, 201ULL, 0x20000ULL, 0ULL));
+    ASSERT_TRUE(table.attachReplica(3U, 2U, 202ULL, 0x30000ULL, 0ULL));
+    ASSERT_TRUE(table.attachReplica(3U, 3U, 203ULL, 0x40000ULL, 0ULL));
+
+    VoteDigest votes[kMaxRedundancyReplicas] {};
+    votes[0] = makeDigest(7U, 42U, 0x1234U, 0U);
+    votes[1] = makeDigest(7U, 99U, 0xBAD0U, 1U);
+    votes[2] = makeDigest(7U, 42U, 0x1234U, 2U);
+    const VoteDecision d = table.evaluateVoteRound(3U, votes, 5ULL);
+    EXPECT_EQ(d.outcome, VoteOutcome::Committed);
+    const RedundancyGroup* g = table.findGroup(3U);
+    ASSERT_NE(g, nullptr);
+    EXPECT_EQ(g->replicas[1].role, ReplicaRole::Quarantined);
+    EXPECT_EQ(g->replicas[3].role, ReplicaRole::ActiveVoter);
+
+    // Losing two more voters drops active voters below K=2 and triggers SimplexSafe.
+    ASSERT_TRUE(table.reportReplicaFault(3U, 0U, FaultReason::ProcessExit, 6ULL));
+    ASSERT_TRUE(table.reportReplicaFault(3U, 2U, FaultReason::ProcessExit, 7ULL));
+    EXPECT_TRUE(g->inSimplexFallback);
+    EXPECT_EQ(table.countOpenOutputGates(3U), 1U);
+
+    const RedundancyTelemetry tel = table.telemetry(0xABCDULL);
+    EXPECT_EQ(tel.groupCount, 1ULL);
+    EXPECT_EQ(tel.votedCommits, 1ULL);
+    EXPECT_EQ(tel.divergences, 1ULL);
+    EXPECT_EQ(tel.failovers, 1ULL);
+    EXPECT_EQ(tel.simplexFallbacks, 1ULL);
+    EXPECT_EQ(tel.activeFlags, 0xABCDULL);
+
+    table.reset();
+    EXPECT_EQ(table.telemetry(0ULL).groupCount, 0ULL);
+    EXPECT_EQ(table.groupAt(0U), nullptr);
+}
+
+TEST(RedundancyGroupTest, FormatsProcRedundancyTelemetry)
+{
+    int32_t pid = 0;
+    int32_t fd  = -1;
+    EXPECT_EQ(ProcFs::parsePathWithCaller("/proc/redundancy", 1, pid, fd), ProcPathKind::Redundancy);
+
+    RedundancyTelemetry info {};
+    info.groupCount       = 3ULL;
+    info.activeReplicas   = 6ULL;
+    info.standbyReplicas  = 3ULL;
+    info.votedCommits     = 12ULL;
+    info.quorumFailures   = 1ULL;
+    info.divergences      = 2ULL;
+    info.failovers        = 3ULL;
+    info.edacUeCutovers   = 1ULL;
+    info.simplexFallbacks = 1ULL;
+    info.activeFlags      = 0x1234ULL;
+
+    char buf[512] {};
+    const size_t n = ProcFs::formatRedundancyInfo(info, buf, sizeof(buf));
+    ASSERT_GT(n, 40U);
+    const std::string text(buf, n);
+    EXPECT_NE(text.find("RedundancyFlags:    0x0000000000001234\n"), std::string::npos);
+    EXPECT_NE(text.find("GroupCount:         3\n"), std::string::npos);
+    EXPECT_NE(text.find("VotedCommits:       12\n"), std::string::npos);
+    EXPECT_NE(text.find("EdacUeCutovers:     1\n"), std::string::npos);
+    EXPECT_NE(text.find("SimplexFallbacks:   1\n"), std::string::npos);
+}
+
+} // namespace

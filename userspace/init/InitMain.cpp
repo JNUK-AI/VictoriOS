@@ -1,5 +1,6 @@
 #include "SyscallStubs.hpp"
 #include "victorios/sys/InitSupervision.hpp"
+#include "victorios/sys/RedundancyGroup.hpp"
 
 #include <stdint.h>
 
@@ -26,6 +27,15 @@ inline constexpr uint64_t kInitOpQueryStatus = 0x1102ULL;
 
 /// @brief Supervision control opcode requesting graceful supervisor exit.
 inline constexpr uint64_t kInitOpShutdown = 0x1103ULL;
+
+/// @brief Supervision control opcode recording a redundancy replica heartbeat.
+inline constexpr uint64_t kInitOpRedundancyHeartbeat = 0x1104ULL;
+
+/// @brief Supervision control opcode reporting a redundancy replica fault.
+inline constexpr uint64_t kInitOpRedundancyFault = 0x1105ULL;
+
+/// @brief Supervision control opcode querying open output gates for a service group.
+inline constexpr uint64_t kInitOpRedundancyQuery = 0x1106ULL;
 
 /// @brief Immutable badge authenticating privileged supervisor requests from `posix.elf`.
 inline constexpr uint64_t kSupervisorCallerBadge = 0x7FULL;
@@ -95,12 +105,58 @@ static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& superviso
     victorios::user::sysExit(0LL);
 }
 
+/// @brief Register default `(V, K, S)` redundancy groups inside `init.elf`.
+/// @param table Target redundancy group table.
+/// @return True when default groups registered cleanly.
+/// @satisfies VICTORIOS-REDUND-002-02
+static bool registerDefaultRedundancyGroups(victorios::sys::RedundancyGroupTable<4U>& table) noexcept
+{
+    const victorios::sys::RedundancyRuntimeConfig cfg
+        = victorios::sys::RedundancyConfigParser::defaultConfig(victorios::sys::defaultRedundancyBuildCaps());
+    for (size_t i = 0U; (i < cfg.groupCount) && (i < 4U); ++i) {
+        if (!table.configureGroup(cfg.groups[i], 4U))
+            return false;
+    }
+    return true;
+}
+
+/// @brief Dispatch one privileged redundancy control opcode inside `init.elf`.
+/// @param table Redundancy group table owned by `init.elf`.
+/// @param req Received `IPC` request message.
+/// @param rep Output `IPC` reply message.
+/// @return True when `req.label` matched a redundancy opcode.
+/// @satisfies VICTORIOS-REDUND-002-02
+static bool handleRedundancyOp(victorios::sys::RedundancyGroupTable<4U>& table,
+    const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+{
+    const uint32_t serviceId  = static_cast<uint32_t>(req.regs[0]);
+    const uint32_t replicaIdx = static_cast<uint32_t>(req.regs[1]);
+    if (req.label == kInitOpRedundancyHeartbeat) {
+        rep.regs[0] = table.recordHeartbeat(serviceId, replicaIdx, req.regs[2]) ? 0ULL : static_cast<uint64_t>(-1LL);
+        return true;
+    }
+    if (req.label == kInitOpRedundancyFault) {
+        const auto reason = static_cast<victorios::sys::FaultReason>(req.regs[2] & 0xFFULL);
+        rep.regs[0]       = table.reportReplicaFault(serviceId, replicaIdx, reason, req.regs[3])
+                  ? 0ULL
+                  : static_cast<uint64_t>(-1LL);
+        return true;
+    }
+    if (req.label == kInitOpRedundancyQuery) {
+        rep.regs[0] = static_cast<uint64_t>(table.countOpenOutputGates(serviceId));
+        rep.regs[1] = table.telemetry(0ULL).failovers;
+        return true;
+    }
+    return false;
+}
+
 /// @brief Dispatch one privileged supervision control request and send a reply.
 /// @param supervisor Supervisor state instance.
+/// @param groups Redundancy group table owned by `init.elf`.
 /// @param req Received `IPC` request message.
 /// @satisfies VICTORIOS-SRV-INIT-001
-static void handleSupervisorOp(
-    victorios::sys::InitSupervisor& supervisor, const victorios::ipc::IpcMessage& req) noexcept
+static void handleSupervisorOp(victorios::sys::InitSupervisor& supervisor,
+    victorios::sys::RedundancyGroupTable<4U>& groups, const victorios::ipc::IpcMessage& req) noexcept
 {
     victorios::ipc::IpcMessage rep {};
     rep.label = req.label;
@@ -111,7 +167,9 @@ static void handleSupervisorOp(
         return;
     }
 
-    if (req.label == kInitOpMarkStarted) {
+    if (handleRedundancyOp(groups, req, rep)) {
+        // Handled by redundancy control dispatcher.
+    } else if (req.label == kInitOpMarkStarted) {
         rep.regs[0] = markAllServicesStarted(supervisor);
     } else if (req.label == kInitOpReportExit) {
         bool shouldRestart = false;
@@ -144,7 +202,9 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void initServerEntry
     victorios::user::initServerStackGuard();
 
     victorios::sys::InitSupervisor supervisor;
-    if (!registerCoreServices(supervisor)) {
+    static victorios::sys::RedundancyGroupTable<4U> groups {};
+    groups.reset();
+    if (!registerCoreServices(supervisor) || !registerDefaultRedundancyGroups(groups)) {
         logInitFailure();
         victorios::user::sysExit(4LL);
     }
@@ -159,6 +219,6 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void initServerEntry
         if (req.label == kExpectedRequestLabel)
             handleSelfTestRequest(req);
 
-        handleSupervisorOp(supervisor, req);
+        handleSupervisorOp(supervisor, groups, req);
     }
 }

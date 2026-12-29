@@ -23,6 +23,10 @@
 #include "victorios/ipc/ObjectTable.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
 #include "victorios/ipc/SyscallOps.hpp"
+#include "victorios/mm/EdacCodecs.hpp"
+#include "victorios/mm/EdacConfig.hpp"
+#include "victorios/mm/EdacPageTracker.hpp"
+#include "victorios/mm/EdacStepState.hpp"
 #include "victorios/mm/KernelHeap.hpp"
 #include "victorios/mm/PageTable.hpp"
 #include "victorios/mm/PhysicalAllocator.hpp"
@@ -37,6 +41,7 @@
 #include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/sys/Entropy.hpp"
 #include "victorios/sys/InitSupervision.hpp"
+#include "victorios/sys/RedundancyGroup.hpp"
 #include "victorios/sys/SignalState.hpp"
 #include "victorios/sys/SignalSyscallOps.hpp"
 #include "victorios/types/Freestanding.hpp"
@@ -450,13 +455,42 @@ template <size_t UsableBytes> struct alignas(4096) GuardedStack {
     }
 };
 
+/// @brief Hardware cache-line flush policy using `clflush` and `mfence` across a 4 kB page.
+/// @satisfies VICTORIOS-EDAC-003-01
+struct X86CacheFlushPolicy {
+    /// @brief Evict all 64 cache lines covering a 4 kB page so subsequent reads reach `DRAM`.
+    /// @param pagePtr Page-aligned virtual pointer to flush.
+    static void flushPage4K(const void* pagePtr) noexcept
+    {
+        if (pagePtr == nullptr) {
+            return;
+        }
+        const uint8_t* const bytes = static_cast<const uint8_t*>(pagePtr);
+        for (size_t off = 0U; off < victorios::mm::kPageSize4K; off += 64U) {
+            asm volatile("clflush (%0)" : : "r"(bytes + off) : "memory");
+        }
+        asm volatile("mfence" : : : "memory");
+    }
+};
+
+static_assert(victorios::mm::CacheFlushPolicy<X86CacheFlushPolicy>);
+
+/// @brief Maximum tracked user pages inside the global kernel `EDAC` page tracker.
+inline constexpr size_t kEdacMaxTrackedPages = 256U;
+
 /// @brief Zero-initialised large kernel buffers stored in `.bss` to keep `kernel.elf` compact. @satisfies
 /// VICTORIOS-SMP-001-14
 struct KernelBssStorage {
     /// @brief Static 64 kB physical frame bitmap fallback covering up to 2 GB of physical memory.
     alignas(16) uint8_t pmmBitmap[65536] {};
+    /// @brief Static 64 kB permanent bad-frame quarantine bitmap covering up to 2 GB of physical memory.
+    alignas(16) uint8_t pmmQuarantineBitmap[65536] {};
     /// @brief Static 16-bit per-frame reference count fallback covering up to 512 MB of shared `CoW` memory.
     alignas(16) uint16_t pmmRefCounts[131072] {};
+    /// @brief Global software `EDAC` page tracker storing `CRC32C`, `SECDED`, and replica metadata.
+    victorios::mm::EdacPageTracker<kEdacMaxTrackedPages, X86CacheFlushPolicy> edacTracker {};
+    /// @brief Global `(V, K, S)` redundancy group supervisor table.
+    victorios::sys::RedundancyGroupTable<victorios::sys::kMaxRedundancyGroups> redundancyTable {};
 
     /// @brief Guarded 16 kB Ring-0 kernel stack for bootstrap thread exception entry.
     GuardedStack<16384> bootstrapRsp0Stack {};
@@ -525,6 +559,24 @@ struct KernelState {
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L4_Scheduler, X86IrqPolicy> schedLock {};
     /// @brief Global interrupt-safe lock protecting shared `CNode` capability tables (`L5`).
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L5_KernelHeap, X86IrqPolicy> cnodeLock {};
+    /// @brief Global interrupt-safe lock protecting software `EDAC` tracker state (`L5`).
+    victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L5_KernelHeap, X86IrqPolicy> edacLock {};
+    /// @brief Active software `EDAC` runtime configuration parsed from `/etc/edac.conf`.
+    victorios::mm::EdacRuntimeConfig edacConfig {};
+    /// @brief `SECDED`-protected Ring-0 integrity canary checked during periodic scrubs.
+    victorios::mm::EccProtected<uint64_t> edacKernelCanary {};
+    /// @brief Per-thread single-step windows tracking unsealed `strict_trap` pages.
+    victorios::mm::EdacStepWindow edacStepWindows[victorios::sched::kMaxThreads] {};
+    /// @brief Round-robin cursor into `KernelBssStorage::edacTracker` for background scrubbing.
+    size_t edacScrubCursor { 0U };
+    /// @brief True once `initEdacSubsystem()` has attached quarantine storage and loaded config.
+    bool edacInitialized { false };
+    /// @brief Global interrupt-safe lock protecting `(V, K, S)` redundancy group state (`L5`).
+    victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L5_KernelHeap, X86IrqPolicy> redundancyLock {};
+    /// @brief Active redundancy runtime configuration parsed from `/etc/redundancy.conf`.
+    victorios::sys::RedundancyRuntimeConfig redundancyConfig {};
+    /// @brief True once `initRedundancySubsystem()` has populated configured groups.
+    bool redundancyInitialized { false };
     /// @brief Global interrupt-safe lock protecting `PhysicalAllocator` mutations.
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L6_PhysicalAllocator, X86IrqPolicy> pmmLock {};
     /// @brief Global interrupt-safe lock protecting `ioApic` and pending IRQ counters.

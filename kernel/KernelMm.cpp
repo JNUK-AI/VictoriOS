@@ -153,6 +153,9 @@ int64_t handleVmUnmap(
         ok = userSpace.unmapAnonymousRegionRange(
             cur->pml4Physical, frame->arg0, frame->arg1,
             [&](uint64_t vaStart, uint64_t pages) noexcept {
+                for (uint64_t p = 0ULL; p < pages; ++p) {
+                    edacUnregisterPage(cur->pml4Physical, vaStart + (p * victorios::mm::kPageSize4K));
+                }
                 broadcastTlbShootdownRange(cur->pml4Physical, vaStart, pages);
             },
             &unmappedPages);
@@ -609,6 +612,12 @@ bool dispatchMmAuxSyscall(
     case victorios::abi::SyscallNumber::MemInfo:
         outRet = handleMemInfo(cur, frame);
         return true;
+    case victorios::abi::SyscallNumber::EdacInfo:
+        outRet = handleEdacInfo(cur, frame);
+        return true;
+    case victorios::abi::SyscallNumber::RedundancyInfo:
+        outRet = handleRedundancyInfo(cur, frame);
+        return true;
     case victorios::abi::SyscallNumber::QueryVirtPhys:
         outRet = victorios::abi::kErrPermission;
         return true;
@@ -689,6 +698,9 @@ bool handlePageFaultInterrupt(victorios::arch::x86_64::InterruptFrame* frame) no
     }
     victorios::sched::ThreadControlBlock* cur = kernelState().scheduler.currentThreadForCpu(currentCpuId());
     if (tryRecoverUserCopyFault(cur, frame, cr2) || tryFixupUserCopyFault(frame)) {
+        return true;
+    }
+    if (tryResolveEdacPageFault(cur, frame, cr2)) {
         return true;
     }
     if (tryResolveCowPageFault(cur, cr2, frame->errorCode)) {

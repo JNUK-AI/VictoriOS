@@ -150,6 +150,100 @@ public:
         return 0ULL;
     }
 
+    /// @brief Attach an external permanent bad-frame quarantine bitmap for software `EDAC`.
+    /// @param quarantineStorage Caller-provided byte buffer storing 1 bit per physical frame.
+    /// @param quarantinePhysicalBase Physical address of `quarantineStorage` for self-reservation, or zero when
+    /// static.
+    /// @return True when initialised and `quarantineStorage` is non-empty.
+    /// @satisfies VICTORIOS-EDAC-002-02
+    bool attachQuarantineBitmap(
+        victorios::types::Span<uint8_t> quarantineStorage, uint64_t quarantinePhysicalBase = 0ULL) noexcept
+    {
+        if ((m_bitmap == nullptr) || (m_totalFrames == 0U) || quarantineStorage.empty())
+            return false;
+        m_quarantineBitmap  = quarantineStorage.data();
+        m_quarantineBytes   = quarantineStorage.size();
+        m_quarantinedFrames = 0U;
+        for (size_t i = 0U; i < m_quarantineBytes; ++i)
+            m_quarantineBitmap[i] = 0U;
+        if (quarantinePhysicalBase != 0ULL)
+            reserveRange(quarantinePhysicalBase, alignUp(static_cast<uint64_t>(m_quarantineBytes)));
+        return true;
+    }
+
+    /// @brief Permanently quarantine one 4 kB physical frame so it cannot return to the free pool.
+    /// @param physicalAddress 4 kB-aligned physical frame address above `kLowReservedLimit`.
+    /// @return True when newly or previously quarantined, or false on invalid input.
+    /// @satisfies VICTORIOS-EDAC-002-02
+    bool quarantineFrame(uint64_t physicalAddress) noexcept
+    {
+        if ((m_bitmap == nullptr) || (m_quarantineBitmap == nullptr) || ((physicalAddress & (kFrameSize - 1ULL)) != 0ULL)
+            || (physicalAddress < kLowReservedLimit)) {
+            return false;
+        }
+        const size_t frame = static_cast<size_t>(physicalAddress / kFrameSize);
+        if ((frame >= m_totalFrames) || ((frame / 8U) >= m_quarantineBytes))
+            return false;
+        if (testQuarantineBit(frame))
+            return true;
+        setQuarantineBit(frame);
+        ++m_quarantinedFrames;
+        if (!testBit(frame)) {
+            setBit(frame);
+            --m_freeFrames;
+            if ((m_refCounts != nullptr) && (frame < m_refCountCapacity))
+                m_refCounts[frame] = 0U;
+        }
+        return true;
+    }
+
+    /// @brief Permanently quarantine every valid 4 kB frame intersecting `[baseAddress, endAddressExclusive)`.
+    /// @param baseAddress Inclusive starting physical byte address.
+    /// @param endAddressExclusive Exclusive ending physical byte address.
+    /// @return Number of frames quarantined (including previously quarantined frames inside the range).
+    /// @satisfies VICTORIOS-EDAC-002-02
+    size_t quarantineRange(uint64_t baseAddress, uint64_t endAddressExclusive) noexcept
+    {
+        if ((m_bitmap == nullptr) || (m_quarantineBitmap == nullptr) || (baseAddress >= endAddressExclusive))
+            return 0U;
+        const uint64_t start = alignDown(baseAddress);
+        const uint64_t maxEnd
+            = (endAddressExclusive > UINT64_MAX - (kFrameSize - 1ULL)) ? alignDown(endAddressExclusive)
+                                                                       : alignUp(endAddressExclusive);
+        size_t count = 0U;
+        for (uint64_t addr = start; addr < maxEnd; addr += kFrameSize) {
+            if (quarantineFrame(addr))
+                ++count;
+            if (addr > UINT64_MAX - kFrameSize)
+                break;
+        }
+        return count;
+    }
+
+    /// @brief Test whether a physical 4 kB frame is permanently quarantined.
+    /// @param physicalAddress 4 kB-aligned physical frame address.
+    /// @return True when quarantine tracking is active and the frame bit is set.
+    /// @satisfies VICTORIOS-EDAC-002-02
+    bool isFrameQuarantined(uint64_t physicalAddress) const noexcept
+    {
+        if ((m_quarantineBitmap == nullptr) || ((physicalAddress & (kFrameSize - 1ULL)) != 0ULL)
+            || (physicalAddress < kLowReservedLimit)) {
+            return false;
+        }
+        const size_t frame = static_cast<size_t>(physicalAddress / kFrameSize);
+        if ((frame >= m_totalFrames) || ((frame / 8U) >= m_quarantineBytes))
+            return false;
+        return testQuarantineBit(frame);
+    }
+
+    /// @brief Return count of permanently quarantined 4 kB physical frames.
+    /// @return Quarantined frame count.
+    /// @satisfies VICTORIOS-EDAC-002-02
+    size_t quarantinedFrames() const noexcept
+    {
+        return m_quarantinedFrames;
+    }
+
     /// @brief Increment the reference count of an allocated frame for shared mappings.
     /// @param physicalAddress 4 kB-aligned physical address above the low reserved limit.
     /// @return True when reference counting is active and the count increments without overflow.
@@ -160,6 +254,8 @@ public:
             return false;
         const size_t frame = static_cast<size_t>(physicalAddress / kFrameSize);
         if ((frame >= m_totalFrames) || (frame >= m_refCountCapacity) || !testBit(frame))
+            return false;
+        if (testQuarantineBit(frame))
             return false;
         if ((m_refCounts[frame] == 0U) || (m_refCounts[frame] == 0xFFFFU))
             return false;
@@ -204,6 +300,8 @@ public:
             }
             m_refCounts[frame] = 0U;
         }
+        if (testQuarantineBit(frame))
+            return true;
         clearBit(frame);
         ++m_freeFrames;
         if (frame < m_searchHint)
@@ -404,6 +502,27 @@ private:
             & static_cast<unsigned int>(static_cast<uint8_t>(~(1U << (frame % 8U)))));
     }
 
+    /// @brief Test whether a frame index is marked inside the permanent quarantine bitmap.
+    /// @param frame Frame index strictly less than `m_totalFrames`.
+    /// @return True when quarantine tracking is active and the frame bit is set.
+    bool testQuarantineBit(size_t frame) const noexcept
+    {
+        if ((m_quarantineBitmap == nullptr) || ((frame / 8U) >= m_quarantineBytes))
+            return false;
+        return (static_cast<unsigned int>(m_quarantineBitmap[frame / 8U])
+                   & static_cast<unsigned int>(static_cast<uint8_t>(1U << (frame % 8U))))
+            != 0U;
+    }
+
+    /// @brief Mark a frame index permanently inside the quarantine bitmap.
+    /// @param frame Frame index covered by `m_quarantineBitmap`.
+    void setQuarantineBit(size_t frame) noexcept
+    {
+        const size_t idx        = frame / 8U;
+        m_quarantineBitmap[idx] = static_cast<uint8_t>(static_cast<unsigned int>(m_quarantineBitmap[idx])
+            | static_cast<unsigned int>(static_cast<uint8_t>(1U << (frame % 8U))));
+    }
+
     /// @brief Pointer to caller-owned frame bitmap storage.
     uint8_t* m_bitmap { nullptr };
     /// @brief Size of m_bitmap in bytes.
@@ -418,6 +537,12 @@ private:
     uint16_t* m_refCounts { nullptr };
     /// @brief Number of frame slots covered by `m_refCounts`.
     size_t m_refCountCapacity { 0U };
+    /// @brief Optional pointer to permanent bad-frame quarantine bitmap storage.
+    uint8_t* m_quarantineBitmap { nullptr };
+    /// @brief Size of `m_quarantineBitmap` in bytes.
+    size_t m_quarantineBytes { 0U };
+    /// @brief Total permanently quarantined physical frames.
+    size_t m_quarantinedFrames { 0U };
 };
 
 } // namespace victorios::mm

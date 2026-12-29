@@ -85,6 +85,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelIrq.cpp` | `APIC`, `IPI`, and device interrupt routing handlers. |
 | `kernel/KernelM6.cpp` | Early Ring-3 bring-up and integration self-test orchestration. |
 | `kernel/KernelMm.cpp` | Address-space lifecycle, `CoW` page faults, `mmap`/`munmap`, and `TLB` hooks. |
+| `kernel/KernelEdac.cpp` | Ring-0 software `EDAC` orchestration, boot `CLFLUSH` screening, fault healing, bounded scrubbing, and live frame migration. |
+| `kernel/KernelRedundancy.cpp` | Ring-0 `(V, K, S)` redundancy group orchestration, heartbeat monitoring, `EDAC` `UE` cutover bridge, and `/proc/redundancy` syscall. |
 | `kernel/KernelSched.cpp` | Per-CPU run-queue scheduling, work stealing, and context switching. |
 | `kernel/KernelSignal.cpp` | Signal delivery, masking, and trampoline frame restoration. |
 | `kernel/KernelSmp.cpp` | Secondary `AP` bring-up and synchronous `TLB` shootdown coordination. |

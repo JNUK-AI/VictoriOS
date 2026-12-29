@@ -377,8 +377,66 @@ enum class SyscallNumber : uint64_t {
     /// @brief Register-only synchronous call without user-buffer copies or capability grants.
     IpcCallFast = 59ULL,
     /// @brief Register-only atomic reply-and-receive without user-buffer copies or capability grants.
-    IpcReplyRecvFast = 60ULL
+    IpcReplyRecvFast = 60ULL,
+    /// @brief Copy software `EDAC` telemetry counters into a caller `EdacTelemetry` buffer (`EdacInfo`).
+    EdacInfo = 61ULL,
+    /// @brief Copy `(V, K, S)` redundancy telemetry counters into a caller `RedundancyTelemetry` buffer.
+    RedundancyInfo = 62ULL
 };
+
+/// @brief Read-only software `EDAC` telemetry snapshot returned by `SyscallNumber::EdacInfo`.
+/// @satisfies VICTORIOS-EDAC-003-02
+struct EdacTelemetry {
+    /// @brief Total corrected single-bit or replica errors observed since boot.
+    uint64_t totalCe { 0ULL };
+    /// @brief Total uncorrectable errors detected since boot.
+    uint64_t totalUe { 0ULL };
+    /// @brief Total live physical frame migrations triggered by error thresholds.
+    uint64_t migratedFrames { 0ULL };
+    /// @brief Total physical 4 kB frames permanently quarantined.
+    uint64_t quarantinedFrames { 0ULL };
+    /// @brief Total page checks completed by the bounded background scrubber.
+    uint64_t scrubbedPages { 0ULL };
+    /// @brief Total active user pages tracked by the `EDAC` page tracker.
+    uint64_t trackedPages { 0ULL };
+    /// @brief Total free frames screened during boot `DRAM` pattern testing.
+    uint64_t bootScreenedFrames { 0ULL };
+    /// @brief Total frames failing boot `DRAM` pattern screening.
+    uint64_t bootBadFrames { 0ULL };
+    /// @brief Total `strict_trap` single-step re-seal events completed.
+    uint64_t strictTrapSteps { 0ULL };
+    /// @brief Encoded bitfield describing enabled build flags and per-domain profiles.
+    uint64_t activeFlags { 0ULL };
+};
+
+static_assert(sizeof(EdacTelemetry) == 80U, "EdacTelemetry must be 80 bytes");
+
+/// @brief Read-only `(V, K, S)` redundancy telemetry snapshot returned by `SyscallNumber::RedundancyInfo`.
+/// @satisfies VICTORIOS-REDUND-003-02
+struct RedundancyTelemetry {
+    /// @brief Total configured redundancy groups.
+    uint64_t groupCount { 0ULL };
+    /// @brief Total active primary or voting replicas currently attached.
+    uint64_t activeReplicas { 0ULL };
+    /// @brief Total hot-standby shadow replicas currently armed with closed output gates.
+    uint64_t standbyReplicas { 0ULL };
+    /// @brief Total voting rounds committed after achieving quorum.
+    uint64_t votedCommits { 0ULL };
+    /// @brief Total voting rounds failing to reach quorum.
+    uint64_t quorumFailures { 0ULL };
+    /// @brief Total replica payload divergences detected across voting rounds.
+    uint64_t divergences { 0ULL };
+    /// @brief Total standby promotions triggered by replica faults.
+    uint64_t failovers { 0ULL };
+    /// @brief Total cutovers initiated by uncorrectable `EDAC` memory errors.
+    uint64_t edacUeCutovers { 0ULL };
+    /// @brief Total safe transitions into Simplex fallback mode.
+    uint64_t simplexFallbacks { 0ULL };
+    /// @brief Encoded bitfield describing enabled build flags and per-group modes.
+    uint64_t activeFlags { 0ULL };
+};
+
+static_assert(sizeof(RedundancyTelemetry) == 80U, "RedundancyTelemetry must be 80 bytes");
 
 /// @brief Per-CPU scratch block referenced through GS after SWAPGS.
 /// @satisfies VICTORIOS-CXXABI-001-01

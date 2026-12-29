@@ -380,6 +380,10 @@ bool initM6ClientThread(KernelPageBackend& pageBackend, victorios::mm::UserAddre
     cli.kernelStackTop = kernelBss().m6KernelStacks[5].top();
     cli.savedRsp       = victorios::sched::prepareKernelThreadStack(
         cli.kernelStackTop, funcToAddr(&kernelThreadTrampoline), funcToAddr(&userThreadEntry), ptrToAddr(&cli));
+    if (cli.savedRsp != 0ULL) {
+        const victorios::types::StringView initArg0 = cfg.argv.empty() ? "" : cfg.argv[0];
+        edacRegisterUserPages(cliPml4, victorios::mm::EdacDomain::Userspace, initArg0);
+    }
     return cli.savedRsp != 0ULL;
 }
 
@@ -424,6 +428,7 @@ bool initM6ServerThreads(victorios::mm::UserAddressSpace<KernelPageBackend>& use
             return false;
         }
         configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), i < 2U);
+        edacRegisterUserPages(st.m6Threads[i].pml4Physical, victorios::mm::EdacDomain::Servers, "");
         (void)m6Supervisor.registerService(static_cast<uint32_t>(i + 1U), static_cast<uint32_t>(i + 1U), 3U);
         (void)m6Supervisor.markStarted(static_cast<uint32_t>(i + 1U), st.m6Threads[i].tid);
     }
@@ -433,6 +438,7 @@ bool initM6ServerThreads(victorios::mm::UserAddressSpace<KernelPageBackend>& use
         return false;
     }
     configureProtectedServerThread(st.m6Threads[6], 6U, true);
+    edacRegisterUserPages(st.m6Threads[6].pml4Physical, victorios::mm::EdacDomain::Servers, "");
     return true;
 }
 

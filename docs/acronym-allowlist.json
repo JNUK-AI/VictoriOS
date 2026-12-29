@@ -123,7 +123,17 @@
     "GTK",
     "SDL",
     "UK",
-    "VT100"
+    "VT100",
+    "EDAC",
+    "ECC",
+    "SECDED",
+    "CRC",
+    "CRC32C",
+    "DRAM",
+    "CLFLUSH",
+    "CE",
+    "UE",
+    "TMR"
   ],
   "userspace_libs": [
     "AMD",

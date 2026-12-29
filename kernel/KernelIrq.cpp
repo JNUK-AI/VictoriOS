@@ -125,6 +125,8 @@ void handleTimerInterrupt(victorios::arch::x86_64::InterruptFrame* frame) noexce
         publishVdsoClock(ticks);
         mixInterruptJitter();
         tickProcessItimers(ticks);
+        edacScrubTick();
+        redundancyHeartbeatTick(ticks);
     }
 
     victorios::sched::ThreadControlBlock* prev = nullptr;
@@ -357,6 +359,8 @@ bool dispatchSystemVector(victorios::arch::x86_64::InterruptFrame* frame) noexce
 {
     KernelState& st = kernelState();
     switch (frame->vector) {
+    case victorios::arch::x86_64::kVectorDebug:
+        return handleEdacDebugStep(frame);
     case victorios::arch::x86_64::kVectorBreakpoint:
         if ((frame->cs & 3ULL) == 0ULL) {
             st.breakpointCount = st.breakpointCount + 1ULL;

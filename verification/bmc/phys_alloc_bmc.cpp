@@ -96,6 +96,21 @@ int main()
     // Double-free fails closed.
     VICTORIOS_VERIFY_ASSERT(!allocator.freeFrame(f1));
     VICTORIOS_VERIFY_ASSERT(allocator.freeFrame(f2));
+
+    // Permanent bad-frame quarantine blocks retain and never returns frame to free pool.
+    uint8_t quarantineBitmap[kBitmapBytes] { };
+    VICTORIOS_VERIFY_ASSERT(
+        allocator.attachQuarantineBitmap(victorios::types::Span<uint8_t>(quarantineBitmap, kBitmapBytes), 0ULL));
+    const uint64_t badFrame = allocator.allocateFrame();
+    VICTORIOS_VERIFY_ASSERT(badFrame >= victorios::mm::kLowReservedLimit);
+    VICTORIOS_VERIFY_ASSERT(allocator.quarantineFrame(badFrame));
+    VICTORIOS_VERIFY_ASSERT(allocator.isFrameQuarantined(badFrame));
+    VICTORIOS_VERIFY_ASSERT(allocator.quarantinedFrames() == 1U);
+    VICTORIOS_VERIFY_ASSERT(!allocator.retainFrame(badFrame));
+    VICTORIOS_VERIFY_ASSERT(allocator.freeFrame(badFrame));
+    VICTORIOS_VERIFY_ASSERT(allocator.freeFrames() == kUsableFrames - 1ULL);
+    VICTORIOS_VERIFY_ASSERT(allocator.quarantineRange(badFrame, badFrame + victorios::mm::kFrameSize) == 1U);
+
     // Symbolic unaligned or out-of-range frame releases fail closed.
     const uint64_t symAddr = __VERIFIER_nondet_ulong();
     if ((symAddr & (victorios::mm::kFrameSize - 1ULL)) != 0ULL
@@ -103,7 +118,7 @@ int main()
         || symAddr >= kTotalFrames * victorios::mm::kFrameSize) {
         VICTORIOS_VERIFY_ASSERT(!allocator.freeFrame(symAddr));
     }
-    VICTORIOS_VERIFY_ASSERT(allocator.freeFrames() == kUsableFrames);
+    VICTORIOS_VERIFY_ASSERT(allocator.freeFrames() == kUsableFrames - 1ULL);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

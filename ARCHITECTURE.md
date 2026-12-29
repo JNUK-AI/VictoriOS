@@ -1,6 +1,8 @@
 # System Architecture
 
-**VictoriOS** is a baseline reference microkernel OS with Symmetric Multiprocessing (`SMP`), a custom UEFI loader, isolated Ring-3 servers, and an in-tree C++23 `libc`. `SysML` v2 models drive formal verification and base `POSIX.1-2024` compliance. See [AGENTS.md](AGENTS.md) for engineering rules.
+**Extreme reliability, when you need it.**
+
+**VictoriOS** is a baseline reference microkernel OS with Symmetric Multiprocessing (`SMP`), a custom UEFI loader, isolated Ring-3 servers, and an in-tree C++23 `libc`. `SysML` v2 models drive formal verification and base `POSIX.1-2024` compliance. Configurable software `EDAC` scales from zero-cost disabled builds to `CRC32C`, Hamming `SECDED`, dual-frame replicas, permanent quarantine, and single-step page trapping. Configurable `(V, K, S)` redundancy groups support Active-Standby failover, Dual-Core Lockstep, `TMR` voting, Simplex fallback, and `EDAC` `UE` cutover via `/etc/redundancy.conf` and `/proc/redundancy`. See [AGENTS.md](AGENTS.md) for engineering rules.
 
 ## System and Verification Layering
 

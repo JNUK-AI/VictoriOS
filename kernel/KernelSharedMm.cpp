@@ -755,8 +755,10 @@ void reclaimPendingAddressSpaces() noexcept
     }
     victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
     for (size_t i = 0U; i < destroyCount; ++i) {
+        edacUnregisterAddressSpace(toDestroy[i]);
         (void)userSpace.destroyUserSpace(toDestroy[i]);
     }
+    edacDrainPendingMigrations();
 }
 
 } // namespace victorios::kernel

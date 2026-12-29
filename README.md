@@ -2,11 +2,14 @@
 
 # VictoriOS
 
+**Extreme reliability, when you need it.**
+
 **VictoriOS** is a formally verified `x86_64` Symmetric Multiprocessing (`SMP`) reference microkernel operating system (`OS`) written in C++23.
 It runs a sovereign, self-assessed base `POSIX.1-2024` (Issue 8) userland with zero third-party runtime dependencies.
 Every kernel module, server, and library function traces back to `SysML` v2 models and automated proofs.
-Branch `beagle` always contains the Core OS of VictoriOS.
-This branch (`bulldog`) builds on `beagle` and carries external userspace libraries (`userspace/libs/`) and programs (`userspace/programs/`).
+Optional software `EDAC` protects aging `DRAM` with configurable `CRC32C`, Hamming `SECDED`, replica failover, frame quarantine, and `/proc/edac` telemetry.
+Configurable `(V, K, S)` redundancy groups add Active-Standby failover, Dual-Core Lockstep, `TMR` voting, Simplex fallback, and `/proc/redundancy` telemetry.
+Branch `beagle` always contains the Core OS of VictoriOS, without external `userspace/libs/` packages.
 
 ---
 

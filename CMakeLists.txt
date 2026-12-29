@@ -101,6 +101,23 @@ endforeach()
 
 find_package(GTest REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+option(VICTORIOS_SKIP_ENV_CHECK "Skip VictoriOS development environment preflight checks" OFF)
+if(NOT VICTORIOS_SKIP_ENV_CHECK)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_dev_env.py"
+            --repo-root "${CMAKE_SOURCE_DIR}" --cmake
+        RESULT_VARIABLE VICTORIOS_ENV_CHECK_RC
+        OUTPUT_VARIABLE VICTORIOS_ENV_CHECK_OUT
+        ERROR_VARIABLE VICTORIOS_ENV_CHECK_ERR
+    )
+    if(VICTORIOS_ENV_CHECK_OUT)
+        message(STATUS "${VICTORIOS_ENV_CHECK_OUT}")
+    endif()
+    if(NOT VICTORIOS_ENV_CHECK_RC EQUAL 0)
+        message(FATAL_ERROR "VictoriOS environment preflight failed:\n${VICTORIOS_ENV_CHECK_ERR}")
+    endif()
+endif()
 find_program(DOXYGEN_EXECUTABLE doxygen REQUIRED)
 
 configure_file(

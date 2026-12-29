@@ -238,11 +238,29 @@ build_dir = "build"
 gates = ["format", "ste100", "code-standards", "dag"]
 
 [hooks.commit_msg]
-gates = []
+gates = ["commit-report"]
 
 [hooks.pre_push]
 gates = ["doxygen", "coverage", "sanitisers", "sysml-verify"]
 build_dir = "build"
+
+[commit_report]
+report_dir = "docs/reports/commits"
+exempt_trailer = "Report-Exempt"
+min_exempt_rationale_words = 3
+max_trivial_changed_lines = 15
+max_trivial_changed_files = 2
+max_chore_code_lines = 40
+require_executive_summary_first = true
+min_executive_summary_words = 25
+min_visual_aides = 2
+require_math_expressions = true
+reject_placeholders = true
+enforce_british_english = true
+enforce_metric_si_units = true
+enforce_in_sysml_verify = false
+require_iso_date_prefix = true
+require_commit_date_match = true
 
 [dag]
 sysml_file = "models/sysml/architecture/system.sysml"
@@ -543,6 +561,7 @@ markdown_dirs = ["docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "u
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
+    "tools/check_dev_env.py",
     "tools/gen_math_tables.py",
     "tools/make_ramdisk.py",
     "tools/posix_conformance_runner.py",

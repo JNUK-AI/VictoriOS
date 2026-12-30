@@ -1,6 +1,7 @@
 // @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/sys/RedundancyGroup.hpp"
 #include "victorios/sys/StandbyFailover.hpp"
+#include "victorios/sys/VotedIpcProxy.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -152,8 +153,119 @@ int main()
     VICTORIOS_VERIFY_ASSERT(victorios::sys::parseLiveFaultInjectMode("") == victorios::sys::LiveFaultInjectMode::Scrub);
     VICTORIOS_VERIFY_ASSERT(
         victorios::sys::parseLiveFaultInjectMode("scrub\n") == victorios::sys::LiveFaultInjectMode::Scrub);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("idle_stall\n") == victorios::sys::LiveFaultInjectMode::IdleStall);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::parseLiveFaultInjectMode("inflight_stall\n")
+        == victorios::sys::LiveFaultInjectMode::InflightStall);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("double_scrub\n") == victorios::sys::LiveFaultInjectMode::DoubleScrub);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::parseLiveFaultInjectMode("vote_lockstep\n")
+        == victorios::sys::LiveFaultInjectMode::VoteLockstep);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("vote_tmr\n") == victorios::sys::LiveFaultInjectMode::VoteTmr);
+    VICTORIOS_VERIFY_ASSERT(fc.arm(0x5000ULL, 0x6000ULL));
+    VICTORIOS_VERIFY_ASSERT(fc.notifyEdacUe(0x5000ULL));
+    VICTORIOS_VERIFY_ASSERT(fc.pollFailover(false, false, reportCrash) == victorios::sys::FailoverStep::RevokePrimary);
+    VICTORIOS_VERIFY_ASSERT(fc.pollFailover(false, false, reportCrash) == victorios::sys::FailoverStep::PromoteStandby);
+    VICTORIOS_VERIFY_ASSERT(fc.activeSlot() == 1U && fc.standbySlot() == 0U && fc.canRespawnStandby());
+    VICTORIOS_VERIFY_ASSERT(!fc.completeStandbyRespawn(0x6000ULL));
+    VICTORIOS_VERIFY_ASSERT(fc.completeStandbyRespawn(0x7000ULL));
+    VICTORIOS_VERIFY_ASSERT(fc.respawnCount() == 1U && fc.phase() == victorios::sys::FailoverPhase::Armed);
     fc.reset();
     VICTORIOS_VERIFY_ASSERT(fc.phase() == victorios::sys::FailoverPhase::Inactive);
+
+    // Verify VotedIpcProxy slot-mapped quarantine, payload CRC mismatch, and Simplex fallback.
+    victorios::sys::VotedIpcProxy vp {};
+    VICTORIOS_VERIFY_ASSERT(vp.configure(4U, 3U, 2U, 1U, true));
+    const victorios::sys::VotedIpcPlan p1
+        = vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::Bind), nullptr, 0U, 0, false);
+    VICTORIOS_VERIFY_ASSERT(p1.voterCount == 3U && p1.standbyCount == 1U);
+    victorios::abi::IpcMessage sockReq {};
+    sockReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Socket);
+    sockReq.regs[0] = 2ULL;
+    sockReq.regs[1] = 3ULL;
+    sockReq.regs[2] = 1ULL;
+    sockReq.regs[3] = 1ULL;
+    vp.trackSocketOp(static_cast<uint64_t>(victorios::ipc::NetOp::Socket), sockReq, 2LL);
+    VICTORIOS_VERIFY_ASSERT(
+        vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::SendTo), nullptr, 0U, 2, false)
+            .hardwarePassthrough);
+    vp.setHwOwnerSocket(2, 7);
+    VICTORIOS_VERIFY_ASSERT(vp.socketMeta(2).hwOwnerSockId == 7);
+    victorios::abi::IpcMessage closeReq {};
+    closeReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Close);
+    closeReq.regs[0] = 2ULL;
+    vp.trackSocketOp(static_cast<uint64_t>(victorios::ipc::NetOp::Close), closeReq, 0LL);
+    VICTORIOS_VERIFY_ASSERT(
+        !vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::SendTo), nullptr, 0U, 2, false)
+            .hardwarePassthrough);
+    vp.markExternalSocket(5);
+    VICTORIOS_VERIFY_ASSERT(
+        vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::RecvFrom), nullptr, 0U, 5, false)
+            .hardwarePassthrough);
+    const uint8_t extAddr[8] { 2U, 0U, 0U, 0U, 2U, 2U, 0U, 10U };
+    VICTORIOS_VERIFY_ASSERT(
+        vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::Connect), extAddr, 8U, 0, false)
+            .hardwarePassthrough);
+    VICTORIOS_VERIFY_ASSERT(!vp.shouldInjectSdc(victorios::sys::VotedFaultInjectKind::LockstepSdc));
+    VICTORIOS_VERIFY_ASSERT(!vp.shouldInjectSdc(victorios::sys::VotedFaultInjectKind::LockstepSdc));
+    VICTORIOS_VERIFY_ASSERT(vp.shouldInjectSdc(victorios::sys::VotedFaultInjectKind::LockstepSdc));
+    VICTORIOS_VERIFY_ASSERT(!vp.shouldInjectSdc(victorios::sys::VotedFaultInjectKind::LockstepSdc));
+    VICTORIOS_VERIFY_ASSERT(vp.votedRounds() == 4ULL);
+    victorios::abi::IpcMessage okMsg {};
+    okMsg.label = static_cast<uint64_t>(victorios::ipc::NetOp::Bind);
+    const uint8_t bufA[2] { 1U, 2U };
+    const uint8_t bufB[2] { 1U, 9U };
+    const victorios::sys::VoteDigest dA = victorios::sys::VotedIpcProxy::makeReplyDigest(okMsg, bufA, 2U, 0U);
+    const victorios::sys::VoteDigest dB = victorios::sys::VotedIpcProxy::makeReplyDigest(okMsg, bufB, 2U, 1U);
+    VICTORIOS_VERIFY_ASSERT(!dA.matchesPayload(dB));
+    uint8_t rPathA[victorios::ipc::kIpcPathMax] {};
+    uint8_t rPathB[victorios::ipc::kIpcPathMax] {};
+    rPathA[4] = 1U;
+    rPathB[4] = 2U;
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::VotedIpcProxy::makeRecvFromDigest(okMsg, rPathA, nullptr, 0U, 0U)
+            .matchesPayload(victorios::sys::VotedIpcProxy::makeRecvFromDigest(okMsg, rPathB, nullptr, 0U, 1U)));
+    victorios::sys::VoteDigest vr[victorios::sys::kMaxRedundancyReplicas] {};
+    vr[0]                                 = dA;
+    vr[1]                                 = dB;
+    vr[2]                                 = victorios::sys::VotedIpcProxy::makeReplyDigest(okMsg, bufA, 2U, 2U);
+    const victorios::sys::VoteDecision vd = victorios::sys::RedundancyVoter::evaluate(vr, p1.voterCount, 2U, true);
+    uint8_t qMask                         = 0U;
+    uint8_t pMask                         = 0U;
+    vp.applyVoteDecision(vd, p1, qMask, pMask);
+    VICTORIOS_VERIFY_ASSERT(vd.outcome == victorios::sys::VoteOutcome::Committed);
+    VICTORIOS_VERIFY_ASSERT(qMask == (1U << 1U) && pMask == (1U << 3U));
+    const victorios::sys::VotedIpcPlan p2
+        = vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::Accept), nullptr, 0U, 0, false);
+    VICTORIOS_VERIFY_ASSERT(p2.voterSlots[0] == 0U && p2.voterSlots[1] == 2U && p2.voterSlots[2] == 3U);
+
+    victorios::sys::VotedIpcProxy vpNoSimplex {};
+    VICTORIOS_VERIFY_ASSERT(vpNoSimplex.configure(4U, 2U, 2U, 0U, false));
+    victorios::sys::VoteDigest ls[victorios::sys::kMaxRedundancyReplicas] {};
+    ls[0] = dA;
+    ls[1] = dB;
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::RedundancyVoter::evaluate(ls, 2U, 2U, false).outcome
+        == victorios::sys::VoteOutcome::DivergedNoQuorum);
+    VICTORIOS_VERIFY_ASSERT(vp.configure(4U, 2U, 2U, 0U, true));
+    const victorios::sys::VotedIpcPlan pZero
+        = vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::Listen), nullptr, 0U, 0, false);
+    const victorios::sys::VoteDecision sf0 = victorios::sys::RedundancyVoter::evaluate(ls, 2U, 2U, true);
+    vp.applyVoteDecision(sf0, pZero, qMask, pMask);
+    VICTORIOS_VERIFY_ASSERT(vp.inSimplexMode() && vp.stateOf(0U) == victorios::sys::VotedReplicaState::SimplexSafe
+        && vp.stateOf(1U) == victorios::sys::VotedReplicaState::Quarantined);
+    VICTORIOS_VERIFY_ASSERT(vp.configure(4U, 2U, 2U, 2U, true));
+    const victorios::sys::VotedIpcPlan pTwo
+        = vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::Listen), nullptr, 0U, 0, false);
+    vp.applyVoteDecision(sf0, pTwo, qMask, pMask);
+    VICTORIOS_VERIFY_ASSERT(vp.stateOf(2U) == victorios::sys::VotedReplicaState::SimplexSafe
+        && vp.stateOf(3U) == victorios::sys::VotedReplicaState::HotStandby);
+    VICTORIOS_VERIFY_ASSERT(vp.configure(4U, 2U, 2U, 1U, true));
+    VICTORIOS_VERIFY_ASSERT(vp.quarantineSlotForEdac(0U) == (1U << 0U));
+    VICTORIOS_VERIFY_ASSERT(vp.stateOf(2U) == victorios::sys::VotedReplicaState::ActiveVoter);
+    VICTORIOS_VERIFY_ASSERT(vp.quarantineSlotForEdac(1U) == (1U << 1U) && vp.inSimplexMode());
+    vp.reset();
+    VICTORIOS_VERIFY_ASSERT(!vp.isActive() && vp.replicaCount() == 0U && vp.votedRounds() == 0ULL
+        && vp.stateOf(0U) == victorios::sys::VotedReplicaState::Unused);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

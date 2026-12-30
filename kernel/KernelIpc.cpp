@@ -197,6 +197,9 @@ int64_t executeIpcCallPreDisabled(victorios::sched::ThreadControlBlock* cur, con
 int64_t executeIpcCall(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
     const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply, bool allowGrant) noexcept
 {
+    if (isVotedFrontDoorEndpoint(cap.objectId)) {
+        return executeVotedIpcCall(cur, cap, reqCopy, kernelReply);
+    }
     const uint64_t savedIrq = X86IrqPolicy::saveAndDisable();
     const int64_t rc        = executeIpcCallPreDisabled(cur, cap, reqCopy, kernelReply, allowGrant);
     X86IrqPolicy::restore(savedIrq);
@@ -580,7 +583,14 @@ int64_t handleIpcCallFastPreDisabled(
     const victorios::ipc::IpcMessage reqCopy = victorios::ipc::packFastIpcMessage(*frame);
 
     victorios::ipc::IpcMessage kernelReply {};
-    const int64_t err = executeIpcCallPreDisabled(cur, cap, reqCopy, kernelReply, false);
+    int64_t err = 0LL;
+    if (isVotedFrontDoorEndpoint(cap.objectId)) {
+        asm volatile("sti" : : : "memory");
+        err = executeVotedIpcCall(cur, cap, reqCopy, kernelReply);
+        asm volatile("cli" : : : "memory");
+    } else {
+        err = executeIpcCallPreDisabled(cur, cap, reqCopy, kernelReply, false);
+    }
     if (err != 0LL) {
         return err;
     }

@@ -1,3 +1,4 @@
+#include "victorios/sched/Scheduler.hpp"
 #include "victorios/sys/ProcFs.hpp"
 #include "victorios/sys/RedundancyGroup.hpp"
 #include "victorios/sys/StandbyFailover.hpp"
@@ -466,8 +467,10 @@ TEST(RedundancyGroupTest, EnforcesHybridIdentityHeartbeatAndInflightDeadlines)
     // Stuck in-flight request (same seq) trips InflightTimeout before idle deadline.
     ASSERT_TRUE(table.updateReplicaInflight(1U, 0U, true, 3ULL, 210ULL));
     uint64_t expired[2] {};
-    EXPECT_EQ(table.checkHeartbeats(231ULL, expired, 2U), 1U);
+    FaultReason reasons[2] {};
+    EXPECT_EQ(table.checkHeartbeats(231ULL, expired, 2U, reasons), 1U);
     EXPECT_EQ(expired[0], 0x1000ULL);
+    EXPECT_EQ(reasons[0], FaultReason::InflightTimeout);
     const RedundancyGroup* const g = table.findGroup(1U);
     ASSERT_NE(g, nullptr);
     EXPECT_EQ(g->replicas[0].role, ReplicaRole::Quarantined);
@@ -483,6 +486,87 @@ TEST(RedundancyGroupTest, EnforcesHybridIdentityHeartbeatAndInflightDeadlines)
     EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), victorios::sys::FailoverStep::RevokePrimary);
     EXPECT_FALSE(reportCrash);
     EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), victorios::sys::FailoverStep::PromoteStandby);
+    EXPECT_EQ(ctrl.activeSlot(), 1U);
+    EXPECT_EQ(ctrl.standbySlot(), 0U);
+    EXPECT_TRUE(ctrl.canRespawnStandby());
+}
+
+TEST(RedundancyGroupTest, SupportsSymmetricFailoverRespawnAndModeParsing)
+{
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("idle_stall\n"), victorios::sys::LiveFaultInjectMode::IdleStall);
+    EXPECT_EQ(
+        victorios::sys::parseLiveFaultInjectMode("heartbeat_stall"), victorios::sys::LiveFaultInjectMode::IdleStall);
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("inflight_stall\n"),
+        victorios::sys::LiveFaultInjectMode::InflightStall);
+    EXPECT_EQ(
+        victorios::sys::parseLiveFaultInjectMode("double_scrub\n"), victorios::sys::LiveFaultInjectMode::DoubleScrub);
+    EXPECT_EQ(
+        victorios::sys::parseLiveFaultInjectMode("vote_lockstep\n"), victorios::sys::LiveFaultInjectMode::VoteLockstep);
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("vote_tmr\n"), victorios::sys::LiveFaultInjectMode::VoteTmr);
+
+    victorios::sys::StandbyFailoverController ctrl {};
+    ASSERT_TRUE(ctrl.arm(0x1000ULL, 0x2000ULL));
+    EXPECT_FALSE(ctrl.completeStandbyRespawn(0x3000ULL));
+    bool reportCrash = false;
+    for (uint32_t round = 0U; round < victorios::sys::kMaxStandbyRespawns; ++round) {
+        const uint8_t beforeSlot   = ctrl.activeSlot();
+        const uint64_t activePml4  = ctrl.primaryPml4();
+        const uint64_t nextStandby = 0x3000ULL + (static_cast<uint64_t>(round) * 0x1000ULL);
+        EXPECT_TRUE(ctrl.notifyEdacUe(activePml4));
+        EXPECT_EQ(ctrl.pollFailover(false, true, reportCrash), victorios::sys::FailoverStep::RevokePrimary);
+        EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), victorios::sys::FailoverStep::PromoteStandby);
+        EXPECT_EQ(ctrl.activeSlot(), static_cast<uint8_t>(1U - beforeSlot));
+        EXPECT_FALSE(ctrl.completeStandbyRespawn(0ULL));
+        EXPECT_FALSE(ctrl.completeStandbyRespawn(ctrl.primaryPml4()));
+        ASSERT_TRUE(ctrl.completeStandbyRespawn(nextStandby));
+        EXPECT_EQ(ctrl.respawnCount(), round + 1U);
+        EXPECT_EQ(ctrl.phase(), victorios::sys::FailoverPhase::Armed);
+    }
+    EXPECT_TRUE(ctrl.notifyEdacUe(ctrl.primaryPml4()));
+    EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), victorios::sys::FailoverStep::RevokePrimary);
+    EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), victorios::sys::FailoverStep::PromoteStandby);
+    EXPECT_FALSE(ctrl.canRespawnStandby());
+    EXPECT_FALSE(ctrl.completeStandbyRespawn(0x9000ULL));
+}
+
+TEST(RedundancyGroupTest, PreemptsPriorityThreadToIdleForFailoverService)
+{
+    victorios::sched::Scheduler sched {};
+    victorios::sched::ThreadControlBlock idle {};
+    victorios::sched::ThreadControlBlock worker {};
+    idle.tid             = 1ULL;
+    idle.isCpuIdle       = true;
+    worker.tid           = 2ULL;
+    worker.isUser        = true;
+    worker.schedPolicy   = victorios::sched::kSchedRr;
+    worker.schedPriority = victorios::sched::kSchedPriorityMax;
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&worker));
+    ASSERT_EQ(sched.scheduleNextForCpu(0U), &worker);
+    ASSERT_EQ(sched.preemptToIdleOnCpu(0U), &idle);
+    EXPECT_EQ(worker.state, victorios::sched::ThreadState::Ready);
+}
+
+TEST(RedundancyGroupTest, SimplexFallbackPromotesSurvivingReplicaWithOpenGate)
+{
+    RedundancyGroupTable<2U> table {};
+    ASSERT_TRUE(table.configureGroup(makeSpec(4U, 2U, 2U, 1U, true), 4U));
+    ASSERT_TRUE(table.attachReplica(4U, 0U, 20ULL, 0x1000ULL, 1ULL));
+    ASSERT_TRUE(table.attachReplica(4U, 1U, 21ULL, 0x2000ULL, 1ULL));
+    ASSERT_TRUE(table.attachReplica(4U, 2U, 22ULL, 0x3000ULL, 1ULL));
+    VoteDigest split[kMaxRedundancyReplicas] {};
+    split[0] = makeDigest(1U, 11ULL, 0x11U, 0U);
+    split[1] = makeDigest(1U, 22ULL, 0x22U, 1U);
+    uint8_t slotMap[kMaxRedundancyReplicas] { 0U, 1U, 0U, 0U };
+    const VoteDecision d = table.evaluateActiveVoteRound(4U, split, slotMap, 2U, 5ULL);
+    ASSERT_EQ(d.outcome, VoteOutcome::SimplexFallback);
+    const RedundancyGroup* const g = table.findGroup(4U);
+    ASSERT_NE(g, nullptr);
+    EXPECT_EQ(g->replicas[0].role, ReplicaRole::Quarantined);
+    EXPECT_EQ(g->replicas[1].role, ReplicaRole::Quarantined);
+    EXPECT_EQ(g->replicas[2].role, ReplicaRole::SimplexSafe);
+    EXPECT_TRUE(g->replicas[2].outputGateOpen);
+    EXPECT_EQ(table.countOpenOutputGates(4U), 1U);
 }
 
 } // namespace

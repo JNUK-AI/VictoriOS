@@ -176,15 +176,20 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
     const uint64_t ticks = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
     size_t cut           = 0U;
     bool notifyStandby   = false;
+    uint8_t votedMask    = 0U;
     {
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         cut = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
         if (cut > 0U) {
             notifyStandby = st.drvFailover.notifyEdacUe(pml4Phys);
+            votedMask     = notifyVotedNetEdacUeUnlocked(st, pml4Phys);
         }
     }
     if (notifyStandby) {
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    if (votedMask != 0U) {
+        __atomic_or_fetch(&st.votedNetPendingQuarantineMask, votedMask, __ATOMIC_RELEASE);
     }
     return cut > 0U;
 }
@@ -197,26 +202,47 @@ bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
     if (!st.redundancyInitialized || (pml4Phys == 0ULL) || !st.redundancyLock.tryLock()) {
         return false;
     }
-    const uint64_t ticks = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
-    const size_t cut     = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
-    const bool notify    = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
+    const uint64_t ticks    = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    const size_t cut        = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
+    const bool notify       = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
+    const uint8_t votedMask = (cut > 0U) ? notifyVotedNetEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
     st.redundancyLock.unlock();
     if (notify) {
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     }
+    if (votedMask != 0U) {
+        __atomic_or_fetch(&st.votedNetPendingQuarantineMask, votedMask, __ATOMIC_RELEASE);
+    }
     return cut > 0U;
 }
 
-/// @brief Sample Primary `drv.elf` in-flight IPC state lock-free.
-/// @param outInFlight Output flag true when Primary holds an active reply target.
+/// @brief Sample the active `drv.elf` replica's in-flight IPC state lock-free.
+/// @param activeSlot Currently active `drv.elf` slot index (`0` or `1`).
+/// @param outInFlight Output flag true when the active replica holds a reply target.
 /// @param outSeq Output monotonic IPC sequence counter sampled after `replyTargetTid`.
 /// @satisfies VICTORIOS-REDUND-003-08
-void samplePrimaryDrvInflight(bool& outInFlight, uint64_t& outSeq) noexcept
+void samplePrimaryDrvInflight(uint8_t activeSlot, bool& outInFlight, uint64_t& outSeq) noexcept
 {
-    KernelState& st         = kernelState();
-    const uint64_t replyTid = __atomic_load_n(&st.m6Threads[0].replyTargetTid, __ATOMIC_ACQUIRE);
-    outInFlight             = (replyTid != victorios::sched::kInvalidTid);
-    outSeq                  = outInFlight ? __atomic_load_n(&st.m6Threads[0].inflightSeq, __ATOMIC_ACQUIRE) : 0ULL;
+    victorios::sched::ThreadControlBlock& tcb = drvThreadForSlot(activeSlot);
+    const uint64_t replyTid                   = __atomic_load_n(&tcb.replyTargetTid, __ATOMIC_ACQUIRE);
+    const bool active                         = (replyTid != victorios::sched::kInvalidTid);
+    const uint64_t seq                        = active ? __atomic_load_n(&tcb.inflightSeq, __ATOMIC_ACQUIRE) : 0ULL;
+    outInFlight                               = active;
+    outSeq                                    = seq;
+}
+
+/// @brief Emit watchdog timeout banners outside `redundancyLock`.
+/// @param inflightExpired True when an in-flight `IPC` deadline expired.
+/// @param idleExpired True when an idle heartbeat deadline expired.
+/// @satisfies VICTORIOS-REDUND-003-08
+void logExpiredWatchdogs(bool inflightExpired, bool idleExpired) noexcept
+{
+    if (inflightExpired) {
+        g_console.writeString("[VICTORIOS] Redundancy inflight timeout\n");
+    }
+    if (idleExpired) {
+        g_console.writeString("[VICTORIOS] Redundancy heartbeat timeout\n");
+    }
 }
 
 /// @brief Perform non-blocking hybrid watchdog checks inside the bootstrap timer interrupt.
@@ -227,30 +253,33 @@ void redundancyHeartbeatTick(uint64_t nowTick) noexcept
     if (!st.redundancyInitialized || !st.redundancyLock.tryLock()) {
         return;
     }
-    if (isDrvStandbyActive() && !isDrvStandbyPromoted()) {
-        bool inFlight = false;
-        uint64_t seq  = 0ULL;
-        samplePrimaryDrvInflight(inFlight, seq);
-        if (!kernelBss().redundancyTable.updateReplicaInflight(1U, 0U, inFlight, seq, nowTick)) {
-            g_console.writeString("[VICTORIOS] WARN: drv inflight update skipped\n");
+    if (isDrvStandbyActive()) {
+        const uint8_t slot = activeDrvSlot();
+        bool inFlight      = false;
+        uint64_t seq       = 0ULL;
+        samplePrimaryDrvInflight(slot, inFlight, seq);
+        if (!kernelBss().redundancyTable.updateReplicaInflight(1U, slot, inFlight, seq, nowTick)) {
+            // Benign between replica quarantine and active slot flip.
         }
     }
     constexpr size_t kMaxExpired = 4U;
     uint64_t expiredPml4s[kMaxExpired] {};
-    const size_t expired = kernelBss().redundancyTable.checkHeartbeats(nowTick, expiredPml4s, kMaxExpired);
+    victorios::sys::FaultReason expiredReasons[kMaxExpired] {};
+    const size_t expired
+        = kernelBss().redundancyTable.checkHeartbeats(nowTick, expiredPml4s, kMaxExpired, expiredReasons);
     bool notifyPending   = false;
+    bool inflightExpired = false;
+    bool idleExpired     = false;
     for (size_t i = 0U; (i < expired) && (i < kMaxExpired); ++i) {
-        if (st.drvFailover.notifyHeartbeatTimeout(expiredPml4s[i])) {
-            notifyPending = true;
-        }
+        notifyPending   = st.drvFailover.notifyHeartbeatTimeout(expiredPml4s[i]) || notifyPending;
+        inflightExpired = inflightExpired || (expiredReasons[i] == victorios::sys::FaultReason::InflightTimeout);
+        idleExpired     = idleExpired || (expiredReasons[i] == victorios::sys::FaultReason::HeartbeatTimeout);
     }
     st.redundancyLock.unlock();
     if (notifyPending) {
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     }
-    if (expired > 0U) {
-        g_console.writeString("[VICTORIOS] Redundancy heartbeat timeout\n");
-    }
+    logExpiredWatchdogs(inflightExpired, idleExpired);
 }
 
 /// @brief Refresh the calling replica's kernel heartbeat and return recommended idle wait ticks.

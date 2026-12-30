@@ -594,10 +594,12 @@ int64_t handleIrqAck(
 }
 
 /// @brief Handle `SyscallNumber::GetEntropy`.
+/// @param cur Active calling thread.
 /// @param frame Saved syscall register frame.
 /// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-ABI-001-10
-int64_t handleGetEntropy(const victorios::abi::SyscallFrame* frame) noexcept
+int64_t handleGetEntropy(
+    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
 {
     if (frame->arg1 > victorios::sys::kMaxGetEntropyBytes) {
         return victorios::abi::kErrIo;
@@ -611,8 +613,15 @@ int64_t handleGetEntropy(const victorios::abi::SyscallFrame* frame) noexcept
     }
     uint8_t kbuf[victorios::sys::kMaxGetEntropyBytes] {};
     const size_t n = static_cast<size_t>(frame->arg1);
-    if (!kernelRandomBytes(kbuf, n)) {
+    if ((cur != nullptr) && isVotedNetActive() && isVotedNetReplicaPml4(cur->pml4Physical)) {
+        const KernelState& st = kernelState();
+        for (size_t i = 0U; i < n; ++i) {
+            kbuf[i] = st.votedNetEntropySeed[i % victorios::sys::kEntropyKeyBytes];
+        }
+    } else if (!kernelRandomBytes(kbuf, n)) {
         return victorios::abi::kErrIo;
+    } else {
+        // Non-voted caller received fresh kernel entropy.
     }
     const bool ok = copyToUser(frame->arg0, kbuf, n);
     victorios::mm::zeroizeBytes(kbuf, sizeof(kbuf));
@@ -653,7 +662,7 @@ bool dispatchDeviceAndSchedSyscall(
         outRet = handleIrqAck(cur, frame);
         return true;
     case victorios::abi::SyscallNumber::GetEntropy:
-        outRet = handleGetEntropy(frame);
+        outRet = handleGetEntropy(cur, frame);
         return true;
     default:
         return false;

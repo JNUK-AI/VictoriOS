@@ -104,6 +104,25 @@ struct RedundancyGroupSpec {
     bool distinctCpuAffinity { false };
     /// @brief True when this group slot is active and enforced.
     bool enabled { false };
+
+    /// @brief Reset every configuration field explicitly without synthesised assignment.
+    constexpr void clear() noexcept
+    {
+        for (size_t i = 0U; i < kMaxGroupNameLen; ++i)
+            name[i] = '\0';
+        serviceId                 = 0U;
+        voters                    = 0U;
+        quorum                    = 0U;
+        standbys                  = 0U;
+        heartbeatTimeoutTicks     = 0ULL;
+        inflightTimeoutTicks      = 0ULL;
+        inflightTimeoutConfigured = false;
+        cpuMask                   = 0U;
+        simplexFallback           = false;
+        autoCutoverOnEdacUe       = false;
+        distinctCpuAffinity       = false;
+        enabled                   = false;
+    }
 };
 
 /// @brief Complete parsed `/etc/redundancy.conf` runtime configuration table.

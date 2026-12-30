@@ -148,6 +148,12 @@ struct DriverContext {
     uint64_t com1Bytes { 0ULL };
     /// @brief Total activations of Bosun's Instant Diagnostics overlay.
     uint64_t overlayCount { 0ULL };
+    /// @brief Fault-injection stall mode (`0` none, `1` idle heartbeat stall, `2` in-flight stall).
+    uint8_t faultStallMode { 0U };
+    /// @brief True once this replica promoted from Hot-Standby after `-EINTR`.
+    bool promotedFromStandby { false };
+    /// @brief True once the one-shot stall fault injection triggered.
+    bool stallTriggered { false };
 };
 
 /// @brief Return the singleton static driver server context stored in `.bss`.

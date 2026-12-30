@@ -617,6 +617,7 @@ static int64_t replyAndReceiveDriver(bool hasPendingReply, const victorios::ipc:
 /// @satisfies VICTORIOS-SRV-DRV-001-05
 static void reinitHardwareAfterPromote(DriverContext& ctx) noexcept
 {
+    ctx.promotedFromStandby = true;
     if (!ctx.fbConsole.isActive())
         initOptionalFramebuffer(ctx);
     if (ctx.interactiveMode || ctx.fbConsole.isActive()) {
@@ -632,6 +633,71 @@ static uint64_t refreshDriverHeartbeat() noexcept
 {
     const int64_t wakeTicks = victorios::user::sysRedundancyHeartbeat();
     return wakeTicks > 0LL ? static_cast<uint64_t>(wakeTicks) : 0ULL;
+}
+
+/// @brief Return true when `buf` contains the null-terminated ASCII token `needle`.
+/// @param buf Source buffer pointer.
+/// @param len Valid byte length of `buf`.
+/// @param needle Null-terminated ASCII literal to match.
+/// @return True when `needle` appears within `[0, len)`.
+/// @satisfies VICTORIOS-REDUND-004-09
+static bool bufferContainsLiteral(const uint8_t* buf, size_t len, const char* needle) noexcept
+{
+    size_t nLen = 0U;
+    while (needle[nLen] != '\0')
+        ++nLen;
+    if ((buf == nullptr) || (nLen == 0U) || (len < nLen))
+        return false;
+    for (size_t i = 0U; i + nLen <= len; ++i) {
+        size_t j = 0U;
+        while ((j < nLen) && (static_cast<char>(buf[i + j]) == needle[j]))
+            ++j;
+        if (j == nLen)
+            return true;
+    }
+    return false;
+}
+
+/// @brief Parse optional watchdog stall fault-injection mode from `etc/edac_fault_inject`.
+/// @param tarSpan Read-only ramdisk tar span.
+/// @return `1` for idle stall, `2` for in-flight stall, or `0` when disabled.
+/// @satisfies VICTORIOS-REDUND-004-09
+static uint8_t parseDriverStallMode(victorios::types::Span<const uint8_t> tarSpan) noexcept
+{
+    victorios::fs::TarEntryView entry {};
+    if (!victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_fault_inject", entry))
+        return 0U;
+    if (bufferContainsLiteral(entry.data.data(), entry.data.size(), "inflight_stall"))
+        return 2U;
+    if (bufferContainsLiteral(entry.data.data(), entry.data.size(), "idle_stall")
+        || bufferContainsLiteral(entry.data.data(), entry.data.size(), "heartbeat_stall")) {
+        return 1U;
+    }
+    return 0U;
+}
+
+/// @brief Return true when the incoming driver request arms a one-shot watchdog stall.
+/// @param ctx Active driver server context.
+/// @param req Incoming driver request message.
+/// @return True when Primary `drv.elf` must stall for watchdog testing.
+/// @satisfies VICTORIOS-REDUND-004-09
+static bool shouldTriggerDriverStall(const DriverContext& ctx, const victorios::ipc::IpcMessage& req) noexcept
+{
+    if ((ctx.faultStallMode == 0U) || ctx.promotedFromStandby || ctx.stallTriggered)
+        return false;
+    if (static_cast<victorios::ipc::DriverOp>(req.label) != victorios::ipc::DriverOp::ConsoleWrite)
+        return false;
+    const size_t limit
+        = req.regs[0] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[0]) : victorios::ipc::kIpcDataMax;
+    return bufferContainsLiteral(ctx.sharedBuf->data, limit, "[LIVE-FAILOVER] probe trigger");
+}
+
+/// @brief Spin indefinitely to simulate a wedged Primary `drv.elf` replica.
+/// @satisfies VICTORIOS-REDUND-004-09
+[[noreturn]] static void spinForeverForStall() noexcept
+{
+    for (;;)
+        asm volatile("pause");
 }
 
 /// @brief Run the driver server `IPC` dispatch loop with hybrid heartbeat wakeups.
@@ -654,8 +720,19 @@ static uint64_t refreshDriverHeartbeat() noexcept
         }
         if (rc != 0LL)
             victorios::user::sysExit(2LL);
+        const bool hitStall = shouldTriggerDriverStall(ctx, req);
+        if (hitStall && (ctx.faultStallMode == 2U)) {
+            ctx.stallTriggered = true;
+            spinForeverForStall();
+        }
         pendingRep      = dispatchDriverRequest(ctx, req);
         hasPendingReply = true;
+        if (hitStall && (ctx.faultStallMode == 1U)) {
+            ctx.stallTriggered = true;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - reply before intentional idle stall
+            (void)victorios::user::sysIpcReply(&pendingRep);
+            spinForeverForStall();
+        }
     }
 }
 
@@ -680,6 +757,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
     victorios::fs::TarEntryView interactiveEntry {};
     const victorios::types::Span<const uint8_t> tarSpan(ctx.ramdisk, static_cast<size_t>(ctx.ramdiskBytes));
     ctx.interactiveMode = victorios::fs::TarArchive::findEntry(tarSpan, "etc/interactive", interactiveEntry);
+    ctx.faultStallMode  = parseDriverStallMode(tarSpan);
     if (ctx.interactiveMode) {
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort IPC or syscall status ignored
         (void)victorios::user::rawSyscall3(

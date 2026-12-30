@@ -484,7 +484,7 @@ namespace {
 /// @satisfies VICTORIOS-VTY-002-03
 bool isPrimaryDrvReplaced(size_t i) noexcept
 {
-    return (i == 0U) && isDrvStandbyActive();
+    return ((i == 0U) && isDrvStandbyActive()) || ((i == 3U) && isVotedNetActive());
 }
 
 /// @brief Restart any crashed `M6` server thread eligible under `m6Supervisor`.
@@ -547,15 +547,13 @@ bool isM6EnsembleActive(const victorios::sys::InitSupervisor& m6Supervisor) noex
 {
     KernelState& st = kernelState();
     for (size_t i = 0U; i < 6U; ++i) {
-        if ((i == 0U) && isDrvStandbyActive() && isDrvStandbyPromoted()) {
-            if (st.drvStandbyThread.state != victorios::sched::ThreadState::Exited) {
+        if (isPrimaryDrvReplaced(i)) {
+            if ((i == 0U ? !isActiveDrvExited() : isVotedNetEnsembleActive()))
                 return true;
-            }
             continue;
         }
-        if (st.m6Threads[i].state != victorios::sched::ThreadState::Exited) {
+        if (st.m6Threads[i].state != victorios::sched::ThreadState::Exited)
             return true;
-        }
         if ((i < 5U)
             && (m6Supervisor.stateOf(static_cast<uint32_t>(i + 1U)) == victorios::sys::ServiceState::Restarting)) {
             return true;
@@ -649,14 +647,12 @@ bool populateM6Scheduler(uint32_t onlineCpus) noexcept
         (void)st.scheduler.setCpuIdleThread(cpu, &st.apIdleThreads[cpu]);
     }
     for (size_t i = 0U; i < 7U; ++i) {
-        if (!st.scheduler.addThread(&st.m6Threads[i])) {
+        if (!st.scheduler.addThread(&st.m6Threads[i]))
             return false;
-        }
     }
-    if (isDrvStandbyActive() && !st.scheduler.addThread(&st.drvStandbyThread)) {
+    if (isDrvStandbyActive() && !st.scheduler.addThread(&st.drvStandbyThread))
         return false;
-    }
-    return true;
+    return registerVotedNetInScheduler();
 }
 
 /// @brief Drive the BSP supervision and scheduling loop until all M6 threads exit.
@@ -671,10 +667,12 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
     for (;;) {
         reclaimPendingAddressSpaces();
         maybeInjectLiveDrvUeFault();
-        serviceDrvStandbyFailover();
+        serviceDrvStandbyFailover(userSpace);
+        serviceVotedNetQuarantine();
         superviseM6Servers(userSpace, serverMods, m6Supervisor);
         if (!isM6EnsembleActive(m6Supervisor)) {
             shutdownUnpromotedDrvStandby();
+            shutdownUnpromotedVotedNetReplicas();
             if (st.m6Threads[6].state != victorios::sched::ThreadState::Exited) {
                 victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
                 victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
@@ -708,18 +706,16 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
 /// @satisfies VICTORIOS-ABI-001-11
 bool verifyAllM6ThreadsExitedZero() noexcept
 {
-    KernelState& st = kernelState();
+    const KernelState& st = kernelState();
     for (size_t i = 0U; i < 7U; ++i) {
-        if ((i == 0U) && isDrvStandbyActive() && isDrvStandbyPromoted()) {
-            if ((st.drvStandbyThread.state != victorios::sched::ThreadState::Exited)
-                || (st.drvStandbyThread.exitCode != 0LL)) {
-                return false;
-            }
-            continue;
-        }
-        if ((st.m6Threads[i].state != victorios::sched::ThreadState::Exited) || (st.m6Threads[i].exitCode != 0LL)) {
+        const bool drvManaged = (i == 0U) && isDrvStandbyActive();
+        const bool netManaged = (i == 3U) && isVotedNetActive();
+        if ((drvManaged && !didActiveDrvExitZero()) || (netManaged && !didVotedNetExitZero()))
             return false;
-        }
+        if (drvManaged || netManaged)
+            continue;
+        if ((st.m6Threads[i].state != victorios::sched::ThreadState::Exited) || (st.m6Threads[i].exitCode != 0LL))
+            return false;
     }
     return true;
 }
@@ -740,9 +736,12 @@ bool initM6EnsembleAndCaps(KernelPageBackend& pageBackend,
 {
     const victorios::boot::BootModule* serverMods[5] { cfg.drvMod, cfg.blkMod, cfg.vfsMod, cfg.netMod, cfg.posixMod };
     const DrvStandbyLaunchSpec standbySpec { serverMods[0], res.drvEpId, res.vfsDrvFrameId, cfg.ramdiskFrameId };
+    const VotedNetLaunchSpec votedSpec { serverMods[3], res.netEpId, res.posixNetFrameId,
+        { res.extraNetFrameIds[0], res.extraNetFrameIds[1], res.extraNetFrameIds[2] } };
     return populateM6CoreCNodes(res, cfg.ramdiskFrameId) && populateM6DeviceCNodes()
         && populateM6PoolAndWorkerCNodes(res) && initM6ServerThreads(userSpace, serverMods, cfg.initMod, m6Supervisor)
-        && initDrvStandbyReplica(userSpace, standbySpec) && initM6ClientThread(pageBackend, userSpace, cfg);
+        && initDrvStandbyReplica(userSpace, standbySpec) && initVotedNetReplicas(pageBackend, userSpace, votedSpec)
+        && initM6ClientThread(pageBackend, userSpace, cfg);
 }
 
 /// @brief Launch the Milestone 6 (`M6`) server ensemble and execute the configured program.
@@ -783,6 +782,7 @@ bool runM6Program(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpac
     drainApsAfterM6(onlineCpus);
     const bool allZero = verifyAllM6ThreadsExitedZero();
     reclaimDrvStandbyAfterDrain();
+    reclaimVotedNetAfterDrain();
     reclaimPendingAddressSpaces();
     return allZero;
 }

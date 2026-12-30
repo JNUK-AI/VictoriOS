@@ -181,4 +181,124 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The kernel standby controller shall plant live scrub and page-fault EDAC errors into primary driver pages without bypassing detection. */
     }
+
+    requirement def <'VICTORIOS-REDUND-004'> LiveVotedIpcAndStandbyRespawn {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-004";
+            normType = "shall";
+        }
+        doc /* The redundancy subsystem shall provide live voted IPC with self-healing standby respawn. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-01'> LiveVotedIpcAndStandbyRespawnLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-004-01";
+            normType = "shall";
+        }
+        doc /* The voted IPC proxy shall build payload digests, map active slots, and classify hardware passthrough operations. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-02'> LiveVotedIpcAndStandbyRespawnLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel voted IPC runtime shall provision isolated replica buffers, wire CNodes, and attach groups. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-03'> LiveVotedIpcAndStandbyRespawnLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel voted IPC runtime shall serialise voting rounds, hash replies, and commit quorum decisions. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-04'> LiveVotedIpcAndStandbyRespawnLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel standby controller shall switch active slots symmetrically and respawn standbys on clean frames. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-05'> LiveVotedIpcAndStandbyRespawnLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel voted IPC runtime shall resolve replica slots, stop failing threads, and identify active endpoints. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-06'> LiveVotedIpcAndStandbyRespawnLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare symmetric driver slot helpers and voted network launch descriptors. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-07'> LiveVotedIpcAndStandbyRespawnLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare voted IPC execution, quarantine, shutdown, and reclamation hooks. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-08'> LiveVotedIpcAndStandbyRespawnLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel voted IPC runtime shall schedule replicas, execute fan-out rounds, quarantine dissenters, and reclaim memory. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-09'> LiveVotedIpcAndStandbyRespawnLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-004-09";
+            normType = "shall";
+        }
+        doc /* The driver server shall parse stall fault modes and trigger one-shot stalls for watchdog verification. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-10'> LiveVotedIpcAndStandbyRespawnLeaf10 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The timer interrupt handler shall detect pending driver failover or respawn work for immediate bootstrap preemption. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-004-11'> LiveVotedIpcAndStandbyRespawnLeaf11 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted IPC lifecycle module shall schedule replicas, reclaim quarantined slots, check clean exits, and drain shutdown. */
+    }
 }

@@ -120,9 +120,31 @@ struct DrvStandbyLaunchSpec {
 bool initDrvStandbyReplica(
     victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace, const DrvStandbyLaunchSpec& spec) noexcept;
 
-/// @brief Execute revoke-before-promote failover for `drv.elf` when pending `EDAC` `UE` or crash triggers.
+/// @brief Return the currently active `drv.elf` replica slot index (`0` or `1`).
+/// @return Active replica slot index.
+/// @satisfies VICTORIOS-REDUND-004-06
+uint8_t activeDrvSlot() noexcept;
+
+/// @brief Return the `ThreadControlBlock` bound to `drv.elf` replica slot `slot`.
+/// @param slot Replica slot index (`0` or `1`).
+/// @return Mutable thread control block reference.
+/// @satisfies VICTORIOS-REDUND-004-06
+victorios::sched::ThreadControlBlock& drvThreadForSlot(uint8_t slot) noexcept;
+
+/// @brief Return true when the currently active `drv.elf` replica has exited.
+/// @return Exited state flag for the active driver slot.
+/// @satisfies VICTORIOS-REDUND-004-06
+bool isActiveDrvExited() noexcept;
+
+/// @brief Return true when the currently active `drv.elf` replica exited with status zero.
+/// @return Clean-exit status flag for the active driver slot.
+/// @satisfies VICTORIOS-REDUND-004-06
+bool didActiveDrvExitZero() noexcept;
+
+/// @brief Execute revoke-before-promote failover and bounded standby respawn for `drv.elf`.
+/// @param userSpace Active user address-space helper used for standby respawn.
 /// @satisfies VICTORIOS-REDUND-003-05
-void serviceDrvStandbyFailover() noexcept;
+void serviceDrvStandbyFailover(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept;
 
 /// @brief Inject a live uncorrectable `EDAC` fault into the quiescent Primary `drv.elf` when armed.
 /// @satisfies VICTORIOS-REDUND-003-05
@@ -145,5 +167,94 @@ bool isDrvStandbyActive() noexcept;
 /// @return Promoted standby flag.
 /// @satisfies VICTORIOS-REDUND-003-05
 bool isDrvStandbyPromoted() noexcept;
+
+/// @brief Parameters used to launch live voted `net.elf` replicas for Lockstep or `TMR`.
+/// @satisfies VICTORIOS-REDUND-004-06
+struct VotedNetLaunchSpec {
+    /// @brief Network server boot module descriptor.
+    const victorios::boot::BootModule* netMod { nullptr };
+    /// @brief Front-door endpoint ID held by `posix.elf`.
+    uint64_t frontDoorEpId { 0ULL };
+    /// @brief Primary `posix`-to-`net` shared buffer frame ID.
+    uint64_t posixNetFrameId { 0ULL };
+    /// @brief Extra `posix`-to-`net` worker buffer frame IDs.
+    uint64_t extraNetFrameIds[victorios::ipc::kMaxServerWorkers - 1U] {};
+};
+
+/// @brief Provision isolated Lockstep or `TMR` `net.elf` replicas when `group 4` configures `V >= 2`.
+/// @param pageBackend Active physical page backend.
+/// @param userSpace Active user address-space helper.
+/// @param spec Launch resources for the voted network ensemble.
+/// @return True when setup succeeded or voting is disabled by policy.
+/// @satisfies VICTORIOS-REDUND-004-06
+bool initVotedNetReplicas(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
+    const VotedNetLaunchSpec& spec) noexcept;
+
+/// @brief Return true atomically when live voted `net.elf` IPC is active.
+/// @return Active voted-net flag.
+/// @satisfies VICTORIOS-REDUND-004-06
+bool isVotedNetActive() noexcept;
+
+/// @brief Return true atomically when `epId` is the intercepted voted `net.elf` front door.
+/// @param epId Candidate endpoint object ID.
+/// @return True when `executeIpcCall` must route through `KernelVotedIpc.cpp`.
+/// @satisfies VICTORIOS-REDUND-004-06
+bool isVotedFrontDoorEndpoint(uint64_t epId) noexcept;
+
+/// @brief Quarantine the voted `net.elf` slot owning `pml4Phys` under `st.redundancyLock`.
+/// @satisfies VICTORIOS-REDUND-004-06
+uint8_t notifyVotedNetEdacUeUnlocked(KernelState& st, uint64_t pml4Phys) noexcept VICTORIOS_REQUIRES(st.redundancyLock);
+
+/// @brief Return the `ThreadControlBlock` bound to voted `net.elf` slot `slot` (`0..3`).
+/// @satisfies VICTORIOS-REDUND-004-06
+victorios::sched::ThreadControlBlock& votedNetThreadForSlot(uint8_t slot) noexcept;
+
+/// @brief Return true when `pml4Phys` belongs to any active voted `net.elf` replica.
+/// @param pml4Phys Caller address-space `PML4` physical address.
+/// @return True for deterministic entropy seed replay.
+/// @satisfies VICTORIOS-REDUND-004-07
+bool isVotedNetReplicaPml4(uint64_t pml4Phys) noexcept;
+
+/// @brief Add extra voted `net.elf` replica threads to the global scheduler.
+/// @return True when all extra replicas were added cleanly.
+/// @satisfies VICTORIOS-REDUND-004-07
+bool registerVotedNetInScheduler() noexcept;
+
+/// @brief Linearise, fan out, vote, and commit one synchronous `net.elf` IPC call.
+/// @param cur Active caller thread (`posix.elf`).
+/// @param cap Front-door endpoint capability snapshot.
+/// @param reqCopy Request message payload.
+/// @param kernelReply Output winning reply message payload.
+/// @return Zero on quorum commit or passthrough success, or negative kernel errno.
+/// @satisfies VICTORIOS-REDUND-004-07
+int64_t executeVotedIpcCall(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
+    const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply) noexcept;
+
+/// @brief Tear down any dissenting voted `net.elf` replicas queued for quarantine.
+/// @satisfies VICTORIOS-REDUND-004-07
+void serviceVotedNetQuarantine() noexcept;
+
+/// @brief Return true while any live voted `net.elf` replica has not yet exited.
+/// @return Active voted ensemble flag.
+/// @satisfies VICTORIOS-REDUND-004-07
+bool isVotedNetEnsembleActive() noexcept;
+
+/// @brief Return true when every live (non-quarantined) voted `net.elf` replica exited with status zero.
+/// @return Clean-exit status flag.
+/// @satisfies VICTORIOS-REDUND-004-07
+bool didVotedNetExitZero() noexcept;
+
+/// @brief Stop any remaining un-exited voted `net.elf` replicas before AP drain at shutdown.
+/// @satisfies VICTORIOS-REDUND-004-07
+void shutdownUnpromotedVotedNetReplicas() noexcept;
+
+/// @brief Execute a synchronous `Endpoint::call` with direct-handoff scheduling.
+/// @satisfies VICTORIOS-REDUND-004-07
+int64_t executeIpcCall(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
+    const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply, bool allowGrant) noexcept;
+
+/// @brief Reclaim extra voted `net.elf` `EDAC`, scheduler, FPU, and `PML4` state after AP drain.
+/// @satisfies VICTORIOS-REDUND-004-07
+void reclaimVotedNetAfterDrain() noexcept;
 
 } // namespace victorios::kernel

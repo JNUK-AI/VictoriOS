@@ -24,18 +24,67 @@ COMMON_REQUIRED_MARKERS = (
     "[VICTORIOS] Fault-inject UE->redundancy cutover: OK",
     "[VICTORIOS] Live fault-injection suite: PASS",
     "[VICTORIOS] Live drv Active-Standby failover: OK",
+    "[VICTORIOS] Live drv Hot-Standby respawned: OK",
     "[LIVE-FAILOVER] drv standby serving console",
     "[FAULT-INJECT] procfs verified",
+)
+
+INIT_SCRIPT = (
+    b"sleep 1\n"
+    b'echo "[LIVE-FAILOVER] probe trigger"\n'
+    b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
+    b"sleep 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
+)
+
+INIT_SCRIPT_IDLE_STALL = (
+    b'echo "[LIVE-FAILOVER] probe trigger"\n'
+    b"sleep 1\n"
+    b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
+    b"sleep 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
+)
+
+INIT_SCRIPT_VOTED = (
+    b"/bin/hello_libc.elf || exit 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
+)
+
+INIT_SCRIPT_INFLIGHT_STALL = (
+    b'echo "[LIVE-FAILOVER] probe trigger"\n'
+    b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
+    b"sleep 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
 )
 
 SCENARIOS: dict[str, dict[str, object]] = {
     "scrub": {
         "payload": b"scrub\n",
         "disable_scrub": False,
+        "tight_heartbeat": True,
+        "inflight_ticks": 50,
+        "init_script": INIT_SCRIPT,
         "required": ("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",),
         "forbidden": (
             "[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",
             "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Redundancy inflight timeout",
         ),
         "ordered": (
             "[VICTORIOS] Live drv Primary EDAC fault planted (scrub): OK",
@@ -45,14 +94,22 @@ SCENARIOS: dict[str, dict[str, object]] = {
             "[FAULT-INJECT] procfs verified",
         ),
         "min_scrubbed": 1,
+        "min_failovers": 2,
+        "min_ue_cutovers": 2,
+        "min_standby": 1,
+        "min_marker_counts": {},
     },
     "pf": {
         "payload": b"pf\n",
         "disable_scrub": True,
+        "tight_heartbeat": True,
+        "inflight_ticks": 50,
+        "init_script": INIT_SCRIPT,
         "required": ("[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",),
         "forbidden": (
             "[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",
             "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Redundancy inflight timeout",
         ),
         "ordered": (
             "[VICTORIOS] Live drv Primary EDAC fault planted (pf): OK",
@@ -62,6 +119,151 @@ SCENARIOS: dict[str, dict[str, object]] = {
             "[FAULT-INJECT] procfs verified",
         ),
         "min_scrubbed": 0,
+        "min_failovers": 2,
+        "min_ue_cutovers": 2,
+        "min_standby": 1,
+        "min_marker_counts": {},
+    },
+    "idle_stall": {
+        "payload": b"idle_stall\n",
+        "disable_scrub": True,
+        "tight_heartbeat": True,
+        "inflight_ticks": 25,
+        "init_script": INIT_SCRIPT_IDLE_STALL,
+        "required": ("[VICTORIOS] Redundancy heartbeat timeout",),
+        "forbidden": (
+            "[VICTORIOS] Redundancy inflight timeout",
+            "[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",
+            "[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",
+        ),
+        "ordered": (
+            "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Live drv Active-Standby failover: OK",
+            "[LIVE-FAILOVER] drv standby serving console",
+            "[FAULT-INJECT] procfs verified",
+        ),
+        "min_scrubbed": 0,
+        "min_failovers": 2,
+        "min_ue_cutovers": 1,
+        "min_standby": 1,
+        "min_marker_counts": {},
+    },
+    "inflight_stall": {
+        "payload": b"inflight_stall\n",
+        "disable_scrub": True,
+        "tight_heartbeat": False,
+        "inflight_ticks": 25,
+        "init_script": INIT_SCRIPT_INFLIGHT_STALL,
+        "required": ("[VICTORIOS] Redundancy inflight timeout",),
+        "forbidden": (
+            "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",
+            "[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",
+        ),
+        "ordered": (
+            "[VICTORIOS] Redundancy inflight timeout",
+            "[VICTORIOS] Live drv Active-Standby failover: OK",
+            "[LIVE-FAILOVER] drv standby serving console",
+            "[FAULT-INJECT] procfs verified",
+        ),
+        "min_scrubbed": 0,
+        "min_failovers": 2,
+        "min_ue_cutovers": 1,
+        "min_standby": 1,
+        "min_marker_counts": {},
+    },
+    "double_scrub": {
+        "payload": b"double_scrub\n",
+        "disable_scrub": False,
+        "tight_heartbeat": True,
+        "inflight_ticks": 50,
+        "init_script": INIT_SCRIPT,
+        "required": ("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",),
+        "forbidden": (
+            "[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",
+            "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Redundancy inflight timeout",
+        ),
+        "ordered": (
+            "[VICTORIOS] Live drv Primary EDAC fault planted (scrub): OK",
+            "[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",
+            "[VICTORIOS] Live drv Active-Standby failover: OK",
+            "[LIVE-FAILOVER] drv standby serving console",
+            "[FAULT-INJECT] procfs verified",
+        ),
+        "min_scrubbed": 1,
+        "min_failovers": 3,
+        "min_ue_cutovers": 3,
+        "min_standby": 1,
+        "min_marker_counts": {
+            "[VICTORIOS] Live drv Active-Standby failover: OK": 2,
+            "[VICTORIOS] Live drv Hot-Standby respawned: OK": 2,
+        },
+    },
+    "vote_lockstep": {
+        "payload": b"vote_lockstep\n",
+        "disable_scrub": True,
+        "tight_heartbeat": False,
+        "inflight_ticks": 50,
+        "net_group": (2, 2, 1),
+        "init_script": INIT_SCRIPT_VOTED,
+        "required": (
+            "[VICTORIOS] Live voted IPC Simplex fallback: OK",
+            "[VICTORIOS] Net socket smoke: OK",
+            "[VICTORIOS] Net ping 10.0.2.2: OK",
+        ),
+        "forbidden": (
+            "[VICTORIOS] Live voted IPC TMR divergence masked: OK",
+            "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Redundancy inflight timeout",
+        ),
+        "ordered": (
+            "[VICTORIOS] Live voted IPC Simplex fallback: OK",
+            "[VICTORIOS] Net socket smoke: OK",
+            "[FAULT-INJECT] procfs verified",
+        ),
+        "skip_common_drv": True,
+        "min_scrubbed": 0,
+        "min_failovers": 2,
+        "min_ue_cutovers": 1,
+        "min_standby": 1,
+        "min_voted_commits": 2,
+        "min_divergences": 2,
+        "min_simplex": 1,
+        "max_quorum_failures": 0,
+    },
+    "vote_tmr": {
+        "payload": b"vote_tmr\n",
+        "disable_scrub": True,
+        "tight_heartbeat": False,
+        "inflight_ticks": 50,
+        "net_group": (3, 2, 1),
+        "init_script": INIT_SCRIPT_VOTED,
+        "required": (
+            "[VICTORIOS] Live voted IPC TMR divergence masked: OK",
+            "[VICTORIOS] Net socket smoke: OK",
+            "[VICTORIOS] Net ping 10.0.2.2: OK",
+        ),
+        "forbidden": (
+            "[VICTORIOS] Live voted IPC Simplex fallback: OK",
+            "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Redundancy inflight timeout",
+        ),
+        "ordered": (
+            "[VICTORIOS] Live voted IPC TMR divergence masked: OK",
+            "[VICTORIOS] Net socket smoke: OK",
+            "[FAULT-INJECT] procfs verified",
+        ),
+        "skip_common_drv": True,
+        "min_scrubbed": 0,
+        "min_failovers": 2,
+        "min_ue_cutovers": 1,
+        "min_standby": 1,
+        "min_voted_commits": 5,
+        "min_divergences": 1,
+        "min_simplex": 0,
+        "max_quorum_failures": 0,
+        "max_simplex": 0,
     },
 }
 
@@ -90,17 +292,6 @@ PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ),
     ),
 }
-
-INIT_SCRIPT = (
-    b"sleep 1\n"
-    b'echo "[LIVE-FAILOVER] probe trigger"\n'
-    b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
-    b"date +%Y\n"
-    b"cat /proc/edac\n"
-    b'echo "===PROC_REDUNDANCY==="\n'
-    b"cat /proc/redundancy\n"
-    b'echo "[FAULT-INJECT] procfs verified"\n'
-)
 
 
 def _add_tar_entry(archive: tarfile.TarFile, name: str, payload: bytes, mode: int) -> None:
@@ -161,23 +352,48 @@ def _disable_edac_scrub(payload: bytes) -> bytes:
     return updated.encode("utf-8")
 
 
-def _set_tight_heartbeat_timeout(payload: bytes) -> bytes:
-    """Set heartbeat_ticks to 50 (0.5 s) so sleep 1 (1.0 s) proves live periodic heartbeats."""
+def _configure_redundancy_timeouts(
+    payload: bytes,
+    tight_heartbeat: bool,
+    inflight_ticks: int,
+    net_group: tuple[int, int, int] | None = None,
+) -> bytes:
+    """Configure watchdog timeouts and optional group.net tuple inside etc/redundancy.conf."""
     text = payload.decode("utf-8")
-    updated = text.replace("redundancy.default_heartbeat_ticks = 500", "redundancy.default_heartbeat_ticks = 50")
-    if updated == text:
-        raise ValueError("Expected redundancy.default_heartbeat_ticks = 500 in etc/redundancy.conf")
+    updated = text
+    if tight_heartbeat:
+        updated = updated.replace(
+            "redundancy.default_heartbeat_ticks = 500",
+            "redundancy.default_heartbeat_ticks = 50",
+        )
+        if updated == text:
+            raise ValueError("Expected redundancy.default_heartbeat_ticks = 500 in etc/redundancy.conf")
+    if inflight_ticks != 50:
+        before_inf = updated
+        updated = updated.replace(
+            "redundancy.default_inflight_ticks = 50",
+            f"redundancy.default_inflight_ticks = {inflight_ticks}",
+        )
+        if updated == before_inf:
+            raise ValueError("Expected redundancy.default_inflight_ticks = 50 in etc/redundancy.conf")
+    if net_group is not None:
+        voters, quorum, standbys = net_group
+        for key, new_val in (
+            ("group.net.voters = 2", f"group.net.voters = {voters}"),
+            ("group.net.quorum = 2", f"group.net.quorum = {quorum}"),
+            ("group.net.standbys = 1", f"group.net.standbys = {standbys}"),
+        ):
+            if key not in updated:
+                raise ValueError(f"Expected {key!r} in etc/redundancy.conf")
+            updated = updated.replace(key, new_val)
     return updated.encode("utf-8")
 
 
-def _build_fault_inject_ramdisk(
-    src_tar: pathlib.Path,
-    dst_tar: pathlib.Path,
-    mode_payload: bytes,
-    disable_scrub: bool,
-) -> None:
+def _build_fault_inject_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path, cfg: dict[str, object]) -> None:
     """Clone ramdisk.tar with fault-injection mode trigger, config overrides, and init script."""
     buf = io.BytesIO()
+    disable_scrub = bool(cfg["disable_scrub"])
+    net_group = cfg.get("net_group")
     skipped = {"etc/init.sh", "etc/interactive", "etc/skip_selftests", "etc/edac_fault_inject", "etc/redundancy.conf"}
     if disable_scrub:
         skipped.add("etc/edac.conf")
@@ -185,7 +401,12 @@ def _build_fault_inject_ramdisk(
         fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
     ) as zout:
         edac_payload = _disable_edac_scrub(zin.extractfile("etc/edac.conf").read()) if disable_scrub else None
-        red_payload = _set_tight_heartbeat_timeout(zin.extractfile("etc/redundancy.conf").read())
+        red_payload = _configure_redundancy_timeouts(
+            zin.extractfile("etc/redundancy.conf").read(),
+            bool(cfg["tight_heartbeat"]),
+            int(cfg["inflight_ticks"]),
+            net_group if isinstance(net_group, tuple) else None,
+        )
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
@@ -195,8 +416,8 @@ def _build_fault_inject_ramdisk(
             _add_tar_entry(zout, "etc/edac.conf", edac_payload, 0o644)
         _add_tar_entry(zout, "etc/redundancy.conf", red_payload, 0o644)
         _add_tar_entry(zout, "etc/skip_selftests", b"\n", 0o644)
-        _add_tar_entry(zout, "etc/edac_fault_inject", mode_payload, 0o644)
-        _add_tar_entry(zout, "etc/init.sh", INIT_SCRIPT, 0o755)
+        _add_tar_entry(zout, "etc/edac_fault_inject", bytes(cfg["payload"]), 0o644)
+        _add_tar_entry(zout, "etc/init.sh", bytes(cfg["init_script"]), 0o755)
     dst_tar.write_bytes(buf.getvalue())
 
 
@@ -213,7 +434,7 @@ def _parse_kv_section(text: str) -> dict[str, int]:
     return values
 
 
-def _check_procfs_counters(stdout: str, min_scrubbed: int) -> bool:
+def _check_procfs_counters(stdout: str, cfg: dict[str, object]) -> bool:
     """Assert live /proc/edac and /proc/redundancy counters prove end-to-end fault injection."""
     if "===PROC_REDUNDANCY===" not in stdout:
         print("Missing ===PROC_REDUNDANCY=== delimiter in serial output", file=sys.stderr)
@@ -223,18 +444,22 @@ def _check_procfs_counters(stdout: str, min_scrubbed: int) -> bool:
     red_vals = _parse_kv_section(after)
     edac_minimums = {
         "CorrectedErrors": 2,
-        "UncorrectableErrors": 2,
+        "UncorrectableErrors": int(cfg["min_ue_cutovers"]),
         "MigratedFrames": 2,
         "QuarantinedFrames": 2,
         "BootScreenedFrames": 64,
         "TrackedPages": 1,
-        "ScrubbedPages": min_scrubbed,
+        "ScrubbedPages": int(cfg["min_scrubbed"]),
     }
     red_minimums = {
         "GroupCount": 3,
-        "EdacUeCutovers": 2,
-        "Failovers": 2,
+        "EdacUeCutovers": int(cfg["min_ue_cutovers"]),
+        "Failovers": int(cfg["min_failovers"]),
         "ActiveReplicas": 1,
+        "StandbyReplicas": int(cfg["min_standby"]),
+        "VotedCommits": int(cfg.get("min_voted_commits", 0)),
+        "Divergences": int(cfg.get("min_divergences", 0)),
+        "SimplexFallbacks": int(cfg.get("min_simplex", 0)),
     }
     for key, minimum in edac_minimums.items():
         if edac_vals.get(key, 0) < minimum:
@@ -244,6 +469,12 @@ def _check_procfs_counters(stdout: str, min_scrubbed: int) -> bool:
         if red_vals.get(key, 0) < minimum:
             print(f"/proc/redundancy {key}={red_vals.get(key)} < {minimum}", file=sys.stderr)
             return False
+    if "max_quorum_failures" in cfg and red_vals.get("QuorumFailures", 0) > int(cfg["max_quorum_failures"]):
+        print(f"/proc/redundancy QuorumFailures={red_vals.get('QuorumFailures')} > {cfg['max_quorum_failures']}", file=sys.stderr)
+        return False
+    if "max_simplex" in cfg and red_vals.get("SimplexFallbacks", 0) > int(cfg["max_simplex"]):
+        print(f"/proc/redundancy SimplexFallbacks={red_vals.get('SimplexFallbacks')} > {cfg['max_simplex']}", file=sys.stderr)
+        return False
     return True
 
 
@@ -269,10 +500,45 @@ def _run_qemu_smp4(esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pat
     return proc.stdout
 
 
+def _check_respawn_order(name: str, cfg: dict[str, object], stdout: str) -> bool:
+    """Verify failover precedes respawn and respawn precedes procfs verification."""
+    if bool(cfg.get("skip_common_drv", False)):
+        return True
+    f_idx = stdout.find("[VICTORIOS] Live drv Active-Standby failover: OK")
+    r_idx = stdout.find("[VICTORIOS] Live drv Hot-Standby respawned: OK")
+    p_idx = stdout.find("[FAULT-INJECT] procfs verified")
+    if not (f_idx < r_idx < p_idx):
+        print(f"[{name}] Respawn order invalid: failover={f_idx} respawn={r_idx} procfs={p_idx}", file=sys.stderr)
+        print(stdout, file=sys.stderr)
+        return False
+    return True
+
+
+def _check_marker_counts(name: str, cfg: dict[str, object], stdout: str) -> bool:
+    """Verify repeated serial markers meet configured minimum occurrence counts."""
+    for marker, min_count in dict(cfg.get("min_marker_counts", {})).items():
+        actual = stdout.count(marker)
+        if actual < int(min_count):
+            print(f"[{name}] Marker {marker!r} count={actual} < {min_count}", file=sys.stderr)
+            print(stdout, file=sys.stderr)
+            return False
+    return True
+
+
 def _check_scenario_output(name: str, cfg: dict[str, object], stdout: str) -> bool:
-    """Validate required, forbidden, and ordered serial markers plus procfs counters."""
-    required = COMMON_REQUIRED_MARKERS + tuple(cfg["required"])
-    for marker in required:
+    """Validate required, forbidden, repeated, and ordered serial markers plus procfs counters."""
+    base_markers = (
+        (
+            "[VICTORIOS] SMP CPUs online: 4/4",
+            "[VICTORIOS] EDAC: OK",
+            "[VICTORIOS] Redundancy: OK",
+            "[VICTORIOS] Live fault-injection suite: PASS",
+            "[FAULT-INJECT] procfs verified",
+        )
+        if bool(cfg.get("skip_common_drv", False))
+        else COMMON_REQUIRED_MARKERS
+    )
+    for marker in base_markers + tuple(cfg["required"]):
         if marker not in stdout:
             print(f"[{name}] Missing serial marker: {marker!r}", file=sys.stderr)
             print(stdout, file=sys.stderr)
@@ -282,6 +548,8 @@ def _check_scenario_output(name: str, cfg: dict[str, object], stdout: str) -> bo
             print(f"[{name}] Unexpected serial marker: {marker!r}", file=sys.stderr)
             print(stdout, file=sys.stderr)
             return False
+    if not _check_marker_counts(name, cfg, stdout):
+        return False
     last_idx = -1
     for marker in tuple(cfg["ordered"]):
         idx = stdout.find(marker)
@@ -290,10 +558,10 @@ def _check_scenario_output(name: str, cfg: dict[str, object], stdout: str) -> bo
             print(stdout, file=sys.stderr)
             return False
         last_idx = idx
-    if not _check_procfs_counters(stdout, int(cfg["min_scrubbed"])):
+    if not _check_procfs_counters(stdout, cfg):
         print(stdout, file=sys.stderr)
         return False
-    return True
+    return _check_respawn_order(name, cfg, stdout)
 
 
 def _run_scenario(name: str, cfg: dict[str, object], build_dir: pathlib.Path, work: pathlib.Path) -> bool:
@@ -305,12 +573,7 @@ def _run_scenario(name: str, cfg: dict[str, object], build_dir: pathlib.Path, wo
     shutil.copyfile(build_dir / "victorios-esp.img", esp_img)
     shutil.copyfile(build_dir / "victorios-disk.img", disk_img)
     shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
-    _build_fault_inject_ramdisk(
-        build_dir / "ramdisk.tar",
-        fi_tar,
-        bytes(cfg["payload"]),
-        bool(cfg["disable_scrub"]),
-    )
+    _build_fault_inject_ramdisk(build_dir / "ramdisk.tar", fi_tar, cfg)
     subprocess.run(["mcopy", "-o", "-i", str(esp_img), str(fi_tar), "::/EFI/VICTORIOS/ramdisk.tar"], check=True)
     stdout = _run_qemu_smp4(esp_img, disk_img, ovmf_vars)
     if stdout is None:

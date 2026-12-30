@@ -140,15 +140,12 @@ public:
         RedundancyGroup* const g = findGroupMut(serviceId);
         if ((g == nullptr) || !g->active || (replicaIdx >= g->replicaCount) || (tid == 0ULL))
             return false;
-        ReplicaSlot& slot      = g->replicas[replicaIdx];
-        slot.replicaId         = replicaIdx;
-        slot.tid               = tid;
-        slot.pml4Phys          = pml4Phys;
-        slot.lastHeartbeatTick = nowTick;
-        slot.inflightSinceTick = 0ULL;
-        slot.lastInflightSeq   = 0ULL;
-        slot.inflightActive    = false;
-        slot.lastFault         = FaultReason::None;
+        ReplicaSlot& slot = g->replicas[replicaIdx];
+        slot.replicaId    = replicaIdx;
+        slot.tid          = tid;
+        slot.pml4Phys     = pml4Phys;
+        resetSlotTiming(slot, nowTick);
+        slot.lastFault = FaultReason::None;
         assignInitialRole(*g, slot, replicaIdx);
         return true;
     }
@@ -249,15 +246,17 @@ public:
     /// @param nowTick Current scheduler timer tick.
     /// @param outExpiredPml4s Optional output buffer receiving expired `PML4` addresses.
     /// @param maxOut Capacity of `outExpiredPml4s`.
+    /// @param outExpiredReasons Optional output buffer receiving the matching `FaultReason`.
     /// @return Total number of replicas revoked for watchdog expiry.
-    size_t checkHeartbeats(uint64_t nowTick, uint64_t* outExpiredPml4s = nullptr, size_t maxOut = 0U) noexcept
+    size_t checkHeartbeats(uint64_t nowTick, uint64_t* outExpiredPml4s = nullptr, size_t maxOut = 0U,
+        FaultReason* outExpiredReasons = nullptr) noexcept
     {
         size_t tripped  = 0U;
         size_t outCount = 0U;
         for (size_t i = 0U; i < MaxGroups; ++i) {
             if (!m_groups[i].active)
                 continue;
-            tripped += checkGroupHeartbeats(m_groups[i], nowTick, outExpiredPml4s, maxOut, outCount);
+            tripped += checkGroupHeartbeats(m_groups[i], nowTick, outExpiredPml4s, maxOut, outCount, outExpiredReasons);
         }
         return tripped;
     }
@@ -296,15 +295,37 @@ public:
     VoteDecision evaluateVoteRound(
         uint32_t serviceId, const VoteDigest (&replies)[kMaxRedundancyReplicas], uint64_t nowTick) noexcept
     {
+        uint8_t slotMap[kMaxRedundancyReplicas] {};
+        for (uint8_t k = 0U; k < kMaxRedundancyReplicas; ++k)
+            slotMap[k] = k;
         RedundancyGroup* const g = findGroupMut(serviceId);
         if ((g == nullptr) || !g->active) {
             VoteDecision invalid {};
             invalid.outcome = VoteOutcome::DivergedNoQuorum;
             return invalid;
         }
+        return evaluateActiveVoteRound(serviceId, replies, slotMap, g->spec.voters, nowTick);
+    }
+
+    /// @brief Evaluate one voting round over mapped physical replica slots and quarantine dissenters.
+    /// @param serviceId Target group service identifier.
+    /// @param replies Submitted replies indexed by compact voter index `[0, activeCount)`.
+    /// @param slotMap Mapping from compact voter index to physical replica slot in `group.replicas`.
+    /// @param activeCount Number of active voters participating in this round.
+    /// @param nowTick Current scheduler timer tick.
+    /// @return Deterministic `VoteDecision` referencing compact voter indices.
+    VoteDecision evaluateActiveVoteRound(uint32_t serviceId, const VoteDigest (&replies)[kMaxRedundancyReplicas],
+        const uint8_t (&slotMap)[kMaxRedundancyReplicas], uint8_t activeCount, uint64_t nowTick) noexcept
+    {
+        RedundancyGroup* const g = findGroupMut(serviceId);
+        if ((g == nullptr) || !g->active || (activeCount == 0U) || (activeCount > kMaxRedundancyReplicas)) {
+            VoteDecision invalid {};
+            invalid.outcome = VoteOutcome::DivergedNoQuorum;
+            return invalid;
+        }
         const VoteDecision decision
-            = RedundancyVoter::evaluate(replies, g->spec.voters, g->spec.quorum, g->spec.simplexFallback);
-        recordVoteTelemetry(*g, decision, nowTick);
+            = RedundancyVoter::evaluate(replies, activeCount, g->spec.quorum, g->spec.simplexFallback);
+        recordMappedVoteTelemetry(*g, decision, slotMap, activeCount, nowTick);
         return decision;
     }
 
@@ -324,15 +345,12 @@ public:
         ReplicaSlot& slot = g->replicas[replicaIdx];
         if ((slot.role != ReplicaRole::Quarantined) && (slot.role != ReplicaRole::Restarting))
             return false;
-        slot.tid               = newTid;
-        slot.pml4Phys          = newPml4;
-        slot.lastHeartbeatTick = nowTick;
-        slot.inflightSinceTick = 0ULL;
-        slot.lastInflightSeq   = 0ULL;
-        slot.inflightActive    = false;
-        slot.lastFault         = FaultReason::None;
-        slot.outputGateOpen    = false;
-        slot.role              = ReplicaRole::HotStandby;
+        slot.tid      = newTid;
+        slot.pml4Phys = newPml4;
+        resetSlotTiming(slot, nowTick);
+        slot.lastFault      = FaultReason::None;
+        slot.outputGateOpen = false;
+        slot.role           = ReplicaRole::HotStandby;
         return true;
     }
 
@@ -511,6 +529,17 @@ private:
             promoteForVoter(group, nowTick);
     }
 
+    /// @brief Reset heartbeat and in-flight timing fields on `slot`.
+    /// @param slot Replica slot updated in place.
+    /// @param nowTick Current scheduler timer tick.
+    static void resetSlotTiming(ReplicaSlot& slot, uint64_t nowTick) noexcept
+    {
+        slot.lastHeartbeatTick = nowTick;
+        slot.inflightSinceTick = 0ULL;
+        slot.lastInflightSeq   = 0ULL;
+        slot.inflightActive    = false;
+    }
+
     /// @brief Promote a healthy standby into exclusive `ActivePrimary` ownership.
     /// @param group Owning group state.
     /// @param nowTick Current scheduler timer tick.
@@ -518,12 +547,9 @@ private:
     {
         ReplicaSlot* const standby = findStandby(group);
         if (standby != nullptr) {
-            standby->role              = ReplicaRole::ActivePrimary;
-            standby->outputGateOpen    = true;
-            standby->lastHeartbeatTick = nowTick;
-            standby->inflightSinceTick = 0ULL;
-            standby->lastInflightSeq   = 0ULL;
-            standby->inflightActive    = false;
+            standby->role           = ReplicaRole::ActivePrimary;
+            standby->outputGateOpen = true;
+            resetSlotTiming(*standby, nowTick);
             ++m_failovers;
             return;
         }
@@ -537,12 +563,9 @@ private:
     {
         ReplicaSlot* const standby = findStandby(group);
         if (standby != nullptr) {
-            standby->role              = ReplicaRole::ActiveVoter;
-            standby->outputGateOpen    = false;
-            standby->lastHeartbeatTick = nowTick;
-            standby->inflightSinceTick = 0ULL;
-            standby->lastInflightSeq   = 0ULL;
-            standby->inflightActive    = false;
+            standby->role           = ReplicaRole::ActiveVoter;
+            standby->outputGateOpen = false;
+            resetSlotTiming(*standby, nowTick);
             ++m_failovers;
             return;
         }
@@ -622,9 +645,10 @@ private:
     /// @param outExpiredPml4s Optional output buffer receiving expired `PML4` addresses.
     /// @param maxOut Capacity of `outExpiredPml4s`.
     /// @param outCount In/out count of written entries inside `outExpiredPml4s`.
+    /// @param outExpiredReasons Optional output buffer receiving matching `FaultReason` values.
     /// @return Count of replicas revoked due to timeout.
-    size_t checkGroupHeartbeats(
-        RedundancyGroup& group, uint64_t nowTick, uint64_t* outExpiredPml4s, size_t maxOut, size_t& outCount) noexcept
+    size_t checkGroupHeartbeats(RedundancyGroup& group, uint64_t nowTick, uint64_t* outExpiredPml4s, size_t maxOut,
+        size_t& outCount, FaultReason* outExpiredReasons = nullptr) noexcept
     {
         size_t tripped = 0U;
         for (uint8_t r = 0U; r < group.replicaCount; ++r) {
@@ -633,38 +657,85 @@ private:
                 || (slot.role == ReplicaRole::SimplexSafe);
             if (!live || !evaluateReplicaWatchdog(group, slot, nowTick))
                 continue;
-            if ((outExpiredPml4s != nullptr) && (outCount < maxOut) && (slot.pml4Phys != 0ULL))
-                outExpiredPml4s[outCount++] = slot.pml4Phys;
+            if ((outExpiredPml4s != nullptr) && (outCount < maxOut) && (slot.pml4Phys != 0ULL)) {
+                outExpiredPml4s[outCount] = slot.pml4Phys;
+                if (outExpiredReasons != nullptr)
+                    outExpiredReasons[outCount] = slot.lastFault;
+                ++outCount;
+            }
             ++tripped;
         }
         return tripped;
     }
 
-    /// @brief Record voting telemetry and quarantine every dissenting voter.
+    /// @brief Handle `SimplexFallback` cleanly for `S = 0`, `S = 1`, and `S = 2`.
     /// @param group Owning group state.
     /// @param decision Completed voter decision.
+    /// @param slotMap Compact-to-physical voter slot mapping.
+    /// @param activeCount Number of compact voters in this round.
     /// @param nowTick Current scheduler timer tick.
-    void recordVoteTelemetry(RedundancyGroup& group, const VoteDecision& decision, uint64_t nowTick) noexcept
+    void recordSimplexFallback(RedundancyGroup& group, const VoteDecision& decision,
+        const uint8_t (&slotMap)[kMaxRedundancyReplicas], uint8_t activeCount, uint64_t nowTick) noexcept
+    {
+        ReplicaSlot* const standby = findStandby(group);
+        const uint8_t keepSlot     = ((standby == nullptr) && (decision.winningIndex < activeCount))
+            ? slotMap[decision.winningIndex]
+            : static_cast<uint8_t>(kMaxRedundancyReplicas);
+        for (uint8_t k = 0U; k < activeCount; ++k) {
+            const uint8_t r = slotMap[k];
+            if (((static_cast<unsigned int>(decision.dissentingMask) & (1U << static_cast<unsigned int>(k))) == 0U)
+                || (r >= group.replicaCount) || (r == keepSlot)) {
+                continue;
+            }
+            ++m_divergences;
+            group.replicas[r].outputGateOpen = false;
+            group.replicas[r].role           = ReplicaRole::Quarantined;
+            group.replicas[r].lastFault      = FaultReason::VoteDivergence;
+            ++group.replicas[r].faultCount;
+        }
+        const bool validKeep = (keepSlot < group.replicaCount) && (group.replicas[keepSlot].role != ReplicaRole::Empty);
+        ReplicaSlot* const survivor
+            = (standby != nullptr) ? standby : (validKeep ? &group.replicas[keepSlot] : nullptr);
+        if (survivor == nullptr)
+            return;
+        if (standby != nullptr) {
+            resetSlotTiming(*standby, nowTick);
+            ++m_failovers;
+        }
+        survivor->role           = ReplicaRole::SimplexSafe;
+        survivor->outputGateOpen = true;
+        group.inSimplexFallback  = true;
+        ++m_simplexFallbacks;
+    }
+
+    /// @brief Record voting telemetry and quarantine every dissenting mapped replica slot.
+    /// @param group Owning group state.
+    /// @param decision Completed voter decision.
+    /// @param slotMap Mapping from compact voter index to physical slot index.
+    /// @param activeCount Number of compact voters in this round.
+    /// @param nowTick Current scheduler timer tick.
+    void recordMappedVoteTelemetry(RedundancyGroup& group, const VoteDecision& decision,
+        const uint8_t (&slotMap)[kMaxRedundancyReplicas], uint8_t activeCount, uint64_t nowTick) noexcept
     {
         if (decision.outcome == VoteOutcome::Committed)
             ++m_votedCommits;
         else if (decision.outcome == VoteOutcome::DivergedNoQuorum)
             ++m_quorumFailures;
         else if (decision.outcome == VoteOutcome::SimplexFallback) {
-            group.inSimplexFallback = true;
-            ++m_simplexFallbacks;
+            recordSimplexFallback(group, decision, slotMap, activeCount, nowTick);
+            return;
         } else {
             return;
         }
-        for (uint8_t r = 0U; r < group.spec.voters; ++r) {
-            const unsigned int bit = 1U << static_cast<unsigned int>(r);
-            if ((static_cast<unsigned int>(decision.dissentingMask) & bit) != 0U) {
-                ++m_divergences;
-                if ((group.replicas[r].role != ReplicaRole::Empty)
-                    && (group.replicas[r].role != ReplicaRole::Quarantined)) {
-                    revokeAndRecover(group, group.replicas[r], FaultReason::VoteDivergence, nowTick);
-                }
+        for (uint8_t k = 0U; k < activeCount; ++k) {
+            const uint8_t r = slotMap[k];
+            if (((static_cast<unsigned int>(decision.dissentingMask) & (1U << static_cast<unsigned int>(k))) == 0U)
+                || (r >= group.replicaCount)) {
+                continue;
             }
+            ++m_divergences;
+            if ((group.replicas[r].role != ReplicaRole::Empty) && (group.replicas[r].role != ReplicaRole::Quarantined))
+                revokeAndRecover(group, group.replicas[r], FaultReason::VoteDivergence, nowTick);
         }
     }
 
@@ -687,39 +758,23 @@ private:
         }
     }
 
-    /// @brief Clear every field of `group` explicitly without whole-struct copy assignment.
+    /// @brief Reset every field of `group` explicitly without synthesised assignment.
     /// @param group Group descriptor to clear.
     static void clearGroup(RedundancyGroup& group) noexcept
     {
-        group.spec.serviceId                 = 0U;
-        group.spec.voters                    = 0U;
-        group.spec.quorum                    = 0U;
-        group.spec.standbys                  = 0U;
-        group.spec.heartbeatTimeoutTicks     = 0ULL;
-        group.spec.inflightTimeoutTicks      = 0ULL;
-        group.spec.inflightTimeoutConfigured = false;
-        group.spec.cpuMask                   = 0U;
-        group.spec.simplexFallback           = false;
-        group.spec.autoCutoverOnEdacUe       = false;
-        group.spec.distinctCpuAffinity       = false;
-        group.spec.enabled                   = false;
-        for (size_t i = 0U; i < kMaxGroupNameLen; ++i)
-            group.spec.name[i] = '\0';
+        group.spec.clear();
         for (size_t r = 0U; r < kMaxRedundancyReplicas; ++r) {
-            ReplicaSlot& s      = group.replicas[r];
-            s.replicaId         = 0U;
-            s.tid               = 0ULL;
-            s.pml4Phys          = 0ULL;
-            s.cpuAffinity       = 0U;
-            s.outputCapSlot     = 0U;
-            s.lastHeartbeatTick = 0ULL;
-            s.inflightSinceTick = 0ULL;
-            s.lastInflightSeq   = 0ULL;
-            s.faultCount        = 0U;
-            s.role              = ReplicaRole::Empty;
-            s.lastFault         = FaultReason::None;
-            s.inflightActive    = false;
-            s.outputGateOpen    = false;
+            ReplicaSlot& s  = group.replicas[r];
+            s.replicaId     = 0U;
+            s.tid           = 0ULL;
+            s.pml4Phys      = 0ULL;
+            s.cpuAffinity   = 0U;
+            s.outputCapSlot = 0U;
+            resetSlotTiming(s, 0ULL);
+            s.faultCount     = 0U;
+            s.role           = ReplicaRole::Empty;
+            s.lastFault      = FaultReason::None;
+            s.outputGateOpen = false;
         }
         group.replicaCount      = 0U;
         group.inSimplexFallback = false;

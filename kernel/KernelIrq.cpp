@@ -80,6 +80,19 @@ void chargeTimerTick(uint32_t cpuId, bool fromUser) noexcept
     }
 }
 
+/// @brief Return true when the bootstrap core must return immediately to service failover or respawn.
+/// @param cpuId Executing logical CPU index.
+/// @param outPrev Current thread being interrupted.
+/// @return True when `drvFailoverPending` or `drvRespawnPending` requires BSP service.
+/// @satisfies VICTORIOS-REDUND-004-10
+static bool shouldPreemptForDrvFailover(uint32_t cpuId, const victorios::sched::ThreadControlBlock* outPrev) noexcept
+{
+    const KernelState& st = kernelState();
+    return (cpuId == 0U) && (outPrev != &st.bootstrapThread)
+        && ((__atomic_load_n(&st.drvFailoverPending, __ATOMIC_ACQUIRE) != 0U)
+            || (__atomic_load_n(&st.drvRespawnPending, __ATOMIC_ACQUIRE) != 0U));
+}
+
 /// @brief Select outgoing and incoming threads for timer preemption on `cpuId`.
 /// @param cpuId Executing logical CPU index.
 /// @param fromUser True when the interrupt interrupted Ring-3 execution.
@@ -106,7 +119,8 @@ void selectTimerPreemption(uint32_t cpuId, bool fromUser, victorios::sched::Thre
     const bool userPreempt = outPrev->isUser && fromUser;
     const bool kernPreempt = !outPrev->isUser && ((cpuId == 0U) || !outPrev->isCpuIdle);
     if (userPreempt || kernPreempt) {
-        outNext = st.scheduler.scheduleNextForCpu(cpuId);
+        outNext = shouldPreemptForDrvFailover(cpuId, outPrev) ? st.scheduler.preemptToIdleOnCpu(0U)
+                                                              : st.scheduler.scheduleNextForCpu(cpuId);
     }
 }
 

@@ -452,6 +452,20 @@ public:
         return activateIdleOnCpu(target, cpuIdle, prev);
     }
 
+    /// @brief Preempt the current thread on `cpuId` directly back to the CPU idle loop.
+    /// @param cpuId Logical CPU index.
+    /// @return CPU idle thread control block, or `nullptr` when uninitialised.
+    ThreadControlBlock* preemptToIdleOnCpu(uint32_t cpuId) noexcept
+    {
+        if ((m_idleThread == nullptr) || (m_count == 0U))
+            return nullptr;
+        const uint32_t target       = clampCpu(cpuId);
+        ThreadControlBlock* cpuIdle = m_cpuIdleThreads[target] != nullptr ? m_cpuIdleThreads[target] : m_idleThread;
+        ThreadControlBlock* prev    = m_cpuCurrent[target] != nullptr ? m_cpuCurrent[target] : cpuIdle;
+        requeueOutgoingThread(target, cpuIdle, prev);
+        return activateIdleOnCpu(target, cpuIdle, prev);
+    }
+
     /// @brief Return the queued entry count on logical CPU `cpuId`.
     /// @param cpuId Logical CPU index.
     /// @return Active queued entry count.

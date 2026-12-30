@@ -120,6 +120,18 @@ struct KernelBssStorage {
     GuardedStack<32768> m6KernelStacks[7] {};
     /// @brief Guarded 32 kB Ring-0 kernel stack for the live `drv.elf` Hot-Standby replica.
     GuardedStack<32768> drvStandbyKernelStack {};
+    /// @brief Guarded 32 kB Ring-0 kernel stacks for extra voted `net.elf` replicas (`1..3`).
+    GuardedStack<32768> votedNetKernelStacks[3] {};
+    /// @brief Thread control blocks for extra voted `net.elf` replicas (`1..3`).
+    victorios::sched::ThreadControlBlock votedNetThreads[3] {};
+    /// @brief Root capability tables for extra voted `net.elf` replicas (`1..3`).
+    victorios::ipc::CNode votedNetCNodes[3] {};
+    /// @brief Private `SharedIpcBuffer` physical addresses indexed by `[replica][worker]`.
+    uint64_t votedNetBufPhys[4][victorios::ipc::kMaxServerWorkers] {};
+    /// @brief Registered `ObjectTable` frame IDs for `votedNetBufPhys`.
+    uint64_t votedNetBufFrameIds[4][victorios::ipc::kMaxServerWorkers] {};
+    /// @brief Private per-replica endpoint IDs for voted `net.elf` replicas (`0..3`).
+    uint64_t votedNetEpIds[4] {};
     /// @brief Guarded 16 kB Ring-0 kernel stacks for dynamic ProcSpawn threads.
     GuardedStack<16384> spawnedKernelStacks[kMaxSpawnedUserThreads] {};
     /// @brief Guarded 32 kB Ring-0 kernel stacks for forked Ring-3 child threads.

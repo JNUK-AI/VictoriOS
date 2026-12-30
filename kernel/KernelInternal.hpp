@@ -47,6 +47,7 @@
 #include "victorios/sys/SignalState.hpp"
 #include "victorios/sys/SignalSyscallOps.hpp"
 #include "victorios/sys/StandbyFailover.hpp"
+#include "victorios/sys/VotedIpcProxy.hpp"
 #include "victorios/types/Freestanding.hpp"
 #include "victorios/types/Ownership.hpp"
 
@@ -189,7 +190,7 @@ inline constexpr size_t kMaxPendingDestroyPml4s = 128U;
 inline constexpr uint64_t kMaxUserStackBytes = 2ULL * 1024ULL * 1024ULL;
 
 /// @brief Maximum hardware `PCID` slots tracked per logical CPU.
-inline constexpr size_t kTrackedPcidCount = 136U;
+inline constexpr size_t kTrackedPcidCount = 144U;
 
 /// @brief Physical address of the `AP` real-mode bootstrap trampoline page.
 inline constexpr uint64_t kApTrampolinePhys = 0x8000ULL;
@@ -466,16 +467,44 @@ struct KernelState {
     uint64_t drvLiveEpId { 0ULL };
     /// @brief Private closed-gate endpoint ID keeping Hot-Standby `drv.elf` quiescent.
     uint64_t drvStandbyEpId { 0ULL };
+    /// @brief Driver boot module descriptor retained for bounded Hot-Standby respawn.
+    const victorios::boot::BootModule* drvStandbyMod { nullptr };
+    /// @brief Shared `vfs`-to-`drv` IPC buffer frame ID retained for Hot-Standby respawn.
+    uint64_t drvVfsFrameId { 0ULL };
+    /// @brief Read-only ramdisk frame ID retained for Hot-Standby respawn.
+    uint64_t drvRamdiskFrameId { 0ULL };
     /// @brief Active-Standby `drv.elf` failover state machine (guarded by `redundancyLock`).
     victorios::sys::StandbyFailoverController drvFailover VICTORIOS_GUARDED_BY(redundancyLock) {};
     /// @brief Atomic mirror of `drvFailover.isActive()` for lockless observer checks.
     uint8_t drvStandbyActiveAtomic { 0U };
     /// @brief Atomic mirror of `drvFailover.isPromoted()` for lockless observer checks.
     uint8_t drvStandbyPromotedAtomic { 0U };
+    /// @brief Atomic mirror of `drvFailover.activeSlot()` (`0` or `1`).
+    uint8_t drvActiveSlotAtomic { 0U };
     /// @brief Atomic flag signalling pending `EDAC` `UE` cutover from Primary to Standby `drv.elf`.
     uint8_t drvFailoverPending { 0U };
+    /// @brief Atomic flag requesting bounded Hot-Standby respawn after promotion.
+    uint8_t drvRespawnPending { 0U };
+    /// @brief Remaining sequential scrub faults for `LiveFaultInjectMode::DoubleScrub`.
+    uint8_t drvDoubleScrubRemaining { 0U };
     /// @brief Armed live Primary `drv.elf` `EDAC` fault-injection mode from `etc/edac_fault_inject`.
     victorios::sys::LiveFaultInjectMode drvLiveFaultInjectMode { victorios::sys::LiveFaultInjectMode::None };
+    /// @brief Pure proxy controller supervising live voted `net.elf` replicas (`group 4`).
+    victorios::sys::VotedIpcProxy votedNetProxy VICTORIOS_GUARDED_BY(redundancyLock) {};
+    /// @brief Front-door endpoint ID shared by `posix.elf` when calling voted `net.elf`.
+    uint64_t votedNetFrontDoorEpId { 0ULL };
+    /// @brief Caller-side `posix.elf` shared `IPC` buffer physical addresses per worker slot.
+    uint64_t votedNetCallerBufPhys[victorios::ipc::kMaxServerWorkers] {};
+    /// @brief Shared entropy seed replayed to every voted `net.elf` replica for determinism.
+    uint8_t votedNetEntropySeed[victorios::sys::kEntropyKeyBytes] {};
+    /// @brief Atomic flag indicating live multi-replica `net.elf` voting is active.
+    uint8_t votedNetActiveAtomic { 0U };
+    /// @brief Atomic CAS lock linearising state-machine replication rounds across cores.
+    uint8_t votedNetRoundLock { 0U };
+    /// @brief Atomic bitmask of dissenting voted `net.elf` slots awaiting teardown.
+    uint8_t votedNetPendingQuarantineMask { 0U };
+    /// @brief Atomic count of active voted `net.elf` replicas (`0`, `3`, or `4`).
+    uint8_t votedNetReplicaCountAtomic { 0U };
     /// @brief Global interrupt-safe lock protecting `PhysicalAllocator` mutations.
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L6_PhysicalAllocator, X86IrqPolicy> pmmLock {};
     /// @brief Global interrupt-safe lock protecting `ioApic` and pending IRQ counters.

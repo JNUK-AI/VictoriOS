@@ -584,8 +584,11 @@ bool resolveTarElfSpan(victorios::types::StringView rawPath, victorios::types::S
 /// @satisfies VICTORIOS-ELF-001-17
 bool isDrvServerThread(const victorios::sched::ThreadControlBlock* cur) noexcept
 {
-    KernelState& st = kernelState();
-    return (cur == &st.m6Threads[0]) || (cur == &st.m5Threads[0]);
+    const KernelState& st = kernelState();
+    if ((cur == &st.m6Threads[0]) || (cur == &st.m5Threads[0])) {
+        return true;
+    }
+    return isDrvStandbyActive() && (cur == &st.drvStandbyThread) && (activeDrvSlot() == 1U);
 }
 
 /// @brief Check whether `cur` is the privileged `posix.elf` server thread.

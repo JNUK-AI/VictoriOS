@@ -229,6 +229,7 @@ bmc_timeout_s = 300
 forbid_no_unwinding_assertions = true
 unwinding_waivers = []
 cache = true
+workers = 8
 
 [hooks]
 module = "tools/victorios_verify_hooks.py"
@@ -305,6 +306,7 @@ extensions = [".hpp", ".cpp", ".h", ".c"]
 doxyfile = "Doxyfile"
 project_roots = ["include", "boot", "kernel", "userspace", "libc"]
 compiler = "/usr/bin/clang++"
+workers = 12
 
 [[doxygen.ast_profiles]]
 name = "core"
@@ -627,11 +629,13 @@ min_file_branch_pct = 60.0
 timeout_s = 180.0
 binary_name = "victorios_host_cov"
 cache = true
+workers = 12
 
 [sanitisers]
 compiler = "/usr/bin/clang++"
 timeout_s = 180.0
 cache = true
+workers = 12
 require_all_glob = "tests/host/*.cpp"
 require_fuzz_assertions = true
 forbid_ndebug_in_sanitisers = true

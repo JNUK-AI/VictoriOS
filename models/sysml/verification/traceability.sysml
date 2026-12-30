@@ -16681,6 +16681,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceSrvDrv00112 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-12 to userspace/drv/DriverPlatformDevices.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-12";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "audited_tcb";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverPlatformDevices.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverPlatformTimingLeaf12;
+        }
+    }
+
     verification def TraceSrvPosix00172 {
         doc /* Traces leaf requirement VICTORIOS-SRV-POSIX-001-72 to userspace/posix/PosixHelpers.cpp. */
         @VerificationTrace {

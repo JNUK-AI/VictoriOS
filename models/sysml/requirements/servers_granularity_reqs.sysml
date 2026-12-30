@@ -791,6 +791,16 @@ package VictoriosServersGranularityRequirements {
         doc /* The DriverPlatformDevices module shall initialise GK107GL GPUs and configure PFIFO channels inside Ring-3 drv.elf. */
     }
 
+    requirement def <'VICTORIOS-SRV-DRV-001-12'> DriverPlatformTimingLeaf12 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-12";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformDevices module shall enforce bounded Ring-3 timer tick waits for EHCI and HDA hardware resets. */
+    }
+
     requirement def <'VICTORIOS-SRV-POSIX-001-72'> PosixHelpersSrvPosix001Leaf72 {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

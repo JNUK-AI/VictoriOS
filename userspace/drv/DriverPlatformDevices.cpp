@@ -103,6 +103,23 @@ static void initPlatformXhci(const victorios::ipc::PlatformDeviceInfo& info) noe
     }
 }
 
+/// @brief Yield until at least `ticks` monotonic kernel timer ticks (`10 ms` each) elapse.
+/// @param ticks Minimum elapsed timer ticks.
+/// @satisfies VICTORIOS-SRV-DRV-001-12
+static void waitDriverTicks(uint64_t ticks) noexcept
+{
+    const int64_t startRaw = victorios::user::sysGetTicks();
+    if (startRaw < 0LL)
+        return;
+    const uint64_t start = static_cast<uint64_t>(startRaw);
+    for (uint32_t iter = 0U; iter < 5000000U; ++iter) {
+        const int64_t nowRaw = victorios::user::sysGetTicks();
+        if ((nowRaw >= 0LL) && (static_cast<uint64_t>(nowRaw) >= (start + ticks)))
+            return;
+        (void)victorios::user::sysYield();
+    }
+}
+
 /// @brief Issue a three-stage `GET_DESCRIPTOR` device control transfer over `EHCI`.
 /// @param ehci Initialised `EHCI` controller instance.
 /// @param dmaVirt Mapped `DMA` pool virtual address.
@@ -147,7 +164,7 @@ static bool runEhciGetDescriptor(usb::generic::ehci::EhciDriver<victorios::hal::
 /// @param mmioBase Mapped virtual base address of `BAR0`.
 /// @param opBase Operational register base offset.
 /// @return True when a connected port completed reset and entered the enabled state.
-/// @satisfies VICTORIOS-SRV-DRV-001-09
+/// @satisfies VICTORIOS-SRV-DRV-001-12
 static bool resetAndEnableEhciPort(const usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U>& ehci,
     uintptr_t mmioBase, uint32_t opBase) noexcept
 {
@@ -157,15 +174,16 @@ static bool resetAndEnableEhciPort(const usb::generic::ehci::EhciDriver<victorio
             continue;
         if (ehci.resetRootPort(p) != usb::generic::ehci::EhciStatus::Ok)
             return false;
-        for (uint32_t s = 0U; s < 50000U; ++s)
-            asm volatile("pause");
+        waitDriverTicks(6U);
         const uint32_t rst = victorios::hal::VolatileMmio::read32(mmioBase, off);
         victorios::hal::VolatileMmio::write32(
             mmioBase, off, usb::generic::ehci::sanitiseEhciPortsc(rst) & ~usb::generic::ehci::kPortscReset);
-        for (uint32_t w = 0U; w < 50000U; ++w) {
+        for (uint32_t w = 0U; w < 200000U; ++w) {
             const uint32_t st = victorios::hal::VolatileMmio::read32(mmioBase, off);
             if (((st & usb::generic::ehci::kPortscReset) == 0U) && ((st & 4U) != 0U))
                 return true;
+            if ((w & 0x3FFFU) == 0x3FFFU)
+                waitDriverTicks(1U);
         }
         return false;
     }
@@ -192,6 +210,7 @@ static void initPlatformEhci(const victorios::ipc::PlatformDeviceInfo& info) noe
     usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U> ehci;
     if (ehci.initialize(mmioBase, dmaVirt, dmaPhys) != usb::generic::ehci::EhciStatus::Ok)
         return;
+    waitDriverTicks(2U);
     const uint32_t opBase
         = victorios::hal::VolatileMmio::read32(mmioBase, usb::generic::ehci::kCapRegCapLength) & 0xFFU;
     const bool ok = resetAndEnableEhciPort(ehci, mmioBase, opBase) && runEhciGetDescriptor(ehci, dmaVirt, dmaPhys);
@@ -232,12 +251,15 @@ static void initPlatformHda(const victorios::ipc::PlatformDeviceInfo& info) noex
     }
     uint8_t* dmaVirt       = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(kDmaAddr));
     const uint64_t dmaPhys = static_cast<uint64_t>(dmaPhysRaw);
-    audio::generic::hda::HdaDriver<Ring3HdaMmio, 4096U> hda;
+    audio::generic::hda::HdaDriver<Ring3HdaMmio, 200000U> hda;
     if (hda.initialize(static_cast<uintptr_t>(kMmioAddr), dmaVirt, dmaPhys) != audio::generic::hda::HdaStatus::Ok)
         return;
-    const uint8_t codec = findFirstHdaCodec(hda.codecMask());
-    uint64_t resp       = 0ULL;
-    uint16_t fmt        = 0U;
+    waitDriverTicks(2U);
+    const uint16_t settledMask = static_cast<uint16_t>(hda.codecMask()
+        | (Ring3HdaMmio::read16(static_cast<uintptr_t>(kMmioAddr), audio::generic::hda::kRegStateSts) & 0x7FFFU));
+    const uint8_t codec        = findFirstHdaCodec(settledMask);
+    uint64_t resp              = 0ULL;
+    uint16_t fmt               = 0U;
     if ((codec >= 15U) || (hda.sendVerb(codec, 0U, 0x000F0000U, resp) != audio::generic::hda::HdaStatus::Ok)
         || ((resp & 0xFFFFFFFFULL) == 0ULL) || !audio::generic::hda::encodePcmFormat(48000U, 2U, 16U, fmt)) {
         return;

@@ -141,6 +141,11 @@ def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
         default=[],
         help="Attach a host PCI BDF via VFIO passthrough (for example 05:00.0)",
     )
+    parser.add_argument(
+        "--no-e1000",
+        action="store_true",
+        help="Omit the default emulated e1000 NIC (use when testing a VFIO-attached physical NIC such as Intel I210)",
+    )
     add_display_args(parser)
     return parser.parse_args()
 
@@ -225,10 +230,10 @@ def build_qemu_command(
         cmd.append("-nographic")
     else:
         cmd.extend(["-vga", "std", "-display", display, "-serial", "stdio"])
+    cmd.append("-no-reboot")
+    if not getattr(args, "no_e1000", False):
+        cmd.extend(["-netdev", "user,id=net0", "-device", "e1000,netdev=net0"])
     cmd.extend([
-        "-no-reboot",
-        "-netdev", "user,id=net0",
-        "-device", "e1000,netdev=net0",
         "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
         "-drive", f"if=pflash,format=raw,file={ovmf_vars}",
         "-drive", f"format=raw,file={esp_run}",

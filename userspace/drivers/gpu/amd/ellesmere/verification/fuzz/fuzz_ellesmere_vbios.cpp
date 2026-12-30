@@ -14,7 +14,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 
     // Fuzz AtomBIOS ROM parser safely on arbitrary lengths.
     AtomBiosSummary summary {};
-    (void)parseAtomBiosRom(victorios::types::Span<const uint8_t>(data, size), summary);
+    const bool romOk = parseAtomBiosRom(victorios::types::Span<const uint8_t>(data, size), summary);
+    if (romOk) {
+        if (!summary.valid || (summary.romBytes != size) || (size < kMinAtomBiosBytes)
+            || (static_cast<size_t>(summary.cmdTableOffset) >= size)
+            || (static_cast<size_t>(summary.dataTableOffset) >= size)) {
+            __builtin_trap();
+        }
+    } else if (summary.valid || (summary.romBytes != 0U)) {
+        __builtin_trap();
+    }
 
     // Fuzz GOP scanout validation.
     if (size >= 16U) {
@@ -24,14 +33,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         req.pitchPixels = static_cast<uint32_t>(data[4]) | (static_cast<uint32_t>(data[5]) << 8U);
         req.vramOffset  = static_cast<uint64_t>(data[6]) << 12U;
         GopScanoutInfo gop {};
-        (void)validateGopScanout(req, kBar0VramBytes, gop);
+        if (validateGopScanout(req, kBar0VramBytes, gop)) {
+            if (!gop.active || (gop.width == 0U) || (gop.height == 0U) || (gop.pitchPixels < gop.width)
+                || (gop.vramOffset >= kBar0VramBytes)) {
+                __builtin_trap();
+            }
+        }
     }
 
     // Fuzz PM4 Type-3 packet encoder and command ring.
     if (size >= 3U) {
-        uint32_t hdr = 0U;
-        (void)encodePm4Type3Header(
-            data[0], static_cast<uint16_t>(data[1]) | (static_cast<uint16_t>(data[2]) << 8U), hdr);
+        uint32_t hdr       = 0U;
+        const uint16_t cnt = static_cast<uint16_t>(data[1]) | (static_cast<uint16_t>(data[2]) << 8U);
+        if (encodePm4Type3Header(data[0], cnt, hdr)) {
+            if ((hdr >> 30U) != 3U) {
+                __builtin_trap();
+            }
+        }
     }
 
     // Fuzz OpenCL dispatch validation against a clean hardware-bound bridge.

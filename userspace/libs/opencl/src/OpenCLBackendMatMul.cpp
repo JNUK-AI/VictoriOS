@@ -108,7 +108,7 @@ struct QuantMatMatKernels {
     if (!bindMatMatArgs(api, k, bufs, params))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     const std::size_t batchTile = static_cast<unsigned long>(useWmma ? 64 : 32);
-    const std::size_t global[2] { ((params.rows + 63) / 64) * 128, (params.batch + batchTile - 1) / batchTile };
+    const std::size_t global[2] { detail::ceilDiv(params.rows, 64U) * 128U, detail::ceilDiv(params.batch, batchTile) };
     const std::size_t local[2] { 128, 1 };
     if (api.enqueueNDRangeKernel(queue, k, 2, nullptr, global, local, 0, nullptr, nullptr) != clSuccess)
         return std::unexpected(compute::ErrorCode::BackendFailure);
@@ -213,7 +213,7 @@ struct MatVecDims {
     if (!twoRow)
         return rows * 32;
     const std::size_t rowsPerWave = static_cast<unsigned long>(((cols == 512) && (rows >= 1024)) ? 4 : 2);
-    return ((rows + rowsPerWave - 1) / rowsPerWave) * 32;
+    return detail::ceilDiv(rows, rowsPerWave) * 32U;
 }
 
 /// @brief Launches a 2D Q8_0 `MatMat` kernel for either WMMA or generic layout.
@@ -337,7 +337,8 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matMatF16(const compute::
     if (!bindMatMatArgs(api, k, bufs, params))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     const std::size_t batchTile = static_cast<unsigned long>(useWmma ? 64 : 32);
-    return launch2DWithLocal(k, ((params.rows + 63) / 64) * 128, (params.batch + batchTile - 1) / batchTile, 128, 1);
+    return launch2DWithLocal(
+        k, detail::ceilDiv(params.rows, 64U) * 128U, detail::ceilDiv(params.batch, batchTile), 128, 1);
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::matVecF32(compute::BufferId dst, compute::BufferId weights,

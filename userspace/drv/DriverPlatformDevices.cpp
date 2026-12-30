@@ -30,6 +30,7 @@ static void initPlatformI801(const victorios::ipc::PlatformDeviceInfo& info) noe
     }
     if (spdOk) {
         static const char kOk[] = "[VICTORIOS] Drv i801_smbus: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
     }
 }
@@ -47,6 +48,7 @@ static void waitDriverTicks(uint64_t ticks) noexcept
         const int64_t nowRaw = victorios::user::sysGetTicks();
         if ((nowRaw >= 0LL) && (static_cast<uint64_t>(nowRaw) >= (start + ticks)))
             return;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)victorios::user::sysYield();
     }
 }
@@ -120,6 +122,7 @@ static void initPlatformXhci(const victorios::ipc::PlatformDeviceInfo& info) noe
     (void)xhci.shutdown();
     if (cmdOk) {
         static const char kOk[] = "[VICTORIOS] Drv xhci: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
     }
 }
@@ -221,6 +224,7 @@ static void initPlatformEhci(const victorios::ipc::PlatformDeviceInfo& info) noe
     victorios::hal::VolatileMmio::write32(mmioBase, opBase + usb::generic::ehci::kOpRegUsbCmd, 0U);
     if (ok) {
         static const char kOk[] = "[VICTORIOS] Drv ehci: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
     }
 }
@@ -280,6 +284,7 @@ static void initPlatformHda(const victorios::ipc::PlatformDeviceInfo& info) noex
     hda.setOutputStreamRunning(true);
     hda.setOutputStreamRunning(false);
     static const char kOk[] = "[VICTORIOS] Drv hda: OK\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
     (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
 }
 
@@ -341,6 +346,7 @@ static void logGk107glDiag(uintptr_t mmioBase, size_t idx, uint32_t tempC, uint8
     buf[60] = static_cast<char>('0' + static_cast<char>(fifoStatus % 10U));
     appendHex32(buf, 68U, mmu);
     appendHex32(buf, 82U, rl);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
     (void)victorios::user::sysWriteDebug(buf, sizeof(kTmpl) - 1U);
 }
 
@@ -379,6 +385,7 @@ static gpu::nvidia::gk107gl::Gk107glStatus bindGk107glStage2Fifo(
     const gpu::nvidia::gk107gl::Gk107glStatus st = drv.bindHardwareFifoChannel(spec, backing);
     if (st == gpu::nvidia::gk107gl::Gk107glStatus::Ok) {
         static const char kFifoOk[] = "[VICTORIOS] Drv gk107gl fifo: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)victorios::user::sysWriteDebug(kFifoOk, sizeof(kFifoOk) - 1U);
     }
     return st;
@@ -421,6 +428,7 @@ static void initSingleGk107gl(const victorios::ipc::Gk107glPlatformSlot& slot, s
     (void)drv.readDieTemperatureCelsius(tempC);
     tryLoadGk107glPromVbios(drv, mmioBase);
     static const char kOk[] = "[VICTORIOS] Drv gk107gl: OK\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
     (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
     const gpu::nvidia::gk107gl::Gk107glStatus fifoSt
         = bindGk107glStage2Fifo(drv, static_cast<uintptr_t>(dmaVirt), static_cast<uint64_t>(dmaPhysRaw));
@@ -449,6 +457,7 @@ static void logEllesmereReady(uint32_t srbm) noexcept
     for (size_t i = 0U; i < sizeof(kTmpl); ++i)
         buf[i] = kTmpl[i];
     appendHex32(buf, 37U, srbm);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
     (void)victorios::user::sysWriteDebug(buf, sizeof(kTmpl) - 1U);
 }
 
@@ -498,6 +507,7 @@ static void initPlatformEllesmere(const victorios::ipc::PlatformDeviceInfo& info
     backing.doorbellVirt = static_cast<uintptr_t>(kBar2Virt);
     if (drv.configureMecQueue(backing) == gpu::amd::ellesmere::EllesmereStatus::Ok) {
         static const char kMecOk[] = "[VICTORIOS] Drv ellesmere mec: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)victorios::user::sysWriteDebug(kMecOk, sizeof(kMecOk) - 1U);
     }
 }

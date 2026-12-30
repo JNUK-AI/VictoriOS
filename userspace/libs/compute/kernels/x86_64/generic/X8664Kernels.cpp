@@ -375,7 +375,7 @@ struct ArgmaxCtx {
 void argmaxWorker(std::size_t begin, std::size_t end, const void* raw) noexcept
 {
     const ArgmaxCtx* c         = static_cast<const ArgmaxCtx*>(raw);
-    const std::size_t perChunk = (c->count + c->chunkCount - 1) / c->chunkCount;
+    const std::size_t perChunk = (c->count / c->chunkCount) + (((c->count % c->chunkCount) != 0U) ? 1U : 0U);
     for (std::size_t ch = begin; ch < end; ++ch) {
         const std::size_t lo = std::min(c->count, ch * perChunk);
         const std::size_t hi = std::min(c->count, lo + perChunk);

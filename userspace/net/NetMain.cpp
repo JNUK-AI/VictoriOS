@@ -253,11 +253,11 @@ static void acknowledgeNicIrq(NetServerState& state) noexcept
         state.irqVerified = true;
         if (state.useI210) {
             static const char kIrqOk[] = "[VICTORIOS] Net i210 IRQ: OK\n";
-            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort debug log write
             (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
         } else {
             static const char kIrqOk[] = "[VICTORIOS] Net e1000 IRQ: OK\n";
-            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort debug log write
             (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
         }
     }

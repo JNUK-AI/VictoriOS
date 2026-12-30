@@ -16,7 +16,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 
     // Fuzz BIT VBIOS ROM parser safely on arbitrary lengths.
     NvidiaVbiosSummary summary {};
-    (void)parseNvidiaVbiosRom(victorios::types::Span<const uint8_t>(data, size), summary);
+    const bool romOk = parseNvidiaVbiosRom(victorios::types::Span<const uint8_t>(data, size), summary);
+    if (romOk) {
+        if (!summary.valid || (summary.romBytes != size) || (size < kMinNvidiaVbiosBytes)
+            || (static_cast<size_t>(summary.bitHeaderOffset) >= size)) {
+            __builtin_trap();
+        }
+    } else if (summary.valid || (summary.romBytes != 0U)) {
+        __builtin_trap();
+    }
 
     // Fuzz GOP scanout validation inside 128 MB BAR1.
     if (size >= 16U) {
@@ -26,7 +34,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         req.pitchPixels = static_cast<uint32_t>(data[4]) | (static_cast<uint32_t>(data[5]) << 8U);
         req.vramOffset  = static_cast<uint64_t>(data[6]) << 12U;
         GopScanoutInfo gop {};
-        (void)validateGopScanout(req, kBar1VramBytes, gop);
+        if (validateGopScanout(req, kBar1VramBytes, gop)) {
+            if (!gop.active || (gop.width == 0U) || (gop.height == 0U) || (gop.pitchPixels < gop.width)
+                || (gop.vramOffset >= kBar1VramBytes)) {
+                __builtin_trap();
+            }
+        }
     }
 
     // Fuzz Kepler method header and GPFIFO entry encoders.

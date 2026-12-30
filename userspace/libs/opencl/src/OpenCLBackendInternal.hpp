@@ -10,6 +10,17 @@
 
 namespace opencl::detail {
 
+/// @brief Divide two unsigned sizes, rounding up without overflow.
+/// @param[in] num Dividend value.
+/// @param[in] den Non-zero divisor value.
+/// @return Ceiling quotient of `num / den`.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-27
+[[nodiscard]] constexpr std::size_t ceilDiv(std::size_t num, std::size_t den) noexcept
+{
+    return (num / den) + (((num % den) != 0U) ? 1U : 0U);
+}
+
 /// @brief Describe complete pools and an optional single-key write.
 /// @satisfies OCL-003-25
 struct KeySubmission {

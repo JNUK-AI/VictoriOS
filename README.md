@@ -25,7 +25,7 @@ Branch `jervis` develops configurable software `EDAC`, `(V, K, S)` redundancy gr
 | **C Library & Linker** | Freestanding C++23 `libc.a`, `libm.a`, `libc.so`, and static position-independent executable (`PIE`) `ld-victorios.so` |
 | **Interactive Userland** | Sovereign `/bin/sh` shell, `89` base `POSIX.1-2024` `XCU` utilities, and `89` `mdoc(7)` manual pages |
 | **Boot, Storage & Net** | Custom `UEFI` loader, Intel VT-d `IOMMU`, `TAR` ramdisk, cached `ext2` on `AHCI`/`SATA`, and `IPv4` on `e1000` `NIC` |
-| **Formal Assurance** | `910` concrete `SysML` v2 reqs, `10` `TLA+`, `20` `Z3` `SMT`, `74` `ESBMC`, `85` `GTest` suites, `0` orphans |
+| **Formal Assurance** | `1,451` concrete `SysML` v2 reqs, `32` `TLA+`, `41` `Z3` `SMT`, `87` `ESBMC`, `22` `unit` suites, `0` orphans |
 
 *Acronyms introduced here: virtual Dynamic Shared Object (`vDSO`), Satisfiability Modulo Theories (`SMT`).*
 
@@ -74,8 +74,8 @@ For low-level internal symbols and lock ordering, see [ARCHITECTURE.md](ARCHITEC
 ### 5. Prove Code Against Formal Models
 
 - Tag every `SysML` v2 requirement with an authoritative `@NormativeRef` standard and clause.
-- Check models and C++23 code with `10` `TLA+` models, `20` `Z3` `SMT` proofs, and `74` `ESBMC` vacuity probes.
-- Run `85` host `GTest` suites (`448` tests), `gcov` coverage, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
+- Check models and C++23 code with `32` `TLA+` models, `41` `Z3` `SMT` proofs, and `87` `ESBMC` vacuity probes.
+- Run `90` host `GTest` suites (`475` tests), `21` driver/library suites, `gcov`, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
 
 ---
 

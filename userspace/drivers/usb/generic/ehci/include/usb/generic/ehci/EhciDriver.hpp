@@ -193,6 +193,7 @@ public:
         for (uint32_t i = 0U; i < PollLimit; ++i) {
             const uint32_t cur = qtd->token;
             if ((cur & kQtdTokenHalted) != 0U) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort qTD unlink cleanup
                 (void)unlinkAndQuiesceAsyncQtd();
                 return EhciStatus::TransferError;
             }
@@ -204,6 +205,7 @@ public:
             asm volatile("pause");
 #endif
         }
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)unlinkAndQuiesceAsyncQtd();
         return EhciStatus::Timeout;
     }

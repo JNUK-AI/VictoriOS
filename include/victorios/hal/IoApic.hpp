@@ -300,8 +300,7 @@ public:
     /// @return True when a registered controller owns `gsi`.
     bool ownsGsi(uint32_t gsi) const noexcept
     {
-        uint8_t pin = 0U;
-        return findController(gsi, pin) != nullptr;
+        return findController(gsi).controller != nullptr;
     }
 
     /// @brief Program the redirection entry for `gsi` on its owning IOAPIC controller.
@@ -310,9 +309,8 @@ public:
     /// @return True when the owning controller programmes the pin cleanly.
     bool routeGsi(uint32_t gsi, const IoApicRouteConfig& config) const noexcept
     {
-        uint8_t pin                    = 0U;
-        const IoApic<Mmio>* controller = findController(gsi, pin);
-        return (controller != nullptr) && controller->routeIrq(pin, config);
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) && match.controller->routeIrq(match.pin, config);
     }
 
     /// @brief Mask interrupt delivery for `gsi` on its owning IOAPIC controller.
@@ -320,9 +318,8 @@ public:
     /// @return True when masked cleanly, or false when no controller owns `gsi`.
     bool maskGsi(uint32_t gsi) const noexcept
     {
-        uint8_t pin                    = 0U;
-        const IoApic<Mmio>* controller = findController(gsi, pin);
-        return (controller != nullptr) && controller->maskPin(pin);
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) && match.controller->maskPin(match.pin);
     }
 
     /// @brief Unmask interrupt delivery for `gsi` on its owning IOAPIC controller.
@@ -330,9 +327,8 @@ public:
     /// @return True when unmasked cleanly, or false when no controller owns `gsi`.
     bool unmaskGsi(uint32_t gsi) const noexcept
     {
-        uint8_t pin                    = 0U;
-        const IoApic<Mmio>* controller = findController(gsi, pin);
-        return (controller != nullptr) && controller->unmaskPin(pin);
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) && match.controller->unmaskPin(match.pin);
     }
 
     /// @brief Read the 64-bit redirection entry for `gsi`.
@@ -340,9 +336,8 @@ public:
     /// @return Encoded redirection entry, or `UINT64_MAX` when unowned.
     uint64_t readGsiRedirEntry(uint32_t gsi) const noexcept
     {
-        uint8_t pin                    = 0U;
-        const IoApic<Mmio>* controller = findController(gsi, pin);
-        return (controller != nullptr) ? controller->readRedirEntry(pin) : UINT64_MAX;
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) ? match.controller->readRedirEntry(match.pin) : UINT64_MAX;
     }
 
     /// @brief Return the number of registered IOAPIC controllers.
@@ -370,21 +365,28 @@ public:
     }
 
 private:
+    /// @brief Lookup result pairing an owning IOAPIC controller with its relative pin index.
+    /// @satisfies VICTORIOS-SMP-001-03
+    struct ControllerMatch {
+        /// @brief Pointer to the owning controller, or nullptr when unowned.
+        const IoApic<Mmio>* controller { nullptr };
+        /// @brief Zero-based pin index inside `controller`.
+        uint8_t pin { 0U };
+    };
+
     /// @brief Locate the IOAPIC controller and relative pin index owning `gsi`.
     /// @param gsi Global System Interrupt number.
-    /// @param outPin Receives the zero-based pin index inside the owning controller.
-    /// @return Pointer to the owning controller, or nullptr when unowned.
-    const IoApic<Mmio>* findController(uint32_t gsi, uint8_t& outPin) const noexcept
+    /// @return Matching controller and pin index, or a null pointer when unowned.
+    ControllerMatch findController(uint32_t gsi) const noexcept
     {
         for (size_t i = 0U; i < m_count; ++i) {
             const uint32_t base = m_controllers[i].gsiBase();
             const uint32_t pins = static_cast<uint32_t>(m_controllers[i].entryCount());
             if ((gsi >= base) && (gsi - base < pins)) {
-                outPin = static_cast<uint8_t>(gsi - base);
-                return &m_controllers[i];
+                return ControllerMatch { &m_controllers[i], static_cast<uint8_t>(gsi - base) };
             }
         }
-        return nullptr;
+        return ControllerMatch {};
     }
 
     /// @brief Registered IOAPIC controller instances.

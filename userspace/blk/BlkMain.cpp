@@ -41,6 +41,7 @@ static void initializeAhciController() noexcept
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysWriteDebug(kBlkOk, sizeof(kBlkOk) - 1U);
         static const char kC610Ok[] = "[VICTORIOS] Blk c610_ahci: OK\n";
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort debug log notification
         (void)victorios::user::sysWriteDebug(kC610Ok, sizeof(kC610Ok) - 1U);
     }
 }

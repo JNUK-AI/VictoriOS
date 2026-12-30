@@ -205,8 +205,10 @@ template <typename Msr> bool scanMcaBanks(McaScanSummary& out) noexcept
         ++out.validFaultCount;
         const bool isUncorr  = (status & kMciStatusUc) != 0ULL;
         const bool takeFirst = (out.validFaultCount == 1U) || (isUncorr && !out.uncorrectedFound);
-        if (takeFirst)
+        if (takeFirst) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bank and status pre-validated above
             (void)decodeMcaBank(i, status, addr, misc, out.firstFault);
+        }
         if (isUncorr)
             out.uncorrectedFound = true;
     }

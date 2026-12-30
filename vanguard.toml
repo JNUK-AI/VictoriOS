@@ -687,37 +687,37 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_sse"
 source = "userspace/libs/sse/verification/fuzz/fuzz_sse.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=512", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_http"
 source = "userspace/libs/http/verification/fuzz/fuzz_http.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_json"
 source = "userspace/libs/json/verification/fuzz/fuzz_json.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_gguf"
 source = "userspace/libs/gguf/verification/fuzz/fuzz_gguf.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_ellesmere_vbios"
 source = "userspace/drivers/gpu/amd/ellesmere/verification/fuzz/fuzz_ellesmere_vbios.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_gk107gl_vbios"
 source = "userspace/drivers/gpu/nvidia/gk107gl/verification/fuzz/fuzz_gk107gl_vbios.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.test_suites]]
@@ -783,7 +783,7 @@ ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "sanitizer_host_sys_ext_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "tests/host/PtyTest.cpp",
     "tests/host/SchedulerTest.cpp",
@@ -835,7 +835,7 @@ ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "sse_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/sse/src/SSEEncoder.cpp",
     "userspace/libs/sse/tests/SSEEncoderTest.cpp",
@@ -844,7 +844,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "json_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/json/src/Value.cpp",
     "userspace/libs/json/src/Parser.cpp",
@@ -859,7 +859,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "http_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/http/src/Types.cpp",
     "userspace/libs/http/src/Parser.cpp",
@@ -870,7 +870,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "gguf_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/gguf/src/Reader.cpp",
     "userspace/libs/gguf/src/ReaderMetadata.cpp",
@@ -884,7 +884,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "tokenizer_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/tokenizer/src/BpeTokenizer.cpp",
     "userspace/libs/gguf/src/Reader.cpp",
@@ -899,7 +899,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "speculative_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/speculative/src/NgramProposer.cpp",
     "userspace/libs/speculative/tests/SpeculativeTest.cpp",
@@ -908,7 +908,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "compute_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/gguf/src/Reader.cpp",
     "userspace/libs/gguf/src/ReaderMetadata.cpp",
@@ -944,7 +944,7 @@ flags = [
     "-std=c++23",
     "-O1",
     "-g",
-    "-fsanitize=address,undefined",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
     "-Wno-overlength-strings",
     "-Iuserspace/libs/opencl/generated",
     "-Ibuild/userspace/libs/opencl/generated",
@@ -995,7 +995,7 @@ ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "i801_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/smbus/intel/i801/src/I801Types.cpp",
     "userspace/drivers/smbus/intel/i801/tests/I801Test.cpp",
@@ -1004,7 +1004,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "c610_ahci_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/storage/intel/c610_ahci/src/C610AhciTypes.cpp",
     "userspace/drivers/storage/intel/c610_ahci/tests/C610AhciTest.cpp",
@@ -1013,7 +1013,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "i210_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/net/intel/i210/src/I210Types.cpp",
     "userspace/drivers/net/intel/i210/tests/I210Test.cpp",
@@ -1022,7 +1022,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "xhci_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/usb/generic/xhci/src/XhciTypes.cpp",
     "userspace/drivers/usb/generic/xhci/tests/XhciTest.cpp",
@@ -1031,7 +1031,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "ehci_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/usb/generic/ehci/src/EhciTypes.cpp",
     "userspace/drivers/usb/generic/ehci/tests/EhciTest.cpp",
@@ -1040,7 +1040,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "hda_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/audio/generic/hda/src/HdaTypes.cpp",
     "userspace/drivers/audio/generic/hda/tests/HdaTest.cpp",
@@ -1049,7 +1049,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "ellesmere_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/gpu/amd/ellesmere/src/EllesmereTypes.cpp",
     "userspace/drivers/gpu/amd/ellesmere/src/EllesmereMm.cpp",
@@ -1059,7 +1059,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "gk107gl_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glTypes.cpp",
     "userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glMm.cpp",
@@ -1069,7 +1069,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "xeon_iio_ras_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/ras/intel/xeon_iio_ras/src/XeonIioRasTypes.cpp",
     "userspace/drivers/ras/intel/xeon_iio_ras/tests/XeonIioRasTest.cpp",
@@ -1078,7 +1078,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "xeon_imc_edac_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/ras/intel/xeon_imc_edac/src/XeonImcEdacTypes.cpp",
     "userspace/drivers/ras/intel/xeon_imc_edac/tests/XeonImcEdacTest.cpp",
@@ -1087,7 +1087,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "xeon_pcu_ras_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/drivers/ras/intel/xeon_pcu_ras/src/XeonPcuRasTypes.cpp",
     "userspace/drivers/ras/intel/xeon_pcu_ras/tests/XeonPcuRasTest.cpp",
@@ -1194,7 +1194,7 @@ fault_injection = true
 cmd = ["{build_dir}/victorios_host_tests", "--gtest_filter=*Reject*:*Invalid*:*Error*:*Fail*:*Overflow*:*OutOf*:*Fault*:*Guard*:*Rollback*:*Bounds*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests"
-tests_run = 98
+tests_run = 124
 
 [[testing.gates]]
 id = "usability_qemu_cli"
@@ -1334,7 +1334,7 @@ cpp_standard = "c++23"
 clang_bin = "/usr/bin/clang++"
 clang_ast_backend = "libclang"
 clang_timeout_s = 90.0
-clang_workers = 0
+clang_workers = 8
 clang_max_json_mb = 2048
 use_clang_ast = true
 forbid_void_cast_calls = true

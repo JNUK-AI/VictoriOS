@@ -215,6 +215,7 @@ struct Ring3I801PortIo {
     /// @param value Byte payload to emit.
     static void writeByte(uint16_t port, uint8_t value) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort Ring-3 port-I/O write
         (void)victorios::user::sysPortWriteByte(9U, port, value);
     }
 

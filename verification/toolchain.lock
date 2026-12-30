@@ -34,7 +34,7 @@
       "sha256": "1507e6aa7daa6f1883262e13a682d18cd15e30f6bf84f50dbc8437b9da97bdbe"
     },
     "tlc": {
-      "java": "/usr/bin/java",
+      "java": ".cache/verify-tools/bin/java",
       "jar": ".cache/verify-tools/tlc/tla2tools.jar",
       "version": "2.19",
       "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"

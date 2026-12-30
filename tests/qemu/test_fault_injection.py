@@ -11,9 +11,20 @@ import sys
 import tarfile
 import tempfile
 
+def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    candidates = (
+        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
+        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    )
+    for code_path, vars_path in candidates:
+        if code_path.exists() and vars_path.exists():
+            return code_path, vars_path
+    return candidates[0]
+
+
 EXPECTED_EXIT = (0x10 << 1) | 1
-OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
-OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
+OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
 
 COMMON_REQUIRED_MARKERS = (
     "[VICTORIOS] SMP CPUs online: 4/4",
@@ -34,6 +45,18 @@ INIT_SCRIPT = (
     b'echo "[LIVE-FAILOVER] probe trigger"\n'
     b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
     b"sleep 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
+)
+
+INIT_SCRIPT_DOUBLE_SCRUB = (
+    b"sleep 2\n"
+    b'echo "[LIVE-FAILOVER] probe trigger"\n'
+    b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
+    b"sleep 2\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'
@@ -177,7 +200,7 @@ SCENARIOS: dict[str, dict[str, object]] = {
         "disable_scrub": False,
         "tight_heartbeat": True,
         "inflight_ticks": 50,
-        "init_script": INIT_SCRIPT,
+        "init_script": INIT_SCRIPT_DOUBLE_SCRUB,
         "required": ("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",),
         "forbidden": (
             "[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",

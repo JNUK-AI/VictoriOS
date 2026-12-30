@@ -97,9 +97,7 @@ struct M6ProgramConfig {
     victorios::types::Span<const victorios::types::StringView> envp {};
 };
 
-// ---------------------------------------------------------------------------
 // KernelIrq.cpp: clocks, console, entropy, halt, and interrupt dispatch
-// ---------------------------------------------------------------------------
 
 /// @brief Read current `CLOCK_REALTIME` seconds and nanoseconds from ticks and wall-clock offset.
 /// @param outSec Output seconds since `1970-01-01T00:00:00Z`.
@@ -169,9 +167,7 @@ uint64_t randomizeMmapBase() noexcept;
 /// @return Randomized exclusive upper stack address.
 uint64_t randomizeUserStackTop() noexcept;
 
-// ---------------------------------------------------------------------------
 // KernelSmp.cpp: MSR, CR3/PCID, CPU security, FPU, TLB shootdowns, AP bring-up
-// ---------------------------------------------------------------------------
 
 /// @brief Read a 64-bit Model-Specific Register (MSR).
 /// @param msr 32-bit MSR address.
@@ -255,9 +251,7 @@ void kickIdleApIfNeeded() noexcept;
 void bringUpSmpProcessors(victorios::mm::PageTableMapper<KernelPageBackend>& mapper, KernelPageBackend& pageBackend,
     const victorios::hal::MadtInfo& madtInfo, bool runSelfTests) noexcept;
 
-// ---------------------------------------------------------------------------
 // KernelMm.cpp: user-copy, address-space lifecycle, VM syscalls, page faults
-// ---------------------------------------------------------------------------
 
 /// @brief Map the permanent read-only `vDSO` clock page into `userPml4Phys`.
 /// @param userSpace Active `UserAddressSpace` helper.
@@ -368,9 +362,7 @@ uint64_t findUsableMetadataRegion(const victorios::boot::BootInfo* bootInfo, uin
 /// @param mapper Kernel page table mapper.
 void unmapKernelStackGuards(victorios::mm::PageTableMapper<KernelPageBackend>& mapper) noexcept;
 
-// ---------------------------------------------------------------------------
 // KernelSched.cpp: context switch, thread entries, signals, and reaping
-// ---------------------------------------------------------------------------
 
 /// @brief Release the outgoing thread's `onCpu` flag once safely off its kernel stack.
 void finishContextSwitch() noexcept;
@@ -490,9 +482,7 @@ void deliverPendingSignalFromInterrupt(
 bool dispatchSignalSyscall(
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept;
 
-// ---------------------------------------------------------------------------
 // KernelIpc.cpp: endpoint resolution, IPC syscalls, capabilities, and futex
-// ---------------------------------------------------------------------------
 
 /// @brief Translate an Endpoint result code to a signed system call errno return value.
 /// @param res Status returned by Endpoint::send, receive, call, or reply.
@@ -554,9 +544,7 @@ int64_t handleIpcReplyRecvFastPreDisabled(
 bool dispatchIpcSyscall(
     victorios::sched::ThreadControlBlock* cur, victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept;
 
-// ---------------------------------------------------------------------------
 // KernelExec.cpp: ELF loading, exec, fork, clone, spawn, and M6 launch
-// ---------------------------------------------------------------------------
 
 /// @brief Choose a randomised position-independent executable (`PIE`) load bias for `ET_DYN` images, or zero for
 /// `ET_EXEC`.
@@ -801,9 +789,7 @@ void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDom
 /// @return True when all discovered platform capabilities inserted cleanly.
 bool populateDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept;
 
-// ---------------------------------------------------------------------------
 // KernelEdac.cpp: configurable software RAM EDAC runtime
-// ---------------------------------------------------------------------------
 
 } // namespace victorios::kernel
 

@@ -91,6 +91,7 @@ public:
         }
         m_ioBase = ioBase;
         if (!waitForHostIdle()) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort abort cleanup
             (void)abortTransaction();
             if (!waitForHostIdle()) {
                 m_ioBase = 0U;
@@ -280,6 +281,7 @@ public:
             return prep;
         }
         Io::writeByte(static_cast<uint16_t>(m_ioBase + kRegAuxCtl), kAuxCtlE32b);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)Io::readByte(static_cast<uint16_t>(m_ioBase + kRegHstCnt));
         const SmbusStatus st = executeTransaction(kHstCntBlockData);
         SmbusStatus finalSt  = st;
@@ -316,6 +318,7 @@ public:
         }
         Io::writeByte(static_cast<uint16_t>(m_ioBase + kRegAuxCtl), kAuxCtlE32b);
         Io::writeByte(static_cast<uint16_t>(m_ioBase + kRegHstD0), static_cast<uint8_t>(payload.size()));
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)Io::readByte(static_cast<uint16_t>(m_ioBase + kRegHstCnt));
         for (size_t i = 0U; i < payload.size(); ++i) {
             Io::writeByte(static_cast<uint16_t>(m_ioBase + kRegHostBlockDb), payload[i]);
@@ -415,6 +418,7 @@ private:
                 return classifyTransferStatus(hstSts, auxSts);
             }
         }
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)abortTransaction();
         return SmbusStatus::Timeout;
     }

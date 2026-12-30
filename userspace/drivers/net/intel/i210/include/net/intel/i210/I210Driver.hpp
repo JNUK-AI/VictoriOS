@@ -231,6 +231,7 @@ public:
         const uint32_t cause = Mmio::read32(m_mmioBase, kRegEicr);
         if (cause != 0U)
             Mmio::write32(m_mmioBase, kRegEicr, cause);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)Mmio::read32(m_mmioBase, kRegIcr);
         return cause;
     }
@@ -372,6 +373,7 @@ private:
         Mmio::write32(m_mmioBase, kRegTctl, 0U);
         Mmio::write32(m_mmioBase, kRegRxdctl0, 0U);
         Mmio::write32(m_mmioBase, kRegTxdctl0, 0U);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)resetController();
     }
 

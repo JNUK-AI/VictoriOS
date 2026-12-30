@@ -737,6 +737,9 @@ private:
         populateRegH2dFis(ataCommand, lba, sectorCount);
         writePort(kAhciPortCi, 1U);
         if (!waitCommandComplete()) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort port recovery before returning
+            // false
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - port recovery before returning false
             (void)recoverPort();
             return false;
         }

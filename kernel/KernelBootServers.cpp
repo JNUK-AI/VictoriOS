@@ -21,7 +21,7 @@ struct M5CapEntry {
 };
 
 /// @brief Probe reachable `PCI` buses for an Intel `e1000` or `I210`/`igb` controller.
-/// @satisfies VICTORIOS-SMP-001-11
+/// @satisfies VICTORIOS-SMP-001-23
 bool findSupportedNic(victorios::hal::PciDeviceLocation& outLoc, size_t& outDmaPages, const char*& outBanner) noexcept
 {
     using Pci   = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;

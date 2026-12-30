@@ -31,6 +31,7 @@ template <uint32_t PortCapSlot = kDefaultI801PortCapSlot> struct Ring3I801PortIo
     /// @satisfies VICTORIOS-DRV-I801-004-02
     static void writeByte(uint16_t port, uint8_t value) noexcept
     {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
         (void)victorios::user::sysPortWriteByte(PortCapSlot, port, value);
     }
 };

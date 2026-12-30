@@ -22,6 +22,17 @@ namespace compute {
 
 namespace {
 
+/// @brief Divide two unsigned sizes, rounding up without overflow.
+/// @param[in] num Dividend value.
+/// @param[in] den Non-zero divisor value.
+/// @return Ceiling quotient of `num / den`.
+/// @throws None (noexcept).
+/// @satisfies COMP-001-07
+[[nodiscard]] constexpr std::size_t ceilDiv(std::size_t num, std::size_t den) noexcept
+{
+    return (num / den) + (((num % den) != 0U) ? 1U : 0U);
+}
+
 /// @brief Pointer bundle for fused Hyper-Connections Q8_0 up-combine.
 /// @satisfies COMP-002-05
 struct HcUpCombineQ80Ptrs {
@@ -377,7 +388,7 @@ std::expected<void, ErrorCode> CpuBackend::moeMatVec(const MoeMatVecParams& para
     }
     const std::size_t groupSize
         = (params.xGroupSize > 0) ? params.xGroupSize : (params.xStrided ? 1 : params.activeCount);
-    const std::size_t xTokens                = (params.activeCount + groupSize - 1) / groupSize;
+    const std::size_t xTokens                = ceilDiv(params.activeCount, groupSize);
     const std::size_t rowBytes               = (params.cols / geom->elems) * geom->bytes;
     const std::optional<std::size_t> dBytes  = detail::floatBytesMul(params.activeCount, params.rows);
     const std::optional<std::size_t> xBytes  = detail::floatBytesMul(xTokens, params.cols);
@@ -472,7 +483,7 @@ std::expected<void, ErrorCode> CpuBackend::moeFusedSwiGlu(const MoeFusedSwiGluPa
     }
     const std::size_t rowBytes               = (params.cols / geom->elems) * geom->bytes;
     const std::size_t effTopK                = (params.topK > 0) ? params.topK : params.activeCount;
-    const std::size_t xTokens                = (params.activeCount + effTopK - 1) / effTopK;
+    const std::size_t xTokens                = ceilDiv(params.activeCount, effTopK);
     const std::optional<std::size_t> dBytes  = detail::floatBytesMul(params.activeCount, params.rows);
     const std::optional<std::size_t> xBytes  = detail::floatBytesMul(xTokens, params.cols);
     const std::optional<std::size_t> idBytes = detail::checkedMul(params.activeCount, sizeof(std::uint32_t));

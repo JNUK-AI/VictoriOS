@@ -42,7 +42,9 @@ enum class FaultReason : uint8_t {
     /// @brief Uncorrectable `EDAC` memory error affected this replica's address space.
     EdacUncorrectable = 4U,
     /// @brief Operator or supervisor explicitly revoked this replica.
-    ManualRevoke = 5U
+    ManualRevoke = 5U,
+    /// @brief Replica exceeded its in-flight IPC handler deadline.
+    InflightTimeout = 6U
 };
 
 /// @brief State descriptor for one replica inside a redundancy group.
@@ -60,12 +62,18 @@ struct ReplicaSlot {
     uint32_t outputCapSlot { 0U };
     /// @brief Scheduler tick of the latest observed heartbeat.
     uint64_t lastHeartbeatTick { 0ULL };
+    /// @brief Scheduler tick when the currently observed in-flight IPC call began.
+    uint64_t inflightSinceTick { 0ULL };
+    /// @brief Sequence number of the currently observed in-flight IPC call.
+    uint64_t lastInflightSeq { 0ULL };
     /// @brief Cumulative fault count observed on this slot.
     uint32_t faultCount { 0U };
     /// @brief Current runtime role of this replica.
     ReplicaRole role { ReplicaRole::Empty };
     /// @brief Most recent fault reason recorded on this replica.
     FaultReason lastFault { FaultReason::None };
+    /// @brief True while the replica holds an active synchronous IPC reply target.
+    bool inflightActive { false };
     /// @brief True only when this replica holds exclusive permission to emit external outputs.
     bool outputGateOpen { false };
 };
@@ -137,6 +145,9 @@ public:
         slot.tid               = tid;
         slot.pml4Phys          = pml4Phys;
         slot.lastHeartbeatTick = nowTick;
+        slot.inflightSinceTick = 0ULL;
+        slot.lastInflightSeq   = 0ULL;
+        slot.inflightActive    = false;
         slot.lastFault         = FaultReason::None;
         assignInitialRole(*g, slot, replicaIdx);
         return true;
@@ -177,16 +188,76 @@ public:
         return true;
     }
 
-    /// @brief Scan active replicas for expired heartbeats and trigger revocation and cutover.
+    /// @brief Refresh a replica heartbeat using unforgeable kernel `(tid, pml4Phys)` identity.
+    /// @param tid Calling thread identifier.
+    /// @param pml4Phys Calling address-space `PML4` physical address.
     /// @param nowTick Current scheduler timer tick.
-    /// @return Total number of replicas revoked for heartbeat timeout.
-    size_t checkHeartbeats(uint64_t nowTick) noexcept
+    /// @param outWakeTicks Output recommended idle receive timeout in ticks.
+    /// @return True when a live replica matched and refreshed its heartbeat.
+    bool recordHeartbeatByIdentity(uint64_t tid, uint64_t pml4Phys, uint64_t nowTick, uint64_t& outWakeTicks) noexcept
     {
-        size_t tripped = 0U;
+        outWakeTicks = 0ULL;
+        if ((tid == 0ULL) || (pml4Phys == 0ULL))
+            return false;
         for (size_t i = 0U; i < MaxGroups; ++i) {
             if (!m_groups[i].active)
                 continue;
-            tripped += checkGroupHeartbeats(m_groups[i], nowTick);
+            for (uint8_t r = 0U; r < m_groups[i].replicaCount; ++r) {
+                ReplicaSlot& slot = m_groups[i].replicas[r];
+                if ((slot.tid == tid) && (slot.pml4Phys == pml4Phys) && (slot.role != ReplicaRole::Empty)
+                    && (slot.role != ReplicaRole::Quarantined)) {
+                    slot.lastHeartbeatTick = nowTick;
+                    outWakeTicks
+                        = RedundancyConfigParser::recommendedIdleWakeTicks(m_groups[i].spec.heartbeatTimeoutTicks);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// @brief Update the lock-free sampled in-flight IPC state for one replica slot.
+    /// @param serviceId Target group service identifier.
+    /// @param replicaIdx Replica index in `[0, replicaCount)`.
+    /// @param inFlight True while the replica owns an active reply target.
+    /// @param reqSeq Monotonic sequence counter for the active IPC request.
+    /// @param nowTick Current scheduler timer tick.
+    /// @return True when updated on a live replica slot.
+    bool updateReplicaInflight(
+        uint32_t serviceId, uint32_t replicaIdx, bool inFlight, uint64_t reqSeq, uint64_t nowTick) noexcept
+    {
+        RedundancyGroup* const g = findGroupMut(serviceId);
+        if ((g == nullptr) || !g->active || (replicaIdx >= g->replicaCount))
+            return false;
+        ReplicaSlot& slot = g->replicas[replicaIdx];
+        if ((slot.role == ReplicaRole::Empty) || (slot.role == ReplicaRole::Quarantined))
+            return false;
+        if (!inFlight) {
+            slot.inflightActive    = false;
+            slot.inflightSinceTick = 0ULL;
+            return true;
+        }
+        if (!slot.inflightActive || (slot.lastInflightSeq != reqSeq)) {
+            slot.inflightActive    = true;
+            slot.lastInflightSeq   = reqSeq;
+            slot.inflightSinceTick = nowTick;
+        }
+        return true;
+    }
+
+    /// @brief Scan active replicas for expired idle or in-flight watchdogs and trigger cutover.
+    /// @param nowTick Current scheduler timer tick.
+    /// @param outExpiredPml4s Optional output buffer receiving expired `PML4` addresses.
+    /// @param maxOut Capacity of `outExpiredPml4s`.
+    /// @return Total number of replicas revoked for watchdog expiry.
+    size_t checkHeartbeats(uint64_t nowTick, uint64_t* outExpiredPml4s = nullptr, size_t maxOut = 0U) noexcept
+    {
+        size_t tripped  = 0U;
+        size_t outCount = 0U;
+        for (size_t i = 0U; i < MaxGroups; ++i) {
+            if (!m_groups[i].active)
+                continue;
+            tripped += checkGroupHeartbeats(m_groups[i], nowTick, outExpiredPml4s, maxOut, outCount);
         }
         return tripped;
     }
@@ -256,6 +327,9 @@ public:
         slot.tid               = newTid;
         slot.pml4Phys          = newPml4;
         slot.lastHeartbeatTick = nowTick;
+        slot.inflightSinceTick = 0ULL;
+        slot.lastInflightSeq   = 0ULL;
+        slot.inflightActive    = false;
         slot.lastFault         = FaultReason::None;
         slot.outputGateOpen    = false;
         slot.role              = ReplicaRole::HotStandby;
@@ -447,6 +521,9 @@ private:
             standby->role              = ReplicaRole::ActivePrimary;
             standby->outputGateOpen    = true;
             standby->lastHeartbeatTick = nowTick;
+            standby->inflightSinceTick = 0ULL;
+            standby->lastInflightSeq   = 0ULL;
+            standby->inflightActive    = false;
             ++m_failovers;
             return;
         }
@@ -463,6 +540,9 @@ private:
             standby->role              = ReplicaRole::ActiveVoter;
             standby->outputGateOpen    = false;
             standby->lastHeartbeatTick = nowTick;
+            standby->inflightSinceTick = 0ULL;
+            standby->lastInflightSeq   = 0ULL;
+            standby->inflightActive    = false;
             ++m_failovers;
             return;
         }
@@ -513,23 +593,49 @@ private:
         return count;
     }
 
-    /// @brief Check heartbeat expiries for every active replica inside `group`.
+    /// @brief Evaluate hybrid in-flight and idle watchdogs for one active replica slot.
+    /// @param group Owning group state.
+    /// @param slot Replica slot inspected.
+    /// @param nowTick Current scheduler timer tick.
+    /// @return True when the replica expired and was revoked.
+    bool evaluateReplicaWatchdog(RedundancyGroup& group, ReplicaSlot& slot, uint64_t nowTick) noexcept
+    {
+        const bool inflightExpired = (group.spec.inflightTimeoutTicks > 0ULL) && slot.inflightActive
+            && (nowTick > slot.inflightSinceTick)
+            && ((nowTick - slot.inflightSinceTick) > group.spec.inflightTimeoutTicks);
+        if (inflightExpired) {
+            revokeAndRecover(group, slot, FaultReason::InflightTimeout, nowTick);
+            return true;
+        }
+        const bool idleExpired = (group.spec.heartbeatTimeoutTicks > 0ULL) && (nowTick > slot.lastHeartbeatTick)
+            && ((nowTick - slot.lastHeartbeatTick) > group.spec.heartbeatTimeoutTicks);
+        if (idleExpired) {
+            revokeAndRecover(group, slot, FaultReason::HeartbeatTimeout, nowTick);
+            return true;
+        }
+        return false;
+    }
+
+    /// @brief Check hybrid watchdog expiries for every active replica inside `group`.
     /// @param group Owning group state.
     /// @param nowTick Current scheduler timer tick.
+    /// @param outExpiredPml4s Optional output buffer receiving expired `PML4` addresses.
+    /// @param maxOut Capacity of `outExpiredPml4s`.
+    /// @param outCount In/out count of written entries inside `outExpiredPml4s`.
     /// @return Count of replicas revoked due to timeout.
-    size_t checkGroupHeartbeats(RedundancyGroup& group, uint64_t nowTick) noexcept
+    size_t checkGroupHeartbeats(
+        RedundancyGroup& group, uint64_t nowTick, uint64_t* outExpiredPml4s, size_t maxOut, size_t& outCount) noexcept
     {
         size_t tripped = 0U;
         for (uint8_t r = 0U; r < group.replicaCount; ++r) {
             ReplicaSlot& slot = group.replicas[r];
             const bool live   = (slot.role == ReplicaRole::ActivePrimary) || (slot.role == ReplicaRole::ActiveVoter)
                 || (slot.role == ReplicaRole::SimplexSafe);
-            if (!live || (nowTick <= slot.lastHeartbeatTick))
+            if (!live || !evaluateReplicaWatchdog(group, slot, nowTick))
                 continue;
-            if ((nowTick - slot.lastHeartbeatTick) > group.spec.heartbeatTimeoutTicks) {
-                revokeAndRecover(group, slot, FaultReason::HeartbeatTimeout, nowTick);
-                ++tripped;
-            }
+            if ((outExpiredPml4s != nullptr) && (outCount < maxOut) && (slot.pml4Phys != 0ULL))
+                outExpiredPml4s[outCount++] = slot.pml4Phys;
+            ++tripped;
         }
         return tripped;
     }
@@ -585,16 +691,18 @@ private:
     /// @param group Group descriptor to clear.
     static void clearGroup(RedundancyGroup& group) noexcept
     {
-        group.spec.serviceId             = 0U;
-        group.spec.voters                = 0U;
-        group.spec.quorum                = 0U;
-        group.spec.standbys              = 0U;
-        group.spec.heartbeatTimeoutTicks = 0ULL;
-        group.spec.cpuMask               = 0U;
-        group.spec.simplexFallback       = false;
-        group.spec.autoCutoverOnEdacUe   = false;
-        group.spec.distinctCpuAffinity   = false;
-        group.spec.enabled               = false;
+        group.spec.serviceId                 = 0U;
+        group.spec.voters                    = 0U;
+        group.spec.quorum                    = 0U;
+        group.spec.standbys                  = 0U;
+        group.spec.heartbeatTimeoutTicks     = 0ULL;
+        group.spec.inflightTimeoutTicks      = 0ULL;
+        group.spec.inflightTimeoutConfigured = false;
+        group.spec.cpuMask                   = 0U;
+        group.spec.simplexFallback           = false;
+        group.spec.autoCutoverOnEdacUe       = false;
+        group.spec.distinctCpuAffinity       = false;
+        group.spec.enabled                   = false;
         for (size_t i = 0U; i < kMaxGroupNameLen; ++i)
             group.spec.name[i] = '\0';
         for (size_t r = 0U; r < kMaxRedundancyReplicas; ++r) {
@@ -605,9 +713,12 @@ private:
             s.cpuAffinity       = 0U;
             s.outputCapSlot     = 0U;
             s.lastHeartbeatTick = 0ULL;
+            s.inflightSinceTick = 0ULL;
+            s.lastInflightSeq   = 0ULL;
             s.faultCount        = 0U;
             s.role              = ReplicaRole::Empty;
             s.lastFault         = FaultReason::None;
+            s.inflightActive    = false;
             s.outputGateOpen    = false;
         }
         group.replicaCount      = 0U;

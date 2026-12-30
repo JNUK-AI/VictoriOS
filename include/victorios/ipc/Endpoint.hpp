@@ -164,7 +164,8 @@ public:
             const IpcResult xfer = deliverMessage(sender, queuedMsg, sendOpts, receiver, outMsg);
             sender->pendingSend  = nullptr;
             if ((xfer == IpcResult::Delivered) && sender->waitingForReply) {
-                receiver->replyTargetTid = sender->tid;
+                __atomic_store_n(&receiver->inflightSeq, receiver->inflightSeq + 1ULL, __ATOMIC_RELEASE);
+                __atomic_store_n(&receiver->replyTargetTid, sender->tid, __ATOMIC_RELEASE);
                 receiver->replyTargetPtr = sender;
                 sender->awaitedServerTid = receiver->tid;
                 sender->ipcPeerExited    = false;
@@ -244,7 +245,7 @@ public:
         if (capStatus != IpcResult::Delivered)
             return capStatus;
 
-        responder->replyTargetTid = victorios::sched::kInvalidTid;
+        __atomic_store_n(&responder->replyTargetTid, victorios::sched::kInvalidTid, __ATOMIC_RELEASE);
         responder->replyTargetPtr = nullptr;
         IpcMessage* replyBuf      = caller->pendingIpc;
         *replyBuf                 = replyMsg;
@@ -473,7 +474,8 @@ private:
             (void)scheduler.wakeThreadDirect(receiver);
             return xfer;
         }
-        receiver->replyTargetTid = caller->tid;
+        __atomic_store_n(&receiver->inflightSeq, receiver->inflightSeq + 1ULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&receiver->replyTargetTid, caller->tid, __ATOMIC_RELEASE);
         receiver->replyTargetPtr = caller;
         caller->pendingIpc       = &replyOut;
         caller->waitingForReply  = true;

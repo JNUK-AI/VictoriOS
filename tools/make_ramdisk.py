@@ -147,7 +147,8 @@ STATIC_RAMDISK_ENTRIES: tuple[tuple[str, bytes, int], ...] = (
         "etc/redundancy.conf",
         b"# VictoriOS (V, K, S) Redundancy Group configuration\n"
         b"redundancy.enabled = true\n"
-        b"redundancy.default_heartbeat_ticks = 50\n"
+        b"redundancy.default_heartbeat_ticks = 500\n"
+        b"redundancy.default_inflight_ticks = 50\n"
         b"group.drv.service_id = 1\n"
         b"group.drv.voters = 1\n"
         b"group.drv.quorum = 1\n"
@@ -266,7 +267,8 @@ RELIABILITY_PROFILES: dict[str, tuple[bytes, bytes]] = {
         b"userspace.on_ue = log\n",
         b"# VictoriOS profile: performance (redundancy disabled)\n"
         b"redundancy.enabled = false\n"
-        b"redundancy.default_heartbeat_ticks = 50\n",
+        b"redundancy.default_heartbeat_ticks = 500\n"
+        b"redundancy.default_inflight_ticks = 50\n",
     ),
     "aging_ram": (
         b"# VictoriOS profile: aging_ram\n"
@@ -287,7 +289,8 @@ RELIABILITY_PROFILES: dict[str, tuple[bytes, bytes]] = {
         b"userspace.on_ue = sigbus\n",
         b"# VictoriOS profile: aging_ram\n"
         b"redundancy.enabled = true\n"
-        b"redundancy.default_heartbeat_ticks = 50\n"
+        b"redundancy.default_heartbeat_ticks = 500\n"
+        b"redundancy.default_inflight_ticks = 50\n"
         b"group.drv.service_id = 1\n"
         b"group.drv.voters = 1\n"
         b"group.drv.quorum = 1\n"
@@ -329,7 +332,8 @@ RELIABILITY_PROFILES: dict[str, tuple[bytes, bytes]] = {
         b"userspace.on_ue = sigbus\n",
         b"# VictoriOS profile: extreme_assurance\n"
         b"redundancy.enabled = true\n"
-        b"redundancy.default_heartbeat_ticks = 50\n"
+        b"redundancy.default_heartbeat_ticks = 100\n"
+        b"redundancy.default_inflight_ticks = 25\n"
         b"group.drv.service_id = 1\n"
         b"group.drv.voters = 1\n"
         b"group.drv.quorum = 1\n"

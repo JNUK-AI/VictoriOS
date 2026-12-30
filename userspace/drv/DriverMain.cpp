@@ -589,24 +589,27 @@ static void initOptionalFramebuffer(DriverContext& ctx) noexcept
     ctx.terminal.write("UK ISO PS/2 active  |  Press Copilot key for Bosun's Diagnostics\n\n");
 }
 
-/// @brief Reply with optional capability revocation and wait for the next driver request.
+/// @brief Reply with optional capability revocation and wait for the next driver request with optional timeout.
 /// @param hasPendingReply True when `pendingRep` holds a reply for the previous caller.
 /// @param pendingRep Previous request reply message.
 /// @param req Output next incoming request message.
+/// @param timeoutTicks Idle receive deadline in ticks (`0` blocks indefinitely).
 /// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-SRV-DRV-001-05
-static int64_t replyAndReceiveDriver(
-    bool hasPendingReply, const victorios::ipc::IpcMessage& pendingRep, victorios::ipc::IpcMessage& req) noexcept
+static int64_t replyAndReceiveDriver(bool hasPendingReply, const victorios::ipc::IpcMessage& pendingRep,
+    victorios::ipc::IpcMessage& req, uint64_t timeoutTicks) noexcept
 {
     if (!hasPendingReply)
-        return victorios::user::sysIpcReceive(1U, &req);
-    if (pendingRep.transferCapSlot == victorios::ipc::kInvalidCapSlot)
+        return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
+    if ((timeoutTicks == 0ULL) && (pendingRep.transferCapSlot == victorios::ipc::kInvalidCapSlot))
         return victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req);
     if (victorios::user::sysIpcReply(&pendingRep) != 0LL)
         return victorios::abi::kErrIo;
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
-    (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
-    return victorios::user::sysIpcReceive(1U, &req);
+    if (pendingRep.transferCapSlot != victorios::ipc::kInvalidCapSlot) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
+        (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
+    }
+    return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
 }
 
 /// @brief Re-initialise optional framebuffer and `PS/2` mouse after `-EINTR` standby promotion.
@@ -619,6 +622,40 @@ static void reinitHardwareAfterPromote(DriverContext& ctx) noexcept
     if (ctx.interactiveMode || ctx.fbConsole.isActive()) {
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - optional PS/2 mouse may be absent
         (void)ctx.mouse.initialize();
+    }
+}
+
+/// @brief Refresh the kernel redundancy heartbeat and return the recommended idle receive timeout.
+/// @return Receive timeout in scheduler ticks, or `0` when unmanaged.
+/// @satisfies VICTORIOS-REDUND-003-02
+static uint64_t refreshDriverHeartbeat() noexcept
+{
+    const int64_t wakeTicks = victorios::user::sysRedundancyHeartbeat();
+    return wakeTicks > 0LL ? static_cast<uint64_t>(wakeTicks) : 0ULL;
+}
+
+/// @brief Run the driver server `IPC` dispatch loop with hybrid heartbeat wakeups.
+/// @param ctx Active driver server context.
+/// @satisfies VICTORIOS-SRV-DRV-001-05
+[[noreturn]] static void runDriverLoop(DriverContext& ctx) noexcept
+{
+    uint64_t idleTimeoutTicks = refreshDriverHeartbeat();
+    bool hasPendingReply      = false;
+    victorios::ipc::IpcMessage pendingRep {};
+    for (;;) {
+        victorios::ipc::IpcMessage req {};
+        const int64_t rc = replyAndReceiveDriver(hasPendingReply, pendingRep, req, idleTimeoutTicks);
+        if ((rc == victorios::abi::kErrTimedOut) || (rc == victorios::abi::kErrIntr)) {
+            hasPendingReply = false;
+            if (rc == victorios::abi::kErrIntr)
+                reinitHardwareAfterPromote(ctx);
+            idleTimeoutTicks = refreshDriverHeartbeat();
+            continue;
+        }
+        if (rc != 0LL)
+            victorios::user::sysExit(2LL);
+        pendingRep      = dispatchDriverRequest(ctx, req);
+        hasPendingReply = true;
     }
 }
 
@@ -654,19 +691,5 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
     if (ctx.interactiveMode || ctx.fbConsole.isActive())
         (void)ctx.mouse.initialize();
 
-    bool hasPendingReply = false;
-    victorios::ipc::IpcMessage pendingRep {};
-    for (;;) {
-        victorios::ipc::IpcMessage req {};
-        const int64_t rc = replyAndReceiveDriver(hasPendingReply, pendingRep, req);
-        if (rc == victorios::abi::kErrIntr) {
-            hasPendingReply = false;
-            reinitHardwareAfterPromote(ctx);
-            continue;
-        }
-        if (rc != 0LL)
-            victorios::user::sysExit(2LL);
-        pendingRep      = dispatchDriverRequest(ctx, req);
-        hasPendingReply = true;
-    }
+    runDriverLoop(ctx);
 }

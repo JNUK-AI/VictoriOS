@@ -424,6 +424,19 @@ inline int64_t sysEdacInfo(victorios::abi::EdacTelemetry* out) noexcept
         static_cast<uint64_t>(victorios::abi::SyscallNumber::EdacInfo), __builtin_bit_cast(uint64_t, out), 0ULL, 0ULL);
 }
 
+/// @brief Receive a synchronous IPC message with an optional timeout in scheduler ticks.
+/// @param capSlot Caller CNode slot index holding an Endpoint read capability.
+/// @param outMsg Valid pointer receiving the delivered IpcMessage payload.
+/// @param timeoutTicks Receive deadline in ticks (`0` blocks indefinitely).
+/// @return Zero on delivery, `kErrTimedOut` on expiry, or a negative errno code.
+/// @satisfies VICTORIOS-REDUND-003-02
+inline int64_t sysIpcReceiveTimeout(
+    uint32_t capSlot, victorios::ipc::IpcMessage* outMsg, uint64_t timeoutTicks) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::IpcReceive), static_cast<uint64_t>(capSlot),
+        __builtin_bit_cast(uint64_t, outMsg), timeoutTicks);
+}
+
 /// @brief Query read-only `(V, K, S)` redundancy telemetry counters from the microkernel.
 /// @param out Destination `RedundancyTelemetry` buffer pointer.
 /// @return Zero on success, or negative kernel errno.
@@ -432,6 +445,14 @@ inline int64_t sysRedundancyInfo(victorios::abi::RedundancyTelemetry* out) noexc
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::RedundancyInfo),
         __builtin_bit_cast(uint64_t, out), 0ULL, 0ULL);
+}
+
+/// @brief Refresh the calling replica's kernel redundancy heartbeat and return recommended idle wait ticks.
+/// @return Recommended idle receive timeout in ticks, `0` when unmanaged, or negative errno.
+/// @satisfies VICTORIOS-REDUND-003-02
+inline int64_t sysRedundancyHeartbeat() noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::RedundancyHeartbeat), 0ULL, 0ULL, 0ULL);
 }
 
 /// @brief Read available ASCII input bytes from Communication Port 1 (`COM1`).

@@ -168,6 +168,14 @@ public:
         return true;
     }
 
+    /// @brief Record an idle heartbeat or in-flight IPC timeout against the armed Primary `PML4`.
+    /// @param faultingPml4 Physical `PML4` address whose watchdog expired.
+    /// @return True when the expiry matches the armed Primary and triggers failover.
+    constexpr bool notifyHeartbeatTimeout(uint64_t faultingPml4) noexcept
+    {
+        return notifyEdacUe(faultingPml4);
+    }
+
     /// @brief Advance Active-Standby failover by one supervisory tick.
     /// @param primaryCrashExited True when Primary exited with non-zero status.
     /// @param primaryOnCpu True when Primary or a sibling still executes on a logical CPU.

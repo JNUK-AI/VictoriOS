@@ -30,8 +30,11 @@ inline constexpr size_t kMaxRedundancyReplicas = 4U;
 /// @brief Maximum null-terminated byte length of a redundancy group name.
 inline constexpr size_t kMaxGroupNameLen = 32U;
 
-/// @brief Default heartbeat timeout interval in scheduler ticks (`100 Hz` -> `0.5 s`).
-inline constexpr uint64_t kDefaultHeartbeatTicks = 50ULL;
+/// @brief Default slow idle heartbeat timeout interval in scheduler ticks (`100 Hz` -> `5.0 s`).
+inline constexpr uint64_t kDefaultHeartbeatTicks = 500ULL;
+
+/// @brief Default tight in-flight IPC handler deadline in scheduler ticks (`100 Hz` -> `0.5 s`).
+inline constexpr uint64_t kDefaultInflightTicks = 50ULL;
 
 /// @brief Operating mode derived from a validated `(V, K, S)` tuple.
 /// @satisfies VICTORIOS-REDUND-001-01
@@ -87,6 +90,10 @@ struct RedundancyGroupSpec {
     uint8_t standbys { 0U };
     /// @brief Heartbeat expiry threshold in scheduler ticks.
     uint64_t heartbeatTimeoutTicks { 0ULL };
+    /// @brief In-flight IPC handler expiry threshold in scheduler ticks (`0` disables in-flight checks).
+    uint64_t inflightTimeoutTicks { 0ULL };
+    /// @brief True when `inflight_ticks` was explicitly specified in config.
+    bool inflightTimeoutConfigured { false };
     /// @brief Bitmask of allowed logical `CPU` indices (`0` allows all CPUs).
     uint32_t cpuMask { 0U };
     /// @brief True when quorum loss degrades safely to Simplex operation.
@@ -108,6 +115,8 @@ struct RedundancyRuntimeConfig {
     size_t groupCount { 0U };
     /// @brief Default heartbeat timeout applied when a group omits `heartbeat_ticks`.
     uint64_t defaultHeartbeatTicks { 0ULL };
+    /// @brief Default in-flight IPC timeout applied when a group omits `inflight_ticks`.
+    uint64_t defaultInflightTicks { 0ULL };
     /// @brief Master runtime enable flag clamped by build capabilities.
     bool enabled { false };
 };
@@ -183,6 +192,7 @@ public:
     {
         RedundancyRuntimeConfig cfg {};
         cfg.defaultHeartbeatTicks = kDefaultHeartbeatTicks;
+        cfg.defaultInflightTicks  = kDefaultInflightTicks;
         cfg.enabled               = caps.enabled;
         if (!caps.enabled)
             return cfg;
@@ -208,6 +218,7 @@ public:
 
         RedundancyRuntimeConfig candidate {};
         candidate.defaultHeartbeatTicks = kDefaultHeartbeatTicks;
+        candidate.defaultInflightTicks  = kDefaultInflightTicks;
         candidate.enabled               = caps.enabled;
         if (!parseLines(text, candidate))
             return false;
@@ -216,6 +227,16 @@ public:
             return false;
         outCfg = candidate;
         return true;
+    }
+
+    /// @brief Return recommended idle receive timeout (`heartbeatTimeoutTicks / 2`) for periodic heartbeats.
+    /// @param heartbeatTimeoutTicks Configured idle heartbeat timeout in scheduler ticks.
+    /// @return Recommended timed-receive interval in ticks, or `0` when disabled.
+    static constexpr uint64_t recommendedIdleWakeTicks(uint64_t heartbeatTimeoutTicks) noexcept
+    {
+        if (heartbeatTimeoutTicks == 0ULL)
+            return 0ULL;
+        return heartbeatTimeoutTicks >= 2ULL ? (heartbeatTimeoutTicks / 2ULL) : 1ULL;
     }
 
     /// @brief Pack runtime enable state and per-group modes into a 64-bit telemetry bitfield.
@@ -247,16 +268,18 @@ private:
     {
         RedundancyGroupSpec spec {};
         copyName(spec.name, victorios::types::StringView(name, viewLen(name)));
-        spec.serviceId             = serviceId;
-        spec.voters                = voters;
-        spec.quorum                = quorum;
-        spec.standbys              = standbys;
-        spec.heartbeatTimeoutTicks = kDefaultHeartbeatTicks;
-        spec.cpuMask               = 0U;
-        spec.simplexFallback       = (voters >= 2U);
-        spec.autoCutoverOnEdacUe   = true;
-        spec.distinctCpuAffinity   = true;
-        spec.enabled               = true;
+        spec.serviceId                 = serviceId;
+        spec.voters                    = voters;
+        spec.quorum                    = quorum;
+        spec.standbys                  = standbys;
+        spec.heartbeatTimeoutTicks     = kDefaultHeartbeatTicks;
+        spec.inflightTimeoutTicks      = kDefaultInflightTicks;
+        spec.inflightTimeoutConfigured = true;
+        spec.cpuMask                   = 0U;
+        spec.simplexFallback           = (voters >= 2U);
+        spec.autoCutoverOnEdacUe       = true;
+        spec.distinctCpuAffinity       = true;
+        spec.enabled                   = true;
         return spec;
     }
 
@@ -414,6 +437,7 @@ private:
         const size_t idx = cfg.groupCount++;
         copyName(cfg.groups[idx].name, name);
         cfg.groups[idx].heartbeatTimeoutTicks = cfg.defaultHeartbeatTicks;
+        cfg.groups[idx].inflightTimeoutTicks  = cfg.defaultInflightTicks;
         cfg.groups[idx].autoCutoverOnEdacUe   = true;
         cfg.groups[idx].distinctCpuAffinity   = true;
         cfg.groups[idx].enabled               = true;
@@ -464,6 +488,12 @@ private:
         if (equals(field, victorios::types::StringView("heartbeat_ticks", 15U))) {
             const bool ok              = parseU64(val, 1000000ULL, num) && (num != 0ULL);
             spec.heartbeatTimeoutTicks = ok ? num : spec.heartbeatTimeoutTicks;
+            return ok;
+        }
+        if (equals(field, victorios::types::StringView("inflight_ticks", 14U))) {
+            const bool ok                  = parseU64(val, 1000000ULL, num);
+            spec.inflightTimeoutTicks      = ok ? num : spec.inflightTimeoutTicks;
+            spec.inflightTimeoutConfigured = ok ? true : spec.inflightTimeoutConfigured;
             return ok;
         }
         return false;
@@ -539,6 +569,13 @@ private:
             cfg.defaultHeartbeatTicks = num;
             return true;
         }
+        if (equals(key, victorios::types::StringView("redundancy.default_inflight_ticks", 33U))) {
+            uint64_t num = 0ULL;
+            if (!parseU64(val, 1000000ULL, num))
+                return false;
+            cfg.defaultInflightTicks = num;
+            return true;
+        }
         if (startsWith(key, "group."))
             return applyGroupKey(key, val, cfg);
         return false;
@@ -601,6 +638,8 @@ private:
                 return false;
             if (g.heartbeatTimeoutTicks == 0ULL)
                 g.heartbeatTimeoutTicks = cfg.defaultHeartbeatTicks;
+            if (!g.inflightTimeoutConfigured)
+                g.inflightTimeoutTicks = cfg.defaultInflightTicks;
             g = clampSpec(g, caps);
         }
         return true;

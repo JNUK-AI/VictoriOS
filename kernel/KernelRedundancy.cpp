@@ -207,7 +207,19 @@ bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
     return cut > 0U;
 }
 
-/// @brief Perform non-blocking heartbeat expiry checks inside the bootstrap timer interrupt.
+/// @brief Sample Primary `drv.elf` in-flight IPC state lock-free.
+/// @param outInFlight Output flag true when Primary holds an active reply target.
+/// @param outSeq Output monotonic IPC sequence counter sampled after `replyTargetTid`.
+/// @satisfies VICTORIOS-REDUND-003-08
+void samplePrimaryDrvInflight(bool& outInFlight, uint64_t& outSeq) noexcept
+{
+    KernelState& st         = kernelState();
+    const uint64_t replyTid = __atomic_load_n(&st.m6Threads[0].replyTargetTid, __ATOMIC_ACQUIRE);
+    outInFlight             = (replyTid != victorios::sched::kInvalidTid);
+    outSeq                  = outInFlight ? __atomic_load_n(&st.m6Threads[0].inflightSeq, __ATOMIC_ACQUIRE) : 0ULL;
+}
+
+/// @brief Perform non-blocking hybrid watchdog checks inside the bootstrap timer interrupt.
 /// @satisfies VICTORIOS-REDUND-003-08
 void redundancyHeartbeatTick(uint64_t nowTick) noexcept
 {
@@ -215,10 +227,52 @@ void redundancyHeartbeatTick(uint64_t nowTick) noexcept
     if (!st.redundancyInitialized || !st.redundancyLock.tryLock()) {
         return;
     }
-    if (kernelBss().redundancyTable.checkHeartbeats(nowTick) > 0U) {
-        g_console.writeString("[VICTORIOS] Redundancy heartbeat timeout\n");
+    if (isDrvStandbyActive() && !isDrvStandbyPromoted()) {
+        bool inFlight = false;
+        uint64_t seq  = 0ULL;
+        samplePrimaryDrvInflight(inFlight, seq);
+        if (!kernelBss().redundancyTable.updateReplicaInflight(1U, 0U, inFlight, seq, nowTick)) {
+            g_console.writeString("[VICTORIOS] WARN: drv inflight update skipped\n");
+        }
+    }
+    constexpr size_t kMaxExpired = 4U;
+    uint64_t expiredPml4s[kMaxExpired] {};
+    const size_t expired = kernelBss().redundancyTable.checkHeartbeats(nowTick, expiredPml4s, kMaxExpired);
+    bool notifyPending   = false;
+    for (size_t i = 0U; (i < expired) && (i < kMaxExpired); ++i) {
+        if (st.drvFailover.notifyHeartbeatTimeout(expiredPml4s[i])) {
+            notifyPending = true;
+        }
     }
     st.redundancyLock.unlock();
+    if (notifyPending) {
+        __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    if (expired > 0U) {
+        g_console.writeString("[VICTORIOS] Redundancy heartbeat timeout\n");
+    }
+}
+
+/// @brief Refresh the calling replica's kernel heartbeat and return recommended idle wait ticks.
+/// @satisfies VICTORIOS-REDUND-003-08
+int64_t handleRedundancyHeartbeat(const victorios::sched::ThreadControlBlock* cur) noexcept
+{
+    KernelState& st = kernelState();
+    if ((cur == nullptr) || !cur->isUser) {
+        return victorios::abi::kErrInvalidArg;
+    }
+    if (!st.redundancyInitialized) {
+        return 0LL;
+    }
+    const uint64_t nowTick = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    uint64_t wakeTicks     = 0ULL;
+    {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        if (!kernelBss().redundancyTable.recordHeartbeatByIdentity(cur->tid, cur->pml4Physical, nowTick, wakeTicks)) {
+            return 0LL;
+        }
+    }
+    return static_cast<int64_t>(wakeTicks);
 }
 
 /// @brief Copy live `RedundancyTelemetry` counters to Ring-3 for `SyscallNumber::RedundancyInfo`.

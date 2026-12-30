@@ -89,6 +89,7 @@ package VictoriosSyscallAbi {
         attribute IpcReplyRecvFast : Integer = 60;
         attribute EdacInfo : Integer = 61;
         attribute RedundancyInfo : Integer = 62;
+        attribute RedundancyHeartbeat : Integer = 63;
     }
 
     part def PlannedPhase4Syscalls {

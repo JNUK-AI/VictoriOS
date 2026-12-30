@@ -87,6 +87,12 @@ void redundancyHeartbeatTick(uint64_t nowTick) noexcept;
 int64_t handleRedundancyInfo(
     const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
 
+/// @brief Refresh the calling replica's kernel heartbeat and return recommended idle wait ticks.
+/// @param cur Active calling thread authenticated by `(tid, pml4Physical)`.
+/// @return Recommended idle receive timeout in ticks, `0` when unmanaged, or negative errno.
+/// @satisfies VICTORIOS-REDUND-003-05
+int64_t handleRedundancyHeartbeat(const victorios::sched::ThreadControlBlock* cur) noexcept;
+
 /// @brief Execute the gated live fault-injection suite verifying `EDAC` migration, quarantine, and cutover.
 /// @param pageBackend Active physical page backend.
 /// @param userSpace Active user address-space helper.

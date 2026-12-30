@@ -401,4 +401,88 @@ TEST(StandbyFailoverTest, ParsesLiveFaultInjectModes)
     EXPECT_EQ(parseLiveFaultInjectMode("unknown"), LiveFaultInjectMode::Scrub);
 }
 
+TEST(RedundancyConfigTest, ParsesHybridWatchdogInflightSettingsAndRecommendedWake)
+{
+    const RedundancyBuildCaps full { true, true, true, true };
+    const char* cfgText = "redundancy.enabled = true\n"
+                          "redundancy.default_heartbeat_ticks = 400\n"
+                          "redundancy.default_inflight_ticks = 40\n"
+                          "group.drv.service_id = 1\n"
+                          "group.drv.voters = 1\n"
+                          "group.drv.quorum = 1\n"
+                          "group.drv.standbys = 1\n"
+                          "group.drv.inflight_ticks = 25\n"
+                          "group.net.service_id = 4\n"
+                          "group.net.voters = 2\n"
+                          "group.net.quorum = 2\n"
+                          "group.net.standbys = 1\n"
+                          "group.vfs.service_id = 3\n"
+                          "group.vfs.voters = 1\n"
+                          "group.vfs.quorum = 1\n"
+                          "group.vfs.standbys = 0\n"
+                          "group.vfs.inflight_ticks = 0\n";
+
+    RedundancyRuntimeConfig parsed {};
+    ASSERT_TRUE(RedundancyConfigParser::parse(asSpan(cfgText), full, parsed));
+    EXPECT_EQ(parsed.defaultHeartbeatTicks, 400ULL);
+    EXPECT_EQ(parsed.defaultInflightTicks, 40ULL);
+    EXPECT_EQ(parsed.groups[0].inflightTimeoutTicks, 25ULL);
+    EXPECT_EQ(parsed.groups[1].inflightTimeoutTicks, 40ULL);
+    EXPECT_EQ(parsed.groups[2].inflightTimeoutTicks, 0ULL);
+    EXPECT_EQ(RedundancyConfigParser::recommendedIdleWakeTicks(0ULL), 0ULL);
+    EXPECT_EQ(RedundancyConfigParser::recommendedIdleWakeTicks(1ULL), 1ULL);
+    EXPECT_EQ(RedundancyConfigParser::recommendedIdleWakeTicks(50ULL), 25ULL);
+    EXPECT_EQ(RedundancyConfigParser::recommendedIdleWakeTicks(500ULL), 250ULL);
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("redundancy.default_inflight_ticks = 9999999\n"), full, parsed));
+    EXPECT_FALSE(RedundancyConfigParser::parse(asSpan("group.drv.inflight_ticks = bad\n"), full, parsed));
+}
+
+TEST(RedundancyGroupTest, EnforcesHybridIdentityHeartbeatAndInflightDeadlines)
+{
+    RedundancyGroupTable<2U> table {};
+    RedundancyGroupSpec spec   = makeSpec(1U, 1U, 1U, 1U, false);
+    spec.heartbeatTimeoutTicks = 500ULL;
+    spec.inflightTimeoutTicks  = 20ULL;
+    ASSERT_TRUE(table.configureGroup(spec, 4U));
+    ASSERT_TRUE(table.attachReplica(1U, 0U, 10ULL, 0x1000ULL, 1ULL));
+    ASSERT_TRUE(table.attachReplica(1U, 1U, 11ULL, 0x2000ULL, 1ULL));
+
+    uint64_t wakeTicks = 0ULL;
+    EXPECT_FALSE(table.recordHeartbeatByIdentity(0ULL, 0x1000ULL, 10ULL, wakeTicks));
+    EXPECT_FALSE(table.recordHeartbeatByIdentity(10ULL, 0x9999ULL, 10ULL, wakeTicks));
+    EXPECT_TRUE(table.recordHeartbeatByIdentity(10ULL, 0x1000ULL, 100ULL, wakeTicks));
+    EXPECT_EQ(wakeTicks, 250ULL);
+    EXPECT_TRUE(table.recordHeartbeatByIdentity(11ULL, 0x2000ULL, 100ULL, wakeTicks));
+    EXPECT_EQ(wakeTicks, 250ULL);
+
+    // Distinct rapid requests reset the in-flight start tick and do not trip.
+    ASSERT_TRUE(table.updateReplicaInflight(1U, 0U, true, 1ULL, 110ULL));
+    EXPECT_EQ(table.checkHeartbeats(125ULL), 0U);
+    ASSERT_TRUE(table.updateReplicaInflight(1U, 0U, true, 2ULL, 125ULL));
+    EXPECT_EQ(table.checkHeartbeats(140ULL), 0U);
+    ASSERT_TRUE(table.updateReplicaInflight(1U, 0U, false, 2ULL, 141ULL));
+    EXPECT_EQ(table.checkHeartbeats(200ULL), 0U);
+
+    // Stuck in-flight request (same seq) trips InflightTimeout before idle deadline.
+    ASSERT_TRUE(table.updateReplicaInflight(1U, 0U, true, 3ULL, 210ULL));
+    uint64_t expired[2] {};
+    EXPECT_EQ(table.checkHeartbeats(231ULL, expired, 2U), 1U);
+    EXPECT_EQ(expired[0], 0x1000ULL);
+    const RedundancyGroup* const g = table.findGroup(1U);
+    ASSERT_NE(g, nullptr);
+    EXPECT_EQ(g->replicas[0].role, ReplicaRole::Quarantined);
+    EXPECT_EQ(g->replicas[0].lastFault, FaultReason::InflightTimeout);
+    EXPECT_EQ(g->replicas[1].role, ReplicaRole::ActivePrimary);
+    EXPECT_FALSE(table.recordHeartbeatByIdentity(10ULL, 0x1000ULL, 240ULL, wakeTicks));
+
+    victorios::sys::StandbyFailoverController ctrl {};
+    ASSERT_TRUE(ctrl.arm(0x1000ULL, 0x2000ULL));
+    EXPECT_FALSE(ctrl.notifyHeartbeatTimeout(0x9999ULL));
+    EXPECT_TRUE(ctrl.notifyHeartbeatTimeout(0x1000ULL));
+    bool reportCrash = false;
+    EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), victorios::sys::FailoverStep::RevokePrimary);
+    EXPECT_FALSE(reportCrash);
+    EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), victorios::sys::FailoverStep::PromoteStandby);
+}
+
 } // namespace

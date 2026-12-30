@@ -351,10 +351,11 @@ int64_t handleIpcSend(victorios::sched::ThreadControlBlock* cur, const victorios
 /// @param cur Active receiver thread.
 /// @param epIdx Endpoint index resolved from capability.
 /// @param kernelMsg Output received message buffer.
+/// @param timeoutTicks Optional receive deadline in scheduler ticks (`0` blocks indefinitely).
 /// @return Receive result code or negative kernel errno status marker.
 /// @satisfies VICTORIOS-IPC-001-08
-victorios::ipc::IpcResult performLockedIpcReceive(
-    victorios::sched::ThreadControlBlock* cur, size_t epIdx, victorios::ipc::IpcMessage& kernelMsg) noexcept
+victorios::ipc::IpcResult performLockedIpcReceive(victorios::sched::ThreadControlBlock* cur, size_t epIdx,
+    victorios::ipc::IpcMessage& kernelMsg, uint64_t timeoutTicks) noexcept
 {
     KernelState& st                                  = kernelState();
     victorios::ipc::IpcResult res                    = victorios::ipc::IpcResult::InvalidArg;
@@ -371,12 +372,16 @@ victorios::ipc::IpcResult performLockedIpcReceive(
         victorios::smp::OptionalPreDisabledLockGuard cnodeGuard(st.cnodeLock, ep->frontSenderHasCapGrant());
         res = ep->receive(cur, kernelMsg, st.scheduler);
         if (res == victorios::ipc::IpcResult::Blocked) {
+            cur->wakeTimedOut = false;
+            cur->sleepDeadlineTick
+                = timeoutTicks > 0ULL ? (__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) + timeoutTicks) : 0ULL;
             nextThread = st.scheduler.scheduleNextForCpu(currentCpuId(), false);
         }
     }
     if ((res == victorios::ipc::IpcResult::Blocked) && (nextThread != nullptr) && (nextThread != cur)) {
         switchToThreadPreDisabled(cur, nextThread);
     }
+    cur->sleepDeadlineTick = 0ULL;
     return res;
 }
 
@@ -401,13 +406,16 @@ int64_t handleIpcReceive(victorios::sched::ThreadControlBlock* cur, const victor
         return victorios::abi::kErrBadCap;
     }
     victorios::ipc::IpcMessage kernelMsg {};
-    const victorios::ipc::IpcResult res = performLockedIpcReceive(cur, epIdx, kernelMsg);
+    const victorios::ipc::IpcResult res = performLockedIpcReceive(cur, epIdx, kernelMsg, frame->arg2);
     if ((res != victorios::ipc::IpcResult::Blocked) && (res != victorios::ipc::IpcResult::Delivered)) {
         return mapIpcError(res);
     }
     if ((res == victorios::ipc::IpcResult::Blocked) && unlinkIfSpuriousIpcWake(cur, epIdx)) {
-        return victorios::abi::kErrIntr;
+        const bool timedOut = cur->wakeTimedOut;
+        cur->wakeTimedOut   = false;
+        return timedOut ? victorios::abi::kErrTimedOut : victorios::abi::kErrIntr;
     }
+    cur->wakeTimedOut = false;
     return copyToUserObj(frame->arg1, kernelMsg) ? 0LL : victorios::abi::kErrFault;
 }
 

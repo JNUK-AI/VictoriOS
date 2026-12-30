@@ -19,7 +19,7 @@ package VictoriosRedundancyRequirements {
             clause = "VICTORIOS-REDUND-001-01";
             normType = "shall";
         }
-        doc /* The configuration parser shall validate redundancy tuples, clamp build ceilings, and reject malformed entries. */
+        doc /* The configuration parser shall validate redundancy tuples, hybrid watchdog deadlines, and build ceilings. */
     }
 
     requirement def <'VICTORIOS-REDUND-001-02'> RedundancyConfigAndQuorumVotingLeaf02 {
@@ -49,7 +49,7 @@ package VictoriosRedundancyRequirements {
             clause = "VICTORIOS-REDUND-002-01";
             normType = "shall";
         }
-        doc /* The group table shall revoke failing replicas before promoting standby shadows or Simplex fallback. */
+        doc /* The group table shall revoke failing, expired, or stalled replicas before promoting standbys or Simplex fallback. */
     }
 
     requirement def <'VICTORIOS-REDUND-002-02'> RedundancyGroupLifecycleAndSupervisionLeaf02 {
@@ -109,7 +109,7 @@ package VictoriosRedundancyRequirements {
             clause = "Sec. A.2";
             normType = "shall";
         }
-        doc /* The syscall ABI shall expose RedundancyInfo with the eighty-byte RedundancyTelemetry structure. */
+        doc /* The syscall ABI shall expose RedundancyInfo and kernel-authenticated RedundancyHeartbeat operations. */
     }
 
     requirement def <'VICTORIOS-REDUND-003-03'> KernelRedundancyRuntimeAndTelemetryLeaf03 {

@@ -72,11 +72,22 @@ PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
     "aging_ram": (
         ("boot.screen = quick", "kernel.codec = secded64", "servers.codec = secded64", "userspace.codec = crc32c"),
-        ("redundancy.enabled = true", "group.net.voters = 2", "group.vfs.voters = 1"),
+        (
+            "redundancy.enabled = true",
+            "redundancy.default_inflight_ticks = 50",
+            "group.net.voters = 2",
+            "group.vfs.voters = 1",
+        ),
     ),
     "extreme_assurance": (
         ("boot.screen = march_clflush", "servers.codec = replica_crc", "userspace.codec = secded64"),
-        ("redundancy.enabled = true", "group.net.voters = 2", "group.vfs.voters = 3", "group.vfs.quorum = 2"),
+        (
+            "redundancy.enabled = true",
+            "redundancy.default_inflight_ticks = 25",
+            "group.net.voters = 2",
+            "group.vfs.voters = 3",
+            "group.vfs.quorum = 2",
+        ),
     ),
 }
 
@@ -150,12 +161,12 @@ def _disable_edac_scrub(payload: bytes) -> bytes:
     return updated.encode("utf-8")
 
 
-def _raise_heartbeat_timeout(payload: bytes) -> bytes:
-    """Patch etc/redundancy.conf so idle replicas do not expire during sleep 1."""
+def _set_tight_heartbeat_timeout(payload: bytes) -> bytes:
+    """Set heartbeat_ticks to 50 (0.5 s) so sleep 1 (1.0 s) proves live periodic heartbeats."""
     text = payload.decode("utf-8")
-    updated = text.replace("redundancy.default_heartbeat_ticks = 50", "redundancy.default_heartbeat_ticks = 500")
+    updated = text.replace("redundancy.default_heartbeat_ticks = 500", "redundancy.default_heartbeat_ticks = 50")
     if updated == text:
-        raise ValueError("Expected redundancy.default_heartbeat_ticks = 50 in etc/redundancy.conf")
+        raise ValueError("Expected redundancy.default_heartbeat_ticks = 500 in etc/redundancy.conf")
     return updated.encode("utf-8")
 
 
@@ -174,7 +185,7 @@ def _build_fault_inject_ramdisk(
         fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
     ) as zout:
         edac_payload = _disable_edac_scrub(zin.extractfile("etc/edac.conf").read()) if disable_scrub else None
-        red_payload = _raise_heartbeat_timeout(zin.extractfile("etc/redundancy.conf").read())
+        red_payload = _set_tight_heartbeat_timeout(zin.extractfile("etc/redundancy.conf").read())
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue

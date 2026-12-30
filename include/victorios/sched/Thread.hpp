@@ -84,6 +84,8 @@ struct ThreadControlBlock {
     uint64_t replyTargetTid { kInvalidTid };
     /// @brief Cached pointer to the blocked caller paired with `replyTargetTid` for `O(1)` reply.
     ThreadControlBlock* replyTargetPtr { nullptr };
+    /// @brief Monotonic sequence counter incremented when a synchronous IPC call binds `replyTargetTid`.
+    uint64_t inflightSeq { 0ULL };
     /// @brief Thread identifier of the server expected to reply to this blocked caller.
     uint64_t awaitedServerTid { kInvalidTid };
     /// @brief True when the server exited while this caller was waiting for an IPC reply.

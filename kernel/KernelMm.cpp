@@ -618,6 +618,9 @@ bool dispatchMmAuxSyscall(
     case victorios::abi::SyscallNumber::RedundancyInfo:
         outRet = handleRedundancyInfo(cur, frame);
         return true;
+    case victorios::abi::SyscallNumber::RedundancyHeartbeat:
+        outRet = handleRedundancyHeartbeat(cur);
+        return true;
     case victorios::abi::SyscallNumber::QueryVirtPhys:
         outRet = victorios::abi::kErrPermission;
         return true;

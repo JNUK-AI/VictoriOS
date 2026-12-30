@@ -39,14 +39,16 @@ int main()
     victorios::sys::RedundancyGroupTable<2U> table {};
 
     victorios::sys::RedundancyGroupSpec primarySpec {};
-    primarySpec.serviceId             = 1U;
-    primarySpec.voters                = 1U;
-    primarySpec.quorum                = 1U;
-    primarySpec.standbys              = 1U;
-    primarySpec.heartbeatTimeoutTicks = 10ULL;
-    primarySpec.autoCutoverOnEdacUe   = true;
-    primarySpec.distinctCpuAffinity   = true;
-    primarySpec.enabled               = true;
+    primarySpec.serviceId                 = 1U;
+    primarySpec.voters                    = 1U;
+    primarySpec.quorum                    = 1U;
+    primarySpec.standbys                  = 1U;
+    primarySpec.heartbeatTimeoutTicks     = 10ULL;
+    primarySpec.inflightTimeoutTicks      = 5ULL;
+    primarySpec.inflightTimeoutConfigured = true;
+    primarySpec.autoCutoverOnEdacUe       = true;
+    primarySpec.distinctCpuAffinity       = true;
+    primarySpec.enabled                   = true;
     VICTORIOS_VERIFY_ASSERT(table.configureGroup(primarySpec, 4U));
     VICTORIOS_VERIFY_ASSERT(table.attachReplica(1U, 0U, 100ULL, 0x1000ULL, 1ULL));
     VICTORIOS_VERIFY_ASSERT(table.attachReplica(1U, 1U, 101ULL, 0x2000ULL, 1ULL));
@@ -57,7 +59,17 @@ int main()
     VICTORIOS_VERIFY_ASSERT(table.countOpenOutputGates(1U) == 1U);
     VICTORIOS_VERIFY_ASSERT(table.checkHeartbeats(30ULL) == 1U);
     VICTORIOS_VERIFY_ASSERT(table.replenishStandby(1U, 0U, 102ULL, 0x3000ULL, 31ULL));
-    VICTORIOS_VERIFY_ASSERT(table.reportReplicaFault(1U, 0U, victorios::sys::FaultReason::ManualRevoke, 32ULL));
+    uint64_t hbWake = 0ULL;
+    VICTORIOS_VERIFY_ASSERT(table.recordHeartbeatByIdentity(102ULL, 0x3000ULL, 32ULL, hbWake));
+    VICTORIOS_VERIFY_ASSERT(hbWake == 5ULL);
+    VICTORIOS_VERIFY_ASSERT(table.updateReplicaInflight(1U, 0U, true, 1ULL, 33ULL));
+    VICTORIOS_VERIFY_ASSERT(table.reportReplicaFault(1U, 0U, victorios::sys::FaultReason::ManualRevoke, 34ULL));
+    VICTORIOS_VERIFY_ASSERT(table.attachReplica(1U, 0U, 103ULL, 0x2000ULL, 34ULL));
+    VICTORIOS_VERIFY_ASSERT(table.updateReplicaInflight(1U, 0U, true, 2ULL, 35ULL));
+    uint64_t expiredPml4[1] {};
+    VICTORIOS_VERIFY_ASSERT(table.checkHeartbeats(41ULL, expiredPml4, 1U) == 1U);
+    VICTORIOS_VERIFY_ASSERT(expiredPml4[0] == 0x2000ULL);
+    VICTORIOS_VERIFY_ASSERT(table.findGroup(1U)->replicas[0].lastFault == victorios::sys::FaultReason::InflightTimeout);
 
     victorios::sys::RedundancyGroupSpec tmrSpec {};
     tmrSpec.serviceId             = 3U;
@@ -101,7 +113,7 @@ int main()
     const bool symStandbyOnCpu = (__VERIFIER_nondet_uint() & 1U) != 0U;
     bool reportCrash           = false;
     if (symUeMode) {
-        VICTORIOS_VERIFY_ASSERT(fc.notifyEdacUe(0x1000ULL));
+        VICTORIOS_VERIFY_ASSERT(fc.notifyEdacUe(0x1000ULL) || fc.notifyHeartbeatTimeout(0x1000ULL));
         VICTORIOS_VERIFY_ASSERT(
             fc.pollFailover(false, symPrimaryOnCpu, reportCrash) == victorios::sys::FailoverStep::RevokePrimary);
         VICTORIOS_VERIFY_ASSERT(!reportCrash);

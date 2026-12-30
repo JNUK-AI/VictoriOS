@@ -139,8 +139,9 @@ void initRedundancySubsystem(victorios::types::Span<const uint8_t> tarSpan) noex
         kernelBss().redundancyTable.reset();
         const uint32_t cpus = st.configuredCpuCount == 0U ? 1U : st.configuredCpuCount;
         for (size_t i = 0U; i < st.redundancyConfig.groupCount; ++i) {
-            [[maybe_unused]] const bool ok
-                = kernelBss().redundancyTable.configureGroup(st.redundancyConfig.groups[i], cpus);
+            if (!kernelBss().redundancyTable.configureGroup(st.redundancyConfig.groups[i], cpus)) {
+                g_console.writeString("[VICTORIOS] WARN: redundancy group rejected\n");
+            }
         }
         st.redundancyInitialized = caps.enabled && st.redundancyConfig.enabled;
     }
@@ -215,7 +216,9 @@ void redundancyHeartbeatTick(uint64_t nowTick) noexcept
     if (!st.redundancyInitialized || !st.redundancyLock.tryLock()) {
         return;
     }
-    [[maybe_unused]] const size_t tripped = kernelBss().redundancyTable.checkHeartbeats(nowTick);
+    if (kernelBss().redundancyTable.checkHeartbeats(nowTick) > 0U) {
+        g_console.writeString("[VICTORIOS] Redundancy heartbeat timeout\n");
+    }
     st.redundancyLock.unlock();
 }
 

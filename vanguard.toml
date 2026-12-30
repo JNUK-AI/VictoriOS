@@ -1003,6 +1003,7 @@ clang_workers = 0
 clang_max_json_mb = 2048
 use_clang_ast = true
 forbid_void_cast_calls = true
+forbid_maybe_unused_call_discard = true
 forbid_overflow_prone_ceil_div = true
 forbid_lossy_status_collapse = true
 forbid_inclusive_span_overflow = true

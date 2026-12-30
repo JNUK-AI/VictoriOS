@@ -73,14 +73,14 @@ void runBootDramScreen(victorios::mm::PhysicalAllocator& pmm, KernelPageBackend&
             ++screened;
             if (!passed) {
                 victorios::smp::ScopedLockGuard pmmGuard(st.pmmLock);
-                [[maybe_unused]] const bool qOk = pmm.quarantineFrame(phys);
+                [[maybe_unused]] const bool qOk = pmm.quarantineFrame(phys); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
             } else {
                 passedBatch[batchCount++] = phys;
             }
         }
         victorios::smp::ScopedLockGuard pmmGuard(st.pmmLock);
         for (size_t i = 0U; i < batchCount; ++i) {
-            [[maybe_unused]] const bool freed = pmm.freeFrame(passedBatch[i]);
+            [[maybe_unused]] const bool freed = pmm.freeFrame(passedBatch[i]); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - return screened frame
         }
     }
 }
@@ -129,8 +129,7 @@ bool testSecDedPageSelfTest(victorios::mm::EdacPageTracker<4U, X86CacheFlushPoli
     const victorios::mm::EdacStatus st1 = tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, true);
     const bool ok = (st1 == victorios::mm::EdacStatus::Corrected) && (words[17] == 0xFEDCBA9876543210ULL)
         && tracker.slotAt(static_cast<size_t>(slot))->migrationPending;
-    [[maybe_unused]] const bool removed = tracker.unregisterPage(0x1000ULL, 0x2000ULL, pageBackend);
-    return ok;
+    return tracker.unregisterPage(0x1000ULL, 0x2000ULL, pageBackend) && ok;
 }
 
 /// @brief Verify `ReplicaCrc` burst-error recovery from the distant replica frame.
@@ -157,8 +156,7 @@ bool testReplicaPageSelfTest(victorios::mm::EdacPageTracker<4U, X86CacheFlushPol
     }
     const victorios::mm::EdacStatus st2 = tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, true);
     const bool ok                       = (st2 == victorios::mm::EdacStatus::Corrected) && (words[0] == 0x0123456789ABCDEFULL);
-    [[maybe_unused]] const bool removed = tracker.unregisterPage(0x1000ULL, 0x3000ULL, pageBackend);
-    return ok;
+    return tracker.unregisterPage(0x1000ULL, 0x3000ULL, pageBackend) && ok;
 }
 
 /// @brief Verify `Crc32c` fast userspace tier detects single-bit corruption.
@@ -182,8 +180,7 @@ bool testCrcPageSelfTest(victorios::mm::EdacPageTracker<4U, X86CacheFlushPolicy>
     words[0] ^= 1ULL;
     const bool ok = tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, false)
         == victorios::mm::EdacStatus::Uncorrectable;
-    [[maybe_unused]] const bool removed = tracker.unregisterPage(0x1000ULL, 0x4000ULL, pageBackend);
-    return ok;
+    return tracker.unregisterPage(0x1000ULL, 0x4000ULL, pageBackend) && ok;
 }
 
 /// @brief Verify `SecDed64` page healing, live migration trigger, and `ReplicaCrc` burst recovery.
@@ -205,8 +202,7 @@ bool testPageCodecsSelfTest(KernelPageBackend& pageBackend) noexcept
     const bool ok1                      = testSecDedPageSelfTest(localTracker, pPhys, words, pageBackend);
     const bool ok2                      = ok1 && testReplicaPageSelfTest(localTracker, pPhys, words, pageBackend);
     const bool ok3                      = ok2 && testCrcPageSelfTest(localTracker, pPhys, words, pageBackend);
-    [[maybe_unused]] const bool freed   = pageBackend.freeFrame(pPhys);
-    return ok3;
+    return pageBackend.freeFrame(pPhys) && ok3;
 }
 
 /// @brief Verify `EdacStepWindow` and `strict_trap` sealed Page Table Entry (PTE) flag helpers.
@@ -249,7 +245,7 @@ void deliverUserEdacSigBus(victorios::sched::ThreadControlBlock* cur, victorios:
     info.valueOrAddr = pageVirt;
     {
         victorios::smp::ScopedLockGuard sigGuard(kernelState().signalLock);
-        [[maybe_unused]] const bool qOk = kernelState().signalTables[cur->signalTableIdx].enqueueSignal(info);
+        [[maybe_unused]] const bool qOk = kernelState().signalTables[cur->signalTableIdx].enqueueSignal(info); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - signal queue may be full
     }
     deliverPendingSignalFromInterrupt(cur, frame);
 }
@@ -308,22 +304,22 @@ void migratePrimarySlotFrame(size_t slotIdx) noexcept
     uint64_t curPhys  = 0ULL;
     uint64_t curFlags = 0ULL;
     if (!mapper.peekLeaf4K(pml4, virtAddr, curPhys, curFlags) || (curPhys != oldPhys)) {
-        [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newPhys);
+        [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newPhys); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
         return;
     }
     __builtin_memcpy(
         st.activePageBackend->physToVirt(newPhys), st.activePageBackend->physToVirt(oldPhys), victorios::mm::kPageSize4K);
     if (!mapper.updateLeaf4KFlags(pml4, virtAddr, newPhys, curFlags)) {
-        [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newPhys);
+        [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newPhys); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
         return;
     }
     broadcastTlbShootdownRange(pml4, virtAddr, 1ULL);
     {
         victorios::smp::ScopedLockGuard edacGuard(st.edacLock);
-        [[maybe_unused]] const bool done = bss.edacTracker.completeMigration(slotIdx, newPhys);
+        if (!bss.edacTracker.completeMigration(slotIdx, newPhys)) { return; }
     }
     victorios::smp::ScopedLockGuard pmmGuard(st.pmmLock);
-    [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldPhys);
+    [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldPhys); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
 }
 
 /// @brief Replace one slot's replica physical frame and quarantine the old replica.
@@ -352,12 +348,12 @@ void migrateReplicaSlotFrame(size_t slotIdx) noexcept
         migrated = bss.edacTracker.completeReplicaMigration(slotIdx, newReplica, *st.activePageBackend);
     }
     if (!migrated) {
-        [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newReplica);
+        [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newReplica); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
         return;
     }
     if (oldReplica != 0ULL) {
         victorios::smp::ScopedLockGuard pmmGuard(st.pmmLock);
-        [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldReplica);
+        [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldReplica); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
     }
 }
 
@@ -444,7 +440,7 @@ void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::typ
     }
     for (size_t i = 0U; i < st.edacConfig.badRangeCount; ++i) {
         victorios::smp::ScopedLockGuard pmmGuard(st.pmmLock);
-        [[maybe_unused]] const size_t count = pmm.quarantineRange(
+        [[maybe_unused]] const size_t count = pmm.quarantineRange( // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent range quarantine
             st.edacConfig.badRanges[i].startPhys, st.edacConfig.badRanges[i].endPhys);
     }
     runBootDramScreen(pmm, pageBackend);
@@ -553,8 +549,7 @@ void armStrictTrapStepIfNeeded(victorios::sched::ThreadControlBlock* cur,
         || (cur->schedIndex >= victorios::sched::kMaxThreads)) {
         return;
     }
-    [[maybe_unused]] const bool added
-        = kernelState().edacStepWindows[cur->schedIndex].beginOrExtend(static_cast<uint32_t>(slotIdx), slot->virtAddr);
+    if (!kernelState().edacStepWindows[cur->schedIndex].beginOrExtend(static_cast<uint32_t>(slotIdx), slot->virtAddr)) { return; }
     frame->rflags |= (1ULL << 8U);
 }
 
@@ -602,7 +597,7 @@ EdacFaultResult resolveSealedLeafLocked(victorios::sched::ThreadControlBlock* cu
     }
     victorios::mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
     const uint64_t openFlags       = victorios::mm::computeUnsealedPteFlags(slot->origFlags);
-    [[maybe_unused]] const bool ok = mapper.updateLeaf4KFlags(cur->pml4Physical, pageVirt, phys, openFlags);
+    if (!mapper.updateLeaf4KFlags(cur->pml4Physical, pageVirt, phys, openFlags)) { return res; }
     slot->sealed                   = false;
     asm volatile("invlpg (%0)" : : "r"(pageVirt) : "memory");
     armStrictTrapStepIfNeeded(cur, frame, slot, slotIdx);
@@ -752,7 +747,7 @@ void edacUnregisterPage(uint64_t pml4Phys, uint64_t pageVirt) noexcept
         return;
     }
     victorios::smp::ScopedLockGuard edacGuard(st.edacLock);
-    [[maybe_unused]] const bool removed = kernelBss().edacTracker.unregisterPage(pml4Phys, pageVirt, *st.activePageBackend);
+    [[maybe_unused]] const bool removed = kernelBss().edacTracker.unregisterPage(pml4Phys, pageVirt, *st.activePageBackend); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - best-effort unregistration
 }
 
 /// @brief Unregister every tracked page belonging to an exiting `PML4` address space.
@@ -764,7 +759,7 @@ void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept
         return;
     }
     victorios::smp::ScopedLockGuard edacGuard(st.edacLock);
-    [[maybe_unused]] const size_t count = kernelBss().edacTracker.unregisterAddressSpace(pml4Phys, *st.activePageBackend);
+    [[maybe_unused]] const size_t count = kernelBss().edacTracker.unregisterAddressSpace(pml4Phys, *st.activePageBackend); // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - best-effort teardown
 }
 
 /// @brief Copy live `EdacTelemetry` counters into the Ring-3 buffer requested by `SyscallNumber::EdacInfo`.

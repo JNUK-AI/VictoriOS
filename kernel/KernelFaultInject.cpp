@@ -46,6 +46,7 @@ uint64_t mapAndRegisterFaultPage(uint64_t pml4Phys, uint64_t virtAddr, const vic
     const uint64_t flags  = victorios::mm::kFlagUser | victorios::mm::kFlagWritable | victorios::mm::kFlagNoExecute;
     victorios::mm::PageTableMapper<KernelPageBackend> mapper(pageBackend);
     if (!mapper.mapPage4K(pml4Phys, virtAddr, phys, flags)) {
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
         [[maybe_unused]] const bool freed = pageBackend.freeFrame(phys);
         return 0ULL;
     }
@@ -140,6 +141,7 @@ bool runLiveReplicaBurstHeal(uint64_t testPml4, KernelPageBackend& pageBackend) 
     const uint64_t flags = victorios::mm::kFlagUser | victorios::mm::kFlagWritable | victorios::mm::kFlagNoExecute;
     victorios::mm::PageTableMapper<KernelPageBackend> mapper(pageBackend);
     if (!mapper.mapPage4K(testPml4, kFaultBurstVirt, oldPhys, flags)) {
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
         [[maybe_unused]] const bool freed = pageBackend.freeFrame(oldPhys);
         return false;
     }
@@ -255,9 +257,11 @@ void runLiveReliabilityFaultInjection(
     const uint64_t standbyPml4 = userSpace.create(st.kernelPml4Phys);
     if ((testPml4 == 0ULL) || (standbyPml4 == 0ULL)) {
         if (testPml4 != 0ULL) {
+            // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback space teardown
             [[maybe_unused]] const bool d1 = userSpace.destroyUserSpace(testPml4);
         }
         if (standbyPml4 != 0ULL) {
+            // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback space teardown
             [[maybe_unused]] const bool d2 = userSpace.destroyUserSpace(standbyPml4);
         }
         failBoot("[VICTORIOS] Live fault-injection suite: FAIL (alloc)\n");
@@ -265,7 +269,9 @@ void runLiveReliabilityFaultInjection(
     const bool ok = runLiveCeMigrateQuarantine(testPml4, pageBackend)
         && runLiveReplicaBurstHeal(testPml4, pageBackend)
         && runLiveUeRedundancyCutover(testPml4, standbyPml4, pageBackend);
+    // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - test space teardown
     [[maybe_unused]] const bool d1 = userSpace.destroyUserSpace(testPml4);
+    // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - test space teardown
     [[maybe_unused]] const bool d2 = userSpace.destroyUserSpace(standbyPml4);
     if (!ok) {
         failBoot("[VICTORIOS] Live fault-injection suite: FAIL\n");

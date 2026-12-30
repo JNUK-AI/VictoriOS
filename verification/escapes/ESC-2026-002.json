@@ -3,7 +3,7 @@
   "escape_id": "ESC-2026-002",
   "project": "victorios",
   "observed_revision": "80d76478a063ab4d921ab06c91191243fa65c23f",
-  "vanguard_revision": "106aa350a93e2ac5280321aa3263fc2344ae8f6e",
+  "vanguard_revision": "2118de54f874fc35fe3b6f557171c3e5c25e3697",
   "environment": "native-linux-x86_64",
   "expected_behaviour": "Standby endpoint unlinking acquires per-endpoint endpointLocks[epIdx], PML4 reclamation waits until onCpu == 0, and cross-CPU failover state reads are synchronised by lock or atomics.",
   "actual_behaviour": "KernelStandby.cpp locked ipcLock while active IPC paths locked endpointLocks[epIdx], shutdownUnpromotedDrvStandby freed drvStandbyThread.pml4Physical without checking onCpu == 0, and redundancyNotifyEdacUe and maybeInjectLiveDrvUeFault read failover flags and thread state without locks or atomics.",
@@ -19,7 +19,7 @@
   "owner": "victorios-maintainers",
   "state": "prevention-pending",
   "disposition": "fixed",
-  "disposition_rationale": "Local SMP locking, off-CPU drain, and atomic state mirroring fixed in kernel/KernelStandby.cpp, kernel/KernelM6.cpp, kernel/KernelRedundancy.cpp, and include/victorios/sys/StandbyFailover.hpp. Upstream Vanguard opt-in -Wthread-safety static lock-ownership gate remains pending approval in tools/vanguard.",
+  "disposition_rationale": "Local SMP locking, off-CPU drain, and atomic state mirroring fixed in kernel/KernelStandby.cpp, kernel/KernelM6.cpp, kernel/KernelRedundancy.cpp, and include/victorios/sys/StandbyFailover.hpp. Upstream Vanguard rule CPP-TS-001 (enforce_clang_thread_safety) is implemented at 2118de54f874 and awaits Clang capability annotations on SpinLock.hpp before enabling in vanguard.toml.",
   "correction_ref": "include/victorios/sys/StandbyFailover.hpp",
   "verification_link": "tests/host/RedundancyTest.cpp",
   "evidence_refs": [

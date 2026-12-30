@@ -397,6 +397,7 @@ private:
     template <PageFrameBackend Backend> static void releaseReplica(EdacPageSlot& slot, Backend& backend) noexcept
     {
         if (slot.replicaPhys != 0ULL) {
+            // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - best-effort replica release
             [[maybe_unused]] const bool freed = backend.freeFrame(slot.replicaPhys);
             slot.replicaPhys                  = 0ULL;
         }

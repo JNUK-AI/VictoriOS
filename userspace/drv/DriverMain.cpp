@@ -713,8 +713,10 @@ static bool shouldTriggerDriverStall(const DriverContext& ctx, const victorios::
         const int64_t rc = replyAndReceiveDriver(hasPendingReply, pendingRep, req, idleTimeoutTicks);
         if ((rc == victorios::abi::kErrTimedOut) || (rc == victorios::abi::kErrIntr)) {
             hasPendingReply = false;
-            if (rc == victorios::abi::kErrIntr)
+            if (rc == victorios::abi::kErrIntr) {
+                idleTimeoutTicks = refreshDriverHeartbeat();
                 reinitHardwareAfterPromote(ctx);
+            }
             idleTimeoutTicks = refreshDriverHeartbeat();
             continue;
         }
@@ -727,6 +729,9 @@ static bool shouldTriggerDriverStall(const DriverContext& ctx, const victorios::
         }
         pendingRep      = dispatchDriverRequest(ctx, req);
         hasPendingReply = true;
+        if (idleTimeoutTicks != 0ULL) {
+            idleTimeoutTicks = refreshDriverHeartbeat();
+        }
         if (hitStall && (ctx.faultStallMode == 1U)) {
             ctx.stallTriggered = true;
             // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - reply before intentional idle stall

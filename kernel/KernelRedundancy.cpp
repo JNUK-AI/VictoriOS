@@ -177,12 +177,14 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
     size_t cut           = 0U;
     bool notifyStandby   = false;
     uint8_t votedMask    = 0U;
+    uint8_t vfsVotedMask = 0U;
     {
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         cut = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
         if (cut > 0U) {
             notifyStandby = st.drvFailover.notifyEdacUe(pml4Phys);
             votedMask     = notifyVotedNetEdacUeUnlocked(st, pml4Phys);
+            vfsVotedMask  = notifyVotedVfsEdacUeUnlocked(st, pml4Phys);
         }
     }
     if (notifyStandby) {
@@ -190,6 +192,9 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
     }
     if (votedMask != 0U) {
         __atomic_or_fetch(&st.votedNetPendingQuarantineMask, votedMask, __ATOMIC_RELEASE);
+    }
+    if (vfsVotedMask != 0U) {
+        __atomic_or_fetch(&st.votedVfsPendingQuarantineMask, vfsVotedMask, __ATOMIC_RELEASE);
     }
     return cut > 0U;
 }
@@ -202,16 +207,20 @@ bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
     if (!st.redundancyInitialized || (pml4Phys == 0ULL) || !st.redundancyLock.tryLock()) {
         return false;
     }
-    const uint64_t ticks    = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
-    const size_t cut        = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
-    const bool notify       = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
-    const uint8_t votedMask = (cut > 0U) ? notifyVotedNetEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
+    const uint64_t ticks       = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    const size_t cut           = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
+    const bool notify          = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
+    const uint8_t votedMask    = (cut > 0U) ? notifyVotedNetEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
+    const uint8_t vfsVotedMask = (cut > 0U) ? notifyVotedVfsEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
     st.redundancyLock.unlock();
     if (notify) {
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     }
     if (votedMask != 0U) {
         __atomic_or_fetch(&st.votedNetPendingQuarantineMask, votedMask, __ATOMIC_RELEASE);
+    }
+    if (vfsVotedMask != 0U) {
+        __atomic_or_fetch(&st.votedVfsPendingQuarantineMask, vfsVotedMask, __ATOMIC_RELEASE);
     }
     return cut > 0U;
 }

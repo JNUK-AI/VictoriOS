@@ -138,6 +138,7 @@ add_executable(victorios_host_tests
     tests/host/EdacTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/VotedIpcProxyTest.cpp
+    tests/host/VotedVfsProxyTest.cpp
     tests/host/Elf64Test.cpp
     tests/host/EndpointTest.cpp
     tests/host/ExecOpsTest.cpp
@@ -303,6 +304,8 @@ set(KERNEL_CPP_UNITS
     KernelStandby
     KernelVotedIpc
     KernelVotedIpcLifecycle
+    KernelVotedVfs
+    KernelVotedVfsLifecycle
     KernelFaultInject
     KernelSharedMm
     KernelSmp

@@ -216,6 +216,24 @@ int64_t handlePortIo(
     return 0LL;
 }
 
+/// @brief Read effective `CLOCK_REALTIME`, returning the frozen round clock for VFS replicas.
+/// @param cur Active calling thread.
+/// @param outSec Output whole seconds.
+/// @param outNsec Output nanoseconds.
+/// @satisfies VICTORIOS-ABI-001-10
+void readEffectiveRealtime(const victorios::sched::ThreadControlBlock* cur, int64_t& outSec, int64_t& outNsec) noexcept
+{
+    const KernelState& st = kernelState();
+    const bool useFrozen  = (cur != nullptr) && isVotedVfsReplicaPml4(cur->pml4Physical)
+        && (__atomic_load_n(&st.votedVfsWallClockFrozen, __ATOMIC_ACQUIRE) != 0U);
+    if (useFrozen) {
+        outSec  = st.votedVfsRoundWallSec;
+        outNsec = st.votedVfsRoundWallNsec;
+        return;
+    }
+    readKernelRealtime(outSec, outNsec);
+}
+
 /// @brief Read `CLOCK_REALTIME` and write optional `sec`/`nsec` outputs to Ring 3.
 /// @param cur Active caller thread.
 /// @param frame Saved syscall register frame.
@@ -226,7 +244,7 @@ int64_t handleWallClockGet(
 {
     int64_t sec  = 0LL;
     int64_t nsec = 0LL;
-    readKernelRealtime(sec, nsec);
+    readEffectiveRealtime(cur, sec, nsec);
     if (frame->arg1 != 0ULL) {
         if ((cur == nullptr) || !cur->isUser
             || !ensureUserPagesWritable(cur->pml4Physical, frame->arg1, sizeof(int64_t))
@@ -593,6 +611,32 @@ int64_t handleIrqAck(
     return st.ioApic.unmaskPin(static_cast<uint8_t>(gsi - st.ioApic.gsiBase())) ? 0LL : victorios::abi::kErrInvalidArg;
 }
 
+/// @brief Populate `kbuf` with a deterministic replica seed when `cur` belongs to a voted ensemble.
+/// @param cur Active calling thread.
+/// @param kbuf Output entropy buffer.
+/// @param n Requested byte count.
+/// @return True when filled from a deterministic replica seed.
+/// @satisfies VICTORIOS-ABI-001-10
+bool tryFillDeterministicReplicaSeed(const victorios::sched::ThreadControlBlock* cur, uint8_t* kbuf, size_t n) noexcept
+{
+    if (cur == nullptr) {
+        return false;
+    }
+    const KernelState& st = kernelState();
+    const uint8_t* seed   = nullptr;
+    if (isVotedNetActive() && isVotedNetReplicaPml4(cur->pml4Physical)) {
+        seed = st.votedNetEntropySeed;
+    } else if (isVotedVfsActive() && isVotedVfsReplicaPml4(cur->pml4Physical)) {
+        seed = st.votedVfsEntropySeed;
+    } else {
+        return false;
+    }
+    for (size_t i = 0U; i < n; ++i) {
+        kbuf[i] = seed[i % victorios::sys::kEntropyKeyBytes];
+    }
+    return true;
+}
+
 /// @brief Handle `SyscallNumber::GetEntropy`.
 /// @param cur Active calling thread.
 /// @param frame Saved syscall register frame.
@@ -613,15 +657,8 @@ int64_t handleGetEntropy(
     }
     uint8_t kbuf[victorios::sys::kMaxGetEntropyBytes] {};
     const size_t n = static_cast<size_t>(frame->arg1);
-    if ((cur != nullptr) && isVotedNetActive() && isVotedNetReplicaPml4(cur->pml4Physical)) {
-        const KernelState& st = kernelState();
-        for (size_t i = 0U; i < n; ++i) {
-            kbuf[i] = st.votedNetEntropySeed[i % victorios::sys::kEntropyKeyBytes];
-        }
-    } else if (!kernelRandomBytes(kbuf, n)) {
+    if (!tryFillDeterministicReplicaSeed(cur, kbuf, n) && !kernelRandomBytes(kbuf, n)) {
         return victorios::abi::kErrIo;
-    } else {
-        // Non-voted caller received fresh kernel entropy.
     }
     const bool ok = copyToUser(frame->arg0, kbuf, n);
     victorios::mm::zeroizeBytes(kbuf, sizeof(kbuf));

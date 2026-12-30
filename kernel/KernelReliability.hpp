@@ -257,4 +257,137 @@ int64_t executeIpcCall(victorios::sched::ThreadControlBlock* cur, const victorio
 /// @satisfies VICTORIOS-REDUND-004-07
 void reclaimVotedNetAfterDrain() noexcept;
 
+/// @brief Plant fault bits silently into one readable server page for timer-scrub detection.
+/// @param targetPml4 Target server address-space `PML4` physical address.
+/// @return True when a tracked slot was corrupted cleanly.
+/// @satisfies VICTORIOS-REDUND-005-06
+bool plantServerUeForScrub(uint64_t targetPml4) noexcept;
+
+/// @brief Inject a live scrub `EDAC UE` fault into voted `net.elf` voter slot `1` when armed.
+/// @satisfies VICTORIOS-REDUND-005-06
+void maybeInjectLiveVotedNetUeFault() noexcept;
+
+/// @brief Inject a live scrub `CRC32C UE` fault into a child user process when armed.
+/// @satisfies VICTORIOS-REDUND-005-06
+void maybeInjectLiveUserSigBusFault() noexcept;
+
+/// @brief Parameters used to launch live Active-Standby or `TMR` `vfs.elf` replicas.
+/// @satisfies VICTORIOS-REDUND-005-06
+struct VotedVfsLaunchSpec {
+    /// @brief VFS server boot module descriptor.
+    const victorios::boot::BootModule* vfsMod { nullptr };
+    /// @brief Front-door endpoint ID held by `posix.elf`.
+    uint64_t frontDoorEpId { 0ULL };
+    /// @brief Real downstream `drv.elf` endpoint object ID.
+    uint64_t drvEpId { 0ULL };
+    /// @brief Real downstream `blk.elf` endpoint object ID.
+    uint64_t blkEpId { 0ULL };
+    /// @brief Primary `posix`-to-`vfs` shared buffer frame ID.
+    uint64_t posixVfsFrameId { 0ULL };
+    /// @brief Real `vfs`-to-`drv` shared buffer frame ID.
+    uint64_t vfsDrvFrameId { 0ULL };
+    /// @brief Real `vfs`-to-`blk` shared buffer frame ID.
+    uint64_t vfsBlkFrameId { 0ULL };
+    /// @brief Extra `posix`-to-`vfs` worker buffer frame IDs.
+    uint64_t extraVfsFrameIds[victorios::ipc::kMaxServerWorkers - 1U] {};
+};
+
+/// @brief Provision isolated Active-Standby or `TMR` `vfs.elf` replicas when `group 3` configures `V + S >= 2`.
+/// @param pageBackend Active physical page backend.
+/// @param userSpace Active user address-space helper.
+/// @param spec Launch resources for the replicated VFS ensemble.
+/// @return True when setup succeeded or replication is disabled by policy.
+/// @satisfies VICTORIOS-REDUND-005-06
+bool initVotedVfsReplicas(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
+    const VotedVfsLaunchSpec& spec) noexcept;
+
+/// @brief Return the `ThreadControlBlock` bound to replicated `vfs.elf` slot `slot` (`0..3`).
+/// @param slot Replica slot index (`0..3`).
+/// @return Mutable thread control block reference.
+/// @satisfies VICTORIOS-REDUND-005-06
+victorios::sched::ThreadControlBlock& votedVfsThreadForSlot(uint8_t slot) noexcept;
+
+/// @brief Return true atomically when live replicated `vfs.elf` IPC is active.
+/// @return Active voted-VFS flag.
+/// @satisfies VICTORIOS-REDUND-005-06
+bool isVotedVfsActive() noexcept;
+
+/// @brief Return true atomically when `epId` is the intercepted `vfs.elf` front door.
+/// @param epId Candidate endpoint object ID.
+/// @return True when `executeIpcCall` must route through `KernelVotedVfs.cpp`.
+/// @satisfies VICTORIOS-REDUND-005-06
+bool isVotedVfsFrontDoorEndpoint(uint64_t epId) noexcept;
+
+/// @brief Return true atomically when `epId` is an outbound `drv`/`blk` proxy endpoint for `vfs.elf`.
+/// @param epId Candidate endpoint object ID.
+/// @return True when `executeIpcCall` must route through outbound replay.
+/// @satisfies VICTORIOS-REDUND-005-06
+bool isVotedVfsOutboundProxyEndpoint(uint64_t epId) noexcept;
+
+/// @brief Return true when `pml4Phys` belongs to any active replicated `vfs.elf` slot.
+/// @param pml4Phys Caller address-space `PML4` physical address.
+/// @return True for deterministic entropy and frozen wall-clock reads.
+/// @satisfies VICTORIOS-REDUND-005-11
+bool isVotedVfsReplicaPml4(uint64_t pml4Phys) noexcept;
+
+/// @brief Quarantine the replicated `vfs.elf` slot owning `pml4Phys` under `st.redundancyLock`.
+/// @param st Global kernel state owning `redundancyLock` and `votedVfsProxy`.
+/// @param pml4Phys Physical `PML4` address experiencing an uncorrectable `EDAC` fault.
+/// @return Bitmask of the quarantined slot, or zero when unmatched.
+/// @satisfies VICTORIOS-REDUND-005-06
+uint8_t notifyVotedVfsEdacUeUnlocked(KernelState& st, uint64_t pml4Phys) noexcept VICTORIOS_REQUIRES(st.redundancyLock);
+
+/// @brief Add extra replicated `vfs.elf` threads to the global scheduler.
+/// @return True when all extra replicas were added cleanly.
+/// @satisfies VICTORIOS-REDUND-005-11
+bool registerVotedVfsInScheduler() noexcept;
+
+/// @brief Intercept an outbound `drv.elf` or `blk.elf` IPC call from a replicated `vfs.elf` slot.
+/// @param cur Calling `vfs.elf` replica thread.
+/// @param cap Proxy endpoint capability snapshot.
+/// @param reqCopy Request message payload.
+/// @param kernelReply Output reply message payload.
+/// @param allowGrant True when capability transfer is permitted.
+/// @return Zero on success or negative kernel errno.
+/// @satisfies VICTORIOS-REDUND-005-11
+int64_t executeVotedVfsOutboundCall(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
+    const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply, bool allowGrant) noexcept;
+
+/// @brief Linearise, freeze wall clock, fan out, vote, and commit one synchronous `vfs.elf` IPC call.
+/// @param cur Active caller thread (`posix.elf`).
+/// @param cap Front-door endpoint capability snapshot.
+/// @param reqCopy Request message payload.
+/// @param kernelReply Output winning reply message.
+/// @param allowGrant True when capability transfer is permitted (`IpcCall`).
+/// @return Zero on success or negative kernel errno.
+/// @satisfies VICTORIOS-REDUND-005-11
+int64_t executeVotedVfsCall(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
+    const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply, bool allowGrant) noexcept;
+
+/// @brief Tear down any dissenting or EDAC-faulted replicated `vfs.elf` slots.
+/// @satisfies VICTORIOS-REDUND-005-11
+void serviceVotedVfsQuarantine() noexcept;
+
+/// @brief Return true while any non-quarantined replicated `vfs.elf` slot has not yet exited.
+/// @return Active voted-VFS ensemble flag.
+/// @satisfies VICTORIOS-REDUND-005-11
+bool isVotedVfsEnsembleActive() noexcept;
+
+/// @brief Return true when every non-quarantined replicated `vfs.elf` slot exited with status zero.
+/// @return Clean-exit status flag.
+/// @satisfies VICTORIOS-REDUND-005-11
+bool didVotedVfsExitZero() noexcept;
+
+/// @brief Stop any remaining un-exited replicated `vfs.elf` threads before AP drain at shutdown.
+/// @satisfies VICTORIOS-REDUND-005-11
+void shutdownUnpromotedVotedVfsReplicas() noexcept;
+
+/// @brief Inject a live scrub `EDAC UE` fault into a replicated `vfs.elf` slot when armed.
+/// @satisfies VICTORIOS-REDUND-005-11
+void maybeInjectLiveVotedVfsUeFault() noexcept;
+
+/// @brief Reclaim extra replicated `vfs.elf` `EDAC`, scheduler, FPU, and `PML4` state after AP drain.
+/// @satisfies VICTORIOS-REDUND-005-11
+void reclaimVotedVfsAfterDrain() noexcept;
+
 } // namespace victorios::kernel

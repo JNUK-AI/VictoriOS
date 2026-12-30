@@ -229,4 +229,231 @@ package VictoriosRedundancyVotingVerify {
             verify requirement req : LiveVotedIpcAndStandbyRespawnLeaf11;
         }
     }
+
+    verification def TraceRedund005 {
+        doc /* Traces requirement VICTORIOS-REDUND-005 to voted VFS and EDAC containment tests. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/VotedVfsProxy.hpp, kernel/KernelVotedVfs.cpp, kernel/KernelVotedVfsLifecycle.cpp, kernel/KernelReliability.hpp, kernel/KernelEdac.cpp, kernel/KernelVotedIpcLifecycle.cpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/voted_vfs_proxy_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainment;
+        }
+    }
+
+    verification def TraceRedund00501 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-01 to VotedVfsProxy.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-01";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/VotedVfsProxy.hpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/voted_vfs_proxy_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/host/VotedVfsProxyTest.cpp";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf01;
+        }
+    }
+
+    verification def TraceRedund00502 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-02 to KernelVotedVfsLifecycle.cpp provisioning. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-02";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedVfsLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf02;
+        }
+    }
+
+    verification def TraceRedund00503 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-03 to KernelVotedVfsLifecycle.cpp lifecycle and fault injection. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-03";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedVfsLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf03;
+        }
+    }
+
+    verification def TraceRedund00504 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-04 to KernelVotedVfs.cpp outbound replay. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-04";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedVfs.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf04;
+        }
+    }
+
+    verification def TraceRedund00505 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-05 to KernelVotedVfs.cpp voting and shutdown. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-05";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedVfs.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf05;
+        }
+    }
+
+    verification def TraceRedund00506 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-06 to KernelReliability.hpp declarations. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-06";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelReliability.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf06;
+        }
+    }
+
+    verification def TraceRedund00507 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-07 to KernelEdac.cpp scrub SIGBUS delivery. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-07";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelEdac.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf07;
+        }
+    }
+
+    verification def TraceRedund00508 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-08 to KernelVotedIpcLifecycle.cpp net UE fault planting. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-08";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedIpcLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf08;
+        }
+    }
+
+    verification def TraceRedund00509 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-09 to KernelVotedVfsLifecycle.cpp exit and drain helpers. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-09";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedVfsLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf09;
+        }
+    }
+
+    verification def TraceRedund00510 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-10 to KernelVotedVfs.cpp standby failover and commit. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-10";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedVfs.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf10;
+        }
+    }
+
+    verification def TraceRedund00511 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-11 to KernelReliability.hpp voted VFS lifecycle declarations. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-11";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelReliability.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf11;
+        }
+    }
 }

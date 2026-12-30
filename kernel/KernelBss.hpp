@@ -9,6 +9,7 @@
 #include "victorios/smp/SpinLock.hpp"
 #include "victorios/smp/TlbShootdown.hpp"
 #include "victorios/sys/RedundancyGroup.hpp"
+#include "victorios/sys/VotedVfsProxy.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -86,7 +87,7 @@ static_assert(victorios::mm::CacheFlushPolicy<X86CacheFlushPolicy>);
 
 /// @brief Maximum tracked user pages inside the global kernel `EDAC` page tracker.
 /// @satisfies VICTORIOS-SMP-001-22
-inline constexpr size_t kEdacMaxTrackedPages = 256U;
+inline constexpr size_t kEdacMaxTrackedPages = 512U;
 
 /// @brief Zero-initialised large kernel buffers stored in `.bss` to keep `kernel.elf` compact.
 /// @satisfies VICTORIOS-SMP-001-22
@@ -132,6 +133,30 @@ struct KernelBssStorage {
     uint64_t votedNetBufFrameIds[4][victorios::ipc::kMaxServerWorkers] {};
     /// @brief Private per-replica endpoint IDs for voted `net.elf` replicas (`0..3`).
     uint64_t votedNetEpIds[4] {};
+    /// @brief Guarded 32 kB Ring-0 kernel stacks for extra replicated `vfs.elf` slots (`1..3`).
+    GuardedStack<32768> votedVfsKernelStacks[3] {};
+    /// @brief Thread control blocks for extra replicated `vfs.elf` slots (`1..3`).
+    victorios::sched::ThreadControlBlock votedVfsThreads[3] {};
+    /// @brief Root capability tables for extra replicated `vfs.elf` slots (`1..3`).
+    victorios::ipc::CNode votedVfsCNodes[3] {};
+    /// @brief Private `posix -> vfs` `SharedIpcBuffer` physical addresses per replica (`0..3`).
+    uint64_t votedVfsBufPhys[4] {};
+    /// @brief Registered `ObjectTable` frame IDs for `votedVfsBufPhys`.
+    uint64_t votedVfsBufFrameIds[4] {};
+    /// @brief Private `vfs -> drv` `SharedIpcBuffer` physical addresses per replica (`0..3`).
+    uint64_t votedVfsDrvBufPhys[4] {};
+    /// @brief Registered `ObjectTable` frame IDs for `votedVfsDrvBufPhys`.
+    uint64_t votedVfsDrvBufFrameIds[4] {};
+    /// @brief Private `vfs -> blk` `SharedIpcBuffer` physical addresses per replica (`0..3`).
+    uint64_t votedVfsBlkBufPhys[4] {};
+    /// @brief Registered `ObjectTable` frame IDs for `votedVfsBlkBufPhys`.
+    uint64_t votedVfsBlkBufFrameIds[4] {};
+    /// @brief Private per-replica endpoint IDs for replicated `vfs.elf` slots (`0..3`).
+    uint64_t votedVfsEpIds[4] {};
+    /// @brief Per-round outbound `drv.elf`/`blk.elf` replay log for replicated `vfs.elf`.
+    victorios::sys::VfsOutboundReplayLog<> votedVfsOutboundLog {};
+    /// @brief Companion reply payload buffers backing `votedVfsOutboundLog`.
+    alignas(16) uint8_t votedVfsOutboundData[64][victorios::ipc::kIpcDataMax] {};
     /// @brief Guarded 16 kB Ring-0 kernel stacks for dynamic ProcSpawn threads.
     GuardedStack<16384> spawnedKernelStacks[kMaxSpawnedUserThreads] {};
     /// @brief Guarded 32 kB Ring-0 kernel stacks for forked Ring-3 child threads.

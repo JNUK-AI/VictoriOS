@@ -163,6 +163,16 @@ int main()
         == victorios::sys::LiveFaultInjectMode::VoteLockstep);
     VICTORIOS_VERIFY_ASSERT(
         victorios::sys::parseLiveFaultInjectMode("vote_tmr\n") == victorios::sys::LiveFaultInjectMode::VoteTmr);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("net_edac_ue\n") == victorios::sys::LiveFaultInjectMode::NetEdacUe);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("user_sigbus\n") == victorios::sys::LiveFaultInjectMode::UserSigBus);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::parseLiveFaultInjectMode("vfs_standby_ue\n")
+        == victorios::sys::LiveFaultInjectMode::VfsStandbyUe);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("vfs_tmr_sdc\n") == victorios::sys::LiveFaultInjectMode::VfsTmrSdc);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("vfs_tmr_ue\n") == victorios::sys::LiveFaultInjectMode::VfsTmrUe);
     VICTORIOS_VERIFY_ASSERT(fc.arm(0x5000ULL, 0x6000ULL));
     VICTORIOS_VERIFY_ASSERT(fc.notifyEdacUe(0x5000ULL));
     VICTORIOS_VERIFY_ASSERT(fc.pollFailover(false, false, reportCrash) == victorios::sys::FailoverStep::RevokePrimary);

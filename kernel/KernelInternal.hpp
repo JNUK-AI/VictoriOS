@@ -48,6 +48,7 @@
 #include "victorios/sys/SignalSyscallOps.hpp"
 #include "victorios/sys/StandbyFailover.hpp"
 #include "victorios/sys/VotedIpcProxy.hpp"
+#include "victorios/sys/VotedVfsProxy.hpp"
 #include "victorios/types/Freestanding.hpp"
 #include "victorios/types/Ownership.hpp"
 
@@ -155,55 +156,38 @@ namespace victorios::kernel {
 
 /// @brief Minimum periodic timer interrupts verified during Milestone 2 boot self-test.
 inline constexpr uint64_t kRequiredTimerTicks = 5ULL;
-
 /// @brief Minimum iterations required from each preempted worker thread in Milestone 3.
 inline constexpr uint64_t kRequiredWorkerIterations = 3ULL;
-
 /// @brief Initial countdown value loaded into the Local Advanced Programmable Interrupt Controller (LAPIC) timer.
 inline constexpr uint32_t kInitialTimerCount = 625000U;
-
 /// @brief Kernel timer tick rate in hertz, shared with `libc` through the ABI header.
 inline constexpr uint64_t kTimerHz = victorios::abi::kTimerHz;
-
 /// @brief Nanoseconds per kernel timer tick.
 inline constexpr uint64_t kNsPerTick = victorios::abi::kNsPerTick;
-
 /// @brief Maximum 4 kB pages reserved for the kernel heap window.
 inline constexpr size_t kMaxHeapPages = 256U;
-
 /// @brief Number of striped `L2` address-space spinlocks indexed by `(pml4Phys >> 12) & 15`.
 inline constexpr size_t kVmLockStripeCount = 16U;
-
 /// @brief Maximum pooled Ring-3 shared client buffer slots for forked POSIX processes.
 inline constexpr size_t kMaxClientPoolSlots = 128U;
-
 /// @brief Maximum page count accepted by `VmMapShared` frame arrays (1 MB).
 inline constexpr uint64_t kMaxSharedMapPages = 256ULL;
-
 /// @brief Maximum per-process signal tables tracked by the microkernel.
-inline constexpr size_t kMaxSignalTables = 144U;
-
+inline constexpr size_t kMaxSignalTables = 160U;
 /// @brief Maximum queued user address spaces awaiting deferred frame reclamation.
 inline constexpr size_t kMaxPendingDestroyPml4s = 128U;
-
 /// @brief Maximum demand-paged Ring-3 stack growth window below kUserStackTop (2 MB).
 inline constexpr uint64_t kMaxUserStackBytes = 2ULL * 1024ULL * 1024ULL;
-
 /// @brief Maximum hardware `PCID` slots tracked per logical CPU.
-inline constexpr size_t kTrackedPcidCount = 144U;
-
+inline constexpr size_t kTrackedPcidCount = 152U;
 /// @brief Physical address of the `AP` real-mode bootstrap trampoline page.
 inline constexpr uint64_t kApTrampolinePhys = 0x8000ULL;
-
 /// @brief Physical address of the `AP` bootstrap mailbox inside the trampoline page.
 inline constexpr uint64_t kApMailboxPhys = 0x8F00ULL;
-
 /// @brief Number of locked counter increments executed per CPU in the `SMP` self-test.
 inline constexpr uint64_t kSmpLockTestIterations = 1000ULL;
-
 /// @brief Maximum argument or environment strings copied by `ExecImage`.
 inline constexpr size_t kMaxExecArgs = 32U;
-
 /// @brief Maximum byte length per `argv` or `envp` string copied by `ExecImage`.
 inline constexpr size_t kMaxExecStrLen = 512U;
 
@@ -257,24 +241,18 @@ struct X86IrqPolicy {
 };
 
 static_assert(victorios::smp::IrqStatePolicy<X86IrqPolicy>);
-
 /// @brief Forward declaration of the global kernel state container.
 struct KernelState;
-
 /// @brief Forward declaration of the zero-initialised `.bss` buffer container.
 struct KernelBssStorage;
-
 /// @brief Return the single mutable `KernelState` instance owned by the microkernel.
 /// @return Reference to the global `KernelState`.
 KernelState& kernelState() noexcept;
-
 /// @brief Return the single zero-initialised `.bss` buffer container owned by the microkernel.
 /// @return Reference to the global `KernelBssStorage`.
 KernelBssStorage& kernelBss() noexcept;
-
 /// @brief Shared Communication Port 1 (COM1) serial console instance for early and fault logging.
 inline const victorios::hal::SerialConsole<victorios::hal::X86PortIo> g_console {};
-
 /// @brief Page-frame backend for PageTableMapper backed by PhysicalAllocator and Higher-Half Direct Map (HHDM).
 /// @satisfies VICTORIOS-SMP-001-13
 struct KernelPageBackend {
@@ -282,31 +260,24 @@ struct KernelPageBackend {
     victorios::types::NotNull<victorios::mm::PhysicalAllocator*> allocator;
     /// @brief Virtual base offset of the Higher-Half Direct Map.
     uint64_t hhdmOffset { 0ULL };
-
     /// @brief Number of contiguous 4 kB pages backing one `SharedIpcBuffer`.
     static constexpr size_t kIpcBufferPages = sizeof(victorios::ipc::SharedIpcBuffer) / victorios::mm::kPageSize4K;
-
     /// @brief Allocate and zero one 4 kB physical frame.
     /// @return Physical frame address, or zero on exhaustion.
     uint64_t allocateZeroedFrame() const noexcept;
-
     /// @brief Allocate one 4 kB physical frame without zeroing (for full-page overwrites).
     /// @return Physical frame address, or zero on exhaustion.
     uint64_t allocateRawFrame() const noexcept;
-
     /// @brief Allocate and zero contiguous 4 kB frames for one `SharedIpcBuffer`.
     /// @return Physical base address of the zeroed region, or zero on exhaustion.
     uint64_t allocateZeroedIpcBuffer() const noexcept;
-
     /// @brief Zero every 4 kB page backing a contiguous `SharedIpcBuffer` region.
     /// @param physBase 4 kB-aligned physical base address of the IPC buffer.
     void zeroizeIpcBuffer(uint64_t physBase) const noexcept;
-
     /// @brief Return one 4 kB physical frame to the PhysicalAllocator.
     /// @param phys Physical frame address to release.
     /// @return True when released cleanly, or false on error.
     bool freeFrame(uint64_t phys) const noexcept;
-
     /// @brief Convert a physical byte address to its HHDM virtual pointer.
     /// @param phys Physical byte address.
     /// @return HHDM virtual pointer.
@@ -505,6 +476,50 @@ struct KernelState {
     uint8_t votedNetPendingQuarantineMask { 0U };
     /// @brief Atomic count of active voted `net.elf` replicas (`0`, `3`, or `4`).
     uint8_t votedNetReplicaCountAtomic { 0U };
+    /// @brief Pure proxy controller supervising replicated `vfs.elf` (`group 3`).
+    victorios::sys::VotedVfsProxy votedVfsProxy VICTORIOS_GUARDED_BY(redundancyLock) {};
+    /// @brief Front-door endpoint ID shared by `posix.elf` when calling replicated `vfs.elf`.
+    uint64_t votedVfsFrontDoorEpId { 0ULL };
+    /// @brief Outbound proxy endpoint ID intercepting `vfs.elf -> drv.elf` calls.
+    uint64_t votedVfsDrvProxyEpId { 0ULL };
+    /// @brief Outbound proxy endpoint ID intercepting `vfs.elf -> blk.elf` calls.
+    uint64_t votedVfsBlkProxyEpId { 0ULL };
+    /// @brief Real downstream `drv.elf` endpoint object ID.
+    uint64_t votedVfsRealDrvEpId { 0ULL };
+    /// @brief Real downstream `blk.elf` endpoint object ID.
+    uint64_t votedVfsRealBlkEpId { 0ULL };
+    /// @brief Real `vfs -> drv` shared buffer physical address.
+    uint64_t votedVfsRealDrvBufPhys { 0ULL };
+    /// @brief Real `vfs -> blk` shared buffer physical address.
+    uint64_t votedVfsRealBlkBufPhys { 0ULL };
+    /// @brief Caller-side `posix.elf` shared `IPC` buffer physical addresses per worker slot.
+    uint64_t votedVfsCallerBufPhys[victorios::ipc::kMaxServerWorkers] {};
+    /// @brief Shared entropy seed replayed to every replicated `vfs.elf` slot.
+    uint8_t votedVfsEntropySeed[victorios::sys::kEntropyKeyBytes] {};
+    /// @brief Frozen `CLOCK_REALTIME` seconds sampled at the start of a voted VFS round.
+    int64_t votedVfsRoundWallSec { 0LL };
+    /// @brief Frozen `CLOCK_REALTIME` nanoseconds sampled at the start of a voted VFS round.
+    int64_t votedVfsRoundWallNsec { 0LL };
+    /// @brief Atomic flag indicating live replicated `vfs.elf` IPC is active.
+    uint8_t votedVfsActiveAtomic { 0U };
+    /// @brief Atomic count of active replicated `vfs.elf` slots (`0` or `2..4`).
+    uint8_t votedVfsReplicaCountAtomic { 0U };
+    /// @brief Atomic CAS lock linearising replicated `vfs.elf` rounds across cores.
+    uint8_t votedVfsRoundLock { 0U };
+    /// @brief Atomic CAS lock serialising startup mount outbound calls across replicas.
+    uint8_t votedVfsOutboundLock { 0U };
+    /// @brief Atomic flag indicating a voted `vfs.elf` front-door round is in progress.
+    uint8_t votedVfsRoundActive { 0U };
+    /// @brief Atomic flag selecting the round leader that hits real `drv.elf`/`blk.elf`.
+    uint8_t votedVfsIsLeader { 0U };
+    /// @brief Atomic flag indicating `VfsOp::Shutdown` fan-out is active.
+    uint8_t votedVfsShutdownInProgress { 0U };
+    /// @brief Atomic flag indicating wall-clock reads return the frozen round timestamp.
+    uint8_t votedVfsWallClockFrozen { 0U };
+    /// @brief Atomic bitmask of dissenting or faulted `vfs.elf` slots awaiting teardown.
+    uint8_t votedVfsPendingQuarantineMask { 0U };
+    /// @brief Physical `PML4` of the single `vfs.elf` replica currently executing inside a round.
+    uint64_t votedVfsActiveSlotPml4 { 0ULL };
     /// @brief Global interrupt-safe lock protecting `PhysicalAllocator` mutations.
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L6_PhysicalAllocator, X86IrqPolicy> pmmLock {};
     /// @brief Global interrupt-safe lock protecting `ioApic` and pending IRQ counters.

@@ -253,12 +253,68 @@ void tryResealColdSlotNonBlocking(size_t slotIdx, victorios::mm::EdacPageSlot* s
     vmLock.unlock();
 }
 
+/// @brief Enqueue `SIGBUS` and wake a blocked target thread while holding `signalLock` and `schedLock`.
+/// @param t Eligible non-protected user thread owning the faulting address space.
+/// @param ueVirt 4 kB-aligned faulting virtual address.
+/// @return True when a fresh `SIGBUS` entry was queued.
+/// @satisfies VICTORIOS-REDUND-005-07
+bool tryEnqueueScrubSigBusUnlocked(victorios::sched::ThreadControlBlock* t, uint64_t ueVirt) noexcept
+{
+    KernelState& st       = kernelState();
+    const uint64_t busBit = victorios::sys::signalBit(victorios::abi::kAbiSigBus);
+    if ((st.signalTables[t->signalTableIdx].processPendingMask() & busBit) != 0ULL) {
+        return false;
+    }
+    const victorios::sys::PendingSigInfo info { victorios::abi::kAbiSigBus, kSigBusMceErrAr, 0, 0U, ueVirt, 0ULL };
+    const bool queued = st.signalTables[t->signalTableIdx].enqueueSignal(info);
+    if (queued && (t->state == victorios::sched::ThreadState::Blocked)) {
+        t->sleepDeadlineTick = 0ULL;
+        t->futexKey          = 0ULL;
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - thread may already be runnable
+        [[maybe_unused]] const bool woke = st.scheduler.wakeThread(t->tid);
+    }
+    return queued;
+}
+
+/// @brief Enqueue `SIGBUS` for a non-protected user process hit by a background scrub `UE`.
+/// @param uePml4 Faulting user address-space `PML4` physical address.
+/// @param ueVirt 4 kB-aligned faulting virtual address.
+/// @satisfies VICTORIOS-REDUND-005-07
+void deliverUserEdacSigBusFromScrub(uint64_t uePml4, uint64_t ueVirt) noexcept
+{
+    KernelState& st = kernelState();
+    bool queued     = false;
+    if (!st.signalLock.tryLock()) {
+        return;
+    }
+    if (st.schedLock.tryLock()) {
+        const size_t n = st.scheduler.threadCount();
+        for (size_t i = 0U; i < n; ++i) {
+            victorios::sched::ThreadControlBlock* const t = st.scheduler.threadAt(i);
+            const bool match = (t != nullptr) && t->isUser && !t->isProtectedServer && (t->pml4Physical == uePml4)
+                && (t->state != victorios::sched::ThreadState::Exited) && (t->signalTableIdx < kMaxSignalTables);
+            if (match) {
+                queued = tryEnqueueScrubSigBusUnlocked(t, ueVirt);
+                break;
+            }
+        }
+        st.schedLock.unlock();
+    }
+    st.signalLock.unlock();
+    if (queued) {
+        kickAllAps();
+        g_console.writeString("[VICTORIOS] EDAC scrub UE->SIGBUS: OK\n");
+    }
+}
+
 /// @brief Scrub one tracker slot using non-blocking locks inside the timer interrupt.
 /// @param slotIdx Active slot index to verify or re-seal.
 /// @param outUePml4 Output `PML4` address when an uncorrectable fault is detected.
+/// @param outUeVirt Output virtual address when an uncorrectable fault is detected.
 /// @param outUePolicy Output `UE` policy when an uncorrectable fault is detected.
 /// @satisfies VICTORIOS-EDAC-003-04
-void scrubSingleSlotNonBlocking(size_t slotIdx, uint64_t& outUePml4, mm::EdacUePolicy& outUePolicy) noexcept
+void scrubSingleSlotNonBlocking(
+    size_t slotIdx, uint64_t& outUePml4, uint64_t& outUeVirt, mm::EdacUePolicy& outUePolicy) noexcept
 {
     KernelState& st            = kernelState();
     KernelBssStorage& bss      = kernelBss();
@@ -270,6 +326,7 @@ void scrubSingleSlotNonBlocking(size_t slotIdx, uint64_t& outUePml4, mm::EdacUeP
         if (bss.edacTracker.verifyAndHealSlot(slotIdx, *st.activePageBackend, st.edacConfig.scrubClflush)
             == mm::EdacStatus::Uncorrectable) {
             outUePml4   = sl->pml4Phys;
+            outUeVirt   = sl->virtAddr;
             outUePolicy = sl->onUe;
         }
         return;
@@ -288,12 +345,14 @@ bool isEdacExcludedVirt(uint64_t virt) noexcept
     return (virt == mm::kUserVdsoPageAddr) || ((virt >= mm::kUserIpcBufferBase) && (virt < mm::kUserIpcBufferLimit));
 }
 
-/// @brief Notify redundancy cutover for each uncorrectable fault detected in a scrub batch.
+/// @brief Notify redundancy cutover or deliver `SIGBUS` for each scrub `UE` entry.
 /// @param uePml4s Array of faulting user `PML4` physical addresses.
+/// @param ueVirts Array of faulting 4 kB-aligned virtual addresses.
 /// @param uePolicies Matching `EDAC` uncorrectable-error action policies.
-/// @param ueCount Number of valid entries in `uePml4s` and `uePolicies`.
+/// @param ueCount Number of valid entries in the arrays.
 /// @satisfies VICTORIOS-EDAC-003-01
-void notifyScrubUeBatch(const uint64_t* uePml4s, const mm::EdacUePolicy* uePolicies, size_t ueCount) noexcept
+void notifyScrubUeBatch(
+    const uint64_t* uePml4s, const uint64_t* ueVirts, const mm::EdacUePolicy* uePolicies, size_t ueCount) noexcept
 {
     for (size_t i = 0U; i < ueCount; ++i) {
         const bool cutover = redundancyNotifyEdacUeNonBlocking(uePml4s[i]);
@@ -302,6 +361,9 @@ void notifyScrubUeBatch(const uint64_t* uePml4s, const mm::EdacUePolicy* uePolic
         }
         if (victorios::sys::shouldPanicOnEdacUe(uePolicies[i], cutover)) {
             failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC scrub error\n");
+        }
+        if (!cutover && (uePolicies[i] == mm::EdacUePolicy::SigBus)) {
+            deliverUserEdacSigBusFromScrub(uePml4s[i], ueVirts[i]);
         }
     }
 }
@@ -572,6 +634,7 @@ void edacScrubTick() noexcept
     }
     constexpr size_t kMaxUeBatch = 8U;
     uint64_t uePml4s[kMaxUeBatch] {};
+    uint64_t ueVirts[kMaxUeBatch] {};
     mm::EdacUePolicy uePolicies[kMaxUeBatch] {};
     size_t ueCount        = 0U;
     const uint32_t budget = st.edacConfig.scrubPagesPerTick;
@@ -581,16 +644,71 @@ void edacScrubTick() noexcept
             break;
         }
         uint64_t uePml4        = 0ULL;
+        uint64_t ueVirt        = 0ULL;
         mm::EdacUePolicy uePol = mm::EdacUePolicy::Log;
-        scrubSingleSlotNonBlocking(static_cast<size_t>(slotIdx), uePml4, uePol);
+        scrubSingleSlotNonBlocking(static_cast<size_t>(slotIdx), uePml4, ueVirt, uePol);
         if ((uePml4 != 0ULL) && (ueCount < kMaxUeBatch)) {
             uePml4s[ueCount]    = uePml4;
+            ueVirts[ueCount]    = ueVirt;
             uePolicies[ueCount] = uePol;
             ++ueCount;
         }
     }
     st.edacLock.unlock();
-    notifyScrubUeBatch(uePml4s, uePolicies, ueCount);
+    notifyScrubUeBatch(uePml4s, ueVirts, uePolicies, ueCount);
+}
+
+/// @brief Check whether a slot belongs to a non-shell child user process using `CRC32C` `SigBus`.
+/// @param slot Candidate tracker slot pointer.
+/// @param shellPml4 Initial `M6` client (`sh`) `PML4` address excluded from fault injection.
+/// @return True when eligible for live `user_sigbus` fault injection.
+/// @satisfies VICTORIOS-REDUND-005-07
+static bool isUserSigBusFaultSlot(const mm::EdacPageSlot* slot, uint64_t shellPml4) noexcept
+{
+    return (slot != nullptr) && (slot->pml4Phys != 0ULL) && (slot->pml4Phys != shellPml4)
+        && (slot->domain == mm::EdacDomain::Userspace) && (slot->codec == mm::EdacCodec::Crc32c)
+        && (slot->onUe == mm::EdacUePolicy::SigBus) && slot->readOnly && (slot->physAddr != 0ULL);
+}
+
+/// @brief Inject a live scrub `CRC32C UE` fault into a child user process when armed.
+/// @satisfies VICTORIOS-REDUND-005-07
+void maybeInjectLiveUserSigBusFault() noexcept
+{
+    KernelState& st = kernelState();
+    if ((st.drvLiveFaultInjectMode != victorios::sys::LiveFaultInjectMode::UserSigBus) || !st.edacInitialized
+        || (st.activePageBackend == nullptr)) {
+        return;
+    }
+    const uint64_t shellPml4 = st.m6Threads[5].pml4Physical;
+    bool planted             = false;
+    {
+        smp::ScopedLockGuard edacGuard(st.edacLock);
+        const mm::EdacPageSlot* target = nullptr;
+        for (size_t i = 0U; i < kEdacMaxTrackedPages; ++i) {
+            const mm::EdacPageSlot* const sl = kernelBss().edacTracker.slotAt(i);
+            if (!isUserSigBusFaultSlot(sl, shellPml4)) {
+                continue;
+            }
+            if ((sl->origFlags & mm::kFlagNoExecute) != 0ULL) {
+                target = sl;
+                break;
+            }
+            if (target == nullptr) {
+                target = sl;
+            }
+        }
+        if (target != nullptr) {
+            uint64_t* const words = static_cast<uint64_t*>(st.activePageBackend->physToVirt(target->physAddr));
+            if (words != nullptr) {
+                words[0] ^= 1ULL;
+                st.drvLiveFaultInjectMode = victorios::sys::LiveFaultInjectMode::None;
+                planted                   = true;
+            }
+        }
+    }
+    if (planted) {
+        g_console.writeString("[VICTORIOS] Live user CRC32C EDAC fault planted (scrub): OK\n");
+    }
 }
 
 /// @brief Migrate frames flagged by `EDAC` error thresholds and permanently quarantine degraded frames.

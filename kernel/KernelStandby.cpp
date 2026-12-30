@@ -417,30 +417,6 @@ bool isBaseDrvFaultSlot(const victorios::mm::EdacPageSlot* slot, uint64_t primar
         && ((slot->origFlags & victorios::mm::kFlagNoExecute) != 0ULL);
 }
 
-/// @brief Plant fault bits silently into one readable Primary `drv.elf` page for timer-scrub detection.
-/// @param primaryPml4 Primary `drv.elf` `PML4` physical address.
-/// @return True when a tracked slot was corrupted without invoking verification directly.
-/// @satisfies VICTORIOS-REDUND-003-09
-bool plantDrvUeForScrub(uint64_t primaryPml4) noexcept
-{
-    KernelState& st = kernelState();
-    victorios::smp::ScopedLockGuard edacGuard(st.edacLock);
-    const victorios::mm::EdacPageSlot* fallback = nullptr;
-    for (size_t i = 0U; i < kEdacMaxTrackedPages; ++i) {
-        const victorios::mm::EdacPageSlot* const slot = kernelBss().edacTracker.slotAt(i);
-        if (!isBaseDrvFaultSlot(slot, primaryPml4)) {
-            continue;
-        }
-        if (slot->readOnly) {
-            return corruptSlotWords(*slot, *st.activePageBackend);
-        }
-        if ((fallback == nullptr) && slot->sealed) {
-            fallback = slot;
-        }
-    }
-    return (fallback != nullptr) && corruptSlotWords(*fallback, *st.activePageBackend);
-}
-
 /// @brief Find the lowest-address active unsealed writable non-stack slot of Primary `drv.elf`.
 /// @param primaryPml4 Primary `drv.elf` `PML4` physical address.
 /// @param stackFloor Lower virtual bound excluding user stack pages, or zero.
@@ -699,6 +675,28 @@ bool readyToPlantDrvFault(victorios::sys::LiveFaultInjectMode mode, uint8_t curS
     return true;
 }
 
+/// @brief Plant fault bits silently into one readable server page for timer-scrub detection.
+/// @satisfies VICTORIOS-REDUND-003-09
+bool plantServerUeForScrub(uint64_t targetPml4) noexcept
+{
+    KernelState& st = kernelState();
+    victorios::smp::ScopedLockGuard edacGuard(st.edacLock);
+    const victorios::mm::EdacPageSlot* fallback = nullptr;
+    for (size_t i = 0U; i < kEdacMaxTrackedPages; ++i) {
+        const victorios::mm::EdacPageSlot* const slot = kernelBss().edacTracker.slotAt(i);
+        if (!isBaseDrvFaultSlot(slot, targetPml4)) {
+            continue;
+        }
+        if (slot->readOnly) {
+            return corruptSlotWords(*slot, *st.activePageBackend);
+        }
+        if ((fallback == nullptr) && slot->sealed) {
+            fallback = slot;
+        }
+    }
+    return (fallback != nullptr) && corruptSlotWords(*fallback, *st.activePageBackend);
+}
+
 /// @brief Inject a live uncorrectable `EDAC` fault into the quiescent active `drv.elf` when armed.
 /// @satisfies VICTORIOS-REDUND-003-07
 void maybeInjectLiveDrvUeFault() noexcept
@@ -716,7 +714,7 @@ void maybeInjectLiveDrvUeFault() noexcept
         g_console.writeString("[VICTORIOS] Live drv Primary EDAC fault planted (pf): OK\n");
         return;
     }
-    if (!plantDrvUeForScrub(primaryPml4))
+    if (!plantServerUeForScrub(primaryPml4))
         failBoot("[VICTORIOS] Live drv Primary EDAC fault plant (scrub): FAIL\n");
     g_console.writeString("[VICTORIOS] Live drv Primary EDAC fault planted (scrub): OK\n");
 }

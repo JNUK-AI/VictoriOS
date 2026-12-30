@@ -8,10 +8,10 @@
 namespace victorios::ipc {
 
 /// @brief Maximum concurrent kernel Endpoint objects tracked by ObjectTable.
-inline constexpr size_t kMaxEndpoints = 48U;
+inline constexpr size_t kMaxEndpoints = 64U;
 
 /// @brief Maximum concurrent shared MemoryFrame objects tracked by ObjectTable.
-inline constexpr size_t kMaxSharedFrames = 192U;
+inline constexpr size_t kMaxSharedFrames = 256U;
 
 /// @brief Descriptor binding a kernel object identifier to a physical shared memory range.
 /// @satisfies VICTORIOS-IPC-001-04

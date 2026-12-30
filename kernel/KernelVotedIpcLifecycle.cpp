@@ -412,6 +412,7 @@ void serviceVotedNetQuarantine() noexcept
         stopVotedReplica(r, -1LL);
         if (__atomic_load_n(&votedNetThreadForSlot(r).onCpu, __ATOMIC_ACQUIRE) == 0U) {
             reclaimSingleVotedReplica(r);
+            g_console.writeString("[VICTORIOS] Live voted net replica quarantined: OK\n");
         } else {
             retryMask
                 = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | (1U << static_cast<unsigned int>(r)));
@@ -480,6 +481,38 @@ void shutdownUnpromotedVotedNetReplicas() noexcept
     for (uint8_t r = 0U; r < cnt; ++r) {
         stopVotedReplica(r, 0LL);
     }
+}
+
+/// @brief Inject a live scrub `EDAC UE` fault into voted `net.elf` voter slot `1` when armed.
+/// @satisfies VICTORIOS-REDUND-005-08
+void maybeInjectLiveVotedNetUeFault() noexcept
+{
+    KernelState& st = kernelState();
+    if ((st.drvLiveFaultInjectMode != victorios::sys::LiveFaultInjectMode::NetEdacUe) || !isVotedNetActive()) {
+        return;
+    }
+    const uint8_t cnt = __atomic_load_n(&st.votedNetReplicaCountAtomic, __ATOMIC_ACQUIRE);
+    if (cnt < 3U) {
+        return;
+    }
+    bool allQuiescent = true;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        for (uint8_t r = 0U; (r < cnt) && (r < victorios::sys::kMaxRedundancyReplicas); ++r) {
+            if (votedNetThreadForSlot(r).state != victorios::sched::ThreadState::Blocked) {
+                allQuiescent = false;
+                break;
+            }
+        }
+    }
+    if (!allQuiescent) {
+        return;
+    }
+    st.drvLiveFaultInjectMode = victorios::sys::LiveFaultInjectMode::None;
+    if (!plantServerUeForScrub(votedNetThreadForSlot(1U).pml4Physical)) {
+        failBoot("[VICTORIOS] Live voted net EDAC fault plant (scrub): FAIL\n");
+    }
+    g_console.writeString("[VICTORIOS] Live voted net EDAC fault planted (scrub): OK\n");
 }
 
 /// @brief Reclaim extra voted `net.elf` `EDAC`, scheduler, FPU, and `PML4` state after AP drain.

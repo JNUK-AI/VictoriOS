@@ -63,7 +63,17 @@ enum class LiveFaultInjectMode : uint8_t {
     /// @brief Inject silent data corruption into one live Lockstep `(2, 2, 1)` voter reply.
     VoteLockstep = 6U,
     /// @brief Inject silent data corruption into one live `TMR` `(3, 2, 1)` voter reply.
-    VoteTmr = 7U
+    VoteTmr = 7U,
+    /// @brief Inject a live scrub `EDAC UE` fault into voted `net.elf` voter slot `1`.
+    NetEdacUe = 8U,
+    /// @brief Inject a live scrub `CRC32C UE` fault into a child user process for `SIGBUS` containment.
+    UserSigBus = 9U,
+    /// @brief Inject a live scrub `EDAC UE` fault into Active-Standby `(1, 1, 1)` `vfs.elf` primary slot `0`.
+    VfsStandbyUe = 10U,
+    /// @brief Inject silent data corruption into one live `TMR` `(3, 2, 1)` `vfs.elf` voter reply.
+    VfsTmrSdc = 11U,
+    /// @brief Inject a live scrub `EDAC UE` fault into `TMR` `(3, 2, 1)` `vfs.elf` voter slot `1`.
+    VfsTmrUe = 12U
 };
 
 /// @brief Return true when `view` matches the null-terminated literal `lit` exactly.
@@ -120,6 +130,11 @@ constexpr LiveFaultInjectMode parseLiveFaultInjectMode(victorios::types::StringV
         { "double_scrub", LiveFaultInjectMode::DoubleScrub },
         { "vote_lockstep", LiveFaultInjectMode::VoteLockstep },
         { "vote_tmr", LiveFaultInjectMode::VoteTmr },
+        { "net_edac_ue", LiveFaultInjectMode::NetEdacUe },
+        { "user_sigbus", LiveFaultInjectMode::UserSigBus },
+        { "vfs_standby_ue", LiveFaultInjectMode::VfsStandbyUe },
+        { "vfs_tmr_sdc", LiveFaultInjectMode::VfsTmrSdc },
+        { "vfs_tmr_ue", LiveFaultInjectMode::VfsTmrUe },
     };
     for (const ModeToken& entry : kTokens) {
         if (faultModeEquals(trimmed, entry.token)) {

@@ -301,4 +301,124 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The voted IPC lifecycle module shall schedule replicas, reclaim quarantined slots, check clean exits, and drain shutdown. */
     }
+
+    requirement def <'VICTORIOS-REDUND-005'> LiveVotedVfsAndEdacContainment {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-005";
+            normType = "shall";
+        }
+        doc /* The redundancy subsystem shall replicate the VFS server deterministically and contain uncorrectable EDAC errors. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-01'> LiveVotedVfsAndEdacContainmentLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-005-01";
+            normType = "shall";
+        }
+        doc /* The voted VFS proxy shall classify reply payloads, replay outbound calls deterministically, and manage replica states. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-02'> LiveVotedVfsAndEdacContainmentLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted VFS lifecycle module shall provision isolated replica buffers, wire CNodes, and roll back failures. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-03'> LiveVotedVfsAndEdacContainmentLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted VFS lifecycle module shall schedule replicas, reclaim quarantined slots, drain shutdown, and plant test faults. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-04'> LiveVotedVfsAndEdacContainmentLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted VFS runtime shall serialise voting rounds and intercept outbound driver and block calls for replay. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-05'> LiveVotedVfsAndEdacContainmentLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted VFS runtime shall fan out requests, hash replies, commit quorum verdicts, and fan out shutdown. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-06'> LiveVotedVfsAndEdacContainmentLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare voted VFS lifecycle hooks and live EDAC fault-injection entry points. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-07'> LiveVotedVfsAndEdacContainmentLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC runtime shall deliver SIGBUS on userspace scrub errors and plant CRC32C test faults. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-08'> LiveVotedVfsAndEdacContainmentLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted network lifecycle module shall plant live scrub EDAC faults into an active voter replica. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-09'> LiveVotedVfsAndEdacContainmentLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted VFS lifecycle module shall track ensemble liveness, verify clean exits, and reclaim drained slots. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-10'> LiveVotedVfsAndEdacContainmentLeaf10 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted VFS runtime shall execute leader outbound replay, digest voting, and active-standby failover. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-11'> LiveVotedVfsAndEdacContainmentLeaf11 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare voted VFS execution, quarantine, shutdown, and fault hooks. */
+    }
 }

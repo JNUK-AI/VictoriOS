@@ -90,7 +90,9 @@ static bool shouldPreemptForDrvFailover(uint32_t cpuId, const victorios::sched::
     const KernelState& st = kernelState();
     return (cpuId == 0U) && (outPrev != &st.bootstrapThread)
         && ((__atomic_load_n(&st.drvFailoverPending, __ATOMIC_ACQUIRE) != 0U)
-            || (__atomic_load_n(&st.drvRespawnPending, __ATOMIC_ACQUIRE) != 0U));
+            || (__atomic_load_n(&st.drvRespawnPending, __ATOMIC_ACQUIRE) != 0U)
+            || (__atomic_load_n(&st.votedNetPendingQuarantineMask, __ATOMIC_ACQUIRE) != 0U)
+            || (__atomic_load_n(&st.votedVfsPendingQuarantineMask, __ATOMIC_ACQUIRE) != 0U));
 }
 
 /// @brief Select outgoing and incoming threads for timer preemption on `cpuId`.

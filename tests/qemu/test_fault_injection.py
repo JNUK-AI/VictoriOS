@@ -11,6 +11,8 @@ import sys
 import tarfile
 import tempfile
 
+from fault_inject_vfs_scenarios import VFS_SCENARIOS
+
 EXPECTED_EXIT = (0x10 << 1) | 1
 OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
 OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
@@ -55,6 +57,31 @@ INIT_SCRIPT_IDLE_STALL = (
 
 INIT_SCRIPT_VOTED = (
     b"/bin/hello_libc.elf || exit 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
+)
+
+INIT_SCRIPT_NET_EDAC_UE = (
+    b"sleep 1\n"
+    b"/bin/hello_libc.elf || exit 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
+)
+
+INIT_SCRIPT_USER_SIGBUS = (
+    b"cp /bin/xcu /tmp/sleep || exit 1\n"
+    b"chmod 755 /tmp/sleep || exit 1\n"
+    b"/tmp/sleep 3\n"
+    b"rc=$?\n"
+    b'echo "[USER-SIGBUS] victim exit=$rc"\n'
+    b'test "$rc" -eq 135 || exit 1\n'
+    b'echo "[USER-SIGBUS] SIGBUS containment verified"\n'
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'
@@ -265,7 +292,75 @@ SCENARIOS: dict[str, dict[str, object]] = {
         "max_quorum_failures": 0,
         "max_simplex": 0,
     },
+    "net_edac_ue": {
+        "payload": b"net_edac_ue\n",
+        "disable_scrub": False,
+        "tight_heartbeat": False,
+        "inflight_ticks": 50,
+        "net_group": (3, 2, 1),
+        "init_script": INIT_SCRIPT_NET_EDAC_UE,
+        "required": (
+            "[VICTORIOS] Live voted net EDAC fault planted (scrub): OK",
+            "[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",
+            "[VICTORIOS] Live voted net replica quarantined: OK",
+            "[VICTORIOS] Net ping 10.0.2.2: OK",
+            "[VICTORIOS] Net socket smoke: OK",
+        ),
+        "forbidden": (
+            "[VICTORIOS] Live voted IPC Simplex fallback: OK",
+            "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Redundancy inflight timeout",
+        ),
+        "ordered": (
+            "[VICTORIOS] Live voted net EDAC fault planted (scrub): OK",
+            "[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",
+            "[VICTORIOS] Live voted net replica quarantined: OK",
+            "[VICTORIOS] Net ping 10.0.2.2: OK",
+            "[VICTORIOS] Net socket smoke: OK",
+            "[FAULT-INJECT] procfs verified",
+        ),
+        "skip_common_drv": True,
+        "min_scrubbed": 1,
+        "min_failovers": 2,
+        "min_ue_cutovers": 2,
+        "min_standby": 1,
+        "min_voted_commits": 5,
+        "min_divergences": 0,
+        "min_simplex": 0,
+        "max_quorum_failures": 0,
+        "max_simplex": 0,
+    },
+    "user_sigbus": {
+        "payload": b"user_sigbus\n",
+        "disable_scrub": False,
+        "tight_heartbeat": False,
+        "inflight_ticks": 50,
+        "init_script": INIT_SCRIPT_USER_SIGBUS,
+        "required": (
+            "[VICTORIOS] Live user CRC32C EDAC fault planted (scrub): OK",
+            "[VICTORIOS] EDAC scrub UE->SIGBUS: OK",
+            "[USER-SIGBUS] SIGBUS containment verified",
+        ),
+        "forbidden": (
+            "[VICTORIOS] PANIC:",
+            "[VICTORIOS] Redundancy heartbeat timeout",
+            "[VICTORIOS] Redundancy inflight timeout",
+        ),
+        "ordered": (
+            "[VICTORIOS] Live user CRC32C EDAC fault planted (scrub): OK",
+            "[VICTORIOS] EDAC scrub UE->SIGBUS: OK",
+            "[USER-SIGBUS] SIGBUS containment verified",
+            "[FAULT-INJECT] procfs verified",
+        ),
+        "skip_common_drv": True,
+        "min_scrubbed": 1,
+        "min_failovers": 1,
+        "min_ue_cutovers": 1,
+        "min_edac_ue": 2,
+        "min_standby": 1,
+    },
 }
+SCENARIOS.update(VFS_SCENARIOS)
 
 PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "performance": (
@@ -352,13 +447,25 @@ def _disable_edac_scrub(payload: bytes) -> bytes:
     return updated.encode("utf-8")
 
 
+def _patch_group_tuple(text: str, prefix: str, defaults: tuple[int, int, int], target: tuple[int, int, int]) -> str:
+    """Replace voters, quorum, and standbys entries for one service group in etc/redundancy.conf."""
+    updated = text
+    for field, old_v, new_v in zip(("voters", "quorum", "standbys"), defaults, target, strict=True):
+        key = f"{prefix}.{field} = {old_v}"
+        if key not in updated:
+            raise ValueError(f"Expected {key!r} in etc/redundancy.conf")
+        updated = updated.replace(key, f"{prefix}.{field} = {new_v}")
+    return updated
+
+
 def _configure_redundancy_timeouts(
     payload: bytes,
     tight_heartbeat: bool,
     inflight_ticks: int,
     net_group: tuple[int, int, int] | None = None,
+    vfs_group: tuple[int, int, int] | None = None,
 ) -> bytes:
-    """Configure watchdog timeouts and optional group.net tuple inside etc/redundancy.conf."""
+    """Configure watchdog timeouts and optional group tuples inside etc/redundancy.conf."""
     text = payload.decode("utf-8")
     updated = text
     if tight_heartbeat:
@@ -377,15 +484,9 @@ def _configure_redundancy_timeouts(
         if updated == before_inf:
             raise ValueError("Expected redundancy.default_inflight_ticks = 50 in etc/redundancy.conf")
     if net_group is not None:
-        voters, quorum, standbys = net_group
-        for key, new_val in (
-            ("group.net.voters = 2", f"group.net.voters = {voters}"),
-            ("group.net.quorum = 2", f"group.net.quorum = {quorum}"),
-            ("group.net.standbys = 1", f"group.net.standbys = {standbys}"),
-        ):
-            if key not in updated:
-                raise ValueError(f"Expected {key!r} in etc/redundancy.conf")
-            updated = updated.replace(key, new_val)
+        updated = _patch_group_tuple(updated, "group.net", (2, 2, 1), net_group)
+    if vfs_group is not None:
+        updated = _patch_group_tuple(updated, "group.vfs", (3, 2, 1), vfs_group)
     return updated.encode("utf-8")
 
 
@@ -394,6 +495,7 @@ def _build_fault_inject_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path, cf
     buf = io.BytesIO()
     disable_scrub = bool(cfg["disable_scrub"])
     net_group = cfg.get("net_group")
+    vfs_group = cfg.get("vfs_group")
     skipped = {"etc/init.sh", "etc/interactive", "etc/skip_selftests", "etc/edac_fault_inject", "etc/redundancy.conf"}
     if disable_scrub:
         skipped.add("etc/edac.conf")
@@ -406,6 +508,7 @@ def _build_fault_inject_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path, cf
             bool(cfg["tight_heartbeat"]),
             int(cfg["inflight_ticks"]),
             net_group if isinstance(net_group, tuple) else None,
+            vfs_group if isinstance(vfs_group, tuple) else None,
         )
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
@@ -444,7 +547,7 @@ def _check_procfs_counters(stdout: str, cfg: dict[str, object]) -> bool:
     red_vals = _parse_kv_section(after)
     edac_minimums = {
         "CorrectedErrors": 2,
-        "UncorrectableErrors": int(cfg["min_ue_cutovers"]),
+        "UncorrectableErrors": int(cfg.get("min_edac_ue", cfg["min_ue_cutovers"])),
         "MigratedFrames": 2,
         "QuarantinedFrames": 2,
         "BootScreenedFrames": 64,

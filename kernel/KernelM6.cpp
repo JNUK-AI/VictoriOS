@@ -381,12 +381,10 @@ bool initM6ClientThread(KernelPageBackend& pageBackend, victorios::mm::UserAddre
     cli.savedRsp       = victorios::sched::prepareKernelThreadStack(
         cli.kernelStackTop, funcToAddr(&kernelThreadTrampoline), funcToAddr(&userThreadEntry), ptrToAddr(&cli));
     if (cli.savedRsp != 0ULL) {
-        const victorios::types::StringView initArg0 = cfg.argv.empty() ? "" : cfg.argv[0];
-        edacRegisterUserPages(cliPml4, victorios::mm::EdacDomain::Userspace, initArg0);
+        edacRegisterUserPages(cliPml4, victorios::mm::EdacDomain::Userspace, cfg.argv.empty() ? "" : cfg.argv[0]);
     }
     return cli.savedRsp != 0ULL;
 }
-
 } // namespace
 
 /// @brief Configure protected server flags, `PCID`, signal table, and round-robin priority on `thread`.
@@ -478,13 +476,14 @@ bool drainM6ServerSiblings(uint64_t oldPml4, int64_t exitCode) noexcept
 
 namespace {
 
-/// @brief Return true when slot `i` represents a Primary `drv.elf` already replaced by its standby.
+/// @brief Return true when slot `i` is managed by live standby or voted replication.
 /// @param i Server index in `0..4`.
 /// @return True when cold restart must skip slot `i`.
 /// @satisfies VICTORIOS-VTY-002-03
 bool isPrimaryDrvReplaced(size_t i) noexcept
 {
-    return ((i == 0U) && isDrvStandbyActive()) || ((i == 3U) && isVotedNetActive());
+    return ((i == 0U) && isDrvStandbyActive()) || ((i == 2U) && isVotedVfsActive())
+        || ((i == 3U) && isVotedNetActive());
 }
 
 /// @brief Restart any crashed `M6` server thread eligible under `m6Supervisor`.
@@ -548,7 +547,7 @@ bool isM6EnsembleActive(const victorios::sys::InitSupervisor& m6Supervisor) noex
     KernelState& st = kernelState();
     for (size_t i = 0U; i < 6U; ++i) {
         if (isPrimaryDrvReplaced(i)) {
-            if ((i == 0U ? !isActiveDrvExited() : isVotedNetEnsembleActive()))
+            if (i == 0U ? !isActiveDrvExited() : (i == 2U ? isVotedVfsEnsembleActive() : isVotedNetEnsembleActive()))
                 return true;
             continue;
         }
@@ -652,7 +651,7 @@ bool populateM6Scheduler(uint32_t onlineCpus) noexcept
     }
     if (isDrvStandbyActive() && !st.scheduler.addThread(&st.drvStandbyThread))
         return false;
-    return registerVotedNetInScheduler();
+    return registerVotedNetInScheduler() && registerVotedVfsInScheduler();
 }
 
 /// @brief Drive the BSP supervision and scheduling loop until all M6 threads exit.
@@ -667,12 +666,17 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
     for (;;) {
         reclaimPendingAddressSpaces();
         maybeInjectLiveDrvUeFault();
+        maybeInjectLiveVotedNetUeFault();
+        maybeInjectLiveVotedVfsUeFault();
+        maybeInjectLiveUserSigBusFault();
         serviceDrvStandbyFailover(userSpace);
         serviceVotedNetQuarantine();
+        serviceVotedVfsQuarantine();
         superviseM6Servers(userSpace, serverMods, m6Supervisor);
         if (!isM6EnsembleActive(m6Supervisor)) {
             shutdownUnpromotedDrvStandby();
             shutdownUnpromotedVotedNetReplicas();
+            shutdownUnpromotedVotedVfsReplicas();
             if (st.m6Threads[6].state != victorios::sched::ThreadState::Exited) {
                 victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
                 victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
@@ -701,27 +705,33 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
     }
 }
 
+/// @brief Check whether Milestone 6 slot `i` exited cleanly with status zero.
+/// @param i Slot index in `0..6`.
+/// @return True when the slot (or its supervising ensemble) exited zero.
+/// @satisfies VICTORIOS-ABI-001-11
+bool didM6SlotExitZero(size_t i) noexcept
+{
+    if ((i == 0U) && isDrvStandbyActive())
+        return didActiveDrvExitZero();
+    if ((i == 2U) && isVotedVfsActive())
+        return didVotedVfsExitZero();
+    if ((i == 3U) && isVotedNetActive())
+        return didVotedNetExitZero();
+    const victorios::sched::ThreadControlBlock& t = kernelState().m6Threads[i];
+    return (t.state == victorios::sched::ThreadState::Exited) && (t.exitCode == 0LL);
+}
 /// @brief Verify all 7 M6 threads exited with status zero.
 /// @return True when every thread in `m6Threads[0..6]` exited cleanly.
 /// @satisfies VICTORIOS-ABI-001-11
 bool verifyAllM6ThreadsExitedZero() noexcept
 {
-    const KernelState& st = kernelState();
     for (size_t i = 0U; i < 7U; ++i) {
-        const bool drvManaged = (i == 0U) && isDrvStandbyActive();
-        const bool netManaged = (i == 3U) && isVotedNetActive();
-        if ((drvManaged && !didActiveDrvExitZero()) || (netManaged && !didVotedNetExitZero()))
-            return false;
-        if (drvManaged || netManaged)
-            continue;
-        if ((st.m6Threads[i].state != victorios::sched::ThreadState::Exited) || (st.m6Threads[i].exitCode != 0LL))
+        if (!didM6SlotExitZero(i))
             return false;
     }
     return true;
 }
-
 } // namespace
-
 /// @brief Populate M6 capability tables and launch server, standby, and client threads.
 /// @param pageBackend Active physical page backend.
 /// @param userSpace Active `UserAddressSpace` helper.
@@ -738,53 +748,50 @@ bool initM6EnsembleAndCaps(KernelPageBackend& pageBackend,
     const DrvStandbyLaunchSpec standbySpec { serverMods[0], res.drvEpId, res.vfsDrvFrameId, cfg.ramdiskFrameId };
     const VotedNetLaunchSpec votedSpec { serverMods[3], res.netEpId, res.posixNetFrameId,
         { res.extraNetFrameIds[0], res.extraNetFrameIds[1], res.extraNetFrameIds[2] } };
+    const VotedVfsLaunchSpec vfsSpec { serverMods[2], res.vfsEpId, res.drvEpId, res.blkEpId, res.posixVfsFrameId,
+        res.vfsDrvFrameId, res.vfsBlkFrameId,
+        { res.extraVfsFrameIds[0], res.extraVfsFrameIds[1], res.extraVfsFrameIds[2] } };
     return populateM6CoreCNodes(res, cfg.ramdiskFrameId) && populateM6DeviceCNodes()
         && populateM6PoolAndWorkerCNodes(res) && initM6ServerThreads(userSpace, serverMods, cfg.initMod, m6Supervisor)
         && initDrvStandbyReplica(userSpace, standbySpec) && initVotedNetReplicas(pageBackend, userSpace, votedSpec)
-        && initM6ClientThread(pageBackend, userSpace, cfg);
+        && initVotedVfsReplicas(pageBackend, userSpace, vfsSpec) && initM6ClientThread(pageBackend, userSpace, cfg);
 }
-
 /// @brief Launch the Milestone 6 (`M6`) server ensemble and execute the configured program.
 /// @satisfies VICTORIOS-ABI-001-11
 bool runM6Program(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
     const M6ProgramConfig& cfg) noexcept
 {
     M6IpcResources res {};
-    if ((cfg.blkMod == nullptr) || (cfg.initMod == nullptr) || !allocateM6IpcResources(pageBackend, res)) {
+    if ((cfg.blkMod == nullptr) || (cfg.initMod == nullptr) || !allocateM6IpcResources(pageBackend, res))
         return false;
-    }
     resetM6RuntimePools(pageBackend, res.posixEpId);
     const victorios::boot::BootModule* serverMods[5] { cfg.drvMod, cfg.blkMod, cfg.vfsMod, cfg.netMod, cfg.posixMod };
     victorios::sys::InitSupervisor m6Supervisor {};
     const bool ready          = initM6EnsembleAndCaps(pageBackend, userSpace, cfg, res, m6Supervisor);
     KernelState& st           = kernelState();
     const uint32_t onlineCpus = __atomic_load_n(&st.onlineCpuCount, __ATOMIC_ACQUIRE);
-    if (!ready || !populateM6Scheduler(onlineCpus)) {
+    if (!ready || !populateM6Scheduler(onlineCpus))
         return false;
-    }
-
     victorios::sched::ThreadControlBlock* first = nullptr;
     {
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         first = st.scheduler.scheduleNextForCpu(0U);
     }
-    if ((first == nullptr) || (first == &st.bootstrapThread)) {
+    if ((first == nullptr) || (first == &st.bootstrapThread))
         return false;
-    }
     __atomic_store_n(&st.apUserSwitches, 0ULL, __ATOMIC_RELEASE);
     __atomic_store_n(&st.apSchedulingEnabled, 1U, __ATOMIC_RELEASE);
     kickAllAps();
     st.preemptEnabled = true;
     switchToThread(&st.bootstrapThread, first);
     st.preemptEnabled = false;
-
     driveM6BspLoop(userSpace, serverMods, m6Supervisor);
     drainApsAfterM6(onlineCpus);
     const bool allZero = verifyAllM6ThreadsExitedZero();
     reclaimDrvStandbyAfterDrain();
     reclaimVotedNetAfterDrain();
+    reclaimVotedVfsAfterDrain();
     reclaimPendingAddressSpaces();
     return allZero;
 }
-
 } // namespace victorios::kernel

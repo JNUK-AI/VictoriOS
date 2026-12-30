@@ -503,6 +503,15 @@ TEST(RedundancyGroupTest, SupportsSymmetricFailoverRespawnAndModeParsing)
     EXPECT_EQ(
         victorios::sys::parseLiveFaultInjectMode("vote_lockstep\n"), victorios::sys::LiveFaultInjectMode::VoteLockstep);
     EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("vote_tmr\n"), victorios::sys::LiveFaultInjectMode::VoteTmr);
+    EXPECT_EQ(
+        victorios::sys::parseLiveFaultInjectMode("net_edac_ue\n"), victorios::sys::LiveFaultInjectMode::NetEdacUe);
+    EXPECT_EQ(
+        victorios::sys::parseLiveFaultInjectMode("user_sigbus\n"), victorios::sys::LiveFaultInjectMode::UserSigBus);
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("vfs_standby_ue\n"),
+        victorios::sys::LiveFaultInjectMode::VfsStandbyUe);
+    EXPECT_EQ(
+        victorios::sys::parseLiveFaultInjectMode("vfs_tmr_sdc\n"), victorios::sys::LiveFaultInjectMode::VfsTmrSdc);
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("vfs_tmr_ue\n"), victorios::sys::LiveFaultInjectMode::VfsTmrUe);
 
     victorios::sys::StandbyFailoverController ctrl {};
     ASSERT_TRUE(ctrl.arm(0x1000ULL, 0x2000ULL));

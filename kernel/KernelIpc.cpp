@@ -200,6 +200,12 @@ int64_t executeIpcCall(victorios::sched::ThreadControlBlock* cur, const victorio
     if (isVotedFrontDoorEndpoint(cap.objectId)) {
         return executeVotedIpcCall(cur, cap, reqCopy, kernelReply);
     }
+    if (isVotedVfsFrontDoorEndpoint(cap.objectId)) {
+        return executeVotedVfsCall(cur, cap, reqCopy, kernelReply, allowGrant);
+    }
+    if (isVotedVfsOutboundProxyEndpoint(cap.objectId)) {
+        return executeVotedVfsOutboundCall(cur, cap, reqCopy, kernelReply, allowGrant);
+    }
     const uint64_t savedIrq = X86IrqPolicy::saveAndDisable();
     const int64_t rc        = executeIpcCallPreDisabled(cur, cap, reqCopy, kernelReply, allowGrant);
     X86IrqPolicy::restore(savedIrq);
@@ -587,6 +593,14 @@ int64_t handleIpcCallFastPreDisabled(
     if (isVotedFrontDoorEndpoint(cap.objectId)) {
         asm volatile("sti" : : : "memory");
         err = executeVotedIpcCall(cur, cap, reqCopy, kernelReply);
+        asm volatile("cli" : : : "memory");
+    } else if (isVotedVfsFrontDoorEndpoint(cap.objectId)) {
+        asm volatile("sti" : : : "memory");
+        err = executeVotedVfsCall(cur, cap, reqCopy, kernelReply, false);
+        asm volatile("cli" : : : "memory");
+    } else if (isVotedVfsOutboundProxyEndpoint(cap.objectId)) {
+        asm volatile("sti" : : : "memory");
+        err = executeVotedVfsOutboundCall(cur, cap, reqCopy, kernelReply, false);
         asm volatile("cli" : : : "memory");
     } else {
         err = executeIpcCallPreDisabled(cur, cap, reqCopy, kernelReply, false);

@@ -484,7 +484,7 @@ namespace {
 /// @satisfies VICTORIOS-VTY-002-03
 bool isPrimaryDrvReplaced(size_t i) noexcept
 {
-    return (i == 0U) && isDrvStandbyActive() && isDrvStandbyPromoted();
+    return (i == 0U) && isDrvStandbyActive();
 }
 
 /// @brief Restart any crashed `M6` server thread eligible under `m6Supervisor`.

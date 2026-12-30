@@ -16856,7 +16856,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "kernel/KernelEdac.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
+            component = "kernel/KernelEdac.cpp, kernel/KernelFaultInject.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
             smtProof = "verification/smt/syscall_bounds_proof.py";
             bmcProof = "verification/bmc/syscall_abi_bmc.cpp";
             tlaModel = "verification/tla/EdacLifecycle.tla";
@@ -16959,6 +16959,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : KernelEdacRuntimeAndTelemetryLeaf05;
+        }
+    }
+
+    verification def TraceEdac00306 {
+        doc /* Traces leaf requirement VICTORIOS-EDAC-003-06 to kernel/KernelFaultInject.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-EDAC-003-06";
+            parentRequirementId = "VICTORIOS-EDAC-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelFaultInject.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/EdacLifecycle.tla";
+            runtimeTest = "tests/qemu/test_boot.py";
+        }
+        objective {
+            verify requirement req : KernelEdacRuntimeAndTelemetryLeaf06;
         }
     }
 
@@ -17260,6 +17279,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf07;
+        }
+    }
+
+    verification def TraceRedund00309 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-003-09 to kernel/KernelStandby.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-003-09";
+            parentRequirementId = "VICTORIOS-REDUND-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelStandby.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf09;
         }
     }
 

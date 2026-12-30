@@ -388,4 +388,17 @@ TEST(StandbyFailoverTest, ReportsCrashOnceAndWaitsOffCpuOnShutdown)
     EXPECT_FALSE(ctrl.isActive());
 }
 
+TEST(StandbyFailoverTest, ParsesLiveFaultInjectModes)
+{
+    using victorios::sys::LiveFaultInjectMode;
+    using victorios::sys::parseLiveFaultInjectMode;
+
+    EXPECT_EQ(parseLiveFaultInjectMode(""), LiveFaultInjectMode::Scrub);
+    EXPECT_EQ(parseLiveFaultInjectMode("\n"), LiveFaultInjectMode::Scrub);
+    EXPECT_EQ(parseLiveFaultInjectMode("  scrub\r\n"), LiveFaultInjectMode::Scrub);
+    EXPECT_EQ(parseLiveFaultInjectMode("pf"), LiveFaultInjectMode::PageFault);
+    EXPECT_EQ(parseLiveFaultInjectMode("\tpage_fault \n"), LiveFaultInjectMode::PageFault);
+    EXPECT_EQ(parseLiveFaultInjectMode("unknown"), LiveFaultInjectMode::Scrub);
+}
+
 } // namespace

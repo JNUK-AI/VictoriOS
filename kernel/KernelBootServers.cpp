@@ -309,7 +309,11 @@ void maybeRunFaultInjectFromRamdisk(victorios::types::Span<const uint8_t> tarSpa
     victorios::fs::TarEntryView faultInjectEntry {};
     if (!tarSpan.empty() && victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_fault_inject", faultInjectEntry)) {
         runLiveReliabilityFaultInjection(pageBackend, userSpace);
-        kernelState().drvLiveFaultInjectArmed = true;
+        const char* const raw = faultInjectEntry.data.empty()
+            ? ""
+            : static_cast<const char*>(static_cast<const void*>(faultInjectEntry.data.data()));
+        const victorios::types::StringView modeText(raw, faultInjectEntry.data.size());
+        kernelState().drvLiveFaultInjectMode = victorios::sys::parseLiveFaultInjectMode(modeText);
     }
 }
 

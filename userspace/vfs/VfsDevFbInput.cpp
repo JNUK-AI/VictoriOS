@@ -22,6 +22,19 @@ static void copyBufBytes(uint8_t* dst, const uint8_t* src, size_t len) noexcept
         __builtin_memcpy(dst, src, len);
 }
 
+/// @brief Invoke `drv.elf` fast `IPC` and retry once on `kErrPipe` during Active-Standby failover.
+/// @param req Outgoing driver request message.
+/// @param rep Output driver reply message.
+/// @return Zero on success, or negative kernel errno.
+/// @satisfies VICTORIOS-CORE-003-06
+int64_t callDriverIpcWithFailoverRetry(const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+{
+    const int64_t rc = victorios::user::sysIpcCallFast(kVfsDrvEpSlot, &req, &rep);
+    if (rc == victorios::abi::kErrPipe)
+        return victorios::user::sysIpcCallFast(kVfsDrvEpSlot, &req, &rep);
+    return rc;
+}
+
 /// @brief Forward `/dev/fb0` operations (`FbGetInfo..FbRelease`) from `posix.elf` to `drv.elf`.
 /// @param op Incoming `VfsOp` opcode.
 /// @param req Incoming `IPC` request message.
@@ -59,7 +72,7 @@ bool forwardFbOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcMess
     }
     const int64_t rc = (op == victorios::ipc::VfsOp::FbGetMapCap)
         ? victorios::user::sysIpcCall(kVfsDrvEpSlot, &dReq, &dRep)
-        : victorios::user::sysIpcCallFast(kVfsDrvEpSlot, &dReq, &dRep);
+        : callDriverIpcWithFailoverRetry(dReq, dRep);
     if (rc != 0LL) {
         rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
         return true;
@@ -99,7 +112,7 @@ bool forwardInputOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcM
     } else {
         return false;
     }
-    if (victorios::user::sysIpcCallFast(kVfsDrvEpSlot, &dReq, &dRep) != 0LL) {
+    if (callDriverIpcWithFailoverRetry(dReq, dRep) != 0LL) {
         rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
         return true;
     }

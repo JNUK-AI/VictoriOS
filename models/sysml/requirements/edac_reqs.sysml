@@ -141,4 +141,14 @@ package VictoriosEdacRequirements {
         }
         doc /* The kernel EDAC runtime shall resolve sealed faults, handle debug steps, drain migrations, and export telemetry. */
     }
+
+    requirement def <'VICTORIOS-EDAC-003-06'> KernelEdacRuntimeAndTelemetryLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC boot self-test shall verify inline SECDED, page codecs, and strict-trap windows cleanly. */
+    }
 }

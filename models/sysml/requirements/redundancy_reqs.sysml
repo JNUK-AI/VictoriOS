@@ -171,4 +171,14 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The kernel redundancy runtime shall handle EDAC faults, heartbeat ticks, and syscall telemetry queries. */
     }
+
+    requirement def <'VICTORIOS-REDUND-003-09'> KernelRedundancyRuntimeAndTelemetryLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel standby controller shall plant live scrub and page-fault EDAC errors into primary driver pages without bypassing detection. */
+    }
 }

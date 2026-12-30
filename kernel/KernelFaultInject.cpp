@@ -26,6 +26,146 @@ inline constexpr uint64_t kBurstPattern = 0x0123456789ABCDEFULL;
 /// @brief Logical service ID for the supervised `drv` `(1, 1, 1)` group.
 inline constexpr uint32_t kDrvServiceId = 1U;
 
+/// @brief Verify `EccProtected<uint64_t>` single-bit healing and double-bit detection.
+/// @return True when inline `SECDED` checks pass.
+/// @satisfies VICTORIOS-EDAC-003-06
+bool testInlineSecDedSelfTest() noexcept
+{
+    victorios::mm::EccProtected<uint64_t> box {};
+    constexpr uint64_t kSample = 0xDEADBEEFCAFEBABEULL;
+    box.write(kSample);
+    uint64_t* const raw = box.rawWordPtrForFaultTest(0U);
+    if (raw == nullptr) {
+        return false;
+    }
+    *raw ^= (1ULL << 19U);
+    uint64_t out = 0ULL;
+    if ((box.read(out) != victorios::mm::EdacStatus::Corrected) || (out != kSample)) {
+        return false;
+    }
+    *raw ^= (1ULL << 3U) | (1ULL << 41U);
+    return box.read(out) == victorios::mm::EdacStatus::Uncorrectable;
+}
+
+/// @brief Verify `SecDed64` page healing and live migration trigger.
+/// @param tracker Local scratch page tracker.
+/// @param pPhys Backing physical frame address.
+/// @param words Writable higher-half direct map word pointer to `pPhys`.
+/// @param pageBackend Active physical page backend.
+/// @return True when single-bit corruption heals and flags migration.
+/// @satisfies VICTORIOS-EDAC-003-06
+bool testSecDedPageSelfTest(victorios::mm::EdacPageTracker<4U, X86CacheFlushPolicy>& tracker, uint64_t pPhys,
+    uint64_t* words, KernelPageBackend& pageBackend) noexcept
+{
+    const victorios::mm::EdacDomainPolicy pol = { victorios::mm::EdacCodec::SecDed64,
+        victorios::mm::EdacEnforce::ColdSeal, victorios::mm::EdacUePolicy::SigBus, 1U, true };
+    const victorios::mm::EdacPageRegSpec spec = { 0x1000ULL, 0x2000ULL, pPhys,
+        victorios::mm::kFlagUser | victorios::mm::kFlagWritable | victorios::mm::kFlagNoExecute, pol,
+        victorios::mm::EdacDomain::Servers, false };
+    const int32_t slot                        = tracker.registerPage(spec, pageBackend);
+    if (slot < 0) {
+        return false;
+    }
+    words[17] ^= (1ULL << 7U);
+    const bool ok = (tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, true)
+                        == victorios::mm::EdacStatus::Corrected)
+        && (words[17] == 0xFEDCBA9876543210ULL) && tracker.slotAt(static_cast<size_t>(slot))->migrationPending;
+    return tracker.unregisterPage(0x1000ULL, 0x2000ULL, pageBackend) && ok;
+}
+
+/// @brief Verify `ReplicaCrc` burst-error recovery from the distant replica frame.
+/// @param tracker Local scratch page tracker.
+/// @param pPhys Backing physical frame address.
+/// @param words Writable higher-half direct map word pointer to `pPhys`.
+/// @param pageBackend Active physical page backend.
+/// @return True when burst corruption heals cleanly.
+/// @satisfies VICTORIOS-EDAC-003-06
+bool testReplicaPageSelfTest(victorios::mm::EdacPageTracker<4U, X86CacheFlushPolicy>& tracker, uint64_t pPhys,
+    uint64_t* words, KernelPageBackend& pageBackend) noexcept
+{
+    const victorios::mm::EdacDomainPolicy pol = { victorios::mm::EdacCodec::ReplicaCrc,
+        victorios::mm::EdacEnforce::ColdSeal, victorios::mm::EdacUePolicy::SigBus, 1U, true };
+    const victorios::mm::EdacPageRegSpec spec = { 0x1000ULL, 0x3000ULL, pPhys,
+        victorios::mm::kFlagUser | victorios::mm::kFlagWritable | victorios::mm::kFlagNoExecute, pol,
+        victorios::mm::EdacDomain::Servers, false };
+    const int32_t slot                        = tracker.registerPage(spec, pageBackend);
+    if (slot < 0) {
+        return false;
+    }
+    for (size_t i = 0U; i < 8U; ++i) {
+        words[i] ^= 0xFFFF0000FFFF0000ULL;
+    }
+    const victorios::mm::EdacStatus st2 = tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, true);
+    const bool ok = (st2 == victorios::mm::EdacStatus::Corrected) && (words[0] == 0x0123456789ABCDEFULL);
+    return tracker.unregisterPage(0x1000ULL, 0x3000ULL, pageBackend) && ok;
+}
+
+/// @brief Verify `Crc32c` fast userspace tier detects single-bit corruption.
+/// @param tracker Local scratch page tracker.
+/// @param pPhys Backing physical frame address.
+/// @param words Writable higher-half direct map word pointer to `pPhys`.
+/// @param pageBackend Active physical page backend.
+/// @return True when corruption returns `Uncorrectable`.
+/// @satisfies VICTORIOS-EDAC-003-06
+bool testCrcPageSelfTest(victorios::mm::EdacPageTracker<4U, X86CacheFlushPolicy>& tracker, uint64_t pPhys,
+    uint64_t* words, KernelPageBackend& pageBackend) noexcept
+{
+    const victorios::mm::EdacDomainPolicy pol = { victorios::mm::EdacCodec::Crc32c, victorios::mm::EdacEnforce::ScrubRo,
+        victorios::mm::EdacUePolicy::SigBus, 1U, true };
+    const victorios::mm::EdacPageRegSpec spec = { 0x1000ULL, 0x4000ULL, pPhys,
+        victorios::mm::kFlagUser | victorios::mm::kFlagNoExecute, pol, victorios::mm::EdacDomain::Userspace, true };
+    const int32_t slot                        = tracker.registerPage(spec, pageBackend);
+    if (slot < 0) {
+        return false;
+    }
+    words[0] ^= 1ULL;
+    const bool ok = tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, false)
+        == victorios::mm::EdacStatus::Uncorrectable;
+    return tracker.unregisterPage(0x1000ULL, 0x4000ULL, pageBackend) && ok;
+}
+
+/// @brief Verify `SecDed64` page healing, live migration trigger, and `ReplicaCrc` burst recovery.
+/// @param pageBackend Active physical page backend.
+/// @return True when all page-level fault-injection checks pass.
+/// @satisfies VICTORIOS-EDAC-003-06
+bool testPageCodecsSelfTest(KernelPageBackend& pageBackend) noexcept
+{
+    const uint64_t pPhys = pageBackend.allocateZeroedFrame();
+    if (pPhys == 0ULL) {
+        return false;
+    }
+    uint64_t* const words = static_cast<uint64_t*>(pageBackend.physToVirt(pPhys));
+    words[0]              = 0x0123456789ABCDEFULL;
+    words[17]             = 0xFEDCBA9876543210ULL;
+    static victorios::mm::EdacPageTracker<4U, X86CacheFlushPolicy> localTracker {};
+    localTracker   = victorios::mm::EdacPageTracker<4U, X86CacheFlushPolicy> {};
+    const bool ok1 = testSecDedPageSelfTest(localTracker, pPhys, words, pageBackend);
+    const bool ok2 = ok1 && testReplicaPageSelfTest(localTracker, pPhys, words, pageBackend);
+    const bool ok3 = ok2 && testCrcPageSelfTest(localTracker, pPhys, words, pageBackend);
+    return pageBackend.freeFrame(pPhys) && ok3;
+}
+
+/// @brief Verify `EdacStepWindow` and `strict_trap` sealed Page Table Entry (PTE) flag helpers.
+/// @return True when step-window deduplication, bounds, and flag transitions hold.
+/// @satisfies VICTORIOS-EDAC-003-06
+bool testStrictTrapWindowSelfTest() noexcept
+{
+    victorios::mm::EdacStepWindow win {};
+    if (!win.beginOrExtend(0U, 0x400000ULL) || !win.beginOrExtend(0U, 0x400000ULL) || (win.count() != 1U)
+        || !win.beginOrExtend(1U, 0x401000ULL) || !win.beginOrExtend(2U, 0x402000ULL)
+        || !win.beginOrExtend(3U, 0x403000ULL) || win.beginOrExtend(4U, 0x404000ULL)) {
+        return false;
+    }
+    const uint64_t orig = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable
+        | victorios::mm::kFlagNoExecute;
+    const uint64_t sealed = victorios::mm::computeSealedPteFlags(orig, victorios::mm::EdacEnforce::StrictTrap);
+    const uint64_t open   = victorios::mm::computeUnsealedPteFlags(orig);
+    win.reset();
+    return ((sealed & victorios::mm::kFlagPresent) == 0ULL) && ((sealed & victorios::mm::kFlagEdacSealed) != 0ULL)
+        && ((open & victorios::mm::kFlagPresent) != 0ULL) && ((open & victorios::mm::kFlagEdacSealed) == 0ULL)
+        && !win.isStepping();
+}
+
 /// @brief Allocate, populate, map, and register one writable user page in live `edacTracker`.
 /// @param pml4Phys Target user `PML4` physical address.
 /// @param virtAddr 4 kB-aligned virtual address inside `pml4Phys`.
@@ -241,6 +381,21 @@ bool runLiveUeRedundancyCutover(uint64_t testPml4, uint64_t standbyPml4, KernelP
 }
 
 } // namespace
+
+/// @brief Run the bounded boot-time software `EDAC` fault-injection self-test.
+/// @satisfies VICTORIOS-EDAC-003-06
+void runEdacBootSelfTest(KernelPageBackend& pageBackend) noexcept
+{
+    KernelState& st = kernelState();
+    if (!st.edacInitialized || !st.edacConfig.faultInjectSelfTest) {
+        return;
+    }
+    const bool ok = testInlineSecDedSelfTest() && testPageCodecsSelfTest(pageBackend) && testStrictTrapWindowSelfTest();
+    if (!ok) {
+        failBoot("[VICTORIOS] EDAC self-test: FAIL\n");
+    }
+    g_console.writeString("[VICTORIOS] EDAC self-test: OK\n");
+}
 
 /// @brief Execute the gated live fault-injection suite verifying `EDAC` migration, quarantine, and cutover.
 /// @satisfies VICTORIOS-REDUND-003-04

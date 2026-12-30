@@ -474,8 +474,8 @@ struct KernelState {
     uint8_t drvStandbyPromotedAtomic { 0U };
     /// @brief Atomic flag signalling pending `EDAC` `UE` cutover from Primary to Standby `drv.elf`.
     uint8_t drvFailoverPending { 0U };
-    /// @brief True when `etc/edac_fault_inject` armed live Primary `drv.elf` `UE` injection.
-    bool drvLiveFaultInjectArmed { false };
+    /// @brief Armed live Primary `drv.elf` `EDAC` fault-injection mode from `etc/edac_fault_inject`.
+    victorios::sys::LiveFaultInjectMode drvLiveFaultInjectMode { victorios::sys::LiveFaultInjectMode::None };
     /// @brief Global interrupt-safe lock protecting `PhysicalAllocator` mutations.
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L6_PhysicalAllocator, X86IrqPolicy> pmmLock {};
     /// @brief Global interrupt-safe lock protecting `ioApic` and pending IRQ counters.

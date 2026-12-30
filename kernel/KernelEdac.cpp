@@ -88,142 +88,6 @@ void runBootDramScreen(victorios::mm::PhysicalAllocator& pmm, KernelPageBackend&
     }
 }
 
-/// @brief Verify `EccProtected<uint64_t>` single-bit healing and double-bit detection.
-/// @return True when inline `SECDED` checks pass.
-/// @satisfies VICTORIOS-EDAC-003-01
-bool testInlineSecDedSelfTest() noexcept
-{
-    mm::EccProtected<uint64_t> box {};
-    constexpr uint64_t kSample = 0xDEADBEEFCAFEBABEULL;
-    box.write(kSample);
-    uint64_t* const raw = box.rawWordPtrForFaultTest(0U);
-    if (raw == nullptr) {
-        return false;
-    }
-    *raw ^= (1ULL << 19U);
-    uint64_t out = 0ULL;
-    if ((box.read(out) != mm::EdacStatus::Corrected) || (out != kSample)) {
-        return false;
-    }
-    *raw ^= (1ULL << 3U) | (1ULL << 41U);
-    return box.read(out) == mm::EdacStatus::Uncorrectable;
-}
-
-/// @brief Verify `SecDed64` page healing and live migration trigger.
-/// @param tracker Local scratch page tracker.
-/// @param pPhys Backing physical frame address.
-/// @param words Writable higher-half direct map word pointer to `pPhys`.
-/// @param pageBackend Active physical page backend.
-/// @return True when single-bit corruption heals and flags migration.
-/// @satisfies VICTORIOS-EDAC-003-01
-bool testSecDedPageSelfTest(mm::EdacPageTracker<4U, X86CacheFlushPolicy>& tracker, uint64_t pPhys, uint64_t* words,
-    KernelPageBackend& pageBackend) noexcept
-{
-    const mm::EdacDomainPolicy pol
-        = { mm::EdacCodec::SecDed64, mm::EdacEnforce::ColdSeal, mm::EdacUePolicy::SigBus, 1U, true };
-    const mm::EdacPageRegSpec spec = { 0x1000ULL, 0x2000ULL, pPhys,
-        mm::kFlagUser | mm::kFlagWritable | mm::kFlagNoExecute, pol, mm::EdacDomain::Servers, false };
-    const int32_t slot             = tracker.registerPage(spec, pageBackend);
-    if (slot < 0) {
-        return false;
-    }
-    words[17] ^= (1ULL << 7U);
-    const bool ok
-        = (tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, true) == mm::EdacStatus::Corrected)
-        && (words[17] == 0xFEDCBA9876543210ULL) && tracker.slotAt(static_cast<size_t>(slot))->migrationPending;
-    return tracker.unregisterPage(0x1000ULL, 0x2000ULL, pageBackend) && ok;
-}
-
-/// @brief Verify `ReplicaCrc` burst-error recovery from the distant replica frame.
-/// @param tracker Local scratch page tracker.
-/// @param pPhys Backing physical frame address.
-/// @param words Writable higher-half direct map word pointer to `pPhys`.
-/// @param pageBackend Active physical page backend.
-/// @return True when burst corruption heals cleanly.
-/// @satisfies VICTORIOS-EDAC-003-01
-bool testReplicaPageSelfTest(mm::EdacPageTracker<4U, X86CacheFlushPolicy>& tracker, uint64_t pPhys, uint64_t* words,
-    KernelPageBackend& pageBackend) noexcept
-{
-    const mm::EdacDomainPolicy pol
-        = { mm::EdacCodec::ReplicaCrc, mm::EdacEnforce::ColdSeal, mm::EdacUePolicy::SigBus, 1U, true };
-    const mm::EdacPageRegSpec spec = { 0x1000ULL, 0x3000ULL, pPhys,
-        mm::kFlagUser | mm::kFlagWritable | mm::kFlagNoExecute, pol, mm::EdacDomain::Servers, false };
-    const int32_t slot             = tracker.registerPage(spec, pageBackend);
-    if (slot < 0) {
-        return false;
-    }
-    for (size_t i = 0U; i < 8U; ++i) {
-        words[i] ^= 0xFFFF0000FFFF0000ULL;
-    }
-    const victorios::mm::EdacStatus st2 = tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, true);
-    const bool ok = (st2 == victorios::mm::EdacStatus::Corrected) && (words[0] == 0x0123456789ABCDEFULL);
-    return tracker.unregisterPage(0x1000ULL, 0x3000ULL, pageBackend) && ok;
-}
-
-/// @brief Verify `Crc32c` fast userspace tier detects single-bit corruption.
-/// @param tracker Local scratch page tracker.
-/// @param pPhys Backing physical frame address.
-/// @param words Writable higher-half direct map word pointer to `pPhys`.
-/// @param pageBackend Active physical page backend.
-/// @return True when corruption returns `Uncorrectable`.
-/// @satisfies VICTORIOS-EDAC-003-01
-bool testCrcPageSelfTest(mm::EdacPageTracker<4U, X86CacheFlushPolicy>& tracker, uint64_t pPhys, uint64_t* words,
-    KernelPageBackend& pageBackend) noexcept
-{
-    const mm::EdacDomainPolicy pol
-        = { mm::EdacCodec::Crc32c, mm::EdacEnforce::ScrubRo, mm::EdacUePolicy::SigBus, 1U, true };
-    const mm::EdacPageRegSpec spec
-        = { 0x1000ULL, 0x4000ULL, pPhys, mm::kFlagUser | mm::kFlagNoExecute, pol, mm::EdacDomain::Userspace, true };
-    const int32_t slot = tracker.registerPage(spec, pageBackend);
-    if (slot < 0) {
-        return false;
-    }
-    words[0] ^= 1ULL;
-    const bool ok
-        = tracker.verifyAndHealSlot(static_cast<size_t>(slot), pageBackend, false) == mm::EdacStatus::Uncorrectable;
-    return tracker.unregisterPage(0x1000ULL, 0x4000ULL, pageBackend) && ok;
-}
-
-/// @brief Verify `SecDed64` page healing, live migration trigger, and `ReplicaCrc` burst recovery.
-/// @param pageBackend Active physical page backend.
-/// @return True when all page-level fault-injection checks pass.
-/// @satisfies VICTORIOS-EDAC-003-01
-bool testPageCodecsSelfTest(KernelPageBackend& pageBackend) noexcept
-{
-    const uint64_t pPhys = pageBackend.allocateZeroedFrame();
-    if (pPhys == 0ULL) {
-        return false;
-    }
-    uint64_t* const words = static_cast<uint64_t*>(pageBackend.physToVirt(pPhys));
-    words[0]              = 0x0123456789ABCDEFULL;
-    words[17]             = 0xFEDCBA9876543210ULL;
-    static mm::EdacPageTracker<4U, X86CacheFlushPolicy> localTracker {};
-    localTracker   = mm::EdacPageTracker<4U, X86CacheFlushPolicy> {};
-    const bool ok1 = testSecDedPageSelfTest(localTracker, pPhys, words, pageBackend);
-    const bool ok2 = ok1 && testReplicaPageSelfTest(localTracker, pPhys, words, pageBackend);
-    const bool ok3 = ok2 && testCrcPageSelfTest(localTracker, pPhys, words, pageBackend);
-    return pageBackend.freeFrame(pPhys) && ok3;
-}
-
-/// @brief Verify `EdacStepWindow` and `strict_trap` sealed Page Table Entry (PTE) flag helpers.
-/// @return True when step-window deduplication, bounds, and flag transitions hold.
-/// @satisfies VICTORIOS-EDAC-003-01
-bool testStrictTrapWindowSelfTest() noexcept
-{
-    mm::EdacStepWindow win {};
-    if (!win.beginOrExtend(0U, 0x400000ULL) || !win.beginOrExtend(0U, 0x400000ULL) || (win.count() != 1U)
-        || !win.beginOrExtend(1U, 0x401000ULL) || !win.beginOrExtend(2U, 0x402000ULL)
-        || !win.beginOrExtend(3U, 0x403000ULL) || win.beginOrExtend(4U, 0x404000ULL)) {
-        return false;
-    }
-    const uint64_t orig   = mm::kFlagPresent | mm::kFlagUser | mm::kFlagWritable | mm::kFlagNoExecute;
-    const uint64_t sealed = mm::computeSealedPteFlags(orig, mm::EdacEnforce::StrictTrap);
-    const uint64_t open   = mm::computeUnsealedPteFlags(orig);
-    win.reset();
-    return ((sealed & mm::kFlagPresent) == 0ULL) && ((sealed & mm::kFlagEdacSealed) != 0ULL)
-        && ((open & mm::kFlagPresent) != 0ULL) && ((open & mm::kFlagEdacSealed) == 0ULL) && !win.isStepping();
-}
-
 /// @brief Enqueue and deliver `SIGBUS` for an uncorrectable `EDAC` fault on a normal user thread.
 /// @param cur Active faulting thread.
 /// @param frame Saved interrupt frame.
@@ -258,6 +122,9 @@ void handleEdacUeAction(victorios::sched::ThreadControlBlock* cur, victorios::ar
 {
     const bool isUser  = (cur != nullptr) && cur->isUser;
     const bool cutover = isUser && redundancyNotifyEdacUe(cur->pml4Physical);
+    if (cutover) {
+        g_console.writeString("[VICTORIOS] EDAC #PF UE->redundancy cutover: OK\n");
+    }
     if (victorios::sys::shouldPanicOnEdacUe(policy, cutover)) {
         failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC error\n");
     }
@@ -421,6 +288,24 @@ bool isEdacExcludedVirt(uint64_t virt) noexcept
     return (virt == mm::kUserVdsoPageAddr) || ((virt >= mm::kUserIpcBufferBase) && (virt < mm::kUserIpcBufferLimit));
 }
 
+/// @brief Notify redundancy cutover for each uncorrectable fault detected in a scrub batch.
+/// @param uePml4s Array of faulting user `PML4` physical addresses.
+/// @param uePolicies Matching `EDAC` uncorrectable-error action policies.
+/// @param ueCount Number of valid entries in `uePml4s` and `uePolicies`.
+/// @satisfies VICTORIOS-EDAC-003-01
+void notifyScrubUeBatch(const uint64_t* uePml4s, const mm::EdacUePolicy* uePolicies, size_t ueCount) noexcept
+{
+    for (size_t i = 0U; i < ueCount; ++i) {
+        const bool cutover = redundancyNotifyEdacUeNonBlocking(uePml4s[i]);
+        if (cutover) {
+            g_console.writeString("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK\n");
+        }
+        if (victorios::sys::shouldPanicOnEdacUe(uePolicies[i], cutover)) {
+            failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC scrub error\n");
+        }
+    }
+}
+
 } // namespace
 
 /// @brief Initialise permanent quarantine storage, parse `/etc/edac.conf`, and screen free `DRAM` frames.
@@ -453,21 +338,6 @@ void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::typ
     }
     st.edacInitialized = true;
     g_console.writeString("[VICTORIOS] EDAC: OK\n");
-}
-
-/// @brief Run the bounded boot-time software `EDAC` fault-injection self-test.
-/// @satisfies VICTORIOS-EDAC-003-04
-void runEdacBootSelfTest(KernelPageBackend& pageBackend) noexcept
-{
-    KernelState& st = kernelState();
-    if (!st.edacInitialized || !st.edacConfig.faultInjectSelfTest) {
-        return;
-    }
-    const bool ok = testInlineSecDedSelfTest() && testPageCodecsSelfTest(pageBackend) && testStrictTrapWindowSelfTest();
-    if (!ok) {
-        failBoot("[VICTORIOS] EDAC self-test: FAIL\n");
-    }
-    g_console.writeString("[VICTORIOS] EDAC self-test: OK\n");
 }
 
 /// @brief Check whether a leaf page entry qualifies for automatic `EDAC` registration.
@@ -720,12 +590,7 @@ void edacScrubTick() noexcept
         }
     }
     st.edacLock.unlock();
-    for (size_t i = 0U; i < ueCount; ++i) {
-        const bool cutover = redundancyNotifyEdacUeNonBlocking(uePml4s[i]);
-        if (victorios::sys::shouldPanicOnEdacUe(uePolicies[i], cutover)) {
-            failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC scrub error\n");
-        }
-    }
+    notifyScrubUeBatch(uePml4s, uePolicies, ueCount);
 }
 
 /// @brief Migrate frames flagged by `EDAC` error thresholds and permanently quarantine degraded frames.

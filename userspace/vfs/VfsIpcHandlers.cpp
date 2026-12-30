@@ -24,19 +24,16 @@ struct DynBufferSlot {
 
 /// @brief Maximum byte count per `SharedIpcBuffer` sector call to `blk.elf`.
 inline constexpr uint32_t kIpcBlkMaxSectors = static_cast<uint32_t>(victorios::ipc::kIpcDataMax / 512U);
-
 /// @brief Byte size of one hardware disk sector.
 inline constexpr size_t kIpcBlkSectorBytes = 512U;
-
 /// @brief Base VFS handle index distinguishing open `ext2` inodes from `VfsCore` nodes.
 inline constexpr int32_t kExt2HandleBase = 0x10000;
-
 /// @brief Maximum concurrent open `ext2` file or directory handles in `vfs.elf`.
 inline constexpr size_t kMaxExt2Handles = 64U;
-
+/// @brief Invoke `drv.elf` fast `IPC` with one `kErrPipe` failover retry.
+int64_t callDriverIpcWithFailoverRetry(const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept;
 /// @brief `BlockDevice` adapter forwarding 512-byte sector I/O over `blk.elf` `IPC` (`slot 5`). @satisfies
 /// VICTORIOS-SRV-VFS-001-15
-
 class IpcBlockDevice {
 public:
     /// @brief Construct an uninitialised `IpcBlockDevice` handle.
@@ -176,7 +173,7 @@ void handleVfsRead(VfsReqCtx& ctx) noexcept
         victorios::ipc::IpcMessage dReq {};
         victorios::ipc::IpcMessage dRep {};
         dReq.label = static_cast<uint64_t>(victorios::ipc::DriverOp::RtcRead);
-        if ((victorios::user::sysIpcCallFast(2U, &dReq, &dRep) != 0LL) || (static_cast<int64_t>(dRep.regs[0]) != 0LL)) {
+        if ((callDriverIpcWithFailoverRetry(dReq, dRep) != 0LL) || (static_cast<int64_t>(dRep.regs[0]) != 0LL)) {
             ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
             return;
         }
@@ -217,7 +214,7 @@ void handleVfsWrite(VfsReqCtx& ctx) noexcept
         victorios::ipc::IpcMessage dRep {};
         dReq.label           = static_cast<uint64_t>(victorios::ipc::DriverOp::ConsoleWrite);
         dReq.regs[0]         = static_cast<uint64_t>(len);
-        const int64_t callRc = victorios::user::sysIpcCallFast(2U, &dReq, &dRep);
+        const int64_t callRc = callDriverIpcWithFailoverRetry(dReq, dRep);
         ctx.rep.regs[0]      = callRc == 0LL ? dRep.regs[0] : static_cast<uint64_t>(callRc);
         return;
     }
@@ -343,7 +340,7 @@ static bool handleVfsConsoleControl(VfsReqCtx& ctx, victorios::ipc::VfsOp op) no
     victorios::ipc::IpcMessage dReq {}, dRep {};
     dReq.label   = drvOp;
     dReq.regs[0] = ctx.req.regs[0];
-    if (victorios::user::sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
+    if (callDriverIpcWithFailoverRetry(dReq, dRep) != 0LL) {
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
         return true;
     }
@@ -389,7 +386,7 @@ bool handleVfsQueryOps(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
         victorios::ipc::IpcMessage dRep {};
         dReq.label   = static_cast<uint64_t>(victorios::ipc::DriverOp::ConsoleRead);
         dReq.regs[0] = static_cast<uint64_t>(clampPayloadBytes(ctx.req.regs[0]));
-        if (victorios::user::sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
+        if (callDriverIpcWithFailoverRetry(dReq, dRep) != 0LL) {
             ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
             return true;
         }
@@ -734,7 +731,7 @@ static void handleVfsRtcOp(VfsReqCtx& ctx, bool isWrite) noexcept
     victorios::ipc::IpcMessage dReq {}, dRep {};
     dReq.label
         = static_cast<uint64_t>(isWrite ? victorios::ipc::DriverOp::RtcWrite : victorios::ipc::DriverOp::RtcRead);
-    if (victorios::user::sysIpcCallFast(2U, &dReq, &dRep) != 0LL) {
+    if (callDriverIpcWithFailoverRetry(dReq, dRep) != 0LL) {
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
         return;
     }

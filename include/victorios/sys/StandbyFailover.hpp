@@ -41,6 +41,64 @@ enum class FailoverStep : uint8_t {
     ReclaimStandby = 6U
 };
 
+/// @brief Live fault-injection detection path requested by `etc/edac_fault_inject`.
+/// @satisfies VICTORIOS-REDUND-002-03
+enum class LiveFaultInjectMode : uint8_t {
+    /// @brief Live Primary `drv.elf` fault injection is disabled.
+    None = 0U,
+    /// @brief Inject silently into a readable page so the timer-interrupt scrubber detects `UE`.
+    Scrub = 1U,
+    /// @brief Seal and corrupt an active writable page so Ring-3 `#PF` detects `UE`.
+    PageFault = 2U
+};
+
+/// @brief Return true when `view` matches the null-terminated literal `lit` exactly.
+/// @param view Candidate character view.
+/// @param lit Null-terminated ASCII literal.
+/// @return True on exact length and byte equality.
+/// @satisfies VICTORIOS-REDUND-002-03
+constexpr bool faultModeEquals(victorios::types::StringView view, const char* lit) noexcept
+{
+    size_t i = 0U;
+    while ((i < view.size()) && (lit[i] != '\0')) {
+        if (view[i] != lit[i]) {
+            return false;
+        }
+        ++i;
+    }
+    return (i == view.size()) && (lit[i] == '\0');
+}
+
+/// @brief Return true for ASCII whitespace trimmed around `etc/edac_fault_inject` mode tokens.
+/// @param ch Input character.
+/// @return True for space, tab, carriage return, or newline.
+/// @satisfies VICTORIOS-REDUND-002-03
+constexpr bool isFaultModeWhitespace(char ch) noexcept
+{
+    return (ch == ' ') || (ch == '\t') || (ch == '\r') || (ch == '\n');
+}
+
+/// @brief Parse the trimmed mode token from `etc/edac_fault_inject`.
+/// @param payload Raw file contents from `ramdisk.tar`.
+/// @return `PageFault` for `"pf"` or `"page_fault"`, otherwise `Scrub`.
+/// @satisfies VICTORIOS-REDUND-002-03
+constexpr LiveFaultInjectMode parseLiveFaultInjectMode(victorios::types::StringView payload) noexcept
+{
+    size_t begin = 0U;
+    size_t end   = payload.size();
+    while ((begin < end) && isFaultModeWhitespace(payload[begin])) {
+        ++begin;
+    }
+    while ((end > begin) && isFaultModeWhitespace(payload[end - 1U])) {
+        --end;
+    }
+    const victorios::types::StringView trimmed(payload.data() + begin, end - begin);
+    if (faultModeEquals(trimmed, "pf") || faultModeEquals(trimmed, "page_fault")) {
+        return LiveFaultInjectMode::PageFault;
+    }
+    return LiveFaultInjectMode::Scrub;
+}
+
 /// @brief Return true when a software `EDAC` codec supports live uncorrectable fault injection.
 /// @param codec Active page codec tier.
 /// @return True for `SecDed64`, `Crc32c`, and `ReplicaCrc`.

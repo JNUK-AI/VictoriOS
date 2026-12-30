@@ -97,8 +97,7 @@ void markThreadGroupExitedUnlocked(
             continue;
         }
         if (t->state != victorios::sched::ThreadState::Exited) {
-            t->exitCode = exitCode;
-            t->state    = victorios::sched::ThreadState::Exited;
+            st.scheduler.exitThread(t, exitCode);
         }
         t->futexKey          = 0ULL;
         t->waitingIrq        = false;

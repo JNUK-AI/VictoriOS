@@ -633,6 +633,28 @@ void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept
     [[maybe_unused]] const size_t n = kernelBss().edacTracker.unregisterAddressSpace(pml4Phys, *st.activePageBackend);
 }
 
+/// @brief Process hardware `EDAC` telemetry forwarding and frame quarantine from `drv.elf`.
+/// @param cur Active calling thread.
+/// @param frame Saved syscall register frame (`arg2` delta `CE`, `arg3` bad frame physical address).
+/// @return Zero on success, or negative kernel errno.
+/// @satisfies VICTORIOS-EDAC-003-07
+static int64_t handlePlatformEdacForward(
+    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
+{
+    if (!isDrvServerThread(cur)) {
+        return victorios::abi::kErrPerm;
+    }
+    KernelState& st = kernelState();
+    __atomic_fetch_add(&st.hwEdacForwardedCe, frame->arg2, __ATOMIC_RELAXED);
+    const uint64_t badPhys = frame->arg3;
+    if ((badPhys != 0ULL) && ((badPhys & (mm::kPageSize4K - 1ULL)) == 0ULL) && (st.activePageBackend != nullptr)) {
+        smp::ScopedLockGuard pmmGuard(st.pmmLock);
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
+        [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(badPhys);
+    }
+    return 0LL;
+}
+
 /// @brief Copy live `EdacTelemetry` counters into the Ring-3 buffer requested by `SyscallNumber::EdacInfo`.
 /// @satisfies VICTORIOS-EDAC-003-05
 int64_t handleEdacInfo(
@@ -643,6 +665,9 @@ int64_t handleEdacInfo(
         return victorios::abi::kErrInvalidArg;
     }
     if (frame->arg0 == 0ULL) {
+        if (frame->arg1 == 1ULL) {
+            return handlePlatformEdacForward(cur, frame);
+        }
         return 0LL;
     }
     if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg0, sizeof(victorios::abi::EdacTelemetry))) {
@@ -658,6 +683,7 @@ int64_t handleEdacInfo(
         smp::ScopedLockGuard edacGuard(st.edacLock);
         info = kernelBss().edacTracker.telemetry(quarantined, mm::EdacConfigParser::encodeActiveFlags(st.edacConfig));
     }
+    info.totalCe += __atomic_load_n(&st.hwEdacForwardedCe, __ATOMIC_RELAXED);
     return copyToUser(frame->arg0, &info, sizeof(info)) ? 0LL : victorios::abi::kErrFault;
 }
 

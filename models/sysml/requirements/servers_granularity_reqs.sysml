@@ -870,4 +870,154 @@ package VictoriosServersGranularityRequirements {
         }
         doc /* The VfsMain module shall provide verified helper routines for group 26. */
     }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-14'> PlatformProtocolCapSlotsLeaf14 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-14";
+            normType = "shall";
+        }
+        doc /* The PlatformProtocol header shall declare fixed capability slots for platform devices and interrupts. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-15'> PlatformProtocolWireTypesLeaf15 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-15";
+            normType = "shall";
+        }
+        doc /* The PlatformProtocol header shall define fixed-size wire records for RAS, audio, and GPU IPC requests. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-16'> DriverPlatformRuntimeStateLeaf16 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-16";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformRuntime header shall store persistent platform driver instances and USB HID trackers. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-17'> DriverPlatformRuntimeOpsLeaf17 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-17";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformRuntime unit shall poll USB HID devices and re-initialise drivers after standby promotion. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-18'> DriverRasIpcHandlerLeaf18 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-18";
+            normType = "shall";
+        }
+        doc /* The DriverRasUsbAudioGpu unit shall collect Xeon RAS snapshots and forward hardware ECC reports to EDAC. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-19'> DriverAudioIpcHandlerLeaf19 {
+        @NormativeRef {
+            'standard' = "High Definition Audio Specification";
+            volume = "Rev. 1.0a";
+            clause = "Sec. 4.5";
+            normType = "shall";
+        }
+        doc /* The DriverRasUsbAudioGpu unit shall serve persistent HDA PCM stream submission and status queries. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-20'> DriverGpuIpcHandlerLeaf20 {
+        @NormativeRef {
+            'standard' = "AMD Polaris / Ellesmere Register Reference";
+            volume = "GFX8 / GK107";
+            clause = "Compute Queue Dispatch";
+            normType = "shall";
+        }
+        doc /* The DriverRasUsbAudioGpu unit shall serve persistent OpenCL bridge and display requests for wired GPUs. */
+    }
+
+    requirement def <'VICTORIOS-SRV-VFS-001-27'> VfsPlatformForwardLeaf27 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-VFS-001-27";
+            normType = "shall";
+        }
+        doc /* The VfsDevFbInput unit shall forward RAS, audio, and GPU requests to drv.elf with failover retry. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-76'> PosixRasProcFsLeaf76 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-POSIX-001-76";
+            normType = "shall";
+        }
+        doc /* The ProcFs and PosixProcFsOps units shall expose platform RAS telemetry at /proc/ras. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-77'> PosixAudioDeviceLeaf77 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-POSIX-001-77";
+            normType = "shall";
+        }
+        doc /* The PosixDevFbInput unit shall expose persistent /dev/audio0 PCM stream operations. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-78'> PosixGpuDeviceLeaf78 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-POSIX-001-78";
+            normType = "shall";
+        }
+        doc /* The PosixDevFbInput unit shall expose /dev/gpu0 through /dev/gpu3 and /dev/ellesmere0 devices. */
+    }
+
+    requirement def <'VICTORIOS-SRV-NET-001-26'> NetMultiNicStatusLeaf26 {
+        @NormativeRef {
+            'standard' = "Intel I210 Ethernet Controller Datasheet";
+            volume = "Rev. 3.7";
+            clause = "PCIe Function Status";
+            normType = "shall";
+        }
+        doc /* The NetMain server shall report discovered I210 port count and active port index via NicStatus. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-21'> PlatformProtocolIrqSlotsLeaf21 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-21";
+            normType = "shall";
+        }
+        doc /* The PlatformProtocol header shall declare ECAM, secondary EHCI, and hardware interrupt capability slots. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-22'> DriverPlatformRuntimeAddrsLeaf22 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-22";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformRuntime header shall define fixed virtual addresses for platform MMIO and ECAM mappings. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-23'> DriverPlatformRasBindLeaf23 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-23";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformRuntime unit shall map ECAM windows and bind Xeon RAS drivers in drv.elf. */
+    }
 }

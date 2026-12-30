@@ -215,6 +215,7 @@ add_executable(victorios_host_tests
     tests/host/TarArchiveTest.cpp
     tests/host/UserSpaceTest.cpp
     tests/host/UserStackTest.cpp
+    tests/host/UsbHidBootTest.cpp
     tests/host/VdsoTest.cpp
     tests/host/VfsTest.cpp
     tests/host/MemoryPrimitivesTest.cpp
@@ -322,6 +323,7 @@ set(KERNEL_CPP_UNITS
     KernelMain
     KernelBootServers
     KernelPlatformDevices
+    KernelPlatformIrqRas
     KernelMm
     KernelEdac
     KernelRedundancy
@@ -463,6 +465,7 @@ add_custom_command(
 set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/kernel/KernelInternal.hpp"
     "${CMAKE_SOURCE_DIR}/kernel/KernelDeclarations.hpp"
+    "${CMAKE_SOURCE_DIR}/kernel/KernelPlatformDevices.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
@@ -483,12 +486,15 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/IommuVtd.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/Pci.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/PcieEcam.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/SerialConsole.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/UsbHidBoot.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ObjectTable.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/PlatformProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SyscallOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacCodecs.hpp"
@@ -601,6 +607,9 @@ set(USER_COMMON_FLAGS
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/include"
 )
 
 add_custom_command(
@@ -761,9 +770,11 @@ function(add_user_elf TARGET_VAR OUT_PATH ENTRY_SYM SRC_PATH)
                 "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/hal/UsbHidBoot.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/ipc/PlatformProtocol.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
@@ -826,7 +837,10 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverMain.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverFbInput.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformDevices.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformRuntime.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverRasUsbAudioGpu.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverInternal.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformRuntime.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/src/I801Types.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include/smbus/intel/i801/I801Types.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include/smbus/intel/i801/I801Driver.hpp"
@@ -839,6 +853,16 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/src/HdaTypes.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaTypes.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaPcm.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/src/XeonIioRasTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/include/ras/intel/xeon_iio_ras/XeonIioRasTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/include/ras/intel/xeon_iio_ras/XeonIioRasDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/src/XeonImcEdacTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/include/ras/intel/xeon_imc_edac/XeonImcEdacTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/include/ras/intel/xeon_imc_edac/XeonImcEdacDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/src/XeonPcuRasTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/include/ras/intel/xeon_pcu_ras/XeonPcuRasTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/include/ras/intel/xeon_pcu_ras/XeonPcuRasDriver.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glTypes.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glMm.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glTypes.hpp"

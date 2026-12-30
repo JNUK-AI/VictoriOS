@@ -714,6 +714,14 @@ struct KernelState {
     bool ioApicReady { false };
     /// @brief Assigned Global System Interrupt (`GSI`) number for the `e1000` `NIC`.
     uint32_t nicIrqGsi { UINT32_MAX };
+    /// @brief Bitmask of `IRQ` indices (`32..62`) delivered via standard `PCI` `MSI`.
+    uint64_t msiAllocatedMask { 0ULL };
+    /// @brief Count of discovered supported `NIC` ports (`0..4`).
+    uint8_t discoveredNicCount { 0U };
+    /// @brief Selected active `NIC` port index (`0..3`).
+    uint8_t activeNicPortIndex { 0U };
+    /// @brief Cumulative hardware-forwarded corrected `ECC` error count from `drv.elf`.
+    uint64_t hwEdacForwardedCe { 0ULL };
     /// @brief Unconsumed hardware interrupt counts indexed by `GSI`.
     volatile uint64_t irqPendingCount[victorios::arch::x86_64::kMaxIoApicIrqs] {};
     /// @brief Total hardware interrupts observed per `GSI`.

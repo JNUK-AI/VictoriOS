@@ -2,6 +2,7 @@
 
 #include "victorios/hal/AcpiMadt.hpp"
 #include "victorios/hal/LocalApic.hpp"
+#include "victorios/hal/Pci.hpp"
 #include "victorios/mm/PageTable.hpp"
 #include "victorios/types/Freestanding.hpp"
 
@@ -597,6 +598,87 @@ public:
         Mmio::write32(tableVirtBase, base + 0U, static_cast<uint32_t>(msg.address & 0xFFFFFFFFULL));
         Mmio::write32(tableVirtBase, base + 4U, static_cast<uint32_t>(msg.address >> 32U));
         Mmio::write32(tableVirtBase, base + 8U, msg.data);
+        return true;
+    }
+
+    /// @brief Walk a standard `PCI` capability list via legacy config I/O and locate `capId`.
+    /// @tparam PciIo 32-bit `PCI` configuration transport satisfying `PortIo32Device`.
+    /// @param bdf Target `PCI` `BDF` coordinate.
+    /// @param capId Standard capability identifier byte (for example `kPcieCapIdMsi`).
+    /// @param outOffset Receives the aligned byte offset in `[0x40..0xFC]`.
+    /// @return True when `capId` is located without cycles or malformed pointers.
+    /// @satisfies VICTORIOS-HAL-PCIE-001-05
+    template <PortIo32Device PciIo>
+    static bool findPciCapability(const PciBdf& bdf, uint8_t capId, uint8_t& outOffset) noexcept
+    {
+        outOffset = 0U;
+        if (!bdf.isValid())
+            return false;
+        using Pci          = PciConfigSpace<PciIo>;
+        const uint32_t ids = Pci::readConfig32(bdf.bus, bdf.device, bdf.function, kPciRegVendorDevice);
+        if (static_cast<uint16_t>(ids & 0xFFFFU) == 0xFFFFU)
+            return false;
+        const uint32_t cmdSts = Pci::readConfig32(bdf.bus, bdf.device, bdf.function, kPcieRegCommandStatus);
+        if (((cmdSts >> 16U) & static_cast<uint32_t>(kPcieStatusCapList)) == 0U)
+            return false;
+        uint8_t ptr
+            = static_cast<uint8_t>(Pci::readConfig32(bdf.bus, bdf.device, bdf.function, kPcieRegCapPtr) & 0xFCU);
+        bool visited[64] {};
+        for (uint8_t hop = 0U; (hop < kPcieMaxCapHops) && (ptr >= 0x40U); ++hop) {
+            const uint8_t slot = static_cast<uint8_t>(static_cast<unsigned int>(ptr) >> 2U);
+            if (visited[slot])
+                return false;
+            visited[slot]      = true;
+            const uint32_t hdr = Pci::readConfig32(bdf.bus, bdf.device, bdf.function, ptr);
+            if (static_cast<uint8_t>(hdr & 0xFFU) == capId) {
+                outOffset = ptr;
+                return true;
+            }
+            ptr = static_cast<uint8_t>((hdr >> 8U) & 0xFCU);
+        }
+        return false;
+    }
+
+    /// @brief Discover and programme a single-vector standard `PCI` `MSI` capability.
+    /// @tparam PciIo 32-bit `PCI` configuration transport satisfying `PortIo32Device`.
+    /// @param bdf Target `PCI` `BDF` coordinate.
+    /// @param msg Validated Local `APIC` `MSI` message payload.
+    /// @return True when `MSI` was programmed and `INTx` was disabled cleanly.
+    /// @satisfies VICTORIOS-HAL-PCIE-001-05
+    template <PortIo32Device PciIo> static bool programPciMsi(const PciBdf& bdf, const MsiMessage& msg) noexcept
+    {
+        if ((msg.address & 0xFFF00000ULL) != kLapicMsiBaseAddr)
+            return false;
+        uint8_t capOff = 0U;
+        if (!findPciCapability<PciIo>(bdf, kPcieCapIdMsi, capOff))
+            return false;
+        using Pci             = PciConfigSpace<PciIo>;
+        const uint32_t capHdr = Pci::readConfig32(bdf.bus, bdf.device, bdf.function, capOff);
+        uint16_t ctrl         = static_cast<uint16_t>(capHdr >> 16U);
+        const bool is64Bit    = (ctrl & (1U << 7U)) != 0U;
+        const bool hasMask    = (ctrl & (1U << 8U)) != 0U;
+        ctrl                  = static_cast<uint16_t>(ctrl & ~0x0071U);
+        Pci::writeConfig32(
+            bdf.bus, bdf.device, bdf.function, capOff, (capHdr & 0x0000FFFFU) | (static_cast<uint32_t>(ctrl) << 16U));
+        Pci::writeConfig32(bdf.bus, bdf.device, bdf.function, static_cast<uint8_t>(capOff + 0x04U),
+            static_cast<uint32_t>(msg.address & 0xFFFFFFFFULL));
+        if (is64Bit) {
+            Pci::writeConfig32(bdf.bus, bdf.device, bdf.function, static_cast<uint8_t>(capOff + 0x08U),
+                static_cast<uint32_t>(msg.address >> 32U));
+            Pci::writeConfig32(bdf.bus, bdf.device, bdf.function, static_cast<uint8_t>(capOff + 0x0CU), msg.data);
+            if (hasMask)
+                Pci::writeConfig32(bdf.bus, bdf.device, bdf.function, static_cast<uint8_t>(capOff + 0x10U), 0U);
+        } else {
+            Pci::writeConfig32(bdf.bus, bdf.device, bdf.function, static_cast<uint8_t>(capOff + 0x08U), msg.data);
+            if (hasMask)
+                Pci::writeConfig32(bdf.bus, bdf.device, bdf.function, static_cast<uint8_t>(capOff + 0x0CU), 0U);
+        }
+        const uint32_t cmdSts = Pci::readConfig32(bdf.bus, bdf.device, bdf.function, kPcieRegCommandStatus);
+        Pci::writeConfig32(
+            bdf.bus, bdf.device, bdf.function, kPcieRegCommandStatus, (cmdSts & 0x0000FFFFU) | (1U << 10U));
+        ctrl = static_cast<uint16_t>(ctrl | 0x0001U);
+        Pci::writeConfig32(
+            bdf.bus, bdf.device, bdf.function, capOff, (capHdr & 0x0000FFFFU) | (static_cast<uint32_t>(ctrl) << 16U));
         return true;
     }
 };

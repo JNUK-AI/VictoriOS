@@ -209,6 +209,7 @@
   "userspace_drivers": [
     "ABAR",
     "AER",
+    "AFG",
     "ATOM",
     "BAR",
     "BAR0",
@@ -264,6 +265,7 @@
     "HCE",
     "HDA",
     "HDMI",
+    "HID",
     "HQD",
     "I210",
     "I2C",
@@ -296,6 +298,7 @@
     "PBDMA",
     "PBUS",
     "PCH",
+    "PCM",
     "PCS",
     "PCU",
     "PDE",

@@ -102,6 +102,27 @@ struct MockEcamMmio {
     }
 };
 
+/// @brief Mock 32-bit legacy PCI I/O transport returning absent device vendor IDs.
+struct MockAbsentPciIo {
+    /// @brief Return all-ones vendor dword for every read.
+    /// @param port Unused PCI I/O port.
+    /// @return `0xFFFFFFFF`.
+    static uint32_t readDword(uint16_t port) noexcept
+    {
+        (void)port;
+        return 0xFFFFFFFFU;
+    }
+
+    /// @brief Discard config writes for absent devices.
+    /// @param port Unused PCI I/O port.
+    /// @param value Unused write payload.
+    static void writeDword(uint16_t port, uint32_t value) noexcept
+    {
+        (void)port;
+        (void)value;
+    }
+};
+
 /// @brief Bounded model checking entry point for `PcieEcam.hpp`.
 /// @return Zero when every assertion holds.
 int main()
@@ -196,6 +217,10 @@ int main()
         !PcieAerInspector::readSnapshot<MockEcamMmio>(seg, 0x1000U, PciBdf { 0U, 0U, 0U, 0U }, 0x0080U, aerSnap));
     VICTORIOS_VERIFY_ASSERT(
         !PcieAerInspector::clearErrors<MockEcamMmio>(seg, 0x1000U, PciBdf { 0U, 0U, 0U, 0U }, aerSnap));
+    uint8_t msiOff = 0U;
+    VICTORIOS_VERIFY_ASSERT(
+        !PcieMsiEncoder::findPciCapability<MockAbsentPciIo>(PciBdf { 0U, 0U, 0x14U, 0U }, kPcieCapIdMsi, msiOff));
+    VICTORIOS_VERIFY_ASSERT(!PcieMsiEncoder::programPciMsi<MockAbsentPciIo>(PciBdf { 0U, 0U, 0x14U, 0U }, msg));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

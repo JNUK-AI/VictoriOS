@@ -20,28 +20,64 @@ struct M5CapEntry {
     uint64_t badge;
 };
 
-/// @brief Probe reachable `PCI` buses for an Intel `e1000` or `I210`/`igb` controller.
+/// @brief Choose the active `I210`/`igb` port index from `etc/net_port` when multiple ports exist.
+/// @param found Number of discovered `I210`/`igb` controllers.
+/// @return Zero-based selected port index.
+/// @satisfies VICTORIOS-SMP-001-23
+static size_t selectConfiguredNicPort(size_t found) noexcept
+{
+    KernelState& st = kernelState();
+    victorios::fs::TarEntryView portCfg {};
+    if ((found < 2U) || st.ramdiskTarSpan.empty()
+        || !victorios::fs::TarArchive::findEntry(st.ramdiskTarSpan, "etc/net_port", portCfg) || portCfg.data.empty()) {
+        return 0U;
+    }
+    const char ch = static_cast<char>(portCfg.data[0]);
+    if ((ch == '1')
+        || ((portCfg.data.size() >= 4U) && (portCfg.data[0] == 'e') && (portCfg.data[1] == 't')
+            && (portCfg.data[2] == 'h') && (portCfg.data[3] == '1'))) {
+        return 1U;
+    }
+    return 0U;
+}
+
+/// @brief Probe reachable `PCI` buses for Intel `e1000` or multi-port `I210`/`igb` controllers.
 /// @satisfies VICTORIOS-SMP-001-23
 bool findSupportedNic(victorios::hal::PciDeviceLocation& outLoc, size_t& outDmaPages, const char*& outBanner) noexcept
 {
-    using Pci   = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
-    outDmaPages = 0U;
-    outBanner   = nullptr;
+    using Pci       = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    KernelState& st = kernelState();
+    outDmaPages     = 0U;
+    outBanner       = nullptr;
     if (Pci::findDeviceAllBuses(victorios::hal::kE1000VendorId, victorios::hal::kE1000DeviceId, outLoc)
         && (outLoc.bar0 != 0ULL)) {
-        outDmaPages = victorios::hal::kE1000DmaPages;
-        outBanner   = "[VICTORIOS] PCI e1000: OK\n";
+        st.discoveredNicCount = 1U;
+        st.activeNicPortIndex = 0U;
+        outDmaPages           = victorios::hal::kE1000DmaPages;
+        outBanner             = "[VICTORIOS] PCI e1000: OK\n";
         return true;
     }
     constexpr uint16_t kI210FamilyIds[3] { 0x1533U, 0x1539U, 0x10C9U };
-    for (uint16_t devId : kI210FamilyIds) {
-        if (Pci::findDeviceAllBuses(0x8086U, devId, outLoc) && (outLoc.bar0 != 0ULL)) {
-            outDmaPages = 18U;
-            outBanner   = "[VICTORIOS] PCI i210/igb: OK\n";
-            return true;
+    victorios::hal::PciDeviceLocation nics[4] {};
+    size_t found = 0U;
+    for (size_t k = 0U; (k < 3U) && (found < 4U); ++k) {
+        const size_t n = Pci::findDevicesAllBuses(0x8086U, kI210FamilyIds[k], nics + found, 4U - found);
+        for (size_t i = 0U; i < n; ++i) {
+            if (nics[found + i].bar0 != 0ULL) {
+                ++found;
+            }
         }
     }
-    return false;
+    if (found == 0U) {
+        return false;
+    }
+    const size_t selectedIdx = selectConfiguredNicPort(found);
+    st.discoveredNicCount    = static_cast<uint8_t>(found);
+    st.activeNicPortIndex    = static_cast<uint8_t>(selectedIdx);
+    outLoc                   = nics[selectedIdx];
+    outDmaPages              = 18U;
+    outBanner                = "[VICTORIOS] PCI i210/igb: OK\n";
+    return true;
 }
 
 /// @brief Mint `PS/2` single-port and optional framebuffer capabilities into `drv.elf` (`CNode[0]`).
@@ -347,6 +383,7 @@ void runPostSmpBootStages(const victorios::boot::BootInfo* bootInfo,
     victorios::mm::PageTableMapper<KernelPageBackend>& mapper, KernelPageBackend& pageBackend,
     victorios::types::Span<const uint8_t> tarSpan, bool skipBootSelfTests) noexcept
 {
+    kernelState().ramdiskTarSpan = tarSpan;
     if (!skipBootSelfTests) {
         runM3PreemptSelfTest();
     }

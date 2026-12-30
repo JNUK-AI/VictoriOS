@@ -1,4 +1,5 @@
 #include "audio/generic/hda/HdaDriver.hpp"
+#include "audio/generic/hda/HdaPcm.hpp"
 
 #include <cstring>
 #include <gtest/gtest.h>
@@ -287,6 +288,7 @@ TEST(HdaTest, SupportsNativeEightAndSixteenBitMmioAccesses)
     EXPECT_GT(MockNativeHdaMmio::write8Counts[kRegCorbSize], 0U);
     EXPECT_EQ(MockNativeHdaMmio::regs8[kRegRirbSize], 0x02U);
     EXPECT_GT(MockNativeHdaMmio::write8Counts[kRegRirbSize], 0U);
+    EXPECT_GT(MockNativeHdaMmio::write8Counts[kRegRirbSts], 0U);
     EXPECT_EQ(MockNativeHdaMmio::regs16[kRegRintCnt], 1U);
     EXPECT_GT(MockNativeHdaMmio::write16Counts[kRegRintCnt], 0U);
     EXPECT_GT(MockNativeHdaMmio::write16Counts[kRegRirbWp], 0U);
@@ -303,4 +305,34 @@ TEST(HdaTest, SupportsNativeEightAndSixteenBitMmioAccesses)
     const uint32_t outBase = kRegStreamBase + kStreamStride;
     EXPECT_EQ(MockNativeHdaMmio::regs16[outBase + 0x0CU], 1U);
     EXPECT_EQ(MockNativeHdaMmio::regs16[outBase + 0x12U], fmt);
+}
+
+TEST(HdaTest, ConfiguresPcmOutputEngineSubmitsSamplesAndAcknowledgesIrq)
+{
+    alignas(128) uint8_t dma[kHdaPcmDmaBytes] {};
+    MockHdaMmio::reset();
+    MockHdaMmio::dmaBase = dma;
+    HdaDriver<MockHdaMmio, 8U> drv;
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), HdaStatus::Ok);
+
+    HdaPcmEngine<MockHdaMmio, 8U> pcm;
+    EXPECT_FALSE(pcm.isReady());
+    EXPECT_EQ(pcm.submitPcmBytes(nullptr, 0U), 0U);
+    EXPECT_FALSE(pcm.acknowledgeStreamIrq(0x100000U));
+    ASSERT_EQ(pcm.configureDefaultOutputPath(drv, 0x100000U, dma, 0x200000ULL), HdaStatus::Ok);
+    EXPECT_TRUE(pcm.isReady());
+    EXPECT_EQ(pcm.dacNid(), 2U);
+    EXPECT_EQ(pcm.pinNid(), 3U);
+
+    const uint8_t samples[32] = { 1U, 2U, 3U, 4U };
+    EXPECT_EQ(pcm.submitPcmBytes(samples, sizeof(samples)), sizeof(samples));
+    EXPECT_EQ(pcm.bytesSubmitted(), 32ULL);
+    EXPECT_EQ(dma[kHdaPcmRingOffset], 1U);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 3U], 4U);
+
+    const uint32_t outBase     = kRegStreamBase + kStreamStride;
+    MockHdaMmio::regs[outBase] = (0x04U << 24U) | kSdCtlRun;
+    EXPECT_TRUE(pcm.acknowledgeStreamIrq(0x100000U));
+    EXPECT_EQ(pcm.streamCompletions(), 1ULL);
+    EXPECT_FALSE(pcm.acknowledgeStreamIrq(0U));
 }

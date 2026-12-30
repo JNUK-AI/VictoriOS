@@ -337,6 +337,7 @@ flags = [
     "-ffreestanding",
     "-I{source_root}/include",
     "-I{source_root}/boot/uefi",
+    "-I{source_root}/kernel",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
     "-I{source_root}/userspace/drivers/net/intel/i210/include",
@@ -346,6 +347,9 @@ flags = [
     "-I{source_root}/userspace/drivers/audio/generic/hda/include",
     "-I{source_root}/userspace/drivers/gpu/nvidia/gk107gl/include",
     "-I{source_root}/userspace/drivers/gpu/amd/ellesmere/include",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_pcu_ras/include",
 ]
 
 [[doxygen.ast_profiles]]
@@ -775,6 +779,7 @@ sources = [
     "tests/host/PosixCoreTest.cpp",
     "tests/host/PosixMqTableTest.cpp",
     "tests/host/ProcFsTest.cpp",
+    "tests/host/UsbHidBootTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
@@ -1194,7 +1199,7 @@ fault_injection = true
 cmd = ["{build_dir}/victorios_host_tests", "--gtest_filter=*Reject*:*Invalid*:*Error*:*Fail*:*Overflow*:*OutOf*:*Fault*:*Guard*:*Rollback*:*Bounds*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests"
-tests_run = 124
+tests_run = 125
 
 [[testing.gates]]
 id = "usability_qemu_cli"

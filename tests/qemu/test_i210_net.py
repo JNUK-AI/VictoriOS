@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Boot VictoriOS under QEMU Q35 with Intel igb (82576/I210 family) and verify networking."""
+"""Boot VictoriOS under QEMU Q35 with dual Intel igb NICs and verify port selection."""
 
+from __future__ import annotations
+
+import io
 import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 EXPECTED_EXIT = (0x10 << 1) | 1
 
@@ -56,7 +61,7 @@ def _prepare_images(build_dir: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path
 
 
 def _build_qemu_cmd(esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pathlib.Path) -> list[str]:
-    """Assemble the QEMU UEFI Q35 command line with Intel igb and AHCI."""
+    """Assemble the QEMU UEFI Q35 command line with dual Intel igb NICs and AHCI."""
     return [
         "qemu-system-x86_64",
         "-machine",
@@ -70,7 +75,15 @@ def _build_qemu_cmd(esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pa
         "-netdev",
         "user,id=net0",
         "-device",
-        "igb,netdev=net0",
+        "pcie-root-port,id=igb_rp1,chassis=1,slot=1",
+        "-device",
+        "igb,netdev=net0,bus=igb_rp1",
+        "-netdev",
+        "user,id=net1",
+        "-device",
+        "pcie-root-port,id=igb_rp2,chassis=2,slot=2",
+        "-device",
+        "igb,netdev=net1,bus=igb_rp2",
         "-drive",
         f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
         "-drive",
@@ -106,9 +119,9 @@ def _run_qemu(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
     return proc
 
 
-def _check_serial(stdout: str) -> bool:
-    """Verify all required igb/I210 and c610_ahci markers appear."""
-    for marker in REQUIRED_LINES:
+def _check_serial(stdout: str, required: tuple[str, ...]) -> bool:
+    """Verify all required serial output markers appear."""
+    for marker in required:
         if marker not in stdout:
             print(f"Missing serial output marker: {marker!r}", file=sys.stderr)
             print(stdout, file=sys.stderr)
@@ -132,19 +145,62 @@ def _check_disk(disk_img: pathlib.Path) -> bool:
     return True
 
 
+def _add_tar_entry(archive: tarfile.TarFile, name: str, payload: bytes, mode: int) -> None:
+    """Append an in-memory file entry to a USTAR archive."""
+    info = tarfile.TarInfo(name=name)
+    info.size = len(payload)
+    info.mode = mode
+    info.mtime = 0
+    archive.addfile(info, io.BytesIO(payload))
+
+
+def _run_eth1_pass(build_dir: pathlib.Path) -> bool:
+    """Verify selecting secondary Intel igb port via etc/net_port."""
+    with tempfile.TemporaryDirectory(prefix="victorios-i210-") as tmp:
+        work = pathlib.Path(tmp)
+        esp_img = work / "esp-eth1.img"
+        disk_img = work / "disk-eth1.img"
+        ovmf_vars = work / "OVMF_VARS_ETH1.fd"
+        tar_path = work / "ramdisk-eth1.tar"
+        shutil.copyfile(build_dir / "victorios-esp.img", esp_img)
+        shutil.copyfile(build_dir / "victorios-disk.img", disk_img)
+        shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
+        buf = io.BytesIO()
+        skipped = {"etc/init.sh", "etc/interactive", "etc/skip_selftests", "etc/net_port"}
+        with tarfile.open(build_dir / "ramdisk.tar", "r:*") as zin, tarfile.open(
+            fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
+        ) as zout:
+            for member in zin.getmembers():
+                if member.name.lstrip("./") in skipped:
+                    continue
+                zout.addfile(member, zin.extractfile(member) if member.isfile() else None)
+            _add_tar_entry(zout, "etc/skip_selftests", b"\n", 0o644)
+            _add_tar_entry(zout, "etc/net_port", b"eth1\n", 0o644)
+            _add_tar_entry(zout, "etc/init.sh", b'echo "[MULTI-NIC] eth1 ready"\n', 0o755)
+        tar_path.write_bytes(buf.getvalue())
+        subprocess.run(["mcopy", "-o", "-i", str(esp_img), str(tar_path), "::/EFI/VICTORIOS/ramdisk.tar"], check=True)
+        proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
+        return proc is not None and _check_serial(
+            proc.stdout, ("[VICTORIOS] PCI i210/igb: OK", "[VICTORIOS] Net i210: OK", "[MULTI-NIC] eth1 ready")
+        )
+
+
 def main() -> int:
-    """Run the QEMU igb/I210 integration test and return the exit code."""
+    """Run the dual-port QEMU igb/I210 integration tests."""
     if len(sys.argv) != 2:
         print("usage: test_i210_net.py <build_dir>", file=sys.stderr)
         return 2
-    images = _prepare_images(pathlib.Path(sys.argv[1]).resolve())
+    build_dir = pathlib.Path(sys.argv[1]).resolve()
+    images = _prepare_images(build_dir)
     if images is None:
         return 1
     esp_img, disk_img, ovmf_vars = images
     proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
-    if proc is None or not _check_serial(proc.stdout) or not _check_disk(disk_img):
+    if proc is None or not _check_serial(proc.stdout, REQUIRED_LINES) or not _check_disk(disk_img):
         return 1
-    print("PASS: QEMU igb/I210 + c610_ahci integration test verified")
+    if not _run_eth1_pass(build_dir):
+        return 1
+    print("PASS: QEMU dual igb/I210 + eth1 selection + c610_ahci integration test verified")
     return 0
 
 

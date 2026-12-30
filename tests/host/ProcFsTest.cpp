@@ -16,6 +16,7 @@ TEST(ProcFsTest, ParsesGlobalAndPerPidPathsCleanly)
     EXPECT_EQ(ProcFs::parsePath("/proc/meminfo", pid), ProcPathKind::MemInfo);
     EXPECT_EQ(ProcFs::parsePath("/proc/loadavg", pid), ProcPathKind::LoadAvg);
     EXPECT_EQ(ProcFs::parsePath("/proc/uptime", pid), ProcPathKind::Uptime);
+    EXPECT_EQ(ProcFs::parsePath("/proc/ras", pid), ProcPathKind::Ras);
     EXPECT_EQ(ProcFs::parsePath("/proc/abc", pid), ProcPathKind::None);
     EXPECT_EQ(ProcFs::parsePath("/proc/0", pid), ProcPathKind::None);
     EXPECT_EQ(ProcFs::parsePath("/proc/9999999", pid), ProcPathKind::None);
@@ -104,12 +105,25 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_EQ(ProcFs::listRootEntry(procs, 5U, rootOut), 10LL);
     EXPECT_STREQ(name, "redundancy");
     EXPECT_FALSE(rootOut.isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 6U, rootOut), 1LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 6U, rootOut), 3LL);
+    EXPECT_STREQ(name, "ras");
+    EXPECT_FALSE(rootOut.isDir);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 7U, rootOut), 1LL);
     EXPECT_STREQ(name, "1");
     EXPECT_TRUE(rootOut.isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 7U, rootOut), 1LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 8U, rootOut), 1LL);
     EXPECT_STREQ(name, "2");
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 8U, rootOut), 0LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 9U, rootOut), 0LL);
+
+    victorios::ipc::PlatformRasSnapshot ras {};
+    ras.ecamBus0          = 1U;
+    ras.platformMsiMask   = 0x10U;
+    ras.platformFailovers = 1ULL;
+    const size_t rasLen   = ProcFs::formatRasInfo(ras, buf, sizeof(buf));
+    EXPECT_GT(rasLen, 40U);
+    EXPECT_NE(std::string(buf, rasLen).find("EcamBus0:           1"), std::string::npos);
+    EXPECT_NE(std::string(buf, rasLen).find("PlatformMsiMask:    0x0000000000000010"), std::string::npos);
+    EXPECT_NE(std::string(buf, rasLen).find("PlatformFailovers:  1"), std::string::npos);
 
     uint64_t inode = 0ULL;
 

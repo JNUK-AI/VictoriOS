@@ -116,6 +116,10 @@ struct NetServerState {
     victorios::ipc::SharedIpcBuffer* workerBufs[victorios::ipc::kMaxServerWorkers] {};
     /// @brief True when `I210`/`igb` hardware backend is active.
     bool useI210 { false };
+    /// @brief Number of discovered supported `NIC` ports (`1..4`).
+    uint8_t nicPortCount { 1U };
+    /// @brief Active selected `NIC` port index (`0..3`).
+    uint8_t activePortIdx { 0U };
     /// @brief True when hardware `NIC` interrupts are enabled.
     bool irqEnabled { false };
     /// @brief True once the server logs its first verified `NIC` interrupt.
@@ -203,6 +207,22 @@ static void mapWorkerBuffers(NetServerState& state) noexcept
     }
 }
 
+/// @brief Read optional multi-port `I210` metadata written by the kernel past `kTotalDmaBytes`.
+/// @param state Server state receiving discovered port count and active index.
+/// @param dmaVirt Mapped `DMA` pool virtual base address.
+/// @param dmaSize Total mapped `DMA` pool size in bytes.
+/// @satisfies VICTORIOS-SRV-NET-001-26
+static void loadMultiNicMetadata(NetServerState& state, const uint8_t* dmaVirt, int64_t dmaSize) noexcept
+{
+    if (!state.useI210 || (dmaSize < (18 * 4096)))
+        return;
+    const auto* const meta = static_cast<const uint32_t*>(static_cast<const void*>(dmaVirt + (17U * 4096U)));
+    if (meta[0] == 0x4E494332U) {
+        state.nicPortCount  = static_cast<uint8_t>(meta[1] & 0xFFU);
+        state.activePortIdx = static_cast<uint8_t>((meta[1] >> 8U) & 0xFFU);
+    }
+}
+
 /// @brief Map `e1000` `MMIO` and `DMA` regions, initialise the `NIC`, and send an initial `ARP` probe.
 /// @param state Server state owning the `NIC` and network stack.
 /// @satisfies VICTORIOS-SRV-NET-001-01
@@ -219,6 +239,7 @@ static void initializeNicHardware(NetServerState& state) noexcept
     uint8_t* dmaVirt      = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kNetDmaAddr));
     const int64_t dmaSize = victorios::user::sysQueryFrameSize(4U);
     state.useI210         = (dmaSize > static_cast<int64_t>(net::intel::i210::kTotalDmaBytes));
+    loadMultiNicMetadata(state, dmaVirt, dmaSize);
     if (!state.nic.initialize(static_cast<uintptr_t>(victorios::ipc::kNetMmioAddr), dmaVirt,
             static_cast<uint64_t>(dmaPhys), state.useI210)) {
         return;
@@ -529,6 +550,8 @@ static bool dispatchAdminOp(NetServerState& state, victorios::ipc::SharedIpcBuff
     case NetOp::NicStatus:
         rep.regs[0] = state.nic.isInitialized() ? 1ULL : 0ULL;
         rep.regs[1] = state.nic.isLinkUp() ? 1ULL : 0ULL;
+        rep.regs[2] = state.nicPortCount;
+        rep.regs[3] = state.activePortIdx;
         return true;
     // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
     case NetOp::ServerShutdown:

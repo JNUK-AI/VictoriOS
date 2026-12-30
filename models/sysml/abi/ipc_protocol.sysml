@@ -37,6 +37,9 @@ package VictoriosIpcProtocol {
         attribute FbRelease : Integer = 269; // 0x10d
         attribute InputRead : Integer = 270; // 0x10e
         attribute InputPoll : Integer = 271; // 0x10f
+        attribute RasGetReport : Integer = 272; // 0x110
+        attribute AudioIo : Integer = 273; // 0x111
+        attribute GpuCtl : Integer = 274; // 0x112
         attribute Shutdown : Integer = 511; // 0x1ff
     }
 
@@ -90,6 +93,9 @@ package VictoriosIpcProtocol {
         attribute InputPoll : Integer = 558; // 0x22e
         attribute MountRegister : Integer = 559; // 0x22f
         attribute MountUnregister : Integer = 560; // 0x230
+        attribute RasGetReport : Integer = 561; // 0x231
+        attribute AudioIo : Integer = 562; // 0x232
+        attribute GpuCtl : Integer = 563; // 0x233
         attribute Shutdown : Integer = 767; // 0x2ff
     }
 

@@ -243,3 +243,74 @@ TEST(PcieEcamTest, WalksExtendedCapabilitiesAndSnapshotsClearsAer)
     MockEcamDevice::mem[base + 0x100U] = 0xFFFFFFFFU;
     EXPECT_FALSE(PcieEcamSpace<MockEcamDevice>::findExtendedCapability(seg, 0x1000ULL, bdf, kPcieExtCapIdAer, aerOff));
 }
+
+namespace {
+
+struct MockLegacyPciIo {
+    static inline uint32_t lastAddr { 0U };
+    static inline std::unordered_map<uint32_t, uint32_t> regs {};
+
+    static void reset()
+    {
+        lastAddr = 0U;
+        regs.clear();
+    }
+
+    static void set(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off, uint32_t val)
+    {
+        regs[PciConfigSpace<MockLegacyPciIo>::encodeAddress(bus, dev, fn, off)] = val;
+    }
+
+    static uint32_t get(uint8_t bus, uint8_t dev, uint8_t fn, uint8_t off)
+    {
+        return regs[PciConfigSpace<MockLegacyPciIo>::encodeAddress(bus, dev, fn, off)];
+    }
+
+    static uint32_t readDword(uint16_t port) noexcept
+    {
+        if (port == kPciConfigAddressPort)
+            return lastAddr;
+        const auto it = regs.find(lastAddr);
+        return (it != regs.end()) ? it->second : 0xFFFFFFFFU;
+    }
+
+    static void writeDword(uint16_t port, uint32_t val) noexcept
+    {
+        if (port == kPciConfigAddressPort)
+            lastAddr = val;
+        else if (port == kPciConfigDataPort)
+            regs[lastAddr] = val;
+    }
+};
+
+} // namespace
+
+TEST(PcieEcamTest, DiscoversAndProgramsStandardPciMsiSafely)
+{
+    MockLegacyPciIo::reset();
+    const PciBdf bdf { 0U, 0U, 0x14U, 0U };
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPciRegVendorDevice, 0x8D318086U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPcieRegCommandStatus, (static_cast<uint32_t>(kPcieStatusCapList) << 16U) | 6U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPcieRegCapPtr, 0x80U);
+    // 64-bit MSI with per-vector masking (bits 7 and 8 in Message Control).
+    MockLegacyPciIo::set(0U, 0x14U, 0U, 0x80U, (0x0180U << 16U) | 0x00000005U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, 0x90U, 0xFFFFFFFFU);
+
+    MsiMessage msg {};
+    ASSERT_TRUE(PcieMsiEncoder::encodeLapicMsi(0U, 64U, false, false, msg));
+    uint8_t capOff = 0U;
+    ASSERT_TRUE(PcieMsiEncoder::findPciCapability<MockLegacyPciIo>(bdf, kPcieCapIdMsi, capOff));
+    EXPECT_EQ(capOff, 0x80U);
+    ASSERT_TRUE(PcieMsiEncoder::programPciMsi<MockLegacyPciIo>(bdf, msg));
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, 0x84U), 0xFEE00000U);
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, 0x88U), 0U);
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, 0x8CU), 64U);
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, 0x90U), 0U);
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, kPcieRegCommandStatus) & 0xFFFFU, (1U << 10U) | 6U);
+    EXPECT_NE(MockLegacyPciIo::get(0U, 0x14U, 0U, 0x80U) & (1U << 16U), 0U);
+
+    // Reject invalid address and absent device.
+    const MsiMessage badAddr { 0x10000000ULL, 64U };
+    EXPECT_FALSE(PcieMsiEncoder::programPciMsi<MockLegacyPciIo>(bdf, badAddr));
+    EXPECT_FALSE(PcieMsiEncoder::findPciCapability<MockLegacyPciIo>(PciBdf { 0U, 0U, 31U, 0U }, kPcieCapIdMsi, capOff));
+}

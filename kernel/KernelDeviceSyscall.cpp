@@ -586,6 +586,9 @@ int64_t handleIrqAck(
     if (capErr != 0LL) {
         return capErr;
     }
+    if ((gsi < 64U) && ((st.msiAllocatedMask & (1ULL << gsi)) != 0ULL)) {
+        return 0LL;
+    }
     victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
     return st.ioApic.unmaskGsi(gsi) ? 0LL : victorios::abi::kErrInvalidArg;
 }

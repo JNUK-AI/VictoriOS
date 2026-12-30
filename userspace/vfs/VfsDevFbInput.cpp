@@ -90,13 +90,72 @@ bool forwardFbOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcMess
     return true;
 }
 
-/// @brief Forward `/dev/input0` operations (`InputRead`, `InputPoll`) from `posix.elf` to `drv.elf`.
+/// @brief Copy reply payload bytes from `drv.elf` into the caller `posix.elf` shared buffer.
+/// @param op Incoming `VfsOp` opcode.
+/// @param subOp Optional sub-operation register (`req.regs[0]`).
+/// @param drvRc Signed status returned by `drv.elf`.
+/// @param posixBuf Shared `IPC` buffer between `posix.elf` and `vfs.elf`.
+/// @param drvBuf Shared `IPC` buffer between `vfs.elf` and `drv.elf`.
+/// @satisfies VICTORIOS-SRV-VFS-001-27
+static void copyPlatformReplyPayload(victorios::ipc::VfsOp op, uint64_t subOp, int64_t drvRc,
+    victorios::ipc::SharedIpcBuffer* posixBuf, const victorios::ipc::SharedIpcBuffer* drvBuf) noexcept
+{
+    if ((op == victorios::ipc::VfsOp::RasGetReport) && (drvRc == 0LL))
+        copyBufBytes(posixBuf->data, drvBuf->data, sizeof(victorios::ipc::PlatformRasSnapshot));
+    else if ((op == victorios::ipc::VfsOp::AudioIo) && (subOp == 0ULL) && (drvRc == 0LL))
+        copyBufBytes(posixBuf->data, drvBuf->data, sizeof(victorios::ipc::PlatformAudioInfo));
+    else if (op == victorios::ipc::VfsOp::GpuCtl)
+        copyBufBytes(posixBuf->data, drvBuf->data, sizeof(victorios::ipc::PlatformGpuReply));
+    else {
+        // No reply payload required for PCM write acknowledgements.
+    }
+}
+
+/// @brief Forward platform `RAS`, `HDA` audio, and `GPU` control operations to `drv.elf`.
 /// @param op Incoming `VfsOp` opcode.
 /// @param req Incoming `IPC` request message.
 /// @param rep Outgoing `IPC` reply message.
 /// @param posixBuf Shared `IPC` buffer between `posix.elf` and `vfs.elf`.
 /// @param drvBuf Shared `IPC` buffer between `vfs.elf` and `drv.elf`.
-/// @return True when `op` was an input request handled by this unit.
+/// @return True when `op` matched a platform device operation.
+/// @satisfies VICTORIOS-SRV-VFS-001-27
+static bool forwardPlatformOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcMessage& req,
+    victorios::ipc::IpcMessage& rep, victorios::ipc::SharedIpcBuffer* posixBuf,
+    victorios::ipc::SharedIpcBuffer* drvBuf) noexcept
+{
+    victorios::ipc::IpcMessage dReq {};
+    victorios::ipc::IpcMessage dRep {};
+    if (op == victorios::ipc::VfsOp::RasGetReport) {
+        dReq.label = static_cast<uint64_t>(victorios::ipc::DriverOp::RasGetReport);
+    } else if (op == victorios::ipc::VfsOp::AudioIo) {
+        dReq.label   = static_cast<uint64_t>(victorios::ipc::DriverOp::AudioIo);
+        dReq.regs[0] = req.regs[0];
+        dReq.regs[1] = req.regs[1];
+        if (req.regs[0] == 1ULL)
+            copyBufBytes(
+                drvBuf->data, posixBuf->data, req.regs[1] < 4096ULL ? static_cast<size_t>(req.regs[1]) : 4096U);
+    } else if (op == victorios::ipc::VfsOp::GpuCtl) {
+        dReq.label = static_cast<uint64_t>(victorios::ipc::DriverOp::GpuCtl);
+        copyBufBytes(drvBuf->data, posixBuf->data, sizeof(victorios::ipc::PlatformGpuRequest));
+    } else {
+        return false;
+    }
+    if (callDriverIpcWithFailoverRetry(dReq, dRep) != 0LL) {
+        rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
+        return true;
+    }
+    copyPlatformReplyPayload(op, req.regs[0], static_cast<int64_t>(dRep.regs[0]), posixBuf, drvBuf);
+    rep.regs[0] = dRep.regs[0];
+    return true;
+}
+
+/// @brief Forward `/dev/input0` and platform `RAS`/audio/`GPU` operations from `posix.elf` to `drv.elf`.
+/// @param op Incoming `VfsOp` opcode.
+/// @param req Incoming `IPC` request message.
+/// @param rep Outgoing `IPC` reply message.
+/// @param posixBuf Shared `IPC` buffer between `posix.elf` and `vfs.elf`.
+/// @param drvBuf Shared `IPC` buffer between `vfs.elf` and `drv.elf`.
+/// @return True when `op` was handled by this unit.
 /// @satisfies VICTORIOS-CORE-003-06
 bool forwardInputOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcMessage& req,
     victorios::ipc::IpcMessage& rep, victorios::ipc::SharedIpcBuffer* posixBuf,
@@ -110,7 +169,7 @@ bool forwardInputOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcM
     } else if (op == victorios::ipc::VfsOp::InputPoll) {
         dReq.label = static_cast<uint64_t>(victorios::ipc::DriverOp::InputPoll);
     } else {
-        return false;
+        return forwardPlatformOpToDriver(op, req, rep, posixBuf, drvBuf);
     }
     if (callDriverIpcWithFailoverRetry(dReq, dRep) != 0LL) {
         rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);

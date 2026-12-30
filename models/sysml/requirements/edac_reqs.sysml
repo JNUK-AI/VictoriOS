@@ -151,4 +151,14 @@ package VictoriosEdacRequirements {
         }
         doc /* The kernel EDAC boot self-test shall verify inline SECDED, page codecs, and strict-trap windows cleanly. */
     }
+
+    requirement def <'VICTORIOS-EDAC-003-07'> KernelEdacRuntimeAndTelemetryLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC runtime shall ingest privileged hardware ECC reports and quarantine page-aligned fault frames. */
+    }
 }

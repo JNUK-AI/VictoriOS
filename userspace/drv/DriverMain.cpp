@@ -1,4 +1,4 @@
-#include "DriverInternal.hpp"
+#include "DriverPlatformRuntime.hpp"
 
 /// @brief Return the singleton static driver server context stored in `.bss`.
 /// @return Mutable reference to the driver server context.
@@ -497,7 +497,7 @@ static bool dispatchFbInputRequest(
         rep.regs[0] = handleInputPoll(ctx);
         return true;
     default:
-        return false;
+        return dispatchPlatformDriverOp(ctx, req, rep);
     }
 }
 
@@ -624,6 +624,7 @@ static void reinitHardwareAfterPromote(DriverContext& ctx) noexcept
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - optional PS/2 mouse may be absent
         (void)ctx.mouse.initialize();
     }
+    reinitPlatformDevicesAfterPromote();
 }
 
 /// @brief Refresh the kernel redundancy heartbeat and return the recommended idle receive timeout.

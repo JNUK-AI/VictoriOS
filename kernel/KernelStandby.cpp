@@ -20,12 +20,7 @@ inline constexpr uint16_t kDrvStandbyPcid = 136U;
 victorios::ipc::Capability makeStandbyCap(
     victorios::ipc::CapabilityKind kind, uint32_t rights, uint64_t objectId) noexcept
 {
-    return victorios::ipc::Capability {
-        .kind     = kind,
-        .rights   = victorios::ipc::CapabilityRights { rights },
-        .objectId = objectId,
-        .badge    = 0ULL,
-    };
+    return victorios::ipc::Capability { kind, victorios::ipc::CapabilityRights { rights }, objectId, 0ULL };
 }
 
 /// @brief Revoke a single capability slot only when currently populated.
@@ -88,12 +83,12 @@ uint16_t drvPcidForSlot(uint8_t slot) noexcept
 /// @satisfies VICTORIOS-REDUND-003-06
 bool populateClosedStandbyCNode(victorios::ipc::CNode& cnode, const DrvStandbyLaunchSpec& spec) noexcept
 {
-    KernelState& st        = kernelState();
     cnode                  = victorios::ipc::CNode {};
     constexpr uint32_t kRw = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
     const uint64_t cmos    = victorios::ipc::encodeIoPortRange(victorios::hal::kCmosIndexPort, 2U);
     return cnode.insert(1U,
-               makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvStandbyEpId))
+               makeStandbyCap(
+                   victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, kernelState().drvStandbyEpId))
         && cnode.insert(2U, makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, kRw, spec.vfsDrvFrameId))
         && cnode.insert(3U,
             makeStandbyCap(
@@ -101,30 +96,24 @@ bool populateClosedStandbyCNode(victorios::ipc::CNode& cnode, const DrvStandbyLa
         && cnode.insert(4U, makeStandbyCap(victorios::ipc::CapabilityKind::IoPort, kRw, cmos));
 }
 
-/// @brief Grant `PS/2` and optional `GOP` framebuffer capabilities when promoting Standby `drv.elf`.
+/// @brief Grant `PS/2`, optional `GOP`, and platform capabilities when promoting Standby `drv.elf`.
 /// @param cnode Capability table of the promoted replica slot.
 /// @return True when all hardware output capabilities inserted cleanly.
 /// @satisfies VICTORIOS-REDUND-003-06
 bool grantStandbyHardwareOutputCaps(victorios::ipc::CNode& cnode) noexcept
 {
-    KernelState& st        = kernelState();
-    constexpr uint32_t kRw = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
-    const bool ps2Ok       = cnode.insert(7U,
-                                 makeStandbyCap(victorios::ipc::CapabilityKind::IoPort, kRw,
-                                     victorios::ipc::encodeIoPortRange(0x0060U, 1U)))
-        && cnode.insert(8U,
-            makeStandbyCap(
-                victorios::ipc::CapabilityKind::IoPort, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U)));
-    if (!ps2Ok) {
+    KernelState& st                               = kernelState();
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr victorios::ipc::CapabilityKind kIo  = victorios::ipc::CapabilityKind::IoPort;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    if (!cnode.insert(7U, makeStandbyCap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0060U, 1U)))
+        || !cnode.insert(8U, makeStandbyCap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U))))
         return false;
-    }
-    if ((st.fbMmioFrameId == 0ULL) || (st.fbInfoFrameId == 0ULL)) {
-        return true;
-    }
-    return cnode.insert(5U,
-               makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightAll, st.fbMmioFrameId))
-        && cnode.insert(6U,
-            makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightRead, st.fbInfoFrameId));
+    if ((st.fbMmioFrameId != 0ULL) && (st.fbInfoFrameId != 0ULL)
+        && (!cnode.insert(5U, makeStandbyCap(kMem, victorios::ipc::kRightAll, st.fbMmioFrameId))
+            || !cnode.insert(6U, makeStandbyCap(kMem, victorios::ipc::kRightRead, st.fbInfoFrameId))))
+        return false;
+    return populateDrvPlatformCaps(cnode);
 }
 
 /// @brief Attach the live Primary and Hot-Standby `drv.elf` replicas to `redundancyTable`.
@@ -174,10 +163,11 @@ void revokePrimaryDrvStage(uint8_t slot, bool reportCrashFault) noexcept
     victorios::smp::ScopedPreDisabledLockGuard cnodeGuard(st.cnodeLock);
     const uint32_t revokeSlots[] { 1U, 4U, 5U, 6U, 7U, 8U };
     for (const uint32_t capSlot : revokeSlots) {
-        if (!revokeSlotIfPresent(cnode, capSlot)) {
+        if (!revokeSlotIfPresent(cnode, capSlot))
             failBoot("[VICTORIOS] Primary drv cap revoke: FAIL\n");
-        }
     }
+    if (!revokeDrvPlatformCaps(cnode))
+        failBoot("[VICTORIOS] Primary drv platform revoke: FAIL\n");
     victorios::ipc::Endpoint* const ep = validEp ? st.objectTable.endpointAt(epIdx) : nullptr;
     if ((ep != nullptr) && !ep->unlinkThread(&tcb)) {
         tcb.pendingSend      = nullptr;

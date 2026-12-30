@@ -3,28 +3,6 @@
 /// @brief Platform PCI probing, VT-d isolation, and capability minting for `drv.elf`.
 namespace victorios::kernel {
 
-/// @brief Registered capability frame handles and metadata for optional platform devices.
-/// @satisfies VICTORIOS-SMP-001-26
-struct PlatformDeviceState {
-    /// @brief Frame IDs `[xhciMmio, xhciDma, ehciMmio, ehciDma, hdaMmio, hdaDma, info]`.
-    uint64_t frames[7] {};
-    /// @brief Frame IDs for up to four `GK107GL` GPUs (`{BAR0, DMA}` pairs).
-    uint64_t gpuFrames[8] {};
-    /// @brief Frame IDs for `AMD` Ellesmere (`{BAR5 MMIO, BAR2 Doorbell, DMA}`).
-    uint64_t ellesmereFrames[3] {};
-    /// @brief Read-only metadata snapshot shared with `drv.elf`.
-    victorios::ipc::PlatformDeviceInfo info {};
-};
-
-/// @brief Return singleton mutable platform device probe state.
-/// @return Mutable reference to `PlatformDeviceState`.
-/// @satisfies VICTORIOS-SMP-001-26
-static PlatformDeviceState& platformState() noexcept
-{
-    static PlatformDeviceState state {};
-    return state;
-}
-
 /// @brief Probe Intel `C610`/`ICH9` `SMBus` (`00:1f.3`) and enable `I/O` decoding safely.
 /// @satisfies VICTORIOS-SMP-001-26
 static void probeI801Smbus() noexcept
@@ -114,7 +92,107 @@ static bool attachPlatformMmio(KernelPageBackend& pageBackend,
     return true;
 }
 
-/// @brief Probe `xHCI` and `EHCI` controllers and attach them to dedicated VT-d domains.
+/// @brief Attach one `EHCI` controller to its VT-d domain and register its frame pair.
+/// @param pageBackend Active physical page backend.
+/// @param vtdTables Active Intel VT-d domain table.
+/// @param vtdReady In/out flag tracking VT-d table validity.
+/// @param loc Discovered `EHCI` `PCI` location.
+/// @param idx Zero-based `EHCI` controller index (`0` or `1`).
+/// @return True when attached and registered cleanly.
+/// @satisfies VICTORIOS-SMP-001-31
+static bool attachEhciController(KernelPageBackend& pageBackend,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables, bool& vtdReady,
+    const victorios::hal::PciDeviceLocation& loc, size_t idx) noexcept
+{
+    if (idx == 0U) {
+        const uint64_t cfg[4] { 4ULL, 0x1000ULL, 3ULL, 2ULL };
+        if (!attachPlatformMmio(pageBackend, vtdTables, vtdReady, loc, cfg)) {
+            return false;
+        }
+        platformState().info.ehciBarOffset = static_cast<uint32_t>(loc.bar0 & 0xFFFULL);
+        platformState().info.presentMask   = static_cast<uint8_t>(platformState().info.presentMask | 0x04U);
+        configurePlatformDeviceIrq(loc, 1U);
+        return true;
+    }
+    const uint64_t barPhys = loc.bar0 & ~0xFFFULL;
+    const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(3U);
+    if ((barPhys == 0ULL) || (dmaPhys == 0ULL)) {
+        if (dmaPhys != 0ULL) {
+            freeContiguousDmaFrames(pageBackend, dmaPhys, 3U);
+        }
+        return false;
+    }
+    const uint64_t dmaBytes = 3ULL * victorios::mm::kPageSize4K;
+    memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
+    if (vtdReady) {
+        uint64_t slpt = 0ULL;
+        if (!vtdTables.createDomain(11U, slpt) || !vtdTables.mapDmaRange(slpt, dmaPhys, dmaPhys, 3U, true)
+            || !vtdTables.attachDevice(loc.bus, loc.device, loc.function, 11U, slpt)) {
+            vtdReady = false;
+            freeContiguousDmaFrames(pageBackend, dmaPhys, 3U);
+            return false;
+        }
+    }
+    KernelState& st         = kernelState();
+    PlatformDeviceState& ps = platformState();
+    if (!st.objectTable.registerFrame(barPhys, 0x1000ULL, ps.ehci1Frames[0], true)
+        || !st.objectTable.registerFrame(dmaPhys, dmaBytes, ps.ehci1Frames[1], false)) {
+        ps.ehci1Frames[0] = 0ULL;
+        ps.ehci1Frames[1] = 0ULL;
+        freeContiguousDmaFrames(pageBackend, dmaPhys, 3U);
+        return false;
+    }
+    victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
+        loc.bus, loc.device, loc.function);
+    ps.info.ehci1BarOffset = static_cast<uint16_t>(loc.bar0 & 0xFFFULL);
+    ps.info.presentMask    = static_cast<uint8_t>(ps.info.presentMask | 0x40U);
+    configurePlatformDeviceIrq(loc, 2U);
+    return true;
+}
+
+/// @brief Discover up to `maxCount` `EHCI` controllers across reachable `PCI` buses.
+/// @param outLocs Destination array of discovered locations.
+/// @param maxCount Capacity of `outLocs`.
+/// @return Number of matching controllers written.
+/// @satisfies VICTORIOS-SMP-001-31
+static size_t findEhciControllers(victorios::hal::PciDeviceLocation* outLocs, size_t maxCount) noexcept
+{
+    using Pci = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    uint8_t buses[256] {};
+    const size_t busCount = Pci::discoverReachableBuses(buses, 256U);
+    size_t found          = 0U;
+    for (size_t b = 0U; (b < busCount) && (found < maxCount); ++b) {
+        for (uint8_t dev = 0U; (dev < 32U) && (found < maxCount); ++dev) {
+            const uint32_t id0 = Pci::readConfig32(buses[b], dev, 0U, victorios::hal::kPciRegVendorDevice);
+            if (static_cast<uint16_t>(id0 & 0xFFFFU) == 0xFFFFU)
+                continue;
+            const uint32_t hdr  = Pci::readConfig32(buses[b], dev, 0U, victorios::hal::kPciRegHeaderType);
+            const uint8_t maxFn = static_cast<uint8_t>((((hdr >> 16U) & 0x80U) != 0U) ? 8U : 1U);
+            for (uint8_t fn = 0U; (fn < maxFn) && (found < maxCount); ++fn) {
+                const uint32_t ids = Pci::readConfig32(buses[b], dev, fn, victorios::hal::kPciRegVendorDevice);
+                const uint32_t cls = Pci::readConfig32(buses[b], dev, fn, victorios::hal::kPciRegClassRev);
+                if ((static_cast<uint16_t>(ids & 0xFFFFU) == 0xFFFFU) || ((cls >> 8U) != 0x000C0320U))
+                    continue;
+                const uint32_t irq = Pci::readConfig32(buses[b], dev, fn, victorios::hal::kPciRegInterrupt);
+                outLocs[found++]   = victorios::hal::PciDeviceLocation {
+                    .bus      = buses[b],
+                    .device   = dev,
+                    .function = fn,
+                    .irqLine  = static_cast<uint8_t>(irq & 0xFFU),
+                    .irqPin   = static_cast<uint8_t>((irq >> 8U) & 0xFFU),
+                    .vendorId = static_cast<uint16_t>(ids & 0xFFFFU),
+                    .deviceId = static_cast<uint16_t>(ids >> 16U),
+                    .bar0     = static_cast<uint64_t>(Pci::readConfig32(buses[b], dev, fn, victorios::hal::kPciRegBar0))
+                        & 0xFFFFFFF0ULL,
+                    .bar5 = 0ULL,
+                };
+            }
+        }
+    }
+    return found;
+}
+
+/// @brief Probe `xHCI`, dual `EHCI`, and `HDA` controllers and attach them to VT-d domains.
 /// @param pageBackend Active physical page backend.
 /// @param vtdTables Active Intel VT-d domain table.
 /// @param vtdReady In/out flag tracking VT-d table validity.
@@ -130,17 +208,22 @@ static void probeUsbAndAudioDevices(KernelPageBackend& pageBackend,
         if (attachPlatformMmio(pageBackend, vtdTables, vtdReady, loc, cfg)) {
             ps.info.xhciDmaBytes = static_cast<uint32_t>(34U * victorios::mm::kPageSize4K);
             ps.info.presentMask  = static_cast<uint8_t>(ps.info.presentMask | 0x02U);
+            configurePlatformDeviceIrq(loc, 0U);
             g_console.writeString("[VICTORIOS] PCI xhci: OK\n");
         }
     }
-    loc = victorios::hal::PciDeviceLocation {};
-    if (Pci::findDeviceByClassAllBuses(0x0CU, 0x03U, 0x20U, loc) && (loc.bar0 != 0ULL)) {
-        const uint64_t cfg[4] { 4ULL, 0x1000ULL, 3ULL, 2ULL };
-        if (attachPlatformMmio(pageBackend, vtdTables, vtdReady, loc, cfg)) {
-            ps.info.ehciBarOffset = static_cast<uint32_t>(loc.bar0 & 0xFFFULL);
-            ps.info.presentMask   = static_cast<uint8_t>(ps.info.presentMask | 0x04U);
-            g_console.writeString("[VICTORIOS] PCI ehci: OK\n");
+    victorios::hal::PciDeviceLocation ehciLocs[2] {};
+    const size_t ehciFound = findEhciControllers(ehciLocs, 2U);
+    uint8_t ehciAttached   = 0U;
+    for (size_t i = 0U; i < ehciFound; ++i) {
+        if ((ehciLocs[i].bar0 != 0ULL)
+            && attachEhciController(pageBackend, vtdTables, vtdReady, ehciLocs[i], ehciAttached)) {
+            ++ehciAttached;
         }
+    }
+    if (ehciAttached > 0U) {
+        ps.info.ehciCount = ehciAttached;
+        g_console.writeString("[VICTORIOS] PCI ehci: OK\n");
     }
     loc                 = victorios::hal::PciDeviceLocation {};
     const bool foundHda = Pci::findDeviceByClassAllBuses(0x04U, 0x03U, 0x00U, loc)
@@ -149,6 +232,7 @@ static void probeUsbAndAudioDevices(KernelPageBackend& pageBackend,
         const uint64_t cfg[4] { 5ULL, 0x4000ULL, 4ULL, 4ULL };
         if (attachPlatformMmio(pageBackend, vtdTables, vtdReady, loc, cfg)) {
             ps.info.presentMask = static_cast<uint8_t>(ps.info.presentMask | 0x08U);
+            configurePlatformDeviceIrq(loc, 3U);
             g_console.writeString("[VICTORIOS] PCI hda: OK\n");
         }
     }
@@ -262,6 +346,7 @@ static bool attachGk107glGpu(KernelPageBackend& pageBackend,
     }
     Pci::enableBusMasterAndMemory(loc.bus, loc.device, loc.function);
     recordGk107glSlot(loc, idx, bar1, bar3);
+    configurePlatformDeviceIrq(loc, static_cast<uint8_t>(5U + idx));
     return true;
 }
 
@@ -376,6 +461,7 @@ static bool attachEllesmereGpu(KernelPageBackend& pageBackend,
     }
     Pci::enableBusMasterAndMemory(loc.bus, loc.device, loc.function);
     recordEllesmereSlot(loc, bar0, bar2);
+    configurePlatformDeviceIrq(loc, 4U);
     return true;
 }
 
@@ -421,19 +507,22 @@ static bool insertEllesmereCaps(victorios::ipc::CNode& cnode) noexcept
     return true;
 }
 
-/// @brief Probe `SMBus`, `xHCI`, `EHCI`, `HDA`, `GK107GL`, and Ellesmere controllers and share metadata with `drv.elf`.
+/// @brief Probe `SMBus`, `xHCI`, `EHCI`, `HDA`, `GPU`, and `RAS` controllers and share metadata with `drv.elf`.
 /// @satisfies VICTORIOS-SMP-001-26
-void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables,
-    bool requireVtd, bool& vtdReady) noexcept
+void probePlatformDevices(const victorios::boot::BootInfo* bootInfo, KernelPageBackend& pageBackend,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables, bool requireVtd, bool& vtdReady) noexcept
 {
     PlatformDeviceState& ps = platformState();
     probeI801Smbus();
+    if (bootInfo != nullptr) {
+        probePlatformMcfgAndRas(bootInfo->acpiRsdpPhysical);
+    }
     if (!(requireVtd && !vtdReady)) {
         probeUsbAndAudioDevices(pageBackend, vtdTables, vtdReady);
         probeGk107glGpus(pageBackend, vtdTables, vtdReady);
         probeEllesmereGpu(pageBackend, vtdTables, vtdReady);
     }
-    if (ps.info.presentMask == 0U) {
+    if ((ps.info.presentMask == 0U) && (ps.info.ecamBus0Present == 0U) && (ps.info.ecamUncorePresent == 0U)) {
         return;
     }
     const uint64_t infoPhys = pageBackend.allocateZeroedFrame();
@@ -447,7 +536,53 @@ void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDom
     }
 }
 
-/// @brief Mint optional `SMBus`, `xHCI`, `EHCI`, and `HDA` capabilities into `drv.elf`.
+/// @brief Insert read-only `ECAM` (`29..30`) and secondary `EHCI` (`31..32`) frame caps into `drv.elf`.
+/// @param cnode Target driver server CNode.
+/// @return True when all present frames inserted cleanly.
+/// @satisfies VICTORIOS-SMP-001-26
+static bool insertEcamAndEhci1Caps(victorios::ipc::CNode& cnode) noexcept
+{
+    const PlatformDeviceState& ps                 = platformState();
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr uint32_t kRd                        = victorios::ipc::kRightRead;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    for (size_t i = 0U; i < 2U; ++i) {
+        if (ps.ecamFrames[i] != 0ULL) {
+            const victorios::ipc::Capability cap { kMem, victorios::ipc::CapabilityRights { kRd }, ps.ecamFrames[i],
+                0ULL };
+            if (!cnode.insert(victorios::ipc::kDrvCapEcamBus0 + static_cast<uint32_t>(i), cap))
+                return false;
+        }
+        if (ps.ehci1Frames[i] != 0ULL) {
+            const victorios::ipc::Capability cap { kMem, victorios::ipc::CapabilityRights { kRw }, ps.ehci1Frames[i],
+                0ULL };
+            if (!cnode.insert(victorios::ipc::kDrvCapEhci1Mmio + static_cast<uint32_t>(i), cap))
+                return false;
+        }
+    }
+    return true;
+}
+
+/// @brief Mint `GK107GL` `MMIO`/`DMA` capability slots (`18..25`) into `drv.elf`.
+/// @param cnode Target `drv.elf` CNode.
+/// @return True when all present `GPU` capabilities inserted cleanly.
+/// @satisfies VICTORIOS-SMP-001-26
+static bool insertGk107glCaps(victorios::ipc::CNode& cnode) noexcept
+{
+    const PlatformDeviceState& ps                 = platformState();
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    for (size_t g = 0U; g < 8U; ++g) {
+        if ((ps.gpuFrames[g] != 0ULL)
+            && !cnode.insert(static_cast<uint32_t>(18U + g),
+                victorios::ipc::Capability { kMem, victorios::ipc::CapabilityRights { kRw }, ps.gpuFrames[g], 0ULL })) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// @brief Mint optional `SMBus`, `xHCI`, `EHCI`, `HDA`, `GPU`, `ECAM`, and `Irq` capabilities into `drv.elf`.
 /// @satisfies VICTORIOS-SMP-001-26
 bool populateDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
 {
@@ -459,34 +594,24 @@ bool populateDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
         const victorios::ipc::Capability ioCap { victorios::ipc::CapabilityKind::IoPort,
             victorios::ipc::CapabilityRights { kRw }, victorios::ipc::encodeIoPortRange(ps.info.i801IoBase, 32U),
             0ULL };
-        if (!cnode.insert(9U, ioCap)) {
+        if (!cnode.insert(9U, ioCap))
             return false;
-        }
     }
     const uint32_t slots[6] { 10U, 11U, 12U, 13U, 14U, 15U };
     for (size_t i = 0U; i < 6U; ++i) {
-        if (ps.frames[i] != 0ULL) {
-            const victorios::ipc::Capability cap { kMem, victorios::ipc::CapabilityRights { kRw }, ps.frames[i], 0ULL };
-            if (!cnode.insert(slots[i], cap)) {
-                return false;
-            }
+        if ((ps.frames[i] != 0ULL)
+            && !cnode.insert(slots[i],
+                victorios::ipc::Capability { kMem, victorios::ipc::CapabilityRights { kRw }, ps.frames[i], 0ULL })) {
+            return false;
         }
     }
-    for (size_t g = 0U; g < 8U; ++g) {
-        if (ps.gpuFrames[g] != 0ULL) {
-            const victorios::ipc::Capability cap { kMem, victorios::ipc::CapabilityRights { kRw }, ps.gpuFrames[g],
-                0ULL };
-            if (!cnode.insert(static_cast<uint32_t>(18U + g), cap)) {
-                return false;
-            }
-        }
-    }
-    if (!insertEllesmereCaps(cnode)) {
+    if (!insertGk107glCaps(cnode) || !insertEcamAndEhci1Caps(cnode) || !insertEllesmereCaps(cnode)
+        || !insertPlatformIrqCaps(cnode)) {
         return false;
     }
     if (ps.frames[6] != 0ULL) {
-        const victorios::ipc::Capability infoCap { kMem, victorios::ipc::CapabilityRights { kRd }, ps.frames[6], 0ULL };
-        return cnode.insert(17U, infoCap);
+        return cnode.insert(
+            17U, victorios::ipc::Capability { kMem, victorios::ipc::CapabilityRights { kRd }, ps.frames[6], 0ULL });
     }
     return true;
 }

@@ -431,9 +431,6 @@ void routeE1000IoApicIrq(const victorios::hal::PciDeviceLocation& nicLoc) noexce
 }
 
 /// @brief Free contiguous 4 kB physical frames allocated for a failed `DMA` probe.
-/// @param pageBackend Active physical page backend.
-/// @param dmaPhys Base physical address of the contiguous allocation.
-/// @param pageCount Number of contiguous 4 kB frames to release.
 /// @satisfies VICTORIOS-SMP-001-06
 void freeContiguousDmaFrames(KernelPageBackend& pageBackend, uint64_t dmaPhys, size_t pageCount) noexcept
 {
@@ -485,6 +482,12 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
     }
     victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
         nicLoc.bus, nicLoc.device, nicLoc.function);
+    if (dmaPages >= 18U) {
+        auto* const meta
+            = static_cast<uint32_t*>(pageBackend.physToVirt(dmaPhys + (17ULL * victorios::mm::kPageSize4K)));
+        meta[0] = 0x4E494332U;
+        meta[1] = static_cast<uint32_t>(st.discoveredNicCount) | (static_cast<uint32_t>(st.activeNicPortIndex) << 8U);
+    }
     routeE1000IoApicIrq(nicLoc);
     g_console.writeString(nicBanner);
 }
@@ -637,7 +640,7 @@ void probeHardwareAndIommu(const victorios::boot::BootInfo* bootInfo,
     }
     probeE1000Nic(pageBackend, vtdTables, requireVtd, vtdReady);
     probeAhciController(pageBackend, vtdTables, requireVtd, vtdReady);
-    probePlatformDevices(pageBackend, vtdTables, requireVtd, vtdReady);
+    probePlatformDevices(bootInfo, pageBackend, vtdTables, requireVtd, vtdReady);
     if (vtdReady && (st.iommuCount > 0U)) {
         enableAllDmarUnits(vtdTables.rootTablePhys());
     }

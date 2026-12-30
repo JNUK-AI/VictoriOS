@@ -64,6 +64,13 @@ def _prove_dma_bounds() -> None:
     prove("hda_rirb_match_excludes_unsol", z3.Implies(matched, (resp_ex & 0x10) == 0))
     prove("hda_rirb_match_exact_codec", z3.Implies(matched, (resp_ex & 0xF) == exp_cad))
 
+    bdl_off = z3.BitVecVal(0x2000, 32)
+    ring_off = z3.BitVecVal(0x3000, 32)
+    ring_bytes = z3.BitVecVal(4096, 32)
+    dma_total = z3.BitVecVal(16384, 32)
+    prove("hda_pcm_bdl_disjoint_from_corb_rirb", z3.UGE(bdl_off, 8192))
+    prove("hda_pcm_ring_within_16kb", z3.ULE(ring_off + ring_bytes, dma_total))
+
 
 def main() -> int:
     """Execute all Z3 SMT proof obligations for generic HD Audio."""

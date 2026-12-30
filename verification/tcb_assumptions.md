@@ -220,3 +220,8 @@ VictoriOS separates verification claims into three explicit assurance tiers:
 1. Add every new unverified assembly stub or hardware assumption to [assumptions.sysml](../models/sysml/verification/assumptions.sysml) and this document.
 2. Keep hardware access separate from verifiable pure state-transition logic.
 3. Review this document whenever assembly, boot, or hardware boundaries change.
+
+## Platform `MCFG` `ECAM` and `LAPIC` `MSI` Assumptions
+
+1. Firmware-supplied `ACPI` `MCFG` segments describe valid uncached `ECAM` `MMIO` windows for bus `00` and optional uncore bus `0xFF`; `drv.elf` maps them read-only via slots `29` and `30`.
+2. x86_64 Local `APIC` message address `0xFEE00000` delivers physical-mode `MSI` edge interrupts to the programmed `BSP` vector; kernel handlers never issue `IOAPIC` mask/unmask writes on `MSI`-owned slots.

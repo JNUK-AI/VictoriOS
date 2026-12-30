@@ -1,6 +1,7 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/ipc/PlatformProtocol.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -223,6 +224,12 @@ enum class DriverOp : uint64_t {
     InputRead = 0x10EULL,
     /// @brief Query readiness of raw keyboard and mouse input event queue.
     InputPoll = 0x10FULL,
+    /// @brief Query aggregated `RAS`, `ECAM`, `MSI`, and platform runtime telemetry.
+    RasGetReport = 0x110ULL,
+    /// @brief Submit `PCM` audio bytes or query `HDA` stream status.
+    AudioIo = 0x111ULL,
+    /// @brief Execute persistent `GPU` bridge or display control operation.
+    GpuCtl = 0x112ULL,
     /// @brief Stop the device driver server loop cleanly.
     Shutdown = 0x1FFULL
 };
@@ -331,6 +338,12 @@ enum class VfsOp : uint64_t {
     MountRegister = 0x22FULL,
     /// @brief Unregister an external Ring-3 filesystem mount prefix.
     MountUnregister = 0x230ULL,
+    /// @brief Forward platform `RAS` telemetry query to `drv.elf`.
+    RasGetReport = 0x231ULL,
+    /// @brief Forward `HDA` `PCM` audio request to `drv.elf`.
+    AudioIo = 0x232ULL,
+    /// @brief Forward `GPU` bridge control request to `drv.elf`.
+    GpuCtl = 0x233ULL,
     /// @brief Forward shutdown to blk.elf and drv.elf and stop the VFS server cleanly.
     Shutdown = 0x2FFULL
 };
@@ -652,78 +665,6 @@ enum class BlkOp : uint64_t {
     /// @brief Flush disk caches and stop the block server loop cleanly.
     Shutdown = 0x5FFULL
 };
-
-/// @brief Read-only metadata record describing one discovered `NVIDIA` `GK107GL` `GPU`.
-/// @satisfies VICTORIOS-SRV-DRV-001-10
-struct Gk107glPlatformSlot {
-    /// @brief `PCI` bus number.
-    uint8_t bus { 0U };
-    /// @brief `PCI` device slot `[0..31]`.
-    uint8_t device { 0U };
-    /// @brief `PCI` function index `[0..7]`.
-    uint8_t function { 0U };
-    /// @brief Legacy `IRQ` line from configuration space.
-    uint8_t irqLine { 0U };
-    /// @brief `PCI` device identifier (`0x0FF2`, `0x0FFA`, or `0x0FFE`).
-    uint16_t deviceId { 0U };
-    /// @brief `PCI` subsystem device identifier.
-    uint16_t subsysDeviceId { 0U };
-    /// @brief Decoded 64-bit physical `BAR1` `VRAM` base address.
-    uint64_t bar1VramPhys { 0ULL };
-    /// @brief Decoded 64-bit physical `BAR3` instance base address.
-    uint64_t bar3InstPhys { 0ULL };
-};
-
-static_assert(sizeof(Gk107glPlatformSlot) == 24U, "Gk107glPlatformSlot must be 24 bytes");
-
-/// @brief Read-only metadata record describing one discovered `AMD` Ellesmere `GPU`.
-/// @satisfies VICTORIOS-SRV-DRV-001-10
-struct EllesmerePlatformSlot {
-    /// @brief `PCI` bus number.
-    uint8_t bus { 0U };
-    /// @brief `PCI` device slot `[0..31]`.
-    uint8_t device { 0U };
-    /// @brief `PCI` function index `[0..7]`.
-    uint8_t function { 0U };
-    /// @brief Legacy `IRQ` line from configuration space.
-    uint8_t irqLine { 0U };
-    /// @brief `PCI` device identifier (`0x67DF`, `0x67EF`, or `0x6FDF`).
-    uint16_t deviceId { 0U };
-    /// @brief `PCI` subsystem device identifier.
-    uint16_t subsysDeviceId { 0U };
-    /// @brief Decoded 64-bit physical `BAR0` `VRAM` base address.
-    uint64_t bar0VramPhys { 0ULL };
-    /// @brief Decoded 64-bit physical `BAR2` doorbell base address.
-    uint64_t bar2DoorbellPhys { 0ULL };
-};
-
-static_assert(sizeof(EllesmerePlatformSlot) == 24U, "EllesmerePlatformSlot must be 24 bytes");
-
-/// @brief Read-only metadata page passing discovered platform device parameters to `drv.elf`.
-/// @satisfies VICTORIOS-SRV-DRV-001-10
-struct PlatformDeviceInfo {
-    /// @brief Decoded 32-byte-aligned `SMBus` `I/O` port base address from `BAR4`.
-    uint16_t i801IoBase { 0U };
-    /// @brief Non-zero when hardware `SPD_WD` protects `DIMM` `SPD` writes.
-    uint8_t i801SpdWriteDisabled { 0U };
-    /// @brief Bitmask of discovered controllers (`0`: `i801`, `1`: `xHCI`, `2`: `EHCI`, `3`: `HDA`, `4`: `GK107GL`,
-    /// `5`: `Ellesmere`).
-    uint8_t presentMask { 0U };
-    /// @brief Page-relative byte offset of `EHCI` `BAR0` inside its mapped `4 kB` frame.
-    uint32_t ehciBarOffset { 0U };
-    /// @brief Byte size allocated for the `xHCI` `DMA` and scratchpad pool.
-    uint32_t xhciDmaBytes { 0U };
-    /// @brief Number of populated entries in `gk107gl` (`0..4`).
-    uint8_t gk107glCount { 0U };
-    /// @brief Reserved alignment padding.
-    uint8_t gk107glReserved[3] {};
-    /// @brief Discovered `NVIDIA` `GK107GL` `GPU` aperture records.
-    Gk107glPlatformSlot gk107gl[4] {};
-    /// @brief Discovered `AMD` Ellesmere `GPU` aperture record.
-    EllesmerePlatformSlot ellesmere {};
-};
-
-static_assert(sizeof(PlatformDeviceInfo) == 136U, "PlatformDeviceInfo must be 136 bytes");
 
 /// @brief Copy a path string safely into SharedIpcBuffer::path with null termination.
 /// @param buf Target 4 kB shared communication buffer.

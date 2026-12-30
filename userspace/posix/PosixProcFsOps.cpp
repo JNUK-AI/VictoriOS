@@ -21,8 +21,10 @@ bool isProcTargetValid(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
 {
     if (kind == victorios::sys::ProcPathKind::None)
         return false;
-    if ((kind == victorios::sys::ProcPathKind::Edac) || (kind == victorios::sys::ProcPathKind::Redundancy))
+    if ((kind == victorios::sys::ProcPathKind::Edac) || (kind == victorios::sys::ProcPathKind::Redundancy)
+        || (kind == victorios::sys::ProcPathKind::Ras)) {
         return true;
+    }
     if (kind >= victorios::sys::ProcPathKind::PidDir) {
         const victorios::sys::ProcessEntry* entry = posixState().procs.findProcess(pid);
         if ((entry == nullptr)
@@ -124,6 +126,29 @@ static size_t renderRedundancyProcFile(char* out, size_t cap) noexcept
     return victorios::sys::ProcFs::formatRedundancyInfo(redInfo, out, cap);
 }
 
+/// @brief Query and format `/proc/ras` platform telemetry lines into `out`.
+/// @param out Destination character buffer.
+/// @param cap Capacity of `out` in bytes.
+/// @return Formatted byte length excluding trailing null byte.
+/// @satisfies VICTORIOS-SRV-POSIX-001-76
+static size_t renderRasProcFile(char* out, size_t cap) noexcept
+{
+    const PosixServerState& st = posixState();
+    victorios::ipc::PlatformRasSnapshot rasInfo {};
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
+    vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::RasGetReport);
+    if ((victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep) == 0LL)
+        && (static_cast<int64_t>(vRep.regs[0]) == 0LL)) {
+        const size_t wIdx = static_cast<size_t>(st.activeScratchCap - kPosixScratchCapSlot);
+        const victorios::ipc::SharedIpcBuffer* const vfsBuf
+            = st.workerVfsBufs[wIdx < victorios::ipc::kMaxServerWorkers ? wIdx : 0U];
+        if (vfsBuf != nullptr)
+            __builtin_memcpy(&rasInfo, vfsBuf->data, sizeof(rasInfo));
+    }
+    return victorios::sys::ProcFs::formatRasInfo(rasInfo, out, cap);
+}
+
 /// @brief Render one `/proc` virtual file into `out` from live counters.
 /// @satisfies VICTORIOS-SRV-POSIX-001-16
 size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
@@ -144,6 +169,8 @@ size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out,
         return renderEdacProcFile(out, cap);
     case victorios::sys::ProcPathKind::Redundancy:
         return renderRedundancyProcFile(out, cap);
+    case victorios::sys::ProcPathKind::Ras:
+        return renderRasProcFile(out, cap);
     case victorios::sys::ProcPathKind::PidStat:
     case victorios::sys::ProcPathKind::PidStatus:
     case victorios::sys::ProcPathKind::PidCmdline:

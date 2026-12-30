@@ -110,6 +110,10 @@ inline constexpr uint32_t kRegRintCnt = 0x5AU;
 /// @satisfies VICTORIOS-DRV-HDA-002-06
 inline constexpr uint32_t kRegRirbCtl = 0x5CU;
 
+/// @brief `RIRB` Status offset.
+/// @satisfies VICTORIOS-DRV-HDA-002-06
+inline constexpr uint32_t kRegRirbSts = 0x5DU;
+
 /// @brief `RIRB` Size offset.
 /// @satisfies VICTORIOS-DRV-HDA-002-06
 inline constexpr uint32_t kRegRirbSize = 0x5EU;
@@ -137,6 +141,10 @@ inline constexpr uint32_t kCorbRpReset = 1U << 15U;
 /// @brief `CORBCTL`/`RIRBCTL` `DMA` run bit.
 /// @satisfies VICTORIOS-DRV-HDA-002-02
 inline constexpr uint32_t kRingCtlRun = 1U << 1U;
+
+/// @brief `RIRBSTS` write-one-to-clear interrupt and overrun mask.
+/// @satisfies VICTORIOS-DRV-HDA-002-02
+inline constexpr uint8_t kRirbStsClearMask = 0x05U;
 
 /// @brief Stream Control reset bit (`SRST`).
 /// @satisfies VICTORIOS-DRV-HDA-002-02

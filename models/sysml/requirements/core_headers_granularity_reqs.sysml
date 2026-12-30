@@ -582,6 +582,46 @@ package VictoriosCoreHeadersGranularityRequirements {
         doc /* The PCIe framework shall traverse extended capabilities safely and snapshot or clear AER registers. */
     }
 
+    requirement def <'VICTORIOS-HAL-PCIE-001-05'> PcieEcamAndMsiFrameworkLeaf05 {
+        @NormativeRef {
+            'standard' = "PCI Local Bus Specification";
+            volume = "Rev. 3.0";
+            clause = "Sec. 6.8";
+            normType = "shall";
+        }
+        doc /* The PcieMsiEncoder type shall locate standard PCI MSI capabilities and programme 32-bit or 64-bit vectors safely. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-06'> PcieEcamAndMsiFrameworkLeaf06 {
+        @NormativeRef {
+            'standard' = "USB Device Class Definition for HID";
+            volume = "Rev. 1.11";
+            clause = "Appendix B";
+            normType = "shall";
+        }
+        doc /* The UsbHidBoot header shall build bounded control setup packets and parse boot-protocol HID descriptors. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-07'> PcieEcamAndMsiFrameworkLeaf07 {
+        @NormativeRef {
+            'standard' = "USB Device Class Definition for HID";
+            volume = "Rev. 1.11";
+            clause = "Appendix B";
+            normType = "shall";
+        }
+        doc /* The UsbHidBoot header shall decode boot-protocol keyboard and mouse reports into InputEvent records. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-08'> PcieEcamAndMsiFrameworkLeaf08 {
+        @NormativeRef {
+            'standard' = "USB Device Class Definition for HID";
+            volume = "Rev. 1.11";
+            clause = "Appendix B";
+            normType = "shall";
+        }
+        doc /* The UsbHidBoot header shall parse configuration descriptors and extract boot-protocol HID endpoints. */
+    }
+
     requirement def <'VICTORIOS-ARCH-MCA-001'> MachineCheckArchitectureDecoder {
         @NormativeRef {
             'standard' = "Intel SDM";

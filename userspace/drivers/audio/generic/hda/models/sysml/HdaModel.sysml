@@ -251,6 +251,16 @@ package HdaRequirements {
         doc /* The driver header shall queue unsolicited RIRB entries and drain stale responses. */
     }
 
+    requirement def <'VICTORIOS-DRV-HDA-003-06'> HdaPcmStreamEngineLeaf {
+        @NormativeRef {
+            'standard' = "High Definition Audio Specification";
+            volume = "Rev. 1.0a";
+            clause = "Sec. 3.3.35 / 7.3.3";
+            normType = "shall";
+        }
+        doc /* The PCM stream header shall configure codec output paths and submit bounded BDL audio frames. */
+    }
+
     requirement def <'VICTORIOS-DRV-HDA-004'> HdaRing3IsoReq {
         doc /* The Ring-3 adapter shall map HDA MMIO and DMA solely via kernel capabilities. */
         @NormativeRef {
@@ -354,7 +364,7 @@ package HdaVerification {
             subsystem = "hda";
             status = "verified";
             targetPhase = "Phase 5";
-            component = "userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaDriver.hpp";
+            component = "userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaDriver.hpp, userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaPcm.hpp";
             smtProof = "userspace/drivers/audio/generic/hda/verification/smt/hda_proof.py";
             bmcProof = "userspace/drivers/audio/generic/hda/verification/bmc/hda_bmc.cpp";
             tlaModel = "userspace/drivers/audio/generic/hda/verification/tla/Hda.tla";
@@ -722,6 +732,25 @@ package HdaVerification {
         }
         objective {
             verify requirement req : HdaUnsolQueueLeaf;
+        }
+    }
+
+    verification def TraceHda00306 {
+        doc /* Traces VICTORIOS-DRV-HDA-003-06 to HdaPcm.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-HDA-003-06";
+            parentRequirementId = "VICTORIOS-DRV-HDA-003";
+            subsystem = "hda";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaPcm.hpp";
+            smtProof = "userspace/drivers/audio/generic/hda/verification/smt/hda_proof.py";
+            bmcProof = "userspace/drivers/audio/generic/hda/verification/bmc/hda_bmc.cpp";
+            tlaModel = "userspace/drivers/audio/generic/hda/verification/tla/Hda.tla";
+            runtimeTest = "userspace/drivers/audio/generic/hda/tests/HdaTest.cpp";
+        }
+        objective {
+            verify requirement req : HdaPcmStreamEngineLeaf;
         }
     }
 }

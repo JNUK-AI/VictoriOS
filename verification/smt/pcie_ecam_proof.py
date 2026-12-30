@@ -68,6 +68,11 @@ def _prove_msix_decode() -> None:
     next_ptr = (z3.LShR(ext_hdr, 20)) & z3.BitVecVal(0x0FFC, 32)
     prove("ext_cap_next_aligned_bounded", z3.And((next_ptr & 3) == 0, z3.ULE(next_ptr, 0x0FFC)))
 
+    cmd_sts = z3.BitVec("cmd_sts", 32)
+    patched = (cmd_sts & z3.BitVecVal(0x0000FFFF, 32)) | z3.BitVecVal(1 << 10, 32)
+    prove("pci_msi_cmd_clears_status_rw1c", (patched & z3.BitVecVal(0xFFFF0000, 32)) == 0)
+    prove("pci_msi_cmd_sets_intx_disable", (patched & z3.BitVecVal(1 << 10, 32)) != 0)
+
 
 def main() -> int:
     """Run all Z3 SMT proofs for PcieEcam.hpp."""

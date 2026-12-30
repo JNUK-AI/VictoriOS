@@ -116,6 +116,7 @@ public:
         const uint32_t gcap = static_cast<uint32_t>(readMmio16(mmioBase, kRegGcap));
         if (!validateHdaDmaLayout(dmaPhys, kHdaDmaBytes, gcap))
             return HdaStatus::DmaLayoutError;
+        writeMmio8(mmioBase, kRegRirbSts, kRirbStsClearMask);
         if (!resetController())
             return HdaStatus::Timeout;
         m_inputStreams  = static_cast<uint8_t>((gcap >> 8U) & 0x0FU);
@@ -160,6 +161,7 @@ public:
                 if (isUnsolicitedRirbEntry(entry)) {
                     pushUnsolicited(entry);
                 } else if (isMatchingSolicitedResponse(entry, codecAddr)) {
+                    writeMmio8(m_mmioBase, kRegRirbSts, kRirbStsClearMask);
                     outResponse = entry;
                     return HdaStatus::Ok;
                 } else {
@@ -362,8 +364,9 @@ private:
         writeMmio8(m_mmioBase, kRegRirbSize, 0x02U); // 256 entries.
         writeMmio16(m_mmioBase, kRegRirbWp, 0x8000U);
         writeMmio16(m_mmioBase, kRegRintCnt, 1U);
+        writeMmio8(m_mmioBase, kRegRirbSts, kRirbStsClearMask);
         writeMmio8(m_mmioBase, kRegCorbCtl, static_cast<uint8_t>(kRingCtlRun));
-        writeMmio8(m_mmioBase, kRegRirbCtl, static_cast<uint8_t>(kRingCtlRun));
+        writeMmio8(m_mmioBase, kRegRirbCtl, static_cast<uint8_t>(kRingCtlRun | 0x01U));
         m_corbWp     = 0U;
         m_rirbRp     = 0U;
         m_unsolHead  = 0U;
@@ -386,6 +389,7 @@ private:
     /// @satisfies VICTORIOS-DRV-HDA-003-05
     void drainPendingRirb() noexcept
     {
+        writeMmio8(m_mmioBase, kRegRirbSts, kRirbStsClearMask);
         const uint16_t wp = static_cast<uint16_t>(readMmio16(m_mmioBase, kRegRirbWp) & 0xFFU);
         const auto* rirb  = static_cast<const volatile uint64_t*>(static_cast<const void*>(m_dmaVirt + kRirbOffset));
         for (uint32_t step = 0U; (step < 256U) && (m_rirbRp != wp); ++step) {

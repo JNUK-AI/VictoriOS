@@ -1,6 +1,7 @@
 // @esbmc-sources: userspace/drivers/audio/generic/hda/src/HdaTypes.cpp
 // @esbmc-extra-flags: --unwind 20
 #include "audio/generic/hda/HdaDriver.hpp"
+#include "audio/generic/hda/HdaPcm.hpp"
 
 #include <assert.h>
 #include <stddef.h>
@@ -91,6 +92,13 @@ int main()
         assert(!isUnsolicitedRirbEntry(rirbEntry));
         assert(((rirbEntry >> 32U) & kRirbExCodecMask) == cad);
     }
+
+    // 6. HdaPcmEngine fail-closed guards and mutator coverage.
+    HdaPcmEngine<MockBmcMmio, 4U> pcm;
+    assert(!pcm.isReady());
+    assert(pcm.configureDefaultOutputPath(drv, 0U, dummy, 0x10000ULL) == HdaStatus::InvalidArgument);
+    assert(pcm.submitPcmBytes(dummy, 4U) == 0U);
+    assert(!pcm.acknowledgeStreamIrq(0U));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

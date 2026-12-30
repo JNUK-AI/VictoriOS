@@ -39,6 +39,8 @@ int main()
     static_assert(kIpcPathMax == 256U);
     static_assert(kIpcDataMax == 7936U);
     static_assert(sizeof(RtcDateTime) == 12U);
+    static_assert(sizeof(victorios::ipc::PlatformDeviceInfo) == 160U);
+    static_assert(sizeof(victorios::ipc::PlatformRasSnapshot) == 128U);
 
     // 1. BCD <-> binary round-trip and invalid rejection.
     const uint8_t v = __VERIFIER_nondet_uchar();

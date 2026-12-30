@@ -301,4 +301,14 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The voted IPC lifecycle module shall schedule replicas, reclaim quarantined slots, check clean exits, and drain shutdown. */
     }
+
+    requirement def <'VICTORIOS-REDUND-004-12'> LiveVotedIpcAndStandbyRespawnLeaf12 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-006";
+            normType = "shall";
+        }
+        doc /* The standby failover path shall revoke and re-grant driver platform capability slots atomically. */
+    }
 }

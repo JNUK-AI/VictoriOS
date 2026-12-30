@@ -248,7 +248,8 @@ uint64_t evaluateFdPollKind(
             outRc = posixState().ptys.pollSlave(entry.backendId, events);
         return static_cast<uint64_t>(events);
     }
-    if ((entry.kind == victorios::sys::FdKind::Framebuffer) || (entry.kind == victorios::sys::FdKind::InputDevice)) {
+    if ((entry.kind == victorios::sys::FdKind::Framebuffer) || (entry.kind == victorios::sys::FdKind::InputDevice)
+        || (entry.kind == victorios::sys::FdKind::AudioDevice) || (entry.kind == victorios::sys::FdKind::GpuDevice)) {
         return pollDevFbInputFd(entry, outExternal, outRc);
     }
     if (entry.kind == victorios::sys::FdKind::MountProvider)

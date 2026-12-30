@@ -424,6 +424,17 @@ inline int64_t sysEdacInfo(victorios::abi::EdacTelemetry* out) noexcept
         static_cast<uint64_t>(victorios::abi::SyscallNumber::EdacInfo), __builtin_bit_cast(uint64_t, out), 0ULL, 0ULL);
 }
 
+/// @brief Query quarantined bad physical 4 kB frame addresses from the microkernel.
+/// @param out Destination array of 64-bit physical frame addresses.
+/// @param maxCount Maximum number of addresses to copy into `out`.
+/// @return Count of copied addresses on success, or negative kernel errno.
+/// @satisfies VICTORIOS-EDAC-004-04
+inline int64_t sysEdacBadFrames(uint64_t* out, uint64_t maxCount) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::EdacInfo),
+        __builtin_bit_cast(uint64_t, out), 1ULL, maxCount);
+}
+
 /// @brief Receive a synchronous IPC message with an optional timeout in scheduler ticks.
 /// @param capSlot Caller CNode slot index holding an Endpoint read capability.
 /// @param outMsg Valid pointer receiving the delivered IpcMessage payload.

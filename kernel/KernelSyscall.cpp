@@ -313,7 +313,7 @@ static bool tryDispatchIrqDisabledFastSyscall(
         outRet = cur != nullptr ? static_cast<int64_t>(cur->tid) : victorios::abi::kErrInvalidArg;
         return true;
     case victorios::abi::SyscallNumber::GetTicks:
-        if (frame->arg0 != 0ULL) {
+        if ((frame->arg0 != 0ULL) || ((cur != nullptr) && isVotedPosixReplicaPml4(cur->pml4Physical))) {
             return false;
         }
         outRet = static_cast<int64_t>(kernelState().timerTicks);
@@ -338,6 +338,9 @@ static bool tryDispatchIrqDisabledFastSyscall(
 static void runGeneralSyscallDispatch(victorios::sched::ThreadControlBlock* cur, victorios::abi::SyscallFrame* frame,
     int64_t& outRet, bool& checkSignals) noexcept
 {
+    if (tryInterceptVotedPosixSyscall(cur, frame, outRet)) {
+        return;
+    }
     const bool handled = dispatchHotSyscall(cur, frame, outRet) || dispatchIpcSyscall(cur, frame, outRet)
         || dispatchMmSyscall(cur, frame, outRet) || dispatchCoreProcessSyscall(cur, frame, outRet, checkSignals)
         || dispatchSignalSyscall(cur, frame, outRet) || dispatchDeviceAndSchedSyscall(cur, frame, outRet);

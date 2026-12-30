@@ -657,6 +657,8 @@ struct BootHandoffParams {
     const uint8_t* bootEntropy { nullptr };
     /// @brief Optional validated `GOP` linear framebuffer geometry.
     victorios::boot::FramebufferInfo framebuffer {};
+    /// @brief Pre-boot `RAM` screening summary and persisted bad-frame list.
+    victorios::boot::BootBadRamSummary badRam {};
 };
 
 /// @brief Loaded kernel image bounds, entry point, and segment descriptors.
@@ -710,6 +712,8 @@ struct KernelTransferContext {
     uint8_t bootEntropy[victorios::boot::kBootEntropyBytes] {};
     /// @brief Optional validated `GOP` linear framebuffer geometry.
     victorios::boot::FramebufferInfo framebuffer {};
+    /// @brief Pre-boot `RAM` screening summary and persisted bad-frame list.
+    victorios::boot::BootBadRamSummary badRam {};
 };
 
 /// @brief Bump-allocating page-table frame backend backed by a preallocated UEFI frame pool.
@@ -782,5 +786,12 @@ void collectBootEntropy(EfiBootServices* bs, uint8_t outEntropy[victorios::boot:
 /// @brief Populate the `BootInfo` handoff structure before the kernel jump.
 /// @param params Captured memory map, modules, `RSDP`, and entropy parameters.
 void populateBootInfo(const BootHandoffParams& params) noexcept;
+
+/// @brief Load persisted `badram.conf`, pin unusable pages, and screen free RAM before loading `kernel.elf`.
+/// @param imageHandle Handle of this BOOTX64.EFI application image.
+/// @param systemTable Pointer to the firmware UEFI System Table.
+/// @param outSummary Output pre-boot screening summary populated for `BootInfo`.
+void runUefiBadRamPreScan(
+    EfiHandle imageHandle, EfiSystemTable* systemTable, victorios::boot::BootBadRamSummary& outSummary) noexcept;
 
 } // namespace uefi::detail

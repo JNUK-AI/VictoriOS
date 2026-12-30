@@ -51,35 +51,45 @@ Every value in Table~\ref{tab:ledger} was directly observed on commit
         \toprule
         \textbf{Tier} & \textbf{Gate / Proof Artefact} & \textbf{Status} & \textbf{Observed Evidence} \\
         \midrule
-        T1 & \code{SysML v2} (\code{syster}) & PASS & 23 files validated; 58 syscalls, 214 \code{IPC} ops, 29 layout constants aligned. \\
-        T1 & Traceability \& zero-orphan & PASS & 917 requirements (100\% cited); 410 files, 5\,721 symbols, 0 orphans. \\
+        T1 & \code{SysML v2} (\code{syster}) & PASS & 29 files validated; 59 syscalls, 214 \code{IPC} ops, 29 layout constants aligned. \\
+        T1 & Traceability \& zero-orphan & PASS & 982 requirements (100\% cited); 427 files, 6\,075 symbols, 0 orphans. \\
         T1 & \code{ModuleDagSpec} (\code{dag}) & PASS & Acyclic header graph across all 15 modules under \code{include/victorios/}. \\
-        T1 & \code{ASD-STE100} \& \code{MISRA} & PASS & 409 files (32\,584 sentences); 33 Python + 199 C++23 files, 0 findings. \\
+        T1 & \code{ASD-STE100} \& \code{MISRA} & PASS & 438 files (34\,792 sentences); 38 Python + 216 C++23 files, 0 findings. \\
         \midrule
         T2 & \code{edac\_codecs\_proof.py} & PASS & All 72 1-bit flips + all 2\,556 2-bit pairs (\code{unsat}), replica \& clamp, non-vacuity. \\
         T2 & \code{edac\_quarantine\_proof.py} & PASS & Permanent quarantine invariants (\code{unsat}) + non-vacuity \code{sat} witnesses. \\
         T2 & \code{redundancy\_quorum\_proof.py} & PASS & 12 \code{unsat} (quorum uniqueness, \code{TMR}, lockstep, cutover, clamp) + 2 \code{sat}. \\
         T2 & \code{syscall\_bounds\_proof.py} & PASS & Canonical user-range and \code{STAR}/\code{FMASK} bounds (\code{unsat} + \code{sat}). \\
         \midrule
-        T3 & \code{edac\_tracker\_bmc.cpp} & PASS & 0/475 failed (2.2~s) + \code{VANGUARD\_VACUITY\_PROBE} counterexample. \\
-        T3 & \code{edac\_codecs\_bmc.cpp} & PASS & 0/92 failed (5.5~s) + vacuity probe counterexample. \\
-        T3 & \code{edac\_config\_bmc.cpp} & PASS & 0/229 failed (67.0~s) + vacuity probe counterexample. \\
-        T3 & \code{phys\_alloc\_bmc.cpp} & PASS & 0/360 failed (1.1~s) + vacuity probe counterexample. \\
-        T3 & \code{redundancy\_config\_bmc.cpp} & PASS & 0/192 failed (5.5~s) + vacuity probe counterexample. \\
-        T3 & \code{Proof hygiene} (all proofs) & PASS & 20 \code{SMT}, 74 \code{BMC}, and 10 \code{TLA+} proofs audited; 0 findings. \\
+        T3 & \code{voted\_posix\_proxy\_bmc.cpp} & PASS & Active-Standby \code{posix.elf} replay \& failover + vacuity probe. \\
+        T3 & \code{boot\_badram\_bmc.cpp} & PASS & \code{BootBadRamSet}, \code{BootInfo}~v6, \code{/proc/edac\_badram} + vacuity probe. \\
+        T3 & \code{kernel\_ro\_scrubber\_bmc.cpp} & PASS & Kernel \code{.text}/\code{.rodata} \code{CRC-32C} scrubber (0/78 failed) + vacuity probe. \\
+        T3 & \code{edac\_tracker\_bmc.cpp} & PASS & 0/475 failed + \code{VANGUARD\_VACUITY\_PROBE} counterexample. \\
+        T3 & \code{edac\_config\_bmc.cpp} & PASS & 0/229 failed + vacuity probe counterexample. \\
+        T3 & \code{Proof hygiene} (all proofs) & PASS & 20 \code{SMT}, 78 \code{BMC}, and 10 \code{TLA+} proofs audited; 0 findings. \\
         \midrule
         T4 & \code{EdacLifecycle.tla} (\code{TLC}) & PASS & 98 states, 36 distinct, depth 9, 0 errors. \\
-        T4 & \code{RedundancyGroup.tla} (\code{TLC}) & PASS & 57 states, 15 distinct, depth 5, 0 errors. \\
+        T4 & \code{RedundancyGroup.tla} (\code{TLC}) & PASS & Promotion/wake invariants verified exhaustively, 0 errors. \\
         \midrule
-        T9 & Host \code{GTest} suite & PASS & 448/448 tests across 85 suites (224~ms). \\
-        T9 & Host \code{gcov} coverage & PASS & 93.1\% lines, 96.8\% functions, 78.2\% branches. \\
-        T9 & Sanitisers \& \code{libFuzzer} & PASS & 70/70 completeness; 2 fuzzers (5\,000 runs each); 3 \code{ASan+UBSan} suites. \\
+        T9 & Host \code{GTest} suite & PASS & 479/479 tests across 91 suites (157~ms). \\
+        T9 & Host \code{gcov} coverage & PASS & 93.3\% lines, 96.9\% functions, 78.4\% branches. \\
+        T9 & Sanitisers \& \code{libFuzzer} & PASS & 75/75 completeness; 2 fuzzers (5\,000 runs each); 3 \code{ASan+UBSan} suites. \\
         T9 & \code{QEMU} runtime suites & PASS & \code{test\_boot.py}, \code{test\_smp\_boot.py} (\code{-smp 4}), all 89 \code{XCU} utilities. \\
-        T9 & Live fault injection & PASS & \code{test\_fault\_injection.py} (\code{-smp 4}): \code{CE}$\to$migrate$\to$quarantine, burst heal, live \code{drv.elf} \code{UE}$\to$standby failover, \code{/proc/*}. \\
-        T9 & Testing matrix (\code{12/12}) & PASS & Full \vanguard\ \code{106aa35} matrix including \code{accessibility\_svg\_diagrams}. \\
+        T9 & Live fault injection & PASS & \code{test\_fault\_injection.py} (\code{-smp 4}): 16 failover scenarios + two-boot \code{badram\_persist} + live \code{ce\_migrate} (18 total). \\
+        T9 & Testing matrix (\code{12/12}) & PASS & 11/11 categories, 0 waivers, offline Fedora~44 Podman CI (\code{14/14} CTest). \\
         \bottomrule
     \end{tabularx}
 \end{table}
+
+\section{Offline Fedora~44 Podman CI and Git Hooks}
+
+All 14 CTest quality gates run identically inside a pinned, rootless,
+network-disabled (\code{--network=none --read-only}) Fedora~44 OCI image via
+\code{tools/ci\_container.py}.
+Podman-aware \code{pre-commit} and \code{pre-push} hooks (installed with
+\code{python3 tools/ci\_container.py install-hooks}) delegate verification
+automatically into that container whenever invoked outside it, eliminating
+host toolchain drift and manual hook bypasses.
 
 \begin{artefactbox}{Next High-Value Assurance Milestones}
     \begin{enumerate}[leftmargin=7mm,itemsep=2pt]

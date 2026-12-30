@@ -104,12 +104,15 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_EQ(ProcFs::listRootEntry(procs, 5U, rootOut), 10LL);
     EXPECT_STREQ(name, "redundancy");
     EXPECT_FALSE(rootOut.isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 6U, rootOut), 1LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 6U, rootOut), 11LL);
+    EXPECT_STREQ(name, "edac_badram");
+    EXPECT_FALSE(rootOut.isDir);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 7U, rootOut), 1LL);
     EXPECT_STREQ(name, "1");
     EXPECT_TRUE(rootOut.isDir);
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 7U, rootOut), 1LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 8U, rootOut), 1LL);
     EXPECT_STREQ(name, "2");
-    EXPECT_EQ(ProcFs::listRootEntry(procs, 8U, rootOut), 0LL);
+    EXPECT_EQ(ProcFs::listRootEntry(procs, 9U, rootOut), 0LL);
 
     uint64_t inode = 0ULL;
 

@@ -173,12 +173,13 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
     if (!st.redundancyInitialized || (pml4Phys == 0ULL)) {
         return false;
     }
-    const uint64_t ticks  = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
-    size_t cut            = 0U;
-    bool notifyStandby    = false;
-    bool notifyBlkStandby = false;
-    uint8_t votedMask     = 0U;
-    uint8_t vfsVotedMask  = 0U;
+    const uint64_t ticks   = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    size_t cut             = 0U;
+    bool notifyStandby     = false;
+    bool notifyBlkStandby  = false;
+    uint8_t votedMask      = 0U;
+    uint8_t vfsVotedMask   = 0U;
+    uint8_t posixVotedMask = 0U;
     {
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         cut = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
@@ -187,6 +188,7 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
             notifyBlkStandby = st.blkFailover.notifyEdacUe(pml4Phys);
             votedMask        = notifyVotedNetEdacUeUnlocked(st, pml4Phys);
             vfsVotedMask     = notifyVotedVfsEdacUeUnlocked(st, pml4Phys);
+            posixVotedMask   = notifyVotedPosixEdacUeUnlocked(st, pml4Phys);
         }
     }
     if (notifyStandby) {
@@ -201,7 +203,38 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
     if (vfsVotedMask != 0U) {
         __atomic_or_fetch(&st.votedVfsPendingQuarantineMask, vfsVotedMask, __ATOMIC_RELEASE);
     }
+    if (posixVotedMask != 0U) {
+        __atomic_or_fetch(&kernelBss().votedPosix.pendingQuarantineMask, posixVotedMask, __ATOMIC_RELEASE);
+    }
     return cut > 0U;
+}
+
+/// @brief Publish pending failover and quarantine flags outside `redundancyLock`.
+/// @param notifyDrv True when `drv.elf` standby failover is pending.
+/// @param notifyBlk True when `blk.elf` standby failover is pending.
+/// @param netMask Bitmask of `net.elf` replicas queued for quarantine.
+/// @param vfsMask Bitmask of `vfs.elf` replicas queued for quarantine.
+/// @param posixMask Bitmask of `posix.elf` replicas queued for quarantine.
+/// @satisfies VICTORIOS-REDUND-003-08
+void publishEdacUeNotifications(
+    bool notifyDrv, bool notifyBlk, uint8_t netMask, uint8_t vfsMask, uint8_t posixMask) noexcept
+{
+    KernelState& st = kernelState();
+    if (notifyDrv) {
+        __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    if (notifyBlk) {
+        __atomic_store_n(&kernelBss().blkStandby.failoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    if (netMask != 0U) {
+        __atomic_or_fetch(&st.votedNetPendingQuarantineMask, netMask, __ATOMIC_RELEASE);
+    }
+    if (vfsMask != 0U) {
+        __atomic_or_fetch(&st.votedVfsPendingQuarantineMask, vfsMask, __ATOMIC_RELEASE);
+    }
+    if (posixMask != 0U) {
+        __atomic_or_fetch(&kernelBss().votedPosix.pendingQuarantineMask, posixMask, __ATOMIC_RELEASE);
+    }
 }
 
 /// @brief Trigger cutover using non-blocking locks inside the timer-interrupt scrubber.
@@ -212,25 +245,15 @@ bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
     if (!st.redundancyInitialized || (pml4Phys == 0ULL) || !st.redundancyLock.tryLock()) {
         return false;
     }
-    const uint64_t ticks       = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
-    const size_t cut           = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
-    const bool notify          = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
-    const bool notifyBlk       = (cut > 0U) && st.blkFailover.notifyEdacUe(pml4Phys);
-    const uint8_t votedMask    = (cut > 0U) ? notifyVotedNetEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
-    const uint8_t vfsVotedMask = (cut > 0U) ? notifyVotedVfsEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
+    const uint64_t ticks         = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    const size_t cut             = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
+    const bool notify            = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
+    const bool notifyBlk         = (cut > 0U) && st.blkFailover.notifyEdacUe(pml4Phys);
+    const uint8_t votedMask      = (cut > 0U) ? notifyVotedNetEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
+    const uint8_t vfsVotedMask   = (cut > 0U) ? notifyVotedVfsEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
+    const uint8_t posixVotedMask = (cut > 0U) ? notifyVotedPosixEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
     st.redundancyLock.unlock();
-    if (notify) {
-        __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
-    }
-    if (notifyBlk) {
-        __atomic_store_n(&kernelBss().blkStandby.failoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
-    }
-    if (votedMask != 0U) {
-        __atomic_or_fetch(&st.votedNetPendingQuarantineMask, votedMask, __ATOMIC_RELEASE);
-    }
-    if (vfsVotedMask != 0U) {
-        __atomic_or_fetch(&st.votedVfsPendingQuarantineMask, vfsVotedMask, __ATOMIC_RELEASE);
-    }
+    publishEdacUeNotifications(notify, notifyBlk, votedMask, vfsVotedMask, posixVotedMask);
     return cut > 0U;
 }
 
@@ -387,7 +410,8 @@ int64_t handleRedundancyInfo(
 bool isM6SlotRedundancyManaged(size_t i) noexcept
 {
     return ((i == 0U) && isDrvStandbyActive()) || ((i == 1U) && isBlkStandbyActive())
-        || ((i == 2U) && isVotedVfsActive()) || ((i == 3U) && isVotedNetActive());
+        || ((i == 2U) && isVotedVfsActive()) || ((i == 3U) && isVotedNetActive())
+        || ((i == 4U) && isVotedPosixActive());
 }
 
 /// @brief Return true while the live redundancy ensemble for Milestone 6 slot `i` remains active.
@@ -400,7 +424,10 @@ bool isM6RedundancySlotActive(size_t i) noexcept
     if (i == 1U) {
         return !isActiveBlkExited();
     }
-    return i == 2U ? isVotedVfsEnsembleActive() : isVotedNetEnsembleActive();
+    if (i == 2U) {
+        return isVotedVfsEnsembleActive();
+    }
+    return i == 3U ? isVotedNetEnsembleActive() : isVotedPosixEnsembleActive();
 }
 
 /// @brief Return true when the live redundancy ensemble for Milestone 6 slot `i` exited zero.
@@ -413,7 +440,10 @@ bool didM6RedundancySlotExitZero(size_t i) noexcept
     if (i == 1U) {
         return didActiveBlkExitZero();
     }
-    return i == 2U ? didVotedVfsExitZero() : didVotedNetExitZero();
+    if (i == 2U) {
+        return didVotedVfsExitZero();
+    }
+    return i == 3U ? didVotedNetExitZero() : didVotedPosixExitZero();
 }
 
 /// @brief Register all active live standby and voted replica threads in the global scheduler.
@@ -427,7 +457,7 @@ bool registerM6RedundancyInScheduler() noexcept
     if (isBlkStandbyActive() && !st.scheduler.addThread(&kernelBss().blkStandby.thread)) {
         return false;
     }
-    return registerVotedNetInScheduler() && registerVotedVfsInScheduler();
+    return registerVotedNetInScheduler() && registerVotedVfsInScheduler() && registerVotedPosixInScheduler();
 }
 
 /// @brief Run live fault injection, standby failover, and voted quarantine checks on BSP ticks.
@@ -438,11 +468,15 @@ void serviceM6RedundancyAndFaults(victorios::mm::UserAddressSpace<KernelPageBack
     maybeInjectLiveBlkUeFault();
     maybeInjectLiveVotedNetUeFault();
     maybeInjectLiveVotedVfsUeFault();
+    maybeInjectLiveVotedPosixUeFault();
     maybeInjectLiveUserSigBusFault();
+    maybeInjectLiveCeMigrateFault();
+    edacDrainPendingMigrations();
     serviceDrvStandbyFailover(userSpace);
     serviceBlkStandbyFailover(userSpace);
     serviceVotedNetQuarantine();
     serviceVotedVfsQuarantine();
+    serviceVotedPosixQuarantine();
 }
 
 /// @brief Stop all unpromoted standby and voted replica threads before AP drain.
@@ -453,6 +487,7 @@ void shutdownM6RedundancyReplicas() noexcept
     shutdownUnpromotedBlkStandby();
     shutdownUnpromotedVotedNetReplicas();
     shutdownUnpromotedVotedVfsReplicas();
+    shutdownUnpromotedVotedPosixReplicas();
 }
 
 /// @brief Reclaim all standby and voted replica state after APs drain at Milestone 6 exit.
@@ -463,6 +498,7 @@ void reclaimM6RedundancyAfterDrain() noexcept
     reclaimBlkStandbyAfterDrain();
     reclaimVotedNetAfterDrain();
     reclaimVotedVfsAfterDrain();
+    reclaimVotedPosixAfterDrain();
 }
 
 } // namespace victorios::kernel

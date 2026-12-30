@@ -8,7 +8,7 @@ redundancy}.
 Because \victorios\ isolates every server behind explicit \code{IpcMessage}
 endpoints and capability handles, it combines three classical fault-tolerance
 patterns into one unified $(V, K, S)$ abstraction
-(\reqid{VICTORIOS-REDUND-001}--\reqid{003}):
+(\reqid{VICTORIOS-REDUND-001}--\reqid{007}):
 
 \begin{itemize}[leftmargin=8mm]
     \item \textbf{Active-Standby (Hot-Shadow) with Output Gating:} Inspired by
@@ -150,7 +150,8 @@ cleanly.
 
 \begin{lstlisting}[caption={Default bundled \code{/etc/redundancy.conf} from \code{tools/make\_ramdisk.py}.},label={lst:redundancy-conf}]
 redundancy.enabled = true
-redundancy.default_heartbeat_ticks = 50
+redundancy.default_heartbeat_ticks = 500
+redundancy.default_inflight_ticks = 50
 group.drv.service_id = 1
 group.drv.voters = 1
 group.drv.quorum = 1
@@ -158,16 +159,34 @@ group.drv.standbys = 1
 group.drv.simplex = false
 group.drv.edac_ue_cutover = true
 group.drv.distinct_cpu = true
+group.blk.service_id = 2
+group.blk.voters = 1
+group.blk.quorum = 1
+group.blk.standbys = 1
+group.blk.simplex = false
+group.blk.edac_ue_cutover = true
+group.blk.distinct_cpu = true
 group.net.service_id = 4
 group.net.voters = 2
 group.net.quorum = 2
 group.net.standbys = 1
 group.net.simplex = true
+group.net.edac_ue_cutover = true
+group.net.distinct_cpu = true
 group.vfs.service_id = 3
 group.vfs.voters = 3
 group.vfs.quorum = 2
 group.vfs.standbys = 1
 group.vfs.simplex = true
+group.vfs.edac_ue_cutover = true
+group.vfs.distinct_cpu = true
+group.posix.service_id = 5
+group.posix.voters = 1
+group.posix.quorum = 1
+group.posix.standbys = 1
+group.posix.simplex = true
+group.posix.edac_ue_cutover = true
+group.posix.distinct_cpu = true
 \end{lstlisting}
 
 Ring-3 supervision in \code{userspace/init/InitMain.cpp} authenticates caller
@@ -196,3 +215,31 @@ and \code{PS/2} mouse initialisation).
 In \code{QEMU -smp 4} fault-injection tests, \code{/bin/sh} continues issuing
 \code{date} and \code{/proc/*} requests directly through the promoted standby
 with zero split-brain and verified serial marker ordering.
+
+\section{Live Coverage Across All Five Core Ring-3 Servers}
+
+All five core Ring-3 system servers now run with live, verified
+redundancy, hybrid idle-heartbeat and in-flight watchdogs
+(\code{SyscallNumber::RedundancyHeartbeat = 63}), and unprivileged
+\code{SIGBUS} (\code{BUS\_MCEERR\_AR}) containment for non-server user
+processes (\code{user\_sigbus}):
+
+\begin{itemize}[leftmargin=8mm]
+    \item \textbf{\code{drv.elf} (service 1, $(1,1,1)$ Active-Standby):}
+    Scrub \code{UE}, \code{\#PF} \code{UE}, idle heartbeat stall, in-flight
+    stall, and double-scrub failover with bounded Hot-Standby respawn.
+    \item \textbf{\code{blk.elf} (service 2, $(1,1,1)$ Active-Standby):}
+    Dirty-port \code{AHCI} re-initialisation on promotion with verified scrub,
+    idle-stall, and in-flight-stall recovery.
+    \item \textbf{\code{vfs.elf} (service 3, $(3,2,1)$ \code{TMR} / $(1,1,1)$ Standby):}
+    \code{VotedVfsProxy} with deterministic outbound \code{drv.elf} and
+    \code{blk.elf} replay logging, masking silent voter divergence and
+    cutting over on \code{UE}.
+    \item \textbf{\code{net.elf} (service 4, $(2,2,1)$ Lockstep / $(3,2,1)$ \code{TMR}):}
+    \code{VotedIpcProxy} enforcing reply-digest consensus across disjoint
+    \code{SMP} cores with Simplex fallback and \code{UE} cutover.
+    \item \textbf{\code{posix.elf} (service 5, $(1,1,1)$ Active-Standby):}
+    \code{VotedPosixProxy} running deterministically single-threaded with a
+    16~kB caller-frame snapshot, outbound \code{vfs}/\code{net} replay, and
+    side-effecting syscall replay (\reqid{VICTORIOS-REDUND-007}).
+\end{itemize}

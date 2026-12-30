@@ -12,6 +12,8 @@ import tarfile
 import tempfile
 
 from fault_inject_blk_scenarios import BLK_SCENARIOS
+from fault_inject_edac_scenarios import run_badram_persistence_test, run_ce_migrate_live_test
+from fault_inject_posix_scenarios import POSIX_SCENARIOS
 from fault_inject_vfs_scenarios import VFS_SCENARIOS
 
 EXPECTED_EXIT = (0x10 << 1) | 1
@@ -363,6 +365,7 @@ SCENARIOS: dict[str, dict[str, object]] = {
 }
 SCENARIOS.update(VFS_SCENARIOS)
 SCENARIOS.update(BLK_SCENARIOS)
+SCENARIOS.update(POSIX_SCENARIOS)
 
 PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "performance": (
@@ -704,7 +707,11 @@ def main() -> int:
         for name, cfg in SCENARIOS.items():
             if not _run_scenario(name, cfg, build_dir, work):
                 return 1
-    print("QEMU SMP-4 live scrub and #PF EDAC UE failover tests passed.")
+        if not run_badram_persistence_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4):
+            return 1
+        if not run_ce_migrate_live_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4):
+            return 1
+    print("QEMU SMP-4 live scrub, #PF EDAC UE failover, bad-RAM persistence, and CE migration tests passed.")
     return 0
 
 

@@ -313,6 +313,15 @@ public:
             ++m_bootBadFrames;
     }
 
+    /// @brief Add pre-boot `UEFI` screening totals into the tracker counters.
+    /// @param screened Count of 4 kB frames screened before kernel allocation.
+    /// @param bad Count of frames failing pre-boot `UEFI` screening.
+    void recordPreBootScreenCounts(uint64_t screened, uint64_t bad) noexcept
+    {
+        m_bootScreenedFrames += screened;
+        m_bootBadFrames += bad;
+    }
+
     /// @brief Increment the counter of completed `strict_trap` single-step cycles.
     void recordStrictTrapStep() noexcept
     {

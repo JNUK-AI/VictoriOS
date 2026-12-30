@@ -607,4 +607,212 @@ package VictoriosRedundancyVotingVerify {
             verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf07;
         }
     }
+
+    verification def TraceRedund007 {
+        doc /* Traces parent requirement VICTORIOS-REDUND-007 to live POSIX Active-Standby replication and replay. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/VotedPosixProxy.hpp, kernel/KernelVotedPosix.cpp, kernel/KernelVotedPosixLifecycle.cpp, kernel/KernelReliability.hpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/voted_posix_proxy_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/host/VotedPosixProxyTest.cpp";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplay;
+        }
+    }
+
+    verification def TraceRedund00701 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-01 to VotedPosixProxy.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-01";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/VotedPosixProxy.hpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/voted_posix_proxy_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/VotedPosixProxyTest.cpp";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf01;
+        }
+    }
+
+    verification def TraceRedund00702 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-02 to KernelVotedPosixLifecycle.cpp provisioning. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-02";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosixLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf02;
+        }
+    }
+
+    verification def TraceRedund00703 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-03 to KernelVotedPosixLifecycle.cpp quarantine and teardown. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-03";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosixLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf03;
+        }
+    }
+
+    verification def TraceRedund00704 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-04 to KernelVotedPosix.cpp replay intercept. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-04";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosix.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf04;
+        }
+    }
+
+    verification def TraceRedund00705 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-05 to KernelVotedPosix.cpp round dispatch. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-05";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosix.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf05;
+        }
+    }
+
+    verification def TraceRedund00706 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-06 to KernelReliability.hpp POSIX standby declarations. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-06";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelReliability.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf06;
+        }
+    }
+
+    verification def TraceRedund00707 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-07 to KernelReliability.hpp POSIX lifecycle declarations. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-07";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelReliability.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf07;
+        }
+    }
+
+    verification def TraceRedund00708 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-08 to KernelVotedPosixLifecycle.cpp atomic queries. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-08";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosixLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf08;
+        }
+    }
+
+    verification def TraceRedund00709 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-09 to KernelVotedPosix.cpp syscall helpers. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-09";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosix.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf09;
+        }
+    }
+
+    verification def TraceRedund00710 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-10 to KernelVotedPosixLifecycle.cpp CNode and attach helpers. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-10";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosixLifecycle.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf10;
+        }
+    }
 }

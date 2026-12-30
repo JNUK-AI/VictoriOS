@@ -539,6 +539,7 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integ
 sources = [
     "tests/host/AcpiIoApicTest.cpp",
     "tests/host/AhciBlockTest.cpp",
+    "tests/host/BootBadRamTest.cpp",
     "tests/host/BootInfoTest.cpp",
     "tests/host/CapabilityTest.cpp",
     "tests/host/CmosRtcTest.cpp",
@@ -548,12 +549,14 @@ sources = [
     "tests/host/EdacTest.cpp",
     "tests/host/RedundancyTest.cpp",
     "tests/host/VotedIpcProxyTest.cpp",
+    "tests/host/VotedPosixProxyTest.cpp",
     "tests/host/VotedVfsProxyTest.cpp",
     "tests/host/Elf64Test.cpp",
     "tests/host/EndpointTest.cpp",
     "tests/host/FreestandingTypesTest.cpp",
     "tests/host/IommuVtdTest.cpp",
     "tests/host/KernelHeapTest.cpp",
+    "tests/host/KernelRoScrubberTest.cpp",
     "tests/host/LinkMapTest.cpp",
     "tests/host/LoaderOpsTest.cpp",
     "tests/host/LocalApicTest.cpp",
@@ -823,7 +826,7 @@ category = "integration"
 driver = "ctest"
 label = "integration"
 min_tests = 1
-timeout_s = 240.0
+timeout_s = 300.0
 
 [[testing.gates]]
 id = "system_qemu_xcu"

@@ -176,7 +176,14 @@ STATIC_RAMDISK_ENTRIES: tuple[tuple[str, bytes, int], ...] = (
         b"group.vfs.standbys = 1\n"
         b"group.vfs.simplex = true\n"
         b"group.vfs.edac_ue_cutover = true\n"
-        b"group.vfs.distinct_cpu = true\n",
+        b"group.vfs.distinct_cpu = true\n"
+        b"group.posix.service_id = 5\n"
+        b"group.posix.voters = 1\n"
+        b"group.posix.quorum = 1\n"
+        b"group.posix.standbys = 1\n"
+        b"group.posix.simplex = true\n"
+        b"group.posix.edac_ue_cutover = true\n"
+        b"group.posix.distinct_cpu = true\n",
         0o644,
     ),
     (
@@ -325,7 +332,14 @@ RELIABILITY_PROFILES: dict[str, tuple[bytes, bytes]] = {
         b"group.vfs.standbys = 1\n"
         b"group.vfs.simplex = true\n"
         b"group.vfs.edac_ue_cutover = true\n"
-        b"group.vfs.distinct_cpu = true\n",
+        b"group.vfs.distinct_cpu = true\n"
+        b"group.posix.service_id = 5\n"
+        b"group.posix.voters = 1\n"
+        b"group.posix.quorum = 1\n"
+        b"group.posix.standbys = 1\n"
+        b"group.posix.simplex = true\n"
+        b"group.posix.edac_ue_cutover = true\n"
+        b"group.posix.distinct_cpu = true\n",
     ),
     "extreme_assurance": (
         b"# VictoriOS profile: extreme_assurance\n"
@@ -375,7 +389,14 @@ RELIABILITY_PROFILES: dict[str, tuple[bytes, bytes]] = {
         b"group.vfs.standbys = 1\n"
         b"group.vfs.simplex = true\n"
         b"group.vfs.edac_ue_cutover = true\n"
-        b"group.vfs.distinct_cpu = true\n",
+        b"group.vfs.distinct_cpu = true\n"
+        b"group.posix.service_id = 5\n"
+        b"group.posix.voters = 1\n"
+        b"group.posix.quorum = 1\n"
+        b"group.posix.standbys = 1\n"
+        b"group.posix.simplex = true\n"
+        b"group.posix.edac_ue_cutover = true\n"
+        b"group.posix.distinct_cpu = true\n",
     ),
 }
 

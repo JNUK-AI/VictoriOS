@@ -602,6 +602,9 @@ bool isPosixServerThread(const victorios::sched::ThreadControlBlock* cur) noexce
     if ((cur == &st.m6Threads[4]) || (cur == &st.m5Threads[4])) {
         return true;
     }
+    if (isVotedPosixActive() && (cur == &kernelBss().votedPosix.thread)) {
+        return true;
+    }
     const uint64_t m6Tid = st.m6Threads[4].tid;
     return (m6Tid != victorios::sched::kInvalidTid) && (cur->tgid == m6Tid)
         && (cur->pml4Physical == st.m6Threads[4].pml4Physical);

@@ -501,4 +501,114 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The kernel reliability header shall declare unified M6 redundancy lifecycle and block standby queries. */
     }
+
+    requirement def <'VICTORIOS-REDUND-007'> LivePosixStandbyAndReplay {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-007";
+            normType = "shall";
+        }
+        doc /* The redundancy subsystem shall run Active-Standby replication with IPC and syscall replay for the POSIX server. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-01'> LivePosixStandbyAndReplayLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-007-01";
+            normType = "shall";
+        }
+        doc /* The POSIX proxy header shall model Active-Standby cutover, outbound IPC replay, and syscall replay logs. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-02'> LivePosixStandbyAndReplayLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica lifecycle module shall provision private buffers, omit worker slots, and roll back failed launches. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-03'> LivePosixStandbyAndReplayLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica lifecycle module shall quarantine faulted slots, inject scrub errors, shut down, and reclaim state. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-04'> LivePosixStandbyAndReplayLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica runtime module shall replay outbound VFS, network, init, and side-effecting kernel syscalls. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-05'> LivePosixStandbyAndReplayLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica runtime module shall snapshot client buffers, dispatch rounds, verify digests, and cut over cleanly. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-06'> LivePosixStandbyAndReplayLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare POSIX standby launch descriptors, queries, and IPC hooks. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-07'> LivePosixStandbyAndReplayLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare POSIX syscall replay, quarantine, fault, and shutdown hooks. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-08'> LivePosixStandbyAndReplayLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica lifecycle module shall expose atomic endpoint queries and ensemble exit status checks. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-09'> LivePosixStandbyAndReplayLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica runtime module shall classify replayed syscalls and bundle round context descriptors. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-10'> LivePosixStandbyAndReplayLeaf10 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica lifecycle module shall revoke worker slots, insert core capabilities, attach groups, and roll back. */
+    }
 }

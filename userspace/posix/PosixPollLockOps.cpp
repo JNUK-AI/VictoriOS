@@ -123,7 +123,7 @@ void readProcFileFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t 
     victorios::sys::ProcPathKind procKind = victorios::sys::ProcPathKind::None;
     int32_t procPid                       = 0;
     victorios::sys::ProcFs::unpackHandle(entry.backendId, procKind, procPid);
-    char tmp[512] {};
+    char tmp[2048] {};
     const size_t totalLen = renderProcFile(procKind, procPid, tmp, sizeof(tmp));
     if (entry.offset >= totalLen) {
         ctx.rep.regs[0] = 0ULL;
@@ -608,7 +608,7 @@ void handleLseek(RequestContext& ctx) noexcept
             victorios::sys::ProcPathKind procKind = victorios::sys::ProcPathKind::None;
             int32_t procPid                       = 0;
             victorios::sys::ProcFs::unpackHandle(entry->backendId, procKind, procPid);
-            char tmp[512] {};
+            char tmp[2048] {};
             fileSize = static_cast<uint64_t>(renderProcFile(procKind, procPid, tmp, sizeof(tmp)));
         } else if (entry->kind == victorios::sys::FdKind::VfsFile) {
             victorios::ipc::IpcMessage vReq {};

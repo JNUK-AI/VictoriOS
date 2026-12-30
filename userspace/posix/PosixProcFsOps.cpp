@@ -21,7 +21,8 @@ bool isProcTargetValid(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
 {
     if (kind == victorios::sys::ProcPathKind::None)
         return false;
-    if ((kind == victorios::sys::ProcPathKind::Edac) || (kind == victorios::sys::ProcPathKind::Redundancy))
+    if ((kind == victorios::sys::ProcPathKind::Edac) || (kind == victorios::sys::ProcPathKind::Redundancy)
+        || (kind == victorios::sys::ProcPathKind::EdacBadRam))
         return true;
     if (kind >= victorios::sys::ProcPathKind::PidDir) {
         const victorios::sys::ProcessEntry* entry = posixState().procs.findProcess(pid);
@@ -124,6 +125,19 @@ static size_t renderRedundancyProcFile(char* out, size_t cap) noexcept
     return victorios::sys::ProcFs::formatRedundancyInfo(redInfo, out, cap);
 }
 
+/// @brief Query and format `/proc/edac_badram` persisted bad-frame lines into `out`.
+/// @param out Destination character buffer.
+/// @param cap Capacity of `out` in bytes.
+/// @return Formatted byte length excluding trailing null byte.
+/// @satisfies VICTORIOS-EDAC-004-06
+static size_t renderEdacBadRamProcFile(char* out, size_t cap) noexcept
+{
+    uint64_t frames[64] {};
+    const int64_t count = victorios::user::sysEdacBadFrames(frames, 64ULL);
+    const size_t valid  = count > 0LL ? static_cast<size_t>(count) : 0U;
+    return victorios::sys::ProcFs::formatEdacBadRam(frames, valid, out, cap);
+}
+
 /// @brief Render one `/proc` virtual file into `out` from live counters.
 /// @satisfies VICTORIOS-SRV-POSIX-001-16
 size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
@@ -144,6 +158,8 @@ size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out,
         return renderEdacProcFile(out, cap);
     case victorios::sys::ProcPathKind::Redundancy:
         return renderRedundancyProcFile(out, cap);
+    case victorios::sys::ProcPathKind::EdacBadRam:
+        return renderEdacBadRamProcFile(out, cap);
     case victorios::sys::ProcPathKind::PidStat:
     case victorios::sys::ProcPathKind::PidStatus:
     case victorios::sys::ProcPathKind::PidCmdline:
@@ -248,7 +264,7 @@ void fillProcStatReply(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
         rep.regs[3] = 11000ULL + static_cast<uint64_t>(kind) + static_cast<uint64_t>(pid) * 16ULL;
         return;
     }
-    char tmp[512] {};
+    char tmp[2048] {};
     rep.regs[0] = 0ULL;
     rep.regs[1] = static_cast<uint64_t>(victorios::fs::NodeKind::File) | (0x124ULL << 16U);
     rep.regs[2] = static_cast<uint64_t>(renderProcFile(kind, pid, tmp, sizeof(tmp)));

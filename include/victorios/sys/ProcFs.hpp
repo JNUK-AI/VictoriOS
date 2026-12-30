@@ -45,7 +45,10 @@ enum class ProcPathKind : uint8_t {
     Edac = 14U,
     /// @brief Global `/proc/redundancy` redundancy group telemetry file.
     /// @satisfies VICTORIOS-REDUND-003-03
-    Redundancy = 15U
+    Redundancy = 15U,
+    /// @brief Global `/proc/edac_badram` persisted bad-RAM quarantine list.
+    /// @satisfies VICTORIOS-EDAC-004-05
+    EdacBadRam = 16U
 };
 
 /// @brief Freestanding `/proc` path parser and text formatter for `top`, `ps`, `free`, and `uptime`.
@@ -204,6 +207,8 @@ public:
             return ProcPathKind::Edac;
         if (viewEquals(rel, "redundancy"))
             return ProcPathKind::Redundancy;
+        if (viewEquals(rel, "edac_badram"))
+            return ProcPathKind::EdacBadRam;
         return ProcPathKind::None;
     }
 
@@ -398,6 +403,29 @@ public:
         return pos;
     }
 
+    /// @brief Format `/proc/edac_badram` persisted bad-frame lines from quarantined physical addresses.
+    /// @param frames Array of page-aligned bad physical frame addresses.
+    /// @param count Number of entries in `frames`.
+    /// @param out Destination character buffer.
+    /// @param cap Byte capacity of `out`.
+    /// @return Formatted byte length excluding null terminator.
+    /// @satisfies VICTORIOS-EDAC-004-05
+    static size_t formatEdacBadRam(const uint64_t* frames, size_t count, char* out, size_t cap) noexcept
+    {
+        if ((out == nullptr) || (cap == 0U))
+            return 0U;
+        size_t pos = 0U;
+        appendText(out, cap, pos, "# VictoriOS persisted EDAC bad-RAM quarantine list\n");
+        if (frames != nullptr) {
+            for (size_t i = 0U; i < count; ++i) {
+                appendText(out, cap, pos, "bad_frame = 0x");
+                appendHex64Padded16(out, cap, pos, frames[i]);
+                appendText(out, cap, pos, "\n");
+            }
+        }
+        return pos;
+    }
+
     /// @brief Format `/proc/edac` key-value lines from kernel `EdacTelemetry`.
     /// @param info Snapshot returned by `SyscallNumber::EdacInfo`.
     /// @param out Destination character buffer.
@@ -567,7 +595,7 @@ public:
         uint64_t inode { 0ULL };
     };
 
-    /// @brief Return entry `entryIndex` inside `/proc` (`stat`, `meminfo`, `loadavg`, `uptime`, and active PIDs).
+    /// @brief Return entry `entryIndex` inside `/proc` (fixed files and active PIDs).
     /// @param procs Active POSIX process table.
     /// @param entryIndex Zero-based directory cursor index.
     /// @param out Output buffer and metadata for the directory entry.
@@ -576,8 +604,9 @@ public:
     {
         if ((out.name == nullptr) || (out.cap < 16U))
             return victorios::abi::kErrInvalidArg;
-        static constexpr const char* kFixedNames[6] = { "stat", "meminfo", "loadavg", "uptime", "edac", "redundancy" };
-        if (entryIndex < 6U) {
+        static constexpr const char* kFixedNames[7]
+            = { "stat", "meminfo", "loadavg", "uptime", "edac", "redundancy", "edac_badram" };
+        if (entryIndex < 7U) {
             size_t pos = 0U;
             appendText(out.name, out.cap, pos, kFixedNames[entryIndex]);
             out.isDir = false;
@@ -585,7 +614,7 @@ public:
             return static_cast<int64_t>(pos);
         }
 
-        size_t pidOrdinal = entryIndex - 6U;
+        size_t pidOrdinal = entryIndex - 7U;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             const ProcessEntry* entry = procs.entryAt(i);
             if ((entry == nullptr)

@@ -41,53 +41,6 @@ void attachEdacQuarantine(const victorios::boot::BootInfo* bootInfo, victorios::
     }
 }
 
-/// @brief Screen up to `bootScreenMaxFrames` free physical frames using `CLFLUSH` patterns.
-/// @param pmm Active physical frame allocator.
-/// @param pageBackend Active physical page backend.
-/// @satisfies VICTORIOS-EDAC-003-01
-void runBootDramScreen(victorios::mm::PhysicalAllocator& pmm, KernelPageBackend& pageBackend) noexcept
-{
-    KernelState& st       = kernelState();
-    KernelBssStorage& bss = kernelBss();
-    const uint32_t limit  = st.edacConfig.bootScreenMaxFrames;
-    if ((st.edacConfig.bootScreen == mm::EdacBootScreen::Off) || (limit == 0U)) {
-        return;
-    }
-    constexpr size_t kBatchSize = 16U;
-    uint64_t passedBatch[kBatchSize] {};
-    uint32_t screened = 0U;
-    while (screened < limit) {
-        size_t batchCount = 0U;
-        while ((batchCount < kBatchSize) && (screened < limit)) {
-            uint64_t phys = 0ULL;
-            {
-                victorios::smp::ScopedLockGuard pmmGuard(st.pmmLock);
-                phys = pmm.allocateFrame();
-            }
-            if (phys == 0ULL) {
-                screened = limit;
-                break;
-            }
-            void* const virt  = pageBackend.physToVirt(phys);
-            const bool passed = mm::DramFrameScreener<X86CacheFlushPolicy>::screenFrame(virt, st.edacConfig.bootScreen);
-            bss.edacTracker.recordBootScreenResult(passed);
-            ++screened;
-            if (!passed) {
-                smp::ScopedLockGuard pmmGuard(st.pmmLock);
-                // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
-                [[maybe_unused]] const bool qOk = pmm.quarantineFrame(phys);
-            } else {
-                passedBatch[batchCount++] = phys;
-            }
-        }
-        smp::ScopedLockGuard pmmGuard(st.pmmLock);
-        for (size_t i = 0U; i < batchCount; ++i) {
-            // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - return screened frame
-            [[maybe_unused]] const bool freed = pmm.freeFrame(passedBatch[i]);
-        }
-    }
-}
-
 /// @brief Enqueue and deliver `SIGBUS` for an uncorrectable `EDAC` fault on a normal user thread.
 /// @param cur Active faulting thread.
 /// @param frame Saved interrupt frame.
@@ -139,6 +92,28 @@ void handleEdacUeAction(victorios::sched::ThreadControlBlock* cur, victorios::ar
     g_console.writeString("[VICTORIOS] EDAC UE logged\n");
 }
 
+/// @brief Copy `oldPhys` into `newPhys` and atomically swap the leaf mapping (returns false on mismatch).
+/// @param pml4 Owning `PML4` physical address.
+/// @param virtAddr 4 kB-aligned virtual page address.
+/// @param oldPhys Original backing frame address.
+/// @param newPhys Newly allocated replacement frame address.
+/// @return True when the mapping was swapped cleanly.
+/// @satisfies VICTORIOS-EDAC-003-04
+bool swapPrimaryLeafFrame(uint64_t pml4, uint64_t virtAddr, uint64_t oldPhys, uint64_t newPhys) noexcept
+{
+    KernelState& st = kernelState();
+    victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4));
+    victorios::mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
+    uint64_t curPhys  = 0ULL;
+    uint64_t curFlags = 0ULL;
+    if (!mapper.peekLeaf4K(pml4, virtAddr, curPhys, curFlags) || (curPhys != oldPhys)) {
+        return false;
+    }
+    __builtin_memcpy(
+        st.activePageBackend->physToVirt(newPhys), st.activePageBackend->physToVirt(oldPhys), mm::kPageSize4K);
+    return mapper.updateLeaf4KFlags(pml4, virtAddr, newPhys, curFlags);
+}
+
 /// @brief Migrate one slot's primary physical frame to a healthy frame and quarantine the old one.
 /// @param slotIdx Tracker slot index with `migrationPending == true`.
 /// @satisfies VICTORIOS-EDAC-003-01
@@ -149,32 +124,23 @@ void migratePrimarySlotFrame(size_t slotIdx) noexcept
     uint64_t pml4         = 0ULL;
     uint64_t virtAddr     = 0ULL;
     uint64_t oldPhys      = 0ULL;
+    bool wasReadOnly      = false;
     {
         smp::ScopedLockGuard edacGuard(st.edacLock);
         const mm::EdacPageSlot* slot = bss.edacTracker.slotAt(slotIdx);
         if ((slot == nullptr) || !slot->migrationPending) {
             return;
         }
-        pml4     = slot->pml4Phys;
-        virtAddr = slot->virtAddr;
-        oldPhys  = slot->physAddr;
+        pml4        = slot->pml4Phys;
+        virtAddr    = slot->virtAddr;
+        oldPhys     = slot->physAddr;
+        wasReadOnly = slot->readOnly;
     }
     const uint64_t newPhys = st.activePageBackend->allocateRawFrame();
     if (newPhys == 0ULL) {
         return;
     }
-    victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4));
-    victorios::mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
-    uint64_t curPhys  = 0ULL;
-    uint64_t curFlags = 0ULL;
-    if (!mapper.peekLeaf4K(pml4, virtAddr, curPhys, curFlags) || (curPhys != oldPhys)) {
-        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
-        [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newPhys);
-        return;
-    }
-    __builtin_memcpy(
-        st.activePageBackend->physToVirt(newPhys), st.activePageBackend->physToVirt(oldPhys), mm::kPageSize4K);
-    if (!mapper.updateLeaf4KFlags(pml4, virtAddr, newPhys, curFlags)) {
+    if (!swapPrimaryLeafFrame(pml4, virtAddr, oldPhys, newPhys)) {
         // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
         [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newPhys);
         return;
@@ -185,10 +151,16 @@ void migratePrimarySlotFrame(size_t slotIdx) noexcept
         if (!bss.edacTracker.completeMigration(slotIdx, newPhys)) {
             return;
         }
+        edacRecordBadFrameLocked(oldPhys);
     }
-    smp::ScopedLockGuard pmmGuard(st.pmmLock);
-    // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
-    [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldPhys);
+    {
+        smp::ScopedLockGuard pmmGuard(st.pmmLock);
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
+        [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldPhys);
+    }
+    if (wasReadOnly) {
+        g_console.writeString("[VICTORIOS] Live EDAC CE->migrate->quarantine: OK\n");
+    }
 }
 
 /// @brief Replace one slot's replica physical frame and quarantine the old replica.
@@ -222,6 +194,10 @@ void migrateReplicaSlotFrame(size_t slotIdx) noexcept
         return;
     }
     if (oldReplica != 0ULL) {
+        {
+            smp::ScopedLockGuard edacGuard(st.edacLock);
+            edacRecordBadFrameLocked(oldReplica);
+        }
         smp::ScopedLockGuard pmmGuard(st.pmmLock);
         // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
         [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldReplica);
@@ -387,13 +363,20 @@ void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::typ
         }
     }
     for (size_t i = 0U; i < st.edacConfig.badRangeCount; ++i) {
-        smp::ScopedLockGuard pmmGuard(st.pmmLock);
         const uint64_t s = st.edacConfig.badRanges[i].startPhys;
         const uint64_t e = st.edacConfig.badRanges[i].endPhys;
-        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent range quarantine
-        [[maybe_unused]] const size_t n = pmm.quarantineRange(s, e);
+        {
+            smp::ScopedLockGuard pmmGuard(st.pmmLock);
+            // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent range quarantine
+            [[maybe_unused]] const size_t n = pmm.quarantineRange(s, e);
+        }
+        smp::ScopedLockGuard edacGuard(st.edacLock);
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - bounded set ignores excess
+        [[maybe_unused]] const bool rOk = kernelBss().edacBadRamSet.addRange(s, e);
     }
+    edacImportBootAndPersistedBadRam(bootInfo, tarSpan, pmm);
     runBootDramScreen(pmm, pageBackend);
+    edacInitKernelRoScrubber(bootInfo, pageBackend);
     {
         smp::ScopedLockGuard edacGuard(st.edacLock);
         st.edacKernelCanary.write(kEdacCanaryMagic);
@@ -632,6 +615,10 @@ void edacScrubTick() noexcept
         st.edacLock.unlock();
         failBoot("[VICTORIOS] PANIC: uncorrectable kernel EDAC canary error\n");
     }
+    if (!edacScrubKernelRoTickLocked(st.edacConfig.scrubClflush)) {
+        st.edacLock.unlock();
+        failBoot("[VICTORIOS] PANIC: kernel .text/.rodata EDAC mismatch\n");
+    }
     constexpr size_t kMaxUeBatch = 8U;
     uint64_t uePml4s[kMaxUeBatch] {};
     uint64_t ueVirts[kMaxUeBatch] {};
@@ -759,6 +746,9 @@ int64_t handleEdacInfo(
     KernelState& st = kernelState();
     if ((cur == nullptr) || !cur->isUser || (st.activePageBackend == nullptr)) {
         return victorios::abi::kErrInvalidArg;
+    }
+    if (frame->arg1 == 1ULL) {
+        return handleEdacBadFramesQuery(cur, frame);
     }
     if (frame->arg0 == 0ULL) {
         return 0LL;

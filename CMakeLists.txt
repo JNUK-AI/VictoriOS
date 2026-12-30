@@ -126,6 +126,7 @@ set(LD_LLD "/usr/bin/ld.lld")
 add_executable(victorios_host_tests
     tests/host/AcpiIoApicTest.cpp
     tests/host/AhciBlockTest.cpp
+    tests/host/BootBadRamTest.cpp
     tests/host/BootInfoTest.cpp
     tests/host/CapabilityTest.cpp
     tests/host/CmosRtcTest.cpp
@@ -138,6 +139,7 @@ add_executable(victorios_host_tests
     tests/host/EdacTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/VotedIpcProxyTest.cpp
+    tests/host/VotedPosixProxyTest.cpp
     tests/host/VotedVfsProxyTest.cpp
     tests/host/Elf64Test.cpp
     tests/host/EndpointTest.cpp
@@ -152,6 +154,7 @@ add_executable(victorios_host_tests
     tests/host/SpawnOpsTest.cpp
     tests/host/FreestandingTypesTest.cpp
     tests/host/KernelHeapTest.cpp
+    tests/host/KernelRoScrubberTest.cpp
     tests/host/LibcAllocatorStdlibTest.cpp
     tests/host/LibcPhase1Test.cpp
     tests/host/LibcPhase4Test.cpp
@@ -206,6 +209,7 @@ target_link_libraries(victorios_host_tests PRIVATE GTest::gtest_main)
 # ---------------------------------------------------------------------------
 set(UEFI_OBJ "${CMAKE_BINARY_DIR}/uefi_main.obj")
 set(UEFI_PAGING_OBJ "${CMAKE_BINARY_DIR}/uefi_paging.obj")
+set(UEFI_PRESCAN_OBJ "${CMAKE_BINARY_DIR}/uefi_prescan.obj")
 set(BOOTX64_EFI "${CMAKE_BINARY_DIR}/BOOTX64.EFI")
 
 add_custom_command(
@@ -229,7 +233,8 @@ add_custom_command(
     DEPENDS
         "${CMAKE_SOURCE_DIR}/boot/uefi/EfiMain.cpp"
         "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootBadRam.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
@@ -259,12 +264,42 @@ add_custom_command(
     DEPENDS
         "${CMAKE_SOURCE_DIR}/boot/uefi/EfiPaging.cpp"
         "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
-        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootBadRam.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/elf/Elf64.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
         "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
     COMMENT "Compiling x86_64 UEFI bootloader EfiPaging.cpp"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${UEFI_PRESCAN_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-windows
+        -std=c++23
+        -O2
+        -ffreestanding
+        -fno-exceptions
+        -fno-rtti
+        -fno-stack-protector
+        -mno-stack-arg-probe
+        -fshort-wchar
+        -mno-red-zone
+        -Wall -Wextra -Werror -Wpedantic -Wthread-safety
+        ${EDAC_COMPILE_DEFS}
+        -I "${CMAKE_SOURCE_DIR}/include"
+        -I "${CMAKE_SOURCE_DIR}/boot/uefi"
+        -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiPreScan.cpp"
+        -o "${UEFI_PRESCAN_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/boot/uefi/EfiPreScan.cpp"
+        "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootBadRam.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
+    COMMENT "Compiling x86_64 UEFI bootloader EfiPreScan.cpp"
     VERBATIM
 )
 
@@ -277,7 +312,8 @@ add_custom_command(
         /out:${BOOTX64_EFI}
         "${UEFI_OBJ}"
         "${UEFI_PAGING_OBJ}"
-    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}"
+        "${UEFI_PRESCAN_OBJ}"
+    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}" "${UEFI_PRESCAN_OBJ}"
     COMMENT "Linking BOOTX64.EFI"
     VERBATIM
 )
@@ -300,6 +336,7 @@ set(KERNEL_CPP_UNITS
     KernelBootServers
     KernelMm
     KernelEdac
+    KernelEdacBootRo
     KernelRedundancy
     KernelStandby
     KernelBlkStandby
@@ -307,6 +344,8 @@ set(KERNEL_CPP_UNITS
     KernelVotedIpcLifecycle
     KernelVotedVfs
     KernelVotedVfsLifecycle
+    KernelVotedPosix
+    KernelVotedPosixLifecycle
     KernelFaultInject
     KernelSharedMm
     KernelSmp
@@ -445,6 +484,7 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootBadRam.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/AuxVector.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/DynamicSection.hpp"
@@ -474,6 +514,7 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacPageTracker.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacStepState.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/KernelHeap.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/mm/KernelRoScrubber.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/PhysicalAllocator.hpp"
@@ -800,6 +841,7 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry
 add_user_elf(blk "${BLK_ELF}" blkServerEntry "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp")
 add_user_elf(vfs "${VFS_ELF}" vfsServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsIpcBlockDevice.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsIpcHandlers.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsDevFbInput.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMountProvider.cpp"

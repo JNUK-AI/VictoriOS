@@ -79,7 +79,11 @@ enum class LiveFaultInjectMode : uint8_t {
     /// @brief Stall Primary `blk.elf` while idle to trigger heartbeat watchdog expiry.
     BlkIdleStall = 14U,
     /// @brief Stall Primary `blk.elf` mid-`IPC` to trigger in-flight watchdog expiry.
-    BlkInflightStall = 15U
+    BlkInflightStall = 15U,
+    /// @brief Inject a live scrub `EDAC UE` fault into Active-Standby `(1, 1, 1)` `posix.elf` primary.
+    PosixStandbyUe = 16U,
+    /// @brief Inject a live single-bit `SECDED CE` fault into a Ring-3 server page to verify live migration.
+    CeMigrate = 17U
 };
 
 /// @brief Return true when `view` matches the null-terminated literal `lit` exactly.
@@ -144,6 +148,8 @@ constexpr LiveFaultInjectMode parseLiveFaultInjectMode(victorios::types::StringV
         { "blk_scrub", LiveFaultInjectMode::BlkScrub },
         { "blk_idle_stall", LiveFaultInjectMode::BlkIdleStall },
         { "blk_inflight_stall", LiveFaultInjectMode::BlkInflightStall },
+        { "posix_standby_ue", LiveFaultInjectMode::PosixStandbyUe },
+        { "ce_migrate", LiveFaultInjectMode::CeMigrate },
     };
     for (const ModeToken& entry : kTokens) {
         if (faultModeEquals(trimmed, entry.token)) {

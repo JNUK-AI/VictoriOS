@@ -39,7 +39,7 @@ package VictoriosArchitecture {
     }
 
     part def UefiBootloader {
-        doc /* Custom PE/COFF UEFI bootloader (boot/uefi/EfiMain.cpp, BOOTX64.EFI) with BootInfo v5 GOP framebuffer discovery. */
+        doc /* Custom PE/COFF UEFI bootloader (boot/uefi/EfiMain.cpp, BOOTX64.EFI) with BootInfo v6 GOP framebuffer discovery and RAM pre-scan. */
     }
 
     part def IommuController {

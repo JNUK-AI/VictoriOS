@@ -147,6 +147,46 @@ class CiContainerTests(unittest.TestCase):
         for line in expected_lines:
             self.assertIn(line, cmake_text)
 
+    def test_build_hook_inner_cmd_validates_hook_names(self) -> None:
+        pre_commit = ci_container.build_hook_inner_cmd("pre-commit")
+        self.assertEqual(
+            pre_commit,
+            ["python3", "/work/tools/vanguard/vanguard.py", "hook-run", "pre-commit", "/work", "/build"],
+        )
+        pre_push = ci_container.build_hook_inner_cmd("pre-push")
+        self.assertEqual(pre_push[:2], ["/usr/bin/bash", "-ec"])
+        self.assertIn("cmake --build /build", pre_push[2])
+        self.assertIn("hook-run pre-push /work /build", pre_push[2])
+        with self.assertRaises(RuntimeError):
+            ci_container.build_hook_inner_cmd("post-checkout")
+
+    def test_install_podman_hooks_writes_executable_wrappers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            git_dir = pathlib.Path(tmp) / ".git"
+            written = ci_container.install_podman_hooks(git_dir)
+            self.assertEqual(len(written), 2)
+            for hook_name in ("pre-commit", "pre-push"):
+                path = git_dir / "hooks" / hook_name
+                self.assertTrue(path.is_file())
+                self.assertTrue(path.stat().st_mode & 0o111)
+                text = path.read_text(encoding="utf-8")
+                self.assertIn(f"ci_container.py\" hook-run {hook_name}", text)
+                self.assertIn("VANGUARD_IN_CONTAINER", text)
+
+    def test_cmd_hook_run_dispatches_directly_inside_container(self) -> None:
+        import os
+        from unittest import mock
+
+        args = ci_container.build_parser().parse_args(["hook-run", "pre-commit"])
+        fake_proc = mock.Mock(returncode=0)
+        with mock.patch.dict(os.environ, {"VANGUARD_IN_CONTAINER": "1"}):
+            with mock.patch.object(ci_container.subprocess, "run", return_value=fake_proc) as run_mock:
+                rc = ci_container._cmd_hook_run(args)
+        self.assertEqual(rc, 0)
+        called_cmd = run_mock.call_args.args[0]
+        self.assertIn("hook-run", called_cmd)
+        self.assertIn("pre-commit", called_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

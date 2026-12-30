@@ -636,6 +636,7 @@ inline void discoverGopFramebuffer(EfiBootServices* bs, victorios::boot::Framebu
         .moduleCount     = ctx.moduleCount,
         .bootEntropy     = ctx.bootEntropy,
         .framebuffer     = ctx.framebuffer,
+        .badRam          = ctx.badRam,
     };
     populateBootInfo(handoff);
 
@@ -674,6 +675,7 @@ inline EfiStatus runBootloader(EfiHandle imageHandle, EfiSystemTable* systemTabl
 
     detail::KernelTransferContext ctx {};
     ctx.acpiRsdpPhys = detail::findAcpi20Rsdp(systemTable);
+    detail::runUefiBadRamPreScan(imageHandle, systemTable, ctx.badRam);
 
     EfiStatus status = detail::loadKernelImage(imageHandle, systemTable, ctx.kernel);
     if (detail::isError(status))

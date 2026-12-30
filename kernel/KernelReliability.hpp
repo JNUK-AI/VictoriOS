@@ -59,6 +59,42 @@ void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept;
 int64_t handleEdacInfo(
     const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
 
+/// @brief Record one quarantined 4 kB frame address in `edacBadRamSet` (caller holds `edacLock`).
+/// @param phys Page-aligned physical frame address.
+void edacRecordBadFrameLocked(uint64_t phys) noexcept;
+
+/// @brief Import `UEFI` pre-scan counts, pre-scanned bad frames, and `etc/edac_badram.conf` into `pmm`.
+/// @param bootInfo Validated boot handoff descriptor.
+/// @param tarSpan Read-only view of `ramdisk.tar`.
+/// @param pmm Active physical frame allocator.
+void edacImportBootAndPersistedBadRam(const victorios::boot::BootInfo* bootInfo,
+    victorios::types::Span<const uint8_t> tarSpan, victorios::mm::PhysicalAllocator& pmm) noexcept;
+
+/// @brief Export quarantined bad 4 kB frame addresses to Ring-3 via `SyscallNumber::EdacInfo` (`arg1 == 1`).
+/// @param cur Active calling thread.
+/// @param frame Active syscall register frame.
+/// @return Count of copied frame addresses on success, or negative kernel errno.
+int64_t handleEdacBadFramesQuery(
+    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
+
+/// @brief Screen up to `bootScreenMaxFrames` free physical frames using `CLFLUSH` patterns.
+/// @param pmm Active physical frame allocator.
+/// @param pageBackend Active physical page backend.
+void runBootDramScreen(victorios::mm::PhysicalAllocator& pmm, KernelPageBackend& pageBackend) noexcept;
+
+/// @brief Register immutable kernel `.text` and `.rodata` pages and verify initial `CRC32C` digests.
+/// @param bootInfo Validated boot handoff descriptor.
+/// @param pageBackend Active physical page backend.
+void edacInitKernelRoScrubber(const victorios::boot::BootInfo* bootInfo, KernelPageBackend& pageBackend) noexcept;
+
+/// @brief Verify one immutable kernel `.text` or `.rodata` page per scrub tick (caller holds `edacLock`).
+/// @param flushCache True to flush CPU cache lines before reading backing `DRAM`.
+/// @return True when empty or matching its reference digest, or false on corruption.
+bool edacScrubKernelRoTickLocked(bool flushCache) noexcept;
+
+/// @brief Inject a single-bit `SECDED CE` fault into a live Ring-3 server read-only page when armed.
+void maybeInjectLiveCeMigrateFault() noexcept;
+
 /// @brief Parse `/etc/redundancy.conf` from ramdisk and register configured `(V, K, S)` groups.
 /// @param tarSpan Read-only view of `ramdisk.tar`.
 void initRedundancySubsystem(victorios::types::Span<const uint8_t> tarSpan) noexcept;
@@ -494,5 +530,126 @@ void shutdownM6RedundancyReplicas() noexcept;
 /// @brief Reclaim all standby and voted replica state after APs drain at Milestone 6 exit.
 /// @satisfies VICTORIOS-REDUND-006-07
 void reclaimM6RedundancyAfterDrain() noexcept;
+
+/// @brief Parameters used to launch Active-Standby `(1, 1, 1)` `posix.elf` replicas.
+/// @satisfies VICTORIOS-REDUND-007-06
+struct VotedPosixLaunchSpec {
+    /// @brief POSIX server boot module descriptor.
+    const victorios::boot::BootModule* posixMod { nullptr };
+    /// @brief Original front-door `posix.elf` endpoint ID.
+    uint64_t posixEpId { 0ULL };
+    /// @brief Real downstream `vfs.elf` endpoint ID.
+    uint64_t vfsEpId { 0ULL };
+    /// @brief Real downstream `net.elf` endpoint ID.
+    uint64_t netEpId { 0ULL };
+    /// @brief Real downstream `init.elf` endpoint ID.
+    uint64_t initEpId { 0ULL };
+    /// @brief Real `posix -> vfs` shared buffer frame ID.
+    uint64_t posixVfsFrameId { 0ULL };
+    /// @brief Real `posix -> net` shared buffer frame ID.
+    uint64_t posixNetFrameId { 0ULL };
+};
+
+/// @brief Provision Active-Standby `(1, 1, 1)` `posix.elf` replicas when `group 5` is configured.
+/// @param pageBackend Active physical page backend.
+/// @param userSpace Active user address-space helper.
+/// @param spec Launch resources for `posix.elf` replication.
+/// @return True when setup succeeded or `group 5` is inactive.
+/// @satisfies VICTORIOS-REDUND-007-06
+bool initVotedPosixReplicas(KernelPageBackend& pageBackend,
+    victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace, const VotedPosixLaunchSpec& spec) noexcept;
+
+/// @brief Add the standby `posix.elf` replica thread to the global scheduler.
+/// @return True when scheduled cleanly or inactive.
+/// @satisfies VICTORIOS-REDUND-007-06
+bool registerVotedPosixInScheduler() noexcept;
+
+/// @brief Return true atomically when live Active-Standby `posix.elf` replication is enabled.
+/// @return Active voted-POSIX flag.
+/// @satisfies VICTORIOS-REDUND-007-06
+bool isVotedPosixActive() noexcept;
+
+/// @brief Return true atomically when `epId` is the intercepted `posix.elf` front door.
+/// @param epId Candidate endpoint object ID.
+/// @return True when `executeIpcCall` must route through `KernelVotedPosix.cpp`.
+/// @satisfies VICTORIOS-REDUND-007-06
+bool isVotedPosixFrontDoorEndpoint(uint64_t epId) noexcept;
+
+/// @brief Return true atomically when `epId` is an outbound proxy endpoint for `posix.elf`.
+/// @param epId Candidate endpoint object ID.
+/// @return True when `executeIpcCall` must route through outbound replay.
+/// @satisfies VICTORIOS-REDUND-007-06
+bool isVotedPosixOutboundProxyEndpoint(uint64_t epId) noexcept;
+
+/// @brief Return true when `pml4Phys` belongs to an active replicated `posix.elf` slot.
+/// @param pml4Phys Caller address-space `PML4` physical address.
+/// @return True when matching slot `0` or slot `1`.
+/// @satisfies VICTORIOS-REDUND-007-06
+bool isVotedPosixReplicaPml4(uint64_t pml4Phys) noexcept;
+
+/// @brief Quarantine the `posix.elf` replica owning `pml4Phys` under `st.redundancyLock`.
+/// @param st Global kernel state owning `redundancyLock`.
+/// @param pml4Phys Physical `PML4` address experiencing an uncorrectable `EDAC` fault.
+/// @return Bitmask of the quarantined slot, or zero when unmatched.
+/// @satisfies VICTORIOS-REDUND-007-06
+uint8_t notifyVotedPosixEdacUeUnlocked(const KernelState& st, uint64_t pml4Phys) noexcept
+    VICTORIOS_REQUIRES(st.redundancyLock);
+
+/// @brief Intercept an outbound `vfs`, `net`, or `init` `IPC` call from a replicated `posix.elf` slot.
+/// @param cur Calling `posix.elf` replica thread.
+/// @param cap Proxy endpoint capability snapshot.
+/// @param reqCopy Outbound request message payload.
+/// @param kernelReply Output reply message payload.
+/// @param allowGrant True when capability transfer is permitted.
+/// @return Zero on success or negative kernel errno.
+/// @satisfies VICTORIOS-REDUND-007-06
+int64_t executeVotedPosixOutboundCall(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
+    const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply, bool allowGrant) noexcept;
+
+/// @brief Serialise, snapshot, execute, verify, and cut over one `posix.elf` `IPC` call.
+/// @param cur Calling client thread.
+/// @param cap Front-door endpoint capability snapshot.
+/// @param reqCopy Incoming request message payload.
+/// @param kernelReply Output winning reply message.
+/// @param allowGrant True when capability transfer is permitted.
+/// @return Zero on success or negative kernel errno.
+/// @satisfies VICTORIOS-REDUND-007-06
+int64_t executeVotedPosixCall(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
+    const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply, bool allowGrant) noexcept;
+
+/// @brief Record or replay side-effecting and non-deterministic syscalls inside `posix.elf` rounds.
+/// @param cur Active calling thread.
+/// @param frame Saved syscall register frame.
+/// @param outRet Output signed syscall return value when intercepted.
+/// @return True when intercepted and handled.
+/// @satisfies VICTORIOS-REDUND-007-07
+bool tryInterceptVotedPosixSyscall(
+    victorios::sched::ThreadControlBlock* cur, victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept;
+
+/// @brief Tear down any quarantined `posix.elf` replica slot safely off-CPU.
+/// @satisfies VICTORIOS-REDUND-007-07
+void serviceVotedPosixQuarantine() noexcept;
+
+/// @brief Return true while any non-quarantined replicated `posix.elf` slot has not exited.
+/// @return Active ensemble flag.
+/// @satisfies VICTORIOS-REDUND-007-07
+bool isVotedPosixEnsembleActive() noexcept;
+
+/// @brief Return true when every non-quarantined replicated `posix.elf` slot exited zero.
+/// @return Clean-exit flag.
+/// @satisfies VICTORIOS-REDUND-007-07
+bool didVotedPosixExitZero() noexcept;
+
+/// @brief Stop any remaining un-exited replicated `posix.elf` threads before AP drain.
+/// @satisfies VICTORIOS-REDUND-007-07
+void shutdownUnpromotedVotedPosixReplicas() noexcept;
+
+/// @brief Inject a live scrub `EDAC UE` fault into Primary `posix.elf` slot `0` when armed.
+/// @satisfies VICTORIOS-REDUND-007-07
+void maybeInjectLiveVotedPosixUeFault() noexcept;
+
+/// @brief Reclaim standby `posix.elf` `EDAC`, scheduler, FPU, and `PML4` state after AP drain.
+/// @satisfies VICTORIOS-REDUND-007-07
+void reclaimVotedPosixAfterDrain() noexcept;
 
 } // namespace victorios::kernel

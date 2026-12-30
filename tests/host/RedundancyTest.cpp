@@ -399,6 +399,8 @@ TEST(StandbyFailoverTest, ParsesLiveFaultInjectModes)
     EXPECT_EQ(parseLiveFaultInjectMode("  scrub\r\n"), LiveFaultInjectMode::Scrub);
     EXPECT_EQ(parseLiveFaultInjectMode("pf"), LiveFaultInjectMode::PageFault);
     EXPECT_EQ(parseLiveFaultInjectMode("\tpage_fault \n"), LiveFaultInjectMode::PageFault);
+    EXPECT_EQ(parseLiveFaultInjectMode("posix_standby_ue"), LiveFaultInjectMode::PosixStandbyUe);
+    EXPECT_EQ(parseLiveFaultInjectMode("ce_migrate\n"), LiveFaultInjectMode::CeMigrate);
     EXPECT_EQ(parseLiveFaultInjectMode("unknown"), LiveFaultInjectMode::Scrub);
 }
 

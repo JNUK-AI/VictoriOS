@@ -746,11 +746,14 @@ bool initM6EnsembleAndCaps(KernelPageBackend& pageBackend,
     const VotedVfsLaunchSpec vfsSpec { serverMods[2], res.vfsEpId, res.drvEpId, res.blkEpId, res.posixVfsFrameId,
         res.vfsDrvFrameId, res.vfsBlkFrameId,
         { res.extraVfsFrameIds[0], res.extraVfsFrameIds[1], res.extraVfsFrameIds[2] } };
+    const VotedPosixLaunchSpec posixSpec { serverMods[4], res.posixEpId, res.vfsEpId, res.netEpId, res.initEpId,
+        res.posixVfsFrameId, res.posixNetFrameId };
     return populateM6CoreCNodes(res, cfg.ramdiskFrameId) && populateM6DeviceCNodes()
         && populateM6PoolAndWorkerCNodes(res) && initM6ServerThreads(userSpace, serverMods, cfg.initMod, m6Supervisor)
         && initDrvStandbyReplica(userSpace, standbySpec) && initBlkStandbyReplica(userSpace, blkSpec)
         && initVotedNetReplicas(pageBackend, userSpace, votedSpec)
-        && initVotedVfsReplicas(pageBackend, userSpace, vfsSpec) && initM6ClientThread(pageBackend, userSpace, cfg);
+        && initVotedVfsReplicas(pageBackend, userSpace, vfsSpec)
+        && initVotedPosixReplicas(pageBackend, userSpace, posixSpec) && initM6ClientThread(pageBackend, userSpace, cfg);
 }
 /// @brief Launch the Milestone 6 (`M6`) server ensemble and execute the configured program.
 /// @satisfies VICTORIOS-ABI-001-11

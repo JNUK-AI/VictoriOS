@@ -299,6 +299,11 @@ void populateBootInfo(const BootHandoffParams& params) noexcept
     for (size_t i = 0U; i < victorios::boot::kBootEntropyBytes; ++i)
         bootInfo->bootEntropy[i] = params.bootEntropy[i];
     bootInfo->framebuffer = params.framebuffer;
+    bootInfo->badRam      = params.badRam;
+    if ((params.badRam.badFrameCount > 0U) && (params.badRam.badFrames != nullptr)) {
+        bootInfo->badRam.badFrames
+            = addressToPointer<const uint64_t*>(pointerToAddress(params.badRam.badFrames) + victorios::mm::kHhdmBase);
+    }
 }
 
 } // namespace detail

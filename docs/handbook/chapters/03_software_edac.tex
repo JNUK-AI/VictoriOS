@@ -5,7 +5,7 @@ Commodity \code{x86\_64} motherboards frequently omit hardware \code{ECC}
 memory, leaving aging \code{DRAM} modules vulnerable to stuck bits, rowhammer
 disturbs, and cosmic-ray single-event upsets.
 \victorios\ introduces a build- and boot-configurable software \code{EDAC}
-subsystem (\reqid{VICTORIOS-EDAC-001}--\reqid{003}) that protects memory
+subsystem (\reqid{VICTORIOS-EDAC-001}--\reqid{005}) that protects memory
 transparently at selectable cost per execution domain.
 
 \section{Two-Axis Policy Matrix}
@@ -168,6 +168,42 @@ Live counters are exposed read-only at \code{/proc/edac} via
 \code{trackedPages}, \code{bootScreenedFrames}, \code{bootBadFrames},
 \code{strictTrapSteps}, and \code{activeFlags}.
 
+\section{Pre-Boot \code{UEFI} Screening, Persistence, and Kernel \code{.rodata} Scrubbing}
+
+To protect Ring-0 image and page-table allocations from faulty \code{DRAM},
+\code{BOOTX64.EFI} runs \code{runUefi\allowbreak BadRamPreScan}
+(\code{boot/uefi/\allowbreak EfiPreScan.cpp}, \reqid{VICTORIOS-EDAC-004})
+\emph{before} loading \code{kernel.elf}.
+It imports optional
+\code{\textbackslash EFI\textbackslash VICTORIOS\textbackslash badram.conf},
+attempts to pin each listed 4~kB frame as \code{UnusableMemory}, screens up to
+16 free low 4~kB frames with \code{CLFLUSH}/\code{MFENCE} patterns
+(\code{BootPreScanner}), and hands the validated \code{BootBadRamSummary}
+inside \code{BootInfo}~v6 (184~bytes) to the microkernel.
+
+The kernel imports pre-scanned and persisted frames into
+\code{pmmQuarantine\allowbreak Bitmap} and \code{edacBadRamSet}
+(\code{kernel/\allowbreak KernelEdacBootRo.cpp}), tracks every runtime
+quarantined frame from boot screening and live migrations, and exports the
+deduplicated list via \code{SyscallNumber::EdacInfo} sub-operation~\code{1} and
+\code{/proc/edac\_badram}.
+Operators persist that file to
+\code{\textbackslash EFI\textbackslash VICTORIOS\textbackslash badram.conf}
+so known faulty cells stay quarantined across reboots.
+
+In addition, \code{KernelRoScrubber}
+(\code{include/victorios/mm/\allowbreak KernelRoScrubber.hpp},
+\reqid{VICTORIOS-EDAC-005}) records \code{CRC-32C} digests across immutable
+kernel \code{.text} and \code{.rodata} leaf pages during boot and verifies one
+page per timer tick under \code{edacScrubTick()}.
+On any mismatch, the kernel panics fail-closed rather than executing corrupted
+instructions.
+A live \code{QEMU -smp 4} scenario (\code{ce\_migrate}) injects a single-bit
+\code{SECDED} correctable error into a tracked Ring-3 server read-only page
+and verifies in-place healing, cross-\code{CPU} \code{TLB} shootdown
+migration, permanent quarantine, and \code{Failovers == 1} (no service
+failover).
+
 \section{Unified Reliability Profiles and Measured Overhead}
 
 Rather than configuring nine \code{CMake} switches manually, operators select
@@ -185,32 +221,78 @@ one turnkey preset via \code{-DVICTORIOS\_RELIABILITY\_PROFILE}:
     \code{TMR} $(3,2,1)$ \code{vfs}.
 \end{itemize}
 
-Table~\ref{tab:profile-bench} reports single-run measurements from
-\code{bench\_core\_os.py} (\code{--smp 1 --skip-selftests}) under
-\code{QEMU 10.0.13} \code{TCG} (\code{Intel i7-4790K}, 4.00~GHz).
-All three profiles passed \textbf{28/28} benchmarks with zero failures.
+Tables~\ref{tab:profile-bench-smp1}--\ref{tab:codec-bench} report
+measurements from \code{bench\_core\_os.py} (\code{--skip-selftests},
+\code{runs=1}) inside the pinned Fedora~44 Podman image under
+\code{QEMU 10.2.2} \code{TCG} (\code{Intel i7-4790K}, 4.00~GHz).
+All ten runs passed \textbf{28/28} benchmarks with zero failures.
 
 \begin{table}[htbp]
     \centering
-    \caption{Measured \code{QEMU TCG} (\code{-smp 1}, \code{runs=1}) overhead across unified reliability profiles.}
-    \label{tab:profile-bench}
+    \caption{Measured \code{QEMU TCG} (\code{-smp 1}) unified reliability profile overhead (baseline \code{performance}).}
+    \label{tab:profile-bench-smp1}
     \begin{tabular}{@{}l r r r@{}}
         \toprule
         \textbf{Benchmark Metric} & \textbf{\code{performance}} & \textbf{\code{aging\_ram}} & \textbf{\code{extreme\_assurance}} \\
         \midrule
-        \code{ipc\_posix\_getuid} ($\mu$s/op) & 25.80 & 28.42 (+10.2\%) & 30.56 (+18.4\%) \\
-        \code{ipc\_vfs\_stat} ($\mu$s/op) & 71.24 & 75.39 (+5.8\%) & 83.10 (+16.6\%) \\
-        \code{fork\_exec\_true} ($\mu$s/op) & 4\,218.48 & 4\,252.85 (+0.8\%) & 5\,079.06 (+20.4\%) \\
-        \code{pipe\_rw\_2k} (MB/s) & 28.58 & 27.94 ($-$2.2\%) & 24.72 ($-$13.5\%) \\
-        \code{vfs\_tmp\_rw\_4k} (MB/s) & 14.33 & 14.07 ($-$1.8\%) & 12.44 ($-$13.2\%) \\
-        \code{ext2\_mnt\_rw\_4k} (MB/s) & 9.28 & 8.80 ($-$5.2\%) & 7.80 ($-$15.9\%) \\
-        \code{libc\_memcpy\_64k} (MB/s) & 2\,424.85 & 2\,301.80 ($-$5.1\%) & 1\,987.29 ($-$18.0\%) \\
+        \code{ipc\_posix\_getuid} ($\mu$s/op) & 30.14 & 229.25 (7.6$\times$) & 267.19 (8.9$\times$) \\
+        \code{ipc\_vfs\_stat} ($\mu$s/op) & 72.91 & 540.51 (7.4$\times$) & 742.78 (10.2$\times$) \\
+        \code{fork\_exec\_true} ($\mu$s/op) & 3\,798.73 & 7\,917.67 (2.1$\times$) & 10\,867.55 (2.9$\times$) \\
+        \code{pipe\_rw\_2k} (MB/s) & 28.26 & 4.09 ($-$85.5\%) & 3.50 ($-$87.6\%) \\
+        \code{vfs\_tmp\_rw\_4k} (MB/s) & 14.33 & 2.38 ($-$83.4\%) & 1.69 ($-$88.2\%) \\
+        \code{ext2\_mnt\_rw\_4k} (MB/s) & 9.35 & 1.96 ($-$79.0\%) & 1.32 ($-$85.9\%) \\
+        \code{libc\_memcpy\_64k} (MB/s) & 2\,462.68 & 2\,190.17 ($-$11.1\%) & 1\,888.57 ($-$23.3\%) \\
         \bottomrule
     \end{tabular}
 \end{table}
 
-Measured single-run \code{TCG} timings show modest overhead:
-roughly 2--10\% for \code{aging\_ram} and 13--20\% for
-\code{extreme\_assurance} across \code{IPC}, \code{VFS}, and memory paths.
+\begin{table}[htbp]
+    \centering
+    \caption{Measured \code{QEMU TCG} (\code{-smp 4}) unified reliability profile overhead (baseline \code{performance}).}
+    \label{tab:profile-bench-smp4}
+    \begin{tabular}{@{}l r r r@{}}
+        \toprule
+        \textbf{Benchmark Metric} & \textbf{\code{performance}} & \textbf{\code{aging\_ram}} & \textbf{\code{extreme\_assurance}} \\
+        \midrule
+        \code{ipc\_posix\_getuid} ($\mu$s/op) & 28.61 & 220.21 (7.7$\times$) & 220.18 (7.7$\times$) \\
+        \code{ipc\_vfs\_stat} ($\mu$s/op) & 74.64 & 529.43 (7.1$\times$) & 778.90 (10.4$\times$) \\
+        \code{fork\_exec\_true} ($\mu$s/op) & 10\,406.10 & 8\,886.24 ($-$14.6\%) & 10\,431.79 (+0.2\%) \\
+        \code{pipe\_rw\_2k} (MB/s) & 24.65 & 4.26 ($-$82.7\%) & 4.25 ($-$82.7\%) \\
+        \code{vfs\_tmp\_rw\_4k} (MB/s) & 17.13 & 2.34 ($-$86.4\%) & 2.04 ($-$88.1\%) \\
+        \code{ext2\_mnt\_rw\_4k} (MB/s) & 10.42 & 1.99 ($-$80.9\%) & 1.57 ($-$85.0\%) \\
+        \code{libc\_memcpy\_64k} (MB/s) & 2\,505.43 & 2\,451.89 ($-$2.1\%) & 2\,471.72 ($-$1.3\%) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+    \centering
+    \caption{Isolated server \code{EDAC} codec overhead (\code{-smp 1}, \code{VICTORIOS\_REDUNDANCY\_ENABLE=OFF}).}
+    \label{tab:codec-bench}
+    \begin{tabular}{@{}l r r r r@{}}
+        \toprule
+        \textbf{Benchmark Metric} & \textbf{\code{off}} & \textbf{\code{crc32c}} & \textbf{\code{secded64}} & \textbf{\code{replica\_crc}} \\
+        \midrule
+        \code{ipc\_posix\_getuid} ($\mu$s/op) & 31.75 & 29.30 & 30.71 & 29.83 \\
+        \code{ipc\_vfs\_stat} ($\mu$s/op) & 72.36 & 78.99 (+9.2\%) & 77.13 (+6.6\%) & 80.11 (+10.7\%) \\
+        \code{fork\_exec\_true} ($\mu$s/op) & 3\,799.75 & 4\,260.00 (+12.1\%) & 4\,147.99 (+9.2\%) & 4\,412.58 (+16.1\%) \\
+        \code{pipe\_rw\_2k} (MB/s) & 28.36 & 26.27 ($-$7.4\%) & 26.47 ($-$6.7\%) & 25.91 ($-$8.6\%) \\
+        \code{vfs\_tmp\_rw\_4k} (MB/s) & 14.48 & 13.23 ($-$8.6\%) & 13.45 ($-$7.1\%) & 13.05 ($-$9.8\%) \\
+        \code{ext2\_mnt\_rw\_4k} (MB/s) & 9.44 & 8.81 ($-$6.7\%) & 8.68 ($-$8.0\%) & 8.66 ($-$8.3\%) \\
+        \code{libc\_memcpy\_64k} (MB/s) & 2\,476.76 & 2\,354.93 ($-$4.9\%) & 2\,319.26 ($-$6.4\%) & 2\,271.78 ($-$8.3\%) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Table~\ref{tab:codec-bench} isolates the cost of software \code{EDAC} itself:
+only \textbf{6.6--16.1\%} latency overhead across \code{crc32c},
+\code{secded64}, and \code{replica\_crc} ($\le 1.16\times$ slowdown).
+By contrast, Tables~\ref{tab:profile-bench-smp1} and
+\ref{tab:profile-bench-smp4} reveal that full synchronous replication of all
+five core servers—especially Active-Standby \code{posix.elf} and
+\code{TMR} $(3,2,1)$ \code{vfs.elf}—dominates \code{IPC} latency at
+\textbf{7.1--10.4$\times$}, while leaving user-mode memory bandwidth
+(\code{libc\_memcpy\_64k}) within 1--11\% (\code{aging\_ram}) to 1--23\%
+(\code{extreme\_assurance}).
 The optional per-instruction \code{strict\_trap} mode remains separate and
 opt-in due to its $\gtrsim 3\,000\times$ trap cost.

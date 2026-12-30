@@ -1,15 +1,18 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/boot/BootBadRam.hpp"
 #include "victorios/boot/BootInfo.hpp"
 #include "victorios/elf/ExecOps.hpp"
 #include "victorios/ipc/CNode.hpp"
 #include "victorios/mm/EdacPageTracker.hpp"
+#include "victorios/mm/KernelRoScrubber.hpp"
 #include "victorios/mm/PageTable.hpp"
 #include "victorios/mm/SharedRegion.hpp"
 #include "victorios/smp/SpinLock.hpp"
 #include "victorios/smp/TlbShootdown.hpp"
 #include "victorios/sys/RedundancyGroup.hpp"
+#include "victorios/sys/VotedPosixProxy.hpp"
 #include "victorios/sys/VotedVfsProxy.hpp"
 
 #include <stddef.h>
@@ -121,6 +124,77 @@ struct BlkStandbyStorage {
     uint8_t respawnPending { 0U };
 };
 
+/// @brief Zero-initialised storage for live Active-Standby `(1, 1, 1)` `posix.elf` replication and replay.
+/// @satisfies VICTORIOS-SMP-001-22
+struct VotedPosixStorage {
+    /// @brief Guarded 32 kB Ring-0 kernel stack for the Hot-Standby `posix.elf` replica (`slot 1`).
+    GuardedStack<32768> kernelStack {};
+    /// @brief Thread control block for the live Hot-Standby `posix.elf` replica (`slot 1`).
+    victorios::sched::ThreadControlBlock thread {};
+    /// @brief Root capability table for the Hot-Standby `posix.elf` replica (`slot 1`).
+    victorios::ipc::CNode cnode {};
+    /// @brief Original front-door `posix.elf` endpoint intercepted for Active-Standby dispatch.
+    uint64_t frontDoorEpId { 0ULL };
+    /// @brief Private per-replica front-door endpoints (`slot 0` and `slot 1`).
+    uint64_t replicaEpIds[2] {};
+    /// @brief Intercepted outbound `vfs.elf` proxy endpoint ID.
+    uint64_t vfsProxyEpId { 0ULL };
+    /// @brief Intercepted outbound `net.elf` proxy endpoint ID.
+    uint64_t netProxyEpId { 0ULL };
+    /// @brief Intercepted outbound `init.elf` proxy endpoint ID.
+    uint64_t initProxyEpId { 0ULL };
+    /// @brief Real downstream `vfs.elf` endpoint ID.
+    uint64_t realVfsEpId { 0ULL };
+    /// @brief Real downstream `net.elf` endpoint ID.
+    uint64_t realNetEpId { 0ULL };
+    /// @brief Real downstream `init.elf` endpoint ID.
+    uint64_t realInitEpId { 0ULL };
+    /// @brief Real `posix -> vfs` shared buffer physical address.
+    uint64_t realVfsBufPhys { 0ULL };
+    /// @brief Real `posix -> net` shared buffer physical address.
+    uint64_t realNetBufPhys { 0ULL };
+    /// @brief Private per-replica `posix -> vfs` shared buffer physical addresses.
+    uint64_t vfsBufPhys[2] {};
+    /// @brief Registered `ObjectTable` frame IDs for `vfsBufPhys`.
+    uint64_t vfsBufFrameIds[2] {};
+    /// @brief Private per-replica `posix -> net` shared buffer physical addresses.
+    uint64_t netBufPhys[2] {};
+    /// @brief Registered `ObjectTable` frame IDs for `netBufPhys`.
+    uint64_t netBufFrameIds[2] {};
+    /// @brief Saved caller `SharedIpcBuffer` snapshot restored before running standby.
+    alignas(16) victorios::ipc::SharedIpcBuffer savedReqBuf {};
+    /// @brief Saved leader `SharedIpcBuffer` output restored after standby verification.
+    alignas(16) victorios::ipc::SharedIpcBuffer leaderRepBuf {};
+    /// @brief Companion pool holding saved outbound `SharedIpcBuffer` snapshots.
+    alignas(16) victorios::ipc::SharedIpcBuffer outboundData[16] {};
+    /// @brief Companion byte pool holding captured kernel syscall output buffers.
+    alignas(16) uint8_t syscallData[32][victorios::sys::kMaxPosixSyscallDataBytes] {};
+    /// @brief Active-Standby state machine and telemetry counters for `posix.elf`.
+    victorios::sys::VotedPosixProxy proxy {};
+    /// @brief Bounded per-round outbound `IPC` replay log.
+    victorios::sys::PosixOutboundReplayLog<128U, 16U> outboundLog {};
+    /// @brief Bounded per-round side-effecting kernel syscall replay log.
+    victorios::sys::PosixSyscallReplayLog<64U, 32U> syscallLog {};
+    /// @brief Atomic mirror indicating live `posix.elf` Active-Standby replication is enabled.
+    uint8_t activeAtomic { 0U };
+    /// @brief Atomic replica count (`0` or `2`).
+    uint8_t replicaCountAtomic { 0U };
+    /// @brief CAS spinlock serialising front-door `posix.elf` rounds.
+    uint8_t roundLock { 0U };
+    /// @brief CAS spinlock serialising real downstream outbound calls.
+    uint8_t outboundLock { 0U };
+    /// @brief Atomic flag active while a round executes inside `posix.elf`.
+    uint8_t roundActive { 0U };
+    /// @brief Atomic flag identifying whether the active slot inside the round is leader.
+    uint8_t isLeader { 0U };
+    /// @brief Physical `PML4` address of the slot currently executing the round.
+    uint64_t activeSlotPml4 { 0ULL };
+    /// @brief Bitmask of `posix.elf` slots awaiting deferred quarantine teardown.
+    uint8_t pendingQuarantineMask { 0U };
+    /// @brief Atomic flag recording that a live scrub fault was planted once.
+    uint8_t faultPlantedAtomic { 0U };
+};
+
 /// @brief Zero-initialised large kernel buffers stored in `.bss` to keep `kernel.elf` compact.
 /// @satisfies VICTORIOS-SMP-001-22
 struct KernelBssStorage {
@@ -191,6 +265,12 @@ struct KernelBssStorage {
     victorios::sys::VfsOutboundReplayLog<> votedVfsOutboundLog {};
     /// @brief Companion reply payload buffers backing `votedVfsOutboundLog`.
     alignas(16) uint8_t votedVfsOutboundData[64][victorios::ipc::kIpcDataMax] {};
+    /// @brief Live Active-Standby `(1, 1, 1)` `posix.elf` replication and replay state.
+    VotedPosixStorage votedPosix {};
+    /// @brief Bounded deduplicated list of quarantined bad physical frames for `/proc/edac_badram`.
+    victorios::boot::BootBadRamSet edacBadRamSet {};
+    /// @brief Bounded `CRC32C` digest table and round-robin scrubber for kernel `.text` and `.rodata`.
+    victorios::mm::KernelRoScrubber<256U, X86CacheFlushPolicy> edacKernelRoScrubber {};
     /// @brief Guarded 16 kB Ring-0 kernel stacks for dynamic ProcSpawn threads.
     GuardedStack<16384> spawnedKernelStacks[kMaxSpawnedUserThreads] {};
     /// @brief Guarded 32 kB Ring-0 kernel stacks for forked Ring-3 child threads.

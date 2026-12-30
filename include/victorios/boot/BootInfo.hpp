@@ -15,7 +15,43 @@ inline constexpr uint64_t kBootInfoMagic = 0x504F5349584F5331ULL;
 
 /// @brief Application Binary Interface (ABI) version of the BootInfo structure.
 /// @satisfies VICTORIOS-VTY-001-01
-inline constexpr uint32_t kBootInfoVersion = 5U;
+inline constexpr uint32_t kBootInfoVersion = 6U;
+
+/// @brief Maximum count of pre-boot or persisted bad 4 kB frames carried inside `BootInfo`.
+/// @satisfies VICTORIOS-EDAC-004-01
+inline constexpr uint32_t kMaxBootBadFrames = 64U;
+
+/// @brief Summary of `UEFI` pre-boot `RAM` screening and persisted bad-RAM frames handed off to the kernel.
+/// @satisfies VICTORIOS-EDAC-004-01
+struct BootBadRamSummary {
+    /// @brief Count of free 4 kB frames pattern-screened before kernel allocation.
+    uint32_t preScreenedFrames { 0U };
+    /// @brief Count of frames failing pre-boot `RAM` screening.
+    uint32_t preBadFrames { 0U };
+    /// @brief Count of bad frames imported from persisted `\EFI\VICTORIOS\badram.conf`.
+    uint32_t persistedBadFrames { 0U };
+    /// @brief Count of valid unique entries stored in `badFrames`.
+    uint32_t badFrameCount { 0U };
+    /// @brief Higher-half pointer to `badFrameCount` page-aligned non-zero physical addresses.
+    const uint64_t* badFrames { nullptr };
+
+    /// @brief Validate bounded count, pointer presence, and 4 kB alignment of `badFrames`.
+    /// @return True when empty or every listed physical frame address is non-zero and page-aligned.
+    constexpr bool isValid() const noexcept
+    {
+        if (badFrameCount > kMaxBootBadFrames)
+            return false;
+        if (badFrameCount == 0U)
+            return true;
+        if (badFrames == nullptr)
+            return false;
+        for (uint32_t i = 0U; i < badFrameCount; ++i) {
+            if ((badFrames[i] == 0ULL) || ((badFrames[i] & 0xFFFULL) != 0ULL))
+                return false;
+        }
+        return true;
+    }
+};
 
 /// @brief Maximum accepted linear framebuffer size in bytes (32 MB).
 /// @satisfies VICTORIOS-VTY-001-01
@@ -171,9 +207,11 @@ struct BootInfo {
     uint8_t bootEntropy[kBootEntropyBytes] {};
     /// @brief Optional validated linear framebuffer geometry from `UEFI` `GOP`.
     FramebufferInfo framebuffer {};
+    /// @brief Pre-boot `RAM` screening summary and persisted bad-frame list from `BOOTX64.EFI`.
+    BootBadRamSummary badRam {};
 
     /// @brief Validate BootInfo header fields, memory region invariants, and module metadata.
-    /// @return True when magic, version, hhdmOffset, regions, module, and framebuffer fields pass validation.
+    /// @return True when magic, version, hhdmOffset, regions, module, framebuffer, and bad-RAM fields pass validation.
     constexpr bool isValid() const noexcept
     {
         if (magic != kBootInfoMagic)
@@ -191,6 +229,8 @@ struct BootInfo {
         if ((moduleCount > 0U) && (modules == nullptr))
             return false;
         if (!framebuffer.isValid())
+            return false;
+        if (!badRam.isValid())
             return false;
         return true;
     }
@@ -249,6 +289,7 @@ struct BootInfo {
 static_assert(sizeof(MemoryRegion) == 24U, "MemoryRegion ABI size mismatch");
 static_assert(sizeof(BootModule) == 56U, "BootModule ABI size mismatch");
 static_assert(sizeof(FramebufferInfo) == 32U, "FramebufferInfo ABI size mismatch");
-static_assert(sizeof(BootInfo) == 160U, "BootInfo ABI size mismatch");
+static_assert(sizeof(BootBadRamSummary) == 24U, "BootBadRamSummary ABI size mismatch");
+static_assert(sizeof(BootInfo) == 184U, "BootInfo ABI size mismatch");
 
 } // namespace victorios::boot

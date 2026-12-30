@@ -311,6 +311,97 @@ def _cmd_ctest(args: argparse.Namespace) -> int:
     return _run_podman_command(args, ["/usr/bin/bash", "-ec", script])
 
 
+def _image_exists_locally(image_ref: str) -> bool:
+    """Return true when Podman holds `image_ref` in local image storage."""
+    proc = subprocess.run(
+        ["podman", "image", "exists", image_ref],
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def _find_local_ci_image() -> str | None:
+    """Return the newest locally cached pinned victorios-ci image digest, if present."""
+    proc = subprocess.run(
+        ["podman", "images", "--noheading", "--format", "{{.Repository}}@{{.Digest}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        candidate = line.strip()
+        if ("victorios-ci@sha256:" in candidate) and _IMAGE_REF_RE.match(candidate):
+            return validate_pinned_image(candidate)
+    return None
+
+
+def _resolve_hook_image(explicit_image: str | None, pin_path: pathlib.Path) -> str:
+    """Resolve a locally available pinned OCI image for Git hook execution."""
+    env_image = os.environ.get("VICTORIOS_CI_IMAGE", "").strip()
+    if explicit_image:
+        candidate = validate_pinned_image(explicit_image)
+    elif env_image:
+        candidate = validate_pinned_image(env_image)
+    else:
+        candidate = load_pinned_image(pin_path)
+    if _image_exists_locally(candidate):
+        return candidate
+    if not explicit_image and not env_image:
+        local_ref = _find_local_ci_image()
+        if local_ref:
+            return local_ref
+    raise RuntimeError(f"Pinned CI image is not cached locally: {candidate}")
+
+
+def build_hook_inner_cmd(hook_name: str) -> list[str]:
+    """Return the container command array executing the requested Git hook."""
+    if hook_name == "pre-commit":
+        return ["python3", "/work/tools/vanguard/vanguard.py", "hook-run", "pre-commit", "/work", "/build"]
+    if hook_name == "pre-push":
+        script = (
+            "mkdir -p /tmp/home && "
+            "cmake -S /work -B /build -G Ninja "
+            "-DCMAKE_CXX_COMPILER=/usr/bin/clang++ "
+            "-DCMAKE_C_COMPILER=/usr/bin/clang && "
+            "cmake --build /build && "
+            "python3 /work/tools/vanguard/vanguard.py hook-run pre-push /work /build"
+        )
+        return ["/usr/bin/bash", "-ec", script]
+    raise RuntimeError(f"Unsupported hook name: {hook_name!r}. Expected 'pre-commit' or 'pre-push'.")
+
+
+def _render_hook_wrapper(hook_name: str) -> str:
+    """Render a POSIX shell hook wrapper delegating to Podman when outside the container."""
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        'REPO_ROOT="$(git rev-parse --show-toplevel)"\n'
+        'cd "$REPO_ROOT"\n'
+        'if [[ "${VANGUARD_IN_CONTAINER:-0}" != "1" ]] && command -v podman >/dev/null 2>&1; then\n'
+        f'  exec python3 "$REPO_ROOT/tools/ci_container.py" hook-run {hook_name}\n'
+        "fi\n"
+        'VANGUARD_CLI="vanguard.py"\n'
+        '[[ -f "tools/vanguard/vanguard.py" ]] && VANGUARD_CLI="tools/vanguard/vanguard.py"\n'
+        f'exec python3 "$VANGUARD_CLI" hook-run {hook_name} "$REPO_ROOT"\n'
+    )
+
+
+def install_podman_hooks(git_dir: pathlib.Path) -> list[pathlib.Path]:
+    """Write executable Podman-aware pre-commit and pre-push wrappers under `git_dir/hooks`."""
+    hooks_dir = git_dir / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    written: list[pathlib.Path] = []
+    for hook_name in ("pre-commit", "pre-push"):
+        hook_path = hooks_dir / hook_name
+        hook_path.write_text(_render_hook_wrapper(hook_name), encoding="utf-8")
+        hook_path.chmod(0o755)
+        written.append(hook_path)
+    return written
+
+
 def _cmd_check(args: argparse.Namespace) -> int:
     """Run one Vanguard subcommand inside the pinned offline image."""
     inner = ["python3", "/work/tools/vanguard/vanguard.py", args.vanguard_cmd, "/work"]
@@ -318,6 +409,41 @@ def _cmd_check(args: argparse.Namespace) -> int:
         inner.append("/build")
     inner.extend(args.extra_args)
     return _run_podman_command(args, inner)
+
+
+def _cmd_hook_run(args: argparse.Namespace) -> int:
+    """Execute a Git hook directly inside a container or delegate through Podman."""
+    hook_name = args.hook_name
+    inner_cmd = build_hook_inner_cmd(hook_name)
+    build_dir = args.build_dir.resolve()
+    if os.environ.get("VANGUARD_IN_CONTAINER") == "1":
+        vanguard_cli = REPO_ROOT / "tools" / "vanguard" / "vanguard.py"
+        return subprocess.run(
+            [sys.executable, str(vanguard_cli), "hook-run", hook_name, str(REPO_ROOT), str(build_dir)]
+        ).returncode
+    _ensure_podman()
+    image_ref = _resolve_hook_image(args.image, args.pin_file)
+    if build_dir.is_relative_to(REPO_ROOT.resolve()):
+        raise RuntimeError(
+            f"--build-dir ({build_dir}) must be outside the repository root ({REPO_ROOT})."
+        )
+    build_dir.mkdir(parents=True, exist_ok=True)
+    options = {
+        "cpus": args.cpus,
+        "memory_bytes": args.memory_bytes,
+        "pids_limit": args.pids_limit,
+        "kvm": args.kvm,
+    }
+    cmd = build_podman_cmd(image_ref, {"source": REPO_ROOT, "build": build_dir}, inner_cmd, options)
+    return subprocess.run(cmd).returncode
+
+
+def _cmd_install_hooks(args: argparse.Namespace) -> int:
+    """Install Podman-aware pre-commit and pre-push Git hooks."""
+    written = install_podman_hooks(args.git_dir.resolve())
+    for path in written:
+        print(f"Installed {path}")
+    return 0
 
 
 def _add_runtime_args(parser: argparse.ArgumentParser) -> None:
@@ -364,6 +490,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_runtime_args(p_check)
     p_check.add_argument("vanguard_cmd", help="Vanguard subcommand name")
     p_check.add_argument("extra_args", nargs=argparse.REMAINDER)
+
+    p_hook = sub.add_parser("hook-run", help="Run a Git hook inside the pinned Podman image")
+    _add_runtime_args(p_hook)
+    p_hook.add_argument("hook_name", choices=("pre-commit", "pre-push"))
+
+    p_install = sub.add_parser("install-hooks", help="Install Podman-aware pre-commit and pre-push hooks")
+    p_install.add_argument("--git-dir", type=pathlib.Path, default=REPO_ROOT / ".git")
     return parser
 
 
@@ -375,6 +508,8 @@ def main(argv: list[str] | None = None) -> int:
         "inventory": _cmd_inventory,
         "ctest": _cmd_ctest,
         "check": _cmd_check,
+        "hook-run": _cmd_hook_run,
+        "install-hooks": _cmd_install_hooks,
     }
     try:
         return handlers[args.command](args)

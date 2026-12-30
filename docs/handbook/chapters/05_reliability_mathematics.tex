@@ -136,3 +136,29 @@ a 16~MB server region, active \code{SecDed64} protection with $36\,\mathrm{s}$
 scrubbing drives expected multi-bit \code{DUE} events below
 $5 \times 10^{-6}\,\mathrm{yr}^{-1}$—provided stuck cells are permanently
 quarantined after crossing \code{ce\_threshold}.
+
+\section{Measured Slowdown Against the \texorpdfstring{$3\,000\times$}{3000x} Budget}
+
+Evaluating the empirical \code{QEMU 10.2.2 TCG} results from
+Chapter~\ref{chap:edac} against an operator tolerance ceiling of
+$3\,000\times$ slowdown highlights wide operational headroom across every
+non-\code{strict\_trap} configuration:
+
+\begin{itemize}[leftmargin=8mm]
+    \item \textbf{Isolated software \code{EDAC} (\code{crc32c},
+    \code{secded64}, \code{replica\_crc}):} Worst-case \code{fork\_exec\_true}
+    and \code{ipc\_vfs\_stat} slowdown measures $1.07\times$--$1.16\times$
+    ($\approx 2\,586\times$ headroom below $3\,000\times$).
+    \item \textbf{Unified \code{aging\_ram} (\code{-smp 1} / \code{-smp 4}):}
+    Worst-case \code{IPC} latency slowdown measures $7.6\times$--$7.7\times$
+    ($\approx 390\times$ headroom below $3\,000\times$).
+    \item \textbf{Unified \code{extreme\_assurance} (\code{-smp 1} /
+    \code{-smp 4}):} Worst-case \code{ipc\_vfs\_stat} slowdown measures
+    $10.2\times$--$10.4\times$ ($\approx 288\times$ headroom below
+    $3\,000\times$).
+\end{itemize}
+
+Because Active-Standby \code{posix.elf} and \code{TMR} \code{vfs.elf} execute
+synchronously per \code{IPC} round-trip, full-stack replication accounts for
+most of the latency delta in \code{aging\_ram} and
+\code{extreme\_assurance}, while \code{EDAC} itself adds under 17\% latency.

@@ -2,12 +2,14 @@
 
 #include <gtest/gtest.h>
 
+using victorios::boot::BootBadRamSummary;
 using victorios::boot::BootInfo;
 using victorios::boot::BootModule;
 using victorios::boot::FramebufferInfo;
 using victorios::boot::FramebufferPixelFormat;
 using victorios::boot::kBootInfoMagic;
 using victorios::boot::kBootInfoVersion;
+using victorios::boot::kMaxBootBadFrames;
 using victorios::boot::kMaxBootModules;
 using victorios::boot::kMaxFramebufferBytes;
 using victorios::boot::kMaxMemoryRegions;
@@ -47,9 +49,10 @@ TEST(BootInfoTest, ValidBootInfoComputesUsableBytes)
         .framebuffer        = {},
     };
 
-    EXPECT_EQ(sizeof(BootInfo), 160U);
+    EXPECT_EQ(sizeof(BootInfo), 184U);
+    EXPECT_EQ(sizeof(BootBadRamSummary), 24U);
     EXPECT_EQ(sizeof(FramebufferInfo), 32U);
-    EXPECT_EQ(kBootInfoVersion, 5U);
+    EXPECT_EQ(kBootInfoVersion, 6U);
     EXPECT_EQ(info.bootEntropy[0], 0x11U);
     EXPECT_EQ(info.bootEntropy[3], 0x44U);
     EXPECT_TRUE(info.isValid());
@@ -195,4 +198,36 @@ TEST(BootInfoTest, ValidatesAndRejectsFramebufferInfo)
     info.framebuffer = bad;
     EXPECT_FALSE(info.isValid());
     EXPECT_FALSE(info.hasFramebuffer());
+}
+
+TEST(BootInfoTest, ValidatesAndRejectsBadRamSummary)
+{
+    const MemoryRegion region { 0x100000ULL, 0x100000ULL, MemoryKind::Usable, 0U };
+    const uint64_t goodFrames[] = { 0x200000ULL, 0x305000ULL };
+    const uint64_t zeroFrame[]  = { 0ULL };
+    const uint64_t unaligned[]  = { 0x200123ULL };
+
+    BootInfo info {};
+    info.magic       = kBootInfoMagic;
+    info.version     = kBootInfoVersion;
+    info.hhdmOffset  = 0xFFFF800000000000ULL;
+    info.regionCount = 1U;
+    info.regions     = &region;
+    info.badRam      = BootBadRamSummary { 16U, 2U, 1U, 2U, goodFrames };
+    EXPECT_TRUE(info.isValid());
+
+    info.badRam.badFrameCount = kMaxBootBadFrames + 1U;
+    EXPECT_FALSE(info.isValid());
+
+    info.badRam = BootBadRamSummary { 16U, 1U, 0U, 1U, nullptr };
+    EXPECT_FALSE(info.isValid());
+
+    info.badRam = BootBadRamSummary { 16U, 1U, 0U, 1U, zeroFrame };
+    EXPECT_FALSE(info.isValid());
+
+    info.badRam = BootBadRamSummary { 16U, 1U, 0U, 1U, unaligned };
+    EXPECT_FALSE(info.isValid());
+
+    info.badRam = BootBadRamSummary { 16U, 0U, 0U, 0U, nullptr };
+    EXPECT_TRUE(info.isValid());
 }

@@ -151,4 +151,104 @@ package VictoriosEdacRequirements {
         }
         doc /* The kernel EDAC boot self-test shall verify inline SECDED, page codecs, and strict-trap windows cleanly. */
     }
+
+    requirement def <'VICTORIOS-EDAC-004'> UefiPreBootRamScreeningAndPersistentQuarantine {
+        @NormativeRef {
+            'standard' = "UEFI 2.10";
+            volume = "Boot Services";
+            clause = "Sec. 7.2 / 13.5";
+            normType = "shall";
+        }
+        doc /* The bootloader and kernel shall screen RAM before kernel allocation and persist quarantined frames across reboots. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-004-01'> UefiPreBootRamScreeningAndPersistentQuarantineLeaf01 {
+        @NormativeRef {
+            'standard' = "UEFI 2.10";
+            volume = "Boot Services";
+            clause = "Sec. 7.2";
+            normType = "shall";
+        }
+        doc /* The BootInfo handoff structure shall carry validated pre-boot screening counts and bounded bad-frame addresses. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-004-02'> UefiPreBootRamScreeningAndPersistentQuarantineLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Memory Management";
+            clause = "VICTORIOS-EDAC-004-02";
+            normType = "shall";
+        }
+        doc /* The boot bad-RAM module shall parse, format, deduplicate, and pattern-screen candidate physical frames safely. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-004-03'> UefiPreBootRamScreeningAndPersistentQuarantineLeaf03 {
+        @NormativeRef {
+            'standard' = "UEFI 2.10";
+            volume = "Boot Services";
+            clause = "Sec. 7.2 / 13.5";
+            normType = "shall";
+        }
+        doc /* The UEFI pre-scanner shall load persisted bad frames, pin unusable pages, and screen free RAM before loading kernel.elf. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-004-04'> UefiPreBootRamScreeningAndPersistentQuarantineLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Microkernel";
+            clause = "VICTORIOS-EDAC-004-04";
+            normType = "shall";
+        }
+        doc /* The kernel shall import UEFI and persisted bad frames, track runtime quarantines, and export the bounded quarantine list. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-004-05'> UefiPreBootRamScreeningAndPersistentQuarantineLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Diagnostics";
+            clause = "VICTORIOS-EDAC-004-05";
+            normType = "shall";
+        }
+        doc /* The procfs module shall expose /proc/edac_badram and format persisted bad-frame configuration lines cleanly. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-004-06'> UefiPreBootRamScreeningAndPersistentQuarantineLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Diagnostics";
+            clause = "VICTORIOS-EDAC-004-06";
+            normType = "shall";
+        }
+        doc /* The POSIX server procfs renderer shall query and format quarantined bad physical frame addresses. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-005'> KernelImmutableScrubAndLiveCeMigration {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.6 / 11.5";
+            normType = "shall";
+        }
+        doc /* The kernel shall scrub immutable code and read-only data pages and migrate live server frames on correctable errors. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-005-01'> KernelImmutableScrubAndLiveCeMigrationLeaf01 {
+        @NormativeRef {
+            'standard' = "RFC 3720";
+            volume = "Appendix B";
+            clause = "CRC-32C";
+            normType = "shall";
+        }
+        doc /* The kernel read-only scrubber header shall store bounded CRC-32C digests and verify pages round-robin. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-005-02'> KernelImmutableScrubAndLiveCeMigrationLeaf02 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 4.6 / 11.5";
+            normType = "shall";
+        }
+        doc /* The kernel scrubber runtime shall register immutable pages, verify them periodically, and inject live server correctable errors. */
+    }
 }

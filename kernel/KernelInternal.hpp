@@ -445,11 +445,11 @@ struct KernelState {
     /// @brief Active software `EDAC` runtime configuration parsed from `/etc/edac.conf`.
     victorios::mm::EdacRuntimeConfig edacConfig {};
     /// @brief `SECDED`-protected Ring-0 integrity canary checked during periodic scrubs.
-    victorios::mm::EccProtected<uint64_t> edacKernelCanary {};
+    victorios::mm::EccProtected<uint64_t> edacKernelCanary VICTORIOS_GUARDED_BY(edacLock) {};
     /// @brief Per-thread single-step windows tracking unsealed `strict_trap` pages.
     victorios::mm::EdacStepWindow edacStepWindows[victorios::sched::kMaxThreads] {};
     /// @brief Round-robin cursor into `KernelBssStorage::edacTracker` for background scrubbing.
-    size_t edacScrubCursor { 0U };
+    size_t edacScrubCursor VICTORIOS_GUARDED_BY(edacLock) { 0U };
     /// @brief True once `initEdacSubsystem()` has attached quarantine storage and loaded config.
     bool edacInitialized { false };
     /// @brief Global interrupt-safe lock protecting `(V, K, S)` redundancy group state (`L5`).
@@ -467,7 +467,7 @@ struct KernelState {
     /// @brief Private closed-gate endpoint ID keeping Hot-Standby `drv.elf` quiescent.
     uint64_t drvStandbyEpId { 0ULL };
     /// @brief Active-Standby `drv.elf` failover state machine (guarded by `redundancyLock`).
-    victorios::sys::StandbyFailoverController drvFailover {};
+    victorios::sys::StandbyFailoverController drvFailover VICTORIOS_GUARDED_BY(redundancyLock) {};
     /// @brief Atomic mirror of `drvFailover.isActive()` for lockless observer checks.
     uint8_t drvStandbyActiveAtomic { 0U };
     /// @brief Atomic mirror of `drvFailover.isPromoted()` for lockless observer checks.
@@ -531,12 +531,12 @@ struct KernelState {
     /// @brief Registered ObjectTable frame identifiers matching clientPoolFrames.
     uint64_t clientPoolFrameIds[kMaxClientPoolSlots] {};
     /// @brief Kernel ownership flags tracking allocated entries in `clientPoolFrames`.
-    bool clientSlotInUse[kMaxClientPoolSlots] {};
+    bool clientSlotInUse[kMaxClientPoolSlots] VICTORIOS_GUARDED_BY(signalLock) {};
 
     /// @brief Saved ObjectTable endpoint identifier for the active POSIX server.
     uint64_t posixEpIdGlobal { 0ULL };
     /// @brief Monotonic counter ordering threads that block on a futex.
-    uint64_t futexSeqCounter { 0ULL };
+    uint64_t futexSeqCounter VICTORIOS_GUARDED_BY(ipcLock) { 0ULL };
     /// @brief Registered ObjectTable frame identifier for the `e1000` `MMIO` aperture.
     uint64_t nicMmioFrameId { 0ULL };
     /// @brief Registered ObjectTable frame identifier for the `e1000` `DMA` buffer pool.
@@ -621,7 +621,7 @@ struct KernelState {
     alignas(64) victorios::sched::ThreadControlBlock* cpuFpuOwner[victorios::smp::kMaxSmpCpus] {};
 
     /// @brief Global kernel entropy pool backing `SyscallNumber::GetEntropy`.
-    victorios::sys::EntropyPool entropyPool {};
+    victorios::sys::EntropyPool entropyPool VICTORIOS_GUARDED_BY(entropyLock) {};
     /// @brief Non-zero when `CPUID` reports `RDRAND` instruction support.
     bool hasRdrand { false };
     /// @brief Non-zero when `CPUID` reports `RDSEED` instruction support.
@@ -635,7 +635,7 @@ struct KernelState {
     /// @brief Count of CPUs that completed the `SMP` spinlock contention self-test.
     volatile uint32_t smpLockTestFinishedCpus { 0U };
     /// @brief Shared counter incremented under `smpTestLock` during the `SMP` self-test.
-    volatile uint64_t smpTestSharedCounter { 0ULL };
+    volatile uint64_t smpTestSharedCounter VICTORIOS_GUARDED_BY(smpTestLock) { 0ULL };
 
     /// @brief Active global round-robin thread scheduler.
     victorios::sched::Scheduler scheduler {};
@@ -697,9 +697,9 @@ struct KernelState {
     /// @brief Count of periodic LAPIC timer interrupts handled on vector 32.
     volatile uint64_t timerTicks { 0ULL };
     /// @brief Whole-second offset added to monotonic ticks to form kernel `CLOCK_REALTIME`.
-    int64_t realtimeSecOffset { 1700000000LL };
+    int64_t realtimeSecOffset VICTORIOS_GUARDED_BY(wallClockLock) { 1700000000LL };
     /// @brief Sub-second nanosecond offset (`0..999999999`) for `CLOCK_REALTIME`.
-    int64_t realtimeNsecOffset { 0LL };
+    int64_t realtimeNsecOffset VICTORIOS_GUARDED_BY(wallClockLock) { 0LL };
     /// @brief Flag enabling preemptive scheduler context switches on timer ticks.
     volatile bool preemptEnabled { false };
     /// @brief Iteration counter incremented by worker thread A.

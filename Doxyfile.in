@@ -17,7 +17,12 @@ EXTRACT_LOCAL_CLASSES  = YES
 EXTRACT_ANON_NSPACES   = YES
 MACRO_EXPANSION        = YES
 EXPAND_ONLY_PREDEF     = YES
-PREDEFINED             = EFI_ABI= __x86_64__=1 VICTORIOS_NO_UNIQUE_ADDRESS= "__attribute__(x)=" __kernel= __global= __local= __constant= __private=
+PREDEFINED             = EFI_ABI= __x86_64__=1 DOXYGEN=1 VICTORIOS_NO_UNIQUE_ADDRESS= "__attribute__(x)=" \
+                         __kernel= __global= __local= __constant= __private= \
+                         VICTORIOS_MUTEX_CAPABILITY= VICTORIOS_SCOPED_CAPABILITY= \
+                         "VICTORIOS_GUARDED_BY(x)=" "VICTORIOS_REQUIRES(...)=" \
+                         "VICTORIOS_ACQUIRE(...)=" "VICTORIOS_TRY_ACQUIRE(...)=" \
+                         "VICTORIOS_RELEASE(...)=" VICTORIOS_NO_THREAD_SAFETY_ANALYSIS=
 ALIASES                = "satisfies=\par Satisfies: "
 WARN_IF_UNDOCUMENTED   = YES
 WARN_IF_DOC_ERROR      = YES

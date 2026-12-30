@@ -444,7 +444,10 @@ void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::typ
             st.edacConfig.badRanges[i].startPhys, st.edacConfig.badRanges[i].endPhys);
     }
     runBootDramScreen(pmm, pageBackend);
-    st.edacKernelCanary.write(kEdacCanaryMagic);
+    {
+        victorios::smp::ScopedLockGuard edacGuard(st.edacLock);
+        st.edacKernelCanary.write(kEdacCanaryMagic);
+    }
     st.edacInitialized = true;
     g_console.writeString("[VICTORIOS] EDAC: OK\n");
 }

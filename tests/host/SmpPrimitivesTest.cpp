@@ -335,3 +335,36 @@ TEST(SmpPrimitivesTest, PreDisabledAndOptionalIrqSpinLockGuardsSkipFlagSaves)
     EXPECT_FALSE(lock.isLocked());
     EXPECT_EQ(MockIrqPolicy::restoreCalls, 0U);
 }
+
+TEST(SmpPrimitivesTest, ThreadSafetyAnnotationsWorkWithScopedGuards)
+{
+    using victorios::smp::IrqSpinLock;
+    using victorios::smp::LockLevel;
+    using victorios::smp::ScopedLockGuard;
+    using victorios::smp::ScopedPreDisabledLockGuard;
+
+    struct GuardedState {
+        IrqSpinLock<LockLevel::L4_Scheduler, MockIrqPolicy> lock {};
+        uint64_t counter VICTORIOS_GUARDED_BY(lock) { 0ULL };
+
+        void incrementLocked() noexcept VICTORIOS_REQUIRES(lock)
+        {
+            ++counter;
+        }
+    };
+
+    MockIrqPolicy::reset();
+    GuardedState state {};
+    {
+        ScopedLockGuard guard(state.lock);
+        state.incrementLocked();
+    }
+    {
+        ScopedPreDisabledLockGuard guard(state.lock);
+        state.incrementLocked();
+    }
+    {
+        ScopedLockGuard guard(state.lock);
+        EXPECT_EQ(state.counter, 2ULL);
+    }
+}

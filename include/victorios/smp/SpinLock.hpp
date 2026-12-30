@@ -5,6 +5,28 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if !defined(DOXYGEN)
+#if defined(__clang__) && defined(__has_attribute) && !defined(__ESBMC__) && !defined(CPROVER)
+#define VICTORIOS_MUTEX_CAPABILITY __attribute__((capability("mutex")))
+#define VICTORIOS_SCOPED_CAPABILITY __attribute__((scoped_lockable))
+#define VICTORIOS_GUARDED_BY(x) __attribute__((guarded_by(x))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_REQUIRES(...) __attribute__((requires_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_ACQUIRE(...) __attribute__((acquire_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_TRY_ACQUIRE(...) __attribute__((try_acquire_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_RELEASE(...) __attribute__((release_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_NO_THREAD_SAFETY_ANALYSIS __attribute__((no_thread_safety_analysis))
+#else
+#define VICTORIOS_MUTEX_CAPABILITY
+#define VICTORIOS_SCOPED_CAPABILITY
+#define VICTORIOS_GUARDED_BY(x) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_REQUIRES(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_ACQUIRE(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_TRY_ACQUIRE(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_RELEASE(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
+#endif
+#endif
+
 /// @brief Symmetric Multiprocessing (`SMP`) synchronisation and shootdown primitives.
 namespace victorios::smp {
 
@@ -84,7 +106,7 @@ static_assert(IrqStatePolicy<NullIrqPolicy>, "NullIrqPolicy must satisfy IrqStat
 /// @brief Fair ticket spinlock tagged with a compile-time global lock hierarchy level.
 /// @tparam Level Lock hierarchy level from `LockLevel`.
 /// @satisfies VICTORIOS-SMP-004
-template <LockLevel Level> class SpinLock {
+template <LockLevel Level> class VICTORIOS_MUTEX_CAPABILITY SpinLock {
 public:
     /// @brief Construct an unlocked ticket spinlock.
     constexpr SpinLock() noexcept = default;
@@ -97,7 +119,7 @@ public:
 
     /// @brief Acquire the ticket spinlock in strict First-In-First-Out (`FIFO`) arrival order.
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_nextTicket via atomic builtin
-    void lock() noexcept
+    void lock() noexcept VICTORIOS_ACQUIRE()
     {
         const uint32_t myTicket = __atomic_fetch_add(&m_nextTicket, 1U, __ATOMIC_RELAXED);
         while (__atomic_load_n(&m_servingTicket, __ATOMIC_ACQUIRE) != myTicket) {
@@ -110,7 +132,7 @@ public:
     /// @brief Attempt to acquire the spinlock without blocking.
     /// @return True when the lock moved from unlocked to held.
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_nextTicket via atomic builtin
-    bool tryLock() noexcept
+    bool tryLock() noexcept VICTORIOS_TRY_ACQUIRE(true)
     {
         uint32_t serving  = __atomic_load_n(&m_servingTicket, __ATOMIC_ACQUIRE);
         uint32_t expected = serving;
@@ -120,7 +142,7 @@ public:
 
     /// @brief Release the ticket spinlock and advance to the next waiting ticket.
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates m_servingTicket via atomic builtin
-    void unlock() noexcept
+    void unlock() noexcept VICTORIOS_RELEASE()
     {
         const uint32_t next = __atomic_load_n(&m_servingTicket, __ATOMIC_RELAXED) + 1U;
         __atomic_store_n(&m_servingTicket, next, __ATOMIC_RELEASE);
@@ -151,7 +173,7 @@ private:
 /// @tparam Level Lock hierarchy level from `LockLevel`.
 /// @tparam IrqPolicy Interrupt save/restore backend satisfying `IrqStatePolicy`.
 /// @satisfies VICTORIOS-SMP-004
-template <LockLevel Level, IrqStatePolicy IrqPolicy = NullIrqPolicy> class IrqSpinLock {
+template <LockLevel Level, IrqStatePolicy IrqPolicy = NullIrqPolicy> class VICTORIOS_MUTEX_CAPABILITY IrqSpinLock {
 public:
     /// @brief Construct an unlocked interrupt-safe ticket spinlock.
     constexpr IrqSpinLock() noexcept = default;
@@ -163,7 +185,7 @@ public:
     IrqSpinLock& operator=(const IrqSpinLock&) = delete;
 
     /// @brief Disable local interrupts and acquire the underlying ticket spinlock.
-    void lock() noexcept
+    void lock() noexcept VICTORIOS_ACQUIRE() VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
     {
         const uint64_t flags = IrqPolicy::saveAndDisable();
         m_lock.lock();
@@ -172,7 +194,7 @@ public:
 
     /// @brief Disable local interrupts and attempt one non-blocking acquisition.
     /// @return True when acquired; restores interrupts immediately on failure.
-    bool tryLock() noexcept
+    bool tryLock() noexcept VICTORIOS_TRY_ACQUIRE(true) VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
     {
         const uint64_t flags = IrqPolicy::saveAndDisable();
         if (m_lock.tryLock()) {
@@ -184,7 +206,7 @@ public:
     }
 
     /// @brief Release the ticket spinlock and restore the saved interrupt state.
-    void unlock() noexcept
+    void unlock() noexcept VICTORIOS_RELEASE() VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
     {
         const uint64_t flags = m_savedIrqFlags;
         m_savedIrqFlags      = 0ULL;
@@ -193,13 +215,13 @@ public:
     }
 
     /// @brief Acquire the ticket spinlock assuming local interrupts are already masked (`IF=0`).
-    void lockPreDisabled() noexcept
+    void lockPreDisabled() noexcept VICTORIOS_ACQUIRE() VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
     {
         m_lock.lock();
     }
 
     /// @brief Release the ticket spinlock without restoring interrupt flags (`IF=0` stays masked).
-    void unlockPreDisabled() noexcept
+    void unlockPreDisabled() noexcept VICTORIOS_RELEASE() VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
     {
         m_lock.unlock();
     }
@@ -229,18 +251,18 @@ private:
 /// @tparam Lock Lock type exposing `lock()` and `unlock()`.
 /// @satisfies VICTORIOS-SMP-004
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
-template <typename Lock> class ScopedLockGuard {
+template <typename Lock> class VICTORIOS_SCOPED_CAPABILITY ScopedLockGuard {
 public:
     /// @brief Acquire `lock` immediately on scope entry.
     /// @param lock Reference to the spinlock managed by this guard.
-    explicit ScopedLockGuard(Lock& lock) noexcept
+    explicit ScopedLockGuard(Lock& lock) noexcept VICTORIOS_ACQUIRE(lock)
         : m_lock(lock)
     {
         m_lock.lock();
     }
 
     /// @brief Release the managed lock on scope exit.
-    ~ScopedLockGuard() noexcept
+    ~ScopedLockGuard() noexcept VICTORIOS_RELEASE()
     {
         m_lock.unlock();
     }
@@ -265,18 +287,18 @@ private:
 /// @tparam Lock Interrupt-safe lock exposing `lockPreDisabled()` and `unlockPreDisabled()`.
 /// @satisfies VICTORIOS-SMP-004
 // misra-cpp23-exempt: MISRA-M23-018 (constexpr-cpp23) - class template declares all five special members
-template <typename Lock> class ScopedPreDisabledLockGuard {
+template <typename Lock> class VICTORIOS_SCOPED_CAPABILITY ScopedPreDisabledLockGuard {
 public:
     /// @brief Acquire `lock` immediately without saving or masking interrupt flags.
     /// @param lock Reference to the pre-disabled interrupt-safe spinlock.
-    explicit ScopedPreDisabledLockGuard(Lock& lock) noexcept
+    explicit ScopedPreDisabledLockGuard(Lock& lock) noexcept VICTORIOS_ACQUIRE(lock)
         : m_lock(lock)
     {
         m_lock.lockPreDisabled();
     }
 
     /// @brief Release the managed lock without modifying interrupt flags.
-    ~ScopedPreDisabledLockGuard() noexcept
+    ~ScopedPreDisabledLockGuard() noexcept VICTORIOS_RELEASE()
     {
         m_lock.unlockPreDisabled();
     }
@@ -306,7 +328,7 @@ public:
     /// @brief Conditionally acquire `lock` without saving or masking interrupt flags.
     /// @param lock Reference to the pre-disabled interrupt-safe spinlock.
     /// @param acquire True to acquire and later release `lock`; false for a no-op guard.
-    explicit OptionalPreDisabledLockGuard(Lock& lock, bool acquire) noexcept
+    explicit OptionalPreDisabledLockGuard(Lock& lock, bool acquire) noexcept VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
         : m_lock(lock)
         , m_acquired(acquire)
     {
@@ -316,7 +338,7 @@ public:
     }
 
     /// @brief Release the managed lock on scope exit when it was acquired.
-    ~OptionalPreDisabledLockGuard() noexcept
+    ~OptionalPreDisabledLockGuard() noexcept VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
     {
         if (m_acquired) {
             m_lock.unlockPreDisabled();

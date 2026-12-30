@@ -110,10 +110,11 @@ bool registerLiveDrvPairInTable() noexcept
     }
     const victorios::sys::RedundancyGroupSpec spec = existing->spec;
     const uint32_t cpus                            = st.configuredCpuCount == 0U ? 1U : st.configuredCpuCount;
+    const uint64_t nowTick                         = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
     return table.configureGroup(spec, cpus)
-        && table.attachReplica(kDrvGroupServiceId, 0U, st.m6Threads[0].tid, st.m6Threads[0].pml4Physical, 1ULL)
+        && table.attachReplica(kDrvGroupServiceId, 0U, st.m6Threads[0].tid, st.m6Threads[0].pml4Physical, nowTick)
         && table.attachReplica(
-            kDrvGroupServiceId, 1U, st.drvStandbyThread.tid, st.drvStandbyThread.pml4Physical, 2ULL);
+            kDrvGroupServiceId, 1U, st.drvStandbyThread.tid, st.drvStandbyThread.pml4Physical, nowTick);
 }
 
 /// @brief Revoke Primary `drv.elf` endpoint and device capabilities and stop the thread.

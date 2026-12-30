@@ -253,7 +253,10 @@ void runSmpBootSelfTests(uint32_t online) noexcept
     g_console.writeString("[VICTORIOS] SMP TLB shootdown: OK\n");
 
     __atomic_store_n(&st.smpLockTestFinishedCpus, 0U, __ATOMIC_RELEASE);
-    st.smpTestSharedCounter = 0ULL;
+    {
+        victorios::smp::ScopedLockGuard guard(st.smpTestLock);
+        st.smpTestSharedCounter = 0ULL;
+    }
     __atomic_store_n(&st.smpLockTestActive, 1U, __ATOMIC_RELEASE);
     for (uint32_t cpu = 1U; cpu < victorios::smp::kMaxSmpCpus; ++cpu) {
         if (__atomic_load_n(&st.cpuOnline[cpu], __ATOMIC_ACQUIRE) != 0U) {
@@ -281,7 +284,12 @@ void runSmpBootSelfTests(uint32_t online) noexcept
         }
     }
     const uint64_t expectedCount = static_cast<uint64_t>(online) * kSmpLockTestIterations;
-    if (ipiOk && (st.smpTestSharedCounter == expectedCount)) {
+    uint64_t observedCount       = 0ULL;
+    {
+        victorios::smp::ScopedLockGuard guard(st.smpTestLock);
+        observedCount = st.smpTestSharedCounter;
+    }
+    if (ipiOk && (observedCount == expectedCount)) {
         g_console.writeString("[VICTORIOS] SMP IPI + SpinLock: OK\n");
     } else {
         g_console.writeString("[VICTORIOS] SMP IPI + SpinLock: FAIL\n");

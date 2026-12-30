@@ -107,8 +107,9 @@ struct M6ProgramConfig {
 void readKernelRealtime(int64_t& outSec, int64_t& outNsec) noexcept;
 
 /// @brief Publish current monotonic and wall-clock time to the shared read-only `vDSO` page.
+/// @param st Active global kernel state (caller holds `st.wallClockLock`).
 /// @param ticks Monotonic kernel timer tick snapshot.
-void publishVdsoClockUnlocked(uint64_t ticks) noexcept;
+void publishVdsoClockUnlocked(KernelState& st, uint64_t ticks) noexcept VICTORIOS_REQUIRES(st.wallClockLock);
 
 /// @brief Lock `wallClockLock` and publish `vDSO` clock state safely.
 /// @param ticks Monotonic kernel timer tick snapshot.

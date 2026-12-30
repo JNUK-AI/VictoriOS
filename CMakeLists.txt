@@ -219,7 +219,7 @@ add_custom_command(
         -mno-stack-arg-probe
         -fshort-wchar
         -mno-red-zone
-        -Wall -Wextra -Werror -Wpedantic
+        -Wall -Wextra -Werror -Wpedantic -Wthread-safety
         -I "${CMAKE_SOURCE_DIR}/include"
         -I "${CMAKE_SOURCE_DIR}/boot/uefi"
         -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiMain.cpp"
@@ -249,7 +249,7 @@ add_custom_command(
         -mno-stack-arg-probe
         -fshort-wchar
         -mno-red-zone
-        -Wall -Wextra -Werror -Wpedantic
+        -Wall -Wextra -Werror -Wpedantic -Wthread-safety
         -I "${CMAKE_SOURCE_DIR}/include"
         -I "${CMAKE_SOURCE_DIR}/boot/uefi"
         -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiPaging.cpp"
@@ -336,7 +336,7 @@ set(KERNEL_COMMON_FLAGS
     -mno-sse
     -mno-sse2
     -mcmodel=kernel
-    -Wall -Wextra -Werror -Wpedantic
+    -Wall -Wextra -Werror -Wpedantic -Wthread-safety
     ${EDAC_COMPILE_DEFS}
     ${REDUNDANCY_COMPILE_DEFS}
     -I "${CMAKE_SOURCE_DIR}/include"
@@ -561,7 +561,7 @@ set(USER_COMMON_FLAGS
     -mno-sse
     -mno-sse2
     -fPIE
-    -Wall -Wextra -Werror -Wpedantic
+    -Wall -Wextra -Werror -Wpedantic -Wthread-safety
     -I "${CMAKE_SOURCE_DIR}/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/lib"
 )
@@ -922,7 +922,7 @@ set(LIBC_CXX_FLAGS
     -ffunction-sections
     -fdata-sections
     -nostdlibinc
-    -Wall -Wextra -Werror -Wpedantic
+    -Wall -Wextra -Werror -Wpedantic -Wthread-safety
     -I "${CMAKE_SOURCE_DIR}/libc/include"
     -I "${CMAKE_SOURCE_DIR}/include"
     -isystem "${CLANG_RESOURCE_DIR}/include"

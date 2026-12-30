@@ -49,10 +49,10 @@ void reclaimExitedThreadSlotsUnlocked(const victorios::sched::ThreadControlBlock
 }
 
 /// @brief Reclaim unreferenced client IPC pool slots and zero their backing frames.
+/// @param st Active global kernel state (caller holds `st.signalLock`).
 /// @satisfies VICTORIOS-CORE-002-03
-void reclaimUnusedClientSlotsUnlocked() noexcept
+void reclaimUnusedClientSlotsUnlocked(KernelState& st) noexcept VICTORIOS_REQUIRES(st.signalLock)
 {
-    KernelState& st = kernelState();
     if (st.activePageBackend == nullptr) {
         return;
     }
@@ -743,7 +743,7 @@ void reclaimPendingAddressSpaces() noexcept
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         const victorios::sched::ThreadControlBlock* cur = st.scheduler.currentThreadForCpu(currentCpuId());
         reclaimExitedThreadSlotsUnlocked(cur);
-        reclaimUnusedClientSlotsUnlocked();
+        reclaimUnusedClientSlotsUnlocked(st);
         collectReclaimablePml4sUnlocked(pureActiveCr3, toDestroy, destroyCount, stillPending);
         reclaimUnusedSignalTablesUnlocked();
         if (!stillPending) {

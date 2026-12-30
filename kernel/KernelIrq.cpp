@@ -417,9 +417,8 @@ void readKernelRealtime(int64_t& outSec, int64_t& outNsec) noexcept
 
 /// @brief Publish current monotonic and wall-clock time to the shared read-only `vDSO` page.
 /// @satisfies VICTORIOS-SMP-001-15
-void publishVdsoClockUnlocked(uint64_t ticks) noexcept
+void publishVdsoClockUnlocked(KernelState& st, uint64_t ticks) noexcept VICTORIOS_REQUIRES(st.wallClockLock)
 {
-    KernelState& st = kernelState();
     if ((st.vdsoPagePhys == 0ULL) || (st.activePageBackend == nullptr)) {
         return;
     }
@@ -457,8 +456,9 @@ void publishVdsoClockUnlocked(uint64_t ticks) noexcept
 /// @satisfies VICTORIOS-SMP-001-15
 void publishVdsoClock(uint64_t ticks) noexcept
 {
-    victorios::smp::ScopedLockGuard guard(kernelState().wallClockLock);
-    publishVdsoClockUnlocked(ticks);
+    KernelState& st = kernelState();
+    victorios::smp::ScopedLockGuard guard(st.wallClockLock);
+    publishVdsoClockUnlocked(st, ticks);
 }
 
 /// @brief Update the kernel `CLOCK_REALTIME` offset relative to current monotonic ticks.
@@ -478,7 +478,7 @@ void setKernelRealtime(int64_t targetSec, int64_t targetNsec) noexcept
     }
     st.realtimeSecOffset  = diffSec;
     st.realtimeNsecOffset = diffNsec;
-    publishVdsoClockUnlocked(ticks);
+    publishVdsoClockUnlocked(st, ticks);
 }
 
 /// @brief Poll canonical line input into `consoleLineBuf` and report end-of-file when `Ctrl-D` arrives.

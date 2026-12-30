@@ -254,9 +254,20 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_ctest_jobs(args: argparse.Namespace) -> int:
+    """Resolve the parallel CTest job count from --jobs and --cpus flags."""
+    if args.jobs < 0:
+        raise RuntimeError("--jobs must be >= 0.")
+    if args.jobs > 0:
+        return args.jobs
+    cpu_cap = args.cpus if args.cpus > 0 else (os.cpu_count() or 1)
+    return max(1, min(8, cpu_cap))
+
+
 def _build_ctest_script(args: argparse.Namespace) -> str:
     """Compose the configure, build, and CTest command string."""
-    ctest_args = ["ctest", "--test-dir", "/build", "--output-on-failure", "-V"]
+    jobs = _resolve_ctest_jobs(args)
+    ctest_args = ["ctest", "--test-dir", "/build", "--output-on-failure", "-V", "-j", str(jobs)]
     if args.ctest_regex:
         ctest_args.extend(["-R", args.ctest_regex])
     return (
@@ -340,6 +351,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ctest = sub.add_parser("ctest", help="Configure, build, and run CTest in Podman")
     _add_runtime_args(p_ctest)
+    p_ctest.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=0,
+        help="Parallel CTest job count (0 selects auto up to 8)",
+    )
     p_ctest.add_argument("--ctest-regex", default=None, help="Optional CTest -R filter")
 
     p_check = sub.add_parser("check", help="Run a Vanguard CLI check in Podman")

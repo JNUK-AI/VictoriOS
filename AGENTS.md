@@ -116,7 +116,7 @@ python3 tools/bench_core_os.py --smp 4 --compare build/benchmarks/baseline_smp4.
 Run all CTest entries for full verification:
 
 ```bash
-ctest --test-dir build --output-on-failure -V
+ctest --test-dir build --output-on-failure -V -j 8
 ```
 
 Never run two QEMU suites at once. A killed run can leave a stale `qemu-system-x86_64` process holding the lock on `build/posix_compliance/compliance-esp.img`. Check with `pgrep -f "qemu-system-x86_64 -machine"` and kill stale processes first.

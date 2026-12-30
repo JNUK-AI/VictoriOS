@@ -160,6 +160,10 @@ package VictoriosArchitecture {
         part opencl : OpenCLComputeBackend;
     }
 
+    part def VerificationHarness {
+        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py) and parallel CTest gate scheduler (CMakeLists.txt) with dependency, QEMU lock, processor slot, and verified matrix reuse controls. */
+    }
+
     part def ModuleDagSpec {
         doc /* Acyclic dependency graph across the 15 header modules under include/victorios/. */
         attribute typesDeps : String = "";
@@ -188,6 +192,7 @@ package VictoriosArchitecture {
         part libc : InTreeLibc;
         part userland : PosixUserland;
         part libs : ExternalUserspaceLibraries;
+        part verificationHarness : VerificationHarness;
     }
 
     part victorios : VictoriOsSystem;

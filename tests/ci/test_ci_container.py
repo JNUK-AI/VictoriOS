@@ -110,6 +110,43 @@ class CiContainerTests(unittest.TestCase):
         script = ci_container._build_ctest_script(args)
         self.assertIn("-R 'webkit_format_check|sysml_verify'", script)
 
+    def test_resolve_ctest_jobs_handles_auto_explicit_cap_and_invalid(self) -> None:
+        auto_args = ci_container.build_parser().parse_args(["ctest"])
+        auto_jobs = ci_container._resolve_ctest_jobs(auto_args)
+        self.assertGreaterEqual(auto_jobs, 1)
+        self.assertLessEqual(auto_jobs, 8)
+        self.assertIn(f"-j {auto_jobs}", ci_container._build_ctest_script(auto_args))
+
+        explicit_args = ci_container.build_parser().parse_args(["ctest", "--jobs", "2"])
+        self.assertEqual(ci_container._resolve_ctest_jobs(explicit_args), 2)
+        self.assertIn("-j 2", ci_container._build_ctest_script(explicit_args))
+
+        capped4_args = ci_container.build_parser().parse_args(["ctest", "--jobs", "0", "--cpus", "4"])
+        self.assertEqual(ci_container._resolve_ctest_jobs(capped4_args), 4)
+        self.assertIn("-j 4", ci_container._build_ctest_script(capped4_args))
+
+        capped8_args = ci_container.build_parser().parse_args(["ctest", "--jobs", "0", "--cpus", "8"])
+        self.assertEqual(ci_container._resolve_ctest_jobs(capped8_args), 8)
+        self.assertIn("-j 8", ci_container._build_ctest_script(capped8_args))
+
+        bad_args = ci_container.build_parser().parse_args(["ctest", "--jobs", "-1"])
+        with self.assertRaises(RuntimeError):
+            ci_container._resolve_ctest_jobs(bad_args)
+
+    def test_cmakelists_declares_parallel_ctest_dependencies_locks_and_processors(self) -> None:
+        cmake_text = (ci_container.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        expected_lines = (
+            'set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)',
+            'set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)',
+            'set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)',
+            'set_tests_properties(code_standards_check PROPERTIES PROCESSORS 4)',
+            'set_tests_properties(ste100_style_check PROPERTIES DEPENDS doxygen_coverage_check)',
+            'set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu PROCESSORS 4)',
+            'set_tests_properties(sysml_verify PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS "host_coverage_check;doxygen_coverage_check;test_matrix_check" RESOURCE_LOCK qemu PROCESSORS 4)',
+        )
+        for line in expected_lines:
+            self.assertIn(line, cmake_text)
+
 
 if __name__ == "__main__":
     unittest.main()

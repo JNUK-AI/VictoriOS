@@ -1,6 +1,7 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/boot/BootInfo.hpp"
 #include "victorios/elf/ExecOps.hpp"
 #include "victorios/ipc/CNode.hpp"
 #include "victorios/mm/EdacPageTracker.hpp"
@@ -89,6 +90,37 @@ static_assert(victorios::mm::CacheFlushPolicy<X86CacheFlushPolicy>);
 /// @satisfies VICTORIOS-SMP-001-22
 inline constexpr size_t kEdacMaxTrackedPages = 512U;
 
+/// @brief Zero-initialised storage for live Active-Standby `blk.elf` failover and respawn.
+/// @satisfies VICTORIOS-SMP-001-22
+struct BlkStandbyStorage {
+    /// @brief Guarded 32 kB Ring-0 kernel stack for the Hot-Standby `blk.elf` replica.
+    GuardedStack<32768> kernelStack {};
+    /// @brief Thread control block for the live Hot-Standby `blk.elf` replica.
+    victorios::sched::ThreadControlBlock thread {};
+    /// @brief Root capability table for the output-gated Hot-Standby `blk.elf` replica.
+    victorios::ipc::CNode cnode {};
+    /// @brief Endpoint ID serving live `blk.elf` requests after failover promotion.
+    uint64_t liveEpId { 0ULL };
+    /// @brief Private closed-gate endpoint ID keeping Hot-Standby `blk.elf` quiescent.
+    uint64_t standbyEpId { 0ULL };
+    /// @brief Block server boot module descriptor retained for bounded respawn.
+    const victorios::boot::BootModule* mod { nullptr };
+    /// @brief Shared `vfs`-to-`blk` IPC buffer frame ID retained for respawn.
+    uint64_t vfsFrameId { 0ULL };
+    /// @brief Read-only ramdisk frame ID retained for fault-injection mode parsing.
+    uint64_t ramdiskFrameId { 0ULL };
+    /// @brief Atomic mirror of `blkFailover.isActive()` for lockless observer checks.
+    uint8_t activeAtomic { 0U };
+    /// @brief Atomic mirror of `blkFailover.isPromoted()` for lockless observer checks.
+    uint8_t promotedAtomic { 0U };
+    /// @brief Atomic mirror of `blkFailover.activeSlot()` (`0` or `1`).
+    uint8_t activeSlotAtomic { 0U };
+    /// @brief Atomic flag signalling pending failover from Primary to Standby `blk.elf`.
+    uint8_t failoverPending { 0U };
+    /// @brief Atomic flag requesting bounded Hot-Standby `blk.elf` respawn after promotion.
+    uint8_t respawnPending { 0U };
+};
+
 /// @brief Zero-initialised large kernel buffers stored in `.bss` to keep `kernel.elf` compact.
 /// @satisfies VICTORIOS-SMP-001-22
 struct KernelBssStorage {
@@ -121,6 +153,8 @@ struct KernelBssStorage {
     GuardedStack<32768> m6KernelStacks[7] {};
     /// @brief Guarded 32 kB Ring-0 kernel stack for the live `drv.elf` Hot-Standby replica.
     GuardedStack<32768> drvStandbyKernelStack {};
+    /// @brief Live Active-Standby `blk.elf` failover, stack, and capability state.
+    BlkStandbyStorage blkStandby {};
     /// @brief Guarded 32 kB Ring-0 kernel stacks for extra voted `net.elf` replicas (`1..3`).
     GuardedStack<32768> votedNetKernelStacks[3] {};
     /// @brief Thread control blocks for extra voted `net.elf` replicas (`1..3`).

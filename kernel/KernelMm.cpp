@@ -770,6 +770,12 @@ void unmapKernelStackGuards(victorios::mm::PageTableMapper<KernelPageBackend>& m
     for (size_t i = 0U; i < 7U; ++i) {
         (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.m6KernelStacks[i].guardAddr());
     }
+    (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.drvStandbyKernelStack.guardAddr());
+    (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.blkStandby.kernelStack.guardAddr());
+    for (size_t i = 0U; i < 3U; ++i) {
+        (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.votedNetKernelStacks[i].guardAddr());
+        (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.votedVfsKernelStacks[i].guardAddr());
+    }
     for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
         (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.spawnedKernelStacks[i].guardAddr());
     }

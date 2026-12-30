@@ -73,7 +73,13 @@ enum class LiveFaultInjectMode : uint8_t {
     /// @brief Inject silent data corruption into one live `TMR` `(3, 2, 1)` `vfs.elf` voter reply.
     VfsTmrSdc = 11U,
     /// @brief Inject a live scrub `EDAC UE` fault into `TMR` `(3, 2, 1)` `vfs.elf` voter slot `1`.
-    VfsTmrUe = 12U
+    VfsTmrUe = 12U,
+    /// @brief Inject a live scrub `EDAC UE` fault into Active-Standby `(1, 1, 1)` `blk.elf` primary.
+    BlkScrub = 13U,
+    /// @brief Stall Primary `blk.elf` while idle to trigger heartbeat watchdog expiry.
+    BlkIdleStall = 14U,
+    /// @brief Stall Primary `blk.elf` mid-`IPC` to trigger in-flight watchdog expiry.
+    BlkInflightStall = 15U
 };
 
 /// @brief Return true when `view` matches the null-terminated literal `lit` exactly.
@@ -135,6 +141,9 @@ constexpr LiveFaultInjectMode parseLiveFaultInjectMode(victorios::types::StringV
         { "vfs_standby_ue", LiveFaultInjectMode::VfsStandbyUe },
         { "vfs_tmr_sdc", LiveFaultInjectMode::VfsTmrSdc },
         { "vfs_tmr_ue", LiveFaultInjectMode::VfsTmrUe },
+        { "blk_scrub", LiveFaultInjectMode::BlkScrub },
+        { "blk_idle_stall", LiveFaultInjectMode::BlkIdleStall },
+        { "blk_inflight_stall", LiveFaultInjectMode::BlkInflightStall },
     };
     for (const ModeToken& entry : kTokens) {
         if (faultModeEquals(trimmed, entry.token)) {

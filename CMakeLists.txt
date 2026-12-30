@@ -302,6 +302,7 @@ set(KERNEL_CPP_UNITS
     KernelEdac
     KernelRedundancy
     KernelStandby
+    KernelBlkStandby
     KernelVotedIpc
     KernelVotedIpcLifecycle
     KernelVotedVfs

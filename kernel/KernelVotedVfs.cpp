@@ -192,10 +192,12 @@ int64_t callRealDownstreamServer(victorios::sched::ThreadControlBlock* cur, cons
     };
     int64_t rc = victorios::abi::kErrPipe;
     for (uint8_t attempt = 0U; attempt < 3U; ++attempt) {
+        kernelReply = victorios::ipc::IpcMessage {};
         copyIpcDataSlice(route.realBufPhys, route.replicaBufPhys, reqBytes);
-        rc = executeIpcCall(cur, realCap, reqCopy, kernelReply, allowGrant);
-        if ((rc != victorios::abi::kErrPipe) || (route.target != victorios::sys::VfsOutboundTarget::Driver)
-            || !isDrvStandbyActive()) {
+        rc                  = executeIpcCall(cur, realCap, reqCopy, kernelReply, allowGrant);
+        const bool retryDrv = (route.target == victorios::sys::VfsOutboundTarget::Driver) && isDrvStandbyActive();
+        const bool retryBlk = (route.target == victorios::sys::VfsOutboundTarget::Block) && isBlkStandbyActive();
+        if ((rc != victorios::abi::kErrPipe) || (!retryDrv && !retryBlk)) {
             break;
         }
     }

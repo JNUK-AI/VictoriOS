@@ -1,5 +1,6 @@
 #include "SyscallStubs.hpp"
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/fs/TarArchive.hpp"
 #include "victorios/hal/AhciBlock.hpp"
 #include "victorios/hal/LocalApic.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
@@ -20,23 +21,26 @@ static AhciController& ahciDriver() noexcept
 }
 
 /// @brief Map `AHCI` `MMIO` and `DMA` regions and initialise the block controller.
+/// @return True when the `AHCI` controller initialised cleanly.
 /// @satisfies VICTORIOS-SRV-BLK-001-01
-static void initializeAhciController() noexcept
+static bool initializeAhciController() noexcept
 {
     const int64_t dmaPhys = victorios::user::sysQueryFramePhys(4U);
     if (dmaPhys <= 0LL)
-        return;
+        return false;
     if ((victorios::user::sysMapFrame(3U, victorios::ipc::kBlkMmioAddr, true) != 0LL)
         || (victorios::user::sysMapFrame(4U, victorios::ipc::kBlkDmaAddr, true) != 0LL)) {
-        return;
+        return false;
     }
     uint8_t* dmaVirt = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kBlkDmaAddr));
-    if (ahciDriver().initialize(
+    if (!ahciDriver().initialize(
             static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys), 1U)) {
-        static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
-        (void)victorios::user::sysWriteDebug(kBlkOk, sizeof(kBlkOk) - 1U);
+        return false;
     }
+    static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
+    (void)victorios::user::sysWriteDebug(kBlkOk, sizeof(kBlkOk) - 1U);
+    return true;
 }
 
 /// @brief Execute a bounded sector read or write transfer against the `AHCI` driver.
@@ -110,6 +114,181 @@ static victorios::ipc::IpcMessage dispatchBlkRequest(
     return rep;
 }
 
+/// @brief Fault-injection and standby promotion state tracked by `blk.elf`.
+/// @satisfies VICTORIOS-REDUND-006-05
+struct BlkServerState {
+    /// @brief Fault-injection stall mode (`0` none, `1` idle stall, `2` in-flight stall).
+    uint8_t faultStallMode { 0U };
+    /// @brief True once this replica promoted from Hot-Standby after `-EINTR`.
+    bool promotedFromStandby { false };
+    /// @brief True once the one-shot stall fault injection triggered.
+    bool stallTriggered { false };
+};
+
+/// @brief Return true when `buf` contains the null-terminated ASCII token `needle`.
+/// @param buf Source buffer pointer.
+/// @param len Valid byte length of `buf`.
+/// @param needle Null-terminated ASCII literal to match.
+/// @return True when `needle` appears within `[0, len)`.
+/// @satisfies VICTORIOS-REDUND-006-05
+static bool blkBufferContainsLiteral(const uint8_t* buf, size_t len, const char* needle) noexcept
+{
+    size_t nlen = 0U;
+    while (needle[nlen] != '\0') {
+        ++nlen;
+    }
+    if ((buf == nullptr) || (nlen == 0U) || (len < nlen)) {
+        return false;
+    }
+    for (size_t i = 0U; i <= len - nlen; ++i) {
+        size_t j = 0U;
+        while ((j < nlen) && (static_cast<char>(buf[i + j]) == needle[j])) {
+            ++j;
+        }
+        if (j == nlen) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// @brief Parse optional `blk_idle_stall` or `blk_inflight_stall` mode from `ramdisk.tar` and drop slot `5`.
+/// @return Stall mode (`0` none, `1` idle stall, `2` in-flight stall).
+/// @satisfies VICTORIOS-REDUND-006-05
+static uint8_t parseBlkStallMode() noexcept
+{
+    const int64_t bytes = victorios::user::sysQueryFrameSize(5U);
+    uint8_t mode        = 0U;
+    if ((bytes > 0LL) && (victorios::user::sysMapFrame(5U, victorios::ipc::kDrvRamdiskAddr, false) == 0LL)) {
+        const uint8_t* const tarPtr
+            = __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(victorios::ipc::kDrvRamdiskAddr));
+        victorios::fs::TarEntryView entry {};
+        const victorios::types::Span<const uint8_t> tarSpan(tarPtr, static_cast<size_t>(bytes));
+        if (victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_fault_inject", entry)) {
+            if (blkBufferContainsLiteral(entry.data.data(), entry.data.size(), "blk_inflight_stall")) {
+                mode = 2U;
+            } else if (blkBufferContainsLiteral(entry.data.data(), entry.data.size(), "blk_idle_stall")) {
+                mode = 1U;
+            } else {
+                mode = 0U;
+            }
+        }
+    }
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - drop read-only ramdisk cap after parsing
+    (void)victorios::user::sysCapRevoke(5U);
+    return mode;
+}
+
+/// @brief Refresh the kernel redundancy heartbeat and return the recommended idle receive timeout.
+/// @return Receive timeout in scheduler ticks, or `0` when unmanaged.
+/// @satisfies VICTORIOS-REDUND-006-05
+static uint64_t refreshBlkHeartbeat() noexcept
+{
+    const int64_t wakeTicks = victorios::user::sysRedundancyHeartbeat();
+    return wakeTicks > 0LL ? static_cast<uint64_t>(wakeTicks) : 0ULL;
+}
+
+/// @brief Reply to the previous caller and wait for the next `blk.elf` request with optional timeout.
+/// @param hasPendingReply True when `pendingRep` holds a valid reply.
+/// @param pendingRep Previous reply message.
+/// @param req Output next incoming request message.
+/// @param timeoutTicks Idle receive deadline in ticks (`0` blocks indefinitely).
+/// @return Zero on success, or negative kernel errno.
+/// @satisfies VICTORIOS-REDUND-006-05
+static int64_t replyAndReceiveBlk(bool hasPendingReply, const victorios::ipc::IpcMessage& pendingRep,
+    victorios::ipc::IpcMessage& req, uint64_t timeoutTicks) noexcept
+{
+    if (!hasPendingReply) {
+        return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
+    }
+    if (timeoutTicks == 0ULL) {
+        return victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req);
+    }
+    if (victorios::user::sysIpcReply(&pendingRep) != 0LL) {
+        return victorios::abi::kErrIo;
+    }
+    return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
+}
+
+/// @brief Return true when the incoming block request arms a one-shot watchdog stall.
+/// @param state Active block server state.
+/// @param req Incoming block request message.
+/// @return True once on `BlkOp::WriteSectors` when stall injection is armed.
+/// @satisfies VICTORIOS-REDUND-006-05
+static bool shouldTriggerBlkStall(const BlkServerState& state, const victorios::ipc::IpcMessage& req) noexcept
+{
+    return (state.faultStallMode != 0U) && !state.promotedFromStandby && !state.stallTriggered
+        && (static_cast<victorios::ipc::BlkOp>(req.label) == victorios::ipc::BlkOp::WriteSectors);
+}
+
+/// @brief Spin indefinitely to simulate a wedged Primary `blk.elf` replica.
+/// @satisfies VICTORIOS-REDUND-006-05
+[[noreturn]] static void spinForeverForBlkStall() noexcept
+{
+    for (;;) {
+        asm volatile("pause");
+    }
+}
+
+/// @brief Initialise `AHCI` once hardware capabilities appear after promotion, exiting on failure.
+/// @param state Block server fault-injection and promotion state.
+/// @satisfies VICTORIOS-REDUND-006-05
+static void ensurePromotedAhciReady(BlkServerState& state) noexcept
+{
+    if (ahciDriver().isInitialized() || (victorios::user::sysQueryFramePhys(4U) <= 0LL)) {
+        return;
+    }
+    state.promotedFromStandby = true;
+    if (!initializeAhciController()) {
+        victorios::user::sysExit(3LL);
+    }
+}
+
+/// @brief Execute the `blk.elf` IPC loop with hybrid heartbeat refresh and promotion handling.
+/// @param blkBuf Mapped shared `IPC` buffer between `vfs.elf` and `blk.elf`.
+/// @param state Block server fault-injection and promotion state.
+/// @satisfies VICTORIOS-REDUND-006-05
+[[noreturn]] static void runBlkLoop(victorios::ipc::SharedIpcBuffer& blkBuf, BlkServerState& state) noexcept
+{
+    uint64_t idleTimeoutTicks = refreshBlkHeartbeat();
+    bool hasPendingReply      = false;
+    victorios::ipc::IpcMessage pendingRep {};
+    for (;;) {
+        victorios::ipc::IpcMessage req {};
+        const int64_t rc = replyAndReceiveBlk(hasPendingReply, pendingRep, req, idleTimeoutTicks);
+        if ((rc == victorios::abi::kErrTimedOut) || (rc == victorios::abi::kErrIntr)) {
+            hasPendingReply = false;
+            if (rc == victorios::abi::kErrIntr) {
+                idleTimeoutTicks          = refreshBlkHeartbeat();
+                state.promotedFromStandby = true;
+            }
+            ensurePromotedAhciReady(state);
+            idleTimeoutTicks = refreshBlkHeartbeat();
+            continue;
+        }
+        if (rc != 0LL) {
+            victorios::user::sysExit(2LL);
+        }
+        ensurePromotedAhciReady(state);
+        const bool hitStall = shouldTriggerBlkStall(state, req);
+        if (hitStall && (state.faultStallMode == 2U)) {
+            state.stallTriggered = true;
+            spinForeverForBlkStall();
+        }
+        pendingRep      = dispatchBlkRequest(blkBuf, req);
+        hasPendingReply = true;
+        if (idleTimeoutTicks != 0ULL) {
+            idleTimeoutTicks = refreshBlkHeartbeat();
+        }
+        if (hitStall && (state.faultStallMode == 1U)) {
+            state.stallTriggered = true;
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - reply before intentional idle stall
+            (void)victorios::user::sysIpcReply(&pendingRep);
+            spinForeverForBlkStall();
+        }
+    }
+}
+
 /// @brief Ring-3 entry point for the `AHCI` persistent block storage server (`blk.elf`).
 /// @satisfies VICTORIOS-SRV-BLK-001-01
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry()
@@ -121,18 +300,10 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
 
     victorios::ipc::SharedIpcBuffer* blkBuf
         = __builtin_bit_cast(victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(victorios::ipc::kVfsBlkBufAddr));
-    initializeAhciController();
-
-    bool hasPendingReply = false;
-    victorios::ipc::IpcMessage pendingRep {};
-    for (;;) {
-        victorios::ipc::IpcMessage req {};
-        const int64_t rc = hasPendingReply ? victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req)
-                                           : victorios::user::sysIpcReceive(1U, &req);
-        if (rc != 0LL)
-            victorios::user::sysExit(2LL);
-
-        pendingRep      = dispatchBlkRequest(*blkBuf, req);
-        hasPendingReply = true;
+    BlkServerState state {};
+    state.faultStallMode = parseBlkStallMode();
+    if ((victorios::user::sysQueryFramePhys(4U) > 0LL) && !initializeAhciController()) {
+        victorios::user::sysExit(3LL);
     }
+    runBlkLoop(*blkBuf, state);
 }

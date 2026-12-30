@@ -178,7 +178,12 @@ bool populateM6CoreCNodes(const M6IpcResources& res, uint64_t ramdiskFrameId) no
         { 5U, 2U, kMem, kRw, st.clientPoolFrameIds[0], 0ULL },
         { 6U, 1U, kEp, kAll, res.initEpId, 0ULL },
     };
-    return insertM6CapEntries(entries);
+    if (!insertM6CapEntries(entries)) {
+        return false;
+    }
+    const bool blkNeedsRamdisk = (st.drvLiveFaultInjectMode == victorios::sys::LiveFaultInjectMode::BlkIdleStall)
+        || (st.drvLiveFaultInjectMode == victorios::sys::LiveFaultInjectMode::BlkInflightStall);
+    return !blkNeedsRamdisk || st.m6CNodes[1].insert(5U, makeM6Cap(kMem, kRd, ramdiskFrameId, 0ULL));
 }
 
 /// @brief Mint `PS/2` single-port and optional framebuffer capabilities into `drv.elf` (`CNode[0]`).
@@ -482,8 +487,7 @@ namespace {
 /// @satisfies VICTORIOS-VTY-002-03
 bool isPrimaryDrvReplaced(size_t i) noexcept
 {
-    return ((i == 0U) && isDrvStandbyActive()) || ((i == 2U) && isVotedVfsActive())
-        || ((i == 3U) && isVotedNetActive());
+    return isM6SlotRedundancyManaged(i);
 }
 
 /// @brief Restart any crashed `M6` server thread eligible under `m6Supervisor`.
@@ -547,7 +551,7 @@ bool isM6EnsembleActive(const victorios::sys::InitSupervisor& m6Supervisor) noex
     KernelState& st = kernelState();
     for (size_t i = 0U; i < 6U; ++i) {
         if (isPrimaryDrvReplaced(i)) {
-            if (i == 0U ? !isActiveDrvExited() : (i == 2U ? isVotedVfsEnsembleActive() : isVotedNetEnsembleActive()))
+            if (isM6RedundancySlotActive(i))
                 return true;
             continue;
         }
@@ -649,9 +653,7 @@ bool populateM6Scheduler(uint32_t onlineCpus) noexcept
         if (!st.scheduler.addThread(&st.m6Threads[i]))
             return false;
     }
-    if (isDrvStandbyActive() && !st.scheduler.addThread(&st.drvStandbyThread))
-        return false;
-    return registerVotedNetInScheduler() && registerVotedVfsInScheduler();
+    return registerM6RedundancyInScheduler();
 }
 
 /// @brief Drive the BSP supervision and scheduling loop until all M6 threads exit.
@@ -665,18 +667,10 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
     KernelState& st = kernelState();
     for (;;) {
         reclaimPendingAddressSpaces();
-        maybeInjectLiveDrvUeFault();
-        maybeInjectLiveVotedNetUeFault();
-        maybeInjectLiveVotedVfsUeFault();
-        maybeInjectLiveUserSigBusFault();
-        serviceDrvStandbyFailover(userSpace);
-        serviceVotedNetQuarantine();
-        serviceVotedVfsQuarantine();
+        serviceM6RedundancyAndFaults(userSpace);
         superviseM6Servers(userSpace, serverMods, m6Supervisor);
         if (!isM6EnsembleActive(m6Supervisor)) {
-            shutdownUnpromotedDrvStandby();
-            shutdownUnpromotedVotedNetReplicas();
-            shutdownUnpromotedVotedVfsReplicas();
+            shutdownM6RedundancyReplicas();
             if (st.m6Threads[6].state != victorios::sched::ThreadState::Exited) {
                 victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
                 victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
@@ -711,12 +705,8 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
 /// @satisfies VICTORIOS-ABI-001-11
 bool didM6SlotExitZero(size_t i) noexcept
 {
-    if ((i == 0U) && isDrvStandbyActive())
-        return didActiveDrvExitZero();
-    if ((i == 2U) && isVotedVfsActive())
-        return didVotedVfsExitZero();
-    if ((i == 3U) && isVotedNetActive())
-        return didVotedNetExitZero();
+    if (isM6SlotRedundancyManaged(i))
+        return didM6RedundancySlotExitZero(i);
     const victorios::sched::ThreadControlBlock& t = kernelState().m6Threads[i];
     return (t.state == victorios::sched::ThreadState::Exited) && (t.exitCode == 0LL);
 }
@@ -745,7 +735,12 @@ bool initM6EnsembleAndCaps(KernelPageBackend& pageBackend,
     const M6IpcResources& res, victorios::sys::InitSupervisor& m6Supervisor) noexcept
 {
     const victorios::boot::BootModule* serverMods[5] { cfg.drvMod, cfg.blkMod, cfg.vfsMod, cfg.netMod, cfg.posixMod };
+    const victorios::sys::LiveFaultInjectMode mode = kernelState().drvLiveFaultInjectMode;
+    const bool blkNeedsRamdisk                     = (mode == victorios::sys::LiveFaultInjectMode::BlkIdleStall)
+        || (mode == victorios::sys::LiveFaultInjectMode::BlkInflightStall);
     const DrvStandbyLaunchSpec standbySpec { serverMods[0], res.drvEpId, res.vfsDrvFrameId, cfg.ramdiskFrameId };
+    const BlkStandbyLaunchSpec blkSpec { serverMods[1], res.blkEpId, res.vfsBlkFrameId,
+        blkNeedsRamdisk ? cfg.ramdiskFrameId : 0ULL };
     const VotedNetLaunchSpec votedSpec { serverMods[3], res.netEpId, res.posixNetFrameId,
         { res.extraNetFrameIds[0], res.extraNetFrameIds[1], res.extraNetFrameIds[2] } };
     const VotedVfsLaunchSpec vfsSpec { serverMods[2], res.vfsEpId, res.drvEpId, res.blkEpId, res.posixVfsFrameId,
@@ -753,7 +748,8 @@ bool initM6EnsembleAndCaps(KernelPageBackend& pageBackend,
         { res.extraVfsFrameIds[0], res.extraVfsFrameIds[1], res.extraVfsFrameIds[2] } };
     return populateM6CoreCNodes(res, cfg.ramdiskFrameId) && populateM6DeviceCNodes()
         && populateM6PoolAndWorkerCNodes(res) && initM6ServerThreads(userSpace, serverMods, cfg.initMod, m6Supervisor)
-        && initDrvStandbyReplica(userSpace, standbySpec) && initVotedNetReplicas(pageBackend, userSpace, votedSpec)
+        && initDrvStandbyReplica(userSpace, standbySpec) && initBlkStandbyReplica(userSpace, blkSpec)
+        && initVotedNetReplicas(pageBackend, userSpace, votedSpec)
         && initVotedVfsReplicas(pageBackend, userSpace, vfsSpec) && initM6ClientThread(pageBackend, userSpace, cfg);
 }
 /// @brief Launch the Milestone 6 (`M6`) server ensemble and execute the configured program.
@@ -788,9 +784,7 @@ bool runM6Program(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpac
     driveM6BspLoop(userSpace, serverMods, m6Supervisor);
     drainApsAfterM6(onlineCpus);
     const bool allZero = verifyAllM6ThreadsExitedZero();
-    reclaimDrvStandbyAfterDrain();
-    reclaimVotedNetAfterDrain();
-    reclaimVotedVfsAfterDrain();
+    reclaimM6RedundancyAfterDrain();
     reclaimPendingAddressSpaces();
     return allZero;
 }

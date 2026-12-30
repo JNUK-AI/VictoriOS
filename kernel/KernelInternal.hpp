@@ -446,6 +446,8 @@ struct KernelState {
     uint64_t drvRamdiskFrameId { 0ULL };
     /// @brief Active-Standby `drv.elf` failover state machine (guarded by `redundancyLock`).
     victorios::sys::StandbyFailoverController drvFailover VICTORIOS_GUARDED_BY(redundancyLock) {};
+    /// @brief Active-Standby `blk.elf` failover state machine (guarded by `redundancyLock`).
+    victorios::sys::StandbyFailoverController blkFailover VICTORIOS_GUARDED_BY(redundancyLock) {};
     /// @brief Atomic mirror of `drvFailover.isActive()` for lockless observer checks.
     uint8_t drvStandbyActiveAtomic { 0U };
     /// @brief Atomic mirror of `drvFailover.isPromoted()` for lockless observer checks.

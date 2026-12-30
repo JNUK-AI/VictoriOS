@@ -390,4 +390,109 @@ void maybeInjectLiveVotedVfsUeFault() noexcept;
 /// @satisfies VICTORIOS-REDUND-005-11
 void reclaimVotedVfsAfterDrain() noexcept;
 
+/// @brief Parameters used to launch the output-gated Hot-Standby `blk.elf` replica.
+/// @satisfies VICTORIOS-REDUND-006-04
+struct BlkStandbyLaunchSpec {
+    /// @brief Block server boot module descriptor.
+    const victorios::boot::BootModule* blkMod { nullptr };
+    /// @brief Live endpoint ID serving `blk.elf` requests after promotion.
+    uint64_t blkEpId { 0ULL };
+    /// @brief Shared `vfs`-to-`blk` IPC buffer frame ID.
+    uint64_t vfsBlkFrameId { 0ULL };
+    /// @brief Read-only ramdisk module frame ID.
+    uint64_t ramdiskFrameId { 0ULL };
+};
+
+/// @brief Spawn the output-gated Hot-Standby `blk.elf` replica when group `2` configures a standby.
+/// @param userSpace Active user address-space helper.
+/// @param spec Launch resources for the standby block server replica.
+/// @return True when standby setup succeeded or was not requested by policy.
+/// @satisfies VICTORIOS-REDUND-006-04
+bool initBlkStandbyReplica(
+    victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace, const BlkStandbyLaunchSpec& spec) noexcept;
+
+/// @brief Return the currently active `blk.elf` replica slot index (`0` or `1`).
+/// @return Active replica slot index.
+/// @satisfies VICTORIOS-REDUND-006-04
+uint8_t activeBlkSlot() noexcept;
+
+/// @brief Return the `ThreadControlBlock` bound to `blk.elf` replica slot `slot`.
+/// @param slot Replica slot index (`0` or `1`).
+/// @return Mutable thread control block reference.
+/// @satisfies VICTORIOS-REDUND-006-04
+victorios::sched::ThreadControlBlock& blkThreadForSlot(uint8_t slot) noexcept;
+
+/// @brief Return true when the currently active `blk.elf` replica has exited.
+/// @return Exited state flag for the active block server slot.
+/// @satisfies VICTORIOS-REDUND-006-04
+bool isActiveBlkExited() noexcept;
+
+/// @brief Return true when the currently active `blk.elf` replica exited with status zero.
+/// @return Clean-exit status flag for the active block server slot.
+/// @satisfies VICTORIOS-REDUND-006-04
+bool didActiveBlkExitZero() noexcept;
+
+/// @brief Return true atomically when a Hot-Standby `blk.elf` replica is active for this `M6` pass.
+/// @return Active block standby flag.
+/// @satisfies VICTORIOS-REDUND-006-04
+bool isBlkStandbyActive() noexcept;
+
+/// @brief Return true atomically once Hot-Standby `blk.elf` owns `blkStandby.liveEpId`.
+/// @return Promoted block standby flag.
+/// @satisfies VICTORIOS-REDUND-006-04
+bool isBlkStandbyPromoted() noexcept;
+
+/// @brief Execute revoke-before-promote failover and bounded standby respawn for `blk.elf`.
+/// @param userSpace Active user address-space helper used for standby respawn.
+/// @satisfies VICTORIOS-REDUND-006-04
+void serviceBlkStandbyFailover(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept;
+
+/// @brief Inject a live scrub `EDAC UE` fault into the quiescent Primary `blk.elf` when armed.
+/// @satisfies VICTORIOS-REDUND-006-04
+void maybeInjectLiveBlkUeFault() noexcept;
+
+/// @brief Stop an unpromoted Hot-Standby `blk.elf` replica before APs drain at Milestone 6 shutdown.
+/// @satisfies VICTORIOS-REDUND-006-07
+void shutdownUnpromotedBlkStandby() noexcept;
+
+/// @brief Reclaim standby `blk.elf` `EDAC`, scheduler, FPU, and `PML4` state after APs return to idle.
+/// @satisfies VICTORIOS-REDUND-006-07
+void reclaimBlkStandbyAfterDrain() noexcept;
+
+/// @brief Return true when Milestone 6 server slot `i` (`0..4`) uses live redundancy supervision.
+/// @param i Server slot index (`0..4`).
+/// @return True when cold restart must skip slot `i`.
+/// @satisfies VICTORIOS-REDUND-006-07
+bool isM6SlotRedundancyManaged(size_t i) noexcept;
+
+/// @brief Return true while the live redundancy ensemble for Milestone 6 slot `i` remains active.
+/// @param i Managed server slot index (`0..4`).
+/// @return True when at least one active replica has not exited.
+/// @satisfies VICTORIOS-REDUND-006-07
+bool isM6RedundancySlotActive(size_t i) noexcept;
+
+/// @brief Return true when the live redundancy ensemble for Milestone 6 slot `i` exited zero.
+/// @param i Managed server slot index (`0..4`).
+/// @return Clean-exit status flag for slot `i`.
+/// @satisfies VICTORIOS-REDUND-006-07
+bool didM6RedundancySlotExitZero(size_t i) noexcept;
+
+/// @brief Register all active live standby and voted replica threads in the global scheduler.
+/// @return True when every active replica thread was scheduled cleanly.
+/// @satisfies VICTORIOS-REDUND-006-07
+bool registerM6RedundancyInScheduler() noexcept;
+
+/// @brief Run live fault injection, standby failover, and voted quarantine checks on BSP ticks.
+/// @param userSpace Active user address-space helper.
+/// @satisfies VICTORIOS-REDUND-006-07
+void serviceM6RedundancyAndFaults(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept;
+
+/// @brief Stop all unpromoted standby and voted replica threads before AP drain.
+/// @satisfies VICTORIOS-REDUND-006-07
+void shutdownM6RedundancyReplicas() noexcept;
+
+/// @brief Reclaim all standby and voted replica state after APs drain at Milestone 6 exit.
+/// @satisfies VICTORIOS-REDUND-006-07
+void reclaimM6RedundancyAfterDrain() noexcept;
+
 } // namespace victorios::kernel

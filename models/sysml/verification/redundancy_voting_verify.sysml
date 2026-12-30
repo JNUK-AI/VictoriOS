@@ -456,4 +456,155 @@ package VictoriosRedundancyVotingVerify {
             verify requirement req : LiveVotedVfsAndEdacContainmentLeaf11;
         }
     }
+
+    verification def TraceRedund006 {
+        doc /* Traces parent requirement VICTORIOS-REDUND-006 to live block standby failover and watchdogs. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelBlkStandby.cpp, kernel/KernelReliability.hpp, kernel/KernelRedundancy.cpp, userspace/blk/BlkMain.cpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/redundancy_group_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdog;
+        }
+    }
+
+    verification def TraceRedund00601 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-006-01 to KernelBlkStandby.cpp slot and revoke helpers. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006-01";
+            parentRequirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelBlkStandby.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf01;
+        }
+    }
+
+    verification def TraceRedund00602 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-006-02 to KernelBlkStandby.cpp promotion and respawn. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006-02";
+            parentRequirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelBlkStandby.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf02;
+        }
+    }
+
+    verification def TraceRedund00603 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-006-03 to KernelBlkStandby.cpp lifecycle and fault hooks. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006-03";
+            parentRequirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelBlkStandby.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf03;
+        }
+    }
+
+    verification def TraceRedund00604 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-006-04 to KernelReliability.hpp block standby declarations. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006-04";
+            parentRequirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelReliability.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf04;
+        }
+    }
+
+    verification def TraceRedund00605 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-006-05 to BlkMain.cpp heartbeat and stall logic. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006-05";
+            parentRequirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/blk/BlkMain.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf05;
+        }
+    }
+
+    verification def TraceRedund00606 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-006-06 to KernelRedundancy.cpp unified M6 helpers. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006-06";
+            parentRequirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelRedundancy.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf06;
+        }
+    }
+
+    verification def TraceRedund00607 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-006-07 to KernelReliability.hpp unified M6 declarations. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-006-07";
+            parentRequirementId = "VICTORIOS-REDUND-006";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelReliability.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveBlkStandbyFailoverAndWatchdogLeaf07;
+        }
+    }
 }

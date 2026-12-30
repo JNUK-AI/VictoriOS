@@ -44,9 +44,8 @@ bool revokeSlotIfPresent(victorios::ipc::CNode& cnode, uint32_t slot) noexcept
 bool isDrvStandbyConfigured() noexcept
 {
     KernelState& st = kernelState();
-    if (!st.redundancyInitialized) {
+    if (!st.redundancyInitialized)
         return false;
-    }
     victorios::smp::ScopedLockGuard guard(st.redundancyLock);
     const victorios::sys::RedundancyGroup* const grp = kernelBss().redundancyTable.findGroup(kDrvGroupServiceId);
     return (grp != nullptr) && grp->active && (grp->spec.standbys >= 1U) && (grp->spec.voters == 1U);
@@ -136,9 +135,8 @@ bool registerLiveDrvPairInTable() noexcept
     victorios::smp::ScopedLockGuard guard(st.redundancyLock);
     victorios::sys::RedundancyGroupTable<victorios::sys::kMaxRedundancyGroups>& table = kernelBss().redundancyTable;
     const victorios::sys::RedundancyGroup* const existing = table.findGroup(kDrvGroupServiceId);
-    if (existing == nullptr) {
+    if (existing == nullptr)
         return false;
-    }
     const victorios::sys::RedundancyGroupSpec spec = existing->spec;
     const uint32_t cpus                            = st.configuredCpuCount == 0U ? 1U : st.configuredCpuCount;
     const uint64_t nowTick                         = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
@@ -174,9 +172,8 @@ void revokePrimaryDrvStage(uint8_t slot, bool reportCrashFault) noexcept
     victorios::smp::ScopedPreDisabledLockGuard cnodeGuard(st.cnodeLock);
     const uint32_t revokeSlots[] { 1U, 4U, 5U, 6U, 7U, 8U };
     for (const uint32_t capSlot : revokeSlots) {
-        if (!revokeSlotIfPresent(cnode, capSlot)) {
+        if (!revokeSlotIfPresent(cnode, capSlot))
             failBoot("[VICTORIOS] Primary drv cap revoke: FAIL\n");
-        }
     }
     victorios::ipc::Endpoint* const ep = validEp ? st.objectTable.endpointAt(epIdx) : nullptr;
     if ((ep != nullptr) && !ep->unlinkThread(&tcb)) {
@@ -185,9 +182,8 @@ void revokePrimaryDrvStage(uint8_t slot, bool reportCrashFault) noexcept
         tcb.waitingForReply  = false;
         tcb.awaitedServerTid = victorios::sched::kInvalidTid;
     }
-    if (tcb.state != victorios::sched::ThreadState::Exited) {
+    if (tcb.state != victorios::sched::ThreadState::Exited)
         st.scheduler.exitThread(&tcb, -1LL);
-    }
 }
 
 /// @brief Unregister `EDAC` and enqueue `PML4` destruction for an unscheduled `drv.elf` slot.
@@ -239,18 +235,16 @@ void promoteStandbyDrvReplica(uint8_t newActiveSlot, bool armRespawn) noexcept
             && cnode.insert(
                 1U, makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvLiveEpId))
             && grantStandbyHardwareOutputCaps(cnode);
-        if (!gateOk) {
+        if (!gateOk)
             failBoot("[VICTORIOS] Standby drv gate promote: FAIL\n");
-        }
         __atomic_store_n(&st.drvActiveSlotAtomic, newActiveSlot, __ATOMIC_RELEASE);
         __atomic_store_n(&st.drvStandbyPromotedAtomic, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
-        if (armRespawn) {
+        if (armRespawn)
             __atomic_store_n(&st.drvRespawnPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
-        }
-        if ((tcb.state == victorios::sched::ThreadState::Blocked) && !st.scheduler.wakeThread(tcb.tid)) {
+        tcb.wakeTimedOut = false;
+        if ((tcb.state == victorios::sched::ThreadState::Blocked) && !st.scheduler.wakeThread(tcb.tid))
             failBoot("[VICTORIOS] Standby drv wake: FAIL\n");
-        }
     }
     kickAllAps();
     g_console.writeString("[VICTORIOS] Live drv Active-Standby failover: OK\n");
@@ -295,7 +289,16 @@ void handleExhaustedStandbyCrash(uint8_t activeSlot) noexcept
     if (!crashed || (__atomic_load_n(&tcb.onCpu, __ATOMIC_ACQUIRE) != 0U) || !finalizePrimaryDrvTeardown(activeSlot))
         return;
     if (activeSlot == 1U) {
+        const DrvStandbyLaunchSpec spec { st.drvStandbyMod, st.drvLiveEpId, st.drvVfsFrameId, st.drvRamdiskFrameId };
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        victorios::smp::ScopedLockGuard cnodeGuard(st.cnodeLock);
+        const bool restored = populateClosedStandbyCNode(st.m6CNodes[0], spec)
+            && revokeSlotIfPresent(st.m6CNodes[0], 1U)
+            && st.m6CNodes[0].insert(
+                1U, makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvLiveEpId))
+            && grantStandbyHardwareOutputCaps(st.m6CNodes[0]);
+        if (!restored)
+            failBoot("[VICTORIOS] Drv cold-restart CNode restore: FAIL\n");
         st.m6Threads[0].state        = victorios::sched::ThreadState::Exited;
         st.m6Threads[0].exitCode     = -1LL;
         st.m6Threads[0].pml4Physical = 0ULL;
@@ -327,13 +330,11 @@ bool finishStandbyRespawn(uint8_t deadSlot, victorios::sched::ThreadControlBlock
                     kDrvGroupServiceId, deadSlot, dead.tid, dead.pml4Physical, nowTick)
             && st.drvFailover.completeStandbyRespawn(dead.pml4Physical);
     }
-    if (!armed) {
+    if (!armed)
         return false;
-    }
     victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
-    if (!st.scheduler.addThread(&dead)) {
+    if (!st.scheduler.addThread(&dead))
         failBoot("[VICTORIOS] Standby drv respawn sched: FAIL\n");
-    }
     return true;
 }
 
@@ -357,9 +358,8 @@ void tryRespawnDrvStandby(victorios::mm::UserAddressSpace<KernelPageBackend>& us
         handleExhaustedStandbyCrash(activeSlot);
         return;
     }
-    if (!canSafelyRespawnSlot(activeSlot, deadSlot)) {
+    if (!canSafelyRespawnSlot(activeSlot, deadSlot))
         return;
-    }
     const DrvStandbyLaunchSpec spec { st.drvStandbyMod, st.drvLiveEpId, st.drvVfsFrameId, st.drvRamdiskFrameId };
     victorios::ipc::CNode& deadCNode           = drvCNodeForSlot(deadSlot);
     victorios::sched::ThreadControlBlock& dead = drvThreadForSlot(deadSlot);
@@ -385,18 +385,16 @@ void tryRespawnDrvStandby(victorios::mm::UserAddressSpace<KernelPageBackend>& us
 bool corruptSlotWords(const victorios::mm::EdacPageSlot& slot, KernelPageBackend& backend) noexcept
 {
     uint64_t* const words = static_cast<uint64_t*>(backend.physToVirt(slot.physAddr));
-    if (words == nullptr) {
+    if (words == nullptr)
         return false;
-    }
     if (slot.codec == victorios::mm::EdacCodec::SecDed64) {
         words[3] ^= (1ULL << 5U) | (1ULL << 37U);
         return true;
     }
     if (slot.codec == victorios::mm::EdacCodec::ReplicaCrc) {
         uint64_t* const repWords = static_cast<uint64_t*>(backend.physToVirt(slot.replicaPhys));
-        if (repWords == nullptr) {
+        if (repWords == nullptr)
             return false;
-        }
         words[3] ^= (1ULL << 5U);
         repWords[3] ^= (1ULL << 5U);
         return true;
@@ -659,14 +657,12 @@ bool readyToPlantDrvFault(victorios::sys::LiveFaultInjectMode mode, uint8_t curS
         bothQuiescent = (activeTcb.state == victorios::sched::ThreadState::Blocked)
             && (standbyTcb.state == victorios::sched::ThreadState::Blocked);
     }
-    if (!bothQuiescent || (st.activePageBackend == nullptr)) {
+    if (!bothQuiescent || (st.activePageBackend == nullptr))
         return false;
-    }
     if (mode == victorios::sys::LiveFaultInjectMode::DoubleScrub) {
         --st.drvDoubleScrubRemaining;
-        if (st.drvDoubleScrubRemaining == 0U) {
+        if (st.drvDoubleScrubRemaining == 0U)
             st.drvLiveFaultInjectMode = victorios::sys::LiveFaultInjectMode::None;
-        }
     } else {
         st.drvLiveFaultInjectMode = victorios::sys::LiveFaultInjectMode::None;
     }
@@ -684,15 +680,12 @@ bool plantServerUeForScrub(uint64_t targetPml4) noexcept
     const victorios::mm::EdacPageSlot* fallback = nullptr;
     for (size_t i = 0U; i < kEdacMaxTrackedPages; ++i) {
         const victorios::mm::EdacPageSlot* const slot = kernelBss().edacTracker.slotAt(i);
-        if (!isBaseDrvFaultSlot(slot, targetPml4)) {
+        if (!isBaseDrvFaultSlot(slot, targetPml4))
             continue;
-        }
-        if (slot->readOnly) {
+        if (slot->readOnly)
             return corruptSlotWords(*slot, *st.activePageBackend);
-        }
-        if ((fallback == nullptr) && slot->sealed) {
+        if ((fallback == nullptr) && slot->sealed)
             fallback = slot;
-        }
     }
     return (fallback != nullptr) && corruptSlotWords(*fallback, *st.activePageBackend);
 }

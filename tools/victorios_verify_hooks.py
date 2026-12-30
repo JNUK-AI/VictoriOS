@@ -273,16 +273,91 @@ def _audit_c_abi_file_lengths(source_root: pathlib.Path, max_lines: int = 800) -
     return checked
 
 
+def _parse_struct_bodies(header_text: str) -> dict[str, str]:
+    """Extract top-level struct bodies from KernelBss.hpp keyed by struct name."""
+    bodies: dict[str, str] = {}
+    for match in re.finditer(r"\bstruct\s+(?:alignas\([^)]*\)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\{", header_text):
+        name = match.group(1)
+        depth = 1
+        pos = match.end()
+        while pos < len(header_text) and depth > 0:
+            char = header_text[pos]
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+            pos += 1
+        bodies[name] = header_text[match.end() : pos - 1]
+    return bodies
+
+
+def _collect_guarded_stack_paths(
+    struct_name: str,
+    bodies: dict[str, str],
+    prefix: str,
+    seen: set[str],
+) -> list[str]:
+    """Recursively collect dotted bss member paths for every GuardedStack field."""
+    if struct_name in seen or struct_name not in bodies:
+        return []
+    next_seen = seen | {struct_name}
+    paths: list[str] = []
+    body = bodies[struct_name]
+    for match in re.finditer(r"\bGuardedStack<[^>]+>\s+([A-Za-z_][A-Za-z0-9_]*)", body):
+        paths.append(f"{prefix}{match.group(1)}")
+    for field_match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*\}\s*;", body):
+        field_type, field_name = field_match.group(1), field_match.group(2)
+        if field_type in bodies and not field_type.startswith("GuardedStack"):
+            paths.extend(_collect_guarded_stack_paths(field_type, bodies, f"{prefix}{field_name}.", next_seen))
+    return paths
+
+
+def _extract_function_body(source_text: str, func_name: str) -> str:
+    """Extract the brace-delimited body of func_name from C++ source text."""
+    match = re.search(rf"\b{func_name}\s*\([^)]*\)[^{{]*\{{", source_text)
+    if not match:
+        raise RuntimeError(f"Missing function '{func_name}' in kernel/KernelMm.cpp")
+    depth = 1
+    pos = match.end()
+    while pos < len(source_text) and depth > 0:
+        if source_text[pos] == "{":
+            depth += 1
+        elif source_text[pos] == "}":
+            depth -= 1
+        pos += 1
+    return source_text[match.end() : pos - 1]
+
+
+def _audit_guarded_stacks(source_root: pathlib.Path) -> int:
+    """Verify every GuardedStack field in KernelBss.hpp is unmapped in unmapKernelStackGuards."""
+    bss_path = source_root / "kernel" / "KernelBss.hpp"
+    mm_path = source_root / "kernel" / "KernelMm.cpp"
+    bodies = _parse_struct_bodies(bss_path.read_text(encoding="utf-8"))
+    stack_paths = _collect_guarded_stack_paths("KernelBssStorage", bodies, "", set())
+    if not stack_paths:
+        raise RuntimeError("No GuardedStack members found in kernel/KernelBss.hpp")
+    unmap_body = _extract_function_body(mm_path.read_text(encoding="utf-8"), "unmapKernelStackGuards")
+    missing = [
+        f"bss.{path}"
+        for path in stack_paths
+        if not re.search(rf"\bbss\.{re.escape(path)}(?:\[[^\]]+\])?\.guardAddr\(\)", unmap_body)
+    ]
+    _fail_if_nonempty(missing, "Unmapped GuardedStack guard page", "GuardedStack audit failed", "missing unmaps")
+    print(f"[PASS] GuardedStack unmap audit verified ({len(stack_paths)} stack declarations)")
+    return len(stack_paths)
+
+
 def extra_sysml_audits(
     source_root: pathlib.Path,
     trace_rows: list[dict[str, Any]],
     orphan_audit: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run VictoriOS manual page, symbolic BMC, @satisfies, and C-ABI length audits."""
+    """Run VictoriOS manual page, symbolic BMC, @satisfies, C-ABI length, and GuardedStack audits."""
     del orphan_audit
     return {
         "man_page_audit": {"pages_verified": _audit_man_pages(source_root)},
         "symbolic_bmc_audit": {"harnesses_verified": _audit_required_bmc_headers(source_root)},
         "satisfies_audit": {"citations_verified": _audit_satisfies_tags(source_root, trace_rows)},
         "c_abi_file_length_audit": {"files_verified": _audit_c_abi_file_lengths(source_root)},
+        "guarded_stack_audit": {"stacks_verified": _audit_guarded_stacks(source_root)},
     }

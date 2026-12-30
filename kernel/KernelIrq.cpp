@@ -87,10 +87,13 @@ void chargeTimerTick(uint32_t cpuId, bool fromUser) noexcept
 /// @satisfies VICTORIOS-REDUND-004-10
 static bool shouldPreemptForDrvFailover(uint32_t cpuId, const victorios::sched::ThreadControlBlock* outPrev) noexcept
 {
-    const KernelState& st = kernelState();
+    const KernelState& st       = kernelState();
+    const BlkStandbyStorage& bs = kernelBss().blkStandby;
     return (cpuId == 0U) && (outPrev != &st.bootstrapThread)
         && ((__atomic_load_n(&st.drvFailoverPending, __ATOMIC_ACQUIRE) != 0U)
             || (__atomic_load_n(&st.drvRespawnPending, __ATOMIC_ACQUIRE) != 0U)
+            || (__atomic_load_n(&bs.failoverPending, __ATOMIC_ACQUIRE) != 0U)
+            || (__atomic_load_n(&bs.respawnPending, __ATOMIC_ACQUIRE) != 0U)
             || (__atomic_load_n(&st.votedNetPendingQuarantineMask, __ATOMIC_ACQUIRE) != 0U)
             || (__atomic_load_n(&st.votedVfsPendingQuarantineMask, __ATOMIC_ACQUIRE) != 0U));
 }

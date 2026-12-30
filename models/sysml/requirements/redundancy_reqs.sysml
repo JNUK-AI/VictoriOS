@@ -421,4 +421,84 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The kernel reliability header shall declare voted VFS execution, quarantine, shutdown, and fault hooks. */
     }
+
+    requirement def <'VICTORIOS-REDUND-006'> LiveBlkStandbyFailoverAndWatchdog {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-006";
+            normType = "shall";
+        }
+        doc /* The redundancy subsystem shall run Active-Standby failover, respawn, and watchdogs for the block server. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-006-01'> LiveBlkStandbyFailoverAndWatchdogLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The block standby module shall manage replica slots, closed CNodes, attachment, revocation, and teardown. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-006-02'> LiveBlkStandbyFailoverAndWatchdogLeaf02 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The block standby module shall promote standbys, respawn clean replicas, drain shutdown, and reclaim state. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-006-03'> LiveBlkStandbyFailoverAndWatchdogLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The block standby module shall expose lifecycle queries, service failover, and plant scrub test faults. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-006-04'> LiveBlkStandbyFailoverAndWatchdogLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare block standby launch descriptors and lifecycle hooks. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-006-05'> LiveBlkStandbyFailoverAndWatchdogLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-006-05";
+            normType = "shall";
+        }
+        doc /* The block server shall refresh hybrid heartbeats, re-initialise AHCI on promotion, and trigger stall faults. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-006-06'> LiveBlkStandbyFailoverAndWatchdogLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel redundancy module shall unify M6 replica scheduling, servicing, shutdown, and reclamation. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-006-07'> LiveBlkStandbyFailoverAndWatchdogLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare unified M6 redundancy lifecycle and block standby queries. */
+    }
 }

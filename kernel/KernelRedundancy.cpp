@@ -173,22 +173,27 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
     if (!st.redundancyInitialized || (pml4Phys == 0ULL)) {
         return false;
     }
-    const uint64_t ticks = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
-    size_t cut           = 0U;
-    bool notifyStandby   = false;
-    uint8_t votedMask    = 0U;
-    uint8_t vfsVotedMask = 0U;
+    const uint64_t ticks  = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    size_t cut            = 0U;
+    bool notifyStandby    = false;
+    bool notifyBlkStandby = false;
+    uint8_t votedMask     = 0U;
+    uint8_t vfsVotedMask  = 0U;
     {
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         cut = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
         if (cut > 0U) {
-            notifyStandby = st.drvFailover.notifyEdacUe(pml4Phys);
-            votedMask     = notifyVotedNetEdacUeUnlocked(st, pml4Phys);
-            vfsVotedMask  = notifyVotedVfsEdacUeUnlocked(st, pml4Phys);
+            notifyStandby    = st.drvFailover.notifyEdacUe(pml4Phys);
+            notifyBlkStandby = st.blkFailover.notifyEdacUe(pml4Phys);
+            votedMask        = notifyVotedNetEdacUeUnlocked(st, pml4Phys);
+            vfsVotedMask     = notifyVotedVfsEdacUeUnlocked(st, pml4Phys);
         }
     }
     if (notifyStandby) {
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    if (notifyBlkStandby) {
+        __atomic_store_n(&kernelBss().blkStandby.failoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     }
     if (votedMask != 0U) {
         __atomic_or_fetch(&st.votedNetPendingQuarantineMask, votedMask, __ATOMIC_RELEASE);
@@ -210,11 +215,15 @@ bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
     const uint64_t ticks       = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
     const size_t cut           = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
     const bool notify          = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
+    const bool notifyBlk       = (cut > 0U) && st.blkFailover.notifyEdacUe(pml4Phys);
     const uint8_t votedMask    = (cut > 0U) ? notifyVotedNetEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
     const uint8_t vfsVotedMask = (cut > 0U) ? notifyVotedVfsEdacUeUnlocked(st, pml4Phys) : static_cast<uint8_t>(0U);
     st.redundancyLock.unlock();
     if (notify) {
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    if (notifyBlk) {
+        __atomic_store_n(&kernelBss().blkStandby.failoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     }
     if (votedMask != 0U) {
         __atomic_or_fetch(&st.votedNetPendingQuarantineMask, votedMask, __ATOMIC_RELEASE);
@@ -240,6 +249,20 @@ void samplePrimaryDrvInflight(uint8_t activeSlot, bool& outInFlight, uint64_t& o
     outSeq                                    = seq;
 }
 
+/// @brief Sample the active `blk.elf` replica's in-flight IPC state lock-free.
+/// @param activeSlot Currently active `blk.elf` slot index (`0` or `1`).
+/// @param outInFlight Output flag true when the active replica holds a reply target.
+/// @param outSeq Output monotonic IPC sequence counter sampled after `replyTargetTid`.
+/// @satisfies VICTORIOS-REDUND-006-06
+void samplePrimaryBlkInflight(uint8_t activeSlot, bool& outInFlight, uint64_t& outSeq) noexcept
+{
+    victorios::sched::ThreadControlBlock& tcb = blkThreadForSlot(activeSlot);
+    const uint64_t replyTid                   = __atomic_load_n(&tcb.replyTargetTid, __ATOMIC_ACQUIRE);
+    const bool active                         = (replyTid != victorios::sched::kInvalidTid);
+    outInFlight                               = active;
+    outSeq                                    = active ? __atomic_load_n(&tcb.inflightSeq, __ATOMIC_ACQUIRE) : 0ULL;
+}
+
 /// @brief Emit watchdog timeout banners outside `redundancyLock`.
 /// @param inflightExpired True when an in-flight `IPC` deadline expired.
 /// @param idleExpired True when an idle heartbeat deadline expired.
@@ -254,14 +277,11 @@ void logExpiredWatchdogs(bool inflightExpired, bool idleExpired) noexcept
     }
 }
 
-/// @brief Perform non-blocking hybrid watchdog checks inside the bootstrap timer interrupt.
-/// @satisfies VICTORIOS-REDUND-003-08
-void redundancyHeartbeatTick(uint64_t nowTick) noexcept
+/// @brief Sample in-flight IPC state for active `drv.elf` and `blk.elf` slots under `redundancyLock`.
+/// @param nowTick Current monotonic scheduler tick.
+/// @satisfies VICTORIOS-REDUND-006-06
+void sampleStandbyInflightStates(uint64_t nowTick) noexcept
 {
-    KernelState& st = kernelState();
-    if (!st.redundancyInitialized || !st.redundancyLock.tryLock()) {
-        return;
-    }
     if (isDrvStandbyActive()) {
         const uint8_t slot = activeDrvSlot();
         bool inFlight      = false;
@@ -271,22 +291,47 @@ void redundancyHeartbeatTick(uint64_t nowTick) noexcept
             // Benign between replica quarantine and active slot flip.
         }
     }
+    if (isBlkStandbyActive()) {
+        const uint8_t slot = activeBlkSlot();
+        bool inFlight      = false;
+        uint64_t seq       = 0ULL;
+        samplePrimaryBlkInflight(slot, inFlight, seq);
+        if (!kernelBss().redundancyTable.updateReplicaInflight(2U, slot, inFlight, seq, nowTick)) {
+            // Benign between replica quarantine and active slot flip.
+        }
+    }
+}
+
+/// @brief Perform non-blocking hybrid watchdog checks inside the bootstrap timer interrupt.
+/// @satisfies VICTORIOS-REDUND-003-08
+void redundancyHeartbeatTick(uint64_t nowTick) noexcept
+{
+    KernelState& st = kernelState();
+    if (!st.redundancyInitialized || !st.redundancyLock.tryLock()) {
+        return;
+    }
+    sampleStandbyInflightStates(nowTick);
     constexpr size_t kMaxExpired = 4U;
     uint64_t expiredPml4s[kMaxExpired] {};
     victorios::sys::FaultReason expiredReasons[kMaxExpired] {};
     const size_t expired
         = kernelBss().redundancyTable.checkHeartbeats(nowTick, expiredPml4s, kMaxExpired, expiredReasons);
-    bool notifyPending   = false;
-    bool inflightExpired = false;
-    bool idleExpired     = false;
+    bool notifyPending    = false;
+    bool notifyBlkPending = false;
+    bool inflightExpired  = false;
+    bool idleExpired      = false;
     for (size_t i = 0U; (i < expired) && (i < kMaxExpired); ++i) {
-        notifyPending   = st.drvFailover.notifyHeartbeatTimeout(expiredPml4s[i]) || notifyPending;
-        inflightExpired = inflightExpired || (expiredReasons[i] == victorios::sys::FaultReason::InflightTimeout);
-        idleExpired     = idleExpired || (expiredReasons[i] == victorios::sys::FaultReason::HeartbeatTimeout);
+        notifyPending    = st.drvFailover.notifyHeartbeatTimeout(expiredPml4s[i]) || notifyPending;
+        notifyBlkPending = st.blkFailover.notifyHeartbeatTimeout(expiredPml4s[i]) || notifyBlkPending;
+        inflightExpired  = inflightExpired || (expiredReasons[i] == victorios::sys::FaultReason::InflightTimeout);
+        idleExpired      = idleExpired || (expiredReasons[i] == victorios::sys::FaultReason::HeartbeatTimeout);
     }
     st.redundancyLock.unlock();
     if (notifyPending) {
         __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    if (notifyBlkPending) {
+        __atomic_store_n(&kernelBss().blkStandby.failoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     }
     logExpiredWatchdogs(inflightExpired, idleExpired);
 }
@@ -335,6 +380,89 @@ int64_t handleRedundancyInfo(
         info                 = kernelBss().redundancyTable.telemetry(flags);
     }
     return copyToUser(frame->arg0, &info, sizeof(info)) ? 0LL : victorios::abi::kErrFault;
+}
+
+/// @brief Return true when Milestone 6 server slot `i` (`0..4`) uses live redundancy supervision.
+/// @satisfies VICTORIOS-REDUND-006-06
+bool isM6SlotRedundancyManaged(size_t i) noexcept
+{
+    return ((i == 0U) && isDrvStandbyActive()) || ((i == 1U) && isBlkStandbyActive())
+        || ((i == 2U) && isVotedVfsActive()) || ((i == 3U) && isVotedNetActive());
+}
+
+/// @brief Return true while the live redundancy ensemble for Milestone 6 slot `i` remains active.
+/// @satisfies VICTORIOS-REDUND-006-06
+bool isM6RedundancySlotActive(size_t i) noexcept
+{
+    if (i == 0U) {
+        return !isActiveDrvExited();
+    }
+    if (i == 1U) {
+        return !isActiveBlkExited();
+    }
+    return i == 2U ? isVotedVfsEnsembleActive() : isVotedNetEnsembleActive();
+}
+
+/// @brief Return true when the live redundancy ensemble for Milestone 6 slot `i` exited zero.
+/// @satisfies VICTORIOS-REDUND-006-06
+bool didM6RedundancySlotExitZero(size_t i) noexcept
+{
+    if (i == 0U) {
+        return didActiveDrvExitZero();
+    }
+    if (i == 1U) {
+        return didActiveBlkExitZero();
+    }
+    return i == 2U ? didVotedVfsExitZero() : didVotedNetExitZero();
+}
+
+/// @brief Register all active live standby and voted replica threads in the global scheduler.
+/// @satisfies VICTORIOS-REDUND-006-06
+bool registerM6RedundancyInScheduler() noexcept
+{
+    KernelState& st = kernelState();
+    if (isDrvStandbyActive() && !st.scheduler.addThread(&st.drvStandbyThread)) {
+        return false;
+    }
+    if (isBlkStandbyActive() && !st.scheduler.addThread(&kernelBss().blkStandby.thread)) {
+        return false;
+    }
+    return registerVotedNetInScheduler() && registerVotedVfsInScheduler();
+}
+
+/// @brief Run live fault injection, standby failover, and voted quarantine checks on BSP ticks.
+/// @satisfies VICTORIOS-REDUND-006-06
+void serviceM6RedundancyAndFaults(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept
+{
+    maybeInjectLiveDrvUeFault();
+    maybeInjectLiveBlkUeFault();
+    maybeInjectLiveVotedNetUeFault();
+    maybeInjectLiveVotedVfsUeFault();
+    maybeInjectLiveUserSigBusFault();
+    serviceDrvStandbyFailover(userSpace);
+    serviceBlkStandbyFailover(userSpace);
+    serviceVotedNetQuarantine();
+    serviceVotedVfsQuarantine();
+}
+
+/// @brief Stop all unpromoted standby and voted replica threads before AP drain.
+/// @satisfies VICTORIOS-REDUND-006-06
+void shutdownM6RedundancyReplicas() noexcept
+{
+    shutdownUnpromotedDrvStandby();
+    shutdownUnpromotedBlkStandby();
+    shutdownUnpromotedVotedNetReplicas();
+    shutdownUnpromotedVotedVfsReplicas();
+}
+
+/// @brief Reclaim all standby and voted replica state after APs drain at Milestone 6 exit.
+/// @satisfies VICTORIOS-REDUND-006-06
+void reclaimM6RedundancyAfterDrain() noexcept
+{
+    reclaimDrvStandbyAfterDrain();
+    reclaimBlkStandbyAfterDrain();
+    reclaimVotedNetAfterDrain();
+    reclaimVotedVfsAfterDrain();
 }
 
 } // namespace victorios::kernel

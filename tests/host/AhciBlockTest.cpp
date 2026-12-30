@@ -200,3 +200,44 @@ TEST(AhciBlockTest, Supports28BitFallbackAndRejectsInvalidPortsOrErrors)
     MockAhciMmio::regs[p1 + kAhciPortSig / 4U] = 0xEB140101U;
     EXPECT_FALSE(blk.initialize(0x100000ULL, dma, 0x30000000ULL, 1U));
 }
+
+TEST(AhciBlockTest, ReinitializesDirtyPortAfterActivePrimaryFailover)
+{
+    alignas(4096) uint8_t dma[kAhciDmaPages * 4096U] {};
+    MockAhciMmio::reset(64ULL);
+    MockAhciMmio::dmaBase     = dma;
+    MockAhciMmio::dmaPhysBase = 0x40000000ULL;
+
+    AhciBlock<MockAhciMmio> primary;
+    ASSERT_TRUE(primary.initialize(0x100000ULL, dma, 0x40000000ULL, 1U));
+
+    std::vector<uint8_t> sec5(kAhciSectorSize, 0U);
+    for (size_t i = 0U; i < sec5.size(); ++i)
+        sec5[i] = static_cast<uint8_t>((i * 29U + 3U) & 0xFFU);
+    ASSERT_TRUE(primary.writeSectors(5ULL, 1U, victorios::types::Span<const uint8_t>(sec5.data(), sec5.size())));
+
+    // Simulate an abrupt Primary crash leaving port running, errors latched, and DMA dirty.
+    const uint32_t p1                           = (kAhciPortBase + 1U * kAhciPortStride) / 4U;
+    MockAhciMmio::regs[p1 + kAhciPortCmd / 4U]  = kAhciPortCmdSt | kAhciPortCmdFre | kAhciPortCmdCr | kAhciPortCmdFr;
+    MockAhciMmio::regs[p1 + kAhciPortIs / 4U]   = kAhciPortIsTfes | 0x01U;
+    MockAhciMmio::regs[p1 + kAhciPortSerr / 4U] = 0xFFFFFFFFU;
+    MockAhciMmio::regs[kAhciRegIs / 4U]         = (1U << 1U);
+    std::memset(dma, 0xAA, sizeof(dma));
+
+    AhciBlock<MockAhciMmio> promoted;
+    ASSERT_TRUE(promoted.initialize(0x100000ULL, dma, 0x40000000ULL, 1U));
+    EXPECT_EQ(MockAhciMmio::regs[p1 + kAhciPortIs / 4U], 0U);
+    EXPECT_EQ(MockAhciMmio::regs[p1 + kAhciPortSerr / 4U], 0U);
+    EXPECT_EQ(MockAhciMmio::regs[kAhciRegIs / 4U], 0U);
+
+    std::vector<uint8_t> readBack(kAhciSectorSize, 0U);
+    ASSERT_TRUE(promoted.readSectors(5ULL, 1U, victorios::types::Span<uint8_t>(readBack.data(), readBack.size())));
+    EXPECT_EQ(readBack, sec5);
+
+    std::vector<uint8_t> sec6(kAhciSectorSize, 0x5AU);
+    ASSERT_TRUE(promoted.writeSectors(6ULL, 1U, victorios::types::Span<const uint8_t>(sec6.data(), sec6.size())));
+    std::fill(readBack.begin(), readBack.end(), 0U);
+    ASSERT_TRUE(promoted.readSectors(6ULL, 1U, victorios::types::Span<uint8_t>(readBack.data(), readBack.size())));
+    EXPECT_EQ(readBack, sec6);
+    EXPECT_TRUE(promoted.flush());
+}

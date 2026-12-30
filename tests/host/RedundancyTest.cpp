@@ -512,6 +512,11 @@ TEST(RedundancyGroupTest, SupportsSymmetricFailoverRespawnAndModeParsing)
     EXPECT_EQ(
         victorios::sys::parseLiveFaultInjectMode("vfs_tmr_sdc\n"), victorios::sys::LiveFaultInjectMode::VfsTmrSdc);
     EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("vfs_tmr_ue\n"), victorios::sys::LiveFaultInjectMode::VfsTmrUe);
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("blk_scrub\n"), victorios::sys::LiveFaultInjectMode::BlkScrub);
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("blk_idle_stall\n"),
+        victorios::sys::LiveFaultInjectMode::BlkIdleStall);
+    EXPECT_EQ(victorios::sys::parseLiveFaultInjectMode("blk_inflight_stall\n"),
+        victorios::sys::LiveFaultInjectMode::BlkInflightStall);
 
     victorios::sys::StandbyFailoverController ctrl {};
     ASSERT_TRUE(ctrl.arm(0x1000ULL, 0x2000ULL));

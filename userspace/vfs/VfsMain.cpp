@@ -74,6 +74,19 @@ private:
 };
 static_assert(victorios::fs::BlockDevice<IpcBlockDevice>);
 
+/// @brief Call `blk.elf` (`slot 5`), retrying up to three times when failover returns `kErrPipe`.
+/// @satisfies VICTORIOS-SRV-VFS-001-21
+static int64_t callBlkIpcRetry(const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+{
+    int64_t rc = victorios::abi::kErrPipe;
+    for (uint8_t attempt = 0U; attempt < 3U; ++attempt) {
+        rep = victorios::ipc::IpcMessage {};
+        rc  = victorios::user::sysIpcCallFast(5U, &req, &rep);
+        if (rc != victorios::abi::kErrPipe)
+            return rc;
+    }
+    return rc;
+}
 /// @brief Query `blk.elf` via `BlkOp::Info` and bind `buf` for sector transfers.
 bool IpcBlockDevice::initialize(victorios::ipc::SharedIpcBuffer* const buf) noexcept
 {
@@ -84,15 +97,12 @@ bool IpcBlockDevice::initialize(victorios::ipc::SharedIpcBuffer* const buf) noex
         return false;
     victorios::ipc::IpcMessage req {}, rep {};
     req.label = static_cast<uint64_t>(victorios::ipc::BlkOp::Info);
-    if ((victorios::user::sysIpcCallFast(5U, &req, &rep) != 0LL) || (static_cast<int64_t>(rep.regs[0]) != 0LL)
-        || (rep.regs[1] == 0ULL)) {
+    if ((callBlkIpcRetry(req, rep) != 0LL) || (static_cast<int64_t>(rep.regs[0]) != 0LL) || (rep.regs[1] == 0ULL))
         return false;
-    }
     m_sectorCount = rep.regs[1];
     m_initialized = true;
     return true;
 }
-
 /// @brief Read `count` 512-byte sectors starting at `lba` into `dst`.
 bool IpcBlockDevice::readSectors(uint64_t lba, uint32_t count, victorios::types::Span<uint8_t> dst) const noexcept
 {
@@ -104,22 +114,18 @@ bool IpcBlockDevice::readSectors(uint64_t lba, uint32_t count, victorios::types:
         return false;
     for (uint32_t done = 0U; done < count;) {
         const uint32_t chunk = (count - done) < kIpcBlkMaxSectors ? (count - done) : kIpcBlkMaxSectors;
-        victorios::ipc::IpcMessage req {};
-        victorios::ipc::IpcMessage rep {};
+        victorios::ipc::IpcMessage req {}, rep {};
         req.label   = static_cast<uint64_t>(victorios::ipc::BlkOp::ReadSectors);
         req.regs[0] = lba + done;
         req.regs[1] = static_cast<uint64_t>(chunk);
-        if ((victorios::user::sysIpcCallFast(5U, &req, &rep) != 0LL)
-            || (static_cast<int64_t>(rep.regs[0]) != static_cast<int64_t>(chunk))) {
+        if ((callBlkIpcRetry(req, rep) != 0LL) || (static_cast<int64_t>(rep.regs[0]) != static_cast<int64_t>(chunk)))
             return false;
-        }
         const size_t bytes = static_cast<size_t>(chunk) * kIpcBlkSectorBytes;
         __builtin_memcpy(dst.data() + (static_cast<size_t>(done) * kIpcBlkSectorBytes), m_buf->data, bytes);
         done += chunk;
     }
     return true;
 }
-
 /// @brief Write `count` 512-byte sectors from `src` starting at `lba`.
 bool IpcBlockDevice::writeSectors(uint64_t lba, uint32_t count, victorios::types::Span<const uint8_t> src) noexcept
 {
@@ -133,26 +139,21 @@ bool IpcBlockDevice::writeSectors(uint64_t lba, uint32_t count, victorios::types
         const uint32_t chunk = (count - done) < kIpcBlkMaxSectors ? (count - done) : kIpcBlkMaxSectors;
         const size_t bytes   = static_cast<size_t>(chunk) * kIpcBlkSectorBytes;
         __builtin_memcpy(m_buf->data, src.data() + (static_cast<size_t>(done) * kIpcBlkSectorBytes), bytes);
-        victorios::ipc::IpcMessage req {};
-        victorios::ipc::IpcMessage rep {};
+        victorios::ipc::IpcMessage req {}, rep {};
         req.label   = static_cast<uint64_t>(victorios::ipc::BlkOp::WriteSectors);
         req.regs[0] = lba + done;
         req.regs[1] = static_cast<uint64_t>(chunk);
-        if ((victorios::user::sysIpcCallFast(5U, &req, &rep) != 0LL)
-            || (static_cast<int64_t>(rep.regs[0]) != static_cast<int64_t>(chunk))) {
+        if ((callBlkIpcRetry(req, rep) != 0LL) || (static_cast<int64_t>(rep.regs[0]) != static_cast<int64_t>(chunk)))
             return false;
-        }
         done += chunk;
     }
     return true;
 }
-
 /// @brief Return true when at least one external Ring-3 mount is active. @satisfies VICTORIOS-SRV-VFS-001-21
 bool hasActiveExternalMounts() noexcept;
 /// @brief Dispatch external mount registration, handle ops, and path ops. @satisfies VICTORIOS-SRV-VFS-001-21
 bool dispatchExternalMountOp(victorios::ipc::VfsOp op, const victorios::ipc::IpcMessage& req,
     victorios::ipc::IpcMessage& rep, victorios::ipc::SharedIpcBuffer* posixBuf) noexcept;
-
 /// @brief Flush volatile disk caches on `blk.elf`.
 bool IpcBlockDevice::flush() const noexcept
 {
@@ -160,7 +161,7 @@ bool IpcBlockDevice::flush() const noexcept
         return false;
     victorios::ipc::IpcMessage req {}, rep {};
     req.label = static_cast<uint64_t>(victorios::ipc::BlkOp::Flush);
-    return (victorios::user::sysIpcCallFast(5U, &req, &rep) == 0LL) && (static_cast<int64_t>(rep.regs[0]) == 0LL);
+    return (callBlkIpcRetry(req, rep) == 0LL) && (static_cast<int64_t>(rep.regs[0]) == 0LL);
 }
 /// @brief Return total block capacity in 512-byte sectors.
 uint64_t IpcBlockDevice::sectorCount() const noexcept

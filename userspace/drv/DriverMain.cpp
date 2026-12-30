@@ -700,6 +700,18 @@ static bool shouldTriggerDriverStall(const DriverContext& ctx, const victorios::
         asm volatile("pause");
 }
 
+/// @brief Re-initialise driver hardware after `-EINTR` or once promoted framebuffer caps appear.
+/// @param ctx Active driver server context.
+/// @param forcePromoted True when woken directly by `-EINTR`.
+/// @satisfies VICTORIOS-REDUND-004-09
+static void ensureDrvPromotedReady(DriverContext& ctx, bool forcePromoted) noexcept
+{
+    if (forcePromoted
+        || (!ctx.promotedFromStandby && !ctx.fbConsole.isActive() && (victorios::user::sysQueryFrameSize(6U) > 0LL))) {
+        reinitHardwareAfterPromote(ctx);
+    }
+}
+
 /// @brief Run the driver server `IPC` dispatch loop with hybrid heartbeat wakeups.
 /// @param ctx Active driver server context.
 /// @satisfies VICTORIOS-SRV-DRV-001-05
@@ -713,15 +725,13 @@ static bool shouldTriggerDriverStall(const DriverContext& ctx, const victorios::
         const int64_t rc = replyAndReceiveDriver(hasPendingReply, pendingRep, req, idleTimeoutTicks);
         if ((rc == victorios::abi::kErrTimedOut) || (rc == victorios::abi::kErrIntr)) {
             hasPendingReply = false;
-            if (rc == victorios::abi::kErrIntr) {
-                idleTimeoutTicks = refreshDriverHeartbeat();
-                reinitHardwareAfterPromote(ctx);
-            }
+            ensureDrvPromotedReady(ctx, rc == victorios::abi::kErrIntr);
             idleTimeoutTicks = refreshDriverHeartbeat();
             continue;
         }
         if (rc != 0LL)
             victorios::user::sysExit(2LL);
+        ensureDrvPromotedReady(ctx, false);
         const bool hitStall = shouldTriggerDriverStall(ctx, req);
         if (hitStall && (ctx.faultStallMode == 2U)) {
             ctx.stallTriggered = true;

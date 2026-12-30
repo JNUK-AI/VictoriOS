@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 
+from fault_inject_blk_scenarios import BLK_SCENARIOS
 from fault_inject_vfs_scenarios import VFS_SCENARIOS
 
 EXPECTED_EXIT = (0x10 << 1) | 1
@@ -361,6 +362,7 @@ SCENARIOS: dict[str, dict[str, object]] = {
     },
 }
 SCENARIOS.update(VFS_SCENARIOS)
+SCENARIOS.update(BLK_SCENARIOS)
 
 PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "performance": (
@@ -372,6 +374,8 @@ PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         (
             "redundancy.enabled = true",
             "redundancy.default_inflight_ticks = 50",
+            "group.blk.service_id = 2",
+            "group.blk.standbys = 1",
             "group.net.voters = 2",
             "group.vfs.voters = 1",
         ),
@@ -381,6 +385,8 @@ PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         (
             "redundancy.enabled = true",
             "redundancy.default_inflight_ticks = 25",
+            "group.blk.service_id = 2",
+            "group.blk.standbys = 1",
             "group.net.voters = 2",
             "group.vfs.voters = 3",
             "group.vfs.quorum = 2",
@@ -555,7 +561,7 @@ def _check_procfs_counters(stdout: str, cfg: dict[str, object]) -> bool:
         "ScrubbedPages": int(cfg["min_scrubbed"]),
     }
     red_minimums = {
-        "GroupCount": 3,
+        "GroupCount": 4,
         "EdacUeCutovers": int(cfg["min_ue_cutovers"]),
         "Failovers": int(cfg["min_failovers"]),
         "ActiveReplicas": 1,

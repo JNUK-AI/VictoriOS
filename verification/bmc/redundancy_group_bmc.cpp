@@ -173,6 +173,12 @@ int main()
         victorios::sys::parseLiveFaultInjectMode("vfs_tmr_sdc\n") == victorios::sys::LiveFaultInjectMode::VfsTmrSdc);
     VICTORIOS_VERIFY_ASSERT(
         victorios::sys::parseLiveFaultInjectMode("vfs_tmr_ue\n") == victorios::sys::LiveFaultInjectMode::VfsTmrUe);
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::parseLiveFaultInjectMode("blk_scrub\n") == victorios::sys::LiveFaultInjectMode::BlkScrub);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::parseLiveFaultInjectMode("blk_idle_stall\n")
+        == victorios::sys::LiveFaultInjectMode::BlkIdleStall);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::parseLiveFaultInjectMode("blk_inflight_stall\n")
+        == victorios::sys::LiveFaultInjectMode::BlkInflightStall);
     VICTORIOS_VERIFY_ASSERT(fc.arm(0x5000ULL, 0x6000ULL));
     VICTORIOS_VERIFY_ASSERT(fc.notifyEdacUe(0x5000ULL));
     VICTORIOS_VERIFY_ASSERT(fc.pollFailover(false, false, reportCrash) == victorios::sys::FailoverStep::RevokePrimary);

@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
+
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
 #define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
@@ -98,10 +100,12 @@ int main()
     VICTORIOS_VERIFY_ASSERT(FastScreener::screenFrame(screenBuf, victorios::mm::EdacBootScreen::MarchClflush));
     VICTORIOS_VERIFY_ASSERT(!FastScreener::screenFrame(nullptr, victorios::mm::EdacBootScreen::Quick));
 
+    const uint64_t symOff = static_cast<uint64_t>(__VERIFIER_nondet_uint() & 0xFFU) * 4096ULL;
+    const uint64_t symVirt = 0x400000ULL + symOff;
     victorios::mm::EdacStepWindow win {};
     VICTORIOS_VERIFY_ASSERT(!win.isStepping());
-    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, 0x400000ULL));
-    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, 0x400000ULL));
+    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, symVirt));
+    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, symVirt));
     VICTORIOS_VERIFY_ASSERT(win.count() == 1U && win.isStepping());
     win.reset();
     VICTORIOS_VERIFY_ASSERT(!win.isStepping());

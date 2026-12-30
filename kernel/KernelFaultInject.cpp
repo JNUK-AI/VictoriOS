@@ -230,7 +230,7 @@ bool runLiveUeRedundancyCutover(uint64_t testPml4, uint64_t standbyPml4, KernelP
         }
     }
     if (detectedUe) {
-        redundancyNotifyEdacUe(testPml4);
+        detectedUe = redundancyNotifyEdacUe(testPml4);
     }
     const bool ok = detectedUe && verifyDrvCutoverInvariants();
     edacUnregisterPage(testPml4, kFaultUeVirt);

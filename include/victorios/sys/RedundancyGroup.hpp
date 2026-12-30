@@ -326,6 +326,16 @@ public:
         };
     }
 
+    /// @brief Copy live telemetry counters for this table into `out`.
+    /// @param activeFlags Encoded configuration bitfield.
+    /// @param out Destination telemetry structure.
+    /// @return True always after populating `out`.
+    bool copyTelemetry(uint64_t activeFlags, victorios::abi::RedundancyTelemetry& out) const noexcept
+    {
+        out = telemetry(activeFlags);
+        return true;
+    }
+
     /// @brief Clear every group slot and telemetry counter explicitly.
     void reset() noexcept
     {

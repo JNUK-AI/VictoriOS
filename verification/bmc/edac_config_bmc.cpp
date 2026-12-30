@@ -1,8 +1,11 @@
+// @esbmc-no-irep2-adjust
 // @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/mm/EdacConfig.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
+
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
 
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
@@ -42,6 +45,19 @@ int main()
     VICTORIOS_VERIFY_ASSERT(crit.enforce == victorios::mm::EdacEnforce::ColdSeal);
     VICTORIOS_VERIFY_ASSERT(parsed.badRangeCount == 1U);
     VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::encodeActiveFlags(parsed) != 0ULL);
+
+    const uint32_t symMask = __VERIFIER_nondet_uint() & 7U;
+    const victorios::mm::EdacBuildCaps symCaps {
+        true, (symMask & 1U) != 0U, (symMask & 2U) != 0U, (symMask & 4U) != 0U, false
+    };
+    victorios::mm::EdacDomainPolicy symPol { victorios::mm::EdacCodec::ReplicaCrc,
+        victorios::mm::EdacEnforce::StrictTrap, victorios::mm::EdacUePolicy::SigBus, 0U, true };
+    victorios::mm::EdacConfigParser::clampPolicy(symPol, victorios::mm::EdacDomain::Kernel, symCaps);
+    VICTORIOS_VERIFY_ASSERT(symPol.enforce != victorios::mm::EdacEnforce::StrictTrap);
+    VICTORIOS_VERIFY_ASSERT(symPol.ceThreshold >= 1U);
+    if (!symCaps.allowReplica) {
+        VICTORIOS_VERIFY_ASSERT(symPol.codec != victorios::mm::EdacCodec::ReplicaCrc);
+    }
 
     // Disabled EDAC clamps all domains to Off.
     const victorios::mm::EdacBuildCaps offCaps { false, false, false, false, false };

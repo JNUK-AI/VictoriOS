@@ -232,6 +232,28 @@ bool testStrictTrapWindowSelfTest() noexcept
         && !win.isStepping();
 }
 
+/// @brief Enqueue and deliver `SIGBUS` for an uncorrectable `EDAC` fault on a normal user thread.
+/// @param cur Active faulting thread.
+/// @param frame Saved interrupt frame.
+/// @param pageVirt 4 kB-aligned faulting virtual address.
+/// @satisfies VICTORIOS-EDAC-003-01
+void deliverUserEdacSigBus(victorios::sched::ThreadControlBlock* cur, victorios::arch::x86_64::InterruptFrame* frame,
+    uint64_t pageVirt) noexcept
+{
+    if ((cur == nullptr) || !cur->isUser || (cur->signalTableIdx >= kMaxSignalTables)) {
+        return;
+    }
+    victorios::sys::PendingSigInfo info {};
+    info.sig         = victorios::abi::kAbiSigBus;
+    info.code        = kSigBusMceErrAr;
+    info.valueOrAddr = pageVirt;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(kernelState().signalLock);
+        [[maybe_unused]] const bool qOk = kernelState().signalTables[cur->signalTableIdx].enqueueSignal(info);
+    }
+    deliverPendingSignalFromInterrupt(cur, frame);
+}
+
 /// @brief Apply uncorrectable error action according to the faulting slot policy.
 /// @param cur Active faulting thread.
 /// @param frame Saved interrupt frame.
@@ -241,24 +263,17 @@ bool testStrictTrapWindowSelfTest() noexcept
 void handleEdacUeAction(victorios::sched::ThreadControlBlock* cur, victorios::arch::x86_64::InterruptFrame* frame,
     uint64_t pageVirt, victorios::mm::EdacUePolicy policy) noexcept
 {
-    if (policy == victorios::mm::EdacUePolicy::Panic) {
+    const bool isUser  = (cur != nullptr) && cur->isUser;
+    const bool cutover = isUser && redundancyNotifyEdacUe(cur->pml4Physical);
+    if (victorios::sys::shouldPanicOnEdacUe(policy, cutover)) {
         failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC error\n");
     }
-    if ((cur != nullptr) && cur->isUser) {
-        redundancyNotifyEdacUe(cur->pml4Physical);
+    const bool fatalServer = isUser && cur->isProtectedServer && (policy == victorios::mm::EdacUePolicy::SigBus);
+    if (cutover || fatalServer) {
+        terminateForFatalSignal(cur, victorios::sys::kSigNumBus);
     }
     if (policy == victorios::mm::EdacUePolicy::SigBus) {
-        if ((cur != nullptr) && cur->isUser && (cur->signalTableIdx < kMaxSignalTables)) {
-            victorios::sys::PendingSigInfo info {};
-            info.sig         = victorios::abi::kAbiSigBus;
-            info.code        = kSigBusMceErrAr;
-            info.valueOrAddr = pageVirt;
-            {
-                victorios::smp::ScopedLockGuard sigGuard(kernelState().signalLock);
-                [[maybe_unused]] const bool qOk = kernelState().signalTables[cur->signalTableIdx].enqueueSignal(info);
-            }
-            deliverPendingSignalFromInterrupt(cur, frame);
-        }
+        deliverUserEdacSigBus(cur, frame, pageVirt);
         return;
     }
     g_console.writeString("[VICTORIOS] EDAC UE logged\n");
@@ -313,7 +328,7 @@ void migratePrimarySlotFrame(size_t slotIdx) noexcept
 
 /// @brief Replace one slot's replica physical frame and quarantine the old replica.
 /// @param slotIdx Tracker slot index with `replicaMigrationPending == true`.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 void migrateReplicaSlotFrame(size_t slotIdx) noexcept
 {
     KernelState& st       = kernelState();
@@ -349,7 +364,7 @@ void migrateReplicaSlotFrame(size_t slotIdx) noexcept
 /// @brief Attempt to re-encode and seal one unsealed clean `ColdSeal` slot.
 /// @param slotIdx Active tracker slot index.
 /// @param slot Mutable slot descriptor.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 void tryResealColdSlotNonBlocking(size_t slotIdx, victorios::mm::EdacPageSlot* slot) noexcept
 {
     KernelState& st                                                              = kernelState();
@@ -373,8 +388,11 @@ void tryResealColdSlotNonBlocking(size_t slotIdx, victorios::mm::EdacPageSlot* s
 
 /// @brief Scrub one tracker slot using non-blocking locks inside the timer interrupt.
 /// @param slotIdx Active slot index to verify or re-seal.
-/// @satisfies VICTORIOS-EDAC-003-01
-void scrubSingleSlotNonBlocking(size_t slotIdx) noexcept
+/// @param outUePml4 Output `PML4` address when an uncorrectable fault is detected.
+/// @param outUePolicy Output `UE` policy when an uncorrectable fault is detected.
+/// @satisfies VICTORIOS-EDAC-003-04
+void scrubSingleSlotNonBlocking(
+    size_t slotIdx, uint64_t& outUePml4, victorios::mm::EdacUePolicy& outUePolicy) noexcept
 {
     KernelState& st                         = kernelState();
     KernelBssStorage& bss                   = kernelBss();
@@ -385,9 +403,9 @@ void scrubSingleSlotNonBlocking(size_t slotIdx) noexcept
     if (slot->sealed || slot->readOnly) {
         const victorios::mm::EdacStatus status
             = bss.edacTracker.verifyAndHealSlot(slotIdx, *st.activePageBackend, st.edacConfig.scrubClflush);
-        if ((status == victorios::mm::EdacStatus::Uncorrectable)
-            && (slot->onUe == victorios::mm::EdacUePolicy::Panic)) {
-            failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC scrub error\n");
+        if (status == victorios::mm::EdacStatus::Uncorrectable) {
+            outUePml4   = slot->pml4Phys;
+            outUePolicy = slot->onUe;
         }
         return;
     }
@@ -399,7 +417,7 @@ void scrubSingleSlotNonBlocking(size_t slotIdx) noexcept
 /// @brief Check whether a user page address is excluded from automatic `EDAC` sealing.
 /// @param virt 4 kB-aligned virtual page address.
 /// @return True for `vDSO` or shared `IPC` buffer window addresses.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 bool isEdacExcludedVirt(uint64_t virt) noexcept
 {
     return (virt == victorios::mm::kUserVdsoPageAddr)
@@ -409,7 +427,7 @@ bool isEdacExcludedVirt(uint64_t virt) noexcept
 } // namespace
 
 /// @brief Initialise permanent quarantine storage, parse `/etc/edac.conf`, and screen free `DRAM` frames.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::types::Span<const uint8_t> tarSpan,
     victorios::mm::PhysicalAllocator& pmm, KernelPageBackend& pageBackend) noexcept
 {
@@ -436,7 +454,7 @@ void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::typ
 }
 
 /// @brief Run the bounded boot-time software `EDAC` fault-injection self-test.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 void runEdacBootSelfTest(KernelPageBackend& pageBackend) noexcept
 {
     KernelState& st = kernelState();
@@ -455,7 +473,7 @@ void runEdacBootSelfTest(KernelPageBackend& pageBackend) noexcept
 /// @param flags Leaf page-table flags.
 /// @param enforce Active enforcement mode.
 /// @return True when registration accepts the page.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 bool isEligibleEdacLeaf(uint64_t virt, uint64_t flags, victorios::mm::EdacEnforce enforce) noexcept
 {
     if (isEdacExcludedVirt(virt) || ((flags & victorios::mm::kFlagUser) == 0ULL)
@@ -470,7 +488,7 @@ bool isEligibleEdacLeaf(uint64_t virt, uint64_t flags, victorios::mm::EdacEnforc
 /// @param mapper Page table mapper bound to the active backend.
 /// @param spec Registration parameters.
 /// @return True when registered cleanly.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 bool registerAndSealEdacLeaf(const victorios::mm::PageTableMapper<KernelPageBackend>& mapper,
     const victorios::mm::EdacPageRegSpec& spec) noexcept
 {
@@ -493,7 +511,7 @@ bool registerAndSealEdacLeaf(const victorios::mm::PageTableMapper<KernelPageBack
 }
 
 /// @brief Register eligible user pages of `pml4Phys` under the resolved domain or program policy.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 void edacRegisterUserPages(
     uint64_t pml4Phys, victorios::mm::EdacDomain domain, victorios::types::StringView programPath) noexcept
 {
@@ -527,7 +545,7 @@ void edacRegisterUserPages(
 /// @param frame Saved interrupt frame.
 /// @param slot Active tracker slot.
 /// @param slotIdx Index of `slot`.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-04
 void armStrictTrapStepIfNeeded(victorios::sched::ThreadControlBlock* cur,
     victorios::arch::x86_64::InterruptFrame* frame, const victorios::mm::EdacPageSlot* slot, int32_t slotIdx) noexcept
 {
@@ -541,7 +559,7 @@ void armStrictTrapStepIfNeeded(victorios::sched::ThreadControlBlock* cur,
 }
 
 /// @brief Outcome of resolving one `EDAC`-sealed page fault under `vmLock` and `edacLock`.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 struct EdacFaultResult {
     /// @brief True when the fault belonged to a tracked `EDAC` page.
     bool handled { false };
@@ -559,7 +577,7 @@ struct EdacFaultResult {
 /// @param pageVirt 4 kB-aligned faulting virtual address.
 /// @param phys Backing physical frame address.
 /// @return Resolution summary.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 EdacFaultResult resolveSealedLeafLocked(victorios::sched::ThreadControlBlock* cur,
     victorios::arch::x86_64::InterruptFrame* frame, uint64_t pageVirt, uint64_t phys) noexcept
 {
@@ -593,7 +611,7 @@ EdacFaultResult resolveSealedLeafLocked(victorios::sched::ThreadControlBlock* cu
 }
 
 /// @brief Attempt to verify, heal, and unseal an `EDAC`-sealed page on `#PF`.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 bool tryResolveEdacPageFault(
     victorios::sched::ThreadControlBlock* cur, victorios::arch::x86_64::InterruptFrame* frame, uint64_t cr2) noexcept
 {
@@ -629,7 +647,7 @@ bool tryResolveEdacPageFault(
 }
 
 /// @brief Re-encode and re-seal `strict_trap` pages on single-step `#DB` (vector 1).
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 bool handleEdacDebugStep(victorios::arch::x86_64::InterruptFrame* frame) noexcept
 {
     KernelState& st                           = kernelState();
@@ -668,7 +686,7 @@ bool handleEdacDebugStep(victorios::arch::x86_64::InterruptFrame* frame) noexcep
 }
 
 /// @brief Execute one bounded background `EDAC` scrub pass inside the timer interrupt.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 void edacScrubTick() noexcept
 {
     KernelState& st = kernelState();
@@ -683,19 +701,36 @@ void edacScrubTick() noexcept
         st.edacLock.unlock();
         failBoot("[VICTORIOS] PANIC: uncorrectable kernel EDAC canary error\n");
     }
+    constexpr size_t kMaxUeBatch = 8U;
+    uint64_t uePml4s[kMaxUeBatch] {};
+    victorios::mm::EdacUePolicy uePolicies[kMaxUeBatch] {};
+    size_t ueCount        = 0U;
     const uint32_t budget = st.edacConfig.scrubPagesPerTick;
     for (uint32_t i = 0U; i < budget; ++i) {
         const int32_t slotIdx = kernelBss().edacTracker.nextScrubSlot(st.edacScrubCursor);
         if (slotIdx < 0) {
             break;
         }
-        scrubSingleSlotNonBlocking(static_cast<size_t>(slotIdx));
+        uint64_t uePml4                   = 0ULL;
+        victorios::mm::EdacUePolicy uePol = victorios::mm::EdacUePolicy::Log;
+        scrubSingleSlotNonBlocking(static_cast<size_t>(slotIdx), uePml4, uePol);
+        if ((uePml4 != 0ULL) && (ueCount < kMaxUeBatch)) {
+            uePml4s[ueCount]    = uePml4;
+            uePolicies[ueCount] = uePol;
+            ++ueCount;
+        }
     }
     st.edacLock.unlock();
+    for (size_t i = 0U; i < ueCount; ++i) {
+        const bool cutover = redundancyNotifyEdacUeNonBlocking(uePml4s[i]);
+        if (victorios::sys::shouldPanicOnEdacUe(uePolicies[i], cutover)) {
+            failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC scrub error\n");
+        }
+    }
 }
 
 /// @brief Migrate frames flagged by `EDAC` error thresholds and permanently quarantine degraded frames.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 void edacDrainPendingMigrations() noexcept
 {
     KernelState& st = kernelState();
@@ -709,7 +744,7 @@ void edacDrainPendingMigrations() noexcept
 }
 
 /// @brief Unregister a single unmapped virtual page from the `EDAC` tracker.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 void edacUnregisterPage(uint64_t pml4Phys, uint64_t pageVirt) noexcept
 {
     KernelState& st = kernelState();
@@ -721,7 +756,7 @@ void edacUnregisterPage(uint64_t pml4Phys, uint64_t pageVirt) noexcept
 }
 
 /// @brief Unregister every tracked page belonging to an exiting `PML4` address space.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept
 {
     KernelState& st = kernelState();
@@ -733,7 +768,7 @@ void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept
 }
 
 /// @brief Copy live `EdacTelemetry` counters into the Ring-3 buffer requested by `SyscallNumber::EdacInfo`.
-/// @satisfies VICTORIOS-EDAC-003-01
+/// @satisfies VICTORIOS-EDAC-003-05
 int64_t handleEdacInfo(
     const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
 {

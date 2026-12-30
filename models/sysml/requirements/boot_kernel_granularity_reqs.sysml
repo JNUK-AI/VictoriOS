@@ -301,4 +301,14 @@ package VictoriosBootKernelGranularityRequirements {
         }
         doc /* The kernel thread-lifecycle unit shall spawn, exit, and reap thread control blocks without leaks. */
     }
+
+    requirement def <'VICTORIOS-SMP-001-22'> KernelBssStorageLeaf01 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel BSS header shall hold guarded stacks, cache-flush helpers, and static kernel buffers cleanly. */
+    }
 }

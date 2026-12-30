@@ -127,6 +127,7 @@ struct EdacBuildCaps {
 
 /// @brief Return compile-time `EDAC` build capability flags from CMake macros.
 /// @return Populated `EdacBuildCaps` matching current preprocessor definitions.
+/// @satisfies VICTORIOS-EDAC-002-04
 constexpr EdacBuildCaps defaultBuildCaps() noexcept
 {
     return EdacBuildCaps {
@@ -139,7 +140,7 @@ constexpr EdacBuildCaps defaultBuildCaps() noexcept
 }
 
 /// @brief Resolved `EDAC` protection policy assigned to one domain or program override.
-/// @satisfies VICTORIOS-EDAC-002-01
+/// @satisfies VICTORIOS-EDAC-002-04
 struct EdacDomainPolicy {
     /// @brief Active error-code codec tier.
     EdacCodec codec { EdacCodec::Off };
@@ -154,7 +155,7 @@ struct EdacDomainPolicy {
 };
 
 /// @brief Per-program policy override matched by exact executable path.
-/// @satisfies VICTORIOS-EDAC-002-01
+/// @satisfies VICTORIOS-EDAC-002-04
 struct EdacProgramOverride {
     /// @brief True when this override entry is active.
     bool active { false };
@@ -165,7 +166,7 @@ struct EdacProgramOverride {
 };
 
 /// @brief Static physical bad-frame range imported from `/etc/edac.conf`.
-/// @satisfies VICTORIOS-EDAC-002-01
+/// @satisfies VICTORIOS-EDAC-002-04
 struct EdacBadFrameRange {
     /// @brief Inclusive starting physical byte address.
     uint64_t startPhys { 0ULL };
@@ -174,7 +175,7 @@ struct EdacBadFrameRange {
 };
 
 /// @brief Complete runtime `EDAC` configuration resolved from build caps and `/etc/edac.conf`.
-/// @satisfies VICTORIOS-EDAC-002-01
+/// @satisfies VICTORIOS-EDAC-002-04
 struct EdacRuntimeConfig {
     /// @brief Boot-time `DRAM` screening mode.
     EdacBootScreen bootScreen { EdacBootScreen::Off };
@@ -199,7 +200,7 @@ struct EdacRuntimeConfig {
 };
 
 /// @brief Bounded freestanding parser and policy resolver for `/etc/edac.conf`.
-/// @satisfies VICTORIOS-EDAC-002-01
+/// @satisfies VICTORIOS-EDAC-002-04
 class EdacConfigParser {
 public:
     /// @brief Clamp a domain policy against build-time ceilings and domain safety rules.

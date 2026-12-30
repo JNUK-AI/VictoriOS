@@ -87,6 +87,9 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelMm.cpp` | Address-space lifecycle, `CoW` page faults, `mmap`/`munmap`, and `TLB` hooks. |
 | `kernel/KernelEdac.cpp` | Ring-0 software `EDAC` orchestration, boot `CLFLUSH` screening, fault healing, bounded scrubbing, and live frame migration. |
 | `kernel/KernelRedundancy.cpp` | Ring-0 `(V, K, S)` redundancy group orchestration, heartbeat monitoring, `EDAC` `UE` cutover bridge, and `/proc/redundancy` syscall. |
+| `kernel/KernelReliability.hpp` | Cross-unit declarations for software `EDAC`, redundancy groups, fault injection, and live standby failover. |
+| `kernel/KernelBss.hpp` | Static `.bss` buffers, guarded stacks, and `CLFLUSH` policy for the microkernel. |
+| `kernel/KernelStandby.cpp` | Live output-gated Hot-Standby `drv.elf` replica management and revoke-before-promote failover. |
 | `kernel/KernelFaultInject.cpp` | Gated live fault-injection runner checking `EDAC` healing, `-smp 4` migration, quarantine, and redundancy cutover under `etc/edac_fault_inject`. |
 | `kernel/KernelSched.cpp` | Per-CPU run-queue scheduling, work stealing, and context switching. |
 | `kernel/KernelSignal.cpp` | Signal delivery, masking, and trampoline frame restoration. |

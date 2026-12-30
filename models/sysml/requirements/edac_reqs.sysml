@@ -72,6 +72,16 @@ package VictoriosEdacRequirements {
         doc /* The step-state module shall bound strict-trap windows, compute sealed page flags, and screen DRAM frames. */
     }
 
+    requirement def <'VICTORIOS-EDAC-002-04'> EdacConfigurationQuarantineAndStepStateLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Memory Management";
+            clause = "VICTORIOS-EDAC-002-04";
+            normType = "shall";
+        }
+        doc /* The EDAC configuration types shall encode build capabilities, domain policies, override records, and parsed runtime state. */
+    }
+
     requirement def <'VICTORIOS-EDAC-003'> KernelEdacRuntimeAndTelemetry {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";
@@ -110,5 +120,25 @@ package VictoriosEdacRequirements {
             normType = "shall";
         }
         doc /* The procfs module shall recognise the /proc/edac path and format bounded EDAC telemetry lines. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-003-04'> KernelEdacRuntimeAndTelemetryLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC runtime shall migrate degraded frames, scrub tracked pages, and register user mappings safely. */
+    }
+
+    requirement def <'VICTORIOS-EDAC-003-05'> KernelEdacRuntimeAndTelemetryLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC runtime shall resolve sealed faults, handle debug steps, drain migrations, and export telemetry. */
     }
 }

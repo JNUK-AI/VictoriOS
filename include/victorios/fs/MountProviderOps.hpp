@@ -139,9 +139,9 @@ struct MountCompletedEnvelope {
 static_assert(sizeof(MountCompletedEnvelope) == 312U, "MountCompletedEnvelope must be 312 bytes");
 
 /// @brief Check whether `fullPath` matches `mountPrefix` on a clean path-component boundary.
-/// @param fullPath Normalised absolute path starting with `'/'`.
-/// @param mountPrefix Normalised mount prefix without trailing `'/'`.
-/// @param outRelPath Receives `"/"` or the stripped suffix starting with `'/'`.
+/// @param fullPath Normalised absolute path starting with `/`.
+/// @param mountPrefix Normalised mount prefix without trailing `/`.
+/// @param outRelPath Receives `/` or the stripped suffix starting with `/`.
 /// @return True when `fullPath` lies inside `mountPrefix`.
 /// @satisfies VICTORIOS-CORE-004-10
 constexpr bool matchPrefix(victorios::types::StringView fullPath, victorios::types::StringView mountPrefix,
@@ -321,10 +321,10 @@ public:
     }
 
     /// @brief Match `fullPath` against the longest active external mount prefix.
-    /// @param fullPath Normalised absolute path starting with `'/'`.
+    /// @param fullPath Normalised absolute path starting with `/`.
     /// @param callerPid Process identifier of the requester checked for recursion.
     /// @param outMountId Receives matched slot index when return value is `0`.
-    /// @param outRelPath Receives stripped relative path starting with `'/'`.
+    /// @param outRelPath Receives stripped relative path starting with `/`.
     /// @return `0` on match, `1` when unmatched, or `kErrDeadlk` on self-recursion.
     constexpr int64_t resolvePath(victorios::types::StringView fullPath, int32_t callerPid, uint32_t& outMountId,
         victorios::types::StringView& outRelPath) const noexcept

@@ -299,6 +299,7 @@ set(KERNEL_CPP_UNITS
     KernelMm
     KernelEdac
     KernelRedundancy
+    KernelStandby
     KernelFaultInject
     KernelSharedMm
     KernelSmp
@@ -1752,13 +1753,16 @@ add_custom_target(victorios_libc ALL
 )
 
 set(RAMDISK_EDAC_ARGS "")
+set(RAMDISK_EXTRA_DEPENDS "")
 if(VICTORIOS_EDAC_CONFIG_FILE AND EXISTS "${VICTORIOS_EDAC_CONFIG_FILE}")
     list(APPEND RAMDISK_EDAC_ARGS --edac-conf "${VICTORIOS_EDAC_CONFIG_FILE}")
+    list(APPEND RAMDISK_EXTRA_DEPENDS "${VICTORIOS_EDAC_CONFIG_FILE}")
 endif()
 
 set(RAMDISK_REDUNDANCY_ARGS "")
 if(VICTORIOS_REDUNDANCY_CONFIG_FILE AND EXISTS "${VICTORIOS_REDUNDANCY_CONFIG_FILE}")
     list(APPEND RAMDISK_REDUNDANCY_ARGS --redundancy-conf "${VICTORIOS_REDUNDANCY_CONFIG_FILE}")
+    list(APPEND RAMDISK_EXTRA_DEPENDS "${VICTORIOS_REDUNDANCY_CONFIG_FILE}")
 endif()
 
 add_custom_command(
@@ -1790,6 +1794,7 @@ add_custom_command(
         "${LIBHELLO_SO}"
         "${HELLO_DLFCN_ELF}"
         "${CMAKE_SOURCE_DIR}/docs/man/man1/sh.1"
+        ${RAMDISK_EXTRA_DEPENDS}
     COMMENT "Generating USTAR ramdisk.tar"
     VERBATIM
 )

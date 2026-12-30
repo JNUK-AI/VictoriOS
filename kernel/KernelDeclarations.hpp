@@ -453,6 +453,11 @@ void wakeThreadsForSignal(uint32_t signalTableIdx, int32_t sig) noexcept;
 /// @param exitCode Process exit status.
 void terminateThreadGroup(victorios::sched::ThreadControlBlock* cur, int64_t exitCode) noexcept;
 
+/// @brief Stop `cur`'s thread group for fatal signal `sig` and switch away permanently.
+/// @param cur Active user thread.
+/// @param sig Fatal signal number.
+[[noreturn]] void terminateForFatalSignal(victorios::sched::ThreadControlBlock* cur, int32_t sig) noexcept;
+
 /// @brief Construct a Ring-3 signal handler frame on the target stack.
 /// @param cur Target thread receiving the signal.
 /// @param sigInfo Pending signal information.
@@ -601,6 +606,18 @@ int64_t handleForkProcess(
 /// @param frame Saved syscall register frame.
 /// @return New thread identifier on success, or negative kernel errno.
 int64_t handleProcSpawn(victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
+
+/// @brief Configure protected server flags, `PCID`, signal table, and round-robin priority on `thread`.
+/// @param thread Server thread control block.
+/// @param pcid Hardware `PCID` assigned to this server.
+/// @param pinToBsp True to pin server execution to CPU 0.
+void configureProtectedServerThread(victorios::sched::ThreadControlBlock& thread, uint16_t pcid, bool pinToBsp) noexcept;
+
+/// @brief Stop and reclaim any sibling threads sharing `oldPml4`.
+/// @param oldPml4 Physical `PML4` address of the exiting server thread.
+/// @param exitCode Exit status propagated to terminated siblings.
+/// @return True when no sibling runs on a CPU and `oldPml4` is safe to free.
+bool drainM6ServerSiblings(uint64_t oldPml4, int64_t exitCode) noexcept;
 
 /// @brief Launch the Milestone 6 (`M6`) server ensemble and execute the configured program.
 /// @param pageBackend Active physical page backend.
@@ -767,86 +784,6 @@ bool dispatchDeviceAndSchedSyscall(
 // KernelEdac.cpp: configurable software RAM EDAC runtime
 // ---------------------------------------------------------------------------
 
-/// @brief Initialise permanent quarantine storage, parse `/etc/edac.conf`, and screen free `DRAM` frames.
-/// @param bootInfo Validated boot descriptor.
-/// @param tarSpan Read-only view of `ramdisk.tar`.
-/// @param pmm Active physical frame allocator.
-/// @param pageBackend Active physical page backend.
-void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::types::Span<const uint8_t> tarSpan,
-    victorios::mm::PhysicalAllocator& pmm, KernelPageBackend& pageBackend) noexcept;
-
-/// @brief Run the bounded boot-time software `EDAC` fault-injection self-test.
-/// @param pageBackend Active physical page backend.
-void runEdacBootSelfTest(KernelPageBackend& pageBackend) noexcept;
-
-/// @brief Register eligible user pages of `pml4Phys` under the resolved domain or program policy.
-/// @param pml4Phys Target user `PML4` physical address.
-/// @param domain Default domain classification (`Servers` or `Userspace`).
-/// @param programPath Optional executable path checked for per-program overrides.
-void edacRegisterUserPages(
-    uint64_t pml4Phys, victorios::mm::EdacDomain domain, victorios::types::StringView programPath) noexcept;
-
-/// @brief Attempt to verify, heal, and unseal an `EDAC`-sealed page on `#PF`.
-/// @param cur Active faulting thread.
-/// @param frame Saved interrupt frame for the `#PF`.
-/// @param cr2 Faulting virtual address from `CR2`.
-/// @return True when handled as an `EDAC` fault.
-bool tryResolveEdacPageFault(
-    victorios::sched::ThreadControlBlock* cur, victorios::arch::x86_64::InterruptFrame* frame, uint64_t cr2) noexcept;
-
-/// @brief Re-encode and re-seal `strict_trap` pages on single-step `#DB` (vector 1).
-/// @param frame Saved interrupt frame for `#DB`.
-/// @return True when handled for an active `EDAC` step window.
-bool handleEdacDebugStep(victorios::arch::x86_64::InterruptFrame* frame) noexcept;
-
-/// @brief Execute one bounded background `EDAC` scrub pass inside the timer interrupt.
-void edacScrubTick() noexcept;
-
-/// @brief Migrate frames flagged by `EDAC` error thresholds and permanently quarantine degraded frames.
-void edacDrainPendingMigrations() noexcept;
-
-/// @brief Unregister a single unmapped virtual page from the `EDAC` tracker.
-/// @param pml4Phys Owning `PML4` physical address.
-/// @param pageVirt 4 kB-aligned unmapped virtual page address.
-void edacUnregisterPage(uint64_t pml4Phys, uint64_t pageVirt) noexcept;
-
-/// @brief Unregister every tracked page belonging to an exiting `PML4` address space.
-/// @param pml4Phys Exiting `PML4` physical address.
-void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept;
-
-/// @brief Copy live `EdacTelemetry` counters into the Ring-3 buffer requested by `SyscallNumber::EdacInfo`.
-/// @param cur Active calling thread.
-/// @param frame Active syscall register frame.
-/// @return Zero on success, or negative kernel errno.
-int64_t handleEdacInfo(
-    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
-
-/// @brief Parse `/etc/redundancy.conf` from ramdisk and register configured `(V, K, S)` groups.
-/// @param tarSpan Read-only view of `ramdisk.tar`.
-void initRedundancySubsystem(victorios::types::Span<const uint8_t> tarSpan) noexcept;
-
-/// @brief Verify Active-Standby, Lockstep, `TMR` voting, and Simplex fallback on scratch state.
-void runRedundancyBootSelfTest() noexcept;
-
-/// @brief Trigger immediate cutover for any redundancy replica owning `pml4Phys` after `EDAC` `UE`.
-/// @param pml4Phys Physical `PML4` address experiencing an uncorrectable `EDAC` fault.
-void redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept;
-
-/// @brief Perform non-blocking heartbeat expiry checks inside the bootstrap timer interrupt.
-/// @param nowTick Current monotonic scheduler tick.
-void redundancyHeartbeatTick(uint64_t nowTick) noexcept;
-
-/// @brief Copy live `RedundancyTelemetry` counters to Ring-3 for `SyscallNumber::RedundancyInfo`.
-/// @param cur Active calling thread.
-/// @param frame Active syscall register frame.
-/// @return Zero on success, or negative kernel errno.
-int64_t handleRedundancyInfo(
-    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
-
-/// @brief Execute the gated live fault-injection suite verifying `EDAC` migration, quarantine, and cutover.
-/// @param pageBackend Active physical page backend.
-/// @param userSpace Active user address-space helper.
-void runLiveReliabilityFaultInjection(
-    KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept;
-
 } // namespace victorios::kernel
+
+#include "KernelReliability.hpp"

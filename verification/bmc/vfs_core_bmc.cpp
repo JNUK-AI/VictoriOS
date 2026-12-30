@@ -1,5 +1,5 @@
 // @esbmc-no-irep2-adjust
-// @esbmc-extra-flags: --unwind 20
+// @esbmc-extra-flags: --unwind 26
 #include "victorios/fs/Ext2Fs.hpp"
 #include "victorios/fs/TarArchive.hpp"
 #include "victorios/fs/VfsCore.hpp"
@@ -61,11 +61,18 @@ int main()
     assert(victorios::fs::TarArchive::parseOctal("000010", 6U, parsedOct) && parsedOct == 8ULL);
     assert(!victorios::fs::TarArchive::parseOctal("009999", 6U, parsedOct));
 
-    // ProcFs bounded unsigned integer parser rejects overflow/invalid input.
+    // ProcFs bounded unsigned integer parser and telemetry formatters.
     int32_t outPid = 0;
     assert(
         victorios::sys::ProcFs::parseBoundedUint(victorios::types::StringView("42", 2U), 100, outPid) && outPid == 42);
     assert(!victorios::sys::ProcFs::parseBoundedUint(victorios::types::StringView("200", 3U), 100, outPid));
+    char fmtBuf[256] {};
+    victorios::abi::EdacTelemetry edacTel {};
+    edacTel.totalCe = 3ULL;
+    assert(victorios::sys::ProcFs::formatEdacInfo(edacTel, fmtBuf, sizeof(fmtBuf)) > 0U);
+    victorios::abi::RedundancyTelemetry redTel {};
+    redTel.failovers = 2ULL;
+    assert(victorios::sys::ProcFs::formatRedundancyInfo(redTel, fmtBuf, sizeof(fmtBuf)) > 0U);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

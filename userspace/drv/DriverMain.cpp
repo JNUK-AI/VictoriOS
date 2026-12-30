@@ -609,6 +609,19 @@ static int64_t replyAndReceiveDriver(
     return victorios::user::sysIpcReceive(1U, &req);
 }
 
+/// @brief Re-initialise optional framebuffer and `PS/2` mouse after `-EINTR` standby promotion.
+/// @param ctx Active driver server context.
+/// @satisfies VICTORIOS-SRV-DRV-001-05
+static void reinitHardwareAfterPromote(DriverContext& ctx) noexcept
+{
+    if (!ctx.fbConsole.isActive())
+        initOptionalFramebuffer(ctx);
+    if (ctx.interactiveMode || ctx.fbConsole.isActive()) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - optional PS/2 mouse may be absent
+        (void)ctx.mouse.initialize();
+    }
+}
+
 /// @brief Ring-3 entry point for the device driver server (`drv.elf`).
 /// @satisfies VICTORIOS-SRV-DRV-001-05
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEntry()
@@ -645,7 +658,13 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
     victorios::ipc::IpcMessage pendingRep {};
     for (;;) {
         victorios::ipc::IpcMessage req {};
-        if (replyAndReceiveDriver(hasPendingReply, pendingRep, req) != 0LL)
+        const int64_t rc = replyAndReceiveDriver(hasPendingReply, pendingRep, req);
+        if (rc == victorios::abi::kErrIntr) {
+            hasPendingReply = false;
+            reinitHardwareAfterPromote(ctx);
+            continue;
+        }
+        if (rc != 0LL)
             victorios::user::sysExit(2LL);
         pendingRep      = dispatchDriverRequest(ctx, req);
         hasPendingReply = true;

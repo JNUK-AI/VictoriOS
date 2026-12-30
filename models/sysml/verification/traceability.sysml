@@ -222,7 +222,7 @@ package VictoriosTraceability {
             subsystem = "SMP";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/hal/AcpiMadt.hpp, include/victorios/boot/BootInfo.hpp, include/victorios/hal/IoApic.hpp, include/victorios/hal/PortIo.hpp, kernel/KernelInternal.hpp, kernel/KernelMain.cpp, kernel/KernelIrq.cpp, kernel/KernelSmp.cpp, kernel/KernelSched.cpp, kernel/KernelDeclarations.hpp, kernel/KernelBootServers.cpp, kernel/KernelThreadLifecycle.cpp";
+            component = "include/victorios/hal/AcpiMadt.hpp, include/victorios/boot/BootInfo.hpp, include/victorios/hal/IoApic.hpp, include/victorios/hal/PortIo.hpp, kernel/KernelBss.hpp, kernel/KernelInternal.hpp, kernel/KernelMain.cpp, kernel/KernelIrq.cpp, kernel/KernelSmp.cpp, kernel/KernelSched.cpp, kernel/KernelDeclarations.hpp, kernel/KernelBootServers.cpp, kernel/KernelThreadLifecycle.cpp";
             smtProof = "";
             bmcProof = "verification/bmc/acpi_madt_bmc.cpp";
             tlaModel = "";
@@ -16811,6 +16811,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceEdac00204 {
+        doc /* Traces leaf requirement VICTORIOS-EDAC-002-04 to include/victorios/mm/EdacConfig.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-EDAC-002-04";
+            parentRequirementId = "VICTORIOS-EDAC-002";
+            subsystem = "Memory Management";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/mm/EdacConfig.hpp";
+            smtProof = "verification/smt/edac_codecs_proof.py";
+            bmcProof = "verification/bmc/edac_config_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/EdacTest.cpp";
+        }
+        objective {
+            verify requirement req : EdacConfigurationQuarantineAndStepStateLeaf04;
+        }
+    }
+
     verification def TraceEdac003 {
         doc /* Traces requirement VICTORIOS-EDAC-003 to kernel runtime, syscall ABI, and procfs formatting. */
         @VerificationTrace {
@@ -16877,12 +16896,50 @@ package VictoriosTraceability {
             targetPhase = "Phase 2";
             component = "include/victorios/sys/ProcFs.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/posix_srv_core_bmc.cpp";
+            bmcProof = "verification/bmc/vfs_core_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/EdacTest.cpp";
         }
         objective {
             verify requirement req : KernelEdacRuntimeAndTelemetryLeaf03;
+        }
+    }
+
+    verification def TraceEdac00304 {
+        doc /* Traces leaf requirement VICTORIOS-EDAC-003-04 to kernel/KernelEdac.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-EDAC-003-04";
+            parentRequirementId = "VICTORIOS-EDAC-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelEdac.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/EdacLifecycle.tla";
+            runtimeTest = "tests/qemu/test_boot.py";
+        }
+        objective {
+            verify requirement req : KernelEdacRuntimeAndTelemetryLeaf04;
+        }
+    }
+
+    verification def TraceEdac00305 {
+        doc /* Traces leaf requirement VICTORIOS-EDAC-003-05 to kernel/KernelEdac.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-EDAC-003-05";
+            parentRequirementId = "VICTORIOS-EDAC-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelEdac.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/EdacLifecycle.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : KernelEdacRuntimeAndTelemetryLeaf05;
         }
     }
 
@@ -17005,7 +17062,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "kernel/KernelRedundancy.cpp, kernel/KernelFaultInject.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
+            component = "kernel/KernelRedundancy.cpp, kernel/KernelFaultInject.cpp, kernel/KernelReliability.hpp, kernel/KernelStandby.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
             smtProof = "verification/smt/syscall_bounds_proof.py";
             bmcProof = "verification/bmc/syscall_abi_bmc.cpp";
             tlaModel = "verification/tla/RedundancyGroup.tla";
@@ -17064,7 +17121,7 @@ package VictoriosTraceability {
             targetPhase = "Phase 2";
             component = "include/victorios/sys/ProcFs.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/posix_srv_core_bmc.cpp";
+            bmcProof = "verification/bmc/vfs_core_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ProcFsTest.cpp";
         }
@@ -17089,6 +17146,120 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf04;
+        }
+    }
+
+    verification def TraceSmp00122 {
+        doc /* Traces leaf requirement VICTORIOS-SMP-001-22 to kernel/KernelBss.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SMP-001-22";
+            parentRequirementId = "VICTORIOS-SMP-001";
+            subsystem = "SMP";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelBss.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_smp_boot.py";
+        }
+        objective {
+            verify requirement req : KernelBssStorageLeaf01;
+        }
+    }
+
+    verification def TraceRedund00305 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-003-05 to kernel/KernelReliability.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-003-05";
+            parentRequirementId = "VICTORIOS-REDUND-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelReliability.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf05;
+        }
+    }
+
+    verification def TraceRedund00306 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-003-06 to kernel/KernelStandby.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-003-06";
+            parentRequirementId = "VICTORIOS-REDUND-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelStandby.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf06;
+        }
+    }
+
+    verification def TraceRedund00307 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-003-07 to kernel/KernelStandby.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-003-07";
+            parentRequirementId = "VICTORIOS-REDUND-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelStandby.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : KernelRedundancyRuntimeAndTelemetryLeaf07;
+        }
+    }
+
+    verification def TraceRedund00203 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-002-03 to include/victorios/sys/StandbyFailover.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-002-03";
+            parentRequirementId = "VICTORIOS-REDUND-002";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/StandbyFailover.hpp";
+            smtProof = "";
+            bmcProof = "verification/bmc/redundancy_group_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/host/RedundancyTest.cpp";
+        }
+        objective {
+            verify requirement req : RedundancyGroupLifecycleAndSupervisionLeaf03;
+        }
+    }
+
+    verification def TraceRedund00204 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-002-04 to include/victorios/sys/StandbyFailover.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-002-04";
+            parentRequirementId = "VICTORIOS-REDUND-002";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/StandbyFailover.hpp";
+            smtProof = "";
+            bmcProof = "verification/bmc/redundancy_group_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/host/RedundancyTest.cpp";
+        }
+        objective {
+            verify requirement req : RedundancyGroupLifecycleAndSupervisionLeaf04;
         }
     }
 }

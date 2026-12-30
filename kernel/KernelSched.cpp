@@ -46,9 +46,9 @@ void populateSignalContextBytes(victorios::sys::UserSignalFrame& uf, const victo
     __builtin_memcpy(uf.ucontextBytes + 296U, &uf.savedSigMask, sizeof(uf.savedSigMask));
 }
 
+} // namespace
+
 /// @brief Stop `cur`'s thread group for fatal signal `sig` and switch away permanently.
-/// @param cur Active user thread.
-/// @param sig Fatal signal number.
 /// @satisfies VICTORIOS-SMP-001-08
 [[noreturn]] void terminateForFatalSignal(victorios::sched::ThreadControlBlock* cur, int32_t sig) noexcept
 {
@@ -63,6 +63,8 @@ void populateSignalContextBytes(victorios::sys::UserSignalFrame& uf, const victo
     switchToThread(cur, next);
     haltForever();
 }
+
+namespace {
 
 /// @brief Pop one deliverable pending signal and its action for `cur`.
 /// @param cur Active user thread.

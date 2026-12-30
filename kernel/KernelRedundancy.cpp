@@ -167,15 +167,44 @@ void runRedundancyBootSelfTest() noexcept
 
 /// @brief Trigger immediate cutover for any redundancy replica owning `pml4Phys` after `EDAC` `UE`.
 /// @satisfies VICTORIOS-REDUND-003-01
-void redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
+bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
 {
     KernelState& st = kernelState();
     if (!st.redundancyInitialized || (pml4Phys == 0ULL)) {
-        return;
+        return false;
     }
     const uint64_t ticks = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
-    victorios::smp::ScopedLockGuard guard(st.redundancyLock);
-    [[maybe_unused]] const size_t cut = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
+    size_t cut           = 0U;
+    bool notifyStandby   = false;
+    {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        cut = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
+        if (cut > 0U) {
+            notifyStandby = st.drvFailover.notifyEdacUe(pml4Phys);
+        }
+    }
+    if (notifyStandby) {
+        __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    return cut > 0U;
+}
+
+/// @brief Trigger cutover using non-blocking locks inside the timer-interrupt scrubber.
+/// @satisfies VICTORIOS-REDUND-003-01
+bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
+{
+    KernelState& st = kernelState();
+    if (!st.redundancyInitialized || (pml4Phys == 0ULL) || !st.redundancyLock.tryLock()) {
+        return false;
+    }
+    const uint64_t ticks = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    const size_t cut     = kernelBss().redundancyTable.reportEdacUeByPml4(pml4Phys, ticks);
+    const bool notify    = (cut > 0U) && st.drvFailover.notifyEdacUe(pml4Phys);
+    st.redundancyLock.unlock();
+    if (notify) {
+        __atomic_store_n(&st.drvFailoverPending, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
+    }
+    return cut > 0U;
 }
 
 /// @brief Perform non-blocking heartbeat expiry checks inside the bootstrap timer interrupt.

@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
+
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
 #define VICTORIOS_VERIFY_ASSERT(condition) __VERIFIER_assert(condition)
@@ -45,6 +47,12 @@ int main()
     VICTORIOS_VERIFY_ASSERT(parsed.groupCount == 1U);
     VICTORIOS_VERIFY_ASSERT(parsed.groups[0].voters == 2U && parsed.groups[0].quorum == 2U);
     VICTORIOS_VERIFY_ASSERT(victorios::sys::RedundancyConfigParser::encodeActiveFlags(parsed) != 0ULL);
+
+    const uint8_t sv     = static_cast<uint8_t>(__VERIFIER_nondet_uint() & 7U);
+    const uint8_t sk     = static_cast<uint8_t>(__VERIFIER_nondet_uint() & 7U);
+    const uint8_t ss     = static_cast<uint8_t>(__VERIFIER_nondet_uint() & 7U);
+    const bool expected  = (sv >= 1U) && (sv <= 4U) && (sk >= 1U) && (sk <= sv) && ((2U * sk) > sv) && ((sv + ss) <= 4U);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::RedundancyConfigParser::isValidTuple(sv, sk, ss) == expected);
 
     const victorios::sys::RedundancyBuildCaps offCaps { false, false, false, false };
     victorios::sys::RedundancyRuntimeConfig offCfg {};

@@ -1,5 +1,6 @@
 #include "victorios/sys/ProcFs.hpp"
 #include "victorios/sys/RedundancyGroup.hpp"
+#include "victorios/sys/StandbyFailover.hpp"
 
 #include <gtest/gtest.h>
 #include <string>
@@ -257,7 +258,8 @@ TEST(RedundancyGroupTest, VotingQuarantinesDissenterPromotesStandbyAndEntersSimp
     EXPECT_TRUE(g->inSimplexFallback);
     EXPECT_EQ(table.countOpenOutputGates(3U), 1U);
 
-    const RedundancyTelemetry tel = table.telemetry(0xABCDULL);
+    RedundancyTelemetry tel {};
+    EXPECT_TRUE(table.copyTelemetry(0xABCDULL, tel));
     EXPECT_EQ(tel.groupCount, 1ULL);
     EXPECT_EQ(tel.votedCommits, 1ULL);
     EXPECT_EQ(tel.divergences, 1ULL);
@@ -297,6 +299,94 @@ TEST(RedundancyGroupTest, FormatsProcRedundancyTelemetry)
     EXPECT_NE(text.find("VotedCommits:       12\n"), std::string::npos);
     EXPECT_NE(text.find("EdacUeCutovers:     1\n"), std::string::npos);
     EXPECT_NE(text.find("SimplexFallbacks:   1\n"), std::string::npos);
+}
+
+TEST(StandbyFailoverTest, EnforcesDisjointArmingAndEdacUeCutover)
+{
+    using victorios::mm::EdacCodec;
+    using victorios::mm::EdacUePolicy;
+    using victorios::sys::FailoverPhase;
+    using victorios::sys::FailoverStep;
+    using victorios::sys::isCorruptibleEdacCodec;
+    using victorios::sys::shouldPanicOnEdacUe;
+    using victorios::sys::StandbyFailoverController;
+
+    EXPECT_FALSE(isCorruptibleEdacCodec(EdacCodec::Off));
+    EXPECT_TRUE(isCorruptibleEdacCodec(EdacCodec::Crc32c));
+    EXPECT_TRUE(isCorruptibleEdacCodec(EdacCodec::SecDed64));
+    EXPECT_TRUE(isCorruptibleEdacCodec(EdacCodec::ReplicaCrc));
+
+    EXPECT_FALSE(shouldPanicOnEdacUe(EdacUePolicy::Log, false));
+    EXPECT_FALSE(shouldPanicOnEdacUe(EdacUePolicy::SigBus, false));
+    EXPECT_TRUE(shouldPanicOnEdacUe(EdacUePolicy::Panic, false));
+    EXPECT_FALSE(shouldPanicOnEdacUe(EdacUePolicy::Panic, true));
+
+    StandbyFailoverController ctrl {};
+    EXPECT_FALSE(ctrl.isActive());
+    EXPECT_FALSE(ctrl.isPromoted());
+    EXPECT_EQ(ctrl.phase(), FailoverPhase::Inactive);
+    EXPECT_FALSE(ctrl.arm(0ULL, 0x2000ULL));
+    EXPECT_FALSE(ctrl.arm(0x1000ULL, 0ULL));
+    EXPECT_FALSE(ctrl.arm(0x1000ULL, 0x1000ULL));
+
+    bool reportCrash = true;
+    EXPECT_EQ(ctrl.pollFailover(true, false, reportCrash), FailoverStep::None);
+    EXPECT_FALSE(reportCrash);
+    EXPECT_FALSE(ctrl.notifyEdacUe(0x1000ULL));
+    EXPECT_EQ(ctrl.pollShutdown(false), FailoverStep::None);
+
+    ASSERT_TRUE(ctrl.arm(0x1000ULL, 0x2000ULL));
+    EXPECT_TRUE(ctrl.isActive());
+    EXPECT_FALSE(ctrl.isPromoted());
+    EXPECT_EQ(ctrl.primaryPml4(), 0x1000ULL);
+    EXPECT_EQ(ctrl.standbyPml4(), 0x2000ULL);
+    EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), FailoverStep::None);
+    EXPECT_FALSE(ctrl.notifyEdacUe(0ULL));
+    EXPECT_FALSE(ctrl.notifyEdacUe(0x9999ULL));
+    ASSERT_TRUE(ctrl.notifyEdacUe(0x1000ULL));
+
+    EXPECT_EQ(ctrl.pollFailover(false, true, reportCrash), FailoverStep::RevokePrimary);
+    EXPECT_FALSE(reportCrash);
+    EXPECT_EQ(ctrl.phase(), FailoverPhase::RevokingPrimary);
+    EXPECT_EQ(ctrl.pollFailover(false, true, reportCrash), FailoverStep::WaitPrimaryOffCpu);
+    EXPECT_FALSE(reportCrash);
+    EXPECT_EQ(ctrl.pollFailover(false, false, reportCrash), FailoverStep::PromoteStandby);
+    EXPECT_FALSE(reportCrash);
+    EXPECT_TRUE(ctrl.isPromoted());
+    EXPECT_EQ(ctrl.pollFailover(true, false, reportCrash), FailoverStep::None);
+    EXPECT_EQ(ctrl.pollShutdown(false), FailoverStep::None);
+    EXPECT_FALSE(ctrl.notifyEdacUe(0x1000ULL));
+
+    ctrl.reset();
+    EXPECT_FALSE(ctrl.isActive());
+    EXPECT_EQ(ctrl.primaryPml4(), 0ULL);
+    EXPECT_EQ(ctrl.standbyPml4(), 0ULL);
+}
+
+TEST(StandbyFailoverTest, ReportsCrashOnceAndWaitsOffCpuOnShutdown)
+{
+    using victorios::sys::FailoverPhase;
+    using victorios::sys::FailoverStep;
+    using victorios::sys::StandbyFailoverController;
+
+    StandbyFailoverController ctrl {};
+    ASSERT_TRUE(ctrl.arm(0x3000ULL, 0x4000ULL));
+
+    bool reportCrash = false;
+    EXPECT_EQ(ctrl.pollFailover(true, true, reportCrash), FailoverStep::RevokePrimary);
+    EXPECT_TRUE(reportCrash);
+    EXPECT_EQ(ctrl.pollFailover(true, true, reportCrash), FailoverStep::WaitPrimaryOffCpu);
+    EXPECT_FALSE(reportCrash);
+    EXPECT_EQ(ctrl.pollFailover(true, false, reportCrash), FailoverStep::PromoteStandby);
+    EXPECT_FALSE(reportCrash);
+
+    ASSERT_TRUE(ctrl.arm(0x5000ULL, 0x6000ULL));
+    EXPECT_EQ(ctrl.pollShutdown(true), FailoverStep::StopStandby);
+    EXPECT_EQ(ctrl.phase(), FailoverPhase::ShuttingDown);
+    EXPECT_EQ(ctrl.pollShutdown(true), FailoverStep::WaitStandbyOffCpu);
+    EXPECT_EQ(ctrl.pollShutdown(false), FailoverStep::ReclaimStandby);
+    EXPECT_EQ(ctrl.phase(), FailoverPhase::Inactive);
+    EXPECT_FALSE(ctrl.isActive());
 }
 
 } // namespace

@@ -1,8 +1,11 @@
 // @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/sys/RedundancyGroup.hpp"
+#include "victorios/sys/StandbyFailover.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
+
+extern "C" uint32_t __VERIFIER_nondet_uint(void);
 
 #if defined(__ESBMC__)
 extern "C" void __VERIFIER_assert(int condition);
@@ -48,7 +51,8 @@ int main()
     VICTORIOS_VERIFY_ASSERT(table.attachReplica(1U, 0U, 100ULL, 0x1000ULL, 1ULL));
     VICTORIOS_VERIFY_ASSERT(table.attachReplica(1U, 1U, 101ULL, 0x2000ULL, 1ULL));
     VICTORIOS_VERIFY_ASSERT(table.countOpenOutputGates(1U) == 1U);
-    VICTORIOS_VERIFY_ASSERT(table.recordHeartbeat(1U, 0U, 5ULL));
+    const uint64_t symTick = static_cast<uint64_t>(__VERIFIER_nondet_uint() & 7U) + 1ULL;
+    VICTORIOS_VERIFY_ASSERT(table.recordHeartbeat(1U, 0U, symTick));
     VICTORIOS_VERIFY_ASSERT(table.reportEdacUeByPml4(0x1000ULL, 6ULL) == 1U);
     VICTORIOS_VERIFY_ASSERT(table.countOpenOutputGates(1U) == 1U);
     VICTORIOS_VERIFY_ASSERT(table.checkHeartbeats(30ULL) == 1U);
@@ -79,10 +83,58 @@ int main()
     VICTORIOS_VERIFY_ASSERT(d.winningDigest.regs[0] == 0x55ULL && d.dissentingMask == (1U << 1U));
     VICTORIOS_VERIFY_ASSERT(table.findGroup(3U) != nullptr && table.groupAt(0U) != nullptr);
 
-    const victorios::abi::RedundancyTelemetry tel = table.telemetry(1ULL);
+    victorios::abi::RedundancyTelemetry tel {};
+    VICTORIOS_VERIFY_ASSERT(table.copyTelemetry(1ULL, tel));
     VICTORIOS_VERIFY_ASSERT(tel.groupCount == 2ULL && tel.votedCommits == 1ULL && tel.edacUeCutovers == 1ULL);
     table.reset();
     VICTORIOS_VERIFY_ASSERT(table.telemetry(0ULL).groupCount == 0ULL);
+
+    // Verify Active-Standby failover controller invariants symbolically.
+    victorios::sys::StandbyFailoverController fc {};
+    VICTORIOS_VERIFY_ASSERT(!fc.arm(0x1000ULL, 0x1000ULL));
+    VICTORIOS_VERIFY_ASSERT(!fc.arm(0ULL, 0x2000ULL));
+    VICTORIOS_VERIFY_ASSERT(fc.arm(0x1000ULL, 0x2000ULL));
+    VICTORIOS_VERIFY_ASSERT(fc.primaryPml4() != fc.standbyPml4());
+    const uint32_t symMode      = __VERIFIER_nondet_uint() & 3U;
+    const bool symPrimaryOnCpu  = (symMode & 1U) != 0U;
+    const bool symUeMode        = (symMode & 2U) != 0U;
+    const bool symStandbyOnCpu  = (__VERIFIER_nondet_uint() & 1U) != 0U;
+    bool reportCrash            = false;
+    if (symUeMode) {
+        VICTORIOS_VERIFY_ASSERT(fc.notifyEdacUe(0x1000ULL));
+        VICTORIOS_VERIFY_ASSERT(fc.pollFailover(false, symPrimaryOnCpu, reportCrash)
+            == victorios::sys::FailoverStep::RevokePrimary);
+        VICTORIOS_VERIFY_ASSERT(!reportCrash);
+    } else {
+        VICTORIOS_VERIFY_ASSERT(fc.pollFailover(true, symPrimaryOnCpu, reportCrash)
+            == victorios::sys::FailoverStep::RevokePrimary);
+        VICTORIOS_VERIFY_ASSERT(reportCrash);
+    }
+    const victorios::sys::FailoverStep secondStep = fc.pollFailover(true, symPrimaryOnCpu, reportCrash);
+    VICTORIOS_VERIFY_ASSERT(!reportCrash);
+    if (symPrimaryOnCpu) {
+        VICTORIOS_VERIFY_ASSERT(secondStep == victorios::sys::FailoverStep::WaitPrimaryOffCpu);
+        VICTORIOS_VERIFY_ASSERT(!fc.isPromoted());
+    } else {
+        VICTORIOS_VERIFY_ASSERT(secondStep == victorios::sys::FailoverStep::PromoteStandby);
+        VICTORIOS_VERIFY_ASSERT(fc.isPromoted());
+    }
+    VICTORIOS_VERIFY_ASSERT(fc.arm(0x3000ULL, 0x4000ULL));
+    VICTORIOS_VERIFY_ASSERT(fc.pollShutdown(symStandbyOnCpu) == victorios::sys::FailoverStep::StopStandby);
+    const victorios::sys::FailoverStep shutStep = fc.pollShutdown(symStandbyOnCpu);
+    if (symStandbyOnCpu) {
+        VICTORIOS_VERIFY_ASSERT(shutStep == victorios::sys::FailoverStep::WaitStandbyOffCpu);
+        VICTORIOS_VERIFY_ASSERT(fc.isActive());
+    } else {
+        VICTORIOS_VERIFY_ASSERT(shutStep == victorios::sys::FailoverStep::ReclaimStandby);
+        VICTORIOS_VERIFY_ASSERT(!fc.isActive());
+    }
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::shouldPanicOnEdacUe(victorios::mm::EdacUePolicy::Panic, true));
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::shouldPanicOnEdacUe(victorios::mm::EdacUePolicy::Panic, false));
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::isCorruptibleEdacCodec(victorios::mm::EdacCodec::Off));
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::isCorruptibleEdacCodec(victorios::mm::EdacCodec::ReplicaCrc));
+    fc.reset();
+    VICTORIOS_VERIFY_ASSERT(fc.phase() == victorios::sys::FailoverPhase::Inactive);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

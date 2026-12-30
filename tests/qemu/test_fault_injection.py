@@ -23,6 +23,16 @@ REQUIRED_MARKERS = (
     "[VICTORIOS] Fault-inject ReplicaCrc burst heal: OK",
     "[VICTORIOS] Fault-inject UE->redundancy cutover: OK",
     "[VICTORIOS] Live fault-injection suite: PASS",
+    "[VICTORIOS] Live drv Primary EDAC UE injected: OK",
+    "[VICTORIOS] Live drv Active-Standby failover: OK",
+    "[LIVE-FAILOVER] drv standby serving console",
+    "[FAULT-INJECT] procfs verified",
+)
+
+ORDERED_MARKERS = (
+    "[VICTORIOS] Live drv Primary EDAC UE injected: OK",
+    "[VICTORIOS] Live drv Active-Standby failover: OK",
+    "[LIVE-FAILOVER] drv standby serving console",
     "[FAULT-INJECT] procfs verified",
 )
 
@@ -42,6 +52,8 @@ PROFILE_EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 
 INIT_SCRIPT = (
+    b"echo \"[LIVE-FAILOVER] drv standby serving console\"\n"
+    b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'
     b"cat /proc/redundancy\n"
@@ -139,7 +151,7 @@ def _check_procfs_counters(stdout: str) -> bool:
     red_vals = _parse_kv_section(after)
     edac_minimums = {
         "CorrectedErrors": 2,
-        "UncorrectableErrors": 1,
+        "UncorrectableErrors": 2,
         "MigratedFrames": 2,
         "QuarantinedFrames": 2,
         "BootScreenedFrames": 64,
@@ -147,8 +159,8 @@ def _check_procfs_counters(stdout: str) -> bool:
     }
     red_minimums = {
         "GroupCount": 3,
-        "EdacUeCutovers": 1,
-        "Failovers": 1,
+        "EdacUeCutovers": 2,
+        "Failovers": 2,
         "ActiveReplicas": 1,
     }
     for key, minimum in edac_minimums.items():
@@ -212,6 +224,14 @@ def main() -> int:
             print(f"Missing serial marker: {marker!r}", file=sys.stderr)
             print(stdout, file=sys.stderr)
             return 1
+    last_idx = -1
+    for marker in ORDERED_MARKERS:
+        idx = stdout.find(marker)
+        if idx <= last_idx:
+            print(f"Marker out of order: {marker!r} at {idx} (prev {last_idx})", file=sys.stderr)
+            print(stdout, file=sys.stderr)
+            return 1
+        last_idx = idx
     if not _check_procfs_counters(stdout):
         print(stdout, file=sys.stderr)
         return 1

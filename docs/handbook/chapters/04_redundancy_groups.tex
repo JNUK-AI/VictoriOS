@@ -177,3 +177,22 @@ failover query).
 Kernel telemetry is exposed read-only at \code{/proc/redundancy} via
 \code{SyscallNumber::RedundancyInfo} (\code{62}), returning the 80-byte
 \code{RedundancyTelemetry} structure.
+
+At runtime on \code{M6} boot, \code{kernel/KernelStandby.cpp} spawns a second
+isolated \code{drv.elf} Hot-Standby process on a disjoint \code{PML4},
+\code{PCID} (\code{8}), and \code{AP} core while keeping its output endpoint
+capability closed on a private standby endpoint.
+The host-testable and \code{ESBMC}-verified state machine in
+\code{include/victorios/sys/StandbyFailover.hpp} enforces revoke-before-promote
+ordering, single non-\code{UE} crash reporting, and off-\code{CPU} reclamation
+before freeing any \code{PML4}.
+When an uncorrectable \code{EDAC} fault (page fault or background scrub) or
+crash strikes Primary \code{drv.elf}, \code{serviceDrvStandbyFailover()} revokes
+endpoint and hardware slots and waits until the primary leaves the \code{CPU},
+then grants live \code{drvEpId} and hardware output capabilities and wakes the
+standby so \code{handleIpcReceive} returns \code{-EINTR} to
+\code{DriverMain.cpp} (which also re-attempts optional \code{GOP} framebuffer
+and \code{PS/2} mouse initialisation).
+In \code{QEMU -smp 4} fault-injection tests, \code{/bin/sh} continues issuing
+\code{date} and \code{/proc/*} requests directly through the promoted standby
+with zero split-brain and verified serial marker ordering.

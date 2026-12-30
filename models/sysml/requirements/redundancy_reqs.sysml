@@ -62,6 +62,26 @@ package VictoriosRedundancyRequirements {
         doc /* The init server shall handle badge-authenticated redundancy heartbeat, fault, and status operations. */
     }
 
+    requirement def <'VICTORIOS-REDUND-002-03'> RedundancyGroupLifecycleAndSupervisionLeaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-002-03";
+            normType = "shall";
+        }
+        doc /* The standby failover model shall define phase, action, codec, and panic helpers for driver cutover. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-002-04'> RedundancyGroupLifecycleAndSupervisionLeaf04 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Redundancy";
+            clause = "VICTORIOS-REDUND-002-04";
+            normType = "shall";
+        }
+        doc /* The standby failover controller shall enforce revoke-before-promote cutover, single fault reporting, and off-CPU reclamation. */
+    }
+
     requirement def <'VICTORIOS-REDUND-003'> KernelRedundancyRuntimeAndTelemetry {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";
@@ -110,5 +130,35 @@ package VictoriosRedundancyRequirements {
             normType = "shall";
         }
         doc /* The kernel fault-injection runner shall verify live EDAC migration, quarantine, and redundancy cutover under explicit test triggers. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-003-05'> KernelRedundancyRuntimeAndTelemetryLeaf05 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel reliability header shall declare EDAC, redundancy, fault-injection, and standby failover interfaces cleanly. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-003-06'> KernelRedundancyRuntimeAndTelemetryLeaf06 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel standby controller shall provision an output-gated driver standby replica and revoke the primary before failover. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-003-07'> KernelRedundancyRuntimeAndTelemetryLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel standby controller shall promote the standby driver replica, inject test faults, and stop unused replicas. */
     }
 }

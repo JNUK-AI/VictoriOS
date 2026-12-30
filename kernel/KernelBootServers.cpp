@@ -310,6 +310,7 @@ void maybeRunFaultInjectFromRamdisk(victorios::types::Span<const uint8_t> tarSpa
     if (!tarSpan.empty()
         && victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_fault_inject", faultInjectEntry)) {
         runLiveReliabilityFaultInjection(pageBackend, userSpace);
+        kernelState().drvLiveFaultInjectArmed = true;
     }
 }
 

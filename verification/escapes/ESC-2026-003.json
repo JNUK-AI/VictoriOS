@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2026-003",
+  "project": "victorios",
+  "observed_revision": "80d76478a063ab4d921ab06c91191243fa65c23f",
+  "vanguard_revision": "106aa350a93e2ac5280321aa3263fc2344ae8f6e",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Real #PF and background-scrub EDAC UE faults trigger standby cutover before panic or livelock, promoted drv.elf re-initialises GOP/PS2 output, fault injection covers extreme_assurance codecs, and QEMU tests assert chronological marker order.",
+  "actual_behaviour": "scrubSingleSlotNonBlocking never called redundancyNotifyEdacUe, handleEdacUeAction panicked before cutover or livelocked protected servers on an unpresent PTE, DriverMain.cpp skipped GOP/PS2 re-init on -EINTR, corruptOneTrackedDrvPage rejected non-SecDed64 slots, and test_fault_injection.py checked substring presence without chronological order.",
+  "reproduction": "Inspect pre-fix kernel/KernelEdac.cpp, kernel/KernelStandby.cpp, userspace/drv/DriverMain.cpp, and tests/qemu/test_fault_injection.py; direct BSP helper injection masked #PF and scrub UE entry paths.",
+  "severity": "critical",
+  "violated_obligation": "VICTORIOS-REDUND-003-01",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Fixed #PF and non-blocking scrub UE cutover in kernel/KernelEdac.cpp and kernel/KernelRedundancy.cpp, codec-aware fault injection in kernel/KernelStandby.cpp, GOP/PS2 re-init in userspace/drv/DriverMain.cpp, and chronological marker ordering in tests/qemu/test_fault_injection.py; verified across GTest (450/450), ESBMC, extreme_assurance build, and QEMU -smp 4.",
+  "correction_ref": "kernel/KernelEdac.cpp",
+  "verification_link": "tests/qemu/test_fault_injection.py",
+  "evidence_refs": [
+    "include/victorios/sys/StandbyFailover.hpp",
+    "kernel/KernelEdac.cpp",
+    "kernel/KernelRedundancy.cpp",
+    "kernel/KernelStandby.cpp",
+    "userspace/drv/DriverMain.cpp",
+    "tests/host/RedundancyTest.cpp",
+    "verification/bmc/redundancy_group_bmc.cpp"
+  ]
+}

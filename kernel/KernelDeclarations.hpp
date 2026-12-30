@@ -612,7 +612,8 @@ int64_t handleProcSpawn(victorios::sched::ThreadControlBlock* cur, const victori
 /// @param thread Server thread control block.
 /// @param pcid Hardware `PCID` assigned to this server.
 /// @param pinToBsp True to pin server execution to CPU 0.
-void configureProtectedServerThread(victorios::sched::ThreadControlBlock& thread, uint16_t pcid, bool pinToBsp) noexcept;
+void configureProtectedServerThread(
+    victorios::sched::ThreadControlBlock& thread, uint16_t pcid, bool pinToBsp) noexcept;
 
 /// @brief Stop and reclaim any sibling threads sharing `oldPml4`.
 /// @param oldPml4 Physical `PML4` address of the exiting server thread.

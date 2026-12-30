@@ -207,8 +207,7 @@ public:
     /// @param policy Candidate policy modified in place.
     /// @param domain Owning domain (`Kernel` forbids `StrictTrap`).
     /// @param caps Active compile-time capability ceilings.
-    static constexpr void clampPolicy(
-        EdacDomainPolicy& policy, EdacDomain domain, const EdacBuildCaps& caps) noexcept
+    static constexpr void clampPolicy(EdacDomainPolicy& policy, EdacDomain domain, const EdacBuildCaps& caps) noexcept
     {
         if (!caps.enableEdac) {
             policy.codec   = EdacCodec::Off;
@@ -231,14 +230,16 @@ public:
     static constexpr EdacRuntimeConfig defaultConfig(const EdacBuildCaps& caps) noexcept
     {
         EdacRuntimeConfig cfg {};
-        cfg.bootScreen          = (caps.enableEdac && caps.allowBootScreen) ? EdacBootScreen::Quick : EdacBootScreen::Off;
-        cfg.bootScreenMaxFrames = (caps.enableEdac && caps.allowBootScreen) ? 64U : 0U;
+        const bool screenOn     = caps.enableEdac && caps.allowBootScreen;
+        cfg.bootScreen          = screenOn ? EdacBootScreen::Quick : EdacBootScreen::Off;
+        cfg.bootScreenMaxFrames = screenOn ? 64U : 0U;
         cfg.scrubPagesPerTick   = caps.enableEdac ? 16U : 0U;
         cfg.scrubClflush        = true;
         cfg.faultInjectSelfTest = caps.enableEdac && caps.allowFaultInject;
 
         cfg.domains[0] = EdacDomainPolicy { EdacCodec::SecDed64, EdacEnforce::ScrubRo, EdacUePolicy::Panic, 1U, true };
-        cfg.domains[1] = EdacDomainPolicy { EdacCodec::SecDed64, EdacEnforce::ColdSeal, EdacUePolicy::SigBus, 1U, true };
+        cfg.domains[1]
+            = EdacDomainPolicy { EdacCodec::SecDed64, EdacEnforce::ColdSeal, EdacUePolicy::SigBus, 1U, true };
         cfg.domains[2] = EdacDomainPolicy { EdacCodec::Crc32c, EdacEnforce::ScrubRo, EdacUePolicy::SigBus, 2U, true };
         clampPolicy(cfg.domains[0], EdacDomain::Kernel, caps);
         clampPolicy(cfg.domains[1], EdacDomain::Servers, caps);
@@ -679,11 +680,11 @@ private:
         const EdacBuildCaps& caps, EdacRuntimeConfig& cfg) noexcept
     {
         if ((key.size() > 7U) && equalsCString(victorios::types::StringView(key.data(), 7U), "kernel."))
-            return applyPolicyField(victorios::types::StringView(key.data() + 7U, key.size() - 7U), val,
-                cfg.domains[0], EdacDomain::Kernel, caps);
+            return applyPolicyField(victorios::types::StringView(key.data() + 7U, key.size() - 7U), val, cfg.domains[0],
+                EdacDomain::Kernel, caps);
         if ((key.size() > 8U) && equalsCString(victorios::types::StringView(key.data(), 8U), "servers."))
-            return applyPolicyField(victorios::types::StringView(key.data() + 8U, key.size() - 8U), val,
-                cfg.domains[1], EdacDomain::Servers, caps);
+            return applyPolicyField(victorios::types::StringView(key.data() + 8U, key.size() - 8U), val, cfg.domains[1],
+                EdacDomain::Servers, caps);
         if ((key.size() > 10U) && equalsCString(victorios::types::StringView(key.data(), 10U), "userspace."))
             return applyPolicyField(victorios::types::StringView(key.data() + 10U, key.size() - 10U), val,
                 cfg.domains[2], EdacDomain::Userspace, caps);

@@ -161,4 +161,14 @@ package VictoriosRedundancyRequirements {
         }
         doc /* The kernel standby controller shall promote the standby driver replica, inject test faults, and stop unused replicas. */
     }
+
+    requirement def <'VICTORIOS-REDUND-003-08'> KernelRedundancyRuntimeAndTelemetryLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel redundancy runtime shall handle EDAC faults, heartbeat ticks, and syscall telemetry queries. */
+    }
 }

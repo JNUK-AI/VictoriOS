@@ -126,8 +126,8 @@ static bool registerDefaultRedundancyGroups(victorios::sys::RedundancyGroupTable
 /// @param rep Output `IPC` reply message.
 /// @return True when `req.label` matched a redundancy opcode.
 /// @satisfies VICTORIOS-REDUND-002-02
-static bool handleRedundancyOp(victorios::sys::RedundancyGroupTable<4U>& table,
-    const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& rep) noexcept
+static bool handleRedundancyOp(victorios::sys::RedundancyGroupTable<4U>& table, const victorios::ipc::IpcMessage& req,
+    victorios::ipc::IpcMessage& rep) noexcept
 {
     const uint32_t serviceId  = static_cast<uint32_t>(req.regs[0]);
     const uint32_t replicaIdx = static_cast<uint32_t>(req.regs[1]);
@@ -137,9 +137,8 @@ static bool handleRedundancyOp(victorios::sys::RedundancyGroupTable<4U>& table,
     }
     if (req.label == kInitOpRedundancyFault) {
         const auto reason = static_cast<victorios::sys::FaultReason>(req.regs[2] & 0xFFULL);
-        rep.regs[0]       = table.reportReplicaFault(serviceId, replicaIdx, reason, req.regs[3])
-                  ? 0ULL
-                  : static_cast<uint64_t>(-1LL);
+        rep.regs[0]
+            = table.reportReplicaFault(serviceId, replicaIdx, reason, req.regs[3]) ? 0ULL : static_cast<uint64_t>(-1LL);
         return true;
     }
     if (req.label == kInitOpRedundancyQuery) {

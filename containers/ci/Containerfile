@@ -1,0 +1,76 @@
+# VictoriOS pinned Fedora 44 CI and local Podman verification image.
+# Keep consumer repositories outside this image; mount the repository at /work:ro at runtime.
+ARG BASE_IMAGE_DIGEST="sha256:7e55f997219c0827b1574a779b1a80b7bbb782fb02b82aa41f9fbdaf9e8a5324"
+
+FROM registry.fedoraproject.org/fedora@${BASE_IMAGE_DIGEST} AS syster-builder
+
+ARG SYSTER_VERSION="0.5.1-alpha"
+
+RUN dnf -y install --setopt=install_weak_deps=False \
+        cargo gcc && \
+    dnf clean all && \
+    cargo install --locked --version "${SYSTER_VERSION}" syster-cli --root /opt/syster-stage
+
+FROM registry.fedoraproject.org/fedora@${BASE_IMAGE_DIGEST} AS runtime
+
+LABEL org.opencontainers.image.title="victorios-ci" \
+      org.opencontainers.image.description="Offline Fedora 44 Clang 22 + Vanguard + QEMU/OVMF verification image for VictoriOS" \
+      org.opencontainers.image.source="https://github.com/JNUK-AI/VictoriOS"
+
+ENV VANGUARD_TOOLS_DIR=/opt/vanguard-tools \
+    VANGUARD_IN_CONTAINER=1 \
+    CCACHE_DISABLE=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Optional expected SHA-256 for syster built from source in syster-builder; enforced when non-empty.
+ARG SYSTER_SHA256=""
+ARG Z3_SOLVER_VERSION="4.13.4.0"
+ARG Z3_LIB_SHA256="89456c35d2deb579a6a73f012d366148baa54d750f547069b89d86ee616d89cb"
+ARG TLC_VERSION="1.7.4"
+ARG TLC_JAR_SHA256="936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+ARG ESBMC_VERSION="8.9"
+ARG ESBMC_BIN_SHA256="6207f6462ba081245d54c539dbf1b428da430edd8b88c8f090328c2822912594"
+
+RUN dnf -y install --setopt=install_weak_deps=False \
+        python3 python3-pip git cmake ninja-build gcc-c++ binutils \
+        clang clang-libs clang-devel clang-tools-extra lld llvm \
+        doxygen java-25-openjdk-headless \
+        gtest-devel gmock-devel libasan libubsan compiler-rt \
+        qemu-system-x86-core edk2-ovmf dosfstools mtools xorriso e2fsprogs \
+        curl unzip && \
+    dnf clean all && \
+    git config --system safe.directory /work && \
+    mkdir -p /opt/vanguard-tools/bin /opt/vanguard-tools/tlc /opt/vanguard-tools/esbmc \
+             /work /build /out /tmp/vanguard && \
+    ln -sf /usr/bin/java /opt/vanguard-tools/bin/java && \
+    python3 -m venv /opt/vanguard-tools/z3-venv && \
+    /opt/vanguard-tools/z3-venv/bin/pip install --no-cache-dir "z3-solver==${Z3_SOLVER_VERSION}"
+
+COPY --from=syster-builder /opt/syster-stage/bin/syster /opt/vanguard-tools/bin/syster
+
+RUN chmod +x /opt/vanguard-tools/bin/syster && \
+    if [ -n "${SYSTER_SHA256}" ]; then \
+        echo "${SYSTER_SHA256}  /opt/vanguard-tools/bin/syster" | sha256sum -c -; \
+    fi && \
+    Z3_LIB="$(/opt/vanguard-tools/z3-venv/bin/python -c 'import pathlib, z3; p = pathlib.Path(z3.__file__).resolve().parent; print(sorted(p.glob("lib/libz3.*"))[0])')" && \
+    echo "${Z3_LIB_SHA256}  ${Z3_LIB}" | sha256sum -c - && \
+    curl -fsSL -o /opt/vanguard-tools/tlc/tla2tools.jar \
+        "https://github.com/tlaplus/tlaplus/releases/download/v${TLC_VERSION}/tla2tools.jar" && \
+    echo "${TLC_JAR_SHA256}  /opt/vanguard-tools/tlc/tla2tools.jar" | sha256sum -c - && \
+    curl -fsSL -o /tmp/esbmc.zip \
+        "https://github.com/esbmc/esbmc/releases/download/v${ESBMC_VERSION}/esbmc-linux.zip" && \
+    unzip -q /tmp/esbmc.zip -d /opt/vanguard-tools/esbmc && \
+    rm -f /tmp/esbmc.zip && \
+    ESBMC_BIN="$(find /opt/vanguard-tools/esbmc -type f -name esbmc | head -n 1)" && \
+    test -n "${ESBMC_BIN}" && \
+    chmod +x "${ESBMC_BIN}" && \
+    if [ "${ESBMC_BIN}" != "/opt/vanguard-tools/esbmc/release/bin/esbmc" ]; then \
+        mkdir -p /opt/vanguard-tools/esbmc/release/bin && \
+        ln -sf "${ESBMC_BIN}" /opt/vanguard-tools/esbmc/release/bin/esbmc; \
+    fi && \
+    echo "${ESBMC_BIN_SHA256}  /opt/vanguard-tools/esbmc/release/bin/esbmc" | sha256sum -c - && \
+    chown -R 65532:65532 /opt/vanguard-tools /work /build /out /tmp/vanguard
+
+USER 65532:65532
+WORKDIR /work

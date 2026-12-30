@@ -90,7 +90,8 @@ public:
         if (findQuorumWinner(replies, voters, quorum, decision))
             return decision;
         if (validCount < quorum) {
-            decision.outcome = (allowSimplex && (validCount >= 1U)) ? VoteOutcome::SimplexFallback : VoteOutcome::Pending;
+            decision.outcome
+                = (allowSimplex && (validCount >= 1U)) ? VoteOutcome::SimplexFallback : VoteOutcome::Pending;
             if (decision.outcome == VoteOutcome::SimplexFallback)
                 selectFirstValid(replies, voters, decision);
             return decision;

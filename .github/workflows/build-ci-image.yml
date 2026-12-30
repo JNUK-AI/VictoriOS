@@ -1,0 +1,86 @@
+name: Build CI Container Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      push_image:
+        description: Push the built image to ghcr.io/jnuk-ai/victorios-ci
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+      - jervis
+      - posix-2024-sysml-verified
+    paths:
+      - containers/ci/Containerfile
+      - tools/ci_container.py
+      - .github/workflows/build-ci-image.yml
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_NAME: ghcr.io/jnuk-ai/victorios-ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Ensure Podman is installed
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          podman --version
+
+      - name: Build pinned Fedora 44 CI image
+        run: |
+          TAG="sha-${GITHUB_SHA::12}"
+          podman build \
+            --platform linux/amd64 \
+            --format oci \
+            -f containers/ci/Containerfile \
+            -t "${IMAGE_NAME}:${TAG}" \
+            containers/ci
+          echo "IMAGE_TAG=${TAG}" >> "${GITHUB_ENV}"
+
+      - name: Capture observed toolchain inventory inside image
+        run: |
+          mkdir -p out
+          podman run --rm \
+            --pull=never \
+            --network=none \
+            --read-only \
+            --security-opt no-new-privileges \
+            --security-opt label=disable \
+            -v "${PWD}/tools/ci_container.py:/opt/ci_container.py:ro" \
+            "${IMAGE_NAME}:${IMAGE_TAG}" \
+            python3 /opt/ci_container.py inventory > out/toolchain-lock-observed.json
+          cat out/toolchain-lock-observed.json
+
+      - name: Upload observed toolchain lock artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-lock-observed
+          path: out/toolchain-lock-observed.json
+
+      - name: Log in and push image to GHCR
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.push_image }}
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman push --digestfile out/image.digest "${IMAGE_NAME}:${IMAGE_TAG}"
+          DIGEST="$(tr -d '\n\r ' < out/image.digest)"
+          echo "PINNED_REF=${IMAGE_NAME}@${DIGEST}" >> "${GITHUB_ENV}"
+          {
+            echo "### Published CI Image"
+            echo ""
+            echo "- Reference: \`${IMAGE_NAME}@${DIGEST}\`"
+            echo "- Tag: \`${IMAGE_NAME}:${IMAGE_TAG}\`"
+            echo ""
+            echo "Update \`containers/ci/image.json\` \`pinned_digest\` to \`${DIGEST}\` and reconcile \`verification/toolchain.lock\` from the uploaded \`toolchain-lock-observed\` artifact."
+          } >> "${GITHUB_STEP_SUMMARY}"

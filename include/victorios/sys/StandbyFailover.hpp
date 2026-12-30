@@ -115,8 +115,7 @@ public:
     /// @param primaryOnCpu True when Primary or a sibling still executes on a logical CPU.
     /// @param outReportCrashFault Output set true once when non-`UE` crash reporting is required.
     /// @return Required kernel action for this tick.
-    constexpr FailoverStep pollFailover(
-        bool primaryCrashExited, bool primaryOnCpu, bool& outReportCrashFault) noexcept
+    constexpr FailoverStep pollFailover(bool primaryCrashExited, bool primaryOnCpu, bool& outReportCrashFault) noexcept
     {
         outReportCrashFault = false;
         if (m_phase == FailoverPhase::Armed) {

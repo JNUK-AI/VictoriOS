@@ -86,10 +86,22 @@ public:
 private:
     /// @brief Precomputed 16-entry nibble lookup table for fast `CRC32C`.
     static constexpr uint32_t kNibbleTable[16] = {
-        0x00000000U, 0x105EC76FU, 0x20BD8EDEU, 0x30E349B1U,
-        0x417B1DBCU, 0x5125DAD3U, 0x61C69362U, 0x7198540DU,
-        0x82F63B78U, 0x92A8FC17U, 0xA24BB5A6U, 0xB21572C9U,
-        0xC38D26C4U, 0xD3D3E1ABU, 0xE330A81AU, 0xF36E6F75U,
+        0x00000000U,
+        0x105EC76FU,
+        0x20BD8EDEU,
+        0x30E349B1U,
+        0x417B1DBCU,
+        0x5125DAD3U,
+        0x61C69362U,
+        0x7198540DU,
+        0x82F63B78U,
+        0x92A8FC17U,
+        0xA24BB5A6U,
+        0xB21572C9U,
+        0xC38D26C4U,
+        0xD3D3E1ABU,
+        0xE330A81AU,
+        0xF36E6F75U,
     };
 };
 
@@ -185,8 +197,8 @@ public:
             if (parity64(data & kParityMasks[p]) != 0U)
                 ecc |= (1U << p);
         }
-        const unsigned int overall = static_cast<unsigned int>(parity64(data))
-            ^ static_cast<unsigned int>(parity8(static_cast<uint8_t>(ecc)));
+        const unsigned int overall
+            = static_cast<unsigned int>(parity64(data)) ^ static_cast<unsigned int>(parity8(static_cast<uint8_t>(ecc)));
         if (overall != 0U)
             ecc |= static_cast<unsigned int>(kOverallParityMask);
         return static_cast<uint8_t>(ecc);
@@ -311,15 +323,78 @@ private:
 
     /// @brief Precomputed reverse lookup mapping codeword positions `0..71` to data bit indices.
     static constexpr uint8_t kPosToDataBit[72] = {
-        255U, 255U, 255U, 0U, 255U, 1U, 2U, 3U,
-        255U, 4U, 5U, 6U, 7U, 8U, 9U, 10U,
-        255U, 11U, 12U, 13U, 14U, 15U, 16U, 17U,
-        18U, 19U, 20U, 21U, 22U, 23U, 24U, 25U,
-        255U, 26U, 27U, 28U, 29U, 30U, 31U, 32U,
-        33U, 34U, 35U, 36U, 37U, 38U, 39U, 40U,
-        41U, 42U, 43U, 44U, 45U, 46U, 47U, 48U,
-        49U, 50U, 51U, 52U, 53U, 54U, 55U, 56U,
-        255U, 57U, 58U, 59U, 60U, 61U, 62U, 63U,
+        255U,
+        255U,
+        255U,
+        0U,
+        255U,
+        1U,
+        2U,
+        3U,
+        255U,
+        4U,
+        5U,
+        6U,
+        7U,
+        8U,
+        9U,
+        10U,
+        255U,
+        11U,
+        12U,
+        13U,
+        14U,
+        15U,
+        16U,
+        17U,
+        18U,
+        19U,
+        20U,
+        21U,
+        22U,
+        23U,
+        24U,
+        25U,
+        255U,
+        26U,
+        27U,
+        28U,
+        29U,
+        30U,
+        31U,
+        32U,
+        33U,
+        34U,
+        35U,
+        36U,
+        37U,
+        38U,
+        39U,
+        40U,
+        41U,
+        42U,
+        43U,
+        44U,
+        45U,
+        46U,
+        47U,
+        48U,
+        49U,
+        50U,
+        51U,
+        52U,
+        53U,
+        54U,
+        55U,
+        56U,
+        255U,
+        57U,
+        58U,
+        59U,
+        60U,
+        61U,
+        62U,
+        63U,
     };
 };
 
@@ -332,7 +407,8 @@ public:
     static_assert((sizeof(T) > 0U) && (sizeof(T) <= 64U), "EccProtected size must be between 1 and 64 bytes");
 
     /// @brief Number of 64-bit storage words backing `T`.
-    static constexpr size_t kWordCount = (sizeof(T) / sizeof(uint64_t)) + ((sizeof(T) % sizeof(uint64_t)) != 0U ? 1U : 0U);
+    static constexpr size_t kWordCount
+        = (sizeof(T) / sizeof(uint64_t)) + ((sizeof(T) % sizeof(uint64_t)) != 0U ? 1U : 0U);
 
     /// @brief Construct a zero-initialised protected object with valid even-parity `SECDED` bytes.
     constexpr EccProtected() noexcept = default;

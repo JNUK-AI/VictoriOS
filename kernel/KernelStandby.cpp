@@ -62,12 +62,13 @@ bool populateClosedStandbyCNode(const DrvStandbyLaunchSpec& spec) noexcept
     st.drvStandbyCNode     = victorios::ipc::CNode {};
     constexpr uint32_t kRw = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
     const uint64_t cmos    = victorios::ipc::encodeIoPortRange(victorios::hal::kCmosIndexPort, 2U);
-    return st.drvStandbyCNode.insert(
-               1U, makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvStandbyEpId))
+    return st.drvStandbyCNode.insert(1U,
+               makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvStandbyEpId))
         && st.drvStandbyCNode.insert(
             2U, makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, kRw, spec.vfsDrvFrameId))
-        && st.drvStandbyCNode.insert(
-            3U, makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightRead, spec.ramdiskFrameId))
+        && st.drvStandbyCNode.insert(3U,
+            makeStandbyCap(
+                victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightRead, spec.ramdiskFrameId))
         && st.drvStandbyCNode.insert(4U, makeStandbyCap(victorios::ipc::CapabilityKind::IoPort, kRw, cmos));
 }
 
@@ -90,10 +91,10 @@ bool grantStandbyHardwareOutputCaps() noexcept
     if ((st.fbMmioFrameId == 0ULL) || (st.fbInfoFrameId == 0ULL)) {
         return true;
     }
-    return st.drvStandbyCNode.insert(
-               5U, makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightAll, st.fbMmioFrameId))
-        && st.drvStandbyCNode.insert(
-            6U, makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightRead, st.fbInfoFrameId));
+    return st.drvStandbyCNode.insert(5U,
+               makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightAll, st.fbMmioFrameId))
+        && st.drvStandbyCNode.insert(6U,
+            makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightRead, st.fbInfoFrameId));
 }
 
 /// @brief Attach the live Primary and Hot-Standby `drv.elf` replicas to `redundancyTable`.
@@ -104,7 +105,7 @@ bool registerLiveDrvPairInTable() noexcept
     KernelState& st = kernelState();
     victorios::smp::ScopedLockGuard guard(st.redundancyLock);
     victorios::sys::RedundancyGroupTable<victorios::sys::kMaxRedundancyGroups>& table = kernelBss().redundancyTable;
-    const victorios::sys::RedundancyGroup* const existing                              = table.findGroup(kDrvGroupServiceId);
+    const victorios::sys::RedundancyGroup* const existing = table.findGroup(kDrvGroupServiceId);
     if (existing == nullptr) {
         return false;
     }
@@ -190,8 +191,8 @@ void promoteStandbyDrvReplica() noexcept
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         victorios::smp::ScopedLockGuard cnodeGuard(st.cnodeLock);
         const bool gateOk = revokeSlotIfPresent(st.drvStandbyCNode, 1U)
-            && st.drvStandbyCNode.insert(1U,
-                makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvLiveEpId))
+            && st.drvStandbyCNode.insert(
+                1U, makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvLiveEpId))
             && grantStandbyHardwareOutputCaps();
         if (!gateOk) {
             failBoot("[VICTORIOS] Standby drv gate promote: FAIL\n");
@@ -328,8 +329,8 @@ void serviceDrvStandbyFailover() noexcept
     bool primaryCrash = false;
     {
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
-        primaryCrash = (st.m6Threads[0].state == victorios::sched::ThreadState::Exited)
-            && (st.m6Threads[0].exitCode != 0LL);
+        primaryCrash
+            = (st.m6Threads[0].state == victorios::sched::ThreadState::Exited) && (st.m6Threads[0].exitCode != 0LL);
     }
     bool primaryOnCpu                 = __atomic_load_n(&st.m6Threads[0].onCpu, __ATOMIC_ACQUIRE) != 0U;
     bool reportCrash                  = false;
@@ -342,7 +343,8 @@ void serviceDrvStandbyFailover() noexcept
         revokePrimaryDrvStage(reportCrash);
         primaryOnCpu = __atomic_load_n(&st.m6Threads[0].onCpu, __ATOMIC_ACQUIRE) != 0U;
     }
-    if (((step != victorios::sys::FailoverStep::RevokePrimary) && (step != victorios::sys::FailoverStep::WaitPrimaryOffCpu))
+    if (((step != victorios::sys::FailoverStep::RevokePrimary)
+            && (step != victorios::sys::FailoverStep::WaitPrimaryOffCpu))
         || primaryOnCpu || !finalizePrimaryDrvTeardown()) {
         return;
     }

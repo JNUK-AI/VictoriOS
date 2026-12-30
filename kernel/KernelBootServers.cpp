@@ -23,7 +23,7 @@ struct M5CapEntry {
 /// @brief Mint `PS/2` single-port and optional framebuffer capabilities into `drv.elf` (`CNode[0]`).
 /// @param cnode Target driver server CNode.
 /// @return True when all capabilities inserted cleanly.
-/// @satisfies VICTORIOS-VTY-002-03
+/// @satisfies VICTORIOS-SMP-001-23
 bool populateDrvVtyCapsM5(victorios::ipc::CNode& cnode) noexcept
 {
     KernelState& st                               = kernelState();
@@ -49,7 +49,7 @@ bool populateDrvVtyCapsM5(victorios::ipc::CNode& cnode) noexcept
 
 /// @brief Attach optional framebuffer, `PS/2`, `AHCI`, and `e1000` hardware capabilities to `m5CNodes`.
 /// @return True when all device capabilities inserted cleanly.
-/// @satisfies VICTORIOS-VTY-002-03
+/// @satisfies VICTORIOS-SMP-001-23
 bool populateM5DeviceCNodes() noexcept
 {
     KernelState& st                               = kernelState();
@@ -307,8 +307,7 @@ void maybeRunFaultInjectFromRamdisk(victorios::types::Span<const uint8_t> tarSpa
     victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace) noexcept
 {
     victorios::fs::TarEntryView faultInjectEntry {};
-    if (!tarSpan.empty()
-        && victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_fault_inject", faultInjectEntry)) {
+    if (!tarSpan.empty() && victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_fault_inject", faultInjectEntry)) {
         runLiveReliabilityFaultInjection(pageBackend, userSpace);
         kernelState().drvLiveFaultInjectArmed = true;
     }

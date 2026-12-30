@@ -420,8 +420,8 @@ inline int64_t sysGetTicks() noexcept
 /// @satisfies VICTORIOS-EDAC-003-02
 inline int64_t sysEdacInfo(victorios::abi::EdacTelemetry* out) noexcept
 {
-    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::EdacInfo),
-        __builtin_bit_cast(uint64_t, out), 0ULL, 0ULL);
+    return rawSyscall3(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::EdacInfo), __builtin_bit_cast(uint64_t, out), 0ULL, 0ULL);
 }
 
 /// @brief Query read-only `(V, K, S)` redundancy telemetry counters from the microkernel.

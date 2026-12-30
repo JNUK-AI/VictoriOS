@@ -576,8 +576,7 @@ public:
     {
         if ((out.name == nullptr) || (out.cap < 16U))
             return victorios::abi::kErrInvalidArg;
-        static constexpr const char* kFixedNames[6] = { "stat", "meminfo", "loadavg", "uptime", "edac",
-            "redundancy" };
+        static constexpr const char* kFixedNames[6] = { "stat", "meminfo", "loadavg", "uptime", "edac", "redundancy" };
         if (entryIndex < 6U) {
             size_t pos = 0U;
             appendText(out.name, out.cap, pos, kFixedNames[entryIndex]);

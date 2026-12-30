@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "image_name": "ghcr.io/jnuk-ai/victorios-ci",
+  "platform": "linux/amd64",
+  "base_image": "registry.fedoraproject.org/fedora@sha256:7e55f997219c0827b1574a779b1a80b7bbb782fb02b82aa41f9fbdaf9e8a5324",
+  "pinned_digest": ""
+}

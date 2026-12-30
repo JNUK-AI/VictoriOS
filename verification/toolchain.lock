@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "tools_dir_env": "VANGUARD_TOOLS_DIR",
   "tools": {
     "clang": {
       "executable": "/usr/bin/clang",
@@ -17,27 +18,26 @@
       "sha256": "2fb44dd81f694f227964b67d60df9520f0c875505dcff1f3aae8e64b163f1621"
     },
     "sysml_validator": {
-      "name": "syster",
-      "executable": "/home/jon/.cargo/bin/syster",
+      "executable": "${VANGUARD_TOOLS_DIR}/bin/syster",
       "version": "syster 0.5.1-alpha",
-      "sha256": "73f5125181fbfd92a3ec5fa3182bf12d068548b92e8043ae2b89833ce755a5d8"
+      "sha256": "8c38a1ee63466dacdef4ed36bad4c21da5c3b8415e8f072f9497d94c5bcb3ab5"
     },
     "z3": {
-      "python": ".cache/verify-tools/venv/bin/python",
-      "version": "5.5.0",
-      "lib_path": ".cache/verify-tools/venv/lib/python3.13/site-packages/z3/lib/libz3.so",
-      "sha256": "74541024aa7bf6c883d5ea5881e441679adef8fae60ea7665ce53bf922009373"
+      "python": "${VANGUARD_TOOLS_DIR}/z3-venv/bin/python",
+      "version": "4.13.4",
+      "lib_path": "${VANGUARD_TOOLS_DIR}/z3-venv/lib/python3.14/site-packages/z3/lib/libz3.so",
+      "sha256": "89456c35d2deb579a6a73f012d366148baa54d750f547069b89d86ee616d89cb"
     },
     "esbmc": {
-      "executable": ".cache/verify-tools/esbmc/release/bin/esbmc",
+      "executable": "${VANGUARD_TOOLS_DIR}/esbmc/release/bin/esbmc",
       "version": "ESBMC version 8.9.0 64-bit x86_64 linux",
       "sha256": "6207f6462ba081245d54c539dbf1b428da430edd8b88c8f090328c2822912594"
     },
     "tlc": {
-      "java": "/usr/bin/java",
-      "jar": ".cache/verify-tools/tla/tla2tools.jar",
-      "version": "2026.12.16.022133",
-      "sha256": "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
+      "java": "${VANGUARD_TOOLS_DIR}/bin/java",
+      "jar": "${VANGUARD_TOOLS_DIR}/tlc/tla2tools.jar",
+      "version": "2.19",
+      "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
     }
   }
 }

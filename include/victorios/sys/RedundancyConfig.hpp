@@ -386,7 +386,8 @@ private:
             const char ch = val[i];
             if ((ch < '0') || (ch > '9'))
                 return false;
-            const uint64_t digit = static_cast<uint64_t>(static_cast<unsigned char>(ch) - static_cast<unsigned char>('0'));
+            const uint64_t digit
+                = static_cast<uint64_t>(static_cast<unsigned char>(ch) - static_cast<unsigned char>('0'));
             if (acc > ((maxVal - digit) / 10ULL))
                 return false;
             acc = (acc * 10ULL) + digit;
@@ -399,8 +400,7 @@ private:
     /// @param cfg Mutable candidate configuration.
     /// @param name Group name slice.
     /// @return Index in `[0, kMaxRedundancyGroups)`, or `kMaxRedundancyGroups` when invalid or full.
-    static constexpr size_t findOrAddGroup(
-        RedundancyRuntimeConfig& cfg, victorios::types::StringView name) noexcept
+    static constexpr size_t findOrAddGroup(RedundancyRuntimeConfig& cfg, victorios::types::StringView name) noexcept
     {
         if (name.empty() || (name.size() >= kMaxGroupNameLen))
             return kMaxRedundancyGroups;
@@ -548,17 +548,16 @@ private:
     /// @param text Raw configuration byte span.
     /// @param cfg Candidate configuration updated in place.
     /// @return True when every non-comment line is valid.
-    static constexpr bool parseLines(
-        victorios::types::Span<const uint8_t> text, RedundancyRuntimeConfig& cfg) noexcept
+    static constexpr bool parseLines(victorios::types::Span<const uint8_t> text, RedundancyRuntimeConfig& cfg) noexcept
     {
         size_t pos = 0U;
         while (pos < text.size()) {
             size_t end = pos;
             while ((end < text.size()) && (text[end] != static_cast<uint8_t>('\n')))
                 ++end;
-            const victorios::types::StringView line
-                = trim(victorios::types::StringView(static_cast<const char*>(static_cast<const void*>(text.data() + pos)), end - pos));
-            pos = end < text.size() ? (end + 1U) : end;
+            const victorios::types::StringView line = trim(victorios::types::StringView(
+                static_cast<const char*>(static_cast<const void*>(text.data() + pos)), end - pos));
+            pos                                     = end < text.size() ? (end + 1U) : end;
             if (line.empty() || (line[0] == '#'))
                 continue;
             if (!parseSingleLine(line, cfg))
@@ -571,8 +570,7 @@ private:
     /// @param line Trimmed line slice.
     /// @param cfg Candidate configuration updated in place.
     /// @return True when line contains a valid key-value pair.
-    static constexpr bool parseSingleLine(
-        victorios::types::StringView line, RedundancyRuntimeConfig& cfg) noexcept
+    static constexpr bool parseSingleLine(victorios::types::StringView line, RedundancyRuntimeConfig& cfg) noexcept
     {
         size_t eq = line.size();
         for (size_t i = 0U; i < line.size(); ++i) {

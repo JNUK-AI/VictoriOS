@@ -79,8 +79,7 @@ struct HostEdacBackend {
 
 victorios::types::Span<const uint8_t> asBytes(const char* text, size_t len) noexcept
 {
-    return victorios::types::Span<const uint8_t>(
-        static_cast<const uint8_t*>(static_cast<const void*>(text)), len);
+    return victorios::types::Span<const uint8_t>(static_cast<const uint8_t*>(static_cast<const void*>(text)), len);
 }
 
 TEST(EdacCodecsTest, Crc32cMatchesCastagnoliVectorAndHandlesNull)
@@ -180,28 +179,27 @@ TEST(EdacCodecsTest, SecDed64PageAndEccProtectedWrapper)
 
 TEST(EdacConfigTest, ParsesFullConfigOverridesAndRanges)
 {
-    static constexpr char kText[] =
-        "# comment\n"
-        "\n"
-        "boot.screen = march_clflush\n"
-        "boot.screen_max_frames = 32\n"
-        "boot.bad_frames = 0x200000-0x204000\n"
-        "boot.fault_inject = false\n"
-        "scrub.pages_per_tick = 12\n"
-        "scrub.clflush = false\n"
-        "kernel.codec = secded64\n"
-        "kernel.enforce = strict_trap\n"
-        "kernel.on_ue = panic\n"
-        "servers.codec = replica_crc\n"
-        "servers.enforce = cold_seal\n"
-        "servers.ce_threshold = 0\n"
-        "servers.clflush = true\n"
-        "userspace.codec = crc32c\n"
-        "userspace.enforce = scrub_ro\n"
-        "userspace.on_ue = log\n"
-        "program./bin/crit.codec = secded64\n"
-        "program./bin/crit.enforce = strict_trap\n"
-        "program./bin/crit.on_ue = sigbus\n";
+    static constexpr char kText[] = "# comment\n"
+                                    "\n"
+                                    "boot.screen = march_clflush\n"
+                                    "boot.screen_max_frames = 32\n"
+                                    "boot.bad_frames = 0x200000-0x204000\n"
+                                    "boot.fault_inject = false\n"
+                                    "scrub.pages_per_tick = 12\n"
+                                    "scrub.clflush = false\n"
+                                    "kernel.codec = secded64\n"
+                                    "kernel.enforce = strict_trap\n"
+                                    "kernel.on_ue = panic\n"
+                                    "servers.codec = replica_crc\n"
+                                    "servers.enforce = cold_seal\n"
+                                    "servers.ce_threshold = 0\n"
+                                    "servers.clflush = true\n"
+                                    "userspace.codec = crc32c\n"
+                                    "userspace.enforce = scrub_ro\n"
+                                    "userspace.on_ue = log\n"
+                                    "program./bin/crit.codec = secded64\n"
+                                    "program./bin/crit.enforce = strict_trap\n"
+                                    "program./bin/crit.on_ue = sigbus\n";
 
     const EdacBuildCaps caps { true, true, true, true, true };
     EdacRuntimeConfig cfg {};
@@ -229,11 +227,10 @@ TEST(EdacConfigTest, ParsesFullConfigOverridesAndRanges)
 
 TEST(EdacConfigTest, RejectsInvalidLinesAndClampsBuildCaps)
 {
-    static constexpr char kReq[] =
-        "boot.screen = quick\n"
-        "boot.fault_inject = 1\n"
-        "servers.codec = replica_crc\n"
-        "userspace.enforce = strict_trap\n";
+    static constexpr char kReq[] = "boot.screen = quick\n"
+                                   "boot.fault_inject = 1\n"
+                                   "servers.codec = replica_crc\n"
+                                   "userspace.enforce = strict_trap\n";
     const EdacBuildCaps restricted { true, false, false, false, false };
     EdacRuntimeConfig cfg {};
     ASSERT_TRUE(EdacConfigParser::parse(asBytes(kReq, sizeof(kReq) - 1U), restricted, cfg));
@@ -360,8 +357,8 @@ TEST(EdacTrackerAndStepTest, CoversCodecsMigrationWindowScreenerAndProcFs)
 
     const uint64_t orig = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable;
     const EdacDomainPolicy offPol { EdacCodec::Off, EdacEnforce::ScrubRo, EdacUePolicy::SigBus, 1U, true };
-    EXPECT_EQ(tracker.registerPage(EdacPageRegSpec { 0x1000ULL, 0x2000ULL, p1, orig, offPol, EdacDomain::Userspace, false },
-                  backend),
+    EXPECT_EQ(tracker.registerPage(
+                  EdacPageRegSpec { 0x1000ULL, 0x2000ULL, p1, orig, offPol, EdacDomain::Userspace, false }, backend),
         -1);
 
     const EdacDomainPolicy secPol { EdacCodec::SecDed64, EdacEnforce::ColdSeal, EdacUePolicy::SigBus, 1U, true };

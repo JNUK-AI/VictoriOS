@@ -177,8 +177,8 @@ public:
     /// @satisfies VICTORIOS-EDAC-002-02
     bool quarantineFrame(uint64_t physicalAddress) noexcept
     {
-        if ((m_bitmap == nullptr) || (m_quarantineBitmap == nullptr) || ((physicalAddress & (kFrameSize - 1ULL)) != 0ULL)
-            || (physicalAddress < kLowReservedLimit)) {
+        if ((m_bitmap == nullptr) || (m_quarantineBitmap == nullptr)
+            || ((physicalAddress & (kFrameSize - 1ULL)) != 0ULL) || (physicalAddress < kLowReservedLimit)) {
             return false;
         }
         const size_t frame = static_cast<size_t>(physicalAddress / kFrameSize);
@@ -206,11 +206,11 @@ public:
     {
         if ((m_bitmap == nullptr) || (m_quarantineBitmap == nullptr) || (baseAddress >= endAddressExclusive))
             return 0U;
-        const uint64_t start = alignDown(baseAddress);
-        const uint64_t maxEnd
-            = (endAddressExclusive > UINT64_MAX - (kFrameSize - 1ULL)) ? alignDown(endAddressExclusive)
-                                                                       : alignUp(endAddressExclusive);
-        size_t count = 0U;
+        const uint64_t start  = alignDown(baseAddress);
+        const uint64_t maxEnd = (endAddressExclusive > UINT64_MAX - (kFrameSize - 1ULL))
+            ? alignDown(endAddressExclusive)
+            : alignUp(endAddressExclusive);
+        size_t count          = 0U;
         for (uint64_t addr = start; addr < maxEnd; addr += kFrameSize) {
             if (quarantineFrame(addr))
                 ++count;

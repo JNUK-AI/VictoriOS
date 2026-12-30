@@ -374,7 +374,8 @@ private:
     /// @param primaryPtr Readable virtual pointer to the primary page.
     /// @param backend Active frame backend.
     /// @return Physical frame address of the replica, or `0` on failure.
-    template <PageFrameBackend Backend> static uint64_t allocateReplicaFrame(const void* primaryPtr, Backend& backend) noexcept
+    template <PageFrameBackend Backend>
+    static uint64_t allocateReplicaFrame(const void* primaryPtr, Backend& backend) noexcept
     {
         const uint64_t replicaPhys = backend.allocateZeroedFrame();
         if (replicaPhys == 0ULL)
@@ -470,16 +471,17 @@ private:
     /// @param flushCache True to flush replica cache lines before checking.
     /// @return `Clean`, `Corrected`, or `Uncorrectable`.
     template <PageFrameBackend Backend>
-    static EdacStatus verifyReplicaCrc(
-        EdacPageSlot& slot, void* primaryPtr, Backend& backend, bool flushCache) noexcept
+    static EdacStatus verifyReplicaCrc(EdacPageSlot& slot, void* primaryPtr, Backend& backend, bool flushCache) noexcept
     {
         void* const replicaPtr = backend.physToVirt(slot.replicaPhys);
         if ((slot.replicaPhys == 0ULL) || (replicaPtr == nullptr))
             return EdacStatus::Uncorrectable;
         if (flushCache)
             Flush::flushPage4K(replicaPtr);
-        const bool primaryOk = (Crc32c::computeWords(static_cast<const uint64_t*>(primaryPtr), PageWords) == slot.crc32c);
-        const bool replicaOk = (Crc32c::computeWords(static_cast<const uint64_t*>(replicaPtr), PageWords) == slot.crc32c);
+        const bool primaryOk
+            = (Crc32c::computeWords(static_cast<const uint64_t*>(primaryPtr), PageWords) == slot.crc32c);
+        const bool replicaOk
+            = (Crc32c::computeWords(static_cast<const uint64_t*>(replicaPtr), PageWords) == slot.crc32c);
         if (primaryOk && replicaOk)
             return EdacStatus::Clean;
         if (!primaryOk && replicaOk) {

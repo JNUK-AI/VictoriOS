@@ -9,20 +9,30 @@
 #if defined(__clang__) && defined(__has_attribute) && !defined(__ESBMC__) && !defined(CPROVER)
 #define VICTORIOS_MUTEX_CAPABILITY __attribute__((capability("mutex")))
 #define VICTORIOS_SCOPED_CAPABILITY __attribute__((scoped_lockable))
-#define VICTORIOS_GUARDED_BY(x) __attribute__((guarded_by(x))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_REQUIRES(...) __attribute__((requires_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_ACQUIRE(...) __attribute__((acquire_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_TRY_ACQUIRE(...) __attribute__((try_acquire_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_RELEASE(...) __attribute__((release_capability(__VA_ARGS__))) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_GUARDED_BY(x) __attribute__((guarded_by(x)))
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_REQUIRES(...) __attribute__((requires_capability(__VA_ARGS__)))
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_ACQUIRE(...) __attribute__((acquire_capability(__VA_ARGS__)))
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_TRY_ACQUIRE(...) __attribute__((try_acquire_capability(__VA_ARGS__)))
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_RELEASE(...) __attribute__((release_capability(__VA_ARGS__)))
 #define VICTORIOS_NO_THREAD_SAFETY_ANALYSIS __attribute__((no_thread_safety_analysis))
 #else
 #define VICTORIOS_MUTEX_CAPABILITY
 #define VICTORIOS_SCOPED_CAPABILITY
-#define VICTORIOS_GUARDED_BY(x) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_REQUIRES(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_ACQUIRE(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_TRY_ACQUIRE(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
-#define VICTORIOS_RELEASE(...) // misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_GUARDED_BY(x)
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_REQUIRES(...)
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_ACQUIRE(...)
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_TRY_ACQUIRE(...)
+// misra-cpp23-exempt: MISRA-M23-007 (constexpr-cpp23) - Clang thread-safety attribute macro
+#define VICTORIOS_RELEASE(...)
 #define VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
 #endif
 #endif
@@ -329,8 +339,8 @@ public:
     /// @param lock Reference to the pre-disabled interrupt-safe spinlock.
     /// @param acquire True to acquire and later release `lock`; false for a no-op guard.
     explicit OptionalPreDisabledLockGuard(Lock& lock, bool acquire) noexcept VICTORIOS_NO_THREAD_SAFETY_ANALYSIS
-        : m_lock(lock)
-        , m_acquired(acquire)
+        : m_lock(lock),
+          m_acquired(acquire)
     {
         if (m_acquired) {
             m_lock.lockPreDisabled();

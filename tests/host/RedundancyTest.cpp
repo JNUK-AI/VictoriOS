@@ -82,23 +82,22 @@ TEST(RedundancyConfigTest, ValidatesStrictQuorumAndCapacityTuples)
 TEST(RedundancyConfigTest, ParsesConfigClampsBuildCapsAndFailsClosed)
 {
     const RedundancyBuildCaps full { true, true, true, true };
-    const char* cfgText =
-        "# Sample redundancy policy\n"
-        "redundancy.enabled = true\n"
-        "redundancy.default_heartbeat_ticks = 40\n"
-        "group.drv.service_id = 1\n"
-        "group.drv.voters = 1\n"
-        "group.drv.quorum = 1\n"
-        "group.drv.standbys = 2\n"
-        "group.drv.heartbeat_ticks = 25\n"
-        "group.drv.simplex = false\n"
-        "group.drv.edac_ue_cutover = true\n"
-        "group.drv.distinct_cpu = true\n"
-        "group.vfs.service_id = 3\n"
-        "group.vfs.voters = 3\n"
-        "group.vfs.quorum = 2\n"
-        "group.vfs.standbys = 1\n"
-        "group.vfs.simplex = 1\n";
+    const char* cfgText = "# Sample redundancy policy\n"
+                          "redundancy.enabled = true\n"
+                          "redundancy.default_heartbeat_ticks = 40\n"
+                          "group.drv.service_id = 1\n"
+                          "group.drv.voters = 1\n"
+                          "group.drv.quorum = 1\n"
+                          "group.drv.standbys = 2\n"
+                          "group.drv.heartbeat_ticks = 25\n"
+                          "group.drv.simplex = false\n"
+                          "group.drv.edac_ue_cutover = true\n"
+                          "group.drv.distinct_cpu = true\n"
+                          "group.vfs.service_id = 3\n"
+                          "group.vfs.voters = 3\n"
+                          "group.vfs.quorum = 2\n"
+                          "group.vfs.standbys = 1\n"
+                          "group.vfs.simplex = 1\n";
 
     RedundancyRuntimeConfig parsed {};
     ASSERT_TRUE(RedundancyConfigParser::parse(asSpan(cfgText), full, parsed));
@@ -242,9 +241,9 @@ TEST(RedundancyGroupTest, VotingQuarantinesDissenterPromotesStandbyAndEntersSimp
     ASSERT_TRUE(table.attachReplica(3U, 3U, 203ULL, 0x40000ULL, 0ULL));
 
     VoteDigest votes[kMaxRedundancyReplicas] {};
-    votes[0] = makeDigest(7U, 42U, 0x1234U, 0U);
-    votes[1] = makeDigest(7U, 99U, 0xBAD0U, 1U);
-    votes[2] = makeDigest(7U, 42U, 0x1234U, 2U);
+    votes[0]             = makeDigest(7U, 42U, 0x1234U, 0U);
+    votes[1]             = makeDigest(7U, 99U, 0xBAD0U, 1U);
+    votes[2]             = makeDigest(7U, 42U, 0x1234U, 2U);
     const VoteDecision d = table.evaluateVoteRound(3U, votes, 5ULL);
     EXPECT_EQ(d.outcome, VoteOutcome::Committed);
     const RedundancyGroup* g = table.findGroup(3U);

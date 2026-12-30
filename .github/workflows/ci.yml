@@ -1,0 +1,74 @@
+name: VictoriOS Quality Gates
+
+on:
+  push:
+    branches:
+      - main
+      - jervis
+      - posix-2024-sysml-verified
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      image_ref:
+        description: Optional explicit pinned image@sha256 reference override
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ctest-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository and Vanguard submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Ensure Podman is installed
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          podman --version
+
+      - name: Resolve pinned container image digest
+        env:
+          INPUT_IMAGE_REF: ${{ inputs.image_ref }}
+        run: |
+          if [ -n "${INPUT_IMAGE_REF}" ]; then
+            IMAGE_REF="$(python3 -c 'import sys, pathlib; sys.path.insert(0, "tools"); from ci_container import validate_pinned_image; print(validate_pinned_image(sys.argv[1]))' "${INPUT_IMAGE_REF}")"
+          else
+            IMAGE_REF="$(python3 tools/ci_container.py print-image)"
+          fi
+          echo "IMAGE_REF=${IMAGE_REF}" >> "${GITHUB_ENV}"
+          echo "Using pinned image: ${IMAGE_REF}"
+
+      - name: Pull pinned CI image
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman pull "${IMAGE_REF}"
+
+      - name: Run ci_container unit tests
+        run: python3 -m unittest discover -s tests/ci -v
+
+      - name: Build and run all CTest gates in offline Podman
+        run: python3 tools/ci_container.py ctest --image "${IMAGE_REF}" --build-dir "${{ runner.temp }}/build-ci"
+
+      - name: Upload CTest logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-logs
+          path: |
+            ${{ runner.temp }}/build-ci/Testing/Temporary/
+            ${{ runner.temp }}/build-ci/doxygen_docs/
+          if-no-files-found: ignore

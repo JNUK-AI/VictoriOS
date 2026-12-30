@@ -89,8 +89,7 @@ bool testLockstepAndSimplex(victorios::sys::RedundancyGroupTable<4U>& table) noe
     split[0]                             = makeTestDigest(0x100ULL, 0x42ULL, 0U);
     split[1]                             = makeTestDigest(0x100ULL, 0x99ULL, 1U);
     const victorios::sys::VoteDecision d = table.evaluateVoteRound(4U, split, 3ULL);
-    return (d.outcome == victorios::sys::VoteOutcome::SimplexFallback)
-        && table.findGroup(4U)->inSimplexFallback;
+    return (d.outcome == victorios::sys::VoteOutcome::SimplexFallback) && table.findGroup(4U)->inSimplexFallback;
 }
 
 /// @brief Verify `TMR` `(3, 2, 1)` masks one faulty voter and quarantines the dissenter.
@@ -124,9 +123,9 @@ bool testTmrMajorityVote(victorios::sys::RedundancyGroupTable<4U>& table) noexce
 /// @satisfies VICTORIOS-REDUND-003-01
 void initRedundancySubsystem(victorios::types::Span<const uint8_t> tarSpan) noexcept
 {
-    KernelState& st                                 = kernelState();
-    const victorios::sys::RedundancyBuildCaps caps  = victorios::sys::defaultRedundancyBuildCaps();
-    st.redundancyConfig                             = victorios::sys::RedundancyConfigParser::defaultConfig(caps);
+    KernelState& st                                = kernelState();
+    const victorios::sys::RedundancyBuildCaps caps = victorios::sys::defaultRedundancyBuildCaps();
+    st.redundancyConfig                            = victorios::sys::RedundancyConfigParser::defaultConfig(caps);
     victorios::fs::TarEntryView cfgEntry {};
     if (!tarSpan.empty() && victorios::fs::TarArchive::findEntry(tarSpan, "etc/redundancy.conf", cfgEntry)) {
         victorios::sys::RedundancyRuntimeConfig parsed {};
@@ -149,7 +148,7 @@ void initRedundancySubsystem(victorios::types::Span<const uint8_t> tarSpan) noex
 }
 
 /// @brief Verify Active-Standby, Lockstep, `TMR` voting, and Simplex fallback on scratch state.
-/// @satisfies VICTORIOS-REDUND-003-01
+/// @satisfies VICTORIOS-REDUND-003-08
 void runRedundancyBootSelfTest() noexcept
 {
     const victorios::sys::RedundancyBuildCaps caps = victorios::sys::defaultRedundancyBuildCaps();
@@ -158,8 +157,8 @@ void runRedundancyBootSelfTest() noexcept
         return;
     }
     victorios::sys::RedundancyGroupTable<4U> scratch {};
-    const bool ok = testActiveStandbyCutover(scratch) && testLockstepAndSimplex(scratch)
-        && testTmrMajorityVote(scratch);
+    const bool ok
+        = testActiveStandbyCutover(scratch) && testLockstepAndSimplex(scratch) && testTmrMajorityVote(scratch);
     if (!ok) {
         failBoot("[VICTORIOS] Redundancy self-test: FAIL\n");
     }
@@ -167,7 +166,7 @@ void runRedundancyBootSelfTest() noexcept
 }
 
 /// @brief Trigger immediate cutover for any redundancy replica owning `pml4Phys` after `EDAC` `UE`.
-/// @satisfies VICTORIOS-REDUND-003-01
+/// @satisfies VICTORIOS-REDUND-003-08
 bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
 {
     KernelState& st = kernelState();
@@ -191,7 +190,7 @@ bool redundancyNotifyEdacUe(uint64_t pml4Phys) noexcept
 }
 
 /// @brief Trigger cutover using non-blocking locks inside the timer-interrupt scrubber.
-/// @satisfies VICTORIOS-REDUND-003-01
+/// @satisfies VICTORIOS-REDUND-003-08
 bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
 {
     KernelState& st = kernelState();
@@ -209,7 +208,7 @@ bool redundancyNotifyEdacUeNonBlocking(uint64_t pml4Phys) noexcept
 }
 
 /// @brief Perform non-blocking heartbeat expiry checks inside the bootstrap timer interrupt.
-/// @satisfies VICTORIOS-REDUND-003-01
+/// @satisfies VICTORIOS-REDUND-003-08
 void redundancyHeartbeatTick(uint64_t nowTick) noexcept
 {
     KernelState& st = kernelState();
@@ -223,7 +222,7 @@ void redundancyHeartbeatTick(uint64_t nowTick) noexcept
 }
 
 /// @brief Copy live `RedundancyTelemetry` counters to Ring-3 for `SyscallNumber::RedundancyInfo`.
-/// @satisfies VICTORIOS-REDUND-003-01
+/// @satisfies VICTORIOS-REDUND-003-08
 int64_t handleRedundancyInfo(
     const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
 {

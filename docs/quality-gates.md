@@ -41,7 +41,28 @@ python3 tools/vanguard/vanguard.py sysml-verify . build
 | `code_standards_check` | Clean Code, Object-Oriented Programming (`OOP`), namespaces, and `MISRA` C++:2023 rules | `libclang` + Python (`tools/vanguard`) |
 | `module_dag_check` | Acyclic header dependency graph matching `ModuleDagSpec` | Python (`tools/vanguard`) |
 
-*Acronyms introduced here: virtual Dynamic Shared Object (`vDSO`).*
+## Containerised Verification (`Podman` and `CI`)
+
+VictoriOS pins its Fedora 44 `Clang` 22, `Vanguard`, `ESBMC`, `Z3`, `TLC`, and `QEMU`/`OVMF` toolchain in [Containerfile](../containers/ci/Containerfile) and [image.json](../containers/ci/image.json).
+The [toolchain.lock](../verification/toolchain.lock) file uses portable `${VANGUARD_TOOLS_DIR}` paths instead of host-specific home directories.
+
+GitHub Actions uses two workflows:
+
+- [build-ci-image.yml](../.github/workflows/build-ci-image.yml) builds the `OCI` image, records observed tool digests, and pushes to `ghcr.io/jnuk-ai/victorios-ci`.
+- [ci.yml](../.github/workflows/ci.yml) pulls the pinned `@sha256` digest and runs every `CTest` gate offline inside rootless `Podman`.
+
+Run the same containerised gates locally with `Podman`:
+
+```bash
+python3 tools/ci_container.py print-image
+python3 tools/ci_container.py ctest --build-dir /tmp/victorios-build-ci
+python3 tools/ci_container.py check sysml-verify --build-dir /tmp/victorios-build-ci
+```
+
+The runner mounts the repository read-only at `/work:ro` with `--pull=never`, `--network=none`, `--read-only`, and `--security-opt no-new-privileges`.
+If `image.json` omits a valid `@sha256` digest, the runner fails closed.
+
+*Acronyms introduced here: Continuous Integration (`CI`), Open Container Initiative (`OCI`), virtual Dynamic Shared Object (`vDSO`).*
 
 ## Related Documents
 

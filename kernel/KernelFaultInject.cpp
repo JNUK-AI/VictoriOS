@@ -104,11 +104,12 @@ bool runLiveCeMigrateQuarantine(uint64_t testPml4, KernelPageBackend& pageBacken
         victorios::smp::ScopedLockGuard edacGuard(kernelState().edacLock);
         const int32_t slotIdx = kernelBss().edacTracker.findSlot(testPml4, kFaultCeVirt);
         if (slotIdx >= 0) {
-            const victorios::mm::EdacStatus st = kernelBss().edacTracker.verifyAndHealSlot(
-                static_cast<size_t>(slotIdx), pageBackend, true);
-            const victorios::mm::EdacPageSlot* const slot = kernelBss().edacTracker.slotAt(static_cast<size_t>(slotIdx));
-            healed = (st == victorios::mm::EdacStatus::Corrected) && (words[17] == kPatternWord17)
-                && (slot != nullptr) && slot->migrationPending;
+            const victorios::mm::EdacStatus st
+                = kernelBss().edacTracker.verifyAndHealSlot(static_cast<size_t>(slotIdx), pageBackend, true);
+            const victorios::mm::EdacPageSlot* const slot
+                = kernelBss().edacTracker.slotAt(static_cast<size_t>(slotIdx));
+            healed = (st == victorios::mm::EdacStatus::Corrected) && (words[17] == kPatternWord17) && (slot != nullptr)
+                && slot->migrationPending;
         }
     }
     edacDrainPendingMigrations();
@@ -161,8 +162,8 @@ bool runLiveReplicaBurstHeal(uint64_t testPml4, KernelPageBackend& pageBackend) 
     bool healed = false;
     {
         victorios::smp::ScopedLockGuard edacGuard(kernelState().edacLock);
-        const victorios::mm::EdacStatus st = kernelBss().edacTracker.verifyAndHealSlot(
-            static_cast<size_t>(slotIdx), pageBackend, true);
+        const victorios::mm::EdacStatus st
+            = kernelBss().edacTracker.verifyAndHealSlot(static_cast<size_t>(slotIdx), pageBackend, true);
         healed = (st == victorios::mm::EdacStatus::Corrected) && (words[0] == kBurstPattern);
     }
     edacDrainPendingMigrations();
@@ -196,10 +197,8 @@ bool verifyDrvCutoverInvariants() noexcept
     victorios::smp::ScopedLockGuard guard(kernelState().redundancyLock);
     const victorios::sys::RedundancyGroup* const grp = kernelBss().redundancyTable.findGroup(kDrvServiceId);
     return (grp != nullptr) && (grp->replicas[0].role == victorios::sys::ReplicaRole::Quarantined)
-        && !grp->replicas[0].outputGateOpen
-        && (grp->replicas[1].role == victorios::sys::ReplicaRole::ActivePrimary)
-        && grp->replicas[1].outputGateOpen
-        && (kernelBss().redundancyTable.countOpenOutputGates(kDrvServiceId) == 1U);
+        && !grp->replicas[0].outputGateOpen && (grp->replicas[1].role == victorios::sys::ReplicaRole::ActivePrimary)
+        && grp->replicas[1].outputGateOpen && (kernelBss().redundancyTable.countOpenOutputGates(kDrvServiceId) == 1U);
 }
 
 /// @brief Verify live double-bit `UE` triggers `redundancyNotifyEdacUe()` cutover without split-brain.
@@ -226,8 +225,7 @@ bool runLiveUeRedundancyCutover(uint64_t testPml4, uint64_t standbyPml4, KernelP
         victorios::smp::ScopedLockGuard edacGuard(kernelState().edacLock);
         const int32_t slotIdx = kernelBss().edacTracker.findSlot(testPml4, kFaultUeVirt);
         if (slotIdx >= 0) {
-            detectedUe = kernelBss().edacTracker.verifyAndHealSlot(
-                             static_cast<size_t>(slotIdx), pageBackend, true)
+            detectedUe = kernelBss().edacTracker.verifyAndHealSlot(static_cast<size_t>(slotIdx), pageBackend, true)
                 == victorios::mm::EdacStatus::Uncorrectable;
         }
     }
@@ -266,8 +264,7 @@ void runLiveReliabilityFaultInjection(
         }
         failBoot("[VICTORIOS] Live fault-injection suite: FAIL (alloc)\n");
     }
-    const bool ok = runLiveCeMigrateQuarantine(testPml4, pageBackend)
-        && runLiveReplicaBurstHeal(testPml4, pageBackend)
+    const bool ok = runLiveCeMigrateQuarantine(testPml4, pageBackend) && runLiveReplicaBurstHeal(testPml4, pageBackend)
         && runLiveUeRedundancyCutover(testPml4, standbyPml4, pageBackend);
     // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - test space teardown
     [[maybe_unused]] const bool d1 = userSpace.destroyUserSpace(testPml4);

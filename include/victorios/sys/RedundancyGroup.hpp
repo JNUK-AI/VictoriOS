@@ -165,8 +165,7 @@ public:
     /// @param reason Fault cause triggering revocation.
     /// @param nowTick Current scheduler timer tick.
     /// @return True when the fault transitioned a live replica cleanly.
-    bool reportReplicaFault(
-        uint32_t serviceId, uint32_t replicaIdx, FaultReason reason, uint64_t nowTick) noexcept
+    bool reportReplicaFault(uint32_t serviceId, uint32_t replicaIdx, FaultReason reason, uint64_t nowTick) noexcept
     {
         RedundancyGroup* const g = findGroupMut(serviceId);
         if ((g == nullptr) || !g->active || (replicaIdx >= g->replicaCount))

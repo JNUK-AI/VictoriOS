@@ -192,6 +192,16 @@ package VictoriosSmpRequirements {
         doc /* The bootstrap loader unit shall spawn initial Ring-3 servers and provision root endpoint capabilities. */
     }
 
+    requirement def <'VICTORIOS-SMP-001-23'> AcpiMadtCpuDiscoveryLeaf23 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The server bootstrapper shall mint hardware framebuffer, keyboard, storage, and network capabilities into server CNodes. */
+    }
+
     requirement def <'VICTORIOS-SMP-001-12'> AcpiMadtCpuDiscoveryLeaf12 {
         @NormativeRef {
             'standard' = "VICTORIOS-TCB";

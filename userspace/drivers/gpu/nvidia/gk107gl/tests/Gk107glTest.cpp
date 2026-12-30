@@ -438,3 +438,98 @@ TEST(Gk107glTest, BridgesOpenClQmdDispatchReadsTempAndResetsBounded)
     FakeMmio::runlistBusyPolls = 10U;
     EXPECT_EQ(drv.softResetEngines(), Gk107glStatus::Timeout);
 }
+
+TEST(Gk107glTest, EncodesKeplerPdeRunlistAndBindsRaminPfifoChannel)
+{
+    using namespace gpu::nvidia::gk107gl;
+    FakeMmio::reset();
+    FakePciIo::reset();
+    seedAllFourGridK1Gpus();
+
+    KeplerPde pde {};
+    ASSERT_TRUE(encodeKeplerPde(0x0000001234567000ULL, KeplerMemTarget::Vram, 2U, pde));
+    EXPECT_EQ(decodeKeplerPdeSmallPtPhys(pde), 0x0000001234567000ULL);
+    EXPECT_EQ(pde.word1 & 0xFU, (2U << 2U) | 1U);
+    EXPECT_FALSE(encodeKeplerPde(0x0000000000001001ULL, KeplerMemTarget::Vram, 0U, pde));
+    EXPECT_FALSE(encodeKeplerPde(0x0000000000001000ULL, KeplerMemTarget::None, 0U, pde));
+    EXPECT_FALSE(encodeKeplerPde(0x0000000000001000ULL, KeplerMemTarget::Vram, 4U, pde));
+
+    const uint32_t seq[2U] { 0x11223344U, 0x55667788U };
+    ASSERT_TRUE(writePraminDwords<FakeMmio>(0x1000U, 0x00800000ULL, victorios::types::Span<const uint32_t>(seq, 2U)));
+    EXPECT_FALSE(
+        writePraminDwords<FakeMmio>(0x1000U, 0x00800000ULL, victorios::types::Span<const uint32_t>(nullptr, 0U)));
+
+    KeplerRunlistEntry rl {};
+    ASSERT_TRUE(encodeRunlistEntry(3U, 0x0020U, rl));
+    EXPECT_EQ(rl.word0, 0x00200003U);
+    EXPECT_FALSE(encodeRunlistEntry(kMaxPfifoChannels, 0x0020U, rl));
+
+    uint32_t chanWord0 = 0U;
+    ASSERT_TRUE(encodeChanCtrlWord0(0x00800000ULL, KeplerMemTarget::Vram, chanWord0));
+    EXPECT_EQ(chanWord0, (1U << 31U) | 0x00000800U);
+    EXPECT_FALSE(encodeChanCtrlWord0(0x00800100ULL, KeplerMemTarget::Vram, chanWord0));
+
+    KeplerChannelSetupSpec spec {};
+    spec.channelId       = 0U;
+    spec.engineId        = 0U;
+    spec.userdTarget     = KeplerMemTarget::SysmemCoherent;
+    spec.raminVramPhys   = 0x00800000ULL;
+    spec.pdbVramPhys     = 0x00801000ULL;
+    spec.ptVramPhys      = 0x00802000ULL;
+    spec.runlistVramPhys = 0x00803000ULL;
+    spec.userdPhys       = 0x00200000ULL;
+    spec.gpfifoGpuVa     = 0x00201000ULL;
+
+    // Reject invalid channel, engine, and overlapping tables.
+    auto bad      = spec;
+    bad.channelId = kMaxPfifoChannels;
+    EXPECT_EQ((setupKeplerChannelAndRunlist<FakeMmio, 4U>(0x2000U, bad)), Gk107glStatus::InvalidArgument);
+    bad          = spec;
+    bad.engineId = kMaxPfifoEngines;
+    EXPECT_EQ((setupKeplerChannelAndRunlist<FakeMmio, 4U>(0x2000U, bad)), Gk107glStatus::InvalidArgument);
+    bad             = spec;
+    bad.pdbVramPhys = bad.raminVramPhys;
+    EXPECT_EQ((setupKeplerChannelAndRunlist<FakeMmio, 4U>(0x2000U, bad)), Gk107glStatus::InvalidArgument);
+
+    // Timeout on TLB flush and runlist pending bit.
+    FakeMmio::tlbBusyPolls = 10U;
+    EXPECT_EQ((setupKeplerChannelAndRunlist<FakeMmio, 4U>(0x2000U, spec)), Gk107glStatus::Timeout);
+    FakeMmio::tlbBusyPolls     = 0U;
+    FakeMmio::runlistBusyPolls = 10U;
+    EXPECT_EQ((setupKeplerChannelAndRunlist<FakeMmio, 4U>(0x2000U, spec)), Gk107glStatus::Timeout);
+
+    // Happy path through Gk107glDriver::bindHardwareFifoChannel.
+    Gk107glDeviceInfo info {};
+    ASSERT_TRUE(probeGk107glPci<FakePciIo>(5U, 0U, 0U, info));
+    Gk107glDriver<FakeMmio, 4U> drv;
+    ASSERT_EQ(drv.initialize(0x2000U, info, 0x00800000ULL, 0x00200000ULL), Gk107glStatus::Ok);
+
+    alignas(256) uint32_t hwPush[kPushRingDwords] {};
+    alignas(128) GpFifoEntry hwGp[kGpFifoEntries] {};
+    alignas(8) uint64_t hwFence = 0ULL;
+    ChannelRingBacking backing {};
+    backing.pushVirt      = hwPush;
+    backing.pushGpuAddr   = 0x00202000ULL;
+    backing.gpfifoVirt    = hwGp;
+    backing.gpfifoGpuAddr = 0x00201000ULL;
+    backing.fenceVirt     = &hwFence;
+    backing.fenceGpuAddr  = 0x00203000ULL;
+    backing.userdVirt     = 0x3000U;
+
+    FakeMmio::writes.clear();
+    FakeMmio::runlistBusyPolls = 1U;
+    ASSERT_EQ(drv.bindHardwareFifoChannel(spec, backing), Gk107glStatus::Ok);
+    EXPECT_TRUE(drv.isChannelConfigured());
+    EXPECT_EQ(FakeMmio::regs[kRegPfifoChanCtrlBase], (1U << 31U) | 0x00000800U);
+    EXPECT_EQ(FakeMmio::regs[kRegPfifoChanCtrlBase + 4U], 0x00100400U);
+    EXPECT_EQ(FakeMmio::regs[kRegPfifoRunlist], 1U);
+
+    OpenClDispatchDesc desc {};
+    desc.programGpuVa = 0x00004000ULL;
+    desc.gridX        = 1U;
+    desc.groupX       = 32U;
+    uint64_t fence    = 0ULL;
+    ASSERT_EQ(drv.submitComputeDispatch(desc, fence), Gk107glStatus::Ok);
+    hwFence = fence;
+    EXPECT_EQ(drv.waitComputeFence(fence), Gk107glStatus::Ok);
+}

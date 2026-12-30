@@ -653,6 +653,29 @@ enum class BlkOp : uint64_t {
     Shutdown = 0x5FFULL
 };
 
+/// @brief Read-only metadata record describing one discovered `NVIDIA` `GK107GL` `GPU`.
+/// @satisfies VICTORIOS-SRV-DRV-001-10
+struct Gk107glPlatformSlot {
+    /// @brief `PCI` bus number.
+    uint8_t bus { 0U };
+    /// @brief `PCI` device slot `[0..31]`.
+    uint8_t device { 0U };
+    /// @brief `PCI` function index `[0..7]`.
+    uint8_t function { 0U };
+    /// @brief Legacy `IRQ` line from configuration space.
+    uint8_t irqLine { 0U };
+    /// @brief `PCI` device identifier (`0x0FF2`, `0x0FFA`, or `0x0FFE`).
+    uint16_t deviceId { 0U };
+    /// @brief `PCI` subsystem device identifier.
+    uint16_t subsysDeviceId { 0U };
+    /// @brief Decoded 64-bit physical `BAR1` `VRAM` base address.
+    uint64_t bar1VramPhys { 0ULL };
+    /// @brief Decoded 64-bit physical `BAR3` instance base address.
+    uint64_t bar3InstPhys { 0ULL };
+};
+
+static_assert(sizeof(Gk107glPlatformSlot) == 24U, "Gk107glPlatformSlot must be 24 bytes");
+
 /// @brief Read-only metadata page passing discovered platform device parameters to `drv.elf`.
 /// @satisfies VICTORIOS-SRV-DRV-001-10
 struct PlatformDeviceInfo {
@@ -660,17 +683,21 @@ struct PlatformDeviceInfo {
     uint16_t i801IoBase { 0U };
     /// @brief Non-zero when hardware `SPD_WD` protects `DIMM` `SPD` writes.
     uint8_t i801SpdWriteDisabled { 0U };
-    /// @brief Bitmask of discovered controllers (`0`: `i801`, `1`: `xHCI`, `2`: `EHCI`, `3`: `HDA`).
+    /// @brief Bitmask of discovered controllers (`0`: `i801`, `1`: `xHCI`, `2`: `EHCI`, `3`: `HDA`, `4`: `GK107GL`).
     uint8_t presentMask { 0U };
     /// @brief Page-relative byte offset of `EHCI` `BAR0` inside its mapped `4 kB` frame.
     uint32_t ehciBarOffset { 0U };
     /// @brief Byte size allocated for the `xHCI` `DMA` and scratchpad pool.
     uint32_t xhciDmaBytes { 0U };
+    /// @brief Number of populated entries in `gk107gl` (`0..4`).
+    uint8_t gk107glCount { 0U };
     /// @brief Reserved alignment padding.
-    uint32_t reserved { 0U };
+    uint8_t gk107glReserved[3] {};
+    /// @brief Discovered `NVIDIA` `GK107GL` `GPU` aperture records.
+    Gk107glPlatformSlot gk107gl[4] {};
 };
 
-static_assert(sizeof(PlatformDeviceInfo) == 16U, "PlatformDeviceInfo must be 16 bytes");
+static_assert(sizeof(PlatformDeviceInfo) == 112U, "PlatformDeviceInfo must be 112 bytes");
 
 /// @brief Copy a path string safely into SharedIpcBuffer::path with null termination.
 /// @param buf Target 4 kB shared communication buffer.

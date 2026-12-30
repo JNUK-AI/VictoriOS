@@ -11380,6 +11380,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceSmp00127 {
+        doc /* Traces leaf requirement VICTORIOS-SMP-001-27 to kernel/KernelPlatformDevices.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SMP-001-27";
+            parentRequirementId = "VICTORIOS-SMP-001";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 3";
+            component = "kernel/KernelPlatformDevices.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : KernelGk107glProbeLeaf27;
+        }
+    }
+
     verification def TraceCore00308 {
         doc /* Traces leaf requirement VICTORIOS-CORE-003-08 to userspace/drv/DriverFbInput.cpp. */
         @VerificationTrace {
@@ -16640,6 +16659,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : PlatformDeviceInfoLeaf10;
+        }
+    }
+
+    verification def TraceSrvDrv00111 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-11 to userspace/drv/DriverPlatformDevices.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-11";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "audited_tcb";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverPlatformDevices.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverGk107glPlatformLeaf11;
         }
     }
 

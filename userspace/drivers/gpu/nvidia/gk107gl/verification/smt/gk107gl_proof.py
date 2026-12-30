@@ -156,6 +156,40 @@ def _prove_dma_disjoint() -> None:
     )
 
 
+def _prove_stage2_fifo_and_pde() -> None:
+    pt_phys = z3.BitVec("pt_phys", 64)
+    target = z3.BitVec("target", 32)
+    size_code = z3.BitVec("size_code", 32)
+    va_mask = z3.BitVecVal(0x000000FFFFFFFFFF, 64)
+    field_mask = z3.BitVecVal(0x00000000FFFFFFF0, 64)
+    pde_ok = z3.And((pt_phys & 0xFFF) == 0, (pt_phys & ~va_mask) == 0, z3.UGE(target, 1), z3.ULE(target, 3), z3.ULE(size_code, 3))
+    w1 = z3.Extract(31, 0, z3.LShR(pt_phys, 8) & field_mask) | (size_code << 2) | target
+    rebuilt = (z3.ZeroExt(32, w1) & field_mask) << 8
+    prove("gk107gl_kepler_pde_round_trip", z3.Implies(pde_ok, z3.And(rebuilt == pt_phys, (w1 & 3) == target)))
+
+    chid = z3.BitVec("chid", 32)
+    tslice = z3.BitVec("tslice", 32)
+    rl_ok = z3.And(z3.ULT(chid, 128), z3.ULE(tslice, 0xFFFF))
+    rl_w0 = (chid & 0xFFF) | (tslice << 16)
+    prove("gk107gl_runlist_entry_round_trip", z3.Implies(rl_ok, z3.And((rl_w0 & 0xFFF) == chid, z3.LShR(rl_w0, 16) == tslice)))
+
+    ramin = z3.BitVec("ramin", 64)
+    bind_ok = z3.And(ramin != 0, (ramin & 0xFFF) == 0, (ramin & ~va_mask) == 0)
+    ctrl_w0 = z3.BitVecVal(1 << 31, 32) | z3.Extract(31, 0, z3.LShR(ramin, 12))
+    prove("gk107gl_chan_ctrl_bind_round_trip", z3.Implies(bind_ok, (z3.ZeroExt(32, ctrl_w0 & 0x0FFFFFFF) << 12) == ramin))
+
+
+def _prove_fifo_four_regions_disjoint() -> None:
+    r0, r1, r2, r3 = z3.BitVecs("ramin_a pdb_a pt_a runlist_a", 64)
+    sz = z3.BitVecVal(4096, 64)
+    addrs = (r0, r1, r2, r3)
+    no_ovf = z3.And(*[z3.UGE(a + sz, a) for a in addrs])
+    pairs = [(addrs[i], addrs[j]) for i in range(4) for j in range(i + 1, 4)]
+    disjoint = z3.And(no_ovf, *[z3.Or(z3.ULE(a + sz, b), z3.ULE(b + sz, a)) for a, b in pairs])
+    no_overlap = z3.And(*[z3.Not(z3.And(z3.ULT(a, b + sz), z3.ULT(b, a + sz))) for a, b in pairs])
+    prove("gk107gl_fifo_four_regions_disjoint", z3.Implies(disjoint, no_overlap))
+
+
 def main() -> int:
     """Execute all Z3 SMT proof obligations for NVIDIA GK107GL GRID K1."""
     print("Running Z3 SMT proofs for userspace/drivers/gpu/nvidia/gk107gl...")
@@ -163,6 +197,8 @@ def main() -> int:
     _prove_carveout_and_methods()
     _prove_gpfifo_and_opencl()
     _prove_dma_disjoint()
+    _prove_stage2_fifo_and_pde()
+    _prove_fifo_four_regions_disjoint()
     check_sat("witness_host_05_00_0_grid_k1_bars", witness)
     print("All Z3 SMT proofs for gk107gl passed.")
     return 0

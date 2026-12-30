@@ -1,4 +1,6 @@
+#include "../../src/Gk107glMm.cpp"
 #include "gpu/nvidia/gk107gl/Gk107glChannels.hpp"
+#include "gpu/nvidia/gk107gl/Gk107glFifo.hpp"
 #include "gpu/nvidia/gk107gl/Gk107glOpenClBridge.hpp"
 #include "gpu/nvidia/gk107gl/Gk107glVbios.hpp"
 
@@ -34,6 +36,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             static_cast<uint16_t>(data[3]) | (static_cast<uint16_t>(data[4]) << 8U), hdr);
         GpFifoEntry entry {};
         (void)encodeGpFifoEntry(static_cast<uint64_t>(data[5]) << 2U, static_cast<uint32_t>(data[0]) + 1U, entry);
+        KeplerPde pde {};
+        (void)encodeKeplerPde(static_cast<uint64_t>(data[1]) << 12U, static_cast<KeplerMemTarget>(data[2] & 3U),
+            static_cast<uint8_t>(data[3] & 3U), pde);
+        KeplerRunlistEntry rl {};
+        (void)encodeRunlistEntry(static_cast<uint32_t>(data[4]), static_cast<uint16_t>(data[5]), rl);
     }
 
     // Fuzz OpenCL dispatch validation against a clean hardware-bound compute ring.

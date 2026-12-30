@@ -225,6 +225,26 @@ package Gk107glRequirements {
         doc /* The types header shall declare PFB, MMU, PTIMER, and PTHERM register offsets. */
     }
 
+    requirement def <'VICTORIOS-DRV-GK107GL-002-07'> Gk107glPdeTypesLeaf {
+        @NormativeRef {
+            'standard' = "NVIDIA Open GPU Documentation";
+            volume = "GK107 / NVE7";
+            clause = "Kepler PDE Format and PRAMIN Block Write";
+            normType = "shall";
+        }
+        doc /* The memory header shall declare Kepler PDE types and a bounded PRAMIN dword writer. */
+    }
+
+    requirement def <'VICTORIOS-DRV-GK107GL-002-08'> Gk107glPdeImplLeaf {
+        @NormativeRef {
+            'standard' = "NVIDIA Open GPU Documentation";
+            volume = "GK107 / NVE7";
+            clause = "Kepler PDE Encoding";
+            normType = "shall";
+        }
+        doc /* The memory module shall encode and decode 40-bit Kepler PDE entries safely. */
+    }
+
     requirement def <'VICTORIOS-DRV-GK107GL-003'> Gk107glChannelReq {
         doc /* The driver shall frame GPFIFO methods, manage rings, emit semaphores, and reset engines. */
         @NormativeRef {
@@ -297,6 +317,26 @@ package Gk107glRequirements {
             normType = "shall";
         }
         doc /* The driver header shall configure compute channels, ring USERD, and wait for fences. */
+    }
+
+    requirement def <'VICTORIOS-DRV-GK107GL-003-07'> Gk107glFifoTypesLeaf {
+        @NormativeRef {
+            'standard' = "NVIDIA Open GPU Documentation";
+            volume = "GK107 / NVE7";
+            clause = "RAMIN, RAMFC, and Runlist Layouts";
+            normType = "shall";
+        }
+        doc /* The FIFO header shall declare RAMIN, RAMFC, runlist, and channel setup types. */
+    }
+
+    requirement def <'VICTORIOS-DRV-GK107GL-003-08'> Gk107glFifoOpsLeaf {
+        @NormativeRef {
+            'standard' = "NVIDIA Open GPU Documentation";
+            volume = "GK107 / NVE7";
+            clause = "Channel Binding and PFIFO Runlist Commit";
+            normType = "shall";
+        }
+        doc /* The FIFO header shall encode runlists, populate RAMIN, and commit PFIFO channels safely. */
     }
 
     requirement def <'VICTORIOS-DRV-GK107GL-004'> Gk107glDisplayReq {
@@ -471,7 +511,7 @@ package Gk107glVerification {
             subsystem = "gk107gl";
             status = "verified";
             targetPhase = "Phase 5";
-            component = "userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glChannels.hpp, userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDriver.hpp";
+            component = "userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glChannels.hpp, userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glFifo.hpp, userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDriver.hpp";
             smtProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/smt/gk107gl_proof.py";
             bmcProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/bmc/gk107gl_bmc.cpp";
             tlaModel = "userspace/drivers/gpu/nvidia/gk107gl/verification/tla/Gk107gl.tla";
@@ -749,6 +789,40 @@ package Gk107glVerification {
         objective { verify requirement req : Gk107glPfbPthermRegsLeaf; }
     }
 
+    verification def TraceGk00207 {
+        doc /* Traces VICTORIOS-DRV-GK107GL-002-07 to Gk107glMm.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-GK107GL-002-07";
+            parentRequirementId = "VICTORIOS-DRV-GK107GL-002";
+            subsystem = "gk107gl";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glMm.hpp";
+            smtProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/smt/gk107gl_proof.py";
+            bmcProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/bmc/gk107gl_bmc.cpp";
+            tlaModel = "userspace/drivers/gpu/nvidia/gk107gl/verification/tla/Gk107gl.tla";
+            runtimeTest = "userspace/drivers/gpu/nvidia/gk107gl/tests/Gk107glTest.cpp";
+        }
+        objective { verify requirement req : Gk107glPdeTypesLeaf; }
+    }
+
+    verification def TraceGk00208 {
+        doc /* Traces VICTORIOS-DRV-GK107GL-002-08 to Gk107glMm.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-GK107GL-002-08";
+            parentRequirementId = "VICTORIOS-DRV-GK107GL-002";
+            subsystem = "gk107gl";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glMm.cpp";
+            smtProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/smt/gk107gl_proof.py";
+            bmcProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/bmc/gk107gl_bmc.cpp";
+            tlaModel = "userspace/drivers/gpu/nvidia/gk107gl/verification/tla/Gk107gl.tla";
+            runtimeTest = "userspace/drivers/gpu/nvidia/gk107gl/tests/Gk107glTest.cpp";
+        }
+        objective { verify requirement req : Gk107glPdeImplLeaf; }
+    }
+
     verification def TraceGk00301 {
         doc /* Traces VICTORIOS-DRV-GK107GL-003-01 to Gk107glChannels.hpp. */
         @VerificationTrace {
@@ -849,6 +923,40 @@ package Gk107glVerification {
             runtimeTest = "userspace/drivers/gpu/nvidia/gk107gl/tests/Gk107glTest.cpp";
         }
         objective { verify requirement req : Gk107glHwChannelSubmitLeaf; }
+    }
+
+    verification def TraceGk00307 {
+        doc /* Traces VICTORIOS-DRV-GK107GL-003-07 to Gk107glFifo.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-GK107GL-003-07";
+            parentRequirementId = "VICTORIOS-DRV-GK107GL-003";
+            subsystem = "gk107gl";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glFifo.hpp";
+            smtProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/smt/gk107gl_proof.py";
+            bmcProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/bmc/gk107gl_bmc.cpp";
+            tlaModel = "userspace/drivers/gpu/nvidia/gk107gl/verification/tla/Gk107gl.tla";
+            runtimeTest = "userspace/drivers/gpu/nvidia/gk107gl/tests/Gk107glTest.cpp";
+        }
+        objective { verify requirement req : Gk107glFifoTypesLeaf; }
+    }
+
+    verification def TraceGk00308 {
+        doc /* Traces VICTORIOS-DRV-GK107GL-003-08 to Gk107glFifo.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-GK107GL-003-08";
+            parentRequirementId = "VICTORIOS-DRV-GK107GL-003";
+            subsystem = "gk107gl";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glFifo.hpp";
+            smtProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/smt/gk107gl_proof.py";
+            bmcProof = "userspace/drivers/gpu/nvidia/gk107gl/verification/bmc/gk107gl_bmc.cpp";
+            tlaModel = "userspace/drivers/gpu/nvidia/gk107gl/verification/tla/Gk107gl.tla";
+            runtimeTest = "userspace/drivers/gpu/nvidia/gk107gl/tests/Gk107glTest.cpp";
+        }
+        objective { verify requirement req : Gk107glFifoOpsLeaf; }
     }
 
     verification def TraceGk00401 {

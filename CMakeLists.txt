@@ -599,6 +599,7 @@ set(USER_COMMON_FLAGS
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include"
 )
 
 add_custom_command(
@@ -837,6 +838,16 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/src/HdaTypes.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaTypes.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glMm.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glVbios.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glMm.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glChannels.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glFifo.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDisplay.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glOpenClBridge.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDriver.hpp"
 )
 add_user_elf(blk "${BLK_ELF}" blkServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp"

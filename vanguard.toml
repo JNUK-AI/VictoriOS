@@ -342,6 +342,7 @@ flags = [
     "-I{source_root}/userspace/drivers/usb/generic/xhci/include",
     "-I{source_root}/userspace/drivers/usb/generic/ehci/include",
     "-I{source_root}/userspace/drivers/audio/generic/hda/include",
+    "-I{source_root}/userspace/drivers/gpu/nvidia/gk107gl/include",
 ]
 
 [[doxygen.ast_profiles]]

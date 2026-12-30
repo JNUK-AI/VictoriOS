@@ -7,10 +7,13 @@ import argparse
 import io
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
+
+_VFIO_BDF_RE = re.compile(r"^(?:[0-9a-fA-F]{4}:)?[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$")
 
 def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
     """Return the first existing Fedora or Debian OVMF firmware pair."""
@@ -132,6 +135,12 @@ def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
         action="store_true",
         help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible",
     )
+    parser.add_argument(
+        "--vfio-pci",
+        action="append",
+        default=[],
+        help="Attach a host PCI BDF via VFIO passthrough (for example 05:00.0)",
+    )
     add_display_args(parser)
     return parser.parse_args()
 
@@ -176,6 +185,19 @@ def prepare_run_images(
     return ovmf_vars, esp_run, disk_run
 
 
+def append_vfio_devices(cmd: list[str], vfio_bdfs: list[str]) -> None:
+    """Validate and attach VFIO PCIe passthrough devices behind dedicated root ports."""
+    for idx, raw_bdf in enumerate(vfio_bdfs, start=1):
+        bdf = raw_bdf.strip()
+        if not _VFIO_BDF_RE.fullmatch(bdf):
+            raise ValueError(f"Invalid VFIO PCI BDF '{raw_bdf}' (expected BB:DD.F or DDDD:BB:DD.F)")
+        port_id = f"vfio_rp{idx}"
+        cmd.extend([
+            "-device", f"pcie-root-port,id={port_id},chassis={idx},slot={idx}",
+            "-device", f"vfio-pci,host={bdf},bus={port_id}",
+        ])
+
+
 def build_qemu_command(
     args: argparse.Namespace,
     ovmf_vars: pathlib.Path,
@@ -193,8 +215,9 @@ def build_qemu_command(
         cmd.append("-enable-kvm")
     if args.smp > 1:
         cmd.extend(["-smp", str(args.smp)])
+    iommu_dev = "intel-iommu,intremap=off,caching-mode=on" if args.vfio_pci else "intel-iommu,intremap=off"
     cmd.extend([
-        "-device", "intel-iommu,intremap=off",
+        "-device", iommu_dev,
         "-cpu", cpu_model,
         "-m", args.memory,
     ])
@@ -215,6 +238,7 @@ def build_qemu_command(
             "-drive", f"if=none,id=disk0,format=raw,file={disk_run}",
             "-device", "ide-hd,drive=disk0,bus=ide.1",
         ])
+    append_vfio_devices(cmd, args.vfio_pci)
     cmd.extend(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
     return cmd
 

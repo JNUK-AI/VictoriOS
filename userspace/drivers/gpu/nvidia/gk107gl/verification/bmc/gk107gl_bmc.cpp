@@ -149,6 +149,42 @@ int main()
     assert(!ring.isHardwareBound());
     assert(!ring.emitHardwareSemaphore(fence));
 
+    // 7. Stage-2 Kepler PDE, runlist, channel-control, and FIFO fail-closed checks.
+    KeplerPde pde {};
+    const uint64_t ptPhys  = __VERIFIER_nondet_ulong();
+    const uint8_t sizeCode = __VERIFIER_nondet_uchar();
+    if (encodeKeplerPde(ptPhys, KeplerMemTarget::Vram, sizeCode, pde)) {
+        assert((ptPhys & 0xFFFULL) == 0ULL);
+        assert((ptPhys & ~kKeplerGpuVaMask) == 0ULL);
+        assert(decodeKeplerPdeSmallPtPhys(pde) == ptPhys);
+    }
+    KeplerRunlistEntry rl {};
+    const uint32_t chid = __VERIFIER_nondet_uint();
+    if (encodeRunlistEntry(chid, 0x10U, rl)) {
+        assert(chid < kMaxPfifoChannels);
+        assert((rl.word0 & 0xFFFU) == chid);
+    }
+    uint32_t chanWord0 = 0U;
+    assert(!encodeChanCtrlWord0(0ULL, KeplerMemTarget::Vram, chanWord0));
+    assert(!encodeChanCtrlWord0(0x1000ULL, KeplerMemTarget::None, chanWord0));
+
+    KeplerChannelSetupSpec badSpec {};
+    badSpec.channelId       = kMaxPfifoChannels;
+    badSpec.engineId        = 0U;
+    badSpec.raminVramPhys   = 0x00800000ULL;
+    badSpec.pdbVramPhys     = 0x00801000ULL;
+    badSpec.ptVramPhys      = 0x00802000ULL;
+    badSpec.runlistVramPhys = 0x00803000ULL;
+    badSpec.userdPhys       = 0x00200000ULL;
+    badSpec.gpfifoGpuVa     = 0x00201000ULL;
+    assert((setupKeplerChannelAndRunlist<MockBmcMmio, 4U>(0x1000U, badSpec)) == Gk107glStatus::InvalidArgument);
+    badSpec.channelId = 0U;
+    badSpec.engineId  = kMaxPfifoEngines;
+    assert((setupKeplerChannelAndRunlist<MockBmcMmio, 4U>(0x1000U, badSpec)) == Gk107glStatus::InvalidArgument);
+    badSpec.engineId    = 0U;
+    badSpec.pdbVramPhys = badSpec.raminVramPhys;
+    assert((setupKeplerChannelAndRunlist<MockBmcMmio, 4U>(0x1000U, badSpec)) == Gk107glStatus::InvalidArgument);
+
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)
     __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");

@@ -76,4 +76,25 @@ uint64_t VramCarveOutAllocator::cursor() const noexcept
     return m_cursor;
 }
 
+/// @satisfies VICTORIOS-DRV-GK107GL-002-08
+bool encodeKeplerPde(uint64_t smallPtPhys, KeplerMemTarget target, uint8_t sizeCode, KeplerPde& outPde) noexcept
+{
+    outPde.word0 = 0U;
+    outPde.word1 = 0U;
+    if ((target == KeplerMemTarget::None) || (sizeCode > 3U))
+        return false;
+    if (((smallPtPhys & 0xFFFULL) != 0ULL) || ((smallPtPhys & ~kKeplerGpuVaMask) != 0ULL))
+        return false;
+    const uint32_t addrField = static_cast<uint32_t>((smallPtPhys >> kPtePhysShift) & kPtePhysFieldMask);
+    const uint32_t sizeBits  = static_cast<uint32_t>(sizeCode) << 2U;
+    outPde.word1             = addrField | sizeBits | static_cast<uint32_t>(target);
+    return true;
+}
+
+/// @satisfies VICTORIOS-DRV-GK107GL-002-08
+uint64_t decodeKeplerPdeSmallPtPhys(const KeplerPde& pde) noexcept
+{
+    return (static_cast<uint64_t>(pde.word1) & kPtePhysFieldMask) << kPtePhysShift;
+}
+
 } // namespace gpu::nvidia::gk107gl

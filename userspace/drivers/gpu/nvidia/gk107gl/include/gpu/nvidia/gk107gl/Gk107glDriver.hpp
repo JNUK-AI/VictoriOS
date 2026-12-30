@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gpu/nvidia/gk107gl/Gk107glDisplay.hpp"
+#include "gpu/nvidia/gk107gl/Gk107glFifo.hpp"
 #include "gpu/nvidia/gk107gl/Gk107glMm.hpp"
 #include "gpu/nvidia/gk107gl/Gk107glOpenClBridge.hpp"
 #include "gpu/nvidia/gk107gl/Gk107glVbios.hpp"
@@ -249,6 +250,24 @@ public:
         m_userdVirt         = backing.userdVirt;
         m_channelConfigured = true;
         return Gk107glStatus::Ok;
+    }
+
+    /// @brief Populate `PDE`/`RAMIN`/`RAMFC`, commit the `PFIFO` runlist, and bind `DMA` rings.
+    /// @param spec Disjoint `VRAM` and `GPU` address layout for the hardware channel.
+    /// @param backing `DMA` pushbuffer, `GPFIFO`, semaphore, and `USERD` backing.
+    /// @return `Gk107glStatus::Ok`, `NotReady`, `InvalidArgument`, or `Timeout`.
+    /// @satisfies VICTORIOS-DRV-GK107GL-003-06
+    Gk107glStatus bindHardwareFifoChannel(
+        const KeplerChannelSetupSpec& spec, const ChannelRingBacking& backing) noexcept
+    {
+        if (!m_ready)
+            return Gk107glStatus::NotReady;
+        if (backing.userdVirt == 0U)
+            return Gk107glStatus::InvalidArgument;
+        const Gk107glStatus st = setupKeplerChannelAndRunlist<Mmio, PollLimit>(m_mmioBase, spec);
+        if (st != Gk107glStatus::Ok)
+            return st;
+        return configureComputeChannel(backing);
     }
 
     /// @brief Submit an OpenCL dispatch through the bound compute channel and `USERD`.

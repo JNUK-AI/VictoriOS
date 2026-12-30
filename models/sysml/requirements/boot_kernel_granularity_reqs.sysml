@@ -341,4 +341,14 @@ package VictoriosBootKernelGranularityRequirements {
         }
         doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for SMBus, xHCI, EHCI, and HDA devices. */
     }
+
+    requirement def <'VICTORIOS-SMP-001-27'> KernelGk107glProbeLeaf27 {
+        @NormativeRef {
+            'standard' = "NVIDIA Open GPU Documentation";
+            volume = "GK107 / NVE7";
+            clause = "PCIe BAR0 / VT-d Isolation";
+            normType = "shall";
+        }
+        doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for GK107GL GPU devices. */
+    }
 }

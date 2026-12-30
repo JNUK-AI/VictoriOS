@@ -8,6 +8,8 @@ namespace victorios::kernel {
 struct PlatformDeviceState {
     /// @brief Frame IDs `[xhciMmio, xhciDma, ehciMmio, ehciDma, hdaMmio, hdaDma, info]`.
     uint64_t frames[7] {};
+    /// @brief Frame IDs for up to four `GK107GL` GPUs (`{BAR0, DMA}` pairs).
+    uint64_t gpuFrames[8] {};
     /// @brief Read-only metadata snapshot shared with `drv.elf`.
     victorios::ipc::PlatformDeviceInfo info {};
 };
@@ -150,7 +152,145 @@ static void probeUsbAndAudioDevices(KernelPageBackend& pageBackend,
     }
 }
 
-/// @brief Probe `SMBus`, `xHCI`, `EHCI`, and `HDA` controllers and share metadata with `drv.elf`.
+/// @brief Decode one 64-bit prefetchable `PCI` `BAR` pair with power-of-two alignment.
+/// @param loc Discovered `PCI` device coordinates.
+/// @param barLowReg Configuration offset of the low `BAR` dword.
+/// @param minAlign Required power-of-two alignment in bytes.
+/// @return Decoded physical base address, or zero when invalid.
+/// @satisfies VICTORIOS-SMP-001-27
+static uint64_t readAlignedBar64(
+    const victorios::hal::PciDeviceLocation& loc, uint8_t barLowReg, uint64_t minAlign) noexcept
+{
+    using Pci             = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    const uint32_t barLow = Pci::readConfig32(loc.bus, loc.device, loc.function, barLowReg);
+    if ((barLow & 0x01U) != 0U)
+        return 0ULL;
+    const uint64_t lo  = static_cast<uint64_t>(barLow & 0xFFFFFFF0U);
+    const bool is64Bit = (barLow & 0x06U) == 0x04U;
+    const uint32_t hi
+        = is64Bit ? Pci::readConfig32(loc.bus, loc.device, loc.function, static_cast<uint8_t>(barLowReg + 4U)) : 0U;
+    const uint64_t out = lo | (static_cast<uint64_t>(hi) << 32U);
+    if ((out == 0ULL) || ((out & (minAlign - 1ULL)) != 0ULL))
+        return 0ULL;
+    return out;
+}
+
+/// @brief Store discovered `GK107GL` slot metadata into `PlatformDeviceInfo`.
+/// @param loc Discovered `PCI` coordinates.
+/// @param idx Zero-based board `GPU` index `[0..3]`.
+/// @param bar1 Decoded 64-bit physical `BAR1` base address.
+/// @param bar3 Decoded 64-bit physical `BAR3` base address.
+/// @satisfies VICTORIOS-SMP-001-27
+static void recordGk107glSlot(
+    const victorios::hal::PciDeviceLocation& loc, size_t idx, uint64_t bar1, uint64_t bar3) noexcept
+{
+    using Pci                         = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    const uint32_t subsys             = Pci::readConfig32(loc.bus, loc.device, loc.function, 0x2CU);
+    platformState().info.gk107gl[idx] = victorios::ipc::Gk107glPlatformSlot {
+        .bus            = loc.bus,
+        .device         = loc.device,
+        .function       = loc.function,
+        .irqLine        = loc.irqLine,
+        .deviceId       = loc.deviceId,
+        .subsysDeviceId = static_cast<uint16_t>(subsys >> 16U),
+        .bar1VramPhys   = bar1,
+        .bar3InstPhys   = bar3,
+    };
+}
+
+/// @brief Validate display class code and aligned `BAR0`, `BAR1`, and `BAR3` bases.
+/// @param loc Discovered `PCI` coordinates.
+/// @param bar0 Decoded 32-bit `BAR0` `MMIO` base address.
+/// @param bar1 Decoded 64-bit `BAR1` `VRAM` base address.
+/// @param bar3 Decoded 64-bit `BAR3` instance base address.
+/// @return True when class and all three `BAR` apertures satisfy `GK107GL` requirements.
+/// @satisfies VICTORIOS-SMP-001-27
+static bool isValidGk107glBars(
+    const victorios::hal::PciDeviceLocation& loc, uint64_t bar0, uint64_t bar1, uint64_t bar3) noexcept
+{
+    using Pci               = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    const uint32_t classRev = Pci::readConfig32(loc.bus, loc.device, loc.function, victorios::hal::kPciRegClassRev);
+    return (((classRev >> 24U) & 0xFFU) == 0x03U) && (bar0 != 0ULL) && ((bar0 & 0xFFFFFFULL) == 0ULL) && (bar1 != 0ULL)
+        && (bar3 != 0ULL);
+}
+
+/// @brief Attach one discovered `GK107GL` `GPU` to its own VT-d domain and register frames.
+/// @param pageBackend Active physical page backend.
+/// @param vtdTables Active Intel VT-d domain table.
+/// @param vtdReady In/out flag tracking VT-d table validity.
+/// @param loc Discovered `PCI` coordinates.
+/// @param idx Zero-based board `GPU` index `[0..3]`.
+/// @return True when frames registered cleanly.
+/// @satisfies VICTORIOS-SMP-001-27
+static bool attachGk107glGpu(KernelPageBackend& pageBackend,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables, bool& vtdReady,
+    const victorios::hal::PciDeviceLocation& loc, size_t idx) noexcept
+{
+    using Pci           = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    const uint64_t bar0 = loc.bar0 & ~0xFFFULL;
+    const uint64_t bar1 = readAlignedBar64(loc, 0x14U, 0x08000000ULL);
+    const uint64_t bar3 = readAlignedBar64(loc, 0x1CU, 0x02000000ULL);
+    if (!isValidGk107glBars(loc, bar0, bar1, bar3))
+        return false;
+    constexpr size_t kDmaPages = 16U;
+    const uint64_t dmaPhys     = pageBackend.allocator->allocateContiguousFrames(kDmaPages);
+    if (dmaPhys == 0ULL)
+        return false;
+    const uint64_t dmaBytes = static_cast<uint64_t>(kDmaPages) * victorios::mm::kPageSize4K;
+    memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
+    if (vtdReady) {
+        const uint16_t domId = static_cast<uint16_t>(6U + idx);
+        uint64_t slpt        = 0ULL;
+        if (!vtdTables.createDomain(domId, slpt) || !vtdTables.mapDmaRange(slpt, dmaPhys, dmaPhys, kDmaPages, true)
+            || !vtdTables.attachDevice(loc.bus, loc.device, loc.function, domId, slpt)) {
+            vtdReady = false;
+            freeContiguousDmaFrames(pageBackend, dmaPhys, kDmaPages);
+            return false;
+        }
+    }
+    KernelState& st         = kernelState();
+    PlatformDeviceState& ps = platformState();
+    const size_t base       = idx * 2U;
+    if (!st.objectTable.registerFrame(bar0, 0x01000000ULL, ps.gpuFrames[base], true)
+        || !st.objectTable.registerFrame(dmaPhys, dmaBytes, ps.gpuFrames[base + 1U], false)) {
+        ps.gpuFrames[base]      = 0ULL;
+        ps.gpuFrames[base + 1U] = 0ULL;
+        freeContiguousDmaFrames(pageBackend, dmaPhys, kDmaPages);
+        return false;
+    }
+    Pci::enableBusMasterAndMemory(loc.bus, loc.device, loc.function);
+    recordGk107glSlot(loc, idx, bar1, bar3);
+    return true;
+}
+
+/// @brief Probe up to four `NVIDIA` `GK107GL` GPUs across reachable `PCI` buses.
+/// @param pageBackend Active physical page backend.
+/// @param vtdTables Active Intel VT-d domain table.
+/// @param vtdReady In/out flag tracking VT-d table validity.
+/// @satisfies VICTORIOS-SMP-001-27
+static void probeGk107glGpus(KernelPageBackend& pageBackend,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables, bool& vtdReady) noexcept
+{
+    using Pci = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    constexpr uint16_t kIds[3U] { 0x0FF2U, 0x0FFAU, 0x0FFEU };
+    PlatformDeviceState& ps = platformState();
+    size_t attached         = 0U;
+    for (size_t k = 0U; (k < 3U) && (attached < 4U); ++k) {
+        victorios::hal::PciDeviceLocation locs[4U] {};
+        const size_t found = Pci::findDevicesAllBuses(0x10DEU, kIds[k], locs, 4U - attached);
+        for (size_t i = 0U; (i < found) && (attached < 4U); ++i) {
+            if (attachGk107glGpu(pageBackend, vtdTables, vtdReady, locs[i], attached))
+                ++attached;
+        }
+    }
+    if (attached > 0U) {
+        ps.info.gk107glCount = static_cast<uint8_t>(attached);
+        ps.info.presentMask  = static_cast<uint8_t>(ps.info.presentMask | 0x10U);
+        g_console.writeString("[VICTORIOS] PCI gk107gl: OK\n");
+    }
+}
+
+/// @brief Probe `SMBus`, `xHCI`, `EHCI`, `HDA`, and `GK107GL` controllers and share metadata with `drv.elf`.
 /// @satisfies VICTORIOS-SMP-001-26
 void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables,
     bool requireVtd, bool& vtdReady) noexcept
@@ -159,6 +299,7 @@ void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDom
     probeI801Smbus();
     if (!(requireVtd && !vtdReady)) {
         probeUsbAndAudioDevices(pageBackend, vtdTables, vtdReady);
+        probeGk107glGpus(pageBackend, vtdTables, vtdReady);
     }
     if (ps.info.presentMask == 0U) {
         return;
@@ -195,6 +336,15 @@ bool populateDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
         if (ps.frames[i] != 0ULL) {
             const victorios::ipc::Capability cap { kMem, victorios::ipc::CapabilityRights { kRw }, ps.frames[i], 0ULL };
             if (!cnode.insert(slots[i], cap)) {
+                return false;
+            }
+        }
+    }
+    for (size_t g = 0U; g < 8U; ++g) {
+        if (ps.gpuFrames[g] != 0ULL) {
+            const victorios::ipc::Capability cap { kMem, victorios::ipc::CapabilityRights { kRw }, ps.gpuFrames[g],
+                0ULL };
+            if (!cnode.insert(static_cast<uint32_t>(18U + g), cap)) {
                 return false;
             }
         }

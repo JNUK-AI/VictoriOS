@@ -102,7 +102,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/drv/DriverMain.cpp` | Ring-3 driver server IPC dispatch and console/RTC/ramdisk wrappers. |
 | `userspace/drv/DriverInternal.hpp` | Shared driver server context, Ring-3 port-I/O adapters, and framebuffer/input handler declarations. |
 | `userspace/drv/DriverFbInput.cpp` | Ring-3 driver server framebuffer capability handoff, mode control, and multiplexed keyboard/mouse input handlers. |
-| `userspace/drv/DriverPlatformDevices.cpp` | Ring-3 `drv.elf` initialisation for `i801`, `xHCI`, `EHCI`, and `HDA` hardware drivers. |
+| `userspace/drv/DriverPlatformDevices.cpp` | Ring-3 `drv.elf` initialisation for `i801`, `xHCI`, `EHCI`, `HDA`, and `GK107GL` hardware drivers. |
 | `userspace/blk/BlkMain.cpp` | Ring-3 block server IPC dispatch and `AHCI` device orchestration. |
 | `userspace/vfs/VfsMain.cpp` | Ring-3 virtual filesystem server IPC dispatch loop. |
 | `userspace/net/NetMain.cpp` | Ring-3 network server IPC dispatch and `e1000` polling loop. |

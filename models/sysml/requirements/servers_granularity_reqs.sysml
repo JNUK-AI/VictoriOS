@@ -781,6 +781,16 @@ package VictoriosServersGranularityRequirements {
         doc /* The ServiceProtocol header shall define a fixed-size read-only metadata record for platform devices. */
     }
 
+    requirement def <'VICTORIOS-SRV-DRV-001-11'> DriverGk107glPlatformLeaf11 {
+        @NormativeRef {
+            'standard' = "NVIDIA Open GPU Documentation";
+            volume = "GK107 / NVE7";
+            clause = "RAMIN and PFIFO Channel Setup";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformDevices module shall initialise GK107GL GPUs and configure PFIFO channels inside Ring-3 drv.elf. */
+    }
+
     requirement def <'VICTORIOS-SRV-POSIX-001-72'> PosixHelpersSrvPosix001Leaf72 {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

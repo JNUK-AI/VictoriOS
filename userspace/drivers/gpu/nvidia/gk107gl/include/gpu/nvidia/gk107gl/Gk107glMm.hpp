@@ -2,6 +2,7 @@
 
 #include "gpu/nvidia/gk107gl/Gk107glTypes.hpp"
 #include "victorios/hal/LocalApic.hpp"
+#include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -187,6 +188,67 @@ bool invalidateMmuTlb(uintptr_t mmioBase, uint64_t pdbPhys) noexcept
             return true;
     }
     return false;
+}
+
+/// @brief Kepler memory aperture target encoding shared by `PDE`, `RAMIN`, and `PFIFO`.
+/// @satisfies VICTORIOS-DRV-GK107GL-002-07
+enum class KeplerMemTarget : uint8_t {
+    /// @brief Unmapped or invalid target aperture.
+    None = 0U,
+    /// @brief Dedicated `GPU` `VRAM` aperture.
+    Vram = 1U,
+    /// @brief Coherent host system memory aperture.
+    SysmemCoherent = 2U,
+    /// @brief Non-coherent host system memory aperture.
+    SysmemNonCoherent = 3U,
+};
+
+/// @brief Eight-byte Kepler `NV_MMU_PDE` page-directory entry descriptor.
+/// @satisfies VICTORIOS-DRV-GK107GL-002-07
+struct KeplerPde {
+    /// @brief Lower dword referencing large-page tables (unused for 4 kB small pages).
+    uint32_t word0 { 0U };
+    /// @brief Upper dword carrying small page-table address `[39:12]`, size code, and target.
+    uint32_t word1 { 0U };
+};
+
+static_assert(sizeof(KeplerPde) == 8U, "KeplerPde must be 8 bytes");
+
+/// @brief Encode one Kepler `NV_MMU_PDE` entry pointing at a 4 kB small page table.
+/// @param smallPtPhys `4 kB`-aligned 40-bit physical address of the small page table.
+/// @param target Memory aperture backing the small page table (must not be `None`).
+/// @param sizeCode Two-bit page-table size encoding `[0..3]`.
+/// @param outPde Receives the encoded 8-byte `KeplerPde`.
+/// @return True when address, target, and size code satisfy Kepler hardware rules.
+/// @satisfies VICTORIOS-DRV-GK107GL-002-08
+bool encodeKeplerPde(uint64_t smallPtPhys, KeplerMemTarget target, uint8_t sizeCode, KeplerPde& outPde) noexcept;
+
+/// @brief Extract the 40-bit small page-table physical address stored inside a `KeplerPde`.
+/// @param pde Encoded 8-byte Kepler `PDE` descriptor.
+/// @return Decoded 40-bit page-aligned physical address.
+/// @satisfies VICTORIOS-DRV-GK107GL-002-08
+[[nodiscard]] uint64_t decodeKeplerPdeSmallPtPhys(const KeplerPde& pde) noexcept;
+
+/// @brief Write a contiguous span of 32-bit words to `VRAM` through `PRAMIN`.
+/// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
+/// @param mmioBase Mapped virtual base address of `BAR0`.
+/// @param vramBase Four-byte aligned 40-bit starting `VRAM` address.
+/// @param words Non-empty span of dwords to write sequentially.
+/// @return True when every dword fits inside the `PRAMIN` window and writes cleanly.
+/// @satisfies VICTORIOS-DRV-GK107GL-002-07
+template <victorios::hal::MmioDevice Mmio>
+bool writePraminDwords(uintptr_t mmioBase, uint64_t vramBase, victorios::types::Span<const uint32_t> words) noexcept
+{
+    if ((mmioBase == 0U) || (words.data() == nullptr) || words.empty())
+        return false;
+    const uint64_t byteSpan = static_cast<uint64_t>(words.size()) * sizeof(uint32_t);
+    if ((vramBase + byteSpan < vramBase) || (byteSpan > kPraminWindowBytes))
+        return false;
+    for (size_t i = 0U; i < words.size(); ++i) {
+        if (!writePraminWindow<Mmio>(mmioBase, vramBase + (static_cast<uint64_t>(i) * sizeof(uint32_t)), words[i]))
+            return false;
+    }
+    return true;
 }
 
 } // namespace gpu::nvidia::gk107gl

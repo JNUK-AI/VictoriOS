@@ -801,6 +801,16 @@ package VictoriosServersGranularityRequirements {
         doc /* The DriverPlatformDevices module shall enforce bounded Ring-3 timer tick waits for EHCI and HDA hardware resets. */
     }
 
+    requirement def <'VICTORIOS-SRV-DRV-001-13'> DriverEllesmerePlatformLeaf13 {
+        @NormativeRef {
+            'standard' = "AMD Polaris / Ellesmere Register Reference";
+            volume = "GFX8 / Polaris 10";
+            clause = "MEC HQD and Doorbell Setup";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformDevices module shall initialise AMD Ellesmere GPUs and configure MEC queues inside Ring-3 drv.elf. */
+    }
+
     requirement def <'VICTORIOS-SRV-POSIX-001-72'> PosixHelpersSrvPosix001Leaf72 {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

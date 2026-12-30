@@ -10,6 +10,8 @@ struct PlatformDeviceState {
     uint64_t frames[7] {};
     /// @brief Frame IDs for up to four `GK107GL` GPUs (`{BAR0, DMA}` pairs).
     uint64_t gpuFrames[8] {};
+    /// @brief Frame IDs for `AMD` Ellesmere (`{BAR5 MMIO, BAR2 Doorbell, DMA}`).
+    uint64_t ellesmereFrames[3] {};
     /// @brief Read-only metadata snapshot shared with `drv.elf`.
     victorios::ipc::PlatformDeviceInfo info {};
 };
@@ -124,9 +126,9 @@ static void probeUsbAndAudioDevices(KernelPageBackend& pageBackend,
     PlatformDeviceState& ps = platformState();
     victorios::hal::PciDeviceLocation loc {};
     if (Pci::findDeviceByClassAllBuses(0x0CU, 0x03U, 0x30U, loc) && (loc.bar0 != 0ULL)) {
-        const uint64_t cfg[4] { 3ULL, 0x4000ULL, 18ULL, 0ULL };
+        const uint64_t cfg[4] { 3ULL, 0x10000ULL, 34ULL, 0ULL };
         if (attachPlatformMmio(pageBackend, vtdTables, vtdReady, loc, cfg)) {
-            ps.info.xhciDmaBytes = static_cast<uint32_t>(18U * victorios::mm::kPageSize4K);
+            ps.info.xhciDmaBytes = static_cast<uint32_t>(34U * victorios::mm::kPageSize4K);
             ps.info.presentMask  = static_cast<uint8_t>(ps.info.presentMask | 0x02U);
             g_console.writeString("[VICTORIOS] PCI xhci: OK\n");
         }
@@ -290,7 +292,136 @@ static void probeGk107glGpus(KernelPageBackend& pageBackend,
     }
 }
 
-/// @brief Probe `SMBus`, `xHCI`, `EHCI`, `HDA`, and `GK107GL` controllers and share metadata with `drv.elf`.
+/// @brief Validate display class code and aligned `BAR0`, `BAR2`, and `BAR5` bases for Ellesmere.
+/// @param loc Discovered `PCI` coordinates.
+/// @param bar0 Decoded 64-bit `BAR0` `VRAM` base address.
+/// @param bar2 Decoded 64-bit `BAR2` doorbell base address.
+/// @param bar5Raw Raw 32-bit `BAR5` configuration dword.
+/// @return True when class and all three `BAR` apertures satisfy Ellesmere requirements.
+/// @satisfies VICTORIOS-SMP-001-28
+static bool isValidEllesmereBars(
+    const victorios::hal::PciDeviceLocation& loc, uint64_t bar0, uint64_t bar2, uint32_t bar5Raw) noexcept
+{
+    using Pci               = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    const uint32_t classRev = Pci::readConfig32(loc.bus, loc.device, loc.function, victorios::hal::kPciRegClassRev);
+    const uint64_t bar5     = static_cast<uint64_t>(bar5Raw & 0xFFFC0000U);
+    return (((classRev >> 24U) & 0xFFU) == 0x03U) && (bar0 != 0ULL) && (bar2 != 0ULL) && ((bar5Raw & 0x01U) == 0U)
+        && (bar5 != 0ULL);
+}
+
+/// @brief Store discovered `AMD` Ellesmere slot metadata into `PlatformDeviceInfo`.
+/// @param loc Discovered `PCI` coordinates.
+/// @param bar0 Decoded 64-bit `BAR0` `VRAM` base address.
+/// @param bar2 Decoded 64-bit `BAR2` doorbell base address.
+/// @satisfies VICTORIOS-SMP-001-28
+static void recordEllesmereSlot(const victorios::hal::PciDeviceLocation& loc, uint64_t bar0, uint64_t bar2) noexcept
+{
+    using Pci                      = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    const uint32_t subsys          = Pci::readConfig32(loc.bus, loc.device, loc.function, 0x2CU);
+    platformState().info.ellesmere = victorios::ipc::EllesmerePlatformSlot {
+        .bus              = loc.bus,
+        .device           = loc.device,
+        .function         = loc.function,
+        .irqLine          = loc.irqLine,
+        .deviceId         = loc.deviceId,
+        .subsysDeviceId   = static_cast<uint16_t>(subsys >> 16U),
+        .bar0VramPhys     = bar0,
+        .bar2DoorbellPhys = bar2,
+    };
+}
+
+/// @brief Attach one discovered `AMD` Ellesmere `GPU` to VT-d domain `10` and register frames.
+/// @param pageBackend Active physical page backend.
+/// @param vtdTables Active Intel VT-d domain table.
+/// @param vtdReady In/out flag tracking VT-d table validity.
+/// @param loc Discovered `PCI` coordinates.
+/// @return True when frames registered cleanly.
+/// @satisfies VICTORIOS-SMP-001-28
+static bool attachEllesmereGpu(KernelPageBackend& pageBackend,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables, bool& vtdReady,
+    const victorios::hal::PciDeviceLocation& loc) noexcept
+{
+    using Pci              = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    const uint64_t bar0    = readAlignedBar64(loc, 0x10U, 0x10000000ULL);
+    const uint64_t bar2    = readAlignedBar64(loc, 0x18U, 0x00200000ULL);
+    const uint32_t bar5Raw = Pci::readConfig32(loc.bus, loc.device, loc.function, 0x24U);
+    if (!isValidEllesmereBars(loc, bar0, bar2, bar5Raw))
+        return false;
+    const uint64_t bar5        = static_cast<uint64_t>(bar5Raw & 0xFFFC0000U);
+    constexpr size_t kDmaPages = 4U;
+    const uint64_t dmaPhys     = pageBackend.allocator->allocateContiguousFrames(kDmaPages);
+    if (dmaPhys == 0ULL)
+        return false;
+    const uint64_t dmaBytes = static_cast<uint64_t>(kDmaPages) * victorios::mm::kPageSize4K;
+    memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
+    if (vtdReady) {
+        uint64_t slpt = 0ULL;
+        if (!vtdTables.createDomain(10U, slpt) || !vtdTables.mapDmaRange(slpt, dmaPhys, dmaPhys, kDmaPages, true)
+            || !vtdTables.attachDevice(loc.bus, loc.device, loc.function, 10U, slpt)) {
+            vtdReady = false;
+            freeContiguousDmaFrames(pageBackend, dmaPhys, kDmaPages);
+            return false;
+        }
+    }
+    KernelState& st         = kernelState();
+    PlatformDeviceState& ps = platformState();
+    if (!st.objectTable.registerFrame(bar5, 0x00040000ULL, ps.ellesmereFrames[0], true)
+        || !st.objectTable.registerFrame(bar2, 0x00200000ULL, ps.ellesmereFrames[1], true)
+        || !st.objectTable.registerFrame(dmaPhys, dmaBytes, ps.ellesmereFrames[2], false)) {
+        ps.ellesmereFrames[0] = 0ULL;
+        ps.ellesmereFrames[1] = 0ULL;
+        ps.ellesmereFrames[2] = 0ULL;
+        freeContiguousDmaFrames(pageBackend, dmaPhys, kDmaPages);
+        return false;
+    }
+    Pci::enableBusMasterAndMemory(loc.bus, loc.device, loc.function);
+    recordEllesmereSlot(loc, bar0, bar2);
+    return true;
+}
+
+/// @brief Probe for an `AMD` Ellesmere/Polaris `GPU` across reachable `PCI` buses.
+/// @param pageBackend Active physical page backend.
+/// @param vtdTables Active Intel VT-d domain table.
+/// @param vtdReady In/out flag tracking VT-d table validity.
+/// @satisfies VICTORIOS-SMP-001-28
+static void probeEllesmereGpu(KernelPageBackend& pageBackend,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables, bool& vtdReady) noexcept
+{
+    using Pci = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    constexpr uint16_t kIds[3U] { 0x67DFU, 0x67EFU, 0x6FDFU };
+    PlatformDeviceState& ps = platformState();
+    for (uint16_t devId : kIds) {
+        victorios::hal::PciDeviceLocation loc {};
+        if (Pci::findDeviceAllBuses(0x1002U, devId, loc) && attachEllesmereGpu(pageBackend, vtdTables, vtdReady, loc)) {
+            ps.info.presentMask = static_cast<uint8_t>(ps.info.presentMask | 0x20U);
+            g_console.writeString("[VICTORIOS] PCI ellesmere: OK\n");
+            return;
+        }
+    }
+}
+
+/// @brief Insert `AMD` Ellesmere `BAR5`, `BAR2`, and `DMA` frame capabilities into slots `26..28`.
+/// @param cnode Target driver server CNode.
+/// @return True when all present capabilities inserted cleanly.
+/// @satisfies VICTORIOS-SMP-001-28
+static bool insertEllesmereCaps(victorios::ipc::CNode& cnode) noexcept
+{
+    const PlatformDeviceState& ps                 = platformState();
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    for (size_t i = 0U; i < 3U; ++i) {
+        if (ps.ellesmereFrames[i] != 0ULL) {
+            const victorios::ipc::Capability cap { kMem, victorios::ipc::CapabilityRights { kRw },
+                ps.ellesmereFrames[i], 0ULL };
+            if (!cnode.insert(static_cast<uint32_t>(26U + i), cap)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// @brief Probe `SMBus`, `xHCI`, `EHCI`, `HDA`, `GK107GL`, and Ellesmere controllers and share metadata with `drv.elf`.
 /// @satisfies VICTORIOS-SMP-001-26
 void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables,
     bool requireVtd, bool& vtdReady) noexcept
@@ -300,6 +431,7 @@ void probePlatformDevices(KernelPageBackend& pageBackend, victorios::hal::VtdDom
     if (!(requireVtd && !vtdReady)) {
         probeUsbAndAudioDevices(pageBackend, vtdTables, vtdReady);
         probeGk107glGpus(pageBackend, vtdTables, vtdReady);
+        probeEllesmereGpu(pageBackend, vtdTables, vtdReady);
     }
     if (ps.info.presentMask == 0U) {
         return;
@@ -348,6 +480,9 @@ bool populateDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
                 return false;
             }
         }
+    }
+    if (!insertEllesmereCaps(cnode)) {
+        return false;
     }
     if (ps.frames[6] != 0ULL) {
         const victorios::ipc::Capability infoCap { kMem, victorios::ipc::CapabilityRights { kRd }, ps.frames[6], 0ULL };

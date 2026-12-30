@@ -351,4 +351,14 @@ package VictoriosBootKernelGranularityRequirements {
         }
         doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for GK107GL GPU devices. */
     }
+
+    requirement def <'VICTORIOS-SMP-001-28'> KernelEllesmereProbeLeaf28 {
+        @NormativeRef {
+            'standard' = "AMD Polaris / Ellesmere Register Reference";
+            volume = "GFX8 / Polaris 10";
+            clause = "PCIe BAR5 / BAR2 / VT-d Isolation";
+            normType = "shall";
+        }
+        doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for AMD Ellesmere GPU devices. */
+    }
 }

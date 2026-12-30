@@ -78,9 +78,9 @@ struct FakeMmio {
         if (offset == kRegMmuInvalidate) {
             if (tlbBusyPolls > 0U) {
                 --tlbBusyPolls;
-                return 1U;
+                return 0x80000001U;
             }
-            return 0U;
+            return 0x1U;
         }
         const auto it = regs.find(offset);
         return (it == regs.end()) ? 0U : it->second;

@@ -600,6 +600,7 @@ set(USER_COMMON_FLAGS
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include"
 )
 
 add_custom_command(
@@ -848,6 +849,15 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDisplay.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glOpenClBridge.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/src/EllesmereTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/src/EllesmereMm.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereVbios.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereMm.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereRings.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDisplay.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereOpenClBridge.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDriver.hpp"
 )
 add_user_elf(blk "${BLK_ELF}" blkServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp"

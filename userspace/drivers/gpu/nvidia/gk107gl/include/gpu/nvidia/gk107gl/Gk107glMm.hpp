@@ -182,9 +182,9 @@ bool invalidateMmuTlb(uintptr_t mmioBase, uint64_t pdbPhys) noexcept
     if ((mmioBase == 0U) || ((pdbPhys & 0xFFFULL) != 0ULL) || ((pdbPhys & ~kKeplerGpuVaMask) != 0ULL))
         return false;
     Mmio::write32(mmioBase, kRegMmuInvalidatePdb, static_cast<uint32_t>((pdbPhys >> 12U) << 4U) | 0x1U);
-    Mmio::write32(mmioBase, kRegMmuInvalidate, 0x1U);
+    Mmio::write32(mmioBase, kRegMmuInvalidate, 0x80000001U);
     for (uint32_t i = 0U; i < PollLimit; ++i) {
-        if ((Mmio::read32(mmioBase, kRegMmuInvalidate) & 0x1U) == 0U)
+        if ((Mmio::read32(mmioBase, kRegMmuInvalidate) & 0x80000000U) == 0U)
             return true;
     }
     return false;

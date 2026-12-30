@@ -33,6 +33,7 @@ REQUIRED_LINES = (
     "[VICTORIOS] PCI AHCI: OK",
     "[VICTORIOS] Blk c610_ahci: OK",
     "[VICTORIOS] Net i210: OK",
+    "[VICTORIOS] Net i210 port: 0/2",
     "[VICTORIOS] Net ping 10.0.2.2: OK",
     "[VICTORIOS] Net socket smoke: OK",
     "[VICTORIOS] Ext2 storage smoke: OK",
@@ -181,7 +182,13 @@ def _run_eth1_pass(build_dir: pathlib.Path) -> bool:
         subprocess.run(["mcopy", "-o", "-i", str(esp_img), str(tar_path), "::/EFI/VICTORIOS/ramdisk.tar"], check=True)
         proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
         return proc is not None and _check_serial(
-            proc.stdout, ("[VICTORIOS] PCI i210/igb: OK", "[VICTORIOS] Net i210: OK", "[MULTI-NIC] eth1 ready")
+            proc.stdout,
+            (
+                "[VICTORIOS] PCI i210/igb: OK",
+                "[VICTORIOS] Net i210: OK",
+                "[VICTORIOS] Net i210 port: 1/2",
+                "[MULTI-NIC] eth1 ready",
+            ),
         )
 
 

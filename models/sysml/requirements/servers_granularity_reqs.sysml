@@ -1020,4 +1020,34 @@ package VictoriosServersGranularityRequirements {
         }
         doc /* The DriverPlatformRuntime unit shall map ECAM windows and bind Xeon RAS drivers in drv.elf. */
     }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-24'> DriverEhciBootHidRuntimeLeaf24 {
+        @NormativeRef {
+            'standard' = "Enhanced Host Controller Interface Specification for USB";
+            volume = "Rev. 1.0";
+            clause = "Sec. 4.8";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformDevices unit shall run two-stage control transfers and arm EHCI Boot-HID periodic endpoints. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-25'> DriverEhciBootHidPollLeaf25 {
+        @NormativeRef {
+            'standard' = "Enhanced Host Controller Interface Specification for USB";
+            volume = "Rev. 1.0";
+            clause = "Sec. 4.8";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformRuntime unit shall poll completed EHCI Boot-HID reports and re-arm periodic transfers. */
+    }
+
+    requirement def <'VICTORIOS-SRV-POSIX-001-79'> PosixGpuOpenDescTableLeaf79 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-POSIX-001-79";
+            normType = "shall";
+        }
+        doc /* The PosixDevFbInput unit shall isolate PlatformGpuReply state per open GPU file description with reference counting. */
+    }
 }

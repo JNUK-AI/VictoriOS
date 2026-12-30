@@ -105,6 +105,10 @@ static void pollSinglePlatformIrqSlot(PlatformRuntimeState& rt, uint32_t idx) no
     if (rc <= 0LL)
         return;
     rt.platformIrqCount += static_cast<uint64_t>(rc);
+    if (((idx == 1U) || (idx == 2U)) && rt.ehciReady[idx - 1U]) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - acknowledge latched EHCI status bits
+        (void)rt.ehci[idx - 1U].acknowledgeInterrupt();
+    }
     if ((idx == 3U) && rt.hdaPcm.isReady()) {
         if (!rt.hdaPcm.acknowledgeStreamIrq(rt.hdaMmioBase)) {
             // Non-stream global HDA interrupt cause.
@@ -118,17 +122,99 @@ static void pollSinglePlatformIrqSlot(PlatformRuntimeState& rt, uint32_t idx) no
     }
 }
 
+/// @brief Re-arm a completed periodic `EHCI` interrupt-`IN` `qTD` with the next data toggle.
+/// @param rt Mutable platform runtime state.
+/// @param slot Zero-based `EHCI` slot index (`0` or `1`).
+/// @param nextDt Next `USB` data toggle bit (`0` or `1`).
+/// @satisfies VICTORIOS-SRV-DRV-001-25
+static void rearmEhciPeriodicQtd(PlatformRuntimeState& rt, size_t slot, uint32_t nextDt) noexcept
+{
+    uint8_t* const dmaVirt = rt.ehciDmaVirt[slot];
+    const uint64_t dmaPhys = rt.ehciDmaPhys[slot];
+    const uint16_t repLen  = rt.ehciIntrLen[slot];
+    uint32_t bufs[5] {};
+    uint32_t exts[5] {};
+    if (!usb::generic::ehci::populateEhciQtdBuffers(dmaPhys + 0x2300ULL, repLen, true, bufs, exts)) {
+        rt.ehciIntrArmed[slot] = false;
+        return;
+    }
+    for (size_t i = 0U; i < 8U; ++i)
+        dmaVirt[0x2300U + i] = 0U;
+    auto* qh  = static_cast<volatile usb::generic::ehci::EhciQh*>(static_cast<void*>(dmaVirt + 0x2200U));
+    auto* qtd = static_cast<volatile usb::generic::ehci::EhciQtd*>(static_cast<void*>(dmaVirt + 0x2280U));
+    for (size_t i = 0U; i < usb::generic::ehci::kEhciMaxQtdPages; ++i) {
+        qtd->buffer[i]    = bufs[i];
+        qtd->extBuffer[i] = exts[i];
+    }
+    qtd->nextQtd    = 1U;
+    qtd->altNextQtd = 1U;
+    qh->token       = 0U;
+    qtd->token      = (nextDt << 31U) | (static_cast<uint32_t>(repLen) << 16U) | (1U << 15U) | (3U << 10U) | (1U << 8U)
+        | usb::generic::ehci::kQtdTokenActive;
+    asm volatile("" ::: "memory");
+    qh->nextQtd = static_cast<uint32_t>((dmaPhys + 0x2280ULL) & 0xFFFFFFFFULL);
+}
+
+/// @brief Decode one completed Boot-`HID` report payload into `ctx.inputQueue`.
+/// @param ctx Active driver server context.
+/// @param rt Mutable platform runtime state.
+/// @param slot Zero-based `EHCI` slot index (`0` or `1`).
+/// @param got Completed report byte length.
+/// @satisfies VICTORIOS-SRV-DRV-001-25
+static void dispatchEhciHidReport(DriverContext& ctx, PlatformRuntimeState& rt, size_t slot, size_t got) noexcept
+{
+    const int64_t rawTick       = victorios::user::sysGetTicks();
+    const uint64_t ticks        = (rawTick > 0LL) ? static_cast<uint64_t>(rawTick) : 0ULL;
+    const uint8_t* const repBuf = rt.ehciDmaVirt[slot] + 0x2300U;
+    if (rt.ehciIntrIsKbd[slot] && (got >= 8U)) {
+        char ascii[7] {};
+        rt.usbHidEvents += rt.usbKbd.decodeReport(repBuf, got, ticks, ctx.inputQueue, ascii);
+        for (size_t k = 0U; (k < sizeof(ascii)) && (ascii[k] != '\0'); ++k)
+            processInputByte(ctx, ascii[k]);
+    } else if (!rt.ehciIntrIsKbd[slot] && (got >= 3U)) {
+        rt.usbHidEvents += rt.usbMouse.decodeReport(repBuf, got, ticks, ctx.inputQueue);
+    } else {
+        // Ignore short interrupt-IN reports cleanly.
+    }
+}
+
+/// @brief Decode one completed periodic `EHCI` Boot-`HID` report and re-arm its `qTD`.
+/// @param ctx Active driver server context.
+/// @param rt Mutable platform runtime state.
+/// @param slot Zero-based `EHCI` slot index (`0` or `1`).
+/// @satisfies VICTORIOS-SRV-DRV-001-25
+static void pollEhciPeriodicHidSlot(DriverContext& ctx, PlatformRuntimeState& rt, size_t slot) noexcept
+{
+    if (!rt.ehciReady[slot] || !rt.ehciIntrArmed[slot] || (rt.ehciDmaVirt[slot] == nullptr))
+        return;
+    uint8_t* const dmaVirt = rt.ehciDmaVirt[slot];
+    auto* qh               = static_cast<volatile usb::generic::ehci::EhciQh*>(static_cast<void*>(dmaVirt + 0x2200U));
+    auto* qtd              = static_cast<volatile usb::generic::ehci::EhciQtd*>(static_cast<void*>(dmaVirt + 0x2280U));
+    const uint32_t tok     = qtd->token;
+    if ((tok & usb::generic::ehci::kQtdTokenActive) != 0U)
+        return;
+    if ((tok & usb::generic::ehci::kQtdTokenHalted) != 0U) {
+        qh->nextQtd            = 1U;
+        rt.ehciIntrArmed[slot] = false;
+        return;
+    }
+    const uint32_t rem = (tok >> 16U) & 0x7FFFU;
+    const size_t got   = (rem <= rt.ehciIntrLen[slot]) ? static_cast<size_t>(rt.ehciIntrLen[slot] - rem) : 0U;
+    dispatchEhciHidReport(ctx, rt, slot, got);
+    rearmEhciPeriodicQtd(rt, slot, (tok >> 31U) & 1U);
+}
+
 /// @brief Poll platform `Irq` capabilities (`33..41`) and bounded `xHCI` events.
 /// @satisfies VICTORIOS-SRV-DRV-001-17
 void pollPlatformIrqsAndUsbHid(DriverContext& ctx) noexcept
 {
-    if (!ctx.interactiveMode && !ctx.fbConsole.isActive())
-        return;
     PlatformRuntimeState& rt = platformRuntime();
     if (!rt.infoMapped)
         return;
     for (uint32_t i = 0U; i < 9U; ++i)
         pollSinglePlatformIrqSlot(rt, i);
+    pollEhciPeriodicHidSlot(ctx, rt, 0U);
+    pollEhciPeriodicHidSlot(ctx, rt, 1U);
     if (!rt.xhciReady)
         return;
     for (uint32_t n = 0U; n < 4U; ++n) {

@@ -73,6 +73,39 @@ def _prove_msix_decode() -> None:
     prove("pci_msi_cmd_clears_status_rw1c", (patched & z3.BitVecVal(0xFFFF0000, 32)) == 0)
     prove("pci_msi_cmd_sets_intx_disable", (patched & z3.BitVecVal(1 << 10, 32)) != 0)
 
+    cap_off = z3.BitVec("cap_off", 32)
+    is64 = z3.Bool("is64")
+    has_mask = z3.Bool("has_mask")
+    needed = (
+        z3.BitVecVal(12, 32)
+        + z3.If(is64, z3.BitVecVal(4, 32), z3.BitVecVal(0, 32))
+        + z3.If(has_mask, z3.BitVecVal(4, 32), z3.BitVecVal(0, 32))
+    )
+    valid_cap = z3.And(
+        (cap_off & z3.BitVecVal(3, 32)) == 0,
+        z3.UGE(cap_off, z3.BitVecVal(0x40, 32)),
+        z3.ULE(cap_off, z3.BitVecVal(0xFC, 32)),
+        z3.ULE(cap_off + needed, z3.BitVecVal(0x100, 32)),
+    )
+    last_off = needed - z3.BitVecVal(4, 32)
+    prove(
+        "pci_msi_cap_no_8bit_wraparound",
+        z3.Implies(
+            valid_cap,
+            z3.And(
+                z3.ULE(cap_off + z3.BitVecVal(4, 32), z3.BitVecVal(0xFC, 32)),
+                z3.ULE(cap_off + z3.BitVecVal(8, 32), z3.BitVecVal(0xFC, 32)),
+                z3.Implies(z3.Or(is64, has_mask), z3.ULE(cap_off + z3.BitVecVal(12, 32), z3.BitVecVal(0xFC, 32))),
+                z3.Implies(z3.And(is64, has_mask), z3.ULE(cap_off + z3.BitVecVal(16, 32), z3.BitVecVal(0xFC, 32))),
+                z3.ZeroExt(24, z3.Extract(7, 0, cap_off + last_off)) == cap_off + last_off,
+            ),
+        ),
+    )
+    check_sat(
+        "non_vacuous_pci_msi_cap_boundary",
+        z3.And(valid_cap, cap_off == z3.BitVecVal(0xEC, 32), is64, has_mask),
+    )
+
 
 def main() -> int:
     """Run all Z3 SMT proofs for PcieEcam.hpp."""

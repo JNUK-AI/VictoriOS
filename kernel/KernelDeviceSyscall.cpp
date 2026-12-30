@@ -577,10 +577,7 @@ int64_t handleIrqWait(victorios::sched::ThreadControlBlock* cur, const victorios
 int64_t handleIrqAck(
     const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
 {
-    KernelState& st = kernelState();
-    if (!st.ioApicReady) {
-        return victorios::abi::kErrBadCap;
-    }
+    KernelState& st      = kernelState();
     uint32_t gsi         = 0U;
     const int64_t capErr = resolveIrqCapGsi(cur, frame->arg0, victorios::ipc::kRightWrite, gsi);
     if (capErr != 0LL) {
@@ -588,6 +585,9 @@ int64_t handleIrqAck(
     }
     if ((gsi < 64U) && ((st.msiAllocatedMask & (1ULL << gsi)) != 0ULL)) {
         return 0LL;
+    }
+    if (!st.ioApicReady) {
+        return victorios::abi::kErrBadCap;
     }
     victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
     return st.ioApic.unmaskGsi(gsi) ? 0LL : victorios::abi::kErrInvalidArg;

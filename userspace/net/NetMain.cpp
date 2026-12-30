@@ -223,6 +223,23 @@ static void loadMultiNicMetadata(NetServerState& state, const uint8_t* dmaVirt, 
     }
 }
 
+/// @brief Emit the selected multi-port `I210`/`igb` port index and total port count.
+/// @param state Network server state holding discovered port metadata.
+/// @satisfies VICTORIOS-SRV-NET-001-26
+static void logI210PortSelection(const NetServerState& state) noexcept
+{
+    if (state.nicPortCount < 2U)
+        return;
+    static const char kTmpl[] = "[VICTORIOS] Net i210 port: 0/0\n";
+    char buf[sizeof(kTmpl)] {};
+    for (size_t i = 0U; i < sizeof(kTmpl); ++i)
+        buf[i] = kTmpl[i];
+    buf[27] = static_cast<char>('0' + static_cast<char>(state.activePortIdx % 10U));
+    buf[29] = static_cast<char>('0' + static_cast<char>(state.nicPortCount % 10U));
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot diagnostic log
+    (void)victorios::user::sysWriteDebug(buf, sizeof(kTmpl) - 1U);
+}
+
 /// @brief Map `e1000` `MMIO` and `DMA` regions, initialise the `NIC`, and send an initial `ARP` probe.
 /// @param state Server state owning the `NIC` and network stack.
 /// @satisfies VICTORIOS-SRV-NET-001-01
@@ -249,6 +266,7 @@ static void initializeNicHardware(NetServerState& state) noexcept
         static const char kI210Ok[] = "[VICTORIOS] Net i210: OK\n";
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysWriteDebug(kI210Ok, sizeof(kI210Ok) - 1U);
+        logI210PortSelection(state);
     } else {
         static const char kNicOk[] = "[VICTORIOS] Net e1000: OK\n";
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write

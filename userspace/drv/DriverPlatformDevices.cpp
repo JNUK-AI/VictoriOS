@@ -175,13 +175,103 @@ static bool runEhciGetDescriptor(usb::generic::ehci::EhciDriver<victorios::hal::
     return (inBuf[0] == 18U) && (inBuf[1] == 1U);
 }
 
+/// @brief Issue a two-stage no-data `USB` control write (`SETUP` + `STATUS IN`) over `EHCI`.
+/// @param ehci Initialised `EHCI` controller instance.
+/// @param devAddr Target `USB` device address (`0` or `1`).
+/// @param pkt Eight-byte setup packet payload.
+/// @param dmaVirt Mapped `DMA` pool virtual address.
+/// @param dmaPhys Physical base address of `dmaVirt`.
+/// @return True when both control stages completed cleanly.
+/// @satisfies VICTORIOS-SRV-DRV-001-24
+static bool runEhciNoDataControl(usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U>& ehci,
+    uint8_t devAddr, const victorios::hal::UsbSetupPacket& pkt, uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
+{
+    __builtin_memcpy(dmaVirt + 0x2000U, &pkt, sizeof(pkt));
+    const usb::generic::ehci::EhciEndpointConfig ep { devAddr, 0U, 2U, 64U, true, false, 0U, 0U, 1U };
+    const uint32_t setupTok  = (8U << 16U) | (3U << 10U) | (2U << 8U);
+    const uint32_t statInTok = (1U << 31U) | (3U << 10U) | (1U << 8U);
+    return (ehci.submitAsyncQtd(ep, setupTok, dmaPhys + 0x2000ULL) == usb::generic::ehci::EhciStatus::Ok)
+        && (ehci.submitAsyncQtd(ep, statInTok, dmaPhys + 0x2080ULL) == usb::generic::ehci::EhciStatus::Ok);
+}
+
+/// @brief Populate a periodic interrupt-`IN` `qTD` and link it to `qh`.
+/// @param dmaVirt Mapped `DMA` pool virtual address.
+/// @param dmaPhys Physical base address of `dmaVirt`.
+/// @param repLen Interrupt report length in bytes.
+/// @param bufs Five low 32-bit `qTD` buffer pointers.
+/// @param exts Five upper 32-bit extended `qTD` buffer pointers.
+/// @satisfies VICTORIOS-SRV-DRV-001-24
+static void fillEhciPeriodicQtd(
+    // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates DMA descriptors via typed views
+    uint8_t* dmaVirt, uint64_t dmaPhys, uint16_t repLen, const uint32_t (&bufs)[5], const uint32_t (&exts)[5]) noexcept
+{
+    auto* qtd = static_cast<volatile usb::generic::ehci::EhciQtd*>(static_cast<void*>(dmaVirt + 0x2280U));
+    for (size_t i = 0U; i < usb::generic::ehci::kEhciMaxQtdPages; ++i) {
+        qtd->buffer[i]    = bufs[i];
+        qtd->extBuffer[i] = exts[i];
+    }
+    qtd->nextQtd    = 1U;
+    qtd->altNextQtd = 1U;
+    qtd->token      = (static_cast<uint32_t>(repLen) << 16U) | (1U << 15U) | (3U << 10U) | (1U << 8U)
+        | usb::generic::ehci::kQtdTokenActive;
+    auto* frameList       = static_cast<uint32_t*>(static_cast<void*>(dmaVirt));
+    const uint32_t qhLink = static_cast<uint32_t>((dmaPhys + 0x2200ULL) & 0xFFFFFFE0ULL) | 0x2U;
+    for (size_t f = 0U; f < 1024U; f += 8U)
+        frameList[f] = qhLink;
+}
+
+/// @brief Arm a non-blocking periodic interrupt-`IN` `QH` and `qTD` for Boot-`HID` reports.
+/// @param slotIdx Zero-based `EHCI` slot index (`0` or `1`).
+/// @param dmaVirt Mapped `DMA` pool virtual address.
+/// @param dmaPhys Physical base address of `dmaVirt`.
+/// @satisfies VICTORIOS-SRV-DRV-001-24
+static void armEhciPeriodicHid(size_t slotIdx, uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
+{
+    PlatformRuntimeState& rt                     = platformRuntime();
+    const bool isKbd                             = (rt.bootKbdEp[slotIdx].valid != 0U);
+    const victorios::hal::UsbBootHidEndpoint& ep = isKbd ? rt.bootKbdEp[slotIdx] : rt.bootMouseEp[slotIdx];
+    const uint16_t rawMps                        = ep.maxPacketSize;
+    const uint16_t mps
+        = (rawMps == 0U) ? static_cast<uint16_t>(8U) : ((rawMps <= 64U) ? rawMps : static_cast<uint16_t>(64U));
+    const uint16_t clamped = (mps < 3U) ? static_cast<uint16_t>(3U) : ((mps > 8U) ? static_cast<uint16_t>(8U) : mps);
+    const uint16_t repLen  = isKbd ? static_cast<uint16_t>(8U) : clamped;
+    const usb::generic::ehci::EhciEndpointConfig intrCfg { 1U, static_cast<uint8_t>(ep.endpointAddr & 0x0FU), 2U, mps,
+        true, false, 0U, 0U, 1U };
+    uint32_t epChars = 0U;
+    uint32_t epCaps  = 0U;
+    uint32_t bufs[5] {};
+    uint32_t exts[5] {};
+    if (!usb::generic::ehci::encodeEhciQhEndpoint(intrCfg, false, epChars, epCaps)
+        || !usb::generic::ehci::populateEhciQtdBuffers(dmaPhys + 0x2300ULL, repLen, true, bufs, exts)) {
+        return;
+    }
+    for (size_t i = 0x2200U; i < 0x2340U; ++i)
+        dmaVirt[i] = 0U;
+    auto* qh       = static_cast<volatile usb::generic::ehci::EhciQh*>(static_cast<void*>(dmaVirt + 0x2200U));
+    qh->horizLink  = 1U;
+    qh->epChars    = epChars;
+    qh->epCaps     = epCaps | 0x01U;
+    qh->curQtd     = 0U;
+    qh->altNextQtd = 1U;
+    qh->token      = 0U;
+    qh->nextQtd    = static_cast<uint32_t>((dmaPhys + 0x2280ULL) & 0xFFFFFFFFULL);
+    fillEhciPeriodicQtd(dmaVirt, dmaPhys, repLen, bufs, exts);
+    rt.ehciDmaVirt[slotIdx]   = dmaVirt;
+    rt.ehciDmaPhys[slotIdx]   = dmaPhys;
+    rt.ehciIntrLen[slotIdx]   = repLen;
+    rt.ehciIntrIsKbd[slotIdx] = isKbd;
+    rt.ehciIntrArmed[slotIdx] = true;
+}
+
 /// @brief Probe Boot-`HID` configuration descriptors on an attached `EHCI` device (best effort).
+/// @param slotIdx Zero-based `EHCI` slot index (`0` or `1`).
 /// @param ehci Initialised `EHCI` controller instance.
 /// @param dmaVirt Mapped `DMA` pool virtual address.
 /// @param dmaPhys Physical base address of `dmaVirt`.
 /// @satisfies VICTORIOS-SRV-DRV-001-12
-static void probeEhciBootHidConfig(usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U>& ehci,
-    uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
+static void probeEhciBootHidConfig(size_t slotIdx,
+    usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U>& ehci, uint8_t* dmaVirt,
+    uint64_t dmaPhys) noexcept
 {
     for (size_t i = 0U; i < 128U; ++i)
         dmaVirt[0x2000U + i] = 0U;
@@ -207,23 +297,26 @@ static void probeEhciBootHidConfig(usb::generic::ehci::EhciDriver<victorios::hal
         return;
     }
     PlatformRuntimeState& rt = platformRuntime();
-    if (!victorios::hal::parseUsbBootHidConfig(
-            victorios::types::Span<const uint8_t>(dmaVirt + 0x2040U, 34U), rt.bootKbdEp, rt.bootMouseEp)) {
+    if (!victorios::hal::parseUsbBootHidConfig(victorios::types::Span<const uint8_t>(dmaVirt + 0x2040U, 34U),
+            rt.bootKbdEp[slotIdx], rt.bootMouseEp[slotIdx])) {
         return;
     }
     ++rt.usbHidEvents;
-    const victorios::hal::UsbSetupPacket setCfg = victorios::hal::makeSetConfigPacket(1U);
-    __builtin_memcpy(dmaVirt + 0x2000U, &setCfg, sizeof(setCfg));
-    if (ehci.submitAsyncQtd(ep, setupTok, dmaPhys + 0x2000ULL) != usb::generic::ehci::EhciStatus::Ok)
+    if (!runEhciNoDataControl(ehci, 0U, victorios::hal::makeSetAddressPacket(1U), dmaVirt, dmaPhys))
         return;
-    uint8_t iface = rt.bootMouseEp.interfaceNum;
-    if (rt.bootKbdEp.valid != 0U)
-        iface = rt.bootKbdEp.interfaceNum;
-    const victorios::hal::UsbSetupPacket setBoot = victorios::hal::makeHidSetProtocolPacket(iface, true);
-    __builtin_memcpy(dmaVirt + 0x2000U, &setBoot, sizeof(setBoot));
-    if (ehci.submitAsyncQtd(ep, setupTok, dmaPhys + 0x2000ULL) != usb::generic::ehci::EhciStatus::Ok) {
+    waitDriverTicks(1U);
+    if (!runEhciNoDataControl(ehci, 1U, victorios::hal::makeSetConfigPacket(1U), dmaVirt, dmaPhys))
+        return;
+    uint8_t iface = rt.bootMouseEp[slotIdx].interfaceNum;
+    if (rt.bootKbdEp[slotIdx].valid != 0U)
+        iface = rt.bootKbdEp[slotIdx].interfaceNum;
+    if (!runEhciNoDataControl(ehci, 1U, victorios::hal::makeHidSetProtocolPacket(iface, true), dmaVirt, dmaPhys)) {
         // Best-effort Boot protocol selection.
     }
+    if (!runEhciNoDataControl(ehci, 1U, victorios::hal::makeHidSetIdlePacket(iface, 0U), dmaVirt, dmaPhys)) {
+        // Best-effort idle report suppression.
+    }
+    armEhciPeriodicHid(slotIdx, dmaVirt, dmaPhys);
 }
 
 /// @brief Reset the first connected `EHCI` root port and wait until it is enabled.
@@ -286,10 +379,11 @@ static bool initPlatformEhciSlot(size_t slotIdx, uint32_t mmioCap, uint32_t dmaC
     const bool ok = resetAndEnableEhciPort(rt.ehci[slotIdx], mmioBase, opBase)
         && runEhciGetDescriptor(rt.ehci[slotIdx], dmaVirt, dmaPhys);
     if (ok) {
-        probeEhciBootHidConfig(rt.ehci[slotIdx], dmaVirt, dmaPhys);
+        probeEhciBootHidConfig(slotIdx, rt.ehci[slotIdx], dmaVirt, dmaPhys);
         rt.ehciReady[slotIdx] = true;
+    } else {
+        victorios::hal::VolatileMmio::write32(mmioBase, opBase + usb::generic::ehci::kOpRegUsbCmd, 0U);
     }
-    victorios::hal::VolatileMmio::write32(mmioBase, opBase + usb::generic::ehci::kOpRegUsbCmd, 0U);
     return ok;
 }
 
@@ -662,7 +756,25 @@ void initOptionalPlatformDevices() noexcept
     }
     const victorios::ipc::PlatformDeviceInfo* const mapped
         = __builtin_bit_cast(const victorios::ipc::PlatformDeviceInfo*, static_cast<uintptr_t>(kDrvPlatInfoVirt));
-    rt.info = *mapped;
+    rt.info             = *mapped;
+    rt.xhciReady        = false;
+    rt.ehciReady[0]     = false;
+    rt.ehciReady[1]     = false;
+    rt.ehciIntrArmed[0] = false;
+    rt.ehciIntrArmed[1] = false;
+    rt.bootKbdEp[0]     = victorios::hal::UsbBootHidEndpoint {};
+    rt.bootKbdEp[1]     = victorios::hal::UsbBootHidEndpoint {};
+    rt.bootMouseEp[0]   = victorios::hal::UsbBootHidEndpoint {};
+    rt.bootMouseEp[1]   = victorios::hal::UsbBootHidEndpoint {};
+    rt.ellesmereReady   = false;
+    rt.usbHidEvents     = 0ULL;
+    for (size_t i = 0U; i < 4U; ++i) {
+        rt.gk107glReady[i] = false;
+        if (rt.gk107glNextVramOff[i] < 0x01000000ULL)
+            rt.gk107glNextVramOff[i] = 0x01000000ULL;
+    }
+    if (rt.ellesmereNextVramOff < 0x01000000ULL)
+        rt.ellesmereNextVramOff = 0x01000000ULL;
     initPlatformI801(rt.info);
     initPlatformXhci(rt.info);
     initPlatformEhci(rt.info);

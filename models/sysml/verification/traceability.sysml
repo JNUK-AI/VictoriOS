@@ -18191,4 +18191,61 @@ package VictoriosTraceability {
             verify requirement req : DriverPlatformRasBindLeaf23;
         }
     }
+
+    verification def TraceSrvDrv00124 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-24 to DriverPlatformDevices.cpp Boot-HID arming. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-24";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverPlatformDevices.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverEhciBootHidRuntimeLeaf24;
+        }
+    }
+
+    verification def TraceSrvDrv00125 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-25 to DriverPlatformRuntime.cpp Boot-HID polling. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-25";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverPlatformRuntime.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverEhciBootHidPollLeaf25;
+        }
+    }
+
+    verification def TraceSrvPosix00179 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-POSIX-001-79 to PosixDevFbInput.cpp GPU open description table. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-POSIX-001-79";
+            parentRequirementId = "VICTORIOS-SRV-POSIX-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/posix/PosixDevFbInput.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : PosixGpuOpenDescTableLeaf79;
+        }
+    }
 }

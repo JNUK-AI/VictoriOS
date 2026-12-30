@@ -3,6 +3,9 @@
 /// @brief Track open descriptor references for `/dev/fb0` and restore text mode on final close.
 /// @satisfies VICTORIOS-SRV-POSIX-001-58
 void updateDevFbRef(bool increment) noexcept;
+/// @brief Update open descriptor references on a `GpuFdSlot`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-58
+void updateGpuFdRef(int32_t slotIdx, bool increment) noexcept;
 /// @brief Update open descriptor references on a mount provider and unmount at zero refs.
 /// @satisfies VICTORIOS-SRV-POSIX-001-58
 void closeMountProvider(int32_t slotId, bool increment) noexcept;
@@ -56,9 +59,7 @@ int64_t localUnixWrite(LocalUnixPair& pair, size_t end, const uint8_t* src, size
         return 0LL;
     const victorios::types::Span<const uint8_t> span(src, len);
     const int64_t wrote = (end == 0U) ? pair.aToB.write(span) : pair.bToA.write(span);
-    if (wrote == 0LL)
-        return victorios::abi::kErrAgain;
-    return wrote;
+    return (wrote == 0LL) ? victorios::abi::kErrAgain : wrote;
 }
 
 /// @brief Return the local anonymous pipe slot matching `backendId`, or `nullptr`.
@@ -398,20 +399,21 @@ void updateVfsPipeRef(const victorios::sys::FdEntry& entry, bool increment) noex
 {
     if (tryUpdateVfsNodeRef(entry, increment))
         return;
-    if ((entry.kind == victorios::sys::FdKind::PipeRead) || (entry.kind == victorios::sys::FdKind::PipeWrite)) {
+    if ((entry.kind == victorios::sys::FdKind::PipeRead) || (entry.kind == victorios::sys::FdKind::PipeWrite))
         updatePipeBackendRef(entry, increment);
-    } else if (entry.kind == victorios::sys::FdKind::Socket) {
+    else if (entry.kind == victorios::sys::FdKind::Socket)
         updateSocketBackendRef(entry, increment);
-    } else if ((entry.kind == victorios::sys::FdKind::PtyMaster) || (entry.kind == victorios::sys::FdKind::PtySlave)) {
+    else if ((entry.kind == victorios::sys::FdKind::PtyMaster) || (entry.kind == victorios::sys::FdKind::PtySlave))
         updatePtyBackendRef(entry, increment);
-    } else if (entry.kind == victorios::sys::FdKind::Shm) {
+    else if (entry.kind == victorios::sys::FdKind::Shm)
         updateShmBackendRef(entry, increment);
-    } else if (entry.kind == victorios::sys::FdKind::Framebuffer) {
+    else if (entry.kind == victorios::sys::FdKind::Framebuffer)
         updateDevFbRef(increment);
-    } else if (entry.kind == victorios::sys::FdKind::MountProvider) {
+    else if (entry.kind == victorios::sys::FdKind::GpuDevice)
+        updateGpuFdRef(entry.backendId, increment);
+    else if (entry.kind == victorios::sys::FdKind::MountProvider)
         closeMountProvider(entry.backendId, increment);
-    } else {
-        // Console, ProcDir, ProcFile, and InputDevice need no reference callback.
+    else { /* No reference callback needed. */
     }
 }
 

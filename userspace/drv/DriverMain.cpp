@@ -263,10 +263,8 @@ static void processCanonicalChar(DriverContext& ctx, char norm) noexcept
 }
 
 /// @brief Process one input byte through raw queuing or canonical line editing.
-/// @param ctx Active driver server context.
-/// @param ch Received ASCII byte.
-/// @satisfies VICTORIOS-VTY-004-01
-static void processInputByte(DriverContext& ctx, char ch) noexcept
+/// @satisfies VICTORIOS-SRV-DRV-001-07
+void processInputByte(DriverContext& ctx, char ch) noexcept
 {
     if (ctx.overlayActive) {
         if (ch == '\x1b')

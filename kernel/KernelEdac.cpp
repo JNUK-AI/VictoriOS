@@ -635,7 +635,7 @@ void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept
 
 /// @brief Process hardware `EDAC` telemetry forwarding and frame quarantine from `drv.elf`.
 /// @param cur Active calling thread.
-/// @param frame Saved syscall register frame (`arg2` delta `CE`, `arg3` bad frame physical address).
+/// @param frame Saved syscall register frame (`arg2` cumulative `CE`, `arg3` bad frame physical address).
 /// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-EDAC-003-07
 static int64_t handlePlatformEdacForward(
@@ -645,7 +645,13 @@ static int64_t handlePlatformEdacForward(
         return victorios::abi::kErrPerm;
     }
     KernelState& st = kernelState();
-    __atomic_fetch_add(&st.hwEdacForwardedCe, frame->arg2, __ATOMIC_RELAXED);
+    uint64_t curCe  = __atomic_load_n(&st.hwEdacForwardedCe, __ATOMIC_RELAXED);
+    for (uint32_t attempt = 0U; (attempt < 16U) && (frame->arg2 > curCe); ++attempt) {
+        if (__atomic_compare_exchange_n(
+                &st.hwEdacForwardedCe, &curCe, frame->arg2, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            break;
+        }
+    }
     const uint64_t badPhys = frame->arg3;
     if ((badPhys != 0ULL) && ((badPhys & (mm::kPageSize4K - 1ULL)) == 0ULL) && (st.activePageBackend != nullptr)) {
         smp::ScopedLockGuard pmmGuard(st.pmmLock);

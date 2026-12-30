@@ -462,9 +462,11 @@ bool isReadableFdEntry(const victorios::sys::FdEntry* entry) noexcept
 {
     if (entry == nullptr)
         return false;
-    const bool isFileOrRtc
-        = ((entry->kind == victorios::sys::FdKind::VfsFile) || (entry->kind == victorios::sys::FdKind::Rtc));
-    return !isFileOrRtc || ((entry->flags & 3U) != victorios::fs::kOpenWriteOnly);
+    const victorios::sys::FdKind k = entry->kind;
+    const bool checkMode           = (k == victorios::sys::FdKind::VfsFile) || (k == victorios::sys::FdKind::Rtc)
+        || (k == victorios::sys::FdKind::InputDevice) || (k == victorios::sys::FdKind::AudioDevice)
+        || (k == victorios::sys::FdKind::GpuDevice);
+    return !checkMode || ((entry->flags & 3U) != victorios::fs::kOpenWriteOnly);
 }
 
 /// @brief Dispatch reads for `/dev/input0`, `/dev/fb0`, and pseudo-terminal descriptors.
@@ -694,9 +696,12 @@ static bool isWritableFdEntry(const victorios::sys::FdEntry* entry) noexcept
 {
     if (entry == nullptr)
         return false;
-    if ((entry->kind == victorios::sys::FdKind::VfsFile) && ((entry->flags & 3U) == victorios::fs::kOpenReadOnly))
+    const victorios::sys::FdKind k = entry->kind;
+    const bool checkMode = (k == victorios::sys::FdKind::VfsFile) || (k == victorios::sys::FdKind::AudioDevice)
+        || (k == victorios::sys::FdKind::GpuDevice);
+    if (checkMode && ((entry->flags & 3U) == victorios::fs::kOpenReadOnly))
         return false;
-    return (entry->kind != victorios::sys::FdKind::Shm) || ((entry->flags & 3U) != 0U);
+    return (k != victorios::sys::FdKind::Shm) || ((entry->flags & 3U) != 0U);
 }
 
 /// @brief Dispatch writes for sockets, pseudo-terminals, shared memory, and device descriptors.

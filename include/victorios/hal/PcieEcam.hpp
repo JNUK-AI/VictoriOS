@@ -652,12 +652,15 @@ public:
         uint8_t capOff = 0U;
         if (!findPciCapability<PciIo>(bdf, kPcieCapIdMsi, capOff))
             return false;
-        using Pci             = PciConfigSpace<PciIo>;
-        const uint32_t capHdr = Pci::readConfig32(bdf.bus, bdf.device, bdf.function, capOff);
-        uint16_t ctrl         = static_cast<uint16_t>(capHdr >> 16U);
-        const bool is64Bit    = (ctrl & (1U << 7U)) != 0U;
-        const bool hasMask    = (ctrl & (1U << 8U)) != 0U;
-        ctrl                  = static_cast<uint16_t>(ctrl & ~0x0071U);
+        using Pci                  = PciConfigSpace<PciIo>;
+        const uint32_t capHdr      = Pci::readConfig32(bdf.bus, bdf.device, bdf.function, capOff);
+        uint16_t ctrl              = static_cast<uint16_t>(capHdr >> 16U);
+        const bool is64Bit         = (ctrl & (1U << 7U)) != 0U;
+        const bool hasMask         = (ctrl & (1U << 8U)) != 0U;
+        const uint32_t neededBytes = 12U + (is64Bit ? 4U : 0U) + (hasMask ? 4U : 0U);
+        if ((capOff < 0x40U) || ((static_cast<uint32_t>(capOff) + neededBytes) > 0x100U))
+            return false;
+        ctrl = static_cast<uint16_t>(ctrl & ~0x0071U);
         Pci::writeConfig32(
             bdf.bus, bdf.device, bdf.function, capOff, (capHdr & 0x0000FFFFU) | (static_cast<uint32_t>(ctrl) << 16U));
         Pci::writeConfig32(bdf.bus, bdf.device, bdf.function, static_cast<uint8_t>(capOff + 0x04U),

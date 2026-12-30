@@ -75,16 +75,18 @@ public:
             return st;
         m_ringVirt        = dmaVirt + kHdaPcmRingOffset;
         m_writeOffset     = 0U;
+        m_activeRingBytes = 0U;
+        m_stashLen        = 0U;
         m_bytesSubmitted  = 0ULL;
         m_streamCompleted = 0ULL;
         m_ready           = true;
         return HdaStatus::Ok;
     }
 
-    /// @brief Copy linear `PCM` bytes into the cyclic output ring buffer.
+    /// @brief Copy linear `PCM` bytes into the cyclic output ring, committing aligned 4-byte stereo frames.
     /// @param data Pointer to source `PCM` sample bytes.
     /// @param len Number of bytes requested for submission.
-    /// @return Number of bytes copied into the ring (capped at `kHdaPcmRingBytes`).
+    /// @return Number of bytes accepted into staging or committed to the ring (capped at `kHdaPcmRingBytes`).
     /// @satisfies VICTORIOS-DRV-HDA-003-06
     size_t submitPcmBytes(const uint8_t* data, size_t len) noexcept
     {
@@ -92,8 +94,11 @@ public:
             return 0U;
         const size_t bounded = (len > kHdaPcmRingBytes) ? kHdaPcmRingBytes : len;
         for (size_t i = 0U; i < bounded; ++i) {
-            m_ringVirt[m_writeOffset] = data[i];
-            m_writeOffset             = static_cast<uint32_t>((m_writeOffset + 1U) % kHdaPcmRingBytes);
+            m_frameStash[m_stashLen++] = data[i];
+            if (m_stashLen == 4U) {
+                commitStereoFrame(m_frameStash);
+                m_stashLen = 0U;
+            }
         }
         m_bytesSubmitted += static_cast<uint64_t>(bounded);
         return bounded;
@@ -113,8 +118,10 @@ public:
         if (sts == 0U)
             return false;
         Mmio::write32(mmioBase, base, (ctl & 0x00FFFFFFU) | (sts << 24U));
-        if ((sts & 0x04U) != 0U)
+        if ((sts & 0x04U) != 0U) {
             ++m_streamCompleted;
+            drainCompletedRingBytes();
+        }
         return true;
     }
 
@@ -238,10 +245,41 @@ private:
         }
     }
 
+    /// @brief Write one complete 4-byte stereo `S16_LE` frame at an aligned ring offset.
+    /// @param frame Four-byte stereo frame payload.
+    void commitStereoFrame(const uint8_t (&frame)[4]) noexcept
+    {
+        for (uint32_t j = 0U; j < 4U; ++j)
+            m_ringVirt[m_writeOffset + j] = frame[j];
+        m_writeOffset             = static_cast<uint32_t>((m_writeOffset + 4U) % kHdaPcmRingBytes);
+        const uint32_t nextActive = m_activeRingBytes + 4U;
+        m_activeRingBytes         = (nextActive <= kHdaPcmRingBytes) ? nextActive : kHdaPcmRingBytes;
+    }
+
+    /// @brief Drain one half-buffer of active samples and silence the ring when exhausted.
+    void drainCompletedRingBytes() noexcept
+    {
+        if (m_activeRingBytes > kHdaPcmHalfBytes) {
+            m_activeRingBytes -= kHdaPcmHalfBytes;
+            return;
+        }
+        if ((m_activeRingBytes > 0U) && (m_ringVirt != nullptr)) {
+            m_activeRingBytes = 0U;
+            for (uint32_t i = 0U; i < kHdaPcmRingBytes; ++i)
+                m_ringVirt[i] = 0U;
+        }
+    }
+
     /// @brief Virtual pointer to the `4 kB` cyclic `PCM` ring buffer.
     uint8_t* m_ringVirt { nullptr };
-    /// @brief Current write offset inside the cyclic `PCM` ring.
+    /// @brief Current 4-byte-aligned write offset inside the cyclic `PCM` ring.
     uint32_t m_writeOffset { 0U };
+    /// @brief Count of uncommitted active sample bytes waiting to drain across `BCIS` completions.
+    uint32_t m_activeRingBytes { 0U };
+    /// @brief Staging buffer holding partial trailing bytes of an unaligned write.
+    uint8_t m_frameStash[4] {};
+    /// @brief Valid byte count stored in `m_frameStash` (`0..3`).
+    uint8_t m_stashLen { 0U };
     /// @brief Total `PCM` bytes copied via `submitPcmBytes()`.
     uint64_t m_bytesSubmitted { 0ULL };
     /// @brief Total output stream completions acknowledged via `acknowledgeStreamIrq()`.

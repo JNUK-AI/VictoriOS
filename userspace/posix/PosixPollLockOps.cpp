@@ -490,7 +490,11 @@ static bool tryFstatProc(RequestContext& ctx, const victorios::sys::FdEntry& ent
     return true;
 }
 
-/// @brief Populate `fstat` reply for framebuffer, input, and mount-provider character devices.
+/// @brief Return the `GPU` device index bound to an open `GpuFdSlot`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-49
+uint32_t gpuIndexForFdSlot(int32_t slotIdx) noexcept;
+
+/// @brief Populate `fstat` reply for framebuffer, input, audio, GPU, and mount-provider devices.
 /// @param ctx Active request context.
 /// @param entry Open descriptor entry.
 /// @return True when handled as a synthetic device descriptor.
@@ -506,6 +510,21 @@ static bool tryFstatDeviceFd(RequestContext& ctx, const victorios::sys::FdEntry&
             static_cast<uint64_t>(victorios::fs::NodeKind::CharDevice) | (static_cast<uint64_t>(dev) << 8U)
                 | (0x1B0ULL << 16U),
             isFb ? 500ULL : 501ULL);
+        return true;
+    }
+    if (entry.kind == FdKind::AudioDevice) {
+        fillSyntheticStatReply(ctx,
+            static_cast<uint64_t>(victorios::fs::NodeKind::CharDevice)
+                | (static_cast<uint64_t>(victorios::fs::DeviceKind::Audio) << 8U) | (0x1B0ULL << 16U),
+            510ULL);
+        return true;
+    }
+    if (entry.kind == FdKind::GpuDevice) {
+        fillSyntheticStatReply(ctx,
+            static_cast<uint64_t>(victorios::fs::NodeKind::CharDevice)
+                | (static_cast<uint64_t>(victorios::fs::DeviceKind::Gpu) << 8U) | (0x1B0ULL << 16U),
+            520ULL + static_cast<uint64_t>(gpuIndexForFdSlot(entry.backendId)));
+        ctx.rep.regs[2] = sizeof(victorios::ipc::PlatformGpuReply);
         return true;
     }
     if (entry.kind == FdKind::MountProvider) {
@@ -610,6 +629,8 @@ void handleLseek(RequestContext& ctx) noexcept
             victorios::sys::ProcFs::unpackHandle(entry->backendId, procKind, procPid);
             char tmp[512] {};
             fileSize = static_cast<uint64_t>(renderProcFile(procKind, procPid, tmp, sizeof(tmp)));
+        } else if (entry->kind == victorios::sys::FdKind::GpuDevice) {
+            fileSize = sizeof(victorios::ipc::PlatformGpuReply);
         } else if (entry->kind == victorios::sys::FdKind::VfsFile) {
             victorios::ipc::IpcMessage vReq {};
             victorios::ipc::IpcMessage vRep {};

@@ -61,10 +61,11 @@ bool findSupportedNic(victorios::hal::PciDeviceLocation& outLoc, size_t& outDmaP
     victorios::hal::PciDeviceLocation nics[4] {};
     size_t found = 0U;
     for (size_t k = 0U; (k < 3U) && (found < 4U); ++k) {
-        const size_t n = Pci::findDevicesAllBuses(0x8086U, kI210FamilyIds[k], nics + found, 4U - found);
-        for (size_t i = 0U; i < n; ++i) {
-            if (nics[found + i].bar0 != 0ULL) {
-                ++found;
+        victorios::hal::PciDeviceLocation batch[4] {};
+        const size_t n = Pci::findDevicesAllBuses(0x8086U, kI210FamilyIds[k], batch, 4U - found);
+        for (size_t i = 0U; (i < n) && (found < 4U); ++i) {
+            if (batch[i].bar0 != 0ULL) {
+                nics[found++] = batch[i];
             }
         }
     }

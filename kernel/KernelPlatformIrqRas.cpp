@@ -73,14 +73,20 @@ static void findMcfgBusWindows(const victorios::hal::McfgInfo& mcfgInfo, uint64_
 {
     outBus0Phys   = 0ULL;
     outUncorePhys = 0ULL;
+    outSegGroup   = 0U;
     for (size_t i = 0U; i < mcfgInfo.segmentCount; ++i) {
         const victorios::hal::McfgSegment& seg = mcfgInfo.segments[i];
-        if ((outBus0Phys == 0ULL) && (seg.startBus == 0U)) {
+        if (seg.startBus == 0U) {
             outBus0Phys = seg.baseAddress;
             outSegGroup = seg.segmentGroup;
+            break;
         }
-        if ((outUncorePhys == 0ULL) && (seg.endBus == 0xFFU)) {
+    }
+    for (size_t i = 0U; i < mcfgInfo.segmentCount; ++i) {
+        const victorios::hal::McfgSegment& seg = mcfgInfo.segments[i];
+        if ((seg.endBus == 0xFFU) && ((outBus0Phys == 0ULL) || (seg.segmentGroup == outSegGroup))) {
             outUncorePhys = seg.baseAddress + (static_cast<uint64_t>(0xFFU - seg.startBus) << 20U);
+            break;
         }
     }
 }

@@ -313,4 +313,29 @@ TEST(PcieEcamTest, DiscoversAndProgramsStandardPciMsiSafely)
     const MsiMessage badAddr { 0x10000000ULL, 64U };
     EXPECT_FALSE(PcieMsiEncoder::programPciMsi<MockLegacyPciIo>(bdf, badAddr));
     EXPECT_FALSE(PcieMsiEncoder::findPciCapability<MockLegacyPciIo>(PciBdf { 0U, 0U, 31U, 0U }, kPcieCapIdMsi, capOff));
+
+    // Reject malformed MSI capabilities that would wrap past 0xFF into 0x00..0x0C.
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPcieRegCommandStatus, (static_cast<uint32_t>(kPcieStatusCapList) << 16U) | 6U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPcieRegCapPtr, 0xF0U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, 0xF0U, (0x0180U << 16U) | 0x00000005U);
+    EXPECT_FALSE(PcieMsiEncoder::programPciMsi<MockLegacyPciIo>(bdf, msg));
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, kPciRegVendorDevice), 0x8D318086U);
+
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPcieRegCapPtr, 0xF4U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, 0xF4U, (0x0080U << 16U) | 0x00000005U);
+    EXPECT_FALSE(PcieMsiEncoder::programPciMsi<MockLegacyPciIo>(bdf, msg));
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, kPciRegVendorDevice), 0x8D318086U);
+
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPcieRegCapPtr, 0xF8U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, 0xF8U, 0x00000005U);
+    EXPECT_FALSE(PcieMsiEncoder::programPciMsi<MockLegacyPciIo>(bdf, msg));
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, kPciRegVendorDevice), 0x8D318086U);
+
+    // Accept the boundary-valid 64-bit masked MSI capability at 0xEC (0xEC + 20 == 0x100).
+    MockLegacyPciIo::set(0U, 0x14U, 0U, kPcieRegCapPtr, 0xECU);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, 0xECU, (0x0180U << 16U) | 0x00000005U);
+    MockLegacyPciIo::set(0U, 0x14U, 0U, 0xFCU, 0xFFFFFFFFU);
+    ASSERT_TRUE(PcieMsiEncoder::programPciMsi<MockLegacyPciIo>(bdf, msg));
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, 0xFCU), 0U);
+    EXPECT_EQ(MockLegacyPciIo::get(0U, 0x14U, 0U, kPciRegVendorDevice), 0x8D318086U);
 }

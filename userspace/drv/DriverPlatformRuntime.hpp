@@ -75,10 +75,20 @@ struct PlatformRuntimeState {
     usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U> ehci[2] {};
     /// @brief Per-controller readiness flags for `ehci[0..1]`.
     bool ehciReady[2] {};
-    /// @brief Discovered `USB` Boot-`HID` keyboard endpoint metadata.
-    victorios::hal::UsbBootHidEndpoint bootKbdEp {};
-    /// @brief Discovered `USB` Boot-`HID` mouse endpoint metadata.
-    victorios::hal::UsbBootHidEndpoint bootMouseEp {};
+    /// @brief Discovered `USB` Boot-`HID` keyboard endpoint metadata per `EHCI` slot.
+    victorios::hal::UsbBootHidEndpoint bootKbdEp[2] {};
+    /// @brief Discovered `USB` Boot-`HID` mouse endpoint metadata per `EHCI` slot.
+    victorios::hal::UsbBootHidEndpoint bootMouseEp[2] {};
+    /// @brief Mapped `DMA` pool virtual address per `EHCI` slot.
+    uint8_t* ehciDmaVirt[2] {};
+    /// @brief Physical base address of `ehciDmaVirt` per `EHCI` slot.
+    uint64_t ehciDmaPhys[2] {};
+    /// @brief Periodic interrupt-`IN` report length per `EHCI` slot.
+    uint16_t ehciIntrLen[2] {};
+    /// @brief True when the armed `EHCI` interrupt endpoint is a Boot keyboard.
+    bool ehciIntrIsKbd[2] {};
+    /// @brief True when a periodic interrupt-`IN` `QH`/`qTD` is armed on the `EHCI` slot.
+    bool ehciIntrArmed[2] {};
     /// @brief Stateful `USB` Boot keyboard report decoder.
     victorios::hal::UsbBootKeyboardTracker usbKbd {};
     /// @brief Stateful `USB` Boot mouse report decoder.

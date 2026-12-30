@@ -334,5 +334,20 @@ TEST(HdaTest, ConfiguresPcmOutputEngineSubmitsSamplesAndAcknowledgesIrq)
     MockHdaMmio::regs[outBase] = (0x04U << 24U) | kSdCtlRun;
     EXPECT_TRUE(pcm.acknowledgeStreamIrq(0x100000U));
     EXPECT_EQ(pcm.streamCompletions(), 1ULL);
+    EXPECT_EQ(dma[kHdaPcmRingOffset], 0U);
     EXPECT_FALSE(pcm.acknowledgeStreamIrq(0U));
+
+    // Verify odd-sized writes preserve 4-byte stereo S16_LE alignment across calls.
+    const uint8_t partial3[3] = { 0x11U, 0x22U, 0x33U };
+    const uint8_t next5[5]    = { 0x44U, 0x55U, 0x66U, 0x77U, 0x88U };
+    EXPECT_EQ(pcm.submitPcmBytes(partial3, sizeof(partial3)), sizeof(partial3));
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 32U], 0U);
+    EXPECT_EQ(pcm.submitPcmBytes(next5, sizeof(next5)), sizeof(next5));
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 32U], 0x11U);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 35U], 0x44U);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 36U], 0x55U);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 39U], 0x88U);
+    MockHdaMmio::regs[outBase] = (0x04U << 24U) | kSdCtlRun;
+    EXPECT_TRUE(pcm.acknowledgeStreamIrq(0x100000U));
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 32U], 0U);
 }

@@ -207,6 +207,12 @@ uint64_t handleInputRead(DriverContext& ctx, uint64_t requested) noexcept;
 /// @satisfies VICTORIOS-SRV-DRV-001-04
 uint64_t handleInputPoll(DriverContext& ctx) noexcept;
 
+/// @brief Process one input byte through raw queuing or canonical line editing.
+/// @param ctx Active driver server context.
+/// @param ch Received ASCII byte.
+/// @satisfies VICTORIOS-SRV-DRV-001-08
+void processInputByte(DriverContext& ctx, char ch) noexcept;
+
 /// @brief Ring-3 port `I/O` adapter backed by `i801` `SMBus` capability slot `9`.
 /// @satisfies VICTORIOS-SRV-DRV-001-08
 struct Ring3I801PortIo {

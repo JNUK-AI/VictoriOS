@@ -297,8 +297,18 @@ struct PlatformGpuRequest {
     uint32_t groupY { 0U };
     /// @brief Local work-group Z dimension or shared memory bytes.
     uint32_t groupZ { 0U };
+    /// @brief Global work-group Y dimension (`0` defaults to `1`).
+    uint32_t gridY { 0U };
+    /// @brief Global work-group Z dimension (`0` defaults to `1`).
+    uint32_t gridZ { 0U };
+    /// @brief Count of valid buffer handles in `boundHandles` (`0..4`).
+    uint32_t boundCount { 0U };
+    /// @brief Dynamic shared memory bytes per work-group.
+    uint32_t sharedMemBytes { 0U };
+    /// @brief Generation-tagged buffer handles bound to a compute dispatch.
+    uint64_t boundHandles[4] {};
     /// @brief Reserved extension arguments.
-    uint8_t reserved[88] {};
+    uint8_t reserved[40] {};
 };
 
 static_assert(sizeof(PlatformGpuRequest) == 128U, "PlatformGpuRequest must be 128 bytes");

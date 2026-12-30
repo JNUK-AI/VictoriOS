@@ -52,6 +52,8 @@ FAILOVER_INIT_SCRIPT = (
     b"sleep 1\n"
     b"echo PCM_AUDIO_TEST02 > /dev/audio0\n"
     b"cat /dev/audio0\n"
+    b'echo "===DEV_NODES==="\n'
+    b"test -e /dev/audio0 && test -e /dev/gpu0 && test -e /dev/ellesmere0 && ls -l /dev/audio0 /dev/gpu0 /dev/ellesmere0\n"
     b'echo "===PROC_RAS==="\n'
     b"cat /proc/ras\n"
     b'echo "[PLATFORM-RUNTIME] verified"\n'
@@ -227,6 +229,7 @@ def _check_failover_output(stdout: str) -> bool:
     required = (
         "[VICTORIOS] Live drv Active-Standby failover: OK",
         "[VICTORIOS] Drv platform failover: OK",
+        "===DEV_NODES===",
         "===PROC_RAS===",
         "[PLATFORM-RUNTIME] verified",
     )
@@ -235,7 +238,12 @@ def _check_failover_output(stdout: str) -> bool:
             print(f"Missing failover marker: {marker!r}", file=sys.stderr)
             print(stdout, file=sys.stderr)
             return False
-    audio_part, ras_part = stdout.split("===PROC_RAS===", 1)
+    audio_part, rest = stdout.split("===DEV_NODES===", 1)
+    dev_part, ras_part = rest.split("===PROC_RAS===", 1)
+    for dev_name in ("/dev/audio0", "/dev/gpu0", "/dev/ellesmere0"):
+        if not any(line.startswith("c") and dev_name in line for line in dev_part.splitlines()):
+            print(f"Missing character device node listing for {dev_name}:\n{dev_part}", file=sys.stderr)
+            return False
     audio_kv = _parse_kv_values(audio_part)
     ras_kv = _parse_kv_values(ras_part)
     ok = (

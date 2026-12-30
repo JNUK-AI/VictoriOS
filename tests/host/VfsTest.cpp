@@ -79,6 +79,16 @@ TEST(VfsTest, NormalizesPathsMountsTarAndSupportsCreateReadWriteUnlink)
     EXPECT_EQ(st.kind, NodeKind::File);
     EXPECT_EQ(st.sizeBytes, 24ULL);
     EXPECT_EQ(vfs.stat("/missing", st), kErrNoEnt);
+    ASSERT_EQ(vfs.stat("/dev/audio0", st), 0LL);
+    EXPECT_EQ(st.kind, NodeKind::CharDevice);
+    EXPECT_EQ(st.deviceKind, DeviceKind::Audio);
+    EXPECT_EQ(st.mode, 0x1B0U);
+    for (const char* gpuPath : { "/dev/gpu0", "/dev/gpu1", "/dev/gpu2", "/dev/gpu3", "/dev/ellesmere0" }) {
+        ASSERT_EQ(vfs.stat(gpuPath, st), 0LL);
+        EXPECT_EQ(st.kind, NodeKind::CharDevice);
+        EXPECT_EQ(st.deviceKind, DeviceKind::Gpu);
+        EXPECT_EQ(st.mode, 0x1B0U);
+    }
 
     int32_t motdNode = -1;
     ASSERT_EQ(vfs.open("/etc/motd", kOpenReadOnly, motdNode), 0LL);

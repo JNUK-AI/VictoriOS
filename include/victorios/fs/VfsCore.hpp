@@ -80,6 +80,12 @@ public:
             { "/dev/ptmx", 0x1B6U, DeviceKind::Ptmx },
             { "/dev/fb0", 0x1B0U, DeviceKind::Framebuffer },
             { "/dev/input0", 0x1B0U, DeviceKind::Input },
+            { "/dev/audio0", 0x1B0U, DeviceKind::Audio },
+            { "/dev/gpu0", 0x1B0U, DeviceKind::Gpu },
+            { "/dev/gpu1", 0x1B0U, DeviceKind::Gpu },
+            { "/dev/gpu2", 0x1B0U, DeviceKind::Gpu },
+            { "/dev/gpu3", 0x1B0U, DeviceKind::Gpu },
+            { "/dev/ellesmere0", 0x1B0U, DeviceKind::Gpu },
         };
         for (size_t i = 0U; i < (sizeof(kDirs) / sizeof(kDirs[0])); ++i) {
             // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - static bootstrap VFS node creation

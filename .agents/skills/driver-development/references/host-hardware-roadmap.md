@@ -83,6 +83,14 @@ These functions are already handled by core boot/firmware, require no OS driver 
 
 ---
 
+## Add-On Hardware Drivers (Outside `~/lspci.log` Baseline)
+
+| Item ID | Target Path | PCI BDF(s) | Locked Host ID(s) | Count | Description & Scope | Host Unit | Formal Proofs | QEMU Device | Bare Metal | Server Wired |
+| :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- | :--- | :--- | :--- |
+| `addon-grid-k1` | `userspace/drivers/gpu/nvidia/gk107gl/` | `05:00.0`–`08:00.0` | `10de:0ff2` (`10de:1012`, `rev a1`) | 4 | Quad-`GPU` `NVIDIA` `GK107GL` `GRID` `K1` (`BAR0` `16 MB`, `BAR1` `128 MB`, `BAR3` `32 MB`, `IRQ 55` on `05:00.0`): `PLX` multi-bus probe, `BIT` `VBIOS`, Kepler `PTE`/`PRAMIN`/`TLB`, `GPFIFO`, `PDISP`, `PTHERM`, and OpenCL `SM` 3.0 bridge. | `Pass` | `Pass` | `N/A` | `Pending` | `No` |
+
+---
+
 ## Progress Log
 
 | Date | Item ID | Status | Evidence & Notes |
@@ -99,3 +107,4 @@ These functions are already handled by core boot/firmware, require no OS driver 
 | 2026-12-29 | `review-001-p0-p2` | `Host Unit + Proofs` | Fixed `F-01`–`F-08` and audit items `A-02`–`A-04`. Added `Ellesmere` `MEC`/`HQD`/doorbell submission, `EHCI` endpoints/`5`-page `QTD`/`IAA`, `AHCI` recovery/`PRDBC`, `xHCI` backpressure/scratchpads, `HDA` `RIRB` correlation, `i210` sentinel/rollback, `IIO` `ERR_COR` BDF, `IMC` `RW1C` clear, and CMake `3.25` labels. Replaced single status label with five evidence columns. |
 | 2026-12-29 | `p3-prod-integration-and-guards` | `Server Wired + QEMU` | Wired `blk.elf` to `c610_ahci` and `net.elf`/kernel to dual `e1000`+`i210`/`igb`. Added `qemu_i210_net_test` (`-device igb`), `Blk c610_ahci: OK` boot marker, Vanguard hooks (`CMake` `3.25`, `submitDispatch`, `volatile` DMA), scaffold checks, and updated `SKILL.md` checklist. |
 | 2026-12-29 | `qemu-platform-drivers` | `Server Wired + QEMU` | Wired `i801`, `xhci`, `ehci`, and `hda` into `kernel/KernelPlatformDevices.cpp` (with dedicated VT-d domains) and Ring-3 `drv.elf` (`DriverPlatformDevices.cpp`). Added `qemu_platform_drivers_test` covering `ich9-smbus`, `qemu-xhci`, `ich9-ehci`, and `ich9-hda`. |
+| 2026-12-30 | `addon-grid-k1` | `Host Unit + Proofs` | Added `userspace/drivers/gpu/nvidia/gk107gl/` for quad-`GPU` `NVIDIA` `GK107GL` `GRID` `K1` (`10de:0ff2`, subsys `10de:1012`, `05:00.0`–`08:00.0`) with `SysML` v2 model, `Z3`/`TLA+`/`ESBMC` proofs, vacuity probe, fuzzer, and host tests. |

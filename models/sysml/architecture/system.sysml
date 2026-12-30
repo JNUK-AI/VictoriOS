@@ -21,6 +21,7 @@ package VictoriosArchitecture {
     private import EhciBlocks::*;
     private import HdaBlocks::*;
     private import EllesmereBlocks::*;
+    private import Gk107glBlocks::*;
     private import XeonIioRasBlocks::*;
     private import XeonImcEdacBlocks::*;
     private import XeonPcuRasBlocks::*;
@@ -183,6 +184,7 @@ package VictoriosArchitecture {
         part ehci : EhciController;
         part hda : HdaController;
         part ellesmere : EllesmereController;
+        part gk107gl : Gk107glController;
         part xeon_iio_ras : XeonIioRasController;
         part xeon_imc_edac : XeonImcEdacController;
         part xeon_pcu_ras : XeonPcuRasController;

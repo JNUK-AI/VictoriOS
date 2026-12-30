@@ -429,6 +429,18 @@ flags = [
 ]
 
 [[doxygen.ast_profiles]]
+name = "userspace_drivers_gk107gl"
+tu_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/src"]
+umbrella_header_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/gpu/nvidia/gk107gl/include",
+]
+
+[[doxygen.ast_profiles]]
 name = "userspace_drivers_xeon_iio_ras"
 tu_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/src"]
 umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/include"]
@@ -647,6 +659,7 @@ include_dirs = [
     "userspace/drivers/usb/generic/ehci/include",
     "userspace/drivers/audio/generic/hda/include",
     "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/gpu/nvidia/gk107gl/include",
     "userspace/drivers/ras/intel/xeon_iio_ras/include",
     "userspace/drivers/ras/intel/xeon_imc_edac/include",
     "userspace/drivers/ras/intel/xeon_pcu_ras/include",
@@ -692,6 +705,12 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_ellesmere_vbios"
 source = "userspace/drivers/gpu/amd/ellesmere/verification/fuzz/fuzz_ellesmere_vbios.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_gk107gl_vbios"
+source = "userspace/drivers/gpu/nvidia/gk107gl/verification/fuzz/fuzz_gk107gl_vbios.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
@@ -1033,6 +1052,16 @@ sources = [
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
+name = "gk107gl_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+sources = [
+    "userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glTypes.cpp",
+    "userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glMm.cpp",
+    "userspace/drivers/gpu/nvidia/gk107gl/tests/Gk107glTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
 name = "xeon_iio_ras_asan_tests"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
 sources = [
@@ -1236,6 +1265,8 @@ cpp_roots = [
     "userspace/drivers/audio/generic/hda/src",
     "userspace/drivers/gpu/amd/ellesmere/include",
     "userspace/drivers/gpu/amd/ellesmere/src",
+    "userspace/drivers/gpu/nvidia/gk107gl/include",
+    "userspace/drivers/gpu/nvidia/gk107gl/src",
     "userspace/drivers/ras/intel/xeon_iio_ras/include",
     "userspace/drivers/ras/intel/xeon_iio_ras/src",
     "userspace/drivers/ras/intel/xeon_imc_edac/include",
@@ -1268,6 +1299,7 @@ include_dirs = [
     "userspace/drivers/usb/generic/ehci/include",
     "userspace/drivers/audio/generic/hda/include",
     "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/gpu/nvidia/gk107gl/include",
     "userspace/drivers/ras/intel/xeon_iio_ras/include",
     "userspace/drivers/ras/intel/xeon_imc_edac/include",
     "userspace/drivers/ras/intel/xeon_pcu_ras/include",
@@ -1339,6 +1371,8 @@ architecture_modules = [
     "hda",
     "gpu",
     "ellesmere",
+    "nvidia",
+    "gk107gl",
     "ras",
     "xeon_iio_ras",
     "xeon_imc_edac",

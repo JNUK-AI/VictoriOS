@@ -270,7 +270,7 @@ void reclaimSingleVotedVfsReplica(uint8_t slot) noexcept
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         discardFpuOwnerIfMatching(&tcb);
         if (!st.scheduler.removeExitedThread(tcb.tid)) {
-            g_console.writeString("[VICTORIOS] WARN: voted VFS replica already removed\n");
+            writeKernelConsole("[VICTORIOS] WARN: voted VFS replica already removed\n");
         }
     }
     edacUnregisterAddressSpace(tcb.pml4Physical);
@@ -434,7 +434,7 @@ void serviceVotedVfsQuarantine() noexcept
         if ((__atomic_load_n(&votedVfsThreadForSlot(r).onCpu, __ATOMIC_ACQUIRE) == 0U)
             && drainM6ServerSiblings(pml4, -1LL)) {
             reclaimSingleVotedVfsReplica(r);
-            g_console.writeString("[VICTORIOS] Live voted VFS replica quarantined: OK\n");
+            writeKernelConsole("[VICTORIOS] Live voted VFS replica quarantined: OK\n");
         } else {
             retryMask
                 = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | (1U << static_cast<unsigned int>(r)));
@@ -546,7 +546,7 @@ void maybeInjectLiveVotedVfsUeFault() noexcept
     if (!plantServerUeForScrub(votedVfsThreadForSlot(targetSlot).pml4Physical)) {
         failBoot("[VICTORIOS] Live voted VFS EDAC fault plant (scrub): FAIL\n");
     }
-    g_console.writeString("[VICTORIOS] Live voted VFS EDAC fault planted (scrub): OK\n");
+    writeKernelConsole("[VICTORIOS] Live voted VFS EDAC fault planted (scrub): OK\n");
 }
 
 /// @brief Reclaim extra replicated `vfs.elf` `EDAC`, scheduler, FPU, and `PML4` state after AP drain.

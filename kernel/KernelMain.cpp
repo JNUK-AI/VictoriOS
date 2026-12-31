@@ -210,10 +210,40 @@ void initBspDescriptorsAndIdt() noexcept
     initAndVerifyIdt();
 }
 
-/// @brief Initialise Local `APIC` periodic timer and `ACPI` `MADT`/`IOAPIC` controller.
-/// @param bootInfo Validated boot descriptor.
-/// @param mapper Kernel page table mapper.
-/// @param outMadtInfo Output parsed ACPI MADT table.
+/// @brief Map and initialise discovered `IOAPIC` controllers inside `st.ioApic`.
+/// @param mapper Active kernel page table mapper.
+/// @param madtParsed True when `ACPI` `MADT` parsing succeeded.
+/// @param madtInfo Parsed `ACPI` `MADT` controller inventory.
+/// @satisfies VICTORIOS-SMP-001-24
+void initIoApicRouter(victorios::mm::PageTableMapper<KernelPageBackend>& mapper, bool madtParsed,
+    const victorios::hal::MadtInfo& madtInfo) noexcept
+{
+    KernelState& st               = kernelState();
+    constexpr uint64_t kMmioFlags = victorios::mm::kFlagWritable | victorios::mm::kFlagCacheDisable
+        | victorios::mm::kFlagWriteThrough | victorios::mm::kFlagNoExecute;
+    const size_t ioApicTotal = (madtParsed && (madtInfo.ioApicCount > 0U)) ? madtInfo.ioApicCount : 1U;
+    st.ioApic.reset();
+    for (size_t idx = 0U; (idx < ioApicTotal) && (idx < victorios::hal::kMaxRoutedIoApics); ++idx) {
+        const bool hasMadt           = madtParsed && (idx < madtInfo.ioApicCount);
+        const uint64_t ioApicPhys    = hasMadt ? madtInfo.ioApics[idx].mmioAddress : victorios::hal::kIoApicDefaultPhys;
+        const uint32_t ioApicGsiBase = hasMadt ? madtInfo.ioApics[idx].gsiBase : 0U;
+        const uint64_t slotOffset    = (idx == 0U) ? 1ULL : (6ULL + idx);
+        const uint64_t ioApicVirt    = victorios::mm::kMmioRemapBase + (slotOffset * victorios::mm::kPageSize4K);
+        if (mapper.mapPage4K(st.kernelPml4Phys, ioApicVirt, ioApicPhys, kMmioFlags)) {
+            asm volatile("invlpg (%0)" : : "r"(ioApicVirt) : "memory");
+            (void)st.ioApic.addController(static_cast<uintptr_t>(ioApicVirt), ioApicGsiBase);
+        }
+    }
+    if ((st.ioApic.controllerCount() > 0U) && (st.ioApic.totalPins() >= 16U)) {
+        st.ioApicReady = true;
+        g_console.writeString("[VICTORIOS] IOAPIC: OK\n");
+    }
+}
+
+/// @brief Map and initialise the Local `APIC` timer and all discovered `IOAPIC` controllers.
+/// @param bootInfo Boot metadata passed from the UEFI bootloader.
+/// @param mapper Active kernel page table mapper.
+/// @param outMadtInfo Output `ACPI` `MADT` inventory populated during initialisation.
 /// @satisfies POSIX-2024-SEC-001-01
 void initLapicAndIoApic(const victorios::boot::BootInfo* bootInfo,
     victorios::mm::PageTableMapper<KernelPageBackend>& mapper, victorios::hal::MadtInfo& outMadtInfo) noexcept
@@ -246,18 +276,7 @@ void initLapicAndIoApic(const victorios::boot::BootInfo* bootInfo,
 
     const bool madtParsed
         = victorios::hal::AcpiMadtParser<KernelPhysReader>::parse(bootInfo->acpiRsdpPhysical, outMadtInfo);
-    const uint64_t ioApicPhys    = (madtParsed && (outMadtInfo.ioApicCount > 0U)) ? outMadtInfo.ioApics[0].mmioAddress
-                                                                                  : victorios::hal::kIoApicDefaultPhys;
-    const uint32_t ioApicGsiBase = (madtParsed && (outMadtInfo.ioApicCount > 0U)) ? outMadtInfo.ioApics[0].gsiBase : 0U;
-    const uint64_t ioApicVirt    = victorios::mm::kMmioRemapBase + victorios::mm::kPageSize4K;
-    if (mapper.mapPage4K(st.kernelPml4Phys, ioApicVirt, ioApicPhys, kMmioFlags)) {
-        asm volatile("invlpg (%0)" : : "r"(ioApicVirt) : "memory");
-        if (st.ioApic.initialize(static_cast<uintptr_t>(ioApicVirt), ioApicGsiBase)
-            && (st.ioApic.entryCount() >= 16U)) {
-            st.ioApicReady = true;
-            g_console.writeString("[VICTORIOS] IOAPIC: OK\n");
-        }
-    }
+    initIoApicRouter(mapper, madtParsed, outMadtInfo);
 }
 
 /// @brief Execute the Milestone 3 preemptive worker self-test.
@@ -400,23 +419,18 @@ void routeE1000IoApicIrq(const victorios::hal::PciDeviceLocation& nicLoc) noexce
     const uint32_t candGsi = ((nicLoc.irqLine > 0U) && (nicLoc.irqLine < victorios::arch::x86_64::kMaxIoApicIrqs))
         ? static_cast<uint32_t>(nicLoc.irqLine)
         : (16U + ((static_cast<uint32_t>(nicLoc.device) + pciPin) & 3U));
-    if ((candGsi < st.ioApic.gsiBase()) || (candGsi >= st.ioApic.gsiBase() + st.ioApic.entryCount())
-        || (candGsi >= victorios::arch::x86_64::kMaxIoApicIrqs)) {
+    if (!st.ioApic.ownsGsi(candGsi) || (candGsi >= victorios::arch::x86_64::kMaxIoApicIrqs)) {
         return;
     }
-    const uint8_t ioPin = static_cast<uint8_t>(candGsi - st.ioApic.gsiBase());
-    const uint8_t vec   = static_cast<uint8_t>(victorios::arch::x86_64::kVectorIrqBase + candGsi);
+    const uint8_t vec = static_cast<uint8_t>(victorios::arch::x86_64::kVectorIrqBase + candGsi);
     const victorios::hal::IoApicRouteConfig nicRoute { vec, static_cast<uint8_t>(st.lapic.readId()), false, true,
         true };
-    if (st.ioApic.routeIrq(ioPin, nicRoute)) {
+    if (st.ioApic.routeGsi(candGsi, nicRoute)) {
         st.nicIrqGsi = candGsi;
     }
 }
 
 /// @brief Free contiguous 4 kB physical frames allocated for a failed `DMA` probe.
-/// @param pageBackend Active physical page backend.
-/// @param dmaPhys Base physical address of the contiguous allocation.
-/// @param pageCount Number of contiguous 4 kB frames to release.
 /// @satisfies VICTORIOS-SMP-001-06
 void freeContiguousDmaFrames(KernelPageBackend& pageBackend, uint64_t dmaPhys, size_t pageCount) noexcept
 {
@@ -425,7 +439,7 @@ void freeContiguousDmaFrames(KernelPageBackend& pageBackend, uint64_t dmaPhys, s
     }
 }
 
-/// @brief Probe PCI for Intel e1000 NIC, allocate DMA, attach VT-d, and route IOAPIC IRQ.
+/// @brief Probe PCI for Intel e1000 or I210/igb NIC, allocate DMA, attach VT-d, and route IOAPIC IRQ.
 /// @param pageBackend Active physical page backend.
 /// @param vtdTables Active Intel VT-d domain table.
 /// @param requireVtd True when hardware `DMAR` units were detected and translation is mandatory.
@@ -439,24 +453,23 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
     }
     KernelState& st = kernelState();
     victorios::hal::PciDeviceLocation nicLoc {};
-    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDevice(
-            victorios::hal::kE1000VendorId, victorios::hal::kE1000DeviceId, nicLoc)
-        || (nicLoc.bar0 == 0ULL)) {
+    size_t dmaPages       = 0U;
+    const char* nicBanner = nullptr;
+    if (!findSupportedNic(nicLoc, dmaPages, nicBanner)) {
         return;
     }
-    const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(victorios::hal::kE1000DmaPages);
+    const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(dmaPages);
     if (dmaPhys == 0ULL) {
         return;
     }
-    const uint64_t dmaBytes = static_cast<uint64_t>(victorios::hal::kE1000DmaPages) * victorios::mm::kPageSize4K;
+    const uint64_t dmaBytes = static_cast<uint64_t>(dmaPages) * victorios::mm::kPageSize4K;
     memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
     if (vtdReady) {
         uint64_t nicSlpt = 0ULL;
-        if (!vtdTables.createDomain(1U, nicSlpt)
-            || !vtdTables.mapDmaRange(nicSlpt, dmaPhys, dmaPhys, victorios::hal::kE1000DmaPages, true)
+        if (!vtdTables.createDomain(1U, nicSlpt) || !vtdTables.mapDmaRange(nicSlpt, dmaPhys, dmaPhys, dmaPages, true)
             || !vtdTables.attachDevice(nicLoc.bus, nicLoc.device, nicLoc.function, 1U, nicSlpt)) {
             vtdReady = false;
-            freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kE1000DmaPages);
+            freeContiguousDmaFrames(pageBackend, dmaPhys, dmaPages);
             return;
         }
     }
@@ -464,13 +477,19 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
         || !st.objectTable.registerFrame(dmaPhys, dmaBytes, st.nicDmaFrameId, false)) {
         st.nicMmioFrameId = 0ULL;
         st.nicDmaFrameId  = 0ULL;
-        freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kE1000DmaPages);
+        freeContiguousDmaFrames(pageBackend, dmaPhys, dmaPages);
         return;
     }
     victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
         nicLoc.bus, nicLoc.device, nicLoc.function);
+    if (dmaPages >= 18U) {
+        auto* const meta
+            = static_cast<uint32_t*>(pageBackend.physToVirt(dmaPhys + (17ULL * victorios::mm::kPageSize4K)));
+        meta[0] = 0x4E494332U;
+        meta[1] = static_cast<uint32_t>(st.discoveredNicCount) | (static_cast<uint32_t>(st.activeNicPortIndex) << 8U);
+    }
     routeE1000IoApicIrq(nicLoc);
-    g_console.writeString("[VICTORIOS] PCI e1000: OK\n");
+    g_console.writeString(nicBanner);
 }
 
 /// @brief Probe PCI for AHCI SATA controller, allocate DMA, and attach VT-d domain.
@@ -487,7 +506,7 @@ void probeAhciController(KernelPageBackend& pageBackend, victorios::hal::VtdDoma
     }
     KernelState& st = kernelState();
     victorios::hal::PciDeviceLocation ahciLoc {};
-    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDeviceByClass(
+    if (!victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::findDeviceByClassAllBuses(
             victorios::hal::kPciClassStorage, victorios::hal::kPciSubclassSata, victorios::hal::kPciProgIfAhci, ahciLoc)
         || (ahciLoc.bar5 == 0ULL)) {
         return;
@@ -621,6 +640,7 @@ void probeHardwareAndIommu(const victorios::boot::BootInfo* bootInfo,
     }
     probeE1000Nic(pageBackend, vtdTables, requireVtd, vtdReady);
     probeAhciController(pageBackend, vtdTables, requireVtd, vtdReady);
+    probePlatformDevices(bootInfo, pageBackend, vtdTables, requireVtd, vtdReady);
     if (vtdReady && (st.iommuCount > 0U)) {
         enableAllDmarUnits(vtdTables.rootTablePhys());
     }

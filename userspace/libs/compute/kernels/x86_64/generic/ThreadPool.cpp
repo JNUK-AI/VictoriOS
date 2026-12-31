@@ -126,7 +126,7 @@ void ThreadPool::parallelFor(std::size_t count, std::size_t minParallel, RangeFn
     }
 
     const std::size_t workerCount = m_workers.size();
-    const std::size_t chunk       = (count + totalThreads - 1) / totalThreads;
+    const std::size_t chunk       = (count / totalThreads) + (((count % totalThreads) != 0U) ? 1U : 0U);
 
     // ISO/IEC 14882:2024 [atomics.order]: publish task parameters and bump m_generation with
     // seq_cst so the Dekker pair with workerLoop's m_sleeping increment cannot lose a wakeup.
@@ -187,7 +187,7 @@ void ThreadPool::workerLoop(std::size_t workerIndex) noexcept
         const RangeFn fn        = m_fn;
         const void* context     = m_context;
 
-        const std::size_t chunk = (count + totalThreads - 1) / totalThreads;
+        const std::size_t chunk = (count / totalThreads) + (((count % totalThreads) != 0U) ? 1U : 0U);
         const std::size_t begin = std::min(count, workerIndex * chunk);
         const std::size_t end   = std::min(count, begin + chunk);
         if ((begin < end) && (fn != nullptr)) {

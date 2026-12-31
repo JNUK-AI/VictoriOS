@@ -10,7 +10,7 @@ package VictoriosRedundancyVotingVerify {
             subsystem = "Redundancy";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/sys/VotedIpcProxy.hpp, kernel/KernelVotedIpc.cpp, kernel/KernelVotedIpcLifecycle.cpp, kernel/KernelStandby.cpp, kernel/KernelReliability.hpp, kernel/KernelIrq.cpp, userspace/drv/DriverMain.cpp";
+            component = "include/victorios/sys/VotedIpcProxy.hpp, kernel/KernelVotedIpc.cpp, kernel/KernelVotedIpcLifecycle.cpp, kernel/KernelStandby.cpp, kernel/KernelPlatformIrqRas.cpp, kernel/KernelReliability.hpp, kernel/KernelIrq.cpp, userspace/drv/DriverMain.cpp";
             smtProof = "verification/smt/redundancy_quorum_proof.py";
             bmcProof = "verification/bmc/redundancy_group_bmc.cpp";
             tlaModel = "verification/tla/RedundancyGroup.tla";
@@ -813,6 +813,25 @@ package VictoriosRedundancyVotingVerify {
         }
         objective {
             verify requirement req : LivePosixStandbyAndReplayLeaf10;
+        }
+    }
+
+    verification def TraceRedund00412 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-004-12 to platform capability failover helpers. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-004-12";
+            parentRequirementId = "VICTORIOS-REDUND-004";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "kernel/KernelPlatformIrqRas.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : LiveVotedIpcAndStandbyRespawnLeaf12;
         }
     }
 }

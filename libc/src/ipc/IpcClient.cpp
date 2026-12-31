@@ -83,12 +83,7 @@ uint32_t fastSelfTid() noexcept
 /// @return Signed 64-bit return value from `RAX`.
 int64_t X8664SyscallTransport::syscall3(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2) noexcept
 {
-    int64_t res  = static_cast<int64_t>(num);
-    uint64_t rdi = a0;
-    uint64_t rsi = a1;
-    uint64_t rdx = a2;
-    asm volatile("syscall" : "+a"(res), "+D"(rdi), "+S"(rsi), "+d"(rdx) : : "rcx", "r8", "r9", "r10", "r11", "memory");
-    return res;
+    return syscall4(num, a0, a1, a2, 0ULL);
 }
 
 /// @brief Execute a four-argument `x86_64` `syscall` instruction.

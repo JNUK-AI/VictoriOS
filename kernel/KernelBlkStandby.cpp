@@ -157,7 +157,7 @@ void revokePrimaryBlkStage(uint8_t slot, bool reportCrashFault) noexcept
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         if (!kernelBss().redundancyTable.reportReplicaFault(
                 kBlkGroupServiceId, slot, victorios::sys::FaultReason::ProcessExit, nowTick)) {
-            g_console.writeString("[VICTORIOS] WARN: blk crash fault report skipped\n");
+            writeKernelConsole("[VICTORIOS] WARN: blk crash fault report skipped\n");
         }
     }
     const size_t epIdx      = st.objectTable.findEndpointIndex(bs.liveEpId);
@@ -214,7 +214,7 @@ bool finalizePrimaryBlkTeardown(uint8_t slot) noexcept
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         discardFpuOwnerIfMatching(&tcb);
         if (!st.scheduler.removeExitedThread(tcb.tid)) {
-            g_console.writeString("[VICTORIOS] WARN: primary blk already removed\n");
+            writeKernelConsole("[VICTORIOS] WARN: primary blk already removed\n");
         }
     }
     rollbackUnscheduledBlkSlot(tcb);
@@ -253,7 +253,7 @@ void promoteStandbyBlkReplica(uint8_t newActiveSlot, bool armRespawn) noexcept
         }
     }
     kickAllAps();
-    g_console.writeString("[VICTORIOS] Live blk Active-Standby failover: OK\n");
+    writeKernelConsole("[VICTORIOS] Live blk Active-Standby failover: OK\n");
 }
 
 /// @brief Check whether a promoted block server released `standbyEpId` so respawn can bind it safely.
@@ -388,7 +388,7 @@ void tryRespawnBlkStandby(victorios::mm::UserAddressSpace<KernelPageBackend>& us
     __atomic_store_n(&bs.promotedAtomic, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&bs.respawnPending, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     kickAllAps();
-    g_console.writeString("[VICTORIOS] Live blk Hot-Standby respawned: OK\n");
+    writeKernelConsole("[VICTORIOS] Live blk Hot-Standby respawned: OK\n");
 }
 
 /// @brief Check whether `blk.elf` replicas are quiescent and consume one scrub fault shot.
@@ -438,7 +438,7 @@ void reclaimBlkSlotAfterDrain(victorios::sched::ThreadControlBlock& tcb) noexcep
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         discardFpuOwnerIfMatching(&tcb);
         if (!st.scheduler.removeExitedThread(tcb.tid)) {
-            g_console.writeString("[VICTORIOS] WARN: standby blk already removed\n");
+            writeKernelConsole("[VICTORIOS] WARN: standby blk already removed\n");
         }
     }
     rollbackUnscheduledBlkSlot(tcb);
@@ -602,7 +602,7 @@ void maybeInjectLiveBlkUeFault() noexcept
     if (!plantServerUeForScrub(primaryPml4)) {
         failBoot("[VICTORIOS] Live blk Primary EDAC fault plant (scrub): FAIL\n");
     }
-    g_console.writeString("[VICTORIOS] Live blk Primary EDAC fault planted (scrub): OK\n");
+    writeKernelConsole("[VICTORIOS] Live blk Primary EDAC fault planted (scrub): OK\n");
 }
 
 /// @brief Stop an unpromoted Hot-Standby `blk.elf` replica before APs drain at Milestone 6 shutdown.

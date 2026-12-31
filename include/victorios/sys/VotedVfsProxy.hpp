@@ -346,12 +346,36 @@ public:
         return plan;
     }
 
+    /// @brief Classify byte length for fixed-size `VfsOp` replies that return status zero.
+    /// @param op Decoded `VfsOp` opcode.
+    /// @return Fixed payload byte size, or zero when reply is register-only.
+    static constexpr size_t classifyVfsZeroStatusDataBytes(victorios::ipc::VfsOp op) noexcept
+    {
+        switch (op) {
+        case victorios::ipc::VfsOp::StatFs:
+            return kVfsStatFsBytes;
+        case victorios::ipc::VfsOp::RtcRead:
+            return kVfsRtcDateTimeBytes;
+        case victorios::ipc::VfsOp::FbGetInfo:
+            return kVfsFbInfoBytes;
+        case victorios::ipc::VfsOp::RasGetReport:
+            return sizeof(victorios::ipc::PlatformRasSnapshot);
+        case victorios::ipc::VfsOp::AudioIo:
+            return sizeof(victorios::ipc::PlatformAudioInfo);
+        default:
+            return 0U;
+        }
+    }
+
     /// @brief Classify byte length for `Stat`, `Read`, `PipeRead`, `Readlink`, `ConsoleRead`, and `InputRead` replies.
     /// @param op Decoded `VfsOp` opcode.
     /// @param repReg0 First reply register (`rep.regs[0]`).
     /// @return Clamped data byte count inside `SharedIpcBuffer::data`.
     static constexpr size_t classifyVfsDataBytes(victorios::ipc::VfsOp op, int64_t repReg0) noexcept
     {
+        if (op == victorios::ipc::VfsOp::GpuCtl) {
+            return sizeof(victorios::ipc::PlatformGpuReply);
+        }
         if ((op == victorios::ipc::VfsOp::Stat) || (op == victorios::ipc::VfsOp::Lstat)
             || (op == victorios::ipc::VfsOp::Fstat)) {
             return (repReg0 == 0LL) ? sizeof(victorios::ipc::StatExtMeta) : 0U;
@@ -385,19 +409,65 @@ public:
             spec.dataBytes = dataLen;
             return spec;
         }
-        if (repReg0 != 0LL) {
-            return spec;
-        }
-        if (op == victorios::ipc::VfsOp::StatFs) {
-            spec.dataBytes = kVfsStatFsBytes;
-        } else if (op == victorios::ipc::VfsOp::RtcRead) {
-            spec.dataBytes = kVfsRtcDateTimeBytes;
-        } else if (op == victorios::ipc::VfsOp::FbGetInfo) {
-            spec.dataBytes = kVfsFbInfoBytes;
-        } else {
-            // Remaining VFS replies carry register-only outcomes.
+        if (repReg0 == 0LL) {
+            spec.dataBytes = classifyVfsZeroStatusDataBytes(op);
         }
         return spec;
+    }
+
+    /// @brief Return the request payload byte count to copy and hash for an outbound `drv.elf` call.
+    /// @param req Outbound driver request message.
+    /// @return Clamped byte count inside `SharedIpcBuffer::data`.
+    static constexpr size_t classifyDriverReqDataBytes(const victorios::abi::IpcMessage& req) noexcept
+    {
+        switch (static_cast<victorios::ipc::DriverOp>(req.label)) {
+        case victorios::ipc::DriverOp::ConsoleWrite:
+            return clampIpcDataBytes(req.regs[0]);
+        case victorios::ipc::DriverOp::RtcWrite:
+            return kVfsRtcDateTimeBytes;
+        case victorios::ipc::DriverOp::AudioIo:
+            return (req.regs[0] == 1ULL) ? clampIpcDataBytes(req.regs[1]) : 0U;
+        case victorios::ipc::DriverOp::GpuCtl:
+            return sizeof(victorios::ipc::PlatformGpuRequest);
+        default:
+            return 0U;
+        }
+    }
+
+    /// @brief Return the reply payload byte count for fixed-size zero-status `drv.elf` replies.
+    /// @param dop Decoded outbound driver opcode.
+    /// @return Fixed payload byte size, or zero when reply is register-only.
+    static constexpr size_t classifyDriverZeroReplyDataBytes(victorios::ipc::DriverOp dop) noexcept
+    {
+        switch (dop) {
+        case victorios::ipc::DriverOp::RtcRead:
+            return kVfsRtcDateTimeBytes;
+        case victorios::ipc::DriverOp::FbGetInfo:
+            return kVfsFbInfoBytes;
+        case victorios::ipc::DriverOp::RasGetReport:
+            return sizeof(victorios::ipc::PlatformRasSnapshot);
+        case victorios::ipc::DriverOp::AudioIo:
+            return sizeof(victorios::ipc::PlatformAudioInfo);
+        default:
+            return 0U;
+        }
+    }
+
+    /// @brief Return the reply payload byte count to save and replay for an outbound `drv.elf` call.
+    /// @param opLabel Outbound driver request label.
+    /// @param repReg0 First reply register returned by `drv.elf`.
+    /// @return Clamped byte count inside `SharedIpcBuffer::data`.
+    static constexpr size_t classifyDriverReplyDataBytes(uint64_t opLabel, int64_t repReg0) noexcept
+    {
+        const auto dop = static_cast<victorios::ipc::DriverOp>(opLabel);
+        if (dop == victorios::ipc::DriverOp::GpuCtl) {
+            return sizeof(victorios::ipc::PlatformGpuReply);
+        }
+        if ((dop == victorios::ipc::DriverOp::ConsoleRead) || (dop == victorios::ipc::DriverOp::InputRead)
+            || (dop == victorios::ipc::DriverOp::RamdiskRead)) {
+            return (repReg0 > 0LL) ? clampIpcDataBytes(static_cast<uint64_t>(repReg0)) : 0U;
+        }
+        return (repReg0 == 0LL) ? classifyDriverZeroReplyDataBytes(dop) : 0U;
     }
 
     /// @brief Return the request payload byte count to copy and hash for an outbound call.
@@ -408,11 +478,7 @@ public:
         VfsOutboundTarget target, const victorios::abi::IpcMessage& req) noexcept
     {
         if (target == VfsOutboundTarget::Driver) {
-            const auto dop = static_cast<victorios::ipc::DriverOp>(req.label);
-            if (dop == victorios::ipc::DriverOp::ConsoleWrite) {
-                return clampIpcDataBytes(req.regs[0]);
-            }
-            return (dop == victorios::ipc::DriverOp::RtcWrite) ? kVfsRtcDateTimeBytes : 0U;
+            return classifyDriverReqDataBytes(req);
         }
         if (static_cast<victorios::ipc::BlkOp>(req.label) == victorios::ipc::BlkOp::WriteSectors) {
             return clampSectorBytes(req.regs[1]);
@@ -429,15 +495,7 @@ public:
         VfsOutboundTarget target, uint64_t opLabel, int64_t repReg0) noexcept
     {
         if (target == VfsOutboundTarget::Driver) {
-            const auto dop = static_cast<victorios::ipc::DriverOp>(opLabel);
-            if ((dop == victorios::ipc::DriverOp::ConsoleRead) || (dop == victorios::ipc::DriverOp::InputRead)
-                || (dop == victorios::ipc::DriverOp::RamdiskRead)) {
-                return (repReg0 > 0LL) ? clampIpcDataBytes(static_cast<uint64_t>(repReg0)) : 0U;
-            }
-            if ((dop == victorios::ipc::DriverOp::RtcRead) && (repReg0 == 0LL)) {
-                return kVfsRtcDateTimeBytes;
-            }
-            return ((dop == victorios::ipc::DriverOp::FbGetInfo) && (repReg0 == 0LL)) ? kVfsFbInfoBytes : 0U;
+            return classifyDriverReplyDataBytes(opLabel, repReg0);
         }
         if ((static_cast<victorios::ipc::BlkOp>(opLabel) == victorios::ipc::BlkOp::ReadSectors) && (repReg0 > 0LL)) {
             return clampSectorBytes(static_cast<uint64_t>(repReg0));

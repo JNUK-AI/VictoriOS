@@ -21,9 +21,20 @@ from fault_inject_edac_scenarios import run_badram_persistence_test, run_ce_migr
 from fault_inject_posix_scenarios import POSIX_SCENARIOS
 from fault_inject_vfs_scenarios import VFS_SCENARIOS
 
+def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    candidates = (
+        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
+        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    )
+    for code_path, vars_path in candidates:
+        if code_path.exists() and vars_path.exists():
+            return code_path, vars_path
+    return candidates[0]
+
+
 EXPECTED_EXIT = (0x10 << 1) | 1
-OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
-OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
+OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
 
 COMMON_REQUIRED_MARKERS = (
     "[VICTORIOS] SMP CPUs online: 4/4",
@@ -44,6 +55,18 @@ INIT_SCRIPT = (
     b'echo "[LIVE-FAILOVER] probe trigger"\n'
     b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
     b"sleep 1\n"
+    b"date +%Y\n"
+    b"cat /proc/edac\n"
+    b'echo "===PROC_REDUNDANCY==="\n'
+    b"cat /proc/redundancy\n"
+    b'echo "[FAULT-INJECT] procfs verified"\n'
+)
+
+INIT_SCRIPT_DOUBLE_SCRUB = (
+    b"sleep 2\n"
+    b'echo "[LIVE-FAILOVER] probe trigger"\n'
+    b'echo "[LIVE-FAILOVER] drv standby serving console"\n'
+    b"sleep 2\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'
@@ -83,9 +106,7 @@ INIT_SCRIPT_NET_EDAC_UE = (
 )
 
 INIT_SCRIPT_USER_SIGBUS = (
-    b"cp /bin/xcu /tmp/sleep || exit 1\n"
-    b"chmod 755 /tmp/sleep || exit 1\n"
-    b"/tmp/sleep 3\n"
+    b"/tmp/sleep 5\n"
     b"rc=$?\n"
     b'echo "[USER-SIGBUS] victim exit=$rc"\n'
     b'test "$rc" -eq 135 || exit 1\n'
@@ -114,7 +135,7 @@ SCENARIOS: dict[str, dict[str, object]] = {
         "disable_scrub": False,
         "tight_heartbeat": True,
         "inflight_ticks": 50,
-        "init_script": INIT_SCRIPT,
+        "init_script": INIT_SCRIPT_DOUBLE_SCRUB,
         "required": ("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",),
         "forbidden": (
             "[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",
@@ -212,7 +233,7 @@ SCENARIOS: dict[str, dict[str, object]] = {
         "disable_scrub": False,
         "tight_heartbeat": True,
         "inflight_ticks": 50,
-        "init_script": INIT_SCRIPT,
+        "init_script": INIT_SCRIPT_DOUBLE_SCRUB,
         "required": ("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK",),
         "forbidden": (
             "[VICTORIOS] EDAC #PF UE->redundancy cutover: OK",
@@ -504,6 +525,25 @@ def _configure_redundancy_timeouts(
     return updated.encode("utf-8")
 
 
+def _clone_tar_members(
+    zin: tarfile.TarFile, zout: tarfile.TarFile, skipped: set[str], add_tmp_sleep: bool
+) -> None:
+    """Copy non-skipped tar members and optionally duplicate `bin/xcu` as `/tmp/sleep`."""
+    xcu_payload: bytes | None = None
+    for member in zin.getmembers():
+        norm_name = member.name.lstrip("./")
+        if norm_name in skipped:
+            continue
+        payload = zin.extractfile(member) if member.isfile() else None
+        if add_tmp_sleep and norm_name == "bin/xcu" and payload is not None:
+            xcu_payload = payload.read()
+            zout.addfile(member, io.BytesIO(xcu_payload))
+        else:
+            zout.addfile(member, payload)
+    if add_tmp_sleep and xcu_payload is not None:
+        _add_tar_entry(zout, "tmp/sleep", xcu_payload, 0o755)
+
+
 def _build_fault_inject_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path, cfg: dict[str, object]) -> None:
     """Clone ramdisk.tar with fault-injection mode trigger, config overrides, and init script."""
     buf = io.BytesIO()
@@ -524,11 +564,7 @@ def _build_fault_inject_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path, cf
             net_group if isinstance(net_group, tuple) else None,
             vfs_group if isinstance(vfs_group, tuple) else None,
         )
-        for member in zin.getmembers():
-            if member.name.lstrip("./") in skipped:
-                continue
-            payload = zin.extractfile(member) if member.isfile() else None
-            zout.addfile(member, payload)
+        _clone_tar_members(zin, zout, skipped, cfg["payload"] == b"user_sigbus\n")
         if edac_payload is not None:
             _add_tar_entry(zout, "etc/edac.conf", edac_payload, 0o644)
         _add_tar_entry(zout, "etc/redundancy.conf", red_payload, 0o644)

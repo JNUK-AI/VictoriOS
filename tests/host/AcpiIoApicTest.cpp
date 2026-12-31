@@ -297,3 +297,74 @@ TEST(AcpiIoApicTest, InitializesIoApicRoutesRedirEntriesAndMasksPins)
     EXPECT_FALSE(ioApic.unmaskPin(24U));
     EXPECT_EQ(ioApic.readRedirEntry(24U), UINT64_MAX);
 }
+
+namespace {
+
+struct MultiMockIoApicMmio {
+    struct Chip {
+        uint32_t sel { 0U };
+        std::unordered_map<uint32_t, uint32_t> regs {};
+    };
+    static inline std::unordered_map<uintptr_t, Chip> chips {};
+
+    static void add(uintptr_t base, uint8_t id, uint8_t maxRedir)
+    {
+        Chip chip;
+        chip.regs[kIoApicRegId]  = static_cast<uint32_t>(id) << 24U;
+        chip.regs[kIoApicRegVer] = (static_cast<uint32_t>(maxRedir) << 16U) | 0x20U;
+        chips[base]              = chip;
+    }
+
+    static uint32_t read32(uintptr_t base, uint32_t offset) noexcept
+    {
+        Chip& chip = chips[base];
+        if (offset == kIoApicRegSel)
+            return chip.sel;
+        if (offset == kIoApicRegWin) {
+            const auto it = chip.regs.find(chip.sel);
+            return (it != chip.regs.end()) ? it->second : 0U;
+        }
+        return 0U;
+    }
+
+    static void write32(uintptr_t base, uint32_t offset, uint32_t value) noexcept
+    {
+        Chip& chip = chips[base];
+        if (offset == kIoApicRegSel)
+            chip.sel = value;
+        else if (offset == kIoApicRegWin)
+            chip.regs[chip.sel] = value;
+    }
+};
+
+} // namespace
+
+TEST(AcpiIoApicTest, RoutesAcrossDualIoApicsAndRejectsOverlap)
+{
+    MultiMockIoApicMmio::chips.clear();
+    MultiMockIoApicMmio::add(0x1000U, 0U, 23U); // GSI 0..23
+    MultiMockIoApicMmio::add(0x2000U, 1U, 23U); // GSI 24..47
+    MultiMockIoApicMmio::add(0x3000U, 2U, 23U); // Overlapping GSI 20..43
+
+    IoApicRouter<MultiMockIoApicMmio> router;
+    EXPECT_FALSE(router.isInitialized());
+    ASSERT_TRUE(router.addController(0x1000U, 0U));
+    ASSERT_TRUE(router.addController(0x2000U, 24U));
+    EXPECT_FALSE(router.addController(0x3000U, 20U));
+    EXPECT_EQ(router.controllerCount(), 2U);
+    EXPECT_EQ(router.totalPins(), 48U);
+    EXPECT_TRUE(router.ownsGsi(18U));
+    EXPECT_TRUE(router.ownsGsi(43U));
+    EXPECT_FALSE(router.ownsGsi(48U));
+
+    ASSERT_TRUE(router.routeGsi(43U, IoApicRouteConfig { 91U, 2U, true, true, true }));
+    const uint64_t entry = router.readGsiRedirEntry(43U);
+    EXPECT_EQ(entry & 0xFFULL, 91ULL);
+    EXPECT_EQ((entry >> 56U) & 0xFFULL, 2ULL);
+    EXPECT_NE(entry & kIoApicFlagMasked, 0ULL);
+    ASSERT_TRUE(router.unmaskGsi(43U));
+    EXPECT_EQ(router.readGsiRedirEntry(43U) & kIoApicFlagMasked, 0ULL);
+    ASSERT_TRUE(router.maskGsi(43U));
+    EXPECT_NE(router.readGsiRedirEntry(43U) & kIoApicFlagMasked, 0ULL);
+    EXPECT_FALSE(router.maskGsi(60U));
+}

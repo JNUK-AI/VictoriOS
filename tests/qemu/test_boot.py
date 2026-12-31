@@ -6,9 +6,20 @@ import shutil
 import subprocess
 import sys
 
+def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    candidates = (
+        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
+        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    )
+    for code_path, vars_path in candidates:
+        if code_path.exists() and vars_path.exists():
+            return code_path, vars_path
+    return candidates[0]
+
+
 EXPECTED_EXIT = (0x10 << 1) | 1
-OVMF_CODE = pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd")
-OVMF_VARS_SRC = pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")
+OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
 
 REQUIRED_LINES = (
     "[VICTORIOS] Microkernel booted",
@@ -34,7 +45,10 @@ REQUIRED_LINES = (
     "[VICTORIOS] IOMMU VT-d: OK",
     "[VICTORIOS] PCI e1000: OK",
     "[VICTORIOS] PCI AHCI: OK",
+    "[VICTORIOS] PCI i801_smbus: OK",
+    "[VICTORIOS] Drv i801_smbus: OK",
     "[VICTORIOS] Blk AHCI: OK",
+    "[VICTORIOS] Blk c610_ahci: OK",
     "[VICTORIOS] VFS ext2 /mnt: OK",
     "[VICTORIOS] Net e1000: OK",
     "[VICTORIOS] Net e1000 IRQ: OK",
@@ -165,15 +179,17 @@ def _check_serial_output(stdout: str) -> bool:
 
 def _check_disk_persistence(disk_img: pathlib.Path) -> bool:
     """Verify ext2 filesystem integrity and persisted file contents."""
-    e2fsck = subprocess.run(["e2fsck", "-fn", str(disk_img)], capture_output=True, text=True)
+    e2fsck_bin = shutil.which("e2fsck") or "/usr/sbin/e2fsck"
+    e2fsck = subprocess.run([e2fsck_bin, "-fn", str(disk_img)], capture_output=True, text=True)
     if e2fsck.returncode != 0:
         print("e2fsck -fn failed on test-boot-disk.img:", file=sys.stderr)
         print(e2fsck.stdout, file=sys.stderr)
         print(e2fsck.stderr, file=sys.stderr)
         return False
 
+    debugfs_bin = shutil.which("debugfs") or "/usr/sbin/debugfs"
     dbg = subprocess.run(
-        ["debugfs", "-R", "cat persist.txt", str(disk_img)], capture_output=True, text=True
+        [debugfs_bin, "-R", "cat persist.txt", str(disk_img)], capture_output=True, text=True
     )
     if dbg.returncode != 0 or "victorios-ext2-persist-ok" not in dbg.stdout:
         print("Missing persisted /mnt/persist.txt content in test-boot-disk.img", file=sys.stderr)

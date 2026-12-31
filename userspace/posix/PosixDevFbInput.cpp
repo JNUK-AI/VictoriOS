@@ -83,7 +83,164 @@ static void openDevInput(RequestContext& ctx, uint32_t openFlags) noexcept
     ctx.rep.regs[0] = fd >= 0 ? static_cast<uint64_t>(fd) : static_cast<uint64_t>(victorios::abi::kErrMFile);
 }
 
-/// @brief Intercept `/dev/fb0` and `/dev/input0` inside `handleOpen`.
+/// @brief Maximum concurrently open `/dev/gpu*` file descriptions in `posix.elf`.
+/// @satisfies VICTORIOS-SRV-POSIX-001-79
+inline constexpr size_t kMaxOpenGpuFds = 32U;
+
+/// @brief Reference-counted per-open-description reply cache for a `GPU` device.
+/// @satisfies VICTORIOS-SRV-POSIX-001-79
+struct GpuFdSlot {
+    /// @brief Count of live descriptors referencing this open description (`0` when free).
+    uint32_t refs { 0U };
+    /// @brief Target `GPU` device index (`0..3` `GK107GL`, `4` Ellesmere).
+    uint32_t gpuIndex { 0U };
+    /// @brief Most recent `PlatformGpuReply` produced on this open description.
+    victorios::ipc::PlatformGpuReply reply {};
+};
+
+/// @brief Return the static 32-slot open `GPU` file description table.
+/// @return Mutable reference to the `GpuFdSlot` array.
+/// @satisfies VICTORIOS-SRV-POSIX-001-79
+static GpuFdSlot (&gpuFdSlots()) [kMaxOpenGpuFds] {
+    static GpuFdSlot slots[kMaxOpenGpuFds] {};
+    return slots;
+}
+
+/// @brief Allocate one `GpuFdSlot` initialised with `gpuIndex` and `initial` reply.
+/// @param gpuIndex Target `GPU` index (`0..4`).
+/// @param initial Initial query reply copied into the new open description.
+/// @return Zero-based slot index `[0..31]`, or `-1` when the table is full.
+/// @satisfies VICTORIOS-SRV-POSIX-001-79
+static int32_t allocGpuFdSlot(uint32_t gpuIndex, const victorios::ipc::PlatformGpuReply& initial) noexcept
+{
+    GpuFdSlot(&slots)[kMaxOpenGpuFds] = gpuFdSlots();
+    for (size_t i = 0U; i < kMaxOpenGpuFds; ++i) {
+        if (slots[i].refs == 0U) {
+            slots[i].refs     = 1U;
+            slots[i].gpuIndex = gpuIndex;
+            slots[i].reply    = initial;
+            return static_cast<int32_t>(i);
+        }
+    }
+    return -1;
+}
+
+/// @brief Update open descriptor reference count on a `GpuFdSlot`.
+/// @param slotIdx Slot index stored in `FdEntry::backendId`.
+/// @param increment True on `dup`/`fork`, false on `close`/exit.
+/// @satisfies VICTORIOS-SRV-POSIX-001-79
+void updateGpuFdRef(int32_t slotIdx, bool increment) noexcept
+{
+    if ((slotIdx < 0) || (static_cast<size_t>(slotIdx) >= kMaxOpenGpuFds))
+        return;
+    GpuFdSlot& slot = gpuFdSlots()[static_cast<size_t>(slotIdx)];
+    if (increment) {
+        ++slot.refs;
+        return;
+    }
+    if (slot.refs > 0U) {
+        --slot.refs;
+        if (slot.refs == 0U)
+            slot = GpuFdSlot {};
+    }
+}
+
+/// @brief Return the `GPU` device index bound to an open `GpuFdSlot`.
+/// @param slotIdx Slot index stored in `FdEntry::backendId`.
+/// @return `GPU` device index (`0..4`), or `0` when invalid.
+/// @satisfies VICTORIOS-SRV-POSIX-001-79
+uint32_t gpuIndexForFdSlot(int32_t slotIdx) noexcept
+{
+    if ((slotIdx < 0) || (static_cast<size_t>(slotIdx) >= kMaxOpenGpuFds))
+        return 0U;
+    const GpuFdSlot& slot = gpuFdSlots()[static_cast<size_t>(slotIdx)];
+    return (slot.refs > 0U) ? slot.gpuIndex : 0U;
+}
+
+/// @brief Open `/dev/audio0` after privilege check and `HDA` `PCM` engine readiness probe.
+/// @param ctx Active request context.
+/// @param openFlags Requested POSIX open flags.
+/// @satisfies VICTORIOS-SRV-POSIX-001-77
+static void openDevAudio(RequestContext& ctx, uint32_t openFlags) noexcept
+{
+    if (!hasVideoInputAccess(ctx.proc->creds)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPermission);
+        return;
+    }
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
+    vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::AudioIo);
+    if ((victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep) != 0LL)
+        || (static_cast<int64_t>(vRep.regs[0]) != 0LL)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoDev);
+        return;
+    }
+    const int32_t fd = ctx.proc->fds.allocate(
+        victorios::sys::FdEntry { victorios::sys::FdKind::AudioDevice, 0, 0ULL, openFlags, false });
+    ctx.rep.regs[0] = fd >= 0 ? static_cast<uint64_t>(fd) : static_cast<uint64_t>(victorios::abi::kErrMFile);
+}
+
+/// @brief Open `/dev/gpu0`..`/dev/gpu3` or `/dev/ellesmere0` after privilege and readiness checks.
+/// @param ctx Active request context.
+/// @param gpuIndex Target `GPU` slot (`0..3` `GK107GL`, `4` Ellesmere).
+/// @param openFlags Requested POSIX open flags.
+/// @satisfies VICTORIOS-SRV-POSIX-001-78
+static void openDevGpu(RequestContext& ctx, uint32_t gpuIndex, uint32_t openFlags) noexcept
+{
+    if (!hasVideoInputAccess(ctx.proc->creds)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPermission);
+        return;
+    }
+    victorios::ipc::PlatformGpuRequest gReq {};
+    gReq.op       = static_cast<uint32_t>(victorios::ipc::PlatformGpuOp::QueryInfo);
+    gReq.gpuIndex = gpuIndex;
+    __builtin_memcpy(ctx.vfsBuf->data, &gReq, sizeof(gReq));
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
+    vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::GpuCtl);
+    if ((victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep) != 0LL)
+        || (static_cast<int64_t>(vRep.regs[0]) != 0LL)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoDev);
+        return;
+    }
+    victorios::ipc::PlatformGpuReply initial {};
+    __builtin_memcpy(&initial, ctx.vfsBuf->data, sizeof(initial));
+    const int32_t gpuSlot = allocGpuFdSlot(gpuIndex, initial);
+    if (gpuSlot < 0) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrMFile);
+        return;
+    }
+    const int32_t fd = ctx.proc->fds.allocate(
+        victorios::sys::FdEntry { victorios::sys::FdKind::GpuDevice, gpuSlot, 0ULL, openFlags, false });
+    if (fd < 0) {
+        updateGpuFdRef(gpuSlot, false);
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrMFile);
+        return;
+    }
+    ctx.rep.regs[0] = static_cast<uint64_t>(fd);
+}
+
+/// @brief Match `/dev/gpu0`..`/dev/gpu3` or `/dev/ellesmere0` and return its index.
+/// @param normPath Normalised VFS path slice.
+/// @param outIdx Output `GPU` index (`0..4`).
+/// @return True when `normPath` matched a `GPU` device node.
+/// @satisfies VICTORIOS-SRV-POSIX-001-78
+static bool parseGpuDevIndex(victorios::types::StringView normPath, uint32_t& outIdx) noexcept
+{
+    if (isExactPath(normPath, "/dev/ellesmere0")) {
+        outIdx = 4U;
+        return true;
+    }
+    if ((normPath.size() == 9U)
+        && victorios::sys::ProcFs::viewEquals(victorios::types::StringView(normPath.data(), 8U), "/dev/gpu")
+        && (normPath[8] >= '0') && (normPath[8] <= '3')) {
+        outIdx = static_cast<uint32_t>(normPath[8] - '0');
+        return true;
+    }
+    return false;
+}
+
+/// @brief Intercept `/dev/fb0`, `/dev/input0`, `/dev/audio0`, and `/dev/gpu*` inside `handleOpen`.
 /// @param ctx Active request context.
 /// @param normPath Normalised VFS path slice.
 /// @param openFlags Requested POSIX open flags.
@@ -99,7 +256,127 @@ bool tryOpenDevFbInputPath(RequestContext& ctx, victorios::types::StringView nor
         openDevInput(ctx, openFlags);
         return true;
     }
+    if (isExactPath(normPath, "/dev/audio0")) {
+        openDevAudio(ctx, openFlags);
+        return true;
+    }
+    uint32_t gpuIdx = 0U;
+    if (parseGpuDevIndex(normPath, gpuIdx)) {
+        openDevGpu(ctx, gpuIdx, openFlags);
+        return true;
+    }
     return false;
+}
+
+/// @brief Format and return status telemetry lines for `/dev/audio0`.
+/// @param ctx Active request context.
+/// @param entry Open `AudioDevice` descriptor entry.
+/// @param maxBytes Clamped maximum read byte count.
+/// @satisfies VICTORIOS-SRV-POSIX-001-77
+static void readAudioStatusFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t maxBytes) noexcept
+{
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
+    vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::AudioIo);
+    if ((victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep) != 0LL)
+        || (static_cast<int64_t>(vRep.regs[0]) != 0LL)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
+        return;
+    }
+    victorios::ipc::PlatformAudioInfo info {};
+    __builtin_memcpy(&info, ctx.vfsBuf->data, sizeof(info));
+    char text[256] {};
+    size_t pos = 0U;
+    victorios::sys::ProcFs::appendText(text, sizeof(text), pos, "Ready:              ");
+    victorios::sys::ProcFs::appendU64(text, sizeof(text), pos, info.ready);
+    victorios::sys::ProcFs::appendText(text, sizeof(text), pos, "\nSampleRateHz:       ");
+    victorios::sys::ProcFs::appendU64(text, sizeof(text), pos, info.sampleRateHz);
+    victorios::sys::ProcFs::appendText(text, sizeof(text), pos, "\nBytesSubmitted:     ");
+    victorios::sys::ProcFs::appendU64(text, sizeof(text), pos, info.bytesSubmitted);
+    victorios::sys::ProcFs::appendText(text, sizeof(text), pos, "\nStreamCompletions:  ");
+    victorios::sys::ProcFs::appendU64(text, sizeof(text), pos, info.streamCompletions);
+    victorios::sys::ProcFs::appendText(text, sizeof(text), pos, "\n");
+    const size_t avail = entry.offset < pos ? (pos - static_cast<size_t>(entry.offset)) : 0U;
+    const size_t n     = maxBytes < avail ? maxBytes : avail;
+    if (n > 0U) {
+        copySpan(ctx.clientBuf->data, asConstBytePtr(text) + entry.offset, n);
+        entry.offset += n;
+    }
+    ctx.rep.regs[0] = static_cast<uint64_t>(n);
+}
+
+/// @brief Read status lines from `/dev/audio0` or reply bytes from `/dev/gpu*`.
+/// @param ctx Active request context.
+/// @param entry Open `AudioDevice` or `GpuDevice` descriptor entry.
+/// @param maxBytes Clamped maximum read byte count.
+/// @satisfies VICTORIOS-SRV-POSIX-001-77
+void readAudioOrGpuFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t maxBytes) noexcept
+{
+    if (entry.kind == victorios::sys::FdKind::AudioDevice) {
+        readAudioStatusFd(ctx, entry, maxBytes);
+        return;
+    }
+    if ((entry.backendId < 0) || (static_cast<size_t>(entry.backendId) >= kMaxOpenGpuFds)
+        || (gpuFdSlots()[static_cast<size_t>(entry.backendId)].refs == 0U)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrBadCap);
+        return;
+    }
+    const victorios::ipc::PlatformGpuReply& reply = gpuFdSlots()[static_cast<size_t>(entry.backendId)].reply;
+    const size_t repLen                           = sizeof(victorios::ipc::PlatformGpuReply);
+
+    const size_t avail = (entry.offset < repLen) ? (repLen - static_cast<size_t>(entry.offset)) : 0U;
+    const size_t n     = (maxBytes < avail) ? maxBytes : avail;
+    if (n > 0U) {
+        copySpan(ctx.clientBuf->data, static_cast<const uint8_t*>(static_cast<const void*>(&reply)) + entry.offset, n);
+        entry.offset += n;
+    }
+    ctx.rep.regs[0] = static_cast<uint64_t>(n);
+}
+
+/// @brief Submit `PCM` samples to `/dev/audio0` or a `PlatformGpuRequest` to `/dev/gpu*`.
+/// @param ctx Active request context.
+/// @param entry Open `AudioDevice` or `GpuDevice` descriptor entry.
+/// @param len Clamped write byte count.
+/// @satisfies VICTORIOS-SRV-POSIX-001-78
+void writeAudioOrGpuFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t len) noexcept
+{
+    if (entry.kind == victorios::sys::FdKind::AudioDevice) {
+        const size_t n = len < 4096U ? len : 4096U;
+        copySpan(ctx.vfsBuf->data, ctx.clientBuf->data, n);
+        victorios::ipc::IpcMessage vReq {};
+        victorios::ipc::IpcMessage vRep {};
+        vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::AudioIo);
+        vReq.regs[0] = 1ULL;
+        vReq.regs[1] = static_cast<uint64_t>(n);
+        if (victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep) != 0LL) {
+            ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
+            return;
+        }
+        entry.offset    = 0ULL;
+        ctx.rep.regs[0] = vRep.regs[0];
+        return;
+    }
+    if ((len != sizeof(victorios::ipc::PlatformGpuRequest)) || (entry.backendId < 0)
+        || (static_cast<size_t>(entry.backendId) >= kMaxOpenGpuFds)
+        || (gpuFdSlots()[static_cast<size_t>(entry.backendId)].refs == 0U)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
+        return;
+    }
+    GpuFdSlot& slot = gpuFdSlots()[static_cast<size_t>(entry.backendId)];
+    victorios::ipc::PlatformGpuRequest gReq {};
+    __builtin_memcpy(&gReq, ctx.clientBuf->data, sizeof(gReq));
+    gReq.gpuIndex = slot.gpuIndex;
+    __builtin_memcpy(ctx.vfsBuf->data, &gReq, sizeof(gReq));
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
+    vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::GpuCtl);
+    if (victorios::user::sysIpcCallFast(posixState().activeVfsEp, &vReq, &vRep) != 0LL) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrIo);
+        return;
+    }
+    __builtin_memcpy(&slot.reply, ctx.vfsBuf->data, sizeof(victorios::ipc::PlatformGpuReply));
+    entry.offset    = 0ULL;
+    ctx.rep.regs[0] = (static_cast<int64_t>(vRep.regs[0]) == 0LL) ? static_cast<uint64_t>(len) : vRep.regs[0];
 }
 
 /// @brief Read `16 B` raw keyboard and `PS/2` mouse events from `/dev/input0`.
@@ -140,6 +417,12 @@ uint64_t pollDevFbInputFd(const victorios::sys::FdEntry& entry, bool& outExterna
     if (entry.kind == victorios::sys::FdKind::Framebuffer) {
         outExternal = false;
         return 0x05ULL;
+    }
+    if ((entry.kind == victorios::sys::FdKind::AudioDevice) || (entry.kind == victorios::sys::FdKind::GpuDevice)) {
+        outExternal        = false;
+        const uint32_t acc = entry.flags & 3U;
+        return (acc != victorios::fs::kOpenWriteOnly ? 0x01ULL : 0ULL)
+            | (acc != victorios::fs::kOpenReadOnly ? 0x04ULL : 0ULL);
     }
     outExternal = true;
     victorios::ipc::IpcMessage vReq {};

@@ -6,6 +6,10 @@ bool tryOpenDevFbInputPath(RequestContext& ctx, victorios::types::StringView nor
 /// @brief Read `16 B` raw keyboard and `PS/2` mouse events from `/dev/input0`.
 /// @satisfies VICTORIOS-SRV-POSIX-001-10
 void readInputDeviceFd(RequestContext& ctx, const victorios::sys::FdEntry& entry, size_t maxBytes) noexcept;
+/// @brief Read status text from `/dev/audio0` or cached reply bytes from `/dev/gpu*`.
+void readAudioOrGpuFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t maxBytes) noexcept;
+/// @brief Write `PCM` audio samples to `/dev/audio0` or control requests to `/dev/gpu*`.
+void writeAudioOrGpuFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t len) noexcept;
 /// @brief Handle `PosixOp::FbIoctl` (`FBIOGET_INFO` and `FBIOSET_MODE`) on `/dev/fb0`.
 /// @satisfies VICTORIOS-SRV-POSIX-001-10
 void handleFbIoctl(RequestContext& ctx) noexcept;
@@ -458,9 +462,11 @@ bool isReadableFdEntry(const victorios::sys::FdEntry* entry) noexcept
 {
     if (entry == nullptr)
         return false;
-    const bool isFileOrRtc
-        = ((entry->kind == victorios::sys::FdKind::VfsFile) || (entry->kind == victorios::sys::FdKind::Rtc));
-    return !isFileOrRtc || ((entry->flags & 3U) != victorios::fs::kOpenWriteOnly);
+    const victorios::sys::FdKind k = entry->kind;
+    const bool checkMode           = (k == victorios::sys::FdKind::VfsFile) || (k == victorios::sys::FdKind::Rtc)
+        || (k == victorios::sys::FdKind::InputDevice) || (k == victorios::sys::FdKind::AudioDevice)
+        || (k == victorios::sys::FdKind::GpuDevice);
+    return !checkMode || ((entry->flags & 3U) != victorios::fs::kOpenWriteOnly);
 }
 
 /// @brief Dispatch reads for `/dev/input0`, `/dev/fb0`, and pseudo-terminal descriptors.
@@ -469,7 +475,7 @@ bool isReadableFdEntry(const victorios::sys::FdEntry* entry) noexcept
 /// @param maxBytes Clamped maximum read byte count.
 /// @return True when handled as a device descriptor.
 /// @satisfies VICTORIOS-SRV-POSIX-001-25
-static bool tryReadDeviceFd(RequestContext& ctx, const victorios::sys::FdEntry& entry, size_t maxBytes) noexcept
+static bool tryReadDeviceFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t maxBytes) noexcept
 {
     if ((entry.kind == victorios::sys::FdKind::PtyMaster) || (entry.kind == victorios::sys::FdKind::PtySlave)) {
         readPtyFd(ctx, entry, maxBytes);
@@ -477,6 +483,10 @@ static bool tryReadDeviceFd(RequestContext& ctx, const victorios::sys::FdEntry& 
     }
     if (entry.kind == victorios::sys::FdKind::InputDevice) {
         readInputDeviceFd(ctx, entry, maxBytes);
+        return true;
+    }
+    if ((entry.kind == victorios::sys::FdKind::AudioDevice) || (entry.kind == victorios::sys::FdKind::GpuDevice)) {
+        readAudioOrGpuFd(ctx, entry, maxBytes);
         return true;
     }
     if (entry.kind == victorios::sys::FdKind::Framebuffer) {
@@ -686,9 +696,47 @@ static bool isWritableFdEntry(const victorios::sys::FdEntry* entry) noexcept
 {
     if (entry == nullptr)
         return false;
-    if ((entry->kind == victorios::sys::FdKind::VfsFile) && ((entry->flags & 3U) == victorios::fs::kOpenReadOnly))
+    const victorios::sys::FdKind k = entry->kind;
+    const bool checkMode = (k == victorios::sys::FdKind::VfsFile) || (k == victorios::sys::FdKind::AudioDevice)
+        || (k == victorios::sys::FdKind::GpuDevice);
+    if (checkMode && ((entry->flags & 3U) == victorios::fs::kOpenReadOnly))
         return false;
-    return (entry->kind != victorios::sys::FdKind::Shm) || ((entry->flags & 3U) != 0U);
+    return (k != victorios::sys::FdKind::Shm) || ((entry->flags & 3U) != 0U);
+}
+
+/// @brief Dispatch writes for sockets, pseudo-terminals, shared memory, and device descriptors.
+/// @param ctx Active request context.
+/// @param entry Open writable descriptor entry.
+/// @param len Clamped write byte count.
+/// @return True when handled by a specialised descriptor backend.
+/// @satisfies VICTORIOS-SRV-POSIX-001-26
+static bool tryWriteDeviceFd(RequestContext& ctx, victorios::sys::FdEntry& entry, size_t len) noexcept
+{
+    if (entry.kind == victorios::sys::FdKind::Socket) {
+        writeSocketFd(ctx, entry, len);
+        return true;
+    }
+    if ((entry.kind == victorios::sys::FdKind::PtyMaster) || (entry.kind == victorios::sys::FdKind::PtySlave)) {
+        writePtyFd(ctx, entry, len);
+        return true;
+    }
+    if (entry.kind == victorios::sys::FdKind::Shm) {
+        writeShmFd(ctx, entry, len);
+        return true;
+    }
+    if ((entry.kind == victorios::sys::FdKind::AudioDevice) || (entry.kind == victorios::sys::FdKind::GpuDevice)) {
+        writeAudioOrGpuFd(ctx, entry, len);
+        return true;
+    }
+    if ((entry.kind == victorios::sys::FdKind::Framebuffer) || (entry.kind == victorios::sys::FdKind::InputDevice)) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
+        return true;
+    }
+    if (entry.kind == victorios::sys::FdKind::MountProvider) {
+        writeMountReply(ctx, entry, len);
+        return true;
+    }
+    return false;
 }
 
 /// @brief Handle `PosixOp::Write`.
@@ -704,26 +752,8 @@ static void handleWrite(RequestContext& ctx) noexcept
     }
     const size_t len = ctx.req.regs[2] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(ctx.req.regs[2])
                                                                      : victorios::ipc::kIpcDataMax;
-    if (entry->kind == victorios::sys::FdKind::Socket) {
-        writeSocketFd(ctx, *entry, len);
+    if (tryWriteDeviceFd(ctx, *entry, len))
         return;
-    }
-    if ((entry->kind == victorios::sys::FdKind::PtyMaster) || (entry->kind == victorios::sys::FdKind::PtySlave)) {
-        writePtyFd(ctx, *entry, len);
-        return;
-    }
-    if (entry->kind == victorios::sys::FdKind::Shm) {
-        writeShmFd(ctx, *entry, len);
-        return;
-    }
-    if ((entry->kind == victorios::sys::FdKind::Framebuffer) || (entry->kind == victorios::sys::FdKind::InputDevice)) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
-        return;
-    }
-    if (entry->kind == victorios::sys::FdKind::MountProvider) {
-        writeMountReply(ctx, *entry, len);
-        return;
-    }
     writeVfsOrPipeFd(ctx, *entry, len);
 }
 

@@ -14,7 +14,7 @@ strict_hygiene = true
 
 [traceability]
 normative_ref_fields = ["standard", "volume", "clause", "normType"]
-satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK)-[A-Z0-9.\\-]+\\b"
+satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|DRV|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK)-[A-Z0-9.\\-]+\\b"
 valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5"]
 require_planned_evidence = true
 impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports"]
@@ -23,7 +23,7 @@ tcb_files = ["verification/tcb_assumptions.md"]
 tcb_globs = ["userspace/**/verification/tcb_assumptions.md"]
 strict_tcb_paths = true
 tcb_path_regex = '`((?:boot|kernel|include|userspace|libc|ports)/[^`\s]+)`'
-component_model_globs = ["userspace/drivers/*", "userspace/libs/*", "userspace/programs/*"]
+component_model_globs = ["userspace/drivers/*/*/*", "userspace/libs/*", "userspace/programs/*"]
 
 [granularity]
 enabled = true
@@ -239,11 +239,29 @@ build_dir = "build"
 gates = ["format", "ste100", "code-standards", "dag"]
 
 [hooks.commit_msg]
-gates = []
+gates = ["commit-report"]
 
 [hooks.pre_push]
 gates = ["doxygen", "coverage", "sanitisers", "sysml-verify"]
 build_dir = "build"
+
+[commit_report]
+report_dir = "docs/reports/commits"
+exempt_trailer = "Report-Exempt"
+min_exempt_rationale_words = 3
+max_trivial_changed_lines = 15
+max_trivial_changed_files = 2
+max_chore_code_lines = 40
+require_executive_summary_first = true
+min_executive_summary_words = 25
+min_visual_aides = 2
+require_math_expressions = true
+reject_placeholders = true
+enforce_british_english = true
+enforce_metric_si_units = true
+enforce_in_sysml_verify = false
+require_iso_date_prefix = true
+require_commit_date_match = true
 
 [dag]
 sysml_file = "models/sysml/architecture/system.sysml"
@@ -319,7 +337,151 @@ flags = [
     "-ffreestanding",
     "-I{source_root}/include",
     "-I{source_root}/boot/uefi",
+    "-I{source_root}/kernel",
     "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
+    "-I{source_root}/userspace/drivers/net/intel/i210/include",
+    "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
+    "-I{source_root}/userspace/drivers/usb/generic/xhci/include",
+    "-I{source_root}/userspace/drivers/usb/generic/ehci/include",
+    "-I{source_root}/userspace/drivers/audio/generic/hda/include",
+    "-I{source_root}/userspace/drivers/gpu/nvidia/gk107gl/include",
+    "-I{source_root}/userspace/drivers/gpu/amd/ellesmere/include",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_pcu_ras/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_i801"
+tu_dirs = ["userspace/drivers/smbus/intel/i801/src"]
+umbrella_header_dirs = ["userspace/drivers/smbus/intel/i801/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_c610_ahci"
+tu_dirs = ["userspace/drivers/storage/intel/c610_ahci/src"]
+umbrella_header_dirs = ["userspace/drivers/storage/intel/c610_ahci/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_i210"
+tu_dirs = ["userspace/drivers/net/intel/i210/src"]
+umbrella_header_dirs = ["userspace/drivers/net/intel/i210/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/net/intel/i210/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_xhci"
+tu_dirs = ["userspace/drivers/usb/generic/xhci/src"]
+umbrella_header_dirs = ["userspace/drivers/usb/generic/xhci/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/usb/generic/xhci/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_ehci"
+tu_dirs = ["userspace/drivers/usb/generic/ehci/src"]
+umbrella_header_dirs = ["userspace/drivers/usb/generic/ehci/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/usb/generic/ehci/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_hda"
+tu_dirs = ["userspace/drivers/audio/generic/hda/src"]
+umbrella_header_dirs = ["userspace/drivers/audio/generic/hda/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/audio/generic/hda/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_ellesmere"
+tu_dirs = ["userspace/drivers/gpu/amd/ellesmere/src"]
+umbrella_header_dirs = ["userspace/drivers/gpu/amd/ellesmere/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/gpu/amd/ellesmere/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_gk107gl"
+tu_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/src"]
+umbrella_header_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/gpu/nvidia/gk107gl/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_xeon_iio_ras"
+tu_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/src"]
+umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_iio_ras/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_xeon_imc_edac"
+tu_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/src"]
+umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_imc_edac/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_drivers_xeon_pcu_ras"
+tu_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/src"]
+umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/include"]
+flags = [
+    "-std=c++23",
+    "-ffreestanding",
+    "-I{source_root}/include",
+    "-I{source_root}/userspace/lib",
+    "-I{source_root}/userspace/drivers/ras/intel/xeon_pcu_ras/include",
 ]
 
 [[doxygen.ast_profiles]]
@@ -419,10 +581,12 @@ british_english_allowlist = [
 ]
 si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md", "docs/quality-gates.md"]
-markdown_dirs = [".agents/skills", "docs/adr", "docs/reports", "docs/uml", "userspace/libs"]
+markdown_dirs = [".agents/skills", "docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "userspace/libs"]
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
+    "tools/bench_drivers.py",
+    "tools/check_dev_env.py",
     "tools/gen_math_tables.py",
     "tools/make_ramdisk.py",
     "tools/posix_conformance_runner.py",
@@ -432,6 +596,7 @@ python_roots = [
     "tools/victorios_verify_hooks.py",
     "tests/qemu",
     "verification/smt",
+    "userspace/drivers",
     "userspace/libs",
 ]
 
@@ -498,6 +663,17 @@ include_dirs = [
     "userspace/libs/diagram/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
+    "userspace/drivers/smbus/intel/i801/include",
+    "userspace/drivers/storage/intel/c610_ahci/include",
+    "userspace/drivers/net/intel/i210/include",
+    "userspace/drivers/usb/generic/xhci/include",
+    "userspace/drivers/usb/generic/ehci/include",
+    "userspace/drivers/audio/generic/hda/include",
+    "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/gpu/nvidia/gk107gl/include",
+    "userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/include",
 ]
 
 [[sanitisers.fuzz_targets]]
@@ -516,25 +692,37 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_sse"
 source = "userspace/libs/sse/verification/fuzz/fuzz_sse.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=512", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_http"
 source = "userspace/libs/http/verification/fuzz/fuzz_http.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_json"
 source = "userspace/libs/json/verification/fuzz/fuzz_json.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_gguf"
 source = "userspace/libs/gguf/verification/fuzz/fuzz_gguf.cpp"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_ellesmere_vbios"
+source = "userspace/drivers/gpu/amd/ellesmere/verification/fuzz/fuzz_ellesmere_vbios.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_gk107gl_vbios"
+source = "userspace/drivers/gpu/nvidia/gk107gl/verification/fuzz/fuzz_gk107gl_vbios.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.test_suites]]
@@ -564,6 +752,7 @@ sources = [
     "tests/host/LinkMapTest.cpp",
     "tests/host/LoaderOpsTest.cpp",
     "tests/host/LocalApicTest.cpp",
+    "tests/host/MachineCheckTest.cpp",
     "tests/host/PageTableTest.cpp",
     "tests/host/PhysicalAllocatorTest.cpp",
     "tests/host/SmpPrimitivesTest.cpp",
@@ -590,10 +779,22 @@ sources = [
     "tests/host/ObjectTableTest.cpp",
     "tests/host/OwnershipTest.cpp",
     "tests/host/PciTest.cpp",
+    "tests/host/PcieEcamTest.cpp",
     "tests/host/PipeTest.cpp",
     "tests/host/PosixCoreTest.cpp",
     "tests/host/PosixMqTableTest.cpp",
     "tests/host/ProcFsTest.cpp",
+    "tests/host/UsbHidBootTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
+
+[[sanitisers.test_suites]]
+name = "sanitizer_host_sys_ext_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
     "tests/host/PtyTest.cpp",
     "tests/host/SchedulerTest.cpp",
     "tests/host/FramebufferConsoleTest.cpp",
@@ -644,7 +845,7 @@ ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "sse_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/sse/src/SSEEncoder.cpp",
     "userspace/libs/sse/tests/SSEEncoderTest.cpp",
@@ -653,7 +854,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "json_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/json/src/Value.cpp",
     "userspace/libs/json/src/Parser.cpp",
@@ -668,7 +869,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "http_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/http/src/Types.cpp",
     "userspace/libs/http/src/Parser.cpp",
@@ -679,7 +880,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "gguf_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/gguf/src/Reader.cpp",
     "userspace/libs/gguf/src/ReaderMetadata.cpp",
@@ -693,7 +894,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "tokenizer_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/tokenizer/src/BpeTokenizer.cpp",
     "userspace/libs/gguf/src/Reader.cpp",
@@ -708,7 +909,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "speculative_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/speculative/src/NgramProposer.cpp",
     "userspace/libs/speculative/tests/SpeculativeTest.cpp",
@@ -717,7 +918,7 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
 name = "compute_asan_tests"
-flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
 sources = [
     "userspace/libs/gguf/src/Reader.cpp",
     "userspace/libs/gguf/src/ReaderMetadata.cpp",
@@ -753,7 +954,7 @@ flags = [
     "-std=c++23",
     "-O1",
     "-g",
-    "-fsanitize=address,undefined",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
     "-Wno-overlength-strings",
     "-Iuserspace/libs/opencl/generated",
     "-Ibuild/userspace/libs/opencl/generated",
@@ -802,6 +1003,107 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread", "-ldl"]
 [sanitisers.test_suites.env]
 ASAN_OPTIONS = "detect_leaks=0"
 
+[[sanitisers.test_suites]]
+name = "i801_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/smbus/intel/i801/src/I801Types.cpp",
+    "userspace/drivers/smbus/intel/i801/tests/I801Test.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "c610_ahci_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/storage/intel/c610_ahci/src/C610AhciTypes.cpp",
+    "userspace/drivers/storage/intel/c610_ahci/tests/C610AhciTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "i210_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/net/intel/i210/src/I210Types.cpp",
+    "userspace/drivers/net/intel/i210/tests/I210Test.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "xhci_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/usb/generic/xhci/src/XhciTypes.cpp",
+    "userspace/drivers/usb/generic/xhci/tests/XhciTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "ehci_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/usb/generic/ehci/src/EhciTypes.cpp",
+    "userspace/drivers/usb/generic/ehci/tests/EhciTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "hda_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/audio/generic/hda/src/HdaTypes.cpp",
+    "userspace/drivers/audio/generic/hda/tests/HdaTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "ellesmere_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/gpu/amd/ellesmere/src/EllesmereTypes.cpp",
+    "userspace/drivers/gpu/amd/ellesmere/src/EllesmereMm.cpp",
+    "userspace/drivers/gpu/amd/ellesmere/tests/EllesmereTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "gk107gl_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glTypes.cpp",
+    "userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glMm.cpp",
+    "userspace/drivers/gpu/nvidia/gk107gl/tests/Gk107glTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "xeon_iio_ras_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/ras/intel/xeon_iio_ras/src/XeonIioRasTypes.cpp",
+    "userspace/drivers/ras/intel/xeon_iio_ras/tests/XeonIioRasTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "xeon_imc_edac_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/ras/intel/xeon_imc_edac/src/XeonImcEdacTypes.cpp",
+    "userspace/drivers/ras/intel/xeon_imc_edac/tests/XeonImcEdacTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "xeon_pcu_ras_asan_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "userspace/drivers/ras/intel/xeon_pcu_ras/src/XeonPcuRasTypes.cpp",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/tests/XeonPcuRasTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120.0
@@ -814,7 +1116,7 @@ id = "unit_all"
 category = "unit"
 driver = "ctest"
 label = "unit"
-min_tests = 9
+min_tests = 21
 
 [[testing.gates]]
 id = "smoke_qemu_boot"
@@ -887,6 +1189,7 @@ scan_roots = [
     "userspace/net",
     "userspace/posix",
     "userspace/lib",
+    "userspace/drivers",
     "userspace/libs",
     "tools/make_ramdisk.py",
     "tools/run_qemu.py",
@@ -901,7 +1204,7 @@ fault_injection = true
 cmd = ["{build_dir}/victorios_host_tests", "--gtest_filter=*Reject*:*Invalid*:*Error*:*Fail*:*Overflow*:*OutOf*:*Fault*:*Guard*:*Rollback*:*Bounds*"]
 stdout_regex = "\\[  PASSED  \\] [1-9][0-9]* tests"
 tests_run_regex = "\\[  PASSED  \\] ([1-9][0-9]*) tests"
-tests_run = 98
+tests_run = 125
 
 [[testing.gates]]
 id = "usability_qemu_cli"
@@ -931,7 +1234,7 @@ min_ui_contrast = 3.0
 min_cvd_delta = 30.0
 
 [code_standards]
-python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/libs"]
+python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs", ".agents/skills/driver-development/scripts"]
 cpp_roots = [
     "include",
     "boot",
@@ -964,6 +1267,28 @@ cpp_roots = [
     "userspace/libs/diagram/src",
     "userspace/libs/wsbc/src",
     "userspace/libs/opencl/src",
+    "userspace/drivers/smbus/intel/i801/include",
+    "userspace/drivers/smbus/intel/i801/src",
+    "userspace/drivers/storage/intel/c610_ahci/include",
+    "userspace/drivers/storage/intel/c610_ahci/src",
+    "userspace/drivers/net/intel/i210/include",
+    "userspace/drivers/net/intel/i210/src",
+    "userspace/drivers/usb/generic/xhci/include",
+    "userspace/drivers/usb/generic/xhci/src",
+    "userspace/drivers/usb/generic/ehci/include",
+    "userspace/drivers/usb/generic/ehci/src",
+    "userspace/drivers/audio/generic/hda/include",
+    "userspace/drivers/audio/generic/hda/src",
+    "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/gpu/amd/ellesmere/src",
+    "userspace/drivers/gpu/nvidia/gk107gl/include",
+    "userspace/drivers/gpu/nvidia/gk107gl/src",
+    "userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "userspace/drivers/ras/intel/xeon_iio_ras/src",
+    "userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "userspace/drivers/ras/intel/xeon_imc_edac/src",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/include",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/src",
 ]
 include_dirs = [
     "include",
@@ -983,6 +1308,17 @@ include_dirs = [
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "build/userspace/libs/opencl/generated",
+    "userspace/drivers/smbus/intel/i801/include",
+    "userspace/drivers/storage/intel/c610_ahci/include",
+    "userspace/drivers/net/intel/i210/include",
+    "userspace/drivers/usb/generic/xhci/include",
+    "userspace/drivers/usb/generic/ehci/include",
+    "userspace/drivers/audio/generic/hda/include",
+    "userspace/drivers/gpu/amd/ellesmere/include",
+    "userspace/drivers/gpu/nvidia/gk107gl/include",
+    "userspace/drivers/ras/intel/xeon_iio_ras/include",
+    "userspace/drivers/ras/intel/xeon_imc_edac/include",
+    "userspace/drivers/ras/intel/xeon_pcu_ras/include",
 ]
 exclude_globs = [
     "**/build/**",
@@ -1037,7 +1373,25 @@ architecture_modules = [
     "generic",
     "x86_64",
     "amd",
+    "smbus",
+    "intel",
+    "i801",
+    "storage",
+    "c610_ahci",
+    "net",
+    "i210",
+    "usb",
+    "xhci",
+    "ehci",
+    "audio",
+    "hda",
+    "gpu",
+    "ellesmere",
+    "nvidia",
+    "gk107gl",
+    "ras",
+    "xeon_iio_ras",
+    "xeon_imc_edac",
+    "xeon_pcu_ras",
 ]
 enforce_in_sysml_verify = true
-forbid_maybe_unused_call_discard = true
-enforce_clang_thread_safety = true

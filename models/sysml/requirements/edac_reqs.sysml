@@ -251,4 +251,14 @@ package VictoriosEdacRequirements {
         }
         doc /* The kernel scrubber runtime shall register immutable pages, verify them periodically, and inject live server correctable errors. */
     }
+
+    requirement def <'VICTORIOS-EDAC-003-07'> KernelEdacRuntimeAndTelemetryLeaf07 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC runtime shall ingest privileged hardware ECC reports and quarantine page-aligned fault frames. */
+    }
 }

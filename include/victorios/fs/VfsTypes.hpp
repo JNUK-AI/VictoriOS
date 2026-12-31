@@ -70,7 +70,11 @@ enum class DeviceKind : uint8_t {
     /// @brief Linear framebuffer scanout handoff device (`/dev/fb0`).
     Framebuffer = 6U,
     /// @brief Raw keyboard and `PS/2` mouse event stream device (`/dev/input0`).
-    Input = 7U
+    Input = 7U,
+    /// @brief `HDA` `PCM` audio stream character device (`/dev/audio0`).
+    Audio = 8U,
+    /// @brief `GPU` compute and scanout character device (`/dev/gpu*`, `/dev/ellesmere0`).
+    Gpu = 9U
 };
 
 /// @brief Classification of entries managed inside VfsCore.

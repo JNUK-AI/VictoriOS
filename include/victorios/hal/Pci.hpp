@@ -36,8 +36,23 @@ inline constexpr uint8_t kPciRegBar1 = 0x14U;
 /// @brief `PCI` configuration register offset for Base Address Register `5` (`BAR5`).
 inline constexpr uint8_t kPciRegBar5 = 0x24U;
 
+/// @brief `PCI` Type-1 bridge register offset holding primary, secondary, and subordinate bus numbers.
+inline constexpr uint8_t kPciRegBusNumbers = 0x18U;
+
+/// @brief `PCI` configuration register offset for the Capabilities Pointer byte.
+inline constexpr uint8_t kPciRegCapPtr = 0x34U;
+
 /// @brief `PCI` configuration register offset for Interrupt Line and Pin fields.
 inline constexpr uint8_t kPciRegInterrupt = 0x3CU;
+
+/// @brief Mask extracting the `PCI` header layout type without the multi-function flag.
+inline constexpr uint8_t kPciHeaderTypeMask = 0x7FU;
+
+/// @brief `PCI` header layout type identifying a Type-1 `PCI`-to-`PCI` bridge.
+inline constexpr uint8_t kPciHeaderTypeBridge = 0x01U;
+
+/// @brief `PCI` status register bit indicating a linked capabilities list at offset `0x34`.
+inline constexpr uint16_t kPciStatusCapList = static_cast<unsigned short>(1U << 4U);
 
 /// @brief `PCI` class code identifying a mass storage controller.
 inline constexpr uint8_t kPciClassStorage = 0x01U;
@@ -53,6 +68,9 @@ inline constexpr uint16_t kPciCmdMemorySpace = static_cast<unsigned short>(1U <<
 
 /// @brief `PCI` command register bit enabling bus-master `DMA` transfers.
 inline constexpr uint16_t kPciCmdBusMaster = static_cast<unsigned short>(1U << 2U);
+
+/// @brief `PCI` command register bit disabling legacy `INTx` line assertion.
+inline constexpr uint16_t kPciCmdInterruptDisable = static_cast<unsigned short>(1U << 10U);
 
 /// @brief Discovered `PCI` device coordinates, identifiers, `BAR0`, and `IRQ` line.
 /// @satisfies VICTORIOS-SRV-NET-001-03
@@ -170,17 +188,42 @@ public:
         return readBar(bus, device, function, 0U);
     }
 
-    /// @brief Enable `MMIO` decoding and `DMA` bus mastering in the `PCI` command register.
+    /// @brief Enable `MMIO` decoding and `DMA` bus mastering without clearing read/write-one-to-clear status bits.
     /// @param bus Zero-based bus number.
     /// @param device Zero-based device slot `[0..31]`.
     /// @param function Zero-based function number `[0..7]`.
     static void enableBusMasterAndMemory(uint8_t bus, uint8_t device, uint8_t function) noexcept
     {
         const uint32_t reg     = readConfig32(bus, device, function, kPciRegCommandStatus);
-        const uint32_t updated = reg
+        const uint32_t cmdOnly = reg & 0x0000FFFFU;
+        const uint32_t updated = cmdOnly
             | static_cast<uint32_t>(
                 static_cast<unsigned int>(kPciCmdMemorySpace) | static_cast<unsigned int>(kPciCmdBusMaster));
         writeConfig32(bus, device, function, kPciRegCommandStatus, updated);
+    }
+
+    /// @brief Discover all reachable `PCI` buses using cycle-safe breadth-first bridge traversal.
+    /// @param outBuses Destination array receiving unique reachable bus numbers.
+    /// @param maxBuses Capacity of `outBuses`.
+    /// @return Count of reachable bus numbers written to `outBuses`.
+    static size_t discoverReachableBuses(uint8_t* outBuses, size_t maxBuses) noexcept
+    {
+        if ((outBuses == nullptr) || (maxBuses == 0U))
+            return 0U;
+        bool visited[256] {};
+        uint8_t queue[256] {};
+        size_t head    = 0U;
+        size_t tail    = 0U;
+        size_t written = 0U;
+        visited[0]     = true;
+        queue[tail++]  = 0U;
+        while (head < tail) {
+            const uint8_t bus = queue[head++];
+            if (written < maxBuses)
+                outBuses[written++] = bus;
+            enqueueBridgeChildren(bus, visited, queue, tail);
+        }
+        return written;
     }
 
     /// @brief Scan bus zero for a `PCI` function matching `vendorId` and `deviceId`.
@@ -190,38 +233,36 @@ public:
     /// @return True when a matching device exists on bus zero.
     static bool findDevice(uint16_t vendorId, uint16_t deviceId, PciDeviceLocation& outLocation) noexcept
     {
-        for (uint8_t dev = 0U; dev < 32U; ++dev) {
-            const uint32_t id0 = readConfig32(0U, dev, 0U, kPciRegVendorDevice);
-            const uint16_t v0  = static_cast<uint16_t>(id0 & 0xFFFFU);
-            if (v0 == kPciInvalidVendor)
-                continue;
+        return findDeviceOnBus(0U, vendorId, deviceId, outLocation);
+    }
 
-            const uint32_t hdr  = readConfig32(0U, dev, 0U, kPciRegHeaderType);
-            const bool multiFn  = ((hdr >> 16U) & 0x80U) != 0U;
-            const uint8_t maxFn = static_cast<unsigned char>(multiFn ? 8U : 1U);
+    /// @brief Scan all reachable `PCI` buses for the first function matching `vendorId` and `deviceId`.
+    /// @param vendorId Expected 16-bit `PCI` vendor identifier.
+    /// @param deviceId Expected 16-bit `PCI` device identifier.
+    /// @param outLocation Output descriptor populated when a match exists.
+    /// @return True when a matching device exists on any reachable bus.
+    static bool findDeviceAllBuses(uint16_t vendorId, uint16_t deviceId, PciDeviceLocation& outLocation) noexcept
+    {
+        return findDevicesAllBuses(vendorId, deviceId, &outLocation, 1U) > 0U;
+    }
 
-            for (uint8_t fn = 0U; fn < maxFn; ++fn) {
-                const uint32_t id = (fn == 0U) ? id0 : readConfig32(0U, dev, fn, kPciRegVendorDevice);
-                const uint16_t v  = static_cast<uint16_t>(id & 0xFFFFU);
-                const uint16_t d  = static_cast<uint16_t>(id >> 16U);
-                if ((v == vendorId) && (d == deviceId)) {
-                    const uint32_t irqReg = readConfig32(0U, dev, fn, kPciRegInterrupt);
-                    outLocation           = PciDeviceLocation {
-                        .bus      = 0U,
-                        .device   = dev,
-                        .function = fn,
-                        .irqLine  = static_cast<uint8_t>(irqReg & 0xFFU),
-                        .irqPin   = static_cast<uint8_t>((irqReg >> 8U) & 0xFFU),
-                        .vendorId = v,
-                        .deviceId = d,
-                        .bar0     = readBar0(0U, dev, fn),
-                        .bar5     = readBar(0U, dev, fn, 5U),
-                    };
-                    return true;
-                }
-            }
-        }
-        return false;
+    /// @brief Collect up to `maxCount` `PCI` functions matching `vendorId` and `deviceId` across all buses.
+    /// @param vendorId Expected 16-bit `PCI` vendor identifier.
+    /// @param deviceId Expected 16-bit `PCI` device identifier.
+    /// @param outLocations Destination array receiving matching descriptors.
+    /// @param maxCount Capacity of `outLocations`.
+    /// @return Number of matching devices written to `outLocations`.
+    static size_t findDevicesAllBuses(
+        uint16_t vendorId, uint16_t deviceId, PciDeviceLocation* outLocations, size_t maxCount) noexcept
+    {
+        if ((outLocations == nullptr) || (maxCount == 0U))
+            return 0U;
+        uint8_t buses[256] {};
+        const size_t busCount = discoverReachableBuses(buses, 256U);
+        size_t found          = 0U;
+        for (size_t b = 0U; (b < busCount) && (found < maxCount); ++b)
+            found += collectDevicesOnBus(buses[b], vendorId, deviceId, outLocations + found, maxCount - found);
+        return found;
     }
 
     /// @brief Scan bus zero for a `PCI` function matching class, subclass, and interface.
@@ -233,39 +274,151 @@ public:
     static bool findDeviceByClass(
         uint8_t classCode, uint8_t subclass, uint8_t progIf, PciDeviceLocation& outLocation) noexcept
     {
+        return findDeviceByClassOnBus(0U, classCode, subclass, progIf, outLocation);
+    }
+
+    /// @brief Scan all reachable `PCI` buses for a function matching class, subclass, and interface.
+    /// @param classCode Expected base class code byte.
+    /// @param subclass Expected subclass code byte.
+    /// @param progIf Expected programming interface byte.
+    /// @param outLocation Output descriptor populated when a match exists.
+    /// @return True when a matching device exists on any reachable bus.
+    static bool findDeviceByClassAllBuses(
+        uint8_t classCode, uint8_t subclass, uint8_t progIf, PciDeviceLocation& outLocation) noexcept
+    {
+        uint8_t buses[256] {};
+        const size_t busCount = discoverReachableBuses(buses, 256U);
+        for (size_t b = 0U; b < busCount; ++b) {
+            if (findDeviceByClassOnBus(buses[b], classCode, subclass, progIf, outLocation))
+                return true;
+        }
+        return false;
+    }
+
+private:
+    /// @brief Build a populated `PciDeviceLocation` descriptor for a matched function.
+    /// @param bus Zero-based bus number.
+    /// @param dev Zero-based slot index.
+    /// @param fn Zero-based function index.
+    /// @param vendor Decoded 16-bit vendor identifier.
+    /// @param device Decoded 16-bit device identifier.
+    /// @return Populated `PciDeviceLocation` structure.
+    static PciDeviceLocation populateLocation(
+        uint8_t bus, uint8_t dev, uint8_t fn, uint16_t vendor, uint16_t device) noexcept
+    {
+        const uint32_t irqReg = readConfig32(bus, dev, fn, kPciRegInterrupt);
+        return PciDeviceLocation {
+            .bus      = bus,
+            .device   = dev,
+            .function = fn,
+            .irqLine  = static_cast<uint8_t>(irqReg & 0xFFU),
+            .irqPin   = static_cast<uint8_t>((irqReg >> 8U) & 0xFFU),
+            .vendorId = vendor,
+            .deviceId = device,
+            .bar0     = readBar0(bus, dev, fn),
+            .bar5     = readBar(bus, dev, fn, 5U),
+        };
+    }
+
+    /// @brief Inspect one bus for Type-1 bridges and enqueue unvisited secondary buses.
+    /// @param bus Source bus number to scan.
+    /// @param visited Visited bitset across all 256 bus numbers.
+    /// @param queue Breadth-first bus queue buffer.
+    /// @param tail Current queue write cursor updated on insertion.
+    static void enqueueBridgeChildren(uint8_t bus, bool visited[256], uint8_t queue[256], size_t& tail) noexcept
+    {
         for (uint8_t dev = 0U; dev < 32U; ++dev) {
-            const uint32_t id0 = readConfig32(0U, dev, 0U, kPciRegVendorDevice);
-            const uint16_t v0  = static_cast<uint16_t>(id0 & 0xFFFFU);
-            if (v0 == kPciInvalidVendor)
+            const uint32_t id0 = readConfig32(bus, dev, 0U, kPciRegVendorDevice);
+            if (static_cast<uint16_t>(id0 & 0xFFFFU) == kPciInvalidVendor)
                 continue;
-
-            const uint32_t hdr  = readConfig32(0U, dev, 0U, kPciRegHeaderType);
-            const bool multiFn  = ((hdr >> 16U) & 0x80U) != 0U;
-            const uint8_t maxFn = static_cast<unsigned char>(multiFn ? 8U : 1U);
-
+            const uint8_t hdr0  = static_cast<uint8_t>((readConfig32(bus, dev, 0U, kPciRegHeaderType) >> 16U) & 0xFFU);
+            const uint8_t maxFn = static_cast<uint8_t>(((hdr0 & 0x80U) != 0U) ? 8U : 1U);
             for (uint8_t fn = 0U; fn < maxFn; ++fn) {
-                const uint32_t id = (fn == 0U) ? id0 : readConfig32(0U, dev, fn, kPciRegVendorDevice);
+                const uint32_t id = (fn == 0U) ? id0 : readConfig32(bus, dev, fn, kPciRegVendorDevice);
+                if (static_cast<uint16_t>(id & 0xFFFFU) == kPciInvalidVendor)
+                    continue;
+                const uint8_t hdr = (fn == 0U)
+                    ? hdr0
+                    : static_cast<uint8_t>((readConfig32(bus, dev, fn, kPciRegHeaderType) >> 16U) & 0xFFU);
+                if ((static_cast<unsigned int>(hdr) & static_cast<unsigned int>(kPciHeaderTypeMask))
+                    != static_cast<unsigned int>(kPciHeaderTypeBridge))
+                    continue;
+                const uint8_t secBus
+                    = static_cast<uint8_t>((readConfig32(bus, dev, fn, kPciRegBusNumbers) >> 8U) & 0xFFU);
+                if (!visited[secBus] && (tail < 256U)) {
+                    visited[secBus] = true;
+                    queue[tail++]   = secBus;
+                }
+            }
+        }
+    }
+
+    /// @brief Scan a single bus for the first matching vendor/device function.
+    /// @param bus Zero-based bus number.
+    /// @param vendorId Expected 16-bit vendor identifier.
+    /// @param deviceId Expected 16-bit device identifier.
+    /// @param outLocation Output descriptor populated on match.
+    /// @return True when a match exists on `bus`.
+    static bool findDeviceOnBus(
+        uint8_t bus, uint16_t vendorId, uint16_t deviceId, PciDeviceLocation& outLocation) noexcept
+    {
+        return collectDevicesOnBus(bus, vendorId, deviceId, &outLocation, 1U) > 0U;
+    }
+
+    /// @brief Collect matching vendor/device functions on a single bus.
+    /// @param bus Zero-based bus number.
+    /// @param vendorId Expected 16-bit vendor identifier.
+    /// @param deviceId Expected 16-bit device identifier.
+    /// @param outLocations Output array receiving matching descriptors.
+    /// @param maxCount Maximum descriptors to write.
+    /// @return Number of matching functions written.
+    static size_t collectDevicesOnBus(
+        uint8_t bus, uint16_t vendorId, uint16_t deviceId, PciDeviceLocation* outLocations, size_t maxCount) noexcept
+    {
+        size_t found = 0U;
+        for (uint8_t dev = 0U; (dev < 32U) && (found < maxCount); ++dev) {
+            const uint32_t id0 = readConfig32(bus, dev, 0U, kPciRegVendorDevice);
+            if (static_cast<uint16_t>(id0 & 0xFFFFU) == kPciInvalidVendor)
+                continue;
+            const uint32_t hdr  = readConfig32(bus, dev, 0U, kPciRegHeaderType);
+            const uint8_t maxFn = static_cast<uint8_t>((((hdr >> 16U) & 0x80U) != 0U) ? 8U : 1U);
+            for (uint8_t fn = 0U; (fn < maxFn) && (found < maxCount); ++fn) {
+                const uint32_t id = (fn == 0U) ? id0 : readConfig32(bus, dev, fn, kPciRegVendorDevice);
+                const uint16_t v  = static_cast<uint16_t>(id & 0xFFFFU);
+                const uint16_t d  = static_cast<uint16_t>(id >> 16U);
+                if ((v == vendorId) && (d == deviceId))
+                    outLocations[found++] = populateLocation(bus, dev, fn, v, d);
+            }
+        }
+        return found;
+    }
+
+    /// @brief Scan a single bus for a function matching class, subclass, and interface.
+    /// @param bus Zero-based bus number.
+    /// @param classCode Expected base class code byte.
+    /// @param subclass Expected subclass code byte.
+    /// @param progIf Expected programming interface byte.
+    /// @param outLocation Output descriptor populated on match.
+    /// @return True when a match exists on `bus`.
+    static bool findDeviceByClassOnBus(
+        uint8_t bus, uint8_t classCode, uint8_t subclass, uint8_t progIf, PciDeviceLocation& outLocation) noexcept
+    {
+        for (uint8_t dev = 0U; dev < 32U; ++dev) {
+            const uint32_t id0 = readConfig32(bus, dev, 0U, kPciRegVendorDevice);
+            if (static_cast<uint16_t>(id0 & 0xFFFFU) == kPciInvalidVendor)
+                continue;
+            const uint32_t hdr  = readConfig32(bus, dev, 0U, kPciRegHeaderType);
+            const uint8_t maxFn = static_cast<uint8_t>((((hdr >> 16U) & 0x80U) != 0U) ? 8U : 1U);
+            for (uint8_t fn = 0U; fn < maxFn; ++fn) {
+                const uint32_t id = (fn == 0U) ? id0 : readConfig32(bus, dev, fn, kPciRegVendorDevice);
                 const uint16_t v  = static_cast<uint16_t>(id & 0xFFFFU);
                 if (v == kPciInvalidVendor)
                     continue;
-                const uint16_t d         = static_cast<uint16_t>(id >> 16U);
-                const uint32_t classReg  = readConfig32(0U, dev, fn, kPciRegClassRev);
-                const uint8_t fnClass    = static_cast<uint8_t>((classReg >> 24U) & 0xFFU);
-                const uint8_t fnSubclass = static_cast<uint8_t>((classReg >> 16U) & 0xFFU);
-                const uint8_t fnProgIf   = static_cast<uint8_t>((classReg >> 8U) & 0xFFU);
-                if ((fnClass == classCode) && (fnSubclass == subclass) && (fnProgIf == progIf)) {
-                    const uint32_t irqReg = readConfig32(0U, dev, fn, kPciRegInterrupt);
-                    outLocation           = PciDeviceLocation {
-                        .bus      = 0U,
-                        .device   = dev,
-                        .function = fn,
-                        .irqLine  = static_cast<uint8_t>(irqReg & 0xFFU),
-                        .irqPin   = static_cast<uint8_t>((irqReg >> 8U) & 0xFFU),
-                        .vendorId = v,
-                        .deviceId = d,
-                        .bar0     = readBar0(0U, dev, fn),
-                        .bar5     = readBar(0U, dev, fn, 5U),
-                    };
+                const uint32_t cls = readConfig32(bus, dev, fn, kPciRegClassRev);
+                if ((static_cast<uint8_t>((cls >> 24U) & 0xFFU) == classCode)
+                    && (static_cast<uint8_t>((cls >> 16U) & 0xFFU) == subclass)
+                    && (static_cast<uint8_t>((cls >> 8U) & 0xFFU) == progIf)) {
+                    outLocation = populateLocation(bus, dev, fn, v, static_cast<uint16_t>(id >> 16U));
                     return true;
                 }
             }

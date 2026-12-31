@@ -171,6 +171,14 @@ TEST(VotedVfsProxyTest, ClassifiesReplyAndOutboundPayloadsAccurately)
         kVfsRtcDateTimeBytes);
     EXPECT_EQ(VotedVfsProxy::classifyVfsReplyPayload(static_cast<uint64_t>(VfsOp::FbGetInfo), 0LL).dataBytes,
         kVfsFbInfoBytes);
+    EXPECT_EQ(VotedVfsProxy::classifyVfsReplyPayload(static_cast<uint64_t>(VfsOp::RasGetReport), 0LL).dataBytes,
+        sizeof(victorios::ipc::PlatformRasSnapshot));
+    EXPECT_EQ(VotedVfsProxy::classifyVfsReplyPayload(static_cast<uint64_t>(VfsOp::RasGetReport), -5LL).dataBytes, 0U);
+    EXPECT_EQ(VotedVfsProxy::classifyVfsReplyPayload(static_cast<uint64_t>(VfsOp::AudioIo), 0LL).dataBytes,
+        sizeof(victorios::ipc::PlatformAudioInfo));
+    EXPECT_EQ(VotedVfsProxy::classifyVfsReplyPayload(static_cast<uint64_t>(VfsOp::AudioIo), -5LL).dataBytes, 0U);
+    EXPECT_EQ(VotedVfsProxy::classifyVfsReplyPayload(static_cast<uint64_t>(VfsOp::GpuCtl), -5LL).dataBytes,
+        sizeof(victorios::ipc::PlatformGpuReply));
     EXPECT_EQ(VotedVfsProxy::classifyVfsReplyPayload(static_cast<uint64_t>(VfsOp::Close), 0LL).dataBytes, 0U);
 
     IpcMessage req {};
@@ -179,6 +187,15 @@ TEST(VotedVfsProxyTest, ClassifiesReplyAndOutboundPayloadsAccurately)
     EXPECT_EQ(VotedVfsProxy::classifyOutboundReqDataBytes(VfsOutboundTarget::Driver, req), 42U);
     req.label = static_cast<uint64_t>(DriverOp::RtcWrite);
     EXPECT_EQ(VotedVfsProxy::classifyOutboundReqDataBytes(VfsOutboundTarget::Driver, req), kVfsRtcDateTimeBytes);
+    req.label   = static_cast<uint64_t>(DriverOp::AudioIo);
+    req.regs[0] = 1ULL;
+    req.regs[1] = 256ULL;
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReqDataBytes(VfsOutboundTarget::Driver, req), 256U);
+    req.regs[0] = 0ULL;
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReqDataBytes(VfsOutboundTarget::Driver, req), 0U);
+    req.label = static_cast<uint64_t>(DriverOp::GpuCtl);
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReqDataBytes(VfsOutboundTarget::Driver, req),
+        sizeof(victorios::ipc::PlatformGpuRequest));
     req.label = static_cast<uint64_t>(DriverOp::RtcRead);
     EXPECT_EQ(VotedVfsProxy::classifyOutboundReqDataBytes(VfsOutboundTarget::Driver, req), 0U);
     req.label   = static_cast<uint64_t>(BlkOp::WriteSectors);
@@ -198,6 +215,21 @@ TEST(VotedVfsProxyTest, ClassifiesReplyAndOutboundPayloadsAccurately)
     EXPECT_EQ(VotedVfsProxy::classifyOutboundReplyDataBytes(
                   VfsOutboundTarget::Driver, static_cast<uint64_t>(DriverOp::FbGetInfo), 0LL),
         kVfsFbInfoBytes);
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReplyDataBytes(
+                  VfsOutboundTarget::Driver, static_cast<uint64_t>(DriverOp::RasGetReport), 0LL),
+        sizeof(victorios::ipc::PlatformRasSnapshot));
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReplyDataBytes(
+                  VfsOutboundTarget::Driver, static_cast<uint64_t>(DriverOp::RasGetReport), -1LL),
+        0U);
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReplyDataBytes(
+                  VfsOutboundTarget::Driver, static_cast<uint64_t>(DriverOp::AudioIo), 0LL),
+        sizeof(victorios::ipc::PlatformAudioInfo));
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReplyDataBytes(
+                  VfsOutboundTarget::Driver, static_cast<uint64_t>(DriverOp::AudioIo), -1LL),
+        0U);
+    EXPECT_EQ(VotedVfsProxy::classifyOutboundReplyDataBytes(
+                  VfsOutboundTarget::Driver, static_cast<uint64_t>(DriverOp::GpuCtl), -1LL),
+        sizeof(victorios::ipc::PlatformGpuReply));
     EXPECT_EQ(VotedVfsProxy::classifyOutboundReplyDataBytes(
                   VfsOutboundTarget::Driver, static_cast<uint64_t>(DriverOp::ConsoleWrite), 5LL),
         0U);

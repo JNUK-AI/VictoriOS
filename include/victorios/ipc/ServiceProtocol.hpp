@@ -1,6 +1,7 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/ipc/PlatformProtocol.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -223,6 +224,12 @@ enum class DriverOp : uint64_t {
     InputRead = 0x10EULL,
     /// @brief Query readiness of raw keyboard and mouse input event queue.
     InputPoll = 0x10FULL,
+    /// @brief Query aggregated `RAS`, `ECAM`, `MSI`, and platform runtime telemetry.
+    RasGetReport = 0x110ULL,
+    /// @brief Submit `PCM` audio bytes or query `HDA` stream status.
+    AudioIo = 0x111ULL,
+    /// @brief Execute persistent `GPU` bridge or display control operation.
+    GpuCtl = 0x112ULL,
     /// @brief Stop the device driver server loop cleanly.
     Shutdown = 0x1FFULL
 };
@@ -331,6 +338,12 @@ enum class VfsOp : uint64_t {
     MountRegister = 0x22FULL,
     /// @brief Unregister an external Ring-3 filesystem mount prefix.
     MountUnregister = 0x230ULL,
+    /// @brief Forward platform `RAS` telemetry query to `drv.elf`.
+    RasGetReport = 0x231ULL,
+    /// @brief Forward `HDA` `PCM` audio request to `drv.elf`.
+    AudioIo = 0x232ULL,
+    /// @brief Forward `GPU` bridge control request to `drv.elf`.
+    GpuCtl = 0x233ULL,
     /// @brief Forward shutdown to blk.elf and drv.elf and stop the VFS server cleanly.
     Shutdown = 0x2FFULL
 };

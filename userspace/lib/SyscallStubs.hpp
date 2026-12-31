@@ -18,14 +18,15 @@ namespace victorios::user {
 /// @satisfies VICTORIOS-ABI-001-03
 inline int64_t rawSyscall3(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2) noexcept
 {
-    int64_t result  = static_cast<int64_t>(number);
-    uint64_t rdiVal = arg0;
-    uint64_t rsiVal = arg1;
-    uint64_t rdxVal = arg2;
+    int64_t result                      = static_cast<int64_t>(number);
+    uint64_t rdiVal                     = arg0;
+    uint64_t rsiVal                     = arg1;
+    uint64_t rdxVal                     = arg2;
+    register uint64_t r10Val asm("r10") = 0ULL;
     asm volatile("syscall"
-        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal)
+        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal), "+r"(r10Val)
         :
-        : "rcx", "r8", "r9", "r10", "r11", "memory");
+        : "rcx", "r8", "r9", "r11", "memory");
     return result;
 }
 
@@ -190,17 +191,22 @@ inline int64_t sysIpcCallFast(
 /// @param capSlot Caller `CNode` slot index holding an Endpoint read capability.
 /// @param replyMsg Outgoing reply payload (falls back when transferring capabilities).
 /// @param outMsg Destination payload unpacked from returned registers.
+/// @param timeoutTicks Optional receive deadline in scheduler ticks (`0` blocks indefinitely).
 /// @return Zero on delivery, or a negative errno code.
 /// @satisfies VICTORIOS-ABI-001-15
-inline int64_t sysIpcReplyRecvFast(
-    uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg, victorios::ipc::IpcMessage* outMsg) noexcept
+inline int64_t sysIpcReplyRecvFast(uint32_t capSlot, const victorios::ipc::IpcMessage* replyMsg,
+    victorios::ipc::IpcMessage* outMsg, uint64_t timeoutTicks = 0ULL) noexcept
 {
     if ((replyMsg == nullptr) || (outMsg == nullptr))
         return victorios::abi::kErrFault;
-    if (replyMsg->transferCapSlot != victorios::ipc::kInvalidCapSlot)
+    if (replyMsg->transferCapSlot != victorios::ipc::kInvalidCapSlot) {
+        if (timeoutTicks != 0ULL)
+            return victorios::abi::kErrInvalidArg;
         return sysIpcReplyRecv(capSlot, replyMsg, outMsg);
+    }
+    const uint64_t clampedTicks         = (timeoutTicks > 0xFFFFFFFFULL) ? 0xFFFFFFFFULL : timeoutTicks;
     int64_t result                      = static_cast<int64_t>(victorios::abi::SyscallNumber::IpcReplyRecvFast);
-    uint64_t rdiVal                     = static_cast<uint64_t>(capSlot);
+    uint64_t rdiVal                     = static_cast<uint64_t>(capSlot) | (clampedTicks << 32U);
     uint64_t rsiVal                     = replyMsg->label;
     uint64_t rdxVal                     = replyMsg->regs[0];
     register uint64_t r10Val asm("r10") = replyMsg->regs[1];

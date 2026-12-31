@@ -12,6 +12,7 @@ Configurable `(V, K, S)` redundancy groups add Active-Standby failover, Dual-Cor
 
 See [docs/handbook/README.md](docs/handbook/README.md) for the living LaTeX manifesto and assurance handbook (`docs/handbook/victorios-handbook.tex`).
 Branch `jervis` develops configurable software `EDAC`, `(V, K, S)` redundancy groups, unified reliability profiles, and live fault injection on top of the Core OS.
+Branch `bulldog` extends the Core OS with external userspace libraries (`userspace/libs/`) and programs (`userspace/programs/`).
 
 ---
 
@@ -25,7 +26,7 @@ Branch `jervis` develops configurable software `EDAC`, `(V, K, S)` redundancy gr
 | **C Library & Linker** | Freestanding C++23 `libc.a`, `libm.a`, `libc.so`, and static position-independent executable (`PIE`) `ld-victorios.so` |
 | **Interactive Userland** | Sovereign `/bin/sh` shell, `89` base `POSIX.1-2024` `XCU` utilities, and `89` `mdoc(7)` manual pages |
 | **Boot, Storage & Net** | Custom `UEFI` loader, Intel VT-d `IOMMU`, `TAR` ramdisk, cached `ext2` on `AHCI`/`SATA`, and `IPv4` on `e1000` `NIC` |
-| **Formal Assurance** | `910` concrete `SysML` v2 reqs, `10` `TLA+`, `20` `Z3` `SMT`, `74` `ESBMC`, `85` `GTest` suites, `0` orphans |
+| **Formal Assurance** | `1,451` concrete `SysML` v2 reqs, `32` `TLA+`, `41` `Z3` `SMT`, `87` `ESBMC`, `22` `unit` suites, `0` orphans |
 
 *Acronyms introduced here: virtual Dynamic Shared Object (`vDSO`), Satisfiability Modulo Theories (`SMT`).*
 
@@ -74,8 +75,8 @@ For low-level internal symbols and lock ordering, see [ARCHITECTURE.md](ARCHITEC
 ### 5. Prove Code Against Formal Models
 
 - Tag every `SysML` v2 requirement with an authoritative `@NormativeRef` standard and clause.
-- Check models and C++23 code with `10` `TLA+` models, `20` `Z3` `SMT` proofs, and `74` `ESBMC` vacuity probes.
-- Run `85` host `GTest` suites (`448` tests), `gcov` coverage, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
+- Check models and C++23 code with `32` `TLA+` models, `41` `Z3` `SMT` proofs, and `87` `ESBMC` vacuity probes.
+- Run `90` host `GTest` suites (`475` tests), `21` driver/library suites, `gcov`, sanitisers, fuzzing, and `code_standards_check` via native `libclang`.
 
 ---
 
@@ -131,7 +132,7 @@ VictoriOS is an assurance-focused reference OS, not a general-purpose desktop di
 | Domain | Included in Reference Baseline | Out of Scope |
 | :--- | :--- | :--- |
 | **Performance** | `-O2`, fast `IPC`, `vDSO` clock, `PCID`, `ext2` cache, multi-worker servers | Lock-free run queues, zero-copy `IPC`/`IO`, `NUMA` scheduling |
-| **Hardware Drivers** | `AHCI`/`SATA`, `e1000`, `PCI`, `COM1` `UART`, `CMOS` `RTC`, `LAPIC`/`IOAPIC` | `NVMe`, `VirtIO`, `USB`, `Wi-Fi`, `GPU`, audio, `PS/2`, `ACPI` `AML` |
+| **Hardware Drivers** | Core `AHCI`/`SATA`, `e1000`, `PCI`/`ECAM`/`AER`, `MCA`, `COM1`, `RTC`, `LAPIC`/`IOAPIC`; `userspace/drivers/` (`7` Tier A + `3` Tier B-RAS) | `NVMe`, `VirtIO`, `Wi-Fi`, `PS/2`, `ACPI` `AML`, bare-metal GPU bring-up |
 | **Filesystems** | `ext2`, in-memory `VFS`, `TAR` ramdisk, `procfs` | `ext4`, runtime `FAT32`, `ZFS`, `Btrfs`, `NTFS`, `NFS`, journaling |
 | **Net & Security** | `IPv4`, `W^X`, `SMEP`/`SMAP`, `IOMMU`, `ChaCha20`, sealed `RELRO` | `IPv6`, `TLS`, firewall, `DHCP` daemon, `SSH`, `KASLR`, `MAC` |
 | **User Interface** | Serial console, `PTY`, optional `UEFI` `GOP` framebuffer `VT100` `VTY`, `/dev/fb0`, and `/dev/input0` (`PS/2`) | Display server, window manager, `PAM`, login or package manager |
@@ -202,16 +203,28 @@ python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline
 
 ---
 
-## Assurance Branch (`jervis`) and Naming
+## Branch Structure (`beagle`, `jervis`, and `bulldog`) and Naming
 
-![HMS Jervis](docs/assets/hms-jervis.webp)
+| Core OS (`beagle`) | Assurance (`jervis`) | Userspace (`bulldog`) |
+| :---: | :---: | :---: |
+| ![HMS Beagle](docs/assets/hms-beagle.webp) | ![HMS Jervis](docs/assets/hms-jervis.webp) | ![HMS Bulldog](docs/assets/hms-bulldog.webp) |
+| Microkernel, `6` `Ring-3` servers, `libc`, and `XCU` userland | Software `EDAC`, `(V, K, S)` redundancy groups, and fault injection | `userspace/libs/` and `userspace/programs/` |
 
 Branch `jervis` extends the Core OS of VictoriOS with configurable software `EDAC`, `(V, K, S)` redundancy groups, unified reliability profiles, and live fault-injection verification.
-External libraries & programs under `userspace/libs+programs` stay outside this branch.
+Branch `bulldog` adds isolated external userspace libraries (`compute`, `gguf`, `http`, `json`, `opencl`, `speculative`, `sse`, and `tokenizer`) under `userspace/libs/`.
+Each library keeps its own `SysML` v2 models, formal proofs, and unit tests, with zero dependencies on Core OS internals.
 
 **`HMS` Victory (`1765`):** Chatham Dockyard launched `HMS` Victory in `1765` as a `104`-gun first-rate Royal Navy ship of the line.
 She served as Admiral Horatio Nelson's flagship at the Battle of Trafalgar (`1805`), securing British naval supremacy.
 Still in commission at Portsmouth as the world's oldest commissioned warship, she stands for endurance and disciplined engineering.
+
+**`HMS` Beagle (`1820`):** Woolwich Dockyard launched `HMS` Beagle in `1820` as a Cherokee-class brig-sloop, later refitted as a survey barque.
+Under Captain Robert FitzRoy, her second voyage (`1831`–`1836`) circumnavigated the globe and charted South American coasts with precision chronometers.
+Carrying naturalist Charles Darwin, that expedition inspired *On the Origin of Species* and reshaped modern science.
+
+**`HMS` Bulldog (`1930`):** Swan Hunter built `HMS` Bulldog (`H91`) as a Royal Navy B-class destroyer, launched in `1930`.
+On `1941-05-09`, her boarding party captured an intact German Enigma machine and naval codebooks from submarine `U-110`.
+That capture gave Bletchley Park vital naval cipher keys during the Battle of the Atlantic.
 
 **`HMS` Jervis (`1938`):** Hawthorn Leslie launched `HMS` Jervis (`G00`) in `1938` as the J-class destroyer flotilla leader.
 She earned `13` Second World War battle honours across the Mediterranean, Crete, Malta, Sicily, Anzio, and Normandy.

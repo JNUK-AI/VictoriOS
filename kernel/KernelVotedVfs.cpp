@@ -231,7 +231,7 @@ int64_t recordLeaderOutboundCall(victorios::sched::ThreadControlBlock* cur, cons
     const victorios::sys::VfsOutboundRecordSpec recSpec { route.target, reqCopy, reqCrc, rc, kernelReply, repBytes };
     int16_t dataSlot = static_cast<int16_t>(-1);
     if (!bss.votedVfsOutboundLog.recordCall(recSpec, dataSlot)) {
-        g_console.writeString("[VICTORIOS] WARN: VFS outbound replay log full\n");
+        writeKernelConsole("[VICTORIOS] WARN: VFS outbound replay log full\n");
         return rc;
     }
     if ((dataSlot >= 0) && (repBytes > 0U) && (st.activePageBackend != nullptr)) {
@@ -256,7 +256,7 @@ int64_t replayFollowerOutboundCall(const VfsOutboundRoute& route, const victorio
 {
     victorios::sys::VfsOutboundReplayResult replay {};
     if (!kernelBss().votedVfsOutboundLog.matchReplay(route.target, reqCopy, reqDataCrc, replay)) {
-        g_console.writeString("[VICTORIOS] WARN: VFS outbound replay mismatch\n");
+        writeKernelConsole("[VICTORIOS] WARN: VFS outbound replay mismatch\n");
         return victorios::abi::kErrIo;
     }
     if ((replay.dataSlot >= 0) && (replay.replyDataLen > 0U) && (kernelState().activePageBackend != nullptr)) {
@@ -450,7 +450,7 @@ int64_t commitVotedVfsDecision(const victorios::sys::VotedIpcPlan& plan, size_t 
         return victorios::abi::kErrIo;
     }
     if (qMask != 0U) {
-        g_console.writeString(dec.outcome == victorios::sys::VoteOutcome::SimplexFallback
+        writeKernelConsole(dec.outcome == victorios::sys::VoteOutcome::SimplexFallback
                 ? "[VICTORIOS] Live voted VFS Simplex fallback: OK\n"
                 : "[VICTORIOS] Live voted VFS TMR divergence masked: OK\n");
     }

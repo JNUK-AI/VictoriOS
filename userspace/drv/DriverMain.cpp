@@ -1,4 +1,4 @@
-#include "DriverInternal.hpp"
+#include "DriverPlatformRuntime.hpp"
 
 /// @brief Return the singleton static driver server context stored in `.bss`.
 /// @return Mutable reference to the driver server context.
@@ -263,10 +263,8 @@ static void processCanonicalChar(DriverContext& ctx, char norm) noexcept
 }
 
 /// @brief Process one input byte through raw queuing or canonical line editing.
-/// @param ctx Active driver server context.
-/// @param ch Received ASCII byte.
-/// @satisfies VICTORIOS-VTY-004-01
-static void processInputByte(DriverContext& ctx, char ch) noexcept
+/// @satisfies VICTORIOS-SRV-DRV-001-07
+void processInputByte(DriverContext& ctx, char ch) noexcept
 {
     if (ctx.overlayActive) {
         if (ch == '\x1b')
@@ -497,7 +495,7 @@ static bool dispatchFbInputRequest(
         rep.regs[0] = handleInputPoll(ctx);
         return true;
     default:
-        return false;
+        return dispatchPlatformDriverOp(ctx, req, rep);
     }
 }
 
@@ -601,14 +599,12 @@ static int64_t replyAndReceiveDriver(bool hasPendingReply, const victorios::ipc:
 {
     if (!hasPendingReply)
         return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
-    if ((timeoutTicks == 0ULL) && (pendingRep.transferCapSlot == victorios::ipc::kInvalidCapSlot))
-        return victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req);
+    if (pendingRep.transferCapSlot == victorios::ipc::kInvalidCapSlot)
+        return victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req, timeoutTicks);
     if (victorios::user::sysIpcReply(&pendingRep) != 0LL)
         return victorios::abi::kErrIo;
-    if (pendingRep.transferCapSlot != victorios::ipc::kInvalidCapSlot) {
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
-        (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
-    }
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
+    (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
     return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
 }
 
@@ -624,6 +620,7 @@ static void reinitHardwareAfterPromote(DriverContext& ctx) noexcept
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - optional PS/2 mouse may be absent
         (void)ctx.mouse.initialize();
     }
+    reinitPlatformDevicesAfterPromote();
 }
 
 /// @brief Refresh the kernel redundancy heartbeat and return the recommended idle receive timeout.
@@ -726,6 +723,8 @@ static void ensureDrvPromotedReady(DriverContext& ctx, bool forcePromoted) noexc
         if ((rc == victorios::abi::kErrTimedOut) || (rc == victorios::abi::kErrIntr)) {
             hasPendingReply = false;
             ensureDrvPromotedReady(ctx, rc == victorios::abi::kErrIntr);
+            if (rc == victorios::abi::kErrTimedOut)
+                pollAllPlatformIrqSlots();
             idleTimeoutTicks = refreshDriverHeartbeat();
             continue;
         }
@@ -781,6 +780,7 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
 
     ctx.keyboard.initialize();
     initOptionalFramebuffer(ctx);
+    initOptionalPlatformDevices();
     if (ctx.interactiveMode || ctx.fbConsole.isActive())
         (void)ctx.mouse.initialize();
 

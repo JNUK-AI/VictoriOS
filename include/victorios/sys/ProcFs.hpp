@@ -1,6 +1,7 @@
 #pragma once
 
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/ipc/PlatformProtocol.hpp"
 #include "victorios/sys/ProcessTable.hpp"
 #include "victorios/types/Freestanding.hpp"
 
@@ -48,7 +49,10 @@ enum class ProcPathKind : uint8_t {
     Redundancy = 15U,
     /// @brief Global `/proc/edac_badram` persisted bad-RAM quarantine list.
     /// @satisfies VICTORIOS-EDAC-004-05
-    EdacBadRam = 16U
+    EdacBadRam = 16U,
+    /// @brief Global `/proc/ras` platform `RAS`, `ECAM`, `MSI`, and failover telemetry file.
+    /// @satisfies VICTORIOS-SRV-VFS-001-07
+    Ras = 17U
 };
 
 /// @brief Freestanding `/proc` path parser and text formatter for `top`, `ps`, `free`, and `uptime`.
@@ -209,6 +213,8 @@ public:
             return ProcPathKind::Redundancy;
         if (viewEquals(rel, "edac_badram"))
             return ProcPathKind::EdacBadRam;
+        if (viewEquals(rel, "ras"))
+            return ProcPathKind::Ras;
         return ProcPathKind::None;
     }
 
@@ -492,6 +498,49 @@ public:
         return pos;
     }
 
+    /// @brief Format `/proc/ras` key-value lines from `PlatformRasSnapshot`.
+    /// @param info Snapshot returned by `VfsOp::RasGetReport`.
+    /// @param out Destination character buffer.
+    /// @param cap Byte capacity of `out`.
+    /// @return Formatted byte length excluding null terminator.
+    /// @satisfies VICTORIOS-SRV-VFS-001-07
+    static size_t formatRasInfo(const victorios::ipc::PlatformRasSnapshot& info, char* out, size_t cap) noexcept
+    {
+        size_t pos = 0U;
+        appendText(out, cap, pos, "EcamBus0:           ");
+        appendU64(out, cap, pos, info.ecamBus0);
+        appendText(out, cap, pos, "\nEcamUncore:         ");
+        appendU64(out, cap, pos, info.ecamUncore);
+        appendText(out, cap, pos, "\nIioRasBound:        ");
+        appendU64(out, cap, pos, info.iioRasBound);
+        appendText(out, cap, pos, "\nPcuRasBound:        ");
+        appendU64(out, cap, pos, info.pcuRasBound);
+        appendText(out, cap, pos, "\nImcChannels:        ");
+        appendU64(out, cap, pos, info.imcChannels);
+        appendText(out, cap, pos, "\nIioSeverity:        ");
+        appendU64(out, cap, pos, info.iioSeverity);
+        appendText(out, cap, pos, "\nImcCorrErrors:      ");
+        appendU64(out, cap, pos, info.imcCorrErrors);
+        appendText(out, cap, pos, "\nImcMaxTempC:        ");
+        appendU64(out, cap, pos, info.imcMaxTempC);
+        appendText(out, cap, pos, "\nEhciCount:          ");
+        appendU64(out, cap, pos, info.ehciCount);
+        appendText(out, cap, pos, "\nGpuCount:           ");
+        appendU64(out, cap, pos, info.gpuCount);
+        appendText(out, cap, pos, "\nPlatformMsiMask:    0x");
+        appendHex64Padded16(out, cap, pos, info.platformMsiMask);
+        appendText(out, cap, pos, "\nIrqSlotMask:        0x");
+        appendHex64Padded16(out, cap, pos, info.irqSlotMask);
+        appendText(out, cap, pos, "\nPlatformIrqCount:   ");
+        appendU64(out, cap, pos, info.platformIrqCount);
+        appendText(out, cap, pos, "\nUsbHidEvents:       ");
+        appendU64(out, cap, pos, info.usbHidEvents);
+        appendText(out, cap, pos, "\nPlatformFailovers:  ");
+        appendU64(out, cap, pos, info.platformFailovers);
+        appendText(out, cap, pos, "\n");
+        return pos;
+    }
+
     /// @brief Format `/proc/uptime` as `<seconds>.<centisecs>` pairs from `kTimerHz` ticks.
     /// @param totalTicks Elapsed monotonic timer ticks (`kTimerHz` Hz).
     /// @param out Destination buffer.
@@ -604,9 +653,9 @@ public:
     {
         if ((out.name == nullptr) || (out.cap < 16U))
             return victorios::abi::kErrInvalidArg;
-        static constexpr const char* kFixedNames[7]
-            = { "stat", "meminfo", "loadavg", "uptime", "edac", "redundancy", "edac_badram" };
-        if (entryIndex < 7U) {
+        static constexpr const char* kFixedNames[8]
+            = { "stat", "meminfo", "loadavg", "uptime", "edac", "redundancy", "edac_badram", "ras" };
+        if (entryIndex < 8U) {
             size_t pos = 0U;
             appendText(out.name, out.cap, pos, kFixedNames[entryIndex]);
             out.isDir = false;
@@ -614,7 +663,7 @@ public:
             return static_cast<int64_t>(pos);
         }
 
-        size_t pidOrdinal = entryIndex - 7U;
+        size_t pidOrdinal = entryIndex - 8U;
         for (size_t i = 0U; i < kMaxProcesses; ++i) {
             const ProcessEntry* entry = procs.entryAt(i);
             if ((entry == nullptr)

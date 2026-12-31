@@ -198,7 +198,8 @@ bool populateDrvVtyCapsM6(victorios::ipc::CNode& cnode) noexcept
     constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
     constexpr victorios::ipc::CapabilityKind kIo  = victorios::ipc::CapabilityKind::IoPort;
     if (!cnode.insert(7U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0060U, 1U), 0ULL))
-        || !cnode.insert(8U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U), 0ULL))) {
+        || !cnode.insert(8U, makeM6Cap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U), 0ULL))
+        || !populateDrvPlatformCaps(cnode)) {
         return false;
     }
     constexpr uint32_t kAll = victorios::ipc::kRightAll;
@@ -234,8 +235,8 @@ bool populateM6DeviceCNodes() noexcept
         return false;
     }
     if (st.ioApicReady && (st.nicIrqGsi < victorios::arch::x86_64::kMaxIoApicIrqs)) {
-        st.irqPendingCount[st.nicIrqGsi] = 0ULL;
-        (void)st.ioApic.maskPin(static_cast<uint8_t>(st.nicIrqGsi - st.ioApic.gsiBase()));
+        __atomic_store_n(&st.irqPendingCount[st.nicIrqGsi], 0ULL, __ATOMIC_RELEASE);
+        (void)st.ioApic.maskGsi(st.nicIrqGsi);
         return st.m6CNodes[3].insert(
             5U, makeM6Cap(victorios::ipc::CapabilityKind::Irq, kRw, victorios::ipc::encodeIrqGsi(st.nicIrqGsi), 0ULL));
     }
@@ -431,7 +432,7 @@ bool initM6ServerThreads(victorios::mm::UserAddressSpace<KernelPageBackend>& use
         if (!initUserModuleThread(st.m6Threads[i], userSpace, spec)) {
             return false;
         }
-        configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), i < 2U);
+        configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), false);
         edacRegisterUserPages(st.m6Threads[i].pml4Physical, victorios::mm::EdacDomain::Servers, "");
         (void)m6Supervisor.registerService(static_cast<uint32_t>(i + 1U), static_cast<uint32_t>(i + 1U), 3U);
         (void)m6Supervisor.markStarted(static_cast<uint32_t>(i + 1U), st.m6Threads[i].tid);
@@ -534,7 +535,7 @@ void superviseM6Servers(victorios::mm::UserAddressSpace<KernelPageBackend>& user
         const UserModuleInitSpec spec { st.nextUserTid++, st.kernelPml4Phys, serverMods[i], &st.m6CNodes[i],
             kernelBss().m6KernelStacks[i].top() };
         if (initUserModuleThread(st.m6Threads[i], userSpace, spec)) {
-            configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), i < 2U);
+            configureProtectedServerThread(st.m6Threads[i], static_cast<uint16_t>(1U + i), false);
             (void)m6Supervisor.markStarted(svcId, st.m6Threads[i].tid);
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
             (void)st.scheduler.addThread(&st.m6Threads[i]);

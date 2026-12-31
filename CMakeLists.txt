@@ -101,6 +101,23 @@ endforeach()
 
 find_package(GTest REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+option(VICTORIOS_SKIP_ENV_CHECK "Skip VictoriOS development environment preflight checks" OFF)
+if(NOT VICTORIOS_SKIP_ENV_CHECK)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/check_dev_env.py"
+            --repo-root "${CMAKE_SOURCE_DIR}" --cmake
+        RESULT_VARIABLE VICTORIOS_ENV_CHECK_RC
+        OUTPUT_VARIABLE VICTORIOS_ENV_CHECK_OUT
+        ERROR_VARIABLE VICTORIOS_ENV_CHECK_ERR
+    )
+    if(VICTORIOS_ENV_CHECK_OUT)
+        message(STATUS "${VICTORIOS_ENV_CHECK_OUT}")
+    endif()
+    if(NOT VICTORIOS_ENV_CHECK_RC EQUAL 0)
+        message(FATAL_ERROR "VictoriOS environment preflight failed:\n${VICTORIOS_ENV_CHECK_ERR}")
+    endif()
+endif()
 find_program(DOXYGEN_EXECUTABLE doxygen REQUIRED)
 
 configure_file(
@@ -117,8 +134,13 @@ add_custom_target(
 )
 
 set(CLANG_CXX "/usr/bin/clang++")
-set(LLD_LINK "/usr/bin/lld-link")
-set(LD_LLD "/usr/bin/ld.lld")
+find_program(LLD_LINK NAMES lld-link lld-link-22 lld-link-19 REQUIRED)
+find_program(LD_LLD NAMES ld.lld ld.lld-22 ld.lld-19 REQUIRED)
+find_program(MKFS_EXT2 NAMES mkfs.ext2 PATHS /usr/sbin /sbin REQUIRED)
+find_program(MKFS_FAT_BIN NAMES mkfs.fat PATHS /usr/sbin /sbin)
+if(NOT MKFS_FAT_BIN)
+    set(MKFS_FAT_BIN "mkfs.fat")
+endif()
 
 # ---------------------------------------------------------------------------
 # Host Unit Tests (Tier 1 TDD)
@@ -167,6 +189,7 @@ add_executable(victorios_host_tests
     tests/host/LinkMapTest.cpp
     tests/host/LoaderOpsTest.cpp
     tests/host/LocalApicTest.cpp
+    tests/host/MachineCheckTest.cpp
     tests/host/LoopbackSocketTest.cpp
     tests/host/NetProtocolsTest.cpp
     tests/host/NetStackTest.cpp
@@ -174,6 +197,7 @@ add_executable(victorios_host_tests
     tests/host/OwnershipTest.cpp
     tests/host/PageTableTest.cpp
     tests/host/PciTest.cpp
+    tests/host/PcieEcamTest.cpp
     tests/host/PhysicalAllocatorTest.cpp
     tests/host/IpcSyscallOpsTest.cpp
     tests/host/PipeTest.cpp
@@ -195,6 +219,7 @@ add_executable(victorios_host_tests
     tests/host/TarArchiveTest.cpp
     tests/host/UserSpaceTest.cpp
     tests/host/UserStackTest.cpp
+    tests/host/UsbHidBootTest.cpp
     tests/host/VdsoTest.cpp
     tests/host/VfsTest.cpp
     tests/host/MemoryPrimitivesTest.cpp
@@ -334,6 +359,8 @@ set(KERNEL_MEMOPS_OBJ "${CMAKE_BINARY_DIR}/kernel_memops.o")
 set(KERNEL_CPP_UNITS
     KernelMain
     KernelBootServers
+    KernelPlatformDevices
+    KernelPlatformIrqRas
     KernelMm
     KernelEdac
     KernelEdacBootRo
@@ -481,9 +508,11 @@ add_custom_command(
 set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/kernel/KernelInternal.hpp"
     "${CMAKE_SOURCE_DIR}/kernel/KernelDeclarations.hpp"
+    "${CMAKE_SOURCE_DIR}/kernel/KernelPlatformDevices.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Syscall.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/abi/Vdso.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/Descriptors.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/arch/x86_64/MachineCheck.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootBadRam.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/boot/BootInfo.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/elf/AuxVector.hpp"
@@ -501,12 +530,15 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/IommuVtd.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/Pci.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/PcieEcam.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/hal/SerialConsole.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/hal/UsbHidBoot.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ObjectTable.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/PlatformProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SyscallOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/mm/EdacCodecs.hpp"
@@ -612,6 +644,17 @@ set(USER_COMMON_FLAGS
     -Wall -Wextra -Werror -Wpedantic -Wthread-safety
     -I "${CMAKE_SOURCE_DIR}/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/lib"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/storage/intel/c610_ahci/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/include"
+    -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/include"
 )
 
 add_custom_command(
@@ -772,9 +815,11 @@ function(add_user_elf TARGET_VAR OUT_PATH ENTRY_SYM SRC_PATH)
                 "${CMAKE_SOURCE_DIR}/include/victorios/hal/E1000Nic.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/hal/LocalApic.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/hal/PortIo.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/hal/UsbHidBoot.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/CNode.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
+                "${CMAKE_SOURCE_DIR}/include/victorios/ipc/PlatformProtocol.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/mm/Layout.hpp"
                 "${CMAKE_SOURCE_DIR}/include/victorios/mm/PageTable.hpp"
@@ -836,9 +881,59 @@ set(RAMDISK_TAR "${CMAKE_BINARY_DIR}/ramdisk.tar")
 add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverMain.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverFbInput.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformDevices.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformRuntime.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverRasUsbAudioGpu.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverInternal.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformRuntime.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/src/I801Types.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include/smbus/intel/i801/I801Types.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/include/smbus/intel/i801/I801Driver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/src/XhciTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/include/usb/generic/xhci/XhciTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/xhci/include/usb/generic/xhci/XhciDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/src/EhciTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include/usb/generic/ehci/EhciTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/usb/generic/ehci/include/usb/generic/ehci/EhciDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/src/HdaTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/audio/generic/hda/include/audio/generic/hda/HdaPcm.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/src/XeonIioRasTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/include/ras/intel/xeon_iio_ras/XeonIioRasTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_iio_ras/include/ras/intel/xeon_iio_ras/XeonIioRasDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/src/XeonImcEdacTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/include/ras/intel/xeon_imc_edac/XeonImcEdacTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/include/ras/intel/xeon_imc_edac/XeonImcEdacDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/src/XeonPcuRasTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/include/ras/intel/xeon_pcu_ras/XeonPcuRasTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/include/ras/intel/xeon_pcu_ras/XeonPcuRasDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/src/Gk107glMm.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glVbios.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glMm.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glChannels.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glFifo.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDisplay.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glOpenClBridge.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/nvidia/gk107gl/include/gpu/nvidia/gk107gl/Gk107glDriver.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/src/EllesmereTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/src/EllesmereMm.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereVbios.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereMm.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereRings.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDisplay.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereOpenClBridge.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDriver.hpp"
 )
-add_user_elf(blk "${BLK_ELF}" blkServerEntry "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp")
+add_user_elf(blk "${BLK_ELF}" blkServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/blk/BlkMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/storage/intel/c610_ahci/src/C610AhciTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/storage/intel/c610_ahci/include/storage/intel/c610_ahci/C610AhciTypes.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/storage/intel/c610_ahci/include/storage/intel/c610_ahci/C610AhciDriver.hpp"
+)
 add_user_elf(vfs "${VFS_ELF}" vfsServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMain.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsIpcBlockDevice.cpp"
@@ -846,7 +941,12 @@ add_user_elf(vfs "${VFS_ELF}" vfsServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsDevFbInput.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMountProvider.cpp"
 )
-add_user_elf(net "${NET_ELF}" netServerEntry "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp")
+add_user_elf(net "${NET_ELF}" netServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/src/I210Types.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include/net/intel/i210/I210Types.hpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include/net/intel/i210/I210Driver.hpp"
+)
 add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixHelpers.cpp"
@@ -1861,7 +1961,7 @@ add_custom_command(
     OUTPUT "${DISK_IMG}"
     COMMAND ${CMAKE_COMMAND} -E remove -f "${DISK_IMG}"
     COMMAND truncate -s 4M "${DISK_IMG}"
-    COMMAND mkfs.ext2 -b 1024 -F -q "${DISK_IMG}"
+    COMMAND "${MKFS_EXT2}" -b 1024 -F -q "${DISK_IMG}"
     COMMENT "Creating 4 MiB ext2 disk image victorios-disk.img"
     VERBATIM
 )
@@ -1877,7 +1977,7 @@ add_custom_command(
     OUTPUT "${ESP_IMG}"
     COMMAND ${CMAKE_COMMAND} -E remove -f "${ESP_IMG}"
     COMMAND truncate -s 64M "${ESP_IMG}"
-    COMMAND mkfs.fat -F 32 "${ESP_IMG}"
+    COMMAND "${MKFS_FAT_BIN}" -F 32 "${ESP_IMG}"
     COMMAND mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/EFI/VICTORIOS
     COMMAND mcopy -i "${ESP_IMG}" "${BOOTX64_EFI}" ::/EFI/BOOT/BOOTX64.EFI
     COMMAND mcopy -i "${ESP_IMG}" "${KERNEL_ELF}" ::/EFI/VICTORIOS/kernel.elf
@@ -1913,6 +2013,7 @@ add_custom_target(esp_image ALL DEPENDS "${ESP_IMG}")
 # ---------------------------------------------------------------------------
 enable_testing()
 
+add_subdirectory(userspace/drivers)
 add_subdirectory(userspace/libs)
 
 add_test(NAME host_unit_tests COMMAND victorios_host_tests)
@@ -1937,6 +2038,16 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_fault_injection.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME qemu_i210_net_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_i210_net.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME qemu_platform_drivers_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_platform_drivers.py" "${CMAKE_BINARY_DIR}"
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -1947,18 +2058,12 @@ vanguard_register_gates(
 )
 
 set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")
-set_tests_properties(sse_tests DIRECTORY userspace/libs/sse PROPERTIES LABELS "unit")
-set_tests_properties(json_tests DIRECTORY userspace/libs/json PROPERTIES LABELS "unit")
-set_tests_properties(http_tests DIRECTORY userspace/libs/http PROPERTIES LABELS "unit")
-set_tests_properties(gguf_tests DIRECTORY userspace/libs/gguf PROPERTIES LABELS "unit")
-set_tests_properties(tokenizer_tests DIRECTORY userspace/libs/tokenizer PROPERTIES LABELS "unit")
-set_tests_properties(speculative_tests DIRECTORY userspace/libs/speculative PROPERTIES LABELS "unit")
-set_tests_properties(compute_tests DIRECTORY userspace/libs/compute PROPERTIES LABELS "unit")
-set_tests_properties(opencl_tests DIRECTORY userspace/libs/opencl PROPERTIES LABELS "unit")
 set_tests_properties(qemu_uefi_boot_test PROPERTIES LABELS "smoke" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_fault_injection_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_i210_net_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_platform_drivers_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)

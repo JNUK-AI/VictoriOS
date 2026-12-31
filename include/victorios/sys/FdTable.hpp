@@ -44,7 +44,13 @@ enum class FdKind : uint8_t {
     /// @brief Raw keyboard and `PS/2` mouse input stream descriptor (`/dev/input0`).
     InputDevice = 14U,
     /// @brief Pollable external Ring-3 `VFS` mount-provider descriptor.
-    MountProvider = 15U
+    MountProvider = 15U,
+    /// @brief `HDA` `PCM` audio stream character device descriptor (`/dev/audio0`).
+    /// @satisfies VICTORIOS-SRV-POSIX-001-77
+    AudioDevice = 16U,
+    /// @brief `GPU` compute and scanout character device descriptor (`/dev/gpu*`, `/dev/ellesmere0`).
+    /// @satisfies VICTORIOS-SRV-POSIX-001-78
+    GpuDevice = 17U
 };
 
 /// @brief Seek origin constant matching `SEEK_SET`.

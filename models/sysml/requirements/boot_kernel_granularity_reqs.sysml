@@ -311,4 +311,94 @@ package VictoriosBootKernelGranularityRequirements {
         }
         doc /* The kernel BSS header shall hold guarded stacks, cache-flush helpers, and static kernel buffers cleanly. */
     }
+
+    requirement def <'VICTORIOS-SMP-001-24'> KernelMainIoApicRouterLeaf24 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 11.4";
+            normType = "shall";
+        }
+        doc /* The kernel startup unit shall map and initialise all discovered IOAPIC controllers safely. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-25'> KernelIrqMcaLeaf25 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 16.3";
+            normType = "shall";
+        }
+        doc /* The kernel interrupt unit shall scan MCA banks and log machine-check records before halting. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-26'> KernelPlatformDevicesLeaf26 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 10.4 / PCIe / xHCI / EHCI / HDA";
+            normType = "shall";
+        }
+        doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for SMBus, xHCI, EHCI, and HDA devices. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-27'> KernelGk107glProbeLeaf27 {
+        @NormativeRef {
+            'standard' = "NVIDIA Open GPU Documentation";
+            volume = "GK107 / NVE7";
+            clause = "PCIe BAR0 / VT-d Isolation";
+            normType = "shall";
+        }
+        doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for GK107GL GPU devices. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-28'> KernelEllesmereProbeLeaf28 {
+        @NormativeRef {
+            'standard' = "AMD Polaris / Ellesmere Register Reference";
+            volume = "GFX8 / Polaris 10";
+            clause = "PCIe BAR5 / BAR2 / VT-d Isolation";
+            normType = "shall";
+        }
+        doc /* The kernel platform probe unit shall discover, isolate via VT-d, and mint capabilities for AMD Ellesmere GPU devices. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-29'> KernelPlatformMcfgRasLeaf29 {
+        @NormativeRef {
+            'standard' = "PCI Firmware Specification";
+            volume = "Rev. 3.2";
+            clause = "Sec. 4.1";
+            normType = "shall";
+        }
+        doc /* The kernel platform RAS unit shall register read-only MCFG ECAM frames and probe Xeon RAS functions. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-30'> KernelPlatformMsiIrqLeaf30 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3A";
+            clause = "Sec. 10.11";
+            normType = "shall";
+        }
+        doc /* The kernel platform IRQ unit shall allocate MSI or high-GSI routes and mint Irq capabilities. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-31'> KernelDualEhciAndNicLeaf31 {
+        @NormativeRef {
+            'standard' = "Intel I210 Ethernet Controller Datasheet";
+            volume = "Rev. 3.7";
+            clause = "PCIe Function Discovery";
+            normType = "shall";
+        }
+        doc /* The kernel probe units shall attach dual EHCI controllers and select among discovered I210 NIC ports. */
+    }
+
+    requirement def <'VICTORIOS-SMP-001-32'> KernelPlatformDevicesHeaderLeaf32 {
+        @NormativeRef {
+            'standard' = "PCI Local Bus Specification";
+            volume = "Rev. 3.0";
+            clause = "Sec. 6.2";
+            normType = "shall";
+        }
+        doc /* The KernelPlatformDevices header shall declare platform device state, probing, and capability helpers. */
+    }
 }

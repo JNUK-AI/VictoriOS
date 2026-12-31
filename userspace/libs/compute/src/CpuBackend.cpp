@@ -785,7 +785,12 @@ std::expected<void, ErrorCode> CpuBackend::kNormRopeKvStore(const KNormRopeKvSto
     if (res)
         res = kvCacheAppendBatch({ kCache, vCache, *tmpId, vIn, posStart, kvDim, batch, kvType });
     // misra-cpp23-exempt: MISRA-M23-004 (std-expected) - releases temporary Backend buffer via virtual free
-    (void)free(*tmpId);
+    const std::expected<void, ErrorCode> freeRes = free(*tmpId);
+    if (!freeRes) {
+        if (res) {
+            res = freeRes;
+        }
+    }
     return res;
 }
 

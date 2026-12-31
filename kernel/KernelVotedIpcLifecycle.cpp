@@ -219,7 +219,7 @@ void reclaimSingleVotedReplica(uint8_t slot) noexcept
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         discardFpuOwnerIfMatching(&tcb);
         if (!st.scheduler.removeExitedThread(tcb.tid)) {
-            g_console.writeString("[VICTORIOS] WARN: voted net replica already removed\n");
+            writeKernelConsole("[VICTORIOS] WARN: voted net replica already removed\n");
         }
     }
     edacUnregisterAddressSpace(tcb.pml4Physical);
@@ -412,7 +412,7 @@ void serviceVotedNetQuarantine() noexcept
         stopVotedReplica(r, -1LL);
         if (__atomic_load_n(&votedNetThreadForSlot(r).onCpu, __ATOMIC_ACQUIRE) == 0U) {
             reclaimSingleVotedReplica(r);
-            g_console.writeString("[VICTORIOS] Live voted net replica quarantined: OK\n");
+            writeKernelConsole("[VICTORIOS] Live voted net replica quarantined: OK\n");
         } else {
             retryMask
                 = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | (1U << static_cast<unsigned int>(r)));
@@ -512,7 +512,7 @@ void maybeInjectLiveVotedNetUeFault() noexcept
     if (!plantServerUeForScrub(votedNetThreadForSlot(1U).pml4Physical)) {
         failBoot("[VICTORIOS] Live voted net EDAC fault plant (scrub): FAIL\n");
     }
-    g_console.writeString("[VICTORIOS] Live voted net EDAC fault planted (scrub): OK\n");
+    writeKernelConsole("[VICTORIOS] Live voted net EDAC fault planted (scrub): OK\n");
 }
 
 /// @brief Reclaim extra voted `net.elf` `EDAC`, scheduler, FPU, and `PML4` state after AP drain.

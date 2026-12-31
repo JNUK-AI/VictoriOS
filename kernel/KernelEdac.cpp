@@ -37,7 +37,7 @@ void attachEdacQuarantine(const victorios::boot::BootInfo* bootInfo, victorios::
         }
     }
     if (!pmm.attachQuarantineBitmap(span, dynPhys)) {
-        g_console.writeString("[VICTORIOS] EDAC quarantine attach: FAIL\n");
+        writeKernelConsole("[VICTORIOS] EDAC quarantine attach: FAIL\n");
     }
 }
 
@@ -76,7 +76,7 @@ void handleEdacUeAction(victorios::sched::ThreadControlBlock* cur, victorios::ar
     const bool isUser  = (cur != nullptr) && cur->isUser;
     const bool cutover = isUser && redundancyNotifyEdacUe(cur->pml4Physical);
     if (cutover) {
-        g_console.writeString("[VICTORIOS] EDAC #PF UE->redundancy cutover: OK\n");
+        writeKernelConsole("[VICTORIOS] EDAC #PF UE->redundancy cutover: OK\n");
     }
     if (victorios::sys::shouldPanicOnEdacUe(policy, cutover)) {
         failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC error\n");
@@ -89,7 +89,7 @@ void handleEdacUeAction(victorios::sched::ThreadControlBlock* cur, victorios::ar
         deliverUserEdacSigBus(cur, frame, pageVirt);
         return;
     }
-    g_console.writeString("[VICTORIOS] EDAC UE logged\n");
+    writeKernelConsole("[VICTORIOS] EDAC UE logged\n");
 }
 
 /// @brief Copy `oldPhys` into `newPhys` and atomically swap the leaf mapping (returns false on mismatch).
@@ -159,7 +159,7 @@ void migratePrimarySlotFrame(size_t slotIdx) noexcept
         [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldPhys);
     }
     if (wasReadOnly) {
-        g_console.writeString("[VICTORIOS] Live EDAC CE->migrate->quarantine: OK\n");
+        writeKernelConsole("[VICTORIOS] Live EDAC CE->migrate->quarantine: OK\n");
     }
 }
 
@@ -279,7 +279,7 @@ void deliverUserEdacSigBusFromScrub(uint64_t uePml4, uint64_t ueVirt) noexcept
     st.signalLock.unlock();
     if (queued) {
         kickAllAps();
-        g_console.writeString("[VICTORIOS] EDAC scrub UE->SIGBUS: OK\n");
+        writeKernelConsole("[VICTORIOS] EDAC scrub UE->SIGBUS: OK\n");
     }
 }
 
@@ -333,7 +333,7 @@ void notifyScrubUeBatch(
     for (size_t i = 0U; i < ueCount; ++i) {
         const bool cutover = redundancyNotifyEdacUeNonBlocking(uePml4s[i]);
         if (cutover) {
-            g_console.writeString("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK\n");
+            writeKernelConsole("[VICTORIOS] EDAC scrub UE->redundancy cutover: OK\n");
         }
         if (victorios::sys::shouldPanicOnEdacUe(uePolicies[i], cutover)) {
             failBoot("[VICTORIOS] PANIC: uncorrectable software EDAC scrub error\n");
@@ -382,7 +382,7 @@ void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::typ
         st.edacKernelCanary.write(kEdacCanaryMagic);
     }
     st.edacInitialized = true;
-    g_console.writeString("[VICTORIOS] EDAC: OK\n");
+    writeKernelConsole("[VICTORIOS] EDAC: OK\n");
 }
 
 /// @brief Check whether a leaf page entry qualifies for automatic `EDAC` registration.
@@ -694,7 +694,7 @@ void maybeInjectLiveUserSigBusFault() noexcept
         }
     }
     if (planted) {
-        g_console.writeString("[VICTORIOS] Live user CRC32C EDAC fault planted (scrub): OK\n");
+        writeKernelConsole("[VICTORIOS] Live user CRC32C EDAC fault planted (scrub): OK\n");
     }
 }
 
@@ -738,24 +738,48 @@ void edacUnregisterAddressSpace(uint64_t pml4Phys) noexcept
     [[maybe_unused]] const size_t n = kernelBss().edacTracker.unregisterAddressSpace(pml4Phys, *st.activePageBackend);
 }
 
+/// @brief Process hardware `EDAC` telemetry forwarding and frame quarantine from `drv.elf`.
+/// @param cur Active calling thread.
+/// @param frame Saved syscall register frame (`arg2` cumulative `CE`, `arg3` bad frame physical address).
+/// @return Zero on success, or negative kernel errno.
+/// @satisfies VICTORIOS-EDAC-003-07
+static int64_t handlePlatformEdacForward(
+    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
+{
+    if (!isDrvServerThread(cur)) {
+        return victorios::abi::kErrPerm;
+    }
+    KernelState& st = kernelState();
+    uint64_t curCe  = __atomic_load_n(&st.hwEdacForwardedCe, __ATOMIC_RELAXED);
+    for (uint32_t attempt = 0U; (attempt < 16U) && (frame->arg2 > curCe); ++attempt) {
+        if (__atomic_compare_exchange_n(
+                &st.hwEdacForwardedCe, &curCe, frame->arg2, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            break;
+        }
+    }
+    const uint64_t badPhys = frame->arg3;
+    if ((badPhys != 0ULL) && ((badPhys & (mm::kPageSize4K - 1ULL)) == 0ULL) && (st.activePageBackend != nullptr)) {
+        smp::ScopedLockGuard pmmGuard(st.pmmLock);
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
+        [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(badPhys);
+    }
+    return 0LL;
+}
+
 /// @brief Copy live `EdacTelemetry` counters into the Ring-3 buffer requested by `SyscallNumber::EdacInfo`.
 /// @satisfies VICTORIOS-EDAC-003-05
 int64_t handleEdacInfo(
     const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
 {
     KernelState& st = kernelState();
-    if ((cur == nullptr) || !cur->isUser || (st.activePageBackend == nullptr)) {
+    if ((cur == nullptr) || !cur->isUser || (st.activePageBackend == nullptr))
         return victorios::abi::kErrInvalidArg;
-    }
-    if (frame->arg1 == 1ULL) {
+    if (frame->arg0 == 0ULL)
+        return (frame->arg1 == 1ULL) ? handlePlatformEdacForward(cur, frame) : 0LL;
+    if (frame->arg1 == 1ULL)
         return handleEdacBadFramesQuery(cur, frame);
-    }
-    if (frame->arg0 == 0ULL) {
-        return 0LL;
-    }
-    if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg0, sizeof(victorios::abi::EdacTelemetry))) {
+    if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg0, sizeof(victorios::abi::EdacTelemetry)))
         return victorios::abi::kErrFault;
-    }
     uint64_t quarantined = 0ULL;
     {
         smp::ScopedLockGuard pmmGuard(st.pmmLock);
@@ -766,7 +790,7 @@ int64_t handleEdacInfo(
         smp::ScopedLockGuard edacGuard(st.edacLock);
         info = kernelBss().edacTracker.telemetry(quarantined, mm::EdacConfigParser::encodeActiveFlags(st.edacConfig));
     }
+    info.totalCe += __atomic_load_n(&st.hwEdacForwardedCe, __ATOMIC_RELAXED);
     return copyToUser(frame->arg0, &info, sizeof(info)) ? 0LL : victorios::abi::kErrFault;
 }
-
 } // namespace victorios::kernel

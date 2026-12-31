@@ -14,6 +14,17 @@ package VictoriosArchitecture {
     private import SpeculativeBlocks::*;
     private import ComputeBlocks::*;
     private import OpenCLBlocks::*;
+    private import I801Blocks::*;
+    private import C610AhciBlocks::*;
+    private import I210Blocks::*;
+    private import XhciBlocks::*;
+    private import EhciBlocks::*;
+    private import HdaBlocks::*;
+    private import EllesmereBlocks::*;
+    private import Gk107glBlocks::*;
+    private import XeonIioRasBlocks::*;
+    private import XeonImcEdacBlocks::*;
+    private import XeonPcuRasBlocks::*;
 
     port def SyscallPort {
         doc /* Fast x86_64 syscall/sysret entry port into the microkernel. */
@@ -55,7 +66,7 @@ package VictoriosArchitecture {
     }
 
     part def Microkernel {
-        doc /* Higher-half -O2 x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with shared read-only vDSO clock page (seqlock-synchronised), lock-free syscall exit signal check, IF=0 register-only IpcCallFast (59) and IpcReplyRecvFast (60), per-CNode seqlock capability snapshots, direct-switch IPC handoff, O(1) ObjectTable endpoint lookup, 128-slot endpoint queues, 128-entry pending destroy PML4 pool, 136-entry PCID pool, true blocking WaitTid, striped g_vmLocks[16], epoch-gated reclaim, adaptive CPU 0 co-scheduling, same-CPU server FPU deferral, -fstack-protector-strong, %gs:16 cpuId, batched CR3-filtered TLB shootdowns with PCID NOFLUSH switching, per-endpoint L3 locks, multi-core AP scheduling with onCpu handoff, IF=1 g_execLock, g_consoleLock, ElfRoPageCache, lazy CoW zero-page .bss, IpcReplyRecv (58), lockstep CoW cloning, raw full-page ELF loads, per-CPU FS_BASE/CR3 caches, conditional secure-exec SHA-256, cached ELF64 relocations, zeroised 8 kB SharedIpcBuffer pools, etc/skip_selftests, kFlagRelroSealed, 256 MB shared regions, and RLIMIT hard ceilings. */
+        doc /* Higher-half -O2 x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with shared read-only vDSO clock page (seqlock-synchronised), lock-free syscall exit signal check, IF=0 register-only IpcCallFast (59) and timeout-capable IpcReplyRecvFast (60), lock-free non-blocking IrqWait fast path, per-CNode seqlock capability snapshots, direct-switch IPC handoff, O(1) ObjectTable endpoint lookup, 128-slot endpoint queues, 128-entry pending destroy PML4 pool, 136-entry PCID pool, true blocking WaitTid, striped g_vmLocks[16], epoch-gated reclaim, adaptive CPU 0 co-scheduling, same-CPU server FPU deferral, -fstack-protector-strong, %gs:16 cpuId, batched CR3-filtered TLB shootdowns with PCID NOFLUSH switching, per-endpoint L3 locks, multi-core AP scheduling with onCpu handoff, IF=1 g_execLock, g_consoleLock, ElfRoPageCache, lazy CoW zero-page .bss, IpcReplyRecv (58), lockstep CoW cloning, raw full-page ELF loads, per-CPU FS_BASE/CR3 caches, conditional secure-exec SHA-256, cached ELF64 relocations, zeroised 8 kB SharedIpcBuffer pools, etc/skip_selftests, kFlagRelroSealed, 256 MB shared regions, and RLIMIT hard ceilings. */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         part layout : UserAddressSpaceLayout;
@@ -81,7 +92,7 @@ package VictoriosArchitecture {
     }
 
     part def DriverServer {
-        doc /* Hardware serial console, GOP framebuffer VT100 VTY with /dev/fb0 handoff, UK PS/2 keyboard and mouse /dev/input0 events, Copilot diagnostics, CMOS RTC, and read-only ramdisk server (userspace/drv/DriverMain.cpp). */
+        doc /* Hardware serial console, GOP framebuffer VT100 VTY with /dev/fb0 handoff, UK PS/2 keyboard and mouse /dev/input0 events, Copilot diagnostics, CMOS RTC, vDSO tick sampling, tick-gated USB IRQ polling, fused timeout reply-receive IPC, and read-only ramdisk server (userspace/drv/DriverMain.cpp). */
         port syscall : SyscallPort;
         port ipc : IpcEndpointPort;
         port supervise : SupervisionPort;
@@ -146,6 +157,10 @@ package VictoriosArchitecture {
         doc /* Sovereign static-PIE multi-call XCU utilities, /bin/sh, and POSIX.1-2024 userland applications. */
     }
 
+    part def VerificationHarness {
+        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py) and parallel CTest gate scheduler (CMakeLists.txt) with dependency, QEMU lock, processor slot, and verified matrix reuse controls. */
+    }
+
     part def ExternalUserspaceLibraries {
         doc /* Isolated hosted C++23 libraries under userspace/libs/ with local models and proofs. */
         part sse : SSEStreamEncoder;
@@ -160,8 +175,19 @@ package VictoriosArchitecture {
         part opencl : OpenCLComputeBackend;
     }
 
-    part def VerificationHarness {
-        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py) and parallel CTest gate scheduler (CMakeLists.txt) with dependency, QEMU lock, processor slot, and verified matrix reuse controls. */
+    part def ExternalUserspaceDrivers {
+        doc /* Isolated freestanding Ring-3 device drivers under userspace/drivers/ with local models and proofs. */
+        part i801 : I801SmbusController;
+        part c610_ahci : C610AhciController;
+        part i210 : I210Controller;
+        part xhci : XhciController;
+        part ehci : EhciController;
+        part hda : HdaController;
+        part ellesmere : EllesmereController;
+        part gk107gl : Gk107glController;
+        part xeon_iio_ras : XeonIioRasController;
+        part xeon_imc_edac : XeonImcEdacController;
+        part xeon_pcu_ras : XeonPcuRasController;
     }
 
     part def ModuleDagSpec {
@@ -191,8 +217,9 @@ package VictoriosArchitecture {
         part servers : UserspaceServers;
         part libc : InTreeLibc;
         part userland : PosixUserland;
-        part libs : ExternalUserspaceLibraries;
         part verificationHarness : VerificationHarness;
+        part libs : ExternalUserspaceLibraries;
+        part drivers : ExternalUserspaceDrivers;
     }
 
     part victorios : VictoriOsSystem;

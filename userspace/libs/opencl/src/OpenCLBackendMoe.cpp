@@ -127,7 +127,7 @@ struct MoeGroupedKernels {
     } else {
         // Keep default rowsPerWg = 4 for small row counts or few experts.
     }
-    return (rows + rowsPerWg - 1U) / rowsPerWg;
+    return detail::ceilDiv(rows, rowsPerWg);
 }
 
 /// @brief Computes global X launch size for 128-thread grouped MoE kernels (`OCL-005-28`).
@@ -406,7 +406,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeMatVec(const compute::
     if ((params.cols % spec.blockElems) != 0)
         return std::unexpected(compute::ErrorCode::InvalidShape);
     const std::size_t groupSize = moeGroupSize(params.xGroupSize, params.xStrided, params.activeCount);
-    const std::size_t xTokens   = (params.activeCount + groupSize - 1) / groupSize;
+    const std::size_t xTokens   = detail::ceilDiv(params.activeCount, groupSize);
     ClMem dB                    = nullptr;
     ClMem wB                    = nullptr;
     ClMem xB                    = nullptr;
@@ -471,7 +471,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeFusedSwiGlu(
     if ((params.cols % 256) != 0)
         return std::unexpected(compute::ErrorCode::InvalidShape);
     const std::size_t effTopK = (params.topK > 0) ? params.topK : params.activeCount;
-    const std::size_t xTokens = (params.activeCount + effTopK - 1) / effTopK;
+    const std::size_t xTokens = detail::ceilDiv(params.activeCount, effTopK);
     ClMem dB                  = nullptr;
     ClMem gB                  = nullptr;
     ClMem uB                  = nullptr;
@@ -510,7 +510,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeMatVecTiered(
     if ((params.cols % spec.blockElems) != 0)
         return std::unexpected(compute::ErrorCode::InvalidShape);
     const std::size_t groupSize = moeGroupSize(params.xGroupSize, params.xStrided, params.activeCount);
-    const std::size_t xTokens   = (params.activeCount + groupSize - 1) / groupSize;
+    const std::size_t xTokens   = detail::ceilDiv(params.activeCount, groupSize);
     ClMem dB                    = nullptr;
     ClMem wvB                   = nullptr;
     ClMem whB                   = nullptr;
@@ -554,7 +554,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeFusedSwiGluTiered(
     if ((params.cols % 256) != 0)
         return std::unexpected(compute::ErrorCode::InvalidShape);
     const std::size_t effTopK = (params.topK > 0) ? params.topK : params.activeCount;
-    const std::size_t xTokens = (params.activeCount + effTopK - 1) / effTopK;
+    const std::size_t xTokens = detail::ceilDiv(params.activeCount, effTopK);
     ClMem dB                  = nullptr;
     ClMem gvB                 = nullptr;
     ClMem ghB                 = nullptr;
@@ -720,7 +720,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeGroupedFusedSwiGlu(
     if ((!(selKernel != nullptr)) || ((params.cols % 256U) != 0U))
         return fallbackGroupedSwiGlu(*this, params, isTiered);
     const std::size_t effTopK   = (params.topK > 0U) ? params.topK : params.activeCount;
-    const std::size_t xTokens   = (params.activeCount + effTopK - 1U) / effTopK;
+    const std::size_t xTokens   = detail::ceilDiv(params.activeCount, effTopK);
     const GroupedSchedOpt sched = moeScheduleBytes(params.numExperts, params.activeCount);
     if (!sched)
         return std::unexpected(compute::ErrorCode::InvalidSize);
@@ -766,7 +766,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeGroupedMatMul(
     const auto [selKernel, useDedup] = pickGroupedKernel(kernels, params.activeCount, params.numExperts);
     if ((!(selKernel != nullptr)) || ((params.cols % groupedColAlign(params.weightType, useDedup)) != 0U))
         return fallbackGroupedMatMul(*this, params, groupSize, params.expertRemap != compute::invalidBufferId);
-    const std::size_t xTokens   = (params.activeCount + groupSize - 1U) / groupSize;
+    const std::size_t xTokens   = detail::ceilDiv(params.activeCount, groupSize);
     const GroupedSchedOpt sched = moeScheduleBytes(params.numExperts, params.activeCount);
     if (!sched)
         return std::unexpected(compute::ErrorCode::InvalidSize);

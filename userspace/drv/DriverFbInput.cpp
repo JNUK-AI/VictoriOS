@@ -1,4 +1,4 @@
-#include "DriverInternal.hpp"
+#include "DriverPlatformRuntime.hpp"
 
 /// @brief Compact `32 B` wire mirror of `struct fb_info` matching `libc/include/sys/fb.h`.
 /// @satisfies VICTORIOS-CORE-003-05
@@ -26,8 +26,7 @@ static_assert(sizeof(FbInfoWire) == 32U, "FbInfoWire must match struct fb_info l
 /// @satisfies VICTORIOS-CORE-003-12
 static uint64_t sampleInputTicks() noexcept
 {
-    const int64_t ticks = victorios::user::sysGetTicks();
-    return ticks > 0LL ? static_cast<uint64_t>(ticks) : 0ULL;
+    return readDriverTicksFast();
 }
 
 /// @brief Record one raw Set 1 keyboard make or break byte into `ctx.inputQueue`.
@@ -88,6 +87,7 @@ void pollInputHardware(DriverContext& ctx) noexcept
             ctx.keyboard.feedScancode(data);
         }
     }
+    pollPlatformIrqsAndUsbHid(ctx);
 }
 
 /// @brief Handle `DriverOp::FbGetInfo` writing geometry metadata into `ctx.sharedBuf->data`.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 INIT_SCRIPT_VFS_STANDBY_UE = (
     b'echo "vfs-standby-state-ok" > /tmp/pre_cutover.txt || exit 1\n'
-    b"sleep 1\n"
+    b"sleep 2\n"
     b"cat /tmp/pre_cutover.txt\n"
     b"/bin/hello_libc.elf || exit 1\n"
     b"date +%Y\n"

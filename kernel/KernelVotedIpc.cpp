@@ -350,7 +350,7 @@ int64_t commitVotedDecision(const victorios::sys::VotedIpcPlan& plan, size_t wor
         return victorios::abi::kErrIo;
     }
     if (qMask != 0U) {
-        g_console.writeString(dec.outcome == victorios::sys::VoteOutcome::SimplexFallback
+        writeKernelConsole(dec.outcome == victorios::sys::VoteOutcome::SimplexFallback
                 ? "[VICTORIOS] Live voted IPC Simplex fallback: OK\n"
                 : "[VICTORIOS] Live voted IPC TMR divergence masked: OK\n");
     }
@@ -411,9 +411,15 @@ int64_t fanOutVotedShutdown(victorios::sched::ThreadControlBlock* cur, uint64_t 
     const uint8_t cnt = __atomic_load_n(&st.votedNetReplicaCountAtomic, __ATOMIC_ACQUIRE);
     bool live[victorios::sys::kMaxRedundancyReplicas] {};
     {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        for (uint8_t slot = 0U; (slot < cnt) && (slot < victorios::sys::kMaxRedundancyReplicas); ++slot) {
+            live[slot] = (st.votedNetProxy.stateOf(slot) != victorios::sys::VotedReplicaState::Quarantined);
+        }
+    }
+    {
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         for (uint8_t slot = 0U; (slot < cnt) && (slot < victorios::sys::kMaxRedundancyReplicas); ++slot) {
-            live[slot] = votedNetThreadForSlot(slot).state != victorios::sched::ThreadState::Exited;
+            live[slot] = live[slot] && (votedNetThreadForSlot(slot).state != victorios::sched::ThreadState::Exited);
         }
     }
     for (uint8_t slot = 0U; (slot < cnt) && (slot < victorios::sys::kMaxRedundancyReplicas); ++slot) {

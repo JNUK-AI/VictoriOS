@@ -95,8 +95,11 @@ template <typename Fn> [[nodiscard]] bool resolveSymbol(void* handle, const char
         return false;
     }
     // Optional OpenCL 1.2 event sync symbols used by dual-queue async transfers (OCL-003).
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - optional symbol lookup; null pointer disables feature
     (void)resolveSymbol(handle, "clWaitForEvents", api.waitForEvents);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - optional symbol lookup; null pointer disables feature
     (void)resolveSymbol(handle, "clReleaseEvent", api.releaseEvent);
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - optional symbol lookup; null pointer disables feature
     (void)resolveSymbol(handle, "clEnqueueMarkerWithWaitList", api.enqueueMarkerWithWaitList);
     return true;
 }

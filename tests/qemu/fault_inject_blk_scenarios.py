@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 INIT_SCRIPT_BLK_SCRUB = (
-    b"sleep 1\n"
+    b"sleep 2\n"
     b'echo "blk-scrub-ok" > /mnt/blk_probe || exit 1\n'
     b"cat /mnt/blk_probe || exit 1\n"
     b"date +%Y\n"

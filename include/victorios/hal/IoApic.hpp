@@ -241,4 +241,158 @@ private:
     bool m_initialized { false };
 };
 
+/// @brief Maximum hardware IOAPIC controllers managed by `IoApicRouter`.
+inline constexpr size_t kMaxRoutedIoApics = 4U;
+
+/// @brief Multi-IOAPIC Global System Interrupt (`GSI`) router spanning up to `kMaxRoutedIoApics` controllers.
+/// @tparam Mmio 32-bit MMIO transport satisfying `MmioDevice`.
+/// @satisfies VICTORIOS-SMP-001-03
+template <MmioDevice Mmio> class IoApicRouter {
+public:
+    /// @brief Construct an empty IOAPIC router with no registered controllers.
+    constexpr IoApicRouter() noexcept = default;
+
+    /// @brief Clear all registered IOAPIC controllers from this router.
+    void reset() noexcept
+    {
+        for (size_t i = 0U; i < kMaxRoutedIoApics; ++i)
+            m_controllers[i] = IoApic<Mmio> {};
+        m_count = 0U;
+    }
+
+    /// @brief Reset the router and register one primary IOAPIC controller.
+    /// @param mmioBase Mapped virtual base address of the IOAPIC register page.
+    /// @param gsiBase First GSI number managed by this controller.
+    /// @return True when initialisation succeeds cleanly.
+    bool initialize(uintptr_t mmioBase, uint32_t gsiBase = 0U) noexcept
+    {
+        reset();
+        return addController(mmioBase, gsiBase);
+    }
+
+    /// @brief Probe and register an additional IOAPIC controller when its GSI range does not overlap.
+    /// @param mmioBase Mapped virtual base address of the IOAPIC register page.
+    /// @param gsiBase First GSI number managed by this controller.
+    /// @return True when the controller initialises and registers without GSI overlap.
+    bool addController(uintptr_t mmioBase, uint32_t gsiBase = 0U) noexcept
+    {
+        if ((m_count >= kMaxRoutedIoApics) || (mmioBase == 0U))
+            return false;
+        IoApic<Mmio> candidate;
+        if (!candidate.initialize(mmioBase, gsiBase))
+            return false;
+        const uint32_t candEnd = gsiBase + static_cast<uint32_t>(candidate.entryCount());
+        if (candEnd < gsiBase)
+            return false;
+        for (size_t i = 0U; i < m_count; ++i) {
+            const uint32_t existBase = m_controllers[i].gsiBase();
+            const uint32_t existEnd  = existBase + static_cast<uint32_t>(m_controllers[i].entryCount());
+            if ((gsiBase < existEnd) && (existBase < candEnd))
+                return false;
+        }
+        m_controllers[m_count] = candidate;
+        ++m_count;
+        return true;
+    }
+
+    /// @brief Report whether any registered IOAPIC owns `gsi`.
+    /// @param gsi Global System Interrupt number.
+    /// @return True when a registered controller owns `gsi`.
+    bool ownsGsi(uint32_t gsi) const noexcept
+    {
+        return findController(gsi).controller != nullptr;
+    }
+
+    /// @brief Program the redirection entry for `gsi` on its owning IOAPIC controller.
+    /// @param gsi Global System Interrupt number.
+    /// @param config Vector, destination APIC ID, polarity, trigger, and mask settings.
+    /// @return True when the owning controller programmes the pin cleanly.
+    bool routeGsi(uint32_t gsi, const IoApicRouteConfig& config) const noexcept
+    {
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) && match.controller->routeIrq(match.pin, config);
+    }
+
+    /// @brief Mask interrupt delivery for `gsi` on its owning IOAPIC controller.
+    /// @param gsi Global System Interrupt number.
+    /// @return True when masked cleanly, or false when no controller owns `gsi`.
+    bool maskGsi(uint32_t gsi) const noexcept
+    {
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) && match.controller->maskPin(match.pin);
+    }
+
+    /// @brief Unmask interrupt delivery for `gsi` on its owning IOAPIC controller.
+    /// @param gsi Global System Interrupt number.
+    /// @return True when unmasked cleanly, or false when no controller owns `gsi`.
+    bool unmaskGsi(uint32_t gsi) const noexcept
+    {
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) && match.controller->unmaskPin(match.pin);
+    }
+
+    /// @brief Read the 64-bit redirection entry for `gsi`.
+    /// @param gsi Global System Interrupt number.
+    /// @return Encoded redirection entry, or `UINT64_MAX` when unowned.
+    uint64_t readGsiRedirEntry(uint32_t gsi) const noexcept
+    {
+        const ControllerMatch match = findController(gsi);
+        return (match.controller != nullptr) ? match.controller->readRedirEntry(match.pin) : UINT64_MAX;
+    }
+
+    /// @brief Return the number of registered IOAPIC controllers.
+    /// @return Controller count in `[0..kMaxRoutedIoApics]`.
+    size_t controllerCount() const noexcept
+    {
+        return m_count;
+    }
+
+    /// @brief Return the sum of redirection pins across all registered controllers.
+    /// @return Total routed pin capacity.
+    uint32_t totalPins() const noexcept
+    {
+        uint32_t total = 0U;
+        for (size_t i = 0U; i < m_count; ++i)
+            total += static_cast<uint32_t>(m_controllers[i].entryCount());
+        return total;
+    }
+
+    /// @brief Report whether at least one controller is registered and initialised.
+    /// @return True when `m_count > 0U`.
+    bool isInitialized() const noexcept
+    {
+        return m_count > 0U;
+    }
+
+private:
+    /// @brief Lookup result pairing an owning IOAPIC controller with its relative pin index.
+    /// @satisfies VICTORIOS-SMP-001-03
+    struct ControllerMatch {
+        /// @brief Pointer to the owning controller, or nullptr when unowned.
+        const IoApic<Mmio>* controller { nullptr };
+        /// @brief Zero-based pin index inside `controller`.
+        uint8_t pin { 0U };
+    };
+
+    /// @brief Locate the IOAPIC controller and relative pin index owning `gsi`.
+    /// @param gsi Global System Interrupt number.
+    /// @return Matching controller and pin index, or a null pointer when unowned.
+    ControllerMatch findController(uint32_t gsi) const noexcept
+    {
+        for (size_t i = 0U; i < m_count; ++i) {
+            const uint32_t base = m_controllers[i].gsiBase();
+            const uint32_t pins = static_cast<uint32_t>(m_controllers[i].entryCount());
+            if ((gsi >= base) && (gsi - base < pins)) {
+                return ControllerMatch { &m_controllers[i], static_cast<uint8_t>(gsi - base) };
+            }
+        }
+        return ControllerMatch {};
+    }
+
+    /// @brief Registered IOAPIC controller instances.
+    IoApic<Mmio> m_controllers[kMaxRoutedIoApics] {};
+    /// @brief Active controller count stored in `m_controllers`.
+    size_t m_count { 0U };
+};
+
 } // namespace victorios::hal

@@ -417,7 +417,7 @@ void serviceVotedPosixQuarantine() noexcept
         }
         if ((__atomic_load_n(&tcb.onCpu, __ATOMIC_ACQUIRE) == 0U) && drainM6ServerSiblings(tcb.pml4Physical, -1LL)) {
             reclaimSingleVotedPosixReplica(r);
-            g_console.writeString("[VICTORIOS] Live posix Active-Standby failover: OK\n");
+            writeKernelConsole("[VICTORIOS] Live posix Active-Standby failover: OK\n");
         } else {
             retryMask
                 = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | (1U << static_cast<unsigned int>(r)));
@@ -522,7 +522,7 @@ void maybeInjectLiveVotedPosixUeFault() noexcept
     if (!plantServerUeForScrub(st.m6Threads[4].pml4Physical)) {
         failBoot("[VICTORIOS] Live posix Primary EDAC fault plant (scrub): FAIL\n");
     }
-    g_console.writeString("[VICTORIOS] Live posix Primary EDAC fault planted (scrub): OK\n");
+    writeKernelConsole("[VICTORIOS] Live posix Primary EDAC fault planted (scrub): OK\n");
 }
 
 /// @brief Reclaim standby `posix.elf` `EDAC`, scheduler, FPU, and `PML4` state after AP drain.

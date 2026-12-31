@@ -263,7 +263,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::gqaAttentionSparse(
     if (canUseSparseGqaSplitK(m_kGqaSparseSplitKStage1RDNA4, m_kGqaSplitKCombine, params)) {
         const ClUInt splitK          = (params.maxSelected >= 1024) ? 16U : 8U;
         const std::size_t localWaves = detail::sparseLocalWaves(params);
-        const std::size_t groupHeads = ((params.numQHeads + localWaves - 1U) / localWaves) * localWaves;
+        const std::size_t groupHeads = detail::ceilDiv(params.numQHeads, localWaves) * localWaves;
         if (!detail::setArgs(m_lib.api(), m_kGqaSparseSplitKStage1RDNA4, 0, m_gqaPartialOut, m_gqaPartialMax,
                 m_gqaPartialDenom, b[1], b[2], b[3], b[4], b[5], nqh, nkvh, splitK, params.scale, kvt))
             return std::unexpected(compute::ErrorCode::BackendFailure);

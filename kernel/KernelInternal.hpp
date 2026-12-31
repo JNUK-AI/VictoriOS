@@ -5,6 +5,7 @@
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/abi/Vdso.hpp"
 #include "victorios/arch/x86_64/Descriptors.hpp"
+#include "victorios/arch/x86_64/MachineCheck.hpp"
 #include "victorios/boot/BootInfo.hpp"
 #include "victorios/elf/ExecOps.hpp"
 #include "victorios/elf/UserStack.hpp"
@@ -191,47 +192,35 @@ inline constexpr size_t kMaxExecArgs = 32U;
 /// @brief Maximum byte length per `argv` or `envp` string copied by `ExecImage`.
 inline constexpr size_t kMaxExecStrLen = 512U;
 
-/// @brief Convert a numeric virtual address into a typed mutable pointer.
-/// @tparam T Target pointee type.
-/// @param addr Canonical 64-bit virtual address.
-/// @return Typed pointer at `addr`. @satisfies VICTORIOS-SMP-001-13
+/// @brief Convert a numeric virtual address into a typed mutable pointer. @tparam T Target pointee type.
+/// @param addr Canonical 64-bit virtual address. @return Typed pointer at `addr`. @satisfies VICTORIOS-SMP-001-13
 template <typename T> inline T* addrToPtr(uint64_t addr) noexcept
 {
     return __builtin_bit_cast(T*, static_cast<uintptr_t>(addr));
 }
-
-/// @brief Convert a numeric virtual address into a typed read-only pointer.
-/// @tparam T Target pointee type.
-/// @param addr Canonical 64-bit virtual address.
-/// @return Typed const pointer at `addr`. @satisfies VICTORIOS-SMP-001-13
+/// @brief Convert a numeric virtual address into a typed read-only pointer. @tparam T Target pointee type.
+/// @param addr Canonical 64-bit virtual address. @return Typed const pointer at `addr`. @satisfies VICTORIOS-SMP-001-13
 template <typename T> inline const T* addrToConstPtr(uint64_t addr) noexcept
 {
     return __builtin_bit_cast(const T*, static_cast<uintptr_t>(addr));
 }
-
-/// @brief Convert any function pointer into its numeric 64-bit virtual address.
-/// @tparam Fn Function pointer type.
-/// @param fn Function pointer to convert.
-/// @return 64-bit virtual address. @satisfies VICTORIOS-SMP-001-13
+/// @brief Convert any function pointer into its numeric 64-bit virtual address. @tparam Fn Function pointer type.
+/// @param fn Function pointer to convert. @return 64-bit virtual address. @satisfies VICTORIOS-SMP-001-13
 // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - mutates fn through volatile pointer
 template <typename Fn> inline uint64_t funcToAddr(Fn fn) noexcept
 {
     return static_cast<uint64_t>(__builtin_bit_cast(uintptr_t, fn));
 }
-
 /// @brief Interrupt-masking policy for `IrqSpinLock` using `x86_64` `RFLAGS.IF`. @satisfies VICTORIOS-SMP-001-13
 struct X86IrqPolicy {
-    /// @brief Save `RFLAGS` and disable maskable hardware interrupts.
-    /// @return Saved `RFLAGS` register value.
+    /// @brief Save `RFLAGS` and disable maskable hardware interrupts. @return Saved `RFLAGS` register value.
     static uint64_t saveAndDisable() noexcept
     {
         uint64_t flags = 0ULL;
         asm volatile("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
         return flags;
     }
-
-    /// @brief Restore `IF` when it was set in `flags`.
-    /// @param flags Previously saved `RFLAGS` register value.
+    /// @brief Restore `IF` when it was set in `flags`. @param flags Previously saved `RFLAGS` register value.
     static void restore(uint64_t flags) noexcept
     {
         if ((flags & (1ULL << 9U)) != 0ULL) {
@@ -724,12 +713,20 @@ struct KernelState {
     uint64_t nextUserTid { 100ULL };
     /// @brief Active Local Advanced Programmable Interrupt Controller (`LAPIC`) driver instance.
     victorios::hal::LocalApic<victorios::hal::VolatileMmio> lapic {};
-    /// @brief Active IOAPIC driver instance.
-    victorios::hal::IoApic<victorios::hal::VolatileMmio> ioApic {};
+    /// @brief Active IOAPIC router spanning discovered controllers.
+    victorios::hal::IoApicRouter<victorios::hal::VolatileMmio> ioApic {};
     /// @brief True once `ioApic` has mapped and initialised hardware redirection pins.
     bool ioApicReady { false };
     /// @brief Assigned Global System Interrupt (`GSI`) number for the `e1000` `NIC`.
     uint32_t nicIrqGsi { UINT32_MAX };
+    /// @brief Bitmask of `IRQ` indices (`32..62`) delivered via standard `PCI` `MSI`.
+    uint64_t msiAllocatedMask { 0ULL };
+    /// @brief Count of discovered supported `NIC` ports (`0..4`).
+    uint8_t discoveredNicCount { 0U };
+    /// @brief Selected active `NIC` port index (`0..3`).
+    uint8_t activeNicPortIndex { 0U };
+    /// @brief Cumulative hardware-forwarded corrected `ECC` error count from `drv.elf`.
+    uint64_t hwEdacForwardedCe { 0ULL };
     /// @brief Unconsumed hardware interrupt counts indexed by `GSI`.
     volatile uint64_t irqPendingCount[victorios::arch::x86_64::kMaxIoApicIrqs] {};
     /// @brief Total hardware interrupts observed per `GSI`.
@@ -791,5 +788,12 @@ inline uint32_t currentCpuId() noexcept
     uint64_t id = 0ULL;
     asm volatile("mov %%gs:16, %0" : "=r"(id));
     return id < victorios::smp::kMaxSmpCpus ? static_cast<uint32_t>(id) : 0U;
+}
+/// @brief Write a null-terminated kernel log string to `COM1` under `consoleLock`. @param text Log string.
+/// @satisfies VICTORIOS-SMP-001-14
+inline void writeKernelConsole(const char* text) noexcept
+{
+    victorios::smp::ScopedLockGuard conGuard(kernelState().consoleLock);
+    g_console.writeString(text);
 }
 } // namespace victorios::kernel

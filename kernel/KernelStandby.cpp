@@ -20,12 +20,7 @@ inline constexpr uint16_t kDrvStandbyPcid = 136U;
 victorios::ipc::Capability makeStandbyCap(
     victorios::ipc::CapabilityKind kind, uint32_t rights, uint64_t objectId) noexcept
 {
-    return victorios::ipc::Capability {
-        .kind     = kind,
-        .rights   = victorios::ipc::CapabilityRights { rights },
-        .objectId = objectId,
-        .badge    = 0ULL,
-    };
+    return victorios::ipc::Capability { kind, victorios::ipc::CapabilityRights { rights }, objectId, 0ULL };
 }
 
 /// @brief Revoke a single capability slot only when currently populated.
@@ -87,12 +82,12 @@ uint16_t drvPcidForSlot(uint8_t slot) noexcept
 /// @satisfies VICTORIOS-REDUND-003-06
 bool populateClosedStandbyCNode(victorios::ipc::CNode& cnode, const DrvStandbyLaunchSpec& spec) noexcept
 {
-    KernelState& st        = kernelState();
     cnode                  = victorios::ipc::CNode {};
     constexpr uint32_t kRw = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
     const uint64_t cmos    = victorios::ipc::encodeIoPortRange(victorios::hal::kCmosIndexPort, 2U);
     return cnode.insert(1U,
-               makeStandbyCap(victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, st.drvStandbyEpId))
+               makeStandbyCap(
+                   victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightAll, kernelState().drvStandbyEpId))
         && cnode.insert(2U, makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, kRw, spec.vfsDrvFrameId))
         && cnode.insert(3U,
             makeStandbyCap(
@@ -100,30 +95,24 @@ bool populateClosedStandbyCNode(victorios::ipc::CNode& cnode, const DrvStandbyLa
         && cnode.insert(4U, makeStandbyCap(victorios::ipc::CapabilityKind::IoPort, kRw, cmos));
 }
 
-/// @brief Grant `PS/2` and optional `GOP` framebuffer capabilities when promoting Standby `drv.elf`.
+/// @brief Grant `PS/2`, optional `GOP`, and platform capabilities when promoting Standby `drv.elf`.
 /// @param cnode Capability table of the promoted replica slot.
 /// @return True when all hardware output capabilities inserted cleanly.
 /// @satisfies VICTORIOS-REDUND-003-06
 bool grantStandbyHardwareOutputCaps(victorios::ipc::CNode& cnode) noexcept
 {
-    KernelState& st        = kernelState();
-    constexpr uint32_t kRw = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
-    const bool ps2Ok       = cnode.insert(7U,
-                                 makeStandbyCap(victorios::ipc::CapabilityKind::IoPort, kRw,
-                                     victorios::ipc::encodeIoPortRange(0x0060U, 1U)))
-        && cnode.insert(8U,
-            makeStandbyCap(
-                victorios::ipc::CapabilityKind::IoPort, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U)));
-    if (!ps2Ok) {
+    KernelState& st                               = kernelState();
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr victorios::ipc::CapabilityKind kIo  = victorios::ipc::CapabilityKind::IoPort;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    if (!cnode.insert(7U, makeStandbyCap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0060U, 1U)))
+        || !cnode.insert(8U, makeStandbyCap(kIo, kRw, victorios::ipc::encodeIoPortRange(0x0064U, 1U))))
         return false;
-    }
-    if ((st.fbMmioFrameId == 0ULL) || (st.fbInfoFrameId == 0ULL)) {
-        return true;
-    }
-    return cnode.insert(5U,
-               makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightAll, st.fbMmioFrameId))
-        && cnode.insert(6U,
-            makeStandbyCap(victorios::ipc::CapabilityKind::MemoryFrame, victorios::ipc::kRightRead, st.fbInfoFrameId));
+    if ((st.fbMmioFrameId != 0ULL) && (st.fbInfoFrameId != 0ULL)
+        && (!cnode.insert(5U, makeStandbyCap(kMem, victorios::ipc::kRightAll, st.fbMmioFrameId))
+            || !cnode.insert(6U, makeStandbyCap(kMem, victorios::ipc::kRightRead, st.fbInfoFrameId))))
+        return false;
+    return populateDrvPlatformCaps(cnode);
 }
 
 /// @brief Attach the live Primary and Hot-Standby `drv.elf` replicas to `redundancyTable`.
@@ -160,7 +149,7 @@ void revokePrimaryDrvStage(uint8_t slot, bool reportCrashFault) noexcept
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         if (!kernelBss().redundancyTable.reportReplicaFault(
                 kDrvGroupServiceId, slot, victorios::sys::FaultReason::ProcessExit, nowTick)) {
-            g_console.writeString("[VICTORIOS] WARN: drv crash fault report skipped\n");
+            writeKernelConsole("[VICTORIOS] WARN: drv crash fault report skipped\n");
         }
     }
     const size_t epIdx      = st.objectTable.findEndpointIndex(st.drvLiveEpId);
@@ -175,6 +164,8 @@ void revokePrimaryDrvStage(uint8_t slot, bool reportCrashFault) noexcept
         if (!revokeSlotIfPresent(cnode, capSlot))
             failBoot("[VICTORIOS] Primary drv cap revoke: FAIL\n");
     }
+    if (!revokeDrvPlatformCaps(cnode))
+        failBoot("[VICTORIOS] Primary drv platform revoke: FAIL\n");
     victorios::ipc::Endpoint* const ep = validEp ? st.objectTable.endpointAt(epIdx) : nullptr;
     if ((ep != nullptr) && !ep->unlinkThread(&tcb)) {
         tcb.pendingSend      = nullptr;
@@ -213,7 +204,7 @@ bool finalizePrimaryDrvTeardown(uint8_t slot) noexcept
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         discardFpuOwnerIfMatching(&tcb);
         if (!st.scheduler.removeExitedThread(tcb.tid))
-            g_console.writeString("[VICTORIOS] WARN: primary drv already removed\n");
+            writeKernelConsole("[VICTORIOS] WARN: primary drv already removed\n");
     }
     rollbackUnscheduledDrvSlot(tcb);
     return true;
@@ -247,7 +238,7 @@ void promoteStandbyDrvReplica(uint8_t newActiveSlot, bool armRespawn) noexcept
             failBoot("[VICTORIOS] Standby drv wake: FAIL\n");
     }
     kickAllAps();
-    g_console.writeString("[VICTORIOS] Live drv Active-Standby failover: OK\n");
+    writeKernelConsole("[VICTORIOS] Live drv Active-Standby failover: OK\n");
 }
 
 /// @brief Check whether a promoted driver has released `drvStandbyEpId` so respawn can bind it safely.
@@ -374,7 +365,7 @@ void tryRespawnDrvStandby(victorios::mm::UserAddressSpace<KernelPageBackend>& us
     __atomic_store_n(&st.drvStandbyPromotedAtomic, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&st.drvRespawnPending, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     kickAllAps();
-    g_console.writeString("[VICTORIOS] Live drv Hot-Standby respawned: OK\n");
+    writeKernelConsole("[VICTORIOS] Live drv Hot-Standby respawned: OK\n");
 }
 
 /// @brief Flip fault bits inside one tracked `drv.elf` page slot according to its codec.
@@ -704,12 +695,12 @@ void maybeInjectLiveDrvUeFault() noexcept
     if (mode == victorios::sys::LiveFaultInjectMode::PageFault) {
         if (!plantDrvUeForPageFault(primaryPml4, userStackTop))
             failBoot("[VICTORIOS] Live drv Primary EDAC fault plant (pf): FAIL\n");
-        g_console.writeString("[VICTORIOS] Live drv Primary EDAC fault planted (pf): OK\n");
+        writeKernelConsole("[VICTORIOS] Live drv Primary EDAC fault planted (pf): OK\n");
         return;
     }
     if (!plantServerUeForScrub(primaryPml4))
         failBoot("[VICTORIOS] Live drv Primary EDAC fault plant (scrub): FAIL\n");
-    g_console.writeString("[VICTORIOS] Live drv Primary EDAC fault planted (scrub): OK\n");
+    writeKernelConsole("[VICTORIOS] Live drv Primary EDAC fault planted (scrub): OK\n");
 }
 
 /// @brief Stop an unpromoted Hot-Standby `drv.elf` replica before APs drain at Milestone 6 shutdown.
@@ -760,7 +751,7 @@ void reclaimDrvSlotAfterDrain(victorios::sched::ThreadControlBlock& tcb) noexcep
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         discardFpuOwnerIfMatching(&tcb);
         if (!st.scheduler.removeExitedThread(tcb.tid))
-            g_console.writeString("[VICTORIOS] WARN: standby drv already removed\n");
+            writeKernelConsole("[VICTORIOS] WARN: standby drv already removed\n");
     }
     rollbackUnscheduledDrvSlot(tcb);
 }

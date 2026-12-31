@@ -22,8 +22,9 @@ bool isProcTargetValid(victorios::sys::ProcPathKind kind, int32_t pid, int32_t f
     if (kind == victorios::sys::ProcPathKind::None)
         return false;
     if ((kind == victorios::sys::ProcPathKind::Edac) || (kind == victorios::sys::ProcPathKind::Redundancy)
-        || (kind == victorios::sys::ProcPathKind::EdacBadRam))
+        || (kind == victorios::sys::ProcPathKind::EdacBadRam) || (kind == victorios::sys::ProcPathKind::Ras)) {
         return true;
+    }
     if (kind >= victorios::sys::ProcPathKind::PidDir) {
         const victorios::sys::ProcessEntry* entry = posixState().procs.findProcess(pid);
         if ((entry == nullptr)
@@ -138,13 +139,40 @@ static size_t renderEdacBadRamProcFile(char* out, size_t cap) noexcept
     return victorios::sys::ProcFs::formatEdacBadRam(frames, valid, out, cap);
 }
 
-/// @brief Render one `/proc` virtual file into `out` from live counters.
-/// @satisfies VICTORIOS-SRV-POSIX-001-16
-size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
+/// @brief Query and format `/proc/ras` platform telemetry lines into `out`.
+/// @param out Destination character buffer.
+/// @param cap Capacity of `out` in bytes.
+/// @return Formatted byte length excluding trailing null byte.
+/// @satisfies VICTORIOS-SRV-POSIX-001-76
+static size_t renderRasProcFile(char* out, size_t cap) noexcept
 {
-    const int64_t rawTicks        = victorios::user::sysGetTicks();
-    const uint64_t totalTicks     = rawTicks > 0LL ? static_cast<uint64_t>(rawTicks) : 0ULL;
-    const ProcSummaryCounters sum = collectProcSummary();
+    const PosixServerState& st = posixState();
+    victorios::ipc::PlatformRasSnapshot rasInfo {};
+    victorios::ipc::IpcMessage vReq {};
+    victorios::ipc::IpcMessage vRep {};
+    vReq.label = static_cast<uint64_t>(victorios::ipc::VfsOp::RasGetReport);
+    if ((victorios::user::sysIpcCallFast(st.activeVfsEp, &vReq, &vRep) == 0LL)
+        && (static_cast<int64_t>(vRep.regs[0]) == 0LL)) {
+        const size_t wIdx = static_cast<size_t>(st.activeScratchCap - kPosixScratchCapSlot);
+        const victorios::ipc::SharedIpcBuffer* const vfsBuf
+            = st.workerVfsBufs[wIdx < victorios::ipc::kMaxServerWorkers ? wIdx : 0U];
+        if (vfsBuf != nullptr)
+            __builtin_memcpy(&rasInfo, vfsBuf->data, sizeof(rasInfo));
+    }
+    return victorios::sys::ProcFs::formatRasInfo(rasInfo, out, cap);
+}
+
+/// @brief Render one global `/proc` virtual file into `out` from live counters.
+/// @param kind Global `/proc` path classification.
+/// @param sum Aggregate process summary counters.
+/// @param totalTicks Current monotonic kernel tick count.
+/// @param out Destination character buffer.
+/// @param cap Byte capacity of `out`.
+/// @return Byte count written excluding trailing null byte.
+/// @satisfies VICTORIOS-SRV-POSIX-001-76
+static size_t renderGlobalProcFile(victorios::sys::ProcPathKind kind, const ProcSummaryCounters& sum,
+    uint64_t totalTicks, char* out, size_t cap) noexcept
+{
     switch (kind) {
     case victorios::sys::ProcPathKind::Stat:
         return victorios::sys::ProcFs::renderStat(totalTicks, sum.totalUserTicks, sum.totalSysTicks, out, cap);
@@ -160,13 +188,25 @@ size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out,
         return renderRedundancyProcFile(out, cap);
     case victorios::sys::ProcPathKind::EdacBadRam:
         return renderEdacBadRamProcFile(out, cap);
-    case victorios::sys::ProcPathKind::PidStat:
-    case victorios::sys::ProcPathKind::PidStatus:
-    case victorios::sys::ProcPathKind::PidCmdline:
-        return renderPerPidProcFile(kind, pid, out, cap);
+    case victorios::sys::ProcPathKind::Ras:
+        return renderRasProcFile(out, cap);
     default:
         return 0U;
     }
+}
+
+/// @brief Render one `/proc` virtual file into `out` from live counters.
+/// @satisfies VICTORIOS-SRV-POSIX-001-16
+size_t renderProcFile(victorios::sys::ProcPathKind kind, int32_t pid, char* out, size_t cap) noexcept
+{
+    const int64_t rawTicks        = victorios::user::sysGetTicks();
+    const uint64_t totalTicks     = rawTicks > 0LL ? static_cast<uint64_t>(rawTicks) : 0ULL;
+    const ProcSummaryCounters sum = collectProcSummary();
+    if ((kind == victorios::sys::ProcPathKind::PidStat) || (kind == victorios::sys::ProcPathKind::PidStatus)
+        || (kind == victorios::sys::ProcPathKind::PidCmdline)) {
+        return renderPerPidProcFile(kind, pid, out, cap);
+    }
+    return renderGlobalProcFile(kind, sum, totalTicks, out, cap);
 }
 
 /// @brief Populate metadata reply for `/proc/<pid>/fd/<fd>` entries.

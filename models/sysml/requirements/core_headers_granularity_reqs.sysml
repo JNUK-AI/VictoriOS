@@ -532,4 +532,134 @@ package VictoriosCoreHeadersGranularityRequirements {
         doc /* The ExecOps header shall provide core interface declarations for group 02. */
     }
 
+    requirement def <'VICTORIOS-HAL-PCIE-001'> PcieEcamAndMsiFramework {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The PCIe framework shall parse MCFG segments, walk capabilities, and encode MSI descriptors safely. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-01'> PcieEcamAndMsiFrameworkLeaf01 {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The AcpiMcfgParser type shall decode bounded MCFG segment allocations and reject malformed table lengths. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-02'> PcieEcamAndMsiFrameworkLeaf02 {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The PcieEcamSpace type shall compute bounded ECAM offsets and walk capability lists without cycles. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-03'> PcieEcamAndMsiFrameworkLeaf03 {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.2 / 7.7";
+            normType = "shall";
+        }
+        doc /* The PcieMsiEncoder type shall encode LAPIC MSI messages and mask MSI-X entries before programming. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-04'> PcieEcamAndMsiFrameworkLeaf04 {
+        @NormativeRef {
+            'standard' = "PCI Express Base Specification";
+            volume = "Rev. 5.0";
+            clause = "Sec. 7.6 / 7.8.4";
+            normType = "shall";
+        }
+        doc /* The PCIe framework shall traverse extended capabilities safely and snapshot or clear AER registers. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-05'> PcieEcamAndMsiFrameworkLeaf05 {
+        @NormativeRef {
+            'standard' = "PCI Local Bus Specification";
+            volume = "Rev. 3.0";
+            clause = "Sec. 6.8";
+            normType = "shall";
+        }
+        doc /* The PcieMsiEncoder type shall locate standard PCI MSI capabilities and programme 32-bit or 64-bit vectors safely. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-06'> PcieEcamAndMsiFrameworkLeaf06 {
+        @NormativeRef {
+            'standard' = "USB Device Class Definition for HID";
+            volume = "Rev. 1.11";
+            clause = "Appendix B";
+            normType = "shall";
+        }
+        doc /* The UsbHidBoot header shall build bounded control setup packets and parse boot-protocol HID descriptors. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-07'> PcieEcamAndMsiFrameworkLeaf07 {
+        @NormativeRef {
+            'standard' = "USB Device Class Definition for HID";
+            volume = "Rev. 1.11";
+            clause = "Appendix B";
+            normType = "shall";
+        }
+        doc /* The UsbHidBoot header shall decode boot-protocol keyboard and mouse reports into InputEvent records. */
+    }
+
+    requirement def <'VICTORIOS-HAL-PCIE-001-08'> PcieEcamAndMsiFrameworkLeaf08 {
+        @NormativeRef {
+            'standard' = "USB Device Class Definition for HID";
+            volume = "Rev. 1.11";
+            clause = "Appendix B";
+            normType = "shall";
+        }
+        doc /* The UsbHidBoot header shall parse configuration descriptors and extract boot-protocol HID endpoints. */
+    }
+
+    requirement def <'VICTORIOS-ARCH-MCA-001'> MachineCheckArchitectureDecoder {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 16.3 / 16.9";
+            normType = "shall";
+        }
+        doc /* The MachineCheck module shall decode x86_64 MCA banks safely and bound bank scans to 32 entries. */
+    }
+
+    requirement def <'VICTORIOS-ARCH-MCA-001-01'> MachineCheckArchitectureDecoderLeaf01 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 16.3.1 / 16.3.2";
+            normType = "shall";
+        }
+        doc /* The MachineCheck header shall define canonical MSR indices and MCi_STATUS flag masks. */
+    }
+
+    requirement def <'VICTORIOS-ARCH-MCA-001-02'> MachineCheckArchitectureDecoderLeaf02 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 16.9";
+            normType = "shall";
+        }
+        doc /* The MachineCheck decoder shall classify compound MCA error codes and extract fault metadata. */
+    }
+
+    requirement def <'VICTORIOS-ARCH-MCA-001-03'> MachineCheckArchitectureDecoderLeaf03 {
+        @NormativeRef {
+            'standard' = "Intel SDM";
+            volume = "Vol. 3B";
+            clause = "Sec. 16.3 / 16.10";
+            normType = "shall";
+        }
+        doc /* The MachineCheck scanner shall bound MSR bank iteration and isolate raw rdmsr reads. */
+    }
+
 }

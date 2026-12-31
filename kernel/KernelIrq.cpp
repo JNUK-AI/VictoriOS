@@ -261,11 +261,12 @@ void handleHardwareIrq(uint64_t vector) noexcept
     mixInterruptJitter();
     {
         victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
-        if (st.ioApicReady && (gsi >= st.ioApic.gsiBase())) {
-            (void)st.ioApic.maskPin(static_cast<uint8_t>(gsi - st.ioApic.gsiBase()));
+        const bool isMsi = (gsi < 64U) && ((st.msiAllocatedMask & (1ULL << gsi)) != 0ULL);
+        if (st.ioApicReady && !isMsi) {
+            (void)st.ioApic.maskGsi(gsi);
         }
-        st.irqPendingCount[gsi] = st.irqPendingCount[gsi] + 1ULL;
-        st.irqTotalCount[gsi]   = st.irqTotalCount[gsi] + 1ULL;
+        __atomic_fetch_add(&st.irqPendingCount[gsi], 1ULL, __ATOMIC_RELEASE);
+        st.irqTotalCount[gsi] = st.irqTotalCount[gsi] + 1ULL;
     }
     st.lapic.sendEndOfInterrupt();
     {
@@ -712,6 +713,27 @@ static void ensureCanonicalUserReturn(const victorios::arch::x86_64::InterruptFr
     victorios::kernel::haltForever();
 }
 
+/// @brief Scan `MCA` banks and print the primary hardware fault record before halting.
+/// @satisfies VICTORIOS-SMP-001-25
+static void logMachineCheckFault() noexcept
+{
+    victorios::arch::x86_64::McaScanSummary summary {};
+    if (!victorios::arch::x86_64::scanMcaBanks<victorios::arch::x86_64::X86McaMsr>(summary)) {
+        return;
+    }
+    victorios::kernel::g_console.writeString("[VICTORIOS] #MC bank=");
+    victorios::kernel::g_console.writeHex(summary.firstFault.bank);
+    victorios::kernel::g_console.writeString(" cat=");
+    victorios::kernel::g_console.writeHex(static_cast<uint64_t>(summary.firstFault.category));
+    victorios::kernel::g_console.writeString(" cod=");
+    victorios::kernel::g_console.writeHex(summary.firstFault.mcaCode);
+    victorios::kernel::g_console.writeString(" uc=");
+    victorios::kernel::g_console.writeHex(summary.firstFault.uncorrected ? 1ULL : 0ULL);
+    victorios::kernel::g_console.writeString(" addr=");
+    victorios::kernel::g_console.writeHex(summary.firstFault.address);
+    victorios::kernel::g_console.writeString("\n");
+}
+
 /// @brief Dispatch an x86-64 hardware interrupt, exception, or system vector.
 /// @param frame Saved CPU interrupt frame from assembly entry.
 /// @satisfies VICTORIOS-SMP-001-16
@@ -740,6 +762,9 @@ extern "C" void interruptDispatch(victorios::arch::x86_64::InterruptFrame* frame
     if (((frame->cs & 3ULL) == 3ULL) && (frame->vector < 32ULL) && victorios::kernel::handleUserCpuException(frame)) {
         ensureCanonicalUserReturn(frame);
         return;
+    }
+    if (frame->vector == victorios::arch::x86_64::kVectorMachineCheck) {
+        logMachineCheckFault();
     }
     victorios::kernel::g_console.writeString("[VICTORIOS] Unexpected interrupt vector=");
     victorios::kernel::g_console.writeHex(frame->vector);

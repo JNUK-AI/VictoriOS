@@ -54,6 +54,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | Ring-3 bus-master `DMA` | `iommuVtdDmaEnforcement` | Assumes Intel VT-d hardware enforces per-device `DMA` isolation when `ACPI` `DMAR` is present; hosts without `DMAR` leave `DMA` unconfined. |
 | Legacy peripherals | `rtcAndCom1PortIoSemantics` | Honors `CMOS` `RTC` and `COM1` `UART` `IO` port semantics. |
 | Display and keyboard | `ps2AndFramebufferMmioSemantics` | Honors linear 32-bit `GOP` framebuffer `MMIO` writes and `i8042` `PS/2` keyboard and auxiliary mouse ports `0x60` and `0x64`. |
+| PCIe ECAM and MSI/MSI-X | `pcieEcamAndMsiDeliverySemantics` | Honors `MCFG` enhanced configuration space windows and `MSI`/`MSI-X` write-cycle delivery to Local `APIC` addresses. |
+| CPU `MCA` and uncore `RAS` | `mcaAndRasRegisterSemantics` | Honors x86_64 `IA32_MC*` `MSR` semantics and Xeon E5 v4 config-space `IIO`/`IMC`/`PCU` error registers. |
 | Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
 
 ### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary
@@ -63,6 +65,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelInternal.hpp` | Shared Ring-0 kernel state, lock-hierarchy declarations, and per-CPU helpers. |
 | `kernel/KernelDeclarations.hpp` | Cross-unit Ring-0 syscall, scheduler, memory, and interrupt declarations. |
 | `kernel/KernelBootServers.cpp` | Initial Ring-3 server bring-up and root endpoint capability provisioning. |
+| `kernel/KernelPlatformDevices.cpp` | Ring-0 `PCI` probing, Intel VT-d isolation, and capability minting for optional platform devices. |
 | `kernel/KernelThreadLifecycle.cpp` | Thread entry trampolines, signal-table allocation, and group exit teardown. |
 | `kernel/KernelFork.cpp` | Process fork cloning, capability duplication, and thread spawn helpers. |
 | `kernel/KernelFutex.cpp` | Capability revocation and physical-address futex wait and wake orchestration. |
@@ -108,6 +111,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/drv/DriverMain.cpp` | Ring-3 driver server IPC dispatch and console/RTC/ramdisk wrappers. |
 | `userspace/drv/DriverInternal.hpp` | Shared driver server context, Ring-3 port-I/O adapters, and framebuffer/input handler declarations. |
 | `userspace/drv/DriverFbInput.cpp` | Ring-3 driver server framebuffer capability handoff, mode control, and multiplexed keyboard/mouse input handlers. |
+| `userspace/drv/DriverPlatformDevices.cpp` | Ring-3 `drv.elf` initialisation for `i801`, `xHCI`, `EHCI`, `HDA`, `GK107GL`, and `Ellesmere` hardware drivers. |
 | `userspace/blk/BlkMain.cpp` | Ring-3 block server IPC dispatch and `AHCI` device orchestration. |
 | `userspace/vfs/VfsMain.cpp` | Ring-3 virtual filesystem server IPC dispatch loop. |
 | `userspace/vfs/VfsIpcBlockDevice.hpp` | Declarations for the `blk.elf` `IPC` sector adapter with failover retry. |
@@ -227,3 +231,8 @@ VictoriOS separates verification claims into three explicit assurance tiers:
 1. Add every new unverified assembly stub or hardware assumption to [assumptions.sysml](../models/sysml/verification/assumptions.sysml) and this document.
 2. Keep hardware access separate from verifiable pure state-transition logic.
 3. Review this document whenever assembly, boot, or hardware boundaries change.
+
+## Platform `MCFG` `ECAM` and `LAPIC` `MSI` Assumptions
+
+1. Firmware-supplied `ACPI` `MCFG` segments describe valid uncached `ECAM` `MMIO` windows for bus `00` and optional uncore bus `0xFF`; `drv.elf` maps them read-only via slots `29` and `30`.
+2. x86_64 Local `APIC` message address `0xFEE00000` delivers physical-mode `MSI` edge interrupts to the programmed `BSP` vector; kernel handlers never issue `IOAPIC` mask/unmask writes on `MSI`-owned slots.

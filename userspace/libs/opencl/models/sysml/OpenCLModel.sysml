@@ -906,6 +906,16 @@ package OpenCLRequirements {
         doc /* The OpenCLBackendMoe module in opencl shall implement assigned library symbols for group 18. */
     }
 
+    requirement def <'OCL-003-30'> OpenCLBackendMoeOCL003Leaf30 {
+        @NormativeRef {
+            'standard' = "OpenCL 3.0";
+            volume = "Khronos Standard";
+            clause = "OCL-003-30";
+            normType = "shall";
+        }
+        doc /* The OpenCLBackendMoe module in opencl shall implement assigned library symbols for group 30. */
+    }
+
     requirement def <'OCL-003-19'> OpenCLBackendOpsOCL003Leaf19 {
         @NormativeRef {
             'standard' = "OpenCL 3.0";
@@ -2459,6 +2469,25 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : OpenCLBackendMoeOCL003Leaf18;
+        }
+    }
+
+    verification def TraceOCL00330 {
+        doc /* Traces leaf requirement OCL-003-30 to userspace/libs/opencl/src/OpenCLBackendMoe.cpp. */
+        @VerificationTrace {
+            requirementId = "OCL-003-30";
+            parentRequirementId = "OCL-003";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/src/OpenCLBackendMoe.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : OpenCLBackendMoeOCL003Leaf30;
         }
     }
 

@@ -468,7 +468,7 @@ struct TieredFlatSpec {
     return TieredFlatSpec { *expBytes, static_cast<std::size_t>(maxId) + 1U };
 }
 
-/// @brief Copies one remapped expert slice into `dstPtr` with bounds checks (`COMP-001-10`).
+/// @brief Copies one remapped expert slice into `dstPtr` with bounds checks (`COMP-001-19`).
 /// @param[out] dstPtr Destination byte pointer holding `expBytes`.
 /// @param[in] vram Hot VRAM backing byte vector.
 /// @param[in] host Cold host-mapped backing byte vector.
@@ -476,7 +476,7 @@ struct TieredFlatSpec {
 /// @param[in] expBytes Encoded byte length per expert matrix.
 /// @return Empty expected on success, or `ErrorCode::OutOfBounds`.
 /// @throws None (noexcept).
-/// @satisfies COMP-001-10
+/// @satisfies COMP-001-19
 [[nodiscard]] std::expected<void, ErrorCode> copyRemappedExpert(std::byte* dstPtr, const std::vector<std::byte>& vram,
     const std::vector<std::byte>& host, std::int32_t rm, std::size_t expBytes) noexcept
 {
@@ -491,8 +491,8 @@ struct TieredFlatSpec {
     return {};
 }
 
-/// @brief Source descriptors for materialising a tiered expert matrix (`COMP-001-10`).
-/// @satisfies COMP-001-10
+/// @brief Source descriptors for materialising a tiered expert matrix (`COMP-001-19`).
+/// @satisfies COMP-001-19
 struct TieredMatrixSrc {
     const std::vector<std::byte>* vram { nullptr }; ///< Hot VRAM expert tensor.
     const std::vector<std::byte>* host { nullptr }; ///< Cold host-mapped expert tensor.
@@ -501,12 +501,12 @@ struct TieredMatrixSrc {
     std::size_t activeCount { 0 }; ///< Active slot count.
 };
 
-/// @brief Populates a flat expert byte vector from hot/cold slices (`COMP-001-10`).
+/// @brief Populates a flat expert byte vector from hot/cold slices (`COMP-001-19`).
 /// @param[in] src Validated hot, cold, remap, and active ID pointers.
 /// @param[in] spec Flat expert byte size and count.
 /// @return Populated flat byte buffer, or `ErrorCode`.
 /// @throws None (noexcept).
-/// @satisfies COMP-001-10
+/// @satisfies COMP-001-19
 [[nodiscard]] std::expected<std::vector<std::byte>, ErrorCode> buildFlatTieredBytes(
     const TieredMatrixSrc& src, const TieredFlatSpec& spec) noexcept
 {
@@ -531,8 +531,8 @@ struct TieredMatrixSrc {
     return flat;
 }
 
-/// @brief RAII scope removing a temporary buffer entry from `CpuBackend::m_buffers` (`COMP-001-10`).
-/// @satisfies COMP-001-10
+/// @brief RAII scope removing a temporary buffer entry from `CpuBackend::m_buffers` (`COMP-001-19`).
+/// @satisfies COMP-001-19
 struct TempBufferScope {
     std::unordered_map<std::uint64_t, std::vector<std::byte>>& map; ///< Backing buffer table.
     std::uint64_t key { 0U }; ///< Temporary buffer handle key.
@@ -560,13 +560,13 @@ struct TempBufferScope {
     }
 };
 
-/// @brief Validates dimensions and computes flat expert buffer layout (`COMP-001-10`).
+/// @brief Validates dimensions and computes flat expert buffer layout (`COMP-001-19`).
 /// @param[in] weightType GGUF tensor quantisation type.
 /// @param[in] dims Packed `{rows, cols, activeCount}` dimensions.
 /// @param[in] ids Active expert ID pointer (`dims[2]` entries).
 /// @return Validated `TieredFlatSpec`, or `ErrorCode` on failure.
 /// @throws None (noexcept).
-/// @satisfies COMP-001-10
+/// @satisfies COMP-001-19
 [[nodiscard]] std::expected<TieredFlatSpec, ErrorCode> validateTieredShape(
     gguf::TensorType weightType, const std::array<std::size_t, 3>& dims, const std::uint32_t* ids) noexcept
 {
@@ -576,13 +576,13 @@ struct TempBufferScope {
     return computeTieredFlatSpec(weightType, dims[0], dims[1], ids, dims[2]);
 }
 
-/// @brief Inserts a temporary flat byte vector into `map` and returns its key (`COMP-001-10`).
+/// @brief Inserts a temporary flat byte vector into `map` and returns its key (`COMP-001-19`).
 /// @param[in,out] map Backing buffer table.
 /// @param[in,out] nextId Monotonic handle counter.
 /// @param[in] bytes Flat byte vector to move into the table.
 /// @return Assigned `BufferId`, or `ErrorCode::BackendFailure` on allocation failure.
 /// @throws None (noexcept).
-/// @satisfies COMP-001-10
+/// @satisfies COMP-001-19
 [[nodiscard]] std::expected<BufferId, ErrorCode> emplaceTempBuffer(
     std::unordered_map<std::uint64_t, std::vector<std::byte>>& map, std::uint64_t& nextId,
     std::vector<std::byte>&& bytes) noexcept

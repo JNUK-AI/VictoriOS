@@ -15,7 +15,7 @@ namespace {
 /// @param[in] weightType GGUF tensor quantisation type.
 /// @return `true` for `IQ2_XXS`, `IQ2_XS`, `IQ3_XXS`, `IQ3_S`, `IQ2_S`, or `IQ1_M`.
 /// @throws None (noexcept).
-/// @satisfies OCL-003-07
+/// @satisfies OCL-003-30
 [[nodiscard]] bool isSub4IqType(gguf::TensorType weightType) noexcept
 {
     return (weightType == gguf::TensorType::IQ2_XXS) || (weightType == gguf::TensorType::IQ2_XS)
@@ -27,21 +27,21 @@ namespace {
 /// @param[in] weightType GGUF tensor quantisation type.
 /// @return `true` for `IQ4_NL` (32-elem / 18 B) or `Q2_0` (64-elem / 18 B).
 /// @throws None (noexcept).
-/// @satisfies OCL-003-07
+/// @satisfies OCL-003-30
 [[nodiscard]] bool isSmallQblockType(gguf::TensorType weightType) noexcept
 {
     return (weightType == gguf::TensorType::IQ4_NL) || (weightType == gguf::TensorType::Q2_0);
 }
 
 /// @brief Pairs an OpenCL MoE kernel handle with its quantisation block element count.
-/// @satisfies OCL-003-07
+/// @satisfies OCL-003-30
 struct MoeKernelSpec {
     ClKernel kernel { nullptr }; ///< Selected OpenCL kernel handle.
     std::size_t blockElems { 256 }; ///< Required column alignment in elements.
 };
 
 /// @brief Pairs grouped WMMA and CSR-deduplicated kernels for one quantisation type.
-/// @satisfies OCL-003-07
+/// @satisfies OCL-003-30
 struct MoeGroupedKernels {
     ClKernel wmma { nullptr }; ///< Expert-grouped WMMA prefill kernel.
     ClKernel dedup { nullptr }; ///< Small-batch CSR-deduplicated kernel.

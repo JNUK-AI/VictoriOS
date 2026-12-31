@@ -512,6 +512,16 @@ package ComputeRequirements {
         doc /* The expert routing unit shall validate tensor shapes before dispatching mixture-of-experts and recurrent state kernels. */
     }
 
+    requirement def <'COMP-001-19'> BufferSafetyRequirementCpuBackendMoeTiered {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "C++23 Standard";
+            clause = "Tiered Expert Routing";
+            normType = "shall";
+        }
+        doc /* The expert routing unit shall validate remapped expert slices before materialising tiered mixture-of-experts buffers. */
+    }
+
     requirement def <'COMP-002-05'> QuantizedMatVecRequirementCpuBackendMatMulIq {
         @NormativeRef {
             'standard' = "GGUF v3";
@@ -1397,6 +1407,25 @@ package ComputeVerification {
         }
         objective {
             verify requirement req : BufferSafetyRequirementCpuBackendMoeOps;
+        }
+    }
+
+    verification def TraceCOMP00119 {
+        doc /* Traces leaf requirement COMP-001-19 to CpuBackendMoeOps.cpp. */
+        @VerificationTrace {
+            requirementId = "COMP-001-19";
+            parentRequirementId = "COMP-001";
+            subsystem = "compute";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/compute/src/CpuBackendMoeOps.cpp";
+            smtProof = "userspace/libs/compute/verification/smt/compute_proof.py";
+            bmcProof = "";
+            tlaModel = "userspace/libs/compute/verification/tla/ComputeBackend.tla";
+            runtimeTest = "userspace/libs/compute/tests/ComputeTest.cpp";
+        }
+        objective {
+            verify requirement req : BufferSafetyRequirementCpuBackendMoeTiered;
         }
     }
 

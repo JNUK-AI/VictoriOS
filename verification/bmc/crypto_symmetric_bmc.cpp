@@ -80,6 +80,15 @@ int main()
     blake.update(aad);
     blake.clear();
     assert(victorios::crypto::sipHash24(nullptr, pt) == 0ULL);
+    uint64_t sv0 = 0ULL;
+    uint64_t sv1 = 0ULL;
+    uint64_t sv2 = 0ULL;
+    uint64_t sv3 = 0ULL;
+    victorios::crypto::SipHashOps::round(sv0, sv1, sv2, sv3);
+    assert(sv0 == 0ULL && sv1 == 0ULL && sv2 == 0ULL && sv3 == 0ULL);
+    sv0 = 1ULL;
+    victorios::crypto::SipHashOps::round(sv0, sv1, sv2, sv3);
+    assert(sv0 == (1ULL << 32U) && sv2 == (1ULL << 32U) && sv3 == (1ULL << 32U));
 
     // 7. Sha2 Ctx256/Ctx512, symbolic big-endian store, and Argon2id bounds.
     victorios::crypto::Sha2::Ctx256 s256;

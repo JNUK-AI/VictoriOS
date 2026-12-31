@@ -345,6 +345,39 @@ inline void blake3KeyedHash(const uint8_t key[kBlake3KeyBytes], victorios::types
     hasher.finalize(out);
 }
 
+/// @brief Constant-time helper operations for `SipHash`-2-4.
+/// @satisfies VICTORIOS-CRYPTO-001-03
+struct SipHashOps {
+    /// @brief Rotate a 64-bit word left by a fixed bit count.
+    /// @param v Input 64-bit word.
+    /// @param b Bit rotation count in `1..63`.
+    /// @return Rotated 64-bit word.
+    static constexpr uint64_t rotl64(uint64_t v, uint32_t b) noexcept
+    {
+        return (v << b) | (v >> (64U - b));
+    }
+
+    /// @brief Apply one constant-time `SipRound` permutation to four state words.
+    /// @param v0 First state word.
+    /// @param v1 Second state word.
+    /// @param v2 Third state word.
+    /// @param v3 Fourth state word.
+    VICTORIOS_ALLOW_UNSIGNED_WRAP
+    static constexpr void round(uint64_t& v0, uint64_t& v1, uint64_t& v2, uint64_t& v3) noexcept
+    {
+        v0 += v1;
+        v1 = rotl64(v1, 13U) ^ v0;
+        v0 = rotl64(v0, 32U);
+        v2 += v3;
+        v3 = rotl64(v3, 16U) ^ v2;
+        v0 += v3;
+        v3 = rotl64(v3, 21U) ^ v0;
+        v2 += v1;
+        v1 = rotl64(v1, 17U) ^ v2;
+        v2 = rotl64(v2, 32U);
+    }
+};
+
 /// @brief Compute a constant-time `SipHash`-2-4 tag from two 64-bit key words.
 /// @param k0 First 64-bit key word.
 /// @param k1 Second 64-bit key word.
@@ -354,26 +387,6 @@ inline void blake3KeyedHash(const uint8_t key[kBlake3KeyBytes], victorios::types
 VICTORIOS_ALLOW_UNSIGNED_WRAP
 inline uint64_t sipHash24Keyed(uint64_t k0, uint64_t k1, victorios::types::Span<const uint8_t> input) noexcept
 {
-    struct SipOps {
-        static constexpr uint64_t rotl64(uint64_t v, uint32_t b) noexcept
-        {
-            return (v << b) | (v >> (64U - b));
-        }
-        VICTORIOS_ALLOW_UNSIGNED_WRAP
-        static constexpr void round(uint64_t& v0, uint64_t& v1, uint64_t& v2, uint64_t& v3) noexcept
-        {
-            v0 += v1;
-            v1 = rotl64(v1, 13U) ^ v0;
-            v0 = rotl64(v0, 32U);
-            v2 += v3;
-            v3 = rotl64(v3, 16U) ^ v2;
-            v0 += v3;
-            v3 = rotl64(v3, 21U) ^ v0;
-            v2 += v1;
-            v1 = rotl64(v1, 17U) ^ v2;
-            v2 = rotl64(v2, 32U);
-        }
-    };
     uint64_t v0      = k0 ^ 0x736F6D6570736575ULL;
     uint64_t v1      = k1 ^ 0x646F72616E646F6DULL;
     uint64_t v2      = k0 ^ 0x6C7967656E657261ULL;
@@ -385,20 +398,20 @@ inline uint64_t sipHash24Keyed(uint64_t k0, uint64_t k1, victorios::types::Span<
         for (size_t j = 0U; j < 8U; ++j)
             m |= static_cast<uint64_t>(input[i + j]) << (j * 8U);
         v3 ^= m;
-        SipOps::round(v0, v1, v2, v3);
-        SipOps::round(v0, v1, v2, v3);
+        SipHashOps::round(v0, v1, v2, v3);
+        SipHashOps::round(v0, v1, v2, v3);
         v0 ^= m;
     }
     uint64_t tail = static_cast<uint64_t>(input.size() & 0xFFU) << 56U;
     for (size_t j = 0U; j < rem; ++j)
         tail |= static_cast<uint64_t>(input[end + j]) << (j * 8U);
     v3 ^= tail;
-    SipOps::round(v0, v1, v2, v3);
-    SipOps::round(v0, v1, v2, v3);
+    SipHashOps::round(v0, v1, v2, v3);
+    SipHashOps::round(v0, v1, v2, v3);
     v0 ^= tail;
     v2 ^= 0xFFULL;
     for (size_t r = 0U; r < 4U; ++r)
-        SipOps::round(v0, v1, v2, v3);
+        SipHashOps::round(v0, v1, v2, v3);
     return v0 ^ v1 ^ v2 ^ v3;
 }
 

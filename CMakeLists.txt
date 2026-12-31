@@ -2301,8 +2301,14 @@ add_subdirectory(userspace/programs)
 
 add_test(NAME host_unit_tests COMMAND victorios_host_tests)
 
-set(VICTORIOS_Z3_PYTHON "${CMAKE_SOURCE_DIR}/.cache/verify-tools/z3-venv/bin/python")
-if(NOT EXISTS "${VICTORIOS_Z3_PYTHON}")
+set(VICTORIOS_Z3_PYTHON "")
+if(DEFINED ENV{VANGUARD_TOOLS_DIR} AND EXISTS "$ENV{VANGUARD_TOOLS_DIR}/z3-venv/bin/python")
+    set(VICTORIOS_Z3_PYTHON "$ENV{VANGUARD_TOOLS_DIR}/z3-venv/bin/python")
+elseif(EXISTS "${CMAKE_SOURCE_DIR}/.cache/verify-tools/z3-venv/bin/python")
+    set(VICTORIOS_Z3_PYTHON "${CMAKE_SOURCE_DIR}/.cache/verify-tools/z3-venv/bin/python")
+elseif(EXISTS "${CMAKE_SOURCE_DIR}/.cache/verify-tools/venv/bin/python")
+    set(VICTORIOS_Z3_PYTHON "${CMAKE_SOURCE_DIR}/.cache/verify-tools/venv/bin/python")
+else()
     set(VICTORIOS_Z3_PYTHON "${Python3_EXECUTABLE}")
 endif()
 

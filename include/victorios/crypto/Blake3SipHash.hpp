@@ -354,18 +354,25 @@ inline void blake3KeyedHash(const uint8_t key[kBlake3KeyBytes], victorios::types
 VICTORIOS_ALLOW_UNSIGNED_WRAP
 inline uint64_t sipHash24Keyed(uint64_t k0, uint64_t k1, victorios::types::Span<const uint8_t> input) noexcept
 {
-    auto rotl64   = [](uint64_t v, uint32_t b) noexcept -> uint64_t { return (v << b) | (v >> (64U - b)); };
-    auto sipRound = [&rotl64](uint64_t& v0, uint64_t& v1, uint64_t& v2, uint64_t& v3) noexcept {
-        v0 += v1;
-        v1 = rotl64(v1, 13U) ^ v0;
-        v0 = rotl64(v0, 32U);
-        v2 += v3;
-        v3 = rotl64(v3, 16U) ^ v2;
-        v0 += v3;
-        v3 = rotl64(v3, 21U) ^ v0;
-        v2 += v1;
-        v1 = rotl64(v1, 17U) ^ v2;
-        v2 = rotl64(v2, 32U);
+    struct SipOps {
+        static constexpr uint64_t rotl64(uint64_t v, uint32_t b) noexcept
+        {
+            return (v << b) | (v >> (64U - b));
+        }
+        VICTORIOS_ALLOW_UNSIGNED_WRAP
+        static constexpr void round(uint64_t& v0, uint64_t& v1, uint64_t& v2, uint64_t& v3) noexcept
+        {
+            v0 += v1;
+            v1 = rotl64(v1, 13U) ^ v0;
+            v0 = rotl64(v0, 32U);
+            v2 += v3;
+            v3 = rotl64(v3, 16U) ^ v2;
+            v0 += v3;
+            v3 = rotl64(v3, 21U) ^ v0;
+            v2 += v1;
+            v1 = rotl64(v1, 17U) ^ v2;
+            v2 = rotl64(v2, 32U);
+        }
     };
     uint64_t v0      = k0 ^ 0x736F6D6570736575ULL;
     uint64_t v1      = k1 ^ 0x646F72616E646F6DULL;
@@ -378,20 +385,20 @@ inline uint64_t sipHash24Keyed(uint64_t k0, uint64_t k1, victorios::types::Span<
         for (size_t j = 0U; j < 8U; ++j)
             m |= static_cast<uint64_t>(input[i + j]) << (j * 8U);
         v3 ^= m;
-        sipRound(v0, v1, v2, v3);
-        sipRound(v0, v1, v2, v3);
+        SipOps::round(v0, v1, v2, v3);
+        SipOps::round(v0, v1, v2, v3);
         v0 ^= m;
     }
     uint64_t tail = static_cast<uint64_t>(input.size() & 0xFFU) << 56U;
     for (size_t j = 0U; j < rem; ++j)
         tail |= static_cast<uint64_t>(input[end + j]) << (j * 8U);
     v3 ^= tail;
-    sipRound(v0, v1, v2, v3);
-    sipRound(v0, v1, v2, v3);
+    SipOps::round(v0, v1, v2, v3);
+    SipOps::round(v0, v1, v2, v3);
     v0 ^= tail;
     v2 ^= 0xFFULL;
     for (size_t r = 0U; r < 4U; ++r)
-        sipRound(v0, v1, v2, v3);
+        SipOps::round(v0, v1, v2, v3);
     return v0 ^ v1 ^ v2 ^ v3;
 }
 

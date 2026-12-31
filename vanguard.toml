@@ -242,7 +242,8 @@ gates = ["format", "ste100", "code-standards", "dag"]
 gates = ["commit-report"]
 
 [hooks.pre_push]
-gates = ["doxygen", "coverage", "sanitisers", "sysml-verify"]
+# Run sanitisers before doxygen so in-process Clang AST JSON parsing does not inflate inherited Linux ru_maxrss past libFuzzer's 2048 MB RSS limit.
+gates = ["sanitisers", "coverage", "doxygen", "sysml-verify"]
 build_dir = "build"
 
 [commit_report]

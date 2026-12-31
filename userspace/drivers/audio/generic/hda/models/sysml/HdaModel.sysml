@@ -228,7 +228,7 @@ package HdaRequirements {
             clause = "Sec. 4.4 / 4.5";
             normType = "shall";
         }
-        doc /* The driver header shall send bounded codec verbs and control output streams. */
+        doc /* The driver header shall send bounded codec verbs, cache output run state, and control output streams. */
     }
 
     requirement def <'VICTORIOS-DRV-HDA-003-04'> HdaPrivateHelpersLeaf {
@@ -258,7 +258,7 @@ package HdaRequirements {
             clause = "Sec. 3.3.35 / 7.3.3";
             normType = "shall";
         }
-        doc /* The PCM stream header shall configure codec output paths and submit bounded BDL audio frames. */
+        doc /* The PCM stream header shall configure codec output paths and submit bounded BDL audio frames with two-chunk ring wrap copies. */
     }
 
     requirement def <'VICTORIOS-DRV-HDA-004'> HdaRing3IsoReq {

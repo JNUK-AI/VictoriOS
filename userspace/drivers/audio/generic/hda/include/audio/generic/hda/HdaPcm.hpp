@@ -22,6 +22,7 @@ inline constexpr size_t kHdaPcmRingOffset = 0x3000U;
 /// @brief Total byte capacity of the cyclic `PCM` output ring (`2 x 2048 B`).
 /// @satisfies VICTORIOS-DRV-HDA-003-06
 inline constexpr uint32_t kHdaPcmRingBytes = 4096U;
+static_assert((kHdaPcmRingBytes & (kHdaPcmRingBytes - 1U)) == 0U, "kHdaPcmRingBytes must be a power of two");
 
 /// @brief Byte size of each half-buffer `BDL` segment (`2048 B`).
 /// @satisfies VICTORIOS-DRV-HDA-003-06
@@ -93,13 +94,21 @@ public:
         if (!m_ready || (m_ringVirt == nullptr) || (data == nullptr) || (len == 0U))
             return 0U;
         const size_t bounded = (len > kHdaPcmRingBytes) ? kHdaPcmRingBytes : len;
-        for (size_t i = 0U; i < bounded; ++i) {
-            m_frameStash[m_stashLen++] = data[i];
+        size_t pos           = 0U;
+        while ((m_stashLen > 0U) && (pos < bounded)) {
+            m_frameStash[m_stashLen++] = data[pos++];
             if (m_stashLen == 4U) {
                 commitStereoFrame(m_frameStash);
                 m_stashLen = 0U;
             }
         }
+        const size_t alignedBytes = (bounded - pos) & ~static_cast<size_t>(3U);
+        if (alignedBytes > 0U) {
+            commitAlignedFrames(data + pos, alignedBytes);
+            pos += alignedBytes;
+        }
+        while (pos < bounded)
+            m_frameStash[m_stashLen++] = data[pos++];
         m_bytesSubmitted += static_cast<uint64_t>(bounded);
         return bounded;
     }
@@ -249,11 +258,24 @@ private:
     /// @param frame Four-byte stereo frame payload.
     void commitStereoFrame(const uint8_t (&frame)[4]) noexcept
     {
-        for (uint32_t j = 0U; j < 4U; ++j)
-            m_ringVirt[m_writeOffset + j] = frame[j];
-        m_writeOffset             = static_cast<uint32_t>((m_writeOffset + 4U) % kHdaPcmRingBytes);
-        const uint32_t nextActive = m_activeRingBytes + 4U;
-        m_activeRingBytes         = (nextActive <= kHdaPcmRingBytes) ? nextActive : kHdaPcmRingBytes;
+        commitAlignedFrames(frame, 4U);
+    }
+
+    /// @brief Copy aligned stereo frames into the cyclic ring using at most two contiguous slices.
+    /// @param data Source buffer containing `alignedBytes` (`% 4 == 0`, `<= kHdaPcmRingBytes`).
+    /// @param alignedBytes Number of frame-aligned bytes to copy.
+    void commitAlignedFrames(const uint8_t* data, size_t alignedBytes) noexcept
+    {
+        const uint32_t bytes32 = static_cast<uint32_t>(alignedBytes);
+        const uint32_t space   = kHdaPcmRingBytes - m_writeOffset;
+        const uint32_t first   = (bytes32 <= space) ? bytes32 : space;
+        __builtin_memcpy(m_ringVirt + m_writeOffset, data, first);
+        const uint32_t second = bytes32 - first;
+        if (second > 0U)
+            __builtin_memcpy(m_ringVirt, data + first, second);
+        m_writeOffset       = (m_writeOffset + bytes32) & (kHdaPcmRingBytes - 1U);
+        const uint32_t room = kHdaPcmRingBytes - m_activeRingBytes;
+        m_activeRingBytes   = (bytes32 >= room) ? kHdaPcmRingBytes : (m_activeRingBytes + bytes32);
     }
 
     /// @brief Drain one half-buffer of active samples and silence the ring when exhausted.

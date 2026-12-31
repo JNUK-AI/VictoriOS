@@ -76,6 +76,8 @@ package VictoriosSmpArchitecture {
          * True blocking WaitTid sleeps under g_schedLock until child exit or deliverable signal.
          * PerCpuRunQueue work stealing skips pinned pinToBsp, active onCpu, and foreign-FPU threads.
          * System servers separate isProtectedServer (signal/kill immunity, server PCID, no lazy user FPU) from pinToBsp (BSP-only execution).
+         * drv.elf and blk.elf run with pinToBsp = false for direct handoff from AP workers; init.elf keeps pinToBsp = true.
+         * Non-blocking IrqWait uses per-CNode seqlock lookup and atomic irqPendingCount reads before taking schedLock or ioApicLock.
          * Endpoint receive queues select CPU-local waiting workers via popMatchingCpu() with FIFO fallback.
          * Multi-worker Ring-3 servers follow a strict three-level lock order:
          * S1_ProcTable (UserRwLock) < S2_PerProc (UserSpinMutex) < S3_LocalIpc (pipe/unix/file-lock/SysV).

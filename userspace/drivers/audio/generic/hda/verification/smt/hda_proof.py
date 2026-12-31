@@ -71,6 +71,18 @@ def _prove_dma_bounds() -> None:
     prove("hda_pcm_bdl_disjoint_from_corb_rirb", z3.UGE(bdl_off, 8192))
     prove("hda_pcm_ring_within_16kb", z3.ULE(ring_off + ring_bytes, dma_total))
 
+    write_off, aligned = z3.BitVecs("write_off aligned", 32)
+    wrap_pre = z3.And(z3.ULT(write_off, ring_bytes), z3.ULE(aligned, ring_bytes), (aligned & 3) == 0)
+    space = ring_bytes - write_off
+    first = z3.If(z3.ULE(aligned, space), aligned, space)
+    second = aligned - first
+    prove("hda_pcm_wrap_first_in_bounds", z3.Implies(wrap_pre, z3.ULE(write_off + first, ring_bytes)))
+    prove("hda_pcm_wrap_second_in_bounds", z3.Implies(wrap_pre, z3.ULE(second, write_off)))
+    prove(
+        "hda_pcm_wrap_mask_eq_mod",
+        z3.Implies(wrap_pre, ((write_off + aligned) & 4095) == z3.URem(write_off + aligned, ring_bytes)),
+    )
+
 
 def main() -> int:
     """Execute all Z3 SMT proof obligations for generic HD Audio."""

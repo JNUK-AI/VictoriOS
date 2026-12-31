@@ -10,7 +10,9 @@
 #include "smbus/intel/i801/I801Driver.hpp"
 #include "usb/generic/ehci/EhciDriver.hpp"
 #include "usb/generic/xhci/XhciDriver.hpp"
+#include "victorios/abi/Vdso.hpp"
 #include "victorios/hal/UsbHidBoot.hpp"
+#include "victorios/mm/Layout.hpp"
 
 /// @brief Virtual address mapping the read-only `PlatformDeviceInfo` metadata page.
 /// @satisfies VICTORIOS-SRV-DRV-001-22
@@ -141,7 +143,23 @@ struct PlatformRuntimeState {
     uint64_t failoverGen { 0ULL };
     /// @brief Cumulative platform hardware `IRQ` signals acknowledged.
     uint64_t platformIrqCount { 0ULL };
+    /// @brief Last monotonic tick during which active `USB` `IRQ` slots were polled.
+    uint64_t lastIrqPollTick { UINT64_MAX };
 };
+
+/// @brief Read monotonic timer ticks via `vDSO` with syscall fallback.
+/// @return Non-negative monotonic tick count, or zero when unavailable.
+/// @satisfies VICTORIOS-SRV-DRV-001-16
+inline uint64_t readDriverTicksFast() noexcept
+{
+    victorios::abi::VdsoSnapshot snap {};
+    const volatile victorios::abi::VdsoClockData* const vdso = __builtin_bit_cast(
+        const volatile victorios::abi::VdsoClockData*, static_cast<uintptr_t>(victorios::mm::kUserVdsoPageAddr));
+    if (victorios::abi::readVdsoSnapshot(vdso, snap))
+        return snap.timerTicks;
+    const int64_t ticks = victorios::user::sysGetTicks();
+    return ticks > 0LL ? static_cast<uint64_t>(ticks) : 0ULL;
+}
 
 /// @brief Return singleton static `.bss` platform runtime state owned by `drv.elf`.
 /// @return Mutable reference to `PlatformRuntimeState`.
@@ -152,7 +170,11 @@ PlatformRuntimeState& platformRuntime() noexcept;
 /// @satisfies VICTORIOS-SRV-DRV-001-23
 void initPlatformRasDrivers() noexcept;
 
-/// @brief Poll platform `Irq` capabilities (`33..41`) and bounded `xHCI` events.
+/// @brief Poll all populated platform `Irq` capability slots (`33..41`).
+/// @satisfies VICTORIOS-SRV-DRV-001-17
+void pollAllPlatformIrqSlots() noexcept;
+
+/// @brief Poll active `USB` `HID` rings and tick-gated `USB` `IRQ` slots.
 /// @param ctx Active driver server context.
 /// @satisfies VICTORIOS-SRV-DRV-001-17
 void pollPlatformIrqsAndUsbHid(DriverContext& ctx) noexcept;

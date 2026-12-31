@@ -69,6 +69,7 @@ static void captureIioRasSummary(PlatformRuntimeState& rt, victorios::ipc::Platf
 /// @satisfies VICTORIOS-SRV-DRV-001-18
 static void handleRasGetReport(const DriverContext& ctx, victorios::ipc::IpcMessage& rep) noexcept
 {
+    pollAllPlatformIrqSlots();
     PlatformRuntimeState& rt = platformRuntime();
     victorios::ipc::PlatformRasSnapshot snap {};
     snap.ecamBus0          = static_cast<uint8_t>(rt.ecamBus0Mapped ? 1U : 0U);

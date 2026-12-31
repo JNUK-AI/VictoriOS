@@ -206,15 +206,34 @@ int64_t executeIpcCall(victorios::sched::ThreadControlBlock* cur, const victorio
     return rc;
 }
 
+/// @brief Finish a blocked `Endpoint::reply`+`receive` wait and classify timeout vs. interrupt.
+/// @param cur Outgoing server thread.
+/// @param epIdx Endpoint index being waited on.
+/// @return Zero on delivered message, `kErrTimedOut`, or `kErrIntr`.
+/// @satisfies VICTORIOS-IPC-001-09
+static int64_t finalizeBlockedReplyRecv(victorios::sched::ThreadControlBlock* cur, size_t epIdx) noexcept
+{
+    cur->sleepDeadlineTick = 0ULL;
+    if (unlinkIfSpuriousIpcWakePreDisabled(cur, epIdx)) {
+        const bool timedOut = cur->wakeTimedOut;
+        cur->wakeTimedOut   = false;
+        return timedOut ? victorios::abi::kErrTimedOut : victorios::abi::kErrIntr;
+    }
+    cur->wakeTimedOut = false;
+    return 0LL;
+}
+
 /// @brief Execute a combined `Endpoint::reply` and `Endpoint::receive` with `IF=0` and direct handoff.
 /// @param cur Active server thread.
 /// @param cap Validated endpoint capability snapshot.
 /// @param replyCopy Reply message payload.
 /// @param kernelMsg Output next received request message.
+/// @param timeoutTicks Optional receive deadline in scheduler ticks (`0` blocks indefinitely).
 /// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-IPC-001-06
 int64_t executeIpcReplyRecvPreDisabled(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
-    const victorios::ipc::IpcMessage& replyCopy, victorios::ipc::IpcMessage& kernelMsg) noexcept
+    const victorios::ipc::IpcMessage& replyCopy, victorios::ipc::IpcMessage& kernelMsg,
+    uint64_t timeoutTicks = 0ULL) noexcept
 {
     KernelState& st    = kernelState();
     const size_t epIdx = st.objectTable.findEndpointIndex(cap.objectId);
@@ -243,6 +262,9 @@ int64_t executeIpcReplyRecvPreDisabled(victorios::sched::ThreadControlBlock* cur
         }
         res = ep->receive(cur, kernelMsg, st.scheduler);
         if (res == victorios::ipc::IpcResult::Blocked) {
+            cur->wakeTimedOut = false;
+            cur->sleepDeadlineTick
+                = timeoutTicks > 0ULL ? (__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) + timeoutTicks) : 0ULL;
             nextThread = selectHandoffNextUnlocked(cpuId, cur, wokenCaller, handedOff);
         } else if (wokenCaller != nullptr) {
             (void)st.scheduler.wakeThreadDirect(wokenCaller);
@@ -251,10 +273,7 @@ int64_t executeIpcReplyRecvPreDisabled(victorios::sched::ThreadControlBlock* cur
     }
     if (res == victorios::ipc::IpcResult::Blocked) {
         completeIpcHandoffPreDisabled(cur, wokenCaller, nextThread, handedOff);
-        if (unlinkIfSpuriousIpcWakePreDisabled(cur, epIdx)) {
-            return victorios::abi::kErrIntr;
-        }
-        return 0LL;
+        return finalizeBlockedReplyRecv(cur, epIdx);
     }
     if (wokenCaller != nullptr) {
         kickIdleCpuForThread(wokenCaller);
@@ -267,13 +286,15 @@ int64_t executeIpcReplyRecvPreDisabled(victorios::sched::ThreadControlBlock* cur
 /// @param cap Validated endpoint capability snapshot.
 /// @param replyCopy Reply message payload.
 /// @param kernelMsg Output next received request message.
+/// @param timeoutTicks Optional receive deadline in scheduler ticks (`0` blocks indefinitely).
 /// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-IPC-001-08
 int64_t executeIpcReplyRecv(victorios::sched::ThreadControlBlock* cur, const victorios::ipc::Capability& cap,
-    const victorios::ipc::IpcMessage& replyCopy, victorios::ipc::IpcMessage& kernelMsg) noexcept
+    const victorios::ipc::IpcMessage& replyCopy, victorios::ipc::IpcMessage& kernelMsg,
+    uint64_t timeoutTicks = 0ULL) noexcept
 {
     const uint64_t savedIrq = X86IrqPolicy::saveAndDisable();
-    const int64_t rc        = executeIpcReplyRecvPreDisabled(cur, cap, replyCopy, kernelMsg);
+    const int64_t rc        = executeIpcReplyRecvPreDisabled(cur, cap, replyCopy, kernelMsg, timeoutTicks);
     X86IrqPolicy::restore(savedIrq);
     return rc;
 }
@@ -551,8 +572,10 @@ int64_t handleIpcReplyRecvFast(victorios::sched::ThreadControlBlock* cur, victor
     if (cur == nullptr) {
         return victorios::abi::kErrInvalidArg;
     }
+    const uint64_t capSlot      = frame->arg0 & 0xFFFFFFFFULL;
+    const uint64_t timeoutTicks = frame->arg0 >> 32U;
     victorios::ipc::Capability cap {};
-    const int64_t capErr = resolveCapabilityCopy(victorios::ipc::asCNode(cur->rootCNode), frame->arg0,
+    const int64_t capErr = resolveCapabilityCopy(victorios::ipc::asCNode(cur->rootCNode), capSlot,
         victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightRead, cap);
     if (capErr != 0LL) {
         return capErr;
@@ -560,7 +583,7 @@ int64_t handleIpcReplyRecvFast(victorios::sched::ThreadControlBlock* cur, victor
     const victorios::ipc::IpcMessage replyCopy = victorios::ipc::packFastIpcMessage(*frame);
 
     victorios::ipc::IpcMessage kernelMsg {};
-    const int64_t err = executeIpcReplyRecv(cur, cap, replyCopy, kernelMsg);
+    const int64_t err = executeIpcReplyRecv(cur, cap, replyCopy, kernelMsg, timeoutTicks);
     if (err != 0LL) {
         return err;
     }
@@ -606,8 +629,10 @@ int64_t handleIpcReplyRecvFastPreDisabled(
     if (cur == nullptr) {
         return victorios::abi::kErrInvalidArg;
     }
+    const uint64_t capSlot      = frame->arg0 & 0xFFFFFFFFULL;
+    const uint64_t timeoutTicks = frame->arg0 >> 32U;
     victorios::ipc::Capability cap {};
-    const int64_t capErr = resolveCapabilityCopyPreDisabled(victorios::ipc::asCNode(cur->rootCNode), frame->arg0,
+    const int64_t capErr = resolveCapabilityCopyPreDisabled(victorios::ipc::asCNode(cur->rootCNode), capSlot,
         victorios::ipc::CapabilityKind::Endpoint, victorios::ipc::kRightRead, cap);
     if (capErr != 0LL) {
         return capErr;
@@ -615,7 +640,7 @@ int64_t handleIpcReplyRecvFastPreDisabled(
     const victorios::ipc::IpcMessage replyCopy = victorios::ipc::packFastIpcMessage(*frame);
 
     victorios::ipc::IpcMessage kernelMsg {};
-    const int64_t err = executeIpcReplyRecvPreDisabled(cur, cap, replyCopy, kernelMsg);
+    const int64_t err = executeIpcReplyRecvPreDisabled(cur, cap, replyCopy, kernelMsg, timeoutTicks);
     if (err != 0LL) {
         return err;
     }

@@ -495,12 +495,22 @@ int64_t handleSchedGetPolicy(
 int64_t resolveIrqCapGsi(const victorios::sched::ThreadControlBlock* cur, uint64_t capSlot, uint32_t requiredRight,
     uint32_t& outGsi) noexcept
 {
+    outGsi = 0U;
     if ((cur == nullptr) || !cur->isUser) {
         return victorios::abi::kErrBadCap;
     }
-    victorios::smp::ScopedLockGuard cnodeGuard(kernelState().cnodeLock);
-    return victorios::ipc::validateIrqCapGsi(victorios::ipc::asCNode(cur->rootCNode), capSlot, requiredRight,
-        victorios::arch::x86_64::kMaxIoApicIrqs, outGsi);
+    victorios::ipc::Capability cap {};
+    const int64_t capErr = resolveCapabilityCopy(
+        victorios::ipc::asCNode(cur->rootCNode), capSlot, victorios::ipc::CapabilityKind::Irq, requiredRight, cap);
+    if (capErr != 0LL) {
+        return capErr;
+    }
+    const uint32_t gsi = victorios::ipc::decodeIrqGsi(cap.objectId);
+    if (gsi >= victorios::arch::x86_64::kMaxIoApicIrqs) {
+        return victorios::abi::kErrBadCap;
+    }
+    outGsi = gsi;
+    return 0LL;
 }
 
 /// @brief Atomically consume pending interrupts for `gsi` or block `cur` on `gsi`.
@@ -512,15 +522,18 @@ int64_t resolveIrqCapGsi(const victorios::sched::ThreadControlBlock* cur, uint64
 int64_t tryConsumeOrBlockIrq(
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame, uint32_t gsi) noexcept
 {
-    KernelState& st = kernelState();
+    KernelState& st        = kernelState();
+    const bool nonBlocking = (frame->arg2 & 1ULL) != 0ULL;
+    if (nonBlocking && (__atomic_load_n(&st.irqPendingCount[gsi], __ATOMIC_ACQUIRE) == 0ULL)) {
+        return victorios::abi::kErrAgain;
+    }
     victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
     victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
-    if (st.irqPendingCount[gsi] > 0ULL) {
-        const uint64_t count    = st.irqPendingCount[gsi];
-        st.irqPendingCount[gsi] = 0ULL;
+    const uint64_t count = __atomic_exchange_n(&st.irqPendingCount[gsi], 0ULL, __ATOMIC_ACQ_REL);
+    if (count > 0ULL) {
         return static_cast<int64_t>(count);
     }
-    if ((frame->arg2 & 1ULL) != 0ULL) {
+    if (nonBlocking) {
         return victorios::abi::kErrAgain;
     }
     cur->waitingIrq      = true;
@@ -555,8 +568,7 @@ int64_t handleIrqWait(victorios::sched::ThreadControlBlock* cur, const victorios
     uint64_t wokeCount     = 0ULL;
     {
         victorios::smp::ScopedLockGuard ioGuard(kernelState().ioApicLock);
-        wokeCount                          = kernelState().irqPendingCount[gsi];
-        kernelState().irqPendingCount[gsi] = 0ULL;
+        wokeCount = __atomic_exchange_n(&kernelState().irqPendingCount[gsi], 0ULL, __ATOMIC_ACQ_REL);
     }
     if (wokeCount > 0ULL) {
         cur->wakeTimedOut    = false;

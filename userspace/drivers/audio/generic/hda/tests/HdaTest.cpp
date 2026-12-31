@@ -43,11 +43,15 @@ struct MockPciIo {
 
 struct MockHdaMmio {
     static inline std::unordered_map<uint32_t, uint32_t> regs {};
+    static inline std::unordered_map<uint32_t, uint32_t> readCounts {};
+    static inline std::unordered_map<uint32_t, uint32_t> writeCounts {};
     static inline uint8_t* dmaBase { nullptr };
 
     static void reset()
     {
         regs.clear();
+        readCounts.clear();
+        writeCounts.clear();
         regs[kRegGcap] = (1U << 12U) | (1U << 8U) | kGcap64Ok;
         regs[0x0CU]    = 0x00010000U; // STATESTS occupies bits [31:16] of aligned dword 0x0C.
     }
@@ -55,6 +59,7 @@ struct MockHdaMmio {
     static uint32_t read32(uintptr_t, uint32_t offset) noexcept
     {
         EXPECT_EQ(offset & 3U, 0U);
+        ++readCounts[offset];
         const auto it = regs.find(offset);
         return (it != regs.end()) ? it->second : 0U;
     }
@@ -62,6 +67,7 @@ struct MockHdaMmio {
     static void write32(uintptr_t, uint32_t offset, uint32_t value) noexcept
     {
         EXPECT_EQ(offset & 3U, 0U);
+        ++writeCounts[offset];
         if (offset == kRegCorbWp) {
             regs[kRegCorbWp] = value;
             if (dmaBase != nullptr) {
@@ -350,4 +356,61 @@ TEST(HdaTest, ConfiguresPcmOutputEngineSubmitsSamplesAndAcknowledgesIrq)
     MockHdaMmio::regs[outBase] = (0x04U << 24U) | kSdCtlRun;
     EXPECT_TRUE(pcm.acknowledgeStreamIrq(0x100000U));
     EXPECT_EQ(dma[kHdaPcmRingOffset + 32U], 0U);
+}
+
+TEST(HdaTest, CachesOutputRunStateAndWrapsBulkPcmCopies)
+{
+    alignas(128) uint8_t dma[kHdaPcmDmaBytes] {};
+    MockHdaMmio::reset();
+    MockHdaMmio::dmaBase = dma;
+    HdaDriver<MockHdaMmio, 8U> drv;
+    EXPECT_FALSE(drv.isOutputStreamRunning());
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), HdaStatus::Ok);
+    EXPECT_FALSE(drv.isOutputStreamRunning());
+
+    uint16_t fmt = 0U;
+    ASSERT_TRUE(encodePcmFormat(48000U, 2U, 16U, fmt));
+    ASSERT_EQ(drv.configureOutputStream(0x202000ULL, kHdaPcmRingBytes, 1U, fmt), HdaStatus::Ok);
+    const uint32_t outBase = kRegStreamBase + kStreamStride;
+    MockHdaMmio::readCounts.clear();
+    MockHdaMmio::writeCounts.clear();
+
+    drv.setOutputStreamRunning(true);
+    EXPECT_TRUE(drv.isOutputStreamRunning());
+    EXPECT_EQ(MockHdaMmio::readCounts[outBase], 1U);
+    EXPECT_EQ(MockHdaMmio::writeCounts[outBase], 1U);
+
+    // Repeating the same state must skip MMIO entirely.
+    drv.setOutputStreamRunning(true);
+    EXPECT_EQ(MockHdaMmio::readCounts[outBase], 1U);
+    EXPECT_EQ(MockHdaMmio::writeCounts[outBase], 1U);
+
+    drv.setOutputStreamRunning(false);
+    EXPECT_FALSE(drv.isOutputStreamRunning());
+    EXPECT_EQ(MockHdaMmio::readCounts[outBase], 2U);
+    EXPECT_EQ(MockHdaMmio::writeCounts[outBase], 2U);
+
+    drv.setOutputStreamRunning(true);
+    EXPECT_TRUE(drv.isOutputStreamRunning());
+    ASSERT_EQ(drv.configureOutputStream(0x202000ULL, kHdaPcmRingBytes, 1U, fmt), HdaStatus::Ok);
+    EXPECT_FALSE(drv.isOutputStreamRunning());
+
+    HdaPcmEngine<MockHdaMmio, 8U> pcm;
+    ASSERT_EQ(pcm.configureDefaultOutputPath(drv, 0x100000U, dma, 0x200000ULL), HdaStatus::Ok);
+    uint8_t bulk[kHdaPcmRingBytes] {};
+    for (size_t i = 0U; i < sizeof(bulk); ++i)
+        bulk[i] = static_cast<uint8_t>(i & 0xFFU);
+    // Advance by 3072 B, then wrap a 2049 B write (prefix + 2-slice wrap + 1 B stash).
+    ASSERT_EQ(pcm.submitPcmBytes(bulk, 3072U), 3072U);
+    ASSERT_EQ(pcm.submitPcmBytes(bulk + 16U, 2049U), 2049U);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 3072U], bulk[16U]);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 4095U], bulk[16U + 1023U]);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 0U], bulk[16U + 1024U]);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 1023U], bulk[16U + 2047U]);
+    // Finish the stashed trailing byte with 3 more bytes.
+    const uint8_t tail3[3] = { 0xAAU, 0xBBU, 0xCCU };
+    ASSERT_EQ(pcm.submitPcmBytes(tail3, sizeof(tail3)), sizeof(tail3));
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 1024U], bulk[16U + 2048U]);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 1025U], 0xAAU);
+    EXPECT_EQ(dma[kHdaPcmRingOffset + 1027U], 0xCCU);
 }

@@ -109,7 +109,8 @@ public:
     // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - stores non-const dmaVirt handle
     HdaStatus initialize(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys) noexcept
     {
-        m_initialized = false;
+        m_initialized         = false;
+        m_outputStreamRunning = false;
         if ((mmioBase == 0U) || (dmaVirt == nullptr))
             return HdaStatus::InvalidArgument;
         m_mmioBase          = mmioBase;
@@ -195,7 +196,7 @@ public:
     /// @return `HdaStatus::Ok`, `InvalidArgument`, or an uninitialised error status.
     /// @satisfies VICTORIOS-DRV-HDA-003-03
     HdaStatus configureOutputStream(
-        uint64_t bdlPhys, uint32_t bufferBytes, uint8_t lastValidIndex, uint16_t format) const noexcept
+        uint64_t bdlPhys, uint32_t bufferBytes, uint8_t lastValidIndex, uint16_t format) noexcept
     {
         if (!m_initialized)
             return HdaStatus::NotInitialized;
@@ -203,6 +204,7 @@ public:
             return HdaStatus::InvalidArgument;
         const uint32_t base = kRegStreamBase + (static_cast<uint32_t>(m_inputStreams) * kStreamStride);
         Mmio::write32(m_mmioBase, base + 0x00U, 0U);
+        m_outputStreamRunning = false;
         Mmio::write32(m_mmioBase, base + 0x08U, bufferBytes);
         writeMmio16(m_mmioBase, base + 0x0CU, static_cast<uint16_t>(lastValidIndex));
         writeMmio16(m_mmioBase, base + 0x12U, format);
@@ -211,16 +213,25 @@ public:
         return HdaStatus::Ok;
     }
 
-    /// @brief Start or stop the first output stream engine.
+    /// @brief Start or stop the first output stream engine, skipping redundant `MMIO` writes.
     /// @param running True to start output `DMA`, false to halt it.
     /// @satisfies VICTORIOS-DRV-HDA-003-03
-    void setOutputStreamRunning(bool running) const noexcept
+    void setOutputStreamRunning(bool running) noexcept
     {
-        if (!m_initialized || (m_outputStreams == 0U))
+        if (!m_initialized || (m_outputStreams == 0U) || (m_outputStreamRunning == running))
             return;
         const uint32_t base = kRegStreamBase + (static_cast<uint32_t>(m_inputStreams) * kStreamStride);
         const uint32_t ctl  = Mmio::read32(m_mmioBase, base + 0x00U) & 0x00FFFFFFU;
         Mmio::write32(m_mmioBase, base + 0x00U, running ? (ctl | kSdCtlRun) : (ctl & ~kSdCtlRun));
+        m_outputStreamRunning = running;
+    }
+
+    /// @brief Report whether the output stream engine is cached as running.
+    /// @return True after `setOutputStreamRunning(true)` until stopped or reconfigured.
+    /// @satisfies VICTORIOS-DRV-HDA-003-03
+    bool isOutputStreamRunning() const noexcept
+    {
+        return m_outputStreamRunning;
     }
 
     /// @brief Acknowledge pending global interrupt status flags.
@@ -425,6 +436,8 @@ private:
     uint8_t m_inputStreams { 0U };
     /// @brief Number of output stream descriptors.
     uint8_t m_outputStreams { 0U };
+    /// @brief Cached output stream `RUN` state preventing redundant `SD0CTL` `MMIO` accesses.
+    bool m_outputStreamRunning { false };
     /// @brief Initialisation state flag.
     bool m_initialized { false };
 };

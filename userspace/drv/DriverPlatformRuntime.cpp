@@ -163,8 +163,7 @@ static void rearmEhciPeriodicQtd(PlatformRuntimeState& rt, size_t slot, uint32_t
 /// @satisfies VICTORIOS-SRV-DRV-001-25
 static void dispatchEhciHidReport(DriverContext& ctx, PlatformRuntimeState& rt, size_t slot, size_t got) noexcept
 {
-    const int64_t rawTick       = victorios::user::sysGetTicks();
-    const uint64_t ticks        = (rawTick > 0LL) ? static_cast<uint64_t>(rawTick) : 0ULL;
+    const uint64_t ticks        = readDriverTicksFast();
     const uint8_t* const repBuf = rt.ehciDmaVirt[slot] + 0x2300U;
     if (rt.ehciIntrIsKbd[slot] && (got >= 8U)) {
         char ascii[7] {};
@@ -196,25 +195,46 @@ static void pollEhciPeriodicHidSlot(DriverContext& ctx, PlatformRuntimeState& rt
     if ((tok & usb::generic::ehci::kQtdTokenHalted) != 0U) {
         qh->nextQtd            = 1U;
         rt.ehciIntrArmed[slot] = false;
+        pollSinglePlatformIrqSlot(rt, static_cast<uint32_t>(1U + slot));
         return;
     }
     const uint32_t rem = (tok >> 16U) & 0x7FFFU;
     const size_t got   = (rem <= rt.ehciIntrLen[slot]) ? static_cast<size_t>(rt.ehciIntrLen[slot] - rem) : 0U;
     dispatchEhciHidReport(ctx, rt, slot, got);
     rearmEhciPeriodicQtd(rt, slot, (tok >> 31U) & 1U);
+    pollSinglePlatformIrqSlot(rt, static_cast<uint32_t>(1U + slot));
 }
 
-/// @brief Poll platform `Irq` capabilities (`33..41`) and bounded `xHCI` events.
+/// @brief Poll all populated platform `Irq` capability slots (`33..41`).
 /// @satisfies VICTORIOS-SRV-DRV-001-17
-void pollPlatformIrqsAndUsbHid(DriverContext& ctx) noexcept
+void pollAllPlatformIrqSlots() noexcept
 {
     PlatformRuntimeState& rt = platformRuntime();
     if (!rt.infoMapped)
         return;
     for (uint32_t i = 0U; i < 9U; ++i)
         pollSinglePlatformIrqSlot(rt, i);
+}
+
+/// @brief Poll active `USB` `HID` rings and tick-gated `USB` `IRQ` slots.
+/// @satisfies VICTORIOS-SRV-DRV-001-17
+void pollPlatformIrqsAndUsbHid(DriverContext& ctx) noexcept
+{
+    PlatformRuntimeState& rt = platformRuntime();
+    if (!rt.infoMapped)
+        return;
     pollEhciPeriodicHidSlot(ctx, rt, 0U);
     pollEhciPeriodicHidSlot(ctx, rt, 1U);
+    const uint64_t nowTick = readDriverTicksFast();
+    if (nowTick != rt.lastIrqPollTick) {
+        rt.lastIrqPollTick = nowTick;
+        if (rt.xhciReady)
+            pollSinglePlatformIrqSlot(rt, 0U);
+        if (rt.ehciReady[0])
+            pollSinglePlatformIrqSlot(rt, 1U);
+        if (rt.ehciReady[1])
+            pollSinglePlatformIrqSlot(rt, 2U);
+    }
     if (!rt.xhciReady)
         return;
     for (uint32_t n = 0U; n < 4U; ++n) {

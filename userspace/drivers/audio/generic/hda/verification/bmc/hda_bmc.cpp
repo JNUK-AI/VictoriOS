@@ -80,6 +80,7 @@ int main()
     uint8_t dummy[16] {};
     uint64_t resp = 0ULL;
     assert(!drv.isInitialized());
+    assert(!drv.isOutputStreamRunning());
     assert(!drv.popUnsolicitedEvent(resp));
     assert(drv.sendVerb(0U, 0U, 0U, resp) == HdaStatus::NotInitialized);
     assert(drv.initialize(0U, dummy, 0x10000ULL) == HdaStatus::InvalidArgument);
@@ -93,7 +94,18 @@ int main()
         assert(((rirbEntry >> 32U) & kRirbExCodecMask) == cad);
     }
 
-    // 6. HdaPcmEngine fail-closed guards and mutator coverage.
+    // 6. Symbolic two-slice PCM ring-wrap copy stays inside kHdaPcmRingBytes.
+    const uint32_t writeOff = __VERIFIER_nondet_uint() & (kHdaPcmRingBytes - 1U);
+    const uint32_t rawBytes = __VERIFIER_nondet_uint();
+    const uint32_t bytes32  = (rawBytes <= kHdaPcmRingBytes) ? (rawBytes & ~3U) : 0U;
+    const uint32_t space    = kHdaPcmRingBytes - writeOff;
+    const uint32_t first    = (bytes32 <= space) ? bytes32 : space;
+    const uint32_t second   = bytes32 - first;
+    assert((writeOff + first) <= kHdaPcmRingBytes);
+    assert(second <= writeOff);
+    assert(((writeOff + bytes32) & (kHdaPcmRingBytes - 1U)) == ((writeOff + bytes32) % kHdaPcmRingBytes));
+
+    // 7. HdaPcmEngine fail-closed guards and mutator coverage.
     HdaPcmEngine<MockBmcMmio, 4U> pcm;
     assert(!pcm.isReady());
     assert(pcm.configureDefaultOutputPath(drv, 0U, dummy, 0x10000ULL) == HdaStatus::InvalidArgument);

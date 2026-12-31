@@ -599,14 +599,12 @@ static int64_t replyAndReceiveDriver(bool hasPendingReply, const victorios::ipc:
 {
     if (!hasPendingReply)
         return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
-    if ((timeoutTicks == 0ULL) && (pendingRep.transferCapSlot == victorios::ipc::kInvalidCapSlot))
-        return victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req);
+    if (pendingRep.transferCapSlot == victorios::ipc::kInvalidCapSlot)
+        return victorios::user::sysIpcReplyRecvFast(1U, &pendingRep, &req, timeoutTicks);
     if (victorios::user::sysIpcReply(&pendingRep) != 0LL)
         return victorios::abi::kErrIo;
-    if (pendingRep.transferCapSlot != victorios::ipc::kInvalidCapSlot) {
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
-        (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
-    }
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
+    (void)victorios::user::sysCapRevoke(pendingRep.transferCapSlot);
     return victorios::user::sysIpcReceiveTimeout(1U, &req, timeoutTicks);
 }
 
@@ -714,6 +712,8 @@ static bool shouldTriggerDriverStall(const DriverContext& ctx, const victorios::
             hasPendingReply = false;
             if (rc == victorios::abi::kErrIntr)
                 reinitHardwareAfterPromote(ctx);
+            else
+                pollAllPlatformIrqSlots();
             idleTimeoutTicks = refreshDriverHeartbeat();
             continue;
         }

@@ -411,9 +411,15 @@ int64_t fanOutVotedShutdown(victorios::sched::ThreadControlBlock* cur, uint64_t 
     const uint8_t cnt = __atomic_load_n(&st.votedNetReplicaCountAtomic, __ATOMIC_ACQUIRE);
     bool live[victorios::sys::kMaxRedundancyReplicas] {};
     {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        for (uint8_t slot = 0U; (slot < cnt) && (slot < victorios::sys::kMaxRedundancyReplicas); ++slot) {
+            live[slot] = (st.votedNetProxy.stateOf(slot) != victorios::sys::VotedReplicaState::Quarantined);
+        }
+    }
+    {
         victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
         for (uint8_t slot = 0U; (slot < cnt) && (slot < victorios::sys::kMaxRedundancyReplicas); ++slot) {
-            live[slot] = votedNetThreadForSlot(slot).state != victorios::sched::ThreadState::Exited;
+            live[slot] = live[slot] && (votedNetThreadForSlot(slot).state != victorios::sched::ThreadState::Exited);
         }
     }
     for (uint8_t slot = 0U; (slot < cnt) && (slot < victorios::sys::kMaxRedundancyReplicas); ++slot) {

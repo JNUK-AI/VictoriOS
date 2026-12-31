@@ -260,8 +260,8 @@ void handleHardwareIrq(uint64_t vector) noexcept
         if (st.ioApicReady && !isMsi) {
             (void)st.ioApic.maskGsi(gsi);
         }
-        st.irqPendingCount[gsi] = st.irqPendingCount[gsi] + 1ULL;
-        st.irqTotalCount[gsi]   = st.irqTotalCount[gsi] + 1ULL;
+        __atomic_fetch_add(&st.irqPendingCount[gsi], 1ULL, __ATOMIC_RELEASE);
+        st.irqTotalCount[gsi] = st.irqTotalCount[gsi] + 1ULL;
     }
     st.lapic.sendEndOfInterrupt();
     {

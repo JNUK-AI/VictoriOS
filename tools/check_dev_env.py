@@ -106,6 +106,14 @@ def _try_install_hooks(repo_root: pathlib.Path) -> bool:
     return proc.returncode == 0
 
 
+def _resolve_tools_dir(repo_root: pathlib.Path) -> pathlib.Path:
+    """Resolve the active verification tools directory from `VANGUARD_TOOLS_DIR` or the local cache."""
+    raw = os.environ.get("VANGUARD_TOOLS_DIR", "").strip()
+    if raw:
+        return pathlib.Path(raw)
+    return repo_root / ".cache" / "verify-tools"
+
+
 def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
     """Verify every pinned path listed in `verification/toolchain.lock` exists on disk."""
     lock_path = repo_root / "verification" / "toolchain.lock"
@@ -115,6 +123,7 @@ def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
         data = json.loads(lock_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return [f"invalid verification/toolchain.lock: {exc}"]
+    tools_dir = _resolve_tools_dir(repo_root)
     issues: list[str] = []
     tools = data.get("tools", {})
     for tool_name, entry in tools.items():
@@ -124,11 +133,12 @@ def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
             raw = entry.get(key)
             if not raw:
                 continue
-            target = pathlib.Path(str(raw))
+            expanded = str(raw).replace("${VANGUARD_TOOLS_DIR}", str(tools_dir))
+            target = pathlib.Path(expanded)
             resolved = target if target.is_absolute() else repo_root / target
             if not resolved.exists():
                 issues.append(f"toolchain.lock '{tool_name}.{key}' missing: {raw}")
-    if not (repo_root / ".cache" / "verify-tools" / "bin" / "clang-format").is_file():
+    if not (tools_dir / "bin" / "clang-format").is_file():
         if shutil.which("clang-format") is None:
             issues.append("missing clang-format (install clang-format or populate .cache/verify-tools/bin/)")
     return issues
@@ -137,7 +147,8 @@ def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
 def _find_any_binary(candidates: tuple[str, ...], repo_root: pathlib.Path) -> str | None:
     """Locate the first executable matching `candidates` on `PATH` or known tool directories."""
     local_bin = str(repo_root / ".cache" / "verify-tools" / "bin")
-    extra_path = os.pathsep.join((local_bin, *_EXTRA_BIN_DIRS))
+    env_bin = str(_resolve_tools_dir(repo_root) / "bin")
+    extra_path = os.pathsep.join((env_bin, local_bin, *_EXTRA_BIN_DIRS))
     search_path = os.pathsep.join((os.environ.get("PATH", ""), extra_path))
     for candidate in candidates:
         found = shutil.which(candidate, path=search_path)

@@ -27,10 +27,16 @@ OUT_DIR = BUILD_DIR / "posix_compliance"
 BINS_DIR = OUT_DIR / "posix_bins"
 
 def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    """Return the first existing Fedora, Debian, local, or Homebrew OVMF firmware pair."""
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
     candidates = (
         (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
         (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_CODE.fd",
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_VARS.fd",
+        ),
+        (pathlib.Path("/opt/homebrew/share/qemu/edk2-x86_64-code.fd"), pathlib.Path("/opt/homebrew/share/qemu/edk2-i386-vars.fd")),
     )
     for code_path, vars_path in candidates:
         if code_path.exists() and vars_path.exists():
@@ -38,8 +44,19 @@ def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
     return candidates[0]
 
 
-CLANG = "/usr/bin/clang"
-LD_LLD = shutil.which("ld.lld") or shutil.which("ld.lld-22") or shutil.which("ld.lld-19") or "/usr/bin/ld.lld"
+CLANG = (
+    shutil.which("clang", path="/opt/homebrew/opt/llvm/bin:/usr/local/opt/llvm/bin")
+    or shutil.which("clang")
+    or "/usr/bin/clang"
+)
+_LLD_FALLBACK_PATH = "/opt/homebrew/opt/lld/bin:/usr/local/opt/lld/bin"
+LD_LLD = (
+    shutil.which("ld.lld")
+    or shutil.which("ld.lld-22")
+    or shutil.which("ld.lld-19")
+    or shutil.which("ld.lld", path=_LLD_FALLBACK_PATH)
+    or "/usr/bin/ld.lld"
+)
 OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
 
 
@@ -167,7 +184,11 @@ def prepare_base_esp() -> pathlib.Path:
     if base_esp.exists():
         base_esp.unlink()
     subprocess.run(["truncate", "-s", "64M", str(base_esp)], check=True)
-    mkfs_fat = shutil.which("mkfs.fat") or "/usr/sbin/mkfs.fat"
+    mkfs_fat = (
+        shutil.which("mkfs.fat")
+        or shutil.which("mkfs.fat", path="/opt/homebrew/opt/dosfstools/sbin:/usr/local/opt/dosfstools/sbin:/usr/sbin:/sbin")
+        or "/usr/sbin/mkfs.fat"
+    )
     subprocess.run([mkfs_fat, "-F", "32", str(base_esp)], check=True, capture_output=True)
     subprocess.run(["mmd", "-i", str(base_esp), "::/EFI", "::/EFI/BOOT", "::/EFI/VICTORIOS"], check=True)
     copies = [

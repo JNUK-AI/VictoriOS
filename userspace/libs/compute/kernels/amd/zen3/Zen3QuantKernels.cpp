@@ -731,41 +731,16 @@ void matMatQ6K(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& a
 /// @satisfies COMP-005-12
 void rmsNormBatch(x86_64::generic::ThreadPool& pool, const ::generic::RmsNormBatchArgs& args) noexcept
 {
-    std::vector<std::byte>& dst          = args.dst;
-    const std::vector<std::byte>& x      = args.x;
-    const std::vector<std::byte>& weight = args.weight;
-    std::size_t count                    = args.count;
-    float eps                            = args.eps;
-    std::size_t batch                    = args.batch;
     x86_64::generic::rmsNormBatch(pool, args);
 }
 /// @satisfies COMP-005-12
 void gqaAttention(x86_64::generic::ThreadPool& pool, const ::generic::GqaArgs& args) noexcept
 {
-    std::vector<std::byte>& out          = args.out;
-    const std::vector<std::byte>& q      = args.q;
-    const std::vector<std::byte>& kCache = args.kCache;
-    const std::vector<std::byte>& vCache = args.vCache;
-    std::size_t numQHeads                = args.numQHeads;
-    std::size_t numKVHeads               = args.numKVHeads;
-    std::size_t headDim                  = args.headDim;
-    std::size_t seqLen                   = args.seqLen;
-    float scale                          = args.scale;
     x86_64::generic::gqaAttention(pool, args);
 }
 /// @satisfies COMP-005-12
 void gqaAttentionBatch(x86_64::generic::ThreadPool& pool, const ::generic::GqaBatchArgs& args) noexcept
 {
-    std::vector<std::byte>& out          = args.out;
-    const std::vector<std::byte>& q      = args.q;
-    const std::vector<std::byte>& kCache = args.kCache;
-    const std::vector<std::byte>& vCache = args.vCache;
-    std::size_t numQHeads                = args.numQHeads;
-    std::size_t numKVHeads               = args.numKVHeads;
-    std::size_t headDim                  = args.headDim;
-    std::size_t posStart                 = args.posStart;
-    std::size_t batch                    = args.batch;
-    float scale                          = args.scale;
     x86_64::generic::gqaAttentionBatch(pool, args);
 }
 

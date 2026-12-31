@@ -137,7 +137,9 @@ void MappedFile::releaseRange(std::span<const std::byte> range) const noexcept
     void* const alignedPtr       = static_cast<std::byte*>(m_data) + alignedStart;
     // POSIX.1-2024 / GGUF-002: unmap active PTEs before fadvise so OpenZFS drops clean VFS pages immediately.
     (void)::madvise(alignedPtr, alignedLen, MADV_DONTNEED);
+#if defined(POSIX_FADV_DONTNEED)
     (void)::posix_fadvise(m_fd, static_cast<off_t>(alignedStart), static_cast<off_t>(alignedLen), POSIX_FADV_DONTNEED);
+#endif
 }
 
 bool MappedFile::readSubspan(std::span<const std::byte> range, std::span<std::byte> dst) const noexcept

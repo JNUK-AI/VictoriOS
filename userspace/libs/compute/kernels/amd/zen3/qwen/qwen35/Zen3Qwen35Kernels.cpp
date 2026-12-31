@@ -238,46 +238,16 @@ void gatedDeltaNetBatchSnap(x86_64::generic::ThreadPool& pool, const ::generic::
 /// @satisfies COMP-005-10
 void gatedDeltaNetStep(x86_64::generic::ThreadPool& pool, const ::generic::DeltaNetStepArgs& args) noexcept
 {
-    std::vector<std::byte>& out         = args.out;
-    std::vector<std::byte>& stateBuf    = args.stateBuf;
-    const std::vector<std::byte>& q     = args.q;
-    const std::vector<std::byte>& k     = args.k;
-    const std::vector<std::byte>& v     = args.v;
-    const std::vector<std::byte>& decay = args.decay;
-    const std::vector<std::byte>& beta  = args.beta;
-    std::size_t numHeads                = args.numHeads;
-    std::size_t headDim                 = args.headDim;
     x86_64::generic::qwen::qwen35::gatedDeltaNetStep(pool, args);
 }
 /// @satisfies COMP-005-10
 void gatedDeltaNetBatch(x86_64::generic::ThreadPool& pool, const ::generic::DeltaNetBatchArgs& args) noexcept
 {
-    std::vector<std::byte>& out         = args.out;
-    std::vector<std::byte>& stateBuf    = args.stateBuf;
-    const std::vector<std::byte>& q     = args.q;
-    const std::vector<std::byte>& k     = args.k;
-    const std::vector<std::byte>& v     = args.v;
-    const std::vector<std::byte>& decay = args.decay;
-    const std::vector<std::byte>& beta  = args.beta;
-    std::size_t numHeads                = args.numHeads;
-    std::size_t headDim                 = args.headDim;
-    std::size_t batch                   = args.batch;
     x86_64::generic::qwen::qwen35::gatedDeltaNetBatch(pool, args);
 }
 /// @satisfies COMP-005-10
 void gatedDeltaNetBatchSnap(x86_64::generic::ThreadPool& pool, const ::generic::DeltaNetSnapArgs& args) noexcept
 {
-    std::vector<std::byte>& out                    = args.out;
-    std::vector<std::byte>& stateBuf               = args.stateBuf;
-    std::span<std::vector<std::byte>* const> snaps = args.snaps;
-    const std::vector<std::byte>& q                = args.q;
-    const std::vector<std::byte>& k                = args.k;
-    const std::vector<std::byte>& v                = args.v;
-    const std::vector<std::byte>& decay            = args.decay;
-    const std::vector<std::byte>& beta             = args.beta;
-    std::size_t numHeads                           = args.numHeads;
-    std::size_t headDim                            = args.headDim;
-    std::size_t batch                              = args.batch;
     x86_64::generic::qwen::qwen35::gatedDeltaNetBatchSnap(pool, args);
 }
 

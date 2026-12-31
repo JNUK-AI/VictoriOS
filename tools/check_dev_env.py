@@ -15,10 +15,24 @@ import sys
 from typing import Any
 
 _EXPECTED_HOOKS = ("pre-commit", "commit-msg", "pre-push")
-_EXTRA_BIN_PATH = "/usr/sbin:/sbin"
+_EXTRA_BIN_DIRS = (
+    "/usr/sbin",
+    "/sbin",
+    "/opt/homebrew/opt/lld/bin",
+    "/opt/homebrew/opt/llvm/bin",
+    "/opt/homebrew/opt/e2fsprogs/sbin",
+    "/opt/homebrew/opt/dosfstools/sbin",
+    "/opt/homebrew/opt/openjdk/bin",
+    "/usr/local/opt/lld/bin",
+    "/usr/local/opt/llvm/bin",
+    "/usr/local/opt/e2fsprogs/sbin",
+    "/usr/local/opt/dosfstools/sbin",
+    "/usr/local/opt/openjdk/bin",
+)
 _OVMF_PAIRS = (
     (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
     (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    (pathlib.Path("/opt/homebrew/share/qemu/edk2-x86_64-code.fd"), pathlib.Path("/opt/homebrew/share/qemu/edk2-i386-vars.fd")),
 )
 _REQUIRED_BINARIES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("clang", ("clang",), "clang"),
@@ -120,9 +134,11 @@ def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
     return issues
 
 
-def _find_any_binary(candidates: tuple[str, ...]) -> str | None:
-    """Locate the first executable matching `candidates` on `PATH` or sbin directories."""
-    search_path = f"{os.environ.get('PATH', '')}:{_EXTRA_BIN_PATH}"
+def _find_any_binary(candidates: tuple[str, ...], repo_root: pathlib.Path) -> str | None:
+    """Locate the first executable matching `candidates` on `PATH` or known tool directories."""
+    local_bin = str(repo_root / ".cache" / "verify-tools" / "bin")
+    extra_path = os.pathsep.join((local_bin, *_EXTRA_BIN_DIRS))
+    search_path = os.pathsep.join((os.environ.get("PATH", ""), extra_path))
     for candidate in candidates:
         found = shutil.which(candidate, path=search_path)
         if found:
@@ -130,16 +146,21 @@ def _find_any_binary(candidates: tuple[str, ...]) -> str | None:
     return None
 
 
-def _check_host_dependencies() -> tuple[list[str], list[str]]:
-    """Verify required build and QEMU host tools and collect Debian package hints."""
+def _check_host_dependencies(repo_root: pathlib.Path) -> tuple[list[str], list[str]]:
+    """Verify required build and QEMU host tools and collect package hints."""
     missing: list[str] = []
     packages: list[str] = []
     for label, candidates, pkg in _REQUIRED_BINARIES:
-        if _find_any_binary(candidates) is None:
+        if _find_any_binary(candidates, repo_root) is None:
             missing.append(f"missing host binary: {label}")
             if pkg not in packages:
                 packages.append(pkg)
-    if not any(code.is_file() and vars_file.is_file() for code, vars_file in _OVMF_PAIRS):
+    local_ovmf = (
+        repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_CODE.fd",
+        repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_VARS.fd",
+    )
+    ovmf_pairs = (*_OVMF_PAIRS[:2], local_ovmf, *_OVMF_PAIRS[2:])
+    if not any(code.is_file() and vars_file.is_file() for code, vars_file in ovmf_pairs):
         missing.append("missing OVMF firmware pair (OVMF_CODE / OVMF_VARS)")
         if "ovmf" not in packages:
             packages.append("ovmf")
@@ -153,7 +174,7 @@ def run_checks(repo_root: pathlib.Path, fix_hooks: bool) -> dict[str, Any]:
     if not vanguard_py.is_file():
         required_issues.append("missing tools/vanguard/vanguard.py (run: git submodule update --init --recursive)")
     required_issues.extend(_check_toolchain_lock(repo_root))
-    host_issues, missing_pkgs = _check_host_dependencies()
+    host_issues, missing_pkgs = _check_host_dependencies(repo_root)
     required_issues.extend(host_issues)
 
     hook_issues = _inspect_git_hooks(repo_root)
@@ -186,7 +207,13 @@ def _format_summary(report: dict[str, Any]) -> str:
         lines.append(f"[FAIL] {issue}")
     if report["missing_packages"]:
         pkg_str = " ".join(report["missing_packages"])
-        lines.append(f"       Remediate (Debian/Ubuntu): sudo apt-get install -y {pkg_str}")
+        if sys.platform == "darwin":
+            lines.append(
+                "       Remediate (macOS): brew install ninja doxygen lld e2fsprogs "
+                "dosfstools mtools qemu googletest openjdk gcc esbmc"
+            )
+        else:
+            lines.append(f"       Remediate (Debian/Ubuntu): sudo apt-get install -y {pkg_str}")
     if not report["required_issues"]:
         lines.append("[PASS] Vanguard toolchain lock and host build/QEMU dependencies ready.")
     return "\n".join(lines)

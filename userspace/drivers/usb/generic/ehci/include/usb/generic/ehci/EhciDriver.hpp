@@ -201,7 +201,7 @@ public:
                 qh->nextQtd = 1U;
                 return EhciStatus::Ok;
             }
-#if !defined(__ESBMC__) && !defined(CPROVER)
+#if !defined(__ESBMC__) && !defined(CPROVER) && (defined(__x86_64__) || defined(__i386__))
             asm volatile("pause");
 #endif
         }

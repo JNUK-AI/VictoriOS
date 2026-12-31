@@ -2,6 +2,7 @@
 #include "victorios/libc/Runtime.hpp"
 #include "victorios/libc/StdioCore.hpp"
 
+#include <cfloat>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
@@ -340,7 +341,7 @@ TEST(LibcStdioTest, FormatsHexFloatsExactly)
     EXPECT_EQ(formatHelper("%la", 0.0), "0x0p+0");
     EXPECT_EQ(formatHelper("%la", 1.0), "0x1p+0");
     EXPECT_EQ(formatHelper("%La", 1.0L), "0x1p+0");
-
+#if LDBL_MIN_EXP < -16000
     union {
         long double f;
         struct {
@@ -359,6 +360,7 @@ TEST(LibcStdioTest, FormatsHexFloatsExactly)
     EXPECT_EQ(formatHelper("%LA", ld80.f), "NAN");
     ld80.f = __builtin_huge_vall();
     EXPECT_EQ(formatHelper("%La", ld80.f), "inf");
+#endif
 
     // High-precision %a/%A streams digits directly without overflowing stack buffers.
     const std::string p200 = formatHelper("%.200a", 1.0);

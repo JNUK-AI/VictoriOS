@@ -15,10 +15,16 @@ EXPECTED_EXIT = (0x10 << 1) | 1
 
 
 def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    """Return the first existing Fedora, Debian, local, or Homebrew OVMF firmware pair."""
+    repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
     candidates = (
         (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
         (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_CODE.fd",
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_VARS.fd",
+        ),
+        (pathlib.Path("/opt/homebrew/share/qemu/edk2-x86_64-code.fd"), pathlib.Path("/opt/homebrew/share/qemu/edk2-i386-vars.fd")),
     )
     for code_path, vars_path in candidates:
         if code_path.exists() and vars_path.exists():

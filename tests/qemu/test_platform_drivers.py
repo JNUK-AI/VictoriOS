@@ -15,10 +15,16 @@ EXPECTED_EXIT = (0x10 << 1) | 1
 
 
 def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    """Return the first existing Fedora, Debian, local, or Homebrew OVMF firmware pair."""
+    repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
     candidates = (
         (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
         (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_CODE.fd",
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_VARS.fd",
+        ),
+        (pathlib.Path("/opt/homebrew/share/qemu/edk2-x86_64-code.fd"), pathlib.Path("/opt/homebrew/share/qemu/edk2-i386-vars.fd")),
     )
     for code_path, vars_path in candidates:
         if code_path.exists() and vars_path.exists():
@@ -168,13 +174,14 @@ def _check_serial(stdout: str) -> bool:
 
 def _check_disk(disk_img: pathlib.Path) -> bool:
     """Verify ext2 integrity and persisted file contents after platform boot."""
-    e2fsck_bin = shutil.which("e2fsck") or "/usr/sbin/e2fsck"
+    e2fs_path = "/opt/homebrew/opt/e2fsprogs/sbin:/usr/local/opt/e2fsprogs/sbin:/usr/sbin:/sbin"
+    e2fsck_bin = shutil.which("e2fsck") or shutil.which("e2fsck", path=e2fs_path) or "/usr/sbin/e2fsck"
     e2fsck = subprocess.run([e2fsck_bin, "-fn", str(disk_img)], capture_output=True, text=True)
     if e2fsck.returncode != 0:
         print("e2fsck -fn failed on test-platform-disk.img:", file=sys.stderr)
         print(e2fsck.stdout, file=sys.stderr)
         return False
-    debugfs_bin = shutil.which("debugfs") or "/usr/sbin/debugfs"
+    debugfs_bin = shutil.which("debugfs") or shutil.which("debugfs", path=e2fs_path) or "/usr/sbin/debugfs"
     dbg = subprocess.run([debugfs_bin, "-R", "cat persist.txt", str(disk_img)], capture_output=True, text=True)
     if dbg.returncode != 0 or "victorios-ext2-persist-ok" not in dbg.stdout:
         print("Missing persisted /mnt/persist.txt content in test-platform-disk.img", file=sys.stderr)

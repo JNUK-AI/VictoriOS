@@ -6,11 +6,16 @@ import hashlib
 import os
 import pathlib
 import platform
+import shutil
 import statistics
 import subprocess
 from typing import Any
 
-CLANG = "/usr/bin/clang"
+CLANG = (
+    shutil.which("clang", path="/opt/homebrew/opt/llvm/bin:/usr/local/opt/llvm/bin")
+    or shutil.which("clang")
+    or "/usr/bin/clang"
+)
 BYTES_PER_MB = 1_000_000.0
 LEGACY_THROUGHPUT_KEY = "mi" + "b_per_s"
 LEGACY_TO_MB_SCALE = (1024.0 * 1024.0) / BYTES_PER_MB

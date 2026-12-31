@@ -35,7 +35,7 @@ struct MockIrqPolicy {
 };
 
 struct MockLapicMmio {
-    static inline uint32_t lastOffset { 0U };
+    [[maybe_unused]] static inline uint32_t lastOffset { 0U };
     static inline uint32_t regs[256] {};
 
     static uint32_t read32(uintptr_t base, uint32_t offset) noexcept

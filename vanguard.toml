@@ -304,8 +304,9 @@ extensions = [".hpp", ".cpp", ".h", ".c"]
 
 [doxygen]
 doxyfile = "Doxyfile"
+doxygen_bin = "doxygen"
 project_roots = ["include", "boot", "kernel", "userspace", "libc"]
-compiler = "/usr/bin/clang++"
+compiler = "clang++"
 workers = 4
 
 [[doxygen.ast_profiles]]
@@ -334,11 +335,14 @@ tu_dirs = [
 ]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/boot/uefi",
     "-I{source_root}/kernel",
     "-I{source_root}/userspace/lib",
+    "-I{source_root}/libc/include",
     "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
     "-I{source_root}/userspace/drivers/net/intel/i210/include",
     "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
@@ -358,7 +362,9 @@ tu_dirs = ["userspace/drivers/smbus/intel/i801/src"]
 umbrella_header_dirs = ["userspace/drivers/smbus/intel/i801/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
@@ -370,7 +376,9 @@ tu_dirs = ["userspace/drivers/storage/intel/c610_ahci/src"]
 umbrella_header_dirs = ["userspace/drivers/storage/intel/c610_ahci/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
@@ -382,7 +390,9 @@ tu_dirs = ["userspace/drivers/net/intel/i210/src"]
 umbrella_header_dirs = ["userspace/drivers/net/intel/i210/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/net/intel/i210/include",
@@ -394,7 +404,9 @@ tu_dirs = ["userspace/drivers/usb/generic/xhci/src"]
 umbrella_header_dirs = ["userspace/drivers/usb/generic/xhci/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/usb/generic/xhci/include",
@@ -406,7 +418,9 @@ tu_dirs = ["userspace/drivers/usb/generic/ehci/src"]
 umbrella_header_dirs = ["userspace/drivers/usb/generic/ehci/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/usb/generic/ehci/include",
@@ -418,7 +432,9 @@ tu_dirs = ["userspace/drivers/audio/generic/hda/src"]
 umbrella_header_dirs = ["userspace/drivers/audio/generic/hda/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/audio/generic/hda/include",
@@ -430,7 +446,9 @@ tu_dirs = ["userspace/drivers/gpu/amd/ellesmere/src"]
 umbrella_header_dirs = ["userspace/drivers/gpu/amd/ellesmere/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/gpu/amd/ellesmere/include",
@@ -442,7 +460,9 @@ tu_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/src"]
 umbrella_header_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/gpu/nvidia/gk107gl/include",
@@ -454,7 +474,9 @@ tu_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/src"]
 umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_iio_ras/include",
@@ -466,7 +488,9 @@ tu_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/src"]
 umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_imc_edac/include",
@@ -478,7 +502,9 @@ tu_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/src"]
 umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_pcu_ras/include",
@@ -621,7 +647,8 @@ dir = "libc"
 extensions = [".hpp", ".cpp", ".h"]
 
 [coverage]
-compiler = "/usr/bin/g++"
+compiler = "g++"
+gcov_bin = "gcov"
 test_glob = "tests/host/*.cpp"
 include_dirs = ["include"]
 flags = ["-std=c++23", "--coverage", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-Wpedantic"]
@@ -638,7 +665,7 @@ workers = 8
 cache = true
 
 [sanitisers]
-compiler = "/usr/bin/clang++"
+compiler = "clang++"
 timeout_s = 180.0
 workers = 4
 cache = true
@@ -1341,7 +1368,7 @@ cpp_max_nesting_depth = 4
 cpp_max_cyclomatic_complexity = 12
 max_commented_code_lines = 3
 cpp_standard = "c++23"
-clang_bin = "/usr/bin/clang++"
+clang_bin = "clang++"
 clang_ast_backend = "libclang"
 clang_timeout_s = 90.0
 clang_workers = 4

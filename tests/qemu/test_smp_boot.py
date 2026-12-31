@@ -7,10 +7,16 @@ import subprocess
 import sys
 
 def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    """Return the first existing Fedora, Debian, local, or Homebrew OVMF firmware pair."""
+    repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
     candidates = (
         (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
         (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_CODE.fd",
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_VARS.fd",
+        ),
+        (pathlib.Path("/opt/homebrew/share/qemu/edk2-x86_64-code.fd"), pathlib.Path("/opt/homebrew/share/qemu/edk2-i386-vars.fd")),
     )
     for code_path, vars_path in candidates:
         if code_path.exists() and vars_path.exists():
@@ -68,7 +74,7 @@ def _prepare_boot_images(
         print(f"Missing ext2 disk image: {disk_src}", file=sys.stderr)
         return None
     if not OVMF_CODE.exists() or not OVMF_VARS_SRC.exists():
-        print("Missing OVMF firmware files under /usr/share/edk2/ovmf", file=sys.stderr)
+        print("Missing OVMF firmware files (OVMF_CODE / OVMF_VARS)", file=sys.stderr)
         return None
 
     shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)

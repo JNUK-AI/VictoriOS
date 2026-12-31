@@ -81,7 +81,7 @@ struct MockVtdRegIo {
     static inline uint64_t cap { kVtdCapSagaw39 | kVtdCapSagaw48 };
     static inline uint64_t ecap { 0x10ULL << 8U }; // IRO offset 0x100
     static inline uint32_t gsts { 0U };
-    static inline uint32_t gcmdWrites { 0U };
+    [[maybe_unused]] static inline uint32_t gcmdWrites { 0U };
     static inline uint32_t lastGcmd { 0U };
     static inline uint64_t rtaddr { 0ULL };
     static inline uint64_t ccmd { 0ULL };

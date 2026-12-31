@@ -133,11 +133,15 @@ add_custom_target(
     VERBATIM
 )
 
-set(CLANG_CXX "/usr/bin/clang++")
-find_program(LLD_LINK NAMES lld-link lld-link-22 lld-link-19 REQUIRED)
-find_program(LD_LLD NAMES ld.lld ld.lld-22 ld.lld-19 REQUIRED)
-find_program(MKFS_EXT2 NAMES mkfs.ext2 PATHS /usr/sbin /sbin REQUIRED)
-find_program(MKFS_FAT_BIN NAMES mkfs.fat PATHS /usr/sbin /sbin)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(CLANG_CXX "${CMAKE_CXX_COMPILER}")
+else()
+    find_program(CLANG_CXX NAMES clang++ HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin /usr/bin REQUIRED)
+endif()
+find_program(LLD_LINK NAMES lld-link lld-link-22 lld-link-19 HINTS /opt/homebrew/opt/lld/bin /opt/homebrew/opt/llvm/bin /usr/local/opt/lld/bin /usr/local/opt/llvm/bin REQUIRED)
+find_program(LD_LLD NAMES ld.lld ld.lld-22 ld.lld-19 HINTS /opt/homebrew/opt/lld/bin /opt/homebrew/opt/llvm/bin /usr/local/opt/lld/bin /usr/local/opt/llvm/bin REQUIRED)
+find_program(MKFS_EXT2 NAMES mkfs.ext2 PATHS /usr/sbin /sbin /opt/homebrew/opt/e2fsprogs/sbin /usr/local/opt/e2fsprogs/sbin REQUIRED)
+find_program(MKFS_FAT_BIN NAMES mkfs.fat PATHS /usr/sbin /sbin /opt/homebrew/opt/dosfstools/sbin /usr/local/opt/dosfstools/sbin)
 if(NOT MKFS_FAT_BIN)
     set(MKFS_FAT_BIN "mkfs.fat")
 endif()
@@ -399,6 +403,7 @@ set(KERNEL_COMMON_FLAGS
     --target=x86_64-unknown-none-elf
     -O2
     -ffreestanding
+    -nostdinc++
     -fno-exceptions
     -fno-rtti
     -fno-threadsafe-statics
@@ -633,6 +638,7 @@ set(USER_COMMON_FLAGS
     -std=c++23
     -O2
     -ffreestanding
+    -nostdinc++
     -fno-exceptions
     -fno-rtti
     -fstack-protector-strong
@@ -974,8 +980,12 @@ set(XCU_ELF "${CMAKE_BINARY_DIR}/xcu.elf")
 # ---------------------------------------------------------------------------
 # In-Tree Freestanding C++23 libc
 # ---------------------------------------------------------------------------
-set(LLVM_AR "/usr/bin/ar")
-set(CLANG_C "/usr/bin/clang")
+find_program(LLVM_AR NAMES llvm-ar ar HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin /usr/bin REQUIRED)
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    set(CLANG_C "${CMAKE_C_COMPILER}")
+else()
+    find_program(CLANG_C NAMES clang HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin /usr/bin REQUIRED)
+endif()
 execute_process(
     COMMAND "${CLANG_CXX}" -print-resource-dir
     OUTPUT_VARIABLE CLANG_RESOURCE_DIR
@@ -1062,6 +1072,7 @@ set(LIBC_CXX_FLAGS
     -std=c++23
     -O2
     -ffreestanding
+    -nostdinc++
     -fno-exceptions
     -fno-rtti
     -fstack-protector-strong
@@ -2071,3 +2082,48 @@ set_tests_properties(code_standards_check PROPERTIES PROCESSORS 4)
 set_tests_properties(ste100_style_check PROPERTIES DEPENDS doxygen_coverage_check)
 set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu PROCESSORS 4)
 set_tests_properties(sysml_verify PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS "host_coverage_check;doxygen_coverage_check;test_matrix_check" PROCESSORS 4)
+
+if(APPLE)
+    set(_MAC_ENV_MODS
+        "PATH=path_list_prepend:/opt/homebrew/opt/e2fsprogs/sbin"
+        "PATH=path_list_prepend:/opt/homebrew/opt/dosfstools/sbin"
+        "PATH=path_list_prepend:/opt/homebrew/opt/lld/bin"
+        "PATH=path_list_prepend:/opt/homebrew/opt/llvm/bin"
+        "PATH=path_list_prepend:/opt/homebrew/opt/openjdk/bin"
+        "PATH=path_list_prepend:${CMAKE_SOURCE_DIR}/.cache/verify-tools/bin"
+    )
+    if(IS_DIRECTORY "/opt/homebrew/include")
+        list(APPEND _MAC_ENV_MODS "CPLUS_INCLUDE_PATH=path_list_prepend:/opt/homebrew/include")
+    endif()
+    if(IS_DIRECTORY "/opt/homebrew/lib")
+        list(APPEND _MAC_ENV_MODS "LIBRARY_PATH=path_list_prepend:/opt/homebrew/lib")
+    endif()
+    set(_MAC_ENV_TESTS
+        webkit_format_check
+        doxygen_coverage_check
+        host_coverage_check
+        host_sanitisers_and_fuzz_check
+        code_standards_check
+        sysml_verify
+        test_matrix_check
+        qemu_uefi_boot_test
+        qemu_smp4_boot_test
+        qemu_xcu_utilities_test
+        qemu_fault_injection_test
+        qemu_i210_net_test
+        qemu_platform_drivers_test
+    )
+    foreach(_test_name IN LISTS _MAC_ENV_TESTS)
+        if(TEST "${_test_name}")
+            set_tests_properties("${_test_name}" PROPERTIES ENVIRONMENT_MODIFICATION "${_MAC_ENV_MODS}")
+        endif()
+    endforeach()
+    if(TEST host_coverage_check AND IS_DIRECTORY "${CMAKE_SOURCE_DIR}/.cache/verify-tools/gtest-gcc/lib")
+        set(_MAC_COV_ENV_MODS "${_MAC_ENV_MODS}")
+        list(APPEND _MAC_COV_ENV_MODS
+            "CPLUS_INCLUDE_PATH=path_list_prepend:${CMAKE_SOURCE_DIR}/.cache/verify-tools/gtest-gcc/include"
+            "LIBRARY_PATH=path_list_prepend:${CMAKE_SOURCE_DIR}/.cache/verify-tools/gtest-gcc/lib"
+        )
+        set_tests_properties(host_coverage_check PROPERTIES ENVIRONMENT_MODIFICATION "${_MAC_COV_ENV_MODS}")
+    endif()
+endif()

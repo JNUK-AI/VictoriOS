@@ -1,4 +1,9 @@
 #include "KernelDeclarations.hpp"
+#include "victorios/arch/CetPkuMitigations.hpp"
+
+/// @brief Non-zero when `CPUID.(EAX=7,ECX=0):EDX[10]` (`MD_CLEAR`) is present so `VERW` runs on Ring-3 returns.
+// misra-cpp23-exempt: MISRA-M23-015 (constexpr-cpp23) - assembly ABI symbol
+extern "C" uint8_t g_cpuHasMdClear = 0U;
 
 namespace victorios::kernel {
 
@@ -40,6 +45,9 @@ void probeCpuidLeaf7() noexcept
     uint32_t edx7   = 0U;
     asm volatile("cpuid" : "+a"(eax7), "=b"(ebx7), "+c"(ecx7), "=d"(edx7));
     st.hasRdseed = (ebx7 & (1U << 18U)) != 0U;
+    if (victorios::arch::detectCpuMitigations(ebx7, ecx7, edx7).mdClear) {
+        g_cpuHasMdClear = 1U;
+    }
     uint64_t cr4 = 0ULL;
     asm volatile("mov %%cr4, %0" : "=r"(cr4));
     bool updated = false;

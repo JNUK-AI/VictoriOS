@@ -301,4 +301,88 @@ private:
     BlockHeader* m_tail { nullptr };
 };
 
+/// @brief Mask or unmask a kernel heap freelist pointer using secret and slot address mixing.
+/// @param ptr Raw or masked freelist pointer address.
+/// @param secret Per-boot random masking key.
+/// @param slotAddr Address of the freelist slot storing `ptr`.
+/// @return Involution-masked pointer value.
+/// @satisfies VICTORIOS-MM-004-01
+constexpr uint64_t maskFreelistPtr(uint64_t ptr, uint64_t secret, uint64_t slotAddr) noexcept
+{
+    const uint64_t mixed = (secret ^ (slotAddr * 0x9E3779B97F4A7C15ULL));
+    return ptr ^ (mixed ^ (mixed >> 32U));
+}
+
+/// @brief Bounded capacity of the kernel heap delayed-free quarantine ring.
+/// @satisfies VICTORIOS-MM-004-01
+inline constexpr size_t kHeapQuarantineCapacity = 16U;
+
+/// @brief Bounded `FIFO` quarantine ring delaying reuse of freed kernel heap blocks.
+/// @satisfies VICTORIOS-MM-004-01
+struct HeapQuarantineRing {
+    /// @brief Queued freed block addresses.
+    uint64_t slots[kHeapQuarantineCapacity] {};
+    /// @brief Oldest occupied slot index.
+    size_t head { 0U };
+    /// @brief Next insertion slot index.
+    size_t tail { 0U };
+    /// @brief Count of currently quarantined entries.
+    size_t count { 0U };
+};
+
+/// @brief Push a freed block address into `ring`, returning any evicted oldest address.
+/// @param ring Mutable kernel heap quarantine ring.
+/// @param addr Freed block address (must be non-zero).
+/// @param evictedOut Output evicted address when full, or `0`.
+/// @return True when queued cleanly.
+/// @satisfies VICTORIOS-MM-004-01
+constexpr bool quarantinePush(HeapQuarantineRing& ring, uint64_t addr, uint64_t& evictedOut) noexcept
+{
+    evictedOut = 0ULL;
+    if (addr == 0ULL) {
+        return false;
+    }
+    if (ring.count == kHeapQuarantineCapacity) {
+        evictedOut            = ring.slots[ring.head];
+        ring.slots[ring.head] = 0ULL;
+        ring.head             = (ring.head + 1U) % kHeapQuarantineCapacity;
+        --ring.count;
+    }
+    ring.slots[ring.tail] = addr;
+    ring.tail             = (ring.tail + 1U) % kHeapQuarantineCapacity;
+    ++ring.count;
+    return true;
+}
+
+/// @brief Pop the oldest quarantined kernel heap address for reclamation.
+/// @param ring Mutable kernel heap quarantine ring.
+/// @param addrOut Output oldest address, or `0` when empty.
+/// @return True when an address was popped.
+/// @satisfies VICTORIOS-MM-004-01
+constexpr bool quarantineDrain(HeapQuarantineRing& ring, uint64_t& addrOut) noexcept
+{
+    addrOut = 0ULL;
+    if (ring.count == 0U) {
+        return false;
+    }
+    addrOut               = ring.slots[ring.head];
+    ring.slots[ring.head] = 0ULL;
+    ring.head             = (ring.head + 1U) % kHeapQuarantineCapacity;
+    --ring.count;
+    return true;
+}
+
+/// @brief Select a bounded randomised slot index in `[0, freeCount)`.
+/// @param entropy Per-allocation entropy value.
+/// @param freeCount Number of available free slots.
+/// @return Selected index in `[0, freeCount)`, or `0` when empty.
+/// @satisfies VICTORIOS-MM-004-01
+constexpr size_t selectRandomSlot(uint64_t entropy, size_t freeCount) noexcept
+{
+    if (freeCount == 0U) {
+        return 0U;
+    }
+    return static_cast<size_t>(entropy % static_cast<uint64_t>(freeCount));
+}
+
 } // namespace victorios::mm

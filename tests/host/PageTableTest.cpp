@@ -84,6 +84,25 @@ TEST(PageTableTest, MapsTranslatesAndUnmaps4KAnd2MPages)
     EXPECT_FALSE(mapper.translate(pml4, kVirt, outPhys, outFlags));
 }
 
+TEST(PageTableTest, L1tfMaskShadowStackAndPkuEncoding)
+{
+    const uint64_t rawNonPresent = 0x0000000000123000ULL;
+    EXPECT_EQ(maskL1tfNonPresentPte(rawNonPresent), 0ULL);
+    EXPECT_EQ(maskL1tfNonPresentPte(rawNonPresent | kFlagPresent), rawNonPresent | kFlagPresent);
+
+    uint64_t shstk = encodeShadowStackPte(0x0000000000456000ULL, true);
+    EXPECT_NE(shstk & kFlagPresent, 0ULL);
+    EXPECT_EQ(shstk & kFlagWritable, 0ULL);
+    EXPECT_NE(shstk & kFlagDirty, 0ULL);
+    EXPECT_NE(shstk & kFlagNoExecute, 0ULL);
+    EXPECT_NE(shstk & kFlagUser, 0ULL);
+
+    ASSERT_TRUE(encodePkuKeyPte(shstk, 9U));
+    EXPECT_EQ((shstk >> 59U) & 0xFULL, 9ULL);
+    EXPECT_EQ(shstk & kPageAddressMask, 0x0000000000456000ULL);
+    EXPECT_FALSE(encodePkuKeyPte(shstk, 16U));
+}
+
 TEST(PageTableTest, RejectsBadAlignmentsExhaustionAndDropsRootEntry)
 {
     MockPageBackend backend;

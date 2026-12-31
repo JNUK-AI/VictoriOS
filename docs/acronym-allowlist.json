@@ -408,6 +408,22 @@
     "PCR",
     "TCG2",
     "TPM",
-    "XTS"
+    "XTS",
+    "CET",
+    "EIBRS",
+    "IBPB",
+    "IBT",
+    "JOP",
+    "KASLR",
+    "L1TF",
+    "MD",
+    "MPK",
+    "PKRU",
+    "PKU",
+    "ROP",
+    "SHSTK",
+    "SMT",
+    "STIBP",
+    "VERW"
   ]
 }

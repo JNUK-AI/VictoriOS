@@ -398,4 +398,45 @@ private:
     Walker m_walker;
 };
 
+/// @brief Clear physical address bits `[51:12]` on non-present `PTE` values to block `L1TF` speculation.
+/// @param pte Raw page-table entry value.
+/// @return Original `pte` when present, or address-masked entry when non-present.
+/// @satisfies VICTORIOS-ARCH-002-03
+constexpr uint64_t maskL1tfNonPresentPte(uint64_t pte) noexcept
+{
+    if ((pte & kFlagPresent) != 0ULL) {
+        return pte;
+    }
+    return pte & ~kPageAddressMask;
+}
+
+/// @brief Encode a hardware `CET` shadow-stack leaf `PTE` (`P=1`, `W=0`, `D=1`, `NX=1`).
+/// @param phys 4 kB-aligned physical address backing the shadow-stack page.
+/// @param user True to grant Ring-3 access (`kFlagUser`).
+/// @return Encoded shadow-stack `PTE` value.
+/// @satisfies VICTORIOS-ARCH-002-03
+constexpr uint64_t encodeShadowStackPte(uint64_t phys, bool user) noexcept
+{
+    uint64_t flags = kFlagPresent | kFlagDirty | kFlagNoExecute;
+    if (user) {
+        flags |= kFlagUser;
+    }
+    return (phys & kPageAddressMask) | flags;
+}
+
+/// @brief Write a 4-bit Intel `PKU` protection key into `PTE` bits `[62:59]`.
+/// @param pte Mutable leaf page-table entry value.
+/// @param pkey Protection key index in `[0, 15]`.
+/// @return True when `pkey` was valid and written.
+/// @satisfies VICTORIOS-ARCH-002-03
+constexpr bool encodePkuKeyPte(uint64_t& pte, uint8_t pkey) noexcept
+{
+    if (pkey >= 16U) {
+        return false;
+    }
+    constexpr uint64_t kPkeyMask = 0xFULL << 59U;
+    pte                          = (pte & ~kPkeyMask) | (static_cast<uint64_t>(pkey) << 59U);
+    return true;
+}
+
 } // namespace victorios::mm

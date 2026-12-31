@@ -11,8 +11,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/arch/x86_64/Start.S` | `startEntryCorrectness` | Higher-half kernel entry, initial stack setup, and BSS clearing. |
 | `kernel/arch/x86_64/ApTrampoline.S` | `apTrampolineRealToLongMode` | Real-mode to long-mode Application Processor (`AP`) trampoline at physical `0x8000` with mailbox at `0x8F00`. |
 | `kernel/arch/x86_64/ContextSwitch.S` | `contextSwitchPreservesCalleeRegs` | Saves and restores callee-saved registers and switches kernel stacks. |
-| `kernel/arch/x86_64/Interrupts.S` | `interruptStubsSaveFullFrame` | Runs conditional Ring-3 `swapgs`, `cld`, and `SMAP` `clac`, saves full frame, and restores via `iretq`. |
-| `kernel/arch/x86_64/Syscall.S` | `syscallEntrySwapgsAndStackSwitch` | Runs `swapgs`, switches stack, falls back to `iretq` for non-canonical returns, and performs word-wise `rep movsq` plus tail `rep movsb` inside `[userCopyFaultBegin, userCopyFaultEnd)` with `clac` cleanup. |
+| `kernel/arch/x86_64/Interrupts.S` | `interruptStubsSaveFullFrame` | Runs conditional Ring-3 `swapgs`, `cld`, and `SMAP` `clac`, saves full frame, clears buffers with `VERW` when `MD_CLEAR` is present, and restores via `iretq`. |
+| `kernel/arch/x86_64/Syscall.S` | `syscallEntrySwapgsAndStackSwitch` | Runs `swapgs`, switches stack, falls back to `iretq` for non-canonical returns, clears buffers with `VERW` when `MD_CLEAR` is present, and performs word-wise `rep movsq` plus tail `rep movsb` inside `[userCopyFaultBegin, userCopyFaultEnd)` with `clac` cleanup. |
 | `kernel/arch/x86_64/UserEntry.S` | `userEntryDropsToRing3` | Clears segment selectors, writes `IA32_FS_BASE`, sanitizes registers, and enters Ring 3. |
 | `kernel/arch/x86_64/UserSmokeTest.S` | `userSmokeTestIsolation` | Static Ring-3 smoke test stub for kernel bring-up checks. |
 | `kernel/arch/x86_64/linker.ld` | `kernelLinkerScriptLayout` | Places kernel text, read-only data, data, and BSS at higher-half addresses. |
@@ -60,6 +60,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
 | Hardware `AES`-`NI` and `PCLMULQDQ` | `include/victorios/arch/AesNiHw.hpp` | Isolates `CPUID` feature detection and inline `aesenc`/`aesenclast` hardware `AES`-256 block encryption behind verified bit-sliced software fallback. |
 | `TPM 2.0` `PCR` banks | `tpm2PcrHardwareSemantics` | Assumes firmware `TCG2` extends `PCR` banks faithfully and unseals sealed volume keys only under matching measurements. |
+| `CET`, `SPEC_CTRL`, `MD_CLEAR`, and `PKU` | `cetSpecCtrlPkruHardwareSemantics` | Assumes `CR4.CET`, `IA32_SPEC_CTRL`, `VERW` buffer clearing, and `PKRU` obey Intel `SDM` semantics when `CPUID` advertises support. |
 
 ### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary
 

@@ -211,7 +211,7 @@ package VictoriosArchitecture {
         attribute bootDeps : String = "crypto, types";
         attribute smpDeps : String = "types";
         attribute ipcDeps : String = "abi, sched, types";
-        attribute libcDeps : String = "abi, ipc, types";
+        attribute libcDeps : String = "abi, crypto, ipc, types";
         attribute mmDeps : String = "abi, boot, ipc, sched, types";
         attribute halDeps : String = "mm, types";
         attribute sysDeps : String = "abi, arch, ipc, mm, sched, types";

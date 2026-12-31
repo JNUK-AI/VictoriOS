@@ -104,6 +104,10 @@ isrCommon:
     cli
     testb $3, 24(%rsp)
     jz .Lring0_exit_gs
+    cmpb $0, g_cpuHasMdClear(%rip)
+    jz .Lirq_skip_verw
+    verw kIrqVerwDataSel(%rip)
+.Lirq_skip_verw:
     swapgs
     jmp 3f
 .Lring0_exit_gs:
@@ -135,10 +139,20 @@ sigReturnIretq:
     popq %rbx
     popq %rax
     addq $16, %rsp
+    cmpb $0, g_cpuHasMdClear(%rip)
+    jz .Lsig_skip_verw
+    verw kIrqVerwDataSel(%rip)
+.Lsig_skip_verw:
     swapgs
     iretq
 .size sigReturnIretq, . - sigReturnIretq
 
+.section .rodata
+.align 2
+kIrqVerwDataSel:
+    .word 0x10
+
+.section .text
 .altmacro
 .macro GEN_STUB n
     .if \n == 8 || \n == 10 || \n == 11 || \n == 12 || \n == 13 || \n == 14 || \n == 17 || \n == 21 || \n == 29 || \n == 30

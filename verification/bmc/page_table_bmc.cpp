@@ -137,12 +137,11 @@ static void verifyPageTableMapUnmap()
 
     // Symbolic W^X and non-canonical 48-bit rejection (placed last to keep table SSA guards clean).
     const uint64_t symFlags = __VERIFIER_nondet_ulong();
-    const bool rwxAttempt   = ((symFlags & victorios::mm::kFlagWritable) != 0ULL)
-        && ((symFlags & victorios::mm::kFlagNoExecute) == 0ULL);
+    const bool rwxAttempt
+        = ((symFlags & victorios::mm::kFlagWritable) != 0ULL) && ((symFlags & victorios::mm::kFlagNoExecute) == 0ULL);
     if (rwxAttempt)
         VICTORIOS_VERIFY_ASSERT(!mapper.mapPage4K(pml4Phys, 0x400000ULL, 0x100000ULL, symFlags));
-    VICTORIOS_VERIFY_ASSERT(
-        !mapper.mapPage4K(pml4Phys, 0x0000800000000000ULL, 0x100000ULL, victorios::mm::kFlagUser));
+    VICTORIOS_VERIFY_ASSERT(!mapper.mapPage4K(pml4Phys, 0x0000800000000000ULL, 0x100000ULL, victorios::mm::kFlagUser));
     VICTORIOS_VERIFY_ASSERT(
         !mapper.mapPage4K(pml4Phys, 0xFFFF7FFFFFFFE000ULL, 0x100000ULL, victorios::mm::kFlagNoExecute));
     VICTORIOS_VERIFY_ASSERT(
@@ -154,6 +153,12 @@ static void verifyPageTableMapUnmap()
 int main()
 {
     verifyPageTableMapUnmap();
+    uint64_t pkuPte = victorios::mm::encodeShadowStackPte(0x2000ULL, true);
+    VICTORIOS_VERIFY_ASSERT((pkuPte & victorios::mm::kFlagWritable) == 0ULL);
+    VICTORIOS_VERIFY_ASSERT(victorios::mm::encodePkuKeyPte(pkuPte, 5U));
+    VICTORIOS_VERIFY_ASSERT(!victorios::mm::encodePkuKeyPte(pkuPte, 16U));
+    VICTORIOS_VERIFY_ASSERT(
+        (victorios::mm::maskL1tfNonPresentPte(0x2000ULL) & victorios::mm::kPageAddressMask) == 0ULL);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

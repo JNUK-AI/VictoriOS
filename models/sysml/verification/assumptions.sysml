@@ -70,6 +70,7 @@ package VictoriosTcbAssumptions {
         assume constraint mcaAndRasRegisterSemantics;
         assume constraint aesNiHardwareInstructions;
         assume constraint tpm2PcrHardwareSemantics;
+        assume constraint cetSpecCtrlPkruHardwareSemantics;
     }
 
     requirement def <'VICTORIOS-TCB-005'> IntegrationOrchestrationBoundary {

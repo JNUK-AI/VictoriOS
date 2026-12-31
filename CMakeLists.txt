@@ -219,7 +219,11 @@ add_executable(victorios_host_tests
     tests/host/EdacTest.cpp
     tests/host/EntropyTest.cpp
     tests/host/AppManifestTest.cpp
+    tests/host/AllocatorHardeningTest.cpp
     tests/host/BlkCryptoVolumeTest.cpp
+    tests/host/CetPkuTest.cpp
+    tests/host/CoreDomainSchedTest.cpp
+    tests/host/KaslrLayoutTest.cpp
     tests/host/MerkleVerityTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/SecurityPostureTest.cpp

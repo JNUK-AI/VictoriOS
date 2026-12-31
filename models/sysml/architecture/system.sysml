@@ -14,6 +14,8 @@ package VictoriosArchitecture {
     private import SpeculativeBlocks::*;
     private import ComputeBlocks::*;
     private import OpenCLBlocks::*;
+    private import LineeditBlocks::*;
+    private import VshBlocks::*;
     private import I801Blocks::*;
     private import C610AhciBlocks::*;
     private import I210Blocks::*;
@@ -173,6 +175,12 @@ package VictoriosArchitecture {
         part speculative : NgramProposerComponent;
         part compute : ComputeHal;
         part opencl : OpenCLComputeBackend;
+        part lineedit : LineeditEngine;
+    }
+
+    part def ExternalUserspacePrograms {
+        doc /* Isolated hosted C++23 userspace programs under userspace/programs/ with local models and proofs. */
+        part vsh : VshShell;
     }
 
     part def ExternalUserspaceDrivers {
@@ -219,6 +227,7 @@ package VictoriosArchitecture {
         part userland : PosixUserland;
         part verificationHarness : VerificationHarness;
         part libs : ExternalUserspaceLibraries;
+        part programs : ExternalUserspacePrograms;
         part drivers : ExternalUserspaceDrivers;
     }
 

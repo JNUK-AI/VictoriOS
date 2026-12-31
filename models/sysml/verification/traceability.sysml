@@ -17084,7 +17084,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "kernel/KernelEdac.cpp, kernel/KernelFaultInject.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
+            component = "kernel/KernelEdac.cpp, kernel/KernelEdacBootRo.cpp, kernel/KernelFaultInject.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
             smtProof = "verification/smt/syscall_bounds_proof.py";
             bmcProof = "verification/bmc/syscall_abi_bmc.cpp";
             tlaModel = "verification/tla/EdacLifecycle.tla";

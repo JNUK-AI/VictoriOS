@@ -40,6 +40,8 @@ python3 tools/vanguard/vanguard.py sysml-verify . build
 | `test_matrix_check` | `11`-discipline full-spectrum testing matrix with zero waivers | Python (`tools/vanguard`) |
 | `code_standards_check` | Clean Code, Object-Oriented Programming (`OOP`), namespaces, and `MISRA` C++:2023 rules | `libclang` + Python (`tools/vanguard`) |
 | `module_dag_check` | Acyclic header dependency graph matching `ModuleDagSpec` | Python (`tools/vanguard`) |
+| `tier8_reliability_ctmc_check` | Tier `T8` exact-rational `CTMC`, `FIT`, and `MTTDL` checks plus handbook table verification | Python (`tools/verify_tier8_ctmc.py`) |
+| `tier8_ctmc_unit_tests` | Unit tests for the exact linear solver, `CTMC` validator, `SecDed64`, and drift detection | `unittest` (`tests/ci/test_tier8_ctmc.py`) |
 
 ## Containerised Verification (`Podman` and `CI`)
 

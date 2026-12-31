@@ -667,12 +667,26 @@ def _audit_cmake_min_version_compat(source_root: pathlib.Path) -> int:
     return len(cmake_files)
 
 
+def _audit_tier8_ctmc(source_root: pathlib.Path) -> int:
+    """Run Tier T8 exact-rational CTMC reliability checks and LaTeX table drift verification."""
+    tools_dir = str(source_root / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from verify_tier8_ctmc import verify_all
+
+    latex_path = source_root / "docs" / "handbook" / "generated" / "tier8_fit_mttdl_tables.tex"
+    summary = verify_all(latex_path=latex_path, write_latex=False)
+    total = sum(summary.values())
+    print(f"[PASS] Tier T8 CTMC quantitative reliability verified ({total} checks)")
+    return total
+
+
 def extra_sysml_audits(
     source_root: pathlib.Path,
     trace_rows: list[dict[str, Any]],
     orphan_audit: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run VictoriOS manual page, symbolic BMC, @satisfies, C-ABI length, GuardedStack, and CMake audits."""
+    """Run VictoriOS manual page, symbolic BMC, @satisfies, C-ABI, GuardedStack, CMake, and Tier T8 audits."""
     del orphan_audit
     return {
         "man_page_audit": {"pages_verified": _audit_man_pages(source_root)},
@@ -681,4 +695,5 @@ def extra_sysml_audits(
         "c_abi_file_length_audit": {"files_verified": _audit_c_abi_file_lengths(source_root)},
         "guarded_stack_audit": {"stacks_verified": _audit_guarded_stacks(source_root)},
         "cmake_compat_audit": {"files_verified": _audit_cmake_min_version_compat(source_root)},
+        "tier8_ctmc_audit": {"checks_verified": _audit_tier8_ctmc(source_root)},
     }

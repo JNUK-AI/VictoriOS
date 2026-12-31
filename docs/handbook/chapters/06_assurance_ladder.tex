@@ -25,7 +25,7 @@ Each tier tracks two monotonic governance gauges:
         road/.style={draw=victAmber,fill=victTintAmber,rounded corners=2pt,text width=14.4cm,minimum height=0.68cm,inner xsep=7pt,align=left,line width=0.7pt,dashed}
     ]
         \node[done] (t9) at (0,6.4) {\textbf{T9 \textbullet\ Empirical \& Fault Injection} \hfill \textit{ACTIVE} --- \code{GTest}, \code{ASan}/\code{UBSan}, \code{libFuzzer}, \code{QEMU -smp 4}};
-        \node[road] (t8) at (0,5.6) {\textbf{T8 \textbullet\ Quantitative Reliability / FIT} \hfill \textit{ROADMAP} --- executable \code{CTMC} / \code{PRISM} bounds};
+        \node[done] (t8) at (0,5.6) {\textbf{T8 \textbullet\ Quantitative Reliability / FIT} \hfill \textit{ACTIVE} --- exact-rational \code{CTMC} / \code{FIT} / \code{MTTDL}};
         \node[road] (t7) at (0,4.8) {\textbf{T7 \textbullet\ Binary / Assembly ISA} \hfill \textit{ROADMAP} --- \code{x86\_64} translation validation \& \code{clflush} stubs};
         \node[road] (t6) at (0,4.0) {\textbf{T6 \textbullet\ Spec-to-Code Refinement} \hfill \textit{ROADMAP} --- C++23 $\leftrightarrow$ \code{Lean 4} semantic equivalence};
         \node[road] (t5) at (0,3.2) {\textbf{T5 \textbullet\ Unbounded Theorem Proving} \hfill \textit{ROADMAP} --- \code{sorry}-free \code{Lean 4}~\cite{demoura2021lean4} proofs};
@@ -34,7 +34,7 @@ Each tier tracks two monotonic governance gauges:
         \node[done] (t2) at (0,0.8) {\textbf{T2 \textbullet\ SMT Bitvector / Algebra} \hfill \textit{ACTIVE} --- \code{Z3} universal \code{unsat}/\code{sat} proofs};
         \node[done] (t1) at (0,0.0) {\textbf{T1 \textbullet\ SysML v2 \& Traceability} \hfill \textit{ACTIVE} --- \code{syster}, \code{@NormativeRef}, \code{ModuleDagSpec}, 0 orphans};
     \end{tikzpicture}
-    \caption{The nine-tier \vanguard\ assurance ladder distinguishing active, CI-verified tiers (\code{T1}--\code{T4}, \code{T9}) from roadmap tiers (\code{T5}--\code{T8}).}
+    \caption{The nine-tier \vanguard\ assurance ladder distinguishing active, CI-verified tiers (\code{T1}--\code{T4}, \code{T8}, \code{T9}) from roadmap tiers (\code{T5}--\code{T7}).}
     \label{fig:ladder}
 \end{figure}
 
@@ -45,6 +45,8 @@ Every value in Table~\ref{tab:ledger} was directly observed on commit
 
 \begin{table}[htbp]
     \centering
+    \footnotesize
+    \renewcommand{\arraystretch}{0.95}
     \caption{Observed verification metrics for \victorios\ at commit \code{\handbookBaselineCommit}.}
     \label{tab:ledger}
     \begin{tabularx}{\linewidth}{@{}l l r >{\raggedright\arraybackslash}X@{}}
@@ -67,10 +69,13 @@ Every value in Table~\ref{tab:ledger} was directly observed on commit
         T3 & \code{kernel\_ro\_scrubber\_bmc.cpp} & PASS & Kernel \code{.text}/\code{.rodata} \code{CRC-32C} scrubber (0/78 failed) + vacuity probe. \\
         T3 & \code{edac\_tracker\_bmc.cpp} & PASS & 0/475 failed + \code{VANGUARD\_VACUITY\_PROBE} counterexample. \\
         T3 & \code{edac\_config\_bmc.cpp} & PASS & 0/229 failed + vacuity probe counterexample. \\
-        T3 & \code{Proof hygiene} (all proofs) & PASS & 20 \code{SMT}, 78 \code{BMC}, and 10 \code{TLA+} proofs audited; 0 findings. \\
+        T3 & \code{Proof hygiene} (all proofs) & PASS & 21 \code{SMT}, 78 \code{BMC}, and 10 \code{TLA+} proofs audited; 0 findings. \\
         \midrule
         T4 & \code{EdacLifecycle.tla} (\code{TLC}) & PASS & 98 states, 36 distinct, depth 9, 0 errors. \\
         T4 & \code{RedundancyGroup.tla} (\code{TLC}) & PASS & Promotion/wake invariants verified exhaustively, 0 errors. \\
+        \midrule
+        T8 & \code{tier8\_ctmc.py} / \code{verify\_tier8} & PASS & Exact rational \code{CTMC} + positive-sum \code{SecDed64}; 55 checks, drift-checked Tables~\ref{tab:fit-comparison}--\ref{tab:ctmc-vks-comparison}. \\
+        T8 & \code{tier8\_reliability\_proof.py} & PASS & 16 \code{Z3} \code{Real} proofs ($(1,1,1)$, $(3,2,0)$, $(3,2,1)$, $\beta$, \code{SecDed64}) + \code{CTest} \& \vanguard\ hook. \\
         \midrule
         T9 & Host \code{GTest} suite & PASS & 500/500 tests across 95 suites (187~ms). \\
         T9 & Host \code{gcov} coverage & PASS & 93.2\% lines, 96.8\% functions, 78.1\% branches. \\
@@ -102,9 +107,6 @@ unchanged compiled test objects locally (while \code{CI} passes
         \item \textbf{Tier T5 (\code{Lean 4}):} Unbounded \code{sorry}-free
         theorems for \code{EdacQuarantine.lean} (arbitrary $N$ frames) and
         \code{RedundancyQuorum.lean} (arbitrary $(V, K, S)$ groups).
-        \item \textbf{Tier T8 (Executable \code{FIT}/\code{MTTDL}):} Automated
-        \code{CTMC} solver generating Table~\ref{tab:fit-comparison} directly
-        during verification.
         \item \textbf{Real Hardware Aging-RAM Burn-in:} Boot \victorios\ with
         \code{boot.screen = march\_clflush} on partially defective \code{DRAM}
         to map, migrate, and permanently quarantine real faulty frames.

@@ -2167,6 +2167,16 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_platform_drivers.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME tier8_reliability_ctmc_check
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/verify_tier8_ctmc.py" --check
+)
+
+add_test(
+    NAME tier8_ctmc_unit_tests
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_SOURCE_DIR}/tests/ci" -p test_tier8_ctmc.py -v
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -2177,6 +2187,8 @@ vanguard_register_gates(
 )
 
 set_tests_properties(host_unit_tests PROPERTIES LABELS "unit")
+set_tests_properties(tier8_reliability_ctmc_check PROPERTIES LABELS "unit")
+set_tests_properties(tier8_ctmc_unit_tests PROPERTIES LABELS "unit")
 set_tests_properties(qemu_uefi_boot_test PROPERTIES LABELS "smoke" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)

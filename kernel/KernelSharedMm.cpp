@@ -17,8 +17,11 @@ void reclaimSpawnedSlotsUnlocked(const victorios::sched::ThreadControlBlock* cur
             && (__atomic_load_n(&st.spawnedThreads[i].onCpu, __ATOMIC_ACQUIRE) == 0U)) {
             discardFpuOwnerIfMatching(&st.spawnedThreads[i]);
             (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.spawnedThreads[i]);
-            (void)st.scheduler.removeExitedThread(st.spawnedThreads[i].tid);
-            st.spawnedSlotUsed[i] = false;
+            if (st.scheduler.removeExitedThread(st.spawnedThreads[i].tid)
+                || (st.scheduler.findThread(st.spawnedThreads[i].tid) == nullptr)) {
+                st.spawnedThreads[i].state = victorios::sched::ThreadState::Unused;
+                st.spawnedSlotUsed[i]      = false;
+            }
         }
     }
 }
@@ -42,10 +45,39 @@ void reclaimExitedThreadSlotsUnlocked(const victorios::sched::ThreadControlBlock
         if ((parent == nullptr) || (parent->state == victorios::sched::ThreadState::Exited)) {
             discardFpuOwnerIfMatching(&st.forkThreads[i]);
             (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.forkThreads[i]);
-            (void)st.scheduler.removeExitedThread(st.forkThreads[i].tid);
-            st.forkSlotUsed[i] = false;
+            if (st.scheduler.removeExitedThread(st.forkThreads[i].tid)
+                || (st.scheduler.findThread(st.forkThreads[i].tid) == nullptr)) {
+                st.forkThreads[i].state          = victorios::sched::ThreadState::Unused;
+                st.forkThreads[i].clientSlot     = 0U;
+                st.forkThreads[i].signalTableIdx = static_cast<uint32_t>(kMaxSignalTables);
+                st.forkSlotUsed[i]               = false;
+            }
         }
     }
+}
+
+/// @brief Return true when a live thread or pending fork slot references `slot`.
+/// @param st Active global kernel state.
+/// @param slot Client IPC pool slot index to check.
+/// @return True when `slot` must remain reserved.
+/// @satisfies VICTORIOS-MM-002-07
+static bool isClientSlotReferencedUnlocked(const KernelState& st, uint32_t slot) noexcept
+{
+    const size_t tcount = st.scheduler.threadCount();
+    for (size_t t = 0U; t < tcount; ++t) {
+        const victorios::sched::ThreadControlBlock* thr = st.scheduler.threadAt(t);
+        if ((thr != nullptr) && thr->isUser && (thr->state != victorios::sched::ThreadState::Unused)
+            && (thr->state != victorios::sched::ThreadState::Exited) && (thr->clientSlot == slot)) {
+            return true;
+        }
+    }
+    for (size_t f = 0U; f < kMaxForkThreads; ++f) {
+        if (st.forkSlotUsed[f] && (st.forkThreads[f].state == victorios::sched::ThreadState::Unused)
+            && (st.forkThreads[f].clientSlot == slot)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// @brief Reclaim unreferenced client IPC pool slots and zero their backing frames.
@@ -56,21 +88,8 @@ void reclaimUnusedClientSlotsUnlocked(KernelState& st) noexcept VICTORIOS_REQUIR
     if (st.activePageBackend == nullptr) {
         return;
     }
-    const size_t tcount = st.scheduler.threadCount();
     for (uint32_t s = 1U; s < static_cast<uint32_t>(kMaxClientPoolSlots); ++s) {
-        if (!st.clientSlotInUse[s]) {
-            continue;
-        }
-        bool slotReferenced = false;
-        for (size_t t = 0U; t < tcount; ++t) {
-            const victorios::sched::ThreadControlBlock* thr = st.scheduler.threadAt(t);
-            if ((thr != nullptr) && thr->isUser && (thr->state != victorios::sched::ThreadState::Unused)
-                && (thr->state != victorios::sched::ThreadState::Exited) && (thr->clientSlot == s)) {
-                slotReferenced = true;
-                break;
-            }
-        }
-        if (!slotReferenced) {
+        if (st.clientSlotInUse[s] && !isClientSlotReferencedUnlocked(st, s)) {
             if (st.clientPoolFrames[s] != 0ULL) {
                 st.activePageBackend->zeroizeIpcBuffer(st.clientPoolFrames[s]);
             }
@@ -159,26 +178,37 @@ void collectReclaimablePml4sUnlocked(
     }
 }
 
+/// @brief Return true when a live thread or pending fork slot references signal table `idx`.
+/// @param st Active global kernel state.
+/// @param idx Signal table slot index to check.
+/// @return True when `idx` must remain reserved.
+/// @satisfies VICTORIOS-MM-002-07
+static bool isSignalTableReferencedUnlocked(const KernelState& st, uint32_t idx) noexcept
+{
+    const size_t count = st.scheduler.threadCount();
+    for (size_t t = 0U; t < count; ++t) {
+        const victorios::sched::ThreadControlBlock* thr = st.scheduler.threadAt(t);
+        if ((thr != nullptr) && thr->isUser && (thr->state != victorios::sched::ThreadState::Unused)
+            && (thr->state != victorios::sched::ThreadState::Exited) && (thr->signalTableIdx == idx)) {
+            return true;
+        }
+    }
+    for (size_t f = 0U; f < kMaxForkThreads; ++f) {
+        if (st.forkSlotUsed[f] && (st.forkThreads[f].state == victorios::sched::ThreadState::Unused)
+            && (st.forkThreads[f].signalTableIdx == idx)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// @brief Release signal table slots no longer referenced by any live user thread.
 /// @satisfies VICTORIOS-CORE-002-03
 void reclaimUnusedSignalTablesUnlocked() noexcept
 {
-    KernelState& st    = kernelState();
-    const size_t count = st.scheduler.threadCount();
+    KernelState& st = kernelState();
     for (uint32_t s = 0U; s < static_cast<uint32_t>(kMaxSignalTables); ++s) {
-        if (!st.signalTableUsed[s]) {
-            continue;
-        }
-        bool sigInUse = false;
-        for (size_t t = 0U; t < count; ++t) {
-            const victorios::sched::ThreadControlBlock* thr = st.scheduler.threadAt(t);
-            if ((thr != nullptr) && thr->isUser && (thr->state != victorios::sched::ThreadState::Unused)
-                && (thr->state != victorios::sched::ThreadState::Exited) && (thr->signalTableIdx == s)) {
-                sigInUse = true;
-                break;
-            }
-        }
-        if (!sigInUse) {
+        if (st.signalTableUsed[s] && !isSignalTableReferencedUnlocked(st, s)) {
             st.signalTableUsed[s] = false;
         }
     }

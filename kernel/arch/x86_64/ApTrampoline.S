@@ -91,9 +91,9 @@ apLmEntry:
 .align 16
 apGdt:
     .quad 0x0000000000000000 /* 0x00: Null */
-    .quad 0x00CF9A000000FFFF /* 0x08: 32-bit flat code */
-    .quad 0x00CF92000000FFFF /* 0x10: 32/64-bit flat data */
-    .quad 0x00AF9A000000FFFF /* 0x18: 64-bit code */
+    .quad 0x00CF9B000000FFFF /* 0x08: 32-bit flat code (Accessed pre-set for W^X) */
+    .quad 0x00CF93000000FFFF /* 0x10: 32/64-bit flat data (Accessed pre-set for W^X) */
+    .quad 0x00AF9B000000FFFF /* 0x18: 64-bit code (Accessed pre-set for W^X) */
 apGdtEnd:
 
 apGdtDesc:

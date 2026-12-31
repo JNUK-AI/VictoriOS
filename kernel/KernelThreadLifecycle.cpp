@@ -171,7 +171,10 @@ void releaseForkSlotByTidUnlocked(uint64_t tid) noexcept
     KernelState& st = kernelState();
     for (size_t i = 0U; i < kMaxForkThreads; ++i) {
         if (st.forkSlotUsed[i] && (st.forkThreads[i].tid == tid)) {
-            st.forkSlotUsed[i] = false;
+            st.forkThreads[i].state          = victorios::sched::ThreadState::Unused;
+            st.forkThreads[i].clientSlot     = 0U;
+            st.forkThreads[i].signalTableIdx = static_cast<uint32_t>(kMaxSignalTables);
+            st.forkSlotUsed[i]               = false;
             return;
         }
     }

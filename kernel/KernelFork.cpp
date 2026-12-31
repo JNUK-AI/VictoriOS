@@ -26,8 +26,11 @@ bool reserveForkSlots(uint32_t& outSlot, size_t& outForkIdx) noexcept
     }
     for (size_t i = 0U; i < kMaxForkThreads; ++i) {
         if (!st.forkSlotUsed[i]) {
-            st.forkSlotUsed[i] = true;
-            outForkIdx         = i;
+            st.forkSlotUsed[i]               = true;
+            st.forkThreads[i]                = victorios::sched::ThreadControlBlock {};
+            st.forkThreads[i].clientSlot     = outSlot;
+            st.forkThreads[i].signalTableIdx = static_cast<uint32_t>(kMaxSignalTables);
+            outForkIdx                       = i;
             return true;
         }
     }
@@ -123,7 +126,6 @@ void populateForkChildTcb(victorios::sched::ThreadControlBlock* cur, const victo
     *addrToPtr<victorios::abi::SyscallFrame>(childFrameAddr) = *frame;
 
     victorios::sched::ThreadControlBlock& child = st.forkThreads[forkIdx];
-    child                                       = victorios::sched::ThreadControlBlock {};
     child.tid                                   = __atomic_fetch_add(&st.nextUserTid, 1ULL, __ATOMIC_RELAXED);
     child.tgid                                  = child.tid;
     child.isUser                                = true;
@@ -261,9 +263,15 @@ static int64_t commitForkChildThread(victorios::sched::ThreadControlBlock& child
         added = st.scheduler.addThread(&child);
     }
     if (!added) {
+        const bool sigExhausted = (child.signalTableIdx >= kMaxSignalTables);
+        if (!sigExhausted) {
+            victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
+            st.signalTableUsed[child.signalTableIdx] = false;
+            child.signalTableIdx                     = static_cast<uint32_t>(kMaxSignalTables);
+        }
         victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
         (void)userSpace.destroyUserSpace(childPml4);
-        return child.signalTableIdx >= kMaxSignalTables ? victorios::abi::kErrAgain : victorios::abi::kErrNoMem;
+        return sigExhausted ? victorios::abi::kErrAgain : victorios::abi::kErrNoMem;
     }
     return 0LL;
 }
@@ -286,8 +294,10 @@ int64_t handleForkProcess(victorios::sched::ThreadControlBlock* cur, const victo
     victorios::types::ScopeExit slotCleanup([&]() noexcept {
         if (!committed) {
             victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
-            st.forkSlotUsed[forkIdx] = false;
-            st.clientSlotInUse[slot] = false;
+            st.forkThreads[forkIdx].clientSlot     = 0U;
+            st.forkThreads[forkIdx].signalTableIdx = static_cast<uint32_t>(kMaxSignalTables);
+            st.forkSlotUsed[forkIdx]               = false;
+            st.clientSlotInUse[slot]               = false;
         }
     });
     st.activePageBackend->zeroizeIpcBuffer(st.clientPoolFrames[slot]);
@@ -323,8 +333,9 @@ int64_t handleProcSpawn(victorios::sched::ThreadControlBlock* cur, const victori
         victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
         for (size_t i = 0U; i < kMaxSpawnedUserThreads; ++i) {
             if (!st.spawnedSlotUsed[i]) {
-                st.spawnedSlotUsed[i] = true;
-                idx                   = i;
+                st.spawnedSlotUsed[i]      = true;
+                st.spawnedThreads[i].state = victorios::sched::ThreadState::Unused;
+                idx                        = i;
                 break;
             }
         }

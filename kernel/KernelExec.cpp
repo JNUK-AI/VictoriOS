@@ -422,8 +422,11 @@ void reclaimExecSpawnedSiblingsUnlocked(const victorios::sched::ThreadControlBlo
         if (sLeader == leaderTid) {
             discardFpuOwnerIfMatching(&st.spawnedThreads[j]);
             (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.spawnedThreads[j]);
-            (void)st.scheduler.removeExitedThread(st.spawnedThreads[j].tid);
-            st.spawnedSlotUsed[j] = false;
+            if (st.scheduler.removeExitedThread(st.spawnedThreads[j].tid)
+                || (st.scheduler.findThread(st.spawnedThreads[j].tid) == nullptr)) {
+                st.spawnedThreads[j].state = victorios::sched::ThreadState::Unused;
+                st.spawnedSlotUsed[j]      = false;
+            }
         }
     }
 }

@@ -196,6 +196,7 @@ The file \code{docs/handbook/version.tex} is the single source of truth for the 
     \code{1.2.0} & \code{2026-12-29} & \code{80d7647} & Remediated upstream \vanguard\ (\code{106aa35}) header splits, symbolic \code{BMC} proof hygiene, \code{Doxygen} symbol granularity, and \code{12/12} test matrix; added live Active-Standby $(1,1,1)$ Ring-3 \code{drv.elf} failover. \\
     \code{1.3.1} & \code{2026-12-30} & \code{a642e1a+} & Added \code{UEFI} pre-boot RAM screening, kernel \code{.text}/\code{.rodata} \code{CRC-32C} scrubbing, parallel fault-injection execution, and \code{drivers} branch merge baseline (\code{472c3f0}). \\
     \code{1.4.0} & \code{2026-12-31} & \code{c5def70+} & Added slicing-by-4 \code{CRC-32C}, \code{SecDed64} zero-word fast paths, \code{IpcBufSlice} slicing, two-phase idle \code{ColdSeal} re-sealing (\reqid{VICTORIOS-EDAC-003-08}), \code{fork()}/\code{CoW} and stale-\code{TLB} fixes, and 3-profile \code{bench\_reliability\_sweep} medians. \\
+    \code{1.4.1} & \code{2026-12-31} & \code{b969073+} & Fixed \code{KVM} \code{-smp 4} \code{ApTrampoline.S} \code{W\^{}X} Accessed-bit fault and \code{SMP} thread/fork slot-reclamation races; added measured \code{KVM} 3-profile reliability sweep tables. \\
     \bottomrule
 \end{tabularx}
 \clearpage

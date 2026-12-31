@@ -158,6 +158,13 @@ operational headroom across every non-\code{strict\_trap} configuration:
     single-client \code{ipc\_vfs\_stat} measures $3.91\times$--$3.98\times$,
     and parallel \code{ipc\_parallel\_4proc\_vfs\_stat} measures $11.33\times$
     ($\approx 265\times$ headroom below $3\,000\times$).
+    \item \textbf{Hardware-accelerated \code{KVM} sweep (\code{-smp 1} /
+    \code{-smp 4}):} Suite wall overhead measures $1.18\times$--$1.34\times$
+    across \code{aging\_ram} and \code{extreme\_assurance}. Worst-case
+    hardware \code{cycles/op} ratios measure $11.77\times$
+    (\code{vfs\_tmp\_rw\_4k}) and $10.40\times$
+    (\code{ipc\_parallel\_4proc\_getuid}), leaving $\ge 255\times$ headroom
+    below $3\,000\times$.
 \end{itemize}
 
 Because Active-Standby \code{posix.elf} and \code{TMR} \code{vfs.elf} execute

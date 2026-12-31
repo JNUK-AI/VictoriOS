@@ -171,6 +171,7 @@ Run the three-profile reliability overhead sweep (`performance`, `aging_ram`, an
 
 ```bash
 cmake --build build --target bench_reliability_sweep
+python3 tools/bench_reliability_sweep.py --smp-list 1,4 --runs 3 --skip-selftests --kvm
 python3 tools/bench_reliability_sweep.py --report-only
 ```
 

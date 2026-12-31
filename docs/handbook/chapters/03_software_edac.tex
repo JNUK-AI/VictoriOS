@@ -314,6 +314,49 @@ than bare-metal latency predictions.
     \end{tabular}
 \end{table}
 
+Table~\ref{tab:profile-bench-kvm} separates hardware-accelerated \code{KVM}
+measurements (\code{QEMU 10.0.13}, \code{accel=kvm}, \code{Intel i7-4790K},
+4.00~GHz, host fingerprint \code{2db112b457ae}, commit \code{b969073+},
+\code{runs=3} medians, \code{34/34} passed) from the \code{TCG} tables above.
+\code{KVM} exposes real \code{CLFLUSH}, \code{CR0.WP=1}, and hardware
+\code{RDTSC} costs, so \code{cycles/op} ratios capture true hardware overhead.
+Short-benchmark wall times include roughly 2~ms of serial framing overhead,
+which compresses wall multipliers relative to \code{cycles/op}.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Measured \code{QEMU KVM} (\code{-smp 1} and \code{-smp 4}, \code{runs=3} medians) unified reliability profile overhead (wall $\mu$s/op, wall and cycle multipliers vs.\ \code{performance}).}
+    \label{tab:profile-bench-kvm}
+    \small
+    \begin{tabular}{@{}l r r r@{}}
+        \toprule
+        \textbf{Benchmark Metric (SMP)} & \textbf{\code{performance}} & \textbf{\code{aging\_ram}} & \textbf{\code{extreme\_assurance}} \\
+        \midrule
+        \code{ipc\_posix\_getuid} (1) & 1.38 & 2.03 (1.47$\times$, 2.24$\times$ cyc) & 2.12 (1.54$\times$, 2.43$\times$ cyc) \\
+        \code{ipc\_vfs\_stat} (1) & 4.61 & 9.73 (2.11$\times$, 4.74$\times$ cyc) & 13.51 (2.93$\times$, 7.48$\times$ cyc) \\
+        \code{vfs\_tmp\_rw\_4k} (1) & 14.29 & 40.14 (2.81$\times$, 5.63$\times$ cyc) & 75.41 (5.28$\times$, 11.77$\times$ cyc) \\
+        \code{ext2\_mnt\_rw\_4k} (1) & 64.93 & 94.29 (1.45$\times$, 4.47$\times$ cyc) & 138.06 (2.13$\times$, 9.76$\times$ cyc) \\
+        \code{net\_voted\_udp\_1k} (1) & 14.08 & 34.46 (2.45$\times$, 7.86$\times$ cyc) & 34.94 (2.48$\times$, 7.76$\times$ cyc) \\
+        \code{posix\_voted\_fd\_churn} (1) & 18.85 & 43.02 (2.28$\times$, 4.16$\times$ cyc) & 68.81 (3.65$\times$, 7.56$\times$ cyc) \\
+        \code{libc\_memcpy\_64k} (1) & 3.08 & 3.08 (1.00$\times$, 1.00$\times$ cyc) & 3.18 (1.03$\times$, 1.00$\times$ cyc) \\
+        \textit{Suite wall, ms (1)} & 323.0 & 382.4 (1.18$\times$) & 431.7 (1.34$\times$) \\
+        \textit{Scrubbed / tracked (1)} & 0 / 0 & 313 / 281 & 743 / 339 \\
+        \midrule
+        \code{ipc\_posix\_getuid} (4) & 1.57 & 2.21 (1.40$\times$, 2.09$\times$ cyc) & 2.02 (1.28$\times$, 2.01$\times$ cyc) \\
+        \code{ipc\_parallel\_4proc\_getuid} (4) & 0.88 & 4.08 (4.66$\times$, 10.40$\times$ cyc) & 3.75 (4.28$\times$, 9.47$\times$ cyc) \\
+        \code{ipc\_vfs\_stat} (4) & 4.61 & 9.96 (2.16$\times$, 4.79$\times$ cyc) & 13.29 (2.88$\times$, 7.33$\times$ cyc) \\
+        \code{ipc\_parallel\_4proc\_vfs\_stat} (4) & 3.41 & 11.89 (3.48$\times$, 4.62$\times$ cyc) & 16.10 (4.71$\times$, 6.38$\times$ cyc) \\
+        \code{vfs\_tmp\_rw\_4k} (4) & 15.03 & 40.73 (2.71$\times$, 5.46$\times$ cyc) & 75.38 (5.01$\times$, 11.19$\times$ cyc) \\
+        \code{ext2\_mnt\_rw\_4k} (4) & 69.75 & 98.89 (1.42$\times$, 4.55$\times$ cyc) & 139.69 (2.00$\times$, 9.47$\times$ cyc) \\
+        \code{net\_voted\_udp\_1k} (4) & 14.21 & 34.58 (2.43$\times$, 7.82$\times$ cyc) & 34.81 (2.45$\times$, 7.79$\times$ cyc) \\
+        \code{posix\_voted\_fd\_churn} (4) & 18.91 & 43.02 (2.27$\times$, 4.14$\times$ cyc) & 69.06 (3.65$\times$, 7.48$\times$ cyc) \\
+        \code{libc\_memcpy\_64k} (4) & 3.10 & 3.20 (1.03$\times$, 0.98$\times$ cyc) & 3.22 (1.04$\times$, 1.05$\times$ cyc) \\
+        \textit{Suite wall, ms (4)} & 371.4 & 456.4 (1.23$\times$) & 481.9 (1.30$\times$) \\
+        \textit{Scrubbed / tracked (4)} & 0 / 0 & 352 / 281 & 851 / 339 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
 \begin{table}[htbp]
     \centering
     \caption{Isolated server \code{EDAC} codec overhead (\code{-smp 1}, \code{VICTORIOS\_REDUNDANCY\_ENABLE=OFF}, pre-optimisation \code{QEMU 10.2.2} reference).}

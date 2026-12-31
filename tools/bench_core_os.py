@@ -392,9 +392,41 @@ def run_once(
     }
 
 
+def _link_vanguard_submodule(repo_root: pathlib.Path, wt_root: pathlib.Path) -> None:
+    """Symlink the host tools/vanguard checkout into a detached benchmark worktree."""
+    src_vanguard = repo_root / "tools" / "vanguard"
+    wt_vanguard = wt_root / "tools" / "vanguard"
+    if not src_vanguard.is_dir() or (wt_vanguard / "cmake" / "VanguardGates.cmake").is_file():
+        return
+    if wt_vanguard.is_symlink():
+        return
+    if wt_vanguard.is_dir():
+        shutil.rmtree(wt_vanguard)
+    wt_vanguard.parent.mkdir(parents=True, exist_ok=True)
+    wt_vanguard.symlink_to(src_vanguard)
+
+
+def _patch_worktree_linker_paths(wt_root: pathlib.Path) -> None:
+    """Rewrite legacy hardcoded linker paths in a temporary benchmark worktree."""
+    cmake_file = wt_root / "CMakeLists.txt"
+    if not cmake_file.is_file():
+        return
+    text = cmake_file.read_text(encoding="utf-8")
+    lld_link = shutil.which("lld-link") or shutil.which("lld-link-22") or shutil.which("lld-link-19")
+    updated = text
+    if not pathlib.Path("/usr/bin/ld.lld").exists() and LD_LLD:
+        updated = updated.replace('set(LD_LLD "/usr/bin/ld.lld")', f'set(LD_LLD "{LD_LLD}")')
+    if not pathlib.Path("/usr/bin/lld-link").exists() and lld_link:
+        updated = updated.replace('set(LLD_LINK "/usr/bin/lld-link")', f'set(LLD_LINK "{lld_link}")')
+    if updated != text:
+        cmake_file.write_text(updated, encoding="utf-8")
+
+
 def _build_worktree(repo_root: pathlib.Path, wt_root: pathlib.Path, rev: str) -> pathlib.Path:
     """Create a detached Git worktree and build it with CMake and Ninja."""
     subprocess.run(["git", "worktree", "add", "--detach", str(wt_root), rev], cwd=repo_root, check=True)
+    _link_vanguard_submodule(repo_root, wt_root)
+    _patch_worktree_linker_paths(wt_root)
     wt_build = wt_root / "build"
     subprocess.run(
         [
@@ -405,7 +437,10 @@ def _build_worktree(repo_root: pathlib.Path, wt_root: pathlib.Path, rev: str) ->
         cwd=wt_root,
         check=True,
     )
-    subprocess.run(["cmake", "--build", str(wt_build)], cwd=wt_root, check=True)
+    build_env = os.environ.copy()
+    if "/usr/sbin" not in build_env.get("PATH", "").split(os.pathsep):
+        build_env["PATH"] = f"{build_env.get('PATH', '')}{os.pathsep}/usr/sbin"
+    subprocess.run(["cmake", "--build", str(wt_build)], cwd=wt_root, env=build_env, check=True)
     return wt_build
 
 
@@ -471,6 +506,9 @@ def benchmark_revision(
         agg = aggregate_runs(wt_runs)
         return _assemble_report(get_git_head(wt_root), wt_build, config, host_env, agg)
     finally:
+        wt_vanguard = wt_root / "tools" / "vanguard"
+        if wt_vanguard.is_symlink():
+            wt_vanguard.unlink()
         subprocess.run(["git", "worktree", "remove", "--force", str(wt_root)], cwd=repo_root, check=False)
         shutil.rmtree(wt_root, ignore_errors=True)
 

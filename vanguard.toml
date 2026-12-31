@@ -585,6 +585,7 @@ markdown_dirs = ["docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "u
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
+    "tools/bench_drivers.py",
     "tools/check_dev_env.py",
     "tools/gen_math_tables.py",
     "tools/make_ramdisk.py",

@@ -23,7 +23,7 @@ namespace {
 inline constexpr uint64_t kMaxPosixLockTicks = 200ULL;
 
 /// @brief Maximum bounded spins when acquiring a POSIX CAS lock.
-inline constexpr uint32_t kMaxPosixLockSpins = 200000U;
+inline constexpr uint32_t kMaxPosixLockSpins = 4000000U;
 
 /// @brief Resolve which `posix.elf` replica slot (`0` or `1`) owns `pml4Phys`.
 /// @param pml4Phys Caller address-space `PML4` physical address.

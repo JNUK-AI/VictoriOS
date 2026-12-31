@@ -445,6 +445,12 @@ TEST(PosixCoreTest, DispatchGuardsEnforceAuthorizationAndBounds)
     EXPECT_EQ(sig, kSigNumSegv);
     EXPECT_TRUE(mapUserExceptionToSignal(21ULL, sig, code));
     EXPECT_EQ(sig, kSigNumSegv);
+    EXPECT_FALSE(mapUserExceptionToSignal(2ULL, sig, code));
+    EXPECT_EQ(sig, 0);
+    EXPECT_FALSE(mapUserExceptionToSignal(8ULL, sig, code));
+    EXPECT_EQ(sig, 0);
+    EXPECT_FALSE(mapUserExceptionToSignal(18ULL, sig, code));
+    EXPECT_EQ(sig, 0);
     EXPECT_FALSE(mapUserExceptionToSignal(32ULL, sig, code));
 }
 

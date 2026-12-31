@@ -2158,6 +2158,11 @@ add_test(
 )
 
 add_test(
+    NAME qemu_mce_injection_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_mce_injection.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
     NAME qemu_i210_net_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_i210_net.py" "${CMAKE_BINARY_DIR}"
 )
@@ -2193,6 +2198,7 @@ set_tests_properties(qemu_uefi_boot_test PROPERTIES LABELS "smoke" RESOURCE_LOCK
 set_tests_properties(qemu_smp4_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_fault_injection_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_mce_injection_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_i210_net_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_platform_drivers_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)

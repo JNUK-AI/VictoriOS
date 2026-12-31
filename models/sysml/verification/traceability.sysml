@@ -11354,7 +11354,7 @@ package VictoriosTraceability {
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
-            runtimeTest = "";
+            runtimeTest = "tests/qemu/test_mce_injection.py";
         }
         objective {
             verify requirement req : KernelIrqMcaLeaf25;

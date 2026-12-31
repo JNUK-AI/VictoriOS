@@ -9,7 +9,7 @@ namespace {
 inline constexpr uint64_t kMaxVfsLockTicks = 200ULL;
 
 /// @brief Maximum bounded spins when acquiring a VFS CAS lock.
-inline constexpr uint32_t kMaxVfsLockSpins = 200000U;
+inline constexpr uint32_t kMaxVfsLockSpins = 4000000U;
 
 /// @brief Compute `CRC32C` over `byteCount` payload bytes inside a `SharedIpcBuffer`.
 /// @param bufPhys Physical address of the `SharedIpcBuffer`.

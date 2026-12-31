@@ -290,12 +290,13 @@ void handleHardwareIrq(uint64_t vector) noexcept
 /// @satisfies VICTORIOS-SMP-001-07
 bool handleUserCpuException(victorios::arch::x86_64::InterruptFrame* frame) noexcept
 {
+    int32_t sig  = 0;
+    int32_t code = 0;
+    if (!victorios::sys::mapUserExceptionToSignal(frame->vector, sig, code)) {
+        return false;
+    }
     KernelState& st = kernelState();
     frame->rflags &= ~((1ULL << 8U) | (1ULL << 18U));
-    int32_t sig  = victorios::sys::kSigNumSegv;
-    int32_t code = 1;
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - return status intentionally unused on best-effort path
-    (void)victorios::sys::mapUserExceptionToSignal(frame->vector, sig, code);
     victorios::sched::ThreadControlBlock* cur = st.scheduler.currentThreadForCpu(currentCpuId());
     if ((cur != nullptr) && cur->isUser && (cur->signalTableIdx < kMaxSignalTables)) {
         victorios::sys::PendingSigInfo faultInfo {};
@@ -713,10 +714,18 @@ static void ensureCanonicalUserReturn(const victorios::arch::x86_64::InterruptFr
     victorios::kernel::haltForever();
 }
 
+/// @brief Atomic guard ensuring one CPU logs and halts during broadcast `#MC`.
+/// @satisfies VICTORIOS-SMP-001-25
+// misra-cpp23-exempt: MISRA-M23-015 (constexpr-cpp23) - atomic cross-CPU panic serialisation guard
+static uint32_t g_mcePanicClaimed = 0U;
+
 /// @brief Scan `MCA` banks and print the primary hardware fault record before halting.
 /// @satisfies VICTORIOS-SMP-001-25
 static void logMachineCheckFault() noexcept
 {
+    if (__atomic_exchange_n(&g_mcePanicClaimed, 1U, __ATOMIC_ACQ_REL) != 0U) {
+        victorios::kernel::haltForever();
+    }
     victorios::arch::x86_64::McaScanSummary summary {};
     if (!victorios::arch::x86_64::scanMcaBanks<victorios::arch::x86_64::X86McaMsr>(summary)) {
         return;

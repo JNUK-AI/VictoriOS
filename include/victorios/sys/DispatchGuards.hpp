@@ -238,10 +238,16 @@ constexpr bool isValidUserFsBase(uint64_t fsBase, uint64_t canonicalLimit) noexc
 /// @return True when `vector` is a CPU exception (`< 32`).
 constexpr bool mapUserExceptionToSignal(uint64_t vector, int32_t& outSig, int32_t& outCode) noexcept
 {
-    if (vector >= 32ULL) {
+    constexpr uint32_t kFatalSystemMask = (1U << 2U) | (1U << 8U) | (1U << 18U);
+    if ((vector >= 32ULL) || ((kFatalSystemMask & (1U << static_cast<uint32_t>(vector))) != 0U)) {
         outSig  = 0;
         outCode = 0;
         return false;
+    }
+    if ((vector >= 4ULL) && (vector <= 7ULL)) {
+        outSig  = 4;
+        outCode = 1;
+        return true;
     }
     switch (vector) {
     case 0ULL:
@@ -256,13 +262,6 @@ constexpr bool mapUserExceptionToSignal(uint64_t vector, int32_t& outSig, int32_
         return true;
     case 3ULL:
         outSig  = 5;
-        outCode = 1;
-        return true;
-    case 4ULL:
-    case 5ULL:
-    case 6ULL:
-    case 7ULL:
-        outSig  = 4;
         outCode = 1;
         return true;
     case 17ULL:

@@ -12,7 +12,7 @@ inline constexpr uint32_t kNetGroupServiceId = 4U;
 inline constexpr uint64_t kMaxVotedRoundLockTicks = 200ULL;
 
 /// @brief Maximum bounded spins when acquiring `votedNetRoundLock` before timing out.
-inline constexpr uint32_t kMaxVotedRoundLockSpins = 200000U;
+inline constexpr uint32_t kMaxVotedRoundLockSpins = 4000000U;
 
 /// @brief Map a sender capability badge to its `posix.elf` worker buffer index (`0..3`).
 /// @param badge Capability badge stamped on the front-door `IPC` call.

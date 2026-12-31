@@ -638,8 +638,12 @@ libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 name = "compute_asan_tests"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined"]
 sources = [
+    "userspace/libs/gguf/src/Reader.cpp",
+    "userspace/libs/gguf/src/ReaderMetadata.cpp",
+    "userspace/libs/gguf/src/MappedFile.cpp",
     "userspace/libs/gguf/src/Quant.cpp",
     "userspace/libs/gguf/src/QuantIq.cpp",
+    "userspace/libs/gguf/src/ShardedFile.cpp",
     "userspace/libs/compute/src/CpuBackend.cpp",
     "userspace/libs/compute/src/CpuBackendMatMul.cpp",
     "userspace/libs/compute/src/CpuBackendMatMulIq.cpp",
@@ -673,8 +677,12 @@ flags = [
     "-Ibuild/userspace/libs/opencl/generated",
 ]
 sources = [
+    "userspace/libs/gguf/src/Reader.cpp",
+    "userspace/libs/gguf/src/ReaderMetadata.cpp",
+    "userspace/libs/gguf/src/MappedFile.cpp",
     "userspace/libs/gguf/src/Quant.cpp",
     "userspace/libs/gguf/src/QuantIq.cpp",
+    "userspace/libs/gguf/src/ShardedFile.cpp",
     "userspace/libs/compute/src/CpuBackend.cpp",
     "userspace/libs/compute/src/CpuBackendMatMul.cpp",
     "userspace/libs/compute/src/CpuBackendMatMulIq.cpp",

@@ -186,13 +186,11 @@ struct MoeMatVecTable {
         return { table.q80, 32 };
     if (weightType == gguf::TensorType::IQ4_XS)
         return { table.iq4, 256 };
-    if (isSub4IqType(weightType))
-        return { table.iqSub4, 256 };
-    if (weightType == gguf::TensorType::IQ4_NL)
-        return { table.qblock, 32 };
-    if (weightType == gguf::TensorType::Q2_0)
-        return { table.qblock, 64 };
-    return {};
+    return isSub4IqType(weightType)
+        ? MoeKernelSpec { table.iqSub4, 256 }
+        : (isSmallQblockType(weightType)
+                  ? MoeKernelSpec { table.qblock, (weightType == gguf::TensorType::IQ4_NL) ? 32U : 64U }
+                  : MoeKernelSpec {});
 }
 
 /// @brief Selects a Q4_K / Q5_K / IQ4_XS kernel handle by `weightType`.
@@ -208,11 +206,7 @@ struct MoeMatVecTable {
 {
     if (weightType == gguf::TensorType::Q4_K)
         return q4k;
-    if (weightType == gguf::TensorType::Q5_K)
-        return q5k;
-    if (weightType == gguf::TensorType::IQ4_XS)
-        return iq4;
-    return nullptr;
+    return (weightType == gguf::TensorType::Q5_K) ? q5k : ((weightType == gguf::TensorType::IQ4_XS) ? iq4 : nullptr);
 }
 
 /// @brief Selects a Q4_K / Q5_K / Q6_K / IQ4_XS kernel handle by `weightType`.
@@ -361,16 +355,16 @@ struct MoeMatVecTable {
 }
 
 /// @brief Computes `(global0, local0)` for row-parallel MoE dispatch.
-/// @param[in] fourRow128 When `true`, launches 4 rows per 128-thread workgroup.
+/// @param[in] eightRow64 When `true`, launches 8 rows per 64-thread workgroup (4 rows/wave).
 /// @param[in] rowGroups32 Workgroup count when launching 1 wave (`32` threads) per group.
 /// @param[in] rows Output rows per expert.
 /// @return Pair `{global0, local0}` for `launch2DWithLocal`.
 /// @throws None (noexcept).
 /// @satisfies OCL-003-18
 [[nodiscard]] std::pair<std::size_t, std::size_t> moeRowLaunch1D(
-    bool fourRow128, std::size_t rowGroups32, std::size_t rows) noexcept
+    bool eightRow64, std::size_t rowGroups32, std::size_t rows) noexcept
 {
-    return fourRow128 ? std::pair<std::size_t, std::size_t> { ((rows + 3U) / 4U) * 128U, 128U }
+    return eightRow64 ? std::pair<std::size_t, std::size_t> { ((rows + 7U) / 8U) * 64U, 64U }
                       : std::pair<std::size_t, std::size_t> { rowGroups32 * 32U, 32U };
 }
 
@@ -530,13 +524,16 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeMatVecTiered(
                 { params.expertIds, params.activeCount * sizeof(std::uint32_t), &iB } });
         !ok)
         return ok;
+    const bool hasQtype = needsQtypeArg(params.weightType);
     const bool okArgs
         = detail::setArgs(m_lib.api(), spec.kernel, 0, dB, wvB, whB, rmB, xB, iB, static_cast<ClUInt>(params.rows),
               static_cast<ClUInt>(params.cols), static_cast<ClUInt>(groupSize))
-        && maybeSetSub4Qtype(m_lib.api(), spec.kernel, 9, needsQtypeArg(params.weightType), params.weightType);
+        && maybeSetSub4Qtype(m_lib.api(), spec.kernel, 9, hasQtype, params.weightType);
     if (!okArgs)
         return std::unexpected(compute::ErrorCode::BackendFailure);
-    return launch2DWithLocal(spec.kernel, params.rows * 32, params.activeCount, 32, 1);
+    const std::pair<std::size_t, std::size_t> grid
+        = moeRowLaunch1D(m_moeIqSub4FourRow && hasQtype, params.rows, params.rows);
+    return launch2DWithLocal(spec.kernel, grid.first, params.activeCount, grid.second, 1U);
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::moeFusedSwiGluTiered(
@@ -546,7 +543,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeFusedSwiGluTiered(
         return moeFusedSwiGlu({ params.dst, params.gateWeightsVram, params.upWeightsVram, params.weightType, params.x,
             params.expertIds, params.rows, params.cols, params.activeCount, params.topK });
     }
-    if ((params.rows == 0) || (params.cols == 0) || (params.activeCount == 0))
+    if (!validMoeDims(params.rows, params.cols, params.activeCount))
         return std::unexpected(compute::ErrorCode::InvalidShape);
     const bool isSub4     = isSub4IqType(params.weightType);
     const ClKernel kernel = isSub4 ? m_kMoeFusedSwiGluTieredIqSub4
@@ -574,14 +571,15 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeFusedSwiGluTiered(
             { params.expertIds, params.activeCount * sizeof(std::uint32_t), &iB } });
         !ok)
         return ok;
-    const bool okArgs = isSub4
-        ? detail::setArgs(m_lib.api(), kernel, 0, dB, gvB, ghB, uvB, uhB, rmB, xB, iB, static_cast<ClUInt>(params.rows),
-              static_cast<ClUInt>(params.cols), static_cast<ClUInt>(effTopK), static_cast<ClUInt>(params.weightType))
-        : detail::setArgs(m_lib.api(), kernel, 0, dB, gvB, ghB, uvB, uhB, rmB, xB, iB, static_cast<ClUInt>(params.rows),
-              static_cast<ClUInt>(params.cols), static_cast<ClUInt>(effTopK));
+    const bool okArgs
+        = detail::setArgs(m_lib.api(), kernel, 0, dB, gvB, ghB, uvB, uhB, rmB, xB, iB, static_cast<ClUInt>(params.rows),
+              static_cast<ClUInt>(params.cols), static_cast<ClUInt>(effTopK))
+        && maybeSetSub4Qtype(m_lib.api(), kernel, 11, isSub4, params.weightType);
     if (!okArgs)
         return std::unexpected(compute::ErrorCode::BackendFailure);
-    return launch2DWithLocal(kernel, params.rows * 32, params.activeCount, 32, 1);
+    const std::pair<std::size_t, std::size_t> grid
+        = moeRowLaunch1D(m_moeIqSub4FourRow && isSub4, params.rows, params.rows);
+    return launch2DWithLocal(kernel, grid.first, params.activeCount, grid.second, 1U);
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::moeBuildExpertSchedule(compute::BufferId expertOffsets,
@@ -590,15 +588,14 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeBuildExpertSchedule(co
 {
     if ((activeCount == 0) || (numExperts == 0))
         return std::unexpected(compute::ErrorCode::InvalidShape);
-    const std::optional<std::size_t> offBytes  = checkedMul(numExperts + 1, sizeof(std::uint32_t));
-    const std::optional<std::size_t> slotBytes = checkedMul(activeCount, sizeof(std::uint32_t));
-    if (!offBytes || !slotBytes)
+    const std::optional<std::pair<std::size_t, std::size_t>> sched = moeScheduleBytes(numExperts, activeCount);
+    if (!sched)
         return std::unexpected(compute::ErrorCode::InvalidSize);
     ClMem offB  = nullptr;
     ClMem slotB = nullptr;
     ClMem idB   = nullptr;
-    if (const std::expected<void, compute::ErrorCode> ok = requireBuffers({ { expertOffsets, *offBytes, &offB },
-            { sortedSlots, *slotBytes, &slotB }, { expertIds, *slotBytes, &idB } });
+    if (const std::expected<void, compute::ErrorCode> ok = requireBuffers({ { expertOffsets, sched->first, &offB },
+            { sortedSlots, sched->second, &slotB }, { expertIds, sched->second, &idB } });
         !ok)
         return ok;
     if (!detail::setArgs(m_lib.api(), m_kMoeBuildSchedule, 0, offB, slotB, idB, static_cast<ClUInt>(activeCount),
@@ -701,8 +698,10 @@ template <typename RequireFn>
     return {};
 }
 
+/// @brief Optional byte sizes `(offsetsBytes, slotsBytes)` for CSR expert scheduling (`OCL-005-27`).
 using GroupedSchedOpt = std::optional<std::pair<std::size_t, std::size_t>>;
-using GroupedExpVoid  = std::expected<void, compute::ErrorCode>;
+/// @brief Expected void status returned by grouped MoE dispatch helpers (`OCL-005-27`).
+using GroupedExpVoid = std::expected<void, compute::ErrorCode>;
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::moeGroupedFusedSwiGlu(
     const compute::MoeGroupedFusedSwiGluParams& params) noexcept

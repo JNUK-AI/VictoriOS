@@ -1093,36 +1093,49 @@ __kernel void herald_ple_circular_conv1d_add(__global float* res_hc, __global co
 /// @param[out] dst Output combined stream buffer (`batch * hidden_dim` floats).
 /// @param[in] res_hc Hyper-Connection residual tensor (`batch * hc_count * hidden_dim` floats).
 /// @param[in] up_weights_f16 Row-major `half` up-projection weights `[hc_count * hidden_dim, lo_dim]`.
-/// @param[in] lo_act Low-rank activation buffer (`batch * lo_stride` floats).
+/// @param[in,out] lo_act Low-rank activation buffer (`batch * lo_stride` floats); trailing `hc_count` logits scaled
+/// when `activate_in_place != 0`.
 /// @param[in] hc_count Stream count.
 /// @param[in] hidden_dim Per-stream hidden dimension.
 /// @param[in] lo_dim Active low-rank width.
 /// @param[in] lo_stride Row stride of `lo_act`.
 /// @param[in] batch Token count.
+/// @param[in] activate_in_place Non-zero to fuse `hcActivateLo` in-place while staging `lo_act`.
 /// @satisfies OCL-002-16
 __kernel void herald_hc_up_combine(__global float* dst, __global const float* res_hc,
-    __global const half* up_weights_f16, __global const float* lo_act, uint hc_count, uint hidden_dim, uint lo_dim,
-    uint lo_stride, uint batch)
+    __global const half* up_weights_f16, __global float* lo_act, uint hc_count, uint hidden_dim, uint lo_dim,
+    uint lo_stride, uint batch, uint activate_in_place)
 {
     uint d = (uint)get_global_id(0);
     uint t = (uint)get_global_id(1);
     if (d >= hidden_dim || t >= batch) {
         return;
     }
-    __global const float* lo = lo_act + (size_t)t * (size_t)lo_stride;
+    __global float* lo       = lo_act + (size_t)t * (size_t)lo_stride;
     __global const float* rh = res_hc + (size_t)t * (size_t)hc_count * (size_t)hidden_dim;
-    float sum                = 0.0f;
+    float inv_hc             = 1.0f / (float)hc_count;
+    if ((activate_in_place != 0u) && (d == 0u)) {
+        for (uint c = 0u; c < hc_count; ++c) {
+            lo[lo_dim + c] *= inv_hc;
+        }
+    }
+    float sum = 0.0f;
     for (uint s = 0u; s < hc_count; ++s) {
         __global const half* wrow = up_weights_f16 + ((size_t)s * (size_t)hidden_dim + (size_t)d) * (size_t)lo_dim;
         float gate                = 0.0f;
         for (uint j = 0u; j < lo_dim; ++j) {
-            gate = fma(vload_half(0, wrow + j), lo[j], gate);
+            float lv = lo[j];
+            if (activate_in_place != 0u) {
+                lv *= inv_hc;
+                lv = lv / (1.0f + exp(-lv));
+            }
+            gate = fma(vload_half(0, wrow + j), lv, gate);
         }
         float sig = 1.0f / (1.0f + exp(-gate));
         sum       = fma(sig, rh[(size_t)s * (size_t)hidden_dim + (size_t)d], sum);
     }
     // Match herald_hc_combine_streams normalization (mean across hc_count streams, REQ-019).
-    dst[(size_t)t * (size_t)hidden_dim + (size_t)d] = sum / (float)hc_count;
+    dst[(size_t)t * (size_t)hidden_dim + (size_t)d] = sum * inv_hc;
 }
 
 /// @brief Computes unweighted mean across `hc_count` Hyper-Connection streams into a strided slice (`REQ-021`,

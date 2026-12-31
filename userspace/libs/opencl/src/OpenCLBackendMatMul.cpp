@@ -122,6 +122,8 @@ struct MatVecDims {
     std::size_t rows;
     /// @brief Input column count.
     std::size_t cols;
+    /// @brief When `true`, launches 2 rows/wave with 2 waves (`64` threads) per workgroup.
+    bool twoRow64 { false };
 };
 
 /// @brief Dispatches a single quantised Wave32 `MatVec` kernel.
@@ -129,7 +131,7 @@ struct MatVecDims {
 /// @param[in] queue Active command queue.
 /// @param[in] kernel Target OpenCL kernel handle.
 /// @param[in] bufs Resolved `[dst, weights, vec]` handles.
-/// @param[in] dims Matrix row and column counts.
+/// @param[in] dims Matrix row/column counts and launch mode.
 /// @return Empty expected on success, or `compute::ErrorCode::BackendFailure`.
 /// @throws None (noexcept).
 /// @satisfies OCL-003-06
@@ -139,8 +141,8 @@ struct MatVecDims {
     if (!detail::setArgs(
             api, kernel, 0, bufs[0], bufs[1], bufs[2], static_cast<ClUInt>(dims.rows), static_cast<ClUInt>(dims.cols)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
-    const std::size_t global = dims.rows * 32;
-    const std::size_t local  = 32;
+    const std::size_t global = dims.twoRow64 ? (((dims.rows + 3U) / 4U) * 64U) : (dims.rows * 32U);
+    const std::size_t local  = dims.twoRow64 ? 64U : 32U;
     if (api.enqueueNDRangeKernel(queue, kernel, 1, nullptr, &global, &local, 0, nullptr, nullptr) != clSuccess)
         return std::unexpected(compute::ErrorCode::BackendFailure);
     return {};
@@ -309,7 +311,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matVecF16(compute::Buffer
     if (!detail::setArgs(api, m_kMatVecF16, 0, dB, wB, vB, static_cast<ClUInt>(rows), static_cast<ClUInt>(cols)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     if (m_matVecF16Wave32)
-        return launch1DWithLocal(m_kMatVecF16, rows * 32, 32);
+        return launch1DWithLocal(m_kMatVecF16, ((rows + 3U) / 4U) * 128U, 128U);
     return launch1D(m_kMatVecF16, rows);
 }
 
@@ -380,7 +382,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matVecQ4K(compute::Buffer
         = requireBuffers({ { dst, *dBytes, &bufs[0] }, { q4kWeights, *wBytes, &bufs[1] }, { vec, *vBytes, &bufs[2] } });
         !ok)
         return ok;
-    return dispatchWave32MatVec(m_lib.api(), m_queue, m_kMatVecQ4K, bufs, MatVecDims { rows, cols });
+    return dispatchWave32MatVec(m_lib.api(), m_queue, m_kMatVecQ4K, bufs, MatVecDims { rows, cols, m_matVecF16Wave32 });
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::matVecQ5K(compute::BufferId dst, compute::BufferId q5kWeights,
@@ -398,7 +400,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::matVecQ5K(compute::Buffer
         = requireBuffers({ { dst, *dBytes, &bufs[0] }, { q5kWeights, *wBytes, &bufs[1] }, { vec, *vBytes, &bufs[2] } });
         !ok)
         return ok;
-    return dispatchWave32MatVec(m_lib.api(), m_queue, m_kMatVecQ5K, bufs, MatVecDims { rows, cols });
+    return dispatchWave32MatVec(m_lib.api(), m_queue, m_kMatVecQ5K, bufs, MatVecDims { rows, cols, m_matVecF16Wave32 });
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::matVecQ6K(compute::BufferId dst, compute::BufferId q6kWeights,

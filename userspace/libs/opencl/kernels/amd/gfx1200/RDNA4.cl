@@ -90,13 +90,9 @@ static inline void herald_amd_gfx1200_unpack_k4_chunk(
     *m1        = is_hi ? m1_b : m1_a;
 }
 
-/// @brief Computes dequantized `Q4_K` matrix-vector product `dst = weights * vec` (`REQ-008`, `REQ-009`, `OCL-002`).
-/// @details One 32-lane Wave32 workgroup processes one output row (`global = rows * 32, local = 32`).
-///          Each `GGUF v3` `Q4_K` super-block is `144` bytes covering `256` elements (`d` fp16 @ 0,
-///          `dmin` fp16 @ 2, 12 B packed scales @ 4, 128 B 4-bit nibbles @ 16). Lane `l` loads one
-///          32-bit `uint` word (`q4w`) from `blk + 16`, so all 32 lanes coalesce into a single 128-byte
-///          cache-line read. Scales/mins are decoded via `herald_amd_gfx1200_unpack_k4_chunk` and
-///          reduced via register-only `ds_bpermute` (`herald_amd_gfx1200_wave32_sum`) with zero LDS.
+/// @brief 2-wave, 2-row/wave `Q4_K` matrix-vector product `dst = weights * vec` (`REQ-008`, `REQ-009`, `OCL-002`).
+/// @details Launch `global = ceil(rows/4)*64, local = 64`. Each Wave32 processes two output rows sharing the
+///          `vload4` activation vector and `sum_lo`/`sum_hi` sums, with register-only `ds_bpermute` reduction.
 /// @param[out] dst Output vector of length `rows` floats.
 /// @param[in] weights Row-major `Q4_K` weight tensor (`rows * (cols / 256) * 144` bytes).
 /// @param[in] vec Input FP32 activation vector of length `cols` floats (`cols` multiple of `256`).
@@ -106,53 +102,71 @@ static inline void herald_amd_gfx1200_unpack_k4_chunk(
 __kernel void herald_amd_gfx1200_matvec_q4_k(
     __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
 {
-    uint r = (uint)get_group_id(0);
-    if (r >= rows) {
+    uint lid = (uint)get_local_id(0);
+    uint wid = lid >> 5;
+    uint l   = lid & 31u;
+    uint r0  = (uint)get_group_id(0) * 4u + wid * 2u;
+    if (r0 >= rows) {
         return;
     }
-    uint l = (uint)get_local_id(0);
-    // 32 lanes split into 4 chunks of 8 lanes; each lane handles 4 low-nibble + 4 high-nibble weights.
-    uint chunk                    = l >> 3;
-    uint sub                      = (l & 7u) * 4u;
-    uint blocks_per_row           = cols / 256u;
-    float acc                     = 0.0f;
-    __global const uchar* row_ptr = weights + ((size_t)r * (size_t)blocks_per_row * 144u);
+    uint chunk                = l >> 3;
+    uint sub                  = (l & 7u) * 4u;
+    uint bpr                  = cols / 256u;
+    size_t row_bytes          = (size_t)bpr * 144u;
+    __global const uchar* rp0 = weights + (size_t)r0 * row_bytes;
+    __global const uchar* rp1 = (r0 + 1u < rows) ? (rp0 + row_bytes) : rp0;
+    float acc0                = 0.0f;
+    float acc1                = 0.0f;
 
-    for (uint b = 0u; b < blocks_per_row; ++b) {
-        __global const uchar* blk = row_ptr + (size_t)b * 144u;
-        // OpenCL C 1.2 §6.12.7: vload_half decodes IEEE fp16 without requiring cl_khr_fp16.
-        float d    = vload_half(0, (__global const half*)blk);
-        float dmin = vload_half(1, (__global const half*)blk);
-        uint sc0 = 0u, m0 = 0u, sc1 = 0u, m1 = 0u;
-        herald_amd_gfx1200_unpack_k4_chunk(blk + 4u, chunk, &sc0, &m0, &sc1, &m1);
-
-        // Single coalesced 128-byte load across the 32-lane wave.
-        uint q4w   = ((__global const uint*)(blk + 16u))[l];
-        uint v_off = b * 256u + chunk * 64u + sub;
-        float4 vlo = vload4(0, vec + v_off);
-        float4 vhi = vload4(0, vec + v_off + 32u);
-        float4 wlo = (float4)((float)(q4w & 0x0Fu), (float)((q4w >> 8) & 0x0Fu), (float)((q4w >> 16) & 0x0Fu),
-            (float)((q4w >> 24) & 0x0Fu));
-        float4 whi = (float4)((float)((q4w >> 4) & 0x0Fu), (float)((q4w >> 12) & 0x0Fu), (float)((q4w >> 20) & 0x0Fu),
-            (float)((q4w >> 28) & 0x0Fu));
-
-        // Factor out dmin * m * sum(v) per 4-element group to halve scalar multiplies.
+    for (uint b = 0u; b < bpr; ++b) {
+        uint v_off   = b * 256u + chunk * 64u + sub;
+        float4 vlo   = vload4(0, vec + v_off);
+        float4 vhi   = vload4(0, vec + v_off + 32u);
         float sum_lo = vlo.x + vlo.y + vlo.z + vlo.w;
         float sum_hi = vhi.x + vhi.y + vhi.z + vhi.w;
-        acc          = fma(d * (float)sc0, dot(wlo, vlo), fma(-(dmin * (float)m0), sum_lo, acc));
-        acc          = fma(d * (float)sc1, dot(whi, vhi), fma(-(dmin * (float)m1), sum_hi, acc));
+        size_t boff  = (size_t)b * 144u;
+        {
+            __global const uchar* blk = rp0 + boff;
+            float d                   = vload_half(0, (__global const half*)blk);
+            float dmin                = vload_half(1, (__global const half*)blk);
+            uint sc0 = 0u, m0 = 0u, sc1 = 0u, m1 = 0u;
+            herald_amd_gfx1200_unpack_k4_chunk(blk + 4u, chunk, &sc0, &m0, &sc1, &m1);
+            uint q4w   = ((__global const uint*)(blk + 16u))[l];
+            float4 wlo = (float4)((float)(q4w & 0x0Fu), (float)((q4w >> 8) & 0x0Fu), (float)((q4w >> 16) & 0x0Fu),
+                (float)((q4w >> 24) & 0x0Fu));
+            float4 whi = (float4)((float)((q4w >> 4) & 0x0Fu), (float)((q4w >> 12) & 0x0Fu),
+                (float)((q4w >> 20) & 0x0Fu), (float)((q4w >> 28) & 0x0Fu));
+            acc0       = fma(d * (float)sc0, dot(wlo, vlo), fma(-(dmin * (float)m0), sum_lo, acc0));
+            acc0       = fma(d * (float)sc1, dot(whi, vhi), fma(-(dmin * (float)m1), sum_hi, acc0));
+        }
+        {
+            __global const uchar* blk = rp1 + boff;
+            float d                   = vload_half(0, (__global const half*)blk);
+            float dmin                = vload_half(1, (__global const half*)blk);
+            uint sc0 = 0u, m0 = 0u, sc1 = 0u, m1 = 0u;
+            herald_amd_gfx1200_unpack_k4_chunk(blk + 4u, chunk, &sc0, &m0, &sc1, &m1);
+            uint q4w   = ((__global const uint*)(blk + 16u))[l];
+            float4 wlo = (float4)((float)(q4w & 0x0Fu), (float)((q4w >> 8) & 0x0Fu), (float)((q4w >> 16) & 0x0Fu),
+                (float)((q4w >> 24) & 0x0Fu));
+            float4 whi = (float4)((float)((q4w >> 4) & 0x0Fu), (float)((q4w >> 12) & 0x0Fu),
+                (float)((q4w >> 20) & 0x0Fu), (float)((q4w >> 28) & 0x0Fu));
+            acc1       = fma(d * (float)sc0, dot(wlo, vlo), fma(-(dmin * (float)m0), sum_lo, acc1));
+            acc1       = fma(d * (float)sc1, dot(whi, vhi), fma(-(dmin * (float)m1), sum_hi, acc1));
+        }
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
+    acc0 = herald_amd_gfx1200_wave32_sum(acc0);
+    acc1 = herald_amd_gfx1200_wave32_sum(acc1);
     if (l == 0u) {
-        dst[r] = acc;
+        dst[r0] = acc0;
+        if (r0 + 1u < rows) {
+            dst[r0 + 1u] = acc1;
+        }
     }
 }
 
-/// @brief Computes dequantized `Q5_K` matrix-vector product `dst = weights * vec` (`REQ-008`, `REQ-009`, `OCL-002`).
-/// @details One 32-lane workgroup computes one output row (`global = rows * 32, local = 32`).
-///          Uses inline 32-bit scale decoding (`herald_amd_gfx1200_unpack_k4_chunk`), coalesced
-///          `uint` loads for `qh` (`blk + 16u`) and `ql` (`blk + 48u`), `vload4` activations, factored
-///          `dmin * m * sum(v)`, and register-only `ds_bpermute` Wave32 reduction with zero LDS.
+/// @brief 2-wave, 2-row/wave `Q5_K` matrix-vector product `dst = weights * vec` (`REQ-008`, `REQ-009`, `OCL-002`).
+/// @details Launch `global = ceil(rows/4)*64, local = 64`. Each Wave32 processes two output rows sharing the
+///          `vload4` activation vector and `sum_lo`/`sum_hi` sums, with register-only `ds_bpermute` reduction.
 /// @param[out] dst Output vector of length `rows` floats.
 /// @param[in] weights Row-major `Q5_K` weight tensor (`rows * (cols / 256) * 176` bytes).
 /// @param[in] vec Input FP32 activation vector of length `cols` floats (`cols` multiple of `256`).
@@ -162,46 +176,77 @@ __kernel void herald_amd_gfx1200_matvec_q4_k(
 __kernel void herald_amd_gfx1200_matvec_q5_k(
     __global float* dst, __global const uchar* weights, __global const float* vec, uint rows, uint cols)
 {
-    uint r = (uint)get_group_id(0);
-    if (r >= rows) {
+    uint lid = (uint)get_local_id(0);
+    uint wid = lid >> 5;
+    uint l   = lid & 31u;
+    uint r0  = (uint)get_group_id(0) * 4u + wid * 2u;
+    if (r0 >= rows) {
         return;
     }
-    uint l                        = (uint)get_local_id(0);
-    uint chunk                    = l >> 3;
-    uint l8                       = l & 7u;
-    uint sub                      = l8 * 4u;
-    uint sh0                      = chunk * 2u;
-    uint sh1                      = sh0 + 1u;
-    uint blocks_per_row           = cols / 256u;
-    float acc                     = 0.0f;
-    __global const uchar* row_ptr = weights + ((size_t)r * (size_t)blocks_per_row * 176u);
-    for (uint b = 0u; b < blocks_per_row; ++b) {
-        __global const uchar* blk = row_ptr + (size_t)b * 176u;
-        float d                   = vload_half(0, (__global const half*)blk);
-        float dmin                = vload_half(1, (__global const half*)blk);
-        uint sc0 = 0u, m0 = 0u, sc1 = 0u, m1 = 0u;
-        herald_amd_gfx1200_unpack_k4_chunk(blk + 4u, chunk, &sc0, &m0, &sc1, &m1);
-        uint qhw     = ((__global const uint*)(blk + 16u))[l8];
-        uint qlw     = ((__global const uint*)(blk + 48u))[l];
+    uint chunk                = l >> 3;
+    uint l8                   = l & 7u;
+    uint sub                  = l8 * 4u;
+    uint sh0                  = chunk * 2u;
+    uint sh1                  = sh0 + 1u;
+    uint bpr                  = cols / 256u;
+    size_t row_bytes          = (size_t)bpr * 176u;
+    __global const uchar* rp0 = weights + (size_t)r0 * row_bytes;
+    __global const uchar* rp1 = (r0 + 1u < rows) ? (rp0 + row_bytes) : rp0;
+    float acc0                = 0.0f;
+    float acc1                = 0.0f;
+    for (uint b = 0u; b < bpr; ++b) {
         uint v_off   = b * 256u + chunk * 64u + sub;
         float4 vlo   = vload4(0, vec + v_off);
         float4 vhi   = vload4(0, vec + v_off + 32u);
-        float4 wlo   = (float4)((float)((qlw & 0x0Fu) | (((qhw >> sh0) & 1u) << 4)),
-            (float)(((qlw >> 8) & 0x0Fu) | (((qhw >> (8u + sh0)) & 1u) << 4)),
-            (float)(((qlw >> 16) & 0x0Fu) | (((qhw >> (16u + sh0)) & 1u) << 4)),
-            (float)(((qlw >> 24) & 0x0Fu) | (((qhw >> (24u + sh0)) & 1u) << 4)));
-        float4 whi   = (float4)((float)(((qlw >> 4) & 0x0Fu) | (((qhw >> sh1) & 1u) << 4)),
-            (float)(((qlw >> 12) & 0x0Fu) | (((qhw >> (8u + sh1)) & 1u) << 4)),
-            (float)(((qlw >> 20) & 0x0Fu) | (((qhw >> (16u + sh1)) & 1u) << 4)),
-            (float)(((qlw >> 28) & 0x0Fu) | (((qhw >> (24u + sh1)) & 1u) << 4)));
         float sum_lo = vlo.x + vlo.y + vlo.z + vlo.w;
         float sum_hi = vhi.x + vhi.y + vhi.z + vhi.w;
-        acc          = fma(d * (float)sc0, dot(wlo, vlo), fma(-(dmin * (float)m0), sum_lo, acc));
-        acc          = fma(d * (float)sc1, dot(whi, vhi), fma(-(dmin * (float)m1), sum_hi, acc));
+        size_t boff  = (size_t)b * 176u;
+        {
+            __global const uchar* blk = rp0 + boff;
+            float d                   = vload_half(0, (__global const half*)blk);
+            float dmin                = vload_half(1, (__global const half*)blk);
+            uint sc0 = 0u, m0 = 0u, sc1 = 0u, m1 = 0u;
+            herald_amd_gfx1200_unpack_k4_chunk(blk + 4u, chunk, &sc0, &m0, &sc1, &m1);
+            uint qhw   = ((__global const uint*)(blk + 16u))[l8];
+            uint qlw   = ((__global const uint*)(blk + 48u))[l];
+            float4 wlo = (float4)((float)((qlw & 0x0Fu) | (((qhw >> sh0) & 1u) << 4)),
+                (float)(((qlw >> 8) & 0x0Fu) | (((qhw >> (8u + sh0)) & 1u) << 4)),
+                (float)(((qlw >> 16) & 0x0Fu) | (((qhw >> (16u + sh0)) & 1u) << 4)),
+                (float)(((qlw >> 24) & 0x0Fu) | (((qhw >> (24u + sh0)) & 1u) << 4)));
+            float4 whi = (float4)((float)(((qlw >> 4) & 0x0Fu) | (((qhw >> sh1) & 1u) << 4)),
+                (float)(((qlw >> 12) & 0x0Fu) | (((qhw >> (8u + sh1)) & 1u) << 4)),
+                (float)(((qlw >> 20) & 0x0Fu) | (((qhw >> (16u + sh1)) & 1u) << 4)),
+                (float)(((qlw >> 28) & 0x0Fu) | (((qhw >> (24u + sh1)) & 1u) << 4)));
+            acc0       = fma(d * (float)sc0, dot(wlo, vlo), fma(-(dmin * (float)m0), sum_lo, acc0));
+            acc0       = fma(d * (float)sc1, dot(whi, vhi), fma(-(dmin * (float)m1), sum_hi, acc0));
+        }
+        {
+            __global const uchar* blk = rp1 + boff;
+            float d                   = vload_half(0, (__global const half*)blk);
+            float dmin                = vload_half(1, (__global const half*)blk);
+            uint sc0 = 0u, m0 = 0u, sc1 = 0u, m1 = 0u;
+            herald_amd_gfx1200_unpack_k4_chunk(blk + 4u, chunk, &sc0, &m0, &sc1, &m1);
+            uint qhw   = ((__global const uint*)(blk + 16u))[l8];
+            uint qlw   = ((__global const uint*)(blk + 48u))[l];
+            float4 wlo = (float4)((float)((qlw & 0x0Fu) | (((qhw >> sh0) & 1u) << 4)),
+                (float)(((qlw >> 8) & 0x0Fu) | (((qhw >> (8u + sh0)) & 1u) << 4)),
+                (float)(((qlw >> 16) & 0x0Fu) | (((qhw >> (16u + sh0)) & 1u) << 4)),
+                (float)(((qlw >> 24) & 0x0Fu) | (((qhw >> (24u + sh0)) & 1u) << 4)));
+            float4 whi = (float4)((float)(((qlw >> 4) & 0x0Fu) | (((qhw >> sh1) & 1u) << 4)),
+                (float)(((qlw >> 12) & 0x0Fu) | (((qhw >> (8u + sh1)) & 1u) << 4)),
+                (float)(((qlw >> 20) & 0x0Fu) | (((qhw >> (16u + sh1)) & 1u) << 4)),
+                (float)(((qlw >> 28) & 0x0Fu) | (((qhw >> (24u + sh1)) & 1u) << 4)));
+            acc1       = fma(d * (float)sc0, dot(wlo, vlo), fma(-(dmin * (float)m0), sum_lo, acc1));
+            acc1       = fma(d * (float)sc1, dot(whi, vhi), fma(-(dmin * (float)m1), sum_hi, acc1));
+        }
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
+    acc0 = herald_amd_gfx1200_wave32_sum(acc0);
+    acc1 = herald_amd_gfx1200_wave32_sum(acc1);
     if (l == 0u) {
-        dst[r] = acc;
+        dst[r0] = acc0;
+        if (r0 + 1u < rows) {
+            dst[r0 + 1u] = acc1;
+        }
     }
 }
 
@@ -1807,34 +1852,82 @@ static inline void herald_amd_gfx1200_store_wmma_tile(
 ///          contiguous `half` weights along `lo_dim` (coalesced 64 B cache-line fetches) and reduce with
 ///          register-only `ds_bpermute` (`herald_amd_gfx1200_wave32_sum`) with zero LDS and zero barriers.
 ///          Matches `herald_hc_combine_streams` mean normalisation (`/ hc_count`).
+/// @brief 4-wave RDNA 4 fused `F16` `hc_*_up` + `hcCombineStreams` (`REQ-008`, `REQ-019`, `OCL-005`).
+/// @details Launch `global = (ceil(hidden_dim/4)*128, batch), local = (128, 1)`. Stages `lo_act`
+///          in LDS when `lo_dim <= 512`, optionally fusing `hcActivateLo` in-place, and streams `up_weights_f16` via
+///          `vload_half4`.
 /// @param[out] dst Output combined hidden matrix `[batch, hidden_dim]` floats.
 /// @param[in] res_hc Normed residual streams `[batch, hc_count, hidden_dim]` floats.
 /// @param[in] up_weights_f16 Row-major FP16 up-projection weights `[hc_count * hidden_dim, lo_dim]`.
-/// @param[in] lo_act Activated low-rank input `[batch, lo_stride]` floats.
+/// @param[in,out] lo_act Low-rank input `[batch, lo_stride]` floats; trailing `hc_count` logits scaled when
+/// `activate_in_place != 0`.
 /// @param[in] hc_count Number of Hyper-Connection streams.
 /// @param[in] hidden_dim Per-stream hidden width.
 /// @param[in] lo_dim Active low-rank width.
 /// @param[in] lo_stride Row stride of `lo_act` (`>= lo_dim`).
 /// @param[in] batch Token count.
+/// @param[in] activate_in_place Non-zero to fuse `hcActivateLo` in-place while staging `lo_act`.
 /// @satisfies OCL-005-03
 __kernel void herald_amd_gfx1200_hc_up_combine(__global float* dst, __global const float* res_hc,
-    __global const half* up_weights_f16, __global const float* lo_act, uint hc_count, uint hidden_dim, uint lo_dim,
-    uint lo_stride, uint batch)
+    __global const half* up_weights_f16, __global float* lo_act, uint hc_count, uint hidden_dim, uint lo_dim,
+    uint lo_stride, uint batch, uint activate_in_place)
 {
-    uint d    = (uint)get_group_id(0);
-    uint t    = (uint)get_group_id(1);
-    uint lane = (uint)get_local_id(0);
+    __local float lo_lds[512];
+    uint lid           = (uint)get_local_id(0);
+    uint wid           = lid >> 5;
+    uint lane          = lid & 31u;
+    uint d             = (uint)get_group_id(0) * 4u + wid;
+    uint t             = (uint)get_group_id(1);
+    bool use_lds       = (t < batch) && (lo_dim <= 512u);
+    float inv_hc       = 1.0f / (float)hc_count;
+    __global float* lo = lo_act + (size_t)t * (size_t)lo_stride;
+    if ((activate_in_place != 0u) && (t < batch) && ((uint)get_group_id(0) == 0u) && (lid < hc_count)) {
+        lo[lo_dim + lid] *= inv_hc;
+    }
+    if (use_lds) {
+        for (uint j = lid; j < lo_dim; j += 128u) {
+            float lv = lo[j];
+            if (activate_in_place != 0u) {
+                lv *= inv_hc;
+                lv = lv / (1.0f + exp(-lv));
+            }
+            lo_lds[j] = lv;
+        }
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
     if (d >= hidden_dim || t >= batch) {
         return;
     }
-    __global const float* lo = lo_act + (size_t)t * (size_t)lo_stride;
     __global const float* rh = res_hc + (size_t)t * (size_t)hc_count * (size_t)hidden_dim;
+    uint tail_base           = (lo_dim / 4u) * 4u;
     float sum                = 0.0f;
     for (uint s = 0u; s < hc_count; ++s) {
         __global const half* wrow = up_weights_f16 + ((size_t)s * (size_t)hidden_dim + (size_t)d) * (size_t)lo_dim;
         float acc                 = 0.0f;
-        for (uint j = lane; j < lo_dim; j += 32u) {
-            acc = fma((float)wrow[j], lo[j], acc);
+        if (use_lds) {
+            for (uint j = lane * 4u; j + 4u <= lo_dim; j += 128u) {
+                acc += dot(vload_half4(0, wrow + j), vload4(0, &lo_lds[j]));
+            }
+            for (uint j = tail_base + lane; j < lo_dim; j += 32u) {
+                acc = fma(vload_half(0, wrow + j), lo_lds[j], acc);
+            }
+        } else {
+            for (uint j = lane * 4u; j + 4u <= lo_dim; j += 128u) {
+                float4 lv4 = vload4(0, lo + j);
+                if (activate_in_place != 0u) {
+                    lv4 *= inv_hc;
+                    lv4 = lv4 / (1.0f + exp(-lv4));
+                }
+                acc += dot(vload_half4(0, wrow + j), lv4);
+            }
+            for (uint j = tail_base + lane; j < lo_dim; j += 32u) {
+                float lv = lo[j];
+                if (activate_in_place != 0u) {
+                    lv *= inv_hc;
+                    lv = lv / (1.0f + exp(-lv));
+                }
+                acc = fma(vload_half(0, wrow + j), lv, acc);
+            }
         }
         float gate = herald_amd_gfx1200_wave32_sum(acc);
         if (lane == 0u) {
@@ -1843,7 +1936,7 @@ __kernel void herald_amd_gfx1200_hc_up_combine(__global float* dst, __global con
         }
     }
     if (lane == 0u) {
-        dst[(size_t)t * (size_t)hidden_dim + (size_t)d] = sum / (float)hc_count;
+        dst[(size_t)t * (size_t)hidden_dim + (size_t)d] = sum * inv_hc;
     }
 }
 
@@ -7511,8 +7604,8 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_tiered_iq4_xs(__global float* 
 // Wave32 Native FP16 GEMV & RDNA4 Kernel Overrides (REQ-008, REQ-019, OCL-005)
 // ============================================================================
 
-/// @brief Wave32 native `F16` matrix-vector product with zero-LDS `ds_bpermute` reduction (`OCL-005`).
-/// @details Launch as `global = rows * 32, local = 32`.
+/// @brief 4-wave native `F16` matrix-vector product with zero-LDS `ds_bpermute` reduction (`OCL-005`).
+/// @details Launch as `global = ceil(rows/4) * 128, local = 128` (1 row/wave, `2 x vload_half4`).
 /// @param[out] dst Output buffer (`rows` floats).
 /// @param[in] weights Row-major `half` weight matrix `[rows, cols]`.
 /// @param[in] vec Input activation vector (`cols` floats).
@@ -7522,19 +7615,22 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_tiered_iq4_xs(__global float* 
 __kernel void herald_amd_gfx1200_matvec_f16(
     __global float* dst, __global const half* weights, __global const float* vec, uint rows, uint cols)
 {
-    uint r = (uint)get_group_id(0);
-    uint l = (uint)get_local_id(0);
+    uint lid = (uint)get_local_id(0);
+    uint l   = lid & 31u;
+    uint r   = (uint)get_group_id(0) * 4u + (lid >> 5);
     if (r >= rows) {
         return;
     }
     __global const half* row = weights + (size_t)r * (size_t)cols;
     float acc                = 0.0f;
-    for (uint c = l * 4u; c + 4u <= cols; c += 128u) {
-        float4 w4 = vload_half4(0, row + c);
-        float4 x4 = vload4(0, vec + c);
-        acc += dot(w4, x4);
+    for (uint c = l * 8u; c + 8u <= cols; c += 256u) {
+        float4 w0 = vload_half4(0, row + c);
+        float4 w1 = vload_half4(0, row + c + 4u);
+        float4 x0 = vload4(0, vec + c);
+        float4 x1 = vload4(0, vec + c + 4u);
+        acc += dot(w0, x0) + dot(w1, x1);
     }
-    uint tail_base = (cols / 4u) * 4u;
+    uint tail_base = (cols / 8u) * 8u;
     for (uint c = tail_base + l; c < cols; c += 32u) {
         acc = fma(vload_half(0, row + c), vec[c], acc);
     }
@@ -8048,9 +8144,150 @@ __kernel void herald_amd_gfx1200_matmat_wmma_iq4_xs(
     herald_amd_gfx1200_store_wmma_tile(dst, acc11, t0 + 16u, r0 + 16u, rows, batch);
 }
 
-/// @brief 4-wave LDS-staged RDNA 4 expert-indexed sub-4-bit `IQ*` matrix-vector product (`REQ-019`, `OCL-005`).
-/// @details Launch `global = (ceil(rows/4)*128, active), local = (128, 1)`. Four Wave32s share the active
-///          `qtype` codebook and (when `cols <= 2048`) the input activation vector in conflict-free LDS.
+/// @brief Cooperatively stages pre-expanded 8-bit `IQ*` lattice magnitudes into `8 kB` LDS (`OCL-005-09`).
+/// @details Expands `IQ2_XXS`/`IQ2_XS`/`IQ2_S` into 8-byte magnitude entries, `IQ3_XXS`/`IQ3_S` into 4-byte
+///          magnitude entries, and preserves raw `ushort` entries for `IQ1_M`.
+/// @param[in] qtype GGUF tensor quantisation type (`16, 17, 18, 21, 22, 29`).
+/// @param[in] lid Work-item local ID within `[0, lsz)`.
+/// @param[in] lsz Workgroup size.
+/// @param[out] mag8 Destination LDS byte array backing `uint mag_u32[2048]`.
+/// @satisfies OCL-005-27
+static inline void herald_amd_gfx1200_iq_load_mag8_lds(uint qtype, uint lid, uint lsz, __local uchar* mag8)
+{
+    if (qtype == 22u || qtype == 17u || qtype == 16u) {
+        uint cnt = (qtype == 22u) ? 1024u : ((qtype == 17u) ? 512u : 256u);
+        __constant const ushort* src
+            = (qtype == 22u) ? k_iq2s_codes : ((qtype == 17u) ? k_iq2xs_codes : k_iq2xxs_codes);
+        for (uint i = lid; i < cnt; i += lsz) {
+            uint c             = (uint)src[i];
+            __local uchar* dst = mag8 + i * 8u;
+            for (uint j = 0u; j < 8u; ++j) {
+                uint v = (c >> (2u * j)) & 3u;
+                dst[j] = (uchar)((v == 3u) ? 0u : (8u + v * 17u + (v >> 1)));
+            }
+        }
+    } else if (qtype == 18u) {
+        for (uint i = lid; i < 256u; i += lsz) {
+            uint c             = (uint)k_iq3xxs_codes[i];
+            __local uchar* dst = mag8 + i * 4u;
+            for (uint j = 0u; j < 4u; ++j) {
+                uint v = (c >> (3u * j)) & 7u;
+                dst[j] = (uchar)(4u + (v << 3) + ((v == 7u) ? 2u : 0u));
+            }
+        }
+    } else if (qtype == 21u) {
+        for (uint i = lid; i < 512u; i += lsz) {
+            uint c             = (uint)k_iq3s_codes[i];
+            __local uchar* dst = mag8 + i * 4u;
+            for (uint j = 0u; j < 4u; ++j) {
+                uint v = (c >> (3u * j)) & 7u;
+                dst[j] = (uchar)((v << 1) | 1u);
+            }
+        }
+    } else if (qtype == 29u) {
+        __local ushort* u16 = (__local ushort*)mag8;
+        for (uint i = lid; i < 2048u; i += lsz) {
+            u16[i] = k_iq1s_codes[i];
+        }
+    }
+}
+
+/// @brief Computes an 8-element signed dot product using XOR FP32 sign-bit masking (`OCL-005-09`).
+/// @param[in] m_lo Packed unsigned 8-bit magnitudes for elements `0..3`.
+/// @param[in] m_hi Packed unsigned 8-bit magnitudes for elements `4..7`.
+/// @param[in] signs Eight-bit sign mask (`1` negates the corresponding element).
+/// @param[in] v0 Input activation elements `0..3`.
+/// @param[in] v1 Input activation elements `4..7`.
+/// @return Unscaled 8-element dot product.
+/// @satisfies OCL-005-27
+static inline float herald_amd_gfx1200_iq_dot8_signed(uint m_lo, uint m_hi, uint signs, float4 v0, float4 v1)
+{
+    float4 w0 = (float4)(as_float(as_uint((float)(m_lo & 0xFFu)) ^ ((signs & 1u) << 31)),
+        as_float(as_uint((float)((m_lo >> 8) & 0xFFu)) ^ ((signs & 2u) << 30)),
+        as_float(as_uint((float)((m_lo >> 16) & 0xFFu)) ^ ((signs & 4u) << 29)),
+        as_float(as_uint((float)(m_lo >> 24)) ^ ((signs & 8u) << 28)));
+    float4 w1 = (float4)(as_float(as_uint((float)(m_hi & 0xFFu)) ^ ((signs & 16u) << 27)),
+        as_float(as_uint((float)((m_hi >> 8) & 0xFFu)) ^ ((signs & 32u) << 26)),
+        as_float(as_uint((float)((m_hi >> 16) & 0xFFu)) ^ ((signs & 64u) << 25)),
+        as_float(as_uint((float)(m_hi >> 24)) ^ ((signs & 128u) << 24)));
+    return dot(w0, v0) + dot(w1, v1);
+}
+
+/// @brief Unpacks and dots 8 contiguous `IQ*` weights using pre-expanded `8 kB` LDS magnitudes (`OCL-005-09`).
+/// @param[in] qtype GGUF tensor quantisation type (`16, 17, 18, 21, 22, 29`).
+/// @param[in] blk Pointer to the start of the 256-element super-block.
+/// @param[in] l Lane index within `[0, 31]`.
+/// @param[in] ib32 Sub-block index `l >> 2`.
+/// @param[in] sub8 Group index `l & 3u`.
+/// @param[in] mag_u32 Pre-expanded LDS magnitude table (`8 kB`).
+/// @param[in] v0 Input activation elements `0..3`.
+/// @param[in] v1 Input activation elements `4..7`.
+/// @return Scaled 8-element dot product.
+/// @satisfies OCL-005-27
+static inline float herald_amd_gfx1200_iq_unpack_dot(uint qtype, __global const uchar* blk, uint l, uint ib32,
+    uint sub8, __local const uint* mag_u32, float4 v0, float4 v1)
+{
+    __global const ushort* sp = (__global const ushort*)blk;
+    if (qtype == 22u) {
+        float d    = (float)as_half(sp[0]);
+        uint sc_b  = (uint)blk[74u + ib32];
+        uint sc_n  = (sub8 < 2u) ? (sc_b & 0x0Fu) : (sc_b >> 4);
+        float db   = d * (0.125f + 0.25f * (float)sc_n);
+        uint qh    = (uint)blk[66u + ib32];
+        uint c_idx = ((uint)blk[2u + l] | ((qh << (8u - 2u * sub8)) & 0x300u)) * 2u;
+        uint signs = (uint)blk[34u + l];
+        return db * herald_amd_gfx1200_iq_dot8_signed(mag_u32[c_idx], mag_u32[c_idx + 1u], signs, v0, v1);
+    }
+    if (qtype == 18u) {
+        float d    = (float)as_half(sp[0]);
+        uint c01   = (uint)sp[1u + l];
+        uint aux   = (uint)sp[33u + ib32 * 2u] | ((uint)sp[34u + ib32 * 2u] << 16);
+        float db   = d * (0.25f + 0.5f * (float)(aux >> 28));
+        uint s7    = (aux >> (7u * sub8)) & 0x7Fu;
+        uint signs = s7 | (((uint)popcount(s7) & 1u) << 7);
+        return db * herald_amd_gfx1200_iq_dot8_signed(mag_u32[c01 & 0xFFu], mag_u32[c01 >> 8], signs, v0, v1);
+    }
+    if (qtype == 21u) {
+        float d    = (float)as_half(sp[0]);
+        uint sc_b  = (uint)blk[106u + (ib32 >> 1)];
+        uint sc_n  = ((ib32 & 1u) == 0u) ? (sc_b & 0x0Fu) : (sc_b >> 4);
+        float db   = d * (float)(1u + 2u * sc_n);
+        uint qh    = (uint)blk[66u + ib32];
+        uint c01   = (uint)sp[1u + l];
+        uint i0    = (c01 & 0xFFu) | ((qh << (8u - 2u * sub8)) & 0x100u);
+        uint i1    = (c01 >> 8) | ((qh << (7u - 2u * sub8)) & 0x100u);
+        uint signs = (uint)blk[74u + l];
+        return db * herald_amd_gfx1200_iq_dot8_signed(mag_u32[i0], mag_u32[i1], signs, v0, v1);
+    }
+    if (qtype == 17u) {
+        float d    = (float)as_half(sp[0]);
+        uint q16   = (uint)sp[1u + l];
+        uint sc_b  = (uint)blk[66u + ib32];
+        uint sc_n  = (sub8 < 2u) ? (sc_b & 0x0Fu) : (sc_b >> 4);
+        float db   = d * (0.125f + 0.25f * (float)sc_n);
+        uint s7    = (q16 >> 9) & 0x7Fu;
+        uint signs = s7 | (((uint)popcount(s7) & 1u) << 7);
+        uint c_idx = (q16 & 0x1FFu) * 2u;
+        return db * herald_amd_gfx1200_iq_dot8_signed(mag_u32[c_idx], mag_u32[c_idx + 1u], signs, v0, v1);
+    }
+    if (qtype == 16u) {
+        float d    = (float)as_half(sp[0]);
+        uint aux   = (uint)sp[3u + ib32 * 4u] | ((uint)sp[4u + ib32 * 4u] << 16);
+        float db   = d * (0.125f + 0.25f * (float)(aux >> 28));
+        uint c_idx = ((uint)blk[2u + ib32 * 8u + sub8]) * 2u;
+        uint s7    = (aux >> (7u * sub8)) & 0x7Fu;
+        uint signs = s7 | (((uint)popcount(s7) & 1u) << 7);
+        return db * herald_amd_gfx1200_iq_dot8_signed(mag_u32[c_idx], mag_u32[c_idx + 1u], signs, v0, v1);
+    }
+    float4 w0;
+    float4 w1;
+    herald_iq_unpack_lane8_lds(qtype, blk, l, (__local const ushort*)mag_u32, &w0, &w1);
+    return dot(w0, v0) + dot(w1, v1);
+}
+
+/// @brief 2-wave, 4-row/wave RDNA 4 expert-indexed sub-4-bit `IQ*` matrix-vector product (`REQ-019`, `OCL-005`).
+/// @details Launch `global = (ceil(rows/8)*64, active), local = (64, 1)`. Stages pre-expanded magnitudes in
+///          `8 kB` LDS, hoists `qtype` outside the block loop on full 4-row waves, and reuses `v0`/`v1`.
 /// @param[out] dst Output buffer `[active * rows]`.
 /// @param[in] weights Contiguous 3D expert weights.
 /// @param[in] x Input activation buffer.
@@ -8063,56 +8300,100 @@ __kernel void herald_amd_gfx1200_matmat_wmma_iq4_xs(
 __kernel void herald_amd_gfx1200_moe_matvec_iq_sub4(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
 {
-    __local ushort lds_codes[2048];
-    __local float x_lds[4096];
-    uint lid                = (uint)get_local_id(0);
-    uint wid                = lid >> 5;
-    uint l                  = lid & 31u;
-    uint r                  = (uint)get_group_id(0) * 4u + wid;
-    uint k                  = (uint)get_group_id(1);
-    __global const float* v = x + (size_t)(k / x_group_size) * (size_t)cols;
-    herald_iq_load_codebook_lds(qtype, lid, 128u, lds_codes);
-    if (cols <= 4096u) {
-        for (uint i = lid; i < cols; i += 128u) {
-            x_lds[i] = v[i];
-        }
-    }
+    __local uint mag_u32[2048];
+    uint lid  = (uint)get_local_id(0);
+    uint wid  = lid >> 5;
+    uint l    = lid & 31u;
+    uint ib32 = l >> 2;
+    uint sub8 = l & 3u;
+    uint r0   = (uint)get_group_id(0) * 8u + wid * 4u;
+    uint k    = (uint)get_group_id(1);
+    herald_amd_gfx1200_iq_load_mag8_lds(qtype, lid, 64u, (__local uchar*)mag_u32);
     barrier(CLK_LOCAL_MEM_FENCE);
-    if (r >= rows) {
+    if (r0 >= rows) {
         return;
     }
-    uint e         = expert_ids[k];
-    uint blk_bytes = herald_iq_block_bytes(qtype);
-    uint bpr       = cols / 256u;
-    __global const uchar* row_ptr
-        = weights + (((size_t)e * (size_t)rows + (size_t)r) * (size_t)bpr * (size_t)blk_bytes);
-    float acc = 0.0f;
-    if (cols <= 4096u) {
-        for (uint b = 0u; b < bpr; ++b) {
-            float4 w0;
-            float4 w1;
-            herald_iq_unpack_lane8_lds(qtype, row_ptr + (size_t)b * (size_t)blk_bytes, l, lds_codes, &w0, &w1);
-            uint off = b * 256u + l * 8u;
-            acc += dot(w0, vload4(0, &x_lds[off])) + dot(w1, vload4(0, &x_lds[off + 4u]));
+    __global const float* v     = x + (size_t)(k / x_group_size) * (size_t)cols;
+    uint e                      = expert_ids[k];
+    uint blk_bytes              = herald_iq_block_bytes(qtype);
+    uint bpr                    = cols / 256u;
+    size_t row_bytes            = (size_t)bpr * (size_t)blk_bytes;
+    __global const uchar* e_ptr = weights + ((size_t)e * (size_t)rows + (size_t)r0) * row_bytes;
+    uint nr                     = min(4u, rows - r0);
+    float acc[4]                = { 0.0f, 0.0f, 0.0f, 0.0f };
+    if (nr == 4u) {
+        if (qtype == 22u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 82u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        22u, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 18u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 98u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        18u, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 21u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 110u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        21u, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * (size_t)blk_bytes;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        qtype, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
         }
     } else {
         for (uint b = 0u; b < bpr; ++b) {
-            float4 w0;
-            float4 w1;
-            herald_iq_unpack_lane8_lds(qtype, row_ptr + (size_t)b * (size_t)blk_bytes, l, lds_codes, &w0, &w1);
-            uint off = b * 256u + l * 8u;
-            acc += dot(w0, vload4(0, v + off)) + dot(w1, vload4(0, v + off + 4u));
+            size_t boff = (size_t)b * (size_t)blk_bytes;
+            uint off    = b * 256u + l * 8u;
+            float4 v0   = vload4(0, v + off);
+            float4 v1   = vload4(0, v + off + 4u);
+            for (uint m = 0u; m < nr; ++m) {
+                acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                    qtype, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+            }
         }
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
-    if (l == 0u) {
-        dst[(size_t)k * (size_t)rows + (size_t)r] = acc;
+    for (uint m = 0u; m < nr; ++m) {
+        float s = herald_amd_gfx1200_wave32_sum(acc[m]);
+        if (l == 0u) {
+            dst[(size_t)k * (size_t)rows + (size_t)(r0 + m)] = s;
+        }
     }
 }
 
-/// @brief 4-wave LDS-staged RDNA 4 fused expert-indexed sub-4-bit `IQ*` SwiGLU projection (`REQ-019`, `OCL-005`).
-/// @details Launch `global = (ceil(rows/4)*128, active), local = (128, 1)`. Four Wave32s share the active
-///          `qtype` codebook and (when `cols <= 4096`) the input activation vector in conflict-free LDS.
+/// @brief 2-wave, 4-row/wave RDNA 4 fused expert-indexed sub-4-bit `IQ*` SwiGLU projection (`REQ-019`, `OCL-005`).
+/// @details Launch `global = (ceil(rows/8)*64, active), local = (64, 1)`. Stages pre-expanded magnitudes in
+///          `8 kB` LDS, hoists `qtype` outside the block loop on full 4-row waves, and reuses `v0`/`v1`.
 /// @param[out] dst Output buffer `[active * rows]`.
 /// @param[in] gate_weights Contiguous 3D gate expert weights.
 /// @param[in] up_weights Contiguous 3D up expert weights.
@@ -8127,46 +8408,83 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq_sub4(__global float* dst, _
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_ids, uint rows, uint cols,
     uint top_k, uint qtype)
 {
-    __local ushort lds_codes[2048];
-    __local float x_lds[4096];
-    uint lid                = (uint)get_local_id(0);
-    uint wid                = lid >> 5;
-    uint l                  = lid & 31u;
-    uint r                  = (uint)get_group_id(0) * 4u + wid;
-    uint k                  = (uint)get_group_id(1);
-    __global const float* v = x + (size_t)(k / top_k) * (size_t)cols;
-    herald_iq_load_codebook_lds(qtype, lid, 128u, lds_codes);
-    if (cols <= 4096u) {
-        for (uint i = lid; i < cols; i += 128u) {
-            x_lds[i] = v[i];
-        }
-    }
+    __local uint mag_u32[2048];
+    uint lid  = (uint)get_local_id(0);
+    uint wid  = lid >> 5;
+    uint l    = lid & 31u;
+    uint ib32 = l >> 2;
+    uint sub8 = l & 3u;
+    uint r0   = (uint)get_group_id(0) * 8u + wid * 4u;
+    uint k    = (uint)get_group_id(1);
+    herald_amd_gfx1200_iq_load_mag8_lds(qtype, lid, 64u, (__local uchar*)mag_u32);
     barrier(CLK_LOCAL_MEM_FENCE);
-    if (r >= rows) {
+    if (r0 >= rows) {
         return;
     }
+    __global const float* v     = x + (size_t)(k / top_k) * (size_t)cols;
     uint e                      = expert_ids[k];
     uint blk_bytes              = herald_iq_block_bytes(qtype);
     uint bpr                    = cols / 256u;
-    size_t row_off              = (((size_t)e * (size_t)rows + (size_t)r) * (size_t)bpr * (size_t)blk_bytes);
-    __global const uchar* g_ptr = gate_weights + row_off;
-    __global const uchar* u_ptr = up_weights + row_off;
-    float ag                    = 0.0f;
-    float au                    = 0.0f;
-    if (cols <= 4096u) {
-        for (uint b = 0u; b < bpr; ++b) {
-            size_t boff = (size_t)b * (size_t)blk_bytes;
-            uint off    = b * 256u + l * 8u;
-            float4 v0   = vload4(0, &x_lds[off]);
-            float4 v1   = vload4(0, &x_lds[off + 4u]);
-            float4 gw0;
-            float4 gw1;
-            herald_iq_unpack_lane8_lds(qtype, g_ptr + boff, l, lds_codes, &gw0, &gw1);
-            ag += dot(gw0, v0) + dot(gw1, v1);
-            float4 uw0;
-            float4 uw1;
-            herald_iq_unpack_lane8_lds(qtype, u_ptr + boff, l, lds_codes, &uw0, &uw1);
-            au += dot(uw0, v0) + dot(uw1, v1);
+    size_t row_bytes            = (size_t)bpr * (size_t)blk_bytes;
+    size_t e_off                = ((size_t)e * (size_t)rows + (size_t)r0) * row_bytes;
+    __global const uchar* g_ptr = gate_weights + e_off;
+    __global const uchar* u_ptr = up_weights + e_off;
+    uint nr                     = min(4u, rows - r0);
+    float ag[4]                 = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float au[4]                 = { 0.0f, 0.0f, 0.0f, 0.0f };
+    if (nr == 4u) {
+        if (qtype == 22u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 82u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(22u, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(22u, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 18u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 98u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(18u, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(18u, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 21u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 110u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(21u, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(21u, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * (size_t)blk_bytes;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
         }
     } else {
         for (uint b = 0u; b < bpr; ++b) {
@@ -8174,24 +8492,25 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq_sub4(__global float* dst, _
             uint off    = b * 256u + l * 8u;
             float4 v0   = vload4(0, v + off);
             float4 v1   = vload4(0, v + off + 4u);
-            float4 gw0;
-            float4 gw1;
-            herald_iq_unpack_lane8_lds(qtype, g_ptr + boff, l, lds_codes, &gw0, &gw1);
-            ag += dot(gw0, v0) + dot(gw1, v1);
-            float4 uw0;
-            float4 uw1;
-            herald_iq_unpack_lane8_lds(qtype, u_ptr + boff, l, lds_codes, &uw0, &uw1);
-            au += dot(uw0, v0) + dot(uw1, v1);
+            for (uint m = 0u; m < nr; ++m) {
+                size_t mo = (size_t)m * row_bytes + boff;
+                ag[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                au[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+            }
         }
     }
-    ag = herald_amd_gfx1200_wave32_sum(ag);
-    au = herald_amd_gfx1200_wave32_sum(au);
-    if (l == 0u) {
-        dst[(size_t)k * (size_t)rows + (size_t)r] = (ag / (1.0f + exp(-ag))) * au;
+    for (uint m = 0u; m < nr; ++m) {
+        float sg = herald_amd_gfx1200_wave32_sum(ag[m]);
+        float su = herald_amd_gfx1200_wave32_sum(au[m]);
+        if (l == 0u) {
+            dst[(size_t)k * (size_t)rows + (size_t)(r0 + m)] = (sg / (1.0f + exp(-sg))) * su;
+        }
     }
 }
 
-/// @brief Wave32 RDNA 4 tiered expert-indexed sub-4-bit `IQ*` matrix-vector product (`REQ-019`, `OCL-005`).
+/// @brief 2-wave, 4-row/wave RDNA 4 tiered expert-indexed sub-4-bit `IQ*` matrix-vector product (`REQ-019`, `OCL-005`).
+/// @details Launch `global = (ceil(rows/8)*64, active), local = (64, 1)`. Stages pre-expanded magnitudes in `8 kB` LDS
+///          and hoists `qtype` outside the block loop on full 4-row waves.
 /// @param[out] dst Output buffer `[active * rows]`.
 /// @param[in] weights_vram Hot VRAM expert weights.
 /// @param[in] weights_host Cold host-mapped expert weights.
@@ -8207,32 +8526,102 @@ __kernel void herald_amd_gfx1200_moe_matvec_tiered_iq_sub4(__global float* dst, 
     __global const uchar* weights_host, __global const int* expert_remap, __global const float* x,
     __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
 {
-    uint r         = (uint)get_group_id(0);
-    uint k         = (uint)get_group_id(1);
-    uint l         = (uint)get_local_id(0);
-    uint e         = expert_ids[k];
-    int slot       = expert_remap[e];
-    uint blk_bytes = herald_iq_block_bytes(qtype);
-    uint bpr       = cols / 256u;
-    size_t row_off
-        = (((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r) * (size_t)bpr * (size_t)blk_bytes);
-    __global const uchar* row_ptr = (slot >= 0) ? (weights_vram + row_off) : (weights_host + row_off);
-    __global const float* v       = x + (size_t)(k / x_group_size) * (size_t)cols;
-    float acc                     = 0.0f;
-    for (uint b = 0u; b < bpr; ++b) {
-        float4 w0;
-        float4 w1;
-        herald_iq_unpack_lane8(qtype, row_ptr + (size_t)b * (size_t)blk_bytes, l, &w0, &w1);
-        uint off = b * 256u + l * 8u;
-        acc += dot(w0, vload4(0, v + off)) + dot(w1, vload4(0, v + off + 4u));
+    __local uint mag_u32[2048];
+    uint lid  = (uint)get_local_id(0);
+    uint wid  = lid >> 5;
+    uint l    = lid & 31u;
+    uint ib32 = l >> 2;
+    uint sub8 = l & 3u;
+    uint r0   = (uint)get_group_id(0) * 8u + wid * 4u;
+    uint k    = (uint)get_group_id(1);
+    herald_amd_gfx1200_iq_load_mag8_lds(qtype, lid, 64u, (__local uchar*)mag_u32);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (r0 >= rows) {
+        return;
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
-    if (l == 0u) {
-        dst[(size_t)k * (size_t)rows + (size_t)r] = acc;
+    uint e                      = expert_ids[k];
+    int slot                    = expert_remap[e];
+    uint blk_bytes              = herald_iq_block_bytes(qtype);
+    uint bpr                    = cols / 256u;
+    size_t row_bytes            = (size_t)bpr * (size_t)blk_bytes;
+    size_t e_off                = ((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r0) * row_bytes;
+    __global const uchar* e_ptr = (slot >= 0) ? (weights_vram + e_off) : (weights_host + e_off);
+    __global const float* v     = x + (size_t)(k / x_group_size) * (size_t)cols;
+    uint nr                     = min(4u, rows - r0);
+    float acc[4]                = { 0.0f, 0.0f, 0.0f, 0.0f };
+    if (nr == 4u) {
+        if (qtype == 22u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 82u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        22u, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 18u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 98u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        18u, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 21u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 110u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        21u, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * (size_t)blk_bytes;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                        qtype, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        }
+    } else {
+        for (uint b = 0u; b < bpr; ++b) {
+            size_t boff = (size_t)b * (size_t)blk_bytes;
+            uint off    = b * 256u + l * 8u;
+            float4 v0   = vload4(0, v + off);
+            float4 v1   = vload4(0, v + off + 4u);
+            for (uint m = 0u; m < nr; ++m) {
+                acc[m] += herald_amd_gfx1200_iq_unpack_dot(
+                    qtype, e_ptr + (size_t)m * row_bytes + boff, l, ib32, sub8, mag_u32, v0, v1);
+            }
+        }
+    }
+    for (uint m = 0u; m < nr; ++m) {
+        float s = herald_amd_gfx1200_wave32_sum(acc[m]);
+        if (l == 0u) {
+            dst[(size_t)k * (size_t)rows + (size_t)(r0 + m)] = s;
+        }
     }
 }
 
-/// @brief Wave32 RDNA 4 tiered fused sub-4-bit `IQ*` SwiGLU projection (`REQ-019`, `OCL-005`).
+/// @brief 2-wave, 4-row/wave RDNA 4 tiered fused sub-4-bit `IQ*` SwiGLU projection (`REQ-019`, `OCL-005`).
+/// @details Launch `global = (ceil(rows/8)*64, active), local = (64, 1)`. Stages pre-expanded magnitudes in `8 kB` LDS
+///          and hoists `qtype` outside the block loop on full 4-row waves.
 /// @param[out] dst Output buffer `[active * rows]`.
 /// @param[in] gate_vram Hot VRAM gate weights.
 /// @param[in] gate_host Cold host-mapped gate weights.
@@ -8251,38 +8640,104 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_tiered_iq_sub4(__global float*
     __global const int* expert_remap, __global const float* x, __global const uint* expert_ids, uint rows, uint cols,
     uint top_k, uint qtype)
 {
-    uint r         = (uint)get_group_id(0);
-    uint k         = (uint)get_group_id(1);
-    uint l         = (uint)get_local_id(0);
-    uint e         = expert_ids[k];
-    int slot       = expert_remap[e];
-    uint blk_bytes = herald_iq_block_bytes(qtype);
-    uint bpr       = cols / 256u;
-    size_t row_off
-        = (((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r) * (size_t)bpr * (size_t)blk_bytes);
-    __global const uchar* g_ptr = (slot >= 0) ? (gate_vram + row_off) : (gate_host + row_off);
-    __global const uchar* u_ptr = (slot >= 0) ? (up_vram + row_off) : (up_host + row_off);
-    __global const float* v     = x + (size_t)(k / top_k) * (size_t)cols;
-    float ag                    = 0.0f;
-    float au                    = 0.0f;
-    for (uint b = 0u; b < bpr; ++b) {
-        size_t boff = (size_t)b * (size_t)blk_bytes;
-        uint off    = b * 256u + l * 8u;
-        float4 v0   = vload4(0, v + off);
-        float4 v1   = vload4(0, v + off + 4u);
-        float4 gw0;
-        float4 gw1;
-        herald_iq_unpack_lane8(qtype, g_ptr + boff, l, &gw0, &gw1);
-        ag += dot(gw0, v0) + dot(gw1, v1);
-        float4 uw0;
-        float4 uw1;
-        herald_iq_unpack_lane8(qtype, u_ptr + boff, l, &uw0, &uw1);
-        au += dot(uw0, v0) + dot(uw1, v1);
+    __local uint mag_u32[2048];
+    uint lid  = (uint)get_local_id(0);
+    uint wid  = lid >> 5;
+    uint l    = lid & 31u;
+    uint ib32 = l >> 2;
+    uint sub8 = l & 3u;
+    uint r0   = (uint)get_group_id(0) * 8u + wid * 4u;
+    uint k    = (uint)get_group_id(1);
+    herald_amd_gfx1200_iq_load_mag8_lds(qtype, lid, 64u, (__local uchar*)mag_u32);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (r0 >= rows) {
+        return;
     }
-    ag = herald_amd_gfx1200_wave32_sum(ag);
-    au = herald_amd_gfx1200_wave32_sum(au);
-    if (l == 0u) {
-        dst[(size_t)k * (size_t)rows + (size_t)r] = (ag / (1.0f + exp(-ag))) * au;
+    uint e                      = expert_ids[k];
+    int slot                    = expert_remap[e];
+    uint blk_bytes              = herald_iq_block_bytes(qtype);
+    uint bpr                    = cols / 256u;
+    size_t row_bytes            = (size_t)bpr * (size_t)blk_bytes;
+    size_t e_off                = ((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r0) * row_bytes;
+    __global const uchar* g_ptr = (slot >= 0) ? (gate_vram + e_off) : (gate_host + e_off);
+    __global const uchar* u_ptr = (slot >= 0) ? (up_vram + e_off) : (up_host + e_off);
+    __global const float* v     = x + (size_t)(k / top_k) * (size_t)cols;
+    uint nr                     = min(4u, rows - r0);
+    float ag[4]                 = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float au[4]                 = { 0.0f, 0.0f, 0.0f, 0.0f };
+    if (nr == 4u) {
+        if (qtype == 22u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 82u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(22u, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(22u, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 18u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 98u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(18u, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(18u, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else if (qtype == 21u) {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * 110u;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(21u, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(21u, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        } else {
+            for (uint b = 0u; b < bpr; ++b) {
+                size_t boff = (size_t)b * (size_t)blk_bytes;
+                uint off    = b * 256u + l * 8u;
+                float4 v0   = vload4(0, v + off);
+                float4 v1   = vload4(0, v + off + 4u);
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    size_t mo = (size_t)m * row_bytes + boff;
+                    ag[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                    au[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                }
+            }
+        }
+    } else {
+        for (uint b = 0u; b < bpr; ++b) {
+            size_t boff = (size_t)b * (size_t)blk_bytes;
+            uint off    = b * 256u + l * 8u;
+            float4 v0   = vload4(0, v + off);
+            float4 v1   = vload4(0, v + off + 4u);
+            for (uint m = 0u; m < nr; ++m) {
+                size_t mo = (size_t)m * row_bytes + boff;
+                ag[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, g_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+                au[m] += herald_amd_gfx1200_iq_unpack_dot(qtype, u_ptr + mo, l, ib32, sub8, mag_u32, v0, v1);
+            }
+        }
+    }
+    for (uint m = 0u; m < nr; ++m) {
+        float sg = herald_amd_gfx1200_wave32_sum(ag[m]);
+        float su = herald_amd_gfx1200_wave32_sum(au[m]);
+        if (l == 0u) {
+            dst[(size_t)k * (size_t)rows + (size_t)(r0 + m)] = (sg / (1.0f + exp(-sg))) * su;
+        }
     }
 }
 
@@ -8744,8 +9199,8 @@ __kernel void herald_amd_gfx1200_moe_wmma_iq_sub4(__global float* dst, __global 
     }
 }
 
-/// @brief 4-wave LDS-staged RDNA 4 small-block (`IQ4_NL` / `Q2_0`) MoE matvec (`REQ-019`, `OCL-005-27`).
-/// @details Launch `global = (ceil(rows/4)*128, active), local = (128, 1)`.
+/// @brief 2-wave, 4-row/wave, 8-lane/block RDNA 4 small-block (`IQ4_NL` / `Q2_0`) MoE matvec (`REQ-019`, `OCL-005-27`).
+/// @details Launch `global = (ceil(rows/8)*64, active), local = (64, 1)`. Stages only the `64 B` `IQ4_NL` LUT in LDS.
 /// @param[out] dst Output buffer `[active * rows]`.
 /// @param[in] weights Contiguous 3D expert weights.
 /// @param[in] x Input activation buffer.
@@ -8758,67 +9213,102 @@ __kernel void herald_amd_gfx1200_moe_wmma_iq_sub4(__global float* dst, __global 
 __kernel void herald_amd_gfx1200_moe_matvec_qblock(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
 {
-    __local float x_lds[4096];
     __local float lut[16];
-    uint lid                = (uint)get_local_id(0);
-    uint wid                = lid >> 5;
-    uint l                  = lid & 31u;
-    uint r                  = (uint)get_group_id(0) * 4u + wid;
-    uint k                  = (uint)get_group_id(1);
-    __global const float* v = x + (size_t)(k / x_group_size) * (size_t)cols;
-    bool use_lds            = (cols <= 4096u);
+    uint lid = (uint)get_local_id(0);
+    uint wid = lid >> 5;
+    uint l   = lid & 31u;
+    uint r0  = (uint)get_group_id(0) * 8u + wid * 4u;
+    uint k   = (uint)get_group_id(1);
     if (lid < 16u) {
         lut[lid] = (float)k_iq4_nl_lut[lid];
     }
-    if (use_lds) {
-        for (uint i = lid; i < cols; i += 128u) {
-            x_lds[i] = v[i];
-        }
-    }
     barrier(CLK_LOCAL_MEM_FENCE);
-    if (r >= rows) {
+    if (r0 >= rows) {
         return;
     }
-    uint e                        = expert_ids[k];
-    uint blk_elems                = (qtype == 20u) ? 32u : 64u;
-    __global const uchar* row_ptr = weights + ((size_t)e * (size_t)rows + (size_t)r) * (size_t)(cols / blk_elems) * 18u;
-    float acc                     = 0.0f;
+    uint e                      = expert_ids[k];
+    uint blk_elems              = (qtype == 20u) ? 32u : 64u;
+    uint nb                     = cols / blk_elems;
+    size_t row_bytes            = (size_t)nb * 18u;
+    __global const uchar* e_ptr = weights + ((size_t)e * (size_t)rows + (size_t)r0) * row_bytes;
+    __global const float* v     = x + (size_t)(k / x_group_size) * (size_t)cols;
+    uint blk_in_wave            = l >> 3;
+    uint blk_lane               = l & 7u;
+    uint nr                     = min(4u, rows - r0);
+    float acc[4]                = { 0.0f, 0.0f, 0.0f, 0.0f };
     if (qtype == 20u) {
-        uint nb     = cols / 32u;
-        uint q_byte = l & 15u;
-        uint shift  = (l >= 16u) ? 4u : 0u;
-        for (uint b = 0u; b < nb; ++b) {
-            __global const uchar* blk = row_ptr + (size_t)b * 18u;
-            float d                   = vload_half(0, (__global const half*)blk);
-            uint nib                  = ((uint)blk[2u + q_byte] >> shift) & 0x0Fu;
-            float xv                  = use_lds ? x_lds[b * 32u + l] : v[b * 32u + l];
-            acc                       = fma(d * lut[nib], xv, acc);
+        uint x_lo_off = blk_lane * 2u;
+        for (uint b = blk_in_wave; b < nb; b += 4u) {
+            uint base   = b * 32u + x_lo_off;
+            float2 xlo  = vload2(0, v + base);
+            float2 xhi  = vload2(0, v + base + 16u);
+            size_t boff = (size_t)b * 18u;
+            if (nr == 4u) {
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float s = lut[qw & 0x0Fu] * xlo.x + lut[(qw >> 8) & 0x0Fu] * xlo.y + lut[(qw >> 4) & 0x0Fu] * xhi.x
+                        + lut[(qw >> 12) & 0x0Fu] * xhi.y;
+                    acc[m] = fma(d, s, acc[m]);
+                }
+            } else {
+                for (uint m = 0u; m < nr; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float s = lut[qw & 0x0Fu] * xlo.x + lut[(qw >> 8) & 0x0Fu] * xlo.y + lut[(qw >> 4) & 0x0Fu] * xhi.x
+                        + lut[(qw >> 12) & 0x0Fu] * xhi.y;
+                    acc[m] = fma(d, s, acc[m]);
+                }
+            }
         }
     } else {
-        uint nb  = cols / 64u;
-        uint bi0 = l >> 2;
-        uint sh0 = (l & 3u) * 2u;
-        uint bi1 = (l + 32u) >> 2;
-        uint sh1 = ((l + 32u) & 3u) * 2u;
-        for (uint b = 0u; b < nb; ++b) {
-            __global const uchar* blk = row_ptr + (size_t)b * 18u;
-            float d                   = vload_half(0, (__global const half*)blk);
-            int q0                    = (int)(((uint)blk[2u + bi0] >> sh0) & 0x03u) - 1;
-            int q1                    = (int)(((uint)blk[2u + bi1] >> sh1) & 0x03u) - 1;
-            uint off                  = b * 64u + l;
-            float xv0                 = use_lds ? x_lds[off] : v[off];
-            float xv1                 = use_lds ? x_lds[off + 32u] : v[off + 32u];
-            acc                       = fma(d * (float)q0, xv0, acc);
-            acc                       = fma(d * (float)q1, xv1, acc);
+        uint x_off = blk_lane * 8u;
+        for (uint b = blk_in_wave; b < nb; b += 4u) {
+            uint base   = b * 64u + x_off;
+            float4 x0   = vload4(0, v + base);
+            float4 x1   = vload4(0, v + base + 4u);
+            float sum_x = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w);
+            size_t boff = (size_t)b * 18u;
+            if (nr == 4u) {
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float4 w0 = (float4)((float)(qw & 3u), (float)((qw >> 2) & 3u), (float)((qw >> 4) & 3u),
+                        (float)((qw >> 6) & 3u));
+                    float4 w1 = (float4)((float)((qw >> 8) & 3u), (float)((qw >> 10) & 3u), (float)((qw >> 12) & 3u),
+                        (float)((qw >> 14) & 3u));
+                    acc[m]    = fma(d, dot(w0, x0) + dot(w1, x1) - sum_x, acc[m]);
+                }
+            } else {
+                for (uint m = 0u; m < nr; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float4 w0 = (float4)((float)(qw & 3u), (float)((qw >> 2) & 3u), (float)((qw >> 4) & 3u),
+                        (float)((qw >> 6) & 3u));
+                    float4 w1 = (float4)((float)((qw >> 8) & 3u), (float)((qw >> 10) & 3u), (float)((qw >> 12) & 3u),
+                        (float)((qw >> 14) & 3u));
+                    acc[m]    = fma(d, dot(w0, x0) + dot(w1, x1) - sum_x, acc[m]);
+                }
+            }
         }
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
-    if (l == 0u) {
-        dst[(size_t)k * (size_t)rows + (size_t)r] = acc;
+    for (uint m = 0u; m < nr; ++m) {
+        float s = herald_amd_gfx1200_wave32_sum(acc[m]);
+        if (l == 0u) {
+            dst[(size_t)k * (size_t)rows + (size_t)(r0 + m)] = s;
+        }
     }
 }
 
-/// @brief Wave32 RDNA 4 tiered small-block (`IQ4_NL` / `Q2_0`) MoE matvec (`REQ-019`, `OCL-005-27`).
+/// @brief 2-wave, 4-row/wave, 8-lane/block RDNA 4 tiered small-block (`IQ4_NL` / `Q2_0`) MoE matvec (`REQ-019`,
+/// `OCL-005-27`).
+/// @details Launch `global = (ceil(rows/8)*64, active), local = (64, 1)`. Stages only the `64 B` `IQ4_NL` LUT in LDS.
 /// @param[out] dst Output buffer `[active * rows]`.
 /// @param[in] weights_vram Hot VRAM expert weights.
 /// @param[in] weights_host Cold host-mapped expert weights.
@@ -8835,50 +9325,97 @@ __kernel void herald_amd_gfx1200_moe_matvec_tiered_qblock(__global float* dst, _
     __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
 {
     __local float lut[16];
-    uint r = (uint)get_group_id(0);
-    uint k = (uint)get_group_id(1);
-    uint l = (uint)get_local_id(0);
-    if (l < 16u) {
-        lut[l] = (float)k_iq4_nl_lut[l];
+    uint lid = (uint)get_local_id(0);
+    uint wid = lid >> 5;
+    uint l   = lid & 31u;
+    uint r0  = (uint)get_group_id(0) * 8u + wid * 4u;
+    uint k   = (uint)get_group_id(1);
+    if (lid < 16u) {
+        lut[lid] = (float)k_iq4_nl_lut[lid];
     }
     barrier(CLK_LOCAL_MEM_FENCE);
-    uint e         = expert_ids[k];
-    int slot       = expert_remap[e];
-    uint blk_elems = (qtype == 20u) ? 32u : 64u;
-    size_t row_off
-        = ((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r) * (size_t)(cols / blk_elems) * 18u;
-    __global const uchar* row_ptr = (slot >= 0) ? (weights_vram + row_off) : (weights_host + row_off);
-    __global const float* v       = x + (size_t)(k / x_group_size) * (size_t)cols;
-    float acc                     = 0.0f;
+    if (r0 >= rows) {
+        return;
+    }
+    uint e                      = expert_ids[k];
+    int slot                    = expert_remap[e];
+    uint blk_elems              = (qtype == 20u) ? 32u : 64u;
+    uint nb                     = cols / blk_elems;
+    size_t row_bytes            = (size_t)nb * 18u;
+    size_t e_off                = ((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r0) * row_bytes;
+    __global const uchar* e_ptr = (slot >= 0) ? (weights_vram + e_off) : (weights_host + e_off);
+    __global const float* v     = x + (size_t)(k / x_group_size) * (size_t)cols;
+    uint blk_in_wave            = l >> 3;
+    uint blk_lane               = l & 7u;
+    uint nr                     = min(4u, rows - r0);
+    float acc[4]                = { 0.0f, 0.0f, 0.0f, 0.0f };
     if (qtype == 20u) {
-        uint nb     = cols / 32u;
-        uint q_byte = l & 15u;
-        uint shift  = (l >= 16u) ? 4u : 0u;
-        for (uint b = 0u; b < nb; ++b) {
-            __global const uchar* blk = row_ptr + (size_t)b * 18u;
-            float d                   = vload_half(0, (__global const half*)blk);
-            uint nib                  = ((uint)blk[2u + q_byte] >> shift) & 0x0Fu;
-            acc                       = fma(d * lut[nib], v[b * 32u + l], acc);
+        uint x_lo_off = blk_lane * 2u;
+        for (uint b = blk_in_wave; b < nb; b += 4u) {
+            uint base   = b * 32u + x_lo_off;
+            float2 xlo  = vload2(0, v + base);
+            float2 xhi  = vload2(0, v + base + 16u);
+            size_t boff = (size_t)b * 18u;
+            if (nr == 4u) {
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float s = lut[qw & 0x0Fu] * xlo.x + lut[(qw >> 8) & 0x0Fu] * xlo.y + lut[(qw >> 4) & 0x0Fu] * xhi.x
+                        + lut[(qw >> 12) & 0x0Fu] * xhi.y;
+                    acc[m] = fma(d, s, acc[m]);
+                }
+            } else {
+                for (uint m = 0u; m < nr; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float s = lut[qw & 0x0Fu] * xlo.x + lut[(qw >> 8) & 0x0Fu] * xlo.y + lut[(qw >> 4) & 0x0Fu] * xhi.x
+                        + lut[(qw >> 12) & 0x0Fu] * xhi.y;
+                    acc[m] = fma(d, s, acc[m]);
+                }
+            }
         }
     } else {
-        uint nb  = cols / 64u;
-        uint bi0 = l >> 2;
-        uint sh0 = (l & 3u) * 2u;
-        uint bi1 = (l + 32u) >> 2;
-        uint sh1 = ((l + 32u) & 3u) * 2u;
-        for (uint b = 0u; b < nb; ++b) {
-            __global const uchar* blk = row_ptr + (size_t)b * 18u;
-            float d                   = vload_half(0, (__global const half*)blk);
-            int q0                    = (int)(((uint)blk[2u + bi0] >> sh0) & 0x03u) - 1;
-            int q1                    = (int)(((uint)blk[2u + bi1] >> sh1) & 0x03u) - 1;
-            uint off                  = b * 64u + l;
-            acc                       = fma(d * (float)q0, v[off], acc);
-            acc                       = fma(d * (float)q1, v[off + 32u], acc);
+        uint x_off = blk_lane * 8u;
+        for (uint b = blk_in_wave; b < nb; b += 4u) {
+            uint base   = b * 64u + x_off;
+            float4 x0   = vload4(0, v + base);
+            float4 x1   = vload4(0, v + base + 4u);
+            float sum_x = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w);
+            size_t boff = (size_t)b * 18u;
+            if (nr == 4u) {
+#pragma unroll
+                for (uint m = 0u; m < 4u; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float4 w0 = (float4)((float)(qw & 3u), (float)((qw >> 2) & 3u), (float)((qw >> 4) & 3u),
+                        (float)((qw >> 6) & 3u));
+                    float4 w1 = (float4)((float)((qw >> 8) & 3u), (float)((qw >> 10) & 3u), (float)((qw >> 12) & 3u),
+                        (float)((qw >> 14) & 3u));
+                    acc[m]    = fma(d, dot(w0, x0) + dot(w1, x1) - sum_x, acc[m]);
+                }
+            } else {
+                for (uint m = 0u; m < nr; ++m) {
+                    __global const ushort* sp = (__global const ushort*)(e_ptr + (size_t)m * row_bytes + boff);
+                    float d                   = (float)as_half(sp[0]);
+                    uint qw                   = (uint)sp[1u + blk_lane];
+                    float4 w0 = (float4)((float)(qw & 3u), (float)((qw >> 2) & 3u), (float)((qw >> 4) & 3u),
+                        (float)((qw >> 6) & 3u));
+                    float4 w1 = (float4)((float)((qw >> 8) & 3u), (float)((qw >> 10) & 3u), (float)((qw >> 12) & 3u),
+                        (float)((qw >> 14) & 3u));
+                    acc[m]    = fma(d, dot(w0, x0) + dot(w1, x1) - sum_x, acc[m]);
+                }
+            }
         }
     }
-    acc = herald_amd_gfx1200_wave32_sum(acc);
-    if (l == 0u) {
-        dst[(size_t)k * (size_t)rows + (size_t)r] = acc;
+    for (uint m = 0u; m < nr; ++m) {
+        float s = herald_amd_gfx1200_wave32_sum(acc[m]);
+        if (l == 0u) {
+            dst[(size_t)k * (size_t)rows + (size_t)(r0 + m)] = s;
+        }
     }
 }
 

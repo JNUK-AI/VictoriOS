@@ -21,6 +21,43 @@ namespace compute {
 
 namespace {
 
+/// @brief Validates `hcUpCombine` bounds and optionally activates `lo` in-place (`COMP-001-08`).
+/// @param[in,out] loOrNull Optional `[batch, loStride]` bottleneck buffer mutated when non-null.
+/// @param[in] params Hyper-connection dimensions, stride, and in-place flag.
+/// @return Error code on invalid shape or overflow, otherwise `std::nullopt`.
+/// @throws None (noexcept).
+/// @satisfies COMP-001-08
+[[nodiscard]] std::optional<ErrorCode> validateAndActivateHcLo(
+    float* loOrNull, const HcUpCombineParams& params) noexcept
+{
+    if (detail::anyZero({ params.hcCount, params.hiddenDim, params.loDim, params.batch })
+        || (params.loStride < params.loDim)) {
+        return ErrorCode::InvalidShape;
+    }
+    if (!params.activateLoInPlace) {
+        return std::nullopt;
+    }
+    if (params.loDim > (std::numeric_limits<std::size_t>::max() - params.hcCount)) {
+        return ErrorCode::InvalidSize;
+    }
+    if (params.loStride < (params.loDim + params.hcCount)) {
+        return ErrorCode::InvalidShape;
+    }
+    if (loOrNull == nullptr) {
+        return std::nullopt;
+    }
+    const float invHc       = 1.0F / static_cast<float>(params.hcCount);
+    const std::size_t width = params.loDim + params.hcCount;
+    for (std::size_t t = 0U; t < params.batch; ++t) {
+        const std::size_t base = t * params.loStride;
+        for (std::size_t j = 0U; j < width; ++j) {
+            const float v      = loOrNull[base + j] * invHc;
+            loOrNull[base + j] = (j < params.loDim) ? (v / (1.0F + std::exp(-v))) : v;
+        }
+    }
+    return std::nullopt;
+}
+
 /// @brief Applies repetition and presence penalties to logits for seen token IDs.
 /// @param[in,out] lBuf Mutable logits byte buffer.
 /// @param[in] sBuf Const seen token ID byte buffer.
@@ -442,9 +479,9 @@ std::expected<void, ErrorCode> CpuBackend::hcCombineStreams(const HcCombineStrea
 
 std::expected<void, ErrorCode> CpuBackend::hcUpCombine(const HcUpCombineParams& params) noexcept
 {
-    if (detail::anyZero({ params.hcCount, params.hiddenDim, params.loDim, params.batch })
-        || (params.loStride < params.loDim)) {
-        return std::unexpected(ErrorCode::InvalidShape);
+    const std::optional<ErrorCode> shapeErr = validateAndActivateHcLo(nullptr, params);
+    if (shapeErr.has_value()) {
+        return std::unexpected(*shapeErr);
     }
     const std::optional<std::size_t> hcElems = detail::checkedMul(params.hcCount, params.hiddenDim);
     const std::optional<std::size_t> wElems  = hcElems ? detail::checkedMul(*hcElems, params.loDim) : std::nullopt;
@@ -459,15 +496,29 @@ std::expected<void, ErrorCode> CpuBackend::hcUpCombine(const HcUpCombineParams& 
     const detail::MutBufRes dB         = requireMutable(params.dst, *dBytes);
     const detail::ConstBufRes rB       = requireConst(params.resHc, *rBytes);
     const detail::ConstBufRes wB       = requireConst(params.upWeightsF16, *wBytes);
-    const detail::ConstBufRes lB       = requireConst(params.loAct, *lBytes);
-    const std::optional<ErrorCode> err = detail::firstError(dB, rB, wB, lB);
-    if (err) {
+    const std::optional<ErrorCode> err = detail::firstError(dB, rB, wB);
+    if (err.has_value()) {
         return std::unexpected(*err);
+    }
+    const float* loPtr = nullptr;
+    if (params.activateLoInPlace) {
+        const detail::MutBufRes lMut = requireMutable(params.loAct, *lBytes);
+        if (!lMut.has_value()) {
+            return std::unexpected(lMut.error());
+        }
+        float* loMut = static_cast<float*>(static_cast<void*>((*lMut)->data()));
+        (void)validateAndActivateHcLo(loMut, params);
+        loPtr = loMut;
+    } else {
+        const detail::ConstBufRes lB = requireConst(params.loAct, *lBytes);
+        if (!lB.has_value()) {
+            return std::unexpected(lB.error());
+        }
+        loPtr = static_cast<const float*>(static_cast<const void*>((*lB)->data()));
     }
     runHcUpCombine(static_cast<float*>(static_cast<void*>((*dB)->data())),
         static_cast<const float*>(static_cast<const void*>((*rB)->data())),
-        static_cast<const std::uint16_t*>(static_cast<const void*>((*wB)->data())),
-        static_cast<const float*>(static_cast<const void*>((*lB)->data())), params);
+        static_cast<const std::uint16_t*>(static_cast<const void*>((*wB)->data())), loPtr, params);
     return {};
 }
 

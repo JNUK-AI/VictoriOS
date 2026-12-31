@@ -84,6 +84,7 @@ struct HcUpCombineParams {
     std::size_t loDim {}; ///< Parameter `loDim`.
     std::size_t loStride {}; ///< Parameter `loStride`.
     std::size_t batch {}; ///< Parameter `batch`.
+    bool activateLoInPlace { false }; ///< Parameter `activateLoInPlace`.
 };
 
 /// @brief Parameter bundle for `HcUpCombineQ80Params` operations.

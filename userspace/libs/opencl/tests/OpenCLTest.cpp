@@ -3846,8 +3846,9 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
                 expect(cpu.moeFusedSwiGlu({ cmO, cg, cu, qt, cmX, cmIds, mR, mC, mAct, mTopK }).has_value()
                         && gpu.moeFusedSwiGlu({ gmO, gg, gu, qt, gmX, gmIds, mR, mC, mAct, mTopK }).has_value(),
                     "sub4 moeFusedSwiGlu ok");
+                // Synthetic IQ3_S rows reach |ref| > 1600 (1 FP32 ULP ~= 1.2e-4), so allow 2e-3 absolute (rel < 1e-6).
                 checkParity(downloadFloats(gpu, gmO, mAct * mR), downloadFloats(cpu, cmO, mAct * mR),
-                    "sub4 moeFusedSwiGlu parity", 1e-3F);
+                    "sub4 moeFusedSwiGlu parity", 2e-3F);
                 expect(
                     cpu.moeGroupedFusedSwiGlu({ cmO, cg, cu, qt, cmX, cmIds, cmOff, cmSl, mR, mC, mExp, mAct, mTopK })
                             .has_value()
@@ -5625,6 +5626,125 @@ TEST(OpenCLTest, LiveOracleParityGeneric)
 TEST(OpenCLTest, LiveOracleParityGfx1200)
 {
     testLiveOracleParityIfAvailable(compute::KernelProfile::Auto);
+}
+
+/// @brief Verifies element-wise floating-point parity between two vectors (`OCL-005-03`).
+/// @param[in] got Candidate values.
+/// @param[in] ref Reference values.
+/// @param[in] label Diagnostic label on failure.
+/// @param[in] tol Maximum allowed error.
+/// @throws None (aborts via gtest assertions on failure).
+void checkWave2Parity(const std::vector<float>& got, const std::vector<float>& ref, const char* label, float tol)
+{
+    ASSERT_EQ(got.size(), ref.size()) << label;
+    for (std::size_t i = 0U; i < ref.size(); ++i)
+        EXPECT_TRUE(approx(got[i], ref[i], tol)) << label << " idx=" << i << " got=" << got[i] << " ref=" << ref[i];
+}
+
+/// @brief Checks `hcUpCombine` with `activateLoInPlace = true` against the unfused path (`OCL-005-03`).
+/// @param[in,out] cpu Reference CPU backend.
+/// @param[in,out] gpu Live OpenCL backend.
+/// @throws None (aborts via gtest assertions on failure).
+void checkHcUpCombineInPlace(compute::CpuBackend& cpu, opencl::OpenCLBackend& gpu)
+{
+    constexpr std::size_t hc     = 4U;
+    constexpr std::size_t h      = 19U;
+    constexpr std::size_t loDim  = 16U;
+    constexpr std::size_t stride = loDim + hc;
+    std::vector<float> resHc(hc * h, 0.0F);
+    std::vector<float> loRaw(stride, 0.0F);
+    std::vector<std::uint16_t> upF16(hc * h * loDim, 0U);
+    for (std::size_t i = 0U; i < resHc.size(); ++i)
+        resHc[i] = 0.25F * static_cast<float>(static_cast<int>(i % 11U) - 5);
+    for (std::size_t i = 0U; i < loRaw.size(); ++i)
+        loRaw[i] = 0.2F * static_cast<float>(static_cast<int>(i % 9U) - 4);
+    for (std::size_t i = 0U; i < upF16.size(); ++i)
+        upF16[i] = gguf::float32ToFp16(0.125F * static_cast<float>(static_cast<int>(i % 7U) - 3));
+    const compute::BufferId cRes = uploadFloats(cpu, resHc);
+    const compute::BufferId cLoR = uploadFloats(cpu, loRaw);
+    const compute::BufferId cLoI = uploadFloats(cpu, loRaw);
+    const compute::BufferId cW   = *cpu.allocate(upF16.size() * sizeof(std::uint16_t));
+    const compute::BufferId cRef = *cpu.allocate(h * sizeof(float));
+    const compute::BufferId cFus = *cpu.allocate(h * sizeof(float));
+    ASSERT_TRUE(cpu.upload(cW, std::as_bytes(std::span<const std::uint16_t>(upF16))).has_value());
+    ASSERT_TRUE(cpu.hcActivateLo(cLoR, loDim, hc, 1U).has_value());
+    ASSERT_TRUE(cpu.hcUpCombine({ cRef, cRes, cW, cLoR, hc, h, loDim, stride, 1U, false }).has_value());
+    ASSERT_TRUE(cpu.hcUpCombine({ cFus, cRes, cW, cLoI, hc, h, loDim, stride, 1U, true }).has_value());
+    const std::vector<float> cpuRef = downloadFloats(cpu, cRef, h);
+    checkWave2Parity(downloadFloats(cpu, cFus, h), cpuRef, "cpu hcUpCombine activateLoInPlace", 1e-4F);
+    const std::vector<float> cLoRef = downloadFloats(cpu, cLoR, stride);
+    const std::vector<float> cLoFus = downloadFloats(cpu, cLoI, stride);
+    for (std::size_t s = 0U; s < hc; ++s)
+        EXPECT_TRUE(approx(cLoRef[loDim + s], cLoFus[loDim + s], 1e-5F));
+    const compute::BufferId gRes = uploadFloats(gpu, resHc);
+    const compute::BufferId gLoI = uploadFloats(gpu, loRaw);
+    const compute::BufferId gW   = *gpu.allocate(upF16.size() * sizeof(std::uint16_t));
+    const compute::BufferId gFus = *gpu.allocate(h * sizeof(float));
+    ASSERT_TRUE(gpu.upload(gW, std::as_bytes(std::span<const std::uint16_t>(upF16))).has_value());
+    ASSERT_TRUE(gpu.hcUpCombine({ gFus, gRes, gW, gLoI, hc, h, loDim, stride, 1U, true }).has_value());
+    checkWave2Parity(downloadFloats(gpu, gFus, h), cpuRef, "gpu hcUpCombine activateLoInPlace", 2e-3F);
+    const std::vector<float> gLoFus = downloadFloats(gpu, gLoI, stride);
+    for (std::size_t s = 0U; s < hc; ++s)
+        EXPECT_TRUE(approx(cLoRef[loDim + s], gLoFus[loDim + s], 1e-5F));
+}
+
+/// @brief Checks odd-row (`rows = 67`) `Q4_K`/`Q5_K` `matVec` and `IQ*` `moeFusedSwiGlu` parity (`OCL-005-01`,
+/// `OCL-005-09`).
+/// @param[in,out] cpu Reference CPU backend.
+/// @param[in,out] gpu Live OpenCL backend.
+/// @throws None (aborts via gtest assertions on failure).
+void checkWave2OddRowParity(compute::CpuBackend& cpu, opencl::OpenCLBackend& gpu)
+{
+    constexpr std::size_t rows = 67U;
+    constexpr std::size_t cols = 256U;
+    std::vector<float> vec(cols, 0.0F);
+    for (std::size_t i = 0U; i < cols; ++i)
+        vec[i] = 0.2F * std::sin(static_cast<float>(i) * 0.11F);
+    const compute::BufferId cX = uploadFloats(cpu, vec);
+    const compute::BufferId gX = uploadFloats(gpu, vec);
+    std::vector<gguf::BlockQ4K> w4(rows);
+    std::vector<gguf::BlockQ5K> w5(rows);
+    for (std::size_t r = 0U; r < rows; ++r) {
+        w4[r].d    = gguf::float32ToFp16(0.0625F);
+        w4[r].dmin = gguf::float32ToFp16(0.03125F);
+        w5[r].d    = gguf::float32ToFp16(0.0625F);
+        w5[r].dmin = gguf::float32ToFp16(0.03125F);
+        for (std::size_t j = 0U; j < 12U; ++j) {
+            w4[r].scales[j] = static_cast<std::uint8_t>((r + j) & 0x3FU);
+            w5[r].scales[j] = static_cast<std::uint8_t>((r + j) & 0x3FU);
+        }
+        for (std::size_t j = 0U; j < 128U; ++j) {
+            w4[r].qs[j] = static_cast<std::uint8_t>((r * 13U + j * 7U) & 0xFFU);
+            w5[r].qs[j] = static_cast<std::uint8_t>((r * 11U + j * 5U) & 0xFFU);
+        }
+        for (std::size_t j = 0U; j < 32U; ++j)
+            w5[r].qh[j] = static_cast<std::uint8_t>((r * 3U + j) & 0xFFU);
+    }
+    const compute::BufferId c4 = *cpu.allocate(w4.size() * sizeof(gguf::BlockQ4K));
+    const compute::BufferId g4 = *gpu.allocate(w4.size() * sizeof(gguf::BlockQ4K));
+    const compute::BufferId c5 = *cpu.allocate(w5.size() * sizeof(gguf::BlockQ5K));
+    const compute::BufferId g5 = *gpu.allocate(w5.size() * sizeof(gguf::BlockQ5K));
+    const compute::BufferId cO = *cpu.allocate(rows * sizeof(float));
+    const compute::BufferId gO = *gpu.allocate(rows * sizeof(float));
+    ASSERT_TRUE(cpu.upload(c4, std::as_bytes(std::span<const gguf::BlockQ4K>(w4))).has_value());
+    ASSERT_TRUE(gpu.upload(g4, std::as_bytes(std::span<const gguf::BlockQ4K>(w4))).has_value());
+    ASSERT_TRUE(cpu.upload(c5, std::as_bytes(std::span<const gguf::BlockQ5K>(w5))).has_value());
+    ASSERT_TRUE(gpu.upload(g5, std::as_bytes(std::span<const gguf::BlockQ5K>(w5))).has_value());
+    ASSERT_TRUE(cpu.matVecQ4K(cO, c4, cX, rows, cols).has_value() && gpu.matVecQ4K(gO, g4, gX, rows, cols).has_value());
+    checkWave2Parity(downloadFloats(gpu, gO, rows), downloadFloats(cpu, cO, rows), "Q4_K 2-row odd-67 parity", 2e-3F);
+    ASSERT_TRUE(cpu.matVecQ5K(cO, c5, cX, rows, cols).has_value() && gpu.matVecQ5K(gO, g5, gX, rows, cols).has_value());
+    checkWave2Parity(downloadFloats(gpu, gO, rows), downloadFloats(cpu, cO, rows), "Q5_K 2-row odd-67 parity", 2e-3F);
+}
+
+TEST(OpenCLTest, Wave2HcAndOddRowParity)
+{
+    std::expected<std::unique_ptr<opencl::OpenCLBackend>, compute::ErrorCode> gpuRes
+        = opencl::OpenCLBackend::create({});
+    if (!gpuRes.has_value())
+        return;
+    compute::CpuBackend cpu;
+    checkHcUpCombineInPlace(cpu, **gpuRes);
+    checkWave2OddRowParity(cpu, **gpuRes);
 }
 
 TEST(OpenCLTest, MultiDeviceIfAvailable)

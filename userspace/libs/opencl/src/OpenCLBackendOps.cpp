@@ -277,11 +277,35 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::pleCircularConv1dAdd(
     return launch1D(m_kPleCircularConv1dAdd, params.hcDim);
 }
 
-std::expected<void, compute::ErrorCode> OpenCLBackend::hcUpCombine(const compute::HcUpCombineParams& params) noexcept
+namespace {
+
+/// @brief Validates dimensions and stride for `hcUpCombine` (`OCL-003-19`).
+/// @param[in] params Hyper-connection combine parameters.
+/// @return Empty expected on success, or `InvalidShape`/`InvalidSize`.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-19
+[[nodiscard]] std::expected<void, compute::ErrorCode> validateHcUpCombineParams(
+    const compute::HcUpCombineParams& params) noexcept
 {
     if ((params.hcCount == 0) || (params.hiddenDim == 0) || (params.loDim == 0) || (params.loStride < params.loDim)
         || (params.batch == 0))
         return std::unexpected(compute::ErrorCode::InvalidShape);
+    if (!params.activateLoInPlace)
+        return {};
+    if (params.loDim > (std::numeric_limits<std::size_t>::max() - params.hcCount))
+        return std::unexpected(compute::ErrorCode::InvalidSize);
+    if (params.loStride < (params.loDim + params.hcCount))
+        return std::unexpected(compute::ErrorCode::InvalidShape);
+    return {};
+}
+
+} // namespace
+
+std::expected<void, compute::ErrorCode> OpenCLBackend::hcUpCombine(const compute::HcUpCombineParams& params) noexcept
+{
+    const std::expected<void, compute::ErrorCode> shapeOk = validateHcUpCombineParams(params);
+    if (!shapeOk)
+        return shapeOk;
     ClMem b[4] {};
     if (const std::expected<void, compute::ErrorCode> ok
         = requireBuffers({ { params.dst, params.batch * params.hiddenDim * sizeof(float), &b[0] },
@@ -292,10 +316,11 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::hcUpCombine(const compute
         return ok;
     if (!detail::setArgs(m_lib.api(), m_kHcUpCombine, 0, b[0], b[1], b[2], b[3], static_cast<ClUInt>(params.hcCount),
             static_cast<ClUInt>(params.hiddenDim), static_cast<ClUInt>(params.loDim),
-            static_cast<ClUInt>(params.loStride), static_cast<ClUInt>(params.batch)))
+            static_cast<ClUInt>(params.loStride), static_cast<ClUInt>(params.batch),
+            static_cast<ClUInt>(params.activateLoInPlace ? 1U : 0U)))
         return std::unexpected(compute::ErrorCode::BackendFailure);
     if (m_hcUpCombineWave32)
-        return launch2DWithLocal(m_kHcUpCombine, params.hiddenDim * 32, params.batch, 32, 1);
+        return launch2DWithLocal(m_kHcUpCombine, ((params.hiddenDim + 3U) / 4U) * 128U, params.batch, 128U, 1U);
     return launch2DAuto(m_lib.api(), m_queue, m_kHcUpCombine, params.hiddenDim, params.batch);
 }
 

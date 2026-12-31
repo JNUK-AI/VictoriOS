@@ -205,6 +205,8 @@ def build_podman_cmd(
         "-v",
         f"{build_path}:/build:rw",
     ]
+    if bool(opts.get("no_cache", False)):
+        cmd.extend(["-e", "VANGUARD_NO_CACHE=1"])
     _append_limits(cmd, opts)
     if bool(opts.get("kvm", False)):
         if not pathlib.Path("/dev/kvm").exists():
@@ -295,6 +297,7 @@ def _run_podman_command(args: argparse.Namespace, inner_cmd: list[str]) -> int:
         "memory_bytes": args.memory_bytes,
         "pids_limit": args.pids_limit,
         "kvm": args.kvm,
+        "no_cache": bool(getattr(args, "no_cache", False)),
     }
     cmd = build_podman_cmd(
         image_ref,
@@ -433,6 +436,7 @@ def _cmd_hook_run(args: argparse.Namespace) -> int:
         "memory_bytes": args.memory_bytes,
         "pids_limit": args.pids_limit,
         "kvm": args.kvm,
+        "no_cache": bool(getattr(args, "no_cache", False)),
     }
     cmd = build_podman_cmd(image_ref, {"source": REPO_ROOT, "build": build_dir}, inner_cmd, options)
     return subprocess.run(cmd).returncode
@@ -459,6 +463,7 @@ def _add_runtime_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--memory-bytes", type=int, default=0)
     parser.add_argument("--pids-limit", type=int, default=0)
     parser.add_argument("--kvm", action="store_true", help="Pass /dev/kvm when available")
+    parser.add_argument("--no-cache", action="store_true", help="Bypass Vanguard proof and object caches")
 
 
 def build_parser() -> argparse.ArgumentParser:

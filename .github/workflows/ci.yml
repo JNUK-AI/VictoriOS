@@ -61,7 +61,7 @@ jobs:
         run: python3 -m unittest discover -s tests/ci -v
 
       - name: Build and run all CTest gates in offline Podman
-        run: python3 tools/ci_container.py ctest --image "${IMAGE_REF}" --build-dir "${{ runner.temp }}/build-ci"
+        run: python3 tools/ci_container.py ctest --no-cache --image "${IMAGE_REF}" --build-dir "${{ runner.temp }}/build-ci"
 
       - name: Upload CTest logs on failure
         if: failure()

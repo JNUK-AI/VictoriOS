@@ -90,6 +90,11 @@ Podman-aware \code{pre-commit} and \code{pre-push} hooks (installed with
 \code{python3 tools/ci\_container.py install-hooks}) delegate verification
 automatically into that container whenever invoked outside it, eliminating
 host toolchain drift and manual hook bypasses.
+For fast local iteration, \code{test\_fault\_injection.py} executes its 18
+isolated \code{QEMU} scenarios in parallel, \code{sysml\_verify} omits the
+unneeded \code{qemu} resource lock, and \vanguard\ caches passed proofs and
+unchanged compiled test objects locally (while \code{CI} passes
+\code{--no-cache} to verify every proof and build from scratch).
 
 \begin{artefactbox}{Next High-Value Assurance Milestones}
     \begin{enumerate}[leftmargin=7mm,itemsep=2pt]

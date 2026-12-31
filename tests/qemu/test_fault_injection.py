@@ -3,13 +3,18 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+
+_OUTPUT_LOCK = threading.Lock()
 
 from fault_inject_blk_scenarios import BLK_SCENARIOS
 from fault_inject_edac_scenarios import run_badram_persistence_test, run_ce_migrate_live_test
@@ -693,23 +698,59 @@ def _run_scenario(name: str, cfg: dict[str, object], build_dir: pathlib.Path, wo
     return _check_scenario_output(name, cfg, stdout)
 
 
+def _parse_cli_args(argv: list[str]) -> tuple[pathlib.Path, int] | None:
+    """Parse `<build_dir>` and optional `--jobs N` for parallel QEMU execution."""
+    if len(argv) < 2:
+        print("usage: test_fault_injection.py <build_dir> [--jobs N]", file=sys.stderr)
+        return None
+    build_dir = pathlib.Path(argv[1]).resolve()
+    raw_env = os.environ.get("VICTORIOS_QEMU_JOBS", "").strip()
+    jobs = int(raw_env) if raw_env.isdigit() else max(1, min(2, os.cpu_count() or 1))
+    if len(argv) == 4 and argv[2] == "--jobs" and argv[3].isdigit():
+        jobs = int(argv[3])
+    elif len(argv) != 2:
+        print("usage: test_fault_injection.py <build_dir> [--jobs N]", file=sys.stderr)
+        return None
+    return build_dir, max(1, jobs)
+
+
+def _run_jobs_parallel(jobs_list: list[tuple[str, object]], max_workers: int) -> bool:
+    """Run isolated QEMU fault-injection jobs with bounded parallelism and fail-fast cancellation."""
+    if max_workers <= 1 or len(jobs_list) <= 1:
+        return all(fn() for _, fn in jobs_list)  # type: ignore[operator]
+    pool = ThreadPoolExecutor(max_workers=min(max_workers, len(jobs_list)))
+    try:
+        future_map = {pool.submit(fn): name for name, fn in jobs_list}  # type: ignore[arg-type]
+        for fut in as_completed(future_map):
+            name = future_map[fut]
+            if not fut.result():
+                with _OUTPUT_LOCK:
+                    print(f"Fault-injection scenario failed: {name}", file=sys.stderr)
+                pool.shutdown(wait=True, cancel_futures=True)
+                return False
+        return True
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
 def main() -> int:
-    """Run unified profile checks and both live SMP-4 QEMU EDAC UE failover scenarios."""
-    if len(sys.argv) != 2:
-        print("usage: test_fault_injection.py <build_dir>", file=sys.stderr)
+    """Run unified profile checks and all live SMP-4 QEMU fault-injection scenarios."""
+    parsed = _parse_cli_args(sys.argv)
+    if parsed is None:
         return 2
+    build_dir, jobs = parsed
     repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
-    build_dir = pathlib.Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="victorios-fi-") as tmp:
         work = pathlib.Path(tmp)
         if not _verify_profile_presets(repo_root, work):
             return 1
-        for name, cfg in SCENARIOS.items():
-            if not _run_scenario(name, cfg, build_dir, work):
-                return 1
-        if not run_badram_persistence_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4):
-            return 1
-        if not run_ce_migrate_live_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4):
+        jobs_list: list[tuple[str, object]] = [
+            (name, lambda n=name, c=cfg: _run_scenario(n, c, build_dir, work))
+            for name, cfg in SCENARIOS.items()
+        ]
+        jobs_list.append(("badram_persist", lambda: run_badram_persistence_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4)))
+        jobs_list.append(("ce_migrate", lambda: run_ce_migrate_live_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4)))
+        if not _run_jobs_parallel(jobs_list, jobs):
             return 1
     print("QEMU SMP-4 live scrub, #PF EDAC UE failover, bad-RAM persistence, and CE migration tests passed.")
     return 0

@@ -85,11 +85,20 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelIrq.cpp` | `APIC`, `IPI`, and device interrupt routing handlers. |
 | `kernel/KernelM6.cpp` | Early Ring-3 bring-up and integration self-test orchestration. |
 | `kernel/KernelMm.cpp` | Address-space lifecycle, `CoW` page faults, `mmap`/`munmap`, and `TLB` hooks. |
+| `boot/uefi/EfiPreScan.cpp` | `UEFI` pre-boot `badram.conf` import, `UnusableMemory` pinning, and `CLFLUSH` `RAM` screening. |
 | `kernel/KernelEdac.cpp` | Ring-0 software `EDAC` orchestration, boot `CLFLUSH` screening, fault healing, bounded scrubbing, and live frame migration. |
+| `kernel/KernelEdacBootRo.cpp` | Ring-0 bad-RAM import/export, `DRAM` screening, kernel `.text`/`.rodata` `CRC32C` scrubbing, and live `CE` fault injection. |
 | `kernel/KernelRedundancy.cpp` | Ring-0 `(V, K, S)` redundancy group orchestration, heartbeat monitoring, `EDAC` `UE` cutover bridge, and `/proc/redundancy` syscall. |
 | `kernel/KernelReliability.hpp` | Cross-unit declarations for software `EDAC`, redundancy groups, fault injection, and live standby failover. |
 | `kernel/KernelBss.hpp` | Static `.bss` buffers, guarded stacks, and `CLFLUSH` policy for the microkernel. |
 | `kernel/KernelStandby.cpp` | Live output-gated Hot-Standby `drv.elf` replica management and revoke-before-promote failover. |
+| `kernel/KernelBlkStandby.cpp` | Live output-gated Hot-Standby `blk.elf` replica management, respawn, and revoke-before-promote failover. |
+| `kernel/KernelVotedIpc.cpp` | Synchronous Lockstep and `TMR` round execution for replicated `net.elf` servers. |
+| `kernel/KernelVotedIpcLifecycle.cpp` | Provisioning, quarantine, shutdown, fault injection, and reclamation for replicated `net.elf` servers. |
+| `kernel/KernelVotedVfs.cpp` | Synchronous `TMR` round execution and outbound replay for replicated `vfs.elf` servers. |
+| `kernel/KernelVotedVfsLifecycle.cpp` | Provisioning, quarantine, shutdown, fault injection, and reclamation for replicated `vfs.elf` servers. |
+| `kernel/KernelVotedPosix.cpp` | Synchronous Active-Standby round execution and syscall replay for replicated `posix.elf` servers. |
+| `kernel/KernelVotedPosixLifecycle.cpp` | Provisioning, quarantine, shutdown, fault injection, and reclamation for replicated `posix.elf` servers. |
 | `kernel/KernelFaultInject.cpp` | Gated live fault-injection runner checking `EDAC` healing, `-smp 4` migration, quarantine, and redundancy cutover under `etc/edac_fault_inject`. |
 | `kernel/KernelSched.cpp` | Per-CPU run-queue scheduling, work stealing, and context switching. |
 | `kernel/KernelSignal.cpp` | Signal delivery, masking, and trampoline frame restoration. |
@@ -101,6 +110,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/drv/DriverFbInput.cpp` | Ring-3 driver server framebuffer capability handoff, mode control, and multiplexed keyboard/mouse input handlers. |
 | `userspace/blk/BlkMain.cpp` | Ring-3 block server IPC dispatch and `AHCI` device orchestration. |
 | `userspace/vfs/VfsMain.cpp` | Ring-3 virtual filesystem server IPC dispatch loop. |
+| `userspace/vfs/VfsIpcBlockDevice.hpp` | Declarations for the `blk.elf` `IPC` sector adapter with failover retry. |
+| `userspace/vfs/VfsIpcBlockDevice.cpp` | Ring-3 `blk.elf` `IPC` sector read, write, and flush adapter with `kErrPipe` retry. |
 | `userspace/net/NetMain.cpp` | Ring-3 network server IPC dispatch and `e1000` polling loop. |
 | `userspace/posix/PosixMain.cpp` | Ring-3 `POSIX` server IPC entry loop and worker pool dispatch. |
 | `userspace/posix/PosixInternal.hpp` | Shared `POSIX` server state and `S1`/`S2`/`S3` lock declarations. |

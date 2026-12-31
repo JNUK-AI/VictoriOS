@@ -60,9 +60,12 @@ int main()
     }
 
     // Disabled EDAC clamps all domains to Off.
+    static constexpr char kOffCfgText[] = "servers.codec = secded64\n";
+    const victorios::types::Span<const uint8_t> offSpan(
+        static_cast<const uint8_t*>(static_cast<const void*>(kOffCfgText)), sizeof(kOffCfgText) - 1U);
     const victorios::mm::EdacBuildCaps offCaps { false, false, false, false, false };
     victorios::mm::EdacRuntimeConfig offCfg {};
-    VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::parse(span, offCaps, offCfg));
+    VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::parse(offSpan, offCaps, offCfg));
     VICTORIOS_VERIFY_ASSERT(offCfg.domains[0].codec == victorios::mm::EdacCodec::Off);
     VICTORIOS_VERIFY_ASSERT(offCfg.domains[1].codec == victorios::mm::EdacCodec::Off);
     VICTORIOS_VERIFY_ASSERT(offCfg.domains[2].codec == victorios::mm::EdacCodec::Off);

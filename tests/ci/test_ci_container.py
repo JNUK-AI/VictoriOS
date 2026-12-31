@@ -142,7 +142,7 @@ class CiContainerTests(unittest.TestCase):
             'set_tests_properties(code_standards_check PROPERTIES PROCESSORS 4)',
             'set_tests_properties(ste100_style_check PROPERTIES DEPENDS doxygen_coverage_check)',
             'set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu PROCESSORS 4)',
-            'set_tests_properties(sysml_verify PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS "host_coverage_check;doxygen_coverage_check;test_matrix_check" RESOURCE_LOCK qemu PROCESSORS 4)',
+            'set_tests_properties(sysml_verify PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS "host_coverage_check;doxygen_coverage_check;test_matrix_check" PROCESSORS 4)',
         )
         for line in expected_lines:
             self.assertIn(line, cmake_text)
@@ -186,6 +186,24 @@ class CiContainerTests(unittest.TestCase):
         called_cmd = run_mock.call_args.args[0]
         self.assertIn("hook-run", called_cmd)
         self.assertIn("pre-commit", called_cmd)
+
+    def test_build_podman_cmd_sets_no_cache_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            src = base / "repo"
+            bld = base / "build-ci"
+            src.mkdir()
+            bld.mkdir()
+            img = "ghcr.io/jnuk-ai/victorios-ci@sha256:" + "f" * 64
+            cmd = ci_container.build_podman_cmd(
+                img,
+                {"source": src, "build": bld},
+                ["true"],
+                {"no_cache": True},
+            )
+            self.assertIn("VANGUARD_NO_CACHE=1", cmd)
+            args = ci_container.build_parser().parse_args(["ctest", "--no-cache"])
+            self.assertTrue(args.no_cache)
 
 
 if __name__ == "__main__":

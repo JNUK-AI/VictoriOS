@@ -137,6 +137,7 @@ Follow the upstream Vanguard requirements-capture skills before large changes:
 
 - [greenfield-requirements-capture](tools/vanguard/.agents/skills/greenfield-requirements-capture/SKILL.md) governs new greenfield subsystems and formal model creation.
 - [feature-requirements-capture](tools/vanguard/.agents/skills/feature-requirements-capture/SKILL.md) governs brownfield feature changes, migrations, and multi-phase plans.
+- [performance-profiling](.agents/skills/performance-profiling/SKILL.md) governs repeatable benchmarking, reliability profile sweeps, and hotspot attribution without `gprof`.
 
 ## Quality Gates
 

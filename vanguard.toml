@@ -419,7 +419,7 @@ british_english_allowlist = [
 ]
 si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md", "docs/quality-gates.md"]
-markdown_dirs = ["docs/adr", "docs/reports", "docs/uml", "userspace/libs"]
+markdown_dirs = [".agents/skills", "docs/adr", "docs/reports", "docs/uml", "userspace/libs"]
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",

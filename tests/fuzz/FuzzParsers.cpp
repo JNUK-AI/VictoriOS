@@ -5,6 +5,7 @@
 #include "victorios/elf/TlsOps.hpp"
 #include "victorios/fs/BlkCryptoVolume.hpp"
 #include "victorios/fs/TarArchive.hpp"
+#include "victorios/fs/UnveilTable.hpp"
 #include "victorios/hal/AcpiMadt.hpp"
 #include "victorios/libc/PatternOps.hpp"
 #include "victorios/libc/WordexpOps.hpp"
@@ -78,7 +79,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode     = static_cast<uint8_t>(data[0] % 23U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 24U);
     const uint8_t* payload = data + 1U;
     const size_t len       = size - 1U;
     const victorios::types::Span<const uint8_t> span(payload, len);
@@ -274,11 +275,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         (void)victorios::elf::verifyMerklePage(hdr, span, proof);
         break;
     }
-    default: {
+    case 22U: {
         uint8_t tweak[16] {};
         for (size_t i = 0U; i < 16U && i < len; ++i)
             tweak[i] = payload[i];
         victorios::fs::XtsOps::gfMulX(tweak);
+        break;
+    }
+    default: {
+        char canon[victorios::fs::kMaxUnveilPathLen] {};
+        size_t canonLen = 0U;
+        (void)victorios::fs::canonicaliseUnveilPath(victorios::types::StringView(text, copyLen), canon, canonLen);
         break;
     }
     }

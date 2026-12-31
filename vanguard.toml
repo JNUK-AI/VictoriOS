@@ -748,7 +748,11 @@ sources = [
     "tests/host/CryptoSymmetricTest.cpp",
     "tests/host/EntropyTest.cpp",
     "tests/host/KaslrLayoutTest.cpp",
+    "tests/host/ManifestConfineTest.cpp",
     "tests/host/MerkleVerityTest.cpp",
+    "tests/host/PledgePolicyTest.cpp",
+    "tests/host/SocketCapPolicyTest.cpp",
+    "tests/host/UnveilTableTest.cpp",
     "tests/host/VerifiedBootPolicyTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]

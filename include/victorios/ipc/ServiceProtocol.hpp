@@ -344,6 +344,8 @@ enum class VfsOp : uint64_t {
     AudioIo = 0x232ULL,
     /// @brief Forward `GPU` bridge control request to `drv.elf`.
     GpuCtl = 0x233ULL,
+    /// @brief Add or lock caller `unveil` subtree capability rules inside `vfs.elf`.
+    Unveil = 0x234ULL,
     /// @brief Forward shutdown to blk.elf and drv.elf and stop the VFS server cleanly.
     Shutdown = 0x2FFULL
 };

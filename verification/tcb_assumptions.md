@@ -89,6 +89,9 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelMain.cpp` | Boot initialisation, descriptor setup, timer bring-up, and `getentropy` seeding. |
 | `kernel/KernelExec.cpp` | `execve` ELF64 and interpreter orchestration across user address spaces. |
 | `kernel/KernelSecureExec.cpp` | Hardened `execve`, `PROT_EXEC`, and writable-mount execution enforcement. |
+| `kernel/KernelPledge.cpp` | Irrevocable per-thread `pledge` syscall bitmask and capability-ceiling enforcement. |
+| `userspace/vfs/VfsUnveilOps.cpp` | Ring-3 `VFS` `unveil` subtree capability table and handler integration. |
+| `userspace/posix/PosixSandboxSpawnOps.cpp` | Spawn-time `pledge`, `unveil`, and socket ceiling locking before user `main`. |
 | `libc/src/loader/LdsoVerity.cpp` | Runtime linker Merkle verification and writable-mount `dlopen` rejection. |
 | `kernel/KernelIpc.cpp` | Endpoint rendezvous, futex wait/wake, and `L3`/`L4` lock orchestration. |
 | `kernel/KernelIrq.cpp` | `APIC`, `IPI`, and device interrupt routing handlers. |

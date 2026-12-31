@@ -9,7 +9,7 @@
 | Change Type | `security` |
 | Date | `2026-12-31` |
 | Baseline Commit / Tag | `472c3f0` (branch `security` / `origin/jervis`; `tools/vanguard` `929e0ef`) |
-| Capture Status | `LOCKED` |
+| Capture Status | `DONE` |
 | Total Regions | `10` |
 | Requirement Deltas | `ADD: 99 (27 parents, 72 leaves), MODIFY: 0, DEPRECATE: 0` |
 | Total Phases | `10` |

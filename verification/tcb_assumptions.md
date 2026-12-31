@@ -121,6 +121,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/drv/DriverMain.cpp` | Ring-3 driver server IPC dispatch and console/RTC/ramdisk wrappers. |
 | `userspace/drv/DriverInternal.hpp` | Shared driver server context, Ring-3 port-I/O adapters, and framebuffer/input handler declarations. |
 | `userspace/drv/DriverFbInput.cpp` | Ring-3 driver server framebuffer capability handoff, mode control, and multiplexed keyboard/mouse input handlers. |
+| `userspace/drv/DriverBosunOverlay.cpp` | Plain-text Bosun posture, `EDAC`, redundancy, and security denial console overlay helper. |
 | `userspace/drv/DriverPlatformDevices.cpp` | Ring-3 `drv.elf` initialisation for `i801`, `xHCI`, `EHCI`, `HDA`, `GK107GL`, and `Ellesmere` hardware drivers. |
 | `userspace/blk/BlkMain.cpp` | Ring-3 block server IPC dispatch and `AHCI` device orchestration. |
 | `userspace/vfs/VfsMain.cpp` | Ring-3 virtual filesystem server IPC dispatch loop. |
@@ -227,6 +228,10 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `libc/src/thread/PthreadMutexCond.cpp` | Futex-backed mutex, condition variable, and `pthread_once` wrappers. |
 | `libc/src/thread/PthreadRwBarrier.cpp` | Reader-writer lock, barrier, and spinlock wrappers. |
 | `libc/src/thread/PosixSemC11Thrd.cpp` | `POSIX` semaphore and `ISO` `C17` thread wrappers. |
+| `libc/src/HostedCxxShim.cpp` | Hosted C++23 runtime adapter for `pthread`, `mmap`, `dl_iterate_phdr`, and thread-local destructors. |
+| `userspace/programs/herald/src/HeraldMain.cpp` | Loopback-only `CPU` Herald inference server entry confined by read-only manifest. |
+| `userspace/programs/bosun/src/BosunAskClient.cpp` | Grounded prompt assembler and loopback `SSE` streaming client for `bosun ask`. |
+| `userspace/programs/bosun/src/BosunMain.cpp` | Manifest-confined `bosun` CLI dispatching `status`, `explain`, `ask`, and `configure`. |
 | `ports/xcu/xcu_fs_meta.c` | `chmod`, `chown`, `ln`, `mkdir`, `df`, `du`, and `touch` CLI frontends. |
 | `ports/xcu/xcu_sh_builtins.c` | Shell special built-ins, regular built-ins, and `getopts` frontend. |
 | `ports/xcu/xcu_sh_jobs.c` | Shell job-control, process-group, and trap frontend. |

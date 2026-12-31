@@ -1,0 +1,15 @@
+{
+  "name": "bosun",
+  "version": "1.0.0",
+  "pledge": ["stdio", "loopback", "fs_read"],
+  "unveil": [
+    {"path": "/usr/share/bosun", "rights": "r"},
+    {"path": "/proc", "rights": "r"}
+  ],
+  "sockets": [
+    {"direction": "outbound", "protocol": "tcp", "connect": "127.0.0.1", "port": 8080}
+  ],
+  "allow_exec": false,
+  "allow_nic": false,
+  "allow_etc_write": false
+}

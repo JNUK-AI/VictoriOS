@@ -228,6 +228,20 @@ package VictoriosArchitecture {
         part opencl : OpenCLComputeBackend;
     }
 
+    part def ExternalUserspacePrograms {
+        doc /* Manifest-confined Ring-3 advisor programs under userspace/programs/ with zero GPU or external driver edges. */
+        part herald : HeraldProgram;
+        part bosun : BosunProgram;
+    }
+
+    part def HeraldProgram {
+        doc /* CPU-only loopback inference service linking solely gguf, tokenizer, compute, speculative, json, http, and sse. */
+    }
+
+    part def BosunProgram {
+        doc /* Offline diagnostics and verified configuration advisor speaking loopback SSE to Herald. */
+    }
+
     part def ExternalUserspaceDrivers {
         doc /* Isolated freestanding Ring-3 device drivers under userspace/drivers/ with local models and proofs. */
         part i801 : I801SmbusController;
@@ -274,6 +288,7 @@ package VictoriosArchitecture {
         part userland : PosixUserland;
         part verificationHarness : VerificationHarness;
         part libs : ExternalUserspaceLibraries;
+        part programs : ExternalUserspacePrograms;
         part drivers : ExternalUserspaceDrivers;
     }
 

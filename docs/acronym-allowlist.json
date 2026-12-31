@@ -455,6 +455,11 @@
     "SCT",
     "SSH",
     "WG",
-    "X509"
+    "X509",
+    "CLI",
+    "TUI",
+    "LLM",
+    "HTTP",
+    "JSON"
   ]
 }

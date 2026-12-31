@@ -1,0 +1,14 @@
+{
+  "name": "herald",
+  "version": "1.0.0",
+  "pledge": ["compute", "stdio", "loopback", "fs_read"],
+  "unveil": [
+    {"path": "/usr/share/bosun/models", "rights": "r"}
+  ],
+  "sockets": [
+    {"direction": "inbound", "protocol": "tcp", "bind": "127.0.0.1", "port": 8080}
+  ],
+  "allow_exec": false,
+  "allow_nic": false,
+  "allow_etc_write": false
+}

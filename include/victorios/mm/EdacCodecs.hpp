@@ -103,6 +103,7 @@ public:
 
 private:
     /// @brief Slicing-by-4 lookup table container for Castagnoli `CRC32C`.
+    /// @satisfies VICTORIOS-EDAC-001-01
     struct SlicingTables {
         /// @brief Four 256-entry lookup tables indexed by byte lane.
         uint32_t t[4][256];

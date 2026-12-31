@@ -440,6 +440,21 @@
     "TCP",
     "UDP",
     "URPF",
-    "WAN"
+    "WAN",
+    "BER",
+    "DNS",
+    "DNSSEC",
+    "DOH",
+    "DOT",
+    "KEX",
+    "MAC1",
+    "NTP",
+    "NTS",
+    "OCSP",
+    "RRSIG",
+    "SCT",
+    "SSH",
+    "WG",
+    "X509"
   ]
 }

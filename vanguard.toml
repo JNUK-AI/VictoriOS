@@ -736,6 +736,24 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigne
 run_args = ["-runs=5000", "-max_len=1536", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
+name = "fuzz_x509_tls"
+source = "tests/fuzz/FuzzX509Tls.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_ssh_wire"
+source = "tests/fuzz/FuzzSshWire.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_dns_frames"
+source = "tests/fuzz/FuzzDnsFrames.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
 name = "fuzz_gk107gl_vbios"
 source = "userspace/drivers/gpu/nvidia/gk107gl/verification/fuzz/fuzz_gk107gl_vbios.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
@@ -753,15 +771,21 @@ sources = [
     "tests/host/CryptoPqTest.cpp",
     "tests/host/CryptoSymmetricTest.cpp",
     "tests/host/EntropyTest.cpp",
+    "tests/host/DnssecResolverTest.cpp",
     "tests/host/KaslrLayoutTest.cpp",
     "tests/host/ManifestConfineTest.cpp",
     "tests/host/MerkleVerityTest.cpp",
     "tests/host/NetFilterTest.cpp",
     "tests/host/NetSynCookieTest.cpp",
     "tests/host/NicShmRingTest.cpp",
+    "tests/host/NtsClientTest.cpp",
     "tests/host/PledgePolicyTest.cpp",
     "tests/host/SocketCapPolicyTest.cpp",
+    "tests/host/SshTransportAuthTest.cpp",
+    "tests/host/Tls13EngineTest.cpp",
     "tests/host/UnveilTableTest.cpp",
+    "tests/host/WireGuardNoiseTest.cpp",
+    "tests/host/X509DerVerifierTest.cpp",
     "tests/host/VerifiedBootPolicyTest.cpp",
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]

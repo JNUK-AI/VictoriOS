@@ -128,6 +128,9 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/net/NetMain.cpp` | Ring-3 network server IPC dispatch and `e1000` polling loop. |
 | `userspace/nicdrv/NicDrvMain.cpp` | Minimal parser-free `e1000` `MMIO` and `VT-d` `DMA` ring driver server. |
 | `userspace/net/NetSocketCapOps.cpp` | Ring-3 manifest pinhole binding into stateful `NetFilter`. |
+| `userspace/tlsd/TlsKeyBrokerMain.cpp` | Manifest-confined Ring-3 `TLS 1.3` private-key broker daemon (`PKU`-isolated keys). |
+| `userspace/sshd/SshdMain.cpp` | Manifest-confined Ring-3 privilege-separated `SSH` daemon with pledged pre-auth child. |
+| `userspace/wg/WgMain.cpp` | Manifest-confined Ring-3 `WireGuard` `Noise_IKpsk2` daemon with silent `MAC1` drops. |
 | `userspace/posix/PosixMain.cpp` | Ring-3 `POSIX` server IPC entry loop and worker pool dispatch. |
 | `userspace/posix/PosixInternal.hpp` | Shared `POSIX` server state and `S1`/`S2`/`S3` lock declarations. |
 | `userspace/posix/PosixFdOps.cpp` | `POSIX` server file descriptor IPC dispatch handlers. |

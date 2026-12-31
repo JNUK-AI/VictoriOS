@@ -145,6 +145,27 @@ package VictoriosArchitecture {
         part ops : PosixOps;
     }
 
+    part def TlsKeyBrokerServer {
+        doc /* Isolated PKU-protected TLS 1.3 private-key broker daemon (userspace/tlsd/TlsKeyBrokerMain.cpp). */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
+    part def SshServer {
+        doc /* Privilege-separated SSH daemon (userspace/sshd/SshdMain.cpp) confining pre-auth parsing inside a pledged child. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
+    part def WireGuardDaemon {
+        doc /* Authenticated Layer-3 WireGuard Noise_IKpsk2 tunnel daemon (userspace/wg/WgMain.cpp) with silent MAC1 drops. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
     part def UserspaceServers {
         doc /* Isolated static position-independent executable (PIE) Ring-3 system servers with kernel-sealed PT_GNU_RELRO and their IPC/supervision connections. */
         part ipcEndpoint : IpcEndpointLayout;
@@ -156,6 +177,9 @@ package VictoriosArchitecture {
         part net : NetServer;
         part nicdrv : NicDriverServer;
         part posix : PosixServer;
+        part tlsd : TlsKeyBrokerServer;
+        part sshd : SshServer;
+        part wg : WireGuardDaemon;
 
         connection PosixToVfs connect posix.ipc to vfs.ipc;
         connection PosixToNet connect posix.ipc to net.ipc;
@@ -163,7 +187,11 @@ package VictoriosArchitecture {
         connection VfsToBlk connect vfs.ipc to blk.ipc;
         connection InitSupervisesNet connect init.supervise to net.supervise;
         connection InitSupervisesNicDrv connect init.supervise to nicdrv.supervise;
+        connection InitSupervisesTlsd connect init.supervise to tlsd.supervise;
+        connection InitSupervisesSshd connect init.supervise to sshd.supervise;
+        connection InitSupervisesWg connect init.supervise to wg.supervise;
         connection NetToNicDrv connect net.ipc to nicdrv.ipc;
+        connection NetToTlsd connect net.ipc to tlsd.ipc;
         connection InitSupervisesDrv connect init.supervise to drv.supervise;
     }
 
@@ -211,7 +239,7 @@ package VictoriosArchitecture {
     }
 
     part def ModuleDagSpec {
-        doc /* Acyclic dependency graph across the 16 header modules under include/victorios/. */
+        doc /* Acyclic dependency graph across the 17 header modules under include/victorios/. */
         attribute typesDeps : String = "";
         attribute archDeps : String = "";
         attribute abiDeps : String = "";
@@ -227,6 +255,7 @@ package VictoriosArchitecture {
         attribute sysDeps : String = "abi, arch, ipc, mm, sched, types";
         attribute fsDeps : String = "abi, crypto, mm, sys, types";
         attribute netDeps : String = "abi, crypto, sys, types";
+        attribute tlsDeps : String = "abi, crypto, net, sys, types";
         attribute elfDeps : String = "abi, crypto, fs, mm, sched, sys, types";
     }
 

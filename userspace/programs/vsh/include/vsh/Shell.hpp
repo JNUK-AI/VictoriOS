@@ -93,6 +93,10 @@ private:
     Evaluator m_evaluator;
     /// @brief Interactive line editor wired to history, completions, and lexer highlighting.
     lineedit::LineEditor m_editor;
+    /// @brief Lazily cached sorted command names for interactive completion and highlighting.
+    std::vector<std::string> m_knownCommands;
+    /// @brief Snapshot of `PATH` used to invalidate `m_knownCommands`.
+    std::string m_cachedPath;
     /// @brief True while executing interactive commands attached to a terminal.
     bool m_interactiveTty { false };
 };

@@ -81,6 +81,9 @@ public:
     /// @brief Pop the innermost lexical scope when depth exceeds one.
     void popScope() noexcept;
 
+    /// @brief Remove all bindings from the innermost scope without releasing the map container.
+    void clearTopScope() noexcept;
+
     /// @brief Bind or update `name` in the current innermost scope.
     /// @param[in] name Variable name.
     /// @param[in] value Typed value to store.
@@ -93,7 +96,7 @@ public:
 
 private:
     /// @brief Active lexical scope frames.
-    std::vector<std::map<std::string, Value>> m_scopes;
+    std::vector<std::map<std::string, Value, std::less<>>> m_scopes;
 };
 
 /// @brief Iterative evaluator executing arena AST programs with fail-closed error handling.
@@ -227,7 +230,7 @@ private:
     /// @brief Lexical variable scope stack.
     ScopeStack m_scopes;
     /// @brief Registered user-defined functions.
-    std::map<std::string, FunctionDef> m_functions;
+    std::map<std::string, FunctionDef, std::less<>> m_functions;
     /// @brief Active loop break flag.
     bool m_breakFlag { false };
     /// @brief Active loop continue flag.

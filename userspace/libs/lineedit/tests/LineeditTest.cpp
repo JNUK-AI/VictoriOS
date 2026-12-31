@@ -434,4 +434,18 @@ TEST(LineeditPersistence, PipeCompleteAutoMkdirAndEnvReverify)
     std::filesystem::remove_all(base);
 }
 
+/// @brief Verify fuzzy history search breaks equal-score ties in favour of recency.
+TEST(LineeditHistory, DeterministicTieBreaking)
+{
+    lineedit::HistoryStore hist(16U);
+    hist.add("echo aaa");
+    hist.add("echo bbb");
+    hist.add("echo ccc");
+    const auto hits { hist.fuzzySearch("echo", 3U) };
+    ASSERT_EQ(hits.size(), 3U);
+    EXPECT_EQ(hits[0].text, "echo ccc");
+    EXPECT_EQ(hits[1].text, "echo bbb");
+    EXPECT_EQ(hits[2].text, "echo aaa");
+}
+
 } // namespace

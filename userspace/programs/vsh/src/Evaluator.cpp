@@ -98,17 +98,28 @@ void ScopeStack::popScope() noexcept
 }
 
 /// @satisfies VICTORIOS-VSH-014
+void ScopeStack::clearTopScope() noexcept
+{
+    m_scopes.back().clear();
+}
+
+/// @satisfies VICTORIOS-VSH-014
 void ScopeStack::define(std::string_view name, Value value)
 {
-    m_scopes.back()[std::string(name)] = std::move(value);
+    std::map<std::string, Value, std::less<>>& top { m_scopes.back() };
+    const std::map<std::string, Value, std::less<>>::iterator it { top.find(name) };
+    if (it != top.end()) {
+        it->second = std::move(value);
+        return;
+    }
+    top.emplace(std::string(name), std::move(value));
 }
 
 /// @satisfies VICTORIOS-VSH-014
 const Value* ScopeStack::lookup(std::string_view name) const noexcept
 {
-    const std::string key { name };
     for (std::size_t i { m_scopes.size() }; i > 0U; --i) {
-        const std::map<std::string, Value>::const_iterator it { m_scopes[i - 1U].find(key) };
+        const std::map<std::string, Value, std::less<>>::const_iterator it { m_scopes[i - 1U].find(name) };
         if (it != m_scopes[i - 1U].end()) {
             return &it->second;
         }
@@ -137,7 +148,7 @@ const Value* Evaluator::getVar(std::string_view name) const noexcept
 /// @satisfies VICTORIOS-VSH-015
 bool Evaluator::hasFunction(std::string_view name) const noexcept
 {
-    return m_functions.find(std::string(name)) != m_functions.end();
+    return m_functions.find(name) != m_functions.end();
 }
 
 /// @satisfies VICTORIOS-VSH-015
@@ -322,12 +333,13 @@ std::expected<Value, ShellError> Evaluator::evalForLoop(
         return std::unexpected(iterVal.error());
     }
     Value last;
+    m_scopes.pushScope();
     for (const Value& item : extractIterable(*iterVal)) {
-        m_scopes.pushScope();
+        m_scopes.clearTopScope();
         m_scopes.define(node.text, item);
         const std::expected<Value, ShellError> bodyRes { evalBlock(program, node.auxA, callDepth) };
-        m_scopes.popScope();
         if (!bodyRes.has_value()) {
+            m_scopes.popScope();
             return std::unexpected(bodyRes.error());
         }
         last = *bodyRes;
@@ -337,6 +349,7 @@ std::expected<Value, ShellError> Evaluator::evalForLoop(
         }
         m_continueFlag = false;
     }
+    m_scopes.popScope();
     return last;
 }
 

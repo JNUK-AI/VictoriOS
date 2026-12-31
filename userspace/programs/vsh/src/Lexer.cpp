@@ -99,15 +99,27 @@ constexpr std::array<SingleOpEntry, 14U> kSingleOps { {
     return TokenKind::Word;
 }
 
-/// @brief Check whether a byte ends a bare shell word.
+/// @brief Build a constant lookup table marking bare-word delimiter bytes.
+/// @return 256-entry delimiter classification table.
+/// @satisfies VICTORIOS-VSH-007
+[[nodiscard]] constexpr std::array<bool, 256U> makeDelimiterTable() noexcept
+{
+    std::array<bool, 256U> table {};
+    constexpr std::string_view kDelims { " \t\r\n|&;{}[](),:<>=!'\"#" };
+    for (const char ch : kDelims) {
+        table[static_cast<unsigned char>(ch)] = true;
+    }
+    return table;
+}
+
+/// @brief Check whether a byte ends a bare shell word in constant time.
 /// @param[in] ch Byte to inspect.
 /// @return True on whitespace, comment, quote, or operator delimiter.
 /// @satisfies VICTORIOS-VSH-028
 [[nodiscard]] constexpr bool isDelimiter(char ch) noexcept
 {
-    constexpr std::string_view kDelims { " \t\r\n|&;{}[](),:<>=!'\""
-                                         "#" };
-    return kDelims.find(ch) != std::string_view::npos;
+    static constexpr std::array<bool, 256U> kTable { makeDelimiterTable() };
+    return kTable[static_cast<unsigned char>(ch)];
 }
 
 /// @brief Check whether a token string represents a signed decimal integer.
@@ -387,6 +399,7 @@ void skipTrivia(std::string_view src, std::size_t& pos) noexcept
 std::expected<std::vector<Token>, std::string> tokenize(std::string_view source)
 {
     std::vector<Token> tokens;
+    tokens.reserve((source.size() / 4U) + 8U);
     std::size_t pos { 0U };
     while (pos < source.size()) {
         skipTrivia(source, pos);

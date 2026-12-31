@@ -304,12 +304,12 @@ std::vector<CompletionItem> CompletionRegistry::complete(
     const std::string_view prefix { splitActiveToken(line, cursor, isFirstWord, firstWord) };
     std::vector<std::pair<std::int64_t, CompletionItem>> scored;
     if (isFirstWord) {
-        std::vector<CompletionItem> cmdItems;
-        cmdItems.reserve(knownCommands.size());
         for (const std::string& cmd : knownCommands) {
-            cmdItems.push_back(CompletionItem { cmd, "command", false });
+            const std::optional<std::int64_t> sc { fuzzyScore(prefix, cmd) };
+            if (sc.has_value()) {
+                scored.emplace_back(*sc, CompletionItem { cmd, "command", false });
+            }
         }
-        scoreCandidates(cmdItems, prefix, scored);
     } else {
         const std::vector<CompletionSchema>::const_iterator it { std::find_if(m_schemas.begin(), m_schemas.end(),
             [firstWord](const CompletionSchema& s) { return s.command == firstWord; }) };

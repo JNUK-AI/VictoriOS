@@ -308,6 +308,16 @@ package VshRequirements {
             normType = "shall";
         }
     }
+
+    requirement def <'VICTORIOS-VSH-031'> BuiltinsFastSortFilter {
+        doc /* The data builtins shall pre-parse numeric sort keys and filter predicates once per command. */
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "C++23";
+            clause = "Algorithms";
+            normType = "shall";
+        }
+    }
 }
 
 package VshVerification {
@@ -852,6 +862,24 @@ package VshVerification {
         }
         objective {
             verify requirement req : PipelineMultiplexImpl;
+        }
+    }
+
+    verification def TraceVsh031 {
+        doc /* Trace VICTORIOS-VSH-031 to Builtins.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-VSH-031";
+            subsystem = "vsh";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/programs/vsh/src/Builtins.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/programs/vsh/tests/VshTest.cpp";
+        }
+        objective {
+            verify requirement req : BuiltinsFastSortFilter;
         }
     }
 }

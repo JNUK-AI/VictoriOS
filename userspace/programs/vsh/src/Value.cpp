@@ -50,6 +50,7 @@ struct FromJsonFrame final {
     rows.reserve(table.rows.size());
     for (const std::vector<std::string>& row : table.rows) {
         json::Value::Object obj;
+        obj.reserve(table.columns.size());
         for (std::size_t col { 0U }; col < table.columns.size(); ++col) {
             const std::string cell { (col < row.size()) ? row[col] : "" };
             obj.emplace_back(table.columns[col], json::Value(cell));
@@ -141,6 +142,7 @@ void finishToJsonFrame(ToJsonFrame& frame)
     static constexpr std::size_t kMaxFrames { 65536U };
     json::Value out;
     std::vector<ToJsonFrame> stack;
+    stack.reserve(64U);
     stack.push_back(ToJsonFrame { &root, &out, 0U, false, {} });
     while (!stack.empty()) {
         if (stack.size() > kMaxFrames) {
@@ -191,30 +193,29 @@ void finishToJsonFrame(ToJsonFrame& frame)
     }
 }
 
-/// @brief Format a table header or body row padded to column widths.
+/// @brief Append one formatted table header or body row directly into `out`.
+/// @param[in,out] out Destination string buffer.
 /// @param[in] row Cell strings.
 /// @param[in] widths Column widths.
 /// @param[in] maxWidth Terminal column budget.
-/// @return Formatted single line.
 /// @satisfies VICTORIOS-VSH-004
-[[nodiscard]] std::string formatTableRow(
-    const std::vector<std::string>& row, const std::vector<std::size_t>& widths, std::size_t maxWidth)
+void appendTableRow(
+    std::string& out, const std::vector<std::string>& row, const std::vector<std::size_t>& widths, std::size_t maxWidth)
 {
-    std::string line;
+    const std::size_t lineStart { out.size() };
     for (std::size_t col { 0U }; col < widths.size(); ++col) {
         if (col > 0U) {
-            line.append("  ");
+            out.append("  ");
         }
-        const std::string cell { (col < row.size()) ? row[col] : "" };
-        line.append(cell);
+        const std::string_view cell { (col < row.size()) ? std::string_view(row[col]) : std::string_view {} };
+        out.append(cell);
         if (cell.size() < widths[col]) {
-            line.append(widths[col] - cell.size(), ' ');
+            out.append(widths[col] - cell.size(), ' ');
         }
     }
-    if ((maxWidth > 0U) && (line.size() > maxWidth)) {
-        line.resize(maxWidth);
+    if ((maxWidth > 0U) && ((out.size() - lineStart) > maxWidth)) {
+        out.resize(lineStart + maxWidth);
     }
-    return line;
 }
 
 } // namespace
@@ -453,6 +454,7 @@ std::expected<Value, std::string> valueFromJson(std::string_view jsonText)
     }
     Value out;
     std::vector<FromJsonFrame> stack;
+    stack.reserve(64U);
     stack.push_back(FromJsonFrame { &(*parsed), &out, 0U, false, {} });
     while (!stack.empty()) {
         if (stack.size() > kMaxFrames) {
@@ -540,6 +542,28 @@ Value valueFromLines(std::string_view text)
     return widths;
 }
 
+/// @brief Estimate a safe bounded output buffer reservation for formatted tables.
+/// @param[in] widths Column widths.
+/// @param[in] dataRows Number of body rows.
+/// @param[in] maxWidth Terminal column clipping budget (`0` for unbounded).
+/// @return Safe reservation byte count capped at `16 MB`.
+/// @satisfies VICTORIOS-VSH-004
+[[nodiscard]] std::size_t estimateTableReserve(
+    const std::vector<std::size_t>& widths, std::size_t dataRows, std::size_t maxWidth) noexcept
+{
+    static constexpr std::size_t kMaxReserve { 16U * 1024U * 1024U };
+    std::size_t estLine { 0U };
+    for (const std::size_t w : widths) {
+        estLine += w + 2U;
+    }
+    if ((maxWidth > 0U) && (estLine > maxWidth)) {
+        estLine = maxWidth;
+    }
+    const std::size_t rowBytes { estLine + 1U };
+    const std::size_t rowCount { dataRows + 1U };
+    return (rowCount > (kMaxReserve / rowBytes)) ? kMaxReserve : ((rowBytes * rowCount) + 16U);
+}
+
 /// @satisfies VICTORIOS-VSH-004
 std::string formatValueForTty(const Value& value, std::size_t maxWidth, bool useColour)
 {
@@ -555,16 +579,17 @@ std::string formatValueForTty(const Value& value, std::size_t maxWidth, bool use
     }
     const std::vector<std::size_t> widths { measureTableWidths(*table) };
     std::string out;
+    out.reserve(estimateTableReserve(widths, table->rows.size(), maxWidth));
     if (useColour) {
         out.append("\x1b[36m");
     }
-    out.append(formatTableRow(table->columns, widths, maxWidth));
+    appendTableRow(out, table->columns, widths, maxWidth);
     if (useColour) {
         out.append("\x1b[0m");
     }
     out.push_back('\n');
     for (const std::vector<std::string>& row : table->rows) {
-        out.append(formatTableRow(row, widths, maxWidth));
+        appendTableRow(out, row, widths, maxWidth);
         out.push_back('\n');
     }
     return out;

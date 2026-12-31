@@ -344,4 +344,49 @@ TEST(VshRegressions, EnvScopeExitDirsRedirAndConfig)
     std::filesystem::remove_all(base);
 }
 
+/// @brief Verify mixed-type table sorting keeps a strict weak ordering and clips wide rows.
+TEST(VshRegressions, MixedTypeSortAndWidthClamp)
+{
+    lineedit::HistoryStore hist(16U);
+    lineedit::FrecencyStore frec(16U);
+    lineedit::EnvAllowlist allow;
+    lineedit::EnvGuard guard;
+    lineedit::PluginHost plugins;
+    lineedit::PosixEnvOps envOps;
+    vsh::BuiltinContext ctx { hist, frec, allow, guard, plugins, envOps, nullptr, "", "" };
+
+    vsh::TableData mixed;
+    mixed.columns = { "val" };
+    mixed.rows    = { { "15a" }, { "10" }, { "2" }, { "2b" }, { "1" }, { "10" } };
+    const std::vector<vsh::ResolvedStage> ascPipe { { "sort", { "val" }, {}, {} } };
+    const auto ascRes { vsh::executePipeline(ascPipe, vsh::Value(mixed), ctx, false) };
+    ASSERT_TRUE(ascRes.has_value());
+    const vsh::TableData* ascTbl { ascRes->asTable() };
+    ASSERT_EQ(ascTbl->rows.size(), 6U);
+    EXPECT_EQ(ascTbl->rows[0][0], "1");
+    EXPECT_EQ(ascTbl->rows[1][0], "2");
+    EXPECT_EQ(ascTbl->rows[2][0], "10");
+    EXPECT_EQ(ascTbl->rows[3][0], "10");
+    EXPECT_EQ(ascTbl->rows[4][0], "15a");
+    EXPECT_EQ(ascTbl->rows[5][0], "2b");
+
+    const std::vector<vsh::ResolvedStage> descPipe { { "sort", { "--desc", "val" }, {}, {} } };
+    const auto descRes { vsh::executePipeline(descPipe, vsh::Value(mixed), ctx, false) };
+    ASSERT_TRUE(descRes.has_value());
+    const vsh::TableData* descTbl { descRes->asTable() };
+    ASSERT_EQ(descTbl->rows.size(), 6U);
+    EXPECT_EQ(descTbl->rows[0][0], "2b");
+    EXPECT_EQ(descTbl->rows[1][0], "15a");
+    EXPECT_EQ(descTbl->rows[2][0], "10");
+    EXPECT_EQ(descTbl->rows[3][0], "10");
+    EXPECT_EQ(descTbl->rows[4][0], "2");
+    EXPECT_EQ(descTbl->rows[5][0], "1");
+
+    vsh::TableData wide;
+    wide.columns = { "col" };
+    wide.rows.push_back({ std::string(500U, 'x') });
+    const std::string clipped { vsh::formatValueForTty(vsh::Value(wide), 20U, false) };
+    EXPECT_EQ(clipped.find('\n'), 20U);
+}
+
 } // namespace

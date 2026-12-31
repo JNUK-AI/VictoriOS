@@ -6,15 +6,14 @@
 
 #include <dirent.h>
 #include <signal.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <set>
 
 namespace vsh {
 
@@ -47,27 +46,31 @@ void ignoreInteractiveSignals() noexcept
 
 /// @brief Scan one directory for regular executable files up to the cap.
 /// @param[in] dirStr Directory path to scan.
-/// @param[in,out] names Destination command name set.
+/// @param[in,out] names Destination command name vector.
 /// @satisfies VICTORIOS-VSH-026
-void scanExecutableDir(const std::string& dirStr, std::set<std::string>& names)
+void scanExecutableDir(const std::string& dirStr, std::vector<std::string>& names)
 {
     DIR* dir { opendir(dirStr.c_str()) };
     if (dir == nullptr) {
         return;
     }
+    std::string full;
+    full.reserve(dirStr.size() + 64U);
     for (std::size_t i { 0U }; (i < 4096U) && (names.size() < 4096U); ++i) {
         const struct dirent* entry { readdir(dir) };
         if (entry == nullptr) {
             break;
         }
-        const std::string entryName { entry->d_name };
-        if ((entryName == ".") || (entryName == "..")) {
+        const std::string_view entryName { entry->d_name };
+        if ((entry->d_type == DT_DIR) || (entryName == ".") || (entryName == "..")) {
             continue;
         }
-        const std::string full { dirStr + "/" + entryName };
-        struct stat st {};
-        if ((stat(full.c_str(), &st) == 0) && S_ISREG(st.st_mode) && (access(full.c_str(), X_OK) == 0)) {
-            names.insert(entryName);
+        full.assign(dirStr);
+        full.push_back('/');
+        full.append(entryName);
+        bool isRegular { entry->d_type == DT_REG };
+        if (isRegular ? (access(full.c_str(), X_OK) == 0) : commandExists(full)) {
+            names.emplace_back(entryName);
         }
     }
     const int closed { closedir(dir) };
@@ -76,34 +79,53 @@ void scanExecutableDir(const std::string& dirStr, std::set<std::string>& names)
     }
 }
 
-/// @brief Collect builtin names and regular executable files on `PATH`.
+/// @brief Collect sorted unique builtin names and regular executable files on `PATH`.
 /// @return Sorted unique command name vector.
 /// @satisfies VICTORIOS-VSH-026
 [[nodiscard]] std::vector<std::string> collectKnownCommands()
 {
-    std::set<std::string> names;
-    for (const std::string& builtin : builtinNames()) {
-        names.insert(builtin);
-    }
+    std::vector<std::string> names { builtinNames() };
+    names.reserve(512U);
     const char* pathEnv { std::getenv("PATH") };
-    if (pathEnv == nullptr) {
-        return { names.begin(), names.end() };
-    }
-    const std::string_view paths { pathEnv };
-    std::size_t start { 0U };
-    while ((start <= paths.size()) && (names.size() < 4096U)) {
-        const std::size_t colon { paths.find(':', start) };
-        const std::string_view dirView { (colon == std::string_view::npos) ? paths.substr(start)
-                                                                           : paths.substr(start, colon - start) };
-        if (!dirView.empty()) {
-            scanExecutableDir(std::string(dirView), names);
+    if (pathEnv != nullptr) {
+        const std::string_view paths { pathEnv };
+        std::vector<std::string_view> seenDirs;
+        std::size_t start { 0U };
+        while ((start <= paths.size()) && (names.size() < 4096U)) {
+            const std::size_t colon { paths.find(':', start) };
+            const std::string_view dirView { (colon == std::string_view::npos) ? paths.substr(start)
+                                                                               : paths.substr(start, colon - start) };
+            const bool duplicate { std::find(seenDirs.begin(), seenDirs.end(), dirView) != seenDirs.end() };
+            if (!dirView.empty() && (!duplicate)) {
+                seenDirs.push_back(dirView);
+                scanExecutableDir(std::string(dirView), names);
+            }
+            if (colon == std::string_view::npos) {
+                break;
+            }
+            start = colon + 1U;
         }
-        if (colon == std::string_view::npos) {
-            break;
-        }
-        start = colon + 1U;
     }
-    return { names.begin(), names.end() };
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+/// @brief Refresh the cached command list when `PATH` changes or cache is empty.
+/// @param[in,out] cachedPath Last observed `PATH` value.
+/// @param[in,out] knownCommands Cached sorted command names.
+/// @param[in,out] editor Line editor receiving updated command names.
+/// @satisfies VICTORIOS-VSH-026
+void syncCommandCache(std::string& cachedPath, std::vector<std::string>& knownCommands, lineedit::LineEditor& editor)
+{
+    const char* pathEnv { std::getenv("PATH") };
+    const std::string_view currentPath { (pathEnv != nullptr) ? pathEnv : "" };
+    if ((!knownCommands.empty()) && (currentPath == cachedPath)) {
+        return;
+    }
+    cachedPath.assign(currentPath);
+    knownCommands = collectKnownCommands();
+    editor.setKnownCommands(knownCommands);
 }
 
 /// @brief Print one interactive command result or structured error message.
@@ -165,14 +187,23 @@ Shell::Shell(ShellConfig config)
     , m_editor(m_history, m_completions)
 {
     m_ctx.evaluator = &m_evaluator;
-    m_editor.setKnownCommands(collectKnownCommands());
+    m_editor.setKnownCommands(builtinNames());
     m_editor.setHighlighter([this](std::string_view text) {
         const std::vector<lineedit::PluginCallResult> ignored { m_plugins.invokeHook(
             lineedit::PluginHook::OnHighlight, {}) };
+        const CommandResolverFn resolver { [this](std::string_view cmd) {
+            if (m_evaluator.hasFunction(cmd)) {
+                return true;
+            }
+            if ((!m_knownCommands.empty()) && (cmd.find('/') == std::string_view::npos)) {
+                return std::binary_search(m_knownCommands.begin(), m_knownCommands.end(), cmd);
+            }
+            return commandExists(cmd);
+        } };
         if (!ignored.empty()) {
-            return classifyForHighlight(text, [](std::string_view cmd) { return commandExists(cmd); });
+            return classifyForHighlight(text, resolver);
         }
-        return classifyForHighlight(text, [](std::string_view cmd) { return commandExists(cmd); });
+        return classifyForHighlight(text, resolver);
     });
     m_editor.setExtraCompleter([this](std::string_view text) {
         const std::vector<lineedit::PluginCallResult> ignored { m_plugins.invokeHook(
@@ -300,6 +331,7 @@ int Shell::runInteractive()
     m_interactiveTty = isTty;
     lineedit::PosixTerminalIo tty(STDIN_FILENO, STDOUT_FILENO);
     for (;;) {
+        syncCommandCache(m_cachedPath, m_knownCommands, m_editor);
         std::string line;
         if (isTty && tty.enterRawMode()) {
             const lineedit::ReadResult readRes { m_editor.readLine(renderPrompt(), tty) };

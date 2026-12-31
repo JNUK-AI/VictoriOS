@@ -4,7 +4,6 @@
 #include "json/Serializer.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -13,13 +12,16 @@ namespace lineedit {
 
 namespace {
 
-/// @brief Convert an ASCII byte to lowercase safely via `unsigned char`.
+/// @brief Convert an ASCII byte to lowercase without calling libc locale routines.
 /// @param[in] ch Input byte.
 /// @return Lowercase byte value.
 /// @satisfies VICTORIOS-LINEEDIT-008
-[[nodiscard]] unsigned char asciiLower(char ch) noexcept
+[[nodiscard]] constexpr unsigned char asciiLower(char ch) noexcept
 {
-    return static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(ch)));
+    const unsigned char byte { static_cast<unsigned char>(ch) };
+    return ((byte >= static_cast<unsigned char>('A')) && (byte <= static_cast<unsigned char>('Z')))
+        ? static_cast<unsigned char>(byte + 32U)
+        : byte;
 }
 
 } // namespace
@@ -97,21 +99,27 @@ std::optional<std::string_view> HistoryStore::suggestPrefix(std::string_view pre
 std::vector<FuzzyMatch> HistoryStore::fuzzySearch(std::string_view query, std::size_t maxResults) const
 {
     std::vector<FuzzyMatch> matches;
-    if (maxResults == 0U) {
+    if ((maxResults == 0U) || m_entries.empty()) {
         return matches;
     }
+    std::vector<std::pair<std::int64_t, std::size_t>> ranked;
+    ranked.reserve(m_entries.size());
     for (std::size_t i { m_entries.size() }; i > 0U; --i) {
-        const std::string& entry { m_entries[i - 1U] };
-        const std::optional<std::int64_t> score { fuzzyScore(query, entry) };
+        const std::size_t idx { i - 1U };
+        const std::optional<std::int64_t> score { fuzzyScore(query, m_entries[idx]) };
         if (score.has_value()) {
             const std::int64_t recencyBonus { static_cast<std::int64_t>(i) };
-            matches.push_back(FuzzyMatch { entry, *score + recencyBonus });
+            ranked.emplace_back(*score + recencyBonus, idx);
         }
     }
-    std::sort(matches.begin(), matches.end(),
-        [](const FuzzyMatch& lhs, const FuzzyMatch& rhs) { return lhs.score > rhs.score; });
-    if (matches.size() > maxResults) {
-        matches.resize(maxResults);
+    const std::size_t keep { (ranked.size() < maxResults) ? ranked.size() : maxResults };
+    std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(keep), ranked.end(),
+        [](const std::pair<std::int64_t, std::size_t>& lhs, const std::pair<std::int64_t, std::size_t>& rhs) {
+            return (lhs.first != rhs.first) ? (lhs.first > rhs.first) : (lhs.second > rhs.second);
+        });
+    matches.reserve(keep);
+    for (std::size_t k { 0U }; k < keep; ++k) {
+        matches.push_back(FuzzyMatch { m_entries[ranked[k].second], ranked[k].first });
     }
     return matches;
 }

@@ -64,37 +64,13 @@ constexpr std::array<std::string_view, 17U> kBuiltins {
     return table.columns.size();
 }
 
-/// @brief Compare two strings numerically when both parse as integers, or lexicographically.
-/// @param[in] lhs Left-hand text.
-/// @param[in] rhs Right-hand text.
-/// @return Negative, zero, or positive ordering value.
-/// @satisfies VICTORIOS-VSH-029
-[[nodiscard]] int compareCellValues(std::string_view lhs, std::string_view rhs) noexcept
+/// @brief Evaluate an ordering comparison integer against operator `op`.
+/// @param[in] cmp Negative, zero, or positive ordering result.
+/// @param[in] op Comparison operator string.
+/// @return True when operator matches ordering.
+/// @satisfies VICTORIOS-VSH-031
+[[nodiscard]] bool evalCmpResult(int cmp, std::string_view op) noexcept
 {
-    std::int64_t lhsNum { 0 };
-    std::int64_t rhsNum { 0 };
-    const std::from_chars_result lhsRes { std::from_chars(lhs.data(), lhs.data() + lhs.size(), lhsNum) };
-    const std::from_chars_result rhsRes { std::from_chars(rhs.data(), rhs.data() + rhs.size(), rhsNum) };
-    const bool lhsInt { (lhsRes.ec == std::errc {}) && (lhsRes.ptr == (lhs.data() + lhs.size())) };
-    const bool rhsInt { (rhsRes.ec == std::errc {}) && (rhsRes.ptr == (rhs.data() + rhs.size())) };
-    if (lhsInt && rhsInt) {
-        return (lhsNum < rhsNum) ? -1 : ((lhsNum > rhsNum) ? 1 : 0);
-    }
-    return lhs.compare(rhs);
-}
-
-/// @brief Compare a table cell value against `rhs` using operator `op`.
-/// @param[in] cell Cell text.
-/// @param[in] op Comparison operator (`==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`).
-/// @param[in] rhs Right-hand operand text.
-/// @return True when predicate matches.
-/// @satisfies VICTORIOS-VSH-029
-[[nodiscard]] bool matchPredicate(std::string_view cell, std::string_view op, std::string_view rhs) noexcept
-{
-    if (op == "contains") {
-        return cell.find(rhs) != std::string_view::npos;
-    }
-    const int cmp { compareCellValues(cell, rhs) };
     if (op == "==") {
         return cmp == 0;
     }
@@ -111,6 +87,31 @@ constexpr std::array<std::string_view, 17U> kBuiltins {
         return cmp > 0;
     }
     return (op == ">=") && (cmp >= 0);
+}
+
+/// @brief Pre-parsed predicate comparison for fast `where` filtering across many rows.
+/// @param[in] cell Cell text.
+/// @param[in] op Comparison operator string.
+/// @param[in] rhs Raw right-hand operand text.
+/// @param[in] rhsInt True when `rhs` parsed as an exact signed integer.
+/// @param[in] rhsNum Parsed integer value when `rhsInt == true`.
+/// @return True when predicate matches.
+/// @satisfies VICTORIOS-VSH-031
+[[nodiscard]] bool matchPreparedPredicate(
+    std::string_view cell, std::string_view op, std::string_view rhs, bool rhsInt, std::int64_t rhsNum) noexcept
+{
+    if (op == "contains") {
+        return cell.find(rhs) != std::string_view::npos;
+    }
+    int cmp { cell.compare(rhs) };
+    if (rhsInt) {
+        std::int64_t cellNum { 0 };
+        const std::from_chars_result cellRes { std::from_chars(cell.data(), cell.data() + cell.size(), cellNum) };
+        if ((cellRes.ec == std::errc {}) && (cellRes.ptr == (cell.data() + cell.size()))) {
+            cmp = (cellNum < rhsNum) ? -1 : ((cellNum > rhsNum) ? 1 : 0);
+        }
+    }
+    return evalCmpResult(cmp, op);
 }
 
 /// @brief List directory entries as a typed `Table` (`name`, `type`, `size`).
@@ -168,19 +169,30 @@ constexpr std::array<std::string_view, 17U> kBuiltins {
         if (col >= src->columns.size()) {
             return std::unexpected(ShellError { 2, "runtime", "where: unknown column: " + stage.args[0] });
         }
+        const std::string_view op { stage.args[1] };
+        const std::string_view rhs { stage.args[2] };
+        std::int64_t rhsNum { 0 };
+        const std::from_chars_result rhsRes { std::from_chars(rhs.data(), rhs.data() + rhs.size(), rhsNum) };
+        const bool rhsInt { (rhsRes.ec == std::errc {}) && (rhsRes.ptr == (rhs.data() + rhs.size())) };
         TableData out;
         out.columns = src->columns;
+        out.rows.reserve(src->rows.size());
         for (const std::vector<std::string>& row : src->rows) {
-            if ((col < row.size()) && matchPredicate(row[col], stage.args[1], stage.args[2])) {
+            if ((col < row.size()) && matchPreparedPredicate(row[col], op, rhs, rhsInt, rhsNum)) {
                 out.rows.push_back(row);
             }
         }
         return Value(std::move(out));
     }
     if (input.kind() == ValueKind::List) {
+        const std::string_view op { stage.args[1] };
+        const std::string_view rhs { stage.args[2] };
+        std::int64_t rhsNum { 0 };
+        const std::from_chars_result rhsRes { std::from_chars(rhs.data(), rhs.data() + rhs.size(), rhsNum) };
+        const bool rhsInt { (rhsRes.ec == std::errc {}) && (rhsRes.ptr == (rhs.data() + rhs.size())) };
         Value::List out;
         for (const Value& item : *input.asList()) {
-            if (matchPredicate(item.toText(), stage.args[1], stage.args[2])) {
+            if (matchPreparedPredicate(item.toText(), op, rhs, rhsInt, rhsNum)) {
                 out.push_back(item);
             }
         }
@@ -211,8 +223,10 @@ constexpr std::array<std::string_view, 17U> kBuiltins {
             out.columns.push_back(name);
             indices.push_back(col);
         }
+        out.rows.reserve(src->rows.size());
         for (const std::vector<std::string>& row : src->rows) {
             std::vector<std::string> proj;
+            proj.reserve(indices.size());
             for (const std::size_t col : indices) {
                 proj.push_back((col < row.size()) ? row[col] : "");
             }
@@ -233,6 +247,70 @@ constexpr std::array<std::string_view, 17U> kBuiltins {
     return std::unexpected(ShellError { 2, "runtime", "select expects a table or record input" });
 }
 
+/// @brief Pre-parsed sort key avoiding repeated integer parsing during sorting.
+/// @satisfies VICTORIOS-VSH-031
+struct SortKey final {
+    /// @brief Original row index inside source table rows.
+    std::size_t rowIdx { 0U };
+    /// @brief True when cell parsed as an integer.
+    bool isInt { false };
+    /// @brief Parsed integer value when `isInt == true`.
+    std::int64_t intVal { 0 };
+    /// @brief Borrowed cell text view.
+    std::string_view text;
+};
+
+/// @brief Compare two pre-parsed sort keys under a strict weak ordering.
+/// @param[in] lhs Left-hand sort key.
+/// @param[in] rhs Right-hand sort key.
+/// @param[in] desc True for descending order.
+/// @return True when `lhs` precedes `rhs`.
+/// @satisfies VICTORIOS-VSH-031
+[[nodiscard]] bool compareSortKeys(const SortKey& lhs, const SortKey& rhs, bool desc) noexcept
+{
+    int cmp { 0 };
+    if (lhs.isInt != rhs.isInt) {
+        cmp = lhs.isInt ? -1 : 1;
+    } else if (lhs.isInt) {
+        cmp = (lhs.intVal < rhs.intVal) ? -1 : ((lhs.intVal > rhs.intVal) ? 1 : 0);
+    } else {
+        cmp = lhs.text.compare(rhs.text);
+    }
+    if (cmp == 0) {
+        return lhs.rowIdx < rhs.rowIdx;
+    }
+    return desc ? (cmp > 0) : (cmp < 0);
+}
+
+/// @brief Sort a table by column using pre-parsed integer/string keys.
+/// @param[in] src Source table data.
+/// @param[in] col Column index to sort by.
+/// @param[in] desc True for descending order.
+/// @return Sorted table `Value`.
+/// @satisfies VICTORIOS-VSH-031
+[[nodiscard]] Value sortTableByColumn(const TableData* src, std::size_t col, bool desc)
+{
+    std::vector<SortKey> keys;
+    keys.reserve(src->rows.size());
+    for (std::size_t r { 0U }; r < src->rows.size(); ++r) {
+        const std::vector<std::string>& row { src->rows[r] };
+        const std::string_view cell { (col < row.size()) ? std::string_view(row[col]) : "" };
+        std::int64_t num { 0 };
+        const std::from_chars_result parsed { std::from_chars(cell.data(), cell.data() + cell.size(), num) };
+        const bool isInt { (parsed.ec == std::errc {}) && (parsed.ptr == (cell.data() + cell.size())) };
+        keys.push_back(SortKey { r, isInt, num, cell });
+    }
+    std::sort(keys.begin(), keys.end(),
+        [desc](const SortKey& lhs, const SortKey& rhs) { return compareSortKeys(lhs, rhs, desc); });
+    TableData out;
+    out.columns = src->columns;
+    out.rows.reserve(keys.size());
+    for (const SortKey& key : keys) {
+        out.rows.push_back(src->rows[key.rowIdx]);
+    }
+    return Value(std::move(out));
+}
+
 /// @brief Sort a `Table` by column or a `List` by value.
 /// @param[in] stage Command stage arguments.
 /// @param[in] input Upstream value.
@@ -243,7 +321,6 @@ constexpr std::array<std::string_view, 17U> kBuiltins {
     const bool desc { std::find(stage.args.begin(), stage.args.end(), "--desc") != stage.args.end() };
     if (input.kind() == ValueKind::Table) {
         const TableData* src { input.asTable() };
-        TableData out { *src };
         std::size_t col { 0U };
         for (const std::string& arg : stage.args) {
             if (arg != "--desc") {
@@ -254,13 +331,7 @@ constexpr std::array<std::string_view, 17U> kBuiltins {
                 break;
             }
         }
-        std::sort(out.rows.begin(), out.rows.end(), [col, desc](const auto& lhs, const auto& rhs) {
-            const std::string_view a { (col < lhs.size()) ? std::string_view(lhs[col]) : "" };
-            const std::string_view b { (col < rhs.size()) ? std::string_view(rhs[col]) : "" };
-            const bool less { matchPredicate(a, "<", b) };
-            return desc ? matchPredicate(a, ">", b) : less;
-        });
-        return Value(std::move(out));
+        return sortTableByColumn(src, col, desc);
     }
     if (input.kind() == ValueKind::List) {
         Value::List out { *input.asList() };

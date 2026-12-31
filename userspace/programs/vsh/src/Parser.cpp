@@ -97,6 +97,7 @@ public:
     /// @return Parsed `AstProgram` or `ParseError`.
     [[nodiscard]] std::expected<AstProgram, ParseError> run()
     {
+        m_program.nodes.reserve(m_tokens.size() + 2U);
         const NodeId rootId { m_program.emplace(
             AstNode { NodeKind::Block, "", 0, {}, kInvalidNode, kInvalidNode, {}, {}, {} }) };
         m_program.root = rootId;

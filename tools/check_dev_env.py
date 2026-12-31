@@ -92,6 +92,15 @@ def _try_install_hooks(repo_root: pathlib.Path) -> bool:
     return proc.returncode == 0
 
 
+def _resolve_lock_path(repo_root: pathlib.Path, raw: object, tools_env: str, tools_dir: str) -> pathlib.Path:
+    """Expand an optional `tools_dir_env` placeholder and resolve a lock-file path."""
+    raw_str = str(raw)
+    if tools_env and tools_dir:
+        raw_str = raw_str.replace(f"${{{tools_env}}}", tools_dir)
+    target = pathlib.Path(raw_str)
+    return target if target.is_absolute() else repo_root / target
+
+
 def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
     """Verify every pinned path listed in `verification/toolchain.lock` exists on disk."""
     lock_path = repo_root / "verification" / "toolchain.lock"
@@ -101,18 +110,15 @@ def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
         data = json.loads(lock_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return [f"invalid verification/toolchain.lock: {exc}"]
+    tools_env = str(data.get("tools_dir_env", "")).strip()
+    tools_dir = os.environ.get(tools_env, "") if tools_env else ""
     issues: list[str] = []
-    tools = data.get("tools", {})
-    for tool_name, entry in tools.items():
+    for tool_name, entry in data.get("tools", {}).items():
         if not isinstance(entry, dict):
             continue
         for key in _LOCK_PATH_KEYS:
             raw = entry.get(key)
-            if not raw:
-                continue
-            target = pathlib.Path(str(raw))
-            resolved = target if target.is_absolute() else repo_root / target
-            if not resolved.exists():
+            if raw and not _resolve_lock_path(repo_root, raw, tools_env, tools_dir).exists():
                 issues.append(f"toolchain.lock '{tool_name}.{key}' missing: {raw}")
     if not (repo_root / ".cache" / "verify-tools" / "bin" / "clang-format").is_file():
         if shutil.which("clang-format") is None:

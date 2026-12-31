@@ -11,8 +11,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/arch/x86_64/Start.S` | `startEntryCorrectness` | Higher-half kernel entry, initial stack setup, and BSS clearing. |
 | `kernel/arch/x86_64/ApTrampoline.S` | `apTrampolineRealToLongMode` | Real-mode to long-mode Application Processor (`AP`) trampoline at physical `0x8000` with mailbox at `0x8F00`. |
 | `kernel/arch/x86_64/ContextSwitch.S` | `contextSwitchPreservesCalleeRegs` | Saves and restores callee-saved registers and switches kernel stacks. |
-| `kernel/arch/x86_64/Interrupts.S` | `interruptStubsSaveFullFrame` | Runs conditional Ring-3 `swapgs`, `cld`, and `SMAP` `clac`, saves full frame, and restores via `iretq`. |
-| `kernel/arch/x86_64/Syscall.S` | `syscallEntrySwapgsAndStackSwitch` | Runs `swapgs`, switches stack, falls back to `iretq` for non-canonical returns, and performs word-wise `rep movsq` plus tail `rep movsb` inside `[userCopyFaultBegin, userCopyFaultEnd)` with `clac` cleanup. |
+| `kernel/arch/x86_64/Interrupts.S` | `interruptStubsSaveFullFrame` | Runs conditional Ring-3 `swapgs`, `cld`, and `SMAP` `clac`, saves full frame, clears buffers with `VERW` when `MD_CLEAR` is present, and restores via `iretq`. |
+| `kernel/arch/x86_64/Syscall.S` | `syscallEntrySwapgsAndStackSwitch` | Runs `swapgs`, switches stack, falls back to `iretq` for non-canonical returns, clears buffers with `VERW` when `MD_CLEAR` is present, and performs word-wise `rep movsq` plus tail `rep movsb` inside `[userCopyFaultBegin, userCopyFaultEnd)` with `clac` cleanup. |
 | `kernel/arch/x86_64/UserEntry.S` | `userEntryDropsToRing3` | Clears segment selectors, writes `IA32_FS_BASE`, sanitizes registers, and enters Ring 3. |
 | `kernel/arch/x86_64/UserSmokeTest.S` | `userSmokeTestIsolation` | Static Ring-3 smoke test stub for kernel bring-up checks. |
 | `kernel/arch/x86_64/linker.ld` | `kernelLinkerScriptLayout` | Places kernel text, read-only data, data, and BSS at higher-half addresses. |
@@ -42,6 +42,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `boot/uefi/UefiTypes.hpp` | `uefiTypesMatchSpecAbi` | Matches UEFI 2.10 structure layouts and calling conventions. |
 | `boot/uefi/EfiPaging.cpp` | `uefiPagingAndEntropySetup` | Builds page tables, maps RAM in `HHDM`, gathers entropy, and populates boot metadata. |
 | `boot/uefi/EfiMain.cpp` | `uefiGopFramebufferDiscovery` | Queries `UEFI` `GOP` modes, selects `1024x768` linear 32-bit mode when present, and falls back to serial-only headless boot. |
+| `boot/uefi/EfiVerifiedBoot.cpp` | `uefiVerifiedBootAndBusMasterClear` | Clears `PCI` bus-master bits, verifies dual boot signatures when present, and records `TPM 2.0` measurements via `TCG2`. |
 
 ### `VICTORIOS-TCB-004` — Hardware Semantics
 
@@ -57,6 +58,9 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | PCIe ECAM and MSI/MSI-X | `pcieEcamAndMsiDeliverySemantics` | Honors `MCFG` enhanced configuration space windows and `MSI`/`MSI-X` write-cycle delivery to Local `APIC` addresses. |
 | CPU `MCA` and uncore `RAS` | `mcaAndRasRegisterSemantics` | Honors x86_64 `IA32_MC*` `MSR` semantics and Xeon E5 v4 config-space `IIO`/`IMC`/`PCU` error registers. |
 | Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
+| Hardware `AES`-`NI` and `PCLMULQDQ` | `include/victorios/arch/AesNiHw.hpp` | Isolates `CPUID` feature detection and inline `aesenc`/`aesenclast` hardware `AES`-256 block encryption behind verified bit-sliced software fallback. |
+| `TPM 2.0` `PCR` banks | `tpm2PcrHardwareSemantics` | Assumes firmware `TCG2` extends `PCR` banks faithfully and unseals sealed volume keys only under matching measurements. |
+| `CET`, `SPEC_CTRL`, `MD_CLEAR`, and `PKU` | `cetSpecCtrlPkruHardwareSemantics` | Assumes `CR4.CET`, `IA32_SPEC_CTRL`, `VERW` buffer clearing, and `PKRU` obey Intel `SDM` semantics when `CPUID` advertises support. |
 
 ### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary
 
@@ -84,6 +88,12 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/posix/PosixWaitSignalOps.cpp` | Ring-3 `POSIX` child reaping, process-group, session, and signal handlers. |
 | `kernel/KernelMain.cpp` | Boot initialisation, descriptor setup, timer bring-up, and `getentropy` seeding. |
 | `kernel/KernelExec.cpp` | `execve` ELF64 and interpreter orchestration across user address spaces. |
+| `kernel/KernelSecureExec.cpp` | Hardened `execve`, `PROT_EXEC`, and writable-mount execution enforcement. |
+| `kernel/KernelPledge.cpp` | Irrevocable per-thread `pledge` syscall bitmask and capability-ceiling enforcement. |
+| `kernel/KernelSecurityAudit.cpp` | Ring-0 `/proc/security` forward-secure `BLAKE3` audit telemetry wrapper. |
+| `userspace/vfs/VfsUnveilOps.cpp` | Ring-3 `VFS` `unveil` subtree capability table and handler integration. |
+| `userspace/posix/PosixSandboxSpawnOps.cpp` | Spawn-time `pledge`, `unveil`, and socket ceiling locking before user `main`. |
+| `libc/src/loader/LdsoVerity.cpp` | Runtime linker Merkle verification and writable-mount `dlopen` rejection. |
 | `kernel/KernelIpc.cpp` | Endpoint rendezvous, futex wait/wake, and `L3`/`L4` lock orchestration. |
 | `kernel/KernelIrq.cpp` | `APIC`, `IPI`, and device interrupt routing handlers. |
 | `kernel/KernelM6.cpp` | Early Ring-3 bring-up and integration self-test orchestration. |
@@ -111,12 +121,18 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/drv/DriverMain.cpp` | Ring-3 driver server IPC dispatch and console/RTC/ramdisk wrappers. |
 | `userspace/drv/DriverInternal.hpp` | Shared driver server context, Ring-3 port-I/O adapters, and framebuffer/input handler declarations. |
 | `userspace/drv/DriverFbInput.cpp` | Ring-3 driver server framebuffer capability handoff, mode control, and multiplexed keyboard/mouse input handlers. |
+| `userspace/drv/DriverBosunOverlay.cpp` | Plain-text Bosun posture, `EDAC`, redundancy, and security denial console overlay helper. |
 | `userspace/drv/DriverPlatformDevices.cpp` | Ring-3 `drv.elf` initialisation for `i801`, `xHCI`, `EHCI`, `HDA`, `GK107GL`, and `Ellesmere` hardware drivers. |
 | `userspace/blk/BlkMain.cpp` | Ring-3 block server IPC dispatch and `AHCI` device orchestration. |
 | `userspace/vfs/VfsMain.cpp` | Ring-3 virtual filesystem server IPC dispatch loop. |
 | `userspace/vfs/VfsIpcBlockDevice.hpp` | Declarations for the `blk.elf` `IPC` sector adapter with failover retry. |
 | `userspace/vfs/VfsIpcBlockDevice.cpp` | Ring-3 `blk.elf` `IPC` sector read, write, and flush adapter with `kErrPipe` retry. |
 | `userspace/net/NetMain.cpp` | Ring-3 network server IPC dispatch and `e1000` polling loop. |
+| `userspace/nicdrv/NicDrvMain.cpp` | Minimal parser-free `e1000` `MMIO` and `VT-d` `DMA` ring driver server. |
+| `userspace/net/NetSocketCapOps.cpp` | Ring-3 manifest pinhole binding into stateful `NetFilter`. |
+| `userspace/tlsd/TlsKeyBrokerMain.cpp` | Manifest-confined Ring-3 `TLS 1.3` private-key broker daemon (`PKU`-isolated keys). |
+| `userspace/sshd/SshdMain.cpp` | Manifest-confined Ring-3 privilege-separated `SSH` daemon with pledged pre-auth child. |
+| `userspace/wg/WgMain.cpp` | Manifest-confined Ring-3 `WireGuard` `Noise_IKpsk2` daemon with silent `MAC1` drops. |
 | `userspace/posix/PosixMain.cpp` | Ring-3 `POSIX` server IPC entry loop and worker pool dispatch. |
 | `userspace/posix/PosixInternal.hpp` | Shared `POSIX` server state and `S1`/`S2`/`S3` lock declarations. |
 | `userspace/posix/PosixFdOps.cpp` | `POSIX` server file descriptor IPC dispatch handlers. |
@@ -212,6 +228,10 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `libc/src/thread/PthreadMutexCond.cpp` | Futex-backed mutex, condition variable, and `pthread_once` wrappers. |
 | `libc/src/thread/PthreadRwBarrier.cpp` | Reader-writer lock, barrier, and spinlock wrappers. |
 | `libc/src/thread/PosixSemC11Thrd.cpp` | `POSIX` semaphore and `ISO` `C17` thread wrappers. |
+| `libc/src/HostedCxxShim.cpp` | Hosted C++23 runtime adapter for `pthread`, `mmap`, `dl_iterate_phdr`, and thread-local destructors. |
+| `userspace/programs/herald/src/HeraldMain.cpp` | Loopback-only `CPU` Herald inference server entry confined by read-only manifest. |
+| `userspace/programs/bosun/src/BosunAskClient.cpp` | Grounded prompt assembler and loopback `SSE` streaming client for `bosun ask`. |
+| `userspace/programs/bosun/src/BosunMain.cpp` | Manifest-confined `bosun` CLI dispatching `status`, `explain`, `ask`, and `configure`. |
 | `ports/xcu/xcu_fs_meta.c` | `chmod`, `chown`, `ln`, `mkdir`, `df`, `du`, and `touch` CLI frontends. |
 | `ports/xcu/xcu_sh_builtins.c` | Shell special built-ins, regular built-ins, and `getopts` frontend. |
 | `ports/xcu/xcu_sh_jobs.c` | Shell job-control, process-group, and trap frontend. |

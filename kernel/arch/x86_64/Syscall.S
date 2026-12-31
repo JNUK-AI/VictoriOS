@@ -1,3 +1,8 @@
+.section .rodata
+.align 2
+kVerwDataSel:
+    .word 0x10
+
 .section .text
 
 .global syscallEntry
@@ -53,6 +58,10 @@ syscallEntry:
     popq %rcx
     addq $8, %rsp
     popq %rsp
+    cmpb $0, g_cpuHasMdClear(%rip)
+    jz .Lsys_skip_verw1
+    verw kVerwDataSel(%rip)
+.Lsys_skip_verw1:
     swapgs
     sysretq
 
@@ -73,6 +82,10 @@ syscallEntry:
     pushq %r11
     pushq $0x23
     pushq $0
+    cmpb $0, g_cpuHasMdClear(%rip)
+    jz .Lsys_skip_verw2
+    verw kVerwDataSel(%rip)
+.Lsys_skip_verw2:
     swapgs
     iretq
 .size syscallEntry, . - syscallEntry
@@ -107,6 +120,10 @@ forkReturnSysret:
     popq %rcx
     addq $8, %rsp
     popq %rsp
+    cmpb $0, g_cpuHasMdClear(%rip)
+    jz .Lfork_skip_verw1
+    verw kVerwDataSel(%rip)
+.Lfork_skip_verw1:
     swapgs
     sysretq
 
@@ -126,6 +143,10 @@ forkReturnSysret:
     pushq %r11
     pushq $0x23
     pushq $0
+    cmpb $0, g_cpuHasMdClear(%rip)
+    jz .Lfork_skip_verw2
+    verw kVerwDataSel(%rip)
+.Lfork_skip_verw2:
     swapgs
     iretq
 .size forkReturnSysret, . - forkReturnSysret

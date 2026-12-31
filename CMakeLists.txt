@@ -6,10 +6,65 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+set(VICTORIOS_POSTURE "custom" CACHE STRING
+    "Unified deployment posture: custom | workstation | aging_homelab | internet_service | critical_infrastructure")
+set_property(CACHE VICTORIOS_POSTURE PROPERTY STRINGS
+    custom workstation aging_homelab internet_service critical_infrastructure)
+
+set(VICTORIOS_SECURITY_PROFILE "baseline" CACHE STRING
+    "Security profile tier: baseline | hardened | internet | high_assurance")
+set_property(CACHE VICTORIOS_SECURITY_PROFILE PROPERTY STRINGS
+    baseline hardened internet high_assurance)
+
 set(VICTORIOS_RELIABILITY_PROFILE "custom" CACHE STRING
     "Unified reliability preset: custom | performance | aging_ram | extreme_assurance")
 set_property(CACHE VICTORIOS_RELIABILITY_PROFILE PROPERTY STRINGS
     custom performance aging_ram extreme_assurance)
+
+if(VICTORIOS_POSTURE STREQUAL "custom")
+    set(_EFF_VICTORIOS_POSTURE_ID 0)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "${VICTORIOS_RELIABILITY_PROFILE}")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "${VICTORIOS_SECURITY_PROFILE}")
+elseif(VICTORIOS_POSTURE STREQUAL "workstation")
+    set(_EFF_VICTORIOS_POSTURE_ID 1)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "performance")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "baseline")
+elseif(VICTORIOS_POSTURE STREQUAL "aging_homelab")
+    set(_EFF_VICTORIOS_POSTURE_ID 2)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "aging_ram")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "hardened")
+elseif(VICTORIOS_POSTURE STREQUAL "internet_service")
+    set(_EFF_VICTORIOS_POSTURE_ID 3)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "aging_ram")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "internet")
+elseif(VICTORIOS_POSTURE STREQUAL "critical_infrastructure")
+    set(_EFF_VICTORIOS_POSTURE_ID 4)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "extreme_assurance")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "high_assurance")
+else()
+    message(FATAL_ERROR
+        "Unknown VICTORIOS_POSTURE='${VICTORIOS_POSTURE}'. "
+        "Expected one of: custom, workstation, aging_homelab, internet_service, critical_infrastructure.")
+endif()
+
+if(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "baseline")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 0)
+elseif(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "hardened")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 1)
+elseif(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "internet")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 2)
+elseif(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "high_assurance")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 3)
+else()
+    message(FATAL_ERROR
+        "Unknown VICTORIOS_SECURITY_PROFILE='${_EFF_VICTORIOS_SECURITY_PROFILE}'. "
+        "Expected one of: baseline, hardened, internet, high_assurance.")
+endif()
+
+set(POSTURE_COMPILE_DEFS
+    "-DVICTORIOS_POSTURE_ID=${_EFF_VICTORIOS_POSTURE_ID}"
+    "-DVICTORIOS_SECURITY_PROFILE_ID=${_EFF_VICTORIOS_SECURITY_PROFILE_ID}"
+)
 
 option(VICTORIOS_EDAC_ENABLE "Enable configurable software RAM EDAC subsystem" ON)
 option(VICTORIOS_EDAC_ALLOW_STRICT_TRAP "Allow per-instruction strict_trap EDAC enforcement" ON)
@@ -24,7 +79,7 @@ option(VICTORIOS_REDUNDANCY_ALLOW_TMR "Allow TMR majority-voting redundancy grou
 option(VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX "Allow Simplex safe fallback mode" ON)
 set(VICTORIOS_REDUNDANCY_CONFIG_FILE "" CACHE FILEPATH "Optional custom /etc/redundancy.conf bundled into ramdisk.tar")
 
-if(VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
+if(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
     set(_EFF_VICTORIOS_EDAC_ENABLE ${VICTORIOS_EDAC_ENABLE})
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP ${VICTORIOS_EDAC_ALLOW_STRICT_TRAP})
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ${VICTORIOS_EDAC_ALLOW_REPLICA})
@@ -34,7 +89,7 @@ if(VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP ${VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP})
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR ${VICTORIOS_REDUNDANCY_ALLOW_TMR})
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX ${VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX})
-elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "performance")
+elseif(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "performance")
     set(_EFF_VICTORIOS_EDAC_ENABLE OFF)
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP OFF)
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA OFF)
@@ -44,7 +99,7 @@ elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "performance")
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP OFF)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR OFF)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX OFF)
-elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "aging_ram")
+elseif(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "aging_ram")
     set(_EFF_VICTORIOS_EDAC_ENABLE ON)
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP OFF)
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ON)
@@ -54,7 +109,7 @@ elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "aging_ram")
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP ON)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR OFF)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX ON)
-elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "extreme_assurance")
+elseif(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "extreme_assurance")
     set(_EFF_VICTORIOS_EDAC_ENABLE ON)
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP ON)
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ON)
@@ -154,12 +209,41 @@ add_executable(victorios_host_tests
     tests/host/CmosRtcTest.cpp
     tests/host/CoreReadinessTest.cpp
     tests/host/CredentialsTest.cpp
+    tests/host/CryptoAsymmetricTest.cpp
+    tests/host/CryptoPqTest.cpp
+    tests/host/CryptoSymmetricTest.cpp
     tests/host/CxxAbiLandingTest.cpp
     tests/host/DescriptorsTest.cpp
     tests/host/DynamicLinkTest.cpp
     tests/host/E1000NicTest.cpp
     tests/host/EdacTest.cpp
+    tests/host/EntropyTest.cpp
+    tests/host/AppManifestTest.cpp
+    tests/host/AllocatorHardeningTest.cpp
+    tests/host/BlkCryptoVolumeTest.cpp
+    tests/host/CetPkuTest.cpp
+    tests/host/CoreDomainSchedTest.cpp
+    tests/host/DnssecResolverTest.cpp
+    tests/host/ForwardSecureAuditTest.cpp
+    tests/host/KaslrLayoutTest.cpp
+    tests/host/ManifestConfineTest.cpp
+    tests/host/MerkleVerityTest.cpp
+    tests/host/NetFilterTest.cpp
+    tests/host/NetSynCookieTest.cpp
+    tests/host/NicShmRingTest.cpp
+    tests/host/NtsClientTest.cpp
+    tests/host/PledgePolicyTest.cpp
     tests/host/RedundancyTest.cpp
+    tests/host/SecurityPostureTest.cpp
+    tests/host/SimplexWorkerSupervisorTest.cpp
+    tests/host/SshTransportAuthTest.cpp
+    tests/host/Tls13EngineTest.cpp
+    tests/host/VotedSecurityGateTest.cpp
+    tests/host/WireGuardNoiseTest.cpp
+    tests/host/X509DerVerifierTest.cpp
+    tests/host/SocketCapPolicyTest.cpp
+    tests/host/UnveilTableTest.cpp
+    tests/host/VerifiedBootPolicyTest.cpp
     tests/host/VotedIpcProxyTest.cpp
     tests/host/VotedPosixProxyTest.cpp
     tests/host/VotedVfsProxyTest.cpp
@@ -235,6 +319,7 @@ target_link_libraries(victorios_host_tests PRIVATE GTest::gtest_main)
 set(UEFI_OBJ "${CMAKE_BINARY_DIR}/uefi_main.obj")
 set(UEFI_PAGING_OBJ "${CMAKE_BINARY_DIR}/uefi_paging.obj")
 set(UEFI_PRESCAN_OBJ "${CMAKE_BINARY_DIR}/uefi_prescan.obj")
+set(UEFI_VERIFIED_BOOT_OBJ "${CMAKE_BINARY_DIR}/uefi_verified_boot.obj")
 set(BOOTX64_EFI "${CMAKE_BINARY_DIR}/BOOTX64.EFI")
 
 add_custom_command(
@@ -329,6 +414,34 @@ add_custom_command(
 )
 
 add_custom_command(
+    OUTPUT "${UEFI_VERIFIED_BOOT_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-windows
+        -std=c++23
+        -O2
+        -ffreestanding
+        -fno-exceptions
+        -fno-rtti
+        -fno-stack-protector
+        -mno-stack-arg-probe
+        -fshort-wchar
+        -mno-red-zone
+        -Wall -Wextra -Werror -Wpedantic -Wthread-safety
+        ${POSTURE_COMPILE_DEFS}
+        -I "${CMAKE_SOURCE_DIR}/include"
+        -I "${CMAKE_SOURCE_DIR}/boot/uefi"
+        -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiVerifiedBoot.cpp"
+        -o "${UEFI_VERIFIED_BOOT_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/boot/uefi/EfiVerifiedBoot.cpp"
+        "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/VerifiedBootPolicy.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/sys/SecurityPosture.hpp"
+    COMMENT "Compiling x86_64 UEFI bootloader EfiVerifiedBoot.cpp"
+    VERBATIM
+)
+
+add_custom_command(
     OUTPUT "${BOOTX64_EFI}"
     COMMAND "${LLD_LINK}"
         /subsystem:efi_application
@@ -338,7 +451,8 @@ add_custom_command(
         "${UEFI_OBJ}"
         "${UEFI_PAGING_OBJ}"
         "${UEFI_PRESCAN_OBJ}"
-    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}" "${UEFI_PRESCAN_OBJ}"
+        "${UEFI_VERIFIED_BOOT_OBJ}"
+    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}" "${UEFI_PRESCAN_OBJ}" "${UEFI_VERIFIED_BOOT_OBJ}"
     COMMENT "Linking BOOTX64.EFI"
     VERBATIM
 )
@@ -383,6 +497,9 @@ set(KERNEL_CPP_UNITS
     KernelSignal
     KernelTimerSignal
     KernelExec
+    KernelSecureExec
+    KernelPledge
+    KernelSecurityAudit
     KernelFork
     KernelM6
     KernelSyscall
@@ -412,6 +529,7 @@ set(KERNEL_COMMON_FLAGS
     -Wall -Wextra -Werror -Wpedantic -Wthread-safety
     ${EDAC_COMPILE_DEFS}
     ${REDUNDANCY_COMPILE_DEFS}
+    ${POSTURE_COMPILE_DEFS}
     -I "${CMAKE_SOURCE_DIR}/include"
 )
 
@@ -881,6 +999,10 @@ set(DRV_ELF "${CMAKE_BINARY_DIR}/drv.elf")
 set(BLK_ELF "${CMAKE_BINARY_DIR}/blk.elf")
 set(VFS_ELF "${CMAKE_BINARY_DIR}/vfs.elf")
 set(NET_ELF "${CMAKE_BINARY_DIR}/net.elf")
+set(NICDRV_ELF "${CMAKE_BINARY_DIR}/nicdrv.elf")
+set(TLSD_ELF "${CMAKE_BINARY_DIR}/tlsd.elf")
+set(SSHD_ELF "${CMAKE_BINARY_DIR}/sshd.elf")
+set(WG_ELF "${CMAKE_BINARY_DIR}/wg.elf")
 set(POSIX_ELF "${CMAKE_BINARY_DIR}/posix.elf")
 set(M5CLIENT_ELF "${CMAKE_BINARY_DIR}/m5client.elf")
 set(RAMDISK_TAR "${CMAKE_BINARY_DIR}/ramdisk.tar")
@@ -891,6 +1013,7 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformDevices.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformRuntime.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverRasUsbAudioGpu.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverBosunOverlay.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverInternal.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformRuntime.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/smbus/intel/i801/src/I801Types.cpp"
@@ -947,12 +1070,26 @@ add_user_elf(vfs "${VFS_ELF}" vfsServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsIpcHandlers.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsDevFbInput.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMountProvider.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsUnveilOps.cpp"
 )
 add_user_elf(net "${NET_ELF}" netServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/net/NetSocketCapOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/src/I210Types.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include/net/intel/i210/I210Types.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include/net/intel/i210/I210Driver.hpp"
+)
+add_user_elf(nicdrv "${NICDRV_ELF}" nicDrvServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/nicdrv/NicDrvMain.cpp"
+)
+add_user_elf(tlsd "${TLSD_ELF}" tlsdServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/tlsd/TlsKeyBrokerMain.cpp"
+)
+add_user_elf(sshd "${SSHD_ELF}" sshdServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/sshd/SshdMain.cpp"
+)
+add_user_elf(wg "${WG_ELF}" wgServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/wg/WgMain.cpp"
 )
 add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp"
@@ -970,6 +1107,7 @@ add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPollLockOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPollBatchOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixPathStatOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/posix/PosixSandboxSpawnOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixWaitSignalOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixInternal.hpp"
 )
@@ -1479,8 +1617,10 @@ set(LIBC_PIC_SOURCES
     "posix/Syslog.cpp"
     "loader/LoaderCore.cpp"
     "loader/LoaderDlopen.cpp"
+    "loader/LdsoVerity.cpp"
     "loader/LoaderPhdr.cpp"
     "loader/LoaderAdopt.cpp"
+    "HostedCxxShim.cpp"
 )
 set(LIBC_PIC_OBJS)
 foreach(rel IN LISTS LIBC_PIC_SOURCES)
@@ -1614,11 +1754,13 @@ add_custom_command(
         "${LOADER_ENTRY_O}"
         "${LIBC_OUT_DIR}/pic_LoaderCore.o"
         "${LIBC_OUT_DIR}/pic_LoaderDlopen.o"
+        "${LIBC_OUT_DIR}/pic_LdsoVerity.o"
         "${NATIVE_LIBC_PIC_A}"
     DEPENDS
         "${LOADER_ENTRY_O}"
         "${LIBC_OUT_DIR}/pic_LoaderCore.o"
         "${LIBC_OUT_DIR}/pic_LoaderDlopen.o"
+        "${LIBC_OUT_DIR}/pic_LdsoVerity.o"
         "${NATIVE_LIBC_PIC_A}"
     COMMENT "Linking ld-victorios.so runtime linker"
     VERBATIM
@@ -1921,6 +2063,23 @@ if(VICTORIOS_REDUNDANCY_CONFIG_FILE AND EXISTS "${VICTORIOS_REDUNDANCY_CONFIG_FI
     list(APPEND RAMDISK_EXTRA_DEPENDS "${VICTORIOS_REDUNDANCY_CONFIG_FILE}")
 endif()
 
+set(OS_SPEC_JSON "${CMAKE_BINARY_DIR}/os_spec.json")
+add_custom_command(
+    OUTPUT "${OS_SPEC_JSON}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/gen_os_spec.py"
+        --repo-root "${CMAKE_SOURCE_DIR}"
+        --output "${OS_SPEC_JSON}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/gen_os_spec.py"
+        "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
+        "${CMAKE_SOURCE_DIR}/models/schemas/posture.schema.json"
+        "${CMAKE_SOURCE_DIR}/models/schemas/redundancy.schema.json"
+        "${CMAKE_SOURCE_DIR}/models/schemas/firewall.schema.json"
+        "${CMAKE_SOURCE_DIR}/models/schemas/app_manifest.schema.json"
+    COMMENT "Generating embedded os_spec.json"
+    VERBATIM
+)
+
 add_custom_command(
     OUTPUT "${RAMDISK_TAR}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
@@ -1935,11 +2094,13 @@ add_custom_command(
         --hello-shared "${HELLO_SHARED_ELF}"
         --libhello-so "${LIBHELLO_SO}"
         --hello-dlfcn "${HELLO_DLFCN_ELF}"
-        --reliability-profile "${VICTORIOS_RELIABILITY_PROFILE}"
+        --reliability-profile "${_EFF_VICTORIOS_RELIABILITY_PROFILE}"
+        --os-spec "${OS_SPEC_JSON}"
         ${RAMDISK_EDAC_ARGS}
         ${RAMDISK_REDUNDANCY_ARGS}
     DEPENDS
         "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
+        "${OS_SPEC_JSON}"
         "${HELLO_LIBC_ELF}"
         "${XCU_ELF}"
         "${NATIVE_LIBC_SMOKE_ELF}"
@@ -1956,7 +2117,7 @@ add_custom_command(
 )
 
 add_custom_target(m5_userspace_modules ALL
-    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}"
+    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${NICDRV_ELF}" "${TLSD_ELF}" "${SSHD_ELF}" "${WG_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}"
 )
 
 # ---------------------------------------------------------------------------
@@ -1994,6 +2155,10 @@ add_custom_command(
     COMMAND mcopy -i "${ESP_IMG}" "${BLK_ELF}" ::/EFI/VICTORIOS/blk.elf
     COMMAND mcopy -i "${ESP_IMG}" "${VFS_ELF}" ::/EFI/VICTORIOS/vfs.elf
     COMMAND mcopy -i "${ESP_IMG}" "${NET_ELF}" ::/EFI/VICTORIOS/net.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${NICDRV_ELF}" ::/EFI/VICTORIOS/nicdrv.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${TLSD_ELF}" ::/EFI/VICTORIOS/tlsd.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${SSHD_ELF}" ::/EFI/VICTORIOS/sshd.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${WG_ELF}" ::/EFI/VICTORIOS/wg.elf
     COMMAND mcopy -i "${ESP_IMG}" "${POSIX_ELF}" ::/EFI/VICTORIOS/posix.elf
     COMMAND mcopy -i "${ESP_IMG}" "${M5CLIENT_ELF}" ::/EFI/VICTORIOS/m5client.elf
     COMMAND mcopy -i "${ESP_IMG}" "${RAMDISK_TAR}" ::/EFI/VICTORIOS/ramdisk.tar
@@ -2006,6 +2171,10 @@ add_custom_command(
         "${BLK_ELF}"
         "${VFS_ELF}"
         "${NET_ELF}"
+        "${NICDRV_ELF}"
+        "${TLSD_ELF}"
+        "${SSHD_ELF}"
+        "${WG_ELF}"
         "${POSIX_ELF}"
         "${M5CLIENT_ELF}"
         "${RAMDISK_TAR}"
@@ -2128,8 +2297,39 @@ enable_testing()
 
 add_subdirectory(userspace/drivers)
 add_subdirectory(userspace/libs)
+add_subdirectory(userspace/programs)
 
 add_test(NAME host_unit_tests COMMAND victorios_host_tests)
+
+set(VICTORIOS_Z3_PYTHON "${CMAKE_SOURCE_DIR}/.cache/verify-tools/z3-venv/bin/python")
+if(NOT EXISTS "${VICTORIOS_Z3_PYTHON}")
+    set(VICTORIOS_Z3_PYTHON "${Python3_EXECUTABLE}")
+endif()
+
+add_test(
+    NAME posture_os_spec_test
+    COMMAND "${VICTORIOS_Z3_PYTHON}" -m unittest
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_posture_build.py"
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_os_spec.py"
+        -v
+)
+set_tests_properties(posture_os_spec_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_test(
+    NAME bosun_dataset_test
+    COMMAND "${VICTORIOS_Z3_PYTHON}" -m unittest
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_bosun_dataset.py"
+        -v
+)
+set_tests_properties(bosun_dataset_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_test(
+    NAME constant_time_ast_test
+    COMMAND "${Python3_EXECUTABLE}" -m unittest
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_constant_time_ast.py"
+        -v
+)
+set_tests_properties(constant_time_ast_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_test(
     NAME qemu_uefi_boot_test
@@ -2161,6 +2361,41 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_platform_drivers.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME qemu_verified_boot_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_verified_boot.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME qemu_sandbox_confinement_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_sandbox_confinement.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME qemu_net_firewall_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_net_firewall.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME qemu_transport_security_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_transport_security.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME qemu_intrusion_tolerance_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_intrusion_tolerance.py" "${CMAKE_BINARY_DIR}"
+)
+
+add_test(
+    NAME offline_installer_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/ci/test_offline_installer.py"
+)
+
+add_test(
+    NAME qemu_airgapped_bosun_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_airgapped_bosun.py" "${CMAKE_BINARY_DIR}"
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -2177,6 +2412,13 @@ set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE
 set_tests_properties(qemu_fault_injection_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_i210_net_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_platform_drivers_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_verified_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_sandbox_confinement_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_net_firewall_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_transport_security_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_intrusion_tolerance_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(offline_installer_test PROPERTIES LABELS "unit")
+set_tests_properties(qemu_airgapped_bosun_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)

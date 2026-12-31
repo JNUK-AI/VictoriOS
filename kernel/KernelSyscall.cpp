@@ -341,6 +341,15 @@ static void runGeneralSyscallDispatch(victorios::sched::ThreadControlBlock* cur,
     if (tryInterceptVotedPosixSyscall(cur, frame, outRet)) {
         return;
     }
+    const auto scNum = static_cast<victorios::abi::SyscallNumber>(frame->syscallNumber);
+    if (scNum == victorios::abi::SyscallNumber::Pledge) {
+        outRet = sysPledge(cur, frame);
+        return;
+    }
+    if (checkThreadPledgeTrap(cur, scNum) != 0LL) {
+        outRet = victorios::abi::kErrPerm;
+        return;
+    }
     const bool handled = dispatchHotSyscall(cur, frame, outRet) || dispatchIpcSyscall(cur, frame, outRet)
         || dispatchMmSyscall(cur, frame, outRet) || dispatchCoreProcessSyscall(cur, frame, outRet, checkSignals)
         || dispatchSignalSyscall(cur, frame, outRet) || dispatchDeviceAndSchedSyscall(cur, frame, outRet);

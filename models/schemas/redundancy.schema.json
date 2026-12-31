@@ -1,0 +1,72 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "enabled",
+    "default_heartbeat_ticks",
+    "default_inflight_ticks",
+    "groups"
+  ],
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "default_heartbeat_ticks": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "default_inflight_ticks": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "groups": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "service_id",
+          "voters",
+          "quorum",
+          "standbys",
+          "simplex_fallback"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 31
+          },
+          "service_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          },
+          "voters": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "quorum": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "standbys": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "simplex_fallback": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
 #include "SyscallStubs.hpp"
 #include "victorios/sys/InitSupervision.hpp"
+#include "victorios/sys/ManifestConfine.hpp"
 #include "victorios/sys/RedundancyGroup.hpp"
 
 #include <stdint.h>
@@ -105,6 +106,28 @@ static uint64_t markAllServicesStarted(victorios::sys::InitSupervisor& superviso
     victorios::user::sysExit(0LL);
 }
 
+/// @brief Compile baseline manifest confinement ceilings for supervised Ring-3 servers.
+/// @return True when every core server manifest compiled under active posture policy.
+/// @satisfies VICTORIOS-MAC-003-02
+static bool applyServerManifestCeilings() noexcept
+{
+    const victorios::sys::PosturePolicy posture = victorios::sys::SecurityPostureParser::compileTimePolicy();
+    victorios::sys::AppManifest baseline {};
+    baseline.version    = 1U;
+    baseline.pledgeMask = static_cast<uint32_t>(victorios::sys::ManifestPledgeFlag::Stdio)
+        | static_cast<uint32_t>(victorios::sys::ManifestPledgeFlag::Compute)
+        | static_cast<uint32_t>(victorios::sys::ManifestPledgeFlag::Ipc)
+        | static_cast<uint32_t>(victorios::sys::ManifestPledgeFlag::Clock);
+    victorios::sys::ConfinementBundle bundle {};
+    if (!victorios::sys::compileManifestConfinement(baseline, posture, bundle)) {
+        return false;
+    }
+    static const char kConfineMsg[] = "[VICTORIOS] Init manifest ceilings: OK\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot status banner
+    (void)victorios::user::sysWriteDebug(kConfineMsg, sizeof(kConfineMsg) - 1U);
+    return true;
+}
+
 /// @brief Register default `(V, K, S)` redundancy groups inside `init.elf`.
 /// @param table Target redundancy group table.
 /// @return True when default groups registered cleanly.
@@ -203,7 +226,8 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void initServerEntry
     victorios::sys::InitSupervisor supervisor;
     static victorios::sys::RedundancyGroupTable<4U> groups {};
     groups.reset();
-    if (!registerCoreServices(supervisor) || !registerDefaultRedundancyGroups(groups)) {
+    if (!applyServerManifestCeilings() || !registerCoreServices(supervisor)
+        || !registerDefaultRedundancyGroups(groups)) {
         logInitFailure();
         victorios::user::sysExit(4LL);
     }

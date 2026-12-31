@@ -383,7 +383,9 @@ enum class SyscallNumber : uint64_t {
     /// @brief Copy `(V, K, S)` redundancy telemetry counters into a caller `RedundancyTelemetry` buffer.
     RedundancyInfo = 62ULL,
     /// @brief Refresh the calling replica's kernel redundancy heartbeat and return recommended idle wait ticks.
-    RedundancyHeartbeat = 63ULL
+    RedundancyHeartbeat = 63ULL,
+    /// @brief Narrow the calling thread's irrevocable `pledge` promise mask and capability-rights ceiling.
+    Pledge = 64ULL
 };
 
 /// @brief Read-only software `EDAC` telemetry snapshot returned by `SyscallNumber::EdacInfo`.

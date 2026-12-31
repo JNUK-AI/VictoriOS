@@ -87,6 +87,29 @@ TEST(KernelHeapTest, AllocatesSplitsCoalescesAndExpandsPages)
     EXPECT_FALSE(heap.deallocate(&provider));
 }
 
+TEST(KernelHeapTest, FreelistMaskingQuarantineAndRandomSlot)
+{
+    const uint64_t ptr    = 0xFFFFFFFF81002000ULL;
+    const uint64_t secret = 0xDEADBEEFCAFEBABEULL;
+    const uint64_t slot   = 0xFFFFFFFF81001000ULL;
+    const uint64_t masked = victorios::mm::maskFreelistPtr(ptr, secret, slot);
+    EXPECT_NE(masked, ptr);
+    EXPECT_EQ(victorios::mm::maskFreelistPtr(masked, secret, slot), ptr);
+
+    victorios::mm::HeapQuarantineRing ring {};
+    uint64_t evicted = 0ULL;
+    EXPECT_FALSE(victorios::mm::quarantinePush(ring, 0ULL, evicted));
+    EXPECT_FALSE(victorios::mm::quarantineDrain(ring, evicted));
+    for (size_t i = 1U; i <= victorios::mm::kHeapQuarantineCapacity; ++i) {
+        ASSERT_TRUE(victorios::mm::quarantinePush(ring, static_cast<uint64_t>(i * 0x100U), evicted));
+        EXPECT_EQ(evicted, 0ULL);
+    }
+    ASSERT_TRUE(victorios::mm::quarantinePush(ring, 0x9999ULL, evicted));
+    EXPECT_EQ(evicted, 0x100ULL);
+    EXPECT_EQ(victorios::mm::selectRandomSlot(42ULL, 0U), 0U);
+    EXPECT_LT(victorios::mm::selectRandomSlot(42ULL, 5U), 5U);
+}
+
 TEST(KernelHeapTest, AllocateOwnedAndCreateUniqueManageLifetimesAutomatically)
 {
     MockHeapProvider provider;

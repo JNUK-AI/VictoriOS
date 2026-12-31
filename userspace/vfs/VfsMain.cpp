@@ -490,11 +490,38 @@ bool forwardInputOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcM
 /// @brief Handle `StatFs`, `Sync`, `Rtc`, `SetChroot`, and `Shutdown` requests. @satisfies VICTORIOS-SRV-VFS-001-20
 void handleVfsSystemOps(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept;
 
+namespace victorios::vfs {
+/// @brief Handle `VfsOp::Unveil` adding one subtree rule or locking `badge`'s table.
+int64_t handleVfsUnveil(uint64_t badge, victorios::types::StringView path, uint8_t rights) noexcept;
+} // namespace victorios::vfs
+
+/// @brief Handle `VfsOp::Unveil` requests via `VfsUnveilOps.cpp`. @satisfies VICTORIOS-SRV-VFS-001-21
+static bool handleUnveilIfRequested(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
+{
+    if (op != victorios::ipc::VfsOp::Unveil) {
+        return false;
+    }
+    const uint64_t rawLen    = ctx.req.regs[0];
+    const size_t pathLen     = static_cast<size_t>(rawLen <= victorios::ipc::kIpcDataMax ? rawLen : 0ULL);
+    const uint8_t* const raw = ctx.posixBuf->data;
+    const char* const ptr    = __builtin_bit_cast(const char*, raw);
+    const int64_t rc         = victorios::vfs::handleVfsUnveil(
+        ctx.req.badge, victorios::types::StringView(ptr, pathLen), static_cast<uint8_t>(ctx.req.regs[1]));
+    ctx.rep.regs[0] = static_cast<uint64_t>(rc);
+    return true;
+}
+
+/// @brief Handle pre-dispatch `Unveil` or external mount requests. @satisfies VICTORIOS-SRV-VFS-001-21
+static bool handlePreVfsOp(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
+{
+    return handleUnveilIfRequested(ctx, op) || dispatchExternalMountOp(op, ctx.req, ctx.rep, ctx.posixBuf);
+}
+
 /// @brief Dispatch one VFS IPC request under the exclusive write lock. @satisfies VICTORIOS-SRV-VFS-001-20
 static void dispatchVfsWriteLocked(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
 {
     victorios::sys::ScopedWriteLock<victorios::user::ServerFutexPolicy> writeGuard(ctx.state.vfsLock);
-    if (dispatchExternalMountOp(op, ctx.req, ctx.rep, ctx.posixBuf))
+    if (handlePreVfsOp(ctx, op))
         return;
     if (op == victorios::ipc::VfsOp::Open) {
         handleVfsOpen(ctx);

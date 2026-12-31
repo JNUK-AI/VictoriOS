@@ -96,6 +96,7 @@ package VictoriosIpcProtocol {
         attribute RasGetReport : Integer = 561; // 0x231
         attribute AudioIo : Integer = 562; // 0x232
         attribute GpuCtl : Integer = 563; // 0x233
+        attribute Unveil : Integer = 564; // 0x234
         attribute Shutdown : Integer = 767; // 0x2ff
     }
 

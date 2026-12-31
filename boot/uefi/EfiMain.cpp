@@ -655,6 +655,11 @@ inline void discoverGopFramebuffer(EfiBootServices* bs, victorios::boot::Framebu
     __builtin_unreachable();
 }
 
+/// @brief Pre-exit verified boot gate implemented in `EfiVerifiedBoot.cpp`.
+/// @satisfies VICTORIOS-BOOT-003-02
+EfiStatus runVerifiedBootGate(EfiBootServices* bs, EfiSystemTable* systemTable, uint64_t kernelPhys,
+    uint64_t kernelBytes, victorios::types::Span<const victorios::boot::BootModule> modules) noexcept;
+
 } // namespace uefi::detail
 
 /// @brief UEFI bootloader entry orchestration in the directory-aligned namespace.
@@ -693,6 +698,10 @@ inline EfiStatus runBootloader(EfiHandle imageHandle, EfiSystemTable* systemTabl
 
     detail::discoverGopFramebuffer(bs, ctx.framebuffer);
     detail::collectBootEntropy(bs, ctx.bootEntropy);
+    status = detail::runVerifiedBootGate(bs, systemTable, ctx.kernel.physBase, ctx.kernel.sizeBytes,
+        victorios::types::Span<const victorios::boot::BootModule>(ctx.modules, ctx.moduleCount));
+    if (detail::isError(status))
+        return status;
     detail::printLine(systemTable, u"[VICTORIOS-UEFI] Entering higher-half microkernel...\r\n");
 
     uint64_t mapKey = 0ULL;

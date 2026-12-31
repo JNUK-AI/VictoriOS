@@ -1,5 +1,6 @@
 #pragma once
 
+#include "victorios/sys/SecurityPosture.hpp"
 #include "victorios/types/Freestanding.hpp"
 
 #include <stddef.h>
@@ -664,5 +665,43 @@ private:
         return true;
     }
 };
+
+/// @brief Derive redundancy capability ceilings for a unified deployment posture preset.
+/// @param posture Target posture identifier.
+/// @return Capability descriptor aligned with the preset defaults.
+/// @satisfies VICTORIOS-POSTURE-001-03
+constexpr RedundancyBuildCaps buildCapsForPosture(PostureId posture) noexcept
+{
+    switch (posture) {
+    case PostureId::Workstation:
+        return RedundancyBuildCaps { false, false, false, false };
+    case PostureId::AgingHomelab:
+    case PostureId::InternetService:
+        return RedundancyBuildCaps { true, true, false, true };
+    case PostureId::CriticalInfrastructure:
+        return RedundancyBuildCaps { true, true, true, true };
+    case PostureId::Custom:
+        return defaultRedundancyBuildCaps();
+    default:
+        return defaultRedundancyBuildCaps();
+    }
+}
+
+/// @brief Derive default `(V, K, S)` redundancy configuration for a deployment posture preset.
+/// @param posture Target posture identifier.
+/// @param caps Active compile-time redundancy capability ceilings.
+/// @return Default redundancy runtime configuration clamped to `caps`.
+/// @satisfies VICTORIOS-POSTURE-001-03
+constexpr RedundancyRuntimeConfig defaultRedundancyForPosture(PostureId posture, RedundancyBuildCaps caps) noexcept
+{
+    const RedundancyBuildCaps presetCaps = buildCapsForPosture(posture);
+    const RedundancyBuildCaps effective {
+        .enabled       = caps.enabled && presetCaps.enabled,
+        .allowLockstep = caps.allowLockstep && presetCaps.allowLockstep,
+        .allowTmr      = caps.allowTmr && presetCaps.allowTmr,
+        .allowSimplex  = caps.allowSimplex && presetCaps.allowSimplex,
+    };
+    return RedundancyConfigParser::defaultConfig(effective);
+}
 
 } // namespace victorios::sys

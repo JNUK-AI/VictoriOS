@@ -1,0 +1,73 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "default_action",
+    "enable_urpf",
+    "drop_bogons",
+    "rules"
+  ],
+  "properties": {
+    "default_action": {
+      "type": "string",
+      "enum": [
+        "drop",
+        "allow"
+      ]
+    },
+    "enable_urpf": {
+      "type": "boolean"
+    },
+    "drop_bogons": {
+      "type": "boolean"
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "direction",
+          "protocol",
+          "port",
+          "loopback_only",
+          "action"
+        ],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ingress",
+              "egress"
+            ]
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "tcp",
+              "udp",
+              "icmp"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "loopback_only": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "drop"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -65,6 +65,18 @@ package VictoriosArchitecture {
         doc /* Configurable (V, K, S) redundancy groups providing Active-Standby failover, Dual-Core Lockstep, TMR voting, Simplex fallback, and EDAC UE cutover. */
     }
 
+    part def PostureSubsystem {
+        doc /* Unified deployment posture, manifest schema, and offline build specification subsystem. */
+    }
+
+    part def CryptoSubsystem {
+        doc /* Constant-time classical and post-quantum cryptography suite under include/victorios/crypto/. */
+    }
+
+    part def IntrusionToleranceSubsystem {
+        doc /* Sub-500 ms Simplex worker containment, K-of-V security policy voting, and forward-secure BLAKE3 audit subsystem. */
+    }
+
     part def Microkernel {
         doc /* Higher-half -O2 x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with shared read-only vDSO clock page (seqlock-synchronised), lock-free syscall exit signal check, IF=0 register-only IpcCallFast (59) and timeout-capable IpcReplyRecvFast (60), lock-free non-blocking IrqWait fast path, per-CNode seqlock capability snapshots, direct-switch IPC handoff, O(1) ObjectTable endpoint lookup, 128-slot endpoint queues, 128-entry pending destroy PML4 pool, 136-entry PCID pool, true blocking WaitTid, striped g_vmLocks[16], epoch-gated reclaim, adaptive CPU 0 co-scheduling, same-CPU server FPU deferral, -fstack-protector-strong, %gs:16 cpuId, batched CR3-filtered TLB shootdowns with PCID NOFLUSH switching, per-endpoint L3 locks, multi-core AP scheduling with onCpu handoff, IF=1 g_execLock, g_consoleLock, ElfRoPageCache, lazy CoW zero-page .bss, IpcReplyRecv (58), lockstep CoW cloning, raw full-page ELF loads, per-CPU FS_BASE/CR3 caches, conditional secure-exec SHA-256, cached ELF64 relocations, zeroised 8 kB SharedIpcBuffer pools, etc/skip_selftests, kFlagRelroSealed, 256 MB shared regions, and RLIMIT hard ceilings. */
         port syscall : SyscallPort;
@@ -75,6 +87,9 @@ package VictoriosArchitecture {
         part iommu : IommuController;
         part edac : EdacSubsystem;
         part redundancy : RedundancySubsystem;
+        part posture : PostureSubsystem;
+        part crypto : CryptoSubsystem;
+        part intrusion : IntrusionToleranceSubsystem;
         part syscallAbi : SyscallAbiConstants;
         part vdsoAbi : VdsoAbiConstants;
         part syscalls : SyscallNumbers;
@@ -113,6 +128,13 @@ package VictoriosArchitecture {
         part ops : VfsOps;
     }
 
+    part def NicDriverServer {
+        doc /* Minimal parser-free e1000 DMA driver server (userspace/nicdrv/NicDrvMain.cpp) communicating via bounded NicShmRing. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
     part def NetServer {
         doc /* Network stack server (userspace/net/NetMain.cpp): e1000, loopback sockets, SO_RCVTIMEO forwarding on kErrAgain in NetOp::RecvFrom, and needsHardwareRx bypass for local and AF_UNIX sockets. */
         port syscall : SyscallPort;
@@ -128,6 +150,27 @@ package VictoriosArchitecture {
         part ops : PosixOps;
     }
 
+    part def TlsKeyBrokerServer {
+        doc /* Isolated PKU-protected TLS 1.3 private-key broker daemon (userspace/tlsd/TlsKeyBrokerMain.cpp). */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
+    part def SshServer {
+        doc /* Privilege-separated SSH daemon (userspace/sshd/SshdMain.cpp) confining pre-auth parsing inside a pledged child. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
+    part def WireGuardDaemon {
+        doc /* Authenticated Layer-3 WireGuard Noise_IKpsk2 tunnel daemon (userspace/wg/WgMain.cpp) with silent MAC1 drops. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
     part def UserspaceServers {
         doc /* Isolated static position-independent executable (PIE) Ring-3 system servers with kernel-sealed PT_GNU_RELRO and their IPC/supervision connections. */
         part ipcEndpoint : IpcEndpointLayout;
@@ -137,13 +180,23 @@ package VictoriosArchitecture {
         part blk : BlockServer;
         part vfs : VfsServer;
         part net : NetServer;
+        part nicdrv : NicDriverServer;
         part posix : PosixServer;
+        part tlsd : TlsKeyBrokerServer;
+        part sshd : SshServer;
+        part wg : WireGuardDaemon;
 
         connection PosixToVfs connect posix.ipc to vfs.ipc;
         connection PosixToNet connect posix.ipc to net.ipc;
         connection VfsToDrv connect vfs.ipc to drv.ipc;
         connection VfsToBlk connect vfs.ipc to blk.ipc;
         connection InitSupervisesNet connect init.supervise to net.supervise;
+        connection InitSupervisesNicDrv connect init.supervise to nicdrv.supervise;
+        connection InitSupervisesTlsd connect init.supervise to tlsd.supervise;
+        connection InitSupervisesSshd connect init.supervise to sshd.supervise;
+        connection InitSupervisesWg connect init.supervise to wg.supervise;
+        connection NetToNicDrv connect net.ipc to nicdrv.ipc;
+        connection NetToTlsd connect net.ipc to tlsd.ipc;
         connection InitSupervisesDrv connect init.supervise to drv.supervise;
     }
 
@@ -158,7 +211,7 @@ package VictoriosArchitecture {
     }
 
     part def VerificationHarness {
-        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py) and parallel CTest gate scheduler (CMakeLists.txt) with dependency, QEMU lock, processor slot, and verified matrix reuse controls. */
+        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py), parallel CTest gate scheduler (CMakeLists.txt), and two-tier dataset pipeline (tools/bosun_dataset/) with offline qualification checks. */
     }
 
     part def ExternalUserspaceLibraries {
@@ -173,6 +226,20 @@ package VictoriosArchitecture {
         part speculative : NgramProposerComponent;
         part compute : ComputeHal;
         part opencl : OpenCLComputeBackend;
+    }
+
+    part def ExternalUserspacePrograms {
+        doc /* Manifest-confined Ring-3 advisor programs under userspace/programs/ with zero GPU or external driver edges. */
+        part herald : HeraldProgram;
+        part bosun : BosunProgram;
+    }
+
+    part def HeraldProgram {
+        doc /* CPU-only loopback inference service linking solely gguf, tokenizer, compute, speculative, json, http, and sse. */
+    }
+
+    part def BosunProgram {
+        doc /* Offline diagnostics and verified configuration advisor speaking loopback SSE to Herald. */
     }
 
     part def ExternalUserspaceDrivers {
@@ -191,22 +258,24 @@ package VictoriosArchitecture {
     }
 
     part def ModuleDagSpec {
-        doc /* Acyclic dependency graph across the 15 header modules under include/victorios/. */
+        doc /* Acyclic dependency graph across the 17 header modules under include/victorios/. */
         attribute typesDeps : String = "";
         attribute archDeps : String = "";
         attribute abiDeps : String = "";
         attribute xcuDeps : String = "";
+        attribute cryptoDeps : String = "arch, types";
         attribute schedDeps : String = "abi";
-        attribute bootDeps : String = "types";
+        attribute bootDeps : String = "crypto, types";
         attribute smpDeps : String = "types";
         attribute ipcDeps : String = "abi, sched, types";
-        attribute libcDeps : String = "abi, ipc, types";
+        attribute libcDeps : String = "abi, crypto, ipc, types";
         attribute mmDeps : String = "abi, boot, ipc, sched, types";
         attribute halDeps : String = "mm, types";
-        attribute sysDeps : String = "abi, arch, ipc, mm, sched, types";
-        attribute fsDeps : String = "abi, sys, types";
-        attribute netDeps : String = "abi, sys, types";
-        attribute elfDeps : String = "abi, fs, mm, sched, sys, types";
+        attribute sysDeps : String = "abi, arch, crypto, ipc, mm, sched, types";
+        attribute fsDeps : String = "abi, crypto, mm, sys, types";
+        attribute netDeps : String = "abi, crypto, sys, types";
+        attribute tlsDeps : String = "abi, crypto, net, sys, types";
+        attribute elfDeps : String = "abi, crypto, fs, mm, sched, sys, types";
     }
 
     part def VictoriOsSystem {
@@ -219,6 +288,7 @@ package VictoriosArchitecture {
         part userland : PosixUserland;
         part verificationHarness : VerificationHarness;
         part libs : ExternalUserspaceLibraries;
+        part programs : ExternalUserspacePrograms;
         part drivers : ExternalUserspaceDrivers;
     }
 

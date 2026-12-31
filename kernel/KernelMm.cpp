@@ -94,6 +94,8 @@ int64_t handleVmMap(victorios::sched::ThreadControlBlock* cur, const victorios::
     }
     const bool writable   = (frame->arg2 & 2ULL) != 0ULL;
     const bool executable = (frame->arg2 & 4ULL) != 0ULL;
+    if (verifyProtExecMapping(writable, executable, false) != 0LL)
+        return victorios::abi::kErrPermission;
     const uint64_t alignedBytes
         = (frame->arg1 + victorios::mm::kPageSize4K - 1ULL) & ~(victorios::mm::kPageSize4K - 1ULL);
     if ((frame->arg0 != 0ULL) && victorios::mm::overlapsProtectedVdso(frame->arg0, alignedBytes)) {
@@ -142,9 +144,8 @@ int64_t handleVmUnmap(
     if ((frame->arg1 == 0ULL) || (frame->arg1 > (victorios::mm::kUserMmapLimit - victorios::mm::kUserMmapBase))) {
         return victorios::abi::kErrInvalidArg;
     }
-    if (victorios::mm::overlapsProtectedVdso(frame->arg0, frame->arg1)) {
+    if (victorios::mm::overlapsProtectedVdso(frame->arg0, frame->arg1))
         return victorios::abi::kErrPermission;
-    }
     victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
     uint64_t unmappedPages = 0ULL;
     bool ok                = false;
@@ -187,9 +188,9 @@ int64_t handleVmProtect(
             frame->arg1, prot, victorios::mm::kUserMmapLimit - victorios::mm::kUserMmapBase)) {
         return victorios::abi::kErrInvalidArg;
     }
-    if (victorios::mm::overlapsProtectedVdso(frame->arg0, frame->arg1)) {
+    if (victorios::mm::overlapsProtectedVdso(frame->arg0, frame->arg1)
+        || (verifyProtExecMapping((prot & 2ULL) != 0ULL, (prot & 4ULL) != 0ULL, false) != 0LL))
         return victorios::abi::kErrPermission;
-    }
     victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
     bool permDenied = false;
     bool ok         = false;
@@ -202,10 +203,7 @@ int64_t handleVmProtect(
             },
             &permDenied);
     }
-    if (!ok) {
-        return permDenied ? victorios::abi::kErrPermission : victorios::abi::kErrNoMem;
-    }
-    return 0LL;
+    return ok ? 0LL : (permDenied ? victorios::abi::kErrPermission : victorios::abi::kErrNoMem);
 }
 
 /// @brief Resolve the target process signal table index for `SetRlimit*` syscalls.

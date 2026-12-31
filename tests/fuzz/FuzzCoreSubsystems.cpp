@@ -1,3 +1,4 @@
+#include "victorios/boot/KaslrLayout.hpp"
 #include "victorios/elf/PhdrWalkOps.hpp"
 #include "victorios/elf/UserStack.hpp"
 #include "victorios/fs/Ext2Fs.hpp"
@@ -7,6 +8,7 @@
 #include "victorios/hal/Ps2Mouse.hpp"
 #include "victorios/hal/Vt100Terminal.hpp"
 #include "victorios/libc/Allocator.hpp"
+#include "victorios/libc/AllocatorHardening.hpp"
 #include "victorios/libc/MadviseOps.hpp"
 #include "victorios/libc/PatternOps.hpp"
 #include "victorios/libc/PrintfScanf.hpp"
@@ -14,7 +16,10 @@
 #include "victorios/net/NetStack.hpp"
 #include "victorios/net/ScmRightsOps.hpp"
 #include "victorios/sys/DispatchGuards.hpp"
+#include "victorios/sys/ForwardSecureAudit.hpp"
 #include "victorios/sys/PollBatchOps.hpp"
+#include "victorios/sys/SimplexWorkerSupervisor.hpp"
+#include "victorios/sys/VotedSecurityGate.hpp"
 
 #include <assert.h>
 #include <stdarg.h>
@@ -373,7 +378,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode     = static_cast<uint8_t>(data[0] % 8U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 9U);
     const uint8_t* payload = data + 1U;
     const size_t len       = size - 1U;
 
@@ -510,6 +515,43 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     case 7U: {
         fuzzCoreReadinessSubsystems(payload, len);
+        break;
+    }
+    case 8U: {
+        victorios::libc::UserQuarantineRing ring {};
+        ring.reset();
+        uintptr_t evicted = 0U;
+        for (size_t i = 0U; i < len && i < 40U; ++i) {
+            (void)ring.push(static_cast<uintptr_t>(payload[i]) + 1U, evicted);
+        }
+        while (ring.drain(evicted)) {}
+        uint8_t entropy[32] {};
+        for (size_t i = 0U; i < 32U && i < len; ++i) {
+            entropy[i] = payload[i];
+        }
+        const uint64_t sizes[victorios::boot::kKaslrSectionCount] { 4096ULL, 8192ULL, 4096ULL, 12288ULL };
+        victorios::boot::KaslrSectionMap kmap {};
+        if (victorios::boot::deriveKaslrOffsets(entropy, sizes, kmap)) {
+            assert(victorios::boot::verifyNoSectionOverlap(kmap));
+        }
+        break;
+    }
+    case 9U: {
+        victorios::sys::VoteBallot ballot {};
+        victorios::sys::resetVoteRound(ballot, victorios::sys::PolicyMutation::Firewall, static_cast<uint64_t>(len));
+        (void)victorios::sys::submitPolicyVote(
+            ballot, static_cast<uint8_t>(payload[0] & 3U), static_cast<uint64_t>(len));
+        assert(!victorios::sys::commitQuorumMutation(ballot));
+        victorios::sys::AuditEpochState audit {};
+        uint8_t mac[32] {};
+        if (victorios::sys::appendAuditRecord(
+                audit, victorios::sys::AuditEventKind::FirewallDrop, static_cast<uint32_t>(len), mac)) {
+            assert(audit.epoch == 1ULL);
+        }
+        char line[64] {};
+        assert(victorios::sys::formatBosunDenialLine(
+                   victorios::sys::AuditEventKind::FirewallDrop, static_cast<uint32_t>(len), line, sizeof(line))
+            > 0U);
         break;
     }
     default: {

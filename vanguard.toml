@@ -242,7 +242,8 @@ gates = ["format", "ste100", "code-standards", "dag"]
 gates = ["commit-report"]
 
 [hooks.pre_push]
-gates = ["doxygen", "coverage", "sanitisers", "sysml-verify"]
+# Run sanitisers before doxygen so in-process Clang AST JSON parsing does not inflate inherited Linux ru_maxrss past libFuzzer's 2048 MB RSS limit.
+gates = ["sanitisers", "coverage", "doxygen", "sysml-verify"]
 build_dir = "build"
 
 [commit_report]
@@ -586,13 +587,17 @@ python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
     "tools/bench_drivers.py",
+    "tools/bosun_dataset",
+    "tools/check_constant_time_ast.py",
     "tools/check_dev_env.py",
     "tools/gen_math_tables.py",
+    "tools/gen_os_spec.py",
     "tools/make_ramdisk.py",
     "tools/posix_conformance_runner.py",
     "tools/run_qemu.py",
     "tools/verify_posix_compliance.py",
     "tools/verify_posix_conformance.py",
+    "tools/verify_posture_z3.py",
     "tools/victorios_verify_hooks.py",
     "tests/qemu",
     "verification/smt",
@@ -690,6 +695,12 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigne
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
+name = "fuzz_crypto"
+source = "tests/fuzz/FuzzCrypto.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1280", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
 name = "fuzz_sse"
 source = "userspace/libs/sse/verification/fuzz/fuzz_sse.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
@@ -720,10 +731,71 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigne
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
+name = "fuzz_raw_ethernet"
+source = "tests/fuzz/FuzzRawEthernet.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1536", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_x509_tls"
+source = "tests/fuzz/FuzzX509Tls.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_ssh_wire"
+source = "tests/fuzz/FuzzSshWire.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_dns_frames"
+source = "tests/fuzz/FuzzDnsFrames.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
 name = "fuzz_gk107gl_vbios"
 source = "userspace/drivers/gpu/nvidia/gk107gl/verification/fuzz/fuzz_gk107gl_vbios.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.test_suites]]
+name = "sanitizer_host_crypto_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "tests/host/AllocatorHardeningTest.cpp",
+    "tests/host/BlkCryptoVolumeTest.cpp",
+    "tests/host/CetPkuTest.cpp",
+    "tests/host/CoreDomainSchedTest.cpp",
+    "tests/host/CryptoAsymmetricTest.cpp",
+    "tests/host/CryptoPqTest.cpp",
+    "tests/host/CryptoSymmetricTest.cpp",
+    "tests/host/EntropyTest.cpp",
+    "tests/host/DnssecResolverTest.cpp",
+    "tests/host/ForwardSecureAuditTest.cpp",
+    "tests/host/KaslrLayoutTest.cpp",
+    "tests/host/ManifestConfineTest.cpp",
+    "tests/host/MerkleVerityTest.cpp",
+    "tests/host/NetFilterTest.cpp",
+    "tests/host/NetSynCookieTest.cpp",
+    "tests/host/NicShmRingTest.cpp",
+    "tests/host/NtsClientTest.cpp",
+    "tests/host/PledgePolicyTest.cpp",
+    "tests/host/SimplexWorkerSupervisorTest.cpp",
+    "tests/host/SocketCapPolicyTest.cpp",
+    "tests/host/SshTransportAuthTest.cpp",
+    "tests/host/Tls13EngineTest.cpp",
+    "tests/host/UnveilTableTest.cpp",
+    "tests/host/VotedSecurityGateTest.cpp",
+    "tests/host/WireGuardNoiseTest.cpp",
+    "tests/host/X509DerVerifierTest.cpp",
+    "tests/host/VerifiedBootPolicyTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "sanitizer_host_tests"
@@ -731,6 +803,7 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integ
 sources = [
     "tests/host/AcpiIoApicTest.cpp",
     "tests/host/AhciBlockTest.cpp",
+    "tests/host/AppManifestTest.cpp",
     "tests/host/BootBadRamTest.cpp",
     "tests/host/BootInfoTest.cpp",
     "tests/host/CapabilityTest.cpp",
@@ -740,6 +813,7 @@ sources = [
     "tests/host/E1000NicTest.cpp",
     "tests/host/EdacTest.cpp",
     "tests/host/RedundancyTest.cpp",
+    "tests/host/SecurityPostureTest.cpp",
     "tests/host/VotedIpcProxyTest.cpp",
     "tests/host/VotedPosixProxyTest.cpp",
     "tests/host/VotedVfsProxyTest.cpp",
@@ -1162,6 +1236,7 @@ test_suites = []
 fuzz_targets = [
     { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
     { name = "fuzz_core_subsystems", kind = "stateful_differential", source = "tests/fuzz/FuzzCoreSubsystems.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"] },
+    { name = "fuzz_crypto", source = "tests/fuzz/FuzzCrypto.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1280", "-close_fd_mask=3"] },
 ]
 
 [[testing.gates]]
@@ -1191,8 +1266,12 @@ scan_roots = [
     "userspace/lib",
     "userspace/drivers",
     "userspace/libs",
+    "tools/bosun_dataset",
+    "tools/check_constant_time_ast.py",
+    "tools/gen_os_spec.py",
     "tools/make_ramdisk.py",
     "tools/run_qemu.py",
+    "tools/verify_posture_z3.py",
     "tools/victorios_verify_hooks.py",
 ]
 
@@ -1267,6 +1346,10 @@ cpp_roots = [
     "userspace/libs/diagram/src",
     "userspace/libs/wsbc/src",
     "userspace/libs/opencl/src",
+    "userspace/programs/herald/include",
+    "userspace/programs/herald/src",
+    "userspace/programs/bosun/include",
+    "userspace/programs/bosun/src",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/smbus/intel/i801/src",
     "userspace/drivers/storage/intel/c610_ahci/include",
@@ -1308,6 +1391,8 @@ include_dirs = [
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "build/userspace/libs/opencl/generated",
+    "userspace/programs/herald/include",
+    "userspace/programs/bosun/include",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/storage/intel/c610_ahci/include",
     "userspace/drivers/net/intel/i210/include",
@@ -1370,6 +1455,9 @@ architecture_modules = [
     "diagram",
     "wsbc",
     "opencl",
+    "herald",
+    "herald_app",
+    "bosun",
     "generic",
     "x86_64",
     "amd",

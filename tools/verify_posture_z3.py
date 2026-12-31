@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Verify posture, redundancy, firewall, and manifest bundles using Z3."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import sys
+from typing import Any
+
+import z3
+
+POSTURE_RAM_FLOORS_MB: dict[str, int] = {
+    "custom": 512,
+    "workstation": 512,
+    "aging_homelab": 1536,
+    "internet_service": 2048,
+    "critical_infrastructure": 4096,
+}
+
+
+def check_ram_floor(posture: dict[str, Any], redundancy: dict[str, Any]) -> list[str]:
+    """Reject host RAM values below the posture floor or TMR plus replica_crc budget."""
+    posture_name = str(posture.get("posture", "custom"))
+    if posture_name not in POSTURE_RAM_FLOORS_MB:
+        return [f"unknown posture '{posture_name}'"]
+    host_ram = int(posture.get("host_ram_mb", 0))
+    base_floor = POSTURE_RAM_FLOORS_MB[posture_name]
+    groups = redundancy.get("groups", [])
+    has_tmr = bool(redundancy.get("enabled", False)) and any(int(g.get("voters", 0)) >= 3 for g in groups)
+    edac_replica_mb = 512 if posture_name in ("aging_homelab", "internet_service", "critical_infrastructure") else 0
+    tmr_overhead_mb = 1024 if has_tmr else 0
+    required_mb = max(base_floor, 512 + edac_replica_mb + tmr_overhead_mb)
+
+    ram_var = z3.Int("host_ram_mb")
+    solver = z3.Solver()
+    solver.add(ram_var == host_ram)
+    solver.add(ram_var >= required_mb)
+    if solver.check() != z3.sat:
+        return [f"host_ram_mb={host_ram} MB violates required floor {required_mb} MB for '{posture_name}'"]
+    return []
+
+
+def check_quorum_bounds(redundancy: dict[str, Any]) -> list[str]:
+    """Reject redundancy group tuples violating 1 <= K <= V, 2K > V, or V + S <= 4."""
+    errors: list[str] = []
+    groups = redundancy.get("groups", [])
+    if len(groups) > 8:
+        return [f"group count {len(groups)} exceeds maximum 8"]
+    for idx, group in enumerate(groups):
+        v_var, k_var, s_var = z3.Ints(f"v_{idx} k_{idx} s_{idx}")
+        solver = z3.Solver()
+        solver.add(
+            v_var == int(group.get("voters", 0)),
+            k_var == int(group.get("quorum", 0)),
+            s_var == int(group.get("standbys", 0)),
+            v_var >= 1,
+            v_var <= 4,
+            k_var >= 1,
+            k_var <= v_var,
+            2 * k_var > v_var,
+            s_var >= 0,
+            v_var + s_var <= 4,
+        )
+        if solver.check() != z3.sat:
+            errors.append(
+                f"group '{group.get('name', idx)}' violates quorum invariants "
+                f"(V={group.get('voters')}, K={group.get('quorum')}, S={group.get('standbys')})"
+            )
+    return errors
+
+
+def _has_matching_firewall_allow(sock: dict[str, Any], rules: list[dict[str, Any]]) -> bool:
+    """Return True when one firewall rule permits the declared inbound listener."""
+    for rule in rules:
+        if (
+            rule.get("action") == "allow"
+            and rule.get("direction") == "ingress"
+            and rule.get("protocol") == sock.get("protocol")
+            and int(rule.get("port", -1)) == int(sock.get("port", -2))
+            and (not bool(rule.get("loopback_only", False)) or bool(sock.get("loopback_only", False)))
+        ):
+            return True
+    return False
+
+
+def check_listener_firewall(
+    posture: dict[str, Any],
+    firewall: dict[str, Any],
+    manifest: dict[str, Any],
+) -> list[str]:
+    """Reject public listeners prohibited by loopback-only or default-deny firewall rules."""
+    errors: list[str] = []
+    fw_mode = str(posture.get("firewall_mode", "permissive"))
+    default_action = str(firewall.get("default_action", "allow"))
+    rules = firewall.get("rules", [])
+    for sock in manifest.get("sockets", []):
+        if sock.get("direction") != "inbound" or bool(sock.get("loopback_only", False)):
+            continue
+        is_allowed = z3.Bool("listener_allowed")
+        rule_ok = _has_matching_firewall_allow(sock, rules)
+        strict_deny = fw_mode == "manifest_default_deny" or default_action == "drop"
+        solver = z3.Solver()
+        solver.add(is_allowed == z3.BoolVal(True if not strict_deny else rule_ok))
+        solver.add(is_allowed)
+        if solver.check() != z3.sat:
+            errors.append(
+                f"public inbound listener {sock.get('protocol')}:{sock.get('port')} "
+                f"contradicts firewall mode '{fw_mode}' (default_action='{default_action}')"
+            )
+    return errors
+
+
+def verify_posture_bundle(
+    posture: dict[str, Any],
+    redundancy: dict[str, Any],
+    firewall: dict[str, Any],
+    manifest: dict[str, Any],
+) -> list[str]:
+    """Validate one posture, redundancy, firewall, and manifest bundle via Z3."""
+    errors: list[str] = []
+    errors.extend(check_ram_floor(posture, redundancy))
+    errors.extend(check_quorum_bounds(redundancy))
+    errors.extend(check_listener_firewall(posture, firewall, manifest))
+    return errors
+
+
+def _load_json(path: pathlib.Path) -> dict[str, Any]:
+    """Load one JSON object file from disk."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected JSON object")
+    return data
+
+
+def _run_self_test() -> int:
+    """Execute built-in positive and negative Z3 posture checks."""
+    good_posture = {"posture": "critical_infrastructure", "host_ram_mb": 4096, "firewall_mode": "manifest_default_deny"}
+    good_redund = {"enabled": True, "groups": [{"name": "net", "service_id": 3, "voters": 3, "quorum": 2, "standbys": 1}]}
+    good_fw = {"default_action": "drop", "rules": [{"direction": "ingress", "protocol": "tcp", "port": 443, "loopback_only": False, "action": "allow"}]}
+    good_manifest = {"name": "tlsd", "sockets": [{"protocol": "tcp", "direction": "inbound", "port": 443, "loopback_only": False}]}
+    if verify_posture_bundle(good_posture, good_redund, good_fw, good_manifest):
+        print("[FAIL] self-test rejected valid bundle", file=sys.stderr)
+        return 1
+    bad_posture = {"posture": "aging_homelab", "host_ram_mb": 1536, "firewall_mode": "manifest_default_deny"}
+    bad_errors = verify_posture_bundle(bad_posture, good_redund, {"default_action": "drop", "rules": []}, good_manifest)
+    if len(bad_errors) < 2:
+        print(f"[FAIL] self-test missed expected contradictions: {bad_errors}", file=sys.stderr)
+        return 1
+    print("[PASS] verify_posture_z3 self-test passed")
+    return 0
+
+
+def _parse_args() -> argparse.Namespace:
+    """Parse CLI arguments for Z3 posture bundle verification."""
+    parser = argparse.ArgumentParser(description="Reject contradictory VictoriOS postures via Z3.")
+    parser.add_argument("--posture", type=pathlib.Path)
+    parser.add_argument("--redundancy", type=pathlib.Path)
+    parser.add_argument("--firewall", type=pathlib.Path)
+    parser.add_argument("--manifest", type=pathlib.Path)
+    parser.add_argument("--self-test", action="store_true")
+    return parser.parse_args()
+
+
+def main() -> int:
+    """CLI entry point for posture contradiction checking."""
+    args = _parse_args()
+    if args.self_test:
+        return _run_self_test()
+    if not (args.posture and args.redundancy and args.firewall and args.manifest):
+        print("[FAIL] specify --posture, --redundancy, --firewall, and --manifest (or --self-test)", file=sys.stderr)
+        return 2
+    errors = verify_posture_bundle(
+        _load_json(args.posture),
+        _load_json(args.redundancy),
+        _load_json(args.firewall),
+        _load_json(args.manifest),
+    )
+    if errors:
+        for err in errors:
+            print(f"[FAIL] {err}", file=sys.stderr)
+        return 1
+    print("[PASS] posture bundle satisfies all Z3 invariants")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

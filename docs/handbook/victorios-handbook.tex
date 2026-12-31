@@ -38,8 +38,8 @@
     urlcolor=victTeal,
     pdftitle={Extreme Reliability, When You Need It: The VictoriOS Manifesto and Living Assurance Handbook (v\handbookVersion)},
     pdfauthor={Jonathan Noble / JNUK-AI},
-    pdfsubject={Model-Checked Microkernel, Software RAM EDAC, and (V, K, S) Redundancy Groups},
-    pdfkeywords={VictoriOS, \handbookDocId, v\handbookVersion, SysML v2, Software EDAC, Redundancy Groups}
+    pdfsubject={Model-Checked Microkernel, Software RAM EDAC, (V, K, S) Redundancy, Internet-Grade Security, and Airgapped Bosun Advisor},
+    pdfkeywords={VictoriOS, \handbookDocId, v\handbookVersion, SysML v2, Software EDAC, Redundancy Groups, Post-Quantum Crypto, Bosun}
 }
 
 % ---- Callout boxes ----
@@ -151,8 +151,9 @@
     {\large\color{victSlate}
     A rigorous engineering blueprint connecting \code{SysML v2} requirements,\\
     formal proofs, configurable software random-access memory (\code{RAM}) error\\
-    detection and correction (\code{EDAC}), and capability-gated $(V, K, S)$\\
-    redundancy groups across a sovereign vertical computing stack.}\par
+    detection and correction (\code{EDAC}), capability-gated $(V, K, S)$\\
+    redundancy groups, unified deployment postures, verified post-quantum\\
+    security, and an airgapped \code{CPU}-only \code{herald}/\code{bosun} advisor.}\par
 
     \vspace{16mm}
     \begin{principlebox}{Living Document Baseline}
@@ -197,6 +198,7 @@ The file \code{docs/handbook/version.tex} is the single source of truth for the 
     \code{1.3.1} & \code{2026-12-30} & \code{a642e1a+} & Added \code{UEFI} pre-boot RAM screening, kernel \code{.text}/\code{.rodata} \code{CRC-32C} scrubbing, parallel fault-injection execution, and \code{drivers} branch merge baseline (\code{472c3f0}). \\
     \code{1.4.0} & \code{2026-12-31} & \code{c5def70+} & Added slicing-by-4 \code{CRC-32C}, \code{SecDed64} zero-word fast paths, \code{IpcBufSlice} slicing, two-phase idle \code{ColdSeal} re-sealing (\reqid{VICTORIOS-EDAC-003-08}), \code{fork()}/\code{CoW} and stale-\code{TLB} fixes, and 3-profile \code{bench\_reliability\_sweep} medians. \\
     \code{1.4.1} & \code{2026-12-31} & \code{b969073+} & Fixed \code{KVM} \code{-smp 4} \code{ApTrampoline.S} \code{W\^{}X} Accessed-bit fault and \code{SMP} thread/fork slot-reclamation races; added measured \code{KVM} 3-profile reliability sweep tables. \\
+    \code{1.5.0} & \code{2026-12-31} & \code{82fda6f} & Added ten-phase Internet-grade security architecture, unified deployment postures, constant-time and post-quantum cryptography (\code{X25519MLKEM768}, \code{ML-DSA-65}), verified boot and \code{XTS-AES-256} disk \code{AEAD}, \code{CET}/\code{PKU}/\code{VERW} mitigations, \code{pledge}/\code{unveil} confinement, disaggregated \code{nicdrv.elf} and stateful \code{PF}, \code{TLS 1.3}/\code{WireGuard}/\code{SSH}/\code{DNSSEC}/\code{NTS}, Simplex $\le 500\text{ ms}$ containment with ratcheting \code{BLAKE3} \code{/proc/security}, per-commit \code{QLoRA} datasets, and airgapped \code{CPU}-only \code{herald}/\code{bosun} advisor (\code{Qwen3.5-2B}/\code{4B}). \\
     \bottomrule
 \end{tabularx}
 \clearpage
@@ -213,6 +215,8 @@ The file \code{docs/handbook/version.tex} is the single source of truth for the 
 \input{chapters/04_redundancy_groups}
 \input{chapters/05_reliability_mathematics}
 \input{chapters/06_assurance_ladder}
+\input{chapters/07_internet_security}
+\input{chapters/08_bosun_advisor}
 \input{chapters/07_bibliography}
 
 \end{document}

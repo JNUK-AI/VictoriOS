@@ -619,4 +619,50 @@ protected:
     }
 };
 
+/// @brief Reject overlapping IPv4 fragment ranges to defeat teardrop and reassembly smuggling.
+/// @param existStart Existing fragment start byte offset.
+/// @param existEnd Existing fragment exclusive end byte offset.
+/// @param newStart Incoming fragment start byte offset.
+/// @param newEnd Incoming fragment exclusive end byte offset.
+/// @return True when ranges overlap or are malformed and the fragment must drop.
+/// @satisfies VICTORIOS-NET-002-03
+constexpr bool rejectOverlappingFragment(
+    uint32_t existStart, uint32_t existEnd, uint32_t newStart, uint32_t newEnd) noexcept
+{
+    if ((existEnd <= existStart) || (newEnd <= newStart)) {
+        return true;
+    }
+    return (newStart < existEnd) && (existStart < newEnd);
+}
+
+/// @brief Clamp advertised path `MTU` discovery values inside `[576, 1500]` bytes.
+/// @param reportedMtu Raw `ICMP` next-hop `MTU`.
+/// @return Bounded `MTU` byte value obeying `RFC 1191` minimums.
+/// @satisfies VICTORIOS-NET-002-03
+constexpr uint16_t enforcePmtudBounds(uint16_t reportedMtu) noexcept
+{
+    if (reportedMtu < 576U) {
+        return 576U;
+    }
+    if (reportedMtu > 1500U) {
+        return 1500U;
+    }
+    return reportedMtu;
+}
+
+/// @brief Reserve bytes from a bounded IPv4 fragment reassembly memory pool.
+/// @param usedBytes Mutable byte counter tracking active reassembly memory.
+/// @param maxBytes Hard ceiling for reassembly pool usage.
+/// @param requestBytes Incoming fragment payload byte count.
+/// @return True when reserved within `maxBytes`, or false when pool exhausted.
+/// @satisfies VICTORIOS-NET-002-03
+constexpr bool allocateBoundedReasm(size_t& usedBytes, size_t maxBytes, size_t requestBytes) noexcept
+{
+    if ((requestBytes == 0U) || (usedBytes > maxBytes) || (requestBytes > (maxBytes - usedBytes))) {
+        return false;
+    }
+    usedBytes += requestBytes;
+    return true;
+}
+
 } // namespace victorios::net

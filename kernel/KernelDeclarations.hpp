@@ -770,6 +770,21 @@ bool dispatchSignalAuxSyscall(
 bool dispatchDeviceAndSchedSyscall(
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept;
 // KernelEdac.cpp: configurable software RAM EDAC runtime
+/// @brief Enforce mandatory signed-execution checks on `execve` under hardened postures.
+int64_t enforceSecureExec(const victorios::sched::ThreadControlBlock* cur, bool isSignedVerified) noexcept;
+/// @brief Validate anonymous `PROT_EXEC` mappings against hardened execution posture policy.
+int64_t verifyProtExecMapping(bool writable, bool executable, bool isSharedMemory) noexcept;
+/// @brief Reject execution attempts targeting writable or `noexec`-flagged mounts.
+int64_t rejectWritableMountExec(bool isWritableMount, bool isNoExecMount) noexcept;
+/// @brief Narrow the calling thread's irrevocable `pledge` mask and capability ceiling.
+int64_t sysPledge(const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
+/// @brief Reject syscalls disallowed by the caller's locked `pledge` promise mask.
+int64_t checkThreadPledgeTrap(
+    const victorios::sched::ThreadControlBlock* cur, victorios::abi::SyscallNumber num) noexcept;
+/// @brief Propagate a locked parent's `pledge` ceiling monotonically onto a forked child thread.
+bool inheritPledgeOnFork(uint64_t parentTid, uint64_t childTid) noexcept;
+/// @brief Attenuate transferred capability rights against the caller's `pledge` ceiling.
+uint32_t enforceIpcCapCeiling(const victorios::sched::ThreadControlBlock* cur, uint32_t requestedRights) noexcept;
 
 } // namespace victorios::kernel
 

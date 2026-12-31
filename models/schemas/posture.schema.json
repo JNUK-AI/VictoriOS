@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "posture",
+    "security_profile",
+    "host_ram_mb",
+    "require_tpm2",
+    "require_signed_exec",
+    "firewall_mode"
+  ],
+  "properties": {
+    "posture": {
+      "type": "string",
+      "enum": [
+        "custom",
+        "workstation",
+        "aging_homelab",
+        "internet_service",
+        "critical_infrastructure"
+      ]
+    },
+    "security_profile": {
+      "type": "string",
+      "enum": [
+        "baseline",
+        "hardened",
+        "internet",
+        "high_assurance"
+      ]
+    },
+    "host_ram_mb": {
+      "type": "integer",
+      "minimum": 512,
+      "maximum": 1048576
+    },
+    "require_tpm2": {
+      "type": "boolean"
+    },
+    "require_signed_exec": {
+      "type": "boolean"
+    },
+    "firewall_mode": {
+      "type": "string",
+      "enum": [
+        "permissive",
+        "outbound_stateful",
+        "manifest_default_deny"
+      ]
+    }
+  }
+}

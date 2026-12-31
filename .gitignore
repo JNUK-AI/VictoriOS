@@ -5,4 +5,6 @@ build-ci/
 *.elf
 *.img
 .cache/
+.cache/os-dataset/
+build/training/
 __pycache__/

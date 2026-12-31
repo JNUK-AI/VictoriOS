@@ -27,6 +27,7 @@ inline constexpr size_t kChaChaBlockBytes = 64U;
 
 /// @brief Freestanding `RFC` 8439 256-bit `ChaCha20` `CSPRNG` with fast key erasure.
 /// @satisfies POSIX-2024-SEC-001-02
+/// @satisfies VICTORIOS-CRYPTO-004-01
 class EntropyPool {
 public:
     /// @brief Construct an entropy pool with domain-separated initial constants.
@@ -193,11 +194,86 @@ public:
         return val;
     }
 
+    /// @brief Reseed from `x86_64` `RDSEED` hardware entropy with bounded retry limit.
+    /// @param maxRetries Maximum hardware retry attempts (`1..64`).
+    /// @return True when hardware entropy was mixed into the pool, or false when unavailable.
+    bool reseedFromRdseed(uint32_t maxRetries = 16U) noexcept
+    {
+        if (maxRetries == 0U)
+            return false;
+        const uint32_t limit = maxRetries > 64U ? 64U : maxRetries;
+#if defined(__x86_64__) && !defined(__ESBMC__) && !defined(CPROVER)
+        uint32_t eax = 7U;
+        uint32_t ebx = 0U;
+        uint32_t ecx = 0U;
+        uint32_t edx = 0U;
+        asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx) : : "cc");
+        if ((ebx & (1U << 18U)) == 0U)
+            return false;
+        for (uint32_t i = 0U; i < limit; ++i) {
+            uint64_t val = 0ULL;
+            uint8_t ok   = 0U;
+            asm volatile("rdseed %0; setc %1" : "=r"(val), "=qm"(ok) : : "cc");
+            if (ok != 0U) {
+                reseed(val);
+                return true;
+            }
+        }
+        return false;
+#else
+        (void)limit;
+        return false;
+#endif
+    }
+
+    /// @brief Mix an interrupt timestamp jitter sample and vector number into the pool.
+    /// @param tscDelta Timestamp counter delta measured on interrupt entry.
+    /// @param irqVector Hardware interrupt vector identifier.
+    void mixIrqJitter(uint64_t tscDelta, uint32_t irqVector) noexcept
+    {
+        const size_t slot = static_cast<size_t>(jitterCount_ & 7ULL);
+        jitterAccum_[slot] ^= tscDelta ^ (static_cast<uint64_t>(irqVector) << 32U);
+        ++jitterCount_;
+        if ((jitterCount_ & 7ULL) == 0ULL) {
+            uint8_t fold[64] {};
+            for (size_t i = 0U; i < 8U; ++i) {
+                for (size_t b = 0U; b < 8U; ++b)
+                    fold[(i * 8U) + b] = static_cast<uint8_t>((jitterAccum_[i] >> (b * 8U)) & 0xFFULL);
+            }
+            reseedBytes(fold, sizeof(fold));
+            wipeBytes(fold, sizeof(fold));
+            for (size_t i = 0U; i < 8U; ++i)
+                jitterAccum_[i] = 0ULL;
+        }
+    }
+
+    /// @brief Mix boot entropy, timestamp jitter, and optional `RDSEED` hardware entropy.
+    /// @param bootPool Optional pointer to boot-time entropy bytes.
+    /// @param bootLen Byte length of `bootPool`.
+    /// @param tscSample Interrupt timestamp delta.
+    /// @param irqVector Interrupt vector number.
+    void reseedMultiPool(const uint8_t* bootPool, size_t bootLen, uint64_t tscSample, uint32_t irqVector) noexcept
+    {
+        if ((bootPool != nullptr) && (bootLen > 0U))
+            reseedBytes(bootPool, bootLen);
+        mixIrqJitter(tscSample, irqVector);
+        reseed(tscSample ^ (static_cast<uint64_t>(irqVector) << 17U));
+        if (!reseedFromRdseed(8U))
+            reseed(tscSample ^ 0x9E3779B97F4A7C15ULL);
+    }
+
     /// @brief Return total count of seed absorption rounds performed.
     /// @return Monotonic reseed counter.
     constexpr uint64_t reseedCount() const noexcept
     {
         return reseedCount_;
+    }
+
+    /// @brief Return total count of interrupt jitter samples absorbed.
+    /// @return Monotonic jitter sample counter.
+    constexpr uint64_t jitterEventCount() const noexcept
+    {
+        return jitterCount_;
     }
 
 private:
@@ -279,6 +355,10 @@ private:
     uint32_t nonce_[3] { 0x452821E6U, 0x38D01377U, 0xBE5466CFU };
     /// @brief Count of seed absorption operations performed since construction.
     uint64_t reseedCount_ { 0ULL };
+    /// @brief Rolling eight-slot interrupt jitter accumulator flushed into the pool every eight events.
+    uint64_t jitterAccum_[8] {};
+    /// @brief Total interrupt jitter events received since construction.
+    uint64_t jitterCount_ { 0ULL };
 };
 
 } // namespace victorios::sys

@@ -2223,6 +2223,14 @@ add_test(
 set_tests_properties(posture_os_spec_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_test(
+    NAME bosun_dataset_test
+    COMMAND "${VICTORIOS_Z3_PYTHON}" -m unittest
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_bosun_dataset.py"
+        -v
+)
+set_tests_properties(bosun_dataset_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_test(
     NAME qemu_uefi_boot_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_boot.py" "${CMAKE_BINARY_DIR}"
 )

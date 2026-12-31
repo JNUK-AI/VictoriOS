@@ -163,7 +163,7 @@ package VictoriosArchitecture {
     }
 
     part def VerificationHarness {
-        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py) and parallel CTest gate scheduler (CMakeLists.txt) with dependency, QEMU lock, processor slot, and verified matrix reuse controls. */
+        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py), parallel CTest gate scheduler (CMakeLists.txt), and two-tier dataset pipeline (tools/bosun_dataset/) with offline qualification checks. */
     }
 
     part def ExternalUserspaceLibraries {

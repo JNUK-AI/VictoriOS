@@ -169,6 +169,7 @@ bmc_max_mem_mb = 6144
 bmc_timeout_s = 300
 forbid_no_unwinding_assertions = true
 unwinding_waivers = []
+cache = true
 
 [hooks]
 module = "tools/victorios_verify_hooks.py"
@@ -407,10 +408,12 @@ min_file_line_pct = 80.0
 min_file_branch_pct = 60.0
 timeout_s = 180.0
 binary_name = "victorios_host_cov"
+cache = true
 
 [sanitisers]
 compiler = "/usr/bin/clang++"
 timeout_s = 180.0
+cache = true
 require_all_glob = "tests/host/*.cpp"
 include_dirs = [
     "include",
@@ -927,3 +930,5 @@ architecture_modules = [
     "amd",
 ]
 enforce_in_sysml_verify = true
+forbid_maybe_unused_call_discard = true
+enforce_clang_thread_safety = true

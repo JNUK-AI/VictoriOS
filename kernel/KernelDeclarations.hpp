@@ -609,6 +609,15 @@ void configureProtectedServerThread(
 /// @return True when no sibling runs on a CPU and `oldPml4` is safe to free.
 bool drainM6ServerSiblings(uint64_t oldPml4, int64_t exitCode) noexcept;
 
+/// @brief Allocate `M6` IPC resources, reset pools, populate capabilities, and initialise ensemble threads.
+/// @param pageBackend Active physical page backend.
+/// @param userSpace Active `UserAddressSpace` helper.
+/// @param cfg Boot module, ramdisk, and initial command-line configuration.
+/// @param m6Supervisor Active `InitSupervisor` instance to populate.
+/// @return True when all capabilities and threads initialised cleanly.
+bool prepareM6Ensemble(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
+    const M6ProgramConfig& cfg, victorios::sys::InitSupervisor& m6Supervisor) noexcept;
+
 /// @brief Launch the Milestone 6 (`M6`) server ensemble and execute the configured program.
 /// @param pageBackend Active physical page backend.
 /// @param userSpace Active `UserAddressSpace` helper.

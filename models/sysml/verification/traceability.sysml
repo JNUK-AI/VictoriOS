@@ -186,7 +186,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/abi/Syscall.hpp, kernel/KernelSyscall.cpp, kernel/KernelDeviceSyscall.cpp, kernel/KernelSignal.cpp, kernel/KernelTimerSignal.cpp, kernel/KernelM6.cpp, userspace/lib/MemoryOps.cpp, userspace/lib/SyscallStubs.hpp";
+            component = "include/victorios/abi/Syscall.hpp, kernel/KernelSyscall.cpp, kernel/KernelDeviceSyscall.cpp, kernel/KernelSignal.cpp, kernel/KernelTimerSignal.cpp, kernel/KernelM6.cpp, kernel/KernelM6Setup.cpp, userspace/lib/MemoryOps.cpp, userspace/lib/SyscallStubs.hpp";
             smtProof = "";
             bmcProof = "verification/bmc/syscall_abi_bmc.cpp";
             tlaModel = "";
@@ -222,7 +222,7 @@ package VictoriosTraceability {
             subsystem = "SMP";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/hal/AcpiMadt.hpp, include/victorios/boot/BootInfo.hpp, include/victorios/hal/IoApic.hpp, include/victorios/hal/PortIo.hpp, kernel/KernelBss.hpp, kernel/KernelInternal.hpp, kernel/KernelMain.cpp, kernel/KernelIrq.cpp, kernel/KernelSmp.cpp, kernel/KernelSched.cpp, kernel/KernelDeclarations.hpp, kernel/KernelBootServers.cpp, kernel/KernelThreadLifecycle.cpp, kernel/KernelPlatformDevices.cpp, kernel/KernelPlatformDevices.hpp, kernel/KernelPlatformIrqRas.cpp";
+            component = "include/victorios/hal/AcpiMadt.hpp, include/victorios/boot/BootInfo.hpp, include/victorios/hal/IoApic.hpp, include/victorios/hal/PortIo.hpp, kernel/KernelBss.hpp, kernel/KernelBackends.hpp, kernel/KernelInternal.hpp, kernel/KernelMain.cpp, kernel/KernelIrq.cpp, kernel/KernelSmp.cpp, kernel/KernelSched.cpp, kernel/KernelDeclarations.hpp, kernel/KernelBootServers.cpp, kernel/KernelThreadLifecycle.cpp, kernel/KernelPlatformDevices.cpp, kernel/KernelPlatformDevices.hpp, kernel/KernelPlatformIrqRas.cpp";
             smtProof = "";
             bmcProof = "verification/bmc/acpi_madt_bmc.cpp";
             tlaModel = "";
@@ -7785,14 +7785,14 @@ package VictoriosTraceability {
     }
 
     verification def TraceVictoriosAbi00106 {
-        doc /* Traces requirement VICTORIOS-ABI-001-06 to KernelM6.cpp. */
+        doc /* Traces requirement VICTORIOS-ABI-001-06 to KernelM6Setup.cpp. */
         @VerificationTrace {
             requirementId = "VICTORIOS-ABI-001-06";
             parentRequirementId = "VICTORIOS-ABI-001";
             subsystem = "Microkernel";
             status = "audited_tcb";
             targetPhase = "Phase 2";
-            component = "kernel/KernelM6.cpp";
+            component = "kernel/KernelM6Setup.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -7823,14 +7823,14 @@ package VictoriosTraceability {
     }
 
     verification def TraceVictoriosSmp00105 {
-        doc /* Traces requirement VICTORIOS-SMP-001-05 to KernelInternal.hpp. */
+        doc /* Traces requirement VICTORIOS-SMP-001-05 to KernelBackends.hpp. */
         @VerificationTrace {
             requirementId = "VICTORIOS-SMP-001-05";
             parentRequirementId = "VICTORIOS-SMP-001";
             subsystem = "SMP";
             status = "audited_tcb";
             targetPhase = "Phase 2";
-            component = "kernel/KernelInternal.hpp";
+            component = "kernel/KernelBackends.hpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -9538,7 +9538,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/ipc/ServiceProtocol.hpp, kernel/KernelMain.cpp, kernel/KernelM6.cpp";
+            component = "include/victorios/ipc/ServiceProtocol.hpp, kernel/KernelMain.cpp, kernel/KernelM6Setup.cpp";
             smtProof = "";
             bmcProof = "verification/bmc/drv_ipc_bmc.cpp";
             tlaModel = "";
@@ -9588,14 +9588,14 @@ package VictoriosTraceability {
     }
 
     verification def TraceVty00203 {
-        doc /* Traces leaf requirement VICTORIOS-VTY-002-03 to KernelM6.cpp. */
+        doc /* Traces leaf requirement VICTORIOS-VTY-002-03 to KernelM6Setup.cpp. */
         @VerificationTrace {
             requirementId = "VICTORIOS-VTY-002-03";
             parentRequirementId = "VICTORIOS-VTY-002";
             subsystem = "Microkernel";
             status = "audited_tcb";
             targetPhase = "Phase 2";
-            component = "kernel/KernelM6.cpp";
+            component = "kernel/KernelM6Setup.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -9838,7 +9838,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/abi/Syscall.hpp, include/victorios/elf/ExecOps.hpp, libc/src/posix/Process.cpp, kernel/KernelMm.cpp";
+            component = "include/victorios/abi/Syscall.hpp, include/victorios/elf/ExecOps.hpp, libc/src/posix/Process.cpp, kernel/KernelMmSyscalls.cpp";
             smtProof = "verification/smt/cxxabi_landing_smt.py";
             bmcProof = "verification/bmc/cxxabi_landing_bmc.cpp";
             tlaModel = "";
@@ -9907,14 +9907,14 @@ package VictoriosTraceability {
     }
 
     verification def TraceCxxAbi00104 {
-        doc /* Traces leaf requirement VICTORIOS-CXXABI-001-04 to KernelMm.cpp. */
+        doc /* Traces leaf requirement VICTORIOS-CXXABI-001-04 to KernelMmSyscalls.cpp. */
         @VerificationTrace {
             requirementId = "VICTORIOS-CXXABI-001-04";
             parentRequirementId = "VICTORIOS-CXXABI-001";
             subsystem = "Microkernel";
             status = "audited_tcb";
             targetPhase = "Phase 2";
-            component = "kernel/KernelMm.cpp";
+            component = "kernel/KernelMmSyscalls.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -11153,14 +11153,14 @@ package VictoriosTraceability {
     }
 
     verification def TraceSmp00113 {
-        doc /* Traces leaf requirement VICTORIOS-SMP-001-13 to kernel/KernelInternal.hpp. */
+        doc /* Traces leaf requirement VICTORIOS-SMP-001-13 to kernel/KernelBackends.hpp. */
         @VerificationTrace {
             requirementId = "VICTORIOS-SMP-001-13";
             parentRequirementId = "VICTORIOS-SMP-001";
             subsystem = "SMP";
             status = "audited_tcb";
             targetPhase = "Phase 2";
-            component = "kernel/KernelInternal.hpp";
+            component = "kernel/KernelBackends.hpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -17084,7 +17084,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "kernel/KernelEdac.cpp, kernel/KernelEdacBootRo.cpp, kernel/KernelFaultInject.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
+            component = "kernel/KernelEdac.cpp, kernel/KernelEdacScrub.cpp, kernel/KernelEdacBootRo.cpp, kernel/KernelFaultInject.cpp, include/victorios/abi/Syscall.hpp, include/victorios/sys/ProcFs.hpp";
             smtProof = "verification/smt/syscall_bounds_proof.py";
             bmcProof = "verification/bmc/syscall_abi_bmc.cpp";
             tlaModel = "verification/tla/EdacLifecycle.tla";
@@ -17153,14 +17153,14 @@ package VictoriosTraceability {
     }
 
     verification def TraceEdac00304 {
-        doc /* Traces leaf requirement VICTORIOS-EDAC-003-04 to kernel/KernelEdac.cpp. */
+        doc /* Traces leaf requirement VICTORIOS-EDAC-003-04 to kernel/KernelEdacScrub.cpp. */
         @VerificationTrace {
             requirementId = "VICTORIOS-EDAC-003-04";
             parentRequirementId = "VICTORIOS-EDAC-003";
             subsystem = "Microkernel";
             status = "audited_tcb";
             targetPhase = "Phase 2";
-            component = "kernel/KernelEdac.cpp";
+            component = "kernel/KernelEdacScrub.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "verification/tla/EdacLifecycle.tla";

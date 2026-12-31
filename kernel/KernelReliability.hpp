@@ -403,6 +403,12 @@ uint8_t notifyVotedVfsEdacUeUnlocked(KernelState& st, uint64_t pml4Phys) noexcep
 /// @satisfies VICTORIOS-REDUND-005-11
 bool registerVotedVfsInScheduler() noexcept;
 
+/// @brief Acquire the round or outbound VFS CAS lock with `IF=1`, yielding on contention.
+/// @param isRoundLock True to acquire `votedVfsRoundLock`, false for `votedVfsOutboundLock`.
+/// @param cur Active caller thread.
+/// @return True when acquired within bounded ticks and spins.
+bool acquireVfsCasLock(bool isRoundLock, victorios::sched::ThreadControlBlock* cur) noexcept;
+
 /// @brief Intercept an outbound `drv.elf` or `blk.elf` IPC call from a replicated `vfs.elf` slot.
 /// @param cur Calling `vfs.elf` replica thread.
 /// @param cap Proxy endpoint capability snapshot.
@@ -611,6 +617,18 @@ bool isVotedPosixOutboundProxyEndpoint(uint64_t epId) noexcept;
 /// @return True when matching slot `0` or slot `1`.
 /// @satisfies VICTORIOS-REDUND-007-06
 bool isVotedPosixReplicaPml4(uint64_t pml4Phys) noexcept;
+
+/// @brief Acquire the round or outbound POSIX CAS lock with `IF=1`, yielding on contention.
+/// @param isRoundLock True for `roundLock`, false for `outboundLock`.
+/// @param cur Active caller thread.
+/// @return True when acquired within bounded ticks and spins.
+bool acquirePosixCasLock(bool isRoundLock, victorios::sched::ThreadControlBlock* cur) noexcept;
+
+/// @brief Compute `CRC32C` over active `SharedIpcBuffer` regions inside a physical frame.
+/// @param bufPhys Physical frame address.
+/// @param slice Active buffer regions to checksum.
+/// @return Castagnoli `CRC32C` digest (`0` when empty or unmapped).
+uint32_t hashPosixBufSlice(uint64_t bufPhys, const victorios::sys::IpcBufSlice& slice) noexcept;
 
 /// @brief Quarantine the `posix.elf` replica owning `pml4Phys` under `st.redundancyLock`.
 /// @param st Global kernel state owning `redundancyLock`.

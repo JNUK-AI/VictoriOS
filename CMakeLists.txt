@@ -362,7 +362,9 @@ set(KERNEL_CPP_UNITS
     KernelPlatformDevices
     KernelPlatformIrqRas
     KernelMm
+    KernelMmSyscalls
     KernelEdac
+    KernelEdacScrub
     KernelEdacBootRo
     KernelRedundancy
     KernelStandby
@@ -370,8 +372,10 @@ set(KERNEL_CPP_UNITS
     KernelVotedIpc
     KernelVotedIpcLifecycle
     KernelVotedVfs
+    KernelVotedVfsOutbound
     KernelVotedVfsLifecycle
     KernelVotedPosix
+    KernelVotedPosixReplay
     KernelVotedPosixLifecycle
     KernelFaultInject
     KernelSharedMm
@@ -385,6 +389,7 @@ set(KERNEL_CPP_UNITS
     KernelExec
     KernelFork
     KernelM6
+    KernelM6Setup
     KernelSyscall
     KernelDeviceSyscall
     KernelIrq
@@ -506,6 +511,7 @@ add_custom_command(
 )
 
 set(KERNEL_HEADER_DEPENDS
+    "${CMAKE_SOURCE_DIR}/kernel/KernelBackends.hpp"
     "${CMAKE_SOURCE_DIR}/kernel/KernelInternal.hpp"
     "${CMAKE_SOURCE_DIR}/kernel/KernelDeclarations.hpp"
     "${CMAKE_SOURCE_DIR}/kernel/KernelPlatformDevices.hpp"

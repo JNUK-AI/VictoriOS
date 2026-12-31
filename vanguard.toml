@@ -14,7 +14,7 @@ strict_hygiene = true
 
 [traceability]
 normative_ref_fields = ["standard", "volume", "clause", "normType"]
-satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|DRV|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK)-[A-Z0-9.\\-]+\\b"
+satisfies_id_regex = "\\b(?:VICTORIOS|POSIX|DRV|COMP|GGUF|HTTP|JSON|OCL|SPEC|SSE|TOK|TUI|VTOP)-[A-Z0-9.\\-]+\\b"
 valid_planned_phases = ["Phase 2", "Phase 3", "Phase 4", "Phase 5"]
 require_planned_evidence = true
 impl_roots = ["boot", "kernel", "include/victorios", "userspace", "libc", "ports"]
@@ -491,6 +491,18 @@ umbrella_header_dirs = ["userspace/libs/diagram/include"]
 flags = ["-std=c++23", "-I{source_root}/userspace/libs/diagram/include"]
 
 [[doxygen.ast_profiles]]
+name = "userspace_libs_tui"
+tu_dirs = ["userspace/libs/tui/src"]
+umbrella_header_dirs = ["userspace/libs/tui/include"]
+flags = ["-std=c++23", "-I{source_root}/userspace/libs/tui/include"]
+
+[[doxygen.ast_profiles]]
+name = "userspace_programs_vtop"
+tu_dirs = ["userspace/programs/vtop/src"]
+umbrella_header_dirs = ["userspace/programs/vtop/include"]
+flags = ["-std=c++23", "-I{source_root}/userspace/programs/vtop/include", "-I{source_root}/userspace/libs/tui/include"]
+
+[[doxygen.ast_profiles]]
 name = "userspace_libs_wsbc"
 tu_dirs = ["userspace/libs/wsbc/src"]
 umbrella_header_dirs = ["userspace/libs/wsbc/include"]
@@ -581,7 +593,7 @@ british_english_allowlist = [
 ]
 si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md", "docs/quality-gates.md"]
-markdown_dirs = [".agents/skills", "docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "userspace/libs"]
+markdown_dirs = [".agents/skills", "docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "userspace/libs", "userspace/programs"]
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
@@ -598,6 +610,7 @@ python_roots = [
     "verification/smt",
     "userspace/drivers",
     "userspace/libs",
+    "userspace/programs",
 ]
 
 [[ste100.comment_targets]]
@@ -661,6 +674,8 @@ include_dirs = [
     "userspace/libs/compute/include",
     "userspace/libs/compute/kernels",
     "userspace/libs/diagram/include",
+    "userspace/libs/tui/include",
+    "userspace/programs/vtop/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "userspace/drivers/smbus/intel/i801/include",
@@ -958,6 +973,7 @@ flags = [
     "-Wno-overlength-strings",
     "-Iuserspace/libs/opencl/generated",
     "-Ibuild/userspace/libs/opencl/generated",
+    "-I/build/userspace/libs/opencl/generated",
 ]
 sources = [
     "userspace/libs/gguf/src/Reader.cpp",
@@ -1234,7 +1250,7 @@ min_ui_contrast = 3.0
 min_cvd_delta = 30.0
 
 [code_standards]
-python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs", ".agents/skills/driver-development/scripts"]
+python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs", "userspace/programs", ".agents/skills/driver-development/scripts"]
 cpp_roots = [
     "include",
     "boot",
@@ -1262,9 +1278,13 @@ cpp_roots = [
     "userspace/libs/compute/src",
     "userspace/libs/compute/kernels",
     "userspace/libs/diagram/include",
+    "userspace/libs/tui/include",
+    "userspace/programs/vtop/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "userspace/libs/diagram/src",
+    "userspace/libs/tui/src",
+    "userspace/programs/vtop/src",
     "userspace/libs/wsbc/src",
     "userspace/libs/opencl/src",
     "userspace/drivers/smbus/intel/i801/include",
@@ -1305,6 +1325,8 @@ include_dirs = [
     "userspace/libs/compute/include",
     "userspace/libs/compute/kernels",
     "userspace/libs/diagram/include",
+    "userspace/libs/tui/include",
+    "userspace/programs/vtop/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "build/userspace/libs/opencl/generated",
@@ -1368,6 +1390,8 @@ architecture_modules = [
     "speculative",
     "compute",
     "diagram",
+    "tui",
+    "vtop",
     "wsbc",
     "opencl",
     "generic",

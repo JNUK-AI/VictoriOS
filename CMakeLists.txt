@@ -2128,6 +2128,7 @@ enable_testing()
 
 add_subdirectory(userspace/drivers)
 add_subdirectory(userspace/libs)
+add_subdirectory(userspace/programs)
 
 add_test(NAME host_unit_tests COMMAND victorios_host_tests)
 

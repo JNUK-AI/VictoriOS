@@ -39,6 +39,12 @@ inline constexpr std::size_t q40BlockElements { 32 };
 /// @brief Encoded byte size of one `Q4_0` block (`GGUF v3 specification`, `GGUF-003`).
 inline constexpr std::size_t q40BlockBytes { 18 };
 
+/// @brief Number of scalar weights per `Q2_0` asymmetric quantization block (`REQ-019`, `GGUF-003`).
+inline constexpr std::size_t q20BlockElements { 64 };
+
+/// @brief Encoded byte size of one `Q2_0` block (`GGUF v3 specification`, `REQ-019`, `GGUF-003`).
+inline constexpr std::size_t q20BlockBytes { 18 };
+
 /// @brief Number of scalar weights per `Q8_0` legacy quantization block (`REQ-009`, `GGUF-003`).
 inline constexpr std::size_t q80BlockElements { 32 };
 
@@ -127,7 +133,8 @@ enum class TensorType : std::uint32_t {
     IQ2_S   = 22, ///< 2-bit lattice super-block with high bits/scales (256 elems / 82 bytes, `REQ-019`).
     IQ4_XS  = 23, ///< 4-bit non-linear K-quant super-block (256 elems / 136 bytes, `REQ-019`).
     IQ1_M   = 29, ///< 1.75-bit ternary lattice super-block (256 elems / 56 bytes, `REQ-019`).
-    BF16    = 30 ///< 16-bit bfloat16 (1 elem / 2 bytes).
+    BF16    = 30, ///< 16-bit bfloat16 (1 elem / 2 bytes).
+    Q2_0    = 42 ///< 2-bit asymmetric block quant (64 elems / 18 bytes, `REQ-019`).
 };
 
 /// @brief Recoverable GGUF loading, parsing, and bounds-check error codes (`REQ-009`, `GGUF-001`, `GGUF-002`).

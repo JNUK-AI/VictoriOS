@@ -19,6 +19,18 @@ struct BlockQ40 {
 
 static_assert(sizeof(BlockQ40) == q40BlockBytes, "BlockQ40 must be exactly 18 bytes");
 
+/// @brief Binary layout of a 64-element `Q2_0` block (`GGUF v3`, `REQ-019`, `GGUF-003`).
+/// @details Total size is strictly 18 bytes with zero padding (`2 + 16`). Consecutive elements
+///          pack 4 per byte least-significant-bit first with signed offset `-1` (`0->-d, 1->0, 2->+d, 3->+2d`).
+/// @satisfies GGUF-003-04
+struct BlockQ20 {
+    std::uint16_t d { 0 }; ///< FP16 block scale factor.
+    std::uint8_t
+        qs[q20BlockElements / 4] {}; ///< Packed unsigned 2-bit codes (4 weights per byte, least-significant-bit first).
+};
+
+static_assert(sizeof(BlockQ20) == q20BlockBytes, "BlockQ20 must be exactly 18 bytes");
+
 /// @brief Binary layout of a 32-element `Q8_0` block (`GGUF v3`, `REQ-009`, `GGUF-003`).
 /// @details Total size is strictly 34 bytes with zero padding (`2 + 32`). Used by `Qwen3.5-4B`
 ///          MTP projection `blk.32.nextn.eh_proj.weight`.
@@ -190,6 +202,13 @@ void quantizeQ40(std::span<const float, q40BlockElements> input, BlockQ40& block
 /// @param[out] output Output span receiving exactly `32` dequantized floats.
 /// @throws None (noexcept).
 void dequantizeQ40(const BlockQ40& block, std::span<float, q40BlockElements> output) noexcept;
+
+/// @brief Dequantises one 64-element `Q2_0` block into `float` values (`REQ-019`, `GGUF-003`).
+/// @details Matches GGML `dequantize_row_q2_0`: `output[j] = fp16(d) * (q_j - 1)` for 2-bit code `q_j`.
+/// @param[in] block Input 18-byte `Q2_0` block.
+/// @param[out] output Output span receiving exactly `64` dequantised floats.
+/// @throws None (noexcept).
+void dequantizeQ20(const BlockQ20& block, std::span<float, q20BlockElements> output) noexcept;
 
 /// @brief Quantizes 32 floats into one `Q8_0` block (`REQ-009`, `GGUF-003`).
 /// @details Matches the canonical GGML `quantize_row_q8_0_ref` symmetric scaling

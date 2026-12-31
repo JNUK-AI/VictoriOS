@@ -46,6 +46,7 @@ package GgufTypes {
         enum f16;
         enum bf16;
         enum q4_0;
+        enum q2_0;
         enum q8_0;
         enum q4_k;
         enum q5_k;
@@ -143,7 +144,7 @@ package GgufRequirements {
         @NormativeRef {
             'standard' = "GGUF v3";
             volume = "Format Specification";
-            clause = "K-Quant Super-Blocks (Q4_K, Q5_K, Q6_K, IQ4_XS, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, QK_K = 256) and 32-elem blocks (Q8_0, Q4_0, IQ4_NL)";
+            clause = "K-Quant Super-Blocks (Q4_K, Q5_K, Q6_K, IQ4_XS, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, QK_K = 256), 64-elem blocks (Q2_0), and 32-elem blocks (Q8_0, Q4_0, IQ4_NL)";
             normType = "shall";
         }
         subject quant : QuantizationSupportProfile;

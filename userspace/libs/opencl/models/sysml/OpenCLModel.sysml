@@ -946,6 +946,36 @@ package OpenCLRequirements {
         doc /* The OpenCLBackendInternal header in opencl shall provide buffer binding and kernel argument helpers. */
     }
 
+    requirement def <'OCL-002-20'> SmallBlockGenericMoeKernels {
+        @NormativeRef {
+            'standard' = "OpenCL 1.2 / 3.0";
+            volume = "Khronos Standard";
+            clause = "Compact-tile MoE matvec kernels (IQ4_NL 32-elem and Q2_0 64-elem)";
+            normType = "shall";
+        }
+        doc /* Portable OpenCL kernels shall execute small-block expert projections for IQ4_NL and Q2_0 weights. */
+    }
+
+    requirement def <'OCL-005-27'> SmallBlockRdna4MoeKernels {
+        @NormativeRef {
+            'standard' = "AMD RDNA4 ISA";
+            volume = "ISA Reference";
+            clause = "Wave32 compact-tile MoE matvec, tiered, CSR-dedup, and WMMA kernels";
+            normType = "shall";
+        }
+        doc /* RDNA4 OpenCL kernels shall execute small-block expert projections across Wave32, CSR-deduplicated, and WMMA dispatches. */
+    }
+
+    requirement def <'OCL-005-28'> TieredGroupedRdna4MoeKernels {
+        @NormativeRef {
+            'standard' = "AMD RDNA4 ISA";
+            volume = "ISA Reference";
+            clause = "Tiered VRAM and pinned-host expert remap in grouped WMMA and CSR-dedup MoE kernels";
+            normType = "shall";
+        }
+        doc /* RDNA4 grouped MoE kernels shall resolve resident and host-pinned expert weights through optional remap tables. */
+    }
+
 }
 
 package OpenCLBlocks {
@@ -2505,6 +2535,63 @@ package OpenCLVerification {
         }
         objective {
             verify requirement req : OpenCLBackendInternalOCL003Leaf22;
+        }
+    }
+
+    verification def TraceOCL00220 {
+        doc /* Traces leaf requirement OCL-002-20 to userspace/libs/opencl/kernels/generic/Quant.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-002-20";
+            parentRequirementId = "OCL-002";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/generic/Quant.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : SmallBlockGenericMoeKernels;
+        }
+    }
+
+    verification def TraceOCL00527 {
+        doc /* Traces leaf requirement OCL-005-27 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-27";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : SmallBlockRdna4MoeKernels;
+        }
+    }
+
+    verification def TraceOCL00528 {
+        doc /* Traces leaf requirement OCL-005-28 to userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl. */
+        @VerificationTrace {
+            requirementId = "OCL-005-28";
+            parentRequirementId = "OCL-005";
+            subsystem = "opencl";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/opencl/kernels/amd/gfx1200/RDNA4.cl";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/opencl/tests/OpenCLTest.cpp";
+        }
+        objective {
+            verify requirement req : TieredGroupedRdna4MoeKernels;
         }
     }
 }

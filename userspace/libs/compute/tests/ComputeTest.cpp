@@ -1255,6 +1255,43 @@ void testHostQuantDot()
                       reinterpret_cast<const std::byte*>(&iq4), gguf::TensorType::IQ4_XS, vec.data(), cols),
                refDot(iq4Ref.data()), 1e-3F),
         "dotQuantizedRow IQ4_XS");
+
+    // IQ4_NL (32-elem blocks) and Q2_0 (64-elem blocks) across non-256-aligned rows (cols = 640).
+    constexpr std::size_t sbCols = 640;
+    std::vector<float> sbVec(sbCols);
+    for (std::size_t i = 0; i < sbCols; ++i)
+        sbVec[i] = 0.25F * std::cos(static_cast<float>(i) * 0.07F);
+    auto sbRefDot = [&](const float* w) {
+        float acc = 0.0F;
+        for (std::size_t i = 0; i < sbCols; ++i)
+            acc += w[i] * sbVec[i];
+        return acc;
+    };
+    std::vector<gguf::BlockIQ4NL> nlRow(sbCols / gguf::iq4NlBlockElements);
+    std::vector<float> nlRef(sbCols);
+    for (std::size_t b = 0; b < nlRow.size(); ++b) {
+        nlRow[b].d = 0x3400U;
+        for (std::size_t q = 0; q < 16; ++q)
+            nlRow[b].qs[q] = static_cast<std::uint8_t>((b * 13U + q * 7U) & 0xFFU);
+        gguf::dequantizeIQ4NL(nlRow[b], std::span<float, 32>(nlRef.data() + b * 32, 32));
+    }
+    expect(approx(compute::dotQuantizedRow(
+                      reinterpret_cast<const std::byte*>(nlRow.data()), gguf::TensorType::IQ4_NL, sbVec.data(), sbCols),
+               sbRefDot(nlRef.data()), 1e-3F),
+        "dotQuantizedRow IQ4_NL 640");
+
+    std::vector<gguf::BlockQ20> q2Row(sbCols / gguf::q20BlockElements);
+    std::vector<float> q2Ref(sbCols);
+    for (std::size_t b = 0; b < q2Row.size(); ++b) {
+        q2Row[b].d = 0x3800U;
+        for (std::size_t q = 0; q < 16; ++q)
+            q2Row[b].qs[q] = static_cast<std::uint8_t>((b * 29U + q * 17U) & 0xFFU);
+        gguf::dequantizeQ20(q2Row[b], std::span<float, 64>(q2Ref.data() + b * 64, 64));
+    }
+    expect(approx(compute::dotQuantizedRow(
+                      reinterpret_cast<const std::byte*>(q2Row.data()), gguf::TensorType::Q2_0, sbVec.data(), sbCols),
+               sbRefDot(q2Ref.data()), 1e-3F),
+        "dotQuantizedRow Q2_0 640");
 }
 
 /// @brief Tests CSR expert scheduling and grouped MoE dispatch parity (`REQ-008`, `REQ-019`, `COMP-002`, `COMP-003`).
@@ -1346,7 +1383,49 @@ void testGroupedMoeCpuOps()
     for (std::size_t i = 0; i < r1.size(); ++i)
         expect(approx(g1[i], r1[i], 1e-6F), "cpu moeGroupedMatMul IQ4_XS exact match");
 
-    for (auto id : { idBuf, offBuf, slotBuf, xBuf, refOut, grpOut, gQ4, gIq4 })
+    // Tiered hot/cold remap and all-cold remap parity on Q4_K and Q2_0/IQ4_NL.
+    const std::size_t q4ExpBytes = rows * (cols / 256) * sizeof(gguf::BlockQ4K);
+    std::vector<std::byte> q4All(numExperts * q4ExpBytes);
+    std::memcpy(q4All.data(), wq4.data(), q4All.size());
+    std::vector<std::byte> q4Hot(3 * q4ExpBytes);
+    std::memcpy(q4Hot.data(), q4All.data() + 0 * q4ExpBytes, q4ExpBytes);
+    std::memcpy(q4Hot.data() + q4ExpBytes, q4All.data() + 2 * q4ExpBytes, q4ExpBytes);
+    std::memcpy(q4Hot.data() + 2 * q4ExpBytes, q4All.data() + 4 * q4ExpBytes, q4ExpBytes);
+    const std::vector<std::int32_t> mixedRemap { 0, -2, 1, -4, 2, -6 };
+    const std::vector<std::int32_t> coldRemap { -1, -2, -3, -4, -5, -6 };
+    auto gQ4Hot  = *cpu.allocate(q4Hot.size());
+    auto rmMixed = *cpu.allocate(mixedRemap.size() * sizeof(std::int32_t));
+    auto rmCold  = *cpu.allocate(coldRemap.size() * sizeof(std::int32_t));
+    expect(cpu.upload(gQ4Hot, q4Hot).has_value()
+            && cpu.upload(rmMixed, std::as_bytes(std::span(mixedRemap))).has_value()
+            && cpu.upload(rmCold, std::as_bytes(std::span(coldRemap))).has_value(),
+        "upload tiered Q4_K remap test buffers");
+    expect(cpu.moeGroupedFusedSwiGlu({ grpOut, gQ4Hot, gQ4Hot, gguf::TensorType::Q4_K, xBuf, idBuf, offBuf, slotBuf,
+                                         rows, cols, numExperts, active, topK, gQ4, gQ4, rmMixed })
+               .has_value(),
+        "cpu tiered moeGroupedFusedSwiGlu Q4_K mixed ok");
+    const auto t0 = downloadFloats(cpu, grpOut, active * rows);
+    for (std::size_t i = 0; i < r0.size(); ++i)
+        expect(approx(t0[i], r0[i], 1e-6F), "cpu tiered moeGroupedFusedSwiGlu Q4_K mixed match");
+    expect(cpu.moeGroupedFusedSwiGlu({ grpOut, gQ4Hot, gQ4Hot, gguf::TensorType::Q4_K, xBuf, idBuf, offBuf, slotBuf,
+                                         rows, cols, numExperts, active, topK, gQ4, gQ4, rmCold })
+               .has_value(),
+        "cpu tiered moeGroupedFusedSwiGlu Q4_K cold ok");
+    const auto t1 = downloadFloats(cpu, grpOut, active * rows);
+    for (std::size_t i = 0; i < r0.size(); ++i)
+        expect(approx(t1[i], r0[i], 1e-6F), "cpu tiered moeGroupedFusedSwiGlu Q4_K cold match");
+    expect(cpu.moeGroupedMatMul({ grpOut, gQ4Hot, gguf::TensorType::Q4_K, xBuf, idBuf, offBuf, slotBuf, rows, cols,
+                                    numExperts, active, topK, gQ4, rmMixed })
+                .has_value()
+            && cpu.moeMatVec({ refOut, gQ4, gguf::TensorType::Q4_K, xBuf, idBuf, rows, cols, active, false, topK })
+                .has_value(),
+        "cpu tiered moeGroupedMatMul Q4_K mixed ok");
+    const auto rQ4 = downloadFloats(cpu, refOut, active * rows);
+    const auto t2  = downloadFloats(cpu, grpOut, active * rows);
+    for (std::size_t i = 0; i < rQ4.size(); ++i)
+        expect(approx(t2[i], rQ4[i], 1e-6F), "cpu tiered moeGroupedMatMul Q4_K mixed match");
+
+    for (auto id : { idBuf, offBuf, slotBuf, xBuf, refOut, grpOut, gQ4, gIq4, gQ4Hot, rmMixed, rmCold })
         (void)cpu.free(id);
 }
 

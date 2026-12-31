@@ -130,7 +130,7 @@ package ComputeRequirements {
         @NormativeRef {
             'standard' = "GGUF v3";
             volume = "Format Specification";
-            clause = "K-Quant Super-Blocks (Q4_K, Q5_K, Q6_K, QK_K = 256), IQ4_XS (256 elems / 136 B), IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, and Q8_0 (QK8_0 = 32)";
+            clause = "K-Quant Super-Blocks (Q4_K, Q5_K, Q6_K, QK_K = 256), IQ4_XS (256 elems / 136 B), IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, Q2_0 (64 elems / 18 B), IQ4_NL (32 elems / 18 B), and Q8_0 (QK8_0 = 32)";
             normType = "shall";
         }
         subject profile : KernelDispatchProfile;

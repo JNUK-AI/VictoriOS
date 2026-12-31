@@ -22,7 +22,7 @@ struct KernelBinding {
 /// @satisfies OCL-003-04
 struct KernelRegistry {
     /// @brief Generic OpenCL 1.2 kernel bindings resolved for every device profile.
-    static constexpr std::array<KernelBinding, 112> kGenericBindings { {
+    static constexpr std::array<KernelBinding, 114> kGenericBindings { {
         { "herald_add", &OpenCLBackend::m_kAdd },
         { "herald_rms_norm", &OpenCLBackend::m_kRmsNorm },
         { "herald_silu_mul", &OpenCLBackend::m_kSiluMul },
@@ -135,10 +135,12 @@ struct KernelRegistry {
         { "herald_moe_fused_swiglu_iq_sub4", &OpenCLBackend::m_kMoeFusedSwiGluIqSub4 },
         { "herald_moe_matvec_tiered_iq_sub4", &OpenCLBackend::m_kMoeMatVecTieredIqSub4 },
         { "herald_moe_fused_swiglu_tiered_iq_sub4", &OpenCLBackend::m_kMoeFusedSwiGluTieredIqSub4 },
+        { "herald_moe_matvec_qblock", &OpenCLBackend::m_kMoeMatVecQblock },
+        { "herald_moe_matvec_tiered_qblock", &OpenCLBackend::m_kMoeMatVecTieredQblock },
     } };
 
     /// @brief AMD `gfx1200` override bindings replacing generic kernel slots.
-    static constexpr std::array<KernelBinding, 36> kGfx1200Overrides { {
+    static constexpr std::array<KernelBinding, 38> kGfx1200Overrides { {
         { "herald_amd_gfx1200_qsa_select_topk_pools", &OpenCLBackend::m_kQsaSelectTopKPools },
         { "herald_amd_gfx1200_matvec_q4_k", &OpenCLBackend::m_kMatVecQ4K },
         { "herald_amd_gfx1200_matvec_f16", &OpenCLBackend::m_kMatVecF16 },
@@ -175,10 +177,12 @@ struct KernelRegistry {
         { "herald_amd_gfx1200_moe_fused_swiglu_iq_sub4", &OpenCLBackend::m_kMoeFusedSwiGluIqSub4 },
         { "herald_amd_gfx1200_moe_matvec_tiered_iq_sub4", &OpenCLBackend::m_kMoeMatVecTieredIqSub4 },
         { "herald_amd_gfx1200_moe_fused_swiglu_tiered_iq_sub4", &OpenCLBackend::m_kMoeFusedSwiGluTieredIqSub4 },
+        { "herald_amd_gfx1200_moe_matvec_qblock", &OpenCLBackend::m_kMoeMatVecQblock },
+        { "herald_amd_gfx1200_moe_matvec_tiered_qblock", &OpenCLBackend::m_kMoeMatVecTieredQblock },
     } };
 
     /// @brief Additional AMD `gfx1200` specialised kernel bindings.
-    static constexpr std::array<KernelBinding, 49> kGfx1200Extras { {
+    static constexpr std::array<KernelBinding, 51> kGfx1200Extras { {
         { "herald_amd_gfx1200_moe_topk_router", &OpenCLBackend::m_kMoeTopKRouterRDNA4 },
         { "herald_amd_gfx1200_deltanet_prepare", &OpenCLBackend::m_kDeltaPrepareWave },
         { "herald_amd_gfx1200_gated_deltanet_step", &OpenCLBackend::m_kGatedDeltaNetRDNA4 },
@@ -228,6 +232,8 @@ struct KernelRegistry {
         { "herald_amd_gfx1200_moe_dedup_matvec_iq_sub4", &OpenCLBackend::m_kMoeDedupMatVecIqSub4 },
         { "herald_amd_gfx1200_moe_wmma_swiglu_iq_sub4", &OpenCLBackend::m_kMoeWmmaSwiGluIqSub4 },
         { "herald_amd_gfx1200_moe_wmma_iq_sub4", &OpenCLBackend::m_kMoeWmmaIqSub4 },
+        { "herald_amd_gfx1200_moe_wmma_qblock", &OpenCLBackend::m_kMoeWmmaQblock },
+        { "herald_amd_gfx1200_moe_dedup_matvec_qblock", &OpenCLBackend::m_kMoeDedupMatVecQblock },
     } };
 };
 

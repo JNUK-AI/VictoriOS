@@ -4003,6 +4003,248 @@ void testLiveOracleParityIfAvailable(compute::KernelProfile profile)
             for (auto id : { gwX, gwIds, gwOff, gwSl, gwO })
                 (void)gpu.free(id);
         }
+
+        // Small-block MoE types (IQ4_NL 32-elem / Q2_0 64-elem, cols = 640 not divisible by 256).
+        {
+            constexpr std::size_t qR    = 128;
+            constexpr std::size_t qC    = 640;
+            constexpr std::size_t qExp  = 4;
+            constexpr std::size_t qToks = 3;
+            constexpr std::size_t qTopK = 2;
+            constexpr std::size_t qAct  = qToks * qTopK;
+            std::vector<float> qX(qToks * qC);
+            for (std::size_t i = 0; i < qX.size(); ++i)
+                qX[i] = 0.05F * std::sin(static_cast<float>(i) * 0.13F + 0.2F);
+            const std::vector<std::uint32_t> qIds { 0U, 2U, 1U, 3U, 2U, 0U };
+            const std::vector<std::int32_t> qRemap { 0, -1, 1, -1 };
+            auto cqX   = uploadFloats(cpu, qX);
+            auto cqIds = *cpu.allocate(qAct * sizeof(std::uint32_t));
+            auto cqOff = *cpu.allocate((qExp + 1) * sizeof(std::uint32_t));
+            auto cqSl  = *cpu.allocate(qAct * sizeof(std::uint32_t));
+            auto cqO   = *cpu.allocate(qAct * qR * sizeof(float));
+            expect(cpu.upload(cqIds, std::as_bytes(std::span(qIds))).has_value()
+                    && cpu.moeBuildExpertSchedule(cqOff, cqSl, cqIds, qAct, qExp).has_value(),
+                "qblock cpu schedule ok");
+            auto gqX   = uploadFloats(gpu, qX);
+            auto gqIds = *gpu.allocate(qAct * sizeof(std::uint32_t));
+            auto gqRm  = *gpu.allocate(qExp * sizeof(std::int32_t));
+            auto gqOff = *gpu.allocate((qExp + 1) * sizeof(std::uint32_t));
+            auto gqSl  = *gpu.allocate(qAct * sizeof(std::uint32_t));
+            auto gqO   = *gpu.allocate(qAct * qR * sizeof(float));
+            expect(gpu.upload(gqIds, std::as_bytes(std::span(qIds))).has_value()
+                    && gpu.upload(gqRm, std::as_bytes(std::span(qRemap))).has_value()
+                    && gpu.moeBuildExpertSchedule(gqOff, gqSl, gqIds, qAct, qExp).has_value(),
+                "qblock gpu schedule ok");
+            for (const gguf::TensorType qt : { gguf::TensorType::IQ4_NL, gguf::TensorType::Q2_0 }) {
+                const std::size_t bElems = (qt == gguf::TensorType::IQ4_NL) ? 32U : 64U;
+                const std::size_t wBytes = qExp * qR * (qC / bElems) * 18U;
+                std::vector<std::byte> wh(wBytes);
+                for (std::size_t i = 0; i < wBytes; ++i)
+                    wh[i] = static_cast<std::byte>((i * 23U + 11U) & 0xFFU);
+                for (std::size_t off = 0; off < wBytes; off += 18U) {
+                    const std::uint16_t d = (qt == gguf::TensorType::IQ4_NL) ? 0x2C00U : 0x3800U;
+                    std::memcpy(wh.data() + off, &d, sizeof(d));
+                }
+                const std::size_t eBytes = qR * (qC / bElems) * 18U;
+                std::vector<std::byte> wv(2U * eBytes);
+                std::memcpy(wv.data(), wh.data(), eBytes);
+                std::memcpy(wv.data() + eBytes, wh.data() + 2U * eBytes, eBytes);
+                auto cw  = *cpu.allocate(wBytes);
+                auto gw  = *gpu.allocate(wBytes);
+                auto gwv = *gpu.allocate(wv.size());
+                auto gwh = *gpu.allocateTiered(wBytes, compute::MemoryTier::PinnedHostZeroCopy, true);
+                expect(cpu.upload(cw, wh).has_value() && gpu.upload(gw, wh).has_value()
+                        && gpu.upload(gwv, wv).has_value() && gpu.upload(gwh, wh).has_value(),
+                    "qblock upload ok");
+                expect(cpu.moeMatVec({ cqO, cw, qt, cqX, cqIds, qR, qC, qAct, false, qTopK }).has_value()
+                        && gpu.moeMatVec({ gqO, gw, qt, gqX, gqIds, qR, qC, qAct, false, qTopK }).has_value(),
+                    "qblock moeMatVec ok");
+                const std::vector<float> mvRef = downloadFloats(cpu, cqO, qAct * qR);
+                const std::vector<float> mvGot = downloadFloats(gpu, gqO, qAct * qR);
+                checkParity(mvGot, mvRef, "qblock moeMatVec parity", 1e-3F);
+                expect(gpu.moeMatVecTiered({ gqO, gwv, gwh, gqRm, qt, gqX, gqIds, qR, qC, qAct, false, qTopK })
+                           .has_value(),
+                    "qblock moeMatVecTiered ok");
+                checkParity(downloadFloats(gpu, gqO, qAct * qR), mvRef, "qblock moeMatVecTiered parity", 1e-3F);
+                expect(gpu.moeGroupedMatMul({ gqO, gw, qt, gqX, gqIds, gqOff, gqSl, qR, qC, qExp, qAct, qTopK })
+                           .has_value(),
+                    "qblock moeGroupedMatMul ok");
+                float maxRef = 1.0F;
+                for (float v : mvRef)
+                    maxRef = std::max(maxRef, std::abs(v));
+                checkParity(downloadFloats(gpu, gqO, qAct * qR), mvRef, "qblock moeGroupedMatMul parity",
+                    std::max(2e-2F, 5e-3F * maxRef));
+                // Tiered grouped CSR-dedup (small activeCount) and all-cold remap parity.
+                const std::vector<std::int32_t> qColdRemap { -1, -2, -3, -4 };
+                auto gqColdRm = *gpu.allocate(qColdRemap.size() * sizeof(std::int32_t));
+                expect(gpu.upload(gqColdRm, std::as_bytes(std::span(qColdRemap))).has_value(), "qblock cold remap ok");
+                expect(gpu.moeGroupedMatMul(
+                              { gqO, gwv, qt, gqX, gqIds, gqOff, gqSl, qR, qC, qExp, qAct, qTopK, gwh, gqColdRm })
+                           .has_value(),
+                    "qblock tiered moeGroupedMatMul cold ok");
+                checkParity(downloadFloats(gpu, gqO, qAct * qR), mvRef, "qblock tiered moeGroupedMatMul cold parity",
+                    std::max(2e-2F, 5e-3F * maxRef));
+                (void)gpu.free(gqColdRm);
+                (void)cpu.free(cw);
+                (void)gpu.free(gw);
+                (void)gpu.free(gwv);
+                (void)gpu.free(gwh);
+            }
+            for (auto id : { cqX, cqIds, cqOff, cqSl, cqO })
+                (void)cpu.free(id);
+            for (auto id : { gqX, gqIds, gqRm, gqOff, gqSl, gqO })
+                (void)gpu.free(id);
+        }
+
+        // Tiered grouped WMMA (active >= numExperts) and CSR-dedup (active < numExperts) parity on Q4_K, IQ2_S, Q2_0.
+        {
+            constexpr std::size_t tExp  = 8;
+            constexpr std::size_t tR    = 64;
+            constexpr std::size_t tC    = 256;
+            constexpr std::size_t tTopK = 2;
+            const std::vector<std::int32_t> tMixedRm { 0, -2, 1, -4, 2, -6, 3, -8 };
+            auto gRm = *gpu.allocate(tMixedRm.size() * sizeof(std::int32_t));
+            expect(gpu.upload(gRm, std::as_bytes(std::span(tMixedRm))).has_value(), "tiered grouped remap ok");
+            for (const std::size_t tToks : { std::size_t { 3 }, std::size_t { 32 } }) {
+                const std::size_t tAct = tToks * tTopK;
+                std::vector<float> tx(tToks * tC);
+                std::vector<std::uint32_t> tIds(tAct);
+                for (std::size_t i = 0; i < tx.size(); ++i)
+                    tx[i] = 0.04F * std::cos(static_cast<float>(i) * 0.09F);
+                for (std::size_t k = 0; k < tAct; ++k)
+                    tIds[k] = static_cast<std::uint32_t>(k % tExp);
+                auto cX   = uploadFloats(cpu, tx);
+                auto gX   = uploadFloats(gpu, tx);
+                auto cIds = *cpu.allocate(tAct * sizeof(std::uint32_t));
+                auto gIds = *gpu.allocate(tAct * sizeof(std::uint32_t));
+                auto gOff = *gpu.allocate((tExp + 1) * sizeof(std::uint32_t));
+                auto gSl  = *gpu.allocate(tAct * sizeof(std::uint32_t));
+                auto cO   = *cpu.allocate(tAct * tR * sizeof(float));
+                auto gO   = *gpu.allocate(tAct * tR * sizeof(float));
+                expect(cpu.upload(cIds, std::as_bytes(std::span(tIds))).has_value()
+                        && gpu.upload(gIds, std::as_bytes(std::span(tIds))).has_value()
+                        && gpu.moeBuildExpertSchedule(gOff, gSl, gIds, tAct, tExp).has_value(),
+                    "tiered grouped schedule ok");
+                const std::size_t q4ExpB = tR * (tC / 256) * sizeof(gguf::BlockQ4K);
+                std::vector<std::byte> q4All(tExp * q4ExpB);
+                for (std::size_t i = 0; i < q4All.size(); ++i)
+                    q4All[i] = static_cast<std::byte>((i * 17U + 5U) & 0xFFU);
+                for (std::size_t off = 0; off < q4All.size(); off += sizeof(gguf::BlockQ4K)) {
+                    const std::uint16_t d    = 0x3400U;
+                    const std::uint16_t dmin = 0x2C00U;
+                    std::memcpy(q4All.data() + off, &d, sizeof(d));
+                    std::memcpy(q4All.data() + off + 2U, &dmin, sizeof(dmin));
+                }
+                std::vector<std::byte> q4Hot(4 * q4ExpB);
+                for (std::size_t h = 0; h < 4; ++h)
+                    std::memcpy(q4Hot.data() + h * q4ExpB, q4All.data() + (h * 2) * q4ExpB, q4ExpB);
+                auto cW  = *cpu.allocate(q4All.size());
+                auto gWv = *gpu.allocate(q4Hot.size());
+                auto gWh = *gpu.allocateTiered(q4All.size(), compute::MemoryTier::PinnedHostZeroCopy, true);
+                expect(cpu.upload(cW, q4All).has_value() && gpu.upload(gWv, q4Hot).has_value()
+                        && gpu.upload(gWh, q4All).has_value(),
+                    "tiered grouped Q4_K upload ok");
+                expect(cpu.moeFusedSwiGlu({ cO, cW, cW, gguf::TensorType::Q4_K, cX, cIds, tR, tC, tAct, tTopK })
+                            .has_value()
+                        && gpu
+                            .moeGroupedFusedSwiGlu({ gO, gWv, gWv, gguf::TensorType::Q4_K, gX, gIds, gOff, gSl, tR, tC,
+                                tExp, tAct, tTopK, gWh, gWh, gRm })
+                            .has_value(),
+                    "tiered grouped Q4_K SwiGLU ok");
+                const std::vector<float> refS = downloadFloats(cpu, cO, tAct * tR);
+                float maxS                    = 1.0F;
+                for (float v : refS)
+                    maxS = std::max(maxS, std::abs(v));
+                checkParity(downloadFloats(gpu, gO, tAct * tR), refS, "tiered grouped Q4_K SwiGLU parity",
+                    std::max(2e-2F, 5e-3F * maxS));
+                expect(
+                    cpu.moeMatVec({ cO, cW, gguf::TensorType::Q4_K, cX, cIds, tR, tC, tAct, false, tTopK }).has_value()
+                        && gpu
+                            .moeGroupedMatMul({ gO, gWv, gguf::TensorType::Q4_K, gX, gIds, gOff, gSl, tR, tC, tExp,
+                                tAct, tTopK, gWh, gRm })
+                            .has_value(),
+                    "tiered grouped Q4_K matmul ok");
+                const std::vector<float> refM = downloadFloats(cpu, cO, tAct * tR);
+                float maxM                    = 1.0F;
+                for (float v : refM)
+                    maxM = std::max(maxM, std::abs(v));
+                checkParity(downloadFloats(gpu, gO, tAct * tR), refM, "tiered grouped Q4_K matmul parity",
+                    std::max(2e-2F, 5e-3F * maxM));
+                (void)cpu.free(cW);
+                (void)gpu.free(gWv);
+                (void)gpu.free(gWh);
+                const std::size_t iq2RowB = static_cast<std::size_t>(
+                    *gguf::computeTensorByteSize(gguf::TensorType::IQ2_S, std::array<std::uint64_t, 1> { tC }));
+                const std::size_t iq2ExpB = tR * iq2RowB;
+                std::vector<std::byte> iq2All(tExp * iq2ExpB);
+                for (std::size_t i = 0; i < iq2All.size(); ++i)
+                    iq2All[i] = static_cast<std::byte>((i * 13U + 7U) & 0xFFU);
+                for (std::size_t off = 0; off < iq2All.size(); off += iq2RowB) {
+                    const std::uint16_t d = 0x3400U;
+                    std::memcpy(iq2All.data() + off, &d, sizeof(d));
+                }
+                std::vector<std::byte> iq2Hot(4 * iq2ExpB);
+                for (std::size_t h = 0; h < 4; ++h)
+                    std::memcpy(iq2Hot.data() + h * iq2ExpB, iq2All.data() + (h * 2) * iq2ExpB, iq2ExpB);
+                auto cIq  = *cpu.allocate(iq2All.size());
+                auto gIqv = *gpu.allocate(iq2Hot.size());
+                auto gIqh = *gpu.allocateTiered(iq2All.size(), compute::MemoryTier::PinnedHostZeroCopy, true);
+                expect(cpu.upload(cIq, iq2All).has_value() && gpu.upload(gIqv, iq2Hot).has_value()
+                        && gpu.upload(gIqh, iq2All).has_value(),
+                    "tiered grouped IQ2_S upload ok");
+                expect(cpu.moeFusedSwiGlu({ cO, cIq, cIq, gguf::TensorType::IQ2_S, cX, cIds, tR, tC, tAct, tTopK })
+                            .has_value()
+                        && gpu
+                            .moeGroupedFusedSwiGlu({ gO, gIqv, gIqv, gguf::TensorType::IQ2_S, gX, gIds, gOff, gSl, tR,
+                                tC, tExp, tAct, tTopK, gIqh, gIqh, gRm })
+                            .has_value(),
+                    "tiered grouped IQ2_S SwiGLU ok");
+                const std::vector<float> refIq = downloadFloats(cpu, cO, tAct * tR);
+                float maxIq                    = 1.0F;
+                for (float v : refIq)
+                    maxIq = std::max(maxIq, std::abs(v));
+                checkParity(downloadFloats(gpu, gO, tAct * tR), refIq, "tiered grouped IQ2_S SwiGLU parity",
+                    std::max(2e-2F, 5e-3F * maxIq));
+                (void)cpu.free(cIq);
+                (void)gpu.free(gIqv);
+                (void)gpu.free(gIqh);
+                const std::size_t q2ExpB = tR * (tC / 64) * 18U;
+                std::vector<std::byte> q2All(tExp * q2ExpB);
+                for (std::size_t i = 0; i < q2All.size(); ++i)
+                    q2All[i] = static_cast<std::byte>((i * 19U + 3U) & 0xFFU);
+                for (std::size_t off = 0; off < q2All.size(); off += 18U) {
+                    const std::uint16_t d = 0x3800U;
+                    std::memcpy(q2All.data() + off, &d, sizeof(d));
+                }
+                std::vector<std::byte> q2Hot(4 * q2ExpB);
+                for (std::size_t h = 0; h < 4; ++h)
+                    std::memcpy(q2Hot.data() + h * q2ExpB, q2All.data() + (h * 2) * q2ExpB, q2ExpB);
+                auto cQ2  = *cpu.allocate(q2All.size());
+                auto gQ2v = *gpu.allocate(q2Hot.size());
+                auto gQ2h = *gpu.allocateTiered(q2All.size(), compute::MemoryTier::PinnedHostZeroCopy, true);
+                expect(cpu.upload(cQ2, q2All).has_value() && gpu.upload(gQ2v, q2Hot).has_value()
+                        && gpu.upload(gQ2h, q2All).has_value(),
+                    "tiered grouped Q2_0 upload ok");
+                expect(
+                    cpu.moeMatVec({ cO, cQ2, gguf::TensorType::Q2_0, cX, cIds, tR, tC, tAct, false, tTopK }).has_value()
+                        && gpu
+                            .moeGroupedMatMul({ gO, gQ2v, gguf::TensorType::Q2_0, gX, gIds, gOff, gSl, tR, tC, tExp,
+                                tAct, tTopK, gQ2h, gRm })
+                            .has_value(),
+                    "tiered grouped Q2_0 matmul ok");
+                const std::vector<float> refQ2 = downloadFloats(cpu, cO, tAct * tR);
+                float maxQ2                    = 1.0F;
+                for (float v : refQ2)
+                    maxQ2 = std::max(maxQ2, std::abs(v));
+                checkParity(downloadFloats(gpu, gO, tAct * tR), refQ2, "tiered grouped Q2_0 matmul parity",
+                    std::max(2e-2F, 5e-3F * maxQ2));
+                for (auto id : { cQ2, cX, cIds, cO })
+                    (void)cpu.free(id);
+                for (auto id : { gQ2v, gQ2h, gX, gIds, gOff, gSl, gO })
+                    (void)gpu.free(id);
+            }
+            (void)gpu.free(gRm);
+        }
     }
 
     // Batched argmaxBatch, topKSelectBatch (with threshold gate across > 1024 vocab), and coalesced matMatF32 parity.

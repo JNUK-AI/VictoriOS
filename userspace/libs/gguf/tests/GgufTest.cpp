@@ -275,6 +275,19 @@ void testQuantDequantization()
     std::array<float, gguf::iq4XsBlockElements> outXs {};
     gguf::dequantizeIQ4XS(iq4xs, outXs);
     expect(outXs[0] == -127.0F && outXs[16] == 113.0F, "IQ4_XS codebook + scale lookup");
+
+    // Q2_0 dequantisation (d = 0.5, qs[0] = 0b11_10_01_00 -> codes 0,1,2,3 -> -0.5, 0.0, +0.5, +1.0).
+    gguf::BlockQ20 q20 {};
+    q20.d     = 0x3800U; // 0.5
+    q20.qs[0] = 0xE4U;
+    std::array<float, gguf::q20BlockElements> outQ20 {};
+    gguf::dequantizeQ20(q20, outQ20);
+    expect(outQ20[0] == -0.5F && outQ20[1] == 0.0F && outQ20[2] == 0.5F && outQ20[3] == 1.0F, "Q2_0 codebook lookup");
+    const std::array<std::uint64_t, 2> q20Dims { 640U, 4U };
+    const auto q20Bytes = gguf::computeTensorByteSize(gguf::TensorType::Q2_0, q20Dims);
+    expect(q20Bytes.has_value() && *q20Bytes == 40U * gguf::q20BlockBytes, "Q2_0 byte size");
+    const std::array<std::uint64_t, 1> badQ20Dims { 32U };
+    expect(!gguf::computeTensorByteSize(gguf::TensorType::Q2_0, badQ20Dims).has_value(), "Q2_0 misaligned rejected");
 }
 
 /// @brief Writes a minimal synthetic GGUF shard with `split.*` metadata and one F32 tensor (`GGUF-005`).

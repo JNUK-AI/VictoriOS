@@ -288,6 +288,19 @@ void dequantizeQ6K(const BlockQ6K& block, std::span<float, superBlockElements> o
 }
 
 /// @satisfies GGUF-003-05
+void dequantizeQ20(const BlockQ20& block, std::span<float, q20BlockElements> output) noexcept
+{
+    const float d = fp16ToFloat32(block.d);
+    for (std::size_t j = 0; j < q20BlockElements; ++j) {
+        const std::uint8_t byte = block.qs[j >> 2U];
+        const auto shift        = static_cast<unsigned int>((j & 3U) * 2U);
+        const int q             = static_cast<int>((static_cast<unsigned int>(byte) >> shift) & 0x03U);
+        // GGML Q2_0 codebook: 00=-1, 01=0, 10=+1, 11=+2 scaled by FP16 d.
+        output[j] = static_cast<float>(q - 1) * d;
+    }
+}
+
+/// @satisfies GGUF-003-05
 float bf16ToFloat32(std::uint16_t bits) noexcept
 {
     return std::bit_cast<float>(static_cast<std::uint32_t>(bits) << 16U);

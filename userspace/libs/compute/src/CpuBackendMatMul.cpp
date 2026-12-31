@@ -58,6 +58,10 @@ namespace detail {
         return QuantBlockGeom { 1, 4 };
     case gguf::TensorType::Q8_0:
         return QuantBlockGeom { gguf::q80BlockElements, gguf::q80BlockBytes };
+    case gguf::TensorType::Q2_0:
+        return QuantBlockGeom { gguf::q20BlockElements, gguf::q20BlockBytes };
+    case gguf::TensorType::IQ4_NL:
+        return QuantBlockGeom { gguf::iq4NlBlockElements, gguf::iq4NlBlockBytes };
     case gguf::TensorType::Q4_K:
         return QuantBlockGeom { gguf::superBlockElements, gguf::q4KBlockBytes };
     case gguf::TensorType::Q5_K:
@@ -158,7 +162,7 @@ template <typename BlockT, std::size_t BlockElems, std::size_t BlockBytes, typen
     return acc;
 }
 
-/// @brief Dispatches scalar block-quantized row dot product for supported GGUF formats.
+/// @brief Dispatches scalar sub-4-bit `IQ*` row dot products (`GGUF v3`, `COMP-002-04`).
 /// @param[in] src Encoded weight row pointer.
 /// @param[in] type GGUF tensor format.
 /// @param[in] vec Input FP32 vector pointer.
@@ -166,25 +170,10 @@ template <typename BlockT, std::size_t BlockElems, std::size_t BlockBytes, typen
 /// @return Dot product scalar (`0.0F` when unsupported).
 /// @throws None (noexcept).
 /// @satisfies COMP-002-04
-[[nodiscard]] float dotRowScalarQuant(
+[[nodiscard]] float dotRowSub4IqQuant(
     const std::byte* src, gguf::TensorType type, const float* vec, std::size_t cols) noexcept
 {
     switch (type) {
-    case gguf::TensorType::Q8_0:
-        return dotRowBlockScalar<gguf::BlockQ80, gguf::q80BlockElements, gguf::q80BlockBytes>(
-            src, vec, cols, &gguf::dequantizeQ80);
-    case gguf::TensorType::IQ4_XS:
-        return dotRowBlockScalar<gguf::BlockIQ4XS, gguf::iq4XsBlockElements, gguf::iq4XsBlockBytes>(
-            src, vec, cols, &gguf::dequantizeIQ4XS);
-    case gguf::TensorType::Q4_K:
-        return dotRowBlockScalar<gguf::BlockQ4K, gguf::superBlockElements, gguf::q4KBlockBytes>(
-            src, vec, cols, &gguf::dequantizeQ4K);
-    case gguf::TensorType::Q5_K:
-        return dotRowBlockScalar<gguf::BlockQ5K, gguf::superBlockElements, gguf::q5KBlockBytes>(
-            src, vec, cols, &gguf::dequantizeQ5K);
-    case gguf::TensorType::Q6_K:
-        return dotRowBlockScalar<gguf::BlockQ6K, gguf::superBlockElements, gguf::q6KBlockBytes>(
-            src, vec, cols, &gguf::dequantizeQ6K);
     case gguf::TensorType::IQ2_XXS:
         return dotRowBlockScalar<gguf::BlockIQ2XXS, gguf::superBlockElements, gguf::iq2XxsBlockBytes>(
             src, vec, cols, &gguf::dequantizeIQ2XXS);
@@ -205,6 +194,44 @@ template <typename BlockT, std::size_t BlockElems, std::size_t BlockBytes, typen
             src, vec, cols, &gguf::dequantizeIQ1M);
     default:
         return 0.0F;
+    }
+}
+
+/// @brief Dispatches scalar block-quantized row dot product for supported GGUF formats.
+/// @param[in] src Encoded weight row pointer.
+/// @param[in] type GGUF tensor format.
+/// @param[in] vec Input FP32 vector pointer.
+/// @param[in] cols Column count.
+/// @return Dot product scalar (`0.0F` when unsupported).
+/// @throws None (noexcept).
+/// @satisfies COMP-002-04
+[[nodiscard]] float dotRowScalarQuant(
+    const std::byte* src, gguf::TensorType type, const float* vec, std::size_t cols) noexcept
+{
+    switch (type) {
+    case gguf::TensorType::Q8_0:
+        return dotRowBlockScalar<gguf::BlockQ80, gguf::q80BlockElements, gguf::q80BlockBytes>(
+            src, vec, cols, &gguf::dequantizeQ80);
+    case gguf::TensorType::Q2_0:
+        return dotRowBlockScalar<gguf::BlockQ20, gguf::q20BlockElements, gguf::q20BlockBytes>(
+            src, vec, cols, &gguf::dequantizeQ20);
+    case gguf::TensorType::IQ4_NL:
+        return dotRowBlockScalar<gguf::BlockIQ4NL, gguf::iq4NlBlockElements, gguf::iq4NlBlockBytes>(
+            src, vec, cols, &gguf::dequantizeIQ4NL);
+    case gguf::TensorType::IQ4_XS:
+        return dotRowBlockScalar<gguf::BlockIQ4XS, gguf::iq4XsBlockElements, gguf::iq4XsBlockBytes>(
+            src, vec, cols, &gguf::dequantizeIQ4XS);
+    case gguf::TensorType::Q4_K:
+        return dotRowBlockScalar<gguf::BlockQ4K, gguf::superBlockElements, gguf::q4KBlockBytes>(
+            src, vec, cols, &gguf::dequantizeQ4K);
+    case gguf::TensorType::Q5_K:
+        return dotRowBlockScalar<gguf::BlockQ5K, gguf::superBlockElements, gguf::q5KBlockBytes>(
+            src, vec, cols, &gguf::dequantizeQ5K);
+    case gguf::TensorType::Q6_K:
+        return dotRowBlockScalar<gguf::BlockQ6K, gguf::superBlockElements, gguf::q6KBlockBytes>(
+            src, vec, cols, &gguf::dequantizeQ6K);
+    default:
+        return dotRowSub4IqQuant(src, type, vec, cols);
     }
 }
 

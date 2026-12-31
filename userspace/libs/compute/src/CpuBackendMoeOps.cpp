@@ -11,6 +11,7 @@
 #include "x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -430,55 +431,311 @@ std::expected<void, ErrorCode> CpuBackend::moeBuildExpertSchedule(BufferId exper
     return {};
 }
 
+namespace {
+
+/// @brief Remapped flat expert buffer metadata (`COMP-001-10`).
+/// @satisfies COMP-001-10
+struct TieredFlatSpec {
+    std::size_t expBytes { 0 }; ///< Encoded byte length per expert matrix.
+    std::size_t numExperts { 0 }; ///< Materialised expert count (`maxId + 1`).
+};
+
+/// @brief Computes byte size per expert and minimum flat expert count (`COMP-001-10`).
+/// @param[in] weightType GGUF tensor quantisation type.
+/// @param[in] rows Output rows per expert.
+/// @param[in] cols Input columns per expert.
+/// @param[in] ids Active expert IDs.
+/// @param[in] activeCount Number of entries in `ids`.
+/// @return Validated `TieredFlatSpec`, or `ErrorCode` on failure.
+/// @throws None (noexcept).
+/// @satisfies COMP-001-10
+[[nodiscard]] std::expected<TieredFlatSpec, ErrorCode> computeTieredFlatSpec(gguf::TensorType weightType,
+    std::size_t rows, std::size_t cols, const std::uint32_t* ids, std::size_t activeCount) noexcept
+{
+    const std::expected<std::uint64_t, gguf::ErrorCode> rowSz
+        = gguf::computeTensorByteSize(weightType, std::array<std::uint64_t, 1> { cols });
+    if (!rowSz.has_value()) {
+        return std::unexpected(ErrorCode::InvalidShape);
+    }
+    const std::optional<std::size_t> expBytes = detail::checkedMul(rows, static_cast<std::size_t>(*rowSz));
+    if ((!expBytes.has_value()) || (*expBytes == 0U)) {
+        return std::unexpected(ErrorCode::InvalidSize);
+    }
+    std::uint32_t maxId = 0U;
+    for (std::size_t k = 0U; k < activeCount; ++k) {
+        maxId = std::max(maxId, ids[k]);
+    }
+    return TieredFlatSpec { *expBytes, static_cast<std::size_t>(maxId) + 1U };
+}
+
+/// @brief Copies one remapped expert slice into `dstPtr` with bounds checks (`COMP-001-10`).
+/// @param[out] dstPtr Destination byte pointer holding `expBytes`.
+/// @param[in] vram Hot VRAM backing byte vector.
+/// @param[in] host Cold host-mapped backing byte vector.
+/// @param[in] rm Remap value (`>= 0` selects `vram[rm]`, `< 0` selects `host[-rm - 1]`).
+/// @param[in] expBytes Encoded byte length per expert matrix.
+/// @return Empty expected on success, or `ErrorCode::OutOfBounds`.
+/// @throws None (noexcept).
+/// @satisfies COMP-001-10
+[[nodiscard]] std::expected<void, ErrorCode> copyRemappedExpert(std::byte* dstPtr, const std::vector<std::byte>& vram,
+    const std::vector<std::byte>& host, std::int32_t rm, std::size_t expBytes) noexcept
+{
+    const std::vector<std::byte>& src = (rm >= 0) ? vram : host;
+    const std::size_t slot
+        = (rm >= 0) ? static_cast<std::size_t>(rm) : static_cast<std::size_t>(-static_cast<std::int64_t>(rm) - 1LL);
+    const std::optional<std::size_t> off = detail::checkedMul(slot, expBytes);
+    if ((!off.has_value()) || (*off > src.size()) || (expBytes > (src.size() - *off))) {
+        return std::unexpected(ErrorCode::OutOfBounds);
+    }
+    std::memcpy(dstPtr, src.data() + *off, expBytes);
+    return {};
+}
+
+/// @brief Source descriptors for materialising a tiered expert matrix (`COMP-001-10`).
+/// @satisfies COMP-001-10
+struct TieredMatrixSrc {
+    const std::vector<std::byte>* vram { nullptr }; ///< Hot VRAM expert tensor.
+    const std::vector<std::byte>* host { nullptr }; ///< Cold host-mapped expert tensor.
+    const std::int32_t* remap { nullptr }; ///< Remap table `[numExperts]`.
+    const std::uint32_t* ids { nullptr }; ///< Active expert IDs `[activeCount]`.
+    std::size_t activeCount { 0 }; ///< Active slot count.
+};
+
+/// @brief Populates a flat expert byte vector from hot/cold slices (`COMP-001-10`).
+/// @param[in] src Validated hot, cold, remap, and active ID pointers.
+/// @param[in] spec Flat expert byte size and count.
+/// @return Populated flat byte buffer, or `ErrorCode`.
+/// @throws None (noexcept).
+/// @satisfies COMP-001-10
+[[nodiscard]] std::expected<std::vector<std::byte>, ErrorCode> buildFlatTieredBytes(
+    const TieredMatrixSrc& src, const TieredFlatSpec& spec) noexcept
+{
+    const std::optional<std::size_t> totalBytes = detail::checkedMul(spec.numExperts, spec.expBytes);
+    if ((!totalBytes.has_value()) || (*totalBytes == 0U)) {
+        return std::unexpected(ErrorCode::InvalidSize);
+    }
+    std::vector<std::byte> flat;
+    try {
+        flat.assign(*totalBytes, std::byte { 0 });
+    } catch (...) {
+        return std::unexpected(ErrorCode::BackendFailure);
+    }
+    for (std::size_t k = 0U; k < src.activeCount; ++k) {
+        const std::size_t e = static_cast<std::size_t>(src.ids[k]);
+        const std::expected<void, ErrorCode> ok
+            = copyRemappedExpert(flat.data() + (e * spec.expBytes), *src.vram, *src.host, src.remap[e], spec.expBytes);
+        if (!ok.has_value()) {
+            return std::unexpected(ok.error());
+        }
+    }
+    return flat;
+}
+
+/// @brief RAII scope removing a temporary buffer entry from `CpuBackend::m_buffers` (`COMP-001-10`).
+/// @satisfies COMP-001-10
+struct TempBufferScope {
+    std::unordered_map<std::uint64_t, std::vector<std::byte>>& map; ///< Backing buffer table.
+    std::uint64_t key { 0U }; ///< Temporary buffer handle key.
+
+    /// @brief Constructs a scope guard for `key`.
+    /// @param[in,out] table Backing buffer table.
+    /// @param[in] handleKey Temporary buffer key to erase.
+    TempBufferScope(std::unordered_map<std::uint64_t, std::vector<std::byte>>& table, std::uint64_t handleKey) noexcept
+        : map(table)
+        , key(handleKey)
+    {
+    }
+    TempBufferScope(const TempBufferScope&)            = delete;
+    TempBufferScope& operator=(const TempBufferScope&) = delete;
+    TempBufferScope(TempBufferScope&&)                 = delete;
+    TempBufferScope& operator=(TempBufferScope&&)      = delete;
+
+    /// @brief Erases the temporary entry on scope exit.
+    /// @throws None (noexcept).
+    ~TempBufferScope() noexcept
+    {
+        if (key != 0U) {
+            (void)map.erase(key);
+        }
+    }
+};
+
+/// @brief Validates dimensions and computes flat expert buffer layout (`COMP-001-10`).
+/// @param[in] weightType GGUF tensor quantisation type.
+/// @param[in] dims Packed `{rows, cols, activeCount}` dimensions.
+/// @param[in] ids Active expert ID pointer (`dims[2]` entries).
+/// @return Validated `TieredFlatSpec`, or `ErrorCode` on failure.
+/// @throws None (noexcept).
+/// @satisfies COMP-001-10
+[[nodiscard]] std::expected<TieredFlatSpec, ErrorCode> validateTieredShape(
+    gguf::TensorType weightType, const std::array<std::size_t, 3>& dims, const std::uint32_t* ids) noexcept
+{
+    if (detail::anyZero({ dims[0], dims[1], dims[2] })) {
+        return std::unexpected(ErrorCode::InvalidShape);
+    }
+    return computeTieredFlatSpec(weightType, dims[0], dims[1], ids, dims[2]);
+}
+
+/// @brief Inserts a temporary flat byte vector into `map` and returns its key (`COMP-001-10`).
+/// @param[in,out] map Backing buffer table.
+/// @param[in,out] nextId Monotonic handle counter.
+/// @param[in] bytes Flat byte vector to move into the table.
+/// @return Assigned `BufferId`, or `ErrorCode::BackendFailure` on allocation failure.
+/// @throws None (noexcept).
+/// @satisfies COMP-001-10
+[[nodiscard]] std::expected<BufferId, ErrorCode> emplaceTempBuffer(
+    std::unordered_map<std::uint64_t, std::vector<std::byte>>& map, std::uint64_t& nextId,
+    std::vector<std::byte>&& bytes) noexcept
+{
+    try {
+        const std::uint64_t id = nextId++;
+        map.emplace(id, std::move(bytes));
+        return BufferId { id };
+    } catch (...) {
+        return std::unexpected(ErrorCode::BackendFailure);
+    }
+}
+
+} // namespace
+
+std::expected<void, ErrorCode> CpuBackend::moeMatVecTiered(const MoeMatVecTieredParams& params) noexcept
+{
+    if (params.expertRemap == invalidBufferId) {
+        return moeMatVec({ params.dst, params.weightsVram, params.weightType, params.x, params.expertIds, params.rows,
+            params.cols, params.activeCount, params.xStrided, params.xGroupSize });
+    }
+    const std::optional<std::size_t> idBytes = detail::checkedMul(params.activeCount, sizeof(std::uint32_t));
+    if (!idBytes.has_value()) {
+        return std::unexpected(ErrorCode::InvalidSize);
+    }
+    const detail::ConstBufRes iB = requireConst(params.expertIds, *idBytes);
+    const detail::ConstBufRes wV = requireConst(params.weightsVram, 1U);
+    const detail::ConstBufRes wH = requireConst(params.weightsHost, 1U);
+    if (detail::firstError(iB, wV, wH).has_value()) {
+        return std::unexpected(ErrorCode::InvalidBuffer);
+    }
+    const auto* ids = static_cast<const std::uint32_t*>(static_cast<const void*>((*iB)->data()));
+    const std::expected<TieredFlatSpec, ErrorCode> spec
+        = validateTieredShape(params.weightType, { params.rows, params.cols, params.activeCount }, ids);
+    if (!spec.has_value()) {
+        return std::unexpected(spec.error());
+    }
+    const std::optional<std::size_t> rmBytes = detail::checkedMul(spec->numExperts, sizeof(std::int32_t));
+    const detail::ConstBufRes rmB = rmBytes.has_value() ? requireConst(params.expertRemap, *rmBytes)
+                                                        : detail::ConstBufRes(std::unexpected(ErrorCode::InvalidSize));
+    if (!rmB.has_value()) {
+        return std::unexpected(rmB.error());
+    }
+    const auto* rm = static_cast<const std::int32_t*>(static_cast<const void*>((*rmB)->data()));
+    std::expected<std::vector<std::byte>, ErrorCode> flat
+        = buildFlatTieredBytes(TieredMatrixSrc { *wV, *wH, rm, ids, params.activeCount }, *spec);
+    if (!flat.has_value()) {
+        return std::unexpected(flat.error());
+    }
+    const std::expected<BufferId, ErrorCode> tmp = emplaceTempBuffer(m_buffers, m_nextId, std::move(*flat));
+    if (!tmp.has_value()) {
+        return std::unexpected(tmp.error());
+    }
+    const TempBufferScope guard { m_buffers, tmp->value };
+    return moeMatVec({ params.dst, *tmp, params.weightType, params.x, params.expertIds, params.rows, params.cols,
+        params.activeCount, params.xStrided, params.xGroupSize });
+}
+
+std::expected<void, ErrorCode> CpuBackend::moeFusedSwiGluTiered(const MoeFusedSwiGluTieredParams& params) noexcept
+{
+    if (params.expertRemap == invalidBufferId) {
+        return moeFusedSwiGlu({ params.dst, params.gateWeightsVram, params.upWeightsVram, params.weightType, params.x,
+            params.expertIds, params.rows, params.cols, params.activeCount, params.topK });
+    }
+    const std::optional<std::size_t> idBytes = detail::checkedMul(params.activeCount, sizeof(std::uint32_t));
+    const detail::ConstBufRes iB = idBytes.has_value() ? requireConst(params.expertIds, *idBytes)
+                                                       : detail::ConstBufRes(std::unexpected(ErrorCode::InvalidSize));
+    const detail::ConstBufRes gV = requireConst(params.gateWeightsVram, 1U);
+    const detail::ConstBufRes gH = requireConst(params.gateWeightsHost, 1U);
+    const detail::ConstBufRes uV = requireConst(params.upWeightsVram, 1U);
+    const detail::ConstBufRes uH = requireConst(params.upWeightsHost, 1U);
+    if (detail::firstError(iB, gV, gH, uV, uH).has_value()) {
+        return std::unexpected(ErrorCode::InvalidBuffer);
+    }
+    const auto* ids = static_cast<const std::uint32_t*>(static_cast<const void*>((*iB)->data()));
+    const std::expected<TieredFlatSpec, ErrorCode> spec
+        = validateTieredShape(params.weightType, { params.rows, params.cols, params.activeCount }, ids);
+    if (!spec.has_value()) {
+        return std::unexpected(spec.error());
+    }
+    const std::optional<std::size_t> rmBytes = detail::checkedMul(spec->numExperts, sizeof(std::int32_t));
+    const detail::ConstBufRes rmB = rmBytes.has_value() ? requireConst(params.expertRemap, *rmBytes)
+                                                        : detail::ConstBufRes(std::unexpected(ErrorCode::InvalidSize));
+    if (!rmB.has_value()) {
+        return std::unexpected(rmB.error());
+    }
+    const auto* rm = static_cast<const std::int32_t*>(static_cast<const void*>((*rmB)->data()));
+    std::expected<std::vector<std::byte>, ErrorCode> gFlat
+        = buildFlatTieredBytes(TieredMatrixSrc { *gV, *gH, rm, ids, params.activeCount }, *spec);
+    std::expected<std::vector<std::byte>, ErrorCode> uFlat = gFlat.has_value()
+        ? buildFlatTieredBytes(TieredMatrixSrc { *uV, *uH, rm, ids, params.activeCount }, *spec)
+        : std::expected<std::vector<std::byte>, ErrorCode>(std::unexpected(gFlat.error()));
+    if (!uFlat.has_value()) {
+        return std::unexpected(uFlat.error());
+    }
+    const std::expected<BufferId, ErrorCode> gTmp = emplaceTempBuffer(m_buffers, m_nextId, std::move(*gFlat));
+    if (!gTmp.has_value()) {
+        return std::unexpected(gTmp.error());
+    }
+    const TempBufferScope gGuard { m_buffers, gTmp->value };
+    const std::expected<BufferId, ErrorCode> uTmp = emplaceTempBuffer(m_buffers, m_nextId, std::move(*uFlat));
+    if (!uTmp.has_value()) {
+        return std::unexpected(uTmp.error());
+    }
+    const TempBufferScope uGuard { m_buffers, uTmp->value };
+    return moeFusedSwiGlu({ params.dst, *gTmp, *uTmp, params.weightType, params.x, params.expertIds, params.rows,
+        params.cols, params.activeCount, params.topK });
+}
+
 std::expected<void, ErrorCode> CpuBackend::moeGroupedFusedSwiGlu(const MoeGroupedFusedSwiGluParams& params) noexcept
 {
-    BufferId dst                = params.dst;
-    BufferId gateWeights        = params.gateWeights;
-    BufferId upWeights          = params.upWeights;
-    gguf::TensorType weightType = params.weightType;
-    BufferId x                  = params.x;
-    BufferId expertIds          = params.expertIds;
-    BufferId expertOffsets      = params.expertOffsets;
-    BufferId sortedSlots        = params.sortedSlots;
-    std::size_t rows            = params.rows;
-    std::size_t cols            = params.cols;
-    std::size_t numExperts      = params.numExperts;
-    std::size_t activeCount     = params.activeCount;
-    std::size_t topK            = params.topK;
-    if (detail::anyZero({ rows, cols, numExperts, activeCount }))
+    if (detail::anyZero({ params.rows, params.cols, params.numExperts, params.activeCount }))
         return std::unexpected(ErrorCode::InvalidShape);
-    const std::optional<std::size_t> offBytes  = detail::checkedMul(numExperts + 1, sizeof(std::uint32_t));
-    const std::optional<std::size_t> slotBytes = detail::checkedMul(activeCount, sizeof(std::uint32_t));
+    const std::optional<std::size_t> offBytes  = detail::checkedMul(params.numExperts + 1, sizeof(std::uint32_t));
+    const std::optional<std::size_t> slotBytes = detail::checkedMul(params.activeCount, sizeof(std::uint32_t));
     if (!detail::allPresent(offBytes, slotBytes))
         return std::unexpected(ErrorCode::InvalidSize);
-    if (!requireConst(expertOffsets, *offBytes) || !requireConst(sortedSlots, *slotBytes))
+    if (!requireConst(params.expertOffsets, *offBytes) || !requireConst(params.sortedSlots, *slotBytes))
         return std::unexpected(ErrorCode::InvalidBuffer);
-    return moeFusedSwiGlu({ dst, gateWeights, upWeights, weightType, x, expertIds, rows, cols, activeCount, topK });
+    if (params.expertRemap != invalidBufferId) {
+        const std::optional<std::size_t> rmBytes = detail::checkedMul(params.numExperts, sizeof(std::int32_t));
+        if ((!rmBytes.has_value()) || (!requireConst(params.expertRemap, *rmBytes))) {
+            return std::unexpected(ErrorCode::InvalidBuffer);
+        }
+        return moeFusedSwiGluTiered({ params.dst, params.gateWeights, params.gateWeightsHost, params.upWeights,
+            params.upWeightsHost, params.expertRemap, params.weightType, params.x, params.expertIds, params.rows,
+            params.cols, params.activeCount, params.topK });
+    }
+    return moeFusedSwiGlu({ params.dst, params.gateWeights, params.upWeights, params.weightType, params.x,
+        params.expertIds, params.rows, params.cols, params.activeCount, params.topK });
 }
 
 std::expected<void, ErrorCode> CpuBackend::moeGroupedMatMul(const MoeGroupedMatMulParams& params) noexcept
 {
-    BufferId dst                = params.dst;
-    BufferId weights            = params.weights;
-    gguf::TensorType weightType = params.weightType;
-    BufferId x                  = params.x;
-    BufferId expertIds          = params.expertIds;
-    BufferId expertOffsets      = params.expertOffsets;
-    BufferId sortedSlots        = params.sortedSlots;
-    std::size_t rows            = params.rows;
-    std::size_t cols            = params.cols;
-    std::size_t numExperts      = params.numExperts;
-    std::size_t activeCount     = params.activeCount;
-    std::size_t xGroupSize      = params.xGroupSize;
-    if (detail::anyZero({ rows, cols, numExperts, activeCount }))
+    if (detail::anyZero({ params.rows, params.cols, params.numExperts, params.activeCount }))
         return std::unexpected(ErrorCode::InvalidShape);
-    const std::optional<std::size_t> offBytes  = detail::checkedMul(numExperts + 1, sizeof(std::uint32_t));
-    const std::optional<std::size_t> slotBytes = detail::checkedMul(activeCount, sizeof(std::uint32_t));
+    const std::optional<std::size_t> offBytes  = detail::checkedMul(params.numExperts + 1, sizeof(std::uint32_t));
+    const std::optional<std::size_t> slotBytes = detail::checkedMul(params.activeCount, sizeof(std::uint32_t));
     if (!detail::allPresent(offBytes, slotBytes))
         return std::unexpected(ErrorCode::InvalidSize);
-    if (!requireConst(expertOffsets, *offBytes) || !requireConst(sortedSlots, *slotBytes))
+    if (!requireConst(params.expertOffsets, *offBytes) || !requireConst(params.sortedSlots, *slotBytes))
         return std::unexpected(ErrorCode::InvalidBuffer);
-    return moeMatVec({ dst, weights, weightType, x, expertIds, rows, cols, activeCount, xGroupSize == 1, xGroupSize });
+    if (params.expertRemap != invalidBufferId) {
+        const std::optional<std::size_t> rmBytes = detail::checkedMul(params.numExperts, sizeof(std::int32_t));
+        if ((!rmBytes.has_value()) || (!requireConst(params.expertRemap, *rmBytes))) {
+            return std::unexpected(ErrorCode::InvalidBuffer);
+        }
+        return moeMatVecTiered({ params.dst, params.weights, params.weightsHost, params.expertRemap, params.weightType,
+            params.x, params.expertIds, params.rows, params.cols, params.activeCount, params.xGroupSize == 1,
+            params.xGroupSize });
+    }
+    return moeMatVec({ params.dst, params.weights, params.weightType, params.x, params.expertIds, params.rows,
+        params.cols, params.activeCount, params.xGroupSize == 1, params.xGroupSize });
 }
 
 std::expected<void, ErrorCode> CpuBackend::mtpConcatHc(const MtpConcatHcParams& params) noexcept

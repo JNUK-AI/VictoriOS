@@ -7,6 +7,8 @@ import sys
 import z3
 
 QK_K = 256
+QK2_0 = 64
+Q2_0_BYTES = 18
 GGUF_VERSION = 3
 
 
@@ -45,6 +47,16 @@ def main() -> int:
     blocks = z3.UDiv(row_elems, z3.BitVecVal(QK_K, 64))
     aligned = (row_elems & z3.BitVecVal(QK_K - 1, 64)) == 0
     prove("qkk_blocks_exact_when_aligned", z3.Implies(aligned, blocks * QK_K == row_elems))
+
+    # Small-block alignment: QK2_0 = 64 divides row elements cleanly and yields 18-byte blocks.
+    q20_blocks = z3.UDiv(row_elems, z3.BitVecVal(QK2_0, 64))
+    q20_aligned = (row_elems & z3.BitVecVal(QK2_0 - 1, 64)) == 0
+    prove("q20_blocks_exact_when_aligned", z3.Implies(q20_aligned, q20_blocks * QK2_0 == row_elems))
+    q20_bytes = q20_blocks * z3.BitVecVal(Q2_0_BYTES, 64)
+    prove(
+        "q20_bytes_no_overflow_for_bounded_row",
+        z3.Implies(z3.And(q20_aligned, z3.ULE(row_elems, z3.BitVecVal(1 << 40, 64))), z3.ULE(q20_bytes, row_elems)),
+    )
 
     # Header version and shard index invariants.
     version = z3.Int("version")

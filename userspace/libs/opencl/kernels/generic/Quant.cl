@@ -3086,3 +3086,119 @@ __kernel void herald_moe_fused_swiglu_tiered_iq_sub4(__global float* dst, __glob
         dst[(size_t)k * (size_t)rows + (size_t)r] = (g / (1.0f + exp(-g))) * pu[0];
     }
 }
+
+/// @brief Computes one Wave32 lane contribution across a small-block (`IQ4_NL` or `Q2_0`) row (`OCL-002-20`).
+/// @param[in] row_ptr Device pointer to start of the encoded weight row.
+/// @param[in] v Device pointer to input activation vector.
+/// @param[in] cols Inner dimension (multiple of `32` for `IQ4_NL` or `64` for `Q2_0`).
+/// @param[in] lane Lane index in `[0, 31]`.
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @return Partial dot product accumulated by this lane.
+/// @satisfies OCL-002-20
+static inline float herald_qblock_dot_lane(
+    __global const uchar* row_ptr, __global const float* v, uint cols, uint lane, uint qtype)
+{
+    float acc = 0.0f;
+    if (qtype == 20u) {
+        uint nb     = cols / 32u;
+        uint q_byte = lane & 15u;
+        uint shift  = (lane >= 16u) ? 4u : 0u;
+        for (uint b = 0u; b < nb; ++b) {
+            __global const uchar* blk = row_ptr + (size_t)b * 18u;
+            float d                   = vload_half(0, (__global const half*)blk);
+            uint nib                  = ((uint)blk[2u + q_byte] >> shift) & 0x0Fu;
+            acc                       = fma(d * (float)k_iq4_nl_lut[nib], v[b * 32u + lane], acc);
+        }
+        return acc;
+    }
+    uint nb  = cols / 64u;
+    uint bi0 = lane >> 2;
+    uint sh0 = (lane & 3u) * 2u;
+    uint bi1 = (lane + 32u) >> 2;
+    uint sh1 = ((lane + 32u) & 3u) * 2u;
+    for (uint b = 0u; b < nb; ++b) {
+        __global const uchar* blk = row_ptr + (size_t)b * 18u;
+        float d                   = vload_half(0, (__global const half*)blk);
+        int q0                    = (int)(((uint)blk[2u + bi0] >> sh0) & 0x03u) - 1;
+        int q1                    = (int)(((uint)blk[2u + bi1] >> sh1) & 0x03u) - 1;
+        uint off                  = b * 64u + lane;
+        acc                       = fma(d * (float)q0, v[off], acc);
+        acc                       = fma(d * (float)q1, v[off + 32u], acc);
+    }
+    return acc;
+}
+
+/// @brief Expert-indexed small-block (`IQ4_NL` / `Q2_0`) matrix-vector product (`REQ-019`, `OCL-002-20`).
+/// @param[out] dst Output buffer `[active * rows]` floats.
+/// @param[in] weights Contiguous 3D expert weights.
+/// @param[in] x Input activation buffer.
+/// @param[in] expert_ids Device array of `active` expert indices.
+/// @param[in] rows Output rows per expert.
+/// @param[in] cols Inner dimension (multiple of `32` or `64`).
+/// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @satisfies OCL-002-20
+__kernel void herald_moe_matvec_qblock(__global float* dst, __global const uchar* weights, __global const float* x,
+    __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
+{
+    uint r         = (uint)get_group_id(0);
+    uint k         = (uint)get_group_id(1);
+    uint l         = (uint)get_local_id(0);
+    uint e         = expert_ids[k];
+    uint blk_elems = (qtype == 20u) ? 32u : 64u;
+    size_t row_off = ((size_t)e * (size_t)rows + (size_t)r) * (size_t)(cols / blk_elems) * 18u;
+    float acc
+        = herald_qblock_dot_lane(weights + row_off, x + (size_t)(k / x_group_size) * (size_t)cols, cols, l, qtype);
+    __local float partial[32];
+    partial[l] = acc;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint off = 16u; off > 0u; off >>= 1) {
+        if (l < off) {
+            partial[l] += partial[l + off];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    if (l == 0u) {
+        dst[(size_t)k * (size_t)rows + (size_t)r] = partial[0];
+    }
+}
+
+/// @brief Tiered VRAM/pinned-host expert-indexed small-block (`IQ4_NL` / `Q2_0`) matvec (`REQ-019`, `OCL-002-20`).
+/// @param[out] dst Output buffer `[active * rows]` floats.
+/// @param[in] weights_vram Hot VRAM expert weights.
+/// @param[in] weights_host Cold host-mapped expert weights.
+/// @param[in] expert_remap Maps expert index to VRAM slot (`>= 0`) or host slot (`< 0`).
+/// @param[in] x Input activation buffer.
+/// @param[in] expert_ids Device array of `active` expert indices.
+/// @param[in] rows Output rows per expert.
+/// @param[in] cols Inner dimension (multiple of `32` or `64`).
+/// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @satisfies OCL-002-20
+__kernel void herald_moe_matvec_tiered_qblock(__global float* dst, __global const uchar* weights_vram,
+    __global const uchar* weights_host, __global const int* expert_remap, __global const float* x,
+    __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
+{
+    uint r         = (uint)get_group_id(0);
+    uint k         = (uint)get_group_id(1);
+    uint l         = (uint)get_local_id(0);
+    uint e         = expert_ids[k];
+    int slot       = expert_remap[e];
+    uint blk_elems = (qtype == 20u) ? 32u : 64u;
+    size_t row_off
+        = ((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r) * (size_t)(cols / blk_elems) * 18u;
+    __global const uchar* row_ptr = (slot >= 0) ? (weights_vram + row_off) : (weights_host + row_off);
+    float acc = herald_qblock_dot_lane(row_ptr, x + (size_t)(k / x_group_size) * (size_t)cols, cols, l, qtype);
+    __local float partial[32];
+    partial[l] = acc;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint off = 16u; off > 0u; off >>= 1) {
+        if (l < off) {
+            partial[l] += partial[l + off];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    if (l == 0u) {
+        dst[(size_t)k * (size_t)rows + (size_t)r] = partial[0];
+    }
+}

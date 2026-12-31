@@ -599,6 +599,9 @@ struct MoeGroupedFusedSwiGluParams {
     std::size_t numExperts {}; ///< Parameter `numExperts`.
     std::size_t activeCount {}; ///< Parameter `activeCount`.
     std::size_t topK { 0 }; ///< Parameter `topK`.
+    BufferId gateWeightsHost { invalidBufferId }; ///< Optional cold host-mapped gate weights.
+    BufferId upWeightsHost { invalidBufferId }; ///< Optional cold host-mapped up weights.
+    BufferId expertRemap { invalidBufferId }; ///< Optional `int32_t[numExperts]` hot/cold slot remap.
 };
 
 /// @brief Parameter bundle for `MoeGroupedMatMulParams` operations.
@@ -616,6 +619,8 @@ struct MoeGroupedMatMulParams {
     std::size_t numExperts {}; ///< Parameter `numExperts`.
     std::size_t activeCount {}; ///< Parameter `activeCount`.
     std::size_t xGroupSize { 1 }; ///< Parameter `xGroupSize`.
+    BufferId weightsHost { invalidBufferId }; ///< Optional cold host-mapped expert weights.
+    BufferId expertRemap { invalidBufferId }; ///< Optional `int32_t[numExperts]` hot/cold slot remap.
 };
 
 /// @brief Parameter bundle for `HeadRmsNormRopeParams` operations.

@@ -3942,6 +3942,26 @@ static inline void herald_amd_gfx1200_dequant_tile_iq4_xs(__local half Bs[64][72
     }
 }
 
+/// @brief Resolves expert matrix base pointer for resident or tiered grouped MoE kernels (`OCL-005-28`).
+/// @param[in] w_vram Resident VRAM expert weight buffer.
+/// @param[in] w_host Cold pinned-host expert weight buffer (`w_vram` when `tiered_mode == 0`).
+/// @param[in] remap Signed expert remap table (`>= 0` VRAM slot, `< 0` host slot `-rm - 1`).
+/// @param[in] tiered_mode Non-zero to index through `remap`.
+/// @param[in] e Logical expert index.
+/// @param[in] exp_bytes Byte size of one expert matrix.
+/// @return Global byte pointer to expert `e`'s weight matrix.
+/// @satisfies OCL-005-28
+static inline __global const uchar* herald_amd_gfx1200_moe_expert_ptr(__global const uchar* w_vram,
+    __global const uchar* w_host, __global const int* remap, uint tiered_mode, uint e, size_t exp_bytes)
+{
+    if (tiered_mode == 0u) {
+        return w_vram + (size_t)e * exp_bytes;
+    }
+    int rm    = remap[e];
+    uint slot = (rm >= 0) ? (uint)rm : (uint)(-rm - 1);
+    return ((rm >= 0) ? w_vram : w_host) + (size_t)slot * exp_bytes;
+}
+
 /// @brief Expert-grouped RDNA 4 WMMA fused `Q4_K` SwiGLU GEMM (`REQ-008`, `REQ-019`, `OCL-005`).
 /// @details Launch `global = (ceil(rows/64)*128, num_experts), local = (128, 1)`.
 /// @param[out] dst Output buffer `[active_count, rows]` floats.
@@ -3953,10 +3973,15 @@ static inline void herald_amd_gfx1200_dequant_tile_iq4_xs(__local half Bs[64][72
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] top_k Experts per token.
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-05
 __kernel void herald_amd_gfx1200_moe_wmma_swiglu_q4_k(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -3965,18 +3990,20 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_q4_k(__global float* dst, __glo
     if (cnt == 0u) {
         return;
     }
-    uint wg_r                    = (uint)get_group_id(0) * 64u;
-    uint lid                     = (uint)get_local_id(0);
-    uint wid                     = lid >> 5;
-    uint lane                    = lid & 31u;
-    uint lane16                  = lane & 15u;
-    uint hgrp                    = lane >> 4;
-    uint wt                      = wid >> 1;
-    uint wr                      = wid & 1u;
-    uint bpr                     = cols / 256u;
-    size_t e_off                 = (size_t)e * (size_t)rows * (size_t)bpr * 144u;
-    __global const uchar* g_base = gate_weights + e_off;
-    __global const uchar* u_base = up_weights + e_off;
+    uint wg_r        = (uint)get_group_id(0) * 64u;
+    uint lid         = (uint)get_local_id(0);
+    uint wid         = lid >> 5;
+    uint lane        = lid & 31u;
+    uint lane16      = lane & 15u;
+    uint hgrp        = lane >> 4;
+    uint wt          = wid >> 1;
+    uint wr          = wid & 1u;
+    uint bpr         = cols / 256u;
+    size_t exp_bytes = (size_t)rows * (size_t)bpr * 144u;
+    __global const uchar* g_base
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_base
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     __local half As[32][72];
     __local half Bs[64][72];
@@ -4052,10 +4079,15 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_q4_k(__global float* dst, __glo
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] top_k Experts per token.
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-05
 __kernel void herald_amd_gfx1200_moe_wmma_swiglu_q5_k(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -4064,18 +4096,20 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_q5_k(__global float* dst, __glo
     if (cnt == 0u) {
         return;
     }
-    uint wg_r                    = (uint)get_group_id(0) * 64u;
-    uint lid                     = (uint)get_local_id(0);
-    uint wid                     = lid >> 5;
-    uint lane                    = lid & 31u;
-    uint lane16                  = lane & 15u;
-    uint hgrp                    = lane >> 4;
-    uint wt                      = wid >> 1;
-    uint wr                      = wid & 1u;
-    uint bpr                     = cols / 256u;
-    size_t e_off                 = (size_t)e * (size_t)rows * (size_t)bpr * 176u;
-    __global const uchar* g_base = gate_weights + e_off;
-    __global const uchar* u_base = up_weights + e_off;
+    uint wg_r        = (uint)get_group_id(0) * 64u;
+    uint lid         = (uint)get_local_id(0);
+    uint wid         = lid >> 5;
+    uint lane        = lid & 31u;
+    uint lane16      = lane & 15u;
+    uint hgrp        = lane >> 4;
+    uint wt          = wid >> 1;
+    uint wr          = wid & 1u;
+    uint bpr         = cols / 256u;
+    size_t exp_bytes = (size_t)rows * (size_t)bpr * 176u;
+    __global const uchar* g_base
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_base
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     __local half As[32][72];
     __local half Bs[64][72];
@@ -4151,10 +4185,15 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_q5_k(__global float* dst, __glo
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] top_k Experts per token.
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-06
 __kernel void herald_amd_gfx1200_moe_wmma_swiglu_iq4_xs(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -4163,18 +4202,20 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_iq4_xs(__global float* dst, __g
     if (cnt == 0u) {
         return;
     }
-    uint wg_r                    = (uint)get_group_id(0) * 64u;
-    uint lid                     = (uint)get_local_id(0);
-    uint wid                     = lid >> 5;
-    uint lane                    = lid & 31u;
-    uint lane16                  = lane & 15u;
-    uint hgrp                    = lane >> 4;
-    uint wt                      = wid >> 1;
-    uint wr                      = wid & 1u;
-    uint bpr                     = cols / 256u;
-    size_t e_off                 = (size_t)e * (size_t)rows * (size_t)bpr * 136u;
-    __global const uchar* g_base = gate_weights + e_off;
-    __global const uchar* u_base = up_weights + e_off;
+    uint wg_r        = (uint)get_group_id(0) * 64u;
+    uint lid         = (uint)get_local_id(0);
+    uint wid         = lid >> 5;
+    uint lane        = lid & 31u;
+    uint lane16      = lane & 15u;
+    uint hgrp        = lane >> 4;
+    uint wt          = wid >> 1;
+    uint wr          = wid & 1u;
+    uint bpr         = cols / 256u;
+    size_t exp_bytes = (size_t)rows * (size_t)bpr * 136u;
+    __global const uchar* g_base
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_base
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     __local half As[32][72];
     __local half Bs[64][72];
@@ -4253,10 +4294,14 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_iq4_xs(__global float* dst, __g
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] x_group_size Slots sharing one input row (`1` for `ffn_down`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-06
 __kernel void herald_amd_gfx1200_moe_wmma_q4_k(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -4274,7 +4319,8 @@ __kernel void herald_amd_gfx1200_moe_wmma_q4_k(__global float* dst, __global con
     uint wt                      = wid >> 1;
     uint wr                      = wid & 1u;
     uint bpr                     = cols / 256u;
-    __global const uchar* e_base = weights + (size_t)e * (size_t)rows * (size_t)bpr * 144u;
+    __global const uchar* e_base = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * (size_t)bpr * 144u);
 
     __local half As[32][72];
     __local half Bs[64][72];
@@ -4333,10 +4379,14 @@ __kernel void herald_amd_gfx1200_moe_wmma_q4_k(__global float* dst, __global con
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] x_group_size Slots sharing one input row (`1` for `ffn_down`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-06
 __kernel void herald_amd_gfx1200_moe_wmma_q5_k(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -4354,7 +4404,8 @@ __kernel void herald_amd_gfx1200_moe_wmma_q5_k(__global float* dst, __global con
     uint wt                      = wid >> 1;
     uint wr                      = wid & 1u;
     uint bpr                     = cols / 256u;
-    __global const uchar* e_base = weights + (size_t)e * (size_t)rows * (size_t)bpr * 176u;
+    __global const uchar* e_base = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * (size_t)bpr * 176u);
 
     __local half As[32][72];
     __local half Bs[64][72];
@@ -4413,10 +4464,14 @@ __kernel void herald_amd_gfx1200_moe_wmma_q5_k(__global float* dst, __global con
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] x_group_size Slots sharing one input row (`1` for `ffn_down`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-06
 __kernel void herald_amd_gfx1200_moe_wmma_q6_k(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -4434,7 +4489,8 @@ __kernel void herald_amd_gfx1200_moe_wmma_q6_k(__global float* dst, __global con
     uint wt                      = wid >> 1;
     uint wr                      = wid & 1u;
     uint bpr                     = cols / 256u;
-    __global const uchar* e_base = weights + (size_t)e * (size_t)rows * (size_t)bpr * 210u;
+    __global const uchar* e_base = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * (size_t)bpr * 210u);
 
     __local half As[32][72];
     __local half Bs[64][72];
@@ -4493,10 +4549,14 @@ __kernel void herald_amd_gfx1200_moe_wmma_q6_k(__global float* dst, __global con
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] x_group_size Slots sharing one input row (`1` for `ffn_down`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-06
 __kernel void herald_amd_gfx1200_moe_wmma_iq4_xs(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -4514,7 +4574,8 @@ __kernel void herald_amd_gfx1200_moe_wmma_iq4_xs(__global float* dst, __global c
     uint wt                      = wid >> 1;
     uint wr                      = wid & 1u;
     uint bpr                     = cols / 256u;
-    __global const uchar* e_base = weights + (size_t)e * (size_t)rows * (size_t)bpr * 136u;
+    __global const uchar* e_base = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * (size_t)bpr * 136u);
 
     __local half As[32][72];
     __local half Bs[64][72];
@@ -5266,10 +5327,15 @@ __kernel void herald_amd_gfx1200_moe_matvec_q5_k_smallk(__global float* dst, __g
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] top_k Active experts per token.
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-06
 __kernel void herald_amd_gfx1200_moe_dedup_swiglu_q4_k(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -5277,20 +5343,22 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_q4_k(__global float* dst, __gl
     if (start == end) {
         return;
     }
-    uint lid                    = (uint)get_local_id(0);
-    uint wid                    = lid >> 5;
-    uint l                      = lid & 31u;
-    uint num_r_groups           = (uint)get_num_groups(0);
-    uint r_per_wg               = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
-    uint r_start                = (uint)get_group_id(0) * r_per_wg;
-    uint r_end                  = min(rows, r_start + r_per_wg);
-    uint chunk                  = l >> 3;
-    uint sub                    = (l & 7u) * 4u;
-    uint blocks_per_row         = cols / 256u;
-    size_t row_stride           = (size_t)blocks_per_row * 144u;
-    size_t exp_off              = (size_t)e * (size_t)rows * row_stride;
-    __global const uchar* g_exp = gate_weights + exp_off;
-    __global const uchar* u_exp = up_weights + exp_off;
+    uint lid            = (uint)get_local_id(0);
+    uint wid            = lid >> 5;
+    uint l              = lid & 31u;
+    uint num_r_groups   = (uint)get_num_groups(0);
+    uint r_per_wg       = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
+    uint r_start        = (uint)get_group_id(0) * r_per_wg;
+    uint r_end          = min(rows, r_start + r_per_wg);
+    uint chunk          = l >> 3;
+    uint sub            = (l & 7u) * 4u;
+    uint blocks_per_row = cols / 256u;
+    size_t row_stride   = (size_t)blocks_per_row * 144u;
+    size_t exp_bytes    = (size_t)rows * row_stride;
+    __global const uchar* g_exp
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_exp
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -5458,10 +5526,15 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_q4_k(__global float* dst, __gl
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] top_k Active experts per token.
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-07
 __kernel void herald_amd_gfx1200_moe_dedup_swiglu_q5_k(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -5469,23 +5542,25 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_q5_k(__global float* dst, __gl
     if (start == end) {
         return;
     }
-    uint lid                    = (uint)get_local_id(0);
-    uint wid                    = lid >> 5;
-    uint l                      = lid & 31u;
-    uint num_r_groups           = (uint)get_num_groups(0);
-    uint r_per_wg               = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
-    uint r_start                = (uint)get_group_id(0) * r_per_wg;
-    uint r_end                  = min(rows, r_start + r_per_wg);
-    uint chunk                  = l >> 3;
-    uint l8                     = l & 7u;
-    uint sub                    = l8 * 4u;
-    uint sh0                    = chunk * 2u;
-    uint sh1                    = sh0 + 1u;
-    uint blocks_per_row         = cols / 256u;
-    size_t row_stride           = (size_t)blocks_per_row * 176u;
-    size_t exp_off              = (size_t)e * (size_t)rows * row_stride;
-    __global const uchar* g_exp = gate_weights + exp_off;
-    __global const uchar* u_exp = up_weights + exp_off;
+    uint lid            = (uint)get_local_id(0);
+    uint wid            = lid >> 5;
+    uint l              = lid & 31u;
+    uint num_r_groups   = (uint)get_num_groups(0);
+    uint r_per_wg       = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
+    uint r_start        = (uint)get_group_id(0) * r_per_wg;
+    uint r_end          = min(rows, r_start + r_per_wg);
+    uint chunk          = l >> 3;
+    uint l8             = l & 7u;
+    uint sub            = l8 * 4u;
+    uint sh0            = chunk * 2u;
+    uint sh1            = sh0 + 1u;
+    uint blocks_per_row = cols / 256u;
+    size_t row_stride   = (size_t)blocks_per_row * 176u;
+    size_t exp_bytes    = (size_t)rows * row_stride;
+    __global const uchar* g_exp
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_exp
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -5673,10 +5748,15 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_q5_k(__global float* dst, __gl
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] top_k Active experts per token.
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-07
 __kernel void herald_amd_gfx1200_moe_dedup_swiglu_iq4_xs(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -5691,19 +5771,21 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_iq4_xs(__global float* dst, __
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
-    uint wid                    = lid >> 5;
-    uint l                      = lid & 31u;
-    uint num_r_groups           = (uint)get_num_groups(0);
-    uint r_per_wg               = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
-    uint r_start                = (uint)get_group_id(0) * r_per_wg;
-    uint r_end                  = min(rows, r_start + r_per_wg);
-    uint ib                     = l >> 2;
-    uint sub                    = (l & 3u) * 4u;
-    uint blocks_per_row         = cols / 256u;
-    size_t row_stride           = (size_t)blocks_per_row * 136u;
-    size_t exp_off              = (size_t)e * (size_t)rows * row_stride;
-    __global const uchar* g_exp = gate_weights + exp_off;
-    __global const uchar* u_exp = up_weights + exp_off;
+    uint wid            = lid >> 5;
+    uint l              = lid & 31u;
+    uint num_r_groups   = (uint)get_num_groups(0);
+    uint r_per_wg       = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
+    uint r_start        = (uint)get_group_id(0) * r_per_wg;
+    uint r_end          = min(rows, r_start + r_per_wg);
+    uint ib             = l >> 2;
+    uint sub            = (l & 3u) * 4u;
+    uint blocks_per_row = cols / 256u;
+    size_t row_stride   = (size_t)blocks_per_row * 136u;
+    size_t exp_bytes    = (size_t)rows * row_stride;
+    __global const uchar* g_exp
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_exp
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -5854,10 +5936,14 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_iq4_xs(__global float* dst, __
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-07
 __kernel void herald_amd_gfx1200_moe_dedup_matvec_q4_k(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -5876,7 +5962,8 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_q4_k(__global float* dst, __gl
     uint sub                      = (l & 7u) * 4u;
     uint blocks_per_row           = cols / 256u;
     size_t row_stride             = (size_t)blocks_per_row * 144u;
-    __global const uchar* exp_ptr = weights + (size_t)e * (size_t)rows * row_stride;
+    __global const uchar* exp_ptr = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * row_stride);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -5994,10 +6081,14 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_q4_k(__global float* dst, __gl
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-07
 __kernel void herald_amd_gfx1200_moe_dedup_matvec_q5_k(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -6019,7 +6110,8 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_q5_k(__global float* dst, __gl
     uint sh1                      = sh0 + 1u;
     uint blocks_per_row           = cols / 256u;
     size_t row_stride             = (size_t)blocks_per_row * 176u;
-    __global const uchar* exp_ptr = weights + (size_t)e * (size_t)rows * row_stride;
+    __global const uchar* exp_ptr = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * row_stride);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -6148,10 +6240,14 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_q5_k(__global float* dst, __gl
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-07
 __kernel void herald_amd_gfx1200_moe_dedup_matvec_q6_k(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -6176,7 +6272,8 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_q6_k(__global float* dst, __gl
     uint sc_base                  = n * 8u + is + pair * 2u;
     uint blocks_per_row           = cols / 256u;
     size_t row_stride             = (size_t)blocks_per_row * 210u;
-    __global const uchar* exp_ptr = weights + (size_t)e * (size_t)rows * row_stride;
+    __global const uchar* exp_ptr = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * row_stride);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -6295,10 +6392,14 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_q6_k(__global float* dst, __gl
 /// @param[in] rows Output rows per expert.
 /// @param[in] cols Inner dimension per expert (multiple of `256`).
 /// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-07
 __kernel void herald_amd_gfx1200_moe_dedup_matvec_iq4_xs(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size)
+    uint cols, uint x_group_size, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     uint e     = (uint)get_group_id(1);
     uint start = expert_offsets[e];
@@ -6323,7 +6424,8 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_iq4_xs(__global float* dst, __
     uint sub                      = (l & 3u) * 4u;
     uint blocks_per_row           = cols / 256u;
     size_t row_stride             = (size_t)blocks_per_row * 136u;
-    __global const uchar* exp_ptr = weights + (size_t)e * (size_t)rows * row_stride;
+    __global const uchar* exp_ptr = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * row_stride);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -7962,7 +8064,7 @@ __kernel void herald_amd_gfx1200_moe_matvec_iq_sub4(__global float* dst, __globa
     __global const float* x, __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
 {
     __local ushort lds_codes[2048];
-    __local float x_lds[2048];
+    __local float x_lds[4096];
     uint lid                = (uint)get_local_id(0);
     uint wid                = lid >> 5;
     uint l                  = lid & 31u;
@@ -7970,7 +8072,7 @@ __kernel void herald_amd_gfx1200_moe_matvec_iq_sub4(__global float* dst, __globa
     uint k                  = (uint)get_group_id(1);
     __global const float* v = x + (size_t)(k / x_group_size) * (size_t)cols;
     herald_iq_load_codebook_lds(qtype, lid, 128u, lds_codes);
-    if (cols <= 2048u) {
+    if (cols <= 4096u) {
         for (uint i = lid; i < cols; i += 128u) {
             x_lds[i] = v[i];
         }
@@ -7985,7 +8087,7 @@ __kernel void herald_amd_gfx1200_moe_matvec_iq_sub4(__global float* dst, __globa
     __global const uchar* row_ptr
         = weights + (((size_t)e * (size_t)rows + (size_t)r) * (size_t)bpr * (size_t)blk_bytes);
     float acc = 0.0f;
-    if (cols <= 2048u) {
+    if (cols <= 4096u) {
         for (uint b = 0u; b < bpr; ++b) {
             float4 w0;
             float4 w1;
@@ -8010,7 +8112,7 @@ __kernel void herald_amd_gfx1200_moe_matvec_iq_sub4(__global float* dst, __globa
 
 /// @brief 4-wave LDS-staged RDNA 4 fused expert-indexed sub-4-bit `IQ*` SwiGLU projection (`REQ-019`, `OCL-005`).
 /// @details Launch `global = (ceil(rows/4)*128, active), local = (128, 1)`. Four Wave32s share the active
-///          `qtype` codebook and (when `cols <= 2048`) the input activation vector in conflict-free LDS.
+///          `qtype` codebook and (when `cols <= 4096`) the input activation vector in conflict-free LDS.
 /// @param[out] dst Output buffer `[active * rows]`.
 /// @param[in] gate_weights Contiguous 3D gate expert weights.
 /// @param[in] up_weights Contiguous 3D up expert weights.
@@ -8026,7 +8128,7 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq_sub4(__global float* dst, _
     uint top_k, uint qtype)
 {
     __local ushort lds_codes[2048];
-    __local float x_lds[2048];
+    __local float x_lds[4096];
     uint lid                = (uint)get_local_id(0);
     uint wid                = lid >> 5;
     uint l                  = lid & 31u;
@@ -8034,7 +8136,7 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq_sub4(__global float* dst, _
     uint k                  = (uint)get_group_id(1);
     __global const float* v = x + (size_t)(k / top_k) * (size_t)cols;
     herald_iq_load_codebook_lds(qtype, lid, 128u, lds_codes);
-    if (cols <= 2048u) {
+    if (cols <= 4096u) {
         for (uint i = lid; i < cols; i += 128u) {
             x_lds[i] = v[i];
         }
@@ -8051,7 +8153,7 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_iq_sub4(__global float* dst, _
     __global const uchar* u_ptr = up_weights + row_off;
     float ag                    = 0.0f;
     float au                    = 0.0f;
-    if (cols <= 2048u) {
+    if (cols <= 4096u) {
         for (uint b = 0u; b < bpr; ++b) {
             size_t boff = (size_t)b * (size_t)blk_bytes;
             uint off    = b * 256u + l * 8u;
@@ -8196,10 +8298,15 @@ __kernel void herald_amd_gfx1200_moe_fused_swiglu_tiered_iq_sub4(__global float*
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] top_k Active experts per token.
 /// @param[in] qtype GGUF tensor quantisation type (`16, 17, 18, 21, 22, 29`).
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-10
 __kernel void herald_amd_gfx1200_moe_dedup_swiglu_iq_sub4(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, uint qtype)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, uint qtype, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     __local ushort lds_codes[2048];
     uint e     = (uint)get_group_id(1);
@@ -8211,18 +8318,20 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_iq_sub4(__global float* dst, _
     uint lid = (uint)get_local_id(0);
     herald_iq_load_codebook_lds(qtype, lid, 128u, lds_codes);
     barrier(CLK_LOCAL_MEM_FENCE);
-    uint wid                    = lid >> 5;
-    uint l                      = lid & 31u;
-    uint num_r_groups           = (uint)get_num_groups(0);
-    uint r_per_wg               = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
-    uint r_start                = (uint)get_group_id(0) * r_per_wg;
-    uint r_end                  = min(rows, r_start + r_per_wg);
-    uint blk_bytes              = herald_iq_block_bytes(qtype);
-    uint bpr                    = cols / 256u;
-    size_t row_stride           = (size_t)bpr * (size_t)blk_bytes;
-    size_t exp_off              = (size_t)e * (size_t)rows * row_stride;
-    __global const uchar* g_exp = gate_weights + exp_off;
-    __global const uchar* u_exp = up_weights + exp_off;
+    uint wid          = lid >> 5;
+    uint l            = lid & 31u;
+    uint num_r_groups = (uint)get_num_groups(0);
+    uint r_per_wg     = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
+    uint r_start      = (uint)get_group_id(0) * r_per_wg;
+    uint r_end        = min(rows, r_start + r_per_wg);
+    uint blk_bytes    = herald_iq_block_bytes(qtype);
+    uint bpr          = cols / 256u;
+    size_t row_stride = (size_t)bpr * (size_t)blk_bytes;
+    size_t exp_bytes  = (size_t)rows * row_stride;
+    __global const uchar* g_exp
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_exp
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -8311,10 +8420,14 @@ __kernel void herald_amd_gfx1200_moe_dedup_swiglu_iq_sub4(__global float* dst, _
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] x_group_size Number of consecutive slots sharing one input slice.
 /// @param[in] qtype GGUF tensor quantisation type (`16, 17, 18, 21, 22, 29`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-10
 __kernel void herald_amd_gfx1200_moe_dedup_matvec_iq_sub4(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size, uint qtype)
+    uint cols, uint x_group_size, uint qtype, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     __local ushort lds_codes[2048];
     uint e     = (uint)get_group_id(1);
@@ -8335,7 +8448,8 @@ __kernel void herald_amd_gfx1200_moe_dedup_matvec_iq_sub4(__global float* dst, _
     uint blk_bytes                = herald_iq_block_bytes(qtype);
     uint bpr                      = cols / 256u;
     size_t row_stride             = (size_t)bpr * (size_t)blk_bytes;
-    __global const uchar* exp_ptr = weights + (size_t)e * (size_t)rows * row_stride;
+    __global const uchar* exp_ptr = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * row_stride);
 
     for (uint p = start; p < end; p += 4u) {
         uint cnt                 = min(4u, end - p);
@@ -8442,10 +8556,15 @@ static inline void herald_amd_gfx1200_dequant_tile_iq_sub4(__local half Bs[64][7
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] top_k Experts per token.
 /// @param[in] qtype GGUF tensor quantisation type (`16, 17, 18, 21, 22, 29`).
+/// @param[in] gate_host Optional cold host-mapped gate weights.
+/// @param[in] up_host Optional cold host-mapped up weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-10
 __kernel void herald_amd_gfx1200_moe_wmma_swiglu_iq_sub4(__global float* dst, __global const uchar* gate_weights,
     __global const uchar* up_weights, __global const float* x, __global const uint* expert_offsets,
-    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, uint qtype)
+    __global const uint* sorted_slots, uint rows, uint cols, uint top_k, uint qtype, __global const uchar* gate_host,
+    __global const uchar* up_host, __global const int* expert_remap, uint tiered_mode)
 {
     __local half As[32][72];
     __local half Bs[64][72];
@@ -8459,17 +8578,19 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_iq_sub4(__global float* dst, __
     if (cnt == 0u) {
         return;
     }
-    uint wg_r                    = (uint)get_group_id(0) * 64u;
-    uint lid                     = (uint)get_local_id(0);
-    uint wid                     = lid >> 5;
-    uint lane                    = lid & 31u;
-    uint lane16                  = lane & 15u;
-    uint hgrp                    = lane >> 4;
-    uint blk_bytes               = herald_iq_block_bytes(qtype);
-    uint bpr                     = cols / 256u;
-    size_t e_off                 = (size_t)e * (size_t)rows * (size_t)bpr * (size_t)blk_bytes;
-    __global const uchar* g_base = gate_weights + e_off;
-    __global const uchar* u_base = up_weights + e_off;
+    uint wg_r        = (uint)get_group_id(0) * 64u;
+    uint lid         = (uint)get_local_id(0);
+    uint wid         = lid >> 5;
+    uint lane        = lid & 31u;
+    uint lane16      = lane & 15u;
+    uint hgrp        = lane >> 4;
+    uint blk_bytes   = herald_iq_block_bytes(qtype);
+    uint bpr         = cols / 256u;
+    size_t exp_bytes = (size_t)rows * (size_t)bpr * (size_t)blk_bytes;
+    __global const uchar* g_base
+        = herald_amd_gfx1200_moe_expert_ptr(gate_weights, gate_host, expert_remap, tiered_mode, e, exp_bytes);
+    __global const uchar* u_base
+        = herald_amd_gfx1200_moe_expert_ptr(up_weights, up_host, expert_remap, tiered_mode, e, exp_bytes);
 
     herald_iq_load_codebook_lds(qtype, lid, 128u, lds_codes);
     barrier(CLK_LOCAL_MEM_FENCE);
@@ -8545,10 +8666,14 @@ __kernel void herald_amd_gfx1200_moe_wmma_swiglu_iq_sub4(__global float* dst, __
 /// @param[in] cols Inner dimension (multiple of `256`).
 /// @param[in] x_group_size Slots sharing one input row (`1` for `ffn_down`).
 /// @param[in] qtype GGUF tensor quantisation type (`16, 17, 18, 21, 22, 29`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
 /// @satisfies OCL-005-10
 __kernel void herald_amd_gfx1200_moe_wmma_iq_sub4(__global float* dst, __global const uchar* weights,
     __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
-    uint cols, uint x_group_size, uint qtype)
+    uint cols, uint x_group_size, uint qtype, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
 {
     __local half As[32][72];
     __local half Bs[64][72];
@@ -8570,7 +8695,8 @@ __kernel void herald_amd_gfx1200_moe_wmma_iq_sub4(__global float* dst, __global 
     uint hgrp                    = lane >> 4;
     uint blk_bytes               = herald_iq_block_bytes(qtype);
     uint bpr                     = cols / 256u;
-    __global const uchar* e_base = weights + (size_t)e * (size_t)rows * (size_t)bpr * (size_t)blk_bytes;
+    __global const uchar* e_base = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * (size_t)bpr * (size_t)blk_bytes);
 
     herald_iq_load_codebook_lds(qtype, lid, 128u, lds_codes);
     barrier(CLK_LOCAL_MEM_FENCE);
@@ -8608,6 +8734,402 @@ __kernel void herald_amd_gfx1200_moe_wmma_iq_sub4(__global float* dst, __global 
                 }
                 barrier(CLK_LOCAL_MEM_FENCE);
             }
+        }
+        uint r = wg_r + wid * 16u + lane16;
+        herald_amd_gfx1200_scatter_wmma_tile(dst, acc0, slot_ids, hgrp * 8u, m_count, r, rows);
+        if (has_t1) {
+            herald_amd_gfx1200_scatter_wmma_tile(dst, acc1, slot_ids, 16u + hgrp * 8u, m_count, r, rows);
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+}
+
+/// @brief 4-wave LDS-staged RDNA 4 small-block (`IQ4_NL` / `Q2_0`) MoE matvec (`REQ-019`, `OCL-005-27`).
+/// @details Launch `global = (ceil(rows/4)*128, active), local = (128, 1)`.
+/// @param[out] dst Output buffer `[active * rows]`.
+/// @param[in] weights Contiguous 3D expert weights.
+/// @param[in] x Input activation buffer.
+/// @param[in] expert_ids Active expert indices.
+/// @param[in] rows Output rows per expert.
+/// @param[in] cols Inner dimension (multiple of `32` for `IQ4_NL` or `64` for `Q2_0`).
+/// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @satisfies OCL-005-27
+__kernel void herald_amd_gfx1200_moe_matvec_qblock(__global float* dst, __global const uchar* weights,
+    __global const float* x, __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
+{
+    __local float x_lds[4096];
+    __local float lut[16];
+    uint lid                = (uint)get_local_id(0);
+    uint wid                = lid >> 5;
+    uint l                  = lid & 31u;
+    uint r                  = (uint)get_group_id(0) * 4u + wid;
+    uint k                  = (uint)get_group_id(1);
+    __global const float* v = x + (size_t)(k / x_group_size) * (size_t)cols;
+    bool use_lds            = (cols <= 4096u);
+    if (lid < 16u) {
+        lut[lid] = (float)k_iq4_nl_lut[lid];
+    }
+    if (use_lds) {
+        for (uint i = lid; i < cols; i += 128u) {
+            x_lds[i] = v[i];
+        }
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (r >= rows) {
+        return;
+    }
+    uint e                        = expert_ids[k];
+    uint blk_elems                = (qtype == 20u) ? 32u : 64u;
+    __global const uchar* row_ptr = weights + ((size_t)e * (size_t)rows + (size_t)r) * (size_t)(cols / blk_elems) * 18u;
+    float acc                     = 0.0f;
+    if (qtype == 20u) {
+        uint nb     = cols / 32u;
+        uint q_byte = l & 15u;
+        uint shift  = (l >= 16u) ? 4u : 0u;
+        for (uint b = 0u; b < nb; ++b) {
+            __global const uchar* blk = row_ptr + (size_t)b * 18u;
+            float d                   = vload_half(0, (__global const half*)blk);
+            uint nib                  = ((uint)blk[2u + q_byte] >> shift) & 0x0Fu;
+            float xv                  = use_lds ? x_lds[b * 32u + l] : v[b * 32u + l];
+            acc                       = fma(d * lut[nib], xv, acc);
+        }
+    } else {
+        uint nb  = cols / 64u;
+        uint bi0 = l >> 2;
+        uint sh0 = (l & 3u) * 2u;
+        uint bi1 = (l + 32u) >> 2;
+        uint sh1 = ((l + 32u) & 3u) * 2u;
+        for (uint b = 0u; b < nb; ++b) {
+            __global const uchar* blk = row_ptr + (size_t)b * 18u;
+            float d                   = vload_half(0, (__global const half*)blk);
+            int q0                    = (int)(((uint)blk[2u + bi0] >> sh0) & 0x03u) - 1;
+            int q1                    = (int)(((uint)blk[2u + bi1] >> sh1) & 0x03u) - 1;
+            uint off                  = b * 64u + l;
+            float xv0                 = use_lds ? x_lds[off] : v[off];
+            float xv1                 = use_lds ? x_lds[off + 32u] : v[off + 32u];
+            acc                       = fma(d * (float)q0, xv0, acc);
+            acc                       = fma(d * (float)q1, xv1, acc);
+        }
+    }
+    acc = herald_amd_gfx1200_wave32_sum(acc);
+    if (l == 0u) {
+        dst[(size_t)k * (size_t)rows + (size_t)r] = acc;
+    }
+}
+
+/// @brief Wave32 RDNA 4 tiered small-block (`IQ4_NL` / `Q2_0`) MoE matvec (`REQ-019`, `OCL-005-27`).
+/// @param[out] dst Output buffer `[active * rows]`.
+/// @param[in] weights_vram Hot VRAM expert weights.
+/// @param[in] weights_host Cold host-mapped expert weights.
+/// @param[in] expert_remap Maps expert index to VRAM slot (`>= 0`) or host slot (`< 0`).
+/// @param[in] x Input activation buffer.
+/// @param[in] expert_ids Active expert indices.
+/// @param[in] rows Output rows per expert.
+/// @param[in] cols Inner dimension (multiple of `32` for `IQ4_NL` or `64` for `Q2_0`).
+/// @param[in] x_group_size Number of consecutive slots sharing one input slice.
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @satisfies OCL-005-27
+__kernel void herald_amd_gfx1200_moe_matvec_tiered_qblock(__global float* dst, __global const uchar* weights_vram,
+    __global const uchar* weights_host, __global const int* expert_remap, __global const float* x,
+    __global const uint* expert_ids, uint rows, uint cols, uint x_group_size, uint qtype)
+{
+    __local float lut[16];
+    uint r = (uint)get_group_id(0);
+    uint k = (uint)get_group_id(1);
+    uint l = (uint)get_local_id(0);
+    if (l < 16u) {
+        lut[l] = (float)k_iq4_nl_lut[l];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    uint e         = expert_ids[k];
+    int slot       = expert_remap[e];
+    uint blk_elems = (qtype == 20u) ? 32u : 64u;
+    size_t row_off
+        = ((size_t)((slot >= 0) ? (uint)slot : e) * (size_t)rows + (size_t)r) * (size_t)(cols / blk_elems) * 18u;
+    __global const uchar* row_ptr = (slot >= 0) ? (weights_vram + row_off) : (weights_host + row_off);
+    __global const float* v       = x + (size_t)(k / x_group_size) * (size_t)cols;
+    float acc                     = 0.0f;
+    if (qtype == 20u) {
+        uint nb     = cols / 32u;
+        uint q_byte = l & 15u;
+        uint shift  = (l >= 16u) ? 4u : 0u;
+        for (uint b = 0u; b < nb; ++b) {
+            __global const uchar* blk = row_ptr + (size_t)b * 18u;
+            float d                   = vload_half(0, (__global const half*)blk);
+            uint nib                  = ((uint)blk[2u + q_byte] >> shift) & 0x0Fu;
+            acc                       = fma(d * lut[nib], v[b * 32u + l], acc);
+        }
+    } else {
+        uint nb  = cols / 64u;
+        uint bi0 = l >> 2;
+        uint sh0 = (l & 3u) * 2u;
+        uint bi1 = (l + 32u) >> 2;
+        uint sh1 = ((l + 32u) & 3u) * 2u;
+        for (uint b = 0u; b < nb; ++b) {
+            __global const uchar* blk = row_ptr + (size_t)b * 18u;
+            float d                   = vload_half(0, (__global const half*)blk);
+            int q0                    = (int)(((uint)blk[2u + bi0] >> sh0) & 0x03u) - 1;
+            int q1                    = (int)(((uint)blk[2u + bi1] >> sh1) & 0x03u) - 1;
+            uint off                  = b * 64u + l;
+            acc                       = fma(d * (float)q0, v[off], acc);
+            acc                       = fma(d * (float)q1, v[off + 32u], acc);
+        }
+    }
+    acc = herald_amd_gfx1200_wave32_sum(acc);
+    if (l == 0u) {
+        dst[(size_t)k * (size_t)rows + (size_t)r] = acc;
+    }
+}
+
+/// @brief Dequantises one `64x64` small-block (`IQ4_NL` / `Q2_0`) tile into LDS (`OCL-005-27`).
+/// @param[out] Bs Shared FP16 tile `[64][72]`.
+/// @param[in] lut Shared FP32 `IQ4_NL` codebook (`16` entries).
+/// @param[in] e_base Base byte pointer for the active expert matrix.
+/// @param[in] wg_r Starting output row of the workgroup.
+/// @param[in] rows Total output rows per expert.
+/// @param[in] row_bytes Encoded byte stride per row.
+/// @param[in] tile 64-column tile index.
+/// @param[in] lid Workgroup thread index (`0..127`).
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @satisfies OCL-005-27
+static inline void herald_amd_gfx1200_dequant_tile_qblock(__local half Bs[64][72], __local const float lut[16],
+    __global const uchar* e_base, uint wg_r, uint rows, size_t row_bytes, uint tile, uint lid, uint qtype)
+{
+    uint r_loc    = lid >> 1;
+    uint col_half = lid & 1u;
+    uint r        = wg_r + r_loc;
+    uint c_base   = col_half * 32u;
+    if (r >= rows) {
+        for (uint j = 0u; j < 32u; ++j) {
+            Bs[r_loc][c_base + j] = (half)0.0f;
+        }
+        return;
+    }
+    __global const uchar* row_ptr = e_base + (size_t)r * row_bytes;
+    if (qtype == 20u) {
+        __global const uchar* blk = row_ptr + (size_t)(tile * 2u + col_half) * 18u;
+        float d                   = vload_half(0, (__global const half*)blk);
+        for (uint j = 0u; j < 16u; ++j) {
+            uchar q                     = blk[2u + j];
+            Bs[r_loc][c_base + j]       = (half)(d * lut[q & 0x0Fu]);
+            Bs[r_loc][c_base + j + 16u] = (half)(d * lut[q >> 4]);
+        }
+        return;
+    }
+    __global const uchar* blk = row_ptr + (size_t)tile * 18u;
+    float d                   = vload_half(0, (__global const half*)blk);
+    uint q_base               = 2u + col_half * 8u;
+    for (uint k = 0u; k < 8u; ++k) {
+        uint bq                 = (uint)blk[q_base + k];
+        uint dst_col            = c_base + k * 4u;
+        Bs[r_loc][dst_col + 0u] = (half)(d * (float)((int)(bq & 0x03u) - 1));
+        Bs[r_loc][dst_col + 1u] = (half)(d * (float)((int)((bq >> 2) & 0x03u) - 1));
+        Bs[r_loc][dst_col + 2u] = (half)(d * (float)((int)((bq >> 4) & 0x03u) - 1));
+        Bs[r_loc][dst_col + 3u] = (half)(d * (float)((int)((bq >> 6) & 0x03u) - 1));
+    }
+}
+
+/// @brief 4-wave RDNA 4 CSR-deduplicated small-block (`IQ4_NL` / `Q2_0`) MoE matvec (`OCL-005-27`, `OCL-005-28`).
+/// @details Shares decoded weights across up to 4 active token slots per expert.
+/// @param[out] dst Output buffer `[active_count * rows]` floats.
+/// @param[in] weights Resident VRAM expert weights.
+/// @param[in] x Input activation matrix floats.
+/// @param[in] expert_offsets CSR offsets `[num_experts + 1]` uint.
+/// @param[in] sorted_slots CSR active slot indices `[active_count]` uint.
+/// @param[in] rows Output rows per expert.
+/// @param[in] cols Inner dimension (multiple of `32` for `IQ4_NL` or `64` for `Q2_0`).
+/// @param[in] x_group_size Slots sharing one input row (`1` for `ffn_down`).
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
+/// @satisfies OCL-005-27
+__kernel void herald_amd_gfx1200_moe_dedup_matvec_qblock(__global float* dst, __global const uchar* weights,
+    __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
+    uint cols, uint x_group_size, uint qtype, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
+{
+    __local float lut[16];
+    uint e     = (uint)get_group_id(1);
+    uint start = expert_offsets[e];
+    uint end   = expert_offsets[e + 1u];
+    if (start == end) {
+        return;
+    }
+    uint lid = (uint)get_local_id(0);
+    if (lid < 16u) {
+        lut[lid] = (float)k_iq4_nl_lut[lid];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    uint wid                      = lid >> 5;
+    uint l                        = lid & 31u;
+    uint num_r_groups             = (uint)get_num_groups(0);
+    uint r_per_wg                 = ((rows + num_r_groups - 1u) / num_r_groups + 3u) & ~3u;
+    uint r_start                  = (uint)get_group_id(0) * r_per_wg;
+    uint r_end                    = min(rows, r_start + r_per_wg);
+    uint blk_elems                = (qtype == 20u) ? 32u : 64u;
+    size_t row_stride             = (size_t)(cols / blk_elems) * 18u;
+    __global const uchar* exp_ptr = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * row_stride);
+
+    for (uint p = start; p < end; p += 4u) {
+        uint cnt                 = min(4u, end - p);
+        uint s0                  = sorted_slots[p];
+        uint s1                  = (cnt > 1u) ? sorted_slots[p + 1u] : s0;
+        uint s2                  = (cnt > 2u) ? sorted_slots[p + 2u] : s0;
+        uint s3                  = (cnt > 3u) ? sorted_slots[p + 3u] : s0;
+        __global const float* x0 = x + (size_t)(s0 / x_group_size) * (size_t)cols;
+        __global const float* x1 = x + (size_t)(s1 / x_group_size) * (size_t)cols;
+        __global const float* x2 = x + (size_t)(s2 / x_group_size) * (size_t)cols;
+        __global const float* x3 = x + (size_t)(s3 / x_group_size) * (size_t)cols;
+        for (uint r = r_start + wid; r < r_end; r += 4u) {
+            __global const uchar* row_ptr = exp_ptr + (size_t)r * row_stride;
+            float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+            if (qtype == 20u) {
+                uint nb     = cols / 32u;
+                uint q_byte = l & 15u;
+                uint shift  = (l >= 16u) ? 4u : 0u;
+                for (uint b = 0u; b < nb; ++b) {
+                    __global const uchar* blk = row_ptr + (size_t)b * 18u;
+                    float w = vload_half(0, (__global const half*)blk) * lut[((uint)blk[2u + q_byte] >> shift) & 0x0Fu];
+                    uint off = b * 32u + l;
+                    a0       = fma(w, x0[off], a0);
+                    if (cnt > 1u) {
+                        a1 = fma(w, x1[off], a1);
+                    }
+                    if (cnt > 2u) {
+                        a2 = fma(w, x2[off], a2);
+                    }
+                    if (cnt > 3u) {
+                        a3 = fma(w, x3[off], a3);
+                    }
+                }
+            } else {
+                uint nb  = cols / 64u;
+                uint bi0 = l >> 2;
+                uint sh0 = (l & 3u) * 2u;
+                uint bi1 = (l + 32u) >> 2;
+                uint sh1 = ((l + 32u) & 3u) * 2u;
+                for (uint b = 0u; b < nb; ++b) {
+                    __global const uchar* blk = row_ptr + (size_t)b * 18u;
+                    float d                   = vload_half(0, (__global const half*)blk);
+                    float w0                  = d * (float)((int)(((uint)blk[2u + bi0] >> sh0) & 0x03u) - 1);
+                    float w1                  = d * (float)((int)(((uint)blk[2u + bi1] >> sh1) & 0x03u) - 1);
+                    uint off                  = b * 64u + l;
+                    a0                        = fma(w0, x0[off], fma(w1, x0[off + 32u], a0));
+                    if (cnt > 1u) {
+                        a1 = fma(w0, x1[off], fma(w1, x1[off + 32u], a1));
+                    }
+                    if (cnt > 2u) {
+                        a2 = fma(w0, x2[off], fma(w1, x2[off + 32u], a2));
+                    }
+                    if (cnt > 3u) {
+                        a3 = fma(w0, x3[off], fma(w1, x3[off + 32u], a3));
+                    }
+                }
+            }
+            a0 = herald_amd_gfx1200_wave32_sum(a0);
+            if (cnt > 1u) {
+                a1 = herald_amd_gfx1200_wave32_sum(a1);
+            }
+            if (cnt > 2u) {
+                a2 = herald_amd_gfx1200_wave32_sum(a2);
+            }
+            if (cnt > 3u) {
+                a3 = herald_amd_gfx1200_wave32_sum(a3);
+            }
+            if (l == 0u) {
+                dst[(size_t)s0 * (size_t)rows + (size_t)r] = a0;
+                if (cnt > 1u) {
+                    dst[(size_t)s1 * (size_t)rows + (size_t)r] = a1;
+                }
+                if (cnt > 2u) {
+                    dst[(size_t)s2 * (size_t)rows + (size_t)r] = a2;
+                }
+                if (cnt > 3u) {
+                    dst[(size_t)s3 * (size_t)rows + (size_t)r] = a3;
+                }
+            }
+        }
+    }
+}
+
+/// @brief Expert-grouped RDNA 4 WMMA small-block (`IQ4_NL` / `Q2_0`) matrix multiply (`OCL-005-27`).
+/// @details Launch `global = (ceil(rows/64)*128, num_experts), local = (128, 1)`. Requires `cols % 64 == 0`.
+/// @param[out] dst Output buffer `[active_count, rows]` floats.
+/// @param[in] weights Contiguous 3D small-block expert weights.
+/// @param[in] x Input activation matrix floats.
+/// @param[in] expert_offsets CSR offsets `[num_experts + 1]` uint.
+/// @param[in] sorted_slots CSR active slot indices `[active_count]` uint.
+/// @param[in] rows Output rows per expert.
+/// @param[in] cols Inner dimension (multiple of `64`).
+/// @param[in] x_group_size Slots sharing one input row (`1` for `ffn_down`).
+/// @param[in] qtype GGUF tensor quantisation type (`20 = IQ4_NL`, `42 = Q2_0`).
+/// @param[in] weights_host Optional cold host-mapped expert weights.
+/// @param[in] expert_remap Optional `int32_t[num_experts]` hot/cold slot remap.
+/// @param[in] tiered_mode Non-zero when `expert_remap` is active.
+/// @satisfies OCL-005-27
+__kernel void herald_amd_gfx1200_moe_wmma_qblock(__global float* dst, __global const uchar* weights,
+    __global const float* x, __global const uint* expert_offsets, __global const uint* sorted_slots, uint rows,
+    uint cols, uint x_group_size, uint qtype, __global const uchar* weights_host, __global const int* expert_remap,
+    uint tiered_mode)
+{
+    __local half As[32][72];
+    __local half Bs[64][72];
+    __local float lut[16];
+    __local uint slot_ids[32];
+    __local uint x_tok_ids[32];
+    uint e     = (uint)get_group_id(1);
+    uint start = expert_offsets[e];
+    uint end   = expert_offsets[e + 1u];
+    uint cnt   = end - start;
+    if (cnt == 0u) {
+        return;
+    }
+    uint wg_r                    = (uint)get_group_id(0) * 64u;
+    uint lid                     = (uint)get_local_id(0);
+    uint wid                     = lid >> 5;
+    uint lane                    = lid & 31u;
+    uint lane16                  = lane & 15u;
+    uint hgrp                    = lane >> 4;
+    uint blk_elems               = (qtype == 20u) ? 32u : 64u;
+    size_t row_bytes             = (size_t)(cols / blk_elems) * 18u;
+    uint tiles                   = cols / 64u;
+    __global const uchar* e_base = herald_amd_gfx1200_moe_expert_ptr(
+        weights, weights_host, expert_remap, tiered_mode, e, (size_t)rows * row_bytes);
+    if (lid < 16u) {
+        lut[lid] = (float)k_iq4_nl_lut[lid];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    for (uint t_tile = 0u; t_tile < cnt; t_tile += 32u) {
+        uint m_count = min(32u, cnt - t_tile);
+        if (lid < m_count) {
+            uint slot      = sorted_slots[start + t_tile + lid];
+            slot_ids[lid]  = slot;
+            x_tok_ids[lid] = slot / x_group_size;
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        float8 acc0 = (float8)(0.0f);
+        float8 acc1 = (float8)(0.0f);
+        bool has_t1 = (m_count > 16u);
+        for (uint tile = 0u; tile < tiles; ++tile) {
+            herald_amd_gfx1200_load_grouped_x_tile(As, x, x_tok_ids, lid, m_count, cols, tile * 64u);
+            herald_amd_gfx1200_dequant_tile_qblock(Bs, lut, e_base, wg_r, rows, row_bytes, tile, lid, qtype);
+            barrier(CLK_LOCAL_MEM_FENCE);
+#pragma unroll
+            for (uint kk = 0u; kk < 64u; kk += 16u) {
+                uint k_off = kk + hgrp * 8u;
+                half8 a0   = vload8(0, &As[lane16][k_off]);
+                half8 bw   = vload8(0, &Bs[wid * 16u + lane16][k_off]);
+                acc0       = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, bw, acc0);
+                if (has_t1) {
+                    half8 a1 = vload8(0, &As[16u + lane16][k_off]);
+                    acc1     = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, bw, acc1);
+                }
+            }
+            barrier(CLK_LOCAL_MEM_FENCE);
         }
         uint r = wg_r + wid * 16u + lane16;
         herald_amd_gfx1200_scatter_wmma_tile(dst, acc0, slot_ids, hgrp * 8u, m_count, r, rows);

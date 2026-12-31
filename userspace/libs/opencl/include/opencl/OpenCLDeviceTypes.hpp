@@ -297,6 +297,11 @@ protected:
     ClKernel m_kMoeDedupMatVecIqSub4 { nullptr }; ///< `herald_amd_gfx1200_moe_dedup_matvec_iq_sub4` kernel (`OCL-005`).
     ClKernel m_kMoeWmmaSwiGluIqSub4 { nullptr }; ///< `herald_amd_gfx1200_moe_wmma_swiglu_iq_sub4` kernel (`OCL-005`).
     ClKernel m_kMoeWmmaIqSub4 { nullptr }; ///< `herald_amd_gfx1200_moe_wmma_iq_sub4` kernel (`OCL-005`).
+    ClKernel m_kMoeMatVecQblock { nullptr }; ///< `herald_moe_matvec_qblock` kernel (`OCL-002-20`).
+    ClKernel m_kMoeMatVecTieredQblock { nullptr }; ///< `herald_moe_matvec_tiered_qblock` kernel (`OCL-002-20`).
+    ClKernel m_kMoeWmmaQblock { nullptr }; ///< `herald_amd_gfx1200_moe_wmma_qblock` kernel (`OCL-005-27`).
+    /// @brief `herald_amd_gfx1200_moe_dedup_matvec_qblock` kernel (`OCL-005-27`).
+    ClKernel m_kMoeDedupMatVecQblock { nullptr };
     bool m_moeIqSub4FourRow { false }; ///< `true` when sub-4-bit `IQ*` MoE decode kernels compute 4 rows/workgroup.
     ClKernel m_kGatedDeltaNet { nullptr }; ///< `herald_gated_deltanet_step` kernel.
     ClKernel m_kGatedDeltaNetRDNA4 { nullptr }; ///< `herald_amd_gfx1200_gated_deltanet_step` kernel (`OCL-005`).

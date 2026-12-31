@@ -63,7 +63,7 @@ struct TensorTypeEntry {
 /// @satisfies GGUF-001-03
 [[nodiscard]] std::optional<TensorType> toTensorType(std::uint32_t raw) noexcept
 {
-    static constexpr std::array<TensorTypeEntry, 23> kTable { {
+    static constexpr std::array<TensorTypeEntry, 24> kTable { {
         { 0, TensorType::F32 },
         { 1, TensorType::F16 },
         { 2, TensorType::Q4_0 },
@@ -87,6 +87,7 @@ struct TensorTypeEntry {
         { 23, TensorType::IQ4_XS },
         { 29, TensorType::IQ1_M },
         { 30, TensorType::BF16 },
+        { 42, TensorType::Q2_0 },
     } };
     for (const TensorTypeEntry& entry : kTable) {
         if (entry.raw == raw)
@@ -394,10 +395,11 @@ struct TensorBlockSpec {
 };
 
 /// @brief Canonical GGUF v3 block geometry table for supported tensor types.
-constexpr std::array<TensorBlockSpec, 23> kTensorBlockSpecs { {
+constexpr std::array<TensorBlockSpec, 24> kTensorBlockSpecs { {
     { TensorType::F32, 1, 4 },
     { TensorType::F16, 1, 2 },
     { TensorType::BF16, 1, 2 },
+    { TensorType::Q2_0, q20BlockElements, q20BlockBytes },
     { TensorType::Q4_0, 32, 18 },
     { TensorType::Q4_1, 32, 20 },
     { TensorType::Q5_0, 32, 22 },

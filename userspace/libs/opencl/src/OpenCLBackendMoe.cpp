@@ -23,6 +23,16 @@ namespace {
         || (weightType == gguf::TensorType::IQ2_S) || (weightType == gguf::TensorType::IQ1_M);
 }
 
+/// @brief Returns `true` for small-block (`IQ4_NL` / `Q2_0`) MoE quantisation formats (`OCL-002-20`).
+/// @param[in] weightType GGUF tensor quantisation type.
+/// @return `true` for `IQ4_NL` (32-elem / 18 B) or `Q2_0` (64-elem / 18 B).
+/// @throws None (noexcept).
+/// @satisfies OCL-003-07
+[[nodiscard]] bool isSmallQblockType(gguf::TensorType weightType) noexcept
+{
+    return (weightType == gguf::TensorType::IQ4_NL) || (weightType == gguf::TensorType::Q2_0);
+}
+
 /// @brief Pairs an OpenCL MoE kernel handle with its quantisation block element count.
 /// @satisfies OCL-003-07
 struct MoeKernelSpec {
@@ -36,6 +46,66 @@ struct MoeGroupedKernels {
     ClKernel wmma { nullptr }; ///< Expert-grouped WMMA prefill kernel.
     ClKernel dedup { nullptr }; ///< Small-batch CSR-deduplicated kernel.
 };
+
+/// @brief Selects tiered MoE kernel handle and block alignment for `weightType` (`OCL-002-20`).
+/// @param[in] weightType GGUF tensor quantisation type.
+/// @param[in] qblock Small-block (`IQ4_NL`/`Q2_0`) tiered kernel handle.
+/// @param[in] sub4 Sub-4-bit `IQ*` tiered kernel handle.
+/// @param[in] fallback Pre-selected 256-element super-block kernel handle.
+/// @return Selected kernel handle and column alignment in elements.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-07
+[[nodiscard]] MoeKernelSpec pickTieredMoeSpec(
+    gguf::TensorType weightType, ClKernel qblock, ClKernel sub4, ClKernel fallback) noexcept
+{
+    if (isSmallQblockType(weightType)) {
+        return { qblock, (weightType == gguf::TensorType::IQ4_NL) ? 32U : 64U };
+    }
+    return { isSub4IqType(weightType) ? sub4 : fallback, 256U };
+}
+
+/// @brief Selects grouped WMMA and CSR-deduplicated kernels for `weightType` (`OCL-002-20`, `OCL-005-27`).
+/// @param[in] weightType GGUF tensor quantisation type.
+/// @param[in] qblock Small-block (`IQ4_NL`/`Q2_0`) grouped kernel pair.
+/// @param[in] sub4 Sub-4-bit `IQ*` grouped kernel pair.
+/// @param[in] fallback Pre-selected 256-element super-block grouped kernel pair.
+/// @param[in] cols Inner dimension (disables `IQ4_NL` WMMA when not divisible by `64`).
+/// @return Selected grouped kernel pair.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-07
+[[nodiscard]] MoeGroupedKernels pickGroupedMoeKernels(gguf::TensorType weightType, const MoeGroupedKernels& qblock,
+    const MoeGroupedKernels& sub4, const MoeGroupedKernels& fallback, std::size_t cols) noexcept
+{
+    MoeGroupedKernels res = isSmallQblockType(weightType) ? qblock : (isSub4IqType(weightType) ? sub4 : fallback);
+    if ((weightType == gguf::TensorType::IQ4_NL) && ((cols % 64U) != 0U)) {
+        res.wmma = nullptr;
+    }
+    return res;
+}
+
+/// @brief Computes required column alignment for grouped MoE matmul (`OCL-005-27`).
+/// @param[in] weightType GGUF tensor quantisation type.
+/// @param[in] useDedup `true` when CSR-deduplicated kernel is selected.
+/// @return Required column multiple (`32`, `64`, or `256`).
+/// @throws None (noexcept).
+/// @satisfies OCL-005-27
+[[nodiscard]] std::size_t groupedColAlign(gguf::TensorType weightType, bool useDedup) noexcept
+{
+    if (isSmallQblockType(weightType)) {
+        return (useDedup && (weightType == gguf::TensorType::IQ4_NL)) ? 32U : 64U;
+    }
+    return 256U;
+}
+
+/// @brief Returns `true` when `weightType` passes its quantisation tag as an extra kernel argument.
+/// @param[in] weightType GGUF tensor quantisation type.
+/// @return `true` for sub-4-bit `IQ*`, `IQ4_NL`, or `Q2_0`.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-07
+[[nodiscard]] bool needsQtypeArg(gguf::TensorType weightType) noexcept
+{
+    return isSub4IqType(weightType) || isSmallQblockType(weightType);
+}
 
 /// @brief Computes workgroup row tiling for 4-wave CSR-deduplicated MoE launches.
 /// @param[in] rows Output row count.
@@ -60,6 +130,20 @@ struct MoeGroupedKernels {
     return (rows + rowsPerWg - 1U) / rowsPerWg;
 }
 
+/// @brief Computes global X launch size for 128-thread grouped MoE kernels (`OCL-005-28`).
+/// @param[in] useDedup `true` for CSR-deduplicated kernels, `false` for WMMA kernels.
+/// @param[in] rows Output row count.
+/// @param[in] numExperts Total expert count.
+/// @param[in] activeCount Active token-expert slot count.
+/// @return Global work-items along dimension 0.
+/// @throws None (noexcept).
+/// @satisfies OCL-005-28
+[[nodiscard]] std::size_t groupedLaunchGrid(
+    bool useDedup, std::size_t rows, std::size_t numExperts, std::size_t activeCount) noexcept
+{
+    return (useDedup ? dedupRowGroups(rows, numExperts, activeCount) : ((rows + 63U) / 64U)) * 128U;
+}
+
 /// @brief Selects the dense or quantised MoE `MatVec` kernel for `weightType`.
 /// @param[in] weightType GGUF tensor quantisation type.
 /// @param[in] f32 F32 kernel handle.
@@ -79,6 +163,7 @@ struct MoeMatVecTable {
     ClKernel q80 { nullptr }; ///< Q8_0 MoE kernel.
     ClKernel iq4 { nullptr }; ///< IQ4_XS MoE kernel.
     ClKernel iqSub4 { nullptr }; ///< Parametric sub-4-bit IQ* MoE kernel.
+    ClKernel qblock { nullptr }; ///< Parametric small-block (`IQ4_NL` / `Q2_0`) MoE kernel.
 };
 
 /// @brief Looks up a `MoeKernelSpec` from `table` by `weightType`.
@@ -103,6 +188,10 @@ struct MoeMatVecTable {
         return { table.iq4, 256 };
     if (isSub4IqType(weightType))
         return { table.iqSub4, 256 };
+    if (weightType == gguf::TensorType::IQ4_NL)
+        return { table.qblock, 32 };
+    if (weightType == gguf::TensorType::Q2_0)
+        return { table.qblock, 64 };
     return {};
 }
 
@@ -316,7 +405,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeMatVec(const compute::
     if (!validMoeDims(params.rows, params.cols, params.activeCount))
         return std::unexpected(compute::ErrorCode::InvalidShape);
     const MoeMatVecTable table { m_kMoeMatVecF32, m_kMoeMatVecQ4K, m_kMoeMatVecQ5K, m_kMoeMatVecQ6K, m_kMoeMatVecQ80,
-        m_kMoeMatVecIQ4XS, m_kMoeMatVecIqSub4 };
+        m_kMoeMatVecIQ4XS, m_kMoeMatVecIqSub4, m_kMoeMatVecQblock };
     const MoeKernelSpec spec = selectMoeMatVec(params.weightType, table);
     if (!(spec.kernel != nullptr))
         return std::unexpected(compute::ErrorCode::NotSupported);
@@ -336,17 +425,17 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeMatVec(const compute::
         return ok;
     const bool useSmallK        = isQ5KSmallK(m_kMoeMatVecQ5KSmallK, params.weightType, params.cols);
     const ClKernel launchKernel = useSmallK ? m_kMoeMatVecQ5KSmallK : spec.kernel;
-    const bool isSub4           = isSub4IqType(params.weightType);
+    const bool hasQtype         = isSub4IqType(params.weightType) || isSmallQblockType(params.weightType);
 
     const bool okArgs = detail::setArgs(m_lib.api(), launchKernel, 0, dB, wB, xB, iB, static_cast<ClUInt>(params.rows),
                             static_cast<ClUInt>(params.cols), static_cast<ClUInt>(groupSize))
-        && maybeSetSub4Qtype(m_lib.api(), launchKernel, 7, isSub4, params.weightType);
+        && maybeSetSub4Qtype(m_lib.api(), launchKernel, 7, hasQtype, params.weightType);
     if (!okArgs)
         return std::unexpected(compute::ErrorCode::BackendFailure);
     const std::size_t rowGroups = moeMatVecRowGroups(
         params.rows, useSmallK, m_moeMatVecQ6KTwoRow && (params.weightType == gguf::TensorType::Q6_K));
     const std::pair<std::size_t, std::size_t> grid
-        = moeRowLaunch1D(m_moeIqSub4FourRow && isSub4, rowGroups, params.rows);
+        = moeRowLaunch1D(m_moeIqSub4FourRow && hasQtype, rowGroups, params.rows);
     return launch2DWithLocal(launchKernel, grid.first, params.activeCount, grid.second, 1U);
 }
 
@@ -419,13 +508,12 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeMatVecTiered(
     }
     if (!validMoeDims(params.rows, params.cols, params.activeCount))
         return std::unexpected(compute::ErrorCode::InvalidShape);
-    const bool isSub4     = isSub4IqType(params.weightType);
-    const ClKernel kernel = isSub4 ? m_kMoeMatVecTieredIqSub4
-                                   : selectQuadQuantKernel(params.weightType, m_kMoeMatVecTieredQ4K,
-                                         m_kMoeMatVecTieredQ5K, m_kMoeMatVecTieredQ6K, m_kMoeMatVecTieredIQ4XS);
-    if (!(kernel != nullptr))
+    const MoeKernelSpec spec = pickTieredMoeSpec(params.weightType, m_kMoeMatVecTieredQblock, m_kMoeMatVecTieredIqSub4,
+        selectQuadQuantKernel(params.weightType, m_kMoeMatVecTieredQ4K, m_kMoeMatVecTieredQ5K, m_kMoeMatVecTieredQ6K,
+            m_kMoeMatVecTieredIQ4XS));
+    if (!(spec.kernel != nullptr))
         return std::unexpected(compute::ErrorCode::NotSupported);
-    if ((params.cols % 256) != 0)
+    if ((params.cols % spec.blockElems) != 0)
         return std::unexpected(compute::ErrorCode::InvalidShape);
     const std::size_t groupSize = moeGroupSize(params.xGroupSize, params.xStrided, params.activeCount);
     const std::size_t xTokens   = (params.activeCount + groupSize - 1) / groupSize;
@@ -442,13 +530,13 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeMatVecTiered(
                 { params.expertIds, params.activeCount * sizeof(std::uint32_t), &iB } });
         !ok)
         return ok;
-    bool okArgs = detail::setArgs(m_lib.api(), kernel, 0, dB, wvB, whB, rmB, xB, iB, static_cast<ClUInt>(params.rows),
-        static_cast<ClUInt>(params.cols), static_cast<ClUInt>(groupSize));
-    if (okArgs && isSub4)
-        okArgs = detail::setArgs(m_lib.api(), kernel, 9, static_cast<ClUInt>(params.weightType));
+    const bool okArgs
+        = detail::setArgs(m_lib.api(), spec.kernel, 0, dB, wvB, whB, rmB, xB, iB, static_cast<ClUInt>(params.rows),
+              static_cast<ClUInt>(params.cols), static_cast<ClUInt>(groupSize))
+        && maybeSetSub4Qtype(m_lib.api(), spec.kernel, 9, needsQtypeArg(params.weightType), params.weightType);
     if (!okArgs)
         return std::unexpected(compute::ErrorCode::BackendFailure);
-    return launch2DWithLocal(kernel, params.rows * 32, params.activeCount, 32, 1);
+    return launch2DWithLocal(spec.kernel, params.rows * 32, params.activeCount, 32, 1);
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::moeFusedSwiGluTiered(
@@ -519,45 +607,147 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeBuildExpertSchedule(co
     return launch1DWithLocal(m_kMoeBuildSchedule, 256, 256);
 }
 
+/// @brief Optional tiered host/remap arguments for grouped MoE kernels (`OCL-005-28`).
+/// @satisfies OCL-005-28
+struct TieredGroupedHandles {
+    ClMem host0 { nullptr }; ///< Host-mapped weights (or gate weights for SwiGLU).
+    ClMem host1 { nullptr }; ///< Host-mapped up weights for SwiGLU.
+    ClMem remap { nullptr }; ///< Expert remap table (`int32_t[numExperts]`).
+    ClUInt mode { 0U }; ///< `1` when remap is active, `0` otherwise.
+};
+
+/// @brief Binds optional tiered arguments on a grouped MoE kernel (`OCL-005-28`).
+/// @param[in] api Resolved OpenCL API table.
+/// @param[in] kernel Target grouped MoE kernel handle.
+/// @param[in] tailIdx Starting kernel argument index for tiered parameters.
+/// @param[in] th Resolved host and remap buffer handles.
+/// @param[in] isSwiGlu `true` for SwiGLU (`gate_host, up_host, remap, mode`), `false` for matmul.
+/// @return `true` when all arguments are bound.
+/// @throws None (noexcept).
+/// @satisfies OCL-005-28
+[[nodiscard]] bool bindTieredGroupedTail(
+    const ApiTable& api, ClKernel kernel, unsigned int tailIdx, const TieredGroupedHandles& th, bool isSwiGlu) noexcept
+{
+    return isSwiGlu ? detail::setArgs(api, kernel, tailIdx, th.host0, th.host1, th.remap, th.mode)
+                    : detail::setArgs(api, kernel, tailIdx, th.host0, th.remap, th.mode);
+}
+
+/// @brief Dispatches non-grouped fallback for `moeGroupedFusedSwiGlu` (`OCL-005-28`).
+/// @param[in,out] backend Active `OpenCLBackend`.
+/// @param[in] params Grouped fused SwiGLU parameters.
+/// @param[in] isTiered `true` when `params.expertRemap` is valid.
+/// @return Empty expected on success, or `ErrorCode`.
+/// @throws None (noexcept).
+/// @satisfies OCL-005-28
+[[nodiscard]] std::expected<void, compute::ErrorCode> fallbackGroupedSwiGlu(
+    OpenCLBackend& backend, const compute::MoeGroupedFusedSwiGluParams& params, bool isTiered) noexcept
+{
+    return isTiered ? backend.moeFusedSwiGluTiered({ params.dst, params.gateWeights, params.gateWeightsHost,
+                          params.upWeights, params.upWeightsHost, params.expertRemap, params.weightType, params.x,
+                          params.expertIds, params.rows, params.cols, params.activeCount, params.topK })
+                    : backend.moeFusedSwiGlu({ params.dst, params.gateWeights, params.upWeights, params.weightType,
+                          params.x, params.expertIds, params.rows, params.cols, params.activeCount, params.topK });
+}
+
+/// @brief Dispatches non-grouped fallback for `moeGroupedMatMul` (`OCL-005-28`).
+/// @param[in,out] backend Active `OpenCLBackend`.
+/// @param[in] params Grouped MoE matrix multiplication parameters.
+/// @param[in] groupSize Resolved input vector group size.
+/// @param[in] isTiered `true` when `params.expertRemap` is valid.
+/// @return Empty expected on success, or `ErrorCode`.
+/// @throws None (noexcept).
+/// @satisfies OCL-005-28
+[[nodiscard]] std::expected<void, compute::ErrorCode> fallbackGroupedMatMul(OpenCLBackend& backend,
+    const compute::MoeGroupedMatMulParams& params, std::size_t groupSize, bool isTiered) noexcept
+{
+    return isTiered ? backend.moeMatVecTiered({ params.dst, params.weights, params.weightsHost, params.expertRemap,
+                          params.weightType, params.x, params.expertIds, params.rows, params.cols, params.activeCount,
+                          groupSize == 1, groupSize })
+                    : backend.moeMatVec({ params.dst, params.weights, params.weightType, params.x, params.expertIds,
+                          params.rows, params.cols, params.activeCount, groupSize == 1, groupSize });
+}
+
+/// @brief Validates optional tiered host and remap handles for grouped MoE kernels (`OCL-005-28`).
+/// @tparam RequireFn Callable `(compute::BufferId, std::size_t) -> std::expected<ClMem, compute::ErrorCode>`.
+/// @param[in] requireFn Buffer lookup callback bound to `OpenCLBackend::requireBuffer`.
+/// @param[in] ids Host and remap buffer IDs `{host0, host1, remap}`.
+/// @param[in] numExperts Total expert count defining remap table length.
+/// @param[in,out] th Output handles updated on tiered mode.
+/// @return Empty expected on success, or `ErrorCode`.
+/// @throws None (noexcept).
+/// @satisfies OCL-005-28
+template <typename RequireFn>
+[[nodiscard]] std::expected<void, compute::ErrorCode> resolveTieredHandles(const RequireFn& requireFn,
+    std::array<compute::BufferId, 3> ids, std::size_t numExperts, TieredGroupedHandles& th) noexcept
+{
+    if (ids[2] == compute::invalidBufferId)
+        return {};
+    const std::optional<std::size_t> rmBytes = checkedMul(numExperts, sizeof(std::int32_t));
+    if (!rmBytes.has_value())
+        return std::unexpected(compute::ErrorCode::InvalidSize);
+    const std::expected<ClMem, compute::ErrorCode> h0 = requireFn(ids[0], 1U);
+    const std::expected<ClMem, compute::ErrorCode> rm = requireFn(ids[2], *rmBytes);
+    if ((!h0.has_value()) || (!rm.has_value()))
+        return std::unexpected(h0.has_value() ? rm.error() : h0.error());
+    th.host0 = *h0;
+    th.remap = *rm;
+    if (ids[1] != compute::invalidBufferId) {
+        const std::expected<ClMem, compute::ErrorCode> h1 = requireFn(ids[1], 1U);
+        if (!h1.has_value())
+            return std::unexpected(h1.error());
+        th.host1 = *h1;
+    }
+    th.mode = 1U;
+    return {};
+}
+
+using GroupedSchedOpt = std::optional<std::pair<std::size_t, std::size_t>>;
+using GroupedExpVoid  = std::expected<void, compute::ErrorCode>;
+
 std::expected<void, compute::ErrorCode> OpenCLBackend::moeGroupedFusedSwiGlu(
     const compute::MoeGroupedFusedSwiGluParams& params) noexcept
 {
     if (!validGroupedMoeDims(params.rows, params.cols, params.numExperts, params.activeCount))
         return std::unexpected(compute::ErrorCode::InvalidShape);
-    const bool isSub4 = isSub4IqType(params.weightType);
-    const MoeGroupedKernels kernels { isSub4
-            ? m_kMoeWmmaSwiGluIqSub4
-            : selectTriQuantKernel(params.weightType, m_kMoeWmmaSwiGluQ4K, m_kMoeWmmaSwiGluQ5K, m_kMoeWmmaSwiGluIQ4XS),
-        isSub4 ? m_kMoeDedupSwiGluIqSub4
-               : selectTriQuantKernel(
-                     params.weightType, m_kMoeDedupSwiGluQ4K, m_kMoeDedupSwiGluQ5K, m_kMoeDedupSwiGluIQ4XS) };
-    const auto [selKernel, useDedup] = pickGroupedKernel(kernels, params.activeCount, params.numExperts * 2);
-    if (!(selKernel != nullptr) || ((params.cols % 256) != 0)) {
-        return moeFusedSwiGlu({ params.dst, params.gateWeights, params.upWeights, params.weightType, params.x,
-            params.expertIds, params.rows, params.cols, params.activeCount, params.topK });
-    }
-    const std::size_t effTopK = (params.topK > 0) ? params.topK : params.activeCount;
-    const std::size_t xTokens = (params.activeCount + effTopK - 1) / effTopK;
-    const std::optional<std::pair<std::size_t, std::size_t>> sched
-        = moeScheduleBytes(params.numExperts, params.activeCount);
+    const bool isSub4                = isSub4IqType(params.weightType);
+    const bool isTiered              = (params.expertRemap != compute::invalidBufferId);
+    const MoeGroupedKernels kernels  = isSub4
+        ? MoeGroupedKernels { m_kMoeWmmaSwiGluIqSub4, m_kMoeDedupSwiGluIqSub4 }
+        : MoeGroupedKernels { selectTriQuantKernel(
+                                  params.weightType, m_kMoeWmmaSwiGluQ4K, m_kMoeWmmaSwiGluQ5K, m_kMoeWmmaSwiGluIQ4XS),
+              selectTriQuantKernel(
+                  params.weightType, m_kMoeDedupSwiGluQ4K, m_kMoeDedupSwiGluQ5K, m_kMoeDedupSwiGluIQ4XS) };
+    const auto [selKernel, useDedup] = pickGroupedKernel(kernels, params.activeCount, params.numExperts * 2U);
+    if ((!(selKernel != nullptr)) || ((params.cols % 256U) != 0U))
+        return fallbackGroupedSwiGlu(*this, params, isTiered);
+    const std::size_t effTopK   = (params.topK > 0U) ? params.topK : params.activeCount;
+    const std::size_t xTokens   = (params.activeCount + effTopK - 1U) / effTopK;
+    const GroupedSchedOpt sched = moeScheduleBytes(params.numExperts, params.activeCount);
     if (!sched)
         return std::unexpected(compute::ErrorCode::InvalidSize);
     ClMem b[6] {};
-    if (const std::expected<void, compute::ErrorCode> ok = requireBuffers(
-            { { params.dst, params.activeCount * params.rows * sizeof(float), &b[0] }, { params.gateWeights, 1, &b[1] },
-                { params.upWeights, 1, &b[2] }, { params.x, xTokens * params.cols * sizeof(float), &b[3] },
-                { params.expertOffsets, sched->first, &b[4] }, { params.sortedSlots, sched->second, &b[5] } });
-        !ok)
+    const GroupedExpVoid ok = requireBuffers(
+        { { params.dst, params.activeCount * params.rows * sizeof(float), &b[0] }, { params.gateWeights, 1, &b[1] },
+            { params.upWeights, 1, &b[2] }, { params.x, xTokens * params.cols * sizeof(float), &b[3] },
+            { params.expertOffsets, sched->first, &b[4] }, { params.sortedSlots, sched->second, &b[5] } });
+    if (!ok)
         return ok;
+    TieredGroupedHandles th { b[1], b[2], b[4], 0U };
+    const auto reqFn        = [this](compute::BufferId id, std::size_t n) noexcept { return requireBuffer(id, n); };
+    const GroupedExpVoid tr = resolveTieredHandles(
+        reqFn, { params.gateWeightsHost, params.upWeightsHost, params.expertRemap }, params.numExperts, th);
+    if (!tr)
+        return tr;
+    const unsigned int tailIdx = 9U + static_cast<unsigned int>(isSub4);
     const bool okArgs
         = detail::setArgs(m_lib.api(), selKernel, 0, b[0], b[1], b[2], b[3], b[4], b[5],
               static_cast<ClUInt>(params.rows), static_cast<ClUInt>(params.cols), static_cast<ClUInt>(effTopK))
-        && maybeSetSub4Qtype(m_lib.api(), selKernel, 9, isSub4, params.weightType);
+        && maybeSetSub4Qtype(m_lib.api(), selKernel, 9, isSub4, params.weightType)
+        && bindTieredGroupedTail(m_lib.api(), selKernel, tailIdx, th, true);
     if (!okArgs)
         return std::unexpected(compute::ErrorCode::BackendFailure);
-    const std::size_t rowGroups
-        = useDedup ? dedupRowGroups(params.rows, params.numExperts, params.activeCount) : ((params.rows + 63) / 64);
-    return launch2DWithLocal(selKernel, rowGroups * 128, params.numExperts, 128, 1);
+    const std::size_t g0 = groupedLaunchGrid(useDedup, params.rows, params.numExperts, params.activeCount);
+    return launch2DWithLocal(selKernel, g0, params.numExperts, 128U, 1U);
 }
 
 std::expected<void, compute::ErrorCode> OpenCLBackend::moeGroupedMatMul(
@@ -565,40 +755,45 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeGroupedMatMul(
 {
     if (!validGroupedMoeDims(params.rows, params.cols, params.numExperts, params.activeCount))
         return std::unexpected(compute::ErrorCode::InvalidShape);
-    const bool isSub4 = isSub4IqType(params.weightType);
-    const MoeGroupedKernels kernels { isSub4
-            ? m_kMoeWmmaIqSub4
-            : selectQuadQuantKernel(params.weightType, m_kMoeWmmaQ4K, m_kMoeWmmaQ5K, m_kMoeWmmaQ6K, m_kMoeWmmaIQ4XS),
-        isSub4 ? m_kMoeDedupMatVecIqSub4
-               : selectQuadQuantKernel(params.weightType, m_kMoeDedupMatVecQ4K, m_kMoeDedupMatVecQ5K,
-                     m_kMoeDedupMatVecQ6K, m_kMoeDedupMatVecIQ4XS) };
-    const std::size_t groupSize      = (params.xGroupSize > 0) ? params.xGroupSize : 1;
+    const MoeGroupedKernels kernels
+        = pickGroupedMoeKernels(params.weightType, MoeGroupedKernels { m_kMoeWmmaQblock, m_kMoeDedupMatVecQblock },
+            MoeGroupedKernels { m_kMoeWmmaIqSub4, m_kMoeDedupMatVecIqSub4 },
+            MoeGroupedKernels {
+                selectQuadQuantKernel(params.weightType, m_kMoeWmmaQ4K, m_kMoeWmmaQ5K, m_kMoeWmmaQ6K, m_kMoeWmmaIQ4XS),
+                selectQuadQuantKernel(params.weightType, m_kMoeDedupMatVecQ4K, m_kMoeDedupMatVecQ5K,
+                    m_kMoeDedupMatVecQ6K, m_kMoeDedupMatVecIQ4XS) },
+            params.cols);
+    const std::size_t groupSize      = (params.xGroupSize > 0U) ? params.xGroupSize : 1U;
     const auto [selKernel, useDedup] = pickGroupedKernel(kernels, params.activeCount, params.numExperts);
-    if (!(selKernel != nullptr) || ((params.cols % 256) != 0)) {
-        return moeMatVec({ params.dst, params.weights, params.weightType, params.x, params.expertIds, params.rows,
-            params.cols, params.activeCount, groupSize == 1, groupSize });
-    }
-    const std::size_t xTokens = (params.activeCount + groupSize - 1) / groupSize;
-    const std::optional<std::pair<std::size_t, std::size_t>> sched
-        = moeScheduleBytes(params.numExperts, params.activeCount);
+    if ((!(selKernel != nullptr)) || ((params.cols % groupedColAlign(params.weightType, useDedup)) != 0U))
+        return fallbackGroupedMatMul(*this, params, groupSize, params.expertRemap != compute::invalidBufferId);
+    const std::size_t xTokens   = (params.activeCount + groupSize - 1U) / groupSize;
+    const GroupedSchedOpt sched = moeScheduleBytes(params.numExperts, params.activeCount);
     if (!sched)
         return std::unexpected(compute::ErrorCode::InvalidSize);
     ClMem b[5] {};
-    if (const std::expected<void, compute::ErrorCode> ok
-        = requireBuffers({ { params.dst, params.activeCount * params.rows * sizeof(float), &b[0] },
-            { params.weights, 1, &b[1] }, { params.x, xTokens * params.cols * sizeof(float), &b[2] },
-            { params.expertOffsets, sched->first, &b[3] }, { params.sortedSlots, sched->second, &b[4] } });
-        !ok)
+    const GroupedExpVoid ok = requireBuffers({ { params.dst, params.activeCount * params.rows * sizeof(float), &b[0] },
+        { params.weights, 1, &b[1] }, { params.x, xTokens * params.cols * sizeof(float), &b[2] },
+        { params.expertOffsets, sched->first, &b[3] }, { params.sortedSlots, sched->second, &b[4] } });
+    if (!ok)
         return ok;
+    TieredGroupedHandles th { b[1], nullptr, b[3], 0U };
+    const auto reqFn        = [this](compute::BufferId id, std::size_t n) noexcept { return requireBuffer(id, n); };
+    const GroupedExpVoid tr = resolveTieredHandles(
+        reqFn, { params.weightsHost, compute::invalidBufferId, params.expertRemap }, params.numExperts, th);
+    if (!tr)
+        return tr;
+    const bool hasQtype        = needsQtypeArg(params.weightType);
+    const unsigned int tailIdx = 8U + static_cast<unsigned int>(hasQtype);
     const bool okArgs
         = detail::setArgs(m_lib.api(), selKernel, 0, b[0], b[1], b[2], b[3], b[4], static_cast<ClUInt>(params.rows),
               static_cast<ClUInt>(params.cols), static_cast<ClUInt>(groupSize))
-        && maybeSetSub4Qtype(m_lib.api(), selKernel, 8, isSub4, params.weightType);
+        && maybeSetSub4Qtype(m_lib.api(), selKernel, 8, hasQtype, params.weightType)
+        && bindTieredGroupedTail(m_lib.api(), selKernel, tailIdx, th, false);
     if (!okArgs)
         return std::unexpected(compute::ErrorCode::BackendFailure);
-    const std::size_t rowGroups
-        = useDedup ? dedupRowGroups(params.rows, params.numExperts, params.activeCount) : ((params.rows + 63) / 64);
-    return launch2DWithLocal(selKernel, rowGroups * 128, params.numExperts, 128, 1);
+    const std::size_t g0 = groupedLaunchGrid(useDedup, params.rows, params.numExperts, params.activeCount);
+    return launch2DWithLocal(selKernel, g0, params.numExperts, 128U, 1U);
 }
 
 } // namespace opencl

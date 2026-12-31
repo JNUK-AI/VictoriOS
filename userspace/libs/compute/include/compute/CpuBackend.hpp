@@ -350,6 +350,13 @@ public:
     /// @copydoc Backend::moeMatVec
     [[nodiscard]] std::expected<void, ErrorCode> moeMatVec(const MoeMatVecParams& params) noexcept override;
 
+    /// @copydoc Backend::moeMatVecTiered
+    [[nodiscard]] std::expected<void, ErrorCode> moeMatVecTiered(const MoeMatVecTieredParams& params) noexcept override;
+
+    /// @copydoc Backend::moeFusedSwiGluTiered
+    [[nodiscard]] std::expected<void, ErrorCode> moeFusedSwiGluTiered(
+        const MoeFusedSwiGluTieredParams& params) noexcept override;
+
     /// @copydoc Backend::moeWeightedCombine
     [[nodiscard]] std::expected<void, ErrorCode> moeWeightedCombine(
         const MoeWeightedCombineParams& params) noexcept override;

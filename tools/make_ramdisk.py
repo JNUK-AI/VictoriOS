@@ -437,6 +437,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--edac-conf", default="")
     parser.add_argument("--redundancy-conf", default="")
+    parser.add_argument("--os-spec", default="")
     return parser.parse_args()
 
 
@@ -506,6 +507,8 @@ def main() -> int:
             resolved = resolve_static_payload(name, payload, args)
             add_bytes_entry(tar, name, resolved, mode=mode)
         add_bytes_entry(tar, "etc/init.sh", init_script, mode=0o755)
+        if args.os_spec and pathlib.Path(args.os_spec).is_file():
+            add_bytes_entry(tar, "usr/share/bosun/os_spec.json", pathlib.Path(args.os_spec).read_bytes(), mode=0o644)
         add_optional_binaries(tar, args)
         add_man_pages(tar, args.man_dir)
 

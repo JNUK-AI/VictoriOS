@@ -6,10 +6,65 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+set(VICTORIOS_POSTURE "custom" CACHE STRING
+    "Unified deployment posture: custom | workstation | aging_homelab | internet_service | critical_infrastructure")
+set_property(CACHE VICTORIOS_POSTURE PROPERTY STRINGS
+    custom workstation aging_homelab internet_service critical_infrastructure)
+
+set(VICTORIOS_SECURITY_PROFILE "baseline" CACHE STRING
+    "Security profile tier: baseline | hardened | internet | high_assurance")
+set_property(CACHE VICTORIOS_SECURITY_PROFILE PROPERTY STRINGS
+    baseline hardened internet high_assurance)
+
 set(VICTORIOS_RELIABILITY_PROFILE "custom" CACHE STRING
     "Unified reliability preset: custom | performance | aging_ram | extreme_assurance")
 set_property(CACHE VICTORIOS_RELIABILITY_PROFILE PROPERTY STRINGS
     custom performance aging_ram extreme_assurance)
+
+if(VICTORIOS_POSTURE STREQUAL "custom")
+    set(_EFF_VICTORIOS_POSTURE_ID 0)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "${VICTORIOS_RELIABILITY_PROFILE}")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "${VICTORIOS_SECURITY_PROFILE}")
+elseif(VICTORIOS_POSTURE STREQUAL "workstation")
+    set(_EFF_VICTORIOS_POSTURE_ID 1)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "performance")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "baseline")
+elseif(VICTORIOS_POSTURE STREQUAL "aging_homelab")
+    set(_EFF_VICTORIOS_POSTURE_ID 2)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "aging_ram")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "hardened")
+elseif(VICTORIOS_POSTURE STREQUAL "internet_service")
+    set(_EFF_VICTORIOS_POSTURE_ID 3)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "aging_ram")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "internet")
+elseif(VICTORIOS_POSTURE STREQUAL "critical_infrastructure")
+    set(_EFF_VICTORIOS_POSTURE_ID 4)
+    set(_EFF_VICTORIOS_RELIABILITY_PROFILE "extreme_assurance")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE "high_assurance")
+else()
+    message(FATAL_ERROR
+        "Unknown VICTORIOS_POSTURE='${VICTORIOS_POSTURE}'. "
+        "Expected one of: custom, workstation, aging_homelab, internet_service, critical_infrastructure.")
+endif()
+
+if(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "baseline")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 0)
+elseif(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "hardened")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 1)
+elseif(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "internet")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 2)
+elseif(_EFF_VICTORIOS_SECURITY_PROFILE STREQUAL "high_assurance")
+    set(_EFF_VICTORIOS_SECURITY_PROFILE_ID 3)
+else()
+    message(FATAL_ERROR
+        "Unknown VICTORIOS_SECURITY_PROFILE='${_EFF_VICTORIOS_SECURITY_PROFILE}'. "
+        "Expected one of: baseline, hardened, internet, high_assurance.")
+endif()
+
+set(POSTURE_COMPILE_DEFS
+    "-DVICTORIOS_POSTURE_ID=${_EFF_VICTORIOS_POSTURE_ID}"
+    "-DVICTORIOS_SECURITY_PROFILE_ID=${_EFF_VICTORIOS_SECURITY_PROFILE_ID}"
+)
 
 option(VICTORIOS_EDAC_ENABLE "Enable configurable software RAM EDAC subsystem" ON)
 option(VICTORIOS_EDAC_ALLOW_STRICT_TRAP "Allow per-instruction strict_trap EDAC enforcement" ON)
@@ -24,7 +79,7 @@ option(VICTORIOS_REDUNDANCY_ALLOW_TMR "Allow TMR majority-voting redundancy grou
 option(VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX "Allow Simplex safe fallback mode" ON)
 set(VICTORIOS_REDUNDANCY_CONFIG_FILE "" CACHE FILEPATH "Optional custom /etc/redundancy.conf bundled into ramdisk.tar")
 
-if(VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
+if(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
     set(_EFF_VICTORIOS_EDAC_ENABLE ${VICTORIOS_EDAC_ENABLE})
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP ${VICTORIOS_EDAC_ALLOW_STRICT_TRAP})
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ${VICTORIOS_EDAC_ALLOW_REPLICA})
@@ -34,7 +89,7 @@ if(VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP ${VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP})
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR ${VICTORIOS_REDUNDANCY_ALLOW_TMR})
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX ${VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX})
-elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "performance")
+elseif(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "performance")
     set(_EFF_VICTORIOS_EDAC_ENABLE OFF)
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP OFF)
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA OFF)
@@ -44,7 +99,7 @@ elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "performance")
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP OFF)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR OFF)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX OFF)
-elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "aging_ram")
+elseif(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "aging_ram")
     set(_EFF_VICTORIOS_EDAC_ENABLE ON)
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP OFF)
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ON)
@@ -54,7 +109,7 @@ elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "aging_ram")
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_LOCKSTEP ON)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_TMR OFF)
     set(_EFF_VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX ON)
-elseif(VICTORIOS_RELIABILITY_PROFILE STREQUAL "extreme_assurance")
+elseif(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "extreme_assurance")
     set(_EFF_VICTORIOS_EDAC_ENABLE ON)
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP ON)
     set(_EFF_VICTORIOS_EDAC_ALLOW_REPLICA ON)
@@ -159,7 +214,9 @@ add_executable(victorios_host_tests
     tests/host/DynamicLinkTest.cpp
     tests/host/E1000NicTest.cpp
     tests/host/EdacTest.cpp
+    tests/host/AppManifestTest.cpp
     tests/host/RedundancyTest.cpp
+    tests/host/SecurityPostureTest.cpp
     tests/host/VotedIpcProxyTest.cpp
     tests/host/VotedPosixProxyTest.cpp
     tests/host/VotedVfsProxyTest.cpp
@@ -412,6 +469,7 @@ set(KERNEL_COMMON_FLAGS
     -Wall -Wextra -Werror -Wpedantic -Wthread-safety
     ${EDAC_COMPILE_DEFS}
     ${REDUNDANCY_COMPILE_DEFS}
+    ${POSTURE_COMPILE_DEFS}
     -I "${CMAKE_SOURCE_DIR}/include"
 )
 
@@ -1921,6 +1979,23 @@ if(VICTORIOS_REDUNDANCY_CONFIG_FILE AND EXISTS "${VICTORIOS_REDUNDANCY_CONFIG_FI
     list(APPEND RAMDISK_EXTRA_DEPENDS "${VICTORIOS_REDUNDANCY_CONFIG_FILE}")
 endif()
 
+set(OS_SPEC_JSON "${CMAKE_BINARY_DIR}/os_spec.json")
+add_custom_command(
+    OUTPUT "${OS_SPEC_JSON}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/gen_os_spec.py"
+        --repo-root "${CMAKE_SOURCE_DIR}"
+        --output "${OS_SPEC_JSON}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/gen_os_spec.py"
+        "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
+        "${CMAKE_SOURCE_DIR}/models/schemas/posture.schema.json"
+        "${CMAKE_SOURCE_DIR}/models/schemas/redundancy.schema.json"
+        "${CMAKE_SOURCE_DIR}/models/schemas/firewall.schema.json"
+        "${CMAKE_SOURCE_DIR}/models/schemas/app_manifest.schema.json"
+    COMMENT "Generating embedded os_spec.json"
+    VERBATIM
+)
+
 add_custom_command(
     OUTPUT "${RAMDISK_TAR}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
@@ -1935,11 +2010,13 @@ add_custom_command(
         --hello-shared "${HELLO_SHARED_ELF}"
         --libhello-so "${LIBHELLO_SO}"
         --hello-dlfcn "${HELLO_DLFCN_ELF}"
-        --reliability-profile "${VICTORIOS_RELIABILITY_PROFILE}"
+        --reliability-profile "${_EFF_VICTORIOS_RELIABILITY_PROFILE}"
+        --os-spec "${OS_SPEC_JSON}"
         ${RAMDISK_EDAC_ARGS}
         ${RAMDISK_REDUNDANCY_ARGS}
     DEPENDS
         "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
+        "${OS_SPEC_JSON}"
         "${HELLO_LIBC_ELF}"
         "${XCU_ELF}"
         "${NATIVE_LIBC_SMOKE_ELF}"
@@ -2130,6 +2207,20 @@ add_subdirectory(userspace/drivers)
 add_subdirectory(userspace/libs)
 
 add_test(NAME host_unit_tests COMMAND victorios_host_tests)
+
+set(VICTORIOS_Z3_PYTHON "${CMAKE_SOURCE_DIR}/.cache/verify-tools/z3-venv/bin/python")
+if(NOT EXISTS "${VICTORIOS_Z3_PYTHON}")
+    set(VICTORIOS_Z3_PYTHON "${Python3_EXECUTABLE}")
+endif()
+
+add_test(
+    NAME posture_os_spec_test
+    COMMAND "${VICTORIOS_Z3_PYTHON}" -m unittest
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_posture_build.py"
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_os_spec.py"
+        -v
+)
+set_tests_properties(posture_os_spec_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_test(
     NAME qemu_uefi_boot_test

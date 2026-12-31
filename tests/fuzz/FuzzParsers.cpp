@@ -7,7 +7,9 @@
 #include "victorios/libc/WordexpOps.hpp"
 #include "victorios/mm/EdacConfig.hpp"
 #include "victorios/net/NetProtocols.hpp"
+#include "victorios/sys/AppManifest.hpp"
 #include "victorios/sys/RedundancyConfig.hpp"
+#include "victorios/sys/SecurityPosture.hpp"
 #include "victorios/xcu/MdocParser.hpp"
 #include "victorios/xcu/ShellCore.hpp"
 #include "victorios/xcu/XcuFsCore.hpp"
@@ -73,7 +75,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode     = static_cast<uint8_t>(data[0] % 18U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 20U);
     const uint8_t* payload = data + 1U;
     const size_t len       = size - 1U;
     const victorios::types::Span<const uint8_t> span(payload, len);
@@ -222,11 +224,29 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         assert(ok || (cfg.badRangeCount == 0U));
         break;
     }
-    default: {
+    case 17U: {
         victorios::sys::RedundancyRuntimeConfig rcfg {};
         const victorios::sys::RedundancyBuildCaps rcaps = victorios::sys::defaultRedundancyBuildCaps();
         const bool ok = victorios::sys::RedundancyConfigParser::parse(span, rcaps, rcfg);
         assert(ok || (rcfg.groupCount == 3U));
+        break;
+    }
+    case 18U: {
+        victorios::sys::PosturePolicy policy {};
+        const bool ok = victorios::sys::SecurityPostureParser::parse(span, policy);
+        assert(!ok || (policy.minRamMb >= 512U));
+        assert(!ok || (policy.maxIpcOverheadPct <= 20U));
+        break;
+    }
+    default: {
+        (void)victorios::sys::AppManifestParser::validateSchemaKeywords(span);
+        victorios::sys::AppManifest manifest {};
+        const victorios::sys::ManifestError rc = victorios::sys::AppManifestParser::parseManifest(span, manifest);
+        if (rc == victorios::sys::ManifestError::Ok) {
+            assert(manifest.version == 1U);
+            assert(manifest.unveilCount <= victorios::sys::kMaxManifestUnveils);
+            assert(manifest.socketCount <= victorios::sys::kMaxManifestSockets);
+        }
         break;
     }
     }

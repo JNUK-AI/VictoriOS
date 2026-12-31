@@ -1,0 +1,106 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version",
+    "pledge",
+    "unveil",
+    "sockets"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "version": {
+      "const": 1
+    },
+    "pledge": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "enum": [
+          "stdio",
+          "compute",
+          "loopback",
+          "net_client",
+          "net_server",
+          "fs_read",
+          "fs_write",
+          "exec",
+          "ipc",
+          "clock"
+        ]
+      }
+    },
+    "unveil": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "rights"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "rights": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4
+          }
+        }
+      }
+    },
+    "sockets": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "protocol",
+          "direction",
+          "port",
+          "loopback_only"
+        ],
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "tcp",
+              "udp"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound",
+              "loopback"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "loopback_only": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

@@ -2018,6 +2018,64 @@ add_custom_target(esp_image ALL DEPENDS "${ESP_IMG}")
 # ---------------------------------------------------------------------------
 # On-Demand Reliability Preset Benchmarks
 # ---------------------------------------------------------------------------
+add_custom_target(bench_performance
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_core_os.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+        --reliability-profile performance
+        --assurance on
+        --host-codecs off
+        --smp 1
+        --runs 3
+        --skip-selftests
+        --save "${CMAKE_BINARY_DIR}/benchmarks/performance_smp1.json"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_core_os.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+        --reliability-profile performance
+        --assurance on
+        --host-codecs off
+        --smp 4
+        --runs 3
+        --skip-selftests
+        --save "${CMAKE_BINARY_DIR}/benchmarks/performance_smp4.json"
+    DEPENDS
+        esp_image
+        disk_image
+        m5_userspace_modules
+        victorios_libc
+        "${NATIVE_LIBC_PIC_A}"
+        "${CRT0_PIC_O}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Running performance SMP-1 and SMP-4 benchmark suites"
+    VERBATIM
+)
+
+add_custom_target(bench_aging_ram
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_core_os.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+        --reliability-profile aging_ram
+        --smp 1
+        --runs 3
+        --skip-selftests
+        --save "${CMAKE_BINARY_DIR}/benchmarks/aging_ram_smp1.json"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_core_os.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+        --reliability-profile aging_ram
+        --smp 4
+        --runs 3
+        --skip-selftests
+        --save "${CMAKE_BINARY_DIR}/benchmarks/aging_ram_smp4.json"
+    DEPENDS
+        esp_image
+        disk_image
+        m5_userspace_modules
+        victorios_libc
+        "${NATIVE_LIBC_PIC_A}"
+        "${CRT0_PIC_O}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Running aging_ram SMP-1 and SMP-4 benchmark suites"
+    VERBATIM
+)
+
 add_custom_target(bench_extreme_assurance
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_core_os.py"
         --build-dir "${CMAKE_BINARY_DIR}"
@@ -2042,6 +2100,24 @@ add_custom_target(bench_extreme_assurance
         "${CRT0_PIC_O}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Running extreme_assurance SMP-1 and SMP-4 benchmark suites"
+    VERBATIM
+)
+
+add_custom_target(bench_reliability_sweep
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_reliability_sweep.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+        --smp-list 1,4
+        --runs 3
+        --skip-selftests
+    DEPENDS
+        esp_image
+        disk_image
+        m5_userspace_modules
+        victorios_libc
+        "${NATIVE_LIBC_PIC_A}"
+        "${CRT0_PIC_O}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Running performance, aging_ram, and extreme_assurance sweep"
     VERBATIM
 )
 

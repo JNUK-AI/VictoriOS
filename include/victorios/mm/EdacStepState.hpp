@@ -41,13 +41,39 @@ constexpr uint64_t computeSealedPteFlags(uint64_t origFlags, EdacEnforce enforce
     return (origFlags & ~kFlagWritable) | kFlagEdacSealed | kFlagPresent;
 }
 
+/// @brief Action chosen by the two-phase idle `ColdSeal` re-seal state machine.
+/// @satisfies VICTORIOS-EDAC-002-03
+enum class ColdSealAction : uint8_t {
+    /// @brief No page-table update required.
+    None = 0U,
+    /// @brief Clear the hardware dirty bit and shoot down stale `TLB` entries.
+    ClearDirtyAndFlush = 1U,
+    /// @brief Write-protect the page, shoot down `TLB` entries, and re-encode `EDAC` metadata.
+    ProtectFlushAndEncode = 2U
+};
+
+/// @brief Advance the two-phase idle `ColdSeal` re-seal state machine for one writable page.
+/// @param dirtyBitSet True when the hardware `Dirty` bit is set in the leaf page-table entry.
+/// @param idleStrikes In/out count of consecutive clean checks observed while unsealed.
+/// @return Next `ColdSealAction` to apply under the page-table lock.
+/// @satisfies VICTORIOS-EDAC-002-03
+constexpr ColdSealAction stepColdSealIdle(bool dirtyBitSet, uint8_t& idleStrikes) noexcept
+{
+    if (dirtyBitSet || (idleStrikes == 0U)) {
+        idleStrikes = 1U;
+        return ColdSealAction::ClearDirtyAndFlush;
+    }
+    idleStrikes = 0U;
+    return ColdSealAction::ProtectFlushAndEncode;
+}
+
 /// @brief Compute leaf page flags for temporarily unsealing a tracked user page.
 /// @param origFlags Original unsealed leaf page flags saved when registering the page.
-/// @return Unsealed leaf page flags with `kFlagPresent` set and `kFlagEdacSealed` cleared.
+/// @return Unsealed leaf page flags with `kFlagPresent` set and `kFlagEdacSealed` and `kFlagDirty` cleared.
 /// @satisfies VICTORIOS-EDAC-002-03
 constexpr uint64_t computeUnsealedPteFlags(uint64_t origFlags) noexcept
 {
-    return (origFlags & ~kFlagEdacSealed) | kFlagPresent;
+    return (origFlags & ~(kFlagEdacSealed | kFlagDirty)) | kFlagPresent;
 }
 
 /// @brief Bounded per-thread window of `strict_trap` pages unsealed for one instruction.

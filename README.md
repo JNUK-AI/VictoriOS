@@ -160,12 +160,21 @@ python3 tools/run_qemu.py
 python3 tools/run_qemu.py --window
 ```
 
-Run the calibrated Core OS benchmark suite (supports `--skip-selftests`, `--kvm`, and `--compare-rev <git-ref>`):
+Run the calibrated Core OS benchmark suite (supports `--skip-selftests`, `--kvm`, `--reliability-profile`, and `--compare-rev <git-ref>`):
 
 ```bash
 python3 tools/bench_core_os.py --smp 1 --runs 3 --save build/benchmarks/baseline_smp1.json
 python3 tools/bench_core_os.py --smp 4 --runs 3 --save build/benchmarks/baseline_smp4.json
 ```
+
+Run the three-profile reliability overhead sweep (`performance`, `aging_ram`, and `extreme_assurance` across `-smp 1` and `-smp 4`):
+
+```bash
+cmake --build build --target bench_reliability_sweep
+python3 tools/bench_reliability_sweep.py --report-only
+```
+
+Individual preset targets (`bench_performance`, `bench_aging_ram`, and `bench_extreme_assurance`) build and save per-profile reports under `build/benchmarks/`.
 
 ---
 

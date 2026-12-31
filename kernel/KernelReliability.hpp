@@ -43,6 +43,31 @@ void edacScrubTick() noexcept;
 /// @brief Migrate frames flagged by `EDAC` error thresholds and permanently quarantine degraded frames.
 void edacDrainPendingMigrations() noexcept;
 
+/// @brief Advance queued idle `ColdSeal` slots through dirty-bit clearing, `TLB` shootdown, and re-encoding.
+void edacDrainColdSealReseals() noexcept;
+
+/// @brief Verify, heal if not resealing, and unseal one writable tracker slot (caller holds `L2 -> L3`).
+/// @param slotIdx Tracker slot index.
+/// @param pml4Phys Owning `PML4` physical address.
+/// @param pageVirt 4 kB-aligned user virtual page address.
+/// @param phys Backing physical frame address.
+/// @param slot Mutable tracker slot pointer.
+/// @return True when verified and unsealed writable, or false on failure or uncorrectable error.
+bool edacUnsealWritableSlotLocked(
+    size_t slotIdx, uint64_t pml4Phys, uint64_t pageVirt, uint64_t phys, victorios::mm::EdacPageSlot* slot) noexcept;
+
+/// @brief Verify, heal, and unseal a writable `EDAC`-sealed user page for a kernel syscall writer.
+/// @param pml4Phys Owning `PML4` physical address (caller holds `vmLockForPml4(pml4Phys)`).
+/// @param pageVirt 4 kB-aligned user virtual page address.
+/// @param phys Backing physical frame address.
+/// @return True when the page was verified and unsealed writable.
+bool edacUnsealWritablePageForKernelLocked(uint64_t pml4Phys, uint64_t pageVirt, uint64_t phys) noexcept;
+
+/// @brief Unseal active writable `EDAC`-sealed pages in `pml4Phys` before `CoW` fork cloning.
+/// @param pml4Phys Parent `PML4` physical address (caller holds `vmLockForPml4(pml4Phys)`).
+/// @return True when all writable sealed pages verified cleanly, or false on uncorrectable error.
+bool edacPrepareAddressSpaceForForkLocked(uint64_t pml4Phys) noexcept;
+
 /// @brief Unregister a single unmapped virtual page from the `EDAC` tracker.
 /// @param pml4Phys Owning `PML4` physical address.
 /// @param pageVirt 4 kB-aligned unmapped virtual page address.

@@ -472,6 +472,7 @@ void serviceM6RedundancyAndFaults(victorios::mm::UserAddressSpace<KernelPageBack
     maybeInjectLiveUserSigBusFault();
     maybeInjectLiveCeMigrateFault();
     edacDrainPendingMigrations();
+    edacDrainColdSealReseals();
     serviceDrvStandbyFailover(userSpace);
     serviceBlkStandbyFailover(userSpace);
     serviceVotedNetQuarantine();

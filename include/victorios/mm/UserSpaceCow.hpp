@@ -359,11 +359,11 @@ public:
             [&](uint64_t srcPhys, uint64_t flags, uint64_t& dstPte, uint64_t& updatedSrcPte) noexcept {
                 if (!m_backend.retainFrame(srcPhys))
                     return false;
-                const bool isShared = (flags & kFlagShared) != 0ULL;
-                const bool trackCow = !isShared && ((flags & (kFlagWritable | kFlagCow)) != 0ULL);
-                const uint64_t mappedFlags
-                    = trackCow ? ((flags & ~(kFlagPresent | kFlagWritable)) | kFlagCow) : (flags & ~kFlagPresent);
-                dstPte = (srcPhys & kPageAddressMask) | (mappedFlags | kFlagPresent);
+                const bool isShared        = (flags & kFlagShared) != 0ULL;
+                const bool trackCow        = !isShared && ((flags & (kFlagWritable | kFlagCow)) != 0ULL);
+                const uint64_t cleanFlags  = flags & ~(kFlagPresent | kFlagEdacSealed);
+                const uint64_t mappedFlags = trackCow ? ((cleanFlags & ~kFlagWritable) | kFlagCow) : cleanFlags;
+                dstPte                     = (srcPhys & kPageAddressMask) | (mappedFlags | kFlagPresent);
                 if (trackCow)
                     updatedSrcPte = dstPte;
                 return true;

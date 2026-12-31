@@ -114,7 +114,21 @@ int main()
     const uint64_t sealed = victorios::mm::computeSealedPteFlags(orig, victorios::mm::EdacEnforce::StrictTrap);
     VICTORIOS_VERIFY_ASSERT((sealed & victorios::mm::kFlagPresent) == 0ULL);
     VICTORIOS_VERIFY_ASSERT((sealed & victorios::mm::kFlagEdacSealed) != 0ULL);
-    VICTORIOS_VERIFY_ASSERT((victorios::mm::computeUnsealedPteFlags(orig) & victorios::mm::kFlagPresent) != 0ULL);
+    const uint64_t opened = victorios::mm::computeUnsealedPteFlags(orig | victorios::mm::kFlagDirty);
+    VICTORIOS_VERIFY_ASSERT((opened & victorios::mm::kFlagPresent) != 0ULL);
+    VICTORIOS_VERIFY_ASSERT((opened & victorios::mm::kFlagDirty) == 0ULL);
+
+    uint8_t strikes = static_cast<uint8_t>(__VERIFIER_nondet_uint() & 1U);
+    const bool dirty = (__VERIFIER_nondet_uint() & 1U) != 0U;
+    const uint8_t prevStrikes = strikes;
+    const victorios::mm::ColdSealAction act = victorios::mm::stepColdSealIdle(dirty, strikes);
+    if (dirty || (prevStrikes == 0U)) {
+        VICTORIOS_VERIFY_ASSERT(act == victorios::mm::ColdSealAction::ClearDirtyAndFlush);
+        VICTORIOS_VERIFY_ASSERT(strikes == 1U);
+    } else {
+        VICTORIOS_VERIFY_ASSERT(act == victorios::mm::ColdSealAction::ProtectFlushAndEncode);
+        VICTORIOS_VERIFY_ASSERT(strikes == 0U);
+    }
 
     victorios::mm::EdacPageTracker<2U, victorios::mm::NullCacheFlushPolicy, 4U> tracker {};
     const victorios::mm::EdacDomainPolicy repPol { victorios::mm::EdacCodec::ReplicaCrc,
@@ -154,6 +168,14 @@ int main()
     tracker.recordStrictTrapStep();
     const victorios::abi::EdacTelemetry tel = tracker.telemetry(1ULL, 0x1234ULL);
     VICTORIOS_VERIFY_ASSERT(tel.totalCe == 2ULL && tel.migratedFrames == 2ULL && tel.strictTrapSteps == 1ULL);
+    VICTORIOS_VERIFY_ASSERT(!tracker.hasPendingColdReseals());
+    VICTORIOS_VERIFY_ASSERT(tracker.markColdResealPending(0U));
+    VICTORIOS_VERIFY_ASSERT(tracker.hasPendingColdReseals());
+    VICTORIOS_VERIFY_ASSERT(tracker.clearColdResealPending(0U));
+    VICTORIOS_VERIFY_ASSERT(!tracker.hasPendingColdReseals());
+    VICTORIOS_VERIFY_ASSERT(tracker.markColdResealPending(0U));
+    tracker.resetColdSealIdle(0U);
+    VICTORIOS_VERIFY_ASSERT(!tracker.hasPendingColdReseals());
     VICTORIOS_VERIFY_ASSERT(tracker.unregisterPage(0x10000ULL, 0x20000ULL, backend));
     VICTORIOS_VERIFY_ASSERT(tracker.unregisterAddressSpace(0x10000ULL, backend) == 1U);
 

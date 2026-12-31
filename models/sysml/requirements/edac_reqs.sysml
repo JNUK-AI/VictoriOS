@@ -152,6 +152,16 @@ package VictoriosEdacRequirements {
         doc /* The kernel EDAC boot self-test shall verify inline SECDED, page codecs, and strict-trap windows cleanly. */
     }
 
+    requirement def <'VICTORIOS-EDAC-003-08'> KernelEdacRuntimeAndTelemetryLeaf08 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC runtime shall re-seal idle writable ColdSeal pages cleanly across kernel writes and process forks. */
+    }
+
     requirement def <'VICTORIOS-EDAC-004'> UefiPreBootRamScreeningAndPersistentQuarantine {
         @NormativeRef {
             'standard' = "UEFI 2.10";

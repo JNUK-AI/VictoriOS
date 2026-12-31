@@ -170,8 +170,9 @@ uint64_t setupForkChildAddressSpace(
     uint64_t childPml4 = 0ULL;
     {
         victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(cur->pml4Physical));
-        childPml4
-            = userSpace.cloneUserSpaceCow(cur->pml4Physical, st.kernelPml4Phys, victorios::ipc::kClientPosixBufAddr);
+        childPml4 = edacPrepareAddressSpaceForForkLocked(cur->pml4Physical)
+            ? userSpace.cloneUserSpaceCow(cur->pml4Physical, st.kernelPml4Phys, victorios::ipc::kClientPosixBufAddr)
+            : 0ULL;
         if (childPml4 != 0ULL) {
             if (__atomic_load_n(&st.onlineCpuCount, __ATOMIC_ACQUIRE) > 1U) {
                 broadcastTlbShootdownRange(cur->pml4Physical, 0ULL, 0ULL);

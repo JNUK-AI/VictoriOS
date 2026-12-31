@@ -17209,6 +17209,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceEdac00308 {
+        doc /* Traces leaf requirement VICTORIOS-EDAC-003-08 to kernel/KernelEdacBootRo.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-EDAC-003-08";
+            parentRequirementId = "VICTORIOS-EDAC-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelEdacBootRo.cpp";
+            smtProof = "";
+            bmcProof = "verification/bmc/edac_tracker_bmc.cpp";
+            tlaModel = "verification/tla/EdacLifecycle.tla";
+            runtimeTest = "tests/qemu/test_boot.py";
+        }
+        objective {
+            verify requirement req : KernelEdacRuntimeAndTelemetryLeaf08;
+        }
+    }
+
     verification def TraceRedund001 {
         doc /* Traces parent requirement VICTORIOS-REDUND-001 to redundancy config and voter headers. */
         @VerificationTrace {

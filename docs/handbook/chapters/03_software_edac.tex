@@ -55,8 +55,9 @@ Table~\ref{tab:edac-matrix} summarises both axes and their approximate costs.
 
 \code{Crc32c} (\code{include/victorios/mm/EdacCodecs.hpp}) implements the
 reflected Castagnoli polynomial $0\mathrm{x}82\mathrm{F}63\mathrm{B}78$
-standardised in \code{RFC~3720}~\cite{rfc3720} with a direct literal 16-entry
-nibble lookup table.
+standardised in \code{RFC~3720}~\cite{rfc3720} with \code{consteval}
+slicing-by-4 ($4 \times 256$-entry) lookup tables, delivering a
+$5.0\times$ native host speedup over the earlier 16-entry nibble loop.
 Its standard test vector satisfies
 $\mathrm{CRC32C}(\text{``123456789''}) = 0\mathrm{xE3069283}$.
 To avoid byte-pointer aliasing during formal bounded model checking,
@@ -136,6 +137,39 @@ If an uncorrectable error (\code{UE}) strikes a tracked Ring-3 page,
 \code{handleEdacUeAction} releases \code{edacLock} and \code{vmLock} and
 immediately calls \code{redundancyNotifyEdacUe(cur->pml4Physical)}
 (Chapter~\ref{chap:redundancy}) before delivering \code{SIGBUS} or halting.
+
+\subsection{Two-Phase Idle \code{ColdSeal} Re-Sealing}
+
+Writable pages governed by \code{cold\_seal} (\reqid{VICTORIOS-EDAC-003-08})
+unseal on the first write fault so burst writes run at full speed.
+During timer scrubbing, \code{scrubSingleSlotNonBlocking()} queues unsealed
+\code{ColdSeal} slots via \code{markColdResealPending()}.
+Outside timer interrupts, \code{edacDrainColdSealReseals()} advances each
+queued slot through \code{stepColdSealIdle()} under strict \code{L2}$\to$\code{L3}
+lock order with lock-free global \code{TLB} shootdowns:
+
+\begin{enumerate}[leftmargin=8mm]
+    \item \textbf{Phase 1 (Dirty-Bit Clear):} If the hardware \code{Dirty} bit
+    is set (or on the first clean pass), clear \code{kFlagDirty} and broadcast
+    a \code{TLB} shootdown so subsequent writes mark the page dirty again.
+    \item \textbf{Phase 2 (Write-Protect \& Re-Encode):} After a second
+    consecutive clean pass, clear \code{kFlagWritable}, set
+    \code{kFlagEdacSealed} and \code{slot->resealing}, broadcast a \code{TLB}
+    shootdown, re-verify the live leaf \code{PTE}, and call
+    \code{reencodeSlot()} before marking \code{slot->sealed = true}.
+\end{enumerate}
+
+The kernel also enforces three safety invariants around re-sealed pages:
+kernel writers unseal writable \code{ColdSeal} pages cleanly via
+\code{edacUnsealWritablePage\allowbreak ForKernelLocked()} and
+\code{tryResolveEdac\allowbreak PageFault()},
+\code{fork()} unseals parent writable sealed pages via
+\code{edacPrepareAddress\allowbreak SpaceForForkLocked()} and strips
+\code{kFlagEdacSealed} from child \code{PTE}s so \code{CoW} never aliases
+frames, and \code{isStaleEdac\allowbreak TlbFaultLocked()} cures stale
+cross-\code{CPU} \code{TLB} entries after concurrent unsealing.
+\code{migratePrimarySlotFrame()} defers migration while
+\code{slot->resealing} is active.
 
 \section{Build Options, Configuration, and Telemetry}
 
@@ -222,52 +256,67 @@ one turnkey preset via \code{-DVICTORIOS\_RELIABILITY\_PROFILE}:
 \end{itemize}
 
 Tables~\ref{tab:profile-bench-smp1}--\ref{tab:codec-bench} report
-measurements from \code{bench\_core\_os.py} (\code{--skip-selftests},
-\code{runs=1}) inside the pinned Fedora~44 Podman image under
-\code{QEMU 10.2.2} \code{TCG} (\code{Intel i7-4790K}, 4.00~GHz).
-All ten runs passed \textbf{28/28} benchmarks with zero failures.
+measurements from \code{bench\_reliability\_sweep} and
+\code{bench\_core\_os.py} (\code{--skip-selftests}, \code{runs=3} medians,
+\code{34/34} benchmarks passed on all six runs) on commit \code{c5def70+}
+under \code{QEMU 10.0.13} \code{TCG} (\code{Intel i7-4790K}, 4.00~GHz,
+host fingerprint \code{8d59b8692051}).
+Because \code{TCG} hides bare-metal \code{CLFLUSH} and \code{MESI} cache
+costs, use these figures strictly for same-host relative comparisons rather
+than bare-metal latency predictions.
 
 \begin{table}[htbp]
     \centering
-    \caption{Measured \code{QEMU TCG} (\code{-smp 1}) unified reliability profile overhead (baseline \code{performance}).}
+    \caption{Measured \code{QEMU TCG} (\code{-smp 1}, \code{runs=3} medians) unified reliability profile overhead (baseline \code{performance}).}
     \label{tab:profile-bench-smp1}
     \begin{tabular}{@{}l r r r@{}}
         \toprule
         \textbf{Benchmark Metric} & \textbf{\code{performance}} & \textbf{\code{aging\_ram}} & \textbf{\code{extreme\_assurance}} \\
         \midrule
-        \code{ipc\_posix\_getuid} ($\mu$s/op) & 30.14 & 229.25 (7.6$\times$) & 267.19 (8.9$\times$) \\
-        \code{ipc\_vfs\_stat} ($\mu$s/op) & 72.91 & 540.51 (7.4$\times$) & 742.78 (10.2$\times$) \\
-        \code{fork\_exec\_true} ($\mu$s/op) & 3\,798.73 & 7\,917.67 (2.1$\times$) & 10\,867.55 (2.9$\times$) \\
-        \code{pipe\_rw\_2k} (MB/s) & 28.26 & 4.09 ($-$85.5\%) & 3.50 ($-$87.6\%) \\
-        \code{vfs\_tmp\_rw\_4k} (MB/s) & 14.33 & 2.38 ($-$83.4\%) & 1.69 ($-$88.2\%) \\
-        \code{ext2\_mnt\_rw\_4k} (MB/s) & 9.35 & 1.96 ($-$79.0\%) & 1.32 ($-$85.9\%) \\
-        \code{libc\_memcpy\_64k} (MB/s) & 2\,462.68 & 2\,190.17 ($-$11.1\%) & 1\,888.57 ($-$23.3\%) \\
+        \code{ipc\_posix\_getuid} ($\mu$s/op) & 28.38 & 56.10 (1.98$\times$) & 57.89 (2.04$\times$) \\
+        \code{ipc\_vfs\_stat} ($\mu$s/op) & 72.48 & 185.28 (2.56$\times$) & 283.53 (3.91$\times$) \\
+        \code{fork\_exec\_true} ($\mu$s/op) & 3\,863.60 & 5\,123.28 (1.33$\times$) & 5\,953.63 (1.54$\times$) \\
+        \code{vfs\_tmr\_small\_rw\_64b} ($\mu$s/op) & 161.16 & 370.53 (2.30$\times$) & 544.28 (3.38$\times$) \\
+        \code{net\_voted\_udp\_1k} ($\mu$s/op) & 159.34 & 452.69 (2.84$\times$) & 473.73 (2.97$\times$) \\
+        \code{posix\_voted\_fd\_churn} ($\mu$s/op) & 329.20 & 754.36 (2.29$\times$) & 1\,159.33 (3.52$\times$) \\
+        \code{pipe\_rw\_2k} (MB/s) & 28.73 & 12.30 ($-$57.2\%) & 11.89 ($-$58.6\%) \\
+        \code{vfs\_tmp\_rw\_4k} (MB/s) & 14.56 & 5.84 ($-$59.9\%) & 4.08 ($-$72.0\%) \\
+        \code{ext2\_mnt\_rw\_4k} (MB/s) & 9.01 & 4.03 ($-$55.3\%) & 2.59 ($-$71.3\%) \\
+        \code{libc\_memcpy\_64k} (MB/s) & 2\,426.28 & 2\,338.03 ($-$3.6\%) & 2\,281.15 ($-$6.0\%) \\
+        \midrule
+        \textit{Suite wall (excl.\ boot, ms)} & 1\,236.4 & 2\,266.0 (1.83$\times$) & 2\,768.8 (2.24$\times$) \\
+        \textit{Scrubbed / tracked pages} & 0 / 0 & 3\,305 / 281 & 7\,928 / 339 \\
         \bottomrule
     \end{tabular}
 \end{table}
 
 \begin{table}[htbp]
     \centering
-    \caption{Measured \code{QEMU TCG} (\code{-smp 4}) unified reliability profile overhead (baseline \code{performance}).}
+    \caption{Measured \code{QEMU TCG} (\code{-smp 4}, \code{runs=3} medians) unified reliability profile overhead (baseline \code{performance}).}
     \label{tab:profile-bench-smp4}
     \begin{tabular}{@{}l r r r@{}}
         \toprule
         \textbf{Benchmark Metric} & \textbf{\code{performance}} & \textbf{\code{aging\_ram}} & \textbf{\code{extreme\_assurance}} \\
         \midrule
-        \code{ipc\_posix\_getuid} ($\mu$s/op) & 28.61 & 220.21 (7.7$\times$) & 220.18 (7.7$\times$) \\
-        \code{ipc\_vfs\_stat} ($\mu$s/op) & 74.64 & 529.43 (7.1$\times$) & 778.90 (10.4$\times$) \\
-        \code{fork\_exec\_true} ($\mu$s/op) & 10\,406.10 & 8\,886.24 ($-$14.6\%) & 10\,431.79 (+0.2\%) \\
-        \code{pipe\_rw\_2k} (MB/s) & 24.65 & 4.26 ($-$82.7\%) & 4.25 ($-$82.7\%) \\
-        \code{vfs\_tmp\_rw\_4k} (MB/s) & 17.13 & 2.34 ($-$86.4\%) & 2.04 ($-$88.1\%) \\
-        \code{ext2\_mnt\_rw\_4k} (MB/s) & 10.42 & 1.99 ($-$80.9\%) & 1.57 ($-$85.0\%) \\
-        \code{libc\_memcpy\_64k} (MB/s) & 2\,505.43 & 2\,451.89 ($-$2.1\%) & 2\,471.72 ($-$1.3\%) \\
+        \code{ipc\_posix\_getuid} ($\mu$s/op) & 27.11 & 56.35 (2.08$\times$) & 55.84 (2.06$\times$) \\
+        \code{ipc\_parallel\_4proc\_getuid} ($\mu$s/op) & 9.49 & 63.53 (6.69$\times$) & 60.36 (6.36$\times$) \\
+        \code{ipc\_vfs\_stat} ($\mu$s/op) & 73.89 & 192.19 (2.60$\times$) & 294.48 (3.98$\times$) \\
+        \code{ipc\_parallel\_4proc\_vfs\_stat} ($\mu$s/op) & 25.99 & 201.56 (7.75$\times$) & 294.61 (11.33$\times$) \\
+        \code{fork\_exec\_true} ($\mu$s/op) & 5\,855.48 & 10\,053.43 (1.72$\times$) & 9\,230.70 (1.58$\times$) \\
+        \code{pipe\_rw\_2k} (MB/s) & 28.46 & 11.13 ($-$60.9\%) & 11.52 ($-$59.5\%) \\
+        \code{vfs\_tmp\_rw\_4k} (MB/s) & 17.47 & 5.79 ($-$66.9\%) & 4.04 ($-$76.9\%) \\
+        \code{ext2\_mnt\_rw\_4k} (MB/s) & 10.42 & 3.92 ($-$62.4\%) & 2.53 ($-$75.7\%) \\
+        \code{libc\_memcpy\_64k} (MB/s) & 2\,457.31 & 2\,399.08 ($-$2.4\%) & 2\,435.44 ($-$0.9\%) \\
+        \midrule
+        \textit{Suite wall (excl.\ boot, ms)} & 1\,166.5 & 2\,601.3 (2.23$\times$) & 2\,790.7 (2.39$\times$) \\
+        \textit{Scrubbed / tracked pages} & 0 / 0 & 3\,731 / 281 & 8\,844 / 339 \\
         \bottomrule
     \end{tabular}
 \end{table}
 
 \begin{table}[htbp]
     \centering
-    \caption{Isolated server \code{EDAC} codec overhead (\code{-smp 1}, \code{VICTORIOS\_REDUNDANCY\_ENABLE=OFF}).}
+    \caption{Isolated server \code{EDAC} codec overhead (\code{-smp 1}, \code{VICTORIOS\_REDUNDANCY\_ENABLE=OFF}, pre-optimisation \code{QEMU 10.2.2} reference).}
     \label{tab:codec-bench}
     \begin{tabular}{@{}l r r r r@{}}
         \toprule
@@ -287,12 +336,22 @@ All ten runs passed \textbf{28/28} benchmarks with zero failures.
 Table~\ref{tab:codec-bench} isolates the cost of software \code{EDAC} itself:
 only \textbf{6.6--16.1\%} latency overhead across \code{crc32c},
 \code{secded64}, and \code{replica\_crc} ($\le 1.16\times$ slowdown).
-By contrast, Tables~\ref{tab:profile-bench-smp1} and
-\ref{tab:profile-bench-smp4} reveal that full synchronous replication of all
-five core servers—especially Active-Standby \code{posix.elf} and
-\code{TMR} $(3,2,1)$ \code{vfs.elf}—dominates \code{IPC} latency at
-\textbf{7.1--10.4$\times$}, while leaving user-mode memory bandwidth
-(\code{libc\_memcpy\_64k}) within 1--11\% (\code{aging\_ram}) to 1--23\%
-(\code{extreme\_assurance}).
+After adding opcode-aware \code{IpcBufSlice} payload slicing, $O(1)$
+\code{VfsOutboundReplayLog::reset()}, slicing-by-4 \code{CRC-32C},
+\code{SecDed64} zero-word fast paths, and two-phase idle \code{ColdSeal}
+re-sealing, single-client \code{IPC} overhead in
+Tables~\ref{tab:profile-bench-smp1}--\ref{tab:profile-bench-smp4} dropped from
+7.1--10.4$\times$ to \textbf{2.0--4.0$\times$} (suite wall
+\textbf{1.83--2.39$\times$}), while \code{libc\_memcpy\_64k} remained within
+1--6\% of \code{performance}.
+Native host codec microbenchmarks (outside \code{TCG}, \code{-O2}) measured
+\code{crc32c\_page\_4k} at 2\,792.29~ns/op (1\,466.9~MB/s),
+\code{secded64\_decode\_zero\_page\_4k} at 282.13~ns/op (14\,517.87~MB/s),
+\code{ipc\_slice\_posix\_getuid} at 8.19~ns/op,
+\code{ipc\_slice\_vfs\_stat} at 454.52~ns/op, and
+\code{vfs\_replay\_log\_reset\_reuse} at 11.64~ns/op.
+Under parallel 4-process contention on \code{-smp 4}, synchronous voting
+serialisation still produces \textbf{6.36--11.33$\times$} latency overhead
+(\code{ipc\_parallel\_4proc\_getuid} and \code{ipc\_parallel\_4proc\_vfs\_stat}).
 The optional per-instruction \code{strict\_trap} mode remains separate and
 opt-in due to its $\gtrsim 3\,000\times$ trap cost.

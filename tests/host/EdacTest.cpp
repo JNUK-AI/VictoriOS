@@ -3,6 +3,7 @@
 #include "victorios/mm/EdacPageTracker.hpp"
 #include "victorios/mm/EdacStepState.hpp"
 #include "victorios/mm/PhysicalAllocator.hpp"
+#include "victorios/mm/UserSpace.hpp"
 #include "victorios/sys/ProcFs.hpp"
 
 #include <gtest/gtest.h>
@@ -463,6 +464,172 @@ TEST(EdacTest, SlicingCrc32cZeroSecDedAndPendingCount)
     EXPECT_TRUE(tracker.hasPendingMigrations());
     EXPECT_TRUE(tracker.unregisterPage(0x1000ULL, 0x2000ULL, backend));
     EXPECT_FALSE(tracker.hasPendingMigrations());
+}
+
+TEST(EdacTest, ColdSealIdleStateMachineAndPendingQueue)
+{
+    using victorios::mm::ColdSealAction;
+    using victorios::mm::computeUnsealedPteFlags;
+    using victorios::mm::stepColdSealIdle;
+
+    uint8_t strikes = 0U;
+    EXPECT_EQ(stepColdSealIdle(true, strikes), ColdSealAction::ClearDirtyAndFlush);
+    EXPECT_EQ(strikes, 1U);
+    EXPECT_EQ(stepColdSealIdle(true, strikes), ColdSealAction::ClearDirtyAndFlush);
+    EXPECT_EQ(strikes, 1U);
+    EXPECT_EQ(stepColdSealIdle(false, strikes), ColdSealAction::ProtectFlushAndEncode);
+    EXPECT_EQ(strikes, 0U);
+    EXPECT_EQ(stepColdSealIdle(false, strikes), ColdSealAction::ClearDirtyAndFlush);
+    EXPECT_EQ(strikes, 1U);
+
+    const uint64_t dirtySealed = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable
+        | victorios::mm::kFlagDirty | victorios::mm::kFlagEdacSealed;
+    const uint64_t opened = computeUnsealedPteFlags(dirtySealed);
+    EXPECT_NE(opened & victorios::mm::kFlagPresent, 0ULL);
+    EXPECT_EQ(opened & victorios::mm::kFlagEdacSealed, 0ULL);
+    EXPECT_EQ(opened & victorios::mm::kFlagDirty, 0ULL);
+
+    HostEdacBackend backend {};
+    const uint64_t p1 = backend.allocateZeroedFrame();
+    const uint64_t p2 = backend.allocateZeroedFrame();
+    const uint64_t p3 = backend.allocateZeroedFrame();
+    ASSERT_NE(p1, 0ULL);
+    ASSERT_NE(p2, 0ULL);
+    ASSERT_NE(p3, 0ULL);
+    EdacPageTracker<4U> tracker {};
+    const uint64_t orig = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable;
+    const EdacDomainPolicy coldPol { EdacCodec::SecDed64, EdacEnforce::ColdSeal, EdacUePolicy::SigBus, 1U, true };
+    const EdacDomainPolicy scrubPol { EdacCodec::Crc32c, EdacEnforce::ScrubRo, EdacUePolicy::SigBus, 1U, true };
+    ASSERT_EQ(tracker.registerPage(
+                  EdacPageRegSpec { 0x1000ULL, 0x2000ULL, p1, orig, coldPol, EdacDomain::Servers, false }, backend),
+        0);
+    ASSERT_EQ(tracker.registerPage(
+                  EdacPageRegSpec { 0x1000ULL, 0x3000ULL, p2, orig, coldPol, EdacDomain::Servers, true }, backend),
+        1);
+    ASSERT_EQ(tracker.registerPage(
+                  EdacPageRegSpec { 0x1000ULL, 0x4000ULL, p3, orig, scrubPol, EdacDomain::Userspace, false }, backend),
+        2);
+
+    EXPECT_FALSE(tracker.hasPendingColdReseals());
+    EXPECT_FALSE(tracker.markColdResealPending(99U));
+    EXPECT_FALSE(tracker.markColdResealPending(1U));
+    EXPECT_FALSE(tracker.markColdResealPending(2U));
+    EXPECT_TRUE(tracker.markColdResealPending(0U));
+    EXPECT_TRUE(tracker.markColdResealPending(0U));
+    EXPECT_TRUE(tracker.hasPendingColdReseals());
+    tracker.slotMutAt(0U)->sealed = true;
+    EXPECT_FALSE(tracker.markColdResealPending(0U));
+    tracker.slotMutAt(0U)->sealed    = false;
+    tracker.slotMutAt(0U)->resealing = true;
+    EXPECT_FALSE(tracker.markColdResealPending(0U));
+    tracker.resetColdSealIdle(0U);
+    EXPECT_FALSE(tracker.hasPendingColdReseals());
+    EXPECT_FALSE(tracker.slotAt(0U)->resealing);
+    EXPECT_EQ(tracker.slotAt(0U)->coldIdleStrikes, 0U);
+    EXPECT_TRUE(tracker.markColdResealPending(0U));
+    EXPECT_TRUE(tracker.clearColdResealPending(0U));
+    EXPECT_FALSE(tracker.hasPendingColdReseals());
+    EXPECT_TRUE(tracker.markColdResealPending(0U));
+    EXPECT_TRUE(tracker.unregisterPage(0x1000ULL, 0x2000ULL, backend));
+    EXPECT_FALSE(tracker.hasPendingColdReseals());
+}
+
+struct HostCowBackend {
+    static constexpr size_t kMaxFrames = 32U;
+    alignas(16) uint8_t frames[kMaxFrames][victorios::mm::kPageSize4K] {};
+    uint16_t refs[kMaxFrames] {};
+
+    uint64_t allocateZeroedFrame() noexcept
+    {
+        for (size_t i = 1U; i < kMaxFrames; ++i) {
+            if (refs[i] == 0U) {
+                for (size_t b = 0U; b < victorios::mm::kPageSize4K; ++b) {
+                    frames[i][b] = 0U;
+                }
+                refs[i] = 1U;
+                return static_cast<uint64_t>(i) * victorios::mm::kPageSize4K;
+            }
+        }
+        return 0ULL;
+    }
+
+    bool retainFrame(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / victorios::mm::kPageSize4K);
+        if ((idx == 0U) || (idx >= kMaxFrames) || (refs[idx] == 0U)) {
+            return false;
+        }
+        ++refs[idx];
+        return true;
+    }
+
+    uint16_t frameRefCount(uint64_t phys) const noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / victorios::mm::kPageSize4K);
+        return ((idx > 0U) && (idx < kMaxFrames)) ? refs[idx] : 0U;
+    }
+
+    bool freeFrame(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / victorios::mm::kPageSize4K);
+        if ((idx == 0U) || (idx >= kMaxFrames) || (refs[idx] == 0U)) {
+            return false;
+        }
+        --refs[idx];
+        return true;
+    }
+
+    void* physToVirt(uint64_t phys) noexcept
+    {
+        const size_t idx = static_cast<size_t>(phys / victorios::mm::kPageSize4K);
+        return (idx < kMaxFrames) ? frames[idx] : nullptr;
+    }
+};
+
+TEST(EdacTest, ForkCloneStripsEdacSealedFlag)
+{
+    HostCowBackend backend {};
+    const uint64_t kernelPml4 = backend.allocateZeroedFrame();
+    const uint64_t parentPml4 = backend.allocateZeroedFrame();
+    const uint64_t roPhys     = backend.allocateZeroedFrame();
+    const uint64_t rwPhys     = backend.allocateZeroedFrame();
+    ASSERT_NE(kernelPml4, 0ULL);
+    ASSERT_NE(parentPml4, 0ULL);
+    ASSERT_NE(roPhys, 0ULL);
+    ASSERT_NE(rwPhys, 0ULL);
+
+    victorios::mm::PageTableMapper<HostCowBackend> mapper(backend);
+    constexpr uint64_t kRoVirt = 0x400000ULL;
+    constexpr uint64_t kRwVirt = 0x401000ULL;
+    constexpr uint64_t kRoFlags
+        = victorios::mm::kFlagUser | victorios::mm::kFlagNoExecute | victorios::mm::kFlagEdacSealed;
+    constexpr uint64_t kRwFlags
+        = victorios::mm::kFlagUser | victorios::mm::kFlagWritable | victorios::mm::kFlagNoExecute;
+    ASSERT_TRUE(mapper.mapPage4K(parentPml4, kRoVirt, roPhys, kRoFlags));
+    ASSERT_TRUE(mapper.mapPage4K(parentPml4, kRwVirt, rwPhys, kRwFlags));
+
+    victorios::mm::UserAddressSpace<HostCowBackend> space(backend);
+    const uint64_t childPml4 = space.cloneUserSpaceCow(parentPml4, kernelPml4, 0ULL);
+    ASSERT_NE(childPml4, 0ULL);
+
+    uint64_t pPhys  = 0ULL;
+    uint64_t pFlags = 0ULL;
+    uint64_t cPhys  = 0ULL;
+    uint64_t cFlags = 0ULL;
+    ASSERT_TRUE(mapper.peekLeaf4K(parentPml4, kRoVirt, pPhys, pFlags));
+    ASSERT_TRUE(mapper.peekLeaf4K(childPml4, kRoVirt, cPhys, cFlags));
+    EXPECT_EQ(pPhys, roPhys);
+    EXPECT_EQ(cPhys, roPhys);
+    EXPECT_NE(pFlags & victorios::mm::kFlagEdacSealed, 0ULL);
+    EXPECT_NE(cFlags & victorios::mm::kFlagPresent, 0ULL);
+    EXPECT_EQ(cFlags & victorios::mm::kFlagEdacSealed, 0ULL);
+
+    ASSERT_TRUE(mapper.peekLeaf4K(parentPml4, kRwVirt, pPhys, pFlags));
+    ASSERT_TRUE(mapper.peekLeaf4K(childPml4, kRwVirt, cPhys, cFlags));
+    EXPECT_NE(pFlags & victorios::mm::kFlagCow, 0ULL);
+    EXPECT_EQ(pFlags & victorios::mm::kFlagWritable, 0ULL);
+    EXPECT_NE(cFlags & victorios::mm::kFlagCow, 0ULL);
+    EXPECT_EQ(cFlags & victorios::mm::kFlagWritable, 0ULL);
 }
 
 } // namespace

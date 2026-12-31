@@ -546,26 +546,12 @@ def benchmark_revision(
         shutil.rmtree(wt_root, ignore_errors=True)
 
 
-def _parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
-    """Parse command-line options for the benchmark suite."""
-    parser = argparse.ArgumentParser(description="Run VictoriOS Core OS microbenchmarks in QEMU.")
-    parser.add_argument("--build-dir", default=str(repo_root / "build"), help="CMake build directory.")
-    parser.add_argument("--build", action="store_true", help="Run cmake --build before benchmarking.")
-    parser.add_argument("--smp", type=int, default=1, help="Number of QEMU vCPUs (-smp).")
-    parser.add_argument("--runs", type=int, default=1, help="Sequential runs (median reported).")
-    parser.add_argument("--timeout", type=int, default=180, help="Per-run QEMU timeout in seconds.")
-    parser.add_argument("--save", default="", help="Write JSON report to this path.")
-    compare_group = parser.add_mutually_exclusive_group()
-    compare_group.add_argument("--compare", default="", help="Compare against a baseline JSON report.")
-    compare_group.add_argument(
-        "--compare-rev",
-        default="",
-        help="Build and benchmark <git-ref> in a temporary worktree for same-host comparison.",
-    )
+def _add_profile_args(parser: argparse.ArgumentParser) -> None:
+    """Register reliability profile and optional suite flags on the argument parser."""
     parser.add_argument(
-        "--allow-cross-host",
+        "--allow-cross-profile",
         action="store_true",
-        help="Allow comparing against a JSON captured on a different host/QEMU/accel or missing host_env.",
+        help="Allow comparing JSON reports captured under different reliability profiles.",
     )
     parser.add_argument(
         "--skip-selftests",
@@ -595,6 +581,30 @@ def _parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
         default="auto",
         help="Run native host EDAC codec and IPC slicing benchmarks (auto: on for aging_ram/extreme_assurance).",
     )
+
+
+def _parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
+    """Parse command-line options for the benchmark suite."""
+    parser = argparse.ArgumentParser(description="Run VictoriOS Core OS microbenchmarks in QEMU.")
+    parser.add_argument("--build-dir", default=str(repo_root / "build"), help="CMake build directory.")
+    parser.add_argument("--build", action="store_true", help="Run cmake --build before benchmarking.")
+    parser.add_argument("--smp", type=int, default=1, help="Number of QEMU vCPUs (-smp).")
+    parser.add_argument("--runs", type=int, default=1, help="Sequential runs (median reported).")
+    parser.add_argument("--timeout", type=int, default=180, help="Per-run QEMU timeout in seconds.")
+    parser.add_argument("--save", default="", help="Write JSON report to this path.")
+    compare_group = parser.add_mutually_exclusive_group()
+    compare_group.add_argument("--compare", default="", help="Compare against a baseline JSON report.")
+    compare_group.add_argument(
+        "--compare-rev",
+        default="",
+        help="Build and benchmark <git-ref> in a temporary worktree for same-host comparison.",
+    )
+    parser.add_argument(
+        "--allow-cross-host",
+        action="store_true",
+        help="Allow comparing against a JSON captured on a different host/QEMU/accel or missing host_env.",
+    )
+    _add_profile_args(parser)
     return parser.parse_args()
 
 
@@ -638,7 +648,8 @@ def _load_compare_data(
     if not args.compare:
         return None, [], None
     compare_data = json.loads(pathlib.Path(args.compare).read_text(encoding="utf-8"))
-    mismatches = check_compare_env(args.smp, args.kvm, host_env, compare_data, cur_profile=effective_profile)
+    compare_profile = "" if args.allow_cross_profile else effective_profile
+    mismatches = check_compare_env(args.smp, args.kvm, host_env, compare_data, cur_profile=compare_profile)
     if mismatches and not args.allow_cross_host:
         print("Refusing cross-host or mismatched benchmark comparison:", file=sys.stderr)
         for reason in mismatches:

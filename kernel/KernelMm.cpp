@@ -285,6 +285,9 @@ bool ensureSingleUserPageWritable(uint64_t pml4Phys, uint64_t pageVirt) noexcept
         if ((flags & victorios::mm::kFlagWritable) != 0ULL) {
             return true;
         }
+        if ((flags & victorios::mm::kFlagEdacSealed) != 0ULL) {
+            return edacUnsealWritablePageForKernelLocked(pml4Phys, pageVirt, phys);
+        }
         if ((flags & victorios::mm::kFlagCow) == 0ULL) {
             return false;
         }
@@ -680,14 +683,15 @@ bool isInUserCopyWindow(uint64_t rip) noexcept
 /// @param cr2 Faulting virtual address.
 /// @return True when the fault was resolved cleanly.
 /// @satisfies VICTORIOS-MM-002-06
-bool tryRecoverUserCopyFault(victorios::sched::ThreadControlBlock* cur,
-    const victorios::arch::x86_64::InterruptFrame* frame, uint64_t cr2) noexcept
+bool tryRecoverUserCopyFault(
+    victorios::sched::ThreadControlBlock* cur, victorios::arch::x86_64::InterruptFrame* frame, uint64_t cr2) noexcept
 {
     if (((frame->cs & 3ULL) != 0ULL) || !isInUserCopyWindow(frame->rip) || (cur == nullptr) || !cur->isUser
         || (cr2 >= victorios::mm::kUserCanonicalLimit)) {
         return false;
     }
-    return tryResolveCowPageFault(cur, cr2, frame->errorCode) || tryGrowUserStack(cur, cr2, frame->errorCode);
+    return tryResolveEdacPageFault(cur, frame, cr2) || tryResolveCowPageFault(cur, cr2, frame->errorCode)
+        || tryGrowUserStack(cur, cr2, frame->errorCode);
 }
 
 /// @brief Resolve a `#PF` exception including `userCopy` fixups, `CoW`, and stack demand paging.

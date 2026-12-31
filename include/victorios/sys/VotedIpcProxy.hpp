@@ -160,11 +160,12 @@ struct IpcBufSlice {
             VfsOp::MountUnregister };
         if (isVfsOpIn(op, kPathOps))
             return IpcBufSlice { true, true, 0U };
-        if ((op == VfsOp::Symlink) || (op == VfsOp::Rename) || (op == VfsOp::Link))
+        constexpr VfsOp kDualPath[] { VfsOp::Symlink, VfsOp::Rename, VfsOp::Link };
+        if (isVfsOpIn(op, kDualPath))
             return IpcBufSlice { true, true, victorios::ipc::kIpcPathMax };
         if ((op == VfsOp::Write) || (op == VfsOp::PipeWrite)) {
             const uint64_t raw = (op == VfsOp::Write) ? req.regs[2] : req.regs[1];
-            const size_t n     = raw > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : static_cast<size_t>(raw);
+            const size_t n = raw > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : static_cast<size_t>(raw);
             return IpcBufSlice { false, true, n };
         }
         if (op == VfsOp::RtcWrite)

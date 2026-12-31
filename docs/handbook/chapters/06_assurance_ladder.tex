@@ -54,7 +54,8 @@ Every value in Table~\ref{tab:ledger} was directly observed on commit
         T1 & \code{SysML v2} (\code{syster}) & PASS & 29 files validated; 59 syscalls, 214 \code{IPC} ops, 29 layout constants aligned. \\
         T1 & Traceability \& zero-orphan & PASS & 982 requirements (100\% cited); 427 files, 6\,075 symbols, 0 orphans. \\
         T1 & \code{ModuleDagSpec} (\code{dag}) & PASS & Acyclic header graph across all 15 modules under \code{include/victorios/}. \\
-        T1 & \code{ASD-STE100} \& \code{MISRA} & PASS & 438 files (34\,792 sentences); 38 Python + 216 C++23 files, 0 findings. \\
+        T1 & \code{ASD-STE100} \& \code{MISRA} & PASS & 794 files (49\,592 sentences); 68 Python + 391 C++23 files, 0 findings. \\
+        T1 & \code{Doxygen} documentation & PASS & 2\,596 HTML files, 1\,751 XML files, 18\,311 declarations 100\% documented. \\
         \midrule
         T2 & \code{edac\_codecs\_proof.py} & PASS & All 72 1-bit flips + all 2\,556 2-bit pairs (\code{unsat}), replica \& clamp, non-vacuity. \\
         T2 & \code{edac\_quarantine\_proof.py} & PASS & Permanent quarantine invariants (\code{unsat}) + non-vacuity \code{sat} witnesses. \\
@@ -71,12 +72,12 @@ Every value in Table~\ref{tab:ledger} was directly observed on commit
         T4 & \code{EdacLifecycle.tla} (\code{TLC}) & PASS & 98 states, 36 distinct, depth 9, 0 errors. \\
         T4 & \code{RedundancyGroup.tla} (\code{TLC}) & PASS & Promotion/wake invariants verified exhaustively, 0 errors. \\
         \midrule
-        T9 & Host \code{GTest} suite & PASS & 479/479 tests across 91 suites (157~ms). \\
-        T9 & Host \code{gcov} coverage & PASS & 93.3\% lines, 96.9\% functions, 78.4\% branches. \\
-        T9 & Sanitisers \& \code{libFuzzer} & PASS & 75/75 completeness; 2 fuzzers (5\,000 runs each); 3 \code{ASan+UBSan} suites. \\
-        T9 & \code{QEMU} runtime suites & PASS & \code{test\_boot.py}, \code{test\_smp\_boot.py} (\code{-smp 4}), all 89 \code{XCU} utilities. \\
+        T9 & Host \code{GTest} suite & PASS & 500/500 tests across 95 suites (187~ms). \\
+        T9 & Host \code{gcov} coverage & PASS & 93.2\% lines, 96.8\% functions, 78.1\% branches. \\
+        T9 & Sanitisers \& \code{libFuzzer} & PASS & 78/78 completeness; 2 fuzzers (5\,000 runs each); \code{ASan+UBSan} core and driver suites. \\
+        T9 & \code{QEMU} runtime suites & PASS & \code{test\_boot.py}, \code{test\_smp\_boot.py} (\code{-smp 4}), all 89 \code{XCU} utilities, \code{i210}, and platform drivers. \\
         T9 & Live fault injection & PASS & \code{test\_fault\_injection.py} (\code{-smp 4}): 16 failover scenarios + two-boot \code{badram\_persist} + live \code{ce\_migrate} (18 total). \\
-        T9 & Testing matrix (\code{12/12}) & PASS & 11/11 categories, 0 waivers, offline Fedora~44 Podman CI (\code{14/14} CTest). \\
+        T9 & Testing matrix (\code{12/12}) & PASS & 11/11 categories, 0 waivers; 11/11 targeted \code{CTest} gates passed on \code{c5def70+}. \\
         \bottomrule
     \end{tabularx}
 \end{table}

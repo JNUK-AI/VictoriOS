@@ -67,6 +67,12 @@ struct EdacPageSlot {
     bool migrationPending { false };
     /// @brief True when the kernel queues the replica frame for migration and quarantine.
     bool replicaMigrationPending { false };
+    /// @brief Consecutive clean scrub passes observed while this `ColdSeal` slot is unsealed.
+    uint8_t coldIdleStrikes { 0U };
+    /// @brief True when timer scrub queued this unsealed `ColdSeal` slot for non-IRQ re-seal processing.
+    bool coldResealPending { false };
+    /// @brief True while write-protected awaiting global `TLB` shootdown before `reencodeSlot`.
+    bool resealing { false };
     /// @brief Hamming `(72,64)` check bytes (one per 64-bit word) for `SecDed64` mode.
     uint8_t secded[kEdacWordsPerPage4K] {};
 };
@@ -335,6 +341,54 @@ public:
         return m_pendingMigrations != 0U;
     }
 
+    /// @brief Return true when at least one unsealed `ColdSeal` slot awaits non-IRQ re-seal processing.
+    /// @return True when pending `ColdSeal` re-seals exist.
+    constexpr bool hasPendingColdReseals() const noexcept
+    {
+        return m_pendingColdReseals != 0U;
+    }
+
+    /// @brief Queue an unsealed writable `ColdSeal` slot for non-IRQ re-seal processing.
+    /// @param slotIdx Active tracker slot index.
+    /// @return True when eligible and queued (or already queued), else false.
+    bool markColdResealPending(size_t slotIdx) noexcept
+    {
+        if ((slotIdx >= MaxSlots) || !m_slots[slotIdx].active) {
+            return false;
+        }
+        EdacPageSlot& slot = m_slots[slotIdx];
+        if (slot.sealed || slot.readOnly || slot.resealing || (slot.enforce != EdacEnforce::ColdSeal)) {
+            return false;
+        }
+        setColdResealPending(slot, true);
+        return true;
+    }
+
+    /// @brief Clear the pending `ColdSeal` re-seal flag for `slotIdx`.
+    /// @param slotIdx Active tracker slot index.
+    /// @return True when in range and active, else false.
+    bool clearColdResealPending(size_t slotIdx) noexcept
+    {
+        if ((slotIdx >= MaxSlots) || !m_slots[slotIdx].active) {
+            return false;
+        }
+        setColdResealPending(m_slots[slotIdx], false);
+        return true;
+    }
+
+    /// @brief Reset `ColdSeal` idle strikes, in-flight reseal state, and pending queue flag.
+    /// @param slotIdx Active tracker slot index.
+    void resetColdSealIdle(size_t slotIdx) noexcept
+    {
+        if ((slotIdx >= MaxSlots) || !m_slots[slotIdx].active) {
+            return;
+        }
+        EdacPageSlot& slot   = m_slots[slotIdx];
+        slot.coldIdleStrikes = 0U;
+        slot.resealing       = false;
+        setColdResealPending(slot, false);
+    }
+
     /// @brief Build an `EdacTelemetry` snapshot combining tracker and allocator counters.
     /// @param quarantinedFrames Current permanent quarantine count from `PhysicalAllocator`.
     /// @param activeFlags Encoded build/runtime configuration flags.
@@ -426,22 +480,25 @@ private:
     /// @param replicaPhys Allocated replica physical frame address or zero.
     void populateSlot(EdacPageSlot& slot, const EdacPageRegSpec& spec, uint64_t replicaPhys) noexcept
     {
-        slot.pml4Phys    = spec.pml4Phys;
-        slot.virtAddr    = spec.virtAddr;
-        slot.physAddr    = spec.physAddr;
-        slot.replicaPhys = replicaPhys;
-        slot.origFlags   = spec.origFlags;
-        slot.codec       = spec.policy.codec;
-        slot.enforce     = spec.policy.enforce;
-        slot.onUe        = spec.policy.onUe;
-        slot.domain      = spec.domain;
-        slot.ceCount     = 0U;
-        slot.ceThreshold = spec.policy.ceThreshold == 0U ? 1U : spec.policy.ceThreshold;
-        slot.active      = true;
-        slot.sealed      = false;
-        slot.readOnly    = spec.readOnly;
+        slot.pml4Phys        = spec.pml4Phys;
+        slot.virtAddr        = spec.virtAddr;
+        slot.physAddr        = spec.physAddr;
+        slot.replicaPhys     = replicaPhys;
+        slot.origFlags       = spec.origFlags;
+        slot.codec           = spec.policy.codec;
+        slot.enforce         = spec.policy.enforce;
+        slot.onUe            = spec.policy.onUe;
+        slot.domain          = spec.domain;
+        slot.ceCount         = 0U;
+        slot.ceThreshold     = spec.policy.ceThreshold == 0U ? 1U : spec.policy.ceThreshold;
+        slot.active          = true;
+        slot.sealed          = false;
+        slot.readOnly        = spec.readOnly;
+        slot.coldIdleStrikes = 0U;
+        slot.resealing       = false;
         setPrimaryPending(slot, false);
         setReplicaPending(slot, false);
+        setColdResealPending(slot, false);
     }
 
     /// @brief Update a slot's primary migration-pending flag and aggregate pending counter.
@@ -473,6 +530,24 @@ private:
             ++m_pendingMigrations;
         } else if (m_pendingMigrations > 0U) {
             --m_pendingMigrations;
+        } else {
+            // Already zero.
+        }
+    }
+
+    /// @brief Update a slot's `ColdSeal` re-seal pending flag and aggregate pending counter.
+    /// @param slot Target tracker slot.
+    /// @param pending New pending state.
+    constexpr void setColdResealPending(EdacPageSlot& slot, bool pending) noexcept
+    {
+        if (slot.coldResealPending == pending) {
+            return;
+        }
+        slot.coldResealPending = pending;
+        if (pending) {
+            ++m_pendingColdReseals;
+        } else if (m_pendingColdReseals > 0U) {
+            --m_pendingColdReseals;
         } else {
             // Already zero.
         }
@@ -571,23 +646,26 @@ private:
     template <PageFrameBackend Backend> void clearSlot(EdacPageSlot& slot, Backend& backend) noexcept
     {
         releaseReplica(slot, backend);
-        slot.pml4Phys    = 0ULL;
-        slot.virtAddr    = 0ULL;
-        slot.physAddr    = 0ULL;
-        slot.replicaPhys = 0ULL;
-        slot.origFlags   = 0ULL;
-        slot.codec       = EdacCodec::Off;
-        slot.enforce     = EdacEnforce::ScrubRo;
-        slot.onUe        = EdacUePolicy::Log;
-        slot.domain      = EdacDomain::Kernel;
-        slot.ceCount     = 0U;
-        slot.ceThreshold = 0U;
-        slot.crc32c      = 0U;
-        slot.active      = false;
-        slot.sealed      = false;
-        slot.readOnly    = false;
+        slot.pml4Phys        = 0ULL;
+        slot.virtAddr        = 0ULL;
+        slot.physAddr        = 0ULL;
+        slot.replicaPhys     = 0ULL;
+        slot.origFlags       = 0ULL;
+        slot.codec           = EdacCodec::Off;
+        slot.enforce         = EdacEnforce::ScrubRo;
+        slot.onUe            = EdacUePolicy::Log;
+        slot.domain          = EdacDomain::Kernel;
+        slot.ceCount         = 0U;
+        slot.ceThreshold     = 0U;
+        slot.crc32c          = 0U;
+        slot.active          = false;
+        slot.sealed          = false;
+        slot.readOnly        = false;
+        slot.coldIdleStrikes = 0U;
+        slot.resealing       = false;
         setPrimaryPending(slot, false);
         setReplicaPending(slot, false);
+        setColdResealPending(slot, false);
         for (size_t i = 0U; i < PageWords; ++i)
             slot.secded[i] = 0U;
         if (m_activeCount > 0U)
@@ -600,6 +678,8 @@ private:
     size_t m_activeCount { 0U };
     /// @brief Number of pending primary or replica frame migrations across all active slots.
     size_t m_pendingMigrations { 0U };
+    /// @brief Number of unsealed `ColdSeal` slots queued for non-IRQ re-seal processing.
+    size_t m_pendingColdReseals { 0U };
     /// @brief Cumulative correctable error count.
     uint64_t m_totalCe { 0ULL };
     /// @brief Cumulative uncorrectable error count.

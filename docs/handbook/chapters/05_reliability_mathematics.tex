@@ -139,10 +139,10 @@ quarantined after crossing \code{ce\_threshold}.
 
 \section{Measured Slowdown Against the \texorpdfstring{$3\,000\times$}{3000x} Budget}
 
-Evaluating the empirical \code{QEMU 10.2.2 TCG} results from
-Chapter~\ref{chap:edac} against an operator tolerance ceiling of
-$3\,000\times$ slowdown highlights wide operational headroom across every
-non-\code{strict\_trap} configuration:
+Evaluating the empirical \code{QEMU 10.0.13 TCG} results from
+Chapter~\ref{chap:edac} (\code{runs=3} medians, \code{34/34} passed) against
+an operator tolerance ceiling of $3\,000\times$ slowdown highlights wide
+operational headroom across every non-\code{strict\_trap} configuration:
 
 \begin{itemize}[leftmargin=8mm]
     \item \textbf{Isolated software \code{EDAC} (\code{crc32c},
@@ -150,15 +150,17 @@ non-\code{strict\_trap} configuration:
     and \code{ipc\_vfs\_stat} slowdown measures $1.07\times$--$1.16\times$
     ($\approx 2\,586\times$ headroom below $3\,000\times$).
     \item \textbf{Unified \code{aging\_ram} (\code{-smp 1} / \code{-smp 4}):}
-    Worst-case \code{IPC} latency slowdown measures $7.6\times$--$7.7\times$
-    ($\approx 390\times$ headroom below $3\,000\times$).
+    Suite wall overhead measures $1.83\times$--$2.23\times$; worst-case
+    parallel \code{IPC} latency (\code{ipc\_parallel\_4proc\_vfs\_stat})
+    measures $7.75\times$ ($\approx 387\times$ headroom below $3\,000\times$).
     \item \textbf{Unified \code{extreme\_assurance} (\code{-smp 1} /
-    \code{-smp 4}):} Worst-case \code{ipc\_vfs\_stat} slowdown measures
-    $10.2\times$--$10.4\times$ ($\approx 288\times$ headroom below
-    $3\,000\times$).
+    \code{-smp 4}):} Suite wall overhead measures $2.24\times$--$2.39\times$;
+    single-client \code{ipc\_vfs\_stat} measures $3.91\times$--$3.98\times$,
+    and parallel \code{ipc\_parallel\_4proc\_vfs\_stat} measures $11.33\times$
+    ($\approx 265\times$ headroom below $3\,000\times$).
 \end{itemize}
 
 Because Active-Standby \code{posix.elf} and \code{TMR} \code{vfs.elf} execute
-synchronously per \code{IPC} round-trip, full-stack replication accounts for
-most of the latency delta in \code{aging\_ram} and
+synchronously per \code{IPC} round-trip, full-stack replication and parallel
+serialisation account for most of the latency delta in \code{aging\_ram} and
 \code{extreme\_assurance}, while \code{EDAC} itself adds under 17\% latency.

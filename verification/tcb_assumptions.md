@@ -90,7 +90,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelMm.cpp` | Address-space lifecycle, `CoW` page faults, `mmap`/`munmap`, and `TLB` hooks. |
 | `boot/uefi/EfiPreScan.cpp` | `UEFI` pre-boot `badram.conf` import, `UnusableMemory` pinning, and `CLFLUSH` `RAM` screening. |
 | `kernel/KernelEdac.cpp` | Ring-0 software `EDAC` orchestration, boot `CLFLUSH` screening, fault healing, bounded scrubbing, and live frame migration. |
-| `kernel/KernelEdacBootRo.cpp` | Ring-0 bad-RAM import/export, `DRAM` screening, kernel `.text`/`.rodata` `CRC32C` scrubbing, and live `CE` fault injection. |
+| `kernel/KernelEdacBootRo.cpp` | Ring-0 bad-RAM import/export, `DRAM` screening, kernel `.text`/`.rodata` `CRC32C` scrubbing, live `CE` fault injection, two-phase idle `ColdSeal` re-sealing, kernel-write unsealing, and `fork()` unsealing (`VICTORIOS-EDAC-003-08`). |
 | `kernel/KernelRedundancy.cpp` | Ring-0 `(V, K, S)` redundancy group orchestration, heartbeat monitoring, `EDAC` `UE` cutover bridge, and `/proc/redundancy` syscall. |
 | `kernel/KernelReliability.hpp` | Cross-unit declarations for software `EDAC`, redundancy groups, fault injection, and live standby failover. |
 | `kernel/KernelBss.hpp` | Static `.bss` buffers, guarded stacks, and `CLFLUSH` policy for the microkernel. |

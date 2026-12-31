@@ -285,7 +285,7 @@ void maybeInjectLiveCeMigrateFault() noexcept
         }
     }
     if (planted) {
-        g_console.writeString("[VICTORIOS] Live server SECDED CE fault planted (scrub): OK\n");
+        writeKernelConsole("[VICTORIOS] Live server SECDED CE fault planted (scrub): OK\n");
     }
 }
 

@@ -400,6 +400,11 @@ def _parse_conformance_args() -> argparse.Namespace:
     parser.add_argument("--openposix", action="store_true", help="Run only Open POSIX Test Suite QEMU tests.")
     parser.add_argument("--all", action="store_true", help="Run issue8 + api + functional + math + regression + openposix.")
     parser.add_argument("--smp", type=int, default=1, help="Number of virtual CPUs passed to QEMU (-smp).")
+    parser.add_argument(
+        "--kvm",
+        action="store_true",
+        help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible.",
+    )
     parser.add_argument("--ifaces", default=None,
                         help="Comma-separated Open POSIX interface names to run (exact match).")
     parser.add_argument("--include-skipped", action="store_true",
@@ -457,6 +462,12 @@ def main() -> int:
     """Run selected external POSIX.1-2024 conformance suites and save results."""
     args = _parse_conformance_args()
     os.environ["VICTORIOS_COMPLIANCE_SMP"] = str(max(1, args.smp))
+    if args.kvm:
+        kvm_dev = pathlib.Path("/dev/kvm")
+        if not kvm_dev.exists() or not os.access(kvm_dev, os.R_OK | os.W_OK):
+            print("--kvm requested, but /dev/kvm is missing or not read/write accessible", file=sys.stderr)
+            return 1
+        os.environ["VICTORIOS_COMPLIANCE_KVM"] = "1"
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if args.fetch:
         fetch_suites()

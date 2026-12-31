@@ -293,10 +293,10 @@ void samplePrimaryBlkInflight(uint8_t activeSlot, bool& outInFlight, uint64_t& o
 void logExpiredWatchdogs(bool inflightExpired, bool idleExpired) noexcept
 {
     if (inflightExpired) {
-        g_console.writeString("[VICTORIOS] Redundancy inflight timeout\n");
+        writeKernelConsole("[VICTORIOS] Redundancy inflight timeout\n");
     }
     if (idleExpired) {
-        g_console.writeString("[VICTORIOS] Redundancy heartbeat timeout\n");
+        writeKernelConsole("[VICTORIOS] Redundancy heartbeat timeout\n");
     }
 }
 

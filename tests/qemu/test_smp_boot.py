@@ -6,20 +6,10 @@ import shutil
 import subprocess
 import sys
 
-def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
-    candidates = (
-        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
-        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
-    )
-    for code_path, vars_path in candidates:
-        if code_path.exists() and vars_path.exists():
-            return code_path, vars_path
-    return candidates[0]
-
+from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
 
 EXPECTED_EXIT = (0x10 << 1) | 1
-OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
+OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 REQUIRED_LINES = (
     "[VICTORIOS] Microkernel booted",
@@ -80,45 +70,50 @@ def _build_qemu_cmd(
     esp_img: pathlib.Path,
     disk_img: pathlib.Path,
     ovmf_vars: pathlib.Path,
+    use_kvm: bool = False,
+    smp_count: int = 4,
 ) -> list[str]:
-    """Assemble the QEMU SMP-4 UEFI boot command line."""
-    return [
-        "qemu-system-x86_64",
-        "-machine",
-        "q35",
-        "-device",
-        "intel-iommu,intremap=off",
-        "-smp",
-        "4",
-        "-m",
-        "256M",
-        "-nographic",
-        "-no-reboot",
-        "-netdev",
-        "user,id=net0",
-        "-device",
-        "e1000,netdev=net0",
-        "-drive",
-        f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
-        "-drive",
-        f"if=pflash,format=raw,file={ovmf_vars}",
-        "-drive",
-        f"format=raw,file={esp_img}",
-        "-drive",
-        f"if=none,id=disk0,format=raw,file={disk_img}",
-        "-device",
-        "ide-hd,drive=disk0,bus=ide.1",
-        "-device",
-        "isa-debug-exit,iobase=0xf4,iosize=0x04",
-    ]
+    """Assemble the QEMU SMP UEFI boot command line."""
+    return apply_kvm_flags(
+        [
+            "qemu-system-x86_64",
+            "-machine",
+            "q35",
+            "-device",
+            "intel-iommu,intremap=off",
+            "-smp",
+            str(smp_count),
+            "-m",
+            "256M",
+            "-nographic",
+            "-no-reboot",
+            "-netdev",
+            "user,id=net0",
+            "-device",
+            "e1000,netdev=net0",
+            "-drive",
+            f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+            "-drive",
+            f"if=pflash,format=raw,file={ovmf_vars}",
+            "-drive",
+            f"format=raw,file={esp_img}",
+            "-drive",
+            f"if=none,id=disk0,format=raw,file={disk_img}",
+            "-device",
+            "ide-hd,drive=disk0,bus=ide.1",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ],
+        use_kvm,
+    )
 
 
-def _run_qemu(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
+def _run_qemu(cmd: list[str], timeout_s: int = 60) -> subprocess.CompletedProcess[str] | None:
     """Execute QEMU and verify the debug-exit status code."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired as exc:
-        print("QEMU SMP-4 boot test timed out after 60 s", file=sys.stderr)
+        print(f"QEMU SMP boot test timed out after {timeout_s} s", file=sys.stderr)
         if exc.stdout:
             print(exc.stdout, file=sys.stderr)
         if exc.stderr:
@@ -136,11 +131,13 @@ def _run_qemu(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
     return proc
 
 
-def _check_serial_output(stdout: str) -> bool:
+def _check_serial_output(stdout: str, smp_count: int = 4) -> bool:
     """Verify all required SMP boot markers appear without errors."""
+    expected_online = f"[VICTORIOS] SMP CPUs online: {smp_count}/{smp_count}"
     for marker in REQUIRED_LINES:
-        if marker not in stdout:
-            print(f"Missing serial output marker: {marker!r}", file=sys.stderr)
+        target = expected_online if marker.startswith("[VICTORIOS] SMP CPUs online:") else marker
+        if target not in stdout:
+            print(f"Missing serial output marker: {target!r}", file=sys.stderr)
             print(stdout, file=sys.stderr)
             return False
     if "not found" in stdout:
@@ -151,24 +148,29 @@ def _check_serial_output(stdout: str) -> bool:
 
 
 def main() -> int:
-    """Run the SMP-4 UEFI boot test and return the process exit code."""
-    if len(sys.argv) != 2:
-        print("usage: test_smp_boot.py <build_dir>", file=sys.stderr)
+    """Run the SMP UEFI boot test and return the process exit code."""
+    parsed = parse_qemu_test_args(sys.argv, default_smp=4)
+    if parsed is None or parsed[0] is None:
         return 2
-
-    build_dir = pathlib.Path(sys.argv[1]).resolve()
+    build_dir, use_kvm, smp_count = parsed
+    if use_kvm and not check_kvm_available():
+        return 1
     images = _prepare_boot_images(build_dir)
     if images is None:
         return 1
 
     esp_img, disk_img, ovmf_vars = images
-    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
+    timeout_s = 90 if smp_count > 4 else 60
+    proc = _run_qemu(
+        _build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm, smp_count=smp_count),
+        timeout_s=timeout_s,
+    )
     if proc is None:
         return 1
-    if not _check_serial_output(proc.stdout):
+    if not _check_serial_output(proc.stdout, smp_count=smp_count):
         return 1
 
-    print("QEMU SMP-4 UEFI boot test passed.")
+    print(f"QEMU SMP-{smp_count} UEFI boot test passed.")
     return 0
 
 

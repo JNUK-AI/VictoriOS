@@ -72,6 +72,8 @@ bool acquireVfsCasLock(bool isRoundLock, victorios::sched::ThreadControlBlock* c
         }
         if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
+        else if (spin >= 4096U)
+            asm volatile("hlt");
         else
             asm volatile("pause");
     }
@@ -658,11 +660,12 @@ bool isVotedVfsSlotReadyOrDone(uint8_t slot) noexcept
 
 /// @brief Wait until every active `vfs.elf` replica completes startup and blocks in `sysIpcReceive`.
 /// @param cur Active caller thread (`posix.elf`).
+/// @return True when every active replica is ready, or false on timeout.
 /// @satisfies VICTORIOS-REDUND-005-10
-void waitForVotedVfsReplicasReady(victorios::sched::ThreadControlBlock* cur) noexcept
+bool waitForVotedVfsReplicasReady(victorios::sched::ThreadControlBlock* cur) noexcept
 {
     if (__atomic_load_n(&kernelBss().votedVfsStartupReady, __ATOMIC_ACQUIRE) != 0U)
-        return;
+        return true;
     KernelState& st        = kernelState();
     const uint8_t cnt      = __atomic_load_n(&st.votedVfsReplicaCountAtomic, __ATOMIC_ACQUIRE);
     const uint64_t startTk = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
@@ -676,10 +679,10 @@ void waitForVotedVfsReplicasReady(victorios::sched::ThreadControlBlock* cur) noe
         }
         if (allReady) {
             __atomic_store_n(&kernelBss().votedVfsStartupReady, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
-            return;
+            return true;
         }
         if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxVfsReadyTicks)
-            return;
+            return false;
         victorios::sched::ThreadControlBlock* next = nullptr;
         {
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
@@ -687,9 +690,12 @@ void waitForVotedVfsReplicasReady(victorios::sched::ThreadControlBlock* cur) noe
         }
         if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
+        else if (spin >= 256U)
+            asm volatile("hlt");
         else
             asm volatile("pause");
     }
+    return false;
 }
 
 } // namespace
@@ -765,7 +771,8 @@ int64_t executeVotedVfsCall(victorios::sched::ThreadControlBlock* cur, const vic
         __atomic_store_n(&st.votedVfsWallClockFrozen, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
         __atomic_store_n(&st.votedVfsRoundLock, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     });
-    waitForVotedVfsReplicasReady(cur);
+    if (!waitForVotedVfsReplicasReady(cur))
+        return victorios::abi::kErrAgain;
     int64_t wallSec  = 0LL;
     int64_t wallNsec = 0LL;
     readKernelRealtime(wallSec, wallNsec);

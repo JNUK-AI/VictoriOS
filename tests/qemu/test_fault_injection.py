@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
 import os
@@ -20,21 +21,10 @@ from fault_inject_blk_scenarios import BLK_SCENARIOS
 from fault_inject_edac_scenarios import run_badram_persistence_test, run_ce_migrate_live_test
 from fault_inject_posix_scenarios import POSIX_SCENARIOS
 from fault_inject_vfs_scenarios import VFS_SCENARIOS
-
-def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
-    candidates = (
-        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
-        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
-    )
-    for code_path, vars_path in candidates:
-        if code_path.exists() and vars_path.exists():
-            return code_path, vars_path
-    return candidates[0]
-
+from qemu_kvm import apply_kvm_flags, check_kvm_available, kvm_enabled_from_env, resolve_ovmf_paths
 
 EXPECTED_EXIT = (0x10 << 1) | 1
-OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
+OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 COMMON_REQUIRED_MARKERS = (
     "[VICTORIOS] SMP CPUs online: 4/4",
@@ -631,9 +621,11 @@ def _check_procfs_counters(stdout: str, cfg: dict[str, object]) -> bool:
     return True
 
 
-def _run_qemu_smp4(esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pathlib.Path) -> str | None:
+def _run_qemu_smp4(
+    esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pathlib.Path, use_kvm: bool = False
+) -> str | None:
     """Run QEMU with four CPUs and return serial stdout on expected exit."""
-    cmd = [
+    cmd = apply_kvm_flags([
         "qemu-system-x86_64", "-machine", "q35", "-device", "intel-iommu,intremap=off",
         "-smp", "4", "-m", "256M", "-nographic", "-no-reboot",
         "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
@@ -643,7 +635,7 @@ def _run_qemu_smp4(esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pat
         "-drive", f"if=none,id=disk0,format=raw,file={disk_img}",
         "-device", "ide-hd,drive=disk0,bus=ide.1",
         "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
-    ]
+    ], use_kvm)
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
     if proc.returncode != EXPECTED_EXIT:
         print(f"Unexpected QEMU exit code: {proc.returncode} (expected {EXPECTED_EXIT})", file=sys.stderr)
@@ -717,7 +709,9 @@ def _check_scenario_output(name: str, cfg: dict[str, object], stdout: str) -> bo
     return _check_respawn_order(name, cfg, stdout)
 
 
-def _run_scenario(name: str, cfg: dict[str, object], build_dir: pathlib.Path, work: pathlib.Path) -> bool:
+def _run_scenario(
+    name: str, cfg: dict[str, object], build_dir: pathlib.Path, work: pathlib.Path, use_kvm: bool = False
+) -> bool:
     """Provision isolated images, execute one SMP-4 QEMU failover scenario, and validate output."""
     esp_img = work / f"fi-{name}-esp.img"
     disk_img = work / f"fi-{name}-disk.img"
@@ -728,26 +722,23 @@ def _run_scenario(name: str, cfg: dict[str, object], build_dir: pathlib.Path, wo
     shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
     _build_fault_inject_ramdisk(build_dir / "ramdisk.tar", fi_tar, cfg)
     subprocess.run(["mcopy", "-o", "-i", str(esp_img), str(fi_tar), "::/EFI/VICTORIOS/ramdisk.tar"], check=True)
-    stdout = _run_qemu_smp4(esp_img, disk_img, ovmf_vars)
+    stdout = _run_qemu_smp4(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm)
     if stdout is None:
         return False
     return _check_scenario_output(name, cfg, stdout)
 
 
-def _parse_cli_args(argv: list[str]) -> tuple[pathlib.Path, int] | None:
-    """Parse `<build_dir>` and optional `--jobs N` for parallel QEMU execution."""
-    if len(argv) < 2:
-        print("usage: test_fault_injection.py <build_dir> [--jobs N]", file=sys.stderr)
-        return None
-    build_dir = pathlib.Path(argv[1]).resolve()
+def _parse_cli_args(argv: list[str]) -> tuple[pathlib.Path, int, bool] | None:
+    """Parse `<build_dir> [--jobs N] [--kvm]` for parallel QEMU execution."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("build_dir")
+    parser.add_argument("--jobs", type=int, default=0)
+    parser.add_argument("--kvm", action="store_true")
+    ns = parser.parse_args(argv[1:])
     raw_env = os.environ.get("VICTORIOS_QEMU_JOBS", "").strip()
-    jobs = int(raw_env) if raw_env.isdigit() else max(1, min(2, os.cpu_count() or 1))
-    if len(argv) == 4 and argv[2] == "--jobs" and argv[3].isdigit():
-        jobs = int(argv[3])
-    elif len(argv) != 2:
-        print("usage: test_fault_injection.py <build_dir> [--jobs N]", file=sys.stderr)
-        return None
-    return build_dir, max(1, jobs)
+    default_jobs = int(raw_env) if raw_env.isdigit() else max(1, min(2, os.cpu_count() or 1))
+    jobs = ns.jobs if ns.jobs > 0 else default_jobs
+    return pathlib.Path(ns.build_dir).resolve(), max(1, jobs), bool(ns.kvm or kvm_enabled_from_env())
 
 
 def _run_jobs_parallel(jobs_list: list[tuple[str, object]], max_workers: int) -> bool:
@@ -774,18 +765,21 @@ def main() -> int:
     parsed = _parse_cli_args(sys.argv)
     if parsed is None:
         return 2
-    build_dir, jobs = parsed
+    build_dir, jobs, use_kvm = parsed
+    if use_kvm and not check_kvm_available():
+        return 1
     repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
+    run_fn = lambda e, d, v: _run_qemu_smp4(e, d, v, use_kvm=use_kvm)
     with tempfile.TemporaryDirectory(prefix="victorios-fi-") as tmp:
         work = pathlib.Path(tmp)
         if not _verify_profile_presets(repo_root, work):
             return 1
         jobs_list: list[tuple[str, object]] = [
-            (name, lambda n=name, c=cfg: _run_scenario(n, c, build_dir, work))
+            (name, lambda n=name, c=cfg: _run_scenario(n, c, build_dir, work, use_kvm=use_kvm))
             for name, cfg in SCENARIOS.items()
         ]
-        jobs_list.append(("badram_persist", lambda: run_badram_persistence_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4)))
-        jobs_list.append(("ce_migrate", lambda: run_ce_migrate_live_test(build_dir, OVMF_VARS_SRC, _run_qemu_smp4)))
+        jobs_list.append(("badram_persist", lambda: run_badram_persistence_test(build_dir, OVMF_VARS_SRC, run_fn)))
+        jobs_list.append(("ce_migrate", lambda: run_ce_migrate_live_test(build_dir, OVMF_VARS_SRC, run_fn)))
         if not _run_jobs_parallel(jobs_list, jobs):
             return 1
     print("QEMU SMP-4 live scrub, #PF EDAC UE failover, bad-RAM persistence, and CE migration tests passed.")

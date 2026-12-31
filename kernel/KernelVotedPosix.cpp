@@ -92,6 +92,8 @@ bool acquirePosixCasLock(bool isRoundLock, victorios::sched::ThreadControlBlock*
         }
         if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
+        else if (spin >= 4096U)
+            asm volatile("hlt");
         else
             asm volatile("pause");
     }
@@ -413,6 +415,8 @@ void waitForVotedPosixReplicasReady(victorios::sched::ThreadControlBlock* cur) n
         }
         if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
+        else if (spin >= 256U)
+            asm volatile("hlt");
         else
             asm volatile("pause");
     }

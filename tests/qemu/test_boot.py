@@ -6,20 +6,10 @@ import shutil
 import subprocess
 import sys
 
-def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
-    candidates = (
-        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
-        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
-    )
-    for code_path, vars_path in candidates:
-        if code_path.exists() and vars_path.exists():
-            return code_path, vars_path
-    return candidates[0]
-
+from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
 
 EXPECTED_EXIT = (0x10 << 1) | 1
-OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
+OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 REQUIRED_LINES = (
     "[VICTORIOS] Microkernel booted",
@@ -109,35 +99,39 @@ def _build_qemu_cmd(
     esp_img: pathlib.Path,
     disk_img: pathlib.Path,
     ovmf_vars: pathlib.Path,
+    use_kvm: bool = False,
 ) -> list[str]:
     """Assemble the QEMU UEFI boot command line."""
-    return [
-        "qemu-system-x86_64",
-        "-machine",
-        "q35",
-        "-device",
-        "intel-iommu,intremap=off",
-        "-m",
-        "256M",
-        "-nographic",
-        "-no-reboot",
-        "-netdev",
-        "user,id=net0",
-        "-device",
-        "e1000,netdev=net0",
-        "-drive",
-        f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
-        "-drive",
-        f"if=pflash,format=raw,file={ovmf_vars}",
-        "-drive",
-        f"format=raw,file={esp_img}",
-        "-drive",
-        f"if=none,id=disk0,format=raw,file={disk_img}",
-        "-device",
-        "ide-hd,drive=disk0,bus=ide.1",
-        "-device",
-        "isa-debug-exit,iobase=0xf4,iosize=0x04",
-    ]
+    return apply_kvm_flags(
+        [
+            "qemu-system-x86_64",
+            "-machine",
+            "q35",
+            "-device",
+            "intel-iommu,intremap=off",
+            "-m",
+            "256M",
+            "-nographic",
+            "-no-reboot",
+            "-netdev",
+            "user,id=net0",
+            "-device",
+            "e1000,netdev=net0",
+            "-drive",
+            f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+            "-drive",
+            f"if=pflash,format=raw,file={ovmf_vars}",
+            "-drive",
+            f"format=raw,file={esp_img}",
+            "-drive",
+            f"if=none,id=disk0,format=raw,file={disk_img}",
+            "-device",
+            "ide-hd,drive=disk0,bus=ide.1",
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        ],
+        use_kvm,
+    )
 
 
 def _run_qemu(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
@@ -201,17 +195,18 @@ def _check_disk_persistence(disk_img: pathlib.Path) -> bool:
 
 def main() -> int:
     """Run the UEFI boot test and return the process exit code."""
-    if len(sys.argv) != 2:
-        print("usage: test_boot.py <build_dir>", file=sys.stderr)
+    parsed = parse_qemu_test_args(sys.argv, default_smp=1)
+    if parsed is None or parsed[0] is None:
         return 2
-
-    build_dir = pathlib.Path(sys.argv[1]).resolve()
+    build_dir, use_kvm, _ = parsed
+    if use_kvm and not check_kvm_available():
+        return 1
     images = _prepare_boot_images(build_dir)
     if images is None:
         return 1
 
     esp_img, disk_img, ovmf_vars = images
-    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
+    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm))
     if proc is None:
         return 1
     if not _check_serial_output(proc.stdout):

@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Shared OVMF path resolution, CLI parsing, and KVM helpers for QEMU tests."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import sys
+
+_TRUTHY_ENV = ("1", "true", "yes", "on")
+
+
+def resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
+    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    candidates = (
+        (
+            pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"),
+            pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+        ),
+        (
+            pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"),
+            pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        ),
+    )
+    for code_path, vars_path in candidates:
+        if code_path.exists() and vars_path.exists():
+            return code_path, vars_path
+    return candidates[0]
+
+
+def kvm_enabled_from_env() -> bool:
+    """Return True when VICTORIOS_QEMU_KVM requests hardware KVM acceleration."""
+    raw = os.environ.get("VICTORIOS_QEMU_KVM", "").strip().lower()
+    return raw in _TRUTHY_ENV
+
+
+def check_kvm_available() -> bool:
+    """Verify that /dev/kvm exists and permits read and write access."""
+    kvm_dev = pathlib.Path("/dev/kvm")
+    if kvm_dev.exists() and os.access(kvm_dev, os.R_OK | os.W_OK):
+        return True
+    print(
+        "--kvm requested, but /dev/kvm is missing or not read/write accessible",
+        file=sys.stderr,
+    )
+    return False
+
+
+def _strip_cpu_flag(cmd: list[str]) -> list[str]:
+    """Remove any existing `-cpu <model>` pair from a QEMU command list."""
+    out: list[str] = []
+    idx = 0
+    while idx < len(cmd):
+        if cmd[idx] == "-cpu" and idx + 1 < len(cmd):
+            idx += 2
+            continue
+        out.append(cmd[idx])
+        idx += 1
+    return out
+
+
+def apply_kvm_flags(cmd: list[str], use_kvm: bool) -> list[str]:
+    """Insert `-enable-kvm -cpu host` after `-machine <type>` when KVM is enabled."""
+    if not use_kvm:
+        return cmd
+    stripped = _strip_cpu_flag(cmd)
+    insert_at = 1
+    for idx in range(len(stripped) - 1):
+        if stripped[idx] == "-machine":
+            insert_at = idx + 2
+            break
+    return stripped[:insert_at] + ["-enable-kvm", "-cpu", "host"] + stripped[insert_at:]
+
+
+def parse_qemu_test_args(
+    argv: list[str],
+    default_smp: int = 1,
+    allow_default_build: bool = False,
+) -> tuple[pathlib.Path | None, bool, int] | None:
+    """Parse `<build_dir> [--kvm] [--smp N]` arguments for QEMU test scripts."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("build_dir", nargs="?" if allow_default_build else None)
+    parser.add_argument(
+        "--kvm",
+        action="store_true",
+        help="Enable hardware KVM acceleration (-enable-kvm -cpu host).",
+    )
+    parser.add_argument(
+        "--smp",
+        type=int,
+        default=default_smp,
+        help="Number of virtual CPUs passed to QEMU.",
+    )
+    ns = parser.parse_args(argv[1:])
+    if ns.smp < 1:
+        print(f"Invalid --smp value: {ns.smp} (must be >= 1)", file=sys.stderr)
+        return None
+    build_dir = pathlib.Path(ns.build_dir).resolve() if ns.build_dir else None
+    use_kvm = bool(ns.kvm or kvm_enabled_from_env())
+    return build_dir, use_kvm, int(ns.smp)

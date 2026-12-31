@@ -11,22 +11,10 @@ import sys
 import tarfile
 import tempfile
 
+from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
+
 EXPECTED_EXIT = (0x10 << 1) | 1
-
-
-def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
-    candidates = (
-        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
-        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
-    )
-    for code_path, vars_path in candidates:
-        if code_path.exists() and vars_path.exists():
-            return code_path, vars_path
-    return candidates[0]
-
-
-OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
+OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 REQUIRED_LINES = (
     "[VICTORIOS] IOMMU VT-d: OK",
@@ -84,6 +72,7 @@ def _build_qemu_cmd(
     disk_img: pathlib.Path,
     ovmf_vars: pathlib.Path,
     smp_count: int = 1,
+    use_kvm: bool = False,
 ) -> list[str]:
     """Assemble the QEMU Q35 command line with SMBus, xHCI, dual EHCI, and HDA."""
     cmd = [
@@ -133,7 +122,7 @@ def _build_qemu_cmd(
     ]
     if smp_count > 1:
         cmd.extend(["-smp", str(smp_count)])
-    return cmd
+    return apply_kvm_flags(cmd, use_kvm)
 
 
 def _run_qemu(cmd: list[str], timeout_s: int = 40) -> subprocess.CompletedProcess[str] | None:
@@ -259,7 +248,7 @@ def _check_failover_output(stdout: str) -> bool:
     return ok
 
 
-def _run_failover_pass(build_dir: pathlib.Path) -> bool:
+def _run_failover_pass(build_dir: pathlib.Path, use_kvm: bool = False) -> bool:
     """Run the SMP-4 scrub failover pass exercising persistent runtime platform drivers."""
     with tempfile.TemporaryDirectory(prefix="victorios-plat-") as tmp:
         work = pathlib.Path(tmp)
@@ -272,24 +261,29 @@ def _run_failover_pass(build_dir: pathlib.Path) -> bool:
         shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
         _build_failover_ramdisk(build_dir / "ramdisk.tar", tar_path)
         subprocess.run(["mcopy", "-o", "-i", str(esp_img), str(tar_path), "::/EFI/VICTORIOS/ramdisk.tar"], check=True)
-        proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, smp_count=4), timeout_s=60)
+        proc = _run_qemu(
+            _build_qemu_cmd(esp_img, disk_img, ovmf_vars, smp_count=4, use_kvm=use_kvm),
+            timeout_s=60,
+        )
         return proc is not None and _check_failover_output(proc.stdout)
 
 
 def main() -> int:
     """Run the QEMU platform drivers integration and failover tests."""
-    if len(sys.argv) != 2:
-        print("usage: test_platform_drivers.py <build_dir>", file=sys.stderr)
+    parsed = parse_qemu_test_args(sys.argv, default_smp=1)
+    if parsed is None or parsed[0] is None:
         return 2
-    build_dir = pathlib.Path(sys.argv[1]).resolve()
+    build_dir, use_kvm, _ = parsed
+    if use_kvm and not check_kvm_available():
+        return 1
     images = _prepare_images(build_dir)
     if images is None:
         return 1
     esp_img, disk_img, ovmf_vars = images
-    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
+    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm))
     if proc is None or not _check_serial(proc.stdout) or not _check_disk(disk_img):
         return 1
-    if not _run_failover_pass(build_dir):
+    if not _run_failover_pass(build_dir, use_kvm=use_kvm):
         return 1
     print("PASS: QEMU i801_smbus, ecam/ras, xhci, dual ehci, hda, and SMP-4 failover verified")
     return 0

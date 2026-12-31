@@ -55,6 +55,8 @@ bool acquireVotedRoundLock(victorios::sched::ThreadControlBlock* cur) noexcept
         }
         if ((next != nullptr) && (next != cur)) {
             switchToThread(cur, next);
+        } else if (spin >= 4096U) {
+            asm volatile("hlt");
         } else {
             asm volatile("pause");
         }

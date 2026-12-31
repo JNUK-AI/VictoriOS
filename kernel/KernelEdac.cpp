@@ -29,13 +29,14 @@ void attachEdacQuarantine(const victorios::boot::BootInfo* bootInfo, victorios::
     const size_t totalFrames = pmm.totalFrames();
     const size_t needBytes   = (totalFrames / 8U) + ((totalFrames % 8U) != 0U ? 1U : 0U);
     victorios::types::Span<uint8_t> span(bss.pmmQuarantineBitmap, sizeof(bss.pmmQuarantineBitmap));
-    uint64_t dynPhys = 0ULL;
     if ((needBytes > sizeof(bss.pmmQuarantineBitmap)) && (bootInfo != nullptr)) {
-        dynPhys = findUsableMetadataRegion(bootInfo, needBytes, 0ULL, 0ULL);
+        const size_t needPages
+            = (needBytes / victorios::mm::kPageSize4K) + ((needBytes % victorios::mm::kPageSize4K) != 0U ? 1U : 0U);
+        const uint64_t dynPhys = pmm.allocateContiguousFrames(needPages);
         if (dynPhys != 0ULL)
             span = victorios::types::Span<uint8_t>(addrToPtr<uint8_t>(bootInfo->hhdmOffset + dynPhys), needBytes);
     }
-    if (!pmm.attachQuarantineBitmap(span, dynPhys))
+    if (!pmm.attachQuarantineBitmap(span, 0ULL))
         writeKernelConsole("[VICTORIOS] EDAC quarantine attach: FAIL\n");
 }
 

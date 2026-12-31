@@ -326,7 +326,7 @@ void runM6BootPrograms(KernelPageBackend& pageBackend, victorios::mm::UserAddres
                 failBoot("[VICTORIOS] libc smoke: FAIL\n");
             }
             if ((st.cowForkCount > 0ULL) && (st.cowFaultCount > 0ULL)) {
-                g_console.writeString("[VICTORIOS] CoW fork: OK\n");
+                writeKernelConsole("[VICTORIOS] CoW fork: OK\n");
             }
         }
     }
@@ -341,7 +341,7 @@ void runM6BootPrograms(KernelPageBackend& pageBackend, victorios::mm::UserAddres
         if (!runM6Program(pageBackend, userSpace, baseCfg)) {
             failBoot("[VICTORIOS] M6 self-test FAIL\n");
         }
-        g_console.writeString("[VICTORIOS] M6 self-test PASS\n");
+        writeKernelConsole("[VICTORIOS] M6 self-test PASS\n");
     }
 }
 

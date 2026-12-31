@@ -14,19 +14,9 @@ import tarfile
 import tempfile
 import time
 
-def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
-    candidates = (
-        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
-        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
-    )
-    for code_path, vars_path in candidates:
-        if code_path.exists() and vars_path.exists():
-            return code_path, vars_path
-    return candidates[0]
+from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
 
-
-OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
+OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 INIT_SCRIPT = (
     b"export PATH=/bin\n"
@@ -195,9 +185,11 @@ def _build_qemu_cmd(
     ovmf_vars: pathlib.Path,
     esp_run: pathlib.Path,
     disk_run: pathlib.Path,
+    use_kvm: bool = False,
+    smp_count: int = 1,
 ) -> list[str]:
     """Assemble the QEMU command line for the interactive XCU session."""
-    return [
+    cmd = [
         "qemu-system-x86_64", "-machine", "q35", "-cpu", "Haswell", "-m", "512M",
         "-nographic", "-no-reboot",
         "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
@@ -208,12 +200,21 @@ def _build_qemu_cmd(
         "-device", "ide-hd,drive=disk0,bus=ide.1",
         "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ]
+    if smp_count > 1:
+        cmd.extend(["-smp", str(smp_count)])
+    return apply_kvm_flags(cmd, use_kvm)
 
 
 class QemuShell:
     """Manage an interactive VictoriOS shell session inside QEMU."""
 
-    def __init__(self, repo_root: pathlib.Path, build_dir: pathlib.Path) -> None:
+    def __init__(
+        self,
+        repo_root: pathlib.Path,
+        build_dir: pathlib.Path,
+        use_kvm: bool = False,
+        smp_count: int = 1,
+    ) -> None:
         self.tmpdir = tempfile.TemporaryDirectory(prefix="victorios-xcu-test-")
         tmp = pathlib.Path(self.tmpdir.name)
         ovmf_vars = tmp / "OVMF_VARS.fd"
@@ -230,7 +231,7 @@ class QemuShell:
             check=True,
         )
 
-        cmd = _build_qemu_cmd(ovmf_vars, esp_run, disk_run)
+        cmd = _build_qemu_cmd(ovmf_vars, esp_run, disk_run, use_kvm=use_kvm, smp_count=smp_count)
         self.proc = subprocess.Popen(
             cmd, cwd=str(repo_root), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
@@ -303,8 +304,14 @@ def _verify_man_pages(sh: QemuShell) -> None:
 def main() -> int:
     """Run the XCU functional test suite and return the exit code."""
     repo_root = pathlib.Path(__file__).resolve().parent.parent.parent
-    build_dir = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else (repo_root / "build")
-    sh = QemuShell(repo_root, build_dir)
+    parsed = parse_qemu_test_args(sys.argv, default_smp=1, allow_default_build=True)
+    if parsed is None:
+        return 2
+    parsed_build, use_kvm, smp_count = parsed
+    if use_kvm and not check_kvm_available():
+        return 1
+    build_dir = parsed_build if parsed_build is not None else (repo_root / "build")
+    sh = QemuShell(repo_root, build_dir, use_kvm=use_kvm, smp_count=smp_count)
     try:
         sh.read_until(b"victorios# ")
         _verify_inventory(sh)

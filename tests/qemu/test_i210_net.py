@@ -11,22 +11,10 @@ import sys
 import tarfile
 import tempfile
 
+from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
+
 EXPECTED_EXIT = (0x10 << 1) | 1
-
-
-def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
-    candidates = (
-        (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
-        (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
-    )
-    for code_path, vars_path in candidates:
-        if code_path.exists() and vars_path.exists():
-            return code_path, vars_path
-    return candidates[0]
-
-
-OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
+OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 REQUIRED_LINES = (
     "[VICTORIOS] PCI i210/igb: OK",
@@ -61,9 +49,15 @@ def _prepare_images(build_dir: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path
     return esp_img, disk_img, ovmf_vars
 
 
-def _build_qemu_cmd(esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pathlib.Path) -> list[str]:
+def _build_qemu_cmd(
+    esp_img: pathlib.Path,
+    disk_img: pathlib.Path,
+    ovmf_vars: pathlib.Path,
+    use_kvm: bool = False,
+    smp_count: int = 1,
+) -> list[str]:
     """Assemble the QEMU UEFI Q35 command line with dual Intel igb NICs and AHCI."""
-    return [
+    cmd = [
         "qemu-system-x86_64",
         "-machine",
         "q35",
@@ -98,6 +92,9 @@ def _build_qemu_cmd(esp_img: pathlib.Path, disk_img: pathlib.Path, ovmf_vars: pa
         "-device",
         "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ]
+    if smp_count > 1:
+        cmd.extend(["-smp", str(smp_count)])
+    return apply_kvm_flags(cmd, use_kvm)
 
 
 def _run_qemu(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
@@ -155,7 +152,7 @@ def _add_tar_entry(archive: tarfile.TarFile, name: str, payload: bytes, mode: in
     archive.addfile(info, io.BytesIO(payload))
 
 
-def _run_eth1_pass(build_dir: pathlib.Path) -> bool:
+def _run_eth1_pass(build_dir: pathlib.Path, use_kvm: bool = False, smp_count: int = 1) -> bool:
     """Verify selecting secondary Intel igb port via etc/net_port."""
     with tempfile.TemporaryDirectory(prefix="victorios-i210-") as tmp:
         work = pathlib.Path(tmp)
@@ -180,7 +177,7 @@ def _run_eth1_pass(build_dir: pathlib.Path) -> bool:
             _add_tar_entry(zout, "etc/init.sh", b'echo "[MULTI-NIC] eth1 ready"\n', 0o755)
         tar_path.write_bytes(buf.getvalue())
         subprocess.run(["mcopy", "-o", "-i", str(esp_img), str(tar_path), "::/EFI/VICTORIOS/ramdisk.tar"], check=True)
-        proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
+        proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm, smp_count=smp_count))
         return proc is not None and _check_serial(
             proc.stdout,
             (
@@ -194,18 +191,20 @@ def _run_eth1_pass(build_dir: pathlib.Path) -> bool:
 
 def main() -> int:
     """Run the dual-port QEMU igb/I210 integration tests."""
-    if len(sys.argv) != 2:
-        print("usage: test_i210_net.py <build_dir>", file=sys.stderr)
+    parsed = parse_qemu_test_args(sys.argv, default_smp=1)
+    if parsed is None or parsed[0] is None:
         return 2
-    build_dir = pathlib.Path(sys.argv[1]).resolve()
+    build_dir, use_kvm, smp_count = parsed
+    if use_kvm and not check_kvm_available():
+        return 1
     images = _prepare_images(build_dir)
     if images is None:
         return 1
     esp_img, disk_img, ovmf_vars = images
-    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars))
+    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm, smp_count=smp_count))
     if proc is None or not _check_serial(proc.stdout, REQUIRED_LINES) or not _check_disk(disk_img):
         return 1
-    if not _run_eth1_pass(build_dir):
+    if not _run_eth1_pass(build_dir, use_kvm=use_kvm, smp_count=smp_count):
         return 1
     print("PASS: QEMU dual igb/I210 + eth1 selection + c610_ahci integration test verified")
     return 0

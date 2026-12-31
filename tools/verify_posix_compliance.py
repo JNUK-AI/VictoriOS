@@ -200,10 +200,13 @@ def run_qemu_with_ramdisk(
     subprocess.run(["mcopy", "-o", "-i", str(esp_img), str(ramdisk_path), "::/EFI/VICTORIOS/ramdisk.tar"], check=True)
 
     smp = max(smp_cpus, int(os.environ.get("VICTORIOS_COMPLIANCE_SMP", "1")))
+    kvm_raw = os.environ.get("VICTORIOS_COMPLIANCE_KVM", os.environ.get("VICTORIOS_QEMU_KVM", ""))
+    use_kvm = kvm_raw.strip().lower() in ("1", "true", "yes", "on")
+    cpu_args = ["-enable-kvm", "-cpu", "host"] if use_kvm else ["-cpu", "Haswell"]
     cmd = [
         "qemu-system-x86_64",
         "-machine", "q35",
-        "-cpu", "Haswell",
+        *cpu_args,
         "-smp", str(smp),
         "-m", "512M",
         "-nographic",
@@ -686,6 +689,11 @@ def _parse_args() -> argparse.Namespace:
         default=1,
         help="Number of virtual CPUs passed to QEMU (-smp).",
     )
+    parser.add_argument(
+        "--kvm",
+        action="store_true",
+        help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible.",
+    )
     return parser.parse_args()
 
 
@@ -703,6 +711,12 @@ def main() -> int:
     """Run selected POSIX compliance suites and write results.json."""
     args = _parse_args()
     os.environ["VICTORIOS_COMPLIANCE_SMP"] = str(max(1, args.smp))
+    if args.kvm:
+        kvm_dev = pathlib.Path("/dev/kvm")
+        if not kvm_dev.exists() or not os.access(kvm_dev, os.R_OK | os.W_OK):
+            print("--kvm requested, but /dev/kvm is missing or not read/write accessible", file=sys.stderr)
+            return 1
+        os.environ["VICTORIOS_COMPLIANCE_KVM"] = "1"
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     clang_res = subprocess.run([CLANG, "-print-resource-dir"], text=True, capture_output=True, check=True).stdout.strip()

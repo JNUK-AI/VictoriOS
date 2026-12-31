@@ -596,7 +596,7 @@ void drainApsAfterM6(uint32_t onlineCpus) noexcept
         asm volatile("pause");
     }
     if (__atomic_load_n(&st.apUserSwitches, __ATOMIC_ACQUIRE) > 0ULL) {
-        g_console.writeString("[VICTORIOS] SMP AP user sched: OK\n");
+        writeKernelConsole("[VICTORIOS] SMP AP user sched: OK\n");
     }
 }
 

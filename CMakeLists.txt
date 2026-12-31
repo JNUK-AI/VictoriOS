@@ -209,11 +209,15 @@ add_executable(victorios_host_tests
     tests/host/CmosRtcTest.cpp
     tests/host/CoreReadinessTest.cpp
     tests/host/CredentialsTest.cpp
+    tests/host/CryptoAsymmetricTest.cpp
+    tests/host/CryptoPqTest.cpp
+    tests/host/CryptoSymmetricTest.cpp
     tests/host/CxxAbiLandingTest.cpp
     tests/host/DescriptorsTest.cpp
     tests/host/DynamicLinkTest.cpp
     tests/host/E1000NicTest.cpp
     tests/host/EdacTest.cpp
+    tests/host/EntropyTest.cpp
     tests/host/AppManifestTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/SecurityPostureTest.cpp
@@ -2229,6 +2233,14 @@ add_test(
         -v
 )
 set_tests_properties(bosun_dataset_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_test(
+    NAME constant_time_ast_test
+    COMMAND "${Python3_EXECUTABLE}" -m unittest
+        "${CMAKE_SOURCE_DIR}/tests/ci/test_constant_time_ast.py"
+        -v
+)
+set_tests_properties(constant_time_ast_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 add_test(
     NAME qemu_uefi_boot_test

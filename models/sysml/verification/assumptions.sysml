@@ -67,6 +67,7 @@ package VictoriosTcbAssumptions {
         assume constraint ps2AndFramebufferMmioSemantics;
         assume constraint pcieEcamAndMsiDeliverySemantics;
         assume constraint mcaAndRasRegisterSemantics;
+        assume constraint aesNiHardwareInstructions;
     }
 
     requirement def <'VICTORIOS-TCB-005'> IntegrationOrchestrationBoundary {

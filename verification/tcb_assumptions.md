@@ -57,6 +57,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | PCIe ECAM and MSI/MSI-X | `pcieEcamAndMsiDeliverySemantics` | Honors `MCFG` enhanced configuration space windows and `MSI`/`MSI-X` write-cycle delivery to Local `APIC` addresses. |
 | CPU `MCA` and uncore `RAS` | `mcaAndRasRegisterSemantics` | Honors x86_64 `IA32_MC*` `MSR` semantics and Xeon E5 v4 config-space `IIO`/`IMC`/`PCU` error registers. |
 | Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
+| Hardware `AES`-`NI` and `PCLMULQDQ` | `include/victorios/arch/AesNiHw.hpp` | Isolates `CPUID` feature detection and inline `aesenc`/`aesenclast` hardware `AES`-256 block encryption behind verified bit-sliced software fallback. |
 
 ### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary
 

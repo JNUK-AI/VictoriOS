@@ -587,6 +587,7 @@ python_roots = [
     "tools/bench_core_os_report.py",
     "tools/bench_drivers.py",
     "tools/bosun_dataset",
+    "tools/check_constant_time_ast.py",
     "tools/check_dev_env.py",
     "tools/gen_math_tables.py",
     "tools/gen_os_spec.py",
@@ -693,6 +694,12 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigne
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
 [[sanitisers.fuzz_targets]]
+name = "fuzz_crypto"
+source = "tests/fuzz/FuzzCrypto.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1280", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
 name = "fuzz_sse"
 source = "userspace/libs/sse/verification/fuzz/fuzz_sse.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
@@ -727,6 +734,20 @@ name = "fuzz_gk107gl_vbios"
 source = "userspace/drivers/gpu/nvidia/gk107gl/verification/fuzz/fuzz_gk107gl_vbios.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.test_suites]]
+name = "sanitizer_host_crypto_tests"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integer-overflow"]
+sources = [
+    "tests/host/CryptoAsymmetricTest.cpp",
+    "tests/host/CryptoPqTest.cpp",
+    "tests/host/CryptoSymmetricTest.cpp",
+    "tests/host/EntropyTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[sanitisers.test_suites.env]
+ASAN_OPTIONS = "detect_leaks=0"
 
 [[sanitisers.test_suites]]
 name = "sanitizer_host_tests"
@@ -1167,6 +1188,7 @@ test_suites = []
 fuzz_targets = [
     { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
     { name = "fuzz_core_subsystems", kind = "stateful_differential", source = "tests/fuzz/FuzzCoreSubsystems.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"] },
+    { name = "fuzz_crypto", source = "tests/fuzz/FuzzCrypto.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1280", "-close_fd_mask=3"] },
 ]
 
 [[testing.gates]]
@@ -1197,6 +1219,7 @@ scan_roots = [
     "userspace/drivers",
     "userspace/libs",
     "tools/bosun_dataset",
+    "tools/check_constant_time_ast.py",
     "tools/gen_os_spec.py",
     "tools/make_ramdisk.py",
     "tools/run_qemu.py",

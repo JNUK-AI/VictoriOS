@@ -1,0 +1,107 @@
+\chapter{Per-Commit QLoRA Datasets and the Airgapped Bosun Advisor}
+\label{chap:bosun}
+
+High-assurance postures create cognitive overload when operators must install
+or diagnose \victorios\ offline with zero Internet access and no source tree.
+Phase~002 and Phase~010 solve this problem with an untracked per-commit
+two-tier training pipeline and a self-hosted, \code{CPU}-only
+\code{herald\_app}/\code{bosun} advisor confined inside a zero-NIC, read-only
+capability sandbox.
+
+\section{Untracked Two-Tier Per-Commit Dataset Pipeline}
+
+All generated training shards and exported weights stay strictly outside Git
+under \code{.cache/os-dataset/} and \code{build/training/}.
+Four deterministic scripts under \code{tools/bosun\_dataset/} compose the
+pipeline:
+
+\begin{itemize}[leftmargin=8mm,itemsep=2pt]
+    \item \textbf{Tier~A Extractor (\code{extract\_tier\_a.py}, $\sim 25\%$):}
+    Runs in $< 2$~s on \code{CPU} to extract exact \code{XCU} flags,
+    \code{/etc} schemas, $(V, K, S)$ quorum bounds, and anti-Linux contrastive
+    pairs (for example, refusing \code{systemctl}, \code{apt}, and
+    \code{iptables}) from \code{SysML}, \code{Doxygen}, \code{mdoc(7)},
+    handbook chapters, commit reports, and \code{os\_spec.json}.
+    \item \textbf{Tier~B Synthesiser (\code{synthesise\_tier\_b.py}, $\sim 75\%$):}
+    Hashes each source artefact with \code{SHA-256} and queries a local Herald
+    teacher solely on cache misses to generate multi-turn explanations, sizing
+    trade-offs, and schema-locked configuration dialogues.
+    \item \textbf{Oracle Filter (\code{oracle\_filter.py}):} Rejects any
+    Tier~B turn failing the thirteen-keyword Draft-07 JSON Schema, \code{Z3}
+    posture/quorum invariants, or \victorios\ \code{/bin/sh} and 89-\code{XCU}
+    syntax checks before caching.
+    \item \textbf{Trainer and Qualification Gate (\code{assemble\_and\_train.py}):}
+    Mixes Tier~A and Tier~B shards into \code{sft\_train.jsonl} and
+    \code{eval\_holdout.jsonl}, drives opt-in \code{Unsloth} \code{QLoRA}
+    exports (\code{Qwen3.5-2B} $\le 1.5$~GB, \code{Qwen3.5-4B} $\le 2.6$~GB),
+    and enforces an offline \code{unshare --net} qualification gate.
+\end{itemize}
+
+\section{CPU-Only Loopback Herald Architecture}
+
+\code{userspace/programs/herald/} builds \code{herald\_app} linking solely
+the seven in-tree \code{CPU}-only libraries (\code{gguf}, \code{tokenizer},
+\code{compute}, \code{speculative}, \code{json}, \code{http}, and \code{sse})
+over \code{libc/src/HostedCxxShim.cpp}.
+It excludes \code{opencl} and all of \code{userspace/drivers/} completely.
+\code{CpuHeraldEngine.hpp} dispatches runtime \code{CPUID}-gated
+\code{AVX2}/\code{FMA3}/\code{F16C} kernels with automatic portable
+\code{x86\_64} fallback and locks structured generation against the
+thirteen-keyword Draft-07 constraint engine.
+
+Its manifest (\code{userspace/programs/herald/manifest.json}) grants only
+\code{compute}, \code{stdio}, \code{loopback}, and \code{fs\_read}, unveils
+\code{/usr/share/bosun/models} read-only, and binds solely \code{127.0.0.1}.
+\code{herald\_sandbox\_proof.py} proves in \code{Z3} that the manifest yields
+zero transitive authority to external \code{NIC}s, \code{/etc} writes, or
+\code{execve}.
+
+\section{RAM-Tiered Selection and Zero-Trust Operator Workflows}
+
+\code{selectModelForRamMb} maps detected physical host \code{RAM} $R$ (in MB)
+to a safe model footprint so lower-memory machines never thrash:
+\begin{equation}
+    T(R) =
+    \begin{cases}
+        \text{Qwen3.5-4B}\;(\le 2.6\text{ GB}) & R \ge 4096\text{ MB}, \\
+        \text{Qwen3.5-2B}\;(\le 1.5\text{ GB}) & 3072\text{ MB} \le R < 4096\text{ MB}, \\
+        \text{None}\;(0\text{ MB fallback}) & R < 3072\text{ MB}.
+    \end{cases}
+\end{equation}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\footnotesize,
+        box/.style={draw=victNavy,fill=victLight,rounded corners=2pt,minimum width=3.1cm,minimum height=1.0cm,align=center,line width=0.7pt},
+        gate/.style={draw=victTeal,fill=victTintTeal,rounded corners=2pt,minimum width=3.1cm,minimum height=1.0cm,align=center,line width=0.8pt},
+        warn/.style={draw=victAmber,fill=victTintAmber,rounded corners=2pt,minimum width=3.1cm,minimum height=1.0cm,align=center,line width=0.8pt}
+    ]
+        \node[box] (llm) at (0,0) {\textbf{Loopback Herald}\\\code{127.0.0.1 SSE}};
+        \node[gate] (ver) at (4.1,0) {\textbf{Invariant Gate}\\RAM \& Schema};
+        \node[warn] (usr) at (8.2,0) {\textbf{Trusted Console}\\Exact diff + \code{y/N}};
+        \node[gate] (etc) at (12.3,0) {\textbf{Apply \code{/etc}}\\Confirmed only};
+        \draw[->,thick,victNavy] (llm) -- (ver);
+        \draw[->,thick,victTeal] (ver) -- (usr);
+        \draw[->,thick,victAmber] (usr) -- (etc);
+    \end{tikzpicture}
+    \caption{Zero-trust \code{bosun configure} pipeline modelled in \code{BosunConfigureProtocol.tla}: unconfirmed proposals never mutate \code{/etc}.}
+    \label{fig:bosun-gate}
+\end{figure}
+
+Below 3072~MB, \code{BosunBriefing.hpp} delivers deterministic offline
+\code{bosun status} and \code{bosun explain} output covering \code{CPUID}
+features, \code{ECC}, \code{VT-d}, \code{RAM} floors, and plain-English
+translations of \code{/proc/security} events.
+\code{BosunAskClient.cpp} grounds natural-language queries with slices of
+\code{os\_spec.json} and read-only \code{/proc} snapshots over loopback
+\code{SSE}.
+\code{userspace/drv/DriverBosunOverlay.cpp} renders a screen-reader-friendly
+status summary line on the diagnostics console without enlarging
+\code{DriverMain.cpp} (788 lines).
+Finally, \code{tools/make\_offline\_installer.py} packages a signed
+\code{FAT32} \code{ESP} manifest and a \code{SHA-256} Merkle-indexed
+\code{ext2} USB bundle carrying \code{herald\_app}, \code{bosun}, docs, and the
+RAM-matched \code{Qwen3.5} weight selection, verified in airgapped
+\code{QEMU -net none} by \code{tests/qemu/test\_airgapped\_bosun.py}.

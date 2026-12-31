@@ -1,0 +1,168 @@
+\chapter{Internet-Grade Security, Confinement, and Intrusion Tolerance}
+\label{chap:security}
+
+Reliability against silent bit flips is insufficient when a host faces hostile
+network peers.
+\victorios\ \code{v1.5.0} layers ten formally modelled phases directly onto the
+\code{jervis} reliability substrate so cryptographic integrity, exploit
+mitigation, least-privilege confinement, and sub-500~ms Simplex containment
+compose cleanly without external driver or GPU dependencies.
+
+\section{Unified Deployment Postures and Offline Specification}
+
+Rather than exposing dozens of coupled build flags, \code{CMakeLists.txt}
+collapses reliability, security, and confinement choices into a single
+\code{VICTORIOS\_POSTURE} preset backed by
+\code{include/victorios/sys/SecurityPosture.hpp} and
+\code{include/victorios/sys/RedundancyConfig.hpp}.
+The default remains \code{custom} so existing test behaviour stays unchanged.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Unified deployment posture presets and metric SI resource budgets (CPU-only stack).}
+    \label{tab:postures}
+    \begin{tabularx}{\linewidth}{@{}l r r r >{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Posture Preset} & \textbf{RAM Floor} & \textbf{Boot Target} & \textbf{IPC Budget} & \textbf{Advisor Profile} \\
+        \midrule
+        \code{workstation} & $\ge 512$~MB & $\le 2.0$~s & 0\% & \code{Qwen3.5-2B} ($\ge 3072$~MB) or \code{4B} ($\ge 4096$~MB) \\
+        \code{aging\_homelab} & $\ge 1536$~MB & $\le 2.5$~s & $\le 5\%$ & \code{Qwen3.5-2B} ($\ge 3072$~MB); 0~MB below floor \\
+        \code{internet\_service} & $\ge 2048$~MB & $\le 3.0$~s & $\le 8\%$ & Loopback \code{Qwen3.5-4B} ($\ge 4096$~MB) \\
+        \code{critical\_infrastructure} & $\ge 4096$~MB & $\le 3.5$~s & $\le 20\%$ & Loopback \code{Qwen3.5-4B} ($\ge 4096$~MB) \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Four Draft-07 JSON Schemas under \code{models/schemas/} restrict configuration
+contracts strictly to the thirteen keywords supported by Herald's token
+constraint engine.
+At build time, \code{tools/gen\_os\_spec.py} emits
+\code{/usr/share/bosun/os\_spec.json} ($\le 500$~kB inside \code{ramdisk.tar}),
+stamped with \code{git rev-parse HEAD}, exact \code{/etc/redundancy.conf} keys,
+89 \code{XCU} utility contracts, core \code{HAL} capabilities, and
+\code{CPUID}/\code{MCA} rules.
+\code{tools/verify\_posture\_z3.py} checks posture and manifest consistency in
+\code{Z3}, rejecting contradictory \code{RAM} floors, invalid quorum bounds, or
+public listeners under default-deny firewalls.
+
+\section{Constant-Time Classical and Post-Quantum Cryptography}
+
+Phase~003 introduces a zero-STL, freestanding cryptographic library under
+\code{include/victorios/crypto/}~\cite{rfc8439,fips203,fips204}:
+
+\begin{itemize}[leftmargin=8mm,itemsep=2pt]
+    \item \textbf{Symmetric, AEAD, and KDF:} \code{ChaCha20-Poly1305},
+    \code{XChaCha20-Poly1305}, \code{AES-256-GCM} (hardware \code{AES-NI}
+    isolated in \code{AesNiHw.hpp} with bit-sliced constant-time fallback),
+    \code{BLAKE3}, \code{SipHash-2-4}, \code{HMAC-SHA-256/512}, \code{HKDF},
+    and bounded-memory \code{Argon2id}.
+    \item \textbf{Classical Asymmetric:} constant-time \code{X25519} key
+    agreement, deterministic \code{Ed25519} signatures, and verify-only
+    \code{ECDSA P-256} and \code{RSA-PSS} for external trust chains.
+    \item \textbf{Post-Quantum Hybrid:} \code{ML-KEM-768}
+    (\code{X25519MLKEM768} hybrid encapsulation) and \code{ML-DSA-65}
+    signatures.
+    \item \textbf{Entropy and Static Timing Check:}
+    \code{include/victorios/sys/Entropy.hpp} continuously mixes \code{RDSEED},
+    interrupt timing jitter, and boot entropy, while
+    \code{tools/check\_constant\_time\_ast.py} rejects secret-dependent
+    branches, variable-time divisions, and secret-indexed table lookups via
+    \code{libclang}.
+\end{itemize}
+
+\section{Verified Boot, Merkle Execution Integrity, and Disk AEAD}
+
+\code{boot/uefi/EfiVerifiedBoot.cpp} clears \code{PCI} \code{BusMaster} across
+enumerated devices at bootloader entry, validates dual
+\code{Ed25519 + ML-DSA-65} signatures before \code{ExitBootServices}, and
+records \code{TPM 2.0} \code{PCR} measurements (with a deterministic software
+fallback when \code{TPM 2.0} or \code{swtpm} is absent under non-critical
+postures).
+At runtime, \code{kernel/KernelSecureExec.cpp} and
+\code{libc/src/loader/LdsoVerity.cpp} enforce \code{BLAKE3} Merkle-tree page
+verification (\code{MerkleVerity.hpp}) on \code{execve}, \code{dlopen}, and
+\code{PROT\_EXEC} mappings while forbidding execution from writable mounts.
+Persistent \code{AHCI} block storage in \code{BlkCryptoVolume.hpp} encrypts
+sectors with \code{XTS-AES-256} and authenticates blocks via \code{BLAKE3}
+Merkle tags, zeroising volume keys immediately on teardown.
+
+\section{Exploit Mitigations, Capability Confinement, and Disaggregated Networking}
+
+\victorios\ combines hardware exploit defences, irrevocable mandatory access
+control, and \code{NIC} privilege separation~\cite{nist80053,rfc5961,rfc6056}:
+
+\begin{itemize}[leftmargin=8mm,itemsep=2pt]
+    \item \textbf{Hardware Mitigations (Phase~005):}
+    \code{CetPkuMitigations.hpp} models Intel \code{CET} (\code{SHSTK}/\code{IBT})
+    and \code{PKU} protection keys; \code{Syscall.S} and \code{Interrupts.S}
+    issue \code{VERW} before returning to Ring~3; \code{PageTable.hpp} masks
+    non-present \code{PTE} bits against \code{L1TF}; \code{CoreDomainSched.hpp}
+    prevents \code{SMT} siblings from co-scheduling untrusted parsers with
+    secret holders.
+    Out-of-band metadata, quarantine rings, \code{SipHash}-masked freelists,
+    and per-boot \code{KASLR} harden both kernel and userspace allocators.
+    \item \textbf{Confinement (Phase~006):} \code{KernelPledge.cpp} enforces
+    irrevocable syscall bitmasks (\code{PledgePolicy.hpp}),
+    \code{VfsUnveilOps.cpp} limits processes to canonicalised path prefixes
+    (\code{UnveilTable.hpp}), \code{SocketCapPolicy.hpp} restricts protocols,
+    addresses, and ports, and \code{ManifestConfine.hpp} locks ceilings before
+    entering user \code{main}.
+    \item \textbf{Disaggregated Networking (Phase~007):}
+    \code{userspace/nicdrv/NicDrvMain.cpp} isolates raw core \code{E1000Nic.hpp}
+    \code{MMIO} and \code{VT-d} \code{DMA} rings from protocol parsers across a
+    lock-free power-of-two \code{NicShmRingBuffer}.
+    Unprivileged \code{net.elf} enforces posture-tiered default-deny stateful
+    filtering, bogon rejection, and token-bucket policing via
+    \code{NetFilter.hpp}, stateless \code{SipHash-2-4} \code{SYN} cookies and
+    \code{RFC 6056} port randomisation via \code{NetSynCookie.hpp},
+    \code{RFC 5961} challenge \code{ACK}s, zero-overlap fragment drops, and
+    \code{PMTUD} clamping.
+\end{itemize}
+
+\section{Encrypted Transport Suite and Intrusion-Tolerant Convergence}
+
+Phase~008 extends \code{ModuleDagSpec} to 17 acyclic header modules by adding
+\code{include/victorios/tls/} (\code{tlsDeps = "abi, crypto, net, sys, types"})~\cite{rfc8446,rfc5280,rfc4253,rfc4035,rfc8915,noiseprotocol}:
+\code{Tls13Engine.hpp} executes \code{TLS 1.3}-only handshakes with hybrid
+\code{X25519MLKEM768} and rejects legacy downgrades;
+\code{X509DerVerifier.hpp} parses strict canonical \code{DER} certificates and
+verifies \code{OCSP}/\code{SCT} proofs; \code{SshTransportAuth.hpp},
+\code{DnssecResolver.hpp} (\code{DoT}/\code{DoH}), \code{NtsClient.hpp}, and
+\code{WireGuardNoise.hpp} pair with manifest-confined daemons
+\code{tlsd.elf}, \code{sshd.elf}, and \code{wg.elf}.
+Phase~009 converges these controls with \code{jervis}'s $(V, K, S)$ engine
+without enlarging \code{RedundancyGroup.hpp} (800 lines):
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\sffamily\footnotesize,
+        box/.style={draw=victNavy,fill=victLight,rounded corners=2pt,minimum width=3.2cm,minimum height=1.0cm,align=center,line width=0.7pt},
+        gate/.style={draw=victTeal,fill=victTintTeal,rounded corners=2pt,minimum width=3.2cm,minimum height=1.0cm,align=center,line width=0.8pt}
+    ]
+        \node[box] (trap) at (0,0) {\textbf{Fault Trigger}\\\code{CET}/\code{pledge}/\code{EDAC UE}};
+        \node[gate] (sup) at (4.2,0) {\textbf{Simplex Supervisor}\\halt $\le 500$~ms};
+        \node[gate] (wipe) at (8.4,0) {\textbf{Wipe \& Quarantine}\\\code{zeroizeBytes} first};
+        \node[box] (resp) at (12.6,0) {\textbf{Clean Respawn}\\Merkle-verified RO};
+        \node[gate] (audit) at (8.4,-1.8) {\textbf{Forward-Secure Audit}\\\code{BLAKE3} \code{/proc/security}};
+        \draw[->,thick,victNavy] (trap) -- (sup);
+        \draw[->,thick,victTeal] (sup) -- (wipe);
+        \draw[->,thick,victNavy] (wipe) -- (resp);
+        \draw[->,thick,victTeal] (sup) |- (audit);
+        \draw[->,thick,victTeal] (wipe) -- (audit);
+    \end{tikzpicture}
+    \caption{Phase~009 intrusion-tolerant containment loop ensuring key zeroisation strictly precedes Merkle-verified worker respawn.}
+    \label{fig:simplex-security}
+\end{figure}
+
+Live firewall, posture, and trust-store mutations require strict $K$-of-$V$
+agreement through \code{VotedSecurityGate.hpp} ($1 \le K \le V \le 4$,
+$2K > V$).
+\code{ForwardSecureAudit.hpp} and \code{kernel/KernelSecurityAudit.cpp} seal
+single-line \code{/proc/security} denial events behind a one-way keyed
+\code{BLAKE3} epoch ratchet, zeroising superseded key $K_t$ immediately after
+deriving $K_{t+1}$:
+\begin{equation}
+    K_{t+1} = \operatorname{BLAKE3}_{K_t}(\text{ratchet}).
+\end{equation}

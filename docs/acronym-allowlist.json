@@ -424,6 +424,22 @@
     "SHSTK",
     "SMT",
     "STIBP",
-    "VERW"
+    "VERW",
+    "ACK",
+    "IP",
+    "IPV4",
+    "ISN",
+    "MTU",
+    "PF",
+    "PMTUD",
+    "RST",
+    "SACK",
+    "SHM",
+    "SPSC",
+    "SYN",
+    "TCP",
+    "UDP",
+    "URPF",
+    "WAN"
   ]
 }

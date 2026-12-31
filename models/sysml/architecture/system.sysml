@@ -123,6 +123,13 @@ package VictoriosArchitecture {
         part ops : VfsOps;
     }
 
+    part def NicDriverServer {
+        doc /* Minimal parser-free e1000 DMA driver server (userspace/nicdrv/NicDrvMain.cpp) communicating via bounded NicShmRing. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
     part def NetServer {
         doc /* Network stack server (userspace/net/NetMain.cpp): e1000, loopback sockets, SO_RCVTIMEO forwarding on kErrAgain in NetOp::RecvFrom, and needsHardwareRx bypass for local and AF_UNIX sockets. */
         port syscall : SyscallPort;
@@ -147,6 +154,7 @@ package VictoriosArchitecture {
         part blk : BlockServer;
         part vfs : VfsServer;
         part net : NetServer;
+        part nicdrv : NicDriverServer;
         part posix : PosixServer;
 
         connection PosixToVfs connect posix.ipc to vfs.ipc;
@@ -154,6 +162,8 @@ package VictoriosArchitecture {
         connection VfsToDrv connect vfs.ipc to drv.ipc;
         connection VfsToBlk connect vfs.ipc to blk.ipc;
         connection InitSupervisesNet connect init.supervise to net.supervise;
+        connection InitSupervisesNicDrv connect init.supervise to nicdrv.supervise;
+        connection NetToNicDrv connect net.ipc to nicdrv.ipc;
         connection InitSupervisesDrv connect init.supervise to drv.supervise;
     }
 
@@ -216,7 +226,7 @@ package VictoriosArchitecture {
         attribute halDeps : String = "mm, types";
         attribute sysDeps : String = "abi, arch, ipc, mm, sched, types";
         attribute fsDeps : String = "abi, crypto, mm, sys, types";
-        attribute netDeps : String = "abi, sys, types";
+        attribute netDeps : String = "abi, crypto, sys, types";
         attribute elfDeps : String = "abi, crypto, fs, mm, sched, sys, types";
     }
 

@@ -226,6 +226,9 @@ add_executable(victorios_host_tests
     tests/host/KaslrLayoutTest.cpp
     tests/host/ManifestConfineTest.cpp
     tests/host/MerkleVerityTest.cpp
+    tests/host/NetFilterTest.cpp
+    tests/host/NetSynCookieTest.cpp
+    tests/host/NicShmRingTest.cpp
     tests/host/PledgePolicyTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/SecurityPostureTest.cpp
@@ -986,6 +989,7 @@ set(DRV_ELF "${CMAKE_BINARY_DIR}/drv.elf")
 set(BLK_ELF "${CMAKE_BINARY_DIR}/blk.elf")
 set(VFS_ELF "${CMAKE_BINARY_DIR}/vfs.elf")
 set(NET_ELF "${CMAKE_BINARY_DIR}/net.elf")
+set(NICDRV_ELF "${CMAKE_BINARY_DIR}/nicdrv.elf")
 set(POSIX_ELF "${CMAKE_BINARY_DIR}/posix.elf")
 set(M5CLIENT_ELF "${CMAKE_BINARY_DIR}/m5client.elf")
 set(RAMDISK_TAR "${CMAKE_BINARY_DIR}/ramdisk.tar")
@@ -1056,9 +1060,13 @@ add_user_elf(vfs "${VFS_ELF}" vfsServerEntry
 )
 add_user_elf(net "${NET_ELF}" netServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/net/NetSocketCapOps.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/src/I210Types.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include/net/intel/i210/I210Types.hpp"
     "${CMAKE_SOURCE_DIR}/userspace/drivers/net/intel/i210/include/net/intel/i210/I210Driver.hpp"
+)
+add_user_elf(nicdrv "${NICDRV_ELF}" nicDrvServerEntry
+    "${CMAKE_SOURCE_DIR}/userspace/nicdrv/NicDrvMain.cpp"
 )
 add_user_elf(posix "${POSIX_ELF}" posixServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/posix/PosixMain.cpp"
@@ -2085,7 +2093,7 @@ add_custom_command(
 )
 
 add_custom_target(m5_userspace_modules ALL
-    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}"
+    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${NICDRV_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}"
 )
 
 # ---------------------------------------------------------------------------
@@ -2123,6 +2131,7 @@ add_custom_command(
     COMMAND mcopy -i "${ESP_IMG}" "${BLK_ELF}" ::/EFI/VICTORIOS/blk.elf
     COMMAND mcopy -i "${ESP_IMG}" "${VFS_ELF}" ::/EFI/VICTORIOS/vfs.elf
     COMMAND mcopy -i "${ESP_IMG}" "${NET_ELF}" ::/EFI/VICTORIOS/net.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${NICDRV_ELF}" ::/EFI/VICTORIOS/nicdrv.elf
     COMMAND mcopy -i "${ESP_IMG}" "${POSIX_ELF}" ::/EFI/VICTORIOS/posix.elf
     COMMAND mcopy -i "${ESP_IMG}" "${M5CLIENT_ELF}" ::/EFI/VICTORIOS/m5client.elf
     COMMAND mcopy -i "${ESP_IMG}" "${RAMDISK_TAR}" ::/EFI/VICTORIOS/ramdisk.tar
@@ -2135,6 +2144,7 @@ add_custom_command(
         "${BLK_ELF}"
         "${VFS_ELF}"
         "${NET_ELF}"
+        "${NICDRV_ELF}"
         "${POSIX_ELF}"
         "${M5CLIENT_ELF}"
         "${RAMDISK_TAR}"
@@ -2330,6 +2340,11 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_sandbox_confinement.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME qemu_net_firewall_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_net_firewall.py" "${CMAKE_BINARY_DIR}"
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -2348,6 +2363,7 @@ set_tests_properties(qemu_i210_net_test PROPERTIES LABELS "integration" RESOURCE
 set_tests_properties(qemu_platform_drivers_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_verified_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_sandbox_confinement_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_net_firewall_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)

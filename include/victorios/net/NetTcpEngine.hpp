@@ -575,4 +575,52 @@ protected:
     }
 };
 
+/// @brief Evaluate an incoming `RST` or `SYN` sequence against `RFC 5961` challenge-`ACK` rules.
+/// @param rcvNext Expected next receive sequence number (`RCV.NXT`).
+/// @param rcvWindow Current receive window size (`RCV.WND`).
+/// @param segSeq Observed segment sequence number (`SEG.SEQ`).
+/// @return `0` accept exact match, `1` send challenge `ACK`, `2` drop out-of-window.
+/// @satisfies VICTORIOS-NET-002-02
+constexpr uint8_t checkRfc5961Challenge(uint32_t rcvNext, uint32_t rcvWindow, uint32_t segSeq) noexcept
+{
+    if (segSeq == rcvNext) {
+        return 0U;
+    }
+    const uint32_t delta = segSeq - rcvNext;
+    if (delta < rcvWindow) {
+        return 1U;
+    }
+    return 2U;
+}
+
+/// @brief Validate an echoed stateless `SYN`-cookie acknowledgment (`ackNum - 1 == expectedCookie`).
+/// @param ackNum Incoming `ACK` sequence number.
+/// @param expectedCookie Recomputed stateless `SYN` cookie.
+/// @return True when the handshake `ACK` proves client reachability.
+/// @satisfies VICTORIOS-NET-002-02
+constexpr bool handleSynCookieAck(uint32_t ackNum, uint32_t expectedCookie) noexcept
+{
+    return (expectedCookie != 0U) && ((ackNum - 1U) == expectedCookie);
+}
+
+/// @brief Insert a bounded `SACK` range into a fixed 4-entry pool.
+/// @param starts Start sequence array of length `4`.
+/// @param ends End sequence array of length `4`.
+/// @param count Mutable active `SACK` count (`<= 4`).
+/// @param segStart Inclusive start sequence.
+/// @param segEnd Exclusive end sequence.
+/// @return True when inserted cleanly, or false on invalid range or full pool.
+/// @satisfies VICTORIOS-NET-002-02
+constexpr bool insertBoundedSack(
+    uint32_t starts[4], uint32_t ends[4], size_t& count, uint32_t segStart, uint32_t segEnd) noexcept
+{
+    if ((starts == nullptr) || (ends == nullptr) || (count >= 4U) || (segEnd <= segStart)) {
+        return false;
+    }
+    starts[count] = segStart;
+    ends[count]   = segEnd;
+    ++count;
+    return true;
+}
+
 } // namespace victorios::net

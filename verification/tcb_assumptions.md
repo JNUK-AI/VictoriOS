@@ -126,6 +126,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/vfs/VfsIpcBlockDevice.hpp` | Declarations for the `blk.elf` `IPC` sector adapter with failover retry. |
 | `userspace/vfs/VfsIpcBlockDevice.cpp` | Ring-3 `blk.elf` `IPC` sector read, write, and flush adapter with `kErrPipe` retry. |
 | `userspace/net/NetMain.cpp` | Ring-3 network server IPC dispatch and `e1000` polling loop. |
+| `userspace/nicdrv/NicDrvMain.cpp` | Minimal parser-free `e1000` `MMIO` and `VT-d` `DMA` ring driver server. |
+| `userspace/net/NetSocketCapOps.cpp` | Ring-3 manifest pinhole binding into stateful `NetFilter`. |
 | `userspace/posix/PosixMain.cpp` | Ring-3 `POSIX` server IPC entry loop and worker pool dispatch. |
 | `userspace/posix/PosixInternal.hpp` | Shared `POSIX` server state and `S1`/`S2`/`S3` lock declarations. |
 | `userspace/posix/PosixFdOps.cpp` | `POSIX` server file descriptor IPC dispatch handlers. |

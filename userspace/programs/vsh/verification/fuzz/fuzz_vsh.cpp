@@ -1,3 +1,4 @@
+#include "vsh/Evaluator.hpp"
 #include "vsh/Lexer.hpp"
 #include "vsh/Parser.hpp"
 #include "vsh/Value.hpp"
@@ -31,14 +32,27 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
 
     const auto parsed { vsh::parse(input) };
-    if (parsed.has_value() && (parsed->root >= parsed->nodes.size())) {
-        std::abort();
+    if (parsed.has_value()) {
+        if (parsed->root >= parsed->nodes.size()) {
+            std::abort();
+        }
+        vsh::Evaluator eval([](const std::vector<vsh::ResolvedStage>&, const vsh::Value& in) {
+            return std::expected<vsh::Value, vsh::ShellError>(in);
+        });
+        const auto evalRes { eval.evalProgram(*parsed) };
+        if ((!evalRes.has_value()) && evalRes.error().kind.empty()) {
+            std::abort();
+        }
     }
 
     const auto val { vsh::valueFromJson(input) };
     if (val.has_value()) {
         const auto encoded { vsh::valueToJson(*val) };
         if (!encoded.has_value()) {
+            std::abort();
+        }
+        const std::string ttyOut { vsh::formatValueForTty(*val, (size % 120U) + 1U, true) };
+        if (ttyOut.find('\r') != std::string::npos) {
             std::abort();
         }
     }

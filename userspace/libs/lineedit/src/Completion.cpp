@@ -1,6 +1,7 @@
 #include "lineedit/Completion.hpp"
 
 #include "lineedit/History.hpp"
+#include "lineedit/SafeIo.hpp"
 #include "json/Parser.hpp"
 #include "json/Schema.hpp"
 
@@ -8,8 +9,6 @@
 #include <sys/stat.h>
 
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 
 namespace lineedit {
 
@@ -279,12 +278,12 @@ std::expected<std::size_t, std::string> CompletionRegistry::loadDirectory(std::s
         if (!name.ends_with(".json")) {
             continue;
         }
-        std::ifstream file(dirStr + "/" + name);
-        if (!file.is_open()) {
+        const std::expected<std::string, std::string> text { readRegularFileBounded(
+            dirStr + "/" + name, 256U * 1024U) };
+        if (!text.has_value()) {
             continue;
         }
-        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        if (registerSchemaJson(text).has_value()) {
+        if (registerSchemaJson(*text).has_value()) {
             ++loaded;
         }
     }

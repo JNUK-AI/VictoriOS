@@ -2,6 +2,7 @@
 #include "lineedit/Editor.hpp"
 #include "lineedit/EnvGuard.hpp"
 #include "lineedit/History.hpp"
+#include "lineedit/SafeIo.hpp"
 #include "lineedit/Sha256.hpp"
 #include "lineedit/Vt100.hpp"
 
@@ -59,6 +60,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     lineedit::CompletionRegistry registry;
     const auto registered { registry.registerSchemaJson(input) };
     if (registered.has_value() && (registry.size() != 1U)) {
+        std::abort();
+    }
+
+    const std::string sanitised { lineedit::sanitiseTerminalText(input) };
+    for (const char ch : sanitised) {
+        const std::uint8_t byte { static_cast<std::uint8_t>(ch) };
+        if ((byte < 0x20U) || (byte == 0x7FU)) {
+            std::abort();
+        }
+    }
+
+    const std::vector<std::string> menu { std::string(input) };
+    const lineedit::RenderFrame frame { "> ", input, size / 2U, input, nullptr, &menu, 0U, 0U };
+    const std::size_t cols { static_cast<std::size_t>(data[0] % 160U) };
+    const std::string rendered { lineedit::Vt100Renderer::renderFrame(frame, cols) };
+    if (rendered.empty()) {
         std::abort();
     }
     return 0;

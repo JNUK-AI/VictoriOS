@@ -1,23 +1,41 @@
 #include "vsh/Shell.hpp"
 
+#include "lineedit/SafeIo.hpp"
 #include "vsh/Lexer.hpp"
 #include "vsh/Parser.hpp"
 #include "vsh/Pipeline.hpp"
 
 #include <dirent.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 
 namespace vsh {
 
 namespace {
+
+/// @brief Verify that a run-command script is a regular file owned by the effective user and not group/world-writable.
+/// @param[in] path Candidate run-command file path.
+/// @return True only when safe to auto-execute.
+/// @satisfies VICTORIOS-VSH-033
+[[nodiscard]] bool isSafeRcFile(std::string_view path) noexcept
+{
+    const std::string pathStr { path };
+    struct stat st {};
+    if (::stat(pathStr.c_str(), &st) != 0) {
+        return false;
+    }
+    const bool regular { S_ISREG(st.st_mode) };
+    const bool owned { st.st_uid == ::geteuid() };
+    const bool privatePerms { (static_cast<unsigned int>(st.st_mode) & static_cast<unsigned int>(S_IWGRP | S_IWOTH))
+        == 0U };
+    return regular && owned && privatePerms;
+}
 
 /// @brief Ignore terminal job-control and broken-pipe signals for interactive `vsh`.
 /// @satisfies VICTORIOS-VSH-026
@@ -257,10 +275,14 @@ void Shell::initialise()
     loadOptionalFile(
         m_config.allowlistFile, "allowlist", [this](std::string_view p) { return m_allowlist.loadFromFile(p); });
     initialiseExtensions();
-    if (pathExistsSafe(m_config.rcFile)) {
-        const int rcStatus { runScriptFile(m_config.rcFile) };
-        if (rcStatus != 0) {
-            std::cerr << "vsh: rc script exited with status " << rcStatus << '\n';
+    if (!m_config.rcFile.empty() && pathExistsSafe(m_config.rcFile)) {
+        if (!isSafeRcFile(m_config.rcFile)) {
+            std::cerr << "vsh: skipping insecure rc file: " << m_config.rcFile << '\n';
+        } else {
+            const int rcStatus { runScriptFile(m_config.rcFile) };
+            if (rcStatus != 0) {
+                std::cerr << "vsh: rc script exited with status " << rcStatus << '\n';
+            }
         }
     }
 }
@@ -278,14 +300,13 @@ std::expected<Value, ShellError> Shell::executeString(std::string_view source)
 /// @satisfies VICTORIOS-VSH-023
 int Shell::runScriptFile(std::string_view path)
 {
-    const std::string pathStr { path };
-    std::ifstream file(pathStr);
-    if (!file.is_open()) {
-        std::cerr << "vsh: cannot open script: " << pathStr << '\n';
+    const std::expected<std::string, std::string> content { lineedit::readRegularFileBounded(
+        path, lineedit::kDefaultMaxFileBytes) };
+    if (!content.has_value()) {
+        std::cerr << "vsh: cannot read script: " << content.error() << '\n';
         return 127;
     }
-    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const std::expected<Value, ShellError> res { executeString(content) };
+    const std::expected<Value, ShellError> res { executeString(*content) };
     if (!res.has_value()) {
         std::cerr << "vsh: " << res.error().message << '\n';
         return static_cast<int>(res.error().status);

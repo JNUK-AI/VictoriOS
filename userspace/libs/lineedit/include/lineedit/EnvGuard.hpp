@@ -162,11 +162,12 @@ public:
     [[nodiscard]] std::string_view activeManifest() const noexcept;
 
 private:
-    /// @brief Apply a validated patch while recording prior variable values.
+    /// @brief Apply a validated patch while recording prior variable values, rolling back on any failure.
     /// @param[in] patch Declarative patch to apply.
     /// @param[in] baseDir Directory containing the manifest for resolving relative `PATH` entries.
     /// @param[in,out] envOps Target environment mutation interface.
-    void applyPatch(const EnvPatch& patch, std::string_view baseDir, EnvOps& envOps);
+    /// @return True when every environment mutation succeeded, or false after rollback.
+    [[nodiscard]] bool applyPatch(const EnvPatch& patch, std::string_view baseDir, EnvOps& envOps);
 
     /// @brief Currently active manifest file path, or empty.
     std::string m_activeManifest;

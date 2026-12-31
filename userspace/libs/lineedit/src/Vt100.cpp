@@ -1,5 +1,7 @@
 #include "lineedit/Vt100.hpp"
 
+#include "lineedit/SafeIo.hpp"
+
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <termios.h>
@@ -29,7 +31,7 @@ namespace {
     return TokenStyle::Default;
 }
 
-/// @brief Append a styled line buffer emitting `SGR` codes only when style changes.
+/// @brief Append a styled line buffer emitting `SGR` codes only when style changes and sanitising control bytes.
 /// @param[in,out] out Destination escape sequence buffer.
 /// @param[in] buffer Editable line bytes.
 /// @param[in] spans Optional highlight spans pointer.
@@ -37,7 +39,7 @@ namespace {
 void appendStyledBuffer(std::string& out, std::string_view buffer, const std::vector<HighlightSpan>* spans)
 {
     if ((spans == nullptr) || spans->empty()) {
-        out.append(buffer);
+        out.append(sanitiseTerminalText(buffer));
         return;
     }
     TokenStyle activeStyle { TokenStyle::Default };
@@ -48,7 +50,16 @@ void appendStyledBuffer(std::string& out, std::string_view buffer, const std::ve
             out.append(sgrForStyle(nextStyle));
             activeStyle = nextStyle;
         }
-        out.push_back(buffer[i]);
+        const std::uint8_t byte { static_cast<std::uint8_t>(buffer[i]) };
+        const bool isC1Lead { (byte == 0xC2U) && ((i + 1U) < buffer.size())
+            && (static_cast<std::uint8_t>(buffer[i + 1U]) >= 0x80U)
+            && (static_cast<std::uint8_t>(buffer[i + 1U]) <= 0x9FU) };
+        if (isC1Lead) {
+            out.push_back('?');
+            ++i;
+            continue;
+        }
+        out.push_back(((byte < 0x20U) || (byte == 0x7FU)) ? '?' : buffer[i]);
     }
     if (activeStyle != TokenStyle::Default) {
         out.append(sgrForStyle(TokenStyle::Default));
@@ -91,9 +102,9 @@ void appendMenuRows(std::string& out, const RenderFrame& frame, std::size_t term
         out.append("\r\n\x1b[2K");
         const bool isSelected { rowIdx == selected };
         out.append(isSelected ? "\x1b[7m" : "");
-        const std::string& row { (*frame.menuRows)[rowIdx] };
-        const std::size_t take { (row.size() < clip) ? row.size() : clip };
-        out.append(row.data(), take);
+        const std::string safeRow { sanitiseTerminalText((*frame.menuRows)[rowIdx]) };
+        const std::size_t take { (safeRow.size() < clip) ? safeRow.size() : clip };
+        out.append(safeRow.data(), take);
         if (isSelected) {
             out.append("\x1b[0m");
         }
@@ -326,7 +337,7 @@ std::string Vt100Renderer::renderFrame(const RenderFrame& frame, std::size_t ter
     appendStyledBuffer(out, frame.buffer, frame.spans);
     if (!frame.suggestion.empty()) {
         out.append(sgrForStyle(TokenStyle::Suggestion));
-        out.append(frame.suggestion);
+        out.append(sanitiseTerminalText(frame.suggestion));
         out.append(sgrForStyle(TokenStyle::Default));
     }
     const std::size_t promptCols { visibleColumnWidth(frame.prompt) };

@@ -6,8 +6,11 @@
 #include "lineedit/Frecency.hpp"
 #include "lineedit/History.hpp"
 #include "lineedit/PluginHost.hpp"
+#include "lineedit/SafeIo.hpp"
 #include "lineedit/Sha256.hpp"
 #include "lineedit/Vt100.hpp"
+
+#include <sys/stat.h>
 
 #include <filesystem>
 #include <fstream>
@@ -446,6 +449,173 @@ TEST(LineeditHistory, DeterministicTieBreaking)
     EXPECT_EQ(hits[0].text, "echo ccc");
     EXPECT_EQ(hits[1].text, "echo bbb");
     EXPECT_EQ(hits[2].text, "echo aaa");
+}
+
+/// @brief Verify SafeIo rejects FIFOs without blocking and enforces maximum file size ceilings.
+TEST(LineeditSecurity, SafeIoRejectsFifoAndOversizeFile)
+{
+    const std::filesystem::path base { std::filesystem::temp_directory_path() / "lineedit_sec_fifo" };
+    std::filesystem::remove_all(base);
+    std::filesystem::create_directories(base);
+
+    const std::filesystem::path fifoPath { base / ".vsh-env.json" };
+    ASSERT_EQ(::mkfifo(fifoPath.c_str(), 0600), 0);
+    EXPECT_FALSE(lineedit::readRegularFileBounded(fifoPath.string()).has_value());
+    EXPECT_FALSE(lineedit::readOptionalRegularFileBounded(fifoPath.string()).has_value());
+
+    lineedit::EnvAllowlist allow;
+    lineedit::EnvGuard guard;
+    FakeEnvOps env;
+    EXPECT_FALSE(guard.onEnterDirectory(base.string(), allow, env).has_value());
+
+    const std::filesystem::path bigPath { base / "big.txt" };
+    {
+        std::ofstream big(bigPath);
+        big << std::string(1024U, 'z');
+    }
+    EXPECT_FALSE(lineedit::readRegularFileBounded(bigPath.string(), 128U).has_value());
+    EXPECT_TRUE(lineedit::readRegularFileBounded(bigPath.string(), 2048U).has_value());
+    std::filesystem::remove_all(base);
+}
+
+/// @brief Verify history, frecency, and allowlist saves enforce mode 0600 with no leftover temp files.
+TEST(LineeditSecurity, SafeIoAtomicPrivateWriteEnforces0600)
+{
+    const std::filesystem::path base { std::filesystem::temp_directory_path() / "lineedit_sec_mode" };
+    std::filesystem::remove_all(base);
+    std::filesystem::create_directories(base);
+
+    const std::filesystem::path histPath { base / "history.json" };
+    const std::filesystem::path frecPath { base / "frecency.json" };
+    const std::filesystem::path allowPath { base / "allowlist.json" };
+
+    lineedit::HistoryStore hist(8U);
+    hist.add("echo secret");
+    ASSERT_TRUE(hist.saveToFile(histPath.string()).has_value());
+
+    lineedit::FrecencyStore frec(8U);
+    frec.recordVisit(base.string(), 100);
+    ASSERT_TRUE(frec.saveToFile(frecPath.string()).has_value());
+
+    lineedit::EnvAllowlist allow;
+    allow.allowDigest(histPath.string(), std::string(64U, 'a'));
+    ASSERT_TRUE(allow.saveToFile(allowPath.string()).has_value());
+
+    for (const std::filesystem::path& path : { histPath, frecPath, allowPath }) {
+        struct stat st {};
+        ASSERT_EQ(::stat(path.c_str(), &st), 0);
+        EXPECT_EQ(static_cast<unsigned int>(st.st_mode) & 0777U, 0600U);
+    }
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(base)) {
+        EXPECT_EQ(entry.path().string().find(".tmp."), std::string::npos);
+    }
+    std::filesystem::remove_all(base);
+}
+
+/// @brief Verify terminal sanitiser strips `C0`, `DEL`, and `UTF-8` `C1` bytes while preserving valid `UTF-8`.
+TEST(LineeditSecurity, TerminalSanitiserStripsControlBytesAndPreservesUtf8)
+{
+    const std::string raw { "\x1b]52;c;AAAA\x07\r\xC2\x9B"
+                            "31m"
+                            "caf\xC3\xA9" };
+    const std::string safe { lineedit::sanitiseTerminalText(raw) };
+    EXPECT_EQ(safe.find('\x1b'), std::string::npos);
+    EXPECT_EQ(safe.find('\x07'), std::string::npos);
+    EXPECT_EQ(safe.find('\r'), std::string::npos);
+    EXPECT_EQ(safe.find("\xC2\x9B"), std::string::npos);
+    EXPECT_NE(safe.find("caf\xC3\xA9"), std::string::npos);
+
+    const std::vector<std::string> badMenu { "\x1b[2Jspoof\rrow" };
+    const lineedit::RenderFrame frame { "> ", "\x1b[31mabc", 3U, "\x1b]52;x\x07", nullptr, &badMenu, 0U, 0U };
+    const std::string out { lineedit::Vt100Renderer::renderFrame(frame, 80U) };
+    EXPECT_EQ(out.find("\x1b]52;"), std::string::npos);
+    EXPECT_EQ(out.find("spoof\rrow"), std::string::npos);
+    EXPECT_EQ(out.find("\x1b[31mabc"), std::string::npos);
+}
+
+/// @brief Verify EnvGuard rejects invalid variable names or `PATH` entries and rolls back partial failures.
+TEST(LineeditSecurity, EnvGuardRejectsInvalidKeysAndRollsBackPartialFailure)
+{
+    EXPECT_FALSE(lineedit::parseEnvPatchJson(R"({"set":{"":"x"}})").has_value());
+    EXPECT_FALSE(lineedit::parseEnvPatchJson(R"({"set":{"A=B":"x"}})").has_value());
+    EXPECT_FALSE(lineedit::parseEnvPatchJson(R"({"set":{"1BAD":"x"}})").has_value());
+    EXPECT_FALSE(lineedit::parseEnvPatchJson(R"({"unset":["BAD=KEY"]})").has_value());
+    EXPECT_FALSE(lineedit::parseEnvPatchJson(R"({"path_prepend":["/bin:/tmp"]})").has_value());
+
+    class FailingEnvOps final : public lineedit::EnvOps {
+    public:
+        [[nodiscard]] std::optional<std::string> getVar(std::string_view name) const override
+        {
+            const auto it { vars.find(std::string(name)) };
+            return (it == vars.end()) ? std::nullopt : std::optional<std::string>(it->second);
+        }
+        [[nodiscard]] bool setVar(std::string_view name, std::string_view value) override
+        {
+            if (name == "FAIL_VAR") {
+                return false;
+            }
+            vars[std::string(name)] = std::string(value);
+            return true;
+        }
+        [[nodiscard]] bool unsetVar(std::string_view name) override
+        {
+            vars.erase(std::string(name));
+            return true;
+        }
+        std::map<std::string, std::string> vars { { "KEEP_VAR", "orig" } };
+    };
+
+    const std::filesystem::path base { std::filesystem::temp_directory_path() / "lineedit_sec_rollback" };
+    std::filesystem::remove_all(base);
+    std::filesystem::create_directories(base);
+    const std::filesystem::path manifest { base / ".vsh-env.json" };
+    {
+        std::ofstream mf(manifest);
+        mf << R"({"set":{"KEEP_VAR":"changed","FAIL_VAR":"boom"}})";
+    }
+    lineedit::EnvAllowlist allow;
+    ASSERT_TRUE(allow.allowFile(manifest.string()).has_value());
+    lineedit::EnvGuard guard;
+    FailingEnvOps env;
+    const auto res { guard.onEnterDirectory(base.string(), allow, env) };
+    EXPECT_FALSE(res.has_value());
+    EXPECT_EQ(env.vars["KEEP_VAR"], "orig");
+    EXPECT_TRUE(guard.activeManifest().empty());
+    std::filesystem::remove_all(base);
+}
+
+/// @brief Verify constantTimeEquals detects equal, first-byte, last-byte, and length mismatches.
+TEST(LineeditSecurity, ConstantTimeEqualsChecksDigestEquality)
+{
+    const std::string a(64U, 'a');
+    std::string firstDiff { a };
+    firstDiff[0] = 'b';
+    std::string lastDiff { a };
+    lastDiff[63] = 'b';
+    EXPECT_TRUE(lineedit::constantTimeEquals(a, a));
+    EXPECT_FALSE(lineedit::constantTimeEquals(a, firstDiff));
+    EXPECT_FALSE(lineedit::constantTimeEquals(a, lastDiff));
+    EXPECT_FALSE(lineedit::constantTimeEquals(a, "short"));
+}
+
+/// @brief Verify PluginHost rejects malformed modules cleanly without throwing out of loadPlugin.
+TEST(LineeditSecurity, PluginHostCatchesRuntimeAndStdExceptions)
+{
+    const std::filesystem::path base { std::filesystem::temp_directory_path() / "lineedit_sec_plug" };
+    std::filesystem::remove_all(base);
+    std::filesystem::create_directories(base);
+    const std::filesystem::path badMod { base / "bad.wsbc" };
+    {
+        std::ofstream out(badMod, std::ios::binary);
+        out << "not-valid-wsbc-bytecode";
+    }
+    const auto digest { lineedit::sha256FileHex(badMod.string()) };
+    ASSERT_TRUE(digest.has_value());
+    lineedit::PluginHost host;
+    const lineedit::PluginSpec spec { "bad", badMod.string(), *digest, "run", { lineedit::PluginHook::OnPrompt }, {} };
+    EXPECT_FALSE(host.loadPlugin(spec).has_value());
+    EXPECT_TRUE(host.plugins().empty());
+    std::filesystem::remove_all(base);
 }
 
 } // namespace

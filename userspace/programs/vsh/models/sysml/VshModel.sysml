@@ -318,6 +318,26 @@ package VshRequirements {
             normType = "shall";
         }
     }
+
+    requirement def <'VICTORIOS-VSH-032'> SecurityHardening {
+        doc /* The shell shall enforce iterative evaluation, cumulative step budgets, terminal sanitisation, safe defaults, and run-command permission checks. */
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "XSH";
+            clause = "fstat";
+            normType = "shall";
+        }
+    }
+
+    requirement def <'VICTORIOS-VSH-033'> RcFilePermissionGuard {
+        doc /* The shell session shall refuse to auto-execute run-command scripts that are non-regular, foreign-owned, or writable by group or others. */
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "XSH";
+            clause = "stat";
+            normType = "shall";
+        }
+    }
 }
 
 package VshVerification {
@@ -880,6 +900,42 @@ package VshVerification {
         }
         objective {
             verify requirement req : BuiltinsFastSortFilter;
+        }
+    }
+
+    verification def TraceVsh032 {
+        doc /* Trace VICTORIOS-VSH-032 to Evaluator.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-VSH-032";
+            subsystem = "vsh";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/programs/vsh/src/Evaluator.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/programs/vsh/tests/VshTest.cpp";
+        }
+        objective {
+            verify requirement req : SecurityHardening;
+        }
+    }
+
+    verification def TraceVsh033 {
+        doc /* Trace VICTORIOS-VSH-033 to Shell.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-VSH-033";
+            subsystem = "vsh";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/programs/vsh/src/Shell.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/programs/vsh/tests/VshTest.cpp";
+        }
+        objective {
+            verify requirement req : RcFilePermissionGuard;
         }
     }
 }

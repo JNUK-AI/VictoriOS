@@ -1,5 +1,6 @@
 #include "vsh/Value.hpp"
 
+#include "lineedit/SafeIo.hpp"
 #include "json/Parser.hpp"
 #include "json/Serializer.hpp"
 
@@ -564,6 +565,52 @@ Value valueFromLines(std::string_view text)
     return (rowCount > (kMaxReserve / rowBytes)) ? kMaxReserve : ((rowBytes * rowCount) + 16U);
 }
 
+/// @brief Sanitise raw text for interactive terminal output while preserving newline separators.
+/// @param[in] text Raw output text.
+/// @return Control-safe text with `\n` retained.
+/// @satisfies VICTORIOS-VSH-004
+[[nodiscard]] std::string sanitisePreservingNewlines(std::string_view text)
+{
+    std::string out;
+    out.reserve(text.size());
+    std::size_t start { 0U };
+    while (start < text.size()) {
+        const std::size_t nl { text.find('\n', start) };
+        const std::string_view segment { (nl == std::string_view::npos) ? text.substr(start)
+                                                                        : text.substr(start, nl - start) };
+        out.append(lineedit::sanitiseTerminalText(segment));
+        if (nl == std::string_view::npos) {
+            break;
+        }
+        out.push_back('\n');
+        start = nl + 1U;
+    }
+    return out;
+}
+
+/// @brief Build a control-sanitised copy of `src` for safe terminal table formatting.
+/// @param[in] src Raw table data.
+/// @return Sanitised `TableData` copy.
+/// @satisfies VICTORIOS-VSH-004
+[[nodiscard]] TableData sanitiseTableForTty(const TableData& src)
+{
+    TableData safe;
+    safe.columns.reserve(src.columns.size());
+    for (const std::string& col : src.columns) {
+        safe.columns.push_back(lineedit::sanitiseTerminalText(col));
+    }
+    safe.rows.reserve(src.rows.size());
+    for (const std::vector<std::string>& row : src.rows) {
+        std::vector<std::string> safeRow;
+        safeRow.reserve(row.size());
+        for (const std::string& cell : row) {
+            safeRow.push_back(lineedit::sanitiseTerminalText(cell));
+        }
+        safe.rows.push_back(std::move(safeRow));
+    }
+    return safe;
+}
+
 /// @satisfies VICTORIOS-VSH-004
 std::string formatValueForTty(const Value& value, std::size_t maxWidth, bool useColour)
 {
@@ -571,24 +618,27 @@ std::string formatValueForTty(const Value& value, std::size_t maxWidth, bool use
         return "";
     }
     if (value.kind() != ValueKind::Table) {
-        return (value.kind() == ValueKind::List) ? valueToLines(value) : (value.toText() + "\n");
+        const std::string raw { (value.kind() == ValueKind::List) ? valueToLines(value) : (value.toText() + "\n") };
+        return useColour ? sanitisePreservingNewlines(raw) : raw;
     }
-    const TableData* table { value.asTable() };
-    if ((table == nullptr) || table->columns.empty()) {
+    const TableData* rawTable { value.asTable() };
+    if ((rawTable == nullptr) || rawTable->columns.empty()) {
         return "";
     }
-    const std::vector<std::size_t> widths { measureTableWidths(*table) };
+    const TableData safeTable { useColour ? sanitiseTableForTty(*rawTable) : TableData {} };
+    const TableData& table { useColour ? safeTable : *rawTable };
+    const std::vector<std::size_t> widths { measureTableWidths(table) };
     std::string out;
-    out.reserve(estimateTableReserve(widths, table->rows.size(), maxWidth));
+    out.reserve(estimateTableReserve(widths, table.rows.size(), maxWidth));
     if (useColour) {
         out.append("\x1b[36m");
     }
-    appendTableRow(out, table->columns, widths, maxWidth);
+    appendTableRow(out, table.columns, widths, maxWidth);
     if (useColour) {
         out.append("\x1b[0m");
     }
     out.push_back('\n');
-    for (const std::vector<std::string>& row : table->rows) {
+    for (const std::vector<std::string>& row : table.rows) {
         appendTableRow(out, row, widths, maxWidth);
         out.push_back('\n');
     }

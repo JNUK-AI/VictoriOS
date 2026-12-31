@@ -1,12 +1,9 @@
 #include "lineedit/Frecency.hpp"
 
 #include "lineedit/History.hpp"
+#include "lineedit/SafeIo.hpp"
 #include "json/Parser.hpp"
 #include "json/Serializer.hpp"
-
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 
 namespace lineedit {
 
@@ -86,13 +83,11 @@ const std::vector<FrecencyEntry>& FrecencyStore::entries() const noexcept
 /// @satisfies VICTORIOS-LINEEDIT-013
 std::expected<void, std::string> FrecencyStore::loadFromFile(std::string_view path)
 {
-    const std::string pathStr { path };
-    std::ifstream file(pathStr);
-    if (!file.is_open()) {
-        return std::unexpected("failed to open frecency file: " + pathStr);
+    const std::expected<std::string, std::string> text { readRegularFileBounded(path, kDefaultMaxFileBytes) };
+    if (!text.has_value()) {
+        return std::unexpected("failed to load frecency file: " + text.error());
     }
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const std::expected<json::Value, json::ParseError> parsed { json::parse(text) };
+    const std::expected<json::Value, json::ParseError> parsed { json::parse(*text) };
     if (!parsed.has_value() || !parsed->isArray()) {
         return std::unexpected("invalid frecency JSON array");
     }
@@ -127,18 +122,7 @@ std::expected<void, std::string> FrecencyStore::saveToFile(std::string_view path
     if (!text.has_value()) {
         return std::unexpected("failed to serialise frecency JSON");
     }
-    const std::string pathStr { path };
-    const std::filesystem::path parent { std::filesystem::path(pathStr).parent_path() };
-    if (!parent.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(parent, ec);
-    }
-    std::ofstream file(pathStr, std::ios::trunc);
-    if (!file.is_open()) {
-        return std::unexpected("failed to write frecency file: " + pathStr);
-    }
-    file << *text;
-    return {};
+    return writeFileAtomicPrivate(path, *text);
 }
 
 } // namespace lineedit

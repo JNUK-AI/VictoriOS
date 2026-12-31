@@ -28,6 +28,7 @@ flowchart TD
 
 | Header | Source | Responsibility |
 | :--- | :--- | :--- |
+| `include/lineedit/SafeIo.hpp` | `src/SafeIo.cpp` | Bounded regular-file reads, mode `0600` atomic writes, constant-time equality, and terminal sanitisation. |
 | `include/lineedit/Sha256.hpp` | `src/Sha256.cpp` | Bounded `SHA-256` hashing for files and byte buffers. |
 | `include/lineedit/Vt100.hpp` | `src/Vt100.cpp` | Key decoding, 16-colour `VT100` rendering, and raw terminal input/output. |
 | `include/lineedit/History.hpp` | `src/History.cpp` | Persistent `JSON` history, prefix autosuggestions, and fuzzy search. |

@@ -1,12 +1,10 @@
 #include "lineedit/History.hpp"
 
+#include "lineedit/SafeIo.hpp"
 #include "json/Parser.hpp"
 #include "json/Serializer.hpp"
 
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 
 namespace lineedit {
 
@@ -127,13 +125,11 @@ std::vector<FuzzyMatch> HistoryStore::fuzzySearch(std::string_view query, std::s
 /// @satisfies VICTORIOS-LINEEDIT-008
 std::expected<void, std::string> HistoryStore::loadFromFile(std::string_view path)
 {
-    const std::string pathStr { path };
-    std::ifstream file(pathStr);
-    if (!file.is_open()) {
-        return std::unexpected("failed to open history file: " + pathStr);
+    const std::expected<std::string, std::string> content { readRegularFileBounded(path, kDefaultMaxFileBytes) };
+    if (!content.has_value()) {
+        return std::unexpected("failed to load history file: " + content.error());
     }
-    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const std::expected<json::Value, json::ParseError> parsed { json::parse(content) };
+    const std::expected<json::Value, json::ParseError> parsed { json::parse(*content) };
     if (!parsed.has_value()) {
         return std::unexpected("invalid history JSON: " + std::string(json::describeParseError(parsed.error().code)));
     }
@@ -161,18 +157,7 @@ std::expected<void, std::string> HistoryStore::saveToFile(std::string_view path)
     if (!text.has_value()) {
         return std::unexpected("failed to serialise history JSON");
     }
-    const std::string pathStr { path };
-    const std::filesystem::path parent { std::filesystem::path(pathStr).parent_path() };
-    if (!parent.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(parent, ec);
-    }
-    std::ofstream file(pathStr, std::ios::trunc);
-    if (!file.is_open()) {
-        return std::unexpected("failed to write history file: " + pathStr);
-    }
-    file << *text;
-    return {};
+    return writeFileAtomicPrivate(path, *text);
 }
 
 /// @satisfies VICTORIOS-LINEEDIT-008

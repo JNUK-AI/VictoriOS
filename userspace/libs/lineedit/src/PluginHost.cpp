@@ -1,35 +1,27 @@
 #include "lineedit/PluginHost.hpp"
 
+#include "lineedit/SafeIo.hpp"
 #include "lineedit/Sha256.hpp"
 
 #include <algorithm>
-#include <fstream>
-#include <stdexcept>
+#include <exception>
 
 namespace lineedit {
 
 namespace {
 
-/// @brief Read a `.wsbc` module file up to `kSha256MaxFileBytes`.
+/// @brief Read a `.wsbc` module file up to `kSha256MaxFileBytes` without blocking on special files.
 /// @param[in] path Module path.
 /// @return Raw module bytes or an error string.
 /// @satisfies VICTORIOS-LINEEDIT-018
 [[nodiscard]] std::expected<std::string, std::string> readModuleBytes(std::string_view path)
 {
-    const std::string pathStr { path };
-    std::ifstream file(pathStr, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return std::unexpected("failed to open plugin module: " + pathStr);
+    const std::expected<std::string, std::string> bytes { readRegularFileBounded(path, kSha256MaxFileBytes) };
+    if (!bytes.has_value()) {
+        return std::unexpected("failed to read plugin module: " + bytes.error());
     }
-    const std::streamoff size { file.tellg() };
-    if ((size <= 0) || (static_cast<std::size_t>(size) > kSha256MaxFileBytes)) {
-        return std::unexpected("invalid plugin module size: " + pathStr);
-    }
-    file.seekg(0, std::ios::beg);
-    std::string bytes(static_cast<std::size_t>(size), '\0');
-    file.read(bytes.data(), size);
-    if (!file) {
-        return std::unexpected("failed to read plugin module: " + pathStr);
+    if (bytes->empty()) {
+        return std::unexpected("invalid empty plugin module: " + std::string(path));
     }
     return bytes;
 }
@@ -47,13 +39,13 @@ std::expected<void, std::string> PluginHost::loadPlugin(const PluginSpec& spec)
         return std::unexpected(bytes.error());
     }
     const std::string actualDigest { sha256Hex(*bytes) };
-    if (actualDigest != spec.expectedSha256) {
+    if (!constantTimeEquals(actualDigest, spec.expectedSha256)) {
         return std::unexpected("plugin SHA-256 mismatch for " + spec.name + ": got " + actualDigest);
     }
     try {
         std::unique_ptr<wsbc::Runtime> runtime { std::make_unique<wsbc::Runtime>(*bytes) };
         m_plugins.push_back(LoadedPlugin { spec, std::move(runtime) });
-    } catch (const std::runtime_error& err) {
+    } catch (const std::exception& err) {
         return std::unexpected("WSBC admission rejected plugin " + spec.name + ": " + err.what());
     }
     return {};
@@ -89,14 +81,18 @@ std::vector<PluginCallResult> PluginHost::invokeHook(PluginHook hook, std::span<
             continue;
         }
         const std::map<std::string, wsbc::HostCap> grants { filterGrants(plugin.spec.grants) };
-        const wsbc::VmOutcome outcome { plugin.runtime->invoke(plugin.spec.entryExport, args, grants) };
-        results.push_back(PluginCallResult {
-            plugin.spec.name,
-            std::get<0>(outcome.result),
-            std::get<1>(outcome.result),
-            std::get<2>(outcome.result),
-            std::get<3>(outcome.result),
-        });
+        try {
+            const wsbc::VmOutcome outcome { plugin.runtime->invoke(plugin.spec.entryExport, args, grants) };
+            results.push_back(PluginCallResult {
+                plugin.spec.name,
+                std::get<0>(outcome.result),
+                std::get<1>(outcome.result),
+                std::get<2>(outcome.result),
+                std::get<3>(outcome.result),
+            });
+        } catch (const std::exception&) {
+            results.push_back(PluginCallResult { plugin.spec.name, false, "exception", wsbc::HostValue {}, 0 });
+        }
     }
     return results;
 }

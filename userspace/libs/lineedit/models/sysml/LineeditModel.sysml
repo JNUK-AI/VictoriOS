@@ -228,6 +228,46 @@ package LineeditRequirements {
             normType = "shall";
         }
     }
+
+    requirement def <'VICTORIOS-LINEEDIT-023'> SafeIoApi {
+        doc /* The safe input/output header shall declare bounded regular-file reads, private atomic writes, constant-time equality, and terminal sanitisation. */
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "XSH";
+            clause = "fstat";
+            normType = "shall";
+        }
+    }
+
+    requirement def <'VICTORIOS-LINEEDIT-024'> SafeIoImpl {
+        doc /* The safe input/output module shall reject non-regular files, write mode 0600 files atomically, and strip control bytes. */
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "XSH";
+            clause = "rename";
+            normType = "shall";
+        }
+    }
+
+    requirement def <'VICTORIOS-LINEEDIT-025'> SafeIoHelpers {
+        doc /* The safe input/output helpers shall guard descriptors, retry interrupted system calls, and detect control sequences. */
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "XSH";
+            clause = "open";
+            normType = "shall";
+        }
+    }
+
+    requirement def <'VICTORIOS-LINEEDIT-026'> EnvPatchValidation {
+        doc /* The environment patch validator shall accept only valid variable names and separator-free path entries. */
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "XBD";
+            clause = "8";
+            normType = "shall";
+        }
+    }
 }
 
 package LineeditVerification {
@@ -628,6 +668,78 @@ package LineeditVerification {
         }
         objective {
             verify requirement req : EditorLoopImpl;
+        }
+    }
+
+    verification def TraceLineedit023 {
+        doc /* Trace VICTORIOS-LINEEDIT-023 to SafeIo.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-LINEEDIT-023";
+            subsystem = "lineedit";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/libs/lineedit/include/lineedit/SafeIo.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/lineedit/tests/LineeditTest.cpp";
+        }
+        objective {
+            verify requirement req : SafeIoApi;
+        }
+    }
+
+    verification def TraceLineedit024 {
+        doc /* Trace VICTORIOS-LINEEDIT-024 to SafeIo.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-LINEEDIT-024";
+            subsystem = "lineedit";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/libs/lineedit/src/SafeIo.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/lineedit/tests/LineeditTest.cpp";
+        }
+        objective {
+            verify requirement req : SafeIoImpl;
+        }
+    }
+
+    verification def TraceLineedit025 {
+        doc /* Trace VICTORIOS-LINEEDIT-025 to SafeIo.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-LINEEDIT-025";
+            subsystem = "lineedit";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/libs/lineedit/src/SafeIo.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/lineedit/tests/LineeditTest.cpp";
+        }
+        objective {
+            verify requirement req : SafeIoHelpers;
+        }
+    }
+
+    verification def TraceLineedit026 {
+        doc /* Trace VICTORIOS-LINEEDIT-026 to EnvGuard.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-LINEEDIT-026";
+            subsystem = "lineedit";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "userspace/libs/lineedit/src/EnvGuard.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/lineedit/tests/LineeditTest.cpp";
+        }
+        objective {
+            verify requirement req : EnvPatchValidation;
         }
     }
 }

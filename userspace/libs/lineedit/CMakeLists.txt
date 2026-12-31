@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(lineedit STATIC
+    src/SafeIo.cpp
     src/Sha256.cpp
     src/Vt100.cpp
     src/History.cpp

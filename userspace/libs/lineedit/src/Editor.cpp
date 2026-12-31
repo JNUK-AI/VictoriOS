@@ -1,5 +1,7 @@
 #include "lineedit/Editor.hpp"
 
+#include "lineedit/SafeIo.hpp"
+
 #include <algorithm>
 
 namespace lineedit {
@@ -255,7 +257,7 @@ void LineEditor::redraw(std::string_view prompt, TerminalIo& io)
     std::vector<std::string> menuRows;
     std::string activePrompt { prompt };
     if (m_searchMode) {
-        activePrompt = "(fuzzy-search) `" + m_searchQuery + "`: ";
+        activePrompt = "(fuzzy-search) `" + sanitiseTerminalText(m_searchQuery) + "`: ";
         const std::vector<FuzzyMatch> hits { m_history.fuzzySearch(m_searchQuery, 8U) };
         for (const FuzzyMatch& hit : hits) {
             menuRows.push_back(hit.text);

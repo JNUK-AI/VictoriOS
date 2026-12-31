@@ -8,6 +8,9 @@
 #include "vsh/Shell.hpp"
 #include "vsh/Value.hpp"
 
+#include <sys/stat.h>
+
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -387,6 +390,128 @@ TEST(VshRegressions, MixedTypeSortAndWidthClamp)
     wide.rows.push_back({ std::string(500U, 'x') });
     const std::string clipped { vsh::formatValueForTty(vsh::Value(wide), 20U, false) };
     EXPECT_EQ(clipped.find('\n'), 20U);
+}
+
+/// @brief Verify deep AndOr and FieldAccess chains execute iteratively without stack overflow.
+TEST(VshSecurity, EvaluatorHandlesDeepAndOrAndFieldChainsIteratively)
+{
+    vsh::Evaluator eval([](const std::vector<vsh::ResolvedStage>&, const vsh::Value&) {
+        return std::expected<vsh::Value, vsh::ShellError>(vsh::Value(std::string("ok")));
+    });
+    std::string andChain { "noop" };
+    for (int i { 0 }; i < 2000; ++i) {
+        andChain.append(" && noop");
+    }
+    const auto parsedAnd { vsh::parse(andChain) };
+    ASSERT_TRUE(parsedAnd.has_value());
+    const auto andRes { eval.evalProgram(*parsedAnd) };
+    ASSERT_TRUE(andRes.has_value());
+    EXPECT_EQ(andRes->toText(), "ok");
+
+    std::string fieldChain { "let r = 1; echo $r" };
+    for (int i { 0 }; i < 2000; ++i) {
+        fieldChain.append(".f");
+    }
+    const auto parsedField { vsh::parse(fieldChain) };
+    ASSERT_TRUE(parsedField.has_value());
+    const auto fieldRes { eval.evalProgram(*parsedField) };
+    EXPECT_FALSE(fieldRes.has_value());
+    EXPECT_EQ(fieldRes.error().kind, "unset_var");
+}
+
+/// @brief Verify nested while loops hit the cumulative evaluation budget and functions share AST storage.
+TEST(VshSecurity, EvaluatorCapsNestedWhileLoopsAndSharesFnAst)
+{
+    const std::filesystem::path dir { std::filesystem::temp_directory_path() / "vsh_sec_loop" };
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    vsh::Shell shell(makeTempConfig(dir));
+
+    const auto loopRes { shell.executeString("while true { while true { let x = 1 } }") };
+    EXPECT_FALSE(loopRes.has_value());
+    EXPECT_EQ(loopRes.error().kind, "limit");
+
+    const auto fnRes { shell.executeString("fn f1() { return 1 }; fn f2() { return 2 }; f1; f2") };
+    ASSERT_TRUE(fnRes.has_value());
+    EXPECT_EQ(fnRes->toText(), "2");
+    std::filesystem::remove_all(dir);
+}
+
+/// @brief Verify terminal formatting strips control sequences while pipe formatting preserves raw bytes.
+TEST(VshSecurity, TtyOutputSanitisesEscapeSequencesWhilePipePreservesRaw)
+{
+    vsh::TableData tbl;
+    tbl.columns = { "name" };
+    tbl.rows.push_back({ "\x1b]52;c;AAAA\x07evil\rname" });
+    const std::string ttyOut { vsh::formatValueForTty(vsh::Value(tbl), 80U, true) };
+    EXPECT_EQ(ttyOut.find("\x1b]52;"), std::string::npos);
+    EXPECT_EQ(ttyOut.find('\r'), std::string::npos);
+
+    const std::string pipeOut { vsh::formatValueForTty(vsh::Value(tbl), 80U, false) };
+    EXPECT_NE(pipeOut.find("\x1b]52;"), std::string::npos);
+}
+
+/// @brief Verify defaultConfig leaves persistence paths empty when `HOME` is unset.
+TEST(VshSecurity, DefaultConfigWithoutHomeLeavesStatePathsEmpty)
+{
+    const char* prev { std::getenv("HOME") };
+    const std::string savedHome { (prev != nullptr) ? prev : "" };
+    const bool hadHome { prev != nullptr };
+    unsetenv("HOME");
+    const vsh::ShellConfig cfg { vsh::defaultConfig() };
+    if (hadHome) {
+        setenv("HOME", savedHome.c_str(), 1);
+    }
+    EXPECT_TRUE(cfg.historyFile.empty());
+    EXPECT_TRUE(cfg.frecencyFile.empty());
+    EXPECT_TRUE(cfg.allowlistFile.empty());
+    EXPECT_TRUE(cfg.rcFile.empty());
+    EXPECT_TRUE(cfg.completionDirs.empty());
+}
+
+/// @brief Verify config schema rejects oversize historyLimit values.
+TEST(VshSecurity, ConfigRejectsOversizeHistoryLimit)
+{
+    EXPECT_FALSE(vsh::parseConfigJson(R"({"historyLimit":100001})").has_value());
+    EXPECT_TRUE(vsh::parseConfigJson(R"({"historyLimit":1000})").has_value());
+}
+
+/// @brief Verify unsupported builtin stderr redirections fail closed.
+TEST(VshSecurity, BuiltinStderrRedirFailsClosed)
+{
+    const std::filesystem::path dir { std::filesystem::temp_directory_path() / "vsh_sec_redir" };
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    vsh::Shell shell(makeTempConfig(dir));
+    const std::string errPath { (dir / "err.txt").string() };
+    const auto res { shell.executeString("echo hi 2> " + errPath) };
+    EXPECT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().status, 2);
+    const auto mergeRes { shell.executeString("echo hi 2>&1") };
+    EXPECT_FALSE(mergeRes.has_value());
+    EXPECT_EQ(mergeRes.error().status, 2);
+    std::filesystem::remove_all(dir);
+}
+
+/// @brief Verify world-writable ~/.vshrc files are skipped during shell initialisation.
+TEST(VshSecurity, ShellSkipsWorldWritableRcFile)
+{
+    const std::filesystem::path dir { std::filesystem::temp_directory_path() / "vsh_sec_rc" };
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path rcPath { dir / ".vshrc" };
+    const std::filesystem::path markerPath { dir / "pwned.txt" };
+    {
+        std::ofstream rc(rcPath);
+        rc << "echo pwned > " << markerPath.string() << '\n';
+    }
+    ASSERT_EQ(::chmod(rcPath.c_str(), 0666), 0);
+    vsh::ShellConfig cfg { makeTempConfig(dir) };
+    cfg.rcFile = rcPath.string();
+    vsh::Shell shell(cfg);
+    shell.initialise();
+    EXPECT_FALSE(std::filesystem::exists(markerPath));
+    std::filesystem::remove_all(dir);
 }
 
 } // namespace

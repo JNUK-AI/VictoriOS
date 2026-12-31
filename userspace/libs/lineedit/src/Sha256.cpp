@@ -1,8 +1,9 @@
 #include "lineedit/Sha256.hpp"
 
+#include "lineedit/SafeIo.hpp"
+
 #include <array>
 #include <cstdint>
-#include <fstream>
 
 namespace lineedit {
 
@@ -219,24 +220,11 @@ std::string sha256Hex(std::string_view data)
 /// @satisfies VICTORIOS-LINEEDIT-002
 std::expected<std::string, std::string> sha256FileHex(std::string_view path)
 {
-    const std::string pathStr { path };
-    std::ifstream file(pathStr, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return std::unexpected("failed to open file for SHA-256 hashing: " + pathStr);
+    const std::expected<std::string, std::string> buffer { readRegularFileBounded(path, kSha256MaxFileBytes) };
+    if (!buffer.has_value()) {
+        return std::unexpected("failed to read file for SHA-256 hashing: " + buffer.error());
     }
-    const std::streamoff size { file.tellg() };
-    if ((size < 0) || (static_cast<std::size_t>(size) > kSha256MaxFileBytes)) {
-        return std::unexpected("file size out of bounds for SHA-256 hashing: " + pathStr);
-    }
-    file.seekg(0, std::ios::beg);
-    std::string buffer(static_cast<std::size_t>(size), '\0');
-    if (size > 0) {
-        file.read(buffer.data(), size);
-        if (!file) {
-            return std::unexpected("failed to read file for SHA-256 hashing: " + pathStr);
-        }
-    }
-    return sha256Hex(buffer);
+    return sha256Hex(*buffer);
 }
 
 } // namespace lineedit

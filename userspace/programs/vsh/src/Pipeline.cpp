@@ -16,23 +16,31 @@ namespace vsh {
 
 namespace {
 
-/// @brief Write all bytes from `data` to a POSIX file descriptor.
+/// @brief Write all bytes from `data` to a POSIX file descriptor retrying `EINTR`.
 /// @param[in] fd Open writable descriptor.
 /// @param[in] data Byte view to emit.
+/// @return True when all bytes were written cleanly.
 /// @satisfies VICTORIOS-VSH-020
-void writeAllFd(int fd, std::string_view data) noexcept
+[[nodiscard]] bool writeAllFd(int fd, std::string_view data) noexcept
 {
     std::size_t written { 0U };
     while (written < data.size()) {
         const ssize_t n { ::write(fd, data.data() + written, data.size() - written) };
-        if (n <= 0) {
-            return;
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        if (n == 0) {
+            return false;
         }
         written += static_cast<std::size_t>(n);
     }
+    return true;
 }
 
-/// @brief Read all bytes from `fd` into a bounded string buffer (`16 MB` ceiling).
+/// @brief Read all bytes from `fd` into a bounded string buffer (`16 MB` ceiling) retrying `EINTR`.
 /// @param[in] fd Open readable descriptor.
 /// @return Captured output bytes.
 /// @satisfies VICTORIOS-VSH-020
@@ -43,7 +51,13 @@ void writeAllFd(int fd, std::string_view data) noexcept
     std::array<char, 4096U> buf {};
     for (;;) {
         const ssize_t n { ::read(fd, buf.data(), buf.size()) };
-        if (n <= 0) {
+        if (n == 0) {
+            break;
+        }
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
             break;
         }
         if ((out.size() + static_cast<std::size_t>(n)) > kMaxCaptureBytes) {
@@ -52,6 +66,24 @@ void writeAllFd(int fd, std::string_view data) noexcept
         out.append(buf.data(), static_cast<std::size_t>(n));
     }
     return out;
+}
+
+/// @brief Set `FD_CLOEXEC` on an open file descriptor when valid.
+/// @param[in] fd Open descriptor integer.
+/// @satisfies VICTORIOS-VSH-020
+void setCloseOnExec(int fd) noexcept
+{
+    if (fd < 0) {
+        return;
+    }
+    const int flags { fcntl(fd, F_GETFD, 0) };
+    if (flags >= 0) {
+        const unsigned int next { static_cast<unsigned int>(flags) | static_cast<unsigned int>(FD_CLOEXEC) };
+        const int rc { fcntl(fd, F_SETFD, static_cast<int>(next)) };
+        if (rc < 0) {
+            // Leave descriptor flags unchanged if host rejects FD_CLOEXEC.
+        }
+    }
 }
 
 /// @brief Apply file redirections inside a forked child process.
@@ -67,23 +99,35 @@ void writeAllFd(int fd, std::string_view data) noexcept
             }
             continue;
         }
-        int flags { O_RDONLY };
+        unsigned int flags { static_cast<unsigned int>(O_RDONLY) };
         int targetFd { STDIN_FILENO };
         if (redir.kind == RedirKind::OutTrunc) {
-            flags    = O_WRONLY | O_CREAT | O_TRUNC;
+            flags    = static_cast<unsigned int>(O_WRONLY | O_CREAT | O_TRUNC);
             targetFd = STDOUT_FILENO;
         } else if (redir.kind == RedirKind::OutAppend) {
-            flags    = O_WRONLY | O_CREAT | O_APPEND;
+            flags    = static_cast<unsigned int>(O_WRONLY | O_CREAT | O_APPEND);
             targetFd = STDOUT_FILENO;
         } else if (redir.kind == RedirKind::ErrTrunc) {
-            flags    = O_WRONLY | O_CREAT | O_TRUNC;
+            flags    = static_cast<unsigned int>(O_WRONLY | O_CREAT | O_TRUNC);
             targetFd = STDERR_FILENO;
         } else {
             // Keep default stdin read-only flags for RedirKind::In.
         }
-        FdGuard opened(open(redir.target.c_str(), flags, 0x1A4));
+        flags |= static_cast<unsigned int>(O_CLOEXEC);
+        FdGuard opened(open(redir.target.c_str(), static_cast<int>(flags), 0x1A4));
         if (opened.get() < 0) {
             return false;
+        }
+        if (opened.get() == targetFd) {
+            const int rc { fcntl(targetFd, F_SETFD, 0) };
+            if (rc < 0) {
+                return false;
+            }
+            const int keptFd { opened.release() };
+            if (keptFd < 0) {
+                return false;
+            }
+            continue;
         }
         if (dup2(opened.get(), targetFd) < 0) {
             return false;
@@ -112,7 +156,7 @@ struct StageIoMode final {
 [[nodiscard]] StageIoMode computeStageIoMode(bool hasUpstreamInput, bool isLastStage, bool interactiveTty) noexcept
 {
     StageIoMode mode;
-    mode.inheritStdin  = interactiveTty && (!hasUpstreamInput);
+    mode.inheritStdin  = !hasUpstreamInput;
     mode.inheritStdout = interactiveTty && isLastStage;
     mode.foregroundTty = interactiveTty && (isatty(STDIN_FILENO) != 0);
     return mode;
@@ -130,6 +174,8 @@ struct StageIoMode final {
         if (pipe(raw) != 0) {
             return false;
         }
+        setCloseOnExec(raw[0]);
+        setCloseOnExec(raw[1]);
         fds[0].reset(raw[0]);
         fds[1].reset(raw[1]);
     }
@@ -140,6 +186,8 @@ struct StageIoMode final {
             fds[1].reset();
             return false;
         }
+        setCloseOnExec(raw[0]);
+        setCloseOnExec(raw[1]);
         fds[2].reset(raw[0]);
         fds[3].reset(raw[1]);
     }
@@ -431,7 +479,9 @@ void pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRe
     std::optional<Value> loaded;
     for (const Redirection& redir : redirs) {
         if (redir.kind == RedirKind::In) {
-            FdGuard fd(open(redir.target.c_str(), O_RDONLY));
+            const int flags { static_cast<int>(
+                static_cast<unsigned int>(O_RDONLY) | static_cast<unsigned int>(O_CLOEXEC)) };
+            FdGuard fd(open(redir.target.c_str(), flags));
             if (fd.get() < 0) {
                 return std::unexpected(ShellError { 1, "runtime", "cannot open input file: " + redir.target });
             }
@@ -441,7 +491,7 @@ void pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRe
     return loaded;
 }
 
-/// @brief Apply stdout redirection for a builtin stage, failing closed on open errors.
+/// @brief Apply stdout redirection for a builtin stage, failing closed on open, write, or stderr redirection errors.
 /// @param[in] redirs Redirection specifications.
 /// @param[in] value Output value to write.
 /// @return True when written to a redirected file, or fail-closed `ShellError`.
@@ -451,13 +501,20 @@ void pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRe
 {
     bool redirected { false };
     for (const Redirection& redir : redirs) {
+        if ((redir.kind == RedirKind::ErrTrunc) || (redir.kind == RedirKind::ErrToOut)) {
+            return std::unexpected(ShellError { 2, "runtime", "stderr redirection is not supported for builtins" });
+        }
         if ((redir.kind == RedirKind::OutTrunc) || (redir.kind == RedirKind::OutAppend)) {
-            const int flags { O_WRONLY | O_CREAT | ((redir.kind == RedirKind::OutAppend) ? O_APPEND : O_TRUNC) };
+            const unsigned int modeFlags { static_cast<unsigned int>(
+                O_WRONLY | O_CREAT | ((redir.kind == RedirKind::OutAppend) ? O_APPEND : O_TRUNC)) };
+            const int flags { static_cast<int>(modeFlags | static_cast<unsigned int>(O_CLOEXEC)) };
             FdGuard fd(open(redir.target.c_str(), flags, 0x1A4));
             if (fd.get() < 0) {
                 return std::unexpected(ShellError { 1, "runtime", "cannot open output file: " + redir.target });
             }
-            writeAllFd(fd.get(), valueToLines(value));
+            if (!writeAllFd(fd.get(), valueToLines(value))) {
+                return std::unexpected(ShellError { 1, "runtime", "failed to write output file: " + redir.target });
+            }
             redirected = true;
         }
     }

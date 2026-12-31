@@ -163,20 +163,66 @@ void Evaluator::requestExit(int code) noexcept
     m_exitCode = code;
 }
 
+/// @satisfies VICTORIOS-VSH-032
+std::expected<Value, ShellError> Evaluator::evalFieldAccess(const AstProgram& program, const AstNode& node)
+{
+    std::vector<std::string_view> fields;
+    fields.push_back(node.text);
+    NodeId cur { node.children.empty() ? kInvalidNode : node.children[0] };
+    while ((cur < program.nodes.size()) && (program.nodes[cur].kind == NodeKind::FieldAccess)) {
+        const AstNode& parent { program.nodes[cur] };
+        fields.push_back(parent.text);
+        cur = parent.children.empty() ? kInvalidNode : parent.children[0];
+    }
+    std::expected<Value, ShellError> base { evalExpr(program, cur) };
+    if (!base.has_value()) {
+        return std::unexpected(base.error());
+    }
+    for (std::size_t i { fields.size() }; i > 0U; --i) {
+        const std::string_view fieldName { fields[i - 1U] };
+        const Value* field { base->findField(fieldName) };
+        if (field == nullptr) {
+            return std::unexpected(ShellError { 1, "unset_var", "missing field: ." + std::string(fieldName) });
+        }
+        base = *field;
+    }
+    return base;
+}
+
+/// @satisfies VICTORIOS-VSH-032
+std::expected<Value, ShellError> Evaluator::evalAndOr(const AstProgram& program, NodeId stmtId, std::size_t callDepth)
+{
+    /// @brief One link in an iteratively flattened `&&` or `||` chain.
+    /// @satisfies VICTORIOS-VSH-032
+    struct ChainLink final {
+        /// @brief Right-hand statement node index.
+        NodeId rhs { kInvalidNode };
+        /// @brief True for `&&`, false for `||`.
+        bool isAnd { true };
+    };
+    std::vector<ChainLink> links;
+    NodeId cur { stmtId };
+    while ((cur < program.nodes.size()) && (program.nodes[cur].kind == NodeKind::AndOr)) {
+        const AstNode& node { program.nodes[cur] };
+        links.push_back(ChainLink { node.auxA, node.text == "&&" });
+        cur = node.children.empty() ? kInvalidNode : node.children[0];
+    }
+    std::expected<Value, ShellError> res { evalStmt(program, cur, callDepth) };
+    for (std::size_t i { links.size() }; i > 0U; --i) {
+        const ChainLink& link { links[i - 1U] };
+        const bool wantRhs { link.isAnd ? res.has_value() : (!res.has_value()) };
+        if (wantRhs) {
+            res = evalStmt(program, link.rhs, callDepth);
+        }
+    }
+    return res;
+}
+
 /// @satisfies VICTORIOS-VSH-014
 std::expected<Value, ShellError> Evaluator::evalBinaryOrField(const AstProgram& program, const AstNode& node)
 {
     if (node.kind == NodeKind::FieldAccess) {
-        const std::expected<Value, ShellError> base { evalExpr(
-            program, node.children.empty() ? kInvalidNode : node.children[0]) };
-        if (!base.has_value()) {
-            return std::unexpected(base.error());
-        }
-        const Value* field { base->findField(node.text) };
-        if (field == nullptr) {
-            return std::unexpected(ShellError { 1, "unset_var", "missing field: ." + node.text });
-        }
-        return *field;
+        return evalFieldAccess(program, node);
     }
     const std::expected<Value, ShellError> lhs { evalExpr(
         program, node.children.empty() ? kInvalidNode : node.children[0]) };
@@ -314,7 +360,9 @@ std::expected<Value, ShellError> Evaluator::invokeFunction(
     }
     m_returnFlag  = false;
     m_returnValue = Value {};
-    const std::expected<Value, ShellError> res { evalBlock(fn.program, fn.bodyNode, callDepth) };
+    const std::expected<Value, ShellError> res { (fn.program != nullptr)
+            ? evalBlock(*fn.program, fn.bodyNode, callDepth)
+            : std::expected<Value, ShellError>(Value {}) };
     m_scopes.popScope();
     if (!res.has_value()) {
         return std::unexpected(res.error());
@@ -335,6 +383,10 @@ std::expected<Value, ShellError> Evaluator::evalForLoop(
     Value last;
     m_scopes.pushScope();
     for (const Value& item : extractIterable(*iterVal)) {
+        if (++m_evalSteps > kMaxEvalSteps) {
+            m_scopes.popScope();
+            return std::unexpected(ShellError { 1, "limit", "maximum evaluation step budget exceeded" });
+        }
         m_scopes.clearTopScope();
         m_scopes.define(node.text, item);
         const std::expected<Value, ShellError> bodyRes { evalBlock(program, node.auxA, callDepth) };
@@ -359,6 +411,9 @@ std::expected<Value, ShellError> Evaluator::evalWhileLoop(
 {
     Value last;
     for (std::size_t iter { 0U }; iter < kMaxLoopIterations; ++iter) {
+        if (++m_evalSteps > kMaxEvalSteps) {
+            return std::unexpected(ShellError { 1, "limit", "maximum evaluation step budget exceeded" });
+        }
         const std::expected<Value, ShellError> cond { evalExpr(program, node.children[0]) };
         if (!cond.has_value()) {
             return std::unexpected(cond.error());
@@ -441,9 +496,35 @@ std::expected<Value, ShellError> Evaluator::evalJumpStmt(const AstProgram& progr
     return m_returnValue;
 }
 
+/// @brief Enforce depth, step-budget, and arena-bounds checks before evaluating a statement.
+/// @param[in] program Owning AST arena.
+/// @param[in] stmtId Candidate statement index.
+/// @param[in] callDepth Active call nesting depth.
+/// @param[in,out] evalSteps Cumulative step counter incremented per statement.
+/// @return Empty expected when safe to execute, or a `ShellError`.
+/// @satisfies VICTORIOS-VSH-032
+[[nodiscard]] std::expected<void, ShellError> checkStmtPreconditions(
+    const AstProgram& program, NodeId stmtId, std::size_t callDepth, std::size_t& evalSteps)
+{
+    if (callDepth > kMaxCallDepth) {
+        return std::unexpected(ShellError { 1, "limit", "maximum evaluation depth exceeded" });
+    }
+    if (++evalSteps > kMaxEvalSteps) {
+        return std::unexpected(ShellError { 1, "limit", "maximum evaluation step budget exceeded" });
+    }
+    if (stmtId >= program.nodes.size()) {
+        return std::unexpected(ShellError { 1, "runtime", "invalid statement node index" });
+    }
+    return {};
+}
+
 /// @satisfies VICTORIOS-VSH-015
 std::expected<Value, ShellError> Evaluator::evalStmt(const AstProgram& program, NodeId stmtId, std::size_t callDepth)
 {
+    const std::expected<void, ShellError> pre { checkStmtPreconditions(program, stmtId, callDepth, m_evalSteps) };
+    if (!pre.has_value()) {
+        return std::unexpected(pre.error());
+    }
     const AstNode& node { program.nodes[stmtId] };
     if (node.kind == NodeKind::LetStmt) {
         const std::expected<Value, ShellError> val { evalExpr(program, node.children[0]) };
@@ -454,16 +535,17 @@ std::expected<Value, ShellError> Evaluator::evalStmt(const AstProgram& program, 
         return *val;
     }
     if (node.kind == NodeKind::FnDecl) {
-        m_functions[node.text] = FunctionDef { node.text, node.names, program, node.auxA };
+        if (m_activeProgram == nullptr) {
+            m_activeProgram = std::make_shared<const AstProgram>(program);
+        }
+        m_functions[node.text] = FunctionDef { node.text, node.names, m_activeProgram, node.auxA };
         return Value {};
     }
     if (node.kind == NodeKind::Pipeline) {
         return evalPipeline(program, stmtId, callDepth);
     }
     if (node.kind == NodeKind::AndOr) {
-        const std::expected<Value, ShellError> lhs { evalStmt(program, node.children[0], callDepth) };
-        const bool wantRhs { (node.text == "&&") ? lhs.has_value() : (!lhs.has_value()) };
-        return wantRhs ? evalStmt(program, node.auxA, callDepth) : lhs;
+        return evalAndOr(program, stmtId, callDepth);
     }
     if ((node.kind >= NodeKind::IfStmt) && (node.kind <= NodeKind::TryStmt)) {
         return evalControl(program, stmtId, callDepth);
@@ -504,6 +586,8 @@ std::expected<Value, ShellError> Evaluator::evalProgram(const AstProgram& progra
     m_breakFlag    = false;
     m_continueFlag = false;
     m_returnFlag   = false;
+    m_evalSteps    = 0U;
+    m_activeProgram.reset();
     return evalBlock(program, program.root, 0U);
 }
 

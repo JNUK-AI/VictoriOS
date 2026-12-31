@@ -1,11 +1,10 @@
 #include "vsh/Config.hpp"
 
+#include "lineedit/SafeIo.hpp"
 #include "json/Parser.hpp"
 #include "json/Schema.hpp"
 
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
 
 namespace vsh {
 
@@ -18,7 +17,7 @@ constexpr std::string_view kConfigSchemaJson { R"({
   "properties": {
     "prompt": { "type": "string" },
     "historyFile": { "type": "string" },
-    "historyLimit": { "type": "integer", "minimum": 1 },
+    "historyLimit": { "type": "integer", "minimum": 1, "maximum": 100000 },
     "frecencyFile": { "type": "string" },
     "allowlistFile": { "type": "string" },
     "rcFile": { "type": "string" },
@@ -115,14 +114,17 @@ void assignStringIfPresent(const json::Value& root, std::string_view key, std::s
 ShellConfig defaultConfig()
 {
     const char* homeEnv { std::getenv("HOME") };
-    const std::string base { (homeEnv != nullptr) ? (std::string(homeEnv) + "/.config/vsh") : "/tmp/vsh" };
     ShellConfig cfg;
-    cfg.prompt        = "vsh> ";
+    cfg.prompt       = "vsh> ";
+    cfg.historyLimit = 4096U;
+    if ((homeEnv == nullptr) || (homeEnv[0] == '\0')) {
+        return cfg;
+    }
+    const std::string base { std::string(homeEnv) + "/.config/vsh" };
     cfg.historyFile   = base + "/history.json";
-    cfg.historyLimit  = 4096U;
     cfg.frecencyFile  = base + "/frecency.json";
     cfg.allowlistFile = base + "/env_allowlist.json";
-    cfg.rcFile        = (homeEnv != nullptr) ? (std::string(homeEnv) + "/.vshrc") : "";
+    cfg.rcFile        = std::string(homeEnv) + "/.vshrc";
     cfg.completionDirs.push_back(base + "/completions");
     return cfg;
 }
@@ -174,7 +176,12 @@ std::expected<ShellConfig, std::string> parseConfigJson(std::string_view jsonTex
     assignStringIfPresent(*parsed, "rcFile", cfg.rcFile);
     const json::Value* limitVal { parsed->find("historyLimit") };
     if ((limitVal != nullptr) && (limitVal->kind() == json::ValueKind::Integer)) {
-        cfg.historyLimit = static_cast<std::size_t>(limitVal->asInt64());
+        static constexpr std::int64_t kMaxHistoryLimit { 100000 };
+        const std::int64_t raw { limitVal->asInt64() };
+        if ((raw < 1) || (raw > kMaxHistoryLimit)) {
+            return std::unexpected("historyLimit must be between 1 and 100000");
+        }
+        cfg.historyLimit = static_cast<std::size_t>(raw);
     }
     const std::expected<void, std::string> extra { applyConfigCollections(*parsed, cfg) };
     if (!extra.has_value()) {
@@ -186,13 +193,11 @@ std::expected<ShellConfig, std::string> parseConfigJson(std::string_view jsonTex
 /// @satisfies VICTORIOS-VSH-022
 std::expected<ShellConfig, std::string> loadConfigFile(std::string_view path)
 {
-    const std::string pathStr { path };
-    std::ifstream file(pathStr);
-    if (!file.is_open()) {
-        return std::unexpected("cannot open config file: " + pathStr);
+    const std::expected<std::string, std::string> text { lineedit::readRegularFileBounded(path, 256U * 1024U) };
+    if (!text.has_value()) {
+        return std::unexpected("cannot load config file: " + text.error());
     }
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    return parseConfigJson(text);
+    return parseConfigJson(*text);
 }
 
 } // namespace vsh

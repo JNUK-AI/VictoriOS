@@ -1,5 +1,6 @@
 #include "lineedit/EnvGuard.hpp"
 
+#include "lineedit/SafeIo.hpp"
 #include "lineedit/Sha256.hpp"
 #include "json/Parser.hpp"
 #include "json/Schema.hpp"
@@ -7,8 +8,6 @@
 
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 
 namespace lineedit {
 
@@ -86,29 +85,82 @@ void snapshotOnce(std::string_view name, std::vector<SavedEnvVar>& saved, const 
     return ec ? std::filesystem::path(path).lexically_normal().string() : canon.string();
 }
 
-/// @brief Read a `.vsh-env.json` manifest within `kSha256MaxFileBytes`.
+/// @brief Check whether `ch` can start a POSIX environment variable name.
+/// @param[in] ch Character to inspect.
+/// @return True for ASCII letters and underscore.
+/// @satisfies VICTORIOS-LINEEDIT-026
+[[nodiscard]] constexpr bool isEnvNameStart(char ch) noexcept
+{
+    return ((ch >= 'A') && (ch <= 'Z')) || ((ch >= 'a') && (ch <= 'z')) || (ch == '_');
+}
+
+/// @brief Check whether `ch` can appear after the first byte of a POSIX environment variable name.
+/// @param[in] ch Character to inspect.
+/// @return True for ASCII letters, digits, and underscore.
+/// @satisfies VICTORIOS-LINEEDIT-026
+[[nodiscard]] constexpr bool isEnvNameChar(char ch) noexcept
+{
+    return isEnvNameStart(ch) || ((ch >= '0') && (ch <= '9'));
+}
+
+/// @brief Check whether `name` is a valid POSIX environment variable identifier.
+/// @param[in] name Candidate variable name.
+/// @return True when non-empty, `<= 256` bytes, and matches `[A-Za-z_][A-Za-z0-9_]*`.
+/// @satisfies VICTORIOS-LINEEDIT-016
+[[nodiscard]] bool isValidEnvName(std::string_view name) noexcept
+{
+    if (name.empty() || (name.size() > 256U) || (!isEnvNameStart(name[0]))) {
+        return false;
+    }
+    for (std::size_t i { 1U }; i < name.size(); ++i) {
+        if (!isEnvNameChar(name[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// @brief Check whether a `PATH` patch entry is non-empty and free of separators or `NUL` bytes.
+/// @param[in] entry Candidate path entry.
+/// @return True when safe to join into `PATH`.
+/// @satisfies VICTORIOS-LINEEDIT-016
+[[nodiscard]] bool isValidPathEntry(std::string_view entry) noexcept
+{
+    return (!entry.empty()) && (entry.find(':') == std::string_view::npos)
+        && (entry.find('\0') == std::string_view::npos);
+}
+
+/// @brief Validate all `unset`, `path_prepend`, and `path_append` entries in a parsed patch.
+/// @param[in] patch Parsed patch to check.
+/// @return Empty expected on success, or diagnostic error string.
+/// @satisfies VICTORIOS-LINEEDIT-026
+[[nodiscard]] std::expected<void, std::string> validateEnvPatchLists(const EnvPatch& patch)
+{
+    for (const std::string& name : patch.unsetVars) {
+        if (!isValidEnvName(name)) {
+            return std::unexpected("invalid environment variable name in 'unset': " + name);
+        }
+    }
+    for (const std::string& entry : patch.pathPrepend) {
+        if (!isValidPathEntry(entry)) {
+            return std::unexpected("invalid path_prepend entry");
+        }
+    }
+    for (const std::string& entry : patch.pathAppend) {
+        if (!isValidPathEntry(entry)) {
+            return std::unexpected("invalid path_append entry");
+        }
+    }
+    return {};
+}
+
+/// @brief Read a `.vsh-env.json` manifest within `kSha256MaxFileBytes` without blocking on FIFOs.
 /// @param[in] path Normalised manifest path.
 /// @return Optional file bytes (nullopt when absent), or error string.
 /// @satisfies VICTORIOS-LINEEDIT-016
 [[nodiscard]] std::expected<std::optional<std::string>, std::string> readManifestBounded(const std::string& path)
 {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return std::optional<std::string> {};
-    }
-    const std::streamoff size { file.tellg() };
-    if ((size < 0) || (static_cast<std::size_t>(size) > kSha256MaxFileBytes)) {
-        return std::unexpected("manifest exceeds maximum size: " + path);
-    }
-    file.seekg(0, std::ios::beg);
-    std::string content(static_cast<std::size_t>(size), '\0');
-    if (size > 0) {
-        file.read(content.data(), size);
-        if (!file) {
-            return std::unexpected("failed to read manifest: " + path);
-        }
-    }
-    return std::optional<std::string> { std::move(content) };
+    return readOptionalRegularFileBounded(path, kSha256MaxFileBytes);
 }
 
 } // namespace
@@ -155,6 +207,9 @@ std::expected<EnvPatch, std::string> parseEnvPatchJson(std::string_view jsonText
     const json::Value* setVal { parsed->find("set") };
     if ((setVal != nullptr) && setVal->isObject()) {
         for (const std::pair<std::string, json::Value>& pair : setVal->asObject()) {
+            if (!isValidEnvName(pair.first)) {
+                return std::unexpected("invalid environment variable name in 'set': " + pair.first);
+            }
             if (!pair.second.isString()) {
                 return std::unexpected("env 'set' values must be strings");
             }
@@ -164,6 +219,10 @@ std::expected<EnvPatch, std::string> parseEnvPatchJson(std::string_view jsonText
     patch.unsetVars   = readStringArray(*parsed, "unset");
     patch.pathPrepend = readStringArray(*parsed, "path_prepend");
     patch.pathAppend  = readStringArray(*parsed, "path_append");
+    const std::expected<void, std::string> listOk { validateEnvPatchLists(patch) };
+    if (!listOk.has_value()) {
+        return std::unexpected(listOk.error());
+    }
     return patch;
 }
 
@@ -198,19 +257,17 @@ bool EnvAllowlist::isAllowed(std::string_view manifestPath, std::string_view act
     if (it == m_entries.end()) {
         return false;
     }
-    return it->second == actualSha256;
+    return constantTimeEquals(it->second, actualSha256);
 }
 
 /// @satisfies VICTORIOS-LINEEDIT-016
 std::expected<void, std::string> EnvAllowlist::loadFromFile(std::string_view path)
 {
-    const std::string pathStr { path };
-    std::ifstream file(pathStr);
-    if (!file.is_open()) {
-        return std::unexpected("failed to open env allowlist: " + pathStr);
+    const std::expected<std::string, std::string> text { readRegularFileBounded(path, kDefaultMaxFileBytes) };
+    if (!text.has_value()) {
+        return std::unexpected("failed to load env allowlist: " + text.error());
     }
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const std::expected<json::Value, json::ParseError> parsed { json::parse(text) };
+    const std::expected<json::Value, json::ParseError> parsed { json::parse(*text) };
     if (!parsed.has_value() || !parsed->isObject()) {
         return std::unexpected("invalid env allowlist JSON object");
     }
@@ -234,18 +291,7 @@ std::expected<void, std::string> EnvAllowlist::saveToFile(std::string_view path)
     if (!text.has_value()) {
         return std::unexpected("failed to serialise env allowlist JSON");
     }
-    const std::string pathStr { path };
-    const std::filesystem::path parent { std::filesystem::path(pathStr).parent_path() };
-    if (!parent.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(parent, ec);
-    }
-    std::ofstream file(pathStr, std::ios::trunc);
-    if (!file.is_open()) {
-        return std::unexpected("failed to write env allowlist: " + pathStr);
-    }
-    file << *text;
-    return {};
+    return writeFileAtomicPrivate(path, *text);
 }
 
 /// @satisfies VICTORIOS-LINEEDIT-016
@@ -281,7 +327,9 @@ std::expected<bool, std::string> EnvGuard::onEnterDirectory(
     if (!patch.has_value()) {
         return std::unexpected(patch.error());
     }
-    applyPatch(*patch, directory, envOps);
+    if (!applyPatch(*patch, directory, envOps)) {
+        return std::unexpected("failed to apply environment patch: " + manifestPath);
+    }
     m_activeManifest = manifestPath;
     m_activeDigest   = digest;
     return true;
@@ -309,20 +357,20 @@ std::string_view EnvGuard::activeManifest() const noexcept
 }
 
 /// @satisfies VICTORIOS-LINEEDIT-016
-void EnvGuard::applyPatch(const EnvPatch& patch, std::string_view baseDir, EnvOps& envOps)
+bool EnvGuard::applyPatch(const EnvPatch& patch, std::string_view baseDir, EnvOps& envOps)
 {
     for (const std::pair<std::string, std::string>& pair : patch.setVars) {
         snapshotOnce(pair.first, m_savedVars, envOps);
-        const bool ok { envOps.setVar(pair.first, pair.second) };
-        if (!ok) {
-            continue;
+        if (!envOps.setVar(pair.first, pair.second)) {
+            onLeaveDirectory(envOps);
+            return false;
         }
     }
     for (const std::string& name : patch.unsetVars) {
         snapshotOnce(name, m_savedVars, envOps);
-        const bool ok { envOps.unsetVar(name) };
-        if (!ok) {
-            continue;
+        if (!envOps.unsetVar(name)) {
+            onLeaveDirectory(envOps);
+            return false;
         }
     }
     if (!patch.pathPrepend.empty() || !patch.pathAppend.empty()) {
@@ -336,11 +384,12 @@ void EnvGuard::applyPatch(const EnvPatch& patch, std::string_view baseDir, EnvOp
             const std::string resolved { resolveEntryPath(item, baseDir) };
             pathVal = pathVal.empty() ? resolved : (pathVal + ":" + resolved);
         }
-        const bool ok { envOps.setVar("PATH", pathVal) };
-        if (!ok) {
-            return;
+        if (!envOps.setVar("PATH", pathVal)) {
+            onLeaveDirectory(envOps);
+            return false;
         }
     }
+    return true;
 }
 
 } // namespace lineedit

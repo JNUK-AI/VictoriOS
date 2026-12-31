@@ -7,6 +7,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +22,10 @@ inline constexpr std::size_t kMaxCallDepth { 64U };
 /// @brief Maximum iterations permitted inside a single `while` loop without break.
 /// @satisfies VICTORIOS-VSH-012
 inline constexpr std::size_t kMaxLoopIterations { 100000U };
+
+/// @brief Maximum cumulative evaluation steps permitted per `evalProgram` call.
+/// @satisfies VICTORIOS-VSH-012
+inline constexpr std::size_t kMaxEvalSteps { 200000U };
 
 /// @brief Structured error object exposed to `catch err { ... }` handlers.
 /// @satisfies VICTORIOS-VSH-012
@@ -44,8 +49,8 @@ struct FunctionDef final {
     std::string name;
     /// @brief Formal parameter names.
     std::vector<std::string> params;
-    /// @brief Owned arena holding the function body AST.
-    AstProgram program;
+    /// @brief Shared immutable arena holding the function body AST.
+    std::shared_ptr<const AstProgram> program;
     /// @brief Body block node index inside `program`.
     NodeId bodyNode { kInvalidNode };
 };
@@ -189,6 +194,20 @@ private:
     /// @return Computed `Value` or `ShellError`.
     [[nodiscard]] std::expected<Value, ShellError> evalCompoundExpr(const AstProgram& program, const AstNode& node);
 
+    /// @brief Evaluate one field-access chain iteratively without C++ stack recursion.
+    /// @param[in] program Arena containing `node`.
+    /// @param[in] node Outer `FieldAccess` node record.
+    /// @return Resolved field `Value` or `ShellError`.
+    [[nodiscard]] std::expected<Value, ShellError> evalFieldAccess(const AstProgram& program, const AstNode& node);
+
+    /// @brief Evaluate a left-deep `AndOr` statement chain iteratively without C++ stack recursion.
+    /// @param[in] program Owning program arena.
+    /// @param[in] stmtId Outermost `AndOr` node index.
+    /// @param[in] callDepth Active call nesting depth.
+    /// @return Final chain `Value` or `ShellError`.
+    [[nodiscard]] std::expected<Value, ShellError> evalAndOr(
+        const AstProgram& program, NodeId stmtId, std::size_t callDepth);
+
     /// @brief Evaluate one field-access or binary-comparison expression node.
     /// @param[in] program Arena containing `node`.
     /// @param[in] node Expression node record.
@@ -241,6 +260,10 @@ private:
     Value m_returnValue;
     /// @brief Requested shell exit status.
     std::optional<int> m_exitCode;
+    /// @brief Cumulative statement and loop-iteration steps consumed in the active evaluation.
+    std::size_t m_evalSteps { 0U };
+    /// @brief Shared AST snapshot created lazily when the active program defines functions.
+    std::shared_ptr<const AstProgram> m_activeProgram;
 };
 
 } // namespace vsh

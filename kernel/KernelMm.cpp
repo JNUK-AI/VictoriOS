@@ -188,9 +188,8 @@ int64_t handleVmProtect(
             frame->arg1, prot, victorios::mm::kUserMmapLimit - victorios::mm::kUserMmapBase)) {
         return victorios::abi::kErrInvalidArg;
     }
-    if (victorios::mm::overlapsProtectedVdso(frame->arg0, frame->arg1))
-        return victorios::abi::kErrPermission;
-    if (verifyProtExecMapping((prot & 2ULL) != 0ULL, (prot & 4ULL) != 0ULL, false) != 0LL)
+    if (victorios::mm::overlapsProtectedVdso(frame->arg0, frame->arg1)
+        || (verifyProtExecMapping((prot & 2ULL) != 0ULL, (prot & 4ULL) != 0ULL, false) != 0LL))
         return victorios::abi::kErrPermission;
     victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
     bool permDenied = false;
@@ -204,10 +203,7 @@ int64_t handleVmProtect(
             },
             &permDenied);
     }
-    if (!ok) {
-        return permDenied ? victorios::abi::kErrPermission : victorios::abi::kErrNoMem;
-    }
-    return 0LL;
+    return ok ? 0LL : (permDenied ? victorios::abi::kErrPermission : victorios::abi::kErrNoMem);
 }
 
 /// @brief Resolve the target process signal table index for `SetRlimit*` syscalls.

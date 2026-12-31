@@ -706,6 +706,12 @@ void edacDrainPendingMigrations() noexcept
     if (!st.edacInitialized || (st.activePageBackend == nullptr)) {
         return;
     }
+    {
+        smp::ScopedLockGuard edacGuard(st.edacLock);
+        if (!kernelBss().edacTracker.hasPendingMigrations()) {
+            return;
+        }
+    }
     for (size_t i = 0U; i < kEdacMaxTrackedPages; ++i) {
         migratePrimarySlotFrame(i);
         migrateReplicaSlotFrame(i);

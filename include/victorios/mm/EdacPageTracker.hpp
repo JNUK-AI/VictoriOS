@@ -221,10 +221,10 @@ public:
             || ((newPhys & (kPageSize4K - 1ULL)) != 0ULL)) {
             return false;
         }
-        EdacPageSlot& slot    = m_slots[slotIdx];
-        slot.physAddr         = newPhys;
-        slot.ceCount          = 0U;
-        slot.migrationPending = false;
+        EdacPageSlot& slot = m_slots[slotIdx];
+        slot.physAddr      = newPhys;
+        slot.ceCount       = 0U;
+        setPrimaryPending(slot, false);
         ++m_migratedFrames;
         return true;
     }
@@ -248,8 +248,8 @@ public:
         if ((primaryPtr == nullptr) || (replicaPtr == nullptr))
             return false;
         copyPageWords(static_cast<uint64_t*>(replicaPtr), static_cast<const uint64_t*>(primaryPtr));
-        slot.replicaPhys             = newReplicaPhys;
-        slot.replicaMigrationPending = false;
+        slot.replicaPhys = newReplicaPhys;
+        setReplicaPending(slot, false);
         ++m_migratedFrames;
         return true;
     }
@@ -326,6 +326,13 @@ public:
     void recordStrictTrapStep() noexcept
     {
         ++m_strictTrapSteps;
+    }
+
+    /// @brief Return true when at least one tracked slot awaits primary or replica migration.
+    /// @return True when pending migrations exist.
+    constexpr bool hasPendingMigrations() const noexcept
+    {
+        return m_pendingMigrations != 0U;
     }
 
     /// @brief Build an `EdacTelemetry` snapshot combining tracker and allocator counters.
@@ -417,24 +424,58 @@ private:
     /// @param slot Destination slot.
     /// @param spec Registration parameters.
     /// @param replicaPhys Allocated replica physical frame address or zero.
-    static void populateSlot(EdacPageSlot& slot, const EdacPageRegSpec& spec, uint64_t replicaPhys) noexcept
+    void populateSlot(EdacPageSlot& slot, const EdacPageRegSpec& spec, uint64_t replicaPhys) noexcept
     {
-        slot.pml4Phys                = spec.pml4Phys;
-        slot.virtAddr                = spec.virtAddr;
-        slot.physAddr                = spec.physAddr;
-        slot.replicaPhys             = replicaPhys;
-        slot.origFlags               = spec.origFlags;
-        slot.codec                   = spec.policy.codec;
-        slot.enforce                 = spec.policy.enforce;
-        slot.onUe                    = spec.policy.onUe;
-        slot.domain                  = spec.domain;
-        slot.ceCount                 = 0U;
-        slot.ceThreshold             = spec.policy.ceThreshold == 0U ? 1U : spec.policy.ceThreshold;
-        slot.active                  = true;
-        slot.sealed                  = false;
-        slot.readOnly                = spec.readOnly;
-        slot.migrationPending        = false;
-        slot.replicaMigrationPending = false;
+        slot.pml4Phys    = spec.pml4Phys;
+        slot.virtAddr    = spec.virtAddr;
+        slot.physAddr    = spec.physAddr;
+        slot.replicaPhys = replicaPhys;
+        slot.origFlags   = spec.origFlags;
+        slot.codec       = spec.policy.codec;
+        slot.enforce     = spec.policy.enforce;
+        slot.onUe        = spec.policy.onUe;
+        slot.domain      = spec.domain;
+        slot.ceCount     = 0U;
+        slot.ceThreshold = spec.policy.ceThreshold == 0U ? 1U : spec.policy.ceThreshold;
+        slot.active      = true;
+        slot.sealed      = false;
+        slot.readOnly    = spec.readOnly;
+        setPrimaryPending(slot, false);
+        setReplicaPending(slot, false);
+    }
+
+    /// @brief Update a slot's primary migration-pending flag and aggregate pending counter.
+    /// @param slot Target tracker slot.
+    /// @param pending New pending state.
+    constexpr void setPrimaryPending(EdacPageSlot& slot, bool pending) noexcept
+    {
+        if (slot.migrationPending == pending)
+            return;
+        slot.migrationPending = pending;
+        if (pending) {
+            ++m_pendingMigrations;
+        } else if (m_pendingMigrations > 0U) {
+            --m_pendingMigrations;
+        } else {
+            // Already zero.
+        }
+    }
+
+    /// @brief Update a slot's replica migration-pending flag and aggregate pending counter.
+    /// @param slot Target tracker slot.
+    /// @param pending New pending state.
+    constexpr void setReplicaPending(EdacPageSlot& slot, bool pending) noexcept
+    {
+        if (slot.replicaMigrationPending == pending)
+            return;
+        slot.replicaMigrationPending = pending;
+        if (pending) {
+            ++m_pendingMigrations;
+        } else if (m_pendingMigrations > 0U) {
+            --m_pendingMigrations;
+        } else {
+            // Already zero.
+        }
     }
 
     /// @brief Compute `CRC32C` or `SECDED` metadata from `primaryPtr` into `slot`.
@@ -480,7 +521,7 @@ private:
     /// @param flushCache True to flush replica cache lines before checking.
     /// @return `Clean`, `Corrected`, or `Uncorrectable`.
     template <PageFrameBackend Backend>
-    static EdacStatus verifyReplicaCrc(EdacPageSlot& slot, void* primaryPtr, Backend& backend, bool flushCache) noexcept
+    EdacStatus verifyReplicaCrc(EdacPageSlot& slot, void* primaryPtr, Backend& backend, bool flushCache) noexcept
     {
         void* const replicaPtr = backend.physToVirt(slot.replicaPhys);
         if ((slot.replicaPhys == 0ULL) || (replicaPtr == nullptr))
@@ -495,12 +536,12 @@ private:
             return EdacStatus::Clean;
         if (!primaryOk && replicaOk) {
             copyPageWords(static_cast<uint64_t*>(primaryPtr), static_cast<const uint64_t*>(replicaPtr));
-            slot.migrationPending = true;
+            setPrimaryPending(slot, true);
             return EdacStatus::Corrected;
         }
         if (primaryOk && !replicaOk) {
             copyPageWords(static_cast<uint64_t*>(replicaPtr), static_cast<const uint64_t*>(primaryPtr));
-            slot.replicaMigrationPending = true;
+            setReplicaPending(slot, true);
             return EdacStatus::Corrected;
         }
         return EdacStatus::Uncorrectable;
@@ -515,7 +556,7 @@ private:
             ++m_totalCe;
             ++slot.ceCount;
             if ((slot.codec != EdacCodec::ReplicaCrc) && (slot.ceCount >= slot.ceThreshold))
-                slot.migrationPending = true;
+                setPrimaryPending(slot, true);
         } else if (status == EdacStatus::Uncorrectable) {
             ++m_totalUe;
         } else {
@@ -530,23 +571,23 @@ private:
     template <PageFrameBackend Backend> void clearSlot(EdacPageSlot& slot, Backend& backend) noexcept
     {
         releaseReplica(slot, backend);
-        slot.pml4Phys                = 0ULL;
-        slot.virtAddr                = 0ULL;
-        slot.physAddr                = 0ULL;
-        slot.replicaPhys             = 0ULL;
-        slot.origFlags               = 0ULL;
-        slot.codec                   = EdacCodec::Off;
-        slot.enforce                 = EdacEnforce::ScrubRo;
-        slot.onUe                    = EdacUePolicy::Log;
-        slot.domain                  = EdacDomain::Kernel;
-        slot.ceCount                 = 0U;
-        slot.ceThreshold             = 0U;
-        slot.crc32c                  = 0U;
-        slot.active                  = false;
-        slot.sealed                  = false;
-        slot.readOnly                = false;
-        slot.migrationPending        = false;
-        slot.replicaMigrationPending = false;
+        slot.pml4Phys    = 0ULL;
+        slot.virtAddr    = 0ULL;
+        slot.physAddr    = 0ULL;
+        slot.replicaPhys = 0ULL;
+        slot.origFlags   = 0ULL;
+        slot.codec       = EdacCodec::Off;
+        slot.enforce     = EdacEnforce::ScrubRo;
+        slot.onUe        = EdacUePolicy::Log;
+        slot.domain      = EdacDomain::Kernel;
+        slot.ceCount     = 0U;
+        slot.ceThreshold = 0U;
+        slot.crc32c      = 0U;
+        slot.active      = false;
+        slot.sealed      = false;
+        slot.readOnly    = false;
+        setPrimaryPending(slot, false);
+        setReplicaPending(slot, false);
         for (size_t i = 0U; i < PageWords; ++i)
             slot.secded[i] = 0U;
         if (m_activeCount > 0U)
@@ -557,6 +598,8 @@ private:
     EdacPageSlot m_slots[MaxSlots] {};
     /// @brief Number of currently active slots in `m_slots`.
     size_t m_activeCount { 0U };
+    /// @brief Number of pending primary or replica frame migrations across all active slots.
+    size_t m_pendingMigrations { 0U };
     /// @brief Cumulative correctable error count.
     uint64_t m_totalCe { 0ULL };
     /// @brief Cumulative uncorrectable error count.

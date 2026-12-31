@@ -308,4 +308,49 @@ TEST(VotedVfsProxyTest, HashesPathAndDataAndAppliesTmrAndSimplexDecisions)
     EXPECT_EQ(proxy.stateOf(2U), VotedReplicaState::SimplexSafe);
 }
 
+TEST(VotedVfsProxyTest, ClassifiesVfsSlicesAndReusesResetLog)
+{
+    using victorios::sys::IpcBufSlice;
+    IpcMessage req {};
+    req.label                    = static_cast<uint64_t>(VfsOp::Fstat);
+    const IpcBufSlice fstatSlice = VotedVfsProxy::classifyVfsReqSlice(req);
+    EXPECT_FALSE(fstatSlice.usePath);
+    EXPECT_TRUE(fstatSlice.copyCredsTail);
+    EXPECT_EQ(fstatSlice.dataBytes, 0U);
+    req.label                   = static_cast<uint64_t>(VfsOp::Stat);
+    const IpcBufSlice statSlice = VotedVfsProxy::classifyVfsReqSlice(req);
+    EXPECT_TRUE(statSlice.usePath);
+    EXPECT_TRUE(statSlice.copyCredsTail);
+    EXPECT_EQ(statSlice.dataBytes, 0U);
+    req.label                    = static_cast<uint64_t>(VfsOp::Write);
+    req.regs[2]                  = 128ULL;
+    const IpcBufSlice writeSlice = VotedVfsProxy::classifyVfsReqSlice(req);
+    EXPECT_FALSE(writeSlice.usePath);
+    EXPECT_TRUE(writeSlice.copyCredsTail);
+    EXPECT_EQ(writeSlice.dataBytes, 128U);
+    req.label = static_cast<uint64_t>(VfsOp::Rename);
+    EXPECT_EQ(VotedVfsProxy::classifyVfsReqSlice(req).dataBytes, kIpcPathMax);
+    EXPECT_EQ(VotedVfsProxy::classifyVfsReplySlice(static_cast<uint64_t>(VfsOp::Stat), 0LL).dataBytes,
+        sizeof(victorios::ipc::StatExtMeta));
+
+    VfsOutboundReplayLog<8U, 4U> log {};
+    int16_t slot = -1;
+    VfsOutboundRecordSpec spec {};
+    spec.target       = VfsOutboundTarget::Driver;
+    spec.req.label    = static_cast<uint64_t>(DriverOp::RtcRead);
+    spec.replyDataLen = 12U;
+    ASSERT_TRUE(log.recordCall(spec, slot));
+    EXPECT_EQ(slot, 0);
+    log.reset();
+    EXPECT_EQ(log.recordedCount(), 0U);
+    EXPECT_EQ(log.usedDataSlots(), 0U);
+    spec.req.label    = static_cast<uint64_t>(DriverOp::ConsolePoll);
+    spec.replyDataLen = 0U;
+    ASSERT_TRUE(log.recordCall(spec, slot));
+    EXPECT_EQ(slot, -1);
+    log.beginReplay();
+    VfsOutboundReplayResult out {};
+    EXPECT_TRUE(log.matchReplay(VfsOutboundTarget::Driver, spec.req, 0U, out));
+}
+
 } // namespace

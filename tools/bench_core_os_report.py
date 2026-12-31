@@ -138,6 +138,7 @@ def check_compare_env(
     cur_kvm: bool,
     cur_env: dict[str, Any],
     base_report: dict[str, Any],
+    cur_profile: str = "",
 ) -> list[str]:
     """Return environment mismatches between current settings and a baseline JSON."""
     mismatches: list[str] = []
@@ -147,6 +148,9 @@ def check_compare_env(
     base_kvm = bool(base_report.get("kvm", False))
     if base_kvm != cur_kvm:
         mismatches.append(f"kvm: baseline={base_kvm} vs current={cur_kvm}")
+    base_profile = base_report.get("reliability_profile")
+    if cur_profile and isinstance(base_profile, str) and base_profile and base_profile != cur_profile:
+        mismatches.append(f"reliability_profile: baseline={base_profile!r} vs current={cur_profile!r}")
 
     base_env = base_report.get("host_env")
     if not isinstance(base_env, dict):
@@ -198,13 +202,17 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
             "mb_per_s": round(statistics.median(read_mb_per_s(i) for i in items), 3),
             "rc": max(abs(i["rc"]) for i in items),
         }
-    return {
+    agg: dict[str, Any] = {
         "boot_to_userspace_ms": round(statistics.median(r["boot_to_userspace_ms"] for r in runs), 3),
         "total_wall_ms": round(statistics.median(r["total_wall_ms"] for r in runs), 3),
         "passed": runs[0]["passed"],
         "failed": max(r["failed"] for r in runs),
         "benchmarks": agg_bench,
     }
+    telemetry = runs[-1].get("assurance_telemetry")
+    if isinstance(telemetry, dict):
+        agg["assurance_telemetry"] = telemetry
+    return agg
 
 
 def _print_report_header(
@@ -212,7 +220,12 @@ def _print_report_header(
     cross_host_mismatches: list[str] | None,
 ) -> None:
     """Print the benchmark summary header and any cross-host warnings."""
-    print(f"VictoriOS Core OS Benchmark Report (git={report['git_head']}, smp={report['smp']}, runs={report['runs']})")
+    profile = report.get("reliability_profile")
+    profile_suffix = f", profile={profile}" if isinstance(profile, str) and profile else ""
+    print(
+        f"VictoriOS Core OS Benchmark Report "
+        f"(git={report['git_head']}, smp={report['smp']}, runs={report['runs']}{profile_suffix})"
+    )
     env = report.get("host_env")
     if isinstance(env, dict):
         print(
@@ -295,6 +308,45 @@ def _print_single_table(report: dict[str, Any]) -> None:
         )
 
 
+def _print_assurance_telemetry(report: dict[str, Any]) -> None:
+    """Print live EDAC and redundancy telemetry captured after assurance benchmarks."""
+    telemetry = report.get("assurance_telemetry")
+    if not isinstance(telemetry, dict) or not telemetry:
+        return
+    parts = [f"{key}={value}" for key, value in telemetry.items()]
+    print("\nAssurance telemetry: " + ", ".join(parts))
+
+
+def _format_host_codec_row(name: str, cur: dict[str, Any], base_codecs: dict[str, Any]) -> str:
+    """Format one row of the native host codec benchmark table."""
+    mb_str = f"{cur['mb_per_s']:.2f}" if cur["bytes_per_op"] > 0 else "-"
+    if not base_codecs:
+        return f"{name:<32} {cur['iters']:>8} {cur['wall_ms']:>10.3f} {cur['ns_per_op']:>11.2f} {mb_str:>10}"
+    old = base_codecs.get(name)
+    valid = bool(old) and cur["ns_per_op"] > 0.0
+    old_ns = f"{old['ns_per_op']:.2f}" if valid else "n/a"
+    speedup = f"{old['ns_per_op'] / cur['ns_per_op']:.2f}x" if valid else "n/a"
+    return f"{name:<32} {cur['iters']:>8} {old_ns:>11} {cur['ns_per_op']:>11.2f} {speedup:>8} {mb_str:>10}"
+
+
+def _print_host_codec_table(report: dict[str, Any], compare: dict[str, Any] | None) -> None:
+    """Print native host EDAC codec and voted-IPC slicing benchmark results."""
+    codecs = report.get("host_codecs")
+    if not isinstance(codecs, dict) or not codecs:
+        return
+    raw_base = compare.get("host_codecs") if isinstance(compare, dict) else None
+    base_codecs = raw_base if isinstance(raw_base, dict) else {}
+    print("\nNative host codec benchmarks (outside TCG):")
+    if base_codecs:
+        header = f"{'Kernel':<32} {'Iters':>8} {'Base ns/op':>11} {'New ns/op':>11} {'Speedup':>8} {'MB/s':>10}"
+    else:
+        header = f"{'Kernel':<32} {'Iters':>8} {'Wall ms':>10} {'ns/op':>11} {'MB/s':>10}"
+    print(header)
+    print("-" * len(header))
+    for name, cur in codecs.items():
+        print(_format_host_codec_row(name, cur, base_codecs))
+
+
 def print_table(
     report: dict[str, Any],
     compare: dict[str, Any] | None = None,
@@ -311,3 +363,6 @@ def print_table(
     if isinstance(ratios, dict) and ratios:
         parts = [f"{k}={v:.2f}" for k, v in ratios.items()]
         print("\nDerived portable ratios: " + ", ".join(parts))
+
+    _print_assurance_telemetry(report)
+    _print_host_codec_table(report, compare)

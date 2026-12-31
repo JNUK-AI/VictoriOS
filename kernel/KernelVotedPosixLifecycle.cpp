@@ -184,6 +184,7 @@ void resetVotedPosixRuntime(const VotedPosixLaunchSpec& spec) noexcept
     __atomic_store_n(&p.activeSlotPml4, 0ULL, __ATOMIC_RELEASE);
     __atomic_store_n(&p.pendingQuarantineMask, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&p.faultPlantedAtomic, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
+    __atomic_store_n(&p.startupReady, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
 }
 
 /// @brief Spawn the isolated Hot-Standby `posix.elf` replica (`slot 1`) and register `EDAC`.
@@ -557,6 +558,7 @@ void reclaimVotedPosixAfterDrain() noexcept
     __atomic_store_n(&p.roundActive, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&p.isLeader, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&p.activeSlotPml4, 0ULL, __ATOMIC_RELEASE);
+    __atomic_store_n(&p.startupReady, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
 }
 
 } // namespace victorios::kernel

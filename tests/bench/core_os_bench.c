@@ -1,6 +1,8 @@
 /// @file core_os_bench.c
 /// @brief Standalone Ring-3 microbenchmark suite for VictoriOS Core OS hot paths.
 
+#include "bench_common.h"
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -28,7 +30,7 @@ static const uint64_t kSysGetTid = 3ULL;
 static const uint64_t kSysGetTicks = 19ULL;
 
 /// @brief Global volatile sink preventing dead-code elimination of benchmark values.
-static volatile uint64_t g_sink = 0ULL;
+volatile uint64_t g_sink = 0ULL;
 
 /// @brief Total passed benchmark count.
 static int g_passed = 0;
@@ -43,53 +45,14 @@ static uint8_t g_copySrc[65536];
 static uint8_t g_copyDst[65536];
 
 /// @brief Static 4 KiB buffer for file and pipe I/O benchmarks.
-static uint8_t g_ioBuf[4096];
+uint8_t g_ioBuf[4096];
 
 /// @brief Static 4 KiB receive buffer for file and pipe I/O benchmarks.
-static uint8_t g_ioRxBuf[4096];
-
-/// @brief Read serialized `RDTSC` timestamp before a benchmark window.
-/// @return 64-bit hardware timestamp counter value.
-static inline uint64_t readTscStart(void)
-{
-    uint32_t lo = 0U;
-    uint32_t hi = 0U;
-    asm volatile("lfence\n\trdtsc" : "=a"(lo), "=d"(hi) : : "memory");
-    return ((uint64_t)hi << 32) | (uint64_t)lo;
-}
-
-/// @brief Read serialized `RDTSC` timestamp after a benchmark window.
-/// @return 64-bit hardware timestamp counter value.
-static inline uint64_t readTscEnd(void)
-{
-    uint32_t lo = 0U;
-    uint32_t hi = 0U;
-    asm volatile("lfence\n\trdtsc" : "=a"(lo), "=d"(hi) : : "memory");
-    return ((uint64_t)hi << 32) | (uint64_t)lo;
-}
-
-/// @brief Invoke a 3-argument Ring-0 system call using System V AMD64 ABI registers.
-/// @param number Syscall number passed in `RAX`.
-/// @param arg0 First argument passed in `RDI`.
-/// @param arg1 Second argument passed in `RSI`.
-/// @param arg2 Third argument passed in `RDX`.
-/// @return Signed 64-bit kernel return code.
-static inline int64_t rawSyscall3(uint64_t number, uint64_t arg0, uint64_t arg1, uint64_t arg2)
-{
-    int64_t result = (int64_t)number;
-    uint64_t rdiVal = arg0;
-    uint64_t rsiVal = arg1;
-    uint64_t rdxVal = arg2;
-    asm volatile("syscall"
-        : "+a"(result), "+D"(rdiVal), "+S"(rsiVal), "+d"(rdxVal)
-        :
-        : "rcx", "r8", "r9", "r10", "r11", "memory");
-    return result;
-}
+uint8_t g_ioRxBuf[4096];
 
 /// @brief Emit the start marker for one benchmark.
 /// @param name Benchmark identifier string.
-static void benchStart(const char* name)
+void benchStart(const char* name)
 {
     printf("[BENCH] START %s\n", name);
     fflush(stdout);
@@ -101,7 +64,7 @@ static void benchStart(const char* name)
 /// @param totalCycles Elapsed `RDTSC` cycles across all timed iterations.
 /// @param bytesPerOp Bytes processed per iteration, or 0 for latency tests.
 /// @param rc Zero on success, non-zero on failure.
-static void benchReport(
+void benchReport(
     const char* name, uint64_t iters, uint64_t totalCycles, uint64_t bytesPerOp, int rc)
 {
     const uint64_t perOp = iters > 0ULL ? (totalCycles / iters) : 0ULL;
@@ -120,7 +83,7 @@ static void benchReport(
 /// @param buf Source byte buffer.
 /// @param len Exact byte count to write.
 /// @return Zero on success, or `-1` on error.
-static int writeAll(int fd, const void* buf, size_t len)
+int writeAll(int fd, const void* buf, size_t len)
 {
     const uint8_t* ptr = (const uint8_t*)buf;
     size_t done = 0U;
@@ -143,7 +106,7 @@ static int writeAll(int fd, const void* buf, size_t len)
 /// @param buf Destination byte buffer.
 /// @param len Exact byte count to read.
 /// @return Zero on success, or `-1` on EOF or error.
-static int readAll(int fd, void* buf, size_t len)
+int readAll(int fd, void* buf, size_t len)
 {
     uint8_t* ptr = (uint8_t*)buf;
     size_t done = 0U;
@@ -1222,9 +1185,18 @@ static void benchLibcSnprintf(void)
 }
 
 /// @brief Benchmark suite entry point.
+/// @param argc Argument count passed by the kernel loader.
+/// @param argv Argument vector supporting optional `--assurance` flag.
 /// @return Zero when all benchmarks pass, non-zero otherwise.
-int main(void)
+int main(int argc, char** argv)
 {
+    int runAssurance = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] != NULL && strcmp(argv[i], "--assurance") == 0) {
+            runAssurance = 1;
+        }
+    }
+
     for (size_t i = 0U; i < sizeof(g_copySrc); ++i)
         g_copySrc[i] = (uint8_t)(i * 131U + 17U);
     for (size_t i = 0U; i < sizeof(g_ioBuf); ++i)
@@ -1261,6 +1233,10 @@ int main(void)
     benchLibcMemcpy64k();
     benchLibcMemset64k();
     benchLibcSnprintf();
+
+    if (runAssurance != 0) {
+        runAssuranceBenchmarks();
+    }
 
     printf("[BENCH] SUMMARY passed=%d failed=%d\n", g_passed, g_failed);
     fflush(stdout);

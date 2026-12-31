@@ -25,6 +25,14 @@ int main()
     VICTORIOS_VERIFY_ASSERT(victorios::mm::Crc32c::compute(sample, 9U) == 0xE3069283U);
     VICTORIOS_VERIFY_ASSERT(victorios::mm::Crc32c::compute(nullptr, 0U) == 0U);
     VICTORIOS_VERIFY_ASSERT(victorios::mm::Crc32c::computePage4K(nullptr) == 0U);
+    const uint64_t sampleWords[1] { 0x3837363534333231ULL };
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::mm::Crc32c::computeWords(sampleWords, 1U) == victorios::mm::Crc32c::compute(sample, 8U));
+    VICTORIOS_VERIFY_ASSERT(victorios::mm::Crc32c::stepWord32(0xFFFFFFFFU, 0x34333231U) != 0U);
+    uint64_t zeroWord = 0ULL;
+    uint8_t zeroEcc   = victorios::mm::SecDed64::encode(0ULL);
+    VICTORIOS_VERIFY_ASSERT(zeroEcc == 0U);
+    VICTORIOS_VERIFY_ASSERT(victorios::mm::SecDed64::decode(zeroWord, zeroEcc) == victorios::mm::EdacStatus::Clean);
 
     // Bounded symbolic data word keeps ESBMC Z3 fast (universal 2^64 proof lives in edac_codecs_proof.py).
     uint64_t data = 0xA5A55A5A12345678ULL ^ static_cast<uint64_t>(__VERIFIER_nondet_uint() & 0xFFU);

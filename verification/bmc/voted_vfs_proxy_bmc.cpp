@@ -104,6 +104,11 @@ int main()
     VICTORIOS_VERIFY_ASSERT(vp.inSimplexMode() && vp.stateOf(0U) == victorios::sys::VotedReplicaState::SimplexSafe);
     VICTORIOS_VERIFY_ASSERT(vp.stateOf(1U) == victorios::sys::VotedReplicaState::Quarantined);
 
+    const victorios::sys::IpcBufSlice vfsReqSlice = victorios::sys::VotedVfsProxy::classifyVfsReqSlice(okMsg);
+    VICTORIOS_VERIFY_ASSERT(!vfsReqSlice.usePath && vfsReqSlice.copyCredsTail && (vfsReqSlice.dataBytes == 0U));
+    const victorios::sys::IpcBufSlice vfsRepSlice
+        = victorios::sys::VotedVfsProxy::classifyVfsReplySlice(okMsg.label, 2LL);
+    VICTORIOS_VERIFY_ASSERT(!vfsRepSlice.usePath && (vfsRepSlice.dataBytes == 2U));
     vp.reset();
     VICTORIOS_VERIFY_ASSERT(!vp.isActive() && vp.replicaCount() == 0U && vp.votedRounds() == 0ULL);
 

@@ -563,8 +563,15 @@ set(KERNEL_HEADER_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/DispatchGuards.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/Entropy.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/InitSupervision.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/RedundancyConfig.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/RedundancyGroup.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/RedundancyVoter.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/SignalState.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/sys/SignalSyscallOps.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/StandbyFailover.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/VotedIpcProxy.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/VotedPosixProxy.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/sys/VotedVfsProxy.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/types/Freestanding.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/types/Ownership.hpp"
 )
@@ -2007,6 +2014,36 @@ add_custom_command(
 )
 
 add_custom_target(esp_image ALL DEPENDS "${ESP_IMG}")
+
+# ---------------------------------------------------------------------------
+# On-Demand Reliability Preset Benchmarks
+# ---------------------------------------------------------------------------
+add_custom_target(bench_extreme_assurance
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_core_os.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+        --reliability-profile extreme_assurance
+        --smp 1
+        --runs 3
+        --skip-selftests
+        --save "${CMAKE_BINARY_DIR}/benchmarks/extreme_assurance_smp1.json"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/bench_core_os.py"
+        --build-dir "${CMAKE_BINARY_DIR}"
+        --reliability-profile extreme_assurance
+        --smp 4
+        --runs 3
+        --skip-selftests
+        --save "${CMAKE_BINARY_DIR}/benchmarks/extreme_assurance_smp4.json"
+    DEPENDS
+        esp_image
+        disk_image
+        m5_userspace_modules
+        victorios_libc
+        "${NATIVE_LIBC_PIC_A}"
+        "${CRT0_PIC_O}"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Running extreme_assurance SMP-1 and SMP-4 benchmark suites"
+    VERBATIM
+)
 
 # ---------------------------------------------------------------------------
 # CTest Registration

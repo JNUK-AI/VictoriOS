@@ -193,6 +193,8 @@ struct VotedPosixStorage {
     uint8_t pendingQuarantineMask { 0U };
     /// @brief Atomic flag recording that a live scrub fault was planted once.
     uint8_t faultPlantedAtomic { 0U };
+    /// @brief Atomic flag caching that both `posix.elf` replicas finished startup.
+    uint8_t startupReady { 0U };
 };
 
 /// @brief Zero-initialised large kernel buffers stored in `.bss` to keep `kernel.elf` compact.
@@ -261,6 +263,8 @@ struct KernelBssStorage {
     uint64_t votedVfsBlkBufFrameIds[4] {};
     /// @brief Private per-replica endpoint IDs for replicated `vfs.elf` slots (`0..3`).
     uint64_t votedVfsEpIds[4] {};
+    /// @brief Atomic flag caching that all replicated `vfs.elf` slots finished startup.
+    uint8_t votedVfsStartupReady { 0U };
     /// @brief Per-round outbound `drv.elf`/`blk.elf` replay log for replicated `vfs.elf`.
     victorios::sys::VfsOutboundReplayLog<> votedVfsOutboundLog {};
     /// @brief Companion reply payload buffers backing `votedVfsOutboundLog`.

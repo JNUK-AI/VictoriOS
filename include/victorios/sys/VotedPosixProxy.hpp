@@ -2,6 +2,7 @@
 
 #include "victorios/abi/Syscall.hpp"
 #include "victorios/mm/EdacCodecs.hpp"
+#include "victorios/sys/VotedVfsProxy.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -539,6 +540,106 @@ public:
         return m_simplexFallback;
     }
 
+    /// @brief Return true when a sender badge maps to the 128-slot `M6` client buffer pool.
+    /// @param badge Sender capability badge.
+    /// @return True when the caller is a pooled Milestone 6 client.
+    static constexpr bool isPooledClientBadge(uint64_t badge) noexcept
+    {
+        return (badge >= 0x100ULL) && (badge < (0x100ULL + 128ULL));
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for an incoming `PosixOp` request.
+    /// @param req Incoming `PosixOp` request message.
+    /// @param isM6Caller True when the sender uses a pooled Milestone 6 badge.
+    /// @return Minimal `IpcBufSlice` covering all request bytes read by `posix.elf`.
+    static constexpr IpcBufSlice classifyPosixReqSlice(const victorios::abi::IpcMessage& req, bool isM6Caller) noexcept
+    {
+        using victorios::ipc::PosixOp;
+        const PosixOp op = static_cast<PosixOp>(req.label);
+        constexpr PosixOp kEmptyReq[] { PosixOp::GetPid, PosixOp::GetPpid, PosixOp::GetCreds, PosixOp::Close,
+            PosixOp::Dup, PosixOp::Dup2, PosixOp::Pipe, PosixOp::Lseek, PosixOp::Fcntl, PosixOp::Isatty, PosixOp::Fstat,
+            PosixOp::Read, PosixOp::Pread, PosixOp::Fchdir, PosixOp::Fchmod, PosixOp::Fchown, PosixOp::Fsync,
+            PosixOp::Fork, PosixOp::WaitPid, PosixOp::Kill, PosixOp::ExitProc, PosixOp::RegisterTid,
+            PosixOp::ReportReaped, PosixOp::Umask, PosixOp::SetCreds, PosixOp::PollFd, PosixOp::Socket, PosixOp::Listen,
+            PosixOp::Accept, PosixOp::SockRecv, PosixOp::SockShutdown, PosixOp::SockName, PosixOp::PeerName,
+            PosixOp::SocketPair, PosixOp::Sync, PosixOp::GetCwd, PosixOp::GetFdPath, PosixOp::GetHostname,
+            PosixOp::MqClose, PosixOp::SemClose, PosixOp::PosixSemCtl, PosixOp::MqNotify, PosixOp::MqWaiter,
+            PosixOp::SigQueueVal, PosixOp::SetNoCldWait, PosixOp::SetWallClock, PosixOp::PollEpochMap,
+            PosixOp::FbGetMapCap, PosixOp::Shutdown };
+        if (isPosixOpIn(op, kEmptyReq))
+            return IpcBufSlice {};
+        constexpr PosixOp kPathReq[] { PosixOp::Open, PosixOp::Stat, PosixOp::Lstat, PosixOp::Mkdir, PosixOp::Unlink,
+            PosixOp::Rmdir, PosixOp::Chdir, PosixOp::Readlink, PosixOp::Chmod, PosixOp::Chown, PosixOp::Mkfifo,
+            PosixOp::Chroot, PosixOp::Bind, PosixOp::Connect, PosixOp::SetHostname, PosixOp::ShmOpen,
+            PosixOp::ShmUnlink, PosixOp::MqUnlink, PosixOp::SemUnlink, PosixOp::Umount };
+        if (isPosixOpIn(op, kPathReq))
+            return IpcBufSlice { true, false, 0U };
+        if ((op == PosixOp::Write) || (op == PosixOp::Pwrite))
+            return IpcBufSlice { false, false, isM6Caller ? clampData(req.regs[2]) : victorios::ipc::kIpcDataMax };
+        if (op == PosixOp::SockSend) {
+            return IpcBufSlice { isM6Caller ? (req.regs[3] != 0ULL) : true, false,
+                isM6Caller ? clampData(req.regs[2]) : victorios::ipc::kIpcDataMax };
+        }
+        return IpcBufSlice { true, false, victorios::ipc::kIpcDataMax };
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for a completed `PosixOp` reply.
+    /// @param req Original `PosixOp` request message.
+    /// @param rep Completed `PosixOp` reply message.
+    /// @param isM6Caller True when the sender uses a pooled Milestone 6 badge.
+    /// @return Minimal `IpcBufSlice` covering all reply bytes written by `posix.elf`.
+    static constexpr IpcBufSlice classifyPosixReplySlice(
+        const victorios::abi::IpcMessage& req, const victorios::abi::IpcMessage& rep, bool isM6Caller) noexcept
+    {
+        using victorios::ipc::PosixOp;
+        const PosixOp op = static_cast<PosixOp>(req.label);
+        if ((op == PosixOp::GetCreds) && isM6Caller && (req.regs[1] == 1ULL))
+            return IpcBufSlice {};
+        constexpr PosixOp kEmptyRep[] { PosixOp::GetPid, PosixOp::GetPpid, PosixOp::Open, PosixOp::Close,
+            PosixOp::Write, PosixOp::Pwrite, PosixOp::Lseek, PosixOp::Dup, PosixOp::Dup2, PosixOp::Pipe, PosixOp::Fcntl,
+            PosixOp::Isatty, PosixOp::Mkdir, PosixOp::Unlink, PosixOp::Rmdir, PosixOp::Chdir, PosixOp::Fchdir,
+            PosixOp::Chmod, PosixOp::Fchmod, PosixOp::Chown, PosixOp::Fchown, PosixOp::Fsync, PosixOp::Sync,
+            PosixOp::Fork, PosixOp::WaitPid, PosixOp::Kill, PosixOp::ExitProc, PosixOp::RegisterTid,
+            PosixOp::ReportReaped, PosixOp::Umask, PosixOp::SetCreds, PosixOp::PollFd, PosixOp::Socket, PosixOp::Listen,
+            PosixOp::Connect, PosixOp::SockSend, PosixOp::SockShutdown, PosixOp::SocketPair, PosixOp::SetHostname,
+            PosixOp::Chroot, PosixOp::ShmOpen, PosixOp::ShmUnlink, PosixOp::MqClose, PosixOp::MqUnlink,
+            PosixOp::SemClose, PosixOp::SemUnlink, PosixOp::PosixSemCtl, PosixOp::MqNotify, PosixOp::MqWaiter,
+            PosixOp::SigQueueVal, PosixOp::SetNoCldWait, PosixOp::SetWallClock, PosixOp::PollEpochMap,
+            PosixOp::FbGetMapCap, PosixOp::Umount, PosixOp::Shutdown };
+        if (isPosixOpIn(op, kEmptyRep))
+            return IpcBufSlice {};
+        return classifyPosixPathReply(op, rep.regs[0]);
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for an outbound `posix.elf` request.
+    /// @param target Downstream target (`Vfs`, `Net`, or `Init`).
+    /// @param req Outbound request message.
+    /// @return Minimal `IpcBufSlice` covering request bytes read by the downstream server.
+    static constexpr IpcBufSlice classifyOutboundReqSlice(
+        PosixOutboundTarget target, const victorios::abi::IpcMessage& req) noexcept
+    {
+        if (target == PosixOutboundTarget::Vfs)
+            return VotedVfsProxy::classifyVfsReqSlice(req);
+        if (target == PosixOutboundTarget::Net)
+            return VotedIpcProxy::classifyNetReqSlice(req);
+        return IpcBufSlice {};
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for an outbound `posix.elf` reply.
+    /// @param target Downstream target (`Vfs`, `Net`, or `Init`).
+    /// @param opLabel Original outbound opcode label.
+    /// @param repReg0 First reply register (`rep.regs[0]`).
+    /// @return Minimal `IpcBufSlice` covering reply bytes written by the downstream server.
+    static constexpr IpcBufSlice classifyOutboundReplySlice(
+        PosixOutboundTarget target, uint64_t opLabel, int64_t repReg0) noexcept
+    {
+        if (target == PosixOutboundTarget::Vfs)
+            return VotedVfsProxy::classifyVfsReplySlice(opLabel, repReg0);
+        if (target == PosixOutboundTarget::Net)
+            return VotedIpcProxy::classifyNetReplySlice(opLabel, repReg0);
+        return IpcBufSlice {};
+    }
+
     /// @brief Compute a deterministic `CRC32C` digest over reply registers and client buffer digest.
     /// @param reply Outgoing `IPC` reply message.
     /// @param bufCrc `CRC32C` digest of reply payload bytes inside `clientBuf`.
@@ -552,6 +653,60 @@ public:
     }
 
 private:
+    /// @brief Clamp a raw byte length to `kIpcDataMax`.
+    /// @param raw Unclamped byte count.
+    /// @return Clamped byte count.
+    static constexpr size_t clampData(uint64_t raw) noexcept
+    {
+        return raw < victorios::ipc::kIpcDataMax ? static_cast<size_t>(raw) : victorios::ipc::kIpcDataMax;
+    }
+
+    /// @brief Return true when `op` appears in a fixed `PosixOp` table.
+    /// @tparam N Table element count.
+    /// @param op Candidate opcode.
+    /// @param table Fixed list of matching opcodes.
+    /// @return True when matched.
+    template <size_t N>
+    static constexpr bool isPosixOpIn(victorios::ipc::PosixOp op, const victorios::ipc::PosixOp (&table)[N]) noexcept
+    {
+        for (size_t i = 0U; i < N; ++i) {
+            if (table[i] == op)
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Classify data-bearing, path-bearing, or unknown `PosixOp` replies.
+    /// @param op Decoded `PosixOp` opcode.
+    /// @param reg0 Raw first reply register.
+    /// @return Minimal `IpcBufSlice` covering reply bytes written by `posix.elf`.
+    static constexpr IpcBufSlice classifyPosixPathReply(victorios::ipc::PosixOp op, uint64_t reg0) noexcept
+    {
+        using victorios::ipc::PosixOp;
+        const int64_t rc0 = static_cast<int64_t>(reg0);
+        constexpr PosixOp kStatRep[] { PosixOp::Stat, PosixOp::Lstat, PosixOp::Fstat };
+        if (isPosixOpIn(op, kStatRep))
+            return IpcBufSlice { false, false, (rc0 == 0LL) ? sizeof(victorios::ipc::StatExtMeta) : 0U };
+        constexpr PosixOp kReadRep[] { PosixOp::Read, PosixOp::Pread, PosixOp::Readlink };
+        if (isPosixOpIn(op, kReadRep))
+            return IpcBufSlice { false, false, (rc0 > 0LL) ? clampData(reg0) : 0U };
+        if (op == PosixOp::SockRecv)
+            return IpcBufSlice { rc0 >= 0LL, false, (rc0 > 0LL) ? clampData(reg0) : 0U };
+        if (op == PosixOp::Bind)
+            return IpcBufSlice { rc0 == 0LL, false, 0U };
+        constexpr PosixOp kPathRep[] {
+            PosixOp::Accept,
+            PosixOp::SockName,
+            PosixOp::PeerName,
+            PosixOp::GetCwd,
+            PosixOp::GetFdPath,
+            PosixOp::GetHostname,
+        };
+        if (isPosixOpIn(op, kPathRep))
+            return IpcBufSlice { rc0 >= 0LL, false, 0U };
+        return IpcBufSlice { true, false, victorios::ipc::kIpcDataMax };
+    }
+
     /// @brief Per-slot replication lifecycle state.
     PosixReplicaState m_states[kMaxPosixReplicas] {};
     /// @brief Configured logical service identifier.

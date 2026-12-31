@@ -57,43 +57,45 @@ bool acquireVfsCasLock(bool isRoundLock, victorios::sched::ThreadControlBlock* c
     for (uint32_t spin = 0U; spin < kMaxVfsLockSpins; ++spin) {
         uint8_t expected = 0U;
         if (__atomic_compare_exchange_n(
-                lockPtr, &expected, static_cast<uint8_t>(1U), false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                lockPtr, &expected, static_cast<uint8_t>(1U), false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
             return true;
-        }
-        if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxVfsLockTicks) {
+        if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxVfsLockTicks)
             return false;
+        if ((spin & 31U) != 31U) {
+            asm volatile("pause");
+            continue;
         }
         victorios::sched::ThreadControlBlock* next = nullptr;
         {
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
             next = st.scheduler.scheduleNextForCpu(currentCpuId(), true);
         }
-        if ((next != nullptr) && (next != cur)) {
+        if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
-        } else {
+        else
             asm volatile("pause");
-        }
     }
     return false;
 }
 
-/// @brief Copy one 8 kB `SharedIpcBuffer` between physical frames using the active `HHDM` backend.
+/// @brief Copy active `SharedIpcBuffer` regions between physical frames using the active `HHDM` backend.
 /// @param dstPhys Destination physical base address.
 /// @param srcPhys Source physical base address.
+/// @param slice Active buffer regions to copy.
 /// @return True when both virtual pointers resolved cleanly.
 /// @satisfies VICTORIOS-REDUND-005-04
-bool copyVfsIpcBufPhys(uint64_t dstPhys, uint64_t srcPhys) noexcept
+bool copyVfsIpcBufSlice(uint64_t dstPhys, uint64_t srcPhys, const victorios::sys::IpcBufSlice& slice) noexcept
 {
+    if (slice.empty())
+        return true;
     KernelPageBackend* const backend = kernelState().activePageBackend;
-    if ((backend == nullptr) || (dstPhys == 0ULL) || (srcPhys == 0ULL)) {
+    if ((backend == nullptr) || (dstPhys == 0ULL) || (srcPhys == 0ULL))
         return false;
-    }
-    void* const dst = backend->physToVirt(dstPhys);
-    void* const src = backend->physToVirt(srcPhys);
-    if ((dst == nullptr) || (src == nullptr)) {
+    auto* const dst       = static_cast<victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(dstPhys));
+    const auto* const src = static_cast<const victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(srcPhys));
+    if ((dst == nullptr) || (src == nullptr))
         return false;
-    }
-    __builtin_memcpy(dst, src, sizeof(victorios::ipc::SharedIpcBuffer));
+    slice.copyBetween(*dst, *src);
     return true;
 }
 
@@ -428,27 +430,26 @@ victorios::sys::VoteDecision evaluateVotedVfsDigests(const victorios::sys::Voted
 }
 
 /// @brief Evaluate reply digests, quarantine dissenters/crashers, and commit the winning VFS reply.
+/// @param ctx Active caller request context.
 /// @param plan Active fan-out plan.
-/// @param workerIdx Caller worker buffer index.
 /// @param out Captured voter and standby replies.
 /// @param kernelReply Output winning reply message.
 /// @return Zero on commit or Simplex fallback, or `kErrIo` when quorum failed.
 /// @satisfies VICTORIOS-REDUND-005-05
-int64_t commitVotedVfsDecision(const victorios::sys::VotedIpcPlan& plan, size_t workerIdx, VotedVfsRoundOutputs& out,
-    victorios::ipc::IpcMessage& kernelReply) noexcept
+int64_t commitVotedVfsDecision(const VfsRoundCtx& ctx, const victorios::sys::VotedIpcPlan& plan,
+    VotedVfsRoundOutputs& out, victorios::ipc::IpcMessage& kernelReply) noexcept
 {
     KernelState& st                        = kernelState();
     KernelBssStorage& bss                  = kernelBss();
+    const size_t workerIdx                 = vfsWorkerIndexForBadge(ctx.badge);
     uint8_t qMask                          = 0U;
     uint8_t pMask                          = 0U;
     const victorios::sys::VoteDecision dec = evaluateVotedVfsDigests(plan, out, qMask, pMask);
-    if (qMask != 0U) {
+    if (qMask != 0U)
         __atomic_or_fetch(&st.votedVfsPendingQuarantineMask, qMask, __ATOMIC_RELEASE);
-    }
     if ((dec.outcome != victorios::sys::VoteOutcome::Committed)
-        && (dec.outcome != victorios::sys::VoteOutcome::SimplexFallback)) {
+        && (dec.outcome != victorios::sys::VoteOutcome::SimplexFallback))
         return victorios::abi::kErrIo;
-    }
     if (qMask != 0U) {
         writeKernelConsole(dec.outcome == victorios::sys::VoteOutcome::SimplexFallback
                 ? "[VICTORIOS] Live voted VFS Simplex fallback: OK\n"
@@ -456,9 +457,12 @@ int64_t commitVotedVfsDecision(const victorios::sys::VotedIpcPlan& plan, size_t 
     }
     uint8_t winSlot                               = 0U;
     const victorios::ipc::IpcMessage* const reply = selectVfsReplySlot(plan, dec, pMask, out, winSlot);
-    if ((reply == nullptr) || !copyVfsIpcBufPhys(st.votedVfsCallerBufPhys[workerIdx], bss.votedVfsBufPhys[winSlot])) {
+    if (reply == nullptr)
         return victorios::abi::kErrIo;
-    }
+    const victorios::sys::IpcBufSlice repSlice
+        = victorios::sys::VotedVfsProxy::classifyVfsReplySlice(ctx.req->label, static_cast<int64_t>(reply->regs[0]));
+    if (!copyVfsIpcBufSlice(st.votedVfsCallerBufPhys[workerIdx], bss.votedVfsBufPhys[winSlot], repSlice))
+        return victorios::abi::kErrIo;
     kernelReply = *reply;
     return 0LL;
 }
@@ -480,11 +484,16 @@ int64_t completeSingleVoterVfsRound(const VfsRoundCtx& ctx, const victorios::sys
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         (void)st.votedVfsProxy.shouldInjectSdc(victorios::sys::VfsFaultInjectKind::None);
     }
-    if (out.voterOk[0]
-        && copyVfsIpcBufPhys(st.votedVfsCallerBufPhys[workerIdx], bss.votedVfsBufPhys[plan.voterSlots[0]])) {
-        kernelReply = out.voterReplies[0];
+    const auto copyReply = [&](uint8_t slot, const victorios::ipc::IpcMessage& rep) noexcept {
+        const victorios::sys::IpcBufSlice s
+            = victorios::sys::VotedVfsProxy::classifyVfsReplySlice(ctx.req->label, static_cast<int64_t>(rep.regs[0]));
+        if (!copyVfsIpcBufSlice(st.votedVfsCallerBufPhys[workerIdx], bss.votedVfsBufPhys[slot], s))
+            return false;
+        kernelReply = rep;
+        return true;
+    };
+    if ((out.voterOk[0]) && (copyReply(plan.voterSlots[0], out.voterReplies[0])))
         return 0LL;
-    }
     const uint64_t nowTick = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
     uint8_t qMask          = 0U;
     {
@@ -493,28 +502,24 @@ int64_t completeSingleVoterVfsRound(const VfsRoundCtx& ctx, const victorios::sys
             kVfsGroupServiceId, plan.voterSlots[0], victorios::sys::FaultReason::ProcessExit, nowTick);
         qMask = st.votedVfsProxy.quarantineSlotForEdac(plan.voterSlots[0]);
     }
-    if (qMask != 0U) {
+    if (qMask != 0U)
         __atomic_or_fetch(&st.votedVfsPendingQuarantineMask, qMask, __ATOMIC_RELEASE);
-    }
-    if (plan.standbyCount == 0U) {
+    if (plan.standbyCount == 0U)
         return victorios::abi::kErrIo;
-    }
-    const uint8_t standbySlot = plan.standbySlots[0];
+    const uint8_t standbySlot                  = plan.standbySlots[0];
+    const victorios::sys::IpcBufSlice reqSlice = victorios::sys::VotedVfsProxy::classifyVfsReqSlice(*ctx.req);
     if (!out.standbyOk[0]) {
         bss.votedVfsOutboundLog.reset();
         __atomic_store_n(&st.votedVfsIsLeader, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
         __atomic_store_n(&st.votedVfsActiveSlotPml4, votedVfsThreadForSlot(standbySlot).pml4Physical, __ATOMIC_RELEASE);
         const VfsReplicaCallSpec callSpec { standbySlot, ctx.badge, ctx.allowGrant };
-        out.standbyOk[0] = copyVfsIpcBufPhys(bss.votedVfsBufPhys[standbySlot], st.votedVfsCallerBufPhys[workerIdx])
+        out.standbyOk[0]
+            = copyVfsIpcBufSlice(bss.votedVfsBufPhys[standbySlot], st.votedVfsCallerBufPhys[workerIdx], reqSlice)
             && (callSingleVotedVfsReplica(ctx.cur, callSpec, *ctx.req, out.standbyReplies[0]) == 0LL);
         __atomic_store_n(&st.votedVfsActiveSlotPml4, 0ULL, __ATOMIC_RELEASE);
         __atomic_store_n(&st.votedVfsIsLeader, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     }
-    if (out.standbyOk[0] && copyVfsIpcBufPhys(st.votedVfsCallerBufPhys[workerIdx], bss.votedVfsBufPhys[standbySlot])) {
-        kernelReply = out.standbyReplies[0];
-        return 0LL;
-    }
-    return victorios::abi::kErrIo;
+    return ((out.standbyOk[0]) && (copyReply(standbySlot, out.standbyReplies[0]))) ? 0LL : victorios::abi::kErrIo;
 }
 
 /// @brief Execute one replicated `VfsOp` round across voters and standbys with outbound replay.
@@ -526,9 +531,10 @@ int64_t completeSingleVoterVfsRound(const VfsRoundCtx& ctx, const victorios::sys
 int64_t executeVotedVfsRound(
     const VfsRoundCtx& ctx, const victorios::sys::VotedIpcPlan& plan, victorios::ipc::IpcMessage& kernelReply) noexcept
 {
-    KernelState& st        = kernelState();
-    KernelBssStorage& bss  = kernelBss();
-    const size_t workerIdx = vfsWorkerIndexForBadge(ctx.badge);
+    KernelState& st                            = kernelState();
+    KernelBssStorage& bss                      = kernelBss();
+    const size_t workerIdx                     = vfsWorkerIndexForBadge(ctx.badge);
+    const victorios::sys::IpcBufSlice reqSlice = victorios::sys::VotedVfsProxy::classifyVfsReqSlice(*ctx.req);
     bss.votedVfsOutboundLog.reset();
     __atomic_store_n(&st.votedVfsRoundActive, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
     victorios::types::ScopeExit endRound([&st]() noexcept {
@@ -541,20 +547,18 @@ int64_t executeVotedVfsRound(
     for (uint8_t k = 0U; k < plan.voterCount; ++k) {
         const uint8_t slot   = plan.voterSlots[k];
         const bool runLeader = !haveLeader;
-        if (runLeader) {
+        if (runLeader)
             bss.votedVfsOutboundLog.reset();
-        } else {
+        else
             bss.votedVfsOutboundLog.beginReplay();
-        }
         __atomic_store_n(&st.votedVfsIsLeader, static_cast<uint8_t>(runLeader ? 1U : 0U), __ATOMIC_RELEASE);
         __atomic_store_n(&st.votedVfsActiveSlotPml4, votedVfsThreadForSlot(slot).pml4Physical, __ATOMIC_RELEASE);
         const VfsReplicaCallSpec callSpec { slot, ctx.badge, runLeader && ctx.allowGrant };
-        out.voterOk[k] = copyVfsIpcBufPhys(bss.votedVfsBufPhys[slot], st.votedVfsCallerBufPhys[workerIdx])
+        out.voterOk[k] = copyVfsIpcBufSlice(bss.votedVfsBufPhys[slot], st.votedVfsCallerBufPhys[workerIdx], reqSlice)
             && (callSingleVotedVfsReplica(ctx.cur, callSpec, *ctx.req, out.voterReplies[k]) == 0LL);
         __atomic_store_n(&st.votedVfsActiveSlotPml4, 0ULL, __ATOMIC_RELEASE);
-        if (runLeader && out.voterOk[k]) {
+        if (runLeader && out.voterOk[k])
             haveLeader = true;
-        }
     }
     __atomic_store_n(&st.votedVfsIsLeader, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     for (uint8_t s = 0U; s < plan.standbyCount; ++s) {
@@ -562,14 +566,12 @@ int64_t executeVotedVfsRound(
         bss.votedVfsOutboundLog.beginReplay();
         __atomic_store_n(&st.votedVfsActiveSlotPml4, votedVfsThreadForSlot(slot).pml4Physical, __ATOMIC_RELEASE);
         const VfsReplicaCallSpec callSpec { slot, ctx.badge, false };
-        out.standbyOk[s] = copyVfsIpcBufPhys(bss.votedVfsBufPhys[slot], st.votedVfsCallerBufPhys[workerIdx])
+        out.standbyOk[s] = copyVfsIpcBufSlice(bss.votedVfsBufPhys[slot], st.votedVfsCallerBufPhys[workerIdx], reqSlice)
             && (callSingleVotedVfsReplica(ctx.cur, callSpec, *ctx.req, out.standbyReplies[s]) == 0LL);
         __atomic_store_n(&st.votedVfsActiveSlotPml4, 0ULL, __ATOMIC_RELEASE);
     }
-    if (plan.voterCount == 1U) {
-        return completeSingleVoterVfsRound(ctx, plan, out, kernelReply);
-    }
-    return commitVotedVfsDecision(plan, workerIdx, out, kernelReply);
+    return plan.voterCount == 1U ? completeSingleVoterVfsRound(ctx, plan, out, kernelReply)
+                                 : commitVotedVfsDecision(ctx, plan, out, kernelReply);
 }
 
 /// @brief Fan out `VfsOp::Shutdown` so exactly one replica flushes `ext2` and shuts down `blk`/`drv`.
@@ -659,6 +661,8 @@ bool isVotedVfsSlotReadyOrDone(uint8_t slot) noexcept
 /// @satisfies VICTORIOS-REDUND-005-10
 void waitForVotedVfsReplicasReady(victorios::sched::ThreadControlBlock* cur) noexcept
 {
+    if (__atomic_load_n(&kernelBss().votedVfsStartupReady, __ATOMIC_ACQUIRE) != 0U)
+        return;
     KernelState& st        = kernelState();
     const uint8_t cnt      = __atomic_load_n(&st.votedVfsReplicaCountAtomic, __ATOMIC_ACQUIRE);
     const uint64_t startTk = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
@@ -670,19 +674,21 @@ void waitForVotedVfsReplicasReady(victorios::sched::ThreadControlBlock* cur) noe
                 break;
             }
         }
-        if (allReady || ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxVfsReadyTicks)) {
+        if (allReady) {
+            __atomic_store_n(&kernelBss().votedVfsStartupReady, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
             return;
         }
+        if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxVfsReadyTicks)
+            return;
         victorios::sched::ThreadControlBlock* next = nullptr;
         {
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
             next = st.scheduler.scheduleNextForCpu(currentCpuId(), true);
         }
-        if ((next != nullptr) && (next != cur)) {
+        if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
-        } else {
+        else
             asm volatile("pause");
-        }
     }
 }
 

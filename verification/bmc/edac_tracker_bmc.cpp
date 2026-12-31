@@ -121,14 +121,17 @@ int main()
         victorios::mm::EdacEnforce::ColdSeal, victorios::mm::EdacUePolicy::SigBus, 1U, true };
     const victorios::mm::EdacPageRegSpec repSpec { 0x10000ULL, 0x20000ULL, p1, orig, repPol,
         victorios::mm::EdacDomain::Servers, false };
+    VICTORIOS_VERIFY_ASSERT(!tracker.hasPendingMigrations());
     VICTORIOS_VERIFY_ASSERT(tracker.registerPage(repSpec, backend) == 0);
     VICTORIOS_VERIFY_ASSERT(tracker.findSlot(0x10000ULL, 0x20000ULL) == 0);
 
     // Corrupt primary and verify replica failover heals it and flags migration.
     static_cast<uint64_t*>(backend.physToVirt(p1))[0] ^= 0xFFFFULL;
     VICTORIOS_VERIFY_ASSERT(tracker.verifyAndHealSlot(0U, backend, false) == victorios::mm::EdacStatus::Corrected);
+    VICTORIOS_VERIFY_ASSERT(tracker.hasPendingMigrations());
     VICTORIOS_VERIFY_ASSERT(static_cast<uint64_t*>(backend.physToVirt(p1))[0] == 0ULL);
     VICTORIOS_VERIFY_ASSERT(tracker.completeMigration(0U, p2));
+    VICTORIOS_VERIFY_ASSERT(!tracker.hasPendingMigrations());
     VICTORIOS_VERIFY_ASSERT(tracker.reencodeSlot(0U, backend));
 
     const uint64_t p3 = backend.allocateZeroedFrame();

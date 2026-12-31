@@ -142,4 +142,41 @@ TEST(VotedPosixProxyTest, RecordsReplaysAndBoundsSyscallOutcomes)
     EXPECT_TRUE(log.overflowed());
 }
 
+TEST(VotedPosixProxyTest, ClassifiesPosixAndOutboundSlices)
+{
+    EXPECT_TRUE(VotedPosixProxy::isPooledClientBadge(0x100ULL));
+    EXPECT_TRUE(VotedPosixProxy::isPooledClientBadge(0x17FULL));
+    EXPECT_FALSE(VotedPosixProxy::isPooledClientBadge(0x180ULL));
+    EXPECT_FALSE(VotedPosixProxy::isPooledClientBadge(0x01ULL));
+
+    victorios::abi::IpcMessage req {};
+    victorios::abi::IpcMessage rep {};
+    req.label   = static_cast<uint64_t>(victorios::ipc::PosixOp::GetCreds);
+    req.regs[1] = 1ULL;
+    EXPECT_TRUE(VotedPosixProxy::classifyPosixReqSlice(req, true).empty());
+    EXPECT_TRUE(VotedPosixProxy::classifyPosixReplySlice(req, rep, true).empty());
+    EXPECT_FALSE(VotedPosixProxy::classifyPosixReplySlice(req, rep, false).empty());
+
+    req.label   = static_cast<uint64_t>(victorios::ipc::PosixOp::Write);
+    req.regs[2] = 64ULL;
+    EXPECT_EQ(VotedPosixProxy::classifyPosixReqSlice(req, true).dataBytes, 64U);
+    EXPECT_EQ(VotedPosixProxy::classifyPosixReqSlice(req, false).dataBytes, victorios::ipc::kIpcDataMax);
+    EXPECT_TRUE(VotedPosixProxy::classifyPosixReplySlice(req, rep, true).empty());
+
+    req.label               = static_cast<uint64_t>(victorios::ipc::PosixOp::Readlink);
+    rep.regs[0]             = 12ULL;
+    const IpcBufSlice rlRep = VotedPosixProxy::classifyPosixReplySlice(req, rep, true);
+    EXPECT_FALSE(rlRep.usePath);
+    EXPECT_EQ(rlRep.dataBytes, 12U);
+
+    req.label                = static_cast<uint64_t>(victorios::ipc::NetOp::SendTo);
+    req.regs[1]              = 20ULL;
+    req.regs[2]              = 0ULL;
+    const IpcBufSlice outNet = VotedPosixProxy::classifyOutboundReqSlice(PosixOutboundTarget::Net, req);
+    EXPECT_FALSE(outNet.usePath);
+    EXPECT_EQ(outNet.dataBytes, 20U);
+    EXPECT_TRUE(VotedPosixProxy::classifyOutboundReplySlice(PosixOutboundTarget::Net, req.label, 20LL).empty());
+    EXPECT_TRUE(VotedPosixProxy::classifyOutboundReqSlice(PosixOutboundTarget::Init, req).empty());
+}
+
 } // namespace

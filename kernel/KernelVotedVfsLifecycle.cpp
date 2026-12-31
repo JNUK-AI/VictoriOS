@@ -215,6 +215,7 @@ void resetVotedVfsRuntime(const VotedVfsLaunchSpec& spec) noexcept
     __atomic_store_n(&st.votedVfsWallClockFrozen, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&st.votedVfsPendingQuarantineMask, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&st.votedVfsActiveSlotPml4, 0ULL, __ATOMIC_RELEASE);
+    __atomic_store_n(&kernelBss().votedVfsStartupReady, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     st.votedVfsFrontDoorEpId    = spec.frontDoorEpId;
     st.votedVfsRealDrvEpId      = spec.drvEpId;
     st.votedVfsRealBlkEpId      = spec.blkEpId;
@@ -582,6 +583,7 @@ void reclaimVotedVfsAfterDrain() noexcept
     __atomic_store_n(&st.votedVfsShutdownInProgress, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&st.votedVfsWallClockFrozen, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&st.votedVfsActiveSlotPml4, 0ULL, __ATOMIC_RELEASE);
+    __atomic_store_n(&kernelBss().votedVfsStartupReady, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     kernelBss().votedVfsOutboundLog.reset();
 }
 

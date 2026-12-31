@@ -415,4 +415,54 @@ TEST(EdacTrackerAndStepTest, CoversCodecsMigrationWindowScreenerAndProcFs)
     EXPECT_EQ(tracker.unregisterAddressSpace(0x1000ULL, backend), 2U);
 }
 
+TEST(EdacTest, SlicingCrc32cZeroSecDedAndPendingCount)
+{
+    const uint8_t vec[] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+    EXPECT_EQ(Crc32c::compute(vec, 0U), 0U);
+    EXPECT_EQ(Crc32c::compute(vec, 9U), 0xE3069283U);
+    uint8_t data[64] {};
+    for (size_t i = 0U; i < sizeof(data); ++i)
+        data[i] = static_cast<uint8_t>(i * 13U + 7U);
+    uint64_t words[8] {};
+    __builtin_memcpy(words, data, sizeof(data));
+    for (size_t len : { 1U, 3U, 4U, 7U, 8U, 9U, 64U }) {
+        uint32_t ref = 0xFFFFFFFFU;
+        for (size_t i = 0U; i < len; ++i)
+            ref = Crc32c::stepByte(ref, data[i]);
+        EXPECT_EQ(Crc32c::compute(data, len), ~ref);
+    }
+    EXPECT_EQ(Crc32c::computeWords(words, 8U), Crc32c::compute(data, sizeof(data)));
+
+    uint64_t zWord = 0ULL;
+    uint8_t zEcc   = SecDed64::encode(0ULL);
+    EXPECT_EQ(zEcc, 0U);
+    EXPECT_EQ(SecDed64::decode(zWord, zEcc), EdacStatus::Clean);
+    zWord ^= 1ULL;
+    EXPECT_EQ(SecDed64::decode(zWord, zEcc), EdacStatus::Corrected);
+    EXPECT_EQ(zWord, 0ULL);
+
+    HostEdacBackend backend {};
+    const uint64_t p1 = backend.allocateZeroedFrame();
+    const uint64_t p2 = backend.allocateZeroedFrame();
+    ASSERT_NE(p1, 0ULL);
+    ASSERT_NE(p2, 0ULL);
+    EdacPageTracker<4U> tracker {};
+    EXPECT_FALSE(tracker.hasPendingMigrations());
+    const uint64_t orig = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable;
+    const EdacDomainPolicy secPol { EdacCodec::SecDed64, EdacEnforce::ColdSeal, EdacUePolicy::SigBus, 1U, true };
+    ASSERT_EQ(tracker.registerPage(
+                  EdacPageRegSpec { 0x1000ULL, 0x2000ULL, p1, orig, secPol, EdacDomain::Servers, false }, backend),
+        0);
+    static_cast<uint64_t*>(backend.physToVirt(p1))[0] ^= 1ULL;
+    EXPECT_EQ(tracker.verifyAndHealSlot(0U, backend, false), EdacStatus::Corrected);
+    EXPECT_TRUE(tracker.hasPendingMigrations());
+    EXPECT_TRUE(tracker.completeMigration(0U, p2));
+    EXPECT_FALSE(tracker.hasPendingMigrations());
+    static_cast<uint64_t*>(backend.physToVirt(p2))[0] ^= 1ULL;
+    EXPECT_EQ(tracker.verifyAndHealSlot(0U, backend, false), EdacStatus::Corrected);
+    EXPECT_TRUE(tracker.hasPendingMigrations());
+    EXPECT_TRUE(tracker.unregisterPage(0x1000ULL, 0x2000ULL, backend));
+    EXPECT_FALSE(tracker.hasPendingMigrations());
+}
+
 } // namespace

@@ -49,21 +49,18 @@ uint8_t findPosixSlotByPml4(uint64_t pml4Phys) noexcept
     return victorios::sys::kInvalidPosixReplicaSlot;
 }
 
-/// @brief Compute `CRC32C` over a full `SharedIpcBuffer` physical frame.
+/// @brief Compute `CRC32C` over active `SharedIpcBuffer` regions inside a physical frame.
 /// @param bufPhys Physical frame address.
-/// @return Castagnoli `CRC32C` checksum (returns `0` when unmapped).
+/// @param slice Active buffer regions to checksum.
+/// @return Castagnoli `CRC32C` digest (`0` when empty or unmapped).
 /// @satisfies VICTORIOS-REDUND-007-04
-uint32_t hashPosixBufData(uint64_t bufPhys) noexcept
+uint32_t hashPosixBufSlice(uint64_t bufPhys, const victorios::sys::IpcBufSlice& slice) noexcept
 {
     KernelPageBackend* const backend = kernelState().activePageBackend;
-    if ((bufPhys == 0ULL) || (backend == nullptr)) {
+    if (slice.empty() || (bufPhys == 0ULL) || (backend == nullptr))
         return 0U;
-    }
     const auto* const buf = static_cast<const victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(bufPhys));
-    if (buf == nullptr) {
-        return 0U;
-    }
-    return victorios::mm::Crc32c::compute(buf->data, victorios::ipc::kIpcDataMax);
+    return buf != nullptr ? slice.computeDigest(*buf) : 0U;
 }
 
 /// @brief Acquire the round or outbound POSIX CAS lock with `IF=1`, yielding on contention.
@@ -80,43 +77,45 @@ bool acquirePosixCasLock(bool isRoundLock, victorios::sched::ThreadControlBlock*
     for (uint32_t spin = 0U; spin < kMaxPosixLockSpins; ++spin) {
         uint8_t expected = 0U;
         if (__atomic_compare_exchange_n(
-                lockPtr, &expected, static_cast<uint8_t>(1U), false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                lockPtr, &expected, static_cast<uint8_t>(1U), false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
             return true;
-        }
-        if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxPosixLockTicks) {
+        if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxPosixLockTicks)
             return false;
+        if ((spin & 31U) != 31U) {
+            asm volatile("pause");
+            continue;
         }
         victorios::sched::ThreadControlBlock* next = nullptr;
         {
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
             next = st.scheduler.scheduleNextForCpu(currentCpuId(), true);
         }
-        if ((next != nullptr) && (next != cur)) {
+        if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
-        } else {
+        else
             asm volatile("pause");
-        }
     }
     return false;
 }
 
-/// @brief Copy one 8 kB `SharedIpcBuffer` between physical frames using the active `HHDM` backend.
+/// @brief Copy active `SharedIpcBuffer` regions between physical frames using the active `HHDM` backend.
 /// @param dstPhys Destination physical address.
 /// @param srcPhys Source physical address.
+/// @param slice Active buffer regions to copy.
 /// @return True when copied cleanly.
 /// @satisfies VICTORIOS-REDUND-007-05
-bool copyPosixIpcBufPhys(uint64_t dstPhys, uint64_t srcPhys) noexcept
+bool copyPosixIpcBufSlice(uint64_t dstPhys, uint64_t srcPhys, const victorios::sys::IpcBufSlice& slice) noexcept
 {
+    if (slice.empty())
+        return true;
     KernelPageBackend* const backend = kernelState().activePageBackend;
-    if ((backend == nullptr) || (dstPhys == 0ULL) || (srcPhys == 0ULL)) {
+    if ((backend == nullptr) || (dstPhys == 0ULL) || (srcPhys == 0ULL))
         return false;
-    }
-    void* const dst = backend->physToVirt(dstPhys);
-    void* const src = backend->physToVirt(srcPhys);
-    if ((dst == nullptr) || (src == nullptr)) {
+    auto* const dst       = static_cast<victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(dstPhys));
+    const auto* const src = static_cast<const victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(srcPhys));
+    if ((dst == nullptr) || (src == nullptr))
         return false;
-    }
-    __builtin_memcpy(dst, src, sizeof(victorios::ipc::SharedIpcBuffer));
+    slice.copyBetween(*dst, *src);
     return true;
 }
 
@@ -158,22 +157,24 @@ int64_t callRealPosixDownstream(victorios::sched::ThreadControlBlock* cur, const
         .objectId = route.realEpId,
         .badge    = route.realBadge,
     };
+    const victorios::sys::IpcBufSlice reqSlice
+        = victorios::sys::VotedPosixProxy::classifyOutboundReqSlice(route.target, reqCopy);
     const bool hasBuf = (route.realBufPhys != 0ULL) && (route.replicaBufPhys != 0ULL);
     int64_t rc        = victorios::abi::kErrPipe;
     for (uint8_t attempt = 0U; attempt < 3U; ++attempt) {
         kernelReply = victorios::ipc::IpcMessage {};
-        if (hasBuf) {
+        if (hasBuf)
             // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort shared buffer snapshot
-            (void)copyPosixIpcBufPhys(route.realBufPhys, route.replicaBufPhys);
-        }
+            (void)copyPosixIpcBufSlice(route.realBufPhys, route.replicaBufPhys, reqSlice);
         rc = executeIpcCall(cur, realCap, reqCopy, kernelReply, allowGrant);
-        if (rc != victorios::abi::kErrPipe) {
+        if (rc != victorios::abi::kErrPipe)
             break;
-        }
     }
     if ((rc == 0LL) && hasBuf) {
+        const victorios::sys::IpcBufSlice repSlice = victorios::sys::VotedPosixProxy::classifyOutboundReplySlice(
+            route.target, reqCopy.label, static_cast<int64_t>(kernelReply.regs[0]));
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort shared buffer snapshot
-        (void)copyPosixIpcBufPhys(route.replicaBufPhys, route.realBufPhys);
+        (void)copyPosixIpcBufSlice(route.replicaBufPhys, route.realBufPhys, repSlice);
     }
     return rc;
 }
@@ -189,18 +190,23 @@ int64_t callRealPosixDownstream(victorios::sched::ThreadControlBlock* cur, const
 int64_t recordLeaderPosixOutbound(victorios::sched::ThreadControlBlock* cur, const PosixOutboundRoute& route,
     const victorios::ipc::IpcMessage& reqCopy, victorios::ipc::IpcMessage& kernelReply, bool allowGrant) noexcept
 {
-    VotedPosixStorage& p  = kernelBss().votedPosix;
-    const uint32_t reqCrc = hashPosixBufData(route.replicaBufPhys);
-    const int64_t rc      = callRealPosixDownstream(cur, route, reqCopy, kernelReply, allowGrant);
-    const bool saveBuf    = (rc == 0LL) && (route.replicaBufPhys != 0ULL);
+    VotedPosixStorage& p = kernelBss().votedPosix;
+    const victorios::sys::IpcBufSlice reqSlice
+        = victorios::sys::VotedPosixProxy::classifyOutboundReqSlice(route.target, reqCopy);
+    const uint32_t reqCrc                      = hashPosixBufSlice(route.replicaBufPhys, reqSlice);
+    const int64_t rc                           = callRealPosixDownstream(cur, route, reqCopy, kernelReply, allowGrant);
+    const victorios::sys::IpcBufSlice repSlice = (rc == 0LL)
+        ? victorios::sys::VotedPosixProxy::classifyOutboundReplySlice(
+              route.target, reqCopy.label, static_cast<int64_t>(kernelReply.regs[0]))
+        : victorios::sys::IpcBufSlice {};
+    const bool saveBuf                         = (rc == 0LL) && (route.replicaBufPhys != 0ULL) && !repSlice.empty();
     const victorios::sys::PosixOutboundRecordSpec spec { route.target, reqCopy, reqCrc, rc, kernelReply, saveBuf };
     int16_t slot = static_cast<int16_t>(-1);
     if (p.outboundLog.recordCall(spec, slot) && (slot >= 0) && (kernelState().activePageBackend != nullptr)) {
         const auto* const src = static_cast<const victorios::ipc::SharedIpcBuffer*>(
             kernelState().activePageBackend->physToVirt(route.replicaBufPhys));
-        if (src != nullptr) {
-            __builtin_memcpy(&p.outboundData[slot], src, sizeof(victorios::ipc::SharedIpcBuffer));
-        }
+        if (src != nullptr)
+            repSlice.copyBetween(p.outboundData[slot], *src);
     }
     return rc;
 }
@@ -215,16 +221,19 @@ int64_t replayStandbyPosixOutbound(const PosixOutboundRoute& route, const victor
     victorios::ipc::IpcMessage& kernelReply) noexcept
 {
     VotedPosixStorage& p = kernelBss().votedPosix;
+    const victorios::sys::IpcBufSlice reqSlice
+        = victorios::sys::VotedPosixProxy::classifyOutboundReqSlice(route.target, reqCopy);
     victorios::sys::PosixOutboundReplayResult out {};
-    if (!p.outboundLog.matchReplay(route.target, reqCopy, hashPosixBufData(route.replicaBufPhys), out)) {
+    if (!p.outboundLog.matchReplay(route.target, reqCopy, hashPosixBufSlice(route.replicaBufPhys, reqSlice), out))
         return victorios::abi::kErrIo;
-    }
     if (out.hasReplyBuf && (out.dataSlot >= 0) && (route.replicaBufPhys != 0ULL)
         && (kernelState().activePageBackend != nullptr)) {
         auto* const dst = static_cast<victorios::ipc::SharedIpcBuffer*>(
             kernelState().activePageBackend->physToVirt(route.replicaBufPhys));
         if (dst != nullptr) {
-            __builtin_memcpy(dst, &p.outboundData[out.dataSlot], sizeof(victorios::ipc::SharedIpcBuffer));
+            const victorios::sys::IpcBufSlice repSlice = victorios::sys::VotedPosixProxy::classifyOutboundReplySlice(
+                route.target, reqCopy.label, static_cast<int64_t>(out.reply.regs[0]));
+            repSlice.copyBetween(*dst, p.outboundData[out.dataSlot]);
         }
     }
     kernelReply = out.reply;
@@ -238,14 +247,12 @@ int64_t replayStandbyPosixOutbound(const PosixOutboundRoute& route, const victor
 void captureWallClockOutBuffer(const victorios::abi::SyscallFrame* frame, uint8_t* dst) noexcept
 {
     memset(dst, 0, 2U * sizeof(int64_t));
-    if (frame->arg1 != 0ULL) {
+    if (frame->arg1 != 0ULL)
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort syscall out-buffer snapshot
         (void)copyFromUser(dst, frame->arg1, sizeof(int64_t));
-    }
-    if (frame->arg2 != 0ULL) {
+    if (frame->arg2 != 0ULL)
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort syscall out-buffer snapshot
         (void)copyFromUser(dst + sizeof(int64_t), frame->arg2, sizeof(int64_t));
-    }
 }
 
 /// @brief Capture out-buffer bytes written by a leader syscall into `votedPosix.syscallData`.
@@ -293,14 +300,12 @@ void captureSyscallOutBuffer(const victorios::abi::SyscallFrame* frame, int16_t 
 /// @satisfies VICTORIOS-REDUND-007-09
 void replayWallClockOutBuffer(const victorios::abi::SyscallFrame* frame, const uint8_t* src) noexcept
 {
-    if (frame->arg1 != 0ULL) {
+    if (frame->arg1 != 0ULL)
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort syscall out-buffer replay
         (void)copyToUser(frame->arg1, src, sizeof(int64_t));
-    }
-    if (frame->arg2 != 0ULL) {
+    if (frame->arg2 != 0ULL)
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort syscall out-buffer replay
         (void)copyToUser(frame->arg2, src + sizeof(int64_t), sizeof(int64_t));
-    }
 }
 
 /// @brief Replay captured out-buffer bytes into standby user memory.
@@ -390,25 +395,26 @@ bool isVotedPosixSlotReadyOrDone(uint8_t slot) noexcept
 /// @satisfies VICTORIOS-REDUND-007-05
 void waitForVotedPosixReplicasReady(victorios::sched::ThreadControlBlock* cur) noexcept
 {
+    if (__atomic_load_n(&kernelBss().votedPosix.startupReady, __ATOMIC_ACQUIRE) != 0U)
+        return;
     KernelState& st        = kernelState();
     const uint64_t startTk = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
     for (uint32_t spin = 0U; spin < kMaxPosixReadySpins; ++spin) {
         if (isVotedPosixSlotReadyOrDone(0U) && isVotedPosixSlotReadyOrDone(1U)) {
+            __atomic_store_n(&kernelBss().votedPosix.startupReady, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
             return;
         }
-        if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxPosixReadyTicks) {
+        if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxPosixReadyTicks)
             return;
-        }
         victorios::sched::ThreadControlBlock* next = nullptr;
         {
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
             next = st.scheduler.scheduleNextForCpu(currentCpuId(), true);
         }
-        if ((next != nullptr) && (next != cur)) {
+        if ((next != nullptr) && (next != cur))
             switchToThread(cur, next);
-        } else {
+        else
             asm volatile("pause");
-        }
     }
 }
 
@@ -423,8 +429,12 @@ struct PosixRoundCtx {
     uint64_t clientBufPhys { 0ULL };
     /// @brief Request message pointer.
     const victorios::ipc::IpcMessage* req { nullptr };
+    /// @brief Active request buffer regions.
+    victorios::sys::IpcBufSlice reqSlice {};
     /// @brief True when capability grant is permitted for the leader.
     bool allowGrant { false };
+    /// @brief True when the caller uses a pooled Milestone 6 badge.
+    bool isM6Caller { false };
 };
 
 /// @brief Execute one synchronous `IPC` call against a single `posix.elf` replica slot.
@@ -455,26 +465,25 @@ int64_t callSingleVotedPosixReplica(
     return executeIpcCall(ctx.cur, repCap, *ctx.req, reply, allowGrant);
 }
 
-/// @brief Copy a client `SharedIpcBuffer` to or from a kernel round snapshot frame.
+/// @brief Copy active client `SharedIpcBuffer` regions to or from a kernel round snapshot frame.
 /// @param clientBufPhys Caller shared buffer physical address.
 /// @param snap Kernel snapshot buffer (`savedReqBuf` or `leaderRepBuf`).
+/// @param slice Active buffer regions to copy.
 /// @param toClient True to copy `snap -> client`, false to copy `client -> snap`.
 /// @satisfies VICTORIOS-REDUND-007-10
-void copyPosixClientBuf(uint64_t clientBufPhys, victorios::ipc::SharedIpcBuffer& snap, bool toClient) noexcept
+void copyPosixClientBuf(uint64_t clientBufPhys, victorios::ipc::SharedIpcBuffer& snap,
+    const victorios::sys::IpcBufSlice& slice, bool toClient) noexcept
 {
     KernelPageBackend* const backend = kernelState().activePageBackend;
-    if ((clientBufPhys == 0ULL) || (backend == nullptr)) {
+    if (slice.empty() || (clientBufPhys == 0ULL) || (backend == nullptr))
         return;
-    }
-    void* const mapped = backend->physToVirt(clientBufPhys);
-    if (mapped == nullptr) {
+    auto* const mapped = static_cast<victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(clientBufPhys));
+    if (mapped == nullptr)
         return;
-    }
-    if (toClient) {
-        __builtin_memcpy(mapped, &snap, sizeof(victorios::ipc::SharedIpcBuffer));
-    } else {
-        __builtin_memcpy(&snap, mapped, sizeof(victorios::ipc::SharedIpcBuffer));
-    }
+    if (toClient)
+        slice.copyBetween(*mapped, snap);
+    else
+        slice.copyBetween(snap, *mapped);
 }
 
 /// @brief Quarantine a failed `posix.elf` leader slot and return the active leader slot index.
@@ -506,9 +515,8 @@ int64_t runPosixLeaderAttempt(const PosixRoundCtx& ctx, uint8_t& leaderSlot, vic
     KernelState& st      = kernelState();
     VotedPosixStorage& p = kernelBss().votedPosix;
     for (uint8_t attempt = 0U; attempt < victorios::sys::kMaxPosixReplicas; ++attempt) {
-        if (leaderSlot >= victorios::sys::kMaxPosixReplicas) {
+        if (leaderSlot >= victorios::sys::kMaxPosixReplicas)
             return victorios::abi::kErrIo;
-        }
         p.outboundLog.reset();
         p.syscallLog.reset();
         const uint64_t leaderPml4 = leaderSlot == 0U ? st.m6Threads[4].pml4Physical : p.thread.pml4Physical;
@@ -517,17 +525,18 @@ int64_t runPosixLeaderAttempt(const PosixRoundCtx& ctx, uint8_t& leaderSlot, vic
         const int64_t rc = callSingleVotedPosixReplica(ctx, leaderSlot, ctx.allowGrant, leaderReply);
         __atomic_store_n(&p.activeSlotPml4, 0ULL, __ATOMIC_RELEASE);
         if (rc == 0LL) {
-            copyPosixClientBuf(ctx.clientBufPhys, p.leaderRepBuf, false);
-            leaderDigest
-                = victorios::sys::VotedPosixProxy::computeReplyDigest(leaderReply, hashPosixBufData(ctx.clientBufPhys));
+            const victorios::sys::IpcBufSlice repSlice
+                = victorios::sys::VotedPosixProxy::classifyPosixReplySlice(*ctx.req, leaderReply, ctx.isM6Caller);
+            copyPosixClientBuf(ctx.clientBufPhys, p.leaderRepBuf, repSlice, false);
+            leaderDigest = victorios::sys::VotedPosixProxy::computeReplyDigest(
+                leaderReply, hashPosixBufSlice(ctx.clientBufPhys, repSlice));
             return 0LL;
         }
         const uint8_t failedSlot = leaderSlot;
         leaderSlot               = quarantineAndReloadPosixLeader(failedSlot);
-        if ((leaderSlot >= victorios::sys::kMaxPosixReplicas) || (leaderSlot == failedSlot)) {
+        if ((leaderSlot >= victorios::sys::kMaxPosixReplicas) || (leaderSlot == failedSlot))
             return rc;
-        }
-        copyPosixClientBuf(ctx.clientBufPhys, p.savedReqBuf, true);
+        copyPosixClientBuf(ctx.clientBufPhys, p.savedReqBuf, ctx.reqSlice, true);
     }
     return victorios::abi::kErrIo;
 }
@@ -535,34 +544,30 @@ int64_t runPosixLeaderAttempt(const PosixRoundCtx& ctx, uint8_t& leaderSlot, vic
 /// @brief Replay the completed round against the standby replica and quarantine on crash or divergence.
 /// @param ctx Active round context.
 /// @param standbySlot Standby replica slot index.
+/// @param repSlice Active reply buffer regions to compare.
 /// @param leaderDigest Expected deterministic reply digest.
 /// @satisfies VICTORIOS-REDUND-007-05
-void runPosixStandbyVerify(const PosixRoundCtx& ctx, uint8_t standbySlot, uint32_t leaderDigest) noexcept
+void runPosixStandbyVerify(const PosixRoundCtx& ctx, uint8_t standbySlot, const victorios::sys::IpcBufSlice& repSlice,
+    uint32_t leaderDigest) noexcept
 {
     KernelState& st      = kernelState();
     VotedPosixStorage& p = kernelBss().votedPosix;
-    if ((ctx.clientBufPhys != 0ULL) && (st.activePageBackend != nullptr)) {
-        void* const dst = st.activePageBackend->physToVirt(ctx.clientBufPhys);
-        if (dst != nullptr) {
-            __builtin_memcpy(dst, &p.savedReqBuf, sizeof(victorios::ipc::SharedIpcBuffer));
-        }
-    }
+    copyPosixClientBuf(ctx.clientBufPhys, p.savedReqBuf, ctx.reqSlice, true);
     const uint64_t standbyPml4 = standbySlot == 0U ? st.m6Threads[4].pml4Physical : p.thread.pml4Physical;
     __atomic_store_n(&p.isLeader, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
     __atomic_store_n(&p.activeSlotPml4, standbyPml4, __ATOMIC_RELEASE);
     victorios::ipc::IpcMessage standbyReply {};
     const int64_t rc = callSingleVotedPosixReplica(ctx, standbySlot, false, standbyReply);
     __atomic_store_n(&p.activeSlotPml4, 0ULL, __ATOMIC_RELEASE);
-    const uint32_t standbyDigest
-        = victorios::sys::VotedPosixProxy::computeReplyDigest(standbyReply, hashPosixBufData(ctx.clientBufPhys));
+    const uint32_t standbyDigest = victorios::sys::VotedPosixProxy::computeReplyDigest(
+        standbyReply, hashPosixBufSlice(ctx.clientBufPhys, repSlice));
     if ((rc != 0LL) || (standbyDigest != leaderDigest)) {
         bool promoted = false;
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         p.proxy.recordDivergence();
-        if (p.proxy.quarantineSlot(standbySlot, promoted)) {
+        if (p.proxy.quarantineSlot(standbySlot, promoted))
             __atomic_or_fetch(&p.pendingQuarantineMask,
                 static_cast<uint8_t>(1U << static_cast<unsigned int>(standbySlot)), __ATOMIC_RELEASE);
-        }
     }
 }
 
@@ -761,24 +766,26 @@ int64_t executeVotedPosixCall(victorios::sched::ThreadControlBlock* cur, const v
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         leaderSlot = p.proxy.leaderSlot();
     }
-    const uint64_t clientBufPhys = resolveClientBufPhysForBadge(cap.badge);
-    copyPosixClientBuf(clientBufPhys, p.savedReqBuf, false);
+    const uint64_t clientBufPhys               = resolveClientBufPhysForBadge(cap.badge);
+    const bool isM6                            = victorios::sys::VotedPosixProxy::isPooledClientBadge(cap.badge);
+    const victorios::sys::IpcBufSlice reqSlice = victorios::sys::VotedPosixProxy::classifyPosixReqSlice(reqCopy, isM6);
+    copyPosixClientBuf(clientBufPhys, p.savedReqBuf, reqSlice, false);
     __atomic_store_n(&p.roundActive, static_cast<uint8_t>(1U), __ATOMIC_RELEASE);
-    const PosixRoundCtx ctx { cur, cap.badge, clientBufPhys, &reqCopy, allowGrant };
+    const PosixRoundCtx ctx { cur, cap.badge, clientBufPhys, &reqCopy, reqSlice, allowGrant, isM6 };
     uint32_t leaderDigest = 0U;
     const int64_t rc      = runPosixLeaderAttempt(ctx, leaderSlot, kernelReply, leaderDigest);
-    if (rc != 0LL) {
+    if (rc != 0LL)
         return rc;
-    }
+    const victorios::sys::IpcBufSlice repSlice
+        = victorios::sys::VotedPosixProxy::classifyPosixReplySlice(reqCopy, kernelReply, isM6);
     uint8_t standbySlot = victorios::sys::kInvalidPosixReplicaSlot;
     {
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         standbySlot = p.proxy.standbySlot();
     }
-    if ((standbySlot < victorios::sys::kMaxPosixReplicas) && (standbySlot != leaderSlot)) {
-        runPosixStandbyVerify(ctx, standbySlot, leaderDigest);
-    }
-    copyPosixClientBuf(clientBufPhys, p.leaderRepBuf, true);
+    if ((standbySlot < victorios::sys::kMaxPosixReplicas) && (standbySlot != leaderSlot))
+        runPosixStandbyVerify(ctx, standbySlot, repSlice, leaderDigest);
+    copyPosixClientBuf(clientBufPhys, p.leaderRepBuf, repSlice, true);
     victorios::smp::ScopedLockGuard guard(st.redundancyLock);
     p.proxy.recordRoundCompleted();
     return 0LL;

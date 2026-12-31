@@ -279,6 +279,18 @@ int main()
     VICTORIOS_VERIFY_ASSERT(vp.quarantineSlotForEdac(0U) == (1U << 0U));
     VICTORIOS_VERIFY_ASSERT(vp.stateOf(2U) == victorios::sys::VotedReplicaState::ActiveVoter);
     VICTORIOS_VERIFY_ASSERT(vp.quarantineSlotForEdac(1U) == (1U << 1U) && vp.inSimplexMode());
+    const victorios::sys::IpcBufSlice emptyNet = victorios::sys::VotedIpcProxy::classifyNetReqSlice(closeReq);
+    VICTORIOS_VERIFY_ASSERT(emptyNet.empty());
+    const victorios::sys::IpcBufSlice bindRep
+        = victorios::sys::VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(victorios::ipc::NetOp::Bind), 0LL);
+    VICTORIOS_VERIFY_ASSERT(bindRep.usePath && !bindRep.copyCredsTail && (bindRep.dataBytes == 0U));
+    victorios::ipc::SharedIpcBuffer srcBuf {};
+    victorios::ipc::SharedIpcBuffer dstBuf {};
+    srcBuf.path[0] = 'x';
+    bindRep.copyBetween(dstBuf, srcBuf);
+    VICTORIOS_VERIFY_ASSERT(dstBuf.path[0] == 'x');
+    VICTORIOS_VERIFY_ASSERT(bindRep.computeDigest(srcBuf) != 0U);
+    VICTORIOS_VERIFY_ASSERT(emptyNet.computeDigest(srcBuf) == 0U);
     vp.reset();
     VICTORIOS_VERIFY_ASSERT(!vp.isActive() && vp.replicaCount() == 0U && vp.votedRounds() == 0ULL
         && vp.stateOf(0U) == victorios::sys::VotedReplicaState::Unused);

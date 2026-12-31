@@ -19,6 +19,15 @@ import tempfile
 import time
 from typing import Any
 
+from bench_core_os_assurance import (
+    VALID_PROFILES,
+    detect_ramdisk_profile,
+    parse_telemetry_line,
+    resolve_feature_mode,
+    resolve_profile_overrides,
+    run_host_codec_benchmarks,
+    validate_profile_build_compat,
+)
 from bench_core_os_report import (
     BYTES_PER_MB,
     CLANG,
@@ -120,6 +129,10 @@ class BenchRunConfig:
     kvm: bool = False
     runs: int = 1
     skip_selftests: bool = False
+    reliability_profile: str = "build"
+    effective_profile: str = "custom"
+    include_assurance: bool = False
+    run_host_codecs: bool = False
 
 
 @dataclass
@@ -133,6 +146,7 @@ class BenchStreamParser:
     all_done: bool = False
     passed_count: int = 0
     failed_count: int = -1
+    telemetry: dict[str, int | str] | None = None
     recent_lines: list[str] = field(default_factory=list)
 
     def process_line(self, line: str, now: float) -> None:
@@ -151,6 +165,10 @@ class BenchStreamParser:
 
         if m_res := RESULT_RE.search(line):
             self._record_result(m_res, now)
+            return
+
+        if (telem := parse_telemetry_line(line)) is not None:
+            self.telemetry = telem
             return
 
         if m_sum := SUMMARY_RE.search(line):
@@ -187,16 +205,8 @@ class BenchStreamParser:
         }
 
 
-def compile_benchmark(repo_root: pathlib.Path, build_dir: pathlib.Path, bench_dir: pathlib.Path) -> pathlib.Path:
-    """Compile and link the freestanding Core OS benchmark binary."""
-    bench_dir.mkdir(parents=True, exist_ok=True)
-    src = repo_root / "tests" / "bench" / "core_os_bench.c"
-    obj = bench_dir / "core_os_bench.o"
-    elf = bench_dir / "core_os_bench.elf"
-    clang_res = get_clang_resource_dir()
-    libc_inc = repo_root / "libc" / "include"
-    libc_dir = build_dir / "libc"
-
+def _compile_bench_object(src: pathlib.Path, obj: pathlib.Path, libc_inc: pathlib.Path, clang_res: str) -> None:
+    """Compile one freestanding benchmark C source file into an object file."""
     compile_cmd = [
         CLANG,
         *BENCH_COMPILE_FLAGS,
@@ -207,13 +217,32 @@ def compile_benchmark(repo_root: pathlib.Path, build_dir: pathlib.Path, bench_di
     ]
     subprocess.run(compile_cmd, check=True)
 
+
+def compile_benchmark(repo_root: pathlib.Path, build_dir: pathlib.Path, bench_dir: pathlib.Path) -> pathlib.Path:
+    """Compile and link the freestanding Core OS benchmark binary."""
+    bench_dir.mkdir(parents=True, exist_ok=True)
+    bench_src_dir = repo_root / "tests" / "bench"
+    core_obj = bench_dir / "core_os_bench.o"
+    elf = bench_dir / "core_os_bench.elf"
+    clang_res = get_clang_resource_dir()
+    libc_inc = repo_root / "libc" / "include"
+    libc_dir = build_dir / "libc"
+
+    _compile_bench_object(bench_src_dir / "core_os_bench.c", core_obj, libc_inc, clang_res)
+    objects = [str(core_obj)]
+    assurance_src = bench_src_dir / "assurance_bench.c"
+    if assurance_src.is_file():
+        assurance_obj = bench_dir / "assurance_bench.o"
+        _compile_bench_object(assurance_src, assurance_obj, libc_inc, clang_res)
+        objects.append(str(assurance_obj))
+
     link_cmd = [
         LD_LLD,
         *BENCH_LINK_FLAGS,
         "-o", str(elf),
         str(libc_dir / "crti.o"),
         str(libc_dir / "crt0_pic.o"),
-        str(obj),
+        *objects,
         str(libc_dir / "libc_pic.a"),
         str(libc_dir / "crtn.o"),
     ]
@@ -221,40 +250,45 @@ def compile_benchmark(repo_root: pathlib.Path, build_dir: pathlib.Path, bench_di
     return elf
 
 
+def _add_tar_bytes(tar: tarfile.TarFile, name: str, payload: bytes, mode: int) -> None:
+    """Append one in-memory file entry to a USTAR archive."""
+    info = tarfile.TarInfo(name=name)
+    info.size = len(payload)
+    info.mode = mode
+    tar.addfile(info, io.BytesIO(payload))
+
+
 def build_bench_ramdisk(
     src_tar: pathlib.Path,
     bench_elf: pathlib.Path,
     dst_tar: pathlib.Path,
-    skip_selftests: bool = False,
+    config: BenchRunConfig,
 ) -> None:
-    init_script = b'/bin/core_os_bench || exit 1\necho "[BENCH] ALL_DONE"\n'
-    bench_bytes = bench_elf.read_bytes()
+    """Clone `src_tar` with `/bin/core_os_bench`, init script, and optional profile configs."""
+    bench_cmd = "/bin/core_os_bench --assurance" if config.include_assurance else "/bin/core_os_bench"
+    init_script = f'{bench_cmd} || exit 1\necho "[BENCH] ALL_DONE"\n'.encode("utf-8")
+    overrides = resolve_profile_overrides(config.reliability_profile)
+    skipped = {"etc/init.sh", "etc/interactive", "etc/skip_selftests", "bin/core_os_bench"}
+    if overrides is not None:
+        skipped.update({"etc/edac.conf", "etc/redundancy.conf"})
+
     buf = io.BytesIO()
     with tarfile.open(src_tar, "r:*") as zin, tarfile.open(
         fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
     ) as zout:
         for member in zin.getmembers():
-            norm = member.name.lstrip("./")
-            if norm in ("etc/init.sh", "etc/interactive", "etc/skip_selftests", "bin/core_os_bench"):
+            if member.name.lstrip("./") in skipped:
                 continue
             payload = zin.extractfile(member) if member.isfile() else None
             zout.addfile(member, payload)
 
-        bench_info = tarfile.TarInfo(name="bin/core_os_bench")
-        bench_info.size = len(bench_bytes)
-        bench_info.mode = 0o755
-        zout.addfile(bench_info, io.BytesIO(bench_bytes))
-
-        init_info = tarfile.TarInfo(name="etc/init.sh")
-        init_info.size = len(init_script)
-        init_info.mode = 0o755
-        zout.addfile(init_info, io.BytesIO(init_script))
-
-        if skip_selftests:
-            skip_info = tarfile.TarInfo(name="etc/skip_selftests")
-            skip_info.size = 1
-            skip_info.mode = 0o644
-            zout.addfile(skip_info, io.BytesIO(b"\n"))
+        if overrides is not None:
+            _add_tar_bytes(zout, "etc/edac.conf", overrides[0], 0o644)
+            _add_tar_bytes(zout, "etc/redundancy.conf", overrides[1], 0o644)
+        _add_tar_bytes(zout, "bin/core_os_bench", bench_elf.read_bytes(), 0o755)
+        _add_tar_bytes(zout, "etc/init.sh", init_script, 0o755)
+        if config.skip_selftests:
+            _add_tar_bytes(zout, "etc/skip_selftests", b"\n", 0o644)
 
     dst_tar.write_bytes(buf.getvalue())
 
@@ -383,13 +417,16 @@ def run_once(
             f"--- Serial tail ---\n{tail}"
         )
 
-    return {
+    result: dict[str, Any] = {
         "boot_to_userspace_ms": round(parser.boot_to_userspace_ms or 0.0, 3),
         "total_wall_ms": round(total_wall_ms, 3),
         "passed": parser.passed_count,
         "failed": parser.failed_count,
         "benchmarks": parser.results,
     }
+    if parser.telemetry is not None:
+        result["assurance_telemetry"] = parser.telemetry
+    return result
 
 
 def _link_vanguard_submodule(repo_root: pathlib.Path, wt_root: pathlib.Path) -> None:
@@ -422,21 +459,20 @@ def _patch_worktree_linker_paths(wt_root: pathlib.Path) -> None:
         cmake_file.write_text(updated, encoding="utf-8")
 
 
-def _build_worktree(repo_root: pathlib.Path, wt_root: pathlib.Path, rev: str) -> pathlib.Path:
+def _build_worktree(repo_root: pathlib.Path, wt_root: pathlib.Path, rev: str, profile: str = "build") -> pathlib.Path:
     """Create a detached Git worktree and build it with CMake and Ninja."""
     subprocess.run(["git", "worktree", "add", "--detach", str(wt_root), rev], cwd=repo_root, check=True)
     _link_vanguard_submodule(repo_root, wt_root)
     _patch_worktree_linker_paths(wt_root)
     wt_build = wt_root / "build"
-    subprocess.run(
-        [
-            "cmake", "-B", str(wt_build), "-G", "Ninja",
-            "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
-            "-DCMAKE_C_COMPILER=/usr/bin/clang",
-        ],
-        cwd=wt_root,
-        check=True,
-    )
+    cmake_cmd = [
+        "cmake", "-B", str(wt_build), "-G", "Ninja",
+        "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
+        "-DCMAKE_C_COMPILER=/usr/bin/clang",
+    ]
+    if profile in ("performance", "aging_ram", "extreme_assurance"):
+        cmake_cmd.append(f"-DVICTORIOS_RELIABILITY_PROFILE={profile}")
+    subprocess.run(cmake_cmd, cwd=wt_root, check=True)
     build_env = os.environ.copy()
     if "/usr/sbin" not in build_env.get("PATH", "").split(os.pathsep):
         build_env["PATH"] = f"{build_env.get('PATH', '')}{os.pathsep}/usr/sbin"
@@ -467,12 +503,14 @@ def _assemble_report(
     host_env: dict[str, Any],
     agg: dict[str, Any],
 ) -> dict[str, Any]:
-    """Combine run metrics with host metadata and binary sizes."""
+    """Combine run metrics with host metadata, profile state, and binary sizes."""
     return {
         "git_head": git_head,
         "smp": config.smp,
         "kvm": config.kvm,
         "runs": config.runs,
+        "reliability_profile": config.effective_profile,
+        "assurance_enabled": config.include_assurance,
         "host_env": host_env,
         "derived_ratios": compute_derived_ratios(agg["benchmarks"]),
         "binary_sizes_bytes": collect_binary_sizes(build_dir),
@@ -489,19 +527,14 @@ def benchmark_revision(
     """Build and benchmark a Git revision in a temporary worktree."""
     wt_root = pathlib.Path(tempfile.mkdtemp(prefix="victorios-bench-rev-"))
     try:
-        wt_build = _build_worktree(repo_root, wt_root, rev)
+        wt_build = _build_worktree(repo_root, wt_root, rev, config.reliability_profile)
         wt_bench_dir = wt_build / "benchmarks"
         try:
             wt_bench_elf = compile_benchmark(repo_root, wt_build, wt_bench_dir)
         except subprocess.CalledProcessError:
             wt_bench_elf = compile_benchmark(wt_root, wt_build, wt_bench_dir)
         wt_ramdisk = wt_bench_dir / "bench-ramdisk.tar"
-        build_bench_ramdisk(
-            wt_build / "ramdisk.tar",
-            wt_bench_elf,
-            wt_ramdisk,
-            skip_selftests=config.skip_selftests,
-        )
+        build_bench_ramdisk(wt_build / "ramdisk.tar", wt_bench_elf, wt_ramdisk, config)
         wt_runs = _run_passes(wt_build, wt_bench_dir, wt_ramdisk, config, f"baseline rev={rev}")
         agg = aggregate_runs(wt_runs)
         return _assemble_report(get_git_head(wt_root), wt_build, config, host_env, agg)
@@ -544,6 +577,24 @@ def _parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
         action="store_true",
         help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible.",
     )
+    parser.add_argument(
+        "--reliability-profile",
+        choices=VALID_PROFILES,
+        default="build",
+        help="Override ramdisk reliability preset (default: use profile inside build/ramdisk.tar).",
+    )
+    parser.add_argument(
+        "--assurance",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Include Ring-3 EDAC and redundancy microbenchmarks (auto: on for aging_ram/extreme_assurance).",
+    )
+    parser.add_argument(
+        "--host-codecs",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Run native host EDAC codec and IPC slicing benchmarks (auto: on for aging_ram/extreme_assurance).",
+    )
     return parser.parse_args()
 
 
@@ -581,12 +632,13 @@ def _validate_inputs(args: argparse.Namespace, build_dir: pathlib.Path) -> int |
 def _load_compare_data(
     args: argparse.Namespace,
     host_env: dict[str, Any],
+    effective_profile: str,
 ) -> tuple[dict[str, Any] | None, list[str], int | None]:
-    """Load baseline JSON and check host compatibility when --compare is set."""
+    """Load baseline JSON and check host and profile compatibility when --compare is set."""
     if not args.compare:
         return None, [], None
     compare_data = json.loads(pathlib.Path(args.compare).read_text(encoding="utf-8"))
-    mismatches = check_compare_env(args.smp, args.kvm, host_env, compare_data)
+    mismatches = check_compare_env(args.smp, args.kvm, host_env, compare_data, cur_profile=effective_profile)
     if mismatches and not args.allow_cross_host:
         print("Refusing cross-host or mismatched benchmark comparison:", file=sys.stderr)
         for reason in mismatches:
@@ -600,6 +652,36 @@ def _load_compare_data(
     return compare_data, mismatches, None
 
 
+def _build_run_config(args: argparse.Namespace, build_dir: pathlib.Path) -> BenchRunConfig:
+    """Validate profile compatibility and construct the active run configuration."""
+    validate_profile_build_compat(build_dir, args.reliability_profile)
+    effective_profile = (
+        detect_ramdisk_profile(build_dir / "ramdisk.tar")
+        if args.reliability_profile == "build"
+        else args.reliability_profile
+    )
+    return BenchRunConfig(
+        smp=args.smp,
+        timeout_s=args.timeout,
+        kvm=args.kvm,
+        runs=args.runs,
+        skip_selftests=args.skip_selftests,
+        reliability_profile=args.reliability_profile,
+        effective_profile=effective_profile,
+        include_assurance=resolve_feature_mode(args.assurance, effective_profile),
+        run_host_codecs=resolve_feature_mode(args.host_codecs, effective_profile),
+    )
+
+
+def _save_report(report: dict[str, Any], save_target: str) -> None:
+    """Write the JSON benchmark report to disk when `--save` is specified."""
+    if not save_target:
+        return
+    save_path = pathlib.Path(save_target)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    save_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     """Compile, execute, compare, and report Core OS microbenchmarks."""
     repo_root = pathlib.Path(__file__).resolve().parent.parent
@@ -609,35 +691,32 @@ def main() -> int:
     if (err_rc := _validate_inputs(args, build_dir)) is not None:
         return err_rc
 
+    try:
+        config = _build_run_config(args, build_dir)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
     host_env = collect_host_env(kvm=args.kvm)
-    compare_data, cross_host_mismatches, err_rc = _load_compare_data(args, host_env)
+    compare_data, cross_host_mismatches, err_rc = _load_compare_data(args, host_env, config.effective_profile)
     if err_rc is not None:
         return err_rc
 
-    config = BenchRunConfig(
-        smp=args.smp,
-        timeout_s=args.timeout,
-        kvm=args.kvm,
-        runs=args.runs,
-        skip_selftests=args.skip_selftests,
-    )
     if args.compare_rev:
         compare_data = benchmark_revision(repo_root, args.compare_rev, config, host_env)
 
     bench_dir = build_dir / "benchmarks"
     bench_elf = compile_benchmark(repo_root, build_dir, bench_dir)
     bench_ramdisk = bench_dir / "bench-ramdisk.tar"
-    build_bench_ramdisk(build_dir / "ramdisk.tar", bench_elf, bench_ramdisk, skip_selftests=args.skip_selftests)
+    build_bench_ramdisk(build_dir / "ramdisk.tar", bench_elf, bench_ramdisk, config)
 
     runs_data = _run_passes(build_dir, bench_dir, bench_ramdisk, config, "benchmark")
     agg = aggregate_runs(runs_data)
     report = _assemble_report(get_git_head(repo_root), build_dir, config, host_env, agg)
+    if config.run_host_codecs:
+        report["host_codecs"] = run_host_codec_benchmarks(repo_root, build_dir)
 
-    if args.save:
-        save_path = pathlib.Path(args.save)
-        save_path.parent.mkdir(parents=True, exist_ok=True)
-        save_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-
+    _save_report(report, args.save)
     print_table(report, compare_data, cross_host_mismatches=cross_host_mismatches)
     if args.save:
         print(f"\nSaved JSON report to {args.save}")

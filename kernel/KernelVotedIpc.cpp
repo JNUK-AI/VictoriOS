@@ -44,6 +44,10 @@ bool acquireVotedRoundLock(victorios::sched::ThreadControlBlock* cur) noexcept
         if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxVotedRoundLockTicks) {
             return false;
         }
+        if ((spin & 31U) != 31U) {
+            asm volatile("pause");
+            continue;
+        }
         victorios::sched::ThreadControlBlock* next = nullptr;
         {
             victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
@@ -73,23 +77,24 @@ victorios::sys::VotedFaultInjectKind activeVotedFaultKind() noexcept
     return victorios::sys::VotedFaultInjectKind::None;
 }
 
-/// @brief Copy one 8 kB `SharedIpcBuffer` between physical frames using the active `HHDM` backend.
+/// @brief Copy active `SharedIpcBuffer` regions between physical frames using the active `HHDM` backend.
 /// @param dstPhys Destination 4 kB-aligned physical address.
 /// @param srcPhys Source 4 kB-aligned physical address.
+/// @param slice Active buffer regions to copy.
 /// @return True when both virtual mappings resolved cleanly.
 /// @satisfies VICTORIOS-REDUND-004-03
-bool copyIpcBufPhys(uint64_t dstPhys, uint64_t srcPhys) noexcept
+bool copyIpcBufSlice(uint64_t dstPhys, uint64_t srcPhys, const victorios::sys::IpcBufSlice& slice) noexcept
 {
+    if (slice.empty())
+        return true;
     KernelPageBackend* const backend = kernelState().activePageBackend;
-    if ((backend == nullptr) || (dstPhys == 0ULL) || (srcPhys == 0ULL)) {
+    if ((backend == nullptr) || (dstPhys == 0ULL) || (srcPhys == 0ULL))
         return false;
-    }
-    void* const dst = backend->physToVirt(dstPhys);
-    void* const src = backend->physToVirt(srcPhys);
-    if ((dst == nullptr) || (src == nullptr)) {
+    auto* const dst       = static_cast<victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(dstPhys));
+    const auto* const src = static_cast<const victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(srcPhys));
+    if ((dst == nullptr) || (src == nullptr))
         return false;
-    }
-    __builtin_memcpy(dst, src, sizeof(victorios::ipc::SharedIpcBuffer));
+    slice.copyBetween(*dst, *src);
     return true;
 }
 
@@ -204,14 +209,17 @@ int64_t executeHardwarePassthrough(victorios::sched::ThreadControlBlock* cur, ui
         }
         hwReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(hwFd));
     }
-    if (!copyIpcBufPhys(bss.votedNetBufPhys[0][workerIdx], st.votedNetCallerBufPhys[workerIdx])) {
+    const victorios::sys::IpcBufSlice reqSlice = victorios::sys::VotedIpcProxy::classifyNetReqSlice(hwReq);
+    if (!copyIpcBufSlice(bss.votedNetBufPhys[0][workerIdx], st.votedNetCallerBufPhys[workerIdx], reqSlice)) {
         return victorios::abi::kErrFault;
     }
     const int64_t rc = callSingleVotedReplica(cur, 0U, badge, hwReq, kernelReply);
     if (rc != 0LL) {
         return rc;
     }
-    return copyIpcBufPhys(st.votedNetCallerBufPhys[workerIdx], bss.votedNetBufPhys[0][workerIdx])
+    const victorios::sys::IpcBufSlice repSlice
+        = victorios::sys::VotedIpcProxy::classifyNetReplySlice(hwReq.label, static_cast<int64_t>(kernelReply.regs[0]));
+    return copyIpcBufSlice(st.votedNetCallerBufPhys[workerIdx], bss.votedNetBufPhys[0][workerIdx], repSlice)
         ? 0LL
         : victorios::abi::kErrFault;
 }
@@ -229,7 +237,9 @@ int64_t copyVotedReplyToCaller(uint8_t slot, size_t workerIdx, const victorios::
 {
     KernelState& st       = kernelState();
     KernelBssStorage& bss = kernelBss();
-    if (!copyIpcBufPhys(st.votedNetCallerBufPhys[workerIdx], bss.votedNetBufPhys[slot][workerIdx])) {
+    const victorios::sys::IpcBufSlice repSlice
+        = victorios::sys::VotedIpcProxy::classifyNetReplySlice(req.label, static_cast<int64_t>(winReply.regs[0]));
+    if (!copyIpcBufSlice(st.votedNetCallerBufPhys[workerIdx], bss.votedNetBufPhys[slot][workerIdx], repSlice)) {
         return victorios::abi::kErrFault;
     }
     kernelReply = winReply;
@@ -376,14 +386,17 @@ int64_t executeVotedSvrRound(victorios::sched::ThreadControlBlock* cur, uint64_t
     KernelBssStorage& bss  = kernelBss();
     const size_t workerIdx = workerIndexForBadge(badge);
     VotedRoundOutputs out {};
+    const victorios::sys::IpcBufSlice reqSlice = victorios::sys::VotedIpcProxy::classifyNetReqSlice(req);
     for (uint8_t k = 0U; k < plan.voterCount; ++k) {
         const uint8_t slot = plan.voterSlots[k];
-        out.voterOk[k]     = copyIpcBufPhys(bss.votedNetBufPhys[slot][workerIdx], st.votedNetCallerBufPhys[workerIdx])
+        out.voterOk[k]
+            = copyIpcBufSlice(bss.votedNetBufPhys[slot][workerIdx], st.votedNetCallerBufPhys[workerIdx], reqSlice)
             && (callSingleVotedReplica(cur, slot, badge, req, out.voterReplies[k]) == 0LL);
     }
     for (uint8_t s = 0U; s < plan.standbyCount; ++s) {
         const uint8_t slot = plan.standbySlots[s];
-        out.standbyOk[s]   = copyIpcBufPhys(bss.votedNetBufPhys[slot][workerIdx], st.votedNetCallerBufPhys[workerIdx])
+        out.standbyOk[s]
+            = copyIpcBufSlice(bss.votedNetBufPhys[slot][workerIdx], st.votedNetCallerBufPhys[workerIdx], reqSlice)
             && (callSingleVotedReplica(cur, slot, badge, req, out.standbyReplies[s]) == 0LL);
     }
     if (plan.simplexMode && (plan.voterCount == 1U)) {

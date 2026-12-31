@@ -306,4 +306,40 @@ TEST(VotedIpcProxyTest, QuarantineEdacHwCloseAndRecvFromPathDigest)
     EXPECT_FALSE(dA.matchesPayload(dB));
 }
 
+TEST(VotedIpcProxyTest, ClassifiesNetBufferSlicesAndCopiesRegions)
+{
+    using victorios::sys::IpcBufSlice;
+    IpcMessage req {};
+    req.label = static_cast<uint64_t>(NetOp::Socket);
+    EXPECT_TRUE(VotedIpcProxy::classifyNetReqSlice(req).empty());
+    req.label = static_cast<uint64_t>(NetOp::Bind);
+    EXPECT_TRUE(VotedIpcProxy::classifyNetReqSlice(req).usePath);
+    EXPECT_EQ(VotedIpcProxy::classifyNetReqSlice(req).dataBytes, 0U);
+    req.label                   = static_cast<uint64_t>(NetOp::SendTo);
+    req.regs[1]                 = 64ULL;
+    req.regs[2]                 = 0ULL;
+    const IpcBufSlice sendSlice = VotedIpcProxy::classifyNetReqSlice(req);
+    EXPECT_FALSE(sendSlice.usePath);
+    EXPECT_EQ(sendSlice.dataBytes, 64U);
+    EXPECT_TRUE(VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::Bind), 0LL).usePath);
+    EXPECT_TRUE(VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::Bind), -1LL).empty());
+    const IpcBufSlice recvRep = VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::RecvFrom), 32LL);
+    EXPECT_TRUE(recvRep.usePath);
+    EXPECT_EQ(recvRep.dataBytes, 32U);
+    EXPECT_EQ(VotedIpcProxy::classifyNetReplySlice(0x999ULL, 0LL).dataBytes, victorios::ipc::kIpcDataMax);
+
+    victorios::ipc::SharedIpcBuffer src {};
+    victorios::ipc::SharedIpcBuffer dst {};
+    src.path[0]                              = 'P';
+    src.data[0]                              = 0xAAU;
+    src.data[victorios::ipc::kIpcPayloadMax] = 0x55U;
+    const IpcBufSlice credSlice { true, true, 16U };
+    credSlice.copyBetween(dst, src);
+    EXPECT_EQ(dst.path[0], 'P');
+    EXPECT_EQ(dst.data[0], 0xAAU);
+    EXPECT_EQ(dst.data[victorios::ipc::kIpcPayloadMax], 0x55U);
+    EXPECT_NE(credSlice.computeDigest(src), 0U);
+    EXPECT_EQ(IpcBufSlice {}.computeDigest(src), 0U);
+}
+
 } // namespace

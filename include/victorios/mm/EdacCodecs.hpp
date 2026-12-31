@@ -30,19 +30,27 @@ public:
     /// @brief Reflected Castagnoli `CRC32C` generator polynomial.
     static constexpr uint32_t kPolynomial = 0x82F63B78U;
 
-    /// @brief Update a running `CRC32C` state with one input byte using two nibble lookups.
+    /// @brief Update a running `CRC32C` state with one input byte using table lookup.
     /// @param state Running inverted `CRC32C` accumulator.
     /// @param byte Next input byte to fold into the checksum.
     /// @return Updated accumulator value.
     static constexpr uint32_t stepByte(uint32_t state, uint8_t byte) noexcept
     {
-        uint32_t crc = state ^ static_cast<uint32_t>(byte);
-        crc          = (crc >> 4U) ^ kNibbleTable[crc & 0x0FU];
-        crc          = (crc >> 4U) ^ kNibbleTable[crc & 0x0FU];
-        return crc;
+        return (state >> 8U) ^ kTables.t[0][(state ^ static_cast<uint32_t>(byte)) & 0xFFU];
     }
 
-    /// @brief Compute the `CRC32C` checksum of a byte buffer.
+    /// @brief Update a running `CRC32C` state with one little-endian 32-bit word.
+    /// @param state Running inverted `CRC32C` accumulator.
+    /// @param word Next little-endian 32-bit input word.
+    /// @return Updated accumulator value.
+    static constexpr uint32_t stepWord32(uint32_t state, uint32_t word) noexcept
+    {
+        const uint32_t x = state ^ word;
+        return kTables.t[3][x & 0xFFU] ^ kTables.t[2][(x >> 8U) & 0xFFU] ^ kTables.t[1][(x >> 16U) & 0xFFU]
+            ^ kTables.t[0][(x >> 24U) & 0xFFU];
+    }
+
+    /// @brief Compute the `CRC32C` checksum of a byte buffer using slicing-by-4 lookup.
     /// @param data Pointer to input bytes, or `nullptr` for empty input.
     /// @param len Number of bytes to checksum.
     /// @return Final 32-bit `CRC32C` digest, or `0` when `data` is null and `len` is zero.
@@ -50,9 +58,19 @@ public:
     {
         if (data == nullptr)
             return 0U;
-        uint32_t crc = 0xFFFFFFFFU;
-        for (size_t i = 0U; i < len; ++i)
+        uint32_t crc           = 0xFFFFFFFFU;
+        size_t i               = 0U;
+        const size_t wordLimit = len & ~static_cast<size_t>(3U);
+        while (i < wordLimit) {
+            const uint32_t word = static_cast<uint32_t>(data[i]) | (static_cast<uint32_t>(data[i + 1U]) << 8U)
+                | (static_cast<uint32_t>(data[i + 2U]) << 16U) | (static_cast<uint32_t>(data[i + 3U]) << 24U);
+            crc = stepWord32(crc, word);
+            i += 4U;
+        }
+        while (i < len) {
             crc = stepByte(crc, data[i]);
+            ++i;
+        }
         return ~crc;
     }
 
@@ -67,8 +85,8 @@ public:
         uint32_t crc = 0xFFFFFFFFU;
         for (size_t i = 0U; i < wordCount; ++i) {
             const uint64_t word = words[i];
-            for (unsigned int b = 0U; b < 8U; ++b)
-                crc = stepByte(crc, static_cast<uint8_t>((word >> (b * 8U)) & 0xFFULL));
+            crc                 = stepWord32(crc, static_cast<uint32_t>(word & 0xFFFFFFFFULL));
+            crc                 = stepWord32(crc, static_cast<uint32_t>(word >> 32U));
         }
         return ~crc;
     }
@@ -84,25 +102,31 @@ public:
     }
 
 private:
-    /// @brief Precomputed 16-entry nibble lookup table for fast `CRC32C`.
-    static constexpr uint32_t kNibbleTable[16] = {
-        0x00000000U,
-        0x105EC76FU,
-        0x20BD8EDEU,
-        0x30E349B1U,
-        0x417B1DBCU,
-        0x5125DAD3U,
-        0x61C69362U,
-        0x7198540DU,
-        0x82F63B78U,
-        0x92A8FC17U,
-        0xA24BB5A6U,
-        0xB21572C9U,
-        0xC38D26C4U,
-        0xD3D3E1ABU,
-        0xE330A81AU,
-        0xF36E6F75U,
+    /// @brief Slicing-by-4 lookup table container for Castagnoli `CRC32C`.
+    struct SlicingTables {
+        /// @brief Four 256-entry lookup tables indexed by byte lane.
+        uint32_t t[4][256];
     };
+
+    /// @brief Precomputed Slicing-by-4 lookup tables for fast `CRC32C`.
+    static constexpr SlicingTables kTables = []() consteval noexcept {
+        SlicingTables tables {};
+        for (uint32_t i = 0U; i < 256U; ++i) {
+            uint32_t crc = i;
+            for (unsigned int b = 0U; b < 8U; ++b) {
+                crc = ((crc & 1U) != 0U) ? ((crc >> 1U) ^ kPolynomial) : (crc >> 1U);
+            }
+            tables.t[0][i] = crc;
+        }
+        for (uint32_t i = 0U; i < 256U; ++i) {
+            uint32_t crc = tables.t[0][i];
+            for (size_t s = 1U; s < 4U; ++s) {
+                crc            = tables.t[0][crc & 0xFFU] ^ (crc >> 8U);
+                tables.t[s][i] = crc;
+            }
+        }
+        return tables;
+    }();
 };
 
 /// @brief Extended Hamming `(72,64)` single-error correction and double-error detection codec.
@@ -169,10 +193,7 @@ public:
         v ^= v >> 32U;
         v ^= v >> 16U;
         v ^= v >> 8U;
-        v ^= v >> 4U;
-        v ^= v >> 2U;
-        v ^= v >> 1U;
-        return static_cast<uint8_t>(v & 1ULL);
+        return parity8(static_cast<uint8_t>(v & 0xFFULL));
     }
 
     /// @brief Compute even parity (`0` or `1`) across all 8 bits of `value`.
@@ -180,11 +201,9 @@ public:
     /// @return `1` when `value` contains an odd number of set bits, else `0`.
     static constexpr uint8_t parity8(uint8_t value) noexcept
     {
-        unsigned int v = static_cast<unsigned int>(value);
-        v ^= v >> 4U;
-        v ^= v >> 2U;
-        v ^= v >> 1U;
-        return static_cast<uint8_t>(v & 1U);
+        const unsigned int v   = static_cast<unsigned int>(value);
+        const unsigned int nib = (v ^ (v >> 4U)) & 0x0FU;
+        return static_cast<uint8_t>((0x6996U >> nib) & 1U);
     }
 
     /// @brief Encode a 64-bit word into an 8-bit extended Hamming `(72,64)` check byte.
@@ -192,6 +211,8 @@ public:
     /// @return Encoded check byte with Hamming bits in `[6:0]` and overall parity in bit `7`.
     static constexpr uint8_t encode(uint64_t data) noexcept
     {
+        if (data == 0ULL)
+            return 0U;
         unsigned int ecc = 0U;
         for (size_t p = 0U; p < kHammingBits; ++p) {
             if (parity64(data & kParityMasks[p]) != 0U)
@@ -210,11 +231,13 @@ public:
     /// @return `Clean`, `Corrected`, or `Uncorrectable`.
     static constexpr EdacStatus decode(uint64_t& data, uint8_t& ecc) noexcept
     {
+        if ((data == 0ULL) && (ecc == 0U))
+            return EdacStatus::Clean;
         const unsigned int expected = static_cast<unsigned int>(encode(data));
         const unsigned int eccBits  = static_cast<unsigned int>(ecc);
-        const uint8_t syn           = static_cast<uint8_t>((eccBits ^ expected) & 0x7FU);
-        const unsigned int overall
-            = static_cast<unsigned int>(parity64(data)) ^ static_cast<unsigned int>(parity8(ecc));
+        const unsigned int diff     = eccBits ^ expected;
+        const uint8_t syn           = static_cast<uint8_t>(diff & 0x7FU);
+        const unsigned int overall  = static_cast<unsigned int>(parity8(static_cast<uint8_t>(diff)));
         if ((syn == 0U) && (overall == 0U))
             return EdacStatus::Clean;
         if ((syn == 0U) && (overall != 0U)) {

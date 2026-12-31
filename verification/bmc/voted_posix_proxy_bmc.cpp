@@ -72,6 +72,20 @@ int main()
         VICTORIOS_VERIFY_ASSERT((r.retVal == static_cast<int64_t>(rep.regs[0])) && (r.dataLen == 16U));
     }
 
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::VotedPosixProxy::isPooledClientBadge(0x100ULL));
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::VotedPosixProxy::isPooledClientBadge(0x05ULL));
+    victorios::abi::IpcMessage pReq {};
+    pReq.label   = static_cast<uint64_t>(victorios::ipc::PosixOp::GetCreds);
+    pReq.regs[1] = 1ULL;
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::VotedPosixProxy::classifyPosixReqSlice(pReq, true).empty());
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::VotedPosixProxy::classifyPosixReplySlice(pReq, rep, true).empty());
+    const victorios::sys::IpcBufSlice outVfsSlice
+        = victorios::sys::VotedPosixProxy::classifyOutboundReqSlice(victorios::sys::PosixOutboundTarget::Vfs, req);
+    VICTORIOS_VERIFY_ASSERT(outVfsSlice.copyCredsTail);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::VotedPosixProxy::classifyOutboundReplySlice(
+        victorios::sys::PosixOutboundTarget::Init, 0ULL, 0LL)
+                                .empty());
+
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)
     __CPROVER_assert(0, "VANGUARD_VACUITY_PROBE");

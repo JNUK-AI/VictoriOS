@@ -66,6 +66,115 @@ struct VotedSocketMeta {
     }
 };
 
+/// @brief Active byte regions inside an 8 kB `SharedIpcBuffer` for one IPC operation.
+/// @satisfies VICTORIOS-REDUND-004-01
+struct IpcBufSlice {
+    /// @brief Byte size of `MountCompletedEnvelope` immediately preceding `VfsCallerCreds`.
+    static constexpr size_t kMountEnvBytes = 312U;
+    /// @brief Offset of `MountCompletedEnvelope` inside `SharedIpcBuffer::data`.
+    static constexpr size_t kVfsTailOffset = victorios::ipc::kIpcPayloadMax - kMountEnvBytes;
+    /// @brief Combined byte size of `MountCompletedEnvelope` and `VfsCallerCreds`.
+    static constexpr size_t kVfsTailBytes = victorios::ipc::kVfsCallerCredsBytes + kMountEnvBytes;
+    /// @brief True when the 256-byte `SharedIpcBuffer::path` region is used.
+    bool usePath { false };
+    /// @brief True when the `VfsCallerCreds` and mount completion envelope tail is used.
+    bool copyCredsTail { false };
+    /// @brief Leading byte count in `SharedIpcBuffer::data` (`0..kIpcDataMax`).
+    size_t dataBytes { 0U };
+
+    /// @brief Return true when neither `path`, credentials tail, nor `data` bytes are active.
+    /// @return True when zero buffer bytes are used.
+    constexpr bool empty() const noexcept
+    {
+        return !usePath && !copyCredsTail && (dataBytes == 0U);
+    }
+
+    /// @brief Copy active regions of `src` into `dst` without touching inactive payload bytes.
+    /// @param dst Destination shared IPC buffer.
+    /// @param src Source shared IPC buffer.
+    void copyBetween(victorios::ipc::SharedIpcBuffer& dst, const victorios::ipc::SharedIpcBuffer& src) const noexcept
+    {
+        if (usePath)
+            __builtin_memcpy(dst.path, src.path, victorios::ipc::kIpcPathMax);
+        const size_t cap = copyCredsTail ? victorios::ipc::kIpcPayloadMax : victorios::ipc::kIpcDataMax;
+        const size_t n   = dataBytes < cap ? dataBytes : cap;
+        if (n > 0U)
+            __builtin_memcpy(dst.data, src.data, n);
+        if (copyCredsTail)
+            __builtin_memcpy(dst.data + kVfsTailOffset, src.data + kVfsTailOffset, kVfsTailBytes);
+    }
+
+    /// @brief Compute a deterministic `CRC32C` digest over active regions of `buf`.
+    /// @param buf Source shared IPC buffer.
+    /// @return Combined 32-bit digest, or `0` when the slice is empty.
+    uint32_t computeDigest(const victorios::ipc::SharedIpcBuffer& buf) const noexcept
+    {
+        if (empty())
+            return 0U;
+        uint32_t crc = 0xFFFFFFFFU;
+        if (usePath)
+            crc = victorios::mm::Crc32c::stepWord32(crc,
+                victorios::mm::Crc32c::compute(__builtin_bit_cast(const uint8_t*, static_cast<const char*>(buf.path)),
+                    victorios::ipc::kIpcPathMax));
+        const size_t cap = copyCredsTail ? victorios::ipc::kIpcPayloadMax : victorios::ipc::kIpcDataMax;
+        const size_t n   = dataBytes < cap ? dataBytes : cap;
+        if (n > 0U)
+            crc = victorios::mm::Crc32c::stepWord32(crc, victorios::mm::Crc32c::compute(buf.data, n));
+        if (copyCredsTail)
+            crc = victorios::mm::Crc32c::stepWord32(
+                crc, victorios::mm::Crc32c::compute(buf.data + kVfsTailOffset, kVfsTailBytes));
+        return ~crc;
+    }
+
+    /// @brief Return true when `op` appears in a fixed `VfsOp` table.
+    /// @tparam N Table element count.
+    /// @param op Candidate opcode.
+    /// @param table Fixed list of matching opcodes.
+    /// @return True when matched.
+    template <size_t N>
+    static constexpr bool isVfsOpIn(victorios::ipc::VfsOp op, const victorios::ipc::VfsOp (&table)[N]) noexcept
+    {
+        for (size_t i = 0U; i < N; ++i) {
+            if (table[i] == op)
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for an incoming `VfsOp` request.
+    /// @param req Incoming `VfsOp` request message.
+    /// @return Minimal `IpcBufSlice` preserving the 400-byte mount and credentials tail.
+    static constexpr IpcBufSlice forVfsReq(const victorios::abi::IpcMessage& req) noexcept
+    {
+        using victorios::ipc::VfsOp;
+        const VfsOp op = static_cast<VfsOp>(req.label);
+        constexpr VfsOp kCredsOnly[] { VfsOp::Read, VfsOp::Close, VfsOp::PipeCreate, VfsOp::PipeRead, VfsOp::PipeClose,
+            VfsOp::Fstat, VfsOp::ReadDir, VfsOp::ConsoleRead, VfsOp::PipeRef, VfsOp::AddRef, VfsOp::Fchmod,
+            VfsOp::Truncate, VfsOp::GetPath, VfsOp::PipePoll, VfsOp::Sync, VfsOp::RtcRead, VfsOp::Fchown,
+            VfsOp::ConsolePoll, VfsOp::ConsoleSetMode, VfsOp::ConsoleGetWinsize, VfsOp::FbGetInfo, VfsOp::FbSetMode,
+            VfsOp::FbGetMapCap, VfsOp::FbRelease, VfsOp::InputRead, VfsOp::InputPoll, VfsOp::Shutdown };
+        if (isVfsOpIn(op, kCredsOnly))
+            return IpcBufSlice { false, true, 0U };
+        constexpr VfsOp kPathOps[] { VfsOp::Open, VfsOp::Stat, VfsOp::Mkdir, VfsOp::Unlink, VfsOp::Lstat,
+            VfsOp::Readlink, VfsOp::Rmdir, VfsOp::Chmod, VfsOp::Mkfifo, VfsOp::StatFs, VfsOp::Chown, VfsOp::SetChroot,
+            VfsOp::MountUnregister };
+        if (isVfsOpIn(op, kPathOps))
+            return IpcBufSlice { true, true, 0U };
+        if ((op == VfsOp::Symlink) || (op == VfsOp::Rename) || (op == VfsOp::Link))
+            return IpcBufSlice { true, true, victorios::ipc::kIpcPathMax };
+        if ((op == VfsOp::Write) || (op == VfsOp::PipeWrite)) {
+            const uint64_t raw = (op == VfsOp::Write) ? req.regs[2] : req.regs[1];
+            const size_t n     = raw > victorios::ipc::kIpcDataMax ? victorios::ipc::kIpcDataMax : static_cast<size_t>(raw);
+            return IpcBufSlice { false, true, n };
+        }
+        if (op == VfsOp::RtcWrite)
+            return IpcBufSlice { false, true, 12U };
+        if ((op == VfsOp::Utimens) || (op == VfsOp::Futimens))
+            return IpcBufSlice { op == VfsOp::Utimens, true, sizeof(victorios::ipc::UtimensPayload) };
+        return IpcBufSlice { true, true, victorios::ipc::kIpcPayloadMax };
+    }
+};
+
 /// @brief Execution plan describing how a single `net.elf` IPC call fans out across replicas.
 /// @satisfies VICTORIOS-REDUND-004-01
 struct VotedIpcPlan {
@@ -141,6 +250,96 @@ public:
             m_states[i] = (i < voters) ? VotedReplicaState::ActiveVoter : VotedReplicaState::HotStandby;
         }
         return true;
+    }
+
+    /// @brief Return true when `op` appears in a fixed `NetOp` table.
+    /// @tparam N Table element count.
+    /// @param op Candidate opcode.
+    /// @param table Fixed list of matching opcodes.
+    /// @return True when matched.
+    template <size_t N>
+    static constexpr bool isNetOpIn(victorios::ipc::NetOp op, const victorios::ipc::NetOp (&table)[N]) noexcept
+    {
+        for (size_t i = 0U; i < N; ++i) {
+            if (table[i] == op)
+                return true;
+        }
+        return false;
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for an incoming `NetOp` request.
+    /// @param req Outbound or front-door `NetOp` request message.
+    /// @return Minimal `IpcBufSlice` covering all request bytes read by `net.elf`.
+    static constexpr IpcBufSlice classifyNetReqSlice(const victorios::abi::IpcMessage& req) noexcept
+    {
+        using victorios::ipc::NetOp;
+        const NetOp op = static_cast<NetOp>(req.label);
+        if ((op == NetOp::Bind) || (op == NetOp::Connect))
+            return IpcBufSlice { true, false, 0U };
+        if (op == NetOp::SendTo) {
+            const size_t n = req.regs[1] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(req.regs[1])
+                                                                       : victorios::ipc::kIpcDataMax;
+            return IpcBufSlice { req.regs[2] != 0ULL, false, n };
+        }
+        constexpr NetOp kEmptyReqOps[] {
+            NetOp::Socket,
+            NetOp::Listen,
+            NetOp::Accept,
+            NetOp::RecvFrom,
+            NetOp::Shutdown,
+            NetOp::Close,
+            NetOp::AddRef,
+            NetOp::PollFd,
+            NetOp::SockName,
+            NetOp::PeerName,
+            NetOp::GetSockOpt,
+            NetOp::SetSockOpt,
+            NetOp::SocketPair,
+            NetOp::NicStatus,
+            NetOp::ServerShutdown,
+        };
+        if (isNetOpIn(op, kEmptyReqOps))
+            return IpcBufSlice {};
+        return IpcBufSlice { true, false, victorios::ipc::kIpcDataMax };
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for a completed `NetOp` reply.
+    /// @param opLabel Original `NetOp` opcode value.
+    /// @param repReg0 First reply register (`rep.regs[0]`).
+    /// @return Minimal `IpcBufSlice` covering all reply bytes written by `net.elf`.
+    static constexpr IpcBufSlice classifyNetReplySlice(uint64_t opLabel, int64_t repReg0) noexcept
+    {
+        using victorios::ipc::NetOp;
+        const NetOp op = static_cast<NetOp>(opLabel);
+        if (op == NetOp::Bind)
+            return IpcBufSlice { repReg0 == 0LL, false, 0U };
+        if ((op == NetOp::Accept) || (op == NetOp::SockName) || (op == NetOp::PeerName))
+            return IpcBufSlice { repReg0 >= 0LL, false, 0U };
+        if (op == NetOp::RecvFrom) {
+            const size_t n = repReg0 > 0LL
+                ? (static_cast<uint64_t>(repReg0) < victorios::ipc::kIpcDataMax ? static_cast<size_t>(repReg0)
+                                                                                : victorios::ipc::kIpcDataMax)
+                : 0U;
+            return IpcBufSlice { repReg0 >= 0LL, false, n };
+        }
+        constexpr NetOp kEmptyRepOps[] {
+            NetOp::Socket,
+            NetOp::Listen,
+            NetOp::Connect,
+            NetOp::SendTo,
+            NetOp::Shutdown,
+            NetOp::Close,
+            NetOp::AddRef,
+            NetOp::PollFd,
+            NetOp::GetSockOpt,
+            NetOp::SetSockOpt,
+            NetOp::SocketPair,
+            NetOp::NicStatus,
+            NetOp::ServerShutdown,
+        };
+        if (isNetOpIn(op, kEmptyRepOps))
+            return IpcBufSlice {};
+        return IpcBufSlice { true, false, victorios::ipc::kIpcDataMax };
     }
 
     /// @brief Build the fan-out plan for an incoming `NetOp` IPC request.

@@ -157,12 +157,9 @@ public:
     /// @brief Construct an empty replay log.
     constexpr VfsOutboundReplayLog() noexcept = default;
 
-    /// @brief Clear every captured call record and reset cursors for a new voted round.
+    /// @brief Clear active record counters and cursors in `O(1)` time for a new voted round.
     constexpr void reset() noexcept
     {
-        for (size_t i = 0U; i < MaxEntries; ++i) {
-            m_entries[i].clear();
-        }
         m_count        = 0U;
         m_cursor       = 0U;
         m_usedDataSlot = 0U;
@@ -192,9 +189,10 @@ public:
             slot = static_cast<int16_t>(m_usedDataSlot++);
         }
         VfsOutboundCallRecord& rec = m_entries[m_count++];
-        rec.label                  = spec.req.label;
-        rec.replyRc                = spec.replyRc;
-        rec.replyLabel             = spec.reply.label;
+        rec.clear();
+        rec.label      = spec.req.label;
+        rec.replyRc    = spec.replyRc;
+        rec.replyLabel = spec.reply.label;
         for (size_t i = 0U; i < 4U; ++i) {
             rec.reqRegs[i]   = spec.req.regs[i];
             rec.replyRegs[i] = spec.reply.regs[i];
@@ -413,6 +411,24 @@ public:
             spec.dataBytes = classifyVfsZeroStatusDataBytes(op);
         }
         return spec;
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for an incoming `VfsOp` request.
+    /// @param req Incoming `VfsOp` request message.
+    /// @return Minimal `IpcBufSlice` preserving the 400-byte mount and credentials tail.
+    static constexpr IpcBufSlice classifyVfsReqSlice(const victorios::abi::IpcMessage& req) noexcept
+    {
+        return IpcBufSlice::forVfsReq(req);
+    }
+
+    /// @brief Classify active `SharedIpcBuffer` regions for a completed `VfsOp` reply.
+    /// @param opLabel Incoming `VfsOp` opcode value.
+    /// @param repReg0 First reply register (`rep.regs[0]`).
+    /// @return Minimal `IpcBufSlice` covering all reply bytes written by `vfs.elf`.
+    static constexpr IpcBufSlice classifyVfsReplySlice(uint64_t opLabel, int64_t repReg0) noexcept
+    {
+        const VfsReplyPayloadSpec spec = classifyVfsReplyPayload(opLabel, repReg0);
+        return IpcBufSlice { spec.hashPath, false, spec.dataBytes };
     }
 
     /// @brief Return the request payload byte count to copy and hash for an outbound `drv.elf` call.
@@ -726,11 +742,9 @@ private:
     constexpr uint8_t countActiveVoters() const noexcept
     {
         uint8_t count = 0U;
-        for (uint8_t i = 0U; i < m_replicaCount; ++i) {
-            if (m_states[i] == VotedReplicaState::ActiveVoter) {
+        for (uint8_t i = 0U; i < m_replicaCount; ++i)
+            if (m_states[i] == VotedReplicaState::ActiveVoter)
                 ++count;
-            }
-        }
         return count;
     }
 
@@ -738,11 +752,9 @@ private:
     /// @return Standby slot index.
     constexpr uint8_t findFirstStandby() const noexcept
     {
-        for (uint8_t i = 0U; i < m_replicaCount; ++i) {
-            if (m_states[i] == VotedReplicaState::HotStandby) {
+        for (uint8_t i = 0U; i < m_replicaCount; ++i)
+            if (m_states[i] == VotedReplicaState::HotStandby)
                 return i;
-            }
-        }
         return m_replicaCount;
     }
 

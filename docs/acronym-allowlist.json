@@ -402,6 +402,12 @@
     "SHA2",
     "SHA3",
     "SHAKE",
-    "XOF"
+    "XOF",
+    "IEEE",
+    "LBA",
+    "PCR",
+    "TCG2",
+    "TPM",
+    "XTS"
   ]
 }

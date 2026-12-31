@@ -219,8 +219,11 @@ add_executable(victorios_host_tests
     tests/host/EdacTest.cpp
     tests/host/EntropyTest.cpp
     tests/host/AppManifestTest.cpp
+    tests/host/BlkCryptoVolumeTest.cpp
+    tests/host/MerkleVerityTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/SecurityPostureTest.cpp
+    tests/host/VerifiedBootPolicyTest.cpp
     tests/host/VotedIpcProxyTest.cpp
     tests/host/VotedPosixProxyTest.cpp
     tests/host/VotedVfsProxyTest.cpp
@@ -296,6 +299,7 @@ target_link_libraries(victorios_host_tests PRIVATE GTest::gtest_main)
 set(UEFI_OBJ "${CMAKE_BINARY_DIR}/uefi_main.obj")
 set(UEFI_PAGING_OBJ "${CMAKE_BINARY_DIR}/uefi_paging.obj")
 set(UEFI_PRESCAN_OBJ "${CMAKE_BINARY_DIR}/uefi_prescan.obj")
+set(UEFI_VERIFIED_BOOT_OBJ "${CMAKE_BINARY_DIR}/uefi_verified_boot.obj")
 set(BOOTX64_EFI "${CMAKE_BINARY_DIR}/BOOTX64.EFI")
 
 add_custom_command(
@@ -390,6 +394,34 @@ add_custom_command(
 )
 
 add_custom_command(
+    OUTPUT "${UEFI_VERIFIED_BOOT_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-windows
+        -std=c++23
+        -O2
+        -ffreestanding
+        -fno-exceptions
+        -fno-rtti
+        -fno-stack-protector
+        -mno-stack-arg-probe
+        -fshort-wchar
+        -mno-red-zone
+        -Wall -Wextra -Werror -Wpedantic -Wthread-safety
+        ${POSTURE_COMPILE_DEFS}
+        -I "${CMAKE_SOURCE_DIR}/include"
+        -I "${CMAKE_SOURCE_DIR}/boot/uefi"
+        -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiVerifiedBoot.cpp"
+        -o "${UEFI_VERIFIED_BOOT_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/boot/uefi/EfiVerifiedBoot.cpp"
+        "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/boot/VerifiedBootPolicy.hpp"
+        "${CMAKE_SOURCE_DIR}/include/victorios/sys/SecurityPosture.hpp"
+    COMMENT "Compiling x86_64 UEFI bootloader EfiVerifiedBoot.cpp"
+    VERBATIM
+)
+
+add_custom_command(
     OUTPUT "${BOOTX64_EFI}"
     COMMAND "${LLD_LINK}"
         /subsystem:efi_application
@@ -399,7 +431,8 @@ add_custom_command(
         "${UEFI_OBJ}"
         "${UEFI_PAGING_OBJ}"
         "${UEFI_PRESCAN_OBJ}"
-    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}" "${UEFI_PRESCAN_OBJ}"
+        "${UEFI_VERIFIED_BOOT_OBJ}"
+    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}" "${UEFI_PRESCAN_OBJ}" "${UEFI_VERIFIED_BOOT_OBJ}"
     COMMENT "Linking BOOTX64.EFI"
     VERBATIM
 )
@@ -444,6 +477,7 @@ set(KERNEL_CPP_UNITS
     KernelSignal
     KernelTimerSignal
     KernelExec
+    KernelSecureExec
     KernelFork
     KernelM6
     KernelSyscall
@@ -1541,6 +1575,7 @@ set(LIBC_PIC_SOURCES
     "posix/Syslog.cpp"
     "loader/LoaderCore.cpp"
     "loader/LoaderDlopen.cpp"
+    "loader/LdsoVerity.cpp"
     "loader/LoaderPhdr.cpp"
     "loader/LoaderAdopt.cpp"
 )
@@ -1676,11 +1711,13 @@ add_custom_command(
         "${LOADER_ENTRY_O}"
         "${LIBC_OUT_DIR}/pic_LoaderCore.o"
         "${LIBC_OUT_DIR}/pic_LoaderDlopen.o"
+        "${LIBC_OUT_DIR}/pic_LdsoVerity.o"
         "${NATIVE_LIBC_PIC_A}"
     DEPENDS
         "${LOADER_ENTRY_O}"
         "${LIBC_OUT_DIR}/pic_LoaderCore.o"
         "${LIBC_OUT_DIR}/pic_LoaderDlopen.o"
+        "${LIBC_OUT_DIR}/pic_LdsoVerity.o"
         "${NATIVE_LIBC_PIC_A}"
     COMMENT "Linking ld-victorios.so runtime linker"
     VERBATIM
@@ -2272,6 +2309,11 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_platform_drivers.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME qemu_verified_boot_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_verified_boot.py" "${CMAKE_BINARY_DIR}"
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -2288,6 +2330,7 @@ set_tests_properties(qemu_xcu_utilities_test PROPERTIES LABELS "system" RESOURCE
 set_tests_properties(qemu_fault_injection_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_i210_net_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_platform_drivers_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_verified_boot_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)

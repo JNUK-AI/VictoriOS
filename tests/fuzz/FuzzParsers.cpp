@@ -1,6 +1,9 @@
+#include "victorios/boot/VerifiedBootPolicy.hpp"
 #include "victorios/elf/DynamicSection.hpp"
 #include "victorios/elf/Elf64.hpp"
+#include "victorios/elf/MerkleVerity.hpp"
 #include "victorios/elf/TlsOps.hpp"
+#include "victorios/fs/BlkCryptoVolume.hpp"
 #include "victorios/fs/TarArchive.hpp"
 #include "victorios/hal/AcpiMadt.hpp"
 #include "victorios/libc/PatternOps.hpp"
@@ -75,7 +78,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode     = static_cast<uint8_t>(data[0] % 20U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 23U);
     const uint8_t* payload = data + 1U;
     const size_t len       = size - 1U;
     const victorios::types::Span<const uint8_t> span(payload, len);
@@ -238,7 +241,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         assert(!ok || (policy.maxIpcOverheadPct <= 20U));
         break;
     }
-    default: {
+    case 19U: {
         (void)victorios::sys::AppManifestParser::validateSchemaKeywords(span);
         victorios::sys::AppManifest manifest {};
         const victorios::sys::ManifestError rc = victorios::sys::AppManifestParser::parseManifest(span, manifest);
@@ -247,6 +250,35 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             assert(manifest.unveilCount <= victorios::sys::kMaxManifestUnveils);
             assert(manifest.socketCount <= victorios::sys::kMaxManifestSockets);
         }
+        break;
+    }
+    case 20U: {
+        victorios::boot::PcrBankState bank {};
+        bank.reset();
+        uint8_t meas[32] {};
+        for (size_t i = 0U; i < 32U && i < len; ++i)
+            meas[i] = payload[i];
+        const size_t idx = len > 0U ? static_cast<size_t>(payload[0] % 20U) : 0U;
+        const bool ok    = victorios::boot::extendPcrDigest(bank, idx, meas);
+        assert(ok == (idx < victorios::boot::kPcrBankCount));
+        break;
+    }
+    case 21U: {
+        victorios::elf::VerityHeader hdr {};
+        hdr.magic     = victorios::elf::kVerityHeaderMagic;
+        hdr.version   = victorios::elf::kVerityHeaderVersion;
+        hdr.pageCount = 4U;
+        victorios::elf::MerkleProof proof {};
+        proof.pageIndex = len > 0U ? static_cast<uint32_t>(payload[0] % 8U) : 0U;
+        proof.depth     = len > 1U ? static_cast<uint32_t>(payload[1] % 20U) : 0U;
+        (void)victorios::elf::verifyMerklePage(hdr, span, proof);
+        break;
+    }
+    default: {
+        uint8_t tweak[16] {};
+        for (size_t i = 0U; i < 16U && i < len; ++i)
+            tweak[i] = payload[i];
+        victorios::fs::XtsOps::gfMulX(tweak);
         break;
     }
     }

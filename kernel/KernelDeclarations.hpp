@@ -770,6 +770,12 @@ bool dispatchSignalAuxSyscall(
 bool dispatchDeviceAndSchedSyscall(
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept;
 // KernelEdac.cpp: configurable software RAM EDAC runtime
+/// @brief Enforce mandatory signed-execution checks on `execve` under hardened postures.
+int64_t enforceSecureExec(const victorios::sched::ThreadControlBlock* cur, bool isSignedVerified) noexcept;
+/// @brief Validate anonymous `PROT_EXEC` mappings against hardened execution posture policy.
+int64_t verifyProtExecMapping(bool writable, bool executable, bool isSharedMemory) noexcept;
+/// @brief Reject execution attempts targeting writable or `noexec`-flagged mounts.
+int64_t rejectWritableMountExec(bool isWritableMount, bool isNoExecMount) noexcept;
 
 } // namespace victorios::kernel
 

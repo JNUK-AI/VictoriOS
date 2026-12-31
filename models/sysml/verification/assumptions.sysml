@@ -48,6 +48,7 @@ package VictoriosTcbAssumptions {
         assume constraint uefiElfLoadAndHandoff;
         assume constraint uefiTypesMatchSpecAbi;
         assume constraint uefiGopFramebufferDiscovery;
+        assume constraint uefiVerifiedBootAndBusMasterClear;
     }
 
     requirement def <'VICTORIOS-TCB-004'> HardwareSemanticsTcb {
@@ -68,6 +69,7 @@ package VictoriosTcbAssumptions {
         assume constraint pcieEcamAndMsiDeliverySemantics;
         assume constraint mcaAndRasRegisterSemantics;
         assume constraint aesNiHardwareInstructions;
+        assume constraint tpm2PcrHardwareSemantics;
     }
 
     requirement def <'VICTORIOS-TCB-005'> IntegrationOrchestrationBoundary {

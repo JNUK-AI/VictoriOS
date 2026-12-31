@@ -613,6 +613,24 @@ bool isPosixServerThread(const victorios::sched::ThreadControlBlock* cur) noexce
         && (cur->pml4Physical == st.m6Threads[4].pml4Physical);
 }
 
+/// @brief Verify hardened `execve` policy and destroy the staged space on failure or exit.
+/// @param cur Active caller thread.
+/// @param st Kernel global state reference.
+/// @param prepared Staged address space descriptor.
+/// @return Zero to continue committing, or negative kernel errno.
+/// @satisfies VICTORIOS-ELF-003-02
+static int64_t checkPreparedExecAllowed(
+    const victorios::sched::ThreadControlBlock* cur, KernelState& st, const PreparedExecImage& prepared) noexcept
+{
+    const int64_t secErr = enforceSecureExec(cur, cur->execVerified);
+    if ((secErr != 0LL) || (cur->state == victorios::sched::ThreadState::Exited)) {
+        victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
+        (void)userSpace.destroyUserSpace(prepared.newPml4);
+        return (secErr != 0LL) ? secErr : victorios::abi::kErrIntr;
+    }
+    return 0LL;
+}
+
 /// @brief Execute `SyscallNumber::ExecImage` replacing the current process image.
 /// @satisfies VICTORIOS-ELF-001-18
 int64_t handleExecImage(victorios::sched::ThreadControlBlock* cur, victorios::abi::SyscallFrame* frame) noexcept
@@ -631,10 +649,9 @@ int64_t handleExecImage(victorios::sched::ThreadControlBlock* cur, victorios::ab
         return prepErr;
     }
     const uint64_t oldPml4 = cur->pml4Physical;
-    if (cur->state == victorios::sched::ThreadState::Exited) {
-        victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
-        (void)userSpace.destroyUserSpace(prepared.newPml4);
-        return victorios::abi::kErrIntr;
+    const int64_t allowErr = checkPreparedExecAllowed(cur, st, prepared);
+    if (allowErr != 0LL) {
+        return allowErr;
     }
     const bool killedSibling = commitExecState(cur, prepared, oldPml4);
     if (cur->state == victorios::sched::ThreadState::Exited) {

@@ -42,6 +42,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `boot/uefi/UefiTypes.hpp` | `uefiTypesMatchSpecAbi` | Matches UEFI 2.10 structure layouts and calling conventions. |
 | `boot/uefi/EfiPaging.cpp` | `uefiPagingAndEntropySetup` | Builds page tables, maps RAM in `HHDM`, gathers entropy, and populates boot metadata. |
 | `boot/uefi/EfiMain.cpp` | `uefiGopFramebufferDiscovery` | Queries `UEFI` `GOP` modes, selects `1024x768` linear 32-bit mode when present, and falls back to serial-only headless boot. |
+| `boot/uefi/EfiVerifiedBoot.cpp` | `uefiVerifiedBootAndBusMasterClear` | Clears `PCI` bus-master bits, verifies dual boot signatures when present, and records `TPM 2.0` measurements via `TCG2`. |
 
 ### `VICTORIOS-TCB-004` — Hardware Semantics
 
@@ -58,6 +59,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | CPU `MCA` and uncore `RAS` | `mcaAndRasRegisterSemantics` | Honors x86_64 `IA32_MC*` `MSR` semantics and Xeon E5 v4 config-space `IIO`/`IMC`/`PCU` error registers. |
 | Port `IO` isolation | `include/victorios/hal/PortIo.hpp` | Isolates raw `x86` `in`/`out` port instructions behind typed wrappers. |
 | Hardware `AES`-`NI` and `PCLMULQDQ` | `include/victorios/arch/AesNiHw.hpp` | Isolates `CPUID` feature detection and inline `aesenc`/`aesenclast` hardware `AES`-256 block encryption behind verified bit-sliced software fallback. |
+| `TPM 2.0` `PCR` banks | `tpm2PcrHardwareSemantics` | Assumes firmware `TCG2` extends `PCR` banks faithfully and unseals sealed volume keys only under matching measurements. |
 
 ### `VICTORIOS-TCB-005` — Integration Orchestration and OS Wrapper Boundary
 
@@ -85,6 +87,8 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/posix/PosixWaitSignalOps.cpp` | Ring-3 `POSIX` child reaping, process-group, session, and signal handlers. |
 | `kernel/KernelMain.cpp` | Boot initialisation, descriptor setup, timer bring-up, and `getentropy` seeding. |
 | `kernel/KernelExec.cpp` | `execve` ELF64 and interpreter orchestration across user address spaces. |
+| `kernel/KernelSecureExec.cpp` | Hardened `execve`, `PROT_EXEC`, and writable-mount execution enforcement. |
+| `libc/src/loader/LdsoVerity.cpp` | Runtime linker Merkle verification and writable-mount `dlopen` rejection. |
 | `kernel/KernelIpc.cpp` | Endpoint rendezvous, futex wait/wake, and `L3`/`L4` lock orchestration. |
 | `kernel/KernelIrq.cpp` | `APIC`, `IPI`, and device interrupt routing handlers. |
 | `kernel/KernelM6.cpp` | Early Ring-3 bring-up and integration self-test orchestration. |

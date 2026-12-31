@@ -1,15 +1,80 @@
 #include "SyscallStubs.hpp"
 #include "storage/intel/c610_ahci/C610AhciDriver.hpp"
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/fs/BlkCryptoVolume.hpp"
 #include "victorios/fs/TarArchive.hpp"
 #include "victorios/hal/LocalApic.hpp"
 #include "victorios/ipc/ServiceProtocol.hpp"
+#include "victorios/sys/SecurityPosture.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
 
 /// @brief Alias for the `C610` `AHCI` `SATA` block controller driver type.
 using AhciController = storage::intel::c610_ahci::C610AhciDriver<victorios::hal::VolatileMmio>;
+
+/// @brief Trivial freestanding storage for active block volume keys avoiding `__cxa_atexit`.
+/// @satisfies VICTORIOS-BLK-002-02
+struct BlkActiveKeyStore {
+    /// @brief Primary `AES`-256 data-encryption key bytes.
+    uint8_t dataKey[32] {};
+    /// @brief Secondary `AES`-256 tweak-encryption key bytes.
+    uint8_t tweakKey[32] {};
+    /// @brief Keyed `BLAKE3` sector authentication key bytes.
+    uint8_t merkleKey[32] {};
+    /// @brief True while unsealed volume key material resides in memory.
+    bool active { false };
+};
+
+/// @brief Return the singleton active block volume key store owned by `blk.elf`.
+/// @return Mutable reference to the process-wide `BlkActiveKeyStore`.
+/// @satisfies VICTORIOS-BLK-002-02
+static BlkActiveKeyStore& activeVolumeKeyStore() noexcept
+{
+    static BlkActiveKeyStore store {};
+    return store;
+}
+
+/// @brief Unseal the block volume key under active posture policy (`TPM 2.0` or fallback).
+/// @return True when key sealing succeeded or unencrypted legacy mode is allowed.
+/// @satisfies VICTORIOS-BLK-002-02
+static bool unsealBlkVolumeKey() noexcept
+{
+    const victorios::sys::PosturePolicy policy = victorios::sys::SecurityPostureParser::compileTimePolicy();
+    if (!policy.requireSignedExec && !policy.requireTpm2) {
+        return true;
+    }
+    uint8_t k1[32] {};
+    uint8_t k2[32] {};
+    uint8_t mk[32] {};
+    victorios::fs::VolumeKeySlot slot;
+    const bool loaded = slot.load(k1, k2, mk);
+    if (loaded) {
+        BlkActiveKeyStore& store = activeVolumeKeyStore();
+        for (size_t i = 0U; i < 32U; ++i) {
+            store.dataKey[i]   = slot.dataKey[i];
+            store.tweakKey[i]  = slot.tweakKey[i];
+            store.merkleKey[i] = slot.merkleKey[i];
+        }
+        store.active = true;
+    }
+    victorios::fs::zeroiseVolumeKey(slot);
+    victorios::mm::zeroizeBytes(k1, sizeof(k1));
+    victorios::mm::zeroizeBytes(k2, sizeof(k2));
+    victorios::mm::zeroizeBytes(mk, sizeof(mk));
+    return loaded;
+}
+
+/// @brief Wipe all active block volume key material before server shutdown or exit.
+/// @satisfies VICTORIOS-BLK-002-02
+static void wipeActiveVolumeKeys() noexcept
+{
+    BlkActiveKeyStore& store = activeVolumeKeyStore();
+    victorios::mm::zeroizeBytes(store.dataKey, sizeof(store.dataKey));
+    victorios::mm::zeroizeBytes(store.tweakKey, sizeof(store.tweakKey));
+    victorios::mm::zeroizeBytes(store.merkleKey, sizeof(store.merkleKey));
+    store.active = false;
+}
 
 /// @brief Return the singleton `AHCI` block device driver owned by `blk.elf`.
 /// @return Mutable reference to the block driver instance.
@@ -112,6 +177,7 @@ static victorios::ipc::IpcMessage dispatchBlkRequest(
         break;
     // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
     case BlkOp::Shutdown:
+        wipeActiveVolumeKeys();
         if (ahci.isInitialized())
             (void)ahci.flush();
         rep.regs[0] = 0ULL;
@@ -313,7 +379,12 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
         = __builtin_bit_cast(victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(victorios::ipc::kVfsBlkBufAddr));
     BlkServerState state {};
     state.faultStallMode = parseBlkStallMode();
+    if (!unsealBlkVolumeKey()) {
+        wipeActiveVolumeKeys();
+        victorios::user::sysExit(4LL);
+    }
     if ((victorios::user::sysQueryFramePhys(4U) > 0LL) && !initializeAhciController()) {
+        wipeActiveVolumeKeys();
         victorios::user::sysExit(3LL);
     }
     runBlkLoop(*blkBuf, state);

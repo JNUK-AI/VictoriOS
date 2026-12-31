@@ -208,16 +208,16 @@ package VictoriosArchitecture {
         attribute xcuDeps : String = "";
         attribute cryptoDeps : String = "arch, types";
         attribute schedDeps : String = "abi";
-        attribute bootDeps : String = "types";
+        attribute bootDeps : String = "crypto, types";
         attribute smpDeps : String = "types";
         attribute ipcDeps : String = "abi, sched, types";
         attribute libcDeps : String = "abi, ipc, types";
         attribute mmDeps : String = "abi, boot, ipc, sched, types";
         attribute halDeps : String = "mm, types";
         attribute sysDeps : String = "abi, arch, ipc, mm, sched, types";
-        attribute fsDeps : String = "abi, sys, types";
+        attribute fsDeps : String = "abi, crypto, mm, sys, types";
         attribute netDeps : String = "abi, sys, types";
-        attribute elfDeps : String = "abi, fs, mm, sched, sys, types";
+        attribute elfDeps : String = "abi, crypto, fs, mm, sched, sys, types";
     }
 
     part def VictoriOsSystem {

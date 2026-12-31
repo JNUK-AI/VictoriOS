@@ -73,6 +73,10 @@ package VictoriosArchitecture {
         doc /* Constant-time classical and post-quantum cryptography suite under include/victorios/crypto/. */
     }
 
+    part def IntrusionToleranceSubsystem {
+        doc /* Sub-500 ms Simplex worker containment, K-of-V security policy voting, and forward-secure BLAKE3 audit subsystem. */
+    }
+
     part def Microkernel {
         doc /* Higher-half -O2 x86_64 microkernel (kernel/KernelMain.cpp and include/victorios/) with shared read-only vDSO clock page (seqlock-synchronised), lock-free syscall exit signal check, IF=0 register-only IpcCallFast (59) and timeout-capable IpcReplyRecvFast (60), lock-free non-blocking IrqWait fast path, per-CNode seqlock capability snapshots, direct-switch IPC handoff, O(1) ObjectTable endpoint lookup, 128-slot endpoint queues, 128-entry pending destroy PML4 pool, 136-entry PCID pool, true blocking WaitTid, striped g_vmLocks[16], epoch-gated reclaim, adaptive CPU 0 co-scheduling, same-CPU server FPU deferral, -fstack-protector-strong, %gs:16 cpuId, batched CR3-filtered TLB shootdowns with PCID NOFLUSH switching, per-endpoint L3 locks, multi-core AP scheduling with onCpu handoff, IF=1 g_execLock, g_consoleLock, ElfRoPageCache, lazy CoW zero-page .bss, IpcReplyRecv (58), lockstep CoW cloning, raw full-page ELF loads, per-CPU FS_BASE/CR3 caches, conditional secure-exec SHA-256, cached ELF64 relocations, zeroised 8 kB SharedIpcBuffer pools, etc/skip_selftests, kFlagRelroSealed, 256 MB shared regions, and RLIMIT hard ceilings. */
         port syscall : SyscallPort;
@@ -85,6 +89,7 @@ package VictoriosArchitecture {
         part redundancy : RedundancySubsystem;
         part posture : PostureSubsystem;
         part crypto : CryptoSubsystem;
+        part intrusion : IntrusionToleranceSubsystem;
         part syscallAbi : SyscallAbiConstants;
         part vdsoAbi : VdsoAbiConstants;
         part syscalls : SyscallNumbers;
@@ -252,7 +257,7 @@ package VictoriosArchitecture {
         attribute libcDeps : String = "abi, crypto, ipc, types";
         attribute mmDeps : String = "abi, boot, ipc, sched, types";
         attribute halDeps : String = "mm, types";
-        attribute sysDeps : String = "abi, arch, ipc, mm, sched, types";
+        attribute sysDeps : String = "abi, arch, crypto, ipc, mm, sched, types";
         attribute fsDeps : String = "abi, crypto, mm, sys, types";
         attribute netDeps : String = "abi, crypto, sys, types";
         attribute tlsDeps : String = "abi, crypto, net, sys, types";

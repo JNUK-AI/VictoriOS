@@ -90,6 +90,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `kernel/KernelExec.cpp` | `execve` ELF64 and interpreter orchestration across user address spaces. |
 | `kernel/KernelSecureExec.cpp` | Hardened `execve`, `PROT_EXEC`, and writable-mount execution enforcement. |
 | `kernel/KernelPledge.cpp` | Irrevocable per-thread `pledge` syscall bitmask and capability-ceiling enforcement. |
+| `kernel/KernelSecurityAudit.cpp` | Ring-0 `/proc/security` forward-secure `BLAKE3` audit telemetry wrapper. |
 | `userspace/vfs/VfsUnveilOps.cpp` | Ring-3 `VFS` `unveil` subtree capability table and handler integration. |
 | `userspace/posix/PosixSandboxSpawnOps.cpp` | Spawn-time `pledge`, `unveil`, and socket ceiling locking before user `main`. |
 | `libc/src/loader/LdsoVerity.cpp` | Runtime linker Merkle verification and writable-mount `dlopen` rejection. |

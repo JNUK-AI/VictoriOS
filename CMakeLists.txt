@@ -224,6 +224,7 @@ add_executable(victorios_host_tests
     tests/host/CetPkuTest.cpp
     tests/host/CoreDomainSchedTest.cpp
     tests/host/DnssecResolverTest.cpp
+    tests/host/ForwardSecureAuditTest.cpp
     tests/host/KaslrLayoutTest.cpp
     tests/host/ManifestConfineTest.cpp
     tests/host/MerkleVerityTest.cpp
@@ -234,8 +235,10 @@ add_executable(victorios_host_tests
     tests/host/PledgePolicyTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/SecurityPostureTest.cpp
+    tests/host/SimplexWorkerSupervisorTest.cpp
     tests/host/SshTransportAuthTest.cpp
     tests/host/Tls13EngineTest.cpp
+    tests/host/VotedSecurityGateTest.cpp
     tests/host/WireGuardNoiseTest.cpp
     tests/host/X509DerVerifierTest.cpp
     tests/host/SocketCapPolicyTest.cpp
@@ -496,6 +499,7 @@ set(KERNEL_CPP_UNITS
     KernelExec
     KernelSecureExec
     KernelPledge
+    KernelSecurityAudit
     KernelFork
     KernelM6
     KernelSyscall
@@ -2374,6 +2378,11 @@ add_test(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_transport_security.py" "${CMAKE_BINARY_DIR}"
 )
 
+add_test(
+    NAME qemu_intrusion_tolerance_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_intrusion_tolerance.py" "${CMAKE_BINARY_DIR}"
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/vanguard/cmake/VanguardGates.cmake")
 vanguard_register_gates(
     VANGUARD_DIR "${CMAKE_SOURCE_DIR}/tools/vanguard"
@@ -2394,6 +2403,7 @@ set_tests_properties(qemu_verified_boot_test PROPERTIES LABELS "integration" RES
 set_tests_properties(qemu_sandbox_confinement_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_net_firewall_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(qemu_transport_security_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
+set_tests_properties(qemu_intrusion_tolerance_test PROPERTIES LABELS "integration" RESOURCE_LOCK qemu)
 set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)
 set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)

@@ -16,7 +16,10 @@
 #include "victorios/net/NetStack.hpp"
 #include "victorios/net/ScmRightsOps.hpp"
 #include "victorios/sys/DispatchGuards.hpp"
+#include "victorios/sys/ForwardSecureAudit.hpp"
 #include "victorios/sys/PollBatchOps.hpp"
+#include "victorios/sys/SimplexWorkerSupervisor.hpp"
+#include "victorios/sys/VotedSecurityGate.hpp"
 
 #include <assert.h>
 #include <stdarg.h>
@@ -531,6 +534,24 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         if (victorios::boot::deriveKaslrOffsets(entropy, sizes, kmap)) {
             assert(victorios::boot::verifyNoSectionOverlap(kmap));
         }
+        break;
+    }
+    case 9U: {
+        victorios::sys::VoteBallot ballot {};
+        victorios::sys::resetVoteRound(ballot, victorios::sys::PolicyMutation::Firewall, static_cast<uint64_t>(len));
+        (void)victorios::sys::submitPolicyVote(
+            ballot, static_cast<uint8_t>(payload[0] & 3U), static_cast<uint64_t>(len));
+        assert(!victorios::sys::commitQuorumMutation(ballot));
+        victorios::sys::AuditEpochState audit {};
+        uint8_t mac[32] {};
+        if (victorios::sys::appendAuditRecord(
+                audit, victorios::sys::AuditEventKind::FirewallDrop, static_cast<uint32_t>(len), mac)) {
+            assert(audit.epoch == 1ULL);
+        }
+        char line[64] {};
+        assert(victorios::sys::formatBosunDenialLine(
+                   victorios::sys::AuditEventKind::FirewallDrop, static_cast<uint32_t>(len), line, sizeof(line))
+            > 0U);
         break;
     }
     default: {

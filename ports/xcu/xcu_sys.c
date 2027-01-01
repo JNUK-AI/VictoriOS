@@ -103,32 +103,248 @@ int xcu_date(int argc, char** argv)
     return 0;
 }
 
-int xcu_df(int argc, char** argv)
+typedef unsigned long long DfU64;
+typedef enum { DF_UNIT_512 = 0, DF_UNIT_1024, DF_UNIT_HUMAN_BIN, DF_UNIT_HUMAN_DEC } DfUnitMode;
+typedef struct {
+    DfUnitMode unit;
+    int showTotal;
+} DfOpts;
+typedef struct {
+    char fs[64], size[32], used[32], avail[32], pct[16], mount[PATH_MAX];
+} DfRow;
+typedef struct {
+    DfU64 totalBytes, usedBytes, availBytes, totalBlocks, usedBlocks, availBlocks, pct;
+} DfMetrics;
+typedef struct {
+    int hasRoot, hasExt2;
+    dev_t rootDev, mntDev;
+} DfMountInfo;
+
+static DfU64 df_mul_sat(DfU64 a, DfU64 b) { return (!a || !b) ? 0ULL : (a > ULLONG_MAX / b ? ULLONG_MAX : a * b); }
+static DfU64 df_add_sat(DfU64 a, DfU64 b) { return a > ULLONG_MAX - b ? ULLONG_MAX : a + b; }
+
+static DfU64 df_scale_blocks(DfU64 count, DfU64 frsize, DfU64 unit)
 {
-    int kb = 0;
-    int i  = 1;
-    while (i < argc && argv[i][0] == '-') {
+    if (unit == 0ULL || count == 0ULL || frsize == 0ULL)
+        return 0ULL;
+    if (frsize >= unit && (frsize % unit) == 0ULL)
+        return df_mul_sat(count, frsize / unit);
+    DfU64 rem = df_mul_sat(count % unit, frsize);
+    DfU64 lo  = (rem == 0ULL) ? 0ULL : ((rem - 1ULL) / unit + 1ULL);
+    return df_add_sat(df_mul_sat(count / unit, frsize), lo);
+}
+
+static DfU64 df_calc_pct(DfU64 used, DfU64 avail)
+{
+    if (used == 0ULL)
+        return 0ULL;
+    if (avail == 0ULL)
+        return 100ULL;
+    DfU64 lo = 1ULL, hi = 100ULL;
+    while (lo < hi) {
+        DfU64 mid = lo + (hi - lo) / 2ULL;
+        if ((__uint128_t)(100ULL - mid) * used <= (__uint128_t)mid * avail)
+            hi = mid;
+        else
+            lo = mid + 1ULL;
+    }
+    return lo;
+}
+
+static void df_format_human(DfU64 bytes, DfU64 base, char* out, size_t outCap)
+{
+    static const char* const kUnits[] = { "", "K", "M", "G", "T", "P", "E" };
+    if (bytes < base) {
+        snprintf(out, outCap, "%llu", bytes);
+        return;
+    }
+    DfU64 div  = base;
+    size_t idx = 1U;
+    while (idx < 6U && (bytes / div) >= base) {
+        div *= base;
+        ++idx;
+    }
+    DfU64 whole = bytes / div, rem = bytes % div;
+    if (whole < 10ULL) {
+        DfU64 tenth = (rem * 10ULL + div / 2ULL) / div;
+        whole += (tenth >= 10ULL) ? 1ULL : 0ULL;
+        tenth = (tenth >= 10ULL) ? 0ULL : tenth;
+        if (whole >= 10ULL)
+            snprintf(out, outCap, "%llu%s", whole, kUnits[idx]);
+        else
+            snprintf(out, outCap, "%llu.%llu%s", whole, tenth, kUnits[idx]);
+        return;
+    }
+    DfU64 rounded = whole + ((rem >= div / 2ULL) ? 1ULL : 0ULL);
+    if (rounded >= base && idx < 6U)
+        snprintf(out, outCap, "1.0%s", kUnits[idx + 1U]);
+    else
+        snprintf(out, outCap, "%llu%s", rounded, kUnits[idx]);
+}
+
+static int df_apply_flag(char ch, DfOpts* opts)
+{
+    if (ch == 'k')
+        opts->unit = DF_UNIT_1024;
+    else if (ch == 'h')
+        opts->unit = DF_UNIT_HUMAN_BIN;
+    else if (ch == 'H')
+        opts->unit = DF_UNIT_HUMAN_DEC;
+    else if (ch == 'P' && (opts->unit == DF_UNIT_HUMAN_BIN || opts->unit == DF_UNIT_HUMAN_DEC))
+        opts->unit = DF_UNIT_512;
+    else if (ch == 't')
+        opts->showTotal = 1;
+    else if (ch != 'P')
+        return -1;
+    return 0;
+}
+
+static int df_parse_opts(int argc, char** argv, DfOpts* opts, int* argIdx)
+{
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (strcmp(argv[i], "--") == 0) {
+            ++i;
+            break;
+        }
         for (const char* p = argv[i] + 1; *p != '\0'; ++p) {
-            if (*p == 'k')
-                kb = 1;
+            if (df_apply_flag(*p, opts) != 0) {
+                fprintf(stderr, "df: invalid option -- '%c'\nusage: df [-hHkPt] [file ...]\n", *p);
+                return -1;
+            }
         }
         ++i;
     }
-    const char* path = (i < argc) ? argv[i] : "/";
-    struct statvfs sv;
-    if (statvfs(path, &sv) != 0) {
-        fprintf(stderr, "df: %s: %s\n", path, strerror(errno));
-        return 1;
-    }
-    unsigned long long bsize = sv.f_frsize > 0U ? (unsigned long long)sv.f_frsize : 512ULL;
-    unsigned long long total = (unsigned long long)sv.f_blocks * bsize;
-    unsigned long long avail = (unsigned long long)sv.f_bavail * bsize;
-    unsigned long long used  = total > avail ? total - avail : 0ULL;
-    unsigned long long div   = kb ? 1024ULL : 512ULL;
-    unsigned long long pct   = total > 0ULL ? (used * 100ULL) / total : 0ULL;
-    printf("Filesystem %s-blocks Used Available Capacity Mounted on\n", kb ? "1024" : "512");
-    printf("rootfs %llu %llu %llu %llu%% %s\n", total / div, used / div, avail / div, pct, path);
+    *argIdx = i;
     return 0;
+}
+
+static void df_format_row(const char* fsName, const char* mount, const DfMetrics* m, const DfOpts* opts, DfRow* row)
+{
+    snprintf(row->fs, sizeof(row->fs), "%s", fsName);
+    if (opts->unit == DF_UNIT_HUMAN_BIN || opts->unit == DF_UNIT_HUMAN_DEC) {
+        DfU64 base = (opts->unit == DF_UNIT_HUMAN_BIN) ? 1024ULL : 1000ULL;
+        df_format_human(m->totalBytes, base, row->size, sizeof(row->size));
+        df_format_human(m->usedBytes, base, row->used, sizeof(row->used));
+        df_format_human(m->availBytes, base, row->avail, sizeof(row->avail));
+    } else {
+        snprintf(row->size, sizeof(row->size), "%llu", m->totalBlocks);
+        snprintf(row->used, sizeof(row->used), "%llu", m->usedBlocks);
+        snprintf(row->avail, sizeof(row->avail), "%llu", m->availBlocks);
+    }
+    snprintf(row->pct, sizeof(row->pct), "%llu%%", m->pct);
+    if (mount != NULL)
+        snprintf(row->mount, sizeof(row->mount), "%s", mount);
+}
+
+static void df_resolve_fs(const char* path, const struct stat* st, const DfMountInfo* info, DfRow* row)
+{
+    int isExt2 = info->hasExt2 && st->st_dev == info->mntDev;
+    int isRoot = !isExt2 && info->hasRoot && st->st_dev == info->rootDev;
+    if (isExt2 || isRoot) {
+        snprintf(row->fs, sizeof(row->fs), "%s", isExt2 ? "ext2" : "rootfs");
+        snprintf(row->mount, sizeof(row->mount), "%s", isExt2 ? "/mnt" : "/");
+        return;
+    }
+    snprintf(row->fs, sizeof(row->fs), "mount");
+    if (realpath(path, row->mount) == NULL)
+        snprintf(row->mount, sizeof(row->mount), "%s", path);
+    for (int depth = 0; depth < 64 && strcmp(row->mount, "/") != 0; ++depth) {
+        char parent[PATH_MAX];
+        snprintf(parent, sizeof(parent), "%s", row->mount);
+        char* slash = strrchr(parent, '/');
+        if (slash == NULL)
+            break;
+        parent[slash == parent ? 1 : (slash - parent)] = '\0';
+        struct stat pst;
+        if (stat(parent, &pst) != 0 || pst.st_dev != st->st_dev)
+            break;
+        snprintf(row->mount, sizeof(row->mount), "%s", parent);
+    }
+}
+
+static int df_query_entry(const char* path, const DfMountInfo* info, const DfOpts* opts, DfMetrics* tot, DfRow* row)
+{
+    struct statvfs sv;
+    struct stat st;
+    if (statvfs(path, &sv) != 0 || stat(path, &st) != 0) {
+        fprintf(stderr, "df: %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    DfU64 frsize = sv.f_frsize > 0UL ? (DfU64)sv.f_frsize : (sv.f_bsize > 0UL ? (DfU64)sv.f_bsize : 512ULL);
+    DfU64 blocks = (DfU64)sv.f_blocks, bfree = (DfU64)sv.f_bfree, bavail = (DfU64)sv.f_bavail;
+    DfU64 bused      = blocks > bfree ? (blocks - bfree) : 0ULL;
+    DfU64 unit       = (opts->unit == DF_UNIT_1024) ? 1024ULL : 512ULL;
+    DfMetrics m      = { df_mul_sat(blocks, frsize), df_mul_sat(bused, frsize), df_mul_sat(bavail, frsize),
+             df_scale_blocks(blocks, frsize, unit), df_scale_blocks(bused, frsize, unit),
+             df_scale_blocks(bavail, frsize, unit), df_calc_pct(bused, bavail) };
+    tot->totalBytes  = df_add_sat(tot->totalBytes, m.totalBytes);
+    tot->usedBytes   = df_add_sat(tot->usedBytes, m.usedBytes);
+    tot->availBytes  = df_add_sat(tot->availBytes, m.availBytes);
+    tot->totalBlocks = df_add_sat(tot->totalBlocks, m.totalBlocks);
+    tot->usedBlocks  = df_add_sat(tot->usedBlocks, m.usedBlocks);
+    tot->availBlocks = df_add_sat(tot->availBlocks, m.availBlocks);
+    df_resolve_fs(path, &st, info, row);
+    df_format_row(row->fs, NULL, &m, opts, row);
+    return 0;
+}
+
+static void df_print_table(const DfRow* rows, size_t rowCount, const DfOpts* opts)
+{
+    int isHuman        = (opts->unit == DF_UNIT_HUMAN_BIN || opts->unit == DF_UNIT_HUMAN_DEC);
+    const char* hdr[6] = { "Filesystem", isHuman ? "Size" : (opts->unit == DF_UNIT_1024 ? "1024-blocks" : "512-blocks"),
+        "Used", isHuman ? "Avail" : "Available", isHuman ? "Use%" : "Capacity", "Mounted on" };
+    int w[5]           = { 14, isHuman ? 6 : (opts->unit == DF_UNIT_1024 ? 11 : 10), isHuman ? 6 : 8, isHuman ? 6 : 9,
+        isHuman ? 4 : 8 };
+    for (size_t i = 0U; i < rowCount; ++i) {
+        const char* cols[5] = { rows[i].fs, rows[i].size, rows[i].used, rows[i].avail, rows[i].pct };
+        for (int c = 0; c < 5; ++c)
+            w[c] = (int)strlen(cols[c]) > w[c] ? (int)strlen(cols[c]) : w[c];
+    }
+    printf("%-*s %*s %*s %*s %*s %s\n", w[0], hdr[0], w[1], hdr[1], w[2], hdr[2], w[3], hdr[3], w[4], hdr[4], hdr[5]);
+    for (size_t i = 0U; i < rowCount; ++i)
+        printf("%-*s %*s %*s %*s %*s %s\n", w[0], rows[i].fs, w[1], rows[i].size, w[2], rows[i].used, w[3],
+            rows[i].avail, w[4], rows[i].pct, rows[i].mount);
+}
+
+int xcu_df(int argc, char** argv)
+{
+    DfOpts opts = { DF_UNIT_512, 0 };
+    int argIdx  = 1;
+    if (df_parse_opts(argc, argv, &opts, &argIdx) != 0)
+        return 1;
+    struct stat rootSt, mntSt;
+    DfMountInfo info = { 0, 0, 0, 0 };
+    if (stat("/", &rootSt) == 0) {
+        info.hasRoot = 1;
+        info.rootDev = rootSt.st_dev;
+        info.hasExt2 = (stat("/mnt", &mntSt) == 0 && mntSt.st_dev != rootSt.st_dev);
+        info.mntDev  = info.hasExt2 ? mntSt.st_dev : 0;
+    }
+    const char* defaults[2] = { "/", "/mnt" };
+    int operands            = argc - argIdx;
+    int targetCount         = operands > 0 ? operands : (info.hasExt2 ? 2 : 1);
+    const char* const* list = operands > 0 ? (const char* const*)&argv[argIdx] : defaults;
+    DfRow* rows             = (DfRow*)calloc((size_t)targetCount + 1U, sizeof(DfRow));
+    if (rows == NULL)
+        return 1;
+    DfMetrics tot = { 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL };
+    size_t count  = 0U;
+    int status    = 0;
+    for (int i = 0; i < targetCount; ++i) {
+        if (df_query_entry(list[i], &info, &opts, &tot, &rows[count]) == 0)
+            ++count;
+        else
+            status = 1;
+    }
+    if (count > 0U && opts.showTotal) {
+        tot.pct = df_calc_pct(tot.usedBytes, tot.availBytes);
+        df_format_row("total", "-", &tot, &opts, &rows[count++]);
+    }
+    if (count > 0U)
+        df_print_table(rows, count, &opts);
+    free(rows);
+    return (status != 0 || ferror(stdout) != 0) ? 1 : 0;
 }
 
 static unsigned long long sys_du_walk(const char* path, int all, int summarize, int depth, int isRoot)

@@ -139,6 +139,7 @@ MAN_PAGE_CHECKS: tuple[tuple[str, str], ...] = (
     ("nroff", "NROFF(1)"),
     ("man", "MAN(1)"),
     ("test", "TEST(1)"),
+    ("df", "DF(1)"),
 )
 
 ALL_COMMAND_GROUPS: tuple[tuple[CommandCase, ...], ...] = (
@@ -294,6 +295,47 @@ def _run_cases(sh: QemuShell, cases: tuple[CommandCase, ...]) -> None:
         sh.run(cmd, expect=expect, expect_rc=expect_rc)
 
 
+def _verify_df_formatting(sh: QemuShell) -> None:
+    """Verify aligned column output and option handling for df."""
+    h_hdr = "Filesystem       Size   Used  Avail Use% Mounted on"
+    h_row = "rootfs           2.0M   1.0M   1.0M  50% /"
+    h_out = sh.run("df -h /", expect=h_hdr, expect_rc=0)
+    if h_row not in h_out:
+        raise AssertionError(f"df -h / missing expected row:\n{h_out}")
+    sh.run("df -H /", expect="rootfs           2.1M   1.0M   1.0M  50% /", expect_rc=0)
+    b512_hdr = "Filesystem     512-blocks     Used Available Capacity Mounted on"
+    b512_row = "rootfs               4096     2048      2048      50% /"
+    b512_out = sh.run("df /", expect=b512_hdr, expect_rc=0)
+    if b512_row not in b512_out:
+        raise AssertionError(f"df / missing expected row:\n{b512_out}")
+    sh.run("df -P /", expect=b512_row, expect_rc=0)
+    k_hdr = "Filesystem     1024-blocks     Used Available Capacity Mounted on"
+    k_row = "rootfs                2048     1024      1024      50% /"
+    k_out = sh.run("df -k /", expect=k_hdr, expect_rc=0)
+    if k_row not in k_out:
+        raise AssertionError(f"df -k / missing expected row:\n{k_out}")
+    sh.run("df -ht /", expect="total            2.0M   1.0M   1.0M  50% -", expect_rc=0)
+    all_out = sh.run("df -h", expect="rootfs", expect_rc=0)
+    if "ext2" not in all_out or "/mnt" not in all_out:
+        raise AssertionError(f"df -h missing /mnt ext2 entry:\n{all_out}")
+
+
+def _verify_df_edges(sh: QemuShell) -> None:
+    """Verify df subpath resolution, flag precedence, and error paths."""
+    h_row = "rootfs           2.0M   1.0M   1.0M  50% /"
+    sh.run("df -h /bin", expect=h_row, expect_rc=0)
+    sh.run("df -kP /", expect="1024-blocks", expect_rc=0)
+    sh.run("df -hP /", expect="512-blocks", expect_rc=0)
+    sh.run("df -kh /", expect="2.0M", expect_rc=0)
+    sh.run("df -hk /", expect="1024-blocks", expect_rc=0)
+    sh.run("df -- /", expect="512-blocks", expect_rc=0)
+    missing_out = sh.run("df /no-such-df-path", expect_rc=1)
+    if "Filesystem" in missing_out:
+        raise AssertionError(f"df /no-such-df-path printed table header:\n{missing_out}")
+    sh.run("df -h / /no-such-df-path", expect=h_row, expect_rc=1)
+    sh.run("df -z", expect="invalid option", expect_rc=1)
+
+
 def _verify_man_pages(sh: QemuShell) -> None:
     """Verify complete manual page coverage and rendering via man."""
     sh.run("ls /usr/share/man/man1 | wc -l", expect="89")
@@ -317,6 +359,8 @@ def main() -> int:
         _verify_inventory(sh)
         for group in ALL_COMMAND_GROUPS:
             _run_cases(sh, group)
+        _verify_df_formatting(sh)
+        _verify_df_edges(sh)
         _verify_man_pages(sh)
         print(f"Verified all {len(EXPECTED_XCU)} sovereign XCU utilities in QEMU.")
         return 0

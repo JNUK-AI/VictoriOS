@@ -6,13 +6,17 @@
 .Nd report free disk space
 .Sh SYNOPSIS
 .Nm
-.Op Fl kPt
+.Op Fl hHkPt
 .Op Ar file ...
 .Sh DESCRIPTION
 Query mounted filesystem statistics and display total, used, and available block counts.
 .Pp
 The following options are supported:
 .Bl -tag -width indent
+.It Fl H
+Display sizes in human-readable powers of 1000.
+.It Fl h
+Display sizes in human-readable powers of 1024.
 .It Fl k
 Use 1024-byte blocks instead of 512-byte blocks.
 .It Fl P
@@ -29,6 +33,7 @@ Select locale for diagnostic formatting.
 .Ex -std
 .Sh EXAMPLES
 .Bd -literal -offset indent
+df -h
 df -k /
 .Ed
 .Sh SEE ALSO

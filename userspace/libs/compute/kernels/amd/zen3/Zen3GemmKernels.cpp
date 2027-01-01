@@ -159,7 +159,7 @@ void packXWorker(std::size_t begin, std::size_t end, const void* raw) noexcept
     const PackXCtx& c           = *static_cast<const PackXCtx*>(raw);
     const std::size_t k0        = begin * packChunkCols;
     const std::size_t k1        = std::min(c.cols, end * packChunkCols);
-    const std::size_t numPanels = (c.tBlock + c.panelWidth - 1U) / c.panelWidth;
+    const std::size_t numPanels = (c.tBlock / c.panelWidth) + (((c.tBlock % c.panelWidth) != 0U) ? 1U : 0U);
     for (std::size_t p = 0U; p < numPanels; ++p) {
         const std::size_t tn = std::min(c.panelWidth, c.tBlock - p * c.panelWidth);
         float* panel         = c.xPack + p * c.cols * c.panelWidth;
@@ -304,7 +304,7 @@ void matMatQ80GemmWorker(std::size_t begin, std::size_t end, const void* raw) no
 {
     const Q80GemmCtx& ctx       = *static_cast<const Q80GemmCtx*>(raw);
     const std::size_t pw        = ctx.panelWidth;
-    const std::size_t numPanels = (ctx.tBlock + pw - 1U) / pw;
+    const std::size_t numPanels = (ctx.tBlock / pw) + (((ctx.tBlock % pw) != 0U) ? 1U : 0U);
     alignas(32) float wTile[q80GemmMr * q80GemmWStride] {};
     alignas(32) float yTile[q80MaxPanels * q80GemmMr * q80GemmPw16] {};
 
@@ -523,7 +523,7 @@ void matMatQ80(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& a
     }
     const std::size_t panelWidth = (args.batch <= q80GemmPw8) ? q80GemmPw8 : q80GemmPw16;
     const std::size_t maxBlock   = std::min(q80GemmTBlock, args.batch);
-    const std::size_t numPanels  = (maxBlock + panelWidth - 1U) / panelWidth;
+    const std::size_t numPanels  = (maxBlock / panelWidth) + (((maxBlock % panelWidth) != 0U) ? 1U : 0U);
     const std::size_t needed     = numPanels * args.cols * panelWidth;
     thread_local std::vector<float> xPack;
     try {
@@ -540,7 +540,7 @@ void matMatQ80(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& a
     for (std::size_t tBase = 0U; tBase < args.batch; tBase += q80GemmTBlock) {
         const std::size_t tBlock = std::min(q80GemmTBlock, args.batch - tBase);
         const PackXCtx packCtx { xPack.data(), xPtr + tBase * args.cols, args.cols, tBlock, panelWidth };
-        const std::size_t kChunks = (args.cols + packChunkCols - 1U) / packChunkCols;
+        const std::size_t kChunks = (args.cols / packChunkCols) + (((args.cols % packChunkCols) != 0U) ? 1U : 0U);
         pool.parallelFor(kChunks, (tBlock >= 16U) ? 4U : (kChunks + 1U), &packXWorker, &packCtx);
         Q80GemmCtx ctx { .dst = dstPtr,
             .weights          = args.weights.data(),
@@ -612,7 +612,7 @@ void siluMul(x86_64::generic::ThreadPool& pool, std::vector<std::byte>& dst, con
         .gate             = static_cast<const float*>(static_cast<const void*>(gate.data())),
         .up               = static_cast<const float*>(static_cast<const void*>(up.data())),
         .count            = count };
-    const std::size_t chunks = (count + siluChunkElems - 1U) / siluChunkElems;
+    const std::size_t chunks = (count / siluChunkElems) + (((count % siluChunkElems) != 0U) ? 1U : 0U);
     pool.parallelFor(chunks, 4U, &siluMulWorker, &ctx);
 }
 

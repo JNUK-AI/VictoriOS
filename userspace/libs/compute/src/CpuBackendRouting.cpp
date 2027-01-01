@@ -506,8 +506,11 @@ std::expected<void, ErrorCode> CpuBackend::hcUpCombine(const HcUpCombineParams& 
         if (!lMut.has_value()) {
             return std::unexpected(lMut.error());
         }
-        float* loMut = static_cast<float*>(static_cast<void*>((*lMut)->data()));
-        (void)validateAndActivateHcLo(loMut, params);
+        float* loMut                          = static_cast<float*>(static_cast<void*>((*lMut)->data()));
+        const std::optional<ErrorCode> actErr = validateAndActivateHcLo(loMut, params);
+        if (actErr.has_value()) {
+            return std::unexpected(*actErr);
+        }
         loPtr = loMut;
     } else {
         const detail::ConstBufRes lB = requireConst(params.loAct, *lBytes);

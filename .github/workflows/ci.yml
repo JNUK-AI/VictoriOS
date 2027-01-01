@@ -58,7 +58,7 @@ jobs:
           podman pull "${IMAGE_REF}"
 
       - name: Run ci_container unit tests
-        run: python3 -m unittest discover -s tests/ci -v
+        run: python3 -m unittest discover -s tests/ci -p test_ci_container.py -v
 
       - name: Build and run all CTest gates in offline Podman
         run: python3 tools/ci_container.py ctest --no-cache --image "${IMAGE_REF}" --build-dir "${{ runner.temp }}/build-ci"

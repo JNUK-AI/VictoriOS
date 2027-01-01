@@ -46,6 +46,7 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Capability.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/Endpoint.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/ipc/ServiceProtocol.hpp"
+    "${CMAKE_SOURCE_DIR}/include/victorios/ipc/SvcProtocol.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/Allocator.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/FenvOps.hpp"
     "${CMAKE_SOURCE_DIR}/include/victorios/libc/FtwOps.hpp"
@@ -93,6 +94,7 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/libc/include/sys/fb.h"
     "${CMAKE_SOURCE_DIR}/libc/include/sys/input.h"
     "${CMAKE_SOURCE_DIR}/libc/include/sys/mount.h"
+    "${CMAKE_SOURCE_DIR}/libc/include/sys/svc.h"
     "${CMAKE_SOURCE_DIR}/libc/src/ipc/IpcClient.hpp"
 )
 
@@ -199,6 +201,7 @@ set(LIBC_CORE_SOURCES
     "posix/FsGlobTemp.cpp"
     "posix/PollSelect.cpp"
     "posix/Mount.cpp"
+    "posix/SvcCtl.cpp"
     "posix/Process.cpp"
     "posix/ProcessIds.cpp"
     "posix/ProcessSystem.cpp"

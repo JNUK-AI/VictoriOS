@@ -33,9 +33,10 @@ The default remains \code{custom} so existing test behaviour stays unchanged.
     \end{tabularx}
 \end{table}
 
-Four Draft-07 JSON Schemas under \code{models/schemas/} restrict configuration
-contracts strictly to the thirteen keywords supported by Herald's token
-constraint engine.
+Five Draft-07 JSON Schemas under \code{models/schemas/} (including
+\code{service\_manifest.schema.json} for version-two service manifests)
+restrict configuration contracts strictly to the thirteen keywords supported by
+Herald's token constraint engine.
 At build time, \code{tools/gen\_os\_spec.py} emits
 \code{/usr/share/bosun/os\_spec.json} ($\le 500$~kB inside \code{ramdisk.tar}),
 stamped with \code{git rev-parse HEAD}, exact \code{/etc/redundancy.conf} keys,
@@ -160,9 +161,9 @@ Live firewall, posture, and trust-store mutations require strict $K$-of-$V$
 agreement through \code{VotedSecurityGate.hpp} ($1 \le K \le V \le 4$,
 $2K > V$).
 \code{ForwardSecureAudit.hpp} and \code{kernel/KernelSecurityAudit.cpp} seal
-single-line \code{/proc/security} denial events behind a one-way keyed
-\code{BLAKE3} epoch ratchet, zeroising superseded key $K_t$ immediately after
-deriving $K_{t+1}$:
+single-line \code{/proc/security} denial events and \code{ServiceLifecycle}
+records from \code{svc.elf} behind a one-way keyed \code{BLAKE3} epoch ratchet,
+zeroising superseded key $K_t$ immediately after deriving $K_{t+1}$:
 \begin{equation}
     K_{t+1} = \operatorname{BLAKE3}_{K_t}(\text{ratchet}).
 \end{equation}

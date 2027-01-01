@@ -38,8 +38,8 @@
     urlcolor=victTeal,
     pdftitle={Extreme Reliability, When You Need It: The VictoriOS Manifesto and Living Assurance Handbook (v\handbookVersion)},
     pdfauthor={Jonathan Noble / JNUK-AI},
-    pdfsubject={Model-Checked Microkernel, Software RAM EDAC, (V, K, S) Redundancy, Internet-Grade Security, and Airgapped Bosun Advisor},
-    pdfkeywords={VictoriOS, \handbookDocId, v\handbookVersion, SysML v2, Software EDAC, Redundancy Groups, Post-Quantum Crypto, Bosun}
+    pdfsubject={Model-Checked Microkernel, Software RAM EDAC, (V, K, S) Redundancy, Internet-Grade Security, Airgapped Bosun Advisor, and Capability-Routed Service Management},
+    pdfkeywords={VictoriOS, \handbookDocId, v\handbookVersion, SysML v2, Software EDAC, Redundancy Groups, Post-Quantum Crypto, Bosun, Service Manager}
 }
 
 % ---- Callout boxes ----
@@ -153,7 +153,8 @@
     formal proofs, configurable software random-access memory (\code{RAM}) error\\
     detection and correction (\code{EDAC}), capability-gated $(V, K, S)$\\
     redundancy groups, unified deployment postures, verified post-quantum\\
-    security, and an airgapped \code{CPU}-only \code{herald}/\code{bosun} advisor.}\par
+    security, an airgapped \code{CPU}-only \code{herald}/\code{bosun} advisor,\\
+    and a capability-routed Ring-3 userspace service manager (\code{svc.elf}).}\par
 
     \vspace{16mm}
     \begin{principlebox}{Living Document Baseline}
@@ -199,6 +200,7 @@ The file \code{docs/handbook/version.tex} is the single source of truth for the 
     \code{1.4.0} & \code{2026-12-31} & \code{c5def70+} & Added slicing-by-4 \code{CRC-32C}, \code{SecDed64} zero-word fast paths, \code{IpcBufSlice} slicing, two-phase idle \code{ColdSeal} re-sealing (\reqid{VICTORIOS-EDAC-003-08}), \code{fork()}/\code{CoW} and stale-\code{TLB} fixes, and 3-profile \code{bench\_reliability\_sweep} medians. \\
     \code{1.4.1} & \code{2026-12-31} & \code{b969073+} & Fixed \code{KVM} \code{-smp 4} \code{ApTrampoline.S} \code{W\^{}X} Accessed-bit fault and \code{SMP} thread/fork slot-reclamation races; added measured \code{KVM} 3-profile reliability sweep tables. \\
     \code{1.5.0} & \code{2027-01-01} & \code{b2a9675+be39250} & Merged ten-phase Internet-grade security architecture (\code{X25519MLKEM768}, \code{ML-DSA-65}, verified boot, \code{XTS-AES-256}, \code{CET}/\code{PKU}/\code{VERW}, \code{pledge}/\code{unveil}, disaggregated \code{nicdrv.elf}/\code{PF}, \code{TLS 1.3}/\code{WireGuard}/\code{SSH}/\code{DNSSEC}/\code{NTS}, Simplex containment, airgapped \code{herald}/\code{bosun}) with \textbf{Tier T8} exact-rational \code{CTMC}/\code{FIT}/\code{MTTDL} verifier, split kernel units, \code{KVM} \code{\#MC} injection, and parallel verification pipeline. \\
+    \code{1.6.0} & \code{2027-01-01} & \code{e0bca62+} & Rebased on \code{origin/jervis} (\code{e0bca62}) and added Chapter~9 covering the capability-routed Ring-3 userspace service manager (\code{svc.elf}), v2 unified JSON manifests (\code{service\_manifest.schema.json}), acyclic capability DAG and supervision trees, warm standby cutover, \code{BLAKE3}-hashed atomic generations with strictly-older rollback, \code{/proc/services}, 4~kB zeroised log rings, \code{<sys/svc.h>}, and \code{/bin/svcctl}; refreshed stack architecture and verification ledger. \\
     \bottomrule
 \end{tabularx}
 \clearpage
@@ -217,6 +219,7 @@ The file \code{docs/handbook/version.tex} is the single source of truth for the 
 \input{chapters/06_assurance_ladder}
 \input{chapters/07_internet_security}
 \input{chapters/08_bosun_advisor}
+\input{chapters/09_service_manager}
 \input{chapters/07_bibliography}
 
 \end{document}

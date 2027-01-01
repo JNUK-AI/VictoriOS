@@ -642,6 +642,14 @@ enum class PosixOp : uint64_t {
     MountProvider = 0x383ULL,
     /// @brief Unmount an active external Ring-3 filesystem mount prefix.
     Umount = 0x384ULL,
+    /// @brief Spawn a manifest-confined userspace service process on behalf of `svc.elf`.
+    SvcSpawnConfined = 0x385ULL,
+    /// @brief Deliver a lifecycle signal or reap a managed service process on behalf of `svc.elf`.
+    SvcSignalReap = 0x386ULL,
+    /// @brief Pre-bind a capability-activated socket descriptor on behalf of `svc.elf`.
+    SvcPreBindSocket = 0x387ULL,
+    /// @brief Relay a root-authorised or read-only `SvcOp` control command to `svc.elf`.
+    SvcCtl = 0x388ULL,
     /// @brief Forward shutdown through vfs.elf and stop the POSIX server cleanly.
     Shutdown = 0x3FFULL
 };

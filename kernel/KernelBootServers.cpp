@@ -1,4 +1,5 @@
 #include "KernelDeclarations.hpp"
+#include "KernelSvcLaunch.hpp"
 
 /// @brief Ring-3 boot server capability provisioning and Milestone 5/6 startup.
 namespace victorios::kernel {
@@ -438,6 +439,7 @@ void runPostSmpBootStages(const victorios::boot::BootInfo* bootInfo,
         runM5SelfTest(pageBackend, userSpace, m5Mods, ramdiskFrameId);
     }
     maybeRunFaultInjectFromRamdisk(tarSpan, pageBackend, userSpace);
+    setM6SvcModule(bootInfo->findModule("svc.elf"));
     const M6ProgramConfig baseCfg { m5Mods[0], m5Mods[1], m5Mods[2], m5Mods[3], m5Mods[4], initMod, ramdiskFrameId, {},
         {}, {}, bootInfo->findModule("ironduke.elf"), registerOptionalIronDukeBootFrame(bootInfo) };
     runM6BootPrograms(pageBackend, userSpace, baseCfg, tarSpan, skipBootSelfTests);

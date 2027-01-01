@@ -14,6 +14,9 @@
 #include "victorios/sys/AppManifest.hpp"
 #include "victorios/sys/RedundancyConfig.hpp"
 #include "victorios/sys/SecurityPosture.hpp"
+#include "victorios/sys/ServiceGenerationLoader.hpp"
+#include "victorios/sys/ServiceGraph.hpp"
+#include "victorios/sys/ServiceManifestParser.hpp"
 #include "victorios/xcu/MdocParser.hpp"
 #include "victorios/xcu/ShellCore.hpp"
 #include "victorios/xcu/XcuFsCore.hpp"
@@ -79,7 +82,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode     = static_cast<uint8_t>(data[0] % 24U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 25U);
     const uint8_t* payload = data + 1U;
     const size_t len       = size - 1U;
     const victorios::types::Span<const uint8_t> span(payload, len);
@@ -281,6 +284,30 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         for (size_t i = 0U; i < 16U && i < len; ++i)
             tweak[i] = payload[i];
         victorios::fs::XtsOps::gfMulX(tweak);
+        break;
+    }
+    case 23U: {
+        victorios::sys::ServiceManifest svcManifest {};
+        const victorios::sys::ServiceManifestError rc = victorios::sys::ServiceManifestParser::parse(span, svcManifest);
+        if (rc == victorios::sys::ServiceManifestError::Ok) {
+            assert(svcManifest.manifestVersion == 2U);
+            assert(svcManifest.provideCount <= victorios::sys::kMaxServiceProvides);
+            assert(svcManifest.requireCount <= victorios::sys::kMaxServiceRequires);
+            const victorios::sys::PosturePolicy p
+                = victorios::sys::SecurityPostureParser::resolvePolicy(victorios::sys::PostureId::InternetService);
+            victorios::sys::ConfinementBundle bundle {};
+            if (victorios::sys::compileServiceConfinement(svcManifest, p, bundle)) {
+                victorios::sys::ServiceGraph g;
+                (void)g.addService(svcManifest, bundle);
+                (void)g.validateAndResolve();
+            }
+        }
+        victorios::sys::ServiceGraph bg;
+        uint32_t bGen = 1U;
+        uint8_t bDig[32] {};
+        const victorios::sys::PosturePolicy p2
+            = victorios::sys::SecurityPostureParser::resolvePolicy(victorios::sys::PostureId::InternetService);
+        (void)victorios::sys::ServiceGenerationLoader::loadBundle(span, p2, bg, bGen, bDig);
         break;
     }
     default: {

@@ -1,7 +1,7 @@
 # VictoriOS Manifesto and Living Assurance Handbook
 
 This directory contains the modular LaTeX source for *Extreme Reliability, When You Need It: The VictoriOS Manifesto and Living Assurance Handbook*.
-Every principle, table, and verification count references concrete artefacts at commit `82fda6f` on branch `security` (rebased on `origin/jervis` `09a1a20`).
+Every principle, table, and verification count references concrete artefacts at baseline `e0bca62+` on branch `init`.
 
 ## Contents
 
@@ -15,6 +15,7 @@ Every principle, table, and verification count references concrete artefacts at 
 - `chapters/06_assurance_ladder.tex` — 9-tier assurance ladder (`T1`–`T9`) and live verification ledger.
 - `chapters/07_internet_security.tex` — unified postures, post-quantum cryptography, verified boot, confinement, disaggregated networking, encrypted transport, and Simplex intrusion tolerance.
 - `chapters/08_bosun_advisor.tex` — untracked two-tier `QLoRA` dataset pipeline, `CPU`-only loopback `herald_app`, RAM-tiered `bosun` advisor, and offline USB installer.
+- `chapters/09_service_manager.tex` — capability-routed Ring-3 userspace service manager (`svc.elf`), v2 manifests, supervision trees, atomic `BLAKE3` generations, `/proc/services`, and `/bin/svcctl`.
 - `chapters/07_bibliography.tex` — normative standards and literature references.
 - `victorios-handbook.pdf` — built PDF edition matching `version.tex`.
 

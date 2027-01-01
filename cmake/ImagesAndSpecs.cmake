@@ -119,6 +119,7 @@ add_custom_command(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
         "${RAMDISK_TAR}"
         --hello "${HELLO_LIBC_ELF}"
+        --svcctl "${SVCCTL_ELF}"
         --xcu "${XCU_ELF}"
         --native-smoke "${NATIVE_LIBC_SMOKE_ELF}"
         ${RAMDISK_IRONDUKECTL_ARGS}
@@ -138,6 +139,7 @@ add_custom_command(
         "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
         "${OS_SPEC_JSON}"
         "${HELLO_LIBC_ELF}"
+        "${SVCCTL_ELF}"
         "${XCU_ELF}"
         "${NATIVE_LIBC_SMOKE_ELF}"
         ${RAMDISK_IRONDUKECTL_DEP}
@@ -160,7 +162,7 @@ if(VICTORIOS_ENABLE_IRONDUKE)
 endif()
 
 add_custom_target(m5_userspace_modules ALL
-    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${NICDRV_ELF}" "${TLSD_ELF}" "${SSHD_ELF}" "${WG_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}" ${_IRONDUKE_ELF_DEP}
+    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${NICDRV_ELF}" "${TLSD_ELF}" "${SSHD_ELF}" "${WG_ELF}" "${SVC_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}" ${_IRONDUKE_ELF_DEP}
 )
 
 # ---------------------------------------------------------------------------
@@ -206,6 +208,7 @@ add_custom_command(
     COMMAND mcopy -i "${ESP_IMG}" "${TLSD_ELF}" ::/EFI/VICTORIOS/tlsd.elf
     COMMAND mcopy -i "${ESP_IMG}" "${SSHD_ELF}" ::/EFI/VICTORIOS/sshd.elf
     COMMAND mcopy -i "${ESP_IMG}" "${WG_ELF}" ::/EFI/VICTORIOS/wg.elf
+    COMMAND mcopy -i "${ESP_IMG}" "${SVC_ELF}" ::/EFI/VICTORIOS/svc.elf
     ${_IRONDUKE_MCOPY_CMD}
     COMMAND mcopy -i "${ESP_IMG}" "${POSIX_ELF}" ::/EFI/VICTORIOS/posix.elf
     COMMAND mcopy -i "${ESP_IMG}" "${M5CLIENT_ELF}" ::/EFI/VICTORIOS/m5client.elf
@@ -223,6 +226,7 @@ add_custom_command(
         "${TLSD_ELF}"
         "${SSHD_ELF}"
         "${WG_ELF}"
+        "${SVC_ELF}"
         ${_IRONDUKE_ELF_DEP}
         "${POSIX_ELF}"
         "${M5CLIENT_ELF}"

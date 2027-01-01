@@ -1,4 +1,5 @@
 #include "PosixInternal.hpp"
+#include "PosixSvcBridgeOps.hpp"
 
 /// @brief Return true when any external mount slot is active.
 /// @satisfies POSIX-2024-FD-002-01
@@ -179,7 +180,8 @@ static bool isPollStateChangingOp(victorios::ipc::PosixOp op) noexcept
 static void dispatchPosixOp(victorios::ipc::PosixOp op, RequestContext& ctx) noexcept
 {
     if (dispatchFdOp(op, ctx) || dispatchFsOp(op, ctx) || dispatchProcOp(op, ctx) || dispatchPipePtyOp(op, ctx)
-        || dispatchNetOp(op, ctx) || dispatchIpcOp(op, ctx) || dispatchProcFsMiscOp(op, ctx)) {
+        || dispatchNetOp(op, ctx) || dispatchIpcOp(op, ctx) || dispatchProcFsMiscOp(op, ctx)
+        || dispatchSvcBridgeOp(op, ctx)) {
         if (isPollStateChangingOp(op))
             notifyPollWaiters();
         return;
@@ -354,8 +356,18 @@ static void handleWorkerRequest(
     st.activeScratchCap = kPosixScratchCapSlot + workerId;
 
     victorios::ipc::SharedIpcBuffer* clientBuf = st.defaultClientBuf;
-    bool isM6Caller                            = false;
-    victorios::sys::ProcessEntry* proc         = resolveCallerProcess(req, clientBuf, isM6Caller);
+    if (isSvcBridgeOp(op)) {
+        if (req.badge != victorios::ipc::kSvcCallerBadge) {
+            rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
+            return;
+        }
+        RequestContext svcCtx { req, rep, nullptr, clientBuf, vfsBuf, netBuf, workerId, false };
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - opcode already verified by isSvcBridgeOp
+        (void)dispatchSvcBridgeOp(op, svcCtx);
+        return;
+    }
+    bool isM6Caller                    = false;
+    victorios::sys::ProcessEntry* proc = resolveCallerProcess(req, clientBuf, isM6Caller);
     if (!authorizeWorkerCaller(op, req, proc, isM6Caller)) {
         rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
         return;
@@ -458,6 +470,7 @@ static void mapServerIpcBuffers() noexcept
             st.clientPoolBufs[s] = __builtin_bit_cast(victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(addr));
         }
     }
+    initPosixSvcChannel();
 }
 
 /// @brief Spawn pinned worker threads on additional online CPUs.

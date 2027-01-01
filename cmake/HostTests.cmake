@@ -37,6 +37,12 @@ add_executable(victorios_host_tests
     tests/host/PledgePolicyTest.cpp
     tests/host/RedundancyTest.cpp
     tests/host/SecurityPostureTest.cpp
+    tests/host/ServiceGenerationLoaderTest.cpp
+    tests/host/ServiceGraphTest.cpp
+    tests/host/ServiceLogRingTest.cpp
+    tests/host/ServiceManifestTest.cpp
+    tests/host/ServiceProcFmtTest.cpp
+    tests/host/ServiceSupervisorTest.cpp
     tests/host/SimplexWorkerSupervisorTest.cpp
     tests/host/SshTransportAuthTest.cpp
     tests/host/Tls13EngineTest.cpp

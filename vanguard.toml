@@ -90,6 +90,14 @@ sysml_part = "BlkOps"
 cpp_file = "include/victorios/ipc/ServiceProtocol.hpp"
 cpp_enum = "BlkOp"
 
+[[abi.enums]]
+label = "SvcOp"
+group = "ipc_opcodes"
+sysml_file = "models/sysml/abi/ipc_protocol.sysml"
+sysml_part = "SvcOps"
+cpp_file = "include/victorios/ipc/SvcProtocol.hpp"
+cpp_enum = "SvcOp"
+
 [[abi.constants]]
 label = "SyscallAbiConstants"
 sysml_file = "models/sysml/abi/syscalls.sysml"
@@ -930,6 +938,12 @@ sources = [
     "tests/host/EdacTest.cpp",
     "tests/host/RedundancyTest.cpp",
     "tests/host/SecurityPostureTest.cpp",
+    "tests/host/ServiceGenerationLoaderTest.cpp",
+    "tests/host/ServiceGraphTest.cpp",
+    "tests/host/ServiceLogRingTest.cpp",
+    "tests/host/ServiceManifestTest.cpp",
+    "tests/host/ServiceProcFmtTest.cpp",
+    "tests/host/ServiceSupervisorTest.cpp",
     "tests/host/VotedIpcProxyTest.cpp",
     "tests/host/VotedPosixProxyTest.cpp",
     "tests/host/VotedVfsProxyTest.cpp",
@@ -1601,6 +1615,7 @@ scan_roots = [
     "userspace/sshd",
     "userspace/tlsd",
     "userspace/wg",
+    "userspace/svc",
     "userspace/posix",
     "userspace/ironduke",
     "userspace/lib",

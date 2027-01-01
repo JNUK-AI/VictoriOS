@@ -228,6 +228,10 @@ package VictoriosIpcProtocol {
         attribute FbGetMapCap : Integer = 898; // 0x382
         attribute MountProvider : Integer = 899; // 0x383
         attribute Umount : Integer = 900; // 0x384
+        attribute SvcSpawnConfined : Integer = 901; // 0x385
+        attribute SvcSignalReap : Integer = 902; // 0x386
+        attribute SvcPreBindSocket : Integer = 903; // 0x387
+        attribute SvcCtl : Integer = 904; // 0x388
         attribute Shutdown : Integer = 1023; // 0x3ff
     }
 
@@ -260,5 +264,19 @@ package VictoriosIpcProtocol {
         attribute WriteSectors : Integer = 1283; // 0x503
         attribute Flush : Integer = 1284; // 0x504
         attribute Shutdown : Integer = 1535; // 0x5ff
+    }
+
+    part def SvcOps {
+        doc /* Exact 1-to-1 mirror of victorios::ipc::SvcOp. */
+        attribute CommitGeneration : Integer = 1537; // 0x601
+        attribute RollbackGeneration : Integer = 1538; // 0x602
+        attribute StartService : Integer = 1539; // 0x603
+        attribute StopService : Integer = 1540; // 0x604
+        attribute RestartService : Integer = 1541; // 0x605
+        attribute QueryStatus : Integer = 1542; // 0x606
+        attribute ReadLog : Integer = 1543; // 0x607
+        attribute ReportExit : Integer = 1544; // 0x608
+        attribute MarkReady : Integer = 1545; // 0x609
+        attribute Shutdown : Integer = 1791; // 0x6ff
     }
 }

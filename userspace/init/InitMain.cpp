@@ -44,12 +44,12 @@ inline constexpr uint64_t kSupervisorCallerBadge = 0x7FULL;
 /// @brief Maximum abnormal restarts permitted for each core Ring-3 server.
 inline constexpr uint32_t kDefaultMaxRestarts = 3U;
 
-/// @brief Count of core Ring-3 services tracked by the supervisor.
-inline constexpr uint32_t kCoreServiceCount = 5U;
+/// @brief Count of core Ring-3 services tracked by the supervisor (`drv`, `blk`, `vfs`, `net`, `posix`, `svc`).
+inline constexpr uint32_t kCoreServiceCount = 6U;
 
 /// @brief Optional supervisor service identifier assigned to `ironduke.elf`.
 /// @satisfies VICTORIOS-IRONDUKE-002-04
-inline constexpr uint32_t kIronDukeServiceId = 6U;
+inline constexpr uint32_t kIronDukeServiceId = 7U;
 
 /// @brief Supervision control opcode registering an optional Ring-3 server such as `ironduke.elf`.
 /// @satisfies VICTORIOS-IRONDUKE-002-04

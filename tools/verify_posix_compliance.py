@@ -201,6 +201,7 @@ def prepare_base_esp() -> pathlib.Path:
         (BUILD_DIR / "vfs.elf", "::/EFI/VICTORIOS/vfs.elf"),
         (BUILD_DIR / "net.elf", "::/EFI/VICTORIOS/net.elf"),
         (BUILD_DIR / "posix.elf", "::/EFI/VICTORIOS/posix.elf"),
+        (BUILD_DIR / "svc.elf", "::/EFI/VICTORIOS/svc.elf"),
         (BUILD_DIR / "m5client.elf", "::/EFI/VICTORIOS/m5client.elf"),
     ]
     for src, dst in copies:

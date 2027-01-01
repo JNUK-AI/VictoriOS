@@ -1,4 +1,4 @@
-// @esbmc-extra-flags: --unwind 16
+// @esbmc-extra-flags: --unwind 16 --ir
 #include "victorios/hal/Ps2Keyboard.hpp"
 
 #include <assert.h>

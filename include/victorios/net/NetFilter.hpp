@@ -14,6 +14,9 @@ inline constexpr size_t kPfMaxRules = 32U;
 /// @brief Maximum tracked stateful flow entries in `NetFilter`.
 /// @satisfies VICTORIOS-FW-002-01
 inline constexpr size_t kPfMaxFlows = 64U;
+/// @brief Idle timeout in monotonic ticks before a tracked flow expires.
+/// @satisfies VICTORIOS-FW-002-03
+inline constexpr uint64_t kPfFlowTtlTicks = 30000ULL;
 
 /// @brief Packet-filter verdict returned by `evaluatePacketFilter`.
 /// @satisfies VICTORIOS-FW-002-01
@@ -54,6 +57,35 @@ struct PfFlowEntry {
     uint8_t protocol { 0U };
     /// @brief True when this slot holds an active flow.
     bool active { false };
+    /// @brief Monotonic tick timestamp of the latest packet matching this flow.
+    uint64_t lastSeenTick { 0ULL };
+
+    /// @brief Return true when this active flow entry exceeded `kPfFlowTtlTicks`.
+    /// @param nowTick Current monotonic tick count (`0` disables expiry).
+    /// @return True when stale and eligible for reclamation.
+    constexpr bool isExpired(uint64_t nowTick) const noexcept
+    {
+        return (nowTick != 0ULL) && (lastSeenTick != 0ULL) && (nowTick > lastSeenTick)
+            && ((nowTick - lastSeenTick) > kPfFlowTtlTicks);
+    }
+
+    /// @brief Return true when this entry matches either direction of the 5-tuple.
+    /// @param sIp Packet source IPv4 address.
+    /// @param dIp Packet destination IPv4 address.
+    /// @param ports Packed `(srcPort << 16) | dstPort`.
+    /// @param proto Transport protocol number.
+    /// @return True on forward or reverse match.
+    constexpr bool matchesTuple(uint32_t sIp, uint32_t dIp, uint32_t ports, uint8_t proto) const noexcept
+    {
+        if (!active || (protocol != proto)) {
+            return false;
+        }
+        const uint16_t sp = static_cast<uint16_t>(ports >> 16U);
+        const uint16_t dp = static_cast<uint16_t>(ports & 0xFFFFU);
+        const bool fwd    = (srcIp == sIp) && (dstIp == dIp) && (srcPort == sp) && (dstPort == dp);
+        const bool rev    = (srcIp == dIp) && (dstIp == sIp) && (srcPort == dp) && (dstPort == sp);
+        return fwd || rev;
+    }
 };
 
 /// @brief Per-source token bucket policing packet bursts.
@@ -105,43 +137,97 @@ struct PfState {
     /// @param dstIp Packet destination IPv4.
     /// @param ports Packed `(srcPort << 16) | dstPort`.
     /// @param proto Transport protocol number.
+    /// @param nowTick Current monotonic tick count (`0` skips expiry checks).
     /// @return True on established state match.
-    constexpr bool matchesFlow(uint32_t srcIp, uint32_t dstIp, uint32_t ports, uint8_t proto) const noexcept
+    constexpr bool matchesFlow(
+        uint32_t srcIp, uint32_t dstIp, uint32_t ports, uint8_t proto, uint64_t nowTick = 0ULL) const noexcept
     {
-        const uint16_t sp = static_cast<uint16_t>(ports >> 16U);
-        const uint16_t dp = static_cast<uint16_t>(ports & 0xFFFFU);
         for (size_t i = 0U; i < kPfMaxFlows; ++i) {
-            const PfFlowEntry& f = flows[i];
-            if (!f.active || (f.protocol != proto)) {
-                continue;
-            }
-            const bool fwd = (f.srcIp == srcIp) && (f.dstIp == dstIp) && (f.srcPort == sp) && (f.dstPort == dp);
-            const bool rev = (f.srcIp == dstIp) && (f.dstIp == srcIp) && (f.srcPort == dp) && (f.dstPort == sp);
-            if (fwd || rev) {
+            if (flows[i].matchesTuple(srcIp, dstIp, ports, proto) && !flows[i].isExpired(nowTick)) {
                 return true;
             }
         }
         return false;
     }
 
-    /// @brief Insert or reuse one bounded flow slot for an allowed outbound packet.
+    /// @brief Refresh `lastSeenTick` and return true when an unexpired bidirectional flow matches.
+    /// @param srcIp Packet source IPv4.
+    /// @param dstIp Packet destination IPv4.
+    /// @param ports Packed `(srcPort << 16) | dstPort`.
+    /// @param proto Transport protocol number.
+    /// @param nowTick Current monotonic tick count.
+    /// @return True on active flow hit.
+    constexpr bool touchFlow(uint32_t srcIp, uint32_t dstIp, uint32_t ports, uint8_t proto, uint64_t nowTick) noexcept
+    {
+        for (size_t i = 0U; i < kPfMaxFlows; ++i) {
+            if (!flows[i].matchesTuple(srcIp, dstIp, ports, proto)) {
+                continue;
+            }
+            if (flows[i].isExpired(nowTick)) {
+                flows[i].active = false;
+                continue;
+            }
+            flows[i].lastSeenTick = nowTick;
+            return true;
+        }
+        return false;
+    }
+
+    /// @brief Remove a matching bidirectional flow entry (for TCP `FIN`/`RST` teardown).
+    /// @param srcIp Packet source IPv4.
+    /// @param dstIp Packet destination IPv4.
+    /// @param ports Packed `(srcPort << 16) | dstPort`.
+    /// @param proto Transport protocol number.
+    /// @return True when a matching flow slot was cleared.
+    constexpr bool removeFlow(uint32_t srcIp, uint32_t dstIp, uint32_t ports, uint8_t proto) noexcept
+    {
+        for (size_t i = 0U; i < kPfMaxFlows; ++i) {
+            if (flows[i].matchesTuple(srcIp, dstIp, ports, proto)) {
+                flows[i].srcIp        = 0U;
+                flows[i].dstIp        = 0U;
+                flows[i].srcPort      = 0U;
+                flows[i].dstPort      = 0U;
+                flows[i].protocol     = 0U;
+                flows[i].active       = false;
+                flows[i].lastSeenTick = 0ULL;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// @brief Insert or reuse one bounded flow slot for an allowed packet, evicting expired or oldest entries.
     /// @param srcIp Initiator source IPv4.
     /// @param dstIp Responder destination IPv4.
     /// @param ports Packed `(srcPort << 16) | dstPort`.
     /// @param proto Transport protocol number.
-    constexpr void recordFlow(uint32_t srcIp, uint32_t dstIp, uint32_t ports, uint8_t proto) noexcept
+    /// @param nowTick Current monotonic tick count.
+    constexpr void recordFlow(
+        uint32_t srcIp, uint32_t dstIp, uint32_t ports, uint8_t proto, uint64_t nowTick = 0ULL) noexcept
     {
-        if (matchesFlow(srcIp, dstIp, ports, proto)) {
+        if (touchFlow(srcIp, dstIp, ports, proto, nowTick)) {
             return;
         }
         const uint16_t sp = static_cast<uint16_t>(ports >> 16U);
         const uint16_t dp = static_cast<uint16_t>(ports & 0xFFFFU);
+        size_t victim     = 0U;
         for (size_t i = 0U; i < kPfMaxFlows; ++i) {
-            if (!flows[i].active) {
-                flows[i] = PfFlowEntry { srcIp, dstIp, sp, dp, proto, true };
-                return;
+            if (!flows[i].active || flows[i].isExpired(nowTick)) {
+                victim = i;
+                break;
+            }
+            if (flows[i].lastSeenTick < flows[victim].lastSeenTick) {
+                victim = i;
             }
         }
+        PfFlowEntry& slot = flows[victim];
+        slot.srcIp        = srcIp;
+        slot.dstIp        = dstIp;
+        slot.srcPort      = sp;
+        slot.dstPort      = dp;
+        slot.protocol     = proto;
+        slot.active       = true;
+        slot.lastSeenTick = nowTick;
     }
 
     /// @brief Return true when any active pinhole rule matches `(inbound, proto, dstPort)`.
@@ -170,7 +256,7 @@ struct PfState {
 /// @param srcIp Source IPv4 address in host byte order.
 /// @param inbound True when arriving from an external `WAN` interface.
 /// @return True when the source address is a bogon or spoofed packet to drop.
-/// @satisfies VICTORIOS-FW-002-01
+/// @satisfies VICTORIOS-FW-002-03
 constexpr bool isBogonOrSpoofed(uint32_t srcIp, bool inbound) noexcept
 {
     const uint32_t top = (srcIp >> 24U) & 0xFFU;
@@ -187,7 +273,7 @@ constexpr bool isBogonOrSpoofed(uint32_t srcIp, bool inbound) noexcept
 /// @param state Mutable packet-filter state table.
 /// @param rule Pinhole rule to activate.
 /// @return True when added cleanly, or false when table is full.
-/// @satisfies VICTORIOS-FW-002-01
+/// @satisfies VICTORIOS-FW-002-03
 constexpr bool bindManifestPinhole(PfState& state, const PfRule& rule) noexcept
 {
     for (size_t i = 0U; i < kPfMaxRules; ++i) {
@@ -207,7 +293,7 @@ constexpr bool bindManifestPinhole(PfState& state, const PfRule& rule) noexcept
 /// @param inbound True for inbound `WAN` packet, false for outbound packet.
 /// @param nowTick Current monotonic tick count.
 /// @return `PfAction` verdict (`Allow`, `Drop`, or `RateLimitDrop`).
-/// @satisfies VICTORIOS-FW-002-01
+/// @satisfies VICTORIOS-FW-002-03
 constexpr PfAction evaluatePacketFilter(
     PfState& state, const uint32_t srcDst[3], uint8_t proto, bool inbound, uint64_t nowTick) noexcept
 {
@@ -218,6 +304,10 @@ constexpr PfAction evaluatePacketFilter(
     if (state.mode == victorios::sys::FirewallDefaultMode::Permissive) {
         return PfAction::Allow;
     }
+    if ((proto != 6U) && (proto != 17U)) {
+        state.dropCount += 1ULL;
+        return PfAction::Drop;
+    }
     const uint32_t srcIp = srcDst[0];
     const uint32_t dstIp = srcDst[1];
     const uint32_t ports = srcDst[2];
@@ -225,7 +315,7 @@ constexpr PfAction evaluatePacketFilter(
         state.dropCount += 1ULL;
         return PfAction::Drop;
     }
-    if (state.matchesFlow(srcIp, dstIp, ports, proto)) {
+    if (state.touchFlow(srcIp, dstIp, ports, proto, nowTick)) {
         return PfAction::Allow;
     }
     if (inbound && !state.inboundBucket.consume(nowTick)) {
@@ -233,11 +323,11 @@ constexpr PfAction evaluatePacketFilter(
         return PfAction::RateLimitDrop;
     }
     if (!inbound && (state.mode == victorios::sys::FirewallDefaultMode::OutboundStateful)) {
-        state.recordFlow(srcIp, dstIp, ports, proto);
+        state.recordFlow(srcIp, dstIp, ports, proto, nowTick);
         return PfAction::Allow;
     }
     if (state.matchesRule(inbound, proto, static_cast<uint16_t>(ports & 0xFFFFU))) {
-        state.recordFlow(srcIp, dstIp, ports, proto);
+        state.recordFlow(srcIp, dstIp, ports, proto, nowTick);
         return PfAction::Allow;
     }
     state.dropCount += 1ULL;

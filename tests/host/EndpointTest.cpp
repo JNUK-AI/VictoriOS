@@ -94,7 +94,7 @@ TEST(EndpointTest, ExecutesCallAndReplyAcrossBothArrivalOrdersAndHandlesCapabili
     ASSERT_TRUE(clientCNode.insert(4U,
         Capability {
             .kind     = CapabilityKind::MemoryFrame,
-            .rights   = CapabilityRights { kRightRead },
+            .rights   = CapabilityRights { kRightRead | victorios::ipc::kRightGrant },
             .objectId = 900ULL,
             .badge    = 0ULL,
         }));
@@ -581,7 +581,7 @@ TEST(EndpointTest, ReportsWhetherFrontSenderRequestsCapabilityGrant)
     ASSERT_TRUE(cnode.insert(2U,
         Capability {
             .kind     = CapabilityKind::MemoryFrame,
-            .rights   = CapabilityRights { kRightRead },
+            .rights   = CapabilityRights { kRightRead | victorios::ipc::kRightGrant },
             .objectId = 777ULL,
             .badge    = 0ULL,
         }));
@@ -608,4 +608,69 @@ TEST(EndpointTest, ReportsWhetherFrontSenderRequestsCapabilityGrant)
 
     ASSERT_EQ(ep.send(&senderB, withGrant, IpcSendOptions { .canGrant = true }, sched), IpcResult::Blocked);
     EXPECT_TRUE(ep.frontSenderHasCapGrant());
+}
+
+TEST(EndpointTest, PledgeCapCeilingAttenuatesAndBlocksDelegation)
+{
+    Scheduler sched;
+    CNode senderCNode;
+    CNode receiverCNode;
+    ASSERT_TRUE(senderCNode.insert(2U,
+        Capability {
+            .kind     = CapabilityKind::MemoryFrame,
+            .rights   = CapabilityRights { kRightAll },
+            .objectId = 9001ULL,
+            .badge    = 0ULL,
+        }));
+    ThreadControlBlock idle       = makeThread(1ULL, nullptr);
+    ThreadControlBlock sender     = makeThread(2ULL, &senderCNode);
+    ThreadControlBlock receiver   = makeThread(3ULL, &receiverCNode);
+    sender.pledgeLocked           = true;
+    sender.pledgeCapRightsCeiling = kRightRead;
+    ASSERT_TRUE(sched.initialize(&idle));
+    ASSERT_TRUE(sched.addThread(&receiver));
+    ASSERT_TRUE(sched.addThread(&sender));
+
+    Endpoint ep(41ULL);
+    IpcMessage rx {};
+    ASSERT_EQ(sched.scheduleNext(), &receiver);
+    ASSERT_EQ(ep.receive(&receiver, rx, sched), IpcResult::Blocked);
+
+    IpcMessage tx { .label = 7ULL, .transferCapSlot = 2U, .recvCapSlot = 5U };
+    ASSERT_EQ(sched.scheduleNext(), &sender);
+    EXPECT_EQ(ep.send(&sender, tx, IpcSendOptions { .canGrant = true }, sched), IpcResult::Delivered);
+    const Capability* const got = receiverCNode.lookup(5U);
+    ASSERT_NE(got, nullptr);
+    EXPECT_EQ(got->rights.mask, kRightRead);
+
+    // Zero ceiling denies any capability delegation on send and reply.
+    sender.pledgeCapRightsCeiling = 0U;
+    IpcMessage txZero { .label = 8ULL, .transferCapSlot = 2U, .recvCapSlot = 6U };
+    ASSERT_EQ(sched.scheduleNext(), &receiver);
+    ASSERT_EQ(ep.receive(&receiver, rx, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &sender);
+    EXPECT_EQ(ep.send(&sender, txZero, IpcSendOptions { .canGrant = true }, sched), IpcResult::PermissionDenied);
+    EXPECT_EQ(receiverCNode.lookup(6U), nullptr);
+
+    // Non-grantable capability cannot be re-delegated on send, and kRightGrant is stripped for non-servers.
+    ASSERT_TRUE(senderCNode.insert(3U,
+        Capability {
+            .kind     = CapabilityKind::MemoryFrame,
+            .rights   = CapabilityRights { victorios::ipc::kRightRead },
+            .objectId = 9002ULL,
+            .badge    = 0ULL,
+        }));
+    sender.pledgeLocked = false;
+    IpcMessage txNoGrant { .label = 9ULL, .transferCapSlot = 3U, .recvCapSlot = 7U };
+    ASSERT_EQ(sched.scheduleNext(), &receiver);
+    ASSERT_EQ(ep.receive(&receiver, rx, sched), IpcResult::Blocked);
+    ASSERT_EQ(sched.scheduleNext(), &sender);
+    EXPECT_EQ(ep.send(&sender, txNoGrant, IpcSendOptions { .canGrant = true }, sched), IpcResult::PermissionDenied);
+    EXPECT_EQ(receiverCNode.lookup(7U), nullptr);
+
+    IpcMessage txGrant { .label = 10ULL, .transferCapSlot = 2U, .recvCapSlot = 8U };
+    EXPECT_EQ(ep.send(&sender, txGrant, IpcSendOptions { .canGrant = true }, sched), IpcResult::Delivered);
+    const Capability* const stripped = receiverCNode.lookup(8U);
+    ASSERT_NE(stripped, nullptr);
+    EXPECT_FALSE(stripped->hasRights(victorios::ipc::kRightGrant));
 }

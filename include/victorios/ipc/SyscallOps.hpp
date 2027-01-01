@@ -15,6 +15,20 @@ namespace victorios::ipc {
 /// @brief Nanoseconds per second used for absolute realtime timeout conversions.
 inline constexpr uint64_t kNsPerSecond = 1000000000ULL;
 
+/// @brief Maximum badge encoded losslessly inside fast-IPC reply-receive registers.
+/// @satisfies VICTORIOS-IPC-002-03
+inline constexpr uint64_t kMaxFastIpcBadge = 0xFFFFFFFFULL;
+
+/// @brief Add a relative scheduler tick delta to `base` without 64-bit wrap-around.
+/// @satisfies VICTORIOS-IPC-002-03
+/// @param base Current monotonic tick counter.
+/// @param delta Relative tick timeout delta.
+/// @return Saturated sum capped at `UINT64_MAX`.
+constexpr uint64_t saturatingAddTicks(uint64_t base, uint64_t delta) noexcept
+{
+    return (delta > (UINT64_MAX - base)) ? UINT64_MAX : (base + delta);
+}
+
 /// @brief Outcome of a `CapRevoke` slot operation including optional shared-region cleanup.
 /// @satisfies VICTORIOS-IPC-002-01
 struct CapRevokeOutcome {
@@ -121,7 +135,7 @@ inline int64_t mintCapabilitySlot(
 {
     if (rootCNode == nullptr)
         return victorios::abi::kErrBadCap;
-    if ((srcSlot >= kCNodeSlots) || (dstSlot >= kCNodeSlots))
+    if ((srcSlot >= kCNodeSlots) || (dstSlot >= kCNodeSlots) || (badge > kMaxFastIpcBadge))
         return victorios::abi::kErrInvalidArg;
     return rootCNode->mint(
                static_cast<uint32_t>(dstSlot), *rootCNode, static_cast<uint32_t>(srcSlot), rightsMask, badge)
@@ -146,8 +160,9 @@ inline CapRevokeOutcome revokeCapabilitySlot(CNode* rootCNode, uint64_t capSlot)
         return CapRevokeOutcome { victorios::abi::kErrBadCap, false, 0ULL };
     const Capability oldCap = *cap;
     (void)rootCNode->revoke(slot);
-    const bool destroyShared
-        = (oldCap.kind == CapabilityKind::MemoryFrame) && oldCap.hasRights(kRightGrant) && (oldCap.badge == 0ULL);
+    const bool isSharedObj   = oldCap.objectId >= 0x10000000ULL;
+    const bool legacyOwner   = oldCap.hasRights(kRightGrant) && (oldCap.badge == 0ULL);
+    const bool destroyShared = (oldCap.kind == CapabilityKind::MemoryFrame) && (isSharedObj || legacyOwner);
     return CapRevokeOutcome { 0LL, destroyShared, oldCap.objectId };
 }
 

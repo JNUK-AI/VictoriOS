@@ -86,7 +86,7 @@ private:
 {
     outErrno = 0;
     const int flags { static_cast<int>(static_cast<unsigned int>(O_RDONLY) | static_cast<unsigned int>(O_NONBLOCK)
-        | static_cast<unsigned int>(O_CLOEXEC)) };
+        | static_cast<unsigned int>(O_NOFOLLOW) | static_cast<unsigned int>(O_CLOEXEC)) };
     const int rawFd { ::open(pathStr.c_str(), flags) };
     if (rawFd < 0) {
         outErrno = errno;

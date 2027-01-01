@@ -618,4 +618,29 @@ TEST(LineeditSecurity, PluginHostCatchesRuntimeAndStdExceptions)
     std::filesystem::remove_all(base);
 }
 
+TEST(LineeditSecurityTest, RejectsSymlinkEnvManifestAndSaturatesFrecency)
+{
+    const std::filesystem::path dir { std::filesystem::temp_directory_path() / "victorios_lineedit_sym_test" };
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path target { dir / "real.json" };
+    const std::filesystem::path link { dir / ".vsh-env.json" };
+    {
+        std::ofstream out(target);
+        out << R"({"set":{"VSH_SYM_TEST":"1"}})";
+    }
+    std::filesystem::create_symlink(target, link);
+
+    lineedit::EnvAllowlist allow;
+    EXPECT_FALSE(allow.allowFile(link.string()).has_value());
+    lineedit::EnvGuard guard;
+    lineedit::PosixEnvOps ops;
+    EXPECT_FALSE(guard.onEnterDirectory(dir.string(), allow, ops).has_value());
+    std::filesystem::remove_all(dir);
+
+    lineedit::FrecencyStore store(8U);
+    store.recordVisit("/tmp/alpha", std::numeric_limits<std::int64_t>::min());
+    EXPECT_TRUE(store.queryBest("alpha", std::numeric_limits<std::int64_t>::max()).has_value());
+}
+
 } // namespace

@@ -561,8 +561,14 @@ static bool populateFileMapping(const MmapRequest& req, uint64_t mapped, uint64_
     }
     if ((req.flags & MAP_SHARED) != 0)
         trackSharedMap(mapped, static_cast<uint64_t>(req.length), req.fd, req.offset);
-    (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect), mapped,
+    const int64_t protRc = transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmProtect), mapped,
         static_cast<uint64_t>(req.length), kernelProt);
+    if (protRc < 0LL) {
+        (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::VmUnmap), mapped,
+            static_cast<uint64_t>(req.length), 0ULL);
+        errno = victorios::libc::toErrno(protRc);
+        return false;
+    }
     return true;
 }
 /// @brief Validate top-level `mmap` arguments and file descriptor backing. @satisfies POSIX-2024-FD-001-18
@@ -602,8 +608,7 @@ extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, of
     }
 
     const uint64_t kernelProt    = computeKernelProt(prot);
-    const uint64_t allocProt     = req.isAnon ? kernelProt : (kernelProt | 2ULL);
-    const uint64_t effectiveProt = (allocProt & 4ULL) != 0ULL ? (allocProt & ~2ULL) : allocProt;
+    const uint64_t effectiveProt = req.isAnon ? kernelProt : 3ULL;
     const uint64_t mapLen = req.isAnon ? static_cast<uint64_t>(length) : computeFileMapLen(req.fd, req.offset, length);
     const int64_t mapped  = victorios::libc::detail::syscallTransport().syscall3(
         static_cast<uint64_t>(victorios::abi::SyscallNumber::VmMap), hintAddr, mapLen, effectiveProt);
@@ -611,8 +616,7 @@ extern "C" void* mmap(void* addr, size_t length, int prot, int flags, int fd, of
         errno = victorios::libc::toErrno(mapped);
         return MAP_FAILED;
     }
-    if (!req.isAnon && (effectiveProt & 4ULL) == 0ULL
-        && !populateFileMapping(req, static_cast<uint64_t>(mapped), mapLen, kernelProt))
+    if (!req.isAnon && !populateFileMapping(req, static_cast<uint64_t>(mapped), mapLen, kernelProt))
         return MAP_FAILED;
     trackMapping(static_cast<uint64_t>(mapped), (static_cast<uint64_t>(length) + 4095ULL) & ~4095ULL);
     return __builtin_bit_cast(void*, static_cast<uintptr_t>(mapped));

@@ -42,6 +42,16 @@ package VictoriosTransportSecurityRequirements {
         doc /* The TLS key broker server shall isolate PKU-protected private keys and sign handshake transcripts over capability IPC. */
     }
 
+    requirement def <'VICTORIOS-TLS-001-04'> Tls13AuthenticatedHandshakeReq {
+        @NormativeRef {
+            'standard' = "RFC 8446";
+            volume = "Handshake Authentication";
+            clause = "Sec. 4.4 / Sec. 5.2";
+            normType = "shall";
+        }
+        doc /* The Tls13Engine header shall verify peer certificates, CertificateVerify signatures, and Finished tags before activating application record keys. */
+    }
+
     requirement def <'VICTORIOS-TLS-002'> SshDaemonSubsystem {
         @NormativeRef {
             'standard' = "RFC 4253";

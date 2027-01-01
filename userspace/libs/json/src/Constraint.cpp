@@ -664,6 +664,7 @@ void pushNodeStates(
     if ((ctx.out.size() >= maxLiveBranches) || (prefixStack.size() >= ctx.maxDepth))
         return;
     std::vector<NodeId> work;
+    std::vector<bool> visited(ctx.schema.nodes.size(), false);
     work.push_back(nodeId);
     while (!work.empty() && (ctx.out.size() < maxLiveBranches)) {
         const NodeId curNodeId = work.back();
@@ -672,6 +673,9 @@ void pushNodeStates(
             pushSingleFrame(prefixStack, wsCount, FrameKind::Any, invalidNode, ctx.out);
             continue;
         }
+        if (visited[curNodeId])
+            continue;
+        visited[curNodeId]     = true;
         const SchemaNode& node = ctx.schema.nodes[curNodeId];
         if (node.kind == NodeKind::AnyOf) {
             for (std::size_t idx = node.branches.size(); idx > 0; --idx)

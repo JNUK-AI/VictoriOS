@@ -82,17 +82,21 @@ inline constexpr uint32_t kRegCtrlExt = 0x00018U;
 /// @satisfies VICTORIOS-DRV-I210-002-01
 inline constexpr uint32_t kRegMdic = 0x00020U;
 
-/// @brief Legacy Interrupt Cause Read register (`ICR`) offset.
-/// @satisfies VICTORIOS-DRV-I210-002-01
-inline constexpr uint32_t kRegIcr = 0x000C0U;
+/// @brief Extended Interrupt Cause Read register (`EICR`, `I210` datasheet §8.8.1).
+/// @satisfies VICTORIOS-DRV-I210-002-06
+inline constexpr uint32_t kRegEicr = 0x01580U;
 
-/// @brief Legacy Interrupt Mask Set register (`IMS`) offset.
+/// @brief Legacy Interrupt Cause Read register (`ICR`, `I210` datasheet §8.8.1).
 /// @satisfies VICTORIOS-DRV-I210-002-01
-inline constexpr uint32_t kRegIms = 0x000D0U;
+inline constexpr uint32_t kRegIcr = 0x01500U;
 
-/// @brief Legacy Interrupt Mask Clear register (`IMC`) offset.
+/// @brief Legacy Interrupt Mask Set register (`IMS`, `I210` datasheet §8.8.1).
 /// @satisfies VICTORIOS-DRV-I210-002-01
-inline constexpr uint32_t kRegImc = 0x000D8U;
+inline constexpr uint32_t kRegIms = 0x01508U;
+
+/// @brief Legacy Interrupt Mask Clear register (`IMC`, `I210` datasheet §8.8.1).
+/// @satisfies VICTORIOS-DRV-I210-002-01
+inline constexpr uint32_t kRegImc = 0x0150CU;
 
 /// @brief Receive Control register (`RCTL`) offset.
 /// @satisfies VICTORIOS-DRV-I210-002-01
@@ -101,10 +105,6 @@ inline constexpr uint32_t kRegRctl = 0x00100U;
 /// @brief Transmit Control register (`TCTL`) offset.
 /// @satisfies VICTORIOS-DRV-I210-002-07
 inline constexpr uint32_t kRegTctl = 0x00400U;
-
-/// @brief Extended Interrupt Cause Read register (`EICR`) offset.
-/// @satisfies VICTORIOS-DRV-I210-002-06
-inline constexpr uint32_t kRegEicr = 0x01500U;
 
 /// @brief General Purpose Interrupt Enable register (`GPIE`) offset.
 /// @satisfies VICTORIOS-DRV-I210-002-06
@@ -389,6 +389,14 @@ bool isSupportedI210Id(uint16_t vendorId, uint16_t deviceId) noexcept;
 /// @return Aligned physical base address, or zero for I/O or unprogrammed `BAR` values.
 /// @satisfies VICTORIOS-DRV-I210-001-04
 uint32_t decodeMmioBar(uint32_t rawBar, uint32_t minAlign) noexcept;
+
+/// @brief Validate and decode a 32-bit or 64-bit `MMIO` `BAR` register pair.
+/// @param barLow Raw lower 32-bit `BAR` contents.
+/// @param barHigh Raw upper 32-bit `BAR` contents (used when type indicates 64-bit).
+/// @param minAlign Required power-of-two byte alignment.
+/// @return Valid physical base address, or zero when invalid or I/O-space.
+/// @satisfies VICTORIOS-DRV-I210-001-04
+uint64_t decodeMmioBar64(uint32_t barLow, uint32_t barHigh, uint32_t minAlign) noexcept;
 
 /// @brief Validate a 6-byte unicast Ethernet address (non-zero, non-broadcast).
 /// @param mac Six-byte hardware address buffer.

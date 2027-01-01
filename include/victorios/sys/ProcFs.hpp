@@ -610,8 +610,23 @@ public:
         appendI64(out, cap, pos, proc.pid);
         appendText(out, cap, pos, "\nPPid:\t");
         appendI64(out, cap, pos, proc.ppid);
-        appendText(out, cap, pos,
-            "\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmSize:\t    4096 kB\nVmRSS:\t    1024 kB\nSigIgn:\t");
+        appendText(out, cap, pos, "\nUid:\t");
+        appendU64(out, cap, pos, proc.creds.uid);
+        appendText(out, cap, pos, "\t");
+        appendU64(out, cap, pos, proc.creds.euid);
+        appendText(out, cap, pos, "\t");
+        appendU64(out, cap, pos, proc.creds.suid);
+        appendText(out, cap, pos, "\t");
+        appendU64(out, cap, pos, proc.creds.euid);
+        appendText(out, cap, pos, "\nGid:\t");
+        appendU64(out, cap, pos, proc.creds.gid);
+        appendText(out, cap, pos, "\t");
+        appendU64(out, cap, pos, proc.creds.egid);
+        appendText(out, cap, pos, "\t");
+        appendU64(out, cap, pos, proc.creds.sgid);
+        appendText(out, cap, pos, "\t");
+        appendU64(out, cap, pos, proc.creds.egid);
+        appendText(out, cap, pos, "\nVmSize:\t    4096 kB\nVmRSS:\t    1024 kB\nSigIgn:\t");
         appendHex64Padded16(out, cap, pos, sigIgnMask);
         appendText(out, cap, pos, "\n");
         return pos;

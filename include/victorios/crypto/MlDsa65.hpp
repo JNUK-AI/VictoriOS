@@ -57,28 +57,17 @@ struct MlDsa65Signature {
 /// @brief Internal constant-time polynomial and packing helpers for `FIPS` 204 `ML-DSA-65`.
 /// @satisfies VICTORIOS-CRYPTO-003-02
 struct DsaOps {
-    /// @brief `ML-DSA` prime modulus `q = 8380417`.
-    static constexpr int32_t kQ = 8380417;
-    /// @brief `ML-DSA-65` rows `k = 6`.
-    static constexpr size_t kK = 6U;
-    /// @brief `ML-DSA-65` columns `l = 5`.
-    static constexpr size_t kL = 5U;
-    /// @brief Polynomial degree `n = 256`.
-    static constexpr size_t kN = 256U;
-    /// @brief Dropped bits `d = 13`.
-    static constexpr uint32_t kD = 13U;
-    /// @brief Challenge weight `tau = 49`.
-    static constexpr size_t kTau = 49U;
-    /// @brief Secret bound `eta = 4`.
-    static constexpr int32_t kEta = 4;
-    /// @brief `beta = tau * eta = 196`.
-    static constexpr int32_t kBeta = 196;
-    /// @brief Masking range `gamma1 = 2^19`.
-    static constexpr int32_t kGamma1 = 524288;
-    /// @brief Decomposition divisor `gamma2 = (q - 1) / 32 = 261888`.
-    static constexpr int32_t kGamma2 = 261888;
-    /// @brief Maximum hint ones count `omega = 55`.
-    static constexpr size_t kOmega = 55U;
+    static constexpr int32_t kQ      = 8380417; ///< `ML-DSA` prime modulus `q = 8380417`.
+    static constexpr size_t kK       = 6U; ///< `ML-DSA-65` rows `k = 6`.
+    static constexpr size_t kL       = 5U; ///< `ML-DSA-65` columns `l = 5`.
+    static constexpr size_t kN       = 256U; ///< Polynomial degree `n = 256`.
+    static constexpr uint32_t kD     = 13U; ///< Dropped bits `d = 13`.
+    static constexpr size_t kTau     = 49U; ///< Challenge weight `tau = 49`.
+    static constexpr int32_t kEta    = 4; ///< Secret bound `eta = 4`.
+    static constexpr int32_t kBeta   = 196; ///< `beta = tau * eta = 196`.
+    static constexpr int32_t kGamma1 = 524288; ///< Masking range `gamma1 = 2^19`.
+    static constexpr int32_t kGamma2 = 261888; ///< Decomposition divisor `gamma2 = (q - 1) / 32 = 261888`.
+    static constexpr size_t kOmega   = 55U; ///< Maximum hint ones count `omega = 55`.
 
     /// @brief Polynomial modulo `8380417` with signed 32-bit coefficients.
     /// @satisfies VICTORIOS-CRYPTO-003-02
@@ -219,7 +208,7 @@ struct DsaOps {
         if (h == 0)
             return a1;
         const uint32_t u = static_cast<uint32_t>(a1);
-        return static_cast<int32_t>((a0 > 0) ? ((u + 1U) & 15U) : ((u - 1U) & 15U));
+        return static_cast<int32_t>((a0 > 0) ? ((u + 1U) & 15U) : ((u + 15U) & 15U));
     }
 
     /// @brief Sample `A[row][col]` from `SHAKE128`. @param rho Seed. @param row Row. @param col Col. @param out Poly.
@@ -584,6 +573,17 @@ struct DsaOps {
         }
     }
 
+    /// @brief Zeroise temporary signing polynomials. @param s1 Secret one. @param s2 Secret two. @param t0 Low bits.
+    /// @param y Mask. @param yh Transform.
+    static void wipeSignPolys(Poly s1[5], Poly s2[6], Poly t0[6], Poly y[5], Poly yh[5]) noexcept
+    {
+        ChaCha20Block::wipeSecret(s1, sizeof(Poly) * 5U);
+        ChaCha20Block::wipeSecret(s2, sizeof(Poly) * 6U);
+        ChaCha20Block::wipeSecret(t0, sizeof(Poly) * 6U);
+        ChaCha20Block::wipeSecret(y, sizeof(Poly) * 5U);
+        ChaCha20Block::wipeSecret(yh, sizeof(Poly) * 5U);
+    }
+
     /// @brief Execute one signing attempt. @param sk Key. @param mu Mu. @param rhoPrime Seed. @param kappa Ctr. @param
     /// sig Sig. @return True if valid.
     static bool signAttempt(const MlDsa65SecretKey& sk, const uint8_t mu[64], const uint8_t rhoPrime[64],
@@ -607,27 +607,31 @@ struct DsaOps {
         Poly cPoly;
         sampleInBall(sig.bytes, cPoly);
         ntt(cPoly);
-        for (size_t j = 0U; j < 5U; ++j) {
+        bool ok = true;
+        for (size_t j = 0U; (j < 5U) && ok; ++j) {
             Poly z {};
             pointwiseMulAdd(cPoly, s1Hat[j], z);
             invNtt(z);
             for (size_t c = 0U; c < 256U; ++c)
                 z.c[c] = reduce32(y[j].c[c] + z.c[c]);
-            if (!checkNorm(z, kGamma1 - kBeta))
-                return false;
-            packZ(z, sig.bytes + 48U + (j * 640U));
+            ok = checkNorm(z, kGamma1 - kBeta);
+            if (ok)
+                packZ(z, sig.bytes + 48U + (j * 640U));
+            ChaCha20Block::wipeSecret(&z, sizeof(z));
         }
         size_t hCount = 0U;
         uint8_t* hDst = sig.bytes + 3248U;
-        for (size_t i = 0U; i < 61U; ++i)
+        for (size_t i = 0U; (i < 61U) && ok; ++i)
             hDst[i] = 0U;
-        for (size_t i = 0U; i < 6U; ++i) {
+        for (size_t i = 0U; (i < 6U) && ok; ++i) {
             const Poly pair[2] { s2Hat[i], t0Hat[i] };
-            if (!makeRowHints(w[i], pair, cPoly, hDst, hCount))
-                return false;
+            ok               = makeRowHints(w[i], pair, cPoly, hDst, hCount);
             hDst[kOmega + i] = static_cast<uint8_t>(hCount);
         }
-        return true;
+        wipeSignPolys(s1Hat, s2Hat, t0Hat, y, yHat);
+        if (!ok)
+            ChaCha20Block::wipeSecret(sig.bytes, sizeof(sig.bytes));
+        return ok;
     }
 
     /// @brief Verify one row. @param pk Public. @param zHat Z. @param cPoly C. @param rowHints Hints+row. @param
@@ -720,14 +724,18 @@ inline bool mlDsa65Sign(const MlDsa65SecretKey& sk, victorios::types::Span<const
     sp.absorb(victorios::types::Span<const uint8_t>(mu, 64U));
     sp.finalizeAbsorb();
     sp.squeeze(victorios::types::Span<uint8_t>(rhoPrime, 64U));
+    bool signedOk = false;
     for (uint32_t attempt = 0U; attempt < 256U; ++attempt) {
         if (DsaOps::signAttempt(sk, mu, rhoPrime, static_cast<uint16_t>(attempt * 5U), sig)) {
-            ChaCha20Block::wipeSecret(rhoPrime, sizeof(rhoPrime));
-            return true;
+            signedOk = true;
+            break;
         }
     }
+    ChaCha20Block::wipeSecret(mu, sizeof(mu));
     ChaCha20Block::wipeSecret(rhoPrime, sizeof(rhoPrime));
-    return false;
+    if (!signedOk)
+        ChaCha20Block::wipeSecret(sig.bytes, sizeof(sig.bytes));
+    return signedOk;
 }
 
 /// @brief Verify a canonical `FIPS` 204 `ML-DSA-65` signature.

@@ -26,6 +26,12 @@ struct MockBmcMsr {
             return status;
         return 0ULL;
     }
+
+    static void writeMsr(uint32_t msr, uint64_t val) noexcept
+    {
+        (void)msr;
+        (void)val;
+    }
 };
 
 } // namespace
@@ -57,6 +63,7 @@ int main()
     McaScanSummary sum {};
     assert(!scanMcaBanks<MockBmcMsr>(sum));
     assert(sum.bankCount <= kMcaMaxBanks);
+    clearCorrectedMcaBanks<MockBmcMsr>(sum.bankCount);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

@@ -14,7 +14,34 @@ namespace {
 PfState& serverPfState() noexcept
 {
     static PfState state {};
+    static bool initialized = false;
+    if (!initialized) {
+        state.mode  = victorios::sys::SecurityPostureParser::compileTimePolicy().firewallMode;
+        initialized = true;
+    }
     return state;
+}
+
+/// @brief Read one big-endian 16-bit integer from raw frame bytes.
+/// @param frame Source frame span.
+/// @param off Byte offset inside `frame`.
+/// @return Decoded 16-bit host-order value.
+/// @satisfies VICTORIOS-FW-002-02
+uint16_t readBe16(victorios::types::Span<const uint8_t> frame, size_t off) noexcept
+{
+    return static_cast<uint16_t>(
+        (static_cast<unsigned int>(frame[off]) << 8U) | static_cast<unsigned int>(frame[off + 1U]));
+}
+
+/// @brief Read one big-endian 32-bit integer from raw frame bytes.
+/// @param frame Source frame span.
+/// @param off Byte offset inside `frame`.
+/// @return Decoded 32-bit host-order value.
+/// @satisfies VICTORIOS-FW-002-02
+uint32_t readBe32(victorios::types::Span<const uint8_t> frame, size_t off) noexcept
+{
+    return (static_cast<uint32_t>(frame[off]) << 24U) | (static_cast<uint32_t>(frame[off + 1U]) << 16U)
+        | (static_cast<uint32_t>(frame[off + 2U]) << 8U) | static_cast<uint32_t>(frame[off + 3U]);
 }
 
 } // namespace
@@ -73,6 +100,50 @@ bool checkSocketCapFlow(
         return false;
     }
     return evaluatePacketFilter(serverPfState(), srcDst, proto, inbound, nowTick) == PfAction::Allow;
+}
+
+/// @brief Filter one live Ethernet frame through `net.elf`'s posture-configured `NetFilter`.
+/// @param frame Raw Ethernet frame bytes.
+/// @param inbound True for frames received from hardware, false for outbound transmissions.
+/// @param nowTick Current monotonic tick count.
+/// @return True when permitted, or false to drop the frame.
+/// @satisfies VICTORIOS-FW-002-02
+bool filterNicEthernetFrame(victorios::types::Span<const uint8_t> frame, bool inbound, uint64_t nowTick) noexcept
+{
+    PfState& pf = serverPfState();
+    if (pf.mode == victorios::sys::FirewallDefaultMode::Permissive) {
+        return true;
+    }
+    if (frame.size() < 14U) {
+        return false;
+    }
+    const uint16_t etherType = readBe16(frame, 12U);
+    if (etherType == 0x0806U) {
+        return true;
+    }
+    if ((etherType != 0x0800U) || (frame.size() < 34U) || ((static_cast<unsigned int>(frame[14]) >> 4U) != 4U)) {
+        return false;
+    }
+    const size_t ihl = static_cast<size_t>(frame[14] & 0x0FU) * 4U;
+    if ((ihl < 20U) || (frame.size() < (14U + ihl))) {
+        return false;
+    }
+    const uint32_t srcIp = readBe32(frame, 26U);
+    if (isBogonOrSpoofed(srcIp, inbound)) {
+        pf.dropCount += 1ULL;
+        return false;
+    }
+    const uint8_t proto = frame[23];
+    if (proto == 1U) {
+        return pf.mode == victorios::sys::FirewallDefaultMode::OutboundStateful;
+    }
+    if (frame.size() < (14U + ihl + 4U)) {
+        return false;
+    }
+    const uint32_t ports = (static_cast<uint32_t>(readBe16(frame, 14U + ihl)) << 16U)
+        | static_cast<uint32_t>(readBe16(frame, 14U + ihl + 2U));
+    const uint32_t srcDst[3] = { srcIp, readBe32(frame, 30U), ports };
+    return evaluatePacketFilter(pf, srcDst, proto, inbound, nowTick) == PfAction::Allow;
 }
 
 } // namespace victorios::net

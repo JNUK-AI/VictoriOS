@@ -13,25 +13,147 @@ namespace {
 /// @brief `POSIX` `si_code` for hardware/memory-error action-required `SIGBUS` (`BUS_MCEERR_AR`).
 inline constexpr int32_t kSigBusMceErrAr = 4;
 
-/// @brief Copy `oldPhys` into `newPhys` and atomically swap the leaf mapping (returns false on mismatch).
-/// @param pml4 Owning `PML4` physical address.
-/// @param virtAddr 4 kB-aligned virtual page address.
-/// @param oldPhys Original backing frame address.
-/// @param newPhys Newly allocated replacement frame address.
-/// @return True when the mapping was swapped cleanly.
-/// @satisfies VICTORIOS-EDAC-003-04
-bool swapPrimaryLeafFrame(uint64_t pml4, uint64_t virtAddr, uint64_t oldPhys, uint64_t newPhys) noexcept
+/// @brief Verify `slot` matches the pre-lock migration snapshot and write-protect its leaf PTE.
+/// @param slotIdx Tracker slot index.
+/// @param outPml4 Expected owning `PML4` address.
+/// @param outVirt Expected virtual page address.
+/// @param outOldPhys Expected backing physical frame address.
+/// @param outOrigFlags Receives original leaf PTE flags before write protection.
+/// @return True when write-protected and marked `resealing`.
+/// @satisfies VICTORIOS-EDAC-005-02
+static bool writeProtectMigrationSlotLocked(
+    size_t slotIdx, uint64_t outPml4, uint64_t outVirt, uint64_t outOldPhys, uint64_t& outOrigFlags) noexcept
 {
     KernelState& st = kernelState();
-    victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4));
-    victorios::mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
+    smp::ScopedLockGuard vmGuard(vmLockForPml4(outPml4));
+    smp::ScopedLockGuard edacGuard(st.edacLock);
+    mm::EdacPageSlot* const slot = kernelBss().edacTracker.slotMutAt(slotIdx);
+    const bool match             = (slot != nullptr) && slot->active && slot->migrationPending && !slot->resealing
+        && (slot->pml4Phys == outPml4) && (slot->virtAddr == outVirt) && (slot->physAddr == outOldPhys);
+    if (!match) {
+        return false;
+    }
+    mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
+    uint64_t curPhys = 0ULL;
+    if (!mapper.peekLeaf4K(outPml4, outVirt, curPhys, outOrigFlags) || (curPhys != outOldPhys)) {
+        return false;
+    }
+    if (((outOrigFlags & mm::kFlagWritable) != 0ULL)
+        && !mapper.updateLeaf4KFlags(outPml4, outVirt, outOldPhys, outOrigFlags & ~mm::kFlagWritable)) {
+        return false;
+    }
+    slot->resealing = true;
+    return true;
+}
+
+/// @brief Snapshot a pending primary migration slot and write-protect its leaf PTE.
+/// @param slotIdx Tracker slot index.
+/// @param outPml4 Output owning `PML4` address.
+/// @param outVirt Output virtual address.
+/// @param outOldPhys Output original physical frame address.
+/// @param outOrigFlags Output original leaf PTE flags before write protection.
+/// @return True when write-protected and reserved for migration.
+/// @satisfies VICTORIOS-EDAC-003-04
+static bool beginPrimaryMigrationLocked(
+    size_t slotIdx, uint64_t& outPml4, uint64_t& outVirt, uint64_t& outOldPhys, uint64_t& outOrigFlags) noexcept
+{
+    KernelState& st       = kernelState();
+    KernelBssStorage& bss = kernelBss();
+    {
+        smp::ScopedLockGuard edacGuard(st.edacLock);
+        const mm::EdacPageSlot* const slot = bss.edacTracker.slotAt(slotIdx);
+        if ((slot == nullptr) || !slot->migrationPending || slot->resealing) {
+            return false;
+        }
+        outPml4    = slot->pml4Phys;
+        outVirt    = slot->virtAddr;
+        outOldPhys = slot->physAddr;
+    }
+    return writeProtectMigrationSlotLocked(slotIdx, outPml4, outVirt, outOldPhys, outOrigFlags);
+}
+
+/// @brief Roll back a frozen primary migration slot after copy or swap failure.
+/// @param slotIdx Tracker slot index.
+/// @param pml4 Owning `PML4` physical address.
+/// @param virtAddr 4 kB-aligned virtual page address.
+/// @param oldPhys Original physical frame address.
+/// @param origFlags Original leaf PTE flags to restore.
+/// @satisfies VICTORIOS-EDAC-003-04
+static void abortPrimaryMigrationLocked(
+    size_t slotIdx, uint64_t pml4, uint64_t virtAddr, uint64_t oldPhys, uint64_t origFlags) noexcept
+{
+    KernelState& st = kernelState();
+    smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4));
+    smp::ScopedLockGuard edacGuard(st.edacLock);
+    mm::EdacPageSlot* const slot = kernelBss().edacTracker.slotMutAt(slotIdx);
+    if ((slot == nullptr) || !slot->active || !slot->resealing || (slot->pml4Phys != pml4)
+        || (slot->virtAddr != virtAddr) || (slot->physAddr != oldPhys)) {
+        return;
+    }
+    mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
     uint64_t curPhys  = 0ULL;
     uint64_t curFlags = 0ULL;
-    if (!mapper.peekLeaf4K(pml4, virtAddr, curPhys, curFlags) || (curPhys != oldPhys))
+    if (mapper.peekLeaf4K(pml4, virtAddr, curPhys, curFlags) && (curPhys == oldPhys)) {
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - restore flags on migration abort
+        [[maybe_unused]] const bool ok = mapper.updateLeaf4KFlags(pml4, virtAddr, oldPhys, origFlags);
+    }
+    slot->resealing = false;
+}
+
+/// @brief Snapshot and replacement descriptors for `commitPrimaryMigrationLocked`.
+/// @satisfies VICTORIOS-EDAC-003-04
+struct PrimaryMigrationCommitSpec {
+    /// @brief Owning `PML4` physical address.
+    uint64_t pml4 { 0ULL };
+    /// @brief 4 kB-aligned virtual page address.
+    uint64_t virtAddr { 0ULL };
+    /// @brief Original backing physical frame address.
+    uint64_t oldPhys { 0ULL };
+    /// @brief Replacement physical frame address.
+    uint64_t newPhys { 0ULL };
+    /// @brief Original leaf PTE flags restored onto `newPhys`.
+    uint64_t origFlags { 0ULL };
+};
+
+/// @brief Copy frozen `oldPhys -> newPhys`, swap leaf, and commit identity-checked migration.
+/// @param slotIdx Tracker slot index.
+/// @param spec Snapshot and replacement descriptors.
+/// @param outWasRo Receives true when the migrated slot was read-only.
+/// @return True when swapped and committed cleanly.
+/// @satisfies VICTORIOS-EDAC-003-04
+static bool commitPrimaryMigrationLocked(
+    size_t slotIdx, const PrimaryMigrationCommitSpec& spec, bool& outWasRo) noexcept
+{
+    KernelState& st       = kernelState();
+    KernelBssStorage& bss = kernelBss();
+    outWasRo              = false;
+    smp::ScopedLockGuard vmGuard(vmLockForPml4(spec.pml4));
+    smp::ScopedLockGuard edacGuard(st.edacLock);
+    mm::EdacPageSlot* const slot = bss.edacTracker.slotMutAt(slotIdx);
+    if ((slot == nullptr) || !slot->active || !slot->resealing || (slot->pml4Phys != spec.pml4)
+        || (slot->virtAddr != spec.virtAddr) || (slot->physAddr != spec.oldPhys)) {
         return false;
-    __builtin_memcpy(
-        st.activePageBackend->physToVirt(newPhys), st.activePageBackend->physToVirt(oldPhys), mm::kPageSize4K);
-    return mapper.updateLeaf4KFlags(pml4, virtAddr, newPhys, curFlags);
+    }
+    mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
+    uint64_t curPhys  = 0ULL;
+    uint64_t curFlags = 0ULL;
+    if (!mapper.peekLeaf4K(spec.pml4, spec.virtAddr, curPhys, curFlags) || (curPhys != spec.oldPhys)) {
+        slot->resealing = false;
+        return false;
+    }
+    __builtin_memcpy(st.activePageBackend->physToVirt(spec.newPhys), st.activePageBackend->physToVirt(spec.oldPhys),
+        mm::kPageSize4K);
+    if (!mapper.updateLeaf4KFlags(spec.pml4, spec.virtAddr, spec.newPhys, spec.origFlags)) {
+        slot->resealing = false;
+        return false;
+    }
+    slot->resealing = false;
+    outWasRo        = slot->readOnly;
+    if (!bss.edacTracker.completeMigrationChecked(slotIdx, spec.pml4, spec.virtAddr, spec.oldPhys, spec.newPhys)) {
+        return false;
+    }
+    edacRecordBadFrameLocked(spec.oldPhys);
+    return true;
 }
 
 /// @brief Migrate one slot's primary physical frame to a healthy frame and quarantine the old one.
@@ -39,44 +161,39 @@ bool swapPrimaryLeafFrame(uint64_t pml4, uint64_t virtAddr, uint64_t oldPhys, ui
 /// @satisfies VICTORIOS-EDAC-003-04
 void migratePrimarySlotFrame(size_t slotIdx) noexcept
 {
-    KernelState& st       = kernelState();
-    KernelBssStorage& bss = kernelBss();
-    uint64_t pml4         = 0ULL;
-    uint64_t virtAddr     = 0ULL;
-    uint64_t oldPhys      = 0ULL;
-    bool wasReadOnly      = false;
-    {
-        smp::ScopedLockGuard edacGuard(st.edacLock);
-        const mm::EdacPageSlot* slot = bss.edacTracker.slotAt(slotIdx);
-        if ((slot == nullptr) || !slot->migrationPending || slot->resealing)
-            return;
-        pml4        = slot->pml4Phys;
-        virtAddr    = slot->virtAddr;
-        oldPhys     = slot->physAddr;
-        wasReadOnly = slot->readOnly;
+    KernelState& st    = kernelState();
+    uint64_t pml4      = 0ULL;
+    uint64_t virtAddr  = 0ULL;
+    uint64_t oldPhys   = 0ULL;
+    uint64_t origFlags = 0ULL;
+    if (!beginPrimaryMigrationLocked(slotIdx, pml4, virtAddr, oldPhys, origFlags)) {
+        return;
+    }
+    if ((origFlags & mm::kFlagWritable) != 0ULL) {
+        broadcastTlbShootdownRange(pml4, virtAddr, 1ULL);
     }
     const uint64_t newPhys = st.activePageBackend->allocateRawFrame();
-    if (newPhys == 0ULL)
+    if (newPhys == 0ULL) {
+        abortPrimaryMigrationLocked(slotIdx, pml4, virtAddr, oldPhys, origFlags);
         return;
-    if (!swapPrimaryLeafFrame(pml4, virtAddr, oldPhys, newPhys)) {
+    }
+    bool wasReadOnly = false;
+    const PrimaryMigrationCommitSpec commitSpec { pml4, virtAddr, oldPhys, newPhys, origFlags };
+    if (!commitPrimaryMigrationLocked(slotIdx, commitSpec, wasReadOnly)) {
+        abortPrimaryMigrationLocked(slotIdx, pml4, virtAddr, oldPhys, origFlags);
         // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback frame release
         [[maybe_unused]] const bool freed = st.activePageBackend->freeFrame(newPhys);
         return;
     }
     broadcastTlbShootdownRange(pml4, virtAddr, 1ULL);
     {
-        smp::ScopedLockGuard edacGuard(st.edacLock);
-        if (!bss.edacTracker.completeMigration(slotIdx, newPhys))
-            return;
-        edacRecordBadFrameLocked(oldPhys);
-    }
-    {
         smp::ScopedLockGuard pmmGuard(st.pmmLock);
         // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent quarantine
         [[maybe_unused]] const bool qOk = st.activePageBackend->allocator->quarantineFrame(oldPhys);
     }
-    if (wasReadOnly)
+    if (wasReadOnly) {
         writeKernelConsole("[VICTORIOS] Live EDAC CE->migrate->quarantine: OK\n");
+    }
 }
 
 /// @brief Replace one slot's replica physical frame and quarantine the old replica.
@@ -193,7 +310,8 @@ void scrubSingleSlotNonBlocking(
         }
         return;
     }
-    if ((sl->enforce == mm::EdacEnforce::ColdSeal) && !sl->resealing) {
+    if (((sl->enforce == mm::EdacEnforce::ColdSeal) || (sl->enforce == mm::EdacEnforce::StrictTrap))
+        && !sl->resealing) {
         // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent pending mark
         [[maybe_unused]] const bool queued = bss.edacTracker.markColdResealPending(slotIdx);
     }

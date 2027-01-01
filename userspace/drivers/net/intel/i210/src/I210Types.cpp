@@ -21,6 +21,19 @@ uint32_t decodeMmioBar(uint32_t rawBar, uint32_t minAlign) noexcept
     return base;
 }
 
+/// @satisfies VICTORIOS-DRV-I210-001-04
+uint64_t decodeMmioBar64(uint32_t barLow, uint32_t barHigh, uint32_t minAlign) noexcept
+{
+    if (((barLow & 0x01U) != 0U) || (minAlign == 0U) || ((minAlign & (minAlign - 1U)) != 0U))
+        return 0ULL;
+    const uint64_t lowAddr = static_cast<uint64_t>(barLow & 0xFFFFFFF0U);
+    const bool is64Bit     = (barLow & 0x06U) == 0x04U;
+    const uint64_t addr    = is64Bit ? (lowAddr | (static_cast<uint64_t>(barHigh) << 32U)) : lowAddr;
+    if ((addr == 0ULL) || ((addr & static_cast<uint64_t>(minAlign - 1U)) != 0ULL))
+        return 0ULL;
+    return addr;
+}
+
 /// @satisfies VICTORIOS-DRV-I210-002-05
 bool isValidMacAddress(const uint8_t mac[6]) noexcept
 {

@@ -5,6 +5,46 @@ namespace victorios::kernel {
 
 namespace {
 
+/// @brief Count bytes already mapped at `[virtBase, virtBase + alignedBytes)` for a fixed mapping.
+/// @param cur Active calling thread.
+/// @param userSpace Address-space helper bound to the active page backend.
+/// @param virtBase Requested starting virtual address (`0` skips scan).
+/// @param alignedBytes Page-aligned mapping size in bytes.
+/// @return Mapped byte count currently occupying the range.
+/// @satisfies VICTORIOS-CXXABI-001-04
+static uint64_t computeExistingMappedBytes(const victorios::sched::ThreadControlBlock* cur,
+    const victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace, uint64_t virtBase,
+    uint64_t alignedBytes) noexcept
+{
+    if (virtBase == 0ULL) {
+        return 0ULL;
+    }
+    victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(cur->pml4Physical));
+    return userSpace.countMappedLeaves(cur->pml4Physical, virtBase, alignedBytes) * victorios::mm::kPageSize4K;
+}
+
+/// @brief Add net newly mapped bytes to the caller process limit tracker and flush local TLB.
+/// @param cur Active calling thread.
+/// @param virtBase Mapped virtual base address.
+/// @param alignedBytes Total page-aligned mapping size.
+/// @param existingBytes Previously mapped bytes replaced by a fixed mapping.
+/// @satisfies VICTORIOS-CXXABI-001-04
+static void commitMappedBytesAndFlush(const victorios::sched::ThreadControlBlock* cur, uint64_t virtBase,
+    uint64_t alignedBytes, uint64_t existingBytes) noexcept
+{
+    KernelState& st         = kernelState();
+    const uint64_t netBytes = alignedBytes > existingBytes ? (alignedBytes - existingBytes) : 0ULL;
+    {
+        victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
+        if (cur->signalTableIdx < kMaxSignalTables) {
+            st.processMappedBytes[cur->signalTableIdx] += netBytes;
+        }
+    }
+    for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K) {
+        asm volatile("invlpg (%0)" : : "r"(virtBase + off) : "memory");
+    }
+}
+
 /// @brief Map anonymous user pages up to the `70.37 TB` virtual arena ceiling.
 /// @satisfies VICTORIOS-CXXABI-001-04
 /// @param cur Active thread issuing the syscall.
@@ -21,38 +61,35 @@ int64_t handleVmMap(victorios::sched::ThreadControlBlock* cur, const victorios::
     }
     const bool writable   = (frame->arg2 & 2ULL) != 0ULL;
     const bool executable = (frame->arg2 & 4ULL) != 0ULL;
-    if (verifyProtExecMapping(writable, executable, false) != 0LL)
+    if (verifyProtExecMapping(writable, executable, false) != 0LL) {
         return victorios::abi::kErrPermission;
+    }
     const uint64_t alignedBytes
         = (frame->arg1 + victorios::mm::kPageSize4K - 1ULL) & ~(victorios::mm::kPageSize4K - 1ULL);
     if ((frame->arg0 != 0ULL) && victorios::mm::overlapsProtectedVdso(frame->arg0, alignedBytes)) {
         return victorios::abi::kErrPermission;
     }
-    uint64_t virtBase        = frame->arg0;
-    const int64_t reserveErr = reserveUserMappingRange(cur, alignedBytes, virtBase);
+    victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
+    uint64_t virtBase            = frame->arg0;
+    const uint64_t existingBytes = computeExistingMappedBytes(cur, userSpace, virtBase, alignedBytes);
+    const int64_t reserveErr     = reserveUserMappingRange(cur, alignedBytes, virtBase, existingBytes);
     if (reserveErr != 0LL) {
         return reserveErr;
     }
-    victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
     bool mapOk = false;
     {
         victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(cur->pml4Physical));
         mapOk = userSpace.mapAnonymousRegion(cur->pml4Physical,
             victorios::mm::AnonymousRegionSpec { virtBase, alignedBytes, writable, executable },
-            [&](uint64_t pageVirt) noexcept { broadcastTlbShootdownRange(cur->pml4Physical, pageVirt, 1ULL); });
+            [&](uint64_t pageVirt) noexcept {
+                edacUnregisterPage(cur->pml4Physical, pageVirt);
+                broadcastTlbShootdownRange(cur->pml4Physical, pageVirt, 1ULL);
+            });
     }
     if (!mapOk) {
         return victorios::abi::kErrNoMem;
     }
-    {
-        victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
-        if (cur->signalTableIdx < kMaxSignalTables) {
-            st.processMappedBytes[cur->signalTableIdx] += alignedBytes;
-        }
-    }
-    for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K) {
-        asm volatile("invlpg (%0)" : : "r"(virtBase + off) : "memory");
-    }
+    commitMappedBytesAndFlush(cur, virtBase, alignedBytes, existingBytes);
     return static_cast<int64_t>(virtBase);
 }
 
@@ -124,6 +161,12 @@ int64_t handleVmProtect(
     bool ok         = false;
     {
         victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(cur->pml4Physical));
+        const uint64_t span = (frame->arg1 + victorios::mm::kPageSize4K - 1ULL) & ~(victorios::mm::kPageSize4K - 1ULL);
+        if ((frame->arg0 != 0ULL) && (victorios::mm::validateFixedUserMmapRange(frame->arg0, span) == 0LL)) {
+            for (uint64_t off = 0ULL; off < span; off += victorios::mm::kPageSize4K) {
+                edacUnregisterPage(cur->pml4Physical, frame->arg0 + off);
+            }
+        }
         ok = userSpace.protectRegionRange(
             cur->pml4Physical, frame->arg0, frame->arg1, static_cast<uint32_t>(prot),
             [&](uint64_t vaStart, uint64_t pages) noexcept {
@@ -237,6 +280,94 @@ bool dispatchMmAuxSyscall(
 }
 
 } // namespace
+
+/// @brief Reserve an aligned virtual mapping range under `signalLock`.
+/// @satisfies VICTORIOS-MM-002-05
+int64_t reserveUserMappingRange(victorios::sched::ThreadControlBlock* cur, uint64_t alignedBytes, uint64_t& virtBase,
+    uint64_t existingBytes) noexcept
+{
+    KernelState& st = kernelState();
+    victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
+    if (cur->signalTableIdx < kMaxSignalTables) {
+        const uint64_t netBytes = alignedBytes > existingBytes ? (alignedBytes - existingBytes) : 0ULL;
+        const victorios::mm::ProcessVmLimits limits {
+            .mappedBytes   = st.processMappedBytes[cur->signalTableIdx],
+            .rlimitAs      = st.processRlimitAs[cur->signalTableIdx],
+            .rlimitMemlock = st.processRlimitMemlock[cur->signalTableIdx],
+            .mlockFuture   = st.processMlockFuture[cur->signalTableIdx],
+        };
+        const int64_t limitErr = victorios::mm::checkVmResourceLimits(limits, netBytes);
+        if (limitErr != 0LL) {
+            return limitErr;
+        }
+        const int64_t bumpErr = victorios::mm::reserveMmapBumpAddress(
+            st.processNextMmapAddr[cur->signalTableIdx], alignedBytes, virtBase);
+        if (bumpErr != 0LL) {
+            return bumpErr;
+        }
+        cur->nextMmapAddr = st.processNextMmapAddr[cur->signalTableIdx];
+        return 0LL;
+    }
+    return victorios::mm::reserveMmapBumpAddress(cur->nextMmapAddr, alignedBytes, virtBase);
+}
+
+/// @brief Replace one unreferenced entry in `pendingDestroyPml4s` and reclaim it synchronously.
+/// @param pml4 New `PML4` root to store inside the queue.
+/// @satisfies VICTORIOS-MM-002-08
+static void evictUnreferencedPml4Unlocked(uint64_t pml4) noexcept
+{
+    KernelState& st    = kernelState();
+    uint64_t activeCr3 = 0ULL;
+    asm volatile("mov %%cr3, %0" : "=r"(activeCr3));
+    const uint64_t pureActiveCr3 = activeCr3 & ~0xFFFULL & ~(1ULL << 63U);
+    uint64_t victim              = 0ULL;
+    for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i) {
+        const uint64_t cand = st.pendingDestroyPml4s[i];
+        if ((cand != 0ULL) && (cand != pureActiveCr3) && !isPml4StillReferencedUnlocked(cand)) {
+            victim                    = cand;
+            st.pendingDestroyPml4s[i] = pml4;
+            __atomic_fetch_add(&st.reclaimEpoch, 1ULL, __ATOMIC_RELEASE);
+            break;
+        }
+    }
+    if ((victim != 0ULL) && (st.activePageBackend != nullptr)) {
+        victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
+        edacUnregisterAddressSpace(victim);
+        (void)userSpace.destroyUserSpace(victim);
+    }
+}
+
+/// @brief Queue a user `PML4` for deferred reclamation, evicting one unreferenced slot when full.
+/// @satisfies VICTORIOS-MM-002-07
+void enqueueDestroyPml4Unlocked(uint64_t pml4) noexcept
+{
+    KernelState& st = kernelState();
+    if ((pml4 == 0ULL) || (pml4 == st.kernelPml4Phys)) {
+        return;
+    }
+    invalidatePcidCache(pml4);
+    for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i) {
+        if (st.pendingDestroyPml4s[i] == pml4) {
+            return;
+        }
+    }
+    for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i) {
+        if (st.pendingDestroyPml4s[i] == 0ULL) {
+            st.pendingDestroyPml4s[i] = pml4;
+            __atomic_fetch_add(&st.reclaimEpoch, 1ULL, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+    evictUnreferencedPml4Unlocked(pml4);
+}
+
+/// @brief Queue a user `PML4` for deferred reclamation under `signalLock`.
+/// @satisfies VICTORIOS-MM-002-07
+void enqueueDestroyPml4(uint64_t pml4) noexcept
+{
+    victorios::smp::ScopedLockGuard sigGuard(kernelState().signalLock);
+    enqueueDestroyPml4Unlocked(pml4);
+}
 
 /// @brief Dispatch virtual memory, frame mapping, and resource-limit syscalls.
 /// @satisfies VICTORIOS-CXXABI-001-04

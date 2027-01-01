@@ -262,6 +262,37 @@ void finishContextSwitch() noexcept
     }
 }
 
+namespace {
+
+/// @brief Check whether `rsp` lies inside a guarded `IST` stack's usable range.
+/// @param stack Per-CPU guarded `IST` stack instance.
+/// @param rsp Current Ring-0 stack pointer.
+/// @return True when `rsp` falls within `[guardAddr, top]`.
+/// @satisfies VICTORIOS-SMP-001-17
+template <size_t UsableBytes> bool isRspInGuardedStack(const GuardedStack<UsableBytes>& stack, uint64_t rsp) noexcept
+{
+    const uint64_t low  = stack.guardAddr();
+    const uint64_t high = stack.top();
+    return (rsp >= low) && (rsp <= high);
+}
+
+/// @brief Return true when `rsp` lies inside any per-CPU shared `IST` stack for `cpuId`.
+/// @param cpuId Current logical CPU index.
+/// @param rsp Current Ring-0 stack pointer.
+/// @return True when switching now would persist a shared `IST` stack pointer.
+/// @satisfies VICTORIOS-SMP-001-17
+bool isRspOnPerCpuIstStack(uint32_t cpuId, uint64_t rsp) noexcept
+{
+    if (cpuId >= victorios::smp::kMaxSmpCpus) {
+        return false;
+    }
+    const KernelBssStorage& bss = kernelBss();
+    return isRspInGuardedStack(bss.cpuIst1Stacks[cpuId], rsp) || isRspInGuardedStack(bss.cpuIst2Stacks[cpuId], rsp)
+        || isRspInGuardedStack(bss.cpuIst3Stacks[cpuId], rsp) || isRspInGuardedStack(bss.cpuIst4Stacks[cpuId], rsp);
+}
+
+} // namespace
+
 /// @brief Switch TSS rsp0, per-CPU stack, CR3, GS/FS base, lazy `FPU`, and CPU context with `IF=0`.
 /// @satisfies VICTORIOS-SMP-001-17
 void switchToThreadPreDisabled(
@@ -272,6 +303,11 @@ void switchToThreadPreDisabled(
     }
     KernelState& st      = kernelState();
     const uint32_t cpuId = currentCpuId();
+    uint64_t curRsp      = 0ULL;
+    asm volatile("mov %%rsp, %0" : "=r"(curRsp));
+    if (isRspOnPerCpuIstStack(cpuId, curRsp)) {
+        haltForever();
+    }
     saveOutgoingFpuIfNeeded(cpuId, prev, next);
     if ((cpuId != 0U) && next->isUser) {
         __atomic_fetch_add(&st.apUserSwitches, 1ULL, __ATOMIC_RELAXED);
@@ -371,6 +407,11 @@ void deliverPendingSignalFromSyscall(
     if ((fastPend & ~__atomic_load_n(&cur->sigMask, __ATOMIC_RELAXED)) == 0ULL) {
         return;
     }
+    if (cur->edacStepCount > 0U) {
+        if (!resealThreadEdacStepWindow(cur)) {
+            frame->userRflags &= ~(1ULL << 8U);
+        }
+    }
     victorios::sys::PendingSigInfo info {};
     victorios::sys::KernelSigAction act {};
     if (!selectUserSignalHandler(cur, false, info, act)) {
@@ -408,6 +449,15 @@ void deliverPendingSignalFromInterrupt(
     victorios::sys::KernelSigAction act {};
     if (!selectUserSignalHandler(cur, true, info, act)) {
         return;
+    }
+    if (cur->edacStepCount > 0U) {
+        const uint64_t savedIrq = X86IrqPolicy::saveAndDisable();
+        asm volatile("sti" : : : "memory");
+        const bool hadTf = resealThreadEdacStepWindow(cur);
+        X86IrqPolicy::restore(savedIrq);
+        if (!hadTf) {
+            frame->rflags &= ~(1ULL << 8U);
+        }
     }
     const SignalSavedRegs regs { frame->rax, frame->rbx, frame->rcx, frame->rdx, frame->rsi, frame->rdi, frame->rbp,
         frame->r8, frame->r9, frame->r10, frame->r11, frame->r12, frame->r13, frame->r14, frame->r15, frame->rip,

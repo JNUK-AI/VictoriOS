@@ -26,6 +26,8 @@ struct SignalRequest final {
     std::string targetName {};
     /// @brief Requested signal kind.
     SignalKind signal { SignalKind::Term };
+    /// @brief Expected `/proc/<pid>/stat` start time ticks (`0` skips check in synthetic tests).
+    std::uint64_t expectedStartTicks { 0ULL };
 };
 
 /// @brief Result of attempting a guarded process signal dispatch.

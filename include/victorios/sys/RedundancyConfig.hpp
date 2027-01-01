@@ -269,7 +269,8 @@ public:
             if (!cfg.groups[i].enabled)
                 continue;
             const uint64_t mode = static_cast<uint64_t>(modeForTuple(cfg.groups[i].voters, cfg.groups[i].standbys));
-            const uint64_t v    = static_cast<uint64_t>(cfg.groups[i].voters) & 0x3ULL;
+            const uint64_t v
+                = static_cast<uint64_t>(cfg.groups[i].voters > 0U ? (cfg.groups[i].voters - 1U) : 0U) & 0x3ULL;
             flags |= ((mode & 0x3ULL) | (v << 2U)) << (4U + (i * 4U));
         }
         return flags;
@@ -431,7 +432,7 @@ private:
                 return false;
             const uint64_t digit
                 = static_cast<uint64_t>(static_cast<unsigned char>(ch) - static_cast<unsigned char>('0'));
-            if (acc > ((maxVal - digit) / 10ULL))
+            if ((digit > maxVal) || (acc > ((maxVal - digit) / 10ULL)))
                 return false;
             acc = (acc * 10ULL) + digit;
         }

@@ -121,17 +121,29 @@ public:
         return false;
     }
 
-    /// @brief Release a live buffer handle and bump its generation to block stale reuse.
+    /// @brief Record the highest hardware-retired fence sequence number for buffer release gating.
+    /// @param fence Retired fence sequence number.
+    /// @satisfies VICTORIOS-DRV-GK107GL-005-02
+    void recordCompletedFence(uint64_t fence) noexcept
+    {
+        if (fence > m_completedFence)
+            m_completedFence = fence;
+    }
+
+    /// @brief Release a live buffer handle when its last submitted fence has retired.
     /// @param handle Packed buffer handle to invalidate.
-    /// @return True when the handle was live and released.
+    /// @return True when the handle was live, retired, and released.
     /// @satisfies VICTORIOS-DRV-GK107GL-005-02
     bool releaseBuffer(uint64_t handle) noexcept
     {
         size_t slot = 0U;
         if (!resolveLiveHandle(handle, slot))
             return false;
-        m_bufLive[slot] = false;
-        m_bufAddr[slot] = 0ULL;
+        if (m_bufLastFence[slot] > m_completedFence)
+            return false;
+        m_bufLive[slot]      = false;
+        m_bufAddr[slot]      = 0ULL;
+        m_bufLastFence[slot] = 0ULL;
         ++m_bufGen[slot];
         if (m_bufGen[slot] == 0U)
             m_bufGen[slot] = 1U;
@@ -147,28 +159,32 @@ public:
     /// @return True when hardware backing is bound, packets fit, and `USERD` was rung.
     /// @satisfies VICTORIOS-DRV-GK107GL-005-02
     template <victorios::hal::MmioDevice Mmio>
-    bool submitDispatch(const OpenClDispatchDesc& desc, Gk107glPushRing& computeRing, uintptr_t userdBase,
-        uint64_t& outFence) const noexcept
+    bool submitDispatch(
+        const OpenClDispatchDesc& desc, Gk107glPushRing& computeRing, uintptr_t userdBase, uint64_t& outFence) noexcept
     {
         outFence = 0ULL;
         if (!computeRing.isHardwareBound() || (userdBase == 0U) || !validateDispatch(desc))
             return false;
-        (void)computeRing.pollHardwareFence();
-        // Reserve worst-case method + wrap padding for QMD launch(5) and SEMAPHORE_A..D(5).
-        if (!computeRing.canWrite(18U))
+        recordCompletedFence(computeRing.pollHardwareFence());
+        // Reserve worst-case method + wrap padding for SET_OBJECT(2), PCAS_A(2), PCAS_B(2), SEMAPHORE_A..D(5).
+        if (!computeRing.canWrite(22U))
             return false;
-        const uint32_t qmdPayload[4U] = {
-            static_cast<uint32_t>(desc.programGpuVa >> 8U),
-            desc.gridX,
-            desc.gridY,
-            desc.gridZ,
-        };
-        if (!computeRing.appendMethod(
-                kSubchCompute, kMethodSendPcasA, victorios::types::Span<const uint32_t>(qmdPayload, 4U))) {
+        const uint32_t objPayload[1U] { kKeplerComputeAClass };
+        const uint32_t pcasA[1U] { static_cast<uint32_t>(desc.programGpuVa >> 8U) };
+        const uint32_t pcasB[1U] { 0x00000009U }; // INVALIDATE_COPY_TRUE | SCHEDULE_TRUE
+        if (!computeRing.appendMethod(kSubchCompute, 0x0000U, victorios::types::Span<const uint32_t>(objPayload, 1U))
+            || !computeRing.appendMethod(
+                kSubchCompute, kMethodSendPcasA, victorios::types::Span<const uint32_t>(pcasA, 1U))
+            || !computeRing.appendMethod(kSubchCompute, static_cast<uint16_t>(kMethodSendPcasA + 4U),
+                victorios::types::Span<const uint32_t>(pcasB, 1U))
+            || !computeRing.emitHardwareSemaphore(outFence)) {
             return false;
         }
-        if (!computeRing.emitHardwareSemaphore(outFence))
-            return false;
+        for (size_t i = 0U; i < static_cast<size_t>(desc.boundCount); ++i) {
+            size_t slot = 0U;
+            if (resolveLiveHandle(desc.boundHandles[i], slot))
+                m_bufLastFence[slot] = outFence;
+        }
 #if !defined(__ESBMC__) && !defined(CPROVER)
         asm volatile("" ::: "memory");
 #endif
@@ -234,6 +250,10 @@ private:
     bool m_bufLive[kOpenClMaxHandles] {};
     /// @brief Per-slot backing `VRAM` offsets.
     uint64_t m_bufAddr[kOpenClMaxHandles] {};
+    /// @brief Per-slot last submitted fence sequence gating safe release.
+    uint64_t m_bufLastFence[kOpenClMaxHandles] {};
+    /// @brief Highest hardware-retired fence reported to the bridge.
+    uint64_t m_completedFence { 0ULL };
     /// @brief Per-slot monotonic generations starting at `1`.
     uint32_t m_bufGen[kOpenClMaxHandles] { 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U };
 };

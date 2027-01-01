@@ -68,7 +68,7 @@ bool applyGpuU64Token(std::string_view key, std::string_view val, GpuRawSample& 
 bool applyGpuToken(std::string_view key, std::string_view val, GpuRawSample& sample)
 {
     if (key == "name") {
-        sample.name = std::string(val.substr(0U, 48U));
+        sample.name = sanitiseCmdline(val.substr(0U, 48U));
         return true;
     }
     if (key == "id") {

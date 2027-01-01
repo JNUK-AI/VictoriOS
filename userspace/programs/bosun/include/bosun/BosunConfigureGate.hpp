@@ -35,14 +35,69 @@ constexpr bool verifyProposalInvariants(
     return proposalRamMb <= hostRamMb;
 }
 
-/// @brief Render an exact unified `/etc` configuration diff before asking for confirmation.
+/// @brief Return true when `text[idx]` starts a 2-byte UTF-8 `C1` control sequence (`U+0080..U+009F`).
+/// @param text Input text slice.
+/// @param idx Current byte offset.
+/// @return True when `text[idx..idx+1]` encodes a `C1` control byte.
+/// @satisfies VICTORIOS-BOSUN-002-01
+constexpr bool isUtf8C1Lead(std::string_view text, std::size_t idx) noexcept
+{
+    if ((idx + 1U) >= text.size()) {
+        return false;
+    }
+    const auto b0 = static_cast<unsigned char>(text[idx]);
+    const auto b1 = static_cast<unsigned char>(text[idx + 1U]);
+    return (b0 == 0xC2U) && (b1 >= 0x80U) && (b1 <= 0x9FU);
+}
+
+/// @brief Return true when `b` is a disallowed control byte (`< 0x20` except tab, `DEL`, or 8-bit `C1`).
+/// @param b Candidate byte.
+/// @return True when diff output replaces `b`.
+/// @satisfies VICTORIOS-BOSUN-002-01
+constexpr bool isControlByte(unsigned char b) noexcept
+{
+    return ((b < 0x20U) && (b != '\t')) || (b == 0x7FU) || ((b >= 0x80U) && (b <= 0x9FU));
+}
+
+/// @brief Append one line-prefixed sanitised diff block stripping terminal control escapes.
+/// @param out Destination diff text buffer.
+/// @param prefix Line prefix (`"- "` or `"+ "`).
+/// @param text Raw configuration text.
+/// @satisfies VICTORIOS-BOSUN-002-01
+inline void appendSanitisedDiffLines(std::string& out, std::string_view prefix, std::string_view text)
+{
+    out.append(prefix);
+    for (std::size_t i = 0U; i < text.size(); ++i) {
+        const unsigned char b = static_cast<unsigned char>(text[i]);
+        if (b == '\n') {
+            out.push_back('\n');
+            if ((i + 1U) < text.size()) {
+                out.append(prefix);
+            }
+            continue;
+        }
+        if (isUtf8C1Lead(text, i)) {
+            out.push_back('?');
+            ++i;
+            continue;
+        }
+        out.push_back(isControlByte(b) ? '?' : text[i]);
+    }
+    out.push_back('\n');
+}
+
+/// @brief Render an exact sanitised unified `/etc` configuration diff before asking for confirmation.
 /// @param currentText Existing configuration file contents.
 /// @param proposedText Candidate verified configuration contents.
-/// @return Plain-text diff showing removed and added lines.
+/// @return Plain-text diff showing removed and added lines without terminal control bytes.
 /// @satisfies VICTORIOS-BOSUN-002-01
 inline std::string formatEtcDiff(std::string_view currentText, std::string_view proposedText)
 {
-    return "- " + std::string(currentText) + "\n+ " + std::string(proposedText) + "\n";
+    std::string out;
+    out.reserve(currentText.size() + proposedText.size() + 8U);
+    appendSanitisedDiffLines(out, "- ", currentText);
+    appendSanitisedDiffLines(out, "+ ", proposedText);
+    return out;
 }
 
 /// @brief Accept an operator confirmation solely for explicit letter y or Y console input.

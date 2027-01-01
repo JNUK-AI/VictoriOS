@@ -542,3 +542,9 @@ TEST(GgufTest, PioneerModelSmokeIfPresent)
 {
     testPioneerModelSmokeIfPresent();
 }
+
+TEST(GgufTest, RejectsEmbeddedNulPathAndEmptyPath)
+{
+    EXPECT_FALSE(gguf::MappedFile::openReadOnly(std::string_view("/tmp/a\0b", 8U)).has_value());
+    EXPECT_FALSE(gguf::MappedFile::openReadOnly("").has_value());
+}

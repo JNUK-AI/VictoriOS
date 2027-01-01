@@ -126,14 +126,16 @@ public:
         outInfo = McfgInfo {};
         if (rsdpPhys == 0ULL)
             return false;
-        const auto* rsdp = static_cast<const AcpiRsdp*>(PhysRead::readPtr(rsdpPhys));
+        const auto* rsdp = static_cast<const AcpiRsdp*>(readChecked(rsdpPhys, kAcpiRsdpV1Len));
         if ((rsdp == nullptr) || !isValidRsdp(rsdp))
             return false;
         const uint64_t mcfgPhys = locateMcfgTable(rsdp);
         if (mcfgPhys == 0ULL)
             return false;
-        const auto* mcfgHdr = static_cast<const AcpiMcfgHeader*>(PhysRead::readPtr(mcfgPhys));
+        const auto* mcfgHdr = static_cast<const AcpiMcfgHeader*>(readChecked(mcfgPhys, sizeof(AcpiMcfgHeader)));
         if ((mcfgHdr == nullptr) || !hasSignature(mcfgHdr->sdt.signature, "MCFG"))
+            return false;
+        if (readChecked(mcfgPhys, mcfgHdr->sdt.length) == nullptr)
             return false;
         return decodeMcfgBody(mcfgHdr, outInfo);
     }
@@ -182,6 +184,21 @@ private:
     }
 
     /// @brief Walk `XSDT` or `RSDT` entries to locate the `"MCFG"` table physical address.
+    /// @brief Validate `[phys, phys + len)` when `PhysRead` exposes `readSpan`.
+    /// @param phys Physical starting byte address.
+    /// @param len Required contiguous byte length.
+    /// @return Read-only virtual pointer, or nullptr on invalid range.
+    static const void* readChecked(uint64_t phys, size_t len) noexcept
+    {
+        if ((phys == 0ULL) || (len == 0U) || ((phys + static_cast<uint64_t>(len)) < phys))
+            return nullptr;
+        if constexpr (requires { PhysRead::readSpan(phys, len); }) {
+            return PhysRead::readSpan(phys, len);
+        } else {
+            return PhysRead::readPtr(phys);
+        }
+    }
+
     /// @param rsdp Validated `ACPI` `RSDP` pointer.
     /// @return Physical address of `"MCFG"`, or zero when absent or malformed.
     static uint64_t locateMcfgTable(const AcpiRsdp* rsdp) noexcept
@@ -190,8 +207,10 @@ private:
         const uint64_t tblPtr = useXsdt ? rsdp->xsdtAddress : static_cast<uint64_t>(rsdp->rsdtAddress);
         if (tblPtr == 0ULL)
             return 0ULL;
-        const auto* sdt = static_cast<const AcpiSdtHeader*>(PhysRead::readPtr(tblPtr));
+        const auto* sdt = static_cast<const AcpiSdtHeader*>(readChecked(tblPtr, sizeof(AcpiSdtHeader)));
         if ((sdt == nullptr) || (sdt->length < sizeof(AcpiSdtHeader)) || (sdt->length > 65536U))
+            return 0ULL;
+        if (readChecked(tblPtr, sdt->length) == nullptr)
             return 0ULL;
         const auto* raw = static_cast<const uint8_t*>(static_cast<const void*>(sdt));
         if (!verifyChecksum(raw, sdt->length))
@@ -203,7 +222,7 @@ private:
             const uint64_t cand = readTableAddress(raw + sizeof(AcpiSdtHeader) + (i * entrySize), useXsdt);
             if (cand == 0ULL)
                 continue;
-            const auto* entryHdr = static_cast<const AcpiSdtHeader*>(PhysRead::readPtr(cand));
+            const auto* entryHdr = static_cast<const AcpiSdtHeader*>(readChecked(cand, sizeof(AcpiSdtHeader)));
             if ((entryHdr != nullptr) && hasSignature(entryHdr->signature, "MCFG"))
                 return cand;
         }
@@ -436,6 +455,26 @@ struct AerSnapshot {
 /// @satisfies VICTORIOS-HAL-PCIE-001-04
 class PcieAerInspector final {
 public:
+    /// @brief Return true when `bdf` exposes a PCIe Root Port (`4`) or `RCEC` (`10`) capability.
+    /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
+    /// @param seg Parsed `MCFG` segment descriptor.
+    /// @param ecamVirtBase Mapped virtual base address of `seg`.
+    /// @param bdf Target PCIe `BDF` coordinate.
+    /// @return True when Root Error Status (`+0x30`) and Error Source ID (`+0x34`) exist.
+    template <MmioDevice Mmio>
+    static bool isRootPortOrRcec(const McfgSegment& seg, uintptr_t ecamVirtBase, const PciBdf& bdf) noexcept
+    {
+        using Ecam     = PcieEcamSpace<Mmio>;
+        uint8_t capOff = 0U;
+        if (!Ecam::findCapability(seg, ecamVirtBase, bdf, 0x10U, capOff))
+            return false;
+        uint32_t capHdr = 0U;
+        if (!Ecam::readConfig32(seg, ecamVirtBase, bdf, capOff, capHdr))
+            return false;
+        const uint32_t portType = (capHdr >> 20U) & 0x0FU;
+        return (portType == 4U) || (portType == 10U);
+    }
+
     /// @brief Read `AER` error status, severity, and first-error pointer for one `BDF`.
     /// @tparam Mmio 32-bit `MMIO` transport satisfying `MmioDevice`.
     /// @param seg Parsed `MCFG` segment descriptor.
@@ -456,7 +495,10 @@ public:
         outSnap.errSrcId       = 0U;
         outSnap.firstErrorPtr  = 0U;
         outSnap.valid          = false;
-        if ((aerOffset < kPcieExtCapBase) || ((aerOffset & 0x3U) != 0U) || (aerOffset > (0x0FFCU - 0x34U)))
+        const bool isRoot      = isRootPortOrRcec<Mmio>(seg, ecamVirtBase, bdf);
+        const uint16_t maxOff
+            = isRoot ? static_cast<uint16_t>(0x0FFCU - 0x34U) : static_cast<uint16_t>(0x1000U - 0x2CU);
+        if ((aerOffset < kPcieExtCapBase) || ((aerOffset & 0x3U) != 0U) || (aerOffset > maxOff))
             return false;
         using Ecam    = PcieEcamSpace<Mmio>;
         uint32_t aecc = 0U;
@@ -464,11 +506,16 @@ public:
             || !Ecam::readConfig32(
                 seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x0CU), outSnap.uncorrSeverity)
             || !Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x10U), outSnap.corrStatus)
-            || !Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x18U), aecc)
-            || !Ecam::readConfig32(
-                seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x30U), outSnap.rootErrStatus)
-            || !Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x34U), outSnap.errSrcId))
+            || !Ecam::readConfig32(seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x18U), aecc)) {
             return false;
+        }
+        if (isRoot
+            && (!Ecam::readConfig32(
+                    seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x30U), outSnap.rootErrStatus)
+                || !Ecam::readConfig32(
+                    seg, ecamVirtBase, bdf, static_cast<uint16_t>(aerOffset + 0x34U), outSnap.errSrcId))) {
+            return false;
+        }
         outSnap.capOffset     = aerOffset;
         outSnap.firstErrorPtr = static_cast<uint8_t>(aecc & 0x1FU);
         outSnap.valid         = true;

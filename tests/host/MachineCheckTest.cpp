@@ -20,6 +20,11 @@ struct FakeMsr {
         const auto it = regs.find(msr);
         return (it != regs.end()) ? it->second : 0ULL;
     }
+
+    static void writeMsr(uint32_t msr, uint64_t val) noexcept
+    {
+        regs[msr] = val;
+    }
 };
 
 } // namespace
@@ -82,4 +87,12 @@ TEST(MachineCheckTest, ScansBanksClampsCountAndPrefersUncorrectedFault)
 
     // Host TCB stub returns zero.
     EXPECT_EQ(X86McaMsr::readMsr(kMsrMcgCap), 0ULL);
+
+    // Clearing corrected banks zeros status MSRs and clears MCIP.
+    FakeMsr::regs[kMsrMcgStatus] = kMcgStatusMcip | kMcgStatusRipv;
+    clearCorrectedMcaBanks<FakeMsr>(2U);
+    EXPECT_EQ(FakeMsr::regs[kMsrMcBankBase + 1U], 0ULL);
+    EXPECT_EQ(FakeMsr::regs[kMsrMcBankBase + 5U], 0ULL);
+    EXPECT_EQ(FakeMsr::regs[kMsrMcgStatus] & kMcgStatusMcip, 0ULL);
+    X86McaMsr::writeMsr(kMsrMcgStatus, 0ULL);
 }

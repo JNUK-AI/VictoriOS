@@ -142,6 +142,25 @@ struct MockAhciMmio {
     }
 };
 
+struct TrackBohcMmio : MockAhciMmio {
+    static inline uint32_t maxOffsetRead { 0U };
+    static inline uint32_t lastBohcWrite { 0U };
+
+    static uint32_t read32(uintptr_t b, uint32_t off) noexcept
+    {
+        if (off > maxOffsetRead)
+            maxOffsetRead = off;
+        return MockAhciMmio::read32(b, off);
+    }
+
+    static void write32(uintptr_t b, uint32_t off, uint32_t val) noexcept
+    {
+        if (off == kRegBohc)
+            lastBohcWrite = val;
+        MockAhciMmio::write32(b, off, val);
+    }
+};
+
 } // namespace
 
 TEST(C610AhciTest, ValidatesIdsAperturesAbarAndRw1cMask)
@@ -251,4 +270,25 @@ TEST(C610AhciTest, FallsBackToFirstAvailableActivePortAndCompletesIo)
     ASSERT_EQ(drv.readSectors(1ULL, 1U, victorios::types::Span<uint8_t>(rx, sizeof(rx))), AhciStatus::Ok);
     EXPECT_EQ(rx[0], 0x3CU);
     ASSERT_EQ(drv.flush(), AhciStatus::Ok);
+}
+
+TEST(C610AhciTest, BoundsSsata2kScanAndPreservesBohcOoc)
+{
+    alignas(4096) uint8_t dma[victorios::hal::kAhciDmaPages * 4096U] {};
+    TrackBohcMmio::reset(32ULL, 0U, kCapS64a);
+    TrackBohcMmio::dmaBase                   = dma;
+    TrackBohcMmio::dmaPhysBase               = 0x20000000ULL;
+    TrackBohcMmio::maxOffsetRead             = 0U;
+    TrackBohcMmio::lastBohcWrite             = 0U;
+    TrackBohcMmio::regs[kRegPi / 4U]         = 0xFFFFFFFFU;
+    TrackBohcMmio::regs[kRegCap2 / 4U]       = kCap2Boh;
+    TrackBohcMmio::regs[kRegBohc / 4U]       = kBohcBos | (1U << 3U);
+    TrackBohcMmio::handoffTicksBeforeRelease = 2U;
+
+    C610AhciDriver<TrackBohcMmio, 8U> drv;
+    // Preferred port 1 empty; scans only ports 0..13 (< 0x800) for 2 kB sSATA aperture.
+    ASSERT_EQ(drv.initializeFirstAvailable(0x100000U, kMinAbarBytes, dma, 0x20000000ULL, 1U), AhciStatus::Ok);
+    EXPECT_LT(TrackBohcMmio::maxOffsetRead, kMinAbarBytes);
+    EXPECT_EQ(TrackBohcMmio::lastBohcWrite & (1U << 3U), 0U);
+    EXPECT_NE(TrackBohcMmio::lastBohcWrite & kBohcOos, 0U);
 }

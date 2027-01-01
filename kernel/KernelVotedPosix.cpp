@@ -167,6 +167,32 @@ uint8_t quarantineAndReloadPosixLeader(uint8_t failedSlot) noexcept
     return p.proxy.leaderSlot();
 }
 
+/// @brief Zero active reply regions in `clientBufPhys` before invoking standby verification.
+/// @param clientBufPhys Caller shared buffer physical address.
+/// @param slice Active reply buffer regions to zero.
+/// @satisfies VICTORIOS-REDUND-007-11
+void clearPosixClientReplySlice(uint64_t clientBufPhys, const victorios::sys::IpcBufSlice& slice) noexcept
+{
+    KernelPageBackend* const backend = kernelState().activePageBackend;
+    if (slice.empty() || (clientBufPhys == 0ULL) || (backend == nullptr))
+        return;
+    auto* const mapped = static_cast<victorios::ipc::SharedIpcBuffer*>(backend->physToVirt(clientBufPhys));
+    if (mapped == nullptr)
+        return;
+    if (slice.usePath) {
+        __builtin_memset(mapped->path, 0, sizeof(mapped->path));
+    }
+    const size_t cap = slice.copyCredsTail ? victorios::ipc::kIpcPayloadMax : victorios::ipc::kIpcDataMax;
+    const size_t n   = slice.dataBytes < cap ? slice.dataBytes : cap;
+    if (n > 0U) {
+        __builtin_memset(mapped->data, 0, n);
+    }
+    if (slice.copyCredsTail) {
+        __builtin_memset(
+            mapped->data + victorios::sys::IpcBufSlice::kVfsTailOffset, 0, victorios::sys::IpcBufSlice::kVfsTailBytes);
+    }
+}
+
 /// @brief Run the leader replica and capture its reply buffer and digest, cutting over on failure.
 /// @param ctx Active round context.
 /// @param leaderSlot In/out winning leader slot index.
@@ -194,7 +220,7 @@ int64_t runPosixLeaderAttempt(const PosixRoundCtx& ctx, uint8_t& leaderSlot, vic
                 = victorios::sys::VotedPosixProxy::classifyPosixReplySlice(*ctx.req, leaderReply, ctx.isM6Caller);
             copyPosixClientBuf(ctx.clientBufPhys, p.leaderRepBuf, repSlice, false);
             leaderDigest = victorios::sys::VotedPosixProxy::computeReplyDigest(
-                leaderReply, hashPosixBufSlice(ctx.clientBufPhys, repSlice));
+                leaderReply, repSlice.computeDigest(p.leaderRepBuf));
             return 0LL;
         }
         const uint8_t failedSlot = leaderSlot;
@@ -217,6 +243,7 @@ void runPosixStandbyVerify(const PosixRoundCtx& ctx, uint8_t standbySlot, const 
 {
     KernelState& st      = kernelState();
     VotedPosixStorage& p = kernelBss().votedPosix;
+    clearPosixClientReplySlice(ctx.clientBufPhys, repSlice);
     copyPosixClientBuf(ctx.clientBufPhys, p.savedReqBuf, ctx.reqSlice, true);
     const uint64_t standbyPml4 = standbySlot == 0U ? st.m6Threads[4].pml4Physical : p.thread.pml4Physical;
     __atomic_store_n(&p.isLeader, static_cast<uint8_t>(0U), __ATOMIC_RELEASE);
@@ -224,8 +251,9 @@ void runPosixStandbyVerify(const PosixRoundCtx& ctx, uint8_t standbySlot, const 
     victorios::ipc::IpcMessage standbyReply {};
     const int64_t rc = callSingleVotedPosixReplica(ctx, standbySlot, false, standbyReply);
     __atomic_store_n(&p.activeSlotPml4, 0ULL, __ATOMIC_RELEASE);
-    const uint32_t standbyDigest = victorios::sys::VotedPosixProxy::computeReplyDigest(
-        standbyReply, hashPosixBufSlice(ctx.clientBufPhys, repSlice));
+    copyPosixClientBuf(ctx.clientBufPhys, p.standbyRepBuf, repSlice, false);
+    const uint32_t standbyDigest
+        = victorios::sys::VotedPosixProxy::computeReplyDigest(standbyReply, repSlice.computeDigest(p.standbyRepBuf));
     if ((rc != 0LL) || (standbyDigest != leaderDigest)) {
         bool promoted = false;
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);

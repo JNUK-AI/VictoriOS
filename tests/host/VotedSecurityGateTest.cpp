@@ -13,7 +13,11 @@ TEST(VotedSecurityGateTest, RequiresStrictMajorityAndBlocksDuplicatesOrForgeries
     EXPECT_TRUE(ballot.hasValidQuorum());
     EXPECT_FALSE(victorios::sys::submitPolicyVote(ballot, 3U, 0xCAFEBABEULL));
     EXPECT_FALSE(victorios::sys::submitPolicyVote(ballot, 0U, 0xDEADBEEFULL));
+    EXPECT_EQ(ballot.dissentMask, 1U);
+    EXPECT_EQ(ballot.voterMask, 1U);
 
+    victorios::sys::resetVoteRound(ballot, victorios::sys::PolicyMutation::Firewall, 0xCAFEBABEULL);
+    EXPECT_EQ(ballot.dissentMask, 0U);
     ASSERT_TRUE(victorios::sys::submitPolicyVote(ballot, 0U, 0xCAFEBABEULL));
     EXPECT_FALSE(victorios::sys::submitPolicyVote(ballot, 0U, 0xCAFEBABEULL));
     EXPECT_FALSE(victorios::sys::commitQuorumMutation(ballot));

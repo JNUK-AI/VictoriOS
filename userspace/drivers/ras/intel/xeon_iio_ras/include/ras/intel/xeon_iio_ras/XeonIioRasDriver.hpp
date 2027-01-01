@@ -56,10 +56,11 @@ public:
     /// @param seg Parsed `ACPI` `MCFG` segment covering bus `00`.
     /// @param ecamVirtBase Mapped virtual base address of `seg`.
     /// @param info Validated `IIO` `RAS` controller descriptor.
+    /// @param mappedBytes Mapped `ECAM` byte size (`0` defaults to full segment span).
     /// @return `IioRasStatus::Ok` on success, or `InvalidArgument`.
     /// @satisfies VICTORIOS-DRV-XEONIIORAS-002-01
-    IioRasStatus initialize(
-        const victorios::hal::McfgSegment& seg, uintptr_t ecamVirtBase, const XeonIioRasDeviceInfo& info) noexcept
+    IioRasStatus initialize(const victorios::hal::McfgSegment& seg, uintptr_t ecamVirtBase,
+        const XeonIioRasDeviceInfo& info, size_t mappedBytes = 0U) noexcept
     {
         m_ready = false;
         if ((ecamVirtBase == 0U) || (info.device >= 32U) || (info.function >= 8U)
@@ -67,10 +68,15 @@ public:
             || (info.bus > seg.endBus)) {
             return IioRasStatus::InvalidArgument;
         }
-        m_seg          = seg;
-        m_ecamVirtBase = ecamVirtBase;
-        m_iioBdf       = victorios::hal::PciBdf { seg.segmentGroup, info.bus, info.device, info.function };
-        m_ready        = true;
+        const size_t endBusPlus1 = static_cast<size_t>(seg.endBus) + 1U;
+        const size_t segBytes    = (endBusPlus1 - static_cast<size_t>(seg.startBus)) * 0x100000U;
+        m_mappedBytes            = (mappedBytes == 0U) ? segBytes : mappedBytes;
+        m_seg                    = seg;
+        m_ecamVirtBase           = ecamVirtBase;
+        m_iioBdf                 = victorios::hal::PciBdf { seg.segmentGroup, info.bus, info.device, info.function };
+        if (!inMappedAperture(m_iioBdf))
+            return IioRasStatus::InvalidArgument;
+        m_ready = true;
         return IioRasStatus::Ok;
     }
 
@@ -82,17 +88,18 @@ public:
     IioRasStatus captureAttribution(
         const victorios::hal::PciBdf& rootPortBdf, IioFaultAttribution& outReport) const noexcept
     {
-        outReport.bus       = 0U;
-        outReport.device    = 0U;
-        outReport.function  = 0U;
-        outReport.severity  = IioFaultSeverity::None;
-        outReport.rootCause = IioRootCause::None;
-        outReport.gferrst   = 0U;
-        outReport.gnerrst   = 0U;
-        outReport.vtdUncErr = 0U;
-        outReport.aerUncorr = 0U;
-        outReport.aerCorr   = 0U;
-        if (!m_ready)
+        outReport.bus           = 0U;
+        outReport.device        = 0U;
+        outReport.function      = 0U;
+        outReport.severity      = IioFaultSeverity::None;
+        outReport.rootCause     = IioRootCause::None;
+        outReport.gferrst       = 0U;
+        outReport.gnerrst       = 0U;
+        outReport.vtdUncErr     = 0U;
+        outReport.aerUncorr     = 0U;
+        outReport.aerCorr       = 0U;
+        outReport.rootErrStatus = 0U;
+        if (!m_ready || !inMappedAperture(rootPortBdf))
             return IioRasStatus::NotReady;
         using Ecam       = victorios::hal::PcieEcamSpace<Mmio>;
         uint32_t gferrst = 0U;
@@ -110,22 +117,23 @@ public:
             (void)victorios::hal::PcieAerInspector::readSnapshot<Mmio>(m_seg, m_ecamVirtBase, rootPortBdf, aerOff, aer);
         }
         // PCIe Base Spec 7.8.4.12: upper 16 bits hold ERR_FATAL/NONFATAL source, lower 16 bits hold ERR_COR source.
-        const uint32_t uncSrc = aer.valid ? ((aer.errSrcId >> 16U) & 0xFFFFU) : 0U;
-        const uint32_t corSrc = aer.valid ? (aer.errSrcId & 0xFFFFU) : 0U;
-        const bool useUnc     = (aer.uncorrStatus != 0U) && (uncSrc != 0U);
-        const bool useCor     = !useUnc && (aer.corrStatus != 0U) && (corSrc != 0U);
-        const uint32_t srcId  = useUnc ? uncSrc : (useCor ? corSrc : 0U);
-        const bool hasSrc     = useUnc || useCor;
-        outReport.bus         = hasSrc ? static_cast<uint8_t>((srcId >> 8U) & 0xFFU) : rootPortBdf.bus;
-        outReport.device      = hasSrc ? static_cast<uint8_t>((srcId >> 3U) & 0x1FU) : rootPortBdf.device;
-        outReport.function    = hasSrc ? static_cast<uint8_t>(srcId & 0x07U) : rootPortBdf.function;
-        outReport.gferrst     = gferrst;
-        outReport.gnerrst     = gnerrst;
-        outReport.vtdUncErr   = vtdUnc;
-        outReport.aerUncorr   = aer.uncorrStatus;
-        outReport.aerCorr     = aer.corrStatus;
-        outReport.severity    = classifyIioSeverity(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
-        outReport.rootCause   = classifyIioRootCause(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
+        const uint32_t uncSrc   = aer.valid ? ((aer.errSrcId >> 16U) & 0xFFFFU) : 0U;
+        const uint32_t corSrc   = aer.valid ? (aer.errSrcId & 0xFFFFU) : 0U;
+        const bool useUnc       = (aer.uncorrStatus != 0U) && (uncSrc != 0U);
+        const bool useCor       = !useUnc && (aer.corrStatus != 0U) && (corSrc != 0U);
+        const uint32_t srcId    = useUnc ? uncSrc : (useCor ? corSrc : 0U);
+        const bool hasSrc       = useUnc || useCor;
+        outReport.bus           = hasSrc ? static_cast<uint8_t>((srcId >> 8U) & 0xFFU) : rootPortBdf.bus;
+        outReport.device        = hasSrc ? static_cast<uint8_t>((srcId >> 3U) & 0x1FU) : rootPortBdf.device;
+        outReport.function      = hasSrc ? static_cast<uint8_t>(srcId & 0x07U) : rootPortBdf.function;
+        outReport.gferrst       = gferrst;
+        outReport.gnerrst       = gnerrst;
+        outReport.vtdUncErr     = vtdUnc;
+        outReport.aerUncorr     = aer.uncorrStatus;
+        outReport.aerCorr       = aer.corrStatus;
+        outReport.rootErrStatus = aer.rootErrStatus;
+        outReport.severity      = classifyIioSeverity(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
+        outReport.rootCause     = classifyIioRootCause(gferrst, gnerrst, vtdUnc, aer.uncorrStatus, aer.corrStatus);
         return IioRasStatus::Ok;
     }
 
@@ -137,7 +145,7 @@ public:
     IioRasStatus clearErrors(
         const victorios::hal::PciBdf& rootPortBdf, const IioFaultAttribution& report) const noexcept
     {
-        if (!m_ready)
+        if (!m_ready || !inMappedAperture(rootPortBdf))
             return IioRasStatus::NotReady;
         using Ecam = victorios::hal::PcieEcamSpace<Mmio>;
         if ((report.gferrst != 0U)
@@ -154,10 +162,11 @@ public:
         if (Ecam::findExtendedCapability(
                 m_seg, m_ecamVirtBase, rootPortBdf, victorios::hal::kPcieExtCapIdAer, aerOff)) {
             victorios::hal::AerSnapshot snap {};
-            snap.capOffset    = aerOff;
-            snap.uncorrStatus = report.aerUncorr;
-            snap.corrStatus   = report.aerCorr;
-            snap.valid        = true;
+            snap.capOffset     = aerOff;
+            snap.uncorrStatus  = report.aerUncorr;
+            snap.corrStatus    = report.aerCorr;
+            snap.rootErrStatus = report.rootErrStatus;
+            snap.valid         = true;
             if (!victorios::hal::PcieAerInspector::clearErrors<Mmio>(m_seg, m_ecamVirtBase, rootPortBdf, snap))
                 return IioRasStatus::AccessError;
         }
@@ -173,10 +182,24 @@ public:
     }
 
 private:
+    /// @brief Check whether `bdf`'s `4 kB` `ECAM` page lies inside `m_mappedBytes`.
+    /// @param bdf Target PCIe coordinate.
+    /// @return True when `[offset, offset + 4096)` fits inside the mapped window.
+    bool inMappedAperture(const victorios::hal::PciBdf& bdf) const noexcept
+    {
+        if ((bdf.bus < m_seg.startBus) || (bdf.bus > m_seg.endBus) || (bdf.device >= 32U) || (bdf.function >= 8U))
+            return false;
+        const size_t off = (static_cast<size_t>(bdf.bus - m_seg.startBus) << 20U)
+            | (static_cast<size_t>(bdf.device) << 15U) | (static_cast<size_t>(bdf.function) << 12U);
+        return (m_mappedBytes >= 4096U) && (off <= (m_mappedBytes - 4096U));
+    }
+
     /// @brief Bound `MCFG` segment allocation descriptor.
     victorios::hal::McfgSegment m_seg {};
     /// @brief Mapped virtual base address of `ECAM`.
     uintptr_t m_ecamVirtBase { 0U };
+    /// @brief Mapped byte size of the `ECAM` window.
+    size_t m_mappedBytes { 0U };
     /// @brief Validated `BDF` coordinate of `00:05.2`.
     victorios::hal::PciBdf m_iioBdf {};
     /// @brief Readiness state flag.

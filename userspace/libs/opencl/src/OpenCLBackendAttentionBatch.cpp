@@ -385,20 +385,35 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::qsaAppendAndPoolKeys(
     return launch1D(m_kQsaUpdateRawRing, copyCount * params.idxDim);
 }
 
+/// @brief Synchronises the command queue before growing the QSA score scratch buffer.
+/// @param[in] api Loaded OpenCL function table.
+/// @param[in] queue Active command queue.
+/// @param[in] curBuf Existing scratch buffer handle.
+/// @param[in] curCap Current scratch buffer capacity in bytes.
+/// @param[in] needBytes Required scratch buffer capacity in bytes.
+/// @throws None (noexcept).
+/// @satisfies OCL-003-12
+void syncBeforeQsaGrow(
+    const ApiTable& api, ClCommandQueue queue, ClMem curBuf, std::size_t curCap, std::size_t needBytes) noexcept
+{
+    if ((needBytes > curCap) && (curBuf != nullptr) && (queue != nullptr) && api.finish)
+        (void)api.finish(queue);
+}
+
 std::expected<void, compute::ErrorCode> OpenCLBackend::qsaScoreAndSelectTopK(
     const compute::QsaScoreAndSelectTopKParams& params) noexcept
 {
     if (!validQsaScoreShape(params))
         return std::unexpected(compute::ErrorCode::InvalidShape);
-    const std::size_t topPools                 = params.topK / params.compressRatio;
-    const std::size_t maxSelected              = topPools * params.compressRatio + (params.compressRatio - 1);
-    const std::size_t maxPools                 = (params.posStart + params.batch) / params.compressRatio;
-    const std::optional<std::size_t> bm        = checkedMul(params.batch, maxSelected);
-    const std::optional<std::size_t> idxBytes  = bm ? checkedMul(*bm, sizeof(std::uint32_t)) : std::nullopt;
-    const std::optional<std::size_t> cntBytes  = checkedMul(params.batch, sizeof(std::uint32_t));
-    const std::optional<std::size_t> qBytes    = floatBytes3D(params.batch, params.idxHeads, params.idxDim);
-    const std::optional<std::size_t> pe        = checkedMul(maxPools, params.idxDim);
-    const std::optional<std::size_t> poolBytes = pe ? checkedMul(*pe, sizeof(std::uint16_t)) : std::nullopt;
+    const std::size_t topPools    = params.topK / params.compressRatio;
+    const std::size_t maxSelected = topPools * params.compressRatio + (params.compressRatio - 1);
+    const std::size_t maxPools    = (params.posStart + params.batch) / params.compressRatio;
+    const std::optional<std::size_t> idxBytes
+        = checkedMul(params.batch, maxSelected).and_then([](std::size_t n) { return checkedMul(n, 4U); });
+    const std::optional<std::size_t> cntBytes = checkedMul(params.batch, sizeof(std::uint32_t));
+    const std::optional<std::size_t> qBytes   = floatBytes3D(params.batch, params.idxHeads, params.idxDim);
+    const std::optional<std::size_t> poolBytes
+        = checkedMul(maxPools, params.idxDim).and_then([](std::size_t n) { return checkedMul(n, 2U); });
     if (!allFourSizesValid(idxBytes, cntBytes, qBytes, poolBytes))
         return std::unexpected(compute::ErrorCode::InvalidSize);
     ClMem b[4] {};
@@ -412,6 +427,7 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::qsaScoreAndSelectTopK(
         const std::optional<std::size_t> bytes = floatBytes3D(params.batch, scoreStride, 1U);
         if (!bytes)
             return std::unexpected(compute::ErrorCode::InvalidSize);
+        syncBeforeQsaGrow(m_lib.api(), m_queue, m_qsaScoresBuf, m_qsaScoresCap, *bytes);
         if (!detail::ensureQsaScratch(m_lib.api(), m_context, m_qsaScoresBuf, m_qsaScoresCap, *bytes))
             return std::unexpected(compute::ErrorCode::BackendFailure);
         const QsaScoreKernels kernels { m_kQsaScorePoolsWmma, m_kQsaScorePoolsWave32, m_kQsaScorePools };

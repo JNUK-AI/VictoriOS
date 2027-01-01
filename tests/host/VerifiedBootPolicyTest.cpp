@@ -20,26 +20,18 @@ TEST(VerifiedBootPolicyTest, DualSignatureAcceptsValidAndRejectsTampered)
     manifest.magic            = victorios::boot::kBootManifestMagic;
     manifest.version          = victorios::boot::kBootManifestVersion;
     manifest.flags            = 1U;
+    manifest.securityVersion  = 3U;
     manifest.kernelDigest[0]  = 0xAAU;
     manifest.ramdiskDigest[0] = 0xBBU;
 
-    uint8_t header[80] {};
-    for (size_t b = 0U; b < 8U; ++b) {
-        header[b] = static_cast<uint8_t>((manifest.magic >> (b * 8U)) & 0xFFU);
-    }
-    for (size_t b = 0U; b < 4U; ++b) {
-        header[8U + b]  = static_cast<uint8_t>((manifest.version >> (b * 8U)) & 0xFFU);
-        header[12U + b] = static_cast<uint8_t>((manifest.flags >> (b * 8U)) & 0xFFU);
-    }
-    for (size_t i = 0U; i < victorios::crypto::kBlake3OutBytes; ++i) {
-        header[16U + i] = manifest.kernelDigest[i];
-        header[48U + i] = manifest.ramdiskDigest[i];
-    }
+    uint8_t header[84] {};
+    victorios::boot::serializeBootManifestHeader(manifest, header);
 
     victorios::crypto::ed25519Sign(edSk, header, manifest.ed25519Sig);
     uint8_t rnd[32] {};
     ASSERT_TRUE(victorios::crypto::mlDsa65Sign(pqSec, header, rnd, manifest.mlDsaSig));
-    EXPECT_TRUE(victorios::boot::verifyDualBootSignature(manifest, edPub, pqPub));
+    EXPECT_TRUE(victorios::boot::verifyDualBootSignature(manifest, edPub, pqPub, 3U));
+    EXPECT_FALSE(victorios::boot::verifyDualBootSignature(manifest, edPub, pqPub, 4U));
 
     // Reject null key and tampered kernel digest.
     EXPECT_FALSE(victorios::boot::verifyDualBootSignature(manifest, nullptr, pqPub));
@@ -54,11 +46,14 @@ TEST(VerifiedBootPolicyTest, DualSignatureAcceptsValidAndRejectsTampered)
     manifest.mlDsaSig.bytes[0] ^= 0x01U;
     EXPECT_FALSE(victorios::boot::verifyDualBootSignature(manifest, edPub, pqPub));
 
-    // Reject bad magic or empty digest.
+    // Reject bad magic or empty kernel/ramdisk digest.
     manifest.magic = 0ULL;
     EXPECT_FALSE(manifest.isHeaderValid());
     manifest.magic           = victorios::boot::kBootManifestMagic;
     manifest.kernelDigest[0] = 0U;
+    EXPECT_FALSE(manifest.isHeaderValid());
+    manifest.kernelDigest[0]  = 0xAAU;
+    manifest.ramdiskDigest[0] = 0U;
     EXPECT_FALSE(manifest.isHeaderValid());
 }
 
@@ -87,8 +82,12 @@ TEST(VerifiedBootPolicyTest, PcrExtensionAndFallbackPolicy)
     EXPECT_EQ(victorios::boot::evaluateBootFallbackPolicy(true, true, false),
         victorios::boot::BootTpmDecision::FailClosedHalt);
     EXPECT_EQ(victorios::boot::evaluateBootFallbackPolicy(false, false, false),
-        victorios::boot::BootTpmDecision::SoftwareArgon2Fallback);
+        victorios::boot::BootTpmDecision::FailClosedHalt);
     EXPECT_EQ(victorios::boot::evaluateBootFallbackPolicy(true, false, false),
+        victorios::boot::BootTpmDecision::FailClosedHalt);
+    EXPECT_EQ(victorios::boot::evaluateBootFallbackPolicy(false, false, false, false),
+        victorios::boot::BootTpmDecision::SoftwareArgon2Fallback);
+    EXPECT_EQ(victorios::boot::evaluateBootFallbackPolicy(true, false, false, false),
         victorios::boot::BootTpmDecision::UseHardwareTpm2);
 }
 

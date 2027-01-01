@@ -1,6 +1,8 @@
 // @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/sys/RedundancyConfig.hpp"
 #include "victorios/sys/SecurityPosture.hpp"
+#include "victorios/sys/SimplexWorkerSupervisor.hpp"
+#include "victorios/sys/VotedSecurityGate.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -71,6 +73,32 @@ int main()
     const victorios::types::Span<const uint8_t> badSpan(
         static_cast<const uint8_t*>(static_cast<const void*>(kBadKey)), sizeof(kBadKey) - 1U);
     VICTORIOS_VERIFY_ASSERT(!victorios::sys::SecurityPostureParser::parse(badSpan, parsed));
+
+    static constexpr char kDowngrade[] = "posture=critical_infrastructure\nrequire_tpm2=false\n";
+    const victorios::types::Span<const uint8_t> downSpan(
+        static_cast<const uint8_t*>(static_cast<const void*>(kDowngrade)), sizeof(kDowngrade) - 1U);
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::SecurityPostureParser::parse(downSpan, parsed));
+
+    // Majority quorum policy gate and dissenter tracking.
+    victorios::sys::VoteBallot ballot {};
+    victorios::sys::resetVoteRound(ballot, victorios::sys::PolicyMutation::Firewall, 0xCAFEULL);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::submitPolicyVote(ballot, 0U, 0xCAFEULL));
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::commitQuorumMutation(ballot));
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::submitPolicyVote(ballot, 1U, 0xBADULL));
+    VICTORIOS_VERIFY_ASSERT((ballot.dissentMask & 2U) != 0U);
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::submitPolicyVote(ballot, 2U, 0xCAFEULL));
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::commitQuorumMutation(ballot));
+
+    // Simplex worker fault -> zeroise -> respawn lifecycle.
+    victorios::sys::SimplexSlot slot {};
+    slot.ephemeralKey[0] = 0x5AU;
+    VICTORIOS_VERIFY_ASSERT(
+        victorios::sys::handleWorkerTrap(slot, victorios::sys::WorkerFaultReason::PledgeTrap, 0ULL));
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::respawnVerifiedWorker(slot, true, 10ULL));
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::zeroiseAndQuarantine(slot));
+    VICTORIOS_VERIFY_ASSERT(slot.ephemeralKey[0] == 0U);
+    VICTORIOS_VERIFY_ASSERT(!victorios::sys::respawnVerifiedWorker(slot, false, 10ULL));
+    VICTORIOS_VERIFY_ASSERT(victorios::sys::respawnVerifiedWorker(slot, true, 10ULL));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

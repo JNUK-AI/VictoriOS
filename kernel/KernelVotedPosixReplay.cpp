@@ -77,6 +77,24 @@ struct PosixOutboundRoute {
     uint64_t replicaBufPhys { 0ULL };
     /// @brief Real shared buffer physical address (`0` for `init.elf`).
     uint64_t realBufPhys { 0ULL };
+
+    /// @brief Build an outbound route descriptor for `slot` and proxy capability `capObjId`.
+    /// @param p Active `VotedPosixStorage` state.
+    /// @param slot Replica slot index.
+    /// @param capObjId Outbound proxy endpoint object identifier.
+    /// @return Populated route descriptor targeting `vfs`, `net`, or `init`.
+    static PosixOutboundRoute build(const VotedPosixStorage& p, uint8_t slot, uint64_t capObjId) noexcept
+    {
+        if (capObjId == p.vfsProxyEpId) {
+            return { victorios::sys::PosixOutboundTarget::Vfs, p.realVfsEpId, 0x03ULL, p.vfsBufPhys[slot],
+                p.realVfsBufPhys };
+        }
+        if (capObjId == p.netProxyEpId) {
+            return { victorios::sys::PosixOutboundTarget::Net, p.realNetEpId, 0x04ULL, p.netBufPhys[slot],
+                p.realNetBufPhys };
+        }
+        return { victorios::sys::PosixOutboundTarget::Init, p.realInitEpId, 0x7FULL, 0ULL, 0ULL };
+    }
 };
 
 /// @brief Forward one leader outbound call to real `vfs.elf`, `net.elf`, or `init.elf` with retry.
@@ -455,19 +473,22 @@ int64_t executeVotedPosixOutboundCall(victorios::sched::ThreadControlBlock* cur,
     if (slot >= victorios::sys::kMaxPosixReplicas) {
         return victorios::abi::kErrBadCap;
     }
-    PosixOutboundRoute route {};
-    if (cap.objectId == p.vfsProxyEpId) {
-        route = { victorios::sys::PosixOutboundTarget::Vfs, p.realVfsEpId, 0x03ULL, p.vfsBufPhys[slot],
-            p.realVfsBufPhys };
-    } else if (cap.objectId == p.netProxyEpId) {
-        route = { victorios::sys::PosixOutboundTarget::Net, p.realNetEpId, 0x04ULL, p.netBufPhys[slot],
-            p.realNetBufPhys };
-    } else {
-        route = { victorios::sys::PosixOutboundTarget::Init, p.realInitEpId, 0x7FULL, 0ULL, 0ULL };
+    victorios::sys::PosixReplicaState slotState = victorios::sys::PosixReplicaState::Unused;
+    {
+        victorios::smp::ScopedLockGuard guard(kernelState().redundancyLock);
+        slotState = p.proxy.stateOf(slot);
     }
-    const bool inActiveRound = (__atomic_load_n(&p.roundActive, __ATOMIC_ACQUIRE) != 0U)
+    if ((slotState == victorios::sys::PosixReplicaState::Unused)
+        || (slotState == victorios::sys::PosixReplicaState::Quarantined)) {
+        return victorios::abi::kErrPerm;
+    }
+    const PosixOutboundRoute route = PosixOutboundRoute::build(p, slot, cap.objectId);
+    const bool inActiveRound       = (__atomic_load_n(&p.roundActive, __ATOMIC_ACQUIRE) != 0U)
         && (__atomic_load_n(&p.activeSlotPml4, __ATOMIC_ACQUIRE) == cur->pml4Physical);
     if (!inActiveRound) {
+        if (__atomic_load_n(&p.startupReady, __ATOMIC_ACQUIRE) != 0U) {
+            return victorios::abi::kErrPerm;
+        }
         if ((route.target == victorios::sys::PosixOutboundTarget::Init) && (slot == 1U)) {
             kernelReply.label   = reqCopy.label;
             kernelReply.regs[0] = 0ULL;
@@ -492,17 +513,19 @@ bool tryInterceptVotedPosixSyscall(
         || !isInterceptedPosixSyscall(frame)) {
         return false;
     }
+    const victorios::sys::PosixSyscallArgs scArgs { frame->syscallNumber, frame->arg0, frame->arg1, frame->arg2,
+        frame->arg3 };
     if (__atomic_load_n(&p.isLeader, __ATOMIC_ACQUIRE) != 0U) {
         dispatchInterceptedPosixSyscall(cur, frame, outRet);
         const size_t outLen = classifySyscallOutBytes(frame, outRet);
         int16_t slot        = static_cast<int16_t>(-1);
-        if (p.syscallLog.record(frame->syscallNumber, frame->arg0, frame->arg1, outRet, outLen, slot)) {
+        if (p.syscallLog.record(scArgs, outRet, outLen, slot)) {
             captureSyscallOutBuffer(frame, slot, outLen);
         }
         return true;
     }
     victorios::sys::PosixSyscallRecord rec {};
-    if (!p.syscallLog.matchReplay(frame->syscallNumber, frame->arg0, frame->arg1, rec)) {
+    if (!p.syscallLog.matchReplay(scArgs, rec)) {
         outRet = victorios::abi::kErrIo;
         return true;
     }

@@ -556,6 +556,28 @@ struct KemOps {
         ChaCha20Block::wipeSecret(rVec, sizeof(rVec));
     }
 
+    /// @brief Validate decapsulation secret vector, embedded `ek`, and `SHA3-256(ek)` binding (`FIPS` 203).
+    /// @param decapsIn Candidate 2400-byte decapsulation key.
+    /// @param sHatOut Output decoded secret polynomials.
+    /// @return True when `sHat`, embedded `ek`, and `H(ek)` are canonical and match.
+    static bool validateDecapsInputs(const MlKem768SecretKey& decapsIn, Poly sHatOut[3]) noexcept
+    {
+        for (size_t i = 0U; i < 3U; ++i) {
+            if (!polyDecode12Checked(decapsIn.bytes + (i * 384U), sHatOut[i])) {
+                return false;
+            }
+        }
+        Poly ekPoly;
+        for (size_t i = 0U; i < 3U; ++i) {
+            if (!polyDecode12Checked(decapsIn.bytes + 1152U + (i * 384U), ekPoly)) {
+                return false;
+            }
+        }
+        uint8_t ekHash[32] {};
+        KeccakSponge::sha3_256(victorios::types::Span<const uint8_t>(decapsIn.bytes + 1152U, 1184U), ekHash);
+        return ctEqual(ekHash, decapsIn.bytes + 2336U, 32U);
+    }
+
     /// @brief Re-encrypt decoded message and apply constant-time implicit rejection.
     /// @param dk Secret key containing `ek`, `H(ek)`, and `z`.
     /// @param ct Original input ciphertext.
@@ -680,12 +702,15 @@ inline bool mlKem768Encaps(
 /// @satisfies VICTORIOS-CRYPTO-003-01
 inline void mlKem768Decaps(const MlKem768SecretKey& dk, const uint8_t ct[1088], uint8_t ssOut[32]) noexcept
 {
+    if (ssOut == nullptr) {
+        return;
+    }
     KemOps::Poly sHat[3] {};
-    for (size_t i = 0U; i < 3U; ++i) {
-        if (!KemOps::polyDecode12Checked(dk.bytes + (i * 384U), sHat[i])) {
-            ChaCha20Block::wipeSecret(ssOut, 32U);
-            return;
-        }
+    const bool inputsOk = (ct != nullptr) && KemOps::validateDecapsInputs(dk, sHat);
+    if (!inputsOk) {
+        ChaCha20Block::wipeSecret(sHat, sizeof(sHat));
+        ChaCha20Block::wipeSecret(ssOut, 32U);
+        return;
     }
     KemOps::Poly u[3] {};
     KemOps::Poly v {};

@@ -40,9 +40,7 @@ struct AesNiHw {
     static bool encryptBlockHw(const uint8_t roundKeys[kAes256RoundKeyBytes], const uint8_t in[kAesBlockBytes],
         uint8_t out[kAesBlockBytes]) noexcept
     {
-        if ((roundKeys == nullptr) || (in == nullptr) || (out == nullptr))
-            return false;
-        if (!hasAesNiAndPclmul())
+        if ((roundKeys == nullptr) || (in == nullptr) || (out == nullptr) || !hasAesNiAndPclmul())
             return false;
 #if defined(__x86_64__) && defined(__SSE2__) && !defined(__ESBMC__) && !defined(CPROVER)
         // Use explicit AES-NI byte encodings via asm so default non-AES-NI builds compile cleanly.
@@ -78,6 +76,8 @@ struct AesNiHw {
                      "movdqu 224(%0), %%xmm1\n\t"
                      "aesenclast %%xmm1, %%xmm0\n\t"
                      "movdqu %%xmm0, (%2)\n\t"
+                     "pxor %%xmm0, %%xmm0\n\t"
+                     "pxor %%xmm1, %%xmm1\n\t"
             :
             : "r"(roundKeys), "r"(in), "r"(out)
             : "xmm0", "xmm1", "memory");

@@ -471,4 +471,39 @@ TEST(VtopRegressionTest, SortingPreservesProcessCpuAndMinimalStatusStillReadsCmd
     EXPECT_EQ(safeJson.find("inf"), std::string::npos);
 }
 
+TEST(VtopSecurityTest, HandlesNanCpuExtremeUptimeAndControlBytes)
+{
+    std::vector<vtop::NetRawSample> nets;
+    EXPECT_TRUE(vtop::parseProcNetDev("eth0\x1b[31m: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n", nets));
+    ASSERT_EQ(nets.size(), 1U);
+    EXPECT_EQ(nets[0].interfaceName.find('\x1b'), std::string::npos);
+
+    std::vector<vtop::DiskRawSample> disks;
+    EXPECT_TRUE(vtop::parseProcDiskStats("8 0 sda\x07 1 2 3 4 5 6 7 8 9 10 11\n", disks));
+    ASSERT_EQ(disks.size(), 1U);
+    EXPECT_EQ(disks[0].deviceName.find('\x07'), std::string::npos);
+
+    std::vector<vtop::GpuRawSample> gpus;
+    EXPECT_TRUE(vtop::parseProcGpu("id=0 name=gpu\x1b[2J util_pct=50\n", gpus));
+    ASSERT_EQ(gpus.size(), 1U);
+    EXPECT_EQ(gpus[0].name.find('\x1b'), std::string::npos);
+
+    vtop::ProcessModel model;
+    vtop::ProcessQuery query {};
+    query.sortKey = vtop::ProcessSortKey::Cpu;
+    std::vector<vtop::ProcessViewRow> rows(2U);
+    rows[0].pid       = 10;
+    rows[0].cpuPct    = std::numeric_limits<double>::quiet_NaN();
+    rows[1].pid       = 20;
+    rows[1].cpuPct    = 5.0;
+    const auto sorted = vtop::ProcessModel::applyQuery(rows, query);
+    ASSERT_EQ(sorted.size(), 2U);
+
+    vtop::ProcessSignaller sig(999, [](std::int32_t, int) { return 0; });
+    vtop::SignalRequest req {};
+    req.targetPid          = 123456;
+    req.expectedStartTicks = 999999ULL;
+    EXPECT_FALSE(sig.dispatch(vtop::UiMode::Interactive, true, req).dispatched);
+}
+
 } // namespace

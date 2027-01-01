@@ -277,11 +277,73 @@ public:
             uint64_t flags = 0ULL;
             if (!m_mapper.clearLeaf4KAndGetPhys(userPml4Phys, virtBase + off, phys, flags))
                 continue;
-            if constexpr (CowPageFrameBackend<Backend>)
+            if constexpr (CowPageFrameBackend<Backend>) {
                 (void)m_backend.freeFrame(phys);
-            else if ((flags & kFlagShared) == 0ULL)
+            } else if ((flags & kFlagShared) == 0ULL) {
                 (void)m_backend.freeFrame(phys);
-            // else: intentionally unhandled
+            } else {
+                // Shared frame remains owned by its backing region.
+            }
+        }
+    }
+
+    /// @brief Count existing leaf page mappings inside `[virtBase, virtBase + spanBytes)`.
+    /// @param userPml4Phys Physical root PML4 of the user address space.
+    /// @param virtBase 4 kB-aligned starting virtual address.
+    /// @param spanBytes Page-aligned byte length to scan.
+    /// @return Number of pages in the range that currently have leaf entries.
+    uint64_t countMappedLeaves(uint64_t userPml4Phys, uint64_t virtBase, uint64_t spanBytes) const noexcept
+    {
+        uint64_t count = 0ULL;
+        for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
+            uint64_t phys  = 0ULL;
+            uint64_t flags = 0ULL;
+            if (m_mapper.peekLeaf4K(userPml4Phys, virtBase + off, phys, flags)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /// @brief Return true when any leaf page in `[virtBase, virtBase + spanBytes)` is `RELRO`-sealed.
+    /// @param userPml4Phys Target user PML4 physical address.
+    /// @param virtBase Page-aligned starting virtual address.
+    /// @param spanBytes Page-aligned byte length to scan.
+    /// @return True when any covered page carries `kFlagRelroSealed`.
+    bool rangeHasRelroSealedLeaf(uint64_t userPml4Phys, uint64_t virtBase, uint64_t spanBytes) const noexcept
+    {
+        for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
+            uint64_t phys  = 0ULL;
+            uint64_t flags = 0ULL;
+            if (m_mapper.peekLeaf4K(userPml4Phys, virtBase + off, phys, flags)
+                && ((flags & kFlagRelroSealed) != 0ULL)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// @brief Restore saved leaf entries (`0` for previously absent) after a failed range remap.
+    /// @param userPml4Phys Physical root PML4 of the user address space.
+    /// @param virtBase 4 kB-aligned starting virtual address.
+    /// @param savedPtes Saved prior raw leaf PTEs (`oldPhys | oldFlags`, or `0` when absent).
+    /// @param count Number of modified entries `[0, count)` to roll back.
+    void restoreSavedRawPtes(
+        uint64_t userPml4Phys, uint64_t virtBase, const uint64_t* savedPtes, size_t count) const noexcept
+    {
+        for (size_t j = 0U; j < count; ++j) {
+            const uint64_t pageVirt = virtBase + (static_cast<uint64_t>(j) * kPageSize4K);
+            uint64_t newPhys        = 0ULL;
+            uint64_t newFlags       = 0ULL;
+            if (m_mapper.clearLeaf4KAndGetPhys(userPml4Phys, pageVirt, newPhys, newFlags)) {
+                (void)m_backend.freeFrame(newPhys);
+            }
+            const uint64_t oldPte = savedPtes[j];
+            if (oldPte != 0ULL) {
+                const uint64_t oldPhys  = oldPte & kPageAddressMask;
+                const uint64_t oldFlags = oldPte & ~kPageAddressMask;
+                (void)m_mapper.mapPage4K(userPml4Phys, pageVirt, oldPhys, oldFlags);
+            }
         }
     }
 
@@ -459,6 +521,38 @@ private:
         return true;
     }
 
+    /// @brief Copy-break a private shared-ref leaf page, including non-present `PROT_NONE` pages.
+    /// @param userPml4Phys Target user PML4 physical address.
+    /// @param pageVirt Target 4 kB virtual page address.
+    /// @param ioPhys In/out leaf physical frame address replaced with the private copy.
+    /// @param ioFlags In/out leaf flags with `kFlagCow` cleared on success.
+    /// @return True when the leaf points at an exclusively owned frame.
+    bool breakPrivateSharedLeaf(
+        uint64_t userPml4Phys, uint64_t pageVirt, uint64_t& ioPhys, uint64_t& ioFlags) const noexcept
+        requires CowPageFrameBackend<Backend>
+    {
+        if (m_backend.frameRefCount(ioPhys) <= 1U) {
+            ioFlags &= ~kFlagCow;
+            return true;
+        }
+        OwnedFrame<Backend> ownedNew = allocateOwnedFrame();
+        if (!ownedNew)
+            return false;
+        const auto* srcBytes = static_cast<const uint8_t*>(m_backend.physToVirt(ioPhys));
+        auto* dstBytes       = static_cast<uint8_t*>(m_backend.physToVirt(ownedNew.get()));
+        if ((srcBytes == nullptr) || (dstBytes == nullptr))
+            return false;
+        __builtin_memcpy(dstBytes, srcBytes, kPageSize4K);
+        const uint64_t newFlags = ioFlags & ~(kFlagPresent | kFlagCow);
+        if (!m_mapper.updateLeaf4K(userPml4Phys, pageVirt, ownedNew.get(), newFlags))
+            return false;
+        const uint64_t newPhys = ownedNew.release();
+        (void)m_backend.freeFrame(ioPhys);
+        ioPhys  = newPhys;
+        ioFlags = newFlags;
+        return true;
+    }
+
     /// @brief Update one leaf page's protection bits, resolving `CoW` before granting write access.
     /// @tparam ShootdownFn Shootdown callback type.
     /// @param userPml4Phys Target user PML4 physical address.
@@ -484,15 +578,15 @@ private:
                 *outPermDenied = true;
             return false;
         }
-        if (wantsWrite && ((flags & kFlagCow) != 0ULL)) {
-            if (!resolveCowFault(userPml4Phys, pageVirt) || !m_mapper.peekLeaf4K(userPml4Phys, pageVirt, phys, flags))
-                return false;
-        }
-        uint64_t newFlags = kFlagUser | (wantsWrite ? kFlagWritable : 0ULL)
+        const bool isShared     = (flags & kFlagShared) != 0ULL;
+        const bool hasSharedRef = !isShared && (((flags & kFlagCow) != 0ULL) || (m_backend.frameRefCount(phys) > 1U));
+        if (wantsWrite && hasSharedRef && !breakPrivateSharedLeaf(userPml4Phys, pageVirt, phys, flags))
+            return false;
+        const uint64_t keepCow = (!wantsWrite && hasSharedRef) ? kFlagCow : 0ULL;
+        uint64_t newFlags      = kFlagUser | (wantsWrite ? kFlagWritable : 0ULL)
             | (((baseProt & 4U) == 0U) ? kFlagNoExecute : 0ULL)
-            | (((flags & kFlagShared) != 0ULL) ? (flags & (kFlagShared | kFlagSharedMaxWrite)) : 0ULL)
-            | (flags & kFlagRelroSealed) | (sealRelro ? kFlagRelroSealed : 0ULL)
-            | ((baseProt != 0U) ? kFlagPresent : 0ULL);
+            | (isShared ? (flags & (kFlagShared | kFlagSharedMaxWrite)) : 0ULL) | (flags & kFlagRelroSealed)
+            | (sealRelro ? kFlagRelroSealed : 0ULL) | keepCow | ((baseProt != 0U) ? kFlagPresent : 0ULL);
         if (!m_mapper.updateLeaf4KFlags(userPml4Phys, pageVirt, phys, newFlags))
             return false;
         shootdownFn(pageVirt);

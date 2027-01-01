@@ -358,18 +358,28 @@ std::expected<Value, ShellError> Evaluator::invokeFunction(
         const Value val { (i < args.size()) ? args[i] : Value {} };
         m_scopes.define(fn.params[i], val);
     }
-    m_returnFlag  = false;
-    m_returnValue = Value {};
+    const bool savedBreak { m_breakFlag };
+    const bool savedContinue { m_continueFlag };
+    const bool savedReturn { m_returnFlag };
+    const Value savedReturnValue { m_returnValue };
+    m_breakFlag    = false;
+    m_continueFlag = false;
+    m_returnFlag   = false;
+    m_returnValue  = Value {};
     const std::expected<Value, ShellError> res { (fn.program != nullptr)
             ? evalBlock(*fn.program, fn.bodyNode, callDepth)
             : std::expected<Value, ShellError>(Value {}) };
+    const bool returned { m_returnFlag };
+    const Value retVal { m_returnValue };
+    m_breakFlag    = savedBreak;
+    m_continueFlag = savedContinue;
+    m_returnFlag   = savedReturn;
+    m_returnValue  = savedReturnValue;
     m_scopes.popScope();
     if (!res.has_value()) {
         return std::unexpected(res.error());
     }
-    const Value out { m_returnFlag ? m_returnValue : *res };
-    m_returnFlag = false;
-    return out;
+    return returned ? retVal : *res;
 }
 
 /// @satisfies VICTORIOS-VSH-015

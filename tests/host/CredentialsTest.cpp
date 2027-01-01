@@ -199,3 +199,25 @@ TEST(CredentialsTest, ComputesStandardSha256Digests)
     stream.finalize(streamed);
     EXPECT_TRUE(single.equals(streamed));
 }
+
+TEST(CredentialsTest, PayloadMaxClampPreservesCallerCredsAndWriteRestoresTail)
+{
+    victorios::ipc::SharedIpcBuffer buf {};
+    ProcessCredentials user = makeCreds(1000U, 1000U);
+    writeCallerCreds(buf, user);
+
+    // Payload bounded to kIpcPayloadMax leaves credential tail untouched.
+    for (size_t i = 0U; i < victorios::ipc::kIpcPayloadMax; ++i)
+        buf.data[i] = 0xAAU;
+    const ProcessCredentials afterClamp = readCallerCreds(buf);
+    EXPECT_EQ(afterClamp.uid, 1000U);
+    EXPECT_EQ(afterClamp.euid, 1000U);
+
+    // Clobbering tail with zeros then calling writeCallerCreds restores non-root creds.
+    for (size_t i = victorios::ipc::kIpcPayloadMax; i < victorios::ipc::kIpcDataMax; ++i)
+        buf.data[i] = 0U;
+    writeCallerCreds(buf, user);
+    const ProcessCredentials restored = readCallerCreds(buf);
+    EXPECT_EQ(restored.uid, 1000U);
+    EXPECT_EQ(restored.euid, 1000U);
+}

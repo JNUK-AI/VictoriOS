@@ -15,7 +15,7 @@ typedef struct {
 static size_t splitLine(char* line, char delim, int useDelim, const char* fields[MAX_FIELDS])
 {
     size_t count = 0U;
-    char* p = line;
+    char* p      = line;
     if (!useDelim) {
         while (*p != '\0' && count < MAX_FIELDS) {
             while (*p == ' ' || *p == '\t')
@@ -31,24 +31,21 @@ static size_t splitLine(char* line, char delim, int useDelim, const char* fields
     } else {
         while (count < MAX_FIELDS) {
             fields[count++] = p;
-            char* sep = strchr(p, delim);
+            char* sep       = strchr(p, delim);
             if (sep == NULL)
                 break;
             *sep = '\0';
-            p = sep + 1;
+            p    = sep + 1;
         }
     }
     return count;
 }
 
-static void emitLine(
-    const char* f1[MAX_FIELDS], size_t n1, const char* f2[MAX_FIELDS], size_t n2,
-    size_t k1, size_t k2, const OutSpec* outs, size_t nOut,
-    const char* emptyStr, char sep, int matched)
+static void emitLine(const char* f1[MAX_FIELDS], size_t n1, const char* f2[MAX_FIELDS], size_t n2, size_t k1, size_t k2,
+    const OutSpec* outs, size_t nOut, const char* emptyStr, char sep, int matched)
 {
     if (nOut > 0U) {
-        const char* key = (matched || k1 < n1) ? (k1 < n1 ? f1[k1] : emptyStr)
-                                               : (k2 < n2 ? f2[k2] : emptyStr);
+        const char* key = (matched || k1 < n1) ? (k1 < n1 ? f1[k1] : emptyStr) : (k2 < n2 ? f2[k2] : emptyStr);
         for (size_t i = 0U; i < nOut; ++i) {
             if (i > 0U)
                 putchar(sep);
@@ -65,7 +62,7 @@ static void emitLine(
         return;
     }
 
-    int first = 1;
+    int first       = 1;
     const char* key = (k1 < n1) ? f1[k1] : ((k2 < n2) ? f2[k2] : emptyStr);
     fputs(key, stdout);
     first = 0;
@@ -100,18 +97,18 @@ static int readNextLine(FILE* f, char* buf, size_t cap)
 
 int main(int argc, char** argv)
 {
-    int printUnpair1 = 0;
-    int printUnpair2 = 0;
-    int onlyUnpair1 = 0;
-    int onlyUnpair2 = 0;
+    int printUnpair1     = 0;
+    int printUnpair2     = 0;
+    int onlyUnpair1      = 0;
+    int onlyUnpair2      = 0;
     const char* emptyStr = "";
-    char delim = ' ';
-    int useDelim = 0;
-    size_t field1 = 1U;
-    size_t field2 = 1U;
+    char delim           = ' ';
+    int useDelim         = 0;
+    size_t field1        = 1U;
+    size_t field2        = 1U;
     OutSpec outs[MAX_OUT];
     size_t nOut = 0U;
-    int i = 1;
+    int i       = 1;
 
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (strcmp(argv[i], "--") == 0) {
@@ -133,7 +130,7 @@ int main(int argc, char** argv)
         } else if (strcmp(argv[i], "-e") == 0 && i + 1 < argc) {
             emptyStr = argv[++i];
         } else if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) {
-            delim = argv[++i][0];
+            delim    = argv[++i][0];
             useDelim = 1;
         } else if (strcmp(argv[i], "-1") == 0 && i + 1 < argc) {
             field1 = (size_t)strtoul(argv[++i], NULL, 10);
@@ -143,7 +140,7 @@ int main(int argc, char** argv)
             char list[256];
             strncpy(list, argv[++i], sizeof(list) - 1U);
             list[sizeof(list) - 1U] = '\0';
-            char* p = list;
+            char* p                 = list;
             while (*p != '\0' && nOut < MAX_OUT) {
                 while (*p == ' ' || *p == '\t' || *p == ',')
                     ++p;
@@ -155,11 +152,11 @@ int main(int argc, char** argv)
                 if (*p != '\0')
                     *p++ = '\0';
                 if (strcmp(tok, "0") == 0) {
-                    outs[nOut].file = 0;
+                    outs[nOut].file  = 0;
                     outs[nOut].field = 0U;
                     ++nOut;
                 } else if ((tok[0] == '1' || tok[0] == '2') && tok[1] == '.') {
-                    outs[nOut].file = tok[0] - '0';
+                    outs[nOut].file  = tok[0] - '0';
                     outs[nOut].field = (size_t)strtoul(tok + 2, NULL, 10);
                     ++nOut;
                 }
@@ -195,35 +192,35 @@ int main(int argc, char** argv)
     const char* f2[MAX_FIELDS];
     size_t n1 = 0U;
     size_t n2 = 0U;
-    int has1 = readNextLine(fp1, raw1, sizeof(raw1));
-    int has2 = readNextLine(fp2, raw2, sizeof(raw2));
+    int has1  = readNextLine(fp1, raw1, sizeof(raw1));
+    int has2  = readNextLine(fp2, raw2, sizeof(raw2));
     if (has1) {
-        strcpy(buf1, raw1);
+        (void)snprintf(buf1, sizeof(buf1), "%s", raw1);
         n1 = splitLine(buf1, delim, useDelim, f1);
     }
     if (has2) {
-        strcpy(buf2, raw2);
+        (void)snprintf(buf2, sizeof(buf2), "%s", raw2);
         n2 = splitLine(buf2, delim, useDelim, f2);
     }
 
     const int suppressPairs = (onlyUnpair1 || onlyUnpair2);
-    const char sep = useDelim ? delim : ' ';
+    const char sep          = useDelim ? delim : ' ';
 
     while (has1 && has2) {
         const char* k1 = (field1 - 1U < n1) ? f1[field1 - 1U] : "";
         const char* k2 = (field2 - 1U < n2) ? f2[field2 - 1U] : "";
-        const int cmp = strcmp(k1, k2);
+        const int cmp  = strcmp(k1, k2);
         if (cmp == 0) {
             if (!suppressPairs)
                 emitLine(f1, n1, f2, n2, field1 - 1U, field2 - 1U, outs, nOut, emptyStr, sep, 1);
             has1 = readNextLine(fp1, raw1, sizeof(raw1));
             if (has1) {
-                strcpy(buf1, raw1);
+                (void)snprintf(buf1, sizeof(buf1), "%s", raw1);
                 n1 = splitLine(buf1, delim, useDelim, f1);
             }
             has2 = readNextLine(fp2, raw2, sizeof(raw2));
             if (has2) {
-                strcpy(buf2, raw2);
+                (void)snprintf(buf2, sizeof(buf2), "%s", raw2);
                 n2 = splitLine(buf2, delim, useDelim, f2);
             }
         } else if (cmp < 0) {
@@ -231,7 +228,7 @@ int main(int argc, char** argv)
                 emitLine(f1, n1, NULL, 0U, field1 - 1U, 0U, outs, nOut, emptyStr, sep, 0);
             has1 = readNextLine(fp1, raw1, sizeof(raw1));
             if (has1) {
-                strcpy(buf1, raw1);
+                (void)snprintf(buf1, sizeof(buf1), "%s", raw1);
                 n1 = splitLine(buf1, delim, useDelim, f1);
             }
         } else {
@@ -239,7 +236,7 @@ int main(int argc, char** argv)
                 emitLine(NULL, 0U, f2, n2, 0U, field2 - 1U, outs, nOut, emptyStr, sep, 0);
             has2 = readNextLine(fp2, raw2, sizeof(raw2));
             if (has2) {
-                strcpy(buf2, raw2);
+                (void)snprintf(buf2, sizeof(buf2), "%s", raw2);
                 n2 = splitLine(buf2, delim, useDelim, f2);
             }
         }
@@ -249,7 +246,7 @@ int main(int argc, char** argv)
             emitLine(f1, n1, NULL, 0U, field1 - 1U, 0U, outs, nOut, emptyStr, sep, 0);
         has1 = readNextLine(fp1, raw1, sizeof(raw1));
         if (has1) {
-            strcpy(buf1, raw1);
+            (void)snprintf(buf1, sizeof(buf1), "%s", raw1);
             n1 = splitLine(buf1, delim, useDelim, f1);
         }
     }
@@ -258,7 +255,7 @@ int main(int argc, char** argv)
             emitLine(NULL, 0U, f2, n2, 0U, field2 - 1U, outs, nOut, emptyStr, sep, 0);
         has2 = readNextLine(fp2, raw2, sizeof(raw2));
         if (has2) {
-            strcpy(buf2, raw2);
+            (void)snprintf(buf2, sizeof(buf2), "%s", raw2);
             n2 = splitLine(buf2, delim, useDelim, f2);
         }
     }

@@ -105,12 +105,15 @@ TEST(Ps2KeyboardTest, DecodesExtendedNavigationAndCopilotKey)
     Ps2ScancodeDecoder dec;
     dec.reset();
 
-    // Up, Down, Right, Left, Delete, Keypad Enter, unknown E0, and E1 pause prefix.
+    // Up, Down, Right, Left, Delete, Keypad Enter, unknown E0, and full E1 Pause/Break sequence.
     const uint8_t seq[] = { 0xE0U, 0x48U, 0xE0U, 0xC8U, 0xE0U, 0x50U, 0xE0U, 0x4DU, 0xE0U, 0x4BU, 0xE0U, 0x53U, 0xE0U,
-        0x1CU, 0xE0U, 0x1DU, 0xE0U, 0x9DU, 0xE1U, 0x1DU };
+        0x1CU, 0xE0U, 0x1DU, 0xE0U, 0x9DU, 0xE1U, 0x1DU, 0x45U, 0xE1U, 0x9DU, 0xC5U };
     for (uint8_t sc : seq)
         dec.feedScancode(sc);
     EXPECT_EQ(drainDecoder(dec), "\x1b[A\x1b[B\x1b[C\x1b[D\x1b[3~\n");
+    // Verify E1 Pause did not latch LeftCtrl (pressing 'c' produces literal 'c', not Ctrl+C).
+    dec.feedScancode(0x2EU);
+    EXPECT_EQ(drainDecoder(dec), "c");
 
     // Full Copilot chord using QEMU keycodemapdb F23 scancode (0x6D).
     dec.feedScancode(0x2AU);

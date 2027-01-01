@@ -65,10 +65,15 @@ int main()
     }
 
     victorios::sys::PosixSyscallReplayLog<4U, 2U> sysLog {};
-    if (sysLog.record(10ULL, req.label, 0ULL, static_cast<int64_t>(rep.regs[0]), 16U, s)) {
+    const victorios::sys::PosixSyscallArgs scArgs { 10ULL, req.label, 0ULL,
+        static_cast<uint64_t>(__VERIFIER_nondet_uint()), 0x55ULL };
+    if (sysLog.record(scArgs, static_cast<int64_t>(rep.regs[0]), 16U, s)) {
         VICTORIOS_VERIFY_ASSERT(s == 0);
         victorios::sys::PosixSyscallRecord r {};
-        VICTORIOS_VERIFY_ASSERT(sysLog.matchReplay(10ULL, req.label, 0ULL, r));
+        victorios::sys::PosixSyscallArgs badArgs = scArgs;
+        badArgs.arg2 ^= 1ULL;
+        VICTORIOS_VERIFY_ASSERT(!sysLog.matchReplay(badArgs, r));
+        VICTORIOS_VERIFY_ASSERT(sysLog.matchReplay(scArgs, r));
         VICTORIOS_VERIFY_ASSERT((r.retVal == static_cast<int64_t>(rep.regs[0])) && (r.dataLen == 16U));
     }
 
@@ -84,7 +89,7 @@ int main()
     VICTORIOS_VERIFY_ASSERT(outVfsSlice.copyCredsTail);
     VICTORIOS_VERIFY_ASSERT(victorios::sys::VotedPosixProxy::classifyOutboundReplySlice(
         victorios::sys::PosixOutboundTarget::Init, 0ULL, 0LL)
-                                .empty());
+            .empty());
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

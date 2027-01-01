@@ -129,6 +129,8 @@ struct IioFaultAttribution {
     uint32_t aerUncorr { 0U };
     /// @brief Captured `AER` correctable status dword.
     uint32_t aerCorr { 0U };
+    /// @brief Captured Root Port `AER` Root Error Status dword (`+0x30`).
+    uint32_t rootErrStatus { 0U };
 };
 
 /// @brief Check whether a `PCI` vendor/device pair matches Xeon E5 v4 `IIO` `RAS`.

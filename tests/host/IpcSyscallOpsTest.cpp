@@ -272,4 +272,10 @@ TEST(IpcSyscallOpsTest, TryResolveCapabilitySnapshotMatchesResolveCapability)
     EXPECT_EQ(validateCapabilitySnapshot(epCap, CapabilityKind::Endpoint, kRightWrite), 0LL);
     EXPECT_EQ(validateCapabilitySnapshot(epCap, CapabilityKind::Endpoint, kRightGrant), victorios::abi::kErrPermission);
     EXPECT_EQ(validateCapabilitySnapshot(Capability {}, CapabilityKind::Endpoint, 0U), victorios::abi::kErrBadCap);
+
+    // 32-bit badge ceiling and saturating tick addition.
+    EXPECT_EQ(mintCapabilitySlot(&cnode, 4ULL, 5ULL, kRightRead, 1ULL << 32U), victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(mintCapabilitySlot(&cnode, 4ULL, 5ULL, kRightRead, kMaxFastIpcBadge), 0LL);
+    EXPECT_EQ(saturatingAddTicks(UINT64_MAX - 5ULL, 10ULL), UINT64_MAX);
+    EXPECT_EQ(saturatingAddTicks(100ULL, 25ULL), 125ULL);
 }

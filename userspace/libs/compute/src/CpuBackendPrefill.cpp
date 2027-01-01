@@ -548,7 +548,9 @@ std::expected<void, ErrorCode> CpuBackend::qsaAppendAndPoolKeys(const QsaAppendA
     }
     const std::size_t numPoolsAfter = (params.posStart + params.batch) / params.compressRatio;
     const std::optional<std::size_t> poolBytes
-        = detail::checkedMul(detail::checkedMul(numPoolsAfter, params.idxDim).value_or(0), sizeof(std::uint16_t));
+        = detail::checkedMul(numPoolsAfter, params.idxDim).and_then([](std::size_t elems) {
+              return detail::checkedMul(elems, sizeof(std::uint16_t));
+          });
     const std::optional<std::size_t> ringBytes = detail::floatBytesMul(16, params.idxDim);
     const std::optional<std::size_t> kRawBytes = detail::floatBytesMul(params.batch, params.idxDim);
     const std::optional<std::size_t> normBytes = detail::floatBytes(params.idxDim);
@@ -580,11 +582,15 @@ std::expected<void, ErrorCode> CpuBackend::qsaScoreAndSelectTopK(const QsaScoreA
     const std::size_t maxSelected = topPools * params.compressRatio + (params.compressRatio - 1);
     const std::size_t maxPools    = (params.posStart + params.batch) / params.compressRatio;
     const std::optional<std::size_t> idxBytes
-        = detail::checkedMul(detail::checkedMul(params.batch, maxSelected).value_or(0), sizeof(std::uint32_t));
+        = detail::checkedMul(params.batch, maxSelected).and_then([](std::size_t elems) {
+              return detail::checkedMul(elems, sizeof(std::uint32_t));
+          });
     const std::optional<std::size_t> cntBytes = detail::checkedMul(params.batch, sizeof(std::uint32_t));
     const std::optional<std::size_t> qBytes   = detail::floatBytesMul3(params.batch, params.idxHeads, params.idxDim);
     const std::optional<std::size_t> poolBytes
-        = detail::checkedMul(detail::checkedMul(maxPools, params.idxDim).value_or(0), sizeof(std::uint16_t));
+        = detail::checkedMul(maxPools, params.idxDim).and_then([](std::size_t elems) {
+              return detail::checkedMul(elems, sizeof(std::uint16_t));
+          });
     if (!detail::allPresent(idxBytes, cntBytes, qBytes, poolBytes)) {
         return std::unexpected(ErrorCode::InvalidSize);
     }
@@ -614,6 +620,32 @@ std::expected<void, ErrorCode> CpuBackend::gqaAttentionSparse(const GqaAttention
             params.maxSelected, params.numQHeads, params.numKVHeads, params.headDim, 1, params.scale, params.kvType });
 }
 
+namespace {
+
+/// @brief Validates one batch token's sparse KV selection count and index bounds.
+/// @param[in] tokIdx Pointer to the token's selected KV indices.
+/// @param[in] count Number of active indices for the token.
+/// @param[in] maxSelected Configured maximum indices per token.
+/// @param[in] maxValidPos Exclusive upper bound of valid KV cache positions.
+/// @return `std::nullopt` when valid, or an `ErrorCode` describing the failure.
+/// @throws None (noexcept).
+/// @satisfies COMP-002-05
+[[nodiscard]] std::optional<ErrorCode> validateSparseTokenIndices(
+    const std::uint32_t* tokIdx, std::size_t count, std::size_t maxSelected, std::size_t maxValidPos) noexcept
+{
+    if ((count == 0) || (count > maxSelected)) {
+        return ErrorCode::InvalidShape;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (tokIdx[i] >= maxValidPos) {
+            return ErrorCode::OutOfBounds;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 std::expected<void, ErrorCode> CpuBackend::gqaAttentionBatchSparse(const GqaAttentionBatchSparseParams& params)
 {
     if (detail::anyZero({ params.batch, params.numQHeads, params.numKVHeads, params.headDim, params.maxSelected })
@@ -624,7 +656,9 @@ std::expected<void, ErrorCode> CpuBackend::gqaAttentionBatchSparse(const GqaAtte
     const std::size_t headBytes             = kvCacheRowBytes(params.kvType, params.headDim);
     const std::optional<std::size_t> qBytes = detail::floatBytesMul3(params.batch, params.numQHeads, params.headDim);
     const std::optional<std::size_t> iBytes
-        = detail::checkedMul(detail::checkedMul(params.batch, params.maxSelected).value_or(0), sizeof(std::uint32_t));
+        = detail::checkedMul(params.batch, params.maxSelected).and_then([](std::size_t elems) {
+              return detail::checkedMul(elems, sizeof(std::uint32_t));
+          });
     const std::optional<std::size_t> cBytes = detail::checkedMul(params.batch, sizeof(std::uint32_t));
     if (!detail::allPresent(qBytes, iBytes, cBytes) || (rowBytes == 0)) {
         return std::unexpected(ErrorCode::InvalidSize);
@@ -645,15 +679,12 @@ std::expected<void, ErrorCode> CpuBackend::gqaAttentionBatchSparse(const GqaAtte
     const auto* idxPtr            = static_cast<const std::uint32_t*>(static_cast<const void*>((*iB)->data()));
     const auto* cntPtr            = static_cast<const std::uint32_t*>(static_cast<const void*>((*cB)->data()));
     for (std::size_t b = 0; b < params.batch; ++b) {
-        const std::size_t count = cntPtr[b];
-        if ((count == 0) || (count > params.maxSelected)) {
-            return std::unexpected(ErrorCode::InvalidShape);
-        }
+        const std::size_t count     = cntPtr[b];
         const std::uint32_t* tokIdx = idxPtr + b * params.maxSelected;
-        for (std::size_t i = 0; i < count; ++i) {
-            if (tokIdx[i] >= maxValidPos) {
-                return std::unexpected(ErrorCode::OutOfBounds);
-            }
+        if (const std::optional<ErrorCode> idxErr
+            = validateSparseTokenIndices(tokIdx, count, params.maxSelected, maxValidPos);
+            idxErr) {
+            return std::unexpected(*idxErr);
         }
         GqaAttentionBatchSparseParams tp = params;
         tp.maxSelected                   = count;

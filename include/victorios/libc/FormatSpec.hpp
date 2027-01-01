@@ -625,6 +625,9 @@ inline void storePrintfCount(LengthMod lenMod, int total, VarArgs& args) noexcep
     case LengthMod::SizeT:
         *static_cast<size_t*>(raw) = static_cast<size_t>(total);
         break;
+    case LengthMod::PtrDiffT:
+        *static_cast<ptrdiff_t*>(raw) = static_cast<ptrdiff_t>(total);
+        break;
     case LengthMod::IntMax:
         *static_cast<uintmax_t*>(raw) = static_cast<uintmax_t>(total);
         break;

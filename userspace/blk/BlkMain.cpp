@@ -1,6 +1,7 @@
 #include "SyscallStubs.hpp"
 #include "storage/intel/c610_ahci/C610AhciDriver.hpp"
 #include "victorios/abi/Syscall.hpp"
+#include "victorios/crypto/KdfHmacArgon2.hpp"
 #include "victorios/fs/BlkCryptoVolume.hpp"
 #include "victorios/fs/TarArchive.hpp"
 #include "victorios/hal/LocalApic.hpp"
@@ -13,6 +14,9 @@
 /// @brief Alias for the `C610` `AHCI` `SATA` block controller driver type.
 using AhciController = storage::intel::c610_ahci::C610AhciDriver<victorios::hal::VolatileMmio>;
 
+/// @brief Authenticated sector ceiling covered by the in-memory Merkle tag table (`4 MB`).
+inline constexpr uint64_t kMaxAuthenticatedSectors = 8192ULL;
+
 /// @brief Trivial freestanding storage for active block volume keys avoiding `__cxa_atexit`.
 /// @satisfies VICTORIOS-BLK-002-02
 struct BlkActiveKeyStore {
@@ -22,6 +26,10 @@ struct BlkActiveKeyStore {
     uint8_t tweakKey[32] {};
     /// @brief Keyed `BLAKE3` sector authentication key bytes.
     uint8_t merkleKey[32] {};
+    /// @brief Per-sector keyed `BLAKE3` tags for authenticated `XTS-AES-256` storage I/O.
+    uint8_t sectorMerkleTags[kMaxAuthenticatedSectors][victorios::fs::kBlkMerkleTagBytes] {};
+    /// @brief Bitmask recording which sectors hold a valid written Merkle tag.
+    uint8_t sectorTagValid[kMaxAuthenticatedSectors / 8U] {};
     /// @brief True while unsealed volume key material resides in memory.
     bool active { false };
 };
@@ -44,11 +52,24 @@ static bool unsealBlkVolumeKey() noexcept
     if (!policy.requireSignedExec && !policy.requireTpm2) {
         return true;
     }
+    uint8_t seed[32] {};
+    if (victorios::user::sysGetEntropy(seed, sizeof(seed)) < 0LL) {
+        return false;
+    }
     uint8_t k1[32] {};
     uint8_t k2[32] {};
     uint8_t mk[32] {};
+    static constexpr uint8_t kK1Label[10] { 'b', 'l', 'k', '-', 'x', 't', 's', '-', 'k', '1' };
+    static constexpr uint8_t kK2Label[10] { 'b', 'l', 'k', '-', 'x', 't', 's', '-', 'k', '2' };
+    static constexpr uint8_t kMkLabel[10] { 'b', 'l', 'k', '-', 'm', 'e', 'r', 'k', 'l', 'e' };
+    const victorios::types::Span<const uint8_t> prk(seed, sizeof(seed));
+    const bool derived
+        = victorios::crypto::hkdfExpand(prk, victorios::types::Span<const uint8_t>(kK1Label, sizeof(kK1Label)), k1)
+        && victorios::crypto::hkdfExpand(prk, victorios::types::Span<const uint8_t>(kK2Label, sizeof(kK2Label)), k2)
+        && victorios::crypto::hkdfExpand(prk, victorios::types::Span<const uint8_t>(kMkLabel, sizeof(kMkLabel)), mk);
+    victorios::mm::zeroizeBytes(seed, sizeof(seed));
     victorios::fs::VolumeKeySlot slot;
-    const bool loaded = slot.load(k1, k2, mk);
+    const bool loaded = derived && slot.load(k1, k2, mk);
     if (loaded) {
         BlkActiveKeyStore& store = activeVolumeKeyStore();
         for (size_t i = 0U; i < 32U; ++i) {
@@ -115,6 +136,78 @@ static bool initializeAhciController() noexcept
     return true;
 }
 
+/// @brief Return true when sector `lba` has a valid recorded authentication tag.
+/// @param lba Sector logical block address strictly below `kMaxAuthenticatedSectors`.
+/// @return True when written and tagged.
+/// @satisfies VICTORIOS-BLK-002-02
+static bool isSectorTagValid(uint64_t lba) noexcept
+{
+    const BlkActiveKeyStore& store = activeVolumeKeyStore();
+    return (static_cast<unsigned int>(store.sectorTagValid[lba >> 3U]) & (1U << (lba & 7U))) != 0U;
+}
+
+/// @brief Mark sector `lba` as holding a valid recorded authentication tag.
+/// @param lba Sector logical block address strictly below `kMaxAuthenticatedSectors`.
+/// @satisfies VICTORIOS-BLK-002-02
+static void setSectorTagValid(uint64_t lba) noexcept
+{
+    BlkActiveKeyStore& store = activeVolumeKeyStore();
+    store.sectorTagValid[lba >> 3U]
+        = static_cast<uint8_t>(static_cast<unsigned int>(store.sectorTagValid[lba >> 3U]) | (1U << (lba & 7U)));
+}
+
+/// @brief Execute authenticated `XTS-AES-256` sector read or write transfers.
+/// @param ahci Initialised `AHCI` controller instance.
+/// @param blkBuf Shared `IPC` page carrying plaintext bytes.
+/// @param lba Starting logical block address.
+/// @param count Number of 512-byte sectors requested.
+/// @param isWrite True to encrypt-then-tag before writing; false to verify-then-decrypt after reading.
+/// @return Transferred sector count on success, or negative error code cast to `uint64_t`.
+/// @satisfies VICTORIOS-BLK-002-02
+static uint64_t transferEncryptedSectors(
+    AhciController& ahci, victorios::ipc::SharedIpcBuffer& blkBuf, uint64_t lba, uint32_t count, bool isWrite) noexcept
+{
+    if ((lba > kMaxAuthenticatedSectors) || (count > (kMaxAuthenticatedSectors - lba))) {
+        return static_cast<uint64_t>(victorios::abi::kErrIo);
+    }
+    BlkActiveKeyStore& store = activeVolumeKeyStore();
+    victorios::fs::VolumeKeySlot slot;
+    if (!slot.load(store.dataKey, store.tweakKey, store.merkleKey)) {
+        return static_cast<uint64_t>(victorios::abi::kErrIo);
+    }
+    uint8_t cipher[victorios::fs::kBlkCryptoSectorBytes] {};
+    uint8_t tag[victorios::fs::kBlkMerkleTagBytes] {};
+    for (uint32_t s = 0U; s < count; ++s) {
+        const uint64_t curLba = lba + static_cast<uint64_t>(s);
+        uint8_t* const plain  = blkBuf.data + (static_cast<size_t>(s) * victorios::fs::kBlkCryptoSectorBytes);
+        if (isWrite) {
+            if (!victorios::fs::xtsEncryptAndTagSector(slot, curLba, plain, cipher, tag)
+                || (ahci.writeSectors(curLba, 1U, victorios::types::Span<const uint8_t>(cipher, sizeof(cipher)))
+                    != storage::intel::c610_ahci::AhciStatus::Ok)) {
+                victorios::mm::zeroizeBytes(cipher, sizeof(cipher));
+                victorios::mm::zeroizeBytes(tag, sizeof(tag));
+                return static_cast<uint64_t>(victorios::abi::kErrIo);
+            }
+            for (size_t i = 0U; i < sizeof(tag); ++i) {
+                store.sectorMerkleTags[curLba][i] = tag[i];
+            }
+            setSectorTagValid(curLba);
+            continue;
+        }
+        if (!isSectorTagValid(curLba)
+            || (ahci.readSectors(curLba, 1U, victorios::types::Span<uint8_t>(cipher, sizeof(cipher)))
+                != storage::intel::c610_ahci::AhciStatus::Ok)
+            || !victorios::fs::xtsVerifyAndDecryptSector(slot, curLba, cipher, store.sectorMerkleTags[curLba], plain)) {
+            victorios::mm::zeroizeBytes(blkBuf.data, static_cast<size_t>(count) * victorios::fs::kBlkCryptoSectorBytes);
+            victorios::mm::zeroizeBytes(cipher, sizeof(cipher));
+            return static_cast<uint64_t>(victorios::abi::kErrIo);
+        }
+    }
+    victorios::mm::zeroizeBytes(cipher, sizeof(cipher));
+    victorios::mm::zeroizeBytes(tag, sizeof(tag));
+    return static_cast<uint64_t>(count);
+}
+
 /// @brief Execute a bounded sector read or write transfer against the `AHCI` driver.
 /// @param blkBuf Shared `IPC` page holding transfer data.
 /// @param lba Starting logical block address.
@@ -132,6 +225,9 @@ static uint64_t handleSectorTransfer(
         return static_cast<uint64_t>(victorios::abi::kErrNoDev);
     if ((count == 0U) || (count > kMaxIpcSectors))
         return static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
+    if (activeVolumeKeyStore().active) {
+        return transferEncryptedSectors(ahci, blkBuf, lba, count, isWrite);
+    }
 
     const size_t bytes                             = static_cast<size_t>(count) * victorios::hal::kAhciSectorSize;
     const storage::intel::c610_ahci::AhciStatus st = isWrite

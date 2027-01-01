@@ -22,7 +22,39 @@ struct PlatformDeviceState {
         UINT32_MAX, UINT32_MAX };
     /// @brief Read-only metadata snapshot shared with `drv.elf`.
     victorios::ipc::PlatformDeviceInfo info {};
+    /// @brief Deferred `PCI` device coordinates awaiting `BusMaster` enable after VT-d activation.
+    victorios::hal::PciDeviceLocation pendingBusMasters[16] {};
+    /// @brief Number of deferred `PCI` device entries in `pendingBusMasters`.
+    size_t pendingBusMasterCount { 0U };
 };
+
+/// @brief Record a `PCI` device to enable `BusMaster` only after VT-d translation succeeds.
+/// @param bus `PCI` bus number.
+/// @param device `PCI` device slot.
+/// @param function `PCI` function number.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-05
+void recordPendingBusMaster(uint8_t bus, uint8_t device, uint8_t function) noexcept;
+
+/// @brief Map and probe all discovered Intel VT-d `DRHD` units using `16 kB` apertures.
+/// @param dmarInfo Parsed `ACPI` `DMAR` table.
+/// @param mapper Active kernel page table mapper.
+/// @param vtdTables Domain table builder to initialise with intersected capabilities.
+/// @return True when every unit mapped, probed, intersected, and initialised cleanly.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-05
+bool mapAndProbeDmarUnits(const victorios::hal::DmarInfo& dmarInfo,
+    victorios::mm::PageTableMapper<KernelPageBackend>& mapper,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables) noexcept;
+
+/// @brief Enable interrupt remapping and `DMA` translation on every probed VT-d unit.
+/// @param pageBackend Active physical page backend for optional `IRTE` allocation.
+/// @param rootPhys Physical address of the VT-d root table.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-05
+void enableAllDmarUnits(KernelPageBackend& pageBackend, uint64_t rootPhys) noexcept;
+
+/// @brief Enable `BusMaster` on deferred `PCI` devices when safe, or drop `DMA` capabilities fail-closed.
+/// @param requireVtd True when hardware `DMAR` units were detected and translation is mandatory.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-05
+void finalizeDeferredBusMasters(bool requireVtd) noexcept;
 
 /// @brief Return singleton mutable platform device probe state.
 /// @return Mutable reference to `PlatformDeviceState`.
@@ -82,5 +114,27 @@ bool revokeDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept;
 /// @return True when all active `Irq` slots inserted cleanly.
 /// @satisfies VICTORIOS-SMP-001-32
 bool insertPlatformIrqCaps(victorios::ipc::CNode& cnode) noexcept;
+
+/// @brief Return true when any online CPU or live thread still references `pml4`.
+/// @param pml4 Physical root `PML4` address to check.
+/// @return True when `pml4` is still actively referenced.
+bool isPml4StillReferencedUnlocked(uint64_t pml4) noexcept;
+
+/// @brief Populate `edacBadRamSet` from `BootInfo` and `ramdisk.tar` before early `PMM` allocations.
+/// @param bootInfo Validated boot descriptor passed by `BOOTX64.EFI`.
+void collectEarlyBadRamFrames(const victorios::boot::BootInfo* bootInfo) noexcept;
+
+/// @brief Seed the forward-secure audit epoch key from kernel entropy during boot.
+void initKernelSecurityAudit() noexcept;
+
+/// @brief Seal one kernel security event into the forward-secure audit chain.
+/// @param kind Event category recorded into `/proc/security`.
+/// @param subjectId Identifier of the denied or contained entity.
+/// @return True when sealed and formatted cleanly.
+bool recordKernelSecurityEvent(victorios::sys::AuditEventKind kind, uint32_t subjectId) noexcept;
+
+/// @brief Handle `#MC` safely, resuming corrected errors or halting peers on fatal faults.
+/// @return True when a corrected `#MC` was cleared and execution can resume.
+bool handleMachineCheckException() noexcept;
 
 } // namespace victorios::kernel

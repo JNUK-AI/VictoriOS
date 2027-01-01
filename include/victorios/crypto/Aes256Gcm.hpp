@@ -194,6 +194,11 @@ inline void aesEncryptBlockBitsliced(const Aes256Key& key, const uint8_t in[16],
 /// @brief Internal constant-time helpers for `AES`-256-`GCM` and `GHASH`.
 /// @satisfies VICTORIOS-CRYPTO-001-02
 struct AesGcmOps {
+    /// @brief Maximum plaintext byte length permitted by `NIST` `SP` 800-38D (`2^36 - 32`).
+    static constexpr uint64_t kMaxPlaintextBytes = 0xFFFFFFFE0ULL;
+    /// @brief Maximum additional authenticated data byte length (`2^61 - 1`).
+    static constexpr uint64_t kMaxAadBytes = 0x1FFFFFFFFFFFFFFFULL;
+
     /// @brief Load a big-endian 64-bit word from eight bytes.
     /// @param p Source pointer.
     /// @return Decoded 64-bit word.
@@ -356,8 +361,15 @@ inline bool aesGcmSeal(const uint8_t key[kAes256KeyBytes], const uint8_t iv[kAes
     victorios::types::Span<const uint8_t> aad, victorios::types::Span<const uint8_t> plaintext,
     victorios::types::Span<uint8_t> ctWithTag) noexcept
 {
-    if ((key == nullptr) || (iv == nullptr) || (ctWithTag.size() != plaintext.size() + kAesGcmTagBytes))
+    const size_t ptLen  = plaintext.size();
+    const size_t outLen = ctWithTag.size();
+    const size_t aadLen = aad.size();
+    const bool ptrOk    = (key != nullptr) && (iv != nullptr);
+    if (!ptrOk || (static_cast<uint64_t>(ptLen) > AesGcmOps::kMaxPlaintextBytes)
+        || (static_cast<uint64_t>(aadLen) > AesGcmOps::kMaxAadBytes) || (outLen < kAesGcmTagBytes)
+        || ((outLen - kAesGcmTagBytes) != ptLen)) {
         return false;
+    }
     Aes256Key sched;
     sched.init(key);
     uint8_t h[16] {};
@@ -388,10 +400,13 @@ inline bool aesGcmOpen(const uint8_t key[kAes256KeyBytes], const uint8_t iv[kAes
     victorios::types::Span<const uint8_t> aad, victorios::types::Span<const uint8_t> ctWithTag,
     victorios::types::Span<uint8_t> ptOut) noexcept
 {
-    if ((key == nullptr) || (iv == nullptr) || (ctWithTag.size() < kAesGcmTagBytes))
+    const size_t inLen  = ctWithTag.size();
+    const size_t aadLen = aad.size();
+    const bool ptrOk    = (key != nullptr) && (iv != nullptr);
+    if (!ptrOk || (inLen < kAesGcmTagBytes) || (static_cast<uint64_t>(aadLen) > AesGcmOps::kMaxAadBytes))
         return false;
-    const size_t ctLen = ctWithTag.size() - kAesGcmTagBytes;
-    if (ptOut.size() != ctLen)
+    const size_t ctLen = inLen - kAesGcmTagBytes;
+    if ((static_cast<uint64_t>(ctLen) > AesGcmOps::kMaxPlaintextBytes) || (ptOut.size() != ctLen))
         return false;
     Aes256Key sched;
     sched.init(key);

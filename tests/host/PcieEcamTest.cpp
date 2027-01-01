@@ -209,6 +209,10 @@ TEST(PcieEcamTest, WalksExtendedCapabilitiesAndSnapshotsClearsAer)
     const PciBdf bdf { 0U, 3U, 2U, 0U };
     const uint32_t base = static_cast<uint32_t>((3ULL << 20U) | (2ULL << 15U));
 
+    // Advertise PCIe Root Port capability (capId=0x10, portType=4).
+    MockEcamDevice::mem[base + kPcieRegCommandStatus] = static_cast<uint32_t>(kPcieStatusCapList) << 16U;
+    MockEcamDevice::mem[base + kPcieRegCapPtr]        = 0x40U;
+    MockEcamDevice::mem[base + 0x40U]                 = (4U << 20U) | 0x0010U;
     // Chain: 0x100 (cap 0x0002) -> 0x140 (AER 0x0001) -> end.
     MockEcamDevice::mem[base + 0x100U] = (0x140U << 20U) | 0x0002U;
     MockEcamDevice::mem[base + 0x140U] = 0x0001U;

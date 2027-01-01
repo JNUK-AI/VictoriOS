@@ -192,7 +192,7 @@ private:
         outLayout.bloomSize   = readU32(hashBytes, 8U);
         outLayout.bloomShift  = readU32(hashBytes, 12U);
         if ((outLayout.bucketCount == 0U) || (outLayout.bloomSize == 0U)
-            || ((outLayout.bloomSize & (outLayout.bloomSize - 1U)) != 0U))
+            || ((outLayout.bloomSize & (outLayout.bloomSize - 1U)) != 0U) || (outLayout.bloomShift >= 32U))
             return HashError::InvalidHeader;
 
         const uint64_t bloomBytes   = static_cast<uint64_t>(outLayout.bloomSize) * 8ULL;
@@ -207,6 +207,83 @@ private:
         return HashError::Ok;
     }
 
+    /// @brief Measure the bounded byte size and total symbol count of a `DT_GNU_HASH` section in memory.
+    /// @param base Runtime pointer to the start of the `DT_GNU_HASH` table.
+    /// @param maxBytes Maximum readable bytes starting at `base`.
+    /// @param outHashBytes Output exact table byte length covering header, bloom, buckets, and chains.
+    /// @param outSymCount Output total symbol table entry count required (`>= symOffset`).
+    /// @return True when the table header and terminator chains are bounded and valid.
+public:
+    static constexpr bool measureGnuHashBounds(
+        const uint8_t* base, size_t maxBytes, size_t& outHashBytes, uint32_t& outSymCount) noexcept
+    {
+        outHashBytes = 0U;
+        outSymCount  = 0U;
+        if ((base == nullptr) || (maxBytes < 16U))
+            return false;
+        GnuHashLayout layout {};
+        const victorios::types::Span<const uint8_t> span(base, maxBytes);
+        if (parseGnuHeader(span, layout) != HashError::Ok)
+            return false;
+        uint32_t maxSym = layout.symOffset;
+        if (!findMaxGnuBucketSym(span, layout, maxSym))
+            return false;
+        if ((maxSym == layout.symOffset) && (layout.chainWords == 0U)) {
+            outHashBytes = layout.chainsBase;
+            outSymCount  = layout.symOffset;
+            return true;
+        }
+        size_t chainIdx = (maxSym > layout.symOffset) ? static_cast<size_t>(maxSym - layout.symOffset) : 0U;
+        return findGnuChainEnd(span, layout, chainIdx, outHashBytes, outSymCount);
+    }
+
+private:
+    /// @brief Scan `DT_GNU_HASH` buckets and return the largest referenced symbol index.
+    /// @param span Bounded view over the hash section.
+    /// @param layout Validated `DT_GNU_HASH` header layout.
+    /// @param outMaxSym Output maximum symbol index (`>= symOffset`).
+    /// @return True when every non-zero bucket index is `>= symOffset`.
+    static constexpr bool findMaxGnuBucketSym(
+        victorios::types::Span<const uint8_t> span, const GnuHashLayout& layout, uint32_t& outMaxSym) noexcept
+    {
+        uint32_t maxSym = layout.symOffset;
+        for (uint32_t b = 0U; b < layout.bucketCount; ++b) {
+            const uint32_t start = readU32(span, layout.bucketsBase + static_cast<size_t>(b) * 4U);
+            if (start == 0U)
+                continue;
+            if (start < layout.symOffset)
+                return false;
+            if (start > maxSym)
+                maxSym = start;
+        }
+        outMaxSym = maxSym;
+        return true;
+    }
+
+    /// @brief Advance from `chainIdx` to the terminating odd word in a `DT_GNU_HASH` chain.
+    /// @param span Bounded view over the hash section.
+    /// @param layout Validated `DT_GNU_HASH` header layout.
+    /// @param startChainIdx Starting index into the chain array.
+    /// @param outHashBytes Output total hash section byte size.
+    /// @param outSymCount Output total symbol entry count.
+    /// @return True when a terminating chain word is found within bounds.
+    static constexpr bool findGnuChainEnd(victorios::types::Span<const uint8_t> span, const GnuHashLayout& layout,
+        size_t startChainIdx, size_t& outHashBytes, uint32_t& outSymCount) noexcept
+    {
+        size_t chainIdx = startChainIdx;
+        for (size_t guard = 0U; guard < layout.chainWords; ++guard) {
+            if (chainIdx >= layout.chainWords)
+                return false;
+            const uint32_t word = readU32(span, layout.chainsBase + chainIdx * 4U);
+            ++chainIdx;
+            if ((word & 1U) != 0U) {
+                outHashBytes = layout.chainsBase + chainIdx * 4U;
+                outSymCount  = layout.symOffset + static_cast<uint32_t>(chainIdx);
+                return true;
+            }
+        }
+        return false;
+    }
     /// @brief Probe the GNU hash bloom filter for a candidate hash.
     /// @param hashBytes Raw bytes of the GNU hash section.
     /// @param layout Validated GNU hash layout.

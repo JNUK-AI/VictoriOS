@@ -324,7 +324,7 @@ public:
             return invalid;
         }
         const VoteDecision decision
-            = RedundancyVoter::evaluate(replies, activeCount, g->spec.quorum, g->spec.simplexFallback);
+            = RedundancyVoter::evaluate(replies, activeCount, g->spec.quorum, g->spec.simplexFallback, true);
         recordMappedVoteTelemetry(*g, decision, slotMap, activeCount, nowTick);
         return decision;
     }

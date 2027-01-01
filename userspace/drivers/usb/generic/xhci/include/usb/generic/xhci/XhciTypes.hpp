@@ -190,6 +190,18 @@ inline constexpr size_t kRingTrbCount = 16U;
 /// @satisfies VICTORIOS-DRV-XHCI-002-08
 inline constexpr size_t kMaxInFlightCmds = kRingTrbCount - 1U;
 
+/// @brief Byte offset of the Command Ring inside the `4 kB` `DMA` pool.
+/// @satisfies VICTORIOS-DRV-XHCI-002-07
+inline constexpr size_t kCmdRingOffset = 0x0400U;
+
+/// @brief Maximum device slots fitting inside the `1 kB` `DCBAA` before the Command Ring (`127`).
+/// @satisfies VICTORIOS-DRV-XHCI-002-09
+inline constexpr uint8_t kMaxDcbaaSlots = static_cast<uint8_t>((kCmdRingOffset / sizeof(uint64_t)) - 1U);
+
+/// @brief Minimum operational/runtime register window size (`IR0` ends at `+0x40`).
+/// @satisfies VICTORIOS-DRV-XHCI-002-09
+inline constexpr uint32_t kXhciMinWindowBytes = 0x40U;
+
 /// @brief Contiguous `DMA` pool byte size covering `DCBAA`, `ERST`, and rings (`4 kB`).
 /// @satisfies VICTORIOS-DRV-XHCI-002-07
 inline constexpr size_t kXhciDmaBytes = 4096U;
@@ -310,9 +322,18 @@ bool validateXhciDmaLayout(uint64_t dmaPhys, size_t byteCount, uint32_t hccParam
 
 /// @brief Decode and bound the maximum device slots reported by `HCSPARAMS1`.
 /// @param hcsParams1 Raw `HCSPARAMS1` register word.
-/// @return Slot count capped to `[0..255]`.
+/// @return Slot count clamped to `[0..127]` fitting inside `DCBAA`.
 /// @satisfies VICTORIOS-DRV-XHCI-002-05
 uint8_t decodeMaxSlots(uint32_t hcsParams1) noexcept;
+
+/// @brief Validate `CAPLENGTH`, `RTSOFF`, and `DBOFF` strictly inside `kXhciBar0Bytes`.
+/// @param rawCapLen Raw `CAPLENGTH` register word.
+/// @param rawRtsoff Raw `RTSOFF` register word.
+/// @param rawDboff Raw `DBOFF` register word.
+/// @param maxSlots Validated slot count in `[1..kMaxDcbaaSlots]`.
+/// @return True when operational, runtime, and doorbell windows are aligned and in bounds.
+/// @satisfies VICTORIOS-DRV-XHCI-002-09
+bool validateXhciMmioOffsets(uint32_t rawCapLen, uint32_t rawRtsoff, uint32_t rawDboff, uint8_t maxSlots) noexcept;
 
 /// @brief Decode and bound the maximum root ports fitting inside the `64 kB` aperture.
 /// @param hcsParams1 Raw `HCSPARAMS1` register word.

@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE 1
 #endif
 #include "../ipc/IpcClient.hpp"
+#include "victorios/elf/Elf64.hpp"
 #include "victorios/libc/StringOps.hpp"
 #include "victorios/sys/Credentials.hpp"
 
@@ -153,6 +154,11 @@ int sendExecNotify(const char* pathname, uint64_t selfTid) noexcept
 int tryFastKernelExec(
     const char* pathname, uint64_t selfTid, char* const argv[], char* const envp[], bool& notified) noexcept
 {
+    const int64_t probeRc = victorios::libc::detail::syscallTransport().syscall4(
+        static_cast<uint64_t>(victorios::abi::SyscallNumber::ExecImage), __builtin_bit_cast(uint64_t, pathname),
+        UINT64_MAX - 2ULL, 0ULL, 0ULL);
+    if (probeRc != 0LL)
+        return 1;
     if (!notified) {
         if (sendExecNotify(pathname, selfTid) != 0)
             return -1;
@@ -501,7 +507,12 @@ struct ExecBufferArgs {
 /// @satisfies POSIX-2024-FD-001-23
 static int execMappedElf(const ExecBufferArgs& args, const ExecOpenState& state) noexcept
 {
-    if (args.total < 64U || !isElfMagic(args.dst)) {
+    const victorios::types::Span<const uint8_t> image(args.dst, args.total);
+    uint16_t objType = 0U;
+    if (args.total < 64U || !isElfMagic(args.dst)
+        || (victorios::elf::Elf64Parser::validate(image) != victorios::elf::ParseError::Ok)
+        || (victorios::elf::Elf64Parser::readObjectType(image, objType) != victorios::elf::ParseError::Ok)
+        || ((objType != victorios::elf::kObjectTypeExec) && (objType != victorios::elf::kObjectTypeDyn))) {
         (void)munmap(args.dst, args.total);
         errno = ENOEXEC;
         return -1;

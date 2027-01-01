@@ -8,13 +8,14 @@ extern "C" unsigned int __VERIFIER_nondet_uint();
 
 int main()
 {
-    const bool tpm2Present = (__VERIFIER_nondet_uchar() & 1U) != 0U;
-    const bool requireTpm2 = (__VERIFIER_nondet_uchar() & 1U) != 0U;
-    const bool hasManifest = (__VERIFIER_nondet_uchar() & 1U) != 0U;
+    const bool tpm2Present     = (__VERIFIER_nondet_uchar() & 1U) != 0U;
+    const bool requireTpm2     = (__VERIFIER_nondet_uchar() & 1U) != 0U;
+    const bool hasManifest     = (__VERIFIER_nondet_uchar() & 1U) != 0U;
+    const bool requireManifest = (__VERIFIER_nondet_uchar() & 1U) != 0U;
 
     const victorios::boot::BootTpmDecision dec
-        = victorios::boot::evaluateBootFallbackPolicy(tpm2Present, requireTpm2, hasManifest);
-    if (requireTpm2 && (!tpm2Present || !hasManifest)) {
+        = victorios::boot::evaluateBootFallbackPolicy(tpm2Present, requireTpm2, hasManifest, requireManifest);
+    if (((requireTpm2 || requireManifest) && !hasManifest) || (requireTpm2 && !tpm2Present)) {
         assert(dec == victorios::boot::BootTpmDecision::FailClosedHalt);
     } else if (tpm2Present) {
         assert(dec == victorios::boot::BootTpmDecision::UseHardwareTpm2);
@@ -27,6 +28,8 @@ int main()
     manifest.magic           = victorios::boot::kBootManifestMagic;
     manifest.version         = victorios::boot::kBootManifestVersion;
     manifest.kernelDigest[0] = 0xABU;
+    assert(!manifest.isHeaderValid());
+    manifest.ramdiskDigest[0] = 0xCDU;
     assert(manifest.isHeaderValid());
 
     victorios::boot::PcrBankState bank {};

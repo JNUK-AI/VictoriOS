@@ -108,9 +108,28 @@ package VictoriosTraceability {
     }
 
     verification def TraceSecIommu001 {
-        doc /* Traces requirement VICTORIOS-SEC-IOMMU-001 to IommuVtd, SMT proof, BMC proof, and host test. */
+        doc /* Traces requirement VICTORIOS-SEC-IOMMU-001 to IommuVtd, IommuVtdHw, SMT proof, BMC proof, and host test. */
         @VerificationTrace {
             requirementId = "VICTORIOS-SEC-IOMMU-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/IommuVtd.hpp, include/victorios/hal/IommuVtdHw.hpp, kernel/KernelPlatformDevices.cpp, kernel/KernelPlatformDevices.hpp";
+            smtProof = "verification/smt/iommu_vtd_proof.py";
+            bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/IommuVtdTest.cpp";
+        }
+        objective {
+            verify requirement req : IommuDmaConfinement;
+        }
+    }
+
+    verification def TraceSecIommu00101 {
+        doc /* Traces leaf requirement VICTORIOS-SEC-IOMMU-001-01 to include/victorios/hal/IommuVtd.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SEC-IOMMU-001-01";
+            parentRequirementId = "VICTORIOS-SEC-IOMMU-001";
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
@@ -121,7 +140,83 @@ package VictoriosTraceability {
             runtimeTest = "tests/host/IommuVtdTest.cpp";
         }
         objective {
-            verify requirement req : IommuDmaConfinement;
+            verify requirement req : IommuDmarAndDomainTableLeaf01;
+        }
+    }
+
+    verification def TraceSecIommu00102 {
+        doc /* Traces leaf requirement VICTORIOS-SEC-IOMMU-001-02 to include/victorios/hal/IommuVtdHw.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SEC-IOMMU-001-02";
+            parentRequirementId = "VICTORIOS-SEC-IOMMU-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/IommuVtdHw.hpp";
+            smtProof = "verification/smt/iommu_vtd_proof.py";
+            bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/IommuVtdTest.cpp";
+        }
+        objective {
+            verify requirement req : IommuVtdHardwareControllerLeaf02;
+        }
+    }
+
+    verification def TraceSecIommu00103 {
+        doc /* Traces leaf requirement VICTORIOS-SEC-IOMMU-001-03 to include/victorios/hal/IommuVtdHw.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SEC-IOMMU-001-03";
+            parentRequirementId = "VICTORIOS-SEC-IOMMU-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/hal/IommuVtdHw.hpp";
+            smtProof = "verification/smt/iommu_vtd_proof.py";
+            bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/IommuVtdTest.cpp";
+        }
+        objective {
+            verify requirement req : IommuVtdHardwareControllerLeaf03;
+        }
+    }
+
+    verification def TraceSecIommu00104 {
+        doc /* Traces leaf requirement VICTORIOS-SEC-IOMMU-001-04 to KernelPlatformDevices. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SEC-IOMMU-001-04";
+            parentRequirementId = "VICTORIOS-SEC-IOMMU-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelPlatformDevices.cpp";
+            smtProof = "verification/smt/iommu_vtd_proof.py";
+            bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/IommuVtdTest.cpp";
+        }
+        objective {
+            verify requirement req : IommuVtdPlatformBringupLeaf04;
+        }
+    }
+
+    verification def TraceSecIommu00105 {
+        doc /* Traces leaf requirement VICTORIOS-SEC-IOMMU-001-05 to KernelPlatformDevices.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SEC-IOMMU-001-05";
+            parentRequirementId = "VICTORIOS-SEC-IOMMU-001";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelPlatformDevices.hpp";
+            smtProof = "verification/smt/iommu_vtd_proof.py";
+            bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/IommuVtdTest.cpp";
+        }
+        objective {
+            verify requirement req : IommuVtdPlatformDeclLeaf05;
         }
     }
 
@@ -150,7 +245,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/mm/UserSpace.hpp, include/victorios/mm/UserSpaceCow.hpp, include/victorios/mm/SharedRegion.hpp, kernel/KernelMm.cpp, kernel/KernelSharedMm.cpp";
+            component = "include/victorios/mm/UserSpace.hpp, include/victorios/mm/UserSpaceCow.hpp, include/victorios/mm/SharedRegion.hpp, kernel/KernelMm.cpp, kernel/KernelSharedMm.cpp, kernel/KernelMmSyscalls.cpp";
             smtProof = "verification/smt/userspace_proof.py";
             bmcProof = "verification/bmc/userspace_bmc.cpp";
             tlaModel = "";
@@ -10490,6 +10585,25 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceCore00210 {
+        doc /* Traces leaf requirement VICTORIOS-CORE-002-10 to include/victorios/mm/SharedRegion.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CORE-002-10";
+            parentRequirementId = "VICTORIOS-CORE-002";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 4";
+            component = "include/victorios/mm/SharedRegion.hpp";
+            smtProof = "verification/smt/core_readiness_smt.py";
+            bmcProof = "verification/bmc/core_readiness_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/UserSpaceTest.cpp";
+        }
+        objective {
+            verify requirement req : LargeSharedRegionsAndScmRightsLeaf10;
+        }
+    }
+
     verification def TraceCore003 {
         doc /* Traces requirement VICTORIOS-CORE-003 to framebuffer handoff and raw input components. */
         @VerificationTrace {
@@ -11149,6 +11263,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : KernelSharedMmLeaf02;
+        }
+    }
+
+    verification def TraceMm00208 {
+        doc /* Traces leaf requirement VICTORIOS-MM-002-08 to KernelMmSyscalls.cpp reclamation eviction. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-MM-002-08";
+            parentRequirementId = "VICTORIOS-MM-002";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelMmSyscalls.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "";
+        }
+        objective {
+            verify requirement req : KernelMmReclaimEvictLeaf08;
         }
     }
 
@@ -12555,6 +12688,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : SyscallOpsIpc002Leaf02;
+        }
+    }
+
+    verification def TraceIpc00203 {
+        doc /* Traces leaf requirement VICTORIOS-IPC-002-03 to include/victorios/ipc/SyscallOps.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-IPC-002-03";
+            parentRequirementId = "VICTORIOS-IPC-002";
+            subsystem = "Microkernel";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "include/victorios/ipc/SyscallOps.hpp";
+            smtProof = "verification/smt/ipc_syscall_ops_proof.py";
+            bmcProof = "verification/bmc/ipc_syscall_ops_bmc.cpp";
+            tlaModel = "verification/tla/FutexLiveness.tla";
+            runtimeTest = "tests/host/IpcSyscallOpsTest.cpp";
+        }
+        objective {
+            verify requirement req : SyscallOpsIpc002Leaf03;
         }
     }
 
@@ -17225,6 +17377,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : KernelEdacRuntimeAndTelemetryLeaf08;
+        }
+    }
+
+    verification def TraceEdac00309 {
+        doc /* Traces leaf requirement VICTORIOS-EDAC-003-09 to KernelEdacBootRo.cpp step-window check. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-EDAC-003-09";
+            parentRequirementId = "VICTORIOS-EDAC-003";
+            subsystem = "Microkernel";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelEdacBootRo.cpp";
+            smtProof = "";
+            bmcProof = "verification/bmc/edac_tracker_bmc.cpp";
+            tlaModel = "verification/tla/EdacLifecycle.tla";
+            runtimeTest = "tests/qemu/test_boot.py";
+        }
+        objective {
+            verify requirement req : KernelEdacRuntimeAndTelemetryLeaf09;
         }
     }
 

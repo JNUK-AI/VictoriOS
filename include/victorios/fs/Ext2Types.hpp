@@ -126,8 +126,8 @@ struct Ext2GroupDesc {
 struct Ext2Inode {
     /// @brief File type and permission bits.
     uint16_t mode { 0U };
-    /// @brief Owner user identifier.
-    uint16_t uid { 0U };
+    /// @brief Owner user identifier (`i_uid` low 16 bits plus `l_i_uid_high`).
+    uint32_t uid { 0U };
     /// @brief Lower 32 bits of byte length.
     uint32_t size { 0U };
     /// @brief Last access timestamp (`i_atime`) in seconds.
@@ -138,8 +138,8 @@ struct Ext2Inode {
     uint32_t mtime { 0U };
     /// @brief Deletion timestamp (non-zero on unlinked inodes).
     uint32_t dtime { 0U };
-    /// @brief Owner group identifier.
-    uint16_t gid { 0U };
+    /// @brief Owner group identifier (`i_gid` low 16 bits plus `l_i_gid_high`).
+    uint32_t gid { 0U };
     /// @brief Hard link reference count.
     uint16_t linksCount { 0U };
     /// @brief Count of allocated 512-byte sectors including indirect pointer blocks.

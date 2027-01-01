@@ -23,7 +23,7 @@ inline constexpr size_t kBlkAesBlockBytes = 16U;
 /// @satisfies VICTORIOS-BLK-002-01
 inline constexpr size_t kBlkMerkleTagBytes = 32U;
 
-/// @brief Non-copyable volume key slot holding dual `XTS` keys and a `BLAKE3` authentication key.
+/// @brief Non-copyable volume key slot holding distinct `XTS` keys, Merkle key, and generation counter.
 /// @satisfies VICTORIOS-BLK-002-01
 struct VolumeKeySlot {
     /// @brief Primary `AES`-256 data-encryption key (`K1`).
@@ -32,6 +32,8 @@ struct VolumeKeySlot {
     uint8_t tweakKey[32] {};
     /// @brief Keyed `BLAKE3` sector integrity key.
     uint8_t merkleKey[32] {};
+    /// @brief Monotonic volume generation bound into sector Merkle tags.
+    uint64_t generation { 0ULL };
     /// @brief True while active unsealed key material resides in this slot.
     bool active { false };
 
@@ -51,23 +53,52 @@ struct VolumeKeySlot {
     /// @brief Deleted move assignment preserving single-owner zeroisation.
     VolumeKeySlot& operator=(VolumeKeySlot&&) = delete;
 
-    /// @brief Zeroise all secret keys and deactivate the slot.
+    /// @brief Return true when a 32-byte key contains at least one non-zero byte.
+    /// @param key Candidate 32-byte key array.
+    /// @return True if key is non-zero.
+    static bool isNonZeroKey(const uint8_t key[32]) noexcept
+    {
+        unsigned int acc = 0U;
+        for (size_t i = 0U; i < 32U; ++i) {
+            acc |= static_cast<unsigned int>(key[i]);
+        }
+        return acc != 0U;
+    }
+
+    /// @brief Zeroise all secret keys, reset generation, and deactivate the slot.
     void clear() noexcept
     {
         victorios::mm::zeroizeBytes(dataKey, sizeof(dataKey));
         victorios::mm::zeroizeBytes(tweakKey, sizeof(tweakKey));
         victorios::mm::zeroizeBytes(merkleKey, sizeof(merkleKey));
-        active = false;
+        generation = 0ULL;
+        active     = false;
     }
 
-    /// @brief Populate the slot with caller-provided `XTS` and Merkle keys.
+    /// @brief Advance the monotonic volume generation counter for rollback protection.
+    /// @param nextGen Proposed generation (`>= generation`).
+    /// @return True when active and generation moved monotonically forward or stayed equal.
+    bool advanceGeneration(uint64_t nextGen) noexcept
+    {
+        if (!active || (nextGen < generation)) {
+            return false;
+        }
+        generation = nextGen;
+        return true;
+    }
+
+    /// @brief Populate the slot rejecting null, all-zero, or equal `XTS` key pairs (`K1 == K2`).
     /// @param k1 32-byte data-encryption key.
-    /// @param k2 32-byte tweak-encryption key.
+    /// @param k2 32-byte tweak-encryption key (must differ from `k1`).
     /// @param mk 32-byte keyed `BLAKE3` authentication key.
-    /// @return True when all pointers are non-null and the slot becomes active.
+    /// @return True when keys are non-zero, `K1 != K2`, and the slot becomes active.
     bool load(const uint8_t k1[32], const uint8_t k2[32], const uint8_t mk[32]) noexcept
     {
         if ((k1 == nullptr) || (k2 == nullptr) || (mk == nullptr)) {
+            return false;
+        }
+        if (!isNonZeroKey(k1) || !isNonZeroKey(k2) || !isNonZeroKey(mk) || victorios::crypto::ctEqual(k1, k2, 32U)) {
+            clear();
             return false;
         }
         for (size_t i = 0U; i < 32U; ++i) {
@@ -75,7 +106,8 @@ struct VolumeKeySlot {
             tweakKey[i]  = k2[i];
             merkleKey[i] = mk[i];
         }
-        active = true;
+        generation = 0ULL;
+        active     = true;
         return true;
     }
 };
@@ -215,8 +247,7 @@ struct XtsOps {
             tweak[i]                     = static_cast<uint8_t>(((val << 1U) | carry) & 0xFFU);
             carry                        = nextCarry;
         }
-        const unsigned int mask = (0U - carry) & 0xFFU;
-        tweak[0]                = xor8(tweak[0], static_cast<uint8_t>(0x87U & mask));
+        tweak[0] = xor8(tweak[0], static_cast<uint8_t>(0x87U * carry));
     }
 
     /// @brief Initialise the encrypted `IEEE 1619` tweak block from `lba`.
@@ -232,6 +263,7 @@ struct XtsOps {
         victorios::crypto::Aes256Key k2Sched;
         k2Sched.init(slot.tweakKey);
         victorios::crypto::AesGcmOps::aesEncryptDispatch(k2Sched, raw, tweakOut);
+        victorios::mm::zeroizeBytes(raw, sizeof(raw));
     }
 };
 
@@ -243,8 +275,8 @@ inline void zeroiseVolumeKey(VolumeKeySlot& slot) noexcept
     slot.clear();
 }
 
-/// @brief Compute a 32-byte keyed `BLAKE3` authentication tag binding `lba` to `sectorBytes`.
-/// @param slot Active volume key slot providing `merkleKey`.
+/// @brief Compute a 32-byte keyed `BLAKE3` tag binding `lba`, `slot.generation`, and `sectorBytes`.
+/// @param slot Active volume key slot providing `merkleKey` and `generation`.
 /// @param lba 64-bit sector logical block address.
 /// @param sectorBytes 512-byte encrypted sector buffer.
 /// @param tagOut Output 32-byte authentication tag.
@@ -256,13 +288,14 @@ inline bool computeSectorMerkleTag(const VolumeKeySlot& slot, uint64_t lba,
     if (!slot.active || (sectorBytes == nullptr) || (tagOut == nullptr)) {
         return false;
     }
-    uint8_t lbaBytes[8] {};
+    uint8_t meta[16] {};
     for (size_t b = 0U; b < 8U; ++b) {
-        lbaBytes[b] = static_cast<uint8_t>((lba >> (b * 8U)) & 0xFFU);
+        meta[b]      = static_cast<uint8_t>((lba >> (b * 8U)) & 0xFFU);
+        meta[8U + b] = static_cast<uint8_t>((slot.generation >> (b * 8U)) & 0xFFU);
     }
     victorios::crypto::Blake3Hasher hasher;
     hasher.initKeyed(slot.merkleKey);
-    hasher.update(victorios::types::Span<const uint8_t>(lbaBytes, sizeof(lbaBytes)));
+    hasher.update(victorios::types::Span<const uint8_t>(meta, sizeof(meta)));
     hasher.update(victorios::types::Span<const uint8_t>(sectorBytes, kBlkCryptoSectorBytes));
     hasher.finalize(tagOut);
     hasher.clear();
@@ -355,6 +388,49 @@ inline bool verifySectorMerkleTag(const VolumeKeySlot& slot, uint64_t lba,
     const bool ok = victorios::crypto::ctEqual(actual, expectedTag, kBlkMerkleTagBytes);
     victorios::mm::zeroizeBytes(actual, sizeof(actual));
     return ok;
+}
+
+/// @brief Encrypt one 512-byte sector and emit its generation-bound `BLAKE3` authentication tag.
+/// @param slot Active volume key slot.
+/// @param lba 64-bit sector logical block address.
+/// @param plain Input 512-byte plaintext sector.
+/// @param cipher Output 512-byte ciphertext sector.
+/// @param tagOut Output 32-byte authentication tag.
+/// @return True when encryption and tagging both succeeded.
+/// @satisfies VICTORIOS-BLK-002-03
+inline bool xtsEncryptAndTagSector(const VolumeKeySlot& slot, uint64_t lba, const uint8_t plain[kBlkCryptoSectorBytes],
+    uint8_t cipher[kBlkCryptoSectorBytes], uint8_t tagOut[kBlkMerkleTagBytes]) noexcept
+{
+    if (!xtsEncryptSector(slot, lba, plain, cipher)) {
+        return false;
+    }
+    if (!computeSectorMerkleTag(slot, lba, cipher, tagOut)) {
+        victorios::mm::zeroizeBytes(cipher, kBlkCryptoSectorBytes);
+        return false;
+    }
+    return true;
+}
+
+/// @brief Authenticate a sector's generation-bound Merkle tag before decrypting into `plainOut`.
+/// @param slot Active volume key slot.
+/// @param lba 64-bit sector logical block address.
+/// @param cipher Input 512-byte ciphertext sector.
+/// @param expectedTag Expected 32-byte authentication tag.
+/// @param plainOut Output 512-byte plaintext sector (zeroised on authentication failure).
+/// @return True only when tag verification passed and decryption completed.
+/// @satisfies VICTORIOS-BLK-002-03
+inline bool xtsVerifyAndDecryptSector(const VolumeKeySlot& slot, uint64_t lba,
+    const uint8_t cipher[kBlkCryptoSectorBytes], const uint8_t expectedTag[kBlkMerkleTagBytes],
+    uint8_t plainOut[kBlkCryptoSectorBytes]) noexcept
+{
+    if (plainOut == nullptr) {
+        return false;
+    }
+    if (!verifySectorMerkleTag(slot, lba, cipher, expectedTag)) {
+        victorios::mm::zeroizeBytes(plainOut, kBlkCryptoSectorBytes);
+        return false;
+    }
+    return xtsDecryptSector(slot, lba, cipher, plainOut);
 }
 
 } // namespace victorios::fs

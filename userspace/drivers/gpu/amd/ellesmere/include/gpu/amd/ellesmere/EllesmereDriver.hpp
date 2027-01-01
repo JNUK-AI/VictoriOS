@@ -272,7 +272,9 @@ public:
         if (fence == 0ULL)
             return EllesmereStatus::InvalidArgument;
         for (uint32_t i = 0U; i < PollLimit; ++i) {
-            if (m_mecRing.pollHardwareFence() >= fence)
+            const uint64_t done = m_mecRing.pollHardwareFence();
+            m_openCl.recordCompletedFence(done);
+            if (done >= fence)
                 return EllesmereStatus::Ok;
         }
         return EllesmereStatus::Timeout;

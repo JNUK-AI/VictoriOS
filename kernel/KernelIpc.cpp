@@ -274,10 +274,11 @@ int64_t executeIpcReplyRecvPreDisabled(victorios::sched::ThreadControlBlock* cur
         }
         res = ep->receive(cur, kernelMsg, st.scheduler);
         if (res == victorios::ipc::IpcResult::Blocked) {
-            cur->wakeTimedOut = false;
-            cur->sleepDeadlineTick
-                = timeoutTicks > 0ULL ? (__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) + timeoutTicks) : 0ULL;
-            nextThread = selectHandoffNextUnlocked(cpuId, cur, wokenCaller, handedOff);
+            cur->wakeTimedOut      = false;
+            cur->sleepDeadlineTick = timeoutTicks > 0ULL
+                ? victorios::ipc::saturatingAddTicks(__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED), timeoutTicks)
+                : 0ULL;
+            nextThread             = selectHandoffNextUnlocked(cpuId, cur, wokenCaller, handedOff);
         } else if (wokenCaller != nullptr) {
             (void)st.scheduler.wakeThreadDirect(wokenCaller);
         }
@@ -408,10 +409,11 @@ victorios::ipc::IpcResult performLockedIpcReceive(victorios::sched::ThreadContro
         victorios::smp::OptionalPreDisabledLockGuard cnodeGuard(st.cnodeLock, ep->frontSenderHasCapGrant());
         res = ep->receive(cur, kernelMsg, st.scheduler);
         if (res == victorios::ipc::IpcResult::Blocked) {
-            cur->wakeTimedOut = false;
-            cur->sleepDeadlineTick
-                = timeoutTicks > 0ULL ? (__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) + timeoutTicks) : 0ULL;
-            nextThread = st.scheduler.scheduleNextForCpu(currentCpuId(), false);
+            cur->wakeTimedOut      = false;
+            cur->sleepDeadlineTick = timeoutTicks > 0ULL
+                ? victorios::ipc::saturatingAddTicks(__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED), timeoutTicks)
+                : 0ULL;
+            nextThread             = st.scheduler.scheduleNextForCpu(currentCpuId(), false);
         }
     }
     if ((res == victorios::ipc::IpcResult::Blocked) && (nextThread != nullptr) && (nextThread != cur)) {

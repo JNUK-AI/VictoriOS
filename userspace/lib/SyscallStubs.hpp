@@ -706,6 +706,17 @@ inline int64_t sysGetEntropy(void* dst, size_t len) noexcept
         __builtin_bit_cast(uint64_t, dst), static_cast<uint64_t>(len), 0ULL);
 }
 
+/// @brief Narrow the calling thread's `pledge` promise mask and capability rights ceiling.
+/// @param promiseMask Monotonically narrowed `PledgePromise` bitmask.
+/// @param capCeiling Monotonically attenuated capability rights ceiling, or `UINT64_MAX` to keep unchanged.
+/// @return Zero on success, or a negative errno code.
+/// @satisfies VICTORIOS-ABI-001-19
+inline int64_t sysPledge(uint32_t promiseMask, uint64_t capCeiling) noexcept
+{
+    return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Pledge), static_cast<uint64_t>(promiseMask),
+        capCeiling, 0ULL);
+}
+
 /// @brief Weak global stack-protector canary used by freestanding Ring-3 servers.
 // misra-cpp23-exempt: MISRA-M23-015 (assume-attribute) - stack-protector ABI requires mutable guard
 extern "C" __attribute__((weak)) uint64_t __stack_chk_guard = 0x595E9FBD94FDA766ULL;

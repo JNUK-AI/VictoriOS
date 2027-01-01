@@ -147,12 +147,23 @@ public:
         }
         if (m_hwBound && (m_hwFence != nullptr))
             *m_hwFence = 0ULL;
-        m_rptr      = 0U;
-        m_wptr      = 0U;
-        m_used      = 0U;
-        m_gpPut     = 0U;
-        m_nextFence = 1ULL;
-        m_doneFence = 0ULL;
+        for (size_t i = 0U; i < kMaxInFlightFences; ++i) {
+            m_pending[i].seq       = 0ULL;
+            m_pending[i].endWptr   = 0U;
+            m_pending[i].dwords    = 0U;
+            m_pending[i].gpEntries = 0U;
+        }
+        m_rptr              = 0U;
+        m_wptr              = 0U;
+        m_used              = 0U;
+        m_gpPut             = 0U;
+        m_gpUsed            = 0U;
+        m_uncommittedDwords = 0U;
+        m_uncommittedGp     = 0U;
+        m_pendingHead       = 0U;
+        m_pendingCount      = 0U;
+        m_nextFence         = 1ULL;
+        m_doneFence         = 0ULL;
     }
 
     /// @brief Bind hardware-visible pushbuffer, `GPFIFO`, and semaphore writeback buffers.
@@ -204,13 +215,24 @@ public:
         return kPushRingDwords - m_used;
     }
 
-    /// @brief Report whether `dwordCount` contiguous dwords fit in the pushbuffer.
+    /// @brief Validate `DMA` backing alignment, 40-bit bounds, and pairwise disjointness.
+    /// @param backing Candidate `ChannelRingBacking` structure.
+    /// @return True when every hardware constraint passes.
+    /// @satisfies VICTORIOS-DRV-GK107GL-003-05
+    static bool isValidBacking(const ChannelRingBacking& backing) noexcept
+    {
+        return validateBacking(backing);
+    }
+
+    /// @brief Report whether `dwordCount` contiguous dwords fit in the pushbuffer and `GPFIFO`.
     /// @param dwordCount Number of dwords required (including method header).
-    /// @return True when free capacity is sufficient.
+    /// @return True when pushbuffer and `GPFIFO` capacity are sufficient.
     /// @satisfies VICTORIOS-DRV-GK107GL-003-02
     [[nodiscard]] bool canWrite(size_t dwordCount) const noexcept
     {
-        return (dwordCount > 0U) && (dwordCount <= (kPushRingDwords - m_used));
+        if ((dwordCount == 0U) || (dwordCount > (kPushRingDwords - m_used)))
+            return false;
+        return !m_hwBound || (m_gpUsed < (kGpFifoEntries - 1U));
     }
 
     /// @brief Append one Kepler incrementing method with `NOP` padding across wrap.
@@ -242,24 +264,34 @@ public:
         return true;
     }
 
-    /// @brief Emit `NV906F_SEMAPHORE_A..D` releasing a 64-bit fence to `GPU` memory.
+    /// @brief Emit `NV906F_SEMAPHORE_A..D` releasing a 4-byte fence to `GPU` memory.
     /// @param outFence Receives the allocated monotonic fence sequence number.
     /// @return True when hardware backing is bound and the release packet was queued.
     /// @satisfies VICTORIOS-DRV-GK107GL-003-05
     bool emitHardwareSemaphore(uint64_t& outFence) noexcept
     {
         outFence = 0ULL;
-        if (!m_hwBound || (m_fenceGpuAddr == 0ULL))
+        if (!m_hwBound || (m_fenceGpuAddr == 0ULL) || (m_pendingCount >= kMaxInFlightFences)
+            || (m_nextFence > 0xFFFFFFFFULL)) {
             return false;
+        }
         const uint64_t seq      = m_nextFence;
         const uint32_t body[4U] = {
             static_cast<uint32_t>((m_fenceGpuAddr >> 32U) & 0xFFULL),
             static_cast<uint32_t>(m_fenceGpuAddr & 0xFFFFFFFFULL),
             static_cast<uint32_t>(seq & 0xFFFFFFFFULL),
-            0x10000002U, // RELEASE | LONG_OPERATION | REDUCTION_DISABLED
+            0x00000002U, // RELEASE | ONE_WORD (4 bytes within validated 8-byte slot)
         };
         if (!appendMethod(0U, 0x0010U, victorios::types::Span<const uint32_t>(body, 4U)))
             return false;
+        const size_t tail         = (m_pendingHead + m_pendingCount) & (kMaxInFlightFences - 1U);
+        m_pending[tail].seq       = seq;
+        m_pending[tail].endWptr   = m_wptr;
+        m_pending[tail].dwords    = m_uncommittedDwords;
+        m_pending[tail].gpEntries = m_uncommittedGp;
+        ++m_pendingCount;
+        m_uncommittedDwords = 0U;
+        m_uncommittedGp     = 0U;
         ++m_nextFence;
         outFence = seq;
         return true;
@@ -271,19 +303,40 @@ public:
     uint64_t pollHardwareFence() noexcept
     {
         if (m_hwBound && (m_hwFence != nullptr))
-            retireTo(*m_hwFence);
+            retireTo(static_cast<uint64_t>(static_cast<uint32_t>(*m_hwFence)));
         return m_doneFence;
     }
 
-    /// @brief Advance the completed fence watermark and drain ring occupancy.
+    /// @brief Advance the completed fence watermark up to `completedFence` safely.
     /// @param completedFence Hardware-reported completed fence sequence number.
     /// @satisfies VICTORIOS-DRV-GK107GL-003-02
     void retireTo(uint64_t completedFence) noexcept
     {
-        if (completedFence > m_doneFence) {
+        if ((completedFence <= m_doneFence) || (completedFence == UINT64_MAX))
+            return;
+        if (m_hwBound && (completedFence >= m_nextFence))
+            return;
+        if (m_pendingCount > 0U) {
+            if (completedFence >= m_nextFence)
+                return;
+            while (m_pendingCount > 0U) {
+                const PendingFence& head = m_pending[m_pendingHead];
+                if (head.seq > completedFence)
+                    break;
+                m_rptr        = head.endWptr;
+                m_used        = (m_used >= head.dwords) ? (m_used - head.dwords) : 0U;
+                m_gpUsed      = (m_gpUsed >= head.gpEntries) ? (m_gpUsed - head.gpEntries) : 0U;
+                m_pendingHead = (m_pendingHead + 1U) & (kMaxInFlightFences - 1U);
+                --m_pendingCount;
+            }
+            m_doneFence = completedFence;
+            return;
+        }
+        if (!m_hwBound) {
             m_doneFence = completedFence;
             m_rptr      = m_wptr;
             m_used      = 0U;
+            m_gpUsed    = 0U;
         }
     }
 
@@ -352,6 +405,22 @@ private:
             && rangesDisjoint(b.gpfifoGpuAddr, gpfifoBytes, b.fenceGpuAddr, 8ULL);
     }
 
+    /// @brief Maximum tracked in-flight semaphore fence watermarks.
+    static constexpr size_t kMaxInFlightFences = 16U;
+
+    /// @brief Per-fence ring and `GPFIFO` consumption watermark entry.
+    /// @satisfies VICTORIOS-DRV-GK107GL-003-02
+    struct PendingFence {
+        /// @brief Issued monotonic fence sequence number.
+        uint64_t seq { 0ULL };
+        /// @brief Pushbuffer write pointer following the semaphore release.
+        size_t endWptr { 0U };
+        /// @brief Pushbuffer dwords consumed since the previous fence.
+        size_t dwords { 0U };
+        /// @brief `GPFIFO` entries consumed since the previous fence.
+        size_t gpEntries { 0U };
+    };
+
     /// @brief Write one dword at `m_wptr` and advance with power-of-two masking.
     /// @param value Dword value to append.
     /// @satisfies VICTORIOS-DRV-GK107GL-003-02
@@ -362,6 +431,7 @@ private:
             m_hwPush[m_wptr] = value;
         m_wptr = (m_wptr + 1U) & (kPushRingDwords - 1U);
         ++m_used;
+        ++m_uncommittedDwords;
     }
 
     /// @brief Emit one `GPFIFO` entry referencing the appended pushbuffer slice.
@@ -378,11 +448,15 @@ private:
             m_hwGpFifo[m_gpPut].word0 = entry.word0;
             m_hwGpFifo[m_gpPut].word1 = entry.word1;
             m_gpPut                   = (m_gpPut + 1U) & (kGpFifoEntries - 1U);
+            ++m_gpUsed;
+            ++m_uncommittedGp;
         }
     }
 
     /// @brief Buffered pushbuffer dwords.
     uint32_t m_dwords[kPushRingDwords] {};
+    /// @brief Circular queue of pending fence watermarks.
+    PendingFence m_pending[kMaxInFlightFences] {};
     /// @brief Hardware-visible `DMA` pushbuffer pointer when bound.
     volatile uint32_t* m_hwPush { nullptr };
     /// @brief `GPU` address of the bound pushbuffer.
@@ -403,6 +477,16 @@ private:
     size_t m_used { 0U };
     /// @brief Next `GPFIFO` producer index (`GP_PUT`).
     size_t m_gpPut { 0U };
+    /// @brief Occupied `GPFIFO` descriptor count.
+    size_t m_gpUsed { 0U };
+    /// @brief Pushbuffer dwords written since the previous semaphore release.
+    size_t m_uncommittedDwords { 0U };
+    /// @brief `GPFIFO` descriptors written since the previous semaphore release.
+    size_t m_uncommittedGp { 0U };
+    /// @brief Head index of the pending fence watermark queue.
+    size_t m_pendingHead { 0U };
+    /// @brief Number of unretired fence watermarks in `m_pending`.
+    size_t m_pendingCount { 0U };
     /// @brief Next monotonic fence sequence number.
     uint64_t m_nextFence { 1ULL };
     /// @brief Highest retired fence sequence number.

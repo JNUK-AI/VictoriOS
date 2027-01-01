@@ -40,13 +40,15 @@ namespace {
 // misra-cpp23-exempt: MISRA-M23-019 (static-call-operator) - static factory method cannot be const-qualified
 std::expected<MappedFile, ErrorCode> MappedFile::openReadOnly(std::string_view path)
 {
+    if (path.empty() || (path.find('\0') != std::string_view::npos))
+        return std::unexpected(ErrorCode::IoError);
     std::string pathStr(path);
-    const int fd = ::open(pathStr.c_str(), O_RDONLY);
+    const int fd = ::open(pathStr.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0)
         return std::unexpected(ErrorCode::IoError);
 
     struct stat st {};
-    if (::fstat(fd, &st) != 0) {
+    if ((::fstat(fd, &st) != 0) || !S_ISREG(st.st_mode)) {
         ::close(fd);
         return std::unexpected(ErrorCode::IoError);
     }

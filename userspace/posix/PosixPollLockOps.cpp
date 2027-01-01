@@ -43,22 +43,23 @@ void readSocketFd(RequestContext& ctx, const victorios::sys::FdEntry& entry, siz
 static bool buildVfsReadRequest(
     const victorios::sys::FdEntry& entry, size_t maxBytes, victorios::ipc::IpcMessage& vReq) noexcept
 {
+    const size_t vfsMax = maxBytes < victorios::ipc::kIpcPayloadMax ? maxBytes : victorios::ipc::kIpcPayloadMax;
     if ((entry.kind == victorios::sys::FdKind::VfsFile) || (entry.kind == victorios::sys::FdKind::Rtc)) {
         vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Read);
         vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
         vReq.regs[1] = entry.offset;
-        vReq.regs[2] = static_cast<uint64_t>(maxBytes);
+        vReq.regs[2] = static_cast<uint64_t>(vfsMax);
         return true;
     }
     if (entry.kind == victorios::sys::FdKind::PipeRead) {
         vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::PipeRead);
         vReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(entry.backendId));
-        vReq.regs[1] = static_cast<uint64_t>(maxBytes);
+        vReq.regs[1] = static_cast<uint64_t>(vfsMax);
         return true;
     }
     if (entry.kind == victorios::sys::FdKind::Console) {
         vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::ConsoleRead);
-        vReq.regs[0] = static_cast<uint64_t>(maxBytes);
+        vReq.regs[0] = static_cast<uint64_t>(vfsMax);
         return true;
     }
     return false;
@@ -688,8 +689,8 @@ void handlePread(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
         return;
     }
-    const size_t maxBytes = ctx.req.regs[2] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(ctx.req.regs[2])
-                                                                          : victorios::ipc::kIpcDataMax;
+    const size_t maxBytes = ctx.req.regs[2] < victorios::ipc::kIpcPayloadMax ? static_cast<size_t>(ctx.req.regs[2])
+                                                                             : victorios::ipc::kIpcPayloadMax;
     victorios::ipc::IpcMessage vReq {};
     victorios::ipc::IpcMessage vRep {};
     vReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Read);
@@ -722,8 +723,8 @@ void handlePwrite(RequestContext& ctx) noexcept
                                                                                    : victorios::abi::kErrInvalidArg);
         return;
     }
-    const size_t len = ctx.req.regs[2] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(ctx.req.regs[2])
-                                                                     : victorios::ipc::kIpcDataMax;
+    const size_t len = ctx.req.regs[2] < victorios::ipc::kIpcPayloadMax ? static_cast<size_t>(ctx.req.regs[2])
+                                                                        : victorios::ipc::kIpcPayloadMax;
     copySpan(ctx.vfsBuf->data, ctx.clientBuf->data, len);
     victorios::ipc::IpcMessage vReq {};
     victorios::ipc::IpcMessage vRep {};

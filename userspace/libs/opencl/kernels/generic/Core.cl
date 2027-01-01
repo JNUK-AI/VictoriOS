@@ -2414,6 +2414,9 @@ __kernel void herald_gqa_attention_sparse(__global float* out, __global const fl
     __global const uchar* v_cache, __global const uint* selected_indices, __global const uint* selected_count,
     uint num_q_heads, uint num_kv_heads, uint head_dim, float scale, uint kv_type)
 {
+    if ((num_kv_heads == 0u) || (num_q_heads < num_kv_heads) || (kv_type > 3u)) {
+        return;
+    }
     uint qh             = (uint)get_group_id(0);
     uint lid            = (uint)get_local_id(0);
     uint group_size     = num_q_heads / num_kv_heads;

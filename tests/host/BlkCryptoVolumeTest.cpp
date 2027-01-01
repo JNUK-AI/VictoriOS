@@ -21,8 +21,16 @@ TEST(BlkCryptoVolumeTest, XtsRoundTripAndMerkleAuthentication)
     EXPECT_FALSE(slot.load(nullptr, k2, mk));
     EXPECT_FALSE(slot.load(k1, nullptr, mk));
     EXPECT_FALSE(slot.load(k1, k2, nullptr));
+    // Reject all-zero keys and K1 == K2.
+    uint8_t zeros[32] {};
+    EXPECT_FALSE(slot.load(zeros, k2, mk));
+    EXPECT_FALSE(slot.load(k1, zeros, mk));
+    EXPECT_FALSE(slot.load(k1, k2, zeros));
+    EXPECT_FALSE(slot.load(k1, k1, mk));
     ASSERT_TRUE(slot.load(k1, k2, mk));
     EXPECT_TRUE(slot.active);
+    EXPECT_TRUE(slot.advanceGeneration(3ULL));
+    EXPECT_FALSE(slot.advanceGeneration(2ULL));
 
     uint8_t plain[victorios::fs::kBlkCryptoSectorBytes] {};
     for (size_t i = 0U; i < sizeof(plain); ++i) {
@@ -47,6 +55,19 @@ TEST(BlkCryptoVolumeTest, XtsRoundTripAndMerkleAuthentication)
 
     cipher0[17] ^= 0x01U;
     EXPECT_FALSE(victorios::fs::verifySectorMerkleTag(slot, 42ULL, cipher0, tag));
+
+    // Verify-then-decrypt API zeroes plainOut on tampered tag or generation rollback.
+    uint8_t authCt[victorios::fs::kBlkCryptoSectorBytes] {};
+    uint8_t authTag[victorios::fs::kBlkMerkleTagBytes] {};
+    ASSERT_TRUE(victorios::fs::xtsEncryptAndTagSector(slot, 7ULL, plain, authCt, authTag));
+    ASSERT_TRUE(victorios::fs::xtsVerifyAndDecryptSector(slot, 7ULL, authCt, authTag, decrypted));
+    EXPECT_TRUE(victorios::crypto::ctEqual(plain, decrypted, sizeof(plain)));
+    authTag[0] ^= 0xFFU;
+    EXPECT_FALSE(victorios::fs::xtsVerifyAndDecryptSector(slot, 7ULL, authCt, authTag, decrypted));
+    EXPECT_EQ(decrypted[0], 0U);
+    authTag[0] ^= 0xFFU;
+    ASSERT_TRUE(slot.advanceGeneration(4ULL));
+    EXPECT_FALSE(victorios::fs::xtsVerifyAndDecryptSector(slot, 7ULL, authCt, authTag, decrypted));
 
     // Null arguments and post-zeroise rejection.
     EXPECT_FALSE(victorios::fs::xtsEncryptSector(slot, 0ULL, nullptr, cipher0));

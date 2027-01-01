@@ -43,6 +43,7 @@
 #include "victorios/smp/TlbShootdown.hpp"
 #include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/sys/Entropy.hpp"
+#include "victorios/sys/ForwardSecureAudit.hpp"
 #include "victorios/sys/InitSupervision.hpp"
 #include "victorios/sys/RedundancyGroup.hpp"
 #include "victorios/sys/SignalState.hpp"
@@ -176,7 +177,7 @@ inline constexpr uint64_t kMaxSharedMapPages = 256ULL;
 /// @brief Maximum per-process signal tables tracked by the microkernel.
 inline constexpr size_t kMaxSignalTables = 160U;
 /// @brief Maximum queued user address spaces awaiting deferred frame reclamation.
-inline constexpr size_t kMaxPendingDestroyPml4s = 128U;
+inline constexpr size_t kMaxPendingDestroyPml4s = 512U;
 /// @brief Maximum demand-paged Ring-3 stack growth window below kUserStackTop (2 MB).
 inline constexpr uint64_t kMaxUserStackBytes = 2ULL * 1024ULL * 1024ULL;
 /// @brief Maximum hardware `PCID` slots tracked per logical CPU.
@@ -292,19 +293,35 @@ static_assert(victorios::mm::CowPageFrameBackend<KernelPageBackend>);
 /// @return HHDM base virtual address, or zero before initialisation.
 uint64_t kernelHhdmOffset() noexcept;
 
+/// @brief Upper physical ceiling covered by the kernel `HHDM` direct-map window (`4 GB`).
+inline constexpr uint64_t kHhdmMappedCeilingPhys = 0x100000000ULL;
+
 /// @brief Read-only physical memory reader translating `ACPI` table addresses via `HHDM`. @satisfies
 /// VICTORIOS-SMP-001-13
 struct KernelPhysReader {
+    /// @brief Validate `[phys, phys + byteLen)` inside the `HHDM` window and return a read-only pointer.
+    /// @param phys Physical starting byte address.
+    /// @param byteLen Non-zero span length in bytes.
+    /// @return Read-only virtual pointer, or nullptr when zero, wrapping, or past `kHhdmMappedCeilingPhys`.
+    static const void* readSpan(uint64_t phys, size_t byteLen) noexcept
+    {
+        const uint64_t hhdm = kernelHhdmOffset();
+        if ((phys == 0ULL) || (byteLen == 0U) || (hhdm == 0ULL)) {
+            return nullptr;
+        }
+        const uint64_t end = phys + static_cast<uint64_t>(byteLen);
+        if ((end < phys) || (end > kHhdmMappedCeilingPhys)) {
+            return nullptr;
+        }
+        return addrToConstPtr<void>(phys + hhdm);
+    }
+
     /// @brief Convert a lower-4 GB physical address to a read-only `HHDM` pointer.
     /// @param phys Physical address to inspect.
     /// @return Read-only virtual pointer, or nullptr when zero or uninitialised.
     static const void* readPtr(uint64_t phys) noexcept
     {
-        const uint64_t hhdm = kernelHhdmOffset();
-        if ((phys == 0ULL) || (hhdm == 0ULL)) {
-            return nullptr;
-        }
-        return addrToConstPtr<void>(phys + hhdm);
+        return readSpan(phys, 1U);
     }
 };
 

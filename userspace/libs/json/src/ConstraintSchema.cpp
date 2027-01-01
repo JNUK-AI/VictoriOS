@@ -69,17 +69,114 @@ namespace detail {
     return value;
 }
 
-/// @brief Decodes a JSON string key body (including escape sequences) for property lookup.
+/// @brief Parses four hexadecimal digits into a 16-bit code unit.
+/// @param[in] hex Four-character hexadecimal slice.
+/// @return Parsed `uint16_t` code unit, or `std::nullopt` on invalid digits.
+/// @throws None (noexcept).
+/// @satisfies JSON-005-09
+[[nodiscard]] std::optional<std::uint16_t> parseHexUnit4(std::string_view hex) noexcept
+{
+    if (hex.size() != 4U)
+        return std::nullopt;
+    std::uint32_t val = 0U;
+    for (const char ch : hex) {
+        std::uint32_t d = 0U;
+        if ((ch >= '0') && (ch <= '9'))
+            d = static_cast<std::uint32_t>(ch - '0');
+        else if ((ch >= 'a') && (ch <= 'f'))
+            d = static_cast<std::uint32_t>(10 + (ch - 'a'));
+        else if ((ch >= 'A') && (ch <= 'F'))
+            d = static_cast<std::uint32_t>(10 + (ch - 'A'));
+        else
+            return std::nullopt;
+        val = (val << 4U) | d;
+    }
+    return static_cast<std::uint16_t>(val);
+}
+
+/// @brief Encodes a Unicode scalar value (`U+0000..U+10FFFF`, excluding surrogates) as UTF-8.
+/// @param[in] cp Code point value.
+/// @param[out] out Destination string.
+/// @throws std::bad_alloc when growing `out` fails.
+/// @satisfies JSON-005-09
+void appendUtf8Scalar(std::uint32_t cp, std::string& out)
+{
+    if (cp < 0x80U) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800U) {
+        out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else if (cp < 0x10000U) {
+        out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    } else {
+        out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    }
+}
+
+/// @brief Parses the trailing `\uDC00..\uDFFF` low surrogate starting right after a high surrogate.
+/// @param[in] raw Raw key content bytes inside quotes.
+/// @param[in] idx Index of the last byte of the high-surrogate escape.
+/// @return Decoded low surrogate code unit, or `std::nullopt` when absent or out of range.
+/// @throws None (noexcept).
+/// @satisfies JSON-005-09
+[[nodiscard]] std::optional<std::uint16_t> parseLowSurrogate(std::string_view raw, std::size_t idx) noexcept
+{
+    if (((idx + 6U) >= raw.size()) || (raw[idx + 1U] != '\\') || (raw[idx + 2U] != 'u'))
+        return std::nullopt;
+    const std::optional<std::uint16_t> second = parseHexUnit4(raw.substr(idx + 3U, 4U));
+    if (!second.has_value() || (*second < 0xDC00U) || (*second > 0xDFFFU))
+        return std::nullopt;
+    return second;
+}
+
+/// @brief Decodes one four-digit hexadecimal Unicode escape and optional low surrogate.
+/// @param[in] raw Raw key content bytes inside quotes.
+/// @param[in,out] idx Offset of the escape letter advanced to the last consumed byte.
+/// @param[out] out Destination UTF-8 string.
+/// @return `true` when decoded cleanly, `false` on malformed escape or lone surrogate.
+/// @throws std::bad_alloc when growing `out` fails.
+/// @satisfies JSON-005-09
+[[nodiscard]] bool decodeUnicodeEscape(std::string_view raw, std::size_t& idx, std::string& out)
+{
+    if ((idx + 4U) >= raw.size())
+        return false;
+    const std::optional<std::uint16_t> first = parseHexUnit4(raw.substr(idx + 1U, 4U));
+    if (!first.has_value())
+        return false;
+    idx += 4U;
+    std::uint32_t cp = *first;
+    if ((cp >= 0xDC00U) && (cp <= 0xDFFFU))
+        return false;
+    if ((cp >= 0xD800U) && (cp <= 0xDBFFU)) {
+        const std::optional<std::uint16_t> second = parseLowSurrogate(raw, idx);
+        if (!second.has_value())
+            return false;
+        const std::uint32_t hi = static_cast<std::uint32_t>(*first) - 0xD800U;
+        const std::uint32_t lo = static_cast<std::uint32_t>(*second) - 0xDC00U;
+        cp                     = 0x10000U + ((hi << 10U) | lo);
+        idx += 6U;
+    }
+    appendUtf8Scalar(cp, out);
+    return true;
+}
+
+/// @brief Decodes a JSON string key body (including `\uXXXX` and surrogate pairs) into UTF-8.
 /// @param[in] raw Raw key content bytes inside quotes.
 /// @param[out] out Decoded UTF-8 key string.
-/// @return `true` when decoded cleanly, `false` on malformed escape.
+/// @return `true` when decoded cleanly, `false` on malformed escape or lone surrogate.
 /// @throws std::bad_alloc when growing `out` fails.
-/// @satisfies JSON-005-03
+/// @satisfies JSON-005-09
 [[nodiscard]] bool decodeKeyEscapes(std::string_view raw, std::string& out)
 {
     out.clear();
     out.reserve(raw.size());
     static constexpr std::string_view kSimple { "\"\\/bfnrt" };
+    static constexpr std::string_view kVals { "\"\\/\b\f\n\r\t" };
     for (std::size_t i = 0; i < raw.size(); ++i) {
         if (raw[i] != '\\') {
             out.push_back(raw[i]);
@@ -89,14 +186,10 @@ namespace detail {
             return false;
         const char esc = raw[++i];
         if (esc == 'u') {
-            if (i + 4 >= raw.size())
+            if (!decodeUnicodeEscape(raw, i, out))
                 return false;
-            out.append("\\u");
-            out.append(raw.substr(i + 1, 4));
-            i += 4;
             continue;
         }
-        static constexpr std::string_view kVals { "\"\\/\b\f\n\r\t" };
         const std::size_t idx = kSimple.find(esc);
         if (idx == std::string_view::npos)
             return false;
@@ -178,17 +271,19 @@ private:
         node.kind         = NodeKind::String;
         const Value* minN = schema.find("minLength");
         if (minN != nullptr) {
-            if (!minN->isInteger() || (minN->asNumber() < 0.0))
+            const std::optional<std::size_t> minLen = minN->tryAsSizeT();
+            if (!minLen.has_value())
                 return std::unexpected(
                     ConstraintError { ConstraintErrorCode::InvalidSchema, "minLength must be a non-negative integer" });
-            node.minLen = static_cast<std::size_t>(minN->asNumber());
+            node.minLen = *minLen;
         }
         const Value* maxN = schema.find("maxLength");
         if (maxN != nullptr) {
-            if (!maxN->isInteger() || (maxN->asNumber() < 0.0))
+            const std::optional<std::size_t> maxLen = maxN->tryAsSizeT();
+            if (!maxLen.has_value())
                 return std::unexpected(
                     ConstraintError { ConstraintErrorCode::InvalidSchema, "maxLength must be a non-negative integer" });
-            node.maxLen = static_cast<std::size_t>(maxN->asNumber());
+            node.maxLen = *maxLen;
         }
         if (node.maxLen.has_value() && (node.minLen > *node.maxLen))
             return std::unexpected(
@@ -240,17 +335,19 @@ private:
         node.kind         = NodeKind::Array;
         const Value* minN = schema.find("minItems");
         if (minN != nullptr) {
-            if (!minN->isInteger() || (minN->asNumber() < 0.0))
+            const std::optional<std::size_t> minLen = minN->tryAsSizeT();
+            if (!minLen.has_value())
                 return std::unexpected(
                     ConstraintError { ConstraintErrorCode::InvalidSchema, "minItems must be a non-negative integer" });
-            node.minLen = static_cast<std::size_t>(minN->asNumber());
+            node.minLen = *minLen;
         }
         const Value* maxN = schema.find("maxItems");
         if (maxN != nullptr) {
-            if (!maxN->isInteger() || (maxN->asNumber() < 0.0))
+            const std::optional<std::size_t> maxLen = maxN->tryAsSizeT();
+            if (!maxLen.has_value())
                 return std::unexpected(
                     ConstraintError { ConstraintErrorCode::InvalidSchema, "maxItems must be a non-negative integer" });
-            node.maxLen = static_cast<std::size_t>(maxN->asNumber());
+            node.maxLen = *maxLen;
         }
         if (node.maxLen.has_value() && (node.minLen > *node.maxLen))
             return std::unexpected(ConstraintError { ConstraintErrorCode::InvalidSchema, "minItems exceeds maxItems" });
@@ -439,7 +536,12 @@ private:
     {
         if (!refN.isString())
             return std::unexpected(ConstraintError { ConstraintErrorCode::InvalidSchema, "$ref must be a string" });
-        const std::string& refStr                                        = refN.asString();
+        const std::string& refStr = refN.asString();
+        for (const std::string& active : m_activeRefs) {
+            if (active == refStr)
+                return std::unexpected(ConstraintError {
+                    ConstraintErrorCode::InvalidSchema, "Cyclic unproductive $ref '" + refStr + "'" });
+        }
         const std::unordered_map<std::string, NodeId>::const_iterator it = m_refCache.find(refStr);
         if (it != m_refCache.end())
             return it->second;
@@ -449,7 +551,9 @@ private:
                 ConstraintError { ConstraintErrorCode::InvalidSchema, "Unresolved local $ref '" + refStr + "'" });
         const NodeId placeholder = pushNode(SchemaNode { .kind = NodeKind::Any }, out);
         m_refCache.emplace(refStr, placeholder);
+        m_activeRefs.push_back(refStr);
         const std::expected<NodeId, ConstraintError> compiled = compileNode(*target, depth + 1, out);
+        m_activeRefs.pop_back();
         if (!compiled)
             return std::unexpected(compiled.error());
         out[placeholder] = out[*compiled];
@@ -560,6 +664,25 @@ private:
         return pushNode(SchemaNode { .kind = NodeKind::Any }, out);
     }
 
+    /// @brief Returns `true` when `$ref` appears alongside unsupported sibling keywords.
+    /// @param[in] schema Parsed schema object.
+    /// @return `true` if any conflicting sibling keyword is present.
+    /// @throws None (noexcept).
+    [[nodiscard]] static bool hasDisallowedRefSiblings(const Value& schema) noexcept
+    {
+        return (schema.find("const") != nullptr) || (schema.find("enum") != nullptr) || (schema.find("type") != nullptr)
+            || (schema.find("anyOf") != nullptr) || (schema.find("oneOf") != nullptr);
+    }
+
+    /// @brief Returns `true` when a schema object declares `anyOf` or `oneOf`.
+    /// @param[in] schema Parsed schema object.
+    /// @return `true` when either combinator key is present.
+    /// @throws None (noexcept).
+    [[nodiscard]] static bool hasAnyOrOneOf(const Value& schema) noexcept
+    {
+        return (schema.find("anyOf") != nullptr) || (schema.find("oneOf") != nullptr);
+    }
+
     /// @brief Compiles an arbitrary schema object recursively with cycle/depth checks.
     /// @param[in] schema Parsed schema value.
     /// @param[in] depth Current nesting depth.
@@ -576,22 +699,37 @@ private:
             return std::unexpected(
                 ConstraintError { ConstraintErrorCode::InvalidSchema, "Schema must be a JSON object" });
         const Value* refN = schema.find("$ref");
-        if (refN != nullptr)
+        if (refN != nullptr) {
+            if (hasDisallowedRefSiblings(schema))
+                return std::unexpected(ConstraintError {
+                    ConstraintErrorCode::UnsupportedSchema, "$ref combined with sibling keywords is unsupported" });
             return compileRefNode(*refN, depth, out);
-        if ((schema.find("const") != nullptr) || (schema.find("enum") != nullptr))
+        }
+        if ((schema.find("const") != nullptr) || (schema.find("enum") != nullptr)) {
+            if (hasAnyOrOneOf(schema))
+                return std::unexpected(ConstraintError {
+                    ConstraintErrorCode::UnsupportedSchema, "const/enum combined with anyOf/oneOf is unsupported" });
             return compileLiteralNode(schema, out);
-        const Value* unionN = (schema.find("anyOf") != nullptr) ? schema.find("anyOf") : schema.find("oneOf");
-        if (unionN != nullptr)
+        }
+        if (schema.find("oneOf") != nullptr)
+            return std::unexpected(ConstraintError {
+                ConstraintErrorCode::UnsupportedSchema, "oneOf exact-exclusivity constraint is unsupported" });
+        const Value* unionN = schema.find("anyOf");
+        if (unionN != nullptr) {
+            if (schema.find("type") != nullptr)
+                return std::unexpected(ConstraintError {
+                    ConstraintErrorCode::UnsupportedSchema, "anyOf combined with sibling type is unsupported" });
             return compileUnionNode(*unionN, depth, out);
+        }
         const Value* typeN = schema.find("type");
-        if (typeN != nullptr)
-            return compileTypeKeyword(*typeN, schema, depth, out);
-        return compileInferredType(schema, depth, out);
+        return (typeN != nullptr) ? compileTypeKeyword(*typeN, schema, depth, out)
+                                  : compileInferredType(schema, depth, out);
     }
 
     const Value& m_rootDoc; ///< Root document for local `$ref` lookup.
     std::size_t m_maxDepth { 32 }; ///< Maximum compilation depth.
     std::unordered_map<std::string, NodeId> m_refCache; ///< Resolved local `$ref` cache.
+    std::vector<std::string> m_activeRefs; ///< Active `$ref` expansion stack for cycle detection.
 };
 
 } // namespace detail

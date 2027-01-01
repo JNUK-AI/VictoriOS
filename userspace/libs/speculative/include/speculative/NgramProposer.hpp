@@ -300,7 +300,7 @@ private:
     MapTable m_map; ///< Bounded FNV-1a index for `MapK`.
     Sam m_sam; ///< Bounded online Suffix Automaton for `Sam`.
     std::size_t m_maxEntries { defaultMaxMapEntries }; ///< Entry cap for `m_map`.
-    ProposerStats m_stats {}; ///< Cumulative proposal/acceptance counters.
+    mutable ProposerStats m_stats {}; ///< Cumulative proposal/acceptance counters.
 };
 
 } // namespace speculative

@@ -266,6 +266,11 @@ TEST(VotedIpcProxyTest, SimplexFallbackHandlesZeroAndTwoStandbysCleanly)
     EXPECT_EQ(pMask, static_cast<uint8_t>(1U << 2U));
     EXPECT_EQ(p2.stateOf(2U), VotedReplicaState::SimplexSafe);
     EXPECT_EQ(p2.stateOf(3U), VotedReplicaState::HotStandby);
+    EXPECT_EQ(p2.selectHealthyOwnerCandidate(), 2U);
+    EXPECT_FALSE(p2.transferHardwareOwner(0U));
+    EXPECT_TRUE(p2.transferHardwareOwner(2U));
+    EXPECT_EQ(p2.hardwareOwnerSlot(), 2U);
+    EXPECT_EQ(p2.buildCallPlan(static_cast<uint64_t>(NetOp::NicStatus), nullptr, 0U, 0, false).hardwareOwnerSlot, 2U);
     EXPECT_EQ(t2.findGroup(4U)->replicas[2].role, ReplicaRole::SimplexSafe);
     EXPECT_EQ(t2.findGroup(4U)->replicas[3].role, ReplicaRole::HotStandby);
     EXPECT_EQ(p2.buildCallPlan(static_cast<uint64_t>(NetOp::Bind), nullptr, 0U, 0, false).voterCount, 1U);
@@ -323,6 +328,9 @@ TEST(VotedIpcProxyTest, ClassifiesNetBufferSlicesAndCopiesRegions)
     EXPECT_EQ(sendSlice.dataBytes, 64U);
     EXPECT_TRUE(VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::Bind), 0LL).usePath);
     EXPECT_TRUE(VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::Bind), -1LL).empty());
+    EXPECT_TRUE(VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::Accept), -1LL).empty());
+    EXPECT_TRUE(VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::SockName), -1LL).empty());
+    EXPECT_TRUE(VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::PeerName), -1LL).empty());
     const IpcBufSlice recvRep = VotedIpcProxy::classifyNetReplySlice(static_cast<uint64_t>(NetOp::RecvFrom), 32LL);
     EXPECT_TRUE(recvRep.usePath);
     EXPECT_EQ(recvRep.dataBytes, 32U);

@@ -5,9 +5,64 @@
 #include "json/Parser.hpp"
 #include "json/Serializer.hpp"
 
+#include <limits>
+
 namespace lineedit {
 
 namespace {
+
+/// @brief Maximum visit count stored so signed serialisation and ranking stay bounded.
+constexpr std::uint64_t kMaxVisits { static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) };
+
+/// @brief Compute saturating non-negative age `nowSeconds - lastVisitSeconds`.
+/// @param[in] nowSeconds Current epoch timestamp in seconds (`s`).
+/// @param[in] lastVisitSeconds Stored visit timestamp in seconds (`s`).
+/// @return Non-negative age clamped to `INT64_MAX`.
+/// @satisfies VICTORIOS-LINEEDIT-013
+[[nodiscard]] std::int64_t saturatingAge(std::int64_t nowSeconds, std::int64_t lastVisitSeconds) noexcept
+{
+    if (nowSeconds <= lastVisitSeconds) {
+        return 0;
+    }
+    const std::uint64_t diff { static_cast<std::uint64_t>(nowSeconds) - static_cast<std::uint64_t>(lastVisitSeconds) };
+    return (diff > kMaxVisits) ? std::numeric_limits<std::int64_t>::max() : static_cast<std::int64_t>(diff);
+}
+
+/// @brief Compute saturating signed multiplication for frecency ranking.
+/// @param[in] lhs Match score.
+/// @param[in] rhs Positive decay multiplier (`1`, `2`, or `4`).
+/// @return Product clamped to `[INT64_MIN, INT64_MAX]`.
+/// @satisfies VICTORIOS-LINEEDIT-013
+[[nodiscard]] std::int64_t saturatingMulPositive(std::int64_t lhs, std::int64_t rhs) noexcept
+{
+    constexpr std::int64_t kMax { std::numeric_limits<std::int64_t>::max() };
+    constexpr std::int64_t kMin { std::numeric_limits<std::int64_t>::min() };
+    if (rhs <= 0) {
+        return 0;
+    }
+    if (lhs > (kMax / rhs)) {
+        return kMax;
+    }
+    if (lhs < (kMin / rhs)) {
+        return kMin;
+    }
+    return lhs * rhs;
+}
+
+/// @brief Compute saturating signed addition of a rank base and non-negative visits.
+/// @param[in] base Weighted match score.
+/// @param[in] visits Non-negative visit count (`<= INT64_MAX`).
+/// @return Sum clamped to `INT64_MAX`.
+/// @satisfies VICTORIOS-LINEEDIT-013
+[[nodiscard]] std::int64_t saturatingAddVisits(std::int64_t base, std::uint64_t visits) noexcept
+{
+    constexpr std::int64_t kMax { std::numeric_limits<std::int64_t>::max() };
+    const std::int64_t safeVisits { static_cast<std::int64_t>((visits > kMaxVisits) ? kMaxVisits : visits) };
+    if (base > (kMax - safeVisits)) {
+        return kMax;
+    }
+    return base + safeVisits;
+}
 
 /// @brief Compute a frecency decay multiplier based on age in seconds (`s`).
 /// @param[in] ageSeconds Non-negative age since last visit.
@@ -40,7 +95,9 @@ void FrecencyStore::recordVisit(std::string_view path, std::int64_t nowSeconds)
     }
     for (FrecencyEntry& entry : m_entries) {
         if (entry.path == path) {
-            ++entry.visits;
+            if (entry.visits < kMaxVisits) {
+                ++entry.visits;
+            }
             entry.lastVisitSeconds = nowSeconds;
             return;
         }
@@ -61,8 +118,9 @@ std::optional<std::string_view> FrecencyStore::queryBest(std::string_view query,
         if (!match.has_value()) {
             continue;
         }
-        const std::int64_t age { (nowSeconds > entry.lastVisitSeconds) ? (nowSeconds - entry.lastVisitSeconds) : 0 };
-        const std::int64_t rank { (*match) * recencyMultiplier(age) + static_cast<std::int64_t>(entry.visits) };
+        const std::int64_t age { saturatingAge(nowSeconds, entry.lastVisitSeconds) };
+        const std::int64_t weighted { saturatingMulPositive(*match, recencyMultiplier(age)) };
+        const std::int64_t rank { saturatingAddVisits(weighted, entry.visits) };
         if (rank > bestRank) {
             bestRank  = rank;
             bestEntry = &entry;

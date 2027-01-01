@@ -83,19 +83,25 @@ public:
         m_initialized = false;
         if ((mmioBase == 0U) || (dmaVirt == nullptr))
             return XhciStatus::InvalidArgument;
-        m_mmioBase          = mmioBase;
-        m_opBase            = Mmio::read32(mmioBase, kCapRegCapLength) & 0xFFU;
-        m_rtBase            = Mmio::read32(mmioBase, kCapRegRtsoff) & ~0x1FU;
-        m_dbBase            = Mmio::read32(mmioBase, kCapRegDboff) & ~0x3U;
-        const uint32_t hcs  = Mmio::read32(mmioBase, kCapRegHcsParams1);
-        const uint32_t hcs2 = Mmio::read32(mmioBase, kCapRegHcsParams2);
-        const uint32_t hcc  = Mmio::read32(mmioBase, kCapRegHccParams1);
+        const uint32_t rawCapLen = Mmio::read32(mmioBase, kCapRegCapLength);
+        const uint32_t rawRtsoff = Mmio::read32(mmioBase, kCapRegRtsoff);
+        const uint32_t rawDboff  = Mmio::read32(mmioBase, kCapRegDboff);
+        const uint32_t hcs       = Mmio::read32(mmioBase, kCapRegHcsParams1);
+        const uint32_t hcs2      = Mmio::read32(mmioBase, kCapRegHcsParams2);
+        const uint32_t hcc       = Mmio::read32(mmioBase, kCapRegHccParams1);
+        const uint8_t maxSlots   = decodeMaxSlots(hcs);
+        if ((maxSlots == 0U) || !validateXhciMmioOffsets(rawCapLen, rawRtsoff, rawDboff, maxSlots))
+            return XhciStatus::InvalidArgument;
+        m_mmioBase = mmioBase;
+        m_opBase   = rawCapLen & 0xFFU;
+        m_rtBase   = rawRtsoff;
+        m_dbBase   = rawDboff;
         if (!validateXhciDmaLayout(dmaPhys, kXhciDmaBytes, hcc))
             return XhciStatus::DmaLayoutError;
         m_scratchpadCount = decodeMaxScratchpadBuffers(hcs2);
         if (!validateScratchpadPool(scratchpad, m_scratchpadCount, hcc))
             return XhciStatus::DmaLayoutError;
-        m_maxSlots = decodeMaxSlots(hcs);
+        m_maxSlots = maxSlots;
         m_maxPorts = decodeMaxPorts(hcs, m_opBase);
         if (!haltAndReset())
             return XhciStatus::Timeout;
@@ -260,7 +266,7 @@ public:
 
 private:
     /// @brief Byte offset of the Command Ring inside the `4 kB` `DMA` pool.
-    static constexpr size_t kCmdRingOffset = 0x0400U;
+    static constexpr size_t kCmdRingOffset = usb::generic::xhci::kCmdRingOffset;
     /// @brief Byte offset of the Event Ring inside the `4 kB` `DMA` pool.
     static constexpr size_t kEvtRingOffset = 0x0600U;
     /// @brief Byte offset of the Event Ring Segment Table inside the `4 kB` `DMA` pool.

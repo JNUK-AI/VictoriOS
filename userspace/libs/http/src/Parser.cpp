@@ -146,18 +146,64 @@ struct ChunkScanResult {
     return std::nullopt;
 }
 
-/// @brief Parses a hex chunk-size token (ignoring optional `;chunk-ext`).
-/// @param[in] line Chunk-size line excluding trailing CRLF.
-/// @return Parsed chunk byte count, or `std::nullopt` when malformed or overflowing `std::size_t`.
+/// @brief Returns `true` when `line` contains no `NUL` or disallowed ASCII control characters.
+/// @param[in] line Wire bytes to inspect.
+/// @return `true` when safe (allows horizontal tab `0x09` and printable or obs-text bytes only).
+/// @throws None (noexcept).
+/// @satisfies HTTP-002-02
+[[nodiscard]] bool hasNoDisallowedCtl(std::string_view line) noexcept
+{
+    for (const char ch : line) {
+        const auto b = static_cast<unsigned char>(ch);
+        if (((b < 0x20U) && (b != '\t')) || (b == 0x7FU))
+            return false;
+    }
+    return true;
+}
+
+/// @brief Returns `true` when every byte of `target` is RFC 9110 `VCHAR` (`0x21..0x7E`).
+/// @param[in] target Request target token.
+/// @return `true` when non-empty and strictly `VCHAR`.
+/// @throws None (noexcept).
+/// @satisfies HTTP-002-02
+[[nodiscard]] bool isValidRequestTarget(std::string_view target) noexcept
+{
+    if (target.empty())
+        return false;
+    for (const char ch : target) {
+        const auto b = static_cast<unsigned char>(ch);
+        if ((b < 0x21U) || (b > 0x7EU))
+            return false;
+    }
+    return true;
+}
+
+/// @brief Extracts the hexadecimal chunk-size prefix before any `;` extension and trims trailing whitespace.
+/// @param[in] line Raw chunk-size header line excluding `CRLF`.
+/// @return Trimmed hexadecimal prefix view.
+/// @throws None (noexcept).
+/// @satisfies HTTP-005-02
+[[nodiscard]] std::string_view trimChunkHexPrefix(std::string_view line) noexcept
+{
+    const std::size_t semi   = line.find(';');
+    std::string_view hexPart = (semi == std::string_view::npos) ? line : line.substr(0, semi);
+    while (!hexPart.empty() && ((hexPart.back() == ' ') || (hexPart.back() == '\t')))
+        hexPart.remove_suffix(1U);
+    return hexPart;
+}
+
+/// @brief Parses one strict hexadecimal chunk-size header line with overflow checks.
+/// @param[in] line Raw chunk-size line excluding `CRLF`.
+/// @return Parsed chunk payload size in bytes, or `std::nullopt` when invalid.
 /// @throws None (noexcept).
 /// @satisfies HTTP-001-02
 [[nodiscard]] std::optional<std::size_t> parseChunkSizeLine(std::string_view line) noexcept
 {
-    if (line.empty() || (line.size() > maxChunkSizeLineBytes) || (line.find_first_of("\r\n") != std::string_view::npos))
+    if (line.empty() || (line.size() > maxChunkSizeLineBytes) || !hasNoDisallowedCtl(line)
+        || (line.find_first_of("\r\n") != std::string_view::npos))
         return std::nullopt;
-    const std::size_t semi   = line.find(';');
-    std::string_view hexPart = (semi == std::string_view::npos) ? line : trimOws(line.substr(0, semi));
-    if (hexPart.empty())
+    const std::string_view hexPart = trimChunkHexPrefix(line);
+    if (hexPart.empty() || !hexDigitValue(static_cast<unsigned char>(hexPart.front())).has_value())
         return std::nullopt;
     std::size_t value = 0;
     for (const char raw : hexPart) {
@@ -211,7 +257,7 @@ struct ChunkScanResult {
 /// @param[in] pos Byte cursor immediately after the terminating `0\r\n` line.
 /// @return Final `ChunkScanResult`.
 /// @throws None (noexcept).
-/// @satisfies HTTP-002-02
+/// @satisfies HTTP-005-02
 [[nodiscard]] ChunkScanResult scanChunkedTrailers(std::string_view bodyView, std::size_t pos) noexcept
 {
     const std::size_t trailerStart = pos;
@@ -229,8 +275,8 @@ struct ChunkScanResult {
         if (trailerLine.empty())
             return ChunkScanResult { FramingStatus::Complete, pos, std::nullopt };
         const std::size_t colon = trailerLine.find(':');
-        if ((trailerLine.find_first_of("\r\n") != std::string_view::npos) || (colon == std::string_view::npos)
-            || (colon == 0) || !isValidToken(trailerLine.substr(0, colon))) {
+        if (!hasNoDisallowedCtl(trailerLine) || (trailerLine.find_first_of("\r\n") != std::string_view::npos)
+            || (colon == std::string_view::npos) || (colon == 0) || !isValidToken(trailerLine.substr(0, colon))) {
             return ChunkScanResult { FramingStatus::Invalid, 0, ParseErrorCode::MalformedChunkedBody };
         }
     }
@@ -244,7 +290,7 @@ struct ChunkScanResult {
 /// @param[out] decodedOut Optional output string receiving decoded payload bytes.
 /// @return `ChunkScanResult` indicating completeness, consumed bytes, or error.
 /// @throws std::bad_alloc when appending to `decodedOut` fails.
-/// @satisfies HTTP-002-02
+/// @satisfies HTTP-005-02
 [[nodiscard]] ChunkScanResult scanChunkedBody(
     std::string_view bodyView, std::size_t maxBody, std::string* decodedOut) noexcept(false)
 {
@@ -300,7 +346,7 @@ struct HeaderFramingState {
     const std::string_view methodToken  = requestLine.substr(0, sp1);
     const std::string_view targetToken  = requestLine.substr(sp1 + 1, sp2 - sp1 - 1);
     const std::string_view versionToken = requestLine.substr(sp2 + 1);
-    if (!isValidToken(methodToken) || targetToken.empty())
+    if (!isValidToken(methodToken) || !isValidRequestTarget(targetToken) || !hasNoDisallowedCtl(requestLine))
         return std::unexpected(ParseErrorCode::MalformedRequestLine);
     if (versionToken != "HTTP/1.1")
         return std::unexpected(ParseErrorCode::UnsupportedHttpVersion);
@@ -346,7 +392,7 @@ struct HeaderFramingState {
 [[nodiscard]] std::expected<ParsedHeaderField, ParseErrorCode> parseHeaderLine(
     std::string_view line, HeaderFramingState& state) noexcept
 {
-    if (line.find_first_of("\r\n") != std::string_view::npos)
+    if (!hasNoDisallowedCtl(line) || (line.find_first_of("\r\n") != std::string_view::npos))
         return std::unexpected(ParseErrorCode::MalformedHeader);
     const std::size_t colon = line.find(':');
     if ((colon == std::string_view::npos) || (colon == 0))

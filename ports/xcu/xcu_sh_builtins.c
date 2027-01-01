@@ -177,10 +177,15 @@ static int sh_builtin_set(int argc, char** argv)
         const char* a = argv[i];
         if (strcmp(a, "--") == 0) {
             ++i;
+            int oldCount  = g_sh.posCount;
             g_sh.posCount = 0;
             while (i < argc && g_sh.posCount < SH_MAX_POS) {
                 free(g_sh.posArgs[g_sh.posCount]);
                 g_sh.posArgs[g_sh.posCount++] = strdup(argv[i++]);
+            }
+            for (int k = g_sh.posCount; k < oldCount; ++k) {
+                free(g_sh.posArgs[k]);
+                g_sh.posArgs[k] = NULL;
             }
             return 0;
         }
@@ -273,15 +278,48 @@ int sh_run_builtin(int argc, char** argv, int* handled)
         return 0;
     }
     if (strcmp(cmd, "readonly") == 0) {
+        int rc = 0;
         for (int i = 1; i < argc; ++i) {
-            char* eq = strchr(argv[i], '=');
+            char* eq        = strchr(argv[i], '=');
+            const char* key = argv[i];
             if (eq != NULL) {
                 *eq = '\0';
-                sh_set_var(argv[i], eq + 1, 0);
+            }
+            int found = -1;
+            for (int v = 0; v < g_sh.varCount; ++v) {
+                if (strcmp(g_sh.vars[v].name, key) == 0) {
+                    found = v;
+                    break;
+                }
+            }
+            if (eq != NULL) {
+                if (found >= 0 && g_sh.vars[found].readonly) {
+                    fprintf(stderr, "sh: %s: readonly variable\n", key);
+                    rc = 1;
+                } else {
+                    sh_set_var(key, eq + 1, 0);
+                    for (int v = 0; v < g_sh.varCount; ++v) {
+                        if (strcmp(g_sh.vars[v].name, key) == 0) {
+                            g_sh.vars[v].readonly = 1;
+                            break;
+                        }
+                    }
+                }
                 *eq = '=';
+            } else {
+                if (found < 0) {
+                    const char* envVal = getenv(key);
+                    sh_set_var(key, envVal != NULL ? envVal : "", 0);
+                }
+                for (int v = 0; v < g_sh.varCount; ++v) {
+                    if (strcmp(g_sh.vars[v].name, key) == 0) {
+                        g_sh.vars[v].readonly = 1;
+                        break;
+                    }
+                }
             }
         }
-        return 0;
+        return rc;
     }
     if (strcmp(cmd, "unset") == 0) {
         for (int i = 1; i < argc; ++i)
@@ -292,10 +330,14 @@ int sh_run_builtin(int argc, char** argv, int* handled)
         int n = (argc > 1) ? (int)strtol(argv[1], NULL, 10) : 1;
         if (n < 0 || n > g_sh.posCount)
             return 1;
-        for (int i = 0; i < n; ++i)
+        for (int i = 0; i < n; ++i) {
             free(g_sh.posArgs[i]);
+            g_sh.posArgs[i] = NULL;
+        }
         for (int i = n; i < g_sh.posCount; ++i)
             g_sh.posArgs[i - n] = g_sh.posArgs[i];
+        for (int i = g_sh.posCount - n; i < g_sh.posCount; ++i)
+            g_sh.posArgs[i] = NULL;
         g_sh.posCount -= n;
         return 0;
     }

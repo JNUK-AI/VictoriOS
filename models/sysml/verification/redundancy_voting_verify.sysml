@@ -237,7 +237,7 @@ package VictoriosRedundancyVotingVerify {
             subsystem = "Redundancy";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/sys/VotedVfsProxy.hpp, kernel/KernelVotedVfs.cpp, kernel/KernelVotedVfsOutbound.cpp, kernel/KernelVotedVfsLifecycle.cpp, kernel/KernelReliability.hpp, kernel/KernelEdacScrub.cpp, kernel/KernelVotedIpcLifecycle.cpp";
+            component = "include/victorios/sys/VotedVfsProxy.hpp, include/victorios/sys/VotedVfsOutboundLog.hpp, kernel/KernelVotedVfs.cpp, kernel/KernelVotedVfsOutbound.cpp, kernel/KernelVotedVfsLifecycle.cpp, kernel/KernelReliability.hpp, kernel/KernelEdacScrub.cpp, kernel/KernelVotedIpcLifecycle.cpp";
             smtProof = "verification/smt/redundancy_quorum_proof.py";
             bmcProof = "verification/bmc/voted_vfs_proxy_bmc.cpp";
             tlaModel = "verification/tla/RedundancyGroup.tla";
@@ -454,6 +454,63 @@ package VictoriosRedundancyVotingVerify {
         }
         objective {
             verify requirement req : LiveVotedVfsAndEdacContainmentLeaf11;
+        }
+    }
+
+    verification def TraceRedund00512 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-12 to VotedVfsOutboundLog.hpp replay log types. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-12";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/VotedVfsOutboundLog.hpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/voted_vfs_proxy_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/host/VotedVfsProxyTest.cpp";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf12;
+        }
+    }
+
+    verification def TraceRedund00513 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-13 to VotedVfsOutboundLog.hpp staged write log types. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-13";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/sys/VotedVfsOutboundLog.hpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/voted_vfs_proxy_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/host/VotedVfsProxyTest.cpp";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf13;
+        }
+    }
+
+    verification def TraceRedund00514 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-14 to KernelVotedVfsOutbound.cpp locking and write flush. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-005-14";
+            parentRequirementId = "VICTORIOS-REDUND-005";
+            subsystem = "Redundancy";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedVfsOutbound.cpp";
+            smtProof = "verification/smt/redundancy_quorum_proof.py";
+            bmcProof = "verification/bmc/voted_vfs_proxy_bmc.cpp";
+            tlaModel = "verification/tla/RedundancyGroup.tla";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LiveVotedVfsAndEdacContainmentLeaf14;
         }
     }
 
@@ -813,6 +870,25 @@ package VictoriosRedundancyVotingVerify {
         }
         objective {
             verify requirement req : LivePosixStandbyAndReplayLeaf10;
+        }
+    }
+
+    verification def TraceRedund00711 {
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-11 to KernelVotedPosix.cpp reply slice clearing. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-REDUND-007-11";
+            parentRequirementId = "VICTORIOS-REDUND-007";
+            subsystem = "Redundancy";
+            status = "runtime";
+            targetPhase = "Phase 2";
+            component = "kernel/KernelVotedPosix.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_fault_injection.py";
+        }
+        objective {
+            verify requirement req : LivePosixStandbyAndReplayLeaf11;
         }
     }
 

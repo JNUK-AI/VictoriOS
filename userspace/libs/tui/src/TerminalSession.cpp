@@ -39,12 +39,15 @@ void handleResizeSignal(int sig) noexcept
         resizeFlagSlot() = 1;
 }
 
-/// @brief Handle `SIGINT` and `SIGTERM` asynchronously.
+/// @brief Managed terminal signals saved on entry and restored on exit.
+constexpr int kManagedSignals[6] { SIGWINCH, SIGINT, SIGTERM, SIGQUIT, SIGTSTP, SIGPIPE };
+
+/// @brief Handle `SIGINT`, `SIGTERM`, `SIGQUIT`, and `SIGTSTP` asynchronously.
 /// @param sig Signal number.
 /// @satisfies TUI-003-01
 void handleTermSignal(int sig) noexcept
 {
-    if ((sig == SIGINT) || (sig == SIGTERM))
+    if ((sig == SIGINT) || (sig == SIGTERM) || (sig == SIGQUIT) || (sig == SIGTSTP))
         termFlagSlot() = 1;
 }
 
@@ -75,22 +78,50 @@ TerminalSession::~TerminalSession() noexcept
     restore();
 }
 
-/// @brief Install terminal resize and exit handlers.
+/// @brief Install terminal resize, stop, termination, and `SIGPIPE` handlers while saving prior state.
 void TerminalSession::installSignalHandlers() noexcept
 {
-    struct sigaction resizeAct {};
-    resizeAct.sa_handler = &handleResizeSignal;
-    sigemptyset(&resizeAct.sa_mask);
-    if (::sigaction(SIGWINCH, &resizeAct, nullptr) != 0)
+    static_assert(sizeof(struct sigaction) <= 160U, "sigaction must fit in opaque storage");
+    if (m_hasSavedSignals)
         return;
 
-    struct sigaction termAct {};
-    termAct.sa_handler = &handleTermSignal;
-    sigemptyset(&termAct.sa_mask);
-    if (::sigaction(SIGINT, &termAct, nullptr) != 0)
+    struct sigaction prev {};
+    std::size_t savedCount = 0U;
+    for (std::size_t i = 0U; i < 6U; ++i) {
+        struct sigaction next {};
+        sigemptyset(&next.sa_mask);
+        if (kManagedSignals[i] == SIGWINCH)
+            next.sa_handler = &handleResizeSignal;
+        else if (kManagedSignals[i] == SIGPIPE)
+            next.sa_handler = SIG_IGN;
+        else
+            next.sa_handler = &handleTermSignal;
+        if (::sigaction(kManagedSignals[i], &next, &prev) != 0)
+            break;
+        std::memcpy(m_savedSigActions + (i * 160U), &prev, sizeof(prev));
+        ++savedCount;
+    }
+    m_hasSavedSignals = (savedCount == 6U);
+    if (!m_hasSavedSignals) {
+        for (std::size_t i = savedCount; i > 0U; --i) {
+            std::memcpy(&prev, m_savedSigActions + ((i - 1U) * 160U), sizeof(prev));
+            (void)::sigaction(kManagedSignals[i - 1U], &prev, nullptr);
+        }
+    }
+}
+
+/// @brief Restore previously saved POSIX signal dispositions cleanly.
+void TerminalSession::restoreSignalHandlers() noexcept
+{
+    if (!m_hasSavedSignals)
         return;
-    if (::sigaction(SIGTERM, &termAct, nullptr) != 0)
-        return;
+
+    struct sigaction prev {};
+    for (std::size_t i = 0U; i < 6U; ++i) {
+        std::memcpy(&prev, m_savedSigActions + (i * 160U), sizeof(prev));
+        (void)::sigaction(kManagedSignals[i], &prev, nullptr);
+    }
+    m_hasSavedSignals = false;
 }
 
 /// @brief Enter raw terminal mode safely.
@@ -115,13 +146,14 @@ bool TerminalSession::enter() noexcept
     m_hasSavedTermios = true;
 
     termios raw = saved;
-    raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO);
+    raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO | ISIG);
     raw.c_iflag &= ~static_cast<tcflag_t>(IXON | ICRNL);
     raw.c_cc[VMIN]  = 0U;
     raw.c_cc[VTIME] = 0U;
 
     if (::tcsetattr(m_inputFd, TCSANOW, &raw) != 0) {
         m_hasSavedTermios = false;
+        restoreSignalHandlers();
         return false;
     }
 
@@ -143,6 +175,7 @@ void TerminalSession::restore() noexcept
             m_hasSavedTermios = false;
         writeControlBestEffort(m_outputFd, "\x1b[0m\x1b[?25h\n");
     }
+    restoreSignalHandlers();
     m_active = false;
 }
 

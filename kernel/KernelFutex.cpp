@@ -23,7 +23,7 @@ int64_t handleCapRevoke(
     }
     if (outcome.destroySharedRegion && (st.activePageBackend != nullptr)) {
         victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
-        (void)st.sharedRegions.destroy(outcome.sharedObjectId, *st.activePageBackend);
+        (void)st.sharedRegions.reapZeroRefRegions(*st.activePageBackend);
     }
     return 0LL;
 }
@@ -109,12 +109,13 @@ int64_t tryBlockOnFutex(victorios::sched::ThreadControlBlock* cur, const victori
     if ((frame->arg3 & 1ULL) != 0ULL) {
         cur->absRealDeadlineNs = frame->arg2;
     }
-    cur->futexKey          = phys;
-    cur->futexEnqueueSeq   = ++st.futexSeqCounter;
-    cur->sleepDeadlineTick = (relTicks == UINT64_MAX) ? 0ULL : (st.timerTicks + relTicks);
-    cur->wakeTimedOut      = false;
-    cur->wakeInterrupted   = false;
-    cur->wakeReeval        = false;
+    cur->futexKey        = phys;
+    cur->futexEnqueueSeq = ++st.futexSeqCounter;
+    cur->sleepDeadlineTick
+        = (relTicks == UINT64_MAX) ? 0ULL : victorios::ipc::saturatingAddTicks(st.timerTicks, relTicks);
+    cur->wakeTimedOut    = false;
+    cur->wakeInterrupted = false;
+    cur->wakeReeval      = false;
     (void)st.scheduler.blockThread(cur);
     return 1LL;
 }
@@ -185,9 +186,10 @@ int64_t handleFutexWait(victorios::sched::ThreadControlBlock* cur, const victori
             cur->absRealDeadlineNs = 0ULL;
         }
     });
-    KernelState& st         = kernelState();
-    uint64_t relTicks       = ((frame->arg3 & 1ULL) != 0ULL) ? computeAbsRealRemainingTicks(frame->arg2) : frame->arg2;
-    const uint64_t deadline = (relTicks == UINT64_MAX) ? 0ULL : (st.timerTicks + relTicks);
+    KernelState& st   = kernelState();
+    uint64_t relTicks = ((frame->arg3 & 1ULL) != 0ULL) ? computeAbsRealRemainingTicks(frame->arg2) : frame->arg2;
+    const uint64_t deadline
+        = (relTicks == UINT64_MAX) ? 0ULL : victorios::ipc::saturatingAddTicks(st.timerTicks, relTicks);
     for (;;) {
         const int64_t loopTransErr = translateFutexPhys(cur, frame->arg0, phys);
         if (loopTransErr != 0LL) {
@@ -264,9 +266,19 @@ bool dispatchCapAndFutexSyscall(
 {
     switch (static_cast<victorios::abi::SyscallNumber>(frame->syscallNumber)) {
     case victorios::abi::SyscallNumber::CapMint: {
+        if ((frame->arg2 >> 32U) != 0ULL) {
+            outRet = victorios::abi::kErrInvalidArg;
+            return true;
+        }
+        const uint32_t reqRights = static_cast<uint32_t>(frame->arg2);
+        if ((cur != nullptr) && __atomic_load_n(&cur->pledgeLocked, __ATOMIC_ACQUIRE)
+            && ((reqRights & ~__atomic_load_n(&cur->pledgeCapRightsCeiling, __ATOMIC_ACQUIRE)) != 0U)) {
+            outRet = victorios::abi::kErrPerm;
+            return true;
+        }
         victorios::smp::ScopedLockGuard cnodeGuard(kernelState().cnodeLock);
         outRet = victorios::ipc::mintCapabilitySlot(cur != nullptr ? victorios::ipc::asCNode(cur->rootCNode) : nullptr,
-            frame->arg0, frame->arg1, static_cast<uint32_t>(frame->arg2), frame->arg3);
+            frame->arg0, frame->arg1, reqRights, frame->arg3);
         return true;
     }
     case victorios::abi::SyscallNumber::CapRevoke:

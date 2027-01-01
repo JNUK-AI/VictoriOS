@@ -312,8 +312,17 @@ public:
         }
         for (size_t i = 0U; i < sock->backlogCount; ++i) {
             const int32_t pendingId = sock->backlog[i];
-            if ((pendingId >= 0) && (static_cast<size_t>(pendingId) < kMaxLoopbackSockets))
-                m_sockets[static_cast<size_t>(pendingId)] = LoopbackSocket {};
+            if ((pendingId >= 0) && (static_cast<size_t>(pendingId) < kMaxLoopbackSockets)) {
+                LoopbackSocket& pending = m_sockets[static_cast<size_t>(pendingId)];
+                if (pending.peerId >= 0) {
+                    LoopbackSocket* clientPeer = getSocket(pending.peerId);
+                    if (clientPeer != nullptr) {
+                        clientPeer->peerClosed = true;
+                        clientPeer->peerId     = -1;
+                    }
+                }
+                pending = LoopbackSocket {};
+            }
         }
         *sock = LoopbackSocket {};
     }

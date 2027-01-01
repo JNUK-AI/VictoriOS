@@ -43,7 +43,27 @@ bool validateXhciDmaLayout(uint64_t dmaPhys, size_t byteCount, uint32_t hccParam
 /// @satisfies VICTORIOS-DRV-XHCI-002-05
 uint8_t decodeMaxSlots(uint32_t hcsParams1) noexcept
 {
-    return static_cast<uint8_t>(hcsParams1 & 0xFFU);
+    const uint32_t raw = hcsParams1 & 0xFFU;
+    if (raw == 0U)
+        return 0U;
+    return (raw > static_cast<uint32_t>(kMaxDcbaaSlots)) ? kMaxDcbaaSlots : static_cast<uint8_t>(raw);
+}
+
+/// @satisfies VICTORIOS-DRV-XHCI-002-09
+bool validateXhciMmioOffsets(uint32_t rawCapLen, uint32_t rawRtsoff, uint32_t rawDboff, uint8_t maxSlots) noexcept
+{
+    if ((maxSlots == 0U) || (maxSlots > kMaxDcbaaSlots))
+        return false;
+    const uint32_t opBase = rawCapLen & 0xFFU;
+    if ((opBase < 0x20U) || ((opBase & 0x3U) != 0U) || (opBase > (kXhciBar0Bytes - kOpRegPortBase)))
+        return false;
+    const uint32_t opEnd = opBase + kXhciMinWindowBytes;
+    if (((rawRtsoff & 0x1FU) != 0U) || (rawRtsoff < opEnd) || (rawRtsoff > (kXhciBar0Bytes - kXhciMinWindowBytes)))
+        return false;
+    const uint32_t dbBytes = (static_cast<uint32_t>(maxSlots) + 1U) * 4U;
+    if (((rawDboff & 0x3U) != 0U) || (rawDboff < opEnd) || (rawDboff > (kXhciBar0Bytes - dbBytes)))
+        return false;
+    return true;
 }
 
 /// @satisfies VICTORIOS-DRV-XHCI-002-05

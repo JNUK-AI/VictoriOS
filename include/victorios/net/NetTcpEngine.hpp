@@ -129,7 +129,11 @@ protected:
             return victorios::abi::kErrNetUnreach;
         if (data.empty())
             return 0LL;
-        const size_t chunk      = data.size() < kMaxTcpMss ? data.size() : kMaxTcpMss;
+        if (sock.tcpPeerWin == 0U)
+            return victorios::abi::kErrAgain;
+        const size_t mssBound = data.size() < kMaxTcpMss ? data.size() : kMaxTcpMss;
+        const size_t chunk
+            = mssBound < static_cast<size_t>(sock.tcpPeerWin) ? mssBound : static_cast<size_t>(sock.tcpPeerWin);
         const TcpHeaderSpec hdr = makeSocketTcpHdr(sock, sock.tcpSndNxt, sock.tcpRcvNxt,
             static_cast<unsigned char>(
                 static_cast<unsigned int>(kTcpFlagPsh) | static_cast<unsigned int>(kTcpFlagAck)));
@@ -510,8 +514,10 @@ protected:
         if ((static_cast<unsigned int>(seg.flags) & static_cast<unsigned int>(kTcpFlagAck)) != 0U) {
             const uint32_t delta    = static_cast<uint32_t>(seg.ackNum - match.tcpSndUna);
             const uint32_t inflight = static_cast<uint32_t>(match.tcpSndNxt - match.tcpSndUna);
-            if (delta <= inflight)
-                match.tcpSndUna = seg.ackNum;
+            if (delta <= inflight) {
+                match.tcpSndUna  = seg.ackNum;
+                match.tcpPeerWin = seg.window;
+            }
         }
         bool ackNeeded     = false;
         size_t acceptBytes = 0U;

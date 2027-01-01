@@ -274,10 +274,16 @@ inline EfiStatus loadEspFile(EfiHandle imageHandle, victorios::types::NotNull<Ef
 
     uint64_t fileSize = 0ULL;
     status            = queryEspFileSize(file.get(), &fileSize);
-    if (isError(status))
+    if (isError(status)) {
         return status;
-
-    const uint64_t pages          = (fileSize + victorios::elf::kPageSize - 1ULL) / victorios::elf::kPageSize;
+    }
+    if (fileSize > (UINT64_MAX - (victorios::elf::kPageSize - 1ULL))) {
+        return kEfiErrorMask;
+    }
+    const uint64_t pages = (fileSize + victorios::elf::kPageSize - 1ULL) / victorios::elf::kPageSize;
+    if ((pages == 0ULL) || (pages > (SIZE_MAX / victorios::elf::kPageSize))) {
+        return kEfiErrorMask;
+    }
     EfiPhysicalAddress bufferPhys = 0ULL;
     status                        = allocateLoaderPages(bootServices, pages, &bufferPhys);
     if (isError(status))
@@ -302,25 +308,37 @@ inline EfiStatus loadEspFile(EfiHandle imageHandle, victorios::types::NotNull<Ef
 /// @param elfSpan Byte span covering the loaded ELF64 kernel file.
 /// @param span Computed virtual load span of the kernel image.
 /// @param outKernel Kernel image descriptor receiving segment metadata.
+/// @return True when every `PT_LOAD` segment fits in bounds and within `kMaxLoadSegments`.
 /// @satisfies VICTORIOS-BOOT-002-01
-inline void copyKernelSegments(const victorios::types::Span<const uint8_t>& elfSpan,
+inline bool copyKernelSegments(const victorios::types::Span<const uint8_t>& elfSpan,
     const victorios::elf::LoadSpan& span, LoadedKernelImage& outKernel) noexcept
 {
+    bool ok = true;
     victorios::elf::Elf64Parser::forEachLoadSegment(
         elfSpan, [&](const victorios::elf::Elf64ProgramHeader& ph, victorios::types::Span<const uint8_t> payload) {
-            if (!payload.empty() && (ph.vaddr >= span.virtualStart) && (ph.vaddr <= span.virtualEnd)
-                && (payload.size() <= span.virtualEnd - ph.vaddr)) {
+            if (!ok) {
+                return;
+            }
+            if (!payload.empty()) {
+                if ((ph.vaddr < span.virtualStart) || (ph.vaddr > span.virtualEnd)
+                    || (payload.size() > (span.virtualEnd - ph.vaddr))) {
+                    ok = false;
+                    return;
+                }
                 const uint64_t destPhys = outKernel.physBase + (ph.vaddr - span.virtualStart);
                 memcpy(addressToPointer<void*>(destPhys), payload.data(), payload.size());
             }
-            if (outKernel.segmentCount < kMaxLoadSegments) {
-                outKernel.segments[outKernel.segmentCount++] = LoadSegmentDesc {
-                    .vaddr = ph.vaddr,
-                    .memsz = ph.memsz,
-                    .flags = ph.flags,
-                };
+            if (outKernel.segmentCount >= kMaxLoadSegments) {
+                ok = false;
+                return;
             }
+            outKernel.segments[outKernel.segmentCount++] = LoadSegmentDesc {
+                .vaddr = ph.vaddr,
+                .memsz = ph.memsz,
+                .flags = ph.flags,
+            };
         });
+    return ok;
 }
 
 /// @brief Allocate and zero low physical pages for the microkernel ELF64 load span.
@@ -391,7 +409,10 @@ inline EfiStatus loadKernelImage(
         .segments     = {},
         .segmentCount = 0U,
     };
-    copyKernelSegments(elfSpan, span, outKernel);
+    if (!copyKernelSegments(elfSpan, span, outKernel)) {
+        printLine(systemTable, u"[VICTORIOS-UEFI] ERROR: Kernel ELF segment overflow\r\n");
+        return kEfiErrorMask;
+    }
     return kEfiSuccess;
 }
 
@@ -655,9 +676,13 @@ inline void discoverGopFramebuffer(EfiBootServices* bs, victorios::boot::Framebu
     __builtin_unreachable();
 }
 
-/// @brief Pre-exit verified boot gate implemented in `EfiVerifiedBoot.cpp`.
+/// @brief Clear the `PCI` `BusMaster` enable bit across all 256 `PCI` buses.
 /// @satisfies VICTORIOS-BOOT-003-02
-EfiStatus runVerifiedBootGate(EfiBootServices* bs, EfiSystemTable* systemTable, uint64_t kernelPhys,
+void clearAllPciBusMasters() noexcept;
+
+/// @brief Pre-exit verified boot gate implemented in `EfiVerifiedBoot.cpp`.
+/// @satisfies VICTORIOS-BOOT-003-03
+EfiStatus runVerifiedBootGate(EfiHandle imageHandle, EfiSystemTable* systemTable, uint64_t kernelPhys,
     uint64_t kernelBytes, victorios::types::Span<const victorios::boot::BootModule> modules) noexcept;
 
 } // namespace uefi::detail
@@ -698,7 +723,7 @@ inline EfiStatus runBootloader(EfiHandle imageHandle, EfiSystemTable* systemTabl
 
     detail::discoverGopFramebuffer(bs, ctx.framebuffer);
     detail::collectBootEntropy(bs, ctx.bootEntropy);
-    status = detail::runVerifiedBootGate(bs, systemTable, ctx.kernel.physBase, ctx.kernel.sizeBytes,
+    status = detail::runVerifiedBootGate(imageHandle, systemTable, ctx.kernel.physBase, ctx.kernel.sizeBytes,
         victorios::types::Span<const victorios::boot::BootModule>(ctx.modules, ctx.moduleCount));
     if (detail::isError(status))
         return status;
@@ -708,6 +733,8 @@ inline EfiStatus runBootloader(EfiHandle imageHandle, EfiSystemTable* systemTabl
     status          = detail::exitBootServicesWithRetry(imageHandle, bs, ctx.buffers, ctx.memoryMap, mapKey);
     if (detail::isError(status))
         return status;
+
+    detail::clearAllPciBusMasters();
 
     for (size_t b = 0U; b < 8U; ++b)
         ctx.bootEntropy[b] ^= static_cast<unsigned int>(static_cast<uint8_t>((mapKey >> (b * 8U)) & 0xFFU));

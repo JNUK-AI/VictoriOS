@@ -312,7 +312,7 @@ int snprintf(char* str, size_t size, const char* format, ...);
 /// @param str Destination buffer.
 /// @param format Format string.
 /// @return Total formatted length excluding null terminator.
-int sprintf(char* str, const char* format, ...);
+int sprintf(char* str, const char* format, ...); // sec-allow: POSIX.1-2024 standard libc declaration/definition
 
 /// @brief Format and write directly to file descriptor `fd`.
 /// @param fd Destination file descriptor.
@@ -426,7 +426,7 @@ FILE* fmemopen(void* buf, size_t size, const char* mode);
 /// @brief Read a line from a stream (legacy).
 /// @param s Destination buffer.
 /// @return `s` on success, or `NULL` at end of stream.
-char* gets(char* s);
+
 /// @brief Open a stream backed by a dynamically sized memory buffer.
 /// @param bufp Output pointer receiving the buffer address.
 /// @param sizep Output pointer receiving the buffer size.

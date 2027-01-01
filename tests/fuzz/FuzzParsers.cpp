@@ -266,9 +266,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     }
     case 21U: {
         victorios::elf::VerityHeader hdr {};
-        hdr.magic     = victorios::elf::kVerityHeaderMagic;
-        hdr.version   = victorios::elf::kVerityHeaderVersion;
-        hdr.pageCount = 4U;
+        hdr.magic         = victorios::elf::kVerityHeaderMagic;
+        hdr.version       = victorios::elf::kVerityHeaderVersion;
+        hdr.pageCount     = 4U;
+        hdr.fileSizeBytes = 4ULL * victorios::elf::kVerityPageBytes;
         victorios::elf::MerkleProof proof {};
         proof.pageIndex = len > 0U ? static_cast<uint32_t>(payload[0] % 8U) : 0U;
         proof.depth     = len > 1U ? static_cast<uint32_t>(payload[1] % 20U) : 0U;

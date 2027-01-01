@@ -115,6 +115,25 @@ package VictoriosNetSecurityVerify {
         }
     }
 
+    verification def TraceFw00203 {
+        doc /* Traces leaf requirement VICTORIOS-FW-002-03 to NetFilter.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-FW-002-03";
+            parentRequirementId = "VICTORIOS-FW-002";
+            subsystem = "Network";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/victorios/net/NetFilter.hpp";
+            smtProof = "verification/smt/pf_default_deny_proof.py";
+            bmcProof = "verification/bmc/net_filter_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/NetFilterTest.cpp";
+        }
+        objective {
+            verify requirement req : NetFilterFlowExpiryReq;
+        }
+    }
+
     verification def TraceNet002 {
         doc /* Traces requirement VICTORIOS-NET-002 to NetSynCookie.hpp, NetTcpEngine.hpp, and NetIpUdp.hpp. */
         @VerificationTrace {

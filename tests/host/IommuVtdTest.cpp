@@ -84,10 +84,13 @@ struct MockVtdRegIo {
     [[maybe_unused]] static inline uint32_t gcmdWrites { 0U };
     static inline uint32_t lastGcmd { 0U };
     static inline uint64_t rtaddr { 0ULL };
+    static inline uint64_t irta { 0ULL };
     static inline uint64_t ccmd { 0ULL };
     static inline uint64_t iotlb { 0ULL };
     static inline uint32_t fsts { 0U };
     static inline bool ackSrtp { true };
+    static inline bool ackSirtp { true };
+    static inline bool ackIre { true };
     static inline bool ackTe { true };
     static inline bool clearIcc { true };
     static inline bool clearIvt { true };
@@ -100,10 +103,13 @@ struct MockVtdRegIo {
         gcmdWrites = 0U;
         lastGcmd   = 0U;
         rtaddr     = 0ULL;
+        irta       = 0ULL;
         ccmd       = 0ULL;
         iotlb      = 0ULL;
         fsts       = 0U;
         ackSrtp    = true;
+        ackSirtp   = true;
+        ackIre     = true;
         ackTe      = true;
         clearIcc   = true;
         clearIvt   = true;
@@ -125,6 +131,10 @@ struct MockVtdRegIo {
             lastGcmd = value;
             if ((value & kVtdGcmdSrtp) != 0U && ackSrtp)
                 gsts |= kVtdGcmdSrtp;
+            if ((value & kVtdGcmdSirtp) != 0U && ackSirtp)
+                gsts |= kVtdGcmdSirtp;
+            if ((value & kVtdGcmdIre) != 0U && ackIre)
+                gsts |= kVtdGcmdIre;
             if ((value & kVtdGcmdTe) != 0U && ackTe)
                 gsts |= kVtdGcmdTe;
         }
@@ -138,6 +148,8 @@ struct MockVtdRegIo {
             return ecap;
         if (offset == kVtdRegRtaddr)
             return rtaddr;
+        if (offset == kVtdRegIrta)
+            return irta;
         if (offset == kVtdRegCcmd)
             return ccmd;
         if (offset == 0x108U)
@@ -149,6 +161,8 @@ struct MockVtdRegIo {
     {
         if (offset == kVtdRegRtaddr)
             rtaddr = value;
+        else if (offset == kVtdRegIrta)
+            irta = value;
         else if (offset == kVtdRegCcmd)
             ccmd = clearIcc ? (value & ~kVtdCcmdIcc) : value;
         else if (offset == 0x108U)
@@ -158,7 +172,7 @@ struct MockVtdRegIo {
 
 std::vector<uint8_t> makeDmarTable(uint64_t regBase, uint8_t flags, uint16_t segment, bool includeExtraRecord = false)
 {
-    const size_t extraLen = includeExtraRecord ? 8U : 0U;
+    const size_t extraLen = includeExtraRecord ? 24U : 0U;
     std::vector<uint8_t> buf(sizeof(AcpiDmarHeader) + 16U + extraLen, 0U);
     auto* hdr = reinterpret_cast<AcpiDmarHeader*>(buf.data());
     std::memcpy(hdr->sdt.signature, "DMAR", 4U);
@@ -175,9 +189,13 @@ std::vector<uint8_t> makeDmarTable(uint64_t regBase, uint8_t flags, uint16_t seg
     std::memcpy(drhd + 8U, &regBase, sizeof(regBase));
 
     if (includeExtraRecord) {
-        uint8_t* extra = drhd + 16U;
-        extra[0]       = 1U; // RMRR type ignored by DRHD scanner.
-        extra[2]       = 8U;
+        uint8_t* extra       = drhd + 16U;
+        extra[0]             = 1U;
+        extra[2]             = 24U;
+        const uint64_t base  = 0x1000ULL;
+        const uint64_t limit = 0x2FFFULL;
+        std::memcpy(extra + 8U, &base, sizeof(base));
+        std::memcpy(extra + 16U, &limit, sizeof(limit));
     }
 
     hdr->sdt.checksum = acpiChecksum(buf.data(), buf.size());
@@ -407,4 +425,71 @@ TEST(IommuVtdTest, ProbesRegistersCommandsTranslationAndHandlesFaults)
     MockVtdRegIo::ackTe = false;
     ASSERT_TRUE(iommu.probe(0x1000U));
     EXPECT_FALSE(iommu.enableTranslation());
+}
+
+TEST(IommuVtdTest, EnforcesMultiPageIroDomainWidthCoherencyRollbackAndIr)
+{
+    // 16 KiB window accepts ECAP.IRO at 0x1800 and rejects >= 0x4000.
+    MockVtdRegIo::reset();
+    MockVtdRegIo::cap  = kVtdCapSagaw39 | kVtdCapSagaw48 | 1ULL; // ND=1 -> 64 domains
+    MockVtdRegIo::ecap = (0x180ULL << 8U) | kVtdEcapIr; // IRO=0x1800, non-coherent, IR supported
+    IommuVtd<MockVtdRegIo> u0;
+    ASSERT_TRUE(u0.probe(0x1000U));
+    EXPECT_EQ(u0.iotlbOffset(), 0x1800U);
+    EXPECT_EQ(u0.maxDomains(), 64U);
+    EXPECT_FALSE(u0.isCoherent());
+    EXPECT_TRUE(u0.supportsInterruptRemapping());
+    ASSERT_TRUE(u0.enableInterruptRemapping(0x9000ULL, 7U));
+    EXPECT_EQ(MockVtdRegIo::irta, 0x9007ULL);
+    EXPECT_NE(MockVtdRegIo::gsts & kVtdGcmdIre, 0U);
+
+    MockVtdRegIo::ecap = 0x400ULL << 8U; // 0x4000 exceeds 16 KiB window
+    EXPECT_FALSE(u0.probe(0x1000U));
+
+    // Intersect two units: 39-bit only + 16 domains + non-coherent.
+    MockVtdRegIo::reset();
+    MockVtdRegIo::cap  = kVtdCapSagaw39 | 0ULL;
+    MockVtdRegIo::ecap = (0x10ULL << 8U) | kVtdEcapCoherent;
+    IommuVtd<MockVtdRegIo> u1;
+    ASSERT_TRUE(u1.probe(0x1000U));
+    MockVtdRegIo::cap  = kVtdCapSagaw39 | kVtdCapSagaw48 | 2ULL;
+    MockVtdRegIo::ecap = 0x10ULL << 8U;
+    IommuVtd<MockVtdRegIo> u2;
+    ASSERT_TRUE(u2.probe(0x1000U));
+    const IommuVtd<MockVtdRegIo> units[2] { u1, u2 };
+    VtdCommonCaps common {};
+    ASSERT_TRUE(IommuVtd<MockVtdRegIo>::intersectCapabilities(units, 2U, common));
+    EXPECT_EQ(common.awCode, kVtdAw39Bit);
+    EXPECT_EQ(common.maxDomains, 16U);
+    EXPECT_FALSE(common.allCoherent);
+    EXPECT_FALSE(common.allSupportIr);
+
+    // Domain limit enforcement, unmap, detach, and non-coherent cache-flush counting.
+    MockVtdPageBackend backend;
+    VtdDomainTable<MockVtdPageBackend> table(backend);
+    ASSERT_TRUE(table.initialize(kVtdAw39Bit, 16U, false));
+    uint64_t slpt = 0ULL;
+    EXPECT_FALSE(table.createDomain(16U, slpt));
+    ASSERT_TRUE(table.createDomain(1U, slpt));
+    ASSERT_TRUE(table.mapDmaRange(slpt, 0x200000ULL, 0x200000ULL, 2U, true));
+    EXPECT_GT(table.cacheFlushCount(), 0ULL);
+    ASSERT_TRUE(table.attachDevice(0U, 4U, 0U, 1U, slpt));
+    EXPECT_TRUE(table.detachDevice(0U, 4U, 0U));
+    uint16_t dom  = 0U;
+    uint64_t root = 0ULL;
+    EXPECT_FALSE(table.isDeviceAttached(0U, 4U, 0U, dom, root));
+    ASSERT_TRUE(table.unmapDmaRange(slpt, 0x200000ULL, 2U));
+    uint64_t phys  = 0ULL;
+    uint64_t flags = 0ULL;
+    EXPECT_FALSE(table.translateDma(slpt, 0x200000ULL, phys, flags));
+
+    // Partial failure in mapDmaRange rolls back earlier pages.
+    MockVtdPageBackend tight;
+    tight.allocLimit = 5U; // root + slpt + pdpt + pd + pt = 4 frames; 2nd pd/pt fails
+    VtdDomainTable<MockVtdPageBackend> rollbackTable(tight);
+    ASSERT_TRUE(rollbackTable.initialize(kVtdAw39Bit));
+    uint64_t rSlpt = 0ULL;
+    ASSERT_TRUE(rollbackTable.createDomain(1U, rSlpt));
+    EXPECT_FALSE(rollbackTable.mapDmaRange(rSlpt, 0x200000ULL, 0x200000ULL, 513U, true));
+    EXPECT_FALSE(rollbackTable.translateDma(rSlpt, 0x200000ULL, phys, flags));
 }

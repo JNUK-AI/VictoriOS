@@ -1,6 +1,7 @@
 #include "vtop/MetricsEngine.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace vtop {
 
@@ -42,9 +43,12 @@ bool compareProcessRows(const ProcessViewRow& lhs, const ProcessViewRow& rhs, co
 {
     int cmp = 0;
     switch (query.sortKey) {
-    case ProcessSortKey::Cpu:
-        cmp = compareOrdered(lhs.cpuPct, rhs.cpuPct);
+    case ProcessSortKey::Cpu: {
+        const double lCpu = std::isfinite(lhs.cpuPct) ? lhs.cpuPct : 0.0;
+        const double rCpu = std::isfinite(rhs.cpuPct) ? rhs.cpuPct : 0.0;
+        cmp               = compareOrdered(lCpu, rCpu);
         break;
+    }
     case ProcessSortKey::Memory:
         cmp = compareOrdered(lhs.rssKb, rhs.rssKb);
         break;

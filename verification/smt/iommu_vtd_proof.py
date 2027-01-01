@@ -113,11 +113,32 @@ def _prove_slpt_and_mask() -> None:
     )
 
 
+def _prove_sagaw_and_domain_bounds() -> None:
+    """Prove multi-DRHD SAGAW intersection and CAP.ND domain limits."""
+    s1, s2 = z3.BitVecs("sagaw1 sagaw2", 8)
+    inter = s1 & s2
+    prove(
+        "sagaw_intersection_subset",
+        z3.Implies(inter != z3.BitVecVal(0, 8), z3.And((inter & ~s1) == z3.BitVecVal(0, 8), (inter & ~s2) == z3.BitVecVal(0, 8))),
+    )
+    nd = z3.BitVec("nd", 64)
+    dom_id = z3.BitVec("dom_id", 64)
+    max_dom = z3.BitVecVal(1, 64) << (z3.BitVecVal(4, 64) + z3.BitVecVal(2, 64) * nd)
+    prove(
+        "cap_nd_domain_id_strictly_bounded",
+        z3.Implies(
+            z3.And(z3.ULT(nd, z3.BitVecVal(7, 64)), z3.UGT(dom_id, ZERO64), z3.ULT(dom_id, max_dom)),
+            z3.ULE(dom_id, z3.BitVecVal(65535, 64)),
+        ),
+    )
+
+
 def main() -> int:
     """Run all Z3 SMT proofs for IommuVtd.hpp."""
     print("Running Z3 SMT proofs for include/victorios/hal/IommuVtd.hpp...")
     witness = _prove_dma_disjointness()
     _prove_slpt_and_mask()
+    _prove_sagaw_and_domain_bounds()
     check_sat("non_vacuous_disjoint_e1000_ahci_kernel", witness)
     print("All Z3 SMT proofs for IommuVtd.hpp passed.")
     return 0

@@ -35,9 +35,18 @@ struct Ring3Gk107glAdapter final {
         const int64_t vramPhys = victorios::user::sysQueryFramePhys(kDefaultBar1VramCapSlot);
         if (vramPhys <= 0LL)
             return false;
-        if ((victorios::user::sysMapFrame(kDefaultBar0MmioCapSlot, mmioVirt, true) != 0LL)
-            || (victorios::user::sysMapFrame(kDefaultBar1VramCapSlot, vramVirt, true) != 0LL)
-            || (victorios::user::sysMapFrame(kDefaultBar3InstCapSlot, instVirt, true) != 0LL)) {
+        if (victorios::user::sysMapFrame(kDefaultBar0MmioCapSlot, mmioVirt, true) != 0LL)
+            return false;
+        if (victorios::user::sysMapFrame(kDefaultBar1VramCapSlot, vramVirt, true) != 0LL) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - rollback partial mapping
+            (void)victorios::user::sysUnmapFrame(mmioVirt);
+            return false;
+        }
+        if (victorios::user::sysMapFrame(kDefaultBar3InstCapSlot, instVirt, true) != 0LL) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - rollback partial mappings
+            (void)victorios::user::sysUnmapFrame(vramVirt);
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - rollback partial mappings
+            (void)victorios::user::sysUnmapFrame(mmioVirt);
             return false;
         }
         outVramPhys = static_cast<uint64_t>(vramPhys);

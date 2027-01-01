@@ -1,12 +1,39 @@
 #include "vtop/InteractionController.hpp"
 
+#include "vtop/TelemetryParsers.hpp"
+#include "vtop/TelemetryReader.hpp"
+
 #include <cerrno>
 #include <csignal>
+#include <sstream>
 #include <unistd.h>
 
 namespace vtop {
 
 namespace {
+
+/// @brief Read `/proc/<pid>/stat` field 22 (`starttime` ticks) to guard against PID reuse.
+/// @param pid Target process identifier.
+/// @param outStartTicks Parsed start time ticks when available.
+/// @return True when field 22 parsed cleanly.
+/// @satisfies VTOP-009-03
+bool readProcStartTicks(std::int32_t pid, std::uint64_t& outStartTicks)
+{
+    std::string statText {};
+    const std::string path = "/proc/" + std::to_string(pid) + "/stat";
+    if (TelemetryReader::readBoundedFile(path, kMaxProcFileBytes, statText) != FileReadStatus::Ok)
+        return false;
+    const std::size_t closeParen = statText.rfind(')');
+    if ((closeParen == std::string::npos) || ((closeParen + 1U) >= statText.size()))
+        return false;
+    std::istringstream iss { statText.substr(closeParen + 1U) };
+    std::string field {};
+    for (int idx = 3; idx <= 22; ++idx) {
+        if (!(iss >> field))
+            return false;
+    }
+    return parseBoundedUint64(field, outStartTicks);
+}
 
 /// @brief Default POSIX `kill` dispatcher returning `0` on success or `errno`.
 /// @param pid Target process identifier.
@@ -65,6 +92,14 @@ SignalOutcome ProcessSignaller::dispatch(UiMode mode, bool confirmed, const Sign
     if (!canSignalTarget(request.targetPid, reason)) {
         outcome.message = std::move(reason);
         return outcome;
+    }
+
+    if (request.expectedStartTicks != 0ULL) {
+        std::uint64_t liveTicks = 0ULL;
+        if (!readProcStartTicks(request.targetPid, liveTicks) || (liveTicks != request.expectedStartTicks)) {
+            outcome.message = "Aborted: target PID identity changed before signal dispatch.";
+            return outcome;
+        }
     }
 
     const int signo      = (request.signal == SignalKind::Kill) ? SIGKILL : SIGTERM;

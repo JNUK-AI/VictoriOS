@@ -118,6 +118,22 @@ std::string sanitiseCmdline(std::string_view raw)
     return sanitisePrintable(raw, 256U);
 }
 
+/// @brief Parse numeric accounting fields `4..24` from `/proc/<pid>/stat`.
+/// @param iss Stream positioned immediately after the process state token.
+/// @param out Sample record updated in place.
+/// @satisfies VTOP-003-01
+void scanPidStatNumericFields(std::istringstream& iss, ProcessSample& out)
+{
+    std::string field {};
+    for (int idx = 4; idx <= 24; ++idx) {
+        if (!(iss >> field))
+            break;
+        std::uint64_t parsed = 0ULL;
+        if (parseBoundedUint64(field, parsed))
+            applyPidStatField(idx, parsed, out);
+    }
+}
+
 /// @brief Parse one process accounting record.
 bool parsePidStat(std::string_view content, ProcessSample& out)
 {
@@ -141,16 +157,10 @@ bool parsePidStat(std::string_view content, ProcessSample& out)
     const bool gotState = static_cast<bool>(iss >> stateTok);
     if (!gotState || stateTok.empty())
         return false;
-    out.state = stateTok[0];
+    const auto stateByte = static_cast<unsigned char>(stateTok[0]);
+    out.state            = ((stateByte >= 0x20U) && (stateByte < 0x7FU)) ? stateTok[0] : '?';
 
-    std::string field {};
-    for (int idx = 4; idx <= 24; ++idx) {
-        if (!(iss >> field))
-            break;
-        std::uint64_t parsed = 0ULL;
-        if (parseBoundedUint64(field, parsed))
-            applyPidStatField(idx, parsed, out);
-    }
+    scanPidStatNumericFields(iss, out);
     return true;
 }
 

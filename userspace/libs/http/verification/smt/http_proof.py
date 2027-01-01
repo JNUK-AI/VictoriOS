@@ -45,13 +45,31 @@ def main() -> int:
     valid_bearer = z3.And(valid_headers, has_bearer, token_len > 0)
     prove("empty_bearer_rejected", z3.Implies(token_len <= 0, z3.Not(valid_bearer)))
 
-    # Header CRLF injection rejection.
-    has_cr = z3.Bool("has_cr")
-    has_lf = z3.Bool("has_lf")
-    header_safe = z3.And(z3.Not(has_cr), z3.Not(has_lf))
-    prove("crlf_header_injection_rejected", z3.Implies(z3.Or(has_cr, has_lf), z3.Not(header_safe)))
+    # Request-line target must be non-empty VCHAR (0x21..0x7E) and headers must reject CTL/NUL.
+    target_byte = z3.BitVec("target_byte", 8)
+    target_ok = z3.And(z3.UGE(target_byte, 0x21), z3.ULE(target_byte, 0x7E))
+    prove("target_rejects_ctl_sp_and_high_bytes", z3.Implies(z3.Or(z3.ULT(target_byte, 0x21), z3.UGT(target_byte, 0x7E)), z3.Not(target_ok)))
 
-    check_sat("witness_valid_post", z3.And(accepted, has_cl, z3.Not(has_te), content_len == 128))
+    # Chunk-size prefix must start immediately with an ASCII hex digit.
+    first_chunk_byte = z3.BitVec("first_chunk_byte", 8)
+    is_hex_digit = z3.Or(
+        z3.And(z3.UGE(first_chunk_byte, ord("0")), z3.ULE(first_chunk_byte, ord("9"))),
+        z3.And(z3.UGE(first_chunk_byte, ord("A")), z3.ULE(first_chunk_byte, ord("F"))),
+        z3.And(z3.UGE(first_chunk_byte, ord("a")), z3.ULE(first_chunk_byte, ord("f"))),
+    )
+    prove("chunk_size_rejects_leading_ows", z3.Implies(z3.Or(first_chunk_byte == ord(" "), first_chunk_byte == ord("\t")), z3.Not(is_hex_digit)))
+
+    # Header CRLF/NUL/CTL injection and reserved framing header override rejection.
+    hdr_byte = z3.BitVec("hdr_byte", 8)
+    is_reserved_extra = z3.Bool("is_reserved_extra")
+    header_safe = z3.And(
+        z3.Not(is_reserved_extra),
+        z3.Or(hdr_byte == 0x09, z3.And(z3.UGE(hdr_byte, 0x20), hdr_byte != 0x7F)),
+    )
+    prove("crlf_nul_ctl_header_injection_rejected", z3.Implies(z3.Or(hdr_byte == 0x00, hdr_byte == 0x0D, hdr_byte == 0x0A, hdr_byte == 0x7F), z3.Not(header_safe)))
+    prove("reserved_framing_extra_header_rejected", z3.Implies(is_reserved_extra, z3.Not(header_safe)))
+
+    check_sat("witness_valid_post", z3.And(accepted, has_cl, z3.Not(has_te), content_len == 128, target_ok, is_hex_digit, header_safe))
     check_sat("witness_valid_bearer", z3.And(valid_bearer, token_len == 24))
     print("All Z3 SMT proofs for http passed.")
     return 0

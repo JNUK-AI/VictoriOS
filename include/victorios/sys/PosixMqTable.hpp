@@ -189,9 +189,10 @@ public:
 
     /// @brief Decrement the open reference count and reclaim unlinked queues.
     /// @param id Queue index from mqOpen.
+    /// @param callerPid Closing process identifier (`0` clears unconditionally for legacy callers).
     /// @return Zero on success, or kErrInvalidArg.
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates state via member call, reference, or local pointer
-    int64_t mqClose(int32_t id) noexcept
+    int64_t mqClose(int32_t id, int32_t callerPid = 0) noexcept
     {
         if ((id < 0) || (static_cast<size_t>(id) >= kMaxPosixMqs))
             return victorios::abi::kErrInvalidArg;
@@ -200,8 +201,12 @@ public:
             return victorios::abi::kErrInvalidArg;
         if (q.refs > 0U)
             --q.refs;
-        // Closing the descriptor removes any notification registration.
-        q.notifyRegistered = false;
+        if ((callerPid == 0) || (q.notifyPid == callerPid) || (q.refs == 0U)) {
+            q.notifyRegistered = false;
+            q.notifyArmed      = false;
+            q.notifyPid        = 0;
+            q.notifySig        = 0;
+        }
         if (q.unlinked && (q.refs == 0U))
             q = PosixMq {};
         return 0LL;

@@ -738,6 +738,8 @@ include_dirs = [
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
     "userspace/libs/lineedit/include",
+    "userspace/programs/bosun/include",
+    "userspace/programs/herald/include",
     "userspace/programs/vsh/include",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/storage/intel/c610_ahci/include",
@@ -1114,8 +1116,6 @@ flags = [
     "-fsanitize=address,undefined,unsigned-integer-overflow",
     "-Wno-overlength-strings",
     "-Iuserspace/libs/opencl/generated",
-    "-Ibuild/userspace/libs/opencl/generated",
-    "-I/build/userspace/libs/opencl/generated",
 ]
 sources = [
     "userspace/libs/gguf/src/Reader.cpp",
@@ -1291,6 +1291,140 @@ sources = [
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
 [[sanitisers.test_suites]]
+name = "tui_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+]
+sources = [
+    "userspace/libs/tui/src/Canvas.cpp",
+    "userspace/libs/tui/src/GraphWidgets.cpp",
+    "userspace/libs/tui/src/KeyDecoder.cpp",
+    "userspace/libs/tui/src/Layout.cpp",
+    "userspace/libs/tui/src/StyleEncoder.cpp",
+    "userspace/libs/tui/src/TableWidget.cpp",
+    "userspace/libs/tui/src/TerminalSession.cpp",
+    "userspace/libs/tui/src/Vt100Emitter.cpp",
+    "userspace/libs/tui/tests/TuiTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "wsbc_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+    "-ffp-contract=off",
+    "-DWSBC_FIXTURES=\"userspace/libs/wsbc/tests/\"",
+]
+sources = [
+    "userspace/libs/wsbc/src/Runtime.cpp",
+    "userspace/libs/wsbc/tests/RuntimeTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "diagram_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+    "-DDIAGRAM_DATA=\"userspace/libs/diagram/tests/centurion.txt\"",
+]
+sources = [
+    "userspace/libs/diagram/src/Graph.cpp",
+    "userspace/libs/diagram/src/Geometry.cpp",
+    "userspace/libs/diagram/src/Layout.cpp",
+    "userspace/libs/diagram/tests/DiagramTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "bosun_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+]
+sources = [
+    "userspace/programs/bosun/src/BosunAskClient.cpp",
+    "userspace/programs/bosun/tests/BosunBriefingTest.cpp",
+    "userspace/programs/bosun/tests/BosunAskClientTest.cpp",
+    "userspace/programs/bosun/tests/BosunConfigureGateTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "herald_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+]
+sources = [
+    "userspace/libs/json/src/Value.cpp",
+    "userspace/libs/json/src/Parser.cpp",
+    "userspace/libs/json/src/Serializer.cpp",
+    "userspace/libs/json/src/Schema.cpp",
+    "userspace/libs/json/src/Constraint.cpp",
+    "userspace/libs/json/src/ConstraintMask.cpp",
+    "userspace/libs/json/src/ConstraintSchema.cpp",
+    "userspace/programs/herald/tests/CpuHeraldEngineTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "vtop_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+]
+sources = [
+    "userspace/libs/tui/src/Canvas.cpp",
+    "userspace/libs/tui/src/GraphWidgets.cpp",
+    "userspace/libs/tui/src/KeyDecoder.cpp",
+    "userspace/libs/tui/src/Layout.cpp",
+    "userspace/libs/tui/src/StyleEncoder.cpp",
+    "userspace/libs/tui/src/TableWidget.cpp",
+    "userspace/libs/tui/src/TerminalSession.cpp",
+    "userspace/libs/tui/src/Vt100Emitter.cpp",
+    "userspace/programs/vtop/src/AlertFormatter.cpp",
+    "userspace/programs/vtop/src/CliOptions.cpp",
+    "userspace/programs/vtop/src/ComputePanel.cpp",
+    "userspace/programs/vtop/src/CoreTelemetryParser.cpp",
+    "userspace/programs/vtop/src/CpuMemoryMetrics.cpp",
+    "userspace/programs/vtop/src/DashboardView.cpp",
+    "userspace/programs/vtop/src/DevicePanels.cpp",
+    "userspace/programs/vtop/src/DeviceRateMetrics.cpp",
+    "userspace/programs/vtop/src/GpuMetrics.cpp",
+    "userspace/programs/vtop/src/GpuParser.cpp",
+    "userspace/programs/vtop/src/InteractionController.cpp",
+    "userspace/programs/vtop/src/MetricHistory.cpp",
+    "userspace/programs/vtop/src/NetworkParser.cpp",
+    "userspace/programs/vtop/src/ProcessModel.cpp",
+    "userspace/programs/vtop/src/ProcessReliabilityPanel.cpp",
+    "userspace/programs/vtop/src/ProcessScanner.cpp",
+    "userspace/programs/vtop/src/ProcessSignaller.cpp",
+    "userspace/programs/vtop/src/RasParser.cpp",
+    "userspace/programs/vtop/src/ReliabilityParser.cpp",
+    "userspace/programs/vtop/src/SnapshotWriter.cpp",
+    "userspace/programs/vtop/src/StorageParser.cpp",
+    "userspace/programs/vtop/src/TelemetryReader.cpp",
+    "userspace/programs/vtop/src/VtopApp.cpp",
+    "userspace/programs/vtop/tests/VtopTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
 name = "vsh_asan_tests"
 flags = [
     "-std=c++23",
@@ -1407,11 +1541,17 @@ scan_roots = [
     "include",
     "boot",
     "kernel",
+    "libc",
+    "ports",
     "userspace/init",
     "userspace/drv",
     "userspace/blk",
     "userspace/vfs",
     "userspace/net",
+    "userspace/nicdrv",
+    "userspace/sshd",
+    "userspace/tlsd",
+    "userspace/wg",
     "userspace/posix",
     "userspace/lib",
     "userspace/drivers",

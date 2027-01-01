@@ -257,7 +257,27 @@ constexpr bool overlapsProtectedVdso(uint64_t virtAddr, uint64_t sizeBytes) noex
     const uint64_t vdsoEnd = kUserVdsoPageAddr + kPageSize4K;
     if (virtAddr >= vdsoEnd)
         return false;
+    if (virtAddr >= kUserVdsoPageAddr)
+        return true;
     return (sizeBytes > (kUserVdsoPageAddr - virtAddr));
+}
+
+/// @brief Validate an explicit fixed `VmMapShared` base address before reservation or shootdown.
+/// @satisfies `VICTORIOS-MM-003`
+/// @param virtBase Requested fixed base (`0` requests bump allocation).
+/// @param alignedBytes Page-aligned mapping byte length.
+/// @return Zero on success, `kErrPermission` on `vDSO` overlap, or `kErrInvalidArg` on bad range.
+constexpr int64_t validateFixedUserMmapRange(uint64_t virtBase, uint64_t alignedBytes) noexcept
+{
+    if (virtBase == 0ULL)
+        return 0LL;
+    if (overlapsProtectedVdso(virtBase, alignedBytes))
+        return victorios::abi::kErrPermission;
+    if (((virtBase & (kPageSize4K - 1ULL)) != 0ULL) || (alignedBytes == 0ULL) || (virtBase < kUserMmapBase)
+        || (virtBase >= kUserMmapLimit) || (alignedBytes > (kUserMmapLimit - virtBase))) {
+        return victorios::abi::kErrInvalidArg;
+    }
+    return 0LL;
 }
 
 } // namespace victorios::mm

@@ -1,5 +1,6 @@
 // @esbmc-no-irep2-adjust
 #include "victorios/hal/IommuVtd.hpp"
+#include "victorios/hal/IommuVtdHw.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -51,11 +52,11 @@ struct MockDmarMemory {
     static constexpr uint64_t kDmarPhys = 0x3000ULL;
 
     /// @brief Backing buffer for RSDP.
-    static inline uint8_t rsdpBuf[sizeof(victorios::hal::AcpiRsdp)] { };
+    static inline uint8_t rsdpBuf[sizeof(victorios::hal::AcpiRsdp)] {};
     /// @brief Backing buffer for RSDT with one entry.
-    static inline uint8_t rsdtBuf[sizeof(victorios::hal::AcpiSdtHeader) + 4U] { };
+    static inline uint8_t rsdtBuf[sizeof(victorios::hal::AcpiSdtHeader) + 4U] {};
     /// @brief Backing buffer for DMAR header and one DRHD entry.
-    static inline uint8_t dmarBuf[sizeof(victorios::hal::AcpiDmarHeader) + 16U] { };
+    static inline uint8_t dmarBuf[sizeof(victorios::hal::AcpiDmarHeader) + 16U] {};
 
     /// @brief Return pointer for synthetic physical ACPI addresses.
     /// @param phys Synthetic physical address.
@@ -78,21 +79,21 @@ struct MockVtdFrameBackend {
     static constexpr size_t kMaxFrames = 8U;
 
     /// @brief Typed root-table buffer matching `VtdRootEntry` to avoid cast blowup in Z3.
-    alignas(4096) static inline victorios::hal::VtdRootEntry tRoot[victorios::hal::kVtdRootEntries] { };
+    alignas(4096) static inline victorios::hal::VtdRootEntry tRoot[victorios::hal::kVtdRootEntries] {};
     /// @brief Synthetic VT-d table frame 1 (`nicSlpt`).
-    alignas(4096) static inline uint64_t t1[512] { };
+    alignas(4096) static inline uint64_t t1[512] {};
     /// @brief Synthetic VT-d table frame 2 (`blkSlpt`).
-    alignas(4096) static inline uint64_t t2[512] { };
+    alignas(4096) static inline uint64_t t2[512] {};
     /// @brief Synthetic VT-d table frame 3.
-    alignas(4096) static inline uint64_t t3[512] { };
+    alignas(4096) static inline uint64_t t3[512] {};
     /// @brief Synthetic VT-d table frame 4.
-    alignas(4096) static inline uint64_t t4[512] { };
+    alignas(4096) static inline uint64_t t4[512] {};
     /// @brief Synthetic VT-d table frame 5.
-    alignas(4096) static inline uint64_t t5[512] { };
+    alignas(4096) static inline uint64_t t5[512] {};
     /// @brief Synthetic VT-d table frame 6.
-    alignas(4096) static inline uint64_t t6[512] { };
+    alignas(4096) static inline uint64_t t6[512] {};
     /// @brief Typed context-table buffer matching `VtdContextEntry` to avoid cast blowup in Z3.
-    alignas(4096) static inline victorios::hal::VtdContextEntry tCtx[victorios::hal::kVtdRootEntries] { };
+    alignas(4096) static inline victorios::hal::VtdContextEntry tCtx[victorios::hal::kVtdRootEntries] {};
     /// @brief Next unallocated frame index (slot 0 stays reserved).
     size_t nextFrame { 0U };
 
@@ -154,6 +155,8 @@ struct MockVtdMmio {
     static inline uint32_t gsts { 0U };
     /// @brief Synthetic RTADDR register value.
     static inline uint64_t rtaddr { 0ULL };
+    /// @brief Synthetic IRTA register value.
+    static inline uint64_t irta { 0ULL };
     /// @brief Synthetic CCMD register value.
     static inline uint64_t ccmd { 0ULL };
     /// @brief Synthetic IOTLB invalidate register value.
@@ -185,6 +188,10 @@ struct MockVtdMmio {
         if (offset == victorios::hal::kVtdRegGcmd) {
             if ((value & victorios::hal::kVtdGcmdSrtp) != 0U)
                 gsts |= victorios::hal::kVtdGcmdSrtp;
+            if ((value & victorios::hal::kVtdGcmdSirtp) != 0U)
+                gsts |= victorios::hal::kVtdGcmdSirtp;
+            if ((value & victorios::hal::kVtdGcmdIre) != 0U)
+                gsts |= victorios::hal::kVtdGcmdIre;
             if ((value & victorios::hal::kVtdGcmdTe) != 0U)
                 gsts |= victorios::hal::kVtdGcmdTe;
         }
@@ -203,6 +210,8 @@ struct MockVtdMmio {
             return ecap;
         if (offset == victorios::hal::kVtdRegRtaddr)
             return rtaddr;
+        if (offset == victorios::hal::kVtdRegIrta)
+            return irta;
         if (offset == victorios::hal::kVtdRegCcmd)
             return ccmd;
         if (offset == 0x108U)
@@ -219,6 +228,8 @@ struct MockVtdMmio {
         (void)base;
         if (offset == victorios::hal::kVtdRegRtaddr)
             rtaddr = value;
+        else if (offset == victorios::hal::kVtdRegIrta)
+            irta = value;
         else if (offset == victorios::hal::kVtdRegCcmd)
             ccmd = value & ~victorios::hal::kVtdCcmdIcc;
         else if (offset == 0x108U)
@@ -233,42 +244,42 @@ int main()
     using namespace victorios::hal;
 
     // Build minimal valid RSDP -> RSDT -> DMAR chain.
-    auto* dmar = reinterpret_cast<AcpiDmarHeader*>(MockDmarMemory::dmarBuf);
+    auto* dmar             = reinterpret_cast<AcpiDmarHeader*>(MockDmarMemory::dmarBuf);
     dmar->sdt.signature[0] = 'D';
     dmar->sdt.signature[1] = 'M';
     dmar->sdt.signature[2] = 'A';
     dmar->sdt.signature[3] = 'R';
-    dmar->sdt.length = static_cast<uint32_t>(sizeof(MockDmarMemory::dmarBuf));
-    dmar->sdt.checksum = 0U;
-    const uint8_t symHaw = __VERIFIER_nondet_uchar();
+    dmar->sdt.length       = static_cast<uint32_t>(sizeof(MockDmarMemory::dmarBuf));
+    dmar->sdt.checksum     = 0U;
+    const uint8_t symHaw   = __VERIFIER_nondet_uchar();
     dmar->hostAddressWidth = symHaw;
-    uint8_t* drhd = MockDmarMemory::dmarBuf + sizeof(AcpiDmarHeader);
-    drhd[0] = 0U;
-    drhd[1] = 0U;
-    drhd[2] = 16U;
-    drhd[3] = 0U;
-    drhd[4] = kDmarDrhdIncludePciAll;
-    drhd[8] = 0x00U;
-    drhd[9] = 0x00U;
-    drhd[10] = 0xD9U;
-    drhd[11] = 0xFEU; // 0xFED90000
-    dmar->sdt.checksum = computeChecksum(MockDmarMemory::dmarBuf, sizeof(MockDmarMemory::dmarBuf));
+    uint8_t* drhd          = MockDmarMemory::dmarBuf + sizeof(AcpiDmarHeader);
+    drhd[0]                = 0U;
+    drhd[1]                = 0U;
+    drhd[2]                = 16U;
+    drhd[3]                = 0U;
+    drhd[4]                = kDmarDrhdIncludePciAll;
+    drhd[8]                = 0x00U;
+    drhd[9]                = 0x00U;
+    drhd[10]               = 0xD9U;
+    drhd[11]               = 0xFEU; // 0xFED90000
+    dmar->sdt.checksum     = computeChecksum(MockDmarMemory::dmarBuf, sizeof(MockDmarMemory::dmarBuf));
 
-    auto* rsdt = reinterpret_cast<AcpiSdtHeader*>(MockDmarMemory::rsdtBuf);
+    auto* rsdt         = reinterpret_cast<AcpiSdtHeader*>(MockDmarMemory::rsdtBuf);
     rsdt->signature[0] = 'R';
     rsdt->signature[1] = 'S';
     rsdt->signature[2] = 'D';
     rsdt->signature[3] = 'T';
-    rsdt->length = static_cast<uint32_t>(sizeof(MockDmarMemory::rsdtBuf));
-    rsdt->checksum = 0U;
+    rsdt->length       = static_cast<uint32_t>(sizeof(MockDmarMemory::rsdtBuf));
+    rsdt->checksum     = 0U;
     uint8_t* rsdtEntry = MockDmarMemory::rsdtBuf + sizeof(AcpiSdtHeader);
-    rsdtEntry[0] = static_cast<uint8_t>(MockDmarMemory::kDmarPhys & 0xFFU);
-    rsdtEntry[1] = static_cast<uint8_t>((MockDmarMemory::kDmarPhys >> 8U) & 0xFFU);
-    rsdtEntry[2] = static_cast<uint8_t>((MockDmarMemory::kDmarPhys >> 16U) & 0xFFU);
-    rsdtEntry[3] = static_cast<uint8_t>((MockDmarMemory::kDmarPhys >> 24U) & 0xFFU);
-    rsdt->checksum = computeChecksum(MockDmarMemory::rsdtBuf, sizeof(MockDmarMemory::rsdtBuf));
+    rsdtEntry[0]       = static_cast<uint8_t>(MockDmarMemory::kDmarPhys & 0xFFU);
+    rsdtEntry[1]       = static_cast<uint8_t>((MockDmarMemory::kDmarPhys >> 8U) & 0xFFU);
+    rsdtEntry[2]       = static_cast<uint8_t>((MockDmarMemory::kDmarPhys >> 16U) & 0xFFU);
+    rsdtEntry[3]       = static_cast<uint8_t>((MockDmarMemory::kDmarPhys >> 24U) & 0xFFU);
+    rsdt->checksum     = computeChecksum(MockDmarMemory::rsdtBuf, sizeof(MockDmarMemory::rsdtBuf));
 
-    auto* rsdp = reinterpret_cast<AcpiRsdp*>(MockDmarMemory::rsdpBuf);
+    auto* rsdp         = reinterpret_cast<AcpiRsdp*>(MockDmarMemory::rsdpBuf);
     rsdp->signature[0] = 'R';
     rsdp->signature[1] = 'S';
     rsdp->signature[2] = 'D';
@@ -277,12 +288,12 @@ int main()
     rsdp->signature[5] = 'T';
     rsdp->signature[6] = 'R';
     rsdp->signature[7] = ' ';
-    rsdp->revision = 0U;
-    rsdp->rsdtAddress = static_cast<uint32_t>(MockDmarMemory::kRsdtPhys);
-    rsdp->checksum = 0U;
-    rsdp->checksum = computeChecksum(MockDmarMemory::rsdpBuf, kAcpiRsdpV1Len);
+    rsdp->revision     = 0U;
+    rsdp->rsdtAddress  = static_cast<uint32_t>(MockDmarMemory::kRsdtPhys);
+    rsdp->checksum     = 0U;
+    rsdp->checksum     = computeChecksum(MockDmarMemory::rsdpBuf, kAcpiRsdpV1Len);
 
-    DmarInfo dmarInfo { };
+    DmarInfo dmarInfo {};
     VICTORIOS_VERIFY_ASSERT(AcpiDmarParser<MockDmarMemory>::parse(MockDmarMemory::kRsdpPhys, dmarInfo));
     VICTORIOS_VERIFY_ASSERT(dmarInfo.hostAddressWidth == symHaw);
     VICTORIOS_VERIFY_ASSERT(dmarInfo.unitCount == 1U);
@@ -295,7 +306,7 @@ int main()
     // Concrete domain ID and BDF bounds keep Z3 fast; DMAR HAW and CAP stay symbolic.
     const uint16_t domId = 1U;
     const uint8_t badDev = 32U;
-    const uint8_t badFn = 8U;
+    const uint8_t badFn  = 8U;
 
     MockVtdFrameBackend backend;
     VtdDomainTable<MockVtdFrameBackend> table(backend);
@@ -307,8 +318,8 @@ int main()
     VICTORIOS_VERIFY_ASSERT(table.createDomain(domId, nicSlpt));
     VICTORIOS_VERIFY_ASSERT(table.createDomain(2U, blkSlpt));
 
-    constexpr uint64_t kNicDma = 0x200000ULL;
-    constexpr uint64_t kBlkDma = 0x210000ULL;
+    constexpr uint64_t kNicDma     = 0x200000ULL;
+    constexpr uint64_t kBlkDma     = 0x210000ULL;
     constexpr uint64_t kKernelPhys = 0x100000ULL;
     VICTORIOS_VERIFY_ASSERT(table.mapDmaRange(nicSlpt, kNicDma, kNicDma, 1U, true));
     VICTORIOS_VERIFY_ASSERT(table.mapDmaRange(blkSlpt, kBlkDma, kBlkDma, 1U, true));
@@ -318,7 +329,7 @@ int main()
     VICTORIOS_VERIFY_ASSERT(table.attachDevice(0U, 3U, 0U, domId, nicSlpt));
     VICTORIOS_VERIFY_ASSERT(table.attachDevice(0U, 31U, 2U, 2U, blkSlpt));
 
-    uint16_t boundDom = 0U;
+    uint16_t boundDom  = 0U;
     uint64_t boundRoot = 0ULL;
     VICTORIOS_VERIFY_ASSERT(table.isDeviceAttached(0U, 3U, 0U, boundDom, boundRoot));
     VICTORIOS_VERIFY_ASSERT(boundDom == domId);
@@ -327,7 +338,7 @@ int main()
     VICTORIOS_VERIFY_ASSERT(boundDom == 2U);
     VICTORIOS_VERIFY_ASSERT(boundRoot == blkSlpt);
 
-    uint64_t outPhys = 0ULL;
+    uint64_t outPhys  = 0ULL;
     uint64_t outFlags = 0ULL;
     VICTORIOS_VERIFY_ASSERT(table.translateDma(nicSlpt, kNicDma, outPhys, outFlags));
     VICTORIOS_VERIFY_ASSERT(outPhys == kNicDma);
@@ -339,17 +350,24 @@ int main()
     // Hardware controller rejects symbolic unsupported SAGAW and enables translation when valid.
     IommuVtd<MockVtdMmio> iommu;
     const uint64_t badCap = __VERIFIER_nondet_ulong() & ~(kVtdCapSagaw39 | kVtdCapSagaw48);
-    MockVtdMmio::cap = badCap;
+    MockVtdMmio::cap      = badCap;
     VICTORIOS_VERIFY_ASSERT(!iommu.probe(0x1000U));
     MockVtdMmio::cap = kVtdCapSagaw39 | kVtdCapSagaw48;
     VICTORIOS_VERIFY_ASSERT(iommu.probe(0x1000U));
     VICTORIOS_VERIFY_ASSERT(iommu.addressWidthCode() == kVtdAw48Bit);
     VICTORIOS_VERIFY_ASSERT(iommu.setRootTable(table.rootTablePhys()));
     VICTORIOS_VERIFY_ASSERT(iommu.invalidateGlobal());
+    VICTORIOS_VERIFY_ASSERT(iommu.enableInterruptRemapping(0x9000ULL, 7U));
     VICTORIOS_VERIFY_ASSERT(iommu.enableTranslation());
     VICTORIOS_VERIFY_ASSERT(MockVtdMmio::rtaddr == table.rootTablePhys());
     VICTORIOS_VERIFY_ASSERT((MockVtdMmio::gsts & kVtdGcmdTe) != 0U);
     VICTORIOS_VERIFY_ASSERT(!iommu.hasPendingFault());
+    VtdCommonCaps common {};
+    VICTORIOS_VERIFY_ASSERT(IommuVtd<MockVtdMmio>::intersectCapabilities(&iommu, 1U, common));
+    VICTORIOS_VERIFY_ASSERT(common.awCode == kVtdAw48Bit);
+    VICTORIOS_VERIFY_ASSERT(table.detachDevice(0U, 3U, 0U));
+    VICTORIOS_VERIFY_ASSERT(table.unmapDmaRange(nicSlpt, kNicDma, 1U));
+    VICTORIOS_VERIFY_ASSERT(!table.translateDma(nicSlpt, kNicDma, outPhys, outFlags));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

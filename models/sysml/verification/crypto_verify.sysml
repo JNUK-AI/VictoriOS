@@ -97,6 +97,25 @@ package VictoriosCryptoVerify {
         }
     }
 
+    verification def TraceCrypto00105 {
+        doc /* Traces leaf requirement VICTORIOS-CRYPTO-001-05 to KdfHmacArgon2.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CRYPTO-001-05";
+            parentRequirementId = "VICTORIOS-CRYPTO-001";
+            subsystem = "Crypto";
+            status = "verified";
+            targetPhase = "Phase 2";
+            component = "include/victorios/crypto/KdfHmacArgon2.hpp";
+            smtProof = "";
+            bmcProof = "verification/bmc/crypto_symmetric_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/CryptoSymmetricTest.cpp";
+        }
+        objective {
+            verify requirement req : StreamingBlake2bState;
+        }
+    }
+
     verification def TraceCrypto002 {
         doc /* Traces requirement VICTORIOS-CRYPTO-002 to the classical asymmetric suite headers. */
         @VerificationTrace {

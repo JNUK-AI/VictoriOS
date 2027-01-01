@@ -426,15 +426,20 @@ bool applyChrootRoot(const victorios::sys::ProcessEntry* proc, victorios::types:
     const size_t rootLen = boundedLength(rootRaw, victorios::sys::kMaxCwdLen);
     const size_t inLen   = inPath.size();
     const bool jailed    = rootLen > 1U;
-    bool inside          = jailed && (inLen >= rootLen) && bytesEqual(inPath.data(), rootRaw, rootLen);
-    if (inside && (inLen > rootLen) && (inPath[rootLen] != '/'))
-        inside = false;
-    if (!jailed || inside) {
+    if (!jailed) {
         if (inLen + 1U > outCap)
             return false;
         copySpan(asBytePtr(outBuf), asConstBytePtr(inPath.data()), inLen);
         outBuf[inLen] = '\0';
         outLen        = inLen;
+        return true;
+    }
+    if ((inLen == 1U) && (inPath[0] == '/')) {
+        if (rootLen + 1U > outCap)
+            return false;
+        copySpan(asBytePtr(outBuf), asConstBytePtr(rootRaw), rootLen);
+        outBuf[rootLen] = '\0';
+        outLen          = rootLen;
         return true;
     }
     if (rootLen + inLen + 1U > outCap)
@@ -501,46 +506,24 @@ void closeCloexecWithNotify(victorios::sys::FdTable& table) noexcept
     }
 }
 
-/// @brief Check whether cached VFS caller credentials match `creds`.
-/// @param cached Cached credential record for a worker.
-/// @param creds Active caller credentials.
-/// @param ng Bounded supplementary group count.
-/// @return True when all credential fields and groups match.
-/// @satisfies VICTORIOS-SRV-POSIX-001-64
-static bool credsMatchCache(
-    const victorios::ipc::VfsCallerCreds& cached, const victorios::sys::ProcessCredentials& creds, uint32_t ng) noexcept
-{
-    if ((cached.uid != creds.uid) || (cached.euid != creds.euid) || (cached.gid != creds.gid)
-        || (cached.egid != creds.egid) || (cached.ngroups != ng))
-        return false;
-    for (uint32_t i = 0U; i < ng; ++i) {
-        if (cached.groups[i] != creds.groups[i])
-            return false;
-    }
-    return true;
-}
-
-/// @brief Write caller credentials into `vfsBuf` when they differ from the worker cache.
+/// @brief Write caller credentials unconditionally into `vfsBuf` and update worker cache.
 /// @satisfies VICTORIOS-SRV-POSIX-001-74
 void syncVfsCallerCreds(uint32_t workerId, victorios::ipc::SharedIpcBuffer& vfsBuf,
     const victorios::sys::ProcessCredentials& creds) noexcept
 {
+    victorios::sys::writeCallerCreds(vfsBuf, creds);
     if (workerId >= victorios::ipc::kMaxServerWorkers) {
-        victorios::sys::writeCallerCreds(vfsBuf, creds);
         return;
     }
     PosixServerState& st = posixState();
     const uint32_t ng    = creds.ngroups < victorios::sys::kMaxGroups ? creds.ngroups : victorios::sys::kMaxGroups;
 
     victorios::ipc::VfsCallerCreds& cached = st.lastVfsCreds[workerId];
-    if (st.hasLastVfsCreds[workerId] && credsMatchCache(cached, creds, ng))
-        return;
-    victorios::sys::writeCallerCreds(vfsBuf, creds);
-    cached.uid     = creds.uid;
-    cached.euid    = creds.euid;
-    cached.gid     = creds.gid;
-    cached.egid    = creds.egid;
-    cached.ngroups = ng;
+    cached.uid                             = creds.uid;
+    cached.euid                            = creds.euid;
+    cached.gid                             = creds.gid;
+    cached.egid                            = creds.egid;
+    cached.ngroups                         = ng;
     for (uint32_t i = 0U; i < ng; ++i)
         cached.groups[i] = creds.groups[i];
     st.hasLastVfsCreds[workerId] = true;
@@ -740,6 +723,11 @@ void releaseProcIpcHandles(victorios::sys::ProcessEntry& proc) noexcept
     }
 }
 
+namespace victorios::posix {
+/// @brief Clear sandbox rules stored for process `pid` during teardown.
+bool clearProcessSandbox(int32_t pid) noexcept;
+} // namespace victorios::posix
+
 /// @brief Tear down all descriptors, IPC handles, locks, and mmap caches for `target`.
 /// @satisfies VICTORIOS-SRV-POSIX-001-65
 void teardownProcessResources(victorios::sys::ProcessEntry& target, bool releaseBackendRefs) noexcept
@@ -747,6 +735,15 @@ void teardownProcessResources(victorios::sys::ProcessEntry& target, bool release
     if (releaseBackendRefs) {
         updateTablePipeRefs(target.fds, false);
         releaseProcIpcHandles(target);
+    }
+    if (victorios::posix::clearProcessSandbox(target.pid)) {
+        victorios::ipc::IpcMessage uReq {};
+        victorios::ipc::IpcMessage uRep {};
+        uReq.label   = static_cast<uint64_t>(victorios::ipc::VfsOp::Unveil);
+        uReq.regs[0] = static_cast<uint64_t>(target.pid);
+        uReq.regs[2] = 2ULL;
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort unveil cleanup on exit
+        (void)victorios::user::sysIpcCallFast(posixState().activeVfsEp, &uReq, &uRep);
     }
     posixState().fileLocks.releaseProcess(target.pid);
     dropFileMmapCache(target.pid, -1);

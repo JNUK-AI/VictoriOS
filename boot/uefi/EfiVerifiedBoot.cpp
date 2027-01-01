@@ -85,13 +85,12 @@ inline void vbPciWrite32(uint8_t bus, uint8_t device, uint8_t function, uint8_t 
 #endif
 }
 
-/// @brief Clear the `PCI` `BusMaster` enable bit (command bit 2) across enumerated endpoint functions.
-/// @return Count of `PCI` endpoint functions whose `BusMaster` bit was cleared.
+/// @brief Clear the `PCI` `BusMaster` enable bit across all 256 `PCI` buses.
 /// @satisfies VICTORIOS-BOOT-003-02
-inline uint32_t clearAllPciBusMasters() noexcept
+void clearAllPciBusMasters() noexcept
 {
-    uint32_t cleared = 0U;
-    for (uint8_t bus = 0U; bus < 8U; ++bus) {
+    for (uint16_t busIdx = 0U; busIdx < 256U; ++busIdx) {
+        const uint8_t bus = static_cast<uint8_t>(busIdx);
         for (uint8_t dev = 0U; dev < 32U; ++dev) {
             const uint32_t id0 = vbPciRead32(bus, dev, 0U, 0x00U);
             if ((id0 & 0xFFFFU) == 0xFFFFU) {
@@ -112,102 +111,304 @@ inline uint32_t clearAllPciBusMasters() noexcept
                 const uint32_t cmdStat = vbPciRead32(bus, dev, fn, 0x04U);
                 if ((cmdStat & 0x0004U) != 0U) {
                     vbPciWrite32(bus, dev, fn, 0x04U, cmdStat & ~0x0004U);
-                    ++cleared;
                 }
             }
         }
     }
-    return cleared;
 }
 
-/// @brief Hash loaded `kernel.elf` and optional `ramdisk.tar` bytes using `BLAKE3`.
+#ifndef VICTORIOS_MIN_BOOT_SVN
+#define VICTORIOS_MIN_BOOT_SVN 0U
+#endif
+
+/// @brief Measured `BLAKE3` digests for `kernel.elf` and `ramdisk.tar`.
+/// @satisfies VICTORIOS-BOOT-003-02
+struct BootArtifactDigests {
+    /// @brief 32-byte `BLAKE3` digest of `kernel.elf`.
+    uint8_t kernel[victorios::crypto::kBlake3OutBytes] {};
+    /// @brief 32-byte `BLAKE3` digest of `ramdisk.tar` (zeroed when absent).
+    uint8_t ramdisk[victorios::crypto::kBlake3OutBytes] {};
+};
+
+/// @brief Return true when a null-terminated `BootModule::name` matches `expected`.
+/// @param name Module ASCII name buffer.
+/// @param expected Target ASCII string literal.
+/// @return True on exact match.
+/// @satisfies VICTORIOS-BOOT-003-02
+inline bool vbModuleNameEquals(const char* name, const char* expected) noexcept
+{
+    if ((name == nullptr) || (expected == nullptr)) {
+        return false;
+    }
+    size_t i = 0U;
+    while ((i < victorios::boot::kMaxModuleNameLength) && (expected[i] != '\0')) {
+        if (name[i] != expected[i]) {
+            return false;
+        }
+        ++i;
+    }
+    return (expected[i] == '\0') && ((i == victorios::boot::kMaxModuleNameLength) || (name[i] == '\0'));
+}
+
+/// @brief Hash loaded `kernel.elf` and boot modules, returning kernel and `ramdisk.tar` digests.
 /// @param kernelPhys Physical base of loaded kernel image.
 /// @param kernelBytes Kernel image byte size.
-/// @param modules Loaded boot module array (nullable).
-/// @param moduleCount Count of loaded boot modules.
+/// @param modules Loaded boot module span.
 /// @param outBank Output `PCR` bank extended with artefact digests.
-/// @return True when kernel digest was computed and folded into `PCR` slot `8`.
+/// @param outDigests Output measured kernel and ramdisk digests.
+/// @return True when kernel and module digests folded cleanly into `outBank`.
 /// @satisfies VICTORIOS-BOOT-003-02
-inline bool verifyBootArtifacts(uint64_t kernelPhys, uint64_t kernelBytes, const victorios::boot::BootModule* modules,
-    uint32_t moduleCount, victorios::boot::PcrBankState& outBank) noexcept
+inline bool verifyBootArtifacts(uint64_t kernelPhys, uint64_t kernelBytes,
+    victorios::types::Span<const victorios::boot::BootModule> modules, victorios::boot::PcrBankState& outBank,
+    BootArtifactDigests& outDigests) noexcept
 {
     if ((kernelPhys == 0ULL) || (kernelBytes == 0ULL)) {
         return false;
     }
-    uint8_t digest[victorios::crypto::kBlake3OutBytes] {};
     const uint8_t* const kPtr = addressToPointer<const uint8_t*>(kernelPhys);
     victorios::crypto::blake3Hash(
-        victorios::types::Span<const uint8_t>(kPtr, static_cast<size_t>(kernelBytes)), digest);
-    if (!victorios::boot::extendPcrDigest(outBank, 8U, digest)) {
+        victorios::types::Span<const uint8_t>(kPtr, static_cast<size_t>(kernelBytes)), outDigests.kernel);
+    if (!victorios::boot::extendPcrDigest(outBank, 8U, outDigests.kernel)) {
         return false;
     }
-    if ((modules != nullptr) && (moduleCount > 0U)) {
-        for (uint32_t i = 0U; i < moduleCount; ++i) {
-            if ((modules[i].physicalBase != 0ULL) && (modules[i].sizeBytes > 0ULL)) {
-                const uint8_t* const mPtr = addressToPointer<const uint8_t*>(modules[i].physicalBase);
-                victorios::crypto::blake3Hash(
-                    victorios::types::Span<const uint8_t>(mPtr, static_cast<size_t>(modules[i].sizeBytes)), digest);
-                if (!victorios::boot::extendPcrDigest(outBank, 9U, digest)) {
-                    return false;
-                }
+    for (size_t i = 0U; i < modules.size(); ++i) {
+        if ((modules[i].physicalBase == 0ULL) || (modules[i].sizeBytes == 0ULL)) {
+            continue;
+        }
+        uint8_t modDigest[victorios::crypto::kBlake3OutBytes] {};
+        const uint8_t* const mPtr = addressToPointer<const uint8_t*>(modules[i].physicalBase);
+        victorios::crypto::blake3Hash(
+            victorios::types::Span<const uint8_t>(mPtr, static_cast<size_t>(modules[i].sizeBytes)), modDigest);
+        if (!victorios::boot::extendPcrDigest(outBank, 9U, modDigest)) {
+            return false;
+        }
+        if (vbModuleNameEquals(modules[i].name, "ramdisk.tar")) {
+            for (size_t b = 0U; b < victorios::crypto::kBlake3OutBytes; ++b) {
+                outDigests.ramdisk[b] = modDigest[b];
             }
         }
     }
     return true;
 }
 
-/// @brief Probe firmware `TCG2` (`TPM 2.0`) protocol presence and record boot `PCR` state.
+/// @brief Packed event header matching `EFI_TCG2_EVENT_HEADER`.
+/// @satisfies VICTORIOS-BOOT-003-03
+struct [[gnu::packed]] EfiTcg2EventHeader {
+    /// @brief Byte size of this header (`14` bytes).
+    uint32_t headerSize;
+    /// @brief Header structure version (`1`).
+    uint16_t headerVersion;
+    /// @brief Target `TPM 2.0` `PCR` index to extend.
+    uint32_t pcrIndex;
+    /// @brief `TCG` event type identifier (`0x0000000D`).
+    uint32_t eventType;
+};
+
+static_assert(sizeof(EfiTcg2EventHeader) == 14U, "EfiTcg2EventHeader must be 14 bytes");
+
+/// @brief Packed event buffer passed to `EFI_TCG2_PROTOCOL::HashLogExtendEvent`.
+/// @satisfies VICTORIOS-BOOT-003-03
+struct [[gnu::packed]] EfiTcg2Event {
+    /// @brief Total event structure byte size.
+    uint32_t size;
+    /// @brief Packed `TCG2` event header.
+    EfiTcg2EventHeader header;
+    /// @brief Optional ASCII description bytes folded into the event log.
+    uint8_t event[32];
+};
+
+/// @brief Subset of `EFI_TCG2_PROTOCOL` aligned to the `TCG` `EFI` Protocol specification.
+/// @satisfies VICTORIOS-BOOT-003-03
+struct EfiTcg2Protocol {
+    /// @brief Query `TPM 2.0` protocol capabilities.
+    EfiStatus(EFI_ABI* getCapability)(EfiTcg2Protocol* self, void* protocolCapability);
+    /// @brief Locate firmware `TCG2` event log bounds.
+    EfiStatus(EFI_ABI* getEventLog)(EfiTcg2Protocol* self, uint32_t eventLogFormat,
+        EfiPhysicalAddress* eventLogLocation, EfiPhysicalAddress* eventLogLastEntry, uint8_t* eventLogTruncated);
+    /// @brief Hash a physical memory range, log an event, and extend the target `PCR`.
+    EfiStatus(EFI_ABI* hashLogExtendEvent)(EfiTcg2Protocol* self, uint64_t flags, EfiPhysicalAddress dataToHash,
+        uint64_t dataToHashLen, EfiTcg2Event* efiTcgEvent);
+    /// @brief Submit raw `TPM 2.0` command bytes.
+    EfiStatus(EFI_ABI* submitCommand)(EfiTcg2Protocol* self, uint32_t inputParameterBlockSize,
+        uint8_t* inputParameterBlock, uint32_t outputParameterBlockSize, uint8_t* outputParameterBlock);
+    /// @brief Query active `TPM 2.0` `PCR` banks.
+    EfiStatus(EFI_ABI* getActivePcrBanks)(EfiTcg2Protocol* self, uint32_t* activePcrBanks);
+    /// @brief Configure active `TPM 2.0` `PCR` banks.
+    EfiStatus(EFI_ABI* setActivePcrBanks)(EfiTcg2Protocol* self, uint32_t pcrBanks);
+    /// @brief Query the result of the previous bank reconfiguration.
+    EfiStatus(EFI_ABI* getResultOfSetActivePcrBanks)(
+        EfiTcg2Protocol* self, uint32_t* operationPresent, uint32_t* response);
+};
+
+/// @brief Compile-time trusted `Ed25519` root public key placeholder (provisioned at release signing).
+/// @satisfies VICTORIOS-BOOT-003-03
+inline constexpr uint8_t kTrustedBootEd25519Pub[32] {};
+
+/// @brief Open `\EFI\VICTORIOS\BOOT.MNF` on the boot volume when present.
+/// @param imageHandle Loaded `BOOTX64.EFI` image handle.
 /// @param bs Active `UEFI` Boot Services table.
-/// @param outTpm2Present Set to true when firmware exposes a live `TCG2` interface.
-/// @satisfies VICTORIOS-BOOT-003-02
-inline void measureIntoTpm2(EfiBootServices* bs, bool& outTpm2Present) noexcept
+/// @param outFile Receives the opened file handle, or `nullptr` when absent or unavailable.
+/// @return True when opened cleanly or absent; false is reserved for future hard open errors.
+/// @satisfies VICTORIOS-BOOT-003-03
+inline bool openEspManifestFile(EfiHandle imageHandle, EfiBootServices* bs, EfiFileProtocol*& outFile) noexcept
 {
-    outTpm2Present = false;
+    outFile = nullptr;
+    if ((imageHandle == nullptr) || (bs == nullptr) || (bs->handleProtocol == nullptr)) {
+        return true;
+    }
+    void* loadedRaw = nullptr;
+    if (vbIsError(bs->handleProtocol(imageHandle, &kLoadedImageProtocolGuid, &loadedRaw)) || (loadedRaw == nullptr)) {
+        return true;
+    }
+    auto* const loaded = static_cast<EfiLoadedImageProtocol*>(loadedRaw);
+    void* fsRaw        = nullptr;
+    if (vbIsError(bs->handleProtocol(loaded->deviceHandle, &kSimpleFileSystemProtocolGuid, &fsRaw))
+        || (fsRaw == nullptr)) {
+        return true;
+    }
+    EfiFileProtocol* root = nullptr;
+    auto* const fs        = static_cast<EfiSimpleFileSystemProtocol*>(fsRaw);
+    if (vbIsError(fs->openVolume(fs, &root)) || (root == nullptr)) {
+        return true;
+    }
+    EfiFileProtocol* file = nullptr;
+    const EfiStatus rc    = root->open(root, &file, u"\\EFI\\VICTORIOS\\BOOT.MNF", kEfiFileModeRead, 0ULL);
+    (void)root->close(root);
+    if (!vbIsError(rc) && (file != nullptr)) {
+        outFile = file;
+    }
+    return true;
+}
+
+/// @brief Probe and dual-verify `\EFI\VICTORIOS\BOOT.MNF` against measured kernel and ramdisk digests.
+/// @param imageHandle Loaded `BOOTX64.EFI` image handle.
+/// @param bs Active `UEFI` Boot Services table.
+/// @param digests Measured kernel and ramdisk digests.
+/// @param outVerified Set true only when a valid manifest passed dual-signature and digest checks.
+/// @return False when a manifest exists on the volume but fails size, signature, `SVN`, or digest checks.
+/// @satisfies VICTORIOS-BOOT-003-03
+inline bool verifyEspBootManifest(
+    EfiHandle imageHandle, EfiBootServices* bs, const BootArtifactDigests& digests, bool& outVerified) noexcept
+{
+    outVerified           = false;
+    EfiFileProtocol* file = nullptr;
+    if (!openEspManifestFile(imageHandle, bs, file) || (file == nullptr)) {
+        return true;
+    }
+    static victorios::boot::BootManifest g_manifest {};
+    uint64_t fileSize = 0ULL;
+    const bool sizeOk = !vbIsError(file->setPosition(file, kEfiFileEndPosition))
+        && !vbIsError(file->getPosition(file, &fileSize)) && !vbIsError(file->setPosition(file, 0ULL))
+        && (fileSize == sizeof(victorios::boot::BootManifest));
+    uint64_t bytesRead = fileSize;
+    const bool readOk  = sizeOk && !vbIsError(file->read(file, &bytesRead, &g_manifest)) && (bytesRead == fileSize);
+    (void)file->close(file);
+    if (!readOk) {
+        return false;
+    }
+    static victorios::crypto::MlDsa65PublicKey g_trustedPqPub {};
+    const bool sigOk = victorios::boot::verifyDualBootSignature(
+        g_manifest, kTrustedBootEd25519Pub, g_trustedPqPub, VICTORIOS_MIN_BOOT_SVN);
+    const bool digestOk = victorios::crypto::ctEqual(digests.kernel, g_manifest.kernelDigest, 32U)
+        && victorios::crypto::ctEqual(digests.ramdisk, g_manifest.ramdiskDigest, 32U);
+    if (!sigOk || !digestOk) {
+        return false;
+    }
+    outVerified = true;
+    return true;
+}
+
+/// @brief Extend one physical memory buffer into a hardware `TPM 2.0` `PCR` via `HashLogExtendEvent`.
+/// @param tcg2 Active firmware `EFI_TCG2_PROTOCOL` instance.
+/// @param pcrIndex Target `PCR` register index (`8` for kernel, `9` for modules).
+/// @param physBase Physical base address of the measured artefact.
+/// @param byteLen Exact byte length of the measured artefact.
+/// @return True when firmware extended the `PCR` without error.
+/// @satisfies VICTORIOS-BOOT-003-03
+inline bool extendTpm2Pcr(EfiTcg2Protocol* tcg2, uint32_t pcrIndex, uint64_t physBase, uint64_t byteLen) noexcept
+{
+    if ((tcg2 == nullptr) || (tcg2->hashLogExtendEvent == nullptr) || (physBase == 0ULL) || (byteLen == 0ULL)) {
+        return false;
+    }
+    EfiTcg2Event ev {};
+    ev.size                 = static_cast<uint32_t>(sizeof(EfiTcg2Event));
+    ev.header.headerSize    = static_cast<uint32_t>(sizeof(EfiTcg2EventHeader));
+    ev.header.headerVersion = 1U;
+    ev.header.pcrIndex      = pcrIndex;
+    ev.header.eventType     = 0x0000000DU;
+    return !vbIsError(tcg2->hashLogExtendEvent(tcg2, 0ULL, physBase, byteLen, &ev));
+}
+
+/// @brief Measure `kernel.elf` and boot modules into hardware `TPM 2.0` `PCR` banks when present.
+/// @param bs Active `UEFI` Boot Services table.
+/// @param kernelPhys Physical base of loaded kernel image.
+/// @param kernelBytes Kernel image byte size.
+/// @param modules Loaded boot module span.
+/// @param outTpm2Measured Set true only when hardware `TPM 2.0` extended every artefact cleanly.
+/// @satisfies VICTORIOS-BOOT-003-03
+inline void measureIntoTpm2(EfiBootServices* bs, uint64_t kernelPhys, uint64_t kernelBytes,
+    victorios::types::Span<const victorios::boot::BootModule> modules, bool& outTpm2Measured) noexcept
+{
+    outTpm2Measured = false;
     if ((bs == nullptr) || (bs->hdr.headerSize < 328U) || (bs->locateProtocol == nullptr)) {
         return;
     }
     void* tcg2Raw = nullptr;
-    if (!vbIsError(bs->locateProtocol(&kTcg2ProtocolGuid, nullptr, &tcg2Raw)) && (tcg2Raw != nullptr)) {
-        outTpm2Present = true;
+    if (vbIsError(bs->locateProtocol(&kTcg2ProtocolGuid, nullptr, &tcg2Raw)) || (tcg2Raw == nullptr)) {
+        return;
     }
+    auto* const tcg2 = static_cast<EfiTcg2Protocol*>(tcg2Raw);
+    if (!extendTpm2Pcr(tcg2, 8U, kernelPhys, kernelBytes)) {
+        return;
+    }
+    for (size_t i = 0U; i < modules.size(); ++i) {
+        if ((modules[i].physicalBase != 0ULL) && (modules[i].sizeBytes != 0ULL)
+            && !extendTpm2Pcr(tcg2, 9U, modules[i].physicalBase, modules[i].sizeBytes)) {
+            return;
+        }
+    }
+    outTpm2Measured = true;
 }
 
 /// @brief Execute the pre-exit verified boot gate: clear `PCI` `BusMaster`, measure artefacts, and apply posture.
-/// @param bs Active `UEFI` Boot Services table.
+/// @param imageHandle Loaded `BOOTX64.EFI` image handle.
 /// @param systemTable Active `UEFI` System Table pointer.
 /// @param kernelPhys Physical base of loaded kernel image.
 /// @param kernelBytes Kernel image byte size.
 /// @param modules Loaded boot module span.
-/// @return `kEfiSuccess` to continue boot, or `kEfiErrorMask` when `critical_infrastructure` fails closed.
-/// @satisfies VICTORIOS-BOOT-003-02
-EfiStatus runVerifiedBootGate(EfiBootServices* bs, EfiSystemTable* systemTable, uint64_t kernelPhys,
+/// @return `kEfiSuccess` to continue boot, or `kEfiErrorMask` when verification fails closed.
+/// @satisfies VICTORIOS-BOOT-003-03
+EfiStatus runVerifiedBootGate(EfiHandle imageHandle, EfiSystemTable* systemTable, uint64_t kernelPhys,
     uint64_t kernelBytes, victorios::types::Span<const victorios::boot::BootModule> modules) noexcept
 {
+    EfiBootServices* const bs = (systemTable != nullptr) ? systemTable->bootServices : nullptr;
     static victorios::boot::PcrBankState g_bootPcrBank {};
     g_bootPcrBank.reset();
 
-    const uint32_t cleared = clearAllPciBusMasters();
-    if (cleared > 0U) {
-        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: PCI BusMaster cleared\r\n");
-    } else {
-        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: PCI BusMaster cleared\r\n");
-    }
+    clearAllPciBusMasters();
+    vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: PCI BusMaster cleared\r\n");
 
-    const bool artifactsOk = verifyBootArtifacts(
-        kernelPhys, kernelBytes, modules.data(), static_cast<uint32_t>(modules.size()), g_bootPcrBank);
-    if (!artifactsOk) {
+    BootArtifactDigests digests {};
+    if (!verifyBootArtifacts(kernelPhys, kernelBytes, modules, g_bootPcrBank, digests)) {
         vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: artefact hash failed\r\n");
         return kEfiErrorMask;
     }
 
-    bool tpm2Present = false;
-    measureIntoTpm2(bs, tpm2Present);
+    bool manifestVerified = false;
+    if (!verifyEspBootManifest(imageHandle, bs, digests, manifestVerified)) {
+        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: FAIL-CLOSED halt (manifest invalid)\r\n");
+        return kEfiErrorMask;
+    }
 
-    const victorios::sys::PosturePolicy policy = victorios::sys::SecurityPostureParser::compileTimePolicy();
-    const victorios::boot::BootTpmDecision decision
-        = victorios::boot::evaluateBootFallbackPolicy(tpm2Present, policy.requireTpm2, tpm2Present);
+    bool tpm2Measured = false;
+    measureIntoTpm2(bs, kernelPhys, kernelBytes, modules, tpm2Measured);
+
+    const victorios::sys::PosturePolicy policy      = victorios::sys::SecurityPostureParser::compileTimePolicy();
+    const bool requireManifest                      = policy.requireSignedExec || policy.requireTpm2;
+    const victorios::boot::BootTpmDecision decision = victorios::boot::evaluateBootFallbackPolicy(
+        tpm2Measured, policy.requireTpm2, manifestVerified, requireManifest);
     if (decision == victorios::boot::BootTpmDecision::FailClosedHalt) {
-        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: FAIL-CLOSED halt (TPM2 required)\r\n");
+        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: FAIL-CLOSED halt (policy requirement unmet)\r\n");
         return kEfiErrorMask;
     }
     if (decision == victorios::boot::BootTpmDecision::UseHardwareTpm2) {

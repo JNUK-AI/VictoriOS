@@ -39,6 +39,15 @@ TEST(NetFilterTest, EnforcesPostureModesBogonDropAndRateLimit)
     EXPECT_EQ(victorios::net::evaluatePacketFilter(pf, out, 17U, false, 11ULL), victorios::net::PfAction::Allow);
     const uint32_t ret[3] { 0x09090909U, 0x0A00020FU, (53U << 16U) | 50000U };
     EXPECT_EQ(victorios::net::evaluatePacketFilter(pf, ret, 17U, true, 11ULL), victorios::net::PfAction::Allow);
+
+    // Non-TCP/UDP protocols must fail closed.
+    EXPECT_EQ(victorios::net::evaluatePacketFilter(pf, out, 1U, false, 12ULL), victorios::net::PfAction::Drop);
+
+    // Flow expiry after TTL drops stale inbound return traffic; explicit removeFlow clears active slot.
+    EXPECT_EQ(victorios::net::evaluatePacketFilter(pf, ret, 17U, true, 11ULL + victorios::net::kPfFlowTtlTicks + 1ULL),
+        victorios::net::PfAction::Drop);
+    ASSERT_TRUE(pf.removeFlow(wan[0], wan[1], wan[2], 6U));
+    EXPECT_FALSE(pf.matchesFlow(wan[0], wan[1], wan[2], 6U, 4ULL));
 }
 
 TEST(NetFilterTest, HardensRfc5961SackOverlapAndPmtud)

@@ -23,15 +23,17 @@ int main()
 
     victorios::elf::VerityHeader hdr {};
     assert(!hdr.isValidBounds());
-    hdr.magic     = victorios::elf::kVerityHeaderMagic;
-    hdr.version   = victorios::elf::kVerityHeaderVersion;
-    hdr.pageCount = 4U;
+    hdr.magic         = victorios::elf::kVerityHeaderMagic;
+    hdr.version       = victorios::elf::kVerityHeaderVersion;
+    hdr.pageCount     = 1U;
+    hdr.fileSizeBytes = 4ULL;
     assert(hdr.isValidBounds());
 
     victorios::elf::MerkleProof proof {};
     proof.depth     = static_cast<uint32_t>(__VERIFIER_nondet_uint() % 20U);
     proof.pageIndex = static_cast<uint32_t>(__VERIFIER_nondet_uint() % 8U);
-    if ((proof.depth > victorios::elf::kMaxMerkleDepth) || (proof.pageIndex >= hdr.pageCount)) {
+    if ((proof.depth != victorios::elf::MerkleProof::requiredDepthFor(hdr.pageCount))
+        || (proof.pageIndex >= hdr.pageCount)) {
         assert(!proof.isValidFor(hdr.pageCount));
     }
     proof.clear();
@@ -39,7 +41,7 @@ int main()
 
     const uint8_t page[4] { 1U, 2U, 3U, 4U };
     uint8_t digest[32] {};
-    victorios::elf::computeMerkleLeafDigest(page, digest);
+    victorios::elf::computeMerkleLeafDigest(0U, page, digest);
     proof.pageIndex = 0U;
     proof.depth     = 0U;
     for (size_t i = 0U; i < 32U; ++i) {

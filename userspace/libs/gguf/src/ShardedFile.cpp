@@ -107,7 +107,7 @@ void ShardedModel::indexShard(std::size_t shardIndex)
 {
     const FileView& view = *m_views[shardIndex];
     for (const TensorInfo& info : view.tensors()) {
-        m_tensorIndex.insert_or_assign(std::string_view(info.name),
+        m_tensorIndex.try_emplace(std::string_view(info.name),
             TensorRef { .info = &info, .data = view.tensorData(info), .shardIndex = shardIndex });
     }
 }
@@ -124,7 +124,7 @@ std::expected<ShardedModel, ErrorCode> ShardedModel::open(std::string_view first
 
     const std::uint32_t splitCount = getSplitUInt(*firstView, "split.count").value_or(1U);
     const std::uint32_t firstNo    = getSplitUInt(*firstView, "split.no").value_or(0U);
-    if ((splitCount == 0U) || ((splitCount > 1U) && (firstNo != 0U)))
+    if ((splitCount == 0U) || (splitCount > 1024U) || ((splitCount > 1U) && (firstNo != 0U)))
         return std::unexpected(ErrorCode::InvalidShardSequence);
 
     const std::optional<std::uint32_t> expectedTotalTensors = getSplitUInt(*firstView, "split.tensors.count");

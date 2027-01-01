@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -156,6 +157,11 @@ public:
     /// @return `true` when integer-valued, otherwise `false`.
     /// @throws None (noexcept).
     [[nodiscard]] bool isInteger() const noexcept;
+
+    /// @brief Converts a non-negative integer JSON value to `std::size_t` without UB.
+    /// @return Exact non-negative `std::size_t`, or `std::nullopt` when non-integer, negative, or out of range.
+    /// @throws None (noexcept).
+    [[nodiscard]] std::optional<std::size_t> tryAsSizeT() const noexcept;
 
     /// @brief Checks whether this value satisfies Draft-07 `type: "number"` (`JSON-003`).
     /// @details Returns `true` for `Integer` or `Number`, never for `Boolean`.

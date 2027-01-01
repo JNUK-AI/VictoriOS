@@ -111,12 +111,26 @@ std::expected<Library, compute::ErrorCode> Library::load(std::string_view custom
 {
     void* handle = nullptr;
     if (!customPath.empty()) {
+        if (!customPath.starts_with('/') || (customPath.find('\0') != std::string_view::npos)
+            || (customPath.find("..") != std::string_view::npos)) {
+            return std::unexpected(compute::ErrorCode::NotSupported);
+        }
         std::string pathStr(customPath);
-        handle = ::dlopen(pathStr.c_str(), RTLD_LAZY | RTLD_LOCAL);
+        handle = ::dlopen(pathStr.c_str(), RTLD_NOW | RTLD_LOCAL);
     } else {
-        handle = ::dlopen("libOpenCL.so.1", RTLD_LAZY | RTLD_LOCAL);
-        if (!(handle != nullptr))
-            handle = ::dlopen("libOpenCL.so", RTLD_LAZY | RTLD_LOCAL);
+        static constexpr const char* kPinnedPaths[] = {
+            "/usr/lib64/libOpenCL.so.1",
+            "/usr/lib/x86_64-linux-gnu/libOpenCL.so.1",
+            "/usr/lib/aarch64-linux-gnu/libOpenCL.so.1",
+            "/usr/lib/libOpenCL.so.1",
+            "/lib/x86_64-linux-gnu/libOpenCL.so.1",
+            "/lib/libOpenCL.so.1",
+        };
+        for (const char* path : kPinnedPaths) {
+            handle = ::dlopen(path, RTLD_NOW | RTLD_LOCAL);
+            if (handle != nullptr)
+                break;
+        }
     }
 
     if (!(handle != nullptr))

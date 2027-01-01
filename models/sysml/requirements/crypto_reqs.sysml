@@ -52,6 +52,16 @@ package VictoriosCryptoRequirements {
         doc /* The KdfHmacArgon2 header shall compute constant-time HMAC-SHA-256, HMAC-SHA-512, HKDF expansions, and bounded-memory Argon2id derivations. */
     }
 
+    requirement def <'VICTORIOS-CRYPTO-001-05'> StreamingBlake2bState {
+        @NormativeRef {
+            'standard' = "RFC 7693";
+            volume = "BLAKE2b";
+            clause = "Sec. 3.3";
+            normType = "shall";
+        }
+        doc /* The KdfHmacArgon2 header shall stream arbitrary-length inputs through BLAKE2b without truncating Argon2id password or salt bytes. */
+    }
+
     requirement def <'VICTORIOS-CRYPTO-002'> ClassicalAsymmetricSuite {
         @NormativeRef {
             'standard' = "RFC 7748";

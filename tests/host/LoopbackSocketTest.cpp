@@ -152,6 +152,15 @@ TEST(LoopbackSocketTest, HandlesBacklogLimitBufferFullWrapAroundAndCloseWithPend
     ASSERT_GE(acc, 0);
     socks.close(srv);
 
+    // Unaccepted queued client must observe EOF/POLLHUP and must not reach a recycled socket slot.
+    const int32_t recycled = static_cast<int32_t>(socks.create(kAfInet, kSockStream));
+    ASSERT_GE(recycled, 0);
+    uint8_t injectByte = 0x5AU;
+    EXPECT_EQ(socks.send(clients[1], &injectByte, 1U), kErrNotConn);
+    ASSERT_EQ(socks.pollEvents(clients[1], ev), 0LL);
+    EXPECT_NE(ev & 0x10U, 0U);
+    socks.close(recycled);
+
     // Send/recv edge cases: zero length, null pointers, full buffer, wrap-around, and closed peer.
     uint8_t zeroByte = 0U;
     EXPECT_EQ(socks.send(clients[0], &zeroByte, 0U), 0LL);

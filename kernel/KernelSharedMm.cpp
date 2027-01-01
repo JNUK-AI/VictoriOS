@@ -47,6 +47,7 @@ void reclaimExitedThreadSlotsUnlocked(const victorios::sched::ThreadControlBlock
             (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.forkThreads[i]);
             if (st.scheduler.removeExitedThread(st.forkThreads[i].tid)
                 || (st.scheduler.findThread(st.forkThreads[i].tid) == nullptr)) {
+                kernelBss().forkCNodes[i].revokeAll();
                 st.forkThreads[i].state          = victorios::sched::ThreadState::Unused;
                 st.forkThreads[i].clientSlot     = 0U;
                 st.forkThreads[i].signalTableIdx = static_cast<uint32_t>(kMaxSignalTables);
@@ -99,9 +100,8 @@ void reclaimUnusedClientSlotsUnlocked(KernelState& st) noexcept VICTORIOS_REQUIR
 }
 
 /// @brief Return true when any online CPU or live thread still references `pml4`.
-/// @param pml4 Physical root `PML4` address to check.
 /// @return True when `pml4` is still actively referenced.
-/// @satisfies VICTORIOS-CORE-002-03
+/// @satisfies VICTORIOS-MM-002-07
 bool isPml4StillReferencedUnlocked(uint64_t pml4) noexcept
 {
     KernelState& st = kernelState();
@@ -214,91 +214,62 @@ void reclaimUnusedSignalTablesUnlocked() noexcept
     }
 }
 
-/// @brief Reserve an aligned virtual mapping range under `signalLock`.
-/// @satisfies VICTORIOS-MM-002-05
-int64_t reserveUserMappingRange(
-    victorios::sched::ThreadControlBlock* cur, uint64_t alignedBytes, uint64_t& virtBase) noexcept
-{
-    KernelState& st = kernelState();
-    victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
-    if (cur->signalTableIdx < kMaxSignalTables) {
-        const victorios::mm::ProcessVmLimits limits {
-            .mappedBytes   = st.processMappedBytes[cur->signalTableIdx],
-            .rlimitAs      = st.processRlimitAs[cur->signalTableIdx],
-            .rlimitMemlock = st.processRlimitMemlock[cur->signalTableIdx],
-            .mlockFuture   = st.processMlockFuture[cur->signalTableIdx],
-        };
-        const int64_t limitErr = victorios::mm::checkVmResourceLimits(limits, alignedBytes);
-        if (limitErr != 0LL) {
-            return limitErr;
-        }
-        const int64_t bumpErr = victorios::mm::reserveMmapBumpAddress(
-            st.processNextMmapAddr[cur->signalTableIdx], alignedBytes, virtBase);
-        if (bumpErr != 0LL) {
-            return bumpErr;
-        }
-        cur->nextMmapAddr = st.processNextMmapAddr[cur->signalTableIdx];
-        return 0LL;
-    }
-    return victorios::mm::reserveMmapBumpAddress(cur->nextMmapAddr, alignedBytes, virtBase);
-}
-
 /// @brief Validate one source page translation for `VmCreateSharedCap`.
 /// @param mapper Page table mapper bound to the active backend.
 /// @param pml4Phys Source address-space `PML4` physical address.
 /// @param pageVirt Page-aligned virtual address to validate.
 /// @param outWritable Output flag reporting whether the page is writable.
+/// @param outExecutable Output flag reporting whether the page is executable.
 /// @return Zero when eligible, or negative kernel errno.
 /// @satisfies VICTORIOS-MM-002-05
 int64_t validateSharedCapSourcePage(const victorios::mm::PageTableMapper<KernelPageBackend>& mapper, uint64_t pml4Phys,
-    uint64_t pageVirt, bool& outWritable) noexcept
+    uint64_t pageVirt, bool& outWritable, bool& outExecutable) noexcept
 {
     uint64_t phys  = 0ULL;
     uint64_t flags = 0ULL;
     if (!mapper.translate(pml4Phys, pageVirt, phys, flags) || ((flags & victorios::mm::kFlagPresent) == 0ULL)
-        || ((flags & victorios::mm::kFlagUser) == 0ULL) || ((flags & victorios::mm::kFlagCow) != 0ULL)) {
+        || ((flags & victorios::mm::kFlagUser) == 0ULL) || ((flags & victorios::mm::kFlagCow) != 0ULL))
         return victorios::abi::kErrFault;
-    }
-    if ((flags & victorios::mm::kFlagShared) != 0ULL) {
+    if ((flags & victorios::mm::kFlagShared) != 0ULL)
         return victorios::abi::kErrPermission;
-    }
-    outWritable = (flags & victorios::mm::kFlagWritable) != 0ULL;
-    if (outWritable && ((flags & victorios::mm::kFlagNoExecute) == 0ULL)) {
+    outWritable   = (flags & victorios::mm::kFlagWritable) != 0ULL;
+    outExecutable = (flags & victorios::mm::kFlagNoExecute) == 0ULL;
+    if (outWritable && outExecutable)
         return victorios::abi::kErrPermission;
-    }
     return 0LL;
 }
 
 /// @brief Retain physical frames from `virtBase` for `VmCreateSharedCap`.
-/// @param cur Active Ring-3 thread owning the source mapping.
-/// @param virtBase Starting page-aligned virtual address.
-/// @param pageCount Number of 4 kB pages to retain.
-/// @param frames Scratch buffer receiving retained physical addresses.
-/// @param outWritable Output flag true when all validated pages are writable `NX`.
-/// @return Zero on success, or negative kernel errno after rollback.
+/// @param cur Calling Ring-3 thread. @param virtBase Page-aligned virtual start.
+/// @param pageCount Page count. @param frames Scratch frame array.
+/// @param outMode Receives writability (`2`) and executability (`4`) bits.
+/// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-MM-002-05
 int64_t retainSharedCapPages(const victorios::sched::ThreadControlBlock* cur, uint64_t virtBase, uint64_t pageCount,
-    uint64_t* frames, bool& outWritable) noexcept
+    uint64_t* frames, uint32_t& outMode) noexcept
 {
     KernelState& st = kernelState();
     size_t retained = 0U;
-    outWritable     = false;
+    outMode         = 0U;
     victorios::mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
     victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(cur->pml4Physical));
-    bool firstWritable = false;
+    bool firstWritable   = false;
+    bool firstExecutable = false;
     for (size_t i = 0U; i < static_cast<size_t>(pageCount); ++i) {
         const uint64_t pageVirt = virtBase + (static_cast<uint64_t>(i) * victorios::mm::kPageSize4K);
         bool pageWritable       = false;
-        const int64_t err       = validateSharedCapSourcePage(mapper, cur->pml4Physical, pageVirt, pageWritable);
-        if (err != 0LL) {
+        bool pageExecutable     = false;
+        const int64_t err
+            = validateSharedCapSourcePage(mapper, cur->pml4Physical, pageVirt, pageWritable, pageExecutable);
+        if (err != 0LL)
             return err;
-        }
         if (i == 0U) {
-            firstWritable = pageWritable;
-        } else if (pageWritable != firstWritable) {
+            firstWritable   = pageWritable;
+            firstExecutable = pageExecutable;
+        } else if ((pageWritable != firstWritable) || (pageExecutable != firstExecutable)) {
             return victorios::abi::kErrPermission;
         } else {
-            // Consistent writability across pages.
+            // Consistent mode across pages.
         }
     }
     for (size_t i = 0U; i < static_cast<size_t>(pageCount); ++i) {
@@ -306,35 +277,38 @@ int64_t retainSharedCapPages(const victorios::sched::ThreadControlBlock* cur, ui
         uint64_t flags          = 0ULL;
         const uint64_t pageVirt = virtBase + (static_cast<uint64_t>(i) * victorios::mm::kPageSize4K);
         if (!mapper.translate(cur->pml4Physical, pageVirt, phys, flags) || !st.activePageBackend->retainFrame(phys)) {
-            for (size_t r = 0U; r < retained; ++r) {
+            for (size_t r = 0U; r < retained; ++r)
                 (void)st.activePageBackend->freeFrame(frames[r]);
-            }
             return victorios::abi::kErrNoMem;
         }
-        (void)mapper.updateLeaf4KFlags(cur->pml4Physical, pageVirt, phys, flags | victorios::mm::kFlagShared);
+        edacUnregisterPage(cur->pml4Physical, pageVirt);
+        const uint64_t maxWriteFlag = firstWritable ? victorios::mm::kFlagSharedMaxWrite : 0ULL;
+        const uint64_t sharedFlags
+            = (flags & ~victorios::mm::kFlagEdacSealed) | victorios::mm::kFlagShared | maxWriteFlag;
+        (void)mapper.updateLeaf4KFlags(cur->pml4Physical, pageVirt, phys, sharedFlags);
         frames[retained++] = phys;
     }
-    outWritable = firstWritable;
+    outMode = (static_cast<uint32_t>(firstWritable) * 2U) | (static_cast<uint32_t>(firstExecutable) * 4U);
     return 0LL;
 }
 
 /// @brief Register retained frames as a shared region and insert its capability into `dstCapSlot`.
-/// @param cur Active Ring-3 thread receiving the new capability.
-/// @param frames Retained physical frame addresses.
-/// @param pageCount Number of retained frames.
-/// @param isWritable True for writable `NX` mappings, false for read-only executable-capable mappings.
-/// @param dstCapSlot Destination capability slot index.
-/// @return Zero on success, or negative kernel errno after cleanup.
+/// @param cur Calling Ring-3 thread. @param frames Retained frame array.
+/// @param pageCount Page count. @param mode Writability (`2`) and executability (`4`) bits.
+/// @param dstCapSlot Destination capability slot.
+/// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-MM-002-05
 int64_t insertCreatedSharedCap(victorios::sched::ThreadControlBlock* cur, const uint64_t* frames, uint64_t pageCount,
-    bool isWritable, uint32_t dstCapSlot) noexcept
+    uint32_t mode, uint32_t dstCapSlot) noexcept
 {
-    KernelState& st   = kernelState();
-    uint64_t objectId = 0ULL;
-    bool created      = false;
+    KernelState& st         = kernelState();
+    const bool isWritable   = (mode & 2U) != 0U;
+    const bool isExecutable = (mode & 4U) != 0U;
+    uint64_t objectId       = 0ULL;
+    bool created            = false;
     {
         victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
-        created = st.sharedRegions.createFromPages(frames, static_cast<size_t>(pageCount), objectId, !isWritable);
+        created = st.sharedRegions.createFromPages(frames, static_cast<size_t>(pageCount), objectId, isExecutable);
     }
     if (!created) {
         for (size_t r = 0U; r < static_cast<size_t>(pageCount); ++r) {
@@ -373,11 +347,32 @@ uint64_t* activeSharedScratch(uint32_t scratchIdx) noexcept
     return dynamicBuf != nullptr ? dynamicBuf : kernelBss().sharedCapScratchFrames[scratchIdx];
 }
 
+/// @brief Update `SharedRegion` capability reference counts on `CNode` duplicate or revoke.
+/// @param cap Capability being duplicated or revoked.
+/// @param delta `+1` on duplication, `-1` on revocation.
+/// @satisfies VICTORIOS-CORE-002-03
+static void sharedRegionCapLifecycleHook(const victorios::ipc::Capability& cap, int32_t delta) noexcept
+{
+    if ((cap.kind != victorios::ipc::CapabilityKind::MemoryFrame)
+        || (cap.objectId < victorios::mm::kSharedRegionIdBase)) {
+        return;
+    }
+    KernelState& st = kernelState();
+    if (delta > 0) {
+        (void)st.sharedRegions.retain(cap.objectId);
+    } else if ((delta < 0) && st.sharedRegions.releaseRefOnly(cap.objectId)) {
+        __atomic_fetch_add(&st.reclaimEpoch, 1ULL, __ATOMIC_RELEASE);
+    } else {
+        // Zero delta requires no reference update.
+    }
+}
+
 /// @brief Reserve boot frame-pointer pools for `256 MB` shared regions with `4 MB` static fallback.
 /// @satisfies VICTORIOS-CORE-002-03
 void initSharedRegionPool(victorios::mm::PhysicalAllocator& pmm, KernelPageBackend& pageBackend) noexcept
 {
-    KernelState& st = kernelState();
+    victorios::ipc::CNode::lifecycleHook() = &sharedRegionCapLifecycleHook;
+    KernelState& st                        = kernelState();
     for (size_t c = 0U; c < victorios::smp::kMaxSmpCpus; ++c) {
         st.sharedScratchPtrs[c] = kernelBss().sharedCapScratchFrames[c];
     }
@@ -421,9 +416,8 @@ void initSharedRegionPool(victorios::mm::PhysicalAllocator& pmm, KernelPageBacke
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
 {
     KernelState& st = kernelState();
-    if ((cur == nullptr) || !cur->isUser || (cur->rootCNode == nullptr) || (st.activePageBackend == nullptr)) {
+    if ((cur == nullptr) || !cur->isUser || (cur->rootCNode == nullptr) || (st.activePageBackend == nullptr))
         return victorios::abi::kErrBadCap;
-    }
     const uint64_t virtBase  = frame->arg0;
     const uint64_t pageCount = frame->arg1;
     {
@@ -438,12 +432,12 @@ void initSharedRegionPool(victorios::mm::PhysicalAllocator& pmm, KernelPageBacke
     const uint32_t scratchIdx = currentCpuId() % static_cast<uint32_t>(victorios::smp::kMaxSmpCpus);
     victorios::smp::ScopedLockGuard scratchGuard(st.sharedScratchLocks[scratchIdx]);
     uint64_t* frames        = activeSharedScratch(scratchIdx);
-    bool isWritable         = false;
-    const int64_t retainErr = retainSharedCapPages(cur, virtBase, pageCount, frames, isWritable);
+    uint32_t mode           = 0U;
+    const int64_t retainErr = retainSharedCapPages(cur, virtBase, pageCount, frames, mode);
     if (retainErr != 0LL) {
         return retainErr;
     }
-    return insertCreatedSharedCap(cur, frames, pageCount, isWritable, static_cast<uint32_t>(frame->arg2));
+    return insertCreatedSharedCap(cur, frames, pageCount, mode, static_cast<uint32_t>(frame->arg2));
 }
 
 /// @brief Copy and retain shared region physical frames starting at `pageOffset`.
@@ -512,7 +506,18 @@ int64_t mapSharedPagesAndAccount(const SharedMapContext& ctx, uint64_t virtBase)
 {
     KernelState& st             = kernelState();
     const uint64_t alignedBytes = ctx.req.alignedBytes;
-    const int64_t reserveErr    = reserveUserMappingRange(ctx.cur, alignedBytes, virtBase);
+    const int64_t vaErr         = victorios::mm::validateFixedUserMmapRange(virtBase, alignedBytes);
+    if (vaErr != 0LL) {
+        return vaErr;
+    }
+    victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
+    uint64_t existingBytes = 0ULL;
+    if (virtBase != 0ULL) {
+        victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(ctx.cur->pml4Physical));
+        existingBytes
+            = userSpace.countMappedLeaves(ctx.cur->pml4Physical, virtBase, alignedBytes) * victorios::mm::kPageSize4K;
+    }
+    const int64_t reserveErr = reserveUserMappingRange(ctx.cur, alignedBytes, virtBase, existingBytes);
     if (reserveErr != 0LL) {
         return reserveErr;
     }
@@ -521,23 +526,25 @@ int64_t mapSharedPagesAndAccount(const SharedMapContext& ctx, uint64_t virtBase)
         broadcastTlbShootdownRange(ctx.cur->pml4Physical, virtBase, ctx.req.pageCount);
         return static_cast<int64_t>(virtBase);
     }
-    victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
     bool mapped = false;
     {
         victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(ctx.cur->pml4Physical));
         const victorios::mm::SharedPhysArraySpec arraySpec { virtBase, ctx.copiedPages,
             static_cast<uint64_t>(ctx.availPages), ctx.req.pageCount, (ctx.req.protBits & 2ULL) != 0ULL,
             (ctx.req.protBits & 4ULL) != 0ULL, ctx.capWritable };
-        mapped = userSpace.mapSharedPhysArray(ctx.cur->pml4Physical, arraySpec,
-            [&](uint64_t pageVirt) noexcept { broadcastTlbShootdownRange(ctx.cur->pml4Physical, pageVirt, 1ULL); });
+        mapped = userSpace.mapSharedPhysArray(ctx.cur->pml4Physical, arraySpec, [&](uint64_t pageVirt) noexcept {
+            edacUnregisterPage(ctx.cur->pml4Physical, pageVirt);
+            broadcastTlbShootdownRange(ctx.cur->pml4Physical, pageVirt, 1ULL);
+        });
     }
     if (!mapped) {
         return victorios::abi::kErrNoMem;
     }
+    const uint64_t netBytes = alignedBytes > existingBytes ? (alignedBytes - existingBytes) : 0ULL;
     {
         victorios::smp::ScopedLockGuard sigGuard(st.signalLock);
         if (ctx.cur->signalTableIdx < kMaxSignalTables) {
-            st.processMappedBytes[ctx.cur->signalTableIdx] += alignedBytes;
+            st.processMappedBytes[ctx.cur->signalTableIdx] += netBytes;
         }
     }
     for (uint64_t off = 0ULL; off < alignedBytes; off += victorios::mm::kPageSize4K) {
@@ -552,20 +559,19 @@ int64_t mapSharedPagesAndAccount(const SharedMapContext& ctx, uint64_t virtBase)
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
 {
     KernelState& st = kernelState();
-    if ((cur == nullptr) || !cur->isUser || (cur->rootCNode == nullptr) || (st.activePageBackend == nullptr)) {
+    if ((cur == nullptr) || !cur->isUser || (cur->rootCNode == nullptr) || (st.activePageBackend == nullptr))
         return victorios::abi::kErrBadCap;
-    }
     victorios::mm::VmMapSharedRequest req {};
     const int64_t parseErr = victorios::mm::parseVmMapSharedArgs(frame->arg2, frame->arg3, req);
-    if (parseErr != 0LL) {
+    if (parseErr != 0LL)
         return parseErr;
-    }
+    if (verifyProtExecMapping((req.protBits & 2ULL) != 0ULL, (req.protBits & 4ULL) != 0ULL, true) != 0LL)
+        return victorios::abi::kErrPermission;
     victorios::ipc::Capability cap {};
     const int64_t capErr = resolveCapabilityCopy(victorios::ipc::asCNode(cur->rootCNode), frame->arg1,
         victorios::ipc::CapabilityKind::MemoryFrame, req.neededRights, cap);
-    if (capErr != 0LL) {
+    if (capErr != 0LL)
         return capErr;
-    }
 
     const uint32_t scratchIdx = currentCpuId() % static_cast<uint32_t>(victorios::smp::kMaxSmpCpus);
     victorios::smp::ScopedLockGuard scratchGuard(st.sharedScratchLocks[scratchIdx]);
@@ -622,9 +628,8 @@ int64_t handleMapFrame(
     victorios::ipc::Capability cap {};
     const int64_t capErr = resolveCapabilityCopy(
         victorios::ipc::asCNode(cur->rootCNode), frame->arg0, victorios::ipc::CapabilityKind::MemoryFrame, needed, cap);
-    if (capErr != 0LL) {
+    if (capErr != 0LL)
         return capErr;
-    }
     victorios::ipc::SharedFrame sharedCopy {};
     if (!lookupSharedFrameCopy(cap.objectId, sharedCopy)) {
         return victorios::abi::kErrBadCap;
@@ -721,37 +726,6 @@ int64_t handleMemInfo(
     return copyToUser(frame->arg0, out, sizeof(out)) ? 0LL : victorios::abi::kErrFault;
 }
 
-/// @brief Queue a user `PML4` for deferred reclamation (caller holds `signalLock`).
-/// @satisfies VICTORIOS-MM-002-07
-void enqueueDestroyPml4Unlocked(uint64_t pml4) noexcept
-{
-    KernelState& st = kernelState();
-    if ((pml4 == 0ULL) || (pml4 == st.kernelPml4Phys)) {
-        return;
-    }
-    invalidatePcidCache(pml4);
-    for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i) {
-        if (st.pendingDestroyPml4s[i] == pml4) {
-            return;
-        }
-    }
-    for (size_t i = 0U; i < kMaxPendingDestroyPml4s; ++i) {
-        if (st.pendingDestroyPml4s[i] == 0ULL) {
-            st.pendingDestroyPml4s[i] = pml4;
-            __atomic_fetch_add(&st.reclaimEpoch, 1ULL, __ATOMIC_RELEASE);
-            return;
-        }
-    }
-}
-
-/// @brief Queue a user `PML4` for deferred reclamation under `signalLock`.
-/// @satisfies VICTORIOS-MM-002-07
-void enqueueDestroyPml4(uint64_t pml4) noexcept
-{
-    victorios::smp::ScopedLockGuard sigGuard(kernelState().signalLock);
-    enqueueDestroyPml4Unlocked(pml4);
-}
-
 /// @brief Reclaim deferred user address spaces no longer referenced by any active thread.
 /// @satisfies VICTORIOS-MM-002-07
 void reclaimPendingAddressSpaces() noexcept
@@ -776,6 +750,9 @@ void reclaimPendingAddressSpaces() noexcept
         reclaimUnusedClientSlotsUnlocked(st);
         collectReclaimablePml4sUnlocked(pureActiveCr3, toDestroy, destroyCount, stillPending);
         reclaimUnusedSignalTablesUnlocked();
+        if (st.activePageBackend != nullptr) {
+            (void)st.sharedRegions.reapZeroRefRegions(*st.activePageBackend);
+        }
         if (!stillPending) {
             __atomic_store_n(&st.reclaimedEpoch, epoch, __ATOMIC_RELEASE);
         }

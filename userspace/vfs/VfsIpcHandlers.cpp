@@ -136,7 +136,7 @@ victorios::types::StringView readDataPathFromBuffer(const victorios::ipc::Shared
 int64_t vfsNowSec() noexcept;
 /// @brief Copy raw bytes between buffers. @satisfies VICTORIOS-SRV-VFS-001-15
 void copyBytes(uint8_t* dst, const uint8_t* src, size_t count) noexcept;
-/// @brief Clamp payload length to `kIpcDataMax`. @satisfies VICTORIOS-VTY-004-04
+/// @brief Clamp payload length to `kIpcPayloadMax`. @satisfies VICTORIOS-VTY-004-04
 size_t clampPayloadBytes(uint64_t raw) noexcept;
 /// @brief Populate extended stat metadata and IPC reply registers. @satisfies VICTORIOS-VTY-004-04
 void fillStatReply(VfsReqCtx& ctx, const victorios::fs::VfsStat& st, int64_t rc) noexcept;

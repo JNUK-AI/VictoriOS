@@ -117,6 +117,41 @@ void probePlatformMcfgAndRas(uint64_t rsdpPhys) noexcept
     }
 }
 
+/// @brief Attempt to allocate and program one `PCI` `MSI` route targeting `destLapic`.
+/// @param loc Discovered `PCI` location.
+/// @param irqBitIdx Bit index (`0..8`) matching `kDrvCapXhciIrq + irqBitIdx`.
+/// @param destLapic Destination local `APIC` identifier.
+/// @return True when an `MSI` route was assigned.
+/// @satisfies VICTORIOS-SMP-001-30
+static bool tryAssignMsiRoute(
+    const victorios::hal::PciDeviceLocation& loc, uint8_t irqBitIdx, uint8_t destLapic) noexcept
+{
+    KernelState& st         = kernelState();
+    PlatformDeviceState& ps = platformState();
+    uint32_t msiIdx         = UINT32_MAX;
+    for (uint32_t cand = 32U; cand < 63U; ++cand) {
+        if ((st.msiAllocatedMask & (1ULL << cand)) == 0ULL) {
+            msiIdx = cand;
+            break;
+        }
+    }
+    if (msiIdx >= 63U) {
+        return false;
+    }
+    victorios::hal::MsiMessage msg {};
+    const uint8_t vec = static_cast<uint8_t>(victorios::arch::x86_64::kVectorIrqBase + msiIdx);
+    const victorios::hal::PciBdf bdf { 0U, loc.bus, loc.device, loc.function };
+    if (!victorios::hal::PcieMsiEncoder::encodeLapicMsi(destLapic, vec, false, false, msg)
+        || !victorios::hal::PcieMsiEncoder::programPciMsi<victorios::hal::X86PortIo>(bdf, msg)) {
+        return false;
+    }
+    st.msiAllocatedMask |= (1ULL << msiIdx);
+    ps.irqGsis[irqBitIdx] = msiIdx;
+    ps.info.msiActiveMask |= (1U << static_cast<uint32_t>(irqBitIdx));
+    ps.info.irqSlotMask |= (1U << static_cast<uint32_t>(irqBitIdx));
+    return true;
+}
+
 /// @brief Allocate a standard `PCI` `MSI` route or `IOAPIC` `GSI` for one platform device.
 /// @satisfies VICTORIOS-SMP-001-30
 void configurePlatformDeviceIrq(const victorios::hal::PciDeviceLocation& loc, uint8_t irqBitIdx) noexcept
@@ -128,27 +163,9 @@ void configurePlatformDeviceIrq(const victorios::hal::PciDeviceLocation& loc, ui
     PlatformDeviceState& ps = platformState();
     ps.irqGsis[irqBitIdx]   = UINT32_MAX;
 
-    uint32_t msiIdx = UINT32_MAX;
-    for (uint32_t cand = 32U; cand < 63U; ++cand) {
-        if ((st.msiAllocatedMask & (1ULL << cand)) == 0ULL) {
-            msiIdx = cand;
-            break;
-        }
-    }
-    if (msiIdx < 63U) {
-        victorios::hal::MsiMessage msg {};
-        const uint8_t vec = static_cast<uint8_t>(victorios::arch::x86_64::kVectorIrqBase + msiIdx);
-        const victorios::hal::PciBdf bdf { 0U, loc.bus, loc.device, loc.function };
-        if (victorios::hal::PcieMsiEncoder::encodeLapicMsi(0U, vec, false, false, msg)
-            && victorios::hal::PcieMsiEncoder::programPciMsi<victorios::hal::X86PortIo>(bdf, msg)) {
-            st.msiAllocatedMask |= (1ULL << msiIdx);
-            ps.irqGsis[irqBitIdx] = msiIdx;
-            ps.info.msiActiveMask |= (1U << static_cast<uint32_t>(irqBitIdx));
-            ps.info.irqSlotMask |= (1U << static_cast<uint32_t>(irqBitIdx));
-            return;
-        }
-    }
-    if (!st.ioApicReady) {
+    const uint8_t rawLapicId = static_cast<uint8_t>(st.lapic.readId());
+    const uint8_t destLapic  = (rawLapicId != 0U) ? rawLapicId : st.cpuLapicIds[0];
+    if (tryAssignMsiRoute(loc, irqBitIdx, destLapic) || !st.ioApicReady) {
         return;
     }
     const uint32_t gsi = static_cast<uint32_t>(loc.irqLine);
@@ -157,7 +174,7 @@ void configurePlatformDeviceIrq(const victorios::hal::PciDeviceLocation& loc, ui
     }
     const uint8_t vec = static_cast<uint8_t>(victorios::arch::x86_64::kVectorIrqBase + gsi);
     victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
-    const victorios::hal::IoApicRouteConfig routeCfg { vec, 0U, true, true, true };
+    const victorios::hal::IoApicRouteConfig routeCfg { vec, destLapic, true, true, true };
     if (st.ioApic.routeGsi(gsi, routeCfg)) {
         ps.irqGsis[irqBitIdx] = gsi;
         ps.info.irqSlotMask |= (1U << static_cast<uint32_t>(irqBitIdx));
@@ -199,6 +216,66 @@ bool revokeDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
         }
     }
     return true;
+}
+
+/// @brief Atomic guard ensuring one CPU logs and broadcasts halt during fatal `#MC`.
+/// @satisfies VICTORIOS-SMP-001-25
+// misra-cpp23-exempt: MISRA-M23-015 (constexpr-cpp23) - atomic cross-CPU panic serialisation guard
+static uint32_t g_mceFatalClaimed = 0U;
+
+/// @brief Broadcast `kVectorIpiHalt` to every online peer CPU during a fatal `#MC`.
+/// @param st Active global kernel state.
+/// @satisfies VICTORIOS-SMP-001-25
+static void haltPeerCpusForMce(const KernelState& st) noexcept
+{
+    const uint32_t selfCpu = currentCpuId();
+    for (uint32_t cpu = 0U; cpu < victorios::smp::kMaxSmpCpus; ++cpu) {
+        if ((cpu != selfCpu) && (__atomic_load_n(&st.cpuOnline[cpu], __ATOMIC_ACQUIRE) != 0U)) {
+            st.lapic.sendFixedIpi(st.cpuLapicIds[cpu], victorios::arch::x86_64::kVectorIpiHalt);
+        }
+    }
+}
+
+/// @brief Print decoded primary `#MC` fault metadata.
+/// @param summary Completed `MCA` bank scan summary.
+/// @satisfies VICTORIOS-SMP-001-25
+static void printMcaSummary(const victorios::arch::x86_64::McaScanSummary& summary) noexcept
+{
+    g_console.writeString("[VICTORIOS] #MC bank=");
+    g_console.writeHex(summary.firstFault.bank);
+    g_console.writeString(" cat=");
+    g_console.writeHex(static_cast<uint64_t>(summary.firstFault.category));
+    g_console.writeString(" cod=");
+    g_console.writeHex(summary.firstFault.mcaCode);
+    g_console.writeString(" uc=");
+    g_console.writeHex(summary.firstFault.uncorrected ? 1ULL : 0ULL);
+    g_console.writeString(" addr=");
+    g_console.writeHex(summary.firstFault.address);
+    g_console.writeString("\n");
+}
+
+/// @brief Handle `#MC` safely, resuming corrected errors or halting peers on fatal faults.
+/// @return True when a corrected `#MC` was cleared and execution can resume.
+/// @satisfies VICTORIOS-SMP-001-25
+bool handleMachineCheckException() noexcept
+{
+    const KernelState& st = kernelState();
+    victorios::arch::x86_64::McaScanSummary summary {};
+    const bool hasBanks
+        = st.hasMca && victorios::arch::x86_64::scanMcaBanks<victorios::arch::x86_64::X86McaMsr>(summary);
+    if (hasBanks && !summary.uncorrectedFound && !summary.firstFault.processorContextCorrupt
+        && summary.restartIpValid) {
+        victorios::arch::x86_64::clearCorrectedMcaBanks<victorios::arch::x86_64::X86McaMsr>(summary.bankCount);
+        return true;
+    }
+    if (__atomic_exchange_n(&g_mceFatalClaimed, 1U, __ATOMIC_ACQ_REL) != 0U) {
+        haltForever();
+    }
+    haltPeerCpusForMce(st);
+    if (hasBanks) {
+        printMcaSummary(summary);
+    }
+    return false;
 }
 
 } // namespace victorios::kernel

@@ -30,10 +30,18 @@ bool probeI210Pci(uint8_t bus, uint8_t device, uint8_t function, I210DeviceInfo&
     const uint16_t devId  = static_cast<uint16_t>(ids >> 16U);
     if (!isSupportedI210Id(vendor, devId))
         return false;
-    const uint32_t bar0 = decodeMmioBar(Pci::readConfig32(bus, device, function, kPciRegBar0), kMinBar0Bytes);
-    if (bar0 == 0U)
+    const uint32_t bar0Low = Pci::readConfig32(bus, device, function, kPciRegBar0);
+    const uint32_t bar0Hi  = ((bar0Low & 0x06U) == 0x04U)
+        ? Pci::readConfig32(bus, device, function, static_cast<uint8_t>(kPciRegBar0 + 4U))
+        : 0U;
+    const uint64_t bar0    = decodeMmioBar64(bar0Low, bar0Hi, kMinBar0Bytes);
+    if (bar0 == 0ULL)
         return false;
-    const uint32_t bar3    = decodeMmioBar(Pci::readConfig32(bus, device, function, kPciRegBar3), kBar3MsixBytes);
+    const uint32_t bar3Low = Pci::readConfig32(bus, device, function, kPciRegBar3);
+    const uint32_t bar3Hi  = ((bar3Low & 0x06U) == 0x04U)
+        ? Pci::readConfig32(bus, device, function, static_cast<uint8_t>(kPciRegBar3 + 4U))
+        : 0U;
+    const uint64_t bar3    = decodeMmioBar64(bar3Low, bar3Hi, kBar3MsixBytes);
     const uint32_t irqWord = Pci::readConfig32(bus, device, function, kPciRegInterrupt);
     outInfo.bus            = bus;
     outInfo.device         = device;
@@ -41,8 +49,8 @@ bool probeI210Pci(uint8_t bus, uint8_t device, uint8_t function, I210DeviceInfo&
     outInfo.irqLine        = static_cast<uint8_t>(irqWord & 0xFFU);
     outInfo.vendorId       = vendor;
     outInfo.deviceId       = devId;
-    outInfo.bar0Phys       = static_cast<uint64_t>(bar0);
-    outInfo.bar3Phys       = static_cast<uint64_t>(bar3);
+    outInfo.bar0Phys       = bar0;
+    outInfo.bar3Phys       = bar3;
     return true;
 }
 
@@ -63,9 +71,13 @@ size_t probeAllI210Pci(I210DeviceInfo* outInfos, size_t maxCount) noexcept
     size_t found          = 0U;
     for (size_t b = 0U; (b < busCount) && (found < maxCount); ++b) {
         for (uint8_t dev = 0U; (dev < 32U) && (found < maxCount); ++dev) {
-            I210DeviceInfo info {};
-            if (probeI210Pci<PciIo>(buses[b], dev, 0U, info))
-                outInfos[found++] = info;
+            const uint32_t hdr  = Pci::readConfig32(buses[b], dev, 0U, victorios::hal::kPciRegHeaderType);
+            const uint8_t fnLim = static_cast<uint8_t>((((hdr >> 16U) & 0x80U) != 0U) ? 8U : 1U);
+            for (uint8_t fn = 0U; (fn < fnLim) && (found < maxCount); ++fn) {
+                I210DeviceInfo info {};
+                if (probeI210Pci<PciIo>(buses[b], dev, fn, info))
+                    outInfos[found++] = info;
+            }
         }
     }
     return found;
@@ -176,33 +188,47 @@ public:
             return I210Status::NotInitialized;
         if (dst.data() == nullptr)
             return I210Status::InvalidArgument;
-        auto* rxRing          = static_cast<volatile I210RxDesc*>(static_cast<void*>(m_dmaVirt));
-        const uint32_t stsErr = rxRing[m_rxNext].statusError;
-        if ((stsErr & static_cast<uint32_t>(kDescStatDd)) == 0U)
-            return I210Status::WouldBlock;
-        const size_t rxIdx = static_cast<size_t>(m_rxNext);
-        uint8_t* src       = m_dmaVirt + kRxBufOffset + (rxIdx * kPacketBufBytes);
-        const size_t len   = static_cast<size_t>(rxRing[m_rxNext].length);
-        I210Status st      = I210Status::Ok;
-        if (((stsErr & kRxAdvErrMask) != 0U) || ((stsErr & static_cast<uint32_t>(kDescStatEop)) == 0U)
-            || !isValidFrameLength(len) || (len > dst.size())) {
-            zeroBytes(src, kPacketBufBytes);
-            st = I210Status::HardwareError;
-        } else {
-            for (size_t i = 0U; i < len; ++i)
-                dst[i] = src[i];
-            outLen = len;
-        }
-        rxRing[m_rxNext].pktAddr     = m_dmaPhys + kRxBufOffset + (static_cast<uint64_t>(rxIdx) * kPacketBufBytes);
-        rxRing[m_rxNext].statusError = 0U;
-        rxRing[m_rxNext].length      = 0U;
-        rxRing[m_rxNext].vlan        = 0U;
+        auto* rxRing = static_cast<volatile I210RxDesc*>(static_cast<void*>(m_dmaVirt));
+        for (uint16_t step = 0U; step < kRingDescCount; ++step) {
+            const uint32_t stsErr = rxRing[m_rxNext].statusError;
+            if ((stsErr & static_cast<uint32_t>(kDescStatDd)) == 0U)
+                return I210Status::WouldBlock;
+            const size_t rxIdx = static_cast<size_t>(m_rxNext);
+            uint8_t* src       = m_dmaVirt + kRxBufOffset + (rxIdx * kPacketBufBytes);
+            const size_t len   = static_cast<size_t>(rxRing[m_rxNext].length);
+            const bool isEop   = (stsErr & static_cast<uint32_t>(kDescStatEop)) != 0U;
+            I210Status st      = I210Status::Ok;
+            bool consumed      = false;
+            if (m_discardUntilEop) {
+                zeroBytes(src, kPacketBufBytes);
+                if (isEop)
+                    m_discardUntilEop = false;
+            } else if (!isEop) {
+                zeroBytes(src, kPacketBufBytes);
+                m_discardUntilEop = true;
+            } else if (((stsErr & kRxAdvErrMask) != 0U) || !isValidFrameLength(len) || (len > dst.size())) {
+                zeroBytes(src, kPacketBufBytes);
+                st       = I210Status::HardwareError;
+                consumed = true;
+            } else {
+                for (size_t i = 0U; i < len; ++i)
+                    dst[i] = src[i];
+                outLen   = len;
+                consumed = true;
+            }
+            rxRing[m_rxNext].pktAddr     = m_dmaPhys + kRxBufOffset + (static_cast<uint64_t>(rxIdx) * kPacketBufBytes);
+            rxRing[m_rxNext].statusError = 0U;
+            rxRing[m_rxNext].length      = 0U;
+            rxRing[m_rxNext].vlan        = 0U;
 #if !defined(__ESBMC__) && !defined(CPROVER)
-        asm volatile("" ::: "memory");
+            asm volatile("" ::: "memory");
 #endif
-        Mmio::write32(m_mmioBase, kRegRdt0, static_cast<uint32_t>(m_rxNext));
-        m_rxNext = static_cast<uint16_t>((static_cast<uint32_t>(m_rxNext) + 1U) % kRingDescCount);
-        return st;
+            Mmio::write32(m_mmioBase, kRegRdt0, static_cast<uint32_t>(m_rxNext));
+            m_rxNext = static_cast<uint16_t>((static_cast<uint32_t>(m_rxNext) + 1U) % kRingDescCount);
+            if (consumed)
+                return st;
+        }
+        return I210Status::WouldBlock;
     }
 
     /// @brief Enable or disable extended `I210` interrupt masks.
@@ -399,6 +425,8 @@ private:
     uint16_t m_rxNext { 0U };
     /// @brief Next `TX` descriptor tail index to submit.
     uint16_t m_txTail { 0U };
+    /// @brief True while discarding trailing fragments after an `EOP == 0` descriptor.
+    bool m_discardUntilEop { false };
     /// @brief Initialisation state flag.
     bool m_initialized { false };
 };

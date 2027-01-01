@@ -600,7 +600,7 @@ int xcu_uniq(int argc, char** argv)
     unsigned long cnt = 0UL;
     while (fgets(cur, (int)sizeof(cur), in) != NULL) {
         if (!hasPrev) {
-            strcpy(prev, cur);
+            (void)snprintf(prev, sizeof(prev), "%s", cur);
             cnt     = 1UL;
             hasPrev = 1;
         } else if (strcmp(prev, cur) == 0) {
@@ -612,7 +612,7 @@ int xcu_uniq(int argc, char** argv)
                     fprintf(out, "%lu ", cnt);
                 fputs(prev, out);
             }
-            strcpy(prev, cur);
+            (void)snprintf(prev, sizeof(prev), "%s", cur);
             cnt = 1UL;
         }
     }

@@ -14,13 +14,20 @@ TrapFault ==
     /\ halted' = TRUE
     /\ running' = FALSE
     /\ keysZeroised' = FALSE
-    /\ UNCHANGED merkleVerified
+    /\ merkleVerified' = FALSE
 
 ZeroiseAndQuarantine ==
     /\ halted = TRUE
     /\ keysZeroised = FALSE
     /\ keysZeroised' = TRUE
     /\ UNCHANGED <<halted, merkleVerified, running>>
+
+VerifyMerkleImage ==
+    /\ halted = TRUE
+    /\ keysZeroised = TRUE
+    /\ merkleVerified = FALSE
+    /\ merkleVerified' = TRUE
+    /\ UNCHANGED <<halted, keysZeroised, running>>
 
 RespawnVerified ==
     /\ halted = TRUE
@@ -35,7 +42,7 @@ Stutter ==
     /\ running = TRUE
     /\ UNCHANGED <<halted, keysZeroised, merkleVerified, running>>
 
-Next == TrapFault \/ ZeroiseAndQuarantine \/ RespawnVerified \/ Stutter
+Next == TrapFault \/ ZeroiseAndQuarantine \/ VerifyMerkleImage \/ RespawnVerified \/ Stutter
 
 ZeroiseBeforeRespawn ==
     (running = TRUE /\ halted = FALSE) => (merkleVerified = TRUE)

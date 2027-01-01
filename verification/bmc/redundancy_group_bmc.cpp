@@ -262,6 +262,23 @@ int main()
     ls[1] = dB;
     VICTORIOS_VERIFY_ASSERT(victorios::sys::RedundancyVoter::evaluate(ls, 2U, 2U, false).outcome
         == victorios::sys::VoteOutcome::DivergedNoQuorum);
+    victorios::sys::VoteDigest partialFinal[victorios::sys::kMaxRedundancyReplicas] {};
+    partialFinal[0] = dA;
+    partialFinal[1] = dB;
+    const victorios::sys::VoteDecision termDiv
+        = victorios::sys::RedundancyVoter::evaluate(partialFinal, 3U, 2U, false, true);
+    VICTORIOS_VERIFY_ASSERT(
+        termDiv.outcome == victorios::sys::VoteOutcome::DivergedNoQuorum && termDiv.dissentingMask == 0x7U);
+    const victorios::sys::VoteDecision termSimplex
+        = victorios::sys::RedundancyVoter::evaluate(partialFinal, 3U, 2U, true, true);
+    VICTORIOS_VERIFY_ASSERT(
+        termSimplex.outcome == victorios::sys::VoteOutcome::SimplexFallback && termSimplex.dissentingMask == 0x7U);
+    victorios::sys::VoteDigest singleFinal[victorios::sys::kMaxRedundancyReplicas] {};
+    singleFinal[0] = dA;
+    const victorios::sys::VoteDecision singleSimplex
+        = victorios::sys::RedundancyVoter::evaluate(singleFinal, 3U, 2U, true, true);
+    VICTORIOS_VERIFY_ASSERT(singleSimplex.outcome == victorios::sys::VoteOutcome::SimplexFallback
+        && singleSimplex.dissentingMask == ((1U << 1U) | (1U << 2U)));
     VICTORIOS_VERIFY_ASSERT(vp.configure(4U, 2U, 2U, 0U, true));
     const victorios::sys::VotedIpcPlan pZero
         = vp.buildCallPlan(static_cast<uint64_t>(victorios::ipc::NetOp::Listen), nullptr, 0U, 0, false);

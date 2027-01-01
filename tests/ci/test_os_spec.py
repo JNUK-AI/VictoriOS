@@ -52,6 +52,32 @@ class OsSpecAndPostureZ3Test(unittest.TestCase):
         errors = verify_posture_z3.verify_posture_bundle(good_posture, bad_redund, {"default_action": "drop", "rules": []}, {"sockets": []})
         self.assertTrue(any("quorum" in err for err in errors))
 
+    def test_z3_posture_rejects_bool_ports_shadowed_drop_and_missing_redundancy(self) -> None:
+        bool_posture = {"posture": "custom", "host_ram_mb": True, "firewall_mode": "permissive"}
+        errs = verify_posture_z3.verify_posture_bundle(bool_posture, {"enabled": False, "groups": []}, {}, {"sockets": []})
+        self.assertTrue(any("non-negative integer" in e for e in errs))
+
+        crit_no_redund = {"posture": "critical_infrastructure", "host_ram_mb": 4096, "firewall_mode": "manifest_default_deny"}
+        errs = verify_posture_z3.verify_posture_bundle(crit_no_redund, {"enabled": False, "groups": []}, {"default_action": "drop", "rules": []}, {"sockets": []})
+        self.assertTrue(any("redundancy.enabled=true" in e for e in errs))
+
+        is_posture = {"posture": "internet_service", "host_ram_mb": 2048, "firewall_mode": "manifest_default_deny"}
+        is_redund = {"enabled": True, "groups": [{"name": "net", "service_id": 1, "voters": 1, "quorum": 1, "standbys": 0}]}
+        fw_shadow = {
+            "default_action": "drop",
+            "rules": [
+                {"action": "drop", "direction": "ingress", "protocol": "tcp", "port": 443},
+                {"action": "allow", "direction": "ingress", "protocol": "tcp", "port": 443},
+            ],
+        }
+        manifest = {"sockets": [{"direction": "inbound", "protocol": "tcp", "port": 443, "loopback_only": False}]}
+        errs = verify_posture_z3.verify_posture_bundle(is_posture, is_redund, fw_shadow, manifest)
+        self.assertTrue(any("443" in e for e in errs))
+
+        bad_port = {"sockets": [{"direction": "inbound", "protocol": None, "port": 0, "loopback_only": False}]}
+        errs = verify_posture_z3.verify_posture_bundle(is_posture, is_redund, {"default_action": "drop", "rules": []}, bad_port)
+        self.assertTrue(any("invalid listener" in e for e in errs))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -332,6 +332,28 @@ size_t clampPayloadBytes(uint64_t raw) noexcept
     return raw < victorios::ipc::kIpcPayloadMax ? static_cast<size_t>(raw) : victorios::ipc::kIpcPayloadMax;
 }
 
+namespace victorios::vfs {
+/// @brief Handle `VfsOp::Unveil` adding one subtree rule or locking `badge`'s table.
+int64_t handleVfsUnveil(uint64_t badge, victorios::types::StringView path, uint8_t rights) noexcept;
+/// @brief Clone an active parent `unveil` table onto a newly forked child key.
+int64_t cloneCallerUnveilState(uint64_t parentKey, uint64_t childKey) noexcept;
+/// @brief Clear all `unveil` state belonging to a terminated caller key.
+void clearCallerUnveilState(uint64_t badge) noexcept;
+/// @brief Enforce active `unveil` rules for path-bearing `VfsOp` requests before resolution.
+int64_t enforceVfsRequestUnveil(uint64_t callerKey, victorios::ipc::VfsOp op, const victorios::abi::IpcMessage& req,
+    const victorios::ipc::SharedIpcBuffer& posixBuf) noexcept;
+} // namespace victorios::vfs
+
+/// @brief Read caller PID stamped by `posix.elf` in the reserved credentials tail. @satisfies VICTORIOS-SRV-VFS-001-21
+static uint64_t resolveUnveilKey(const VfsReqCtx& ctx) noexcept
+{
+    int32_t pid = 0;
+    if (ctx.posixBuf != nullptr) {
+        __builtin_memcpy(&pid, ctx.posixBuf->data + victorios::ipc::kIpcPayloadMax + 84U, sizeof(pid));
+    }
+    return (pid > 0) ? static_cast<uint64_t>(pid) : ctx.req.badge;
+}
+
 /// @brief Handle path-based read-only in-memory `Stat`, `Lstat`, and `Readlink` under a shared read lock.
 /// @param ctx Active VFS request context.
 /// @param op Incoming VFS opcode.
@@ -340,6 +362,11 @@ static bool tryReadPathFastPath(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexce
 {
     if (hasActiveExternalMounts())
         return false;
+    const int64_t unveilRc = victorios::vfs::enforceVfsRequestUnveil(resolveUnveilKey(ctx), op, ctx.req, *ctx.posixBuf);
+    if (unveilRc < 0LL) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(unveilRc);
+        return true;
+    }
     const victorios::types::StringView path
         = victorios::ipc::readPathFromBuffer(*ctx.posixBuf, static_cast<size_t>(ctx.req.regs[0]));
     victorios::types::StringView extRel;
@@ -490,31 +517,48 @@ bool forwardInputOpToDriver(victorios::ipc::VfsOp op, const victorios::ipc::IpcM
 /// @brief Handle `StatFs`, `Sync`, `Rtc`, `SetChroot`, and `Shutdown` requests. @satisfies VICTORIOS-SRV-VFS-001-20
 void handleVfsSystemOps(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept;
 
-namespace victorios::vfs {
-/// @brief Handle `VfsOp::Unveil` adding one subtree rule or locking `badge`'s table.
-int64_t handleVfsUnveil(uint64_t badge, victorios::types::StringView path, uint8_t rights) noexcept;
-} // namespace victorios::vfs
-
 /// @brief Handle `VfsOp::Unveil` requests via `VfsUnveilOps.cpp`. @satisfies VICTORIOS-SRV-VFS-001-21
 static bool handleUnveilIfRequested(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
 {
     if (op != victorios::ipc::VfsOp::Unveil) {
         return false;
     }
+    if (ctx.req.regs[2] == 1ULL) {
+        ctx.rep.regs[0]
+            = static_cast<uint64_t>(victorios::vfs::cloneCallerUnveilState(ctx.req.regs[0], ctx.req.regs[1]));
+        return true;
+    }
+    if (ctx.req.regs[2] == 2ULL) {
+        victorios::vfs::clearCallerUnveilState(ctx.req.regs[0]);
+        ctx.rep.regs[0] = 0ULL;
+        return true;
+    }
     const uint64_t rawLen    = ctx.req.regs[0];
     const size_t pathLen     = static_cast<size_t>(rawLen <= victorios::ipc::kIpcDataMax ? rawLen : 0ULL);
     const uint8_t* const raw = ctx.posixBuf->data;
     const char* const ptr    = __builtin_bit_cast(const char*, raw);
     const int64_t rc         = victorios::vfs::handleVfsUnveil(
-        ctx.req.badge, victorios::types::StringView(ptr, pathLen), static_cast<uint8_t>(ctx.req.regs[1]));
+        resolveUnveilKey(ctx), victorios::types::StringView(ptr, pathLen), static_cast<uint8_t>(ctx.req.regs[1]));
     ctx.rep.regs[0] = static_cast<uint64_t>(rc);
     return true;
 }
 
-/// @brief Handle pre-dispatch `Unveil` or external mount requests. @satisfies VICTORIOS-SRV-VFS-001-21
+/// @brief Handle pre-dispatch `Unveil`, external mounts, or active `unveil` enforcement. @satisfies
+/// VICTORIOS-SRV-VFS-001-21
 static bool handlePreVfsOp(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
 {
-    return handleUnveilIfRequested(ctx, op) || dispatchExternalMountOp(op, ctx.req, ctx.rep, ctx.posixBuf);
+    if (handleUnveilIfRequested(ctx, op) || dispatchExternalMountOp(op, ctx.req, ctx.rep, ctx.posixBuf)) {
+        return true;
+    }
+    const int64_t unveilRc = victorios::vfs::enforceVfsRequestUnveil(resolveUnveilKey(ctx), op, ctx.req, *ctx.posixBuf);
+    if (unveilRc < 0LL) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(unveilRc);
+        if (op == victorios::ipc::VfsOp::Open) {
+            ctx.rep.regs[1] = static_cast<uint64_t>(-1LL);
+        }
+        return true;
+    }
+    return false;
 }
 
 /// @brief Dispatch one VFS IPC request under the exclusive write lock. @satisfies VICTORIOS-SRV-VFS-001-20

@@ -132,6 +132,16 @@ package VictoriosCoreReadinessRequirements {
         doc /* The socket header shall define `CMSG_NXTHDR`, `SCM_RIGHTS`, `MSG_CTRUNC`, and `MSG_CMSG_CLOEXEC` constants and macros for ancillary descriptor transfers. */
     }
 
+    requirement def <'VICTORIOS-CORE-002-10'> LargeSharedRegionsAndScmRightsLeaf10 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Memory Management";
+            clause = "VICTORIOS-CORE-002-10";
+            normType = "shall";
+        }
+        doc /* The shared-region table shall reference-count capability handles atomically and reap backing frames only when the final capability is revoked. */
+    }
+
     requirement def <'VICTORIOS-CORE-003'> FramebufferHandoffAndRawInput {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

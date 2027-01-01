@@ -217,3 +217,28 @@ TEST(XhciTest, EnforcesCommandRingBackpressureAndScratchpadSetup)
     ASSERT_EQ(drv.shutdown(), XhciStatus::Ok);
     EXPECT_EQ(dcbaa[0], 0ULL);
 }
+
+TEST(XhciTest, RejectsInvalidMmioOffsetsAndClampsMaxSlots)
+{
+    EXPECT_EQ(decodeMaxSlots(0U), 0U);
+    EXPECT_EQ(decodeMaxSlots(255U), kMaxDcbaaSlots);
+    EXPECT_EQ(decodeMaxSlots(16U), 16U);
+
+    EXPECT_TRUE(validateXhciMmioOffsets(0x20U, 0x1000U, 0x2000U, 16U));
+    EXPECT_FALSE(validateXhciMmioOffsets(0x10U, 0x1000U, 0x2000U, 16U));
+    EXPECT_FALSE(validateXhciMmioOffsets(0x22U, 0x1000U, 0x2000U, 16U));
+    EXPECT_FALSE(validateXhciMmioOffsets(0x20U, 0x1004U, 0x2000U, 16U));
+    EXPECT_FALSE(validateXhciMmioOffsets(0x20U, 0x10000U, 0x2000U, 16U));
+    EXPECT_FALSE(validateXhciMmioOffsets(0x20U, 0x1000U, 0xFFFCU, 16U));
+    EXPECT_FALSE(validateXhciMmioOffsets(0x20U, 0x1000U, 0x2000U, 0U));
+
+    alignas(64) uint8_t dma[kXhciDmaBytes] {};
+    MockXhciMmio::reset();
+    MockXhciMmio::regs[kCapRegHcsParams1] = (8U << 24U) | 0U;
+    XhciDriver<MockXhciMmio, 8U> drv;
+    EXPECT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), XhciStatus::InvalidArgument);
+
+    MockXhciMmio::reset();
+    MockXhciMmio::regs[kCapRegRtsoff] = 0xFFFFFFE0U;
+    EXPECT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), XhciStatus::InvalidArgument);
+}

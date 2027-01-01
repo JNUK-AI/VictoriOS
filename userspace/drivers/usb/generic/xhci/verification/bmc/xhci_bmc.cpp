@@ -29,6 +29,8 @@ struct MockBmcMmio {
             return 0x1000U;
         if (offset == usb::generic::xhci::kCapRegDboff)
             return 0x2000U;
+        if (offset == usb::generic::xhci::kCapRegHcsParams1)
+            return 16U;
         if (offset == usb::generic::xhci::kCapRegHccParams1)
             return 0U;
         return 0U;

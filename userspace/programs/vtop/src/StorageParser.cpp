@@ -32,7 +32,9 @@ bool parseDiskLine(std::string_view line, DiskRawSample& out)
             return false;
     }
 
-    out.deviceName       = nameTok.substr(0U, 32U);
+    out.deviceName = sanitiseCmdline(nameTok.substr(0U, 32U));
+    if (out.deviceName.empty())
+        return false;
     out.readsCompleted   = cols[0];
     out.sectorsRead      = cols[2];
     out.readTimeMs       = cols[3];

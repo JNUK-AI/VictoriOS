@@ -265,18 +265,24 @@ std::vector<std::uint32_t> NgramProposer::propose(std::size_t k) const
 {
     if (!m_cfg.enabled() || (k == 0) || (m_tokens.size() < m_cfg.n))
         return {};
+    std::vector<std::uint32_t> draft;
     switch (m_cfg.kind) {
     case NgramKind::Off:
         return {};
     case NgramKind::Simple:
-        return proposeSimple(k);
+        draft = proposeSimple(k);
+        break;
     case NgramKind::MapK:
-        return proposeMap(k);
+        draft = proposeMap(k);
+        break;
     case NgramKind::Sam:
-        return proposeSam(k);
+        draft = proposeSam(k);
+        break;
     default:
         return {};
     }
+    m_stats.proposed = m_stats.proposed + static_cast<std::uint64_t>(draft.size());
+    return draft;
 }
 
 void NgramProposer::recordAccept(std::size_t accepted, std::size_t examined) noexcept

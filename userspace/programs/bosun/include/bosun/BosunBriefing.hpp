@@ -2,6 +2,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <cpuid.h>
+#endif
 
 /// @brief Pure freestanding offline hardware briefing and `/proc/security` explanation helpers.
 namespace bosun {
@@ -36,6 +39,43 @@ struct HardwareBriefing {
     }
 };
 
+/// @brief Decode the `AES-NI` feature flag from `CPUID.01H:ECX` bit 25.
+/// @param cpuid1Ecx Raw `ECX` output of `CPUID` leaf `0x01`.
+/// @return True when hardware `AES-NI` instructions are supported.
+/// @satisfies VICTORIOS-BOSUN-001-01
+constexpr bool probeCpuAesNi(uint32_t cpuid1Ecx) noexcept
+{
+    return (cpuid1Ecx & (1U << 25U)) != 0U;
+}
+
+/// @brief Query host `CPUID` leaf `0x01` for `AES-NI` support without assuming `AVX2`.
+/// @return True when the host processor reports `AES-NI` support.
+/// @satisfies VICTORIOS-BOSUN-001-01
+inline bool detectHostAesNi() noexcept
+{
+#if defined(__x86_64__) && defined(__GNUC__)
+    unsigned int eax = 0U;
+    unsigned int ebx = 0U;
+    unsigned int ecx = 0U;
+    unsigned int edx = 0U;
+    if (__get_cpuid(1U, &eax, &ebx, &ecx, &edx) != 0) {
+        return probeCpuAesNi(static_cast<uint32_t>(ecx));
+    }
+#endif
+    return false;
+}
+
+/// @brief Attach an explicit `AES-NI` capability flag to a briefing record.
+/// @param briefing Existing hardware briefing descriptor.
+/// @param hasAesNi True when `CPUID.01H:ECX[25]` reports `AES-NI`.
+/// @return Updated `HardwareBriefing` descriptor.
+/// @satisfies VICTORIOS-BOSUN-001-01
+constexpr HardwareBriefing withAesNi(HardwareBriefing briefing, bool hasAesNi) noexcept
+{
+    briefing.hasAesNi = hasAesNi;
+    return briefing;
+}
+
 /// @brief Construct a validated hardware briefing record enforcing posture RAM floors.
 /// @param hostRamMb Detected system RAM in megabytes.
 /// @param hasAvx2 True when `AVX2` instructions are present.
@@ -50,7 +90,7 @@ constexpr HardwareBriefing buildHardwareBriefing(
     HardwareBriefing b {};
     b.hostRamMb  = hostRamMb;
     b.hasAvx2    = hasAvx2;
-    b.hasAesNi   = hasAvx2;
+    b.hasAesNi   = false;
     b.hasEcc     = hasEcc;
     b.hasVtd     = hasVtd;
     b.ramFloorMb = ramFloorMb;

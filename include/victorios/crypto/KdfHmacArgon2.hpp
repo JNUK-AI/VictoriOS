@@ -11,36 +11,25 @@ namespace victorios::crypto {
 /// @brief Bounded configuration for `RFC` 9106 `Argon2id` password-based key derivation.
 /// @satisfies VICTORIOS-CRYPTO-001-04
 struct Argon2Params {
-    /// @brief Hard ceiling on `1024 B` memory blocks accepted by `argon2idDerive`.
-    static constexpr uint32_t kMaxBlocks = 64U;
-    /// @brief Number of iterations (passes over memory).
-    uint32_t timeCost { 2U };
-    /// @brief Total `1024 B` memory blocks allocated by the caller workspace.
-    uint32_t memoryBlocks { 32U };
-    /// @brief Parallelism lane count (`1..4`).
-    uint32_t parallelism { 1U };
+    static constexpr uint32_t kMaxBlocks = 64U; ///< Hard ceiling on `1024 B` memory blocks in `argon2idDerive`.
+    uint32_t timeCost { 2U }; ///< Number of iterations (passes over memory).
+    uint32_t memoryBlocks { 32U }; ///< Total `1024 B` memory blocks allocated by the caller workspace.
+    uint32_t parallelism { 1U }; ///< Parallelism lane count (`1..4`).
 };
 
 /// @brief Streaming `FIPS` 180-4 `SHA`-256 and `SHA`-512 implementation with zero heap usage.
 /// @satisfies VICTORIOS-CRYPTO-001-04
 struct Sha2 {
-    /// @brief `SHA`-256 digest length in bytes.
-    static constexpr size_t kSha256Bytes = 32U;
-    /// @brief `SHA`-512 digest length in bytes.
-    static constexpr size_t kSha512Bytes = 64U;
+    static constexpr size_t kSha256Bytes = 32U; ///< `SHA`-256 digest length in bytes.
+    static constexpr size_t kSha512Bytes = 64U; ///< `SHA`-512 digest length in bytes.
 
-    /// @brief Load a big-endian 32-bit unsigned integer from four bytes.
-    /// @param p Source four-byte pointer.
-    /// @return Decoded 32-bit word.
+    /// @brief Load a big-endian 32-bit word. @param p Source pointer. @return Decoded word.
     static constexpr uint32_t loadBe32(const uint8_t* p) noexcept
     {
         return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U)
             | (static_cast<uint32_t>(p[2]) << 8U) | static_cast<uint32_t>(p[3]);
     }
-
-    /// @brief Store a 32-bit unsigned integer into four big-endian bytes.
-    /// @param p Destination four-byte pointer.
-    /// @param v Word value to encode.
+    /// @brief Store a big-endian 32-bit word. @param p Destination pointer. @param v Word value.
     static constexpr void storeBe32(uint8_t* p, uint32_t v) noexcept
     {
         p[0] = static_cast<uint8_t>((v >> 24U) & 0xFFU);
@@ -48,18 +37,12 @@ struct Sha2 {
         p[2] = static_cast<uint8_t>((v >> 8U) & 0xFFU);
         p[3] = static_cast<uint8_t>(v & 0xFFU);
     }
-
-    /// @brief Load a big-endian 64-bit unsigned integer from eight bytes.
-    /// @param p Source eight-byte pointer.
-    /// @return Decoded 64-bit word.
+    /// @brief Load a big-endian 64-bit word. @param p Source pointer. @return Decoded word.
     static constexpr uint64_t loadBe64(const uint8_t* p) noexcept
     {
         return (static_cast<uint64_t>(loadBe32(p)) << 32U) | static_cast<uint64_t>(loadBe32(p + 4U));
     }
-
-    /// @brief Store a 64-bit unsigned integer into eight big-endian bytes.
-    /// @param p Destination eight-byte pointer.
-    /// @param v Word value to encode.
+    /// @brief Store a big-endian 64-bit word. @param p Destination pointer. @param v Word value.
     static constexpr void storeBe64(uint8_t* p, uint64_t v) noexcept
     {
         storeBe32(p, static_cast<uint32_t>(v >> 32U));
@@ -72,15 +55,10 @@ struct Sha2 {
         /// @brief Hash state words.
         uint32_t h[8] { 0x6A09E667U, 0xBB67AE85U, 0x3C6EF372U, 0xA54FF53AU, 0x510E527FU, 0x9B05688CU, 0x1F83D9ABU,
             0x5BE0CD19U };
-        /// @brief Partial 64-byte block buffer.
-        uint8_t buf[64] {};
-        /// @brief Valid byte count inside `buf`.
-        size_t bufLen { 0U };
-        /// @brief Total message bytes absorbed.
-        uint64_t totalLen { 0ULL };
-
-        /// @brief Absorb bytes into the `SHA`-256 context.
-        /// @param data Input span.
+        uint8_t buf[64] {}; ///< Partial 64-byte block buffer.
+        size_t bufLen { 0U }; ///< Valid byte count inside `buf`.
+        uint64_t totalLen { 0ULL }; ///< Total message bytes absorbed.
+        /// @brief Absorb bytes into the `SHA`-256 context. @param data Input span.
         void update(victorios::types::Span<const uint8_t> data) noexcept
         {
             totalLen += data.size();
@@ -92,9 +70,7 @@ struct Sha2 {
                 }
             }
         }
-
-        /// @brief Finalise and write the 32-byte `SHA`-256 digest.
-        /// @param out Output buffer receiving 32 bytes.
+        /// @brief Finalise and write the 32-byte `SHA`-256 digest. @param out Output buffer receiving 32 bytes.
         void finalize(uint8_t out[kSha256Bytes]) noexcept
         {
             const uint64_t bits = totalLen * 8ULL;
@@ -115,22 +91,16 @@ struct Sha2 {
             ChaCha20Block::wipeSecret(h, sizeof(h));
         }
     };
-
     /// @brief Incremental `SHA`-512 context.
     /// @satisfies VICTORIOS-CRYPTO-001-04
     struct Ctx512 {
         /// @brief Hash state words.
         uint64_t h[8] { 0x6A09E667F3BCC908ULL, 0xBB67AE8584CAA73BULL, 0x3C6EF372FE94F82BULL, 0xA54FF53A5F1D36F1ULL,
             0x510E527FADE682D1ULL, 0x9B05688C2B3E6C1FULL, 0x1F83D9ABFB41BD6BULL, 0x5BE0CD19137E2179ULL };
-        /// @brief Partial 128-byte block buffer.
-        uint8_t buf[128] {};
-        /// @brief Valid byte count inside `buf`.
-        size_t bufLen { 0U };
-        /// @brief Total message bytes absorbed.
-        uint64_t totalLen { 0ULL };
-
-        /// @brief Absorb bytes into the `SHA`-512 context.
-        /// @param data Input span.
+        uint8_t buf[128] {}; ///< Partial 128-byte block buffer.
+        size_t bufLen { 0U }; ///< Valid byte count inside `buf`.
+        uint64_t totalLen { 0ULL }; ///< Total message bytes absorbed.
+        /// @brief Absorb bytes into the `SHA`-512 context. @param data Input span.
         void update(victorios::types::Span<const uint8_t> data) noexcept
         {
             totalLen += data.size();
@@ -142,9 +112,7 @@ struct Sha2 {
                 }
             }
         }
-
-        /// @brief Finalise and write the 64-byte `SHA`-512 digest.
-        /// @param out Output buffer receiving 64 bytes.
+        /// @brief Finalise and write the 64-byte `SHA`-512 digest. @param out Output buffer receiving 64 bytes.
         void finalize(uint8_t out[kSha512Bytes]) noexcept
         {
             const uint64_t bitsLo = totalLen << 3U;
@@ -167,72 +135,88 @@ struct Sha2 {
             ChaCha20Block::wipeSecret(h, sizeof(h));
         }
     };
-
-    /// @brief Compute a one-shot `SHA`-256 digest.
-    /// @param msg Input bytes.
-    /// @param out Output 32-byte digest.
+    /// @brief Compute a one-shot `SHA`-256 digest. @param msg Input bytes. @param out Output 32-byte digest.
     static void sha256(victorios::types::Span<const uint8_t> msg, uint8_t out[kSha256Bytes]) noexcept
     {
         Ctx256 ctx;
         ctx.update(msg);
         ctx.finalize(out);
     }
-
-    /// @brief Compute a one-shot `SHA`-512 digest.
-    /// @param msg Input bytes.
-    /// @param out Output 64-byte digest.
+    /// @brief Compute a one-shot `SHA`-512 digest. @param msg Input bytes. @param out Output 64-byte digest.
     static void sha512(victorios::types::Span<const uint8_t> msg, uint8_t out[kSha512Bytes]) noexcept
     {
         Ctx512 ctx;
         ctx.update(msg);
         ctx.finalize(out);
     }
+    /// @brief Run `HMAC`-`SHA`-256. @param macIn Key. @param partA A. @param partB B. @param partC C. @param out Tag.
+    static void hmac256Parts(victorios::types::Span<const uint8_t> macIn, victorios::types::Span<const uint8_t> partA,
+        victorios::types::Span<const uint8_t> partB, victorios::types::Span<const uint8_t> partC,
+        uint8_t out[kSha256Bytes]) noexcept
+    {
+        uint8_t pad[64] {};
+        const size_t inLen = macIn.size();
+        if (inLen > 64U)
+            sha256(macIn, pad);
+        else {
+            for (size_t i = 0U; i < inLen; ++i)
+                pad[i] = macIn[i];
+        }
+        uint8_t ipad[64] {};
+        uint8_t opad[64] {};
+        for (size_t i = 0U; i < 64U; ++i) {
+            ipad[i] = static_cast<uint8_t>(static_cast<unsigned int>(pad[i]) ^ 0x36U);
+            opad[i] = static_cast<uint8_t>(static_cast<unsigned int>(pad[i]) ^ 0x5CU);
+        }
+        uint8_t inner[32] {};
+        Ctx256 ctx;
+        ctx.update(victorios::types::Span<const uint8_t>(ipad, sizeof(ipad)));
+        ctx.update(partA);
+        ctx.update(partB);
+        ctx.update(partC);
+        ctx.finalize(inner);
+        Ctx256 outer;
+        outer.update(victorios::types::Span<const uint8_t>(opad, sizeof(opad)));
+        outer.update(victorios::types::Span<const uint8_t>(inner, sizeof(inner)));
+        outer.finalize(out);
+        ChaCha20Block::wipeSecret(pad, sizeof(pad));
+        ChaCha20Block::wipeSecret(ipad, sizeof(ipad));
+        ChaCha20Block::wipeSecret(opad, sizeof(opad));
+        ChaCha20Block::wipeSecret(inner, sizeof(inner));
+    }
 
 private:
-    /// @brief Rotate a 32-bit word right.
-    /// @param v Input word.
-    /// @param n Shift count in `[1, 31]`.
-    /// @return Rotated word.
+    /// @brief Rotate 32-bit word right. @param v Word. @param n Shift `[1, 31]`. @return Rotated word.
     static constexpr uint32_t rotr32(uint32_t v, uint32_t n) noexcept
     {
         return (v >> n) | (v << (32U - n));
     }
-
-    /// @brief Rotate a 64-bit word right.
-    /// @param v Input word.
-    /// @param n Shift count in `[1, 63]`.
-    /// @return Rotated word.
+    /// @brief Rotate 64-bit word right. @param v Word. @param n Shift `[1, 63]`. @return Rotated word.
     static constexpr uint64_t rotr64(uint64_t v, uint32_t n) noexcept
     {
         return (v >> n) | (v << (64U - n));
     }
-
-    /// @brief Execute one `SHA`-256 compression round.
-    /// @param v Eight-word working state.
-    /// @param kw Sum of round constant and message schedule word.
-    VICTORIOS_ALLOW_UNSIGNED_WRAP
-    static constexpr void round256(uint32_t v[8], uint32_t kw) noexcept
+    /// @brief Execute one `SHA`-256 round. @param v State. @param kw Round constant plus word.
+    VICTORIOS_ALLOW_UNSIGNED_WRAP static constexpr void round256(uint32_t v[8], uint32_t kw) noexcept
     {
-        const uint32_t s1 = rotr32(v[4], 6U) ^ rotr32(v[4], 11U) ^ rotr32(v[4], 25U);
-        const uint32_t ch = (v[4] & v[5]) ^ (~v[4] & v[6]);
-        const uint32_t t1 = v[7] + s1 + ch + kw;
-        const uint32_t s0 = rotr32(v[0], 2U) ^ rotr32(v[0], 13U) ^ rotr32(v[0], 22U);
-        const uint32_t mj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
-        v[7]              = v[6];
-        v[6]              = v[5];
-        v[5]              = v[4];
-        v[4]              = v[3] + t1;
-        v[3]              = v[2];
-        v[2]              = v[1];
-        v[1]              = v[0];
-        v[0]              = t1 + s0 + mj;
+        const uint32_t s1    = rotr32(v[4], 6U) ^ rotr32(v[4], 11U) ^ rotr32(v[4], 25U);
+        const uint32_t t1    = v[7] + s1 + ((v[4] & v[5]) ^ (~v[4] & v[6])) + kw;
+        const uint32_t s0    = rotr32(v[0], 2U) ^ rotr32(v[0], 13U) ^ rotr32(v[0], 22U);
+        const uint32_t mj    = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+        const uint32_t next4 = v[3] + t1;
+        const uint32_t next0 = t1 + s0 + mj;
+        v[7]                 = v[6];
+        v[6]                 = v[5];
+        v[5]                 = v[4];
+        v[4]                 = next4;
+        v[3]                 = v[2];
+        v[2]                 = v[1];
+        v[1]                 = v[0];
+        v[0]                 = next0;
     }
 
-    /// @brief Compress one 64-byte block into a `SHA`-256 state.
-    /// @param state Eight-word state array.
-    /// @param block Input 64-byte block.
-    VICTORIOS_ALLOW_UNSIGNED_WRAP
-    static void compress256(uint32_t state[8], const uint8_t block[64]) noexcept
+    /// @brief Compress one 64-byte block into a `SHA`-256 state. @param state State words. @param block 64-byte block.
+    VICTORIOS_ALLOW_UNSIGNED_WRAP static void compress256(uint32_t state[8], const uint8_t block[64]) noexcept
     {
         // clang-format off
         static constexpr uint32_t k[64] {
@@ -265,25 +249,23 @@ private:
         ChaCha20Block::wipeSecret(v, sizeof(v));
     }
 
-    /// @brief Execute one `SHA`-512 compression round.
-    /// @param v Eight-word working state.
-    /// @param kw Sum of round constant and message schedule word.
-    VICTORIOS_ALLOW_UNSIGNED_WRAP
-    static constexpr void round512(uint64_t v[8], uint64_t kw) noexcept
+    /// @brief Execute one `SHA`-512 round. @param v State. @param kw Round constant plus word.
+    VICTORIOS_ALLOW_UNSIGNED_WRAP static constexpr void round512(uint64_t v[8], uint64_t kw) noexcept
     {
-        const uint64_t s1 = rotr64(v[4], 14U) ^ rotr64(v[4], 18U) ^ rotr64(v[4], 41U);
-        const uint64_t ch = (v[4] & v[5]) ^ (~v[4] & v[6]);
-        const uint64_t t1 = v[7] + s1 + ch + kw;
-        const uint64_t s0 = rotr64(v[0], 28U) ^ rotr64(v[0], 34U) ^ rotr64(v[0], 39U);
-        const uint64_t mj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
-        v[7]              = v[6];
-        v[6]              = v[5];
-        v[5]              = v[4];
-        v[4]              = v[3] + t1;
-        v[3]              = v[2];
-        v[2]              = v[1];
-        v[1]              = v[0];
-        v[0]              = t1 + s0 + mj;
+        const uint64_t s1    = rotr64(v[4], 14U) ^ rotr64(v[4], 18U) ^ rotr64(v[4], 41U);
+        const uint64_t t1    = v[7] + s1 + ((v[4] & v[5]) ^ (~v[4] & v[6])) + kw;
+        const uint64_t s0    = rotr64(v[0], 28U) ^ rotr64(v[0], 34U) ^ rotr64(v[0], 39U);
+        const uint64_t mj    = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+        const uint64_t next4 = v[3] + t1;
+        const uint64_t next0 = t1 + s0 + mj;
+        v[7]                 = v[6];
+        v[6]                 = v[5];
+        v[5]                 = v[4];
+        v[4]                 = next4;
+        v[3]                 = v[2];
+        v[2]                 = v[1];
+        v[1]                 = v[0];
+        v[0]                 = next0;
     }
 
     /// @brief Compress one 128-byte block into a `SHA`-512 state.
@@ -344,32 +326,7 @@ private:
 inline void hmacSha256(victorios::types::Span<const uint8_t> key, victorios::types::Span<const uint8_t> message,
     uint8_t out[Sha2::kSha256Bytes]) noexcept
 {
-    uint8_t kPad[64] {};
-    if (key.size() > 64U) {
-        Sha2::sha256(key, kPad);
-    } else {
-        for (size_t i = 0U; i < key.size(); ++i)
-            kPad[i] = key[i];
-    }
-    uint8_t ipad[64] {};
-    uint8_t opad[64] {};
-    for (size_t i = 0U; i < 64U; ++i) {
-        ipad[i] = static_cast<uint8_t>(static_cast<unsigned int>(kPad[i]) ^ 0x36U);
-        opad[i] = static_cast<uint8_t>(static_cast<unsigned int>(kPad[i]) ^ 0x5CU);
-    }
-    uint8_t inner[32] {};
-    Sha2::Ctx256 ctx;
-    ctx.update(victorios::types::Span<const uint8_t>(ipad, sizeof(ipad)));
-    ctx.update(message);
-    ctx.finalize(inner);
-    Sha2::Ctx256 outer;
-    outer.update(victorios::types::Span<const uint8_t>(opad, sizeof(opad)));
-    outer.update(victorios::types::Span<const uint8_t>(inner, sizeof(inner)));
-    outer.finalize(out);
-    ChaCha20Block::wipeSecret(kPad, sizeof(kPad));
-    ChaCha20Block::wipeSecret(ipad, sizeof(ipad));
-    ChaCha20Block::wipeSecret(opad, sizeof(opad));
-    ChaCha20Block::wipeSecret(inner, sizeof(inner));
+    Sha2::hmac256Parts(key, message, {}, {}, out);
 }
 
 /// @brief Compute `RFC` 2104 `HMAC`-`SHA`-512.
@@ -431,29 +388,23 @@ inline void hkdfExtract(victorios::types::Span<const uint8_t> salt, victorios::t
 inline bool hkdfExpand(victorios::types::Span<const uint8_t> prk, victorios::types::Span<const uint8_t> info,
     victorios::types::Span<uint8_t> okmOut) noexcept
 {
-    if (okmOut.size() > (255U * Sha2::kSha256Bytes))
+    const size_t outLen = okmOut.size();
+    if (outLen > (255U * Sha2::kSha256Bytes))
         return false;
     uint8_t prev[Sha2::kSha256Bytes] {};
     size_t prevLen = 0U;
     size_t offset  = 0U;
     uint8_t ctr    = 1U;
-    while (offset < okmOut.size()) {
-        uint8_t msg[320] {};
-        size_t pos = 0U;
-        for (size_t i = 0U; i < prevLen; ++i)
-            msg[pos++] = prev[i];
-        const size_t infoTake = info.size() < 256U ? info.size() : 256U;
-        for (size_t i = 0U; i < infoTake; ++i)
-            msg[pos++] = info[i];
-        msg[pos++] = ctr++;
-        hmacSha256(prk, victorios::types::Span<const uint8_t>(msg, pos), prev);
+    while (offset < outLen) {
+        Sha2::hmac256Parts(prk, victorios::types::Span<const uint8_t>(prev, prevLen), info,
+            victorios::types::Span<const uint8_t>(&ctr, 1U), prev);
+        ++ctr;
         prevLen           = sizeof(prev);
-        const size_t rem  = okmOut.size() - offset;
+        const size_t rem  = outLen - offset;
         const size_t take = rem < sizeof(prev) ? rem : sizeof(prev);
         for (size_t i = 0U; i < take; ++i)
             okmOut[offset + i] = prev[i];
         offset += take;
-        ChaCha20Block::wipeSecret(msg, sizeof(msg));
     }
     ChaCha20Block::wipeSecret(prev, sizeof(prev));
     return true;
@@ -536,34 +487,76 @@ struct Argon2Ops {
             h[i] ^= v[i] ^ v[i + 8U];
     }
 
-    /// @brief Compute `RFC` 7693 `BLAKE2b` hash. @param in Input. @param inLen Length. @param digest Out. @param outLen
-    /// Out length.
-    VICTORIOS_ALLOW_UNSIGNED_WRAP
-    static void blake2bHash(const uint8_t* in, size_t inLen, uint8_t* digest, size_t outLen) noexcept
-    {
+    /// @brief Incremental `BLAKE2b` state avoiding input truncation.
+    /// @satisfies VICTORIOS-CRYPTO-001-05
+    struct B2State {
         // clang-format off
+        /// @brief Running `BLAKE2b` chaining state.
         uint64_t h[8] { 0x6A09E667F3BCC908ULL, 0xBB67AE8584CAA73BULL, 0x3C6EF372FE94F82BULL, 0xA54FF53A5F1D36F1ULL,
             0x510E527FADE682D1ULL, 0x9B05688C2B3E6C1FULL, 0x1F83D9ABFB41BD6BULL, 0x5BE0CD19137E2179ULL };
         // clang-format on
-        h[0] ^= 0x01010000ULL ^ static_cast<uint64_t>(outLen);
-        size_t off = 0U;
-        uint64_t t = 0ULL;
-        do {
-            uint8_t blk[128] {};
-            const size_t rem  = inLen - off;
-            const size_t take = rem < 128U ? rem : 128U;
-            for (size_t i = 0U; i < take; ++i)
-                blk[i] = in[off + i];
-            off += take;
-            t += take;
-            blake2bCompress(h, blk, t, off == inLen);
-        } while (off < inLen);
-        uint8_t raw[64] {};
-        for (size_t i = 0U; i < 8U; ++i)
-            storeLe64(raw + (i * 8U), h[i]);
-        for (size_t i = 0U; i < outLen; ++i)
-            digest[i] = raw[i];
-        ChaCha20Block::wipeSecret(raw, sizeof(raw));
+        /// @brief Pending block buffer.
+        uint8_t blk[128] {};
+        /// @brief Buffered byte count in `blk`.
+        size_t pos { 0U };
+        /// @brief Total bytes compressed.
+        uint64_t total { 0ULL };
+        /// @brief Output digest byte length.
+        size_t outLen { 64U };
+        /// @brief Initialise state. @param digestLen Output length.
+        VICTORIOS_ALLOW_UNSIGNED_WRAP void init(size_t digestLen) noexcept
+        {
+            outLen = digestLen;
+            h[0] ^= 0x01010000ULL ^ static_cast<uint64_t>(digestLen);
+        }
+        /// @brief Absorb bytes. @param data Pointer. @param len Length.
+        VICTORIOS_ALLOW_UNSIGNED_WRAP void update(const uint8_t* data, size_t len) noexcept
+        {
+            for (size_t i = 0U; i < len; ++i) {
+                if (pos == 128U) {
+                    total += 128ULL;
+                    blake2bCompress(h, blk, total, false);
+                    pos = 0U;
+                }
+                blk[pos++] = data[i];
+            }
+        }
+        /// @brief Absorb little-endian 32-bit word. @param v Word value.
+        void updateU32(uint32_t v) noexcept
+        {
+            uint8_t b[4] {};
+            ChaCha20Block::storeLe32(b, v);
+            update(b, 4U);
+        }
+        /// @brief Finalise and wipe state. @param dst Output buffer.
+        VICTORIOS_ALLOW_UNSIGNED_WRAP void finish(uint8_t* dst) noexcept
+        {
+            for (size_t i = pos; i < 128U; ++i) {
+                blk[i] = 0U;
+            }
+            total += static_cast<uint64_t>(pos);
+            blake2bCompress(h, blk, total, true);
+            uint8_t raw[64] {};
+            for (size_t i = 0U; i < 8U; ++i) {
+                storeLe64(raw + (i * 8U), h[i]);
+            }
+            for (size_t i = 0U; i < outLen; ++i) {
+                dst[i] = raw[i];
+            }
+            ChaCha20Block::wipeSecret(raw, sizeof(raw));
+            ChaCha20Block::wipeSecret(blk, sizeof(blk));
+            ChaCha20Block::wipeSecret(h, sizeof(h));
+        }
+    };
+
+    /// @brief Compute `RFC` 7693 `BLAKE2b` hash. @param in Input. @param inLen Length. @param digest Out. @param outLen
+    /// Out length.
+    static void blake2bHash(const uint8_t* in, size_t inLen, uint8_t* digest, size_t outLen) noexcept
+    {
+        B2State st;
+        st.init(outLen);
+        st.update(in, inLen);
+        st.finish(digest);
     }
 
     /// @brief Variable-length `Argon2` `H'` hash. @param in Input. @param inLen Length. @param dst Out. @param dstLen
@@ -653,29 +646,24 @@ struct Argon2Ops {
         victorios::types::Span<const uint8_t> salt, const Argon2Params& params, size_t outLen,
         victorios::types::Span<uint8_t> workspace) noexcept
     {
-        uint8_t h0In[320] {};
-        ChaCha20Block::storeLe32(h0In, params.parallelism);
-        ChaCha20Block::storeLe32(h0In + 4U, static_cast<uint32_t>(outLen));
-        ChaCha20Block::storeLe32(h0In + 8U, params.memoryBlocks);
-        ChaCha20Block::storeLe32(h0In + 12U, params.timeCost);
-        ChaCha20Block::storeLe32(h0In + 16U, 0x13U);
-        ChaCha20Block::storeLe32(h0In + 20U, 2U);
-        const size_t pLen = password.size() < 128U ? password.size() : 128U;
-        const size_t sLen = salt.size() < 128U ? salt.size() : 128U;
-        size_t pos        = 24U;
-        ChaCha20Block::storeLe32(h0In + pos, static_cast<uint32_t>(pLen));
-        pos += 4U;
-        for (size_t i = 0U; i < pLen; ++i)
-            h0In[pos++] = password[i];
-        ChaCha20Block::storeLe32(h0In + pos, static_cast<uint32_t>(sLen));
-        pos += 4U;
-        for (size_t i = 0U; i < sLen; ++i)
-            h0In[pos++] = salt[i];
-        pos += 8U;
+        const uint32_t segLen  = params.memoryBlocks / (4U * params.parallelism);
+        const uint32_t laneLen = segLen * 4U;
+        B2State st;
+        st.init(64U);
+        st.updateU32(params.parallelism);
+        st.updateU32(static_cast<uint32_t>(outLen));
+        st.updateU32(params.memoryBlocks);
+        st.updateU32(params.timeCost);
+        st.updateU32(0x13U);
+        st.updateU32(2U);
+        st.updateU32(static_cast<uint32_t>(password.size()));
+        st.update(password.data(), password.size());
+        st.updateU32(static_cast<uint32_t>(salt.size()));
+        st.update(salt.data(), salt.size());
+        st.updateU32(0U);
+        st.updateU32(0U);
         uint8_t h0[72] {};
-        blake2bHash(h0In, pos, h0, 64U);
-        ChaCha20Block::wipeSecret(h0In, sizeof(h0In));
-        const uint32_t laneLen = params.memoryBlocks / params.parallelism;
+        st.finish(h0);
         for (uint32_t lane = 0U; lane < params.parallelism; ++lane) {
             for (uint32_t idx = 0U; idx < 2U; ++idx) {
                 ChaCha20Block::storeLe32(h0 + 64U, idx);
@@ -686,14 +674,26 @@ struct Argon2Ops {
         ChaCha20Block::wipeSecret(h0, sizeof(h0));
     }
 
+    /// @brief Compute `RFC` 9106 `refArea` for `sameLane` and cross-lane references.
+    /// @param pos Tuple `(pass, slice, lane, idx)`. @param segLen Segment length. @param refLane Ref lane. @return
+    /// Area.
+    static constexpr uint32_t argon2RefArea(const uint32_t pos[4], uint32_t segLen, uint32_t refLane) noexcept
+    {
+        const bool sameLane  = (refLane == pos[2]);
+        const uint32_t adj   = (sameLane || (pos[3] == 0U)) ? 1U : 0U;
+        const uint32_t extra = sameLane ? pos[3] : 0U;
+        const uint32_t base  = (pos[0] == 0U) ? (pos[1] * segLen) : (segLen * 3U);
+        return (base + extra) - adj;
+    }
+
     /// @brief Step one `Argon2id` block. @param params Params. @param pos Tuple. @param addrBlock Scratch. @param
     /// workspace Mem.
     VICTORIOS_ALLOW_UNSIGNED_WRAP
     static void argon2StepBlock(const Argon2Params& params, const uint32_t pos[4], uint8_t addrBlock[1024],
         victorios::types::Span<uint8_t> workspace) noexcept
     {
-        const uint32_t laneLen = params.memoryBlocks / params.parallelism;
-        const uint32_t segLen  = laneLen / 4U;
+        const uint32_t segLen  = params.memoryBlocks / (4U * params.parallelism);
+        const uint32_t laneLen = segLen * 4U;
         const uint32_t curOff  = (pos[1] * segLen) + pos[3];
         const uint32_t prevOff = (curOff == 0U) ? (laneLen - 1U) : (curOff - 1U);
         const uint8_t* prevPtr = workspace.data() + ((static_cast<size_t>(pos[2]) * laneLen + prevOff) * 1024U);
@@ -706,7 +706,7 @@ struct Argon2Ops {
                 storeLe64(inBlk, pos[0]);
                 storeLe64(inBlk + 8U, pos[2]);
                 storeLe64(inBlk + 16U, pos[1]);
-                storeLe64(inBlk + 24U, params.memoryBlocks);
+                storeLe64(inBlk + 24U, static_cast<uint64_t>(laneLen) * params.parallelism);
                 storeLe64(inBlk + 32U, params.timeCost);
                 storeLe64(inBlk + 40U, 2U);
                 storeLe64(inBlk + 48U, (pos[3] / 128U) + 1U);
@@ -717,7 +717,7 @@ struct Argon2Ops {
         }
         const uint32_t refLane
             = ((pos[0] == 0U) && (pos[1] == 0U)) ? pos[2] : static_cast<uint32_t>((j1 >> 32U) % params.parallelism);
-        const uint32_t refArea = (pos[0] == 0U) ? ((pos[1] * segLen) + pos[3] - 1U) : (laneLen - segLen + pos[3] - 1U);
+        const uint32_t refArea = argon2RefArea(pos, segLen, refLane);
         const uint64_t x       = ((j1 & 0xFFFFFFFFULL) * (j1 & 0xFFFFFFFFULL)) >> 32U;
         const uint64_t y       = (static_cast<uint64_t>(refArea) * x) >> 32U;
         const uint32_t relPos  = refArea - 1U - static_cast<uint32_t>(y);
@@ -729,27 +729,27 @@ struct Argon2Ops {
 
     /// @brief Validate bounded `Argon2id` dimensions and caller buffer sizes.
     /// @param params Input `Argon2id` parameters.
+    /// @param pwdLen Password byte count.
     /// @param saltLen Salt byte count.
     /// @param wsLen Workspace byte count.
     /// @param outLen Derived key byte count.
     /// @return True when all dimensions and spans obey `RFC` 9106 and memory caps.
     static constexpr bool validateParams(
-        const Argon2Params& params, size_t saltLen, size_t wsLen, size_t outLen) noexcept
+        const Argon2Params& params, size_t pwdLen, size_t saltLen, size_t wsLen, size_t outLen) noexcept
     {
         const bool okCost = (params.timeCost > 0U) && (params.parallelism > 0U) && (params.parallelism <= 4U);
         const bool okMem
             = (params.memoryBlocks <= Argon2Params::kMaxBlocks) && (params.memoryBlocks >= (8U * params.parallelism));
-        const bool okLen = (saltLen >= 8U) && (outLen >= 4U) && (outLen <= 64U)
-            && (wsLen >= (static_cast<size_t>(params.memoryBlocks) * 1024U));
+        const bool okLen = (pwdLen <= 0xFFFFFFFFULL) && (saltLen >= 8U) && (saltLen <= 0xFFFFFFFFULL) && (outLen >= 4U)
+            && (outLen <= 64U) && (wsLen >= (static_cast<size_t>(params.memoryBlocks) * 1024U));
         return okCost && okMem && okLen;
     }
 
-    /// @brief Fill one `Argon2id` pass. @param params Params. @param pass Pass. @param addrBlock Scratch. @param
-    /// workspace Mem.
+    /// @brief Fill `Argon2id` pass. @param params Cfg. @param pass Pass. @param addrBlock Tmp. @param workspace Mem.
     static void argon2FillPass(const Argon2Params& params, uint32_t pass, uint8_t addrBlock[1024],
         victorios::types::Span<uint8_t> workspace) noexcept
     {
-        const uint32_t segLen = (params.memoryBlocks / params.parallelism) / 4U;
+        const uint32_t segLen = params.memoryBlocks / (4U * params.parallelism);
         for (uint32_t slice = 0U; slice < 4U; ++slice) {
             for (uint32_t lane = 0U; lane < params.parallelism; ++lane) {
                 const uint32_t start = ((pass == 0U) && (slice == 0U)) ? 2U : 0U;
@@ -773,13 +773,14 @@ struct Argon2Ops {
 inline bool argon2idDerive(victorios::types::Span<const uint8_t> password, victorios::types::Span<const uint8_t> salt,
     const Argon2Params& params, victorios::types::Span<uint8_t> workspace, victorios::types::Span<uint8_t> out) noexcept
 {
-    if (!Argon2Ops::validateParams(params, salt.size(), workspace.size(), out.size()))
+    if (!Argon2Ops::validateParams(params, password.size(), salt.size(), workspace.size(), out.size()))
         return false;
     Argon2Ops::argon2InitLanes(password, salt, params, out.size(), workspace);
     uint8_t addrBlock[1024] {};
     for (uint32_t pass = 0U; pass < params.timeCost; ++pass)
         Argon2Ops::argon2FillPass(params, pass, addrBlock, workspace);
-    const uint32_t laneLen = params.memoryBlocks / params.parallelism;
+    const uint32_t segLen  = params.memoryBlocks / (4U * params.parallelism);
+    const uint32_t laneLen = segLen * 4U;
     uint8_t finalBlock[1024] {};
     for (uint32_t lane = 0U; lane < params.parallelism; ++lane) {
         const uint8_t* lastPtr = workspace.data() + ((static_cast<size_t>(lane) * laneLen + (laneLen - 1U)) * 1024U);

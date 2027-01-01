@@ -23,6 +23,33 @@ def check_sat(name: str, expr: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat, non-vacuous)")
 
 
+def _prove_checked_mul_and_moe() -> z3.BoolRef:
+    """Prove overflow-free monadic checkedMul3 and MoE expert index bounds."""
+    a = z3.BitVec("a", 32)
+    b = z3.BitVec("b", 32)
+    c = z3.BitVec("c", 32)
+    a_ext = z3.ZeroExt(64, a)
+    b_ext = z3.ZeroExt(64, b)
+    c_ext = z3.ZeroExt(64, c)
+    limit32 = z3.BitVecVal((1 << 32) - 1, 96)
+    mul_ab_ok = z3.ULE(a_ext * b_ext, limit32)
+    mul_abc_ok = z3.And(mul_ab_ok, z3.ULE((a_ext * b_ext) * c_ext, limit32))
+    prove(
+        "monadic_checked_mul3_never_wraps",
+        z3.Implies(mul_abc_ok, z3.ZeroExt(64, a * b * c) == a_ext * b_ext * c_ext),
+    )
+
+    e_idx = z3.Int("e_idx")
+    exp_bytes = z3.Int("exp_bytes")
+    weight_bytes = z3.Int("weight_bytes")
+    moe_ok = z3.And(e_idx >= 0, exp_bytes > 0, weight_bytes >= 0, e_idx < (weight_bytes / exp_bytes))
+    prove(
+        "moe_expert_index_no_wrap_oob",
+        z3.Implies(moe_ok, (e_idx + 1) * exp_bytes <= weight_bytes),
+    )
+    return z3.And(moe_ok, exp_bytes == 1024, weight_bytes == 8192, e_idx == 7)
+
+
 def main() -> int:
     is_allocated = z3.Bool("is_allocated")
     buf_bytes = z3.BitVec("buf_bytes", 64)
@@ -49,8 +76,10 @@ def main() -> int:
     dispatch_ok = z3.And(is_allocated, z3.UGT(m, 0), z3.UGT(k, 0), z3.UGE(x_len, k), z3.UGE(y_len, m))
     prove("unallocated_buffer_never_dispatched", z3.Implies(z3.Not(is_allocated), z3.Not(dispatch_ok)))
 
+    moe_witness = _prove_checked_mul_and_moe()
     check_sat("witness_valid_buffer_slice", z3.And(valid_buf, is_allocated, buf_bytes == 4096, off == 256, span == 512))
     check_sat("witness_valid_matvec_dispatch", z3.And(dispatch_ok, m == 128, k == 256, x_len == 256, y_len == 128))
+    check_sat("witness_valid_moe_expert", moe_witness)
     print("All Z3 SMT proofs for compute passed.")
     return 0
 

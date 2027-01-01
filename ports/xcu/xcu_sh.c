@@ -17,8 +17,20 @@
 
 ShState g_sh;
 
+static void sh_restore_redirs(ShRedir* redirs, int nRedirs, int saved[SH_MAX_REDIRS])
+{
+    for (int i = nRedirs - 1; i >= 0; --i) {
+        if (saved[i] >= 0) {
+            (void)dup2(saved[i], redirs[i].fd);
+            (void)close(saved[i]);
+        }
+    }
+}
+
 static int sh_apply_redirs(ShRedir* redirs, int nRedirs, int saved[SH_MAX_REDIRS])
 {
+    for (int k = 0; k < SH_MAX_REDIRS; ++k)
+        saved[k] = -1;
     for (int i = 0; i < nRedirs; ++i) {
         saved[i] = dup(redirs[i].fd);
         if (redirs[i].mode == 3) {
@@ -33,24 +45,23 @@ static int sh_apply_redirs(ShRedir* redirs, int nRedirs, int saved[SH_MAX_REDIRS
         int fd = open(redirs[i].target, flags, 0666);
         if (fd < 0) {
             fprintf(stderr, "sh: %s: %s\n", redirs[i].target, strerror(errno));
+            sh_restore_redirs(redirs, i + 1, saved);
+            for (int k = 0; k < SH_MAX_REDIRS; ++k)
+                saved[k] = -1;
             return -1;
         }
         if (fd != redirs[i].fd) {
-            (void)dup2(fd, redirs[i].fd);
+            if (dup2(fd, redirs[i].fd) < 0) {
+                (void)close(fd);
+                sh_restore_redirs(redirs, i + 1, saved);
+                for (int k = 0; k < SH_MAX_REDIRS; ++k)
+                    saved[k] = -1;
+                return -1;
+            }
             (void)close(fd);
         }
     }
     return 0;
-}
-
-static void sh_restore_redirs(ShRedir* redirs, int nRedirs, int saved[SH_MAX_REDIRS])
-{
-    for (int i = nRedirs - 1; i >= 0; --i) {
-        if (saved[i] >= 0) {
-            (void)dup2(saved[i], redirs[i].fd);
-            (void)close(saved[i]);
-        }
-    }
 }
 
 static int sh_parse_simple(

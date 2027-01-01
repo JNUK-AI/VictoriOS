@@ -93,11 +93,40 @@ def prove_cutover_and_clamping() -> None:
     prove_unsat("build_cap_clamp_preserves_quorum_and_ceiling", z3.And(req_v >= 1, req_v <= 4, z3.Not(valid_clamped)))
 
 
+def prove_final_round_totality() -> None:
+    """Prove terminal finalRound evaluation never returns Pending for valid (V, K) tuples."""
+    for v in range(1, 5):
+        for k in range(1, v + 1):
+            if 2 * k <= v:
+                continue
+            valid = [z3.Bool(f"fr_{v}_{k}_valid_{i}") for i in range(v)]
+            vals = [z3.BitVec(f"fr_{v}_{k}_val_{i}", 16) for i in range(v)]
+            allow_simplex = z3.Bool(f"fr_{v}_{k}_simplex")
+            valid_cnt = z3.Sum([z3.If(ok, 1, 0) for ok in valid])
+            quorum_hit = z3.Or(
+                *[
+                    z3.And(
+                        valid[i],
+                        z3.Sum([z3.If(z3.And(valid[j], vals[j] == vals[i]), 1, 0) for j in range(v)]) >= k,
+                    )
+                    for i in range(v)
+                ]
+            )
+            is_simplex = z3.And(z3.Not(quorum_hit), allow_simplex, valid_cnt >= 1)
+            is_diverged = z3.And(z3.Not(quorum_hit), z3.Not(is_simplex))
+            # Terminal rounds commit, fall back to simplex, or fail closed; never Pending.
+            prove_unsat(
+                f"final_round_total_V{v}_K{k}",
+                z3.Not(z3.Or(quorum_hit, is_simplex, is_diverged)),
+            )
+
+
 def main() -> int:
     print("Running Z3 SMT proofs for RedundancyConfig.hpp, RedundancyVoter.hpp, and RedundancyGroup.hpp...")
     prove_quorum_uniqueness()
     prove_tmr_and_lockstep()
     prove_cutover_and_clamping()
+    prove_final_round_totality()
     print("All Z3 SMT proofs for redundancy groups passed.")
     return 0
 

@@ -12,13 +12,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         return 0;
     }
     victorios::net::DnsRecordView rec {};
+    rec.ownerName          = "www.example.com";
+    rec.signerZone         = "example.com";
     rec.rrsetData          = data;
     rec.rrsetLen           = size;
     rec.encryptedTransport = (data[0] & 1U) != 0U;
     uint8_t zeroKey[32] {};
-    uint8_t zeroSig[64] {};
+    victorios::net::DnsDelegation del {};
+    del.childZone = "example.com";
     if (!rec.encryptedTransport) {
-        assert(!victorios::net::resolveDoTDoh(rec, zeroKey, zeroKey, zeroSig, 1ULL));
+        assert(!victorios::net::resolveDoTDoh(rec, zeroKey, del, 1ULL));
     }
 
     victorios::net::WgHandshake hs {};
@@ -26,7 +29,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     (void)hs.acceptReplayCounter(ctr);
     assert(!hs.acceptReplayCounter(ctr));
 
-    victorios::net::NtsCookieJar jar {};
+    victorios::net::NtsCookieJar jar;
     jar.lastEpoch = 100ULL;
     assert(!jar.isMonotonic(static_cast<uint64_t>(data[2] % 100U)));
     return 0;

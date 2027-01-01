@@ -145,6 +145,7 @@ void populateForkChildTcb(victorios::sched::ThreadControlBlock* cur, const victo
     child.altStackBase  = cur->altStackBase;
     child.altStackSize  = cur->altStackSize;
     child.altStackFlags = cur->altStackFlags;
+    inheritPledgeOnFork(cur, child);
     if (!inheritForkSignalAndLimits(cur, child)) {
         child.savedRsp = 0ULL;
         return;
@@ -230,8 +231,11 @@ void populateSpawnedChildTcb(
     for (size_t i = 0U; i < 64U; ++i) {
         child.vmas[i] = cur->vmas[i];
     }
-    child.schedPolicy    = cur->schedPolicy;
-    child.schedPriority  = cur->schedPriority;
+    child.schedPolicy       = cur->schedPolicy;
+    child.schedPriority     = cur->schedPriority;
+    child.edacStepCount     = 0U;
+    child.edacStepUserHadTf = false;
+    inheritPledgeOnFork(cur, child);
     child.altStackFlags  = victorios::sys::kAltStackDisable;
     child.userEntry      = frame->arg0;
     child.userStackTop   = frame->arg1;

@@ -78,6 +78,25 @@ package VictoriosTransportSecurityVerify {
         }
     }
 
+    verification def TraceTls00104 {
+        doc /* Traces leaf requirement VICTORIOS-TLS-001-04 to Tls13Engine.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-TLS-001-04";
+            parentRequirementId = "VICTORIOS-TLS-001";
+            subsystem = "TransportSecurity";
+            status = "verified";
+            targetPhase = "Phase 6";
+            component = "include/victorios/tls/Tls13Engine.hpp";
+            smtProof = "";
+            bmcProof = "verification/bmc/tls_record_bmc.cpp";
+            tlaModel = "verification/tla/Tls13Handshake.tla";
+            runtimeTest = "tests/host/Tls13EngineTest.cpp";
+        }
+        objective {
+            verify requirement req : Tls13AuthenticatedHandshakeReq;
+        }
+    }
+
     verification def TraceTls002 {
         doc /* Traces requirement VICTORIOS-TLS-002 to SshTransportAuth.hpp and SshdMain.cpp. */
         @VerificationTrace {

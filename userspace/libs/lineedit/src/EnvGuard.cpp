@@ -74,7 +74,7 @@ void snapshotOnce(std::string_view name, std::vector<SavedEnvVar>& saved, const 
     return std::filesystem::path(baseDir).append(entry).lexically_normal().string();
 }
 
-/// @brief Normalise a manifest path to canonical absolute form when possible.
+/// @brief Normalise a directory path to canonical absolute form when possible.
 /// @param[in] path Input path.
 /// @return Canonical path string or lexically normal fallback.
 /// @satisfies VICTORIOS-LINEEDIT-016
@@ -83,6 +83,25 @@ void snapshotOnce(std::string_view name, std::vector<SavedEnvVar>& saved, const 
     std::error_code ec;
     const std::filesystem::path canon { std::filesystem::weakly_canonical(std::filesystem::path(path), ec) };
     return ec ? std::filesystem::path(path).lexically_normal().string() : canon.string();
+}
+
+/// @brief Canonicalise only the parent directory of a manifest path without following a leaf symlink.
+/// @param[in] manifestPath Candidate manifest file path.
+/// @return Canonical parent joined with leaf filename.
+/// @satisfies VICTORIOS-LINEEDIT-016
+[[nodiscard]] std::string canonicalManifestPath(std::string_view manifestPath)
+{
+    const std::filesystem::path p(manifestPath);
+    const std::filesystem::path parent { p.parent_path() };
+    if (parent.empty()) {
+        return p.lexically_normal().string();
+    }
+    std::error_code ec;
+    const std::filesystem::path canonParent { std::filesystem::weakly_canonical(parent, ec) };
+    if (ec) {
+        return p.lexically_normal().string();
+    }
+    return (canonParent / p.filename()).lexically_normal().string();
 }
 
 /// @brief Check whether `ch` can start a POSIX environment variable name.
@@ -229,7 +248,11 @@ std::expected<EnvPatch, std::string> parseEnvPatchJson(std::string_view jsonText
 /// @satisfies VICTORIOS-LINEEDIT-016
 std::expected<std::string, std::string> EnvAllowlist::allowFile(std::string_view manifestPath)
 {
-    const std::string norm { normalisePath(manifestPath) };
+    const std::string norm { canonicalManifestPath(manifestPath) };
+    std::error_code ec;
+    if (std::filesystem::is_symlink(norm, ec)) {
+        return std::unexpected("refusing symlinked .vsh-env.json: " + norm);
+    }
     const std::expected<std::string, std::string> digest { sha256FileHex(norm) };
     if (!digest.has_value()) {
         return std::unexpected(digest.error());
@@ -241,19 +264,19 @@ std::expected<std::string, std::string> EnvAllowlist::allowFile(std::string_view
 /// @satisfies VICTORIOS-LINEEDIT-016
 void EnvAllowlist::allowDigest(std::string_view manifestPath, std::string_view sha256)
 {
-    m_entries[normalisePath(manifestPath)] = std::string(sha256);
+    m_entries[canonicalManifestPath(manifestPath)] = std::string(sha256);
 }
 
 /// @satisfies VICTORIOS-LINEEDIT-016
 bool EnvAllowlist::revoke(std::string_view manifestPath)
 {
-    return m_entries.erase(normalisePath(manifestPath)) > 0U;
+    return m_entries.erase(canonicalManifestPath(manifestPath)) > 0U;
 }
 
 /// @satisfies VICTORIOS-LINEEDIT-016
 bool EnvAllowlist::isAllowed(std::string_view manifestPath, std::string_view actualSha256) const noexcept
 {
-    const std::map<std::string, std::string>::const_iterator it { m_entries.find(normalisePath(manifestPath)) };
+    const std::map<std::string, std::string>::const_iterator it { m_entries.find(canonicalManifestPath(manifestPath)) };
     if (it == m_entries.end()) {
         return false;
     }
@@ -274,7 +297,7 @@ std::expected<void, std::string> EnvAllowlist::loadFromFile(std::string_view pat
     m_entries.clear();
     for (const std::pair<std::string, json::Value>& pair : parsed->asObject()) {
         if (pair.second.isString()) {
-            m_entries[normalisePath(pair.first)] = pair.second.asString();
+            m_entries[canonicalManifestPath(pair.first)] = pair.second.asString();
         }
     }
     return {};
@@ -304,7 +327,13 @@ const std::map<std::string, std::string>& EnvAllowlist::entries() const noexcept
 std::expected<bool, std::string> EnvGuard::onEnterDirectory(
     std::string_view directory, const EnvAllowlist& allowlist, EnvOps& envOps)
 {
-    const std::string manifestPath { normalisePath(std::string(directory) + "/.vsh-env.json") };
+    const std::string canonDir { normalisePath(directory) };
+    const std::string manifestPath { canonicalManifestPath(canonDir + "/.vsh-env.json") };
+    std::error_code symEc;
+    if (std::filesystem::is_symlink(manifestPath, symEc)) {
+        onLeaveDirectory(envOps);
+        return std::unexpected("refusing symlinked .vsh-env.json: " + manifestPath);
+    }
     const std::expected<std::optional<std::string>, std::string> readRes { readManifestBounded(manifestPath) };
     if (!readRes.has_value()) {
         onLeaveDirectory(envOps);
@@ -327,7 +356,7 @@ std::expected<bool, std::string> EnvGuard::onEnterDirectory(
     if (!patch.has_value()) {
         return std::unexpected(patch.error());
     }
-    if (!applyPatch(*patch, directory, envOps)) {
+    if (!applyPatch(*patch, canonDir, envOps)) {
         return std::unexpected("failed to apply environment patch: " + manifestPath);
     }
     m_activeManifest = manifestPath;

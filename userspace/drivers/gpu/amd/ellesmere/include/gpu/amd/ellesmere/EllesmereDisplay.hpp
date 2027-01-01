@@ -50,13 +50,19 @@ struct DisplayModeConfig {
 /// @brief Validate `DCE` 11.2 primary surface geometry, alignment, and `VRAM` bounds.
 /// @param mode Candidate display mode configuration.
 /// @param vramApertureBytes Total mapped `VRAM` aperture size.
+/// @param reservedEnd Optional leading `VRAM` byte boundary reserved for rings/fences.
 /// @return True when geometry fits inside both `VRAM` and `kMaxFbPixels`.
 /// @satisfies VICTORIOS-DRV-ELLESMERE-004-02
-inline bool validateDisplayMode(const DisplayModeConfig& mode, uint64_t vramApertureBytes) noexcept
+inline bool validateDisplayMode(
+    const DisplayModeConfig& mode, uint64_t vramApertureBytes, uint64_t reservedEnd = 0ULL) noexcept
 {
-    if ((mode.width == 0U) || (mode.height == 0U) || (mode.pitchPixels < mode.width))
+    if ((mode.width == 0U) || (mode.height == 0U) || (mode.width > 16384U) || (mode.height > 16384U)
+        || (mode.pitchPixels < mode.width)) {
         return false;
+    }
     if ((mode.pitchPixels & 63U) != 0U)
+        return false;
+    if (mode.vramSurfaceOffset < reservedEnd)
         return false;
     const uint64_t pixels = static_cast<uint64_t>(mode.pitchPixels) * static_cast<uint64_t>(mode.height);
     if ((pixels == 0ULL) || (pixels > victorios::hal::kMaxFbPixels))

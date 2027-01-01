@@ -1,6 +1,7 @@
 #include "vtop/CliOptions.hpp"
 #include "vtop/VtopApp.hpp"
 
+#include <csignal>
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
@@ -14,6 +15,7 @@
 /// @satisfies VTOP-010-02
 int main(int argc, char** argv)
 {
+    (void)::signal(SIGPIPE, SIG_IGN);
     std::vector<std::string_view> args {};
     args.reserve(argc > 0 ? static_cast<std::size_t>(argc) : 0U);
     for (int i = 0; i < argc; ++i)

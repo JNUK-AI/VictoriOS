@@ -22,7 +22,11 @@ int main()
     const uint32_t c1 = __VERIFIER_nondet_uint();
     assert(victorios::sys::attenuateCapCeiling(st, c1));
     assert((st.capRightsCeiling & ~c1) == 0U);
+    assert(victorios::sys::attenuateCapCeiling(st, 0U));
+    assert(st.capRightsCeiling == 0U);
     assert(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::Exit));
+    assert(!victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::PortIo));
+    assert(!victorios::sys::isSyscallAllowed(st, static_cast<victorios::abi::SyscallNumber>(999ULL)));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

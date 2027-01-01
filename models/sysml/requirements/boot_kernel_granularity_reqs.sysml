@@ -212,6 +212,16 @@ package VictoriosBootKernelGranularityRequirements {
         doc /* The kernel shared-memory unit shall issue shared capabilities and reclaim unreferenced frame regions. */
     }
 
+    requirement def <'VICTORIOS-MM-002-08'> KernelMmReclaimEvictLeaf08 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "mmap";
+            normType = "shall";
+        }
+        doc /* The kernel memory syscall unit shall evict unreferenced PML4 entries synchronously when the queue saturates. */
+    }
+
     requirement def <'VICTORIOS-SMP-001-13'> KernelInternalLeaf02 {
         @NormativeRef {
             'standard' = "AMD64 APM";

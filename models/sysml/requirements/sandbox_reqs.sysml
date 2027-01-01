@@ -22,6 +22,16 @@ package VictoriosSandboxRequirements {
         doc /* The PledgePolicy header shall compute monotonic syscall promise intersections and attenuate capability rights across process transitions. */
     }
 
+    requirement def <'VICTORIOS-MAC-001-03'> PledgeSyscallClassification {
+        @NormativeRef {
+            'standard' = "NIST SP 800-53";
+            volume = "Least Privilege";
+            clause = "AC-6 / CM-7";
+            normType = "shall";
+        }
+        doc /* The PledgePolicy header shall classify every kernel system call into promise groups while rejecting privileged hardware operations when locked. */
+    }
+
     requirement def <'VICTORIOS-MAC-001-02'> KernelPledgeEnforcement {
         @NormativeRef {
             'standard' = "NIST SP 800-53";
@@ -70,6 +80,26 @@ package VictoriosSandboxRequirements {
             normType = "shall";
         }
         doc /* The SocketCapPolicy header shall restrict process sockets to declared protocols, bind addresses, port ranges, and traffic directions. */
+    }
+
+    requirement def <'VICTORIOS-MAC-002-04'> UnveilSymlinkChainReq {
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "Pathname Resolution";
+            clause = "XBD Sec. 4.16";
+            normType = "shall";
+        }
+        doc /* The UnveilTable header shall lock subtree tables and validate every symbolic link hop against allowed rights. */
+    }
+
+    requirement def <'VICTORIOS-MAC-002-05'> VfsTwoPathUnveilReq {
+        @NormativeRef {
+            'standard' = "POSIX.1-2024";
+            volume = "VFS Confinement";
+            clause = "AC-3 / Unveil";
+            normType = "shall";
+        }
+        doc /* The VFS unveil unit shall validate both source and target paths for symlink, rename, and link operations. */
     }
 
     requirement def <'VICTORIOS-MAC-003'> ManifestSpawnConfinement {

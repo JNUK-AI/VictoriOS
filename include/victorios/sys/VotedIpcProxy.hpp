@@ -12,46 +12,31 @@ namespace victorios::sys {
 /// @brief Runtime state tracked per replica slot inside `VotedIpcProxy`.
 /// @satisfies VICTORIOS-REDUND-004-01
 enum class VotedReplicaState : uint8_t {
-    /// @brief Unused replica slot.
-    Unused = 0U,
-    /// @brief Active voting replica participating in quorum rounds.
-    ActiveVoter = 1U,
-    /// @brief State-synchronised hot standby awaiting promotion.
-    HotStandby = 2U,
-    /// @brief Sole surviving safety replica after Simplex fallback.
-    SimplexSafe = 3U,
-    /// @brief Quarantined replica removed from future IPC rounds.
-    Quarantined = 4U
+    Unused      = 0U, ///< Unused replica slot.
+    ActiveVoter = 1U, ///< Active voting replica participating in quorum rounds.
+    HotStandby  = 2U, ///< State-synchronised hot standby awaiting promotion.
+    SimplexSafe = 3U, ///< Sole surviving safety replica after Simplex fallback.
+    Quarantined = 4U ///< Quarantined replica removed from future IPC rounds.
 };
 
 /// @brief Fault-injection mode triggering synthetic silent data corruption on one voter reply.
 /// @satisfies VICTORIOS-REDUND-004-01
 enum class VotedFaultInjectKind : uint8_t {
-    /// @brief No synthetic voter corruption armed.
-    None = 0U,
-    /// @brief Corrupt voter index `1` once in Lockstep `(2, 2, 1)` mode.
-    LockstepSdc = 1U,
-    /// @brief Corrupt voter index `1` once in `TMR` `(3, 2, 1)` mode.
-    TmrSdc = 2U
+    None        = 0U, ///< No synthetic voter corruption armed.
+    LockstepSdc = 1U, ///< Corrupt voter index `1` once in Lockstep `(2, 2, 1)` mode.
+    TmrSdc      = 2U ///< Corrupt voter index `1` once in `TMR` `(3, 2, 1)` mode.
 };
 
 /// @brief Per-socket metadata tracked by `VotedIpcProxy` for hardware-owner passthrough.
 /// @satisfies VICTORIOS-REDUND-004-01
 struct VotedSocketMeta {
-    /// @brief Socket address family (for example, `AF_INET` or `AF_UNIX`).
-    int32_t domain { 0 };
-    /// @brief Socket type (`SOCK_STREAM`, `SOCK_DGRAM`, `SOCK_RAW`).
-    int32_t type { 0 };
-    /// @brief Socket protocol number.
-    int32_t protocol { 0 };
-    /// @brief Credential word passed in `req.regs[3]` on socket creation.
-    uint64_t credFlags { 0ULL };
-    /// @brief Descriptor on quarantined hardware owner slot `0`, or `-1` when not opened.
-    int32_t hwOwnerSockId { -1 };
-    /// @brief True while the socket descriptor is open.
-    bool open { false };
-    /// @brief True when external wire traffic must bypass voting and hit slot `0`.
-    bool external { false };
+    int32_t domain { 0 }; ///< Socket address family (for example, `AF_INET` or `AF_UNIX`).
+    int32_t type { 0 }; ///< Socket type (`SOCK_STREAM`, `SOCK_DGRAM`, `SOCK_RAW`).
+    int32_t protocol { 0 }; ///< Socket protocol number.
+    uint64_t credFlags { 0ULL }; ///< Credential word passed in `req.regs[3]` on socket creation.
+    int32_t hwOwnerSockId { -1 }; ///< Descriptor on hardware owner slot, or `-1` when not opened.
+    bool open { false }; ///< True while the socket descriptor is open.
+    bool external { false }; ///< True when external wire traffic must bypass voting and hit owner.
 
     /// @brief Reset every socket metadata field explicitly without synthesised assignment.
     constexpr void clear() noexcept
@@ -179,22 +164,14 @@ struct IpcBufSlice {
 /// @brief Execution plan describing how a single `net.elf` IPC call fans out across replicas.
 /// @satisfies VICTORIOS-REDUND-004-01
 struct VotedIpcPlan {
-    /// @brief Physical replica slot indices serving as active voters (or sole `SimplexSafe`).
-    uint8_t voterSlots[kMaxRedundancyReplicas] {};
-    /// @brief Count of entries populated inside `voterSlots`.
-    uint8_t voterCount { 0U };
-    /// @brief Physical replica slot indices serving as state-synchronised hot standbys.
-    uint8_t standbySlots[kMaxRedundancyReplicas] {};
-    /// @brief Count of entries populated inside `standbySlots`.
-    uint8_t standbyCount { 0U };
-    /// @brief True when the operation must route directly to the hardware-owning replica.
-    bool hardwarePassthrough { false };
-    /// @brief True when the group operates in sole-survivor `SimplexSafe` mode.
-    bool simplexMode { false };
-    /// @brief Replica slot owning external `NIC` hardware capabilities.
-    uint8_t hardwareOwnerSlot { 0U };
-    /// @brief Quarantined slot `0` descriptor to close after a voted `Close`, or `-1`.
-    int32_t hwCloseSockId { -1 };
+    uint8_t voterSlots[kMaxRedundancyReplicas] {}; ///< Physical voter slots (or sole `SimplexSafe`).
+    uint8_t voterCount { 0U }; ///< Count of entries populated inside `voterSlots`.
+    uint8_t standbySlots[kMaxRedundancyReplicas] {}; ///< State-synchronised hot-standby slots.
+    uint8_t standbyCount { 0U }; ///< Count of entries populated inside `standbySlots`.
+    bool hardwarePassthrough { false }; ///< True when routed directly to hardware owner.
+    bool simplexMode { false }; ///< True when operating in sole-survivor `SimplexSafe` mode.
+    uint8_t hardwareOwnerSlot { 0U }; ///< Replica slot owning external `NIC` hardware capabilities.
+    int32_t hwCloseSockId { -1 }; ///< Owner shadow descriptor to close after a voted `Close`, or `-1`.
 };
 
 /// @brief Pure state machine governing live `(V, K, S)` voted IPC fan-out and dissenter tracking.
@@ -576,6 +553,44 @@ public:
         return slot < kMaxRedundancyReplicas ? m_states[slot] : VotedReplicaState::Unused;
     }
 
+    /// @brief Return the physical replica slot currently owning `NIC` hardware capabilities.
+    /// @return Hardware owner slot index.
+    constexpr uint8_t hardwareOwnerSlot() const noexcept
+    {
+        return m_hardwareOwnerSlot;
+    }
+
+    /// @brief Return the first healthy `ActiveVoter` or `SimplexSafe` slot, or `kMaxRedundancyReplicas`.
+    /// @return Candidate slot index eligible to assume `NIC` hardware ownership.
+    constexpr uint8_t selectHealthyOwnerCandidate() const noexcept
+    {
+        for (uint8_t i = 0U; (i < m_replicaCount) && (i < kMaxRedundancyReplicas); ++i) {
+            if ((m_states[i] == VotedReplicaState::ActiveVoter) || (m_states[i] == VotedReplicaState::SimplexSafe)) {
+                return i;
+            }
+        }
+        return static_cast<uint8_t>(kMaxRedundancyReplicas);
+    }
+
+    /// @brief Transfer `NIC` hardware ownership to a live healthy replica slot.
+    /// @param newOwnerSlot Target replica slot index.
+    /// @return True when ownership moved to a valid `ActiveVoter` or `SimplexSafe` slot.
+    constexpr bool transferHardwareOwner(uint8_t newOwnerSlot) noexcept
+    {
+        if ((newOwnerSlot >= m_replicaCount) || (newOwnerSlot >= kMaxRedundancyReplicas)
+            || ((m_states[newOwnerSlot] != VotedReplicaState::ActiveVoter)
+                && (m_states[newOwnerSlot] != VotedReplicaState::SimplexSafe))) {
+            return false;
+        }
+        m_hardwareOwnerSlot = newOwnerSlot;
+        for (size_t s = 0U; s < kMaxTrackedSockets; ++s) {
+            if (m_sockets[s].open) {
+                m_sockets[s].hwOwnerSockId = static_cast<int32_t>(s);
+            }
+        }
+        return true;
+    }
+
     /// @brief Return total configured replica count (`V + S`).
     /// @return Configured replica count.
     constexpr uint8_t replicaCount() const noexcept
@@ -767,32 +782,19 @@ private:
         }
     }
 
-    /// @brief Logical service identifier supervised by this proxy.
-    uint32_t m_serviceId { 0U };
-    /// @brief Configured active voter count `V`.
-    uint8_t m_voters { 0U };
-    /// @brief Configured strict-majority quorum threshold `K`.
-    uint8_t m_quorum { 0U };
-    /// @brief Configured hot-standby count `S`.
-    uint8_t m_standbys { 0U };
-    /// @brief Configured total replica count (`V + S`).
-    uint8_t m_replicaCount { 0U };
-    /// @brief Slot index owning external `NIC` hardware capabilities.
-    uint8_t m_hardwareOwnerSlot { 0U };
-    /// @brief True when Simplex degradation is enabled by policy.
-    bool m_simplexFallback { false };
-    /// @brief True once quorum collapse activated `SimplexSafe` mode.
-    bool m_inSimplexMode { false };
-    /// @brief True when configured for a live multi-replica group.
-    bool m_active { false };
-    /// @brief True once synthetic one-shot silent data corruption injection fired.
-    bool m_sdcInjected { false };
-    /// @brief Per-socket creation metadata and hardware-owner descriptor mapping.
-    VotedSocketMeta m_sockets[kMaxTrackedSockets] {};
-    /// @brief Monotonic count of voted rounds observed by `shouldInjectSdc()`.
-    uint64_t m_votedRounds { 0ULL };
-    /// @brief Per-slot replica states indexed by physical replica slot.
-    VotedReplicaState m_states[kMaxRedundancyReplicas] {};
+    uint32_t m_serviceId { 0U }; ///< Logical service identifier supervised by this proxy.
+    uint8_t m_voters { 0U }; ///< Configured active voter count `V`.
+    uint8_t m_quorum { 0U }; ///< Configured strict-majority quorum threshold `K`.
+    uint8_t m_standbys { 0U }; ///< Configured hot-standby count `S`.
+    uint8_t m_replicaCount { 0U }; ///< Configured total replica count (`V + S`).
+    uint8_t m_hardwareOwnerSlot { 0U }; ///< Slot index owning external `NIC` hardware capabilities.
+    bool m_simplexFallback { false }; ///< True when Simplex degradation is enabled by policy.
+    bool m_inSimplexMode { false }; ///< True once quorum collapse activated `SimplexSafe` mode.
+    bool m_active { false }; ///< True when configured for a live multi-replica group.
+    bool m_sdcInjected { false }; ///< True once synthetic one-shot silent data corruption injection fired.
+    VotedSocketMeta m_sockets[kMaxTrackedSockets] {}; ///< Per-socket creation metadata and hardware-owner mapping.
+    uint64_t m_votedRounds { 0ULL }; ///< Monotonic count of voted rounds observed by `shouldInjectSdc()`.
+    VotedReplicaState m_states[kMaxRedundancyReplicas] {}; ///< Per-slot replica states indexed by physical slot.
 };
 
 } // namespace victorios::sys

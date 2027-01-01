@@ -198,6 +198,30 @@ TEST(PosixMqTableTest, NotifyRegistrationAndDeliveryTrigger)
     EXPECT_FALSE(mq.takeNotify(qid, pid, sig));
 }
 
+TEST(PosixMqTableTest, ClosingAnotherProcessDoesNotClearNotifyRegistration)
+{
+    PosixMqTable mq;
+    PosixMqAttr attr {};
+    attr.maxmsg      = 4;
+    attr.msgsize     = 8;
+    const int64_t id = mq.mqOpen({ "/q6", true, false, 0644U, &attr });
+    ASSERT_GE(id, 0LL);
+    const int32_t qid = static_cast<int32_t>(id);
+    // Second open keeps refs == 2.
+    ASSERT_EQ(mq.mqOpen({ "/q6", false, false, 0U, nullptr }), id);
+    ASSERT_EQ(mq.mqNotify(qid, 100, 10, true), 0LL);
+    // PID 200 closing its descriptor must preserve PID 100's notification.
+    ASSERT_EQ(mq.mqClose(qid, 200), 0LL);
+    const uint8_t m[1] = { 9 };
+    ASSERT_EQ(mq.mqSend(qid, 0U, m, 1U), 0LL);
+    int32_t pid = 0;
+    int32_t sig = 0;
+    EXPECT_TRUE(mq.takeNotify(qid, pid, sig));
+    EXPECT_EQ(pid, 100);
+    EXPECT_EQ(sig, 10);
+    ASSERT_EQ(mq.mqClose(qid, 100), 0LL);
+}
+
 TEST(PosixMqTableTest, BlockedReceiverSuppressesNotification)
 {
     PosixMqTable mq;

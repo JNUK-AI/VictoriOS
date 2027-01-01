@@ -132,7 +132,8 @@ public:
         const AhciStatus hoStatus = performBiosHandoff(mmioBase);
         if (hoStatus != AhciStatus::Ok)
             return hoStatus;
-        if (!m_block.initializeFirstAvailable(mmioBase, dmaVirt, dmaPhys, preferredPort)) {
+        const uint8_t maxPorts = maxPortsForAperture(apertureBytes);
+        if (!m_block.initializeFirstAvailable(mmioBase, dmaVirt, dmaPhys, preferredPort, maxPorts)) {
             if (!m_block.isPortFaulted())
                 zeroDmaBuffer(dmaVirt, len);
             return AhciStatus::HardwareError;
@@ -225,7 +226,7 @@ private:
         const uint32_t bohc = Mmio::read32(mmioBase, kRegBohc);
         if (isBiosHandoffComplete(bohc))
             return AhciStatus::Ok;
-        Mmio::write32(mmioBase, kRegBohc, bohc | kBohcOos);
+        Mmio::write32(mmioBase, kRegBohc, (bohc & ~(1U << 3U)) | kBohcOos);
         for (uint32_t i = 0U; i < PollLimit; ++i) {
             if (isBiosHandoffComplete(Mmio::read32(mmioBase, kRegBohc)))
                 return AhciStatus::Ok;

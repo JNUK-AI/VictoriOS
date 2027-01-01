@@ -217,22 +217,42 @@ public:
         return true;
     }
 
-    /// @brief Finalise primary physical frame migration after copying data to `newPhys`.
+    /// @brief Finalise primary frame migration only when slot identity matches the pre-copy snapshot.
     /// @param slotIdx Active tracker slot index.
+    /// @param pml4Phys Expected owning `PML4` physical address.
+    /// @param virtAddr Expected 4 kB-aligned virtual page address.
+    /// @param expectedOldPhys Expected original backing physical frame address.
     /// @param newPhys Replacement 4 kB-aligned physical frame address.
-    /// @return True when updated cleanly, else false.
-    bool completeMigration(size_t slotIdx, uint64_t newPhys) noexcept
+    /// @return True when slot identity matched and state updated cleanly, else false.
+    bool completeMigrationChecked(
+        size_t slotIdx, uint64_t pml4Phys, uint64_t virtAddr, uint64_t expectedOldPhys, uint64_t newPhys) noexcept
     {
         if ((slotIdx >= MaxSlots) || !m_slots[slotIdx].active || (newPhys == 0ULL)
             || ((newPhys & (kPageSize4K - 1ULL)) != 0ULL)) {
             return false;
         }
         EdacPageSlot& slot = m_slots[slotIdx];
-        slot.physAddr      = newPhys;
-        slot.ceCount       = 0U;
+        if ((slot.pml4Phys != pml4Phys) || (slot.virtAddr != virtAddr) || (slot.physAddr != expectedOldPhys)) {
+            return false;
+        }
+        slot.physAddr = newPhys;
+        slot.ceCount  = 0U;
         setPrimaryPending(slot, false);
         ++m_migratedFrames;
         return true;
+    }
+
+    /// @brief Finalise primary physical frame migration after copying data to `newPhys`.
+    /// @param slotIdx Active tracker slot index.
+    /// @param newPhys Replacement 4 kB-aligned physical frame address.
+    /// @return True when updated cleanly, else false.
+    bool completeMigration(size_t slotIdx, uint64_t newPhys) noexcept
+    {
+        if ((slotIdx >= MaxSlots) || !m_slots[slotIdx].active) {
+            return false;
+        }
+        const EdacPageSlot& slot = m_slots[slotIdx];
+        return completeMigrationChecked(slotIdx, slot.pml4Phys, slot.virtAddr, slot.physAddr, newPhys);
     }
 
     /// @brief Finalise replica frame migration by copying primary contents into `newReplicaPhys`.

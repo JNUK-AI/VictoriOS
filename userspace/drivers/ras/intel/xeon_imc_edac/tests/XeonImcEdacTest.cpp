@@ -67,9 +67,11 @@ struct MockEcamMmio {
 
 TEST(XeonImcEdacTest, DecodesTadCorrErrorsAndThermalStatus)
 {
-    EXPECT_TRUE(isSupportedImcId(kIntelVendorId, kMc0TaDeviceId));
+    EXPECT_FALSE(isSupportedImcId(kIntelVendorId, kMc0TaDeviceId));
+    EXPECT_FALSE(isSupportedImcId(kIntelVendorId, kMc1TaDeviceId));
+    EXPECT_TRUE(isSupportedImcId(kIntelVendorId, kMc0Ch0ErrDeviceId));
     EXPECT_TRUE(isSupportedImcId(kIntelVendorId, kMc1Ch1ErrDeviceId));
-    EXPECT_FALSE(isSupportedImcId(0x1022U, kMc0TaDeviceId));
+    EXPECT_FALSE(isSupportedImcId(0x1022U, kMc0Ch0ErrDeviceId));
 
     uint8_t ch = 0U;
     ASSERT_TRUE(decodeTadChannel(0x18U, 0x000000C0ULL, ch)); // 4-way, line 3 -> ch 3

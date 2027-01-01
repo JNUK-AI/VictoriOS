@@ -376,4 +376,27 @@ TEST(LoaderOpsTest, ScopedResolveRejectsInvalidDependency)
         LoaderError::InvalidDependency);
 }
 
+TEST(LoaderOpsTest, GnuHashRejectsInvalidBloomShiftAndMeasuresBounds)
+{
+    std::vector<uint8_t> hash = makeGnuHashSection();
+    size_t measuredBytes      = 0U;
+    uint32_t symCount         = 0U;
+    EXPECT_TRUE(victorios::elf::SymbolHash::measureGnuHashBounds(hash.data(), hash.size(), measuredBytes, symCount));
+    EXPECT_EQ(measuredBytes, hash.size());
+    EXPECT_GE(symCount, 4U);
+
+    // bloomShift >= 32 must be rejected cleanly to avoid 32-bit shift UB.
+    hash[12] = 32U;
+    hash[13] = 0U;
+    hash[14] = 0U;
+    hash[15] = 0U;
+    EXPECT_FALSE(victorios::elf::SymbolHash::measureGnuHashBounds(hash.data(), hash.size(), measuredBytes, symCount));
+    const uint64_t values[4]          = { 0ULL, 0x1000ULL, 0x2000ULL, 0x3000ULL };
+    const std::vector<uint8_t> strTab = makeStringTab();
+    const std::vector<uint8_t> symTab = makeSymbolTab(values);
+    uint32_t outIdx                   = 0U;
+    EXPECT_EQ(victorios::elf::SymbolHash::gnuLookup(hash, strTab, symTab, StringView("foo"), outIdx),
+        victorios::elf::HashError::InvalidHeader);
+}
+
 } // namespace

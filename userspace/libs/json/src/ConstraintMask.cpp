@@ -258,7 +258,12 @@ void stepObjectColonOrValue(
         ctx.out.push_back(std::move(copy));
         return;
     }
-    if (state.stack.size() >= ctx.maxDepth)
+    std::size_t containerDepth = 0U;
+    for (const JsonConstraint::Frame& frame : state.stack) {
+        if ((frame.kind == FrameKind::Object) || (frame.kind == FrameKind::Array))
+            ++containerDepth;
+    }
+    if (containerDepth >= ctx.maxDepth)
         return;
     NodeId valNode = invalidNode;
     if (nodePtr != nullptr) {

@@ -71,6 +71,7 @@ uint64_t computeHighestUsablePhys(const victorios::boot::BootInfo* bootInfo) noe
 /// @satisfies POSIX-2024-SEC-001-01
 void initPhysicalAllocator(const victorios::boot::BootInfo* bootInfo, victorios::mm::PhysicalAllocator& pmm) noexcept
 {
+    collectEarlyBadRamFrames(bootInfo);
     KernelBssStorage& bss          = kernelBss();
     const uint64_t highestUsable   = computeHighestUsablePhys(bootInfo);
     const size_t discoveredFrames  = static_cast<size_t>(highestUsable / victorios::mm::kFrameSize);
@@ -102,6 +103,10 @@ void initPhysicalAllocator(const victorios::boot::BootInfo* bootInfo, victorios:
     }
     if (!pmm.attachRefCounts(refCountSpan, refCountsPhys)) {
         failBoot("[VICTORIOS] PMM: FAIL\n");
+    }
+    const victorios::boot::BootBadRamSet& badSet = bss.edacBadRamSet;
+    for (uint32_t i = 0U; i < badSet.count(); ++i) {
+        pmm.reserveRange(badSet.frameAt(i), victorios::mm::kFrameSize);
     }
 }
 
@@ -160,8 +165,6 @@ void initAndVerifyIdt() noexcept
             ist = 2U;
         } else if (i == victorios::arch::x86_64::kVectorMachineCheck) {
             ist = 3U;
-        } else if (i == victorios::arch::x86_64::kVectorDebug) {
-            ist = 4U;
         }
         // else: intentionally unhandled
         const uint8_t attr = (i == victorios::arch::x86_64::kVectorBreakpoint)
@@ -480,8 +483,7 @@ void probeE1000Nic(KernelPageBackend& pageBackend, victorios::hal::VtdDomainTabl
         freeContiguousDmaFrames(pageBackend, dmaPhys, dmaPages);
         return;
     }
-    victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
-        nicLoc.bus, nicLoc.device, nicLoc.function);
+    recordPendingBusMaster(nicLoc.bus, nicLoc.device, nicLoc.function);
     if (dmaPages >= 18U) {
         auto* const meta
             = static_cast<uint32_t*>(pageBackend.physToVirt(dmaPhys + (17ULL * victorios::mm::kPageSize4K)));
@@ -534,54 +536,8 @@ void probeAhciController(KernelPageBackend& pageBackend, victorios::hal::VtdDoma
         freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kAhciDmaPages);
         return;
     }
-    victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>::enableBusMasterAndMemory(
-        ahciLoc.bus, ahciLoc.device, ahciLoc.function);
+    recordPendingBusMaster(ahciLoc.bus, ahciLoc.device, ahciLoc.function);
     g_console.writeString("[VICTORIOS] PCI AHCI: OK\n");
-}
-
-/// @brief Map and probe all discovered Intel VT-d `DRHD` units and initialise `vtdTables`.
-/// @param dmarInfo Parsed `ACPI` `DMAR` structure.
-/// @param mapper Kernel page table mapper.
-/// @param vtdTables Domain table controller to initialise.
-/// @return True when every unit mapped, probed, and initialised cleanly.
-/// @satisfies VICTORIOS-SMP-001-06
-bool mapAndProbeDmarUnits(const victorios::hal::DmarInfo& dmarInfo,
-    victorios::mm::PageTableMapper<KernelPageBackend>& mapper,
-    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables) noexcept
-{
-    KernelState& st               = kernelState();
-    constexpr uint64_t kMmioFlags = victorios::mm::kFlagWritable | victorios::mm::kFlagCacheDisable
-        | victorios::mm::kFlagWriteThrough | victorios::mm::kFlagNoExecute;
-    st.iommuCount = 0U;
-    for (size_t u = 0U; (u < dmarInfo.unitCount) && (u < victorios::hal::kMaxDmarUnits); ++u) {
-        const uint64_t iommuVirt = victorios::mm::kMmioRemapBase + ((2ULL + u) * victorios::mm::kPageSize4K);
-        if (!mapper.mapPage4K(st.kernelPml4Phys, iommuVirt, dmarInfo.units[u].registerBase, kMmioFlags)) {
-            return false;
-        }
-        asm volatile("invlpg (%0)" : : "r"(iommuVirt) : "memory");
-        if (!st.iommus[u].probe(static_cast<uintptr_t>(iommuVirt))) {
-            return false;
-        }
-        ++st.iommuCount;
-    }
-    return (st.iommuCount > 0U) && vtdTables.initialize(st.iommus[0].addressWidthCode());
-}
-
-/// @brief Latch `rootPhys`, invalidate globally, and enable translation on every probed `DRHD` unit.
-/// @param rootPhys Physical address of the VT-d root table.
-/// @satisfies VICTORIOS-SMP-001-06
-void enableAllDmarUnits(uint64_t rootPhys) noexcept
-{
-    KernelState& st  = kernelState();
-    st.iommuRootPhys = rootPhys;
-    for (size_t u = 0U; u < st.iommuCount; ++u) {
-        if (!st.iommus[u].setRootTable(st.iommuRootPhys) || !st.iommus[u].invalidateGlobal()
-            || !st.iommus[u].enableTranslation() || st.iommus[u].hasPendingFault()) {
-            return;
-        }
-    }
-    st.iommuReady = true;
-    g_console.writeString("[VICTORIOS] IOMMU VT-d: OK\n");
 }
 
 /// @brief Register validated `GOP` linear framebuffer `MMIO` and read-only metadata frames for `drv.elf`.
@@ -642,8 +598,9 @@ void probeHardwareAndIommu(const victorios::boot::BootInfo* bootInfo,
     probeAhciController(pageBackend, vtdTables, requireVtd, vtdReady);
     probePlatformDevices(bootInfo, pageBackend, vtdTables, requireVtd, vtdReady);
     if (vtdReady && (st.iommuCount > 0U)) {
-        enableAllDmarUnits(vtdTables.rootTablePhys());
+        enableAllDmarUnits(pageBackend, vtdTables.rootTablePhys());
     }
+    finalizeDeferredBusMasters(requireVtd);
 }
 
 /// @brief Validate `bootInfo` and print early boot banner and address metadata.
@@ -758,6 +715,7 @@ extern "C" __attribute__((no_stack_protector)) void kernelMain(const victorios::
     victorios::kernel::initPhysicalAllocator(bootInfo, pmm);
     victorios::kernel::enableCpuSecurityFeatures();
     victorios::kernel::seedKernelEntropy(bootInfo);
+    victorios::kernel::initKernelSecurityAudit();
     uint64_t guard = 0ULL;
     // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort entropy fill on fallback path
     (void)victorios::kernel::kernelRandomBytes(static_cast<uint8_t*>(static_cast<void*>(&guard)), sizeof(guard));

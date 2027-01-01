@@ -39,6 +39,8 @@ template <size_t InlinePages = kFallbackSharedRegionPages> struct SharedRegion {
     size_t poolOffset { 0U };
     /// @brief True when `pages` aliases a slice inside the external frame pool.
     bool usesPool { false };
+    /// @brief Active capability handles referencing this shared region.
+    uint32_t capRefCount { 0U };
     /// @brief True when this slot holds an active shared memory region.
     bool active { false };
     /// @brief True when read-only mappings of this region permit execute access.
@@ -138,10 +140,108 @@ public:
                 slot.pages[i] = 0ULL;
         }
         slot.allowExec = allowExec;
-        slot.active    = true;
+        __atomic_store_n(&slot.capRefCount, 1U, __ATOMIC_RELEASE);
+        slot.active = true;
         ++m_activeCount;
         outObjectId = slot.objectId;
         return true;
+    }
+
+    /// @brief Increment the capability reference count for an active shared region.
+    /// @satisfies VICTORIOS-CORE-002-10
+    /// @param objectId Non-zero object identifier matching a `MemoryFrame` capability.
+    /// @return True when the reference count incremented cleanly without overflow.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates atomic capability refcount via builtin
+    bool retain(uint64_t objectId) noexcept
+    {
+        if (objectId == 0ULL) {
+            return false;
+        }
+        for (size_t i = 0U; i < MaxRegions; ++i) {
+            SharedRegion<InlinePages>& slot = m_regions[i];
+            if (!slot.active || (slot.objectId != objectId)) {
+                continue;
+            }
+            uint32_t cur = __atomic_load_n(&slot.capRefCount, __ATOMIC_ACQUIRE);
+            while ((cur > 0U) && (cur < UINT32_MAX)) {
+                if (__atomic_compare_exchange_n(
+                        &slot.capRefCount, &cur, cur + 1U, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
+    /// @brief Decrement the capability reference count without immediately freeing frames.
+    /// @satisfies VICTORIOS-CORE-002-10
+    /// @param objectId Non-zero object identifier matching a `MemoryFrame` capability.
+    /// @return True when the reference count reached zero and awaits reclamation.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates atomic capability refcount via builtin
+    bool releaseRefOnly(uint64_t objectId) noexcept
+    {
+        if (objectId == 0ULL) {
+            return false;
+        }
+        for (size_t i = 0U; i < MaxRegions; ++i) {
+            SharedRegion<InlinePages>& slot = m_regions[i];
+            if (!slot.active || (slot.objectId != objectId)) {
+                continue;
+            }
+            uint32_t cur = __atomic_load_n(&slot.capRefCount, __ATOMIC_ACQUIRE);
+            while (cur > 0U) {
+                if (__atomic_compare_exchange_n(
+                        &slot.capRefCount, &cur, cur - 1U, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                    return (cur - 1U) == 0U;
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
+    /// @brief Return the active capability reference count for `objectId`.
+    /// @satisfies VICTORIOS-CORE-002-10
+    /// @param objectId Non-zero shared region identifier.
+    /// @return Active reference count, or zero when absent.
+    uint32_t refCount(uint64_t objectId) const noexcept
+    {
+        const SharedRegion<InlinePages>* slot = find(objectId);
+        return (slot != nullptr) ? __atomic_load_n(&slot->capRefCount, __ATOMIC_ACQUIRE) : 0U;
+    }
+
+    /// @brief Decrement the reference count and free backing frames when it reaches zero.
+    /// @satisfies VICTORIOS-CORE-002-10
+    /// @tparam Backend Frame backend providing `freeFrame(uint64_t)`.
+    /// @param objectId Non-zero object identifier to release.
+    /// @param backend Active frame backend receiving frame release calls.
+    /// @return True when the final reference dropped and the slot was destroyed.
+    template <PageFrameBackend Backend> bool release(uint64_t objectId, Backend& backend) noexcept
+    {
+        if (!releaseRefOnly(objectId)) {
+            return false;
+        }
+        return destroy(objectId, backend);
+    }
+
+    /// @brief Free every active shared region whose capability reference count reached zero.
+    /// @satisfies VICTORIOS-CORE-002-10
+    /// @tparam Backend Frame backend providing `freeFrame(uint64_t)`.
+    /// @param backend Active frame backend receiving frame release calls.
+    /// @return Count of reclaimed shared region slots.
+    template <PageFrameBackend Backend> size_t reapZeroRefRegions(Backend& backend) noexcept
+    {
+        size_t reaped = 0U;
+        for (size_t i = 0U; i < MaxRegions; ++i) {
+            SharedRegion<InlinePages>& slot = m_regions[i];
+            if (slot.active && (__atomic_load_n(&slot.capRefCount, __ATOMIC_ACQUIRE) == 0U)) {
+                releaseSlot(slot, backend);
+                --m_activeCount;
+                ++reaped;
+            }
+        }
+        return reaped;
     }
 
     /// @brief Look up an active shared memory region by its object identifier.
@@ -291,8 +391,9 @@ private:
         slot.usesPool   = false;
         slot.objectId   = 0ULL;
         slot.pageCount  = 0U;
-        slot.allowExec  = false;
-        slot.active     = false;
+        __atomic_store_n(&slot.capRefCount, 0U, __ATOMIC_RELEASE);
+        slot.allowExec = false;
+        slot.active    = false;
     }
 
     /// @brief Fixed pool of shared memory region descriptors.

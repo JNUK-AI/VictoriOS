@@ -9,6 +9,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace victorios::net {
+/// @brief Register one manifest pinhole rule inside the active packet filter.
+bool registerSocketPinhole(uint8_t protocol, bool inbound, uint16_t dstPort) noexcept;
+/// @brief Evaluate one Ethernet frame against the active packet filter.
+bool filterNicEthernetFrame(victorios::types::Span<const uint8_t> frame, bool inbound, uint64_t nowTick) noexcept;
+} // namespace victorios::net
+
 /// @brief Runtime `NIC` adapter dispatching `NetFrameDevice` across `e1000` and `I210`/`igb`.
 /// @satisfies VICTORIOS-SRV-NET-001-25
 struct ProductionNicAdapter final {
@@ -71,6 +78,10 @@ struct ProductionNicAdapter final {
     /// @satisfies VICTORIOS-SRV-NET-001-25
     bool transmitFrame(victorios::types::Span<const uint8_t> frame) noexcept
     {
+        const int64_t ticks = victorios::user::sysGetTicks();
+        if (!victorios::net::filterNicEthernetFrame(frame, false, ticks > 0LL ? static_cast<uint64_t>(ticks) : 0ULL)) {
+            return false;
+        }
         return m_useI210 ? (m_i210.transmitFrame(frame) == net::intel::i210::I210Status::Ok)
                          : m_e1000.transmitFrame(frame);
     }
@@ -82,8 +93,18 @@ struct ProductionNicAdapter final {
     /// @satisfies VICTORIOS-SRV-NET-001-25
     bool receiveFrame(victorios::types::Span<uint8_t> dst, size_t& outLen) noexcept
     {
-        return m_useI210 ? (m_i210.receiveFrame(dst, outLen) == net::intel::i210::I210Status::Ok)
-                         : m_e1000.receiveFrame(dst, outLen);
+        const bool ok = m_useI210 ? (m_i210.receiveFrame(dst, outLen) == net::intel::i210::I210Status::Ok)
+                                  : m_e1000.receiveFrame(dst, outLen);
+        if (!ok) {
+            return false;
+        }
+        const int64_t ticks = victorios::user::sysGetTicks();
+        if (!victorios::net::filterNicEthernetFrame(victorios::types::Span<const uint8_t>(dst.data(), outLen), true,
+                ticks > 0LL ? static_cast<uint64_t>(ticks) : 0ULL)) {
+            outLen = 0U;
+            return false;
+        }
+        return true;
     }
 
     /// @brief Return a pointer to the active 6-byte hardware `MAC` address.
@@ -124,6 +145,8 @@ struct NetServerState {
     bool irqEnabled { false };
     /// @brief True once the server logs its first verified `NIC` interrupt.
     bool irqVerified { false };
+    /// @brief True once `NIC` `MMIO`/`DMA` capability slots were present and mapped.
+    bool nicCapsMapped { false };
 };
 
 /// @brief Return the singleton runtime state owned by `net.elf`.
@@ -245,9 +268,12 @@ static void logI210PortSelection(const NetServerState& state) noexcept
 /// @satisfies VICTORIOS-SRV-NET-001-01
 static void initializeNicHardware(NetServerState& state) noexcept
 {
+    if (state.nicCapsMapped)
+        return;
     const int64_t dmaPhys = victorios::user::sysQueryFramePhys(4U);
     if (dmaPhys <= 0LL)
         return;
+    state.nicCapsMapped = true;
     if ((victorios::user::sysMapFrame(3U, victorios::ipc::kNetMmioAddr, true) != 0LL)
         || (victorios::user::sysMapFrame(4U, victorios::ipc::kNetDmaAddr, true) != 0LL)) {
         return;
@@ -299,6 +325,30 @@ static void acknowledgeNicIrq(NetServerState& state) noexcept
             // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort debug log write
             (void)victorios::user::sysWriteDebug(kIrqOk, sizeof(kIrqOk) - 1U);
         }
+    }
+}
+
+/// @brief Lazily initialise `NIC` hardware when capabilities were transferred after failover.
+/// @param state Server state owning the `NIC` backend.
+/// @param op Incoming network operation opcode.
+/// @satisfies VICTORIOS-SRV-NET-001-26
+static void maybeActivateTransferredNic(NetServerState& state, victorios::ipc::NetOp op) noexcept
+{
+    if (state.nicCapsMapped)
+        return;
+    using victorios::ipc::NetOp;
+    switch (op) {
+    case NetOp::Connect:
+    case NetOp::SendTo:
+    case NetOp::RecvFrom:
+    case NetOp::PollFd:
+    case NetOp::GetSockOpt:
+    case NetOp::SetSockOpt:
+    case NetOp::NicStatus:
+        initializeNicHardware(state);
+        return;
+    default:
+        return;
     }
 }
 
@@ -397,8 +447,16 @@ static uint64_t handleBind(victorios::net::NetStack& stack, victorios::ipc::Shar
     // else: intentionally unhandled
     const int64_t rc = stack.bind(
         regToInt32(req.regs[0]), addr, bound, (req.regs[1] & 1ULL) != 0ULL, static_cast<uint32_t>(req.regs[1] >> 1U));
-    if (rc == 0LL)
+    if (rc == 0LL) {
         writeEndpoint(netBuf, bound);
+        if (bound.family == static_cast<uint16_t>(victorios::net::kAfInet)) {
+            const bool tcpOk = victorios::net::registerSocketPinhole(6U, true, bound.port);
+            const bool udpOk = victorios::net::registerSocketPinhole(17U, true, bound.port);
+            if (!tcpOk || !udpOk) {
+                return static_cast<uint64_t>(victorios::abi::kErrNoSpc);
+            }
+        }
+    }
     return static_cast<uint64_t>(rc);
 }
 
@@ -621,8 +679,9 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void netServerEntry(
             victorios::user::sysExit(2LL);
 
         victorios::ipc::SharedIpcBuffer* netBuf = selectWorkerBuffer(state, req.badge);
-        const uint64_t nowTicks
-            = pollNicIfNeeded(state, static_cast<victorios::ipc::NetOp>(req.label), regToInt32(req.regs[0]));
+        const auto op                           = static_cast<victorios::ipc::NetOp>(req.label);
+        maybeActivateTransferredNic(state, op);
+        const uint64_t nowTicks = pollNicIfNeeded(state, op, regToInt32(req.regs[0]));
 
         victorios::ipc::IpcMessage rep {};
         rep.label          = req.label;

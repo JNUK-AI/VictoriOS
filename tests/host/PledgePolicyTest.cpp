@@ -29,6 +29,33 @@ TEST(PledgePolicyTest, NarrowingAndCapCeilingAreMonotonic)
     EXPECT_FALSE(victorios::sys::attenuateCapCeiling(st, 0x01FFU));
     EXPECT_TRUE(victorios::sys::attenuateCapCeiling(st, 0x000FU));
     EXPECT_EQ(st.capRightsCeiling, 0x000FU);
+    EXPECT_TRUE(victorios::sys::attenuateCapCeiling(st, 0U));
+    EXPECT_EQ(st.capRightsCeiling, 0U);
+}
+
+TEST(PledgePolicyTest, ClassifiesFastIpcPrivilegedAndUnknownSyscallsFailClosed)
+{
+    victorios::sys::PledgeState st {};
+    ASSERT_TRUE(victorios::sys::narrowPledge(st, static_cast<uint32_t>(victorios::sys::PledgePromise::All)));
+    EXPECT_TRUE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::IpcCallFast));
+    EXPECT_TRUE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::IpcReplyRecvFast));
+    EXPECT_TRUE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::CapMint));
+    EXPECT_TRUE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::VmMapShared));
+    EXPECT_TRUE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::SigReturn));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::PortIo));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::IrqWait));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::QueryFramePhys));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(st, victorios::abi::SyscallNumber::EdacInfo));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(st, static_cast<victorios::abi::SyscallNumber>(999ULL)));
+
+    victorios::sys::PledgeState noIpc {};
+    ASSERT_TRUE(victorios::sys::narrowPledge(noIpc, static_cast<uint32_t>(victorios::sys::PledgePromise::Compute)));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(noIpc, victorios::abi::SyscallNumber::IpcCallFast));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(noIpc, victorios::abi::SyscallNumber::IpcReplyRecvFast));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(noIpc, victorios::abi::SyscallNumber::CapMint));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(noIpc, victorios::abi::SyscallNumber::VmMapShared));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(noIpc, victorios::abi::SyscallNumber::KillTid));
+    EXPECT_FALSE(victorios::sys::isSyscallAllowed(noIpc, victorios::abi::SyscallNumber::SigQueue));
 }
 
 } // namespace

@@ -6,7 +6,7 @@ namespace vtop {
 
 namespace {
 
-/// @brief Map digit key `'1'`..`'7'` to `DashboardViewKind`.
+/// @brief Map digit key 1 through 7 to `DashboardViewKind`.
 /// @param ch Printable digit character.
 /// @param out Updated view kind when matched.
 /// @return True when `ch` selected a view.

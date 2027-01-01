@@ -281,7 +281,7 @@ extern "C" size_t strnlen(const char* str, size_t maxlen)
 /// @return Original `dst` pointer.
 /// @satisfies POSIX-2024-STR-001-69
 // misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
-extern "C" char* strcpy(char* dst, const char* src)
+extern "C" char* strcpy(char* dst, const char* src) // sec-allow: POSIX.1-2024 standard libc declaration/definition
 {
     return victorios::libc::strCpy(dst, src);
 }
@@ -324,7 +324,7 @@ extern "C" char* stpncpy(char* dst, const char* src, size_t count)
 /// @return Original `dst` pointer.
 /// @satisfies POSIX-2024-STR-001-69
 // misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
-extern "C" char* strcat(char* dst, const char* src)
+extern "C" char* strcat(char* dst, const char* src) // sec-allow: POSIX.1-2024 standard libc declaration/definition
 {
     return victorios::libc::strCat(dst, src);
 }

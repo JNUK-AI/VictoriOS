@@ -194,11 +194,13 @@ bool isEligibleEdacLeaf(uint64_t virt, uint64_t flags, mm::EdacEnforce enforce) 
 /// @brief Register and optionally seal one leaf page in the `EDAC` tracker (caller holds `vmLock`).
 /// @param mapper Page table mapper bound to the active backend.
 /// @param spec Registration parameters.
+/// @param outSealed Set true when a leaf PTE was sealed and requires an SMP `TLB` shootdown.
 /// @return True when registered cleanly.
 /// @satisfies VICTORIOS-EDAC-003-01
 bool registerAndSealEdacLeaf(
-    const mm::PageTableMapper<KernelPageBackend>& mapper, const mm::EdacPageRegSpec& spec) noexcept
+    const mm::PageTableMapper<KernelPageBackend>& mapper, const mm::EdacPageRegSpec& spec, bool& outSealed) noexcept
 {
+    outSealed       = false;
     KernelState& st = kernelState();
     smp::ScopedLockGuard edacGuard(st.edacLock);
     const int32_t slotIdx = kernelBss().edacTracker.registerPage(spec, *st.activePageBackend);
@@ -210,7 +212,7 @@ bool registerAndSealEdacLeaf(
         const uint64_t sealedFlags = victorios::mm::computeSealedPteFlags(spec.origFlags, spec.policy.enforce);
         if (mapper.updateLeaf4KFlags(spec.pml4Phys, spec.virtAddr, spec.physAddr, sealedFlags)) {
             kernelBss().edacTracker.slotMutAt(static_cast<size_t>(slotIdx))->sealed = true;
-            asm volatile("invlpg (%0)" : : "r"(spec.virtAddr) : "memory");
+            outSealed                                                               = true;
         }
     }
     return true;
@@ -228,20 +230,31 @@ void edacRegisterUserPages(
     if (policy.codec == mm::EdacCodec::Off)
         return;
     mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
-    smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4Phys));
-    size_t registered = 0U;
-    mapper.forEachLeaf4K(
-        pml4Phys, mm::kKernelPml4StartIndex, [&](uint64_t virt, uint64_t phys, uint64_t flags) noexcept {
-            if ((registered >= kEdacMaxPagesPerProcess) || !isEligibleEdacLeaf(virt, flags, policy.enforce))
-                return;
-            const bool isRo = (flags & mm::kFlagWritable) == 0ULL;
-            const mm::EdacPageRegSpec spec { pml4Phys, virt, phys, flags, policy, domain, isRo };
-            if (registerAndSealEdacLeaf(mapper, spec))
-                ++registered;
-        });
+    size_t sealedCount = 0U;
+    {
+        smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4Phys));
+        size_t registered = 0U;
+        mapper.forEachLeaf4K(
+            pml4Phys, mm::kKernelPml4StartIndex, [&](uint64_t virt, uint64_t phys, uint64_t flags) noexcept {
+                if ((registered >= kEdacMaxPagesPerProcess) || !isEligibleEdacLeaf(virt, flags, policy.enforce))
+                    return;
+                const bool isRo = (flags & mm::kFlagWritable) == 0ULL;
+                const mm::EdacPageRegSpec spec { pml4Phys, virt, phys, flags, policy, domain, isRo };
+                bool didSeal = false;
+                if (registerAndSealEdacLeaf(mapper, spec, didSeal)) {
+                    ++registered;
+                    if (didSeal) {
+                        ++sealedCount;
+                    }
+                }
+            });
+    }
+    if (sealedCount > 0U) {
+        broadcastTlbShootdownRange(pml4Phys, 0ULL, 1ULL);
+    }
 }
 
-/// @brief Record `strict_trap` step state when a Ring-3 fault unseals a tracked page.
+/// @brief Record `strict_trap` step state in `cur` when a Ring-3 fault unseals a tracked page.
 /// @param cur Active faulting thread.
 /// @param frame Saved interrupt frame.
 /// @param slot Active tracker slot.
@@ -250,13 +263,32 @@ void edacRegisterUserPages(
 void armStrictTrapStepIfNeeded(victorios::sched::ThreadControlBlock* cur,
     victorios::arch::x86_64::InterruptFrame* frame, const victorios::mm::EdacPageSlot* slot, int32_t slotIdx) noexcept
 {
-    if ((slot->enforce != mm::EdacEnforce::StrictTrap) || ((frame->cs & 3ULL) != 3ULL)
-        || (cur->schedIndex >= victorios::sched::kMaxThreads)) {
+    if ((slot->enforce != mm::EdacEnforce::StrictTrap) || ((frame->cs & 3ULL) != 3ULL) || (cur == nullptr)) {
         return;
     }
-    if (!kernelState().edacStepWindows[cur->schedIndex].beginOrExtend(static_cast<uint32_t>(slotIdx), slot->virtAddr)) {
-        return;
+    const uint32_t uSlot = static_cast<uint32_t>(slotIdx);
+    for (uint8_t i = 0U; (i < cur->edacStepCount) && (i < mm::EdacStepWindow::kMaxStepPages); ++i) {
+        if ((cur->edacStepSlots[i] == uSlot) && (cur->edacStepVirts[i] == slot->virtAddr)) {
+            frame->rflags |= (1ULL << 8U);
+            return;
+        }
     }
+    if (cur->edacStepCount == 0U) {
+        cur->edacStepUserHadTf = ((frame->rflags & (1ULL << 8U)) != 0ULL);
+    }
+    if (cur->edacStepCount >= mm::EdacStepWindow::kMaxStepPages) {
+        // Evict oldest entry to background reseal so multi-page instructions cannot wedge.
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - idempotent pending mark
+        [[maybe_unused]] const bool qOk = kernelBss().edacTracker.markColdResealPending(cur->edacStepSlots[0]);
+        for (size_t i = 1U; i < mm::EdacStepWindow::kMaxStepPages; ++i) {
+            cur->edacStepSlots[i - 1U] = cur->edacStepSlots[i];
+            cur->edacStepVirts[i - 1U] = cur->edacStepVirts[i];
+        }
+        cur->edacStepCount = static_cast<uint8_t>(mm::EdacStepWindow::kMaxStepPages - 1U);
+    }
+    cur->edacStepSlots[cur->edacStepCount] = uSlot;
+    cur->edacStepVirts[cur->edacStepCount] = slot->virtAddr;
+    ++cur->edacStepCount;
     frame->rflags |= (1ULL << 8U);
 }
 
@@ -357,41 +389,104 @@ bool tryResolveEdacPageFault(
     return true;
 }
 
+/// @brief Return true when `sl` is active, resealing, and matches the pre-shootdown snapshot.
+/// @param sl Candidate tracker slot pointer.
+/// @param pml4Phys Expected owning `PML4` address.
+/// @param pageVirt Expected virtual page address.
+/// @param phys Expected backing physical frame address.
+/// @return True when all identity fields match.
+/// @satisfies VICTORIOS-EDAC-003-07
+static bool slotMatchesSealSnapshot(
+    const mm::EdacPageSlot* sl, uint64_t pml4Phys, uint64_t pageVirt, uint64_t phys) noexcept
+{
+    return (sl != nullptr) && sl->active && sl->resealing && (sl->pml4Phys == pml4Phys) && (sl->virtAddr == pageVirt)
+        && (sl->physAddr == phys);
+}
+
+/// @brief Seal, shoot down across SMP cores, and re-encode one `strict_trap` page (`IF=1`).
+/// @param pml4Phys Owning `PML4` physical address.
+/// @param slotIdx Tracker slot index to re-seal.
+/// @param pageVirt Expected 4 kB-aligned virtual address.
+/// @satisfies VICTORIOS-EDAC-003-05
+static void resealOneStrictTrapPage(uint64_t pml4Phys, size_t slotIdx, uint64_t pageVirt) noexcept
+{
+    KernelState& st = kernelState();
+    mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
+    uint64_t phys = 0ULL;
+    {
+        smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4Phys));
+        smp::ScopedLockGuard edacGuard(st.edacLock);
+        mm::EdacPageSlot* const sl = kernelBss().edacTracker.slotMutAt(slotIdx);
+        if ((sl == nullptr) || !sl->active || (sl->pml4Phys != pml4Phys) || (sl->virtAddr != pageVirt) || sl->sealed) {
+            return;
+        }
+        const uint64_t sealedFlags = mm::computeSealedPteFlags(sl->origFlags, sl->enforce);
+        if (!mapper.updateLeaf4KFlags(pml4Phys, pageVirt, sl->physAddr, sealedFlags)) {
+            return;
+        }
+        sl->resealing = true;
+        phys          = sl->physAddr;
+    }
+    broadcastTlbShootdownRange(pml4Phys, pageVirt, 1ULL);
+    smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4Phys));
+    smp::ScopedLockGuard edacGuard(st.edacLock);
+    mm::EdacPageSlot* const sl = kernelBss().edacTracker.slotMutAt(slotIdx);
+    if (!slotMatchesSealSnapshot(sl, pml4Phys, pageVirt, phys)) {
+        return;
+    }
+    if (kernelBss().edacTracker.reencodeSlot(slotIdx, *st.activePageBackend)) {
+        sl->resealing = false;
+        sl->sealed    = true;
+        kernelBss().edacTracker.recordStrictTrapStep();
+        return;
+    }
+    const uint64_t openFlags = mm::computeUnsealedPteFlags(sl->origFlags);
+    // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - rollback unseal on encode failure
+    [[maybe_unused]] const bool restored = mapper.updateLeaf4KFlags(pml4Phys, pageVirt, phys, openFlags);
+    sl->resealing                        = false;
+}
+
+/// @brief Seal, shoot down, and re-encode every page in `cur`'s `strict_trap` step window (`IF=1`).
+/// @satisfies VICTORIOS-EDAC-003-05
+bool resealThreadEdacStepWindow(victorios::sched::ThreadControlBlock* cur) noexcept
+{
+    KernelState& st = kernelState();
+    if ((cur == nullptr) || !st.edacInitialized || (st.activePageBackend == nullptr) || (cur->edacStepCount == 0U)) {
+        return false;
+    }
+    uint32_t slots[mm::EdacStepWindow::kMaxStepPages] {};
+    uint64_t virts[mm::EdacStepWindow::kMaxStepPages] {};
+    const uint8_t count = cur->edacStepCount < mm::EdacStepWindow::kMaxStepPages
+        ? cur->edacStepCount
+        : static_cast<uint8_t>(mm::EdacStepWindow::kMaxStepPages);
+    for (uint8_t i = 0U; i < count; ++i) {
+        slots[i] = cur->edacStepSlots[i];
+        virts[i] = cur->edacStepVirts[i];
+    }
+    const bool hadUserTf   = cur->edacStepUserHadTf;
+    cur->edacStepCount     = 0U;
+    cur->edacStepUserHadTf = false;
+    for (uint8_t i = 0U; i < count; ++i) {
+        resealOneStrictTrapPage(cur->pml4Physical, static_cast<size_t>(slots[i]), virts[i]);
+    }
+    return hadUserTf;
+}
+
 /// @brief Re-encode and re-seal `strict_trap` pages on single-step `#DB` (vector 1).
 /// @satisfies VICTORIOS-EDAC-003-05
 bool handleEdacDebugStep(victorios::arch::x86_64::InterruptFrame* frame) noexcept
 {
     KernelState& st                           = kernelState();
     victorios::sched::ThreadControlBlock* cur = st.scheduler.currentThreadForCpu(currentCpuId());
-    if (!st.edacInitialized || (cur == nullptr) || (cur->schedIndex >= victorios::sched::kMaxThreads)) {
+    if (!st.edacInitialized || (cur == nullptr) || ((frame->cs & 3ULL) != 3ULL) || (cur->edacStepCount == 0U)) {
         return false;
     }
-    mm::EdacStepWindow& win = st.edacStepWindows[cur->schedIndex];
-    if (!win.isStepping()) {
+    asm volatile("sti" : : : "memory");
+    const bool hadUserTf = resealThreadEdacStepWindow(cur);
+    asm volatile("cli" : : : "memory");
+    if (hadUserTf) {
         return false;
     }
-    mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
-    {
-        smp::ScopedLockGuard vmGuard(vmLockForPml4(cur->pml4Physical));
-        smp::ScopedLockGuard edacGuard(st.edacLock);
-        for (size_t i = 0U; i < win.count(); ++i) {
-            const size_t slotIdx       = static_cast<size_t>(win.slotAt(i));
-            const uint64_t pageVirt    = win.virtAt(i);
-            mm::EdacPageSlot* const sl = kernelBss().edacTracker.slotMutAt(slotIdx);
-            if ((sl == nullptr) || (sl->pml4Phys != cur->pml4Physical)) {
-                continue;
-            }
-            if (kernelBss().edacTracker.reencodeSlot(slotIdx, *st.activePageBackend)) {
-                const uint64_t sealedFlags = mm::computeSealedPteFlags(sl->origFlags, sl->enforce);
-                if (mapper.updateLeaf4KFlags(cur->pml4Physical, pageVirt, sl->physAddr, sealedFlags)) {
-                    sl->sealed = true;
-                    asm volatile("invlpg (%0)" : : "r"(pageVirt) : "memory");
-                }
-            }
-            kernelBss().edacTracker.recordStrictTrapStep();
-        }
-    }
-    win.reset();
     frame->rflags &= ~(1ULL << 8U);
     return true;
 }

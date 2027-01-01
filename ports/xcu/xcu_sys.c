@@ -235,25 +235,28 @@ int xcu_expr(int argc, char** argv)
         long long x = 0, y = 0;
         if (expr_is_int(a, &x) && expr_is_int(b, &y)) {
             if (strcmp(op, "+") == 0) {
-                printf("%lld\n", x + y);
-                return (x + y == 0) ? 1 : 0;
+                const long long r = (long long)((unsigned long long)x + (unsigned long long)y);
+                printf("%lld\n", r);
+                return (r == 0) ? 1 : 0;
             }
             if (strcmp(op, "-") == 0) {
-                printf("%lld\n", x - y);
-                return (x - y == 0) ? 1 : 0;
+                const long long r = (long long)((unsigned long long)x - (unsigned long long)y);
+                printf("%lld\n", r);
+                return (r == 0) ? 1 : 0;
             }
             if (strcmp(op, "*") == 0) {
-                printf("%lld\n", x * y);
-                return (x * y == 0) ? 1 : 0;
+                const long long r = (long long)((unsigned long long)x * (unsigned long long)y);
+                printf("%lld\n", r);
+                return (r == 0) ? 1 : 0;
             }
             if (strcmp(op, "/") == 0) {
-                if (y == 0)
+                if (y == 0 || (x == LLONG_MIN && y == -1))
                     return 2;
                 printf("%lld\n", x / y);
                 return (x / y == 0) ? 1 : 0;
             }
             if (strcmp(op, "%") == 0) {
-                if (y == 0)
+                if (y == 0 || (x == LLONG_MIN && y == -1))
                     return 2;
                 printf("%lld\n", x % y);
                 return (x % y == 0) ? 1 : 0;

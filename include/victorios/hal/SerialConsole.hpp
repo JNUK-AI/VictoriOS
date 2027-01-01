@@ -35,6 +35,9 @@ inline constexpr uint8_t kUartLsrDataReady = 0x01U;
 /// @brief LSR bit mask that shows the transmitter holding register is empty.
 inline constexpr uint8_t kUartLsrTransmitEmpty = 0x20U;
 
+/// @brief Maximum `LSR.THRE` poll iterations before latching a transmit fault.
+inline constexpr uint32_t kUartTxPollLimit = 100000U;
+
 /// @brief Parameterized 16550 UART serial console driver that supports host mock testing.
 /// @tparam Io Port I/O backend that satisfies PortIoDevice.
 /// @satisfies VICTORIOS-SRV-DRV-001-03
@@ -102,18 +105,47 @@ public:
         return true;
     }
 
+    /// @brief Return true when a prior transmit poll timed out and latched a fault.
+    /// @return True while the UART transmitter is marked faulted.
+    bool hasTxFault() const noexcept
+    {
+        return m_txFaulted;
+    }
+
+    /// @brief Clear the latched transmit fault flag to retry polling.
+    void clearTxFault() const noexcept
+    {
+        m_txFaulted = false;
+    }
+
 private:
-    /// @brief Poll the UART LSR until ready, then transmit one raw byte.
+    /// @brief Poll the UART LSR with a static bound, then transmit one raw byte.
     /// @param byte Raw byte value to write to the UART data register.
     void writeRawByte(uint8_t byte) const noexcept
     {
         const uint16_t lsrPort = static_cast<uint16_t>(m_basePort + kUartRegLineStatus);
-        while ((Io::readByte(lsrPort) & kUartLsrTransmitEmpty) == 0U) {}
+        if (m_txFaulted) {
+            if ((Io::readByte(lsrPort) & kUartLsrTransmitEmpty) == 0U) {
+                return;
+            }
+            m_txFaulted = false;
+        } else {
+            uint32_t spins = 0U;
+            while ((Io::readByte(lsrPort) & kUartLsrTransmitEmpty) == 0U) {
+                ++spins;
+                if (spins >= kUartTxPollLimit) {
+                    m_txFaulted = true;
+                    return;
+                }
+            }
+        }
         Io::writeByte(static_cast<uint16_t>(m_basePort + kUartRegData), byte);
     }
 
     /// @brief Base I/O port address for the UART device.
     uint16_t m_basePort;
+    /// @brief Sticky fault flag latched when `LSR.THRE` polling times out.
+    mutable bool m_txFaulted { false };
 };
 
 } // namespace victorios::hal

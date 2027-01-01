@@ -60,8 +60,11 @@ public:
     static void resetSignalsForTest() noexcept;
 
 private:
-    /// @brief Install async-signal-safe handlers for `SIGWINCH`, `SIGINT`, and `SIGTERM`.
-    static void installSignalHandlers() noexcept;
+    /// @brief Install async-signal-safe handlers for terminal resize, stop, termination, and `SIGPIPE`.
+    void installSignalHandlers() noexcept;
+
+    /// @brief Restore previously saved POSIX signal dispositions.
+    void restoreSignalHandlers() noexcept;
 
     /// @brief Input file descriptor.
     int m_inputFd { 0 };
@@ -71,8 +74,12 @@ private:
     bool m_active { false };
     /// @brief True when original termios state came from an interactive terminal.
     bool m_hasSavedTermios { false };
+    /// @brief True when original signal dispositions were saved for restoration.
+    bool m_hasSavedSignals { false };
     /// @brief Opaque buffer holding saved POSIX `termios` state without leaking `<termios.h>` into headers.
     alignas(8) std::uint8_t m_savedTermios[128] {};
+    /// @brief Opaque buffer holding saved POSIX `sigaction` records without leaking `<csignal>` into headers.
+    alignas(8) std::uint8_t m_savedSigActions[6U * 160U] {};
 };
 
 } // namespace tui

@@ -790,3 +790,34 @@ TEST(Ext2FsTest, CachedBlockDeviceBuffersWritesHandlesEvictionAndFlushes)
     }
     EXPECT_EQ(raRaw.reads, 1U);
 }
+
+TEST(Ext2FsTest, PreservesFull32BitUidAndGidAcrossOnDiskRoundTrip)
+{
+    MockBlockDevice raw = makeFormattedExt2();
+    Ext2Fs<MockBlockDevice> fs;
+    ASSERT_TRUE(fs.mount(raw));
+
+    victorios::sys::ProcessCredentials highCreds {};
+    highCreds.uid  = 65536U;
+    highCreds.euid = 65536U;
+    highCreds.suid = 65536U;
+    highCreds.gid  = 65537U;
+    highCreds.egid = 65537U;
+    highCreds.sgid = 65537U;
+
+    ASSERT_EQ(fs.mkdir("/pub", victorios::sys::kRootCreds), 0LL);
+    ASSERT_EQ(fs.chmod("/pub", 0777U, victorios::sys::kRootCreds), 0LL);
+    uint32_t ino = 0U;
+    ASSERT_EQ(fs.openPath("/pub/highuid.txt", kOpenCreate | kOpenReadWrite, 0644U, ino, highCreds), 0LL);
+    VfsStat st {};
+    ASSERT_EQ(fs.statInode(ino, st), 0LL);
+    EXPECT_EQ(st.uid, 65536U);
+    EXPECT_EQ(st.gid, 65537U);
+    EXPECT_NE(st.uid, 0U);
+
+    // Chown to another >16-bit UID/GID must persist identically without truncating to root (0).
+    ASSERT_EQ(fs.chown("/pub/highuid.txt", 0x00020000U, 0x00030005U, true, victorios::sys::kRootCreds), 0LL);
+    ASSERT_EQ(fs.statInode(ino, st), 0LL);
+    EXPECT_EQ(st.uid, 0x00020000U);
+    EXPECT_EQ(st.gid, 0x00030005U);
+}

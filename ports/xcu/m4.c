@@ -20,12 +20,12 @@ typedef struct {
 static Macro g_macros[MAX_MACROS];
 static char g_quoteL[16] = "`";
 static char g_quoteR[16] = "'";
-static char g_comL[16] = "#";
-static char g_comR[16] = "\n";
+static char g_comL[16]   = "#";
+static char g_comR[16]   = "\n";
 static char g_wrap[2048] = "";
 static char g_divBuf[MAX_DIVERSIONS][4096];
 static size_t g_divLen[MAX_DIVERSIONS];
-static int g_curDiv = 0;
+static int g_curDiv    = 0;
 static int g_syncLines = 0;
 
 static void emitStr(const char* s, char* out, size_t outCap, size_t* outLen)
@@ -35,13 +35,13 @@ static void emitStr(const char* s, char* out, size_t outCap, size_t* outLen)
     const size_t len = strlen(s);
     if (g_curDiv == 0) {
         const size_t room = outCap > *outLen + 1U ? outCap - *outLen - 1U : 0U;
-        const size_t n = len < room ? len : room;
+        const size_t n    = len < room ? len : room;
         memcpy(out + *outLen, s, n);
         *outLen += n;
         out[*outLen] = '\0';
     } else {
         const size_t room = sizeof(g_divBuf[g_curDiv]) - g_divLen[g_curDiv] - 1U;
-        const size_t n = len < room ? len : room;
+        const size_t n    = len < room ? len : room;
         memcpy(g_divBuf[g_curDiv] + g_divLen[g_curDiv], s, n);
         g_divLen[g_curDiv] += n;
         g_divBuf[g_curDiv][g_divLen[g_curDiv]] = '\0';
@@ -110,9 +110,9 @@ static int64_t parsePrim(int d)
             ++g_ep;
         return v;
     }
-    char* end = NULL;
+    char* end       = NULL;
     const int64_t v = strtoll(g_ep, &end, 0);
-    g_ep = end;
+    g_ep            = end;
     return v;
 }
 
@@ -123,7 +123,7 @@ static int64_t parseUnary(int d)
     epSkip();
     if (*g_ep == '-') {
         ++g_ep;
-        return -parseUnary(d + 1);
+        return (int64_t)(0ULL - (uint64_t)parseUnary(d + 1));
     }
     if (*g_ep == '+') {
         ++g_ep;
@@ -143,15 +143,15 @@ static int64_t parseMul(int d)
         epSkip();
         if (*g_ep == '*') {
             ++g_ep;
-            v *= parseUnary(d + 1);
+            v = (int64_t)((uint64_t)v * (uint64_t)parseUnary(d + 1));
         } else if (*g_ep == '/') {
             ++g_ep;
             const int64_t r = parseUnary(d + 1);
-            v = r != 0 ? v / r : 0;
+            v               = (r != 0 && !(v == INT64_MIN && r == -1)) ? (v / r) : 0;
         } else if (*g_ep == '%') {
             ++g_ep;
             const int64_t r = parseUnary(d + 1);
-            v = r != 0 ? v % r : 0;
+            v               = (r != 0 && !(v == INT64_MIN && r == -1)) ? (v % r) : 0;
         } else
             break;
     }
@@ -165,10 +165,10 @@ static int64_t parseAdd(int d)
         epSkip();
         if (*g_ep == '+') {
             ++g_ep;
-            v += parseMul(d + 1);
+            v = (int64_t)((uint64_t)v + (uint64_t)parseMul(d + 1));
         } else if (*g_ep == '-') {
             ++g_ep;
-            v -= parseMul(d + 1);
+            v = (int64_t)((uint64_t)v - (uint64_t)parseMul(d + 1));
         } else
             break;
     }
@@ -223,7 +223,7 @@ static int64_t parseAnd(int d)
         if (g_ep[0] == '&' && g_ep[1] == '&') {
             g_ep += 2;
             const int64_t r = parseEq(d + 1);
-            v = (v && r) ? 1 : 0;
+            v               = (v && r) ? 1 : 0;
         } else
             break;
     }
@@ -238,7 +238,7 @@ static int64_t parseOr(int d)
         if (g_ep[0] == '|' && g_ep[1] == '|') {
             g_ep += 2;
             const int64_t r = parseAnd(d + 1);
-            v = (v || r) ? 1 : 0;
+            v               = (v || r) ? 1 : 0;
         } else
             break;
     }
@@ -263,13 +263,13 @@ static size_t collectArgs(const char* src, size_t pos, char args[MAX_ARGS][MAX_V
     if (src[pos] != '(')
         return pos;
     ++pos;
-    int cur = 0;
-    size_t w = 0U;
-    int paren = 0;
-    int qDepth = 0;
+    int cur         = 0;
+    size_t w        = 0U;
+    int paren       = 0;
+    int qDepth      = 0;
     const size_t ql = strlen(g_quoteL);
     const size_t qr = strlen(g_quoteR);
-    args[0][0] = '\0';
+    args[0][0]      = '\0';
 
     while (src[pos] != '\0') {
         if (ql > 0U && strncmp(src + pos, g_quoteL, ql) == 0) {
@@ -296,7 +296,7 @@ static size_t collectArgs(const char* src, size_t pos, char args[MAX_ARGS][MAX_V
             } else if (src[pos] == ')') {
                 if (paren == 0) {
                     args[cur][w] = '\0';
-                    *nArgs = cur + 1;
+                    *nArgs       = cur + 1;
                     return pos + 1U;
                 }
                 --paren;
@@ -304,7 +304,7 @@ static size_t collectArgs(const char* src, size_t pos, char args[MAX_ARGS][MAX_V
                 args[cur][w] = '\0';
                 if (cur + 1 < MAX_ARGS) {
                     ++cur;
-                    w = 0U;
+                    w            = 0U;
                     args[cur][0] = '\0';
                 }
                 ++pos;
@@ -319,23 +319,22 @@ static size_t collectArgs(const char* src, size_t pos, char args[MAX_ARGS][MAX_V
     }
     (void)depth;
     args[cur][w] = '\0';
-    *nArgs = cur + 1;
+    *nArgs       = cur + 1;
     return pos;
 }
 
 static void expandArg(const char* raw, char* dst, size_t cap, int depth)
 {
     const int saved = g_curDiv;
-    g_curDiv = 0;
-    size_t len = 0U;
-    dst[0] = '\0';
+    g_curDiv        = 0;
+    size_t len      = 0U;
+    dst[0]          = '\0';
     processText(raw, dst, cap, &len, depth + 1);
     g_curDiv = saved;
 }
 
-static void expandBuiltinOrMacro(
-    const char* name, char args[MAX_ARGS][MAX_VAL], int nArgs,
-    char* out, size_t outCap, size_t* outLen, int depth, const char** pCursor)
+static void expandBuiltinOrMacro(const char* name, char args[MAX_ARGS][MAX_VAL], int nArgs, char* out, size_t outCap,
+    size_t* outLen, int depth, const char** pCursor)
 {
     char tmp[MAX_VAL];
     if (strcmp(name, "define") == 0) {
@@ -363,7 +362,7 @@ static void expandBuiltinOrMacro(
     } else if (strcmp(name, "eval") == 0 && nArgs >= 1) {
         char expanded[MAX_VAL];
         expandArg(args[0], expanded, sizeof(expanded), depth);
-        g_ep = expanded;
+        g_ep              = expanded;
         const int64_t val = parseOr(0);
         snprintf(tmp, sizeof(tmp), "%lld", (long long)val);
         emitStr(tmp, out, outCap, outLen);
@@ -386,8 +385,8 @@ static void expandBuiltinOrMacro(
         emitStr(tmp, out, outCap, outLen);
     } else if (strcmp(name, "substr") == 0 && nArgs >= 2) {
         const size_t slen = strlen(args[0]);
-        const int start = atoi(args[1]);
-        const int maxLen = nArgs >= 3 ? atoi(args[2]) : (int)slen;
+        const int start   = atoi(args[1]);
+        const int maxLen  = nArgs >= 3 ? atoi(args[2]) : (int)slen;
         if (start >= 0 && (size_t)start < slen && maxLen > 0) {
             size_t avail = slen - (size_t)start;
             if ((size_t)maxLen < avail)
@@ -400,13 +399,13 @@ static void expandBuiltinOrMacro(
         }
     } else if (strcmp(name, "translit") == 0 && nArgs >= 2) {
         const char* from = args[1];
-        const char* to = nArgs >= 3 ? args[2] : "";
-        const size_t fl = strlen(from);
-        const size_t tl = strlen(to);
-        size_t w = 0U;
+        const char* to   = nArgs >= 3 ? args[2] : "";
+        const size_t fl  = strlen(from);
+        const size_t tl  = strlen(to);
+        size_t w         = 0U;
         for (size_t i = 0U; args[0][i] != '\0' && w + 1U < sizeof(tmp); ++i) {
             const char c = args[0][i];
-            int hit = 0;
+            int hit      = 0;
             for (size_t j = 0U; j < fl; ++j) {
                 if (from[j] == c) {
                     hit = 1;
@@ -446,10 +445,10 @@ static void expandBuiltinOrMacro(
             for (int d = 1; d < MAX_DIVERSIONS; ++d) {
                 if (g_divLen[d] > 0U) {
                     const int saved = g_curDiv;
-                    g_curDiv = 0;
+                    g_curDiv        = 0;
                     emitStr(g_divBuf[d], out, outCap, outLen);
-                    g_curDiv = saved;
-                    g_divLen[d] = 0U;
+                    g_curDiv       = saved;
+                    g_divLen[d]    = 0U;
                     g_divBuf[d][0] = '\0';
                 }
             }
@@ -458,10 +457,10 @@ static void expandBuiltinOrMacro(
                 const int d = atoi(args[i]);
                 if (d > 0 && d < MAX_DIVERSIONS && g_divLen[d] > 0U) {
                     const int saved = g_curDiv;
-                    g_curDiv = 0;
+                    g_curDiv        = 0;
                     emitStr(g_divBuf[d], out, outCap, outLen);
-                    g_curDiv = saved;
-                    g_divLen[d] = 0U;
+                    g_curDiv       = saved;
+                    g_divLen[d]    = 0U;
                     g_divBuf[d][0] = '\0';
                 }
             }
@@ -478,7 +477,7 @@ static void expandBuiltinOrMacro(
         }
         char ibuf[4096];
         const size_t got = fread(ibuf, 1U, sizeof(ibuf) - 1U, f);
-        ibuf[got] = '\0';
+        ibuf[got]        = '\0';
         (void)fclose(f);
         processText(ibuf, out, outCap, outLen, depth + 1);
     } else {
@@ -490,23 +489,33 @@ static void expandBuiltinOrMacro(
         for (const char* s = m->val; *s != '\0' && w + 1U < sizeof(exp); ++s) {
             if (*s == '$' && s[1] != '\0') {
                 ++s;
+                const size_t rem = sizeof(exp) - w;
                 if (*s == '#') {
-                    w += (size_t)snprintf(exp + w, sizeof(exp) - w, "%d", nArgs);
+                    char numBuf[32];
+                    (void)snprintf(numBuf, sizeof(numBuf), "%d", nArgs);
+                    for (const char* p = numBuf; *p != '\0' && w + 1U < sizeof(exp); ++p)
+                        exp[w++] = *p;
                 } else if (*s == '0') {
-                    w += (size_t)snprintf(exp + w, sizeof(exp) - w, "%s", name);
+                    for (const char* p = name; *p != '\0' && w + 1U < sizeof(exp); ++p)
+                        exp[w++] = *p;
                 } else if (*s >= '1' && *s <= '9') {
                     const int idx = *s - '1';
-                    if (idx < nArgs)
-                        w += (size_t)snprintf(exp + w, sizeof(exp) - w, "%s", args[idx]);
+                    if (idx < nArgs) {
+                        for (const char* p = args[idx]; *p != '\0' && w + 1U < sizeof(exp); ++p)
+                            exp[w++] = *p;
+                    }
                 } else if (*s == '*' || *s == '@') {
                     for (int k = 0; k < nArgs && w + 1U < sizeof(exp); ++k) {
-                        if (k > 0)
+                        if (k > 0 && w + 1U < sizeof(exp))
                             exp[w++] = ',';
-                        w += (size_t)snprintf(exp + w, sizeof(exp) - w, "%s", args[k]);
+                        for (const char* p = args[k]; *p != '\0' && w + 1U < sizeof(exp); ++p)
+                            exp[w++] = *p;
                     }
-                } else {
+                } else if (rem > 2U) {
                     exp[w++] = '$';
                     exp[w++] = *s;
+                } else if (rem > 1U) {
+                    exp[w++] = '$';
                 }
             } else {
                 exp[w++] = *s;
@@ -519,11 +528,9 @@ static void expandBuiltinOrMacro(
 
 static int isBuiltin(const char* name)
 {
-    static const char* const kBuiltins[] = {
-        "define", "undefine", "ifdef", "ifelse", "include", "sinclude",
-        "divert", "undivert", "eval", "dnl", "changequote", "changecom",
-        "decr", "incr", "index", "len", "shift", "substr", "translit", "m4wrap", NULL
-    };
+    static const char* const kBuiltins[] = { "define", "undefine", "ifdef", "ifelse", "include", "sinclude", "divert",
+        "undivert", "eval", "dnl", "changequote", "changecom", "decr", "incr", "index", "len", "shift", "substr",
+        "translit", "m4wrap", NULL };
     for (int i = 0; kBuiltins[i] != NULL; ++i) {
         if (strcmp(name, kBuiltins[i]) == 0)
             return 1;
@@ -539,7 +546,7 @@ static void processText(const char* src, char* out, size_t outCap, size_t* outLe
     const size_t qr = strlen(g_quoteR);
     const size_t cl = strlen(g_comL);
     const size_t cr = strlen(g_comR);
-    size_t i = 0U;
+    size_t i        = 0U;
 
     while (src[i] != '\0') {
         if (ql > 0U && strncmp(src + i, g_quoteL, ql) == 0) {
@@ -614,7 +621,7 @@ int main(int argc, char** argv)
         }
         if (strncmp(argv[i], "-D", 2U) == 0) {
             const char* def = argv[i][2] != '\0' ? argv[i] + 2 : (i + 1 < argc ? argv[++i] : "");
-            const char* eq = strchr(def, '=');
+            const char* eq  = strchr(def, '=');
             if (eq != NULL) {
                 char name[MAX_NAME];
                 const size_t nl = (size_t)(eq - def) < MAX_NAME - 1U ? (size_t)(eq - def) : MAX_NAME - 1U;
@@ -639,12 +646,12 @@ int main(int argc, char** argv)
 
     static char inBuf[MAX_OUT];
     static char outBuf[MAX_OUT];
-    size_t inLen = 0U;
+    size_t inLen  = 0U;
     size_t outLen = 0U;
-    outBuf[0] = '\0';
+    outBuf[0]     = '\0';
 
     if (i >= argc) {
-        inLen = fread(inBuf, 1U, sizeof(inBuf) - 1U, stdin);
+        inLen        = fread(inBuf, 1U, sizeof(inBuf) - 1U, stdin);
         inBuf[inLen] = '\0';
         processText(inBuf, outBuf, sizeof(outBuf), &outLen, 0);
     } else {
@@ -654,7 +661,7 @@ int main(int argc, char** argv)
                 fprintf(stderr, "m4: cannot open %s\n", argv[i]);
                 return 1;
             }
-            inLen = fread(inBuf, 1U, sizeof(inBuf) - 1U, f);
+            inLen        = fread(inBuf, 1U, sizeof(inBuf) - 1U, f);
             inBuf[inLen] = '\0';
             if (f != stdin)
                 (void)fclose(f);

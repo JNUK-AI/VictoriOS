@@ -2,9 +2,12 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
+#include <vector>
+
 namespace {
 
-TEST(MerkleVerityTest, SignatureAndTwoLevelMerkleProof)
+TEST(MerkleVerityTest, SignatureDomainSeparatedMerkleAndExactBounds)
 {
     uint8_t edSeed[32] { 0x13U, 0x24U, 0x35U, 0x46U };
     uint8_t edPub[32] {};
@@ -16,61 +19,58 @@ TEST(MerkleVerityTest, SignatureAndTwoLevelMerkleProof)
     victorios::crypto::MlDsa65SecretKey pqSec;
     victorios::crypto::mlDsa65KeyGen(pqSeed, pqPub, pqSec);
 
-    const uint8_t page0[8] { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U };
-    const uint8_t page1[8] { 9U, 10U, 11U, 12U, 13U, 14U, 15U, 16U };
+    std::vector<uint8_t> page0(victorios::elf::kVerityPageBytes, 0x11U);
+    std::vector<uint8_t> page1(128U, 0x22U);
     uint8_t h0[32] {};
     uint8_t h1[32] {};
-    victorios::elf::computeMerkleLeafDigest(page0, h0);
-    victorios::elf::computeMerkleLeafDigest(page1, h1);
-
-    uint8_t pair[64] {};
-    for (size_t i = 0U; i < 32U; ++i) {
-        pair[i]       = h0[i];
-        pair[32U + i] = h1[i];
-    }
+    victorios::elf::computeMerkleLeafDigest(0U, page0, h0);
+    victorios::elf::computeMerkleLeafDigest(1U, page1, h1);
 
     victorios::elf::VerityHeader hdr {};
-    hdr.magic     = victorios::elf::kVerityHeaderMagic;
-    hdr.version   = victorios::elf::kVerityHeaderVersion;
-    hdr.pageCount = 2U;
-    victorios::crypto::blake3Hash(pair, hdr.rootDigest);
+    hdr.magic         = victorios::elf::kVerityHeaderMagic;
+    hdr.version       = victorios::elf::kVerityHeaderVersion;
+    hdr.pageCount     = 2U;
+    hdr.fileSizeBytes = victorios::elf::kVerityPageBytes + page1.size();
+    victorios::elf::MerkleProof::hashInternalNode(h0, h1, hdr.rootDigest);
 
-    uint8_t payload[48] {};
-    for (size_t b = 0U; b < 8U; ++b) {
-        payload[b] = static_cast<uint8_t>((hdr.magic >> (b * 8U)) & 0xFFU);
-    }
-    for (size_t b = 0U; b < 4U; ++b) {
-        payload[8U + b]  = static_cast<uint8_t>((hdr.version >> (b * 8U)) & 0xFFU);
-        payload[12U + b] = static_cast<uint8_t>((hdr.pageCount >> (b * 8U)) & 0xFFU);
-    }
-    for (size_t i = 0U; i < 32U; ++i) {
-        payload[16U + i] = hdr.rootDigest[i];
-    }
+    uint8_t payload[56] {};
+    hdr.serializeSignedPayload(payload);
     victorios::crypto::ed25519Sign(edSk, payload, hdr.ed25519Sig);
     uint8_t rnd[32] {};
     ASSERT_TRUE(victorios::crypto::mlDsa65Sign(pqSec, payload, rnd, hdr.mlDsaSig));
     EXPECT_TRUE(victorios::elf::verifyExecSignature(hdr, edPub, pqPub));
     EXPECT_FALSE(victorios::elf::verifyExecSignature(hdr, nullptr, pqPub));
 
+    // Tampered fileSizeBytes breaks dual signature verification.
+    victorios::elf::VerityHeader badSizeHdr = hdr;
+    badSizeHdr.fileSizeBytes -= 1ULL;
+    EXPECT_FALSE(victorios::elf::verifyExecSignature(badSizeHdr, edPub, pqPub));
+
     victorios::elf::MerkleProof proof0 {};
     proof0.pageIndex = 0U;
     proof0.depth     = 1U;
-    for (size_t i = 0U; i < 32U; ++i) {
-        proof0.siblings[0][i] = h1[i];
-    }
+    std::memcpy(proof0.siblings[0], h1, 32U);
     EXPECT_TRUE(victorios::elf::verifyMerklePage(hdr, page0, proof0));
 
     victorios::elf::MerkleProof proof1 {};
     proof1.pageIndex = 1U;
     proof1.depth     = 1U;
-    for (size_t i = 0U; i < 32U; ++i) {
-        proof1.siblings[0][i] = h0[i];
-    }
+    std::memcpy(proof1.siblings[0], h0, 32U);
     EXPECT_TRUE(victorios::elf::verifyMerklePage(hdr, page1, proof1));
 
-    // Reject tampered byte and out-of-bounds proof.
-    uint8_t badPage[8] { 9U, 10U, 11U, 12U, 13U, 14U, 15U, 99U };
-    EXPECT_FALSE(victorios::elf::verifyMerklePage(hdr, badPage, proof1));
+    // Second-preimage attack: 64-byte interior node pair passed as depth-0 leaf must fail.
+    uint8_t nodePair[64] {};
+    std::memcpy(nodePair, h0, 32U);
+    std::memcpy(nodePair + 32U, h1, 32U);
+    victorios::elf::MerkleProof truncProof {};
+    truncProof.pageIndex = 0U;
+    truncProof.depth     = 0U;
+    EXPECT_FALSE(victorios::elf::verifyMerklePage(hdr, nodePair, truncProof));
+
+    // Wrong page length or swapped pageIndex must fail.
+    EXPECT_FALSE(victorios::elf::verifyMerklePage(hdr, page1, proof0));
+    page0[0] ^= 0x01U;
+    EXPECT_FALSE(victorios::elf::verifyMerklePage(hdr, page0, proof0));
     proof1.depth = static_cast<uint32_t>(victorios::elf::kMaxMerkleDepth + 1U);
     EXPECT_FALSE(victorios::elf::verifyMerklePage(hdr, page1, proof1));
     proof1.clear();

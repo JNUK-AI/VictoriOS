@@ -140,10 +140,16 @@ TEST(E1000NicTest, InitializesFromRalRahAndTransmitsReceivesWithWraparound)
     EXPECT_EQ(rxLen, 0U);
     EXPECT_EQ(rxRing[2].status, 0U);
 
-    rxBufBase[3 * kE1000PacketBufSize] = 0x5CU;
+    // Trailing EOP fragment in slot 3 belongs to the dropped multi-descriptor frame and must be discarded.
+    rxBufBase[3 * kE1000PacketBufSize] = 0xEEU;
     rxRing[3].length                   = 60U;
     rxRing[3].errors                   = 0U;
     rxRing[3].status                   = kE1000RxStatDd | kE1000RxStatEop;
+    // Next complete standalone frame in slot 4 must be delivered cleanly.
+    rxBufBase[4 * kE1000PacketBufSize] = 0x5CU;
+    rxRing[4].length                   = 60U;
+    rxRing[4].errors                   = 0U;
+    rxRing[4].status                   = kE1000RxStatDd | kE1000RxStatEop;
     ASSERT_TRUE(nic.receiveFrame(rxOut, rxLen));
     EXPECT_EQ(rxLen, 60U);
     EXPECT_EQ(rxOut[0], 0x5CU);

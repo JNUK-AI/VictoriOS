@@ -289,6 +289,13 @@ static void handleChdirProcPath(
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoEnt);
         return;
     }
+    if ((chdirPid > 0) && (kind != victorios::sys::ProcPathKind::RootDir)
+        && (kind != victorios::sys::ProcPathKind::SelfLink)
+        && !victorios::sys::canAccessProcPid(
+            static_cast<unsigned int>(ctx.proc->pid), static_cast<unsigned int>(chdirPid), ctx.proc->creds.isRoot())) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPermission);
+        return;
+    }
     if (kind == victorios::sys::ProcPathKind::PidCwd) {
         handleChdirProcPidCwd(ctx, chdirPid);
         return;
@@ -377,6 +384,13 @@ static void handleFchdir(RequestContext& ctx) noexcept
         victorios::sys::ProcPathKind procKind = victorios::sys::ProcPathKind::None;
         int32_t procPid                       = 0;
         victorios::sys::ProcFs::unpackHandle(entry->backendId, procKind, procPid);
+        if ((procPid > 0) && (procKind != victorios::sys::ProcPathKind::RootDir)
+            && (procKind != victorios::sys::ProcPathKind::SelfLink)
+            && !victorios::sys::canAccessProcPid(static_cast<unsigned int>(ctx.proc->pid),
+                static_cast<unsigned int>(procPid), ctx.proc->creds.isRoot())) {
+            ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPermission);
+            return;
+        }
         char procPath[32] {};
         applyConfinedChdir(ctx, procPath, formatProcDirPath(procKind, procPid, procPath, sizeof(procPath)));
         return;

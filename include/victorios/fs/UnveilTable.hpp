@@ -14,7 +14,7 @@ inline constexpr size_t kMaxUnveilEntries = 16U;
 
 /// @brief Maximum canonical path buffer capacity including null terminator.
 /// @satisfies VICTORIOS-MAC-002-01
-inline constexpr size_t kMaxUnveilPathLen = 128U;
+inline constexpr size_t kMaxUnveilPathLen = 256U;
 
 /// @brief Maximum symbolic-link hops permitted during `unveil` access checks.
 /// @satisfies VICTORIOS-MAC-002-01
@@ -104,6 +104,22 @@ struct UnveilTable {
         return true;
     }
 
+    /// @brief Validate that `raw` is a non-empty, bounded, absolute path free of embedded null bytes.
+    /// @param raw Input path string view.
+    /// @return True when valid for canonicalisation.
+    static constexpr bool hasValidPrefix(victorios::types::StringView raw) noexcept
+    {
+        if (raw.empty() || (raw[0] != '/') || (raw.size() >= kMaxUnveilPathLen)) {
+            return false;
+        }
+        for (size_t i = 0U; i < raw.size(); ++i) {
+            if (raw[i] == '\0') {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// @brief Return true when `e` matches `canon` on a path-component boundary.
     /// @param e Table entry to test.
     /// @param canon Canonical path string.
@@ -136,7 +152,7 @@ constexpr bool canonicaliseUnveilPath(
     victorios::types::StringView raw, char out[kMaxUnveilPathLen], size_t& outLen) noexcept
 {
     outLen = 0U;
-    if ((out == nullptr) || raw.empty() || (raw[0] != '/') || (raw.size() >= kMaxUnveilPathLen)) {
+    if ((out == nullptr) || !UnveilTable::hasValidPrefix(raw)) {
         return false;
     }
     size_t len = 0U;
@@ -202,7 +218,7 @@ constexpr bool addUnveilRule(UnveilTable& tbl, victorios::types::StringView rawP
 
 /// @brief Irrevocably lock `tbl` so missing paths and ambient root access deny by default.
 /// @param tbl Mutable unveil capability table.
-/// @satisfies VICTORIOS-MAC-002-01
+/// @satisfies VICTORIOS-MAC-002-04
 constexpr void lockUnveilTable(UnveilTable& tbl) noexcept
 {
     tbl.locked = true;
@@ -214,7 +230,7 @@ constexpr void lockUnveilTable(UnveilTable& tbl) noexcept
 /// @param reqRights Requested `UnveilRights` bitmask.
 /// @param symlinkDepth Current symlink recursion count.
 /// @return True when access is permitted.
-/// @satisfies VICTORIOS-MAC-002-01
+/// @satisfies VICTORIOS-MAC-002-04
 constexpr bool checkUnveilAccess(
     const UnveilTable& tbl, victorios::types::StringView rawPath, uint8_t reqRights, uint32_t symlinkDepth) noexcept
 {
@@ -239,6 +255,26 @@ constexpr bool checkUnveilAccess(
     }
     const unsigned int need = static_cast<unsigned int>(reqRights) & 0x0FU;
     return found && ((static_cast<unsigned int>(bestRights) & need) == need);
+}
+
+/// @brief Verify every path hop in a symlink resolution chain against `tbl`.
+/// @param tbl Active unveil capability table.
+/// @param chain Ordered absolute path hops ending with the final target path.
+/// @param reqRights Requested `UnveilRights` bitmask.
+/// @return True when chain depth is within bounds and every hop is permitted.
+/// @satisfies VICTORIOS-MAC-002-04
+constexpr bool checkUnveilPathChain(const UnveilTable& tbl,
+    victorios::types::Span<const victorios::types::StringView> chain, uint8_t reqRights) noexcept
+{
+    if (chain.empty() || (chain.size() > (static_cast<size_t>(kMaxUnveilSymlinkDepth) + 1U))) {
+        return false;
+    }
+    for (size_t hop = 0U; hop < chain.size(); ++hop) {
+        if (!checkUnveilAccess(tbl, chain[hop], reqRights, static_cast<uint32_t>(hop))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace victorios::fs

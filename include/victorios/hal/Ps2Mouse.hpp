@@ -316,14 +316,15 @@ private:
         return false;
     }
 
-    /// @brief Read one byte from `0x60` within bounded polling iterations.
+    /// @brief Read one auxiliary byte from `0x60` requiring `STATUS.AUXB` (`0x20`).
     /// @param outByte Destination byte populated on success.
-    /// @return True when a byte was read before timeout.
+    /// @return True when an auxiliary byte was read before timeout.
     static bool waitReadData(uint8_t& outByte) noexcept
     {
         for (uint32_t i = 0U; i < kPs2MouseMaxWaitPolls; ++i) {
             const uint32_t status = static_cast<uint32_t>(Io::readByte(kPs2StatusPort));
-            if ((status & static_cast<uint32_t>(kPs2StatusOutputFull)) != 0U) {
+            if (((status & static_cast<uint32_t>(kPs2StatusOutputFull)) != 0U)
+                && ((status & static_cast<uint32_t>(kPs2StatusAuxData)) != 0U)) {
                 outByte = Io::readByte(kPs2DataPort);
                 return true;
             }
@@ -331,9 +332,9 @@ private:
         return false;
     }
 
-    /// @brief Write one auxiliary command byte and await its response byte.
+    /// @brief Write one auxiliary command byte and require `0xFA` `ACK` response.
     /// @param cmd Command byte sent via `0xD4` prefix.
-    /// @return True when a response byte arrived before timeout.
+    /// @return True when `0xFA` arrived before timeout.
     static bool writeAuxCommand(uint8_t cmd) noexcept
     {
         if (!waitInputReady())
@@ -343,7 +344,7 @@ private:
             return false;
         Io::writeByte(kPs2DataPort, cmd);
         uint8_t ack = 0U;
-        return waitReadData(ack);
+        return waitReadData(ack) && (ack == 0xFAU);
     }
 
     /// @brief Set the auxiliary mouse report rate via `0xF3`.

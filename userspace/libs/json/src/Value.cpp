@@ -2,10 +2,28 @@
 #include "json/Value.hpp"
 
 #include <cmath>
-#include <unordered_map>
+#include <cstdint>
+#include <limits>
 #include <utility>
 
 namespace json {
+
+namespace {
+
+/// @brief Returns `true` when `val` is finite and holds an exact integral value.
+/// @param[in] val Candidate IEEE-754 double.
+/// @return `true` when `val` equals its truncated integral value without rounding.
+/// @throws None (noexcept).
+/// @satisfies JSON-001-04
+[[nodiscard]] bool isExactIntegralDouble(double val) noexcept
+{
+    if (!std::isfinite(val))
+        return false;
+    const double tr = std::trunc(val);
+    return !(tr < val) && !(val < tr);
+}
+
+} // namespace
 
 ValueKind Value::kind() const noexcept
 {
@@ -45,9 +63,33 @@ bool Value::isInteger() const noexcept
     if (std::holds_alternative<std::int64_t>(m_storage))
         return true;
     const auto* num = std::get_if<double>(&m_storage);
-    if (num != nullptr)
-        return std::isfinite(*num) && !(std::trunc(*num) < *num) && !(*num < std::trunc(*num));
-    return false;
+    return (num != nullptr) && isExactIntegralDouble(*num);
+}
+
+std::optional<std::size_t> Value::tryAsSizeT() const noexcept
+{
+    const auto* intVal = std::get_if<std::int64_t>(&m_storage);
+    if (intVal != nullptr) {
+        if (*intVal < 0)
+            return std::nullopt;
+        const auto uVal = static_cast<std::uint64_t>(*intVal);
+        if (uVal > std::numeric_limits<std::size_t>::max())
+            return std::nullopt;
+        return static_cast<std::size_t>(uVal);
+    }
+    const auto* num = std::get_if<double>(&m_storage);
+    if (num != nullptr) {
+        if (!isExactIntegralDouble(*num) || (*num < 0.0))
+            return std::nullopt;
+        // 2^64 is exact in IEEE-754 double; reject any value >= 2^64 to avoid UB in conversion.
+        if (*num >= 18446744073709551616.0)
+            return std::nullopt;
+        const auto uVal = static_cast<std::uint64_t>(*num);
+        if (uVal > std::numeric_limits<std::size_t>::max())
+            return std::nullopt;
+        return static_cast<std::size_t>(uVal);
+    }
+    return std::nullopt;
 }
 
 bool Value::isNumber() const noexcept
@@ -118,7 +160,25 @@ const Value* Value::find(std::string_view key) const noexcept
     return nullptr;
 }
 
-/// @brief Compares two JSON objects for order-independent equality with last-duplicate-wins semantics.
+/// @brief Finds the last entry matching `key` in a JSON object without allocating.
+/// @param[in] obj Object member sequence.
+/// @param[in] key Member key to search.
+/// @param[in] beforeExclusive Search indices strictly below this bound.
+/// @return Index of the last matching entry, or `obj.size()` when absent.
+/// @throws None (noexcept).
+/// @satisfies JSON-001-04
+[[nodiscard]] std::size_t findLastMember(
+    const Value::Object& obj, std::string_view key, std::size_t beforeExclusive) noexcept
+{
+    for (std::size_t i = beforeExclusive; i > 0U; --i) {
+        if (obj[i - 1U].first == key)
+            return i - 1U;
+    }
+    return obj.size();
+}
+
+/// @brief Compares two JSON objects for order-independent equality with last-duplicate-wins semantics without heap
+/// allocation.
 /// @param[in] lhs Left-hand object members.
 /// @param[in] rhs Right-hand object members.
 /// @return `true` when both objects expose identical effective keys and values.
@@ -126,23 +186,38 @@ const Value* Value::find(std::string_view key) const noexcept
 /// @satisfies JSON-001-04
 [[nodiscard]] bool objectsEqual(const Value::Object& lhs, const Value::Object& rhs) noexcept
 {
-    std::unordered_map<std::string_view, const Value*> leftMap;
-    std::unordered_map<std::string_view, const Value*> rightMap;
-    for (const auto& [k, v] : lhs)
-        leftMap[k] = &v;
-    for (const auto& [k, v] : rhs)
-        rightMap[k] = &v;
-    if (leftMap.size() != rightMap.size())
-        return false;
-    for (const auto& [k, v] : leftMap) {
-        const std::unordered_map<std::string_view, const Value*>::const_iterator it = rightMap.find(k);
-        if ((it == rightMap.end()) || !(*v == *it->second))
+    std::size_t leftUnique = 0U;
+    for (std::size_t i = 0U; i < lhs.size(); ++i) {
+        if (findLastMember(lhs, lhs[i].first, lhs.size()) != i)
+            continue;
+        ++leftUnique;
+        const std::size_t rIdx = findLastMember(rhs, lhs[i].first, rhs.size());
+        if ((rIdx == rhs.size()) || !(lhs[i].second == rhs[rIdx].second))
             return false;
     }
-    return true;
+    std::size_t rightUnique = 0U;
+    for (std::size_t i = 0U; i < rhs.size(); ++i) {
+        if (findLastMember(rhs, rhs[i].first, rhs.size()) == i)
+            ++rightUnique;
+    }
+    return leftUnique == rightUnique;
 }
 
-/// @brief Compares two numeric JSON values by value (`RFC 8259` Draft-07 semantics).
+/// @brief Compares a signed 64-bit integer and an IEEE-754 double exactly across `2^53`.
+/// @param[in] intVal Signed integer operand.
+/// @param[in] dblVal Floating-point operand.
+/// @return `true` when both operands represent the same exact mathematical integer.
+/// @throws None (noexcept).
+/// @satisfies JSON-001-04
+[[nodiscard]] bool intDoubleEqual(std::int64_t intVal, double dblVal) noexcept
+{
+    // Exact comparison between int64_t and IEEE-754 double: [-2^63, 2^63) endpoints are exact powers of 2.
+    if (!isExactIntegralDouble(dblVal) || (dblVal < -9223372036854775808.0) || (dblVal >= 9223372036854775808.0))
+        return false;
+    return static_cast<std::int64_t>(dblVal) == intVal;
+}
+
+/// @brief Compares two numeric JSON values with exact transitive semantics across `2^53` (`RFC 8259` Draft-07).
 /// @param[in] lhs Left numeric value.
 /// @param[in] rhs Right numeric value.
 /// @return `true` when numerically equal.
@@ -152,9 +227,14 @@ const Value* Value::find(std::string_view key) const noexcept
 {
     if ((lhs.kind() == ValueKind::Integer) && (rhs.kind() == ValueKind::Integer))
         return lhs.asInt64() == rhs.asInt64();
-    const double a = lhs.asNumber();
-    const double b = rhs.asNumber();
-    return !std::isnan(a) && !std::isnan(b) && !(a < b) && !(b < a);
+    if ((lhs.kind() == ValueKind::Number) && (rhs.kind() == ValueKind::Number)) {
+        const double a = lhs.asNumber();
+        const double b = rhs.asNumber();
+        return !std::isnan(a) && !std::isnan(b) && !(a < b) && !(b < a);
+    }
+    const std::int64_t intVal = (lhs.kind() == ValueKind::Integer) ? lhs.asInt64() : rhs.asInt64();
+    const double dblVal       = (lhs.kind() == ValueKind::Number) ? lhs.asNumber() : rhs.asNumber();
+    return intDoubleEqual(intVal, dblVal);
 }
 
 /// @brief Compare two JSON values for structural equality.

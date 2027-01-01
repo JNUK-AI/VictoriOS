@@ -230,7 +230,8 @@ public:
         m_rxCur    = 0U;
         m_txCur    = 0U;
 
-        resetController();
+        if (!resetController())
+            return false;
         if (!loadMacAddress())
             return false;
 
@@ -262,9 +263,10 @@ public:
         for (size_t i = 0U; i < frame.size(); ++i)
             dst[i] = frame[i];
 
+        const unsigned int txCmd = static_cast<unsigned int>(kE1000TxCmdEop)
+            | static_cast<unsigned int>(kE1000TxCmdIfcs) | static_cast<unsigned int>(kE1000TxCmdRs);
         m_txRing[m_txCur].length = static_cast<uint16_t>(frame.size());
-        m_txRing[m_txCur].cmd    = static_cast<unsigned char>(static_cast<unsigned int>(kE1000TxCmdEop)
-            | static_cast<unsigned int>(kE1000TxCmdIfcs) | static_cast<unsigned int>(kE1000TxCmdRs));
+        m_txRing[m_txCur].cmd    = static_cast<unsigned char>(txCmd);
         *statusPtr               = 0U;
         asm volatile("" : : : "memory");
 
@@ -283,32 +285,48 @@ public:
         if (!m_initialized || outFrame.empty())
             return false;
 
-        volatile uint8_t* statusPtr = &m_rxRing[m_rxCur].status;
-        if ((static_cast<unsigned int>(*statusPtr) & static_cast<unsigned int>(kE1000RxStatDd)) == 0U)
-            return false;
+        for (uint16_t step = 0U; step < kE1000RxDescCount; ++step) {
+            volatile uint8_t* statusPtr = &m_rxRing[m_rxCur].status;
+            if ((static_cast<unsigned int>(*statusPtr) & static_cast<unsigned int>(kE1000RxStatDd)) == 0U)
+                return false;
 
-        asm volatile("" : : : "memory");
-        const uint8_t status = *statusPtr;
-        const uint8_t errors = m_rxRing[m_rxCur].errors;
-        const size_t pktLen  = static_cast<size_t>(m_rxRing[m_rxCur].length);
-        const bool valid     = (errors == 0U)
-            && ((static_cast<unsigned int>(status) & static_cast<unsigned int>(kE1000RxStatEop)) != 0U) && (pktLen > 0U)
-            && (pktLen <= outFrame.size()) && (pktLen <= kE1000PacketBufSize);
-        if (valid) {
-            const uint8_t* src = m_rxBufBase + static_cast<size_t>(m_rxCur) * kE1000PacketBufSize;
-            for (size_t i = 0U; i < pktLen; ++i)
-                outFrame[i] = src[i];
-            outLen = pktLen;
+            asm volatile("" : : : "memory");
+            const uint8_t status = *statusPtr;
+            const uint8_t errors = m_rxRing[m_rxCur].errors;
+            const size_t pktLen  = static_cast<size_t>(m_rxRing[m_rxCur].length);
+
+            const bool isEop = (static_cast<unsigned int>(status) & static_cast<unsigned int>(kE1000RxStatEop)) != 0U;
+            bool valid       = false;
+            if (m_discardUntilEop) {
+                if (isEop)
+                    m_discardUntilEop = false;
+            } else {
+                if (!isEop) {
+                    m_discardUntilEop = true;
+                } else {
+                    const bool frameOk = (errors == 0U) && (pktLen > 0U) && (pktLen <= outFrame.size())
+                        && (pktLen <= kE1000PacketBufSize);
+                    if (frameOk) {
+                        const uint8_t* src = m_rxBufBase + static_cast<size_t>(m_rxCur) * kE1000PacketBufSize;
+                        for (size_t i = 0U; i < pktLen; ++i)
+                            outFrame[i] = src[i];
+                        outLen = pktLen;
+                        valid  = true;
+                    }
+                }
+            }
+
+            *statusPtr               = 0U;
+            m_rxRing[m_rxCur].errors = 0U;
+            asm volatile("" : : : "memory");
+
+            const uint16_t completedIdx = m_rxCur;
+            m_rxCur                     = static_cast<uint16_t>((m_rxCur + 1U) % kE1000RxDescCount);
+            Mmio::write32(m_mmioBase, kE1000RegRdt, static_cast<uint32_t>(completedIdx));
+            if (valid)
+                return true;
         }
-
-        *statusPtr               = 0U;
-        m_rxRing[m_rxCur].errors = 0U;
-        asm volatile("" : : : "memory");
-
-        const uint16_t completedIdx = m_rxCur;
-        m_rxCur                     = static_cast<uint16_t>((m_rxCur + 1U) % kE1000RxDescCount);
-        Mmio::write32(m_mmioBase, kE1000RegRdt, static_cast<uint32_t>(completedIdx));
-        return valid;
+        return false;
     }
 
     /// @brief Return the 6-byte hardware `MAC` address learned during initialisation.
@@ -366,19 +384,26 @@ public:
 
 private:
     /// @brief Reset the e1000 hardware, mask interrupts, and assert Set Link Up.
-    void resetController() const noexcept
+    /// @return True when `CTRL.RST` self-clears within bounded polling.
+    bool resetController() const noexcept
     {
         const uint32_t curCtrl = Mmio::read32(m_mmioBase, kE1000RegCtrl);
         Mmio::write32(m_mmioBase, kE1000RegCtrl, curCtrl | kE1000CtrlRst);
+        bool resetDone = false;
         for (uint32_t i = 0U; i < 10000U; ++i) {
-            if ((Mmio::read32(m_mmioBase, kE1000RegCtrl) & kE1000CtrlRst) == 0U)
+            if ((Mmio::read32(m_mmioBase, kE1000RegCtrl) & kE1000CtrlRst) == 0U) {
+                resetDone = true;
                 break;
+            }
         }
+        if (!resetDone)
+            return false;
         Mmio::write32(m_mmioBase, kE1000RegImc, 0xFFFFFFFFU);
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - hardware register read-to-clear side effect
         (void)Mmio::read32(m_mmioBase, kE1000RegIcr);
         Mmio::write32(
             m_mmioBase, kE1000RegCtrl, (Mmio::read32(m_mmioBase, kE1000RegCtrl) | kE1000CtrlSlu) & ~(1U << 31U));
+        return true;
     }
 
     /// @brief Zero descriptor page and populate receive and transmit descriptor rings.
@@ -467,12 +492,17 @@ private:
         }
         // else: intentionally unhandled
 
-        m_mac[0] = static_cast<uint8_t>(ral & 0xFFU);
-        m_mac[1] = static_cast<uint8_t>((ral >> 8U) & 0xFFU);
-        m_mac[2] = static_cast<uint8_t>((ral >> 16U) & 0xFFU);
-        m_mac[3] = static_cast<uint8_t>((ral >> 24U) & 0xFFU);
-        m_mac[4] = static_cast<uint8_t>(rah & 0xFFU);
-        m_mac[5] = static_cast<uint8_t>((rah >> 8U) & 0xFFU);
+        m_mac[0]                  = static_cast<uint8_t>(ral & 0xFFU);
+        m_mac[1]                  = static_cast<uint8_t>((ral >> 8U) & 0xFFU);
+        m_mac[2]                  = static_cast<uint8_t>((ral >> 16U) & 0xFFU);
+        m_mac[3]                  = static_cast<uint8_t>((ral >> 24U) & 0xFFU);
+        m_mac[4]                  = static_cast<uint8_t>(rah & 0xFFU);
+        m_mac[5]                  = static_cast<uint8_t>((rah >> 8U) & 0xFFU);
+        const unsigned int anyMac = static_cast<unsigned int>(m_mac[0]) | static_cast<unsigned int>(m_mac[1])
+            | static_cast<unsigned int>(m_mac[2]) | static_cast<unsigned int>(m_mac[3])
+            | static_cast<unsigned int>(m_mac[4]) | static_cast<unsigned int>(m_mac[5]);
+        if ((anyMac == 0U) || ((static_cast<unsigned int>(m_mac[0]) & 0x01U) != 0U))
+            return false;
         return true;
     }
 
@@ -492,6 +522,8 @@ private:
     uint8_t* m_txBufBase { nullptr };
     /// @brief Learned 6-byte hardware `MAC` address.
     uint8_t m_mac[6] {};
+    /// @brief True while discarding trailing fragments of an oversized/non-EOP frame.
+    bool m_discardUntilEop { false };
     /// @brief Next software receive descriptor index.
     uint16_t m_rxCur { 0U };
     /// @brief Next software transmit descriptor index.

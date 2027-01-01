@@ -123,6 +123,9 @@ static void verifyCapabilitiesAndResources()
             mintCapabilitySlot(&cnode, 0ULL, badDst, kRightRead, 55ULL) == victorios::abi::kErrInvalidArg);
     }
     VICTORIOS_VERIFY_ASSERT(mintCapabilitySlot(&cnode, 0ULL, 5ULL, kRightRead, 55ULL) == 0LL);
+    VICTORIOS_VERIFY_ASSERT(
+        mintCapabilitySlot(&cnode, 0ULL, 6ULL, kRightRead, 1ULL << 32U) == victorios::abi::kErrInvalidArg);
+    VICTORIOS_VERIFY_ASSERT(saturatingAddTicks(UINT64_MAX - 1ULL, 10ULL) == UINT64_MAX);
     const Capability* minted = cnode.lookup(5U);
     VICTORIOS_VERIFY_ASSERT(minted != nullptr);
     VICTORIOS_VERIFY_ASSERT(minted->rights.mask == kRightRead);

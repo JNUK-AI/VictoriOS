@@ -34,8 +34,11 @@ struct Ring3EllesmereAdapter final {
         const int64_t vramPhys = victorios::user::sysQueryFramePhys(kDefaultVramCapSlot);
         if (vramPhys <= 0LL)
             return false;
-        if ((victorios::user::sysMapFrame(kDefaultMmioCapSlot, mmioVirt, true) != 0LL)
-            || (victorios::user::sysMapFrame(kDefaultVramCapSlot, vramVirt, true) != 0LL)) {
+        if (victorios::user::sysMapFrame(kDefaultMmioCapSlot, mmioVirt, true) != 0LL)
+            return false;
+        if (victorios::user::sysMapFrame(kDefaultVramCapSlot, vramVirt, true) != 0LL) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - rollback partial mapping
+            (void)victorios::user::sysUnmapFrame(mmioVirt);
             return false;
         }
         outVramPhys = static_cast<uint64_t>(vramPhys);

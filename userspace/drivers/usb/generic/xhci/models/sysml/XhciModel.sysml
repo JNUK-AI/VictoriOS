@@ -197,6 +197,16 @@ package XhciRequirements {
         doc /* The types module shall decode HCSPARAMS2 scratchpads and validate pool bounds. */
     }
 
+    requirement def <'VICTORIOS-DRV-XHCI-002-09'> XhciMmioOffsetBoundsLeaf {
+        @NormativeRef {
+            'standard' = "eXtensible Host Controller Interface Specification";
+            volume = "Rev. 1.2";
+            clause = "Sec. 5.3";
+            normType = "shall";
+        }
+        doc /* The types module shall bound CAPLENGTH, RTSOFF, DBOFF, and DCBAA slot limits. */
+    }
+
     requirement def <'VICTORIOS-DRV-XHCI-003'> XhciDriverOpsReq {
         doc /* The driver shall execute bounded BIOS handoff, reset, ring enqueue, and event polling. */
         @NormativeRef {
@@ -732,6 +742,25 @@ package XhciVerification {
         }
         objective {
             verify requirement req : XhciScratchpadAndFlowLeaf;
+        }
+    }
+
+    verification def TraceXhci00209 {
+        doc /* Traces VICTORIOS-DRV-XHCI-002-09 to XhciTypes.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-XHCI-002-09";
+            parentRequirementId = "VICTORIOS-DRV-XHCI-002";
+            subsystem = "xhci";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/usb/generic/xhci/include/usb/generic/xhci/XhciTypes.hpp";
+            smtProof = "userspace/drivers/usb/generic/xhci/verification/smt/xhci_proof.py";
+            bmcProof = "userspace/drivers/usb/generic/xhci/verification/bmc/xhci_bmc.cpp";
+            tlaModel = "userspace/drivers/usb/generic/xhci/verification/tla/Xhci.tla";
+            runtimeTest = "userspace/drivers/usb/generic/xhci/tests/XhciTest.cpp";
+        }
+        objective {
+            verify requirement req : XhciMmioOffsetBoundsLeaf;
         }
     }
 

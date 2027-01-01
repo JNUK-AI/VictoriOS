@@ -380,7 +380,14 @@ TEST(CoreReadinessTest, Ps2MouseHardwareInitHeadlessAndWheelNegotiation)
     EXPECT_FALSE(mouse.initialize());
 
     const uint8_t replies[] { 0xFAU, 0xFAU, 0xFAU, 0xFAU, 0xFAU, 0xFAU, 0xFAU, 0xFAU, 0x03U, 0xFAU };
+    const uint8_t nackReplies[] { 0xFEU };
+    // Reject non-AUXB keyboard bytes when waiting for auxiliary mouse ACK.
     MockMousePortIo::reset(kPs2StatusOutputFull, replies, sizeof(replies));
+    EXPECT_FALSE(mouse.initialize());
+    MockMousePortIo::reset(
+        static_cast<uint8_t>(kPs2StatusOutputFull | kPs2StatusAuxData), nackReplies, sizeof(nackReplies));
+    EXPECT_FALSE(mouse.initialize());
+    MockMousePortIo::reset(static_cast<uint8_t>(kPs2StatusOutputFull | kPs2StatusAuxData), replies, sizeof(replies));
     EXPECT_TRUE(mouse.initialize());
     EXPECT_TRUE(mouse.hasWheel());
     mouse.feedAuxByte(0x00U, 4ULL);

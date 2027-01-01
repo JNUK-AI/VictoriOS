@@ -145,6 +145,17 @@ TEST(VmSyscallOpsTest, RegisterFileVmaClassifyPageFaultAndSaturatingUnmap)
     EXPECT_FALSE(isProtectedVdsoAddress(kUserMmapBase));
     EXPECT_TRUE(overlapsProtectedVdso(kUserVdsoPageAddr - 4096ULL, 8192ULL));
     EXPECT_TRUE(overlapsProtectedVdso(kUserVdsoPageAddr, 4096ULL));
+    EXPECT_TRUE(overlapsProtectedVdso(kUserVdsoPageAddr + 16ULL, 16ULL));
     EXPECT_FALSE(overlapsProtectedVdso(kUserVdsoPageAddr - 4096ULL, 4096ULL));
     EXPECT_FALSE(overlapsProtectedVdso(kUserVdsoPageAddr + 4096ULL, 4096ULL));
+
+    EXPECT_EQ(validateFixedUserMmapRange(0ULL, 4096ULL), 0LL);
+    EXPECT_EQ(validateFixedUserMmapRange(kUserMmapBase, 4096ULL), 0LL);
+    EXPECT_EQ(validateFixedUserMmapRange(kUserVdsoPageAddr, 4096ULL), victorios::abi::kErrPermission);
+    EXPECT_EQ(validateFixedUserMmapRange(kUserVdsoPageAddr + 16ULL, 4096ULL), victorios::abi::kErrPermission);
+    EXPECT_EQ(validateFixedUserMmapRange(kUserMmapBase + 16ULL, 4096ULL), victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(validateFixedUserMmapRange(0xFFFF800000000000ULL, 4096ULL), victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(validateFixedUserMmapRange(kUserMmapLimit, 4096ULL), victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(validateFixedUserMmapRange(kUserMmapLimit - 4096ULL, 8192ULL), victorios::abi::kErrInvalidArg);
+    EXPECT_EQ(validateFixedUserMmapRange(kUserMmapBase, 0ULL), victorios::abi::kErrInvalidArg);
 }

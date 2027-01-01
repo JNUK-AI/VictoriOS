@@ -81,7 +81,7 @@ constexpr uint64_t computeUnsealedPteFlags(uint64_t origFlags) noexcept
 class EdacStepWindow {
 public:
     /// @brief Maximum distinct pages one `x86_64` instruction can touch simultaneously.
-    static constexpr size_t kMaxStepPages = 4U;
+    static constexpr size_t kMaxStepPages = 8U;
 
     /// @brief Construct an empty single-step window.
     constexpr EdacStepWindow() noexcept = default;
@@ -89,19 +89,32 @@ public:
     /// @brief Record a tracked page slot unsealed for the active single-stepped instruction.
     /// @param slotIdx Index inside `EdacPageTracker`.
     /// @param pageVirt 4 kB-aligned virtual address of the unsealed page.
+    /// @param currentTf True when user `RFLAGS.TF` was already set before the first fault.
     /// @return True when already recorded or appended cleanly, or false when full.
-    constexpr bool beginOrExtend(uint32_t slotIdx, uint64_t pageVirt) noexcept
+    constexpr bool beginOrExtend(uint32_t slotIdx, uint64_t pageVirt, bool currentTf = false) noexcept
     {
         for (size_t i = 0U; i < m_count; ++i) {
-            if ((m_slots[i] == slotIdx) && (m_virts[i] == pageVirt))
+            if ((m_slots[i] == slotIdx) && (m_virts[i] == pageVirt)) {
                 return true;
+            }
         }
-        if (m_count >= kMaxStepPages)
+        if (m_count >= kMaxStepPages) {
             return false;
+        }
+        if (m_count == 0U) {
+            m_userHadTf = currentTf;
+        }
         m_slots[m_count] = slotIdx;
         m_virts[m_count] = pageVirt;
         ++m_count;
         return true;
+    }
+
+    /// @brief Return true when user code already had `RFLAGS.TF` set before this window opened.
+    /// @return Saved user trap flag state.
+    constexpr bool userHadTf() const noexcept
+    {
+        return m_userHadTf;
     }
 
     /// @brief Query whether one or more pages await re-sealing on the next `#DB` trap.
@@ -134,14 +147,15 @@ public:
         return idx < m_count ? m_virts[idx] : 0ULL;
     }
 
-    /// @brief Clear all recorded entries after re-sealing completes.
+    /// @brief Clear all recorded entries and saved trap flag after re-sealing completes.
     constexpr void reset() noexcept
     {
         for (size_t i = 0U; i < kMaxStepPages; ++i) {
             m_slots[i] = 0U;
             m_virts[i] = 0ULL;
         }
-        m_count = 0U;
+        m_count     = 0U;
+        m_userHadTf = false;
     }
 
 private:
@@ -151,6 +165,8 @@ private:
     uint64_t m_virts[kMaxStepPages] {};
     /// @brief Active entry count in `[0, kMaxStepPages]`.
     size_t m_count { 0U };
+    /// @brief True when user `RFLAGS.TF` was already set when entering this window.
+    bool m_userHadTf { false };
 };
 
 /// @brief Boot-time `DRAM` pattern screener using volatile accesses and optional `CLFLUSH`.

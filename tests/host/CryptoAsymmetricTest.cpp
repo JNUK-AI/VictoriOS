@@ -129,6 +129,45 @@ TEST(CryptoAsymmetricTest, OpenSslP256EcdsaAndRsa2048PssVectors)
     badRsaSig[10] ^= 0x80U;
     EXPECT_FALSE(victorios::crypto::rsaPssSha256Verify(rsa, msg, badRsaSig));
     EXPECT_FALSE(victorios::crypto::parseCanonicalRsaKey(rsaMod, 65536U, rsa));
+
+    // S3-10: Verify e mod kN reduction maps kN + 5 cleanly to 5.
+    uint32_t eOver[8] {};
+    uint32_t zeroN[8] {};
+    uint32_t five[8] { 5U };
+    victorios::crypto::P256PublicKey::addMod(
+        victorios::crypto::P256PublicKey::kN, zeroN, victorios::crypto::P256PublicKey::kN, eOver);
+    for (uint32_t limb : eOver) {
+        EXPECT_EQ(limb, 0U);
+    }
+    uint32_t kNPlusFive[8] {};
+    uint64_t carry = 5ULL;
+    for (size_t i = 0U; i < 8U; ++i) {
+        const uint64_t sum = static_cast<uint64_t>(victorios::crypto::P256PublicKey::kN[i]) + carry;
+        kNPlusFive[i]      = static_cast<uint32_t>(sum & 0xFFFFFFFFULL);
+        carry              = sum >> 32U;
+    }
+    victorios::crypto::P256PublicKey::addMod(kNPlusFive, zeroN, victorios::crypto::P256PublicKey::kN, eOver);
+    for (size_t i = 0U; i < 8U; ++i) {
+        EXPECT_EQ(eOver[i], five[i]);
+    }
+
+    // S3-18: Verify PSS rejects non-32-byte salt length even when trailer and delimiter match.
+    uint8_t emBadSalt[256] {};
+    emBadSalt[255] = 0xBCU;
+    uint8_t hPart[32] { 0x11U };
+    for (size_t i = 0U; i < 32U; ++i) {
+        emBadSalt[223U + i] = hPart[i];
+    }
+    uint8_t mask[223] {};
+    victorios::crypto::RsaPublicKey::mgf1Sha256(
+        victorios::types::Span<const uint8_t>(hPart, 32U), victorios::types::Span<uint8_t>(mask, 223U));
+    // Place 0x01 delimiter at index 222 (salt length 0 != 32).
+    emBadSalt[222] = 0x01U;
+    for (size_t i = 0U; i < 223U; ++i) {
+        emBadSalt[i] = static_cast<uint8_t>(static_cast<unsigned int>(emBadSalt[i]) ^ mask[i]);
+    }
+    emBadSalt[0] &= 0x7FU;
+    EXPECT_FALSE(victorios::crypto::RsaPublicKey::verifyPssEncoded(emBadSalt, sizeof(emBadSalt), msg));
 }
 
 } // namespace

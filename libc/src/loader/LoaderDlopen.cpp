@@ -106,6 +106,8 @@ bool applyOneTlsReloc(
         return false;
     const uint64_t modId = linkMapTable().entries[defIdx].tlsModuleId;
     const auto* defInfo  = findObject(defIdx);
+    if ((type == elf::kRelocTpOff64) && ((defInfo == nullptr) || !defInfo->tlsIsStatic))
+        return false;
     const int64_t tpOffset
         = (defInfo != nullptr && defInfo->tlsIsStatic) ? -static_cast<int64_t>(defInfo->tlsStaticOffset) : 0LL;
     const elf::TlsRelocRequest tlsReq { type, rela.addend, modId, symTlsOffset, tpOffset };
@@ -312,29 +314,18 @@ bool unloadObject(uint32_t tableIndex) noexcept
     return true;
 }
 
-/// @brief Open a shared object whose requested name contains a slash. @param path Input. @return Result.
+/// @brief Open a shared object whose requested name contains a slash without stripping directories.
+/// @param path Exact shared object path requested by the caller.
+/// @return Open read-only file descriptor, or `-1` on error.
 /// @satisfies VICTORIOS-ELF-001-16
 int openSlashSharedObject(const char* path) noexcept
 {
     char fullPath[256] {};
-    if (isSecureMode()) {
-        if (!isTrustedSecureLibraryPath(path) || !copyString(path, fullPath, sizeof(fullPath)))
-            return -1;
-        return open(fullPath, O_RDONLY);
-    }
-    int fd = copyString(path, fullPath, sizeof(fullPath)) ? open(fullPath, O_RDONLY) : -1;
-    if (fd >= 0)
-        return fd;
-    const char* baseName = path;
-    for (const char* p = path; *p != '\0'; ++p) {
-        if (*p == '/')
-            baseName = p + 1;
-    }
-    if (joinPath("/lib/", baseName, fullPath, sizeof(fullPath)))
-        fd = open(fullPath, O_RDONLY);
-    if (fd < 0 && joinPath("/x/", baseName, fullPath, sizeof(fullPath)))
-        fd = open(fullPath, O_RDONLY);
-    return fd;
+    if (isSecureMode() && !isTrustedSecureLibraryPath(path))
+        return -1;
+    if (!copyString(path, fullPath, sizeof(fullPath)))
+        return -1;
+    return open(fullPath, O_RDONLY);
 }
 
 /// @brief Open a shared object file following standard and secure library search paths. @param path Input. @return
@@ -349,8 +340,6 @@ int openSharedObjectFile(const char* path) noexcept
         return -1;
     int fd = open(fullPath, O_RDONLY);
     if (fd < 0 && joinPath("/usr/lib/", path, fullPath, sizeof(fullPath)))
-        fd = open(fullPath, O_RDONLY);
-    if (fd < 0 && !isSecureMode() && joinPath("/x/", path, fullPath, sizeof(fullPath)))
         fd = open(fullPath, O_RDONLY);
     return fd;
 }
@@ -408,18 +397,21 @@ bool mapSharedObjectSegments(const uint8_t* buffer, const elf::Elf64ProgramHeade
     }
     outBias = reservationAddr - mapBase;
     for (uint16_t i = 0U; i < phnum; ++i) {
-        const auto& ph = phdrs[i];
-        if (ph.type != elf::kProgramTypeLoad || ph.memsz == 0ULL)
+        if (phdrs[i].type != elf::kProgramTypeLoad || phdrs[i].memsz == 0ULL)
             continue;
-        const uint64_t pageStart = pageDown(ph.vaddr);
-        const uint64_t pageEnd   = pageUp(ph.vaddr + ph.memsz);
-        void* mapped             = mmap(__builtin_bit_cast(void*, static_cast<uintptr_t>(outBias + pageStart)),
-            static_cast<size_t>(pageEnd - pageStart), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
-            -1, 0);
-        if (mapped == MAP_FAILED)
+        const uint64_t ps = pageDown(phdrs[i].vaddr);
+        const uint64_t pe = pageUp(phdrs[i].vaddr + phdrs[i].memsz);
+        if (mmap(__builtin_bit_cast(void*, static_cast<uintptr_t>(outBias + ps)), static_cast<size_t>(pe - ps),
+                PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0)
+            == MAP_FAILED) {
+            for (uint16_t j = 0U; j < i; ++j)
+                if (phdrs[j].type == elf::kProgramTypeLoad && phdrs[j].memsz != 0ULL)
+                    (void)munmap(__builtin_bit_cast(void*, static_cast<uintptr_t>(outBias + pageDown(phdrs[j].vaddr))),
+                        static_cast<size_t>(pageUp(phdrs[j].vaddr + phdrs[j].memsz) - pageDown(phdrs[j].vaddr)));
             return false;
-        memcpy(__builtin_bit_cast(void*, static_cast<uintptr_t>(outBias + ph.vaddr)), buffer + ph.offset,
-            static_cast<size_t>(ph.filesz));
+        }
+        memcpy(__builtin_bit_cast(void*, static_cast<uintptr_t>(outBias + phdrs[i].vaddr)), buffer + phdrs[i].offset,
+            static_cast<size_t>(phdrs[i].filesz));
     }
     return true;
 }
@@ -534,7 +526,8 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
 
     uint64_t bias = 0ULL;
     LoadedObjectInfo objInfo {};
-    const bool mapped = mapAndParseSharedObject(buffer, size, bias, objInfo);
+    const bool mapped
+        = verifyDlopenImagePolicy(path, buffer, size) && mapAndParseSharedObject(buffer, size, bias, objInfo);
     // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(buffer);
     if (!mapped)
@@ -572,6 +565,34 @@ bool relocateAll() noexcept
     return !resolveFailedFlag();
 }
 
+/// @brief Unmap and remove objects registered after `prevLoadedCount` without running destructors.
+/// @param prevLoadedCount Saved `loadedObjectCount()` captured before a failed `openObject`.
+/// @satisfies VICTORIOS-CXXABI-003-08
+static void rollbackLoadedObjects(size_t prevLoadedCount) noexcept
+{
+    while (loadedObjectCount() > prevLoadedCount) {
+        const LoadedObjectInfo info = loadedObjects()[--loadedObjectCount()];
+        const uint32_t tableIndex   = info.tableIndex;
+        const uint64_t base         = linkMapTable().entries[tableIndex].loadBias;
+        if ((info.phdrRuntime != 0ULL) && (info.phnum <= kUnloadPhdrCopyMax)) {
+            const auto* phdrs
+                = __builtin_bit_cast(const elf::Elf64ProgramHeader*, static_cast<uintptr_t>(info.phdrRuntime));
+            elf::Elf64ProgramHeader copy[kUnloadPhdrCopyMax] = {};
+            for (uint16_t j = 0U; j < info.phnum; ++j)
+                copy[j] = phdrs[j];
+            for (uint16_t j = 0U; j < info.phnum; ++j) {
+                if ((copy[j].type == elf::kProgramTypeLoad) && (copy[j].memsz != 0ULL))
+                    (void)munmap(__builtin_bit_cast(void*, static_cast<uintptr_t>(pageDown(copy[j].vaddr) + base)),
+                        static_cast<size_t>(pageUp(copy[j].vaddr + copy[j].memsz) - pageDown(copy[j].vaddr)));
+            }
+        }
+        (void)globalScope().remove(tableIndex);
+        objectViews()[tableIndex] = elf::ObjectSymbolView {};
+        (void)linkMapTable().remove(tableIndex);
+    }
+    resolveFailedFlag() = false;
+}
+
 /// @brief Open one object handle for the `dlfcn` API.
 /// @satisfies VICTORIOS-CXXABI-003-08
 int32_t openObject(const char* path, bool promoteGlobal) noexcept
@@ -592,12 +613,13 @@ int32_t openObject(const char* path, bool promoteGlobal) noexcept
             (void)globalScope().add(static_cast<uint32_t>(existing));
         return existing;
     }
-    const int32_t index = loadObject(path, promoteGlobal);
-    if (index < 0)
+    const size_t prevLoadedCount = loadedObjectCount();
+    const int32_t index          = loadObject(path, promoteGlobal);
+    if (index < 0 || !relocateAll() || !protectSegments()) {
+        rollbackLoadedObjects(prevLoadedCount);
         return -1;
-    if (!relocateAll() || !protectSegments() || !runInitArrays())
-        return -1;
-    return index;
+    }
+    return runInitArrays() ? index : -1;
 }
 
 /// @brief Look up one symbol for a handle or across all loaded objects.

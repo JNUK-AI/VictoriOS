@@ -308,7 +308,12 @@ static bool needsSyscallExitSlowPath(const victorios::sched::ThreadControlBlock*
 static bool tryDispatchIrqDisabledFastSyscall(
     victorios::sched::ThreadControlBlock* cur, victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept
 {
-    switch (static_cast<victorios::abi::SyscallNumber>(frame->syscallNumber)) {
+    const auto scNum = static_cast<victorios::abi::SyscallNumber>(frame->syscallNumber);
+    if (checkThreadPledgeTrap(cur, scNum) != 0LL) {
+        outRet = victorios::abi::kErrPerm;
+        return true;
+    }
+    switch (scNum) {
     case victorios::abi::SyscallNumber::GetTid:
         outRet = cur != nullptr ? static_cast<int64_t>(cur->tid) : victorios::abi::kErrInvalidArg;
         return true;
@@ -372,7 +377,13 @@ extern "C" int64_t syscallDispatch(victorios::abi::SyscallFrame* frame)
     int64_t ret                               = victorios::abi::kErrNoSys;
     bool checkSignals                         = true;
 
-    if (victorios::kernel::tryDispatchIrqDisabledFastSyscall(cur, frame, ret)) {
+    if ((cur != nullptr) && (cur->edacStepCount > 0U)) {
+        asm volatile("sti" : : : "memory");
+        if (!victorios::kernel::resealThreadEdacStepWindow(cur)) {
+            frame->userRflags &= ~(1ULL << 8U);
+        }
+        victorios::kernel::runGeneralSyscallDispatch(cur, frame, ret, checkSignals);
+    } else if (victorios::kernel::tryDispatchIrqDisabledFastSyscall(cur, frame, ret)) {
         if (!victorios::kernel::needsSyscallExitSlowPath(cur)) {
             return ret;
         }

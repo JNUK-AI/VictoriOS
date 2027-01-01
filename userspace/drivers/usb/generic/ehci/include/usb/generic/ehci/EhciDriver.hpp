@@ -29,8 +29,9 @@ bool probeEhciPci(uint8_t bus, uint8_t device, uint8_t function, EhciDeviceInfo&
         return false;
     if (!isEhciPciClass(Pci::readConfig32(bus, device, function, kPciRegClassRev)))
         return false;
-    const uint32_t bar0 = decodeEhciBar0(Pci::readConfig32(bus, device, function, kPciRegBar0));
-    if (bar0 == 0U)
+    const uint64_t bar0 = decodeEhciBar0_64(Pci::readConfig32(bus, device, function, kPciRegBar0),
+        Pci::readConfig32(bus, device, function, static_cast<uint8_t>(kPciRegBar0 + 4U)));
+    if (bar0 == 0ULL)
         return false;
     const uint32_t irqWord = Pci::readConfig32(bus, device, function, kPciRegInterrupt);
     outInfo.bus            = bus;
@@ -39,7 +40,7 @@ bool probeEhciPci(uint8_t bus, uint8_t device, uint8_t function, EhciDeviceInfo&
     outInfo.irqLine        = static_cast<uint8_t>(irqWord & 0xFFU);
     outInfo.vendorId       = static_cast<uint16_t>(ids & 0xFFFFU);
     outInfo.deviceId       = static_cast<uint16_t>(ids >> 16U);
-    outInfo.bar0Phys       = static_cast<uint64_t>(bar0);
+    outInfo.bar0Phys       = bar0;
     return true;
 }
 
@@ -126,8 +127,13 @@ public:
         if ((mmioBase == 0U) || (dmaVirt == nullptr))
             return EhciStatus::InvalidArgument;
         m_mmioBase         = mmioBase;
-        m_opBase           = Mmio::read32(mmioBase, kCapRegCapLength) & 0xFFU;
-        m_portCount        = static_cast<uint8_t>(Mmio::read32(mmioBase, kCapRegHcsParams) & 0x0FU);
+        const uint32_t op  = Mmio::read32(mmioBase, kCapRegCapLength) & 0xFFU;
+        const uint8_t pcnt = static_cast<uint8_t>(Mmio::read32(mmioBase, kCapRegHcsParams) & 0x0FU);
+        if ((op < 0x10U) || ((op & 0x3U) != 0U)
+            || ((op + kOpRegPortBase + (static_cast<uint32_t>(pcnt) * 4U)) > kEhciBar0Bytes))
+            return EhciStatus::InvalidArgument;
+        m_opBase           = op;
+        m_portCount        = pcnt;
         const uint32_t hcc = Mmio::read32(mmioBase, kCapRegHccParams);
         if (!isValidEhciDma(dmaPhys, kEhciDmaBytes, hcc))
             return EhciStatus::DmaLayoutError;
@@ -164,10 +170,13 @@ public:
             return EhciStatus::NotInitialized;
         if (m_dmaFaulted)
             return EhciStatus::TransferError;
-        uint32_t epChars = 0U;
-        uint32_t epCaps  = 0U;
+        m_lastTransferredBytes = 0U;
+        uint32_t epChars       = 0U;
+        uint32_t epCaps        = 0U;
         if (!encodeEhciQhEndpoint(ep, true, epChars, epCaps))
             return EhciStatus::InvalidArgument;
+        if (!quiesceAsyncSchedule())
+            return EhciStatus::Timeout;
         auto* qh                 = static_cast<volatile EhciQh*>(static_cast<void*>(m_dmaVirt + kAsyncQhOffset));
         auto* qtd                = static_cast<volatile EhciQtd*>(static_cast<void*>(m_dmaVirt + kAsyncQtdOffset));
         const uint32_t byteCount = (token >> 16U) & 0x7FFFU;
@@ -190,24 +199,17 @@ public:
         asm volatile("" ::: "memory");
 #endif
         qh->nextQtd = static_cast<uint32_t>((m_dmaPhys + kAsyncQtdOffset) & 0xFFFFFFFFULL);
-        for (uint32_t i = 0U; i < PollLimit; ++i) {
-            const uint32_t cur = qtd->token;
-            if ((cur & kQtdTokenHalted) != 0U) {
-                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort qTD unlink cleanup
-                (void)unlinkAndQuiesceAsyncQtd();
-                return EhciStatus::TransferError;
-            }
-            if ((cur & kQtdTokenActive) == 0U) {
-                qh->nextQtd = 1U;
-                return EhciStatus::Ok;
-            }
-#if !defined(__ESBMC__) && !defined(CPROVER) && (defined(__x86_64__) || defined(__i386__))
-            asm volatile("pause");
-#endif
-        }
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification, register read, or cleanup
-        (void)unlinkAndQuiesceAsyncQtd();
-        return EhciStatus::Timeout;
+        Mmio::write32(
+            m_mmioBase, m_opBase + kOpRegUsbCmd, Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbCmd) | kCmdAsyncEn);
+        return pollAsyncQtd(qh, qtd, byteCount);
+    }
+
+    /// @brief Return actual bytes transferred by the last completed async `QTD`.
+    /// @return Transferred byte count (`byteCount - residual`).
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    uint32_t lastTransferredBytes() const noexcept
+    {
+        return m_lastTransferredBytes;
     }
 
     /// @brief Report whether the asynchronous `DMA` pool is quiesced and safe to reuse.
@@ -316,6 +318,57 @@ private:
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbIntr, kStsUsbInt | kStsUsbErr);
     }
 
+    /// @brief Disable the async schedule and wait for `USBSTS.ASS` to clear before mutating `QH`.
+    /// @return True when hardware stopped reading the async `QH`.
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    bool quiesceAsyncSchedule() noexcept
+    {
+        const uint32_t cmd = Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbCmd);
+        if ((cmd & kCmdAsyncEn) != 0U)
+            Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, cmd & ~kCmdAsyncEn);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbSts) & kStsAsyncSched) == 0U)
+                return true;
+        }
+        m_dmaFaulted = true;
+        return false;
+    }
+
+    /// @brief Poll an active `QTD` for completion, error flags, or short-packet residual count.
+    /// @param qh Active queue head pointer.
+    /// @param qtd Active transfer descriptor pointer.
+    /// @param byteCount Requested transfer length in bytes.
+    /// @return `EhciStatus::Ok`, `TransferError`, or `Timeout`.
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    EhciStatus pollAsyncQtd(volatile EhciQh* qh, const volatile EhciQtd* qtd, uint32_t byteCount) noexcept
+    {
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            const uint32_t cur = qtd->token;
+            if ((cur & kQtdTokenHalted) != 0U) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort qTD unlink cleanup
+                (void)unlinkAndQuiesceAsyncQtd();
+                return EhciStatus::TransferError;
+            }
+            if ((cur & kQtdTokenActive) == 0U) {
+                if ((cur & kQtdTokenErrorMask) != 0U) {
+                    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort qTD unlink cleanup
+                    (void)unlinkAndQuiesceAsyncQtd();
+                    return EhciStatus::TransferError;
+                }
+                const uint32_t residual = (cur >> 16U) & 0x7FFFU;
+                m_lastTransferredBytes  = (byteCount >= residual) ? (byteCount - residual) : 0U;
+                qh->nextQtd             = 1U;
+                return EhciStatus::Ok;
+            }
+#if !defined(__ESBMC__) && !defined(CPROVER) && (defined(__x86_64__) || defined(__i386__))
+            asm volatile("pause");
+#endif
+        }
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort qTD unlink cleanup
+        (void)unlinkAndQuiesceAsyncQtd();
+        return EhciStatus::Timeout;
+    }
+
     /// @brief Unlink the active `QTD` and confirm hardware release via `IAA` or schedule stop.
     /// @return True when hardware ownership ended cleanly; false latches `m_dmaFaulted`.
     /// @satisfies VICTORIOS-DRV-EHCI-003-05
@@ -360,6 +413,9 @@ private:
     /// @brief True when timeout/error quiescing failed and `DMA` reuse is blocked.
     /// @satisfies VICTORIOS-DRV-EHCI-003-05
     bool m_dmaFaulted { false };
+    /// @brief Actual byte count transferred by the last completed async `QTD`.
+    /// @satisfies VICTORIOS-DRV-EHCI-003-05
+    uint32_t m_lastTransferredBytes { 0U };
     /// @brief Initialisation state flag.
     bool m_initialized { false };
 };

@@ -76,3 +76,31 @@ TEST(Wsbc, CanonicalMap)
     bytes.at(bytes.find(", ") + 1) = '\t';
     EXPECT_THROW(wsbc::Runtime { bytes }, std::runtime_error);
 }
+
+/// Reject missing entry CHARGE_ONE and uncharged loops at admission time.
+TEST(Wsbc, RejectsMissingEntryChargeAndUnchargedCycle)
+{
+    auto bytes = fixture("module1.wsbc");
+    // Locate the first instruction opcode in twice (CHARGE_ONE == 4, a=0, b=0).
+    const std::string pat { "\x04\x00\x00\x00\x00\x00\x00\x00\x00", 9U };
+    const std::size_t off = bytes.find(pat);
+    ASSERT_NE(off, std::string::npos);
+    // Replace entry CHARGE_ONE with a self-branch (op 5, target 0).
+    bytes[off] = 5;
+    EXPECT_THROW(wsbc::Runtime { bytes }, std::runtime_error);
+}
+
+/// Reject odd-length Map values and non-canonical bools at host boundary.
+TEST(Wsbc, RejectsOddMapAndNonCanonicalBool)
+{
+    wsbc::Runtime mapVm(fixture("map.wsbc"));
+    const wsbc::HostValue oddMap { wsbc::VmStorage {
+        9, 0, 0.0, {}, {}, { wsbc::HostValue { wsbc::VmStorage { 5, 0, 0.0, {}, { 1U }, {} } } } } };
+    const std::vector<wsbc::HostValue> oddArgs { oddMap };
+    EXPECT_EQ(std::get<1>(mapVm.invoke("map_keys", oddArgs).result), "invalid_data");
+
+    // Non-canonical bool (value 2) is rejected in batch/scalar checks.
+    const wsbc::HostValue badBool { wsbc::VmStorage { 3, 2, 0.0, {}, {}, {} } };
+    const std::vector<wsbc::HostValue> boolArgs { badBool };
+    EXPECT_EQ(std::get<1>(mapVm.invoke("map_keys", boolArgs).result), "invalid_data");
+}

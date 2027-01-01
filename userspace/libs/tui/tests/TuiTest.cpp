@@ -194,7 +194,8 @@ TEST(TuiKeyDecoderTest, DecodesVt100NavigationAndFuzzesMalformedStreams)
     // Bounded fuzz sweep across deterministic pseudo-random byte sequences.
     std::uint32_t state = 0x12345678U;
     for (int i = 0; i < 4096; ++i) {
-        state           = state * 1664525U + 1013904223U;
+        state = static_cast<std::uint32_t>(
+            (static_cast<std::uint64_t>(state) * 1664525ULL + 1013904223ULL) & 0xFFFFFFFFULL);
         const auto byte = static_cast<std::uint8_t>((state >> 24U) & 0xFFU);
         const auto ev   = dec.feedByte(byte, static_cast<std::uint64_t>(i));
         if (ev.has_value() && (ev->kind == tui::KeyKind::Char)) {
@@ -207,6 +208,19 @@ TEST(TuiKeyDecoderTest, DecodesVt100NavigationAndFuzzesMalformedStreams)
                 EXPECT_EQ(flushed->kind, tui::KeyKind::Escape);
         }
     }
+}
+
+TEST(TuiCanvasTest, FiltersEightBitAndUtf8C1Controls)
+{
+    tui::Canvas canvas(16U, 2U);
+    canvas.putCell(0, 0, "\x9B", tui::CellStyle {});
+    EXPECT_EQ(canvas.cellAt(0, 0).utf8[0], ' ');
+    canvas.putCell(1, 0, "\xC2\x9B", tui::CellStyle {});
+    EXPECT_EQ(canvas.cellAt(1, 0).utf8[0], ' ');
+    canvas.putCell(2, 0, "\x1B]", tui::CellStyle {});
+    EXPECT_EQ(canvas.cellAt(2, 0).utf8[0], ' ');
+    canvas.putClippedText(0, 1, 8, "ok\x9B\xC2\x9D!", tui::CellStyle {});
+    EXPECT_EQ(canvas.rowText(1).substr(0U, 5U), "ok  !");
 }
 
 TEST(TuiSessionTest, TracksSignalsAndRestoresGracefullyOnNonTty)

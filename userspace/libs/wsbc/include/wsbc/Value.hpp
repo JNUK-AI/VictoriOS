@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -26,18 +27,18 @@ using VmStorage
 /// @satisfies VICTORIOS-WSBC-120
 struct VmValue final {
 public:
-    /// @brief Construct one default integer value.
+    /// @brief Construct one default integer value sharing immutable empty storage.
     /// @satisfies VICTORIOS-WSBC-120
     VmValue()
-        : storage_ { 0, 0, 0.0, {}, {}, {} }
+        : storage_ { defaultStorage() }
     {
     }
 
-    /// @brief Construct one value by moving ordered storage.
+    /// @brief Construct one value by moving ordered storage into shared immutable ownership.
     /// @satisfies VICTORIOS-WSBC-120
     /// @param storage Storage.
     explicit VmValue(VmStorage storage)
-        : storage_ { std::move(storage) }
+        : storage_ { std::make_shared<const VmStorage>(std::move(storage)) }
     {
     }
 
@@ -46,13 +47,23 @@ public:
     /// @return A reference valid for the lifetime of this value.
     const VmStorage& storage() const
     {
-        return storage_;
+        return *storage_;
     }
 
 private:
-    /// Ordered tag, number, floating-point, text, byte, and child storage.
+    /// @brief Return shared immutable storage for default-constructed integer zero.
+    /// @return Shared pointer to constant default `VmStorage`.
     /// @satisfies VICTORIOS-WSBC-120
-    VmStorage storage_;
+    static const std::shared_ptr<const VmStorage>& defaultStorage()
+    {
+        static const std::shared_ptr<const VmStorage> kDefault { std::make_shared<const VmStorage>(
+            0, 0, 0.0, std::u16string {}, std::vector<std::uint8_t> {}, std::vector<VmValue> {}) };
+        return kDefault;
+    }
+
+    /// Shared immutable tag, number, floating-point, text, byte, and child storage.
+    /// @satisfies VICTORIOS-WSBC-120
+    std::shared_ptr<const VmStorage> storage_;
 };
 
 /// @brief Build one immutable text value storing exact `UTF-16` code units.

@@ -190,6 +190,10 @@ extern "C" __attribute__((weak)) int posix_memalign(void** memptr, size_t alignm
 /// @satisfies POSIX-2024-C17-001-114
 extern "C" __attribute__((weak)) void* aligned_alloc(size_t alignment, size_t size)
 {
+    if ((alignment == 0U) || ((alignment & (alignment - 1U)) != 0U)) {
+        errno = EINVAL;
+        return nullptr;
+    }
     void* out    = nullptr;
     const int rc = posix_memalign(&out, alignment < sizeof(void*) ? sizeof(void*) : alignment, size);
     if (rc != 0) {

@@ -112,6 +112,14 @@ TEST(SecurityPostureTest, RejectsInvalidKeysValuesAndRamBounds)
     EXPECT_FALSE(victorios::sys::SecurityPostureParser::parse(toSpan("host_ram_mb = \n"), out));
     EXPECT_FALSE(victorios::sys::SecurityPostureParser::parse(
         toSpan("posture = critical_infrastructure\nhost_ram_mb = 2048\n"), out));
+    EXPECT_FALSE(victorios::sys::SecurityPostureParser::parse(
+        toSpan("posture = critical_infrastructure\nrequire_tpm2 = false\n"), out));
+    EXPECT_FALSE(victorios::sys::SecurityPostureParser::parse(
+        toSpan("posture = critical_infrastructure\nrequire_signed_exec = false\n"), out));
+    EXPECT_FALSE(victorios::sys::SecurityPostureParser::parse(
+        toSpan("posture = critical_infrastructure\nsecurity_profile = baseline\n"), out));
+    EXPECT_FALSE(victorios::sys::SecurityPostureParser::parse(
+        toSpan("posture = internet_service\nfirewall_mode = permissive\n"), out));
 }
 
 TEST(SecurityPostureTest, DerivesRedundancyDefaultsPerPosture)

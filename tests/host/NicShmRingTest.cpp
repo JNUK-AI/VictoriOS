@@ -33,6 +33,21 @@ TEST(NicShmRingTest, PushesPopsAndEnforcesStaticBounds)
     // Inject corrupt length and verify drop rejection.
     ring.slots[ring.tail].length = victorios::net::kNicShmMaxFrameBytes + 10U;
     EXPECT_FALSE(victorios::net::ringPopFrame(ring, out, sizeof(out), outLen));
+
+    // Verify rejection when frame length exceeds caller buffer capacity.
+    ASSERT_TRUE(victorios::net::ringPushFrame(ring, frame, sizeof(frame)));
+    uint8_t tiny[2] {};
+    EXPECT_FALSE(victorios::net::ringPopFrame(ring, tiny, sizeof(tiny), outLen));
+    EXPECT_EQ(outLen, 0U);
+
+    // Verify out-of-range shared head/tail cursors fail closed without indexing out of bounds.
+    ring.head = victorios::net::kNicShmRingSlots;
+    EXPECT_FALSE(victorios::net::ringPushFrame(ring, frame, sizeof(frame)));
+    EXPECT_FALSE(victorios::net::ringPopFrame(ring, out, sizeof(out), outLen));
+    ring.head = 0U;
+    ring.tail = victorios::net::kNicShmRingSlots + 3U;
+    EXPECT_FALSE(victorios::net::ringPushFrame(ring, frame, sizeof(frame)));
+    EXPECT_FALSE(victorios::net::ringPopFrame(ring, out, sizeof(out), outLen));
 }
 
 } // namespace

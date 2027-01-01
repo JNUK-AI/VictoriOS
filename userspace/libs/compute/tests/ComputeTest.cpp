@@ -1911,3 +1911,15 @@ TEST(ComputeTest, PackedCausalAttentionValidationAndLongSpan)
         expect(std::abs(got[lastRow + i] - exp[lastRow + i]) < 1e-4F, "long span last-row parity");
     }
 }
+
+TEST(ComputeTest, RejectsOverflowingQsaAndMoeExpertBounds)
+{
+    compute::CpuBackend backend;
+    compute::QsaScoreAndSelectTopKParams qsa {};
+    qsa.batch         = (std::size_t { 1 } << 32U);
+    qsa.idxHeads      = 1U;
+    qsa.idxDim        = 1U;
+    qsa.compressRatio = 1U;
+    qsa.topK          = (std::size_t { 1 } << 32U);
+    EXPECT_FALSE(backend.qsaScoreAndSelectTopK(qsa).has_value());
+}

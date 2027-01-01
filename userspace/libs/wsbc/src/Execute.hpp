@@ -79,9 +79,11 @@ inline void vmExecAluOp(const BcModule& mod, std::int64_t& budgetLeft, const BcI
 /// @brief Construct one sum-type variant value on the operand stack.
 /// @satisfies VICTORIOS-WSBC-140
 /// @param mod Verified module.
+/// @param budgetLeft Remaining allowance.
 /// @param ins Current instruction.
 /// @param stack Stack.
-inline void vmPushVariant(const BcModule& mod, const BcInstr& ins, std::vector<VmValue>& stack)
+inline void vmPushVariant(
+    const BcModule& mod, std::int64_t& budgetLeft, const BcInstr& ins, std::vector<VmValue>& stack)
 {
     const std::string& tn { mod.types[ins.a].first };
     VmStorage storage { 8, 0, 0.0, {}, {}, {} };
@@ -100,6 +102,7 @@ inline void vmPushVariant(const BcModule& mod, const BcInstr& ins, std::vector<V
     std::get<1>(storage)
         = static_cast<std::int64_t>((static_cast<std::uint64_t>(hp) << 32U) | static_cast<std::uint64_t>(ins.b));
     if (hp) {
+        vmCharge(budgetLeft);
         std::get<5>(storage).push_back(std::move(stack.back()));
         stack.pop_back();
     }
@@ -113,7 +116,7 @@ inline void vmPushVariant(const BcModule& mod, const BcInstr& ins, std::vector<V
 /// @param stack Operand stack.
 inline void buildSequence(std::int64_t& budgetLeft, const BcInstr& ins, std::vector<VmValue>& stack)
 {
-    vmChargeN(budgetLeft, static_cast<std::uint64_t>(ins.b * static_cast<std::uint32_t>(ins.op == 22U)));
+    vmChargeN(budgetLeft, static_cast<std::uint64_t>(ins.b));
     VmStorage storage { 6 + static_cast<int>(ins.op == 27U), 0, 0.0, {}, {}, {} };
     std::get<5>(storage).resize(ins.b);
     for (std::uint32_t i { ins.b }; i > 0U; --i) {
@@ -134,7 +137,7 @@ inline void vmExecCompOp(const BcModule& mod, std::int64_t& budgetLeft, const Bc
     std::vector<VmValue>& locals, std::vector<VmValue>& stack)
 {
     if (ins.op == 29U) {
-        vmPushVariant(mod, ins, stack);
+        vmPushVariant(mod, budgetLeft, ins, stack);
         return;
     }
     static const std::set<std::uint8_t> kBuildOps { 22U, 27U };

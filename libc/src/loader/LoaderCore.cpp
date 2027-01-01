@@ -273,8 +273,8 @@ bool validateDynamicTableBounds(
     return dyn.neededCount == 0U;
 }
 
-/// @brief Fill one object symbol view after verifying dynamic table bounds inside `PT_LOAD`. @satisfies
-/// VICTORIOS-ELF-001-20
+/// @brief Fill one object symbol view after verifying dynamic table bounds inside `PT_LOAD`.
+/// @satisfies VICTORIOS-ELF-001-20
 bool fillSymbolView(const victorios::libc::loader::LoadedObjectInfo* info, uint64_t bias, const elf::DynamicInfo& dyn,
     elf::ObjectSymbolView& out) noexcept
 {
@@ -282,28 +282,30 @@ bool fillSymbolView(const victorios::libc::loader::LoadedObjectInfo* info, uint6
     out.loadBias = bias;
     if (info == nullptr || !validateDynamicTableBounds(info, dyn))
         return false;
-    if (dyn.hashTab == 0ULL || dyn.strTab == 0ULL || dyn.symTab == 0ULL)
+    const bool useGnu  = (dyn.hashTab == 0ULL);
+    const uint64_t hVa = useGnu ? dyn.gnuHashTab : dyn.hashTab;
+    if (dyn.strTab == 0ULL || dyn.symTab == 0ULL || hVa == 0ULL)
         return true;
-    if (!isRangeInLoadedSegments(info, dyn.hashTab, 8ULL, false))
+    if (!isRangeInLoadedSegments(info, hVa, useGnu ? 16ULL : 8ULL, false))
         return false;
-    const auto* hashPtr        = __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(bias + dyn.hashTab));
-    const uint32_t bucketCount = readU32(hashPtr, 0U);
-    const uint32_t chainCount  = readU32(hashPtr, 4U);
-    if (bucketCount == 0U || chainCount == 0U)
+    const auto* hp = __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(bias + hVa));
+    size_t hBytes  = 0U;
+    uint32_t syms  = 0U;
+    if (useGnu) {
+        if (!elf::SymbolHash::measureGnuHashBounds(hp, kStrTabSpanMax, hBytes, syms))
+            return false;
+    } else if (readU32(hp, 0U) == 0U || (syms = readU32(hp, 4U)) == 0U) {
         return true;
-    const uint64_t hashTotal
-        = 8ULL + static_cast<uint64_t>(bucketCount) * 4ULL + static_cast<uint64_t>(chainCount) * 4ULL;
-    const uint64_t symTotal = static_cast<uint64_t>(chainCount) * sizeof(elf::Elf64Symbol);
-    if (!isRangeInLoadedSegments(info, dyn.hashTab, hashTotal, false)
-        || !isRangeInLoadedSegments(info, dyn.symTab, symTotal, false))
+    } else {
+        hBytes = 8U + static_cast<size_t>(readU32(hp, 0U)) * 4U + static_cast<size_t>(syms) * 4U;
+    }
+    const uint64_t sBytes = static_cast<uint64_t>(syms) * sizeof(elf::Elf64Symbol);
+    if (!isRangeInLoadedSegments(info, hVa, hBytes, false) || !isRangeInLoadedSegments(info, dyn.symTab, sBytes, false))
         return false;
-    out.hashBytes = victorios::types::Span<const uint8_t>(hashPtr, static_cast<size_t>(hashTotal));
-    out.strTab    = victorios::types::Span<const uint8_t>(
-        __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(bias + dyn.strTab)),
-        static_cast<size_t>(dyn.strSize));
-    out.symTab = victorios::types::Span<const uint8_t>(
-        __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(bias + dyn.symTab)), static_cast<size_t>(symTotal));
-    out.gnuHash = false;
+    const auto* sp = __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(bias + dyn.strTab));
+    const auto* yp = __builtin_bit_cast(const uint8_t*, static_cast<uintptr_t>(bias + dyn.symTab));
+    out = { { hp, hBytes }, { sp, static_cast<size_t>(dyn.strSize) }, { yp, static_cast<size_t>(sBytes) }, bias,
+        useGnu };
     return true;
 }
 

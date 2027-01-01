@@ -295,6 +295,9 @@ bool unloadObject(uint32_t tableIndex) noexcept;
 /// @brief Open a shared object file via standard search paths.
 int openSharedObjectFile(const char* path) noexcept;
 
+/// @brief Enforce mount writability and optional `.verity` Merkle verification on a `dlopen` image.
+bool verifyDlopenImagePolicy(const char* resolvedPath, const uint8_t* imageBytes, size_t imageSize) noexcept;
+
 /// @brief Map loadable segments of a shared object buffer into memory.
 bool mapSharedObjectSegments(const uint8_t* buffer, const victorios::elf::Elf64ProgramHeader* phdrs, uint16_t phnum,
     const ScannedPhdrs& scan, uint64_t& outBias) noexcept;

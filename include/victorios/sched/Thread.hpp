@@ -184,6 +184,20 @@ struct ThreadControlBlock {
     bool execVerified { false };
     /// @brief Expected `SHA-256` digest for the next armed `ExecImage`.
     uint8_t expectedExecDigest[32] {};
+    /// @brief Active irrevocable pledge promise bitmask (`0x3FF` before narrowing).
+    uint32_t pledgeAllowedMask { 0x3FFU };
+    /// @brief Active irrevocable capability-rights transfer ceiling.
+    uint32_t pledgeCapRightsCeiling { 0xFFFFFFFFU };
+    /// @brief True once `SyscallNumber::Pledge` locked this thread against widening.
+    bool pledgeLocked { false };
+    /// @brief Per-thread `EDAC` `strict_trap` tracker slot indices awaiting `#DB` re-seal.
+    uint32_t edacStepSlots[8] {};
+    /// @brief Per-thread `EDAC` `strict_trap` virtual addresses awaiting `#DB` re-seal.
+    uint64_t edacStepVirts[8] {};
+    /// @brief Active entry count inside `edacStepSlots` and `edacStepVirts`.
+    uint8_t edacStepCount { 0U };
+    /// @brief True when user `RFLAGS.TF` was already set before opening the step window.
+    bool edacStepUserHadTf { false };
     /// @brief 512-byte `FXSAVE` / `FXRSTOR` state area aligned to 16 bytes.
     alignas(16) uint8_t fxState[512] {};
 };

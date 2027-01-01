@@ -259,9 +259,9 @@ public:
         if (!canChangeInodeOwner(inode, uid, gid, creds))
             return victorios::abi::kErrPerm;
         if (uid != 0xFFFFFFFFU)
-            inode.uid = static_cast<uint16_t>(uid & 0xFFFFU);
+            inode.uid = uid;
         if (gid != 0xFFFFFFFFU)
-            inode.gid = static_cast<uint16_t>(gid & 0xFFFFU);
+            inode.gid = gid;
         if (((uid != 0xFFFFFFFFU) || (gid != 0xFFFFFFFFU))
             && ((static_cast<unsigned int>(inode.mode) & static_cast<unsigned int>(kExt2ModeTypeMask)) == kExt2ModeReg))
             inode.mode &= static_cast<unsigned int>(

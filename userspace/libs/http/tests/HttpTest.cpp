@@ -354,3 +354,16 @@ TEST(HttpTest, ChunkedKeepAliveAndCorsHeaders)
 {
     testChunkedKeepAliveAndCorsHeaders();
 }
+
+TEST(HttpTest, RejectsTargetCtlLeadingChunkWsAndReservedExtraHeaders)
+{
+    EXPECT_FALSE(http::parseRequest("GET /ok\x1b HTTP/1.1\r\nHost: localhost\r\n\r\n").has_value());
+    EXPECT_FALSE(http::parseRequest("POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n 4\r\ntest\r\n0\r\n\r\n")
+            .has_value());
+    http::ResponseWriter writer;
+    const http::Header bad[1] { { "Content-Length", "999" } };
+    EXPECT_FALSE(writer.writeResponse(http::StatusCode::Ok, "text/plain", "hi", bad).has_value());
+    http::ResponseWriter sseWriter;
+    const http::Header badCc[1] { { "Cache-Control", "public" } };
+    EXPECT_FALSE(sseWriter.commitEventStreamHeaders(badCc).has_value());
+}

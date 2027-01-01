@@ -162,6 +162,16 @@ package VictoriosEdacRequirements {
         doc /* The kernel EDAC runtime shall re-seal idle writable ColdSeal pages cleanly across kernel writes and process forks. */
     }
 
+    requirement def <'VICTORIOS-EDAC-003-09'> KernelEdacRuntimeAndTelemetryLeaf09 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The kernel EDAC runtime shall defer background re-sealing while a thread holds that slot inside its step window. */
+    }
+
     requirement def <'VICTORIOS-EDAC-004'> UefiPreBootRamScreeningAndPersistentQuarantine {
         @NormativeRef {
             'standard' = "UEFI 2.10";

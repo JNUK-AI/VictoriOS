@@ -19,6 +19,11 @@ static bool exceedsNprocLimit(const victorios::sys::ProcessEntry& proc) noexcept
     return live >= nprocLimit;
 }
 
+namespace victorios::posix {
+/// @brief Clone sandbox rules from `parentPid` to `childPid` and synchronise with `vfs.elf`.
+void cloneSandboxWithVfs(uint32_t vfsEp, int32_t parentPid, int32_t childPid) noexcept;
+} // namespace victorios::posix
+
 /// @brief Clone inherited POSIX message queue and semaphore reference counts for a forked child.
 /// @param childProc Newly created child process entry.
 /// @satisfies VICTORIOS-SRV-POSIX-001-17
@@ -77,6 +82,7 @@ static void handleFork(RequestContext& ctx) noexcept
         childProc->forkBindToken = bindToken;
         updateTablePipeRefs(childProc->fds, true);
         cloneChildIpcRefs(*childProc);
+        victorios::posix::cloneSandboxWithVfs(st.activeVfsEp, parentPid, childPid);
     }
     ctx.rep.regs[0] = static_cast<uint64_t>(childPid);
     ctx.rep.regs[1] = bindToken;

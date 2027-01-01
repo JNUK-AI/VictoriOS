@@ -340,6 +340,16 @@ package JsonRequirements {
         doc /* The ConstraintMask module in json shall implement assigned library symbols for group 08. */
     }
 
+    requirement def <'JSON-005-09'> ConstraintSchemaJSON005Leaf09 {
+        @NormativeRef {
+            'standard' = "RFC 8259";
+            volume = "IETF RFC";
+            clause = "§7 Strings";
+            normType = "shall";
+        }
+        doc /* The ConstraintSchema module in json shall decode escaped object keys and Unicode scalars safely. */
+    }
+
     requirement def <'JSON-003-03'> SchemaJSON003Leaf03 {
         @NormativeRef {
             'standard' = "RFC 8259";
@@ -770,6 +780,25 @@ package JsonVerification {
         }
         objective {
             verify requirement req : ConstraintMaskJSON005Leaf08;
+        }
+    }
+
+    verification def TraceJSON00509 {
+        doc /* Traces leaf requirement JSON-005-09 to userspace/libs/json/src/ConstraintSchema.cpp. */
+        @VerificationTrace {
+            requirementId = "JSON-005-09";
+            parentRequirementId = "JSON-005";
+            subsystem = "json";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/json/src/ConstraintSchema.cpp";
+            smtProof = "userspace/libs/json/verification/smt/json_proof.py";
+            bmcProof = "";
+            tlaModel = "userspace/libs/json/verification/tla/JsonConstraint.tla";
+            runtimeTest = "userspace/libs/json/tests/JsonTest.cpp";
+        }
+        objective {
+            verify requirement req : ConstraintSchemaJSON005Leaf09;
         }
     }
 

@@ -314,13 +314,6 @@ inline void flowControl(const BcModule& mod, std::size_t fnIdx, std::size_t pc, 
     }
     successors.emplace_back(ins.a, next);
     successors.emplace_back(pc + 1U, next);
-    if (pc > 0U) {
-        if (instrs[pc - 1U].op == 30U) {
-            const std::size_t edge { static_cast<std::size_t>(ins.op == 6U) };
-            std::map<std::uint32_t, std::uint32_t>& facts { std::get<2>(successors[edge].second) };
-            facts[instrs[pc - 1U].a] = instrs[pc - 1U].b;
-        }
-    }
 }
 
 /// @brief Classify a checked instruction.
@@ -410,6 +403,151 @@ inline FlowState intersectStates(const FlowState& prior, const FlowState& incomi
     return merged;
 }
 
+/// @brief Compute the set of instruction indices targeted by explicit jump opcodes.
+/// @satisfies VICTORIOS-WSBC-138
+/// @param instrs Instruction list for one function.
+/// @return Boolean vector indexed by program counter.
+inline std::vector<bool> computeJumpTargets(const std::vector<BcInstr>& instrs)
+{
+    std::vector<bool> targets(instrs.size(), false);
+    for (const BcInstr& ins : instrs) {
+        if ((ins.op >= 5U) && (ins.op <= 7U) && (ins.a < instrs.size())) {
+            targets[ins.a] = true;
+        }
+    }
+    return targets;
+}
+
+/// @brief Push one uncharged successor edge during cycle detection.
+/// @satisfies VICTORIOS-WSBC-138
+/// @param target Successor program counter.
+/// @param color Node visitation states (`0`=new, `1`=active, `2`=done).
+/// @param dfs Explicit iterative traversal stack.
+/// @return True when `target` closes an uncharged control-flow cycle.
+inline bool visitUnchargedEdge(
+    std::size_t target, const std::vector<std::uint8_t>& color, std::vector<std::pair<std::size_t, bool>>& dfs)
+{
+    if (color[target] == 1U) {
+        return true;
+    }
+    if (color[target] == 0U) {
+        dfs.emplace_back(target, false);
+    }
+    return false;
+}
+
+/// @brief Push all uncharged outgoing edges from instruction `pc` during cycle detection.
+/// @satisfies VICTORIOS-WSBC-138
+/// @param instrs Verified instruction list.
+/// @param pc Current program counter.
+/// @param color Node visitation states (`0`=new, `1`=active, `2`=done).
+/// @param dfs Explicit iterative traversal stack.
+/// @return True when any outgoing edge closes an uncharged cycle.
+inline bool pushUnchargedEdges(const std::vector<BcInstr>& instrs, std::size_t pc,
+    const std::vector<std::uint8_t>& color, std::vector<std::pair<std::size_t, bool>>& dfs)
+{
+    const BcInstr& ins { instrs[pc] };
+    if ((ins.op == 4U) || (ins.op == 8U)) {
+        return false;
+    }
+    if (ins.op == 5U) {
+        return visitUnchargedEdge(ins.a, color, dfs);
+    }
+    if ((ins.op == 6U) || (ins.op == 7U)) {
+        return visitUnchargedEdge(ins.a, color, dfs) || visitUnchargedEdge(pc + 1U, color, dfs);
+    }
+    return ((pc + 1U) < instrs.size()) && visitUnchargedEdge(pc + 1U, color, dfs);
+}
+
+/// @brief Reject any control-flow cycle that avoids `CHARGE_ONE` (`op == 4U`).
+/// @satisfies VICTORIOS-WSBC-138
+/// @param instrs Verified instruction list.
+/// @return True when a cycle exists without executing `CHARGE_ONE`.
+inline bool hasUnchargedCycle(const std::vector<BcInstr>& instrs)
+{
+    std::vector<std::uint8_t> color(instrs.size(), 0U);
+    std::vector<std::pair<std::size_t, bool>> dfs { { 0U, false } };
+    while (!dfs.empty()) {
+        const std::pair<std::size_t, bool> frame { dfs.back() };
+        dfs.pop_back();
+        const std::size_t pc { frame.first };
+        if (frame.second) {
+            color[pc] = 2U;
+            continue;
+        }
+        if (color[pc] != 0U) {
+            continue;
+        }
+        color[pc] = 1U;
+        dfs.emplace_back(pc, true);
+        if (pushUnchargedEdges(instrs, pc, color, dfs)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// @brief Track merged flow states, reachability flags, and pending worklist indices.
+/// @satisfies VICTORIOS-WSBC-138
+struct FlowWorkState {
+    /// @brief Per-instruction merged flow states indexed by program counter.
+    std::vector<FlowState> states;
+    /// @brief Per-instruction reachability flags indexed by program counter.
+    std::vector<bool> reach;
+    /// @brief Pending program counter indices awaiting abstract stepping.
+    std::vector<std::size_t> work;
+};
+
+/// @brief Apply `IS_TAG` refinement to the matching branch edge when not entered via jump.
+/// @satisfies VICTORIOS-WSBC-138
+/// @param instrs Verified instruction list.
+/// @param isJumpTarget Flags indicating PCs targeted by jumps.
+/// @param pc Current branch program counter.
+/// @param edges Outgoing branch edges updated in place.
+inline void applyBranchTagRefinement(const std::vector<BcInstr>& instrs, const std::vector<bool>& isJumpTarget,
+    std::size_t pc, std::vector<std::pair<std::size_t, FlowState>>& edges)
+{
+    const BcInstr& curIns { instrs[pc] };
+    const bool canRefine { ((curIns.op == 6U) || (curIns.op == 7U)) && (pc > 0U) && !isJumpTarget[pc]
+        && (instrs[pc - 1U].op == 30U) && (edges.size() == 2U) };
+    if (canRefine) {
+        const std::size_t edge { static_cast<std::size_t>(curIns.op == 6U) };
+        std::get<2>(edges[edge].second)[instrs[pc - 1U].a] = instrs[pc - 1U].b;
+    }
+}
+
+/// @brief Merge outgoing abstract edges into the worklist state, validating targets and stack depth.
+/// @satisfies VICTORIOS-WSBC-138
+/// @param instrCount Total instructions in function.
+/// @param maxStack Declared maximum stack height.
+/// @param edges Outgoing `(target, state)` edges.
+/// @param flow Mutable worklist state.
+/// @param err Failure diagnostic populated on rejection.
+/// @return True when all edges merged cleanly.
+inline bool mergeFlowEdges(std::size_t instrCount, std::uint32_t maxStack,
+    const std::vector<std::pair<std::size_t, FlowState>>& edges, FlowWorkState& flow, std::string& err)
+{
+    for (const std::pair<std::size_t, FlowState>& edge : edges) {
+        const std::size_t target { edge.first };
+        if ((target >= instrCount) || (std::get<0>(edge.second).size() > maxStack))
+            return rejectModule(err, "invalid target or maxStack exceeded");
+        if (!flow.reach[target]) {
+            flow.states[target] = edge.second;
+            flow.reach[target]  = true;
+            flow.work.push_back(target);
+            continue;
+        }
+        if (std::get<0>(flow.states[target]) != std::get<0>(edge.second))
+            return rejectModule(err, "incompatible stack types at merge");
+        FlowState merged { intersectStates(flow.states[target], edge.second) };
+        const bool changed { merged != flow.states[target] };
+        flow.states[target] = std::move(merged);
+        if (changed)
+            flow.work.push_back(target);
+    }
+    return true;
+}
+
 /// @brief Interpret every reachable instruction and reject invalid or dead flow.
 /// @satisfies VICTORIOS-WSBC-138
 /// @param mod Verified module.
@@ -420,43 +558,29 @@ inline bool verifyReachAndRefinement(const BcModule& mod, std::size_t fnIdx, std
 {
     const decltype(mod.funcs)::value_type& fn { mod.funcs[fnIdx] };
     const std::vector<BcInstr>& instrs { std::get<6>(fn) };
-    std::vector<FlowState> states(instrs.size());
-    std::vector<bool> reach(instrs.size(), false);
-    std::vector<std::size_t> work { 0U };
+    if (instrs.empty() || (instrs[0U].op != 4U))
+        return rejectModule(err, "missing entry CHARGE_ONE");
+    const std::vector<bool> isJumpTarget { computeJumpTargets(instrs) };
+    FlowWorkState flow { std::vector<FlowState>(instrs.size()), std::vector<bool>(instrs.size(), false), { 0U } };
     for (std::size_t i { 0U }; i < std::get<3>(fn).size(); ++i) {
         if (std::get<3>(fn)[i].second == 0U)
-            std::get<1>(states[0]).insert(static_cast<std::uint32_t>(i));
+            std::get<1>(flow.states[0]).insert(static_cast<std::uint32_t>(i));
     }
-    reach[0U] = true;
-    while (!work.empty()) {
-        const std::size_t pc { work.back() };
-        work.pop_back();
+    flow.reach[0U] = true;
+    while (!flow.work.empty()) {
+        const std::size_t pc { flow.work.back() };
+        flow.work.pop_back();
         std::tuple<std::vector<std::pair<std::size_t, FlowState>>, std::string> stepped;
-        stepFlowInstruction(mod, fnIdx, pc, states[pc], stepped);
+        stepFlowInstruction(mod, fnIdx, pc, flow.states[pc], stepped);
         if (!std::get<1>(stepped).empty())
             return rejectModule(err, std::get<1>(stepped));
-        for (std::pair<std::size_t, FlowState>& edge : std::get<0>(stepped)) {
-            const std::size_t target { edge.first };
-            if (((target >= instrs.size()) + (std::get<0>(edge.second).size() > std::get<2>(fn))) != 0)
-                return rejectModule(err, "invalid target or maxStack exceeded");
-            if (!reach[target]) {
-                states[target] = std::move(edge.second);
-                reach[target]  = true;
-                work.push_back(target);
-                continue;
-            }
-            if (std::get<0>(states[target]) != std::get<0>(edge.second))
-                return rejectModule(err, "incompatible stack types at merge");
-            FlowState merged { intersectStates(states[target], edge.second) };
-            const bool changed { merged != states[target] };
-            states[target] = std::move(merged);
-            if (changed)
-                work.push_back(target);
-        }
+        applyBranchTagRefinement(instrs, isJumpTarget, pc, std::get<0>(stepped));
+        if (!mergeFlowEdges(instrs.size(), std::get<2>(fn), std::get<0>(stepped), flow, err))
+            return false;
     }
-    if (std::find(reach.begin(), reach.end(), false) != reach.end())
+    if (std::find(flow.reach.begin(), flow.reach.end(), false) != flow.reach.end())
         return rejectModule(err, "unreachable instruction detected");
-    return true;
+    return hasUnchargedCycle(instrs) ? rejectModule(err, "uncharged control-flow cycle") : true;
 }
 
 /// @brief Verify declarations, function headers, calls, and typed control flow.

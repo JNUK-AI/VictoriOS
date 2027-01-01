@@ -127,9 +127,11 @@ int xcu_printf(int argc, char** argv)
                 char spec[32];
                 size_t si  = 0U;
                 spec[si++] = '%';
-                while (*p != '\0' && si + 2U < sizeof(spec) && (strchr("-+ #0.123456789", *p) != NULL)) {
+                while (*p != '\0' && si + 5U < sizeof(spec) && (strchr("-+ #0.123456789", *p) != NULL)) {
                     spec[si++] = *p++;
                 }
+                if (*p == '\0')
+                    break;
                 char conv       = *p;
                 const char* val = (argIdx < argc) ? argv[argIdx++] : "";
                 if (conv == 's') {
@@ -425,11 +427,11 @@ int xcu_tsort(int argc, char** argv)
                 v = k;
         }
         if (u < 0 && nNodes < 128) {
-            strcpy(nodes[nNodes], tok1);
+            (void)snprintf(nodes[nNodes], sizeof(nodes[nNodes]), "%s", tok1);
             u = nNodes++;
         }
         if (v < 0 && nNodes < 128) {
-            strcpy(nodes[nNodes], tok2);
+            (void)snprintf(nodes[nNodes], sizeof(nodes[nNodes]), "%s", tok2);
             v = nNodes++;
         }
         if (u >= 0 && v >= 0 && u != v && !adj[u][v]) {

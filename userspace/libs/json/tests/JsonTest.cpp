@@ -602,4 +602,31 @@ TEST(JsonHistory, DiagnosticUnits)
     ASSERT_FALSE(other);
     EXPECT_EQ(historyPosition(invalid, other.error()), 5U);
 }
+
+TEST(JsonSecurity, RejectsHugeSchemaBoundsCyclesOneOfAndInvalidUtf8)
+{
+    const auto hugeSchema = json::parse(R"({"type":"string","minLength":1e30})");
+    ASSERT_TRUE(hugeSchema.has_value());
+    const auto strVal = json::parse(R"("hi")");
+    ASSERT_TRUE(strVal.has_value());
+    EXPECT_FALSE(json::validate(*strVal, *hugeSchema).has_value());
+
+    const auto cyclicSchema = json::parse(R"({"$defs":{"a":{"$ref":"#/$defs/a"}},"$ref":"#/$defs/a"})");
+    ASSERT_TRUE(cyclicSchema.has_value());
+    EXPECT_FALSE(json::JsonConstraint::fromSchema(*cyclicSchema).has_value());
+
+    const auto oneOfSchema = json::parse(R"({"oneOf":[{"type":"string"},{"type":"integer"}]})");
+    ASSERT_TRUE(oneOfSchema.has_value());
+    EXPECT_FALSE(json::JsonConstraint::fromSchema(*oneOfSchema).has_value());
+
+    const auto escKeySchema
+        = json::parse(R"({"type":"object","properties":{"role":{"const":"user"}},"additionalProperties":false})");
+    ASSERT_TRUE(escKeySchema.has_value());
+    const auto escConstraint = json::JsonConstraint::fromSchema(*escKeySchema);
+    ASSERT_TRUE(escConstraint.has_value());
+
+    EXPECT_FALSE(json::parse("\"\xFF\"").has_value());
+    EXPECT_NE(json::Value(static_cast<std::int64_t>(9007199254740993LL)), json::Value(9007199254740992.0));
+    EXPECT_EQ(json::Value(static_cast<std::int64_t>(9007199254740992LL)), json::Value(9007199254740992.0));
+}
 }

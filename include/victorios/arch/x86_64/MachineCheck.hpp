@@ -13,6 +13,14 @@ inline constexpr uint32_t kMsrMcgCap = 0x00000179U;
 /// @satisfies VICTORIOS-ARCH-MCA-001-01
 inline constexpr uint32_t kMsrMcgStatus = 0x0000017AU;
 
+/// @brief `IA32_MCG_STATUS` restart instruction pointer valid bit (`RIPV`).
+/// @satisfies VICTORIOS-ARCH-MCA-001-01
+inline constexpr uint64_t kMcgStatusRipv = 1ULL << 0U;
+
+/// @brief `IA32_MCG_STATUS` machine-check in progress bit (`MCIP`).
+/// @satisfies VICTORIOS-ARCH-MCA-001-01
+inline constexpr uint64_t kMcgStatusMcip = 1ULL << 2U;
+
 /// @brief Base `MSR` index for bank 0 `IA32_MC0_CTL` (`+1` status, `+2` addr, `+3` misc).
 /// @satisfies VICTORIOS-ARCH-MCA-001-01
 inline constexpr uint32_t kMsrMcBankBase = 0x00000400U;
@@ -38,11 +46,11 @@ inline constexpr uint64_t kMciStatusUc = 1ULL << 61U;
 inline constexpr uint64_t kMciStatusMiscv = 1ULL << 59U;
 
 /// @brief `IA32_MCi_STATUS` address register valid bit (`ADDRV`, bit 58).
-/// @satisfies VICTORIOS-ARCH-MCA-001-01
+/// @satisfies VICTORIOS-ARCH-MCA-001-03
 inline constexpr uint64_t kMciStatusAddrv = 1ULL << 58U;
 
 /// @brief `IA32_MCi_STATUS` processor context corrupt bit (`PCC`, bit 57).
-/// @satisfies VICTORIOS-ARCH-MCA-001-01
+/// @satisfies VICTORIOS-ARCH-MCA-001-03
 inline constexpr uint64_t kMciStatusPcc = 1ULL << 57U;
 
 /// @brief High-level hardware fault domain decoded from an `MCA` error code.
@@ -215,7 +223,22 @@ template <typename Msr> bool scanMcaBanks(McaScanSummary& out) noexcept
     return out.validFaultCount > 0U;
 }
 
-/// @brief Native x86_64 `MSR` reader isolating raw `rdmsr` instructions (TCB).
+/// @brief Clear valid corrected error banks and drop `IA32_MCG_STATUS.MCIP`.
+/// @tparam Msr Provider exposing `readMsr` and `writeMsr`.
+/// @param bankCount Clamped number of `MCA` banks (`<= kMcaMaxBanks`).
+/// @satisfies VICTORIOS-ARCH-MCA-001-03
+template <typename Msr> void clearCorrectedMcaBanks(uint8_t bankCount) noexcept
+{
+    const uint8_t limit = bankCount > kMcaMaxBanks ? kMcaMaxBanks : bankCount;
+    for (uint8_t i = 0U; i < limit; ++i) {
+        const uint32_t statusMsr = kMsrMcBankBase + (static_cast<uint32_t>(i) * 4U) + 1U;
+        Msr::writeMsr(statusMsr, 0ULL);
+    }
+    const uint64_t mcgStat = Msr::readMsr(kMsrMcgStatus);
+    Msr::writeMsr(kMsrMcgStatus, mcgStat & ~kMcgStatusMcip);
+}
+
+/// @brief Native x86_64 `MSR` reader and writer isolating raw `rdmsr`/`wrmsr` instructions (TCB).
 /// @satisfies VICTORIOS-ARCH-MCA-001-03
 struct X86McaMsr final {
     /// @brief Read one 64-bit model-specific register via `rdmsr`.
@@ -231,6 +254,21 @@ struct X86McaMsr final {
 #else
         (void)msr;
         return 0ULL;
+#endif
+    }
+
+    /// @brief Write one 64-bit model-specific register via `wrmsr`.
+    /// @param msr Thirty-two-bit architectural `MSR` address.
+    /// @param val Sixty-four-bit value written into `(edx:eax)`.
+    static inline void writeMsr(uint32_t msr, uint64_t val) noexcept
+    {
+#if defined(__x86_64__) && (__STDC_HOSTED__ == 0)
+        const uint32_t lo = static_cast<uint32_t>(val);
+        const uint32_t hi = static_cast<uint32_t>(val >> 32U);
+        asm volatile("wrmsr" : : "a"(lo), "d"(hi), "c"(msr) : "memory");
+#else
+        (void)msr;
+        (void)val;
 #endif
     }
 };

@@ -422,6 +422,36 @@ package VictoriosRedundancyRequirements {
         doc /* The kernel reliability header shall declare voted VFS execution, quarantine, shutdown, and fault hooks. */
     }
 
+    requirement def <'VICTORIOS-REDUND-005-12'> LiveVotedVfsAndEdacContainmentLeaf12 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The VFS outbound replay log shall record leader calls, latch overflows, and reject mismatched follower replays. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-13'> LiveVotedVfsAndEdacContainmentLeaf13 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The VFS staged write log shall buffer voter block writes, overlay local reads, and compute summary digests. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-005-14'> LiveVotedVfsAndEdacContainmentLeaf14 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The voted VFS outbound unit shall acquire CAS locks, intercept downstream calls, and flush committed writes. */
+    }
+
     requirement def <'VICTORIOS-REDUND-006'> LiveBlkStandbyFailoverAndWatchdog {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";
@@ -610,6 +640,16 @@ package VictoriosRedundancyRequirements {
             normType = "shall";
         }
         doc /* The POSIX replica lifecycle module shall revoke worker slots, insert core capabilities, attach groups, and roll back. */
+    }
+
+    requirement def <'VICTORIOS-REDUND-007-11'> LivePosixStandbyAndReplayLeaf11 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-TCB";
+            volume = "Assurance Boundary";
+            clause = "VICTORIOS-TCB-005";
+            normType = "shall";
+        }
+        doc /* The POSIX replica runtime shall clear reply slices before running standby verification rounds. */
     }
 
     requirement def <'VICTORIOS-REDUND-004-12'> LiveVotedIpcAndStandbyRespawnLeaf12 {

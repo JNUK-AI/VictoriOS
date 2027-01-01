@@ -514,4 +514,12 @@ TEST(VshSecurity, ShellSkipsWorldWritableRcFile)
     std::filesystem::remove_all(dir);
 }
 
+TEST(VshSecurityTest, FunctionBreakDoesNotLeakToCallerLoop)
+{
+    vsh::Shell shell(vsh::defaultConfig());
+    const auto res = shell.executeString("fn inner() { break }; for x in [1, 2, 3] { inner; echo $x }");
+    ASSERT_TRUE(res.has_value()) << res.error().message;
+    EXPECT_EQ(res->toText(), "3");
+}
+
 } // namespace

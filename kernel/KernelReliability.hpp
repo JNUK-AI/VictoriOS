@@ -37,6 +37,11 @@ bool tryResolveEdacPageFault(
 /// @return True when handled for an active `EDAC` step window.
 bool handleEdacDebugStep(victorios::arch::x86_64::InterruptFrame* frame) noexcept;
 
+/// @brief Seal, shoot down, and re-encode every page in `cur`'s `strict_trap` step window (`IF=1`).
+/// @param cur Active thread whose step window drains.
+/// @return True when user code already had `RFLAGS.TF` set before entering the window.
+bool resealThreadEdacStepWindow(victorios::sched::ThreadControlBlock* cur) noexcept;
+
 /// @brief Execute one bounded background `EDAC` scrub pass inside the timer interrupt.
 void edacScrubTick() noexcept;
 
@@ -408,6 +413,12 @@ bool registerVotedVfsInScheduler() noexcept;
 /// @param cur Active caller thread.
 /// @return True when acquired within bounded ticks and spins.
 bool acquireVfsCasLock(bool isRoundLock, victorios::sched::ThreadControlBlock* cur) noexcept;
+
+/// @brief Flush all staged `BlkOp::WriteSectors` entries of winning slot `winSlot` to real `blk.elf`.
+/// @param cur Active caller thread (`posix.elf`).
+/// @param winSlot Winning physical replica slot index (`0..3`).
+/// @return Zero when every staged write succeeded, or negative kernel errno.
+int64_t flushVotedVfsStagedWrites(victorios::sched::ThreadControlBlock* cur, uint8_t winSlot) noexcept;
 
 /// @brief Intercept an outbound `drv.elf` or `blk.elf` IPC call from a replicated `vfs.elf` slot.
 /// @param cur Calling `vfs.elf` replica thread.

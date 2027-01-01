@@ -372,8 +372,8 @@ public:
 
         Ext2Inode sym {};
         sym.mode       = static_cast<uint16_t>(kExt2ModeLnk | 0x1FFU);
-        sym.uid        = static_cast<uint16_t>(creds.euid & 0xFFFFU);
-        sym.gid        = static_cast<uint16_t>(creds.egid & 0xFFFFU);
+        sym.uid        = creds.euid;
+        sym.gid        = creds.egid;
         sym.size       = static_cast<uint32_t>(target.size());
         sym.linksCount = 1U;
 
@@ -642,8 +642,8 @@ private:
         if (!creds.isRoot())
             createMode &= ~(victorios::sys::kModeSetUid | victorios::sys::kModeSetGid);
         created.mode       = static_cast<uint16_t>(kExt2ModeReg | (createMode & 0xFFFU));
-        created.uid        = static_cast<uint16_t>(creds.euid & 0xFFFFU);
-        created.gid        = static_cast<uint16_t>(creds.egid & 0xFFFFU);
+        created.uid        = creds.euid;
+        created.gid        = creds.egid;
         created.linksCount = 1U;
         if (!writeInodeRaw(childIno, created)) {
             freeInode(childIno, false);

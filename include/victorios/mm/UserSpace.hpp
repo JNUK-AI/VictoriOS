@@ -198,7 +198,8 @@ public:
         uint64_t userPml4Phys, uint64_t virtBase, uint64_t sizeBytes, ShootdownFn&& shootdownFn) const noexcept
     {
         uint64_t spanBytes = 0ULL;
-        if (!validateMmapWindow(userPml4Phys, virtBase, sizeBytes, spanBytes))
+        if (!validateMmapWindow(userPml4Phys, virtBase, sizeBytes, spanBytes)
+            || rangeHasRelroSealedLeaf(userPml4Phys, virtBase, spanBytes))
             return false;
         bool anyUnmapped = false;
         for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
@@ -234,7 +235,8 @@ public:
         if (outUnmappedPages != nullptr)
             *outUnmappedPages = 0ULL;
         uint64_t spanBytes = 0ULL;
-        if (!validateMmapWindow(userPml4Phys, virtBase, sizeBytes, spanBytes))
+        if (!validateMmapWindow(userPml4Phys, virtBase, sizeBytes, spanBytes)
+            || rangeHasRelroSealedLeaf(userPml4Phys, virtBase, spanBytes))
             return false;
 
         UnmapBatch batch {};
@@ -343,15 +345,28 @@ public:
     {
         uint64_t spanBytes = 0ULL;
         if ((physBase == 0ULL) || ((physBase & (kPageSize4K - 1ULL)) != 0ULL)
-            || !validateMmapWindow(userPml4Phys, virtBase, sizeBytes, spanBytes))
+            || !validateMmapWindow(userPml4Phys, virtBase, sizeBytes, spanBytes)
+            || rangeHasRelroSealedLeaf(userPml4Phys, virtBase, spanBytes))
             return false;
 
         const uint64_t flags = buildUserMmapFlags(writable, false, true, writable);
         for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
-            if (!mapRetainedSharedPage(userPml4Phys, virtBase + off, physBase + off, flags))
+            if (!mapRetainedSharedPage(userPml4Phys, virtBase + off, physBase + off, flags)) {
+                m_cow.rollbackNewUserRange(userPml4Phys, virtBase, off);
                 return false;
+            }
         }
         return true;
+    }
+
+    /// @brief Count existing leaf mappings inside `[virtBase, virtBase + spanBytes)`.
+    /// @param userPml4Phys Physical root PML4 of the user address space.
+    /// @param virtBase 4 kB-aligned starting virtual address.
+    /// @param spanBytes Page-aligned byte length to scan.
+    /// @return Count of mapped pages inside the range.
+    uint64_t countMappedLeaves(uint64_t userPml4Phys, uint64_t virtBase, uint64_t spanBytes) const noexcept
+    {
+        return m_cow.countMappedLeaves(userPml4Phys, virtBase, spanBytes);
     }
 
     /// @brief Map existing physical frames as `MAP_SHARED` pages from an explicit frame list.
@@ -364,18 +379,24 @@ public:
     bool mapSharedPhysArray(
         uint64_t userPml4Phys, const SharedPhysArraySpec& spec, ShootdownFn&& shootdownFn) const noexcept
     {
-        if (!validateSharedPhysArraySpec(userPml4Phys, spec))
+        if (!validateSharedPhysArraySpec(userPml4Phys, spec)
+            || rangeHasRelroSealedLeaf(userPml4Phys, spec.virtBase, spec.pageCount * kPageSize4K)) {
             return false;
-
+        }
         const uint64_t flags = buildUserMmapFlags(spec.writable, spec.executable, true, spec.maxWritable);
+        if (spec.pageCount <= 256ULL) {
+            return mapSharedPhysArrayAtomic(userPml4Phys, spec, flags, shootdownFn);
+        }
         for (uint64_t i = 0ULL; i < spec.pageCount; ++i) {
             const uint64_t phys = i < spec.arrayLen ? spec.physPages[i] : 0ULL;
-            if (phys == 0ULL)
+            if (phys == 0ULL) {
                 continue;
-            if ((phys & (kPageSize4K - 1ULL)) != 0ULL)
+            }
+            if (((phys & (kPageSize4K - 1ULL)) != 0ULL)
+                || !mapOneSharedArrayPage(userPml4Phys, spec.virtBase + i * kPageSize4K, phys, flags, shootdownFn)) {
+                m_cow.rollbackNewUserRange(userPml4Phys, spec.virtBase, i * kPageSize4K);
                 return false;
-            if (!mapOneSharedArrayPage(userPml4Phys, spec.virtBase + i * kPageSize4K, phys, flags, shootdownFn))
-                return false;
+            }
         }
         return true;
     }
@@ -511,19 +532,6 @@ private:
         uint64_t firstVa { 0ULL };
         /// @brief Last virtual page in the active batch.
         uint64_t lastVa { 0ULL };
-    };
-
-    /// @brief Saved leaf descriptor used for atomic rollback during fixed anonymous remapping.
-    /// @satisfies VICTORIOS-MM-002-01
-    struct SavedAnonLeaf {
-        /// @brief Target 4 kB-aligned virtual page address.
-        uint64_t pageVirt { 0ULL };
-        /// @brief Prior physical frame address when existed is true.
-        uint64_t oldPhys { 0ULL };
-        /// @brief Prior leaf flags when existed is true.
-        uint64_t oldFlags { 0ULL };
-        /// @brief True when a leaf entry existed before remapping.
-        bool existed { false };
     };
 
     /// @brief Validate alignment and bounds for a shared region inside the IPC buffer window.
@@ -680,6 +688,55 @@ private:
         return true;
     }
 
+    /// @brief Forward `RELRO`-seal scan helper to `UserSpaceCowOps`.
+    /// @param userPml4Phys Target user PML4 physical address.
+    /// @param virtBase Page-aligned starting virtual address.
+    /// @param spanBytes Page-aligned byte length to scan.
+    /// @return True when any covered page carries `kFlagRelroSealed`.
+    bool rangeHasRelroSealedLeaf(uint64_t userPml4Phys, uint64_t virtBase, uint64_t spanBytes) const noexcept
+    {
+        return m_cow.rangeHasRelroSealedLeaf(userPml4Phys, virtBase, spanBytes);
+    }
+
+    /// @brief Atomically map up to 256 shared array pages, rolling back all changes on failure.
+    /// @tparam ShootdownFn Shootdown callback type.
+    /// @param userPml4Phys Target user PML4 physical address.
+    /// @param spec Shared physical frame array specification.
+    /// @param flags Target leaf flags.
+    /// @param shootdownFn Callback invoked for displaced leaves after commit.
+    /// @return True when all pages map cleanly.
+    template <typename ShootdownFn>
+    bool mapSharedPhysArrayAtomic(uint64_t userPml4Phys, const SharedPhysArraySpec& spec, uint64_t flags,
+        ShootdownFn&& shootdownFn) const noexcept
+    {
+        uint64_t savedPtes[256] {};
+        const size_t count = static_cast<size_t>(spec.pageCount);
+        for (size_t i = 0U; i < count; ++i) {
+            const uint64_t phys = static_cast<uint64_t>(i) < spec.arrayLen ? spec.physPages[i] : 0ULL;
+            if (phys == 0ULL) {
+                continue;
+            }
+            const uint64_t pageVirt = spec.virtBase + (static_cast<uint64_t>(i) * kPageSize4K);
+            uint64_t oldPhys        = 0ULL;
+            uint64_t oldFlags       = 0ULL;
+            const bool hadLeaf      = m_mapper.peekLeaf4K(userPml4Phys, pageVirt, oldPhys, oldFlags);
+            savedPtes[i]            = hadLeaf ? ((oldPhys & kPageAddressMask) | (oldFlags & ~kPageAddressMask)) : 0ULL;
+            if (((phys & (kPageSize4K - 1ULL)) != 0ULL)
+                || !mapRetainedSharedPage(userPml4Phys, pageVirt, phys, flags)) {
+                m_cow.restoreSavedRawPtes(userPml4Phys, spec.virtBase, savedPtes, i);
+                return false;
+            }
+        }
+        for (size_t i = 0U; i < count; ++i) {
+            const uint64_t oldPte = savedPtes[i];
+            if ((oldPte & kPageAddressMask) != 0ULL) {
+                releaseDisplacedLeaf(spec.virtBase + (static_cast<uint64_t>(i) * kPageSize4K),
+                    oldPte & kPageAddressMask, oldPte & ~kPageAddressMask, shootdownFn);
+            }
+        }
+        return true;
+    }
+
     /// @brief Atomically remap an anonymous region overlapping existing leaf entries.
     /// @tparam ShootdownFn Callable invoked as `shootdownFn(pageVirt)` before freeing displaced frames.
     /// @param userPml4Phys Physical root PML4 of the user address space.
@@ -692,58 +749,42 @@ private:
     bool mapAnonymousFixedRegion(uint64_t userPml4Phys, const AnonymousRegionSpec& spec, uint64_t spanBytes,
         uint64_t flags, ShootdownFn&& shootdownFn) const noexcept
     {
-        constexpr size_t kMaxSavedLeaves = 64U;
-        const size_t pageCount           = static_cast<size_t>(spanBytes / kPageSize4K);
-        if (pageCount <= kMaxSavedLeaves) {
-            SavedAnonLeaf saved[kMaxSavedLeaves] {};
-            for (size_t i = 0U; i < pageCount; ++i) {
-                const uint64_t pageVirt { spec.virtBase + static_cast<uint64_t>(i) * kPageSize4K };
-                const bool hadLeaf { m_mapper.peekLeaf4K(userPml4Phys, pageVirt, saved[i].oldPhys, saved[i].oldFlags) };
-                saved[i].pageVirt = pageVirt;
-                saved[i].existed  = hadLeaf;
-                OwnedFrame<Backend> ownedFrame { m_cow.allocateOwnedFrame() };
+        if (rangeHasRelroSealedLeaf(userPml4Phys, spec.virtBase, spanBytes)) {
+            return false;
+        }
+        constexpr size_t kChunkPages = 256U;
+        const size_t totalPages      = static_cast<size_t>(spanBytes / kPageSize4K);
+        size_t donePages             = 0U;
+        while (donePages < totalPages) {
+            const size_t chunk    = (totalPages - donePages) < kChunkPages ? (totalPages - donePages) : kChunkPages;
+            const uint64_t baseVa = spec.virtBase + (static_cast<uint64_t>(donePages) * kPageSize4K);
+            uint64_t savedPtes[kChunkPages] {};
+            for (size_t i = 0U; i < chunk; ++i) {
+                const uint64_t pageVirt = baseVa + (static_cast<uint64_t>(i) * kPageSize4K);
+                uint64_t oldPhys        = 0ULL;
+                uint64_t oldFlags       = 0ULL;
+                const bool hadLeaf      = m_mapper.peekLeaf4K(userPml4Phys, pageVirt, oldPhys, oldFlags);
+                const uint64_t oldPte
+                    = hadLeaf ? ((oldPhys & kPageAddressMask) | (oldFlags & ~kPageAddressMask)) : 0ULL;
+                savedPtes[i] = oldPte;
+
+                OwnedFrame<Backend> ownedFrame = m_cow.allocateOwnedFrame();
                 if (!ownedFrame || !m_mapper.mapPage4K(userPml4Phys, pageVirt, ownedFrame.get(), flags)) {
-                    restoreSavedAnonLeaves(userPml4Phys, saved, i);
+                    m_cow.restoreSavedRawPtes(userPml4Phys, baseVa, savedPtes, i);
                     return false;
                 }
                 (void)ownedFrame.release();
             }
-            for (size_t i = 0U; i < pageCount; ++i) {
-                if (saved[i].existed && (saved[i].oldPhys != 0ULL))
-                    releaseDisplacedLeaf(saved[i].pageVirt, saved[i].oldPhys, saved[i].oldFlags, shootdownFn);
+            for (size_t i = 0U; i < chunk; ++i) {
+                const uint64_t oldPte = savedPtes[i];
+                if ((oldPte & kPageAddressMask) != 0ULL) {
+                    releaseDisplacedLeaf(baseVa + (static_cast<uint64_t>(i) * kPageSize4K), oldPte & kPageAddressMask,
+                        oldPte & ~kPageAddressMask, shootdownFn);
+                }
             }
-            return true;
-        }
-        for (uint64_t off = 0ULL; off < spanBytes; off += kPageSize4K) {
-            const uint64_t pageVirt        = spec.virtBase + off;
-            uint64_t oldPhys               = 0ULL;
-            uint64_t oldFlags              = 0ULL;
-            const bool hadLeaf             = m_mapper.peekLeaf4K(userPml4Phys, pageVirt, oldPhys, oldFlags);
-            OwnedFrame<Backend> ownedFrame = m_cow.allocateOwnedFrame();
-            if (!ownedFrame || !m_mapper.mapPage4K(userPml4Phys, pageVirt, ownedFrame.get(), flags))
-                return false;
-            (void)ownedFrame.release();
-            if (hadLeaf && (oldPhys != 0ULL))
-                releaseDisplacedLeaf(pageVirt, oldPhys, oldFlags, shootdownFn);
+            donePages += chunk;
         }
         return true;
-    }
-
-    /// @brief Restore previous leaves and free newly mapped frames after a failed fixed anonymous remap.
-    /// @param userPml4Phys Physical root PML4 of the user address space.
-    /// @param saved Array of saved leaf entries recorded before failure.
-    /// @param count Number of modified entries to roll back.
-    void restoreSavedAnonLeaves(uint64_t userPml4Phys, const SavedAnonLeaf* saved, size_t count) const noexcept
-    {
-        for (size_t j = 0U; j < count; ++j) {
-            uint64_t newPhys  = 0ULL;
-            uint64_t newFlags = 0ULL;
-            if (!m_mapper.clearLeaf4KAndGetPhys(userPml4Phys, saved[j].pageVirt, newPhys, newFlags))
-                continue;
-            (void)m_backend.freeFrame(newPhys);
-            if (saved[j].existed && (saved[j].oldPhys != 0ULL))
-                (void)m_mapper.mapPage4K(userPml4Phys, saved[j].pageVirt, saved[j].oldPhys, saved[j].oldFlags);
-        }
     }
 
     /// @brief Frame allocator and translation backend.

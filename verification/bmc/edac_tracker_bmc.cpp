@@ -100,15 +100,15 @@ int main()
     VICTORIOS_VERIFY_ASSERT(FastScreener::screenFrame(screenBuf, victorios::mm::EdacBootScreen::MarchClflush));
     VICTORIOS_VERIFY_ASSERT(!FastScreener::screenFrame(nullptr, victorios::mm::EdacBootScreen::Quick));
 
-    const uint64_t symOff = static_cast<uint64_t>(__VERIFIER_nondet_uint() & 0xFFU) * 4096ULL;
+    const uint64_t symOff  = static_cast<uint64_t>(__VERIFIER_nondet_uint() & 0xFFU) * 4096ULL;
     const uint64_t symVirt = 0x400000ULL + symOff;
     victorios::mm::EdacStepWindow win {};
     VICTORIOS_VERIFY_ASSERT(!win.isStepping());
-    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, symVirt));
-    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, symVirt));
-    VICTORIOS_VERIFY_ASSERT(win.count() == 1U && win.isStepping());
+    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, symVirt, true));
+    VICTORIOS_VERIFY_ASSERT(win.beginOrExtend(0U, symVirt, false));
+    VICTORIOS_VERIFY_ASSERT(win.count() == 1U && win.isStepping() && win.userHadTf());
     win.reset();
-    VICTORIOS_VERIFY_ASSERT(!win.isStepping());
+    VICTORIOS_VERIFY_ASSERT(!win.isStepping() && !win.userHadTf());
 
     const uint64_t orig   = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable;
     const uint64_t sealed = victorios::mm::computeSealedPteFlags(orig, victorios::mm::EdacEnforce::StrictTrap);
@@ -118,9 +118,9 @@ int main()
     VICTORIOS_VERIFY_ASSERT((opened & victorios::mm::kFlagPresent) != 0ULL);
     VICTORIOS_VERIFY_ASSERT((opened & victorios::mm::kFlagDirty) == 0ULL);
 
-    uint8_t strikes = static_cast<uint8_t>(__VERIFIER_nondet_uint() & 1U);
-    const bool dirty = (__VERIFIER_nondet_uint() & 1U) != 0U;
-    const uint8_t prevStrikes = strikes;
+    uint8_t strikes                         = static_cast<uint8_t>(__VERIFIER_nondet_uint() & 1U);
+    const bool dirty                        = (__VERIFIER_nondet_uint() & 1U) != 0U;
+    const uint8_t prevStrikes               = strikes;
     const victorios::mm::ColdSealAction act = victorios::mm::stepColdSealIdle(dirty, strikes);
     if (dirty || (prevStrikes == 0U)) {
         VICTORIOS_VERIFY_ASSERT(act == victorios::mm::ColdSealAction::ClearDirtyAndFlush);

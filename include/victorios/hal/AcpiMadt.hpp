@@ -224,22 +224,23 @@ private:
         if (rsdpPhys == 0ULL)
             return nullptr;
 
-        const auto* rsdp = static_cast<const AcpiRsdp*>(Mem::readPtr(rsdpPhys));
+        const auto* rsdp = static_cast<const AcpiRsdp*>(readChecked(rsdpPhys, kAcpiRsdpV1Len));
         if ((rsdp == nullptr) || !matchesSig(rsdp->signature, "RSD PTR ", kAcpiRsdpSigLen))
             return nullptr;
         if (sumBytes(rsdp, kAcpiRsdpV1Len) != 0U)
             return nullptr;
 
-        uint64_t madtPhys = hasValidXsdt(*rsdp) ? findMadtInSdt(rsdp->xsdtAddress, true) : 0ULL;
+        const bool useV2  = (readChecked(rsdpPhys, sizeof(AcpiRsdp)) != nullptr) && hasValidXsdt(*rsdp);
+        uint64_t madtPhys = useV2 ? findMadtInSdt(rsdp->xsdtAddress, true) : 0ULL;
         if ((madtPhys == 0ULL) && (rsdp->rsdtAddress != 0U))
             madtPhys = findMadtInSdt(static_cast<uint64_t>(rsdp->rsdtAddress), false);
         if (madtPhys == 0ULL)
             return nullptr;
 
-        const auto* madt = static_cast<const AcpiMadtHeader*>(Mem::readPtr(madtPhys));
+        const auto* madt = static_cast<const AcpiMadtHeader*>(readChecked(madtPhys, sizeof(AcpiMadtHeader)));
         if ((madt == nullptr) || !validateSdtHeader(&madt->sdt, "APIC", sizeof(AcpiMadtHeader)))
             return nullptr;
-        return madt;
+        return (readChecked(madtPhys, madt->sdt.length) != nullptr) ? madt : nullptr;
     }
 
     /// @brief Validate one ACPI SDT header signature, length bounds, and checksum.
@@ -368,14 +369,31 @@ private:
         return static_cast<uint64_t>(readUnaligned32(ptr)) | (static_cast<uint64_t>(readUnaligned32(ptr + 4U)) << 32U);
     }
 
+    /// @brief Validate `[phys, phys + len)` when `Mem` exposes `readSpan`.
+    /// @param phys Physical starting byte address.
+    /// @param len Required contiguous byte length.
+    /// @return Read-only virtual pointer, or nullptr on invalid range.
+    static const void* readChecked(uint64_t phys, size_t len) noexcept
+    {
+        if ((phys == 0ULL) || (len == 0U) || ((phys + static_cast<uint64_t>(len)) < phys))
+            return nullptr;
+        if constexpr (requires { Mem::readSpan(phys, len); }) {
+            return Mem::readSpan(phys, len);
+        } else {
+            return Mem::readPtr(phys);
+        }
+    }
+
     /// @brief Scan a validated RSDT or XSDT table to locate the physical MADT address.
     /// @param sdtPhys Physical base address of the root RSDT or XSDT.
     /// @param isXsdt True for 64-bit XSDT pointers, or false for 32-bit RSDT pointers.
     /// @return Physical address of the matching `"APIC"` table, or zero when absent.
     static uint64_t findMadtInSdt(uint64_t sdtPhys, bool isXsdt) noexcept
     {
-        const auto* sdt = static_cast<const AcpiSdtHeader*>(Mem::readPtr(sdtPhys));
+        const auto* sdt = static_cast<const AcpiSdtHeader*>(readChecked(sdtPhys, sizeof(AcpiSdtHeader)));
         if (!validateSdtHeader(sdt, isXsdt ? "XSDT" : "RSDT", sizeof(AcpiSdtHeader)))
+            return 0ULL;
+        if (readChecked(sdtPhys, sdt->length) == nullptr)
             return 0ULL;
 
         const size_t entrySize    = isXsdt ? 8U : 4U;
@@ -388,7 +406,7 @@ private:
                                               : static_cast<uint64_t>(readUnaligned32(entries + (i * 4U)));
             if (childPhys == 0ULL)
                 continue;
-            const auto* child = static_cast<const AcpiSdtHeader*>(Mem::readPtr(childPhys));
+            const auto* child = static_cast<const AcpiSdtHeader*>(readChecked(childPhys, sizeof(AcpiSdtHeader)));
             if ((child != nullptr) && matchesSig(child->signature, "APIC", 4U))
                 return childPhys;
         }

@@ -16,7 +16,7 @@ static uint32_t headerChecksum(const uint8_t hdr[512])
 static uint64_t parseOctal(const char* field, size_t len)
 {
     uint64_t val = 0ULL;
-    size_t i = 0U;
+    size_t i     = 0U;
     while (i < len && (field[i] == ' ' || field[i] == '\0'))
         ++i;
     while (i < len && field[i] >= '0' && field[i] <= '7') {
@@ -35,8 +35,7 @@ static void writeOctal(char* field, size_t len, uint64_t val)
     }
 }
 
-static void applySubst(
-    const char* src, const char* pat, const char* rep, int global, char* out, size_t cap)
+static void applySubst(const char* src, const char* pat, const char* rep, int global, char* out, size_t cap)
 {
     if (pat == NULL || pat[0] == '\0') {
         strncpy(out, src, cap - 1U);
@@ -46,9 +45,9 @@ static void applySubst(
     const size_t slen = strlen(src);
     const size_t plen = strlen(pat);
     const size_t rlen = strlen(rep);
-    size_t i = 0U;
-    size_t w = 0U;
-    int replaced = 0;
+    size_t i          = 0U;
+    size_t w          = 0U;
+    int replaced      = 0;
     while (i < slen && w + 1U < cap) {
         if ((!replaced || global) && i + plen <= slen && strncmp(src + i, pat, plen) == 0) {
             for (size_t j = 0U; j < rlen && w + 1U < cap; ++j)
@@ -66,12 +65,12 @@ static int parseSubstSpec(const char* spec, char* pat, char* rep, int* global)
 {
     if (spec == NULL || spec[0] == '\0')
         return -1;
-    const char sep = spec[0];
-    const char* p1 = spec + 1;
+    const char sep  = spec[0];
+    const char* p1  = spec + 1;
     const char* mid = strchr(p1, sep);
     if (mid == NULL)
         return -1;
-    const char* p2 = mid + 1;
+    const char* p2  = mid + 1;
     const char* end = strchr(p2, sep);
     if (end == NULL)
         return -1;
@@ -94,7 +93,7 @@ static int writeEntry(FILE* out, const char* path, const char* arcName, int paxF
         fprintf(stderr, "pax: cannot stat %s\n", path);
         return 1;
     }
-    const int isDir = S_ISDIR(st.st_mode);
+    const int isDir     = S_ISDIR(st.st_mode);
     const uint64_t size = isDir ? 0ULL : (uint64_t)st.st_size;
 
     if (paxFmt) {
@@ -146,7 +145,7 @@ static int writeEntry(FILE* out, const char* path, const char* arcName, int paxF
         while (rem > 0ULL) {
             memset(buf, 0, sizeof(buf));
             const size_t want = rem < 512ULL ? (size_t)rem : 512U;
-            const size_t got = fread(buf, 1U, want, in);
+            const size_t got  = fread(buf, 1U, want, in);
             if (got == 0U)
                 break;
             (void)fwrite(buf, 1U, 512U, out);
@@ -157,11 +156,33 @@ static int writeEntry(FILE* out, const char* path, const char* arcName, int paxF
     return 0;
 }
 
-static int readOrList(
-    FILE* in, int extract, int verbose, const char* pat, const char* rep, int global)
+static int isSafeExtractPath(const char* p)
+{
+    if (p == NULL || p[0] == '\0' || p[0] == '/')
+        return 0;
+    if (strcmp(p, "..") == 0 || strncmp(p, "../", 3U) == 0 || strstr(p, "/../") != NULL)
+        return 0;
+    const size_t len = strlen(p);
+    if (len >= 3U && strcmp(p + len - 3U, "/..") == 0)
+        return 0;
+    return 1;
+}
+
+static int skipArchiveBlocks(FILE* in, uint64_t blocks)
+{
+    uint8_t discard[512];
+    for (uint64_t b = 0ULL; b < blocks; ++b) {
+        if (fread(discard, 1U, 512U, in) != 512U)
+            return -1;
+    }
+    return 0;
+}
+
+static int readOrList(FILE* in, int extract, int verbose, const char* pat, const char* rep, int global)
 {
     uint8_t hdr[512];
     char nextPaxPath[256] = "";
+    int status            = 0;
     while (fread(hdr, 1U, 512U, in) == 512U) {
         int allZero = 1;
         for (size_t i = 0U; i < 512U; ++i) {
@@ -173,12 +194,19 @@ static int readOrList(
         if (allZero)
             break;
 
-        const uint64_t size = parseOctal((const char*)hdr + 124U, 12U);
-        const char type = (char)hdr[156];
+        const uint64_t expectedSum = parseOctal((const char*)hdr + 148U, 8U);
+        if ((uint64_t)headerChecksum(hdr) != expectedSum) {
+            fprintf(stderr, "pax: invalid header checksum\n");
+            return 1;
+        }
+
+        const uint64_t size   = parseOctal((const char*)hdr + 124U, 12U);
+        const char type       = (char)hdr[156];
         const uint64_t blocks = (size + 511ULL) / 512ULL;
 
         if (type == 'x') {
-            uint8_t buf[512];
+            uint8_t buf[513];
+            buf[512] = '\0';
             for (uint64_t b = 0ULL; b < blocks; ++b) {
                 if (fread(buf, 1U, 512U, in) != 512U)
                     break;
@@ -202,7 +230,7 @@ static int readOrList(
         if (nextPaxPath[0] != '\0') {
             strncpy(name, nextPaxPath, sizeof(name) - 1U);
             name[sizeof(name) - 1U] = '\0';
-            nextPaxPath[0] = '\0';
+            nextPaxPath[0]          = '\0';
         } else {
             strncpy(name, (const char*)hdr, 100U);
             name[100] = '\0';
@@ -214,6 +242,14 @@ static int readOrList(
             printf("%s (%llu bytes)\n", target, (unsigned long long)size);
         else if (!extract)
             puts(target);
+
+        if (extract && (!isSafeExtractPath(target) || (type != '0' && type != '\0' && type != '5'))) {
+            fprintf(stderr, "pax: refusing unsafe entry '%s'\n", target);
+            status = 1;
+            if (skipArchiveBlocks(in, blocks) != 0)
+                break;
+            continue;
+        }
 
         if (extract && type == '5') {
             (void)mkdir(target, 0755);
@@ -235,20 +271,20 @@ static int readOrList(
         if (out != NULL)
             (void)fclose(out);
     }
-    return 0;
+    return status;
 }
 
 int main(int argc, char** argv)
 {
-    int modeRead = 0;
-    int modeWrite = 0;
-    int verbose = 0;
-    int paxFmt = 0;
+    int modeRead        = 0;
+    int modeWrite       = 0;
+    int verbose         = 0;
+    int paxFmt          = 0;
     const char* arcFile = NULL;
-    char pat[128] = "";
-    char rep[128] = "";
-    int global = 0;
-    int i = 1;
+    char pat[128]       = "";
+    char rep[128]       = "";
+    int global          = 0;
+    int i               = 1;
 
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (strcmp(argv[i], "--") == 0) {
@@ -262,7 +298,7 @@ int main(int argc, char** argv)
         else if (strcmp(argv[i], "-v") == 0)
             verbose = 1;
         else if (strcmp(argv[i], "-rw") == 0 || strcmp(argv[i], "-wr") == 0) {
-            modeRead = 1;
+            modeRead  = 1;
             modeWrite = 1;
         } else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc)
             arcFile = argv[++i];
@@ -277,7 +313,8 @@ int main(int argc, char** argv)
                 return 1;
             }
         } else {
-            fprintf(stderr, "usage: pax [-rwv] [-f archive] [-x ustar|pax] [-p opts] [-s /old/new/[g]] [pattern ...]\n");
+            fprintf(
+                stderr, "usage: pax [-rwv] [-f archive] [-x ustar|pax] [-p opts] [-s /old/new/[g]] [pattern ...]\n");
             return 1;
         }
         ++i;
@@ -293,9 +330,9 @@ int main(int argc, char** argv)
         for (int k = i; k < argc - 1; ++k) {
             char dstPath[256];
             const char* base = strrchr(argv[k], '/');
-            base = base != NULL ? base + 1 : argv[k];
+            base             = base != NULL ? base + 1 : argv[k];
             snprintf(dstPath, sizeof(dstPath), "%s/%s", dstDir, base);
-            FILE* in = fopen(argv[k], "rb");
+            FILE* in  = fopen(argv[k], "rb");
             FILE* out = in != NULL ? fopen(dstPath, "wb") : NULL;
             if (in == NULL || out == NULL) {
                 if (in != NULL)

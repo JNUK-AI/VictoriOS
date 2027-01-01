@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -226,6 +227,56 @@ private:
         return {};
     }
 
+    /// @brief Maps a multi-byte UTF-8 lead byte to packed `(len << 16) | (minB1 << 8) | maxB1` bounds.
+    /// @param[in] b0 Lead byte (`>= 0x80`).
+    /// @return Packed `RFC 3629` sequence bounds, or `0` for invalid lead bytes.
+    /// @throws None (noexcept).
+    [[nodiscard]] static std::uint32_t utf8LeadBounds(unsigned char b0) noexcept
+    {
+        if ((b0 >= 0xC2U) && (b0 <= 0xDFU))
+            return 0x0280BFU;
+        if (b0 == 0xE0U)
+            return 0x03A0BFU;
+        if (b0 == 0xEDU)
+            return 0x03809FU;
+        if ((b0 >= 0xE1U) && (b0 <= 0xEFU))
+            return 0x0380BFU;
+        if (b0 == 0xF0U)
+            return 0x0490BFU;
+        if (b0 == 0xF4U)
+            return 0x04808FU;
+        if ((b0 >= 0xF1U) && (b0 <= 0xF3U))
+            return 0x0480BFU;
+        return 0U;
+    }
+
+    /// @brief Validates a multi-byte `RFC 3629` UTF-8 scalar starting at `offset` in `input`.
+    /// @param[in] input Source byte slice.
+    /// @param[in] offset Starting byte offset.
+    /// @return Valid byte length in `[2, 4]`, or `std::nullopt` for overlong, surrogate, truncated, or invalid bytes.
+    /// @throws None (noexcept).
+    [[nodiscard]] static std::optional<std::size_t> validateRawUtf8At(
+        std::string_view input, std::size_t offset) noexcept
+    {
+        if (offset >= input.size())
+            return std::nullopt;
+        const std::uint32_t rule = utf8LeadBounds(static_cast<unsigned char>(input[offset]));
+        const std::size_t len    = rule >> 16U;
+        if ((len == 0U) || (len > (input.size() - offset)))
+            return std::nullopt;
+        const auto minB1 = static_cast<unsigned char>((rule >> 8U) & 0xFFU);
+        const auto maxB1 = static_cast<unsigned char>(rule & 0xFFU);
+        const auto b1    = static_cast<unsigned char>(input[offset + 1U]);
+        if ((b1 < minB1) || (b1 > maxB1))
+            return std::nullopt;
+        for (std::size_t k = 2U; k < len; ++k) {
+            const auto bk = static_cast<unsigned char>(input[offset + k]);
+            if ((bk & 0xC0U) != 0x80U)
+                return std::nullopt;
+        }
+        return len;
+    }
+
     /// @brief Parses an RFC 8259 §7 JSON string including escapes and UTF-16 surrogates.
     /// @details Rejects unescaped control bytes `< 0x20` and unpaired surrogates.
     /// @return Decoded UTF-8 string, or `ParseError`.
@@ -243,8 +294,16 @@ private:
             if (ch < 0x20U)
                 return fail(ParseErrorCode::UnescapedControlCharacter);
             if (ch != '\\') {
-                result.push_back(static_cast<char>(ch));
-                ++m_pos;
+                if (ch < 0x80U) {
+                    result.push_back(static_cast<char>(ch));
+                    ++m_pos;
+                    continue;
+                }
+                const std::optional<std::size_t> seqLen = validateRawUtf8At(m_input, m_pos);
+                if (!seqLen.has_value())
+                    return fail(ParseErrorCode::UnexpectedCharacter);
+                result.append(m_input.substr(m_pos, *seqLen));
+                m_pos += *seqLen;
                 continue;
             }
             ++m_pos; // Skip backslash.

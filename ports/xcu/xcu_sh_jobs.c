@@ -20,6 +20,7 @@ typedef struct {
     const char* s;
     size_t pos;
     int err;
+    int depth;
 } ShArith;
 
 static void sha_skip(ShArith* a)
@@ -32,6 +33,11 @@ static long long sha_or(ShArith* a);
 
 static long long sha_primary(ShArith* a)
 {
+    if (a->depth >= 64) {
+        a->err = 1;
+        return 0;
+    }
+    ++a->depth;
     sha_skip(a);
     char ch = a->s[a->pos];
     if (ch == '(') {
@@ -40,9 +46,11 @@ static long long sha_primary(ShArith* a)
         sha_skip(a);
         if (a->s[a->pos] != ')') {
             a->err = 1;
+            --a->depth;
             return 0;
         }
         ++a->pos;
+        --a->depth;
         return v;
     }
     if (sh_is_name_start(ch)) {
@@ -52,6 +60,7 @@ static long long sha_primary(ShArith* a)
             name[nl++] = a->s[a->pos++];
         name[nl]        = '\0';
         const char* val = sh_get_var(name);
+        --a->depth;
         return (val != NULL && val[0] != '\0') ? strtoll(val, NULL, 0) : 0;
     }
     if (isdigit((unsigned char)ch)) {
@@ -59,36 +68,45 @@ static long long sha_primary(ShArith* a)
         long long v = strtoll(a->s + a->pos, &end, 0);
         if (end == a->s + a->pos) {
             a->err = 1;
+            --a->depth;
             return 0;
         }
         a->pos = (size_t)(end - a->s);
+        --a->depth;
         return v;
     }
     a->err = 1;
+    --a->depth;
     return 0;
 }
 
 static long long sha_unary(ShArith* a)
 {
+    if (a->depth >= 64) {
+        a->err = 1;
+        return 0;
+    }
+    ++a->depth;
     sha_skip(a);
-    char ch = a->s[a->pos];
+    char ch     = a->s[a->pos];
+    long long v = 0;
     if (ch == '+') {
         ++a->pos;
-        return sha_unary(a);
-    }
-    if (ch == '-') {
+        v = sha_unary(a);
+    } else if (ch == '-') {
         ++a->pos;
-        return -sha_unary(a);
-    }
-    if (ch == '!') {
+        v = (long long)(0ULL - (unsigned long long)sha_unary(a));
+    } else if (ch == '!') {
         ++a->pos;
-        return !sha_unary(a);
-    }
-    if (ch == '~') {
+        v = !sha_unary(a);
+    } else if (ch == '~') {
         ++a->pos;
-        return ~sha_unary(a);
+        v = ~sha_unary(a);
+    } else {
+        v = sha_primary(a);
     }
-    return sha_primary(a);
+    --a->depth;
+    return v;
 }
 
 static long long sha_mul(ShArith* a)
@@ -102,8 +120,8 @@ static long long sha_mul(ShArith* a)
         ++a->pos;
         long long r = sha_unary(a);
         if (op == '*')
-            l *= r;
-        else if (r == 0) {
+            l = (long long)((unsigned long long)l * (unsigned long long)r);
+        else if (r == 0 || (l == LLONG_MIN && r == -1)) {
             a->err = 1;
             return 0;
         } else if (op == '/')
@@ -124,7 +142,10 @@ static long long sha_add(ShArith* a)
             break;
         ++a->pos;
         long long r = sha_mul(a);
-        l           = (op == '+') ? (l + r) : (l - r);
+        if (op == '+')
+            l = (long long)((unsigned long long)l + (unsigned long long)r);
+        else
+            l = (long long)((unsigned long long)l - (unsigned long long)r);
     }
     return l;
 }
@@ -136,10 +157,20 @@ static long long sha_shift(ShArith* a)
         sha_skip(a);
         if (strncmp(a->s + a->pos, "<<", 2U) == 0) {
             a->pos += 2U;
-            l <<= sha_add(a);
+            long long r = sha_add(a);
+            if (r < 0 || r >= 64) {
+                a->err = 1;
+                return 0;
+            }
+            l = (long long)((unsigned long long)l << (unsigned int)r);
         } else if (strncmp(a->s + a->pos, ">>", 2U) == 0) {
             a->pos += 2U;
-            l >>= sha_add(a);
+            long long r = sha_add(a);
+            if (r < 0 || r >= 64) {
+                a->err = 1;
+                return 0;
+            }
+            l = (long long)((unsigned long long)l >> (unsigned int)r);
         } else
             break;
     }
@@ -253,6 +284,7 @@ int sh_eval_arith_str(const char* expr, long long* out)
     a.s         = expr;
     a.pos       = 0U;
     a.err       = 0;
+    a.depth     = 0;
     long long v = sha_or(&a);
     sha_skip(&a);
     if (a.err)

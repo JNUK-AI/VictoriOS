@@ -59,6 +59,25 @@ package VictoriosVerifiedBootVerify {
         }
     }
 
+    verification def TraceBoot00303 {
+        doc /* Traces leaf requirement VICTORIOS-BOOT-003-03 to boot/uefi/EfiVerifiedBoot.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-BOOT-003-03";
+            parentRequirementId = "VICTORIOS-BOOT-003";
+            subsystem = "Boot";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "boot/uefi/EfiVerifiedBoot.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_verified_boot.py";
+        }
+        objective {
+            verify requirement req : UefiTcg2ManifestMeasurement;
+        }
+    }
+
     verification def TraceElf003 {
         doc /* Traces requirement VICTORIOS-ELF-003 to Merkle verity, kernel secure-exec, and loader verity. */
         @VerificationTrace {
@@ -187,6 +206,25 @@ package VictoriosVerifiedBootVerify {
         }
         objective {
             verify requirement req : BlkServerKeySealing;
+        }
+    }
+
+    verification def TraceBlk00203 {
+        doc /* Traces leaf requirement VICTORIOS-BLK-002-03 to BlkCryptoVolume.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-BLK-002-03";
+            parentRequirementId = "VICTORIOS-BLK-002";
+            subsystem = "Storage";
+            status = "verified";
+            targetPhase = "Phase 3";
+            component = "include/victorios/fs/BlkCryptoVolume.hpp";
+            smtProof = "verification/smt/blk_merkle_proof.py";
+            bmcProof = "verification/bmc/blk_crypto_bmc.cpp";
+            tlaModel = "";
+            runtimeTest = "tests/host/BlkCryptoVolumeTest.cpp";
+        }
+        objective {
+            verify requirement req : BlkCryptoAuthenticatedSectorIo;
         }
     }
 }

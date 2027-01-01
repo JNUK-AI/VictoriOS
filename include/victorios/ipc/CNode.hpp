@@ -21,8 +21,19 @@ inline constexpr uint32_t kCNodeMaxReadRetries = 8U;
 /// @satisfies VICTORIOS-IPC-001-02
 class CNode final : public victorios::abi::CNodeTag {
 public:
+    /// @brief Callback invoked when a capability is duplicated (`+1`) or revoked (`-1`).
+    using CapLifecycleHook = void (*)(const Capability& cap, int32_t delta) noexcept;
+
     /// @brief Construct an empty CNode with all capability slots initialised to Null.
     constexpr CNode() noexcept = default;
+
+    /// @brief Return the global capability lifecycle hook pointer slot.
+    /// @return Mutable reference to the registered lifecycle callback, or `nullptr`.
+    static CapLifecycleHook& lifecycleHook() noexcept
+    {
+        static CapLifecycleHook hook = nullptr;
+        return hook;
+    }
 
     /// @brief Insert a valid capability into an unoccupied slot.
     /// @param slot Zero-based slot index smaller than kCNodeSlots.
@@ -106,7 +117,11 @@ public:
         if (src == nullptr)
             return false;
         const Capability derived = src->mint(rightsMask, badge);
-        return insert(dstSlot, derived);
+        if (!insert(dstSlot, derived))
+            return false;
+        if (lifecycleHook() != nullptr)
+            lifecycleHook()(derived, 1);
+        return true;
     }
 
     /// @brief Copy a valid capability from srcNode[srcSlot] into dstSlot without changing rights or badge.
@@ -120,7 +135,11 @@ public:
         const Capability* src = srcNode.lookup(srcSlot);
         if (src == nullptr)
             return false;
-        return insert(dstSlot, *src);
+        if (!insert(dstSlot, *src))
+            return false;
+        if (lifecycleHook() != nullptr)
+            lifecycleHook()(*src, 1);
+        return true;
     }
 
     /// @brief Clear a populated capability slot back to the Null state.
@@ -131,11 +150,26 @@ public:
     {
         if ((slot >= kCNodeSlots) || !m_slots[slot].isValid())
             return false;
+        const Capability oldCap = m_slots[slot];
         const Capability empty {};
         writeBegin();
         m_slots[slot] = empty;
         writeEnd();
+        if (lifecycleHook() != nullptr)
+            lifecycleHook()(oldCap, -1);
         return true;
+    }
+
+    /// @brief Revoke every occupied capability slot in this table.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates CNode seqlock via atomic builtin
+    void revokeAll() noexcept
+    {
+        for (uint32_t slot = 0U; slot < static_cast<uint32_t>(kCNodeSlots); ++slot) {
+            if (m_slots[slot].isValid()) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - slot validated immediately above
+                (void)revoke(slot);
+            }
+        }
     }
 
     /// @brief Count the number of valid capabilities currently stored in this CNode.

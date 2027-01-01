@@ -1766,3 +1766,117 @@ TEST(UserSpaceTest, LoadsPureZeroBssPagesAsCowZeroPage)
     EXPECT_TRUE(backend.freeFrame(kRoot));
     EXPECT_EQ(backend.liveFrames, 0U);
 }
+
+TEST(UserSpaceTest, CowProtectAndRelroSealPreventCrossProcessBypass)
+{
+    MockCowUserPageBackend backend;
+    const uint64_t kRoot = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t parent = space.create(kRoot);
+    ASSERT_NE(parent, 0ULL);
+
+    const uint64_t rwVa = kUserMmapBase;
+    const uint64_t rxVa = kUserMmapBase + 0x1000ULL;
+    const uint64_t roVa = kUserMmapBase + 0x2000ULL;
+    ASSERT_TRUE(space.mapAnonymousRegion(parent, AnonymousRegionSpec { rwVa, 4096ULL, true, false }));
+    ASSERT_TRUE(space.mapAnonymousRegion(parent, AnonymousRegionSpec { rxVa, 4096ULL, false, true }));
+    ASSERT_TRUE(space.mapAnonymousRegion(parent, AnonymousRegionSpec { roVa, 4096ULL, true, false }));
+
+    PageTableMapper<MockCowUserPageBackend> mapper(backend);
+    uint64_t pPhys = 0ULL;
+    uint64_t pFlag = 0ULL;
+    ASSERT_TRUE(mapper.translate(parent, rwVa, pPhys, pFlag));
+    *static_cast<uint64_t*>(backend.physToVirt(pPhys)) = 0x1122334455667788ULL;
+    ASSERT_TRUE(mapper.translate(parent, rxVa, pPhys, pFlag));
+    *static_cast<uint64_t*>(backend.physToVirt(pPhys)) = 0xAABBCCDDEEFF0011ULL;
+    ASSERT_TRUE(
+        space.protectRegion(parent, roVa, 4096ULL, 1U | static_cast<uint32_t>(victorios::abi::kVmProtSealRelro)));
+
+    // RELRO-sealed page rejects unmap, fixed anonymous remap, and shared phys remap.
+    EXPECT_FALSE(space.unmapAnonymousRegion(parent, roVa, 4096ULL));
+    EXPECT_FALSE(space.unmapAnonymousRegionRange(parent, roVa, 4096ULL, [](uint64_t, uint64_t) noexcept {}));
+    EXPECT_FALSE(space.mapAnonymousRegion(parent, AnonymousRegionSpec { roVa, 4096ULL, true, false }));
+    const uint64_t extFrame = backend.allocateZeroedFrame();
+    const SharedPhysArraySpec shSpec { roVa, &extFrame, 1ULL, 1ULL, true, false, true };
+    EXPECT_FALSE(space.mapSharedPhysArray(parent, shSpec));
+    EXPECT_TRUE(backend.freeFrame(extFrame));
+
+    const uint64_t child = space.cloneUserSpaceCow(parent, kRoot, 0ULL);
+    ASSERT_NE(child, 0ULL);
+
+    // Child: RW -> PROT_READ -> PROT_WRITE must break CoW without mutating parent.
+    ASSERT_TRUE(space.protectRegion(child, rwVa, 4096ULL, 1U));
+    ASSERT_TRUE(space.protectRegion(child, rwVa, 4096ULL, 3U));
+    uint64_t cPhys = 0ULL;
+    uint64_t cFlag = 0ULL;
+    ASSERT_TRUE(mapper.translate(child, rwVa, cPhys, cFlag));
+    ASSERT_TRUE(mapper.translate(parent, rwVa, pPhys, pFlag));
+    EXPECT_NE(cPhys, pPhys);
+    *static_cast<uint64_t*>(backend.physToVirt(cPhys)) = 0xDEADBEEF00000001ULL;
+    EXPECT_EQ(*static_cast<uint64_t*>(backend.physToVirt(pPhys)), 0x1122334455667788ULL);
+
+    // Child: RW -> PROT_NONE -> PROT_WRITE must also break CoW cleanly.
+    ASSERT_TRUE(space.protectRegion(child, rwVa, 4096ULL, 0U));
+    ASSERT_TRUE(space.protectRegion(child, rwVa, 4096ULL, 3U));
+    ASSERT_TRUE(mapper.translate(child, rwVa, cPhys, cFlag));
+    EXPECT_NE(cPhys, pPhys);
+
+    // Child: private RX -> PROT_WRITE must copy-break instead of writing parent executable frame.
+    ASSERT_TRUE(space.protectRegion(child, rxVa, 4096ULL, 3U));
+    ASSERT_TRUE(mapper.translate(child, rxVa, cPhys, cFlag));
+    ASSERT_TRUE(mapper.translate(parent, rxVa, pPhys, pFlag));
+    EXPECT_NE(cPhys, pPhys);
+    *static_cast<uint64_t*>(backend.physToVirt(cPhys)) = 0x0102030405060708ULL;
+    EXPECT_EQ(*static_cast<uint64_t*>(backend.physToVirt(pPhys)), 0xAABBCCDDEEFF0011ULL);
+
+    // Parent: private RX -> PROT_WRITE while a sibling still shares it must also copy-break.
+    const uint64_t child2 = space.cloneUserSpaceCow(parent, kRoot, 0ULL);
+    ASSERT_NE(child2, 0ULL);
+    ASSERT_TRUE(space.protectRegion(parent, rxVa, 4096ULL, 3U));
+    ASSERT_TRUE(mapper.translate(parent, rxVa, pPhys, pFlag));
+    ASSERT_TRUE(mapper.translate(child2, rxVa, cPhys, cFlag));
+    EXPECT_NE(pPhys, cPhys);
+    *static_cast<uint64_t*>(backend.physToVirt(pPhys)) = 0xCAFEBABE11112222ULL;
+    EXPECT_EQ(*static_cast<uint64_t*>(backend.physToVirt(cPhys)), 0xAABBCCDDEEFF0011ULL);
+
+    EXPECT_TRUE(space.destroyUserSpace(child2));
+    EXPECT_TRUE(space.destroyUserSpace(child));
+    EXPECT_TRUE(space.destroyUserSpace(parent));
+    EXPECT_TRUE(backend.freeFrame(kRoot));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}
+
+TEST(UserSpaceTest, SharedRegionRefcountsAndRollsBackPartialMappings)
+{
+    MockCowUserPageBackend backend;
+    SharedRegionTable<4U, 4U> regions;
+    const uint64_t f0 = backend.allocateZeroedFrame();
+    const uint64_t f1 = backend.allocateZeroedFrame();
+    const uint64_t arr[2] { f0, f1 };
+    uint64_t objId = 0ULL;
+    ASSERT_TRUE(regions.createFromPages(arr, 2U, objId));
+    EXPECT_EQ(regions.refCount(objId), 1U);
+    ASSERT_TRUE(regions.retain(objId));
+    EXPECT_EQ(regions.refCount(objId), 2U);
+    EXPECT_FALSE(regions.release(objId, backend));
+    EXPECT_EQ(regions.refCount(objId), 1U);
+    EXPECT_TRUE(regions.release(objId, backend));
+    EXPECT_EQ(regions.refCount(objId), 0U);
+    EXPECT_EQ(backend.liveFrames, 0U);
+
+    // Partial failure in mapSharedPhysArray rolls back newly mapped pages.
+    const uint64_t kRoot = backend.allocateZeroedFrame();
+    UserAddressSpace<MockCowUserPageBackend> space(backend);
+    const uint64_t pml4 = space.create(kRoot);
+    ASSERT_NE(pml4, 0ULL);
+    const uint64_t s0      = backend.allocateZeroedFrame();
+    const uint64_t badPhys = 0x5001ULL;
+    const uint64_t sArr[2] { s0, badPhys };
+    const SharedPhysArraySpec badSpec { kUserMmapBase, sArr, 2U, 2U, true, false, true };
+    EXPECT_FALSE(space.mapSharedPhysArray(pml4, badSpec));
+    EXPECT_EQ(space.countMappedLeaves(pml4, kUserMmapBase, 2U * kPageSize4K), 0ULL);
+    EXPECT_TRUE(backend.freeFrame(s0));
+    EXPECT_TRUE(space.destroyUserSpace(pml4));
+    EXPECT_TRUE(backend.freeFrame(kRoot));
+    EXPECT_EQ(backend.liveFrames, 0U);
+}

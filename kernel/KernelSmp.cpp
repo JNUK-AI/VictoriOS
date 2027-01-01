@@ -22,10 +22,12 @@ void probeCpuidLeaf1() noexcept
     st.hasRdrand = (ecx1 & (1U << 30U)) != 0U;
     uint64_t cr4 = 0ULL;
     asm volatile("mov %%cr4, %0" : "=r"(cr4));
-    bool updated = false;
-    if ((edx1 & (1U << 7U)) != 0U) {
+    bool updated                      = false;
+    constexpr uint32_t kMceAndMcaMask = (1U << 7U) | (1U << 14U);
+    if ((edx1 & kMceAndMcaMask) == kMceAndMcaMask) {
         cr4 |= (1ULL << 6U);
-        updated = true;
+        st.hasMca = true;
+        updated   = true;
     }
     if ((ecx1 & (1U << 17U)) != 0U) {
         uint64_t activeCr3 = 0ULL;

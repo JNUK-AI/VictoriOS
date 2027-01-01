@@ -32,6 +32,16 @@ package VictoriosVerifiedBootRequirements {
         doc /* The UEFI verified boot unit shall clear PCI bus-master bits, verify boot images before ExitBootServices, and record TPM 2.0 measurements. */
     }
 
+    requirement def <'VICTORIOS-BOOT-003-03'> UefiTcg2ManifestMeasurement {
+        @NormativeRef {
+            'standard' = "TCG EFI Protocol";
+            volume = "TPM 2.0";
+            clause = "Sec. 6.4 / FIPS 204";
+            normType = "shall";
+        }
+        doc /* The UEFI verified boot unit shall validate ESP boot manifests against measured digests before extending TCG2 PCR banks. */
+    }
+
     requirement def <'VICTORIOS-ELF-003'> ExecutionIntegritySubsystem {
         @NormativeRef {
             'standard' = "POSIX.1-2024";
@@ -100,5 +110,15 @@ package VictoriosVerifiedBootRequirements {
             normType = "shall";
         }
         doc /* The block server shall unseal volume keys from TPM 2.0 policies and wipe active key material on shutdown or panic. */
+    }
+
+    requirement def <'VICTORIOS-BLK-002-03'> BlkCryptoAuthenticatedSectorIo {
+        @NormativeRef {
+            'standard' = "IEEE 1619";
+            volume = "Authenticated XTS";
+            clause = "Sec. 5.1 / FIPS 140-3";
+            normType = "shall";
+        }
+        doc /* The BlkCryptoVolume header shall reject identical XTS key pairs, bind generation counters into Merkle tags, and authenticate sectors before decryption. */
     }
 }

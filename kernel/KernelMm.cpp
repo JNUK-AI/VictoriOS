@@ -104,6 +104,7 @@ bool ensureSingleUserPageWritable(uint64_t pml4Phys, uint64_t pageVirt) noexcept
         if ((flags & victorios::mm::kFlagCow) == 0ULL) {
             return false;
         }
+        edacUnregisterPage(pml4Phys, pageVirt);
         victorios::mm::UserAddressSpace<KernelPageBackend> cowSpace(*st.activePageBackend);
         if (!cowSpace.resolveCowFault(pml4Phys, pageVirt)) {
             return false;
@@ -145,8 +146,15 @@ bool tryResolveCowPageFault(const victorios::sched::ThreadControlBlock* cur, uin
     bool resolved = false;
     {
         victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(cur->pml4Physical));
+        const uint64_t pageVirt = cr2 & ~(victorios::mm::kPageSize4K - 1ULL);
+        uint64_t leafPhys       = 0ULL;
+        uint64_t leafFlags      = 0ULL;
+        victorios::mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
+        if (mapper.translate(cur->pml4Physical, pageVirt, leafPhys, leafFlags)
+            && ((leafFlags & victorios::mm::kFlagCow) != 0ULL)) {
+            edacUnregisterPage(cur->pml4Physical, pageVirt);
+        }
         if (cowSpace.resolveCowFault(cur->pml4Physical, cr2)) {
-            const uint64_t pageVirt = cr2 & ~(victorios::mm::kPageSize4K - 1ULL);
             broadcastTlbShootdownRange(cur->pml4Physical, pageVirt, 1ULL);
             resolved = true;
         }
@@ -241,6 +249,25 @@ void deliverUserPageFaultSignal(
     deliverPendingSignalFromInterrupt(cur, frame);
 }
 
+/// @brief Advance `cand` past any early known-bad `RAM` frames recorded in `edacBadRamSet`.
+/// @param cand In/out candidate physical base address.
+/// @param candEnd Exclusive ending physical address of the candidate slice.
+/// @param pageMask Page alignment bitmask (`~(kPageSize4K - 1)`).
+/// @return True when a bad frame forced `cand` to advance.
+/// @satisfies VICTORIOS-MM-002-06
+static bool advancePastBadRamOverlaps(uint64_t& cand, uint64_t candEnd, uint64_t pageMask) noexcept
+{
+    const victorios::boot::BootBadRamSet& badSet = kernelBss().edacBadRamSet;
+    for (uint32_t b = 0U; b < badSet.count(); ++b) {
+        const uint64_t badPhys = badSet.frameAt(b);
+        if ((badPhys != 0ULL) && (cand < badPhys + victorios::mm::kPageSize4K) && (candEnd > badPhys)) {
+            cand = (badPhys + victorios::mm::kPageSize4K) & pageMask;
+            return true;
+        }
+    }
+    return false;
+}
+
 /// @brief Advance `cand` past any boot kernel, excluded slice, or boot module overlap.
 /// @param bootInfo Boot descriptor table.
 /// @param cand In/out candidate physical base address.
@@ -271,7 +298,7 @@ bool advancePastBootOverlaps(const victorios::boot::BootInfo* bootInfo, uint64_t
             return true;
         }
     }
-    return false;
+    return advancePastBadRamOverlaps(cand, candEnd, pageMask);
 }
 
 /// @brief Map the permanent read-only `vDSO` clock page into `userPml4Phys`.

@@ -30,8 +30,11 @@ struct Ring3XhciAdapter final {
         const int64_t dmaPhys = victorios::user::sysQueryFramePhys(kDefaultDmaCapSlot);
         if (dmaPhys <= 0LL)
             return false;
-        if ((victorios::user::sysMapFrame(kDefaultMmioCapSlot, mmioVirt, true) != 0LL)
-            || (victorios::user::sysMapFrame(kDefaultDmaCapSlot, dmaVirt, true) != 0LL)) {
+        if (victorios::user::sysMapFrame(kDefaultMmioCapSlot, mmioVirt, true) != 0LL)
+            return false;
+        if (victorios::user::sysMapFrame(kDefaultDmaCapSlot, dmaVirt, true) != 0LL) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - rollback partial mapping
+            (void)victorios::user::sysUnmapFrame(mmioVirt);
             return false;
         }
         outDmaPhys = static_cast<uint64_t>(dmaPhys);

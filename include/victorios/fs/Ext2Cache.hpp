@@ -502,14 +502,16 @@ protected:
         uint8_t buf[kExt2MaxBlockSize] {};
         if (!readBlock(blk, buf))
             return false;
-        out.mode       = readLe16(buf, off + 0x00U);
-        out.uid        = readLe16(buf, off + 0x02U);
-        out.size       = readLe32(buf, off + 0x04U);
-        out.atime      = readLe32(buf, off + 0x08U);
-        out.ctime      = readLe32(buf, off + 0x0CU);
-        out.mtime      = readLe32(buf, off + 0x10U);
-        out.dtime      = readLe32(buf, off + 0x14U);
-        out.gid        = readLe16(buf, off + 0x18U);
+        out.mode = readLe16(buf, off + 0x00U);
+        out.uid  = static_cast<uint32_t>(readLe16(buf, off + 0x02U))
+            | (static_cast<uint32_t>(readLe16(buf, off + 0x78U)) << 16U);
+        out.size  = readLe32(buf, off + 0x04U);
+        out.atime = readLe32(buf, off + 0x08U);
+        out.ctime = readLe32(buf, off + 0x0CU);
+        out.mtime = readLe32(buf, off + 0x10U);
+        out.dtime = readLe32(buf, off + 0x14U);
+        out.gid   = static_cast<uint32_t>(readLe16(buf, off + 0x18U))
+            | (static_cast<uint32_t>(readLe16(buf, off + 0x7AU)) << 16U);
         out.linksCount = readLe16(buf, off + 0x1AU);
         out.blocks     = readLe32(buf, off + 0x1CU);
         for (size_t i = 0U; i < 15U; ++i)
@@ -531,15 +533,17 @@ protected:
         if (!readBlock(blk, buf))
             return false;
         writeLe16(buf, off + 0x00U, in.mode);
-        writeLe16(buf, off + 0x02U, in.uid);
+        writeLe16(buf, off + 0x02U, static_cast<uint16_t>(in.uid & 0xFFFFU));
         writeLe32(buf, off + 0x04U, in.size);
         writeLe32(buf, off + 0x08U, in.atime);
         writeLe32(buf, off + 0x0CU, in.ctime);
         writeLe32(buf, off + 0x10U, in.mtime);
         writeLe32(buf, off + 0x14U, in.dtime);
-        writeLe16(buf, off + 0x18U, in.gid);
+        writeLe16(buf, off + 0x18U, static_cast<uint16_t>(in.gid & 0xFFFFU));
         writeLe16(buf, off + 0x1AU, in.linksCount);
         writeLe32(buf, off + 0x1CU, in.blocks);
+        writeLe16(buf, off + 0x78U, static_cast<uint16_t>((in.uid >> 16U) & 0xFFFFU));
+        writeLe16(buf, off + 0x7AU, static_cast<uint16_t>((in.gid >> 16U) & 0xFFFFU));
         for (size_t i = 0U; i < 15U; ++i)
             writeLe32(buf, off + 0x28U + i * 4U, in.blockPtr[i]);
         return writeBlock(blk, buf);

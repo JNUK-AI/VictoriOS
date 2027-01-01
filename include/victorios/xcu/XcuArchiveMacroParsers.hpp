@@ -308,7 +308,12 @@ private:
                 int64_t rhs   = 0;
                 if (!parseMul(rhs, depth + 1))
                     return false;
-                out = (op == '+') ? (out + rhs) : (out - rhs);
+                if (op == '+') {
+                    if (__builtin_add_overflow(out, rhs, &out))
+                        return false;
+                } else if (__builtin_sub_overflow(out, rhs, &out)) {
+                    return false;
+                }
             } else {
                 break;
             }
@@ -323,11 +328,9 @@ private:
     /// @return False on division or modulo by zero.
     static constexpr bool applyMulOp(char op, int64_t& out, int64_t rhs) noexcept
     {
-        if (op == '*') {
-            out *= rhs;
-            return true;
-        }
-        if (rhs == 0)
+        if (op == '*')
+            return !__builtin_mul_overflow(out, rhs, &out);
+        if ((rhs == 0) || ((out == INT64_MIN) && (rhs == -1)))
             return false;
         out = (op == '/') ? (out / rhs) : (out % rhs);
         return true;
@@ -370,6 +373,8 @@ private:
             ++m_p;
             int64_t v = 0;
             if (!parseUnary(v, depth + 1))
+                return false;
+            if (v == INT64_MIN)
                 return false;
             out = -v;
             return true;
@@ -456,7 +461,9 @@ private:
             const int d = digitValue(*m_p, base);
             if (d < 0)
                 break;
-            val = val * base + d;
+            if (__builtin_mul_overflow(val, static_cast<int64_t>(base), &val)
+                || __builtin_add_overflow(val, static_cast<int64_t>(d), &val))
+                return false;
             ++m_p;
             ++digits;
         }

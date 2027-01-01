@@ -55,16 +55,21 @@ public:
     /// @brief Bind the driver to an `ECAM` segment covering uncore bus `0xFF`.
     /// @param seg Parsed `MCFG` segment covering bus `0xFF`.
     /// @param ecamVirtBase Mapped virtual base address of `seg`.
+    /// @param mappedBytes Mapped `ECAM` byte size (`0` defaults to full segment span).
     /// @return `ImcEdacStatus::Ok` on success, or `InvalidArgument`.
     /// @satisfies VICTORIOS-DRV-XEONIMCEDAC-002-01
-    ImcEdacStatus initialize(const victorios::hal::McfgSegment& seg, uintptr_t ecamVirtBase) noexcept
+    ImcEdacStatus initialize(
+        const victorios::hal::McfgSegment& seg, uintptr_t ecamVirtBase, size_t mappedBytes = 0U) noexcept
     {
         m_ready = false;
         if ((ecamVirtBase == 0U) || (seg.startBus > kImcUncoreBus) || (seg.endBus < kImcUncoreBus))
             return ImcEdacStatus::InvalidArgument;
-        m_seg          = seg;
-        m_ecamVirtBase = ecamVirtBase;
-        m_ready        = true;
+        const size_t endBusPlus1 = static_cast<size_t>(seg.endBus) + 1U;
+        const size_t segBytes    = (endBusPlus1 - static_cast<size_t>(seg.startBus)) * 0x100000U;
+        m_mappedBytes            = (mappedBytes == 0U) ? segBytes : mappedBytes;
+        m_seg                    = seg;
+        m_ecamVirtBase           = ecamVirtBase;
+        m_ready                  = true;
         return ImcEdacStatus::Ok;
     }
 
@@ -89,6 +94,8 @@ public:
             return ImcEdacStatus::InvalidArgument;
         using Ecam = victorios::hal::PcieEcamSpace<Mmio>;
         const victorios::hal::PciBdf bdf { m_seg.segmentGroup, ch.bus, ch.device, ch.function };
+        if (!inMappedAperture(bdf))
+            return ImcEdacStatus::AccessError;
         uint32_t errReg  = 0U;
         uint32_t tempReg = 0U;
         if (!Ecam::readConfig32(m_seg, m_ecamVirtBase, bdf, kRegCorrErrCnt0, errReg)
@@ -113,6 +120,8 @@ public:
         if ((ch.device >= 32U) || (ch.function >= 8U) || (ch.mc >= kMaxMemoryControllers))
             return ImcEdacStatus::InvalidArgument;
         const victorios::hal::PciBdf bdf { m_seg.segmentGroup, ch.bus, ch.device, ch.function };
+        if (!inMappedAperture(bdf))
+            return ImcEdacStatus::AccessError;
         return victorios::hal::PcieEcamSpace<Mmio>::writeConfig32(
                    m_seg, m_ecamVirtBase, bdf, kRegCorrErrCnt0, kCorrErrCntClearMask)
             ? ImcEdacStatus::Ok
@@ -128,10 +137,24 @@ public:
     }
 
 private:
+    /// @brief Check whether `bdf`'s `4 kB` `ECAM` page lies inside `m_mappedBytes`.
+    /// @param bdf Target PCIe coordinate.
+    /// @return True when `[offset, offset + 4096)` fits inside the mapped window.
+    bool inMappedAperture(const victorios::hal::PciBdf& bdf) const noexcept
+    {
+        if ((bdf.bus < m_seg.startBus) || (bdf.bus > m_seg.endBus) || (bdf.device >= 32U) || (bdf.function >= 8U))
+            return false;
+        const size_t off = (static_cast<size_t>(bdf.bus - m_seg.startBus) << 20U)
+            | (static_cast<size_t>(bdf.device) << 15U) | (static_cast<size_t>(bdf.function) << 12U);
+        return (m_mappedBytes >= 4096U) && (off <= (m_mappedBytes - 4096U));
+    }
+
     /// @brief Bound `MCFG` segment covering uncore bus `0xFF`.
     victorios::hal::McfgSegment m_seg {};
     /// @brief Mapped virtual base address of `ECAM`.
     uintptr_t m_ecamVirtBase { 0U };
+    /// @brief Mapped byte size of the `ECAM` window.
+    size_t m_mappedBytes { 0U };
     /// @brief Readiness state flag.
     bool m_ready { false };
 };

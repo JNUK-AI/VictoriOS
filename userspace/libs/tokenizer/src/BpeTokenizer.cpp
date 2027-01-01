@@ -38,7 +38,28 @@ namespace {
     return out;
 }
 
-/// @brief Decodes one UTF-8 code point starting at `pos`, advancing `pos`.
+/// @brief Packs UTF-8 sequence length and valid second-byte range `(len<<16)|(min<<8)|max` for `b0`.
+/// @param[in] b0 Lead byte (`>= 0x80`).
+/// @return Packed rule, or `0` for invalid lead bytes.
+/// @throws None (noexcept). @satisfies TOK-001-02
+[[nodiscard]] std::uint32_t utf8LeadBounds(unsigned char b0) noexcept
+{
+    if ((b0 >= 0xC2U) && (b0 <= 0xDFU))
+        return 0x0280BFU;
+    if (b0 == 0xE0U)
+        return 0x03A0BFU;
+    if (b0 == 0xEDU)
+        return 0x03809FU;
+    if ((b0 >= 0xE1U) && (b0 <= 0xEFU))
+        return 0x0380BFU;
+    if (b0 == 0xF0U)
+        return 0x0490BFU;
+    if (b0 == 0xF4U)
+        return 0x04808FU;
+    return ((b0 >= 0xF1U) && (b0 <= 0xF3U)) ? 0x0480BFU : 0U;
+}
+
+/// @brief Decodes one UTF-8 code point starting at `pos` with strict `RFC 3629` validation.
 /// @param[in] text Input UTF-8 string view.
 /// @param[in,out] pos Current byte offset; incremented by consumed bytes.
 /// @param[out] outCp Decoded Unicode code point (or raw byte on invalid sequence).
@@ -48,39 +69,29 @@ namespace {
 {
     if (pos >= text.size())
         return false;
-
     const auto b0 = static_cast<unsigned char>(text[pos]);
     if (b0 < 0x80U) {
         outCp = b0;
         ++pos;
         return true;
     }
-    if (((b0 & 0xE0U) == 0xC0U) && (pos + 1 < text.size())) {
-        const auto b1 = static_cast<unsigned char>(text[pos + 1]);
-        outCp         = ((static_cast<std::uint32_t>(b0 & 0x1FU)) << 6U) | (b1 & 0x3FU);
-        pos += 2;
-        return true;
+    const std::uint32_t rule = utf8LeadBounds(b0);
+    const std::size_t len    = rule >> 16U;
+    if ((len != 0U) && (len <= (text.size() - pos))) {
+        const auto b1    = static_cast<unsigned char>(text[pos + 1U]);
+        bool ok          = (b1 >= ((rule >> 8U) & 0xFFU)) && (b1 <= (rule & 0xFFU));
+        std::uint32_t cp = (static_cast<std::uint32_t>(b0) & (0x7FU >> len)) << ((len - 1U) * 6U);
+        for (std::size_t k = 1U; ok && (k < len); ++k) {
+            const auto bk = static_cast<unsigned char>(text[pos + k]);
+            ok            = (bk & 0xC0U) == 0x80U;
+            cp |= static_cast<std::uint32_t>(bk & 0x3FU) << ((len - 1U - k) * 6U);
+        }
+        if (ok) {
+            outCp = cp;
+            pos += len;
+            return true;
+        }
     }
-    if (((b0 & 0xF0U) == 0xE0U) && (pos + 2 < text.size())) {
-        const auto b1 = static_cast<unsigned char>(text[pos + 1]);
-        const auto b2 = static_cast<unsigned char>(text[pos + 2]);
-
-        outCp = ((static_cast<std::uint32_t>(b0 & 0x0FU)) << 12U) | ((static_cast<std::uint32_t>(b1 & 0x3FU)) << 6U)
-            | (b2 & 0x3FU);
-        pos += 3;
-        return true;
-    }
-    if (((b0 & 0xF8U) == 0xF0U) && (pos + 3 < text.size())) {
-        const auto b1 = static_cast<unsigned char>(text[pos + 1]);
-        const auto b2 = static_cast<unsigned char>(text[pos + 2]);
-        const auto b3 = static_cast<unsigned char>(text[pos + 3]);
-
-        outCp = ((static_cast<std::uint32_t>(b0 & 0x07U)) << 18U) | ((static_cast<std::uint32_t>(b1 & 0x3FU)) << 12U)
-            | ((static_cast<std::uint32_t>(b2 & 0x3FU)) << 6U) | (b3 & 0x3FU);
-        pos += 4;
-        return true;
-    }
-
     outCp = b0;
     ++pos;
     return true;
@@ -162,15 +173,9 @@ struct CodePointRange {
         static constexpr std::array<CodePointRange, 2> kAsciiWs { { { ' ', ' ' }, { '\t', '\r' } } };
         return inCodePointRanges(cp, kAsciiWs);
     }
-    static constexpr std::array<CodePointRange, 7> kUnicodeWs { {
-        { 0x0085U, 0x0085U },
-        { 0x00A0U, 0x00A0U },
-        { 0x1680U, 0x1680U },
-        { 0x2000U, 0x200AU },
-        { 0x2028U, 0x2029U },
-        { 0x202FU, 0x202FU },
-        { 0x205FU, 0x205FU },
-    } };
+    static constexpr std::array<CodePointRange, 7> kUnicodeWs { { { 0x0085U, 0x0085U }, { 0x00A0U, 0x00A0U },
+        { 0x1680U, 0x1680U }, { 0x2000U, 0x200AU }, { 0x2028U, 0x2029U }, { 0x202FU, 0x202FU },
+        { 0x205FU, 0x205FU } } };
     return (cp == 0x3000U) || inCodePointRanges(cp, kUnicodeWs);
 }
 
@@ -182,17 +187,9 @@ struct CodePointRange {
 {
     if (cp < 0x80U)
         return (cp >= static_cast<unsigned int>('0')) && (cp <= static_cast<unsigned int>('9'));
-    static constexpr std::array<CodePointRange, 9> kRanges { {
-        { 0x00B2U, 0x00B3U },
-        { 0x00B9U, 0x00B9U },
-        { 0x00BCU, 0x00BEU },
-        { 0x0660U, 0x0669U },
-        { 0x06F0U, 0x06F9U },
-        { 0x0966U, 0x096FU },
-        { 0x2070U, 0x208EU },
-        { 0x2150U, 0x2189U },
-        { 0xFF10U, 0xFF19U },
-    } };
+    static constexpr std::array<CodePointRange, 9> kRanges { { { 0x00B2U, 0x00B3U }, { 0x00B9U, 0x00B9U },
+        { 0x00BCU, 0x00BEU }, { 0x0660U, 0x0669U }, { 0x06F0U, 0x06F9U }, { 0x0966U, 0x096FU }, { 0x2070U, 0x208EU },
+        { 0x2150U, 0x2189U }, { 0xFF10U, 0xFF19U } } };
     return inCodePointRanges(cp, kRanges);
 }
 
@@ -204,27 +201,11 @@ struct CodePointRange {
 {
     if (cp < 0x0300U)
         return false;
-    static constexpr std::array<CodePointRange, 19> kRanges { {
-        { 0x0300U, 0x036FU },
-        { 0x0483U, 0x0489U },
-        { 0x0591U, 0x05BDU },
-        { 0x05BFU, 0x05BFU },
-        { 0x05C1U, 0x05C2U },
-        { 0x05C4U, 0x05C5U },
-        { 0x05C7U, 0x05C7U },
-        { 0x0610U, 0x061AU },
-        { 0x064BU, 0x065FU },
-        { 0x0670U, 0x0670U },
-        { 0x0900U, 0x0903U },
-        { 0x093AU, 0x094FU },
-        { 0x0951U, 0x0957U },
-        { 0x0962U, 0x0963U },
-        { 0x1AB0U, 0x1AFFU },
-        { 0x1DC0U, 0x1DFFU },
-        { 0x20D0U, 0x20FFU },
-        { 0xFE00U, 0xFE0FU },
-        { 0xFE20U, 0xFE2FU },
-    } };
+    static constexpr std::array<CodePointRange, 19> kRanges { { { 0x0300U, 0x036FU }, { 0x0483U, 0x0489U },
+        { 0x0591U, 0x05BDU }, { 0x05BFU, 0x05BFU }, { 0x05C1U, 0x05C2U }, { 0x05C4U, 0x05C5U }, { 0x05C7U, 0x05C7U },
+        { 0x0610U, 0x061AU }, { 0x064BU, 0x065FU }, { 0x0670U, 0x0670U }, { 0x0900U, 0x0903U }, { 0x093AU, 0x094FU },
+        { 0x0951U, 0x0957U }, { 0x0962U, 0x0963U }, { 0x1AB0U, 0x1AFFU }, { 0x1DC0U, 0x1DFFU }, { 0x20D0U, 0x20FFU },
+        { 0xFE00U, 0xFE0FU }, { 0xFE20U, 0xFE2FU } } };
     return inCodePointRanges(cp, kRanges);
 }
 
@@ -232,7 +213,7 @@ struct CodePointRange {
 /// @param[in] cp Unicode code point.
 /// @return `true` for ASCII letters and non-ASCII code points outside space, number, mark, and punctuation/symbol
 /// blocks.
-/// @throws None (noexcept). @satisfies TOK-001-02
+/// @throws None (noexcept). @satisfies TOK-003-02
 [[nodiscard]] bool isUnicodeLetter(std::uint32_t cp) noexcept
 {
     if (cp < 0x80U)
@@ -240,26 +221,11 @@ struct CodePointRange {
             || ((cp >= static_cast<unsigned int>('A')) && (cp <= static_cast<unsigned int>('Z')));
     if (isUnicodeWhitespace(cp) || isUnicodeNumber(cp) || isUnicodeMark(cp))
         return false;
-    static constexpr std::array<CodePointRange, 18> kNonLetterRanges { {
-        { 0x0080U, 0x009FU },
-        { 0x00A1U, 0x00A9U },
-        { 0x00ABU, 0x00B4U },
-        { 0x00B6U, 0x00B9U },
-        { 0x00BBU, 0x00BFU },
-        { 0x00D7U, 0x00D7U },
-        { 0x00F7U, 0x00F7U },
-        { 0x200BU, 0x206FU },
-        { 0x20A0U, 0x20CFU },
-        { 0x2190U, 0x2BFFU },
-        { 0x3001U, 0x303FU },
-        { 0xFE10U, 0xFE1FU },
-        { 0xFE30U, 0xFE6FU },
-        { 0xFF01U, 0xFF0FU },
-        { 0xFF1AU, 0xFF20U },
-        { 0xFF3BU, 0xFF40U },
-        { 0xFF5BU, 0xFF65U },
-        { 0x1F000U, 0x1FAFFU },
-    } };
+    static constexpr std::array<CodePointRange, 18> kNonLetterRanges { { { 0x0080U, 0x009FU }, { 0x00A1U, 0x00A9U },
+        { 0x00ABU, 0x00B4U }, { 0x00B6U, 0x00B9U }, { 0x00BBU, 0x00BFU }, { 0x00D7U, 0x00D7U }, { 0x00F7U, 0x00F7U },
+        { 0x200BU, 0x206FU }, { 0x20A0U, 0x20CFU }, { 0x2190U, 0x2BFFU }, { 0x3001U, 0x303FU }, { 0xFE10U, 0xFE1FU },
+        { 0xFE30U, 0xFE6FU }, { 0xFF01U, 0xFF0FU }, { 0xFF1AU, 0xFF20U }, { 0xFF3BU, 0xFF40U }, { 0xFF5BU, 0xFF65U },
+        { 0x1F000U, 0x1FAFFU } } };
     return !inCodePointRanges(cp, kNonLetterRanges);
 }
 
@@ -628,9 +594,13 @@ std::expected<BpeTokenizer, ErrorCode> BpeTokenizer::fromVocabulary(std::vector<
     return tok;
 }
 
-std::vector<std::uint32_t> BpeTokenizer::encode(std::string_view text) const
+std::vector<std::uint32_t> BpeTokenizer::encode(std::string_view text, bool allowSpecialTokens) const
 {
     std::vector<std::uint32_t> out;
+    if (!allowSpecialTokens) {
+        encodeSegment(text, out);
+        return out;
+    }
     std::size_t pos         = 0;
     std::size_t normalStart = 0;
 
@@ -660,9 +630,14 @@ std::vector<std::uint32_t> BpeTokenizer::encode(std::string_view text) const
 
 void BpeTokenizer::encodeSegment(std::string_view segment, std::vector<std::uint32_t>& out) const
 {
-    const std::vector<std::string_view> pieces = preTokenize(segment);
-    for (const std::string_view piece : pieces)
-        encodePiece(piece, out);
+    static constexpr std::size_t kMaxBpePieceBytes = 512U;
+    const std::vector<std::string_view> pieces     = preTokenize(segment);
+    for (const std::string_view piece : pieces) {
+        for (std::size_t off = 0U; off < piece.size(); off += kMaxBpePieceBytes) {
+            const std::size_t chunk = std::min(kMaxBpePieceBytes, piece.size() - off);
+            encodePiece(piece.substr(off, chunk), out);
+        }
+    }
 }
 
 void BpeTokenizer::encodePiece(std::string_view piece, std::vector<std::uint32_t>& out) const
@@ -756,15 +731,35 @@ bool BpeTokenizer::isStopToken(std::uint32_t tokenId) const noexcept
     return m_stopTokenIds.contains(tokenId);
 }
 
+/// @brief Neutralises ChatML control delimiters embedded inside untrusted turn content.
+/// @param[in] content Raw conversation turn body.
+/// @return Copy with `<|im_start|>`, `<|im_end|>`, and `<|endoftext|>` broken safely.
+/// @throws std::bad_alloc when string allocation fails. @satisfies TOK-003-02
+[[nodiscard]] std::string sanitiseChatContent(std::string_view content)
+{
+    std::string out(content);
+    for (const std::string_view marker : { "<|im_start|>", "<|im_end|>", "<|endoftext|>" }) {
+        std::size_t pos = 0U;
+        for (;;) {
+            const std::size_t found = out.find(marker, pos);
+            if (found == std::string::npos)
+                break;
+            out[found + 1U] = ' ';
+            pos             = found + marker.size();
+        }
+    }
+    return out;
+}
+
 // misra-cpp23-exempt: MISRA-M23-019 (static-call-operator) - static helper method cannot be const-qualified
 std::string BpeTokenizer::formatQwen35Chat(std::span<const ChatTurn> turns, bool enableThinking)
 {
     std::string out;
     for (const ChatTurn& turn : turns) {
         out.append("<|im_start|>");
-        out.append(turn.role);
+        out.append(sanitiseChatContent(turn.role));
         out.push_back('\n');
-        out.append(turn.content);
+        out.append(sanitiseChatContent(turn.content));
         out.append("<|im_end|>\n");
     }
     out.append("<|im_start|>assistant\n");
@@ -782,9 +777,9 @@ std::string BpeTokenizer::formatQwen4Chat(std::span<const ChatTurn> turns, bool 
     for (const ChatTurn& turn : turns) {
         const std::string_view role = (turn.role == "developer") ? std::string_view { "system" } : turn.role;
         out.append("<|im_start|>");
-        out.append(role);
+        out.append(sanitiseChatContent(role));
         out.push_back('\n');
-        out.append(turn.content);
+        out.append(sanitiseChatContent(turn.content));
         if (role == "tool")
             out.push_back('\n');
         out.append("<|im_end|>\n");

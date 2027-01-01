@@ -225,7 +225,10 @@ public:
             return false;
 
         configurePortRegisters(portIndex);
-        startPort();
+        if (!startPort()) {
+            rollbackPort();
+            return false;
+        }
 
         if (!issueAtaCommand(kAtaCmdIdentify, 0ULL, 0U, false, kAhciSectorSize)) {
             rollbackPort();
@@ -243,19 +246,21 @@ public:
         return true;
     }
 
-    /// @brief Discover all implemented `SATA` ports hosting an active drive (`0..29`).
+    /// @brief Discover all implemented `SATA` ports hosting an active drive (`0..maxPorts-1`).
     /// @param mmioBase Virtual base address mapped to `AHCI` `BAR5`.
-    /// @return Bitmask of active `SATA` ports in `[0..kAhciMaxMappedPorts)`.
-    static uint32_t discoverActivePorts(uintptr_t mmioBase) noexcept
+    /// @param maxPorts Upper port count bounded by the mapped `ABAR` aperture.
+    /// @return Bitmask of active `SATA` ports in `[0..limit)`.
+    static uint32_t discoverActivePorts(uintptr_t mmioBase, uint8_t maxPorts = kAhciMaxMappedPorts) noexcept
     {
         if (mmioBase == 0U)
             return 0U;
-        const uint32_t ghc = Mmio::read32(mmioBase, kAhciRegGhc);
+        const uint8_t limit = (maxPorts < kAhciMaxMappedPorts) ? maxPorts : kAhciMaxMappedPorts;
+        const uint32_t ghc  = Mmio::read32(mmioBase, kAhciRegGhc);
         if ((ghc & kAhciGhcAe) == 0U)
             Mmio::write32(mmioBase, kAhciRegGhc, ghc | kAhciGhcAe);
         const uint32_t pi = Mmio::read32(mmioBase, kAhciRegPi);
         uint32_t active   = 0U;
-        for (uint8_t port = 0U; port < kAhciMaxMappedPorts; ++port) {
+        for (uint8_t port = 0U; port < limit; ++port) {
             const uint32_t bit = 1U << static_cast<unsigned int>(port);
             if ((pi & bit) == 0U)
                 continue;
@@ -273,15 +278,17 @@ public:
     /// @param dmaVirt Virtual base address of the contiguous `kAhciDmaPages` buffer.
     /// @param dmaPhys Physical base address of `dmaVirt`.
     /// @param preferredPort Preferred `AHCI` port index tried before scanning (`default 1`).
+    /// @param maxPorts Upper port count bounded by the mapped `ABAR` aperture.
     /// @return True when an active `SATA` drive initialised cleanly.
     // misra-cpp23-exempt: MISRA-M23-020 (constexpr-cpp23) - forwards non-const dmaVirt handle
-    bool initializeFirstAvailable(
-        uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys, uint8_t preferredPort = 1U) noexcept
+    bool initializeFirstAvailable(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys, uint8_t preferredPort = 1U,
+        uint8_t maxPorts = kAhciMaxMappedPorts) noexcept
     {
-        if ((preferredPort < kAhciMaxMappedPorts) && initialize(mmioBase, dmaVirt, dmaPhys, preferredPort))
+        const uint8_t limit = (maxPorts < kAhciMaxMappedPorts) ? maxPorts : kAhciMaxMappedPorts;
+        if ((preferredPort < limit) && initialize(mmioBase, dmaVirt, dmaPhys, preferredPort))
             return true;
-        const uint32_t active = discoverActivePorts(mmioBase);
-        for (uint8_t port = 0U; port < kAhciMaxMappedPorts; ++port) {
+        const uint32_t active = discoverActivePorts(mmioBase, limit);
+        for (uint8_t port = 0U; port < limit; ++port) {
             if ((port == preferredPort) || ((active & (1U << static_cast<unsigned int>(port))) == 0U))
                 continue;
             if (initialize(mmioBase, dmaVirt, dmaPhys, port))
@@ -376,7 +383,10 @@ public:
             const size_t srcOff  = static_cast<size_t>(done) * kAhciSectorSize;
             for (size_t i = 0U; i < bytes; ++i)
                 dmaData[i] = src[srcOff + i];
-            if (!issueAtaCommand(kAtaCmdWriteDmaExt, lba + done, chunk, true, bytes))
+            const bool ok = issueAtaCommand(kAtaCmdWriteDmaExt, lba + done, chunk, true, bytes);
+            if (!m_portFaulted)
+                zeroBounceBuffer();
+            if (!ok)
                 return false;
             done += chunk;
         }
@@ -538,15 +548,24 @@ private:
     }
 
     /// @brief Enable `FIS` reception and command processing on the configured port.
-    void startPort() const noexcept
+    /// @return True when `PxCMD.CR` clears before starting the port.
+    bool startPort() const noexcept
     {
+        bool idle = false;
         for (uint32_t i = 0U; i < kPollLimit; ++i) {
-            if ((readPort(kAhciPortCmd) & kAhciPortCmdCr) == 0U)
+            if ((readPort(kAhciPortCmd) & kAhciPortCmdCr) == 0U) {
+                idle = true;
                 break;
+            }
+        }
+        if (!idle) {
+            m_portFaulted = true;
+            return false;
         }
         const uint32_t withFre = readPort(kAhciPortCmd) | kAhciPortCmdFre;
         writePort(kAhciPortCmd, withFre);
         writePort(kAhciPortCmd, withFre | kAhciPortCmdSt);
+        return true;
     }
 
     /// @brief Enable AHCI mode and check whether the target port hosts an active SATA drive.
@@ -702,6 +721,10 @@ private:
         if (needReset) {
             const uint32_t sctl = readPort(kAhciPortSctl) & ~0xFU;
             writePort(kAhciPortSctl, sctl | 1U);
+            for (uint32_t d = 0U; d < 1024U; ++d) {
+                // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - bounded COMRESET settle poll
+                (void)readPort(kAhciPortSsts);
+            }
             writePort(kAhciPortSctl, sctl);
             for (uint32_t i = 0U; i < kPollLimit; ++i) {
                 if ((readPort(kAhciPortCi) & 1U) == 0U)
@@ -712,8 +735,7 @@ private:
             m_portFaulted = true;
             return false;
         }
-        startPort();
-        if (!waitPortIdle()) {
+        if (!startPort() || !waitPortIdle()) {
             m_portFaulted = true;
             return false;
         }

@@ -67,11 +67,12 @@ public:
         std::vector<std::int32_t> tokenTypes, std::vector<std::string> merges,
         std::optional<std::uint32_t> eosTokenId = std::nullopt, bool ignoreMerges = false);
 
-    /// @brief Encodes UTF-8 text into token IDs preserving special tokens verbatim (`TOK-002`, `TOK-003`).
+    /// @brief Encodes UTF-8 text into token IDs, optionally recognising special control tokens (`TOK-002`, `TOK-003`).
     /// @param[in] text Input UTF-8 string view.
+    /// @param[in] allowSpecialTokens When `false`, special markers are tokenised as ordinary text bytes.
     /// @return Ordered sequence of valid token IDs in `[0, vocabSize())`.
     /// @throws std::bad_alloc when temporary buffers or output vector fail to allocate.
-    [[nodiscard]] std::vector<std::uint32_t> encode(std::string_view text) const;
+    [[nodiscard]] std::vector<std::uint32_t> encode(std::string_view text, bool allowSpecialTokens = true) const;
 
     /// @brief Decodes a single token ID into its raw UTF-8 byte sequence (`TOK-003`).
     /// @param[in] tokenId Token ID in `[0, vocabSize())`.

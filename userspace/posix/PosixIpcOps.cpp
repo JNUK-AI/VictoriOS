@@ -70,7 +70,7 @@ static void handleMqClose(RequestContext& ctx) noexcept
         ctx.proc->mqOpenGen[slotIdx]    = 0ULL;
         ctx.proc->mqAccessMask[slotIdx] = 0U;
     }
-    ctx.rep.regs[0] = static_cast<uint64_t>(posixState().posixMqs.mqClose(id));
+    ctx.rep.regs[0] = static_cast<uint64_t>(posixState().posixMqs.mqClose(id, ctx.proc->pid));
 }
 
 /// @brief Handle `PosixOp::MqUnlink`.
@@ -606,12 +606,25 @@ static void handleShmCtl(RequestContext& ctx) noexcept
     if (!checkShmCtlPrecondition(ctx, shmid, cmd, releaseOnDetach)) {
         return;
     }
+    uint64_t releaseVirt  = 0ULL;
+    uint64_t releasePages = 0ULL;
+    if (releaseOnDetach) {
+        const victorios::sys::SysvShmSeg* preSeg = posixState().sysv.shmAt(shmid);
+        if ((preSeg != nullptr) && (preSeg->virtBacking != 0ULL)) {
+            releaseVirt  = preSeg->virtBacking;
+            releasePages = (preSeg->sizeBytes + 4095ULL) / 4096ULL;
+        }
+    }
     victorios::sys::SysvShmSeg seg {};
     const victorios::sys::SysvIpcTable::CallerContext caller { ctx.proc->pid, currentEpochSeconds(), &ctx.proc->creds };
     const int64_t rc = posixState().sysv.shmctl(shmid, cmd, static_cast<uint32_t>(ctx.req.regs[3]), seg, caller);
     if ((rc == 0LL) && releaseOnDetach) {
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
         (void)victorios::user::sysCapRevoke(kSysvShmCapSlotBase + static_cast<uint32_t>(shmid));
+        if ((releaseVirt != 0ULL) && (releasePages != 0ULL)) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort resource rollback on cleanup path
+            (void)victorios::user::sysVmUnmap(releaseVirt, releasePages * 4096ULL);
+        }
     }
     ctx.rep.regs[0] = static_cast<uint64_t>(rc);
     if (rc == 0LL) {

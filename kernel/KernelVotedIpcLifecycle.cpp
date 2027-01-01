@@ -387,6 +387,112 @@ bool registerVotedNetInScheduler() noexcept
     return true;
 }
 
+/// @brief Revoke `NIC` `MMIO`, `DMA`, and `IRQ` capability slots (`3..5`) from replica `slot`.
+/// @param slot Replica slot index relinquishing hardware ownership.
+/// @satisfies VICTORIOS-REDUND-004-05
+void revokeVotedNetHwCaps(uint8_t slot) noexcept
+{
+    KernelState& st              = kernelState();
+    victorios::ipc::CNode& cnode = votedNetCNodeForSlot(slot);
+    victorios::smp::ScopedLockGuard cnodeGuard(st.cnodeLock);
+    const uint32_t hwSlots[] { 3U, 4U, 5U };
+    for (const uint32_t s : hwSlots) {
+        if (cnode.lookup(s) != nullptr) {
+            // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort NIC capability revocation
+            (void)cnode.revoke(s);
+        }
+    }
+}
+
+/// @brief Grant `NIC` `MMIO`, `DMA`, and `IRQ` capability slots (`3..5`) to healthy survivor `newOwner`.
+/// @param newOwner Healthy replica slot assuming hardware ownership.
+/// @return True when required hardware capabilities inserted cleanly.
+/// @satisfies VICTORIOS-REDUND-004-11
+bool grantVotedNetHwCaps(uint8_t newOwner) noexcept
+{
+    KernelState& st = kernelState();
+    if ((st.nicMmioFrameId == 0ULL) || (st.nicDmaFrameId == 0ULL)) {
+        return true;
+    }
+    const bool hasIrq = st.ioApicReady && (st.nicIrqGsi < victorios::arch::x86_64::kMaxIoApicIrqs);
+    if (hasIrq) {
+        victorios::smp::ScopedLockGuard ioGuard(st.ioApicLock);
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - mask GSI before transferring IRQ capability
+        (void)st.ioApic.maskGsi(st.nicIrqGsi);
+        __atomic_store_n(&st.irqPendingCount[st.nicIrqGsi], 0ULL, __ATOMIC_RELEASE);
+    }
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+    victorios::ipc::CNode& cnode                  = votedNetCNodeForSlot(newOwner);
+    victorios::smp::ScopedLockGuard cnodeGuard(st.cnodeLock);
+    if (!cnode.insert(3U, makeVotedCap(kMem, kRw, st.nicMmioFrameId))
+        || !cnode.insert(4U, makeVotedCap(kMem, kRw, st.nicDmaFrameId))) {
+        return false;
+    }
+    if (hasIrq
+        && !cnode.insert(
+            5U, makeVotedCap(victorios::ipc::CapabilityKind::Irq, kRw, victorios::ipc::encodeIrqGsi(st.nicIrqGsi)))) {
+        return false;
+    }
+    return true;
+}
+
+/// @brief Promote a surviving healthy replica to `NIC` hardware owner after `oldOwner` is revoked.
+/// @param oldOwner Quarantined replica slot whose `NIC` capabilities were already revoked.
+/// @satisfies VICTORIOS-REDUND-004-11
+void tryPromoteHealthyVotedNetOwner(uint8_t oldOwner) noexcept
+{
+    KernelState& st  = kernelState();
+    uint8_t newOwner = static_cast<uint8_t>(victorios::sys::kMaxRedundancyReplicas);
+    {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        if (st.votedNetProxy.hardwareOwnerSlot() == oldOwner) {
+            newOwner = st.votedNetProxy.selectHealthyOwnerCandidate();
+        }
+    }
+    if (newOwner >= victorios::sys::kMaxRedundancyReplicas) {
+        return;
+    }
+    bool alive = false;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        alive = (votedNetThreadForSlot(newOwner).state != victorios::sched::ThreadState::Exited);
+    }
+    if (!alive || !grantVotedNetHwCaps(newOwner)) {
+        return;
+    }
+    victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+    (void)st.votedNetProxy.transferHardwareOwner(newOwner);
+}
+
+/// @brief Tear down one quarantined voted `net.elf` replica and report whether it stayed on CPU.
+/// @param slot Replica slot index to stop and reclaim.
+/// @param isOwner True when `slot` owns the `NIC` hardware capabilities.
+/// @return True when retry is required because `slot` is still executing on a CPU.
+/// @satisfies VICTORIOS-REDUND-004-11
+bool quarantineSingleVotedNetSlot(uint8_t slot, bool isOwner) noexcept
+{
+    stopVotedReplica(slot, -1LL);
+    if (__atomic_load_n(&votedNetThreadForSlot(slot).onCpu, __ATOMIC_ACQUIRE) != 0U) {
+        return true;
+    }
+    if (isOwner) {
+        revokeVotedNetHwCaps(slot);
+    }
+    if (slot == 0U) {
+        reclaimDeadOwnerSlotZero();
+        writeKernelConsole(isOwner ? "[VICTORIOS] Live voted net owner slot 0 revoked: OK\n"
+                                   : "[VICTORIOS] Live voted net replica quarantined: OK\n");
+    } else {
+        reclaimSingleVotedReplica(slot);
+        writeKernelConsole("[VICTORIOS] Live voted net replica quarantined: OK\n");
+    }
+    if (isOwner) {
+        tryPromoteHealthyVotedNetOwner(slot);
+    }
+    return false;
+}
+
 /// @brief Tear down and reclaim any dissenting or EDAC-faulted voted `net.elf` replicas.
 /// @satisfies VICTORIOS-REDUND-004-11
 void serviceVotedNetQuarantine() noexcept
@@ -400,23 +506,26 @@ void serviceVotedNetQuarantine() noexcept
     if (mask == 0U) {
         return;
     }
-    if ((mask & 1U) != 0U) {
-        reclaimDeadOwnerSlotZero();
+    uint8_t curOwner = 0U;
+    {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        curOwner = st.votedNetProxy.hardwareOwnerSlot();
     }
     const uint8_t cnt = __atomic_load_n(&st.votedNetReplicaCountAtomic, __ATOMIC_ACQUIRE);
     uint8_t retryMask = 0U;
-    for (uint8_t r = 1U; (r < cnt) && (r < victorios::sys::kMaxRedundancyReplicas); ++r) {
-        if ((static_cast<unsigned int>(mask) & (1U << static_cast<unsigned int>(r))) == 0U) {
+    for (uint8_t r = 0U; (r < cnt) && (r < victorios::sys::kMaxRedundancyReplicas); ++r) {
+        const unsigned int bit = 1U << static_cast<unsigned int>(r);
+        if ((r == curOwner) || ((static_cast<unsigned int>(mask) & bit) == 0U)) {
             continue;
         }
-        stopVotedReplica(r, -1LL);
-        if (__atomic_load_n(&votedNetThreadForSlot(r).onCpu, __ATOMIC_ACQUIRE) == 0U) {
-            reclaimSingleVotedReplica(r);
-            writeKernelConsole("[VICTORIOS] Live voted net replica quarantined: OK\n");
-        } else {
-            retryMask
-                = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | (1U << static_cast<unsigned int>(r)));
+        if (quarantineSingleVotedNetSlot(r, false)) {
+            retryMask = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | bit);
         }
+    }
+    const unsigned int ownerBit = 1U << static_cast<unsigned int>(curOwner);
+    if ((curOwner < cnt) && ((static_cast<unsigned int>(mask) & ownerBit) != 0U)
+        && quarantineSingleVotedNetSlot(curOwner, true)) {
+        retryMask = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | ownerBit);
     }
     if (retryMask != 0U) {
         __atomic_or_fetch(&st.votedNetPendingQuarantineMask, retryMask, __ATOMIC_RELEASE);
@@ -525,6 +634,7 @@ void reclaimVotedNetAfterDrain() noexcept
     KernelState& st   = kernelState();
     const uint8_t cnt = __atomic_load_n(&st.votedNetReplicaCountAtomic, __ATOMIC_ACQUIRE);
     for (uint8_t r = 1U; r < cnt; ++r) {
+        revokeVotedNetHwCaps(r);
         reclaimSingleVotedReplica(r);
     }
     {

@@ -92,4 +92,14 @@ TEST(SerialConsoleTest, TranslatesNewlinesAndPollsLineStatus)
     EXPECT_EQ(ch, '\n');
     EXPECT_TRUE(console.tryReadChar(ch));
     EXPECT_EQ(ch, 'a');
+
+    // Busy UART times out after kUartTxPollLimit and latches tx fault flag.
+    MockPortIo::reset();
+    MockPortIo::statusSequence.assign(victorios::hal::kUartTxPollLimit + 2U, 0x00U);
+    const victorios::hal::SerialConsole<MockPortIo> stuck;
+    stuck.writeString("X");
+    EXPECT_TRUE(stuck.hasTxFault());
+    EXPECT_TRUE(MockPortIo::writes.empty());
+    stuck.clearTxFault();
+    EXPECT_FALSE(stuck.hasTxFault());
 }

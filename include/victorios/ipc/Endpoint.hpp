@@ -422,9 +422,13 @@ private:
         if (!canGrant)
             return IpcResult::PermissionDenied;
         if ((sender->rootCNode == nullptr) || (msg.transferCapSlot >= kCNodeSlots)
-            || (asCNode(sender->rootCNode)->lookup(msg.transferCapSlot) == nullptr)
             || (msg.recvCapSlot == kInvalidCapSlot) || (msg.recvCapSlot >= kCNodeSlots))
             return IpcResult::InvalidArg;
+        const Capability* const srcCap = asCNode(sender->rootCNode)->lookup(msg.transferCapSlot);
+        if (srcCap == nullptr)
+            return IpcResult::InvalidArg;
+        if (!srcCap->hasRights(kRightGrant))
+            return IpcResult::PermissionDenied;
         return IpcResult::Delivered;
     }
 
@@ -527,6 +531,25 @@ private:
         return true;
     }
 
+    /// @brief Compute attenuated reply capability rights honouring `pledge` ceilings.
+    /// @param responder Server thread granting the capability.
+    /// @param caller Receiving caller thread.
+    /// @param src Source capability descriptor.
+    /// @param outRights Output attenuated rights mask.
+    /// @return True when non-zero rights remain permitted.
+    static bool computeReplyTargetRights(const victorios::sched::ThreadControlBlock* responder,
+        const victorios::sched::ThreadControlBlock* caller, const Capability& src, uint32_t& outRights) noexcept
+    {
+        uint32_t rights = caller->isProtectedServer ? src.rights.mask : (src.rights.mask & ~kRightGrant);
+        if (responder->pledgeLocked) {
+            rights &= responder->pledgeCapRightsCeiling;
+            if ((responder->pledgeCapRightsCeiling == 0U) || (rights == 0U))
+                return false;
+        }
+        outRights = rights;
+        return true;
+    }
+
     /// @brief Delegate an optional attenuated capability during Endpoint::reply().
     /// @param responder Server ThreadControlBlock granting the capability.
     /// @param caller Blocked caller ThreadControlBlock receiving the capability.
@@ -543,16 +566,45 @@ private:
         const Capability* src = asCNode(responder->rootCNode)->lookup(replyMsg.transferCapSlot);
         if (src == nullptr)
             return IpcResult::InvalidArg;
-        if (!src->hasRights(kRightGrant))
+        uint32_t targetRights = 0U;
+        if (!src->hasRights(kRightGrant) || !computeReplyTargetRights(responder, caller, *src, targetRights))
             return IpcResult::PermissionDenied;
-        const uint32_t targetRights = caller->isProtectedServer ? src->rights.mask : (src->rights.mask & ~kRightGrant);
-        const Capability delegated  = src->mint(targetRights, 0ULL);
+        const Capability delegated = src->mint(targetRights, 0ULL);
         if (!delegated.isValid())
             return IpcResult::PermissionDenied;
         CNode* dstCNode = asCNode(caller->rootCNode);
         if (!prepareReplySlot(*dstCNode, replyMsg.recvCapSlot, caller->isProtectedServer))
             return IpcResult::InvalidArg;
-        return dstCNode->insert(replyMsg.recvCapSlot, delegated) ? IpcResult::Delivered : IpcResult::InvalidArg;
+        return dstCNode->mint(
+                   replyMsg.recvCapSlot, *asCNode(responder->rootCNode), replyMsg.transferCapSlot, targetRights, 0ULL)
+            ? IpcResult::Delivered
+            : IpcResult::InvalidArg;
+    }
+
+    /// @brief Transfer one capability slot honouring grant rights and sender `pledge` ceiling.
+    /// @param sender Sending ThreadControlBlock.
+    /// @param receiver Receiving ThreadControlBlock.
+    /// @param src Source message carrying slot indices.
+    /// @param canGrant True when the endpoint capability allows granting.
+    /// @return Delivered on success, or PermissionDenied/InvalidArg on failure.
+    static IpcResult deliverCapSlot(const victorios::sched::ThreadControlBlock* sender,
+        const victorios::sched::ThreadControlBlock* receiver, const IpcMessage& src, bool canGrant) noexcept
+    {
+        if (!canGrant)
+            return IpcResult::PermissionDenied;
+        if ((sender->rootCNode == nullptr) || (receiver->rootCNode == nullptr) || (src.recvCapSlot == kInvalidCapSlot))
+            return IpcResult::InvalidArg;
+        CNode* const srcNode           = asCNode(sender->rootCNode);
+        CNode* const dstNode           = asCNode(receiver->rootCNode);
+        const Capability* const srcCap = srcNode->lookup(src.transferCapSlot);
+        if (srcCap == nullptr)
+            return IpcResult::InvalidArg;
+        uint32_t targetRights = 0U;
+        if (!srcCap->hasRights(kRightGrant) || !computeReplyTargetRights(sender, receiver, *srcCap, targetRights))
+            return IpcResult::PermissionDenied;
+        return dstNode->mint(src.recvCapSlot, *srcNode, src.transferCapSlot, targetRights, 0ULL)
+            ? IpcResult::Delivered
+            : IpcResult::InvalidArg;
     }
 
     /// @brief Copy message registers, stamp senderBadge, and optionally grant one capability slot.
@@ -569,14 +621,8 @@ private:
         dst.badge      = opts.senderBadge;
         dst.senderTid  = sender->tid;
         dst.senderTgid = sender->tgid != victorios::sched::kInvalidTid ? sender->tgid : sender->tid;
-        if (src.transferCapSlot != kInvalidCapSlot) {
-            if (!opts.canGrant)
-                return IpcResult::PermissionDenied;
-            if ((sender->rootCNode == nullptr) || (receiver->rootCNode == nullptr)
-                || !asCNode(receiver->rootCNode)
-                    ->copy(src.recvCapSlot, *asCNode(sender->rootCNode), src.transferCapSlot))
-                return IpcResult::InvalidArg;
-        }
+        if (src.transferCapSlot != kInvalidCapSlot)
+            return deliverCapSlot(sender, receiver, src, opts.canGrant);
         return IpcResult::Delivered;
     }
 

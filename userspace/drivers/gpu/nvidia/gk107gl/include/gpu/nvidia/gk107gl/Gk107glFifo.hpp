@@ -214,16 +214,20 @@ Gk107glStatus setupKeplerChannelAndRunlist(uintptr_t mmioBase, const KeplerChann
     if ((mmioBase == 0U) || !validateChannelSetupSpec(spec))
         return Gk107glStatus::InvalidArgument;
     KeplerPde pde {};
+    uint64_t pt0 = 0ULL;
     KeplerRunlistEntry rlEntry {};
     uint32_t chanWord0 = 0U;
     if (!encodeKeplerPde(spec.ptVramPhys, KeplerMemTarget::Vram, 0U, pde)
+        || !encodeKeplerPte(spec.userdPhys & ~0xFFFULL, kPtePresent | kPteTargetSysmem, pt0)
         || !encodeRunlistEntry(spec.channelId, 0x0010U, rlEntry)
         || !encodeChanCtrlWord0(spec.raminVramPhys, KeplerMemTarget::Vram, chanWord0)) {
         return Gk107glStatus::InvalidArgument;
     }
     const uint32_t pdeWords[2U] { pde.word0, pde.word1 };
+    const uint32_t pteWords[2U] { static_cast<uint32_t>(pt0 & 0xFFFFFFFFULL), static_cast<uint32_t>(pt0 >> 32U) };
     const uint32_t rlWords[2U] { rlEntry.word0, rlEntry.word1 };
-    if (!writePraminDwords<Mmio>(mmioBase, spec.pdbVramPhys, victorios::types::Span<const uint32_t>(pdeWords, 2U))
+    if (!writePraminDwords<Mmio>(mmioBase, spec.ptVramPhys, victorios::types::Span<const uint32_t>(pteWords, 2U))
+        || !writePraminDwords<Mmio>(mmioBase, spec.pdbVramPhys, victorios::types::Span<const uint32_t>(pdeWords, 2U))
         || !writeChannelRamin<Mmio>(mmioBase, spec)
         || !writePraminDwords<Mmio>(
             mmioBase, spec.runlistVramPhys, victorios::types::Span<const uint32_t>(rlWords, 2U))) {

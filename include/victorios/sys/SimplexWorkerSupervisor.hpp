@@ -1,5 +1,6 @@
 #pragma once
 
+#include "victorios/mm/PhysicalAllocator.hpp"
 #include "victorios/mm/Zeroize.hpp"
 
 #include <stddef.h>
@@ -44,6 +45,8 @@ struct SimplexSlot {
     bool halted { false };
     /// @brief True only after `zeroiseAndQuarantine` wiped keys and isolated frame.
     bool keysZeroised { false };
+    /// @brief True once the suspect physical frame is quarantined.
+    bool frameQuarantined { false };
     /// @brief Cumulative respawn count for backoff tracking.
     uint32_t respawnCount { 0U };
     /// @brief True while active worker runs from Merkle-verified read-only pages.
@@ -77,6 +80,7 @@ inline bool handleWorkerTrap(SimplexSlot& slot, WorkerFaultReason reason, uint64
     slot.halted           = true;
     slot.runningVerified  = false;
     slot.keysZeroised     = false;
+    slot.frameQuarantined = false;
     slot.lastFault        = reason;
     slot.quarantinedFrame = frameAddr;
     return true;
@@ -92,7 +96,28 @@ inline bool zeroiseAndQuarantine(SimplexSlot& slot) noexcept
         return false;
     }
     victorios::mm::zeroizeBytes(slot.ephemeralKey, sizeof(slot.ephemeralKey));
+    slot.keysZeroised     = true;
+    slot.frameQuarantined = (slot.quarantinedFrame == 0ULL);
+    return true;
+}
+
+/// @brief Zeroise ephemeral keys and quarantine `slot.quarantinedFrame` in `pmm`.
+/// @param slot Halted worker slot.
+/// @param pmm Active physical frame allocator.
+/// @return True when keys were wiped and any suspect frame was quarantined.
+/// @satisfies VICTORIOS-INTRUSION-001-01
+inline bool zeroiseAndQuarantine(SimplexSlot& slot, victorios::mm::PhysicalAllocator& pmm) noexcept
+{
+    if (!slot.halted) {
+        return false;
+    }
+    victorios::mm::zeroizeBytes(slot.ephemeralKey, sizeof(slot.ephemeralKey));
     slot.keysZeroised = true;
+    if ((slot.quarantinedFrame != 0ULL) && !pmm.quarantineFrame(slot.quarantinedFrame)) {
+        slot.frameQuarantined = false;
+        return false;
+    }
+    slot.frameQuarantined = true;
     return true;
 }
 

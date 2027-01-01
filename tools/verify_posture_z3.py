@@ -20,18 +20,45 @@ POSTURE_RAM_FLOORS_MB: dict[str, int] = {
 }
 
 
+def _as_strict_int(value: Any) -> int | None:
+    """Return value as int only when it is a real JSON integer (never bool or float)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _compute_required_ram_mb(posture_name: str, redundancy: dict[str, Any]) -> tuple[int | None, list[str]]:
+    """Compute required RAM floor in MB from posture and redundancy settings."""
+    groups = redundancy.get("groups", [])
+    if not isinstance(groups, list):
+        return None, ["redundancy.groups must be a list"]
+    redund_enabled = redundancy.get("enabled", False)
+    if not isinstance(redund_enabled, bool):
+        return None, ["redundancy.enabled must be a boolean"]
+    strict_postures = ("aging_homelab", "internet_service", "critical_infrastructure")
+    if posture_name in strict_postures and not redund_enabled:
+        return None, [f"posture '{posture_name}' requires redundancy.enabled=true"]
+    has_tmr = redund_enabled and any(
+        (_as_strict_int(g.get("voters")) or 0) >= 3 for g in groups if isinstance(g, dict)
+    )
+    if posture_name == "critical_infrastructure" and not has_tmr:
+        return None, ["posture 'critical_infrastructure' requires at least one TMR group (voters >= 3)"]
+    edac_replica_mb = 512 if posture_name in strict_postures else 0
+    tmr_overhead_mb = 1024 if has_tmr else 0
+    return max(POSTURE_RAM_FLOORS_MB[posture_name], 512 + edac_replica_mb + tmr_overhead_mb), []
+
+
 def check_ram_floor(posture: dict[str, Any], redundancy: dict[str, Any]) -> list[str]:
     """Reject host RAM values below the posture floor or TMR plus replica_crc budget."""
     posture_name = str(posture.get("posture", "custom"))
     if posture_name not in POSTURE_RAM_FLOORS_MB:
         return [f"unknown posture '{posture_name}'"]
-    host_ram = int(posture.get("host_ram_mb", 0))
-    base_floor = POSTURE_RAM_FLOORS_MB[posture_name]
-    groups = redundancy.get("groups", [])
-    has_tmr = bool(redundancy.get("enabled", False)) and any(int(g.get("voters", 0)) >= 3 for g in groups)
-    edac_replica_mb = 512 if posture_name in ("aging_homelab", "internet_service", "critical_infrastructure") else 0
-    tmr_overhead_mb = 1024 if has_tmr else 0
-    required_mb = max(base_floor, 512 + edac_replica_mb + tmr_overhead_mb)
+    host_ram = _as_strict_int(posture.get("host_ram_mb"))
+    if host_ram is None or host_ram < 0:
+        return [f"host_ram_mb must be a non-negative integer, got {posture.get('host_ram_mb')!r}"]
+    required_mb, errors = _compute_required_ram_mb(posture_name, redundancy)
+    if errors or required_mb is None:
+        return errors
 
     ram_var = z3.Int("host_ram_mb")
     solver = z3.Solver()
@@ -46,15 +73,26 @@ def check_quorum_bounds(redundancy: dict[str, Any]) -> list[str]:
     """Reject redundancy group tuples violating 1 <= K <= V, 2K > V, or V + S <= 4."""
     errors: list[str] = []
     groups = redundancy.get("groups", [])
+    if not isinstance(groups, list):
+        return ["redundancy.groups must be a list"]
     if len(groups) > 8:
         return [f"group count {len(groups)} exceeds maximum 8"]
     for idx, group in enumerate(groups):
+        if not isinstance(group, dict):
+            errors.append(f"group index {idx} must be a JSON object")
+            continue
+        voters = _as_strict_int(group.get("voters"))
+        quorum = _as_strict_int(group.get("quorum"))
+        standbys = _as_strict_int(group.get("standbys"))
+        if voters is None or quorum is None or standbys is None:
+            errors.append(f"group '{group.get('name', idx)}' requires strict integer voters, quorum, and standbys")
+            continue
         v_var, k_var, s_var = z3.Ints(f"v_{idx} k_{idx} s_{idx}")
         solver = z3.Solver()
         solver.add(
-            v_var == int(group.get("voters", 0)),
-            k_var == int(group.get("quorum", 0)),
-            s_var == int(group.get("standbys", 0)),
+            v_var == voters,
+            k_var == quorum,
+            s_var == standbys,
             v_var >= 1,
             v_var <= 4,
             k_var >= 1,
@@ -66,23 +104,46 @@ def check_quorum_bounds(redundancy: dict[str, Any]) -> list[str]:
         if solver.check() != z3.sat:
             errors.append(
                 f"group '{group.get('name', idx)}' violates quorum invariants "
-                f"(V={group.get('voters')}, K={group.get('quorum')}, S={group.get('standbys')})"
+                f"(V={voters}, K={quorum}, S={standbys})"
             )
     return errors
 
 
-def _has_matching_firewall_allow(sock: dict[str, Any], rules: list[dict[str, Any]]) -> bool:
-    """Return True when one firewall rule permits the declared inbound listener."""
+def _valid_port(value: Any) -> int | None:
+    """Validate a strict TCP/UDP port integer within [1, 65535]."""
+    port = _as_strict_int(value)
+    if port is None or port < 1 or port > 65535:
+        return None
+    return port
+
+
+def _rule_matches_ingress(rule: dict[str, Any], sock_proto: str, sock_port: int, sock_loopback: bool) -> bool:
+    """Return True when one ingress firewall rule matches the socket tuple."""
+    rule_proto = rule.get("protocol")
+    rule_port = _valid_port(rule.get("port"))
+    if rule_proto != sock_proto or rule_port != sock_port:
+        return False
+    if rule.get("direction") != "ingress":
+        return False
+    return not bool(rule.get("loopback_only", False)) or sock_loopback
+
+
+def _evaluate_firewall_first_match(sock: dict[str, Any], rules: list[dict[str, Any]], default_allow: bool) -> bool:
+    """Evaluate firewall rules in strict first-match order."""
+    sock_proto = sock.get("protocol")
+    sock_port = _valid_port(sock.get("port"))
+    if sock_proto not in ("tcp", "udp") or sock_port is None:
+        return False
+    sock_loopback = bool(sock.get("loopback_only", False))
     for rule in rules:
-        if (
-            rule.get("action") == "allow"
-            and rule.get("direction") == "ingress"
-            and rule.get("protocol") == sock.get("protocol")
-            and int(rule.get("port", -1)) == int(sock.get("port", -2))
-            and (not bool(rule.get("loopback_only", False)) or bool(sock.get("loopback_only", False)))
-        ):
+        if not isinstance(rule, dict) or not _rule_matches_ingress(rule, sock_proto, sock_port, sock_loopback):
+            continue
+        action = rule.get("action")
+        if action in ("drop", "deny"):
+            return False
+        if action == "allow":
             return True
-    return False
+    return default_allow
 
 
 def check_listener_firewall(
@@ -90,23 +151,32 @@ def check_listener_firewall(
     firewall: dict[str, Any],
     manifest: dict[str, Any],
 ) -> list[str]:
-    """Reject public listeners prohibited by loopback-only or default-deny firewall rules."""
+    """Reject public listeners prohibited by loopback-only, first-match drop, or default-deny firewall rules."""
     errors: list[str] = []
     fw_mode = str(posture.get("firewall_mode", "permissive"))
     default_action = str(firewall.get("default_action", "allow"))
     rules = firewall.get("rules", [])
+    if not isinstance(rules, list):
+        return ["firewall.rules must be a list"]
     for sock in manifest.get("sockets", []):
+        if not isinstance(sock, dict):
+            errors.append("manifest socket entry must be a JSON object")
+            continue
         if sock.get("direction") != "inbound" or bool(sock.get("loopback_only", False)):
             continue
+        sock_port = _valid_port(sock.get("port"))
+        if sock.get("protocol") not in ("tcp", "udp") or sock_port is None:
+            errors.append(f"invalid listener protocol/port: {sock.get('protocol')!r}:{sock.get('port')!r}")
+            continue
+        strict_deny = fw_mode == "manifest_default_deny" or default_action in ("drop", "deny")
         is_allowed = z3.Bool("listener_allowed")
-        rule_ok = _has_matching_firewall_allow(sock, rules)
-        strict_deny = fw_mode == "manifest_default_deny" or default_action == "drop"
+        rule_ok = _evaluate_firewall_first_match(sock, rules, default_allow=not strict_deny)
         solver = z3.Solver()
-        solver.add(is_allowed == z3.BoolVal(True if not strict_deny else rule_ok))
+        solver.add(is_allowed == z3.BoolVal(rule_ok))
         solver.add(is_allowed)
         if solver.check() != z3.sat:
             errors.append(
-                f"public inbound listener {sock.get('protocol')}:{sock.get('port')} "
+                f"public inbound listener {sock.get('protocol')}:{sock_port} "
                 f"contradicts firewall mode '{fw_mode}' (default_action='{default_action}')"
             )
     return errors

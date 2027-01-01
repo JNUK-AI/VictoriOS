@@ -1,5 +1,6 @@
 #include "SyscallStubs.hpp"
 #include "victorios/hal/E1000Nic.hpp"
+#include "victorios/ipc/ServiceProtocol.hpp"
 #include "victorios/net/NicShmRing.hpp"
 
 #include <stddef.h>
@@ -77,10 +78,33 @@ uint32_t pumpTxFromShm(victorios::hal::E1000Nic<victorios::hal::VolatileMmio>& n
 extern "C" __attribute__((no_stack_protector)) [[noreturn]] void nicDrvServerEntry()
 {
     victorios::user::initServerStackGuard();
+    static victorios::hal::E1000Nic<victorios::hal::VolatileMmio> nic;
+    victorios::net::NicShmRingHeader* rings = nullptr;
+    const int64_t dmaPhys                   = victorios::user::sysQueryFramePhys(4U);
+    const int64_t ringBytes                 = victorios::user::sysQueryFrameSize(5U);
+    if ((dmaPhys > 0LL) && (ringBytes >= static_cast<int64_t>(2U * sizeof(victorios::net::NicShmRingHeader)))
+        && (victorios::user::sysMapFrame(3U, victorios::ipc::kNetMmioAddr, true) == 0LL)
+        && (victorios::user::sysMapFrame(4U, victorios::ipc::kNetDmaAddr, true) == 0LL)
+        && (victorios::user::sysMapFrame(5U, victorios::ipc::kNetDmaAddr + 0x200000ULL, true) == 0LL)) {
+        uint8_t* dmaVirt = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kNetDmaAddr));
+        if (victorios::nicdrv::initE1000VtdRing(
+                nic, static_cast<uintptr_t>(victorios::ipc::kNetMmioAddr), dmaVirt, static_cast<uint64_t>(dmaPhys))) {
+            rings = __builtin_bit_cast(
+                victorios::net::NicShmRingHeader*, static_cast<uintptr_t>(victorios::ipc::kNetDmaAddr + 0x200000ULL));
+        }
+    }
     static const char kNicReady[] = "[VICTORIOS] NicDrv e1000 ring ready: OK\n";
     // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot status banner
     (void)victorios::user::sysWriteDebug(kNicReady, sizeof(kNicReady) - 1U);
     for (;;) {
-        victorios::user::sysYield();
+        if ((rings != nullptr) && nic.isInitialized()) {
+            const uint32_t tx = victorios::nicdrv::pumpTxFromShm(nic, rings[0], 32U);
+            const uint32_t rx = victorios::nicdrv::pumpRxToShm(nic, rings[1], 32U);
+            if ((tx == 0U) && (rx == 0U)) {
+                victorios::user::sysYield();
+            }
+        } else {
+            victorios::user::sysYield();
+        }
     }
 }

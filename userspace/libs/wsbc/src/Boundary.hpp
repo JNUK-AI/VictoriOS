@@ -92,6 +92,26 @@ inline void checkHostCap(const BcModule& mod, std::int64_t& budgetLeft, std::uin
     }
 }
 
+/// @brief Validate `i64`, `bool`, or `text` scalar host values without charging units.
+/// @satisfies VICTORIOS-WSBC-126
+/// @param tn Canonical type name.
+/// @param val Host scalar value.
+/// @return Validated scalar value.
+inline VmValue checkHostOtherScalar(const std::string& tn, const HostValue& val)
+{
+    const int want { (tn == "i64") ? 1 : ((tn == "bool") ? 3 : 4) };
+    if (std::get<0>(val.storage()) != want) {
+        throw std::runtime_error("invalid_data");
+    }
+    if ((want == 3) && (std::get<1>(val.storage()) != 0) && (std::get<1>(val.storage()) != 1)) {
+        throw std::runtime_error("invalid_data");
+    }
+    if ((want == 4) && (std::get<3>(val.storage()).size() > 2147483647U)) {
+        throw std::range_error("range_error");
+    }
+    return val;
+}
+
 /// @brief Validate one scalar host value without charging units.
 /// @satisfies VICTORIOS-WSBC-126
 /// @param tn Canonical type name.
@@ -114,14 +134,7 @@ inline VmValue checkHostScalar(const std::string& tn, const HostValue& val)
         }
         return VmValue { VmStorage { 2, 0, vmCanonF64(std::get<2>(val.storage())), {}, {}, {} } };
     }
-    const int want { (tn == "i64") ? 1 : ((tn == "bool") ? 3 : 4) };
-    if (std::get<0>(val.storage()) != want) {
-        throw std::runtime_error("invalid_data");
-    }
-    if ((want == 4) && (std::get<3>(val.storage()).size() > 2147483647U)) {
-        throw std::range_error("range_error");
-    }
-    return val;
+    return checkHostOtherScalar(tn, val);
 }
 
 /// @brief Resolve one union, Option, or Result tag to its payload type and code.
@@ -180,7 +193,8 @@ inline void queueSequence(const std::tuple<std::string, const HostValue*, std::s
     static const std::size_t kStride[2] { 1U, 2U };
     const std::size_t m { static_cast<std::size_t>(!isList) };
     if ((static_cast<int>(std::get<0>(val.storage()) != kSeqTag[m])
-            + (static_cast<int>(m) * static_cast<int>(std::get<1>(val.storage()) != 0)))
+            + (static_cast<int>(m) * static_cast<int>(std::get<1>(val.storage()) != 0))
+            + (static_cast<int>(m) * static_cast<int>((std::get<5>(val.storage()).size() % 2U) != 0U)))
         != 0) {
         throw std::runtime_error("invalid_data");
     }
@@ -246,6 +260,33 @@ inline void vmStepCheckNode(const BcModule& mod, std::int64_t& budgetLeft,
     }
 }
 
+/// @brief Reduce completed container nodes on top of the pending stack.
+/// @satisfies VICTORIOS-WSBC-126
+/// @param values Completed child value stack.
+/// @param pending Pending container node stack.
+inline void reduceCompletedNodes(std::vector<VmValue>& values,
+    std::vector<std::tuple<std::uint8_t, std::uint64_t, std::u16string, std::pair<std::size_t, std::size_t>>>& pending)
+{
+    while (!pending.empty()) {
+        const auto pd { pending.back() };
+        const std::size_t base { std::get<3>(pd).first };
+        const std::size_t count { std::get<3>(pd).second };
+        if ((values.size() - base) < count) {
+            break;
+        }
+        pending.pop_back();
+        VmStorage storage { static_cast<int>(std::get<0>(pd)), static_cast<std::int64_t>(std::get<1>(pd)), 0.0,
+            std::get<2>(pd), {}, {} };
+        std::get<5>(storage).assign(values.begin() + static_cast<std::ptrdiff_t>(base),
+            values.begin() + static_cast<std::ptrdiff_t>(base + count));
+        values.resize(base);
+        if (std::get<0>(pd) == 9U) {
+            vmSortMap(std::get<5>(storage));
+        }
+        values.push_back(VmValue { std::move(storage) });
+    }
+}
+
 /// @brief Validate one incoming host value iteratively with exact micro-ordering.
 /// @satisfies VICTORIOS-WSBC-126
 /// @param mod Verified module.
@@ -282,24 +323,10 @@ inline VmValue checkHostInput(
         } else {
             vmStepCheckNode(mod, budgetLeft, { tn, &v, values.size() }, work, pending);
         }
-        while (!pending.empty()) {
-            const decltype(pending)::value_type pd { pending.back() };
-            const std::size_t base { std::get<3>(pd).first };
-            const std::size_t count { std::get<3>(pd).second };
-            if ((values.size() - base) < count) {
-                break;
-            }
-            pending.pop_back();
-            VmStorage storage { static_cast<int>(std::get<0>(pd)), static_cast<std::int64_t>(std::get<1>(pd)), 0.0,
-                std::get<2>(pd), {}, {} };
-            std::get<5>(storage).assign(values.begin() + static_cast<std::ptrdiff_t>(base),
-                values.begin() + static_cast<std::ptrdiff_t>(base + count));
-            values.resize(base);
-            if (std::get<0>(pd) == 9U) {
-                vmSortMap(std::get<5>(storage));
-            }
-            values.push_back(VmValue { std::move(storage) });
-        }
+        reduceCompletedNodes(values, pending);
+    }
+    if ((values.size() != 1U) || !pending.empty()) {
+        throw std::runtime_error("invalid_data");
     }
     return values.back();
 }

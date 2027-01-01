@@ -343,7 +343,11 @@ TEST(EdacTrackerAndStepTest, CoversCodecsMigrationWindowScreenerAndProcFs)
     EXPECT_TRUE(win.beginOrExtend(1U, 0x2000ULL));
     EXPECT_TRUE(win.beginOrExtend(2U, 0x3000ULL));
     EXPECT_TRUE(win.beginOrExtend(3U, 0x4000ULL));
-    EXPECT_FALSE(win.beginOrExtend(4U, 0x5000ULL));
+    EXPECT_TRUE(win.beginOrExtend(4U, 0x5000ULL));
+    EXPECT_TRUE(win.beginOrExtend(5U, 0x6000ULL));
+    EXPECT_TRUE(win.beginOrExtend(6U, 0x7000ULL));
+    EXPECT_TRUE(win.beginOrExtend(7U, 0x8000ULL));
+    EXPECT_FALSE(win.beginOrExtend(8U, 0x9000ULL));
     EXPECT_EQ(win.slotAt(2U), 2U);
     EXPECT_EQ(win.virtAt(2U), 0x3000ULL);
     EXPECT_EQ(win.slotAt(9U), 0U);
@@ -630,6 +634,39 @@ TEST(EdacTest, ForkCloneStripsEdacSealedFlag)
     EXPECT_EQ(pFlags & victorios::mm::kFlagWritable, 0ULL);
     EXPECT_NE(cFlags & victorios::mm::kFlagCow, 0ULL);
     EXPECT_EQ(cFlags & victorios::mm::kFlagWritable, 0ULL);
+}
+
+TEST(EdacTest, StepWindowPreservesUserTfAndMigrationChecksIdentity)
+{
+    victorios::mm::EdacStepWindow win {};
+    EXPECT_TRUE(win.beginOrExtend(1U, 0x400000ULL, true));
+    EXPECT_TRUE(win.userHadTf());
+    for (uint32_t i = 2U; i <= victorios::mm::EdacStepWindow::kMaxStepPages; ++i) {
+        EXPECT_TRUE(win.beginOrExtend(i, 0x400000ULL + (static_cast<uint64_t>(i) * 4096ULL), false));
+    }
+    EXPECT_EQ(win.count(), 8U);
+    EXPECT_TRUE(win.userHadTf());
+    EXPECT_FALSE(win.beginOrExtend(99U, 0x500000ULL, false));
+    win.reset();
+    EXPECT_FALSE(win.isStepping());
+    EXPECT_FALSE(win.userHadTf());
+
+    HostEdacBackend backend {};
+    const uint64_t p1 = backend.allocateZeroedFrame();
+    const uint64_t p2 = backend.allocateZeroedFrame();
+    ASSERT_NE(p1, 0ULL);
+    ASSERT_NE(p2, 0ULL);
+    EdacPageTracker<4U, victorios::mm::NullCacheFlushPolicy, 4U> tracker {};
+    const EdacDomainPolicy pol { EdacCodec::ReplicaCrc, EdacEnforce::ColdSeal, EdacUePolicy::SigBus, 1U, true };
+    constexpr uint64_t kOrig = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable;
+    ASSERT_EQ(tracker.registerPage(
+                  EdacPageRegSpec { 0x1000ULL, 0x2000ULL, p1, kOrig, pol, EdacDomain::Servers, false }, backend),
+        0);
+    EXPECT_FALSE(tracker.completeMigrationChecked(0U, 0x9999ULL, 0x2000ULL, p1, p2));
+    EXPECT_FALSE(tracker.completeMigrationChecked(0U, 0x1000ULL, 0x3000ULL, p1, p2));
+    EXPECT_FALSE(tracker.completeMigrationChecked(0U, 0x1000ULL, 0x2000ULL, p2, p2));
+    EXPECT_TRUE(tracker.completeMigrationChecked(0U, 0x1000ULL, 0x2000ULL, p1, p2));
+    EXPECT_EQ(tracker.slotAt(0U)->physAddr, p2);
 }
 
 } // namespace

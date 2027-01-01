@@ -65,7 +65,12 @@ static void verifySharedRegionAndVmBounds()
     assert(table.createFromPages(frames, 3U, id0));
     const victorios::mm::SharedRegion<2U>* reg = table.find(id0);
     assert(reg != nullptr && reg->usesPool && table.pageAt(*reg, 2U) == 0x3000ULL);
-    assert(table.destroy(id0, backend));
+    assert(table.refCount(id0) == 1U);
+    assert(table.retain(id0));
+    assert(table.refCount(id0) == 2U);
+    assert(!table.release(id0, backend));
+    assert(table.releaseRefOnly(id0));
+    assert(table.reapZeroRefRegions(backend) == 1U);
 }
 
 static void verifyScmRightsAndSocketHeader()

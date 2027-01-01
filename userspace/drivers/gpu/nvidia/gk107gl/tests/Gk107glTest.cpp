@@ -423,7 +423,11 @@ TEST(Gk107glTest, BridgesOpenClQmdDispatchReadsTempAndResetsBounded)
     EXPECT_EQ(fence, 1ULL);
     ASSERT_EQ(FakeMmio::writes.size(), 1U);
     EXPECT_EQ(FakeMmio::writes[0].first, kRegUserdGpPutOffset);
-    EXPECT_EQ(FakeMmio::writes[0].second, 2U);
+    EXPECT_EQ(FakeMmio::writes[0].second, 4U);
+    EXPECT_EQ(drv.waitComputeFence(fence), Gk107glStatus::Timeout);
+    EXPECT_FALSE(drv.openClBridge().releaseBuffer(handle));
+
+    hwFence = UINT64_MAX;
     EXPECT_EQ(drv.waitComputeFence(fence), Gk107glStatus::Timeout);
 
     hwFence = 1ULL;

@@ -52,6 +52,66 @@ package VictoriosCoreHeadersGranularityRequirements {
         doc /* The SyscallOps header shall provide core interface declarations for group 02. */
     }
 
+    requirement def <'VICTORIOS-IPC-002-03'> SyscallOpsIpc002Leaf03 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Core Headers";
+            clause = "VICTORIOS-IPC-002-03";
+            normType = "shall";
+        }
+        doc /* The SyscallOps header shall bound fast-IPC badges to 32 bits and provide saturating tick addition. */
+    }
+
+    requirement def <'VICTORIOS-SEC-IOMMU-001-01'> IommuDmarAndDomainTableLeaf01 {
+        @NormativeRef {
+            'standard' = "Intel VT-d";
+            volume = "Architecture Spec";
+            clause = "Sec. 3.4 / 8.3 / 8.4";
+            normType = "shall";
+        }
+        doc /* The DMAR parser and VT-d domain table shall validate scope bounds, flush non-coherent caches, and roll back partial mappings. */
+    }
+
+    requirement def <'VICTORIOS-SEC-IOMMU-001-02'> IommuVtdHardwareControllerLeaf02 {
+        @NormativeRef {
+            'standard' = "Intel VT-d";
+            volume = "Architecture Spec";
+            clause = "Sec. 5.1 / 10.4";
+            normType = "shall";
+        }
+        doc /* The VT-d hardware controller shall probe 16 kB MMIO windows, intersect DRHD capabilities, and enable Interrupt Remapping cleanly. */
+    }
+
+    requirement def <'VICTORIOS-SEC-IOMMU-001-03'> IommuVtdHardwareControllerLeaf03 {
+        @NormativeRef {
+            'standard' = "Intel VT-d";
+            volume = "Architecture Spec";
+            clause = "Sec. 5.1 / 10.4";
+            normType = "shall";
+        }
+        doc /* The VT-d descriptor and controller types shall probe 16 kB windows, intersect DRHD capabilities, and enable Interrupt Remapping. */
+    }
+
+    requirement def <'VICTORIOS-SEC-IOMMU-001-04'> IommuVtdPlatformBringupLeaf04 {
+        @NormativeRef {
+            'standard' = "Intel VT-d";
+            volume = "Architecture Spec";
+            clause = "Sec. 5.1 / 10.4";
+            normType = "shall";
+        }
+        doc /* The kernel VT-d platform unit shall defer BusMaster, map DRHD windows, and fail closed when translation fails. */
+    }
+
+    requirement def <'VICTORIOS-SEC-IOMMU-001-05'> IommuVtdPlatformDeclLeaf05 {
+        @NormativeRef {
+            'standard' = "Intel VT-d";
+            volume = "Architecture Spec";
+            clause = "Sec. 5.1 / 10.4";
+            normType = "shall";
+        }
+        doc /* The kernel VT-d platform header shall declare deferred BusMaster, DRHD probing, and enablement interfaces. */
+    }
+
     requirement def <'POSIX-2024-C17-002-06'> FloatParseOpsPc17002Leaf06 {
         @NormativeRef {
             'standard' = "IEEE Std 1003.1-2024";

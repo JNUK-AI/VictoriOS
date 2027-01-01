@@ -42,11 +42,13 @@ namespace {
 
 /// @brief Read all bytes from `fd` into a bounded string buffer (`16 MB` ceiling) retrying `EINTR`.
 /// @param[in] fd Open readable descriptor.
+/// @param[out] outOverflow Set true when input exceeds `16 MB`.
 /// @return Captured output bytes.
 /// @satisfies VICTORIOS-VSH-020
-[[nodiscard]] std::string readAllFd(int fd)
+[[nodiscard]] std::string readAllFd(int fd, bool& outOverflow)
 {
     static constexpr std::size_t kMaxCaptureBytes { 16U * 1024U * 1024U };
+    outOverflow = false;
     std::string out;
     std::array<char, 4096U> buf {};
     for (;;) {
@@ -61,6 +63,7 @@ namespace {
             break;
         }
         if ((out.size() + static_cast<std::size_t>(n)) > kMaxCaptureBytes) {
+            outOverflow = true;
             break;
         }
         out.append(buf.data(), static_cast<std::size_t>(n));
@@ -354,8 +357,9 @@ void writePipeChunk(FdGuard& inWrite, std::string_view inputData, std::size_t& w
 /// @brief Read one non-blocking chunk from the child stdout pipe.
 /// @param[in,out] outRead Child stdout read pipe guard.
 /// @param[out] captured Destination stdout capture string.
+/// @param[out] outOverflow Set true when captured output exceeds `16 MB`.
 /// @satisfies VICTORIOS-VSH-030
-void readPipeChunk(FdGuard& outRead, std::string& captured)
+void readPipeChunk(FdGuard& outRead, std::string& captured, bool& outOverflow)
 {
     static constexpr std::size_t kMaxCaptureBytes { 16U * 1024U * 1024U };
     std::array<char, 4096U> buf {};
@@ -364,6 +368,7 @@ void readPipeChunk(FdGuard& outRead, std::string& captured)
         if ((captured.size() + static_cast<std::size_t>(n)) <= kMaxCaptureBytes) {
             captured.append(buf.data(), static_cast<std::size_t>(n));
         } else {
+            outOverflow = true;
             outRead.reset();
         }
         return;
@@ -379,12 +384,14 @@ void readPipeChunk(FdGuard& outRead, std::string& captured)
 /// @param[in] inputData Serialised upstream bytes.
 /// @param[in,out] outRead Child stdout read pipe guard.
 /// @param[out] captured Destination stdout capture string.
+/// @return True when all output fit within the `16 MB` ceiling, false on overflow.
 /// @satisfies VICTORIOS-VSH-030
-void pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRead, std::string& captured)
+[[nodiscard]] bool pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRead, std::string& captured)
 {
     setNonBlocking(inWrite.get());
     setNonBlocking(outRead.get());
     std::size_t written { 0U };
+    bool overflowed { false };
     if (inputData.empty()) {
         inWrite.reset();
     }
@@ -407,9 +414,10 @@ void pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRe
             writePipeChunk(inWrite, inputData, written);
         }
         if ((outRead.get() >= 0) && hasPollEvent(pfds[1].revents, inMask)) {
-            readPipeChunk(outRead, captured);
+            readPipeChunk(outRead, captured, overflowed);
         }
     }
+    return !overflowed;
 }
 
 /// @brief Check whether `path` refers to a regular executable file.
@@ -458,13 +466,16 @@ void pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRe
     const std::string inputPayload { ((!mode.inheritStdin) && (!input.isNull())) ? valueToLines(input)
                                                                                  : std::string {} };
     std::string captured;
-    pumpStagePipes(fds[1], inputPayload, fds[2], captured);
+    const bool fitInLimit { pumpStagePipes(fds[1], inputPayload, fds[2], captured) };
     fds[1].reset();
     fds[2].reset();
     const std::expected<Value, ShellError> result { waitChildStatus(
         pid, stage.name, std::move(captured), mode.inheritStdout) };
     if (mode.foregroundTty) {
         setForegroundGroup(shellPgrp, false);
+    }
+    if (!fitInLimit) {
+        return std::unexpected(ShellError { 1, "limit", "pipeline output exceeded 16 MB limit" });
     }
     return result;
 }
@@ -479,13 +490,23 @@ void pumpStagePipes(FdGuard& inWrite, std::string_view inputData, FdGuard& outRe
     std::optional<Value> loaded;
     for (const Redirection& redir : redirs) {
         if (redir.kind == RedirKind::In) {
-            const int flags { static_cast<int>(
-                static_cast<unsigned int>(O_RDONLY) | static_cast<unsigned int>(O_CLOEXEC)) };
+            const int flags { static_cast<int>(static_cast<unsigned int>(O_RDONLY)
+                | static_cast<unsigned int>(O_NONBLOCK) | static_cast<unsigned int>(O_CLOEXEC)) };
             FdGuard fd(open(redir.target.c_str(), flags));
             if (fd.get() < 0) {
                 return std::unexpected(ShellError { 1, "runtime", "cannot open input file: " + redir.target });
             }
-            loaded = Value(readAllFd(fd.get()));
+            struct stat st {};
+            if ((::fstat(fd.get(), &st) != 0) || S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) {
+                return std::unexpected(
+                    ShellError { 1, "runtime", "refusing blocking input redirection for builtin: " + redir.target });
+            }
+            bool overflowed { false };
+            std::string body { readAllFd(fd.get(), overflowed) };
+            if (overflowed) {
+                return std::unexpected(ShellError { 1, "limit", "input redirection exceeded 16 MB limit" });
+            }
+            loaded = Value(std::move(body));
         }
     }
     return loaded;

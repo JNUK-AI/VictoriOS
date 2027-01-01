@@ -11,12 +11,25 @@ bool isEhciPciClass(uint32_t classRev) noexcept
 /// @satisfies VICTORIOS-DRV-EHCI-001-04
 uint32_t decodeEhciBar0(uint32_t rawBar0) noexcept
 {
-    if ((rawBar0 & 0x01U) != 0U)
+    if (((rawBar0 & 0x01U) != 0U) || ((rawBar0 & 0x06U) == 0x04U))
         return 0U;
     const uint32_t base = rawBar0 & 0xFFFFFFF0U;
     if ((base == 0U) || ((base & (kEhciBar0Bytes - 1U)) != 0U))
         return 0U;
     return base;
+}
+
+/// @satisfies VICTORIOS-DRV-EHCI-001-04
+uint64_t decodeEhciBar0_64(uint32_t barLow, uint32_t barHigh) noexcept
+{
+    if ((barLow & 0x01U) != 0U)
+        return 0ULL;
+    const uint64_t lowAddr = static_cast<uint64_t>(barLow & 0xFFFFFFF0U);
+    const bool is64Bit     = (barLow & 0x06U) == 0x04U;
+    const uint64_t addr    = is64Bit ? (lowAddr | (static_cast<uint64_t>(barHigh) << 32U)) : lowAddr;
+    if ((addr == 0ULL) || ((addr & static_cast<uint64_t>(kEhciBar0Bytes - 1U)) != 0ULL))
+        return 0ULL;
+    return addr;
 }
 
 /// @satisfies VICTORIOS-DRV-EHCI-002-05
@@ -38,7 +51,7 @@ bool isValidEhciDma(uint64_t dmaPhys, size_t byteCount, uint32_t hccParams) noex
     if ((dmaPhys == 0ULL) || ((dmaPhys & 0xFFFULL) != 0ULL) || (byteCount < kEhciDmaBytes))
         return false;
     const uint64_t lastByte = dmaPhys + (static_cast<uint64_t>(byteCount) - 1ULL);
-    if (lastByte < dmaPhys)
+    if ((lastByte < dmaPhys) || ((dmaPhys >> 32U) != (lastByte >> 32U)))
         return false;
     if (((hccParams & kHcc64Bit) == 0U) && (lastByte > 0xFFFFFFFFULL))
         return false;

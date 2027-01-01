@@ -237,6 +237,21 @@ private:
     bool m_overflowed { false };
 };
 
+/// @brief Captured syscall identity and discriminating arguments `arg0..arg3` for replay matching.
+/// @satisfies VICTORIOS-REDUND-007-01
+struct PosixSyscallArgs {
+    /// @brief Syscall number identifier.
+    uint64_t syscallNumber { 0ULL };
+    /// @brief First syscall argument discriminator (`arg0`).
+    uint64_t arg0 { 0ULL };
+    /// @brief Second syscall argument discriminator (`arg1`).
+    uint64_t arg1 { 0ULL };
+    /// @brief Third syscall argument discriminator (`arg2`).
+    uint64_t arg2 { 0ULL };
+    /// @brief Fourth syscall argument discriminator (`arg3`).
+    uint64_t arg3 { 0ULL };
+};
+
 /// @brief Captured side-effecting or non-deterministic kernel syscall replayed by standby `posix.elf`.
 /// @satisfies VICTORIOS-REDUND-007-01
 struct PosixSyscallRecord {
@@ -246,6 +261,10 @@ struct PosixSyscallRecord {
     uint64_t arg0 { 0ULL };
     /// @brief Second syscall argument discriminator (`arg1`).
     uint64_t arg1 { 0ULL };
+    /// @brief Third syscall argument discriminator (`arg2`).
+    uint64_t arg2 { 0ULL };
+    /// @brief Fourth syscall argument discriminator (`arg3`).
+    uint64_t arg3 { 0ULL };
     /// @brief Recorded signed kernel return value.
     int64_t retVal { 0LL };
     /// @brief Companion byte-pool slot index, or `-1` when no out-buffer bytes were saved.
@@ -259,6 +278,8 @@ struct PosixSyscallRecord {
         syscallNumber = 0ULL;
         arg0          = 0ULL;
         arg1          = 0ULL;
+        arg2          = 0ULL;
+        arg3          = 0ULL;
         retVal        = 0LL;
         dataSlot      = static_cast<int16_t>(-1);
         dataLen       = 0U;
@@ -305,15 +326,12 @@ public:
     }
 
     /// @brief Record one leader syscall outcome and optionally allocate an out-buffer slot.
-    /// @param syscallNumber Syscall identifier.
-    /// @param arg0 Discriminating `arg0` value.
-    /// @param arg1 Discriminating `arg1` value.
+    /// @param args Syscall identifier and discriminating arguments `arg0..arg3`.
     /// @param retVal Signed return value produced by the kernel handler.
     /// @param dataLen Number of out-buffer bytes to store (`<= kMaxPosixSyscallDataBytes`).
     /// @param outDataSlot Allocated companion pool slot index, or `-1`.
     /// @return True when stored cleanly within bounds.
-    constexpr bool record(uint64_t syscallNumber, uint64_t arg0, uint64_t arg1, int64_t retVal, size_t dataLen,
-        int16_t& outDataSlot) noexcept
+    constexpr bool record(const PosixSyscallArgs& args, int64_t retVal, size_t dataLen, int16_t& outDataSlot) noexcept
     {
         outDataSlot = static_cast<int16_t>(-1);
         if ((m_count >= MaxEntries) || (dataLen > kMaxPosixSyscallDataBytes)) {
@@ -330,9 +348,11 @@ public:
         }
         PosixSyscallRecord& rec = m_entries[m_count++];
         rec.clear();
-        rec.syscallNumber = syscallNumber;
-        rec.arg0          = arg0;
-        rec.arg1          = arg1;
+        rec.syscallNumber = args.syscallNumber;
+        rec.arg0          = args.arg0;
+        rec.arg1          = args.arg1;
+        rec.arg2          = args.arg2;
+        rec.arg3          = args.arg3;
         rec.retVal        = retVal;
         rec.dataSlot      = slot;
         rec.dataLen       = static_cast<uint16_t>(dataLen);
@@ -341,20 +361,18 @@ public:
     }
 
     /// @brief Match and consume the next recorded syscall for the standby replica.
-    /// @param syscallNumber Expected syscall identifier.
-    /// @param arg0 Expected `arg0` discriminator.
-    /// @param arg1 Expected `arg1` discriminator.
+    /// @param args Expected syscall identifier and discriminating arguments `arg0..arg3`.
     /// @param outRec Output matched record containing `retVal`, `dataSlot`, and `dataLen`.
     /// @return True when the next recorded syscall matches strictly.
-    constexpr bool matchReplay(
-        uint64_t syscallNumber, uint64_t arg0, uint64_t arg1, PosixSyscallRecord& outRec) noexcept
+    constexpr bool matchReplay(const PosixSyscallArgs& args, PosixSyscallRecord& outRec) noexcept
     {
         outRec.clear();
         if (m_overflowed || (m_replayCursor >= m_count)) {
             return false;
         }
         const PosixSyscallRecord& rec = m_entries[m_replayCursor];
-        if ((rec.syscallNumber != syscallNumber) || (rec.arg0 != arg0) || (rec.arg1 != arg1)) {
+        if ((rec.syscallNumber != args.syscallNumber) || (rec.arg0 != args.arg0) || (rec.arg1 != args.arg1)
+            || (rec.arg2 != args.arg2) || (rec.arg3 != args.arg3)) {
             return false;
         }
         ++m_replayCursor;

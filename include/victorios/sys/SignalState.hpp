@@ -536,10 +536,11 @@ public:
     /// @param spec Interval timer slot, baselines, reload period, and optional signal number.
     constexpr void setItimer(const ItimerSpec& spec) noexcept
     {
-        if (spec.which >= kItimerCount)
+        if (spec.which >= kItimerCount) {
             return;
+        }
         const uint64_t base               = (spec.which == kItimerReal) ? spec.nowTick : spec.cpuTicks;
-        m_itimerDeadlineTick[spec.which]  = (spec.valueTicks > 0ULL) ? (base + spec.valueTicks) : 0ULL;
+        m_itimerDeadlineTick[spec.which]  = (spec.valueTicks > 0ULL) ? saturatingAddTicks(base, spec.valueTicks) : 0ULL;
         m_itimerIntervalTicks[spec.which] = spec.intervalTicks;
         m_itimerSig[spec.which]
             = ((spec.sig >= 1) && (spec.sig <= kMaxSignalNumber)) ? spec.sig : defaultItimerSignal(spec.which);
@@ -555,20 +556,31 @@ public:
         uint64_t fired = 0ULL;
         for (size_t w = 0U; w < kItimerCount; ++w) {
             const uint64_t base = (w == kItimerReal) ? nowTick : (w == kItimerVirtual) ? cpuUserTicks : cpuTotalTicks;
-            if ((m_itimerDeadlineTick[w] == 0ULL) || (base < m_itimerDeadlineTick[w]))
+            if ((m_itimerDeadlineTick[w] == 0ULL) || (base < m_itimerDeadlineTick[w])) {
                 continue;
+            }
             PendingSigInfo alrm {};
             alrm.sig  = m_itimerSig[w];
             alrm.code = -2;
             // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort signal or scheduler notification
             (void)enqueueSignal(alrm);
-            if (m_itimerIntervalTicks[w] > 0ULL)
-                m_itimerDeadlineTick[w] = base + m_itimerIntervalTicks[w];
-            else
+            if (m_itimerIntervalTicks[w] > 0ULL) {
+                m_itimerDeadlineTick[w] = saturatingAddTicks(base, m_itimerIntervalTicks[w]);
+            } else {
                 m_itimerDeadlineTick[w] = 0ULL;
+            }
             fired |= (1ULL << w);
         }
         return fired;
+    }
+
+    /// @brief Add a relative scheduler tick delta to `base` without 64-bit wrap-around.
+    /// @param base Current monotonic tick counter.
+    /// @param delta Relative tick timeout delta.
+    /// @return Saturated sum capped at `UINT64_MAX`.
+    static constexpr uint64_t saturatingAddTicks(uint64_t base, uint64_t delta) noexcept
+    {
+        return (delta > (UINT64_MAX - base)) ? UINT64_MAX : (base + delta);
     }
 
     /// @brief Advance all interval timers and fire armed signals that are due.

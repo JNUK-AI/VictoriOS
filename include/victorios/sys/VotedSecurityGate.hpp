@@ -34,6 +34,8 @@ struct VoteBallot {
     uint64_t proposalDigest { 0ULL };
     /// @brief Per-voter bitmask tracking which replicas already voted.
     uint8_t voterMask { 0U };
+    /// @brief Per-voter bitmask tracking replicas that submitted a dissenting digest.
+    uint8_t dissentMask { 0U };
     /// @brief Accumulated agreeing ballots matching `proposalDigest`.
     uint8_t agreeCount { 0U };
     /// @brief True once `commitQuorumMutation` committed this round.
@@ -59,6 +61,7 @@ inline void resetVoteRound(VoteBallot& ballot, PolicyMutation kind, uint64_t dig
     ballot.kind           = kind;
     ballot.proposalDigest = digest;
     ballot.voterMask      = 0U;
+    ballot.dissentMask    = 0U;
     ballot.agreeCount     = 0U;
     ballot.committed      = false;
 }
@@ -82,6 +85,10 @@ inline bool submitPolicyVote(VoteBallot& ballot, uint8_t voterId, uint64_t diges
         return false;
     }
     if (digest != ballot.proposalDigest) {
+        ballot.voterMask
+            = static_cast<uint8_t>(static_cast<unsigned int>(ballot.voterMask) | static_cast<unsigned int>(bit));
+        ballot.dissentMask
+            = static_cast<uint8_t>(static_cast<unsigned int>(ballot.dissentMask) | static_cast<unsigned int>(bit));
         return false;
     }
     ballot.voterMask

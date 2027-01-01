@@ -1,4 +1,5 @@
 #include "SyscallStubs.hpp"
+#include "victorios/ipc/Capability.hpp"
 #include "victorios/sys/PledgePolicy.hpp"
 #include "victorios/tls/SshTransportAuth.hpp"
 
@@ -13,48 +14,76 @@ namespace victorios::sshd {
 struct PreAuthChildState {
     /// @brief Active `pledge` promise bitmask for pre-authentication parsing.
     uint32_t pledgeMask { 0U };
-    /// @brief True when parent monitor authenticated the child session.
+    /// @brief Active capability rights ceiling enforced by the kernel.
+    uint64_t capCeiling { 0ULL };
+    /// @brief True only after kernel `sysPledge` succeeded.
+    bool pledged { false };
+    /// @brief Permanently false for the untrusted pre-auth parser process.
     bool authenticated { false };
 };
 
-/// @brief Configure a pledged pre-auth child with zero write or `execve` promises.
+/// @brief Isolated post-authentication session descriptor distinct from the pre-auth child.
+/// @satisfies VICTORIOS-TLS-002-02
+struct PostAuthSessionState {
+    /// @brief Authenticated non-root user identifier.
+    uint32_t uid { 0U };
+    /// @brief Authenticated non-root primary group identifier.
+    uint32_t gid { 0U };
+    /// @brief True once monitor authorised a distinct post-auth session.
+    bool active { false };
+};
+
+/// @brief Confine the pre-auth parser child via kernel `sysPledge` with zero write or `execve` promises.
 /// @param child Child confinement state to populate.
-/// @return True when confined cleanly.
+/// @return True only when the microkernel committed the narrowed `pledge` ceiling.
 /// @satisfies VICTORIOS-TLS-002-02
 bool spawnPreAuthChild(PreAuthChildState& child) noexcept
 {
     child.pledgeMask = static_cast<uint32_t>(victorios::sys::PledgePromise::Stdio)
         | static_cast<uint32_t>(victorios::sys::PledgePromise::Ipc);
+    child.capCeiling
+        = static_cast<uint64_t>(victorios::ipc::kRightRead) | static_cast<uint64_t>(victorios::ipc::kRightWrite);
     child.authenticated = false;
-    return true;
+    child.pledged       = (victorios::user::sysPledge(child.pledgeMask, child.capCeiling) == 0LL);
+    return child.pledged;
 }
 
-/// @brief Verify an `SSH` exchange signature forwarded from the pre-auth child over `IPC`.
-/// @param hostPub 32-byte trusted `Ed25519` host public key.
-/// @param exchangeHash 32-byte `KEX` digest.
-/// @param sig64 64-byte candidate signature.
-/// @return True when authenticated cleanly.
+/// @brief Verify a client `RFC 4252` user-authentication signature bound to monitor `sessionId` and `username`.
+/// @param sessionId Monitor-held 32-byte `SSH` session identifier.
+/// @param username Target account name.
+/// @param authorizedUserPub 32-byte authorised client `Ed25519` public key.
+/// @param sig64 64-byte candidate client signature.
+/// @return True when authenticated cleanly against the client user key.
 /// @satisfies VICTORIOS-TLS-002-02
-bool verifyAuthTokenIpc(const uint8_t hostPub[32], const uint8_t exchangeHash[32], const uint8_t sig64[64]) noexcept
+bool verifyAuthTokenIpc(const uint8_t sessionId[32], victorios::types::StringView username,
+    const uint8_t authorizedUserPub[32], const uint8_t sig64[64]) noexcept
 {
-    if ((hostPub == nullptr) || (exchangeHash == nullptr) || (sig64 == nullptr)) {
-        return false;
-    }
-    return victorios::crypto::ed25519Verify(hostPub, victorios::types::Span<const uint8_t>(exchangeHash, 32U), sig64);
+    const victorios::tls::SshUserAuthRequest req {
+        .sessionId = sessionId,
+        .username  = username,
+        .userPub   = authorizedUserPub,
+    };
+    return victorios::tls::sshVerifyUserAuth(req, sig64);
 }
 
-/// @brief Elevate session state only after `verifyAuthTokenIpc` confirms authenticity.
-/// @param child Pre-auth child state.
-/// @param tokenValid True only when parent monitor verified authentication token.
-/// @return True when session elevated cleanly.
+/// @brief Open a separate post-auth session without elevating the pledged pre-auth parser child.
+/// @param preAuth Pledged pre-auth parser descriptor (remains unauthenticated).
+/// @param tokenValid True only when `verifyAuthTokenIpc` verified the client user key.
+/// @param targetUid Non-root target user identifier.
+/// @param targetGid Non-root target group identifier.
+/// @param outSession Output distinct post-authentication session descriptor.
+/// @return True when the isolated post-auth session was authorised.
 /// @satisfies VICTORIOS-TLS-002-02
-bool elevateSession(PreAuthChildState& child, bool tokenValid) noexcept
+bool spawnPostAuthSession(const PreAuthChildState& preAuth, bool tokenValid, uint32_t targetUid, uint32_t targetGid,
+    PostAuthSessionState& outSession) noexcept
 {
-    if (!tokenValid) {
-        child.authenticated = false;
+    outSession = PostAuthSessionState {};
+    if (!preAuth.pledged || preAuth.authenticated || !tokenValid || (targetUid == 0U) || (targetGid == 0U)) {
         return false;
     }
-    child.authenticated = true;
+    outSession.uid    = targetUid;
+    outSession.gid    = targetGid;
+    outSession.active = true;
     return true;
 }
 

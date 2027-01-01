@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <ctime>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace vtop {
@@ -71,10 +72,13 @@ FileReadStatus TelemetryReader::readBoundedFile(const std::string& path, std::si
 {
     out.clear();
     const std::size_t cap = std::min(maxBytes, kMaxProcFileBytes);
-    ScopedFd guard { ::open(path.c_str(), O_RDONLY | O_CLOEXEC) };
+    ScopedFd guard { ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC) };
     if (guard.fd < 0)
         return ((errno == ENOENT) || (errno == EACCES) || (errno == ENOTDIR)) ? FileReadStatus::Missing
                                                                               : FileReadStatus::IoError;
+    struct stat st {};
+    if ((::fstat(guard.fd, &st) != 0) || S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))
+        return FileReadStatus::IoError;
 
     char chunk[4096] {};
     while (out.size() < cap) {

@@ -187,6 +187,45 @@ TEST(CryptoSymmetricTest, HmacHkdfAndArgon2idVectors)
         EXPECT_EQ(b, 0U);
     params.memoryBlocks = victorios::crypto::Argon2Params::kMaxBlocks + 1U;
     EXPECT_FALSE(victorios::crypto::argon2idDerive(pwd, a2Salt, params, ws, d1));
+
+    // S3-14: Reject plaintext lengths exceeding NIST SP 800-38D / RFC 8439 bounds without overflow.
+    const uint8_t dummyKey[32] { 1U };
+    const uint8_t dummyIv[12] { 2U };
+    const uint8_t dummyBuf[32] { 3U };
+    uint8_t dummyOut[48] {};
+    const victorios::types::Span<const uint8_t> hugePt(dummyBuf, static_cast<size_t>(0xFFFFFFFE1ULL));
+    EXPECT_FALSE(victorios::crypto::aesGcmSeal(dummyKey, dummyIv, {}, hugePt, dummyOut));
+    const victorios::types::Span<const uint8_t> hugeChaCha(dummyBuf, static_cast<size_t>(0x3FFFFFFFFC1ULL));
+    EXPECT_FALSE(victorios::crypto::aeadSeal(dummyKey, dummyIv, {}, hugeChaCha, dummyOut));
+
+    // S3-15: HKDF-Expand streams info > 256 bytes without truncation collisions.
+    std::vector<uint8_t> infoA(300U, 0x11U);
+    std::vector<uint8_t> infoB(300U, 0x11U);
+    infoB[299U] = 0x22U;
+    uint8_t okmA[32] {};
+    uint8_t okmB[32] {};
+    ASSERT_TRUE(victorios::crypto::hkdfExpand(prk, infoA, okmA));
+    ASSERT_TRUE(victorios::crypto::hkdfExpand(prk, infoB, okmB));
+    EXPECT_NE(std::memcmp(okmA, okmB, sizeof(okmA)), 0);
+
+    // S3-09: Non-multiple-of-4 memoryBlocks, parallelism > 1, and > 128 B pwd/salt stay deterministic.
+    victorios::crypto::Argon2Params pOdd { 2U, 10U, 1U };
+    std::vector<uint8_t> ws1(10U * 1024U, 0xAAU);
+    std::vector<uint8_t> ws2(10U * 1024U, 0x55U);
+    uint8_t r1[32] {};
+    uint8_t r2[32] {};
+    ASSERT_TRUE(victorios::crypto::argon2idDerive(pwd, a2Salt, pOdd, ws1, r1));
+    ASSERT_TRUE(victorios::crypto::argon2idDerive(pwd, a2Salt, pOdd, ws2, r2));
+    EXPECT_EQ(std::memcmp(r1, r2, 32U), 0);
+
+    victorios::crypto::Argon2Params pPar { 2U, 32U, 2U };
+    std::vector<uint8_t> wsPar(32U * 1024U, 0xCCU);
+    std::vector<uint8_t> longPwdA(200U, 0x41U);
+    std::vector<uint8_t> longPwdB(200U, 0x41U);
+    longPwdB[199U] = 0x42U;
+    ASSERT_TRUE(victorios::crypto::argon2idDerive(longPwdA, a2Salt, pPar, wsPar, r1));
+    ASSERT_TRUE(victorios::crypto::argon2idDerive(longPwdB, a2Salt, pPar, wsPar, r2));
+    EXPECT_NE(std::memcmp(r1, r2, 32U), 0);
 }
 
 } // namespace

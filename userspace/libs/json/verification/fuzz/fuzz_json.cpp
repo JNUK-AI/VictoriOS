@@ -1,4 +1,7 @@
 // REQ-001, REQ-002, REQ-004, REQ-005, REQ-006, REQ-007, REQ-010, REQ-011.
+#include "../../src/Constraint.cpp"
+#include "../../src/ConstraintMask.cpp"
+#include "../../src/ConstraintSchema.cpp"
 #include "../../src/Parser.cpp"
 #include "../../src/Schema.cpp"
 #include "../../src/Serializer.cpp"
@@ -115,5 +118,17 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     (void)json::validate(*parsed, fuzzRequestSchema());
     (void)json::validate(*parsed, fuzzErrorSchema());
+    (void)json::validate(fuzzRequestSchema(), *parsed);
+
+    const std::expected<json::JsonConstraint, json::ConstraintError> constraint
+        = json::JsonConstraint::fromSchema(*parsed, 16U);
+    if (constraint.has_value()) {
+        json::JsonConstraint active = *constraint;
+        const std::size_t stepLimit = (size > 16U) ? 16U : size;
+        for (std::size_t i = 0U; i < stepLimit; ++i) {
+            if (!active.feed(input.substr(i, 1U)))
+                break;
+        }
+    }
     return 0;
 }

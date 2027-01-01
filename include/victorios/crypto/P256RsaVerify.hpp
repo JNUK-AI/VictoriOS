@@ -475,7 +475,7 @@ struct RsaPublicKey {
         size_t idx = 0U;
         while ((idx < dbLen) && (db[idx] == 0U))
             ++idx;
-        if ((idx >= dbLen) || (db[idx] != 0x01U))
+        if ((idx >= dbLen) || (db[idx] != 0x01U) || ((dbLen - idx - 1U) != kHLen))
             return false;
         uint8_t mHash[kHLen] {};
         Sha2::sha256(message, mHash);
@@ -544,6 +544,8 @@ inline bool ecdsaP256Verify(const P256PublicKey& pub, victorios::types::Span<con
     Sha2::sha256(message, digest);
     uint32_t e[8] {};
     P256PublicKey::loadBe256(digest, e);
+    uint32_t zeroN[8] {};
+    P256PublicKey::addMod(e, zeroN, P256PublicKey::kN, e);
     uint32_t w[8] {};
     uint32_t u1[8] {};
     uint32_t u2[8] {};

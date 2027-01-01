@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <unordered_set>
 #include <utility>
 
 namespace gguf {
@@ -226,6 +227,8 @@ public:
             out.storage = std::move(bools);
             return {};
         }
+        if (count > (m_buffer.size() - m_pos) / sizeof(std::uint64_t))
+            return std::unexpected(ErrorCode::UnexpectedEof);
         std::vector<std::string> strings;
         strings.reserve(static_cast<std::size_t>(count));
         for (std::uint64_t i = 0; i < count; ++i) {
@@ -536,10 +539,13 @@ constexpr std::array<ErrorDescription, 12> kErrorDescriptions { {
     Cursor& cursor, std::uint64_t count, std::vector<TensorInfo>& out)
 {
     out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(count, 4096)));
+    std::unordered_set<std::string> seenNames;
     for (std::uint64_t i = 0; i < count; ++i) {
         std::expected<TensorInfo, ErrorCode> info = parseSingleTensor(cursor);
         if (!info)
             return std::unexpected(info.error());
+        if (!seenNames.insert(info->name).second)
+            return std::unexpected(ErrorCode::InvalidTensorDimensions);
         out.push_back(std::move(*info));
     }
     return {};

@@ -27,6 +27,31 @@ size_t workerIndexForBadge(uint64_t badge) noexcept
     return 0U;
 }
 
+/// @brief Yield or pause while waiting on a voted-net lock or quarantine drain.
+/// @param cur Active caller thread.
+/// @param spin Current bounded spin iteration index.
+/// @satisfies VICTORIOS-REDUND-004-03
+void yieldOrPauseVotedCaller(victorios::sched::ThreadControlBlock* cur, uint32_t spin) noexcept
+{
+    if ((spin & 31U) != 31U) {
+        asm volatile("pause");
+        return;
+    }
+    KernelState& st                            = kernelState();
+    victorios::sched::ThreadControlBlock* next = nullptr;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        next = st.scheduler.scheduleNextForCpu(currentCpuId(), true);
+    }
+    if ((next != nullptr) && (next != cur)) {
+        switchToThread(cur, next);
+    } else if (spin >= 4096U) {
+        asm volatile("hlt");
+    } else {
+        asm volatile("pause");
+    }
+}
+
 /// @brief Acquire the global voted-net round CAS lock with `IF=1`, yielding on contention.
 /// @param cur Active caller thread.
 /// @return True when acquired within bounded ticks and spins.
@@ -44,24 +69,27 @@ bool acquireVotedRoundLock(victorios::sched::ThreadControlBlock* cur) noexcept
         if ((__atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED) - startTk) > kMaxVotedRoundLockTicks) {
             return false;
         }
-        if ((spin & 31U) != 31U) {
-            asm volatile("pause");
-            continue;
-        }
-        victorios::sched::ThreadControlBlock* next = nullptr;
-        {
-            victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
-            next = st.scheduler.scheduleNextForCpu(currentCpuId(), true);
-        }
-        if ((next != nullptr) && (next != cur)) {
-            switchToThread(cur, next);
-        } else if (spin >= 4096U) {
-            asm volatile("hlt");
-        } else {
-            asm volatile("pause");
-        }
+        yieldOrPauseVotedCaller(cur, spin);
     }
     return false;
+}
+
+/// @brief Drain any pending voted-net replica quarantine and owner handoff before continuing.
+/// @param cur Active caller thread.
+/// @satisfies VICTORIOS-REDUND-004-08
+void drainPendingVotedNetQuarantine(victorios::sched::ThreadControlBlock* cur) noexcept
+{
+    KernelState& st = kernelState();
+    for (uint32_t spin = 0U; spin < 100000U; ++spin) {
+        if (__atomic_load_n(&st.votedNetPendingQuarantineMask, __ATOMIC_ACQUIRE) == 0U) {
+            return;
+        }
+        serviceVotedNetQuarantine();
+        if (__atomic_load_n(&st.votedNetPendingQuarantineMask, __ATOMIC_ACQUIRE) == 0U) {
+            return;
+        }
+        yieldOrPauseVotedCaller(cur, spin);
+    }
 }
 
 /// @brief Return the active voted silent data corruption fault-injection kind.
@@ -123,11 +151,12 @@ int64_t callSingleVotedReplica(victorios::sched::ThreadControlBlock* cur, uint8_
 /// @brief Build a reply digest from `rep` and the replica's private `SharedIpcBuffer`.
 /// @param slot Replica slot index (`0..3`).
 /// @param workerIdx Worker buffer index (`0..3`).
+/// @param reqLabel Original request `NetOp` opcode value.
 /// @param rep Completed reply message from that replica.
 /// @return Valid `VoteDigest` combining registers and payload/path `CRC32C`.
 /// @satisfies VICTORIOS-REDUND-004-03
 victorios::sys::VoteDigest buildSlotReplyDigest(
-    uint8_t slot, size_t workerIdx, const victorios::ipc::IpcMessage& rep) noexcept
+    uint8_t slot, size_t workerIdx, uint64_t reqLabel, const victorios::ipc::IpcMessage& rep) noexcept
 {
     const uint64_t bufPhys = kernelBss().votedNetBufPhys[slot][workerIdx];
     const auto* const buf
@@ -135,54 +164,19 @@ victorios::sys::VoteDigest buildSlotReplyDigest(
     if (buf == nullptr) {
         return victorios::sys::VotedIpcProxy::makeReplyDigest(rep, nullptr, 0U, slot);
     }
+    const victorios::sys::IpcBufSlice slice
+        = victorios::sys::VotedIpcProxy::classifyNetReplySlice(reqLabel, static_cast<int64_t>(rep.regs[0]));
     const auto* const pathPtr = static_cast<const uint8_t*>(static_cast<const void*>(buf->path));
-    const auto op             = static_cast<victorios::ipc::NetOp>(rep.label);
-    if ((op == victorios::ipc::NetOp::Bind) || (op == victorios::ipc::NetOp::Accept)
-        || (op == victorios::ipc::NetOp::SockName) || (op == victorios::ipc::NetOp::PeerName)) {
-        return victorios::sys::VotedIpcProxy::makeReplyDigest(rep, pathPtr, victorios::ipc::kIpcPathMax, slot);
+    if (slice.usePath && (slice.dataBytes > 0U)) {
+        return victorios::sys::VotedIpcProxy::makeRecvFromDigest(rep, pathPtr, buf->data, slice.dataBytes, slot);
     }
-    if ((op == victorios::ipc::NetOp::RecvFrom) && (static_cast<int64_t>(rep.regs[0]) >= 0LL)) {
-        const size_t n = rep.regs[0] < victorios::ipc::kIpcDataMax ? static_cast<size_t>(rep.regs[0])
-                                                                   : victorios::ipc::kIpcDataMax;
-        return victorios::sys::VotedIpcProxy::makeRecvFromDigest(rep, pathPtr, buf->data, n, slot);
+    if (slice.usePath) {
+        return victorios::sys::VotedIpcProxy::makeReplyDigest(rep, pathPtr, victorios::ipc::kIpcPathMax, slot);
     }
     return victorios::sys::VotedIpcProxy::makeReplyDigest(rep, nullptr, 0U, slot);
 }
 
-/// @brief Open or look up the matching socket descriptor on quarantined hardware owner slot `0`.
-/// @param cur Active caller thread.
-/// @param badge Sender worker badge.
-/// @param sockId Logical socket slot index.
-/// @param meta Tracked creation metadata for `sockId`.
-/// @return Non-negative slot `0` descriptor, or negative kernel errno.
-/// @satisfies VICTORIOS-REDUND-004-03
-int32_t resolveQuarantinedHwFd(victorios::sched::ThreadControlBlock* cur, uint64_t badge, int32_t sockId,
-    const victorios::sys::VotedSocketMeta& meta) noexcept
-{
-    if (!meta.open) {
-        return static_cast<int32_t>(victorios::abi::kErrIo);
-    }
-    if (meta.hwOwnerSockId >= 0) {
-        return meta.hwOwnerSockId;
-    }
-    victorios::ipc::IpcMessage openReq {};
-    openReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Socket);
-    openReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(meta.domain));
-    openReq.regs[1] = static_cast<uint64_t>(static_cast<int64_t>(meta.type));
-    openReq.regs[2] = static_cast<uint64_t>(static_cast<int64_t>(meta.protocol));
-    openReq.regs[3] = meta.credFlags;
-    victorios::ipc::IpcMessage openRep {};
-    if ((callSingleVotedReplica(cur, 0U, badge, openReq, openRep) != 0LL)
-        || (static_cast<int64_t>(openRep.regs[0]) < 0LL)) {
-        return static_cast<int32_t>(victorios::abi::kErrIo);
-    }
-    const int32_t hwFd = static_cast<int32_t>(static_cast<int64_t>(openRep.regs[0]));
-    victorios::smp::ScopedLockGuard guard(kernelState().redundancyLock);
-    kernelState().votedNetProxy.setHwOwnerSocket(sockId, hwFd);
-    return hwFd;
-}
-
-/// @brief Execute a hardware-owning passthrough call directly on replica slot `0`.
+/// @brief Execute a hardware-owning passthrough call directly on the active owner replica.
 /// @param cur Active caller thread.
 /// @param badge Sender worker badge.
 /// @param workerIdx Caller worker buffer index.
@@ -193,35 +187,38 @@ int32_t resolveQuarantinedHwFd(victorios::sched::ThreadControlBlock* cur, uint64
 int64_t executeHardwarePassthrough(victorios::sched::ThreadControlBlock* cur, uint64_t badge, size_t workerIdx,
     const victorios::ipc::IpcMessage& req, victorios::ipc::IpcMessage& kernelReply) noexcept
 {
-    KernelState& st       = kernelState();
-    KernelBssStorage& bss = kernelBss();
-    const int32_t sockId  = static_cast<int32_t>(static_cast<int64_t>(req.regs[0]));
-    bool ownerQuarantined = false;
-    victorios::sys::VotedSocketMeta meta {};
+    KernelState& st                              = kernelState();
+    KernelBssStorage& bss                        = kernelBss();
+    uint8_t ownerSlot                            = static_cast<uint8_t>(victorios::sys::kMaxRedundancyReplicas);
+    victorios::sys::VotedReplicaState ownerState = victorios::sys::VotedReplicaState::Unused;
     {
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
-        ownerQuarantined = (st.votedNetProxy.stateOf(0U) == victorios::sys::VotedReplicaState::Quarantined);
-        meta             = st.votedNetProxy.socketMeta(sockId);
+        ownerSlot  = st.votedNetProxy.hardwareOwnerSlot();
+        ownerState = st.votedNetProxy.stateOf(ownerSlot);
     }
-    victorios::ipc::IpcMessage hwReq = req;
-    if (ownerQuarantined && (static_cast<victorios::ipc::NetOp>(req.label) != victorios::ipc::NetOp::NicStatus)) {
-        const int32_t hwFd = resolveQuarantinedHwFd(cur, badge, sockId, meta);
-        if (hwFd < 0) {
-            return hwFd;
-        }
-        hwReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(hwFd));
+    if (ownerSlot >= victorios::sys::kMaxRedundancyReplicas) {
+        return victorios::abi::kErrIo;
     }
-    const victorios::sys::IpcBufSlice reqSlice = victorios::sys::VotedIpcProxy::classifyNetReqSlice(hwReq);
-    if (!copyIpcBufSlice(bss.votedNetBufPhys[0][workerIdx], st.votedNetCallerBufPhys[workerIdx], reqSlice)) {
+    bool ownerExited = false;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        ownerExited = (votedNetThreadForSlot(ownerSlot).state == victorios::sched::ThreadState::Exited);
+    }
+    if ((ownerState == victorios::sys::VotedReplicaState::Quarantined)
+        || (ownerState == victorios::sys::VotedReplicaState::Unused) || ownerExited) {
+        return victorios::abi::kErrIo;
+    }
+    const victorios::sys::IpcBufSlice reqSlice = victorios::sys::VotedIpcProxy::classifyNetReqSlice(req);
+    if (!copyIpcBufSlice(bss.votedNetBufPhys[ownerSlot][workerIdx], st.votedNetCallerBufPhys[workerIdx], reqSlice)) {
         return victorios::abi::kErrFault;
     }
-    const int64_t rc = callSingleVotedReplica(cur, 0U, badge, hwReq, kernelReply);
+    const int64_t rc = callSingleVotedReplica(cur, ownerSlot, badge, req, kernelReply);
     if (rc != 0LL) {
         return rc;
     }
     const victorios::sys::IpcBufSlice repSlice
-        = victorios::sys::VotedIpcProxy::classifyNetReplySlice(hwReq.label, static_cast<int64_t>(kernelReply.regs[0]));
-    return copyIpcBufSlice(st.votedNetCallerBufPhys[workerIdx], bss.votedNetBufPhys[0][workerIdx], repSlice)
+        = victorios::sys::VotedIpcProxy::classifyNetReplySlice(req.label, static_cast<int64_t>(kernelReply.regs[0]));
+    return copyIpcBufSlice(st.votedNetCallerBufPhys[workerIdx], bss.votedNetBufPhys[ownerSlot][workerIdx], repSlice)
         ? 0LL
         : victorios::abi::kErrFault;
 }
@@ -294,12 +291,13 @@ const victorios::ipc::IpcMessage* selectVotedReplySlot(const victorios::sys::Vot
 /// @brief Collect reply digests and the bitmask of voters whose IPC failed.
 /// @param plan Active fan-out plan.
 /// @param workerIdx Caller worker buffer index.
+/// @param reqLabel Original request `NetOp` opcode value.
 /// @param out Captured voter and standby replies.
 /// @param digests Output digest array for completed voters.
 /// @return Bitmask of compact voter indices that failed IPC.
 /// @satisfies VICTORIOS-REDUND-004-08
-uint8_t buildVotedRoundDigests(const victorios::sys::VotedIpcPlan& plan, size_t workerIdx, VotedRoundOutputs& out,
-    victorios::sys::VoteDigest (&digests)[victorios::sys::kMaxRedundancyReplicas]) noexcept
+uint8_t buildVotedRoundDigests(const victorios::sys::VotedIpcPlan& plan, size_t workerIdx, uint64_t reqLabel,
+    VotedRoundOutputs& out, victorios::sys::VoteDigest (&digests)[victorios::sys::kMaxRedundancyReplicas]) noexcept
 {
     KernelState& st = kernelState();
     bool injectSdc  = false;
@@ -313,7 +311,7 @@ uint8_t buildVotedRoundDigests(const victorios::sys::VotedIpcPlan& plan, size_t 
     unsigned int failedMask = 0U;
     for (uint8_t k = 0U; k < plan.voterCount; ++k) {
         if (out.voterOk[k]) {
-            digests[k] = buildSlotReplyDigest(plan.voterSlots[k], workerIdx, out.voterReplies[k]);
+            digests[k] = buildSlotReplyDigest(plan.voterSlots[k], workerIdx, reqLabel, out.voterReplies[k]);
         } else {
             failedMask |= (1U << static_cast<unsigned int>(k));
         }
@@ -335,7 +333,7 @@ int64_t commitVotedDecision(const victorios::sys::VotedIpcPlan& plan, size_t wor
     KernelState& st       = kernelState();
     KernelBssStorage& bss = kernelBss();
     victorios::sys::VoteDigest digests[victorios::sys::kMaxRedundancyReplicas] {};
-    const uint8_t failedMask = buildVotedRoundDigests(plan, workerIdx, out, digests);
+    const uint8_t failedMask = buildVotedRoundDigests(plan, workerIdx, req.label, out, digests);
     const uint64_t nowTick   = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
     victorios::sys::VoteDecision dec {};
     uint8_t qMask = 0U;
@@ -449,6 +447,41 @@ int64_t fanOutVotedShutdown(victorios::sched::ThreadControlBlock* cur, uint64_t 
     return 0LL;
 }
 
+/// @brief Close a shadow descriptor on the live `NIC` hardware owner after a voted `Close`.
+/// @param cur Active caller thread.
+/// @param badge Sender worker badge.
+/// @param ownerSlot Replica slot currently owning `NIC` hardware capabilities.
+/// @param hwCloseSockId Shadow descriptor to close on `ownerSlot`.
+/// @satisfies VICTORIOS-REDUND-004-08
+void closeOwnerShadowSocket(
+    victorios::sched::ThreadControlBlock* cur, uint64_t badge, uint8_t ownerSlot, int32_t hwCloseSockId) noexcept
+{
+    if ((hwCloseSockId < 0) || (ownerSlot >= victorios::sys::kMaxRedundancyReplicas)) {
+        return;
+    }
+    KernelState& st                              = kernelState();
+    victorios::sys::VotedReplicaState ownerState = victorios::sys::VotedReplicaState::Unused;
+    {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        ownerState = st.votedNetProxy.stateOf(ownerSlot);
+    }
+    bool ownerExited = false;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        ownerExited = (votedNetThreadForSlot(ownerSlot).state == victorios::sched::ThreadState::Exited);
+    }
+    if ((ownerState == victorios::sys::VotedReplicaState::Quarantined)
+        || (ownerState == victorios::sys::VotedReplicaState::Unused) || ownerExited) {
+        return;
+    }
+    victorios::ipc::IpcMessage closeReq {};
+    closeReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Close);
+    closeReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(hwCloseSockId));
+    victorios::ipc::IpcMessage sink {};
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - close owner shadow descriptor
+    (void)callSingleVotedReplica(cur, ownerSlot, badge, closeReq, sink);
+}
+
 } // namespace
 
 /// @brief Linearise, fan out, vote, and commit one synchronous `net.elf` IPC call with `IF=1`.
@@ -462,6 +495,9 @@ int64_t executeVotedIpcCall(victorios::sched::ThreadControlBlock* cur, const vic
     }
     victorios::types::ScopeExit unlock(
         [&st]() noexcept { __atomic_store_n(&st.votedNetRoundLock, static_cast<uint8_t>(0U), __ATOMIC_RELEASE); });
+    if (__atomic_load_n(&st.votedNetPendingQuarantineMask, __ATOMIC_ACQUIRE) != 0U) {
+        drainPendingVotedNetQuarantine(cur);
+    }
     const size_t workerIdx = workerIndexForBadge(cap.badge);
     const auto* const buf  = static_cast<const victorios::ipc::SharedIpcBuffer*>(st.activePageBackend != nullptr
             ? st.activePageBackend->physToVirt(st.votedNetCallerBufPhys[workerIdx])
@@ -489,13 +525,8 @@ int64_t executeVotedIpcCall(victorios::sched::ThreadControlBlock* cur, const vic
         return rc;
     }
     const int64_t rc = executeVotedSvrRound(cur, cap.badge, plan, reqCopy, kernelReply);
-    if ((op == victorios::ipc::NetOp::Close) && (plan.hwCloseSockId >= 0)) {
-        victorios::ipc::IpcMessage closeReq {};
-        closeReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Close);
-        closeReq.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(plan.hwCloseSockId));
-        victorios::ipc::IpcMessage sink {};
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - close slot 0 shadow descriptor
-        (void)callSingleVotedReplica(cur, 0U, cap.badge, closeReq, sink);
+    if (op == victorios::ipc::NetOp::Close) {
+        closeOwnerShadowSocket(cur, cap.badge, plan.hardwareOwnerSlot, plan.hwCloseSockId);
     }
     return rc;
 }

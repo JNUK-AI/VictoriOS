@@ -122,6 +122,9 @@ static bool applyServerManifestCeilings() noexcept
     if (!victorios::sys::compileManifestConfinement(baseline, posture, bundle)) {
         return false;
     }
+    if (victorios::user::sysPledge(bundle.pledge.allowedMask, bundle.pledge.capRightsCeiling) != 0LL) {
+        return false;
+    }
     static const char kConfineMsg[] = "[VICTORIOS] Init manifest ceilings: OK\n";
     // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot status banner
     (void)victorios::user::sysWriteDebug(kConfineMsg, sizeof(kConfineMsg) - 1U);

@@ -1,5 +1,10 @@
 #include "PosixInternal.hpp"
 
+namespace victorios::posix {
+/// @brief Check whether process `pid` holds socket-capability authority for one operation.
+int64_t checkProcessSocketOp(int32_t pid, uint8_t opKind, uint8_t protocol, uint32_t ipv4Host, uint16_t port) noexcept;
+} // namespace victorios::posix
+
 /// @brief Look up a socket descriptor for `ctx`, setting `EBADF` or `ENOTSOCK` on failure.
 /// @param ctx Active request context.
 /// @return Pointer to socket `FdEntry`, or `nullptr` after populating `ctx.rep.regs[0]`.
@@ -50,6 +55,14 @@ static void handleSocket(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
         return;
     }
+    if (static_cast<int32_t>(ctx.req.regs[1]) == static_cast<int32_t>(victorios::net::kAfInet)) {
+        const uint8_t proto = ((rawType & 0xFFU) == 2U) ? uint8_t { 2U } : uint8_t { 1U };
+        const int64_t capRc = victorios::posix::checkProcessSocketOp(ctx.proc->pid, 0U, proto, 0U, 0U);
+        if (capRc != 0LL) {
+            ctx.rep.regs[0] = static_cast<uint64_t>(capRc);
+            return;
+        }
+    }
     victorios::ipc::IpcMessage nReq {};
     victorios::ipc::IpcMessage nRep {};
     nReq.label   = static_cast<uint64_t>(victorios::ipc::NetOp::Socket);
@@ -78,6 +91,23 @@ static void handleSocket(RequestContext& ctx) noexcept
     ctx.rep.regs[0] = static_cast<uint64_t>(fd);
 }
 
+/// @brief Enforce privileged-port and socket-capability rules for `AF_INET` `bind()`.
+/// @param proc Requesting process state.
+/// @param addr Parsed target endpoint address.
+/// @return Zero when permitted, or negative kernel errno.
+/// @satisfies VICTORIOS-SRV-POSIX-001-66
+static int64_t checkInetBindPolicy(
+    const victorios::sys::ProcessEntry* proc, const victorios::net::NetEndpointAddr& addr) noexcept
+{
+    if (addr.family != static_cast<uint16_t>(victorios::net::kAfInet)) {
+        return 0LL;
+    }
+    if (!victorios::sys::canBindInetPort(addr.port, proc->creds.isRoot())) {
+        return victorios::abi::kErrPermission;
+    }
+    return victorios::posix::checkProcessSocketOp(proc->pid, 1U, 1U, addr.ipv4, addr.port);
+}
+
 /// @brief Handle `PosixOp::Bind`.
 /// @param ctx Active request context.
 /// @satisfies VICTORIOS-SRV-POSIX-001-14
@@ -100,9 +130,9 @@ static void handleBind(RequestContext& ctx) noexcept
         ctx.rep.regs[0] = static_cast<uint64_t>(uRc);
         return;
     }
-    if ((bindAddr.family == static_cast<uint16_t>(victorios::net::kAfInet))
-        && !victorios::sys::canBindInetPort(bindAddr.port, ctx.proc->creds.isRoot())) {
-        ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPermission);
+    const int64_t inetRc = checkInetBindPolicy(ctx.proc, bindAddr);
+    if (inetRc != 0LL) {
+        ctx.rep.regs[0] = static_cast<uint64_t>(inetRc);
         return;
     }
     victorios::ipc::IpcMessage nReq {};
@@ -204,6 +234,14 @@ static void handleConnect(RequestContext& ctx) noexcept
     if (uRc != 0LL) {
         ctx.rep.regs[0] = static_cast<uint64_t>(uRc);
         return;
+    }
+    if ((connAddr.family == static_cast<uint16_t>(victorios::net::kAfInet)) && (ctx.proc != nullptr)) {
+        const int64_t capRc
+            = victorios::posix::checkProcessSocketOp(ctx.proc->pid, 2U, 1U, connAddr.ipv4, connAddr.port);
+        if (capRc != 0LL) {
+            ctx.rep.regs[0] = static_cast<uint64_t>(capRc);
+            return;
+        }
     }
     victorios::ipc::IpcMessage nReq {};
     victorios::ipc::IpcMessage nRep {};

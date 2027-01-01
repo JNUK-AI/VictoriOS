@@ -77,29 +77,66 @@ constexpr bool attenuateCapCeiling(PledgeState& state, uint32_t newCeiling) noex
     return true;
 }
 
-/// @brief Return true when `num` belongs to the synchronous `IPC` syscall group.
+/// @brief Sentinel `arg1` leaving `capRightsCeiling` unchanged while allowing explicit zero ceiling.
+/// @satisfies VICTORIOS-MAC-001-03
+inline constexpr uint64_t kPledgeKeepCapCeiling = UINT64_MAX;
+
+/// @brief Deny bit returned for privileged or unknown system calls when a thread is locked.
+/// @satisfies VICTORIOS-MAC-001-03
+inline constexpr uint32_t kPledgeDenyLocked = 0x80000000U;
+
+/// @brief Return true when `num` belongs to the synchronous `IPC` or capability syscall group.
 /// @param num System call number.
-/// @return True for `IPC` send, receive, call, or reply operations.
-/// @satisfies VICTORIOS-MAC-001-01
+/// @return True for `IPC`, capability, or shared-memory operations.
+/// @satisfies VICTORIOS-MAC-001-03
 constexpr bool isIpcSyscall(victorios::abi::SyscallNumber num) noexcept
 {
     const uint64_t id = static_cast<uint64_t>(num);
-    return ((id >= 5ULL) && (id <= 8ULL)) || ((id >= 58ULL) && (id <= 60ULL));
+    return ((id >= 5ULL) && (id <= 11ULL)) || (id == 22ULL) || (id == 42ULL) || ((id >= 56ULL) && (id <= 60ULL));
 }
 
 /// @brief Return true when `num` requires no `pledge` promise bit.
 /// @param num System call number.
-/// @return True for `Yield`, `GetTid`, `Exit`, and `ThreadExit`.
-/// @satisfies VICTORIOS-MAC-001-01
+/// @return True for `Yield`, `GetTid`, `Exit`, `SigReturn`, `ThreadExit`, and `Pledge`.
+/// @satisfies VICTORIOS-MAC-001-03
 constexpr bool isAlwaysAllowedId(uint64_t num) noexcept
 {
-    return (num == 2ULL) || (num == 3ULL) || (num == 4ULL) || (num == 35ULL);
+    return (num == 2ULL) || (num == 3ULL) || (num == 4ULL) || (num == 27ULL) || (num == 35ULL) || (num == 64ULL);
+}
+
+/// @brief Return true when `id` belongs to the clock or timer syscall category.
+/// @param id Raw system call identifier.
+/// @return True for `GetTicks`, `SetItimer`, `GetItimer`, or `WallClock`.
+/// @satisfies VICTORIOS-MAC-001-03
+constexpr bool isClockSyscallId(uint64_t id) noexcept
+{
+    return (id == 19ULL) || (id == 33ULL) || (id == 34ULL) || (id == 38ULL);
+}
+
+/// @brief Return true when `id` spawns, executes, signals, or adjusts scheduling of processes.
+/// @param id Raw system call identifier.
+/// @return True for `ProcSpawn`, `ForkProcess`, `ExecImage`, `WaitTid`, `KillTid`, `SigQueue`, or `SchedSetPolicy`.
+/// @satisfies VICTORIOS-MAC-001-03
+constexpr bool isExecSyscallId(uint64_t id) noexcept
+{
+    return (id == 12ULL) || (id == 16ULL) || (id == 17ULL) || (id == 18ULL) || (id == 21ULL) || (id == 32ULL)
+        || (id == 44ULL);
+}
+
+/// @brief Return true when `id` performs pure memory, futex, self-signal, or entropy computation.
+/// @param id Raw system call identifier.
+/// @return True when permitted under `PledgePromise::Compute`.
+/// @satisfies VICTORIOS-MAC-001-03
+constexpr bool isComputeSyscallId(uint64_t id) noexcept
+{
+    return ((id >= 13ULL) && (id <= 15ULL)) || (id == 23ULL) || (id == 24ULL) || (id == 25ULL) || (id == 26ULL)
+        || ((id >= 28ULL) && (id <= 31ULL)) || (id == 41ULL) || (id == 45ULL) || ((id >= 50ULL) && (id <= 55ULL));
 }
 
 /// @brief Map a system call number to its required `PledgePromise` bit.
 /// @param num System call number.
-/// @return Required promise bit, or `0` for always-allowed exit/query calls.
-/// @satisfies VICTORIOS-MAC-001-01
+/// @return Required promise bit, `0` for always-allowed calls, or `kPledgeDenyLocked` for privileged/unknown calls.
+/// @satisfies VICTORIOS-MAC-001-03
 constexpr uint32_t requiredPromiseForSyscall(victorios::abi::SyscallNumber num) noexcept
 {
     const uint64_t id = static_cast<uint64_t>(num);
@@ -112,18 +149,23 @@ constexpr uint32_t requiredPromiseForSyscall(victorios::abi::SyscallNumber num) 
     if ((id == 1ULL) || (id == 20ULL)) {
         return static_cast<uint32_t>(PledgePromise::Stdio);
     }
-    if ((id == 19ULL) || (id == 38ULL)) {
+    if (isClockSyscallId(id)) {
         return static_cast<uint32_t>(PledgePromise::Clock);
     }
-    const bool isExec = (id == 12ULL) || (id == 16ULL) || (id == 17ULL);
-    return isExec ? static_cast<uint32_t>(PledgePromise::Exec) : static_cast<uint32_t>(PledgePromise::Compute);
+    if (isExecSyscallId(id)) {
+        return static_cast<uint32_t>(PledgePromise::Exec);
+    }
+    if (isComputeSyscallId(id)) {
+        return static_cast<uint32_t>(PledgePromise::Compute);
+    }
+    return kPledgeDenyLocked;
 }
 
 /// @brief Decide whether `state` permits invoking system call `num`.
 /// @param state Active thread pledge state.
 /// @param num System call number requested.
 /// @return True when unlocked or the required promise bit is present.
-/// @satisfies VICTORIOS-MAC-001-01
+/// @satisfies VICTORIOS-MAC-001-03
 constexpr bool isSyscallAllowed(const PledgeState& state, victorios::abi::SyscallNumber num) noexcept
 {
     if (!state.locked) {

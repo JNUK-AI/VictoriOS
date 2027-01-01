@@ -8,13 +8,19 @@ extern "C" uint8_t __VERIFIER_nondet_uchar(void);
 
 int main()
 {
-    // 1. Fe25519 carry and cswap bounds.
+    // 1. Fe25519 carry and symbolic cswap exactness.
     victorios::crypto::Fe25519 a(1LL);
     victorios::crypto::Fe25519 b(2LL);
-    a.v[0] = static_cast<int64_t>(__VERIFIER_nondet_uchar());
+    const int64_t symVal = static_cast<int64_t>(__VERIFIER_nondet_uchar());
+    const uint64_t swap  = static_cast<uint64_t>(__VERIFIER_nondet_uchar() & 1U);
+    a.v[0]               = symVal;
     victorios::crypto::Fe25519::carry(a);
-    victorios::crypto::Fe25519::cswap(a, b, 1ULL);
-    assert(a.v[0] == 2LL);
+    victorios::crypto::Fe25519::cswap(a, b, swap);
+    if (swap != 0ULL) {
+        assert(a.v[0] == 2LL && b.v[0] == symVal);
+    } else {
+        assert(a.v[0] == symVal && b.v[0] == 2LL);
+    }
 
     // 2. X25519 and Ed25519 null guards.
     uint8_t buf32[32] {};

@@ -21,6 +21,12 @@ TEST(BosunBriefingTest, FormatsRamTieredHardwareBriefingAndExplainsDenials)
     EXPECT_NE(strstr(buf, "LLM=Qwen3.5-4B"), nullptr);
 
     EXPECT_EQ(bosun::formatBriefingText(high, nullptr, 128U), 0U);
+    EXPECT_FALSE(low.hasAesNi);
+    EXPECT_FALSE(mid.hasAesNi);
+    EXPECT_FALSE(high.hasAesNi);
+    EXPECT_TRUE(bosun::probeCpuAesNi(1U << 25U));
+    EXPECT_FALSE(bosun::probeCpuAesNi(0U));
+    EXPECT_TRUE(bosun::withAesNi(low, true).hasAesNi);
     EXPECT_NE(bosun::explainSecurityDenial(0U), nullptr);
     EXPECT_NE(bosun::explainSecurityDenial(1U), nullptr);
     EXPECT_NE(bosun::explainSecurityDenial(2U), nullptr);

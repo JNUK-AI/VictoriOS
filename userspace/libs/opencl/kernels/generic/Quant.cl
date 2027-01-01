@@ -1470,6 +1470,9 @@ __kernel void herald_matmat_q8_0(
 __kernel void herald_embedding_lookup_batch_f32(
     __global float* dst, __global const float* weights, __global const uint* token_ids, uint cols, uint batch)
 {
+    if (cols == 0u) {
+        return;
+    }
     uint gid   = (uint)get_global_id(0);
     uint total = batch * cols;
     if (gid >= total) {
@@ -1599,6 +1602,9 @@ __kernel void herald_embedding_lookup_batch_q6_k(
 __kernel void herald_moe_matvec_f32(__global float* dst, __global const float* weights, __global const float* x,
     __global const uint* expert_ids, uint rows, uint cols, uint x_group_size)
 {
+    if ((cols == 0u) || (x_group_size == 0u)) {
+        return;
+    }
     uint r                        = (uint)get_group_id(0);
     uint k                        = (uint)get_group_id(1);
     uint l                        = (uint)get_local_id(0);

@@ -46,6 +46,20 @@ def _prove_cap_slot_and_packing() -> tuple[z3.BoolRef, z3.BoolRef]:
             z3.Extract(31, 0, packed) == z3.Extract(31, 0, label),
         ),
     )
+    # 4. 32-bit badge ceiling prevents 64-bit aliasing in fast-IPC replies.
+    badge_ok = z3.ULE(badge, z3.BitVecVal(0xFFFFFFFF, 64))
+    prove(
+        "badge_ceiling_prevents_aliasing",
+        z3.Implies(badge_ok, z3.ZeroExt(32, z3.Extract(31, 0, badge)) == badge),
+    )
+    # 5. Saturating tick addition never wraps below either operand.
+    base, delta = z3.BitVecs("tick_base tick_delta", 64)
+    u64_max_bv = z3.BitVecVal(0xFFFFFFFFFFFFFFFF, 64)
+    sat_sum = z3.If(z3.UGT(delta, u64_max_bv - base), u64_max_bv, base + delta)
+    prove(
+        "saturating_add_ticks_monotonic",
+        z3.And(z3.UGE(sat_sum, base), z3.UGE(sat_sum, delta)),
+    )
     return slot_ok, z3.And(high32 != z3.BitVecVal(0, 32), z3.ULT(low32, z3.BitVecVal(216, 32)))
 
 

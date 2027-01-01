@@ -168,8 +168,7 @@ def _audit_driver_hardware_hygiene(drv_dir: pathlib.Path, rel_prefix: str) -> li
             if path.is_file() and path.suffix in (".hpp", ".cpp"):
                 rel_path = f"{rel_prefix}{path.relative_to(drv_dir).as_posix()}"
                 errors.extend(_check_driver_pci_safety(path, rel_path))
-                if folder_name == "include":
-                    errors.extend(_check_driver_dma_and_submit(path, rel_path))
+                errors.extend(_check_driver_dma_and_submit(path, rel_path))
     errors.extend(_check_driver_cmake_labels(drv_dir, rel_prefix))
     errors.extend(_check_driver_mock_backdoors(drv_dir / "tests", rel_prefix))
     return errors
@@ -422,6 +421,48 @@ def _audit_external_userspace_drivers(
     print(f"[PASS] External userspace driver models, proofs, and docs verified ({len(driver_dirs)} drivers)")
 
 
+def _validate_single_userspace_program(
+    source_root: pathlib.Path,
+    prog_dir: pathlib.Path,
+    trace_rows: list[dict[str, Any]],
+) -> list[str]:
+    """Validate SysML models, local proofs, CMake, and traces for one userspace program."""
+    errors: list[str] = []
+    rel_prefix = f"{prog_dir.relative_to(source_root).as_posix()}/"
+    sysml_dir = prog_dir / "models" / "sysml"
+    if not sysml_dir.is_dir() or not any(sysml_dir.glob("*.sysml")):
+        errors.append(f"{rel_prefix}: missing models/sysml/*.sysml")
+    else:
+        errors.extend(_audit_local_sysml_trace_bijection(sysml_dir, rel_prefix))
+    errors.extend(_validate_driver_proofs(prog_dir, rel_prefix))
+    if not (prog_dir / "CMakeLists.txt").is_file():
+        errors.append(f"{rel_prefix}: missing CMakeLists.txt")
+    if not any(rel_prefix in row.get("component", "") for row in trace_rows):
+        errors.append(f"{rel_prefix}: no traced requirements found in traceability matrix")
+    return errors
+
+
+def _audit_external_userspace_programs(
+    source_root: pathlib.Path,
+    trace_rows: list[dict[str, Any]],
+    orphan_audit: dict[str, Any],
+) -> None:
+    """Verify every program under userspace/programs/ has models, proofs, CMake, and traces."""
+    progs_root = source_root / "userspace" / "programs"
+    if not progs_root.is_dir():
+        return
+    prog_dirs = sorted(p for p in progs_root.iterdir() if p.is_dir())
+    errors: list[str] = []
+    for prog_dir in prog_dirs:
+        errors.extend(_validate_single_userspace_program(source_root, prog_dir, trace_rows))
+    if errors:
+        for err in errors:
+            print(f"[FAIL] {err}", file=sys.stderr)
+        raise RuntimeError(f"External userspace program audit failed ({len(errors)} issues)")
+    orphan_audit["userspace_programs_verified"] = len(prog_dirs)
+    print(f"[PASS] External userspace program models, proofs, and traces verified ({len(prog_dirs)} programs)")
+
+
 def post_traceability_audit(
     source_root: pathlib.Path,
     trace_rows: list[dict[str, Any]],
@@ -447,6 +488,7 @@ def post_traceability_audit(
     print(f"[PASS] Sovereign /bin utility traceability verified ({len(utilities)} utilities traced)")
     _audit_external_userspace_libs(source_root, trace_rows, orphan_audit)
     _audit_external_userspace_drivers(source_root, trace_rows, orphan_audit)
+    _audit_external_userspace_programs(source_root, trace_rows, orphan_audit)
 
 
 _REQUIRED_MDOC_MARKERS = (

@@ -6,6 +6,19 @@ namespace vtop {
 
 namespace {
 
+/// @brief Trim leading and trailing ASCII space and tab characters.
+/// @param sv Input view.
+/// @return Trimmed view slice.
+/// @satisfies VTOP-003-02
+std::string_view trimSpaceTab(std::string_view sv) noexcept
+{
+    while (!sv.empty() && ((sv.front() == ' ') || (sv.front() == '\t')))
+        sv.remove_prefix(1U);
+    while (!sv.empty() && ((sv.back() == ' ') || (sv.back() == '\t')))
+        sv.remove_suffix(1U);
+    return sv;
+}
+
 /// @brief Parse one `/proc/net/dev` interface line into `NetRawSample`.
 /// @param line Single text line containing `<iface>: <16 counters>`.
 /// @param out Populated interface sample.
@@ -17,11 +30,7 @@ bool parseNetLine(std::string_view line, NetRawSample& out)
     if (colon == std::string_view::npos)
         return false;
 
-    std::string_view iface = line.substr(0U, colon);
-    while (!iface.empty() && ((iface.front() == ' ') || (iface.front() == '\t')))
-        iface.remove_prefix(1U);
-    while (!iface.empty() && ((iface.back() == ' ') || (iface.back() == '\t')))
-        iface.remove_suffix(1U);
+    const std::string_view iface = trimSpaceTab(line.substr(0U, colon));
     if (iface.empty())
         return false;
 
@@ -34,15 +43,17 @@ bool parseNetLine(std::string_view line, NetRawSample& out)
             return false;
     }
 
-    out.interfaceName = std::string(iface.substr(0U, 32U));
-    out.rxBytes       = cols[0];
-    out.rxPackets     = cols[1];
-    out.rxErrors      = cols[2];
-    out.rxDrops       = cols[3];
-    out.txBytes       = cols[8];
-    out.txPackets     = cols[9];
-    out.txErrors      = cols[10];
-    out.txDrops       = cols[11];
+    out.interfaceName = sanitiseCmdline(iface.substr(0U, 32U));
+    if (out.interfaceName.empty())
+        return false;
+    out.rxBytes   = cols[0];
+    out.rxPackets = cols[1];
+    out.rxErrors  = cols[2];
+    out.rxDrops   = cols[3];
+    out.txBytes   = cols[8];
+    out.txPackets = cols[9];
+    out.txErrors  = cols[10];
+    out.txDrops   = cols[11];
     return true;
 }
 

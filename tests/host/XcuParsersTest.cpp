@@ -355,4 +355,9 @@ TEST(XcuParsersTest, LoggerAndLpHelpersValidateAndFormat)
     EXPECT_STREQ(path, "/var/spool/lp/job-0");
     EXPECT_TRUE(formatLpJobPath(42, path, sizeof(path)));
     EXPECT_STREQ(path, "/var/spool/lp/job-42");
+
+    // INT64_MIN / -1 and INT64_MIN % -1 must fail closed without trapping.
+    int64_t out = 0;
+    EXPECT_FALSE(victorios::xcu::evalM4Expr("-9223372036854775808 / -1", out));
+    EXPECT_FALSE(victorios::xcu::evalM4Expr("-9223372036854775808 % -1", out));
 }

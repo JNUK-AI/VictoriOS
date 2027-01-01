@@ -556,8 +556,9 @@ std::expected<compute::BufferId, compute::ErrorCode> OpenCLBackend::allocateTier
     const bool isPinned = (tier == compute::MemoryTier::PinnedHostZeroCopy);
     if (isPinned) {
         const std::size_t memAvail = queryMemAvailableBytes();
-        // Guard host RAM safety invariant: cap total pinned allocations at 50% of MemAvailable.
-        if ((memAvail > 0) && (byteSize > memAvail / 2))
+        const std::size_t maxPin   = memAvail / 2U;
+        // Guard host RAM safety invariant: cap cumulative pinned allocations at 50% of MemAvailable.
+        if ((memAvail > 0U) && ((byteSize > maxPin) || (m_pinnedAllocatedBytes > (maxPin - byteSize))))
             return std::unexpected(compute::ErrorCode::BackendFailure);
     }
     const ClMemFlags baseFlags = readOnly ? clMemReadOnly : clMemReadWrite;
@@ -595,7 +596,10 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::free(compute::BufferId id
     BufferEntry* entry = findBuffer(id);
     if (!(entry != nullptr))
         return std::unexpected(compute::ErrorCode::InvalidBuffer);
-    // Ensure queued kernels finish using this cl_mem before releasing it (OCL-003).
+    // Ensure staged writes and both queues finish using this cl_mem before releasing it (OCL-003).
+    (void)m_stagedWrites.drain(m_lib.api());
+    if ((m_transferQueue != nullptr) && m_lib.api().finish)
+        (void)m_lib.api().finish(m_transferQueue);
     if ((m_queue != nullptr) && m_lib.api().finish)
         (void)m_lib.api().finish(m_queue);
     // OCL-003-24. The driver can recycle a released handle.

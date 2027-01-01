@@ -126,6 +126,10 @@ struct PreparedExecImage {
     uint64_t interpBias { 0ULL };
     /// @brief Main ELF metadata for `auxv`.
     victorios::mm::ElfLoadInfo elfInfo {};
+    /// @brief Resolved executable path used for per-program `EDAC` policy lookup.
+    char execPath[256] {};
+    /// @brief Byte length of `execPath` excluding the null terminator.
+    size_t execPathLen { 0U };
 };
 
 /// @brief Map an 8-page randomised user stack and return the top page physical frame.
@@ -213,14 +217,32 @@ bool consumeSecureExecDigest(victorios::sched::ThreadControlBlock* cur, bool nee
     return victorios::elf::consumeSecureExecState(*cur, needSecureDigest, actualDigest);
 }
 
+/// @brief Copy a bounded executable path string into `out`.
+/// @param dst Destination path buffer.
+/// @param cap Capacity of `dst` in bytes.
+/// @param src Source path view.
+/// @param outLen Receives copied byte length excluding null terminator.
+/// @satisfies VICTORIOS-ELF-001-13
+static void storeExecPath(char* dst, size_t cap, victorios::types::StringView src, size_t& outLen) noexcept
+{
+    size_t n = 0U;
+    while ((n < src.size()) && ((n + 1U) < cap)) {
+        dst[n] = src[n];
+        ++n;
+    }
+    dst[n] = '\0';
+    outLen = n;
+}
+
 /// @brief Resolve the ELF64 payload span for `ExecImage` from ramdisk or Ring-3 buffer.
 /// @param frame Saved syscall register frame.
 /// @param outSpan Output ELF64 byte span.
 /// @param outFromRamdisk Output true when resolved from `ramdiskTarSpan`.
+/// @param out Prepared image descriptor receiving ramdisk path when applicable.
 /// @return Zero on success, or negative kernel errno.
 /// @satisfies VICTORIOS-ELF-001-13
 int64_t resolveExecPayload(const victorios::abi::SyscallFrame* frame, victorios::types::Span<const uint8_t>& outSpan,
-    bool& outFromRamdisk) noexcept
+    bool& outFromRamdisk, PreparedExecImage& out) noexcept
 {
     KernelBssStorage& bss = kernelBss();
     outFromRamdisk        = (frame->arg1 == 0ULL);
@@ -230,6 +252,8 @@ int64_t resolveExecPayload(const victorios::abi::SyscallFrame* frame, victorios:
         if (!copyUserCString(frame->arg0, pathBuf, sizeof(pathBuf), pathLen)) {
             return victorios::abi::kErrFault;
         }
+        storeExecPath(
+            out.execPath, sizeof(out.execPath), victorios::types::StringView(pathBuf, pathLen), out.execPathLen);
         return resolveTarElfSpan(victorios::types::StringView(pathBuf, pathLen), outSpan) ? 0LL
                                                                                           : victorios::abi::kErrNoEnt;
     }
@@ -299,7 +323,7 @@ int64_t loadExecImages(victorios::mm::UserAddressSpace<KernelPageBackend>& userS
 /// @param isSecureExec True when `AT_SECURE` must be set to 1.
 /// @param out In/out prepared image metadata.
 /// @return True when all stack and shared mappings succeeded.
-/// @satisfies VICTORIOS-ELF-001-13
+/// @satisfies VICTORIOS-ELF-001-18
 bool finalizeExecStackAndRegions(const victorios::sched::ThreadControlBlock* cur,
     victorios::types::Span<const victorios::types::StringView> argvSpan,
     victorios::types::Span<const victorios::types::StringView> envpSpan, bool isSecureExec,
@@ -369,12 +393,16 @@ int64_t prepareExecAddressSpace(victorios::sched::ThreadControlBlock* cur, const
     victorios::smp::ScopedLockGuard execGuard(st.execLock);
     victorios::types::Span<const uint8_t> elfSpan {};
     bool mainFromRamdisk = false;
-    const int64_t payErr = resolveExecPayload(frame, elfSpan, mainFromRamdisk);
+    const int64_t payErr = resolveExecPayload(frame, elfSpan, mainFromRamdisk, out);
     if (payErr != 0LL) {
         return payErr;
     }
     static char argvBuf[kMaxExecArgs][kMaxExecStrLen];
     static char envpBuf[kMaxExecArgs][kMaxExecStrLen];
+    victorios::types::ScopeExit wipeExecStrings([]() noexcept {
+        victorios::mm::zeroizeBytes(argvBuf, sizeof(argvBuf));
+        victorios::mm::zeroizeBytes(envpBuf, sizeof(envpBuf));
+    });
     victorios::types::StringView argvViews[kMaxExecArgs] {};
     victorios::types::StringView envpViews[kMaxExecArgs] {};
     size_t argc = 0U;
@@ -382,6 +410,9 @@ int64_t prepareExecAddressSpace(victorios::sched::ThreadControlBlock* cur, const
     if (!copyUserStringArray(frame->arg2, argvBuf, argvViews, kMaxExecArgs, argc)
         || !copyUserStringArray(frame->arg3, envpBuf, envpViews, kMaxExecArgs, envc)) {
         return victorios::abi::kErrFault;
+    }
+    if ((out.execPathLen == 0U) && (argc > 0U)) {
+        storeExecPath(out.execPath, sizeof(out.execPath), argvViews[0], out.execPathLen);
     }
     victorios::sys::Sha256Digest actualDigest {};
     const bool needSecureDigest = maybeComputeExecDigest(cur, elfSpan, actualDigest);
@@ -587,11 +618,64 @@ bool resolveTarElfSpan(victorios::types::StringView rawPath, victorios::types::S
 /// @satisfies VICTORIOS-ELF-001-17
 bool isDrvServerThread(const victorios::sched::ThreadControlBlock* cur) noexcept
 {
-    const KernelState& st = kernelState();
-    if ((cur == &st.m6Threads[0]) || (cur == &st.m5Threads[0])) {
+    if ((cur == nullptr) || !cur->isProtectedServer) {
+        return false;
+    }
+    KernelState& st = kernelState();
+    if (cur == &st.m5Threads[0]) {
+        return !isDrvStandbyActive();
+    }
+    if (!isDrvStandbyActive()) {
+        return cur == &st.m6Threads[0];
+    }
+    const uint8_t activeSlot = activeDrvSlot();
+    if (cur != &drvThreadForSlot(activeSlot)) {
+        return false;
+    }
+    victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+    return (st.drvFailover.phase() != victorios::sys::FailoverPhase::RevokingPrimary)
+        && (st.drvFailover.activeSlot() == activeSlot);
+}
+
+/// @brief Return true when `cur` matches the leader thread or a sibling thread inside `leader`'s space.
+/// @param cur Candidate thread control block.
+/// @param leader Primary thread control block for a replica slot.
+/// @return True when `cur` belongs to `leader`'s process.
+/// @satisfies VICTORIOS-ELF-001-18
+static bool isThreadInProcess(
+    const victorios::sched::ThreadControlBlock* cur, const victorios::sched::ThreadControlBlock& leader) noexcept
+{
+    if (cur == &leader) {
         return true;
     }
-    return isDrvStandbyActive() && (cur == &st.drvStandbyThread) && (activeDrvSlot() == 1U);
+    return (leader.tid != victorios::sched::kInvalidTid) && (cur->tgid == leader.tid)
+        && (cur->pml4Physical == leader.pml4Physical) && (cur->pml4Physical != 0ULL);
+}
+
+/// @brief Return true when voted `posix.elf` replica `slot` holds active server authority for `curPml4`.
+/// @param slot Replica slot index (`0` or `1`).
+/// @param curPml4 Calling thread `PML4` physical address.
+/// @return True when `slot` is active, or executing an active standby round.
+/// @satisfies VICTORIOS-ELF-001-18
+static bool isActiveVotedPosixSlot(uint8_t slot, uint64_t curPml4) noexcept
+{
+    KernelState& st                         = kernelState();
+    VotedPosixStorage& p                    = kernelBss().votedPosix;
+    victorios::sys::PosixReplicaState state = victorios::sys::PosixReplicaState::Unused;
+    {
+        victorios::smp::ScopedLockGuard guard(st.redundancyLock);
+        state = p.proxy.stateOf(slot);
+    }
+    if ((state == victorios::sys::PosixReplicaState::Unused)
+        || (state == victorios::sys::PosixReplicaState::Quarantined)) {
+        return false;
+    }
+    if ((state == victorios::sys::PosixReplicaState::HotStandby)
+        && (__atomic_load_n(&p.startupReady, __ATOMIC_ACQUIRE) != 0U)) {
+        return (__atomic_load_n(&p.roundActive, __ATOMIC_ACQUIRE) != 0U)
+            && (__atomic_load_n(&p.activeSlotPml4, __ATOMIC_ACQUIRE) == curPml4);
+    }
+    return true;
 }
 
 /// @brief Check whether `cur` is the privileged `posix.elf` server thread.
@@ -602,15 +686,19 @@ bool isPosixServerThread(const victorios::sched::ThreadControlBlock* cur) noexce
         return false;
     }
     KernelState& st = kernelState();
-    if ((cur == &st.m6Threads[4]) || (cur == &st.m5Threads[4])) {
-        return true;
+    if (cur == &st.m5Threads[4]) {
+        return !isVotedPosixActive();
     }
-    if (isVotedPosixActive() && (cur == &kernelBss().votedPosix.thread)) {
-        return true;
+    const bool isSlot0 = isThreadInProcess(cur, st.m6Threads[4]);
+    if (!isVotedPosixActive()) {
+        return isSlot0;
     }
-    const uint64_t m6Tid = st.m6Threads[4].tid;
-    return (m6Tid != victorios::sched::kInvalidTid) && (cur->tgid == m6Tid)
-        && (cur->pml4Physical == st.m6Threads[4].pml4Physical);
+    const bool isSlot1 = isThreadInProcess(cur, kernelBss().votedPosix.thread);
+    if (!isSlot0 && !isSlot1) {
+        return false;
+    }
+    const uint8_t slot = isSlot0 ? static_cast<uint8_t>(0U) : static_cast<uint8_t>(1U);
+    return isActiveVotedPosixSlot(slot, cur->pml4Physical);
 }
 
 /// @brief Verify hardened `execve` policy and destroy the staged space on failure or exit.
@@ -629,6 +717,26 @@ static int64_t checkPreparedExecAllowed(
         return (secErr != 0LL) ? secErr : victorios::abi::kErrIntr;
     }
     return 0LL;
+}
+
+/// @brief Destroy the staged address space and switch away when `cur` exited during `execve`.
+/// @param cur Exited calling thread.
+/// @param st Global kernel state.
+/// @param newPml4 Staged `PML4` physical address to destroy.
+/// @satisfies VICTORIOS-ELF-001-18
+[[noreturn]] static void abortExitedExecThread(
+    victorios::sched::ThreadControlBlock* cur, KernelState& st, uint64_t newPml4) noexcept
+{
+    victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
+    (void)userSpace.destroyUserSpace(newPml4);
+    asm volatile("cli" : : : "memory");
+    victorios::sched::ThreadControlBlock* next = nullptr;
+    {
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        next = st.scheduler.scheduleNextForCpu(currentCpuId());
+    }
+    switchToThread(cur, next);
+    haltForever();
 }
 
 /// @brief Execute `SyscallNumber::ExecImage` replacing the current process image.
@@ -655,18 +763,11 @@ int64_t handleExecImage(victorios::sched::ThreadControlBlock* cur, victorios::ab
     }
     const bool killedSibling = commitExecState(cur, prepared, oldPml4);
     if (cur->state == victorios::sched::ThreadState::Exited) {
-        victorios::mm::UserAddressSpace<KernelPageBackend> userSpace(*st.activePageBackend);
-        (void)userSpace.destroyUserSpace(prepared.newPml4);
-        asm volatile("cli" : : : "memory");
-        victorios::sched::ThreadControlBlock* next = nullptr;
-        {
-            victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
-            next = st.scheduler.scheduleNextForCpu(currentCpuId());
-        }
-        switchToThread(cur, next);
-        haltForever();
+        abortExitedExecThread(cur, st, prepared.newPml4);
     }
     resetFpuForExec(cur);
+    cur->edacStepCount     = 0U;
+    cur->edacStepUserHadTf = false;
     if (killedSibling) {
         kickAllAps();
     }
@@ -676,7 +777,8 @@ int64_t handleExecImage(victorios::sched::ThreadControlBlock* cur, victorios::ab
         broadcastTlbShootdownRange(oldPml4, 0ULL, 0ULL);
     }
     edacRegisterUserPages(prepared.newPml4,
-        cur->isProtectedServer ? victorios::mm::EdacDomain::Servers : victorios::mm::EdacDomain::Userspace, "");
+        cur->isProtectedServer ? victorios::mm::EdacDomain::Servers : victorios::mm::EdacDomain::Userspace,
+        victorios::types::StringView(prepared.execPath, prepared.execPathLen));
     reclaimPendingAddressSpaces();
     victorios::elf::resetExecReturnFrame(*frame, prepared.entryPoint, prepared.initialRsp);
     return 0LL;

@@ -7,8 +7,8 @@ bool isSupportedImcId(uint16_t vendorId, uint16_t deviceId) noexcept
 {
     if (vendorId != kIntelVendorId)
         return false;
-    return (deviceId == kMc0TaDeviceId) || (deviceId == kMc1TaDeviceId) || (deviceId == kMc0Ch0ErrDeviceId)
-        || (deviceId == kMc0Ch1ErrDeviceId) || (deviceId == kMc1Ch0ErrDeviceId) || (deviceId == kMc1Ch1ErrDeviceId);
+    return (deviceId == kMc0Ch0ErrDeviceId) || (deviceId == kMc0Ch1ErrDeviceId) || (deviceId == kMc1Ch0ErrDeviceId)
+        || (deviceId == kMc1Ch1ErrDeviceId);
 }
 
 /// @satisfies VICTORIOS-DRV-XEONIMCEDAC-001-04

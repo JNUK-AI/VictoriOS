@@ -251,10 +251,11 @@ namespace {
     if (instance.isString()) {
         const Value* minLenNode = schema.find("minLength");
         if (minLenNode != nullptr) {
-            if (!minLenNode->isInteger() || (minLenNode->asNumber() < 0.0))
+            const std::optional<std::size_t> minLen = minLenNode->tryAsSizeT();
+            if (!minLen.has_value())
                 return makeError(
                     ValidationErrorCode::InvalidSchema, path, "Schema 'minLength' must be a non-negative integer");
-            if (countUtf8CodePoints(instance.asString()) < static_cast<std::size_t>(minLenNode->asNumber()))
+            if (countUtf8CodePoints(instance.asString()) < *minLen)
                 return makeError(
                     ValidationErrorCode::MinLengthViolation, path, "String is shorter than schema 'minLength'");
         }
@@ -277,19 +278,21 @@ namespace {
     const Value::Array& arr   = instance.asArray();
     const Value* minItemsNode = schema.find("minItems");
     if (minItemsNode != nullptr) {
-        if (!minItemsNode->isInteger() || (minItemsNode->asNumber() < 0.0))
+        const std::optional<std::size_t> minItems = minItemsNode->tryAsSizeT();
+        if (!minItems.has_value())
             return makeError(
                 ValidationErrorCode::InvalidSchema, path, "Schema 'minItems' must be a non-negative integer");
-        if (arr.size() < static_cast<std::size_t>(minItemsNode->asNumber()))
+        if (arr.size() < *minItems)
             return makeError(
                 ValidationErrorCode::MinItemsViolation, path, "Array has fewer items than schema 'minItems'");
     }
     const Value* maxItemsNode = schema.find("maxItems");
     if (maxItemsNode != nullptr) {
-        if (!maxItemsNode->isInteger() || (maxItemsNode->asNumber() < 0.0))
+        const std::optional<std::size_t> maxItems = maxItemsNode->tryAsSizeT();
+        if (!maxItems.has_value())
             return makeError(
                 ValidationErrorCode::InvalidSchema, path, "Schema 'maxItems' must be a non-negative integer");
-        if (arr.size() > static_cast<std::size_t>(maxItemsNode->asNumber()))
+        if (arr.size() > *maxItems)
             return makeError(
                 ValidationErrorCode::MaxItemsViolation, path, "Array has more items than schema 'maxItems'");
     }

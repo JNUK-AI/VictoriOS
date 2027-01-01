@@ -35,6 +35,25 @@ TEST(UnveilTableTest, CanonicalisesPathsAndEnforcesLockedSubtrees)
     EXPECT_FALSE(victorios::fs::checkUnveilAccess(tbl, victorios::types::StringView("/etc/shadow", 11U), readOnly, 0U));
     EXPECT_FALSE(victorios::fs::checkUnveilAccess(
         tbl, victorios::types::StringView("/usr/share/a", 12U), readOnly, victorios::fs::kMaxUnveilSymlinkDepth + 1U));
+
+    // Embedded NUL bytes must always fail canonicalisation and access checks.
+    const char nulPath[] = "/usr/share/ok\0/../etc";
+    EXPECT_FALSE(
+        victorios::fs::canonicaliseUnveilPath(victorios::types::StringView(nulPath, sizeof(nulPath) - 1U), buf, len));
+    EXPECT_FALSE(victorios::fs::checkUnveilAccess(
+        tbl, victorios::types::StringView(nulPath, sizeof(nulPath) - 1U), readOnly, 0U));
+
+    // Multi-hop symlink chain must deny when any intermediate hop escapes unveiled subtrees.
+    const victorios::types::StringView okChain[2] {
+        victorios::types::StringView("/usr/share/link", 15U),
+        victorios::types::StringView("/usr/share/real", 15U),
+    };
+    const victorios::types::StringView badChain[2] {
+        victorios::types::StringView("/usr/share/link", 15U),
+        victorios::types::StringView("/etc/shadow", 11U),
+    };
+    EXPECT_TRUE(victorios::fs::checkUnveilPathChain(tbl, okChain, readOnly));
+    EXPECT_FALSE(victorios::fs::checkUnveilPathChain(tbl, badChain, readOnly));
 }
 
 } // namespace

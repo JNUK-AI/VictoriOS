@@ -434,12 +434,12 @@ int64_t handleSchedGetPolicy(
         outPrio   = target->schedPriority;
     }
     if ((frame->arg1 != 0ULL)
-        && (!ensureUserPagesWritable(cur->pml4Physical, frame->arg1, sizeof(int64_t))
+        && (!ensureUserPagesWritable(cur->pml4Physical, frame->arg1, sizeof(int32_t))
             || !copyToUserObj(frame->arg1, outPolicy))) {
         return victorios::abi::kErrFault;
     }
     if ((frame->arg2 != 0ULL)
-        && (!ensureUserPagesWritable(cur->pml4Physical, frame->arg2, sizeof(int64_t))
+        && (!ensureUserPagesWritable(cur->pml4Physical, frame->arg2, sizeof(int32_t))
             || !copyToUserObj(frame->arg2, outPrio))) {
         return victorios::abi::kErrFault;
     }

@@ -30,6 +30,25 @@ static void fillPtsStatReply(RequestContext& ctx, int32_t ptsStatId) noexcept
     ctx.rep.regs[3] = static_cast<uint64_t>(400 + ptsStatId);
 }
 
+/// @brief Check whether `ctx` can inspect a `/proc` path entry.
+/// @param ctx Active request context.
+/// @param procKind Parsed `/proc` path kind.
+/// @param procPid Target process identifier parsed from `/proc`.
+/// @return True when access is allowed.
+/// @satisfies VICTORIOS-SRV-POSIX-001-60
+static bool canStatProcPath(const RequestContext& ctx, victorios::sys::ProcPathKind procKind, int32_t procPid) noexcept
+{
+    if ((procPid <= 0) || (procKind == victorios::sys::ProcPathKind::RootDir)
+        || (procKind == victorios::sys::ProcPathKind::SelfLink)) {
+        return true;
+    }
+    if (ctx.proc == nullptr) {
+        return false;
+    }
+    return victorios::sys::canAccessProcPid(
+        static_cast<unsigned int>(ctx.proc->pid), static_cast<unsigned int>(procPid), ctx.proc->creds.isRoot());
+}
+
 /// @brief Shared implementation for `PosixOp::Stat` and `PosixOp::Lstat`.
 /// @param ctx Active request context.
 /// @param followLinks True for `stat`, false for `lstat`.
@@ -49,6 +68,11 @@ static void handlePathStat(RequestContext& ctx, bool followLinks) noexcept
     const victorios::sys::ProcPathKind procKind = victorios::sys::ProcFs::parsePathWithCaller(
         pathView, ctx.proc != nullptr ? ctx.proc->pid : 1, procPid, procFd);
     if (procKind != victorios::sys::ProcPathKind::None) {
+        if (!canStatProcPath(ctx, procKind, procPid)) {
+            ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPermission);
+            clearStatExtMeta(ctx.clientBuf);
+            return;
+        }
         fillProcStatReply(procKind, procPid, procFd, followLinks, ctx.rep);
         clearStatExtMeta(ctx.clientBuf);
         return;

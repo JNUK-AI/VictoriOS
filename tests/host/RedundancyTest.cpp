@@ -110,6 +110,14 @@ TEST(RedundancyConfigTest, ParsesConfigClampsBuildCapsAndFailsClosed)
     EXPECT_EQ(parsed.groups[1].quorum, 2U);
     EXPECT_TRUE(parsed.groups[1].simplexFallback);
     EXPECT_NE(RedundancyConfigParser::encodeActiveFlags(parsed), 0ULL);
+    RedundancyRuntimeConfig fourVoter {};
+    fourVoter.enabled           = true;
+    fourVoter.groupCount        = 1U;
+    fourVoter.groups[0].enabled = true;
+    fourVoter.groups[0].voters  = 4U;
+    fourVoter.groups[0].quorum  = 3U;
+    const uint64_t encoded4     = RedundancyConfigParser::encodeActiveFlags(fourVoter);
+    EXPECT_EQ((encoded4 >> 6U) & 0x3ULL, 3ULL);
 
     // Clamp TMR down to Lockstep and disable Simplex when build forbids both.
     const RedundancyBuildCaps noTmrNoSimplex { true, true, false, false };
@@ -186,10 +194,31 @@ TEST(RedundancyVoterTest, HandlesQuorumLockstepTmrAndSimplex)
     d          = RedundancyVoter::evaluate(partial, 3U, 2U, false);
     EXPECT_EQ(d.outcome, VoteOutcome::Pending);
 
-    // Two distinct replies with one voter still absent remains Pending for TMR (3, 2).
+    // Two distinct replies with one voter still absent remains Pending for streaming TMR (3, 2).
     partial[1] = makeDigest(30U, 8U, 0x88U, 1U);
     d          = RedundancyVoter::evaluate(partial, 3U, 2U, false);
     EXPECT_EQ(d.outcome, VoteOutcome::Pending);
+
+    // Terminal round treats absent/invalid voter 2 as failed: never Pending, sets bit 2.
+    d = RedundancyVoter::evaluate(partial, 3U, 2U, false, true);
+    EXPECT_EQ(d.outcome, VoteOutcome::DivergedNoQuorum);
+    EXPECT_EQ(d.dissentingMask, 0x7U);
+
+    d = RedundancyVoter::evaluate(partial, 3U, 2U, true, true);
+    EXPECT_EQ(d.outcome, VoteOutcome::SimplexFallback);
+    EXPECT_EQ(d.winningIndex, 0U);
+    EXPECT_EQ(d.dissentingMask, 0x7U);
+
+    VoteDigest single[kMaxRedundancyReplicas] {};
+    single[0] = makeDigest(31U, 9U, 0x99U, 0U);
+    d         = RedundancyVoter::evaluate(single, 3U, 2U, false, true);
+    EXPECT_EQ(d.outcome, VoteOutcome::DivergedNoQuorum);
+    EXPECT_EQ(d.dissentingMask, 0x7U);
+
+    d = RedundancyVoter::evaluate(single, 3U, 2U, true, true);
+    EXPECT_EQ(d.outcome, VoteOutcome::SimplexFallback);
+    EXPECT_EQ(d.winningIndex, 0U);
+    EXPECT_EQ(d.dissentingMask, (1U << 1U) | (1U << 2U));
 }
 
 TEST(RedundancyGroupTest, ActiveStandbyEnforcesSingleGateAndEdacUeCutover)

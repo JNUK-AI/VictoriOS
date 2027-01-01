@@ -15,6 +15,12 @@ TEST(BosunConfigureGateTest, RefusesWriteWithoutVerificationAndExplicitConfirm)
     EXPECT_NE(diff.find("- posture=custom"), std::string::npos);
     EXPECT_NE(diff.find("+ posture=internet_service"), std::string::npos);
 
+    const std::string evilDiff = bosun::formatEtcDiff("a\nb\x1b[31m", "c\xC2\x9B\nd");
+    EXPECT_EQ(evilDiff.find('\x1b'), std::string::npos);
+    EXPECT_EQ(evilDiff.find("\xC2\x9B"), std::string::npos);
+    EXPECT_NE(evilDiff.find("- a\n- b"), std::string::npos);
+    EXPECT_NE(evilDiff.find("+ c?\n+ d"), std::string::npos);
+
     std::string target = "posture=custom";
     EXPECT_EQ(bosun::awaitTrustedConfirm(bosun::ProposalState::Proposed, 'y'), bosun::ProposalState::Rejected);
     EXPECT_EQ(bosun::awaitTrustedConfirm(bosun::ProposalState::Verified, 'n'), bosun::ProposalState::Rejected);

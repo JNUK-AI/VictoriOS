@@ -196,7 +196,7 @@ public:
 
 private:
     /// @brief Parser states for bounded `ECMA-48` / `VT100` escape decoding.
-    enum class ParseState : uint8_t { Ground = 0U, Esc = 1U, Csi = 2U, CsiPrivate = 3U };
+    enum class ParseState : uint8_t { Ground = 0U, Esc = 1U, Csi = 2U, CsiPrivate = 3U, CsiIgnore = 4U };
 
     /// @brief Clamp a requested grid dimension into `[1, maxDim]`.
     /// @param value Requested dimension.
@@ -226,6 +226,7 @@ private:
             m_csiParams[i] = 0U;
         m_csiParamCount = 0U;
         m_csiHasDigit   = false;
+        m_csiOverflow   = false;
     }
 
     /// @brief Blit one shadow cell to the bound framebuffer when live blitting is active.
@@ -555,11 +556,50 @@ private:
         processCsiByte(ch);
     }
 
-    /// @brief Handle one byte while inside `Csi` or `CsiPrivate` parser state.
+    /// @brief Handle one byte while inside `CsiIgnore` parser state.
+    /// @param ch Input byte.
+    /// @param u Unsigned byte value.
+    void processCsiIgnoreByte(char ch, uint8_t u) noexcept
+    {
+        if ((u >= 0x40U) && (u <= 0x7EU))
+            m_state = ParseState::Ground;
+        else if (u < 0x20U)
+            processGroundByte(ch);
+        else {
+            // Sink intermediate and malformed bytes until final byte.
+        }
+    }
+
+    /// @brief Advance `CSI` parameter state on `';'` without concatenating overflow parameters.
+    void handleCsiSemicolon() noexcept
+    {
+        if (!m_csiHasDigit) {
+            if (m_csiParamCount < kMaxCsiParams)
+                ++m_csiParamCount;
+            else
+                m_csiOverflow = true;
+        }
+        m_csiHasDigit = false;
+    }
+
+    /// @brief Check whether `ch` introduces a private `CSI` sequence (`ESC [ ?`).
+    /// @param ch Input byte.
+    /// @return True when `ch` is `'?'` at the start of a normal `CSI` sequence.
+    bool isCsiPrivatePrefix(char ch) const noexcept
+    {
+        return (ch == '?') && (m_state == ParseState::Csi) && (m_csiParamCount == 0U) && !m_csiHasDigit;
+    }
+
+    /// @brief Handle one byte while inside `Csi`, `CsiPrivate`, or `CsiIgnore` parser state.
     /// @param ch Input byte.
     void processCsiByte(char ch) noexcept
     {
-        if ((ch == '?') && (m_state == ParseState::Csi) && (m_csiParamCount == 0U) && !m_csiHasDigit) {
+        const uint8_t u = static_cast<uint8_t>(ch);
+        if (m_state == ParseState::CsiIgnore) {
+            processCsiIgnoreByte(ch, u);
+            return;
+        }
+        if (isCsiPrivatePrefix(ch)) {
             m_state = ParseState::CsiPrivate;
             return;
         }
@@ -568,12 +608,13 @@ private:
             return;
         }
         if (ch == ';') {
-            if (!m_csiHasDigit && (m_csiParamCount < kMaxCsiParams))
-                ++m_csiParamCount;
-            m_csiHasDigit = false;
+            handleCsiSemicolon();
             return;
         }
-        const uint8_t u = static_cast<uint8_t>(ch);
+        if ((u >= 0x20U) && (u <= 0x3FU)) {
+            m_state = ParseState::CsiIgnore;
+            return;
+        }
         if ((u >= 0x40U) && (u <= 0x7EU))
             executeCsi(ch);
         m_state = ParseState::Ground;
@@ -584,11 +625,15 @@ private:
     void appendCsiDigit(char ch) noexcept
     {
         if (!m_csiHasDigit) {
+            m_csiHasDigit = true;
             if (m_csiParamCount < kMaxCsiParams)
                 ++m_csiParamCount;
-            m_csiHasDigit = true;
+            else
+                m_csiOverflow = true;
         }
-        const uint32_t slot = m_csiParamCount > 0U ? (m_csiParamCount - 1U) : 0U;
+        if (m_csiOverflow || (m_csiParamCount == 0U))
+            return;
+        const uint32_t slot = m_csiParamCount - 1U;
         const uint32_t next = (m_csiParams[slot] * 10U) + static_cast<uint32_t>(ch - '0');
         m_csiParams[slot]   = next <= kMaxCsiParamValue ? next : kMaxCsiParamValue;
     }
@@ -627,6 +672,8 @@ private:
     uint32_t m_csiParamCount { 0U };
     /// @brief True once at least one digit appeared in the current parameter slot.
     bool m_csiHasDigit { false };
+    /// @brief True when more than `kMaxCsiParams` parameters were seen in the current `CSI`.
+    bool m_csiOverflow { false };
 };
 
 } // namespace victorios::hal

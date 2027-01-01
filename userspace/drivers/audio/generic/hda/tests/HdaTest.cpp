@@ -177,7 +177,8 @@ TEST(HdaTest, DiscoversIntelAndAmdControllersAndRunsVerbAndStream)
 
     MockHdaMmio::regs[kRegIntSts] = 0x80000001U;
     EXPECT_EQ(drv.acknowledgeInterrupt(), 0x80000001U);
-    EXPECT_EQ(MockHdaMmio::regs[kRegIntSts], 0U);
+    // INTSTS is read-only; driver clears RIRBSTS/SDnSTS instead of writing INTSTS.
+    EXPECT_EQ(MockHdaMmio::regs[kRegIntSts], 0x80000001U);
 }
 
 TEST(HdaTest, FiltersUnsolicitedWrongCodecAndStaleLateRirbEntries)

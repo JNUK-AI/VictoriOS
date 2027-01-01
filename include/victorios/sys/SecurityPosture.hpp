@@ -294,6 +294,60 @@ private:
         return applyKeyValue(key, val, cfg, hostRamMb, hasHostRam);
     }
 
+    /// @brief Parse and enforce monotonic floor on `security_profile`.
+    /// @param val Profile name slice.
+    /// @param cfg Candidate policy mutated on success.
+    /// @return True when valid and not below active preset floor.
+    static constexpr bool applySecurityProfile(victorios::types::StringView val, PosturePolicy& cfg) noexcept
+    {
+        SecurityProfileId parsedSec = cfg.securityProfile;
+        if (!parseSecurityName(val, parsedSec)) {
+            return false;
+        }
+        if ((cfg.posture != PostureId::Custom)
+            && (static_cast<uint8_t>(parsedSec) < static_cast<uint8_t>(resolvePolicy(cfg.posture).securityProfile))) {
+            return false;
+        }
+        cfg.securityProfile = parsedSec;
+        return true;
+    }
+
+    /// @brief Parse and enforce monotonic floor on `firewall_mode`.
+    /// @param val Mode name slice.
+    /// @param cfg Candidate policy mutated on success.
+    /// @return True when valid and not below active preset floor.
+    static constexpr bool applyFirewallMode(victorios::types::StringView val, PosturePolicy& cfg) noexcept
+    {
+        FirewallDefaultMode parsedFw = cfg.firewallMode;
+        if (!parseFirewallName(val, parsedFw)) {
+            return false;
+        }
+        if ((cfg.posture != PostureId::Custom)
+            && (static_cast<uint8_t>(parsedFw) < static_cast<uint8_t>(resolvePolicy(cfg.posture).firewallMode))) {
+            return false;
+        }
+        cfg.firewallMode = parsedFw;
+        return true;
+    }
+
+    /// @brief Parse and enforce monotonic floor on a boolean preset requirement.
+    /// @param val Token slice (`"true"` or `"false"`).
+    /// @param floorRequired True when active preset requires the control enabled.
+    /// @param out Target boolean field updated on success.
+    /// @return True when valid and not downgraded below `floorRequired`.
+    static constexpr bool applyBoolFloor(victorios::types::StringView val, bool floorRequired, bool& out) noexcept
+    {
+        bool parsed = out;
+        if (!parseBool(val, parsed)) {
+            return false;
+        }
+        if (floorRequired && !parsed) {
+            return false;
+        }
+        out = parsed;
+        return true;
+    }
+
     /// @brief Apply one validated key-value assignment to the candidate policy.
     /// @param key Configuration key token.
     /// @param val Configuration value token.
@@ -308,16 +362,18 @@ private:
             return parsePostureName(val, cfg);
         }
         if (equals(key, victorios::types::StringView("security_profile", 16U))) {
-            return parseSecurityName(val, cfg.securityProfile);
+            return applySecurityProfile(val, cfg);
         }
         if (equals(key, victorios::types::StringView("firewall_mode", 13U))) {
-            return parseFirewallName(val, cfg.firewallMode);
+            return applyFirewallMode(val, cfg);
         }
+        const bool hasPreset      = cfg.posture != PostureId::Custom;
+        const PosturePolicy floor = hasPreset ? resolvePolicy(cfg.posture) : cfg;
         if (equals(key, victorios::types::StringView("require_signed_exec", 19U))) {
-            return parseBool(val, cfg.requireSignedExec);
+            return applyBoolFloor(val, hasPreset && floor.requireSignedExec, cfg.requireSignedExec);
         }
         if (equals(key, victorios::types::StringView("require_tpm2", 12U))) {
-            return parseBool(val, cfg.requireTpm2);
+            return applyBoolFloor(val, hasPreset && floor.requireTpm2, cfg.requireTpm2);
         }
         if (equals(key, victorios::types::StringView("host_ram_mb", 11U))) {
             hasHostRam = true;

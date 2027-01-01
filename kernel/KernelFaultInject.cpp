@@ -151,9 +151,15 @@ bool testPageCodecsSelfTest(KernelPageBackend& pageBackend) noexcept
 bool testStrictTrapWindowSelfTest() noexcept
 {
     victorios::mm::EdacStepWindow win {};
-    if (!win.beginOrExtend(0U, 0x400000ULL) || !win.beginOrExtend(0U, 0x400000ULL) || (win.count() != 1U)
-        || !win.beginOrExtend(1U, 0x401000ULL) || !win.beginOrExtend(2U, 0x402000ULL)
-        || !win.beginOrExtend(3U, 0x403000ULL) || win.beginOrExtend(4U, 0x404000ULL)) {
+    if (!win.beginOrExtend(0U, 0x400000ULL) || !win.beginOrExtend(0U, 0x400000ULL) || (win.count() != 1U)) {
+        return false;
+    }
+    for (uint32_t i = 1U; i < static_cast<uint32_t>(victorios::mm::EdacStepWindow::kMaxStepPages); ++i) {
+        if (!win.beginOrExtend(i, 0x400000ULL + (static_cast<uint64_t>(i) * 0x1000ULL))) {
+            return false;
+        }
+    }
+    if (win.beginOrExtend(static_cast<uint32_t>(victorios::mm::EdacStepWindow::kMaxStepPages), 0x410000ULL)) {
         return false;
     }
     const uint64_t orig = victorios::mm::kFlagPresent | victorios::mm::kFlagUser | victorios::mm::kFlagWritable

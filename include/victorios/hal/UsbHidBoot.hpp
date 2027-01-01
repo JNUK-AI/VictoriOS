@@ -140,9 +140,13 @@ constexpr void captureBootHidEndpoint(const uint8_t* desc, uint8_t activeIface, 
 {
     const uint8_t addr = desc[2U];
     const uint8_t attr = desc[3U];
-    if (((static_cast<uint32_t>(addr) & 0x80U) == 0U) || ((static_cast<uint32_t>(attr) & 0x03U) != 0x03U))
+    if (((static_cast<uint32_t>(addr) & 0x80U) == 0U) || ((static_cast<uint32_t>(addr) & 0x0FU) == 0U)
+        || ((static_cast<uint32_t>(attr) & 0x03U) != 0x03U)) {
         return;
-    const uint32_t mpsRaw = static_cast<uint32_t>(desc[4U]) | (static_cast<uint32_t>(desc[5U]) << 8U);
+    }
+    const uint32_t mpsRaw = (static_cast<uint32_t>(desc[4U]) | (static_cast<uint32_t>(desc[5U]) << 8U)) & 0x07FFU;
+    if (mpsRaw == 0U)
+        return;
     const UsbBootHidEndpoint ep { activeIface, addr, desc[6U], 1U, static_cast<uint16_t>(mpsRaw) };
     if ((activeProto == kUsbProtocolKeyboard) && (outKbd.valid == 0U))
         outKbd = ep;
@@ -206,10 +210,19 @@ constexpr bool parseUsbBootHidConfig(victorios::types::Span<const uint8_t> confi
     outMouse = UsbBootHidEndpoint {};
     if (configBytes.size() < 9U)
         return false;
+    if ((configBytes[0U] < 9U) || (configBytes[1U] != 0x02U))
+        return false;
+    const uint16_t wTotal = static_cast<uint16_t>(
+        static_cast<uint32_t>(configBytes[2U]) | (static_cast<uint32_t>(configBytes[3U]) << 8U));
+    if (wTotal < 9U)
+        return false;
+    const size_t clampedLen
+        = (static_cast<size_t>(wTotal) < configBytes.size()) ? static_cast<size_t>(wTotal) : configBytes.size();
+    const victorios::types::Span<const uint8_t> bounded(configBytes.data(), clampedLen);
 
     UsbHidParseState state {};
-    for (size_t step = 0U; (step < kUsbMaxConfigDescriptors) && (state.offset < configBytes.size()); ++step) {
-        if (!stepUsbHidDescriptor(configBytes, state, outKbd, outMouse))
+    for (size_t step = 0U; (step < kUsbMaxConfigDescriptors) && (state.offset < bounded.size()); ++step) {
+        if (!stepUsbHidDescriptor(bounded, state, outKbd, outMouse))
             return false;
     }
     return (outKbd.valid != 0U) || (outMouse.valid != 0U);
@@ -311,6 +324,10 @@ public:
     {
         if ((report == nullptr) || (reportLen < 8U))
             return 0U;
+        for (size_t i = 0U; i < 6U; ++i) {
+            if (report[2U + i] == 0x01U) // ErrorRollOver: ignore entire report without releasing held keys.
+                return 0U;
+        }
         size_t pushed    = emitModifierDiff(report[0], timestampTicks, queue);
         const bool shift = (static_cast<uint32_t>(report[0]) & 0x22U) != 0U;
         pushed += emitReleasedKeys(report + 2U, shift, timestampTicks, queue);

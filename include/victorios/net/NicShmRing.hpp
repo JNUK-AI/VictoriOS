@@ -85,12 +85,13 @@ template <uint32_t kSlots, uint32_t kMaxFrameBytes>
 inline bool ringPushFrame(
     NicShmRingBuffer<kSlots, kMaxFrameBytes>& ring, const uint8_t* frame, uint32_t frameLen) noexcept
 {
-    if ((frame == nullptr) || (frameLen == 0U) || !validateSlotBounds(ring, frameLen)) {
+    const uint32_t head = __atomic_load_n(&ring.head, __ATOMIC_ACQUIRE);
+    const uint32_t tail = __atomic_load_n(&ring.tail, __ATOMIC_ACQUIRE);
+    if ((frame == nullptr) || (frameLen == 0U)
+        || !NicShmRingBuffer<kSlots, kMaxFrameBytes>::isBounded(head, tail, frameLen)) {
         ring.dropCount += 1U;
         return false;
     }
-    const uint32_t head = __atomic_load_n(&ring.head, __ATOMIC_RELAXED);
-    const uint32_t tail = __atomic_load_n(&ring.tail, __ATOMIC_ACQUIRE);
     const uint32_t next = (head + 1U) & (kSlots - 1U);
     if (next == tail) {
         ring.dropCount += 1U;
@@ -100,8 +101,8 @@ inline bool ringPushFrame(
     for (uint32_t i = 0U; i < frameLen; ++i) {
         slot.data[i] = frame[i];
     }
-    slot.length = frameLen;
-    slot.flags  = 1U;
+    __atomic_store_n(&slot.length, frameLen, __ATOMIC_RELAXED);
+    __atomic_store_n(&slot.flags, 1U, __ATOMIC_RELEASE);
     __atomic_store_n(&ring.head, next, __ATOMIC_RELEASE);
     return true;
 }
@@ -119,30 +120,30 @@ template <uint32_t kSlots, uint32_t kMaxFrameBytes>
 inline bool ringPopFrame(
     NicShmRingBuffer<kSlots, kMaxFrameBytes>& ring, uint8_t* outBuf, uint32_t outCap, uint32_t& outLen) noexcept
 {
-    outLen = 0U;
-    if ((outBuf == nullptr) || (outCap == 0U) || !validateSlotBounds(ring, 0U)) {
+    outLen              = 0U;
+    const uint32_t tail = __atomic_load_n(&ring.tail, __ATOMIC_ACQUIRE);
+    const uint32_t head = __atomic_load_n(&ring.head, __ATOMIC_ACQUIRE);
+    if ((outBuf == nullptr) || (outCap == 0U) || !NicShmRingBuffer<kSlots, kMaxFrameBytes>::isBounded(head, tail, 0U)) {
         return false;
     }
-    const uint32_t tail = __atomic_load_n(&ring.tail, __ATOMIC_RELAXED);
-    const uint32_t head = __atomic_load_n(&ring.head, __ATOMIC_ACQUIRE);
     if (tail == head) {
         return false;
     }
     NicShmSlot<kMaxFrameBytes>& slot = ring.slots[tail];
-    const uint32_t n                 = slot.length;
+    const uint32_t n                 = __atomic_load_n(&slot.length, __ATOMIC_ACQUIRE);
     if ((n == 0U) || (n > kMaxFrameBytes) || (n > outCap)) {
         ring.dropCount += 1U;
-        slot.length = 0U;
-        slot.flags  = 0U;
+        __atomic_store_n(&slot.length, 0U, __ATOMIC_RELAXED);
+        __atomic_store_n(&slot.flags, 0U, __ATOMIC_RELEASE);
         __atomic_store_n(&ring.tail, (tail + 1U) & (kSlots - 1U), __ATOMIC_RELEASE);
         return false;
     }
     for (uint32_t i = 0U; i < n; ++i) {
         outBuf[i] = slot.data[i];
     }
-    slot.length = 0U;
-    slot.flags  = 0U;
-    outLen      = n;
+    __atomic_store_n(&slot.length, 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&slot.flags, 0U, __ATOMIC_RELEASE);
+    outLen = n;
     __atomic_store_n(&ring.tail, (tail + 1U) & (kSlots - 1U), __ATOMIC_RELEASE);
     return true;
 }

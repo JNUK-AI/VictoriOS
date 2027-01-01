@@ -103,42 +103,46 @@ TEST(VotedPosixProxyTest, RecordsReplaysAndBoundsSyscallOutcomes)
 {
     PosixSyscallReplayLog<2U, 1U> log;
     int16_t slot = -1;
-    ASSERT_TRUE(log.record(10ULL, 1ULL, 2ULL, 123LL, 80U, slot));
+    ASSERT_TRUE(log.record(PosixSyscallArgs { 10ULL, 1ULL, 2ULL, 0ULL, 0ULL }, 123LL, 80U, slot));
     EXPECT_EQ(slot, 0);
-    EXPECT_FALSE(log.record(11ULL, 0ULL, 0ULL, 0LL, 80U, slot));
+    EXPECT_FALSE(log.record(PosixSyscallArgs { 11ULL, 0ULL, 0ULL, 0ULL, 0ULL }, 0LL, 80U, slot));
     EXPECT_TRUE(log.overflowed());
 
     log.reset();
-    EXPECT_FALSE(log.record(11ULL, 0ULL, 0ULL, 0LL, kMaxPosixSyscallDataBytes + 1U, slot));
+    EXPECT_FALSE(
+        log.record(PosixSyscallArgs { 11ULL, 0ULL, 0ULL, 0ULL, 0ULL }, 0LL, kMaxPosixSyscallDataBytes + 1U, slot));
     EXPECT_TRUE(log.overflowed());
 
     log.reset();
-    ASSERT_TRUE(log.record(10ULL, 1ULL, 2ULL, 123LL, 16U, slot));
-    ASSERT_TRUE(log.record(12ULL, 3ULL, 4ULL, -1LL, 0U, slot));
+    ASSERT_TRUE(log.record(PosixSyscallArgs { 10ULL, 1ULL, 2ULL, 0ULL, 0ULL }, 123LL, 16U, slot));
+    ASSERT_TRUE(log.record(PosixSyscallArgs { 12ULL, 3ULL, 4ULL, 0ULL, 0ULL }, -1LL, 0U, slot));
     EXPECT_EQ(slot, -1);
-    EXPECT_FALSE(log.record(13ULL, 0ULL, 0ULL, 0LL, 0U, slot));
+    EXPECT_FALSE(log.record(PosixSyscallArgs { 13ULL, 0ULL, 0ULL, 0ULL, 0ULL }, 0LL, 0U, slot));
     EXPECT_TRUE(log.overflowed());
 
     log.reset();
-    ASSERT_TRUE(log.record(10ULL, 1ULL, 2ULL, 123LL, 16U, slot));
+    ASSERT_TRUE(log.record(PosixSyscallArgs { 10ULL, 1ULL, 2ULL, 77ULL, 88ULL }, 123LL, 16U, slot));
     PosixSyscallRecord rec {};
-    EXPECT_FALSE(log.matchReplay(99ULL, 1ULL, 2ULL, rec));
-    EXPECT_TRUE(log.matchReplay(10ULL, 1ULL, 2ULL, rec));
+    EXPECT_FALSE(log.matchReplay(PosixSyscallArgs { 99ULL, 1ULL, 2ULL, 77ULL, 88ULL }, rec));
+    EXPECT_FALSE(log.matchReplay(PosixSyscallArgs { 10ULL, 1ULL, 2ULL, 76ULL, 88ULL }, rec));
+    EXPECT_FALSE(log.matchReplay(PosixSyscallArgs { 10ULL, 1ULL, 2ULL, 77ULL, 87ULL }, rec));
+    EXPECT_TRUE(log.matchReplay(PosixSyscallArgs { 10ULL, 1ULL, 2ULL, 77ULL, 88ULL }, rec));
     EXPECT_EQ(rec.retVal, 123LL);
     EXPECT_EQ(rec.dataSlot, 0);
     EXPECT_EQ(rec.dataLen, 16U);
     EXPECT_EQ(log.replayCursor(), 1U);
-    EXPECT_FALSE(log.matchReplay(10ULL, 1ULL, 2ULL, rec));
+    EXPECT_FALSE(log.matchReplay(PosixSyscallArgs { 10ULL, 1ULL, 2ULL, 77ULL, 88ULL }, rec));
 
     log.reset();
-    ASSERT_TRUE(log.record(50ULL, 0x1000ULL, 1ULL, 64LL, 64U * sizeof(uint64_t), slot));
+    ASSERT_TRUE(
+        log.record(PosixSyscallArgs { 50ULL, 0x1000ULL, 1ULL, 0ULL, 0ULL }, 64LL, 64U * sizeof(uint64_t), slot));
     EXPECT_EQ(slot, 0);
-    EXPECT_TRUE(log.matchReplay(50ULL, 0x1000ULL, 1ULL, rec));
+    EXPECT_TRUE(log.matchReplay(PosixSyscallArgs { 50ULL, 0x1000ULL, 1ULL, 0ULL, 0ULL }, rec));
     EXPECT_EQ(rec.retVal, 64LL);
     EXPECT_EQ(rec.dataLen, 512U);
     EXPECT_FALSE(log.overflowed());
     log.reset();
-    EXPECT_FALSE(log.record(50ULL, 0x1000ULL, 513ULL, 0LL, 513U, slot));
+    EXPECT_FALSE(log.record(PosixSyscallArgs { 50ULL, 0x1000ULL, 513ULL, 0ULL, 0ULL }, 0LL, 513U, slot));
     EXPECT_TRUE(log.overflowed());
 }
 

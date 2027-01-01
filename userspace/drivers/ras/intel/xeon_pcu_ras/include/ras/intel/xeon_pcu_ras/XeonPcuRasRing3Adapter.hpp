@@ -17,15 +17,16 @@ struct Ring3XeonPcuRasAdapter final {
     /// @brief Query and map the uncore `ECAM` capability frame into Ring-3 virtual space.
     /// @param ecamVirt Target virtual base address for the `ECAM` mapping.
     /// @param outPhys Receives the physical base address of the capability frame.
+    /// @param writable True only when the capability grants write access.
     /// @return True when query and map syscalls succeed.
     /// @satisfies VICTORIOS-DRV-XEONPCURAS-003-01
-    static bool mapEcam(uint64_t ecamVirt, uint64_t& outPhys) noexcept
+    static bool mapEcam(uint64_t ecamVirt, uint64_t& outPhys, bool writable = false) noexcept
     {
         outPhys            = 0ULL;
         const int64_t phys = victorios::user::sysQueryFramePhys(kDefaultEcamCapSlot);
         if (phys <= 0LL)
             return false;
-        if (victorios::user::sysMapFrame(kDefaultEcamCapSlot, ecamVirt, true) != 0LL)
+        if (victorios::user::sysMapFrame(kDefaultEcamCapSlot, ecamVirt, writable) != 0LL)
             return false;
         outPhys = static_cast<uint64_t>(phys);
         return true;

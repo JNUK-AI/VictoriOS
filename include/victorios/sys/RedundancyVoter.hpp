@@ -77,9 +77,10 @@ public:
     /// @param voters Active voter count `V` (`1..4`).
     /// @param quorum Strict-majority quorum threshold `K` (`2 * K > V`).
     /// @param allowSimplex True to fall back to Simplex when quorum cannot form.
+    /// @param finalRound True when all absent/invalid slots are terminal failures (`remaining = 0`).
     /// @return Deterministic `VoteDecision` naming winner and dissenting replicas.
-    static constexpr VoteDecision evaluate(
-        const VoteDigest (&replies)[kMaxRedundancyReplicas], uint8_t voters, uint8_t quorum, bool allowSimplex) noexcept
+    static constexpr VoteDecision evaluate(const VoteDigest (&replies)[kMaxRedundancyReplicas], uint8_t voters,
+        uint8_t quorum, bool allowSimplex, bool finalRound = false) noexcept
     {
         VoteDecision decision {};
         if (!RedundancyConfigParser::isValidTuple(voters, quorum, 0U)) {
@@ -87,23 +88,26 @@ public:
             return decision;
         }
         const uint8_t validCount = countValid(replies, voters);
-        if (findQuorumWinner(replies, voters, quorum, decision))
-            return decision;
-        if (validCount < quorum) {
-            decision.outcome
-                = (allowSimplex && (validCount >= 1U)) ? VoteOutcome::SimplexFallback : VoteOutcome::Pending;
-            if (decision.outcome == VoteOutcome::SimplexFallback)
-                selectFirstValid(replies, voters, decision);
+        if (findQuorumWinner(replies, voters, quorum, decision)) {
+            if (finalRound) {
+                markInvalidDissenting(replies, voters, decision);
+            }
             return decision;
         }
+        if (validCount < quorum) {
+            return resolveInsufficientReplies(replies, voters, allowSimplex, finalRound, validCount);
+        }
         // Check whether remaining absent voters could still achieve quorum.
-        const uint8_t remaining = static_cast<uint8_t>(voters - validCount);
+        const uint8_t remaining = finalRound ? static_cast<uint8_t>(0U) : static_cast<uint8_t>(voters - validCount);
         const uint8_t maxAgree  = maxClusterCount(replies, voters);
         if ((static_cast<uint32_t>(maxAgree) + static_cast<uint32_t>(remaining)) >= static_cast<uint32_t>(quorum)) {
             decision.outcome = VoteOutcome::Pending;
             return decision;
         }
         markAllValidDissenting(replies, voters, decision);
+        if (finalRound) {
+            markInvalidDissenting(replies, voters, decision);
+        }
         if (allowSimplex && (validCount >= 1U)) {
             decision.outcome = VoteOutcome::SimplexFallback;
             selectFirstValid(replies, voters, decision);
@@ -114,6 +118,50 @@ public:
     }
 
 private:
+    /// @brief Resolve rounds where fewer than `quorum` valid replies arrived.
+    /// @param replies Fixed array of replica replies.
+    /// @param voters Active voter count `V`.
+    /// @param allowSimplex True to fall back to Simplex when at least one valid reply exists.
+    /// @param finalRound True when invalid slots are terminal failures.
+    /// @param validCount Count of valid replies among `[0, voters)`.
+    /// @return Final or pending `VoteDecision`.
+    static constexpr VoteDecision resolveInsufficientReplies(const VoteDigest (&replies)[kMaxRedundancyReplicas],
+        uint8_t voters, bool allowSimplex, bool finalRound, uint8_t validCount) noexcept
+    {
+        VoteDecision decision {};
+        if (allowSimplex && (validCount >= 1U)) {
+            decision.outcome = VoteOutcome::SimplexFallback;
+            selectFirstValid(replies, voters, decision);
+            if (finalRound) {
+                markInvalidDissenting(replies, voters, decision);
+            }
+            return decision;
+        }
+        if (finalRound) {
+            decision.outcome = VoteOutcome::DivergedNoQuorum;
+            markAllValidDissenting(replies, voters, decision);
+            markInvalidDissenting(replies, voters, decision);
+            return decision;
+        }
+        decision.outcome = VoteOutcome::Pending;
+        return decision;
+    }
+
+    /// @brief Mark every invalid slot in `[0, voters)` as dissenting on terminal rounds.
+    /// @param replies Fixed array of replica replies.
+    /// @param voters Active voter count `V`.
+    /// @param decision Decision record receiving invalid slot bits in `dissentingMask`.
+    static constexpr void markInvalidDissenting(
+        const VoteDigest (&replies)[kMaxRedundancyReplicas], uint8_t voters, VoteDecision& decision) noexcept
+    {
+        unsigned int mask = static_cast<unsigned int>(decision.dissentingMask);
+        for (uint8_t i = 0U; i < voters; ++i) {
+            if (!replies[i].valid) {
+                mask |= (1U << static_cast<unsigned int>(i));
+            }
+        }
+        decision.dissentingMask = static_cast<uint8_t>(mask);
+    }
     /// @brief Count valid replies among indices `[0, voters)`.
     /// @param replies Reply digest array.
     /// @param voters Active voter count.

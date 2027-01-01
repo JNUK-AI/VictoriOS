@@ -6,11 +6,14 @@
 #include "vsh/Pipeline.hpp"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -19,22 +22,67 @@ namespace vsh {
 
 namespace {
 
-/// @brief Verify that a run-command script is a regular file owned by the effective user and not group/world-writable.
-/// @param[in] path Candidate run-command file path.
-/// @return True only when safe to auto-execute.
-/// @satisfies VICTORIOS-VSH-033
-[[nodiscard]] bool isSafeRcFile(std::string_view path) noexcept
+/// @brief Sanitise diagnostic bytes emitted to an interactive terminal `stderr`.
+/// @param[in] text Raw error diagnostic string.
+/// @return Printable string with control characters replaced by `'?'`.
+/// @satisfies VICTORIOS-VSH-026
+[[nodiscard]] std::string sanitiseDiag(std::string_view text)
 {
-    const std::string pathStr { path };
-    struct stat st {};
-    if (::stat(pathStr.c_str(), &st) != 0) {
-        return false;
+    if (::isatty(STDERR_FILENO) == 0) {
+        return std::string(text);
     }
+    return lineedit::sanitiseTerminalText(text);
+}
+
+/// @brief Verify run-command file metadata describes a private regular file owned by the effective user identifier.
+/// @param[in] st File status returned by `fstat`.
+/// @return True when regular, owned, private, and within size cap.
+/// @satisfies VICTORIOS-VSH-033
+[[nodiscard]] bool isSafeRcStat(const struct stat& st) noexcept
+{
     const bool regular { S_ISREG(st.st_mode) };
     const bool owned { st.st_uid == ::geteuid() };
     const bool privatePerms { (static_cast<unsigned int>(st.st_mode) & static_cast<unsigned int>(S_IWGRP | S_IWOTH))
         == 0U };
-    return regular && owned && privatePerms;
+    return regular && owned && privatePerms && (st.st_size >= 0)
+        && (static_cast<std::size_t>(st.st_size) <= lineedit::kDefaultMaxFileBytes);
+}
+
+/// @brief Open and read a run-command script safely from a single descriptor (`O_NOFOLLOW` + `fstat`).
+/// @param[in] path Candidate run-command file path.
+/// @return File contents when safe to execute, or `std::nullopt` when unsafe or absent.
+/// @satisfies VICTORIOS-VSH-033
+[[nodiscard]] std::optional<std::string> readSafeRcFile(std::string_view path)
+{
+    const std::string pathStr { path };
+    const int flags { static_cast<int>(static_cast<unsigned int>(O_RDONLY) | static_cast<unsigned int>(O_NOFOLLOW)
+        | static_cast<unsigned int>(O_NONBLOCK) | static_cast<unsigned int>(O_CLOEXEC)) };
+    FdGuard fd(::open(pathStr.c_str(), flags));
+    if (fd.get() < 0) {
+        return std::nullopt;
+    }
+    struct stat st {};
+    if ((::fstat(fd.get(), &st) != 0) || (!isSafeRcStat(st))) {
+        return std::nullopt;
+    }
+    std::string out;
+    std::array<char, 4096U> buf {};
+    for (;;) {
+        const ssize_t n { ::read(fd.get(), buf.data(), buf.size()) };
+        if (n == 0) {
+            return out;
+        }
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return std::nullopt;
+        }
+        if ((out.size() + static_cast<std::size_t>(n)) > lineedit::kDefaultMaxFileBytes) {
+            return std::nullopt;
+        }
+        out.append(buf.data(), static_cast<std::size_t>(n));
+    }
 }
 
 /// @brief Ignore terminal job-control and broken-pipe signals for interactive `vsh`.
@@ -155,7 +203,7 @@ void printInteractiveResult(
     const std::expected<Value, ShellError>& res, const lineedit::PosixTerminalIo& tty, bool isTty)
 {
     if (!res.has_value()) {
-        std::cerr << "vsh: " << res.error().message << '\n';
+        std::cerr << "vsh: " << sanitiseDiag(res.error().message) << '\n';
         return;
     }
     if (res->isNull()) {
@@ -242,13 +290,13 @@ void Shell::initialiseExtensions()
         }
         const std::expected<std::size_t, std::string> loaded { m_completions.loadDirectory(dir) };
         if (!loaded.has_value()) {
-            std::cerr << "vsh: completions error: " << loaded.error() << '\n';
+            std::cerr << "vsh: completions error: " << sanitiseDiag(loaded.error()) << '\n';
         }
     }
     for (const lineedit::PluginSpec& spec : m_config.plugins) {
         const std::expected<void, std::string> loaded { m_plugins.loadPlugin(spec) };
         if (!loaded.has_value()) {
-            std::cerr << "vsh: plugin rejected: " << loaded.error() << '\n';
+            std::cerr << "vsh: plugin rejected: " << sanitiseDiag(loaded.error()) << '\n';
         }
     }
 }
@@ -262,7 +310,7 @@ void Shell::loadOptionalFile(std::string_view path, std::string_view label,
     }
     const std::expected<void, std::string> res { loader(path) };
     if (!res.has_value()) {
-        std::cerr << "vsh: " << label << " error: " << res.error() << '\n';
+        std::cerr << "vsh: " << sanitiseDiag(label) << " error: " << sanitiseDiag(res.error()) << '\n';
     }
 }
 
@@ -275,16 +323,6 @@ void Shell::initialise()
     loadOptionalFile(
         m_config.allowlistFile, "allowlist", [this](std::string_view p) { return m_allowlist.loadFromFile(p); });
     initialiseExtensions();
-    if (!m_config.rcFile.empty() && pathExistsSafe(m_config.rcFile)) {
-        if (!isSafeRcFile(m_config.rcFile)) {
-            std::cerr << "vsh: skipping insecure rc file: " << m_config.rcFile << '\n';
-        } else {
-            const int rcStatus { runScriptFile(m_config.rcFile) };
-            if (rcStatus != 0) {
-                std::cerr << "vsh: rc script exited with status " << rcStatus << '\n';
-            }
-        }
-    }
 }
 
 /// @satisfies VICTORIOS-VSH-023
@@ -303,12 +341,12 @@ int Shell::runScriptFile(std::string_view path)
     const std::expected<std::string, std::string> content { lineedit::readRegularFileBounded(
         path, lineedit::kDefaultMaxFileBytes) };
     if (!content.has_value()) {
-        std::cerr << "vsh: cannot read script: " << content.error() << '\n';
+        std::cerr << "vsh: cannot read script: " << sanitiseDiag(content.error()) << '\n';
         return 127;
     }
     const std::expected<Value, ShellError> res { executeString(*content) };
     if (!res.has_value()) {
-        std::cerr << "vsh: " << res.error().message << '\n';
+        std::cerr << "vsh: " << sanitiseDiag(res.error().message) << '\n';
         return static_cast<int>(res.error().status);
     }
     return m_evaluator.exitRequest().value_or(0);
@@ -344,10 +382,31 @@ void Shell::saveState() const
     }
 }
 
+/// @brief Execute the startup run-command file when present and safe.
+/// @param[in,out] shell Active shell session.
+/// @param[in] rcPath Configured run-command file path.
+/// @satisfies VICTORIOS-VSH-033
+void runInteractiveStartupRc(Shell& shell, std::string_view rcPath)
+{
+    if (rcPath.empty() || (!pathExistsSafe(rcPath))) {
+        return;
+    }
+    const std::optional<std::string> rcBody { readSafeRcFile(rcPath) };
+    if (!rcBody.has_value()) {
+        std::cerr << "vsh: skipping insecure rc file: " << sanitiseDiag(rcPath) << '\n';
+        return;
+    }
+    const std::expected<Value, ShellError> rcRes { shell.executeString(*rcBody) };
+    if (!rcRes.has_value()) {
+        std::cerr << "vsh: " << sanitiseDiag(rcRes.error().message) << '\n';
+    }
+}
+
 /// @satisfies VICTORIOS-VSH-023
 int Shell::runInteractive()
 {
     ignoreInteractiveSignals();
+    runInteractiveStartupRc(*this, m_config.rcFile);
     const bool isTty { (isatty(STDIN_FILENO) != 0) && (isatty(STDOUT_FILENO) != 0) };
     m_interactiveTty = isTty;
     lineedit::PosixTerminalIo tty(STDIN_FILENO, STDOUT_FILENO);

@@ -5751,3 +5751,9 @@ TEST(OpenCLTest, MultiDeviceIfAvailable)
 {
     testMultiDeviceIfAvailable();
 }
+
+TEST(OpenCLTest, RejectsRelativeLibraryPath)
+{
+    EXPECT_FALSE(opencl::Library::load("libOpenCL.so.1").has_value());
+    EXPECT_FALSE(opencl::Library::load("/tmp/../libOpenCL.so.1").has_value());
+}

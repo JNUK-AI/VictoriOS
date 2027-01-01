@@ -51,6 +51,22 @@ TEST(CryptoPqTest, MlKem768RoundTripImplicitRejectAndHybrid)
     uint8_t hybrid[32] {};
     EXPECT_FALSE(victorios::crypto::x25519MlKem768Combine(ssEnc, zero, hybrid));
     EXPECT_TRUE(victorios::crypto::x25519MlKem768Combine(ssEnc, m.data(), hybrid));
+
+    // S3-16: Corrupted H(ek) or non-canonical embedded ek in dk must fail closed with zeroed ssOut.
+    victorios::crypto::MlKem768SecretKey badDkHash;
+    std::memcpy(badDkHash.bytes, dk.bytes, sizeof(dk.bytes));
+    badDkHash.bytes[2336U] ^= 0x01U;
+    std::memset(ssDec, 0xAA, sizeof(ssDec));
+    victorios::crypto::mlKem768Decaps(badDkHash, ct, ssDec);
+    EXPECT_EQ(std::memcmp(ssDec, zero, 32U), 0);
+
+    victorios::crypto::MlKem768SecretKey badDkEk;
+    std::memcpy(badDkEk.bytes, dk.bytes, sizeof(dk.bytes));
+    badDkEk.bytes[1152U] = 0xFFU;
+    badDkEk.bytes[1153U] = 0x0FU;
+    std::memset(ssDec, 0xAA, sizeof(ssDec));
+    victorios::crypto::mlKem768Decaps(badDkEk, ct, ssDec);
+    EXPECT_EQ(std::memcmp(ssDec, zero, 32U), 0);
 }
 
 TEST(CryptoPqTest, MlDsa65KeyGenSignVerifyAndTamperReject)
@@ -82,6 +98,9 @@ TEST(CryptoPqTest, MlDsa65KeyGenSignVerifyAndTamperReject)
     badSig                          = sig;
     badSig.bytes[48U + 3200U + 55U] = 99U;
     EXPECT_FALSE(victorios::crypto::mlDsa65Verify(pk, msg, badSig));
+
+    // useHint with a1 == 0 and a0 <= 0 wraps cleanly to 15 without unsigned overflow.
+    EXPECT_EQ(victorios::crypto::DsaOps::useHint(1, 0), 15);
 }
 
 } // namespace

@@ -37,8 +37,6 @@ struct KernelState {
     victorios::mm::EdacRuntimeConfig edacConfig {};
     /// @brief `SECDED`-protected Ring-0 integrity canary checked during periodic scrubs.
     victorios::mm::EccProtected<uint64_t> edacKernelCanary VICTORIOS_GUARDED_BY(edacLock) {};
-    /// @brief Per-thread single-step windows tracking unsealed `strict_trap` pages.
-    victorios::mm::EdacStepWindow edacStepWindows[victorios::sched::kMaxThreads] {};
     /// @brief Round-robin cursor into `KernelBssStorage::edacTracker` for background scrubbing.
     size_t edacScrubCursor VICTORIOS_GUARDED_BY(edacLock) { 0U };
     /// @brief True once `initEdacSubsystem()` has attached quarantine storage and loaded config.
@@ -137,6 +135,8 @@ struct KernelState {
     uint8_t votedVfsShutdownInProgress { 0U };
     /// @brief Atomic flag indicating wall-clock reads return the frozen round timestamp.
     uint8_t votedVfsWallClockFrozen { 0U };
+    /// @brief Atomic flag enabling per-voter `BlkOp::WriteSectors` staging inside `TMR` rounds.
+    uint8_t votedVfsStagingWrites { 0U };
     /// @brief Atomic bitmask of dissenting or faulted `vfs.elf` slots awaiting teardown.
     uint8_t votedVfsPendingQuarantineMask { 0U };
     /// @brief Physical `PML4` of the single `vfs.elf` replica currently executing inside a round.
@@ -149,8 +149,10 @@ struct KernelState {
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L7_HardwareIo, X86IrqPolicy> entropyLock {};
     /// @brief Global interrupt-safe lock protecting kernel `CLOCK_REALTIME` offsets.
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L7_HardwareIo, X86IrqPolicy> wallClockLock {};
-    /// @brief Global interrupt-safe lock serialising `WriteDebug` console output across cores.
+    /// @brief Global interrupt-safe lock protecting console output across cores.
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L7_HardwareIo, X86IrqPolicy> consoleLock {};
+    /// @brief Global interrupt-safe lock protecting the forward-secure audit chain (`L7`).
+    victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L7_HardwareIo, X86IrqPolicy> auditLock {};
     /// @brief Interrupt-safe spinlock used for the boot-time `SMP` contention self-test.
     victorios::smp::IrqSpinLock<victorios::smp::LockLevel::L4_Scheduler, X86IrqPolicy> smpTestLock {};
 
@@ -229,6 +231,10 @@ struct KernelState {
     bool iommuReady { false };
     /// @brief Physical base address of the active Intel VT-d root table.
     uint64_t iommuRootPhys { 0ULL };
+    /// @brief Physical base address of the Intel VT-d interrupt remapping table.
+    uint64_t iommuIrTablePhys { 0ULL };
+    /// @brief True when all probed Intel VT-d units advertise `ECAP.C`.
+    bool iommuAllCoherent { false };
 
     /// @brief Per-CPU Task State Segments (`TSS`) loaded during boot and `AP` bring-up.
     alignas(16) victorios::arch::x86_64::Tss64 cpuTss[victorios::smp::kMaxSmpCpus] {};
@@ -287,10 +293,12 @@ struct KernelState {
 
     /// @brief Global kernel entropy pool backing `SyscallNumber::GetEntropy`.
     victorios::sys::EntropyPool entropyPool VICTORIOS_GUARDED_BY(entropyLock) {};
-    /// @brief Non-zero when `CPUID` reports `RDRAND` instruction support.
+    /// @brief True when `CPUID` advertises `RDRAND` instruction support.
     bool hasRdrand { false };
     /// @brief Non-zero when `CPUID` reports `RDSEED` instruction support.
     bool hasRdseed { false };
+    /// @brief True when `CPUID` advertises both `MCE` and `MCA` support.
+    bool hasMca { false };
     /// @brief Global lock-free timestamp jitter accumulator mixed by hardware interrupts.
     uint64_t irqJitterAccum { 0ULL };
     /// @brief Monotonic count of interrupt jitter samples folded into `irqJitterAccum`.

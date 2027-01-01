@@ -55,7 +55,10 @@ public:
         m_ready = false;
         if (!drv.isInitialized() || (mmioBase == 0U) || (dmaVirt == nullptr) || ((dmaPhys & 0x7FULL) != 0ULL))
             return HdaStatus::InvalidArgument;
-        m_inputStreams = static_cast<uint8_t>((Mmio::read32(mmioBase, kRegGcap) >> 8U) & 0x0FU);
+        const uint32_t gcap = static_cast<uint32_t>(Mmio::read32(mmioBase, kRegGcap) & 0xFFFFU);
+        if (!validateHdaDmaLayout(dmaPhys, kHdaPcmDmaBytes, gcap))
+            return HdaStatus::DmaLayoutError;
+        m_inputStreams = static_cast<uint8_t>((gcap >> 8U) & 0x0FU);
         m_codecAddr    = (drv.codecMask() != 0U) ? selectFirstCodec(drv.codecMask()) : fallbackCodec;
         m_dacNid       = 2U;
         m_pinNid       = 3U;

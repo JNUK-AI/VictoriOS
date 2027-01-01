@@ -87,9 +87,13 @@ TEST(XeonIioRasTest, Probes00052AndClassifiesGlobalAndAerFaults)
     MockEcamMmio::regs[iioBase + kRegGferrst]     = 0x00000004U;
     MockEcamMmio::regs[iioBase + kRegGnerrst]     = 0x00000000U;
     MockEcamMmio::regs[iioBase + kRegVtUncErrSts] = 0x00000002U;
-    MockEcamMmio::regs[rpBase + 0x100U]           = 0x0001U;
-    MockEcamMmio::regs[rpBase + 0x104U]           = 1U << 5U; // Surprise link down
-    MockEcamMmio::regs[rpBase + 0x134U]           = 0x01000000U; // Error source 01:00.0
+    MockEcamMmio::regs[rpBase + victorios::hal::kPcieRegCommandStatus]
+        = static_cast<uint32_t>(victorios::hal::kPcieStatusCapList) << 16U;
+    MockEcamMmio::regs[rpBase + victorios::hal::kPcieRegCapPtr] = 0x40U;
+    MockEcamMmio::regs[rpBase + 0x40U]                          = (4U << 20U) | 0x0010U;
+    MockEcamMmio::regs[rpBase + 0x100U]                         = 0x0001U;
+    MockEcamMmio::regs[rpBase + 0x104U]                         = 1U << 5U; // Surprise link down
+    MockEcamMmio::regs[rpBase + 0x134U]                         = 0x01000000U; // Error source 01:00.0
 
     XeonIioRasDriver<MockEcamMmio> drv;
     ASSERT_EQ(drv.initialize(seg, 0x1000U, info), IioRasStatus::Ok);
@@ -113,9 +117,13 @@ TEST(XeonIioRasTest, Probes00052AndClassifiesGlobalAndAerFaults)
 
     // Correctable-only AER error uses lower 16 bits (ERR_COR source BDF = 05:00.0).
     MockEcamMmio::reset();
-    MockEcamMmio::regs[rpBase + 0x100U] = 0x0001U;
-    MockEcamMmio::regs[rpBase + 0x110U] = 0x00000001U; // Correctable receiver error
-    MockEcamMmio::regs[rpBase + 0x134U] = 0x00000500U; // ERR_COR = 05:00.0
+    MockEcamMmio::regs[rpBase + victorios::hal::kPcieRegCommandStatus]
+        = static_cast<uint32_t>(victorios::hal::kPcieStatusCapList) << 16U;
+    MockEcamMmio::regs[rpBase + victorios::hal::kPcieRegCapPtr] = 0x40U;
+    MockEcamMmio::regs[rpBase + 0x40U]                          = (4U << 20U) | 0x0010U;
+    MockEcamMmio::regs[rpBase + 0x100U]                         = 0x0001U;
+    MockEcamMmio::regs[rpBase + 0x110U]                         = 0x00000001U; // Correctable receiver error
+    MockEcamMmio::regs[rpBase + 0x134U]                         = 0x00000500U; // ERR_COR = 05:00.0
     IioFaultAttribution corReport {};
     ASSERT_EQ(drv.captureAttribution(rpBdf, corReport), IioRasStatus::Ok);
     EXPECT_EQ(corReport.bus, 5U);

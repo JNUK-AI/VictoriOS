@@ -62,6 +62,16 @@ package VictoriosNetSecurityRequirements {
         doc /* The network socket capability unit shall bind manifest pinholes into NetFilter and reject unauthorised listener or outbound flows. */
     }
 
+    requirement def <'VICTORIOS-FW-002-03'> NetFilterFlowExpiryReq {
+        @NormativeRef {
+            'standard' = "RFC 1858";
+            volume = "Flow State Lifecycle";
+            clause = "Sec. 3 / BCP 38";
+            normType = "shall";
+        }
+        doc /* The NetFilter evaluation path shall expire stale flow entries, reject non-TCP/UDP protocols, and bind manifest pinhole rules. */
+    }
+
     requirement def <'VICTORIOS-NET-002'> HostileWanTransportHardening {
         @NormativeRef {
             'standard' = "RFC 5961";

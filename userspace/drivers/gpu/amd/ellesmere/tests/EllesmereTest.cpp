@@ -319,13 +319,21 @@ TEST(EllesmereTest, BridgesOpenClTopologyRejectsStaleHandlesAndResetsBounded)
     ASSERT_EQ(drv.submitComputeDispatch(desc, fence), EllesmereStatus::Ok);
     EXPECT_EQ(fence, 1ULL);
     EXPECT_EQ((hwRing[0] >> 8U) & 0xFFU, kPkt3SetShReg);
-    EXPECT_EQ((hwRing[3] >> 8U) & 0xFFU, kPkt3DispatchDirect);
-    EXPECT_EQ((hwRing[7] >> 8U) & 0xFFU, kPkt3ReleaseMem);
-    EXPECT_EQ(hwRing[10], 0x00A00200U);
-    EXPECT_EQ(hwRing[12], 1U);
+    EXPECT_EQ(hwRing[1], 0x020CU);
+    EXPECT_EQ((hwRing[4] >> 8U) & 0xFFU, kPkt3DispatchDirect);
+    EXPECT_EQ(hwRing[8], 1U);
+    EXPECT_EQ((hwRing[9] >> 8U) & 0xFFU, kPkt3ReleaseMem);
+    EXPECT_EQ(hwRing[12], 0x00A00200U);
+    EXPECT_EQ(hwRing[14], 1U);
     ASSERT_EQ(FakeMmio::writes.size(), 2U);
     EXPECT_EQ(FakeMmio::writes[0].first, kRegCpHqdPqWptr);
     EXPECT_EQ(FakeMmio::writes[1].first, kMecDoorbellDwordOffset * sizeof(uint32_t));
+    EXPECT_EQ(drv.waitComputeFence(fence), EllesmereStatus::Timeout);
+    // In-flight buffer release must be rejected before fence retirement.
+    EXPECT_FALSE(drv.openClBridge().releaseBuffer(handle));
+
+    // Bogus UINT64_MAX fence must be ignored fail-closed.
+    hwFence = UINT64_MAX;
     EXPECT_EQ(drv.waitComputeFence(fence), EllesmereStatus::Timeout);
 
     // Simulate GPU writeback completing fence 1.

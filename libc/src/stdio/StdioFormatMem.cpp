@@ -595,7 +595,8 @@ extern "C" int snprintf(char* str, size_t size, const char* format, ...)
 /// @brief Format into buffer `str`.
 /// @satisfies POSIX-2024-STR-001-67
 // misra-cpp23-exempt: MISRA-M23-009 (std-byteswap-unreachable) - POSIX C library implementation
-extern "C" int sprintf(char* str, const char* format, ...)
+extern "C" int sprintf( // sec-allow: POSIX.1-2024 standard libc declaration/definition
+    char* str, const char* format, ...)
 {
     // misra-cpp23-exempt: MISRA-M23-012 (std-byteswap-unreachable) - POSIX C library implementation
     va_list ap;

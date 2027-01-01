@@ -34,6 +34,15 @@ TEST(ForwardSecureAuditTest, RatchetsEpochKeysVerifiesChainAndFormatsDenialLines
     EXPECT_EQ(victorios::sys::formatBosunDenialLine(victorios::sys::AuditEventKind::UnveilDeny, 9U, line, 16U), 0U);
     ASSERT_GT(victorios::sys::formatBosunDenialLine(victorios::sys::AuditEventKind::UnveilDeny, 0xABU, line, 64U), 0U);
     EXPECT_STREQ(line, "sec_event=unveil id=000000ab\n");
+
+    uint8_t zeroSeed[32] {};
+    EXPECT_FALSE(victorios::sys::seedAuditEpochKey(state, zeroSeed));
+    EXPECT_FALSE(victorios::sys::seedAuditEpochKey(state, nullptr));
+    uint8_t realSeed[32] {};
+    realSeed[0] = 0xA5U;
+    ASSERT_TRUE(victorios::sys::seedAuditEpochKey(state, realSeed));
+    EXPECT_EQ(state.epoch, 0ULL);
+    EXPECT_EQ(state.recordCount, 0ULL);
 }
 
 } // namespace

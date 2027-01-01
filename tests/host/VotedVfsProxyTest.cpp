@@ -92,12 +92,23 @@ TEST(VotedVfsProxyTest, OutboundReplayLogRecordsMatchesAndRejectsMismatch)
     EXPECT_EQ(log.recordedCount(), 1U);
     EXPECT_EQ(log.usedDataSlots(), 1U);
 
-    // Data slot pool exhausted for a second payload-bearing record.
+    // Data slot pool exhaustion latches sticky overflow fail-closed.
     int16_t slot2 = -1;
     EXPECT_FALSE(log.recordCall(spec, slot2));
     EXPECT_EQ(slot2, -1);
+    EXPECT_TRUE(log.overflowed());
+    spec.replyDataLen = 0U;
+    EXPECT_FALSE(log.recordCall(spec, slot2));
+    log.beginReplay();
+    VfsOutboundReplayResult ovOut {};
+    EXPECT_FALSE(log.matchReplay(VfsOutboundTarget::Driver, req, 0x11223344U, ovOut));
 
-    // Register-only call still succeeds when payload pool is full.
+    // After reset, record one payload-bearing call followed by a register-only call.
+    log.reset();
+    EXPECT_FALSE(log.overflowed());
+    spec.replyDataLen = 32U;
+    spec.replyRc      = 0LL;
+    ASSERT_TRUE(log.recordCall(spec, slot));
     spec.replyDataLen = 0U;
     spec.replyRc      = -32LL;
     ASSERT_TRUE(log.recordCall(spec, slot2));
@@ -106,6 +117,18 @@ TEST(VotedVfsProxyTest, OutboundReplayLogRecordsMatchesAndRejectsMismatch)
 
     // Entry capacity exhausted.
     EXPECT_FALSE(log.recordCall(spec, slot2));
+    EXPECT_TRUE(log.overflowed());
+    log.beginReplay();
+    EXPECT_FALSE(log.matchReplay(VfsOutboundTarget::Driver, req, 0x11223344U, ovOut));
+
+    // Re-record within exact capacity for replay verification.
+    log.reset();
+    spec.replyDataLen = 32U;
+    spec.replyRc      = 0LL;
+    ASSERT_TRUE(log.recordCall(spec, slot));
+    spec.replyDataLen = 0U;
+    spec.replyRc      = -32LL;
+    ASSERT_TRUE(log.recordCall(spec, slot2));
 
     log.beginReplay();
     VfsOutboundReplayResult out {};
@@ -351,6 +374,50 @@ TEST(VotedVfsProxyTest, ClassifiesVfsSlicesAndReusesResetLog)
     log.beginReplay();
     VfsOutboundReplayResult out {};
     EXPECT_TRUE(log.matchReplay(VfsOutboundTarget::Driver, spec.req, 0U, out));
+
+    // Sticky overflow latch prevents subsequent recording and follower replay.
+    VfsOutboundReplayLog<2U, 1U> smallLog {};
+    spec.replyDataLen = 4U;
+    ASSERT_TRUE(smallLog.recordCall(spec, slot));
+    EXPECT_FALSE(smallLog.overflowed());
+    ASSERT_FALSE(smallLog.recordCall(spec, slot));
+    EXPECT_TRUE(smallLog.overflowed());
+    spec.replyDataLen = 0U;
+    EXPECT_FALSE(smallLog.recordCall(spec, slot));
+    smallLog.beginReplay();
+    EXPECT_FALSE(smallLog.matchReplay(VfsOutboundTarget::Driver, spec.req, 0U, out));
+    smallLog.reset();
+    EXPECT_FALSE(smallLog.overflowed());
+
+    // Per-voter staged write log overlays local reads and detects payload divergence.
+    victorios::sys::VfsStagedWriteLog<2U> wLog0 {};
+    victorios::sys::VfsStagedWriteLog<2U> wLog1 {};
+    uint8_t pool[victorios::sys::kMaxVfsStagedWritePool][victorios::sys::kVfsBlkSectorBytes] {};
+    pool[0][0] = 0xABU;
+    pool[0][1] = 0xCDU;
+    EXPECT_TRUE(wLog0.stageWrite(victorios::sys::VfsStagedWriteSpec { 10ULL, 1U, 512U, 0x1111U, 0 }));
+    EXPECT_TRUE(wLog1.stageWrite(victorios::sys::VfsStagedWriteSpec { 10ULL, 1U, 512U, 0x2222U, 0 }));
+    EXPECT_NE(wLog0.summaryDigest(), wLog1.summaryDigest());
+    uint8_t readBuf[1024] {};
+    const victorios::sys::VfsReadOverlaySpec rSpec { 9ULL, 2U, readBuf, sizeof(readBuf) };
+    wLog0.overlayReadSectors(pool, rSpec);
+    EXPECT_EQ(readBuf[0], 0U);
+    EXPECT_EQ(readBuf[512], 0xABU);
+    EXPECT_EQ(readBuf[513], 0xCDU);
+    EXPECT_TRUE(wLog0.stageWrite(victorios::sys::VfsStagedWriteSpec { 12ULL, 1U, 512U, 0x3333U, 0 }));
+    EXPECT_FALSE(wLog0.stageWrite(victorios::sys::VfsStagedWriteSpec { 13ULL, 1U, 512U, 0x4444U, 0 }));
+    EXPECT_TRUE(wLog0.overflowed());
+    wLog0.reset();
+    EXPECT_FALSE(wLog0.overflowed());
+    // Multi-sector overlay spans contiguous 512-byte pool slots cleanly.
+    pool[1][0] = 0x11U;
+    pool[2][1] = 0x22U;
+    EXPECT_TRUE(wLog0.stageWrite(victorios::sys::VfsStagedWriteSpec { 20ULL, 2U, 1024U, 0x5555U, 1 }));
+    uint8_t multiRead[1024] {};
+    const victorios::sys::VfsReadOverlaySpec multiSpec { 20ULL, 2U, multiRead, sizeof(multiRead) };
+    wLog0.overlayReadSectors(pool, multiSpec);
+    EXPECT_EQ(multiRead[0], 0x11U);
+    EXPECT_EQ(multiRead[513], 0x22U);
 }
 
 } // namespace

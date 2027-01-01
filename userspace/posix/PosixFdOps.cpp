@@ -132,6 +132,19 @@ static int64_t validateProcShmDup(
         : victorios::abi::kErrPermission;
 }
 
+/// @brief Check whether `openFlags` stays within the original descriptor access ceiling.
+/// @param copy Descriptor copy carrying original `flags` and `kind`.
+/// @param need Required read/write access bitmask.
+/// @param wantsWrite True when write or truncate access is requested.
+/// @return True when permitted, or false when widening access.
+/// @satisfies VICTORIOS-SRV-POSIX-001-26
+static bool hasFdAccessCeiling(const victorios::sys::FdEntry& copy, uint32_t need, bool wantsWrite) noexcept
+{
+    const uint32_t srcAcc = copy.flags & 3U;
+    return (((need & victorios::sys::kAccessRead) == 0U) || (srcAcc != victorios::fs::kOpenWriteOnly))
+        && (!wantsWrite || (srcAcc != victorios::fs::kOpenReadOnly));
+}
+
 /// @brief Validate requested open flags against a duplicated `/proc/<pid>/fd/<fd>` descriptor.
 /// @param ctx Active request context.
 /// @param copy Mutable descriptor copy being validated.
@@ -151,7 +164,7 @@ static int64_t validateProcFdDup(RequestContext& ctx, victorios::sys::FdEntry& c
         return validateProcShmDup(ctx.proc->creds, copy.backendId, openFlags);
     if (copy.kind == victorios::sys::FdKind::VfsFile)
         return prepareProcVfsFdCopy(ctx, copy, openFlags, need);
-    return 0LL;
+    return hasFdAccessCeiling(copy, need, wantsWrite) ? 0LL : victorios::abi::kErrPermission;
 }
 
 /// @brief Open a `/proc/<pid>/fd/<fd>` target by duplicating the underlying descriptor.
@@ -179,7 +192,6 @@ static void openProcFdEntry(RequestContext& ctx, int32_t procPid, int32_t procFd
     }
     victorios::sys::FdEntry copy = *src;
     copy.cloexec                 = false;
-    copy.flags                   = (openFlags & ~0x80000U);
     if ((copy.kind == victorios::sys::FdKind::VfsFile) || (copy.kind == victorios::sys::FdKind::Directory))
         copy.offset = 0ULL;
     const int64_t valRc = validateProcFdDup(ctx, copy, openFlags);
@@ -187,6 +199,7 @@ static void openProcFdEntry(RequestContext& ctx, int32_t procPid, int32_t procFd
         ctx.rep.regs[0] = static_cast<uint64_t>(valRc);
         return;
     }
+    copy.flags          = (openFlags & ~0x80000U);
     const int32_t newFd = ctx.proc->fds.allocate(copy);
     if (newFd < 0) {
         ctx.rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrMFile);

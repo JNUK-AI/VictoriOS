@@ -165,6 +165,8 @@ struct VotedPosixStorage {
     alignas(16) victorios::ipc::SharedIpcBuffer savedReqBuf {};
     /// @brief Saved leader `SharedIpcBuffer` output restored after standby verification.
     alignas(16) victorios::ipc::SharedIpcBuffer leaderRepBuf {};
+    /// @brief Saved standby `SharedIpcBuffer` snapshot isolating concurrent client writes during digesting.
+    alignas(16) victorios::ipc::SharedIpcBuffer standbyRepBuf {};
     /// @brief Companion pool holding saved outbound `SharedIpcBuffer` snapshots.
     alignas(16) victorios::ipc::SharedIpcBuffer outboundData[16] {};
     /// @brief Companion byte pool holding captured kernel syscall output buffers.
@@ -269,6 +271,13 @@ struct KernelBssStorage {
     victorios::sys::VfsOutboundReplayLog<> votedVfsOutboundLog {};
     /// @brief Companion reply payload buffers backing `votedVfsOutboundLog`.
     alignas(16) uint8_t votedVfsOutboundData[64][victorios::ipc::kIpcDataMax] {};
+    /// @brief Per-replica staged `BlkOp::WriteSectors` logs awaiting quorum commit.
+    victorios::sys::VfsStagedWriteLog<> votedVfsStagedWrites[4] {};
+    /// @brief Next free slot index inside `votedVfsStagedWriteData`.
+    uint16_t votedVfsStagedPoolUsed { 0U };
+    /// @brief Companion sector payload pool backing `votedVfsStagedWrites`.
+    alignas(16) uint8_t
+        votedVfsStagedWriteData[victorios::sys::kMaxVfsStagedWritePool][victorios::sys::kVfsBlkSectorBytes] {};
     /// @brief Live Active-Standby `(1, 1, 1)` `posix.elf` replication and replay state.
     VotedPosixStorage votedPosix {};
     /// @brief Bounded deduplicated list of quarantined bad physical frames for `/proc/edac_badram`.

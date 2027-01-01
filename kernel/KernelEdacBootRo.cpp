@@ -54,6 +54,39 @@ void edacRecordBadFrameLocked(uint64_t phys) noexcept
     [[maybe_unused]] const bool ok = kernelBss().edacBadRamSet.addFrame(phys);
 }
 
+/// @brief Populate `edacBadRamSet` from `BootInfo` and `ramdisk.tar` before early `PMM` allocations.
+/// @satisfies VICTORIOS-EDAC-004-04
+void collectEarlyBadRamFrames(const victorios::boot::BootInfo* bootInfo) noexcept
+{
+    if (bootInfo == nullptr) {
+        return;
+    }
+    victorios::boot::BootBadRamSet& set          = kernelBss().edacBadRamSet;
+    const victorios::boot::BootBadRamSummary& br = bootInfo->badRam;
+    if ((br.badFrameCount > 0U) && (br.badFrames != nullptr)) {
+        for (uint32_t i = 0U; i < br.badFrameCount; ++i) {
+            // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - bounded set drops excess beyond 64 entries
+            [[maybe_unused]] const bool added = set.addFrame(br.badFrames[i]);
+        }
+    }
+    const victorios::boot::BootModule* ramdiskMod = bootInfo->findModule("ramdisk.tar");
+    if (ramdiskMod == nullptr) {
+        return;
+    }
+    const victorios::types::Span<const uint8_t> tarSpan(
+        addrToConstPtr<uint8_t>(ramdiskMod->virtualAddress), static_cast<size_t>(ramdiskMod->sizeBytes));
+    victorios::fs::TarEntryView badRamEntry {};
+    if (!tarSpan.empty() && victorios::fs::TarArchive::findEntry(tarSpan, "etc/edac_badram.conf", badRamEntry)) {
+        victorios::boot::BootBadRamSet parsed {};
+        if (parsed.parseConfig(badRamEntry.data)) {
+            for (uint32_t i = 0U; i < parsed.count(); ++i) {
+                // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - bounded set drops excess beyond 64 entries
+                [[maybe_unused]] const bool added = set.addFrame(parsed.frameAt(i));
+            }
+        }
+    }
+}
+
 /// @brief Import `UEFI` pre-scan counts, pre-scanned bad frames, and `etc/edac_badram.conf` into `pmm`.
 /// @satisfies VICTORIOS-EDAC-004-04
 void edacImportBootAndPersistedBadRam(const victorios::boot::BootInfo* bootInfo,
@@ -79,23 +112,13 @@ void edacImportBootAndPersistedBadRam(const victorios::boot::BootInfo* bootInfo,
     importRamdiskBadRamConfig(tarSpan, pmm);
 }
 
-/// @brief Export quarantined bad 4 kB frame addresses to Ring-3 via `SyscallNumber::EdacInfo` (`arg1 == 1`).
+/// @brief Snapshot and copy up to `maxOut` quarantined bad-frame addresses to user memory.
+/// @param dstVirt Destination Ring-3 buffer address.
+/// @param maxOut Maximum entries requested (`> 0`).
+/// @return Count of copied entries, or `kErrFault` on user copy failure.
 /// @satisfies VICTORIOS-EDAC-004-04
-int64_t handleEdacBadFramesQuery(
-    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
+static int64_t copyOutBadFrames(uint64_t dstVirt, uint64_t maxOut) noexcept
 {
-    if ((cur == nullptr) || !cur->isUser || (frame->arg0 == 0ULL)) {
-        return victorios::abi::kErrInvalidArg;
-    }
-    const uint64_t maxOut
-        = frame->arg2 < victorios::boot::kMaxBootBadFrames ? frame->arg2 : victorios::boot::kMaxBootBadFrames;
-    if (maxOut == 0ULL) {
-        return 0LL;
-    }
-    const uint64_t outBytes = maxOut * sizeof(uint64_t);
-    if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg0, outBytes)) {
-        return victorios::abi::kErrFault;
-    }
     uint64_t snapshot[victorios::boot::kMaxBootBadFrames] {};
     uint32_t count = 0U;
     {
@@ -106,10 +129,32 @@ int64_t handleEdacBadFramesQuery(
             snapshot[i] = set.frameAt(i);
         }
     }
-    if ((count > 0U) && !copyToUser(frame->arg0, snapshot, static_cast<size_t>(count) * sizeof(uint64_t))) {
+    if ((count > 0U) && !copyToUser(dstVirt, snapshot, static_cast<size_t>(count) * sizeof(uint64_t))) {
         return victorios::abi::kErrFault;
     }
     return static_cast<int64_t>(count);
+}
+
+/// @brief Export quarantined bad 4 kB frame addresses to Ring-3 via `SyscallNumber::EdacInfo` (`arg1 == 1`).
+/// @satisfies VICTORIOS-EDAC-004-04
+int64_t handleEdacBadFramesQuery(
+    const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept
+{
+    if (!isDrvServerThread(cur) && !isPosixServerThread(cur)) {
+        return victorios::abi::kErrPerm;
+    }
+    if ((cur == nullptr) || !cur->isUser || (frame->arg0 == 0ULL)) {
+        return victorios::abi::kErrInvalidArg;
+    }
+    const uint64_t maxOut
+        = frame->arg2 < victorios::boot::kMaxBootBadFrames ? frame->arg2 : victorios::boot::kMaxBootBadFrames;
+    if (maxOut == 0ULL) {
+        return 0LL;
+    }
+    if (!ensureUserPagesWritable(cur->pml4Physical, frame->arg0, maxOut * sizeof(uint64_t))) {
+        return victorios::abi::kErrFault;
+    }
+    return copyOutBadFrames(frame->arg0, maxOut);
 }
 
 /// @brief Screen up to `bootScreenMaxFrames` free physical frames using `CLFLUSH` patterns.
@@ -302,14 +347,39 @@ struct ColdResealPrep {
     bool doEncode { false };
 };
 
-/// @brief Return true when `slot` is an unsealed writable `ColdSeal` entry eligible to advance.
+/// @brief Return true when `slot` is an unsealed writable `ColdSeal` or `StrictTrap` entry eligible to advance.
 /// @param slot Candidate tracker slot pointer.
 /// @return True when eligible for two-phase idle re-sealing.
 /// @satisfies VICTORIOS-EDAC-003-08
 static bool isColdResealEligible(const victorios::mm::EdacPageSlot* slot) noexcept
 {
     return (slot != nullptr) && slot->active && !slot->sealed && !slot->readOnly && !slot->resealing
-        && (slot->enforce == victorios::mm::EdacEnforce::ColdSeal);
+        && ((slot->enforce == victorios::mm::EdacEnforce::ColdSeal)
+            || (slot->enforce == victorios::mm::EdacEnforce::StrictTrap));
+}
+
+/// @brief Return true when any live thread holds `slotIdx` inside an active `strict_trap` step window.
+/// @param slotIdx Tracker slot index.
+/// @param virtAddr Expected 4 kB-aligned virtual address.
+/// @return True when resealing waits until `#DB` finishes the instruction.
+/// @satisfies VICTORIOS-EDAC-003-09
+static bool isSlotInAnyStepWindow(size_t slotIdx, uint64_t virtAddr) noexcept
+{
+    KernelState& st = kernelState();
+    victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+    const size_t n = st.scheduler.threadCount();
+    for (size_t i = 0U; i < n; ++i) {
+        const victorios::sched::ThreadControlBlock* const t = st.scheduler.threadAt(i);
+        if ((t == nullptr) || (t->edacStepCount == 0U)) {
+            continue;
+        }
+        for (uint8_t j = 0U; (j < t->edacStepCount) && (j < victorios::mm::EdacStepWindow::kMaxStepPages); ++j) {
+            if ((static_cast<size_t>(t->edacStepSlots[j]) == slotIdx) && (t->edacStepVirts[j] == virtAddr)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /// @brief Advance the leaf `PTE` state for one eligible unsealed `ColdSeal` slot (caller holds `L2 -> L3`).
@@ -374,6 +444,9 @@ static bool prepareColdResealSlot(size_t slotIdx, ColdResealPrep& out) noexcept
         // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - slot verified active under lock
         [[maybe_unused]] const bool cleared = kernelBss().edacTracker.clearColdResealPending(slotIdx);
     }
+    if (isSlotInAnyStepWindow(slotIdx, out.virt)) {
+        return false;
+    }
     victorios::smp::ScopedLockGuard vmGuard(vmLockForPml4(out.pml4));
     victorios::smp::ScopedLockGuard edacGuard(st.edacLock);
     victorios::mm::EdacPageSlot* const sl = kernelBss().edacTracker.slotMutAt(slotIdx);
@@ -400,12 +473,13 @@ static void finishColdResealSlot(size_t slotIdx, const ColdResealPrep& prep) noe
         return;
     }
     victorios::mm::PageTableMapper<KernelPageBackend> mapper(*st.activePageBackend);
-    constexpr uint64_t kReqFlags = victorios::mm::kFlagPresent | victorios::mm::kFlagEdacSealed;
-    constexpr uint64_t kFlagMask = kReqFlags | victorios::mm::kFlagWritable;
-    uint64_t curPhys             = 0ULL;
-    uint64_t curFlags            = 0ULL;
-    const bool pteOk             = mapper.peekLeaf4K(prep.pml4, prep.virt, curPhys, curFlags) && (curPhys == prep.phys)
-        && ((curFlags & kFlagMask) == kReqFlags);
+    constexpr uint64_t kFlagMask
+        = victorios::mm::kFlagPresent | victorios::mm::kFlagEdacSealed | victorios::mm::kFlagWritable;
+    const uint64_t reqFlags = victorios::mm::computeSealedPteFlags(sl->origFlags, sl->enforce) & kFlagMask;
+    uint64_t curPhys        = 0ULL;
+    uint64_t curFlags       = 0ULL;
+    const bool pteOk        = mapper.peekLeaf4K(prep.pml4, prep.virt, curPhys, curFlags) && (curPhys == prep.phys)
+        && ((curFlags & kFlagMask) == reqFlags);
     if ((sl->physAddr != prep.phys) || !pteOk) {
         sl->resealing       = false;
         sl->coldIdleStrikes = 0U;
@@ -535,6 +609,9 @@ bool edacPrepareAddressSpaceForForkLocked(uint64_t pml4Phys) noexcept
         if (!edacUnsealWritableSlotLocked(i, pml4Phys, sl->virtAddr, curPhys, sl)) {
             return false;
         }
+        // misra-cpp23-exempt: MISRA-M23-044 (best-effort-cleanup) - detach CoW parent frame from EDAC scrub
+        [[maybe_unused]] const bool unreg
+            = kernelBss().edacTracker.unregisterPage(pml4Phys, sl->virtAddr, *st.activePageBackend);
     }
     return true;
 }

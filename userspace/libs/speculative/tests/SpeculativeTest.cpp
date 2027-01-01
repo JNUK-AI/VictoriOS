@@ -179,4 +179,5 @@ TEST(SpeculativeTest, BoundedIndexesAndSamLongestSuffix)
 
     auto pMinN = NgramProposer::seeded(makeCfg(NgramKind::Sam, 3, 4), std::vector<std::uint32_t> { 1, 2, 99, 1, 2 });
     expect(pMinN.propose(4).empty(), "SAM respects min_n");
+    expect(pLongest.stats().proposed == 2ULL, "propose increments stats.proposed");
 }

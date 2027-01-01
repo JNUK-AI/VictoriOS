@@ -109,6 +109,37 @@ int main()
     const victorios::sys::IpcBufSlice vfsRepSlice
         = victorios::sys::VotedVfsProxy::classifyVfsReplySlice(okMsg.label, 2LL);
     VICTORIOS_VERIFY_ASSERT(!vfsRepSlice.usePath && (vfsRepSlice.dataBytes == 2U));
+
+    victorios::sys::VfsOutboundReplayLog<2U, 1U> ovLog {};
+    int16_t ovSlot = -1;
+    victorios::sys::VfsOutboundRecordSpec ovSpec {};
+    ovSpec.target       = victorios::sys::VfsOutboundTarget::Block;
+    ovSpec.req          = okMsg;
+    ovSpec.replyDataLen = 4U;
+    VICTORIOS_VERIFY_ASSERT(ovLog.recordCall(ovSpec, ovSlot));
+    VICTORIOS_VERIFY_ASSERT(!ovLog.recordCall(ovSpec, ovSlot) && ovLog.overflowed());
+    ovLog.beginReplay();
+    victorios::sys::VfsOutboundReplayResult ovRes {};
+    VICTORIOS_VERIFY_ASSERT(!ovLog.matchReplay(victorios::sys::VfsOutboundTarget::Block, okMsg, 0U, ovRes));
+
+    victorios::sys::VfsStagedWriteLog<2U> stLog {};
+    const uint64_t symLba = static_cast<uint64_t>(__VERIFIER_nondet_uint());
+    VICTORIOS_VERIFY_ASSERT(stLog.stageWrite(victorios::sys::VfsStagedWriteSpec { symLba, 1U, 512U, 0x1234U, 0 }));
+    VICTORIOS_VERIFY_ASSERT(stLog.count() == 1U && stLog.entryAt(0U) != nullptr && stLog.entryAt(0U)->lba == symLba);
+    VICTORIOS_VERIFY_ASSERT(!stLog.stageWrite(victorios::sys::VfsStagedWriteSpec { symLba, 1U, 512U, 0x1234U, -1 }));
+    VICTORIOS_VERIFY_ASSERT(stLog.overflowed());
+    stLog.reset();
+    VICTORIOS_VERIFY_ASSERT(stLog.count() == 0U && !stLog.overflowed());
+    VICTORIOS_VERIFY_ASSERT(stLog.stageWrite(victorios::sys::VfsStagedWriteSpec { 1ULL, 1U, 512U, 0x1234U, 0 }));
+    VICTORIOS_VERIFY_ASSERT(stLog.stageWrite(victorios::sys::VfsStagedWriteSpec { 2ULL, 1U, 512U, 0x5678U, 1 }));
+    VICTORIOS_VERIFY_ASSERT(!stLog.stageWrite(victorios::sys::VfsStagedWriteSpec { 3ULL, 1U, 512U, 0x9ABCU, 2 }));
+    VICTORIOS_VERIFY_ASSERT(stLog.overflowed());
+
+    victorios::sys::VfsStagedWriteLog<2U> dgLog1 {};
+    victorios::sys::VfsStagedWriteLog<2U> dgLog2 {};
+    VICTORIOS_VERIFY_ASSERT(dgLog1.stageWrite(victorios::sys::VfsStagedWriteSpec { 7ULL, 1U, 512U, 0x1234U, 0 }));
+    VICTORIOS_VERIFY_ASSERT(dgLog2.stageWrite(victorios::sys::VfsStagedWriteSpec { 7ULL, 1U, 512U, 0x5678U, 0 }));
+    VICTORIOS_VERIFY_ASSERT(dgLog1.summaryDigest() != dgLog2.summaryDigest());
     vp.reset();
     VICTORIOS_VERIFY_ASSERT(!vp.isActive() && vp.replicaCount() == 0U && vp.votedRounds() == 0ULL);
 

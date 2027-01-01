@@ -37,6 +37,9 @@ int main()
     assert(victorios::sys::formatBosunDenialLine(victorios::sys::AuditEventKind::PledgeDeny, 0x12U, line, 64U) > 0U);
 
     victorios::sys::AuditEpochState audit {};
+    uint8_t seed[32] {};
+    seed[0] = 0x5AU;
+    assert(victorios::sys::seedAuditEpochKey(audit, seed));
     uint8_t mac[32] {};
     assert(victorios::sys::appendAuditRecord(audit, victorios::sys::AuditEventKind::FirewallDrop, 7U, mac));
     assert(audit.epoch == 1ULL);

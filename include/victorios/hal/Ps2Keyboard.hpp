@@ -74,6 +74,7 @@ public:
     void reset() noexcept
     {
         m_extended       = false;
+        m_e1SkipCount    = 0U;
         m_leftShift      = false;
         m_rightShift     = false;
         m_leftCtrl       = false;
@@ -96,12 +97,17 @@ public:
     void feedScancode(uint8_t scancode) noexcept
     {
         ++m_scancodeCount;
+        if (m_e1SkipCount > 0U) {
+            --m_e1SkipCount;
+            return;
+        }
         if (scancode == 0xE0U) {
             m_extended = true;
             return;
         }
         if (scancode == 0xE1U) {
-            m_extended = false;
+            m_extended    = false;
+            m_e1SkipCount = 2U;
             return;
         }
         const bool isBreak = (static_cast<uint32_t>(scancode) & 0x80U) != 0U;
@@ -348,6 +354,8 @@ private:
     bool m_rightShift { false };
     /// @brief Left Control modifier state.
     bool m_leftCtrl { false };
+    /// @brief Remaining bytes to discard after an `0xE1` Pause/Break prefix.
+    uint8_t m_e1SkipCount { 0U };
     /// @brief Right Control modifier state.
     bool m_rightCtrl { false };
     /// @brief Left Alt modifier state.

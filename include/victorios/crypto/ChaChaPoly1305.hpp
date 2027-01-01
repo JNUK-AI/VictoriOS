@@ -46,6 +46,8 @@ inline bool ctEqual(const uint8_t* lhs, const uint8_t* rhs, size_t len) noexcept
 struct ChaCha20Block {
     /// @brief Output byte size of one `ChaCha20` block.
     static constexpr size_t kBlockBytes = 64U;
+    /// @brief Maximum plaintext byte length permitted by `RFC` 8439 (`2^38 - 64`).
+    static constexpr uint64_t kMaxPlaintextBytes = 0x3FFFFFFFFC0ULL;
 
     /// @brief Overwrite sensitive memory using volatile stores to prevent compiler elision.
     /// @param ptr Start of sensitive buffer, ignored when null.
@@ -488,8 +490,13 @@ inline bool aeadSeal(const uint8_t key[kChaChaKeyBytes], const uint8_t nonce[kCh
     victorios::types::Span<const uint8_t> aad, victorios::types::Span<const uint8_t> plaintext,
     victorios::types::Span<uint8_t> ctWithTag) noexcept
 {
-    if ((key == nullptr) || (nonce == nullptr) || (ctWithTag.size() != plaintext.size() + kPoly1305TagBytes))
+    const size_t ptLen  = plaintext.size();
+    const size_t outLen = ctWithTag.size();
+    const bool ptrOk    = (key != nullptr) && (nonce != nullptr);
+    if (!ptrOk || (static_cast<uint64_t>(ptLen) > ChaCha20Block::kMaxPlaintextBytes) || (outLen < kPoly1305TagBytes)
+        || ((outLen - kPoly1305TagBytes) != ptLen)) {
         return false;
+    }
     uint32_t k[8] {};
     uint32_t n[3] {};
     for (size_t i = 0U; i < 8U; ++i)
@@ -531,10 +538,12 @@ inline bool aeadOpen(const uint8_t key[kChaChaKeyBytes], const uint8_t nonce[kCh
     victorios::types::Span<const uint8_t> aad, victorios::types::Span<const uint8_t> ctWithTag,
     victorios::types::Span<uint8_t> ptOut) noexcept
 {
-    if ((key == nullptr) || (nonce == nullptr) || (ctWithTag.size() < kPoly1305TagBytes))
+    const size_t inLen = ctWithTag.size();
+    const bool ptrOk   = (key != nullptr) && (nonce != nullptr);
+    if (!ptrOk || (inLen < kPoly1305TagBytes))
         return false;
-    const size_t ctLen = ctWithTag.size() - kPoly1305TagBytes;
-    if (ptOut.size() != ctLen)
+    const size_t ctLen = inLen - kPoly1305TagBytes;
+    if ((static_cast<uint64_t>(ctLen) > ChaCha20Block::kMaxPlaintextBytes) || (ptOut.size() != ctLen))
         return false;
     uint32_t k[8] {};
     uint32_t n[3] {};

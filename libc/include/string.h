@@ -82,7 +82,7 @@ size_t strnlen(const char* str, size_t maxlen);
 /// @param dst Destination buffer.
 /// @param src Source string.
 /// @return Original `dst` pointer.
-char* strcpy(char* dst, const char* src);
+char* strcpy(char* dst, const char* src); // sec-allow: POSIX.1-2024 standard libc declaration/definition
 
 /// @brief Copy up to `count` bytes from `src` into `dst`.
 /// @param dst Destination buffer.
@@ -108,7 +108,7 @@ char* stpncpy(char* dst, const char* src, size_t count);
 /// @param dst Destination string buffer.
 /// @param src Source string.
 /// @return Original `dst` pointer.
-char* strcat(char* dst, const char* src);
+char* strcat(char* dst, const char* src); // sec-allow: POSIX.1-2024 standard libc declaration/definition
 
 /// @brief Append up to `count` bytes of `src` to `dst`.
 /// @param dst Destination string buffer.

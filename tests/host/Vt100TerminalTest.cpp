@@ -94,3 +94,17 @@ TEST(Vt100TerminalTest, HeadlessClampingAndSingleRowScroll)
     EXPECT_EQ(term->cursorRow(), 0U);
     term->redrawAll();
 }
+
+TEST(Vt100TerminalTest, SinksCsiIntermediateAndIgnoresOverflowParams)
+{
+    auto term = std::make_unique<Vt100Terminal>();
+    term->initialize(nullptr, 20U, 4U);
+    // Intermediate byte sequence ESC[1;2 q and malformed private byte ESC[1?2m must not leak text.
+    term->write("\x1b[1;2 q\x1b[1?2mZ");
+    EXPECT_EQ(term->cellAt(0U, 0U).ch, 'Z');
+    // More than 4 SGR parameters must not concatenate parameter 5 onto slot 3 (fg=33, bg=44, not 447).
+    term->write("\x1b[0;1;33;44;7mX");
+    EXPECT_EQ(term->cellAt(1U, 0U).ch, 'X');
+    EXPECT_EQ(term->cellAt(1U, 0U).fg, 3U);
+    EXPECT_EQ(term->cellAt(1U, 0U).bg, 4U);
+}

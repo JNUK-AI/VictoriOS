@@ -686,9 +686,10 @@ bool dispatchCapAndFutexSyscall(
 /// @param cur Active calling thread.
 /// @param alignedBytes Page-aligned byte length.
 /// @param virtBase Output virtual base address.
+/// @param existingBytes Already-mapped bytes displaced by a fixed mapping.
 /// @return Zero on success, or negative errno.
-int64_t reserveUserMappingRange(
-    victorios::sched::ThreadControlBlock* cur, uint64_t alignedBytes, uint64_t& virtBase) noexcept;
+int64_t reserveUserMappingRange(victorios::sched::ThreadControlBlock* cur, uint64_t alignedBytes, uint64_t& virtBase,
+    uint64_t existingBytes = 0ULL) noexcept;
 /// @brief Associate a user virtual address range with file-backed metadata.
 /// @param cur Active calling thread.
 /// @param frame Active syscall register frame.
@@ -763,13 +764,9 @@ int64_t handleSigSuspend(victorios::sched::ThreadControlBlock* cur, const victor
 /// @return True when handled.
 bool dispatchSignalAuxSyscall(
     victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame, int64_t& outRet) noexcept;
-/// @brief Stop only the calling thread.
-/// @param cur Active calling thread.
-/// @param code Exit status code.
+/// @brief Stop only the calling thread. @param cur Active calling thread. @param code Exit status code.
 [[noreturn]] void handleThreadExit(victorios::sched::ThreadControlBlock* cur, int64_t code) noexcept;
-/// @brief Stop the calling thread's process group.
-/// @param cur Active calling thread.
-/// @param code Exit status code.
+/// @brief Stop the calling thread's process group. @param cur Active calling thread. @param code Exit status code.
 [[noreturn]] void handleProcessExit(victorios::sched::ThreadControlBlock* cur, int64_t code) noexcept;
 /// @brief Dispatch console, port-I/O, clock, interrupt, entropy, and scheduling-policy syscalls.
 /// @param cur Active calling thread.
@@ -785,12 +782,13 @@ int64_t verifyProtExecMapping(bool writable, bool executable, bool isSharedMemor
 /// @brief Reject execution attempts targeting writable or `noexec`-flagged mounts.
 int64_t rejectWritableMountExec(bool isWritableMount, bool isNoExecMount) noexcept;
 /// @brief Narrow the calling thread's irrevocable `pledge` mask and capability ceiling.
-int64_t sysPledge(const victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
+int64_t sysPledge(victorios::sched::ThreadControlBlock* cur, const victorios::abi::SyscallFrame* frame) noexcept;
 /// @brief Reject syscalls disallowed by the caller's locked `pledge` promise mask.
 int64_t checkThreadPledgeTrap(
     const victorios::sched::ThreadControlBlock* cur, victorios::abi::SyscallNumber num) noexcept;
-/// @brief Propagate a locked parent's `pledge` ceiling monotonically onto a forked child thread.
-bool inheritPledgeOnFork(uint64_t parentTid, uint64_t childTid) noexcept;
+/// @brief Propagate a locked parent's `pledge` ceiling monotonically onto a child thread.
+void inheritPledgeOnFork(
+    const victorios::sched::ThreadControlBlock* parent, victorios::sched::ThreadControlBlock& child) noexcept;
 /// @brief Attenuate transferred capability rights against the caller's `pledge` ceiling.
 uint32_t enforceIpcCapCeiling(const victorios::sched::ThreadControlBlock* cur, uint32_t requestedRights) noexcept;
 

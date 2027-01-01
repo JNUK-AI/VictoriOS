@@ -66,11 +66,19 @@ public:
         }
         if (m_hwBound && (m_hwFence != nullptr))
             *m_hwFence = 0ULL;
-        m_rptr      = 0U;
-        m_wptr      = 0U;
-        m_used      = 0U;
-        m_nextFence = 1ULL;
-        m_doneFence = 0ULL;
+        for (size_t i = 0U; i < kMaxInFlightFences; ++i) {
+            m_pending[i].seq     = 0ULL;
+            m_pending[i].endWptr = 0U;
+            m_pending[i].dwords  = 0U;
+        }
+        m_rptr              = 0U;
+        m_wptr              = 0U;
+        m_used              = 0U;
+        m_uncommittedDwords = 0U;
+        m_pendingHead       = 0U;
+        m_pendingCount      = 0U;
+        m_nextFence         = 1ULL;
+        m_doneFence         = 0ULL;
     }
 
     /// @brief Bind a hardware-visible `DMA` ring buffer and `64`-bit writeback fence slot.
@@ -170,11 +178,14 @@ public:
     /// @satisfies VICTORIOS-DRV-ELLESMERE-003-02
     bool emitFence(uint64_t& outFence) noexcept
     {
-        outFence                = 0ULL;
+        outFence = 0ULL;
+        if ((m_pendingCount >= kMaxInFlightFences) || (m_nextFence == UINT64_MAX))
+            return false;
         const uint64_t seq      = m_nextFence;
         const uint32_t body[2U] = { static_cast<uint32_t>(seq & 0xFFFFFFFFULL), static_cast<uint32_t>(seq >> 32U) };
         if (!appendPacket(kPkt3ReleaseMem, victorios::types::Span<const uint32_t>(body, 2U)))
             return false;
+        recordPendingFence(seq);
         ++m_nextFence;
         outFence = seq;
         return true;
@@ -187,8 +198,10 @@ public:
     bool emitHardwareFence(uint64_t& outFence) noexcept
     {
         outFence = 0ULL;
-        if (!m_hwBound || (m_fenceGpuAddr == 0ULL))
+        if (!m_hwBound || (m_fenceGpuAddr == 0ULL) || (m_pendingCount >= kMaxInFlightFences)
+            || (m_nextFence == UINT64_MAX)) {
             return false;
+        }
         const uint64_t seq      = m_nextFence;
         const uint32_t body[6U] = {
             0x00000028U, // CACHE_FLUSH_AND_INV_TS_EVENT | EVENT_INDEX(5)
@@ -200,6 +213,7 @@ public:
         };
         if (!appendPacket(kPkt3ReleaseMem, victorios::types::Span<const uint32_t>(body, 6U)))
             return false;
+        recordPendingFence(seq);
         ++m_nextFence;
         outFence = seq;
         return true;
@@ -215,16 +229,23 @@ public:
         return m_doneFence;
     }
 
-    /// @brief Advance the completed fence watermark and drain ring occupancy.
+    /// @brief Advance the completed fence watermark up to `completedFence` without dropping live packets.
     /// @param completedFence Hardware-reported completed fence sequence number.
     /// @satisfies VICTORIOS-DRV-ELLESMERE-003-02
     void retireTo(uint64_t completedFence) noexcept
     {
-        if (completedFence > m_doneFence) {
-            m_doneFence = completedFence;
-            m_rptr      = m_wptr;
-            m_used      = 0U;
+        if ((completedFence <= m_doneFence) || (completedFence >= m_nextFence) || (completedFence == UINT64_MAX))
+            return;
+        while (m_pendingCount > 0U) {
+            const PendingFence& head = m_pending[m_pendingHead];
+            if (head.seq > completedFence)
+                break;
+            m_rptr        = head.endWptr;
+            m_used        = (m_used >= head.dwords) ? (m_used - head.dwords) : 0U;
+            m_pendingHead = (m_pendingHead + 1U) & (kMaxInFlightFences - 1U);
+            --m_pendingCount;
         }
+        m_doneFence = completedFence;
     }
 
     /// @brief Return the current write pointer index.
@@ -255,6 +276,32 @@ public:
     }
 
 private:
+    /// @brief Maximum tracked in-flight fence watermarks (power of two).
+    static constexpr size_t kMaxInFlightFences = 16U;
+
+    /// @brief Per-fence ring consumption watermark entry.
+    /// @satisfies VICTORIOS-DRV-ELLESMERE-003-02
+    struct PendingFence {
+        /// @brief Issued monotonic fence sequence number.
+        uint64_t seq { 0ULL };
+        /// @brief Ring write pointer immediately following the fence packet.
+        size_t endWptr { 0U };
+        /// @brief Total ring dwords consumed since the previous fence.
+        size_t dwords { 0U };
+    };
+
+    /// @brief Record the ring watermark covering `seq` and reset uncommitted count.
+    /// @param seq Issued monotonic fence sequence number.
+    void recordPendingFence(uint64_t seq) noexcept
+    {
+        const size_t tail       = (m_pendingHead + m_pendingCount) & (kMaxInFlightFences - 1U);
+        m_pending[tail].seq     = seq;
+        m_pending[tail].endWptr = m_wptr;
+        m_pending[tail].dwords  = m_uncommittedDwords;
+        ++m_pendingCount;
+        m_uncommittedDwords = 0U;
+    }
+
     /// @brief Write one dword at `m_wptr` and advance with power-of-two masking.
     /// @param value Dword value to append.
     /// @satisfies VICTORIOS-DRV-ELLESMERE-003-02
@@ -265,10 +312,13 @@ private:
             m_hwRing[m_wptr] = value;
         m_wptr = (m_wptr + 1U) & (kCommandRingDwords - 1U);
         ++m_used;
+        ++m_uncommittedDwords;
     }
 
     /// @brief Buffered command ring dwords.
     uint32_t m_dwords[kCommandRingDwords] {};
+    /// @brief Circular queue of pending fence watermarks.
+    PendingFence m_pending[kMaxInFlightFences] {};
     /// @brief Hardware-visible `DMA` ring pointer when bound.
     volatile uint32_t* m_hwRing { nullptr };
     /// @brief `GPU` address of the bound hardware ring.
@@ -283,6 +333,12 @@ private:
     size_t m_wptr { 0U };
     /// @brief Occupied dword count.
     size_t m_used { 0U };
+    /// @brief Dwords written since the previous issued fence.
+    size_t m_uncommittedDwords { 0U };
+    /// @brief Head index of the pending fence watermark queue.
+    size_t m_pendingHead { 0U };
+    /// @brief Number of unretired fence watermarks in `m_pending`.
+    size_t m_pendingCount { 0U };
     /// @brief Next monotonic fence sequence number.
     uint64_t m_nextFence { 1ULL };
     /// @brief Highest retired fence sequence number.

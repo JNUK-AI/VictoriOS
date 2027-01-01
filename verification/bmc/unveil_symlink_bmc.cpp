@@ -27,6 +27,22 @@ int main()
     size_t outLen = 0U;
     assert(victorios::fs::canonicaliseUnveilPath(victorios::types::StringView("/a//b/./c", 9U), out, outLen));
     assert(outLen == 6U);
+    const char nulPath[] = "/usr/share/a\0b";
+    assert(!victorios::fs::canonicaliseUnveilPath(victorios::types::StringView(nulPath, 14U), out, outLen));
+    assert(!victorios::fs::checkUnveilAccess(
+        tbl, victorios::types::StringView(nulPath, 14U), static_cast<uint8_t>(victorios::fs::UnveilRights::Read), 0U));
+    const victorios::types::StringView badChain[2] {
+        victorios::types::StringView("/usr/share/a", 12U),
+        victorios::types::StringView("/etc/shadow", 11U),
+    };
+    assert(
+        !victorios::fs::checkUnveilPathChain(tbl, badChain, static_cast<uint8_t>(victorios::fs::UnveilRights::Read)));
+    const victorios::types::StringView goodChain[2] {
+        victorios::types::StringView("/usr/share/a", 12U),
+        victorios::types::StringView("/usr/share/b", 12U),
+    };
+    assert(
+        victorios::fs::checkUnveilPathChain(tbl, goodChain, static_cast<uint8_t>(victorios::fs::UnveilRights::Read)));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

@@ -115,7 +115,7 @@ public:
     /// @return True when the pin is valid and programmed cleanly.
     bool routeIrq(uint8_t pin, const IoApicRouteConfig& config) const noexcept
     {
-        if (!m_initialized || (pin >= m_entryCount))
+        if (!m_initialized || (pin >= m_entryCount) || (config.vector < 32U))
             return false;
         const uint64_t entry = encodeIoApicRedirEntry(
             config.vector, config.destApicId, config.activeLow, config.levelTriggered, config.masked);

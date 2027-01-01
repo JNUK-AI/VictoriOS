@@ -154,6 +154,10 @@ inline constexpr uint32_t kQtdTokenActive = 1U << 7U;
 /// @satisfies VICTORIOS-DRV-EHCI-002-07
 inline constexpr uint32_t kQtdTokenHalted = 1U << 6U;
 
+/// @brief `QTD` token error status mask (`Halted | DataBufferErr | Babble | XactErr | MissedUFrame`).
+/// @satisfies VICTORIOS-DRV-EHCI-002-07
+inline constexpr uint32_t kQtdTokenErrorMask = 0x0000007CU;
+
 /// @brief Contiguous `DMA` pool byte size holding periodic list, `QH`, and `QTD` (`8 kB`).
 /// @satisfies VICTORIOS-DRV-EHCI-002-07
 inline constexpr size_t kEhciDmaBytes = 8192U;
@@ -273,9 +277,16 @@ bool isEhciPciClass(uint32_t classRev) noexcept;
 
 /// @brief Validate and decode a 32-bit `EHCI` `BAR0` register (`1 kB` aligned).
 /// @param rawBar0 Raw 32-bit `BAR0` contents.
-/// @return Valid physical base address, or zero when invalid or I/O-space.
+/// @return Valid physical base address, or zero when invalid, 64-bit, or I/O-space.
 /// @satisfies VICTORIOS-DRV-EHCI-001-04
 uint32_t decodeEhciBar0(uint32_t rawBar0) noexcept;
+
+/// @brief Validate and decode a 32-bit or 64-bit `EHCI` `BAR0`/`BAR1` pair (`1 kB` aligned).
+/// @param barLow Raw 32-bit `BAR0` contents.
+/// @param barHigh Raw 32-bit `BAR1` contents (used when memory type is 64-bit).
+/// @return Valid physical base address, or zero when invalid or I/O-space.
+/// @satisfies VICTORIOS-DRV-EHCI-001-04
+uint64_t decodeEhciBar0_64(uint32_t barLow, uint32_t barHigh) noexcept;
 
 /// @brief Mask read/write-one-to-clear change bits before writing back `PORTSC`.
 /// @param rawPortsc Captured 32-bit `PORTSC` value.

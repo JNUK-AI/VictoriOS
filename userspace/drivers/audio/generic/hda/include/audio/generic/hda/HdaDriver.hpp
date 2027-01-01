@@ -146,8 +146,12 @@ public:
         if (!encodeCodecVerb(codecAddr, nodeId, payload20, verb))
             return HdaStatus::InvalidArgument;
         drainPendingRirb();
+        const uint16_t corbRp = static_cast<uint16_t>(readMmio16(m_mmioBase, kRegCorbRp) & 0xFFU);
+        const uint16_t nextWp = static_cast<uint16_t>((static_cast<uint32_t>(m_corbWp) + 1U) & 0xFFU);
+        if (nextWp == corbRp)
+            return HdaStatus::Timeout;
         auto* corb     = static_cast<volatile uint32_t*>(static_cast<void*>(m_dmaVirt));
-        m_corbWp       = static_cast<uint16_t>((static_cast<uint32_t>(m_corbWp) + 1U) & 0xFFU);
+        m_corbWp       = nextWp;
         corb[m_corbWp] = verb;
 #if !defined(__ESBMC__) && !defined(CPROVER)
         asm volatile("" ::: "memory");
@@ -203,7 +207,7 @@ public:
         if ((m_outputStreams == 0U) || ((bdlPhys & 0x7FULL) != 0ULL) || (bufferBytes == 0U) || (lastValidIndex == 0U))
             return HdaStatus::InvalidArgument;
         const uint32_t base = kRegStreamBase + (static_cast<uint32_t>(m_inputStreams) * kStreamStride);
-        Mmio::write32(m_mmioBase, base + 0x00U, 0U);
+        Mmio::write32(m_mmioBase, base + 0x00U, 1U << 20U); // STRM = 1 (non-zero stream tag)
         m_outputStreamRunning = false;
         Mmio::write32(m_mmioBase, base + 0x08U, bufferBytes);
         writeMmio16(m_mmioBase, base + 0x0CU, static_cast<uint16_t>(lastValidIndex));
@@ -234,7 +238,7 @@ public:
         return m_outputStreamRunning;
     }
 
-    /// @brief Acknowledge pending global interrupt status flags.
+    /// @brief Acknowledge pending interrupt status flags without writing read-only `INTSTS`.
     /// @return Captured `INTSTS` register value.
     /// @satisfies VICTORIOS-DRV-HDA-003-04
     uint32_t acknowledgeInterrupt() const noexcept
@@ -242,8 +246,17 @@ public:
         if (!m_initialized)
             return 0U;
         const uint32_t sts = Mmio::read32(m_mmioBase, kRegIntSts);
-        if (sts != 0U)
-            Mmio::write32(m_mmioBase, kRegIntSts, sts);
+        if ((sts & (1U << 30U)) != 0U)
+            writeMmio8(m_mmioBase, kRegRirbSts, kRirbStsClearMask);
+        for (uint8_t s = 0U; s < m_outputStreams; ++s) {
+            const uint32_t bit = 1U << (static_cast<uint32_t>(m_inputStreams) + static_cast<uint32_t>(s));
+            if ((sts & bit) != 0U) {
+                const uint32_t base = kRegStreamBase
+                    + ((static_cast<uint32_t>(m_inputStreams) + static_cast<uint32_t>(s)) * kStreamStride);
+                const uint32_t ctl = Mmio::read32(m_mmioBase, base);
+                Mmio::write32(m_mmioBase, base, (ctl & 0x00FFFFFFU) | (0x1CU << 24U));
+            }
+        }
         return sts;
     }
 
@@ -370,6 +383,16 @@ private:
         Mmio::write32(m_mmioBase, kRegCorbUbase, static_cast<uint32_t>(m_dmaPhys >> 32U));
         writeMmio8(m_mmioBase, kRegCorbSize, 0x02U); // 256 entries.
         writeMmio16(m_mmioBase, kRegCorbWp, 0U);
+        writeMmio16(m_mmioBase, kRegCorbRp, static_cast<uint16_t>(kCorbRpReset));
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((readMmio16(m_mmioBase, kRegCorbRp) & kCorbRpReset) != 0U)
+                break;
+        }
+        writeMmio16(m_mmioBase, kRegCorbRp, 0U);
+        for (uint32_t i = 0U; i < PollLimit; ++i) {
+            if ((readMmio16(m_mmioBase, kRegCorbRp) & kCorbRpReset) == 0U)
+                break;
+        }
         Mmio::write32(m_mmioBase, kRegRirbLbase, static_cast<uint32_t>(rirbPhys & 0xFFFFFFFFULL));
         Mmio::write32(m_mmioBase, kRegRirbUbase, static_cast<uint32_t>(rirbPhys >> 32U));
         writeMmio8(m_mmioBase, kRegRirbSize, 0x02U); // 256 entries.

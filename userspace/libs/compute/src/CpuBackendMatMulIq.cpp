@@ -393,11 +393,12 @@ std::expected<void, ErrorCode> CpuBackend::moeMatVec(const MoeMatVecParams& para
     const std::optional<std::size_t> dBytes  = detail::floatBytesMul(params.activeCount, params.rows);
     const std::optional<std::size_t> xBytes  = detail::floatBytesMul(xTokens, params.cols);
     const std::optional<std::size_t> idBytes = detail::checkedMul(params.activeCount, sizeof(std::uint32_t));
-    if (!detail::allPresent(dBytes, xBytes, idBytes)) {
+    const std::optional<std::size_t> eBytes  = detail::checkedMul(params.rows, rowBytes);
+    if (!detail::allPresent(dBytes, xBytes, idBytes, eBytes)) {
         return std::unexpected(ErrorCode::InvalidSize);
     }
     const detail::MutBufRes dB         = requireMutable(params.dst, *dBytes);
-    const detail::ConstBufRes wB       = requireConst(params.weights, rowBytes * params.rows);
+    const detail::ConstBufRes wB       = requireConst(params.weights, *eBytes);
     const detail::ConstBufRes xB       = requireConst(params.x, *xBytes);
     const detail::ConstBufRes iB       = requireConst(params.expertIds, *idBytes);
     const std::optional<ErrorCode> err = detail::firstError(dB, wB, xB, iB);
@@ -407,10 +408,11 @@ std::expected<void, ErrorCode> CpuBackend::moeMatVec(const MoeMatVecParams& para
     auto* outP                    = static_cast<float*>(static_cast<void*>((*dB)->data()));
     const auto* xP                = static_cast<const float*>(static_cast<const void*>((*xB)->data()));
     const auto* idsP              = static_cast<const std::uint32_t*>(static_cast<const void*>((*iB)->data()));
-    const std::size_t expertBytes = params.rows * rowBytes;
+    const std::size_t expertBytes = *eBytes;
+    const std::size_t maxExperts  = (*wB)->size() / expertBytes;
     for (std::size_t k = 0; k < params.activeCount; ++k) {
         const std::size_t e = idsP[k];
-        if ((e + 1) * expertBytes > (*wB)->size()) {
+        if (e >= maxExperts) {
             return std::unexpected(ErrorCode::OutOfBounds);
         }
         const std::byte* eBase = (*wB)->data() + e * expertBytes;
@@ -449,10 +451,14 @@ struct MoeFusedSwiGluCtx {
 /// @satisfies COMP-002-05
 [[nodiscard]] std::expected<void, ErrorCode> runMoeFusedSwiGlu(const MoeFusedSwiGluCtx& c) noexcept
 {
-    const std::size_t expertBytes = c.rows * c.rowBytes;
+    const std::optional<std::size_t> expertBytesOpt = detail::checkedMul(c.rows, c.rowBytes);
+    if (!expertBytesOpt || (*expertBytesOpt == 0U)) {
+        return std::unexpected(ErrorCode::InvalidSize);
+    }
+    const std::size_t expertBytes = *expertBytesOpt;
     for (std::size_t k = 0; k < c.activeCount; ++k) {
         const std::size_t e = c.idsP[k];
-        if ((e + 1) * expertBytes > c.minWeightBytes) {
+        if (e >= (c.minWeightBytes / expertBytes)) {
             return std::unexpected(ErrorCode::OutOfBounds);
         }
         const float* xSlice = c.xP + (k / c.effTopK) * c.cols;

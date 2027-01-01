@@ -43,28 +43,33 @@ struct BootManifest {
     uint32_t version { 0U };
     /// @brief Policy flags (bit `0` indicates hardened `critical_infrastructure` enforcement).
     uint32_t flags { 0U };
+    /// @brief Monotonic anti-rollback Security Version Number (SVN).
+    uint32_t securityVersion { 0U };
     /// @brief `BLAKE3` 32-byte digest of `kernel.elf`.
     uint8_t kernelDigest[victorios::crypto::kBlake3OutBytes] {};
     /// @brief `BLAKE3` 32-byte digest of `ramdisk.tar`.
     uint8_t ramdiskDigest[victorios::crypto::kBlake3OutBytes] {};
-    /// @brief Classical `Ed25519` 64-byte signature over the 80-byte signed manifest header.
+    /// @brief Classical `Ed25519` 64-byte signature over the 84-byte signed manifest header.
     uint8_t ed25519Sig[64] {};
-    /// @brief Post-quantum `ML-DSA-65` signature over the 80-byte signed manifest header.
+    /// @brief Post-quantum `ML-DSA-65` signature over the 84-byte signed manifest header.
     victorios::crypto::MlDsa65Signature mlDsaSig {};
 
-    /// @brief Check structural magic, version, and non-zero digest fields.
-    /// @return True when header metadata and at least one digest byte are valid.
+    /// @brief Check structural magic, version, and non-zero kernel and ramdisk digests.
+    /// @return True when header metadata and both artefact digests are non-zero.
     constexpr bool isHeaderValid() const noexcept
     {
         if ((magic != kBootManifestMagic) || (version != kBootManifestVersion)) {
             return false;
         }
-        uint8_t anyKernel = 0U;
+        uint8_t anyKernel  = 0U;
+        uint8_t anyRamdisk = 0U;
         for (size_t i = 0U; i < victorios::crypto::kBlake3OutBytes; ++i) {
             anyKernel = static_cast<uint8_t>(
                 static_cast<unsigned int>(anyKernel) | static_cast<unsigned int>(kernelDigest[i]));
+            anyRamdisk = static_cast<uint8_t>(
+                static_cast<unsigned int>(anyRamdisk) | static_cast<unsigned int>(ramdiskDigest[i]));
         }
-        return anyKernel != 0U;
+        return (anyKernel != 0U) && (anyRamdisk != 0U);
     }
 };
 
@@ -111,30 +116,41 @@ inline bool extendPcrDigest(
     return true;
 }
 
-/// @brief Verify both `Ed25519` and `ML-DSA-65` signatures over the canonical `BootManifest` header.
+/// @brief Serialise the canonical 84-byte signed header of `manifest`.
+/// @param manifest Source boot manifest.
+/// @param outHeader Destination 84-byte header buffer.
+/// @satisfies VICTORIOS-BOOT-003-01
+constexpr void serializeBootManifestHeader(const BootManifest& manifest, uint8_t outHeader[84]) noexcept
+{
+    for (size_t b = 0U; b < 8U; ++b) {
+        outHeader[b] = static_cast<uint8_t>((manifest.magic >> (b * 8U)) & 0xFFU);
+    }
+    for (size_t b = 0U; b < 4U; ++b) {
+        outHeader[8U + b]  = static_cast<uint8_t>((manifest.version >> (b * 8U)) & 0xFFU);
+        outHeader[12U + b] = static_cast<uint8_t>((manifest.flags >> (b * 8U)) & 0xFFU);
+        outHeader[16U + b] = static_cast<uint8_t>((manifest.securityVersion >> (b * 8U)) & 0xFFU);
+    }
+    for (size_t i = 0U; i < victorios::crypto::kBlake3OutBytes; ++i) {
+        outHeader[20U + i] = manifest.kernelDigest[i];
+        outHeader[52U + i] = manifest.ramdiskDigest[i];
+    }
+}
+
+/// @brief Verify both `Ed25519` and `ML-DSA-65` signatures and anti-rollback `SVN` for `BootManifest`.
 /// @param manifest Candidate boot manifest.
 /// @param ed25519Pub 32-byte trusted `Ed25519` public key.
 /// @param mlDsaPub Trusted `ML-DSA-65` public key.
-/// @return True only when header fields and both classical and post-quantum signatures succeed.
+/// @param minSecurityVersion Minimum accepted monotonic Security Version Number (`SVN`).
+/// @return True only when header fields, `SVN`, and both signatures succeed.
 /// @satisfies VICTORIOS-BOOT-003-01
 inline bool verifyDualBootSignature(const BootManifest& manifest, const uint8_t ed25519Pub[32],
-    const victorios::crypto::MlDsa65PublicKey& mlDsaPub) noexcept
+    const victorios::crypto::MlDsa65PublicKey& mlDsaPub, uint32_t minSecurityVersion = 0U) noexcept
 {
-    if ((ed25519Pub == nullptr) || !manifest.isHeaderValid()) {
+    if ((ed25519Pub == nullptr) || !manifest.isHeaderValid() || (manifest.securityVersion < minSecurityVersion)) {
         return false;
     }
-    uint8_t signedHeader[80] {};
-    for (size_t b = 0U; b < 8U; ++b) {
-        signedHeader[b] = static_cast<uint8_t>((manifest.magic >> (b * 8U)) & 0xFFU);
-    }
-    for (size_t b = 0U; b < 4U; ++b) {
-        signedHeader[8U + b]  = static_cast<uint8_t>((manifest.version >> (b * 8U)) & 0xFFU);
-        signedHeader[12U + b] = static_cast<uint8_t>((manifest.flags >> (b * 8U)) & 0xFFU);
-    }
-    for (size_t i = 0U; i < victorios::crypto::kBlake3OutBytes; ++i) {
-        signedHeader[16U + i] = manifest.kernelDigest[i];
-        signedHeader[48U + i] = manifest.ramdiskDigest[i];
-    }
+    uint8_t signedHeader[84] {};
+    serializeBootManifestHeader(manifest, signedHeader);
     const victorios::types::Span<const uint8_t> msg(signedHeader, sizeof(signedHeader));
     const bool edOk = victorios::crypto::ed25519Verify(ed25519Pub, msg, manifest.ed25519Sig);
     const bool pqOk = victorios::crypto::mlDsa65Verify(mlDsaPub, msg, manifest.mlDsaSig);
@@ -144,12 +160,14 @@ inline bool verifyDualBootSignature(const BootManifest& manifest, const uint8_t 
 /// @brief Decide whether to use `TPM 2.0`, fall back to `Argon2id`, or halt fail-closed.
 /// @param tpm2Present True when firmware exposes a working `TPM 2.0` (`TCG2`) device.
 /// @param requireTpm2 True under `critical_infrastructure` posture.
-/// @param hasManifest True when a signed `BootManifest` is present on the boot volume.
+/// @param hasManifest True when a signed `BootManifest` verified cleanly on the boot volume.
+/// @param requireManifest True to fail closed when no signed manifest is present (default true).
 /// @return Resolved `BootTpmDecision`.
 /// @satisfies VICTORIOS-BOOT-003-01
-constexpr BootTpmDecision evaluateBootFallbackPolicy(bool tpm2Present, bool requireTpm2, bool hasManifest) noexcept
+constexpr BootTpmDecision evaluateBootFallbackPolicy(
+    bool tpm2Present, bool requireTpm2, bool hasManifest, bool requireManifest = true) noexcept
 {
-    if (requireTpm2 && (!tpm2Present || !hasManifest)) {
+    if (((requireTpm2 || requireManifest) && !hasManifest) || (requireTpm2 && !tpm2Present)) {
         return BootTpmDecision::FailClosedHalt;
     }
     if (tpm2Present) {

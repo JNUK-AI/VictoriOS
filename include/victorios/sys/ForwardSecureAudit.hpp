@@ -51,6 +51,32 @@ struct AuditEpochState {
     }
 };
 
+/// @brief Seed a fresh audit epoch key from a non-zero 32-byte entropy buffer.
+/// @param state Mutable audit epoch state initialised in place.
+/// @param seed Thirty-two-byte entropy seed (must not be all zeros).
+/// @return True when seeded cleanly, or false on null or all-zero seed.
+/// @satisfies VICTORIOS-INTRUSION-002-01
+inline bool seedAuditEpochKey(AuditEpochState& state, const uint8_t seed[32]) noexcept
+{
+    if (seed == nullptr) {
+        return false;
+    }
+    uint8_t nonzero = 0U;
+    for (size_t i = 0U; i < 32U; ++i) {
+        nonzero = static_cast<uint8_t>(static_cast<unsigned int>(nonzero) | static_cast<unsigned int>(seed[i]));
+    }
+    if (nonzero == 0U) {
+        return false;
+    }
+    for (size_t i = 0U; i < 32U; ++i) {
+        state.epochKey[i] = seed[i];
+        state.chainMac[i] = 0U;
+    }
+    state.epoch       = 0ULL;
+    state.recordCount = 0ULL;
+    return true;
+}
+
 /// @brief Advance the one-way `BLAKE3` epoch key and immediately zeroise the superseded key.
 /// @param state Mutable audit epoch state.
 /// @return True after deriving `epoch + 1` key material and wiping the previous key.

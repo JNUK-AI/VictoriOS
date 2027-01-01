@@ -4,6 +4,7 @@
 #include "vtop/AlertFormatter.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace vtop {
@@ -38,7 +39,8 @@ std::string formatMegabytes(std::uint64_t kb)
 /// @satisfies VTOP-006-01
 std::string formatUptime(double secs)
 {
-    const auto total          = static_cast<std::uint64_t>(secs > 0.0 ? secs : 0.0);
+    const double clamped      = (!std::isfinite(secs) || (secs <= 0.0)) ? 0.0 : std::min(secs, 1e15);
+    const auto total          = static_cast<std::uint64_t>(clamped);
     const std::uint64_t hours = total / 3600ULL;
     const std::uint64_t mins  = (total % 3600ULL) / 60ULL;
     const std::uint64_t rem   = total % 60ULL;

@@ -90,6 +90,17 @@ TEST(ProcFsTest, FormatsStatMemInfoLoadAvgUptimeAndPidFiles)
     EXPECT_NE(std::string(buf, statusLen).find("Name:\ttop"), std::string::npos);
     EXPECT_NE(std::string(buf, statusLen).find("SigIgn:\t0000000000001234\n"), std::string::npos);
 
+    ProcessEntry nonRoot = *childEntry;
+    nonRoot.creds.uid    = 1000U;
+    nonRoot.creds.euid   = 1001U;
+    nonRoot.creds.suid   = 1002U;
+    nonRoot.creds.gid    = 2000U;
+    nonRoot.creds.egid   = 2001U;
+    nonRoot.creds.sgid   = 2002U;
+    const size_t nrLen   = ProcFs::renderPidStatus(nonRoot, buf, sizeof(buf), 0ULL);
+    EXPECT_NE(std::string(buf, nrLen).find("Uid:\t1000\t1001\t1002\t1001\n"), std::string::npos);
+    EXPECT_NE(std::string(buf, nrLen).find("Gid:\t2000\t2001\t2002\t2001\n"), std::string::npos);
+
     const size_t cmdLen = ProcFs::renderPidCmdline(*childEntry, buf, sizeof(buf));
     EXPECT_EQ(cmdLen, 4U);
     EXPECT_STREQ(buf, "top");

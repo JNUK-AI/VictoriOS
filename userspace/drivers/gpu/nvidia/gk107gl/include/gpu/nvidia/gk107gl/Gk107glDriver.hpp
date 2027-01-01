@@ -244,7 +244,6 @@ public:
             return Gk107glStatus::InvalidArgument;
         if (!m_computeRing.bindHardware(backing))
             return Gk107glStatus::InvalidArgument;
-        Mmio::write32(m_mmioBase, kRegPfifoRunlistBase, static_cast<uint32_t>(backing.gpfifoGpuAddr >> 12U));
         Mmio::write32(backing.userdVirt, kRegUserdGpGetOffset, 0U);
         Mmio::write32(backing.userdVirt, kRegUserdGpPutOffset, 0U);
         m_userdVirt         = backing.userdVirt;
@@ -262,12 +261,15 @@ public:
     {
         if (!m_ready)
             return Gk107glStatus::NotReady;
-        if (backing.userdVirt == 0U)
+        if ((backing.userdVirt == 0U) || !Gk107glPushRing::isValidBacking(backing))
             return Gk107glStatus::InvalidArgument;
         const Gk107glStatus st = setupKeplerChannelAndRunlist<Mmio, PollLimit>(m_mmioBase, spec);
         if (st != Gk107glStatus::Ok)
             return st;
-        return configureComputeChannel(backing);
+        const Gk107glStatus cfg = configureComputeChannel(backing);
+        if (cfg != Gk107glStatus::Ok)
+            Mmio::write32(m_mmioBase, kRegPfifoChanCtrlBase + (spec.channelId * 8U), 0U);
+        return cfg;
     }
 
     /// @brief Submit an OpenCL dispatch through the bound compute channel and `USERD`.
@@ -296,7 +298,9 @@ public:
         if (fence == 0ULL)
             return Gk107glStatus::InvalidArgument;
         for (uint32_t i = 0U; i < PollLimit; ++i) {
-            if (m_computeRing.pollHardwareFence() >= fence)
+            const uint64_t done = m_computeRing.pollHardwareFence();
+            m_openCl.recordCompletedFence(done);
+            if (done >= fence)
                 return Gk107glStatus::Ok;
         }
         return Gk107glStatus::Timeout;

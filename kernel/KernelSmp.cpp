@@ -9,7 +9,7 @@ namespace victorios::kernel {
 
 namespace {
 
-/// @brief Configure `RDRAND` and `CR4.PCIDE` from `CPUID` leaf 1.
+/// @brief Configure `RDRAND`, `CR4.MCE`, and `CR4.PCIDE` from `CPUID` leaf 1.
 /// @satisfies VICTORIOS-SMP-001-09
 void probeCpuidLeaf1() noexcept
 {
@@ -20,17 +20,24 @@ void probeCpuidLeaf1() noexcept
     uint32_t edx1   = 0U;
     asm volatile("cpuid" : "+a"(eax1), "=b"(ebx1), "+c"(ecx1), "=d"(edx1));
     st.hasRdrand = (ecx1 & (1U << 30U)) != 0U;
-    if ((ecx1 & (1U << 17U)) == 0U) {
-        return;
+    uint64_t cr4 = 0ULL;
+    asm volatile("mov %%cr4, %0" : "=r"(cr4));
+    bool updated = false;
+    if ((edx1 & (1U << 7U)) != 0U) {
+        cr4 |= (1ULL << 6U);
+        updated = true;
     }
-    uint64_t activeCr3 = 0ULL;
-    asm volatile("mov %%cr3, %0" : "=r"(activeCr3));
-    if ((activeCr3 & 0xFFFULL) == 0ULL) {
-        uint64_t cr4 = 0ULL;
-        asm volatile("mov %%cr4, %0" : "=r"(cr4));
-        cr4 |= (1ULL << 17U);
+    if ((ecx1 & (1U << 17U)) != 0U) {
+        uint64_t activeCr3 = 0ULL;
+        asm volatile("mov %%cr3, %0" : "=r"(activeCr3));
+        if ((activeCr3 & 0xFFFULL) == 0ULL) {
+            cr4 |= (1ULL << 17U);
+            st.hasPcid = true;
+            updated    = true;
+        }
+    }
+    if (updated) {
         asm volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
-        st.hasPcid = true;
     }
 }
 

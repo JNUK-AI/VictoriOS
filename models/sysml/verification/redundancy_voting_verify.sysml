@@ -237,7 +237,7 @@ package VictoriosRedundancyVotingVerify {
             subsystem = "Redundancy";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/sys/VotedVfsProxy.hpp, kernel/KernelVotedVfs.cpp, kernel/KernelVotedVfsLifecycle.cpp, kernel/KernelReliability.hpp, kernel/KernelEdac.cpp, kernel/KernelVotedIpcLifecycle.cpp";
+            component = "include/victorios/sys/VotedVfsProxy.hpp, kernel/KernelVotedVfs.cpp, kernel/KernelVotedVfsOutbound.cpp, kernel/KernelVotedVfsLifecycle.cpp, kernel/KernelReliability.hpp, kernel/KernelEdacScrub.cpp, kernel/KernelVotedIpcLifecycle.cpp";
             smtProof = "verification/smt/redundancy_quorum_proof.py";
             bmcProof = "verification/bmc/voted_vfs_proxy_bmc.cpp";
             tlaModel = "verification/tla/RedundancyGroup.tla";
@@ -306,14 +306,14 @@ package VictoriosRedundancyVotingVerify {
     }
 
     verification def TraceRedund00504 {
-        doc /* Traces leaf requirement VICTORIOS-REDUND-005-04 to KernelVotedVfs.cpp outbound replay. */
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-04 to KernelVotedVfsOutbound.cpp outbound replay. */
         @VerificationTrace {
             requirementId = "VICTORIOS-REDUND-005-04";
             parentRequirementId = "VICTORIOS-REDUND-005";
             subsystem = "Redundancy";
             status = "runtime";
             targetPhase = "Phase 2";
-            component = "kernel/KernelVotedVfs.cpp";
+            component = "kernel/KernelVotedVfsOutbound.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -363,14 +363,14 @@ package VictoriosRedundancyVotingVerify {
     }
 
     verification def TraceRedund00507 {
-        doc /* Traces leaf requirement VICTORIOS-REDUND-005-07 to KernelEdac.cpp scrub SIGBUS delivery. */
+        doc /* Traces leaf requirement VICTORIOS-REDUND-005-07 to KernelEdacScrub.cpp scrub SIGBUS delivery. */
         @VerificationTrace {
             requirementId = "VICTORIOS-REDUND-005-07";
             parentRequirementId = "VICTORIOS-REDUND-005";
             subsystem = "Redundancy";
             status = "runtime";
             targetPhase = "Phase 2";
-            component = "kernel/KernelEdac.cpp";
+            component = "kernel/KernelEdacScrub.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -615,7 +615,7 @@ package VictoriosRedundancyVotingVerify {
             subsystem = "Redundancy";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/sys/VotedPosixProxy.hpp, kernel/KernelVotedPosix.cpp, kernel/KernelVotedPosixLifecycle.cpp, kernel/KernelReliability.hpp";
+            component = "include/victorios/sys/VotedPosixProxy.hpp, kernel/KernelVotedPosix.cpp, kernel/KernelVotedPosixReplay.cpp, kernel/KernelVotedPosixLifecycle.cpp, kernel/KernelReliability.hpp";
             smtProof = "verification/smt/redundancy_quorum_proof.py";
             bmcProof = "verification/bmc/voted_posix_proxy_bmc.cpp";
             tlaModel = "verification/tla/RedundancyGroup.tla";
@@ -684,14 +684,14 @@ package VictoriosRedundancyVotingVerify {
     }
 
     verification def TraceRedund00704 {
-        doc /* Traces leaf requirement VICTORIOS-REDUND-007-04 to KernelVotedPosix.cpp replay intercept. */
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-04 to KernelVotedPosixReplay.cpp replay intercept. */
         @VerificationTrace {
             requirementId = "VICTORIOS-REDUND-007-04";
             parentRequirementId = "VICTORIOS-REDUND-007";
             subsystem = "Redundancy";
             status = "runtime";
             targetPhase = "Phase 2";
-            component = "kernel/KernelVotedPosix.cpp";
+            component = "kernel/KernelVotedPosixReplay.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -779,14 +779,14 @@ package VictoriosRedundancyVotingVerify {
     }
 
     verification def TraceRedund00709 {
-        doc /* Traces leaf requirement VICTORIOS-REDUND-007-09 to KernelVotedPosix.cpp syscall helpers. */
+        doc /* Traces leaf requirement VICTORIOS-REDUND-007-09 to KernelVotedPosixReplay.cpp syscall helpers. */
         @VerificationTrace {
             requirementId = "VICTORIOS-REDUND-007-09";
             parentRequirementId = "VICTORIOS-REDUND-007";
             subsystem = "Redundancy";
             status = "runtime";
             targetPhase = "Phase 2";
-            component = "kernel/KernelVotedPosix.cpp";
+            component = "kernel/KernelVotedPosixReplay.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";

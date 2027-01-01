@@ -315,9 +315,14 @@ static int sh_exec_simple(const char* cmd, int inSubshell)
         fprintf(stderr, "sh: %s: not found\n", argv[0]);
         _exit(errno == ENOENT ? 127 : 126);
     } else {
-        int st = 0;
-        (void)waitpid(pid, &st, 0);
-        if (WIFEXITED(st))
+        int st   = 0;
+        pid_t wr = -1;
+        do {
+            wr = waitpid(pid, &st, 0);
+        } while (wr < 0 && (errno == EINTR || errno == EAGAIN));
+        if (wr < 0)
+            rc = 1;
+        else if (WIFEXITED(st))
             rc = WEXITSTATUS(st);
         else if (WIFSIGNALED(st))
             rc = 128 + WTERMSIG(st);
@@ -435,9 +440,12 @@ static int sh_exec_pipeline(const char* line)
         int lastRc    = 0;
         int firstFail = 0;
         for (int i = 0; i < n; ++i) {
-            int st = 0;
-            (void)waitpid(pids[i], &st, 0);
-            int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+            int st   = 0;
+            pid_t wr = -1;
+            do {
+                wr = waitpid(pids[i], &st, 0);
+            } while (wr < 0 && (errno == EINTR || errno == EAGAIN));
+            int code = (wr < 0) ? 1 : (WIFEXITED(st) ? WEXITSTATUS(st) : 128);
             if (i == n - 1)
                 lastRc = code;
             if (code != 0 && firstFail == 0)

@@ -46,8 +46,8 @@ expected annual \code{DUE} rate is approximated by summing over
 $8\,760 / T$ scrub intervals per year:
 
 \begin{equation}
-    \Lambda_{\mathrm{DUE}} \approx M \cdot \frac{2\,556\,(\lambda_b T)^2}{T}
-    = 2\,556\,M\,\lambda_b^2\,T.
+    \Lambda_{\mathrm{DUE}} \approx M \cdot \frac{8\,760}{T} \cdot 2\,556\,(\lambda_b T)^2
+    = 2\,556 \cdot 8\,760\,M\,\lambda_b^2\,T.
 \end{equation}
 
 Shortening the scrub interval $T$ by $10\times$ therefore reduces both the
@@ -105,37 +105,34 @@ This ceiling is precisely why \victorios\ pairs software redundancy with
 disjoint \code{SMP} cores, disjoint \code{PML4} physical frames, and an
 optional external \nessus\ \code{FPGA} hardware safety gate.
 
-\section{Illustrative Quantitative Comparison}
+\section{Machine-Checked Quantitative Comparison (Tier \code{T8})}
 
-Table~\ref{tab:fit-comparison} compares representative analytical figures for
-a protected 16~MB server working set ($M = 2^{21}$ 64-bit words) assuming a
-healthy fleet baseline $\lambda_b = 10^{-11}\,\mathrm{h}^{-1}$ versus a
-heavily degraded aging DIMM ($1\,000\times$ higher rate,
-$\lambda_b = 10^{-8}\,\mathrm{h}^{-1}$) scrubbed every $T = 0.01\,\mathrm{h}$
-($36\,\mathrm{s}$).
-These figures illustrate the \emph{scaling law} prior to integrating the
-executable \code{Tier T8} \code{CTMC} verifier.
+Tables~\ref{tab:fit-comparison} and~\ref{tab:ctmc-vks-comparison} are
+generated deterministically and drift-checked during verification by the
+exact-rational \code{CTMC} solver (\code{tools/verify\_tier8\_ctmc.py}) and
+symbolic \code{Z3} real-arithmetic proof
+(\code{verification/smt/tier8\_reliability\_proof.py}).
+Table~\ref{tab:fit-comparison} evaluates a protected 16~MB server working set
+($M = 2^{21}$ 64-bit words, scrub interval $T = 36\,\mathrm{s} = 0.01\,\mathrm{h}$)
+using 60-digit periodic binomial arithmetic alongside the conservative
+exponential-scrub \code{CTMC} upper bound (approximately $2\times$ higher than
+periodic scrubbing).
+Table~\ref{tab:ctmc-vks-comparison} solves the exact $(V, K, S)$ transient
+generator at representative replica fault rate
+$\lambda_r = 10^{-4}\,\mathrm{h}^{-1}$ and single-channel replenishment rate
+$\mu = 1\,\mathrm{h}^{-1}$, illustrating both independent scaling ($\beta = 0$)
+and common-cause saturation ($\beta = 0.01$).
 
-\begin{table}[htbp]
-    \centering
-    \caption{Illustrative single-word and 16~MB working-set multi-bit error scaling ($T = 36\,\mathrm{s}$).}
-    \label{tab:fit-comparison}
-    \begin{tabular}{@{}l r r r@{}}
-        \toprule
-        \textbf{DRAM Condition} & \textbf{$\lambda_b$ ($\mathrm{h}^{-1}$)} & \textbf{Unprotected 1-bit/yr} & \textbf{\code{SECDED} \code{DUE}/yr} \\
-        \midrule
-        Healthy baseline & $10^{-11}$ & $1.32 \times 10^{1}$ & $4.69 \times 10^{-12}$ \\
-        Moderately aged ($100\times$) & $10^{-9}$ & $1.32 \times 10^{3}$ & $4.69 \times 10^{-8}$ \\
-        Degraded aging DIMM ($1\,000\times$) & $10^{-8}$ & $1.32 \times 10^{4}$ & $4.69 \times 10^{-6}$ \\
-        \bottomrule
-    \end{tabular}
-\end{table}
+\input{generated/tier8_fit_mttdl_tables}
 
-Even on a degraded DIMM experiencing over 13\,000 single-bit flips per year in
-a 16~MB server region, active \code{SecDed64} protection with $36\,\mathrm{s}$
-scrubbing drives expected multi-bit \code{DUE} events below
-$5 \times 10^{-6}\,\mathrm{yr}^{-1}$—provided stuck cells are permanently
+Even on a degraded DIMM experiencing over 11\,700 unprotected single-bit flips
+per year in a 16~MB server region, active \code{SecDed64} protection with
+$36\,\mathrm{s}$ scrubbing drives expected annual periodic-scrub \code{DUE} events below
+$5 \times 10^{-5}\,\mathrm{yr}^{-1}$ (and memoryless \code{CTMC} \code{DUE}
+below $10^{-4}\,\mathrm{yr}^{-1}$)—provided stuck cells are permanently
 quarantined after crossing \code{ce\_threshold}.
+The automated Tier~\code{T8} verifier also caught and corrected a missing
+$8\,760\,\mathrm{h/yr}$ factor in the earlier illustrative hand calculation.
 
 \section{Measured Slowdown Against the \texorpdfstring{$3\,000\times$}{3000x} Budget}
 

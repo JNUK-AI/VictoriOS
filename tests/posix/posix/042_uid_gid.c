@@ -11,11 +11,11 @@ int main(void)
     CHECK(getgid() == 0 && getegid() == 0);
     CHECK(setuid(0) == 0 && setgid(0) == 0);
 
-    /* Root drops real, effective, and saved ids in one call. */
-    CHECK(setuid(1000) == 0);
-    CHECK(getuid() == 1000 && geteuid() == 1000);
+    /* Root drops group identity first while privileged, then drops user identity. */
     CHECK(setgid(1000) == 0);
     CHECK(getgid() == 1000 && getegid() == 1000);
+    CHECK(setuid(1000) == 0);
+    CHECK(getuid() == 1000 && geteuid() == 1000);
 
     /* A dropped process cannot regain root: EPERM, ids unchanged. */
     errno = 0;

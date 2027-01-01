@@ -211,7 +211,7 @@ package VictoriosArchitecture {
     }
 
     part def VerificationHarness {
-        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py), parallel CTest gate scheduler (CMakeLists.txt), and two-tier dataset pipeline (tools/bosun_dataset/) with offline qualification checks. */
+        doc /* Pinned offline Fedora 44 Podman runner (tools/ci_container.py), parallel CTest gate scheduler (CMakeLists.txt), two-tier dataset pipeline (tools/bosun_dataset/), and Tier T8 exact-rational CTMC reliability verifier (tools/tier8_ctmc.py, tools/verify_tier8_ctmc.py) with offline qualification checks. */
     }
 
     part def ExternalUserspaceLibraries {

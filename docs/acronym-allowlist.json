@@ -133,7 +133,12 @@
     "CLFLUSH",
     "CE",
     "UE",
-    "TMR"
+    "TMR",
+    "CTMC",
+    "FIT",
+    "MTTDL",
+    "DUE",
+    "SDC"
   ],
   "userspace_libs": [
     "AMD",

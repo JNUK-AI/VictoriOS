@@ -96,11 +96,13 @@ int main()
     const uint64_t excVec = __VERIFIER_nondet_ulong();
     int32_t outSig = 0;
     int32_t outCode = 0;
-    if (excVec < 32ULL) {
+    const bool isFatalSys = (excVec == 2ULL) || (excVec == 8ULL) || (excVec == 18ULL);
+    if ((excVec < 32ULL) && !isFatalSys) {
         assert(mapUserExceptionToSignal(excVec, outSig, outCode));
         assert(outSig > 0);
     } else {
         assert(!mapUserExceptionToSignal(excVec, outSig, outCode));
+        assert((outSig == 0) && (outCode == 0));
     }
 
     InitSupervisor sup;

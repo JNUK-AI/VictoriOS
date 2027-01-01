@@ -651,6 +651,10 @@ extern "C" pid_t wait4(pid_t pid, int* status, int options, struct rusage* rusag
             rc = victorios::libc::detail::ipcClient().posixCall(victorios::ipc::PosixOp::WaitPid,
                 static_cast<uint64_t>(static_cast<int64_t>(pid)), static_cast<uint64_t>(options), 0ULL, rep);
         }
+        if (rc == victorios::abi::kErrAgain) {
+            (void)transport.syscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::Yield), 0ULL, 0ULL, 0ULL);
+            continue;
+        }
         if (rc < 0LL) {
             errno = victorios::libc::toErrno(rc);
             return -1;

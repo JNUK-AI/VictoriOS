@@ -66,14 +66,13 @@ public:
     static constexpr ServiceManifestError parse(
         victorios::types::Span<const uint8_t> input, ServiceManifest& out) noexcept
     {
-        out = ServiceManifest {};
+        resetManifest(out);
         if (input.empty()) {
             return ServiceManifestError::EmptyInput;
         }
         if (input.size() > kMaxInputBytes) {
             return ServiceManifestError::BoundsExceeded;
         }
-        setDefaultSupervisor(out);
         Cursor cur { input, 0U };
         uint32_t seen                = 0U;
         const ServiceManifestError r = parseObject(cur, kMaxTopFields, false,
@@ -118,15 +117,35 @@ private:
         size_t len;
     };
 
-    /// @brief Initialise default `"root"` parent supervisor identifier.
+    /// @brief Reset manifest fields explicitly and initialise default `"root"` supervisor.
     /// @param out Target service manifest.
-    static constexpr void setDefaultSupervisor(ServiceManifest& out) noexcept
+    static constexpr void resetManifest(ServiceManifest& out) noexcept
     {
-        out.supervisorName[0] = 'r';
-        out.supervisorName[1] = 'o';
-        out.supervisorName[2] = 'o';
-        out.supervisorName[3] = 't';
-        out.supervisorName[4] = '\0';
+        out.base.name[0]               = '\0';
+        out.base.version               = 0U;
+        out.base.pledgeMask            = 0U;
+        out.base.unveilCount           = 0U;
+        out.base.socketCount           = 0U;
+        out.manifestVersion            = 0U;
+        out.binaryPath[0]              = '\0';
+        out.hasDigest                  = false;
+        static constexpr char kRoot[5] = "root";
+        for (size_t i = 0U; i < 5U; ++i) {
+            out.supervisorName[i] = kRoot[i];
+        }
+        out.tier               = ServiceTier::Supervised;
+        out.criticality        = ServiceCriticality::Important;
+        out.strategy           = SupervisionStrategy::OneForOne;
+        out.readinessMode      = ServiceReadinessMode::NotifyFd;
+        out.readinessTimeoutMs = 5000U;
+        out.stdioMode          = ServiceStdioMode::RingBuffer;
+        out.maxRestarts        = 3U;
+        out.baseBackoffMs      = 200U;
+        out.provideCount       = 0U;
+        out.requireCount       = 0U;
+        for (size_t i = 0U; i < kServiceDigestBytes; ++i) {
+            out.binaryDigest[i] = 0U;
+        }
     }
 
     /// @brief Compare a `StringView` against a literal string.
@@ -144,11 +163,11 @@ private:
         return true;
     }
 
-    /// @brief Advance cursor past ASCII whitespace characters.
+    /// @brief Advance cursor past bounded ASCII whitespace characters.
     /// @param cur Active cursor.
     static constexpr void skipWs(Cursor& cur) noexcept
     {
-        while (cur.pos < cur.bytes.size()) {
+        for (size_t step = 0U; (step < 64U) && (cur.pos < cur.bytes.size()); ++step) {
             const uint8_t c = cur.bytes[cur.pos];
             if ((c == ' ') || (c == '\t') || (c == '\r') || (c == '\n')) {
                 ++cur.pos;
@@ -246,7 +265,7 @@ private:
         if (!consumeChar(cur, '"')) {
             return ServiceManifestError::SyntaxError;
         }
-        while (cur.pos < cur.bytes.size()) {
+        for (size_t step = 0U; (step < cap) && (cur.pos < cur.bytes.size()); ++step) {
             const uint8_t ch = cur.bytes[cur.pos++];
             if (ch == '"') {
                 dst[outLen] = '\0';
@@ -260,7 +279,7 @@ private:
             }
             dst[outLen++] = static_cast<char>(ch);
         }
-        return ServiceManifestError::SyntaxError;
+        return (cur.pos < cur.bytes.size()) ? ServiceManifestError::BoundsExceeded : ServiceManifestError::SyntaxError;
     }
 
     /// @brief Read an object key string followed by `:`.
@@ -269,10 +288,9 @@ private:
     static constexpr ServiceManifestError readKeyColon(Cursor& cur, char* dst, size_t cap, size_t& outLen) noexcept
     {
         const ServiceManifestError rc = readString(cur, dst, cap, outLen);
-        if (rc != ServiceManifestError::Ok) {
-            return rc;
-        }
-        return consumeChar(cur, ':') ? ServiceManifestError::Ok : ServiceManifestError::SyntaxError;
+        return (rc != ServiceManifestError::Ok)
+            ? rc
+            : (consumeChar(cur, ':') ? ServiceManifestError::Ok : ServiceManifestError::SyntaxError);
     }
 
     /// @brief Read a non-negative 32-bit decimal integer literal.
@@ -284,11 +302,19 @@ private:
             return ServiceManifestError::SyntaxError;
         }
         uint64_t acc = 0ULL;
-        while ((cur.pos < cur.bytes.size()) && (cur.bytes[cur.pos] >= '0') && (cur.bytes[cur.pos] <= '9')) {
-            acc = (acc * 10ULL) + static_cast<uint64_t>(cur.bytes[cur.pos++] - '0');
+        for (size_t d = 0U; (d < 12U) && (cur.pos < cur.bytes.size()); ++d) {
+            const uint8_t ch = cur.bytes[cur.pos];
+            if ((ch < '0') || (ch > '9')) {
+                break;
+            }
+            ++cur.pos;
+            acc = (acc * 10ULL) + static_cast<uint64_t>(ch - '0');
             if (acc > 0xFFFFFFFFULL) {
                 return ServiceManifestError::BoundsExceeded;
             }
+        }
+        if ((cur.pos < cur.bytes.size()) && (cur.bytes[cur.pos] >= '0') && (cur.bytes[cur.pos] <= '9')) {
+            return ServiceManifestError::BoundsExceeded;
         }
         outVal = static_cast<uint32_t>(acc);
         return ServiceManifestError::Ok;
@@ -314,15 +340,14 @@ private:
     static constexpr ServiceManifestError readBool(Cursor& cur, bool& outVal) noexcept
     {
         skipWs(cur);
-        if ((cur.pos + 4U <= cur.bytes.size()) && (cur.bytes[cur.pos] == 't') && (cur.bytes[cur.pos + 1U] == 'r')
-            && (cur.bytes[cur.pos + 2U] == 'u') && (cur.bytes[cur.pos + 3U] == 'e')) {
+        const char* p    = static_cast<const char*>(static_cast<const void*>(cur.bytes.data() + cur.pos));
+        const size_t rem = cur.bytes.size() - cur.pos;
+        if ((rem >= 4U) && eq(victorios::types::StringView(p, 4U), "true", 4U)) {
             cur.pos += 4U;
             outVal = true;
             return ServiceManifestError::Ok;
         }
-        if ((cur.pos + 5U <= cur.bytes.size()) && (cur.bytes[cur.pos] == 'f') && (cur.bytes[cur.pos + 1U] == 'a')
-            && (cur.bytes[cur.pos + 2U] == 'l') && (cur.bytes[cur.pos + 3U] == 's')
-            && (cur.bytes[cur.pos + 4U] == 'e')) {
+        if ((rem >= 5U) && eq(victorios::types::StringView(p, 5U), "false", 5U)) {
             cur.pos += 5U;
             outVal = false;
             return ServiceManifestError::Ok;
@@ -338,12 +363,9 @@ private:
             outNibble = static_cast<uint8_t>(ch - '0');
             return true;
         }
-        if ((ch >= 'a') && (ch <= 'f')) {
-            outNibble = static_cast<uint8_t>(10U + static_cast<uint8_t>(ch - 'a'));
-            return true;
-        }
-        if ((ch >= 'A') && (ch <= 'F')) {
-            outNibble = static_cast<uint8_t>(10U + static_cast<uint8_t>(ch - 'A'));
+        const bool lower = (ch >= 'a') && (ch <= 'f');
+        if (lower || ((ch >= 'A') && (ch <= 'F'))) {
+            outNibble = static_cast<uint8_t>(10U + static_cast<uint8_t>(ch - (lower ? 'a' : 'A')));
             return true;
         }
         return false;
@@ -492,18 +514,9 @@ private:
     /// @param cur Active cursor. @param base Target base manifest. @return `ServiceManifestError::Ok` on success.
     static constexpr ServiceManifestError parsePledgeArray(Cursor& cur, AppManifest& base) noexcept
     {
-        static constexpr KeywordEntry kPledges[10] = {
-            { "stdio", 5U },
-            { "compute", 7U },
-            { "loopback", 8U },
-            { "net_client", 10U },
-            { "net_server", 10U },
-            { "fs_read", 7U },
-            { "fs_write", 8U },
-            { "exec", 4U },
-            { "ipc", 3U },
-            { "clock", 5U },
-        };
+        static constexpr KeywordEntry kPledges[10]
+            = { { "stdio", 5U }, { "compute", 7U }, { "loopback", 8U }, { "net_client", 10U }, { "net_server", 10U },
+                  { "fs_read", 7U }, { "fs_write", 8U }, { "exec", 4U }, { "ipc", 3U }, { "clock", 5U } };
         return parseArray(cur, kMaxListSteps, [&]() noexcept {
             uint8_t idx                   = 0U;
             const ServiceManifestError rc = readEnumIndex(cur, kPledges, 10U, idx);

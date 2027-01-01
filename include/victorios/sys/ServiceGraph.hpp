@@ -89,21 +89,23 @@ public:
     {
         m_resolved = false;
         if ((m_count >= kMaxServices) || (manifest.provideCount > kMaxServiceProvides)
-            || (manifest.requireCount > kMaxServiceRequires)) {
+            || (manifest.requireCount > kMaxServiceRequires) || (manifest.base.unveilCount > kMaxManifestUnveils)
+            || (manifest.base.socketCount > kMaxManifestSockets)) {
             m_lastErr = ServiceGraphError::CapacityExceeded;
             return m_lastErr;
         }
-        if ((manifest.base.name[0] == '\0') || cstrEq(manifest.base.name, "root", kMaxManifestNameLen)
-            || (findService(manifest.base.name) < m_count)) {
+        if ((manifest.base.name[0] == '\0') || cstrEqArr(manifest.base.name, "root")
+            || (findServiceArr(manifest.base.name) < m_count)) {
             m_lastErr = ServiceGraphError::DuplicateService;
             return m_lastErr;
         }
-        m_manifests[m_count]    = manifest;
-        m_confinements[m_count] = confinement;
-        m_parentIdx[m_count]    = kRootSupervisorIdx;
-        m_depMask[m_count]      = 0U;
-        ++m_count;
-        m_lastErr = ServiceGraphError::Ok;
+        const size_t slot = m_count;
+        copyManifest(slot, manifest);
+        copyConfinement(slot, confinement);
+        m_parentIdx[slot] = kRootSupervisorIdx;
+        m_depMask[slot]   = 0U;
+        m_count           = slot + 1U;
+        m_lastErr         = ServiceGraphError::Ok;
         return m_lastErr;
     }
 
@@ -114,7 +116,7 @@ public:
     {
         m_resolved = false;
         m_edgeCnt  = 0U;
-        for (size_t i = 0U; i < m_count; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
             m_parentIdx[i] = kRootSupervisorIdx;
             m_depMask[i]   = 0U;
         }
@@ -146,8 +148,20 @@ public:
         if (name == nullptr) {
             return m_count;
         }
-        for (size_t i = 0U; i < m_count; ++i) {
-            if (cstrEq(m_manifests[i].base.name, name, kMaxManifestNameLen)) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
+            bool match = false;
+            for (size_t k = 0U; k < kMaxManifestNameLen; ++k) {
+                const char lhs = m_manifests[i].base.name[k];
+                const char rhs = name[k];
+                if (lhs != rhs) {
+                    break;
+                }
+                if (lhs == '\0') {
+                    match = true;
+                    break;
+                }
+            }
+            if (match) {
                 return i;
             }
         }
@@ -241,11 +255,153 @@ public:
     }
 
 private:
-    /// @brief Compare two null-terminated ASCII strings safely within `maxLen` bytes.
-    /// @param a First string. @param b Second string. @param maxLen Maximum bytes scanned. @return True when equal.
-    static constexpr bool cstrEq(const char* a, const char* b, size_t maxLen) noexcept
+    /// @brief Copy one `ServiceManifest` into `m_manifests[slot]` without reference aliasing or `memcpy`.
+    /// @param slot Destination service index (`slot < kMaxServices`). @param src Source manifest.
+    void copyManifest(size_t slot, const ServiceManifest& src) noexcept
     {
-        for (size_t i = 0U; i < maxLen; ++i) {
+        for (size_t i = 0U; i < kMaxManifestNameLen; ++i) {
+            m_manifests[slot].base.name[i] = src.base.name[i];
+            if (src.base.name[i] == '\0') {
+                break;
+            }
+        }
+        m_manifests[slot].base.version     = src.base.version;
+        m_manifests[slot].base.pledgeMask  = src.base.pledgeMask;
+        m_manifests[slot].base.unveilCount = src.base.unveilCount;
+        for (size_t i = 0U; (i < kMaxManifestUnveils) && (i < src.base.unveilCount); ++i) {
+            for (size_t k = 0U; k < kMaxManifestPathLen; ++k) {
+                m_manifests[slot].base.unveils[i].path[k] = src.base.unveils[i].path[k];
+                if (src.base.unveils[i].path[k] == '\0') {
+                    break;
+                }
+            }
+            m_manifests[slot].base.unveils[i].rightsMask = src.base.unveils[i].rightsMask;
+        }
+        m_manifests[slot].base.socketCount = src.base.socketCount;
+        for (size_t i = 0U; (i < kMaxManifestSockets) && (i < src.base.socketCount); ++i) {
+            m_manifests[slot].base.sockets[i].protocol     = src.base.sockets[i].protocol;
+            m_manifests[slot].base.sockets[i].direction    = src.base.sockets[i].direction;
+            m_manifests[slot].base.sockets[i].port         = src.base.sockets[i].port;
+            m_manifests[slot].base.sockets[i].loopbackOnly = src.base.sockets[i].loopbackOnly;
+        }
+        copyServiceFields(slot, src);
+    }
+
+    /// @brief Copy one exported capability into `m_manifests[slot].provides[capIdx]`.
+    /// @param slot Destination service index. @param capIdx Export slot index. @param src Source capability.
+    void copyProvide(size_t slot, size_t capIdx, const ServiceCapability& src) noexcept
+    {
+        m_manifests[slot].provides[capIdx].kind = src.kind;
+        for (size_t i = 0U; i < kMaxServiceCapNameLen; ++i) {
+            m_manifests[slot].provides[capIdx].name[i] = src.name[i];
+            if (src.name[i] == '\0') {
+                break;
+            }
+        }
+        for (size_t i = 0U; i < kMaxManifestPathLen; ++i) {
+            m_manifests[slot].provides[capIdx].path[i] = src.path[i];
+            if (src.path[i] == '\0') {
+                break;
+            }
+        }
+        m_manifests[slot].provides[capIdx].port         = src.port;
+        m_manifests[slot].provides[capIdx].loopbackOnly = src.loopbackOnly;
+    }
+
+    /// @brief Copy one imported capability into `m_manifests[slot].requiredCaps[capIdx]`.
+    /// @param slot Destination service index. @param capIdx Import slot index. @param src Source capability.
+    void copyRequire(size_t slot, size_t capIdx, const ServiceCapability& src) noexcept
+    {
+        m_manifests[slot].requiredCaps[capIdx].kind = src.kind;
+        for (size_t i = 0U; i < kMaxServiceCapNameLen; ++i) {
+            m_manifests[slot].requiredCaps[capIdx].name[i] = src.name[i];
+            if (src.name[i] == '\0') {
+                break;
+            }
+        }
+        for (size_t i = 0U; i < kMaxManifestPathLen; ++i) {
+            m_manifests[slot].requiredCaps[capIdx].path[i] = src.path[i];
+            if (src.path[i] == '\0') {
+                break;
+            }
+        }
+        m_manifests[slot].requiredCaps[capIdx].port         = src.port;
+        m_manifests[slot].requiredCaps[capIdx].loopbackOnly = src.loopbackOnly;
+    }
+
+    /// @brief Copy one `ConfinementBundle` into `m_confinements[slot]` without synthetic `memcpy`.
+    /// @param slot Destination service index. @param src Source bundle.
+    void copyConfinement(size_t slot, const ConfinementBundle& src) noexcept
+    {
+        m_confinements[slot].pledge.allowedMask      = src.pledge.allowedMask;
+        m_confinements[slot].pledge.capRightsCeiling = src.pledge.capRightsCeiling;
+        m_confinements[slot].pledge.locked           = src.pledge.locked;
+        m_confinements[slot].unveilRuleCount         = src.unveilRuleCount;
+        m_confinements[slot].socketRuleCount         = src.socketRuleCount;
+        m_confinements[slot].lockOnStart             = src.lockOnStart;
+    }
+
+    /// @brief Copy version-two service metadata and capability arrays into `m_manifests[slot]`.
+    /// @param slot Destination service index. @param src Source manifest.
+    void copyServiceFields(size_t slot, const ServiceManifest& src) noexcept
+    {
+        m_manifests[slot].manifestVersion = src.manifestVersion;
+        for (size_t i = 0U; i < kMaxServiceBinaryPathLen; ++i) {
+            m_manifests[slot].binaryPath[i] = src.binaryPath[i];
+            if (src.binaryPath[i] == '\0') {
+                break;
+            }
+        }
+        m_manifests[slot].hasDigest = src.hasDigest;
+        if (src.hasDigest) {
+            for (size_t i = 0U; i < kServiceDigestBytes; ++i) {
+                m_manifests[slot].binaryDigest[i] = src.binaryDigest[i];
+            }
+        }
+        for (size_t i = 0U; i < kMaxManifestNameLen; ++i) {
+            m_manifests[slot].supervisorName[i] = src.supervisorName[i];
+            if (src.supervisorName[i] == '\0') {
+                break;
+            }
+        }
+        m_manifests[slot].tier               = src.tier;
+        m_manifests[slot].criticality        = src.criticality;
+        m_manifests[slot].strategy           = src.strategy;
+        m_manifests[slot].readinessMode      = src.readinessMode;
+        m_manifests[slot].readinessTimeoutMs = src.readinessTimeoutMs;
+        m_manifests[slot].stdioMode          = src.stdioMode;
+        m_manifests[slot].maxRestarts        = src.maxRestarts;
+        m_manifests[slot].baseBackoffMs      = src.baseBackoffMs;
+        m_manifests[slot].provideCount       = src.provideCount;
+        for (size_t i = 0U; (i < kMaxServiceProvides) && (i < src.provideCount); ++i) {
+            copyProvide(slot, i, src.provides[i]);
+        }
+        m_manifests[slot].requireCount = src.requireCount;
+        for (size_t i = 0U; (i < kMaxServiceRequires) && (i < src.requireCount); ++i) {
+            copyRequire(slot, i, src.requiredCaps[i]);
+        }
+    }
+
+    /// @brief Find the zero-based index of a registered service from a fixed-capacity name array.
+    /// @param name Fixed-capacity service name buffer.
+    /// @return Service index in `[0, m_count)`, or `m_count` when absent.
+    size_t findServiceArr(const char (&name)[kMaxManifestNameLen]) const noexcept
+    {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
+            if (cstrEqArr(m_manifests[i].base.name, name)) {
+                return i;
+            }
+        }
+        return m_count;
+    }
+
+    /// @brief Compare two fixed-capacity null-terminated ASCII arrays without pointer decay.
+    /// @tparam N Capacity of `a`. @tparam M Capacity of `b`.
+    /// @param a First string buffer. @param b Second string buffer. @return True when equal.
+    template <size_t N, size_t M> static constexpr bool cstrEqArr(const char (&a)[N], const char (&b)[M]) noexcept
+    {
+        constexpr size_t kLimit = (N < M) ? N : M;
+        for (size_t i = 0U; i < kLimit; ++i) {
             if (a[i] != b[i]) {
                 return false;
             }
@@ -264,12 +420,12 @@ private:
             return false;
         }
         if ((a.kind == ServiceCapKind::TcpSocket) || (a.kind == ServiceCapKind::UdpSocket)) {
-            return (a.port == b.port) || cstrEq(a.name, b.name, kMaxServiceCapNameLen);
+            return (a.port == b.port) || cstrEqArr(a.name, b.name);
         }
         if ((a.kind == ServiceCapKind::UnixSocket) || (a.kind == ServiceCapKind::VfsPath)) {
-            return cstrEq(a.path, b.path, kMaxManifestPathLen);
+            return cstrEqArr(a.path, b.path);
         }
-        return cstrEq(a.name, b.name, kMaxServiceCapNameLen);
+        return cstrEqArr(a.name, b.name);
     }
 
     /// @brief Check whether an exported capability `prov` satisfies a required import `req`.
@@ -280,20 +436,20 @@ private:
             return false;
         }
         if ((req.kind == ServiceCapKind::TcpSocket) || (req.kind == ServiceCapKind::UdpSocket)) {
-            return (req.port == prov.port) && cstrEq(req.name, prov.name, kMaxServiceCapNameLen);
+            return (req.port == prov.port) && cstrEqArr(req.name, prov.name);
         }
         if ((req.kind == ServiceCapKind::UnixSocket) || (req.kind == ServiceCapKind::VfsPath)) {
-            return cstrEq(req.path, prov.path, kMaxManifestPathLen);
+            return cstrEqArr(req.path, prov.path);
         }
-        return cstrEq(req.name, prov.name, kMaxServiceCapNameLen);
+        return cstrEqArr(req.name, prov.name);
     }
 
     /// @brief Verify no two exported capabilities collide across all services.
     /// @return `ServiceGraphError::Ok` or `DuplicateCapability`.
     ServiceGraphError checkCapabilityUniqueness() const noexcept
     {
-        for (size_t i = 0U; i < m_count; ++i) {
-            for (size_t p = 0U; p < m_manifests[i].provideCount; ++p) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
+            for (size_t p = 0U; (p < kMaxServiceProvides) && (p < m_manifests[i].provideCount); ++p) {
                 if (hasConflictingExport(i, p)) {
                     return ServiceGraphError::DuplicateCapability;
                 }
@@ -307,9 +463,9 @@ private:
     bool hasConflictingExport(size_t svcIdx, size_t capIdx) const noexcept
     {
         const ServiceCapability& cur = m_manifests[svcIdx].provides[capIdx];
-        for (size_t j = svcIdx; j < m_count; ++j) {
+        for (size_t j = svcIdx; (j < kMaxServices) && (j < m_count); ++j) {
             const size_t start = (j == svcIdx) ? (capIdx + 1U) : 0U;
-            for (size_t q = start; q < m_manifests[j].provideCount; ++q) {
+            for (size_t q = start; (q < kMaxServiceProvides) && (q < m_manifests[j].provideCount); ++q) {
                 if (capabilitiesConflict(cur, m_manifests[j].provides[q])) {
                     return true;
                 }
@@ -322,8 +478,8 @@ private:
     /// @return `ServiceGraphError::Ok` or resolution/overflow/cycle error.
     ServiceGraphError resolveCapabilityEdges() noexcept
     {
-        for (size_t c = 0U; c < m_count; ++c) {
-            for (size_t r = 0U; r < m_manifests[c].requireCount; ++r) {
+        for (size_t c = 0U; (c < kMaxServices) && (c < m_count); ++c) {
+            for (size_t r = 0U; (r < kMaxServiceRequires) && (r < m_manifests[c].requireCount); ++r) {
                 const ServiceGraphError err = bindOneRequirement(c, r);
                 if (err != ServiceGraphError::Ok) {
                     return err;
@@ -338,8 +494,8 @@ private:
     ServiceGraphError bindOneRequirement(size_t consumerIdx, size_t reqIdx) noexcept
     {
         const ServiceCapability& req = m_manifests[consumerIdx].requiredCaps[reqIdx];
-        for (size_t p = 0U; p < m_count; ++p) {
-            for (size_t k = 0U; k < m_manifests[p].provideCount; ++k) {
+        for (size_t p = 0U; (p < kMaxServices) && (p < m_count); ++p) {
+            for (size_t k = 0U; (k < kMaxServiceProvides) && (k < m_manifests[p].provideCount); ++k) {
                 if (!capabilitySatisfies(req, m_manifests[p].provides[k])) {
                     continue;
                 }
@@ -349,8 +505,11 @@ private:
                 if (m_edgeCnt >= kMaxDependencyEdges) {
                     return ServiceGraphError::EdgeOverflow;
                 }
-                m_edges[m_edgeCnt++] = ServiceEdge { static_cast<uint8_t>(consumerIdx), static_cast<uint8_t>(p),
-                    static_cast<uint8_t>(reqIdx), static_cast<uint8_t>(k) };
+                m_edges[m_edgeCnt].consumerIdx = static_cast<uint8_t>(consumerIdx);
+                m_edges[m_edgeCnt].providerIdx = static_cast<uint8_t>(p);
+                m_edges[m_edgeCnt].requireIdx  = static_cast<uint8_t>(reqIdx);
+                m_edges[m_edgeCnt].provideIdx  = static_cast<uint8_t>(k);
+                ++m_edgeCnt;
                 m_depMask[consumerIdx] |= (1U << static_cast<unsigned int>(p));
                 return ServiceGraphError::Ok;
             }
@@ -362,12 +521,12 @@ private:
     /// @return `ServiceGraphError::Ok` or tree/confinement error.
     ServiceGraphError resolveSupervisionTree() noexcept
     {
-        for (size_t i = 0U; i < m_count; ++i) {
-            if (cstrEq(m_manifests[i].supervisorName, "root", kMaxManifestNameLen)) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
+            if (cstrEqArr(m_manifests[i].supervisorName, "root")) {
                 m_parentIdx[i] = kRootSupervisorIdx;
                 continue;
             }
-            const size_t parent = findService(m_manifests[i].supervisorName);
+            const size_t parent = findServiceArr(m_manifests[i].supervisorName);
             if (parent >= m_count) {
                 return ServiceGraphError::UnknownSupervisor;
             }
@@ -387,11 +546,11 @@ private:
     /// @return `ServiceGraphError::Ok`, `CycleDetected`, or `DepthExceeded`.
     ServiceGraphError checkSupervisionDepth() const noexcept
     {
-        for (size_t i = 0U; i < m_count; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
             uint32_t visited = (1U << static_cast<unsigned int>(i));
             uint8_t cur      = m_parentIdx[i];
             size_t depth     = 1U;
-            while (cur != kRootSupervisorIdx) {
+            while ((cur != kRootSupervisorIdx) && (cur < kMaxServices)) {
                 const uint32_t curBit = (1U << static_cast<unsigned int>(cur));
                 if ((visited & curBit) != 0U) {
                     return ServiceGraphError::CycleDetected;
@@ -412,12 +571,12 @@ private:
     ServiceGraphError computeTopologicalOrder() noexcept
     {
         uint32_t pendingMask = 0U;
-        for (size_t i = 0U; i < m_count; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
             pendingMask |= (1U << static_cast<unsigned int>(i));
         }
         uint32_t placedMask = 0U;
         size_t placedCount  = 0U;
-        for (size_t round = 0U; round < m_count; ++round) {
+        for (size_t round = 0U; (round < kMaxServices) && (round < m_count); ++round) {
             const size_t next = pickNextReadyService(pendingMask, placedMask);
             if (next >= m_count) {
                 return ServiceGraphError::CycleDetected;
@@ -427,7 +586,7 @@ private:
             placedMask |= bit;
             m_startOrder[placedCount++] = static_cast<uint8_t>(next);
         }
-        for (size_t i = 0U; i < m_count; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
             m_shutdownOrder[i] = m_startOrder[m_count - 1U - i];
         }
         return ServiceGraphError::Ok;
@@ -438,7 +597,7 @@ private:
     /// @return Selected service index, or `m_count` when none is ready.
     size_t pickNextReadyService(uint32_t pendingMask, uint32_t placedMask) const noexcept
     {
-        for (size_t i = 0U; i < m_count; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < m_count); ++i) {
             const uint32_t bit = (1U << static_cast<unsigned int>(i));
             if (((pendingMask & bit) != 0U) && ((m_depMask[i] & ~placedMask) == 0U)) {
                 return i;

@@ -25,7 +25,9 @@ public:
     /// @brief Zero internal key and chaining value state on destruction.
     ~Blake3Hasher() noexcept
     {
-        clear();
+        if (dirty_) {
+            clear();
+        }
     }
 
     /// @brief Deleted copy constructor preventing duplication of keyed state.
@@ -40,6 +42,7 @@ public:
     /// @brief Reset the hasher for standard unkeyed `BLAKE3` hashing.
     void init() noexcept
     {
+        dirty_ = true;
         for (size_t i = 0U; i < 8U; ++i)
             keyWords_[i] = kIv[i];
         flags_ = 0U;
@@ -51,6 +54,7 @@ public:
     /// @param key 32-byte secret key.
     void initKeyed(const uint8_t key[kBlake3KeyBytes]) noexcept
     {
+        dirty_ = true;
         for (size_t i = 0U; i < 8U; ++i)
             keyWords_[i] = ChaCha20Block::loadLe32(key + (i * 4U));
         flags_ = kFlagKeyedHash;
@@ -62,6 +66,7 @@ public:
     /// @param input Input byte span.
     void update(victorios::types::Span<const uint8_t> input) noexcept
     {
+        dirty_        = true;
         size_t offset = 0U;
         while (offset < input.size()) {
             if (chunkBytes() == kChunkLen) {
@@ -131,15 +136,20 @@ public:
     /// @brief Zero all internal key, buffer, and Merkle stack bytes.
     void clear() noexcept
     {
+        const size_t stackDepth = (maxStackLen_ <= 54U) ? maxStackLen_ : 54U;
         ChaCha20Block::wipeSecret(cv_, sizeof(cv_));
         ChaCha20Block::wipeSecret(keyWords_, sizeof(keyWords_));
         ChaCha20Block::wipeSecret(block_, sizeof(block_));
-        ChaCha20Block::wipeSecret(cvStack_, sizeof(cvStack_));
+        if (stackDepth > 0U) {
+            ChaCha20Block::wipeSecret(cvStack_, stackDepth * sizeof(cvStack_[0]));
+        }
         blockLen_         = 0U;
         blocksCompressed_ = 0U;
         chunkCounter_     = 0ULL;
         stackLen_         = 0U;
+        maxStackLen_      = 0U;
         flags_            = 0U;
+        dirty_            = false;
     }
 
 private:
@@ -297,6 +307,9 @@ private:
             for (size_t i = 0U; i < 8U; ++i)
                 cvStack_[stackLen_][i] = newCv[i];
             ++stackLen_;
+            if (stackLen_ > maxStackLen_) {
+                maxStackLen_ = stackLen_;
+            }
         }
     }
 
@@ -318,6 +331,10 @@ private:
     uint32_t cvStack_[54][8] {};
     /// @brief Active depth of `cvStack_`.
     size_t stackLen_ { 0U };
+    /// @brief Highest depth written into `cvStack_` since the last `clear()`.
+    size_t maxStackLen_ { 0U };
+    /// @brief True when internal key, buffer, or chaining state requires zeroing.
+    bool dirty_ { true };
 };
 
 /// @brief Compute an unkeyed 32-byte `BLAKE3` digest.

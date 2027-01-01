@@ -137,7 +137,10 @@ public:
     void reset() noexcept
     {
         for (size_t i = 0U; i < kMaxGenerations; ++i) {
-            m_generations[i] = ServiceGenerationSnapshot {};
+            m_generations[i].generationId = 0U;
+            m_generations[i].serviceCount = 0U;
+            m_generations[i].committed    = false;
+            m_generations[i].knownGood    = false;
         }
         m_genCount       = 0U;
         m_activeGenSlot  = 0U;
@@ -160,7 +163,7 @@ public:
         victorios::crypto::Blake3Hasher hasher;
         hasher.init();
         const size_t count = graph.serviceCount();
-        for (size_t pos = 0U; pos < count; ++pos) {
+        for (size_t pos = 0U; (pos < kMaxServices) && (pos < count); ++pos) {
             const size_t idx           = static_cast<size_t>(graph.startOrderAt(pos));
             const ServiceManifest& svc = graph.serviceAt(idx);
             hashManifestFields(hasher, svc, graph.parentOf(idx), graph.dependencyMaskOf(idx));
@@ -186,11 +189,9 @@ public:
             return false;
         }
         const size_t targetSlot = allocateNextGenerationSlot();
-        ServiceGenerationSnapshot snap {};
-        populateSnapshot(graph, generationId, digest, snap);
-        m_generations[targetSlot] = snap;
-        m_activeGenSlot           = targetSlot;
-        m_emergencyShell          = false;
+        populateSnapshot(graph, generationId, digest, targetSlot);
+        m_activeGenSlot  = targetSlot;
+        m_emergencyShell = false;
         resetRuntimeSlots();
         if (outDigest != nullptr) {
             for (size_t i = 0U; i < victorios::crypto::kBlake3OutBytes; ++i) {
@@ -209,7 +210,7 @@ public:
             return false;
         }
         ServiceGenerationSnapshot& active = m_generations[m_activeGenSlot];
-        for (size_t i = 0U; i < active.serviceCount; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < active.serviceCount); ++i) {
             if ((active.entries[i].criticality == ServiceCriticality::Critical)
                 && (m_slots[i].state != ManagedServiceState::Ready)) {
                 return false;
@@ -477,23 +478,35 @@ private:
         return (ticks == 0ULL) ? 1ULL : ticks;
     }
 
+    /// @brief Feed one length-prefixed null-terminated string into a `BLAKE3` hasher.
+    /// @tparam N Static capacity of `text`. @param hasher Active `BLAKE3` hasher. @param text Null-terminated buffer.
+    template <size_t N>
+    static void hashBoundedString(victorios::crypto::Blake3Hasher& hasher, const char (&text)[N]) noexcept
+    {
+        uint8_t bytes[N] {};
+        size_t len = 0U;
+        while ((len < N) && (text[len] != '\0')) {
+            bytes[len] = static_cast<uint8_t>(text[len]);
+            ++len;
+        }
+        const uint8_t lenTag = static_cast<uint8_t>(len & 0xFFU);
+        hasher.update(victorios::types::Span<const uint8_t>(&lenTag, 1U));
+        if (len > 0U) {
+            hasher.update(victorios::types::Span<const uint8_t>(bytes, len));
+        }
+    }
+
     /// @brief Feed one service manifest's immutable fields into a `BLAKE3` hasher.
     /// @param hasher Active `BLAKE3` hasher. @param svc Manifest. @param parentIdx Parent index. @param depMask Dep
     /// mask.
     static void hashManifestFields(victorios::crypto::Blake3Hasher& hasher, const ServiceManifest& svc,
         uint8_t parentIdx, uint32_t depMask) noexcept
     {
-        uint8_t nameBytes[kMaxManifestNameLen] {};
-        for (size_t i = 0U; i < kMaxManifestNameLen; ++i) {
-            nameBytes[i] = static_cast<uint8_t>(svc.base.name[i]);
+        hashBoundedString(hasher, svc.base.name);
+        hashBoundedString(hasher, svc.binaryPath);
+        if (svc.hasDigest) {
+            hasher.update(victorios::types::Span<const uint8_t>(svc.binaryDigest, kServiceDigestBytes));
         }
-        hasher.update(victorios::types::Span<const uint8_t>(nameBytes, kMaxManifestNameLen));
-        uint8_t binBytes[kMaxServiceBinaryPathLen] {};
-        for (size_t i = 0U; i < kMaxServiceBinaryPathLen; ++i) {
-            binBytes[i] = static_cast<uint8_t>(svc.binaryPath[i]);
-        }
-        hasher.update(victorios::types::Span<const uint8_t>(binBytes, kMaxServiceBinaryPathLen));
-        hasher.update(victorios::types::Span<const uint8_t>(svc.binaryDigest, kServiceDigestBytes));
         const uint8_t meta[12] {
             static_cast<uint8_t>(svc.tier),
             static_cast<uint8_t>(svc.criticality),
@@ -522,7 +535,15 @@ private:
     void resetRuntimeSlots() noexcept
     {
         for (size_t i = 0U; i < kMaxServices; ++i) {
-            m_slots[i] = ServiceRuntimeSlot {};
+            m_slots[i].state             = ManagedServiceState::Stopped;
+            m_slots[i].primaryPid        = 0ULL;
+            m_slots[i].standbyPid        = 0ULL;
+            m_slots[i].standbyReady      = false;
+            m_slots[i].restartCount      = 0U;
+            m_slots[i].startTick         = 0ULL;
+            m_slots[i].nextRestartTick   = 0ULL;
+            m_slots[i].drainDeadlineTick = 0ULL;
+            m_slots[i].lastExitCode      = 0LL;
         }
     }
 
@@ -532,7 +553,10 @@ private:
     {
         if (hasActiveGeneration() && ((m_activeGenSlot + 1U) < m_genCount)) {
             for (size_t i = m_activeGenSlot + 1U; i < m_genCount; ++i) {
-                m_generations[i] = ServiceGenerationSnapshot {};
+                m_generations[i].generationId = 0U;
+                m_generations[i].serviceCount = 0U;
+                m_generations[i].committed    = false;
+                m_generations[i].knownGood    = false;
             }
             m_genCount = m_activeGenSlot + 1U;
         }
@@ -545,41 +569,47 @@ private:
         return kMaxGenerations - 1U;
     }
 
-    /// @brief Copy projected service descriptors and schedules from `graph` into `snap`.
+    /// @brief Copy projected service descriptors and schedules from `graph` into `m_generations[slot]`.
     /// @param graph Resolved service graph. @param generationId Generation ID. @param digest `BLAKE3` digest. @param
-    /// snap Target snapshot.
-    static void populateSnapshot(const ServiceGraph& graph, uint32_t generationId,
-        const uint8_t digest[victorios::crypto::kBlake3OutBytes], ServiceGenerationSnapshot& snap) noexcept
+    /// slot Target slot index.
+    void populateSnapshot(const ServiceGraph& graph, uint32_t generationId,
+        const uint8_t digest[victorios::crypto::kBlake3OutBytes], size_t slot) noexcept
     {
-        snap.generationId = generationId;
-        snap.serviceCount = graph.serviceCount();
-        snap.committed    = true;
-        snap.knownGood    = false;
+        m_generations[slot].generationId = generationId;
+        const size_t count               = graph.serviceCount();
         for (size_t i = 0U; i < victorios::crypto::kBlake3OutBytes; ++i) {
-            snap.digest[i] = digest[i];
+            m_generations[slot].digest[i] = digest[i];
         }
-        for (size_t i = 0U; i < snap.serviceCount; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < count); ++i) {
             const ServiceManifest& svc = graph.serviceAt(i);
-            GenerationServiceEntry& e  = snap.entries[i];
             for (size_t k = 0U; k < kMaxManifestNameLen; ++k) {
-                e.name[k] = svc.base.name[k];
+                m_generations[slot].entries[i].name[k] = svc.base.name[k];
+                if (svc.base.name[k] == '\0') {
+                    break;
+                }
             }
-            e.parentIdx           = graph.parentOf(i);
-            e.depMask             = graph.dependencyMaskOf(i);
-            e.tier                = svc.tier;
-            e.criticality         = svc.criticality;
-            e.strategy            = svc.strategy;
-            e.readinessMode       = svc.readinessMode;
-            e.readinessTimeoutMs  = svc.readinessTimeoutMs;
-            e.stdioMode           = svc.stdioMode;
-            e.maxRestarts         = svc.maxRestarts;
-            e.baseBackoffMs       = svc.baseBackoffMs;
-            snap.startOrder[i]    = graph.startOrderAt(i);
-            snap.shutdownOrder[i] = graph.shutdownOrderAt(i);
+            m_generations[slot].entries[i].parentIdx          = graph.parentOf(i);
+            m_generations[slot].entries[i].depMask            = graph.dependencyMaskOf(i);
+            m_generations[slot].entries[i].tier               = svc.tier;
+            m_generations[slot].entries[i].criticality        = svc.criticality;
+            m_generations[slot].entries[i].strategy           = svc.strategy;
+            m_generations[slot].entries[i].readinessMode      = svc.readinessMode;
+            m_generations[slot].entries[i].readinessTimeoutMs = svc.readinessTimeoutMs;
+            m_generations[slot].entries[i].stdioMode          = svc.stdioMode;
+            m_generations[slot].entries[i].maxRestarts        = svc.maxRestarts;
+            m_generations[slot].entries[i].baseBackoffMs      = svc.baseBackoffMs;
+            m_generations[slot].startOrder[i]                 = graph.startOrderAt(i);
+            m_generations[slot].shutdownOrder[i]              = graph.shutdownOrderAt(i);
         }
-        for (size_t rank = 0U; rank < snap.serviceCount; ++rank) {
-            snap.entries[snap.startOrder[rank]].startRank = static_cast<uint8_t>(rank);
+        for (size_t rank = 0U; (rank < kMaxServices) && (rank < count); ++rank) {
+            const size_t svcIdx = static_cast<size_t>(graph.startOrderAt(rank));
+            if (svcIdx < kMaxServices) {
+                m_generations[slot].entries[svcIdx].startRank = static_cast<uint8_t>(rank);
+            }
         }
+        m_generations[slot].serviceCount = count;
+        m_generations[slot].committed    = true;
+        m_generations[slot].knownGood    = false;
     }
 
     /// @brief Locate the most recent older generation slot preferring `knownGood` snapshots.
@@ -608,7 +638,7 @@ private:
     {
         uint32_t mask      = 0U;
         const size_t count = activeSnapshot().serviceCount;
-        for (size_t i = 0U; i < count; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < count); ++i) {
             if (m_slots[i].state == ManagedServiceState::Ready) {
                 mask |= (1U << static_cast<unsigned int>(i));
             }
@@ -696,7 +726,7 @@ private:
             return;
         }
         const uint8_t faultRank = snap.entries[faultIdx].startRank;
-        for (size_t i = 0U; i < snap.serviceCount; ++i) {
+        for (size_t i = 0U; (i < kMaxServices) && (i < snap.serviceCount); ++i) {
             if ((i == faultIdx) || (snap.entries[i].parentIdx != parent)) {
                 continue;
             }
@@ -734,9 +764,9 @@ private:
     {
         uint32_t stoppedMask                  = (1U << static_cast<unsigned int>(failedIdx));
         const ServiceGenerationSnapshot& snap = activeSnapshot();
-        for (size_t pos = 0U; pos < snap.serviceCount; ++pos) {
+        for (size_t pos = 0U; (pos < kMaxServices) && (pos < snap.serviceCount); ++pos) {
             const size_t idx = static_cast<size_t>(snap.startOrder[pos]);
-            if ((snap.entries[idx].depMask & stoppedMask) == 0U) {
+            if ((idx >= kMaxServices) || ((snap.entries[idx].depMask & stoppedMask) == 0U)) {
                 continue;
             }
             stoppedMask |= (1U << static_cast<unsigned int>(idx));

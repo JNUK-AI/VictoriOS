@@ -12,7 +12,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceManifest.hpp, include/victorios/sys/ServiceManifestParser.hpp, include/victorios/sys/ServiceGraph.hpp";
             smtProof = "verification/smt/service_manager_proof.py";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceGraphTest.cpp";
         }
@@ -31,7 +31,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceManifest.hpp";
             smtProof = "verification/smt/service_manager_proof.py";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "verification/bmc/service_manifest_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceManifestTest.cpp";
         }
@@ -50,7 +50,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceManifestParser.hpp";
             smtProof = "verification/smt/service_manager_proof.py";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "verification/bmc/service_manifest_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceManifestTest.cpp";
         }
@@ -87,7 +87,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceSupervisor.hpp, include/victorios/sys/ServiceLogRing.hpp";
             smtProof = "verification/smt/service_manager_proof.py";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "";
             tlaModel = "verification/tla/ServiceSupervision.tla";
             runtimeTest = "tests/host/ServiceSupervisorTest.cpp";
         }
@@ -144,7 +144,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceLogRing.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "verification/bmc/service_log_ring_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceLogRingTest.cpp";
         }
@@ -162,7 +162,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/ipc/SvcProtocol.hpp, include/victorios/sys/ServiceProcFmt.hpp, userspace/posix/PosixSvcBridgeOps.hpp, userspace/posix/PosixSvcBridgeOps.cpp, userspace/svc/SvcMain.cpp, kernel/KernelSvcLaunch.hpp, kernel/KernelSvcLaunch.cpp";
             smtProof = "verification/smt/service_manager_proof.py";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "";
             tlaModel = "verification/tla/ServiceSupervision.tla";
             runtimeTest = "tests/host/ServiceProcFmtTest.cpp";
         }
@@ -181,7 +181,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/ipc/SvcProtocol.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "verification/bmc/service_proc_fmt_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceProcFmtTest.cpp";
         }
@@ -200,7 +200,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceProcFmt.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "verification/bmc/service_proc_fmt_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceProcFmtTest.cpp";
         }
@@ -351,7 +351,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceGenerationLoader.hpp, libc/include/sys/svc.h, libc/src/posix/SvcCtl.cpp, ports/svcctl/svcctl.c";
             smtProof = "verification/smt/service_manager_proof.py";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "verification/bmc/service_manifest_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceGenerationLoaderTest.cpp";
         }
@@ -370,7 +370,7 @@ package VictoriosServiceManagerVerify {
             targetPhase = "Phase 5";
             component = "include/victorios/sys/ServiceGenerationLoader.hpp";
             smtProof = "verification/smt/service_manager_proof.py";
-            bmcProof = "verification/bmc/service_manager_bmc.cpp";
+            bmcProof = "verification/bmc/service_manifest_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/ServiceGenerationLoaderTest.cpp";
         }

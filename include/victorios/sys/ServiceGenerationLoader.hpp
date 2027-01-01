@@ -92,7 +92,7 @@ private:
     static constexpr size_t skipLeadingSpace(victorios::types::Span<const uint8_t> input) noexcept
     {
         size_t pos = 0U;
-        while (pos < input.size()) {
+        for (size_t step = 0U; (step < 64U) && (pos < input.size()); ++step) {
             const uint8_t c = input[pos];
             if ((c == ' ') || (c == '\t') || (c == '\r') || (c == '\n')) {
                 ++pos;

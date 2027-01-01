@@ -344,16 +344,12 @@ private:
     {
         if (literal == nullptr)
             return false;
-        size_t len = 0U;
-        while (literal[len] != '\0')
-            ++len;
-        if (view.size() != len)
-            return false;
-        for (size_t i = 0U; i < len; ++i) {
-            if (view[i] != literal[i])
+        const size_t expected = view.size();
+        for (size_t i = 0U; i < expected; ++i) {
+            if ((literal[i] == '\0') || (view[i] != literal[i]))
                 return false;
         }
-        return true;
+        return literal[expected] == '\0';
     }
 
     /// @brief Convert a byte sub-range of `text` to a `StringView`.

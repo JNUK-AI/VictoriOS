@@ -31,6 +31,10 @@ Configure the project with Clang, CMake, and Ninja:
 cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang
 ```
 
+The `CMake` preflight checks `verification/toolchain.lock`, which pins Fedora 44 via `${VANGUARD_TOOLS_DIR}` (default `.cache/verify-tools`).
+On non-pinned hosts, pass `-DVICTORIOS_SKIP_ENV_CHECK=ON` for local builds and use `tools/ci_container.py` for authoritative containerised verification.
+When running `tools/vanguard/scripts/provision_tools.py` for VictoriOS, pass `--tools-dir .cache/verify-tools` so tools do not land in the submodule cache.
+
 ### Library-only verification
 
 Use this workflow when only libraries under `userspace/libs/` change, including their tests, models, proofs and documentation.

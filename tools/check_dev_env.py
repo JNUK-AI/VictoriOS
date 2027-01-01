@@ -115,8 +115,9 @@ def _resolve_tools_dir(repo_root: pathlib.Path) -> pathlib.Path:
 def _resolve_lock_path(repo_root: pathlib.Path, raw: object, tools_env: str, tools_dir: str) -> pathlib.Path:
     """Expand an optional `tools_dir_env` placeholder and resolve a lock-file path."""
     raw_str = str(raw)
-    if tools_env and tools_dir:
-        raw_str = raw_str.replace(f"${{{tools_env}}}", tools_dir)
+    if tools_env:
+        effective_dir = tools_dir.strip() or str(repo_root / ".cache" / "verify-tools")
+        raw_str = raw_str.replace(f"${{{tools_env}}}", effective_dir)
     target = pathlib.Path(raw_str)
     return target if target.is_absolute() else repo_root / target
 
@@ -139,11 +140,13 @@ def _check_toolchain_lock(repo_root: pathlib.Path) -> list[str]:
             continue
         for key in _LOCK_PATH_KEYS:
             raw = entry.get(key)
-            if raw and not _resolve_lock_path(repo_root, raw, tools_env, effective_dir).exists():
-                issues.append(f"toolchain.lock '{tool_name}.{key}' missing: {raw}")
-    if not (tools_dir / "bin" / "clang-format").is_file():
-        if shutil.which("clang-format") is None:
-            issues.append("missing clang-format (install clang-format or populate .cache/verify-tools/bin/)")
+            if not raw:
+                continue
+            resolved = _resolve_lock_path(repo_root, raw, tools_env, effective_dir)
+            if not resolved.exists():
+                issues.append(f"toolchain.lock '{tool_name}.{key}' missing: {resolved}")
+    if not (tools_dir / "bin" / "clang-format").is_file() and shutil.which("clang-format") is None:
+        issues.append("missing clang-format (install clang-format or populate .cache/verify-tools/bin/)")
     return issues
 
 
@@ -219,6 +222,16 @@ def _format_summary(report: dict[str, Any]) -> str:
         lines.append("       Remediate: python3 tools/vanguard/vanguard.py install-hooks .")
     for issue in report["required_issues"]:
         lines.append(f"[FAIL] {issue}")
+    if any(issue.startswith("toolchain.lock ") for issue in report["required_issues"]):
+        lines.append(
+            "       Remediate (pinned CI container): python3 tools/ci_container.py ctest --build-dir /tmp/victorios-build-ci"
+        )
+        lines.append(
+            "       Remediate (local host tools): set VANGUARD_TOOLS_DIR or provision into .cache/verify-tools"
+        )
+        lines.append(
+            "       Remediate (bypass CMake preflight on non-pinned host): pass -DVICTORIOS_SKIP_ENV_CHECK=ON"
+        )
     if report["missing_packages"]:
         pkg_str = " ".join(report["missing_packages"])
         if sys.platform == "darwin":

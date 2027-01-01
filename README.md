@@ -144,6 +144,16 @@ VictoriOS is an assurance-focused reference OS, not a general-purpose desktop di
 
 Install host tools: `clang`, `clang++`, `lld-link`, `ld.lld`, `g++`, `gcov`, `cmake`, `ninja`, `gtest`, `clang-format`, `doxygen`, `qemu-system-x86_64`, `edk2-ovmf`, `dosfstools`, `mtools`, `python3`, and `curl`.
 
+The [toolchain.lock](verification/toolchain.lock) file pins the Fedora 44 container toolchain (`Clang` 22, `Python` 3.14, `syster`, `Z3`, `TLC`, and `ESBMC`).
+Its `${VANGUARD_TOOLS_DIR}` placeholder defaults to `.cache/verify-tools`.
+Run authoritative full gates inside the pinned `Podman` container with `python3 tools/ci_container.py ctest --build-dir /tmp/victorios-build-ci` (see [docs/quality-gates.md](docs/quality-gates.md)).
+On non-pinned hosts (such as Debian), pass `-DVICTORIOS_SKIP_ENV_CHECK=ON` to configure local builds.
+To provision local formal tools into VictoriOS instead of the submodule, run:
+
+```bash
+python3 tools/vanguard/scripts/provision_tools.py --tools-dir .cache/verify-tools
+```
+
 Configure, build, and run all `13` CMake Test (`CTest`) quality gates (see [docs/quality-gates.md](docs/quality-gates.md)):
 
 ```bash

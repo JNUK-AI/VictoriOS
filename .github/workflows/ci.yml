@@ -57,8 +57,10 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
           podman pull "${IMAGE_REF}"
 
-      - name: Run ci_container unit tests
-        run: python3 -m unittest discover -s tests/ci -p test_ci_container.py -v
+      - name: Run host CI unit tests
+        run: |
+          python3 -m unittest discover -s tests/ci -p test_ci_container.py -v
+          python3 -m unittest discover -s tests/ci -p test_check_dev_env.py -v
 
       - name: Build and run all CTest gates in offline Podman
         run: python3 tools/ci_container.py ctest --no-cache --image "${IMAGE_REF}" --build-dir "${{ runner.temp }}/build-ci"

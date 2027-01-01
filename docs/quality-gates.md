@@ -64,6 +64,17 @@ python3 tools/ci_container.py check sysml-verify --build-dir /tmp/victorios-buil
 The runner mounts the repository read-only at `/work:ro` with `--pull=never`, `--network=none`, `--read-only`, and `--security-opt no-new-privileges`.
 If `image.json` omits a valid `@sha256` digest, the runner fails closed.
 
+### Local Host Provisioning and Non-Pinned Hosts
+
+When `VANGUARD_TOOLS_DIR` is unset, both Vanguard and `tools/check_dev_env.py` resolve `${VANGUARD_TOOLS_DIR}` to `<repo>/.cache/verify-tools`.
+Running `tools/vanguard/scripts/provision_tools.py` without `--tools-dir` populates `tools/vanguard/.cache/verify-tools`, not VictoriOS's `.cache/verify-tools`.
+Pass `--tools-dir .cache/verify-tools` (or export `VANGUARD_TOOLS_DIR`) when you provision tools for VictoriOS.
+Install `esbmc` separately because `provision_tools.py` does not bundle it.
+
+On non-Fedora hosts, `verification/toolchain.lock` digests and `python3.14` paths target the Fedora 44 `CI` container.
+Pass `-DVICTORIOS_SKIP_ENV_CHECK=ON` for local `CMake` builds on non-pinned hosts.
+Use `tools/ci_container.py` for authoritative `sysml-verify` runs.
+
 *Acronyms introduced here: Continuous Integration (`CI`), Open Container Initiative (`OCI`), virtual Dynamic Shared Object (`vDSO`).*
 
 ## Related Documents

@@ -26,6 +26,7 @@ add_library(compute STATIC
     kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.cpp
     kernels/amd/zen3/Zen3Kernels.cpp
     kernels/amd/zen3/Zen3QuantKernels.cpp
+    kernels/amd/zen3/Zen3GemmKernels.cpp
     kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp
 )
 
@@ -35,8 +36,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     set_source_files_properties(
         kernels/amd/zen3/Zen3Kernels.cpp
         kernels/amd/zen3/Zen3QuantKernels.cpp
+        kernels/amd/zen3/Zen3GemmKernels.cpp
         kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp
-        PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c"
+        PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c;-mtune=znver3"
     )
 endif()
 

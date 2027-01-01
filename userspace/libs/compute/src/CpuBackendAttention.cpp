@@ -451,4 +451,99 @@ std::expected<void, ErrorCode> CpuBackend::gatedDeltaNetBatch(const GatedDeltaNe
     return {};
 }
 
+namespace {
+
+/// @brief Reports whether any mutable buffer aliases another buffer in `PackedCausalAttnParams`.
+/// @param[in] p Packed causal attention parameters to inspect.
+/// @return `true` when mutable outputs overlap each other or any read-only input.
+/// @throws None (noexcept).
+/// @satisfies COMP-003-05
+[[nodiscard]] bool hasPackedAttnAlias(const PackedCausalAttnParams& p) noexcept
+{
+    const BufferId muts[3] { p.out, p.q, p.k };
+    const BufferId reads[3] { p.v, p.qNormWeight, p.kNormWeight };
+    if ((p.out == p.q) || (p.out == p.k) || (p.q == p.k) || (p.k == p.v)) {
+        return true;
+    }
+    for (const BufferId m : muts) {
+        for (const BufferId r : reads) {
+            if (m == r) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// @brief Sums span lengths after verifying contiguous non-empty non-overflowing ranges.
+/// @param[in] spans Sequence span descriptors.
+/// @return Total token count across `spans`, or `ErrorCode::InvalidShape`.
+/// @throws None (noexcept).
+/// @satisfies COMP-003-05
+[[nodiscard]] std::expected<std::size_t, ErrorCode> sumPackedSpanTokens(std::span<const PackedSpan> spans) noexcept
+{
+    std::size_t totalTokens = 0U;
+    for (const PackedSpan& sp : spans) {
+        if ((sp.length == 0U) || (sp.start != totalTokens)
+            || (sp.length > std::numeric_limits<std::size_t>::max() - totalTokens)) {
+            return std::unexpected(ErrorCode::InvalidShape);
+        }
+        totalTokens += sp.length;
+    }
+    return totalTokens;
+}
+
+/// @brief Validates packed causal attention shape, buffer aliasing, and span totals.
+/// @param[in] params Packed causal attention parameters.
+/// @return Total token count across `params.spans`, or validation `ErrorCode`.
+/// @throws None (noexcept).
+/// @satisfies COMP-003-05
+[[nodiscard]] std::expected<std::size_t, ErrorCode> validatePackedAttnSpans(
+    const PackedCausalAttnParams& params) noexcept
+{
+    if (params.spans.empty() || detail::anyZero({ params.numQHeads, params.numKVHeads, params.headDim })
+        || ((params.numQHeads % params.numKVHeads) != 0U) || ((params.headDim % 2U) != 0U)
+        || !detail::isValidPositiveFloat(params.ropeFreqBase) || !detail::isValidPositiveFloat(params.rmsEps)) {
+        return std::unexpected(ErrorCode::InvalidShape);
+    }
+    if (hasPackedAttnAlias(params)) {
+        return std::unexpected(ErrorCode::InvalidParameter);
+    }
+    if (params.headDim > 512U) {
+        return std::unexpected(ErrorCode::NotSupported);
+    }
+    return sumPackedSpanTokens(params.spans);
+}
+
+} // namespace
+
+std::expected<void, ErrorCode> CpuBackend::packedCausalAttention(const PackedCausalAttnParams& params) noexcept
+{
+    const std::expected<std::size_t, ErrorCode> totalTokens = validatePackedAttnSpans(params);
+    if (!totalTokens) {
+        return std::unexpected(totalTokens.error());
+    }
+    if (m_tier != CpuKernelTier::AmdZen3) {
+        return std::unexpected(ErrorCode::NotSupported);
+    }
+    const std::optional<std::size_t> qBytes  = detail::floatBytesMul3(*totalTokens, params.numQHeads, params.headDim);
+    const std::optional<std::size_t> kvBytes = detail::floatBytesMul3(*totalTokens, params.numKVHeads, params.headDim);
+    const std::optional<std::size_t> wBytes  = detail::floatBytes(params.headDim);
+    if (!detail::allPresent(qBytes, kvBytes, wBytes)) {
+        return std::unexpected(ErrorCode::InvalidSize);
+    }
+    const detail::MutBufRes outB       = requireMutable(params.out, *qBytes);
+    const detail::MutBufRes qB         = requireMutable(params.q, *qBytes);
+    const detail::MutBufRes kB         = requireMutable(params.k, *kvBytes);
+    const detail::ConstBufRes vB       = requireConst(params.v, *kvBytes);
+    const detail::ConstBufRes qwB      = requireConst(params.qNormWeight, *wBytes);
+    const detail::ConstBufRes kwB      = requireConst(params.kNormWeight, *wBytes);
+    const std::optional<ErrorCode> err = detail::firstError(outB, qB, kB, vB, qwB, kwB);
+    if (err) {
+        return std::unexpected(*err);
+    }
+    amd::zen3::PackedCausalAttnBuffers bufs { **outB, **qB, **kB, **vB, **qwB, **kwB };
+    return amd::zen3::packedCausalAttention(m_pool->pool, bufs, params, *totalTokens);
+}
+
 } // namespace compute

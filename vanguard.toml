@@ -663,6 +663,7 @@ sources = [
     "userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.cpp",
     "userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.cpp",
     "userspace/libs/compute/kernels/amd/zen3/Zen3QuantKernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/Zen3GemmKernels.cpp",
     "userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp",
     "userspace/libs/compute/tests/ComputeTest.cpp",
 ]
@@ -702,6 +703,7 @@ sources = [
     "userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.cpp",
     "userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.cpp",
     "userspace/libs/compute/kernels/amd/zen3/Zen3QuantKernels.cpp",
+    "userspace/libs/compute/kernels/amd/zen3/Zen3GemmKernels.cpp",
     "userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp",
     "userspace/libs/opencl/src/Loader.cpp",
     "userspace/libs/opencl/src/Kernels.cpp",

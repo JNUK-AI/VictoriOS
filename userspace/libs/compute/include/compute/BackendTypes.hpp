@@ -182,4 +182,28 @@ enum class ErrorCode : std::uint8_t {
     }
 }
 
+/// @brief Contiguous sequence span inside a packed causal attention micro-batch (`COMP-001-16`).
+/// @satisfies COMP-001-16
+struct PackedSpan {
+    std::size_t start { 0 }; ///< Starting token offset in packed buffers.
+    std::size_t length { 0 }; ///< Number of tokens in this isolated sequence.
+};
+
+/// @brief Parameters for zero-copy span-aware causal GQA attention with in-place query/key norm+RoPE (`COMP-001-16`).
+/// @satisfies COMP-001-16
+struct PackedCausalAttnParams {
+    BufferId out { invalidBufferId }; ///< Output attention buffer `[totalTokens, numQHeads, headDim]`.
+    BufferId q { invalidBufferId }; ///< In-place query buffer `[totalTokens, numQHeads, headDim]`.
+    BufferId k { invalidBufferId }; ///< In-place key buffer `[totalTokens, numKVHeads, headDim]`.
+    BufferId v { invalidBufferId }; ///< Value buffer `[totalTokens, numKVHeads, headDim]`.
+    BufferId qNormWeight { invalidBufferId }; ///< Per-head Q RMSNorm weight `[headDim]`.
+    BufferId kNormWeight { invalidBufferId }; ///< Per-head K RMSNorm weight `[headDim]`.
+    std::size_t numQHeads { 0 }; ///< Query head count.
+    std::size_t numKVHeads { 0 }; ///< Key/value head count.
+    std::size_t headDim { 0 }; ///< Elements per head.
+    float ropeFreqBase { 1000000.0F }; ///< RoPE frequency base.
+    float rmsEps { 1e-6F }; ///< RMSNorm stability epsilon.
+    std::span<const PackedSpan> spans {}; ///< Disjoint or sequential spans partitioning `[0, totalTokens)`.
+};
+
 } // namespace compute

@@ -751,6 +751,16 @@ public:
     [[nodiscard]] virtual std::expected<void, ErrorCode> hcResidualInjectAndNorm(
         const HcResidualInjectAndNormParams& params) noexcept = 0;
 
+    /// @brief Zero-copy span-aware causal GQA attention with in-place query/key RMSNorm and RoPE (`COMP-003`).
+    /// @param params Packed sequence spans, buffers, and RoPE/norm hyperparameters.
+    /// @return Empty expected on success, or `ErrorCode::NotSupported` when unimplemented.
+    [[nodiscard]] virtual std::expected<void, ErrorCode> packedCausalAttention(
+        const PackedCausalAttnParams& params) noexcept
+    {
+        (void)params;
+        return std::unexpected(ErrorCode::NotSupported);
+    }
+
     /// @brief Softmax, top-K expert selection, and renormalisation for Sparse MoE routing (`REQ-019`).
 };
 

@@ -1,11 +1,13 @@
 #pragma once
 
 // REQ-007, REQ-008, REQ-009, REQ-010, REQ-011 / COMP-002, COMP-003, COMP-005.
+#include "compute/BackendTypes.hpp"
 #include "generic/KernelArgs.hpp"
 #include "x86_64/generic/ThreadPool.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -124,6 +126,55 @@ void rmsNorm(std::vector<std::byte>& dst, const std::vector<std::byte>& x, const
 /// @param args Batched RMS normalisation arguments.
 /// @throws None (noexcept).
 void rmsNormBatch(x86_64::generic::ThreadPool& pool, const ::generic::RmsNormBatchArgs& args) noexcept;
+
+/// @brief AVX2+FMA3 multi-threaded split-half batched RoPE (`COMP-003`, `COMP-005`).
+/// @param pool Worker thread pool.
+/// @param args Batched RoPE arguments.
+/// @throws None (noexcept).
+void ropeBatch(x86_64::generic::ThreadPool& pool, const ::generic::RopeBatchArgs& args) noexcept;
+
+/// @brief AVX2+FMA3 multi-threaded per-head RMS normalisation (`COMP-003`, `COMP-005`).
+/// @param pool Worker thread pool.
+/// @param args Per-head RMS normalisation arguments.
+/// @throws None (noexcept).
+void headRmsNorm(x86_64::generic::ThreadPool& pool, const ::generic::HeadRmsNormArgs& args) noexcept;
+
+/// @brief AVX2+FMA3 multi-threaded fused residual add and RMS normalisation (`COMP-003`, `COMP-005`).
+/// @param pool Worker thread pool.
+/// @param args Batched fused add+RMSNorm arguments.
+/// @throws None (noexcept).
+void addRmsNormBatch(x86_64::generic::ThreadPool& pool, const ::generic::AddRmsNormBatchArgs& args) noexcept;
+
+/// @brief Multi-threaded chunked SiLU multiply (`COMP-003`, `COMP-005`).
+/// @param pool Worker thread pool.
+/// @param dst Output float byte buffer.
+/// @param gate Gate activation float byte buffer.
+/// @param up Up activation float byte buffer.
+/// @param count Total float element count.
+/// @throws None (noexcept).
+void siluMul(x86_64::generic::ThreadPool& pool, std::vector<std::byte>& dst, const std::vector<std::byte>& gate,
+    const std::vector<std::byte>& up, std::size_t count) noexcept;
+
+/// @brief Backing buffer references for `amd::zen3::packedCausalAttention` (`COMP-005-07`).
+/// @satisfies COMP-005-07
+struct PackedCausalAttnBuffers {
+    std::vector<std::byte>& out; ///< Output buffer `[totalTokens, numQHeads, headDim]`.
+    std::vector<std::byte>& q; ///< In-place query buffer `[totalTokens, numQHeads, headDim]`.
+    std::vector<std::byte>& k; ///< In-place key buffer `[totalTokens, numKVHeads, headDim]`.
+    const std::vector<std::byte>& v; ///< Value buffer `[totalTokens, numKVHeads, headDim]`.
+    const std::vector<std::byte>& qNorm; ///< Per-head Q RMSNorm weights `[headDim]`.
+    const std::vector<std::byte>& kNorm; ///< Per-head K RMSNorm weights `[headDim]`.
+};
+
+/// @brief Zero-copy span-aware causal GQA attention with in-place query/key RMSNorm and RoPE (`COMP-005-07`).
+/// @param pool Worker thread pool.
+/// @param bufs Resolved backing buffers.
+/// @param params Spans and hyperparameters.
+/// @param totalTokens Total token count across `params.spans`.
+/// @return Empty expected on success, `NotSupported` without AVX2, or `BackendFailure` on allocation error.
+/// @throws None (noexcept).
+[[nodiscard]] std::expected<void, compute::ErrorCode> packedCausalAttention(x86_64::generic::ThreadPool& pool,
+    PackedCausalAttnBuffers& bufs, const compute::PackedCausalAttnParams& params, std::size_t totalTokens) noexcept;
 
 /// @brief AVX2+FMA3 multi-threaded single-token causal GQA attention (`COMP-003`, `COMP-005`).
 /// @param pool Worker thread pool.

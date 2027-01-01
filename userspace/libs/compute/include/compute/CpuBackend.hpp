@@ -296,6 +296,10 @@ public:
     /// @copydoc Backend::gqaAttentionBatch
     [[nodiscard]] std::expected<void, ErrorCode> gqaAttentionBatch(const GqaAttentionBatchParams& params) override;
 
+    /// @copydoc Backend::packedCausalAttention
+    [[nodiscard]] std::expected<void, ErrorCode> packedCausalAttention(
+        const PackedCausalAttnParams& params) noexcept override;
+
     /// @copydoc Backend::copyFloatSliceBatch
     [[nodiscard]] std::expected<void, ErrorCode> copyFloatSliceBatch(
         const CopyFloatSliceBatchParams& params) noexcept override;

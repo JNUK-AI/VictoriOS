@@ -633,6 +633,16 @@ package ComputeRequirements {
         doc /* The Zen3Kernels module in compute shall implement assigned library symbols for group 13. */
     }
 
+    requirement def <'COMP-005-15'> Zen3GemmKernelsCOMP005Leaf15 {
+        @NormativeRef {
+            'standard' = "ISO/IEC 14882:2024";
+            volume = "C++23 Standard";
+            clause = "COMP-005-15";
+            normType = "shall";
+        }
+        doc /* The Zen3GemmKernels module in compute shall implement register-blocked Q8_0 GEMM and parallel AVX2 kernels. */
+    }
+
     requirement def <'COMP-003-07'> CoreKernelsCOMP003Leaf07 {
         @NormativeRef {
             'standard' = "ISO/IEC 14882:2024";
@@ -1171,7 +1181,7 @@ package ComputeVerification {
             subsystem = "compute";
             status = "audited_tcb";
             targetPhase = "Phase 5";
-            component = "userspace/libs/compute/kernels/x86_64/generic/X8664Kernels.hpp, userspace/libs/compute/kernels/x86_64/generic/X8664Kernels.cpp, userspace/libs/compute/kernels/x86_64/generic/X8664QuantKernels.cpp, userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.hpp, userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.cpp, userspace/libs/compute/kernels/x86_64/generic/ThreadPool.hpp, userspace/libs/compute/kernels/x86_64/generic/ThreadPool.cpp, userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.hpp, userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.cpp, userspace/libs/compute/kernels/amd/zen3/Zen3QuantKernels.cpp, userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.hpp, userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp";
+            component = "userspace/libs/compute/kernels/x86_64/generic/X8664Kernels.hpp, userspace/libs/compute/kernels/x86_64/generic/X8664Kernels.cpp, userspace/libs/compute/kernels/x86_64/generic/X8664QuantKernels.cpp, userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.hpp, userspace/libs/compute/kernels/x86_64/generic/qwen/qwen35/X8664Qwen35Kernels.cpp, userspace/libs/compute/kernels/x86_64/generic/ThreadPool.hpp, userspace/libs/compute/kernels/x86_64/generic/ThreadPool.cpp, userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.hpp, userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.cpp, userspace/libs/compute/kernels/amd/zen3/Zen3QuantKernels.cpp, userspace/libs/compute/kernels/amd/zen3/Zen3GemmKernels.cpp, userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.hpp, userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -1635,6 +1645,25 @@ package ComputeVerification {
         }
         objective {
             verify requirement req : Zen3KernelsCOMP005Leaf13;
+        }
+    }
+
+    verification def TraceCOMP00515 {
+        doc /* Traces leaf requirement COMP-005-15 to userspace/libs/compute/kernels/amd/zen3/Zen3GemmKernels.cpp. */
+        @VerificationTrace {
+            requirementId = "COMP-005-15";
+            parentRequirementId = "COMP-005";
+            subsystem = "compute";
+            status = "audited_tcb";
+            targetPhase = "Phase 5";
+            component = "userspace/libs/compute/kernels/amd/zen3/Zen3GemmKernels.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "userspace/libs/compute/tests/ComputeTest.cpp";
+        }
+        objective {
+            verify requirement req : Zen3GemmKernelsCOMP005Leaf15;
         }
     }
 

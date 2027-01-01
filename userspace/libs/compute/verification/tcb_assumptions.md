@@ -8,6 +8,7 @@ This document records the hardware SIMD and thread-pool boundary files for `user
 | :--- | :--- |
 | `userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.cpp` | `AVX2`, `FMA3`, and `F16C` intrinsic kernels for Zen 3 processors. |
 | `userspace/libs/compute/kernels/amd/zen3/Zen3QuantKernels.cpp` | Zen 3 `AVX2` and `FMA3` quantised dot-product kernel routines. |
+| `userspace/libs/compute/kernels/amd/zen3/Zen3GemmKernels.cpp` | Zen 3 register-blocked `Q8_0` GEMM and parallel `AVX2` kernels. |
 | `userspace/libs/compute/kernels/amd/zen3/Zen3Kernels.hpp` | Declarations for Zen 3 intrinsic kernel overrides. |
 | `userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.cpp` | Zen 3 intrinsic kernels for Qwen3.5 operators. |
 | `userspace/libs/compute/kernels/amd/zen3/qwen/qwen35/Zen3Qwen35Kernels.hpp` | Declarations for Zen 3 Qwen3.5 intrinsic kernels. |

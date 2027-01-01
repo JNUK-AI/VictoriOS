@@ -81,20 +81,10 @@ inline void unpackScaleMinK4(int index, const std::uint8_t scales[12], std::uint
     return _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(x));
 }
 
-/// @brief Converts 8 signed bytes from the low 64 bits of `x` to 8 AVX2 `float` lanes.
-/// @param[in] x 128-bit register holding signed bytes in its low 64 bits.
-/// @return 256-bit vector of 8 floats.
-/// @throws None (noexcept).
-[[nodiscard]] inline __m256 i8Low8ToF32(__m128i x) noexcept
-{
-    return _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(x));
-}
-
-/// @brief AVX2+FMA3 dot product of two contiguous float arrays.
-/// @brief Context passed to row-parallel batched matrix multiplication.
 /// @brief Minimum row count to dispatch worker threads.
 inline constexpr std::size_t minParallelRows = 16;
 
+/// @brief Context passed to row-parallel batched matrix multiplication.
 struct MatMatCtx {
     float* dst; ///< Output buffer (`batch * rows`).
     const std::byte* weights; ///< Weight pointer.
@@ -331,32 +321,6 @@ void accumBlockQ6KBatch4(
     accumHalfQ6KAvx2(blk, 1, c, t0 * c.cols + colOff, acc);
 }
 
-/// @brief Accumulates one Q8_0 block across up to 4 batch tokens using AVX2+FMA3.
-/// @param[in] blk Decoded Q8_0 block.
-/// @param[in] c Matrix multiplication context.
-/// @param[in] colOff Column offset of the block.
-/// @param[in] t0 Starting batch token index.
-/// @param[in,out] acc Four-token accumulator pointer.
-/// @throws None (noexcept).
-void accumBlockQ80Batch4(
-    const gguf::BlockQ80& blk, const MatMatCtx& c, std::size_t colOff, std::size_t t0, float* acc) noexcept
-{
-    const std::size_t tn = std::min<std::size_t>(4, c.batch - t0);
-    const float d        = f16ToF32(blk.d);
-    const __m128i lo     = _mm_loadu_si128(static_cast<const __m128i*>(static_cast<const void*>(blk.qs)));
-    const __m128i hi     = _mm_loadu_si128(static_cast<const __m128i*>(static_cast<const void*>(blk.qs + 16)));
-
-    const __m256 w0 = i8Low8ToF32(lo), w1 = i8Low8ToF32(_mm_srli_si128(lo, 8));
-    const __m256 w2 = i8Low8ToF32(hi), w3 = i8Low8ToF32(_mm_srli_si128(hi, 8));
-    for (std::size_t k = 0; k < tn; ++k) {
-        const float* xp = c.x + (t0 + k) * c.cols + colOff;
-        const __m256 bv = _mm256_fmadd_ps(w3, _mm256_loadu_ps(xp + 24),
-            _mm256_fmadd_ps(w2, _mm256_loadu_ps(xp + 16),
-                _mm256_fmadd_ps(w1, _mm256_loadu_ps(xp + 8), _mm256_mul_ps(w0, _mm256_loadu_ps(xp + 0)))));
-        acc[k] += d * hsum256Ps(bv);
-    }
-}
-
 /// @brief Worker callback for AVX2 batched Q4_K matrix multiplication.
 /// @param[in] begin First row index.
 /// @param[in] end One-past-last row index.
@@ -435,36 +399,7 @@ void matMatQ6KWorker(std::size_t begin, std::size_t end, const void* raw) noexce
     }
 }
 
-/// @brief Worker callback for AVX2 batched Q8_0 matrix multiplication.
-/// @param[in] begin First row index.
-/// @param[in] end One-past-last row index.
-/// @param[in] raw Opaque pointer to `MatMatCtx`.
-/// @throws None (noexcept).
-void matMatQ80Worker(std::size_t begin, std::size_t end, const void* raw) noexcept
-{
-    const MatMatCtx* c         = static_cast<const MatMatCtx*>(raw);
-    const std::size_t rowBytes = c->blocksPerRow * gguf::q80BlockBytes;
-    for (std::size_t r = begin; r < end; ++r) {
-        const std::byte* rowPtr = c->weights + r * rowBytes;
-        for (std::size_t t0 = 0; t0 < c->batch; t0 += 4) {
-            const std::size_t tn = std::min<std::size_t>(4, c->batch - t0);
-            std::array<float, 4> acc { 0.0F, 0.0F, 0.0F, 0.0F };
-            for (std::size_t b = 0; b < c->blocksPerRow; ++b) {
-                gguf::BlockQ80 blk {};
-                std::memcpy(&blk, rowPtr + b * gguf::q80BlockBytes, sizeof(blk));
-                accumBlockQ80Batch4(blk, *c, b * gguf::q80BlockElements, t0, acc.data());
-            }
-            for (std::size_t k = 0; k < tn; ++k) {
-                c->dst[(t0 + k) * c->rows + r] = acc[k];
-            }
-        }
-    }
-}
-
-/// @brief Runs online-softmax AVX2+FMA3 causal GQA for a single query head.
-/// @param[in] c GQA dispatch context.
-/// @param[in] qh Query head pointer.
-
+/// @brief AVX2+FMA3 dot product of two contiguous float arrays.
 /// @param[in] a First float pointer.
 /// @param[in] b Second float pointer.
 /// @param[in] count Element count.
@@ -510,41 +445,120 @@ struct GqaCtx {
     float scale; ///< Attention scale factor.
 };
 
-/// @brief Accumulates 32 decoded AVX2 weights (`wl`, `wh`) against up to 4 batch tokens.
-/// @param[in] w8 Pointer to 8 AVX2 weight vectors (`wl[0..3]`, `wh[0..3]`).
-/// @param[in] scales Four floats `[d0f, m0f, d1f, m1f]`.
-/// @param[out] oh Output head pointer.
-/// @param[in] kvh KV head index.
-/// @param[in] seqLen Active causal sequence length.
+/// @brief Fast AVX2 `exp(x)` via Cody-Waite range reduction and degree-6 polynomial (`< 2e-7` rel err).
+/// @param[in] x Input vector of 8 floats.
+/// @return Approximate `exp(x)` lane-wise.
 /// @throws None (noexcept).
+[[nodiscard]] inline __m256 exp256Ps(__m256 x) noexcept
+{
+    x = _mm256_max_ps(_mm256_set1_ps(-88.3762626647949F), _mm256_min_ps(_mm256_set1_ps(88.3762626647949F), x));
+    const __m256 n = _mm256_round_ps(
+        _mm256_mul_ps(x, _mm256_set1_ps(1.4426950408889634F)), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    const __m256 rf = _mm256_fmadd_ps(
+        n, _mm256_set1_ps(-1.4286068203094172e-6F), _mm256_fmadd_ps(n, _mm256_set1_ps(-0.693145751953125F), x));
+    __m256 p            = _mm256_fmadd_ps(_mm256_set1_ps(0.0013888889F), rf, _mm256_set1_ps(0.0083333333F));
+    p                   = _mm256_fmadd_ps(p, rf, _mm256_set1_ps(0.0416666667F));
+    p                   = _mm256_fmadd_ps(p, rf, _mm256_set1_ps(0.1666666667F));
+    p                   = _mm256_fmadd_ps(p, rf, _mm256_set1_ps(0.5F));
+    p                   = _mm256_fmadd_ps(p, rf, _mm256_set1_ps(1.0F));
+    p                   = _mm256_fmadd_ps(p, rf, _mm256_set1_ps(1.0F));
+    const __m256i exp2n = _mm256_slli_epi32(_mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127)), 23);
+    return _mm256_mul_ps(p, _mm256_castsi256_ps(exp2n));
+}
+
+/// @brief Runs 2-pass AVX2+FMA3 causal GQA when `seqLen <= 2048` (avoids per-key rescaling).
+void runGqaHead2PassAvx2(const GqaCtx& c, const float* qh, float* oh, std::size_t kvh, std::size_t seqLen) noexcept
+{
+    alignas(32) std::array<float, 512> outAcc {};
+    alignas(32) std::array<float, 2048> scores {};
+    const std::size_t kvDim = c.numKVHeads * c.headDim;
+    float maxScore          = -std::numeric_limits<float>::infinity();
+    for (std::size_t s = 0; s < seqLen; ++s) {
+        const float score = dotF32Avx2(qh, c.kCache + s * kvDim + kvh * c.headDim, c.headDim) * c.scale;
+        scores[s]         = score;
+        if (score > maxScore) {
+            maxScore = score;
+        }
+    }
+    const __m256 maxV = _mm256_set1_ps(maxScore);
+    float denom       = 0.0F;
+    std::size_t s     = 0;
+    for (; s + 8 <= seqLen; s += 8) {
+        alignas(32) float ws[8];
+        const __m256 wv = exp256Ps(_mm256_sub_ps(_mm256_loadu_ps(scores.data() + s), maxV));
+        _mm256_store_ps(ws, wv);
+        denom += hsum256Ps(wv);
+        for (std::size_t j = 0; j < 8; ++j) {
+            const __m256 vj = _mm256_set1_ps(ws[j]);
+            const float* vs = c.vCache + (s + j) * kvDim + kvh * c.headDim;
+            std::size_t d   = 0;
+            for (; d + 8 <= c.headDim; d += 8) {
+                _mm256_store_ps(
+                    outAcc.data() + d, _mm256_fmadd_ps(_mm256_loadu_ps(vs + d), vj, _mm256_load_ps(outAcc.data() + d)));
+            }
+            for (; d < c.headDim; ++d) {
+                outAcc[d] += vs[d] * ws[j];
+            }
+        }
+    }
+    for (; s < seqLen; ++s) {
+        const float w = std::exp(scores[s] - maxScore);
+        denom += w;
+        const float* vs = c.vCache + s * kvDim + kvh * c.headDim;
+        for (std::size_t d = 0; d < c.headDim; ++d) {
+            outAcc[d] += vs[d] * w;
+        }
+    }
+    const float inv = denom > 0.0F ? (1.0F / denom) : 0.0F;
+    for (std::size_t d = 0; d < c.headDim; ++d) {
+        oh[d] = outAcc[d] * inv;
+    }
+}
+
+/// @brief Runs AVX2+FMA3 causal GQA (`headDim <= 512`), using online softmax above `2048` tokens.
 void runGqaHeadAvx2(const GqaCtx& c, const float* qh, float* oh, std::size_t kvh, std::size_t seqLen) noexcept
 {
     alignas(32) std::array<float, 512> outAcc {};
     if (c.headDim > outAcc.size()) {
         return;
     }
+    if (seqLen <= 2048U) {
+        runGqaHead2PassAvx2(c, qh, oh, kvh, seqLen);
+        return;
+    }
     const std::size_t kvDim = c.numKVHeads * c.headDim;
-    std::fill_n(outAcc.data(), c.headDim, 0.0F);
-    float maxScore = -std::numeric_limits<float>::infinity();
-    float denom    = 0.0F;
+    float maxScore          = -std::numeric_limits<float>::infinity();
+    float denom             = 0.0F;
     for (std::size_t s = 0; s < seqLen; ++s) {
-        const float* ks     = c.kCache + s * kvDim + kvh * c.headDim;
-        const float* vs     = c.vCache + s * kvDim + kvh * c.headDim;
-        const float score   = dotF32Avx2(qh, ks, c.headDim) * c.scale;
-        const float newMax  = score > maxScore ? score : maxScore;
-        const float alpha   = std::exp(maxScore - newMax);
-        const float w       = std::exp(score - newMax);
-        denom               = denom * alpha + w;
-        maxScore            = newMax;
-        const __m256 alphaV = _mm256_set1_ps(alpha);
-        const __m256 wV     = _mm256_set1_ps(w);
-        std::size_t d       = 0;
+        const float* ks   = c.kCache + s * kvDim + kvh * c.headDim;
+        const float* vs   = c.vCache + s * kvDim + kvh * c.headDim;
+        const float score = dotF32Avx2(qh, ks, c.headDim) * c.scale;
+        float w           = 0.0F;
+        if (score > maxScore) {
+            const float alpha   = std::exp(maxScore - score);
+            const __m256 alphaV = _mm256_set1_ps(alpha);
+            denom               = denom * alpha + 1.0F;
+            maxScore            = score;
+            w                   = 1.0F;
+            std::size_t d       = 0;
+            for (; d + 8 <= c.headDim; d += 8) {
+                _mm256_store_ps(outAcc.data() + d, _mm256_mul_ps(_mm256_load_ps(outAcc.data() + d), alphaV));
+            }
+            for (; d < c.headDim; ++d) {
+                outAcc[d] *= alpha;
+            }
+        } else {
+            w = std::exp(score - maxScore);
+            denom += w;
+        }
+        const __m256 wV = _mm256_set1_ps(w);
+        std::size_t d   = 0;
         for (; d + 8 <= c.headDim; d += 8) {
-            _mm256_store_ps(outAcc.data() + d,
-                _mm256_fmadd_ps(_mm256_loadu_ps(vs + d), wV, _mm256_mul_ps(_mm256_load_ps(outAcc.data() + d), alphaV)));
+            _mm256_store_ps(
+                outAcc.data() + d, _mm256_fmadd_ps(_mm256_loadu_ps(vs + d), wV, _mm256_load_ps(outAcc.data() + d)));
         }
         for (; d < c.headDim; ++d) {
-            outAcc[d] = outAcc[d] * alpha + vs[d] * w;
+            outAcc[d] += vs[d] * w;
         }
     }
     const float inv = denom > 0.0F ? (1.0F / denom) : 0.0F;
@@ -591,18 +605,6 @@ void matMatQ6K(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& a
     pool.parallelFor(args.rows, minParallelRows, &matMatQ6KWorker, &ctx);
 }
 
-void matMatQ80(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& args) noexcept
-{
-    MatMatCtx ctx { .dst = static_cast<float*>(static_cast<void*>(args.dst.data())),
-        .weights         = args.weights.data(),
-        .x               = static_cast<const float*>(static_cast<const void*>(args.x.data())),
-        .rows            = args.rows,
-        .cols            = args.cols,
-        .batch           = args.batch,
-        .blocksPerRow    = args.cols / gguf::q80BlockElements };
-    pool.parallelFor(args.rows, minParallelRows, &matMatQ80Worker, &ctx);
-}
-
 void rmsNormBatch(x86_64::generic::ThreadPool& pool, const ::generic::RmsNormBatchArgs& args) noexcept
 {
     std::vector<std::byte>& dst          = args.dst;
@@ -640,6 +642,10 @@ void rmsNormBatch(x86_64::generic::ThreadPool& pool, const ::generic::RmsNormBat
 
 void gqaAttention(x86_64::generic::ThreadPool& pool, const ::generic::GqaArgs& args) noexcept
 {
+    if (args.headDim > 512U) {
+        x86_64::generic::gqaAttention(pool, args);
+        return;
+    }
     GqaCtx ctx { .out = static_cast<float*>(static_cast<void*>(args.out.data())),
         .q            = static_cast<const float*>(static_cast<const void*>(args.q.data())),
         .kCache       = static_cast<const float*>(static_cast<const void*>(args.kCache.data())),
@@ -664,6 +670,10 @@ void gqaAttention(x86_64::generic::ThreadPool& pool, const ::generic::GqaArgs& a
 
 void gqaAttentionBatch(x86_64::generic::ThreadPool& pool, const ::generic::GqaBatchArgs& args) noexcept
 {
+    if (args.headDim > 512U) {
+        x86_64::generic::gqaAttentionBatch(pool, args);
+        return;
+    }
     GqaCtx ctx { .out = static_cast<float*>(static_cast<void*>(args.out.data())),
         .q            = static_cast<const float*>(static_cast<const void*>(args.q.data())),
         .kCache       = static_cast<const float*>(static_cast<const void*>(args.kCache.data())),
@@ -706,48 +716,18 @@ float dotRowIQ4XS(const std::byte* src, const float* vec, std::size_t cols) noex
 /// @satisfies COMP-005-12
 void matMatQ4K(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& x       = args.x;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
-    std::size_t batch                     = args.batch;
     x86_64::generic::matMatQ4K(pool, args);
 }
 /// @satisfies COMP-005-12
 void matMatQ5K(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& x       = args.x;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
-    std::size_t batch                     = args.batch;
     x86_64::generic::matMatQ5K(pool, args);
 }
 /// @satisfies COMP-005-12
 void matMatQ6K(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& x       = args.x;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
-    std::size_t batch                     = args.batch;
     x86_64::generic::matMatQ6K(pool, args);
 }
-/// @satisfies COMP-005-12
-void matMatQ80(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& args) noexcept
-{
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& x       = args.x;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
-    std::size_t batch                     = args.batch;
-    x86_64::generic::matMatQ80(pool, args);
-}
-
 /// @satisfies COMP-005-12
 void rmsNormBatch(x86_64::generic::ThreadPool& pool, const ::generic::RmsNormBatchArgs& args) noexcept
 {

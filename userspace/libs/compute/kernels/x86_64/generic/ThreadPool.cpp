@@ -2,9 +2,16 @@
 #include "x86_64/generic/ThreadPool.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <fstream>
+#include <string>
+#include <vector>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <emmintrin.h> // _mm_pause()
+#endif
+#if defined(__linux__)
+#include <sched.h>
 #endif
 
 namespace x86_64::generic {
@@ -26,13 +33,60 @@ inline void cpuPause() noexcept
 /// @brief Spin iterations before workers fall back to sleeping on `m_workCv`.
 inline constexpr int maxSpinIters = 400;
 
+/// @brief Counts distinct physical CPU cores on Linux respecting thread affinity (`COMP-005`).
+/// @return Distinct physical core count, or `0` when topology data is unavailable.
+/// @throws None (noexcept).
+/// @satisfies COMP-005-06
+[[nodiscard]] std::size_t detectPhysicalCoreCount() noexcept
+{
+#if defined(__linux__)
+    try {
+        cpu_set_t mask;
+        CPU_ZERO(&mask);
+        const bool hasMask      = (sched_getaffinity(0, sizeof(mask), &mask) == 0);
+        const std::size_t limit = hasMask ? static_cast<std::size_t>(CPU_SETSIZE) : 1024U;
+        std::vector<std::uint64_t> keys;
+        int misses = 0;
+        for (std::size_t cpu = 0U; cpu < limit; ++cpu) {
+            if (hasMask && !CPU_ISSET(static_cast<int>(cpu), &mask)) {
+                continue;
+            }
+            const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/topology/";
+            std::ifstream coreFile(base + "core_id");
+            std::ifstream pkgFile(base + "physical_package_id");
+            std::uint64_t core = 0U;
+            std::uint64_t pkg  = 0U;
+            if ((!(coreFile >> core)) || (!(pkgFile >> pkg))) {
+                if (!hasMask && (++misses >= 16)) {
+                    break;
+                }
+                continue;
+            }
+            misses = 0;
+            keys.push_back((pkg << 16U) | (core & 0xFFFFU));
+        }
+        if (keys.empty()) {
+            return 0U;
+        }
+        std::sort(keys.begin(), keys.end());
+        keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+        return keys.size();
+    } catch (...) {
+        return 0U;
+    }
+#else
+    return 0U;
+#endif
+}
+
 } // namespace
 
 void ThreadPool::init(std::size_t numThreads)
 {
     if (numThreads == 0) {
-        const unsigned hw = std::thread::hardware_concurrency();
-        numThreads        = hw > 0 ? static_cast<std::size_t>(hw) : 1;
+        const std::size_t phys = detectPhysicalCoreCount();
+        const unsigned hw      = std::thread::hardware_concurrency();
+        numThreads             = (phys > 0U) ? phys : (hw > 0U ? static_cast<std::size_t>(hw) : 1U);
     }
     m_totalThreads = numThreads;
     if (numThreads <= 1) {

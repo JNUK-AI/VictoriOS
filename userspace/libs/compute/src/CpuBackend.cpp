@@ -295,7 +295,10 @@ std::expected<void, ErrorCode> CpuBackend::siluMul(BufferId dst, BufferId gate, 
         return std::unexpected(gBuf.error());
     if (!uBuf)
         return std::unexpected(uBuf.error());
-    generic::siluMul(**dstBuf, **gBuf, **uBuf, count);
+    if (m_tier == CpuKernelTier::AmdZen3)
+        amd::zen3::siluMul(m_pool->pool, **dstBuf, **gBuf, **uBuf, count);
+    else
+        generic::siluMul(**dstBuf, **gBuf, **uBuf, count);
     return {};
 }
 
@@ -401,7 +404,10 @@ std::expected<void, ErrorCode> CpuBackend::headRmsNorm(const HeadRmsNormParams& 
         return std::unexpected(sBuf.error());
     if (!wBuf)
         return std::unexpected(wBuf.error());
-    generic::qwen::qwen35::headRmsNorm({ **dBuf, **sBuf, **wBuf, numHeads, headDim, eps });
+    if (m_tier == CpuKernelTier::AmdZen3)
+        amd::zen3::headRmsNorm(m_pool->pool, { **dBuf, **sBuf, **wBuf, numHeads, headDim, eps });
+    else
+        generic::qwen::qwen35::headRmsNorm({ **dBuf, **sBuf, **wBuf, numHeads, headDim, eps });
     return {};
 }
 
@@ -567,19 +573,18 @@ std::expected<void, ErrorCode> CpuBackend::addRmsNormBatch(const AddRmsNormBatch
     const std::optional<std::size_t> wBytes = detail::floatBytes(count);
     if (!bytes || !wBytes)
         return std::unexpected(ErrorCode::InvalidSize);
-    const detail::MutBufRes nBuf   = requireMutable(normOut, *bytes);
-    const detail::MutBufRes rBuf   = requireMutable(xInOut, *bytes);
-    const detail::ConstBufRes dBuf = requireConst(residual, *bytes);
-    const detail::ConstBufRes wBuf = requireConst(weight, *wBytes);
-    if (!rBuf)
-        return std::unexpected(rBuf.error());
-    if (!nBuf)
-        return std::unexpected(nBuf.error());
-    if (!dBuf)
-        return std::unexpected(dBuf.error());
-    if (!wBuf)
-        return std::unexpected(wBuf.error());
-    generic::qwen::qwen35::addRmsNormBatch({ **rBuf, **nBuf, **dBuf, **wBuf, count, eps, batch });
+    const detail::MutBufRes nBuf       = requireMutable(normOut, *bytes);
+    const detail::MutBufRes rBuf       = requireMutable(xInOut, *bytes);
+    const detail::ConstBufRes dBuf     = requireConst(residual, *bytes);
+    const detail::ConstBufRes wBuf     = requireConst(weight, *wBytes);
+    const std::optional<ErrorCode> err = detail::firstError(rBuf, nBuf, dBuf, wBuf);
+    if (err) {
+        return std::unexpected(*err);
+    }
+    if (m_tier == CpuKernelTier::AmdZen3)
+        amd::zen3::addRmsNormBatch(m_pool->pool, { **rBuf, **nBuf, **dBuf, **wBuf, count, eps, batch });
+    else
+        generic::qwen::qwen35::addRmsNormBatch({ **rBuf, **nBuf, **dBuf, **wBuf, count, eps, batch });
     return {};
 }
 
@@ -603,8 +608,13 @@ std::expected<void, ErrorCode> CpuBackend::ropeBatch(const RopeBatchParams& para
     if (err) {
         return std::unexpected(*err);
     }
-    generic::ropeBatch({ **dBuf, **sBuf, params.numHeads, params.headDim, params.posStart, params.batch,
-        params.thetaBase, rotaryDim });
+    if (m_tier == CpuKernelTier::AmdZen3)
+        amd::zen3::ropeBatch(m_pool->pool,
+            { **dBuf, **sBuf, params.numHeads, params.headDim, params.posStart, params.batch, params.thetaBase,
+                rotaryDim });
+    else
+        generic::ropeBatch({ **dBuf, **sBuf, params.numHeads, params.headDim, params.posStart, params.batch,
+            params.thetaBase, rotaryDim });
     return {};
 }
 

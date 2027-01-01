@@ -1681,3 +1681,233 @@ TEST(ComputeTest, FusedHyperConnectionOps)
 {
     testFusedHyperConnectionOps();
 }
+
+TEST(ComputeTest, Zen3GemmAndParallelOpsParity)
+{
+    compute::CpuBackend ref(compute::CpuOptions { .profile = compute::KernelProfile::Generic, .numThreads = 1 });
+    compute::CpuBackend opt(compute::CpuOptions { .profile = compute::KernelProfile::Auto, .numThreads = 4 });
+    constexpr std::size_t rows = 11U;
+    constexpr std::size_t cols = 288U;
+    const std::size_t bpr      = cols / gguf::q80BlockElements;
+    std::vector<gguf::BlockQ80> w(rows * bpr);
+    for (std::size_t i = 0U; i < w.size(); ++i) {
+        w[i].d = gguf::float32ToFp16(0.02F + 0.003F * static_cast<float>(i % 7U));
+        for (std::size_t j = 0U; j < gguf::q80BlockElements; ++j) {
+            w[i].qs[j] = static_cast<std::int8_t>(static_cast<int>((i * 13U + j * 7U) % 41U) - 20);
+        }
+    }
+    const auto gW = *ref.allocate(w.size() * sizeof(gguf::BlockQ80));
+    const auto xW = *opt.allocate(w.size() * sizeof(gguf::BlockQ80));
+    expect(ref.upload(gW, std::as_bytes(std::span(w))).has_value()
+            && opt.upload(xW, std::as_bytes(std::span(w))).has_value(),
+        "upload Q8_0 GEMM parity weights");
+    const auto checkClose = [](const std::vector<float>& a, const std::vector<float>& b, const char* msg) {
+        expect(a.size() == b.size(), msg);
+        for (std::size_t i = 0U; i < a.size(); ++i) {
+            expect(std::abs(a[i] - b[i]) < 1e-3F, msg);
+        }
+    };
+    for (const std::size_t bsz : { 1U, 2U, 7U, 16U, 33U, 64U }) {
+        std::vector<float> xv(bsz * cols);
+        for (std::size_t i = 0U; i < xv.size(); ++i) {
+            xv[i] = static_cast<float>(static_cast<int>(i % 29U) - 14) * 0.05F;
+        }
+        const auto gX   = uploadFloats(ref, xv);
+        const auto xX   = uploadFloats(opt, xv);
+        const auto gOut = *ref.allocate(bsz * rows * sizeof(float));
+        const auto xOut = *opt.allocate(bsz * rows * sizeof(float));
+        expect(ref.matMatQ80({ gOut, gW, gX, rows, cols, bsz }).has_value()
+                && opt.matMatQ80({ xOut, xW, xX, rows, cols, bsz }).has_value(),
+            "matMatQ80 GEMM exec");
+        checkClose(
+            downloadFloats(ref, gOut, bsz * rows), downloadFloats(opt, xOut, bsz * rows), "matMatQ80 GEMM parity");
+    }
+    std::vector<float> ropeIn(5U * 6U * 20U);
+    for (std::size_t i = 0U; i < ropeIn.size(); ++i) {
+        ropeIn[i] = static_cast<float>(static_cast<int>(i % 19U) - 9) * 0.1F;
+    }
+    const auto gRopeS = uploadFloats(ref, ropeIn), xRopeS = uploadFloats(opt, ropeIn);
+    const auto gRopeD = *ref.allocate(ropeIn.size() * 4U), xRopeD = *opt.allocate(ropeIn.size() * 4U);
+    expect(ref.ropeBatch({ gRopeD, gRopeS, 6U, 20U, 3U, 10000.0F, 16U, 5U }).has_value()
+            && opt.ropeBatch({ xRopeD, xRopeS, 6U, 20U, 3U, 10000.0F, 16U, 5U }).has_value(),
+        "ropeBatch exec");
+    checkClose(
+        downloadFloats(ref, gRopeD, ropeIn.size()), downloadFloats(opt, xRopeD, ropeIn.size()), "ropeBatch parity");
+    std::vector<float> normW(20U, 1.1F);
+    const auto gNW = uploadFloats(ref, normW), xNW = uploadFloats(opt, normW);
+    expect(ref.headRmsNorm({ gRopeD, gRopeS, gNW, 7U, 20U, 1e-6F }).has_value()
+            && opt.headRmsNorm({ xRopeD, xRopeS, xNW, 7U, 20U, 1e-6F }).has_value(),
+        "headRmsNorm exec");
+    checkClose(downloadFloats(ref, gRopeD, 7U * 20U), downloadFloats(opt, xRopeD, 7U * 20U), "headRmsNorm parity");
+    std::vector<float> resA(5U * 35U, 0.25F), delB(5U * 35U, -0.1F), nw35(35U, 0.9F);
+    const auto gRA = uploadFloats(ref, resA), xRA = uploadFloats(opt, resA);
+    const auto gDB = uploadFloats(ref, delB), xDB = uploadFloats(opt, delB);
+    const auto gN3 = uploadFloats(ref, nw35), xN3 = uploadFloats(opt, nw35);
+    const auto gNO = *ref.allocate(resA.size() * 4U), xNO = *opt.allocate(resA.size() * 4U);
+    expect(ref.addRmsNormBatch({ gNO, gRA, gDB, gN3, 35U, 5U, 1e-6F }).has_value()
+            && opt.addRmsNormBatch({ xNO, xRA, xDB, xN3, 35U, 5U, 1e-6F }).has_value(),
+        "addRmsNormBatch exec");
+    checkClose(downloadFloats(ref, gNO, resA.size()), downloadFloats(opt, xNO, resA.size()), "addRmsNormBatch parity");
+    std::vector<float> sg(1030U, 0.3F), su(1030U, -0.7F);
+    const auto gSG = uploadFloats(ref, sg), xSG = uploadFloats(opt, sg);
+    const auto gSU = uploadFloats(ref, su), xSU = uploadFloats(opt, su);
+    const auto gSO = *ref.allocate(sg.size() * 4U), xSO = *opt.allocate(sg.size() * 4U);
+    expect(ref.siluMul(gSO, gSG, gSU, sg.size()).has_value() && opt.siluMul(xSO, xSG, xSU, sg.size()).has_value(),
+        "siluMul exec");
+    checkClose(downloadFloats(ref, gSO, sg.size()), downloadFloats(opt, xSO, sg.size()), "siluMul parity");
+}
+
+TEST(ComputeTest, PackedCausalAttentionParity)
+{
+    compute::CpuBackend ref(compute::CpuOptions { .profile = compute::KernelProfile::Generic, .numThreads = 1 });
+    compute::CpuBackend opt(compute::CpuOptions { .profile = compute::KernelProfile::Auto, .numThreads = 4 });
+    constexpr std::size_t qh  = 8U;
+    constexpr std::size_t kvh = 2U;
+    constexpr std::size_t hd  = 16U;
+    const std::array<compute::PackedSpan, 3> spans { compute::PackedSpan { 0U, 3U }, compute::PackedSpan { 3U, 1U },
+        compute::PackedSpan { 4U, 5U } };
+    constexpr std::size_t total = 9U;
+    std::vector<float> q(total * qh * hd), k(total * kvh * hd), v(total * kvh * hd);
+    std::vector<float> qn(hd, 1.05F), kn(hd, 0.95F);
+    for (std::size_t i = 0U; i < q.size(); ++i) {
+        q[i] = static_cast<float>(static_cast<int>(i % 17U) - 8) * 0.08F;
+    }
+    for (std::size_t i = 0U; i < k.size(); ++i) {
+        k[i] = static_cast<float>(static_cast<int>(i % 13U) - 6) * 0.07F;
+        v[i] = static_cast<float>(static_cast<int>(i % 11U) - 5) * 0.09F;
+    }
+    const auto oQ = uploadFloats(opt, q), oK = uploadFloats(opt, k), oV = uploadFloats(opt, v);
+    const auto oQn = uploadFloats(opt, qn), oKn = uploadFloats(opt, kn);
+    const auto oOut = *opt.allocate(q.size() * sizeof(float));
+    const auto pRes = opt.packedCausalAttention({ oOut, oQ, oK, oV, oQn, oKn, qh, kvh, hd, 1000000.0F, 1e-6F, spans });
+    if (!pRes && (pRes.error() == compute::ErrorCode::NotSupported)) {
+        return;
+    }
+    expect(pRes.has_value(), "packedCausalAttention exec");
+    const auto got  = downloadFloats(opt, oOut, q.size());
+    const float scl = 1.0F / std::sqrt(static_cast<float>(hd));
+    const auto rQn = uploadFloats(ref, qn), rKn = uploadFloats(ref, kn);
+    for (const compute::PackedSpan& sp : spans) {
+        const std::vector<float> qs(q.begin() + static_cast<std::ptrdiff_t>(sp.start * qh * hd),
+            q.begin() + static_cast<std::ptrdiff_t>((sp.start + sp.length) * qh * hd));
+        const std::vector<float> ks(k.begin() + static_cast<std::ptrdiff_t>(sp.start * kvh * hd),
+            k.begin() + static_cast<std::ptrdiff_t>((sp.start + sp.length) * kvh * hd));
+        const std::vector<float> vs(v.begin() + static_cast<std::ptrdiff_t>(sp.start * kvh * hd),
+            v.begin() + static_cast<std::ptrdiff_t>((sp.start + sp.length) * kvh * hd));
+        const auto rQ = uploadFloats(ref, qs), rK = uploadFloats(ref, ks), rV = uploadFloats(ref, vs);
+        const auto rKc = *ref.allocate(ks.size() * 4U), rVc = *ref.allocate(vs.size() * 4U);
+        const auto rOut = *ref.allocate(qs.size() * 4U);
+        expect(ref.headRmsNormRope({ rQ, rQ, rQn, qh, hd, 0U, 1000000.0F, hd, sp.length, 1e-6F }).has_value()
+                && ref
+                    .kNormRopeKvStore({ rKc, rVc, rK, rV, rKn, kvh, hd, 0U, 1000000.0F, hd, sp.length, 1e-6F,
+                        compute::KvCacheType::F32 })
+                    .has_value()
+                && ref
+                    .gqaAttentionBatch(
+                        { rOut, rQ, rKc, rVc, qh, kvh, hd, 0U, sp.length, scl, compute::KvCacheType::F32, true })
+                    .has_value(),
+            "ref packed span exec");
+        const auto exp = downloadFloats(ref, rOut, qs.size());
+        for (std::size_t i = 0U; i < exp.size(); ++i) {
+            expect(std::abs(got[sp.start * qh * hd + i] - exp[i]) < 1e-4F, "packedCausalAttention parity");
+        }
+    }
+}
+
+TEST(ComputeTest, GqaLongSeqNonMultipleOf8Parity)
+{
+    compute::CpuBackend ref(compute::CpuOptions { .profile = compute::KernelProfile::Generic, .numThreads = 1 });
+    compute::CpuBackend opt(compute::CpuOptions { .profile = compute::KernelProfile::Auto, .numThreads = 4 });
+    constexpr std::size_t qh     = 4U;
+    constexpr std::size_t kvh    = 2U;
+    constexpr std::size_t hd     = 12U; // Not divisible by 8 (tests scalar tail for seqLen > 2048).
+    constexpr std::size_t seqLen = 2052U;
+    std::vector<float> q(qh * hd);
+    std::vector<float> k(seqLen * kvh * hd);
+    std::vector<float> v(seqLen * kvh * hd);
+    for (std::size_t i = 0U; i < q.size(); ++i) {
+        q[i] = static_cast<float>(static_cast<int>(i % 13U) - 6) * 0.1F;
+    }
+    for (std::size_t i = 0U; i < k.size(); ++i) {
+        k[i] = static_cast<float>(static_cast<int>(i % 17U) - 8) * 0.05F;
+        v[i] = static_cast<float>(static_cast<int>(i % 19U) - 9) * 0.07F;
+    }
+    const float scale = 1.0F / std::sqrt(static_cast<float>(hd));
+    const auto gQ = uploadFloats(ref, q), gK = uploadFloats(ref, k), gV = uploadFloats(ref, v);
+    const auto xQ = uploadFloats(opt, q), xK = uploadFloats(opt, k), xV = uploadFloats(opt, v);
+    const auto gO = *ref.allocate(q.size() * 4U), xO = *opt.allocate(q.size() * 4U);
+    expect(ref.gqaAttention({ gO, gQ, gK, gV, qh, kvh, hd, seqLen, scale }).has_value()
+            && opt.gqaAttention({ xO, xQ, xK, xV, qh, kvh, hd, seqLen, scale }).has_value(),
+        "long non-multiple-of-8 gqaAttention exec");
+    const auto exp = downloadFloats(ref, gO, q.size());
+    const auto got = downloadFloats(opt, xO, q.size());
+    for (std::size_t i = 0U; i < exp.size(); ++i) {
+        expect(std::abs(got[i] - exp[i]) < 1e-4F, "gqaAttention long-seq scalar tail parity");
+    }
+}
+
+TEST(ComputeTest, PackedCausalAttentionValidationAndLongSpan)
+{
+    compute::CpuBackend ref(compute::CpuOptions { .profile = compute::KernelProfile::Generic, .numThreads = 1 });
+    compute::CpuBackend opt(compute::CpuOptions { .profile = compute::KernelProfile::Auto, .numThreads = 4 });
+    constexpr std::size_t qh     = 2U;
+    constexpr std::size_t kvh    = 1U;
+    constexpr std::size_t hd     = 12U;
+    constexpr std::size_t seqLen = 2052U;
+    std::vector<float> q(seqLen * qh * hd), k(seqLen * kvh * hd), v(seqLen * kvh * hd);
+    std::vector<float> qn(hd, 1.0F), kn(hd, 1.0F);
+    for (std::size_t i = 0U; i < q.size(); ++i) {
+        q[i] = static_cast<float>(static_cast<int>(i % 11U) - 5) * 0.06F;
+    }
+    for (std::size_t i = 0U; i < k.size(); ++i) {
+        k[i] = static_cast<float>(static_cast<int>(i % 13U) - 6) * 0.05F;
+        v[i] = static_cast<float>(static_cast<int>(i % 7U) - 3) * 0.08F;
+    }
+    const auto oQ = uploadFloats(opt, q), oK = uploadFloats(opt, k), oV = uploadFloats(opt, v);
+    const auto oQn = uploadFloats(opt, qn), oKn = uploadFloats(opt, kn);
+    const auto oOut = *opt.allocate(q.size() * 4U);
+
+    // Reject mutable buffer aliasing and size_t overflow spans.
+    const std::array<compute::PackedSpan, 1> oneSpan { compute::PackedSpan { 0U, seqLen } };
+    const auto aliasOutK
+        = opt.packedCausalAttention({ oK, oQ, oK, oV, oQn, oKn, qh, kvh, hd, 1000000.0F, 1e-6F, oneSpan });
+    expect(!aliasOutK && (aliasOutK.error() == compute::ErrorCode::InvalidParameter), "reject out==k alias");
+    const auto aliasQK
+        = opt.packedCausalAttention({ oOut, oK, oK, oV, oQn, oKn, qh, kvh, hd, 1000000.0F, 1e-6F, oneSpan });
+    expect(!aliasQK && (aliasQK.error() == compute::ErrorCode::InvalidParameter), "reject q==k alias");
+    const std::array<compute::PackedSpan, 2> ovfSpans { compute::PackedSpan {
+                                                            0U, std::numeric_limits<std::size_t>::max() },
+        compute::PackedSpan { std::numeric_limits<std::size_t>::max(), 1U } };
+    const auto ovfRes
+        = opt.packedCausalAttention({ oOut, oQ, oK, oV, oQn, oKn, qh, kvh, hd, 1000000.0F, 1e-6F, ovfSpans });
+    expect(!ovfRes && (ovfRes.error() == compute::ErrorCode::InvalidShape), "reject overflowing spans");
+
+    // Verify long span (> 2048) matches reference via online-softmax path.
+    const auto lRes
+        = opt.packedCausalAttention({ oOut, oQ, oK, oV, oQn, oKn, qh, kvh, hd, 1000000.0F, 1e-6F, oneSpan });
+    if (!lRes && (lRes.error() == compute::ErrorCode::NotSupported)) {
+        return;
+    }
+    expect(lRes.has_value(), "long span packedCausalAttention exec");
+    const auto rQ = uploadFloats(ref, q), rK = uploadFloats(ref, k), rV = uploadFloats(ref, v);
+    const auto rQn = uploadFloats(ref, qn), rKn = uploadFloats(ref, kn);
+    const auto rKc = *ref.allocate(k.size() * 4U), rVc = *ref.allocate(v.size() * 4U);
+    const auto rOut = *ref.allocate(q.size() * 4U);
+    const float scl = 1.0F / std::sqrt(static_cast<float>(hd));
+    expect(ref.headRmsNormRope({ rQ, rQ, rQn, qh, hd, 0U, 1000000.0F, hd, seqLen, 1e-6F }).has_value()
+            && ref
+                .kNormRopeKvStore(
+                    { rKc, rVc, rK, rV, rKn, kvh, hd, 0U, 1000000.0F, hd, seqLen, 1e-6F, compute::KvCacheType::F32 })
+                .has_value()
+            && ref
+                .gqaAttentionBatch(
+                    { rOut, rQ, rKc, rVc, qh, kvh, hd, 0U, seqLen, scl, compute::KvCacheType::F32, true })
+                .has_value(),
+        "ref long span exec");
+    const auto got            = downloadFloats(opt, oOut, q.size());
+    const auto exp            = downloadFloats(ref, rOut, q.size());
+    const std::size_t lastRow = (seqLen - 1U) * qh * hd;
+    for (std::size_t i = 0U; i < qh * hd; ++i) {
+        expect(std::abs(got[lastRow + i] - exp[lastRow + i]) < 1e-4F, "long span last-row parity");
+    }
+}

@@ -17,64 +17,44 @@ extern "C" void __VERIFIER_assert(int condition);
 #define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
 #endif
 
-/// @brief Bounded model checking entry point for EdacConfig.hpp.
+/// @brief Bounded model checking entry point for EdacConfig.hpp parsing and policy resolution.
 /// @return Zero when every assertion holds.
 int main()
 {
-    const victorios::mm::EdacBuildCaps fullCaps = victorios::mm::defaultBuildCaps();
+    const victorios::mm::EdacBuildCaps fullCaps   = victorios::mm::defaultBuildCaps();
     const victorios::mm::EdacRuntimeConfig defCfg = victorios::mm::EdacConfigParser::defaultConfig(fullCaps);
     VICTORIOS_VERIFY_ASSERT(defCfg.domains[0].enforce != victorios::mm::EdacEnforce::StrictTrap);
 
-    static constexpr char kCfgText[] =
-        "boot.screen = quick\n"
-        "boot.screen_max_frames = 8\n"
-        "boot.bad_frames = 0x200000-0x202000\n"
-        "scrub.pages_per_tick = 4\n"
-        "servers.codec = replica_crc\n"
-        "servers.enforce = cold_seal\n"
-        "program./bin/crit.enforce = strict_trap\n";
+    static constexpr char kCfgText[] = "servers.codec = replica_crc\n"
+                                       "servers.enforce = cold_seal\n"
+                                       "program./bin/crit.enforce = strict_trap\n";
     const victorios::types::Span<const uint8_t> span(
         static_cast<const uint8_t*>(static_cast<const void*>(kCfgText)), sizeof(kCfgText) - 1U);
 
     victorios::mm::EdacRuntimeConfig parsed {};
-    const victorios::mm::EdacBuildCaps caps { true, false, false, true, false };
-    VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::parse(span, caps, parsed));
-    VICTORIOS_VERIFY_ASSERT(parsed.domains[1].codec == victorios::mm::EdacCodec::SecDed64);
+    const victorios::mm::EdacBuildCaps concreteCaps { true, false, true, true, false };
+    VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::parse(span, concreteCaps, parsed));
+    VICTORIOS_VERIFY_ASSERT(parsed.domains[1].codec == victorios::mm::EdacCodec::ReplicaCrc);
+    VICTORIOS_VERIFY_ASSERT(parsed.domains[1].enforce == victorios::mm::EdacEnforce::ColdSeal);
     const victorios::mm::EdacDomainPolicy crit
         = victorios::mm::EdacConfigParser::resolvePolicy(parsed, victorios::mm::EdacDomain::Userspace, "/bin/crit");
     VICTORIOS_VERIFY_ASSERT(crit.enforce == victorios::mm::EdacEnforce::ColdSeal);
-    VICTORIOS_VERIFY_ASSERT(parsed.badRangeCount == 1U);
     VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::encodeActiveFlags(parsed) != 0ULL);
 
-    const uint32_t symMask = __VERIFIER_nondet_uint() & 7U;
-    const victorios::mm::EdacBuildCaps symCaps {
-        true, (symMask & 1U) != 0U, (symMask & 2U) != 0U, (symMask & 4U) != 0U, false
-    };
-    victorios::mm::EdacDomainPolicy symPol { victorios::mm::EdacCodec::ReplicaCrc,
-        victorios::mm::EdacEnforce::StrictTrap, victorios::mm::EdacUePolicy::SigBus, 0U, true };
-    victorios::mm::EdacConfigParser::clampPolicy(symPol, victorios::mm::EdacDomain::Kernel, symCaps);
-    VICTORIOS_VERIFY_ASSERT(symPol.enforce != victorios::mm::EdacEnforce::StrictTrap);
-    VICTORIOS_VERIFY_ASSERT(symPol.ceThreshold >= 1U);
-    if (!symCaps.allowReplica) {
-        VICTORIOS_VERIFY_ASSERT(symPol.codec != victorios::mm::EdacCodec::ReplicaCrc);
+    static constexpr char kSymCfg[] = "servers.codec = replica_crc\n";
+    const victorios::types::Span<const uint8_t> symSpan(
+        static_cast<const uint8_t*>(static_cast<const void*>(kSymCfg)), sizeof(kSymCfg) - 1U);
+    victorios::mm::EdacRuntimeConfig symParsed {};
+    const uint32_t symAllow = __VERIFIER_nondet_uint() & 1U;
+    if (symAllow == 0U) {
+        const victorios::mm::EdacBuildCaps symCaps { true, false, false, true, false };
+        VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::parse(symSpan, symCaps, symParsed));
+        VICTORIOS_VERIFY_ASSERT(symParsed.domains[1].codec == victorios::mm::EdacCodec::SecDed64);
+    } else {
+        const victorios::mm::EdacBuildCaps symCaps { true, false, true, true, false };
+        VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::parse(symSpan, symCaps, symParsed));
+        VICTORIOS_VERIFY_ASSERT(symParsed.domains[1].codec == victorios::mm::EdacCodec::ReplicaCrc);
     }
-
-    // Disabled EDAC clamps all domains to Off.
-    static constexpr char kOffCfgText[] = "servers.codec = secded64\n";
-    const victorios::types::Span<const uint8_t> offSpan(
-        static_cast<const uint8_t*>(static_cast<const void*>(kOffCfgText)), sizeof(kOffCfgText) - 1U);
-    const victorios::mm::EdacBuildCaps offCaps { false, false, false, false, false };
-    victorios::mm::EdacRuntimeConfig offCfg {};
-    VICTORIOS_VERIFY_ASSERT(victorios::mm::EdacConfigParser::parse(offSpan, offCaps, offCfg));
-    VICTORIOS_VERIFY_ASSERT(offCfg.domains[0].codec == victorios::mm::EdacCodec::Off);
-    VICTORIOS_VERIFY_ASSERT(offCfg.domains[1].codec == victorios::mm::EdacCodec::Off);
-    VICTORIOS_VERIFY_ASSERT(offCfg.domains[2].codec == victorios::mm::EdacCodec::Off);
-
-    // Malformed config fails closed back to defaults.
-    static constexpr char kBadCfg[] = "bad_key = value\n";
-    const victorios::types::Span<const uint8_t> badSpan(
-        static_cast<const uint8_t*>(static_cast<const void*>(kBadCfg)), sizeof(kBadCfg) - 1U);
-    VICTORIOS_VERIFY_ASSERT(!victorios::mm::EdacConfigParser::parse(badSpan, caps, parsed));
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

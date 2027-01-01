@@ -26,13 +26,12 @@ int main()
     uint64_t page[1] { 0x1122334455667788ULL };
 
     const uint64_t symAddr = __VERIFIER_nondet_uint64();
-    const bool registered  = scrubber.registerPage(symAddr, page);
     if ((symAddr == 0ULL) || ((symAddr & 0xFFFULL) != 0ULL)) {
-        VICTORIOS_VERIFY_ASSERT(!registered);
+        VICTORIOS_VERIFY_ASSERT(!scrubber.registerPage(symAddr, page));
         VICTORIOS_VERIFY_ASSERT(scrubber.pageCount() == 0U);
         VICTORIOS_VERIFY_ASSERT(scrubber.nextCursor() == 4U);
     } else {
-        VICTORIOS_VERIFY_ASSERT(registered);
+        VICTORIOS_VERIFY_ASSERT(scrubber.registerPage(symAddr, page));
         VICTORIOS_VERIFY_ASSERT(scrubber.pageCount() == 1U);
         VICTORIOS_VERIFY_ASSERT(scrubber.verifySlot(0U, page, true));
         VICTORIOS_VERIFY_ASSERT(scrubber.nextCursor() == 0U);

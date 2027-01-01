@@ -2,7 +2,6 @@
 // @esbmc-extra-flags: --unsigned-overflow-check
 #include "victorios/boot/BootBadRam.hpp"
 #include "victorios/boot/BootInfo.hpp"
-#include "victorios/sys/ProcFs.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -19,17 +18,17 @@ extern "C" void __VERIFIER_assert(int condition);
 #define VICTORIOS_VERIFY_ASSERT(condition) assert(condition)
 #endif
 
-/// @brief Bounded model checking entry point for BootBadRam.hpp and BootInfo::badRam.
+/// @brief Bounded model checking entry point for BootBadRam.hpp set and BootInfo::badRam summary.
 /// @return Zero when every assertion holds.
 int main()
 {
     victorios::boot::BootBadRamSet set {};
     const uint64_t symAddr = __VERIFIER_nondet_uint64();
-    const bool inserted    = set.addFrame(symAddr);
     if ((symAddr == 0ULL) || ((symAddr & 0xFFFULL) != 0ULL)) {
-        VICTORIOS_VERIFY_ASSERT(!inserted);
+        VICTORIOS_VERIFY_ASSERT(!set.addFrame(symAddr));
+        VICTORIOS_VERIFY_ASSERT(set.count() == 0U);
     } else {
-        VICTORIOS_VERIFY_ASSERT(inserted);
+        VICTORIOS_VERIFY_ASSERT(set.addFrame(symAddr));
         VICTORIOS_VERIFY_ASSERT(set.count() == 1U);
         VICTORIOS_VERIFY_ASSERT(set.contains(symAddr));
         VICTORIOS_VERIFY_ASSERT(set.addFrame(symAddr));
@@ -49,26 +48,6 @@ int main()
     summary.badFrameCount      = fixed.count();
     summary.badFrames          = fixed.frames();
     VICTORIOS_VERIFY_ASSERT(summary.isValid());
-
-    char confBuf[256] {};
-    const size_t confLen = fixed.formatConfig(confBuf, sizeof(confBuf));
-    VICTORIOS_VERIFY_ASSERT(confLen > 0U);
-    victorios::boot::BootBadRamSet roundTrip {};
-    const victorios::types::Span<const uint8_t> confSpan(
-        static_cast<const uint8_t*>(static_cast<const void*>(confBuf)), confLen);
-    VICTORIOS_VERIFY_ASSERT(roundTrip.parseConfig(confSpan));
-    VICTORIOS_VERIFY_ASSERT(roundTrip.count() == 2U);
-    VICTORIOS_VERIFY_ASSERT(roundTrip.frameAt(0U) == 0x200000ULL);
-    VICTORIOS_VERIFY_ASSERT(roundTrip.frameAt(1U) == 0x305000ULL);
-
-    char procBuf[256] {};
-    const size_t procLen
-        = victorios::sys::ProcFs::formatEdacBadRam(fixed.frames(), fixed.count(), procBuf, sizeof(procBuf));
-    VICTORIOS_VERIFY_ASSERT(procLen > 0U);
-
-    int32_t pid                             = 0;
-    const victorios::sys::ProcPathKind kind = victorios::sys::ProcFs::parsePath("/proc/edac_badram", pid);
-    VICTORIOS_VERIFY_ASSERT(kind == victorios::sys::ProcPathKind::EdacBadRam);
 
 #ifdef VICTORIOS_BMC_VACUITY_PROBE
 #if defined(CPROVER)

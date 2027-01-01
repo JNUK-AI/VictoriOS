@@ -5,6 +5,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
 
@@ -73,15 +74,17 @@ REQUIRED_LINES = (
 
 def _prepare_boot_images(
     build_dir: pathlib.Path,
+    work_dir: pathlib.Path,
 ) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path] | None:
-    """Validate required images and copy writable test artefacts."""
-    esp_img = build_dir / "victorios-esp.img"
+    """Validate required images and copy writable test artefacts into work_dir."""
+    esp_src = build_dir / "victorios-esp.img"
+    esp_img = work_dir / "victorios-esp.img"
     disk_src = build_dir / "victorios-disk.img"
-    disk_img = build_dir / "test-boot-disk.img"
-    ovmf_vars = build_dir / "OVMF_VARS.fd"
+    disk_img = work_dir / "test-boot-disk.img"
+    ovmf_vars = work_dir / "OVMF_VARS.fd"
 
-    if not esp_img.exists():
-        print(f"Missing ESP disk image: {esp_img}", file=sys.stderr)
+    if not esp_src.exists():
+        print(f"Missing ESP disk image: {esp_src}", file=sys.stderr)
         return None
     if not disk_src.exists():
         print(f"Missing ext2 disk image: {disk_src}", file=sys.stderr)
@@ -90,6 +93,7 @@ def _prepare_boot_images(
         print("Missing OVMF firmware files under /usr/share/edk2/ovmf", file=sys.stderr)
         return None
 
+    shutil.copyfile(esp_src, esp_img)
     shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
     shutil.copyfile(disk_src, disk_img)
     return esp_img, disk_img, ovmf_vars
@@ -201,18 +205,14 @@ def main() -> int:
     build_dir, use_kvm, _ = parsed
     if use_kvm and not check_kvm_available():
         return 1
-    images = _prepare_boot_images(build_dir)
-    if images is None:
-        return 1
-
-    esp_img, disk_img, ovmf_vars = images
-    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm))
-    if proc is None:
-        return 1
-    if not _check_serial_output(proc.stdout):
-        return 1
-    if not _check_disk_persistence(disk_img):
-        return 1
+    with tempfile.TemporaryDirectory(prefix="victorios-boot-") as tmp:
+        images = _prepare_boot_images(build_dir, pathlib.Path(tmp))
+        if images is None:
+            return 1
+        esp_img, disk_img, ovmf_vars = images
+        proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm))
+        if proc is None or not _check_serial_output(proc.stdout) or not _check_disk_persistence(disk_img):
+            return 1
 
     print("QEMU UEFI boot test passed.")
     return 0

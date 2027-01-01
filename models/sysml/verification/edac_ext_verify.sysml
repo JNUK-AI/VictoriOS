@@ -50,7 +50,7 @@ package VictoriosEdacExtVerify {
             targetPhase = "Phase 2";
             component = "include/victorios/boot/BootBadRam.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/boot_badram_bmc.cpp";
+            bmcProof = "verification/bmc/boot_badram_config_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/BootBadRamTest.cpp";
         }
@@ -107,7 +107,7 @@ package VictoriosEdacExtVerify {
             targetPhase = "Phase 2";
             component = "include/victorios/sys/ProcFs.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/boot_badram_bmc.cpp";
+            bmcProof = "verification/bmc/boot_badram_config_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/BootBadRamTest.cpp";
         }
@@ -126,7 +126,7 @@ package VictoriosEdacExtVerify {
             targetPhase = "Phase 2";
             component = "userspace/posix/PosixProcFsOps.cpp";
             smtProof = "";
-            bmcProof = "verification/bmc/boot_badram_bmc.cpp";
+            bmcProof = "verification/bmc/boot_badram_config_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/qemu/test_fault_injection.py";
         }

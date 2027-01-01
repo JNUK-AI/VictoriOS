@@ -9,6 +9,18 @@ import pathlib
 import sys
 
 _TRUTHY_ENV = ("1", "true", "yes", "on")
+_FALSY_ENV = ("0", "false", "no", "off")
+
+
+def resolve_kvm_mode(cli_kvm: bool) -> tuple[bool, bool]:
+    """Resolve effective KVM mode and whether the caller explicitly requested KVM."""
+    raw = os.environ.get("VICTORIOS_QEMU_KVM", "").strip().lower()
+    if cli_kvm or raw in _TRUTHY_ENV:
+        return True, True
+    if raw in _FALSY_ENV:
+        return False, False
+    kvm_dev = pathlib.Path("/dev/kvm")
+    return kvm_dev.exists() and os.access(kvm_dev, os.R_OK | os.W_OK), False
 
 
 def resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
@@ -97,5 +109,5 @@ def parse_qemu_test_args(
         print(f"Invalid --smp value: {ns.smp} (must be >= 1)", file=sys.stderr)
         return None
     build_dir = pathlib.Path(ns.build_dir).resolve() if ns.build_dir else None
-    use_kvm = bool(ns.kvm or kvm_enabled_from_env())
+    use_kvm, _ = resolve_kvm_mode(bool(ns.kvm))
     return build_dir, use_kvm, int(ns.smp)

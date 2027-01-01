@@ -228,7 +228,8 @@ bmc_max_mem_mb = 6144
 bmc_timeout_s = 300
 forbid_no_unwinding_assertions = true
 unwinding_waivers = []
-workers = 4
+workers = 12
+tla_workers = 4
 cache = true
 
 [hooks]
@@ -279,6 +280,8 @@ forbidden_substrings = ["/include/victorios/", "/include/herald/", "/kernel/", "
 extensions = [".h", ".hpp", ".cpp", ".cc", ".cl"]
 
 [format]
+workers = 16
+
 [[format.targets]]
 dir = "include"
 extensions = [".hpp", ".cpp"]
@@ -307,7 +310,8 @@ extensions = [".hpp", ".cpp", ".h", ".c"]
 doxyfile = "Doxyfile"
 project_roots = ["include", "boot", "kernel", "userspace", "libc"]
 compiler = "/usr/bin/clang++"
-workers = 4
+workers = 8
+cache = true
 
 [[doxygen.ast_profiles]]
 name = "core"
@@ -639,13 +643,13 @@ min_file_line_pct = 80.0
 min_file_branch_pct = 60.0
 timeout_s = 180.0
 binary_name = "victorios_host_cov"
-workers = 8
+workers = 16
 cache = true
 
 [sanitisers]
 compiler = "/usr/bin/clang++"
 timeout_s = 180.0
-workers = 4
+workers = 16
 cache = true
 require_all_glob = "tests/host/*.cpp"
 require_fuzz_assertions = true
@@ -1190,6 +1194,7 @@ id = "unit_all"
 category = "unit"
 driver = "ctest"
 label = "unit"
+workers = 16
 min_tests = 21
 
 [[testing.gates]]
@@ -1205,6 +1210,7 @@ id = "integration_qemu_smp4"
 category = "integration"
 driver = "ctest"
 label = "integration"
+workers = 16
 min_tests = 1
 timeout_s = 300.0
 
@@ -1429,8 +1435,9 @@ cpp_standard = "c++23"
 clang_bin = "/usr/bin/clang++"
 clang_ast_backend = "libclang"
 clang_timeout_s = 90.0
-clang_workers = 4
+clang_workers = 16
 clang_max_json_mb = 2048
+cache = true
 use_clang_ast = true
 forbid_void_cast_calls = true
 forbid_maybe_unused_call_discard = true

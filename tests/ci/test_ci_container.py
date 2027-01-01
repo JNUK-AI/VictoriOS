@@ -141,7 +141,7 @@ class CiContainerTests(unittest.TestCase):
             'set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)',
             'set_tests_properties(code_standards_check PROPERTIES PROCESSORS 4)',
             'set_tests_properties(ste100_style_check PROPERTIES DEPENDS doxygen_coverage_check)',
-            'set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check RESOURCE_LOCK qemu PROCESSORS 4)',
+            'set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check PROCESSORS 8)',
             'set_tests_properties(sysml_verify PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS "host_coverage_check;doxygen_coverage_check;test_matrix_check" PROCESSORS 4)',
         )
         for line in expected_lines:
@@ -204,6 +204,26 @@ class CiContainerTests(unittest.TestCase):
             self.assertIn("VANGUARD_NO_CACHE=1", cmd)
             args = ci_container.build_parser().parse_args(["ctest", "--no-cache"])
             self.assertTrue(args.no_cache)
+
+    def test_build_podman_cmd_passes_kvm_device_and_keep_groups(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            src = base / "repo"
+            bld = base / "build-ci"
+            src.mkdir()
+            bld.mkdir()
+            img = "ghcr.io/jnuk-ai/victorios-ci@sha256:" + "1" * 64
+            with mock.patch.object(ci_container.pathlib.Path, "exists", return_value=True):
+                cmd = ci_container.build_podman_cmd(
+                    img,
+                    {"source": src, "build": bld},
+                    ["true"],
+                    {"kvm": True},
+                )
+            for token in ("--device", "/dev/kvm", "--group-add", "keep-groups"):
+                self.assertIn(token, cmd)
 
 
 if __name__ == "__main__":

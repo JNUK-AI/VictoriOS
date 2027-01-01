@@ -211,7 +211,7 @@ def build_podman_cmd(
     if bool(opts.get("kvm", False)):
         if not pathlib.Path("/dev/kvm").exists():
             raise RuntimeError("--kvm requested, but /dev/kvm is absent on this host.")
-        cmd.extend(["--device", "/dev/kvm"])
+        cmd.extend(["--device", "/dev/kvm", "--group-add", "keep-groups"])
     cmd.append(validated_image)
     cmd.extend(inner_cmd)
     return cmd

@@ -8136,7 +8136,7 @@ package VictoriosTraceability {
             targetPhase = "Phase 2";
             component = "include/victorios/sched/RunQueue.hpp";
             smtProof = "";
-            bmcProof = "verification/bmc/scheduler_bmc.cpp";
+            bmcProof = "verification/bmc/scheduler_smp_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/SchedulerTest.cpp";
         }
@@ -17068,7 +17068,7 @@ package VictoriosTraceability {
             targetPhase = "Phase 2";
             component = "include/victorios/mm/EdacConfig.hpp";
             smtProof = "verification/smt/edac_codecs_proof.py";
-            bmcProof = "verification/bmc/edac_config_bmc.cpp";
+            bmcProof = "verification/bmc/edac_config_clamp_bmc.cpp";
             tlaModel = "";
             runtimeTest = "tests/host/EdacTest.cpp";
         }

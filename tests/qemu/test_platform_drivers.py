@@ -48,20 +48,25 @@ FAILOVER_INIT_SCRIPT = (
 )
 
 
-def _prepare_images(build_dir: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path] | None:
-    """Validate required images and copy isolated writable test artefacts."""
-    esp_img = build_dir / "victorios-esp.img"
+def _prepare_images(
+    build_dir: pathlib.Path,
+    work_dir: pathlib.Path,
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path] | None:
+    """Validate required images and copy isolated writable test artefacts into work_dir."""
+    esp_src = build_dir / "victorios-esp.img"
+    esp_img = work_dir / "victorios-esp.img"
     disk_src = build_dir / "victorios-disk.img"
-    disk_img = build_dir / "test-platform-disk.img"
-    ovmf_vars = build_dir / "OVMF_VARS_PLATFORM.fd"
+    disk_img = work_dir / "test-platform-disk.img"
+    ovmf_vars = work_dir / "OVMF_VARS_PLATFORM.fd"
 
-    if not esp_img.exists() or not disk_src.exists():
+    if not esp_src.exists() or not disk_src.exists():
         print("Missing ESP or ext2 disk image in build directory", file=sys.stderr)
         return None
     if not OVMF_CODE.exists() or not OVMF_VARS_SRC.exists():
         print("Missing OVMF firmware files", file=sys.stderr)
         return None
 
+    shutil.copyfile(esp_src, esp_img)
     shutil.copyfile(OVMF_VARS_SRC, ovmf_vars)
     shutil.copyfile(disk_src, disk_img)
     return esp_img, disk_img, ovmf_vars
@@ -276,13 +281,14 @@ def main() -> int:
     build_dir, use_kvm, _ = parsed
     if use_kvm and not check_kvm_available():
         return 1
-    images = _prepare_images(build_dir)
-    if images is None:
-        return 1
-    esp_img, disk_img, ovmf_vars = images
-    proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm))
-    if proc is None or not _check_serial(proc.stdout) or not _check_disk(disk_img):
-        return 1
+    with tempfile.TemporaryDirectory(prefix="victorios-plat-main-") as tmp:
+        images = _prepare_images(build_dir, pathlib.Path(tmp))
+        if images is None:
+            return 1
+        esp_img, disk_img, ovmf_vars = images
+        proc = _run_qemu(_build_qemu_cmd(esp_img, disk_img, ovmf_vars, use_kvm=use_kvm))
+        if proc is None or not _check_serial(proc.stdout) or not _check_disk(disk_img):
+            return 1
     if not _run_failover_pass(build_dir, use_kvm=use_kvm):
         return 1
     print("PASS: QEMU i801_smbus, ecam/ras, xhci, dual ehci, hda, and SMP-4 failover verified")

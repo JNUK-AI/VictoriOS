@@ -21,7 +21,7 @@ from fault_inject_blk_scenarios import BLK_SCENARIOS
 from fault_inject_edac_scenarios import run_badram_persistence_test, run_ce_migrate_live_test
 from fault_inject_posix_scenarios import POSIX_SCENARIOS
 from fault_inject_vfs_scenarios import VFS_SCENARIOS
-from qemu_kvm import apply_kvm_flags, check_kvm_available, kvm_enabled_from_env, resolve_ovmf_paths
+from qemu_kvm import apply_kvm_flags, check_kvm_available, resolve_kvm_mode, resolve_ovmf_paths
 
 EXPECTED_EXIT = (0x10 << 1) | 1
 OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
@@ -736,9 +736,11 @@ def _parse_cli_args(argv: list[str]) -> tuple[pathlib.Path, int, bool] | None:
     parser.add_argument("--kvm", action="store_true")
     ns = parser.parse_args(argv[1:])
     raw_env = os.environ.get("VICTORIOS_QEMU_JOBS", "").strip()
-    default_jobs = int(raw_env) if raw_env.isdigit() else max(1, min(2, os.cpu_count() or 1))
+    cpu_default = min(8, max(2, (os.cpu_count() or 1) // 4))
+    default_jobs = int(raw_env) if raw_env.isdigit() else cpu_default
     jobs = ns.jobs if ns.jobs > 0 else default_jobs
-    return pathlib.Path(ns.build_dir).resolve(), max(1, jobs), bool(ns.kvm or kvm_enabled_from_env())
+    use_kvm, _ = resolve_kvm_mode(bool(ns.kvm))
+    return pathlib.Path(ns.build_dir).resolve(), max(1, jobs), use_kvm
 
 
 def _run_jobs_parallel(jobs_list: list[tuple[str, object]], max_workers: int) -> bool:

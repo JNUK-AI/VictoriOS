@@ -33,3 +33,4 @@ GENERATE_HTML          = YES
 GENERATE_XML           = YES
 GENERATE_LATEX         = NO
 HAVE_DOT               = NO
+NUM_PROC_THREADS       = 0

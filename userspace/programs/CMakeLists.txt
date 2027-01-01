@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
-# External hosted C++23 userspace programs (Herald, Bosun, and vsh).
+# External hosted C++23 userspace programs (Herald, Bosun, vsh, and vtop).
 add_subdirectory(herald)
 add_subdirectory(bosun)
 add_subdirectory(vsh)
+add_subdirectory(vtop)

@@ -7,6 +7,8 @@ package VictoriosArchitecture {
     private import SSEBlocks::*;
     private import WsbcBlocks::*;
     private import DiagramBlocks::*;
+    private import TuiBlocks::*;
+    private import VtopBlocks::*;
     private import JsonBlocks::*;
     private import HttpBlocks::*;
     private import GgufBlocks::*;
@@ -229,6 +231,7 @@ package VictoriosArchitecture {
         part compute : ComputeHal;
         part opencl : OpenCLComputeBackend;
         part lineedit : LineeditEngine;
+        part tui : TuiLibrary;
     }
 
     part def ExternalUserspacePrograms {
@@ -236,6 +239,7 @@ package VictoriosArchitecture {
         part herald : HeraldProgram;
         part bosun : BosunProgram;
         part vsh : VshShell;
+        part vtop : VtopProgram;
     }
 
     part def HeraldProgram {

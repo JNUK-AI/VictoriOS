@@ -1,6 +1,7 @@
 #include "victorios/libc/Allocator.hpp"
 #include "victorios/libc/StdlibOps.hpp"
 
+#include <cfloat>
 #include <cstdlib>
 #include <cstring>
 #include <gtest/gtest.h>
@@ -262,7 +263,9 @@ TEST(LibcAllocatorStdlibTest, ParsesFloatEdgeBranchesForCoverage)
     EXPECT_TRUE(__builtin_isinf(victorios::libc::strToFloat("1e400", &end, err)));
     EXPECT_EQ(err, victorios::libc::kErrRangePositive);
     // Long double subnormal and 64-bit rounding overflow to the next binade.
+#if LDBL_MIN_EXP < -16000
     EXPECT_EQ(victorios::libc::strToLongDouble("3.6e-4951", &end, err), 0x1p-16445L);
+#endif
     EXPECT_EQ(
         victorios::libc::strToLongDouble("18446744073709551615.9999999999999999", &end, err), 18446744073709551616.0L);
     // Hex float forms: bare "0x", fraction, negative binary exponent.
@@ -320,7 +323,9 @@ TEST(LibcAllocatorStdlibTest, ParsesFloatEdgeBranchesForCoverage)
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("0x0p3", &end, err), 0.0);
     EXPECT_DOUBLE_EQ(victorios::libc::strToDouble("0.0e5", &end, err), 0.0);
     EXPECT_FLOAT_EQ(victorios::libc::strToFloat("1e-44", &end, err), 1e-44f);
+#if LDBL_MIN_EXP < -16000
     EXPECT_EQ(victorios::libc::strToLongDouble("1e-4940", &end, err), 1e-4940L);
+#endif
     err = 0;
     EXPECT_EQ(victorios::libc::strToLongDouble("1e-5000", &end, err), 0.0L);
     EXPECT_EQ(err, victorios::libc::kErrRangePositive);

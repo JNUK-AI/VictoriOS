@@ -46,10 +46,19 @@ from bench_core_os_report import (
 )
 
 def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
-    """Return the first existing Fedora or Debian OVMF firmware pair."""
+    """Return the first existing Fedora, Debian, local, or Homebrew OVMF firmware pair."""
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
     candidates = (
         (pathlib.Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), pathlib.Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
         (pathlib.Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), pathlib.Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_CODE.fd",
+            repo_root / ".cache" / "verify-tools" / "ovmf" / "OVMF_VARS.fd",
+        ),
+        (
+            pathlib.Path("/opt/homebrew/share/qemu/edk2-x86_64-code.fd"),
+            pathlib.Path("/opt/homebrew/share/qemu/edk2-i386-vars.fd"),
+        ),
     )
     for code_path, vars_path in candidates:
         if code_path.exists() and vars_path.exists():
@@ -58,7 +67,14 @@ def _resolve_ovmf_paths() -> tuple[pathlib.Path, pathlib.Path]:
 
 
 OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
-LD_LLD = shutil.which("ld.lld") or shutil.which("ld.lld-22") or shutil.which("ld.lld-19") or "/usr/bin/ld.lld"
+_LLD_FALLBACK_PATH = "/opt/homebrew/opt/lld/bin:/usr/local/opt/lld/bin"
+LD_LLD = (
+    shutil.which("ld.lld")
+    or shutil.which("ld.lld-22")
+    or shutil.which("ld.lld-19")
+    or shutil.which("ld.lld", path=_LLD_FALLBACK_PATH)
+    or "/usr/bin/ld.lld"
+)
 QEMU_SUCCESS_EXIT = (0x10 << 1) | 1
 
 RESULT_RE = re.compile(
@@ -465,10 +481,13 @@ def _build_worktree(repo_root: pathlib.Path, wt_root: pathlib.Path, rev: str, pr
     _link_vanguard_submodule(repo_root, wt_root)
     _patch_worktree_linker_paths(wt_root)
     wt_build = wt_root / "build"
+    llvm_hint = "/opt/homebrew/opt/llvm/bin:/usr/local/opt/llvm/bin"
+    clang_cxx = shutil.which("clang++", path=llvm_hint) or shutil.which("clang++") or "/usr/bin/clang++"
+    clang_c = shutil.which("clang", path=llvm_hint) or shutil.which("clang") or "/usr/bin/clang"
     cmake_cmd = [
         "cmake", "-B", str(wt_build), "-G", "Ninja",
-        "-DCMAKE_CXX_COMPILER=/usr/bin/clang++",
-        "-DCMAKE_C_COMPILER=/usr/bin/clang",
+        f"-DCMAKE_CXX_COMPILER={clang_cxx}",
+        f"-DCMAKE_C_COMPILER={clang_c}",
     ]
     if profile in ("performance", "aging_ram", "extreme_assurance"):
         cmake_cmd.append(f"-DVICTORIOS_RELIABILITY_PROFILE={profile}")

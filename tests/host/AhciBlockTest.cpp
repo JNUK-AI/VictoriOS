@@ -17,7 +17,7 @@ struct MockAhciMmio {
     static inline uint16_t identifyWords[256] {};
     static inline bool forceTaskFileError { false };
     static inline uint32_t lastCommand { 0U };
-    static inline uint32_t commandCount { 0U };
+    [[maybe_unused]] static inline uint32_t commandCount { 0U };
     static inline bool forceShortPrdbc { false };
     static inline bool stickPortCi { false };
     static inline bool stickPortCr { false };

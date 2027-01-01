@@ -333,7 +333,14 @@ def _build_libtest_archive(
             raise RuntimeError(f"{archive_name} {name}: {diag}")
         objs.append(obj)
     archive = OUT_DIR / archive_name
-    subprocess.run(["/usr/bin/ar", "rcs", str(archive), *[str(o) for o in objs]], check=True)
+    llvm_hint = "/opt/homebrew/opt/llvm/bin:/usr/local/opt/llvm/bin"
+    ar_bin = (
+        shutil.which("llvm-ar", path=llvm_hint)
+        or shutil.which("llvm-ar")
+        or shutil.which("ar")
+        or "/usr/bin/ar"
+    )
+    subprocess.run([ar_bin, "rcs", str(archive), *[str(o) for o in objs]], check=True)
     return archive
 
 

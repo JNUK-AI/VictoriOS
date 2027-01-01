@@ -685,73 +685,36 @@ std::uint32_t argmax(
 /// @satisfies COMP-005-08
 void matVecF32(x86_64::generic::ThreadPool& pool, const ::generic::MatVecArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& vec     = args.vec;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
     x86_64::generic::matVecF32(pool, args);
 }
 /// @satisfies COMP-005-08
 void matVecQ4K(x86_64::generic::ThreadPool& pool, const ::generic::MatVecArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& vec     = args.vec;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
     x86_64::generic::matVecQ4K(pool, args);
 }
 /// @satisfies COMP-005-08
 void matVecQ5K(x86_64::generic::ThreadPool& pool, const ::generic::MatVecArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& vec     = args.vec;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
     x86_64::generic::matVecQ5K(pool, args);
 }
 /// @satisfies COMP-005-08
 void matVecQ6K(x86_64::generic::ThreadPool& pool, const ::generic::MatVecArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& vec     = args.vec;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
     x86_64::generic::matVecQ6K(pool, args);
 }
 /// @satisfies COMP-005-08
 void matVecQ80(x86_64::generic::ThreadPool& pool, const ::generic::MatVecArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& vec     = args.vec;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
     x86_64::generic::matVecQ80(pool, args);
 }
 /// @satisfies COMP-005-08
 void matMatF32(x86_64::generic::ThreadPool& pool, const ::generic::MatMatArgs& args) noexcept
 {
-    std::vector<std::byte>& dst           = args.dst;
-    const std::vector<std::byte>& weights = args.weights;
-    const std::vector<std::byte>& x       = args.x;
-    std::size_t rows                      = args.rows;
-    std::size_t cols                      = args.cols;
-    std::size_t batch                     = args.batch;
     x86_64::generic::matMatF32(pool, args);
 }
 /// @satisfies COMP-005-08
 void fusedSwiGluQ4K(x86_64::generic::ThreadPool& pool, const ::generic::FusedSwiGluArgs& args) noexcept
 {
-    std::vector<std::byte>& dst               = args.dst;
-    const std::vector<std::byte>& gateWeights = args.gateWeights;
-    const std::vector<std::byte>& upWeights   = args.upWeights;
-    const std::vector<std::byte>& vec         = args.vec;
-    std::size_t rows                          = args.rows;
-    std::size_t cols                          = args.cols;
     x86_64::generic::fusedSwiGluQ4K(pool, args);
 }
 /// @satisfies COMP-005-13

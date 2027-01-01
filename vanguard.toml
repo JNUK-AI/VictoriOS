@@ -308,8 +308,9 @@ extensions = [".hpp", ".cpp", ".h", ".c"]
 
 [doxygen]
 doxyfile = "Doxyfile"
+doxygen_bin = "doxygen"
 project_roots = ["include", "boot", "kernel", "userspace", "libc"]
-compiler = "/usr/bin/clang++"
+compiler = "clang++"
 workers = 8
 cache = true
 
@@ -339,11 +340,14 @@ tu_dirs = [
 ]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/boot/uefi",
     "-I{source_root}/kernel",
     "-I{source_root}/userspace/lib",
+    "-I{source_root}/libc/include",
     "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
     "-I{source_root}/userspace/drivers/net/intel/i210/include",
     "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
@@ -363,7 +367,9 @@ tu_dirs = ["userspace/drivers/smbus/intel/i801/src"]
 umbrella_header_dirs = ["userspace/drivers/smbus/intel/i801/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/smbus/intel/i801/include",
@@ -375,7 +381,9 @@ tu_dirs = ["userspace/drivers/storage/intel/c610_ahci/src"]
 umbrella_header_dirs = ["userspace/drivers/storage/intel/c610_ahci/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/storage/intel/c610_ahci/include",
@@ -387,7 +395,9 @@ tu_dirs = ["userspace/drivers/net/intel/i210/src"]
 umbrella_header_dirs = ["userspace/drivers/net/intel/i210/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/net/intel/i210/include",
@@ -399,7 +409,9 @@ tu_dirs = ["userspace/drivers/usb/generic/xhci/src"]
 umbrella_header_dirs = ["userspace/drivers/usb/generic/xhci/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/usb/generic/xhci/include",
@@ -411,7 +423,9 @@ tu_dirs = ["userspace/drivers/usb/generic/ehci/src"]
 umbrella_header_dirs = ["userspace/drivers/usb/generic/ehci/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/usb/generic/ehci/include",
@@ -423,7 +437,9 @@ tu_dirs = ["userspace/drivers/audio/generic/hda/src"]
 umbrella_header_dirs = ["userspace/drivers/audio/generic/hda/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/audio/generic/hda/include",
@@ -435,7 +451,9 @@ tu_dirs = ["userspace/drivers/gpu/amd/ellesmere/src"]
 umbrella_header_dirs = ["userspace/drivers/gpu/amd/ellesmere/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/gpu/amd/ellesmere/include",
@@ -447,7 +465,9 @@ tu_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/src"]
 umbrella_header_dirs = ["userspace/drivers/gpu/nvidia/gk107gl/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/gpu/nvidia/gk107gl/include",
@@ -459,7 +479,9 @@ tu_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/src"]
 umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_iio_ras/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_iio_ras/include",
@@ -471,7 +493,9 @@ tu_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/src"]
 umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_imc_edac/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_imc_edac/include",
@@ -483,7 +507,9 @@ tu_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/src"]
 umbrella_header_dirs = ["userspace/drivers/ras/intel/xeon_pcu_ras/include"]
 flags = [
     "-std=c++23",
+    "--target=x86_64-unknown-none-elf",
     "-ffreestanding",
+    "-nostdinc++",
     "-I{source_root}/include",
     "-I{source_root}/userspace/lib",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_pcu_ras/include",
@@ -500,6 +526,29 @@ name = "userspace_libs_wsbc"
 tu_dirs = ["userspace/libs/wsbc/src"]
 umbrella_header_dirs = ["userspace/libs/wsbc/include"]
 flags = ["-std=c++23", "-I{source_root}/userspace/libs/wsbc/include"]
+
+[[doxygen.ast_profiles]]
+name = "userspace_libs_lineedit"
+tu_dirs = ["userspace/libs/lineedit/src"]
+umbrella_header_dirs = ["userspace/libs/lineedit/include"]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/libs/lineedit/include",
+    "-I{source_root}/userspace/libs/json/include",
+    "-I{source_root}/userspace/libs/wsbc/include",
+]
+
+[[doxygen.ast_profiles]]
+name = "userspace_programs_vsh"
+tu_dirs = ["userspace/programs/vsh/src"]
+umbrella_header_dirs = ["userspace/programs/vsh/include"]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/programs/vsh/include",
+    "-I{source_root}/userspace/libs/lineedit/include",
+    "-I{source_root}/userspace/libs/json/include",
+    "-I{source_root}/userspace/libs/wsbc/include",
+]
 
 [[doxygen.ast_profiles]]
 name = "userspace_libs_protocols"
@@ -586,7 +635,7 @@ british_english_allowlist = [
 ]
 si_units_allowlist = ["maxwell"]
 markdown_files = ["AGENTS.md", "ARCHITECTURE.md", "README.md", "docs/quality-gates.md"]
-markdown_dirs = [".agents/skills", "docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "userspace/libs"]
+markdown_dirs = [".agents/skills", "docs/adr", "docs/reports", "docs/uml", "userspace/drivers", "userspace/libs", "userspace/programs"]
 python_roots = [
     "tools/bench_core_os.py",
     "tools/bench_core_os_report.py",
@@ -607,6 +656,7 @@ python_roots = [
     "verification/smt",
     "userspace/drivers",
     "userspace/libs",
+    "userspace/programs",
 ]
 
 [[ste100.comment_targets]]
@@ -630,7 +680,8 @@ dir = "libc"
 extensions = [".hpp", ".cpp", ".h"]
 
 [coverage]
-compiler = "/usr/bin/g++"
+compiler = "g++"
+gcov_bin = "gcov"
 test_glob = "tests/host/*.cpp"
 include_dirs = ["include"]
 flags = ["-std=c++23", "--coverage", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-Wpedantic"]
@@ -647,7 +698,7 @@ workers = 16
 cache = true
 
 [sanitisers]
-compiler = "/usr/bin/clang++"
+compiler = "clang++"
 timeout_s = 180.0
 workers = 16
 cache = true
@@ -672,6 +723,8 @@ include_dirs = [
     "userspace/libs/diagram/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
+    "userspace/libs/lineedit/include",
+    "userspace/programs/vsh/include",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/storage/intel/c610_ahci/include",
     "userspace/drivers/net/intel/i210/include",
@@ -761,6 +814,18 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_gk107gl_vbios"
 source = "userspace/drivers/gpu/nvidia/gk107gl/verification/fuzz/fuzz_gk107gl_vbios.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_lineedit"
+source = "userspace/libs/lineedit/verification/fuzz/fuzz_lineedit.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_vsh"
+source = "userspace/programs/vsh/verification/fuzz/fuzz_vsh.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
@@ -1182,6 +1247,70 @@ sources = [
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
+[[sanitisers.test_suites]]
+name = "lineedit_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+    "-DWSBC_FIXTURES=\"userspace/libs/wsbc/tests/\"",
+]
+sources = [
+    "userspace/libs/json/src/Value.cpp",
+    "userspace/libs/json/src/Parser.cpp",
+    "userspace/libs/json/src/Serializer.cpp",
+    "userspace/libs/json/src/Schema.cpp",
+    "userspace/libs/wsbc/src/Runtime.cpp",
+    "userspace/libs/lineedit/src/SafeIo.cpp",
+    "userspace/libs/lineedit/src/Sha256.cpp",
+    "userspace/libs/lineedit/src/Vt100.cpp",
+    "userspace/libs/lineedit/src/History.cpp",
+    "userspace/libs/lineedit/src/Completion.cpp",
+    "userspace/libs/lineedit/src/Frecency.cpp",
+    "userspace/libs/lineedit/src/EnvGuard.cpp",
+    "userspace/libs/lineedit/src/PluginHost.cpp",
+    "userspace/libs/lineedit/src/Editor.cpp",
+    "userspace/libs/lineedit/tests/LineeditTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
+[[sanitisers.test_suites]]
+name = "vsh_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+    "-DWSBC_FIXTURES=\"userspace/libs/wsbc/tests/\"",
+]
+sources = [
+    "userspace/libs/json/src/Value.cpp",
+    "userspace/libs/json/src/Parser.cpp",
+    "userspace/libs/json/src/Serializer.cpp",
+    "userspace/libs/json/src/Schema.cpp",
+    "userspace/libs/wsbc/src/Runtime.cpp",
+    "userspace/libs/lineedit/src/SafeIo.cpp",
+    "userspace/libs/lineedit/src/Sha256.cpp",
+    "userspace/libs/lineedit/src/Vt100.cpp",
+    "userspace/libs/lineedit/src/History.cpp",
+    "userspace/libs/lineedit/src/Completion.cpp",
+    "userspace/libs/lineedit/src/Frecency.cpp",
+    "userspace/libs/lineedit/src/EnvGuard.cpp",
+    "userspace/libs/lineedit/src/PluginHost.cpp",
+    "userspace/libs/lineedit/src/Editor.cpp",
+    "userspace/programs/vsh/src/Value.cpp",
+    "userspace/programs/vsh/src/Lexer.cpp",
+    "userspace/programs/vsh/src/Parser.cpp",
+    "userspace/programs/vsh/src/Builtins.cpp",
+    "userspace/programs/vsh/src/Pipeline.cpp",
+    "userspace/programs/vsh/src/Evaluator.cpp",
+    "userspace/programs/vsh/src/Config.cpp",
+    "userspace/programs/vsh/src/Shell.cpp",
+    "userspace/programs/vsh/tests/VshTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120.0
@@ -1272,6 +1401,7 @@ scan_roots = [
     "userspace/lib",
     "userspace/drivers",
     "userspace/libs",
+    "userspace/programs",
     "tools/bosun_dataset",
     "tools/check_constant_time_ast.py",
     "tools/gen_os_spec.py",
@@ -1319,7 +1449,7 @@ min_ui_contrast = 3.0
 min_cvd_delta = 30.0
 
 [code_standards]
-python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs", ".agents/skills/driver-development/scripts"]
+python_roots = ["tools", "tests/qemu", "verification/smt", "userspace/drivers", "userspace/libs", "userspace/programs", ".agents/skills/driver-development/scripts"]
 cpp_roots = [
     "include",
     "boot",
@@ -1352,10 +1482,14 @@ cpp_roots = [
     "userspace/libs/diagram/src",
     "userspace/libs/wsbc/src",
     "userspace/libs/opencl/src",
+    "userspace/libs/lineedit/include",
+    "userspace/libs/lineedit/src",
     "userspace/programs/herald/include",
     "userspace/programs/herald/src",
     "userspace/programs/bosun/include",
     "userspace/programs/bosun/src",
+    "userspace/programs/vsh/include",
+    "userspace/programs/vsh/src",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/smbus/intel/i801/src",
     "userspace/drivers/storage/intel/c610_ahci/include",
@@ -1396,6 +1530,8 @@ include_dirs = [
     "userspace/libs/diagram/include",
     "userspace/libs/wsbc/include",
     "userspace/libs/opencl/include",
+    "userspace/libs/lineedit/include",
+    "userspace/programs/vsh/include",
     "build/userspace/libs/opencl/generated",
     "userspace/programs/herald/include",
     "userspace/programs/bosun/include",
@@ -1432,7 +1568,7 @@ cpp_max_nesting_depth = 4
 cpp_max_cyclomatic_complexity = 12
 max_commented_code_lines = 3
 cpp_standard = "c++23"
-clang_bin = "/usr/bin/clang++"
+clang_bin = "clang++"
 clang_ast_backend = "libclang"
 clang_timeout_s = 90.0
 clang_workers = 16
@@ -1465,6 +1601,8 @@ architecture_modules = [
     "herald",
     "herald_app",
     "bosun",
+    "lineedit",
+    "vsh",
     "generic",
     "x86_64",
     "amd",

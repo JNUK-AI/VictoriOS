@@ -61,7 +61,7 @@ def _prepare_boot_images(
         print(f"Missing ext2 disk image: {disk_src}", file=sys.stderr)
         return None
     if not OVMF_CODE.exists() or not OVMF_VARS_SRC.exists():
-        print("Missing OVMF firmware files under /usr/share/edk2/ovmf", file=sys.stderr)
+        print("Missing OVMF firmware files (OVMF_CODE / OVMF_VARS)", file=sys.stderr)
         return None
 
     shutil.copyfile(esp_src, esp_img)

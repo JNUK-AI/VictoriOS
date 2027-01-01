@@ -558,12 +558,15 @@ inline void emitPrintfLongDoubleHex(EmitFn& emit, const PrintfSpec& sp, long dou
 template <typename EmitFn>
 inline void emitPrintfHexFloat(EmitFn& emit, const PrintfSpec& sp, VarArgs& args, int& total) noexcept
 {
-    if (sp.lenMod == LengthMod::LongDouble) {
-        emitPrintfLongDoubleHex(emit, sp, va_arg(args, long double), total);
-        return;
+    if constexpr (sizeof(long double) >= 16U) {
+        if (sp.lenMod == LengthMod::LongDouble) {
+            emitPrintfLongDoubleHex(emit, sp, va_arg(args, long double), total);
+            return;
+        }
     }
-    const double dval = va_arg(args, double);
-    uint64_t bits     = 0ULL;
+    const double dval
+        = (sp.lenMod == LengthMod::LongDouble) ? static_cast<double>(va_arg(args, long double)) : va_arg(args, double);
+    uint64_t bits = 0ULL;
     __builtin_memcpy(&bits, &dval, sizeof(bits));
     const bool neg = (bits >> 63U) != 0ULL;
     const int be   = static_cast<int>((bits >> 52U) & 0x7FFULL);

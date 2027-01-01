@@ -30,6 +30,7 @@ from bench_core_os import (
     get_git_head,
 )
 from bench_core_os_report import (
+    CLANG,
     aggregate_runs,
     check_compare_env,
     collect_binary_sizes,
@@ -67,7 +68,7 @@ def compile_driver_bench(repo_root: pathlib.Path, build_dir: pathlib.Path, bench
 
     subprocess.run(
         [
-            "/usr/bin/clang",
+            CLANG,
             *BENCH_COMPILE_FLAGS,
             "-isystem",
             str(libc_inc),

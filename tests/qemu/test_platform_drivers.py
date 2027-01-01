@@ -162,13 +162,14 @@ def _check_serial(stdout: str) -> bool:
 
 def _check_disk(disk_img: pathlib.Path) -> bool:
     """Verify ext2 integrity and persisted file contents after platform boot."""
-    e2fsck_bin = shutil.which("e2fsck") or "/usr/sbin/e2fsck"
+    e2fs_path = "/opt/homebrew/opt/e2fsprogs/sbin:/usr/local/opt/e2fsprogs/sbin:/usr/sbin:/sbin"
+    e2fsck_bin = shutil.which("e2fsck") or shutil.which("e2fsck", path=e2fs_path) or "/usr/sbin/e2fsck"
     e2fsck = subprocess.run([e2fsck_bin, "-fn", str(disk_img)], capture_output=True, text=True)
     if e2fsck.returncode != 0:
         print("e2fsck -fn failed on test-platform-disk.img:", file=sys.stderr)
         print(e2fsck.stdout, file=sys.stderr)
         return False
-    debugfs_bin = shutil.which("debugfs") or "/usr/sbin/debugfs"
+    debugfs_bin = shutil.which("debugfs") or shutil.which("debugfs", path=e2fs_path) or "/usr/sbin/debugfs"
     dbg = subprocess.run([debugfs_bin, "-R", "cat persist.txt", str(disk_img)], capture_output=True, text=True)
     if dbg.returncode != 0 or "victorios-ext2-persist-ok" not in dbg.stdout:
         print("Missing persisted /mnt/persist.txt content in test-platform-disk.img", file=sys.stderr)

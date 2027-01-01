@@ -90,7 +90,7 @@ def _prepare_boot_images(
         print(f"Missing ext2 disk image: {disk_src}", file=sys.stderr)
         return None
     if not OVMF_CODE.exists() or not OVMF_VARS_SRC.exists():
-        print("Missing OVMF firmware files under /usr/share/edk2/ovmf", file=sys.stderr)
+        print("Missing OVMF firmware files (OVMF_CODE / OVMF_VARS)", file=sys.stderr)
         return None
 
     shutil.copyfile(esp_src, esp_img)
@@ -177,7 +177,8 @@ def _check_serial_output(stdout: str) -> bool:
 
 def _check_disk_persistence(disk_img: pathlib.Path) -> bool:
     """Verify ext2 filesystem integrity and persisted file contents."""
-    e2fsck_bin = shutil.which("e2fsck") or "/usr/sbin/e2fsck"
+    e2fs_path = "/opt/homebrew/opt/e2fsprogs/sbin:/usr/local/opt/e2fsprogs/sbin:/usr/sbin:/sbin"
+    e2fsck_bin = shutil.which("e2fsck") or shutil.which("e2fsck", path=e2fs_path) or "/usr/sbin/e2fsck"
     e2fsck = subprocess.run([e2fsck_bin, "-fn", str(disk_img)], capture_output=True, text=True)
     if e2fsck.returncode != 0:
         print("e2fsck -fn failed on test-boot-disk.img:", file=sys.stderr)
@@ -185,7 +186,7 @@ def _check_disk_persistence(disk_img: pathlib.Path) -> bool:
         print(e2fsck.stderr, file=sys.stderr)
         return False
 
-    debugfs_bin = shutil.which("debugfs") or "/usr/sbin/debugfs"
+    debugfs_bin = shutil.which("debugfs") or shutil.which("debugfs", path=e2fs_path) or "/usr/sbin/debugfs"
     dbg = subprocess.run(
         [debugfs_bin, "-R", "cat persist.txt", str(disk_img)], capture_output=True, text=True
     )

@@ -781,7 +781,7 @@ void fusedSwiGluQ4K(ThreadPool& pool, const ::generic::FusedSwiGluArgs& args) no
 void rmsNorm(std::vector<std::byte>& dst, const std::vector<std::byte>& x, const std::vector<std::byte>& weight,
     std::size_t count, float eps) noexcept
 {
-    generic::rmsNorm(dst, x, weight, count, eps);
+    ::generic::rmsNorm(dst, x, weight, count, eps);
 }
 /// @satisfies COMP-005-02
 void rmsNormBatch(ThreadPool& pool, const ::generic::RmsNormBatchArgs& args) noexcept
@@ -793,7 +793,7 @@ void rmsNormBatch(ThreadPool& pool, const ::generic::RmsNormBatchArgs& args) noe
 std::uint32_t argmax(ThreadPool& pool, const std::vector<std::byte>& logits, std::size_t count) noexcept
 {
     (void)pool;
-    return generic::argmax(logits, count);
+    return ::generic::argmax(logits, count);
 }
 #endif
 

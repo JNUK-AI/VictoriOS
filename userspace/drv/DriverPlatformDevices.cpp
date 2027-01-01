@@ -20,8 +20,7 @@ static void initPlatformI801(const victorios::ipc::PlatformDeviceInfo& info) noe
     }
     if (spdOk) {
         static const char kOk[] = "[VICTORIOS] Drv i801_smbus: OK\n";
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-        (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
+        logDrvBootMarker(kOk, sizeof(kOk) - 1U);
     }
 }
 
@@ -121,7 +120,7 @@ static void initPlatformXhci(const victorios::ipc::PlatformDeviceInfo& info) noe
         sp.pagesVirt = dmaVirt + 0x2000U;
         sp.pagesPhys = dmaPhys + 0x2000ULL;
         sp.pageCount
-            = static_cast<uint16_t>((info.xhciDmaBytes > 0x2000U) ? ((info.xhciDmaBytes - 0x2000U) / 4096U) : 0U);
+            = static_cast<uint16_t>((info.xhciDmaBytes > 0x6000U) ? ((info.xhciDmaBytes - 0x6000U) / 4096U) : 0U);
     }
     if (rt.xhci.initialize(mmioBase, dmaVirt, dmaPhys, sp) != usb::generic::xhci::XhciStatus::Ok)
         return;
@@ -135,8 +134,8 @@ static void initPlatformXhci(const victorios::ipc::PlatformDeviceInfo& info) noe
     rt.xhciReady = true;
     scanXhciRootPorts(mmioBase, rt.xhci.maxPorts());
     static const char kOk[] = "[VICTORIOS] Drv xhci: OK\n";
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-    (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
+    logDrvBootMarker(kOk, sizeof(kOk) - 1U);
+    initXhciBootKeyboard(mmioBase, dmaVirt, dmaPhys, info.xhciDmaBytes);
 }
 
 /// @brief Issue a three-stage `GET_DESCRIPTOR` device control transfer over `EHCI`.
@@ -263,6 +262,28 @@ static void armEhciPeriodicHid(size_t slotIdx, uint8_t* dmaVirt, uint64_t dmaPhy
     rt.ehciIntrArmed[slotIdx] = true;
 }
 
+/// @brief Fetch a bounded `USB` configuration descriptor slice over `EHCI` `EP0`.
+/// @param ehci Initialised `EHCI` controller instance.
+/// @param dmaVirt Mapped `DMA` pool virtual address.
+/// @param dmaPhys Physical base address of `dmaVirt`.
+/// @param len Requested descriptor byte length (`1..128`).
+/// @return True when all three control transfer stages completed cleanly.
+/// @satisfies VICTORIOS-SRV-DRV-001-12
+static bool fetchEhciConfigDesc(usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U>& ehci,
+    uint8_t* dmaVirt, uint64_t dmaPhys, uint16_t len) noexcept
+{
+    const usb::generic::ehci::EhciEndpointConfig ep { 0U, 0U, 2U, 64U, true, false, 0U, 0U, 1U };
+    const victorios::hal::UsbSetupPacket pkt = victorios::hal::makeGetDescriptorPacket(2U, 0U, len);
+    __builtin_memcpy(dmaVirt + 0x2000U, &pkt, sizeof(pkt));
+    const uint32_t setupTok = (8U << 16U) | (3U << 10U) | (2U << 8U);
+    const uint32_t dataTok  = (1U << 31U) | (static_cast<uint32_t>(len) << 16U) | (3U << 10U) | (1U << 8U);
+    const uint32_t statTok  = (1U << 31U) | (3U << 10U) | (0U << 8U);
+    return (ehci.submitAsyncQtd(ep, setupTok, dmaPhys + 0x2000ULL) == usb::generic::ehci::EhciStatus::Ok)
+        && (ehci.submitAsyncQtd(ep, dataTok, dmaPhys + 0x2040ULL) == usb::generic::ehci::EhciStatus::Ok)
+        && (ehci.submitAsyncQtd(ep, statTok, dmaPhys + 0x2100ULL) == usb::generic::ehci::EhciStatus::Ok)
+        && ((len != 9U) || ((dmaVirt[0x2040U] >= 9U) && (dmaVirt[0x2041U] == 2U)));
+}
+
 /// @brief Probe Boot-`HID` configuration descriptors on an attached `EHCI` device (best effort).
 /// @param slotIdx Zero-based `EHCI` slot index (`0` or `1`).
 /// @param ehci Initialised `EHCI` controller instance.
@@ -273,31 +294,18 @@ static void probeEhciBootHidConfig(size_t slotIdx,
     usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U>& ehci, uint8_t* dmaVirt,
     uint64_t dmaPhys) noexcept
 {
-    for (size_t i = 0U; i < 128U; ++i)
+    for (size_t i = 0U; i < 256U; ++i)
         dmaVirt[0x2000U + i] = 0U;
-    const victorios::hal::UsbSetupPacket setup = victorios::hal::makeGetDescriptorPacket(2U, 0U, 34U);
-    __builtin_memcpy(dmaVirt + 0x2000U, &setup, sizeof(setup));
-    const usb::generic::ehci::EhciEndpointConfig ep {
-        0U,
-        0U,
-        2U,
-        64U,
-        true,
-        false,
-        0U,
-        0U,
-        1U,
-    };
-    const uint32_t setupTok = (8U << 16U) | (3U << 10U) | (2U << 8U);
-    const uint32_t dataTok  = (1U << 31U) | (34U << 16U) | (3U << 10U) | (1U << 8U);
-    const uint32_t statTok  = (1U << 31U) | (3U << 10U) | (0U << 8U);
-    if ((ehci.submitAsyncQtd(ep, setupTok, dmaPhys + 0x2000ULL) != usb::generic::ehci::EhciStatus::Ok)
-        || (ehci.submitAsyncQtd(ep, dataTok, dmaPhys + 0x2040ULL) != usb::generic::ehci::EhciStatus::Ok)
-        || (ehci.submitAsyncQtd(ep, statTok, dmaPhys + 0x2080ULL) != usb::generic::ehci::EhciStatus::Ok)) {
+    if (!fetchEhciConfigDesc(ehci, dmaVirt, dmaPhys, 9U))
         return;
-    }
+    const uint16_t rawLen = static_cast<uint16_t>(
+        static_cast<uint32_t>(dmaVirt[0x2042U]) | (static_cast<uint32_t>(dmaVirt[0x2043U]) << 8U));
+    const uint16_t totalLen
+        = (rawLen >= 9U) ? ((rawLen <= 128U) ? rawLen : static_cast<uint16_t>(128U)) : static_cast<uint16_t>(9U);
+    if (!fetchEhciConfigDesc(ehci, dmaVirt, dmaPhys, totalLen))
+        return;
     PlatformRuntimeState& rt = platformRuntime();
-    if (!victorios::hal::parseUsbBootHidConfig(victorios::types::Span<const uint8_t>(dmaVirt + 0x2040U, 34U),
+    if (!victorios::hal::parseUsbBootHidConfig(victorios::types::Span<const uint8_t>(dmaVirt + 0x2040U, totalLen),
             rt.bootKbdEp[slotIdx], rt.bootMouseEp[slotIdx])) {
         return;
     }
@@ -404,8 +412,7 @@ static void initPlatformEhci(const victorios::ipc::PlatformDeviceInfo& info) noe
     }
     if (anyOk) {
         static const char kOk[] = "[VICTORIOS] Drv ehci: OK\n";
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-        (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
+        logDrvBootMarker(kOk, sizeof(kOk) - 1U);
     }
 }
 
@@ -490,8 +497,7 @@ static void initPlatformHda(const victorios::ipc::PlatformDeviceInfo& info) noex
     rt.hdaMmioBase = base;
     rt.hda.setOutputStreamRunning(true);
     static const char kOk[] = "[VICTORIOS] Drv hda: OK\n";
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-    (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
+    logDrvBootMarker(kOk, sizeof(kOk) - 1U);
 }
 
 /// @brief Read a bounded 256-byte `PROM` header slice and attempt `BIT` `VBIOS` parsing.
@@ -555,8 +561,7 @@ static void logGk107glDiag(uintptr_t mmioBase, size_t idx, uint32_t tempC, uint8
     buf[60] = static_cast<char>('0' + static_cast<char>(fifoStatus % 10U));
     appendHex32(buf, 68U, mmu);
     appendHex32(buf, 82U, rl);
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort diagnostic log
-    (void)victorios::user::sysWriteDebug(buf, sizeof(kTmpl) - 1U);
+    logDrvBootMarker(buf, sizeof(kTmpl) - 1U);
 }
 
 /// @brief Bind Stage-2 `RAMIN`/`PDE`/`PFIFO` runlist and `DMA` rings for one `GK107GL` `GPU`.
@@ -594,8 +599,7 @@ static gpu::nvidia::gk107gl::Gk107glStatus bindGk107glStage2Fifo(
     const gpu::nvidia::gk107gl::Gk107glStatus st = drv.bindHardwareFifoChannel(spec, backing);
     if (st == gpu::nvidia::gk107gl::Gk107glStatus::Ok) {
         static const char kFifoOk[] = "[VICTORIOS] Drv gk107gl fifo: OK\n";
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-        (void)victorios::user::sysWriteDebug(kFifoOk, sizeof(kFifoOk) - 1U);
+        logDrvBootMarker(kFifoOk, sizeof(kFifoOk) - 1U);
     }
     return st;
 }
@@ -642,8 +646,7 @@ static void initSingleGk107gl(const victorios::ipc::Gk107glPlatformSlot& slot, s
         tempC = 0U;
     tryLoadGk107glPromVbios(drv, mmioBase);
     static const char kOk[] = "[VICTORIOS] Drv gk107gl: OK\n";
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-    (void)victorios::user::sysWriteDebug(kOk, sizeof(kOk) - 1U);
+    logDrvBootMarker(kOk, sizeof(kOk) - 1U);
     const gpu::nvidia::gk107gl::Gk107glStatus fifoSt
         = bindGk107glStage2Fifo(drv, static_cast<uintptr_t>(dmaVirt), static_cast<uint64_t>(dmaPhysRaw));
     rt.gk107glReady[idx] = (fifoSt == gpu::nvidia::gk107gl::Gk107glStatus::Ok);
@@ -672,8 +675,7 @@ static void logEllesmereReady(uint32_t srbm) noexcept
     for (size_t i = 0U; i < sizeof(kTmpl); ++i)
         buf[i] = kTmpl[i];
     appendHex32(buf, 37U, srbm);
-    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-    (void)victorios::user::sysWriteDebug(buf, sizeof(kTmpl) - 1U);
+    logDrvBootMarker(buf, sizeof(kTmpl) - 1U);
 }
 
 /// @brief Configure the `AMD` Ellesmere `MEC` compute queue backing over mapped `DMA` memory.
@@ -695,8 +697,7 @@ static void configureEllesmereMec(
     if (rt.ellesmere.configureMecQueue(backing) == gpu::amd::ellesmere::EllesmereStatus::Ok) {
         rt.ellesmereReady          = true;
         static const char kMecOk[] = "[VICTORIOS] Drv ellesmere mec: OK\n";
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-        (void)victorios::user::sysWriteDebug(kMecOk, sizeof(kMecOk) - 1U);
+        logDrvBootMarker(kMecOk, sizeof(kMecOk) - 1U);
     }
 }
 
@@ -742,6 +743,7 @@ static void initPlatformEllesmere(const victorios::ipc::PlatformDeviceInfo& info
     }
     logEllesmereReady(srbm);
     configureEllesmereMec(rt, kBar2Virt, static_cast<uintptr_t>(kDmaVirt), static_cast<uint64_t>(dmaPhysRaw));
+    initEllesmereDisplaySurface(drvContext());
 }
 
 /// @brief Probe and initialise persistent platform drivers and `ECAM` `RAS` telemetry.
@@ -758,6 +760,8 @@ void initOptionalPlatformDevices() noexcept
         = __builtin_bit_cast(const victorios::ipc::PlatformDeviceInfo*, static_cast<uintptr_t>(kDrvPlatInfoVirt));
     rt.info             = *mapped;
     rt.xhciReady        = false;
+    rt.xhciKbdSlot      = 0U;
+    rt.xhciKbdArmed     = false;
     rt.ehciReady[0]     = false;
     rt.ehciReady[1]     = false;
     rt.ehciIntrArmed[0] = false;
@@ -775,12 +779,20 @@ void initOptionalPlatformDevices() noexcept
     }
     if (rt.ellesmereNextVramOff < 0x01000000ULL)
         rt.ellesmereNextVramOff = 0x01000000ULL;
+    logDrvFbStep("[DRV] probe: i801\n");
     initPlatformI801(rt.info);
+    logDrvFbStep("[DRV] probe: xhci\n");
     initPlatformXhci(rt.info);
+    logDrvFbStep("[DRV] probe: ehci\n");
     initPlatformEhci(rt.info);
+    logDrvFbStep("[DRV] probe: hda\n");
     initPlatformHda(rt.info);
+    logDrvFbStep("[DRV] probe: gk107gl\n");
     initPlatformGk107gl(rt.info);
+    logDrvFbStep("[DRV] probe: ellesmere\n");
     initPlatformEllesmere(rt.info);
     rt.framesMapped = true;
+    logDrvFbStep("[DRV] probe: ras\n");
     initPlatformRasDrivers();
+    logDrvFbStep("[DRV] platform init done\n");
 }

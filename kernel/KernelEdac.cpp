@@ -180,15 +180,20 @@ void initEdacSubsystem(const victorios::boot::BootInfo* bootInfo, victorios::typ
 /// @param virt 4 kB-aligned virtual page address.
 /// @param flags Leaf page-table flags.
 /// @param enforce Active enforcement mode.
+/// @param roRegistered Read-only pages already registered for the target address space.
 /// @return True when registration accepts the page.
 /// @satisfies VICTORIOS-EDAC-003-01
-bool isEligibleEdacLeaf(uint64_t virt, uint64_t flags, mm::EdacEnforce enforce) noexcept
+bool isEligibleEdacLeaf(uint64_t virt, uint64_t flags, mm::EdacEnforce enforce, size_t roRegistered) noexcept
 {
     if (isEdacExcludedVirt(virt) || ((flags & mm::kFlagUser) == 0ULL)
         || ((flags & (mm::kFlagCow | mm::kFlagShared)) != 0ULL)) {
         return false;
     }
-    return (enforce != mm::EdacEnforce::ScrubRo) || ((flags & mm::kFlagWritable) == 0ULL);
+    const bool isRo = (flags & mm::kFlagWritable) == 0ULL;
+    if (enforce == mm::EdacEnforce::ScrubRo) {
+        return isRo;
+    }
+    return !isRo || (roRegistered < (kEdacMaxPagesPerProcess / 2U));
 }
 
 /// @brief Register and optionally seal one leaf page in the `EDAC` tracker (caller holds `vmLock`).
@@ -233,16 +238,21 @@ void edacRegisterUserPages(
     size_t sealedCount = 0U;
     {
         smp::ScopedLockGuard vmGuard(vmLockForPml4(pml4Phys));
-        size_t registered = 0U;
+        size_t registered   = 0U;
+        size_t roRegistered = 0U;
         mapper.forEachLeaf4K(
             pml4Phys, mm::kKernelPml4StartIndex, [&](uint64_t virt, uint64_t phys, uint64_t flags) noexcept {
-                if ((registered >= kEdacMaxPagesPerProcess) || !isEligibleEdacLeaf(virt, flags, policy.enforce))
+                if ((registered >= kEdacMaxPagesPerProcess)
+                    || !isEligibleEdacLeaf(virt, flags, policy.enforce, roRegistered))
                     return;
                 const bool isRo = (flags & mm::kFlagWritable) == 0ULL;
                 const mm::EdacPageRegSpec spec { pml4Phys, virt, phys, flags, policy, domain, isRo };
                 bool didSeal = false;
                 if (registerAndSealEdacLeaf(mapper, spec, didSeal)) {
                     ++registered;
+                    if (isRo) {
+                        ++roRegistered;
+                    }
                     if (didSeal) {
                         ++sealedCount;
                     }

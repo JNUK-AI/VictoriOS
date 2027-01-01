@@ -48,12 +48,16 @@ struct FakeMmio {
     static inline std::map<uint32_t, uint32_t> regs {};
     static inline std::vector<std::pair<uint32_t, uint32_t>> writes {};
     static inline uint32_t srbmBusyPolls { 0U };
+    static inline uint32_t dcePendingReg { 0U };
+    static inline uint32_t dcePendingPolls { 0U };
 
     static void reset()
     {
         regs.clear();
         writes.clear();
-        srbmBusyPolls = 0U;
+        srbmBusyPolls   = 0U;
+        dcePendingReg   = 0U;
+        dcePendingPolls = 0U;
     }
 
     static uint32_t read32(uintptr_t, uint32_t offset) noexcept
@@ -64,6 +68,10 @@ struct FakeMmio {
                 return gpu::amd::ellesmere::kSrbmResetEngines;
             }
             return 0U;
+        }
+        if ((offset == dcePendingReg) && (dcePendingPolls > 0U)) {
+            --dcePendingPolls;
+            return 1U;
         }
         const auto it = regs.find(offset);
         return (it == regs.end()) ? 0U : it->second;
@@ -233,18 +241,37 @@ TEST(EllesmereTest, ProgramsDce11PrimarySurfaceAndExportsFramebuffer)
 {
     using namespace gpu::amd::ellesmere;
     FakeMmio::reset();
+    // Program MC_VM_FB_LOCATION FB_BASE = 0xF400 -> 0x00F400000000.
+    FakeMmio::regs[kRegMcVmFbLocation] = 0x0000F400U;
 
     DisplayModeConfig mode {};
     mode.width             = 1280U;
     mode.height            = 720U;
     mode.pitchPixels       = 1280U;
     mode.vramSurfaceOffset = 0x10000ULL;
+    mode.pipe              = 3U;
+
+    const uint32_t p3 = dce11PipeByteOffset(3U);
+    EXPECT_EQ(p3, 0x9800U);
+    EXPECT_EQ(dce11PipeByteOffset(6U), 0xFFFFFFFFU);
 
     ASSERT_TRUE(programDce11PrimarySurface<FakeMmio>(0x1000U, mode, kBar0VramBytes));
-    ASSERT_GE(FakeMmio::writes.size(), 7U);
-    EXPECT_EQ(FakeMmio::writes.front().first, kRegDceMasterLock);
+    ASSERT_GE(FakeMmio::writes.size(), 16U);
+    EXPECT_EQ(FakeMmio::writes.front().first, kRegDceMasterLock + p3);
     EXPECT_EQ(FakeMmio::writes.front().second, 1U);
-    EXPECT_EQ(FakeMmio::writes.back().first, kRegDceMasterLock);
+    EXPECT_EQ(FakeMmio::writes[1].first, kRegDceGrphUpdate + p3);
+    EXPECT_EQ(FakeMmio::writes[2].first, kRegDceFormat + p3);
+    EXPECT_EQ(FakeMmio::writes[2].second, 0x00000002U);
+    // High address MUST be written before low address.
+    EXPECT_EQ(FakeMmio::writes[4].first, kRegDceSurfHigh + p3);
+    EXPECT_EQ(FakeMmio::writes[4].second, 0x000000F4U);
+    EXPECT_EQ(FakeMmio::writes[5].first, kRegDceSurfLow + p3);
+    EXPECT_EQ(FakeMmio::writes[5].second, 0x00010000U);
+    EXPECT_EQ(FakeMmio::writes[6].first, kRegDcePitch + p3);
+    EXPECT_EQ(FakeMmio::writes[11].first, kRegDceXEnd + p3);
+    EXPECT_EQ(FakeMmio::writes[12].first, kRegDceYEnd + p3);
+    EXPECT_EQ(FakeMmio::writes[13].first, kRegDceGrphEnable + p3);
+    EXPECT_EQ(FakeMmio::writes.back().first, kRegDceMasterLock + p3);
     EXPECT_EQ(FakeMmio::writes.back().second, 0U);
 
     std::vector<uint8_t> backing(0x400000U, 0U);
@@ -257,6 +284,73 @@ TEST(EllesmereTest, ProgramsDce11PrimarySurfaceAndExportsFramebuffer)
     DisplayModeConfig unaligned = mode;
     unaligned.pitchPixels       = 1282U;
     EXPECT_FALSE(validateDisplayMode(unaligned, kBar0VramBytes));
+    DisplayModeConfig badOff = mode;
+    badOff.vramSurfaceOffset = 0x10080ULL;
+    EXPECT_FALSE(validateDisplayMode(badOff, kBar0VramBytes));
+    DisplayModeConfig badPipe = mode;
+    badPipe.pipe              = 6U;
+    EXPECT_FALSE(validateDisplayMode(badPipe, kBar0VramBytes));
+}
+
+TEST(EllesmereTest, ProbesActiveDce11PipeAndFlipsPrimarySurface)
+{
+    using namespace gpu::amd::ellesmere;
+    FakeMmio::reset();
+    FakePciIo::reset();
+    seedEllesmereBehindBridge();
+
+    const uint32_t p2                      = dce11PipeByteOffset(2U);
+    FakeMmio::regs[kRegMcVmFbLocation]     = 0x0000F400U;
+    FakeMmio::regs[kRegCrtcControl + p2]   = 1U;
+    FakeMmio::regs[kRegDceGrphEnable + p2] = 1U;
+    FakeMmio::regs[kRegCrtcStatus + p2]    = 1U;
+    FakeMmio::regs[kRegDcHpdIntStatus]     = 1U << 16U;
+    FakeMmio::regs[kRegDceSurfHigh + p2]   = 0x000000F4U;
+    FakeMmio::regs[kRegDceSurfLow + p2]    = 0x00020000U;
+    FakeMmio::regs[kRegDceXStart + p2]     = 0U;
+    FakeMmio::regs[kRegDceYStart + p2]     = 0U;
+    FakeMmio::regs[kRegDceXEnd + p2]       = 1920U;
+    FakeMmio::regs[kRegDceYEnd + p2]       = 1080U;
+    FakeMmio::regs[kRegDcePitch + p2]      = 1920U;
+    FakeMmio::regs[kRegDceFormat + p2]     = 0x00000002U;
+
+    EllesmereDeviceInfo info {};
+    ASSERT_TRUE(probeEllesmerePci<FakePciIo>(1U, 0U, 0U, info));
+    EllesmereDriver<FakeMmio, 4U> drv;
+    Dce11ScanoutState scanout {};
+    EXPECT_EQ(drv.probeActiveDisplayPipe(scanout), EllesmereStatus::NotReady);
+    EXPECT_EQ(drv.flipDisplaySurface(2U, 0x40000ULL), EllesmereStatus::NotReady);
+
+    ASSERT_EQ(drv.initialize(0x2000U, info, 0x00800000ULL, 0x00200000ULL), EllesmereStatus::Ok);
+    ASSERT_EQ(drv.probeActiveDisplayPipe(scanout), EllesmereStatus::Ok);
+    EXPECT_EQ(scanout.pipe, 2U);
+    EXPECT_TRUE(scanout.crtcEnabled);
+    EXPECT_TRUE(scanout.grphEnabled);
+    EXPECT_TRUE(scanout.vblankActive);
+    EXPECT_TRUE(scanout.hpdSense);
+    EXPECT_EQ(scanout.mcFbBase, 0x00F400000000ULL);
+    EXPECT_EQ(scanout.vramSurfaceOffset, 0x00020000ULL);
+    EXPECT_EQ(scanout.width, 1920U);
+    EXPECT_EQ(scanout.height, 1080U);
+    EXPECT_EQ(scanout.pitchPixels, 1920U);
+
+    EXPECT_EQ(drv.flipDisplaySurface(6U, 0x40000ULL), EllesmereStatus::InvalidArgument);
+    EXPECT_EQ(drv.flipDisplaySurface(2U, 0x40004ULL), EllesmereStatus::InvalidArgument);
+
+    FakeMmio::writes.clear();
+    FakeMmio::dcePendingReg   = kRegDceGrphUpdate + p2;
+    FakeMmio::dcePendingPolls = 2U;
+    EXPECT_EQ(drv.flipDisplaySurface(2U, 0x00040000ULL), EllesmereStatus::Ok);
+    ASSERT_EQ(FakeMmio::writes.size(), 4U);
+    EXPECT_EQ(FakeMmio::writes[0].first, kRegDceGrphUpdate + p2);
+    EXPECT_EQ(FakeMmio::writes[1].first, kRegDceSurfHigh + p2);
+    EXPECT_EQ(FakeMmio::writes[1].second, 0x000000F4U);
+    EXPECT_EQ(FakeMmio::writes[2].first, kRegDceSurfLow + p2);
+    EXPECT_EQ(FakeMmio::writes[2].second, 0x00040000U);
+    EXPECT_EQ(FakeMmio::writes[3].first, kRegDceGrphUpdate + p2);
+
+    FakeMmio::dcePendingPolls = 10U;
+    EXPECT_EQ(drv.flipDisplaySurface(2U, 0x00040000ULL), EllesmereStatus::Timeout);
 }
 
 TEST(EllesmereTest, BridgesOpenClTopologyRejectsStaleHandlesAndResetsBounded)

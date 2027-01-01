@@ -465,6 +465,7 @@
     "TUI",
     "LLM",
     "HTTP",
-    "JSON"
+    "JSON",
+    "HPD"
   ]
 }

@@ -176,6 +176,38 @@ public:
                                                                                   : EllesmereStatus::InvalidArgument;
     }
 
+    /// @brief Probe the first active `DCE` 11.2 display pipe without modifying hardware.
+    /// @param outState Receives the active pipe snapshot on success.
+    /// @return `EllesmereStatus::Ok` when an active pipe is found, or `NotReady`.
+    /// @satisfies VICTORIOS-DRV-ELLESMERE-004-05
+    EllesmereStatus probeActiveDisplayPipe(Dce11ScanoutState& outState) const noexcept
+    {
+        outState = Dce11ScanoutState {};
+        if (!m_ready)
+            return EllesmereStatus::NotReady;
+        return probeActiveDce11Pipe<Mmio>(m_mmioBase, kBar0VramBytes, outState) ? EllesmereStatus::Ok
+                                                                                : EllesmereStatus::NotReady;
+    }
+
+    /// @brief Flip the primary scanout surface address on one `DCE` 11.2 pipe.
+    /// @param pipe Zero-based display pipe index `[0..5]`.
+    /// @param vramSurfaceOffset 256-byte aligned surface offset inside `BAR0` `VRAM`.
+    /// @return `EllesmereStatus::Ok`, `NotReady`, `InvalidArgument`, or `Timeout`.
+    /// @satisfies VICTORIOS-DRV-ELLESMERE-004-05
+    EllesmereStatus flipDisplaySurface(uint8_t pipe, uint64_t vramSurfaceOffset) const noexcept
+    {
+        if (!m_ready)
+            return EllesmereStatus::NotReady;
+        if ((pipe >= kDceMaxPipes) || ((vramSurfaceOffset & 0xFFULL) != 0ULL) || (vramSurfaceOffset >= kBar0VramBytes))
+            return EllesmereStatus::InvalidArgument;
+        const uint64_t mcBase = readMcFbBase<Mmio>(m_mmioBase);
+        if ((vramSurfaceOffset > (UINT64_MAX - mcBase)) || (((mcBase + vramSurfaceOffset) >> 40U) != 0ULL))
+            return EllesmereStatus::InvalidArgument;
+        return flipDce11PrimarySurface<Mmio, PollLimit>(m_mmioBase, pipe, vramSurfaceOffset, kBar0VramBytes)
+            ? EllesmereStatus::Ok
+            : EllesmereStatus::Timeout;
+    }
+
     /// @brief Access the `GFX`, `SDMA`, or `MEC` command rings and OpenCL bridge.
     /// @return Mutable reference to the OpenCL compute submission bridge.
     /// @satisfies VICTORIOS-DRV-ELLESMERE-003-04

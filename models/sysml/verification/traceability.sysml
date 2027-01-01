@@ -114,7 +114,7 @@ package VictoriosTraceability {
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/hal/IommuVtd.hpp, include/victorios/hal/IommuVtdHw.hpp, kernel/KernelPlatformDevices.cpp, kernel/KernelPlatformDevices.hpp";
+            component = "include/victorios/hal/IommuVtd.hpp, include/victorios/hal/IommuVtdHw.hpp, kernel/KernelPlatformIrqRas.cpp, kernel/KernelPlatformDevices.hpp";
             smtProof = "verification/smt/iommu_vtd_proof.py";
             bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
             tlaModel = "";
@@ -183,14 +183,14 @@ package VictoriosTraceability {
     }
 
     verification def TraceSecIommu00104 {
-        doc /* Traces leaf requirement VICTORIOS-SEC-IOMMU-001-04 to KernelPlatformDevices. */
+        doc /* Traces leaf requirement VICTORIOS-SEC-IOMMU-001-04 to KernelPlatformIrqRas.cpp. */
         @VerificationTrace {
             requirementId = "VICTORIOS-SEC-IOMMU-001-04";
             parentRequirementId = "VICTORIOS-SEC-IOMMU-001";
             subsystem = "Microkernel";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "kernel/KernelPlatformDevices.cpp";
+            component = "kernel/KernelPlatformIrqRas.cpp";
             smtProof = "verification/smt/iommu_vtd_proof.py";
             bmcProof = "verification/bmc/iommu_vtd_bmc.cpp";
             tlaModel = "";
@@ -533,7 +533,7 @@ package VictoriosTraceability {
             subsystem = "Server";
             status = "verified";
             targetPhase = "Phase 3";
-            component = "userspace/drv/DriverMain.cpp, userspace/drv/DriverInternal.hpp, include/victorios/hal/CmosRtc.hpp, include/victorios/hal/SerialConsole.hpp, include/victorios/hal/Font8x16.hpp, include/victorios/hal/FramebufferConsole.hpp, include/victorios/hal/Vt100Terminal.hpp, include/victorios/hal/Ps2Keyboard.hpp, userspace/drv/DriverPlatformDevices.cpp, userspace/drv/DriverPlatformRuntime.hpp, userspace/drv/DriverPlatformRuntime.cpp, userspace/drv/DriverRasUsbAudioGpu.cpp, include/victorios/ipc/ServiceProtocol.hpp, include/victorios/ipc/PlatformProtocol.hpp";
+            component = "userspace/drv/DriverMain.cpp, userspace/drv/DriverInternal.hpp, include/victorios/hal/CmosRtc.hpp, include/victorios/hal/SerialConsole.hpp, include/victorios/hal/Font8x16.hpp, include/victorios/hal/FramebufferConsole.hpp, include/victorios/hal/Vt100Terminal.hpp, include/victorios/hal/Ps2Keyboard.hpp, userspace/drv/DriverPlatformDevices.cpp, userspace/drv/DriverPlatformRuntime.hpp, userspace/drv/DriverPlatformRuntime.cpp, userspace/drv/DriverXhciHid.cpp, userspace/drv/DriverRasUsbAudioGpu.cpp, include/victorios/ipc/ServiceProtocol.hpp, include/victorios/ipc/PlatformProtocol.hpp";
             smtProof = "";
             bmcProof = "verification/bmc/drv_ipc_bmc.cpp";
             tlaModel = "";
@@ -9577,7 +9577,7 @@ package VictoriosTraceability {
             subsystem = "Boot";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "include/victorios/boot/BootInfo.hpp, boot/uefi/EfiMain.cpp";
+            component = "include/victorios/boot/BootInfo.hpp, boot/uefi/EfiMain.cpp, boot/uefi/EfiGop.cpp";
             smtProof = "verification/smt/vty_bounds_smt.py";
             bmcProof = "verification/bmc/fb_console_bmc.cpp";
             tlaModel = "";
@@ -9623,6 +9623,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : FramebufferBootHandoffLeaf02;
+        }
+    }
+
+    verification def TraceVty00103 {
+        doc /* Traces leaf requirement VICTORIOS-VTY-001-03 to EfiGop.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-VTY-001-03";
+            parentRequirementId = "VICTORIOS-VTY-001";
+            subsystem = "Boot";
+            status = "audited_tcb";
+            targetPhase = "Phase 2";
+            component = "boot/uefi/EfiGop.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_boot.py";
+        }
+        objective {
+            verify requirement req : FramebufferGopSelectionLeaf03;
         }
     }
 
@@ -18568,6 +18587,139 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : DriverEhciBootHidPollLeaf25;
+        }
+    }
+
+    verification def TraceSrvDrv00126 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-26 to PlatformProtocol.hpp Ellesmere VRAM slot. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-26";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "include/victorios/ipc/PlatformProtocol.hpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : PlatformProtocolEllesmereVramLeaf26;
+        }
+    }
+
+    verification def TraceSrvDrv00127 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-27 to DriverRasUsbAudioGpu.cpp Ellesmere display wiring. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-27";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverRasUsbAudioGpu.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverEllesmereDisplayLeaf27;
+        }
+    }
+
+    verification def TraceSrvDrv00128 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-28 to DriverPlatformRuntime.cpp boot log mirroring. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-28";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverPlatformRuntime.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverBootConsoleMirrorLeaf28;
+        }
+    }
+
+    verification def TraceSrvDrv00129 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-29 to DriverXhciHid.cpp xHCI enumeration and control transfers. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-29";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverXhciHid.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverXhciBootHidLeaf29;
+        }
+    }
+
+    verification def TraceSrvDrv00130 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-30 to DriverXhciHid.cpp Interrupt-IN keyboard polling and Cmd trigger. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-30";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverXhciHid.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverXhciBootHidPollLeaf30;
+        }
+    }
+
+    verification def TraceSrvDrv00131 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-31 to DriverXhciHid.cpp port addressing, endpoint sizing, and event decoding. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-31";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverXhciHid.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverXhciPortProbeLeaf31;
+        }
+    }
+
+    verification def TraceSrvDrv00132 {
+        doc /* Traces leaf requirement VICTORIOS-SRV-DRV-001-32 to DriverXhciHid.cpp configuration parsing, keyboard binding, and slot cleanup. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-SRV-DRV-001-32";
+            parentRequirementId = "VICTORIOS-SRV-DRV-001";
+            subsystem = "Server";
+            status = "runtime";
+            targetPhase = "Phase 3";
+            component = "userspace/drv/DriverXhciHid.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_platform_drivers.py";
+        }
+        objective {
+            verify requirement req : DriverXhciBootConfigLeaf32;
         }
     }
 

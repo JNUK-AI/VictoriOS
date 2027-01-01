@@ -107,4 +107,9 @@ TEST(FramebufferConsoleTest, ClearDrawAndClipWithinSurfaceBounds)
     EXPECT_TRUE(fb.initialize(FramebufferSurface { tiny.data(), 16U, 16U, 16U, PixelOrder::Rgbx32 }));
     EXPECT_EQ(fb.cols(), 2U);
     EXPECT_EQ(fb.rows(), 1U);
+
+    // 4K UHD with 4096-pixel AMD DCE pitch fits inside the 16M-pixel ceiling.
+    EXPECT_TRUE(fb.initialize(FramebufferSurface { tiny.data(), 3840U, 2160U, 4096U, PixelOrder::Bgrx32 }));
+    EXPECT_EQ(fb.cols(), kMaxFbCols);
+    EXPECT_EQ(fb.rows(), kMaxFbRows);
 }

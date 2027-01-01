@@ -73,6 +73,34 @@ struct PlatformRuntimeState {
     usb::generic::xhci::XhciDriver<victorios::hal::VolatileMmio, 200000U> xhci {};
     /// @brief True when `xHCI` completed initialisation and command ring verification.
     bool xhciReady { false };
+    /// @brief Virtual base address of the mapped `xHCI` `DMA` pool (`DCBAA` at offset `0`).
+    uint8_t* xhciDmaVirt { nullptr };
+    /// @brief Virtual base address of the reserved `16 kB` `xHCI` `HID` context/ring slice.
+    uint8_t* xhciHidVirt { nullptr };
+    /// @brief Physical base address corresponding to `xhciHidVirt`.
+    uint64_t xhciHidPhys { 0ULL };
+    /// @brief Mapped virtual `BAR0` base address of `xHCI`.
+    uintptr_t xhciMmioBase { 0U };
+    /// @brief Doorbell array byte offset from `xhciMmioBase`.
+    uint32_t xhciDbBase { 0U };
+    /// @brief `xHCI` Device/Input Context slot stride in bytes (`32` or `64`).
+    uint32_t xhciCtxSize { 32U };
+    /// @brief Assigned `xHCI` device slot ID for the bound Boot keyboard (`0` when unbound).
+    uint8_t xhciKbdSlot { 0U };
+    /// @brief Device Context Index (`DCI`) for the keyboard Interrupt-`IN` endpoint.
+    uint8_t xhciKbdDci { 0U };
+    /// @brief Maximum packet size for the keyboard Interrupt-`IN` endpoint.
+    uint16_t xhciKbdMps { 8U };
+    /// @brief Producer write index on the `EP0` control transfer ring.
+    uint8_t xhciEp0Idx { 0U };
+    /// @brief Producer cycle bit on the `EP0` control transfer ring.
+    uint8_t xhciEp0Cycle { 1U };
+    /// @brief Producer write index on the keyboard Interrupt-`IN` transfer ring.
+    uint8_t xhciIntrIdx { 0U };
+    /// @brief Producer cycle bit on the keyboard Interrupt-`IN` transfer ring.
+    uint8_t xhciIntrCycle { 1U };
+    /// @brief True when an Interrupt-`IN` keyboard endpoint is configured and armed.
+    bool xhciKbdArmed { false };
     /// @brief Persistent dual `EHCI` host controller driver instances.
     usb::generic::ehci::EhciDriver<victorios::hal::VolatileMmio, 20000000U> ehci[2] {};
     /// @brief Per-controller readiness flags for `ehci[0..1]`.
@@ -121,6 +149,12 @@ struct PlatformRuntimeState {
     uint32_t ellesmereLiveBufs { 0U };
     /// @brief Next `VRAM` offset assigned to Ellesmere buffer allocations.
     uint64_t ellesmereNextVramOff { 0ULL };
+    /// @brief Mapped virtual base pointer of the Ellesmere `BAR0` `VRAM` display window.
+    uint8_t* ellesmereVramVirt { nullptr };
+    /// @brief Mapped byte size of `ellesmereVramVirt`.
+    uint64_t ellesmereVramBytes { 0ULL };
+    /// @brief Active `DCE` 11.2 display pipe discovered on Ellesmere (`0..5`).
+    uint8_t ellesmereActivePipe { 0U };
     /// @brief Persistent Xeon E5 v4 `IIO` `RAS` driver instance.
     ras::intel::xeon_iio_ras::XeonIioRasDriver<victorios::hal::VolatileMmio> iioRas {};
     /// @brief Persistent Xeon E5 v4 `IMC` `EDAC` driver instance.
@@ -182,6 +216,46 @@ void pollPlatformIrqsAndUsbHid(DriverContext& ctx) noexcept;
 /// @brief Re-initialise persistent platform drivers inside a promoted Standby `drv.elf`.
 /// @satisfies VICTORIOS-SRV-DRV-001-17
 void reinitPlatformDevicesAfterPromote() noexcept;
+
+/// @brief Map Ellesmere `BAR0` `VRAM`, probe active `DCE` pipes, and bind fallback console.
+/// @param ctx Active driver server context.
+/// @satisfies VICTORIOS-SRV-DRV-001-27
+void initEllesmereDisplaySurface(DriverContext& ctx) noexcept;
+
+/// @brief Write a boot progress step to the active framebuffer terminal only.
+/// @param text Null-terminated ASCII diagnostic line.
+/// @satisfies VICTORIOS-SRV-DRV-001-28
+void logDrvFbStep(const char* text) noexcept;
+
+/// @brief Emit a boot marker to `COM1` serial and mirror it to the framebuffer terminal.
+/// @param text Character buffer holding the marker text.
+/// @param len Byte length of `text`.
+/// @satisfies VICTORIOS-SRV-DRV-001-28
+void logDrvBootMarker(const char* text, size_t len) noexcept;
+
+/// @brief Log the first `VFS` ramdisk fetch request and return the ramdisk byte size.
+/// @param ctx Active driver server context.
+/// @return Ramdisk byte size (`ctx.ramdiskBytes`).
+/// @satisfies VICTORIOS-SRV-DRV-001-28
+uint64_t noteDrvRamdiskFetch(const DriverContext& ctx) noexcept;
+
+/// @brief Enumerate connected `xHCI` root ports and bind the first Boot-`HID` keyboard.
+/// @param mmioBase Mapped virtual base address of `xHCI` `BAR0`.
+/// @param dmaVirt Mapped virtual base address of the `xHCI` `DMA` pool.
+/// @param dmaPhys Physical base address of `dmaVirt`.
+/// @param dmaBytes Total byte length of the mapped `xHCI` `DMA` pool.
+/// @satisfies VICTORIOS-SRV-DRV-001-30
+void initXhciBootKeyboard(uintptr_t mmioBase, uint8_t* dmaVirt, uint64_t dmaPhys, uint32_t dmaBytes) noexcept;
+
+/// @brief Poll completed `xHCI` events, decode Boot keyboard reports, and re-arm transfers.
+/// @param ctx Active driver server context.
+/// @satisfies VICTORIOS-SRV-DRV-001-30
+void pollXhciBootKeyboard(DriverContext& ctx) noexcept;
+
+/// @brief Return and clear a pending `USB` Mac `Cmd` tap or Copilot `F23` diagnostics event.
+/// @return True once per detected `USB` diagnostics trigger.
+/// @satisfies VICTORIOS-SRV-DRV-001-30
+bool consumeUsbDiagEvent() noexcept;
 
 /// @brief Dispatch `DriverOp::{RasGetReport, AudioIo, GpuCtl}` against persistent runtime state.
 /// @param ctx Active driver server context.

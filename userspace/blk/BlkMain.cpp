@@ -492,7 +492,18 @@ struct BlkServerState {
     bool promotedFromStandby { false };
     /// @brief True once the one-shot stall fault injection triggered.
     bool stallTriggered { false };
+    /// @brief True once the initial `AHCI` probe ran for the active replica.
+    bool ahciProbeAttempted { false };
 };
+
+/// @brief Emit a soft-fail diagnostic marker when `AHCI` storage is unavailable.
+/// @satisfies VICTORIOS-SRV-BLK-001-01
+static void logBlkAhciUnavailable() noexcept
+{
+    static const char kUnavailable[] = "[VICTORIOS] Blk AHCI: unavailable\n";
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
+    (void)victorios::user::sysWriteDebug(kUnavailable, sizeof(kUnavailable) - 1U);
+}
 
 /// @brief Return true when `buf` contains the null-terminated ASCII token `needle`.
 /// @param buf Source buffer pointer.
@@ -604,12 +615,13 @@ static bool shouldTriggerBlkStall(const BlkServerState& state, const victorios::
 /// @satisfies VICTORIOS-REDUND-006-05
 static void ensurePromotedAhciReady(BlkServerState& state) noexcept
 {
-    if (ahciDriver().isInitialized() || (victorios::user::sysQueryFramePhys(4U) <= 0LL)) {
+    if (ahciDriver().isInitialized() || state.ahciProbeAttempted || (victorios::user::sysQueryFramePhys(4U) <= 0LL)) {
         return;
     }
     state.promotedFromStandby = true;
+    state.ahciProbeAttempted  = true;
     if (!initializeAhciController()) {
-        victorios::user::sysExit(3LL);
+        logBlkAhciUnavailable();
     }
 }
 
@@ -632,6 +644,7 @@ static void ensurePromotedAhciReady(BlkServerState& state) noexcept
             if (rc == victorios::abi::kErrIntr) {
                 idleTimeoutTicks          = refreshBlkHeartbeat();
                 state.promotedFromStandby = true;
+                state.ahciProbeAttempted  = false;
             }
             ensurePromotedAhciReady(state);
             idleTimeoutTicks = refreshBlkHeartbeat();
@@ -683,9 +696,11 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
         wipeActiveVolumeKeys();
         victorios::user::sysExit(4LL);
     }
-    if ((victorios::user::sysQueryFramePhys(4U) > 0LL) && !initializeAhciController()) {
-        wipeActiveVolumeKeys();
-        victorios::user::sysExit(3LL);
+    if (victorios::user::sysQueryFramePhys(4U) > 0LL) {
+        state.ahciProbeAttempted = true;
+        if (!initializeAhciController()) {
+            logBlkAhciUnavailable();
+        }
     }
     runBlkLoop(*vfsBuf, ironDukeBuf, state);
 }

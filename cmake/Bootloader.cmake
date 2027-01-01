@@ -3,6 +3,7 @@
 # ---------------------------------------------------------------------------
 
 set(UEFI_OBJ "${CMAKE_BINARY_DIR}/uefi_main.obj")
+set(UEFI_GOP_OBJ "${CMAKE_BINARY_DIR}/uefi_gop.obj")
 set(UEFI_PAGING_OBJ "${CMAKE_BINARY_DIR}/uefi_paging.obj")
 set(UEFI_PRESCAN_OBJ "${CMAKE_BINARY_DIR}/uefi_prescan.obj")
 set(UEFI_IRONDUKE_OBJ "${CMAKE_BINARY_DIR}/uefi_ironduke.obj")
@@ -61,6 +62,9 @@ set(_UEFI_CORE_DEPS
 add_uefi_object("${UEFI_OBJ}" "boot/uefi/EfiMain.cpp"
     DEPENDS ${_UEFI_CORE_DEPS}
 )
+add_uefi_object("${UEFI_GOP_OBJ}" "boot/uefi/EfiGop.cpp"
+    DEPENDS ${_UEFI_CORE_DEPS}
+)
 add_uefi_object("${UEFI_PAGING_OBJ}" "boot/uefi/EfiPaging.cpp"
     DEPENDS ${_UEFI_CORE_DEPS}
 )
@@ -89,12 +93,14 @@ add_custom_command(
         /nodefaultlib
         /out:${BOOTX64_EFI}
         "${UEFI_OBJ}"
+        "${UEFI_GOP_OBJ}"
         "${UEFI_PAGING_OBJ}"
         "${UEFI_PRESCAN_OBJ}"
         "${UEFI_IRONDUKE_OBJ}"
         "${UEFI_VERIFIED_BOOT_OBJ}"
     DEPENDS
         "${UEFI_OBJ}"
+        "${UEFI_GOP_OBJ}"
         "${UEFI_PAGING_OBJ}"
         "${UEFI_PRESCAN_OBJ}"
         "${UEFI_IRONDUKE_OBJ}"

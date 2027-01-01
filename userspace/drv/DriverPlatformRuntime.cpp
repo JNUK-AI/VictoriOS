@@ -1,5 +1,51 @@
 #include "DriverPlatformRuntime.hpp"
 
+/// @brief Write a boot progress step to the active framebuffer terminal only.
+/// @param text Null-terminated ASCII diagnostic line.
+/// @satisfies VICTORIOS-SRV-DRV-001-28
+void logDrvFbStep(const char* text) noexcept
+{
+    if (text == nullptr)
+        return;
+    size_t len = 0U;
+    while ((len < 128U) && (text[len] != '\0'))
+        ++len;
+    if (len == 0U)
+        return;
+    DriverContext& ctx = drvContext();
+    if (ctx.fbConsole.isActive() && !ctx.graphicsModeActive && !ctx.overlayActive)
+        ctx.terminal.write(victorios::types::StringView(text, len));
+}
+
+/// @brief Emit a boot marker to `COM1` serial and mirror it to the framebuffer terminal.
+/// @param text Character buffer holding the marker text.
+/// @param len Byte length of `text`.
+/// @satisfies VICTORIOS-SRV-DRV-001-28
+void logDrvBootMarker(const char* text, size_t len) noexcept
+{
+    if ((text == nullptr) || (len == 0U))
+        return;
+    // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot diagnostic marker
+    (void)victorios::user::sysWriteDebug(text, len);
+    DriverContext& ctx = drvContext();
+    if (ctx.fbConsole.isActive() && !ctx.graphicsModeActive && !ctx.overlayActive)
+        ctx.terminal.write(victorios::types::StringView(text, len));
+}
+
+/// @brief Log the first `VFS` ramdisk fetch request and return the ramdisk byte size.
+/// @param ctx Active driver server context.
+/// @return Ramdisk byte size (`ctx.ramdiskBytes`).
+/// @satisfies VICTORIOS-SRV-DRV-001-28
+uint64_t noteDrvRamdiskFetch(const DriverContext& ctx) noexcept
+{
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        logDrvFbStep("[DRV] vfs ramdisk fetch\n");
+    }
+    return ctx.ramdiskBytes;
+}
+
 /// @brief Return singleton static `.bss` platform runtime state owned by `drv.elf`.
 /// @satisfies VICTORIOS-SRV-DRV-001-17
 PlatformRuntimeState& platformRuntime() noexcept
@@ -87,8 +133,7 @@ void initPlatformRasDrivers() noexcept
     bindUncoreRasDrivers(rt);
     if (rt.ecamBus0Mapped) {
         static const char kRasOk[] = "[VICTORIOS] Drv ras: OK\n";
-        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort boot marker log
-        (void)victorios::user::sysWriteDebug(kRasOk, sizeof(kRasOk) - 1U);
+        logDrvBootMarker(kRasOk, sizeof(kRasOk) - 1U);
     }
 }
 
@@ -235,13 +280,7 @@ void pollPlatformIrqsAndUsbHid(DriverContext& ctx) noexcept
         if (rt.ehciReady[1])
             pollSinglePlatformIrqSlot(rt, 2U);
     }
-    if (!rt.xhciReady)
-        return;
-    for (uint32_t n = 0U; n < 4U; ++n) {
-        usb::generic::xhci::XhciTrb evt {};
-        if (rt.xhci.pollEvent(evt) != usb::generic::xhci::XhciStatus::Ok)
-            break;
-    }
+    pollXhciBootKeyboard(ctx);
 }
 
 /// @brief Re-initialise persistent platform drivers inside a promoted Standby `drv.elf`.

@@ -242,3 +242,20 @@ TEST(XhciTest, RejectsInvalidMmioOffsetsAndClampsMaxSlots)
     MockXhciMmio::regs[kCapRegRtsoff] = 0xFFFFFFE0U;
     EXPECT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), XhciStatus::InvalidArgument);
 }
+
+TEST(XhciTest, BiosHandoffWalksExtCapsSetsOsOwnedAndClearsSmi)
+{
+    MockXhciMmio::reset();
+    // Point xECP at offset 0x400 (0x100 dwords); chain capId=2 at 0x400 to USBLEGSUP capId=1 at 0x410.
+    MockXhciMmio::regs[kCapRegHccParams1] = (0x0100U << 16U) | kHccAc64;
+    MockXhciMmio::regs[0x400U]            = (0x04U << 8U) | 0x02U;
+    MockXhciMmio::regs[0x410U]            = (1U << 16U) | 0x01U;
+    MockXhciMmio::regs[0x414U]            = 0x0000E011U;
+
+    alignas(64) uint8_t dma[kXhciDmaBytes] {};
+    XhciDriver<MockXhciMmio, 8U> drv;
+    ASSERT_EQ(drv.initialize(0x100000U, dma, 0x200000ULL), XhciStatus::Ok);
+    EXPECT_NE(MockXhciMmio::regs[0x410U] & (1U << 24U), 0U);
+    EXPECT_EQ(MockXhciMmio::regs[0x410U] & (1U << 16U), 0U);
+    EXPECT_EQ(MockXhciMmio::regs[0x414U] & 0x0000E011U, 0U);
+}

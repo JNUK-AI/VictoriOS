@@ -202,7 +202,7 @@ static void renderBosunDiagnostics(DriverContext& ctx) noexcept
     appendU64(line, sizeof(line), len, ctx.com1Bytes);
     drawOverlayLine(ctx.fbConsole, 11U, line, white, bg);
 
-    drawOverlayLine(ctx.fbConsole, 14U, "Press Copilot key or Escape to return to shell.", gold, bg);
+    drawOverlayLine(ctx.fbConsole, 14U, "Press Copilot, Cmd, or Escape to return to shell.", gold, bg);
 }
 
 /// @brief Dismiss Bosun's Instant Diagnostics overlay and redraw the untouched shell screen.
@@ -285,7 +285,8 @@ void processInputByte(DriverContext& ctx, char ch) noexcept
 static void pollMergedInputs(DriverContext& ctx) noexcept
 {
     pollInputHardware(ctx);
-    if (ctx.keyboard.consumeCopilotEvent() && ctx.fbConsole.isActive() && !ctx.graphicsModeActive) {
+    if ((ctx.keyboard.consumeCopilotEvent() || consumeUsbDiagEvent()) && ctx.fbConsole.isActive()
+        && !ctx.graphicsModeActive) {
         if (ctx.overlayActive)
             dismissBosunDiagnostics(ctx);
         else
@@ -519,7 +520,7 @@ static victorios::ipc::IpcMessage dispatchDriverRequest(
         rep.regs[0] = handleConsoleWrite(ctx, req.regs[0]);
         break;
     case DriverOp::RamdiskSize:
-        rep.regs[0] = ctx.ramdiskBytes;
+        rep.regs[0] = noteDrvRamdiskFetch(ctx);
         break;
     case DriverOp::RamdiskRead:
         rep.regs[0] = handleRamdiskRead(ctx, req.regs[0], req.regs[1]);
@@ -584,7 +585,7 @@ static void initOptionalFramebuffer(DriverContext& ctx) noexcept
     ctx.fbInfo = info;
     ctx.terminal.initialize(&ctx.fbConsole);
     ctx.terminal.write("\x1b[1;33mVictoriOS (HMS Victory) Framebuffer VTY Ready\x1b[0m\n");
-    ctx.terminal.write("UK ISO PS/2 active  |  Press Copilot key for Bosun's Diagnostics\n\n");
+    ctx.terminal.write("UK ISO PS/2 + USB HID  |  Press Copilot or Cmd for Bosun's Diagnostics\n\n");
 }
 
 /// @brief Reply with optional capability revocation and wait for the next driver request with optional timeout.
@@ -781,8 +782,10 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void driverServerEnt
     ctx.keyboard.initialize();
     initOptionalFramebuffer(ctx);
     initOptionalPlatformDevices();
-    if (ctx.interactiveMode || ctx.fbConsole.isActive())
+    if (ctx.interactiveMode || ctx.fbConsole.isActive()) {
+        logDrvFbStep("[DRV] ps2 mouse\n");
         (void)ctx.mouse.initialize();
-
+    }
+    logDrvFbStep("[DRV] ipc loop ready\n");
     runDriverLoop(ctx);
 }

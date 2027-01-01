@@ -268,6 +268,44 @@ constexpr char mapSpecialUsbUsage(uint8_t usage, uint16_t& outScancode) noexcept
     }
 }
 
+/// @brief Translate a UK `ISO` punctuation `USB` `HID` usage code to Set 1 scancode and ASCII.
+/// @param usage `HID` keyboard usage identifier.
+/// @param shiftActive True when either Shift modifier is held.
+/// @param outScancode Receives Set 1 scancode on match.
+/// @return Mapped ASCII character, or zero when unmatched.
+/// @satisfies VICTORIOS-HAL-PCIE-001-07
+constexpr char mapPunctuationUsbUsage(uint8_t usage, bool shiftActive, uint16_t& outScancode) noexcept
+{
+    struct PunctEntry {
+        uint8_t usage;
+        uint8_t scancode;
+        char normal;
+        char shifted;
+    };
+    static constexpr PunctEntry kTable[13] = {
+        { 0x2DU, 0x0CU, '-', '_' },
+        { 0x2EU, 0x0DU, '=', '+' },
+        { 0x2FU, 0x1AU, '[', '{' },
+        { 0x30U, 0x1BU, ']', '}' },
+        { 0x31U, 0x2BU, '\\', '|' },
+        { 0x32U, 0x2BU, '#', '~' },
+        { 0x33U, 0x27U, ';', ':' },
+        { 0x34U, 0x28U, '\'', '@' },
+        { 0x35U, 0x29U, '`', '~' },
+        { 0x36U, 0x33U, ',', '<' },
+        { 0x37U, 0x34U, '.', '>' },
+        { 0x38U, 0x35U, '/', '?' },
+        { 0x64U, 0x56U, '\\', '|' },
+    };
+    for (const PunctEntry& entry : kTable) {
+        if (entry.usage == usage) {
+            outScancode = entry.scancode;
+            return shiftActive ? entry.shifted : entry.normal;
+        }
+    }
+    return '\0';
+}
+
 /// @brief Translate one `USB` `HID` usage code to a Set 1 scancode and optional ASCII byte.
 /// @param usage `HID` keyboard usage identifier (`0x00..0xFF`).
 /// @param shiftActive True when either Shift modifier is depressed.
@@ -280,7 +318,7 @@ constexpr char mapUsbUsageToSet1(uint8_t usage, bool shiftActive, uint16_t& outS
         = { 0x1EU, 0x30U, 0x2EU, 0x20U, 0x12U, 0x21U, 0x22U, 0x23U, 0x17U, 0x24U, 0x25U, 0x26U, 0x32U, 0x31U, 0x18U,
               0x19U, 0x10U, 0x13U, 0x1FU, 0x14U, 0x16U, 0x2FU, 0x11U, 0x2DU, 0x15U, 0x2CU };
     static constexpr char kDigitChars[10] = { '1', '2', '3', '4', '5', '6', '7', '8', '9', '0' };
-    static constexpr char kDigitShift[10] = { '!', '@', '#', '$', '%', '^', '&', '*', '(', ')' };
+    static constexpr char kDigitShift[10] = { '!', '"', '#', '$', '%', '^', '&', '*', '(', ')' };
     outScancode                           = 0U;
     if ((usage >= 0x04U) && (usage <= 0x1DU)) {
         const size_t idx = static_cast<size_t>(usage - 0x04U);
@@ -292,6 +330,9 @@ constexpr char mapUsbUsageToSet1(uint8_t usage, bool shiftActive, uint16_t& outS
         outScancode      = static_cast<uint16_t>(0x02U + idx);
         return shiftActive ? kDigitShift[idx] : kDigitChars[idx];
     }
+    const char punct = mapPunctuationUsbUsage(usage, shiftActive, outScancode);
+    if (punct != '\0')
+        return punct;
     return mapSpecialUsbUsage(usage, outScancode);
 }
 
@@ -302,13 +343,25 @@ public:
     /// @brief Construct an empty Boot keyboard state tracker.
     constexpr UsbBootKeyboardTracker() noexcept = default;
 
-    /// @brief Clear latched modifier bits and active key slots.
+    /// @brief Clear latched modifier bits, active key slots, and diagnostics trigger state.
     // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - mutates tracker state
     constexpr void reset() noexcept
     {
-        m_prevMods = 0U;
+        m_prevMods    = 0U;
+        m_guiTapArmed = false;
+        m_diagPending = false;
         for (size_t i = 0U; i < 6U; ++i)
             m_prevKeys[i] = 0U;
+    }
+
+    /// @brief Return and clear a pending Mac `Cmd` tap or Copilot `F23` diagnostics event.
+    /// @return True once per detected standalone `GUI`/`Cmd` tap or `F23` press.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - clears latched event flag
+    constexpr bool consumeDiagEvent() noexcept
+    {
+        const bool pending = m_diagPending;
+        m_diagPending      = false;
+        return pending;
     }
 
     /// @brief Decode one 8-byte Boot keyboard report and emit press/release events.
@@ -332,6 +385,7 @@ public:
         const bool shift = (static_cast<uint32_t>(report[0]) & 0x22U) != 0U;
         pushed += emitReleasedKeys(report + 2U, shift, timestampTicks, queue);
         pushed += emitPressedKeys(report + 2U, report[0], timestampTicks, queue, outAscii);
+        updateDiagTrigger(report[0], report + 2U);
         m_prevMods = report[0];
         for (size_t i = 0U; i < 6U; ++i)
             m_prevKeys[i] = report[2U + i];
@@ -418,18 +472,55 @@ private:
         return false;
     }
 
-    /// @brief Emit press or release events for changed modifier keys (`Ctrl`, `Shift`, `Alt`).
+    /// @brief Update standalone Mac `Cmd` tap and Copilot `F23` diagnostics trigger state.
+    /// @param newMods Current report modifier bitmap.
+    /// @param curKeys Six current key usage bytes.
+    // misra-cpp23-exempt: MISRA-M23-019 (constexpr-cpp23) - updates trigger latch state
+    constexpr void updateDiagTrigger(uint8_t newMods, const uint8_t* curKeys) noexcept
+    {
+        if (containsUsage(curKeys, 0x72U) && !containsUsage(m_prevKeys, 0x72U)) {
+            m_diagPending = true;
+            m_guiTapArmed = false;
+            return;
+        }
+        bool anyKey = false;
+        for (size_t i = 0U; i < 6U; ++i)
+            anyKey = anyKey || (curKeys[i] != 0U);
+        const bool prevGui = (static_cast<uint32_t>(m_prevMods) & 0x88U) != 0U;
+        const bool curGui  = (static_cast<uint32_t>(newMods) & 0x88U) != 0U;
+        if (!curGui) {
+            m_diagPending = m_diagPending || (prevGui && m_guiTapArmed);
+            m_guiTapArmed = false;
+        } else if (anyKey) {
+            m_guiTapArmed = false;
+        } else if (!prevGui) {
+            m_guiTapArmed = true;
+        } else {
+            // Retain armed state while only GUI modifier remains held.
+        }
+    }
+
+    /// @brief Emit press or release events for changed modifier keys (`Ctrl`, `Shift`, `Alt`, `GUI`).
     /// @param newMods Current report modifier bitmap.
     /// @param timestampTicks Event timestamp ticks.
     /// @param queue Destination event queue.
     /// @return Number of events emitted.
     constexpr size_t emitModifierDiff(uint8_t newMods, uint64_t timestampTicks, InputEventQueue& queue) const noexcept
     {
-        static constexpr uint8_t kModMasks[6]  = { 0x01U, 0x02U, 0x04U, 0x10U, 0x20U, 0x40U };
-        static constexpr uint16_t kModScans[6] = { 0x1DU, 0x2AU, 0x38U, 0x9DU, 0x36U, 0xB8U };
-        const uint32_t changed                 = static_cast<uint32_t>(m_prevMods) ^ static_cast<uint32_t>(newMods);
-        size_t pushed                          = 0U;
-        for (size_t i = 0U; i < 6U; ++i) {
+        static constexpr uint8_t kModMasks[8]  = { 0x01U, 0x02U, 0x04U, 0x08U, 0x10U, 0x20U, 0x40U, 0x80U };
+        static constexpr uint16_t kModScans[8] = {
+            0x1DU,
+            0x2AU,
+            0x38U,
+            static_cast<uint16_t>(kKeyExtendedBit | 0x5BU),
+            0x9DU,
+            0x36U,
+            0xB8U,
+            static_cast<uint16_t>(kKeyExtendedBit | 0x5CU),
+        };
+        const uint32_t changed = static_cast<uint32_t>(m_prevMods) ^ static_cast<uint32_t>(newMods);
+        size_t pushed          = 0U;
+        for (size_t i = 0U; i < 8U; ++i) {
             const uint32_t mask = static_cast<uint32_t>(kModMasks[i]);
             if ((changed & mask) != 0U) {
                 const int32_t val = ((static_cast<uint32_t>(newMods) & mask) != 0U) ? kKeyPress : kKeyRelease;
@@ -445,6 +536,10 @@ private:
     uint8_t m_prevMods { 0U };
     /// @brief Previous report six-key rollover array.
     uint8_t m_prevKeys[6] {};
+    /// @brief True while a standalone `GUI`/`Cmd` modifier tap awaits clean release.
+    bool m_guiTapArmed { false };
+    /// @brief True when a `Cmd` tap or Copilot `F23` press queued a diagnostics toggle.
+    bool m_diagPending { false };
 };
 
 /// @brief Stateful decoder turning 3- or 4-byte `USB` Boot mouse reports into `InputEvent` records.

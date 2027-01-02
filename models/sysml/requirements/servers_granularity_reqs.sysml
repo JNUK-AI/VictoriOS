@@ -1041,6 +1041,76 @@ package VictoriosServersGranularityRequirements {
         doc /* The DriverPlatformRuntime unit shall poll completed EHCI Boot-HID reports and re-arm periodic transfers. */
     }
 
+    requirement def <'VICTORIOS-SRV-DRV-001-26'> PlatformProtocolEllesmereVramLeaf26 {
+        @NormativeRef {
+            'standard' = "AMD Polaris / Ellesmere Register Reference";
+            volume = "GFX8 / Polaris 10";
+            clause = "BAR0 VRAM Display Aperture";
+            normType = "shall";
+        }
+        doc /* The PlatformProtocol header shall declare the Ellesmere VRAM capability slot for display scanout. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-27'> DriverEllesmereDisplayLeaf27 {
+        @NormativeRef {
+            'standard' = "AMD Polaris / Ellesmere Register Reference";
+            volume = "Polaris / DCE 11.2";
+            clause = "Primary Surface Scanout";
+            normType = "shall";
+        }
+        doc /* The DriverRasUsbAudioGpu unit shall probe active Ellesmere pipes and bind fallback display surfaces. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-28'> DriverBootConsoleMirrorLeaf28 {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Ring-3 Servers";
+            clause = "VICTORIOS-SRV-DRV-001-28";
+            normType = "shall";
+        }
+        doc /* The DriverPlatformRuntime unit shall mirror driver boot diagnostics to the active framebuffer terminal. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-29'> DriverXhciBootHidLeaf29 {
+        @NormativeRef {
+            'standard' = "eXtensible Host Controller Interface Specification";
+            volume = "Rev. 1.2";
+            clause = "Sec. 4.3";
+            normType = "shall";
+        }
+        doc /* The DriverXhciHid unit shall enumerate connected xHCI root ports and execute control transfers for Boot-HID devices. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-30'> DriverXhciBootHidPollLeaf30 {
+        @NormativeRef {
+            'standard' = "eXtensible Host Controller Interface Specification";
+            volume = "Rev. 1.2";
+            clause = "Sec. 4.11";
+            normType = "shall";
+        }
+        doc /* The DriverXhciHid unit shall configure Interrupt-IN keyboard endpoints, poll Boot reports, and forward Cmd diagnostics triggers. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-31'> DriverXhciPortProbeLeaf31 {
+        @NormativeRef {
+            'standard' = "eXtensible Host Controller Interface Specification";
+            volume = "Rev. 1.2";
+            clause = "Sec. 4.3";
+            normType = "shall";
+        }
+        doc /* The DriverXhciHid unit shall address xHCI ports, adjust endpoint packet sizes, and decode Boot-HID keyboard events. */
+    }
+
+    requirement def <'VICTORIOS-SRV-DRV-001-32'> DriverXhciBootConfigLeaf32 {
+        @NormativeRef {
+            'standard' = "eXtensible Host Controller Interface Specification";
+            volume = "Rev. 1.2";
+            clause = "Sec. 4.6";
+            normType = "shall";
+        }
+        doc /* The DriverXhciHid unit shall parse USB configuration descriptors, bind Boot-HID keyboard interfaces, and release failed device slots. */
+    }
+
     requirement def <'VICTORIOS-SRV-POSIX-001-79'> PosixGpuOpenDescTableLeaf79 {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

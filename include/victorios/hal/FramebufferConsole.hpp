@@ -13,8 +13,8 @@ inline constexpr uint32_t kMaxFbCols = 160U;
 /// @brief Maximum supported character grid rows for a bounded `VTY` surface.
 inline constexpr uint32_t kMaxFbRows = 60U;
 
-/// @brief Maximum accepted linear framebuffer pixel count (8M pixels = 32 MB at 32 bpp).
-inline constexpr uint64_t kMaxFbPixels = 8ULL * 1024ULL * 1024ULL;
+/// @brief Maximum accepted linear framebuffer pixel count (16M pixels = 64 MB at 32 bpp).
+inline constexpr uint64_t kMaxFbPixels = 16ULL * 1024ULL * 1024ULL;
 
 /// @brief Channel byte ordering for 32-bit linear framebuffer pixels.
 /// @satisfies VICTORIOS-VTY-003-02

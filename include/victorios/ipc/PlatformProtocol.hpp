@@ -88,6 +88,10 @@ inline constexpr uint32_t kDrvCapEllesmereIrq = 37U;
 /// @satisfies VICTORIOS-SRV-DRV-001-21
 inline constexpr uint32_t kDrvCapGk107glIrqBase = 38U;
 
+/// @brief Capability slot holding the `AMD` Ellesmere `BAR0` `VRAM` display window (`16 MB`).
+/// @satisfies VICTORIOS-SRV-DRV-001-26
+inline constexpr uint32_t kDrvCapEllesmereVram = 42U;
+
 /// @brief Read-only metadata record describing one discovered `NVIDIA` `GK107GL` `GPU`.
 /// @satisfies VICTORIOS-SRV-DRV-001-10
 struct Gk107glPlatformSlot {

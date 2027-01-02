@@ -163,6 +163,17 @@ TEST(BootInfoTest, ValidatesAndRejectsFramebufferInfo)
     info.framebuffer.pixelFormat = FramebufferPixelFormat::Rgbx32;
     EXPECT_TRUE(info.isValid());
 
+    FramebufferInfo uhd4k {
+        .physicalBase      = 0xE0000000ULL,
+        .sizeBytes         = 4096ULL * 2160ULL * 4ULL,
+        .width             = 3840U,
+        .height            = 2160U,
+        .pixelsPerScanLine = 4096U,
+        .pixelFormat       = FramebufferPixelFormat::Bgrx32,
+    };
+    EXPECT_TRUE(uhd4k.isValid());
+    EXPECT_TRUE(uhd4k.isPresent());
+
     FramebufferInfo bad = info.framebuffer;
     bad.physicalBase    = 0xE0000100ULL;
     EXPECT_FALSE(bad.isValid());

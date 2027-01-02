@@ -269,6 +269,28 @@ static void executeGk107glCtl(PlatformRuntimeState& rt, const victorios::ipc::Pl
     outRep.liveBuffers = rt.gk107glLiveBufs[idx];
 }
 
+/// @brief Apply a primary mode update or tear-free page flip on Ellesmere.
+/// @param rt Mutable platform runtime state.
+/// @param req Decoded `GPU` request payload.
+/// @param outRep Populated `GPU` reply payload.
+/// @satisfies VICTORIOS-SRV-DRV-001-27
+static void executeEllesmereDisplay(PlatformRuntimeState& rt, const victorios::ipc::PlatformGpuRequest& req,
+    victorios::ipc::PlatformGpuReply& outRep) noexcept
+{
+    if ((req.gridX == 0U) && (req.groupX == 0U) && (req.groupY == 0U)) {
+        outRep.status = (rt.ellesmere.flipDisplaySurface(rt.ellesmereActivePipe, req.sizeOrOffset)
+                            == gpu::amd::ellesmere::EllesmereStatus::Ok)
+            ? 0
+            : static_cast<int32_t>(victorios::abi::kErrInvalidArg);
+        return;
+    }
+    const gpu::amd::ellesmere::DisplayModeConfig mode { req.gridX, req.groupX, req.groupY, req.sizeOrOffset,
+        victorios::hal::PixelOrder::Bgrx32, rt.ellesmereActivePipe };
+    outRep.status = (rt.ellesmere.setDisplayMode(mode) == gpu::amd::ellesmere::EllesmereStatus::Ok)
+        ? 0
+        : static_cast<int32_t>(victorios::abi::kErrInvalidArg);
+}
+
 /// @brief Submit a compute dispatch or display scanout update to `AMD` Ellesmere.
 /// @param rt Mutable platform runtime state.
 /// @param req Decoded `GPU` request payload.
@@ -303,14 +325,80 @@ static void executeEllesmereComputeOrDisplay(PlatformRuntimeState& rt, const vic
         return;
     }
     if (req.op == static_cast<uint32_t>(victorios::ipc::PlatformGpuOp::SetDisplayScanout)) {
-        const gpu::amd::ellesmere::DisplayModeConfig mode { req.gridX, req.groupX, req.groupY, req.sizeOrOffset,
-            victorios::hal::PixelOrder::Bgrx32 };
-        outRep.status = (rt.ellesmere.setDisplayMode(mode) == gpu::amd::ellesmere::EllesmereStatus::Ok)
-            ? 0
-            : static_cast<int32_t>(victorios::abi::kErrInvalidArg);
+        executeEllesmereDisplay(rt, req, outRep);
         return;
     }
     outRep.status = static_cast<int32_t>(victorios::abi::kErrInvalidArg);
+}
+
+/// @brief Emit one diagnostic line reporting the discovered Ellesmere `DCE` 11.2 pipe and `HPD`.
+/// @param pipe Active `DCE` 11.2 display pipe index `[0..5]`.
+/// @param hpd True when `HPD` 1 sense reports a connected sink.
+/// @satisfies VICTORIOS-SRV-DRV-001-27
+static void logEllesmereDcePipe(uint8_t pipe, bool hpd) noexcept
+{
+    static const char kTmpl[] = "[VICTORIOS] Drv ellesmere dce: OK pipe=0 hpd=0\n";
+    char buf[sizeof(kTmpl)] {};
+    for (size_t i = 0U; i < sizeof(kTmpl); ++i)
+        buf[i] = kTmpl[i];
+    buf[39] = static_cast<char>('0' + static_cast<char>(pipe % 10U));
+    buf[45] = hpd ? '1' : '0';
+    logDrvBootMarker(buf, sizeof(kTmpl) - 1U);
+}
+
+/// @brief Bind the live Ellesmere `DCE` surface as fallback framebuffer console when headless.
+/// @param ctx Active driver server context.
+/// @param rt Persistent platform runtime state.
+/// @param scanout Active pipe snapshot returned by `probeActiveDisplayPipe()`.
+/// @satisfies VICTORIOS-SRV-DRV-001-27
+static void tryBindEllesmereFallbackFb(
+    DriverContext& ctx, PlatformRuntimeState& rt, const gpu::amd::ellesmere::Dce11ScanoutState& scanout) noexcept
+{
+    if (ctx.fbConsole.isActive() || !scanout.crtcEnabled || !scanout.grphEnabled || (rt.ellesmereVramVirt == nullptr)
+        || (scanout.vramSurfaceOffset >= rt.ellesmereVramBytes)) {
+        return;
+    }
+    const gpu::amd::ellesmere::DisplayModeConfig mode { scanout.width, scanout.height, scanout.pitchPixels,
+        scanout.vramSurfaceOffset, victorios::hal::PixelOrder::Bgrx32, scanout.pipe };
+    victorios::hal::FramebufferSurface surface {};
+    if (!gpu::amd::ellesmere::exportFramebufferSurface(rt.ellesmereVramVirt, mode, rt.ellesmereVramBytes, surface))
+        return;
+    const victorios::boot::FramebufferInfo cand {
+        .physicalBase      = rt.info.ellesmere.bar0VramPhys + scanout.vramSurfaceOffset,
+        .sizeBytes         = rt.ellesmereVramBytes - scanout.vramSurfaceOffset,
+        .width             = scanout.width,
+        .height            = scanout.height,
+        .pixelsPerScanLine = scanout.pitchPixels,
+        .pixelFormat       = victorios::boot::FramebufferPixelFormat::Bgrx32,
+    };
+    if (!cand.isValid() || !ctx.fbConsole.initialize(surface))
+        return;
+    ctx.fbInfo = cand;
+    ctx.terminal.initialize(&ctx.fbConsole);
+    ctx.terminal.write("\x1b[1;33mVictoriOS (HMS Victory) Ellesmere DCE Framebuffer Ready\x1b[0m\n");
+}
+
+/// @brief Map Ellesmere `BAR0` `VRAM`, probe active `DCE` pipes, and bind fallback console.
+/// @param ctx Active driver server context.
+/// @satisfies VICTORIOS-SRV-DRV-001-27
+void initEllesmereDisplaySurface(DriverContext& ctx) noexcept
+{
+    PlatformRuntimeState& rt = platformRuntime();
+    if (!rt.ellesmereReady)
+        return;
+    constexpr uint64_t kDrvEllesmereVramVirt = 0x000070000E000000ULL;
+    const int64_t vramBytesRaw               = victorios::user::sysQueryFrameSize(victorios::ipc::kDrvCapEllesmereVram);
+    if ((vramBytesRaw > 0LL) && (rt.ellesmereVramVirt == nullptr)
+        && (victorios::user::sysMapFrame(victorios::ipc::kDrvCapEllesmereVram, kDrvEllesmereVramVirt, true) == 0LL)) {
+        rt.ellesmereVramVirt  = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(kDrvEllesmereVramVirt));
+        rt.ellesmereVramBytes = static_cast<uint64_t>(vramBytesRaw);
+    }
+    gpu::amd::ellesmere::Dce11ScanoutState scanout {};
+    if (rt.ellesmere.probeActiveDisplayPipe(scanout) != gpu::amd::ellesmere::EllesmereStatus::Ok)
+        return;
+    rt.ellesmereActivePipe = scanout.pipe;
+    logEllesmereDcePipe(scanout.pipe, scanout.hpdSense);
+    tryBindEllesmereFallbackFb(ctx, rt, scanout);
 }
 
 /// @brief Execute one `PlatformGpuRequest` against the persistent `AMD` Ellesmere instance.

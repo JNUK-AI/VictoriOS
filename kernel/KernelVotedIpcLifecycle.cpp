@@ -501,35 +501,39 @@ void serviceVotedNetQuarantine() noexcept
         return;
     }
     KernelState& st = kernelState();
-    const uint8_t mask
-        = __atomic_exchange_n(&st.votedNetPendingQuarantineMask, static_cast<uint8_t>(0U), __ATOMIC_ACQ_REL);
-    if (mask == 0U) {
+    if (__atomic_load_n(&st.votedNetPendingQuarantineMask, __ATOMIC_ACQUIRE) == 0U) {
         return;
     }
-    uint8_t curOwner = 0U;
+    static uint8_t s_quarantineBusy = 0U;
+    uint8_t expected                = 0U;
+    if (!__atomic_compare_exchange_n(
+            &s_quarantineBusy, &expected, static_cast<uint8_t>(1U), false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        return;
+    }
+    victorios::types::ScopeExit releaseBusy(
+        []() noexcept { __atomic_store_n(&s_quarantineBusy, static_cast<uint8_t>(0U), __ATOMIC_RELEASE); });
+    const uint8_t activeMask = __atomic_load_n(&st.votedNetPendingQuarantineMask, __ATOMIC_ACQUIRE);
+    uint8_t curOwner         = 0U;
     {
         victorios::smp::ScopedLockGuard guard(st.redundancyLock);
         curOwner = st.votedNetProxy.hardwareOwnerSlot();
     }
-    const uint8_t cnt = __atomic_load_n(&st.votedNetReplicaCountAtomic, __ATOMIC_ACQUIRE);
-    uint8_t retryMask = 0U;
-    for (uint8_t r = 0U; (r < cnt) && (r < victorios::sys::kMaxRedundancyReplicas); ++r) {
+    const uint8_t cnt   = __atomic_load_n(&st.votedNetReplicaCountAtomic, __ATOMIC_ACQUIRE);
+    uint8_t clearedMask = 0U;
+    for (uint8_t r = 0U; r < cnt; ++r) {
         const unsigned int bit = 1U << static_cast<unsigned int>(r);
-        if ((r == curOwner) || ((static_cast<unsigned int>(mask) & bit) == 0U)) {
-            continue;
-        }
-        if (quarantineSingleVotedNetSlot(r, false)) {
-            retryMask = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | bit);
+        if ((r != curOwner) && ((static_cast<unsigned int>(activeMask) & bit) != 0U)
+            && !quarantineSingleVotedNetSlot(r, false)) {
+            clearedMask = static_cast<uint8_t>(static_cast<unsigned int>(clearedMask) | bit);
         }
     }
     const unsigned int ownerBit = 1U << static_cast<unsigned int>(curOwner);
-    if ((curOwner < cnt) && ((static_cast<unsigned int>(mask) & ownerBit) != 0U)
-        && quarantineSingleVotedNetSlot(curOwner, true)) {
-        retryMask = static_cast<uint8_t>(static_cast<unsigned int>(retryMask) | ownerBit);
+    if ((curOwner < cnt) && ((static_cast<unsigned int>(activeMask) & ownerBit) != 0U)
+        && !quarantineSingleVotedNetSlot(curOwner, true)) {
+        clearedMask = static_cast<uint8_t>(static_cast<unsigned int>(clearedMask) | ownerBit);
     }
-    if (retryMask != 0U) {
-        __atomic_or_fetch(&st.votedNetPendingQuarantineMask, retryMask, __ATOMIC_RELEASE);
-    }
+    const uint8_t keepMask = static_cast<uint8_t>(~static_cast<unsigned int>(clearedMask));
+    __atomic_and_fetch(&st.votedNetPendingQuarantineMask, keepMask, __ATOMIC_ACQ_REL);
 }
 
 /// @brief Return true while any non-quarantined voted `net.elf` replica has not yet exited.

@@ -19,7 +19,7 @@ package VictoriosVtyRequirements {
             clause = "Sec. 12.9";
             normType = "shall";
         }
-        doc /* The boot handoff structure shall validate framebuffer alignment, pixel format, stride, and a 32 MB size ceiling. */
+        doc /* The boot handoff structure shall validate framebuffer alignment, pixel format, stride, and a 64 MB size ceiling. */
     }
 
     requirement def <'VICTORIOS-VTY-001-02'> FramebufferBootHandoffLeaf02 {
@@ -29,7 +29,17 @@ package VictoriosVtyRequirements {
             clause = "Sec. 12.9";
             normType = "shall";
         }
-        doc /* The bootloader shall query firmware graphics modes, select a 32-bit linear framebuffer, and fall back silently when absent. */
+        doc /* The bootloader main unit shall provide status, GUID, ACPI table, console formatting, and scoped cleanup helpers before framebuffer handoff. */
+    }
+
+    requirement def <'VICTORIOS-VTY-001-03'> FramebufferGopSelectionLeaf03 {
+        @NormativeRef {
+            'standard' = "UEFI 2.10";
+            volume = "Protocols";
+            clause = "Sec. 12.9";
+            normType = "shall";
+        }
+        doc /* The bootloader GOP unit shall query firmware graphics modes, select a 32-bit linear framebuffer, and clamp oversized apertures. */
     }
 
     requirement def <'VICTORIOS-VTY-002'> KernelFramebufferCapabilities {

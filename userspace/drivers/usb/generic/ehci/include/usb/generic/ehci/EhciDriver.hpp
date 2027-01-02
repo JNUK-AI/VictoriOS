@@ -277,9 +277,10 @@ private:
     /// @satisfies VICTORIOS-DRV-EHCI-003-04
     bool haltAndReset() const noexcept
     {
+        constexpr uint32_t kMmioLimit = (PollLimit < 200000U) ? PollLimit : 200000U;
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, 0U);
         bool halted = false;
-        for (uint32_t i = 0U; i < PollLimit; ++i) {
+        for (uint32_t i = 0U; i < kMmioLimit; ++i) {
             if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbSts) & kStsHalted) != 0U) {
                 halted = true;
                 break;
@@ -288,7 +289,7 @@ private:
         if (!halted)
             return false;
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, kCmdHcReset);
-        for (uint32_t i = 0U; i < PollLimit; ++i) {
+        for (uint32_t i = 0U; i < kMmioLimit; ++i) {
             if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbCmd) & kCmdHcReset) == 0U)
                 return true;
         }
@@ -374,22 +375,23 @@ private:
     /// @satisfies VICTORIOS-DRV-EHCI-003-05
     bool unlinkAndQuiesceAsyncQtd() noexcept
     {
-        auto* qh       = static_cast<volatile EhciQh*>(static_cast<void*>(m_dmaVirt + kAsyncQhOffset));
-        qh->nextQtd    = 1U;
-        qh->altNextQtd = 1U;
+        constexpr uint32_t kMmioLimit = (PollLimit < 200000U) ? PollLimit : 200000U;
+        auto* qh                      = static_cast<volatile EhciQh*>(static_cast<void*>(m_dmaVirt + kAsyncQhOffset));
+        qh->nextQtd                   = 1U;
+        qh->altNextQtd                = 1U;
 #if !defined(__ESBMC__) && !defined(CPROVER)
         asm volatile("" ::: "memory");
 #endif
         const uint32_t cmd = Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbCmd);
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, cmd | kCmdIaad);
-        for (uint32_t i = 0U; i < PollLimit; ++i) {
+        for (uint32_t i = 0U; i < kMmioLimit; ++i) {
             if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbSts) & kStsIaa) != 0U) {
                 Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbSts, kStsIaa);
                 return true;
             }
         }
         Mmio::write32(m_mmioBase, m_opBase + kOpRegUsbCmd, cmd & ~kCmdAsyncEn);
-        for (uint32_t i = 0U; i < PollLimit; ++i) {
+        for (uint32_t i = 0U; i < kMmioLimit; ++i) {
             if ((Mmio::read32(m_mmioBase, m_opBase + kOpRegUsbSts) & kStsAsyncSched) == 0U)
                 return true;
         }

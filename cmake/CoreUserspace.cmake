@@ -243,6 +243,7 @@ add_user_elf(drv "${DRV_ELF}" driverServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverFbInput.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformDevices.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverPlatformRuntime.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/drv/DriverXhciHid.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverRasUsbAudioGpu.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverBosunOverlay.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/drv/DriverInternal.hpp"

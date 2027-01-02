@@ -153,4 +153,188 @@ TEST(UsbHidBootTest, DecodesKeyboardAndMouseBootReports)
     EXPECT_EQ(ev.type, static_cast<uint16_t>(InputEventType::Syn));
 }
 
+TEST(UsbHidBootTest, MapsUkIsoPunctuationAndDigits)
+{
+    uint16_t sc = 0U;
+    EXPECT_EQ(mapUsbUsageToSet1(0x1FU, true, sc), '"');
+    EXPECT_EQ(sc, 0x03U);
+    EXPECT_EQ(mapUsbUsageToSet1(0x2DU, false, sc), '-');
+    EXPECT_EQ(mapUsbUsageToSet1(0x2DU, true, sc), '_');
+    EXPECT_EQ(mapUsbUsageToSet1(0x2EU, false, sc), '=');
+    EXPECT_EQ(mapUsbUsageToSet1(0x2EU, true, sc), '+');
+    EXPECT_EQ(mapUsbUsageToSet1(0x2FU, false, sc), '[');
+    EXPECT_EQ(mapUsbUsageToSet1(0x2FU, true, sc), '{');
+    EXPECT_EQ(mapUsbUsageToSet1(0x30U, false, sc), ']');
+    EXPECT_EQ(mapUsbUsageToSet1(0x30U, true, sc), '}');
+    EXPECT_EQ(mapUsbUsageToSet1(0x31U, false, sc), '\\');
+    EXPECT_EQ(mapUsbUsageToSet1(0x31U, true, sc), '|');
+    EXPECT_EQ(mapUsbUsageToSet1(0x32U, false, sc), '#');
+    EXPECT_EQ(mapUsbUsageToSet1(0x32U, true, sc), '~');
+    EXPECT_EQ(mapUsbUsageToSet1(0x33U, false, sc), ';');
+    EXPECT_EQ(mapUsbUsageToSet1(0x33U, true, sc), ':');
+    EXPECT_EQ(mapUsbUsageToSet1(0x34U, false, sc), '\'');
+    EXPECT_EQ(mapUsbUsageToSet1(0x34U, true, sc), '@');
+    EXPECT_EQ(mapUsbUsageToSet1(0x35U, false, sc), '`');
+    EXPECT_EQ(mapUsbUsageToSet1(0x36U, false, sc), ',');
+    EXPECT_EQ(mapUsbUsageToSet1(0x36U, true, sc), '<');
+    EXPECT_EQ(mapUsbUsageToSet1(0x37U, false, sc), '.');
+    EXPECT_EQ(mapUsbUsageToSet1(0x37U, true, sc), '>');
+    EXPECT_EQ(mapUsbUsageToSet1(0x38U, false, sc), '/');
+    EXPECT_EQ(mapUsbUsageToSet1(0x38U, true, sc), '?');
+    EXPECT_EQ(mapUsbUsageToSet1(0x64U, false, sc), '\\');
+    EXPECT_EQ(mapUsbUsageToSet1(0x64U, true, sc), '|');
+}
+
+TEST(UsbHidBootTest, DetectsStandaloneCmdTapAndCopilotF23DiagTriggers)
+{
+    InputEventQueue q;
+    UsbBootKeyboardTracker kbd;
+    kbd.reset();
+    char ascii[8] {};
+
+    // Left Cmd (0x08) press then clean release triggers consumeDiagEvent() once.
+    const uint8_t lCmdDown[8] = { 0x08U, 0U, 0U, 0U, 0U, 0U, 0U, 0U };
+    const uint8_t allUp[8]    = { 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U };
+    ASSERT_EQ(kbd.decodeReport(lCmdDown, sizeof(lCmdDown), 1ULL, q, ascii), 1U);
+    EXPECT_FALSE(kbd.consumeDiagEvent());
+    // Still held without keys keeps armed state.
+    EXPECT_EQ(kbd.decodeReport(lCmdDown, sizeof(lCmdDown), 2ULL, q, ascii), 0U);
+    ASSERT_EQ(kbd.decodeReport(allUp, sizeof(allUp), 3ULL, q, ascii), 1U);
+    EXPECT_TRUE(kbd.consumeDiagEvent());
+    EXPECT_FALSE(kbd.consumeDiagEvent());
+
+    InputEvent ev {};
+    ASSERT_TRUE(q.tryPop(ev));
+    EXPECT_EQ(ev.code, static_cast<uint16_t>(kKeyExtendedBit | 0x5BU));
+    EXPECT_EQ(ev.value, kKeyPress);
+    ASSERT_TRUE(q.tryPop(ev));
+    EXPECT_EQ(ev.code, static_cast<uint16_t>(kKeyExtendedBit | 0x5BU));
+    EXPECT_EQ(ev.value, kKeyRelease);
+
+    // Right Cmd (0x80) tap emits 0x5C and triggers diag event.
+    const uint8_t rCmdDown[8] = { 0x80U, 0U, 0U, 0U, 0U, 0U, 0U, 0U };
+    ASSERT_EQ(kbd.decodeReport(rCmdDown, sizeof(rCmdDown), 4ULL, q, ascii), 1U);
+    ASSERT_EQ(kbd.decodeReport(allUp, sizeof(allUp), 5ULL, q, ascii), 1U);
+    EXPECT_TRUE(kbd.consumeDiagEvent());
+    ASSERT_TRUE(q.tryPop(ev));
+    EXPECT_EQ(ev.code, static_cast<uint16_t>(kKeyExtendedBit | 0x5CU));
+
+    // Cmd + 'c' chord must NOT trigger diag event.
+    const uint8_t cmdC[8] = { 0x08U, 0U, 0x06U, 0U, 0U, 0U, 0U, 0U };
+    kbd.decodeReport(lCmdDown, sizeof(lCmdDown), 6ULL, q, ascii);
+    kbd.decodeReport(cmdC, sizeof(cmdC), 7ULL, q, ascii);
+    kbd.decodeReport(allUp, sizeof(allUp), 8ULL, q, ascii);
+    EXPECT_FALSE(kbd.consumeDiagEvent());
+
+    // Windows Copilot F23 (0x72) press triggers diag event immediately.
+    const uint8_t f23Down[8] = { 0U, 0U, 0x72U, 0U, 0U, 0U, 0U, 0U };
+    kbd.decodeReport(f23Down, sizeof(f23Down), 9ULL, q, ascii);
+    EXPECT_TRUE(kbd.consumeDiagEvent());
+    kbd.decodeReport(allUp, sizeof(allUp), 10ULL, q, ascii);
+    EXPECT_FALSE(kbd.consumeDiagEvent());
+}
+
+TEST(UsbHidBootTest, ParsesCompositeLogitechStyleConfigDescriptor)
+{
+    const uint8_t cfg[] = {
+        9U,
+        0x02U,
+        84U,
+        0U,
+        3U,
+        1U,
+        0U,
+        0xA0U,
+        50U,
+        // Interface 0: HID Boot Keyboard + HID descriptor + EP 0x81
+        9U,
+        0x04U,
+        0U,
+        0U,
+        1U,
+        kUsbClassHid,
+        kUsbSubclassBoot,
+        kUsbProtocolKeyboard,
+        0U,
+        9U,
+        0x21U,
+        0x11U,
+        0x01U,
+        0U,
+        1U,
+        0x22U,
+        59U,
+        0U,
+        7U,
+        0x05U,
+        0x81U,
+        0x03U,
+        8U,
+        0U,
+        2U,
+        // Interface 1: HID Boot Mouse + HID descriptor + EP 0x82
+        9U,
+        0x04U,
+        1U,
+        0U,
+        1U,
+        kUsbClassHid,
+        kUsbSubclassBoot,
+        kUsbProtocolMouse,
+        0U,
+        9U,
+        0x21U,
+        0x11U,
+        0x01U,
+        0U,
+        1U,
+        0x22U,
+        148U,
+        0U,
+        7U,
+        0x05U,
+        0x82U,
+        0x03U,
+        8U,
+        0U,
+        2U,
+        // Interface 2: Vendor HID++ + HID descriptor + EP 0x83
+        9U,
+        0x04U,
+        2U,
+        0U,
+        1U,
+        kUsbClassHid,
+        0x00U,
+        0x00U,
+        0U,
+        9U,
+        0x21U,
+        0x11U,
+        0x01U,
+        0U,
+        1U,
+        0x22U,
+        98U,
+        0U,
+        7U,
+        0x05U,
+        0x83U,
+        0x03U,
+        20U,
+        0U,
+        2U,
+    };
+    static_assert(sizeof(cfg) == 84U, "Composite config descriptor length mismatch");
+    UsbBootHidEndpoint kbd {};
+    UsbBootHidEndpoint mouse {};
+    ASSERT_TRUE(parseUsbBootHidConfig(victorios::types::Span<const uint8_t>(cfg, sizeof(cfg)), kbd, mouse));
+    EXPECT_EQ(kbd.valid, 1U);
+    EXPECT_EQ(kbd.interfaceNum, 0U);
+    EXPECT_EQ(kbd.endpointAddr, 0x81U);
+    EXPECT_EQ(mouse.valid, 1U);
+    EXPECT_EQ(mouse.interfaceNum, 1U);
+    EXPECT_EQ(mouse.endpointAddr, 0x82U);
+}
+
 } // namespace

@@ -200,7 +200,7 @@ bool insertPlatformIrqCaps(victorios::ipc::CNode& cnode) noexcept
     return true;
 }
 
-/// @brief Revoke optional platform capabilities (`9..15` and `17..41`) from `drv.elf`.
+/// @brief Revoke optional platform capabilities (`9..15` and `17..42`) from `drv.elf`.
 /// @satisfies VICTORIOS-REDUND-004-12
 bool revokeDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
 {
@@ -209,8 +209,7 @@ bool revokeDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
             return false;
         }
     }
-    for (uint32_t slot = victorios::ipc::kDrvCapPlatformInfo; slot <= (victorios::ipc::kDrvCapGk107glIrqBase + 3U);
-        ++slot) {
+    for (uint32_t slot = victorios::ipc::kDrvCapPlatformInfo; slot <= victorios::ipc::kDrvCapEllesmereVram; ++slot) {
         if ((cnode.lookup(slot) != nullptr) && !cnode.revoke(slot)) {
             return false;
         }
@@ -294,6 +293,149 @@ bool handleMachineCheckException() noexcept
         printMcaSummary(summary);
     }
     return false;
+}
+
+/// @brief Record a `PCI` device to enable `BusMaster` only after VT-d translation succeeds.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-04
+void recordPendingBusMaster(uint8_t bus, uint8_t device, uint8_t function) noexcept
+{
+    PlatformDeviceState& ps = platformState();
+    if (ps.pendingBusMasterCount < 16U) {
+        ps.pendingBusMasters[ps.pendingBusMasterCount++] = victorios::hal::PciDeviceLocation {
+            .bus      = bus,
+            .device   = device,
+            .function = function,
+        };
+    }
+}
+
+/// @brief Map and probe all discovered Intel VT-d `DRHD` units using `16 kB` apertures.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-04
+bool mapAndProbeDmarUnits(const victorios::hal::DmarInfo& dmarInfo,
+    victorios::mm::PageTableMapper<KernelPageBackend>& mapper,
+    victorios::hal::VtdDomainTable<KernelPageBackend>& vtdTables) noexcept
+{
+    KernelState& st               = kernelState();
+    constexpr uint64_t kMmioFlags = victorios::mm::kFlagWritable | victorios::mm::kFlagCacheDisable
+        | victorios::mm::kFlagWriteThrough | victorios::mm::kFlagNoExecute;
+    st.iommuCount = 0U;
+    for (size_t u = 0U; (u < dmarInfo.unitCount) && (u < victorios::hal::kMaxDmarUnits); ++u) {
+        const uint64_t basePage  = 16ULL + (u * victorios::hal::kVtdMmioPages);
+        const uint64_t iommuVirt = victorios::mm::kMmioRemapBase + (basePage * victorios::mm::kPageSize4K);
+        for (size_t p = 0U; p < victorios::hal::kVtdMmioPages; ++p) {
+            const uint64_t off  = static_cast<uint64_t>(p) * victorios::mm::kPageSize4K;
+            const uint64_t phys = dmarInfo.units[u].registerBase + off;
+            if (!mapper.mapPage4K(st.kernelPml4Phys, iommuVirt + off, phys, kMmioFlags)) {
+                return false;
+            }
+            asm volatile("invlpg (%0)" : : "r"(iommuVirt + off) : "memory");
+        }
+        if (!st.iommus[u].probe(static_cast<uintptr_t>(iommuVirt))) {
+            return false;
+        }
+        ++st.iommuCount;
+    }
+    victorios::hal::VtdCommonCaps common {};
+    if (!victorios::hal::IommuVtd<victorios::hal::VolatileMmio>::intersectCapabilities(
+            st.iommus, st.iommuCount, common)) {
+        return false;
+    }
+    st.iommuAllCoherent = common.allCoherent;
+    return vtdTables.initialize(common.awCode, common.maxDomains, common.allCoherent);
+}
+
+/// @brief Populate one 4 kB Intel VT-d Interrupt Remapping Table targeting the BSP local `APIC`.
+/// @param pageBackend Active physical page backend.
+/// @return Physical address of the populated table, or zero on failure.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-04
+static uint64_t buildVtdIrTable(KernelPageBackend& pageBackend) noexcept
+{
+    const uint64_t irPhys = pageBackend.allocateZeroedFrame();
+    if (irPhys == 0ULL) {
+        return 0ULL;
+    }
+    auto* entries = static_cast<victorios::hal::VtdIrte*>(pageBackend.physToVirt(irPhys));
+    if (entries == nullptr) {
+        (void)pageBackend.freeFrame(irPhys);
+        return 0ULL;
+    }
+    const KernelState& st   = kernelState();
+    const uint8_t destLapic = st.cpuLapicIds[0];
+    for (size_t v = 0U; v < 256U; ++v) {
+        entries[v] = victorios::hal::makeXapicIrte(static_cast<uint8_t>(v), destLapic, false);
+    }
+    if (!st.iommuAllCoherent) {
+        const uintptr_t start = ptrToAddr(entries) & ~static_cast<uintptr_t>(63U);
+        const uintptr_t end   = ptrToAddr(entries) + victorios::mm::kPageSize4K;
+        for (uintptr_t addr = start; addr < end; addr += 64U) {
+            asm volatile("clflush (%0)" : : "r"(addr) : "memory");
+        }
+        asm volatile("sfence" : : : "memory");
+    }
+    return irPhys;
+}
+
+/// @brief Enable interrupt remapping and `DMA` translation on every probed VT-d unit.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-04
+void enableAllDmarUnits(KernelPageBackend& pageBackend, uint64_t rootPhys) noexcept
+{
+    KernelState& st  = kernelState();
+    st.iommuRootPhys = rootPhys;
+    bool needIr      = false;
+    for (size_t u = 0U; u < st.iommuCount; ++u) {
+        if (st.iommus[u].supportsInterruptRemapping()) {
+            needIr = true;
+        }
+    }
+    if (needIr && (st.iommuIrTablePhys == 0ULL)) {
+        st.iommuIrTablePhys = buildVtdIrTable(pageBackend);
+        if (st.iommuIrTablePhys == 0ULL) {
+            return;
+        }
+    }
+    for (size_t u = 0U; u < st.iommuCount; ++u) {
+        if (!st.iommus[u].setRootTable(st.iommuRootPhys) || !st.iommus[u].invalidateGlobal()
+            || !st.iommus[u].enableInterruptRemapping(st.iommuIrTablePhys, 7U) || !st.iommus[u].enableTranslation()
+            || st.iommus[u].hasPendingFault()) {
+            return;
+        }
+    }
+    st.iommuReady = true;
+    g_console.writeString("[VICTORIOS] IOMMU VT-d: OK\n");
+}
+
+/// @brief Enable `BusMaster` on deferred `PCI` devices when safe, or drop `DMA` capabilities fail-closed.
+/// @satisfies VICTORIOS-SEC-IOMMU-001-04
+void finalizeDeferredBusMasters(bool requireVtd) noexcept
+{
+    KernelState& st         = kernelState();
+    PlatformDeviceState& ps = platformState();
+    if (requireVtd && !st.iommuReady) {
+        st.nicMmioFrameId = 0ULL;
+        st.nicDmaFrameId  = 0ULL;
+        st.blkMmioFrameId = 0ULL;
+        st.blkDmaFrameId  = 0ULL;
+        for (size_t i = 0U; i < 6U; ++i) {
+            ps.frames[i] = 0ULL;
+        }
+        ps.ehci1Frames[0] = 0ULL;
+        ps.ehci1Frames[1] = 0ULL;
+        for (size_t i = 0U; i < 8U; ++i) {
+            ps.gpuFrames[i] = 0ULL;
+        }
+        for (size_t i = 0U; i < 4U; ++i) {
+            ps.ellesmereFrames[i] = 0ULL;
+        }
+        ps.info.presentMask &= 0x01U;
+        ps.pendingBusMasterCount = 0U;
+        return;
+    }
+    using Pci = victorios::hal::PciConfigSpace<victorios::hal::X86PortIo>;
+    for (size_t i = 0U; i < ps.pendingBusMasterCount; ++i) {
+        const victorios::hal::PciDeviceLocation& loc = ps.pendingBusMasters[i];
+        Pci::enableBusMasterAndMemory(loc.bus, loc.device, loc.function);
+    }
+    ps.pendingBusMasterCount = 0U;
 }
 
 } // namespace victorios::kernel

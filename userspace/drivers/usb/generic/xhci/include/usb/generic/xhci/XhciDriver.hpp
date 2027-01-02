@@ -103,6 +103,7 @@ public:
             return XhciStatus::DmaLayoutError;
         m_maxSlots = maxSlots;
         m_maxPorts = decodeMaxPorts(hcs, m_opBase);
+        performBiosHandoff(hcc);
         if (!haltAndReset())
             return XhciStatus::Timeout;
         m_dmaVirt = dmaVirt;
@@ -271,6 +272,53 @@ private:
     static constexpr size_t kEvtRingOffset = 0x0600U;
     /// @brief Byte offset of the Event Ring Segment Table inside the `4 kB` `DMA` pool.
     static constexpr size_t kErstOffset = 0x0800U;
+
+    /// @brief Release `BIOS` ownership on a discovered `USBLEGSUP` capability and clear `SMI` enables.
+    /// @param off Byte offset of `USBLEGSUP` relative to `BAR0`.
+    /// @param cap Initial `USBLEGSUP` dword read from `off`.
+    /// @satisfies VICTORIOS-DRV-XHCI-003-04
+    void releaseLegacyBiosOwnership(uint32_t off, uint32_t cap) const noexcept
+    {
+        constexpr uint32_t kBiosOwned = 1U << 16U;
+        constexpr uint32_t kOsOwned   = 1U << 24U;
+        constexpr uint32_t kMmioLimit = (PollLimit < 200000U) ? PollLimit : 200000U;
+        if ((cap & kBiosOwned) != 0U) {
+            Mmio::write32(m_mmioBase, off, cap | kOsOwned);
+            bool released = false;
+            for (uint32_t i = 0U; i < kMmioLimit; ++i) {
+                if ((Mmio::read32(m_mmioBase, off) & kBiosOwned) == 0U) {
+                    released = true;
+                    break;
+                }
+            }
+            if (!released)
+                Mmio::write32(m_mmioBase, off, (Mmio::read32(m_mmioBase, off) & ~kBiosOwned) | kOsOwned);
+        }
+        const uint32_t ctl = Mmio::read32(m_mmioBase, off + 4U);
+        Mmio::write32(m_mmioBase, off + 4U, (ctl & ~0x0000E011U) | 0xE0000000U);
+    }
+
+    /// @brief Walk `xECP` extended capabilities and perform bounded `USBLEGSUP` `BIOS`-to-OS handoff.
+    /// @param hccParams1 Raw `HCCPARAMS1` capability register value.
+    /// @satisfies VICTORIOS-DRV-XHCI-003-04
+    void performBiosHandoff(uint32_t hccParams1) const noexcept
+    {
+        constexpr uint32_t kMaxExtCapHops = 16U;
+        uint32_t off                      = ((hccParams1 >> 16U) & 0xFFFFU) * 4U;
+        for (uint32_t hop = 0U; hop < kMaxExtCapHops; ++hop) {
+            if ((off == 0U) || ((off & 3U) != 0U) || (off + 8U > kXhciBar0Bytes))
+                return;
+            const uint32_t cap = Mmio::read32(m_mmioBase, off);
+            if ((cap & 0xFFU) == 1U) {
+                releaseLegacyBiosOwnership(off, cap);
+                return;
+            }
+            const uint32_t next = ((cap >> 8U) & 0xFFU) * 4U;
+            if ((next == 0U) || (next > (kXhciBar0Bytes - off)))
+                return;
+            off += next;
+        }
+    }
 
     /// @brief Halt the controller, issue `HCRST`, and wait for `CNR` to clear.
     /// @return True when reset completes within `PollLimit` iterations.

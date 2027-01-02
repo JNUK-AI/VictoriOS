@@ -110,12 +110,39 @@ def _prove_opencl_workgroup() -> None:
     )
 
 
+def _prove_dce11_display() -> None:
+    pipe_offsets = [0x0000, 0x0800, 0x1000, 0x9800, 0xA000, 0xA800]
+    bar5_size = z3.BitVecVal(0x00040000, 32)
+    max_reg = z3.BitVecVal(0x6EF4, 32)
+    for idx, raw_off in enumerate(pipe_offsets):
+        off = z3.BitVecVal(raw_off, 32)
+        prove(
+            f"ellesmere_dce11_pipe_{idx}_within_bar5",
+            z3.And((off & 3) == 0, z3.ULT(max_reg + off, bar5_size)),
+        )
+
+    mc_fb_base = z3.BitVec("mc_fb_base", 64)
+    vram_off = z3.BitVec("vram_off", 64)
+    base_ok = z3.And((mc_fb_base & 0xFFFFFF) == 0, z3.ULT(mc_fb_base, z3.BitVecVal(1 << 40, 64)))
+    off_ok = z3.And((vram_off & 0xFF) == 0, z3.ULT(vram_off, z3.BitVecVal(0x10000000, 64)))
+    sum_addr = mc_fb_base + vram_off
+    no_carry_40 = z3.ULT(sum_addr, z3.BitVecVal(1 << 40, 64))
+    hi = (z3.LShR(sum_addr, 32) & 0xFF)
+    lo = (sum_addr & 0xFFFFFF00)
+    rebuilt = (hi << 32) | lo
+    prove(
+        "ellesmere_dce11_mc_surface_addr_round_trip",
+        z3.Implies(z3.And(base_ok, off_ok, no_carry_40), rebuilt == sum_addr),
+    )
+
+
 def main() -> int:
     """Execute all Z3 SMT proof obligations for AMD Ellesmere Polaris."""
     print("Running Z3 SMT proofs for userspace/drivers/gpu/amd/ellesmere...")
     witness = _prove_bars_and_pte()
     _prove_carveout_and_pm4()
     _prove_opencl_workgroup()
+    _prove_dce11_display()
     check_sat("witness_host_01_00_0_bar5_fbe00000", witness)
     print("All Z3 SMT proofs for ellesmere passed.")
     return 0

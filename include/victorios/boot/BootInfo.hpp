@@ -53,9 +53,9 @@ struct BootBadRamSummary {
     }
 };
 
-/// @brief Maximum accepted linear framebuffer size in bytes (32 MB).
+/// @brief Maximum accepted linear framebuffer size in bytes (64 MB).
 /// @satisfies VICTORIOS-VTY-001-01
-inline constexpr uint64_t kMaxFramebufferBytes = 32ULL * 1024ULL * 1024ULL;
+inline constexpr uint64_t kMaxFramebufferBytes = 64ULL * 1024ULL * 1024ULL;
 
 /// @brief Linear 32-bit pixel channel ordering reported by firmware `GOP`.
 /// @satisfies VICTORIOS-VTY-001-01
@@ -92,7 +92,7 @@ struct FramebufferInfo {
     }
 
     /// @brief Validate zeroed headless state or bounded 32-bit linear framebuffer geometry.
-    /// @return True when absent and fully zeroed, or present within alignment, stride, and 32 MB limits.
+    /// @return True when absent and fully zeroed, or present within alignment, stride, and 64 MB limits.
     constexpr bool isValid() const noexcept
     {
         if (physicalBase == 0ULL) {

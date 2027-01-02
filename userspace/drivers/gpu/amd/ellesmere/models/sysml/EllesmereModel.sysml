@@ -313,6 +313,36 @@ package EllesmereRequirements {
         doc /* The display header shall program primary surfaces and export FramebufferSurface. */
     }
 
+    requirement def <'VICTORIOS-DRV-ELLESMERE-004-03'> EllesmereDceTimingRegsLeaf {
+        @NormativeRef {
+            'standard' = "AMD Sea Islands / GCN3 Register Reference Guide";
+            volume = "Polaris / DCE 11.2";
+            clause = "CRTC, MC, and HPD Registers";
+            normType = "shall";
+        }
+        doc /* The display header shall declare DCE 11.2 CRTC, MC, and HPD register offsets. */
+    }
+
+    requirement def <'VICTORIOS-DRV-ELLESMERE-004-04'> EllesmereDcePipeProbeLeaf {
+        @NormativeRef {
+            'standard' = "AMD Sea Islands / GCN3 Register Reference Guide";
+            volume = "Polaris / DCE 11.2";
+            clause = "Pipe Probing and Page Flipping";
+            normType = "shall";
+        }
+        doc /* The display header shall probe active DCE 11.2 pipes and flip primary surfaces safely. */
+    }
+
+    requirement def <'VICTORIOS-DRV-ELLESMERE-004-05'> EllesmereDriverDisplayLeaf {
+        @NormativeRef {
+            'standard' = "AMD Sea Islands / GCN3 Register Reference Guide";
+            volume = "Polaris / DCE 11.2";
+            clause = "Driver Display Controls";
+            normType = "shall";
+        }
+        doc /* The driver header shall expose DCE 11.2 pipe inspection and primary surface page flips. */
+    }
+
     requirement def <'VICTORIOS-DRV-ELLESMERE-005'> EllesmereOpenClReq {
         doc /* The driver shall expose an OpenCL topology and generation-tagged dispatch bridge. */
         @NormativeRef {
@@ -466,7 +496,7 @@ package EllesmereVerification {
             subsystem = "ellesmere";
             status = "verified";
             targetPhase = "Phase 5";
-            component = "userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDisplay.hpp";
+            component = "userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDisplay.hpp, userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDriver.hpp";
             smtProof = "userspace/drivers/gpu/amd/ellesmere/verification/smt/ellesmere_proof.py";
             bmcProof = "userspace/drivers/gpu/amd/ellesmere/verification/bmc/ellesmere_bmc.cpp";
             tlaModel = "userspace/drivers/gpu/amd/ellesmere/verification/tla/Ellesmere.tla";
@@ -777,6 +807,57 @@ package EllesmereVerification {
             runtimeTest = "userspace/drivers/gpu/amd/ellesmere/tests/EllesmereTest.cpp";
         }
         objective { verify requirement req : EllesmereDceOpsLeaf; }
+    }
+
+    verification def TraceEll00403 {
+        doc /* Traces VICTORIOS-DRV-ELLESMERE-004-03 to EllesmereDisplay.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-ELLESMERE-004-03";
+            parentRequirementId = "VICTORIOS-DRV-ELLESMERE-004";
+            subsystem = "ellesmere";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDisplay.hpp";
+            smtProof = "userspace/drivers/gpu/amd/ellesmere/verification/smt/ellesmere_proof.py";
+            bmcProof = "userspace/drivers/gpu/amd/ellesmere/verification/bmc/ellesmere_bmc.cpp";
+            tlaModel = "userspace/drivers/gpu/amd/ellesmere/verification/tla/Ellesmere.tla";
+            runtimeTest = "userspace/drivers/gpu/amd/ellesmere/tests/EllesmereTest.cpp";
+        }
+        objective { verify requirement req : EllesmereDceTimingRegsLeaf; }
+    }
+
+    verification def TraceEll00404 {
+        doc /* Traces VICTORIOS-DRV-ELLESMERE-004-04 to EllesmereDisplay.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-ELLESMERE-004-04";
+            parentRequirementId = "VICTORIOS-DRV-ELLESMERE-004";
+            subsystem = "ellesmere";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDisplay.hpp";
+            smtProof = "userspace/drivers/gpu/amd/ellesmere/verification/smt/ellesmere_proof.py";
+            bmcProof = "userspace/drivers/gpu/amd/ellesmere/verification/bmc/ellesmere_bmc.cpp";
+            tlaModel = "userspace/drivers/gpu/amd/ellesmere/verification/tla/Ellesmere.tla";
+            runtimeTest = "userspace/drivers/gpu/amd/ellesmere/tests/EllesmereTest.cpp";
+        }
+        objective { verify requirement req : EllesmereDcePipeProbeLeaf; }
+    }
+
+    verification def TraceEll00405 {
+        doc /* Traces VICTORIOS-DRV-ELLESMERE-004-05 to EllesmereDriver.hpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-DRV-ELLESMERE-004-05";
+            parentRequirementId = "VICTORIOS-DRV-ELLESMERE-004";
+            subsystem = "ellesmere";
+            status = "verified";
+            targetPhase = "Phase 5";
+            component = "userspace/drivers/gpu/amd/ellesmere/include/gpu/amd/ellesmere/EllesmereDriver.hpp";
+            smtProof = "userspace/drivers/gpu/amd/ellesmere/verification/smt/ellesmere_proof.py";
+            bmcProof = "userspace/drivers/gpu/amd/ellesmere/verification/bmc/ellesmere_bmc.cpp";
+            tlaModel = "userspace/drivers/gpu/amd/ellesmere/verification/tla/Ellesmere.tla";
+            runtimeTest = "userspace/drivers/gpu/amd/ellesmere/tests/EllesmereTest.cpp";
+        }
+        objective { verify requirement req : EllesmereDriverDisplayLeaf; }
     }
 
     verification def TraceEll00501 {

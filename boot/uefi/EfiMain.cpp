@@ -574,84 +574,6 @@ inline EfiStatus exitBootServicesWithRetry(EfiHandle imageHandle, EfiBootService
     return kEfiErrorMask;
 }
 
-/// @brief Translate a firmware `GOP` pixel format to `FramebufferPixelFormat`.
-/// @param fmt Raw `UEFI` `GOP` pixel format enum.
-/// @return Matching `RGBX32`/`BGRX32` format, or `None` when unsupported.
-/// @satisfies VICTORIOS-BOOT-002-02
-inline victorios::boot::FramebufferPixelFormat translateGopFormat(EfiGraphicsPixelFormat fmt) noexcept
-{
-    if (fmt == EfiGraphicsPixelFormat::PixelRedGreenBlueReserved8BitPerColor)
-        return victorios::boot::FramebufferPixelFormat::Rgbx32;
-    if (fmt == EfiGraphicsPixelFormat::PixelBlueGreenRedReserved8BitPerColor)
-        return victorios::boot::FramebufferPixelFormat::Bgrx32;
-    return victorios::boot::FramebufferPixelFormat::None;
-}
-
-/// @brief Return true when a `GOP` mode descriptor matches preferred `1024x768` linear 32-bit output.
-/// @param info Queried mode descriptor pointer.
-/// @param infoSize Byte size returned by `queryMode`.
-/// @return True when the mode is linear 32-bit `1024x768`.
-/// @satisfies VICTORIOS-BOOT-002-02
-inline bool isPreferredGopMode(const EfiGraphicsOutputModeInformation* info, uint64_t infoSize) noexcept
-{
-    if ((info == nullptr) || (infoSize < sizeof(EfiGraphicsOutputModeInformation)))
-        return false;
-    const bool isLinear32 = (translateGopFormat(info->pixelFormat) != victorios::boot::FramebufferPixelFormat::None);
-    return isLinear32 && (info->horizontalResolution == 1024U) && (info->verticalResolution == 768U);
-}
-
-/// @brief Prefer a `1024x768` linear 32-bit `GOP` mode when firmware advertises one.
-/// @param gop Active `EFI_GRAPHICS_OUTPUT_PROTOCOL` pointer.
-/// @satisfies VICTORIOS-BOOT-002-02
-inline void selectPreferredGopMode(EfiGraphicsOutputProtocol* gop) noexcept
-{
-    if ((gop == nullptr) || (gop->mode == nullptr) || (gop->queryMode == nullptr) || (gop->setMode == nullptr))
-        return;
-    const uint32_t maxModes = gop->mode->maxMode < 256U ? gop->mode->maxMode : 256U;
-    for (uint32_t idx = 0U; idx < maxModes; ++idx) {
-        uint64_t infoSize                      = 0ULL;
-        EfiGraphicsOutputModeInformation* info = nullptr;
-        if (isError(gop->queryMode(gop, idx, &infoSize, &info)))
-            continue;
-        if (isPreferredGopMode(info, infoSize)) {
-            if (gop->mode->mode != idx)
-                (void)gop->setMode(gop, idx);
-            return;
-        }
-    }
-}
-
-/// @brief Discover and validate the active `UEFI` `GOP` linear framebuffer before exiting Boot Services.
-/// @param bs Active `UEFI` Boot Services table.
-/// @param outFb Output descriptor receiving validated framebuffer geometry, or zeroed on fallback.
-/// @satisfies VICTORIOS-VTY-001-02
-inline void discoverGopFramebuffer(EfiBootServices* bs, victorios::boot::FramebufferInfo& outFb) noexcept
-{
-    outFb = victorios::boot::FramebufferInfo {};
-    if ((bs == nullptr) || (bs->hdr.headerSize < 328U) || (bs->locateProtocol == nullptr))
-        return;
-    void* gopRaw = nullptr;
-    if (isError(bs->locateProtocol(&kGraphicsOutputProtocolGuid, nullptr, &gopRaw)) || (gopRaw == nullptr))
-        return;
-    EfiGraphicsOutputProtocol* const gop = static_cast<EfiGraphicsOutputProtocol*>(gopRaw);
-    selectPreferredGopMode(gop);
-    if ((gop->mode == nullptr) || (gop->mode->info == nullptr)
-        || (gop->mode->sizeOfInfo < sizeof(EfiGraphicsOutputModeInformation))) {
-        return;
-    }
-    const victorios::boot::FramebufferPixelFormat fmt = translateGopFormat(gop->mode->info->pixelFormat);
-    const victorios::boot::FramebufferInfo cand {
-        .physicalBase      = gop->mode->frameBufferBase,
-        .sizeBytes         = gop->mode->frameBufferSize,
-        .width             = gop->mode->info->horizontalResolution,
-        .height            = gop->mode->info->verticalResolution,
-        .pixelsPerScanLine = gop->mode->info->pixelsPerScanLine,
-        .pixelFormat       = fmt,
-    };
-    if (cand.isValid() && cand.isPresent())
-        outFb = cand;
-}
-
 /// @brief Build higher-half page tables, populate BootInfo, switch CR3, and jump to the kernel.
 /// @param ctx Final handoff context captured after ExitBootServices.
 /// @satisfies VICTORIOS-BOOT-002-02
@@ -713,6 +635,12 @@ void clearAllPciBusMasters() noexcept;
 /// @satisfies VICTORIOS-BOOT-003-03
 EfiStatus runVerifiedBootGate(EfiHandle imageHandle, EfiSystemTable* systemTable, uint64_t kernelPhys,
     uint64_t kernelBytes, victorios::types::Span<const victorios::boot::BootModule> modules) noexcept;
+
+/// @brief Discover and validate the active `UEFI` `GOP` linear framebuffer before exiting Boot Services.
+/// @param bs Active `UEFI` Boot Services table.
+/// @param outFb Output descriptor receiving validated framebuffer geometry, or zeroed on fallback.
+/// @satisfies VICTORIOS-VTY-001-03
+void discoverGopFramebuffer(EfiBootServices* bs, victorios::boot::FramebufferInfo& outFb) noexcept;
 
 } // namespace uefi::detail
 

@@ -709,8 +709,6 @@ private:
 
     /// @brief Optional bound framebuffer renderer.
     FramebufferConsole* m_fb { nullptr };
-    /// @brief Static `RAM` shadow cell grid avoiding uncached `MMIO` reads.
-    TermCell m_cells[kMaxFbRows][kMaxFbCols] {};
     /// @brief Active terminal columns.
     uint32_t m_cols { 0U };
     /// @brief Active terminal rows.
@@ -749,6 +747,8 @@ private:
     bool m_csiHasDigit { false };
     /// @brief True when more than `kMaxCsiParams` parameters were seen in the current `CSI`.
     bool m_csiOverflow { false };
+    /// @brief Static `RAM` shadow cell grid avoiding uncached `MMIO` reads.
+    TermCell m_cells[kMaxFbRows][kMaxFbCols] {};
 };
 
 } // namespace victorios::hal

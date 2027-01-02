@@ -41,7 +41,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `boot/uefi/EfiMain.cpp` | `uefiElfLoadAndHandoff` | Loads `kernel.elf`, allocates page tables below `4 GiB`, maps full RAM in `HHDM` with read-only kernel code, gathers entropy, and enters Ring 0. |
 | `boot/uefi/UefiTypes.hpp` | `uefiTypesMatchSpecAbi` | Matches UEFI 2.10 structure layouts and calling conventions. |
 | `boot/uefi/EfiPaging.cpp` | `uefiPagingAndEntropySetup` | Builds page tables, maps RAM in `HHDM`, gathers entropy, and populates boot metadata. |
-| `boot/uefi/EfiMain.cpp` | `uefiGopFramebufferDiscovery` | Queries `UEFI` `GOP` modes, selects `1024x768` linear 32-bit mode when present, and falls back to serial-only headless boot. |
+| `boot/uefi/EfiGop.cpp` | `uefiGopFramebufferDiscovery` | Queries `UEFI` `GOP` modes, selects `1024x768` linear 32-bit mode when present, and falls back to serial-only headless boot. |
 | `boot/uefi/EfiVerifiedBoot.cpp` | `uefiVerifiedBootAndBusMasterClear` | Clears `PCI` bus-master bits, verifies dual boot signatures when present, and records `TPM 2.0` measurements via `TCG2`. |
 | `boot/uefi/EfiIronDukeBoot.cpp` | `uefiIronDukeReadOnlyBoot` | Reads `GPT` partitions via read-only `EFI_BLOCK_IO_PROTOCOL`, Merkle-verifies Boot Environments fail-closed, and encodes `4096 B` `ironduke.boot`. |
 

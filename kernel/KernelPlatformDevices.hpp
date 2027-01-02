@@ -15,8 +15,8 @@ struct PlatformDeviceState {
     uint64_t ecamFrames[2] {};
     /// @brief Frame IDs for up to four `GK107GL` GPUs (`{BAR0, DMA}` pairs).
     uint64_t gpuFrames[8] {};
-    /// @brief Frame IDs for `AMD` Ellesmere (`{BAR5 MMIO, BAR2 Doorbell, DMA}`).
-    uint64_t ellesmereFrames[3] {};
+    /// @brief Frame IDs for `AMD` Ellesmere (`{BAR5 MMIO, BAR2 Doorbell, DMA, BAR0 VRAM}`).
+    uint64_t ellesmereFrames[4] {};
     /// @brief Assigned `GSI` or virtual `MSI` index (`0..63`, `UINT32_MAX` when absent) for slots `33..41`.
     uint32_t irqGsis[9] { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
         UINT32_MAX, UINT32_MAX };

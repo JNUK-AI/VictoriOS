@@ -151,6 +151,31 @@ def append_ironduke_drive(cmd: list[str], args: argparse.Namespace) -> None:
         ])
 
 
+def add_vfio_args(parser: argparse.ArgumentParser) -> None:
+    """Register VFIO PCI and primary GPU passthrough arguments."""
+    parser.add_argument(
+        "--vfio-pci",
+        action="append",
+        default=[],
+        help="Attach a host PCI BDF via VFIO passthrough (for example 05:00.0)",
+    )
+    parser.add_argument(
+        "--vfio-gpu",
+        default="",
+        help="Attach a primary host GPU BDF for HDMI UEFI GOP output (for example 01:00.0)",
+    )
+    parser.add_argument(
+        "--vfio-gpu-audio",
+        default="",
+        help="Attach a companion HDMI audio BDF as function 1 on the GPU root port (for example 01:00.1)",
+    )
+    parser.add_argument(
+        "--vfio-gpu-rom",
+        default="",
+        help="Optional clean UEFI GOP Option ROM file path for --vfio-gpu",
+    )
+
+
 def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
     """Parse command-line arguments for QEMU boot."""
     parser = argparse.ArgumentParser(description="Boot victorios in QEMU with OVMF.")
@@ -186,12 +211,7 @@ def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
         action="store_true",
         help="Enable hardware KVM acceleration (-enable-kvm -cpu host) when /dev/kvm is accessible",
     )
-    parser.add_argument(
-        "--vfio-pci",
-        action="append",
-        default=[],
-        help="Attach a host PCI BDF via VFIO passthrough (for example 05:00.0)",
-    )
+    add_vfio_args(parser)
     parser.add_argument(
         "--no-e1000",
         action="store_true",
@@ -260,6 +280,41 @@ def append_vfio_devices(cmd: list[str], vfio_bdfs: list[str]) -> None:
         ])
 
 
+def append_vfio_gpu(cmd: list[str], gpu_bdf: str, audio_bdf: str, rom_path: str) -> None:
+    """Attach a primary VFIO GPU and optional HDMI audio function on one root port.
+
+    @satisfies VICTORIOS-VTY-005-01
+    """
+    bdf = gpu_bdf.strip()
+    if not _VFIO_BDF_RE.fullmatch(bdf):
+        raise ValueError(f"Invalid VFIO GPU PCI BDF '{gpu_bdf}' (expected BB:DD.F or DDDD:BB:DD.F)")
+    gpu_opt = f"vfio-pci,host={bdf},bus=vfio_gpu_rp,addr=0x0.0,multifunction=on,rombar=1"
+    if rom_path:
+        rom_file = pathlib.Path(rom_path)
+        if not rom_file.is_file():
+            raise FileNotFoundError(f"VFIO GPU Option ROM file not found: {rom_path}")
+        gpu_opt = f"{gpu_opt},romfile={rom_file.resolve()}"
+    cmd.extend([
+        "-device", "pcie-root-port,id=vfio_gpu_rp,chassis=9,slot=9",
+        "-device", gpu_opt,
+    ])
+    if audio_bdf:
+        abdf = audio_bdf.strip()
+        if not _VFIO_BDF_RE.fullmatch(abdf):
+            raise ValueError(f"Invalid VFIO GPU audio PCI BDF '{audio_bdf}' (expected BB:DD.F or DDDD:BB:DD.F)")
+        cmd.extend(["-device", f"vfio-pci,host={abdf},bus=vfio_gpu_rp,addr=0x0.1"])
+
+
+def append_display_flags(cmd: list[str], display: str, vfio_gpu: str) -> None:
+    """Append graphics backend flags for headless, windowed, or VFIO GPU boot."""
+    if vfio_gpu:
+        cmd.extend(["-vga", "none", "-display", "none", "-serial", "stdio"])
+    elif display == "none":
+        cmd.append("-nographic")
+    else:
+        cmd.extend(["-vga", "std", "-display", display, "-serial", "stdio"])
+
+
 def build_qemu_command(
     args: argparse.Namespace,
     ovmf_vars: pathlib.Path,
@@ -272,21 +327,16 @@ def build_qemu_command(
     """
     cpu_model = "host" if (args.kvm and args.cpu == "Haswell") else args.cpu
     display = "gtk" if (args.window and args.display == "none") else args.display
+    vfio_gpu = getattr(args, "vfio_gpu", "")
+    has_vfio = bool(args.vfio_pci or vfio_gpu)
     cmd = ["qemu-system-x86_64", "-machine", "q35"]
     if args.kvm:
         cmd.append("-enable-kvm")
     if args.smp > 1:
         cmd.extend(["-smp", str(args.smp)])
-    iommu_dev = "intel-iommu,intremap=off,caching-mode=on" if args.vfio_pci else "intel-iommu,intremap=off"
-    cmd.extend([
-        "-device", iommu_dev,
-        "-cpu", cpu_model,
-        "-m", args.memory,
-    ])
-    if display == "none":
-        cmd.append("-nographic")
-    else:
-        cmd.extend(["-vga", "std", "-display", display, "-serial", "stdio"])
+    iommu_dev = "intel-iommu,intremap=off,caching-mode=on" if has_vfio else "intel-iommu,intremap=off"
+    cmd.extend(["-device", iommu_dev, "-cpu", cpu_model, "-m", args.memory])
+    append_display_flags(cmd, display, vfio_gpu)
     cmd.append("-no-reboot")
     if not getattr(args, "no_e1000", False):
         cmd.extend(["-netdev", "user,id=net0", "-device", "e1000,netdev=net0"])
@@ -302,6 +352,8 @@ def build_qemu_command(
         ])
     append_ironduke_drive(cmd, args)
     append_vfio_devices(cmd, args.vfio_pci)
+    if vfio_gpu:
+        append_vfio_gpu(cmd, vfio_gpu, getattr(args, "vfio_gpu_audio", ""), getattr(args, "vfio_gpu_rom", ""))
     cmd.extend(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
     return cmd
 

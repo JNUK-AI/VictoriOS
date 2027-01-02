@@ -21,7 +21,14 @@ from fault_inject_blk_scenarios import BLK_SCENARIOS
 from fault_inject_edac_scenarios import run_badram_persistence_test, run_ce_migrate_live_test
 from fault_inject_posix_scenarios import POSIX_SCENARIOS
 from fault_inject_vfs_scenarios import VFS_SCENARIOS
-from qemu_kvm import apply_kvm_flags, check_kvm_available, resolve_kvm_mode, resolve_ovmf_paths
+from qemu_kvm import (
+    apply_kvm_flags,
+    check_kvm_available,
+    extract_safe_tar_member,
+    read_safe_tar_bytes,
+    resolve_kvm_mode,
+    resolve_ovmf_paths,
+)
 
 EXPECTED_EXIT = (0x10 << 1) | 1
 OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
@@ -450,8 +457,8 @@ def _check_profile_tar(
 ) -> bool:
     """Check etc/edac.conf and etc/redundancy.conf entries inside a profile tarball."""
     with tarfile.open(tar_path, "r:*") as tar:
-        edac_text = tar.extractfile("etc/edac.conf").read().decode("utf-8")
-        red_text = tar.extractfile("etc/redundancy.conf").read().decode("utf-8")
+        edac_text = read_safe_tar_bytes(tar, "etc/edac.conf").decode("utf-8")
+        red_text = read_safe_tar_bytes(tar, "etc/redundancy.conf").decode("utf-8")
     for token in edac_tokens:
         if token not in edac_text:
             print(f"Profile {profile} missing {token!r} in etc/edac.conf", file=sys.stderr)
@@ -524,7 +531,7 @@ def _clone_tar_members(
         norm_name = member.name.lstrip("./")
         if norm_name in skipped:
             continue
-        payload = zin.extractfile(member) if member.isfile() else None
+        payload = extract_safe_tar_member(zin, member)
         if add_tmp_sleep and norm_name == "bin/xcu" and payload is not None:
             xcu_payload = payload.read()
             zout.addfile(member, io.BytesIO(xcu_payload))
@@ -546,9 +553,9 @@ def _build_fault_inject_ramdisk(src_tar: pathlib.Path, dst_tar: pathlib.Path, cf
     with tarfile.open(src_tar, "r:*") as zin, tarfile.open(
         fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
     ) as zout:
-        edac_payload = _disable_edac_scrub(zin.extractfile("etc/edac.conf").read()) if disable_scrub else None
+        edac_payload = _disable_edac_scrub(read_safe_tar_bytes(zin, "etc/edac.conf")) if disable_scrub else None
         red_payload = _configure_redundancy_timeouts(
-            zin.extractfile("etc/redundancy.conf").read(),
+            read_safe_tar_bytes(zin, "etc/redundancy.conf"),
             bool(cfg["tight_heartbeat"]),
             int(cfg["inflight_ticks"]),
             net_group if isinstance(net_group, tuple) else None,

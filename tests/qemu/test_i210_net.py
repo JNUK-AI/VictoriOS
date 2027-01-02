@@ -11,7 +11,13 @@ import sys
 import tarfile
 import tempfile
 
-from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
+from qemu_kvm import (
+    apply_kvm_flags,
+    check_kvm_available,
+    extract_safe_tar_member,
+    parse_qemu_test_args,
+    resolve_ovmf_paths,
+)
 
 EXPECTED_EXIT = (0x10 << 1) | 1
 OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
@@ -176,7 +182,7 @@ def _run_eth1_pass(build_dir: pathlib.Path, use_kvm: bool = False, smp_count: in
             for member in zin.getmembers():
                 if member.name.lstrip("./") in skipped:
                     continue
-                zout.addfile(member, zin.extractfile(member) if member.isfile() else None)
+                zout.addfile(member, extract_safe_tar_member(zin, member))
             _add_tar_entry(zout, "etc/skip_selftests", b"\n", 0o644)
             _add_tar_entry(zout, "etc/net_port", b"eth1\n", 0o644)
             _add_tar_entry(zout, "etc/init.sh", b'echo "[MULTI-NIC] eth1 ready"\n', 0o755)

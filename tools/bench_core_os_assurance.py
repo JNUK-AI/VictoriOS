@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import pathlib
+import posixpath
 import re
 import subprocess
 import sys
 import tarfile
-from typing import Any
+from typing import Any, IO
 
 CLANG_CXX = "/usr/bin/clang++"
 VALID_PROFILES: tuple[str, ...] = ("build", "custom", "performance", "aging_ram", "extreme_assurance")
@@ -31,15 +32,30 @@ def _import_make_ramdisk() -> Any:
     return make_ramdisk
 
 
+def extract_safe_tar_member(
+    archive: tarfile.TarFile,
+    member: tarfile.TarInfo,
+) -> IO[bytes] | None:
+    """Return a file handle for a regular member inside the archive root."""
+    if not member.isfile():
+        return None
+    root = pathlib.PurePosixPath("/ramdisk")
+    norm = pathlib.PurePosixPath(posixpath.normpath(f"/ramdisk/{member.name}"))
+    if not norm.is_relative_to(root):
+        raise ValueError(f"Unsafe tar member path: {member.name!r}")
+    return archive.extractfile(member)
+
+
 def detect_ramdisk_profile(ramdisk_tar: pathlib.Path) -> str:
     """Detect the active reliability profile from `etc/edac.conf` inside `ramdisk_tar`."""
     if not ramdisk_tar.is_file():
         return "custom"
     with tarfile.open(ramdisk_tar, "r:*") as tar:
         try:
-            member = tar.extractfile("etc/edac.conf")
+            info = tar.getmember("etc/edac.conf")
         except KeyError:
             return "custom"
+        member = extract_safe_tar_member(tar, info)
         if member is None:
             return "custom"
         first_line = member.read().decode("utf-8", errors="replace").splitlines()[:1]

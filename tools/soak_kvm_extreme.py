@@ -23,6 +23,7 @@ from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
+from bench_core_os_assurance import extract_safe_tar_member
 sys.path.insert(0, str(REPO_ROOT / "tests" / "qemu"))
 
 from bench_core_os import compile_benchmark  # noqa: E402
@@ -294,7 +295,7 @@ def _build_soak_ramdisk(src_tar: pathlib.Path, bench_elf: pathlib.Path, dst_tar:
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            handle = zin.extractfile(member) if member.isfile() else None
+            handle = extract_safe_tar_member(zin, member)
             zout.addfile(member, handle)
         if overrides is not None:
             _add_tar_bytes(zout, "etc/edac.conf", overrides[0], 0o644)

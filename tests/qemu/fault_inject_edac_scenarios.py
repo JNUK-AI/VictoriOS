@@ -12,6 +12,8 @@ import sys
 import tarfile
 import tempfile
 
+from qemu_kvm import extract_safe_tar_member
+
 INIT_SCRIPT_BADRAM_PERSIST = (
     b"cat /proc/edac_badram > /mnt/edac_badram.conf || exit 1\n"
     b'echo "===PROC_BADRAM==="\n'
@@ -71,7 +73,7 @@ def _build_badram_ramdisk(
         for member in src.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            handle = src.extractfile(member) if member.isfile() else None
+            handle = extract_safe_tar_member(src, member)
             dst.addfile(member, handle)
         _add_tar_bytes(dst, "etc/skip_selftests", b"\n", 0o644)
         if fault_payload is not None:

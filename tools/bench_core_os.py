@@ -22,6 +22,7 @@ from typing import Any
 from bench_core_os_assurance import (
     VALID_PROFILES,
     detect_ramdisk_profile,
+    extract_safe_tar_member,
     parse_telemetry_line,
     resolve_feature_mode,
     resolve_profile_overrides,
@@ -295,7 +296,7 @@ def build_bench_ramdisk(
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            payload = zin.extractfile(member) if member.isfile() else None
+            payload = extract_safe_tar_member(zin, member)
             zout.addfile(member, payload)
 
         if overrides is not None:

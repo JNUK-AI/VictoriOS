@@ -7,11 +7,13 @@ import argparse
 import io
 import os
 import pathlib
+import posixpath
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+from typing import IO
 
 _VFIO_BDF_RE = re.compile(r"^(?:[0-9a-fA-F]{4}:)?[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$")
 
@@ -37,12 +39,27 @@ OVMF_CODE, OVMF_VARS_SRC = _resolve_ovmf_paths()
 QEMU_SUCCESS_EXIT = (0x10 << 1) | 1
 
 
+def _extract_safe_tar_member(
+    archive: tarfile.TarFile,
+    member: tarfile.TarInfo,
+) -> IO[bytes] | None:
+    """Return a file handle for a regular member inside the archive root."""
+    if not member.isfile():
+        return None
+    root = pathlib.PurePosixPath("/ramdisk")
+    norm = pathlib.PurePosixPath(posixpath.normpath(f"/ramdisk/{member.name}"))
+    if not norm.is_relative_to(root):
+        raise ValueError(f"Unsafe tar member path: {member.name!r}")
+    return archive.extractfile(member)
+
+
 def patch_ramdisk(
     src_tar: pathlib.Path,
     dst_tar: pathlib.Path,
     interactive: bool,
     skip_selftests: bool,
 ) -> None:
+    """Repack the ramdisk with interactive shell and selftest control markers."""
     init_script = (
         b"export PATH=/bin:/usr/bin\n"
         b"export HOME=/root\n"
@@ -62,7 +79,7 @@ def patch_ramdisk(
                 continue
             if interactive and norm == "etc/init.sh":
                 continue
-            payload = zin.extractfile(member) if member.isfile() else None
+            payload = _extract_safe_tar_member(zin, member)
             zout.addfile(member, payload)
 
         if interactive:

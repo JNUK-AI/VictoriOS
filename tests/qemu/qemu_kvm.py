@@ -6,7 +6,10 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import posixpath
 import sys
+import tarfile
+from typing import IO
 
 _TRUTHY_ENV = ("1", "true", "yes", "on")
 _FALSY_ENV = ("0", "false", "no", "off")
@@ -120,3 +123,26 @@ def parse_qemu_test_args(
     build_dir = pathlib.Path(ns.build_dir).resolve() if ns.build_dir else None
     use_kvm, _ = resolve_kvm_mode(bool(ns.kvm))
     return build_dir, use_kvm, int(ns.smp)
+
+
+def extract_safe_tar_member(
+    archive: tarfile.TarFile,
+    member: tarfile.TarInfo,
+) -> IO[bytes] | None:
+    """Return a file handle for a regular member inside the archive root."""
+    if not member.isfile():
+        return None
+    root = pathlib.PurePosixPath("/ramdisk")
+    norm = pathlib.PurePosixPath(posixpath.normpath(f"/ramdisk/{member.name}"))
+    if not norm.is_relative_to(root):
+        raise ValueError(f"Unsafe tar member path: {member.name!r}")
+    return archive.extractfile(member)
+
+
+def read_safe_tar_bytes(archive: tarfile.TarFile, member_name: str) -> bytes:
+    """Read raw bytes from a named member inside the archive root."""
+    info = archive.getmember(member_name)
+    handle = extract_safe_tar_member(archive, info)
+    if handle is None:
+        raise ValueError(f"Missing regular tar member: {member_name!r}")
+    return handle.read()

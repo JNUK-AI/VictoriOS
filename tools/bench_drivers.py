@@ -17,6 +17,7 @@ import tarfile
 import time
 from typing import Any
 
+from bench_core_os_assurance import extract_safe_tar_member
 from bench_core_os import (
     BENCH_COMPILE_FLAGS,
     BENCH_LINK_FLAGS,
@@ -115,7 +116,7 @@ def build_driver_ramdisk(
         for member in zin.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            zout.addfile(member, zin.extractfile(member) if member.isfile() else None)
+            zout.addfile(member, extract_safe_tar_member(zin, member))
         _append_tar_file(zout, "bin/driver_bench", bench_bytes, 0o755)
         _append_tar_file(zout, "etc/init.sh", init_script, 0o755)
         if skip_selftests:

@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 
-from qemu_kvm import resolve_ovmf_paths
+from qemu_kvm import extract_safe_tar_member, resolve_ovmf_paths
 
 EXPECTED_EXIT = (0x10 << 1) | 1
 OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
@@ -29,7 +29,7 @@ def _patch_ramdisk_for_irondukectl(src_tar: pathlib.Path, dst_tar: pathlib.Path)
         fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT, bufsize=512
     ) as zout:
         for member in zin.getmembers():
-            data = zin.extractfile(member) if member.isfile() else None
+            data = extract_safe_tar_member(zin, member)
             if member.name.lstrip("./") == "etc/init.sh" and data is not None:
                 body = data.read()
                 if marker in body:

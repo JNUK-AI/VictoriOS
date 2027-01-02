@@ -15,7 +15,13 @@ import tarfile
 import tempfile
 import time
 
-from qemu_kvm import apply_kvm_flags, check_kvm_available, parse_qemu_test_args, resolve_ovmf_paths
+from qemu_kvm import (
+    apply_kvm_flags,
+    check_kvm_available,
+    extract_safe_tar_member,
+    parse_qemu_test_args,
+    resolve_ovmf_paths,
+)
 
 EXPECTED_FAILURE_EXIT = (0x11 << 1) | 1
 OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
@@ -85,7 +91,7 @@ def _build_mce_ramdisk(base_tar: pathlib.Path, out_tar: pathlib.Path) -> None:
         for member in src.getmembers():
             if member.name.lstrip("./") in skipped:
                 continue
-            handle = src.extractfile(member) if member.isfile() else None
+            handle = extract_safe_tar_member(src, member)
             dst.addfile(member, handle)
         _add_tar_bytes(dst, "etc/skip_selftests", b"\n", 0o644)
         _add_tar_bytes(dst, "etc/init.sh", INIT_SCRIPT, 0o755)

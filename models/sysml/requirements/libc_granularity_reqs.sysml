@@ -1262,6 +1262,16 @@ package VictoriosLibcGranularityRequirements {
         doc /* The Stdlib module shall provide runtime library functions for group 172. */
     }
 
+    requirement def <'POSIX-2024-C17-001-173'> StdlibPc17001Leaf173 {
+        @NormativeRef {
+            'standard' = "IEEE Std 1003.1-2024";
+            volume = "XSH";
+            clause = "POSIX-2024-C17-001-173";
+            normType = "shall";
+        }
+        doc /* The Stdlib module shall provide runtime library functions for group 173. */
+    }
+
     requirement def <'POSIX-2024-STR-001-68'> StringPstr001Leaf68 {
         @NormativeRef {
             'standard' = "IEEE Std 1003.1-2024";

@@ -223,7 +223,7 @@ STATIC_RAMDISK_ENTRIES: tuple[tuple[str, bytes, int], ...] = (
         0o644,
     ),
     ("etc/gshadow", b"root:::root\n", 0o600),
-    ("etc/shells", b"/bin/sh\n", 0o644),
+    ("etc/shells", b"/bin/sh\n/bin/vsh\n", 0o644),
     (
         "etc/hosts",
         b"127.0.0.1 localhost victorios\n"
@@ -259,6 +259,8 @@ OPTIONAL_BINARY_ENTRIES: tuple[tuple[str, str], ...] = (
     ("hello_dlfcn", "hello_dlfcn"),
     ("native_smoke", "bin/native_libc_smoke.elf"),
     ("irondukectl", "bin/irondukectl"),
+    ("vsh", "bin/vsh"),
+    ("vtop", "bin/vtop"),
 )
 
 
@@ -440,6 +442,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--edac-conf", default="")
     parser.add_argument("--redundancy-conf", default="")
     parser.add_argument("--os-spec", default="")
+    parser.add_argument("--vsh", default="")
+    parser.add_argument("--vtop", default="")
     return parser.parse_args()
 
 

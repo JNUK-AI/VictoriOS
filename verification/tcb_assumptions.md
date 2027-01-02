@@ -236,6 +236,9 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `libc/src/thread/PthreadRwBarrier.cpp` | Reader-writer lock, barrier, and spinlock wrappers. |
 | `libc/src/thread/PosixSemC11Thrd.cpp` | `POSIX` semaphore and `ISO` `C17` thread wrappers. |
 | `libc/src/HostedCxxShim.cpp` | Hosted C++23 runtime adapter for `pthread`, `mmap`, `dl_iterate_phdr`, and thread-local destructors. |
+| `libc/cxx/CxxRuntime.cpp` | Core C++23 runtime allocation operators, initialisation guards, formatting helpers, and error categories over in-tree `libc`. |
+| `libc/cxx/CxxStreams.cpp` | Hosted C++23 C-locale facets, stream base methods, and standard stream objects over `POSIX` descriptors. |
+| `libc/cxx/CxxFilesystem.cpp` | Hosted C++23 filesystem path normalisation, directory creation, canonical resolution, and status queries over `POSIX` calls. |
 | `userspace/programs/herald/src/HeraldMain.cpp` | Loopback-only `CPU` Herald inference server entry confined by read-only manifest. |
 | `userspace/programs/bosun/src/BosunAskClient.cpp` | Grounded prompt assembler and loopback `SSE` streaming client for `bosun ask`. |
 | `userspace/programs/bosun/src/BosunMain.cpp` | Manifest-confined `bosun` CLI dispatching `status`, `explain`, `ask`, and `configure`. |

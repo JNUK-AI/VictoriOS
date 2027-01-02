@@ -10340,6 +10340,138 @@ package VictoriosTraceability {
         }
     }
 
+    verification def TraceCxxAbi005 {
+        doc /* Traces requirement VICTORIOS-CXXABI-005 to native C++23 runtime and QEMU integration components. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CXXABI-005";
+            subsystem = "Libc";
+            status = "runtime";
+            targetPhase = "Phase 4";
+            component = "libc/cxx/CxxRuntime.cpp, libc/cxx/CxxStreams.cpp, libc/cxx/CxxFilesystem.cpp, tests/qemu/test_vsh_vtop.py";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_vsh_vtop.py";
+        }
+        objective {
+            verify requirement req : NativeHostedCxxRuntime;
+        }
+    }
+
+    verification def TraceCxxAbi00501 {
+        doc /* Traces leaf requirement VICTORIOS-CXXABI-005-01 to libc/cxx/CxxRuntime.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CXXABI-005-01";
+            parentRequirementId = "VICTORIOS-CXXABI-005";
+            subsystem = "Libc";
+            status = "audited_tcb";
+            targetPhase = "Phase 4";
+            component = "libc/cxx/CxxRuntime.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_vsh_vtop.py";
+        }
+        objective {
+            verify requirement req : NativeHostedCxxRuntimeLeaf01;
+        }
+    }
+
+    verification def TraceCxxAbi00502 {
+        doc /* Traces leaf requirement VICTORIOS-CXXABI-005-02 to libc/cxx/CxxStreams.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CXXABI-005-02";
+            parentRequirementId = "VICTORIOS-CXXABI-005";
+            subsystem = "Libc";
+            status = "audited_tcb";
+            targetPhase = "Phase 4";
+            component = "libc/cxx/CxxStreams.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_vsh_vtop.py";
+        }
+        objective {
+            verify requirement req : NativeHostedCxxRuntimeLeaf02;
+        }
+    }
+
+    verification def TraceCxxAbi00503 {
+        doc /* Traces leaf requirement VICTORIOS-CXXABI-005-03 to libc/cxx/CxxFilesystem.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CXXABI-005-03";
+            parentRequirementId = "VICTORIOS-CXXABI-005";
+            subsystem = "Libc";
+            status = "audited_tcb";
+            targetPhase = "Phase 4";
+            component = "libc/cxx/CxxFilesystem.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_vsh_vtop.py";
+        }
+        objective {
+            verify requirement req : NativeHostedCxxRuntimeLeaf03;
+        }
+    }
+
+    verification def TraceCxxAbi00504 {
+        doc /* Traces leaf requirement VICTORIOS-CXXABI-005-04 to tests/qemu/test_vsh_vtop.py. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CXXABI-005-04";
+            parentRequirementId = "VICTORIOS-CXXABI-005";
+            subsystem = "Verification";
+            status = "runtime";
+            targetPhase = "Phase 5";
+            component = "tests/qemu/test_vsh_vtop.py";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_vsh_vtop.py";
+        }
+        objective {
+            verify requirement req : NativeHostedCxxRuntimeLeaf04;
+        }
+    }
+
+    verification def TraceCxxAbi00505 {
+        doc /* Traces leaf requirement VICTORIOS-CXXABI-005-05 to libc/cxx/CxxRuntime.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CXXABI-005-05";
+            parentRequirementId = "VICTORIOS-CXXABI-005";
+            subsystem = "Libc";
+            status = "audited_tcb";
+            targetPhase = "Phase 4";
+            component = "libc/cxx/CxxRuntime.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_vsh_vtop.py";
+        }
+        objective {
+            verify requirement req : NativeHostedCxxRuntimeLeaf05;
+        }
+    }
+
+    verification def TraceCxxAbi00506 {
+        doc /* Traces leaf requirement VICTORIOS-CXXABI-005-06 to libc/cxx/CxxRuntime.cpp. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CXXABI-005-06";
+            parentRequirementId = "VICTORIOS-CXXABI-005";
+            subsystem = "Libc";
+            status = "audited_tcb";
+            targetPhase = "Phase 4";
+            component = "libc/cxx/CxxRuntime.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/qemu/test_vsh_vtop.py";
+        }
+        objective {
+            verify requirement req : NativeHostedCxxRuntimeLeaf06;
+        }
+    }
+
     verification def TraceCore001 {
         doc /* Traces requirement VICTORIOS-CORE-001 to batched sleeping multiplexing components. */
         @VerificationTrace {
@@ -16013,6 +16145,25 @@ package VictoriosTraceability {
         }
         objective {
             verify requirement req : StdlibPc17001Leaf172;
+        }
+    }
+
+    verification def TracePc17001173 {
+        doc /* Traces leaf requirement POSIX-2024-C17-001-173 to libc/src/stdlib/Stdlib.cpp. */
+        @VerificationTrace {
+            requirementId = "POSIX-2024-C17-001-173";
+            parentRequirementId = "POSIX-2024-C17-001";
+            subsystem = "POSIX.1-2024";
+            status = "audited_tcb";
+            targetPhase = "Phase 4";
+            component = "libc/src/stdlib/Stdlib.cpp";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/host/LibcPhase1Test.cpp";
+        }
+        objective {
+            verify requirement req : StdlibPc17001Leaf173;
         }
     }
 

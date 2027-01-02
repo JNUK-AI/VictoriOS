@@ -129,6 +129,7 @@ add_custom_command(
         --hello-shared "${HELLO_SHARED_ELF}"
         --libhello-so "${LIBHELLO_SO}"
         --hello-dlfcn "${HELLO_DLFCN_ELF}"
+        ${RAMDISK_NATIVE_CXX_ARGS}
         --reliability-profile "${_EFF_VICTORIOS_RELIABILITY_PROFILE}"
         --os-spec "${OS_SPEC_JSON}"
         ${RAMDISK_EDAC_ARGS}
@@ -146,6 +147,7 @@ add_custom_command(
         "${HELLO_SHARED_ELF}"
         "${LIBHELLO_SO}"
         "${HELLO_DLFCN_ELF}"
+        ${RAMDISK_NATIVE_CXX_DEPENDS}
         "${CMAKE_SOURCE_DIR}/docs/man/man1/sh.1"
         ${RAMDISK_EXTRA_DEPENDS}
     COMMENT "Generating USTAR ramdisk.tar"

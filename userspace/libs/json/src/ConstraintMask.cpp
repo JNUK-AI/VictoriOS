@@ -526,4 +526,32 @@ std::array<std::uint64_t, 4> JsonConstraint::allowedFirstBytes() const
     return mask;
 }
 
+/// @satisfies JSON-005-08
+std::string_view describeConstraintError(ConstraintErrorCode code) noexcept
+{
+    switch (code) {
+    case ConstraintErrorCode::InvalidSchema:
+        return "Invalid JSON Schema definition for constrained decoding";
+    case ConstraintErrorCode::UnsupportedSchema:
+        return "JSON Schema exceeds bounded constrained decoding limits";
+    case ConstraintErrorCode::MaxDepthExceeded:
+        return "JSON Schema nesting or $ref depth exceeded limit";
+    default:
+        return "Unknown JSON Schema constraint error";
+    }
+}
+
+/// @satisfies JSON-005-08
+JsonConstraint makeJsonObjectConstraint(std::size_t maxDepth)
+{
+    auto compiled = std::make_shared<JsonConstraint::CompiledSchema>();
+    detail::SchemaNode root;
+    root.kind            = detail::NodeKind::Object;
+    root.allowAdditional = true;
+    root.additionalNode  = detail::invalidNode;
+    compiled->rootNode   = 0;
+    compiled->nodes.push_back(std::move(root));
+    return JsonConstraint(std::move(compiled), maxDepth);
+}
+
 } // namespace json

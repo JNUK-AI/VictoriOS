@@ -184,6 +184,56 @@ double strtod(const char* nptr, char** endptr);
 /// @return Parsed `float`.
 float strtof(const char* nptr, char** endptr);
 
+/// @brief Convert string `nptr` to `long double`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @return Parsed `long double`.
+long double strtold(const char* nptr, char** endptr);
+
+#ifndef _VICTORIOS_LOCALE_T_DEFINED
+/// @brief Guard preventing duplicate `locale_t` definitions.
+#define _VICTORIOS_LOCALE_T_DEFINED 1
+/// @brief Opaque thread-local locale object handle.
+typedef void* locale_t;
+#endif
+
+/// @brief Convert string `nptr` to `long long` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param base Numeric radix (`0` or `2..36`).
+/// @param locale Locale handle (ignored for C numeric parsing).
+/// @return Parsed `long long` integer.
+long long strtoll_l(const char* nptr, char** endptr, int base, locale_t locale);
+
+/// @brief Convert string `nptr` to `unsigned long long` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param base Numeric radix (`0` or `2..36`).
+/// @param locale Locale handle (ignored for C numeric parsing).
+/// @return Parsed `unsigned long long` integer.
+unsigned long long strtoull_l(const char* nptr, char** endptr, int base, locale_t locale);
+
+/// @brief Convert string `nptr` to `float` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param locale Locale handle (ignored for C numeric parsing).
+/// @return Parsed `float`.
+float strtof_l(const char* nptr, char** endptr, locale_t locale);
+
+/// @brief Convert string `nptr` to `double` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param locale Locale handle (ignored for C numeric parsing).
+/// @return Parsed `double`.
+double strtod_l(const char* nptr, char** endptr, locale_t locale);
+
+/// @brief Convert string `nptr` to `long double` under `locale`.
+/// @param nptr Input numeric string.
+/// @param endptr Optional pointer receiving first unparsed byte.
+/// @param locale Locale handle (ignored for C numeric parsing).
+/// @return Parsed `long double`.
+long double strtold_l(const char* nptr, char** endptr, locale_t locale);
+
 /// @brief Convert string `nptr` to `double`.
 /// @param nptr Input numeric string.
 /// @return Parsed `double`.

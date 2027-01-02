@@ -622,4 +622,26 @@ int wcscmp(const wchar_t* lhs, const wchar_t* rhs)
     return victorios::libc::wcsCmp(lhs, rhs);
 }
 
+/// @brief Test whether `ch` is a decimal digit under `locale`.
+/// @param ch Unsigned character value or `EOF`.
+/// @param locale Locale handle (unused for C classification).
+/// @return Non-zero when decimal digit.
+/// @satisfies POSIX-2024-STR-001-52
+int isdigit_l(int ch, locale_t locale)
+{
+    (void)locale;
+    return victorios::libc::isDigit(ch);
+}
+
+/// @brief Test whether `ch` is a hexadecimal digit under `locale`.
+/// @param ch Unsigned character value or `EOF`.
+/// @param locale Locale handle (unused for C classification).
+/// @return Non-zero when hex digit.
+/// @satisfies POSIX-2024-STR-001-52
+int isxdigit_l(int ch, locale_t locale)
+{
+    (void)locale;
+    return victorios::libc::isXdigit(ch);
+}
+
 } // extern "C"

@@ -3,6 +3,8 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <sstream>
 
@@ -38,6 +40,19 @@ struct CoreParserDetail final {
         return sv;
     }
 
+    /// @brief Check whether `sv` begins as a strict decimal number without hex prefixes.
+    /// @param sv Token text.
+    /// @return True when eligible for strict `strtod` parsing.
+    static bool isStrictDecimalPrefix(std::string_view sv) noexcept
+    {
+        if (sv.empty() || (sv.size() >= 128U))
+            return false;
+        const unsigned char first = static_cast<unsigned char>(sv[0]);
+        if (((first < '0') || (first > '9')) && (first != '-'))
+            return false;
+        return !((sv.size() >= 2U) && (sv[0] == '0') && ((sv[1] == 'x') || (sv[1] == 'X')));
+    }
+
     /// @brief Parse one space-delimited decimal double safely.
     /// @param sv Token text.
     /// @param out Parsed finite double.
@@ -47,12 +62,25 @@ struct CoreParserDetail final {
         const std::string_view trimmed = trimView(sv);
         if (trimmed.empty())
             return false;
+#if defined(_LIBCPP_VERSION)
+        if (!isStrictDecimalPrefix(trimmed))
+            return false;
+        char buf[128] {};
+        std::memcpy(buf, trimmed.data(), trimmed.size());
+        char* ptr          = nullptr;
+        const double value = std::strtod(buf, &ptr);
+        if ((ptr != (buf + trimmed.size())) || !std::isfinite(value))
+            return false;
+        out = value;
+        return true;
+#else
         double value         = 0.0;
         const auto [ptr, ec] = std::from_chars(trimmed.data(), trimmed.data() + trimmed.size(), value);
         if ((ec != std::errc {}) || (ptr != (trimmed.data() + trimmed.size())) || !std::isfinite(value))
             return false;
         out = value;
         return true;
+#endif
     }
 
     /// @brief Parse one `/proc/stat` `cpu` or `cpuN` row into `CpuCounterRow`.

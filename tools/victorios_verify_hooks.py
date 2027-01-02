@@ -80,7 +80,6 @@ _LOCAL_TRACE_REQ_ID_RE = re.compile(r'\brequirementId\s*=\s*"([^"]+)"')
 _PCI_CMD_WRITE_RE = re.compile(r"writeConfig32\s*\([^;]*kPciRegCommandStatus\s*,\s*([^;]+)\)")
 _PCI_READ_BDF_RE = re.compile(r"readConfig32\s*\(\s*bus\s*,\s*device\s*,\s*function\s*,")
 _MOCK_INUSE_MUTATE_RE = re.compile(r"\.inUse\s*=\s*false\b")
-_CMAKE_MIN_RE = re.compile(r"cmake_minimum_required\s*\(\s*VERSION\s+(\d+)\.(\d+)", re.IGNORECASE)
 _SET_TEST_DIR_RE = re.compile(r"set_tests_properties\s*\([^)]*\bDIRECTORY\b", re.DOTALL)
 _SUBMIT_DISPATCH_RE = re.compile(r"\bsubmitDispatch\s*\(")
 _HW_SUBMIT_EVIDENCE_RE = re.compile(r"\b(MmioDevice|Mmio::write32|Unsupported|NotImplemented)\b")
@@ -489,6 +488,9 @@ def post_traceability_audit(
     _audit_external_userspace_libs(source_root, trace_rows, orphan_audit)
     _audit_external_userspace_drivers(source_root, trace_rows, orphan_audit)
     _audit_external_userspace_programs(source_root, trace_rows, orphan_audit)
+    audit_cmake_file_lengths, audit_cmake_min_version_compat = _load_cmake_audits(source_root)
+    orphan_audit["cmake_files_verified"] = audit_cmake_file_lengths(source_root)
+    audit_cmake_min_version_compat(source_root)
 
 
 _REQUIRED_MDOC_MARKERS = (
@@ -685,28 +687,14 @@ def _audit_guarded_stacks(source_root: pathlib.Path) -> int:
     return len(stack_paths)
 
 
-def _audit_cmake_min_version_compat(source_root: pathlib.Path) -> int:
-    """Reject CMake 3.28 set_tests_properties DIRECTORY syntax when minimum version < 3.28."""
-    root_cmake = source_root / "CMakeLists.txt"
-    if not root_cmake.is_file():
-        return 0
-    match = _CMAKE_MIN_RE.search(root_cmake.read_text(encoding="utf-8"))
-    if match is None or (int(match.group(1)), int(match.group(2))) >= (3, 28):
-        return 1
-    cmake_files = [root_cmake]
-    userspace_dir = source_root / "userspace"
-    if userspace_dir.is_dir():
-        cmake_files.extend(sorted(userspace_dir.rglob("CMakeLists.txt")))
-    violations = [
-        f"{path.relative_to(source_root).as_posix()}: uses CMake 3.28 set_tests_properties(... DIRECTORY ...)"
-        for path in cmake_files
-        if _SET_TEST_DIR_RE.search(path.read_text(encoding="utf-8"))
-    ]
-    _fail_if_nonempty(
-        violations, "CMake minimum-version compatibility", "CMake compatibility audit failed", "violations"
-    )
-    print(f"[PASS] CMake minimum-version compatibility verified ({len(cmake_files)} files)")
-    return len(cmake_files)
+def _load_cmake_audits(source_root: pathlib.Path) -> tuple[Any, Any]:
+    """Import CMake audit helpers from tools/cmake_audits.py."""
+    tools_dir = str(source_root / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from cmake_audits import audit_cmake_file_lengths, audit_cmake_min_version_compat
+
+    return audit_cmake_file_lengths, audit_cmake_min_version_compat
 
 
 def _audit_tier8_ctmc(source_root: pathlib.Path) -> int:
@@ -730,12 +718,14 @@ def extra_sysml_audits(
 ) -> dict[str, Any]:
     """Run VictoriOS manual page, symbolic BMC, @satisfies, C-ABI, GuardedStack, CMake, and Tier T8 audits."""
     del orphan_audit
+    audit_cmake_file_lengths, audit_cmake_min_version_compat = _load_cmake_audits(source_root)
     return {
         "man_page_audit": {"pages_verified": _audit_man_pages(source_root)},
         "symbolic_bmc_audit": {"harnesses_verified": _audit_required_bmc_headers(source_root)},
         "satisfies_audit": {"citations_verified": _audit_satisfies_tags(source_root, trace_rows)},
         "c_abi_file_length_audit": {"files_verified": _audit_c_abi_file_lengths(source_root)},
         "guarded_stack_audit": {"stacks_verified": _audit_guarded_stacks(source_root)},
-        "cmake_compat_audit": {"files_verified": _audit_cmake_min_version_compat(source_root)},
+        "cmake_file_length_audit": {"files_verified": audit_cmake_file_lengths(source_root)},
+        "cmake_compat_audit": {"files_verified": audit_cmake_min_version_compat(source_root)},
         "tier8_ctmc_audit": {"checks_verified": _audit_tier8_ctmc(source_root)},
     }

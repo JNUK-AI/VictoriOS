@@ -24,7 +24,13 @@ constexpr std::uint64_t kMaxVisits { static_cast<std::uint64_t>(std::numeric_lim
     if (nowSeconds <= lastVisitSeconds) {
         return 0;
     }
-    const std::uint64_t diff { static_cast<std::uint64_t>(nowSeconds) - static_cast<std::uint64_t>(lastVisitSeconds) };
+    if ((lastVisitSeconds >= 0) || (nowSeconds < 0)) {
+        return nowSeconds - lastVisitSeconds;
+    }
+    const std::int64_t shifted { -(lastVisitSeconds + std::int64_t { 1 }) };
+    const std::uint64_t posPart { static_cast<std::uint64_t>(nowSeconds) };
+    const std::uint64_t negPart { static_cast<std::uint64_t>(shifted) + std::uint64_t { 1 } };
+    const std::uint64_t diff { posPart + negPart };
     return (diff > kMaxVisits) ? std::numeric_limits<std::int64_t>::max() : static_cast<std::int64_t>(diff);
 }
 

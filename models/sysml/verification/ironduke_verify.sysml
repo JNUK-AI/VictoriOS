@@ -10,7 +10,7 @@ package VictoriosIronDukeVerify {
             subsystem = "Filesystem";
             status = "runtime";
             targetPhase = "Phase 5";
-            component = "CMakeLists.txt, vanguard.toml, models/sysml/architecture/system.sysml";
+            component = "cmake/OptionsAndPostures.cmake, vanguard.toml, models/sysml/architecture/system.sysml";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -22,14 +22,14 @@ package VictoriosIronDukeVerify {
     }
 
     verification def TraceIronDuke00101 {
-        doc /* Traces leaf requirement VICTORIOS-IRONDUKE-001-01 to CMakeLists.txt. */
+        doc /* Traces leaf requirement VICTORIOS-IRONDUKE-001-01 to cmake/OptionsAndPostures.cmake. */
         @VerificationTrace {
             requirementId = "VICTORIOS-IRONDUKE-001-01";
             parentRequirementId = "VICTORIOS-IRONDUKE-001";
             subsystem = "Filesystem";
             status = "runtime";
             targetPhase = "Phase 5";
-            component = "CMakeLists.txt";
+            component = "cmake/OptionsAndPostures.cmake";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";

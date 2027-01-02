@@ -15,7 +15,8 @@ class PostureBuildTest(unittest.TestCase):
     """Verify posture cache definitions and fail-closed validation in CMakeLists.txt."""
 
     def test_cmake_declares_all_posture_and_security_presets(self) -> None:
-        text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        options_text = (REPO_ROOT / "cmake" / "OptionsAndPostures.cmake").read_text(encoding="utf-8")
+        images_text = (REPO_ROOT / "cmake" / "ImagesAndSpecs.cmake").read_text(encoding="utf-8")
         for token in (
             'set(VICTORIOS_POSTURE "custom"',
             'set(VICTORIOS_SECURITY_PROFILE "baseline"',
@@ -24,9 +25,9 @@ class PostureBuildTest(unittest.TestCase):
             'elseif(VICTORIOS_POSTURE STREQUAL "internet_service")',
             'elseif(VICTORIOS_POSTURE STREQUAL "critical_infrastructure")',
             "POSTURE_COMPILE_DEFS",
-            "--os-spec",
         ):
-            self.assertIn(token, text)
+            self.assertIn(token, options_text)
+        self.assertIn("--os-spec", images_text)
 
     def test_cmake_rejects_unknown_posture_preset(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

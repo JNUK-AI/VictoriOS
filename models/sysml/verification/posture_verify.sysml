@@ -10,7 +10,7 @@ package VictoriosPostureVerify {
             subsystem = "Posture";
             status = "verified";
             targetPhase = "Phase 2";
-            component = "CMakeLists.txt, include/victorios/sys/SecurityPosture.hpp, include/victorios/sys/RedundancyConfig.hpp";
+            component = "cmake/OptionsAndPostures.cmake, include/victorios/sys/SecurityPosture.hpp, include/victorios/sys/RedundancyConfig.hpp";
             smtProof = "verification/smt/posture_proof.py";
             bmcProof = "verification/bmc/posture_bmc.cpp";
             tlaModel = "";
@@ -22,14 +22,14 @@ package VictoriosPostureVerify {
     }
 
     verification def TracePosture00101 {
-        doc /* Traces leaf requirement VICTORIOS-POSTURE-001-01 to CMakeLists.txt posture presets. */
+        doc /* Traces leaf requirement VICTORIOS-POSTURE-001-01 to cmake/OptionsAndPostures.cmake posture presets. */
         @VerificationTrace {
             requirementId = "VICTORIOS-POSTURE-001-01";
             parentRequirementId = "VICTORIOS-POSTURE-001";
             subsystem = "Posture";
             status = "runtime";
             targetPhase = "Phase 2";
-            component = "CMakeLists.txt";
+            component = "cmake/OptionsAndPostures.cmake";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";

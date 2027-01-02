@@ -10,7 +10,7 @@ package VictoriosCiVerificationVerify {
             subsystem = "Verification";
             status = "runtime";
             targetPhase = "Phase 5";
-            component = "tools/ci_container.py, CMakeLists.txt";
+            component = "tools/ci_container.py, cmake/TestingAndGates.cmake, tools/cmake_audits.py";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -41,14 +41,14 @@ package VictoriosCiVerificationVerify {
     }
 
     verification def TraceCi00102 {
-        doc /* Traces leaf requirement VICTORIOS-CI-001-02 to CMakeLists.txt. */
+        doc /* Traces leaf requirement VICTORIOS-CI-001-02 to cmake/TestingAndGates.cmake. */
         @VerificationTrace {
             requirementId = "VICTORIOS-CI-001-02";
             parentRequirementId = "VICTORIOS-CI-001";
             subsystem = "Verification";
             status = "runtime";
             targetPhase = "Phase 5";
-            component = "CMakeLists.txt";
+            component = "cmake/TestingAndGates.cmake";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -56,6 +56,25 @@ package VictoriosCiVerificationVerify {
         }
         objective {
             verify requirement req : ParallelCtestGateScheduling;
+        }
+    }
+
+    verification def TraceCi00103 {
+        doc /* Traces leaf requirement VICTORIOS-CI-001-03 to tools/cmake_audits.py. */
+        @VerificationTrace {
+            requirementId = "VICTORIOS-CI-001-03";
+            parentRequirementId = "VICTORIOS-CI-001";
+            subsystem = "Verification";
+            status = "runtime";
+            targetPhase = "Phase 5";
+            component = "tools/cmake_audits.py";
+            smtProof = "";
+            bmcProof = "";
+            tlaModel = "";
+            runtimeTest = "tests/ci/test_cmake_audits.py";
+        }
+        objective {
+            verify requirement req : CmakeBuildFileLengthGate;
         }
     }
 

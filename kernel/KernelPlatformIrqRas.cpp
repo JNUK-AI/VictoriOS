@@ -254,6 +254,23 @@ static void printMcaSummary(const victorios::arch::x86_64::McaScanSummary& summa
     g_console.writeString("\n");
 }
 
+/// @brief Defer fatal `#MC` claiming on broadcast peer CPUs lacking a primary error code.
+/// @param hasPrimaryCode True when the local CPU decoded a non-zero `MCA` error code.
+/// @satisfies VICTORIOS-SMP-001-25
+static void deferBroadcastPeerMce(bool hasPrimaryCode) noexcept
+{
+    if (hasPrimaryCode) {
+        return;
+    }
+    constexpr uint32_t kMcePeerDeferSpins = 8000000U;
+    for (uint32_t spin = 0U; spin < kMcePeerDeferSpins; ++spin) {
+        if (__atomic_load_n(&g_mceFatalClaimed, __ATOMIC_ACQUIRE) != 0U) {
+            haltForever();
+        }
+        asm volatile("pause");
+    }
+}
+
 /// @brief Handle `#MC` safely, resuming corrected errors or halting peers on fatal faults.
 /// @return True when a corrected `#MC` was cleared and execution can resume.
 /// @satisfies VICTORIOS-SMP-001-25
@@ -268,6 +285,7 @@ bool handleMachineCheckException() noexcept
         victorios::arch::x86_64::clearCorrectedMcaBanks<victorios::arch::x86_64::X86McaMsr>(summary.bankCount);
         return true;
     }
+    deferBroadcastPeerMce(hasBanks && (summary.firstFault.mcaCode != 0U));
     if (__atomic_exchange_n(&g_mceFatalClaimed, 1U, __ATOMIC_ACQ_REL) != 0U) {
         haltForever();
     }

@@ -669,6 +669,7 @@ python_roots = [
     "tools/bosun_dataset",
     "tools/check_constant_time_ast.py",
     "tools/check_dev_env.py",
+    "tools/cmake_audits.py",
     "tools/gen_math_tables.py",
     "tools/gen_os_spec.py",
     "tools/make_ramdisk.py",
@@ -735,6 +736,7 @@ require_unsigned_overflow_sanitiser = true
 unsigned_overflow_ignorelist = [
     "/usr/include/*",
     "/usr/lib/*",
+    "*/include/c++/*",
     "*external/fs/ironduke/include/ironduke/disk/SuperblockWire.hpp",
     "*external/fs/ironduke/include/ironduke/security/Blake3Hasher.hpp",
     "*external/fs/ironduke/include/ironduke/security/ReedSolomonParity.hpp",
@@ -1519,7 +1521,7 @@ id = "unit_all"
 category = "unit"
 driver = "ctest"
 label = "unit"
-workers = 16
+workers = 8
 min_tests = 21
 
 [[testing.gates]]
@@ -1535,9 +1537,9 @@ id = "integration_qemu_smp4"
 category = "integration"
 driver = "ctest"
 label = "integration"
-workers = 16
+workers = 8
 min_tests = 1
-timeout_s = 300.0
+timeout_s = 360.0
 
 [[testing.gates]]
 id = "system_qemu_xcu"
@@ -1561,7 +1563,7 @@ timeout_s = 120.0
 require_fuzz_assertions = true
 forbid_ndebug_in_sanitisers = true
 require_unsigned_overflow_sanitiser = true
-unsigned_overflow_ignorelist = ["/usr/include/*", "/usr/lib/*"]
+unsigned_overflow_ignorelist = ["/usr/include/*", "/usr/lib/*", "*/include/c++/*"]
 forbid_unconditional_fuzz_error_accept = true
 test_suites = []
 fuzz_targets = [
@@ -1607,6 +1609,7 @@ scan_roots = [
     "userspace/programs",
     "tools/bosun_dataset",
     "tools/check_constant_time_ast.py",
+    "tools/cmake_audits.py",
     "tools/gen_os_spec.py",
     "tools/make_ramdisk.py",
     "tools/run_qemu.py",

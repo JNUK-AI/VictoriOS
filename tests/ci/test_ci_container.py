@@ -134,11 +134,11 @@ class CiContainerTests(unittest.TestCase):
             ci_container._resolve_ctest_jobs(bad_args)
 
     def test_cmakelists_declares_parallel_ctest_dependencies_locks_and_processors(self) -> None:
-        cmake_text = (ci_container.REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        cmake_text = (ci_container.REPO_ROOT / "cmake" / "TestingAndGates.cmake").read_text(encoding="utf-8")
         expected_lines = (
             'set_tests_properties(host_coverage_check PROPERTIES PROCESSORS 4)',
             'set_tests_properties(doxygen_coverage_check PROPERTIES PROCESSORS 4)',
-            'set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES PROCESSORS 4)',
+            'set_tests_properties(host_sanitisers_and_fuzz_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" PROCESSORS 4)',
             'set_tests_properties(code_standards_check PROPERTIES PROCESSORS 4)',
             'set_tests_properties(ste100_style_check PROPERTIES DEPENDS doxygen_coverage_check)',
             'set_tests_properties(test_matrix_check PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" DEPENDS host_coverage_check PROCESSORS 8)',

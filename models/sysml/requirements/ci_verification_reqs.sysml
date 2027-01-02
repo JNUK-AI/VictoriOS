@@ -32,6 +32,16 @@ package VictoriosCiVerificationRequirements {
         doc /* The CMake test configuration shall declare gate dependencies, QEMU resource locks, and multi-core processor slots for parallel CTest execution. */
     }
 
+    requirement def <'VICTORIOS-CI-001-03'> CmakeBuildFileLengthGate {
+        @NormativeRef {
+            'standard' = "VICTORIOS-SEC";
+            volume = "Verification";
+            clause = "VICTORIOS-CI-001-03";
+            normType = "shall";
+        }
+        doc /* The CMake audit hook shall reject any project CMake file that exceeds 800 lines or suppresses the limit. */
+    }
+
     requirement def <'VICTORIOS-CI-002'> BosunDatasetPipeline {
         @NormativeRef {
             'standard' = "VICTORIOS-SEC";

@@ -76,6 +76,7 @@ option(VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX "Allow Simplex safe fallback mode" ON)
 set(VICTORIOS_REDUNDANCY_CONFIG_FILE "" CACHE FILEPATH "Optional custom /etc/redundancy.conf bundled into ramdisk.tar")
 
 option(VICTORIOS_ENABLE_IRONDUKE "Enable Iron Duke CoW filesystem submodule integration" ON)
+option(VICTORIOS_BUNDLE_SELFTESTS "Bundle /usr/libexec/tests self-test artefacts into ramdisk.tar" ${BUILD_TESTING})
 set(VICTORIOS_IRONDUKE_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/external/fs/ironduke/include")
 if(VICTORIOS_ENABLE_IRONDUKE)
     if(NOT EXISTS "${VICTORIOS_IRONDUKE_INCLUDE_DIR}/ironduke/disk/DiskGeometry.hpp")

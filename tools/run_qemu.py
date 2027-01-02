@@ -61,14 +61,14 @@ def patch_ramdisk(
     shell: str = "sh",
 ) -> None:
     """Repack the ramdisk with interactive shell and selftest control markers."""
-    exec_line = b"exec /bin/vsh\n" if shell == "vsh" else b"exec /bin/sh -i\n"
+    exec_line = b"exec /usr/bin/vsh\n" if shell == "vsh" else b"exec /bin/sh -i\n"
     init_script = (
-        b"export PATH=/bin:/usr/bin\n"
+        b"export PATH=/bin:/usr/bin:/usr/local/bin\n"
         b"export HOME=/root\n"
         b"export TERM=vt100\n"
         b"export PS1='victorios# '\n"
         b"echo ''\n"
-        b"echo '=== victorios interactive shell (vsh and vtop available in /bin; Ctrl-A X to quit) ==='\n"
+        b"echo '=== victorios interactive shell (vsh and vtop available in /usr/bin; Ctrl-A X to quit) ==='\n"
         + exec_line
     )
     buf = io.BytesIO()

@@ -60,6 +60,11 @@ int main(void)
     void* libcHandle = dlopen("libc.so", RTLD_NOW);
     if (libcHandle == NULL)
         return 3;
+    void* libcByPath = dlopen("/lib/libc.so", RTLD_NOW);
+    if (libcByPath != libcHandle)
+        return 26;
+    if (dlclose(libcByPath) != 0)
+        return 27;
     void* strlenSym = dlsym(libcHandle, "strlen");
     if (strlenSym == NULL)
         return 4;
@@ -67,7 +72,7 @@ int main(void)
     if (strlenFn("victorios") != 9U)
         return 5;
 
-    void* plugin = dlopen("libhello.so", RTLD_NOW);
+    void* plugin = dlopen("/usr/libexec/tests/libhello.so", RTLD_NOW);
     if (plugin == NULL)
         return 6;
     int (*answerFn)(void) = (int (*)(void))dlsym(plugin, "dlfcn_answer");
@@ -108,11 +113,29 @@ int main(void)
     }
     munmap(page, 4096U);
 
-    void* pluginAgain = dlopen("libhello.so", RTLD_NOW);
+    void* pluginAgain = dlopen("/usr/libexec/tests/libhello.so", RTLD_NOW);
     if (pluginAgain == NULL)
         return 9;
     if (dlclose(pluginAgain) != 0)
         return 10;
+
+    if (symlink("/usr/libexec/tests/libhello.so", "/usr/lib/libhello_usr.so") != 0)
+        return 28;
+    void* usrPlug = dlopen("libhello_usr.so", RTLD_NOW);
+    if (usrPlug == NULL)
+        return 29;
+    int (*usrAns)(void) = (int (*)(void))dlsym(usrPlug, "dlfcn_answer");
+    if (usrAns == NULL || usrAns() != 42 || dlclose(usrPlug) != 0 || unlink("/usr/lib/libhello_usr.so") != 0)
+        return 30;
+
+    if (symlink("/usr/libexec/tests/libhello.so", "/usr/local/lib/libhello_local.so") != 0)
+        return 31;
+    void* locPlug = dlopen("libhello_local.so", RTLD_NOW);
+    if (locPlug == NULL)
+        return 32;
+    int (*locAns)(void) = (int (*)(void))dlsym(locPlug, "dlfcn_answer");
+    if (locAns == NULL || locAns() != 42 || dlclose(locPlug) != 0 || unlink("/usr/local/lib/libhello_local.so") != 0)
+        return 33;
 
     void* libcAgain = dlopen("libc.so", RTLD_NOW);
     if (libcAgain == NULL)

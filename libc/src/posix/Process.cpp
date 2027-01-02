@@ -583,7 +583,7 @@ extern "C" int execvp(const char* file, char* const argv[])
     char cand[PATH_MAX] {};
     int lastErr     = ENOENT;
     const char* cur = pathEnv;
-    while (*cur != '\0') {
+    for (;;) {
         const char* colon   = strchr(cur, ':');
         const size_t segLen = colon != nullptr ? static_cast<size_t>(colon - cur) : strlen(cur);
         formatExecvpCandidate(cur, segLen, file, cand, sizeof(cand));

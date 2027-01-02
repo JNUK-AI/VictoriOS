@@ -199,7 +199,7 @@ STATIC_RAMDISK_ENTRIES: tuple[tuple[str, bytes, int], ...] = (
         "etc/passwd",
         b"root:x:0:0:root:/root:/bin/sh\n"
         b"bin:x:1:1:bin:/bin:/bin/false\n"
-        b"daemon:x:2:2:daemon:/sbin:/bin/false\n"
+        b"daemon:x:2:2:daemon:/:/bin/false\n"
         b"nobody:x:65534:65534:nobody:/:/bin/false\n"
         b"testuser:x:1000:1000:testuser:/tmp:/bin/sh\n"
         b"testuser2:x:1001:1001:testuser2:/tmp:/bin/sh\n",
@@ -223,7 +223,7 @@ STATIC_RAMDISK_ENTRIES: tuple[tuple[str, bytes, int], ...] = (
         0o644,
     ),
     ("etc/gshadow", b"root:::root\n", 0o600),
-    ("etc/shells", b"/bin/sh\n/bin/vsh\n", 0o644),
+    ("etc/shells", b"/bin/sh\n/usr/bin/vsh\n", 0o644),
     (
         "etc/hosts",
         b"127.0.0.1 localhost victorios\n"
@@ -238,30 +238,29 @@ STATIC_RAMDISK_ENTRIES: tuple[tuple[str, bytes, int], ...] = (
         b"http 80/tcp\nhttps 443/tcp\ndomain 53/udp\ndomain 53/tcp\nbabel 6696/udp\n",
         0o644,
     ),
-    ("root/.profile", b"export PATH=/bin:/usr/bin\n", 0o644),
-    ("bin/readme.txt", b"victorios userland ramdisk\n", 0o644),
+    ("root/.profile", b"export PATH=/bin:/usr/bin:/usr/local/bin\n", 0o644),
 )
 
 INIT_SMOKE_HOOKS: tuple[tuple[str, bytes], ...] = (
-    ("native_smoke", b"/bin/native_libc_smoke.elf || exit 1\n"),
-    ("hello_dynamic", b'/hello_dynamic && echo "[XCU] dynamic loader: OK" || exit 1\n'),
-    ("hello_shared", b'/hello_shared && echo "[XCU] shared libc: OK" || exit 1\n'),
-    ("hello_dlfcn", b'/hello_dlfcn && echo "[XCU] dlfcn: OK" || exit 1\n'),
+    ("native_smoke", b"/usr/libexec/tests/native_libc_smoke.elf || exit 1\n"),
+    ("hello_dynamic", b'/usr/libexec/tests/hello_dynamic && echo "[XCU] dynamic loader: OK" || exit 1\n'),
+    ("hello_shared", b'/usr/libexec/tests/hello_shared && echo "[XCU] shared libc: OK" || exit 1\n'),
+    ("hello_dlfcn", b'/usr/libexec/tests/hello_dlfcn && echo "[XCU] dlfcn: OK" || exit 1\n'),
 )
 
 OPTIONAL_BINARY_ENTRIES: tuple[tuple[str, str], ...] = (
-    ("hello", "bin/hello_libc.elf"),
     ("svcctl", "bin/svcctl"),
     ("ld_so", "lib/ld-victorios.so.1"),
-    ("hello_dynamic", "hello_dynamic"),
     ("libc_so", "lib/libc.so"),
-    ("hello_shared", "hello_shared"),
-    ("libhello_so", "lib/libhello.so"),
-    ("hello_dlfcn", "hello_dlfcn"),
-    ("native_smoke", "bin/native_libc_smoke.elf"),
-    ("irondukectl", "bin/irondukectl"),
-    ("vsh", "bin/vsh"),
-    ("vtop", "bin/vtop"),
+    ("irondukectl", "usr/bin/irondukectl"),
+    ("vsh", "usr/bin/vsh"),
+    ("vtop", "usr/bin/vtop"),
+    ("hello", "usr/libexec/tests/hello_libc.elf"),
+    ("native_smoke", "usr/libexec/tests/native_libc_smoke.elf"),
+    ("hello_dynamic", "usr/libexec/tests/hello_dynamic"),
+    ("hello_shared", "usr/libexec/tests/hello_shared"),
+    ("hello_dlfcn", "usr/libexec/tests/hello_dlfcn"),
+    ("libhello_so", "usr/libexec/tests/libhello.so"),
 )
 
 DEFAULT_SVC_MANIFESTS: tuple[tuple[str, bytes], ...] = (
@@ -270,7 +269,7 @@ DEFAULT_SVC_MANIFESTS: tuple[tuple[str, bytes], ...] = (
         b'{\n'
         b'  "name": "herald",\n'
         b'  "version": 2,\n'
-        b'  "binary": "/bin/herald",\n'
+        b'  "binary": "/usr/bin/herald",\n'
         b'  "pledge": ["compute", "stdio", "loopback", "fs_read"],\n'
         b'  "unveil": [{"path": "/usr/share/bosun/models", "rights": "r"}],\n'
         b'  "sockets": [{"protocol": "tcp", "direction": "inbound", "port": 8080, "loopback_only": true}],\n'
@@ -290,7 +289,7 @@ DEFAULT_SVC_MANIFESTS: tuple[tuple[str, bytes], ...] = (
         b'{\n'
         b'  "name": "bosun",\n'
         b'  "version": 2,\n'
-        b'  "binary": "/bin/bosun",\n'
+        b'  "binary": "/usr/bin/bosun",\n'
         b'  "pledge": ["stdio", "loopback", "fs_read"],\n'
         b'  "unveil": [{"path": "/usr/share/bosun", "rights": "r"}, {"path": "/proc", "rights": "r"}],\n'
         b'  "sockets": [{"protocol": "tcp", "direction": "outbound", "port": 8080, "loopback_only": true}],\n'
@@ -528,10 +527,15 @@ def build_init_script(args: argparse.Namespace) -> bytes:
 
 def add_optional_binaries(tar: tarfile.TarFile, args: argparse.Namespace) -> None:
     """Add optional ELF binaries and sovereign XCU utility links to the tar archive."""
+    has_selftests = False
     for attr_name, tar_name in OPTIONAL_BINARY_ENTRIES:
         src_path = getattr(args, attr_name)
         if src_path and pathlib.Path(src_path).is_file():
             add_bytes_entry(tar, tar_name, pathlib.Path(src_path).read_bytes(), mode=0o755)
+            if tar_name.startswith("usr/libexec/tests/"):
+                has_selftests = True
+    if has_selftests:
+        add_bytes_entry(tar, "usr/libexec/tests/readme.txt", b"victorios userland ramdisk\n", mode=0o644)
 
     if args.xcu and pathlib.Path(args.xcu).is_file():
         add_bytes_entry(tar, "bin/xcu", pathlib.Path(args.xcu).read_bytes(), mode=0o755)

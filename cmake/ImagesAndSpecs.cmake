@@ -114,22 +114,38 @@ if(VICTORIOS_ENABLE_IRONDUKE)
     target_compile_options(ironduke_boot_img_gen PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+set(RAMDISK_SELFTEST_ARGS "")
+set(RAMDISK_SELFTEST_DEPS "")
+if(VICTORIOS_BUNDLE_SELFTESTS)
+    set(RAMDISK_SELFTEST_ARGS
+        --hello "${HELLO_LIBC_ELF}"
+        --native-smoke "${NATIVE_LIBC_SMOKE_ELF}"
+        --hello-dynamic "${HELLO_DYNAMIC_ELF}"
+        --hello-shared "${HELLO_SHARED_ELF}"
+        --libhello-so "${LIBHELLO_SO}"
+        --hello-dlfcn "${HELLO_DLFCN_ELF}"
+    )
+    set(RAMDISK_SELFTEST_DEPS
+        "${HELLO_LIBC_ELF}"
+        "${NATIVE_LIBC_SMOKE_ELF}"
+        "${HELLO_DYNAMIC_ELF}"
+        "${HELLO_SHARED_ELF}"
+        "${LIBHELLO_SO}"
+        "${HELLO_DLFCN_ELF}"
+    )
+endif()
+
 add_custom_command(
     OUTPUT "${RAMDISK_TAR}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
         "${RAMDISK_TAR}"
-        --hello "${HELLO_LIBC_ELF}"
         --svcctl "${SVCCTL_ELF}"
         --xcu "${XCU_ELF}"
-        --native-smoke "${NATIVE_LIBC_SMOKE_ELF}"
         ${RAMDISK_IRONDUKECTL_ARGS}
         --man-dir "${CMAKE_SOURCE_DIR}/docs/man/man1"
         --ld-so "${LD_SO}"
-        --hello-dynamic "${HELLO_DYNAMIC_ELF}"
         --libc-so "${LIBC_SO}"
-        --hello-shared "${HELLO_SHARED_ELF}"
-        --libhello-so "${LIBHELLO_SO}"
-        --hello-dlfcn "${HELLO_DLFCN_ELF}"
+        ${RAMDISK_SELFTEST_ARGS}
         ${RAMDISK_NATIVE_CXX_ARGS}
         --reliability-profile "${_EFF_VICTORIOS_RELIABILITY_PROFILE}"
         --os-spec "${OS_SPEC_JSON}"
@@ -138,17 +154,12 @@ add_custom_command(
     DEPENDS
         "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
         "${OS_SPEC_JSON}"
-        "${HELLO_LIBC_ELF}"
         "${SVCCTL_ELF}"
         "${XCU_ELF}"
-        "${NATIVE_LIBC_SMOKE_ELF}"
         ${RAMDISK_IRONDUKECTL_DEP}
         "${LD_SO}"
-        "${HELLO_DYNAMIC_ELF}"
         "${LIBC_SO}"
-        "${HELLO_SHARED_ELF}"
-        "${LIBHELLO_SO}"
-        "${HELLO_DLFCN_ELF}"
+        ${RAMDISK_SELFTEST_DEPS}
         ${RAMDISK_NATIVE_CXX_DEPENDS}
         "${CMAKE_SOURCE_DIR}/docs/man/man1/sh.1"
         ${RAMDISK_EXTRA_DEPENDS}

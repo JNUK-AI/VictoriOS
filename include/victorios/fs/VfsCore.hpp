@@ -64,12 +64,17 @@ public:
             { "/dev/pts", 0x1EDU },
             { "/etc", 0x1EDU },
             { "/bin", 0x1EDU },
+            { "/lib", 0x1EDU },
             { "/tmp", 0x1FFU | victorios::sys::kModeSticky },
             { "/root", 0x1EDU },
             { "/proc", 0x16DU },
             { "/usr", 0x1EDU },
+            { "/usr/bin", 0x1EDU },
             { "/usr/lib", 0x1EDU },
             { "/usr/lib/locale", 0x1EDU },
+            { "/usr/local", 0x1EDU },
+            { "/usr/local/bin", 0x1EDU },
+            { "/usr/local/lib", 0x1EDU },
         };
         static constexpr BootstrapDev kDevs[] = {
             { "/dev/console", 0x1B6U, DeviceKind::Console },

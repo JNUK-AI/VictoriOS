@@ -317,9 +317,9 @@ void runM6BootPrograms(KernelPageBackend& pageBackend, victorios::mm::UserAddres
     st.ramdiskTarSpan = tarSpan;
     if (!skipBootSelfTests) {
         victorios::fs::TarEntryView libcEntry {};
-        if (victorios::fs::TarArchive::findEntry(tarSpan, "bin/hello_libc.elf", libcEntry)) {
-            const victorios::types::StringView helloArgv[] = { "/bin/hello_libc.elf" };
-            const victorios::types::StringView helloEnvp[] = { "PATH=/bin", "HOME=/" };
+        if (victorios::fs::TarArchive::findEntry(tarSpan, "usr/libexec/tests/hello_libc.elf", libcEntry)) {
+            const victorios::types::StringView helloArgv[] = { "/usr/libexec/tests/hello_libc.elf" };
+            const victorios::types::StringView helloEnvp[] = { "PATH=/bin:/usr/bin:/usr/local/bin", "HOME=/" };
             baseCfg.elfSpan                                = libcEntry.data;
             baseCfg.argv                                   = helloArgv;
             baseCfg.envp                                   = helloEnvp;
@@ -335,7 +335,7 @@ void runM6BootPrograms(KernelPageBackend& pageBackend, victorios::mm::UserAddres
     victorios::fs::TarEntryView xcuEntry {};
     if (victorios::fs::TarArchive::findEntry(tarSpan, "bin/xcu", xcuEntry)) {
         const victorios::types::StringView xcuArgv[] = { "/bin/sh", "/etc/init.sh" };
-        const victorios::types::StringView xcuEnvp[] = { "PATH=/bin", "HOME=/", "TERM=vt100" };
+        const victorios::types::StringView xcuEnvp[] = { "PATH=/bin:/usr/bin:/usr/local/bin", "HOME=/", "TERM=vt100" };
         baseCfg.elfSpan                              = xcuEntry.data;
         baseCfg.argv                                 = xcuArgv;
         baseCfg.envp                                 = xcuEnvp;

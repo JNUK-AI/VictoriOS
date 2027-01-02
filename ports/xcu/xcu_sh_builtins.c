@@ -224,6 +224,113 @@ static int sh_builtin_set(int argc, char** argv)
     return 0;
 }
 
+/// @brief Check whether `name` is a shell-only builtin handled by `sh_run_builtin`.
+/// @param name Command name to test.
+/// @return Non-zero when `name` matches a shell-only builtin.
+static int sh_is_pure_builtin(const char* name)
+{
+    static const char* const kBuiltins[] = { ":", ".", "alias", "break", "cd", "command", "continue", "eval", "exec",
+        "exit", "export", "hash", "local", "read", "readonly", "return", "set", "shift", "times", "trap", "type",
+        "ulimit", "umask", "unalias", "unset", "wait" };
+    for (size_t i = 0U; i < (sizeof(kBuiltins) / sizeof(kBuiltins[0])); ++i) {
+        if (strcmp(name, kBuiltins[i]) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+/// @brief Format `<dir>/<name>` safely into `out` and verify regular executable access.
+/// @param dir Directory prefix (never null).
+/// @param dirLen Byte length of `dir`.
+/// @param name Command filename without slashes.
+/// @param out Destination path buffer.
+/// @param cap Byte capacity of `out`.
+/// @return Non-zero when `out` names a runnable regular file or `/bin` `XCU` applet.
+static int sh_probe_candidate(const char* dir, size_t dirLen, const char* name, char* out, size_t cap)
+{
+    if (dirLen >= cap)
+        return 0;
+    const int n = snprintf(out, cap, "%.*s/%s", (int)dirLen, dir, name);
+    if (n <= 0 || (size_t)n >= cap)
+        return 0;
+    if (dirLen == 4U && memcmp(dir, "/bin", 4U) == 0 && xcu_lookup(name) != NULL)
+        return 1;
+    struct stat st;
+    return stat(out, &st) == 0 && !S_ISDIR(st.st_mode) && (st.st_mode & 0111) != 0 && access(out, X_OK) == 0;
+}
+
+/// @brief Resolve `name` directly or by searching colon-separated `PATH` entries.
+/// @param name Command name or path to locate.
+/// @param out Destination buffer receiving the resolved path.
+/// @param cap Byte capacity of `out`.
+/// @return Non-zero when an executable target was written to `out`.
+static int sh_find_in_path(const char* name, char* out, size_t cap)
+{
+    if (name == NULL || name[0] == '\0' || out == NULL || cap == 0U)
+        return 0;
+    if (strchr(name, '/') != NULL) {
+        struct stat st;
+        const int n = snprintf(out, cap, "%s", name);
+        return (n > 0) && ((size_t)n < cap) && (stat(out, &st) == 0) && !S_ISDIR(st.st_mode)
+            && ((st.st_mode & 0111) != 0) && (access(out, X_OK) == 0);
+    }
+    const char* pathEnv = sh_get_var("PATH");
+    if (pathEnv == NULL || pathEnv[0] == '\0')
+        pathEnv = "/bin:/usr/bin:/usr/local/bin";
+    const char* cur = pathEnv;
+    for (;;) {
+        const char* colon = strchr(cur, ':');
+        size_t segLen     = colon != NULL ? (size_t)(colon - cur) : strlen(cur);
+        const char* seg   = (segLen == 0U) ? "." : cur;
+        size_t effLen     = (segLen == 0U) ? 1U : segLen;
+        if (sh_probe_candidate(seg, effLen, name, out, cap))
+            return 1;
+        if (colon == NULL)
+            break;
+        cur = colon + 1;
+    }
+    return 0;
+}
+
+/// @brief Implement the POSIX `type` builtin with function, builtin, and `PATH` precedence.
+/// @param name Command name to describe.
+/// @return Zero when found, or `1` when missing.
+static int sh_builtin_type(const char* name)
+{
+    if (sh_get_func(name) != NULL) {
+        printf("%s is a shell function\n", name);
+        return 0;
+    }
+    if (sh_is_pure_builtin(name)) {
+        printf("%s is a shell builtin\n", name);
+        return 0;
+    }
+    char found[PATH_MAX];
+    if (sh_find_in_path(name, found, sizeof(found))) {
+        printf("%s is %s\n", name, found);
+        return 0;
+    }
+    fprintf(stderr, "%s: not found\n", name);
+    return 1;
+}
+
+/// @brief Implement `command -v` with function, builtin, and `PATH` precedence.
+/// @param name Command name to resolve.
+/// @return Zero when found, or `1` when missing.
+static int sh_builtin_command_v(const char* name)
+{
+    if (sh_get_func(name) != NULL || sh_is_pure_builtin(name)) {
+        printf("%s\n", name);
+        return 0;
+    }
+    char found[PATH_MAX];
+    if (sh_find_in_path(name, found, sizeof(found))) {
+        printf("%s\n", found);
+        return 0;
+    }
+    return 1;
+}
+
 int sh_run_builtin(int argc, char** argv, int* handled)
 {
     const char* cmd = argv[0];
@@ -394,21 +501,11 @@ int sh_run_builtin(int argc, char** argv, int* handled)
         fprintf(stderr, "exec: %s: %s\n", argv[1], strerror(errno));
         return errno == ENOENT ? 127 : 126;
     }
-    if (strcmp(cmd, "type") == 0 && argc > 1) {
-        if (xcu_lookup(argv[1]) != NULL)
-            printf("%s is /bin/%s\n", argv[1], argv[1]);
-        else
-            printf("%s: not found\n", argv[1]);
-        return 0;
-    }
+    if (strcmp(cmd, "type") == 0 && argc > 1)
+        return sh_builtin_type(argv[1]);
     if (strcmp(cmd, "command") == 0 && argc > 1) {
-        if (strcmp(argv[1], "-v") == 0 && argc > 2) {
-            if (xcu_lookup(argv[2]) != NULL) {
-                printf("/bin/%s\n", argv[2]);
-                return 0;
-            }
-            return 1;
-        }
+        if (strcmp(argv[1], "-v") == 0 && argc > 2)
+            return sh_builtin_command_v(argv[2]);
         return sh_run_builtin(argc - 1, argv + 1, handled);
     }
     if (strcmp(cmd, "echo") == 0)

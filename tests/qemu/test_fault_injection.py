@@ -84,7 +84,7 @@ INIT_SCRIPT_IDLE_STALL = (
 )
 
 INIT_SCRIPT_VOTED = (
-    b"/bin/hello_libc.elf || exit 1\n"
+    b"/usr/libexec/tests/hello_libc.elf || exit 1\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'
@@ -94,7 +94,7 @@ INIT_SCRIPT_VOTED = (
 
 INIT_SCRIPT_NET_EDAC_UE = (
     b"sleep 1\n"
-    b"/bin/hello_libc.elf || exit 1\n"
+    b"/usr/libexec/tests/hello_libc.elf || exit 1\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'

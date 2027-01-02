@@ -5,7 +5,7 @@ from __future__ import annotations
 
 INIT_SCRIPT_POSIX_STANDBY_UE = (
     b"sleep 1\n"
-    b"/bin/hello_libc.elf || exit 1\n"
+    b"/usr/libexec/tests/hello_libc.elf || exit 1\n"
     b"echo posix-pipe-ok | cat || exit 1\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"

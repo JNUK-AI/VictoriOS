@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <paths.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
@@ -158,19 +159,17 @@ bool resolveSpawnPath(const char* file, char* candidate, size_t cap) noexcept
 {
     const char* pathEnv = getenv("PATH");
     if (pathEnv == nullptr || pathEnv[0] == '\0')
-        pathEnv = "/bin:/usr/bin";
-    size_t pos = 0U;
-    while (pathEnv[pos] != '\0') {
-        while (pathEnv[pos] == ':')
-            ++pos;
-        if (pathEnv[pos] == '\0')
-            break;
-        const size_t dirStart = pos;
-        while (pathEnv[pos] != '\0' && pathEnv[pos] != ':')
-            ++pos;
-        buildSpawnCandidate(pathEnv + dirStart, pos - dirStart, file, candidate, cap);
+        pathEnv = _PATH_DEFPATH;
+    const char* cur = pathEnv;
+    for (;;) {
+        const char* colon   = strchr(cur, ':');
+        const size_t segLen = colon != nullptr ? static_cast<size_t>(colon - cur) : strlen(cur);
+        buildSpawnCandidate(segLen == 0U ? "." : cur, segLen == 0U ? 1U : segLen, file, candidate, cap);
         if (access(candidate, X_OK) == 0)
             return true;
+        if (colon == nullptr)
+            break;
+        cur = colon + 1;
     }
     return false;
 }

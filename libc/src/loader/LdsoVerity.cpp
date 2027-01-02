@@ -3,6 +3,7 @@
 #include "victorios/sys/SecurityPosture.hpp"
 
 #include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
 namespace victorios::libc::loader {
@@ -121,6 +122,25 @@ bool verifyDlopenImagePolicy(const char* resolvedPath, const uint8_t* imageBytes
     }
     return verifySharedObjectMerkle(
         hdr, victorios::types::Span<const uint8_t>(imageBytes, victorios::elf::kVerityPageBytes), proof);
+}
+
+/// @brief Find an already-loaded object matching `resolvedPath`, optionally promoting it to global scope.
+/// @satisfies VICTORIOS-ELF-003-03
+int32_t findLoadedByResolvedPath(const char* resolvedPath, bool addToGlobalScope) noexcept
+{
+    if ((resolvedPath == nullptr) || (resolvedPath[0] == '\0')) {
+        return -1;
+    }
+    for (size_t i = 0U; i < loadedObjectCount(); ++i) {
+        if (strcmp(loadedObjects()[i].resolvedPath, resolvedPath) == 0) {
+            const uint32_t idx = loadedObjects()[i].tableIndex;
+            if (addToGlobalScope && !globalScope().contains(idx)) {
+                (void)globalScope().add(idx);
+            }
+            return static_cast<int32_t>(idx);
+        }
+    }
+    return -1;
 }
 
 } // namespace victorios::libc::loader

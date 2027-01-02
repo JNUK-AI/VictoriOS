@@ -35,9 +35,9 @@ TEST(ServiceSupervisorTest, DependencyGatingStandbyCutoverAndGracefulDrain)
     const PosturePolicy posture = SecurityPostureParser::resolvePolicy(PostureId::InternetService);
     ServiceGraph graph;
     ASSERT_TRUE(addJson(graph, posture,
-        R"({"name":"herald","version":2,"binary":"/bin/herald","pledge":["stdio","loopback"],"service":{"tier":"standby","criticality":"critical","readiness_mode":"notify_fd","readiness_timeout_ms":1000,"max_restarts":2,"provides":[{"kind":"tcp_socket","name":"herald.http","port":8080}]}})"));
+        R"({"name":"herald","version":2,"binary":"/usr/bin/herald","pledge":["stdio","loopback"],"service":{"tier":"standby","criticality":"critical","readiness_mode":"notify_fd","readiness_timeout_ms":1000,"max_restarts":2,"provides":[{"kind":"tcp_socket","name":"herald.http","port":8080}]}})"));
     ASSERT_TRUE(addJson(graph, posture,
-        R"({"name":"bosun","version":2,"binary":"/bin/bosun","pledge":["stdio","loopback"],"service":{"tier":"supervised","criticality":"important","readiness_mode":"immediate","requires":[{"kind":"tcp_socket","name":"herald.http","port":8080}]}})"));
+        R"({"name":"bosun","version":2,"binary":"/usr/bin/bosun","pledge":["stdio","loopback"],"service":{"tier":"supervised","criticality":"important","readiness_mode":"immediate","requires":[{"kind":"tcp_socket","name":"herald.http","port":8080}]}})"));
     ASSERT_EQ(graph.validateAndResolve(), ServiceGraphError::Ok);
 
     ServiceSupervisor sup;

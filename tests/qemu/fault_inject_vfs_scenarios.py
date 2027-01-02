@@ -6,7 +6,7 @@ INIT_SCRIPT_VFS_STANDBY_UE = (
     b'echo "vfs-standby-state-ok" > /tmp/pre_cutover.txt || exit 1\n'
     b"sleep 2\n"
     b"cat /tmp/pre_cutover.txt\n"
-    b"/bin/hello_libc.elf || exit 1\n"
+    b"/usr/libexec/tests/hello_libc.elf || exit 1\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'
@@ -15,7 +15,7 @@ INIT_SCRIPT_VFS_STANDBY_UE = (
 )
 
 INIT_SCRIPT_VFS_TMR = (
-    b"/bin/hello_libc.elf || exit 1\n"
+    b"/usr/libexec/tests/hello_libc.elf || exit 1\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'
@@ -25,7 +25,7 @@ INIT_SCRIPT_VFS_TMR = (
 
 INIT_SCRIPT_VFS_TMR_UE = (
     b"sleep 1\n"
-    b"/bin/hello_libc.elf || exit 1\n"
+    b"/usr/libexec/tests/hello_libc.elf || exit 1\n"
     b"date +%Y\n"
     b"cat /proc/edac\n"
     b'echo "===PROC_REDUNDANCY==="\n'

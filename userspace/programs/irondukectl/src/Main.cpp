@@ -118,7 +118,7 @@ int runIronDukeCtl(int argc, const char* const* argv, const CtlRuntimeEnv& env) 
 
 #if !defined(IRONDUKECTL_TESTING)
 #if defined(VICTORIOS_RING3_USERLAND)
-/// @brief Process entrypoint for the VictoriOS `/bin/irondukectl` utility.
+/// @brief Process entrypoint for the VictoriOS `/usr/bin/irondukectl` utility.
 /// @param argc Argument count passed by the runtime.
 /// @param argv Argument vector passed by the runtime.
 /// @return Structured exit code in `[0, 4]`.

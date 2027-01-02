@@ -14,6 +14,7 @@
 #include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/types/Freestanding.hpp"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <link.h>
 #include <stdlib.h>
@@ -21,8 +22,6 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-/// @brief Global stack-protector canary initialised from `AT_RANDOM` at startup.
 
 namespace victorios::libc::loader {
 
@@ -314,33 +313,29 @@ bool unloadObject(uint32_t tableIndex) noexcept
     return true;
 }
 
-/// @brief Open a shared object whose requested name contains a slash without stripping directories.
-/// @param path Exact shared object path requested by the caller.
-/// @return Open read-only file descriptor, or `-1` on error.
-/// @satisfies VICTORIOS-ELF-001-16
-int openSlashSharedObject(const char* path) noexcept
+/// @brief Open a shared object whose path contains a slash without directory search.
+/// @param path Exact path requested. @param outResolved Output path buffer. @param outCap Buffer size.
+/// @return Open fd, or `-1`. @satisfies VICTORIOS-ELF-001-16
+int openSlashSharedObject(const char* path, char* outResolved, size_t outCap) noexcept
 {
-    char fullPath[256] {};
-    if (isSecureMode() && !isTrustedSecureLibraryPath(path))
+    if ((isSecureMode() && !isTrustedSecureLibraryPath(path)) || !copyString(path, outResolved, outCap))
         return -1;
-    if (!copyString(path, fullPath, sizeof(fullPath)))
-        return -1;
-    return open(fullPath, O_RDONLY);
+    return open(outResolved, O_RDONLY);
 }
 
-/// @brief Open a shared object file following standard and secure library search paths. @param path Input. @return
-/// Result.
+/// @brief Open a shared object via `/lib/`, `/usr/lib/`, and non-`AT_SECURE` `/usr/local/lib/`.
 /// @satisfies VICTORIOS-ELF-001-16
-int openSharedObjectFile(const char* path) noexcept
+int openSharedObjectFile(const char* path, char* outResolved, size_t outCap) noexcept
 {
     if (hasSlash(path))
-        return openSlashSharedObject(path);
-    char fullPath[256] {};
-    if (!joinPath("/lib/", path, fullPath, sizeof(fullPath)))
+        return openSlashSharedObject(path, outResolved, outCap);
+    if (!joinPath("/lib/", path, outResolved, outCap))
         return -1;
-    int fd = open(fullPath, O_RDONLY);
-    if (fd < 0 && joinPath("/usr/lib/", path, fullPath, sizeof(fullPath)))
-        fd = open(fullPath, O_RDONLY);
+    int fd = open(outResolved, O_RDONLY);
+    if (fd < 0 && errno == ENOENT && joinPath("/usr/lib/", path, outResolved, outCap))
+        fd = open(outResolved, O_RDONLY);
+    if (fd < 0 && errno == ENOENT && !isSecureMode() && joinPath("/usr/local/lib/", path, outResolved, outCap))
+        fd = open(outResolved, O_RDONLY);
     return fd;
 }
 
@@ -516,18 +511,23 @@ int32_t loadObject(const char* path, bool addToGlobalScope) noexcept
             (void)globalScope().add(static_cast<uint32_t>(existing));
         return existing;
     }
-    const int fd = openSharedObjectFile(path);
+    char resolvedPath[256] {};
+    const int fd = openSharedObjectFile(path, resolvedPath, sizeof(resolvedPath));
     if (fd < 0)
         return -1;
+    if (const int32_t byPath = findLoadedByResolvedPath(resolvedPath, addToGlobalScope); byPath >= 0) {
+        close(fd);
+        return byPath;
+    }
     size_t size     = 0U;
     uint8_t* buffer = readSharedObjectBytes(fd, size);
     if (buffer == nullptr)
         return -1;
-
     uint64_t bias = 0ULL;
     LoadedObjectInfo objInfo {};
+    (void)copyString(resolvedPath, objInfo.resolvedPath, sizeof(objInfo.resolvedPath));
     const bool mapped
-        = verifyDlopenImagePolicy(path, buffer, size) && mapAndParseSharedObject(buffer, size, bias, objInfo);
+        = verifyDlopenImagePolicy(resolvedPath, buffer, size) && mapAndParseSharedObject(buffer, size, bias, objInfo);
     // misra-cpp23-exempt: MISRA-M23-004 (std-byteswap-unreachable) - POSIX C library implementation
     free(buffer);
     if (!mapped)
@@ -615,6 +615,8 @@ int32_t openObject(const char* path, bool promoteGlobal) noexcept
     }
     const size_t prevLoadedCount = loadedObjectCount();
     const int32_t index          = loadObject(path, promoteGlobal);
+    if (index >= 0 && loadedObjectCount() == prevLoadedCount)
+        return linkMapTable().retain(static_cast<uint32_t>(index)) == elf::LinkMapError::Ok ? index : -1;
     if (index < 0 || !relocateAll() || !protectSegments()) {
         rollbackLoadedObjects(prevLoadedCount);
         return -1;

@@ -2,7 +2,7 @@
 #define _VICTORIOS_PATHS_H
 
 /// @brief Default executable search path.
-#define _PATH_DEFPATH "/bin:/usr/bin"
+#define _PATH_DEFPATH "/bin:/usr/bin:/usr/local/bin"
 /// @brief Default POSIX shell path.
 #define _PATH_BSHELL "/bin/sh"
 /// @brief Null device path.

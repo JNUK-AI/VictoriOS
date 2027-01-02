@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify secondary Iron Duke /mnt/ironduke mount and /bin/irondukectl in QEMU (-smp 1 and -smp 4)."""
+"""Verify secondary Iron Duke /mnt/ironduke mount and /usr/bin/irondukectl in QEMU (-smp 1 and -smp 4)."""
 
 from __future__ import annotations
 
@@ -18,9 +18,9 @@ OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 
 def _patch_ramdisk_for_irondukectl(src_tar: pathlib.Path, dst_tar: pathlib.Path) -> None:
-    """Append a live /bin/irondukectl conformance check into /etc/init.sh."""
+    """Append a live /usr/bin/irondukectl conformance check into /etc/init.sh."""
     hook = (
-        b'/bin/irondukectl --no-colour --json conformance || exit 1\n'
+        b'/usr/bin/irondukectl --no-colour --json conformance || exit 1\n'
         b'echo "[IRONDUKE] ctl conformance: OK"\n'
     )
     marker = b'echo "[XCU] self-test PASS"\n'

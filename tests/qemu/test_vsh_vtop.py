@@ -146,31 +146,32 @@ def _extract_json_block(text: str) -> dict[str, object]:
 
 def _verify_vsh_noninteractive(sh: QemuSession) -> None:
     """Verify non-interactive vsh version, builtins, and external pipelines."""
-    sh.run("/bin/vsh --version", expect="vsh 0.1.0 (VictoriOS)")
-    sh.run("/bin/vsh -c 'echo hello-from-vsh'", expect="hello-from-vsh")
-    sh.run("/bin/vsh -c 'uname -s -m'", expect="victorios x86_64")
-    sh.run("/bin/vsh -c 'ls /etc | take 3'")
-    sh.run("/bin/vsh -c 'tree'", expect="vsh: tree: command not found", expect_rc=127)
+    sh.run("/usr/bin/vsh --version", expect="vsh 0.1.0 (VictoriOS)")
+    sh.run("command -v vsh", expect="/usr/bin/vsh")
+    sh.run("/usr/bin/vsh -c 'echo hello-from-vsh'", expect="hello-from-vsh")
+    sh.run("/usr/bin/vsh -c 'uname -s -m'", expect="victorios x86_64")
+    sh.run("/usr/bin/vsh -c 'ls /etc | take 3'")
+    sh.run("/usr/bin/vsh -c 'tree'", expect="vsh: tree: command not found", expect_rc=127)
 
 
 def _verify_vtop_noninteractive(sh: QemuSession) -> None:
     """Verify non-interactive vtop version, text snapshot, and JSON snapshot."""
-    sh.run("/bin/vtop --version", expect="vtop")
-    snap = sh.run("/bin/vtop --once", expect="CPU:")
+    sh.run("/usr/bin/vtop --version", expect="vtop")
+    snap = sh.run("/usr/bin/vtop --once", expect="CPU:")
     for token in ("Memory:", "Domains:", "edac=", "Processes:"):
         if token not in snap:
             raise AssertionError(f"vtop --once missing {token!r}:\n{snap}")
-    raw_json = sh.run("/bin/vtop --once --format json")
+    raw_json = sh.run("/usr/bin/vtop --once --format json")
     payload = _extract_json_block(raw_json)
     for key in ("cpu_pct", "mem_used_kb", "mem_total_kb", "domains", "process_count", "top_processes"):
         if key not in payload:
             raise AssertionError(f"vtop JSON missing key {key!r}: {sorted(payload.keys())}")
-    sh.run("/bin/vsh -c 'vtop --once'", expect="Processes:")
+    sh.run("/usr/bin/vsh -c 'vtop --once'", expect="Processes:")
 
 
 def _verify_interactive_tui(sh: QemuSession) -> None:
     """Verify interactive vtop TUI startup, rendering, and clean quit."""
-    sh.send(b"/bin/vtop --interval 200; echo __VTOP_RC__=$?\n")
+    sh.send(b"/usr/bin/vtop --interval 200; echo __VTOP_RC__=$?\n")
     sh.read_until(b"\x1b[2J", timeout_s=20.0)
     time.sleep(0.3)
     sh.send(b"q")
@@ -183,7 +184,7 @@ def _verify_interactive_tui(sh: QemuSession) -> None:
 
 def _verify_interactive_vsh_and_vtop(sh: QemuSession) -> None:
     """Verify interactive vsh line editing, launching vtop inside vsh, and exit."""
-    sh.send(b"/bin/vsh; echo __VSH_RC__=$?\n")
+    sh.send(b"/usr/bin/vsh; echo __VSH_RC__=$?\n")
     sh.read_until(b"vsh> ", timeout_s=20.0)
     time.sleep(0.2)
     sh.send(b"echo interactive-vsh-ok\r")

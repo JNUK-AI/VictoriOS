@@ -44,7 +44,7 @@ TEST(ServiceGraphTest, ResolvesHeraldBosunDagAndReverseShutdownOrder)
     const char* bosunJson  = R"({
         "name": "bosun",
         "version": 2,
-        "binary": "/bin/bosun",
+        "binary": "/usr/bin/bosun",
         "pledge": ["stdio", "loopback"],
         "service": {
             "supervisor": "herald",
@@ -57,7 +57,7 @@ TEST(ServiceGraphTest, ResolvesHeraldBosunDagAndReverseShutdownOrder)
     const char* heraldJson = R"({
         "name": "herald",
         "version": 2,
-        "binary": "/bin/herald",
+        "binary": "/usr/bin/herald",
         "pledge": ["compute", "stdio", "loopback", "fs_read"],
         "service": {
             "supervisor": "root",

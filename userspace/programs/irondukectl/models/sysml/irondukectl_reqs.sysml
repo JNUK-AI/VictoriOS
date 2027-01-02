@@ -9,7 +9,7 @@ package IronDukeCtlRequirements {
             clause = "VICTORIOS-IRONDUKE-005";
             normType = "shall";
         }
-        doc /* The Iron Duke operator toolchain shall provide host image formatting and a Ring-3 /bin/irondukectl utility with accessible diagnostics. */
+        doc /* The Iron Duke operator toolchain shall provide host image formatting and a Ring-3 /usr/bin/irondukectl utility with accessible diagnostics. */
     }
 
     requirement def <'VICTORIOS-IRONDUKE-005-01'> IronDukeCtlHostBuildLeaf01 {

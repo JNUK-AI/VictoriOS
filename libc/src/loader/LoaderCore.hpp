@@ -38,6 +38,8 @@ struct LoadedObjectInfo {
     bool tlsIsStatic { false };
     /// @brief `DTV` generation number assigned when the object loaded.
     uint64_t tlsGeneration { 0ULL };
+    /// @brief Canonical opened filesystem path of the loaded object.
+    char resolvedPath[256] {};
 };
 
 /// @brief Snapshot of all runtime linker state for handoff to `libc.so`.
@@ -292,8 +294,18 @@ bool protectObjectRelro(
 /// @brief Unload one object record when reference count reaches zero.
 bool unloadObject(uint32_t tableIndex) noexcept;
 
-/// @brief Open a shared object file via standard search paths.
-int openSharedObjectFile(const char* path) noexcept;
+/// @brief Open a shared object via `/lib/`, `/usr/lib/`, and non-`AT_SECURE` `/usr/local/lib/`.
+/// @param path Requested shared-object filename or path.
+/// @param outResolved Receives the null-terminated resolved filesystem path.
+/// @param outCap Byte capacity of `outResolved`.
+/// @return Open read-only file descriptor, or `-1` on failure.
+int openSharedObjectFile(const char* path, char* outResolved, size_t outCap) noexcept;
+
+/// @brief Find an already-loaded object matching `resolvedPath`, optionally promoting it to global scope.
+/// @param resolvedPath Canonical opened filesystem path to match.
+/// @param addToGlobalScope True to add a matched object to `globalScope()`.
+/// @return Existing link-map table index, or `-1` when not loaded.
+int32_t findLoadedByResolvedPath(const char* resolvedPath, bool addToGlobalScope) noexcept;
 
 /// @brief Enforce mount writability and optional `.verity` Merkle verification on a `dlopen` image.
 bool verifyDlopenImagePolicy(const char* resolvedPath, const uint8_t* imageBytes, size_t imageSize) noexcept;

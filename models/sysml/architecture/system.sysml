@@ -234,7 +234,7 @@ package VictoriosArchitecture {
     }
 
     part def PosixUserland {
-        doc /* Sovereign static-PIE multi-call XCU utilities, /bin/sh, and POSIX.1-2024 userland applications. */
+        doc /* Sovereign static-PIE multi-call XCU utilities, /bin/sh, /bin/svcctl, and POSIX.1-2024 Core OS artefacts under /bin and /lib. */
     }
 
     part def VerificationHarness {
@@ -242,7 +242,7 @@ package VictoriosArchitecture {
     }
 
     part def ExternalUserspaceLibraries {
-        doc /* Isolated hosted C++23 libraries under userspace/libs/ with local models and proofs. */
+        doc /* Isolated hosted C++23 libraries under userspace/libs/ installing shared objects under /usr/lib when built dynamically, with local models and proofs. */
         part sse : SSEStreamEncoder;
         part wsbc : BytecodeRuntime;
         part diagram : PortableDiagram;
@@ -258,7 +258,7 @@ package VictoriosArchitecture {
     }
 
     part def ExternalUserspacePrograms {
-        doc /* Isolated hosted and manifest-confined userspace programs under userspace/programs/ with local models and proofs. */
+        doc /* Isolated hosted and manifest-confined userspace programs under userspace/programs/ installed under /usr/bin with local models and proofs. */
         part herald : HeraldProgram;
         part bosun : BosunProgram;
         part vsh : VshShell;
@@ -319,7 +319,7 @@ package VictoriosArchitecture {
     }
 
     part def ExternalEcosystemSubmodules {
-        doc /* Self-verified external ecosystem submodules isolated under external/ outside core Vanguard sweeps. */
+        doc /* Self-verified external ecosystem submodules isolated under external/ placing target artefacts under /usr/local/bin and /usr/local/lib. */
         part ironduke : IronDukeSubmodule;
     }
 

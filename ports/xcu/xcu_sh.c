@@ -293,7 +293,10 @@ static int sh_exec_simple(const char* cmd, int inSubshell)
     if (nRedirs > 0 && strcmp(argv[0], "exec") != 0)
         sh_restore_redirs(redirs, nRedirs, saved);
 
-    XcuMainFn appletFn = xcu_lookup(argv[0]);
+    const char* pathEnv = sh_get_var("PATH");
+    const int binFirst  = (pathEnv == NULL) || (pathEnv[0] == '\0') || (strcmp(pathEnv, "/bin") == 0)
+        || (strncmp(pathEnv, "/bin:", 5U) == 0);
+    XcuMainFn appletFn = binFirst ? xcu_lookup(argv[0]) : NULL;
     if (inSubshell) {
         if (nRedirs > 0 && sh_apply_redirs(redirs, nRedirs, saved) != 0)
             _exit(1);

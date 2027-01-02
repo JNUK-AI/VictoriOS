@@ -25,7 +25,7 @@ from qemu_kvm import (
 OVMF_CODE, OVMF_VARS_SRC = resolve_ovmf_paths()
 
 INIT_SCRIPT = (
-    b"export PATH=/bin\n"
+    b"export PATH=/bin:/usr/bin:/usr/local/bin\n"
     b"export HOME=/root\n"
     b"export TERM=vt100\n"
     b"export PS1='victorios# '\n"
@@ -59,6 +59,10 @@ SHELL_CASES: tuple[CommandCase, ...] = (
     ("true && echo AND_OK", "AND_OK", 0),
     ("false || echo OR_OK", "OR_OK", 0),
     ("mkdir -p /tmp/xt/sub && cd /tmp/xt && pwd", "/tmp/xt", 0),
+    ("command -v cd", "cd", 0),
+    ("command -v sh", "/bin/sh", 0),
+    ("type cd", "cd is a shell builtin", 0),
+    ("type nonexistent_cmd_xyz 2>/dev/null", None, 1),
 )
 
 FILESYSTEM_CASES: tuple[CommandCase, ...] = (

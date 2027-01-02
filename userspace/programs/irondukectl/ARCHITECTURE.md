@@ -11,7 +11,7 @@
 ## Host vs Ring-3 Binaries
 
 - `irondukectl-host` builds directly from unmodified `external/fs/ironduke/src/irondukectl/main.cpp` for build-time image provisioning.
-- `/bin/irondukectl` builds from `src/IronDukeCtlClient.cpp` and `src/Main.cpp` as a static position-independent executable (PIE) in `ramdisk.tar`.
+- `/usr/bin/irondukectl` builds from `src/IronDukeCtlClient.cpp` and `src/Main.cpp` as a static position-independent executable (PIE) in `ramdisk.tar`.
 
 ## Exit Codes
 

@@ -35,7 +35,7 @@ TEST(ServiceManifestTest, ParsesFullHeraldManifestAndCompilesConfinement)
     const char* json = R"({
         "name": "herald",
         "version": 2,
-        "binary": "/bin/herald",
+        "binary": "/usr/bin/herald",
         "binary_sha256": "0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789abcdef",
         "pledge": ["compute", "stdio", "loopback", "fs_read"],
         "unveil": [
@@ -72,7 +72,7 @@ TEST(ServiceManifestTest, ParsesFullHeraldManifestAndCompilesConfinement)
     EXPECT_STREQ(manifest.base.name, "herald");
     EXPECT_EQ(manifest.base.version, 1U);
     EXPECT_EQ(manifest.manifestVersion, 2U);
-    EXPECT_STREQ(manifest.binaryPath, "/bin/herald");
+    EXPECT_STREQ(manifest.binaryPath, "/usr/bin/herald");
     EXPECT_TRUE(manifest.hasDigest);
     EXPECT_EQ(manifest.binaryDigest[0], 0x01U);
     EXPECT_EQ(manifest.binaryDigest[15], 0xEFU);

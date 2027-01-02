@@ -96,6 +96,7 @@ set(LIBC_PUBLIC_HEADERS
     "${CMAKE_SOURCE_DIR}/libc/include/sys/mount.h"
     "${CMAKE_SOURCE_DIR}/libc/include/sys/svc.h"
     "${CMAKE_SOURCE_DIR}/libc/src/ipc/IpcClient.hpp"
+    "${CMAKE_SOURCE_DIR}/libc/src/loader/LoaderCore.hpp"
 )
 
 function(add_libc_asm OUT_OBJ SRC_FILE)

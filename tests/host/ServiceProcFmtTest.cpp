@@ -48,7 +48,7 @@ TEST(ServiceProcFmtTest, PopulatesAndFormatsServicesSnapshotAndEmptyState)
     const char* heraldJson      = R"({
         "name": "herald",
         "version": 2,
-        "binary": "/bin/herald",
+        "binary": "/usr/bin/herald",
         "pledge": ["stdio", "loopback"],
         "service": {
             "tier": "standby",

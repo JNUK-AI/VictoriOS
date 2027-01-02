@@ -171,7 +171,7 @@ def run_badram_persistence_test(
 
 INIT_SCRIPT_CE_MIGRATE = (
     b"sleep 1\n"
-    b"/bin/hello_libc.elf || exit 1\n"
+    b"/usr/libexec/tests/hello_libc.elf || exit 1\n"
     b"date +%Y\n"
     b'echo "===PROC_BADRAM==="\n'
     b"cat /proc/edac_badram || exit 1\n"

@@ -96,7 +96,7 @@ _BASE_RAMDISK_FILES: tuple[tuple[str, bytes, int], ...] = (
         "etc/passwd",
         b"root:x:0:0:root:/root:/bin/sh\n"
         b"bin:x:1:1:bin:/bin:/bin/false\n"
-        b"daemon:x:2:2:daemon:/sbin:/bin/false\n"
+        b"daemon:x:2:2:daemon:/:/bin/false\n"
         b"nobody:x:65534:65534:nobody:/:/bin/false\n"
         b"testuser:x:1000:1000:testuser:/tmp:/bin/sh\n"
         b"testuser2:x:1001:1001:testuser2:/tmp:/bin/sh\n",
@@ -127,8 +127,8 @@ _BASE_RAMDISK_FILES: tuple[tuple[str, bytes, int], ...] = (
         b"http 80/tcp\nhttps 443/tcp\ndomain 53/udp\ndomain 53/tcp\nbabel 6696/udp\n",
         0o644,
     ),
-    ("root/.profile", b"export PATH=/bin:/usr/bin\n", 0o644),
-    ("bin/readme.txt", b"victorios userland ramdisk\n", 0o644),
+    ("root/.profile", b"export PATH=/bin:/usr/bin:/usr/local/bin\n", 0o644),
+    ("usr/libexec/tests/readme.txt", b"victorios userland ramdisk\n", 0o644),
 )
 
 
@@ -590,7 +590,7 @@ def run_posix2024_shell_suite(base_esp: pathlib.Path) -> dict[str, Any]:
 
     def make_batch_inputs(batch: list[dict[str, Any]]) -> tuple[list[tuple[str, bytes, int]], bytes, dict[str, bytes] | None]:
         extra = [(f"t/{it['id']}.sh", it["script"].encode("utf-8"), 0o755) for it in batch]
-        lines = ["export PATH=/bin:/usr/bin", "cd /tmp"]
+        lines = ["export PATH=/bin:/usr/bin:/usr/local/bin", "cd /tmp"]
         for it in batch:
             tid = it["id"]
             lines.append(f'echo "===SH24_BEGIN:{tid}==="')
@@ -650,7 +650,7 @@ def _make_xcu_batch_inputs(
         for page in sorted(man_dir.glob("*.1")):
             extra.append((f"usr/share/man/man1/{page.name}", page.read_bytes(), 0o644))
     extra.extend((f"t/{it['id']}.sh", it["script"].encode("utf-8"), 0o755) for it in batch)
-    lines = ["export PATH=/bin:/usr/bin", "cd /tmp"]
+    lines = ["export PATH=/bin:/usr/bin:/usr/local/bin", "cd /tmp"]
     for it in batch:
         tid = it["id"]
         lines.append(f'echo "===XCU_BEGIN:{tid}==="')

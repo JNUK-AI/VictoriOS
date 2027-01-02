@@ -376,7 +376,7 @@ def run_qemu_items(
     def make_batch_inputs(batch: list[dict[str, object]]):
         extra = list(shared_entries)
         extra.extend((it["tar_name"], pathlib.Path(str(it["elf_path"])).read_bytes(), 0o755) for it in batch)
-        lines = ["export LANG=en_US.utf8", "export PATH=/bin:/usr/bin", "cd /tmp"]
+        lines = ["export LANG=en_US.utf8", "export PATH=/bin:/usr/bin:/usr/local/bin", "cd /tmp"]
         for it in batch:
             tid = it["id"]
             lines.append(f'echo "{BEGIN}:{tid}==="')

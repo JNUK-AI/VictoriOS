@@ -75,6 +75,13 @@ TEST(VfsTest, NormalizesPathsMountsTarAndSupportsCreateReadWriteUnlink)
     EXPECT_GE(vfs.mountTarArchive(tar), 1U);
 
     VfsStat st {};
+    for (const char* dirPath :
+        { "/bin", "/lib", "/usr/bin", "/usr/lib", "/usr/local", "/usr/local/bin", "/usr/local/lib" }) {
+        ASSERT_EQ(vfs.stat(dirPath, st), 0LL);
+        EXPECT_EQ(st.kind, NodeKind::Directory);
+        EXPECT_EQ(st.mode, 0x1EDU);
+    }
+    EXPECT_EQ(vfs.stat("/usr/libexec/tests", st), kErrNoEnt);
     ASSERT_EQ(vfs.stat("/etc/motd", st), 0LL);
     EXPECT_EQ(st.kind, NodeKind::File);
     EXPECT_EQ(st.sizeBytes, 24ULL);

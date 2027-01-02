@@ -8,7 +8,7 @@ inline constexpr unsigned capacity = 4096U;
 /// @satisfies VICTORIOS-DIAGRAM-005
 inline constexpr unsigned edgeLimit = 16384U;
 /// Result of inserting an edge.
-/// @satisfies VICTORIOS-DIAGRAM-004
+/// @satisfies VICTORIOS-DIAGRAM-005
 enum class Link {
     added, ///< Both directions indexed.
     missingSource, ///< Unknown origin.
@@ -26,18 +26,18 @@ struct Position final {
     unsigned row {};
 };
 /// Reflexive reachability set.
-/// @satisfies VICTORIOS-DIAGRAM-006
+/// @satisfies VICTORIOS-DIAGRAM-008
 struct Reach final {
     /// Membership flags.
-    /// @satisfies VICTORIOS-DIAGRAM-006
+    /// @satisfies VICTORIOS-DIAGRAM-008
     bool seen[capacity + 1U] {};
     /// Number of distinct vertices.
-    /// @satisfies VICTORIOS-DIAGRAM-006
+    /// @satisfies VICTORIOS-DIAGRAM-008
     unsigned count {};
     /// @brief Compare membership and size.
     /// @param other Second result.
     /// @return True for identical sets.
-    /// @satisfies VICTORIOS-DIAGRAM-006
+    /// @satisfies VICTORIOS-DIAGRAM-008
     bool operator==(const Reach& other) const = default;
 };
 /// Directed graph with caller-owned storage.

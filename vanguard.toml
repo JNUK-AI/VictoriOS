@@ -22,6 +22,7 @@ extensions = [".hpp", ".cpp", ".h", ".c", ".S", ".cl"]
 tcb_files = ["verification/tcb_assumptions.md"]
 tcb_globs = ["userspace/**/verification/tcb_assumptions.md"]
 strict_tcb_paths = true
+strict_symbol_component_match = true
 tcb_path_regex = '`((?:boot|kernel|include|userspace|libc|ports)/[^`\s]+)`'
 component_model_globs = ["userspace/drivers/*/*/*", "userspace/libs/*", "userspace/programs/*"]
 
@@ -41,6 +42,9 @@ max_symbols_per_leaf = 10
 
 [traceability.exclude_under]
 userspace = ["verification", "tests"]
+
+[abi]
+forbid_unbound_abi_parts = true
 
 [[abi.enums]]
 label = "SyscallNumber"
@@ -150,6 +154,25 @@ kVdsoTimerHzOffset = ["VdsoClockData", "timerHz"]
 kVdsoWallSecBaseOffset = ["VdsoClockData", "wallSecBase"]
 kVdsoWallNsecBaseOffset = ["VdsoClockData", "wallNsecBase"]
 kVdsoWallTickBaseOffset = ["VdsoClockData", "wallTickBase"]
+
+[[abi.constants]]
+label = "SyscallErrorNumbers"
+sysml_file = "models/sysml/abi/syscalls.sysml"
+sysml_part = "SyscallErrorNumbers"
+cpp_file = "include/victorios/abi/Syscall.hpp"
+constexpr = [
+    "kErrPerm", "kErrNoEnt", "kErrSrch", "kErrIntr", "kErrIo", "kErrNoExec",
+    "kErrBadCap", "kErrChild", "kErrAgain", "kErrNoMem", "kErrPermission",
+    "kErrFault", "kErrBusy", "kErrExist", "kErrXDev", "kErrNoDev",
+    "kErrNotDir", "kErrIsDir", "kErrInvalidArg", "kErrMFile", "kErrNotTty",
+    "kErrNoSpc", "kErrSPipe", "kErrPipe", "kErrRange", "kErrDeadlk",
+    "kErrNameTooLong", "kErrNoSys", "kErrNotEmpty", "kErrLoop", "kErrNoMsg",
+    "kErrIdRm", "kErrNotSock", "kErrDestAddrReq", "kErrMsgSize",
+    "kErrNoProtoOpt", "kErrProtoNoSupport", "kErrOpNotSupp",
+    "kErrAfNoSupport", "kErrAddrInUse", "kErrAddrNotAvail",
+    "kErrNetUnreach", "kErrConnReset", "kErrIsConn", "kErrNotConn",
+    "kErrTimedOut", "kErrConnRefused", "kErrAlready", "kErrInProgress",
+]
 
 [proofs]
 smt_dirs = ["verification/smt"]
@@ -273,6 +296,7 @@ scan_roots = ["include/victorios"]
 include_regex = '^\s*#\s*include\s+"victorios/([^/]+)/[^"]+"'
 module_path_regex = '(?:^|/)include/victorios/([a-z0-9_]+)/'
 extensions = [".hpp"]
+forbid_unused_dag_edges = true
 
 [dag.library_isolation]
 lib_dir = "userspace/libs"
@@ -728,6 +752,8 @@ timeout_s = 180.0
 workers = 16
 cache = true
 require_all_glob = "tests/host/*.cpp"
+require_all_fuzz_globs = ["tests/fuzz/*.cpp", "userspace/**/verification/fuzz/*.cpp"]
+forbid_unused_fuzz_includes = true
 require_fuzz_assertions = true
 forbid_ndebug_in_sanitisers = true
 require_unsigned_overflow_sanitiser = true
@@ -1574,6 +1600,8 @@ forbid_ndebug_in_sanitisers = true
 require_unsigned_overflow_sanitiser = true
 unsigned_overflow_ignorelist = ["/usr/include/*", "/usr/lib/*"]
 forbid_unconditional_fuzz_error_accept = true
+forbid_unused_fuzz_includes = true
+require_all_fuzz_globs = []
 test_suites = []
 fuzz_targets = [
     { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
@@ -1590,6 +1618,73 @@ stdout_regex = "\\[  PASSED  \\]"
 max_wall_s = 5.0
 # Isolated per-gate peak RSS measured by Vanguard's clean-exec supervisor (~25 MB actual).
 max_rss_kb = 262144
+
+[[testing.gates]]
+id = "performance_ring0_stack_budget"
+category = "performance"
+driver = "cpp_stack_budget"
+compiler = "/usr/bin/clang++"
+timeout_s = 120.0
+forbid_dynamic_stack = true
+max_function_stack_bytes = 4096
+include_dirs = ["include", "boot/uefi", "kernel", "libc/include"]
+flags = [
+    "-std=c++23",
+    "-O2",
+    "--target=x86_64-unknown-none-elf",
+    "-ffreestanding",
+    "-fno-exceptions",
+    "-fno-rtti",
+    "-fno-stack-protector",
+    "-mno-red-zone",
+]
+stack_overrides = { mlDsa65Verify = 8192, verifyComputeRow = 4608, prepareM6Ensemble = 6144, setupForkChildAddressSpace = 6144, populateVoted = 6144, populateClosed = 6144, reclaimPendingAddressSpaces = 4608 }
+stack_sources = [
+    "boot/uefi/EfiMain.cpp",
+    "boot/uefi/EfiPaging.cpp",
+    "boot/uefi/EfiPreScan.cpp",
+    "boot/uefi/EfiVerifiedBoot.cpp",
+    "kernel/KernelBlkStandby.cpp",
+    "kernel/KernelBootServers.cpp",
+    "kernel/KernelDeviceSyscall.cpp",
+    "kernel/KernelEdac.cpp",
+    "kernel/KernelEdacBootRo.cpp",
+    "kernel/KernelEdacScrub.cpp",
+    "kernel/KernelExec.cpp",
+    "kernel/KernelFaultInject.cpp",
+    "kernel/KernelFork.cpp",
+    "kernel/KernelFutex.cpp",
+    "kernel/KernelIpc.cpp",
+    "kernel/KernelIrq.cpp",
+    "kernel/KernelM6.cpp",
+    "kernel/KernelM6Setup.cpp",
+    "kernel/KernelMain.cpp",
+    "kernel/KernelMm.cpp",
+    "kernel/KernelMmSyscalls.cpp",
+    "kernel/KernelPlatformDevices.cpp",
+    "kernel/KernelPlatformIrqRas.cpp",
+    "kernel/KernelPledge.cpp",
+    "kernel/KernelRedundancy.cpp",
+    "kernel/KernelSched.cpp",
+    "kernel/KernelSecureExec.cpp",
+    "kernel/KernelSecurityAudit.cpp",
+    "kernel/KernelSharedMm.cpp",
+    "kernel/KernelSignal.cpp",
+    "kernel/KernelSmp.cpp",
+    "kernel/KernelStandby.cpp",
+    "kernel/KernelSyscall.cpp",
+    "kernel/KernelThreadLifecycle.cpp",
+    "kernel/KernelTimerSignal.cpp",
+    "kernel/KernelVotedIpc.cpp",
+    "kernel/KernelVotedIpcLifecycle.cpp",
+    "kernel/KernelVotedPosix.cpp",
+    "kernel/KernelVotedPosixLifecycle.cpp",
+    "kernel/KernelVotedPosixReplay.cpp",
+    "kernel/KernelVotedVfs.cpp",
+    "kernel/KernelVotedVfsLifecycle.cpp",
+    "kernel/KernelVotedVfsOutbound.cpp",
+    "kernel/MemoryOps.cpp",
+]
 
 [[testing.gates]]
 id = "security_static_scan"
@@ -1652,7 +1747,7 @@ entrypoint = "tools/run_qemu.py"
 id = "accessibility_svg_diagrams"
 category = "accessibility"
 driver = "svg_accessibility"
-svg_roots = ["docs/assets"]
+svg_roots = ["docs/assets", "docs/reports/commits/figures", "userspace"]
 require_aria = true
 check_cvd = true
 min_font_px = 10.5

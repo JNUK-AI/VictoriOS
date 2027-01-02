@@ -96,7 +96,7 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 /// @brief Run a bytecode batch and return zero on success.
-/// @satisfies VICTORIOS-WSBC-131
+/// @satisfies VICTORIOS-WSBC-136
 /// @param input Input.
 /// @param output Output.
 /// @param diagnostic Diagnostic.

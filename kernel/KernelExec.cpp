@@ -706,7 +706,7 @@ bool isPosixServerThread(const victorios::sched::ThreadControlBlock* cur) noexce
 /// @param st Kernel global state reference.
 /// @param prepared Staged address space descriptor.
 /// @return Zero to continue committing, or negative kernel errno.
-/// @satisfies VICTORIOS-ELF-003-02
+/// @satisfies VICTORIOS-ELF-001-18
 static int64_t checkPreparedExecAllowed(
     const victorios::sched::ThreadControlBlock* cur, KernelState& st, const PreparedExecImage& prepared) noexcept
 {

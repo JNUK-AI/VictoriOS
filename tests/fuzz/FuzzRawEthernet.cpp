@@ -1,6 +1,5 @@
 #include "victorios/net/NetFilter.hpp"
 #include "victorios/net/NetIpUdp.hpp"
-#include "victorios/net/NetSynCookie.hpp"
 #include "victorios/net/NetTcpEngine.hpp"
 #include "victorios/net/NicShmRing.hpp"
 

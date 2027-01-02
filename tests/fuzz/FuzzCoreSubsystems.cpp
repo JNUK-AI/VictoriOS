@@ -18,7 +18,6 @@
 #include "victorios/sys/DispatchGuards.hpp"
 #include "victorios/sys/ForwardSecureAudit.hpp"
 #include "victorios/sys/PollBatchOps.hpp"
-#include "victorios/sys/SimplexWorkerSupervisor.hpp"
 #include "victorios/sys/VotedSecurityGate.hpp"
 
 #include <assert.h>

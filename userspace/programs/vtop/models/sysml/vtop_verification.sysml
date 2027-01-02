@@ -77,7 +77,7 @@ package VtopVerification {
             subsystem = "vtop";
             status = "verified";
             targetPhase = "Phase 3";
-            component = "userspace/programs/vtop/src/ReliabilityParser.cpp, userspace/programs/vtop/src/RasParser.cpp";
+            component = "userspace/programs/vtop/include/vtop/TelemetryTypes.hpp, userspace/programs/vtop/src/ReliabilityParser.cpp, userspace/programs/vtop/src/RasParser.cpp";
             smtProof = "userspace/programs/vtop/verification/smt/telemetry_bounds_proof.py";
             bmcProof = "";
             tlaModel = "";
@@ -127,7 +127,7 @@ package VtopVerification {
             subsystem = "vtop";
             status = "verified";
             targetPhase = "Phase 3";
-            component = "userspace/programs/vtop/src/StorageParser.cpp, userspace/programs/vtop/src/NetworkParser.cpp, userspace/programs/vtop/src/GpuParser.cpp, userspace/programs/vtop/src/TelemetryReader.cpp";
+            component = "userspace/programs/vtop/include/vtop/TelemetryTypes.hpp, userspace/programs/vtop/include/vtop/TelemetryReader.hpp, userspace/programs/vtop/src/StorageParser.cpp, userspace/programs/vtop/src/NetworkParser.cpp, userspace/programs/vtop/src/GpuParser.cpp, userspace/programs/vtop/src/TelemetryReader.cpp";
             smtProof = "userspace/programs/vtop/verification/smt/domain_isolation_proof.py";
             bmcProof = "";
             tlaModel = "";
@@ -278,7 +278,7 @@ package VtopVerification {
             subsystem = "vtop";
             status = "verified";
             targetPhase = "Phase 3";
-            component = "userspace/programs/vtop/src/ProcessModel.cpp, userspace/programs/vtop/src/MetricHistory.cpp";
+            component = "userspace/programs/vtop/include/vtop/MetricsTypes.hpp, userspace/programs/vtop/src/ProcessModel.cpp, userspace/programs/vtop/src/MetricHistory.cpp";
             smtProof = "userspace/programs/vtop/verification/smt/metrics_invariants_proof.py";
             bmcProof = "";
             tlaModel = "";
@@ -395,7 +395,7 @@ package VtopVerification {
             subsystem = "vtop";
             status = "runtime";
             targetPhase = "Phase 3";
-            component = "userspace/programs/vtop/include/vtop/AlertFormatter.hpp, userspace/programs/vtop/src/DashboardView.cpp, userspace/programs/vtop/src/AlertFormatter.cpp";
+            component = "userspace/programs/vtop/include/vtop/DashboardView.hpp, userspace/programs/vtop/include/vtop/AlertFormatter.hpp, userspace/programs/vtop/src/DashboardView.cpp, userspace/programs/vtop/src/AlertFormatter.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "";
@@ -512,7 +512,7 @@ package VtopVerification {
             subsystem = "vtop";
             status = "verified";
             targetPhase = "Phase 3";
-            component = "userspace/programs/vtop/include/vtop/InteractionController.hpp, userspace/programs/vtop/src/InteractionController.cpp, userspace/programs/vtop/src/ProcessSignaller.cpp";
+            component = "userspace/programs/vtop/include/vtop/DashboardView.hpp, userspace/programs/vtop/include/vtop/InteractionController.hpp, userspace/programs/vtop/src/InteractionController.cpp, userspace/programs/vtop/src/ProcessSignaller.cpp";
             smtProof = "";
             bmcProof = "";
             tlaModel = "userspace/programs/vtop/verification/tla/InteractionSafety.tla";

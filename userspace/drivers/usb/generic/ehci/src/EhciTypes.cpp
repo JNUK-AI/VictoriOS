@@ -61,7 +61,7 @@ bool isValidEhciDma(uint64_t dmaPhys, size_t byteCount, uint32_t hccParams) noex
 /// @brief Validate `EHCI` endpoint field ranges and speed-specific rules.
 /// @param cfg Candidate endpoint characteristics descriptor.
 /// @return True when every field satisfies `EHCI` `QH` constraints.
-/// @satisfies VICTORIOS-DRV-EHCI-002-09
+/// @satisfies VICTORIOS-DRV-EHCI-002-05
 static bool isValidEhciEndpointConfig(const EhciEndpointConfig& cfg) noexcept
 {
     const bool basicOk = (cfg.deviceAddr <= 127U) && (cfg.endpointNum <= 15U) && (cfg.speed <= 2U)
@@ -100,7 +100,7 @@ bool encodeEhciQhEndpoint(
 /// @param byteCount Non-zero transfer byte length.
 /// @param ac64 True when the controller advertises `HCCPARAMS.AC64`.
 /// @return True when the range fits without overflow or 32-bit truncation.
-/// @satisfies VICTORIOS-DRV-EHCI-002-09
+/// @satisfies VICTORIOS-DRV-EHCI-002-05
 static bool isEhciQtdRangeValid(uint64_t bufPhys, uint32_t byteCount, bool ac64) noexcept
 {
     const uint64_t maxBytes = (4096ULL - (bufPhys & 0xFFFULL)) + (4ULL * 4096ULL);

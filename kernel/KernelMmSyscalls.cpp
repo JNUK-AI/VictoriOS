@@ -282,7 +282,7 @@ bool dispatchMmAuxSyscall(
 } // namespace
 
 /// @brief Reserve an aligned virtual mapping range under `signalLock`.
-/// @satisfies VICTORIOS-MM-002-05
+/// @satisfies VICTORIOS-MM-002-08
 int64_t reserveUserMappingRange(victorios::sched::ThreadControlBlock* cur, uint64_t alignedBytes, uint64_t& virtBase,
     uint64_t existingBytes) noexcept
 {
@@ -338,7 +338,7 @@ static void evictUnreferencedPml4Unlocked(uint64_t pml4) noexcept
 }
 
 /// @brief Queue a user `PML4` for deferred reclamation, evicting one unreferenced slot when full.
-/// @satisfies VICTORIOS-MM-002-07
+/// @satisfies VICTORIOS-MM-002-08
 void enqueueDestroyPml4Unlocked(uint64_t pml4) noexcept
 {
     KernelState& st = kernelState();
@@ -362,7 +362,7 @@ void enqueueDestroyPml4Unlocked(uint64_t pml4) noexcept
 }
 
 /// @brief Queue a user `PML4` for deferred reclamation under `signalLock`.
-/// @satisfies VICTORIOS-MM-002-07
+/// @satisfies VICTORIOS-MM-002-08
 void enqueueDestroyPml4(uint64_t pml4) noexcept
 {
     victorios::smp::ScopedLockGuard sigGuard(kernelState().signalLock);

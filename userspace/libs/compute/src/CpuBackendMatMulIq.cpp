@@ -27,7 +27,7 @@ namespace {
 /// @param[in] den Non-zero divisor value.
 /// @return Ceiling quotient of `num / den`.
 /// @throws None (noexcept).
-/// @satisfies COMP-001-07
+/// @satisfies COMP-002-05
 [[nodiscard]] constexpr std::size_t ceilDiv(std::size_t num, std::size_t den) noexcept
 {
     return (num / den) + (((num % den) != 0U) ? 1U : 0U);

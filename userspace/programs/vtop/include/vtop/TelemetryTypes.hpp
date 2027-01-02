@@ -17,7 +17,7 @@ inline constexpr std::size_t kMaxProcFileBytes = 65536U;
 inline constexpr std::size_t kMaxCpuCores = 64U;
 
 /// @brief Maximum number of active processes scanned per tick.
-/// @satisfies VTOP-001-02
+/// @satisfies VTOP-011-02
 inline constexpr std::size_t kMaxProcesses = 4096U;
 
 /// @brief Maximum number of block storage devices parsed from `/proc/diskstats`.

@@ -83,12 +83,12 @@ struct MoeGroupedKernels {
     return res;
 }
 
-/// @brief Computes required column alignment for grouped MoE matmul (`OCL-005-27`).
+/// @brief Computes required column alignment for grouped MoE matmul (`OCL-003-07`).
 /// @param[in] weightType GGUF tensor quantisation type.
 /// @param[in] useDedup `true` when CSR-deduplicated kernel is selected.
 /// @return Required column multiple (`32`, `64`, or `256`).
 /// @throws None (noexcept).
-/// @satisfies OCL-005-27
+/// @satisfies OCL-003-07
 [[nodiscard]] std::size_t groupedColAlign(gguf::TensorType weightType, bool useDedup) noexcept
 {
     if (isSmallQblockType(weightType)) {
@@ -137,7 +137,7 @@ struct MoeGroupedKernels {
 /// @param[in] activeCount Active token-expert slot count.
 /// @return Global work-items along dimension 0.
 /// @throws None (noexcept).
-/// @satisfies OCL-005-28
+/// @satisfies OCL-003-18
 [[nodiscard]] std::size_t groupedLaunchGrid(
     bool useDedup, std::size_t rows, std::size_t numExperts, std::size_t activeCount) noexcept
 {
@@ -604,8 +604,8 @@ std::expected<void, compute::ErrorCode> OpenCLBackend::moeBuildExpertSchedule(co
     return launch1DWithLocal(m_kMoeBuildSchedule, 256, 256);
 }
 
-/// @brief Optional tiered host/remap arguments for grouped MoE kernels (`OCL-005-28`).
-/// @satisfies OCL-005-28
+/// @brief Optional tiered host/remap arguments for grouped MoE kernels (`OCL-003-30`).
+/// @satisfies OCL-003-30
 struct TieredGroupedHandles {
     ClMem host0 { nullptr }; ///< Host-mapped weights (or gate weights for SwiGLU).
     ClMem host1 { nullptr }; ///< Host-mapped up weights for SwiGLU.
@@ -621,7 +621,7 @@ struct TieredGroupedHandles {
 /// @param[in] isSwiGlu `true` for SwiGLU (`gate_host, up_host, remap, mode`), `false` for matmul.
 /// @return `true` when all arguments are bound.
 /// @throws None (noexcept).
-/// @satisfies OCL-005-28
+/// @satisfies OCL-003-30
 [[nodiscard]] bool bindTieredGroupedTail(
     const ApiTable& api, ClKernel kernel, unsigned int tailIdx, const TieredGroupedHandles& th, bool isSwiGlu) noexcept
 {
@@ -635,7 +635,7 @@ struct TieredGroupedHandles {
 /// @param[in] isTiered `true` when `params.expertRemap` is valid.
 /// @return Empty expected on success, or `ErrorCode`.
 /// @throws None (noexcept).
-/// @satisfies OCL-005-28
+/// @satisfies OCL-003-30
 [[nodiscard]] std::expected<void, compute::ErrorCode> fallbackGroupedSwiGlu(
     OpenCLBackend& backend, const compute::MoeGroupedFusedSwiGluParams& params, bool isTiered) noexcept
 {
@@ -653,7 +653,7 @@ struct TieredGroupedHandles {
 /// @param[in] isTiered `true` when `params.expertRemap` is valid.
 /// @return Empty expected on success, or `ErrorCode`.
 /// @throws None (noexcept).
-/// @satisfies OCL-005-28
+/// @satisfies OCL-003-30
 [[nodiscard]] std::expected<void, compute::ErrorCode> fallbackGroupedMatMul(OpenCLBackend& backend,
     const compute::MoeGroupedMatMulParams& params, std::size_t groupSize, bool isTiered) noexcept
 {
@@ -672,7 +672,7 @@ struct TieredGroupedHandles {
 /// @param[in,out] th Output handles updated on tiered mode.
 /// @return Empty expected on success, or `ErrorCode`.
 /// @throws None (noexcept).
-/// @satisfies OCL-005-28
+/// @satisfies OCL-003-30
 template <typename RequireFn>
 [[nodiscard]] std::expected<void, compute::ErrorCode> resolveTieredHandles(const RequireFn& requireFn,
     std::array<compute::BufferId, 3> ids, std::size_t numExperts, TieredGroupedHandles& th) noexcept

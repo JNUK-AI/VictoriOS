@@ -121,7 +121,7 @@ std::string sanitiseCmdline(std::string_view raw)
 /// @brief Parse numeric accounting fields `4..24` from `/proc/<pid>/stat`.
 /// @param iss Stream positioned immediately after the process state token.
 /// @param out Sample record updated in place.
-/// @satisfies VTOP-003-01
+/// @satisfies VTOP-001-02
 void scanPidStatNumericFields(std::istringstream& iss, ProcessSample& out)
 {
     std::string field {};

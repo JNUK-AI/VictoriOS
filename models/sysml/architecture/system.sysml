@@ -98,7 +98,6 @@ package VictoriosArchitecture {
         part syscallAbi : SyscallAbiConstants;
         part vdsoAbi : VdsoAbiConstants;
         part syscalls : SyscallNumbers;
-        part plannedSyscalls : PlannedPhase4Syscalls;
         part errnoAbi : SyscallErrorNumbers;
         action apBootstrap : ApBootstrapSequence;
         action tlbShootdown : TlbShootdownProtocol;
@@ -284,7 +283,7 @@ package VictoriosArchitecture {
         attribute sysDeps : String = "abi, arch, crypto, ipc, mm, sched, types";
         attribute fsDeps : String = "abi, crypto, mm, sys, types";
         attribute netDeps : String = "abi, crypto, sys, types";
-        attribute tlsDeps : String = "abi, crypto, net, sys, types";
+        attribute tlsDeps : String = "crypto, types";
         attribute elfDeps : String = "abi, crypto, fs, mm, sched, sys, types";
     }
 

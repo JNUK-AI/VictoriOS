@@ -625,7 +625,7 @@ static void reinitHardwareAfterPromote(DriverContext& ctx) noexcept
 
 /// @brief Refresh the kernel redundancy heartbeat and return the recommended idle receive timeout.
 /// @return Receive timeout in scheduler ticks, or `0` when unmanaged.
-/// @satisfies VICTORIOS-REDUND-003-02
+/// @satisfies VICTORIOS-REDUND-004-09
 static uint64_t refreshDriverHeartbeat() noexcept
 {
     const int64_t wakeTicks = victorios::user::sysRedundancyHeartbeat();

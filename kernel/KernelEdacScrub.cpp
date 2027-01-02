@@ -20,7 +20,7 @@ inline constexpr int32_t kSigBusMceErrAr = 4;
 /// @param outOldPhys Expected backing physical frame address.
 /// @param outOrigFlags Receives original leaf PTE flags before write protection.
 /// @return True when write-protected and marked `resealing`.
-/// @satisfies VICTORIOS-EDAC-005-02
+/// @satisfies VICTORIOS-REDUND-005-07
 static bool writeProtectMigrationSlotLocked(
     size_t slotIdx, uint64_t outPml4, uint64_t outVirt, uint64_t outOldPhys, uint64_t& outOrigFlags) noexcept
 {

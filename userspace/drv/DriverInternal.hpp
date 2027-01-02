@@ -52,7 +52,7 @@ struct Ring3RtcPortIo {
 };
 
 /// @brief Ring-3 port `I/O` adapter routing `PS/2` ports `0x60` and `0x64` to separate capabilities.
-/// @satisfies VICTORIOS-VTY-004-01
+/// @satisfies VICTORIOS-SRV-DRV-001-08
 struct Ring3Ps2PortIo {
     /// @brief Capability slot granting access solely to `PS/2` data port `0x60`.
     static inline constexpr uint32_t kDataCapSlot = 7U;

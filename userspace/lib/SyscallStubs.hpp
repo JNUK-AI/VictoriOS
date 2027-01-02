@@ -423,7 +423,7 @@ inline int64_t sysGetTicks() noexcept
 /// @brief Query read-only software `EDAC` telemetry counters from the microkernel.
 /// @param out Destination `EdacTelemetry` buffer pointer.
 /// @return Zero on success, or negative kernel errno.
-/// @satisfies VICTORIOS-EDAC-003-02
+/// @satisfies VICTORIOS-ABI-001-19
 inline int64_t sysEdacInfo(victorios::abi::EdacTelemetry* out) noexcept
 {
     return rawSyscall3(
@@ -434,7 +434,7 @@ inline int64_t sysEdacInfo(victorios::abi::EdacTelemetry* out) noexcept
 /// @param out Destination array of 64-bit physical frame addresses.
 /// @param maxCount Maximum number of addresses to copy into `out`.
 /// @return Count of copied addresses on success, or negative kernel errno.
-/// @satisfies VICTORIOS-EDAC-004-04
+/// @satisfies VICTORIOS-ABI-001-19
 inline int64_t sysEdacBadFrames(uint64_t* out, uint64_t maxCount) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::EdacInfo),
@@ -446,7 +446,7 @@ inline int64_t sysEdacBadFrames(uint64_t* out, uint64_t maxCount) noexcept
 /// @param outMsg Valid pointer receiving the delivered IpcMessage payload.
 /// @param timeoutTicks Receive deadline in ticks (`0` blocks indefinitely).
 /// @return Zero on delivery, `kErrTimedOut` on expiry, or a negative errno code.
-/// @satisfies VICTORIOS-REDUND-003-02
+/// @satisfies VICTORIOS-ABI-001-19
 inline int64_t sysIpcReceiveTimeout(
     uint32_t capSlot, victorios::ipc::IpcMessage* outMsg, uint64_t timeoutTicks) noexcept
 {
@@ -457,7 +457,7 @@ inline int64_t sysIpcReceiveTimeout(
 /// @brief Query read-only `(V, K, S)` redundancy telemetry counters from the microkernel.
 /// @param out Destination `RedundancyTelemetry` buffer pointer.
 /// @return Zero on success, or negative kernel errno.
-/// @satisfies VICTORIOS-REDUND-003-02
+/// @satisfies VICTORIOS-ABI-001-19
 inline int64_t sysRedundancyInfo(victorios::abi::RedundancyTelemetry* out) noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::RedundancyInfo),
@@ -466,7 +466,7 @@ inline int64_t sysRedundancyInfo(victorios::abi::RedundancyTelemetry* out) noexc
 
 /// @brief Refresh the calling replica's kernel redundancy heartbeat and return recommended idle wait ticks.
 /// @return Recommended idle receive timeout in ticks, `0` when unmanaged, or negative errno.
-/// @satisfies VICTORIOS-REDUND-003-02
+/// @satisfies VICTORIOS-ABI-001-19
 inline int64_t sysRedundancyHeartbeat() noexcept
 {
     return rawSyscall3(static_cast<uint64_t>(victorios::abi::SyscallNumber::RedundancyHeartbeat), 0ULL, 0ULL, 0ULL);

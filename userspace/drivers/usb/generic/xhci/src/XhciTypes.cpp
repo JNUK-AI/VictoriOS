@@ -90,7 +90,7 @@ uint16_t decodeMaxScratchpadBuffers(uint32_t hcsParams2) noexcept
 /// @param requiredCount Required count decoded from `HCSPARAMS2`.
 /// @param hccParams1 Raw `HCCPARAMS1` register word.
 /// @return True when both ranges are non-zero, aligned, overflow-free, and addressable.
-/// @satisfies VICTORIOS-DRV-XHCI-002-08
+/// @satisfies VICTORIOS-DRV-XHCI-001-04
 static bool isScratchpadRangeValid(const XhciScratchpadPool& pool, uint16_t requiredCount, uint32_t hccParams1) noexcept
 {
     if ((pool.arrayPhys == 0ULL) || ((pool.arrayPhys & 0x3FULL) != 0ULL))

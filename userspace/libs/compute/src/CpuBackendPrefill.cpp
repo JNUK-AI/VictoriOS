@@ -629,7 +629,7 @@ namespace {
 /// @param[in] maxValidPos Exclusive upper bound of valid KV cache positions.
 /// @return `std::nullopt` when valid, or an `ErrorCode` describing the failure.
 /// @throws None (noexcept).
-/// @satisfies COMP-002-05
+/// @satisfies COMP-003-09
 [[nodiscard]] std::optional<ErrorCode> validateSparseTokenIndices(
     const std::uint32_t* tokIdx, std::size_t count, std::size_t maxSelected, std::size_t maxValidPos) noexcept
 {

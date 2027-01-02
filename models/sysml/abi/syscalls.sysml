@@ -93,11 +93,6 @@ package VictoriosSyscallAbi {
         attribute Pledge : Integer = 64;
     }
 
-    part def PlannedPhase4Syscalls {
-        doc /* Tracking note for POSIX.1-2024 Phase 4 syscalls migrated into SyscallNumbers. */
-        attribute kCompletedPhase4Syscalls : Integer = 1;
-    }
-
     part def SyscallErrorNumbers {
         doc /* Negative errno ABI values matching libc/include/errno.h (including kErrMsgSize = -90 for -EMSGSIZE). */
         attribute kErrPerm : Integer = -1;

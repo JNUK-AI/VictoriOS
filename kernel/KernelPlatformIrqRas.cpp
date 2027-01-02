@@ -5,7 +5,7 @@
 namespace victorios::kernel {
 
 /// @brief Return singleton mutable platform device probe state.
-/// @satisfies VICTORIOS-SMP-001-26
+/// @satisfies VICTORIOS-SMP-001-29
 PlatformDeviceState& platformState() noexcept
 {
     static PlatformDeviceState state {};
@@ -219,13 +219,13 @@ bool revokeDrvPlatformCaps(victorios::ipc::CNode& cnode) noexcept
 }
 
 /// @brief Atomic guard ensuring one CPU logs and broadcasts halt during fatal `#MC`.
-/// @satisfies VICTORIOS-SMP-001-25
+/// @satisfies VICTORIOS-SMP-001-29
 // misra-cpp23-exempt: MISRA-M23-015 (constexpr-cpp23) - atomic cross-CPU panic serialisation guard
 static uint32_t g_mceFatalClaimed = 0U;
 
 /// @brief Broadcast `kVectorIpiHalt` to every online peer CPU during a fatal `#MC`.
 /// @param st Active global kernel state.
-/// @satisfies VICTORIOS-SMP-001-25
+/// @satisfies VICTORIOS-SMP-001-30
 static void haltPeerCpusForMce(const KernelState& st) noexcept
 {
     const uint32_t selfCpu = currentCpuId();
@@ -238,7 +238,7 @@ static void haltPeerCpusForMce(const KernelState& st) noexcept
 
 /// @brief Print decoded primary `#MC` fault metadata.
 /// @param summary Completed `MCA` bank scan summary.
-/// @satisfies VICTORIOS-SMP-001-25
+/// @satisfies VICTORIOS-SMP-001-30
 static void printMcaSummary(const victorios::arch::x86_64::McaScanSummary& summary) noexcept
 {
     g_console.writeString("[VICTORIOS] #MC bank=");
@@ -254,9 +254,27 @@ static void printMcaSummary(const victorios::arch::x86_64::McaScanSummary& summa
     g_console.writeString("\n");
 }
 
+/// @brief Yield briefly on broadcast `#MC` peers lacking a primary error code so the faulting CPU logs first.
+/// @param summary Completed `MCA` bank scan summary for the current CPU.
+/// @param hasBanks True when at least one valid `MCA` bank was found.
+/// @satisfies VICTORIOS-SMP-001-30
+static void yieldBroadcastMcePeer(const victorios::arch::x86_64::McaScanSummary& summary, bool hasBanks) noexcept
+{
+    const bool hasPrimary = hasBanks && ((summary.firstFault.mcaCode != 0U) || (summary.firstFault.modelCode != 0U));
+    if (hasPrimary) {
+        return;
+    }
+    for (uint32_t spin = 0U; spin < 65536U; ++spin) {
+        if (__atomic_load_n(&g_mceFatalClaimed, __ATOMIC_ACQUIRE) != 0U) {
+            haltForever();
+        }
+        asm volatile("pause");
+    }
+}
+
 /// @brief Handle `#MC` safely, resuming corrected errors or halting peers on fatal faults.
 /// @return True when a corrected `#MC` was cleared and execution can resume.
-/// @satisfies VICTORIOS-SMP-001-25
+/// @satisfies VICTORIOS-SMP-001-30
 bool handleMachineCheckException() noexcept
 {
     const KernelState& st = kernelState();
@@ -268,6 +286,7 @@ bool handleMachineCheckException() noexcept
         victorios::arch::x86_64::clearCorrectedMcaBanks<victorios::arch::x86_64::X86McaMsr>(summary.bankCount);
         return true;
     }
+    yieldBroadcastMcePeer(summary, hasBanks);
     if (__atomic_exchange_n(&g_mceFatalClaimed, 1U, __ATOMIC_ACQ_REL) != 0U) {
         haltForever();
     }

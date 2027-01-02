@@ -32,12 +32,14 @@ def _prove_bars_and_pte() -> z3.BoolRef:
     valid_bar0 = z3.And((bar0 & 1) == 0, (bar0 & 0xFFFFF0) == 0, bar0 != 0)
     prove("gk107gl_bar0_16mb_aligned", z3.Implies(valid_bar0, ((bar0 & 0xFFFFFFF0) & 0xFFFFFF) == 0))
 
-    bar1 = z3.BitVec("bar1", 64)
-    valid_bar1 = z3.And((bar1 & 0x7FFFFFF) == 0, bar1 != 0)
+    raw_bar1 = z3.BitVec("raw_bar1", 64)
+    bar1 = raw_bar1 & ~z3.BitVecVal(0xF, 64)
+    valid_bar1 = z3.And((raw_bar1 & 1) == 0, (raw_bar1 & 0x7FFFFF0) == 0, bar1 != 0)
     prove("gk107gl_bar1_128mb_aligned", z3.Implies(valid_bar1, (bar1 & 0x7FFFFFF) == 0))
 
-    bar3 = z3.BitVec("bar3", 64)
-    valid_bar3 = z3.And((bar3 & 0x1FFFFFF) == 0, bar3 != 0)
+    raw_bar3 = z3.BitVec("raw_bar3", 64)
+    bar3 = raw_bar3 & ~z3.BitVecVal(0xF, 64)
+    valid_bar3 = z3.And((raw_bar3 & 1) == 0, (raw_bar3 & 0x1FFFFF0) == 0, bar3 != 0)
     prove("gk107gl_bar3_32mb_aligned", z3.Implies(valid_bar3, (bar3 & 0x1FFFFFF) == 0))
 
     phys = z3.BitVec("phys", 64)
@@ -53,9 +55,9 @@ def _prove_bars_and_pte() -> z3.BoolRef:
         valid_bar0,
         bar0 == z3.BitVecVal(0xFA000000, 32),
         valid_bar1,
-        bar1 == z3.BitVecVal(0xC8000000, 64),
+        raw_bar1 == z3.BitVecVal(0xC800000C, 64),
         valid_bar3,
-        bar3 == z3.BitVecVal(0xD0000000, 64),
+        raw_bar3 == z3.BitVecVal(0xD000000C, 64),
     )
 
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "KernelInternal.hpp"
+
 #include "victorios/ipc/PlatformProtocol.hpp"
 
 namespace victorios::kernel {

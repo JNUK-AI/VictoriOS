@@ -61,10 +61,18 @@ def main() -> int:
 
     op = z3.Int("op")
     payload = z3.Int("payload")
-    ctl_valid = z3.And(op >= 0x701, op <= 0x7FF, payload >= 0, payload <= 7848)
+    ctl_valid = z3.And(
+        payload >= 0,
+        payload <= 7848,
+        z3.Or(z3.And(op >= 0x701, op <= 0x70F), op == 0x7FF),
+    )
     prove(
-        "ctl_op_and_payload_bounded",
-        z3.Implies(ctl_valid, z3.And(op >= 0x701, op <= 0x7FF, payload <= 7848)),
+        "ctl_frame_fits_8192b_shared_ipc",
+        z3.Implies(ctl_valid, 32 + payload <= 8192),
+    )
+    prove(
+        "ctl_unassigned_op_gap_rejected",
+        z3.Implies(z3.And(op >= 0x710, op <= 0x7FE), z3.Not(ctl_valid)),
     )
 
     err_code = z3.Int("err_code")

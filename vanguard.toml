@@ -24,6 +24,7 @@ tcb_globs = ["userspace/**/verification/tcb_assumptions.md"]
 strict_tcb_paths = true
 tcb_path_regex = '`((?:boot|kernel|include|userspace|libc|ports)/[^`\s]+)`'
 component_model_globs = ["userspace/drivers/*/*/*", "userspace/libs/*", "userspace/programs/*"]
+verify_normative_uris = true
 
 [granularity]
 enabled = true
@@ -235,6 +236,9 @@ tla_timeout_s = 300
 bmc_max_mem_mb = 6144
 bmc_timeout_s = 300
 forbid_no_unwinding_assertions = true
+forbid_smt_inline_tautology = true
+require_bmc_overflow_checks = true
+bmc_overflow_waivers = []
 unwinding_waivers = []
 workers = 12
 tla_workers = 4
@@ -751,6 +755,7 @@ unsigned_overflow_ignorelist = [
 ]
 require_stateful_differential_fuzz = true
 forbid_unconditional_fuzz_error_accept = true
+forbid_unused_fuzz_includes = true
 min_stateful_fuzz_runs = 5000
 include_dirs = [
     "include",
@@ -798,6 +803,23 @@ kind = "stateful_differential"
 source = "tests/fuzz/FuzzCoreSubsystems.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+required_symbols = [
+    "HeapAllocator",
+    "Ext2Fs",
+    "NetStack",
+    "Vt100Terminal",
+    "Ps2ScancodeDecoder",
+    "ThreadAtExitRegistryImpl",
+    "Ps2MouseDecoder",
+    "InputEventQueue",
+    "ExternalMountTable",
+    "UserQuarantineRing",
+    "SimplexSlot",
+    "resetVoteRound",
+    "submitPolicyVote",
+    "commitQuorumMutation",
+    "appendAuditRecord",
+]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_crypto"
@@ -877,6 +899,17 @@ kind = "stateful_differential"
 source = "tests/fuzz/FuzzIronDukeBridge.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+required_symbols = [
+    "IronDukeHandleTable",
+    "allocate",
+    "addRef",
+    "release",
+    "markAllDisconnected",
+    "lookup",
+    "isValidIronDukeCtlOp",
+    "translateIronDukeDispatchError",
+    "matchIronDukeMount",
+]
 
 [[sanitisers.fuzz_targets]]
 name = "fuzz_vsh"
@@ -1579,10 +1612,11 @@ forbid_ndebug_in_sanitisers = true
 require_unsigned_overflow_sanitiser = true
 unsigned_overflow_ignorelist = ["/usr/include/*", "/usr/lib/*", "*/include/c++/*"]
 forbid_unconditional_fuzz_error_accept = true
+forbid_unused_fuzz_includes = true
 test_suites = []
 fuzz_targets = [
     { name = "fuzz_parsers", source = "tests/fuzz/FuzzParsers.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=1000", "-max_len=512", "-close_fd_mask=3"] },
-    { name = "fuzz_core_subsystems", kind = "stateful_differential", source = "tests/fuzz/FuzzCoreSubsystems.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"] },
+    { name = "fuzz_core_subsystems", kind = "stateful_differential", source = "tests/fuzz/FuzzCoreSubsystems.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"], required_symbols = ["HeapAllocator", "Ext2Fs", "NetStack", "Vt100Terminal", "Ps2ScancodeDecoder", "ThreadAtExitRegistryImpl", "Ps2MouseDecoder", "InputEventQueue", "ExternalMountTable", "UserQuarantineRing", "SimplexSlot", "resetVoteRound", "submitPolicyVote", "commitQuorumMutation", "appendAuditRecord"] },
     { name = "fuzz_crypto", source = "tests/fuzz/FuzzCrypto.cpp", flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"], run_args = ["-runs=5000", "-max_len=1280", "-close_fd_mask=3"] },
 ]
 
@@ -1814,6 +1848,13 @@ enforce_clang_thread_safety = true
 forbid_overflow_prone_ceil_div = true
 forbid_lossy_status_collapse = true
 forbid_inclusive_span_overflow = true
+check_header_self_containment = true
+forbid_sentinel_only_enum_check = true
+forbid_self_referential_implicit_copy = true
+forbid_null_ptr_positive_count_ok = true
+forbid_simulated_probe_bypass = true
+forbid_unchecked_member_array_loop = true
+forbid_mutable_validated_accessor = true
 extra_cpp23_features = ["best-effort-cleanup"]
 enforce_namespace_matches_directory = true
 namespace_root_prefix = ""

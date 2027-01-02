@@ -30,7 +30,7 @@ def check_sat(name: str, expr: z3.BoolRef) -> None:
 def _prove_bar_and_cmd() -> z3.BoolRef:
     raw_bar = z3.BitVec("raw_bar", 32)
     base = raw_bar & z3.BitVecVal(0xFFFFFFF0, 32)
-    valid = z3.And((raw_bar & 1) == 0, base != 0, (base & z3.BitVecVal(0x1FFFF, 32)) == 0)
+    valid = z3.And((raw_bar & 1) == 0, (raw_bar & z3.BitVecVal(0x1FFF0, 32)) == 0, base != 0)
     prove("bar0_128kb_aligned", z3.Implies(valid, (base & z3.BitVecVal(0x1FFFF, 32)) == 0))
 
     raw_cmd = z3.BitVec("raw_cmd", 32)

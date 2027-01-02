@@ -19,6 +19,7 @@
 #include "victorios/sys/ServiceManifestParser.hpp"
 #include "victorios/xcu/MdocParser.hpp"
 #include "victorios/xcu/ShellCore.hpp"
+#include "victorios/xcu/XcuArchiveMacroParsers.hpp"
 #include "victorios/xcu/XcuFsCore.hpp"
 #include "victorios/xcu/XcuParsers.hpp"
 #include "victorios/xcu/XcuProgCore.hpp"
@@ -188,6 +189,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         (void)victorios::xcu::evalM4Expr(text, val);
         uint64_t oct = 0U;
         (void)victorios::xcu::parseOctalField(text, copyLen, oct);
+        char quote          = '\0';
+        int msgId           = 0;
+        const char* msgText = nullptr;
+        size_t msgLen       = 0U;
+        (void)victorios::xcu::parseGencatLine(text, quote, msgId, msgText, msgLen);
+        const char* joinField = nullptr;
+        size_t joinLen        = 0U;
+        const victorios::xcu::JoinFieldSpec joinSpec { text, 1U, ':', (copyLen & 1U) != 0U };
+        (void)victorios::xcu::extractJoinField(joinSpec, joinField, joinLen);
+        int joinFile   = 0;
+        size_t joinIdx = 0U;
+        (void)victorios::xcu::parseJoinOutToken(text, joinFile, joinIdx);
+        int firstPage = 1;
+        int columns   = 1;
+        (void)victorios::xcu::parsePrPageSpec(text, firstPage, columns);
         break;
     }
     case 11U: {

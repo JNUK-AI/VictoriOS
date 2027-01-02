@@ -371,6 +371,27 @@ void fuzzCoreReadinessSubsystems(const uint8_t* payload, size_t len) noexcept
     }
 }
 
+/// @brief Exercise `SimplexSlot` timeout, trap halt, and key zeroisation transitions.
+/// @param payload Raw fuzzer byte span.
+/// @param len Payload length in bytes.
+/// @satisfies VICTORIOS-INTRUSION-001-01
+static void fuzzSimplexContainment(const uint8_t* payload, size_t len) noexcept
+{
+    victorios::sys::SimplexSlot slot {};
+    for (size_t i = 0U; i < sizeof(slot.ephemeralKey) && i < len; ++i) {
+        slot.ephemeralKey[i] = payload[i];
+    }
+    slot.inflightStartTick = len > 0U ? static_cast<uint64_t>(payload[0]) : 0ULL;
+    const uint64_t nowTick = len > 1U ? static_cast<uint64_t>(payload[1]) * 2ULL : 0ULL;
+    (void)victorios::sys::checkInflightTimeout(slot, nowTick);
+    const auto reason = static_cast<victorios::sys::WorkerFaultReason>(len > 0U ? (payload[0] % 6U) : 1U);
+    if (victorios::sys::handleWorkerTrap(slot, reason, 0ULL)) {
+        assert(slot.halted == true);
+        assert(victorios::sys::zeroiseAndQuarantine(slot) == true);
+        assert(slot.keysZeroised == true);
+    }
+}
+
 /// @brief Entry point invoked by `libFuzzer` with arbitrary byte sequences.
 /// @satisfies VICTORIOS-VTY-005-02
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
@@ -378,7 +399,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     if (data == nullptr || size == 0U)
         return 0;
 
-    const uint8_t mode     = static_cast<uint8_t>(data[0] % 9U);
+    const uint8_t mode     = static_cast<uint8_t>(data[0] % 11U);
     const uint8_t* payload = data + 1U;
     const size_t len       = size - 1U;
 
@@ -537,10 +558,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
         break;
     }
     case 9U: {
+        fuzzSimplexContainment(payload, len);
         victorios::sys::VoteBallot ballot {};
         victorios::sys::resetVoteRound(ballot, victorios::sys::PolicyMutation::Firewall, static_cast<uint64_t>(len));
-        (void)victorios::sys::submitPolicyVote(
-            ballot, static_cast<uint8_t>(payload[0] & 3U), static_cast<uint64_t>(len));
+        const uint8_t voter = len > 0U ? static_cast<uint8_t>(payload[0] & 3U) : 0U;
+        (void)victorios::sys::submitPolicyVote(ballot, voter, static_cast<uint64_t>(len));
         assert(!victorios::sys::commitQuorumMutation(ballot));
         victorios::sys::AuditEpochState audit {};
         uint8_t mac[32] {};

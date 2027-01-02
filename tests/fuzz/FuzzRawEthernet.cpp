@@ -35,5 +35,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     assert((mtu >= 576U) && (mtu <= 1500U));
     assert(victorios::net::checkRfc5961Challenge(srcIp, dstIp, ports) <= 2U);
     (void)victorios::net::rejectOverlappingFragment(srcIp, dstIp, ports, dstIp + 1U);
+    uint8_t synKey[16] {};
+    for (size_t i = 0U; i < 16U; ++i) {
+        synKey[i] = data[i];
+    }
+    const victorios::net::SynTuple synTuple { srcIp, dstIp, static_cast<uint16_t>(ports >> 16U),
+        static_cast<uint16_t>(ports & 0xFFFFU) };
+    const uint32_t epoch  = static_cast<uint32_t>(data[12]);
+    const uint32_t cookie = victorios::net::computeSynCookie(synKey, synTuple, epoch);
+    assert(victorios::net::verifySynCookie(synKey, synTuple, cookie, epoch));
+    const uint16_t ephemPort = victorios::net::selectRfc6056Port(synKey, synTuple, epoch);
+    assert(ephemPort >= 49152U);
     return 0;
 }

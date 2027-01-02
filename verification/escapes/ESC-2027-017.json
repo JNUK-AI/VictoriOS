@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-017",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "RendererFacade::shaderCallback returns premultiplied linear RGBA even when ShadingContext userData is null.",
+  "actual_behaviour": "shaderCallback returned straight-alpha {tint, opacity} when ctx was nullptr, violating blendLinearOver's premultiplied contract and over-brightening translucent fragments.",
+  "reproduction": "Invoke RendererFacade::shaderCallback with nullptr userData and opacity < 1.0 at 0d2fc47.",
+  "severity": "medium",
+  "violated_obligation": "TEM-010-02",
+  "primary_cause": "ESC-SPEC",
+  "secondary_causes": [
+    "ESC-TEST"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Multiplied tint channels by clamped opacity in shaderCallback fallback to match shadeSurfaceSample and Raster3D.",
+  "correction_ref": "userspace/libs/temeraire/include/temeraire/OrionFacade.hpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/OrionFacade.hpp",
+    "userspace/libs/temeraire/src/MaterialShading.cpp"
+  ]
+}

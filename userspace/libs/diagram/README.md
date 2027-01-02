@@ -2,6 +2,7 @@
 
 The library provides rectangle picking, directed graph queries and hierarchical layout.
 It uses caller-owned storage. It requires no graphics library, operating system service or standard library header.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the storage layout, coordinate rules, and requirement map.
 
 Build and test from this directory.
 

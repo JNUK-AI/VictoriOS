@@ -82,7 +82,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-002-02'> RenderTargetReq {
-        doc /* The render target shall bind colour, 32-bit entity identity, and floating-point depth attachments for 1, 2, 4, or 8 samples. */
+        doc /* The render target shall bind full-frame or 64x64 tile-scratch multisample attachments across 1, 2, 4, and 8 samples. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 001";
@@ -146,7 +146,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-003-02'> StrokeExpandReq {
-        doc /* The stroke expander shall generate closed outlines for butt, square, and round caps with mitre-limit bevel fallback. */
+        doc /* The stroke expander shall emit non-overlapping offset contours for caps, closed joins, and mitre-limit bevel fallbacks. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 002";
@@ -156,7 +156,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-003-03'> GlyphShapeReq {
-        doc /* The glyph shaper shall build multi-contour character outlines from validated finite control points and lay out positioned text runs. */
+        doc /* The glyph shaper shall build distinct multi-contour outlines and reject text runs exceeding 128 characters. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 002";
@@ -166,7 +166,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-003-04'> GlyphTriangulateReq {
-        doc /* The glyph triangulator shall tessellate closed vector glyph contours into planar triangle meshes for three-dimensional scene signage. */
+        doc /* The glyph triangulator shall bridge nested holes into containing outer islands and tessellate planar signage meshes. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 002";
@@ -210,7 +210,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-004-03'> WindingRasterReq {
-        doc /* The winding rasteriser shall compute analytic pixel coverage under non-zero and even-odd fill rules across binned 16x16 tiles. */
+        doc /* The winding rasteriser shall integrate trapezoidal scanline edge spans under non-zero and even-odd fill rules across 16x16 tiles. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 002";
@@ -220,7 +220,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-004-04'> TileCompositorReq {
-        doc /* The vector tile compositor shall skip untouched 64x64 tiles and finish a 1920x1080 frame within 16.6 ms. */
+        doc /* The vector tile compositor shall clear and replay dirty 64x64 tiles synchronously across resolved and multisample buffers. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 002";
@@ -274,7 +274,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-005-04'> Raster3DReq {
-        doc /* The triangle rasteriser shall apply top-left edge rules, perspective-correct attribute interpolation, and reversed-depth multisample testing across 16x16 bins. */
+        doc /* The triangle rasteriser shall shade covered pixels once at sample centroids using top-left rules and reversed depth. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 003";
@@ -298,7 +298,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-006-01'> Picking3DReq {
-        doc /* The picking resolver shall return the nearest covered non-zero-opacity sample entity identifier or zero for background and out-of-range coordinates. */
+        doc /* The picking resolver shall track opaque and translucent sample pick depths to return the nearest visible entity identifier. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 003";
@@ -308,7 +308,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-006-02'> Translucency3DReq {
-        doc /* The translucency sorter shall split intersecting translucent triangles within a static split bound, sort back-to-front by centre depth, and count draws. */
+        doc /* The translucency sorter shall project clip-space split midpoints accurately, sort back-to-front by centre depth, and count draws. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 003";
@@ -362,7 +362,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-007-02'> MaterialShadingReq {
-        doc /* The surface shader shall combine microfacet reflectance, unlit tinting, retroreflection, switched lamp emission, and masked foliage coverage deterministically. */
+        doc /* The surface shader shall apply tangent-slope normals, wetness darkening, shadow visibility, and microfacet lighting deterministically. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 004";
@@ -406,7 +406,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-008-01'> InteriorProbeReq {
-        doc /* The interior probe evaluator shall sample up to eight six-face linear radiance boxes with three daylight apertures and vertical gap blending. */
+        doc /* The interior probe evaluator shall sample six multi-texel faces with exponential extinction, daylight apertures, and vertical blending. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 004";
@@ -416,7 +416,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-008-02'> LightBakeReq {
-        doc /* The lightmap baker shall compute crossed-string diffuse form-factor bounces across six rectangular room faces for resolutions up to 4096 texels. */
+        doc /* The lightmap baker shall compute three-dimensional crossed-string form-factor bounces across six room faces up to 4096 texels. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 004";
@@ -460,7 +460,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-009-01'> TileExecutorReq {
-        doc /* The tile scheduler shall partition dirty 64x64 tiles across at most 16 worker queues without shared-tile write races. */
+        doc /* The tile scheduler shall partition dirty 64x64 tiles into compact disjoint worker slices within a 17 kB structure. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 005";
@@ -480,7 +480,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-009-03'> OpenClTileBackendReq {
-        doc /* The accelerator tile backend shall fall back cleanly to SIMD execution on device failure and release every handle on teardown. */
+        doc /* The accelerator tile backend shall batch asynchronous tile dispatches without static staging bloat and release handles cleanly. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 005";
@@ -524,7 +524,7 @@ package TemeraireRequirements {
     }
 
     requirement def <'TEM-010-02'> OrionFacadeReq {
-        doc /* The simulation-renderer facade shall implement offscreen multisample rendering, entity picking, pixel readback, and linear surface scaling without external graphics headers. */
+        doc /* The simulation-renderer facade shall execute fail-closed tile-binned multisample rendering, back-face culling, camera-ray sky, and entity picking. */
         @NormativeRef {
             'standard' = "VictoriOS Temeraire Implementation Plan";
             volume = "Phase 006";

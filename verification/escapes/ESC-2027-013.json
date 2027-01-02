@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-013",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "expandStrokePath emits non-overlapping offset contours with endpoint-only caps, closed wrap-around joins, and adaptive round arcs within kMaxPathEdges.",
+  "actual_behaviour": "Stroke2D applied Square and Round caps to every segment, omitted closing joins on closed sub-paths, and emitted overlapping quads that carved holes under EvenOdd fills.",
+  "reproduction": "Expand a 64-segment curve with LineCap::Round or a closed rectangle filled with FillRule::EvenOdd at 0d2fc47.",
+  "severity": "medium",
+  "violated_obligation": "TEM-003-02",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Tracked close() edges in Path2D and rewrote Stroke2D to emit single closed open bands and opposite-winding closed rings with aliasing safety.",
+  "correction_ref": "userspace/libs/temeraire/src/Stroke2D.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/Path2D.hpp",
+    "userspace/libs/temeraire/src/Stroke2D.cpp",
+    "userspace/libs/temeraire/verification/smt/vector2d_proof.py"
+  ]
+}

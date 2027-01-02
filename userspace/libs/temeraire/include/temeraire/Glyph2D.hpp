@@ -16,7 +16,11 @@ inline constexpr size_t kMaxGlyphPoints { 32U };
 
 /// @brief Maximum contours permitted in one character glyph outline.
 /// @satisfies TEM-003-03
-inline constexpr size_t kMaxGlyphContours { 3U };
+inline constexpr size_t kMaxGlyphContours { 8U };
+
+/// @brief Maximum character count accepted by `layoutTextRunToPath`.
+/// @satisfies TEM-003-03
+inline constexpr size_t kMaxTextRunLength { 128U };
 
 /// @brief Maximum planar triangles emitted when triangulating one glyph.
 /// @satisfies TEM-003-04
@@ -42,6 +46,30 @@ struct GlyphContour final {
     size_t count { 0U };
     /// @brief Ordered contour control points.
     GlyphControlPoint points[kMaxGlyphPoints] {};
+
+    /// @brief Append this scaled and translated contour into a flattened `Path2D`.
+    /// @param origin Baseline left origin in pixels.
+    /// @param scale Uniform scale from `100`-unit cap height.
+    /// @param out Destination vector path.
+    /// @return `Status::Ok` on success, otherwise error status.
+    [[nodiscard]] Status appendToPath(const Vec2& origin, float scale, Path2D& out) const noexcept
+    {
+        if (count < 3U) {
+            return Status::Ok;
+        }
+        const GlyphControlPoint& tail { points[count - 1U] };
+        const float startX { (tail.endX >= 0.0F) ? tail.endX : tail.x };
+        const float startY { (tail.endX >= 0.0F) ? tail.endY : tail.y };
+        Status st { out.moveTo(origin.x + (startX * scale), origin.y - (startY * scale)) };
+        for (size_t i { 0U }; (i < count) && (st == Status::Ok); ++i) {
+            const GlyphControlPoint& pt { points[i] };
+            const Vec2 px { origin.x + (pt.x * scale), origin.y - (pt.y * scale) };
+            st = (pt.endX < 0.0F)
+                ? out.lineTo(px.x, px.y)
+                : out.quadTo(px, Vec2 { origin.x + (pt.endX * scale), origin.y - (pt.endY * scale) }, 0.5F);
+        }
+        return (st == Status::Ok) ? out.close() : st;
+    }
 };
 
 /// @brief Multi-contour character outline with horizontal advance width.
@@ -49,7 +77,7 @@ struct GlyphContour final {
 struct GlyphOutline final {
     /// @brief Positive advance width in `100`-unit cap-height design space.
     float advanceWidth { 60.0F };
-    /// @brief Active closed contour count in `[0, 3]`.
+    /// @brief Active closed contour count in `[0, 8]`.
     size_t contourCount { 0U };
     /// @brief Outer boundary followed by optional inner hole contours.
     GlyphContour contours[kMaxGlyphContours] {};
@@ -93,53 +121,11 @@ struct PlanarGlyphTriangle final {
     return Status::Ok;
 }
 
-/// @brief Build a deterministic built-in vector outline for basic ASCII symbols.
+/// @brief Build a deterministic built-in vector outline for printable ASCII symbols.
 /// @param ch Character code to shape.
 /// @return Validated `GlyphOutline` with cap height `100` units.
 /// @satisfies TEM-003-03
-[[nodiscard]] inline GlyphOutline makeBuiltinGlyph(char ch) noexcept
-{
-    GlyphOutline g {};
-    g.advanceWidth = 68.0F;
-    if ((ch == 'O') || (ch == '0') || (ch == 'D')) {
-        g.contourCount = 2U;
-        g.contours[0]  = GlyphContour {
-            4U,
-            {
-                GlyphControlPoint { 4.0F, 0.0F, -1.0F, 0.0F },
-                GlyphControlPoint { 62.0F, 0.0F, -1.0F, 0.0F },
-                GlyphControlPoint { 62.0F, 100.0F, -1.0F, 0.0F },
-                GlyphControlPoint { 4.0F, 100.0F, -1.0F, 0.0F },
-            },
-        };
-        g.contours[1] = GlyphContour {
-            4U,
-            {
-                GlyphControlPoint { 20.0F, 20.0F, -1.0F, 0.0F },
-                GlyphControlPoint { 20.0F, 80.0F, -1.0F, 0.0F },
-                GlyphControlPoint { 46.0F, 80.0F, -1.0F, 0.0F },
-                GlyphControlPoint { 46.0F, 20.0F, -1.0F, 0.0F },
-            },
-        };
-        return g;
-    }
-    if (ch == ' ') {
-        g.advanceWidth = 34.0F;
-        g.contourCount = 0U;
-        return g;
-    }
-    g.contourCount = 1U;
-    g.contours[0]  = GlyphContour {
-        4U,
-        {
-            GlyphControlPoint { 6.0F, 0.0F, -1.0F, 0.0F },
-            GlyphControlPoint { 58.0F, 0.0F, -1.0F, 0.0F },
-            GlyphControlPoint { 58.0F, 100.0F, -1.0F, 0.0F },
-            GlyphControlPoint { 6.0F, 100.0F, -1.0F, 0.0F },
-        },
-    };
-    return g;
-}
+[[nodiscard]] GlyphOutline makeBuiltinGlyph(char ch) noexcept;
 
 /// @brief Append one scaled and translated glyph outline into a flattened `Path2D`.
 /// @param outline Validated glyph outline.
@@ -155,24 +141,7 @@ struct PlanarGlyphTriangle final {
         return Status::InvalidArgument;
     }
     for (size_t c { 0U }; c < outline.contourCount; ++c) {
-        const GlyphContour& contour { outline.contours[c] };
-        if (contour.count < 3U) {
-            continue;
-        }
-        Status st { out.moveTo(origin.x + (contour.points[0].x * scale), origin.y - (contour.points[0].y * scale)) };
-        for (size_t i { 1U }; (i < contour.count) && (st == Status::Ok); ++i) {
-            const GlyphControlPoint& pt { contour.points[i] };
-            const Vec2 px { origin.x + (pt.x * scale), origin.y - (pt.y * scale) };
-            if (pt.endX < 0.0F) {
-                st = out.lineTo(px.x, px.y);
-            } else {
-                const Vec2 end { origin.x + (pt.endX * scale), origin.y - (pt.endY * scale) };
-                st = out.quadTo(px, end, 0.5F);
-            }
-        }
-        if (st == Status::Ok) {
-            st = out.close();
-        }
+        const Status st { outline.contours[c].appendToPath(origin, scale, out) };
         if (st != Status::Ok) {
             return st;
         }
@@ -181,11 +150,11 @@ struct PlanarGlyphTriangle final {
 }
 
 /// @brief Lay out an ASCII text string as positioned outlines appended into `out`.
-/// @param text Null-terminated ASCII text string.
+/// @param text Null-terminated ASCII text string (`<= 128` characters).
 /// @param origin Baseline origin of first character.
 /// @param capHeightPx Desired cap height in pixels.
 /// @param out Destination vector path.
-/// @return `Status::Ok` on success, otherwise error status.
+/// @return `Status::Ok` on success, `Status::OutOfBounds` when exceeding `128` chars, else error.
 /// @satisfies TEM-003-03
 [[nodiscard]] inline Status layoutTextRunToPath(
     const char* text, const Vec2& origin, float capHeightPx, Path2D& out) noexcept
@@ -193,9 +162,16 @@ struct PlanarGlyphTriangle final {
     if ((text == nullptr) || (!(__builtin_isfinite(capHeightPx) != 0)) || (capHeightPx <= 0.0F)) {
         return Status::InvalidArgument;
     }
+    size_t len { 0U };
+    while ((len <= kMaxTextRunLength) && (text[len] != '\0')) {
+        ++len;
+    }
+    if (len > kMaxTextRunLength) {
+        return Status::OutOfBounds;
+    }
     const float scale { capHeightPx / 100.0F };
     Vec2 cursor { origin };
-    for (size_t i { 0U }; (i < 128U) && (text[i] != '\0'); ++i) {
+    for (size_t i { 0U }; i < len; ++i) {
         const GlyphOutline glyph { makeBuiltinGlyph(text[i]) };
         const Status st { appendGlyphToPath(glyph, cursor, scale, out) };
         if (st != Status::Ok) {

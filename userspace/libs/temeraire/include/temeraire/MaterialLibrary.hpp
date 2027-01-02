@@ -2,6 +2,7 @@
 
 #include "temeraire/Bounds.hpp"
 #include "temeraire/Colour.hpp"
+#include "temeraire/InteriorProbe.hpp"
 #include "temeraire/Math.hpp"
 #include "temeraire/Mesh3D.hpp"
 
@@ -69,6 +70,9 @@ struct PointLightInput final {
     float rangeM { 20.0F };
 };
 
+/// @brief Forward declaration of `ShadowMapSet` for `ShadingContext` pointer field.
+struct ShadowMapSet;
+
 /// @brief Complete shading context passed to the typed physically based surface shader.
 /// @satisfies TEM-007-02
 struct ShadingContext final {
@@ -90,6 +94,20 @@ struct ShadingContext final {
     float shadowFactor { 1.0F };
     /// @brief Pre-evaluated ambient occlusion factor in `[0, 1]`.
     float ambientOcclusion { 1.0F };
+    /// @brief Optional `128x128` rain-catchment grid at `0.5 m` cell spacing.
+    const RainCell* rainGrid { nullptr };
+    /// @brief World-space `(x, z)` origin of cell `(0, 0)` in `rainGrid`.
+    Vec2 rainGridOriginM { -32.0F, -32.0F };
+    /// @brief Uniform wetness fallback in `[0, 1]` when `rainGrid` is null.
+    float wetness { 0.0F };
+    /// @brief Optional shadow map set sampled dynamically per fragment.
+    const ShadowMapSet* shadows { nullptr };
+    /// @brief Optional interior irradiance probes.
+    const InteriorProbeBox* probes { nullptr };
+    /// @brief Active probe count (`<= 8`).
+    size_t probeCount { 0U };
+    /// @brief Daylight aperture opening fractions in `[0, 1]`.
+    Vec3 probeApertures {};
 };
 
 /// @brief Directional and omnidirectional shadow-map buffer descriptors.
@@ -109,6 +127,8 @@ struct ShadowMapSet final {
     float* pointDepths { nullptr };
     /// @brief Spatial downlight occupancy lookup cell count.
     uint32_t downlightCount { 0U };
+    /// @brief Unit vector toward the directional sun (vertical default matches top-down projection).
+    Vec3 sunDir { 0.0F, 1.0F, 0.0F };
 };
 
 /// @brief Half-resolution ambient occlusion and bounced colour output view.
@@ -224,6 +244,27 @@ struct OcclusionOutput final {
 /// @satisfies TEM-007-03
 [[nodiscard]] float sampleSunShadowVisibility(
     const ShadowMapSet& shadows, const Vec3& worldPos, float receiverDepth) noexcept;
+
+/// @brief Clear shadow maps and rasterise opaque mesh casters into sun and point-light depth buffers.
+/// @param shadows Target shadow map buffers.
+/// @param draws Scene draw submissions.
+/// @param drawCount Number of entries in `draws`.
+/// @param lights Active point lights (`<= 8`).
+/// @param lightCount Number of active point lights.
+/// @return `Status::Ok` on success, otherwise error status.
+/// @satisfies TEM-007-03
+[[nodiscard]] Status rasteriseShadowCasters(ShadowMapSet& shadows, const DrawSubmission3D* draws, size_t drawCount,
+    const PointLightInput* lights, size_t lightCount) noexcept;
+
+/// @brief Query omnidirectional cube-map shadow visibility (`1` lit, `0` occluded) for one point light.
+/// @param shadows Prepared shadow map set.
+/// @param lightIndex Light index in `[0, 7]`.
+/// @param light Point light descriptor.
+/// @param worldPos Receiver world position in metres.
+/// @return Visibility factor in `[0, 1]`.
+/// @satisfies TEM-007-03
+[[nodiscard]] float samplePointShadowVisibility(
+    const ShadowMapSet& shadows, size_t lightIndex, const PointLightInput& light, const Vec3& worldPos) noexcept;
 
 /// @brief Compute half-resolution ambient visibility and short-range bounced colour.
 /// @param target Bound render target providing depth and colour attachments.

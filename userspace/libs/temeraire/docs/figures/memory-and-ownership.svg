@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540" role="img" aria-labelledby="mo-title mo-desc">
+  <title id="mo-title">Temeraire Memory Layout, Pixel Stride, and Edge Pool Ownership</title>
+  <desc id="mo-desc">Three-band diagram showing caller-owned RenderTarget AttachmentArena buffers, MultiRegionSurface segmented layout comparing 4-byte and 8-byte Rgba16Float pixels, and CommandList2D Rule-of-Five edge pool pointer rebinding on copy and move.</desc>
+
+  <defs>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="540" fill="#0b121c"/>
+  <text x="40" y="40" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">Memory Layout, Format Stride, and Ownership Model</text>
+  <text x="40" y="64" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="13">Zero heap allocation inside rendering paths: caller-owned arenas, segmented surfaces, and rebound command pools</text>
+
+  <!-- Band 1: RenderTarget AttachmentArena -->
+  <rect x="40" y="84" width="1120" height="128" rx="10" fill="#13263a" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="64" y="112" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700">1. RenderTarget — Non-Owning AttachmentArena (const arena() accessor)</text>
+
+  <rect x="64" y="128" width="198" height="64" rx="6" fill="#0b121c" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="80" y="152" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">msaaColour</text>
+  <text x="80" y="174" fill="#cbd5e1" font-family="monospace" font-size="12">LinearRgba[W*H*S]</text>
+
+  <rect x="280" y="128" width="198" height="64" rx="6" fill="#0b121c" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="296" y="152" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">msaaPickId</text>
+  <text x="296" y="174" fill="#cbd5e1" font-family="monospace" font-size="12">uint32_t[W*H*S]</text>
+
+  <rect x="496" y="128" width="198" height="64" rx="6" fill="#0b121c" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="512" y="152" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">msaaDepth</text>
+  <text x="512" y="174" fill="#cbd5e1" font-family="monospace" font-size="12">float[W*H*S] rev-Z</text>
+
+  <rect x="712" y="128" width="206" height="64" rx="6" fill="#0b121c" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="728" y="152" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">resolvedColour</text>
+  <text x="728" y="174" fill="#cbd5e1" font-family="monospace" font-size="12">LinearRgba[W*H]</text>
+
+  <rect x="936" y="128" width="200" height="64" rx="6" fill="#0b121c" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="952" y="152" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">resolvedPickId</text>
+  <text x="952" y="174" fill="#cbd5e1" font-family="monospace" font-size="12">uint32_t[W*H]</text>
+
+  <!-- Band 2: MultiRegionSurface -->
+  <rect x="40" y="232" width="1120" height="140" rx="10" fill="#13263a" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="64" y="260" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700">2. MultiRegionSurface — Segmented Layout (&lt;= 16 segments, &lt;= 4 MB each, &lt;= 64 MB total)</text>
+
+  <!-- Segment chain -->
+  <rect x="64" y="280" width="160" height="72" rx="6" fill="#0b121c" stroke="#94a3b8" stroke-width="1.4"/>
+  <text x="80" y="308" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">Segment 0</text>
+  <text x="80" y="330" fill="#cbd5e1" font-family="monospace" font-size="12">rows 0..k-1</text>
+
+  <rect x="242" y="280" width="160" height="72" rx="6" fill="#0b121c" stroke="#94a3b8" stroke-width="1.4"/>
+  <text x="258" y="308" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">Segment 1</text>
+  <text x="258" y="330" fill="#cbd5e1" font-family="monospace" font-size="12">rows k..2k-1</text>
+
+  <text x="418" y="322" fill="#cbd5e1" font-family="monospace" font-size="16">...</text>
+
+  <rect x="458" y="280" width="168" height="72" rx="6" fill="#0b121c" stroke="#94a3b8" stroke-width="1.4"/>
+  <text x="474" y="308" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">Segment N-1</text>
+  <text x="474" y="330" fill="#cbd5e1" font-family="monospace" font-size="12">N &lt;= 16</text>
+
+  <!-- Format stride comparison -->
+  <rect x="658" y="280" width="234" height="72" rx="6" fill="#0b121c" stroke="#38bdf8" stroke-width="1.8"/>
+  <text x="674" y="304" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">4 B/px (32-bit packed)</text>
+  <text x="674" y="324" fill="#cbd5e1" font-family="monospace" font-size="12">Rgba8 / Bgra8 / Rgb10A2</text>
+  <text x="674" y="342" fill="#cbd5e1" font-family="monospace" font-size="12">pitch &gt;= 4 * W, align 4 B</text>
+
+  <rect x="908" y="280" width="228" height="72" rx="6" fill="#0b121c" stroke="#fbbf24" stroke-width="1.8"/>
+  <text x="924" y="304" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">8 B/px (64-bit HDR)</text>
+  <text x="924" y="324" fill="#cbd5e1" font-family="monospace" font-size="12">Rgba16Float (4x FP16)</text>
+  <text x="924" y="342" fill="#cbd5e1" font-family="monospace" font-size="12">pitch &gt;= 8 * W, align 8 B</text>
+
+  <!-- Band 3: CommandList2D Rule-of-Five Pointer Rebinding -->
+  <rect x="40" y="392" width="1120" height="122" rx="10" fill="#13263a" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="64" y="420" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700">3. CommandList2D — Rule-of-Five Edge Pool Rebinding (MISRA-M23-046)</text>
+
+  <!-- Source object -->
+  <rect x="64" y="436" width="440" height="62" rx="6" fill="#0b121c" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="80" y="460" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">src.m_commands[i].edges</text>
+  <line x1="258" y1="456" x2="316" y2="456" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-s)"/>
+  <text x="326" y="460" fill="#cbd5e1" font-family="monospace" font-size="12">src.m_edgePool[off]</text>
+  <text x="80" y="484" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="12">64 DrawCommand2D slots, 1024 Edge2D pool</text>
+
+  <!-- Rebind arrow -->
+  <line x1="514" y1="467" x2="626" y2="467" stroke="#fbbf24" stroke-width="2.5" marker-end="url(#arr-a)"/>
+  <text x="526" y="454" fill="#fbbf24" font-family="monospace" font-size="12">copy / move</text>
+  <text x="530" y="488" fill="#cbd5e1" font-family="monospace" font-size="12">rebind offset</text>
+
+  <!-- Destination object -->
+  <rect x="638" y="436" width="498" height="62" rx="6" fill="#0b121c" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="654" y="460" fill="#f1f5f9" font-family="monospace" font-size="12" font-weight="700">dst.m_commands[i].edges</text>
+  <line x1="850" y1="456" x2="908" y2="456" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr-a)"/>
+  <text x="918" y="460" fill="#cbd5e1" font-family="monospace" font-size="12">dst.m_edgePool[off]</text>
+  <text x="654" y="484" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="12">Safe after src.reset() or src destruction</text>
+</svg>

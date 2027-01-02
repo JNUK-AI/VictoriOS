@@ -54,6 +54,14 @@ struct MeshView3D final {
     size_t vertexCount { 0U };
 };
 
+/// @brief Winding-order face culling mode applied to projected 3D triangles.
+/// @satisfies TEM-005-01
+enum class CullMode : uint8_t {
+    None = 0U, ///< Rasterise both front-facing and back-facing triangles.
+    Back, ///< Discard back-facing triangles relative to Y-down screen space.
+    Front, ///< Discard front-facing triangles relative to Y-down screen space.
+};
+
 /// @brief One submitted object instance with transform, identity, and coverage band.
 /// @satisfies TEM-005-01
 struct DrawSubmission3D final {
@@ -65,6 +73,8 @@ struct DrawSubmission3D final {
     MeshView3D mesh {};
     /// @brief Half-open pixel coverage acceptance interval `[min, max]`.
     Vec2 coverageBand { 0.0F, 1.0F };
+    /// @brief Triangle face-culling mode (defaults to back-face culling).
+    CullMode cullMode { CullMode::Back };
 };
 
 /// @brief Clip-space triangle corner carrying interpolated shading attributes.
@@ -263,5 +273,32 @@ void rasteriseTriangleInBin16x16(const ScreenTriangle3D& tri, const TileRect& bi
 /// @satisfies TEM-005-04
 void rasteriseTranslucentTriangleInBin16x16(const ScreenTriangle3D& tri, const TileRect& binOrigin,
     RenderTarget& target, FragmentShaderFn shader, const void* userData) noexcept;
+
+/// @brief Parameters for rasterising one triangle into a tile-local or full-frame `MSAA` bin.
+/// @satisfies TEM-005-04
+struct TileBinRasterPass final {
+    /// @brief Micro-tile rectangle in device pixels.
+    TileRect binOrigin {};
+    /// @brief Enclosing coarse tile origin when targeting a `bindTileScratch` buffer.
+    TileRect coarseTileOrigin {};
+    /// @brief Optional per-sample pick-depth buffer.
+    float* pickDepth { nullptr };
+    /// @brief Typed fragment shader callback (or `nullptr` for premultiplied vertex tint).
+    FragmentShaderFn shader { nullptr };
+    /// @brief Opaque shader parameter struct pointer.
+    const void* userData { nullptr };
+    /// @brief True for translucent back-to-front blending without depth writes.
+    bool translucent { false };
+    /// @brief True when `pickDepth` is indexed relative to `coarseTileOrigin`.
+    bool pickDepthTileLocal { false };
+};
+
+/// @brief Rasterise one screen triangle into a fine bin with centroid shading and optional pick-depth tracking.
+/// @param tri Projected triangle.
+/// @param target Bound render target.
+/// @param pass Tile bin bounds, pick-depth pointer, shader callback, and blend mode.
+/// @satisfies TEM-005-04
+void rasteriseTriangleInTileBin(
+    const ScreenTriangle3D& tri, RenderTarget& target, const TileBinRasterPass& pass) noexcept;
 
 } // namespace temeraire

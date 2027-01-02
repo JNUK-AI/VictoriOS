@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-021",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "OpenClTileBackend batches up to 16 dirty tiles asynchronously per write/launch/read sequence and wires temeraire_resolve_pick and temeraire_encode_srgb.",
+  "actual_behaviour": "executeSingleTileCl performed blocking write, clFinish, and blocking read for every individual tile and never dispatched resolve_pick or encode_srgb.",
+  "reproduction": "Dispatch two dirty tiles through OpenClTileBackend with MockOpenClRuntime at 0d2fc47; two synchronous clFinish cycles occurred.",
+  "severity": "high",
+  "violated_obligation": "TEM-009-04",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Batched up to 16 tiles with row memcpy and async enqueueWriteBuffer(clFalse), and added resolvePickOpenClWithFallback and encodeSrgbTileOpenClWithFallback.",
+  "correction_ref": "userspace/libs/temeraire/src/OpenClTileBackend.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/src/OpenClTileBackend.cpp",
+    "userspace/libs/temeraire/tests/MockOpenClRuntime.hpp",
+    "userspace/libs/temeraire/kernels/generic/TemeraireTiles.cl"
+  ]
+}

@@ -31,6 +31,25 @@ def check_sat(name: str, expr: z3.BoolRef) -> None:
     print(f"  [PASS] {name} (sat)")
 
 
+def prove_stroke_and_trapezoid() -> None:
+    """Verify trapezoidal scanline monotonicity and open-curve round stroke edge bounds."""
+    x_min = z3.Real("x_min")
+    x_max = z3.Real("x_max")
+    dx = x_max - x_min
+    c0 = z3.If(x_max <= 1, (x_max - x_min) * (1 - (x_min + x_max) * z3.Q(1, 2)), (1 - x_min) * (1 - (x_min + 1) * z3.Q(1, 2)))
+    c1 = z3.If(x_max <= 1, dx, (1 - x_min) + (x_max - 1) * (2 - (1 + x_max) * z3.Q(1, 2)))
+    prove_unsat(
+        "trapezoidal_span_monotonic_bounded",
+        z3.Implies(z3.And(x_min >= 0, x_min < 1, x_max > x_min, x_max <= 2), z3.And(c0 >= 0, c1 >= c0, c1 <= dx)),
+    )
+    curve_segs = z3.Int("curve_segs")
+    stroke_edges = 2 * curve_segs + 14
+    prove_unsat(
+        "stroke_round_curve_fits_edge_budget",
+        z3.Implies(z3.And(curve_segs >= 1, curve_segs <= K_MAX_CURVE_SEGMENTS), stroke_edges <= 1024),
+    )
+
+
 def main() -> int:
     """Verify curve capping, mitre-limit bevel length, hole-bridged triangle count, and stops."""
     est = z3.Int("est")
@@ -64,6 +83,7 @@ def main() -> int:
     stored_stops = z3.If(req_stops < 0, 0, z3.If(req_stops > K_MAX_GRADIENT_STOPS, K_MAX_GRADIENT_STOPS, req_stops))
     prove_unsat("gradient_stop_index_safe", z3.And(stored_stops >= 0, stored_stops <= K_MAX_GRADIENT_STOPS))
     check_sat("mutant_unclamped_stop_overflow", req_stops > K_MAX_GRADIENT_STOPS)
+    prove_stroke_and_trapezoid()
     print("All Z3 SMT specification checks for Temeraire R2 passed.")
     return 0
 

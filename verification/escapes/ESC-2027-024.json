@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-024",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "RenderTarget supports compact 64x64 tile-scratch MSAA binding reducing 4K 8x MSAA scratch memory from 1.59 GB to under 1 MB.",
+  "actual_behaviour": "AttachmentArena required full-screen MSAA buffers proportional to width * height * samples, consuming 1.76 GB at 4K 8x MSAA.",
+  "reproduction": "Bind a 1920x1080 8x MSAA target with only 4096 * 8 scratch samples at 0d2fc47; bind() returned OutOfBounds.",
+  "severity": "high",
+  "violated_obligation": "TEM-002-02",
+  "primary_cause": "ESC-BOUND",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Added RenderTarget::bindTileScratch, resolveTileRect, and RendererFacade::bindTileScratchTarget using 64x64 scratch buffers.",
+  "correction_ref": "userspace/libs/temeraire/include/temeraire/RenderTarget.hpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/RenderTarget.hpp",
+    "userspace/libs/temeraire/include/temeraire/OrionFacade.hpp"
+  ]
+}

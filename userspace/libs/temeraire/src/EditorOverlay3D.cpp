@@ -5,12 +5,12 @@
 
 namespace temeraire {
 
-/// @brief Test whether `(x, y)` lies on a `1`-pixel boundary of `selectedEntityId`.
-/// @param target Bound render target.
-/// @param x Pixel column.
-/// @param y Pixel row.
-/// @param selectedId Target entity identifier.
-/// @return True when pixel sits outside `selectedId` next to a covered neighbour.
+/// @brief Test whether pixel `(x, y)` lies on the exterior silhouette border of `selectedId`.
+/// @param target Bound render target containing resolved identity buffer.
+/// @param x Column index.
+/// @param y Row index.
+/// @param selectedId Entity identifier to outline.
+/// @return True when pixel borders a selected pixel.
 /// @satisfies TEM-006-03
 static bool isSelectionEdge(const RenderTarget& target, uint32_t x, uint32_t y, uint32_t selectedId) noexcept
 {
@@ -35,11 +35,38 @@ static bool isSelectionEdge(const RenderTarget& target, uint32_t x, uint32_t y, 
     }
     return false;
 }
-/// @brief Implement `applyEditorOverlayPass`.
 
+/// @brief Draw analytic `32`-pixel ground grid directly along grid rows and columns.
+/// @param target Bound render target.
+/// @satisfies TEM-006-03
+static void drawGridOnly(RenderTarget& target) noexcept
+{
+    const uint32_t w { target.width() };
+    const uint32_t h { target.height() };
+    LinearRgba* colour { target.arena().resolvedColour };
+    const LinearRgba gridCol { 0.30F, 0.34F, 0.40F, 0.35F };
+    for (uint32_t y { 0U }; y < h; ++y) {
+        const size_t rowBase { static_cast<size_t>(y) * static_cast<size_t>(w) };
+        if ((y % 32U) == 0U) {
+            for (uint32_t x { 0U }; x < w; ++x) {
+                colour[rowBase + x] = blendLinearOver(gridCol, colour[rowBase + x]);
+            }
+            continue;
+        }
+        for (uint32_t x { 0U }; x < w; x += 32U) {
+            colour[rowBase + x] = blendLinearOver(gridCol, colour[rowBase + x]);
+        }
+    }
+}
+
+/// @brief Implement `applyEditorOverlayPass`.
 void applyEditorOverlayPass(RenderTarget& target, const EditorOverlayConfig& config) noexcept
 {
-    if (!target.isBound()) {
+    if ((!target.isBound()) || ((!config.showGrid) && (config.selectedEntityId == 0U))) {
+        return;
+    }
+    if (config.selectedEntityId == 0U) {
+        drawGridOnly(target);
         return;
     }
     const uint32_t w { target.width() };
@@ -51,19 +78,10 @@ void applyEditorOverlayPass(RenderTarget& target, const EditorOverlayConfig& con
         for (uint32_t x { 0U }; x < w; ++x) {
             const size_t idx { rowBase + static_cast<size_t>(x) };
             if (config.showGrid && (((x % 32U) == 0U) || ((y % 32U) == 0U))) {
-                const LinearRgba blended { blendLinearOver(gridCol, colour[idx]) };
-                LinearRgba& dst { colour[idx] };
-                dst.r = blended.r;
-                dst.g = blended.g;
-                dst.b = blended.b;
-                dst.a = blended.a;
+                colour[idx] = blendLinearOver(gridCol, colour[idx]);
             }
-            if ((config.selectedEntityId != 0U) && isSelectionEdge(target, x, y, config.selectedEntityId)) {
-                LinearRgba& dst { colour[idx] };
-                dst.r = config.highlightColour.r;
-                dst.g = config.highlightColour.g;
-                dst.b = config.highlightColour.b;
-                dst.a = config.highlightColour.a;
+            if (isSelectionEdge(target, x, y, config.selectedEntityId)) {
+                colour[idx] = config.highlightColour;
             }
         }
     }

@@ -43,8 +43,10 @@ struct _cl_program {
 struct _cl_kernel {
     std::string name;
     opencl::ClMem colourArg { nullptr };
+    opencl::ClMem memArgs[4] {};
     float srcArg[4] {};
     opencl::ClUInt countArg { 0U };
+    opencl::ClUInt samplesArg { 0U };
 };
 
 struct _cl_event {
@@ -389,8 +391,11 @@ inline opencl::ClInt mockSetKernelArg(opencl::ClKernel kern, opencl::ClUInt idx,
     if ((kern == nullptr) || (value == nullptr)) {
         return -49;
     }
-    if ((idx == 0U) && (size == sizeof(opencl::ClMem))) {
-        std::memcpy(&kern->colourArg, value, sizeof(opencl::ClMem));
+    if ((size == sizeof(opencl::ClMem)) && (idx < 4U)) {
+        std::memcpy(&kern->memArgs[idx], value, sizeof(opencl::ClMem));
+        if (idx == 0U) {
+            kern->colourArg = kern->memArgs[0];
+        }
         return opencl::clSuccess;
     }
     if ((idx == 1U) && (size == sizeof(float) * 4U)) {
@@ -401,7 +406,74 @@ inline opencl::ClInt mockSetKernelArg(opencl::ClKernel kern, opencl::ClUInt idx,
         std::memcpy(&kern->countArg, value, sizeof(opencl::ClUInt));
         return opencl::clSuccess;
     }
+    if ((idx == 4U) && (size == sizeof(opencl::ClUInt))) {
+        std::memcpy(&kern->samplesArg, value, sizeof(opencl::ClUInt));
+        return opencl::clSuccess;
+    }
+    if ((idx == 5U) && (size == sizeof(opencl::ClUInt))) {
+        std::memcpy(&kern->countArg, value, sizeof(opencl::ClUInt));
+        return opencl::clSuccess;
+    }
     return -51;
+}
+
+inline std::uint8_t mockLinearToSrgb8(float linear) noexcept
+{
+    const float c { (!std::isfinite(linear)) ? 0.0F : std::clamp(linear, 0.0F, 1.0F) };
+    const float enc { (c <= 0.0031308F) ? (c * 12.92F) : ((1.055F * std::pow(c, 1.0F / 2.4F)) - 0.055F) };
+    const float s { (std::clamp(enc, 0.0F, 1.0F) * 255.0F) + 0.5F };
+    return (s >= 255.0F) ? static_cast<std::uint8_t>(255U) : static_cast<std::uint8_t>(s);
+}
+
+inline opencl::ClInt mockDispatchResolvePick(opencl::ClKernel kern, std::size_t globalN)
+{
+    const std::size_t n { std::min<std::size_t>(globalN, kern->countArg) };
+    const std::uint32_t samples { kern->samplesArg };
+    if ((samples == 0U) || (kern->memArgs[0] == nullptr) || (kern->memArgs[1] == nullptr)
+        || (kern->memArgs[2] == nullptr) || (kern->memArgs[3] == nullptr)) {
+        return -30;
+    }
+    for (std::size_t p { 0U }; p < n; ++p) {
+        const std::size_t base { p * static_cast<std::size_t>(samples) };
+        float bestDepth { -1.0F };
+        std::uint32_t bestId { 0U };
+        for (std::uint32_t s { 0U }; s < samples; ++s) {
+            const std::size_t idx { base + static_cast<std::size_t>(s) };
+            float dep { 0.0F };
+            float col[4] {};
+            std::uint32_t sid { 0U };
+            std::memcpy(&dep, kern->memArgs[0]->bytes.data() + (idx * sizeof(float)), sizeof(float));
+            std::memcpy(col, kern->memArgs[1]->bytes.data() + (idx * sizeof(col)), sizeof(col));
+            std::memcpy(&sid, kern->memArgs[2]->bytes.data() + (idx * sizeof(sid)), sizeof(sid));
+            if ((sid != 0U) && (col[3] > 0.0F) && (dep > bestDepth)) {
+                bestDepth = dep;
+                bestId    = sid;
+            }
+        }
+        std::memcpy(kern->memArgs[3]->bytes.data() + (p * sizeof(bestId)), &bestId, sizeof(bestId));
+    }
+    ++mockOpenClState().kernelDispatches;
+    return opencl::clSuccess;
+}
+
+inline opencl::ClInt mockDispatchEncodeSrgb(opencl::ClKernel kern, std::size_t globalN)
+{
+    const std::size_t n { std::min<std::size_t>(globalN, kern->countArg) };
+    if ((kern->memArgs[0] == nullptr) || (kern->memArgs[1] == nullptr)) {
+        return -30;
+    }
+    for (std::size_t p { 0U }; p < n; ++p) {
+        float col[4] {};
+        std::memcpy(col, kern->memArgs[0]->bytes.data() + (p * sizeof(col)), sizeof(col));
+        const float ca { (!std::isfinite(col[3])) ? 0.0F : std::clamp(col[3], 0.0F, 1.0F) };
+        const std::uint32_t word { static_cast<std::uint32_t>(mockLinearToSrgb8(col[0]))
+            | (static_cast<std::uint32_t>(mockLinearToSrgb8(col[1])) << 8U)
+            | (static_cast<std::uint32_t>(mockLinearToSrgb8(col[2])) << 16U)
+            | (static_cast<std::uint32_t>((ca * 255.0F) + 0.5F) << 24U) };
+        std::memcpy(kern->memArgs[1]->bytes.data() + (p * sizeof(word)), &word, sizeof(word));
+    }
+    ++mockOpenClState().kernelDispatches;
+    return opencl::clSuccess;
 }
 
 inline opencl::ClInt mockEnqueueNDRangeKernel(opencl::ClCommandQueue, opencl::ClKernel kern, opencl::ClUInt workDim,
@@ -413,6 +485,12 @@ inline opencl::ClInt mockEnqueueNDRangeKernel(opencl::ClCommandQueue, opencl::Cl
     }
     if ((kern == nullptr) || (workDim != 1U) || (globalSize == nullptr) || (kern->colourArg == nullptr)) {
         return -53;
+    }
+    if (kern->name == "temeraire_resolve_pick") {
+        return mockDispatchResolvePick(kern, globalSize[0]);
+    }
+    if (kern->name == "temeraire_encode_srgb") {
+        return mockDispatchEncodeSrgb(kern, globalSize[0]);
     }
     if (kern->name != "temeraire_shade_tile2d") {
         return -46;

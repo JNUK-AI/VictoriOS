@@ -7,9 +7,15 @@
 #include <emmintrin.h>
 #endif
 
-namespace temeraire {
-/// @brief Implement `shadeSpanScalar`.
+#if !defined(__ESBMC__)
+#include <thread>
+#endif
 
+namespace temeraire {
+
+static_assert(sizeof(LinearRgba) == (4U * sizeof(float)), "LinearRgba must stay tightly packed for SSE2");
+
+/// @brief Implement `shadeSpanScalar`.
 void shadeSpanScalar(LinearRgba* dst, const LinearRgba& src, size_t count) noexcept
 {
     if (dst == nullptr) {
@@ -24,8 +30,8 @@ void shadeSpanScalar(LinearRgba* dst, const LinearRgba& src, size_t count) noexc
         dst[i].a = srcA + (dst[i].a * invA);
     }
 }
-/// @brief Implement `shadeSpanSimd4`.
 
+/// @brief Implement `shadeSpanSimd4`.
 void shadeSpanSimd4(LinearRgba* dst, const LinearRgba& src, size_t count) noexcept
 {
     if (dst == nullptr) {
@@ -36,12 +42,20 @@ void shadeSpanSimd4(LinearRgba* dst, const LinearRgba& src, size_t count) noexce
     const float invA { 1.0F - srcA };
     const __m128 srcVec { _mm_set_ps(srcA, src.b, src.g, src.r) };
     const __m128 invVec { _mm_set1_ps(invA) };
-    for (size_t i { 0U }; i < count; ++i) {
-        float raw[4] { dst[i].r, dst[i].g, dst[i].b, dst[i].a };
-        const __m128 dVec { _mm_loadu_ps(raw) };
-        const __m128 outVec { _mm_add_ps(srcVec, _mm_mul_ps(dVec, invVec)) };
-        _mm_storeu_ps(raw, outVec);
-        dst[i] = LinearRgba { raw[0], raw[1], raw[2], raw[3] };
+    size_t i { 0U };
+    for (; (i + 4U) <= count; i += 4U) {
+        const __m128 d0 { _mm_loadu_ps(&dst[i].r) };
+        const __m128 d1 { _mm_loadu_ps(&dst[i + 1U].r) };
+        const __m128 d2 { _mm_loadu_ps(&dst[i + 2U].r) };
+        const __m128 d3 { _mm_loadu_ps(&dst[i + 3U].r) };
+        _mm_storeu_ps(&dst[i].r, _mm_add_ps(srcVec, _mm_mul_ps(d0, invVec)));
+        _mm_storeu_ps(&dst[i + 1U].r, _mm_add_ps(srcVec, _mm_mul_ps(d1, invVec)));
+        _mm_storeu_ps(&dst[i + 2U].r, _mm_add_ps(srcVec, _mm_mul_ps(d2, invVec)));
+        _mm_storeu_ps(&dst[i + 3U].r, _mm_add_ps(srcVec, _mm_mul_ps(d3, invVec)));
+    }
+    for (; i < count; ++i) {
+        const __m128 dVec { _mm_loadu_ps(&dst[i].r) };
+        _mm_storeu_ps(&dst[i].r, _mm_add_ps(srcVec, _mm_mul_ps(dVec, invVec)));
     }
 #else
     shadeSpanScalar(dst, src, count);
@@ -74,26 +88,71 @@ static void blendOneTile(RenderTarget& target, const TileCoord& coord, const Lin
         }
     }
 }
-/// @brief Implement `executeSolidBlendTiles`.
 
+/// @brief Blend every dirty tile assigned to one worker queue slice.
+/// @param target Bound render target.
+/// @param partition Compact disjoint tile partition.
+/// @param workerIdx Slice index in `[0, workerCount)`.
+/// @param src Premultiplied source colour.
+/// @param useSimd True for `4`-wide `SSE2` path.
+/// @satisfies TEM-009-02
+static void runWorkerQueue(RenderTarget& target, const TilePartition& partition, size_t workerIdx,
+    const LinearRgba& src, bool useSimd) noexcept
+{
+    if (workerIdx >= kMaxWorkerQueues) {
+        return;
+    }
+    const WorkerTileQueue& q { partition.queues[workerIdx] };
+    if ((q.offset > kMaxTileCount) || (q.count > (kMaxTileCount - q.offset))) {
+        return;
+    }
+    for (size_t i { 0U }; i < q.count; ++i) {
+        const size_t idx { q.offset + i };
+        if (idx >= kMaxTileCount) {
+            break;
+        }
+        blendOneTile(target, partition.tiles[idx], src, useSimd);
+    }
+}
+
+/// @brief Implement `executeSolidBlendTiles`.
 Status executeSolidBlendTiles(
     RenderTarget& target, const TilePartition& partition, const LinearRgba& src, bool useSimd) noexcept
 {
     if (!target.isBound()) {
         return Status::InvalidState;
     }
-    for (size_t w { 0U }; w < partition.workerCount; ++w) {
-        if (w >= kMaxWorkerQueues) {
-            break;
-        }
-        const WorkerTileQueue& q { partition.queues[w] };
-        for (size_t i { 0U }; i < q.count; ++i) {
-            if (i >= kMaxTileCount) {
-                break;
-            }
-            blendOneTile(target, q.tiles[i], src, useSimd);
-        }
+    const size_t workers { (partition.workerCount > kMaxWorkerQueues) ? kMaxWorkerQueues : partition.workerCount };
+    if (workers == 0U) {
+        return Status::Ok;
     }
+#if !defined(__ESBMC__)
+    if ((workers > 1U) && (partition.totalTiles >= 16U)) {
+        std::thread threads[kMaxWorkerQueues - 1U] {};
+        size_t spawned { 0U };
+        for (size_t w { 1U }; w < workers; ++w) {
+            try {
+                threads[spawned] = std::thread(
+                    [&target, &partition, w, src, useSimd]() { runWorkerQueue(target, partition, w, src, useSimd); });
+                ++spawned;
+            } catch (...) {
+                runWorkerQueue(target, partition, w, src, useSimd);
+            }
+        }
+        runWorkerQueue(target, partition, 0U, src, useSimd);
+        for (size_t t { 0U }; t < spawned; ++t) {
+            if (threads[t].joinable()) {
+                threads[t].join();
+            }
+        }
+        target.markResolvedValid();
+        return Status::Ok;
+    }
+#endif
+    for (size_t w { 0U }; w < workers; ++w) {
+        runWorkerQueue(target, partition, w, src, useSimd);
+    }
+    target.markResolvedValid();
     return Status::Ok;
 }
 

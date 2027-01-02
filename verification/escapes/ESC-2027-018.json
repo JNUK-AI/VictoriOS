@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-018",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Shading, shadow, SSAO, interior probe, light bake, sky, and inspection passes evaluate all documented inputs accurately.",
+  "actual_behaviour": "tangentSlope, wetMask, puddleMask, sunDir, shadow casters, MSAA max-depth SSAO, probe faces 1..5 and extinction, light-bake depthM, camera-ray sky, and inspection perspective interpolation were unwired or stubbed.",
+  "reproduction": "Perturb tangentSlope, enable wetMask, bake rooms with different depthM, or query probe faces 1..5 at 0d2fc47.",
+  "severity": "medium",
+  "violated_obligation": "TEM-007-02",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Implemented TBN perturbation, wet/puddle shading, light-aligned and point shadow rasterisation, multi-sample SSAO depth, 6-face multi-texel extinction probes, 3D room form factors, camera-ray sky, and perspective top-left inspection rasterisation.",
+  "correction_ref": "userspace/libs/temeraire/src/MaterialShading.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/src/MaterialShading.cpp",
+    "userspace/libs/temeraire/src/ShadowPass.cpp",
+    "userspace/libs/temeraire/src/SsaoPass.cpp",
+    "userspace/libs/temeraire/include/temeraire/InteriorProbe.hpp",
+    "userspace/libs/temeraire/src/LightBake.cpp",
+    "userspace/libs/temeraire/src/InspectionPass3D.cpp"
+  ]
+}

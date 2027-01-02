@@ -111,6 +111,127 @@ struct RainCell final {
     return Status::Ok;
 }
 
+/// @brief Six-face multi-texel interior probe sampler with extinction and aperture daylight gains.
+/// @satisfies TEM-008-01
+class InteriorProbeSampler final {
+public:
+    /// @brief Sample a single cube face texel clamped into `[0, resolution - 1]`.
+    /// @param box Validated probe box.
+    /// @param faceIndex Face index in `[0, 5]` (`-X, +X, -Y, +Y, -Z, +Z`).
+    /// @param u Normalised horizontal texel coordinate in `[0, 1]`.
+    /// @param v Normalised vertical texel coordinate in `[0, 1]`.
+    /// @return Sampled linear `RGB` radiance.
+    [[nodiscard]] static Vec3 sampleFaceTexel(const InteriorProbeBox& box, size_t faceIndex, float u, float v) noexcept
+    {
+        const uint32_t res { box.resolution };
+        const float maxC { static_cast<float>(res - 1U) };
+        const uint32_t tx { static_cast<uint32_t>(clampLinearUnit(u) * maxC) };
+        const uint32_t ty { static_cast<uint32_t>(clampLinearUnit(v) * maxC) };
+        const size_t faceTexels { static_cast<size_t>(res) * static_cast<size_t>(res) };
+        const size_t idx { (faceIndex * faceTexels) + (static_cast<size_t>(ty) * static_cast<size_t>(res))
+            + static_cast<size_t>(tx) };
+        return box.faces[idx];
+    }
+
+    /// @brief Sample `box` at `worldPos` combining all six faces, extinction, and daylight gains.
+    /// @param box Probe box to evaluate.
+    /// @param worldPos World-space query position in metres.
+    /// @param normal Optional unit normal for directional weighting (zero uses proximity weights).
+    /// @param apertures Three daylight aperture opening fractions in `[0, 1]`.
+    /// @param outRad Output linear `RGB` radiance.
+    /// @return True when `worldPos` lies inside `box`.
+    [[nodiscard]] static bool trySample(const InteriorProbeBox& box, const Vec3& worldPos, const Vec3& normal,
+        const Vec3& apertures, Vec3& outRad) noexcept
+    {
+        if ((!containsPoint(box, worldPos)) || (box.faces == nullptr) || (box.resolution == 0U)) {
+            return false;
+        }
+        const Vec3 span { box.high.x - box.low.x, box.high.y - box.low.y, box.high.z - box.low.z };
+        const Vec3 rel {
+            clampLinearUnit((worldPos.x - box.low.x) / safeSpan(span.x)),
+            clampLinearUnit((worldPos.y - box.low.y) / safeSpan(span.y)),
+            clampLinearUnit((worldPos.z - box.low.z) / safeSpan(span.z)),
+        };
+        Vec3 rad { blendSixFaces(box, rel, normal) };
+        applyExtinction(box, worldPos, span, rad);
+        applyDaylightGains(box, apertures, rad);
+        outRad = rad;
+        return true;
+    }
+
+private:
+    /// @brief Return positive span or `1.0F` fallback for degenerate boxes.
+    /// @param v Raw span length.
+    /// @return Safe positive divisor.
+    [[nodiscard]] static constexpr float safeSpan(float v) noexcept
+    {
+        return (v > 1.0e-5F) ? v : 1.0F;
+    }
+
+    /// @brief Return whether `worldPos` lies within `[box.low, box.high]`.
+    /// @param box Probe box.
+    /// @param worldPos Query point.
+    /// @return True when contained.
+    [[nodiscard]] static constexpr bool containsPoint(const InteriorProbeBox& box, const Vec3& worldPos) noexcept
+    {
+        return (worldPos.x >= box.low.x) && (worldPos.x <= box.high.x) && (worldPos.y >= box.low.y)
+            && (worldPos.y <= box.high.y) && (worldPos.z >= box.low.z) && (worldPos.z <= box.high.z);
+    }
+
+    /// @brief Blend all six probe faces by directional normal squared weights or spatial proximity.
+    /// @param box Probe box.
+    /// @param rel Normalised position inside box `[0, 1]^3`.
+    /// @param normal Optional unit normal.
+    /// @return Blended linear `RGB` radiance.
+    [[nodiscard]] static Vec3 blendSixFaces(const InteriorProbeBox& box, const Vec3& rel, const Vec3& normal) noexcept
+    {
+        const Vec3 fNX { sampleFaceTexel(box, 0U, rel.z, rel.y) };
+        const Vec3 fPX { sampleFaceTexel(box, 1U, 1.0F - rel.z, rel.y) };
+        const Vec3 fNY { sampleFaceTexel(box, 2U, rel.x, rel.z) };
+        const Vec3 fPY { sampleFaceTexel(box, 3U, rel.x, 1.0F - rel.z) };
+        const Vec3 fNZ { sampleFaceTexel(box, 4U, 1.0F - rel.x, rel.y) };
+        const Vec3 fPZ { sampleFaceTexel(box, 5U, rel.x, rel.y) };
+        if (dotVec3(normal, normal) > 1.0e-6F) {
+            const Vec3 un { normaliseVec3(normal) };
+            const Vec3 xFace { (un.x < 0.0F) ? fNX : fPX };
+            const Vec3 yFace { (un.y < 0.0F) ? fNY : fPY };
+            const Vec3 zFace { (un.z < 0.0F) ? fNZ : fPZ };
+            return (xFace * (un.x * un.x)) + (yFace * (un.y * un.y)) + (zFace * (un.z * un.z));
+        }
+        return ((fNX * (1.0F - rel.x)) + (fPX * rel.x) + (fNY * (1.0F - rel.y)) + (fPY * rel.y) + (fNZ * (1.0F - rel.z))
+                   + (fPZ * rel.z))
+            * (1.0F / 3.0F);
+    }
+
+    /// @brief Apply exponential interior extinction relative to box centre.
+    /// @param box Probe box.
+    /// @param worldPos Query position.
+    /// @param span Box dimensions.
+    /// @param rad Radiance attenuated in place.
+    static void applyExtinction(const InteriorProbeBox& box, const Vec3& worldPos, const Vec3& span, Vec3& rad) noexcept
+    {
+        if ((box.extinction <= 0.0F) || (__builtin_isfinite(box.extinction) == 0)) {
+            return;
+        }
+        const Vec3 d { worldPos - (box.low + (span * 0.5F)) };
+        rad = rad * __builtin_expf(-box.extinction * __builtin_sqrtf(dotVec3(d, d)));
+    }
+
+    /// @brief Add optional three-aperture daylight gain contribution.
+    /// @param box Probe box.
+    /// @param apertures Aperture fractions in `[0, 1]`.
+    /// @param rad Radiance updated in place.
+    static void applyDaylightGains(const InteriorProbeBox& box, const Vec3& apertures, Vec3& rad) noexcept
+    {
+        if (box.daylightGains == nullptr) {
+            return;
+        }
+        rad.x += box.daylightGains[0].x * clampLinearUnit(apertures.x);
+        rad.y += box.daylightGains[0].y * clampLinearUnit(apertures.y);
+        rad.z += box.daylightGains[0].z * clampLinearUnit(apertures.z);
+    }
+};
+
 /// @brief Test whether a world point falls inside an interior box and return base radiance.
 /// @param box Probe box to check.
 /// @param worldPos Query position in metres.
@@ -121,19 +242,44 @@ struct RainCell final {
 [[nodiscard]] inline bool trySampleBox(
     const InteriorProbeBox& box, const Vec3& worldPos, const Vec3& apertures, Vec3& outRad) noexcept
 {
-    const bool inside { (worldPos.x >= box.low.x) && (worldPos.x <= box.high.x) && (worldPos.y >= box.low.y)
-        && (worldPos.y <= box.high.y) && (worldPos.z >= box.low.z) && (worldPos.z <= box.high.z) };
-    if ((!inside) || (box.faces == nullptr) || (box.resolution == 0U)) {
-        return false;
+    return InteriorProbeSampler::trySample(box, worldPos, Vec3 {}, apertures, outRad);
+}
+
+/// @brief Sample the first containing interior probe with directional normal weights and vertical blending.
+/// @param boxes Array of validated probe boxes.
+/// @param count Number of boxes (`<= 8`).
+/// @param worldPos Query position in metres.
+/// @param normal Unit surface normal (zero selects proximity weighting).
+/// @param apertures Opening fractions for three independent daylight apertures in `[0, 1]`.
+/// @return Linear `RGB` radiance sample (zero when outside all boxes).
+/// @satisfies TEM-008-01
+[[nodiscard]] inline Vec3 sampleInteriorRadianceDirectional(const InteriorProbeBox* boxes, size_t count,
+    const Vec3& worldPos, const Vec3& normal, const Vec3& apertures) noexcept
+{
+    if (boxes == nullptr) {
+        return Vec3 {};
     }
-    Vec3 rad { box.faces[0] };
-    if (box.daylightGains != nullptr) {
-        rad.x += box.daylightGains[0].x * clampLinearUnit(apertures.x);
-        rad.y += box.daylightGains[0].y * clampLinearUnit(apertures.y);
-        rad.z += box.daylightGains[0].z * clampLinearUnit(apertures.z);
+    const size_t safeCount { (count > kMaxInteriorProbes) ? kMaxInteriorProbes : count };
+    for (size_t i { 0U }; i < safeCount; ++i) {
+        Vec3 rad {};
+        if (!InteriorProbeSampler::trySample(boxes[i], worldPos, normal, apertures, rad)) {
+            continue;
+        }
+        const uint32_t below { boxes[i].blendBelow };
+        if ((below > 0U) && (below <= safeCount) && (boxes[below - 1U].faces != nullptr)) {
+            const float spanY { boxes[i].high.y - boxes[i].low.y };
+            const float hFrac { (spanY > 1.0e-5F) ? clampLinearUnit((worldPos.y - boxes[i].low.y) / spanY) : 1.0F };
+            const float keep { 0.5F + (0.5F * hFrac) };
+            const float take { 1.0F - keep };
+            Vec3 lower {};
+            if (!InteriorProbeSampler::trySample(boxes[below - 1U], worldPos, normal, apertures, lower)) {
+                lower = InteriorProbeSampler::sampleFaceTexel(boxes[below - 1U], 0U, 0.5F, 0.5F);
+            }
+            rad = (rad * keep) + (lower * take);
+        }
+        return rad;
     }
-    outRad = rad;
-    return true;
+    return Vec3 {};
 }
 
 /// @brief Sample the first containing interior probe with aperture daylight and vertical gap blending.
@@ -146,24 +292,7 @@ struct RainCell final {
 [[nodiscard]] inline Vec3 sampleInteriorRadiance(
     const InteriorProbeBox* boxes, size_t count, const Vec3& worldPos, const Vec3& apertures) noexcept
 {
-    const size_t safeCount { (count > kMaxInteriorProbes) ? kMaxInteriorProbes : count };
-    for (size_t i { 0U }; i < safeCount; ++i) {
-        Vec3 rad {};
-        if (!trySampleBox(boxes[i], worldPos, apertures, rad)) {
-            continue;
-        }
-        const uint32_t below { boxes[i].blendBelow };
-        if ((below > 0U) && (below <= safeCount) && (boxes[below - 1U].faces != nullptr)) {
-            const float hFrac { clampLinearUnit((worldPos.y - boxes[i].low.y) / (boxes[i].high.y - boxes[i].low.y)) };
-            const float keep { 0.5F + (0.5F * hFrac) };
-            const float take { 1.0F - keep };
-            const Vec3 lower { boxes[below - 1U].faces[0] };
-            rad = Vec3 { (rad.x * keep) + (lower.x * take), (rad.y * keep) + (lower.y * take),
-                (rad.z * keep) + (lower.z * take) };
-        }
-        return rad;
-    }
-    return Vec3 {};
+    return sampleInteriorRadianceDirectional(boxes, count, worldPos, Vec3 {}, apertures);
 }
 
 /// @brief Bake six-face room diffuse transport using crossed-string form factors.

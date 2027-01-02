@@ -66,8 +66,25 @@ static void applyBouncePass(const LightBakeConfig& config, const Vec3* directInp
         }
     }
 }
-/// @brief Implement `bakeInteriorFaces`.
+/// @brief Compute area-weighted 3D crossed-string form factor for a rectangular room.
+/// @param widthM Room floor width in metres.
+/// @param depthM Room floor depth in metres.
+/// @param heightM Ceiling height in metres.
+/// @return Symmetric diffuse view factor in `[0, 1]`.
+/// @satisfies TEM-008-02
+static float roomFormFactor3D(float widthM, float depthM, float heightM) noexcept
+{
+    const float fx { crossedStringFormFactor(depthM, widthM) };
+    const float fy { crossedStringFormFactor(widthM, heightM) };
+    const float fz { crossedStringFormFactor(heightM, depthM) };
+    const float aX { depthM * heightM };
+    const float aY { widthM * depthM };
+    const float aZ { widthM * heightM };
+    const float totalA { aX + aY + aZ };
+    return (totalA > 1.0e-5F) ? clampLinearUnit(((fx * aX) + (fy * aY) + (fz * aZ)) / totalA) : 0.0F;
+}
 
+/// @brief Implement `bakeInteriorFaces`.
 Status bakeInteriorFaces(
     const LightBakeConfig& config, const Vec3* directInput, Vec3* outFaces, size_t capacity) noexcept
 {
@@ -85,7 +102,7 @@ Status bakeInteriorFaces(
     for (size_t i { 0U }; i < total; ++i) {
         outFaces[i] = directInput[i];
     }
-    const float ff { crossedStringFormFactor(config.widthM, config.heightM) };
+    const float ff { roomFormFactor3D(config.widthM, config.depthM, config.heightM) };
     for (uint32_t bounce { 0U }; bounce < config.bounces; ++bounce) {
         applyBouncePass(config, directInput, outFaces, ff);
     }

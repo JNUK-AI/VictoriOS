@@ -1,5 +1,5 @@
 // clang-format off
-// @esbmc-sources: userspace/libs/temeraire/src/ColourLut.cpp userspace/libs/temeraire/src/TargetBlit.cpp userspace/libs/temeraire/src/Clipper3D.cpp userspace/libs/temeraire/src/Raster3D.cpp userspace/libs/temeraire/src/EditorOverlay3D.cpp userspace/libs/temeraire/src/InspectionPass3D.cpp userspace/libs/temeraire/src/MaterialShading.cpp userspace/libs/temeraire/src/EnvironmentPass.cpp
+// @esbmc-sources: userspace/libs/temeraire/src/ColourLut.cpp userspace/libs/temeraire/src/TargetBlit.cpp userspace/libs/temeraire/src/Clipper3D.cpp userspace/libs/temeraire/src/TileBinner3D.cpp userspace/libs/temeraire/src/Raster3D.cpp userspace/libs/temeraire/src/Translucency3D.cpp userspace/libs/temeraire/src/EditorOverlay3D.cpp userspace/libs/temeraire/src/InspectionPass3D.cpp userspace/libs/temeraire/src/MaterialShading.cpp userspace/libs/temeraire/src/ShadowPass.cpp userspace/libs/temeraire/src/SsaoPass.cpp userspace/libs/temeraire/src/EnvironmentPass.cpp userspace/libs/temeraire/src/WaterRainShading.cpp
 // @esbmc-extra-flags: --unwind 18
 // clang-format on
 #include "temeraire/Diagnostics.hpp"

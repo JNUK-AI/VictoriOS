@@ -7,21 +7,27 @@
 #endif
 
 #include <atomic>
+#include <cstring>
 #include <optional>
 #include <stddef.h>
 #include <stdint.h>
 #include <string_view>
+#include <vector>
 
 namespace temeraire {
 
-/// @brief Bounded `OpenCL` 1.2 tile runtime owning device, context, queue, program, kernel, and buffers.
+/// @brief Bounded `OpenCL` 1.2 tile runtime owning batched buffers and lazy staging memory.
 /// @satisfies TEM-009-03
 class OpenClTileRuntime final {
 public:
     /// @brief Maximum concurrently active `OpenCL` tile runtime slots.
     static constexpr size_t kMaxSlots { 8U };
+    /// @brief Maximum dirty `64x64` tiles packed into one asynchronous device batch.
+    static constexpr size_t kBatchTiles { 16U };
+    /// @brief Pixel count inside one `64x64` coarse tile.
+    static constexpr size_t kTilePixels { static_cast<size_t>(kTileSize) * static_cast<size_t>(kTileSize) };
 
-    /// @brief Construct an empty runtime slot.
+    /// @brief Construct an empty runtime slot with zero static staging footprint.
     OpenClTileRuntime() noexcept = default;
 
     /// @brief Destroy the runtime slot, releasing any retained `OpenCL` handles.
@@ -70,14 +76,13 @@ public:
     /// @param state Backend lifecycle accounting struct.
     /// @param customLibPath Optional explicit `libOpenCL.so` path.
     /// @param hooks Fault-injection and injected `ApiTable` hooks.
-    /// @return True when all seven handles are live and ready for kernel dispatch.
+    /// @return True when all seven handles are live and ready for batched kernel dispatch.
     [[nodiscard]] bool initialise(
         OpenClBackendState& state, const char* customLibPath, const OpenClFaultHooks& hooks) noexcept
     {
         if (hooks.failLoadLibrary || (!attachApi(customLibPath, hooks))) {
             return false;
         }
-        // Handle 1: library or injected ApiTable is now attached.
         state.libraryLoaded = true;
         state.liveHandles   = 1U;
         if (!createContextAndQueue(state)) {
@@ -95,19 +100,20 @@ public:
         return true;
     }
 
-    /// @brief Release every owned `OpenCL` handle in reverse creation order.
-    /// @param outReleased Optional output receiving exact count of released handles.
+    /// @brief Compact point-free helper returning `releaseBuffers` + `releaseProgramAndKernel` +
+    /// `releaseContextAndQueue`.
+    /// @param outReleased Optional count of released handles.
     void releaseAll(uint32_t* outReleased = nullptr) noexcept
     {
         uint32_t released { 0U };
         if (m_api != nullptr) {
-            released += releaseBuffers();
-            released += releaseProgramAndKernel();
-            released += releaseContextAndQueue();
+            released += releaseDeviceObjects();
         }
         if (m_lib.has_value() || m_usingInjected) {
             ++released;
         }
+        m_stage.clear();
+        m_stage.shrink_to_fit();
         m_lib.reset();
         m_api           = nullptr;
         m_device        = nullptr;
@@ -117,40 +123,152 @@ public:
         }
     }
 
-    /// @brief Dispatch `temeraire_shade_tile2d` across all dirty tiles with per-tile CPU fallback.
+    /// @brief Compact descriptor passed to `flushBatch` keeping parameter count bounded.
+    /// @satisfies TEM-009-03
+    struct BatchState final {
+        TileRect rects[kBatchTiles] {}; ///< Clamped tile rectangles.
+        size_t offsets[kBatchTiles] {}; ///< Pixel offsets inside `m_stage`.
+        size_t count { 0U }; ///< Active tile count in batch.
+        size_t pixels { 0U }; ///< Active pixel count in batch.
+        bool gpuHealthy { true }; ///< Device health latch flipped on first runtime error.
+    };
+
+    /// @brief Dispatch batched `temeraire_shade_tile2d` calls across dirty tiles with CPU fallback.
     /// @param target Bound render target.
-    /// @param partition Disjoint dirty-tile partition.
+    /// @param partition Compact disjoint dirty-tile partition.
     /// @param src Solid premultiplied linear source colour.
     /// @return `Status::Ok` on completion.
     [[nodiscard]] Status executeTiles(
         RenderTarget& target, const TilePartition& partition, const LinearRgba& src) noexcept
     {
-        if (m_api == nullptr) {
+        if ((m_api == nullptr) || m_stage.empty()) {
             return executeSolidBlendTiles(target, partition, src, true);
         }
-        bool gpuHealthy { true };
-        for (size_t w { 0U }; w < partition.workerCount; ++w) {
-            if (w >= kMaxWorkerQueues) {
-                break;
-            }
+        BatchState batch {};
+        const size_t workers { (partition.workerCount > kMaxWorkerQueues) ? kMaxWorkerQueues : partition.workerCount };
+        for (size_t w { 0U }; w < workers; ++w) {
             const WorkerTileQueue& q { partition.queues[w] };
+            if ((q.offset > kMaxTileCount) || (q.count > (kMaxTileCount - q.offset))) {
+                continue;
+            }
             for (size_t i { 0U }; i < q.count; ++i) {
-                if (i >= kMaxTileCount) {
+                const size_t idx { q.offset + i };
+                if (idx >= kMaxTileCount) {
                     break;
                 }
-                if (gpuHealthy && executeSingleTileCl(target, q.tiles[i], src)) {
+                TileRect rect {};
+                if (!computeTileRect(target, partition.tiles[idx], rect)) {
                     continue;
                 }
-                gpuHealthy = false;
-                blendSingleTileCpu(target, q.tiles[i], src);
+                batch.rects[batch.count]   = rect;
+                batch.offsets[batch.count] = batch.pixels;
+                batch.pixels += static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height);
+                ++batch.count;
+                if (batch.count == kBatchTiles) {
+                    flushBatch(target, batch, src);
+                }
             }
+        }
+        if (batch.count > 0U) {
+            flushBatch(target, batch, src);
+        }
+        target.markResolvedValid();
+        return Status::Ok;
+    }
+
+    /// @brief Resolve `MSAA` picking IDs on device using `temeraire_resolve_pick` or CPU fallback.
+    /// @param target Full-frame bound render target.
+    /// @return `Status::Ok` on completion.
+    [[nodiscard]] Status resolvePick(RenderTarget& target) noexcept
+    {
+        if ((m_api == nullptr) || target.isTileScratch()) {
+            target.resolve();
+            return Status::Ok;
+        }
+        const uint32_t pixels { target.width() * target.height() };
+        const uint32_t samples { target.samples() };
+        const size_t totalSamples { static_cast<size_t>(pixels) * static_cast<size_t>(samples) };
+        opencl::ClInt err { opencl::clSuccess };
+        opencl::ClKernel kern { m_api->createKernel(m_program, "temeraire_resolve_pick", &err) };
+        if ((err != opencl::clSuccess) || (kern == nullptr)) {
+            target.resolve();
+            return Status::Ok;
+        }
+        const bool ok { dispatchResolvePick(target, kern, pixels, samples, totalSamples) };
+        static_cast<void>(m_api->releaseKernel(kern));
+        if (!ok) {
+            target.resolve();
         }
         return Status::Ok;
     }
 
+    /// @brief Encode one `64x64` resolved tile to packed `RGBA8` via `temeraire_encode_srgb` or CPU fallback.
+    /// @param target Bound render target.
+    /// @param tile Coarse tile coordinate.
+    /// @param outRgba8 Destination packed `RGBA8` buffer.
+    /// @param outCapacity Capacity of `outRgba8` in pixels.
+    /// @return `Status::Ok` on success, otherwise `Status::OutOfBounds`.
+    [[nodiscard]] Status encodeSrgbTile(
+        const RenderTarget& target, const TileCoord& tile, uint32_t* outRgba8, size_t outCapacity) noexcept
+    {
+        TileRect rect {};
+        if (!computeTileRect(target, tile, rect)) {
+            return Status::Ok;
+        }
+        const size_t pixelCount { static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) };
+        if ((outRgba8 == nullptr) || (outCapacity < pixelCount)) {
+            return Status::OutOfBounds;
+        }
+        if ((m_api == nullptr) || m_stage.empty()) {
+            encodeSrgbTileCpu(target, rect, outRgba8);
+            return Status::Ok;
+        }
+        opencl::ClInt err { opencl::clSuccess };
+        opencl::ClKernel kern { m_api->createKernel(m_program, "temeraire_encode_srgb", &err) };
+        const bool ok { (err == opencl::clSuccess) && (kern != nullptr)
+            && dispatchEncodeSrgb(target, rect, kern, outRgba8, pixelCount) };
+        if (kern != nullptr) {
+            static_cast<void>(m_api->releaseKernel(kern));
+        }
+        if (!ok) {
+            encodeSrgbTileCpu(target, rect, outRgba8);
+        }
+        return Status::Ok;
+    }
+
+    /// @brief Encode one tile to packed `RGBA8` words using the CPU `sRGB` LUT fallback.
+    /// @param target Bound render target.
+    /// @param tile Coarse tile coordinate.
+    /// @param outRgba8 Output packed `RGBA8` buffer.
+    /// @param outCapacity Capacity of `outRgba8` in pixels.
+    /// @return `Status::Ok` on success, otherwise `Status::OutOfBounds`.
+    [[nodiscard]] static Status encodeSrgbFallback(
+        const RenderTarget& target, const TileCoord& tile, uint32_t* outRgba8, size_t outCapacity) noexcept
+    {
+        TileRect rect {};
+        if (!computeTileRect(target, tile, rect)) {
+            return Status::Ok;
+        }
+        const size_t pixels { static_cast<size_t>(rect.width) * static_cast<size_t>(rect.height) };
+        if ((outRgba8 == nullptr) || (outCapacity < pixels)) {
+            return Status::OutOfBounds;
+        }
+        encodeSrgbTileCpu(target, rect, outRgba8);
+        return Status::Ok;
+    }
+
 private:
-    /// @brief Return function-local static storage for the bounded runtime slot pool.
-    /// @return Pointer to first slot in the `kMaxSlots` pool.
+    /// @brief Temporary device memory handles used while resolving `MSAA` pick IDs.
+    /// @satisfies TEM-009-03
+    struct ResolvePickBuffers final {
+        opencl::ClMem dBuf { nullptr }; ///< Multisample depth buffer handle.
+        opencl::ClMem cBuf { nullptr }; ///< Multisample colour buffer handle.
+        opencl::ClMem pBuf { nullptr }; ///< Multisample entity-ID buffer handle.
+        opencl::ClMem outBuf { nullptr }; ///< Output resolved entity-ID buffer handle.
+        bool ownsOut { false }; ///< True when `outBuf` is not `m_wordBuf`.
+    };
+
+    /// @brief Return function-local static storage for the bounded runtime slot pool. @return Pool pointer.
     [[nodiscard]] static OpenClTileRuntime* slotPool() noexcept
     {
         static OpenClTileRuntime pool[kMaxSlots] {};
@@ -160,74 +278,39 @@ private:
 #if !__has_include("TemeraireEmbeddedKernels.hpp")
     /// @brief Standalone fallback literal matching `kernels/generic/TemeraireTiles.cl`.
     static constexpr char kFallbackCl[] = R"TEM_CL_FALLBACK(
-static float temeraire_clamp_unit(float v)
-{
-    if (isnan(v) || isinf(v) || (v < 0.0f)) {
-        return 0.0f;
-    }
-    if (v > 1.0f) {
-        return 1.0f;
-    }
-    return v;
-}
-static uchar temeraire_linear_to_srgb8(float linear)
-{
-    float c   = temeraire_clamp_unit(linear);
+static float temeraire_clamp_unit(float v) { return (isnan(v) || isinf(v) || (v < 0.0f)) ? 0.0f : ((v > 1.0f) ? 1.0f : v); }
+static uchar temeraire_linear_to_srgb8(float linear) {
+    float c = temeraire_clamp_unit(linear);
     float enc = (c <= 0.0031308f) ? (c * 12.92f) : ((1.055f * pow(c, 1.0f / 2.4f)) - 0.055f);
-    float s   = (temeraire_clamp_unit(enc) * 255.0f) + 0.5f;
+    float s = (temeraire_clamp_unit(enc) * 255.0f) + 0.5f;
     return (s >= 255.0f) ? (uchar)255 : (uchar)s;
 }
-__kernel void temeraire_shade_tile2d(__global float4* dst, float4 src, uint count)
-{
-    uint idx = get_global_id(0);
-    if (idx >= count) {
-        return;
-    }
-    float srcA = temeraire_clamp_unit(src.w);
-    float invA = 1.0f - srcA;
-    float4 cur = dst[idx];
+__kernel void temeraire_shade_tile2d(__global float4* dst, float4 src, uint count) {
+    uint idx = get_global_id(0); if (idx >= count) { return; }
+    float srcA = temeraire_clamp_unit(src.w); float invA = 1.0f - srcA; float4 cur = dst[idx];
     dst[idx] = (float4)(src.x + (cur.x * invA), src.y + (cur.y * invA), src.z + (cur.z * invA), srcA + (cur.w * invA));
 }
-__kernel void temeraire_resolve_pick(__global const float* msaaDepth, __global const float4* msaaColour,
-    __global const uint* msaaPickId, __global uint* outPickId, uint samples, uint pixelCount)
-{
-    uint p = get_global_id(0);
-    if (p >= pixelCount) {
-        return;
-    }
-    uint base       = p * samples;
-    float bestDepth = -1.0f;
-    uint bestId     = 0u;
+__kernel void temeraire_resolve_pick(__global const float* d, __global const float4* c,
+    __global const uint* pid, __global uint* out, uint samples, uint pixelCount) {
+    uint p = get_global_id(0); if (p >= pixelCount) { return; }
+    uint base = p * samples; float bestD = -1.0f; uint bestId = 0u;
     for (uint s = 0u; s < samples; ++s) {
-        uint idx  = base + s;
-        uint sid  = msaaPickId[idx];
-        float op  = msaaColour[idx].w;
-        float dep = msaaDepth[idx];
-        if ((sid != 0u) && (op > 0.0f) && (dep > bestDepth)) {
-            bestDepth = dep;
-            bestId    = sid;
-        }
+        uint idx = base + s;
+        if ((pid[idx] != 0u) && (c[idx].w > 0.0f) && (d[idx] > bestD)) { bestD = d[idx]; bestId = pid[idx]; }
     }
-    outPickId[p] = bestId;
+    out[p] = bestId;
 }
-__kernel void temeraire_encode_srgb(__global const float4* src, __global uint* dst, uint pixelCount)
-{
-    uint p = get_global_id(0);
-    if (p >= pixelCount) {
-        return;
-    }
+__kernel void temeraire_encode_srgb(__global const float4* src, __global uint* dst, uint pixelCount) {
+    uint p = get_global_id(0); if (p >= pixelCount) { return; }
     float4 c = src[p];
-    uint r   = (uint)temeraire_linear_to_srgb8(c.x);
-    uint g   = (uint)temeraire_linear_to_srgb8(c.y);
-    uint b   = (uint)temeraire_linear_to_srgb8(c.z);
-    uint a   = (uint)((temeraire_clamp_unit(c.w) * 255.0f) + 0.5f);
-    dst[p]   = (a << 24u) | (b << 16u) | (g << 8u) | r;
+    dst[p] = ((uint)((temeraire_clamp_unit(c.w) * 255.0f) + 0.5f) << 24u)
+        | ((uint)temeraire_linear_to_srgb8(c.z) << 16u) | ((uint)temeraire_linear_to_srgb8(c.y) << 8u)
+        | (uint)temeraire_linear_to_srgb8(c.x);
 }
 )TEM_CL_FALLBACK";
 #endif
 
-    /// @brief Return portable `OpenCL` 1.2 tile kernel source literal.
-    /// @return Null-terminated `OpenCL` C source string.
+    /// @brief Return portable `OpenCL` 1.2 tile kernel source literal. @return Kernel source string.
     [[nodiscard]] static const char* kernelSource() noexcept
     {
 #if __has_include("TemeraireEmbeddedKernels.hpp")
@@ -237,20 +320,15 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
 #endif
     }
 
-    /// @brief Validate platform, device, context, and queue entry points.
-    /// @param api Non-null API table pointer.
-    /// @return True when discovery and queue pointers are present.
+    /// @brief Return true when discovery and queue pointers exist. @param api API table. @return Availability flag.
     [[nodiscard]] static bool hasDiscoveryEntries(const opencl::ApiTable* api) noexcept
     {
-        const bool plat { (api->getPlatformIDs != nullptr) && (api->getDeviceIDs != nullptr) };
-        const bool ctx { (api->createContext != nullptr) && (api->releaseContext != nullptr) };
-        const bool queue { (api->createCommandQueue != nullptr) && (api->releaseCommandQueue != nullptr) };
-        return plat && ctx && queue;
+        return (api->getPlatformIDs != nullptr) && (api->getDeviceIDs != nullptr) && (api->createContext != nullptr)
+            && (api->releaseContext != nullptr) && (api->createCommandQueue != nullptr)
+            && (api->releaseCommandQueue != nullptr);
     }
 
-    /// @brief Validate program, kernel, buffer, and command dispatch entry points.
-    /// @param api Non-null API table pointer.
-    /// @return True when kernel execution pointers are present.
+    /// @brief Return true when kernel dispatch pointers exist. @param api API table. @return Availability flag.
     [[nodiscard]] static bool hasKernelEntries(const opencl::ApiTable* api) noexcept
     {
         const bool prog { (api->createProgramWithSource != nullptr) && (api->buildProgram != nullptr)
@@ -263,18 +341,13 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
         return prog && kern && mem && run;
     }
 
-    /// @brief Validate that every required `OpenCL` 1.2 function pointer is non-null.
-    /// @param api Candidate API table pointer.
-    /// @return True when all dispatch and lifecycle entry points are present.
+    /// @brief Validate required `OpenCL` 1.2 entries. @param api Candidate table. @return True when complete.
     [[nodiscard]] static bool hasRequiredEntries(const opencl::ApiTable* api) noexcept
     {
         return (api != nullptr) && hasDiscoveryEntries(api) && hasKernelEntries(api);
     }
 
-    /// @brief Attach either an injected `ApiTable` or a dynamically loaded `libOpenCL.so` library.
-    /// @param customLibPath Optional explicit shared-library path.
-    /// @param hooks Fault-injection hooks carrying optional `injectedApiTable`.
-    /// @return True when an `OpenCL` platform and device were discovered.
+    /// @brief Attach API table or library. @param customLibPath Optional path. @param hooks Fault hooks. @return True.
     [[nodiscard]] bool attachApi(const char* customLibPath, const OpenClFaultHooks& hooks) noexcept
     {
         if (hooks.injectedApiTable != nullptr) {
@@ -297,8 +370,7 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
         return hasRequiredEntries(m_api) && discoverDevice();
     }
 
-    /// @brief Select the first available GPU or general `OpenCL` device handle.
-    /// @return True when a device handle was obtained.
+    /// @brief Select the first available GPU or general `OpenCL` device handle. @return True when found.
     [[nodiscard]] bool discoverDevice() noexcept
     {
         opencl::ClPlatformId platform { nullptr };
@@ -315,9 +387,7 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
             && (devCount > 0U) && (m_device != nullptr);
     }
 
-    /// @brief Create `OpenCL` context (handle 2) and command queue (handle 3).
-    /// @param state Backend accounting struct updated as handles are created.
-    /// @return True when both context and queue succeeded.
+    /// @brief Create context and queue. @param state Backend accounting. @return True on success.
     [[nodiscard]] bool createContextAndQueue(OpenClBackendState& state) noexcept
     {
         opencl::ClInt err { opencl::clSuccess };
@@ -334,9 +404,7 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
         return true;
     }
 
-    /// @brief Compile `TemeraireTiles.cl` program (handle 4) and tile kernel (handle 5).
-    /// @param state Backend accounting struct updated as handles are created.
-    /// @return True when program built and kernel resolved.
+    /// @brief Compile program and kernel. @param state Backend accounting. @return True on success.
     [[nodiscard]] bool createProgramAndKernel(OpenClBackendState& state) noexcept
     {
         const char* src { kernelSource() };
@@ -358,87 +426,58 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
         return true;
     }
 
-    /// @brief Allocate `64x64` colour (handle 6) and pick-ID (handle 7) device buffers.
-    /// @param state Backend accounting struct updated as handles are created.
-    /// @return True when both buffers succeeded.
+    /// @brief Allocate buffers and staging. @param state Backend accounting. @return True on success.
     [[nodiscard]] bool createBuffers(OpenClBackendState& state) noexcept
     {
-        constexpr size_t kTilePixels { static_cast<size_t>(kTileSize) * static_cast<size_t>(kTileSize) };
+        constexpr size_t kBatchPixels { kBatchTiles * kTilePixels };
         opencl::ClInt err { opencl::clSuccess };
         m_colourBuf
-            = m_api->createBuffer(m_context, opencl::clMemReadWrite, kTilePixels * sizeof(LinearRgba), nullptr, &err);
+            = m_api->createBuffer(m_context, opencl::clMemReadWrite, kBatchPixels * sizeof(LinearRgba), nullptr, &err);
         if ((err != opencl::clSuccess) || (m_colourBuf == nullptr)) {
             return false;
         }
         state.liveHandles = 6U;
-        m_pickBuf
+        m_wordBuf
             = m_api->createBuffer(m_context, opencl::clMemReadWrite, kTilePixels * sizeof(uint32_t), nullptr, &err);
-        if ((err != opencl::clSuccess) || (m_pickBuf == nullptr)) {
+        if ((err != opencl::clSuccess) || (m_wordBuf == nullptr)) {
             return false;
         }
         state.liveHandles = 7U;
-        return true;
+        try {
+            m_stage.assign(kBatchPixels, LinearRgba {});
+        } catch (...) {
+            return false;
+        }
+        return !m_stage.empty();
     }
 
-    /// @brief Release colour and pick-ID buffers when non-null.
-    /// @return Number of released buffer handles.
-    [[nodiscard]] uint32_t releaseBuffers() noexcept
+    /// @brief Release one handle. @param handle Handle slot. @param fn Release call. @param count Release count.
+    template <typename Handle, typename ReleaseFn>
+    static void releaseHandle(Handle& handle, ReleaseFn fn, uint32_t& count) noexcept
+    {
+        if (handle != nullptr) {
+            if (fn(handle) == opencl::clSuccess) {
+                ++count;
+            }
+            handle = nullptr;
+        }
+    }
+
+    /// @brief Release all device objects in reverse creation order. @return Released handle count.
+    [[nodiscard]] uint32_t releaseDeviceObjects() noexcept
     {
         uint32_t count { 0U };
-        if (m_pickBuf != nullptr) {
-            static_cast<void>(m_api->releaseMemObject(m_pickBuf));
-            m_pickBuf = nullptr;
-            ++count;
-        }
-        if (m_colourBuf != nullptr) {
-            static_cast<void>(m_api->releaseMemObject(m_colourBuf));
-            m_colourBuf = nullptr;
-            ++count;
-        }
+        releaseHandle(m_wordBuf, m_api->releaseMemObject, count);
+        releaseHandle(m_colourBuf, m_api->releaseMemObject, count);
+        releaseHandle(m_kernel, m_api->releaseKernel, count);
+        releaseHandle(m_program, m_api->releaseProgram, count);
+        releaseHandle(m_queue, m_api->releaseCommandQueue, count);
+        releaseHandle(m_context, m_api->releaseContext, count);
         return count;
     }
 
-    /// @brief Release kernel and program handles when non-null.
-    /// @return Number of released program/kernel handles.
-    [[nodiscard]] uint32_t releaseProgramAndKernel() noexcept
-    {
-        uint32_t count { 0U };
-        if (m_kernel != nullptr) {
-            static_cast<void>(m_api->releaseKernel(m_kernel));
-            m_kernel = nullptr;
-            ++count;
-        }
-        if (m_program != nullptr) {
-            static_cast<void>(m_api->releaseProgram(m_program));
-            m_program = nullptr;
-            ++count;
-        }
-        return count;
-    }
-
-    /// @brief Release command queue and context handles when non-null.
-    /// @return Number of released queue/context handles.
-    [[nodiscard]] uint32_t releaseContextAndQueue() noexcept
-    {
-        uint32_t count { 0U };
-        if (m_queue != nullptr) {
-            static_cast<void>(m_api->releaseCommandQueue(m_queue));
-            m_queue = nullptr;
-            ++count;
-        }
-        if (m_context != nullptr) {
-            static_cast<void>(m_api->releaseContext(m_context));
-            m_context = nullptr;
-            ++count;
-        }
-        return count;
-    }
-
-    /// @brief Compute clamped tile rectangle for `coord` inside `target`.
-    /// @param target Bound render target.
-    /// @param coord Coarse tile coordinate.
-    /// @param outRect Output pixel rectangle.
-    /// @return True when tile overlaps `target`.
+    /// @brief Compute clamped tile rectangle. @param target Target. @param coord Coord. @param outRect Output. @return
+    /// Hit.
     [[nodiscard]] static bool computeTileRect(
         const RenderTarget& target, const TileCoord& coord, TileRect& outRect) noexcept
     {
@@ -453,37 +492,27 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
         return true;
     }
 
-    /// @brief Copy one tile between target resolved buffer and contiguous staging memory.
-    /// @param target Bound render target.
-    /// @param rect Clamped tile pixel bounds.
-    /// @param toStage True to pack into `m_stage`, false to unpack back to `target`.
-    void transferTileStage(RenderTarget& target, const TileRect& rect, bool toStage) noexcept
+    /// @brief Copy tile to or from staging. @param target Target. @param rect Rect. @param stageOffset Offset. @param
+    /// toStage Direction.
+    void transferTileStage(const RenderTarget& target, const TileRect& rect, size_t stageOffset, bool toStage) noexcept
     {
         LinearRgba* dst { target.arena().resolvedColour };
         const size_t stride { static_cast<size_t>(target.width()) };
+        const size_t rowBytes { static_cast<size_t>(rect.width) * sizeof(LinearRgba) };
         for (uint32_t row { 0U }; row < rect.height; ++row) {
             const size_t tBase { (static_cast<size_t>(rect.y + row) * stride) + static_cast<size_t>(rect.x) };
-            const size_t sBase { static_cast<size_t>(row) * static_cast<size_t>(rect.width) };
-            for (uint32_t col { 0U }; col < rect.width; ++col) {
-                if (toStage) {
-                    m_stage[sBase + col] = dst[tBase + col];
-                } else {
-                    dst[tBase + col] = m_stage[sBase + col];
-                }
+            const size_t sBase { stageOffset + (static_cast<size_t>(row) * static_cast<size_t>(rect.width)) };
+            if (toStage) {
+                memcpy(m_stage.data() + sBase, dst + tBase, rowBytes);
+            } else {
+                memcpy(dst + tBase, m_stage.data() + sBase, rowBytes);
             }
         }
     }
 
-    /// @brief Blend one tile on CPU `SIMD4` when `OpenCL` is unavailable or fails mid-frame.
-    /// @param target Bound render target.
-    /// @param coord Coarse tile coordinate.
-    /// @param src Solid premultiplied source colour.
-    static void blendSingleTileCpu(RenderTarget& target, const TileCoord& coord, const LinearRgba& src) noexcept
+    /// @brief Blend tile on CPU `SIMD4`. @param target Target. @param rect Rect. @param src Source colour.
+    static void blendRectCpu(RenderTarget& target, const TileRect& rect, const LinearRgba& src) noexcept
     {
-        TileRect rect {};
-        if (!computeTileRect(target, coord, rect)) {
-            return;
-        }
         for (uint32_t row { 0U }; row < rect.height; ++row) {
             LinearRgba* rowPtr { target.arena().resolvedColour
                 + (static_cast<size_t>(rect.y + row) * static_cast<size_t>(target.width()))
@@ -492,41 +521,165 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
         }
     }
 
-    /// @brief Execute `temeraire_shade_tile2d` on the `OpenCL` queue for one dirty tile.
-    /// @param target Bound render target.
-    /// @param coord Coarse tile coordinate.
-    /// @param src Solid premultiplied source colour.
-    /// @return True when kernel executed and read back cleanly.
-    [[nodiscard]] bool executeSingleTileCl(RenderTarget& target, const TileCoord& coord, const LinearRgba& src) noexcept
+    /// @brief Flush packed tile batch. @param target Target. @param batch Batch state. @param src Source colour.
+    void flushBatch(RenderTarget& target, BatchState& batch, const LinearRgba& src) noexcept
     {
-        TileRect rect {};
-        if (!computeTileRect(target, coord, rect)) {
-            return true;
+        if (batch.gpuHealthy) {
+            for (size_t b { 0U }; b < batch.count; ++b) {
+                transferTileStage(target, batch.rects[b], batch.offsets[b], true);
+            }
+            const opencl::ClUInt pixelCount { static_cast<opencl::ClUInt>(batch.pixels) };
+            const size_t byteCount { batch.pixels * sizeof(LinearRgba) };
+            const bool writeOk { m_api->enqueueWriteBuffer(m_queue, m_colourBuf, opencl::clFalse, 0U, byteCount,
+                                     m_stage.data(), 0U, nullptr, nullptr)
+                == opencl::clSuccess };
+            const bool argsOk { writeOk
+                && (m_api->setKernelArg(m_kernel, 0U, sizeof(opencl::ClMem), &m_colourBuf) == opencl::clSuccess)
+                && (m_api->setKernelArg(m_kernel, 1U, sizeof(LinearRgba), &src) == opencl::clSuccess)
+                && (m_api->setKernelArg(m_kernel, 2U, sizeof(opencl::ClUInt), &pixelCount) == opencl::clSuccess) };
+            const bool runOk { argsOk
+                && (m_api->enqueueNDRangeKernel(
+                        m_queue, m_kernel, 1U, nullptr, &batch.pixels, nullptr, 0U, nullptr, nullptr)
+                    == opencl::clSuccess)
+                && (m_api->enqueueReadBuffer(
+                        m_queue, m_colourBuf, opencl::clTrue, 0U, byteCount, m_stage.data(), 0U, nullptr, nullptr)
+                    == opencl::clSuccess)
+                && (m_api->finish(m_queue) == opencl::clSuccess) };
+            if (runOk) {
+                for (size_t b { 0U }; b < batch.count; ++b) {
+                    transferTileStage(target, batch.rects[b], batch.offsets[b], false);
+                }
+                batch.count  = 0U;
+                batch.pixels = 0U;
+                return;
+            }
+            batch.gpuHealthy = false;
         }
-        const opencl::ClUInt pixelCount { rect.width * rect.height };
-        const size_t byteCount { static_cast<size_t>(pixelCount) * sizeof(LinearRgba) };
-        const size_t globalSize { static_cast<size_t>(pixelCount) };
-        transferTileStage(target, rect, true);
-        if (m_api->enqueueWriteBuffer(
-                m_queue, m_colourBuf, opencl::clTrue, 0U, byteCount, m_stage, 0U, nullptr, nullptr)
-            != opencl::clSuccess) {
+        for (size_t b { 0U }; b < batch.count; ++b) {
+            blendRectCpu(target, batch.rects[b], src);
+        }
+        batch.count  = 0U;
+        batch.pixels = 0U;
+    }
+
+    /// @brief Release temporary handles inside `bufs`. @param bufs Buffer bundle to release.
+    void releaseResolveBuffers(ResolvePickBuffers& bufs) const noexcept
+    {
+        uint32_t unused { 0U };
+        if (bufs.ownsOut) {
+            releaseHandle(bufs.outBuf, m_api->releaseMemObject, unused);
+        }
+        bufs.outBuf = nullptr;
+        releaseHandle(bufs.pBuf, m_api->releaseMemObject, unused);
+        releaseHandle(bufs.cBuf, m_api->releaseMemObject, unused);
+        releaseHandle(bufs.dBuf, m_api->releaseMemObject, unused);
+    }
+
+    /// @brief Allocate and upload `MSAA` buffers. @param target Target. @param totalSamples Samples. @param pixels
+    /// Pixels. @param bufs Out. @return Ok.
+    [[nodiscard]] bool uploadResolveBuffers(
+        const RenderTarget& target, size_t totalSamples, size_t pixels, ResolvePickBuffers& bufs) noexcept
+    {
+        opencl::ClInt err { opencl::clSuccess };
+        bufs.dBuf = m_api->createBuffer(m_context, opencl::clMemReadOnly, totalSamples * sizeof(float), nullptr, &err);
+        bufs.cBuf = (err == opencl::clSuccess)
+            ? m_api->createBuffer(m_context, opencl::clMemReadOnly, totalSamples * sizeof(LinearRgba), nullptr, &err)
+            : nullptr;
+        bufs.pBuf = (err == opencl::clSuccess)
+            ? m_api->createBuffer(m_context, opencl::clMemReadOnly, totalSamples * sizeof(uint32_t), nullptr, &err)
+            : nullptr;
+        bufs.ownsOut = (pixels > kTilePixels);
+        if (bufs.ownsOut) {
+            bufs.outBuf = (err == opencl::clSuccess)
+                ? m_api->createBuffer(m_context, opencl::clMemReadWrite, pixels * sizeof(uint32_t), nullptr, &err)
+                : nullptr;
+        } else {
+            bufs.outBuf = m_wordBuf;
+        }
+        if ((bufs.dBuf == nullptr) || (bufs.cBuf == nullptr) || (bufs.pBuf == nullptr) || (bufs.outBuf == nullptr)) {
             return false;
         }
-        const bool argsOk { (m_api->setKernelArg(m_kernel, 0U, sizeof(opencl::ClMem), &m_colourBuf)
+        const float* depthSrc { (target.arena().msaaPickDepth != nullptr) ? target.arena().msaaPickDepth
+                                                                          : target.arena().msaaDepth };
+        return (m_api->enqueueWriteBuffer(m_queue, bufs.dBuf, opencl::clFalse, 0U, totalSamples * sizeof(float),
+                    depthSrc, 0U, nullptr, nullptr)
+                   == opencl::clSuccess)
+            && (m_api->enqueueWriteBuffer(m_queue, bufs.cBuf, opencl::clFalse, 0U, totalSamples * sizeof(LinearRgba),
+                    target.arena().msaaColour, 0U, nullptr, nullptr)
+                == opencl::clSuccess)
+            && (m_api->enqueueWriteBuffer(m_queue, bufs.pBuf, opencl::clFalse, 0U, totalSamples * sizeof(uint32_t),
+                    target.arena().msaaPickId, 0U, nullptr, nullptr)
+                == opencl::clSuccess);
+    }
+
+    /// @brief Run pick resolve kernel. @param kern Kernel. @param bufs Buffers. @param samples Samples. @param pixels
+    /// Pixels. @param outPickId Output. @return True.
+    [[nodiscard]] bool runResolvePickKernel(opencl::ClKernel kern, const ResolvePickBuffers& bufs, uint32_t samples,
+        uint32_t pixels, uint32_t* outPickId) noexcept
+    {
+        const size_t globalSize { static_cast<size_t>(pixels) };
+        const bool argsOk { (m_api->setKernelArg(kern, 0U, sizeof(opencl::ClMem), &bufs.dBuf) == opencl::clSuccess)
+            && (m_api->setKernelArg(kern, 1U, sizeof(opencl::ClMem), &bufs.cBuf) == opencl::clSuccess)
+            && (m_api->setKernelArg(kern, 2U, sizeof(opencl::ClMem), &bufs.pBuf) == opencl::clSuccess)
+            && (m_api->setKernelArg(kern, 3U, sizeof(opencl::ClMem), &bufs.outBuf) == opencl::clSuccess)
+            && (m_api->setKernelArg(kern, 4U, sizeof(opencl::ClUInt), &samples) == opencl::clSuccess)
+            && (m_api->setKernelArg(kern, 5U, sizeof(opencl::ClUInt), &pixels) == opencl::clSuccess) };
+        return argsOk
+            && (m_api->enqueueNDRangeKernel(m_queue, kern, 1U, nullptr, &globalSize, nullptr, 0U, nullptr, nullptr)
+                == opencl::clSuccess)
+            && (m_api->enqueueReadBuffer(m_queue, bufs.outBuf, opencl::clTrue, 0U, globalSize * sizeof(uint32_t),
+                    outPickId, 0U, nullptr, nullptr)
+                == opencl::clSuccess)
+            && (m_api->finish(m_queue) == opencl::clSuccess);
+    }
+
+    /// @brief Dispatch pick resolve. @param target Target. @param kern Kernel. @param pixels Pixels. @param samples
+    /// Samples. @param totalSamples Total. @return True.
+    [[nodiscard]] bool dispatchResolvePick(
+        RenderTarget& target, opencl::ClKernel kern, uint32_t pixels, uint32_t samples, size_t totalSamples) noexcept
+    {
+        ResolvePickBuffers bufs {};
+        const bool ok { uploadResolveBuffers(target, totalSamples, static_cast<size_t>(pixels), bufs)
+            && runResolvePickKernel(kern, bufs, samples, pixels, target.arena().resolvedPickId) };
+        releaseResolveBuffers(bufs);
+        return ok;
+    }
+
+    /// @brief Dispatch sRGB encode. @param target Target. @param rect Rect. @param kern Kernel. @param outRgba8 Output.
+    /// @param pixelCount Pixels. @return True.
+    [[nodiscard]] bool dispatchEncodeSrgb(const RenderTarget& target, const TileRect& rect, opencl::ClKernel kern,
+        uint32_t* outRgba8, size_t pixelCount) noexcept
+    {
+        transferTileStage(target, rect, 0U, true);
+        const opencl::ClUInt count { static_cast<opencl::ClUInt>(pixelCount) };
+        const bool argsOk { (m_api->enqueueWriteBuffer(m_queue, m_colourBuf, opencl::clFalse, 0U,
+                                 pixelCount * sizeof(LinearRgba), m_stage.data(), 0U, nullptr, nullptr)
                                 == opencl::clSuccess)
-            && (m_api->setKernelArg(m_kernel, 1U, sizeof(LinearRgba), &src) == opencl::clSuccess)
-            && (m_api->setKernelArg(m_kernel, 2U, sizeof(opencl::ClUInt), &pixelCount) == opencl::clSuccess) };
-        if ((!argsOk)
-            || (m_api->enqueueNDRangeKernel(m_queue, m_kernel, 1U, nullptr, &globalSize, nullptr, 0U, nullptr, nullptr)
-                != opencl::clSuccess)
-            || (m_api->finish(m_queue) != opencl::clSuccess)
-            || (m_api->enqueueReadBuffer(
-                    m_queue, m_colourBuf, opencl::clTrue, 0U, byteCount, m_stage, 0U, nullptr, nullptr)
-                != opencl::clSuccess)) {
-            return false;
+            && (m_api->setKernelArg(kern, 0U, sizeof(opencl::ClMem), &m_colourBuf) == opencl::clSuccess)
+            && (m_api->setKernelArg(kern, 1U, sizeof(opencl::ClMem), &m_wordBuf) == opencl::clSuccess)
+            && (m_api->setKernelArg(kern, 2U, sizeof(opencl::ClUInt), &count) == opencl::clSuccess) };
+        return argsOk
+            && (m_api->enqueueNDRangeKernel(m_queue, kern, 1U, nullptr, &pixelCount, nullptr, 0U, nullptr, nullptr)
+                == opencl::clSuccess)
+            && (m_api->enqueueReadBuffer(m_queue, m_wordBuf, opencl::clTrue, 0U, pixelCount * sizeof(uint32_t),
+                    outRgba8, 0U, nullptr, nullptr)
+                == opencl::clSuccess)
+            && (m_api->finish(m_queue) == opencl::clSuccess);
+    }
+
+    /// @brief Encode tile to packed `RGBA8` on CPU. @param target Target. @param rect Rect. @param outRgba8 Output.
+    static void encodeSrgbTileCpu(const RenderTarget& target, const TileRect& rect, uint32_t* outRgba8) noexcept
+    {
+        const size_t stride { static_cast<size_t>(target.width()) };
+        for (uint32_t row { 0U }; row < rect.height; ++row) {
+            const size_t tBase { (static_cast<size_t>(rect.y + row) * stride) + static_cast<size_t>(rect.x) };
+            const size_t oBase { static_cast<size_t>(row) * static_cast<size_t>(rect.width) };
+            for (uint32_t col { 0U }; col < rect.width; ++col) {
+                const Rgba8 px { encodeLinearToRgba8(target.arena().resolvedColour[tBase + col]) };
+                outRgba8[oBase + col] = static_cast<uint32_t>(px.r) | (static_cast<uint32_t>(px.g) << 8U)
+                    | (static_cast<uint32_t>(px.b) << 16U) | (static_cast<uint32_t>(px.a) << 24U);
+            }
         }
-        transferTileStage(target, rect, false);
-        return true;
     }
 
     std::optional<opencl::Library> m_lib {}; ///< Loaded dynamic `OpenCL` library handle (handle 1 when not injected).
@@ -536,11 +689,11 @@ __kernel void temeraire_encode_srgb(__global const float4* src, __global uint* d
     opencl::ClCommandQueue m_queue { nullptr }; ///< Active `OpenCL` command queue (handle 3).
     opencl::ClProgram m_program { nullptr }; ///< Compiled tile kernel program (handle 4).
     opencl::ClKernel m_kernel { nullptr }; ///< Compiled `temeraire_shade_tile2d` kernel (handle 5).
-    opencl::ClMem m_colourBuf { nullptr }; ///< `64x64` linear colour staging buffer (handle 6).
-    opencl::ClMem m_pickBuf { nullptr }; ///< `64x64` entity pick-ID staging buffer (handle 7).
+    opencl::ClMem m_colourBuf { nullptr }; ///< Batched `16 x 64x64` linear colour device buffer (handle 6).
+    opencl::ClMem m_wordBuf { nullptr }; ///< `64x64` pick-ID / packed `RGBA8` output device buffer (handle 7).
     bool m_usingInjected { false }; ///< True when `m_api` came from `OpenClFaultHooks::injectedApiTable`.
     std::atomic<bool> m_inUse { false }; ///< True when claimed by an active `OpenClBackendState`.
-    LinearRgba m_stage[static_cast<size_t>(kTileSize) * static_cast<size_t>(kTileSize)] {}; ///< Tile staging buffer.
+    std::vector<LinearRgba> m_stage {}; ///< Lazily allocated batch staging buffer (zero static BSS).
 };
 
 /// @brief Implement `initialiseOpenClTileBackend`.
@@ -604,6 +757,34 @@ Status executeOpenClWithFallback(const OpenClBackendState& state, RenderTarget& 
     }
     const bool useSimd { (state.activeBackend != BackendKind::CpuScalar) };
     return executeSolidBlendTiles(target, partition, src, useSimd);
+}
+
+/// @brief Implement `resolvePickOpenClWithFallback`.
+Status resolvePickOpenClWithFallback(const OpenClBackendState& state, RenderTarget& target) noexcept
+{
+    if (!target.isBound()) {
+        return Status::InvalidState;
+    }
+    if ((state.activeBackend == BackendKind::OpenClAccelerator) && (state.runtimeHandle != nullptr)) {
+        OpenClTileRuntime* runtime { static_cast<OpenClTileRuntime*>(state.runtimeHandle) };
+        return runtime->resolvePick(target);
+    }
+    target.resolve();
+    return Status::Ok;
+}
+
+/// @brief Implement `encodeSrgbTileOpenClWithFallback`.
+Status encodeSrgbTileOpenClWithFallback(const OpenClBackendState& state, const RenderTarget& target,
+    const TileCoord& tile, uint32_t* outRgba8, size_t outCapacity) noexcept
+{
+    if (!target.isBound()) {
+        return Status::InvalidState;
+    }
+    if ((state.activeBackend == BackendKind::OpenClAccelerator) && (state.runtimeHandle != nullptr)) {
+        OpenClTileRuntime* runtime { static_cast<OpenClTileRuntime*>(state.runtimeHandle) };
+        return runtime->encodeSrgbTile(target, tile, outRgba8, outCapacity);
+    }
+    return OpenClTileRuntime::encodeSrgbFallback(target, tile, outRgba8, outCapacity);
 }
 
 } // namespace temeraire

@@ -105,6 +105,8 @@ public:
         }
         const Vec2 next { x, y };
         m_edges[m_edgeCount] = Edge2D { m_pen, next };
+        m_closedFlags[m_edgeCount >> 3U]
+            = static_cast<uint8_t>(m_closedFlags[m_edgeCount >> 3U] & ~(1U << (m_edgeCount & 7U)));
         ++m_edgeCount;
         m_pen = next;
         return Status::Ok;
@@ -120,7 +122,14 @@ public:
         const float dx { m_contourBeg.x - m_pen.x };
         const float dy { m_contourBeg.y - m_pen.y };
         if (((dx * dx) + (dy * dy)) > 1.0e-8F) {
-            return lineTo(m_contourBeg.x, m_contourBeg.y);
+            const Status st { lineTo(m_contourBeg.x, m_contourBeg.y) };
+            if (st != Status::Ok) {
+                return st;
+            }
+        }
+        if (m_edgeCount > 0U) {
+            const size_t idx { m_edgeCount - 1U };
+            m_closedFlags[idx >> 3U] = static_cast<uint8_t>(m_closedFlags[idx >> 3U] | (1U << (idx & 7U)));
         }
         return Status::Ok;
     }
@@ -237,6 +246,17 @@ public:
         return m_edges;
     }
 
+    /// @brief Return whether `edgeIndex` ends an explicitly closed sub-path.
+    /// @param edgeIndex Zero-based edge index.
+    /// @return True when `close()` closed the sub-path ending at `edgeIndex`.
+    [[nodiscard]] bool isEdgeClosingContour(size_t edgeIndex) const noexcept
+    {
+        if (edgeIndex >= m_edgeCount) {
+            return false;
+        }
+        return (m_closedFlags[edgeIndex >> 3U] & (1U << (edgeIndex & 7U))) != 0U;
+    }
+
 private:
     /// @brief Check finiteness of a two-dimensional point.
     /// @param p Point to test.
@@ -271,7 +291,10 @@ private:
         return count;
     }
 
+    /// @brief Bitset size for closed-contour markers.
+    static constexpr size_t kClosedFlagBytes { (kMaxPathEdges / 8U) + (((kMaxPathEdges % 8U) != 0U) ? 1U : 0U) };
     Edge2D m_edges[kMaxPathEdges] {}; ///< Stored flattened line segments.
+    uint8_t m_closedFlags[kClosedFlagBytes] {}; ///< Per-edge flags marking `close()` boundaries.
     size_t m_edgeCount { 0U }; ///< Active flattened edge count.
     Vec2 m_pen {}; ///< Current contour pen position.
     Vec2 m_contourBeg {}; ///< First point of active contour.

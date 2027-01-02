@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-023",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "TargetBlit writes contiguous row spans with a 1:1 fast path, EditorOverlay3D skips inactive passes, CommandList2D clips bounds to scissor, and CpuTileBackend parallelises worker slices.",
+  "actual_behaviour": "TargetBlit called resolvePixelAddress and bilinear sampling per pixel, EditorOverlay3D scanned empty overlays, CommandList2D ignored scissor on bounds, and CpuTileBackend ran slices serially.",
+  "reproduction": "Inspect TargetBlit.cpp, EditorOverlay3D.cpp, CommandList2D.hpp, and CpuTileBackend.cpp at 0d2fc47.",
+  "severity": "medium",
+  "violated_obligation": "TEM-002-04",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Implemented contiguous span blits with 1:1 bypass, early return and grid-line stepping in EditorOverlay3D, scissor-clipped draw bounds, and guarded std::thread execution in CpuTileBackend.",
+  "correction_ref": "userspace/libs/temeraire/src/TargetBlit.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/src/TargetBlit.cpp",
+    "userspace/libs/temeraire/src/EditorOverlay3D.cpp",
+    "userspace/libs/temeraire/include/temeraire/CommandList2D.hpp",
+    "userspace/libs/temeraire/src/CpuTileBackend.cpp"
+  ]
+}

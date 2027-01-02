@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-020",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "TriangleRasteriser hoists edge setup per triangle and evaluates the fragment shader once per covered pixel at the sample centroid.",
+  "actual_behaviour": "shadePixelSamples recomputed area, reciprocal area, and top-left edge rules per sample and evaluated pass.shader on every covered MSAA sample.",
+  "reproduction": "Rasterise a triangle at 4x MSAA with a counting fragment shader callback at 0d2fc47; count equals 4x covered pixels.",
+  "severity": "high",
+  "violated_obligation": "TEM-005-04",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Introduced PreparedTriangle edge hoisting and covered-mask centroid shading in Raster3D.cpp so fragment shaders run once per covered pixel.",
+  "correction_ref": "userspace/libs/temeraire/src/Raster3D.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/src/Raster3D.cpp"
+  ]
+}

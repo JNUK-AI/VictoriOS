@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-012",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Translucent 3D picking tracks per-sample pick depth separately from opaque msaaDepth so nearer translucent fragments beat farther opaque samples.",
+  "actual_behaviour": "shadePixelSamples overwrote msaaPickId for translucent fragments without updating msaaDepth, causing resolve() and queryPickedEntity() to return farther opaque entities.",
+  "reproduction": "Render a nearer translucent triangle over sky on 3 of 4 MSAA samples and a farther opaque triangle on 1 sample at 0d2fc47.",
+  "severity": "high",
+  "violated_obligation": "TEM-006-01",
+  "primary_cause": "ESC-MODEL",
+  "secondary_causes": [
+    "ESC-TEST",
+    "ESC-PROOF"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Added optional msaaPickDepth, tile-local fine pick-depth tracking in Raster3D and RenderTarget, and resolved O(1) lookup in Picking3D.",
+  "correction_ref": "userspace/libs/temeraire/src/Raster3D.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/RenderTarget.hpp",
+    "userspace/libs/temeraire/include/temeraire/Picking3D.hpp",
+    "userspace/libs/temeraire/src/Raster3D.cpp",
+    "userspace/libs/temeraire/verification/smt/raster3d_proof.py"
+  ]
+}

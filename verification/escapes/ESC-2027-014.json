@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-014",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "Glyph triangulation classifies nested multi-island holes by Jordan depth, rejects ray misses, flattens index-0 curves, and layoutTextRunToPath rejects runs over 128 characters.",
+  "actual_behaviour": "classifyAndSortHoles checked only rings[0] using vertex 0, findNearestRayHit fabricated 1e9 on miss, index-0 curves were ignored, runs truncated silently, and ASCII glyphs shared one box.",
+  "reproduction": "Triangulate a 4-contour percent glyph, an index-0 quadratic curve, or lay out a 129-character string at 0d2fc47.",
+  "severity": "medium",
+  "violated_obligation": "TEM-003-04",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Increased kMaxGlyphContours to 8, implemented Jordan nesting depth classification and in-place hole splicing, fixed index-0 curve flattening, rejected >128-char runs, and added distinct ASCII outlines.",
+  "correction_ref": "userspace/libs/temeraire/src/GlyphTriangulator.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/Glyph2D.hpp",
+    "userspace/libs/temeraire/src/GlyphTriangulator.cpp"
+  ]
+}

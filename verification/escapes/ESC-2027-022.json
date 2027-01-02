@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-022",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "shadeSpanSimd4 loads and stores LinearRgba pixels directly via unrolled 4-pixel SSE2 loops with zero stack marshalling.",
+  "actual_behaviour": "shadeSpanSimd4 copied one pixel into float raw[4] per iteration, defeating SIMD vectorisation.",
+  "reproduction": "Inspect shadeSpanSimd4 in src/CpuTileBackend.cpp at 0d2fc47.",
+  "severity": "medium",
+  "violated_obligation": "TEM-009-02",
+  "primary_cause": "ESC-TEST",
+  "secondary_causes": [
+    "ESC-SPEC"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Added static_assert on packed LinearRgba layout and unrolled direct _mm_loadu_ps/_mm_storeu_ps across 4 pixels per iteration.",
+  "correction_ref": "userspace/libs/temeraire/src/CpuTileBackend.cpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/src/CpuTileBackend.cpp"
+  ]
+}

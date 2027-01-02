@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "escape_id": "ESC-2027-025",
+  "project": "victorios",
+  "observed_revision": "0d2fc47078c346617ac728842d20a6a1c955c2b1",
+  "vanguard_revision": "1042e51baa41fb450ac00870baea987b242e8b03",
+  "environment": "native-linux-x86_64",
+  "expected_behaviour": "TilePartition stores compact flat tiles[2040] with offset/count worker slices fitting inside 17 kB, and RendererFacade avoids duplicate staging[64] stack arrays.",
+  "actual_behaviour": "TilePartition embedded 16 copies of TileCoord[2040] (~261 kB with 93.75% dead capacity) and RendererFacade allocated staging[64] plus TranslucentBatch on the stack.",
+  "reproduction": "Check sizeof(temeraire::TilePartition) at 0d2fc47; size exceeded 256 kB.",
+  "severity": "high",
+  "violated_obligation": "TEM-009-01",
+  "primary_cause": "ESC-BOUND",
+  "secondary_causes": [
+    "ESC-MODEL"
+  ],
+  "exposure_class": "pre_release",
+  "owner": "victorios-maintainers",
+  "state": "validated",
+  "disposition": "fixed",
+  "disposition_rationale": "Replaced per-queue tile arrays with offset/count slices into one flat tiles[2040] array guarded by static_assert(sizeof(TilePartition) <= 17408U), and staged translucent triangles directly in TranslucentBatch.",
+  "correction_ref": "userspace/libs/temeraire/include/temeraire/TileExecutor.hpp",
+  "verification_link": "userspace/libs/temeraire/tests/TemeraireTest.cpp",
+  "evidence_refs": [
+    "userspace/libs/temeraire/include/temeraire/TileExecutor.hpp",
+    "userspace/libs/temeraire/include/temeraire/OrionFacade.hpp",
+    "userspace/libs/temeraire/verification/smt/tile_backend_proof.py"
+  ]
+}

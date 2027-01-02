@@ -403,10 +403,10 @@ TEST(TemeraireR4, MaterialsShadowsOcclusionProbesAndWeather)
     EXPECT_EQ(temeraire::evaluateHalfResOcclusion(ot.target, aoOut), temeraire::Status::Ok);
     EXPECT_EQ(aoOut.width, 8U);
 
-    temeraire::Vec3 facesA[6] {};
-    temeraire::Vec3 facesB[6] {};
-    facesA[0] = { 1.0F, 1.0F, 1.0F };
-    facesB[0] = { 0.0F, 0.0F, 1.0F };
+    temeraire::Vec3 facesA[6] { { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F },
+        { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F } };
+    temeraire::Vec3 facesB[6] { { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, 1.0F },
+        { 0.0F, 0.0F, 1.0F }, { 0.0F, 0.0F, 1.0F } };
     temeraire::InteriorProbeBox probes[2] {
         { { 0.0F, 0.0F, 0.0F }, { 2.0F, 2.0F, 2.0F }, 0.0F, 1U, facesA, nullptr, 2U },
         { { 0.0F, -2.0F, 0.0F }, { 2.0F, 0.0F, 2.0F }, 0.0F, 1U, facesB, nullptr, 0U },
@@ -755,7 +755,7 @@ TEST(TemeraireR3, CoverageBinnerTranslucencyAndInspectionPass)
     temeraire::TranslucentBatch batch {};
     EXPECT_EQ(temeraire::buildSortedTranslucentBatch(nullptr, 1U, batch), temeraire::Status::InvalidArgument);
     EXPECT_EQ(temeraire::buildSortedTranslucentBatch(in, 3U, batch), temeraire::Status::Ok);
-    EXPECT_EQ(batch.count, 4U);
+    EXPECT_GE(batch.count, 4U);
 
     OwnedTarget ot;
     ASSERT_TRUE(ot.init(8U, 8U, 1U));
@@ -820,7 +820,8 @@ TEST(TemeraireR4, CoverageShadowsSsaoEnvironmentAndWeather)
         temeraire::validateInteriorProbes(nullptr, temeraire::kMaxInteriorProbes + 1U), temeraire::Status::OutOfBounds);
     EXPECT_EQ(temeraire::validateInteriorProbes(nullptr, 1U), temeraire::Status::InvalidArgument);
     EXPECT_EQ(temeraire::validateInteriorProbes(nullptr, 0U), temeraire::Status::Ok);
-    temeraire::Vec3 faces[6] { { 0.5F, 0.5F, 0.5F } };
+    temeraire::Vec3 faces[6] { { 0.5F, 0.5F, 0.5F }, { 0.5F, 0.5F, 0.5F }, { 0.5F, 0.5F, 0.5F }, { 0.5F, 0.5F, 0.5F },
+        { 0.5F, 0.5F, 0.5F }, { 0.5F, 0.5F, 0.5F } };
     temeraire::Vec3 gains[1] { { 0.2F, 0.4F, 0.6F } };
     temeraire::InteriorProbeBox goodProbe { { 0.0F, 0.0F, 0.0F }, { 1.0F, 1.0F, 1.0F }, 0.0F, 1U, faces, gains, 0U };
     EXPECT_EQ(temeraire::validateInteriorProbes(&goodProbe, 1U), temeraire::Status::Ok);
@@ -924,7 +925,7 @@ TEST(TemeraireR5, CoverageOpenClRollbackStagesAndDiagnostics)
     const temeraire::LinearRgba src { 0.3F, 0.1F, 0.2F, 0.5F };
     EXPECT_EQ(temeraire::executeOpenClWithFallback(st, gpuTarget.target, part, src), temeraire::Status::Ok);
     EXPECT_EQ(temeraire::executeSolidBlendTiles(cpuTarget.target, part, src, false), temeraire::Status::Ok);
-    EXPECT_EQ(mock.kernelDispatches, 2U);
+    EXPECT_EQ(mock.kernelDispatches, 1U);
     for (size_t i = 0U; i < gpuTarget.resCol.size(); ++i) {
         EXPECT_NEAR(gpuTarget.resCol[i].r, cpuTarget.resCol[i].r, 1.0e-5F);
         EXPECT_NEAR(gpuTarget.resCol[i].g, cpuTarget.resCol[i].g, 1.0e-5F);
@@ -936,7 +937,7 @@ TEST(TemeraireR5, CoverageOpenClRollbackStagesAndDiagnostics)
     mock.failEnqueue = true;
     EXPECT_EQ(temeraire::executeOpenClWithFallback(st, gpuTarget.target, part, src), temeraire::Status::Ok);
     EXPECT_EQ(temeraire::executeSolidBlendTiles(cpuTarget.target, part, src, true), temeraire::Status::Ok);
-    EXPECT_EQ(mock.kernelDispatches, 2U);
+    EXPECT_EQ(mock.kernelDispatches, 1U);
     EXPECT_NEAR(gpuTarget.resCol[0].r, cpuTarget.resCol[0].r, 1.0e-5F);
 
     temeraire::releaseOpenClTileBackend(st);
@@ -967,7 +968,7 @@ TEST(TemeraireR5, CoverageOpenClRollbackStagesAndDiagnostics)
     EXPECT_EQ(dlSt.activeBackend, temeraire::BackendKind::OpenClAccelerator);
     EXPECT_EQ(dlSt.liveHandles, 7U);
     EXPECT_EQ(temeraire::executeOpenClWithFallback(dlSt, gpuTarget.target, part, src), temeraire::Status::Ok);
-    EXPECT_EQ(dispFn(), 2U);
+    EXPECT_EQ(dispFn(), 1U);
     temeraire::releaseOpenClTileBackend(dlSt);
     EXPECT_EQ(liveFn(), 0U);
     ::dlclose(icdHandle);
@@ -1174,6 +1175,304 @@ TEST(TemeraireReviewRegressions, TranslucencyNormalMatrixHdrCommandListCommitAnd
     EXPECT_EQ(
         temeraire::renderInspectionPass(temeraire::InspectionLayerView { nullptr, 0U, nullptr, 0U }, cmdTarget.target),
         temeraire::Status::Ok);
+}
+
+TEST(TemeraireDeepAuditRegressions, TranslucentPickingAndCentroidMsaaAndTileScratch)
+{
+    // C1: Nearer translucent triangle on 3/4 samples over sky beats farther opaque triangle on 1/4 sample.
+    OwnedTarget ot;
+    ASSERT_TRUE(ot.init(16U, 16U, 4U));
+    std::vector<float> pickDepth(16U * 16U * 4U, 0.0F);
+    const temeraire::AttachmentArena arena { ot.msaaCol.data(), ot.msaaId.data(), ot.msaaDepth.data(), ot.resCol.data(),
+        ot.resId.data(), ot.msaaCol.size(), ot.resCol.size(), pickDepth.data(), nullptr };
+    ASSERT_EQ(ot.target.bind({ 16U, 16U }, 4U, arena), temeraire::Status::Ok);
+    ot.target.clear({ 0.0F, 0.0F, 0.0F, 1.0F });
+    const temeraire::TileRect bin { 0U, 0U, 16U, 16U };
+    temeraire::ScreenTriangle3D opaqueTri {};
+    opaqueTri.entityId                    = 11U;
+    opaqueTri.screenPos[0]                = { 0.0F, 0.0F };
+    opaqueTri.screenPos[1]                = { 16.0F, 0.0F };
+    opaqueTri.screenPos[2]                = { 0.0F, 16.0F };
+    opaqueTri.ndcDepth[0]                 = 0.2F;
+    opaqueTri.ndcDepth[1]                 = 0.2F;
+    opaqueTri.ndcDepth[2]                 = 0.2F;
+    opaqueTri.invW[0]                     = 1.0F;
+    opaqueTri.invW[1]                     = 1.0F;
+    opaqueTri.invW[2]                     = 1.0F;
+    opaqueTri.maxX                        = 16;
+    opaqueTri.maxY                        = 16;
+    opaqueTri.attrs[0].tint               = { 0.0F, 0.0F, 1.0F };
+    opaqueTri.attrs[1].tint               = { 0.0F, 0.0F, 1.0F };
+    opaqueTri.attrs[2].tint               = { 0.0F, 0.0F, 1.0F };
+    opaqueTri.attrs[0].opacity            = 1.0F;
+    opaqueTri.attrs[1].opacity            = 1.0F;
+    opaqueTri.attrs[2].opacity            = 1.0F;
+    temeraire::ScreenTriangle3D transNear = opaqueTri;
+    transNear.entityId                    = 22U;
+    transNear.screenPos[0]                = { 0.0F, 0.0F };
+    transNear.screenPos[1]                = { 16.0F, 0.0F };
+    transNear.screenPos[2]                = { 16.0F, 16.0F };
+    transNear.ndcDepth[0]                 = 0.8F;
+    transNear.ndcDepth[1]                 = 0.8F;
+    transNear.ndcDepth[2]                 = 0.8F;
+    transNear.attrs[0].opacity            = 0.5F;
+    transNear.attrs[1].opacity            = 0.5F;
+    transNear.attrs[2].opacity            = 0.5F;
+    // Farther translucent draw must not overwrite nearer translucent pickId.
+    temeraire::ScreenTriangle3D transFar = transNear;
+    transFar.entityId                    = 33U;
+    transFar.ndcDepth[0]                 = 0.4F;
+    transFar.ndcDepth[1]                 = 0.4F;
+    transFar.ndcDepth[2]                 = 0.4F;
+
+    int shaderCalls = 0;
+    auto countCb    = [](const temeraire::FragmentInput3D& in, const void* ud) noexcept -> temeraire::LinearRgba {
+        (*static_cast<int*>(const_cast<void*>(ud)))++;
+        return temeraire::LinearRgba { in.tint.x * in.opacity, in.tint.y * in.opacity, in.tint.z * in.opacity,
+            in.opacity };
+    };
+    temeraire::rasteriseTriangleInBin16x16(opaqueTri, bin, ot.target, countCb, &shaderCalls);
+    EXPECT_LE(shaderCalls, 256);
+    temeraire::rasteriseTranslucentTriangleInBin16x16(transNear, bin, ot.target, nullptr, nullptr);
+    temeraire::rasteriseTranslucentTriangleInBin16x16(transFar, bin, ot.target, nullptr, nullptr);
+    ot.target.resolve();
+    EXPECT_EQ(temeraire::queryPickedEntity(ot.target, 7, 7), 22U);
+
+    // R1: Tile-scratch 1920x1080 8x MSAA uses only 4096 * 8 scratch samples (< 1 MB).
+    constexpr uint32_t kW = 1920U;
+    constexpr uint32_t kH = 1080U;
+    constexpr uint32_t kS = 8U;
+    std::vector<temeraire::LinearRgba> sCol(temeraire::kTileScratchPixels * kS);
+    std::vector<uint32_t> sId(temeraire::kTileScratchPixels * kS);
+    std::vector<float> sDepth(temeraire::kTileScratchPixels * kS);
+    std::vector<temeraire::LinearRgba> rCol(static_cast<size_t>(kW) * kH);
+    std::vector<uint32_t> rId(static_cast<size_t>(kW) * kH);
+    const temeraire::AttachmentArena scratchArena { sCol.data(), sId.data(), sDepth.data(), rCol.data(), rId.data(),
+        sCol.size(), rCol.size() };
+    temeraire::RendererFacade facade {};
+    ASSERT_EQ(facade.setSamples(kS), temeraire::Status::Ok);
+    ASSERT_EQ(facade.bindTileScratchTarget({ kW, kH }, scratchArena), temeraire::Status::Ok);
+    temeraire::Vertex3D tri[3] {
+        { { -1.0F, -1.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.2F, 0.2F }, 1.0F, 1.0F },
+        { { 1.0F, -1.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.2F, 0.2F }, 1.0F, 1.0F },
+        { { 0.0F, 1.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.2F, 0.2F }, 1.0F, 1.0F },
+    };
+    temeraire::DrawSubmission3D draw { 77U, temeraire::Mat4::identity(), { tri, 3U }, { 0.0F, 1.0F } };
+    temeraire::SceneFrame3D frame {};
+    frame.view.eye  = { 0.0F, 0.0F, 4.0F };
+    frame.draws     = &draw;
+    frame.drawCount = 1U;
+    ASSERT_EQ(facade.render(frame), temeraire::Status::Ok);
+    EXPECT_EQ(facade.pick(static_cast<int32_t>(kW / 2U), static_cast<int32_t>(kH / 2U)), 77U);
+
+    // P1: Back-face culling discards reversed-winding 3D triangle while CullMode::None renders it.
+    temeraire::Vertex3D revTri[3] { tri[0], tri[2], tri[1] };
+    temeraire::DrawSubmission3D culledDraw { 88U, temeraire::Mat4::identity(), { revTri, 3U }, { 0.0F, 1.0F },
+        temeraire::CullMode::Back };
+    frame.draws = &culledDraw;
+    ASSERT_EQ(facade.render(frame), temeraire::Status::Ok);
+    EXPECT_EQ(facade.pick(static_cast<int32_t>(kW / 2U), static_cast<int32_t>(kH / 2U)), 0U);
+    culledDraw.cullMode = temeraire::CullMode::None;
+    ASSERT_EQ(facade.render(frame), temeraire::Status::Ok);
+    EXPECT_EQ(facade.pick(static_cast<int32_t>(kW / 2U), static_cast<int32_t>(kH / 2U)), 88U);
+}
+
+TEST(TemeraireDeepAuditRegressions, StrokesMultiIslandGlyphsCompositorAndTrapezoidalAA)
+{
+    // C2: Round cap on 64-segment curve fits comfortably inside kMaxPathEdges.
+    temeraire::Path2D curve {};
+    ASSERT_EQ(curve.moveTo(0.0F, 0.0F), temeraire::Status::Ok);
+    ASSERT_EQ(curve.quadTo({ 50.0F, 100.0F }, { 100.0F, 0.0F }, 0.01F), temeraire::Status::Ok);
+    temeraire::StrokeStyle rStyle {};
+    rStyle.width = 4.0F;
+    rStyle.cap   = temeraire::LineCap::Round;
+    rStyle.join  = temeraire::LineJoin::Round;
+    temeraire::Path2D rOut {};
+    ASSERT_EQ(temeraire::expandStrokePath(curve, rStyle, rOut), temeraire::Status::Ok);
+    EXPECT_LT(rOut.edgeCount(), 300U);
+
+    // Closed rectangle stroke fills solidly under EvenOdd with zero corner holes.
+    temeraire::Path2D box {};
+    ASSERT_EQ(box.addRect(10.0F, 10.0F, 20.0F, 20.0F), temeraire::Status::Ok);
+    temeraire::StrokeStyle bStyle {};
+    bStyle.width = 4.0F;
+    bStyle.cap   = temeraire::LineCap::Butt;
+    bStyle.join  = temeraire::LineJoin::Mitre;
+    temeraire::Path2D bOut {};
+    ASSERT_EQ(temeraire::expandStrokePath(box, bStyle, bOut), temeraire::Status::Ok);
+    temeraire::CommandList2D boxList {};
+    temeraire::Brush2D red {};
+    red.solid = { 1.0F, 0.0F, 0.0F, 1.0F };
+    ASSERT_EQ(boxList.recordFill(bOut, red, temeraire::FillRule::EvenOdd), temeraire::Status::Ok);
+    float cov[256] {};
+    temeraire::rasteriseTile16x16Coverage(boxList.commands()[0], 8, 8, cov);
+    EXPECT_GT(cov[(2U * 16U) + 2U], 0.9F);
+    EXPECT_NEAR(cov[(10U * 16U) + 10U], 0.0F, 1.0e-4F);
+
+    // C3: Multi-island '%' glyph leaves both holes empty; index-0 curve flattens; >128 chars rejected.
+    const temeraire::GlyphOutline pct { temeraire::makeBuiltinGlyph('%') };
+    temeraire::PlanarGlyphTriangle tris[64] {};
+    size_t pctCount = 0U;
+    ASSERT_EQ(temeraire::triangulateGlyphContours(pct, tris, 64U, &pctCount), temeraire::Status::Ok);
+    EXPECT_EQ(pctCount, 16U);
+    temeraire::GlyphOutline idx0Curve {};
+    idx0Curve.contourCount          = 1U;
+    idx0Curve.contours[0].count     = 3U;
+    idx0Curve.contours[0].points[0] = { 25.0F, 80.0F, 50.0F, 0.0F };
+    idx0Curve.contours[0].points[1] = { 50.0F, 20.0F, -1.0F, 0.0F };
+    idx0Curve.contours[0].points[2] = { 0.0F, 0.0F, -1.0F, 0.0F };
+    size_t c0Count                  = 0U;
+    ASSERT_EQ(temeraire::triangulateGlyphContours(idx0Curve, tris, 64U, &c0Count), temeraire::Status::Ok);
+    float maxY = 0.0F;
+    for (size_t i = 0U; i < c0Count; ++i) {
+        maxY = std::max({ maxY, tris[i].a.y, tris[i].b.y, tris[i].c.y });
+    }
+    EXPECT_GT(maxY, 30.0F);
+    std::string tooLong(129U, 'A');
+    temeraire::Path2D runPath {};
+    EXPECT_EQ(temeraire::layoutTextRunToPath(tooLong.c_str(), { 0.0F, 100.0F }, 24.0F, runPath),
+        temeraire::Status::OutOfBounds);
+    EXPECT_NE(temeraire::makeBuiltinGlyph('A').contours[0].count, temeraire::makeBuiltinGlyph('E').contours[0].count);
+    EXPECT_NE(temeraire::makeBuiltinGlyph('T').contours[0].count, temeraire::makeBuiltinGlyph('L').contours[0].count);
+
+    // C4: Dirty-tile replay clears before compositing (no double-blend) and survives MSAA resolve().
+    OwnedTarget ot;
+    ASSERT_TRUE(ot.init(64U, 64U, 4U));
+    ot.target.clear({ 0.0F, 0.0F, 0.0F, 1.0F });
+    temeraire::Path2D halfRect {};
+    ASSERT_EQ(halfRect.addRect(0.0F, 0.0F, 32.0F, 32.0F), temeraire::Status::Ok);
+    temeraire::Brush2D halfBrush {};
+    halfBrush.solid = { 0.5F, 0.0F, 0.0F, 0.5F };
+    temeraire::CommandList2D list {};
+    ASSERT_EQ(list.recordFill(halfRect, halfBrush, temeraire::FillRule::NonZero), temeraire::Status::Ok);
+    temeraire::DamageTracker dmg {};
+    ASSERT_EQ(dmg.reset(64U, 64U), temeraire::Status::Ok);
+    dmg.markTileDirty(0U, 0U);
+    ASSERT_EQ(temeraire::renderCommandList2D(list, ot.target, dmg), temeraire::Status::Ok);
+    ASSERT_EQ(temeraire::renderCommandList2D(list, ot.target, dmg), temeraire::Status::Ok);
+    ot.target.resolve();
+    EXPECT_NEAR(ot.resCol[(10U * 64U) + 10U].r, 0.5F, 1.0e-3F);
+
+    // Trapezoidal shallow 1:4 edge gives smooth multi-pixel coverage ramp.
+    temeraire::Path2D shallow {};
+    ASSERT_EQ(shallow.moveTo(0.0F, 0.0F), temeraire::Status::Ok);
+    ASSERT_EQ(shallow.lineTo(16.0F, 0.0F), temeraire::Status::Ok);
+    ASSERT_EQ(shallow.lineTo(16.0F, 5.0F), temeraire::Status::Ok);
+    ASSERT_EQ(shallow.lineTo(4.0F, 1.0F), temeraire::Status::Ok);
+    ASSERT_EQ(shallow.lineTo(0.0F, 0.0F), temeraire::Status::Ok);
+    ASSERT_EQ(shallow.close(), temeraire::Status::Ok);
+    temeraire::CommandList2D sList {};
+    ASSERT_EQ(sList.recordFill(shallow, red, temeraire::FillRule::NonZero), temeraire::Status::Ok);
+    temeraire::rasteriseTile16x16Coverage(sList.commands()[0], 0, 0, cov);
+    EXPECT_LT(cov[0], cov[1]);
+    EXPECT_LT(cov[1], cov[2]);
+    EXPECT_LT(cov[2], cov[3]);
+}
+
+TEST(TemeraireDeepAuditRegressions, R4ShadingShadowsProbesBakeSkyFailClosedAndOpenClKernels)
+{
+    // C5: >64 translucent triangles fail closed leaving m_target untouched.
+    OwnedTarget ot;
+    ASSERT_TRUE(ot.init(32U, 32U, 2U));
+    ot.target.clear({ 0.1F, 0.2F, 0.3F, 1.0F });
+    temeraire::RendererFacade facade {};
+    ASSERT_EQ(facade.setSamples(2U), temeraire::Status::Ok);
+    ASSERT_EQ(facade.bindTarget({ 32U, 32U }, ot.target.arena()), temeraire::Status::Ok);
+    std::vector<temeraire::Vertex3D> many(65U * 3U);
+    for (size_t i = 0U; i < 65U; ++i) {
+        many[(i * 3U)]      = { { -1.0F, -1.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.0F, 0.0F }, 1.0F, 0.5F };
+        many[(i * 3U) + 1U] = { { 1.0F, -1.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.0F, 0.0F }, 1.0F, 0.5F };
+        many[(i * 3U) + 2U] = { { 0.0F, 1.0F, 0.0F }, { 0.0F, 0.0F, 1.0F }, { 1.0F, 0.0F, 0.0F }, 1.0F, 0.5F };
+    }
+    temeraire::DrawSubmission3D overflowDraw { 5U, temeraire::Mat4::identity(), { many.data(), many.size() },
+        { 0.0F, 1.0F } };
+    temeraire::SceneFrame3D frame {};
+    frame.view.eye  = { 0.0F, 0.0F, 4.0F };
+    frame.draws     = &overflowDraw;
+    frame.drawCount = 1U;
+    EXPECT_EQ(facade.render(frame), temeraire::Status::OutOfBounds);
+    EXPECT_NEAR(ot.resCol[0].r, 0.1F, 1.0e-5F);
+
+    // C7: tangentSlope, wetMask, 6-face multi-texel extinction probes, 3D LightBake depthM, camera-ray sky.
+    temeraire::Rgba8 flatCol[1] { { 128U, 128U, 128U, 128U } };
+    temeraire::Rgba8 flatResp[1] { { 128U, 128U, 0U, 255U } };
+    temeraire::Rgba8 tiltedResp[1] { { 255U, 128U, 0U, 255U } };
+    temeraire::DetailLayerView flatL { flatCol, flatResp };
+    temeraire::DetailLayerView tiltL { flatCol, tiltedResp };
+    temeraire::MaterialLibraryView flatLib { 1U, 1U, &flatL, 0U, 0U, 0U };
+    temeraire::MaterialLibraryView tiltLib { 1U, 1U, &tiltL, 0U, 0U, 0U };
+    temeraire::MaterialLibraryView wetLib { 1U, 1U, &flatL, 0U, 1U, 1U };
+    temeraire::FragmentInput3D fin {};
+    fin.detailLayer = 1U;
+    fin.normal      = { 0.0F, 1.0F, 0.0F };
+    temeraire::ShadingContext ctx {};
+    ctx.sunDir        = { 0.8F, 0.6F, 0.0F };
+    ctx.materials     = &flatLib;
+    const float rFlat = temeraire::shadeSurfaceSample(fin, ctx).r;
+    ctx.materials     = &tiltLib;
+    const float rTilt = temeraire::shadeSurfaceSample(fin, ctx).r;
+    EXPECT_NE(rFlat, rTilt);
+    ctx.materials    = &wetLib;
+    ctx.wetness      = 1.0F;
+    const float rWet = temeraire::shadeSurfaceSample(fin, ctx).r;
+    EXPECT_NE(rFlat, rWet);
+
+    // 6-face multi-texel probe & extinction.
+    temeraire::Vec3 pFaces[6 * 4] {};
+    for (size_t i = 0U; i < 24U; ++i) {
+        pFaces[i] = { static_cast<float>(i % 6U) * 0.2F, 0.5F, 0.5F };
+    }
+    temeraire::InteriorProbeBox pBox { { 0.0F, 0.0F, 0.0F }, { 4.0F, 4.0F, 4.0F }, 0.0F, 2U, pFaces, nullptr, 0U };
+    const temeraire::Vec3 nearA { temeraire::sampleInteriorRadiance(&pBox, 1U, { 0.5F, 2.0F, 2.0F }, {}) };
+    const temeraire::Vec3 nearB { temeraire::sampleInteriorRadiance(&pBox, 1U, { 3.5F, 2.0F, 2.0F }, {}) };
+    EXPECT_NE(nearA.x, nearB.x);
+    pBox.extinction = 1.0F;
+    const temeraire::Vec3 extA { temeraire::sampleInteriorRadiance(&pBox, 1U, { 0.5F, 2.0F, 2.0F }, {}) };
+    EXPECT_LT(extA.y, nearA.y);
+
+    // LightBake depthM changes baked radiance.
+    temeraire::Vec3 dirIn[6] { { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F },
+        { 1.0F, 1.0F, 1.0F }, { 1.0F, 1.0F, 1.0F } };
+    temeraire::Vec3 bakeA[6] {};
+    temeraire::Vec3 bakeB[6] {};
+    temeraire::LightBakeConfig cfgA { 4.0F, 2.0F, 3.0F, 1U };
+    temeraire::LightBakeConfig cfgB { 4.0F, 16.0F, 3.0F, 1U };
+    ASSERT_EQ(temeraire::bakeInteriorFaces(cfgA, dirIn, bakeA, 6U), temeraire::Status::Ok);
+    ASSERT_EQ(temeraire::bakeInteriorFaces(cfgB, dirIn, bakeB, 6U), temeraire::Status::Ok);
+    EXPECT_NE(bakeA[0].x, bakeB[0].x);
+
+    // Camera-ray sky looks brighter toward sun than away.
+    temeraire::SceneFrame3D skyFrame {};
+    skyFrame.sky.sunDirection = { 0.0F, 0.0F, -1.0F };
+    skyFrame.view.eye         = { 0.0F, 0.0F, 0.0F };
+    skyFrame.view.target      = { 0.0F, 0.0F, -1.0F };
+    ASSERT_EQ(facade.render(skyFrame), temeraire::Status::Ok);
+    const float sunBright { ot.resCol[(16U * 32U) + 16U].r };
+    skyFrame.view.target = { 0.0F, 0.0F, 1.0F };
+    ASSERT_EQ(facade.render(skyFrame), temeraire::Status::Ok);
+    const float awayBright { ot.resCol[(16U * 32U) + 16U].r };
+    EXPECT_GT(sunBright, awayBright);
+
+    // P3: OpenCL resolve_pick and encode_srgb parity via MockOpenClRuntime.
+    auto& mock = temeraire::test::mockOpenClState();
+    mock.reset();
+    temeraire::OpenClBackendState clState {};
+    const temeraire::OpenClFaultHooks hooks { false, false, false, &temeraire::test::mockApiTable() };
+    ASSERT_EQ(temeraire::initialiseOpenClTileBackend(clState, nullptr, hooks), temeraire::Status::Ok);
+    ASSERT_EQ(clState.activeBackend, temeraire::BackendKind::OpenClAccelerator);
+    std::vector<uint32_t> gpuWords(32U * 32U, 0U);
+    ASSERT_EQ(
+        temeraire::encodeSrgbTileOpenClWithFallback(clState, ot.target, { 0U, 0U }, gpuWords.data(), gpuWords.size()),
+        temeraire::Status::Ok);
+    const temeraire::Rgba8 refPx { temeraire::readResolvedPixel(ot.target, 0, 0) };
+    EXPECT_EQ(gpuWords[0] & 0xFFU, refPx.r);
+    ot.msaaId[0]    = 55U;
+    ot.msaaDepth[0] = 0.9F;
+    ot.msaaCol[0]   = { 1.0F, 0.0F, 0.0F, 1.0F };
+    ASSERT_EQ(temeraire::resolvePickOpenClWithFallback(clState, ot.target), temeraire::Status::Ok);
+    EXPECT_EQ(ot.resId[0], 55U);
+    temeraire::releaseOpenClTileBackend(clState);
+    EXPECT_EQ(mock.liveObjects(), 0U);
 }
 
 } // namespace

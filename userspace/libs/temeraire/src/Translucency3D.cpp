@@ -5,7 +5,7 @@
 
 namespace temeraire {
 
-/// @brief Translucent triangle splitting and back-to-front sorting helper class.
+/// @brief Perspective-consistent translucent triangle splitting and back-to-front sorting helper.
 /// @satisfies TEM-006-02
 class TranslucentBatchBuilder final {
 public:
@@ -31,7 +31,20 @@ public:
             outBatch.entries[outBatch.count] = input[i];
             ++outBatch.count;
         }
-        const size_t acceptedDraws { outBatch.count };
+        outBatch.drawCount = outBatch.count;
+        const Status sortSt { sortAndSplitInPlace(outBatch) };
+        return (st == Status::Ok) ? sortSt : st;
+    }
+
+    /// @brief Split intersecting entries across bounded passes and sort back-to-front in place.
+    /// @param outBatch Pre-populated translucent batch updated in place.
+    /// @return `Status::Ok` on success, or `Status::OutOfBounds` when batch count exceeds ceiling.
+    [[nodiscard]] static Status sortAndSplitInPlace(TranslucentBatch& outBatch) noexcept
+    {
+        if (outBatch.count > kMaxTranslucentSplits) {
+            return Status::OutOfBounds;
+        }
+        outBatch.drawCount = outBatch.count;
         splitIntersectingEntries(outBatch);
         for (size_t i { 1U }; i < outBatch.count; ++i) {
             const TranslucentEntry key { outBatch.entries[i] };
@@ -42,8 +55,7 @@ public:
             }
             outBatch.entries[j] = key;
         }
-        outBatch.drawCount = acceptedDraws;
-        return st;
+        return Status::Ok;
     }
 
 private:
@@ -152,12 +164,13 @@ private:
     static void updateHalfCentreDepth(const TranslucentEntry& src, TranslucentEntry& entry) noexcept
     {
         const ScreenTriangle3D& t { entry.triangle };
-        const float avgW { (t.attrs[0].clip.w + t.attrs[1].clip.w + t.attrs[2].clip.w) / 3.0F };
+        const bool hasClipW { (t.attrs[0].clip.w > 1.0e-6F) && (t.attrs[1].clip.w > 1.0e-6F)
+            && (t.attrs[2].clip.w > 1.0e-6F) };
         const bool nonUnitW { (__builtin_fabsf(t.attrs[0].clip.w - 1.0F) > 1.0e-4F)
             || (__builtin_fabsf(t.attrs[1].clip.w - 1.0F) > 1.0e-4F)
             || (__builtin_fabsf(t.attrs[2].clip.w - 1.0F) > 1.0e-4F) };
-        if (nonUnitW) {
-            entry.centreDepthM = avgW;
+        if (hasClipW && nonUnitW) {
+            entry.centreDepthM = (t.attrs[0].clip.w + t.attrs[1].clip.w + t.attrs[2].clip.w) / 3.0F;
             return;
         }
         const ScreenTriangle3D& s { src.triangle };
@@ -166,7 +179,7 @@ private:
         entry.centreDepthM = src.centreDepthM + (srcAvgD - halfAvgD);
     }
 
-    /// @brief Subdivide one translucent entry along its steepest depth edge into two halves.
+    /// @brief Subdivide one translucent entry using perspective-consistent clip-`W` screen projection.
     /// @param src Entry to subdivide.
     /// @param outA First half output.
     /// @param outB Second half output.
@@ -175,10 +188,16 @@ private:
         const ScreenTriangle3D& t { src.triangle };
         const size_t u { pickSplitEdge(t) };
         const size_t v { (u + 1U) % 3U };
-        const Vec2 midPt { (t.screenPos[u].x + t.screenPos[v].x) * 0.5F, (t.screenPos[u].y + t.screenPos[v].y) * 0.5F };
-        const float midD { (t.ndcDepth[u] + t.ndcDepth[v]) * 0.5F };
-        const float midInvW { (t.invW[u] + t.invW[v]) * 0.5F };
         const ClipVertex3D midA { midpointAttr(t.attrs[u], t.attrs[v]) };
+        const float wu { t.attrs[u].clip.w };
+        const float wv { t.attrs[v].clip.w };
+        const bool perspective { (wu > 1.0e-6F) && (wv > 1.0e-6F) };
+        const float alpha { perspective ? (wu / (wu + wv)) : 0.5F };
+        const float beta { 1.0F - alpha };
+        const Vec2 midPt { (t.screenPos[u].x * alpha) + (t.screenPos[v].x * beta),
+            (t.screenPos[u].y * alpha) + (t.screenPos[v].y * beta) };
+        const float midD { (t.ndcDepth[u] * alpha) + (t.ndcDepth[v] * beta) };
+        const float midInvW { perspective ? (2.0F / (wu + wv)) : ((t.invW[u] + t.invW[v]) * 0.5F) };
 
         outA                       = src;
         outA.triangle.screenPos[v] = midPt;
@@ -197,28 +216,50 @@ private:
         updateHalfCentreDepth(src, outB);
     }
 
-    /// @brief Split intersecting translucent entries across bounded passes up to `kMaxTranslucentSplits`.
+    /// @brief Check whether entry `i` intersects any non-sibling entry and split once when found.
+    /// @param outBatch Batch updated in place.
+    /// @param i Candidate entry index.
+    /// @param groups Array tracking original parent group IDs so sibling halves are skipped.
+    /// @param wasSplit Per-entry split counter array.
+    static void trySplitAgainstOthers(TranslucentBatch& outBatch, size_t i, uint8_t* groups, uint8_t* wasSplit) noexcept
+    {
+        for (size_t j { 0U }; (j < outBatch.count) && (outBatch.count < kMaxTranslucentSplits); ++j) {
+            if ((j == i) || (groups[j] == groups[i])) {
+                continue;
+            }
+            if (!entriesPotentiallyIntersect(outBatch.entries[i], outBatch.entries[j])) {
+                continue;
+            }
+            TranslucentEntry a {};
+            TranslucentEntry b {};
+            splitEntryInHalf(outBatch.entries[i], a, b);
+            const size_t newIdx { outBatch.count };
+            outBatch.entries[i]      = a;
+            outBatch.entries[newIdx] = b;
+            groups[newIdx]           = groups[i];
+            wasSplit[i]              = static_cast<uint8_t>(wasSplit[i] + 1U);
+            wasSplit[newIdx]         = wasSplit[i];
+            ++outBatch.count;
+            break;
+        }
+    }
+
+    /// @brief Split intersecting translucent entries across two bounded symmetric passes.
     /// @param outBatch Translucent batch updated in place.
     static void splitIntersectingEntries(TranslucentBatch& outBatch) noexcept
     {
-        const size_t initialCount { outBatch.count };
+        uint8_t groups[kMaxTranslucentSplits] {};
         uint8_t wasSplit[kMaxTranslucentSplits] {};
-        for (size_t i { 0U }; (i < initialCount) && (outBatch.count < kMaxTranslucentSplits); ++i) {
-            if (wasSplit[i] != 0U) {
-                continue;
-            }
-            for (size_t j { i + 1U }; (j < initialCount) && (outBatch.count < kMaxTranslucentSplits); ++j) {
-                if (!entriesPotentiallyIntersect(outBatch.entries[i], outBatch.entries[j])) {
+        for (size_t i { 0U }; i < outBatch.count; ++i) {
+            groups[i] = static_cast<uint8_t>(i);
+        }
+        for (uint8_t pass { 0U }; (pass < 2U) && (outBatch.count < kMaxTranslucentSplits); ++pass) {
+            const size_t passLimit { outBatch.count };
+            for (size_t i { 0U }; (i < passLimit) && (outBatch.count < kMaxTranslucentSplits); ++i) {
+                if (wasSplit[i] > pass) {
                     continue;
                 }
-                TranslucentEntry a {};
-                TranslucentEntry b {};
-                splitEntryInHalf(outBatch.entries[i], a, b);
-                outBatch.entries[i]              = a;
-                outBatch.entries[outBatch.count] = b;
-                wasSplit[i]                      = 1U;
-                ++outBatch.count;
-                break;
+                trySplitAgainstOthers(outBatch, i, groups, wasSplit);
             }
         }
     }
@@ -229,6 +270,12 @@ Status buildSortedTranslucentBatch(
     const TranslucentEntry* input, size_t inputCount, TranslucentBatch& outBatch) noexcept
 {
     return TranslucentBatchBuilder::build(input, inputCount, outBatch);
+}
+
+/// @brief Implement `sortAndSplitTranslucentBatch`.
+Status sortAndSplitTranslucentBatch(TranslucentBatch& batch) noexcept
+{
+    return TranslucentBatchBuilder::sortAndSplitInPlace(batch);
 }
 
 } // namespace temeraire

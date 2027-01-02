@@ -57,6 +57,34 @@ struct InspectionLayerView final {
     size_t depthCapacity { 0U };
 };
 
+/// @brief Scan unresolved full-frame `MSAA` samples for the nearest visible entity ID.
+/// @param target Bound render target.
+/// @param ux Clamped pixel column.
+/// @param uy Clamped pixel row.
+/// @return Nearest visible entity ID or zero.
+/// @satisfies TEM-006-01
+[[nodiscard]] inline uint32_t scanMsaaPickId(const RenderTarget& target, uint32_t ux, uint32_t uy) noexcept
+{
+    const uint32_t samples { target.samples() };
+    const size_t base { ((static_cast<size_t>(uy) * static_cast<size_t>(target.width())) + static_cast<size_t>(ux))
+        * static_cast<size_t>(samples) };
+    const float* pickDepthPtr { (target.arena().msaaPickDepth != nullptr) ? target.arena().msaaPickDepth
+                                                                          : target.arena().msaaDepth };
+    float bestDepth { -1.0F };
+    uint32_t bestId { 0U };
+    for (uint32_t s { 0U }; s < samples; ++s) {
+        const size_t idx { base + static_cast<size_t>(s) };
+        const uint32_t sid { target.arena().msaaPickId[idx] };
+        const float opacity { target.arena().msaaColour[idx].a };
+        const float sd { pickDepthPtr[idx] };
+        if ((sid != 0U) && (opacity > 0.0F) && (sd > bestDepth)) {
+            bestDepth = sd;
+            bestId    = sid;
+        }
+    }
+    return bestId;
+}
+
 /// @brief Return the nearest covered non-zero-opacity entity identifier at top-left pixel `(x, y)`.
 /// @param target Bound render target containing multisample depth and pick buffers.
 /// @param x Column in device pixels from left.
@@ -73,23 +101,18 @@ struct InspectionLayerView final {
     if ((ux >= target.width()) || (uy >= target.height())) {
         return 0U;
     }
-    const uint32_t samples { target.samples() };
-    const size_t base { ((static_cast<size_t>(uy) * static_cast<size_t>(target.width())) + static_cast<size_t>(ux))
-        * static_cast<size_t>(samples) };
-    float bestDepth { -1.0F };
-    uint32_t bestId { 0U };
-    for (uint32_t s { 0U }; s < samples; ++s) {
-        const size_t idx { base + static_cast<size_t>(s) };
-        const uint32_t sid { target.arena().msaaPickId[idx] };
-        const float opacity { target.arena().msaaColour[idx].a };
-        const float sd { target.arena().msaaDepth[idx] };
-        if ((sid != 0U) && (opacity > 0.0F) && (sd > bestDepth)) {
-            bestDepth = sd;
-            bestId    = sid;
-        }
+    if (target.isTileScratch() || target.isResolvedValid()) {
+        const size_t pIdx { (static_cast<size_t>(uy) * static_cast<size_t>(target.width())) + static_cast<size_t>(ux) };
+        return target.arena().resolvedPickId[pIdx];
     }
-    return bestId;
+    return scanMsaaPickId(target, ux, uy);
 }
+
+/// @brief Split intersecting translucent triangles in place and sort `batch` back-to-front by centre depth.
+/// @param batch Pre-populated translucent batch (`count <= 64`).
+/// @return `Status::Ok` on success, or `Status::OutOfBounds` when `count` exceeds ceiling.
+/// @satisfies TEM-006-02
+[[nodiscard]] Status sortAndSplitTranslucentBatch(TranslucentBatch& batch) noexcept;
 
 /// @brief Split intersecting translucent triangles up to the static bound and sort back-to-front.
 /// @param input Source translucent entries.

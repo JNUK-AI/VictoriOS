@@ -85,6 +85,34 @@ def prove_picking_and_blending() -> None:
     out_count = z3.If(in_count > K_MAX_TRANSLUCENT_SPLITS, K_MAX_TRANSLUCENT_SPLITS, in_count)
     prove_unsat("translucent_splits_bounded", z3.Implies(in_count >= 0, out_count <= K_MAX_TRANSLUCENT_SPLITS))
 
+    # Separate pickDepth lets a nearer translucent sample win picking without blocking farther translucent layers.
+    t_depth, t2_depth, o_depth = z3.Reals("t_depth t2_depth o_depth")
+    t_id, o_id = z3.Ints("t_id o_id")
+    t_op, o_op = z3.Reals("t_op o_op")
+    winner_id = z3.If(z3.And(t_op > 0, t_id != 0, t_depth > o_depth), t_id, o_id)
+    farther_visible = t2_depth > o_depth
+    prove_unsat(
+        "translucent_pick_depth_preserves_farther_layer",
+        z3.Implies(
+            z3.And(t_op > 0, o_op > 0, t_id != 0, o_id != 0, t_id != o_id, o_depth > 0, t2_depth > o_depth, t_depth > t2_depth),
+            z3.And(winner_id != o_id, farther_visible),
+        ),
+    )
+    check_sat(
+        "mutant_translucent_depth_write_blocks_farther_layer",
+        z3.And(o_depth > 0, t2_depth > o_depth, t_depth > t2_depth, z3.Not(t2_depth > t_depth)),
+    )
+    # Perspective-weighted screen midpoint matches projection of clip-space midpoint.
+    xu, xv, wu, wv = z3.Reals("xu xv wu wv")
+    alpha = wu / (wu + wv)
+    beta = wv / (wu + wv)
+    weighted_ndc = (xu / wu) * alpha + (xv / wv) * beta
+    clip_mid_ndc = ((xu + xv) * z3.Q(1, 2)) / ((wu + wv) * z3.Q(1, 2))
+    prove_unsat(
+        "perspective_split_midpoint_matches_clip_mid",
+        z3.Implies(z3.And(wu > 0, wv > 0), weighted_ndc == clip_mid_ndc),
+    )
+
 
 def main() -> int:
     """Run all Z3 SMT specification checks for Temeraire R3."""

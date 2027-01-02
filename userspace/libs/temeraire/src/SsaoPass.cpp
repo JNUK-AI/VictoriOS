@@ -15,9 +15,23 @@ static float loadDepthAt(const RenderTarget& target, uint32_t x, uint32_t y) noe
 {
     const uint32_t cx { (x >= target.width()) ? (target.width() - 1U) : x };
     const uint32_t cy { (y >= target.height()) ? (target.height() - 1U) : y };
-    const size_t base { ((static_cast<size_t>(cy) * static_cast<size_t>(target.width())) + static_cast<size_t>(cx))
-        * static_cast<size_t>(target.samples()) };
-    return target.arena().msaaDepth[base];
+    const size_t pIdx { (static_cast<size_t>(cy) * static_cast<size_t>(target.width())) + static_cast<size_t>(cx) };
+    if (target.arena().resolvedDepth != nullptr) {
+        return target.arena().resolvedDepth[pIdx];
+    }
+    if (target.isTileScratch()) {
+        return 0.0F;
+    }
+    const uint32_t samples { target.samples() };
+    const size_t base { pIdx * static_cast<size_t>(samples) };
+    float maxDepth { 0.0F };
+    for (uint32_t s { 0U }; s < samples; ++s) {
+        const float d { target.arena().msaaDepth[base + static_cast<size_t>(s)] };
+        if (d > maxDepth) {
+            maxDepth = d;
+        }
+    }
+    return maxDepth;
 }
 
 /// @brief Estimate ambient visibility and bounced colour tint for one half-resolution texel.

@@ -66,6 +66,14 @@ def main() -> int:
     rolled_back = z3.And(created >= 0, created <= 7, released == created)
     prove_unsat("opencl_rollback_zero_live_handles", z3.Implies(rolled_back, live == 0))
     check_sat("mutant_partial_rollback_leaks_handle", z3.And(created == 7, released == 5, live > 0))
+
+    # Compact TilePartition prefix-offset slices remain non-overlapping and bounded by 2040 tiles.
+    off_w, cnt_w, total_t = z3.Ints("off_w cnt_w total_t")
+    slice_ok = z3.And(off_w >= 0, cnt_w >= 0, total_t >= 0, total_t <= 2040, off_w + cnt_w <= total_t)
+    prove_unsat(
+        "compact_partition_slice_in_bounds",
+        z3.Implies(z3.And(slice_ok, cnt_w > 0), z3.And(off_w < 2040, off_w + cnt_w - 1 < total_t)),
+    )
     print("All Z3 SMT specification checks for Temeraire R5 passed.")
     return 0
 

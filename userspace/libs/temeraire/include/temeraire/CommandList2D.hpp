@@ -265,10 +265,14 @@ public:
         cmd.brush     = brush;
         cmd.fillRule  = fillRule;
         cmd.scissor   = m_current.scissor;
-        cmd.minX      = clampToBoundInt(lo.x) - 1;
-        cmd.minY      = clampToBoundInt(lo.y) - 1;
-        cmd.maxX      = clampToBoundInt(hi.x) + 2;
-        cmd.maxY      = clampToBoundInt(hi.y) + 2;
+        const int32_t rawMinX { clampToBoundInt(lo.x) - 1 };
+        const int32_t rawMinY { clampToBoundInt(lo.y) - 1 };
+        const int32_t rawMaxX { clampToBoundInt(hi.x) + 2 };
+        const int32_t rawMaxY { clampToBoundInt(hi.y) + 2 };
+        cmd.minX = (rawMinX > m_current.scissor.x0) ? rawMinX : m_current.scissor.x0;
+        cmd.minY = (rawMinY > m_current.scissor.y0) ? rawMinY : m_current.scissor.y0;
+        cmd.maxX = (rawMaxX < m_current.scissor.x1) ? rawMaxX : m_current.scissor.x1;
+        cmd.maxY = (rawMaxY < m_current.scissor.y1) ? rawMaxY : m_current.scissor.y1;
         m_edgeCount += nEdges;
         ++m_commandCount;
         return Status::Ok;
@@ -362,5 +366,15 @@ void rasteriseTile16x16Coverage(const DrawCommand2D& cmd, int32_t tileX0, int32_
 /// @satisfies TEM-004-04
 [[nodiscard]] Status renderCommandList2D(
     const CommandList2D& list, RenderTarget& target, const DamageTracker& damage) noexcept;
+
+/// @brief Clear dirty `64x64` tiles to `background` and replay recorded vector commands.
+/// @param list Immutable vector command list.
+/// @param target Bound render target.
+/// @param damage Damage tracker defining dirty `64x64` tiles.
+/// @param background Linear clear colour applied to each dirty tile before compositing.
+/// @return `Status::Ok` on success, otherwise error status.
+/// @satisfies TEM-004-04
+[[nodiscard]] Status renderCommandList2D(const CommandList2D& list, RenderTarget& target, const DamageTracker& damage,
+    const LinearRgba& background) noexcept;
 
 } // namespace temeraire

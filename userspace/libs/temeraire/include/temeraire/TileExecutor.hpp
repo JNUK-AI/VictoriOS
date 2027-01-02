@@ -31,25 +31,29 @@ struct TileCoord final {
     uint32_t ty { 0U };
 };
 
-/// @brief Disjoint slice of dirty tiles owned exclusively by one worker queue.
+/// @brief Disjoint slice descriptor referencing entries inside `TilePartition::tiles`.
 /// @satisfies TEM-009-01
 struct WorkerTileQueue final {
+    /// @brief Starting index into `TilePartition::tiles`.
+    size_t offset { 0U };
     /// @brief Number of tiles assigned to this worker.
     size_t count { 0U };
-    /// @brief Assigned coarse tile coordinates.
-    TileCoord tiles[kMaxTileCount] {};
 };
 
-/// @brief Partitioned batch of dirty `64x64` tiles distributed across at most `16` queues.
+/// @brief Compact partitioned batch of dirty `64x64` tiles distributed across at most `16` slices.
 /// @satisfies TEM-009-01
 struct TilePartition final {
     /// @brief Active worker queue count in `[1, 16]`.
     size_t workerCount { 1U };
-    /// @brief Total dirty tiles partitioned across all queues.
+    /// @brief Total dirty tiles partitioned across all slices.
     size_t totalTiles { 0U };
-    /// @brief Per-worker exclusive tile queues.
+    /// @brief Per-worker exclusive slice ranges into `tiles`.
     WorkerTileQueue queues[kMaxWorkerQueues] {};
+    /// @brief Flat shared array holding all partitioned dirty-tile coordinates.
+    TileCoord tiles[kMaxTileCount] {};
 };
+
+static_assert(sizeof(TilePartition) <= 17408U, "TilePartition must fit within 17 kB");
 
 /// @brief Fault-injection hooks allowing deterministic offline verification of `OpenCL` fallback.
 /// @satisfies TEM-009-03
@@ -81,6 +85,32 @@ struct OpenClBackendState final {
     void* runtimeHandle { nullptr };
 };
 
+/// @brief Scatter dirty tiles into pre-computed disjoint worker slice ranges.
+/// @param damage Source dirty tile bitmap.
+/// @param writeCursors Per-worker running write offsets.
+/// @param safeTotal Maximum dirty tiles to scatter.
+/// @param outPartition Destination partition receiving tile coordinates.
+/// @satisfies TEM-009-01
+inline void scatterDirtyTiles(
+    const DamageTracker& damage, size_t* writeCursors, size_t safeTotal, TilePartition& outPartition) noexcept
+{
+    size_t seenIdx { 0U };
+    for (uint32_t ty { 0U }; ty < damage.tileRows(); ++ty) {
+        for (uint32_t tx { 0U }; tx < damage.tileCols(); ++tx) {
+            if ((!damage.isTileDirty(tx, ty)) || (seenIdx >= safeTotal)) {
+                continue;
+            }
+            const size_t owner { seenIdx % outPartition.workerCount };
+            const size_t dstIdx { writeCursors[owner] };
+            if (dstIdx < kMaxTileCount) {
+                outPartition.tiles[dstIdx] = TileCoord { tx, ty };
+                writeCursors[owner]        = dstIdx + 1U;
+            }
+            ++seenIdx;
+        }
+    }
+}
+
 /// @brief Partition every dirty tile in `damage` strictly disjointly across `workerCount` queues.
 /// @param damage Dirty tile bitmap.
 /// @param workerCount Requested worker queue count (clamped into `[1, 16]`).
@@ -96,25 +126,20 @@ struct OpenClBackendState final {
     const size_t clampedWorkers {
         (workerCount == 0U) ? 1U : ((workerCount > kMaxWorkerQueues) ? kMaxWorkerQueues : workerCount)
     };
+    const size_t totalDirty { damage.dirtyTileCount() };
+    const size_t safeTotal { (totalDirty > kMaxTileCount) ? kMaxTileCount : totalDirty };
     outPartition.workerCount = clampedWorkers;
-    outPartition.totalTiles  = 0U;
+    outPartition.totalTiles  = safeTotal;
+    size_t runningOffset { 0U };
+    size_t writeCursors[kMaxWorkerQueues] {};
     for (size_t w { 0U }; w < clampedWorkers; ++w) {
-        outPartition.queues[w].count = 0U;
+        const size_t share { (safeTotal / clampedWorkers) + ((w < (safeTotal % clampedWorkers)) ? 1U : 0U) };
+        outPartition.queues[w].offset = runningOffset;
+        outPartition.queues[w].count  = share;
+        writeCursors[w]               = runningOffset;
+        runningOffset += share;
     }
-    for (uint32_t ty { 0U }; ty < damage.tileRows(); ++ty) {
-        for (uint32_t tx { 0U }; tx < damage.tileCols(); ++tx) {
-            if (!damage.isTileDirty(tx, ty)) {
-                continue;
-            }
-            const size_t owner { outPartition.totalTiles % clampedWorkers };
-            WorkerTileQueue& q { outPartition.queues[owner] };
-            if (q.count < kMaxTileCount) {
-                q.tiles[q.count] = TileCoord { tx, ty };
-                ++q.count;
-            }
-            ++outPartition.totalTiles;
-        }
-    }
+    scatterDirtyTiles(damage, writeCursors, safeTotal, outPartition);
     return Status::Ok;
 }
 
@@ -124,18 +149,19 @@ struct OpenClBackendState final {
 /// @satisfies TEM-009-01
 [[nodiscard]] inline bool verifyPartitionDisjoint(const TilePartition& partition) noexcept
 {
+    if ((partition.workerCount == 0U) || (partition.workerCount > kMaxWorkerQueues)
+        || (partition.totalTiles > kMaxTileCount)) {
+        return false;
+    }
     uint8_t seen[kMaxTileCount] {};
     size_t counted { 0U };
     for (size_t w { 0U }; w < partition.workerCount; ++w) {
-        if (w >= kMaxWorkerQueues) {
-            return false;
-        }
         const WorkerTileQueue& q { partition.queues[w] };
-        if (q.count > kMaxTileCount) {
+        if ((q.offset > kMaxTileCount) || (q.count > (kMaxTileCount - q.offset))) {
             return false;
         }
         for (size_t i { 0U }; i < q.count; ++i) {
-            const TileCoord& c { q.tiles[i] };
+            const TileCoord& c { partition.tiles[q.offset + i] };
             if ((c.tx >= kMaxTileCols) || (c.ty >= kMaxTileRows)) {
                 return false;
             }
@@ -198,5 +224,23 @@ void releaseOpenClTileBackend(OpenClBackendState& state) noexcept;
 /// @satisfies TEM-009-03
 [[nodiscard]] Status executeOpenClWithFallback(const OpenClBackendState& state, RenderTarget& target,
     const TilePartition& partition, const LinearRgba& src) noexcept;
+
+/// @brief Resolve `MSAA` picking IDs via `temeraire_resolve_pick` or CPU `target.resolve()` fallback.
+/// @param state Initialised backend state.
+/// @param target Full-frame bound render target.
+/// @return `Status::Ok` on success, otherwise error status.
+/// @satisfies TEM-009-03
+[[nodiscard]] Status resolvePickOpenClWithFallback(const OpenClBackendState& state, RenderTarget& target) noexcept;
+
+/// @brief Encode one `64x64` resolved tile to packed `sRGB` `RGBA8` via `temeraire_encode_srgb` or CPU fallback.
+/// @param state Initialised backend state.
+/// @param target Bound render target.
+/// @param tile Coarse tile coordinate to encode.
+/// @param outRgba8 Destination buffer receiving packed `RGBA8` pixels.
+/// @param outCapacity Element count of `outRgba8`.
+/// @return `Status::Ok` on success, otherwise error status.
+/// @satisfies TEM-009-03
+[[nodiscard]] Status encodeSrgbTileOpenClWithFallback(const OpenClBackendState& state, const RenderTarget& target,
+    const TileCoord& tile, uint32_t* outRgba8, size_t outCapacity) noexcept;
 
 } // namespace temeraire

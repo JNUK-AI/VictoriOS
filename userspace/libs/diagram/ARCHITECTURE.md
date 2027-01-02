@@ -1,16 +1,30 @@
-# Graph and geometry contracts
+# Architecture — `userspace/libs/diagram/`
 
-The consumer assigns stable positive integer identifiers. Zero denotes a miss.
-A rectangle includes its top and left edges. Reverse paint order resolves overlapping rectangles.
-The library never reads a window or a framebuffer.
+The portable diagram library provides half-open rectangle picking, directed graph reachability, and layered grid layout.
+It stores all state inside caller-owned fixed-capacity arrays with zero heap allocation and zero standard-library headers.
 
-Insert vertices before edges. Inspect each `Link` result. A failed insertion changes neither adjacency list.
-The graph accepts 4096 vertices and 16384 directed edges. Allocate the graph outside small thread stacks.
+## Storage and Picking Model
 
-Each traversal marks vertices on entry to its queue. The start belongs to its own closure.
-The [finite model](verification/tla/Traversal.tla) checks a cycle and an isolated vertex.
+`Box` defines a half-open rectangle `[left, right) x [top, bottom)` in canvas coordinates.
+`pick(boxes, count, x, y)` scans in reverse paint order and returns the last matching identifier or zero.
+`Graph` stores up to `4096` vertices and `16384` directed edges in dual forward and reverse adjacency lists (`heads[2]` and `arcs[2]`).
 
-Call `layout` after topology changes. The algorithm selects the smallest ready vertex.
-It uses the first pending identifier when a cycle prevents progress.
-Each acyclic layer follows its longest parent path. Identifiers determine row order.
-The consumer supplies pixel spacing and the camera transform.
+![Diagram library half-open picking and caller-owned graph storage](docs/figures/graph-and-picking-model.svg)
+
+## Dataflow
+
+```mermaid
+flowchart LR
+    Boxes["Box[count]"] --> Pick["pick() -> id or 0"]
+    Insert["insert(id)"] --> Connect["connect(from, to) -> Link"]
+    Connect --> Closure["closure(start, reverse) -> Reach"]
+    Connect --> Layout["layout() -> Position[4097]"]
+    Layout --> Find["find(id) -> const Position*"]
+```
+
+## Header-to-Requirement Map
+
+| Header | Symbols and Limits | Requirements |
+| :--- | :--- | :--- |
+| `include/diagram/Geometry.hpp` | `Box`, `pick(boxes, count, x, y)` | `VICTORIOS-DIAGRAM-001`, `VICTORIOS-DIAGRAM-002` |
+| `include/diagram/Graph.hpp` | `capacity = 4096`, `edgeLimit = 16384`, `Link`, `Position`, `Reach`, `Graph` | `VICTORIOS-DIAGRAM-003`..`009` |

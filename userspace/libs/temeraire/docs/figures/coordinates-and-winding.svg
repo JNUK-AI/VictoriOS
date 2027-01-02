@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-labelledby="cw-title cw-desc">
+  <title id="cw-title">Temeraire Coordinate Spaces, Reversed-Z, and Top-Left Fill Rule</title>
+  <desc id="cw-desc">Two-panel diagram showing right-handed camera space with reversed-Z depth mapping and inverse-transpose normal transformation on the left, and Y-down screen pixel coordinates with top-left fill rule and 64 by 64 coarse and 16 by 16 fine tile hierarchy on the right.</desc>
+
+  <defs>
+    <marker id="arr-sky" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arr-amb" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1200" height="500" fill="#0b121c"/>
+  <text x="40" y="42" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">Coordinate Spaces, Reversed-Z Depth, and Rasterisation Rules</text>
+  <text x="40" y="66" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="13">Right-handed camera projection, inverse-transpose normals, top-left fill rule, and two-level tile hierarchy</text>
+
+  <!-- Left panel: 3D Camera Space & Reversed-Z -->
+  <rect x="40" y="88" width="540" height="378" rx="10" fill="#13263a" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="64" y="118" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">1. Right-Handed Camera Space &amp; Reversed-Z</text>
+
+  <!-- Axes origin (180, 250) -->
+  <line x1="180" y1="250" x2="295" y2="250" stroke="#38bdf8" stroke-width="2.5" marker-end="url(#arr-sky)"/>
+  <text x="305" y="255" fill="#f1f5f9" font-family="monospace" font-size="13">+X (right)</text>
+
+  <line x1="180" y1="250" x2="180" y2="155" stroke="#38bdf8" stroke-width="2.5" marker-end="url(#arr-sky)"/>
+  <text x="150" y="146" fill="#f1f5f9" font-family="monospace" font-size="13">+Y (up)</text>
+
+  <line x1="180" y1="250" x2="112" y2="306" stroke="#fbbf24" stroke-width="2.5" marker-end="url(#arr-amb)"/>
+  <text x="64" y="328" fill="#f1f5f9" font-family="monospace" font-size="13">+Z (out)</text>
+
+  <!-- Reversed-Z Depth Bar -->
+  <rect x="64" y="352" width="492" height="90" rx="8" fill="#0b121c" stroke="#94a3b8" stroke-width="1.2"/>
+  <text x="80" y="376" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700">Reversed-Z NDC Depth Mapping (greater-than depth test)</text>
+  <line x1="120" y1="406" x2="492" y2="406" stroke="#38bdf8" stroke-width="3" marker-end="url(#arr-sky)"/>
+  <circle cx="120" cy="406" r="5" fill="#fbbf24"/>
+  <circle cx="492" cy="406" r="5" fill="#38bdf8"/>
+  <text x="80" y="429" fill="#cbd5e1" font-family="monospace" font-size="12">near z = -n -> 1.0</text>
+  <text x="382" y="429" fill="#cbd5e1" font-family="monospace" font-size="12">far z = -f -> 0.0</text>
+
+  <!-- Inverse-transpose callout -->
+  <rect x="368" y="148" width="188" height="148" rx="8" fill="#0b121c" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="384" y="176" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700">Column-Major Matrices</text>
+  <text x="384" y="204" fill="#cbd5e1" font-family="monospace" font-size="12">v' = MVP * vec4(p, 1)</text>
+  <text x="384" y="230" fill="#fbbf24" font-family="monospace" font-size="13" font-weight="700">N = (M^-1)^T</text>
+  <text x="384" y="256" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="12">Preserves orthogonality</text>
+  <text x="384" y="274" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="12">under non-uniform scale</text>
+
+  <!-- Right panel: Screen Space & Top-Left Fill Rule -->
+  <rect x="616" y="88" width="544" height="378" rx="10" fill="#13263a" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="640" y="118" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">2. Screen Space, Top-Left Rule &amp; Tile Hierarchy</text>
+
+  <!-- +Y-down origin axes -->
+  <line x1="654" y1="152" x2="758" y2="152" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arr-sky)"/>
+  <text x="766" y="156" fill="#f1f5f9" font-family="monospace" font-size="12">+X (right)</text>
+  <line x1="654" y1="152" x2="654" y2="232" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arr-sky)"/>
+  <text x="640" y="250" fill="#f1f5f9" font-family="monospace" font-size="12">+Y (down)</text>
+
+  <!-- Top-left fill rule shared diagonal diagram -->
+  <rect x="640" y="268" width="248" height="174" rx="8" fill="#0b121c" stroke="#94a3b8" stroke-width="1.2"/>
+  <text x="654" y="290" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700">Shared Diagonal (No Gap / Double)</text>
+  <!-- Triangle A (upper-left) -->
+  <polygon points="676,310 830,310 676,412" fill="#162c44" stroke="#38bdf8" stroke-width="2"/>
+  <!-- Triangle B (lower-right) -->
+  <polygon points="830,310 830,412 676,412" fill="#233044" stroke="#fbbf24" stroke-width="2"/>
+  <!-- Inclusive top/left labels -->
+  <text x="694" y="338" fill="#f1f5f9" font-family="monospace" font-size="12">Tri A</text>
+  <text x="772" y="394" fill="#f1f5f9" font-family="monospace" font-size="12">Tri B</text>
+  <text x="656" y="432" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="12">Top &amp; left edges inclusive</text>
+
+  <!-- 64x64 coarse / 16x16 fine tile hierarchy -->
+  <rect x="908" y="148" width="228" height="294" rx="8" fill="#0b121c" stroke="#94a3b8" stroke-width="1.2"/>
+  <text x="926" y="176" fill="#f1f5f9" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700">Tile Hierarchy (4x4 Grid)</text>
+  <!-- Coarse 64x64 outline = 160x160 -->
+  <rect x="942" y="198" width="160" height="160" fill="#13263a" stroke="#38bdf8" stroke-width="2.5"/>
+  <!-- Fine 16x16 cells (40px each) -->
+  <line x1="982" y1="198" x2="982" y2="358" stroke="#94a3b8" stroke-width="1"/>
+  <line x1="1022" y1="198" x2="1022" y2="358" stroke="#94a3b8" stroke-width="1"/>
+  <line x1="1062" y1="198" x2="1062" y2="358" stroke="#94a3b8" stroke-width="1"/>
+  <line x1="942" y1="238" x2="1102" y2="238" stroke="#94a3b8" stroke-width="1"/>
+  <line x1="942" y1="278" x2="1102" y2="278" stroke="#94a3b8" stroke-width="1"/>
+  <line x1="942" y1="318" x2="1102" y2="318" stroke="#94a3b8" stroke-width="1"/>
+  <!-- Highlight one 16x16 fine bin -->
+  <rect x="982" y="238" width="40" height="40" fill="#162c44" stroke="#fbbf24" stroke-width="2.5"/>
+  <text x="928" y="388" fill="#cbd5e1" font-family="monospace" font-size="12">Coarse tile: 64 x 64 px</text>
+  <text x="928" y="408" fill="#cbd5e1" font-family="monospace" font-size="12">Fine bin:    16 x 16 px</text>
+  <text x="928" y="428" fill="#cbd5e1" font-family="monospace" font-size="12">Bin cap:     256 tris</text>
+</svg>

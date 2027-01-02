@@ -97,6 +97,7 @@ package VictoriosIpcProtocol {
         attribute AudioIo : Integer = 562; // 0x232
         attribute GpuCtl : Integer = 563; // 0x233
         attribute Unveil : Integer = 564; // 0x234
+        attribute IronDukeCtl : Integer = 565; // 0x235
         attribute Shutdown : Integer = 767; // 0x2ff
     }
 

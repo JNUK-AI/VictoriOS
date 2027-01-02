@@ -41,6 +41,37 @@ inline constexpr uint64_t kNetDmaAddr = 0x0000700000200000ULL;
 /// @brief Fixed Ring-3 virtual address mapping the VFS-to-block shared frame.
 inline constexpr uint64_t kVfsBlkBufAddr = 0x0000700000008000ULL;
 
+/// @brief Fixed Ring-3 virtual address mapping the VFS-to-Iron-Duke shared frame (`8192 B`).
+/// @satisfies VICTORIOS-IRONDUKE-002-01
+inline constexpr uint64_t kVfsIronDukeBufAddr = 0x000070000000A000ULL;
+
+/// @brief Fixed Ring-3 virtual address mapping the read-only `ironduke.boot` handoff frame (`4096 B`).
+/// @satisfies VICTORIOS-IRONDUKE-002-01
+inline constexpr uint64_t kIronDukeBootInfoAddr = 0x000070000000D000ULL;
+
+/// @brief Fixed Ring-3 virtual address mapping the Iron-Duke-to-block shared frame (`8192 B`).
+/// @satisfies VICTORIOS-IRONDUKE-002-01
+inline constexpr uint64_t kIronDukeBlkBufAddr = 0x000070000000E000ULL;
+
+/// @brief Endpoint badge identifying `vfs.elf` calling `blk.elf`.
+/// @satisfies VICTORIOS-IRONDUKE-002-01
+inline constexpr uint64_t kBlkClientVfsBadge = 0x05ULL;
+
+/// @brief Endpoint badge identifying `ironduke.elf` calling `blk.elf`.
+/// @satisfies VICTORIOS-IRONDUKE-002-01
+inline constexpr uint64_t kBlkClientIronDukeBadge = 0x06ULL;
+
+/// @brief Endpoint badge identifying `vfs.elf` calling `ironduke.elf`.
+/// @satisfies VICTORIOS-IRONDUKE-002-01
+inline constexpr uint64_t kVfsIronDukeBadge = 0x07ULL;
+
+static_assert((kVfsBlkBufAddr + 8192ULL) <= kVfsIronDukeBufAddr, "kVfsIronDukeBufAddr overlaps kVfsBlkBufAddr");
+static_assert((kVfsIronDukeBufAddr + 8192ULL) <= kDrvFbInfoAddr, "kVfsIronDukeBufAddr overlaps kDrvFbInfoAddr");
+static_assert((kDrvFbInfoAddr + 4096ULL) <= kIronDukeBootInfoAddr, "kIronDukeBootInfoAddr overlaps kDrvFbInfoAddr");
+static_assert(
+    (kIronDukeBootInfoAddr + 4096ULL) <= kIronDukeBlkBufAddr, "kIronDukeBlkBufAddr overlaps kIronDukeBootInfoAddr");
+static_assert((kIronDukeBlkBufAddr + 8192ULL) <= kDrvRamdiskAddr, "kIronDukeBlkBufAddr overlaps kDrvRamdiskAddr");
+
 /// @brief Fixed Ring-3 virtual address mapping the `AHCI` `MMIO` aperture inside `blk.elf`.
 inline constexpr uint64_t kBlkMmioAddr = 0x0000700000300000ULL;
 
@@ -346,6 +377,9 @@ enum class VfsOp : uint64_t {
     GpuCtl = 0x233ULL,
     /// @brief Add or lock caller `unveil` subtree capability rules inside `vfs.elf`.
     Unveil = 0x234ULL,
+    /// @brief Forward an authenticated `IronDukeOp` administrative control frame to `ironduke.elf`.
+    /// @satisfies VICTORIOS-IRONDUKE-002-01
+    IronDukeCtl = 0x235ULL,
     /// @brief Forward shutdown to blk.elf and drv.elf and stop the VFS server cleanly.
     Shutdown = 0x2FFULL
 };

@@ -97,17 +97,101 @@ static void wipeActiveVolumeKeys() noexcept
     store.active = false;
 }
 
-/// @brief Return the singleton `AHCI` block device driver owned by `blk.elf`.
-/// @return Mutable reference to the block driver instance.
+/// @brief Maximum concurrent `AHCI` controller port slots owned by `blk.elf`.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+inline constexpr size_t kMaxBlkAhciSlots = 3U;
+
+/// @brief Paired `AHCI` driver slot tracking its bound hardware port index.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+struct BlkAhciSlot {
+    /// @brief Underlying `C610` `AHCI` driver instance.
+    AhciController driver {};
+    /// @brief Bound `SATA` port index when `driver` is initialised.
+    uint8_t portIndex { 0U };
+
+    /// @brief Attempt to initialise this slot on `port` using the slot's `DMA` slice.
+    /// @param apertureLen Mapped `AHCI` `ABAR` byte length.
+    /// @param slotIdx Zero-based slot index selecting the `DMA` slice.
+    /// @param port Candidate `SATA` port index.
+    /// @return True when initialisation succeeded cleanly.
+    bool tryInit(uint32_t apertureLen, size_t slotIdx, uint8_t port) noexcept
+    {
+        constexpr uint64_t kSlotDmaBytes = static_cast<uint64_t>(victorios::hal::kAhciDmaPages) * 4096ULL;
+        const int64_t dmaPhysBase        = victorios::user::sysQueryFramePhys(4U);
+
+        uint8_t* const dmaVirtBase = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kBlkDmaAddr));
+        const uint64_t offset      = static_cast<uint64_t>(slotIdx) * kSlotDmaBytes;
+        if (driver.initialize(static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), apertureLen, dmaVirtBase + offset,
+                static_cast<uint64_t>(dmaPhysBase) + offset, port)
+            != storage::intel::c610_ahci::AhciStatus::Ok) {
+            return false;
+        }
+        portIndex = port;
+        return true;
+    }
+
+    /// @brief Scan `[startPort, maxPorts)` for the first unbound `SATA` port and initialise it.
+    /// @param apertureLen Mapped `AHCI` `ABAR` byte length.
+    /// @param slotIdx Zero-based slot index selecting the `DMA` slice.
+    /// @param startPort First candidate `SATA` port index.
+    /// @param maxPorts Exclusive upper bound of candidate `SATA` ports.
+    /// @param boundMask Bitmask of already-bound `SATA` ports.
+    /// @return True when a port initialised cleanly inside this slot.
+    bool tryScanRange(
+        uint32_t apertureLen, size_t slotIdx, uint8_t startPort, uint8_t maxPorts, uint32_t boundMask) noexcept
+    {
+        for (uint8_t port = startPort; port < maxPorts; ++port) {
+            const uint32_t portBit = 1U << static_cast<uint32_t>(port);
+            if (((port < 32U) && ((boundMask & portBit) != 0U)) || ((slotIdx == 0U) && (port == 1U))) {
+                continue;
+            }
+            if (tryInit(apertureLen, slotIdx, port)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+/// @brief Return the fixed array of `AHCI` port slots owned by `blk.elf`.
+/// @return Mutable pointer to the `kMaxBlkAhciSlots` driver slots.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+static BlkAhciSlot* ahciSlots() noexcept
+{
+    static BlkAhciSlot slots[kMaxBlkAhciSlots];
+    return slots;
+}
+
+/// @brief Return the primary `AHCI` block device driver owned by `blk.elf`.
+/// @return Mutable reference to the primary block driver instance.
 /// @satisfies VICTORIOS-SRV-BLK-001-01
 static AhciController& ahciDriver() noexcept
 {
-    static AhciController driver;
-    return driver;
+    return ahciSlots()[0].driver;
 }
 
-/// @brief Map `AHCI` `MMIO` and `DMA` regions and initialise the block controller.
-/// @return True when the `AHCI` controller initialised cleanly.
+/// @brief Initialise one `BlkAhciSlot` on the first unbound active `SATA` port.
+/// @param slot Target `AHCI` slot receiving the driver and port index.
+/// @param apertureLen Mapped `AHCI` `ABAR` byte length.
+/// @param slotIdx Zero-based slot index selecting the `DMA` buffer slice.
+/// @param boundMask Bitmask of `SATA` ports already bound to earlier slots.
+/// @return True when a port initialised cleanly inside `slot`.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+static bool initAhciSlotScan(BlkAhciSlot& slot, uint32_t apertureLen, size_t slotIdx, uint32_t boundMask) noexcept
+{
+    const uint8_t maxPorts = storage::intel::c610_ahci::maxPortsForAperture(apertureLen);
+    if ((slotIdx == 0U) && (maxPorts > 1U) && ((boundMask & 2U) == 0U) && slot.tryInit(apertureLen, slotIdx, 1U)) {
+        return true;
+    }
+    const uint8_t firstStart = (slotIdx > 0U) ? static_cast<uint8_t>(2U) : static_cast<uint8_t>(0U);
+    if (slot.tryScanRange(apertureLen, slotIdx, firstStart, maxPorts, boundMask)) {
+        return true;
+    }
+    return (firstStart > 0U) && slot.tryScanRange(apertureLen, slotIdx, 0U, maxPorts, boundMask);
+}
+
+/// @brief Map `AHCI` `MMIO` and `DMA` regions and initialise primary and optional secondary ports.
+/// @return True when the primary `AHCI` controller initialised cleanly.
 /// @satisfies VICTORIOS-SRV-BLK-001-01
 static bool initializeAhciController() noexcept
 {
@@ -118,14 +202,24 @@ static bool initializeAhciController() noexcept
         || (victorios::user::sysMapFrame(4U, victorios::ipc::kBlkDmaAddr, true) != 0LL)) {
         return false;
     }
-    uint8_t* dmaVirt       = __builtin_bit_cast(uint8_t*, static_cast<uintptr_t>(victorios::ipc::kBlkDmaAddr));
     const int64_t mmioSize = victorios::user::sysQueryFrameSize(3U);
     const uint32_t apertureLen
         = (mmioSize > 0LL) ? static_cast<uint32_t>(mmioSize) : storage::intel::c610_ahci::kStdAbarBytes;
-    if (ahciDriver().initializeFirstAvailable(static_cast<uintptr_t>(victorios::ipc::kBlkMmioAddr), apertureLen,
-            dmaVirt, static_cast<uint64_t>(dmaPhys), 1U)
-        != storage::intel::c610_ahci::AhciStatus::Ok) {
+    BlkAhciSlot* const slots = ahciSlots();
+    uint32_t boundMask       = 0U;
+    if (!initAhciSlotScan(slots[0], apertureLen, 0U, boundMask)) {
         return false;
+    }
+    boundMask |= (1U << static_cast<uint32_t>(slots[0].portIndex));
+    constexpr uint64_t kSlotDmaBytes = static_cast<uint64_t>(victorios::hal::kAhciDmaPages) * 4096ULL;
+    const int64_t dmaSpan            = victorios::user::sysQueryFrameSize(4U);
+    for (size_t slotIdx = 1U; slotIdx < kMaxBlkAhciSlots; ++slotIdx) {
+        if (dmaSpan < static_cast<int64_t>((slotIdx + 1U) * kSlotDmaBytes)) {
+            break;
+        }
+        if (initAhciSlotScan(slots[slotIdx], apertureLen, slotIdx, boundMask) && (slots[slotIdx].portIndex < 32U)) {
+            boundMask |= (1U << static_cast<uint32_t>(slots[slotIdx].portIndex));
+        }
     }
     static const char kBlkOk[] = "[VICTORIOS] Blk AHCI: OK\n";
     // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
@@ -208,74 +302,176 @@ static uint64_t transferEncryptedSectors(
     return static_cast<uint64_t>(count);
 }
 
-/// @brief Execute a bounded sector read or write transfer against the `AHCI` driver.
-/// @param blkBuf Shared `IPC` page holding transfer data.
+/// @brief Select the isolated shared `IPC` buffer for an authenticated caller badge.
+/// @param badge Immutable kernel-stamped endpoint badge on the request.
+/// @param vfsBuf Shared `8192 B` buffer mapped for `vfs.elf`.
+/// @param ironDukeBuf Optional shared `8192 B` buffer mapped for `ironduke.elf`.
+/// @param outIsIronDuke Receives true when the caller is `ironduke.elf`.
+/// @return Caller buffer pointer, or `nullptr` when the badge is unauthorised or unmapped.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+static victorios::ipc::SharedIpcBuffer* selectCallerBlkContext(uint64_t badge, victorios::ipc::SharedIpcBuffer& vfsBuf,
+    victorios::ipc::SharedIpcBuffer* ironDukeBuf, bool& outIsIronDuke) noexcept
+{
+    if (badge == victorios::ipc::kBlkClientIronDukeBadge) {
+        outIsIronDuke = true;
+        return ironDukeBuf;
+    }
+    if ((badge == victorios::ipc::kBlkClientVfsBadge) || (badge == 0ULL)) {
+        outIsIronDuke = false;
+        return &vfsBuf;
+    }
+    outIsIronDuke = false;
+    return nullptr;
+}
+
+/// @brief Select the target initialised `AHCI` port slot for a caller request.
+/// @param portSelector Zero for caller default, or `portIndex + 1` for an explicit `AHCI` port.
+/// @param isIronDuke True when the request originates from `ironduke.elf`.
+/// @return Matching initialised `BlkAhciSlot*`, or `nullptr` when unavailable.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+static BlkAhciSlot* selectTargetAhciPort(uint64_t portSelector, bool isIronDuke) noexcept
+{
+    BlkAhciSlot* const slots = ahciSlots();
+    if (portSelector == 0ULL) {
+        if (isIronDuke && slots[1].driver.isInitialized()) {
+            return &slots[1];
+        }
+        return slots[0].driver.isInitialized() ? &slots[0] : nullptr;
+    }
+    const uint64_t want = portSelector - 1ULL;
+    for (size_t i = 0U; i < kMaxBlkAhciSlots; ++i) {
+        if (slots[i].driver.isInitialized() && (static_cast<uint64_t>(slots[i].portIndex) == want)) {
+            return &slots[i];
+        }
+    }
+    return nullptr;
+}
+
+/// @brief Caller-scoped block transfer parameters keeping `handleSectorTransfer` compact.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+struct BlkTransferCtx {
+    /// @brief Target initialised `AHCI` port driver.
+    AhciController* ahci { nullptr };
+    /// @brief Caller-isolated shared `IPC` buffer.
+    victorios::ipc::SharedIpcBuffer* buf { nullptr };
+    /// @brief True to bypass `BlkCryptoVolume` for raw Iron Duke sectors.
+    bool bypassCrypto { false };
+    /// @brief True for write transfers; false for reads.
+    bool isWrite { false };
+};
+
+/// @brief Execute a bounded sector read or write transfer against the selected `AHCI` port.
+/// @param ctx Validated transfer context containing driver, buffer, and direction flags.
 /// @param lba Starting logical block address.
 /// @param count Number of 512-byte sectors requested.
-/// @param isWrite True for a sector write, or false for a sector read.
 /// @return Transferred sector count on success, or a negative error code cast to `uint64_t`.
 /// @satisfies VICTORIOS-SRV-BLK-001-01
-static uint64_t handleSectorTransfer(
-    victorios::ipc::SharedIpcBuffer& blkBuf, uint64_t lba, uint32_t count, bool isWrite) noexcept
+static uint64_t handleSectorTransfer(const BlkTransferCtx& ctx, uint64_t lba, uint32_t count) noexcept
 {
     constexpr uint32_t kMaxIpcSectors
         = static_cast<uint32_t>(victorios::ipc::kIpcDataMax / victorios::hal::kAhciSectorSize);
-    AhciController& ahci = ahciDriver();
-    if (!ahci.isInitialized())
+    if ((ctx.ahci == nullptr) || (ctx.buf == nullptr) || !ctx.ahci->isInitialized())
         return static_cast<uint64_t>(victorios::abi::kErrNoDev);
     if ((count == 0U) || (count > kMaxIpcSectors))
         return static_cast<uint64_t>(victorios::abi::kErrInvalidArg);
-    if (activeVolumeKeyStore().active) {
-        return transferEncryptedSectors(ahci, blkBuf, lba, count, isWrite);
+    if (!ctx.bypassCrypto && activeVolumeKeyStore().active) {
+        return transferEncryptedSectors(*ctx.ahci, *ctx.buf, lba, count, ctx.isWrite);
     }
 
     const size_t bytes                             = static_cast<size_t>(count) * victorios::hal::kAhciSectorSize;
-    const storage::intel::c610_ahci::AhciStatus st = isWrite
-        ? ahci.writeSectors(lba, count, victorios::types::Span<const uint8_t>(blkBuf.data, bytes))
-        : ahci.readSectors(lba, count, victorios::types::Span<uint8_t>(blkBuf.data, bytes));
+    const storage::intel::c610_ahci::AhciStatus st = ctx.isWrite
+        ? ctx.ahci->writeSectors(lba, count, victorios::types::Span<const uint8_t>(ctx.buf->data, bytes))
+        : ctx.ahci->readSectors(lba, count, victorios::types::Span<uint8_t>(ctx.buf->data, bytes));
     return (st == storage::intel::c610_ahci::AhciStatus::Ok) ? static_cast<uint64_t>(count)
                                                              : static_cast<uint64_t>(victorios::abi::kErrIo);
 }
 
+/// @brief Flush every initialised `AHCI` port owned by `blk.elf`.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+static void flushAllAhciPorts() noexcept
+{
+    BlkAhciSlot* const slots = ahciSlots();
+    for (size_t i = 0U; i < kMaxBlkAhciSlots; ++i) {
+        if (slots[i].driver.isInitialized()) {
+            (void)slots[i].driver.flush();
+        }
+    }
+}
+
+/// @brief Populate a `BlkOp::Info` reply for an optional `AHCI` port slot.
+/// @param slot Matching `BlkAhciSlot` or `nullptr` when unavailable.
+/// @param rep Outgoing reply message populated in place.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+static void fillBlkInfoReply(const BlkAhciSlot* slot, victorios::ipc::IpcMessage& rep) noexcept
+{
+    if (slot == nullptr) {
+        rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoDev);
+        return;
+    }
+    rep.regs[0] = 0ULL;
+    rep.regs[1] = slot->driver.sectorCount();
+    rep.regs[2] = victorios::hal::kAhciSectorSize;
+    rep.regs[3] = static_cast<uint64_t>(slot->portIndex);
+}
+
+/// @brief Execute a `BlkOp::Flush` request on `slot` and encode its reply status.
+/// @param slot Matching `BlkAhciSlot` or `nullptr` when unavailable.
+/// @return Zero on success, or negative errno cast to `uint64_t`.
+/// @satisfies VICTORIOS-IRONDUKE-002-02
+static uint64_t executeBlkFlush(const BlkAhciSlot* slot) noexcept
+{
+    if (slot == nullptr) {
+        return static_cast<uint64_t>(victorios::abi::kErrNoDev);
+    }
+    return (slot->driver.flush() == storage::intel::c610_ahci::AhciStatus::Ok)
+        ? 0ULL
+        : static_cast<uint64_t>(victorios::abi::kErrIo);
+}
+
 /// @brief Dispatch one block storage `IPC` request and construct its reply.
-/// @param blkBuf Shared `IPC` page between `vfs.elf` and `blk.elf`.
+/// @param vfsBuf Shared `IPC` page between `vfs.elf` and `blk.elf`.
+/// @param ironDukeBuf Optional shared `IPC` page between `ironduke.elf` and `blk.elf`.
 /// @param req Incoming `IPC` request message.
 /// @return Reply message to return to the caller.
 /// @satisfies VICTORIOS-SRV-BLK-001-01
-static victorios::ipc::IpcMessage dispatchBlkRequest(
-    victorios::ipc::SharedIpcBuffer& blkBuf, const victorios::ipc::IpcMessage& req) noexcept
+static victorios::ipc::IpcMessage dispatchBlkRequest(victorios::ipc::SharedIpcBuffer& vfsBuf,
+    victorios::ipc::SharedIpcBuffer* ironDukeBuf, const victorios::ipc::IpcMessage& req) noexcept
 {
     using victorios::ipc::BlkOp;
 
-    AhciController& ahci = ahciDriver();
     victorios::ipc::IpcMessage rep {};
-    rep.label = req.label;
+    rep.label       = req.label;
+    bool isIronDuke = false;
+    victorios::ipc::SharedIpcBuffer* const callerBuf
+        = selectCallerBlkContext(req.badge, vfsBuf, ironDukeBuf, isIronDuke);
+    if (callerBuf == nullptr) {
+        rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrPerm);
+        return rep;
+    }
+    const BlkOp op          = static_cast<BlkOp>(req.label);
+    const uint64_t pSel     = ((op == BlkOp::Info) || (op == BlkOp::Flush)) ? req.regs[0] : req.regs[2];
+    BlkAhciSlot* const slot = selectTargetAhciPort(pSel, isIronDuke);
+    AhciController* driver  = (slot != nullptr) ? &slot->driver : nullptr;
 
-    switch (static_cast<BlkOp>(req.label)) {
+    switch (op) {
     case BlkOp::Info:
-        rep.regs[0] = ahci.isInitialized() ? 0ULL : static_cast<uint64_t>(victorios::abi::kErrNoDev);
-        rep.regs[1] = ahci.sectorCount();
-        rep.regs[2] = victorios::hal::kAhciSectorSize;
+        fillBlkInfoReply(slot, rep);
         break;
     case BlkOp::ReadSectors:
-        rep.regs[0] = handleSectorTransfer(blkBuf, req.regs[0], static_cast<uint32_t>(req.regs[1]), false);
+        rep.regs[0] = handleSectorTransfer(
+            BlkTransferCtx { driver, callerBuf, isIronDuke, false }, req.regs[0], static_cast<uint32_t>(req.regs[1]));
         break;
     case BlkOp::WriteSectors:
-        rep.regs[0] = handleSectorTransfer(blkBuf, req.regs[0], static_cast<uint32_t>(req.regs[1]), true);
+        rep.regs[0] = handleSectorTransfer(
+            BlkTransferCtx { driver, callerBuf, isIronDuke, true }, req.regs[0], static_cast<uint32_t>(req.regs[1]));
         break;
     case BlkOp::Flush:
-        if (!ahci.isInitialized())
-            rep.regs[0] = static_cast<uint64_t>(victorios::abi::kErrNoDev);
-        else
-            rep.regs[0] = (ahci.flush() == storage::intel::c610_ahci::AhciStatus::Ok)
-                ? 0ULL
-                : static_cast<uint64_t>(victorios::abi::kErrIo);
+        rep.regs[0] = executeBlkFlush(slot);
         break;
     // misra-cpp23-exempt: MISRA-M23-026 (std-byteswap-unreachable) - case terminates explicitly
     case BlkOp::Shutdown:
         wipeActiveVolumeKeys();
-        if (ahci.isInitialized())
-            (void)ahci.flush();
+        flushAllAhciPorts();
         rep.regs[0] = 0ULL;
         // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - best-effort notification or hardware register write
         (void)victorios::user::sysIpcReply(&rep);
@@ -418,10 +614,12 @@ static void ensurePromotedAhciReady(BlkServerState& state) noexcept
 }
 
 /// @brief Execute the `blk.elf` IPC loop with hybrid heartbeat refresh and promotion handling.
-/// @param blkBuf Mapped shared `IPC` buffer between `vfs.elf` and `blk.elf`.
+/// @param vfsBuf Mapped shared `IPC` buffer between `vfs.elf` and `blk.elf`.
+/// @param ironDukeBuf Optional mapped shared `IPC` buffer between `ironduke.elf` and `blk.elf`.
 /// @param state Block server fault-injection and promotion state.
 /// @satisfies VICTORIOS-REDUND-006-05
-[[noreturn]] static void runBlkLoop(victorios::ipc::SharedIpcBuffer& blkBuf, BlkServerState& state) noexcept
+[[noreturn]] static void runBlkLoop(victorios::ipc::SharedIpcBuffer& vfsBuf,
+    victorios::ipc::SharedIpcBuffer* ironDukeBuf, BlkServerState& state) noexcept
 {
     uint64_t idleTimeoutTicks = refreshBlkHeartbeat();
     bool hasPendingReply      = false;
@@ -448,7 +646,7 @@ static void ensurePromotedAhciReady(BlkServerState& state) noexcept
             state.stallTriggered = true;
             spinForeverForBlkStall();
         }
-        pendingRep      = dispatchBlkRequest(blkBuf, req);
+        pendingRep      = dispatchBlkRequest(vfsBuf, ironDukeBuf, req);
         hasPendingReply = true;
         if (idleTimeoutTicks != 0ULL) {
             idleTimeoutTicks = refreshBlkHeartbeat();
@@ -471,8 +669,14 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
     if (victorios::user::sysMapFrame(2U, victorios::ipc::kVfsBlkBufAddr, true) != 0LL)
         victorios::user::sysExit(1LL);
 
-    victorios::ipc::SharedIpcBuffer* blkBuf
+    victorios::ipc::SharedIpcBuffer* vfsBuf
         = __builtin_bit_cast(victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(victorios::ipc::kVfsBlkBufAddr));
+    victorios::ipc::SharedIpcBuffer* ironDukeBuf = nullptr;
+    if ((victorios::user::sysQueryFrameSize(6U) >= static_cast<int64_t>(sizeof(victorios::ipc::SharedIpcBuffer)))
+        && (victorios::user::sysMapFrame(6U, victorios::ipc::kIronDukeBlkBufAddr, true) == 0LL)) {
+        ironDukeBuf = __builtin_bit_cast(
+            victorios::ipc::SharedIpcBuffer*, static_cast<uintptr_t>(victorios::ipc::kIronDukeBlkBufAddr));
+    }
     BlkServerState state {};
     state.faultStallMode = parseBlkStallMode();
     if (!unsealBlkVolumeKey()) {
@@ -483,5 +687,5 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void blkServerEntry(
         wipeActiveVolumeKeys();
         victorios::user::sysExit(3LL);
     }
-    runBlkLoop(*blkBuf, state);
+    runBlkLoop(*vfsBuf, ironDukeBuf, state);
 }

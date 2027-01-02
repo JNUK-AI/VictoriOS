@@ -513,19 +513,20 @@ void probeAhciController(KernelPageBackend& pageBackend, victorios::hal::VtdDoma
         || (ahciLoc.bar5 == 0ULL)) {
         return;
     }
-    const uint64_t dmaPhys = pageBackend.allocator->allocateContiguousFrames(victorios::hal::kAhciDmaPages);
+    constexpr size_t kBlkTotalDmaPages = 3U * victorios::hal::kAhciDmaPages;
+    const uint64_t dmaPhys             = pageBackend.allocator->allocateContiguousFrames(kBlkTotalDmaPages);
     if (dmaPhys == 0ULL) {
         return;
     }
-    const uint64_t dmaBytes = static_cast<uint64_t>(victorios::hal::kAhciDmaPages) * victorios::mm::kPageSize4K;
+    const uint64_t dmaBytes = static_cast<uint64_t>(kBlkTotalDmaPages) * victorios::mm::kPageSize4K;
     memset(pageBackend.physToVirt(dmaPhys), 0, dmaBytes);
     if (vtdReady) {
         uint64_t blkSlpt = 0ULL;
         if (!vtdTables.createDomain(2U, blkSlpt)
-            || !vtdTables.mapDmaRange(blkSlpt, dmaPhys, dmaPhys, victorios::hal::kAhciDmaPages, true)
+            || !vtdTables.mapDmaRange(blkSlpt, dmaPhys, dmaPhys, kBlkTotalDmaPages, true)
             || !vtdTables.attachDevice(ahciLoc.bus, ahciLoc.device, ahciLoc.function, 2U, blkSlpt)) {
             vtdReady = false;
-            freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kAhciDmaPages);
+            freeContiguousDmaFrames(pageBackend, dmaPhys, kBlkTotalDmaPages);
             return;
         }
     }
@@ -533,7 +534,7 @@ void probeAhciController(KernelPageBackend& pageBackend, victorios::hal::VtdDoma
         || !st.objectTable.registerFrame(dmaPhys, dmaBytes, st.blkDmaFrameId, false)) {
         st.blkMmioFrameId = 0ULL;
         st.blkDmaFrameId  = 0ULL;
-        freeContiguousDmaFrames(pageBackend, dmaPhys, victorios::hal::kAhciDmaPages);
+        freeContiguousDmaFrames(pageBackend, dmaPhys, kBlkTotalDmaPages);
         return;
     }
     recordPendingBusMaster(ahciLoc.bus, ahciLoc.device, ahciLoc.function);

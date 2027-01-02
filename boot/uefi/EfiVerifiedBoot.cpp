@@ -3,6 +3,10 @@
 #include "victorios/crypto/Blake3SipHash.hpp"
 #include "victorios/sys/SecurityPosture.hpp"
 
+#if defined(VICTORIOS_ENABLE_IRONDUKE)
+#include "ironduke/boot/RootfsHandoffWire.hpp"
+#endif
+
 /// @brief UEFI bootloader implementation namespace.
 namespace uefi {
 /// @brief Pre-boot `PCI` bus-master clearing, artefact hashing, and `TPM 2.0` measurement gate.
@@ -370,6 +374,91 @@ inline void measureIntoTpm2(EfiBootServices* bs, uint64_t kernelPhys, uint64_t k
     outTpm2Measured = true;
 }
 
+/// @brief Verify an `ironduke.boot` wire buffer and extract its `32 B` root digest.
+/// @param systemTable Active `UEFI` System Table pointer.
+/// @param wirePtr Physical pointer to the `4096 B` `ironduke.boot` buffer.
+/// @param outDigest Output `32 B` root digest array.
+/// @return True when header, padding, and trailing digest passed verification.
+/// @satisfies VICTORIOS-IRONDUKE-004-04
+static bool decodeIronDukeRootDigest(
+    EfiSystemTable* systemTable, const uint8_t* wirePtr, uint8_t outDigest[victorios::crypto::kBlake3OutBytes]) noexcept
+{
+#if defined(VICTORIOS_ENABLE_IRONDUKE)
+    static ironduke::boot::BootModuleWire g_idWire {};
+    memcpy(g_idWire.bytes, wirePtr, sizeof(g_idWire.bytes));
+    ironduke::boot::RootfsHandoffDescriptor desc {};
+    if (ironduke::boot::decodeHandoff(g_idWire, desc) != ironduke::boot::HandoffStatus::Ok) {
+        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: FAIL-CLOSED halt (corrupt ironduke.boot)\r\n");
+        return false;
+    }
+    memcpy(outDigest, desc.rootDigest.bytes, victorios::crypto::kBlake3OutBytes);
+    return true;
+#else
+    uint32_t magic = 0U;
+    uint32_t ver   = 0U;
+    memcpy(&magic, wirePtr, sizeof(magic));
+    memcpy(&ver, wirePtr + 4U, sizeof(ver));
+    if ((magic != 0x4944424DU) || (ver != 1U)) {
+        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: FAIL-CLOSED halt (bad ironduke.boot header)\r\n");
+        return false;
+    }
+    memcpy(outDigest, wirePtr + 64U, victorios::crypto::kBlake3OutBytes);
+    return true;
+#endif
+}
+
+/// @brief Extend hardware `TPM 2.0` `PCR 10` with the Iron Duke root digest when active.
+/// @param bs Active `UEFI` Boot Services table.
+/// @param digestPhys Physical address of the `32 B` root digest inside `ironduke.boot`.
+/// @param outTpm2Measured Cleared if hardware `TPM 2.0` fails to extend `PCR 10`.
+/// @satisfies VICTORIOS-IRONDUKE-004-04
+static void extendIronDukeTpm2Pcr10(EfiBootServices* bs, uint64_t digestPhys, bool& outTpm2Measured) noexcept
+{
+    if (!outTpm2Measured || (bs == nullptr) || (bs->hdr.headerSize < 328U) || (bs->locateProtocol == nullptr)) {
+        return;
+    }
+    void* tcg2Raw = nullptr;
+    if (!vbIsError(bs->locateProtocol(&kTcg2ProtocolGuid, nullptr, &tcg2Raw)) && (tcg2Raw != nullptr)) {
+        auto* const tcg2 = static_cast<EfiTcg2Protocol*>(tcg2Raw);
+        if (!extendTpm2Pcr(tcg2, 10U, digestPhys, 32ULL)) {
+            outTpm2Measured = false;
+        }
+    }
+}
+
+/// @brief Measure the optional `4096 B` `ironduke.boot` root digest into `PCR 10` before `ExitBootServices`.
+/// @param systemTable Active `UEFI` System Table pointer.
+/// @param bs Active `UEFI` Boot Services table.
+/// @param modules Loaded boot module span.
+/// @param pcrBank Mutable software `PCR` bank extended with the root digest.
+/// @param outTpm2Measured Cleared if hardware `TPM 2.0` fails to extend `PCR 10`.
+/// @return False when `ironduke.boot` is present but fails integrity verification.
+/// @satisfies VICTORIOS-IRONDUKE-004-04
+static bool measureIronDukeBootHandoff(EfiSystemTable* systemTable, EfiBootServices* bs,
+    victorios::types::Span<const victorios::boot::BootModule> modules, victorios::boot::PcrBankState& pcrBank,
+    bool& outTpm2Measured) noexcept
+{
+    for (size_t i = 0U; i < modules.size(); ++i) {
+        if (!vbModuleNameEquals(modules[i].name, "ironduke.boot")) {
+            continue;
+        }
+        if ((modules[i].physicalBase == 0ULL) || (modules[i].sizeBytes != 4096ULL)) {
+            vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: FAIL-CLOSED halt (bad ironduke.boot size)\r\n");
+            return false;
+        }
+        const uint8_t* const wirePtr = addressToPointer<const uint8_t*>(modules[i].physicalBase);
+        uint8_t rootDigest[victorios::crypto::kBlake3OutBytes] {};
+        if (!decodeIronDukeRootDigest(systemTable, wirePtr, rootDigest)
+            || !victorios::boot::extendPcrDigest(pcrBank, 10U, rootDigest)) {
+            return false;
+        }
+        extendIronDukeTpm2Pcr10(bs, modules[i].physicalBase + 64ULL, outTpm2Measured);
+        vbPrint(systemTable, u"[VICTORIOS-UEFI] Verified boot: Iron Duke root digest measured (PCR 10)\r\n");
+        return true;
+    }
+    return true;
+}
+
 /// @brief Execute the pre-exit verified boot gate: clear `PCI` `BusMaster`, measure artefacts, and apply posture.
 /// @param imageHandle Loaded `BOOTX64.EFI` image handle.
 /// @param systemTable Active `UEFI` System Table pointer.
@@ -402,6 +491,9 @@ EfiStatus runVerifiedBootGate(EfiHandle imageHandle, EfiSystemTable* systemTable
 
     bool tpm2Measured = false;
     measureIntoTpm2(bs, kernelPhys, kernelBytes, modules, tpm2Measured);
+    if (!measureIronDukeBootHandoff(systemTable, bs, modules, g_bootPcrBank, tpm2Measured)) {
+        return kEfiErrorMask;
+    }
 
     const victorios::sys::PosturePolicy policy      = victorios::sys::SecurityPostureParser::compileTimePolicy();
     const bool requireManifest                      = policy.requireSignedExec || policy.requireTpm2;

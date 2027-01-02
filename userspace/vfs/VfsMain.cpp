@@ -33,6 +33,13 @@ bool hasActiveExternalMounts() noexcept;
 /// @brief Dispatch external mount registration, handle ops, and path ops. @satisfies VICTORIOS-SRV-VFS-001-21
 bool dispatchExternalMountOp(victorios::ipc::VfsOp op, const victorios::ipc::IpcMessage& req,
     victorios::ipc::IpcMessage& rep, victorios::ipc::SharedIpcBuffer* posixBuf) noexcept;
+/// @brief Return true when Iron Duke holds an active mount. @satisfies VICTORIOS-IRONDUKE-003-05
+bool hasActiveIronDukeMount() noexcept;
+/// @brief Initialise the optional Iron Duke `VFS` bridge. @satisfies VICTORIOS-IRONDUKE-003-05
+bool initIronDukeVfsBridge() noexcept;
+/// @brief Dispatch Iron Duke mount and `/dev/ironduke` control ops. @satisfies VICTORIOS-IRONDUKE-003-05
+bool dispatchIronDukeVfsOp(victorios::ipc::VfsOp op, const victorios::ipc::IpcMessage& req,
+    victorios::ipc::IpcMessage& rep, victorios::ipc::SharedIpcBuffer* posixBuf) noexcept;
 
 /// @brief Open file or directory descriptor tracking one `ext2` inode inside `vfs.elf`.
 struct Ext2OpenHandle {
@@ -431,7 +438,7 @@ static bool isFastPathReadOp(victorios::ipc::VfsOp op) noexcept
 /// @return True when handled without escalating to the exclusive write lock. @satisfies VICTORIOS-SRV-VFS-001-19
 static bool tryHandleVfsReadFastPath(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
 {
-    if (!isFastPathReadOp(op))
+    if (!isFastPathReadOp(op) || hasActiveIronDukeMount())
         return false;
     victorios::sys::ScopedReadLock<victorios::user::ServerFutexPolicy> readGuard(ctx.state.vfsLock);
     const bool isPathOp = ((op == victorios::ipc::VfsOp::Stat) || (op == victorios::ipc::VfsOp::Lstat)
@@ -547,7 +554,8 @@ static bool handleUnveilIfRequested(VfsReqCtx& ctx, victorios::ipc::VfsOp op) no
 /// VICTORIOS-SRV-VFS-001-21
 static bool handlePreVfsOp(VfsReqCtx& ctx, victorios::ipc::VfsOp op) noexcept
 {
-    if (handleUnveilIfRequested(ctx, op) || dispatchExternalMountOp(op, ctx.req, ctx.rep, ctx.posixBuf)) {
+    if (handleUnveilIfRequested(ctx, op) || dispatchExternalMountOp(op, ctx.req, ctx.rep, ctx.posixBuf)
+        || dispatchIronDukeVfsOp(op, ctx.req, ctx.rep, ctx.posixBuf)) {
         return true;
     }
     const int64_t unveilRc = victorios::vfs::enforceVfsRequestUnveil(resolveUnveilKey(ctx), op, ctx.req, *ctx.posixBuf);
@@ -726,6 +734,10 @@ extern "C" __attribute__((no_stack_protector)) [[noreturn]] void vfsServerEntry(
         victorios::user::sysExit(2LL);
     (void)state.vfs.mkdir(victorios::types::StringView("/mnt", 4U));
     mountExt2Filesystem(state);
+    if (initIronDukeVfsBridge()) {
+        // misra-cpp23-exempt: MISRA-M23-039 (best-effort-cleanup) - directory may already exist
+        (void)state.vfs.mkdir(victorios::types::StringView("/mnt/ironduke", 12U));
+    }
     spawnVfsWorkers(state);
     vfsWorkerLoop();
 }

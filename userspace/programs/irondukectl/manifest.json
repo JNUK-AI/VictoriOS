@@ -1,0 +1,12 @@
+{
+  "name": "irondukectl",
+  "version": "1.0.0",
+  "pledge": ["stdio", "fs_read", "fs_write"],
+  "unveil": [
+    {"path": "/dev/ironduke", "rights": "rw"}
+  ],
+  "sockets": [],
+  "allow_exec": false,
+  "allow_nic": false,
+  "allow_etc_write": false
+}

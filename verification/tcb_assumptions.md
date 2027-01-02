@@ -43,6 +43,7 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `boot/uefi/EfiPaging.cpp` | `uefiPagingAndEntropySetup` | Builds page tables, maps RAM in `HHDM`, gathers entropy, and populates boot metadata. |
 | `boot/uefi/EfiMain.cpp` | `uefiGopFramebufferDiscovery` | Queries `UEFI` `GOP` modes, selects `1024x768` linear 32-bit mode when present, and falls back to serial-only headless boot. |
 | `boot/uefi/EfiVerifiedBoot.cpp` | `uefiVerifiedBootAndBusMasterClear` | Clears `PCI` bus-master bits, verifies dual boot signatures when present, and records `TPM 2.0` measurements via `TCG2`. |
+| `boot/uefi/EfiIronDukeBoot.cpp` | `uefiIronDukeReadOnlyBoot` | Reads `GPT` partitions via read-only `EFI_BLOCK_IO_PROTOCOL`, Merkle-verifies Boot Environments fail-closed, and encodes `4096 B` `ironduke.boot`. |
 
 ### `VICTORIOS-TCB-004` — Hardware Semantics
 
@@ -79,6 +80,12 @@ This document records the explicit Trusted Computing Base (`TCB`) boundary for *
 | `userspace/vfs/VfsIpcHandlers.cpp` | Ring-3 `VFS` query, namespace, metadata, pipe, and `ext2` flush handlers. |
 | `userspace/vfs/VfsDevFbInput.cpp` | Ring-3 `VFS` forwarding handlers for `/dev/fb0` and `/dev/input0` driver operations. |
 | `userspace/vfs/VfsMountProvider.cpp` | Ring-3 `VFS` external mount-prefix registration, handle routing, and disconnect cleanup handlers. |
+| `userspace/vfs/VfsIronDukeMount.cpp` | Ring-3 `VFS` Iron Duke mount delegation, rootfs handoff, `/dev/ironduke` forwarding, and disconnect cleanup. |
+| `userspace/ironduke/IronDukeBlkTransport.hpp` | Declarations for the Iron Duke `blk.elf` `IPC` sector adapter with bounded retry. |
+| `userspace/ironduke/IronDukeBlkTransport.cpp` | Ring-3 Iron Duke `blk.elf` `IPC` eight-sector adapter with explicit `AHCI` port routing. |
+| `userspace/ironduke/IronDukeDispatch.hpp` | Declarations for the Iron Duke Ring-3 `IPC` frame dispatcher and static runtime container. |
+| `userspace/ironduke/IronDukeDispatch.cpp` | Ring-3 Iron Duke `SharedIpcFrame` authentication, opcode dispatch, and read-only `4 MB` tensor window export. |
+| `userspace/ironduke/IronDukeMain.cpp` | Ring-3 Iron Duke server entrypoint, `SMP` worker spawning, and `sysIpcReplyRecvFast` loop. |
 | `userspace/posix/PosixPollLockOps.cpp` | Ring-3 `POSIX` descriptor close, duplication, `fcntl` lock, and seek handlers. |
 | `userspace/posix/PosixPollBatchOps.cpp` | Ring-3 `POSIX` batched descriptor poll and shared futex wake-epoch handlers. |
 | `userspace/posix/PosixScmOps.cpp` | Ring-3 `POSIX` `AF_UNIX` `SCM_RIGHTS` ancillary descriptor passing and teardown handlers. |

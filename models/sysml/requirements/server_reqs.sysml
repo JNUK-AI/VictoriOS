@@ -49,7 +49,7 @@ package VictoriosServerRequirements {
             clause = "VICTORIOS-SRV-BLK-001";
             normType = "shall";
         }
-        doc /* The block server shall enforce disk block bounds, buffer isolation, and cache flushes. */
+        doc /* The block server shall enforce disk block bounds, multi-client buffer isolation, port routing, and cache flushes. */
     }
 
     requirement def <'VICTORIOS-SRV-DRV-001'> DrvServerHardwareIsolation {

@@ -343,6 +343,12 @@ struct KernelState {
     victorios::sched::ThreadControlBlock m5Threads[6] {};
     /// @brief Dedicated Thread Control Blocks for one `M6` pass.
     victorios::sched::ThreadControlBlock m6Threads[7] {};
+    /// @brief Root capability table owned by optional `ironduke.elf`.
+    victorios::ipc::CNode ironDukeCNode {};
+    /// @brief Thread Control Block for optional `ironduke.elf`.
+    victorios::sched::ThreadControlBlock ironDukeThread {};
+    /// @brief True when optional `ironduke.elf` is active in the current `M6` pass.
+    bool ironDukeActive { false };
     /// @brief Pool of Thread Control Blocks for Ring-3 threads created via ProcSpawn.
     victorios::sched::ThreadControlBlock spawnedThreads[kMaxSpawnedUserThreads] {};
     /// @brief Number of threads allocated from spawnedThreads.

@@ -288,6 +288,8 @@ struct KernelBssStorage {
     GuardedStack<16384> spawnedKernelStacks[kMaxSpawnedUserThreads] {};
     /// @brief Guarded 32 kB Ring-0 kernel stacks for forked Ring-3 child threads.
     GuardedStack<32768> forkKernelStacks[kMaxForkThreads] {};
+    /// @brief Guarded 32 kB Ring-0 kernel stack for optional `ironduke.elf`.
+    GuardedStack<32768> ironDukeKernelStack {};
     /// @brief Guarded 16 kB Ring-0 kernel stacks for Application Processor (`AP`) idle loops.
     GuardedStack<16384> apKernelStacks[victorios::smp::kMaxSmpCpus] {};
     /// @brief Guarded per-CPU Interrupt Stack Table 1 stacks for double-fault (`#DF`) isolation.

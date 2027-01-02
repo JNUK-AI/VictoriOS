@@ -49,6 +49,7 @@ package VictoriosTcbAssumptions {
         assume constraint uefiTypesMatchSpecAbi;
         assume constraint uefiGopFramebufferDiscovery;
         assume constraint uefiVerifiedBootAndBusMasterClear;
+        assume constraint uefiIronDukeReadOnlyBoot;
     }
 
     requirement def <'VICTORIOS-TCB-004'> HardwareSemanticsTcb {

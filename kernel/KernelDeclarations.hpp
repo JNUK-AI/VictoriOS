@@ -95,8 +95,11 @@ struct M6ProgramConfig {
     victorios::types::Span<const victorios::types::StringView> argv {};
     /// @brief Initial `envp` string views.
     victorios::types::Span<const victorios::types::StringView> envp {};
+    /// @brief Optional Iron Duke server boot module.
+    const victorios::boot::BootModule* ironDukeMod { nullptr };
+    /// @brief Optional `ironduke.boot` frame ID.
+    uint64_t ironDukeBootFrameId { 0ULL };
 };
-
 // KernelIrq.cpp: clocks, console, entropy, halt, and interrupt dispatch
 
 /// @brief Read current `CLOCK_REALTIME` seconds and nanoseconds from ticks and wall-clock offset.
@@ -791,7 +794,6 @@ void inheritPledgeOnFork(
     const victorios::sched::ThreadControlBlock* parent, victorios::sched::ThreadControlBlock& child) noexcept;
 /// @brief Attenuate transferred capability rights against the caller's `pledge` ceiling.
 uint32_t enforceIpcCapCeiling(const victorios::sched::ThreadControlBlock* cur, uint32_t requestedRights) noexcept;
-
 } // namespace victorios::kernel
 
 #include "KernelPlatformDevices.hpp"

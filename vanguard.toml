@@ -326,6 +326,7 @@ umbrella_header_dirs = [
     "userspace/vfs",
     "userspace/net",
     "userspace/posix",
+    "userspace/ironduke",
 ]
 tu_dirs = [
     "boot",
@@ -337,6 +338,7 @@ tu_dirs = [
     "userspace/vfs",
     "userspace/net",
     "userspace/posix",
+    "userspace/ironduke",
 ]
 flags = [
     "-std=c++23",
@@ -359,6 +361,8 @@ flags = [
     "-I{source_root}/userspace/drivers/ras/intel/xeon_iio_ras/include",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_imc_edac/include",
     "-I{source_root}/userspace/drivers/ras/intel/xeon_pcu_ras/include",
+    "-I{source_root}/external/fs/ironduke/include",
+    "-DVICTORIOS_ENABLE_IRONDUKE=1",
 ]
 
 [[doxygen.ast_profiles]]
@@ -563,6 +567,16 @@ flags = [
 ]
 
 [[doxygen.ast_profiles]]
+name = "userspace_programs_irondukectl"
+tu_dirs = ["userspace/programs/irondukectl/src"]
+umbrella_header_dirs = ["userspace/programs/irondukectl/include"]
+flags = [
+    "-std=c++23",
+    "-I{source_root}/userspace/programs/irondukectl/include",
+    "-I{source_root}/external/fs/ironduke/include",
+]
+
+[[doxygen.ast_profiles]]
 name = "userspace_libs_protocols"
 umbrella_header_dirs = [
     "userspace/libs/sse/include",
@@ -633,7 +647,7 @@ flags = [
 
 [ste100]
 acronym_allowlist = "docs/acronym-allowlist.json"
-project_identifiers = ["VICTORIOS", "BOOTX64"]
+project_identifiers = ["VICTORIOS", "BOOTX64", "IRONDUKE"]
 enforce_british_english = true
 enforce_metric_si_units = true
 british_english_allowlist = [
@@ -718,7 +732,13 @@ require_all_glob = "tests/host/*.cpp"
 require_fuzz_assertions = true
 forbid_ndebug_in_sanitisers = true
 require_unsigned_overflow_sanitiser = true
-unsigned_overflow_ignorelist = ["/usr/include/*", "/usr/lib/*"]
+unsigned_overflow_ignorelist = [
+    "/usr/include/*",
+    "/usr/lib/*",
+    "*external/fs/ironduke/include/ironduke/disk/SuperblockWire.hpp",
+    "*external/fs/ironduke/include/ironduke/security/Blake3Hasher.hpp",
+    "*external/fs/ironduke/include/ironduke/security/ReedSolomonParity.hpp",
+]
 require_stateful_differential_fuzz = true
 forbid_unconditional_fuzz_error_accept = true
 min_stateful_fuzz_runs = 5000
@@ -741,6 +761,7 @@ include_dirs = [
     "userspace/programs/bosun/include",
     "userspace/programs/herald/include",
     "userspace/programs/vsh/include",
+    "userspace/programs/irondukectl/include",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/storage/intel/c610_ahci/include",
     "userspace/drivers/net/intel/i210/include",
@@ -752,6 +773,7 @@ include_dirs = [
     "userspace/drivers/ras/intel/xeon_iio_ras/include",
     "userspace/drivers/ras/intel/xeon_imc_edac/include",
     "userspace/drivers/ras/intel/xeon_pcu_ras/include",
+    "external/fs/ironduke/include",
 ]
 
 [[sanitisers.fuzz_targets]]
@@ -836,6 +858,13 @@ run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 [[sanitisers.fuzz_targets]]
 name = "fuzz_lineedit"
 source = "userspace/libs/lineedit/verification/fuzz/fuzz_lineedit.cpp"
+flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
+run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
+
+[[sanitisers.fuzz_targets]]
+name = "fuzz_ironduke_bridge"
+kind = "stateful_differential"
+source = "tests/fuzz/FuzzIronDukeBridge.cpp"
 flags = ["-std=c++23", "-O1", "-g", "-fsanitize=fuzzer,address,undefined,unsigned-integer-overflow"]
 run_args = ["-runs=5000", "-max_len=1024", "-close_fd_mask=3"]
 
@@ -929,6 +958,8 @@ flags = ["-std=c++23", "-O1", "-g", "-fsanitize=address,undefined,unsigned-integ
 sources = [
     "tests/host/CredentialsTest.cpp",
     "tests/host/Ext2FsTest.cpp",
+    "tests/host/IronDukeIpcAbiTest.cpp",
+    "tests/host/IronDukeBridgeTest.cpp",
     "tests/host/ExecOpsTest.cpp",
     "tests/host/FileLockTableTest.cpp",
     "tests/host/IpcSyscallOpsTest.cpp",
@@ -1460,6 +1491,22 @@ sources = [
 ]
 libs = ["-lgtest", "-lgtest_main", "-lpthread"]
 
+[[sanitisers.test_suites]]
+name = "irondukectl_asan_tests"
+flags = [
+    "-std=c++23",
+    "-O1",
+    "-g",
+    "-DIRONDUKECTL_TESTING=1",
+    "-fsanitize=address,undefined,unsigned-integer-overflow",
+]
+sources = [
+    "userspace/programs/irondukectl/src/IronDukeCtlClient.cpp",
+    "userspace/programs/irondukectl/src/Main.cpp",
+    "userspace/programs/irondukectl/tests/IronDukeCtlTest.cpp",
+]
+libs = ["-lgtest", "-lgtest_main", "-lpthread"]
+
 [testing]
 profile = "full"
 default_timeout_s = 120.0
@@ -1553,6 +1600,7 @@ scan_roots = [
     "userspace/tlsd",
     "userspace/wg",
     "userspace/posix",
+    "userspace/ironduke",
     "userspace/lib",
     "userspace/drivers",
     "userspace/libs",
@@ -1616,6 +1664,7 @@ cpp_roots = [
     "userspace/vfs",
     "userspace/net",
     "userspace/posix",
+    "userspace/ironduke",
     "userspace/libs/sse/include",
     "userspace/libs/sse/src",
     "userspace/libs/json/include",
@@ -1649,6 +1698,8 @@ cpp_roots = [
     "userspace/programs/bosun/src",
     "userspace/programs/vsh/include",
     "userspace/programs/vsh/src",
+    "userspace/programs/irondukectl/include",
+    "userspace/programs/irondukectl/src",
     "userspace/drivers/smbus/intel/i801/include",
     "userspace/drivers/smbus/intel/i801/src",
     "userspace/drivers/storage/intel/c610_ahci/include",
@@ -1678,6 +1729,7 @@ include_dirs = [
     "kernel",
     "userspace/lib",
     "userspace/posix",
+    "userspace/ironduke",
     "userspace/libs/sse/include",
     "userspace/libs/json/include",
     "userspace/libs/http/include",
@@ -1693,6 +1745,7 @@ include_dirs = [
     "userspace/libs/opencl/include",
     "userspace/libs/lineedit/include",
     "userspace/programs/vsh/include",
+    "userspace/programs/irondukectl/include",
     "build/userspace/libs/opencl/generated",
     "userspace/programs/herald/include",
     "userspace/programs/bosun/include",
@@ -1707,6 +1760,7 @@ include_dirs = [
     "userspace/drivers/ras/intel/xeon_iio_ras/include",
     "userspace/drivers/ras/intel/xeon_imc_edac/include",
     "userspace/drivers/ras/intel/xeon_pcu_ras/include",
+    "external/fs/ironduke/include",
 ]
 exclude_globs = [
     "**/build/**",
@@ -1766,6 +1820,7 @@ architecture_modules = [
     "bosun",
     "lineedit",
     "vsh",
+    "irondukectl",
     "generic",
     "x86_64",
     "amd",

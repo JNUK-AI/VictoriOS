@@ -1,52 +1,41 @@
 #pragma once
-
 #include "victorios/boot/BootInfo.hpp"
 #include "victorios/elf/Elf64.hpp"
 #include "victorios/mm/PageTable.hpp"
 #include "victorios/types/Freestanding.hpp"
 #include "victorios/types/Ownership.hpp"
-
 #include <stddef.h>
 #include <stdint.h>
-
 /// @brief Minimal freestanding Unified Extensible Firmware Interface (UEFI) 2.10 x86_64 Application Binary Interface
 /// (ABI) types.
 namespace uefi {
-
 /// @brief Calling convention macro that matches the Microsoft x64 UEFI ABI.
 #if defined(_WIN32) || defined(__x86_64__)
 #define EFI_ABI __attribute__((ms_abi))
 #else
 #define EFI_ABI
 #endif
-
 /// @brief Unsigned status code that UEFI services return.
 using EfiStatus = uint64_t;
-
 /// @brief Opaque handle that identifies a UEFI image, device, or protocol instance.
 using EfiHandle = void*;
-
 /// @brief Physical memory address for UEFI page allocation and memory maps.
 using EfiPhysicalAddress = uint64_t;
-
 /// @brief Virtual memory address for UEFI memory descriptors.
 using EfiVirtualAddress = uint64_t;
-
 /// @brief Status code that shows a UEFI operation succeeded.
 inline constexpr EfiStatus kEfiSuccess = 0ULL;
-
 /// @brief High-bit mask that marks a UEFI status code as an error.
 inline constexpr EfiStatus kEfiErrorMask = (1ULL << 63U);
-
 /// @brief UEFI error code when a caller buffer is too small.
 inline constexpr EfiStatus kEfiBufferTooSmall = kEfiErrorMask | 5ULL;
-
 /// @brief Flag that opens a UEFI file in read-only mode.
 inline constexpr uint64_t kEfiFileModeRead = 0x0000000000000001ULL;
-
 /// @brief Sentinel position for SetPosition to seek to the end of a file.
 inline constexpr uint64_t kEfiFileEndPosition = 0xFFFFFFFFFFFFFFFFULL;
-
+/// @brief Search type instructing `locateHandleBuffer` to filter by protocol GUID.
+/// @satisfies VICTORIOS-IRONDUKE-004-01
+inline constexpr uint32_t kEfiLocateByProtocol = 2U;
 /// @brief 128-bit UEFI Globally Unique Identifier (GUID).
 /// @satisfies VICTORIOS-BOOT-002-05
 struct EfiGuid {
@@ -59,28 +48,69 @@ struct EfiGuid {
     /// @brief Trailing 8-byte array of the GUID.
     uint8_t data4[8];
 };
-
 /// @brief GUID that identifies EFI_LOADED_IMAGE_PROTOCOL.
 inline constexpr EfiGuid kLoadedImageProtocolGuid { 0x5B1B31A1U, 0x9562U, 0x11D2U,
     { 0x8EU, 0x3FU, 0x00U, 0xA0U, 0xC9U, 0x69U, 0x72U, 0x3BU } };
-
 /// @brief GUID that identifies EFI_SIMPLE_FILE_SYSTEM_PROTOCOL.
 inline constexpr EfiGuid kSimpleFileSystemProtocolGuid { 0x964E5B22U, 0x6459U, 0x11D2U,
     { 0x8EU, 0x39U, 0x00U, 0xA0U, 0xC9U, 0x69U, 0x72U, 0x3BU } };
-
 /// @brief GUID that identifies the Advanced Configuration and Power Interface (ACPI) 2.0 Root System Description
 /// Pointer (RSDP) table.
 inline constexpr EfiGuid kAcpi20TableGuid { 0x8868E871U, 0xE4F1U, 0x11D3U,
     { 0xBCU, 0x22U, 0x00U, 0x80U, 0xC7U, 0x3CU, 0x88U, 0x81U } };
-
 /// @brief GUID that identifies `EFI_RNG_PROTOCOL`.
 inline constexpr EfiGuid kRngProtocolGuid { 0x3152BCA5U, 0xEADEU, 0x433DU,
     { 0x86U, 0x2EU, 0xC0U, 0x1CU, 0xDCU, 0x29U, 0x1FU, 0x44U } };
-
 /// @brief GUID that identifies `EFI_GRAPHICS_OUTPUT_PROTOCOL` (`GOP`).
 inline constexpr EfiGuid kGraphicsOutputProtocolGuid { 0x9042A9DEU, 0x23DCU, 0x4A38U,
     { 0x96U, 0xFBU, 0x7AU, 0xDEU, 0xD0U, 0x80U, 0x51U, 0x6AU } };
-
+/// @brief GUID that identifies `EFI_BLOCK_IO_PROTOCOL`.
+/// @satisfies VICTORIOS-IRONDUKE-004-01
+inline constexpr EfiGuid kEfiBlockIoProtocolGuid { 0x964E5B21U, 0x6459U, 0x11D2U,
+    { 0x8EU, 0x39U, 0x00U, 0xA0U, 0xC9U, 0x69U, 0x72U, 0x3BU } };
+/// @brief Read-only media descriptor exposed by `EFI_BLOCK_IO_PROTOCOL`.
+/// @satisfies VICTORIOS-IRONDUKE-004-01
+struct EfiBlockIoMedia {
+    /// @brief Firmware media revision identifier checked during reads.
+    uint32_t mediaId;
+    /// @brief Non-zero when the media is removable.
+    uint8_t removableMedia;
+    /// @brief Non-zero when media is currently present.
+    uint8_t mediaPresent;
+    /// @brief Non-zero for logical partition handles rather than raw disks.
+    uint8_t logicalPartition;
+    /// @brief Non-zero when firmware reports read-only media.
+    uint8_t readOnly;
+    /// @brief Non-zero when firmware enables write caching.
+    uint8_t writeCaching;
+    /// @brief Alignment padding before `blockSize`.
+    uint8_t pad[3];
+    /// @brief Logical block size in bytes (`512` or `4096`).
+    uint32_t blockSize;
+    /// @brief Required buffer alignment in bytes.
+    uint32_t ioAlign;
+    /// @brief Alignment padding before `lastBlock`.
+    uint32_t pad2;
+    /// @brief Inclusive last logical block index on the device.
+    uint64_t lastBlock;
+};
+static_assert(offsetof(EfiBlockIoMedia, blockSize) == 12U, "UEFI BlockIoMedia blockSize offset mismatch");
+static_assert(offsetof(EfiBlockIoMedia, lastBlock) == 24U, "UEFI BlockIoMedia lastBlock offset mismatch");
+/// @brief Strictly read-only subset of `EFI_BLOCK_IO_PROTOCOL` omitting `writeBlocks` and `flushBlocks`.
+/// @satisfies VICTORIOS-IRONDUKE-004-01
+struct EfiBlockIoProtocol {
+    /// @brief Protocol revision number.
+    uint64_t revision;
+    /// @brief Pointer to the active firmware media descriptor.
+    EfiBlockIoMedia* media;
+    /// @brief Reset the block device controller.
+    EfiStatus(EFI_ABI* reset)(EfiBlockIoProtocol* self, bool extendedVerification);
+    /// @brief Read `bufferSize` bytes starting at logical block `lba`.
+    EfiStatus(EFI_ABI* readBlocks)(
+        EfiBlockIoProtocol* self, uint32_t mediaId, uint64_t lba, uint64_t bufferSize, void* buffer);
+};
+static_assert(offsetof(EfiBlockIoProtocol, readBlocks) == 24U, "UEFI BlockIo readBlocks offset mismatch");
+static_assert(sizeof(EfiBlockIoProtocol) == 32U, "Read-only EfiBlockIoProtocol must omit writeBlocks");
 /// @brief Pixel format values defined by `UEFI` `GOP`.
 /// @satisfies VICTORIOS-BOOT-002-05
 enum class EfiGraphicsPixelFormat : uint32_t {
@@ -93,7 +123,6 @@ enum class EfiGraphicsPixelFormat : uint32_t {
     /// @brief Block-transfer-only mode with no linear framebuffer.
     PixelBltOnly = 3U
 };
-
 /// @brief Red, green, blue, and reserved masks for custom `GOP` pixel formats.
 /// @satisfies VICTORIOS-BOOT-002-05
 struct EfiPixelBitmask {
@@ -106,7 +135,6 @@ struct EfiPixelBitmask {
     /// @brief Reserved bits mask.
     uint32_t reservedMask;
 };
-
 /// @brief Mode geometry record returned by `GOP::queryMode`.
 /// @satisfies VICTORIOS-BOOT-002-05
 struct EfiGraphicsOutputModeInformation {
@@ -123,7 +151,6 @@ struct EfiGraphicsOutputModeInformation {
     /// @brief Scan-line stride in 32-bit pixels.
     uint32_t pixelsPerScanLine;
 };
-
 /// @brief Active `GOP` mode descriptor exposed by firmware.
 /// @satisfies VICTORIOS-BOOT-002-05
 struct EfiGraphicsOutputProtocolMode {
@@ -140,7 +167,6 @@ struct EfiGraphicsOutputProtocolMode {
     /// @brief Byte span of the linear framebuffer aperture.
     uint64_t frameBufferSize;
 };
-
 /// @brief Subset of `EFI_GRAPHICS_OUTPUT_PROTOCOL` for framebuffer discovery.
 /// @satisfies VICTORIOS-BOOT-002-05
 struct EfiGraphicsOutputProtocol {
@@ -154,7 +180,6 @@ struct EfiGraphicsOutputProtocol {
     /// @brief Active graphics mode state pointer.
     EfiGraphicsOutputProtocolMode* mode;
 };
-
 /// @brief Subset of `EFI_RNG_PROTOCOL` for boot-time hardware entropy collection.
 /// @satisfies VICTORIOS-BOOT-002-05
 struct EfiRngProtocol {
@@ -164,7 +189,6 @@ struct EfiRngProtocol {
     EfiStatus(EFI_ABI* getRng)(
         EfiRngProtocol* self, const EfiGuid* rngAlgorithm, uint64_t rngValueLength, uint8_t* rngValue);
 };
-
 /// @brief Entry in the UEFI System Configuration Table array.
 /// @satisfies VICTORIOS-BOOT-002-05
 struct EfiConfigurationTable {
@@ -173,7 +197,6 @@ struct EfiConfigurationTable {
     /// @brief Physical pointer to the configuration table payload.
     void* vendorTable;
 };
-
 /// @brief Allocation strategy for BootServices::allocatePages.
 /// @satisfies VICTORIOS-BOOT-002-05
 enum class EfiAllocateType : uint32_t {
@@ -184,7 +207,6 @@ enum class EfiAllocateType : uint32_t {
     /// @brief Allocate pages at the exact physical address.
     AllocateAddress = 2U
 };
-
 /// @brief UEFI memory type classification values.
 /// @satisfies VICTORIOS-BOOT-002-05
 enum class EfiMemoryType : uint32_t {
@@ -219,7 +241,6 @@ enum class EfiMemoryType : uint32_t {
     /// @brief Byte-addressable persistent memory.
     PersistentMemory = 14U
 };
-
 /// @brief Standard header at the start of all UEFI specification tables.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiTableHeader {
@@ -234,7 +255,6 @@ struct EfiTableHeader {
     /// @brief Reserved zero field.
     uint32_t reserved;
 };
-
 /// @brief Memory range descriptor that BootServices::getMemoryMap returns.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiMemoryDescriptor {
@@ -251,7 +271,6 @@ struct EfiMemoryDescriptor {
     /// @brief Caching and protection attribute bitmask.
     uint64_t attribute;
 };
-
 /// @brief Subset of EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL for early loader diagnostics.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiSimpleTextOutputProtocol {
@@ -260,9 +279,7 @@ struct EfiSimpleTextOutputProtocol {
     /// @brief Function pointer that prints a null-terminated 16-bit Unicode Transformation Format (UTF-16) string.
     EfiStatus(EFI_ABI* outputString)(EfiSimpleTextOutputProtocol* self, const char16_t* string);
 };
-
 struct EfiFileProtocol;
-
 /// @brief Subset of EFI_FILE_PROTOCOL that opens, sizes, reads, and closes files.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiFileProtocol {
@@ -284,7 +301,6 @@ struct EfiFileProtocol {
     /// @brief Seek to a byte offset or kEfiFileEndPosition.
     EfiStatus(EFI_ABI* setPosition)(EfiFileProtocol* self, uint64_t position);
 };
-
 /// @brief Subset of EFI_SIMPLE_FILE_SYSTEM_PROTOCOL that gives root volume access.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiSimpleFileSystemProtocol {
@@ -293,10 +309,8 @@ struct EfiSimpleFileSystemProtocol {
     /// @brief Open the root directory of the File Allocation Table (FAT) EFI System Partition (ESP).
     EfiStatus(EFI_ABI* openVolume)(EfiSimpleFileSystemProtocol* self, EfiFileProtocol** root);
 };
-
 struct EfiBootServices;
 struct EfiSystemTable;
-
 /// @brief Subset of EFI_LOADED_IMAGE_PROTOCOL that exposes the boot device handle.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiLoadedImageProtocol {
@@ -309,7 +323,6 @@ struct EfiLoadedImageProtocol {
     /// @brief Handle of the storage device that holds this loaded image.
     EfiHandle deviceHandle;
 };
-
 /// @brief UEFI Boot Services table aligned to the UEFI 2.10 x86_64 slot layout.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiBootServices {
@@ -389,12 +402,12 @@ struct EfiBootServices {
     void* openProtocolInformation;
     /// @brief List protocols installed on a handle (unused).
     void* protocolsPerHandle;
-    /// @brief Locate handles supporting a protocol (unused).
-    void* locateHandleBuffer;
+    /// @brief Locate handles supporting a protocol.
+    EfiStatus(EFI_ABI* locateHandleBuffer)(
+        uint32_t searchType, const EfiGuid* protocol, void* searchKey, uint64_t* noHandles, EfiHandle** buffer);
     /// @brief Return the first protocol instance matching `protocol`.
     EfiStatus(EFI_ABI* locateProtocol)(const EfiGuid* protocol, void* registration, void** interfacePtr);
 };
-
 /// @brief Top-level UEFI System Table for efiMain.
 /// @satisfies VICTORIOS-BOOT-002-06
 struct EfiSystemTable {
@@ -425,12 +438,12 @@ struct EfiSystemTable {
     /// @brief Array of firmware configuration table descriptors.
     const EfiConfigurationTable* configurationTable;
 };
-
 static_assert(offsetof(EfiBootServices, allocatePages) == 40U, "UEFI AllocatePages offset mismatch");
 static_assert(offsetof(EfiBootServices, getMemoryMap) == 56U, "UEFI GetMemoryMap offset mismatch");
 static_assert(offsetof(EfiBootServices, allocatePool) == 64U, "UEFI AllocatePool offset mismatch");
 static_assert(offsetof(EfiBootServices, handleProtocol) == 152U, "UEFI HandleProtocol offset mismatch");
 static_assert(offsetof(EfiBootServices, exitBootServices) == 232U, "UEFI ExitBootServices offset mismatch");
+static_assert(offsetof(EfiBootServices, locateHandleBuffer) == 312U, "UEFI LocateHandleBuffer offset mismatch");
 static_assert(offsetof(EfiBootServices, locateProtocol) == 320U, "UEFI LocateProtocol offset mismatch");
 static_assert(offsetof(EfiSystemTable, conOut) == 64U, "UEFI ConOut offset mismatch");
 static_assert(offsetof(EfiSystemTable, bootServices) == 96U, "UEFI BootServices offset mismatch");
@@ -438,80 +451,62 @@ static_assert(offsetof(EfiSystemTable, numberOfTableEntries) == 104U, "UEFI Numb
 static_assert(offsetof(EfiSystemTable, configurationTable) == 112U, "UEFI ConfigurationTable offset mismatch");
 static_assert(offsetof(EfiGraphicsOutputProtocolMode, frameBufferBase) == 24U, "UEFI GOP fbBase offset mismatch");
 static_assert(offsetof(EfiGraphicsOutputProtocol, mode) == 24U, "UEFI GOP mode offset mismatch");
-
 } // namespace uefi
-
 /// @brief UEFI bootloader implementation helpers and Executable and Linkable Format (ELF) handoff logic.
 /// @satisfies VICTORIOS-BOOT-002-06
 /// @satisfies VICTORIOS-BOOT-002-06
 extern "C" void* memcpy(void* dst, const void* src, size_t count);
 extern "C" void* memset(void* dst, int value, size_t count);
-
 namespace uefi::detail {
-
 /// @brief Path on the Extensible Firmware Interface (EFI) System Partition (ESP) for the microkernel ELF image.
 inline constexpr const char16_t* kKernelPath = u"\\EFI\\VICTORIOS\\kernel.elf";
-
 /// @brief Path on the Extensible Firmware Interface (EFI) System Partition (ESP) for the init server ELF image.
 inline constexpr const char16_t* kInitModulePath = u"\\EFI\\VICTORIOS\\init.elf";
-
 /// @brief Path on the ESP volume for the Ring-3 client test ELF image.
 inline constexpr const char16_t* kClientModulePath = u"\\EFI\\VICTORIOS\\client.elf";
-
 /// @brief Path on the ESP volume for the Ring-3 device driver server ELF image.
 inline constexpr const char16_t* kDrvModulePath = u"\\EFI\\VICTORIOS\\drv.elf";
-
 /// @brief Path on the ESP volume for the Ring-3 `AHCI` block storage server ELF image.
 inline constexpr const char16_t* kBlkModulePath = u"\\EFI\\VICTORIOS\\blk.elf";
-
 /// @brief Path on the ESP volume for the Ring-3 Virtual File System (VFS) server ELF image.
 inline constexpr const char16_t* kVfsModulePath = u"\\EFI\\VICTORIOS\\vfs.elf";
-
 /// @brief Path on the ESP volume for the Ring-3 network stack server ELF image.
 inline constexpr const char16_t* kNetModulePath = u"\\EFI\\VICTORIOS\\net.elf";
-
 /// @brief Path on the ESP volume for the Ring-3 POSIX personality server ELF image.
 inline constexpr const char16_t* kPosixModulePath = u"\\EFI\\VICTORIOS\\posix.elf";
-
 /// @brief Path on the ESP volume for the Ring-3 Milestone 5 (M5) end-to-end verification client.
 inline constexpr const char16_t* kM5ClientModulePath = u"\\EFI\\VICTORIOS\\m5client.elf";
-
 /// @brief Path on the ESP volume for the Uniform Standard Tape Archive (USTAR) ramdisk.
 inline constexpr const char16_t* kRamdiskModulePath = u"\\EFI\\VICTORIOS\\ramdisk.tar";
-
+/// @brief Optional path on the ESP volume for the Ring-3 Iron Duke server ELF image.
+/// @satisfies VICTORIOS-IRONDUKE-004-01
+inline constexpr const char16_t* kIronDukeModulePath = u"\\EFI\\VICTORIOS\\ironduke.elf";
+/// @brief Optional opt-in configuration path selecting Iron Duke verified rootfs boot.
+/// @satisfies VICTORIOS-IRONDUKE-004-01
+inline constexpr const char16_t* kIronDukeCfgPath = u"\\EFI\\VICTORIOS\\ironduke.cfg";
 /// @brief Extra byte slack for the UEFI memory map buffer.
 inline constexpr uint64_t kMemoryMapSlackBytes = 4096ULL;
-
 /// @brief Maximum attempts for the GetMemoryMap and ExitBootServices handoff loop.
 inline constexpr uint32_t kMaxExitRetries = 8U;
-
 /// @brief Preallocated physical frame count for early 4-level page tables.
 inline constexpr uint64_t kPageTablePoolFrames = 256ULL;
-
 /// @brief Identity and Higher-Half Direct Map (HHDM) minimum span mapped by the loader (4 GB).
 inline constexpr uint64_t kInitialMapBytes = 0x100000000ULL;
-
 /// @brief Maximum physical span mapped by early 2 MB `HHDM` and identity tables (64 GB).
 inline constexpr uint64_t kMaxHhdmMapBytes = 64ULL * 1024ULL * 1024ULL * 1024ULL;
-
 /// @brief Maximum 32-bit physical address keeping `CR3` reachable by `ApTrampoline.S`.
 inline constexpr uint64_t kMaxLowPhysicalAddress = 0xFFFFFFFFULL;
-
 /// @brief Maximum count of loadable ELF segments tracked across ExitBootServices.
 inline constexpr size_t kMaxLoadSegments = 16U;
-
 /// @brief Count of preloaded Ring-3 boot modules on the ESP volume.
 inline constexpr size_t kBootModuleSpecCount = 9U;
-
+static_assert(kBootModuleSpecCount + 2U <= victorios::boot::kMaxBootModules, "BootInfo v6 module table overflow");
 /// @brief Model-Specific Register (MSR) index for IA32_EFER.
 inline constexpr uint32_t kMsrEfer = 0xC0000080U;
-
 /// @brief No-Execute Enable (NXE) bit inside IA32_EFER (bit 11).
 inline constexpr uint64_t kEferNxeBit = 1ULL << 11U;
-
 /// @brief Function pointer type of kernel _start with the System V AMD64 Application Binary Interface (ABI).
 using KernelEntryFn = void(__attribute__((sysv_abi)) *)(const victorios::boot::BootInfo*);
-
 /// @brief Convert a 64-bit byte address to a typed pointer value.
 /// @tparam T Target pointer type.
 /// @param address Raw 64-bit address value.
@@ -521,7 +516,6 @@ template <typename T> inline T addressToPointer(uint64_t address) noexcept
 {
     return __builtin_bit_cast(T, address);
 }
-
 /// @brief Convert a pointer value to a 64-bit unsigned address.
 /// @param pointer Pointer to convert.
 /// @return Raw 64-bit address of `pointer`.
@@ -530,7 +524,6 @@ inline uint64_t pointerToAddress(const void* pointer) noexcept
 {
     return __builtin_bit_cast(uint64_t, pointer);
 }
-
 /// @brief Descriptor saving PT_LOAD virtual bounds and flags before freeing the ELF buffer.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct LoadSegmentDesc {
@@ -541,7 +534,6 @@ struct LoadSegmentDesc {
     /// @brief Segment permission flags from Elf64ProgramHeader::flags.
     uint32_t flags { 0U };
 };
-
 /// @brief Contiguous physical byte range described by base address and length.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct PhysicalRange {
@@ -550,7 +542,6 @@ struct PhysicalRange {
     /// @brief Length of the range in bytes.
     uint64_t length { 0ULL };
 };
-
 /// @brief Static mapping from an ESP module path to its boot module name.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct ModuleSpec {
@@ -559,7 +550,6 @@ struct ModuleSpec {
     /// @brief Short ASCII module name stored in BootModule.
     const char* name;
 };
-
 /// @brief Preconfigured Ring-3 boot modules loaded from the ESP volume.
 inline constexpr ModuleSpec kBootModuleSpecs[kBootModuleSpecCount] = {
     { kInitModulePath, "init.elf" },
@@ -572,7 +562,6 @@ inline constexpr ModuleSpec kBootModuleSpecs[kBootModuleSpecCount] = {
     { kM5ClientModulePath, "m5client.elf" },
     { kRamdiskModulePath, "ramdisk.tar" },
 };
-
 /// @brief Parameters required to build early 4-level kernel page tables.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct PageTableBuildConfig {
@@ -589,7 +578,6 @@ struct PageTableBuildConfig {
     /// @brief Physical byte span mapped into identity and HHDM regions.
     uint64_t hhdmMapBytes { 0ULL };
 };
-
 /// @brief View over the raw UEFI memory map buffer and descriptor stride.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct UefiMemoryMapView {
@@ -600,7 +588,6 @@ struct UefiMemoryMapView {
     /// @brief Byte stride between consecutive EfiMemoryDescriptor records.
     uint64_t descriptorSize { 0ULL };
 };
-
 /// @brief Mutable accumulator collecting normalised memory regions and usable byte totals.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct RegionAccumulator {
@@ -610,7 +597,6 @@ struct RegionAccumulator {
     uint32_t count { 0U };
     /// @brief Cumulative sum of `MemoryKind::Usable` bytes.
     uint64_t usableBytes { 0ULL };
-
     /// @brief Append one memory region when capacity permits and update usable totals.
     /// @param range Physical base address and byte length of the region.
     /// @param kind Normalised memory classification.
@@ -628,7 +614,6 @@ struct RegionAccumulator {
             usableBytes += range.length;
     }
 };
-
 /// @brief Physical layout and metadata needed to populate BootInfo.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct BootHandoffParams {
@@ -660,7 +645,6 @@ struct BootHandoffParams {
     /// @brief Pre-boot `RAM` screening summary and persisted bad-frame list.
     victorios::boot::BootBadRamSummary badRam {};
 };
-
 /// @brief Loaded kernel image bounds, entry point, and segment descriptors.
 /// @satisfies VICTORIOS-BOOT-002-07
 struct LoadedKernelImage {
@@ -677,7 +661,6 @@ struct LoadedKernelImage {
     /// @brief Count of valid entries in `segments`.
     size_t segmentCount { 0U };
 };
-
 /// @brief Preallocated UEFI memory buffers retained across ExitBootServices.
 /// @satisfies VICTORIOS-BOOT-002-08
 struct BootHandoffBuffers {
@@ -692,7 +675,6 @@ struct BootHandoffBuffers {
     /// @brief Byte capacity of `mapBuffer`.
     uint64_t mapCapacity { 0ULL };
 };
-
 /// @brief Final handoff state passed into the no-return kernel transfer step.
 /// @satisfies VICTORIOS-BOOT-002-08
 struct KernelTransferContext {
@@ -715,7 +697,6 @@ struct KernelTransferContext {
     /// @brief Pre-boot `RAM` screening summary and persisted bad-frame list.
     victorios::boot::BootBadRamSummary badRam {};
 };
-
 /// @brief Bump-allocating page-table frame backend backed by a preallocated UEFI frame pool.
 /// @satisfies VICTORIOS-BOOT-002-08
 struct BootPageBackend {
@@ -725,7 +706,6 @@ struct BootPageBackend {
     uint64_t totalFrames { 0ULL };
     /// @brief Index of the next free frame in the pool.
     uint64_t nextFrame { 0ULL };
-
     /// @brief Allocate and zero one 4 kB physical frame from the preallocated pool.
     /// @return Physical byte address of the zeroed frame, or zero when exhausted.
     uint64_t allocateZeroedFrame() noexcept
@@ -737,7 +717,6 @@ struct BootPageBackend {
         memset(addressToPointer<void*>(phys), 0, victorios::mm::kPageSize4K);
         return phys;
     }
-
     /// @brief Ignore frame release during monotonic early UEFI page table construction.
     /// @param phys Unused physical frame address.
     /// @return True when phys is non-zero.
@@ -745,7 +724,6 @@ struct BootPageBackend {
     {
         return phys != 0ULL;
     }
-
     /// @brief Identity-translate a physical frame address while UEFI identity mapping is active.
     /// @param phys Physical frame address.
     /// @return Direct pointer to phys.
@@ -754,39 +732,31 @@ struct BootPageBackend {
         return addressToPointer<void*>(phys);
     }
 };
-
 static_assert(victorios::mm::PageFrameBackend<BootPageBackend>);
-
 /// @brief Classify a UEFI memory type into VictoriOS `MemoryKind`.
 /// @param efiType Raw firmware memory descriptor type.
 /// @return Classified VictoriOS memory region kind.
 victorios::boot::MemoryKind classifyMemory(uint32_t efiType) noexcept;
-
 /// @brief Read one UEFI memory descriptor safely from a byte buffer.
 /// @param mapBuffer Firmware memory map buffer.
 /// @param offset Byte offset within `mapBuffer`.
 /// @return Copied memory descriptor record.
 EfiMemoryDescriptor readMemoryDescriptor(const uint8_t* mapBuffer, uint64_t offset) noexcept;
-
 /// @brief Compute aligned highest physical span requiring `HHDM` and identity mapping.
 /// @param mapView Captured firmware memory map view.
 /// @return Byte span rounded up to 2 MB boundaries.
 uint64_t computeHighestMappedPhysical(const UefiMemoryMapView& mapView) noexcept;
-
 /// @brief Build early 4-level identity, `HHDM`, and kernel page tables below 4 GB.
 /// @param config Page-table pool and kernel segment mapping configuration.
 /// @return Physical address of the root `PML4` table, or zero on failure.
 uint64_t buildKernelPageTables(const PageTableBuildConfig& config) noexcept;
-
 /// @brief Gather hardware and firmware boot entropy for kernel `CSPRNG` seeding.
 /// @param bs Active UEFI boot services pointer.
 /// @param outEntropy Output entropy buffer.
 void collectBootEntropy(EfiBootServices* bs, uint8_t outEntropy[victorios::boot::kBootEntropyBytes]) noexcept;
-
 /// @brief Populate the `BootInfo` handoff structure before the kernel jump.
 /// @param params Captured memory map, modules, `RSDP`, and entropy parameters.
 void populateBootInfo(const BootHandoffParams& params) noexcept;
-
 /// @brief Load persisted `badram.conf`, pin unusable pages, and screen free RAM before loading `kernel.elf`.
 /// @param imageHandle Handle of this BOOTX64.EFI application image.
 /// @param systemTable Pointer to the firmware UEFI System Table.
@@ -794,4 +764,13 @@ void populateBootInfo(const BootHandoffParams& params) noexcept;
 void runUefiBadRamPreScan(
     EfiHandle imageHandle, EfiSystemTable* systemTable, victorios::boot::BootBadRamSummary& outSummary) noexcept;
 
+/// @brief Probe `\EFI\VICTORIOS\ironduke.cfg` and emit `4096 B` `ironduke.boot` when selected.
+/// @param imageHandle Handle of this BOOTX64.EFI application image.
+/// @param systemTable Pointer to the firmware UEFI System Table.
+/// @param bootModules Preallocated `BootModule` array bounded by `kMaxBootModules`.
+/// @param moduleCount Active count of entries in `bootModules`, incremented on success.
+/// @return `kEfiSuccess` when absent or verified, or `kEfiErrorMask` on fail-closed halt.
+/// @satisfies VICTORIOS-IRONDUKE-004-01
+EfiStatus tryLoadIronDukeBoot(EfiHandle imageHandle, EfiSystemTable* systemTable,
+    victorios::boot::BootModule* bootModules, uint32_t& moduleCount) noexcept;
 } // namespace uefi::detail

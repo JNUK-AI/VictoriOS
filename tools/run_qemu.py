@@ -104,6 +104,26 @@ def add_display_args(parser: argparse.ArgumentParser) -> None:
         default=1,
         help="Number of virtual CPUs (default: 1)",
     )
+    parser.add_argument(
+        "--ironduke-img",
+        default="",
+        help="Attach a raw or GPT Iron Duke disk image on AHCI port 2 (ide.2)",
+    )
+    parser.add_argument(
+        "--ironduke-rootfs",
+        default="",
+        help="Optional ironduke.cfg file installed to ::/EFI/VICTORIOS/ironduke.cfg on the ESP copy",
+    )
+
+
+def append_ironduke_drive(cmd: list[str], args: argparse.Namespace) -> None:
+    """Attach an optional Iron Duke disk image on AHCI port 2 (ide.2)."""
+    ironduke_img = getattr(args, "ironduke_img", "")
+    if ironduke_img and pathlib.Path(ironduke_img).is_file():
+        cmd.extend([
+            "-drive", f"if=none,id=ironduke0,format=raw,file={ironduke_img}",
+            "-device", "ide-hd,drive=ironduke0,bus=ide.2",
+        ])
 
 
 def parse_args(repo_root: pathlib.Path) -> argparse.Namespace:
@@ -193,6 +213,11 @@ def prepare_run_images(
             ["mcopy", "-o", "-i", str(esp_run), str(ramdisk_run), "::/EFI/VICTORIOS/ramdisk.tar"],
             check=True,
         )
+    if args.ironduke_rootfs and pathlib.Path(args.ironduke_rootfs).is_file():
+        subprocess.run(
+            ["mcopy", "-o", "-i", str(esp_run), args.ironduke_rootfs, "::/EFI/VICTORIOS/ironduke.cfg"],
+            check=True,
+        )
     return ovmf_vars, esp_run, disk_run
 
 
@@ -249,6 +274,7 @@ def build_qemu_command(
             "-drive", f"if=none,id=disk0,format=raw,file={disk_run}",
             "-device", "ide-hd,drive=disk0,bus=ide.1",
         ])
+    append_ironduke_drive(cmd, args)
     append_vfio_devices(cmd, args.vfio_pci)
     cmd.extend(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
     return cmd

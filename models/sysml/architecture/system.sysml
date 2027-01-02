@@ -175,6 +175,13 @@ package VictoriosArchitecture {
         port supervise : SupervisionPort;
     }
 
+    part def IronDukeServer {
+        doc /* Ring-3 copy-on-write Iron Duke filesystem server (userspace/ironduke/) speaking IronDukeOp IPC over 8192 B frames. */
+        port syscall : SyscallPort;
+        port ipc : IpcEndpointPort;
+        port supervise : SupervisionPort;
+    }
+
     part def UserspaceServers {
         doc /* Isolated static position-independent executable (PIE) Ring-3 system servers with kernel-sealed PT_GNU_RELRO and their IPC/supervision connections. */
         part ipcEndpoint : IpcEndpointLayout;
@@ -189,16 +196,20 @@ package VictoriosArchitecture {
         part tlsd : TlsKeyBrokerServer;
         part sshd : SshServer;
         part wg : WireGuardDaemon;
+        part ironduke : IronDukeServer;
 
         connection PosixToVfs connect posix.ipc to vfs.ipc;
         connection PosixToNet connect posix.ipc to net.ipc;
         connection VfsToDrv connect vfs.ipc to drv.ipc;
         connection VfsToBlk connect vfs.ipc to blk.ipc;
+        connection VfsToIronDuke connect vfs.ipc to ironduke.ipc;
+        connection IronDukeToBlk connect ironduke.ipc to blk.ipc;
         connection InitSupervisesNet connect init.supervise to net.supervise;
         connection InitSupervisesNicDrv connect init.supervise to nicdrv.supervise;
         connection InitSupervisesTlsd connect init.supervise to tlsd.supervise;
         connection InitSupervisesSshd connect init.supervise to sshd.supervise;
         connection InitSupervisesWg connect init.supervise to wg.supervise;
+        connection InitSupervisesIronDuke connect init.supervise to ironduke.supervise;
         connection NetToNicDrv connect net.ipc to nicdrv.ipc;
         connection NetToTlsd connect net.ipc to tlsd.ipc;
         connection InitSupervisesDrv connect init.supervise to drv.supervise;
@@ -240,6 +251,11 @@ package VictoriosArchitecture {
         part bosun : BosunProgram;
         part vsh : VshShell;
         part vtop : VtopProgram;
+        part irondukectl : IronDukeCtlProgram;
+    }
+
+    part def IronDukeCtlProgram {
+        doc /* Operator control utility for live /dev/ironduke mounts and offline Iron Duke images. */
     }
 
     part def HeraldProgram {
@@ -286,6 +302,15 @@ package VictoriosArchitecture {
         attribute elfDeps : String = "abi, crypto, fs, mm, sched, sys, types";
     }
 
+    part def IronDukeSubmodule {
+        doc /* Self-verified freestanding C++23 Iron Duke header submodule pinned under external/fs/ironduke. */
+    }
+
+    part def ExternalEcosystemSubmodules {
+        doc /* Self-verified external ecosystem submodules isolated under external/ outside core Vanguard sweeps. */
+        part ironduke : IronDukeSubmodule;
+    }
+
     part def VictoriOsSystem {
         doc /* Complete VictoriOS system composed from bootloader through userland. */
         part moduleDag : ModuleDagSpec;
@@ -298,6 +323,7 @@ package VictoriosArchitecture {
         part libs : ExternalUserspaceLibraries;
         part programs : ExternalUserspacePrograms;
         part drivers : ExternalUserspaceDrivers;
+        part externalSubmodules : ExternalEcosystemSubmodules;
     }
 
     part victorios : VictoriOsSystem;

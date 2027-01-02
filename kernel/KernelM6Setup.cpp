@@ -33,6 +33,12 @@ struct M6IpcResources {
     uint64_t extraVfsFrameIds[victorios::ipc::kMaxServerWorkers - 1U] {};
     /// @brief Extra network worker buffer frame IDs.
     uint64_t extraNetFrameIds[victorios::ipc::kMaxServerWorkers - 1U] {};
+    /// @brief Optional Iron Duke server endpoint ID.
+    uint64_t ironDukeEpId { 0ULL };
+    /// @brief Optional VFS-to-Iron-Duke shared buffer frame ID.
+    uint64_t vfsIronDukeFrameId { 0ULL };
+    /// @brief Optional Iron-Duke-to-block shared buffer frame ID.
+    uint64_t ironDukeBlkFrameId { 0ULL };
 };
 
 /// @brief Build a capability descriptor from its kind, rights, object ID, and badge.
@@ -458,6 +464,109 @@ void resetM6RuntimePools(KernelPageBackend& pageBackend, uint64_t posixEpId) noe
     }
 }
 
+/// @brief Allocate optional endpoint and shared frames for `ironduke.elf`.
+/// @param pageBackend Active physical page backend.
+/// @param out Output resource structure receiving Iron Duke IDs.
+/// @return True when allocated cleanly.
+/// @satisfies VICTORIOS-IRONDUKE-002-03
+bool allocateIronDukeIpcResources(const KernelPageBackend& pageBackend, M6IpcResources& out) noexcept
+{
+    if (kernelState().objectTable.createEndpoint(out.ironDukeEpId) == nullptr) {
+        return false;
+    }
+    return allocateRegisteredIpcBuf(pageBackend, out.vfsIronDukeFrameId)
+        && allocateRegisteredIpcBuf(pageBackend, out.ironDukeBlkFrameId);
+}
+
+/// @brief Populate capability tables for optional `ironduke.elf`, `blk.elf`, and `vfs.elf`.
+/// @param res Allocated M6 and Iron Duke resource identifiers.
+/// @param bootFrameId Optional read-only `ironduke.boot` frame ID (`0` when absent).
+/// @return True when all capabilities inserted cleanly.
+/// @satisfies VICTORIOS-IRONDUKE-002-03
+bool populateIronDukeCNodes(const M6IpcResources& res, uint64_t bootFrameId) noexcept
+{
+    KernelState& st                               = kernelState();
+    constexpr uint32_t kRw                        = victorios::ipc::kRightRead | victorios::ipc::kRightWrite;
+    constexpr uint32_t kAll                       = victorios::ipc::kRightAll;
+    constexpr uint32_t kRd                        = victorios::ipc::kRightRead;
+    constexpr uint32_t kWr                        = victorios::ipc::kRightWrite;
+    constexpr victorios::ipc::CapabilityKind kEp  = victorios::ipc::CapabilityKind::Endpoint;
+    constexpr victorios::ipc::CapabilityKind kMem = victorios::ipc::CapabilityKind::MemoryFrame;
+
+    st.ironDukeCNode = victorios::ipc::CNode {};
+    const bool idOk  = st.ironDukeCNode.insert(1U, makeM6Cap(kEp, kAll, res.ironDukeEpId, 0ULL))
+        && st.ironDukeCNode.insert(2U, makeM6Cap(kMem, kRw, res.vfsIronDukeFrameId, 0ULL))
+        && st.ironDukeCNode.insert(3U, makeM6Cap(kEp, kWr, res.blkEpId, victorios::ipc::kBlkClientIronDukeBadge))
+        && st.ironDukeCNode.insert(4U, makeM6Cap(kMem, kRw, res.ironDukeBlkFrameId, 0ULL))
+        && ((bootFrameId == 0ULL) || st.ironDukeCNode.insert(5U, makeM6Cap(kMem, kRd, bootFrameId, 0ULL)));
+    const bool peersOk = st.m6CNodes[1].insert(6U, makeM6Cap(kMem, kRw, res.ironDukeBlkFrameId, 0ULL))
+        && st.m6CNodes[2].insert(10U, makeM6Cap(kEp, kWr, res.ironDukeEpId, victorios::ipc::kVfsIronDukeBadge))
+        && st.m6CNodes[2].insert(11U, makeM6Cap(kMem, kRw, res.vfsIronDukeFrameId, 0ULL))
+        && ((bootFrameId == 0ULL) || st.m6CNodes[2].insert(12U, makeM6Cap(kMem, kRd, bootFrameId, 0ULL)));
+    return idOk && peersOk;
+}
+
+/// @brief Initialise the optional `ironduke.elf` thread when its boot module is present.
+/// @param userSpace Active `UserAddressSpace` helper.
+/// @param cfg Launch configuration holding optional Iron Duke module metadata.
+/// @param res Allocated M6 and Iron Duke resource identifiers.
+/// @param m6Supervisor Supervisor instance tracking service `6U`.
+/// @return True when skipped cleanly or initialised successfully.
+/// @satisfies VICTORIOS-IRONDUKE-002-03
+bool initOptionalIronDukeThread(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
+    const M6ProgramConfig& cfg, const M6IpcResources& res, victorios::sys::InitSupervisor& m6Supervisor) noexcept
+{
+    KernelState& st   = kernelState();
+    st.ironDukeActive = false;
+    if (cfg.ironDukeMod == nullptr) {
+        return true;
+    }
+    if (!populateIronDukeCNodes(res, cfg.ironDukeBootFrameId)) {
+        return false;
+    }
+    const UserModuleInitSpec spec { st.nextUserTid++, st.kernelPml4Phys, cfg.ironDukeMod, &st.ironDukeCNode,
+        kernelBss().ironDukeKernelStack.top() };
+    if (!initUserModuleThread(st.ironDukeThread, userSpace, spec)) {
+        return false;
+    }
+    configureProtectedServerThread(st.ironDukeThread, 8U, false);
+    edacRegisterUserPages(st.ironDukeThread.pml4Physical, victorios::mm::EdacDomain::Servers, "");
+    (void)m6Supervisor.registerService(6U, 6U, 3U);
+    (void)m6Supervisor.markStarted(6U, st.ironDukeThread.tid);
+    st.ironDukeActive = true;
+    return true;
+}
+
+/// @brief Initialise standby and voted replicas for an `M6` pass.
+/// @param pageBackend Active physical page backend.
+/// @param userSpace Active `UserAddressSpace` helper.
+/// @param cfg Boot module, ramdisk, and initial command-line configuration.
+/// @param res Allocated M6 IPC resources.
+/// @return True when all replicas initialised cleanly.
+/// @satisfies VICTORIOS-VTY-002-03
+bool initM6RedundancyReplicas(KernelPageBackend& pageBackend,
+    victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace, const M6ProgramConfig& cfg,
+    const M6IpcResources& res) noexcept
+{
+    const victorios::sys::LiveFaultInjectMode mode = kernelState().drvLiveFaultInjectMode;
+    const bool blkNeedsRamdisk                     = (mode == victorios::sys::LiveFaultInjectMode::BlkIdleStall)
+        || (mode == victorios::sys::LiveFaultInjectMode::BlkInflightStall);
+    const DrvStandbyLaunchSpec standbySpec { cfg.drvMod, res.drvEpId, res.vfsDrvFrameId, cfg.ramdiskFrameId };
+    const BlkStandbyLaunchSpec blkSpec { cfg.blkMod, res.blkEpId, res.vfsBlkFrameId,
+        blkNeedsRamdisk ? cfg.ramdiskFrameId : 0ULL };
+    const VotedNetLaunchSpec votedSpec { cfg.netMod, res.netEpId, res.posixNetFrameId,
+        { res.extraNetFrameIds[0], res.extraNetFrameIds[1], res.extraNetFrameIds[2] } };
+    const VotedVfsLaunchSpec vfsSpec { cfg.vfsMod, res.vfsEpId, res.drvEpId, res.blkEpId, res.posixVfsFrameId,
+        res.vfsDrvFrameId, res.vfsBlkFrameId,
+        { res.extraVfsFrameIds[0], res.extraVfsFrameIds[1], res.extraVfsFrameIds[2] } };
+    const VotedPosixLaunchSpec posixSpec { cfg.posixMod, res.posixEpId, res.vfsEpId, res.netEpId, res.initEpId,
+        res.posixVfsFrameId, res.posixNetFrameId };
+    return initDrvStandbyReplica(userSpace, standbySpec) && initBlkStandbyReplica(userSpace, blkSpec)
+        && initVotedNetReplicas(pageBackend, userSpace, votedSpec)
+        && initVotedVfsReplicas(pageBackend, userSpace, vfsSpec)
+        && initVotedPosixReplicas(pageBackend, userSpace, posixSpec);
+}
+
 /// @brief Populate capabilities and initialise server, standby, voted, and client threads.
 /// @param pageBackend Active physical page backend.
 /// @param userSpace Active `UserAddressSpace` helper.
@@ -471,25 +580,11 @@ bool initM6EnsembleAndCaps(KernelPageBackend& pageBackend,
     const M6IpcResources& res, victorios::sys::InitSupervisor& m6Supervisor) noexcept
 {
     const victorios::boot::BootModule* serverMods[5] { cfg.drvMod, cfg.blkMod, cfg.vfsMod, cfg.netMod, cfg.posixMod };
-    const victorios::sys::LiveFaultInjectMode mode = kernelState().drvLiveFaultInjectMode;
-    const bool blkNeedsRamdisk                     = (mode == victorios::sys::LiveFaultInjectMode::BlkIdleStall)
-        || (mode == victorios::sys::LiveFaultInjectMode::BlkInflightStall);
-    const DrvStandbyLaunchSpec standbySpec { serverMods[0], res.drvEpId, res.vfsDrvFrameId, cfg.ramdiskFrameId };
-    const BlkStandbyLaunchSpec blkSpec { serverMods[1], res.blkEpId, res.vfsBlkFrameId,
-        blkNeedsRamdisk ? cfg.ramdiskFrameId : 0ULL };
-    const VotedNetLaunchSpec votedSpec { serverMods[3], res.netEpId, res.posixNetFrameId,
-        { res.extraNetFrameIds[0], res.extraNetFrameIds[1], res.extraNetFrameIds[2] } };
-    const VotedVfsLaunchSpec vfsSpec { serverMods[2], res.vfsEpId, res.drvEpId, res.blkEpId, res.posixVfsFrameId,
-        res.vfsDrvFrameId, res.vfsBlkFrameId,
-        { res.extraVfsFrameIds[0], res.extraVfsFrameIds[1], res.extraVfsFrameIds[2] } };
-    const VotedPosixLaunchSpec posixSpec { serverMods[4], res.posixEpId, res.vfsEpId, res.netEpId, res.initEpId,
-        res.posixVfsFrameId, res.posixNetFrameId };
     return populateM6CoreCNodes(res, cfg.ramdiskFrameId) && populateM6DeviceCNodes()
         && populateM6PoolAndWorkerCNodes(res) && initM6ServerThreads(userSpace, serverMods, cfg.initMod, m6Supervisor)
-        && initDrvStandbyReplica(userSpace, standbySpec) && initBlkStandbyReplica(userSpace, blkSpec)
-        && initVotedNetReplicas(pageBackend, userSpace, votedSpec)
-        && initVotedVfsReplicas(pageBackend, userSpace, vfsSpec)
-        && initVotedPosixReplicas(pageBackend, userSpace, posixSpec) && initM6ClientThread(pageBackend, userSpace, cfg);
+        && initM6RedundancyReplicas(pageBackend, userSpace, cfg, res)
+        && initOptionalIronDukeThread(userSpace, cfg, res, m6Supervisor)
+        && initM6ClientThread(pageBackend, userSpace, cfg);
 }
 
 } // namespace
@@ -501,6 +596,9 @@ bool prepareM6Ensemble(KernelPageBackend& pageBackend, victorios::mm::UserAddres
 {
     M6IpcResources res {};
     if ((cfg.blkMod == nullptr) || (cfg.initMod == nullptr) || !allocateM6IpcResources(pageBackend, res)) {
+        return false;
+    }
+    if ((cfg.ironDukeMod != nullptr) && !allocateIronDukeIpcResources(pageBackend, res)) {
         return false;
     }
     resetM6RuntimePools(pageBackend, res.posixEpId);

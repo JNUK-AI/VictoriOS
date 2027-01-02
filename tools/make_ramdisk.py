@@ -258,6 +258,7 @@ OPTIONAL_BINARY_ENTRIES: tuple[tuple[str, str], ...] = (
     ("libhello_so", "lib/libhello.so"),
     ("hello_dlfcn", "hello_dlfcn"),
     ("native_smoke", "bin/native_libc_smoke.elf"),
+    ("irondukectl", "bin/irondukectl"),
 )
 
 
@@ -423,6 +424,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hello", default="")
     parser.add_argument("--xcu", default="")
     parser.add_argument("--native-smoke", default="")
+    parser.add_argument("--irondukectl", default="")
     parser.add_argument("--man-dir", default="")
     parser.add_argument("--ld-so", default="")
     parser.add_argument("--hello-dynamic", default="")

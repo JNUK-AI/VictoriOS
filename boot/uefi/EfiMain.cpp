@@ -416,6 +416,30 @@ inline EfiStatus loadKernelImage(
     return kEfiSuccess;
 }
 
+/// @brief Optionally load `ironduke.elf` from the ESP volume when present.
+/// @param imageHandle Handle of this BOOTX64.EFI application image.
+/// @param bs Active UEFI Boot Services table.
+/// @param bootModules Preallocated BootModule array.
+/// @param moduleCount Active count of entries in `bootModules`.
+/// @satisfies VICTORIOS-IRONDUKE-004-03
+inline void loadOptionalIronDukeModule(EfiHandle imageHandle, EfiBootServices* bs,
+    victorios::boot::BootModule* bootModules, uint32_t& moduleCount) noexcept
+{
+    if (moduleCount >= victorios::boot::kMaxBootModules)
+        return;
+    EfiPhysicalAddress modPhys = 0ULL;
+    uint64_t modSize           = 0ULL;
+    const EfiStatus status     = loadEspFile(
+        imageHandle, victorios::types::NotNull<EfiBootServices*>(*bs), kIronDukeModulePath, &modPhys, &modSize);
+    if (isError(status))
+        return;
+    bootModules[moduleCount].physicalBase   = modPhys;
+    bootModules[moduleCount].virtualAddress = modPhys + victorios::mm::kHhdmBase;
+    bootModules[moduleCount].sizeBytes      = modSize;
+    copyAsciiName(bootModules[moduleCount].name, victorios::boot::kMaxModuleNameLength, "ironduke.elf");
+    ++moduleCount;
+}
+
 /// @brief Load all preconfigured Ring-3 boot modules from the ESP volume.
 /// @param imageHandle Handle of this BOOTX64.EFI application image.
 /// @param systemTable Pointer to the firmware UEFI System Table.
@@ -453,6 +477,11 @@ inline EfiStatus loadBootModules(EfiHandle imageHandle, EfiSystemTable* systemTa
         copyAsciiName(bootModules[moduleCount].name, victorios::boot::kMaxModuleNameLength, kBootModuleSpecs[i].name);
         ++moduleCount;
     }
+
+    loadOptionalIronDukeModule(imageHandle, bs, bootModules, moduleCount);
+    status = tryLoadIronDukeBoot(imageHandle, systemTable, bootModules, moduleCount);
+    if (isError(status))
+        return status;
 
     *outModules = bootModules;
     *outCount   = moduleCount;

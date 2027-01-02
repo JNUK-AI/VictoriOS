@@ -236,3 +236,4 @@ For full verification, pass all library tests and the following gates:
 | `ports/` | Sovereign `POSIX.1-2024` `XCU` utilities (`ports/xcu/`) | Active |
 | `tests/` | Host `GTest` unit tests, Core OS microbenchmarks (`tests/bench/`), userland smoke apps (`tests/userland/`), and QEMU tests | Active |
 | `tools/` | Vanguard submodule (`tools/vanguard`), verification hooks, cross-build scripts, `bench_core_os.py`, and `run_qemu.py` | Active |
+| `external/` | Self-verified external ecosystem submodules (such as `external/fs/ironduke`) | Active |

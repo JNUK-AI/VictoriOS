@@ -553,6 +553,7 @@ void unmapKernelStackGuards(victorios::mm::PageTableMapper<KernelPageBackend>& m
     for (size_t i = 0U; i < kMaxForkThreads; ++i) {
         (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.forkKernelStacks[i].guardAddr());
     }
+    (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.ironDukeKernelStack.guardAddr());
     for (size_t i = 0U; i < victorios::smp::kMaxSmpCpus; ++i) {
         (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.cpuIst1Stacks[i].guardAddr());
         (void)mapper.unmapPage4K(st.kernelPml4Phys, bss.cpuIst2Stacks[i].guardAddr());

@@ -79,6 +79,18 @@ option(VICTORIOS_REDUNDANCY_ALLOW_TMR "Allow TMR majority-voting redundancy grou
 option(VICTORIOS_REDUNDANCY_ALLOW_SIMPLEX "Allow Simplex safe fallback mode" ON)
 set(VICTORIOS_REDUNDANCY_CONFIG_FILE "" CACHE FILEPATH "Optional custom /etc/redundancy.conf bundled into ramdisk.tar")
 
+option(VICTORIOS_ENABLE_IRONDUKE "Enable Iron Duke CoW filesystem submodule integration" ON)
+set(VICTORIOS_IRONDUKE_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/external/fs/ironduke/include")
+if(VICTORIOS_ENABLE_IRONDUKE)
+    if(NOT EXISTS "${VICTORIOS_IRONDUKE_INCLUDE_DIR}/ironduke/disk/DiskGeometry.hpp")
+        message(FATAL_ERROR
+            "VICTORIOS_ENABLE_IRONDUKE is ON, but external/fs/ironduke is not initialised. "
+            "Run: git submodule update --init external/fs/ironduke")
+    endif()
+    add_library(ironduke_headers INTERFACE)
+    target_include_directories(ironduke_headers INTERFACE "${VICTORIOS_IRONDUKE_INCLUDE_DIR}")
+endif()
+
 if(_EFF_VICTORIOS_RELIABILITY_PROFILE STREQUAL "custom")
     set(_EFF_VICTORIOS_EDAC_ENABLE ${VICTORIOS_EDAC_ENABLE})
     set(_EFF_VICTORIOS_EDAC_ALLOW_STRICT_TRAP ${VICTORIOS_EDAC_ALLOW_STRICT_TRAP})
@@ -310,6 +322,8 @@ add_executable(victorios_host_tests
     tests/host/UsbHidBootTest.cpp
     tests/host/VdsoTest.cpp
     tests/host/VfsTest.cpp
+    tests/host/IronDukeIpcAbiTest.cpp
+    tests/host/IronDukeBridgeTest.cpp
     tests/host/MemoryPrimitivesTest.cpp
     tests/host/VmSyscallOpsTest.cpp
 )
@@ -323,8 +337,13 @@ target_link_libraries(victorios_host_tests PRIVATE GTest::gtest_main)
 set(UEFI_OBJ "${CMAKE_BINARY_DIR}/uefi_main.obj")
 set(UEFI_PAGING_OBJ "${CMAKE_BINARY_DIR}/uefi_paging.obj")
 set(UEFI_PRESCAN_OBJ "${CMAKE_BINARY_DIR}/uefi_prescan.obj")
+set(UEFI_IRONDUKE_OBJ "${CMAKE_BINARY_DIR}/uefi_ironduke.obj")
 set(UEFI_VERIFIED_BOOT_OBJ "${CMAKE_BINARY_DIR}/uefi_verified_boot.obj")
 set(BOOTX64_EFI "${CMAKE_BINARY_DIR}/BOOTX64.EFI")
+set(_UEFI_IRONDUKE_FLAGS "")
+if(VICTORIOS_ENABLE_IRONDUKE)
+    set(_UEFI_IRONDUKE_FLAGS -DVICTORIOS_ENABLE_IRONDUKE=1 -I "${VICTORIOS_IRONDUKE_INCLUDE_DIR}")
+endif()
 
 add_custom_command(
     OUTPUT "${UEFI_OBJ}"
@@ -418,6 +437,32 @@ add_custom_command(
 )
 
 add_custom_command(
+    OUTPUT "${UEFI_IRONDUKE_OBJ}"
+    COMMAND "${CLANG_CXX}"
+        --target=x86_64-unknown-windows
+        -std=c++23
+        -O2
+        -ffreestanding
+        -fno-exceptions
+        -fno-rtti
+        -fno-stack-protector
+        -mno-stack-arg-probe
+        -fshort-wchar
+        -mno-red-zone
+        -Wall -Wextra -Werror -Wpedantic -Wthread-safety
+        ${_UEFI_IRONDUKE_FLAGS}
+        -I "${CMAKE_SOURCE_DIR}/include"
+        -I "${CMAKE_SOURCE_DIR}/boot/uefi"
+        -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiIronDukeBoot.cpp"
+        -o "${UEFI_IRONDUKE_OBJ}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/boot/uefi/EfiIronDukeBoot.cpp"
+        "${CMAKE_SOURCE_DIR}/boot/uefi/UefiTypes.hpp"
+    COMMENT "Compiling x86_64 UEFI bootloader EfiIronDukeBoot.cpp"
+    VERBATIM
+)
+
+add_custom_command(
     OUTPUT "${UEFI_VERIFIED_BOOT_OBJ}"
     COMMAND "${CLANG_CXX}"
         --target=x86_64-unknown-windows
@@ -432,6 +477,7 @@ add_custom_command(
         -mno-red-zone
         -Wall -Wextra -Werror -Wpedantic -Wthread-safety
         ${POSTURE_COMPILE_DEFS}
+        ${_UEFI_IRONDUKE_FLAGS}
         -I "${CMAKE_SOURCE_DIR}/include"
         -I "${CMAKE_SOURCE_DIR}/boot/uefi"
         -c "${CMAKE_SOURCE_DIR}/boot/uefi/EfiVerifiedBoot.cpp"
@@ -455,8 +501,9 @@ add_custom_command(
         "${UEFI_OBJ}"
         "${UEFI_PAGING_OBJ}"
         "${UEFI_PRESCAN_OBJ}"
+        "${UEFI_IRONDUKE_OBJ}"
         "${UEFI_VERIFIED_BOOT_OBJ}"
-    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}" "${UEFI_PRESCAN_OBJ}" "${UEFI_VERIFIED_BOOT_OBJ}"
+    DEPENDS "${UEFI_OBJ}" "${UEFI_PAGING_OBJ}" "${UEFI_PRESCAN_OBJ}" "${UEFI_IRONDUKE_OBJ}" "${UEFI_VERIFIED_BOOT_OBJ}"
     COMMENT "Linking BOOTX64.EFI"
     VERBATIM
 )
@@ -793,6 +840,12 @@ set(USER_COMMON_FLAGS
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_imc_edac/include"
     -I "${CMAKE_SOURCE_DIR}/userspace/drivers/ras/intel/xeon_pcu_ras/include"
 )
+if(VICTORIOS_ENABLE_IRONDUKE)
+    list(APPEND USER_COMMON_FLAGS
+        -DVICTORIOS_ENABLE_IRONDUKE=1
+        -I "${VICTORIOS_IRONDUKE_INCLUDE_DIR}"
+    )
+endif()
 
 add_custom_command(
     OUTPUT "${USER_INIT_OBJ}"
@@ -1083,7 +1136,18 @@ add_user_elf(vfs "${VFS_ELF}" vfsServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsDevFbInput.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsMountProvider.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsUnveilOps.cpp"
+    "${CMAKE_SOURCE_DIR}/userspace/vfs/VfsIronDukeMount.cpp"
 )
+set(IRONDUKE_ELF "${CMAKE_BINARY_DIR}/ironduke.elf")
+if(VICTORIOS_ENABLE_IRONDUKE)
+    add_user_elf(ironduke "${IRONDUKE_ELF}" ironDukeServerEntry
+        "${CMAKE_SOURCE_DIR}/userspace/ironduke/IronDukeMain.cpp"
+        "${CMAKE_SOURCE_DIR}/userspace/ironduke/IronDukeBlkTransport.cpp"
+        "${CMAKE_SOURCE_DIR}/userspace/ironduke/IronDukeDispatch.cpp"
+        "${CMAKE_SOURCE_DIR}/userspace/ironduke/IronDukeBlkTransport.hpp"
+        "${CMAKE_SOURCE_DIR}/userspace/ironduke/IronDukeDispatch.hpp"
+    )
+endif()
 add_user_elf(net "${NET_ELF}" netServerEntry
     "${CMAKE_SOURCE_DIR}/userspace/net/NetMain.cpp"
     "${CMAKE_SOURCE_DIR}/userspace/net/NetSocketCapOps.cpp"
@@ -2097,6 +2161,87 @@ add_custom_command(
     VERBATIM
 )
 
+set(RAMDISK_IRONDUKECTL_ARGS "")
+set(RAMDISK_IRONDUKECTL_DEP "")
+if(VICTORIOS_ENABLE_IRONDUKE)
+    set(IRONDUKECTL_CLIENT_O "${LIBC_OUT_DIR}/irondukectl_client.o")
+    set(IRONDUKECTL_MAIN_O "${LIBC_OUT_DIR}/irondukectl_main.o")
+    set(IRONDUKECTL_ELF "${CMAKE_BINARY_DIR}/irondukectl.elf")
+    set(IRONDUKECTL_RING3_FLAGS
+        ${LIBC_PIC_CXX_FLAGS}
+        -DVICTORIOS_RING3_USERLAND=1
+        -I "${CMAKE_SOURCE_DIR}/userspace/programs/irondukectl/include"
+        -I "${VICTORIOS_IRONDUKE_INCLUDE_DIR}"
+    )
+    add_custom_command(
+        OUTPUT "${IRONDUKECTL_CLIENT_O}"
+        COMMAND "${CLANG_CXX}" ${IRONDUKECTL_RING3_FLAGS}
+            -c "${CMAKE_SOURCE_DIR}/userspace/programs/irondukectl/src/IronDukeCtlClient.cpp"
+            -o "${IRONDUKECTL_CLIENT_O}"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/userspace/programs/irondukectl/src/IronDukeCtlClient.cpp"
+            "${CMAKE_SOURCE_DIR}/userspace/programs/irondukectl/include/irondukectl/IronDukeCtlClient.hpp"
+            ${LIBC_PUBLIC_HEADERS}
+        COMMENT "Compiling Ring-3 irondukectl client"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${IRONDUKECTL_MAIN_O}"
+        COMMAND "${CLANG_CXX}" ${IRONDUKECTL_RING3_FLAGS}
+            -c "${CMAKE_SOURCE_DIR}/userspace/programs/irondukectl/src/Main.cpp"
+            -o "${IRONDUKECTL_MAIN_O}"
+        DEPENDS
+            "${CMAKE_SOURCE_DIR}/userspace/programs/irondukectl/src/Main.cpp"
+            "${CMAKE_SOURCE_DIR}/userspace/programs/irondukectl/include/irondukectl/IronDukeCtlClient.hpp"
+            ${LIBC_PUBLIC_HEADERS}
+        COMMENT "Compiling Ring-3 irondukectl entrypoint"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${IRONDUKECTL_ELF}"
+        COMMAND "${LD_LLD}"
+            -nostdlib
+            -pie
+            --no-dynamic-linker
+            -Bsymbolic
+            -z max-page-size=0x1000
+            -z separate-code
+            -z relro -z now
+            --gc-sections
+            -s
+            -o "${IRONDUKECTL_ELF}"
+            "${NATIVE_CRTI_O}"
+            "${CRT0_PIC_O}"
+            "${IRONDUKECTL_CLIENT_O}"
+            "${IRONDUKECTL_MAIN_O}"
+            "${NATIVE_LIBC_PIC_A}"
+            "${NATIVE_CRTN_O}"
+        DEPENDS
+            "${NATIVE_CRTI_O}"
+            "${CRT0_PIC_O}"
+            "${IRONDUKECTL_CLIENT_O}"
+            "${IRONDUKECTL_MAIN_O}"
+            "${NATIVE_LIBC_PIC_A}"
+            "${NATIVE_CRTN_O}"
+        COMMENT "Linking Ring-3 irondukectl.elf"
+        VERBATIM
+    )
+    set(RAMDISK_IRONDUKECTL_ARGS --irondukectl "${IRONDUKECTL_ELF}")
+    set(RAMDISK_IRONDUKECTL_DEP "${IRONDUKECTL_ELF}")
+    add_executable(irondukectl-host
+        "${CMAKE_SOURCE_DIR}/external/fs/ironduke/src/irondukectl/main.cpp"
+    )
+    target_include_directories(irondukectl-host PRIVATE "${VICTORIOS_IRONDUKE_INCLUDE_DIR}")
+    target_compile_features(irondukectl-host PRIVATE cxx_std_23)
+    target_compile_options(irondukectl-host PRIVATE -Wall -Wextra -Wpedantic)
+    add_executable(ironduke_boot_img_gen
+        "${CMAKE_SOURCE_DIR}/tests/qemu/ironduke_boot_img_gen.cpp"
+    )
+    target_include_directories(ironduke_boot_img_gen PRIVATE "${VICTORIOS_IRONDUKE_INCLUDE_DIR}")
+    target_compile_features(ironduke_boot_img_gen PRIVATE cxx_std_23)
+    target_compile_options(ironduke_boot_img_gen PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_custom_command(
     OUTPUT "${RAMDISK_TAR}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/make_ramdisk.py"
@@ -2104,6 +2249,7 @@ add_custom_command(
         --hello "${HELLO_LIBC_ELF}"
         --xcu "${XCU_ELF}"
         --native-smoke "${NATIVE_LIBC_SMOKE_ELF}"
+        ${RAMDISK_IRONDUKECTL_ARGS}
         --man-dir "${CMAKE_SOURCE_DIR}/docs/man/man1"
         --ld-so "${LD_SO}"
         --hello-dynamic "${HELLO_DYNAMIC_ELF}"
@@ -2121,6 +2267,7 @@ add_custom_command(
         "${HELLO_LIBC_ELF}"
         "${XCU_ELF}"
         "${NATIVE_LIBC_SMOKE_ELF}"
+        ${RAMDISK_IRONDUKECTL_DEP}
         "${LD_SO}"
         "${HELLO_DYNAMIC_ELF}"
         "${LIBC_SO}"
@@ -2133,8 +2280,13 @@ add_custom_command(
     VERBATIM
 )
 
+set(_IRONDUKE_ELF_DEP "")
+if(VICTORIOS_ENABLE_IRONDUKE)
+    set(_IRONDUKE_ELF_DEP "${IRONDUKE_ELF}")
+endif()
+
 add_custom_target(m5_userspace_modules ALL
-    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${NICDRV_ELF}" "${TLSD_ELF}" "${SSHD_ELF}" "${WG_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}"
+    DEPENDS "${DRV_ELF}" "${BLK_ELF}" "${VFS_ELF}" "${NET_ELF}" "${NICDRV_ELF}" "${TLSD_ELF}" "${SSHD_ELF}" "${WG_ELF}" "${POSIX_ELF}" "${M5CLIENT_ELF}" "${RAMDISK_TAR}" ${_IRONDUKE_ELF_DEP}
 )
 
 # ---------------------------------------------------------------------------
@@ -2157,6 +2309,10 @@ add_custom_target(disk_image ALL DEPENDS "${DISK_IMG}")
 # FAT32 EFI System Partition Image (victorios-esp.img)
 # ---------------------------------------------------------------------------
 set(ESP_IMG "${CMAKE_BINARY_DIR}/victorios-esp.img")
+set(_IRONDUKE_MCOPY_CMD "")
+if(VICTORIOS_ENABLE_IRONDUKE)
+    set(_IRONDUKE_MCOPY_CMD COMMAND mcopy -i "${ESP_IMG}" "${IRONDUKE_ELF}" ::/EFI/VICTORIOS/ironduke.elf)
+endif()
 
 add_custom_command(
     OUTPUT "${ESP_IMG}"
@@ -2176,6 +2332,7 @@ add_custom_command(
     COMMAND mcopy -i "${ESP_IMG}" "${TLSD_ELF}" ::/EFI/VICTORIOS/tlsd.elf
     COMMAND mcopy -i "${ESP_IMG}" "${SSHD_ELF}" ::/EFI/VICTORIOS/sshd.elf
     COMMAND mcopy -i "${ESP_IMG}" "${WG_ELF}" ::/EFI/VICTORIOS/wg.elf
+    ${_IRONDUKE_MCOPY_CMD}
     COMMAND mcopy -i "${ESP_IMG}" "${POSIX_ELF}" ::/EFI/VICTORIOS/posix.elf
     COMMAND mcopy -i "${ESP_IMG}" "${M5CLIENT_ELF}" ::/EFI/VICTORIOS/m5client.elf
     COMMAND mcopy -i "${ESP_IMG}" "${RAMDISK_TAR}" ::/EFI/VICTORIOS/ramdisk.tar
@@ -2192,6 +2349,7 @@ add_custom_command(
         "${TLSD_ELF}"
         "${SSHD_ELF}"
         "${WG_ELF}"
+        ${_IRONDUKE_ELF_DEP}
         "${POSIX_ELF}"
         "${M5CLIENT_ELF}"
         "${RAMDISK_TAR}"
@@ -2353,6 +2511,47 @@ add_test(
         -v
 )
 set_tests_properties(constant_time_ast_test PROPERTIES LABELS "unit" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+if(VICTORIOS_ENABLE_IRONDUKE)
+    add_test(
+        NAME ironduke_freestanding_headers_smoke
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/ci/test_ironduke_headers_smoke.py"
+            "${CMAKE_SOURCE_DIR}" "${CMAKE_CXX_COMPILER}"
+    )
+    set_tests_properties(ironduke_freestanding_headers_smoke PROPERTIES
+        LABELS "unit"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    add_test(
+        NAME irondukectl_host_smoke
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/ci/test_irondukectl_host_smoke.py"
+            "$<TARGET_FILE:irondukectl-host>"
+    )
+    set_tests_properties(irondukectl_host_smoke PROPERTIES
+        LABELS "unit"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    add_test(
+        NAME qemu_ironduke_mount_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_qemu_ironduke.py" "${CMAKE_BINARY_DIR}"
+    )
+    set_tests_properties(qemu_ironduke_mount_test PROPERTIES
+        LABELS "integration"
+        PROCESSORS 4
+        RESOURCE_LOCK qemu
+        TIMEOUT 180
+    )
+    add_test(
+        NAME qemu_ironduke_uefi_boot_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/qemu/test_qemu_ironduke_boot.py" "${CMAKE_BINARY_DIR}"
+    )
+    set_tests_properties(qemu_ironduke_uefi_boot_test PROPERTIES
+        LABELS "smoke"
+        PROCESSORS 2
+        RESOURCE_LOCK qemu
+        TIMEOUT 180
+    )
+endif()
 
 add_test(
     NAME qemu_uefi_boot_test

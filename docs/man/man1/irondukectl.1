@@ -1,0 +1,105 @@
+.Dd January 1, 2027
+.Dt IRONDUKECTL 1
+.Os VictoriOS
+.Sh NAME
+.Nm irondukectl
+.Nd manage live and offline Iron Duke copy-on-write filesystems
+.Sh SYNOPSIS
+.Nm
+.Op Fl -no-colour
+.Op Fl -json
+.Ar command
+.Op Ar path
+.Sh DESCRIPTION
+The
+.Nm
+utility manages Iron Duke copy-on-write volumes through
+.Pa /dev/ironduke
+for live mounts or directly against a single offline image file.
+Sandbox confinement via
+.Ic pledge
+and
+.Ic unveil
+runs immediately after argument parsing and before any device or file opens.
+.Pp
+The following commands are supported:
+.Bl -tag -width indent
+.It Cm mkfs Ar image
+Format a new offline Iron Duke volume image.
+.It Cm subvol Op Ar target
+Create or inspect a subvolume.
+.It Cm snapshot Op Ar target
+Capture a read-only snapshot.
+.It Cm send Op Ar target
+Emit an authenticated replication stream.
+.It Cm recv Op Ar target
+Receive an authenticated replication stream.
+.It Cm scrub Op Ar target
+Run online integrity scrubbing across blocks.
+.It Cm workspace Op Ar target
+Manage isolated workspace branches.
+.It Cm provenance Op Ar target
+Append or audit provenance ledger entries.
+.It Cm vector Op Ar target
+Query deterministic vector similarity matches.
+.It Cm bootenv Op Ar target
+Select or inspect Boot Environment subvolumes.
+.It Cm conformance
+Run built-in fault-injection conformance checks.
+.El
+.Pp
+The following flags are supported:
+.Bl -tag -width indent
+.It Fl -help , Fl h
+Print the plain-text usage summary.
+.It Fl -version , Fl v
+Print the version and licence notice.
+.It Fl -no-colour
+Suppress terminal escape sequences in plain-text diagnostics.
+.It Fl -json
+Emit structured machine-readable diagnostics without escape codes.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev NO_COLOR
+When set to a non-empty value, disables terminal colour escape sequences.
+.El
+.Sh EXIT STATUS
+The
+.Nm
+utility exits with one of the following status codes:
+.Bl -tag -width indent
+.It Li 0
+Operation succeeded.
+.It Li 1
+Invalid command, option, or missing path argument.
+.It Li 2
+Integrity, superblock, or conformance verification failed.
+.It Li 3
+Permission, lock, state conflict, or sandbox confinement denied the operation.
+.It Li 4
+Underlying storage or file I/O failed.
+.El
+.Sh EXAMPLES
+.Bd -literal -offset indent
+irondukectl --no-colour --json conformance
+irondukectl --no-colour mkfs /tmp/ironduke.img
+irondukectl --json scrub /dev/ironduke
+.Ed
+.Sh SEE ALSO
+.Xr df 1 ,
+.Xr ls 1 ,
+.Xr sh 1
+.Pp
+See
+.Pa docs/man/GLOSSARY.md
+for shared terminology.
+.Sh STANDARDS
+The
+.Nm
+utility follows utility syntax guidelines from
+.St -p1003.1-2024
+.Pq Dq POSIX.1-2024 ,
+Volume 3: Shell and Utilities (XCU).
+.Sh HISTORY
+Introduced in VictoriOS with the Iron Duke filesystem integration.

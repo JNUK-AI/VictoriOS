@@ -105,6 +105,56 @@ void superviseM6Servers(victorios::mm::UserAddressSpace<KernelPageBackend>& user
     }
 }
 
+/// @brief Restart crashed optional `ironduke.elf` thread when eligible under `m6Supervisor`.
+/// @param userSpace Active `UserAddressSpace` helper.
+/// @param ironDukeMod Optional Iron Duke boot module pointer.
+/// @param m6Supervisor Active `InitSupervisor` instance.
+/// @satisfies VICTORIOS-IRONDUKE-002-03
+void superviseOptionalIronDuke(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
+    const victorios::boot::BootModule* ironDukeMod, victorios::sys::InitSupervisor& m6Supervisor) noexcept
+{
+    KernelState& st = kernelState();
+    if (!st.ironDukeActive || (ironDukeMod == nullptr)) {
+        return;
+    }
+    const uint64_t nowTick    = __atomic_load_n(&st.timerTicks, __ATOMIC_RELAXED);
+    constexpr uint32_t kSvcId = 6U;
+    if ((st.ironDukeThread.state != victorios::sched::ThreadState::Exited) || (st.ironDukeThread.exitCode == 0LL)) {
+        return;
+    }
+    if (m6Supervisor.stateOf(kSvcId) == victorios::sys::ServiceState::Running) {
+        bool shouldRestart = false;
+        uint64_t nextTick  = 0ULL;
+        (void)m6Supervisor.recordExit(kSvcId, st.ironDukeThread.exitCode, nowTick, shouldRestart, nextTick);
+    }
+    if (!m6Supervisor.canRestartNow(kSvcId, nowTick)
+        || (__atomic_load_n(&st.ironDukeThread.onCpu, __ATOMIC_ACQUIRE) != 0U)) {
+        return;
+    }
+    const uint64_t oldPml4 = st.ironDukeThread.pml4Physical;
+    if (!drainM6ServerSiblings(oldPml4, st.ironDukeThread.exitCode)) {
+        return;
+    }
+    if (oldPml4 != 0ULL) {
+        enqueueDestroyPml4(oldPml4);
+    }
+    {
+        victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        discardFpuOwnerIfMatching(&st.ironDukeThread);
+        (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.ironDukeThread);
+        (void)st.scheduler.removeExitedThread(st.ironDukeThread.tid);
+    }
+    const UserModuleInitSpec spec { st.nextUserTid++, st.kernelPml4Phys, ironDukeMod, &st.ironDukeCNode,
+        kernelBss().ironDukeKernelStack.top() };
+    if (initUserModuleThread(st.ironDukeThread, userSpace, spec)) {
+        configureProtectedServerThread(st.ironDukeThread, 8U, false);
+        (void)m6Supervisor.markStarted(kSvcId, st.ironDukeThread.tid);
+        victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+        (void)st.scheduler.addThread(&st.ironDukeThread);
+    }
+}
+
 /// @brief Check whether any `M6` server or client thread is still running or restarting.
 /// @param m6Supervisor Active `InitSupervisor` instance.
 /// @return True when the `M6` pass must continue running.
@@ -186,22 +236,28 @@ bool populateM6Scheduler(uint32_t onlineCpus) noexcept
         if (!st.scheduler.addThread(&st.m6Threads[i]))
             return false;
     }
+    if (st.ironDukeActive && !st.scheduler.addThread(&st.ironDukeThread)) {
+        return false;
+    }
     return registerM6RedundancyInScheduler();
 }
 
 /// @brief Drive the BSP supervision and scheduling loop until all M6 threads exit.
 /// @param userSpace Active `UserAddressSpace` helper.
 /// @param serverMods Array of 5 server boot modules.
+/// @param ironDukeMod Optional Iron Duke boot module pointer.
 /// @param m6Supervisor Active `InitSupervisor` instance.
 /// @satisfies VICTORIOS-ABI-001-11
 void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpace,
-    const victorios::boot::BootModule* const (&serverMods)[5], victorios::sys::InitSupervisor& m6Supervisor) noexcept
+    const victorios::boot::BootModule* const (&serverMods)[5], const victorios::boot::BootModule* ironDukeMod,
+    victorios::sys::InitSupervisor& m6Supervisor) noexcept
 {
     KernelState& st = kernelState();
     for (;;) {
         reclaimPendingAddressSpaces();
         serviceM6RedundancyAndFaults(userSpace);
         superviseM6Servers(userSpace, serverMods, m6Supervisor);
+        superviseOptionalIronDuke(userSpace, ironDukeMod, m6Supervisor);
         if (!isM6EnsembleActive(m6Supervisor)) {
             shutdownM6RedundancyReplicas();
             if (st.m6Threads[6].state != victorios::sched::ThreadState::Exited) {
@@ -210,6 +266,13 @@ void driveM6BspLoop(victorios::mm::UserAddressSpace<KernelPageBackend>& userSpac
                 st.m6Threads[6].state    = victorios::sched::ThreadState::Exited;
                 st.m6Threads[6].exitCode = 0LL;
                 (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.m6Threads[6]);
+            }
+            if (st.ironDukeActive && (st.ironDukeThread.state != victorios::sched::ThreadState::Exited)) {
+                victorios::smp::ScopedLockGuard ipcGuard(st.ipcLock);
+                victorios::smp::ScopedLockGuard schedGuard(st.schedLock);
+                st.ironDukeThread.state    = victorios::sched::ThreadState::Exited;
+                st.ironDukeThread.exitCode = 0LL;
+                (void)st.objectTable.unlinkThreadFromAllEndpoints(&st.ironDukeThread);
             }
             return;
         }
@@ -253,6 +316,12 @@ bool verifyAllM6ThreadsExitedZero() noexcept
         if (!didM6SlotExitZero(i))
             return false;
     }
+    const KernelState& st = kernelState();
+    if (st.ironDukeActive
+        && ((st.ironDukeThread.state != victorios::sched::ThreadState::Exited)
+            || (st.ironDukeThread.exitCode != 0LL))) {
+        return false;
+    }
     return true;
 }
 
@@ -283,7 +352,7 @@ bool runM6Program(KernelPageBackend& pageBackend, victorios::mm::UserAddressSpac
     st.preemptEnabled = true;
     switchToThread(&st.bootstrapThread, first);
     st.preemptEnabled = false;
-    driveM6BspLoop(userSpace, serverMods, m6Supervisor);
+    driveM6BspLoop(userSpace, serverMods, cfg.ironDukeMod, m6Supervisor);
     drainApsAfterM6(onlineCpus);
     const bool allZero = verifyAllM6ThreadsExitedZero();
     reclaimM6RedundancyAfterDrain();

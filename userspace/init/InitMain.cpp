@@ -47,6 +47,30 @@ inline constexpr uint32_t kDefaultMaxRestarts = 3U;
 /// @brief Count of core Ring-3 services tracked by the supervisor.
 inline constexpr uint32_t kCoreServiceCount = 5U;
 
+/// @brief Optional supervisor service identifier assigned to `ironduke.elf`.
+/// @satisfies VICTORIOS-IRONDUKE-002-04
+inline constexpr uint32_t kIronDukeServiceId = 6U;
+
+/// @brief Supervision control opcode registering an optional Ring-3 server such as `ironduke.elf`.
+/// @satisfies VICTORIOS-IRONDUKE-002-04
+inline constexpr uint64_t kInitOpRegisterOptional = 0x1107ULL;
+
+/// @brief Register and start the optional `ironduke.elf` service inside `init.elf`.
+/// @param supervisor Target supervisor registry instance.
+/// @param serviceId Requested optional service identifier (must equal `kIronDukeServiceId`).
+/// @return Zero on success, or minus one cast to `uint64_t` when rejected.
+/// @satisfies VICTORIOS-IRONDUKE-002-04
+static uint64_t registerOptionalIronDukeService(victorios::sys::InitSupervisor& supervisor, uint32_t serviceId) noexcept
+{
+    if (serviceId != kIronDukeServiceId) {
+        return static_cast<uint64_t>(-1LL);
+    }
+    if (!supervisor.registerService(serviceId, serviceId, kDefaultMaxRestarts)) {
+        return static_cast<uint64_t>(-1LL);
+    }
+    return supervisor.markStarted(serviceId, static_cast<uint64_t>(serviceId)) ? 0ULL : static_cast<uint64_t>(-1LL);
+}
+
 /// @brief Write the init server failure banner to the debug console.
 /// @satisfies VICTORIOS-SRV-INIT-001
 static void logInitFailure() noexcept
@@ -196,6 +220,8 @@ static void handleSupervisorOp(victorios::sys::InitSupervisor& supervisor,
         // Handled by redundancy control dispatcher.
     } else if (req.label == kInitOpMarkStarted) {
         rep.regs[0] = markAllServicesStarted(supervisor);
+    } else if (req.label == kInitOpRegisterOptional) {
+        rep.regs[0] = registerOptionalIronDukeService(supervisor, static_cast<uint32_t>(req.regs[0]));
     } else if (req.label == kInitOpReportExit) {
         bool shouldRestart = false;
         uint64_t nextTick  = 0ULL;

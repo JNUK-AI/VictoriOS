@@ -140,6 +140,7 @@ MAN_PAGE_CHECKS: tuple[tuple[str, str], ...] = (
     ("man", "MAN(1)"),
     ("test", "TEST(1)"),
     ("df", "DF(1)"),
+    ("irondukectl", "IRONDUKECTL(1)"),
 )
 
 ALL_COMMAND_GROUPS: tuple[tuple[CommandCase, ...], ...] = (
@@ -338,7 +339,7 @@ def _verify_df_edges(sh: QemuShell) -> None:
 
 def _verify_man_pages(sh: QemuShell) -> None:
     """Verify complete manual page coverage and rendering via man."""
-    sh.run("ls /usr/share/man/man1 | wc -l", expect="89")
+    sh.run("ls /usr/share/man/man1 | wc -l", expect="90")
     for page, heading in MAN_PAGE_CHECKS:
         sh.run(f"man {page}", expect=heading)
 

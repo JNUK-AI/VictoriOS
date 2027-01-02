@@ -378,6 +378,23 @@ void maybeRunFaultInjectFromRamdisk(victorios::types::Span<const uint8_t> tarSpa
     }
 }
 
+/// @brief Register the optional `ironduke.boot` handoff module frame when present in `bootInfo`.
+/// @param bootInfo Validated boot descriptor supplied by `BOOTX64.EFI`.
+/// @return Registered frame identifier, or zero when `ironduke.boot` is absent.
+/// @satisfies VICTORIOS-IRONDUKE-002-03
+static uint64_t registerOptionalIronDukeBootFrame(const victorios::boot::BootInfo* bootInfo) noexcept
+{
+    const victorios::boot::BootModule* const bootMod = bootInfo->findModule("ironduke.boot");
+    if (bootMod == nullptr) {
+        return 0ULL;
+    }
+    uint64_t frameId = 0ULL;
+    if (!kernelState().objectTable.registerFrame(bootMod->physicalBase, bootMod->sizeBytes, frameId)) {
+        failBoot("[VICTORIOS] IronDuke boot frame: FAIL\n");
+    }
+    return frameId;
+}
+
 /// @brief Execute post-`SMP` bring-up stages and launch Ring-3 servers.
 /// @satisfies VICTORIOS-SMP-001-11
 void runPostSmpBootStages(const victorios::boot::BootInfo* bootInfo,
@@ -422,7 +439,7 @@ void runPostSmpBootStages(const victorios::boot::BootInfo* bootInfo,
     }
     maybeRunFaultInjectFromRamdisk(tarSpan, pageBackend, userSpace);
     const M6ProgramConfig baseCfg { m5Mods[0], m5Mods[1], m5Mods[2], m5Mods[3], m5Mods[4], initMod, ramdiskFrameId, {},
-        {}, {} };
+        {}, {}, bootInfo->findModule("ironduke.elf"), registerOptionalIronDukeBootFrame(bootInfo) };
     runM6BootPrograms(pageBackend, userSpace, baseCfg, tarSpan, skipBootSelfTests);
 }
 

@@ -1,3 +1,6 @@
 [submodule "tools/vanguard"]
 	path = tools/vanguard
 	url = https://github.com/JNUK-AI/Vanguard.git
+[submodule "external/fs/ironduke"]
+	path = external/fs/ironduke
+	url = https://github.com/JNUK-AI/Iron-Duke.git
